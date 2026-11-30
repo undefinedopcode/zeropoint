@@ -93,16 +93,22 @@ static GLuint gp_atlas_texture(int w, int h) {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	return t;
 }
 
 static void gp_atlas_upload(GLuint t, int atlas_w, const unsigned char *pix, int x, int y, int w, int h) {
 	glBindTexture(GL_TEXTURE_2D, t);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, atlas_w);
-	glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, pix + y * atlas_w + x);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix + (y * atlas_w + x) * 4);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+}
+
+// gp_channel limits writes to one color channel (0-2 for R, G, B, 3 for
+// alpha), or restores all of them (-1).
+static void gp_channel(int c) {
+	glColorMask(c < 0 || c == 0, c < 0 || c == 1, c < 0 || c == 2, c < 0 || c == 3);
 }
 
 static void gp_bind_atlas(GLuint prog, GLuint t) {
@@ -133,6 +139,7 @@ type pipeline struct {
 type Renderer struct {
 	quad, shadow, glyph pipeline
 	atlasTex            C.GLuint
+	channelLoc          C.GLint
 	atlasW, atlasH      int
 	atlasGen            int
 }
@@ -169,6 +176,9 @@ func New() (*Renderer, error) {
 	if r.glyph, err = newPipeline(glyphVert, glyphFrag, 5); err != nil {
 		return nil, err
 	}
+	name := C.CString("uChannel")
+	r.channelLoc = C.glGetUniformLocation(r.glyph.prog, name)
+	C.free(unsafe.Pointer(name))
 	return r, nil
 }
 
@@ -242,6 +252,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	if r.atlasTex != 0 {
 		C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
 	}
+	subpixel := atlas != nil && atlas.Subpixel
 	for _, b := range l.Batches {
 		var p *pipeline
 		switch b.Kind {
@@ -252,6 +263,30 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		case render.KindGlyph:
 			p = &r.glyph
 		}
-		C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, C.int(w), C.int(h), C.int(b.Start), C.int(b.End-b.Start), C.int(p.stride))
+		draw := func() {
+			C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, C.int(w), C.int(h), C.int(b.Start), C.int(b.End-b.Start), C.int(p.stride))
+		}
+		if b.Kind != render.KindGlyph {
+			draw()
+			continue
+		}
+		if !subpixel {
+			C.glUseProgram(p.prog)
+			C.glUniform1i(r.channelLoc, -1)
+			draw()
+			continue
+		}
+		// Subpixel glyphs need a coverage value per color channel, but
+		// blending has one source alpha. Without dual-source blending
+		// (not in GLES 3), draw once per channel with writes masked to it
+		// and that channel's coverage as alpha; then once more for the
+		// framebuffer's alpha.
+		for ch := C.int(0); ch < 4; ch++ {
+			C.glUseProgram(p.prog)
+			C.glUniform1i(r.channelLoc, ch)
+			C.gp_channel(ch)
+			draw()
+		}
+		C.gp_channel(-1)
 	}
 }

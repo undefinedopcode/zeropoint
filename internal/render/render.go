@@ -165,12 +165,17 @@ func (l *List) AddGlyph(g Glyph) {
 	l.extend(KindGlyph, len(l.Glyphs))
 }
 
-// Atlas is a single-channel texture glyphs are packed into. The CPU copy
-// is authoritative; backends upload Dirty regions and clear them.
+// Atlas is an RGBA texture glyphs are packed into: grayscale glyphs hold
+// their coverage in every channel, subpixel (LCD) glyphs per-channel
+// coverage in RGB. The CPU copy is authoritative; backends upload Dirty
+// regions and clear them.
 type Atlas struct {
-	W, H  int
-	Pix   []byte // W*H coverage values
-	Dirty Rect   // region changed since the last upload
+	W, H int
+	Pix  []byte // W*H*4 bytes
+	// Subpixel says glyphs carry per-channel coverage, so the backend
+	// must blend each color channel separately.
+	Subpixel bool
+	Dirty    Rect // region changed since the last upload
 	// Generation changes when the atlas is cleared and repacked.
 	Generation int
 }

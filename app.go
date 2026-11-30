@@ -34,6 +34,8 @@
 package gopu
 
 import (
+	"log"
+	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -42,6 +44,7 @@ import (
 	"github.com/undefinedopcode/gopu/internal/platform"
 	"github.com/undefinedopcode/gopu/internal/platform/wayland"
 	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/gopu/internal/text/freetype"
 )
 
 // The windowing system and GL must be driven from one OS thread; keep the
@@ -78,13 +81,35 @@ func NewApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	ts := text.New(2048)
+	ts := text.New(2048, newRasterizer())
 	// The first run scans the system's fonts; later runs use a cache.
 	if err := ts.Warm("sans-serif", "monospace"); err != nil {
 		disp.Close()
 		return nil, err
 	}
 	return &App{disp: disp, sys: disp, text: ts}, nil
+}
+
+// newRasterizer picks how glyphs are drawn: FreeType configured like the
+// rest of the desktop (fontconfig's antialiasing, hinting and subpixel
+// order), unless $GOPU_TEXT asks for "gray" or "lcd" FreeType rendering,
+// or "vector" for the built-in pure-Go rasterizer.
+func newRasterizer() text.Rasterizer {
+	mode := freetype.ModeSystem
+	switch os.Getenv("GOPU_TEXT") {
+	case "vector":
+		return nil
+	case "gray":
+		mode = freetype.ModeGray
+	case "lcd":
+		mode = freetype.ModeLCD
+	}
+	r, err := freetype.New(freetype.SystemSettings(), mode)
+	if err != nil {
+		log.Printf("gopu: %v; using the built-in rasterizer", err)
+		return nil
+	}
+	return r
 }
 
 // Post runs f on the event loop's goroutine. It may be called from any

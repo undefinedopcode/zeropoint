@@ -3,7 +3,7 @@ package text
 import "testing"
 
 func TestShapeAndRasterize(t *testing.T) {
-	s := New(512)
+	s := New(512, nil)
 	b := s.Shape("Hello, gopu ✓\nsecond line", Style{Size: 16})
 	if len(b.Lines) != 2 || b.Width <= 0 || b.LineHeight <= 0 {
 		t.Fatalf("bad block: %d lines, width %v, line height %v", len(b.Lines), b.Width, b.LineHeight)
@@ -26,7 +26,7 @@ func TestShapeAndRasterize(t *testing.T) {
 	for y := slot.y; y < slot.y+slot.h; y++ {
 		var ink int
 		for x := slot.x; x < slot.x+slot.w; x++ {
-			ink += int(s.Atlas.Pix[y*s.Atlas.W+x])
+			ink += int(s.Atlas.Pix[(y*s.Atlas.W+x)*4+3])
 		}
 		if ink == 0 {
 			t.Fatalf("H bitmap row %d of %d is blank", y-slot.y, slot.h)
@@ -35,7 +35,7 @@ func TestShapeAndRasterize(t *testing.T) {
 }
 
 func TestCarets(t *testing.T) {
-	s := New(256)
+	s := New(256, nil)
 	l := s.Shape("héllo ✓ ffi", Style{Size: 16}).Lines[0]
 	if l.Runes != 11 {
 		t.Fatalf("runes = %d", l.Runes)
@@ -61,7 +61,7 @@ func TestCarets(t *testing.T) {
 }
 
 func TestMonospaceAdvancesAreWholePixels(t *testing.T) {
-	s := New(256)
+	s := New(256, nil)
 	l := s.Shape("does something", Style{Family: "monospace", Size: 13}).Lines[0]
 	for i, g := range l.Glyphs {
 		if g.X != float32(int(g.X)) {

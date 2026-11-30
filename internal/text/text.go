@@ -7,18 +7,15 @@
 package text
 
 import (
-	"image"
 	"math"
 	"strings"
 
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
-	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/go-text/typesetting/fontscan"
 	"github.com/go-text/typesetting/language"
 	"github.com/go-text/typesetting/shaping"
 	"golang.org/x/image/math/fixed"
-	"golang.org/x/image/vector"
 
 	"github.com/undefinedopcode/gopu/internal/render"
 )
@@ -92,27 +89,33 @@ type System struct {
 	glyphs    map[glyphKey]glyphSlot
 	pack      shelfPacker
 	full      bool
-	raster    *vector.Rasterizer
 	mono      map[*font.Font]bool
-	scratch   []byte
+	locs      map[*font.Font]fontscan.Location
 	lang      language.Language
+
+	rasterizer Rasterizer
 }
 
 type quietLogger struct{}
 
 func (quietLogger) Printf(string, ...any) {}
 
-// New makes a text system with an atlas of size x size texels.
-func New(size int) *System {
-	s := &System{
-		maps:   map[mapKey]*fontscan.FontMap{},
-		blocks: map[blockKey]*Block{},
-		glyphs: map[glyphKey]glyphSlot{},
-		mono:   map[*font.Font]bool{},
-		raster: vector.NewRasterizer(0, 0),
-		lang:   language.DefaultLanguage(),
+// New makes a text system with an atlas of size x size texels, drawing
+// glyphs with r (nil for the built-in grayscale rasterizer).
+func New(size int, r Rasterizer) *System {
+	if r == nil {
+		r = fallback
 	}
-	s.Atlas = render.Atlas{W: size, H: size, Pix: make([]byte, size*size)}
+	s := &System{
+		maps:       map[mapKey]*fontscan.FontMap{},
+		blocks:     map[blockKey]*Block{},
+		glyphs:     map[glyphKey]glyphSlot{},
+		mono:       map[*font.Font]bool{},
+		locs:       map[*font.Font]fontscan.Location{},
+		lang:       language.DefaultLanguage(),
+		rasterizer: r,
+	}
+	s.Atlas = render.Atlas{W: size, H: size, Pix: make([]byte, size*size*4), Subpixel: r.Subpixel()}
 	s.pack = shelfPacker{w: size, h: size}
 	return s
 }
@@ -224,6 +227,9 @@ func (s *System) shapeLine(str string, st Style) *Line {
 	for _, run := range s.segmenter.Split(in, fm) {
 		if run.Face == nil {
 			continue
+		}
+		if _, ok := s.locs[run.Face.Font]; !ok {
+			s.locs[run.Face.Font] = fm.FontLocation(run.Face.Font)
 		}
 		out := s.shaper.Shape(run)
 		l.Ascent = max(l.Ascent, f26(out.LineBounds.Ascent))
@@ -359,72 +365,30 @@ func (s *System) glyph(k glyphKey) (glyphSlot, bool) {
 	return slot, true
 }
 
-// rasterize draws a glyph's outline into the atlas.
+// rasterize renders a glyph and packs it into the atlas.
 func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
-	outline, ok := k.face.GlyphData(k.id).(font.GlyphOutline)
-	if !ok || len(outline.Segments) == 0 {
-		return glyphSlot{}, true // blank, or a bitmap/color glyph (not yet supported)
+	bm, ok := s.rasterizer.Rasterize(GlyphRequest{
+		Face: k.face, Location: s.locs[k.face.Font], ID: k.id,
+		Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps,
+	})
+	if !ok && s.rasterizer != fallback {
+		bm, ok = fallback.Rasterize(GlyphRequest{Face: k.face, ID: k.id, Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps})
 	}
-	scale := f26(k.size) / float32(k.face.Upem())
-	dx := float32(k.sub) / subpixelSteps
-	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
-	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
-	for _, seg := range outline.Segments {
-		for _, p := range seg.ArgsSlice() {
-			x, y := p.X*scale+dx, p.Y*scale
-			minX, maxX = min(minX, x), max(maxX, x)
-			minY, maxY = min(minY, y), max(maxY, y)
-		}
+	if !ok || bm.W <= 0 || bm.H <= 0 {
+		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet
 	}
-	left := int(math.Floor(float64(minX)))
-	top := int(math.Ceil(float64(maxY)))
-	w := int(math.Ceil(float64(maxX))) - left
-	h := top - int(math.Floor(float64(minY)))
-	if w <= 0 || h <= 0 {
-		return glyphSlot{}, true
-	}
-	ax, ay, ok := s.pack.alloc(w+1, h+1) // 1px gutter
-	if !ok {
+	ax, ay, fits := s.pack.alloc(bm.W+1, bm.H+1) // 1px gutter
+	if !fits {
 		s.full = true
 		return glyphSlot{}, false
 	}
-	r := s.raster
-	r.Reset(w, h)
-	tx := func(p font.SegmentPoint) (float32, float32) {
-		return p.X*scale + dx - float32(left), float32(top) - p.Y*scale
-	}
-	for _, seg := range outline.Segments {
-		switch seg.Op {
-		case ot.SegmentOpMoveTo:
-			r.MoveTo(tx(seg.Args[0]))
-		case ot.SegmentOpLineTo:
-			r.LineTo(tx(seg.Args[0]))
-		case ot.SegmentOpQuadTo:
-			x1, y1 := tx(seg.Args[0])
-			x2, y2 := tx(seg.Args[1])
-			r.QuadTo(x1, y1, x2, y2)
-		case ot.SegmentOpCubeTo:
-			x1, y1 := tx(seg.Args[0])
-			x2, y2 := tx(seg.Args[1])
-			x3, y3 := tx(seg.Args[2])
-			r.CubeTo(x1, y1, x2, y2, x3, y3)
-		}
-	}
-	r.ClosePath()
-	// Rasterize into a contiguous scratch bitmap: vector's fast path for
-	// *image.Alpha ignores Stride, so it can't draw into the atlas directly.
-	if cap(s.scratch) < w*h {
-		s.scratch = make([]byte, w*h)
-	}
-	dst := &image.Alpha{Pix: s.scratch[:w*h], Stride: w, Rect: image.Rect(0, 0, w, h)}
-	clear(dst.Pix)
-	r.Draw(dst, dst.Rect, image.Opaque, image.Point{})
 	a := &s.Atlas
-	for row := range h {
-		copy(a.Pix[(ay+row)*a.W+ax:], dst.Pix[row*w:(row+1)*w])
+	row := bm.W * 4
+	for y := range bm.H {
+		copy(a.Pix[((ay+y)*a.W+ax)*4:], bm.Pix[y*row:(y+1)*row])
 	}
-	a.MarkDirty(render.Rect{X: float32(ax), Y: float32(ay), W: float32(w), H: float32(h)})
-	return glyphSlot{x: ax, y: ay, w: w, h: h, left: left, top: top}, true
+	a.MarkDirty(render.Rect{X: float32(ax), Y: float32(ay), W: float32(bm.W), H: float32(bm.H)})
+	return glyphSlot{x: ax, y: ay, w: bm.W, h: bm.H, left: bm.Left, top: bm.Top}, true
 }
 
 // shelfPacker packs rectangles in rows ("shelves") of similar height.

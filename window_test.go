@@ -54,7 +54,7 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, root *El) *harness {
-	testTextOnce.Do(func() { testText = text.New(1024) })
+	testTextOnce.Do(func() { testText = text.New(1024, nil) })
 	sys := &fakeSys{}
 	app := &App{sys: sys, text: testText}
 	w := &Window{app: app, theme: &DarkTheme, events: make(chan Event, 256), title: "test", scale: 1}

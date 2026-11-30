@@ -78,6 +78,7 @@ gopu (public)    El trees · Style · widgets · theme · window chrome
                  retained nodes: reconcile → restyle → layout → paint
 internal/layout  flexbox + grid (taffy port from puddle), physical pixels
 internal/text    shaping + fallback (go-text), glyph raster, atlas packing
+internal/text/freetype   FreeType rasterizer with fontconfig settings (cgo)
 internal/render  List of Quad / Shadow / Glyph primitives + clips, Atlas
 internal/gpu/gles   GLES 3 instanced pipelines, SDF shaders
 internal/platform   backend-neutral events, Window interface, Frame
@@ -130,9 +131,32 @@ desktop.
 `internal/text` shapes each line with HarfBuzz (go-text), splitting runs
 by script and by which system font covers each rune (fontscan, which
 indexes system fonts on first run and caches the index in
-`~/.cache/fontscan`). Outlines are rasterized with `x/image/vector` into a
-2048² shelf-packed atlas. When the atlas fills, glyphs are dropped for that
-frame, and the atlas is cleared and repacked on the next.
+`~/.cache/fontscan`). Glyphs go into a 2048² shelf-packed RGBA atlas at
+four horizontal subpixel offsets. When the atlas fills, glyphs are dropped
+for that frame, and the atlas is cleared and repacked on the next.
+
+Rasterizing is pluggable (`text.Rasterizer`):
+- **FreeType** (`internal/text/freetype`, cgo, the default): it renders
+  with the desktop's own fontconfig settings (antialiasing, hinting and
+  hint style, subpixel order, LCD filter), loading the same font files
+  go-text chose, so text matches other applications. `GOPU_TEXT=gray` or
+  `lcd` forces a mode.
+- **Built-in** (`x/image/vector`, pure Go, unhinted grayscale): used with
+  `GOPU_TEXT=vector`, when FreeType can't start, and for any glyph
+  FreeType can't draw.
+
+Subpixel (LCD) glyphs carry red, green and blue coverage. GLES 3 has no
+dual-source blending, so the renderer draws subpixel glyph batches four
+times, with writes masked to one channel each (R, G, B, then alpha).
+Subpixel text needs an opaque background and an unscaled surface; gopu
+renders at the native buffer size, so the second holds.
+
+Two small corrections apply to every rasterizer:
+- **Light text:** blending happens in sRGB space, which thins light text
+  on dark backgrounds. Coverage is raised to a power below 1 (0.6 for
+  white), scaled by the text's luminance.
+- **Monospace:** faces whose `iMW. 0` share an advance get whole-pixel
+  advances, so every glyph renders at the same subpixel phase.
 
 ### Windows (Wayland)
 
@@ -201,6 +225,9 @@ Done:
       `Placeholder`, and `TextChanged`/`Submit` events. A late echo from
       the app never clobbers newer typing
 - [x] Clipboard: copy, cut and paste via wl_data_device
+- [x] Text quality: FreeType rendering with the desktop's fontconfig
+      settings (including subpixel LCD), a light-text coverage
+      correction, whole-pixel monospace advances, and `Theme.Font`
 - [x] `El.Titlebar`: app content in the title bar; its empty parts still
       move the window
 - [x] Headless tests: `window_test.go` drives the real
@@ -261,6 +288,7 @@ events.go, theme.go, widgets.go
 cmd/gopu-demo/          milestone 1 demo
 internal/layout/        flex + grid (from puddle)
 internal/text/          shaping, rasterization, atlas
+internal/text/freetype/ FreeType + fontconfig rasterizer
 internal/render/        primitives and draw list
 internal/gpu/gles/      OpenGL ES 3 renderer
 internal/platform/      backend-neutral types

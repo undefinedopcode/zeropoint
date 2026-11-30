@@ -164,6 +164,10 @@ void main() {
 
 const glyphFrag = fragCommon + `
 uniform sampler2D uAtlas;
+// -1: grayscale glyphs, one pass using A. 0-2: one pass per color channel
+// for subpixel glyphs (writes are masked to that channel). 3: the pass
+// for the framebuffer's alpha.
+uniform int uChannel;
 in vec2 vPos, vUV;
 flat in vec4 vColor, vClip, vParams;
 out vec4 fragColor;
@@ -178,10 +182,14 @@ const float lightTextGamma = 0.6;
 
 void main() {
 	// Glyphs are placed on whole pixels, so each fragment maps to one texel.
-	float cov = texelFetch(uAtlas, ivec2(vUV), 0).r;
+	vec4 cov4 = texelFetch(uAtlas, ivec2(vUV), 0);
 	vec3 straight = vColor.rgb / max(vColor.a, 1e-4);
 	float luma = dot(straight, vec3(0.2126, 0.7152, 0.0722));
-	cov = pow(cov, mix(1.0, lightTextGamma, luma));
-	fragColor = vColor * cov * clipAlpha(vPos, vClip, vParams.x);
+	cov4 = pow(cov4, vec4(mix(1.0, lightTextGamma, luma)));
+	float clip = clipAlpha(vPos, vClip, vParams.x);
+	float cov = uChannel < 0 || uChannel == 3 ? cov4.a : cov4[uChannel];
+	// vColor is premultiplied; with one coverage value per pass this is
+	// the usual premultiplied output, and the mask keeps the channel.
+	fragColor = vColor * cov * clip;
 }
 `

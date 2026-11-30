@@ -142,9 +142,13 @@ func view(s *state) *gopu.El {
 
 func main() {
 	font := flag.String("font", "", `UI font family, e.g. "SF Pro Text" (default: the system's sans-serif)`)
+	size := flag.Float64("font-size", 0, "UI font size in pixels (11pt is 14.67px at 96 DPI)")
 	flag.Parse()
 	if *font != "" {
 		t.Font = *font
+	}
+	if *size > 0 {
+		t.FontSize = float32(*size)
 	}
 	app, err := gopu.NewApp()
 	if err != nil {
