@@ -257,6 +257,17 @@ type TerminalTitle struct {
 // TerminalExited reports that a terminal's program has ended.
 type TerminalExited struct{ ID string }
 
+// TerminalActivity reports output in a terminal that's hidden (itself or
+// an ancestor): once each time it's hidden, for an app's unseen-output
+// mark on a background tab.
+type TerminalActivity struct{ ID string }
+
+func (TerminalActivity) isEvent() {}
+
+// activityGrace is how long after a terminal joins the window its output
+// isn't reported as activity: a shell starting isn't news.
+const activityGrace = 2 * time.Second
+
 func (TerminalTitle) isEvent()  {}
 func (TerminalExited) isEvent() {}
 
@@ -332,6 +343,9 @@ type termState struct {
 	search  TermSearch
 	bellAt  time.Time // the visual bell rang
 	synced  bool      // syncTerminal ran this frame
+
+	born   time.Time // when the terminal joined the window
+	active bool      // TerminalActivity was sent while it's been hidden
 }
 
 type termRow struct {
@@ -354,7 +368,7 @@ type fitVal struct {
 
 func (n *node) termState(c *frameCtx) *termState {
 	if n.term == nil || n.term.eng != n.el.term {
-		n.term = &termState{eng: n.el.term, blinkAt: [2]int{-1, -1}}
+		n.term = &termState{eng: n.el.term, blinkAt: [2]int{-1, -1}, born: c.now}
 		if n.term.eng != nil && c.win != nil {
 			n.term.eng.Notify(c.win.wakeTerm)
 		}
@@ -1350,6 +1364,14 @@ func (n *node) syncTerminal(c *frameCtx) {
 	if changed {
 		ts.gen++
 	}
+	// Output in a hidden terminal is reported once each time it's hidden
+	// (not in its first moments, while a shell starts).
+	if !n.termHidden {
+		ts.active = false
+	} else if changed && !ts.active && c.now.Sub(ts.born) > activityGrace && c.win != nil && n.el.id != "" {
+		ts.active = true
+		c.win.emit(TerminalActivity{ID: n.el.id})
+	}
 	n.termEffects(c)
 	if sc.Search != ts.search {
 		ts.search = sc.Search
@@ -1376,12 +1398,23 @@ func (n *node) syncTerminal(c *frameCtx) {
 func (w *Window) syncTerms(c *frameCtx) {
 	if w.termsStale {
 		w.terms = w.terms[:0]
-		w.tree.walk(func(n *node) bool {
+		var visit func(n *node, hidden bool)
+		visit = func(n *node, hidden bool) {
+			hidden = hidden || n.el.style.Hidden
 			if n.el.role == roleTerminal && n.el.term != nil {
+				n.termHidden = hidden
 				w.terms = append(w.terms, n)
 			}
-			return true
-		})
+			for _, k := range n.kids {
+				visit(k, hidden)
+			}
+			if n.pop != nil {
+				visit(n.pop, hidden)
+			}
+		}
+		if w.tree != nil {
+			visit(w.tree, false)
+		}
 		w.termsStale = false
 	}
 	for _, n := range w.terms {

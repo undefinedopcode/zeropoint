@@ -16,9 +16,10 @@ import (
 // (matched by position and Key) and carries interaction, animation and
 // widget state, the layout node and the last painted rectangle.
 type node struct {
-	el    *El
-	kids  []*node
-	fresh bool // created by the last reconcile; Enter styles not yet applied
+	termHidden bool // a terminal that's hidden, or under a hidden element (syncTerms)
+	el         *El
+	kids       []*node
+	fresh      bool // created by the last reconcile; Enter styles not yet applied
 
 	hovered, active, focused bool
 

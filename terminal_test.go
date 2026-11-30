@@ -898,3 +898,38 @@ func TestHiddenTerminalColors(t *testing.T) {
 		t.Fatalf("hidden terminal colors %+v", ft.colors)
 	}
 }
+
+func TestTerminalActivity(t *testing.T) {
+	ft := &fakeTerm{cols: 10, rows: 2}
+	view := func(hidden bool) *El {
+		return Stack(Col(Terminal(&DarkTheme, "term", ft)).Hidden(hidden)) // hidden by an ancestor
+	}
+	h := newHarness(t, view(true))
+	ft.lines, ft.dirty = []string{"out 1"}, true
+	h.frame() // in the grace period: a shell starting
+	if a := only[TerminalActivity](h.events()); len(a) != 0 {
+		t.Fatalf("activity while starting: %+v", a)
+	}
+	h.now = h.now.Add(activityGrace)
+	ft.lines, ft.dirty = []string{"out"}, true
+	h.w.termWake.Store(true)
+	h.frame()
+	ft.lines, ft.dirty = []string{"out 2"}, true
+	h.frame()
+	if a := only[TerminalActivity](h.events()); len(a) != 1 || a[0].ID != "term" {
+		t.Fatalf("hidden output: %+v, want one", a)
+	}
+	// Shown, then hidden again: reported again.
+	h.show(view(false))
+	ft.lines, ft.dirty = []string{"out 3"}, true
+	h.frame()
+	if a := only[TerminalActivity](h.events()); len(a) != 0 {
+		t.Fatalf("visible output reported: %+v", a)
+	}
+	h.show(view(true))
+	ft.lines, ft.dirty = []string{"out 4"}, true
+	h.frame()
+	if a := only[TerminalActivity](h.events()); len(a) != 1 {
+		t.Fatalf("hidden again: %+v", a)
+	}
+}
