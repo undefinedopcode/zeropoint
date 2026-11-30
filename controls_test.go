@@ -720,3 +720,39 @@ func textOf(n *node) string {
 	})
 	return strings.Join(parts, " ")
 }
+
+func TestLongSelectScrolls(t *testing.T) {
+	th := &DarkTheme
+	var opts []Option
+	for i := range 30 {
+		opts = append(opts, Option{Value: fmt.Sprint(i), Label: fmt.Sprint("Option ", i)})
+	}
+	opts[0].Value = "" // an option whose value is empty ("Inherit")
+	h := newHarness(t, Col(Select(th, "s", opts, "25")).Align(Start))
+	sel := h.node("s")
+	h.click(sel)
+	h.frame()
+	chosen := h.node("s\x0025")
+	if h.w.focus != chosen {
+		t.Fatalf("focus %v, want option 25", h.w.focus)
+	}
+	var sc *node
+	sel.pop.walk(func(n *node) bool {
+		if n.el.role == roleScroll {
+			sc = n
+		}
+		return sc == nil
+	})
+	if sc == nil || sc.viewH >= sc.contentH {
+		t.Fatalf("no scrolling list: %+v", sc)
+	}
+	// The chosen option was scrolled into view.
+	if top := chosen.abs.Y - sc.abs.Y; sc.sy.to <= 0 || top < 0 || top+chosen.abs.H > sc.viewH {
+		t.Fatalf("option 25 at %v in a view of %v (scrolled %v)", top, sc.viewH, sc.sy.to)
+	}
+	h.key(KeyDown, "", 0)
+	h.key(KeyEnter, "", 0)
+	if got := only[Selected](h.events()); len(got) != 1 || got[0].Value != "26" {
+		t.Fatalf("down, enter: %+v", got)
+	}
+}

@@ -75,6 +75,7 @@ type Window struct {
 	focusWanted   bool       // under mu
 	focusTo       string     // the Focus to apply after the next reconcile
 	focusPending  bool
+	revealNext    *node // to scroll into view after the next layout
 	closing       bool
 
 	// Event loop state.
@@ -503,6 +504,19 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.animating = w.animating || ctx.wantFrame
 
 	w.revealTabs()
+	if n := w.revealNext; n != nil {
+		// A popover's content may be laid out a frame later, in its own
+		// surface: wait for that.
+		switch path := pathTo(w.tree, n); {
+		case path == nil:
+			w.revealNext = nil
+		case n.abs.H > 0 && !slices.ContainsFunc(path, func(s *node) bool { return s.el.role == roleScroll && s.viewH <= 0 }):
+			w.revealNext = nil
+			w.reveal(n)
+		default:
+			w.dirty = true
+		}
+	}
 	in := [4]int{0, 0, surfW, surfH}
 	if w.floating() {
 		in = [4]int{m - resizeBand, m - resizeBand, w.width + 2*resizeBand, w.height + 2*resizeBand}

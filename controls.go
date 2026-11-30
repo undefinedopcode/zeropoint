@@ -156,9 +156,11 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 }
 
 // selectMenu is a Select's popover: its options, the chosen one ticked.
+// A long list scrolls.
 func selectMenu(e *El) *El {
 	t := e.theme
 	menu := Menu(t)
+	var rows []*El
 	for _, o := range e.options {
 		tick := Icon(IconCheck, 14).Fg(t.Accent)
 		if o.Value != e.optValue {
@@ -181,7 +183,14 @@ func selectMenu(e *El) *El {
 		if e.selectAs != "" {
 			row.optOf = e.selectAs
 		}
-		menu.Kids(row)
+		rows = append(rows, row)
+	}
+	const most = 12 // options shown before the list scrolls
+	if len(rows) > most {
+		list := Col(rows...).Gap(1)
+		menu.Kids(Scroll(list).MaxH(Px(most * (t.FontSize*1.35 + 11))))
+	} else {
+		menu.Kids(rows...)
 	}
 	return menu.widget("select-menu")
 }
@@ -423,9 +432,10 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 	case roleOption:
 		if a := w.selectOf(f); a != nil {
 			if o, ok := w.typeahead(a, text); ok {
-				for _, k := range a.pop.kids {
+				for _, k := range menuOptions(a.pop) {
 					if k.el.optValue == o.Value {
 						w.setFocus(k)
+						w.reveal(k)
 					}
 				}
 				return true
@@ -455,6 +465,7 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 				if j := i + d; j >= 0 && j < len(group.kids) && group.kids[j].el.role == roleOption {
 					next := group.kids[j]
 					w.setFocus(next)
+					w.reveal(next) // in a long Select's menu
 					w.emit(Selected{ID: e.optOf, Value: next.el.optValue})
 				}
 				return true
@@ -599,14 +610,29 @@ func (w *Window) focusChosen() {
 	w.tree.walk(func(n *node) bool {
 		if n.el.role == roleSelect && n.selFocus && n.pop != nil {
 			n.selFocus = false
-			for _, k := range n.pop.kids {
+			for _, k := range menuOptions(n.pop) {
 				if k.el.optValue == n.el.optValue {
 					w.setFocus(k)
+					w.revealNext = k // once it's laid out
 				}
 			}
 		}
 		return true
 	})
+}
+
+// menuOptions are the options in a Select's menu (in its scroll, if it
+// has one).
+func menuOptions(menu *node) []*node {
+	var out []*node
+	menu.walk(func(n *node) bool {
+		if n.el.role == roleOption {
+			out = append(out, n)
+			return false
+		}
+		return true
+	})
+	return out
 }
 
 // dismissSelect closes a Select's menu in place of sending Dismiss; it
