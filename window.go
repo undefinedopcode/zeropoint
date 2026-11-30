@@ -49,6 +49,8 @@ type Window struct {
 	// Style sheet: set from the app (pendingSheet), compiled for the
 	// window's theme in the UI loop.
 	termWake      atomic.Bool // a terminal has output to show
+	terms         []*node     // the terminals in the tree (syncTerms)
+	termsStale    bool
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
 	sheet         *compiledSheet
@@ -400,7 +402,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 
 	if w.treeDirty {
 		w.tree = reconcile(w.tree, w.chrome())
-		w.treeDirty, w.styleDirty = false, true
+		w.treeDirty, w.styleDirty, w.termsStale = false, true, true
 		w.fixFocus()
 		w.focusChosen()
 		w.tabsChanged = true
@@ -434,6 +436,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.styleDirty = false
 	}
 
+	w.syncTerms(ctx)
 	a.text.BeginFrame()
 	w.list.Reset()
 	w.tree.paint(&w.list, ctx, 0, 0, 1)

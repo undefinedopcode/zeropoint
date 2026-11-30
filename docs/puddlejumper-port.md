@@ -49,7 +49,7 @@ and focus behaviour. "Core" means it needs new code below the element tree.
 | Colour picker | scheme editor's 18 swatches | **done**: `ColorPicker`, `ColorWell` (`picker.go`) | saturation/value square and hue bar from linear fades (`FadeToward`), a hex field, swatches; `ColorChanged` (Final on release); keeps the hue through greys. `ParseHex`, `Color.Hex`, `HSV` |
 | Status bar with links | screenshot "Save…", project file notice | **done**: `Link` | a new `Underline` text style |
 | Image | kitty graphics, scheme previews, about logo | **done**: `Image`, `ImageData` (`image.go`); `render.Image` (`KindImage`) | GL textures cached per source and re-uploaded on `Set`, mipmapped, dropped after 120 unused frames; source sub-rectangles (for kitty); `FitContain`/`FitCover`/`FitFill`; keeps the aspect ratio given one side; `Radius` rounds it |
-| Live preview of another element | sidebar thumbnails of every tab, hidden ones too | none | **core** (§2) |
+| Live preview of another element | sidebar thumbnails of every tab, hidden ones too | `TerminalPreview` | **done** (§2) |
 | Frameless rounded popups with shadows | palette, prompts | done (popovers, `Modal`, box shadows) | — |
 | Tooltips | everywhere | done (`Tooltip`) | rich text not needed beyond two lines |
 | Text area (YAML editor) | Save Workspace As | `TextArea` | done (monospace via `Mono`) |
@@ -65,13 +65,16 @@ fontconfig's list of fixed-pitch families from the text system: small.
   a destination rect, opacity and clip. The GLES backend needs a texture
   cache with eviction. It serves kitty graphics, an `Image` element, and
   thumbnails if those are textures.
-- **Live previews.** A sidebar card shows its tab's panes, scaled down, for
-  hidden tabs as well. In zeropoint the cheapest route draws the terminal
-  grid again: a `Terminal` can paint its cached rows at any scale, since it
-  is quads and glyphs. A `TerminalPreview(engine)` element can reuse the
-  same `TermScreen` at 0.2× with no offscreen pass. A smaller glyph size
-  does mean more glyphs in the atlas. A general "mirror this subtree" via
-  render-to-texture can wait.
+- **Live previews** — **done**. `TerminalPreview(theme, engine)` is a live
+  thumbnail of the `Terminal` showing that engine in the same window, hidden
+  or not. It reads the terminal's screen, so it does no engine work and
+  resizes nothing. It draws a minimap: backgrounds as they are, text as bars
+  in its colours, images scaled, and the margin in a full-screen program's
+  background. At thumbnail size glyphs would be unreadable and fill the
+  atlas. It rebuilds only when the screen changes. Every terminal in the
+  tree now syncs each frame before painting, whether it's shown or not, so
+  one in a hidden tab still reports its bell, notifications, title and exit.
+  A general "mirror this subtree" through render-to-texture can wait.
 - **Edge fade on scroll containers** (tab strip): a per-quad gradient mask,
   or a gradient quad in the background colour over the edge. The second is
   enough when the background is flat.

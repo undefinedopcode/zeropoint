@@ -50,8 +50,9 @@ type node struct {
 	barHeld  bool
 	autoDone bool // an AutoFocus element has taken focus
 	// Input.
-	edit *textEdit
-	term *termState // Terminal
+	edit    *textEdit
+	term    *termState    // Terminal
+	preview *previewState // TerminalPreview
 	// Popover: the attached overlay's tree.
 	pop *node
 	// Controls: a Select's menu; the value a slider or number input shows
@@ -658,6 +659,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		n.paintInput(l, c, content, op)
 	case n.el.role == roleTerminal:
 		n.paintTerminal(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
+	case n.el.termPreview != nil:
+		n.paintPreview(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.canvas != nil:
 		n.paintCanvas(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	}

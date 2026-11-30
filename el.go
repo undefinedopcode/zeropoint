@@ -68,6 +68,7 @@ type El struct {
 	fit            ImageFit
 	canvas         func(*Painter)
 	term           TermEngine
+	termPreview    TermEngine // TerminalPreview
 	termBar        TermBar
 	termBlink      TermBlink
 	termFlash      bool // VisualBell

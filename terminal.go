@@ -286,6 +286,11 @@ func Terminal(t *Theme, id string, engine TermEngine) *El {
 type termState struct {
 	eng    TermEngine
 	screen TermScreen
+	// rowDirty is the rows changed since they were last drawn (the
+	// screen's Dirty flags, moved here as each sync takes them); gen
+	// counts syncs that changed something, for previews.
+	rowDirty []bool
+	gen      uint64
 
 	// Cell metrics, physical pixels, for metricsKey.
 	metricsKey   text.Style
@@ -326,6 +331,7 @@ type termState struct {
 	link    termLink // the link under the pointer, Ctrl held
 	search  TermSearch
 	bellAt  time.Time // the visual bell rang
+	synced  bool      // syncTerminal ran this frame
 }
 
 type termRow struct {
@@ -501,14 +507,17 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	// The grid and the engine's size.
 	cols := max(1, int(content.W/ts.cellW))
 	rows := max(1, int(content.H/ts.cellH))
+	resync := false
 	if cols != ts.cols || rows != ts.rows {
 		ts.cols, ts.rows = cols, rows
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
+		resync = true
 	}
 	if colors := n.termColors(); colors != ts.colors {
 		ts.colors = colors
 		ts.eng.SetColors(colors)
 		ts.invalidate()
+		resync = true
 	}
 	sel := Color{}
 	if cs := n.el.termScheme; cs != nil {
@@ -524,26 +533,10 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		ts.eng.Focus(focused)
 	}
 	sc := &ts.screen
-	ts.eng.Update(sc)
-	n.termEffects(c)
-	if sc.Search != ts.search {
-		ts.search = sc.Search
-		if c.win != nil && n.el.id != "" {
-			c.win.emit(TerminalSearch{ID: n.el.id, TermSearch: sc.Search})
-		}
+	if resync || !ts.synced {
+		n.syncTerminal(c)
 	}
-	if sc.Title != ts.title {
-		ts.title = sc.Title
-		if c.win != nil && n.el.id != "" {
-			c.win.emit(TerminalTitle{ID: n.el.id, Title: sc.Title})
-		}
-	}
-	if sc.Exited && !ts.exited {
-		ts.exited = true
-		if c.win != nil && n.el.id != "" {
-			c.win.emit(TerminalExited{ID: n.el.id})
-		}
-	}
+	ts.synced = false
 	if sc.Rows == 0 || sc.Cols == 0 {
 		return
 	}
@@ -555,9 +548,9 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		ts.invalidate()
 	}
 	for y := range sc.Rows {
-		if sc.Dirty[y] {
+		if ts.rowDirty[y] {
 			ts.rowCache[y].valid = false
-			sc.Dirty[y] = false
+			ts.rowDirty[y] = false
 		}
 		if !ts.rowCache[y].valid {
 			ts.buildRow(c, y)
@@ -1317,4 +1310,84 @@ func joinCells(cells []TermCell) string {
 		tail = c.Attrs&TermWide != 0
 	}
 	return strings.TrimRight(sb.String(), " ")
+}
+
+// syncTerminal brings a terminal's screen up to date from its engine and
+// sends its events (effects, search, title, exit). Every terminal in the
+// tree syncs each frame before painting, shown or not, so one in a hidden
+// tab still reports its bell, notifications and exit (and previews of it
+// stay current).
+func (n *node) syncTerminal(c *frameCtx) {
+	ts := n.termState(c)
+	if ts.eng == nil {
+		return
+	}
+	sc := &ts.screen
+	rows, cols := sc.Rows, sc.Cols
+	ts.eng.Update(sc)
+	ts.synced = true
+	changed := rows != sc.Rows || cols != sc.Cols
+	if len(ts.rowDirty) != sc.Rows {
+		ts.rowDirty = make([]bool, sc.Rows)
+		for y := range ts.rowDirty {
+			ts.rowDirty[y] = true
+		}
+		changed = true
+	}
+	for y := range min(sc.Rows, len(sc.Dirty)) {
+		if sc.Dirty[y] {
+			ts.rowDirty[y], sc.Dirty[y] = true, false
+			changed = true
+		}
+	}
+	if changed {
+		ts.gen++
+	}
+	n.termEffects(c)
+	if sc.Search != ts.search {
+		ts.search = sc.Search
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalSearch{ID: n.el.id, TermSearch: sc.Search})
+		}
+	}
+	if sc.Title != ts.title {
+		ts.title = sc.Title
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalTitle{ID: n.el.id, Title: sc.Title})
+		}
+	}
+	if sc.Exited && !ts.exited {
+		ts.exited = true
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalExited{ID: n.el.id})
+		}
+	}
+}
+
+// syncTerms syncs every terminal in the tree (the list is remade when the
+// tree changes).
+func (w *Window) syncTerms(c *frameCtx) {
+	if w.termsStale {
+		w.terms = w.terms[:0]
+		w.tree.walk(func(n *node) bool {
+			if n.el.role == roleTerminal && n.el.term != nil {
+				w.terms = append(w.terms, n)
+			}
+			return true
+		})
+		w.termsStale = false
+	}
+	for _, n := range w.terms {
+		n.syncTerminal(c)
+	}
+}
+
+// termNode is the terminal in the tree showing eng, if any.
+func (w *Window) termNode(eng TermEngine) *node {
+	for _, n := range w.terms {
+		if n.el.term == eng {
+			return n
+		}
+	}
+	return nil
 }

@@ -824,3 +824,67 @@ func TestTerminalMarginAndPaste(t *testing.T) {
 		t.Fatalf("held back %+v", p)
 	}
 }
+
+func TestTerminalHiddenAndPreview(t *testing.T) {
+	ft := &fakeTerm{cols: 20, rows: 4, lines: []string{"hello world", "", "x"}, fg: Hex("#c0c0c0"), bg: Hex("#101820"), dirty: true}
+	view := func(hidden bool) *El {
+		return Col(
+			Terminal(&DarkTheme, "term", ft).W(Px(200)).H(Px(80)).Hidden(hidden),
+			TerminalPreview(&DarkTheme, ft).ID("pv").W(Px(100)).H(Px(40)),
+		).Align(Start)
+	}
+	h := newHarness(t, view(true))
+	h.frame()
+	h.events()
+
+	// Hidden, it still reports.
+	ft.title = "vim"
+	ft.effects = []TermEffect{TerminalBell{}}
+	h.w.dirty = true
+	h.frame()
+	evs := h.events()
+	if ti := only[TerminalTitle](evs); len(ti) != 1 || ti[0].Title != "vim" || len(only[TerminalBell](evs)) != 1 {
+		t.Fatalf("hidden terminal events %v", evs)
+	}
+
+	// The preview draws text bars in the text color, and only reads.
+	resizes := ft.cellW
+	fg := ft.fg.WithAlpha(0.8).r()
+	bars := func() (n int) {
+		pv := h.node("pv")
+		for _, q := range h.w.list.Quads {
+			if q.Fill == fg && pv.abs.X <= q.Rect.X && q.Rect.X+q.Rect.W <= pv.abs.X+pv.abs.W+0.01 {
+				n++
+			}
+		}
+		return n
+	}
+	if n := bars(); n != 2 { // "hello world" joined, and "x"
+		t.Fatalf("%d bars", n)
+	}
+	updates := ft.updates
+	h.w.dirty = true
+	h.frame()
+	if ft.updates != updates+1 || ft.cellW != resizes {
+		t.Fatalf("updates %d → %d, cell width %v → %v", updates, ft.updates, resizes, ft.cellW)
+	}
+
+	// New text: the preview follows.
+	ft.lines = []string{"hello world", "one two", "x"}
+	ft.dirty = true
+	h.w.dirty = true
+	h.frame()
+	if n := bars(); n != 3 {
+		t.Fatalf("%d bars after output", n)
+	}
+
+	// Shown, the Terminal draws its rows once (no double update).
+	h.show(view(false))
+	h.frame()
+	updates = ft.updates
+	h.w.dirty = true
+	h.frame()
+	if ft.updates != updates+1 {
+		t.Fatalf("updates per frame %d", ft.updates-updates)
+	}
+}
