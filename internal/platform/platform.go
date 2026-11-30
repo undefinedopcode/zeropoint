@@ -218,6 +218,36 @@ type IMEEvent struct {
 	PreeditCursor             int
 }
 
+// DropKind is what a drag offers that the window can take.
+type DropKind int
+
+const (
+	DropNone  DropKind = iota
+	DropFiles          // text/uri-list
+	DropText
+)
+
+// DropPhase is where a drag is.
+type DropPhase int
+
+const (
+	DropEnter DropPhase = iota + 1
+	DropMove
+	DropLeave
+	DropDone // dropped: Data has what was dropped
+)
+
+// DropEvent is a drag from another app over the window, and its drop.
+// X, Y are in surface coordinates (Enter and Move). Data is the dropped
+// text, or for files their URI list (Done).
+type DropEvent struct {
+	Phase DropPhase
+	Kind  DropKind
+	X, Y  float32
+	Data  string
+}
+
+func (DropEvent) isEvent()           {}
 func (TextInputFocusEvent) isEvent() {}
 func (IMEEvent) isEvent()            {}
 

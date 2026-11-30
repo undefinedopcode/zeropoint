@@ -193,6 +193,14 @@ func (d *Display) translate(ev *C.gp_event) {
 		d.deliver(id, platform.PopupDoneEvent{})
 	case C.GP_EV_TEXT_INPUT_ENTER, C.GP_EV_TEXT_INPUT_LEAVE:
 		d.deliver(id, platform.TextInputFocusEvent{In: ev._type == C.GP_EV_TEXT_INPUT_ENTER})
+	case C.GP_EV_DND:
+		x, y := pos()
+		e := platform.DropEvent{Phase: platform.DropPhase(ev.u0), Kind: platform.DropKind(ev.i0), X: x, Y: y}
+		if ev.s0 != nil {
+			e.Data = C.GoString(ev.s0)
+			C.free(unsafe.Pointer(ev.s0))
+		}
+		d.deliver(id, e)
 	case C.GP_EV_IME:
 		e := platform.IMEEvent{
 			DeleteBefore: int(ev.u0), DeleteAfter: int(ev.u1),

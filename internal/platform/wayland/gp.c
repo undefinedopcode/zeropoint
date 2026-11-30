@@ -79,6 +79,8 @@ struct gp_display {
 	struct wl_data_device *data_device;
 	struct wl_data_offer *selection_offer; // the clipboard, when another client owns it
 	struct wl_data_offer *dnd_offer;
+	gp_window *dnd_window; // the window a drag is over
+	int dnd_kind;          // GP_DND_FILES or GP_DND_TEXT: what it offers that we take
 	struct wl_data_source *source; // the clipboard, when we own it
 	// The primary selection (middle-click paste), when the compositor has it.
 	struct zwp_primary_selection_device_manager_v1 *primary_manager;
@@ -506,8 +508,10 @@ static const struct wl_seat_listener seat_listener = {.capabilities = seat_capab
 // ------------------------------------------------------------- clipboard --
 
 typedef struct {
-	int utf8, plain;
+	int utf8, plain, uris;
 } offer_info;
+
+static char *read_all(gp_display *d, int fd, int *len);
 
 static const char *text_mimes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"};
 
@@ -517,6 +521,8 @@ static void offer_offer(void *data, struct wl_data_offer *o, const char *mime) {
 		info->utf8 = 1;
 	} else if (strcmp(mime, "text/plain") == 0 || strcmp(mime, "TEXT") == 0 || strcmp(mime, "STRING") == 0) {
 		info->plain = 1;
+	} else if (strcmp(mime, "text/uri-list") == 0) {
+		info->uris = 1;
 	}
 }
 static void offer_actions(void *data, struct wl_data_offer *o, uint32_t actions) {}
@@ -534,19 +540,71 @@ static void destroy_offer(struct wl_data_offer *o) {
 static void device_data_offer(void *data, struct wl_data_device *dev, struct wl_data_offer *o) {
 	wl_data_offer_add_listener(o, &offer_listener, calloc(1, sizeof(offer_info)));
 }
+// Drag and drop, receiving: files (text/uri-list) or text, copied.
+static const char *dnd_mime(int kind, offer_info *info) {
+	if (kind == GP_DND_FILES) return "text/uri-list";
+	return info->utf8 ? "text/plain;charset=utf-8" : "text/plain";
+}
+static void push_dnd(gp_display *d, int what, double x, double y) {
+	if (!d->dnd_window) return;
+	gp_event *ev = push(d, GP_EV_DND, d->dnd_window);
+	ev->u0 = what, ev->i0 = d->dnd_kind, ev->d0 = x, ev->d1 = y;
+}
 static void device_enter(void *data, struct wl_data_device *dev, uint32_t serial, struct wl_surface *s,
                          wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
 	gp_display *d = data;
-	destroy_offer(d->dnd_offer);
-	d->dnd_offer = o; // drag and drop isn't supported yet: never accepted
+	if (d->dnd_offer != o) destroy_offer(d->dnd_offer);
+	d->dnd_offer = o;
+	d->dnd_window = window_of(d, s);
+	d->dnd_kind = 0;
+	offer_info *info = o ? wl_data_offer_get_user_data(o) : NULL;
+	if (info && info->uris) {
+		d->dnd_kind = GP_DND_FILES;
+	} else if (info && (info->utf8 || info->plain)) {
+		d->dnd_kind = GP_DND_TEXT;
+	}
+	if (!o || !d->dnd_window) return;
+	if (d->dnd_kind) {
+		wl_data_offer_accept(o, serial, dnd_mime(d->dnd_kind, info));
+		if (wl_data_offer_get_version(o) >= 3) {
+			wl_data_offer_set_actions(o, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+		}
+	} else {
+		wl_data_offer_accept(o, serial, NULL);
+	}
+	push_dnd(d, GP_DND_ENTER, wl_fixed_to_double(x), wl_fixed_to_double(y));
 }
 static void device_leave(void *data, struct wl_data_device *dev) {
 	gp_display *d = data;
+	push_dnd(d, GP_DND_LEAVE, 0, 0);
 	destroy_offer(d->dnd_offer);
 	d->dnd_offer = NULL;
+	d->dnd_window = NULL;
 }
-static void device_motion(void *data, struct wl_data_device *dev, uint32_t time, wl_fixed_t x, wl_fixed_t y) {}
-static void device_drop(void *data, struct wl_data_device *dev) {}
+static void device_motion(void *data, struct wl_data_device *dev, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+	gp_display *d = data;
+	push_dnd(d, GP_DND_MOTION, wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static void device_drop(void *data, struct wl_data_device *dev) {
+	gp_display *d = data;
+	struct wl_data_offer *o = d->dnd_offer;
+	if (!o || !d->dnd_window || !d->dnd_kind) return;
+	offer_info *info = wl_data_offer_get_user_data(o);
+	int fds[2];
+	char *text = NULL;
+	int len = 0;
+	if (pipe2(fds, O_CLOEXEC) == 0) {
+		wl_data_offer_receive(o, dnd_mime(d->dnd_kind, info), fds[1]);
+		close(fds[1]);
+		text = read_all(d, fds[0], &len);
+	}
+	if (wl_data_offer_get_version(o) >= 3) wl_data_offer_finish(o);
+	gp_event *ev = push(d, GP_EV_DND, d->dnd_window);
+	ev->u0 = GP_DND_DROP, ev->i0 = d->dnd_kind, ev->s0 = text; // the receiver frees it
+	destroy_offer(o);
+	d->dnd_offer = NULL;
+	d->dnd_window = NULL; // a leave may follow: nothing to say then
+}
 static void device_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *o) {
 	gp_display *d = data;
 	if (d->selection_offer != o) {
@@ -1106,6 +1164,7 @@ void gp_window_destroy(gp_window *w) {
 	}
 	if (d->pointer_focus == w) d->pointer_focus = NULL;
 	if (d->keyboard_focus == w) d->keyboard_focus = NULL;
+	if (d->dnd_window == w) d->dnd_window = NULL;
 	if (w->egl_surface) {
 		if (eglGetCurrentSurface(EGL_DRAW) == w->egl_surface) {
 			eglMakeCurrent(d->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

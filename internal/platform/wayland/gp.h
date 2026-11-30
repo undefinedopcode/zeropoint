@@ -33,7 +33,13 @@ enum {
 	GP_EV_IME,            // s0 = preedit (i0,i1 = its cursor, bytes; -1 hides), s1 = commit text;
 	                      // u0,u1 = bytes to delete before/after the caret. s0 and s1 are
 	                      // malloc'd (or NULL) and the receiver frees them.
+	GP_EV_DND,            // u0 = GP_DND_*; i0 = GP_DND_FILES/TEXT (0: nothing we take);
+	                      // d0,d1 = position; s0 = the dropped data on GP_DND_DROP
+	                      // (malloc'd, or NULL; the receiver frees it)
 };
+
+enum { GP_DND_ENTER = 1, GP_DND_MOTION, GP_DND_LEAVE, GP_DND_DROP };
+enum { GP_DND_FILES = 1, GP_DND_TEXT = 2 };
 
 enum { GP_SIDE_BELOW, GP_SIDE_ABOVE, GP_SIDE_RIGHT, GP_SIDE_LEFT };
 

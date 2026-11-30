@@ -65,6 +65,8 @@ func (w *Window) handle(e platform.Event) {
 		w.dirty = true
 	case platform.IMEEvent:
 		w.ime(e)
+	case platform.DropEvent:
+		w.drop(e)
 	}
 }
 

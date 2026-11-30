@@ -50,6 +50,8 @@ type Window struct {
 	// window's theme in the UI loop.
 	termWake      atomic.Bool // a terminal has output to show
 	terms         []*node     // the terminals in the tree (syncTerms)
+	dropOver      *node       // the element a drag from another app is over
+	dropX, dropY  float32     // where, physical px
 	termsStale    bool
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
@@ -403,6 +405,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	if w.treeDirty {
 		w.tree = reconcile(w.tree, w.chrome())
 		w.treeDirty, w.styleDirty, w.termsStale = false, true, true
+		w.dropOver = nil // it may have gone; the next move finds it again
 		w.fixFocus()
 		w.focusChosen()
 		w.tabsChanged = true
@@ -445,6 +448,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	}
 	clear(w.popupWant)
 	w.paintOverlays(&w.list, ctx, now)
+	w.paintDrop(&w.list, ctx)
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame
 

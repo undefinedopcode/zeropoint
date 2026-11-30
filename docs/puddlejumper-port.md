@@ -78,10 +78,15 @@ fontconfig's list of fixed-pitch families from the text system: small.
 - **Edge fade on scroll containers** (tab strip): a per-quad gradient mask,
   or a gradient quad in the background colour over the edge. The second is
   enough when the background is flat.
-- **Drag and drop from other apps**: dropping files on a terminal types the
-  paths, or uploads them on Rex panes. Dropping themes on the gallery
-  imports them. Needs Wayland `wl_data_device` drag-and-drop (offers and
-  MIME types); clipboard support is already there.
+- **Drag and drop from other apps** — **done** (receiving). The Wayland
+  layer accepts `text/uri-list` or text, asks for a copy, and reads the
+  drop like a clipboard paste. `Droppable(DropFiles|DropText)` makes an
+  element a drop target: it's ringed in the accent colour while a drag is
+  over it, and gets `Dropped{ID, Files, Text, X, Y}`. File URIs become
+  paths. A `Terminal` takes drops itself, typing files as shell-quoted
+  paths (or the text) and taking focus; `DropPaste(false)` leaves them to
+  the app (Rex uploads). Dropping themes on the gallery is a `Droppable`
+  in the app. Dragging out of the app isn't supported.
 - **Clipboard images**: screenshots go to the clipboard as `image/png`.
   This is an extra MIME type on the existing clipboard source.
 - **Desktop notifications**: freedesktop `org.freedesktop.Notifications`
