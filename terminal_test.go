@@ -214,7 +214,7 @@ func TestTerminalFit(t *testing.T) {
 				span = 2
 			}
 			c := &frameCtx{text: testText}
-			v := ts.fit(c, cells[x].Text, false, span)
+			v := ts.fit(c, cells[x].Text, 0, span)
 			ink, ok := ts.ink(c, testText.Shape(cells[x].Text, v.st))
 			avail := ts.cellW * float32(span)
 			if !ok {

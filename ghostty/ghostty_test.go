@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -525,5 +527,115 @@ func TestPalette(t *testing.T) {
 	term.Update(&s)
 	if row := s.Row(0); row[1].Fg.Hex() != "#ff8080" || row[0].Fg.Hex() != "#cc0000" || row[2].Fg.A != 0 {
 		t.Fatalf("bold bright %s, plain %s, default %+v", row[1].Fg.Hex(), row[0].Fg.Hex(), row[2].Fg)
+	}
+}
+
+// pipeSource is a Source whose program is the test: it writes output to
+// out and reads input from in.
+type pipeSource struct {
+	outR  *io.PipeReader
+	out   *io.PipeWriter
+	in    chan []byte
+	mu    sync.Mutex
+	sizes [][4]int
+	code  int
+}
+
+func newPipeSource() *pipeSource {
+	r, w := io.Pipe()
+	return &pipeSource{outR: r, out: w, in: make(chan []byte, 16)}
+}
+
+func (p *pipeSource) Read(b []byte) (int, error) { return p.outR.Read(b) }
+func (p *pipeSource) Write(b []byte) (int, error) {
+	p.in <- append([]byte(nil), b...)
+	return len(b), nil
+}
+func (p *pipeSource) Resize(c, r, w, h int) error {
+	p.mu.Lock()
+	p.sizes = append(p.sizes, [4]int{c, r, w, h})
+	p.mu.Unlock()
+	return nil
+}
+func (p *pipeSource) Close() error  { return p.outR.Close() }
+func (p *pipeSource) ExitCode() int { return p.code }
+
+func TestSource(t *testing.T) {
+	src := newPipeSource()
+	term, err := Start(Options{Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(30, 4, 8, 16)
+	go src.out.Write([]byte("from \033[31mtmux\033[0m"))
+	var s zp.TermScreen
+	waitFor(t, term, &s, "output", func() bool { return rowText(&s, 0) == "from tmux" })
+	if term.Pid() != 0 || term.ForegroundPid() != 0 {
+		t.Fatal("a pid for a source")
+	}
+
+	term.Key(zp.TermKey{Key: 'x', Unshifted: 'x', Code: 45, Text: "x"})
+	select {
+	case b := <-src.in:
+		if string(b) != "x" {
+			t.Fatalf("input %q", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no input")
+	}
+
+	term.Resize(40, 10, 8, 16)
+	src.mu.Lock()
+	sizes := fmt.Sprint(src.sizes)
+	src.mu.Unlock()
+	if sizes != "[[30 4 240 64] [40 10 320 160]]" {
+		t.Fatalf("sizes %s", sizes)
+	}
+
+	// The program ends.
+	src.code = 3
+	src.out.Close()
+	waitFor(t, term, &s, "exit", func() bool { return s.Exited })
+	if code, ok := term.ExitCode(); !ok || code != 3 {
+		t.Fatalf("exit %d %v", code, ok)
+	}
+}
+
+func TestCwd(t *testing.T) {
+	dir := t.TempDir()
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", "cd " + dir + " && sleep 5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(20, 3, 8, 16)
+	deadline := time.Now().Add(3 * time.Second)
+	for term.Cwd() != dir {
+		if time.Now().After(deadline) {
+			t.Fatalf("cwd %q, want %q", term.Cwd(), dir)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestSourceReplies(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		src := newPipeSource()
+		term, err := Start(Options{Source: src, NoReplies: quiet})
+		if err != nil {
+			t.Fatal(err)
+		}
+		term.Resize(20, 3, 8, 16)
+		go src.out.Write([]byte("\033[c")) // primary device attributes
+		var got []byte
+		select {
+		case got = <-src.in:
+		case <-time.After(500 * time.Millisecond):
+		}
+		term.Close()
+		if quiet != (got == nil) {
+			t.Fatalf("NoReplies %v: reply %q", quiet, got)
+		}
 	}
 }

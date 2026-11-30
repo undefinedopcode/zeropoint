@@ -337,7 +337,7 @@ type termRow struct {
 
 type fitKey struct {
 	s    string
-	bold bool
+	face uint8 // bold 1, italic 2
 	span int8
 }
 
@@ -372,11 +372,13 @@ func (ts *termState) metrics(c *frameCtx, st text.Style, spacing float32) {
 	ts.line = max(1, float32(math.Floor(float64(ts.cellH/15))))
 	ts.primary = map[*font.Face]bool{}
 	for _, w := range []font.Weight{font.WeightNormal, font.WeightBold} {
-		pst := st
-		pst.Weight = w
-		for _, ln := range c.text.Shape("M", pst).Lines {
-			for _, g := range ln.Glyphs {
-				ts.primary[g.Face] = true
+		for _, it := range []bool{false, true} {
+			pst := st
+			pst.Weight, pst.Italic = w, it
+			for _, ln := range c.text.Shape("M", pst).Lines {
+				for _, g := range ln.Glyphs {
+					ts.primary[g.Face] = true
+				}
 			}
 		}
 	}
@@ -392,15 +394,23 @@ func (ts *termState) invalidate() {
 
 // fit finds how to draw s in span cells: the style (smaller, for a glyph
 // that doesn't fit) and the offset of its block from the cells' top left.
-func (ts *termState) fit(c *frameCtx, s string, bold bool, span int) fitVal {
-	k := fitKey{s, bold, int8(span)}
+func (ts *termState) fit(c *frameCtx, s string, attrs TermAttr, span int) fitVal {
+	var face uint8
+	if attrs&TermBold != 0 {
+		face |= 1
+	}
+	if attrs&TermItalic != 0 {
+		face |= 2
+	}
+	k := fitKey{s, face, int8(span)}
 	if v, ok := ts.fits[k]; ok {
 		return v
 	}
 	st := ts.metricsKey
-	if bold {
+	if face&1 != 0 {
 		st.Weight = font.WeightBold
 	}
+	st.Italic = face&2 != 0
 	b := c.text.Shape(s, st)
 	avail := ts.cellW * float32(span)
 	// On the baseline, centred by advance: where the primary font's glyphs
@@ -698,7 +708,7 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 		if size == len(cell.Text) && ts.drawShape(l, r, cx, fg) {
 			continue
 		}
-		v := ts.fit(c, cell.Text, cell.Attrs&TermBold != 0, span)
+		v := ts.fit(c, cell.Text, cell.Attrs, span)
 		c.text.Draw(&glyphs, c.text.Shape(cell.Text, v.st), cx+v.dx, v.dy, fg.r(), 1)
 	}
 	row.deco = append(row.deco[:0], l.Quads...)
@@ -811,7 +821,7 @@ func (ts *termState) paintCursor(l *render.List, c *frameCtx, ox, oy, op float32
 				}
 				return
 			}
-			v := ts.fit(c, cell.Text, cell.Attrs&TermBold != 0, int(span))
+			v := ts.fit(c, cell.Text, cell.Attrs, int(span))
 			c.text.Draw(l, c.text.Shape(cell.Text, v.st), r.X+v.dx, r.Y+v.dy, bg.r(), op)
 		}
 	}

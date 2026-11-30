@@ -28,6 +28,7 @@ import (
 type Style struct {
 	Family string // a family name or generic: "sans-serif", "monospace", ...
 	Weight font.Weight
+	Italic bool    // the family's italic (or oblique) face, if it has one
 	Size   float32 // pixels
 }
 
@@ -65,6 +66,7 @@ type Block struct {
 type mapKey struct {
 	family string
 	weight font.Weight
+	italic bool
 }
 
 type blockKey struct {
@@ -161,10 +163,14 @@ func New(size int, r Rasterizer) *System {
 	return s
 }
 
-func (s *System) fontMap(family string, weight font.Weight) (*fontscan.FontMap, error) {
-	k := mapKey{family, weight}
+func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fontscan.FontMap, error) {
+	k := mapKey{family, weight, italic}
 	if fm := s.maps[k]; fm != nil {
 		return fm, nil
+	}
+	style := font.StyleNormal
+	if italic {
+		style = font.StyleItalic
 	}
 	fm := fontscan.NewFontMap(quietLogger{})
 	// The first call scans the system's fonts (cached on disk after that).
@@ -173,7 +179,7 @@ func (s *System) fontMap(family string, weight font.Weight) (*fontscan.FontMap, 
 	}
 	fm.SetQuery(fontscan.Query{
 		Families: []string{family, fontscan.SansSerif},
-		Aspect:   font.Aspect{Style: font.StyleNormal, Weight: weight},
+		Aspect:   font.Aspect{Style: style, Weight: weight},
 	})
 	s.maps[k] = fm
 	return fm, nil
@@ -210,7 +216,7 @@ func (s *System) monospace(f *font.Face) bool {
 // Warm loads the font maps for the given families ahead of first use.
 func (s *System) Warm(families ...string) error {
 	for _, f := range families {
-		if _, err := s.fontMap(f, font.WeightNormal); err != nil {
+		if _, err := s.fontMap(f, font.WeightNormal, false); err != nil {
 			return err
 		}
 	}
@@ -266,7 +272,7 @@ func f26(v fixed.Int26_6) float32 { return float32(v) / 64 }
 // is how many lines it may use; more says other paragraphs follow it.
 func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, more bool) []*Line {
 	size := fixed.Int26_6(st.Size*64 + 0.5)
-	tfm, err := s.fontMap(st.Family, st.Weight)
+	tfm, err := s.fontMap(st.Family, st.Weight, st.Italic)
 	if err != nil {
 		return []*Line{{size: size}}
 	}

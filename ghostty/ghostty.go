@@ -4,6 +4,7 @@ package ghostty
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -48,27 +49,57 @@ type Options struct {
 	// OSCLimit is how many bytes of an OSC the terminal doesn't know are
 	// kept for TerminalOSC; 0: 64 KiB; negative: none are reported.
 	OSCLimit int
+
+	// Source, if set, is where the program is instead of a local process
+	// (Command, Dir, Env and Term are then unused): a tmux pane, a remote
+	// session, a recording.
+	Source Source
+	// NoReplies drops the terminal's answers to the program's queries
+	// (device attributes, cursor position, colors), for a Source whose
+	// server answers them itself (tmux, Rex).
+	NoReplies bool
+}
+
+// A Source is a program a terminal shows that isn't a process it started:
+// it reads the program's output from it and writes the user's input to
+// it. The terminal reads it from its own goroutine until Read fails;
+// io.EOF is the program exiting, with code 0 or ExitCode's.
+type Source interface {
+	io.Reader
+	io.Writer
+	// Resize tells the program the terminal's size, in cells and pixels.
+	// It's called once before the first Read, then on every change,
+	// with the terminal locked: it mustn't call back into the terminal.
+	Resize(cols, rows, width, height int) error
+	// Close ends it (the terminal is closed); Read should then fail.
+	Close() error
+}
+
+// A SourceExit is a Source that knows its program's exit status.
+type SourceExit interface {
+	ExitCode() int
 }
 
 // Terminal is a program on a PTY, emulated by libghostty-vt. It is a
 // zeropoint.TermEngine.
 type Terminal struct {
-	mu     sync.Mutex
-	opts   Options
-	sized  chan struct{} // closed by the first Resize: the program starts
-	vt     *gt.Terminal
-	rs     *gt.RenderState
-	ri     *gt.RenderStateRowIterator
-	rc     *gt.RenderStateRowCells
-	keys   *gt.KeyEncoder
-	kev    *gt.KeyEvent
-	pty    *os.File
-	cmd    *exec.Cmd
-	in     *writer
-	wake   func()
-	exited bool
-	closed bool
-	code   int
+	mu      sync.Mutex
+	opts    Options
+	sized   chan struct{} // closed by the first Resize: the program starts
+	vt      *gt.Terminal
+	rs      *gt.RenderState
+	ri      *gt.RenderStateRowIterator
+	rc      *gt.RenderStateRowCells
+	keys    *gt.KeyEncoder
+	kev     *gt.KeyEvent
+	pty     *os.File
+	started bool // the program has started (or the Source been sized)
+	cmd     *exec.Cmd
+	in      *writer
+	wake    func()
+	exited  bool
+	closed  bool
+	code    int
 
 	fg, bg zp.Color // defaults from the last Update, to notice changes
 	gbuf   []uint32
@@ -112,7 +143,11 @@ func Start(o Options) (*Terminal, error) {
 	t.vt, err = gt.NewTerminal(append([]gt.TerminalOption{
 		gt.WithSize(80, 24),
 		gt.WithMaxScrollbackLines(uint(scroll)),
-		gt.WithWritePty(func(_ *gt.Terminal, data []byte) { t.in.write(data) }),
+		gt.WithWritePty(func(_ *gt.Terminal, data []byte) {
+			if !o.NoReplies {
+				t.in.write(data)
+			}
+		}),
 	}, t.effectOptions()...)...)
 	if err != nil {
 		return nil, err
@@ -153,6 +188,10 @@ func Start(o Options) (*Terminal, error) {
 		return nil, err
 	}
 
+	if o.Source != nil {
+		go t.launch()
+		return t, nil
+	}
 	args := o.Command
 	if len(args) == 0 {
 		shell := os.Getenv("SHELL")
@@ -200,6 +239,19 @@ func (t *Terminal) launch() {
 	if t.cols == 0 {
 		cols, rows = 80, 24
 	}
+	if src := t.opts.Source; src != nil {
+		src.Resize(cols, rows, int(float32(cols)*t.cellW), int(float32(rows)*t.cellH))
+		t.started = true
+		t.mu.Unlock()
+		go t.in.run(src)
+		t.read(src, func() int {
+			if e, ok := src.(SourceExit); ok {
+				return e.ExitCode()
+			}
+			return 0
+		})
+		return
+	}
 	p, err := pty.StartWithSize(t.cmd, &pty.Winsize{
 		Cols: uint16(cols), Rows: uint16(rows),
 		X: uint16(min(float32(cols)*t.cellW, 65535)), Y: uint16(min(float32(rows)*t.cellH, 65535)),
@@ -214,17 +266,25 @@ func (t *Terminal) launch() {
 		}
 		return
 	}
-	t.pty = p
+	t.pty, t.started = p, true
 	t.mu.Unlock()
 	go t.in.run(p)
-	t.read()
+	t.read(p, func() int {
+		t.cmd.Wait()
+		code := t.cmd.ProcessState.ExitCode()
+		if ws, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			code = 128 + int(ws.Signal())
+		}
+		return code
+	})
 }
 
-// read feeds the program's output to the emulator until it ends.
-func (t *Terminal) read() {
+// read feeds the program's output from r to the emulator until it ends,
+// then records its exit status from wait.
+func (t *Terminal) read(r io.Reader, wait func() int) {
 	buf := make([]byte, 64<<10)
 	for {
-		n, err := t.pty.Read(buf)
+		n, err := r.Read(buf)
 		if n > 0 {
 			t.mu.Lock()
 			if !t.closed {
@@ -240,11 +300,7 @@ func (t *Terminal) read() {
 			break
 		}
 	}
-	t.cmd.Wait()
-	code := t.cmd.ProcessState.ExitCode()
-	if ws, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		code = 128 + int(ws.Signal())
-	}
+	code := wait()
 	t.mu.Lock()
 	t.exited, t.code = true, code
 	wake := t.wake
@@ -271,7 +327,9 @@ func (t *Terminal) Close() {
 		return
 	}
 	t.closed = true
-	if p := t.cmd.Process; p != nil && !t.exited {
+	if src := t.opts.Source; src != nil {
+		src.Close()
+	} else if p := t.cmd.Process; p != nil && !t.exited {
 		syscall.Kill(-p.Pid, syscall.SIGHUP)
 	}
 	if t.pty != nil {
@@ -530,12 +588,16 @@ func (t *Terminal) Resize(cols, rows int, cellW, cellH float32) {
 	}
 	t.vt.Resize(uint16(cols), uint16(rows), uint32(cellW), uint32(cellH))
 	t.cols, t.rows, t.cellW, t.cellH = cols, rows, cellW, cellH
-	if t.pty == nil { // not started yet
+	if !t.started {
 		select {
 		case <-t.sized:
 		default:
 			close(t.sized)
 		}
+		return
+	}
+	if src := t.opts.Source; src != nil {
+		src.Resize(cols, rows, int(float32(cols)*cellW), int(float32(rows)*cellH))
 		return
 	}
 	pty.Setsize(t.pty, &pty.Winsize{
@@ -942,7 +1004,7 @@ func (t *Terminal) ResumeToken() string { return t.opts.ResumeToken }
 func (t *Terminal) Pid() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.cmd.Process == nil {
+	if t.cmd == nil || t.cmd.Process == nil {
 		return 0
 	}
 	return t.cmd.Process.Pid
@@ -979,4 +1041,23 @@ func (t *Terminal) Text() string {
 	defer f.Close()
 	text, _ := f.FormatString()
 	return text
+}
+
+// Cwd is the working directory of the job in the terminal's foreground
+// (or the shell), read from /proc: for shells that don't report it with
+// OSC 7 (TerminalCwd), to open a new terminal where this one is. "" if
+// it can't be told (it has exited, or it's a Source).
+func (t *Terminal) Cwd() string {
+	pid := t.ForegroundPid()
+	if pid == 0 {
+		pid = t.Pid()
+	}
+	if pid == 0 {
+		return ""
+	}
+	dir, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
+	if err != nil {
+		return ""
+	}
+	return dir
 }

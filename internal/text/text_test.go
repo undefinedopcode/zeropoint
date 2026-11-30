@@ -1,7 +1,10 @@
 package text
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/go-text/typesetting/font"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
 )
@@ -310,5 +313,26 @@ func TestBidiNumbers(t *testing.T) {
 	l = s.Shape("ab 123", Style{Size: 16}).Lines[0]
 	if l.Glyphs[3].Cluster != 3 {
 		t.Fatalf("plain number reordered: %+v", l.Glyphs[3])
+	}
+}
+
+func TestItalic(t *testing.T) {
+	s := New(512, nil)
+	face := func(family string, italic bool) *font.Face {
+		b := s.Shape("a", Style{Family: family, Size: 16, Italic: italic})
+		return b.Lines[0].Glyphs[0].Face
+	}
+	desc := func(f *font.Face) font.Description { return f.Font.Describe() }
+	up, it := face("JetBrains Mono", false), face("JetBrains Mono", true)
+	if !strings.Contains(strings.ToLower(desc(up).Family), "jetbrains") {
+		t.Skip("JetBrains Mono isn't installed")
+	}
+	if up == it || desc(it).Aspect.Style != font.StyleItalic {
+		t.Fatalf("italic face %+v", desc(it))
+	}
+	// A family without italic keeps its upright face, not another family.
+	if desc(face("Agave Nerd Font Mono", false)).Family == "Agave Nerd Font Mono" &&
+		desc(face("Agave Nerd Font Mono", true)).Family != "Agave Nerd Font Mono" {
+		t.Fatalf("italic Agave fell back to %q", desc(face("Agave Nerd Font Mono", true)).Family)
 	}
 }
