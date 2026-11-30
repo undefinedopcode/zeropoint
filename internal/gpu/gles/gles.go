@@ -469,6 +469,7 @@ func (r *Renderer) custom(cur target, c render.Custom) {
 // Draw clears the w x h framebuffer to transparent and draws l.
 func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	r.syncAtlas(atlas)
+	l.Merge()
 
 	q := r.quad.data[:0]
 	for _, p := range l.Quads {

@@ -380,7 +380,7 @@ fade-in can be partly over by the time the compositor places its popup.
   calls, and the app's settings are told apart by value, so an app
   setting a property to the widget's own default doesn't beat the sheet.
 
-**Milestone 4: custom rendering and terminal panes (in progress)**
+**Milestone 4: custom rendering and terminal panes (done)**
 - [x] `Canvas(paint)`: an element drawn by a callback each paint, through
   a `Painter` in logical pixels from its content box, clipped to its
   padding box: `Rect`, `Box` (fill, border, radii), `Shadow`, `Line` and
@@ -446,8 +446,18 @@ fade-in can be partly over by the time the compositor places its popup.
   styles (double, curly) draw as single; the pointer stays an I-beam
   when a program has the mouse; no Shift+click to extend a selection;
   a full redraw of a large grid makes ~3 cgo calls per non-blank cell.
-- Batch merging: sort primitives by layer and kind where they don't
-  overlap, to cut draw calls
+- [x] Batch merging: before drawing, `List.Merge` moves each quad,
+  shadow and glyph into the nearest earlier batch of its kind when it
+  overlaps nothing drawn in between (bounds within its clip, with blur
+  and antialiasing margins), so the picture is unchanged; layers,
+  backdrops and custom GL are barriers. Batches keep up to 8 rectangles
+  for exact overlap tests, then their union; a primitive looks back at
+  most 32 batches, and the reorder reuses scratch slices (no allocations
+  a frame). The demo's window drew 49 batches a frame and now draws 9,
+  with identical pixels; with subpixel text each glyph batch is four
+  draws, so the saving is larger there.
+
+Milestone 4 is complete.
 
 **Later: other platforms**
 - X11 (via Gio's code as reference), then Win32 + D3D11/GL, Cocoa + Metal

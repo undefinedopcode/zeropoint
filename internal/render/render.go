@@ -154,6 +154,16 @@ type List struct {
 	Batches   []Batch
 
 	clips []Clip
+	merge mergeState
+}
+
+// mergeState is Merge's scratch space, kept between frames.
+type mergeState struct {
+	out     []mergeBatch
+	assign  [KindGlyph + 1][]int32 // per kind, per primitive: its output batch
+	quads   []Quad
+	shadows []Shadow
+	glyphs  []Glyph
 }
 
 // BeginLayer starts a group drawn offscreen over rect (the members must
