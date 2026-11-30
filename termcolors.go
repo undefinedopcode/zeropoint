@@ -37,6 +37,14 @@ func (e *El) BoldBright(on bool) *El {
 	return e
 }
 
+// ReportTyping makes a terminal send TerminalTyped as keys go to its
+// program, for an app clearing a mark when the user responds (a program's
+// "done" status). Turn it on only while wanted: it's an event a key.
+func (e *El) ReportTyping(on bool) *El {
+	e.termTyping = on
+	return e
+}
+
 // MinContrast keeps a terminal's text at least ratio (WCAG: 3 for large
 // text, 4.5 for body text; 1 is off) from the default background,
 // lightening or darkening colors that are too close while keeping their

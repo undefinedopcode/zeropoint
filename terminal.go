@@ -264,6 +264,12 @@ type TerminalActivity struct{ ID string }
 
 func (TerminalActivity) isEvent() {}
 
+// TerminalTyped reports a key going to the program in a terminal set to
+// ReportTyping.
+type TerminalTyped struct{ ID string }
+
+func (TerminalTyped) isEvent() {}
+
 // activityGrace is how long after a terminal joins the window its output
 // isn't reported as activity: a shell starting isn't news.
 const activityGrace = 2 * time.Second
@@ -1259,6 +1265,9 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 		action = TermRepeat
 	}
 	eng.Key(TermKey{Key: k, Unshifted: unshifted, Code: code, Text: text, Mods: mods, Action: action})
+	if pressed && n.el.termTyping && n.el.id != "" {
+		w.emit(TerminalTyped{ID: n.el.id})
+	}
 	w.dirty = true // the view may scroll back to the bottom
 	return true
 }

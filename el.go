@@ -78,6 +78,7 @@ type El struct {
 	termNoClip     bool // ClipboardWrite(false)
 	termScheme     *ColorScheme
 	termBoldBright bool
+	termTyping     bool // ReportTyping
 	termContrast   float64
 	termOpacity    float32
 	termOpacitySet bool

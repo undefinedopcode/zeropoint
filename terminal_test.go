@@ -997,3 +997,28 @@ func TestInvisibleTerminalSized(t *testing.T) {
 		}
 	}
 }
+
+func TestReportTyping(t *testing.T) {
+	ft := &fakeTerm{}
+	view := func(on bool) *El {
+		return Col(Terminal(&DarkTheme, "term", ft).ReportTyping(on).W(Px(400)).H(Px(200)))
+	}
+	h := newHarness(t, view(false))
+	h.click(h.node("term"))
+	key := func() {
+		h.w.handle(platform.KeyEvent{Keysym: 'a', Unshifted: 'a', Code: 30, Text: "a", Pressed: true})
+		h.w.handle(platform.KeyEvent{Keysym: 'a', Unshifted: 'a', Code: 30})
+	}
+	key()
+	if ev := only[TerminalTyped](h.events()); len(ev) != 0 {
+		t.Fatalf("typing reported while off: %+v", ev)
+	}
+	h.show(view(true))
+	key()
+	if ev := only[TerminalTyped](h.events()); len(ev) != 1 || ev[0].ID != "term" {
+		t.Fatalf("typing %+v, want one (the press)", ev)
+	}
+	if len(ft.keys) != 4 {
+		t.Fatalf("keys %d", len(ft.keys))
+	}
+}
