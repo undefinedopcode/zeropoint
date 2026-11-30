@@ -277,7 +277,7 @@ Milestone 2 is complete. Known gaps: the input method serves only the
 window's own surface, not text fields inside popups, and a popover's
 fade-in can be partly over by the time the compositor places its popup.
 
-**Milestone 3: polish (in progress)**
+**Milestone 3: polish (done)**
 - [x] Text wrapping: paragraphs break at UAX #14 opportunities (go-text's
   `LineWrapper`) to the width layout gives them. Text measures as its
   longest word at min-content and its longest line at max-content, so it
@@ -361,7 +361,24 @@ fade-in can be partly over by the time the compositor places its popup.
   use it; `IconButton` takes an icon, `SymbolButton` a text symbol.
   Known gap: no stroke hinting, so thin strokes scaled off the pixel grid
   (24-unit icons at 16px) are slightly soft.
-- [ ] CSS-like style sheets (puddle's `web_css.go` is a starting point)
+- [x] Style sheets: `ParseStyleSheet` reads CSS (type, `#id`, `.class`,
+  `*`, `:hover`/`:active`/`:focus`, descendant and `>` combinators;
+  `var()` with `:root` variables and the theme's as `--accent` etc.) and
+  `Window.SetStyleSheet` applies it. Widgets carry classes (`button`,
+  `primary`, `icon-button`, `input`, `textarea`, `modal`, `menu`,
+  `menu-item`, `scroll`, `split`, `divider`, `tooltip`, `titlebar`, ...)
+  and apps add their own with `Class`. The cascade: a widget's own style
+  (snapshotted when its constructor returns), sheet rules by specificity
+  and order, what the app set on the element afterwards (found by
+  comparing with the snapshot, so it acts like an inline style), then
+  state styles: the widget's, the sheet's, the app's. A sheet is compiled
+  once per window and theme, and elements no rule matches take the old
+  path. Unsupported selectors, properties and values are skipped and
+  listed by `Check`; the demo's panes are styled by a sheet, and `-css`
+  restyles the demo. Known gaps: no `:not`, attribute or sibling
+  selectors, no `@media`, inherited properties come only from builder
+  calls, and the app's settings are told apart by value, so an app
+  setting a property to the widget's own default doesn't beat the sheet.
 
 **Milestone 4: custom rendering and terminal panes**
 - A `Canvas` element whose paint callback emits primitives, plus an escape
@@ -395,6 +412,8 @@ el.go, style.go         the element builder and style
 node.go                 retained tree: reconcile, restyle, animate, layout, paint
 events.go, theme.go, widgets.go
 cmd/gopu-demo/          milestone 1 demo
+stylesheet.go           style sheets: parsing, selectors, cascade
+internal/css/           CSS syntax helpers and colours (from puddle)
 internal/layout/        flex + grid (from puddle)
 internal/text/          shaping, rasterization, atlas
 internal/text/freetype/ FreeType + fontconfig rasterizer

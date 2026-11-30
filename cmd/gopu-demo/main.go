@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -114,13 +115,22 @@ func pane(id, title string, lines []string) *gopu.El {
 		gopu.Row(gopu.Icon(gopu.IconClose, 12)).ID(id+":close").H(gopu.Px(18)).W(gopu.Px(22)).
 			Justify(gopu.Center).Align(gopu.Center).Radius(4).Fg(t.TextDim).Cursor(gopu.CursorPointer).
 			Hover(func(st *gopu.Style) { st.Background, st.Foreground = t.Hover, t.Text }),
-	).Padding(2, 4, 2, 8).Align(gopu.Center).Shrink(0).Bg(t.Titlebar)
-	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Mono().Size(13).NoWrap().Padding(6, 10)).ScrollAxes(true, true).Grow(1)
-	return gopu.Col(header, body).Key(id).
-		Bg(gopu.Hex("#1f232b")).Border(1, t.Border).Radius(8).Clip().
-		Transition(t.Transition).
-		Hover(func(st *gopu.Style) { st.BorderColor = t.Accent.WithAlpha(0.6) })
+	).Class("pane-header").Align(gopu.Center).Shrink(0)
+	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Class("pane-text").NoWrap()).ScrollAxes(true, true).Grow(1)
+	return gopu.Col(header, body).Key(id).Class("pane").Clip()
 }
+
+// sheet styles the panes; -css adds the user's sheet after it.
+var sheet = `
+:root { --pane: #1f232b; --pane-hover: ` + fmt.Sprintf("rgba(%g, %g, %g, 0.6)", t.Accent.R*255, t.Accent.G*255, t.Accent.B*255) + `; }
+.pane {
+	background: var(--pane); border: 1px solid var(--border); border-radius: 8px;
+	transition: 150ms;
+}
+.pane:hover { border-color: var(--pane-hover); }
+.pane-header { background: var(--titlebar); padding: 2px 4px 2px 8px; }
+.pane-text { font-family: monospace; font-size: 13px; padding: 6px 10px; }
+`
 
 func helpLines() []string {
 	lines := []string{"gopu — a GPU toolkit for Go 🚀", "", "Commands:"}
@@ -172,12 +182,28 @@ func view(s *state) *gopu.El {
 func main() {
 	font := flag.String("font", "", `UI font family, e.g. "SF Pro Text" (default: the system's sans-serif)`)
 	size := flag.Float64("font-size", 0, "UI font size in pixels (11pt is 14.67px at 96 DPI)")
+	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see gopu.StyleSheet)")
 	flag.Parse()
 	if *font != "" {
 		t.Font = *font
 	}
 	if *size > 0 {
 		t.FontSize = float32(*size)
+	}
+	css := sheet
+	if *cssFile != "" {
+		b, err := os.ReadFile(*cssFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		css += "\n" + string(b)
+	}
+	ss, err := gopu.ParseStyleSheet(css)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, p := range ss.Check(t) {
+		log.Printf("style sheet: %s", p)
 	}
 	app, err := gopu.NewApp()
 	if err != nil {
@@ -187,6 +213,7 @@ func main() {
 		Title: "gopu demo", AppID: "gopu-demo",
 		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360,
 	})
+	win.SetStyleSheet(ss)
 	go func() {
 		s := newState()
 		create := func() {

@@ -1,6 +1,10 @@
 package gopu
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 type elKind uint8
 
@@ -22,16 +26,22 @@ const (
 //		gopu.Button(&gopu.DarkTheme, "ok", "OK"),
 //	).Padding(8).Gap(6).Bg(gopu.Hex("#2b2f3a")).Radius(8)
 type El struct {
-	kind   elKind
-	id     string
-	key    string
-	text   string
-	style  Style
-	hover  []func(*Style)
-	active []func(*Style)
-	focus  []func(*Style)
-	enter  []func(*Style)
-	kids   []*El
+	kind  elKind
+	id    string
+	key   string
+	text  string
+	style Style
+	// base is the style the element's constructor gave it (a widget's
+	// defaults); what the app sets afterwards is told apart by comparing.
+	// The base* counts are how many state functions are the widget's.
+	base                             Style
+	baseHover, baseActive, baseFocus int
+	classes                          []string
+	hover                            []func(*Style)
+	active                           []func(*Style)
+	focus                            []func(*Style)
+	enter                            []func(*Style)
+	kids                             []*El
 
 	role        role
 	ratio       float32 // Split
@@ -67,6 +77,35 @@ const (
 func box(column bool, kids []*El) *El {
 	e := &El{kind: kindBox, style: newStyle(), kids: kids}
 	e.style.Column = column
+	return e.markBase()
+}
+
+// markBase records the style so far as the element's own (a widget's
+// defaults), below a style sheet in the cascade.
+func (e *El) markBase() *El {
+	e.base = e.style
+	e.baseHover, e.baseActive, e.baseFocus = len(e.hover), len(e.active), len(e.focus)
+	return e
+}
+
+// widget names a widget's element for style sheets and marks its style as
+// the widget's defaults.
+func (e *El) widget(classes ...string) *El {
+	for _, c := range classes {
+		if !slices.Contains(e.classes, c) {
+			e.classes = append(e.classes, c)
+		}
+	}
+	return e.markBase()
+}
+
+// Class adds style sheet classes (space separated).
+func (e *El) Class(names string) *El {
+	for _, c := range strings.Fields(names) {
+		if !slices.Contains(e.classes, c) {
+			e.classes = append(e.classes, c)
+		}
+	}
 	return e
 }
 
@@ -86,7 +125,7 @@ func Grid(columns []Track, kids ...*El) *El {
 
 // Text is a run of text; '\n' starts a new line.
 func Text(s string) *El {
-	return &El{kind: kindText, text: s, style: newStyle()}
+	return (&El{kind: kindText, text: s, style: newStyle()}).markBase()
 }
 
 // Spacer is an empty element that takes up free space.

@@ -60,7 +60,8 @@ func (e *El) Tooltip(s string) *El { e.tooltip = s; return e }
 func Menu(t *Theme, items ...*El) *El {
 	return Col(items...).Padding(4).Gap(1).MinW(Px(180)).
 		Bg(t.Surface).Border(1, t.Border).Radius(8).
-		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)})
+		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)}).
+		widget("menu")
 }
 
 // MenuItem is a menu entry; choosing it sends Click with its id. Shortcut
@@ -73,12 +74,13 @@ func MenuItem(t *Theme, id, label, shortcut string) *El {
 	return row.ID(id).Focusable().Align(Center).Padding(5, 10).Radius(5).
 		Cursor(CursorPointer).Transition(t.Transition / 2).
 		Hover(func(s *Style) { s.Background = t.Hover }).
-		Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) })
+		Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) }).
+		widget("menu-item")
 }
 
 // MenuSeparator is a thin rule between groups of menu items.
 func MenuSeparator(t *Theme) *El {
-	return Col().H(Px(1)).Bg(t.Border).Margin(4, 6)
+	return Col().H(Px(1)).Bg(t.Border).Margin(4, 6).widget("menu-separator")
 }
 
 func tooltipEl(t *Theme, s string) *El {
@@ -86,7 +88,8 @@ func tooltipEl(t *Theme, s string) *El {
 		Bg(t.Surface.Mix(Hex("#000000"), 0.25)).Border(1, t.Border).Radius(5).
 		Shadow(Shadow{Y: 3, Blur: 10, Color: Hex("#000000").WithAlpha(0.35)}).
 		Transition(100 * time.Millisecond).
-		Enter(func(s *Style) { s.Opacity = 0 })
+		Enter(func(s *Style) { s.Opacity = 0 }).
+		widget("tooltip")
 }
 
 // overlay is one overlay painted this frame.

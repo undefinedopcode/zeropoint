@@ -14,7 +14,8 @@ func Button(t *Theme, id, label string) *El {
 		Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.08) }).
 		Active(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.16) }).
-		Focused(func(s *Style) { s.BorderColor = t.Accent })
+		Focused(func(s *Style) { s.BorderColor = t.Accent }).
+		widget("button")
 }
 
 // PrimaryButton is a Button in the accent color.
@@ -23,7 +24,8 @@ func PrimaryButton(t *Theme, id, label string) *El {
 		Fg(Hex("#ffffff")).
 		Hover(func(s *Style) { s.Background = t.Accent.Mix(Hex("#ffffff"), 0.12) }).
 		Active(func(s *Style) { s.Background = t.Accent.Mix(Hex("#000000"), 0.12) }).
-		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) })
+		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) }).
+		widget("primary")
 }
 
 // IconButton is a small square button showing an icon.
@@ -42,7 +44,8 @@ func toolButton(t *Theme, id string, content *El) *El {
 		W(Px(28)).H(Px(24)).Radius(t.ControlRadius).Justify(Center).Align(Center).
 		Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
-		Active(func(s *Style) { s.Background = t.Pressed })
+		Active(func(s *Style) { s.Background = t.Pressed }).
+		widget("icon-button")
 }
 
 // Split shows a and b side by side (or stacked, if vertical) with a
@@ -64,10 +67,11 @@ func Split(t *Theme, id string, vertical bool, ratio float32, a, b *El) *El {
 	} else {
 		div.W(Px(7)).Cursor(CursorResizeCol)
 	}
+	div.widget("divider")
 	e := box(vertical, []*El{pane(a), div, pane(b)}).ID(id)
 	e.role = roleSplit
 	e.ratio = max(0, min(ratio, 1))
-	return e
+	return e.widget("split")
 }
 
 // Scroll is a column that scrolls when its children don't fit, with an
@@ -77,11 +81,11 @@ func Scroll(kids ...*El) *El {
 	// The content is at least as wide as the view, so rows fill it; with
 	// ScrollAxes(true, ...) it grows past it for wide content, which then
 	// scrolls sideways.
-	inner := Col(kids...).Shrink(0).Self(Start).MinW(Pct(100))
+	inner := Col(kids...).Shrink(0).Self(Start).MinW(Pct(100)).widget("scroll-content")
 	e := Col(inner).MinH(Px(0)).MinW(Px(0))
 	e.role = roleScroll
 	e.scrollY = true
-	return e
+	return e.widget("scroll")
 }
 
 // Stack layers its children on top of each other, each filling the stack
@@ -89,7 +93,7 @@ func Scroll(kids ...*El) *El {
 func Stack(kids ...*El) *El {
 	e := box(false, kids).MinW(Px(0)).MinH(Px(0))
 	e.role = roleStack
-	return e
+	return e.widget("stack")
 }
 
 // Modal is a dialog over a dimmed backdrop, for the last layer of a
@@ -105,10 +109,12 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 	box := Col(dialog).Bg(t.Surface).Border(1, t.Border).Radius(12).Padding(20).Gap(12).
 		Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)}).
 		BlockClicks().TrapFocus(open).Translate(0, ty).Scale(k).Transition(d).
-		Enter(func(s *Style) { s.TranslateY, s.Scale = 8, 0.96 })
+		Enter(func(s *Style) { s.TranslateY, s.Scale = 8, 0.96 }).
+		widget("modal")
 	return Col(box).ID(id).Justify(Center).Align(Center).
 		Bg(Hex("#000000").WithAlpha(0.45)).BackdropBlur(4).Opacity(op).Inert(!open).Transition(d).
-		Enter(func(s *Style) { s.Opacity = 0 })
+		Enter(func(s *Style) { s.Opacity = 0 }).
+		widget("modal-backdrop")
 }
 
 // TextInput is a single-line text field. As the user edits, the toolkit
@@ -126,7 +132,7 @@ func TextInput(t *Theme, id, value string) *El {
 		Focused(func(s *Style) { s.BorderColor = t.Accent })
 	e.role = roleInput
 	e.value = value
-	return e
+	return e.widget("input")
 }
 
 // TextArea is a multi-line text field: Enter starts a new line and
@@ -135,7 +141,7 @@ func TextInput(t *Theme, id, value string) *El {
 func TextArea(t *Theme, id, value string) *El {
 	e := TextInput(t, id, value).W(Px(320)).H(Px(120))
 	e.multiline = true
-	return e
+	return e.widget("textarea")
 }
 
 // ScrollAxes sets which ways a Scroll scrolls. It scrolls only vertically

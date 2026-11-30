@@ -221,6 +221,10 @@ type frameCtx struct {
 	rootIn   inherited // what the window's root inherits: overlays start from it
 	relayout bool      // styles changed this frame: overlays need new layouts
 	anchors  []*node   // elements with popovers, as painted this frame
+
+	sheet   *compiledSheet // the window's style sheet, if any
+	anc     []*node        // ancestors of the node being restyled, root first
+	matched []*compiledRule
 }
 
 func (n *node) textStyle(c *frameCtx) text.Style {
@@ -234,20 +238,28 @@ func (n *node) textStyle(c *frameCtx) text.Style {
 // restyle computes effective styles top-down, sets animation targets,
 // adopts widget values from the tree and shapes text.
 func (n *node) restyle(c *frameCtx, in inherited) {
-	s := n.el.style
-	if n.hovered {
-		for _, f := range n.el.hover {
-			f(&s)
-		}
+	var s Style
+	if c.sheet != nil {
+		c.matched = c.sheet.match(n, c.anc, c.matched)
 	}
-	if n.active {
-		for _, f := range n.el.active {
-			f(&s)
+	if c.sheet != nil && len(c.matched) > 0 {
+		s = n.cascade(c.matched)
+	} else {
+		s = n.el.style
+		if n.hovered {
+			for _, f := range n.el.hover {
+				f(&s)
+			}
 		}
-	}
-	if n.focused {
-		for _, f := range n.el.focus {
-			f(&s)
+		if n.active {
+			for _, f := range n.el.active {
+				f(&s)
+			}
+		}
+		if n.focused {
+			for _, f := range n.el.focus {
+				f(&s)
+			}
 		}
 	}
 	if s.Foreground.A == 0 {
@@ -324,9 +336,11 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.block = c.text.Shape(n.el.text, n.textStyle(c))
 	}
 	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold}
+	c.anc = append(c.anc, n)
 	for _, k := range n.kids {
 		k.restyle(c, kin)
 	}
+	c.anc = c.anc[:len(c.anc)-1]
 	if n.pop != nil {
 		n.pop.restyle(c, c.rootIn)
 	}

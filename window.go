@@ -3,6 +3,7 @@ package gopu
 import (
 	"log"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,12 +43,18 @@ type Window struct {
 	theme  *Theme
 	events chan Event
 
-	mu         sync.Mutex
-	pending    *El
-	hasPending bool
-	title      string
-	titleDirty bool
-	closing    bool
+	mu      sync.Mutex
+	pending *El
+	// Style sheet: set from the app (pendingSheet), compiled for the
+	// window's theme in the UI loop.
+	pendingSheet  *StyleSheet
+	sheetDirty    bool
+	sheet         *compiledSheet
+	sheetProblems []string
+	hasPending    bool
+	title         string
+	titleDirty    bool
+	closing       bool
 
 	// Event loop state.
 	native      platform.Window
@@ -121,6 +128,15 @@ func (w *Window) Show(root *El) {
 	w.app.sys.Wake()
 }
 
+// SetStyleSheet styles the window's elements with ss (nil removes it).
+// See StyleSheet.
+func (w *Window) SetStyleSheet(ss *StyleSheet) {
+	w.mu.Lock()
+	w.pendingSheet, w.sheetDirty = ss, true
+	w.mu.Unlock()
+	w.app.sys.Wake()
+}
+
 // SetTitle changes the window's title.
 func (w *Window) SetTitle(title string) {
 	w.mu.Lock()
@@ -179,8 +195,12 @@ func (w *Window) open() error {
 func (w *Window) sync() bool {
 	w.mu.Lock()
 	root, has, title, titleDirty, closing := w.pending, w.hasPending, w.title, w.titleDirty, w.closing
-	w.hasPending, w.titleDirty = false, false
+	ss, sheetDirty := w.pendingSheet, w.sheetDirty
+	w.hasPending, w.titleDirty, w.sheetDirty = false, false, false
 	w.mu.Unlock()
+	if sheetDirty {
+		w.setSheet(ss)
+	}
 	if closing {
 		w.native.Destroy()
 		w.closed = true
@@ -196,6 +216,19 @@ func (w *Window) sync() bool {
 		w.treeDirty = true
 	}
 	return true
+}
+
+// setSheet compiles ss for the window's theme.
+func (w *Window) setSheet(ss *StyleSheet) {
+	w.sheet, w.sheetProblems = nil, nil
+	if ss != nil {
+		w.sheet, w.sheetProblems = ss.compile(w.theme)
+		w.sheetProblems = append(slices.Clone(ss.problems), w.sheetProblems...)
+		if len(w.sheet.rules) == 0 {
+			w.sheet = nil
+		}
+	}
+	w.styleDirty = true
 }
 
 // --------------------------------------------------------------- state --
@@ -259,13 +292,13 @@ func (w *Window) chrome() *El {
 	titlebar := Row(
 		Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0),
 		middle,
-		IconButton(t, "gopu:minimize", iconWinMin),
-		IconButton(t, "gopu:maximize", maxIcon),
+		IconButton(t, "gopu:minimize", iconWinMin).widget("window-button"),
+		IconButton(t, "gopu:maximize", maxIcon).widget("window-button"),
 		IconButton(t, "gopu:close", iconWinClose).Hover(func(s *Style) {
 			s.Background, s.Foreground = t.Danger, Hex("#ffffff")
-		}),
+		}).widget("window-button", "window-close"),
 	).ID("gopu:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).
-		Align(Center).Bg(t.Titlebar).Shrink(0)
+		Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
 
 	frame := Col(titlebar, &content).Key("frame").Grow(1).Bg(t.Window).Clip()
 	border := t.Border
@@ -358,7 +391,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.treeDirty, w.styleDirty = false, true
 		w.fixFocus()
 	}
-	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now}
+	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet}
 	w.wakeAt = time.Time{}
 	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {
 		const blink = 530 * time.Millisecond
