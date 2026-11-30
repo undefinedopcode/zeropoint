@@ -56,6 +56,8 @@ type node struct {
 	// Controls: a Select's menu; the value a slider or number input shows
 	// ahead of the app's (numFrom: the app's when it was set).
 	selOpen, selFocus bool
+	typed             string // Select: typeahead so far
+	typedAt           time.Time
 	num, numFrom      float64
 	numSet            bool
 	// ListView: a selection made ahead of the app's answer.
@@ -64,14 +66,19 @@ type node struct {
 	// Reorderable: an item's drag offset (physical px), whether it's the
 	// one being dragged; a container's dropped positions, until the app
 	// answers.
-	rdx, rdy    floatAnim
-	rdxP, rdyP  float32 // the offsets abs was painted with
-	tabShown    string  // TabStrip: the active tab last scrolled to
-	lifted      bool
-	settle      map[string]float32
-	settleOrder []string
-	textX       float32 // physical x of the text origin (before scrolling)
-	textY       float32 // and y of its first line's top
+	rdx, rdy   floatAnim
+	rdxP, rdyP float32 // the offsets abs was painted with
+	tabShown   string  // TabStrip: the active tab last scrolled to
+	// ColorPicker: hue (degrees), saturation, value; the color they were
+	// set for.
+	pickH, pickS, pickV float64
+	pickFor             Color
+	pickSet             bool
+	lifted              bool
+	settle              map[string]float32
+	settleOrder         []string
+	textX               float32 // physical x of the text origin (before scrolling)
+	textY               float32 // and y of its first line's top
 }
 
 // ----------------------------------------------------------- reconcile --
@@ -599,7 +606,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if n.bg.cur.A > 0 || (bw > 0 && n.border.cur.A > 0) {
 		l.AddQuad(render.Quad{
 			Rect: r, Radii: radii, Fill: n.bg.cur.r(),
-			Border: n.border.cur.r(), BorderWidth: bw, Opacity: op,
+			Border: n.border.cur.r(), BorderWidth: bw, Opacity: op, Fade: fadeOf(s.Fade),
 		})
 	}
 	p := s.Padding
@@ -625,6 +632,14 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 			b = c.text.ShapeWrap(n.el.text, n.textStyle(c), n.textWrap(content.W+0.5))
 		}
 		c.text.Draw(l, b, content.X, content.Y, n.fg.cur.r(), op)
+		if s.Underline {
+			th := max(1, float32(math.Round(float64(c.scale))))
+			for i, line := range b.Lines {
+				base := float32(math.Round(float64(content.Y + float32(i)*b.LineHeight + line.Ascent)))
+				off := max(th, float32(math.Round(float64(line.Descent*0.35))))
+				l.AddQuad(render.Quad{Rect: render.Rect{X: content.X, Y: base + off, W: line.Width, H: th}, Fill: n.fg.cur.r(), Opacity: op})
+			}
+		}
 	case n.el.role == roleDivider:
 		// A hairline centered in the (wider) grab area, in the foreground
 		// color so Hover and Active can light it up.
@@ -985,4 +1000,19 @@ func (n *node) hitPath(x, y float32, path []*node) []*node {
 		}
 	}
 	return path
+}
+
+// fadeOf maps Style.Fade (a Side plus one) to a linear quad fade.
+func fadeOf(f uint8) render.Fade {
+	switch f {
+	case uint8(SideBelow) + 1:
+		return render.FadeDown + render.FadeLinear
+	case uint8(SideAbove) + 1:
+		return render.FadeUp + render.FadeLinear
+	case uint8(SideRight) + 1:
+		return render.FadeRight + render.FadeLinear
+	case uint8(SideLeft) + 1:
+		return render.FadeLeft + render.FadeLinear
+	}
+	return render.FadeNone
 }

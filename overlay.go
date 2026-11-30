@@ -106,6 +106,19 @@ func MenuItem(t *Theme, id, label, shortcut string) *El {
 		widget("menu-item")
 }
 
+// MenuCheck is a MenuItem with a tick shown while checked: a toggle in a
+// menu (sends Click; the app flips it). Radio-style groups are MenuChecks
+// with one checked.
+func MenuCheck(t *Theme, id, label, shortcut string, checked bool) *El {
+	tick := Icon(IconCheck, 14).Fg(t.Accent)
+	if !checked {
+		tick.Opacity(0)
+	}
+	e := MenuItem(t, id, label, shortcut)
+	e.kids = append([]*El{tick}, e.kids...)
+	return e.Gap(6).Padding(5, 10, 5, 6).widget("menu-check")
+}
+
 // MenuSeparator is a thin rule between groups of menu items.
 func MenuSeparator(t *Theme) *El {
 	return Col().H(Px(1)).Bg(t.Border).Margin(4, 6).widget("menu-separator")

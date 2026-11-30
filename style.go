@@ -196,6 +196,9 @@ type Style struct {
 	// BackdropBlur blurs what's behind the element (by this standard
 	// deviation, logical pixels), for frosted translucent surfaces.
 	BackdropBlur float32
+	// Fade fades the background (not the border or content) out linearly
+	// to transparent at a side: 0 for none, else the Side plus one.
+	Fade uint8
 
 	// Text, inherited by descendants when unset (zero).
 	Foreground Color
@@ -206,9 +209,10 @@ type Style struct {
 	// line whole; Ellipsis cuts a NoWrap line that doesn't fit with "…";
 	// MaxLines keeps at most that many lines (with Ellipsis, the last ends
 	// in "…").
-	NoWrap   bool
-	Ellipsis bool
-	MaxLines int
+	NoWrap    bool
+	Ellipsis  bool
+	MaxLines  int
+	Underline bool // a line under the text
 
 	// Transition animates Background, BorderColor, Foreground, Opacity
 	// and Translate changes (from hover, active, focus, Enter or a new

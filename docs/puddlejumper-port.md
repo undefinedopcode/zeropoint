@@ -31,9 +31,9 @@ and focus behaviour. "Core" means it needs new code below the element tree.
 | Need | Used for | zeropoint today | Plan |
 | --- | --- | --- | --- |
 | Checkbox, switch | every settings page | **done**: `Checkbox`, `Switch` (`controls.go`) | `Toggled` event; Space toggles |
-| Radio group | menus (group by, layout) | **done**: `RadioGroup` | `Selected`; arrows choose. Checkable `MenuItem`s still to do |
-| Select / combo box | font, cursor shape, contrast, scrollbar, kind | **done**: `Select` | the toolkit opens and closes the menu; the chosen option is ticked and focused; ↑↓ Enter Esc. Typeahead still to do |
-| Number input (spin box) | font size 8–32 by 0.5, margins, scrollback, silence s | **done**: `NumberInput` with `.Suffix`, `.Special` | `ValueChanged`; steps by buttons and ↑↓/PgUp/PgDn; typed values taken on Enter or blur, clamped and rounded; nonsense reverts. Wheel steps still to do |
+| Radio group | menus (group by, layout) | **done**: `RadioGroup`, `MenuCheck` | `Selected`; arrows choose |
+| Select / combo box | font, cursor shape, contrast, scrollbar, kind | **done**: `Select` | the toolkit opens and closes the menu; the chosen option is ticked and focused; ↑↓ Enter Esc; typeahead |
+| Number input (spin box) | font size 8–32 by 0.5, margins, scrollback, silence s | **done**: `NumberInput` with `.Suffix`, `.Special` | `ValueChanged`; steps by buttons, ↑↓/PgUp/PgDn and the wheel (while focused); typed values taken on Enter or blur, clamped and rounded; nonsense reverts |
 | Slider | background opacity 30–100 % | **done**: `Slider` | drag or click the track, arrows/PgUp/PgDn/Home/End; `ValueChanged` with `Final` on release |
 | Progress bar | program status (working) on cards | **done**: `ProgressBar` | — |
 | Badge, pill, dot | host badges, status pills, unread dots, count pills | **done**: `Badge`, `Dot` | — |
@@ -41,13 +41,13 @@ and focus behaviour. "Core" means it needs new code below the element tree.
 | Drag-to-reorder | sidebar cards, tab strip | **done**: `Reorderable` (`reorder.go`) | a press becomes a drag after 4px: the item follows the pointer, the others make room; `Reordered{ID,Key,From,To}`; items settle from where they were dropped in the app's new order, or slide back |
 | Collapsible group header | sidebar groups | **done**: `ListHeader` | `Toggled`; the app hides the group's rows |
 | Tab strip | tabs along the top | **done**: `TabStrip` (`tabs.go`) | tabs share the width down to a minimum, then scroll with `EdgeFade`s (a new quad `Fade` in the renderer); `Selected`, `Closed` (× or middle click), right click `Click{ID: key}`, reorder; a ⌄ menu of all tabs; + button; the active tab is scrolled into view |
-| Toolbar with split buttons | new tab ▾, screenshot ▾ | `IconButton`, `Popover` | composite |
+| Toolbar with split buttons | new tab ▾, screenshot ▾ | **done**: `SplitButton`, `MenuCheck` | the ▾ sends `Click{id.menu}` and carries the popover |
 | Context menu at the pointer | tab, card and terminal menus | **done**: `PopoverAt` | a popup anchored at a point of the element (from `Click{ButtonRight}`); a press anywhere else dismisses. Terminals report right presses the program doesn't take as `Click` |
 | Command palette / prompt | Ctrl+Shift+A, Rex prompts (input, pick, multi-pick) | **done**: `Palette` (`palette.go`) | the field keeps focus while ↑↓ move the list; query words in bold; Enter/click `Activated`, Ctrl+Enter `Submit`; tick circles for checkable items; hint footer; Esc and the backdrop send `Click` |
 | Message box | confirmations (quit with programs running), errors | **done**: `MessageBox` (`dialogs.go`), `DangerButton` | Esc now cancels any `Modal` (as a backdrop click); `AutoFocus` picks the default button |
-| Scheme gallery card | Colours page | `Grid`, `Canvas` | composite: a `Canvas` painting the sample prompt and 16 swatches in the scheme's colours |
-| Colour picker | scheme editor's 18 swatches | none | composite: a popover with a hue/saturation area (`Canvas`), a hex field and the palette; the largest of the composites |
-| Status bar with links | screenshot "Save…", project file notice | `Row` of `Text` | composite; clickable text spans are enough |
+| Scheme gallery card | Colours page | **done**: `SchemeCard`, `ColorScheme` (`scheme.go`) | a composite: sample prompt and listing in the scheme's colors, its 16 swatches, a selection ring |
+| Colour picker | scheme editor's 18 swatches | **done**: `ColorPicker`, `ColorWell` (`picker.go`) | saturation/value square and hue bar from linear fades (`FadeToward`), a hex field, swatches; `ColorChanged` (Final on release); keeps the hue through greys. `ParseHex`, `Color.Hex`, `HSV` |
+| Status bar with links | screenshot "Save…", project file notice | **done**: `Link` | a new `Underline` text style |
 | Image | kitty graphics, scheme previews, about logo | `Icon` (SVG, monochrome) | **core**: an RGBA texture primitive and an `Image` element (§2) |
 | Live preview of another element | sidebar thumbnails of every tab, hidden ones too | none | **core** (§2) |
 | Frameless rounded popups with shadows | palette, prompts | done (popovers, `Modal`, box shadows) | — |

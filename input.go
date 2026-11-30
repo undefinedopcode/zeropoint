@@ -141,7 +141,11 @@ func (w *Window) setHover(path []*node) {
 }
 
 func interactive(n *node) bool {
-	return n.el.id != "" || n.el.focusable || n.el.role == roleDivider || n.el.role == roleInput
+	switch n.el.role {
+	case roleDivider, roleInput, roleColorArea, roleHueBar:
+		return true
+	}
+	return n.el.id != "" || n.el.focusable
 }
 
 // target is the innermost interactive node on the hover path, or nil if
@@ -245,6 +249,7 @@ const (
 	dragUser             // a Draggable element: Drag events
 	dragSlider
 	dragReorder
+	dragPick // a ColorPicker's square or hue bar
 	dragTerm // a button held on a terminal
 )
 
@@ -308,6 +313,8 @@ func (w *Window) dragMove() {
 		w.sliderAt(d.node, false)
 	case dragReorder:
 		w.reorderMove(d)
+	case dragPick:
+		w.pickAt(d.node, false)
 	case dragUser:
 		dx, dy := w.ptrX-d.startX, w.ptrY-d.startY
 		if !d.started {
@@ -353,6 +360,9 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragReorder:
 		return w.reorderEnd(d)
+	case dragPick:
+		w.pickAt(d.node, true)
+		return false
 	case dragUser:
 		if d.started {
 			w.emitDrag(&d, DragEnd)
@@ -474,6 +484,10 @@ func (w *Window) press(b uint32) {
 		}
 		w.setPressed(t)
 		w.maybeReorder()
+		return
+	case roleColorArea, roleHueBar:
+		w.drag = dragState{kind: dragPick, node: t}
+		w.pickAt(t, false)
 		return
 	case roleSlider:
 		w.setFocus(t)
@@ -626,6 +640,9 @@ func (w *Window) scroll(e platform.PointerEvent) {
 	if dx == 0 && dy == 0 {
 		return
 	}
+	if e.Source == platform.SourceWheel && dy != 0 && w.wheelNumber(dy) {
+		return
+	}
 	if w.flung != nil { // new scrolling takes over from a kinetic one
 		w.flung.stopKinetic()
 		w.flung = nil
@@ -732,6 +749,9 @@ func (w *Window) setFocus(n *node) {
 			ed.setPreedit("", -1) // the input method drops the composition too
 			if old.el.num != nil {
 				w.numCommit(old) // a number typed and left
+			}
+			if old.el.hexOf != "" {
+				w.hexCommit(old)
 			}
 		}
 	}
@@ -848,7 +868,7 @@ func (w *Window) fixFocus() {
 
 func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	w.hideTooltip()
-	if f := w.focus; f != nil && w.controlKey(f, k, mods) {
+	if f := w.focus; f != nil && w.controlKey(f, k, text, mods) {
 		return
 	}
 	if f := w.focus; f != nil && f.el.role == roleInput {
@@ -864,6 +884,10 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		case keySubmit:
 			if f.el.num != nil {
 				w.numCommit(f)
+				return
+			}
+			if f.el.hexOf != "" {
+				w.hexCommit(f)
 				return
 			}
 			w.emit(Submit{ID: f.el.id, Text: string(ed.text)})

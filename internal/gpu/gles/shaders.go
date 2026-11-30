@@ -92,12 +92,15 @@ void main() {
 		color = mix(vBorder, vFill, inner);
 	}
 	if (vParams.w > 0.5) {
-		// Fading out toward a side (right, left, down, up), eased, and
-		// solid for the last fifth so nothing shows at the far edge.
+		// Fading out toward a side (right, left, down, up): eased and
+		// solid for the last fifth so nothing shows at the far edge, or
+		// (4 more) linear.
 		vec2 t = clamp((vPos - vRect.xy) / max(vRect.zw, vec2(1.0)), 0.0, 1.0);
 		float f = vParams.w;
+		bool linear = f > 4.5;
+		if (linear) f -= 4.0;
 		float a = f < 1.5 ? 1.0 - t.x : f < 2.5 ? t.x : f < 3.5 ? 1.0 - t.y : t.y;
-		color *= smoothstep(0.0, 0.8, a);
+		color *= linear ? a : smoothstep(0.0, 0.8, a);
 	}
 	fragColor = color * outer * clipAlpha(vPos, vClip, vParams.y);
 }

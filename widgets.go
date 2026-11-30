@@ -39,6 +39,34 @@ func DangerButton(t *Theme, id, label string) *El {
 		widget("danger")
 }
 
+// Link is clickable text in the accent color, underlined under the
+// pointer; it sends Click{ID: id}.
+func Link(t *Theme, id, text string) *El {
+	return Text(text).ID(id).Fg(t.Accent).Cursor(CursorPointer).
+		Hover(func(s *Style) { s.Underline = true }).
+		widget("link")
+}
+
+// SplitButton is a toolbar button with an attached ▾ that opens a menu of
+// variants: content (an icon, a label) sends Click{ID: id}; the ▾ sends
+// Click{ID: id + ".menu"}, and menu is its popover while open (Dismiss
+// carries id + ".menu").
+func SplitButton(t *Theme, id string, content *El, open bool, menu *El) *El {
+	main := Row(content).ID(id).H(Px(24)).Padding(0, 6).Justify(Center).Align(Center).
+		Radius(t.ControlRadius).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
+		Active(func(s *Style) { s.Background = t.Pressed })
+	arrow := Row(Icon(IconChevronDown, 12)).ID(id+".menu").W(Px(16)).H(Px(24)).Justify(Center).Align(Center).
+		Radius(t.ControlRadius).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
+		Active(func(s *Style) { s.Background = t.Pressed }).
+		Popover(open, menu)
+	if open {
+		arrow.Bg(t.Pressed).Fg(t.Text)
+	}
+	return Row(main, arrow).Gap(1).Align(Center).widget("split-button")
+}
+
 // IconButton is a small square button showing an icon.
 func IconButton(t *Theme, id string, img *IconImage) *El {
 	return toolButton(t, id, Icon(img, 16))

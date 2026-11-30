@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Controls: checkboxes, switches, radio groups, selects, sliders, number
@@ -342,6 +343,14 @@ func (w *Window) controlClick(n *node) bool {
 				w.emit(Activated{ID: e.optOf, Value: e.optValue})
 			}
 		}
+	case roleSwatch:
+		if p := w.pickerOf(n); p != nil {
+			h, s, v := e.color.HSV()
+			if s == 0 || v == 0 {
+				h = p.pickH
+			}
+			w.pickSet(p, h, s, v, true)
+		}
 	case roleStep:
 		if f := w.byID(e.optOf); f != nil && f.el.num != nil {
 			w.numStep(f, e.stepDir)
@@ -391,7 +400,7 @@ func (w *Window) byID(id string) *node {
 
 // controlKey handles keys for a focused control; it reports whether it
 // took the key.
-func (w *Window) controlKey(f *node, k Key, mods Mods) bool {
+func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 	e := f.el
 	if e.role == roleInput && e.listFor != "" {
 		return w.paletteKey(f, k, mods)
@@ -405,9 +414,23 @@ func (w *Window) controlKey(f *node, k Key, mods Mods) bool {
 			w.setSelectOpen(f, true)
 			return true
 		}
+		if o, ok := w.typeahead(f, text); ok {
+			if o.Value != e.optValue {
+				w.emit(Selected{ID: e.id, Value: o.Value})
+			}
+			return true
+		}
 	case roleOption:
-		if w.selectOf(f) != nil {
-			return false // a Select's menu: popoverKey moves through it
+		if a := w.selectOf(f); a != nil {
+			if o, ok := w.typeahead(a, text); ok {
+				for _, k := range a.pop.kids {
+					if k.el.optValue == o.Value {
+						w.setFocus(k)
+					}
+				}
+				return true
+			}
+			return false // popoverKey moves through the menu
 		}
 		// A radio group: the arrows choose the next or previous option.
 		d := 0
@@ -559,6 +582,9 @@ func (n *node) syncControl(e *El) {
 	if e.reorder {
 		n.syncReorder(e)
 	}
+	if e.role == rolePicker {
+		n.syncPicker(e)
+	}
 	if e.role == roleList && n.listSet && e.optValue != n.listFrom {
 		n.listSet = false
 	}
@@ -591,4 +617,62 @@ func (w *Window) dismissSelect(a *node) bool {
 	}
 	w.setSelectOpen(a, false)
 	return true
+}
+
+// typeahead matches typed text against a Select's options: the first
+// whose label starts with what's been typed within a second (one letter
+// typed again steps through the options starting with it).
+func (w *Window) typeahead(sel *node, text string) (Option, bool) {
+	r := []rune(text)
+	if len(r) != 1 || r[0] < ' ' || (r[0] == ' ' && sel.typed == "") {
+		return Option{}, false
+	}
+	now := time.Now()
+	if now.Sub(sel.typedAt) > time.Second {
+		sel.typed = ""
+	}
+	sel.typedAt = now
+	prefix := strings.ToLower(sel.typed + text)
+	opts := sel.el.options
+	cur := 0
+	for i, o := range opts {
+		if o.Value == sel.el.optValue {
+			cur = i
+		}
+	}
+	// One letter repeated cycles through the options starting with it.
+	if rs := []rune(prefix); len(rs) > 1 && strings.Count(prefix, string(rs[0])) == len(rs) {
+		prefix = string(rs[0])
+		cur++
+	} else if len(prefix) == 1 {
+		cur++
+	}
+	sel.typed += text
+	for i := range opts {
+		o := opts[(cur+i)%len(opts)]
+		if strings.HasPrefix(strings.ToLower(o.Label), prefix) {
+			return o, true
+		}
+	}
+	return Option{}, true // swallowed, though nothing matched
+}
+
+// wheelNumber steps the focused NumberInput with a mouse wheel turned
+// over it; it reports whether it did.
+func (w *Window) wheelNumber(dy float32) bool {
+	f := w.focus
+	if f == nil || f.el.num == nil || f.el.role != roleInput {
+		return false
+	}
+	for _, n := range w.hoverPath {
+		if n == f || n.el.numField == f.el {
+			dir := 1
+			if dy > 0 {
+				dir = -1
+			}
+			w.numStep(f, dir)
+			return true
+		}
+	}
+	return false
 }

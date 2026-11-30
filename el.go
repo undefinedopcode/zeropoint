@@ -69,6 +69,9 @@ type El struct {
 	scrollX     bool // Scroll: which ways it scrolls
 	scrollY     bool
 	reorder     bool    // Reorderable
+	color       Color   // ColorPicker's value; a swatch's
+	swatches    []Color // ColorPicker
+	hexOf       string  // a ColorPicker's hex field: the picker's ID
 	selectAs    string  // a Select: the ID its Selected events carry
 	fadePx      float32 // Scroll: edge fades this wide (logical px)
 	fadeColor   Color
@@ -104,6 +107,10 @@ const (
 	roleTabs
 	roleTab
 	roleTabClose
+	rolePicker
+	roleColorArea
+	roleHueBar
+	roleSwatch
 )
 
 func box(column bool, kids []*El) *El {
@@ -277,6 +284,14 @@ func (e *El) NoWrap() *El { e.style.NoWrap = true; return e }
 
 // Ellipsis keeps text on one line, cut with "…" when it doesn't fit; the
 // element can then shrink below the text's width.
+// FadeToward makes e's background fade out linearly, from opaque at the
+// opposite side to transparent at side s: layered over another color, a
+// gradient.
+func (e *El) FadeToward(s Side) *El { e.style.Fade = uint8(s) + 1; return e }
+
+// Underline draws a line under the text.
+func (e *El) Underline() *El { e.style.Underline = true; return e }
+
 func (e *El) Ellipsis() *El { e.style.NoWrap, e.style.Ellipsis = true, true; return e }
 
 // MaxLines wraps text to at most n lines, the last ending in "…" if cut.

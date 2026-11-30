@@ -542,3 +542,132 @@ func TestTabStrip(t *testing.T) {
 		t.Fatalf("menu: %+v", got)
 	}
 }
+
+func TestSelectTypeahead(t *testing.T) {
+	th := &DarkTheme
+	opts := Opts("Dracula", "Gruvbox Dark", "Gruvbox Light", "Nord", "Solarized")
+	view := func(v string) *El { return Col(Select(th, "scheme", opts, v)).Align(Start) }
+	h := newHarness(t, view("Dracula"))
+	h.w.setFocus(h.node("scheme"))
+	h.typeText("n")
+	if got := only[Selected](h.events()); len(got) != 1 || got[0].Value != "Nord" {
+		t.Fatalf("n: %+v", got)
+	}
+	h.show(view("Nord"))
+	h.node("scheme").typedAt = time.Time{} // a pause
+	h.typeText("g")
+	h.show(view("Gruvbox Dark"))
+	h.typeText("g") // again: the next starting with g
+	got := only[Selected](h.events())
+	if len(got) != 2 || got[0].Value != "Gruvbox Dark" || got[1].Value != "Gruvbox Light" {
+		t.Fatalf("g g: %+v", got)
+	}
+	// Open, typing moves focus in the menu.
+	h.show(view("Gruvbox Light"))
+	h.key(KeyDown, "", 0)
+	h.node("scheme").typedAt = time.Time{}
+	h.typeText("s")
+	if h.w.focus != h.node("scheme\x00Solarized") {
+		t.Fatal("focus didn't move to Solarized")
+	}
+}
+
+func TestNumberWheel(t *testing.T) {
+	th := &DarkTheme
+	h := newHarness(t, Col(NumberInput(th, "n", 5, 0, 10, 1)).Align(Start))
+	f := h.node("n")
+	h.over(f)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, Source: platform.SourceWheel, ScrollY: 15})
+	if got := only[ValueChanged](h.events()); len(got) != 0 {
+		t.Fatalf("unfocused: %+v", got)
+	}
+	h.w.setFocus(f)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, Source: platform.SourceWheel, ScrollY: -15})
+	if got := only[ValueChanged](h.events()); len(got) != 1 || got[0].Value != 6 {
+		t.Fatalf("wheel up: %+v", got)
+	}
+}
+
+func TestMenuCheck(t *testing.T) {
+	th := &DarkTheme
+	on, off := MenuCheck(th, "a", "Bold", "", true), MenuCheck(th, "b", "Italic", "", false)
+	if on.kids[0].style.Opacity != 1 || off.kids[0].style.Opacity != 0 {
+		t.Fatal("ticks")
+	}
+}
+
+func TestColorHelpers(t *testing.T) {
+	for _, s := range []string{"#e0719e", "#000000", "#ffffff", "#808080", "#12345680"} {
+		c, ok := ParseHex(s)
+		if !ok || c.Hex() != s {
+			t.Fatalf("%s round trip: %v %q", s, ok, c.Hex())
+		}
+		h, sa, v := c.HSV()
+		if got := HSV(h, sa, v).WithAlpha(c.A).Hex(); got != s {
+			t.Fatalf("%s via HSV: %s", s, got)
+		}
+	}
+	if _, ok := ParseHex("#12"); ok {
+		t.Fatal("bad hex parsed")
+	}
+}
+
+func TestColorPicker(t *testing.T) {
+	th := &DarkTheme
+	view := func(c Color) *El {
+		return Col(ColorPicker(th, "fg", c, Hex("#ff0000"), Hex("#808080"))).Align(Start).Padding(10)
+	}
+	h := newHarness(t, view(HSV(200, 0.5, 0.5)))
+	var area, hue *node
+	h.w.tree.walk(func(n *node) bool {
+		switch n.el.role {
+		case roleColorArea:
+			area = n
+		case roleHueBar:
+			hue = n
+		}
+		return true
+	})
+	in := float32(pickerInset)
+	// Drag to the top right of the square: full saturation and value.
+	h.at(area.abs.X+in+10, area.abs.Y+in+10)
+	h.press()
+	h.at(area.abs.X+area.abs.W+20, area.abs.Y-20)
+	h.release()
+	got := only[ColorChanged](h.events())
+	if len(got) != 3 || got[2].Color.Hex() != HSV(200, 1, 1).Hex() || !got[2].Final || got[1].Final {
+		t.Fatalf("square drag: %+v", got)
+	}
+	h.show(view(got[2].Color))
+	// Grey keeps the hue: a grey swatch, then the square's corner again.
+	var grey *node
+	h.w.tree.walk(func(n *node) bool {
+		if n.el.role == roleSwatch && n.el.color == Hex("#808080") {
+			grey = n
+		}
+		return true
+	})
+	h.click(grey)
+	g := only[ColorChanged](h.events())
+	if len(g) != 1 || g[0].Color.Hex() != "#808080" {
+		t.Fatalf("swatch: %+v", g)
+	}
+	h.show(view(g[0].Color))
+	if p := h.w.pickerOf(area); p.pickH < 199 || p.pickH > 201 {
+		t.Fatalf("hue lost: %v", p.pickH)
+	}
+	// The hue bar's middle is 180°.
+	h.at(hue.abs.X+hue.abs.W/2, hue.abs.Y+hue.abs.H/2)
+	h.press()
+	h.release()
+	if c := only[ColorChanged](h.events()); len(c) != 2 || h.w.pickerOf(area).pickH != 180 {
+		t.Fatalf("hue bar: %+v (h %v)", c, h.w.pickerOf(area).pickH)
+	}
+	// Typed hex.
+	f := h.node("fg.hex")
+	h.w.edit(f, "#e0719e")
+	h.key(KeyEnter, "\r", 0)
+	if c := only[ColorChanged](h.events()); len(c) != 1 || c[0].Color.Hex() != "#e0719e" {
+		t.Fatalf("hex: %+v", c)
+	}
+}
