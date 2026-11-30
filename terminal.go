@@ -862,7 +862,7 @@ func (ts *termState) paintCursor(l *render.List, c *frameCtx, ox, oy, op float32
 
 // ------------------------------------------------------------- shapes --
 
-func isShape(r rune) bool { return r >= 0x2500 && r <= 0x259f || r >= 0xe0b0 && r <= 0xe0b3 }
+func isShape(r rune) bool { return r >= 0x2500 && r <= 0x259f || r >= 0xe0b0 && r <= 0xe0b7 }
 
 // boxLines gives U+2500..U+257F's arms as up, right, down, left weights:
 // 0 none, 1 light, 2 heavy, 3 double. Dashes, arcs and diagonals are
@@ -887,6 +887,73 @@ const boxLines = "" +
 	"0001" + "1000" + "0100" + "0010" + "0002" + "2000" + "0200" + "0020" + // 2574-257B
 	"0201" + "1020" + "0102" + "2010" // 257C-257F
 
+// drawCap draws Powerline's round caps (U+E0B4..E0B7): half an ellipse
+// filling the cell, its flat side on the cell's edge, so it meets the
+// segment beside it exactly, whatever the font's glyph would overhang.
+func (ts *termState) drawCap(l *render.List, r rune, x float32, c Color) {
+	w, h := ts.cellW, ts.cellH
+	right := r == 0xe0b4 || r == 0xe0b5 // round on the right, flat on the left
+	// half is the ellipse's width at height y from the top.
+	half := func(y float32) float32 {
+		d := (y - h/2) / (h / 2)
+		return w * float32(math.Sqrt(float64(max(0, 1-d*d))))
+	}
+	if r == 0xe0b5 || r == 0xe0b7 { // an outline: the arc as short lines
+		t := ts.line
+		const n = 24
+		px, py := float32(0), float32(0)
+		for i := 0; i <= n; i++ {
+			a := math.Pi * float64(i) / n // 0 at the top, π at the bottom
+			ex := (w - t/2) * float32(math.Sin(a))
+			ey := h/2 - (h/2-t/2)*float32(math.Cos(a))
+			if !right {
+				ex = w - ex
+			}
+			if i > 0 {
+				l.AddLine(x+px, py, x+ex, ey, t, c.r(), 1)
+			}
+			px, py = ex, ey
+		}
+		return
+	}
+	// Filled, one pixel row at a time, its edge pixels' coverage sampled
+	// four times down the row.
+	const sub = 4
+	for y := float32(0); y < h; y++ {
+		var spans [sub]float32
+		lo, hi := w, float32(0)
+		for i := range spans {
+			spans[i] = half(y + (float32(i)+0.5)/sub)
+			lo, hi = min(lo, spans[i]), max(hi, spans[i])
+		}
+		whole := float32(math.Floor(float64(lo)))
+		if whole > 0 {
+			q := render.Rect{X: x, Y: y, W: whole, H: 1}
+			if !right {
+				q.X = x + w - whole
+			}
+			l.AddQuad(render.Quad{Rect: q, Fill: c.r(), Opacity: 1})
+		}
+		for col := whole; col < float32(math.Ceil(float64(hi))); col++ {
+			var cover float32
+			for _, sp := range spans {
+				cover += max(0, min(1, sp-col))
+			}
+			cover /= sub
+			if cover < 0.01 {
+				continue
+			}
+			cc := c
+			cc.A *= cover
+			px := x + col
+			if !right {
+				px = x + w - col - 1
+			}
+			l.AddQuad(render.Quad{Rect: render.Rect{X: px, Y: y, W: 1, H: 1}, Fill: cc.r(), Opacity: 1})
+		}
+	}
+}
+
 // drawShape draws box drawing and block elements as geometry in a cell
 // whose top left is (x, 0); it reports whether r is one.
 func (ts *termState) drawShape(l *render.List, r rune, x float32, c Color) bool {
@@ -898,6 +965,10 @@ func (ts *termState) drawShape(l *render.List, r rune, x float32, c Color) bool 
 		if x1 > x0 && y1 > y0 {
 			l.AddQuad(render.Quad{Rect: render.Rect{X: x + x0, Y: y0, W: x1 - x0, H: y1 - y0}, Fill: c.r(), Opacity: 1})
 		}
+	}
+	if r >= 0xe0b4 { // Powerline: solid and outline half circles, round on the right or left
+		ts.drawCap(l, r, x, c)
+		return true
 	}
 	if r >= 0xe0b0 { // Powerline: solid and outline arrows, pointing right or left
 		right := r == 0xe0b0 || r == 0xe0b1

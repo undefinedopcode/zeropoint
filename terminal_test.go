@@ -290,7 +290,7 @@ func TestTerminalBoxDrawing(t *testing.T) {
 		t.Fatal("no full block")
 	}
 	// Every box drawing, block and Powerline character draws something.
-	for r := rune(0x2500); r <= 0xe0b3; r++ {
+	for r := rune(0x2500); r <= 0xe0b7; r++ {
 		if !isShape(r) {
 			continue
 		}
@@ -303,6 +303,28 @@ func TestTerminalBoxDrawing(t *testing.T) {
 				t.Errorf("%U outside its cell: %+v", r, q.Rect)
 				break
 			}
+		}
+	}
+	// A round cap's flat side fills the cell's edge, top to bottom, where
+	// the segment beside it meets it, and its round side reaches the
+	// other edge in the middle.
+	for _, r := range []rune{0xe0b4, 0xe0b6} {
+		var l render.List
+		ts.drawShape(&l, r, 0, Hex("#fff"))
+		flat, round := float32(0), false
+		for _, q := range l.Quads {
+			if q.Fill.A < 0.99 {
+				continue
+			}
+			if (r == 0xe0b4 && q.Rect.X == 0) || (r == 0xe0b6 && q.Rect.X+q.Rect.W == ts.cellW) {
+				flat += q.Rect.H
+			}
+			if q.Rect.W >= ts.cellW-1 {
+				round = true
+			}
+		}
+		if flat < ts.cellH-2 || !round {
+			t.Errorf("%U: flat edge %v of %v, reaches across %v", r, flat, ts.cellH, round)
 		}
 	}
 }
