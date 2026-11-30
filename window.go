@@ -324,6 +324,9 @@ func (w *Window) wantsFrame() bool {
 
 func (w *Window) chrome() *El {
 	t := w.theme
+	if ft := w.content.frameTheme; ft != nil {
+		t = ft
+	}
 	content := *w.content // a shallow copy, so the app's tree is untouched
 	content.style.Grow = max(content.style.Grow, 1)
 	// The content fits the window, however much it holds (CSS's

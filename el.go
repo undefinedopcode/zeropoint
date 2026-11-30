@@ -57,6 +57,7 @@ type El struct {
 	clickAs        string // clicks report this ID in place of the element's
 	listFor        string // a Palette's field: its list; the list: its field
 	titlebar       *El    // on a window's root: content for the title bar
+	frameTheme     *Theme // on a window's root: the frame's colors (FrameTheme)
 	popover        *El    // floats beside this element (see Popover)
 	popOpen        bool
 	popSide        Side
@@ -246,6 +247,14 @@ func (e *El) AutoFocus() *El { e.autofocus = true; return e }
 // window buttons. Set it on the root given to Window.Show. Parts of el
 // without an ID still move the window when dragged.
 func (e *El) Titlebar(el *El) *El { e.titlebar = el; return e }
+
+// FrameTheme draws the window's frame (the title bar, its buttons, the
+// border and the background behind the content) in t's colors instead of
+// the window's theme, as an app whose content has colors of its own (a
+// terminal's scheme) may want; nil for the window's. Set it on the root
+// given to Window.Show. Menus, tooltips and dialogs keep the window's
+// theme. It does nothing while the compositor draws the frame.
+func (e *El) FrameTheme(t *Theme) *El { e.frameTheme = t; return e }
 
 // Inert takes the element and its children out of hit testing and focus.
 func (e *El) Inert(on bool) *El { e.style.Inert = on; return e }

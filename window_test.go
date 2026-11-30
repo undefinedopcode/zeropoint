@@ -471,6 +471,23 @@ func TestTitlebarContent(t *testing.T) {
 	}
 }
 
+func TestFrameTheme(t *testing.T) {
+	h := newHarness(t, Col())
+	if c := h.node("zeropoint:titlebar").el.style.Background; c != DarkTheme.Titlebar {
+		t.Fatalf("title bar %v, want the window theme's", c)
+	}
+	ft := DarkTheme
+	ft.Titlebar, ft.Window = Hex("#300a24"), Hex("#2c0922")
+	h.show(Col().FrameTheme(&ft))
+	if c := h.node("zeropoint:titlebar").el.style.Background; c != ft.Titlebar {
+		t.Fatalf("title bar %v, want the frame theme's %v", c, ft.Titlebar)
+	}
+	h.show(Col())
+	if c := h.node("zeropoint:titlebar").el.style.Background; c != DarkTheme.Titlebar {
+		t.Fatalf("title bar %v after the frame theme went", c)
+	}
+}
+
 func TestEnterTransition(t *testing.T) {
 	h := newHarness(t, Col())
 	h.w.content, h.w.treeDirty = Col(Col().ID("box").Opacity(1).Transition(time.Second).Enter(func(s *Style) { s.Opacity = 0 })), true
