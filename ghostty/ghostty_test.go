@@ -61,7 +61,7 @@ func TestOutput(t *testing.T) {
 	defer term.Close()
 	woke := make(chan bool, 64)
 	term.Notify(func() { woke <- true })
-	term.SetColors(zp.Hex("#dddddd"), zp.Hex("#101010"))
+	term.SetColors(zp.TermColors{Fg: zp.Hex("#dddddd"), Bg: zp.Hex("#101010")})
 	term.Resize(40, 5, 8, 16)
 	var s zp.TermScreen
 	waitFor(t, term, &s, "output", func() bool { return strings.HasPrefix(rowText(&s, 1), "inv") })
@@ -499,5 +499,31 @@ seq 1 30; printf done; sleep 5`
 	}
 	if text := term.Text(); !strings.HasPrefix(text, "1\n2\n") || !strings.HasSuffix(text, "30\ndone") {
 		t.Fatalf("text %q", text)
+	}
+}
+
+func TestPalette(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `printf '\033[31mR\033[1;31mB\033[0m\033[1mD\033[0m'; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	var pal [16]zp.Color
+	pal[1], pal[9] = zp.Hex("#cc0000"), zp.Hex("#ff8080")
+	colors := zp.TermColors{Fg: zp.Hex("#dddddd"), Bg: zp.Hex("#101010"), Palette: pal}
+	term.SetColors(colors)
+	term.Resize(20, 3, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "output", func() bool { return rowText(&s, 0) == "RBD" })
+	row := s.Row(0)
+	if row[0].Fg.Hex() != "#cc0000" || row[1].Fg.Hex() != "#cc0000" {
+		t.Fatalf("plain and bold red %s %s", row[0].Fg.Hex(), row[1].Fg.Hex())
+	}
+	// Bold as bright: palette red becomes bright red; the default stays.
+	colors.BoldBright = true
+	term.SetColors(colors)
+	term.Update(&s)
+	if row := s.Row(0); row[1].Fg.Hex() != "#ff8080" || row[0].Fg.Hex() != "#cc0000" || row[2].Fg.A != 0 {
+		t.Fatalf("bold bright %s, plain %s, default %+v", row[1].Fg.Hex(), row[0].Fg.Hex(), row[2].Fg)
 	}
 }

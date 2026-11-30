@@ -43,45 +43,54 @@ type El struct {
 	enter                            []func(*Style)
 	kids                             []*El
 
-	role        role
-	ratio       float32 // Split
-	value       string  // TextInput
-	placeholder string  // TextInput
-	multiline   bool
-	focusable   bool
-	draggable   bool
-	block       bool   // clicks inside don't reach ancestors
-	trap        bool   // keyboard focus stays inside
-	autofocus   bool   // focused when its focus trap opens
-	cancel      string // a focus trap: Escape inside sends Click with this ID
-	clickAs     string // clicks report this ID in place of the element's
-	listFor     string // a Palette's field: its list; the list: its field
-	titlebar    *El    // on a window's root: content for the title bar
-	popover     *El    // floats beside this element (see Popover)
-	popOpen     bool
-	popSide     Side
-	popAt       bool // PopoverAt: placed at (popX, popY) in the element
-	popX, popY  float32
-	tooltip     string
-	icon        *IconImage
-	image       *ImageData
-	fit         ImageFit
-	canvas      func(*Painter)
-	term        TermEngine
-	termBar     TermBar
-	termBlink   TermBlink
-	termFlash   bool      // VisualBell
-	termNoClip  bool      // ClipboardWrite(false)
-	submitAs    [2]string // Enter (and Shift+Enter) in a field: Click these
-	scrollX     bool      // Scroll: which ways it scrolls
-	scrollY     bool
-	reorder     bool    // Reorderable
-	color       Color   // ColorPicker's value; a swatch's
-	swatches    []Color // ColorPicker
-	hexOf       string  // a ColorPicker's hex field: the picker's ID
-	selectAs    string  // a Select: the ID its Selected events carry
-	fadePx      float32 // Scroll: edge fades this wide (logical px)
-	fadeColor   Color
+	role           role
+	ratio          float32 // Split
+	value          string  // TextInput
+	placeholder    string  // TextInput
+	multiline      bool
+	focusable      bool
+	draggable      bool
+	block          bool   // clicks inside don't reach ancestors
+	trap           bool   // keyboard focus stays inside
+	autofocus      bool   // focused when its focus trap opens
+	cancel         string // a focus trap: Escape inside sends Click with this ID
+	clickAs        string // clicks report this ID in place of the element's
+	listFor        string // a Palette's field: its list; the list: its field
+	titlebar       *El    // on a window's root: content for the title bar
+	popover        *El    // floats beside this element (see Popover)
+	popOpen        bool
+	popSide        Side
+	popAt          bool // PopoverAt: placed at (popX, popY) in the element
+	popX, popY     float32
+	tooltip        string
+	icon           *IconImage
+	image          *ImageData
+	fit            ImageFit
+	canvas         func(*Painter)
+	term           TermEngine
+	termBar        TermBar
+	termBlink      TermBlink
+	termFlash      bool // VisualBell
+	termNoClip     bool // ClipboardWrite(false)
+	termScheme     *ColorScheme
+	termBoldBright bool
+	termContrast   float64
+	termOpacity    float32
+	termOpacitySet bool
+	termSpacing    float32
+	termNoMargin   bool
+	termPasteTrim  bool
+	termPasteAsk   bool
+	submitAs       [2]string // Enter (and Shift+Enter) in a field: Click these
+	scrollX        bool      // Scroll: which ways it scrolls
+	scrollY        bool
+	reorder        bool    // Reorderable
+	color          Color   // ColorPicker's value; a swatch's
+	swatches       []Color // ColorPicker
+	hexOf          string  // a ColorPicker's hex field: the picker's ID
+	selectAs       string  // a Select: the ID its Selected events carry
+	fadePx         float32 // Scroll: edge fades this wide (logical px)
+	fadeColor      Color
 	// Controls (controls.go).
 	on       bool     // Checkbox, Switch, a chosen radio option
 	options  []Option // Select

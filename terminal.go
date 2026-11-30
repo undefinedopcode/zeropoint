@@ -26,9 +26,10 @@ type TermEngine interface {
 	// Resize sets the grid size, and the cell size in physical pixels (for
 	// pixel-reporting protocols).
 	Resize(cols, rows int, cellW, cellH float32)
-	// SetColors sets the default foreground and background, which programs
+	// SetColors sets the colors cells are resolved with: the defaults,
+	// cursor and palette, which programs may change.
 	// may override.
-	SetColors(fg, bg Color)
+	SetColors(c TermColors)
 	Key(k TermKey)
 	Paste(text string)
 	Focus(focused bool)
@@ -292,7 +293,10 @@ type termState struct {
 	base         float32 // baseline from the cell top
 	line         float32 // light line thickness
 	cols, rows   int
-	fg, bg       Color // defaults last sent
+	colors       TermColors // last sent
+	selColor     Color      // the scheme's selection color, if any
+	contrast     float64    // MinContrast
+	spacing      float32    // LineSpacing
 	focused      bool
 	title        string
 	exited       bool
@@ -353,15 +357,18 @@ func (n *node) termState(c *frameCtx) *termState {
 }
 
 // metrics sets the cell size from the font.
-func (ts *termState) metrics(c *frameCtx, st text.Style) {
-	if st == ts.metricsKey && ts.cellW > 0 {
+func (ts *termState) metrics(c *frameCtx, st text.Style, spacing float32) {
+	if st == ts.metricsKey && spacing == ts.spacing && ts.cellW > 0 {
 		return
 	}
-	ts.metricsKey = st
+	ts.metricsKey, ts.spacing = st, spacing
+	if spacing <= 0 {
+		spacing = 1
+	}
 	b := c.text.Shape("M", st)
 	ts.cellW = max(1, float32(math.Round(float64(b.Width))))
-	ts.cellH = max(1, float32(math.Round(float64(b.LineHeight))))
-	ts.base = float32(math.Round(float64(b.Ascent)))
+	ts.cellH = max(1, float32(math.Round(float64(b.LineHeight*spacing))))
+	ts.base = float32(math.Round(float64(b.Ascent + (ts.cellH-b.LineHeight)/2)))
 	ts.line = max(1, float32(math.Floor(float64(ts.cellH/15))))
 	ts.primary = map[*font.Face]bool{}
 	for _, w := range []font.Weight{font.WeightNormal, font.WeightBold} {
@@ -479,7 +486,7 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	ts.scale, ts.win, ts.blinkMode = c.scale, c.win, n.el.termBlink
 	st := n.textStyle(c)
 	st.Weight = font.WeightNormal
-	ts.metrics(c, st)
+	ts.metrics(c, st, n.el.termSpacing)
 
 	// The grid and the engine's size.
 	cols := max(1, int(content.W/ts.cellW))
@@ -488,9 +495,17 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		ts.cols, ts.rows = cols, rows
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
 	}
-	if fg, bg := n.fg.cur, n.bg.cur; fg != ts.fg || bg != ts.bg {
-		ts.fg, ts.bg = fg, bg
-		ts.eng.SetColors(fg, bg.WithAlpha(1))
+	if colors := n.termColors(); colors != ts.colors {
+		ts.colors = colors
+		ts.eng.SetColors(colors)
+		ts.invalidate()
+	}
+	sel := Color{}
+	if cs := n.el.termScheme; cs != nil {
+		sel = cs.Selection
+	}
+	if sel != ts.selColor || n.el.termContrast != ts.contrast {
+		ts.selColor, ts.contrast = sel, n.el.termContrast
 		ts.invalidate()
 	}
 	focused := n.focused && c.win != nil && c.win.windowFocused
@@ -540,13 +555,24 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	}
 
 	// The default background fills the padding box (programs can change
-	// it), with the element's rounded corners.
-	if sc.Bg.A > 0 {
+	// it), with the element's rounded corners; or a full-screen program's
+	// own, so the margin matches it.
+	margin := sc.Bg
+	if !n.el.termNoMargin {
+		if bg, ok := ts.edgeBg(); ok {
+			margin = bg
+		}
+	}
+	if margin.A > 0 {
+		bgA := float32(1)
+		if n.el.termOpacitySet {
+			bgA = n.el.termOpacity
+		}
 		r := n.style.Radius
 		bw := n.style.BorderWidth
 		l.AddQuad(render.Quad{Rect: padBox, Radii: render.Radii{
 			max(0, r[0]-bw) * c.scale, max(0, r[1]-bw) * c.scale, max(0, r[2]-bw) * c.scale, max(0, r[3]-bw) * c.scale,
-		}, Fill: sc.Bg.r(), Opacity: op})
+		}, Fill: margin.WithAlpha(bgA).r(), Opacity: op})
 	}
 	ox := float32(math.Round(float64(content.X)))
 	oy := float32(math.Round(float64(content.Y)))
@@ -630,9 +656,9 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 
 	// Backgrounds, merged into runs.
 	for x := 0; x < len(cells); {
-		bg := cellBg(&cells[x], sc)
+		bg := ts.cellBg(&cells[x])
 		end := x + 1
-		for end < len(cells) && cellBg(&cells[end], sc) == bg {
+		for end < len(cells) && ts.cellBg(&cells[end]) == bg {
 			end++
 		}
 		if bg.A > 0 && bg != sc.Bg {
@@ -648,6 +674,9 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 	for x := range cells {
 		cell := &cells[x]
 		fg := cellFg(cell, sc)
+		if ts.contrast > 1 {
+			fg = withContrast(fg, ts.cellBg(cell).WithAlpha(1), ts.contrast)
+		}
 		cx := float32(x) * ts.cellW
 		span := 1
 		if cell.Attrs&TermWide != 0 {
@@ -703,7 +732,8 @@ func cellFg(cell *TermCell, sc *TermScreen) Color {
 	return fg
 }
 
-func cellBg(cell *TermCell, sc *TermScreen) Color {
+func (ts *termState) cellBg(cell *TermCell) Color {
+	sc := &ts.screen
 	switch {
 	case cell.Attrs&TermMatchCurrent != 0:
 		return termCurrentBg
@@ -713,6 +743,9 @@ func cellBg(cell *TermCell, sc *TermScreen) Color {
 	bg := cell.Bg
 	if bg.A == 0 {
 		bg = sc.Bg
+	}
+	if cell.Attrs&TermSelected != 0 && ts.selColor.A > 0 {
+		return ts.selColor
 	}
 	if cell.Attrs&TermSelected != 0 { // tinted toward the foreground, keeping its hue
 		return bg.WithAlpha(1).Mix(sc.Fg.WithAlpha(1), 0.3)
@@ -764,7 +797,7 @@ func (ts *termState) paintCursor(l *render.List, c *frameCtx, ox, oy, op float32
 		l.AddQuad(render.Quad{Rect: r, Fill: color.r(), Opacity: op})
 		// The character over the block, in the cell's background.
 		if cell.Text != "" && cell.Text != " " {
-			bg := cellBg(cell, sc).WithAlpha(1)
+			bg := ts.cellBg(cell).WithAlpha(1)
 			if r0, size := utf8.DecodeRuneInString(cell.Text); size == len(cell.Text) && isShape(r0) {
 				var shapes render.List
 				ts.drawShape(&shapes, r0, 0, bg)
@@ -1089,7 +1122,7 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 			return true
 		case mods == ModCtrl|ModShift && (k == 'V' || k == 'v'):
 			if s, ok := w.app.sys.Clipboard(false); ok && s != "" {
-				eng.Paste(s)
+				w.termPaste(n, s)
 			}
 			return true
 		case mods == ModShift && (k == KeyPageUp || k == KeyPageDown):
@@ -1177,7 +1210,7 @@ func (w *Window) termPress(n *node, b MouseButton) {
 	r := eng.Mouse(w.termMouse(n, TermMousePress, b, false))
 	if b == ButtonMiddle && !r.Reported {
 		if s, ok := w.app.sys.Clipboard(true); ok && s != "" {
-			eng.Paste(s)
+			w.termPaste(n, s)
 		}
 	}
 	if b == ButtonRight && !r.Reported && n.el.id != "" {

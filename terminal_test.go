@@ -34,6 +34,7 @@ type fakeTerm struct {
 	scroll       TermScroll
 	links        map[[2]int]string // OSC 8 links by cell
 	effects      []TermEffect
+	colors       TermColors
 	imageWake    time.Time
 }
 
@@ -84,7 +85,7 @@ func (f *fakeTerm) Update(s *TermScreen) {
 func (f *fakeTerm) Resize(cols, rows int, cw, ch float32) {
 	f.cols, f.rows, f.cellW, f.cellH = cols, rows, cw, ch
 }
-func (f *fakeTerm) SetColors(fg, bg Color) { f.fg, f.bg = fg, bg }
+func (f *fakeTerm) SetColors(c TermColors) { f.fg, f.bg, f.colors = c.Fg, c.Bg, c }
 func (f *fakeTerm) Key(k TermKey)          { f.keys = append(f.keys, k) }
 func (f *fakeTerm) Paste(s string)         { f.pastes = append(f.pastes, s) }
 func (f *fakeTerm) Focus(in bool)          { f.focused = in }
@@ -724,5 +725,102 @@ func TestTerminalEffects(t *testing.T) {
 	h.paint()
 	if c := only[TerminalClipboard](h.events()); len(c) != 1 || c[0].Set || h.sys.clipboard != "hi" {
 		t.Fatalf("clipboard %+v %q", c, h.sys.clipboard)
+	}
+}
+
+func TestTerminalColors(t *testing.T) {
+	// Contrast: black on white is 21; a dark grey on black gets lifted
+	// to the ratio, keeping its hue.
+	if r := Hex("#000000").Contrast(Hex("#ffffff")); math.Abs(r-21) > 0.01 {
+		t.Fatalf("contrast %v", r)
+	}
+	dim := Hex("#202a40")
+	got := withContrast(dim, Hex("#000000"), 4.5)
+	if r := got.Contrast(Hex("#000000")); r < 4.5 || r > 4.7 {
+		t.Fatalf("lifted to %v (%s)", r, got.Hex())
+	}
+	if h0, _, _ := dim.HSV(); func() bool { h, _, _ := got.HSV(); return math.Abs(h-h0) > 1 }() {
+		t.Fatalf("hue moved: %s → %s", dim.Hex(), got.Hex())
+	}
+	if withContrast(Hex("#ffffff"), Hex("#000000"), 4.5) != Hex("#ffffff") {
+		t.Fatal("changed a color that was fine")
+	}
+
+	cs := ColorScheme{Name: "s", Foreground: Hex("#c0c0c0"), Background: Hex("#102030"), Cursor: Hex("#ff00ff"), Selection: Hex("#334455")}
+	cs.Palette[1] = Hex("#aa0000")
+	ft := &fakeTerm{}
+	view := func(spacing float32) *El {
+		return Col(Terminal(&DarkTheme, "term", ft).Scheme(cs).BoldBright(true).BgOpacity(0.5).LineSpacing(spacing).
+			W(Px(400)).H(Px(200))).Align(Start)
+	}
+	h := newHarness(t, view(1))
+	h.frame()
+	ts := h.node("term").term
+	if c := ft.colors; c.Fg != cs.Foreground || c.Bg != cs.Background || c.Cursor != cs.Cursor || c.Palette[1] != cs.Palette[1] || !c.BoldBright {
+		t.Fatalf("engine got %+v", c)
+	}
+	// The default background at half opacity.
+	found := false
+	for _, q := range h.w.list.Quads {
+		if q.Rect.W >= 400 && q.Fill == cs.Background.WithAlpha(0.5).r() {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no translucent background")
+	}
+	// The scheme's selection color.
+	cell := TermCell{Text: "a", Attrs: TermSelected}
+	if got := ts.cellBg(&cell); got != cs.Selection {
+		t.Fatalf("selection %s", got.Hex())
+	}
+	// Line spacing makes taller cells.
+	h1 := ts.cellH
+	h.show(view(1.5))
+	h.frame()
+	if want := float32(math.Round(float64(h1 * 1.5))); math.Abs(float64(ts.cellH-want)) > 1 {
+		t.Fatalf("cell height %v, want about %v", ts.cellH, want)
+	}
+}
+
+func TestTerminalMarginAndPaste(t *testing.T) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).PasteTrim(true).PasteConfirm(true).W(Px(400)).H(Px(200)).Padding(8)).Align(Start))
+	h.frame()
+	ts := h.node("term").term
+	if _, ok := ts.edgeBg(); ok {
+		t.Fatal("a margin color with nothing on screen")
+	}
+	// A full-screen program paints everything blue but one corner cell.
+	blue := Hex("#223366")
+	sc := &ts.screen
+	for i := range sc.Cells {
+		sc.Cells[i].Bg = blue
+	}
+	sc.Cells[0].Bg = Color{}
+	if c, ok := ts.edgeBg(); !ok || c != blue {
+		t.Fatalf("edge %v %v", c, ok)
+	}
+	// Half the edge: not.
+	for x := range sc.Cols {
+		sc.Row(0)[x].Bg, sc.Row(sc.Rows - 1)[x].Bg = Color{}, Color{}
+	}
+	if _, ok := ts.edgeBg(); ok && sc.Cols > sc.Rows {
+		t.Fatal("a margin color from part of the edge")
+	}
+
+	// Pastes: trailing newlines go; more than one line waits for the app.
+	n := h.node("term")
+	h.click(n)
+	h.events()
+	h.sys.clipboard = "ls -l\n\n"
+	h.key('V', "V", ModCtrl|ModShift)
+	h.sys.clipboard = "rm a\nrm b\n"
+	h.key('V', "V", ModCtrl|ModShift)
+	if strings.Join(ft.pastes, "|") != "ls -l" {
+		t.Fatalf("pasted %q", ft.pastes)
+	}
+	if p := only[TerminalPaste](h.events()); len(p) != 1 || p[0].Text != "rm a\nrm b" {
+		t.Fatalf("held back %+v", p)
 	}
 }

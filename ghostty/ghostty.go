@@ -91,8 +91,9 @@ type Terminal struct {
 	info   gt.RenderStateImageInfo
 	images map[uint32]*kittyImage
 
-	find    findState       // search.go
-	effects []zp.TermEffect // effects.go: queued for Update
+	boldBright bool            // draw bold text in palette 0-7 as 8-15
+	find       findState       // search.go
+	effects    []zp.TermEffect // effects.go: queued for Update
 }
 
 var _ zp.TermEngine = (*Terminal)(nil)
@@ -467,6 +468,13 @@ func (t *Terminal) copyRow(row []zp.TermCell, colors *gt.RenderStateColors) {
 			}
 			if st.Bold {
 				c.Attrs |= zp.TermBold
+				if t.boldBright && st.HasForeground {
+					if raw, err := t.rc.Style(); err == nil {
+						if fc := raw.FgColor(); fc.Tag == gt.StyleColorPalette && fc.Palette < 8 {
+							c.Fg = color(colors.Palette[fc.Palette+8])
+						}
+					}
+				}
 			}
 			if st.Italic {
 				c.Attrs |= zp.TermItalic
@@ -537,14 +545,28 @@ func (t *Terminal) Resize(cols, rows int, cellW, cellH float32) {
 }
 
 // SetColors implements zeropoint.TermEngine.
-func (t *Terminal) SetColors(fg, bg zp.Color) {
+func (t *Terminal) SetColors(c zp.TermColors) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
 		return
 	}
-	t.vt.SetColorForeground(rgb(fg))
-	t.vt.SetColorBackground(rgb(bg))
+	t.vt.SetColorForeground(rgb(c.Fg))
+	t.vt.SetColorBackground(rgb(c.Bg))
+	if c.Cursor.A > 0 {
+		t.vt.SetColorCursor(rgb(c.Cursor))
+	} else {
+		t.vt.SetColorCursor(nil)
+	}
+	p := gt.DefaultPalette()
+	for i, col := range c.Palette {
+		if col.A > 0 {
+			p[i] = *rgb(col)
+		}
+	}
+	t.vt.SetColorPalette(&p)
+	t.boldBright = c.BoldBright
+	t.rs.SetDirty(gt.RenderStateDirtyFull)
 }
 
 // Key implements zeropoint.TermEngine, encoding the key as the program's

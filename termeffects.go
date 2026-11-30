@@ -1,6 +1,9 @@
 package zeropoint
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Things programs do in a terminal for the app to act on: ring the bell,
 // post a notification, change directory, report progress or status
@@ -198,4 +201,44 @@ func (n *node) termEffects(c *frameCtx) {
 	}
 	clear(sc.Effects)
 	sc.Effects = sc.Effects[:0]
+}
+
+// TerminalPaste reports a paste held back for the app to confirm (with
+// PasteConfirm): it pastes Text itself (the engine's Paste) if the user
+// agrees.
+type TerminalPaste struct {
+	ID   string
+	Text string
+}
+
+func (TerminalPaste) isEvent() {}
+
+// PasteTrim drops trailing newlines from what's pasted into a terminal,
+// so a pasted command waits for Enter.
+func (e *El) PasteTrim(on bool) *El {
+	e.termPasteTrim = on
+	return e
+}
+
+// PasteConfirm holds back pastes of more than one line, sending
+// TerminalPaste for the app to confirm (a Terminal without an ID pastes
+// them).
+func (e *El) PasteConfirm(on bool) *El {
+	e.termPasteAsk = on
+	return e
+}
+
+// termPaste pastes s into terminal n, as its options say.
+func (w *Window) termPaste(n *node, s string) {
+	if n.el.termPasteTrim {
+		s = strings.TrimRight(s, "\r\n")
+	}
+	if s == "" {
+		return
+	}
+	if n.el.termPasteAsk && n.el.id != "" && strings.ContainsAny(s, "\r\n") {
+		w.emit(TerminalPaste{ID: n.el.id, Text: s})
+		return
+	}
+	n.el.term.Paste(s)
 }
