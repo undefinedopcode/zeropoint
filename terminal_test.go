@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -24,6 +25,10 @@ type fakeTerm struct {
 	dirty        bool
 	updates      int
 	wake         func()
+	mouse        []TermMouse
+	tracking     bool   // the program has the mouse
+	autoscroll   int    // what drags report
+	selection    string // what Selection returns
 }
 
 func (f *fakeTerm) Update(s *TermScreen) {
@@ -73,6 +78,17 @@ func (f *fakeTerm) Paste(s string)         { f.pastes = append(f.pastes, s) }
 func (f *fakeTerm) Focus(in bool)          { f.focused = in }
 func (f *fakeTerm) Scroll(n int)           { f.scrolled += n }
 func (f *fakeTerm) Notify(wake func())     { f.wake = wake }
+func (f *fakeTerm) Selection() string      { return f.selection }
+func (f *fakeTerm) Mouse(m TermMouse) TermMouseResult {
+	f.mouse = append(f.mouse, m)
+	if f.tracking && m.Mods&ModShift == 0 {
+		return TermMouseResult{Reported: true}
+	}
+	if m.Action == TermMouseMove && m.Held || m.Action == TermMouseTick {
+		return TermMouseResult{Autoscroll: f.autoscroll}
+	}
+	return TermMouseResult{}
+}
 func (f *fakeTerm) write(y int, s string) {
 	for len(f.lines) <= y {
 		f.lines = append(f.lines, "")
@@ -303,4 +319,113 @@ func TestTerminalInput(t *testing.T) {
 	if ft.scrolled != -3 {
 		t.Fatalf("wheel scrolled %d", ft.scrolled)
 	}
+}
+
+func TestTerminalMouse(t *testing.T) {
+	h, ft := termHarness(t)
+	n := h.node("term")
+	ts := n.term
+	cw, ch := ts.cellW/h.w.scale, ts.cellH/h.w.scale // logical
+	gx, gy := ts.ox/h.w.scale, ts.oy/h.w.scale
+	at := func(col, row float32) { h.at(gx+(col+0.5)*cw, gy+(row+0.5)*ch) }
+
+	// A drag selects: press, moves (held, even outside the grid), release.
+	at(2, 1)
+	h.press()
+	if h.w.focus != n {
+		t.Fatal("press didn't focus the terminal")
+	}
+	at(5, 3)
+	ft.selection = "picked"
+	h.at(gx+400, gy+8*ch) // past the right and bottom edges
+	h.release()
+	var m []TermMouse
+	for _, e := range ft.mouse {
+		if e.Action != TermMouseMove || e.Held {
+			m = append(m, e) // not hover
+		}
+	}
+	if len(m) != 4 || m[0].Action != TermMousePress || m[0].Col != 2 || m[0].Row != 1 ||
+		m[1].Action != TermMouseMove || !m[1].Held || m[1].Col != 5 || m[1].Row != 3 ||
+		m[2].Col != ts.cols-1 || m[2].Row != min(8, ts.rows-1) || m[2].X <= float32(ts.cols)*ts.cellW ||
+		m[3].Action != TermMouseRelease {
+		t.Fatalf("mouse %+v", m)
+	}
+	if h.sys.primary != "picked" {
+		t.Fatalf("primary %q", h.sys.primary)
+	}
+	for _, e := range h.events() {
+		if _, ok := e.(Click); ok {
+			t.Fatal("a drag on a terminal clicked")
+		}
+	}
+
+	// Ctrl+Shift+C copies; the engine doesn't see the key.
+	keys := len(ft.keys)
+	h.w.handle(platform.KeyEvent{Keysym: 'C', Code: 46, Pressed: true, Mods: uint32(ModCtrl | ModShift)})
+	h.w.handle(platform.KeyEvent{Keysym: 'C', Code: 46, Mods: uint32(ModCtrl | ModShift)})
+	if h.sys.clipboard != "picked" || len(ft.keys) != keys {
+		t.Fatalf("clipboard %q, keys %d", h.sys.clipboard, len(ft.keys)-keys)
+	}
+
+	// The middle button pastes the primary selection.
+	ft.mouse = nil
+	at(1, 1)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonMiddle})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonMiddle})
+	if len(ft.pastes) != 1 || ft.pastes[0] != "picked" {
+		t.Fatalf("pastes %q", ft.pastes)
+	}
+
+	// A program that tracks the mouse gets the middle button instead, and
+	// motion with no button held.
+	ft.tracking, ft.mouse = true, nil
+	at(1, 1)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonMiddle})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonMiddle})
+	at(3, 2)
+	if len(ft.pastes) != 1 {
+		t.Fatalf("pasted while the program had the mouse: %q", ft.pastes)
+	}
+	if last := ft.mouse[len(ft.mouse)-1]; last.Action != TermMouseMove || last.Held || last.Col != 3 || last.Row != 2 {
+		t.Fatalf("hover %+v", last)
+	}
+	// ...and a release there doesn't replace the primary selection.
+	ft.selection = "other"
+	h.press()
+	h.release()
+	if h.sys.primary != "picked" {
+		t.Fatalf("primary %q", h.sys.primary)
+	}
+
+	// Dragging past an edge ticks until the engine stops asking.
+	ft.tracking, ft.autoscroll, ft.mouse = false, -1, nil
+	at(2, 1)
+	h.press()
+	h.at(gx+2*cw, gy-20)
+	start := time.Now()
+	ticks := func() (n int) {
+		for _, m := range ft.mouse {
+			if m.Action == TermMouseTick {
+				n++
+			}
+		}
+		return
+	}
+	h.w.paintFrame(start)
+	if ticks() != 0 || h.w.wakeAt.IsZero() {
+		t.Fatalf("ticked at once, or no wake: %d %v", ticks(), h.w.wakeAt)
+	}
+	h.w.paintFrame(start.Add(termTick))
+	h.w.paintFrame(start.Add(2 * termTick))
+	if ticks() != 2 {
+		t.Fatalf("%d ticks", ticks())
+	}
+	ft.autoscroll = 0
+	h.w.paintFrame(start.Add(3 * termTick))
+	h.w.paintFrame(start.Add(4 * termTick))
+	if ticks() != 3 || !h.w.wakeAt.IsZero() && h.w.drag.autoscroll != 0 {
+		t.Fatalf("%d ticks after stopping; autoscroll %d", ticks(), h.w.drag.autoscroll)
+	}
+	h.release()
 }

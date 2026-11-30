@@ -140,3 +140,138 @@ func TestResizeAndExit(t *testing.T) {
 		t.Fatalf("exit %d %v", code, ok)
 	}
 }
+
+// mouseAt is a TermMouse in a cell, with 8x16 cells: presses in its left
+// part, the rest in its right (a cell is selected once the pointer passes
+// its middle).
+func mouseAt(a zp.TermMouseAction, col, row int, held bool, when time.Time) zp.TermMouse {
+	x := float32(col)*8 + 6
+	if a == zp.TermMousePress {
+		x -= 4
+	}
+	return zp.TermMouse{Action: a, Button: zp.ButtonLeft, Held: held,
+		X: x, Y: float32(row)*16 + 8, Col: col, Row: row, Time: when}
+}
+
+func TestSelection(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `printf 'hello world\nsecond line'; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 5, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "output", func() bool { return rowText(&s, 1) == "second line" })
+
+	now := time.Now()
+	term.Mouse(mouseAt(zp.TermMousePress, 0, 0, false, now))
+	if r := term.Mouse(mouseAt(zp.TermMouseMove, 4, 0, true, now)); r.Reported || r.Autoscroll != 0 {
+		t.Fatalf("drag result %+v", r)
+	}
+	term.Mouse(mouseAt(zp.TermMouseRelease, 4, 0, false, now))
+	if got := term.Selection(); got != "hello" {
+		t.Fatalf("selection %q", got)
+	}
+	term.Update(&s)
+	for x, c := range s.Row(0)[:7] {
+		if sel := c.Attrs&zp.TermSelected != 0; sel != (x < 5) {
+			t.Fatalf("cell %d selected %v", x, sel)
+		}
+	}
+	// Across lines.
+	term.Mouse(mouseAt(zp.TermMousePress, 6, 0, false, now.Add(time.Second)))
+	term.Mouse(mouseAt(zp.TermMouseMove, 5, 1, true, now.Add(time.Second)))
+	term.Mouse(mouseAt(zp.TermMouseRelease, 5, 1, false, now.Add(time.Second)))
+	if got := term.Selection(); got != "world\nsecond" {
+		t.Fatalf("selection %q", got)
+	}
+	// A double click selects a word.
+	t2 := now.Add(2 * time.Second)
+	term.Mouse(mouseAt(zp.TermMousePress, 8, 0, false, t2))
+	term.Mouse(mouseAt(zp.TermMouseRelease, 8, 0, false, t2))
+	term.Mouse(mouseAt(zp.TermMousePress, 8, 0, false, t2.Add(100*time.Millisecond)))
+	term.Mouse(mouseAt(zp.TermMouseRelease, 8, 0, false, t2.Add(100*time.Millisecond)))
+	if got := term.Selection(); got != "world" {
+		t.Fatalf("double click selected %q", got)
+	}
+	// A single click clears it.
+	t3 := now.Add(4 * time.Second)
+	term.Mouse(mouseAt(zp.TermMousePress, 2, 1, false, t3))
+	term.Mouse(mouseAt(zp.TermMouseRelease, 2, 1, false, t3))
+	if got := term.Selection(); got != "" {
+		t.Fatalf("click left %q selected", got)
+	}
+	term.Update(&s)
+	for x, c := range s.Row(0) {
+		if c.Attrs&zp.TermSelected != 0 {
+			t.Fatalf("cell %d still highlighted", x)
+		}
+	}
+}
+
+func TestAutoscroll(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `for i in $(seq 1 30); do echo line$i; done; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(20, 5, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "output", func() bool { return strings.Contains(dump(&s), "line30") })
+	now := time.Now()
+	term.Mouse(mouseAt(zp.TermMousePress, 0, 2, false, now))
+	up := mouseAt(zp.TermMouseMove, 0, 0, true, now)
+	up.X, up.Y = 0, -20 // above the grid, at the left edge
+	if r := term.Mouse(up); r.Autoscroll != -1 {
+		t.Fatalf("dragging above: %+v", r)
+	}
+	up.Action = zp.TermMouseTick
+	for range 3 {
+		term.Mouse(up)
+	}
+	term.Update(&s)
+	if got := rowText(&s, 0); got != "line24" { // from line27
+		t.Fatalf("top row after 3 ticks %q\n%s", got, dump(&s))
+	}
+	term.Mouse(mouseAt(zp.TermMouseRelease, 0, 0, false, now))
+	if got := term.Selection(); !strings.HasPrefix(got, "line24\nline25\n") {
+		t.Fatalf("selection %q", got)
+	}
+}
+
+func TestMouseReporting(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `stty -echo; printf '\033[?1002;1006h'; cat -v`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(60, 5, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "mouse mode", func() bool { return term.trackingNow() })
+	now := time.Now()
+	if r := term.Mouse(mouseAt(zp.TermMousePress, 2, 1, false, now)); !r.Reported {
+		t.Fatal("press not reported")
+	}
+	term.Mouse(mouseAt(zp.TermMouseMove, 3, 1, false, now)) // no button: not in 1002
+	term.Mouse(mouseAt(zp.TermMouseMove, 4, 1, true, now))  // a drag
+	term.Mouse(mouseAt(zp.TermMouseRelease, 4, 1, false, now))
+	term.Scroll(-1)
+	shift := mouseAt(zp.TermMousePress, 0, 0, false, now)
+	shift.Mods = zp.ModShift
+	if r := term.Mouse(shift); r.Reported {
+		t.Fatal("Shift+press reported")
+	}
+	term.Mouse(mouseAt(zp.TermMouseRelease, 0, 0, false, now))
+	term.Key(zp.TermKey{Key: zp.KeyEnter, Code: 28, Text: "\r"})
+	waitFor(t, term, &s, "reports", func() bool { return rowText(&s, 0) != "" })
+	if got, want := rowText(&s, 0), "^[[<0;3;2M^[[<32;5;2M^[[<0;5;2m^[[<64;5;2M"; got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+// trackingNow is tracking, locked.
+func (t *Terminal) trackingNow() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.tracking()
+}

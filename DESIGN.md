@@ -416,6 +416,15 @@ fade-in can be partly over by the time the compositor places its popup.
   Powerline separators (U+E0B0–E0B3) are drawn as geometry, so they join
   from cell to cell in any font. Cursor: block (hollow when unfocused),
   bar or underline. `TerminalTitle` and `TerminalExited` events.
+- [x] Terminal mouse: a press on a terminal captures the pointer until
+  the release, and every press, drag, release and hover goes to the
+  engine's `Mouse` with the cell and pixel position. The engine reports
+  it to a program that asked (unless Shift is held), or selects text:
+  the selection becomes the primary selection on release, the middle
+  button pastes it, Ctrl+Shift+C copies it to the clipboard. Dragging
+  past the top or bottom autoscrolls: the window sends ticks every 50ms
+  while the engine asks. Selected cells are tinted toward the
+  foreground over their own background.
 - [x] `zeropoint/ghostty`: a `TermEngine` on libghostty-vt (Ghostty's VT
   library, as atlantis uses) with a PTY (creack/pty): output parsed on a
   reader goroutine, replies queued to a writer goroutine so parsing never
@@ -427,10 +436,16 @@ fade-in can be partly over by the time the compositor places its popup.
   (adapted from atlantis's) builds it once and prints the environment
   (`GHOSTTY_PREFIX` can point at another project's build of the same
   revision). With the tag, the demo's top pane is a real shell.
-  Known gaps: no mouse selection or copy yet, no mouse reporting, no
-  italic faces, no cursor blink, no scrollbar; underline styles (double,
-  curly) draw as single; a full redraw of a large grid makes ~3 cgo calls
-  per non-blank cell.
+  Mouse: reports through Ghostty's encoder (X10, normal, button and
+  any-motion tracking, SGR and other formats; the wheel as buttons 4/5),
+  and selection through its gesture state machine (click and drag, a
+  double click for words, a triple click for lines, Alt for a rectangle,
+  autoscroll); copied text has soft wraps joined and trailing blanks
+  trimmed.
+  Known gaps: no italic faces, no cursor blink, no scrollbar; underline
+  styles (double, curly) draw as single; the pointer stays an I-beam
+  when a program has the mouse; no Shift+click to extend a selection;
+  a full redraw of a large grid makes ~3 cgo calls per non-blank cell.
 - Batch merging: sort primitives by layer and kind where they don't
   overlap, to cut draw calls
 

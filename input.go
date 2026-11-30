@@ -170,7 +170,7 @@ func (w *Window) parentOf(n *node) *node {
 }
 
 func (w *Window) updateCursor() {
-	if w.drag.kind == dragDivider || w.drag.kind == dragSelect {
+	if w.drag.kind == dragDivider || w.drag.kind == dragSelect || w.drag.kind == dragTerm {
 		return // keep the cursor the drag started with
 	}
 	set := w.native.SetCursor
@@ -243,6 +243,7 @@ const (
 	dragThumb            // a scrollbar thumb
 	dragSelect           // selecting text in an input
 	dragUser             // a Draggable element: Drag events
+	dragTerm             // a button held on a terminal
 )
 
 type dragState struct {
@@ -253,6 +254,12 @@ type dragState struct {
 	startScroll  float32
 	started      bool // dragUser: moved past the threshold
 	horizontal   bool // dragThumb: the horizontal scrollbar
+
+	// dragTerm
+	button     MouseButton
+	reported   bool      // the program has the mouse
+	autoscroll int       // selecting past an edge: -1 up, 1 down
+	tickAt     time.Time // the next autoscroll tick
 }
 
 const dragThreshold = 4 // logical pixels before a press becomes a drag
@@ -292,6 +299,8 @@ func (w *Window) dragMove() {
 		n.edit.moveTo(n.inputIndex(px, py), true)
 		w.blinkStart = time.Now()
 		w.dirty = true
+	case dragTerm:
+		w.termDrag()
 	case dragUser:
 		dx, dy := w.ptrX-d.startX, w.ptrY-d.startY
 		if !d.started {
@@ -329,6 +338,9 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragSelect:
 		return false
+	case dragTerm:
+		w.termRelease(d)
+		return false
 	case dragUser:
 		if d.started {
 			w.emitDrag(&d, DragEnd)
@@ -352,6 +364,9 @@ func (w *Window) pointer(e platform.PointerEvent) {
 		}
 		w.rehover()
 		w.updateCursor()
+		if e.Kind == platform.PointerMove && w.drag.kind == dragNone {
+			w.termHover()
+		}
 	case platform.PointerLeave:
 		w.ptrIn = false
 		if w.drag.kind == dragNone {
@@ -420,6 +435,10 @@ func (w *Window) press(b uint32) {
 	}
 	if t.el.id == "zeropoint:titlebar" {
 		w.titlebarPress(b)
+		return
+	}
+	if t.el.role == roleTerminal {
+		w.termPress(t, button(b))
 		return
 	}
 	if b == platform.ButtonMiddle && t.el.role == roleInput {

@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-text/typesetting/font"
@@ -37,6 +38,45 @@ type TermEngine interface {
 	// Notify registers wake, which the engine calls (from any goroutine)
 	// when there is something new to show.
 	Notify(wake func())
+	// Mouse handles a pointer event. A program that asked for mouse
+	// reports gets it, unless Shift is held; otherwise the left button
+	// selects text (a double click words, a triple click lines).
+	Mouse(m TermMouse) TermMouseResult
+	// Selection is the selected text, or "" if nothing is selected.
+	Selection() string
+}
+
+// TermMouse is a pointer event over a terminal. While a button is held
+// the terminal has the pointer, so it may be outside the grid.
+type TermMouse struct {
+	Action TermMouseAction
+	Button MouseButton // pressed or released; for a move, the one held
+	Held   bool        // a move with Button held: a drag
+	// X, Y is where, in physical pixels from the grid's top left, and
+	// Col, Row the cell there, clamped to the grid.
+	X, Y     float32
+	Col, Row int
+	Mods     Mods
+	Time     time.Time
+}
+
+// TermMouseAction is what a TermMouse is.
+type TermMouseAction uint8
+
+const (
+	TermMousePress TermMouseAction = iota
+	TermMouseRelease
+	TermMouseMove
+	// TermMouseTick comes at intervals while a drag selecting text is
+	// past the top or bottom edge: the engine scrolls a line and extends
+	// the selection.
+	TermMouseTick
+)
+
+// TermMouseResult is what an engine did with a TermMouse.
+type TermMouseResult struct {
+	Reported   bool // the program has the mouse: it got the event
+	Autoscroll int  // -1 or 1: a selecting drag is past the top or bottom; send ticks
 }
 
 // TermScreen is a copy of a terminal's visible screen, which an engine
@@ -145,8 +185,11 @@ func (TerminalExited) isEvent() {}
 // Terminal shows a terminal engine's screen: a grid of monospace cells as
 // many as fit, which it tells the engine about as it resizes. It takes
 // keyboard focus, and while focused every key goes to the engine, except
-// Ctrl+Shift+V (paste) and Shift+PageUp/PageDown (scrollback); the wheel
-// scrolls the scrollback. Its Font (monospace) and Size set the cells, and
+// Ctrl+Shift+C (copy), Ctrl+Shift+V (paste) and Shift+PageUp/PageDown
+// (scrollback); the wheel scrolls the scrollback. The mouse goes to the
+// engine too: it selects text, which becomes the primary selection, and
+// the middle button pastes that (programs that track the mouse get it
+// instead, unless Shift is held). Its Font (monospace) and Size set the cells, and
 // its Bg and Fg the default colors.
 //
 // Glyphs are fitted to the grid: a character from a fallback font that is
@@ -177,6 +220,7 @@ type termState struct {
 	title        string
 	exited       bool
 	wheel        float32 // wheel travel not yet scrolled, logical px
+	ox, oy       float32 // the grid's top left in the window, physical px
 	scale        float32
 	win          *Window
 	fits         map[fitKey]fitVal
@@ -406,6 +450,7 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	}
 	ox := float32(math.Round(float64(content.X)))
 	oy := float32(math.Round(float64(content.Y)))
+	ts.ox, ts.oy = ox, oy
 	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}})
 	defer l.PopClip()
 	addQuads := func(qs []render.Quad, x, y float32) {
@@ -502,13 +547,14 @@ func cellFg(cell *TermCell, sc *TermScreen) Color {
 }
 
 func cellBg(cell *TermCell, sc *TermScreen) Color {
-	if cell.Attrs&TermSelected != 0 {
-		return sc.Fg.WithAlpha(0.3)
+	bg := cell.Bg
+	if bg.A == 0 {
+		bg = sc.Bg
 	}
-	if cell.Bg.A == 0 {
-		return sc.Bg
+	if cell.Attrs&TermSelected != 0 { // tinted toward the foreground, keeping its hue
+		return bg.WithAlpha(1).Mix(sc.Fg.WithAlpha(1), 0.3)
 	}
-	return cell.Bg
+	return bg
 }
 
 // paintCursor draws the cursor over its cell: a block (hollow while the
@@ -857,6 +903,11 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 	if pressed {
 		w.hideTooltip()
 		switch {
+		case mods == ModCtrl|ModShift && (k == 'C' || k == 'c'):
+			if s := eng.Selection(); s != "" {
+				w.app.sys.SetClipboard(s, false)
+			}
+			return true
 		case mods == ModCtrl|ModShift && (k == 'V' || k == 'v'):
 			if s, ok := w.app.sys.Clipboard(false); ok && s != "" {
 				eng.Paste(s)
@@ -871,7 +922,7 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 			w.dirty = true
 			return true
 		}
-	} else if mods&ModCtrl != 0 && mods&ModShift != 0 && (k == 'V' || k == 'v') {
+	} else if mods&ModCtrl != 0 && mods&ModShift != 0 && (k == 'V' || k == 'v' || k == 'C' || k == 'c') {
 		return true
 	}
 	action := TermPress
@@ -907,6 +958,105 @@ func (n *node) termWheel(dy float32) {
 		ts.eng.Scroll(lines)
 		if c := ts.win; c != nil {
 			c.dirty = true
+		}
+	}
+}
+
+// termMouse describes the pointer to a terminal's engine.
+func (w *Window) termMouse(n *node, action TermMouseAction, b MouseButton, held bool) TermMouse {
+	ts := n.term
+	x, y := w.ptrX*w.scale-ts.ox, w.ptrY*w.scale-ts.oy
+	col := int(math.Floor(float64(x / ts.cellW)))
+	row := int(math.Floor(float64(y / ts.cellH)))
+	return TermMouse{
+		Action: action, Button: b, Held: held, X: x, Y: y,
+		Col: max(0, min(col, ts.cols-1)), Row: max(0, min(row, ts.rows-1)),
+		Mods: Mods(w.app.sys.Mods()), Time: time.Now(),
+	}
+}
+
+func termReady(n *node) bool { return n.term != nil && n.term.eng != nil && n.term.cellW > 0 }
+
+// termPress starts a press on a terminal: the terminal has the pointer
+// until the release.
+func (w *Window) termPress(n *node, b MouseButton) {
+	w.setFocus(n)
+	if !termReady(n) {
+		return
+	}
+	eng := n.term.eng
+	r := eng.Mouse(w.termMouse(n, TermMousePress, b, false))
+	if b == ButtonMiddle && !r.Reported {
+		if s, ok := w.app.sys.Clipboard(true); ok && s != "" {
+			eng.Paste(s)
+		}
+	}
+	w.drag = dragState{kind: dragTerm, node: n, button: b, reported: r.Reported}
+	w.dirty = true
+}
+
+// termDrag passes the pointer moving with a button held.
+func (w *Window) termDrag() {
+	d := &w.drag
+	if !termReady(d.node) {
+		return
+	}
+	r := d.node.term.eng.Mouse(w.termMouse(d.node, TermMouseMove, d.button, true))
+	w.termAutoscroll(r, time.Now())
+	w.dirty = true
+}
+
+// termAutoscroll starts or stops autoscroll ticks.
+func (w *Window) termAutoscroll(r TermMouseResult, now time.Time) {
+	d := &w.drag
+	if r.Autoscroll != 0 && d.autoscroll == 0 {
+		d.tickAt = now.Add(termTick)
+	}
+	d.autoscroll = r.Autoscroll
+}
+
+const termTick = 50 * time.Millisecond
+
+// termTick sends an autoscroll tick if one is due, and schedules the
+// next; paintFrame calls it.
+func (w *Window) termTick(now time.Time) {
+	d := &w.drag
+	if d.kind != dragTerm || d.autoscroll == 0 || !termReady(d.node) {
+		return
+	}
+	if !now.Before(d.tickAt) {
+		r := d.node.term.eng.Mouse(w.termMouse(d.node, TermMouseTick, d.button, true))
+		d.autoscroll = r.Autoscroll
+		d.tickAt = now.Add(termTick)
+	}
+	if d.autoscroll != 0 && (w.wakeAt.IsZero() || d.tickAt.Before(w.wakeAt)) {
+		w.wakeAt = d.tickAt
+	}
+}
+
+// termRelease ends a press on a terminal; a selection made becomes the
+// primary selection.
+func (w *Window) termRelease(d dragState) {
+	if !termReady(d.node) {
+		return
+	}
+	eng := d.node.term.eng
+	eng.Mouse(w.termMouse(d.node, TermMouseRelease, d.button, false))
+	if d.button == ButtonLeft && !d.reported {
+		if s := eng.Selection(); s != "" && s != w.primary {
+			w.primary = s
+			w.app.sys.SetClipboard(s, true)
+		}
+	}
+	w.dirty = true
+}
+
+// termHover passes the pointer moving over a terminal with no button
+// held, for programs that track all motion.
+func (w *Window) termHover() {
+	if t := w.target(); t != nil && t.el.role == roleTerminal && termReady(t) {
+		if t.term.eng.Mouse(w.termMouse(t, TermMouseMove, ButtonLeft, false)).Reported {
+			w.dirty = true
 		}
 	}
 }

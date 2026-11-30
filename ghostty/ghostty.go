@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/creack/pty"
@@ -49,6 +50,17 @@ type Terminal struct {
 	fg, bg zp.Color // defaults from the last Update, to notice changes
 	gbuf   []uint32
 	style  gt.RenderCellStyle
+
+	// The mouse.
+	mice                    *gt.MouseEncoder
+	mev                     *gt.MouseEvent
+	gesture                 *gt.SelectionGesture
+	gPress, gDrag, gRelease *gt.SelectionGestureEvent
+	gTick                   *gt.SelectionGestureEvent
+	cols, rows              int
+	cellW, cellH            float32
+	mouseX, mouseY          float32 // the pointer, for wheel reports
+	selecting               bool    // a left-button drag is selecting text
 }
 
 var _ zp.TermEngine = (*Terminal)(nil)
@@ -69,13 +81,34 @@ func Start(o Options) (*Terminal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t.rs, err = gt.NewRenderState(); err == nil {
-		if t.ri, err = gt.NewRenderStateRowIterator(); err == nil {
-			if t.rc, err = gt.NewRenderStateRowCells(); err == nil {
-				if t.keys, err = gt.NewKeyEncoder(); err == nil {
-					t.kev, err = gt.NewKeyEvent()
-				}
-			}
+	for _, step := range []func() error{
+		func() (err error) { t.rs, err = gt.NewRenderState(); return },
+		func() (err error) { t.ri, err = gt.NewRenderStateRowIterator(); return },
+		func() (err error) { t.rc, err = gt.NewRenderStateRowCells(); return },
+		func() (err error) { t.keys, err = gt.NewKeyEncoder(); return },
+		func() (err error) { t.kev, err = gt.NewKeyEvent(); return },
+		func() (err error) { t.mice, err = gt.NewMouseEncoder(); return },
+		func() (err error) { t.mev, err = gt.NewMouseEvent(); return },
+		func() (err error) { t.gesture, err = gt.NewSelectionGesture(); return },
+		func() (err error) {
+			t.gPress, err = gt.NewSelectionGestureEvent(gt.SelectionGestureEventTypePress)
+			return
+		},
+		func() (err error) {
+			t.gDrag, err = gt.NewSelectionGestureEvent(gt.SelectionGestureEventTypeDrag)
+			return
+		},
+		func() (err error) {
+			t.gRelease, err = gt.NewSelectionGestureEvent(gt.SelectionGestureEventTypeRelease)
+			return
+		},
+		func() (err error) {
+			t.gTick, err = gt.NewSelectionGestureEvent(gt.SelectionGestureEventTypeAutoscrollTick)
+			return
+		},
+	} {
+		if err = step(); err != nil {
+			break
 		}
 	}
 	if err != nil {
@@ -167,6 +200,20 @@ func (t *Terminal) Close() {
 }
 
 func (t *Terminal) free() {
+	for _, e := range []*gt.SelectionGestureEvent{t.gPress, t.gDrag, t.gRelease, t.gTick} {
+		if e != nil {
+			e.Close()
+		}
+	}
+	if t.gesture != nil {
+		t.gesture.Close(t.vt)
+	}
+	if t.mev != nil {
+		t.mev.Close()
+	}
+	if t.mice != nil {
+		t.mice.Close()
+	}
 	if t.kev != nil {
 		t.kev.Close()
 	}
@@ -353,6 +400,7 @@ func (t *Terminal) Resize(cols, rows int, cellW, cellH float32) {
 		return
 	}
 	t.vt.Resize(uint16(cols), uint16(rows), uint32(cellW), uint32(cellH))
+	t.cols, t.rows, t.cellW, t.cellH = cols, rows, cellW, cellH
 	pty.Setsize(t.pty, &pty.Winsize{
 		Cols: uint16(cols), Rows: uint16(rows),
 		X: uint16(min(float32(cols)*cellW, 65535)), Y: uint16(min(float32(rows)*cellH, 65535)),
@@ -447,12 +495,28 @@ func (t *Terminal) Focus(in bool) {
 	}
 }
 
-// Scroll implements zeropoint.TermEngine: the scrollback, or on the
-// alternate screen (less, vim), arrow keys, as most terminals do.
+// Scroll implements zeropoint.TermEngine: wheel reports to a program
+// that tracks the mouse, arrow keys on the alternate screen (less, vim)
+// as most terminals do, or else the scrollback.
 func (t *Terminal) Scroll(lines int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
+		return
+	}
+	if !t.exited && t.tracking() {
+		b := gt.MouseButtonFive // down
+		if lines < 0 {
+			b, lines = gt.MouseButtonFour, -lines
+		}
+		ev := t.mev
+		ev.SetAction(gt.MouseActionPress)
+		ev.SetButton(b)
+		ev.SetMods(0)
+		ev.SetPosition(gt.MousePosition{X: t.mouseX, Y: t.mouseY})
+		for range lines {
+			t.encodeMouse(false)
+		}
 		return
 	}
 	if screen, err := t.vt.ActiveScreen(); err == nil && screen == gt.ScreenAlternate {
@@ -479,6 +543,161 @@ func (t *Terminal) Scroll(lines int) {
 		return
 	}
 	t.vt.ScrollViewportDelta(lines)
+}
+
+// tracking reports whether the program asked for mouse reports.
+func (t *Terminal) tracking() bool {
+	for _, m := range []gt.Mode{gt.ModeMouseEventX10, gt.ModeMouseEventNormal, gt.ModeMouseEventButton, gt.ModeMouseEventAny} {
+		if on, err := t.vt.Mode(m); err == nil && on {
+			return true
+		}
+	}
+	return false
+}
+
+// encodeMouse sends t.mev to the program, as its modes ask.
+func (t *Terminal) encodeMouse(held bool) {
+	t.mice.SetFromTerminal(t.vt)
+	t.mice.SetSize(gt.MouseEncoderSize{
+		ScreenWidth: uint32(float32(t.cols) * t.cellW), ScreenHeight: uint32(float32(t.rows) * t.cellH),
+		CellWidth: uint32(max(1, t.cellW)), CellHeight: uint32(max(1, t.cellH)),
+	})
+	t.mice.SetAnyButtonPressed(held)
+	if data, err := t.mice.Encode(t.mev); err == nil && len(data) > 0 {
+		t.in.write(data)
+	}
+}
+
+// epoch is when gesture timestamps count from.
+var epoch = time.Now()
+
+// Mouse implements zeropoint.TermEngine: reports to a program that asked
+// for them (unless Shift is held), else text selection with Ghostty's
+// gesture rules (double click: a word, triple: the line; Alt: a
+// rectangle), autoscrolling past the top and bottom.
+func (t *Terminal) Mouse(m zp.TermMouse) zp.TermMouseResult {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.cols == 0 {
+		return zp.TermMouseResult{}
+	}
+	t.mouseX, t.mouseY = m.X, m.Y
+	if !t.selecting && m.Action != zp.TermMouseTick && !t.exited && t.tracking() && m.Mods&zp.ModShift == 0 {
+		t.report(m)
+		return zp.TermMouseResult{Reported: true}
+	}
+	if m.Button != zp.ButtonLeft || m.Action == zp.TermMouseMove && !m.Held {
+		return zp.TermMouseResult{}
+	}
+	ref, err := t.vt.GridRef(gt.Point{Tag: gt.PointTagViewport, X: uint16(m.Col), Y: uint32(m.Row)})
+	if err != nil {
+		return zp.TermMouseResult{}
+	}
+	pos := gt.SurfacePosition{X: float64(m.X), Y: float64(m.Y)}
+	geom := gt.SelectionGestureGeometry{
+		Columns: uint32(t.cols), CellWidth: uint32(max(1, t.cellW)),
+		ScreenHeight: uint32(max(1, float32(t.rows)*t.cellH)),
+	}
+	var ev *gt.SelectionGestureEvent
+	switch m.Action {
+	case zp.TermMousePress:
+		ev = t.gPress
+		ev.SetRef(ref)
+		ev.SetPosition(pos)
+		ev.SetTimeNS(uint64(m.Time.Sub(epoch)))
+		ev.SetRepeatDistance(float64(t.cellW))
+		ev.SetRepeatIntervalNS(uint64(500 * time.Millisecond))
+		t.selecting = true
+	case zp.TermMouseMove:
+		ev = t.gDrag
+		ev.SetRef(ref)
+		ev.SetPosition(pos)
+		ev.SetGeometry(geom)
+		ev.SetRectangle(m.Mods&zp.ModAlt != 0)
+	case zp.TermMouseTick:
+		ev = t.gTick
+		ev.SetViewport(gt.PointCoordinate{X: uint16(m.Col), Y: uint32(m.Row)})
+		ev.SetPosition(pos)
+		ev.SetGeometry(geom)
+		ev.SetRectangle(m.Mods&zp.ModAlt != 0)
+	case zp.TermMouseRelease:
+		ev = t.gRelease
+		ev.SetRef(ref)
+		ev.SetPosition(pos)
+		t.selecting = false
+	}
+	sel, err := t.gesture.Event(t.vt, ev)
+	switch {
+	case err != nil:
+	case sel != nil:
+		t.vt.SetSelection(sel)
+	case m.Action == zp.TermMousePress:
+		t.vt.SetSelection(nil) // a single click clears
+	}
+	var r zp.TermMouseResult
+	if t.selecting {
+		switch dir, _ := t.gesture.Autoscroll(t.vt); dir {
+		case gt.SelectionGestureAutoscrollUp:
+			r.Autoscroll = -1
+		case gt.SelectionGestureAutoscrollDown:
+			r.Autoscroll = 1
+		}
+	}
+	return r
+}
+
+// report sends a mouse event to the program.
+func (t *Terminal) report(m zp.TermMouse) {
+	ev := t.mev
+	b := gt.MouseButtonLeft
+	switch m.Button {
+	case zp.ButtonRight:
+		b = gt.MouseButtonRight
+	case zp.ButtonMiddle:
+		b = gt.MouseButtonMiddle
+	}
+	held := false
+	switch m.Action {
+	case zp.TermMousePress:
+		ev.SetAction(gt.MouseActionPress)
+		ev.SetButton(b)
+		held = true
+	case zp.TermMouseRelease:
+		ev.SetAction(gt.MouseActionRelease)
+		ev.SetButton(b)
+	default:
+		ev.SetAction(gt.MouseActionMotion)
+		if m.Held {
+			ev.SetButton(b)
+			held = true
+		} else {
+			ev.ClearButton()
+		}
+	}
+	ev.SetMods(ghosttyMods(m.Mods))
+	ev.SetPosition(gt.MousePosition{X: m.X, Y: m.Y})
+	t.encodeMouse(held)
+}
+
+// Selection implements zeropoint.TermEngine: the selected text, soft
+// wrapped lines joined.
+func (t *Terminal) Selection() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ""
+	}
+	sel, err := t.vt.Selection()
+	if err != nil || sel == nil {
+		return ""
+	}
+	f, err := gt.NewFormatter(t.vt, gt.WithFormatterSelection(sel), gt.WithFormatterTrim(true), gt.WithFormatterUnwrap(true))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	text, _ := f.FormatString()
+	return text
 }
 
 func ghosttyMods(m zp.Mods) gt.Mods {

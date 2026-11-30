@@ -410,6 +410,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		ctx.caretOn = phase%2 == 0
 		w.wakeAt = w.blinkStart.Add((phase + 1) * blink)
 	}
+	w.termTick(now)
 	uiFont := w.theme.Font
 	if uiFont == "" {
 		uiFont = "sans-serif"

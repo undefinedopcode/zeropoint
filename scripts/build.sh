@@ -82,11 +82,24 @@ if [[ $need_build == yes ]]; then
   echo "$revision" > "$GHOSTTY_PREFIX/REVISION"
 fi
 
-# The Go binding asks pkg-config for libghostty-vt; answer with the pinned
-# static library.
+# The Go binding asks pkg-config for libghostty-vt-static; answer with the
+# pinned static library. Every other package (freetype2, fontconfig) goes
+# to the real pkg-config.
+real_pkg_config=${ZEROPOINT_PKG_CONFIG:-$(command -v pkg-config || command -v pkgconf || true)}
+if [[ -z $real_pkg_config ]]; then
+  echo "pkg-config is needed (for freetype2 and fontconfig)" >&2
+  exit 1
+fi
 export PKG_CONFIG="$build_dir/pkg-config-ghostty"
 cat > "$PKG_CONFIG" <<'SH'
 #!/bin/sh
+ghostty=no
+for arg in "$@"; do
+  case "$arg" in libghostty-vt*) ghostty=yes ;; esac
+done
+if [ "$ghostty" = no ]; then
+  exec "${ZEROPOINT_PKG_CONFIG:?}" "$@"
+fi
 for arg in "$@"; do
   case "$arg" in
     --cflags) printf '%s\n' "-I${GHOSTTY_PREFIX:?}/include"; exit 0 ;;
@@ -97,7 +110,7 @@ done
 exit 0
 SH
 chmod +x "$PKG_CONFIG"
-export CGO_ENABLED=1 GHOSTTY_LIB="$lib_name"
+export CGO_ENABLED=1 GHOSTTY_LIB="$lib_name" ZEROPOINT_PKG_CONFIG="$real_pkg_config"
 # Windows from elsewhere: Zig's C compiler for the target (cgo needs one).
 if [[ $target == windows-* && $(uname -s) != MINGW* && $(uname -s) != MSYS* && -z ${CC:-} ]]; then
   zig=${ZIG:-zig}
@@ -105,7 +118,7 @@ if [[ $target == windows-* && $(uname -s) != MINGW* && $(uname -s) != MSYS* && -
 fi
 
 if [[ ${1:-} == env ]]; then
-  printf 'export GHOSTTY_PREFIX=%q GHOSTTY_LIB=%q PKG_CONFIG=%q CGO_ENABLED=1\n' "$GHOSTTY_PREFIX" "$lib_name" "$PKG_CONFIG"
+  printf 'export GHOSTTY_PREFIX=%q GHOSTTY_LIB=%q PKG_CONFIG=%q ZEROPOINT_PKG_CONFIG=%q CGO_ENABLED=1\n' "$GHOSTTY_PREFIX" "$lib_name" "$PKG_CONFIG" "$real_pkg_config"
   [[ -n ${CC:-} ]] && printf 'export CC=%q\n' "$CC"
   exit 0
 fi
