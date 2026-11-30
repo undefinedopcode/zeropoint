@@ -96,11 +96,11 @@ func toolbar(s *state) *gopu.El {
 		gopu.MenuItem(t, "quit", "Quit", "Ctrl+Q"),
 	)
 	return gopu.Row(
-		gopu.IconButton(t, "menu", "☰").Tooltip("Menu").Popover(s.menuOpen, menu),
-		gopu.IconButton(t, "toggle-sidebar", "◧").Tooltip("Toggle sidebar"),
-		gopu.IconButton(t, "new-tab", "+").Tooltip("New tab"),
-		gopu.IconButton(t, "split-v", "◫").Tooltip("Split vertically"),
-		gopu.IconButton(t, "split-h", "⊟").Tooltip("Split horizontally"),
+		gopu.IconButton(t, "menu", gopu.IconMenu).Tooltip("Menu").Popover(s.menuOpen, menu),
+		gopu.IconButton(t, "toggle-sidebar", gopu.IconSidebar).Tooltip("Toggle sidebar"),
+		gopu.IconButton(t, "new-tab", gopu.IconPlus).Tooltip("New tab"),
+		gopu.IconButton(t, "split-v", gopu.IconColumns).Tooltip("Split vertically"),
+		gopu.IconButton(t, "split-h", gopu.IconRows).Tooltip("Split horizontally"),
 		gopu.Col().W(gopu.Px(1)).H(gopu.Px(18)).Bg(t.Border).Margin(0, 6),
 		gopu.Text(s.size).Fg(t.TextDim).Size(12),
 	).Gap(2).Align(gopu.Center)
@@ -110,7 +110,9 @@ func pane(id, title string, lines []string) *gopu.El {
 	header := gopu.Row(
 		gopu.Text(title).Size(11).Fg(t.TextDim).Ellipsis(),
 		gopu.Spacer(),
-		gopu.IconButton(t, id+":close", "✕").H(gopu.Px(18)).W(gopu.Px(22)),
+		gopu.Row(gopu.Icon(gopu.IconClose, 12)).ID(id+":close").H(gopu.Px(18)).W(gopu.Px(22)).
+			Justify(gopu.Center).Align(gopu.Center).Radius(4).Fg(t.TextDim).Cursor(gopu.CursorPointer).
+			Hover(func(st *gopu.Style) { st.Background, st.Foreground = t.Hover, t.Text }),
 	).Padding(2, 4, 2, 8).Align(gopu.Center).Shrink(0).Bg(t.Titlebar)
 	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Mono().Size(13).NoWrap().Padding(6, 10)).ScrollAxes(true, true).Grow(1)
 	return gopu.Col(header, body).Key(id).

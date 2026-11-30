@@ -117,6 +117,7 @@ type System struct {
 	wrapper   shaping.LineWrapper
 	blocks    map[blockKey]*Block
 	glyphs    map[glyphKey]glyphSlot
+	masks     map[maskKey]glyphSlot
 	pack      shelfPacker
 	full      bool
 	mono      map[*font.Font]bool
@@ -140,6 +141,7 @@ func New(size int, r Rasterizer) *System {
 		maps:       map[mapKey]*fontscan.FontMap{},
 		blocks:     map[blockKey]*Block{},
 		glyphs:     map[glyphKey]glyphSlot{},
+		masks:      map[maskKey]glyphSlot{},
 		mono:       map[*font.Font]bool{},
 		locs:       map[*font.Font]fontscan.Location{},
 		lang:       language.DefaultLanguage(),
@@ -445,6 +447,7 @@ func (s *System) BeginFrame() {
 	s.full = false
 	clear(s.Atlas.Pix)
 	clear(s.glyphs)
+	clear(s.masks)
 	s.pack = shelfPacker{w: s.Atlas.W, h: s.Atlas.H}
 	s.Atlas.Generation++
 	s.Atlas.Dirty = render.Rect{W: float32(s.Atlas.W), H: float32(s.Atlas.H)}
@@ -483,6 +486,47 @@ func (s *System) Draw(l *render.List, b *Block, x, y float32, c render.Color, op
 			})
 		}
 	}
+}
+
+// maskKey identifies a coverage mask (an icon at a pixel size).
+type maskKey struct {
+	id   any
+	w, h int
+}
+
+// DrawMask adds a w×h coverage mask at (x, y), tinted c. The mask is
+// cached in the atlas under (id, w, h); draw makes it (one byte per pixel)
+// the first time.
+func (s *System) DrawMask(l *render.List, id any, x, y float32, w, h int, draw func() []byte, c render.Color, opacity float32) {
+	if w <= 0 || h <= 0 || l.Clipped(render.Rect{X: x, Y: y, W: float32(w), H: float32(h)}) {
+		return
+	}
+	k := maskKey{id, w, h}
+	slot, ok := s.masks[k]
+	if !ok {
+		if s.full {
+			return
+		}
+		ax, ay, fits := s.pack.alloc(w+1, h+1)
+		if !fits {
+			s.full = true
+			return
+		}
+		a := &s.Atlas
+		rgba := GrayToRGBA(draw(), nil)
+		for yy := range h {
+			copy(a.Pix[((ay+yy)*a.W+ax)*4:], rgba[yy*w*4:(yy+1)*w*4])
+		}
+		a.MarkDirty(render.Rect{X: float32(ax), Y: float32(ay), W: float32(w), H: float32(h)})
+		slot = glyphSlot{x: ax, y: ay, w: w, h: h}
+		s.masks[k] = slot
+	}
+	l.AddGlyph(render.Glyph{
+		Rect:    render.Rect{X: x, Y: y, W: float32(w), H: float32(h)},
+		UV:      [4]float32{float32(slot.x), float32(slot.y), float32(w), float32(h)},
+		Color:   c,
+		Opacity: opacity,
+	})
 }
 
 func (s *System) glyph(k glyphKey) (glyphSlot, bool) {

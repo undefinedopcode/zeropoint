@@ -1,6 +1,7 @@
 package gopu
 
 import (
+	"github.com/undefinedopcode/gopu/internal/icon"
 	"math"
 	"time"
 
@@ -554,6 +555,15 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		W: r.W - (p.Left+p.Right+2*s.BorderWidth)*sc, H: r.H - (p.Top+p.Bottom+2*s.BorderWidth)*sc,
 	}
 	switch {
+	case n.el.icon != nil:
+		// Rasterized at its physical size, on whole pixels: crisp at any
+		// scale.
+		size := int(math.Round(float64(min(content.W, content.H))))
+		x := float32(math.Round(float64(content.X + (content.W-float32(size))/2)))
+		y := float32(math.Round(float64(content.Y + (content.H-float32(size))/2)))
+		ic := n.el.icon.ic
+		c.text.DrawMask(l, n.el.icon, x, y, size, size, func() []byte { return icon.Rasterize(ic, size, size) },
+			n.fg.cur.r(), op)
 	case n.el.kind == kindText:
 		b := n.block
 		if s.Ellipsis || !s.NoWrap {

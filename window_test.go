@@ -436,7 +436,7 @@ func TestDragEvents(t *testing.T) {
 }
 
 func TestTitlebarContent(t *testing.T) {
-	h := newHarness(t, Col().Titlebar(Row(IconButton(&DarkTheme, "tb-add", "+"))))
+	h := newHarness(t, Col().Titlebar(Row(IconButton(&DarkTheme, "tb-add", IconPlus))))
 	n := h.node("tb-add")
 	if n.abs.Y > (shadowMargin+titleHeight)*h.w.scale {
 		t.Fatalf("titlebar button at y=%v, below the title bar", n.abs.Y)
@@ -688,7 +688,7 @@ func TestPopoverFlipsAbove(t *testing.T) {
 
 func TestTooltip(t *testing.T) {
 	th := &DarkTheme
-	h := newHarness(t, Row(IconButton(th, "save", "S").Tooltip("Save the file"), Spacer()).Padding(20))
+	h := newHarness(t, Row(SymbolButton(th, "save", "S").Tooltip("Save the file"), Spacer()).Padding(20))
 	b := h.node("save")
 	h.over(b)
 	h.frame() // the harness clock runs ahead of the delay
@@ -1142,5 +1142,38 @@ func TestScrollInSlot(t *testing.T) {
 	h.frame()
 	if sc.sy.cur <= 0 {
 		t.Fatalf("wheel didn't scroll: sy %v", sc.sy.cur)
+	}
+}
+
+func TestIconElement(t *testing.T) {
+	h := newHarness(t, Col(Icon(IconPlus, 16).ID("ic").Fg(Hex("#ff0000"))).Padding(10))
+	n := h.node("ic")
+	var gs []render.Glyph
+	for _, g := range h.w.list.Glyphs {
+		if g.Rect.Y >= n.abs.Y && g.Rect.Y < n.abs.Y+n.abs.H {
+			gs = append(gs, g)
+		}
+	}
+	if len(gs) != 1 {
+		t.Fatalf("%d glyphs for the icon", len(gs))
+	}
+	g := gs[0]
+	if g.Rect.W != 16 || g.Rect.H != 16 || g.Rect.X != float32(int(g.Rect.X)) || g.Color.R != 1 || g.Color.G != 0 {
+		t.Fatalf("icon glyph %+v", g)
+	}
+	// The mask has the plus: covered at the centre, clear in the corner.
+	a := &testText.Atlas
+	px := func(x, y int) byte { return a.Pix[((int(g.UV[1])+y)*a.W+int(g.UV[0])+x)*4+3] }
+	if px(8, 8) == 0 || px(1, 1) != 0 {
+		t.Fatalf("mask: centre %d corner %d", px(8, 8), px(1, 1))
+	}
+	// Repainting reuses the cached mask.
+	uv := g.UV
+	h.w.dirty = true
+	h.frame()
+	for _, g := range h.w.list.Glyphs {
+		if g.Rect == gs[0].Rect && g.UV != uv {
+			t.Fatal("icon rasterized again")
+		}
 	}
 }

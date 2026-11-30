@@ -47,6 +47,7 @@ type El struct {
 	popOpen     bool
 	popSide     Side
 	tooltip     string
+	icon        *IconImage
 	scrollX     bool // Scroll: which ways it scrolls
 	scrollY     bool
 }

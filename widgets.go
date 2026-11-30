@@ -26,9 +26,19 @@ func PrimaryButton(t *Theme, id, label string) *El {
 		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) })
 }
 
-// IconButton is a small square button showing a symbol.
-func IconButton(t *Theme, id, symbol string) *El {
-	return Row(Text(symbol).Size(t.FontSize + 1)).ID(id).
+// IconButton is a small square button showing an icon.
+func IconButton(t *Theme, id string, img *IconImage) *El {
+	return toolButton(t, id, Icon(img, 16))
+}
+
+// SymbolButton is IconButton with a text symbol (an emoji or a character
+// from the font) in place of the icon.
+func SymbolButton(t *Theme, id, symbol string) *El {
+	return toolButton(t, id, Text(symbol).Size(t.FontSize+1))
+}
+
+func toolButton(t *Theme, id string, content *El) *El {
+	return Row(content).ID(id).
 		W(Px(28)).H(Px(24)).Radius(t.ControlRadius).Justify(Center).Align(Center).
 		Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).

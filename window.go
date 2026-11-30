@@ -246,9 +246,9 @@ func (w *Window) chrome() *El {
 	if !active {
 		titleFg = t.TextDim
 	}
-	maxSymbol := "□"
+	maxIcon := iconWinMax
 	if w.state&platform.StateMaximized != 0 {
-		maxSymbol = "❐"
+		maxIcon = iconWinRestore
 	}
 	middle := Spacer()
 	if tb := w.content.titlebar; tb != nil {
@@ -259,9 +259,9 @@ func (w *Window) chrome() *El {
 	titlebar := Row(
 		Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0),
 		middle,
-		IconButton(t, "gopu:minimize", "—"),
-		IconButton(t, "gopu:maximize", maxSymbol),
-		IconButton(t, "gopu:close", "✕").Hover(func(s *Style) {
+		IconButton(t, "gopu:minimize", iconWinMin),
+		IconButton(t, "gopu:maximize", maxIcon),
+		IconButton(t, "gopu:close", iconWinClose).Hover(func(s *Style) {
 			s.Background, s.Foreground = t.Danger, Hex("#ffffff")
 		}),
 	).ID("gopu:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).

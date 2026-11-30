@@ -79,6 +79,7 @@ gopu (public)    El trees · Style · widgets · theme · window chrome
 internal/layout  flexbox + grid (taffy port from puddle), physical pixels
 internal/text    shaping + fallback (go-text), glyph raster, atlas packing
 internal/text/freetype   FreeType rasterizer with fontconfig settings (cgo)
+internal/icon            SVG path/document parsing, icon rasterizer and stroker
 internal/render  List of Quad / Shadow / Glyph primitives + clips, Atlas
 internal/gpu/gles   GLES 3 instanced pipelines, SDF shaders
 internal/platform   backend-neutral events, Window interface, Frame
@@ -304,7 +305,20 @@ fade-in can be partly over by the time the compositor places its popup.
 - [ ] Group opacity and backdrop blur via offscreen layers (needs a render
   target in the backend)
 - [ ] Text: color emoji (bitmap/COLR glyphs), RTL caret and selection
-- [ ] Icons: an SVG/path primitive, or an icon font
+- [x] Icons: `Icon(img, size)` draws a monochrome vector icon in the
+  foreground colour. `internal/icon` parses SVG path data (all commands,
+  arcs included) and simple SVG documents (path, circle, ellipse, rect,
+  line, polyline, polygon; fill, stroke, stroke-width, linecap, fill-rule),
+  so line-icon-set SVGs paste in as they are. Its own scanline rasterizer
+  (exact horizontal coverage, 16 sub-rows, nonzero and even-odd) fills
+  paths; strokes become consistently wound quads plus round joins/caps,
+  one nonzero fill, so overlaps union exactly. Masks are rasterized at the
+  physical size, cached in the glyph atlas per (icon, size), and drawn as
+  glyphs on whole pixels. A small built-in set (close, menu, plus, minus,
+  check, chevrons, search, sidebar, columns, rows) and the window controls
+  use it; `IconButton` takes an icon, `SymbolButton` a text symbol.
+  Known gap: no stroke hinting, so thin strokes scaled off the pixel grid
+  (24-unit icons at 16px) are slightly soft.
 - [ ] CSS-like style sheets (puddle's `web_css.go` is a starting point)
 
 **Milestone 4: custom rendering and terminal panes**
@@ -342,6 +356,7 @@ cmd/gopu-demo/          milestone 1 demo
 internal/layout/        flex + grid (from puddle)
 internal/text/          shaping, rasterization, atlas
 internal/text/freetype/ FreeType + fontconfig rasterizer
+internal/icon/          vector icons: SVG parsing, scanline rasterizer, strokes
 internal/render/        primitives and draw list
 internal/gpu/gles/      OpenGL ES 3 renderer
 internal/platform/      backend-neutral types
