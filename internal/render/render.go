@@ -113,7 +113,30 @@ const (
 	KindBackdrop
 	// KindCustom runs Customs[Start]'s draw function.
 	KindCustom
+	// KindImage draws Images[Start].
+	KindImage
 )
+
+// ImageSource is pixels for Images: premultiplied RGBA, rows top to
+// bottom. Backends cache a texture per ID and upload it again when
+// Version changes; Pix must not change without a new Version.
+type ImageSource struct {
+	ID      uint64
+	Version uint64
+	W, H    int
+	Pix     []byte
+}
+
+// Image draws Src's pixels (the region SrcRect, in source pixels; empty
+// for all of it) stretched over Rect, rounded by Radii.
+type Image struct {
+	Rect    Rect
+	Radii   Radii
+	Src     *ImageSource
+	SrcRect Rect
+	Opacity float32
+	Clip    Clip
+}
 
 // Custom is drawing the backend leaves to the app: Draw runs with the
 // backend's GL context current, the viewport set to Rect and the scissor
@@ -167,6 +190,7 @@ type List struct {
 	Layers    []Layer
 	Backdrops []Backdrop
 	Customs   []Custom
+	Images    []Image
 	Batches   []Batch
 
 	clips []Clip
@@ -235,6 +259,9 @@ func (l *List) Bounds(m Mark) Rect {
 	for _, c := range l.Customs[m.customs:] {
 		add(c.Rect, c.Clip)
 	}
+	for _, im := range l.Images[m.images:] {
+		add(im.Rect, im.Clip)
+	}
 	if x0 > x1 {
 		return Rect{}
 	}
@@ -256,16 +283,16 @@ var NoClip = Clip{Rect: Rect{-1e6, -1e6, 2e6, 2e6}}
 // Reset empties the list, keeping its storage.
 func (l *List) Reset() {
 	l.Quads, l.Shadows, l.Glyphs, l.Batches = l.Quads[:0], l.Shadows[:0], l.Glyphs[:0], l.Batches[:0]
-	l.Layers, l.Backdrops, l.Customs = l.Layers[:0], l.Backdrops[:0], l.Customs[:0]
+	l.Layers, l.Backdrops, l.Customs, l.Images = l.Layers[:0], l.Backdrops[:0], l.Customs[:0], l.Images[:0]
 	l.clips = l.clips[:0]
 }
 
 // Mark is a position in a list: what has been added so far.
-type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs int }
+type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs, images int }
 
 // Mark returns the list's current position.
 func (l *List) Mark() Mark {
-	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs)}
+	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs), len(l.Images)}
 }
 
 // ScaleSince scales everything added after m by k about (cx, cy): rects,
@@ -323,6 +350,14 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		sr(&l.Customs[i].Rect)
 		sc(&l.Customs[i].Clip)
 	}
+	for i := m.images; i < len(l.Images); i++ {
+		im := &l.Images[i]
+		sr(&im.Rect)
+		sc(&im.Clip)
+		for j := range im.Radii {
+			im.Radii[j] *= k
+		}
+	}
 }
 
 // Translate moves everything in the list by (dx, dy).
@@ -354,6 +389,10 @@ func (l *List) Translate(dx, dy float32) {
 	for i := range l.Backdrops {
 		mv(&l.Backdrops[i].Rect)
 		mv(&l.Backdrops[i].Clip.Rect)
+	}
+	for i := range l.Images {
+		mv(&l.Images[i].Rect)
+		mv(&l.Images[i].Clip.Rect)
 	}
 }
 
@@ -461,4 +500,18 @@ func (a *Atlas) MarkDirty(r Rect) {
 	x0, y0 := min(a.Dirty.X, r.X), min(a.Dirty.Y, r.Y)
 	x1, y1 := max(a.Dirty.X+a.Dirty.W, r.X+r.W), max(a.Dirty.Y+a.Dirty.H, r.Y+r.H)
 	a.Dirty = Rect{x0, y0, x1 - x0, y1 - y0}
+}
+
+// AddImage draws im (clipped by the current clip).
+func (l *List) AddImage(im Image) {
+	if im.Src == nil || im.Src.W <= 0 || im.Src.H <= 0 {
+		return
+	}
+	im.Clip = l.Clip()
+	if im.Clip.Rect.Intersect(im.Rect).Empty() {
+		return
+	}
+	l.Images = append(l.Images, im)
+	i := len(l.Images) - 1
+	l.Batches = append(l.Batches, Batch{KindImage, i, i + 1})
 }

@@ -48,7 +48,7 @@ and focus behaviour. "Core" means it needs new code below the element tree.
 | Scheme gallery card | Colours page | **done**: `SchemeCard`, `ColorScheme` (`scheme.go`) | a composite: sample prompt and listing in the scheme's colors, its 16 swatches, a selection ring |
 | Colour picker | scheme editor's 18 swatches | **done**: `ColorPicker`, `ColorWell` (`picker.go`) | saturation/value square and hue bar from linear fades (`FadeToward`), a hex field, swatches; `ColorChanged` (Final on release); keeps the hue through greys. `ParseHex`, `Color.Hex`, `HSV` |
 | Status bar with links | screenshot "Save…", project file notice | **done**: `Link` | a new `Underline` text style |
-| Image | kitty graphics, scheme previews, about logo | `Icon` (SVG, monochrome) | **core**: an RGBA texture primitive and an `Image` element (§2) |
+| Image | kitty graphics, scheme previews, about logo | **done**: `Image`, `ImageData` (`image.go`); `render.Image` (`KindImage`) | GL textures cached per source and re-uploaded on `Set`, mipmapped, dropped after 120 unused frames; source sub-rectangles (for kitty); `FitContain`/`FitCover`/`FitFill`; keeps the aspect ratio given one side; `Radius` rounds it |
 | Live preview of another element | sidebar thumbnails of every tab, hidden ones too | none | **core** (§2) |
 | Frameless rounded popups with shadows | palette, prompts | done (popovers, `Modal`, box shadows) | — |
 | Tooltips | everywhere | done (`Tooltip`) | rich text not needed beyond two lines |
@@ -60,7 +60,7 @@ fontconfig's list of fixed-pitch families from the text system: small.
 
 ## 2. Toolkit: rendering and platform
 
-- **Textured images** (`render.KindImage`). An image primitive is an RGBA
+- **Textured images** (`render.KindImage`) — **done**. An image primitive is an RGBA
   texture (by id plus generation, uploaded once and cached), a source rect,
   a destination rect, opacity and clip. The GLES backend needs a texture
   cache with eviction. It serves kitty graphics, an `Image` element, and

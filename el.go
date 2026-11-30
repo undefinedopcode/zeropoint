@@ -64,6 +64,8 @@ type El struct {
 	popX, popY  float32
 	tooltip     string
 	icon        *IconImage
+	image       *ImageData
+	fit         ImageFit
 	canvas      func(*Painter)
 	term        TermEngine
 	scrollX     bool // Scroll: which ways it scrolls

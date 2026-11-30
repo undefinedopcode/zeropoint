@@ -469,6 +469,9 @@ func (n *node) buildLayout(c *frameCtx, inStack bool) *layout.Node {
 			ln.Measure = n.measureText(c)
 		}
 	}
+	if n.el.image != nil {
+		ln.Measure = n.measureImage(scale)
+	}
 	ln.Children = make([]*layout.Node, len(n.kids))
 	for i, k := range n.kids {
 		ln.Children[i] = k.buildLayout(c, n.el.role == roleStack)
@@ -615,6 +618,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		W: r.W - (p.Left+p.Right+2*s.BorderWidth)*sc, H: r.H - (p.Top+p.Bottom+2*s.BorderWidth)*sc,
 	}
 	switch {
+	case n.el.image != nil:
+		n.paintImage(l, content, radii, op)
 	case n.el.icon != nil:
 		// Rasterized at its physical size, on whole pixels: crisp at any
 		// scale.

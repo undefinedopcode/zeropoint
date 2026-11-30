@@ -153,15 +153,36 @@ static void gp_blur(GLuint prog, GLuint src, GLuint dst, int w, int h, int dx, i
 	glActiveTexture(GL_TEXTURE0);
 }
 
-// gp_image binds tex (tw x th) for the image pipeline.
-static void gp_image(GLuint prog, GLuint tex, int tw, int th) {
+// gp_image binds tex (tw x th) for the image pipeline, its used region
+// starting at (ox, oy), its rows top first if top_down.
+static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy, int top_down) {
 	glUseProgram(prog);
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, tex);
 	glUniform1i(glGetUniformLocation(prog, "uImage"), 1);
 	glUniform2f(glGetUniformLocation(prog, "uTexSize"), (float)tw, (float)th);
+	glUniform2f(glGetUniformLocation(prog, "uTexOrigin"), ox, oy);
+	glUniform1f(glGetUniformLocation(prog, "uTopDown"), top_down ? 1.0f : 0.0f);
 	glActiveTexture(GL_TEXTURE0);
 }
+
+// gp_upload_image puts w x h premultiplied RGBA pixels (rows top first)
+// into tex, creating it if 0, with mipmaps for drawing it smaller.
+static GLuint gp_upload_image(GLuint tex, int w, int h, const void *pix) {
+	if (!tex) glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	return tex;
+}
+
+static void gp_delete_texture(GLuint tex) { glDeleteTextures(1, &tex); }
 
 static GLuint gp_atlas_texture(int w, int h) {
 	GLuint t;
@@ -254,6 +275,65 @@ type Renderer struct {
 	channelLoc          C.GLint
 	atlasW, atlasH      int
 	atlasGen            int
+	images              map[uint64]*imageTex
+}
+
+// imageTex is an ImageSource's texture.
+type imageTex struct {
+	tex     C.GLuint
+	w, h    int
+	version uint64
+	last    int // frame it was last drawn
+}
+
+// imageKeep is how many frames an image's texture outlives its last use.
+const imageKeep = 120
+
+// drawSource draws im from its source's texture, uploading it first if
+// it's new or changed.
+func (r *Renderer) drawSource(cur target, im render.Image) {
+	src := im.Src
+	if len(src.Pix) < src.W*src.H*4 {
+		return
+	}
+	if r.images == nil {
+		r.images = map[uint64]*imageTex{}
+	}
+	t := r.images[src.ID]
+	if t == nil || t.version != src.Version || t.w != src.W || t.h != src.H {
+		if t == nil {
+			t = &imageTex{}
+			r.images[src.ID] = t
+		}
+		t.tex = C.gp_upload_image(t.tex, C.int(src.W), C.int(src.H), unsafe.Pointer(&src.Pix[0]))
+		t.w, t.h, t.version = src.W, src.H, src.Version
+	}
+	t.last = r.frame
+	sr := im.SrcRect
+	if sr.Empty() {
+		sr = render.Rect{W: float32(src.W), H: float32(src.H)}
+	}
+	p := &r.image
+	dst, clip := im.Rect, im.Clip
+	p.data = append(p.data[:0],
+		dst.X, dst.Y, dst.W, dst.H,
+		im.Radii[0], im.Radii[1], im.Radii[2], im.Radii[3],
+		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
+		im.Opacity, clip.Radius, sr.W, sr.H,
+		dst.X, dst.Y, dst.W, dst.H)
+	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
+	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), C.float(sr.X), C.float(sr.Y), 1)
+	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
+}
+
+// dropImages deletes the textures of images not drawn for a while.
+func (r *Renderer) dropImages() {
+	for id, t := range r.images {
+		if r.frame-t.last > imageKeep {
+			C.gp_delete_texture(t.tex)
+			delete(r.images, id)
+		}
+	}
 }
 
 func newPipeline(vs, fs string, stride int) (pipeline, error) {
@@ -404,7 +484,7 @@ func (r *Renderer) drawImage(cur target, t *rtarget, dst, src render.Rect, used 
 		opacity, clip.Radius, used[0], used[1],
 		src.X, src.Y, src.W, src.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
-	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h))
+	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0)
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
 }
 
@@ -514,6 +594,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 
 	r.frame++
 	defer r.trim()
+	defer r.dropImages()
 	C.gp_begin(C.int(w), C.int(h))
 	for _, p := range []*pipeline{&r.quad, &r.shadow, &r.glyph} {
 		if len(p.data) > 0 {
@@ -559,6 +640,14 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		case render.KindBackdrop:
 			if !cur.skip {
 				r.backdrop(cur, l.Backdrops[b.Start])
+			}
+			continue
+		case render.KindImage:
+			if !cur.skip {
+				r.drawSource(cur, l.Images[b.Start])
+				if r.atlasTex != 0 {
+					C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+				}
 			}
 			continue
 		case render.KindCustom:
