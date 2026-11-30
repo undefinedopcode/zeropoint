@@ -150,6 +150,11 @@ func (e *El) Inert(on bool) *El { e.style.Inert = on; return e }
 
 // Translate offsets the element (and its children) from where layout put
 // it, without affecting layout. It animates with Transition.
+// BackdropBlur blurs whatever is behind the element (standard deviation
+// px, logical pixels) inside its rounded box; give it a translucent
+// background to see through it.
+func (e *El) BackdropBlur(px float32) *El { e.style.BackdropBlur = px; return e }
+
 // Scale draws the element (and its children) scaled about its centre,
 // without changing its layout. Hit testing uses the unscaled boxes, so
 // it's for transitions (a dialog growing in), not for resting states.
@@ -182,11 +187,15 @@ func (e *El) Hidden(h bool) *El        { e.style.Hidden = h; return e }
 func (e *El) Clip() *El                { e.style.Clip = true; return e }
 func (e *El) Bg(c Color) *El           { e.style.Background = c; return e }
 func (e *El) Fg(c Color) *El           { e.style.Foreground = c; return e }
-func (e *El) Opacity(o float32) *El    { e.style.Opacity = o; return e }
-func (e *El) Font(family string) *El   { e.style.Font = family; return e }
-func (e *El) Mono() *El                { e.style.Font = "monospace"; return e }
-func (e *El) Size(px float32) *El      { e.style.FontSize = px; return e }
-func (e *El) Bold() *El                { e.style.Bold = true; return e }
+
+// Opacity fades the element. An element with children fades as a group
+// (drawn offscreen, then composited), as CSS opacity does, so its parts
+// don't show through each other.
+func (e *El) Opacity(o float32) *El  { e.style.Opacity = o; return e }
+func (e *El) Font(family string) *El { e.style.Font = family; return e }
+func (e *El) Mono() *El              { e.style.Font = "monospace"; return e }
+func (e *El) Size(px float32) *El    { e.style.FontSize = px; return e }
+func (e *El) Bold() *El              { e.style.Bold = true; return e }
 
 // NoWrap keeps text on one line per paragraph (text wraps by default).
 func (e *El) NoWrap() *El { e.style.NoWrap = true; return e }

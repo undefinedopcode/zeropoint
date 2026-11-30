@@ -8,8 +8,12 @@ package gles
 const shaderCommon = `#version 300 es
 precision highp float;
 uniform vec2 uViewport;
+// uOrigin is the target's top left in window coordinates: (0, 0) for the
+// window, the layer's corner when drawing into an offscreen layer.
+uniform vec2 uOrigin;
 
 vec4 toClip(vec2 p) {
+	p -= uOrigin;
 	return vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
 }
 
@@ -208,5 +212,78 @@ void main() {
 	// vColor is premultiplied; with one coverage value per pass this is
 	// the usual premultiplied output, and the mask keeps the channel.
 	fragColor = vColor * cov * clip;
+}
+`
+
+// image draws a texture holding a region of the window (a layer, or a
+// blurred backdrop) back over it, masked by a rounded rectangle and the
+// clip. Textures are bottom-up (GL's framebuffer order) and may be
+// smaller than the region they cover (downsampled blurs): params.zw is
+// the texture's used size.
+const imageVert = shaderCommon + `
+layout(location = 0) in vec4 aRect;   // where to draw
+layout(location = 1) in vec4 aRadii;
+layout(location = 2) in vec4 aClip;
+layout(location = 3) in vec4 aParams; // opacity, clip radius, used w, used h
+layout(location = 4) in vec4 aSrc;    // the window region the texture holds
+
+out vec2 vPos;
+flat out vec4 vRect, vRadii, vClip, vParams, vSrc;
+
+void main() {
+	vec2 p = aRect.xy + corner() * aRect.zw;
+	vPos = p;
+	vRect = aRect; vRadii = aRadii; vClip = aClip; vParams = aParams; vSrc = aSrc;
+	gl_Position = toClip(p);
+}
+`
+
+const imageFrag = fragCommon + `
+uniform sampler2D uImage;
+uniform vec2 uTexSize;
+in vec2 vPos;
+flat in vec4 vRect, vRadii, vClip, vParams, vSrc;
+out vec4 fragColor;
+
+void main() {
+	vec2 local = vPos - vSrc.xy;
+	vec2 t = vec2(local.x, vSrc.w - local.y) * vParams.zw / vSrc.zw;
+	vec4 c = texture(uImage, t / uTexSize);
+	vec2 half_ = vRect.zw * 0.5;
+	vec2 p = vPos - vRect.xy - half_;
+	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);
+	float mask = clamp(0.5 - sdRoundBox(p, half_, r), 0.0, 1.0);
+	fragColor = c * vParams.x * mask * clipAlpha(vPos, vClip, vParams.y);
+}
+`
+
+// blur is one direction of a separable Gaussian over the used part
+// (0..uMax) of a texture, drawn into another of the same size.
+const blurVert = `#version 300 es
+void main() {
+	vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+	gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);
+}
+`
+
+const blurFrag = `#version 300 es
+precision highp float;
+uniform sampler2D uImage;
+uniform ivec2 uDir, uMax;
+uniform float uSigma;
+out vec4 fragColor;
+
+void main() {
+	ivec2 p = ivec2(gl_FragCoord.xy);
+	int n = int(ceil(3.0 * uSigma));
+	float k = -0.5 / (uSigma * uSigma);
+	vec4 sum = vec4(0.0);
+	float wsum = 0.0;
+	for (int i = -n; i <= n; i++) {
+		float w = exp(float(i * i) * k);
+		sum += w * texelFetch(uImage, clamp(p + uDir * i, ivec2(0), uMax), 0);
+		wsum += w;
+	}
+	fragColor = sum / wsum;
 }
 `

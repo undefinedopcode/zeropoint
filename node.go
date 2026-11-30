@@ -530,6 +530,21 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if n.pop != nil {
 		c.anchors = append(c.anchors, n)
 	}
+	// The backdrop blur reads what's behind the element, so it comes
+	// before the element's own layer.
+	if b := n.style.BackdropBlur; b > 0 {
+		l.AddBackdrop(render.Backdrop{Rect: r, Radii: scaled(n.style.Radius, sc), Sigma: b * sc, Opacity: op})
+	}
+	// A translucent element with children fades as a group: drawn into a
+	// layer at full opacity, composited at op. (Like CSS, a group is the
+	// limit of its members' backdrop blurs.)
+	layer := -1
+	var layerMark render.Mark
+	if n.opacity.cur < 1 && len(n.kids) > 0 {
+		layer = l.BeginLayer(render.Rect{})
+		layerMark = l.Mark()
+		op = 1
+	}
 	s := &n.style
 	radii := scaled(s.Radius, sc)
 	for _, sh := range s.Shadows {
@@ -604,6 +619,10 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	if clip {
 		l.PopClip()
+	}
+	if layer >= 0 {
+		l.Layers[layer].Rect = l.Bounds(layerMark)
+		l.EndLayer(layer, opacity*n.opacity.cur)
 	}
 }
 

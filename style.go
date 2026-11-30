@@ -193,6 +193,9 @@ type Style struct {
 	TranslateX  float32 // offsets from the laid-out position
 	TranslateY  float32
 	Scale       float32 // drawn scaled about the centre; 1 is natural size
+	// BackdropBlur blurs what's behind the element (by this standard
+	// deviation, logical pixels), for frosted translucent surfaces.
+	BackdropBlur float32
 
 	// Text, inherited by descendants when unset (zero).
 	Foreground Color

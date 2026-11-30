@@ -302,8 +302,25 @@ fade-in can be partly over by the time the compositor places its popup.
   boxes. Modals now fade and grow in (0.96 → 1) and shrink out. Glyphs
   are sampled bilinearly, which at whole-pixel placement is the texel
   exactly, so scaled text stays smooth mid-transition.
-- [ ] Group opacity and backdrop blur via offscreen layers (needs a render
-  target in the backend)
+- [x] Group opacity: an element with children and Opacity < 1 is drawn
+  into an offscreen layer at full opacity and composited at its opacity
+  (CSS semantics), so a fading dialog's parts don't show through each
+  other. The draw list carries layer begin/end batches; members stay in
+  the shared instance arrays, and the backend switches targets (pooled
+  FBO textures in 128px size buckets, a uOrigin uniform so members draw
+  in window coordinates). A layer's extent is what its subtree drew
+  (shadows grown by 3σ). Opaque and fully transparent elements, and
+  leaves, take no layer, so layers exist only mid-fade.
+- [x] Backdrop blur: `BackdropBlur(px)` blits the region behind the element
+  (plus the blur's reach) from the current target, blurs it with a
+  two-pass Gaussian (downsampled for wide blurs), and draws it back masked
+  to the element's rounded box, before the element's background. It's
+  emitted before the element's own layer, so a fading frosted surface
+  still sees the window; inside a group it sees only the group, as in
+  CSS. Modal backdrops blur lightly (4px).
+  Known gaps: LCD text in a layer composites with a single alpha (fine
+  over the layer's own opaque background, slightly off over transparent
+  areas); the blur is redone whenever the window repaints.
 - [ ] Text: color emoji (bitmap/COLR glyphs), RTL caret and selection
 - [x] Icons: `Icon(img, size)` draws a monochrome vector icon in the
   foreground colour. `internal/icon` parses SVG path data (all commands,

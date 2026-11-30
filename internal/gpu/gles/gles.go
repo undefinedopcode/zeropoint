@@ -72,9 +72,11 @@ static void gp_begin(int w, int h) {
 	glClear(GL_COLOR_BUFFER_BIT);
 }
 
-static void gp_draw(GLuint prog, GLuint vao, GLuint vbo, GLint viewport_loc, int w, int h, int first, int count, int stride_vec4) {
+static void gp_draw(GLuint prog, GLuint vao, GLuint vbo, GLint viewport_loc, GLint origin_loc, int w, int h,
+                    float ox, float oy, int first, int count, int stride_vec4) {
 	glUseProgram(prog);
 	glUniform2f(viewport_loc, (float)w, (float)h);
+	glUniform2f(origin_loc, ox, oy);
 	glBindVertexArray(vao);
 	glBindBuffer(GL_ARRAY_BUFFER, vbo);
 	// Point the attributes at the batch's first instance.
@@ -83,6 +85,82 @@ static void gp_draw(GLuint prog, GLuint vao, GLuint vbo, GLint viewport_loc, int
 		                      (void *)(intptr_t)((first * stride_vec4 + i) * 16));
 	}
 	glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+}
+
+// gp_target makes a w x h RGBA texture with a framebuffer drawing into
+// it, for offscreen layers and blurs.
+static int gp_target(int w, int h, GLuint *fbo, GLuint *tex) {
+	glGenTextures(1, tex);
+	glBindTexture(GL_TEXTURE_2D, *tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, *fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
+	int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	return ok;
+}
+
+static void gp_delete_target(GLuint fbo, GLuint tex) {
+	glDeleteFramebuffers(1, &fbo);
+	glDeleteTextures(1, &tex);
+}
+
+// gp_bind draws into fbo (0: the window) through a w x h viewport at its
+// bottom left; clear empties that area.
+static void gp_bind(GLuint fbo, int w, int h, int clear) {
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glViewport(0, 0, w, h);
+	if (clear) {
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(0, 0, w, h);
+		glClearColor(0, 0, 0, 0);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glDisable(GL_SCISSOR_TEST);
+	}
+}
+
+// gp_blit copies (sx0, sy0)-(sx1, sy1) of src to the bottom left w x h
+// of dst, scaling with filtering when the sizes differ.
+static void gp_blit(GLuint src, int sx0, int sy0, int sx1, int sy1, GLuint dst, int w, int h) {
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst);
+	int scaled = sx1 - sx0 != w || sy1 - sy0 != h;
+	glBlitFramebuffer(sx0, sy0, sx1, sy1, 0, 0, w, h, GL_COLOR_BUFFER_BIT, scaled ? GL_LINEAR : GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// gp_blur runs one Gaussian pass from src's texture into dst over the
+// bottom left w x h, replacing what's there.
+static void gp_blur(GLuint prog, GLuint src, GLuint dst, int w, int h, int dx, int dy, float sigma) {
+	glBindFramebuffer(GL_FRAMEBUFFER, dst);
+	glViewport(0, 0, w, h);
+	glDisable(GL_BLEND);
+	glUseProgram(prog);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, src);
+	glUniform1i(glGetUniformLocation(prog, "uImage"), 1);
+	glUniform2i(glGetUniformLocation(prog, "uDir"), dx, dy);
+	glUniform2i(glGetUniformLocation(prog, "uMax"), w - 1, h - 1);
+	glUniform1f(glGetUniformLocation(prog, "uSigma"), sigma);
+	glBindVertexArray(0);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glEnable(GL_BLEND);
+	glActiveTexture(GL_TEXTURE0);
+}
+
+// gp_image binds tex (tw x th) for the image pipeline.
+static void gp_image(GLuint prog, GLuint tex, int tw, int th) {
+	glUseProgram(prog);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glUniform1i(glGetUniformLocation(prog, "uImage"), 1);
+	glUniform2f(glGetUniformLocation(prog, "uTexSize"), (float)tw, (float)th);
+	glActiveTexture(GL_TEXTURE0);
 }
 
 static GLuint gp_atlas_texture(int w, int h) {
@@ -122,6 +200,7 @@ import "C"
 
 import (
 	"errors"
+	"math"
 	"unsafe"
 
 	"github.com/undefinedopcode/gopu/internal/render"
@@ -131,6 +210,7 @@ type pipeline struct {
 	prog     C.GLuint
 	vao, vbo C.GLuint
 	viewport C.GLint
+	origin   C.GLint
 	stride   int // vec4s per instance
 	data     []float32
 }
@@ -138,6 +218,10 @@ type pipeline struct {
 // Renderer draws render.Lists into the current framebuffer.
 type Renderer struct {
 	quad, shadow, glyph pipeline
+	image               pipeline
+	blur                C.GLuint
+	targets             []*rtarget
+	frame               int
 	atlasTex            C.GLuint
 	channelLoc          C.GLint
 	atlasW, atlasH      int
@@ -156,10 +240,29 @@ func newPipeline(vs, fs string, stride int) (pipeline, error) {
 	if p.prog == 0 {
 		return p, errors.New("gles: shader: " + C.GoString(log))
 	}
-	name := C.CString("uViewport")
-	p.viewport = C.glGetUniformLocation(p.prog, name)
-	C.free(unsafe.Pointer(name))
+	p.viewport = uniform(p.prog, "uViewport")
+	p.origin = uniform(p.prog, "uOrigin")
 	C.gp_pipeline(C.int(stride), &p.vao, &p.vbo)
+	return p, nil
+}
+
+func uniform(prog C.GLuint, name string) C.GLint {
+	c := C.CString(name)
+	defer C.free(unsafe.Pointer(c))
+	return C.glGetUniformLocation(prog, c)
+}
+
+func program(vs, fs string) (C.GLuint, error) {
+	cvs, cfs := C.CString(vs), C.CString(fs)
+	defer C.free(unsafe.Pointer(cvs))
+	defer C.free(unsafe.Pointer(cfs))
+	const n = 4096
+	log := (*C.char)(C.calloc(n, 1))
+	defer C.free(unsafe.Pointer(log))
+	p := C.gp_program(cvs, cfs, log, n)
+	if p == 0 {
+		return 0, errors.New("gles: shader: " + C.GoString(log))
+	}
 	return p, nil
 }
 
@@ -176,9 +279,13 @@ func New() (*Renderer, error) {
 	if r.glyph, err = newPipeline(glyphVert, glyphFrag, 5); err != nil {
 		return nil, err
 	}
-	name := C.CString("uChannel")
-	r.channelLoc = C.glGetUniformLocation(r.glyph.prog, name)
-	C.free(unsafe.Pointer(name))
+	if r.image, err = newPipeline(imageVert, imageFrag, 5); err != nil {
+		return nil, err
+	}
+	if r.blur, err = program(blurVert, blurFrag); err != nil {
+		return nil, err
+	}
+	r.channelLoc = uniform(r.glyph.prog, "uChannel")
 	return r, nil
 }
 
@@ -204,6 +311,111 @@ func (r *Renderer) syncAtlas(a *render.Atlas) {
 			C.int(d.X), C.int(d.Y), C.int(d.W), C.int(d.H))
 		a.Dirty = render.Rect{}
 	}
+}
+
+// rtarget is a pooled offscreen texture with its framebuffer.
+type rtarget struct {
+	fbo, tex C.GLuint
+	w, h     int // texture size (a bucket: drawing uses its bottom left)
+	busy     bool
+	last     int // frame it was last used
+}
+
+// target is where batches are drawn: the window or a layer.
+type target struct {
+	fbo    C.GLuint
+	w, h   int     // viewport
+	ox, oy float32 // top left in window coordinates
+	rt     *rtarget
+	skip   bool // an empty layer: draw nothing until its end
+}
+
+// get returns a free target at least w x h. Sizes are rounded up to
+// buckets, so layers whose bounds change during an animation reuse one.
+func (r *Renderer) get(w, h int) *rtarget {
+	const bucket = 128
+	bw, bh := (w+bucket-1)/bucket*bucket, (h+bucket-1)/bucket*bucket
+	for _, t := range r.targets {
+		if !t.busy && t.w == bw && t.h == bh {
+			t.busy, t.last = true, r.frame
+			return t
+		}
+	}
+	t := &rtarget{w: bw, h: bh, busy: true, last: r.frame}
+	if C.gp_target(C.int(bw), C.int(bh), &t.fbo, &t.tex) == 0 {
+		C.gp_delete_target(t.fbo, t.tex)
+		return nil
+	}
+	r.targets = append(r.targets, t)
+	return t
+}
+
+// trim frees targets unused for a while.
+func (r *Renderer) trim() {
+	keep := r.targets[:0]
+	for _, t := range r.targets {
+		t.busy = false
+		if r.frame-t.last > 120 {
+			C.gp_delete_target(t.fbo, t.tex)
+			continue
+		}
+		keep = append(keep, t)
+	}
+	clear(r.targets[len(keep):])
+	r.targets = keep
+}
+
+// drawImage draws texture t, which holds the window region src (scaled
+// to used), into dst masked by radii and clip.
+func (r *Renderer) drawImage(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity float32) {
+	p := &r.image
+	p.data = append(p.data[:0],
+		dst.X, dst.Y, dst.W, dst.H,
+		radii[0], radii[1], radii[2], radii[3],
+		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
+		opacity, clip.Radius, used[0], used[1],
+		src.X, src.Y, src.W, src.H)
+	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
+	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h))
+	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
+}
+
+// backdrop blurs what cur holds under b and draws it back, masked.
+func (r *Renderer) backdrop(cur target, b render.Backdrop) {
+	if b.Sigma <= 0 || b.Opacity <= 0 {
+		return
+	}
+	// The region to read: the backdrop and the blur's reach around it,
+	// within the target.
+	e := float32(math.Ceil(float64(3 * b.Sigma)))
+	x0 := max(float32(math.Floor(float64(b.Rect.X-e))), cur.ox)
+	y0 := max(float32(math.Floor(float64(b.Rect.Y-e))), cur.oy)
+	x1 := min(float32(math.Ceil(float64(b.Rect.X+b.Rect.W+e))), cur.ox+float32(cur.w))
+	y1 := min(float32(math.Ceil(float64(b.Rect.Y+b.Rect.H+e))), cur.oy+float32(cur.h))
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	region := render.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	// Wide blurs work on a downsampled copy: the result is smooth anyway,
+	// and it keeps the kernel short.
+	ds := float32(1)
+	for b.Sigma/ds > 6 && ds < 8 {
+		ds *= 2
+	}
+	dw, dh := int(math.Ceil(float64(region.W/ds))), int(math.Ceil(float64(region.H/ds)))
+	a, c := r.get(dw, dh), r.get(dw, dh)
+	if a == nil || c == nil {
+		return
+	}
+	defer func() { a.busy, c.busy = false, false }()
+	sx0 := int(region.X - cur.ox)
+	sy0 := cur.h - int(region.Y-cur.oy+region.H) // GL rows count up
+	C.gp_blit(cur.fbo, C.int(sx0), C.int(sy0), C.int(sx0+int(region.W)), C.int(sy0+int(region.H)), a.fbo, C.int(dw), C.int(dh))
+	sigma := C.float(b.Sigma / ds)
+	C.gp_blur(r.blur, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, sigma)
+	C.gp_blur(r.blur, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma)
+	C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
+	r.drawImage(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity)
 }
 
 // Draw clears the w x h framebuffer to transparent and draws l.
@@ -243,6 +455,8 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	}
 	r.glyph.data = g
 
+	r.frame++
+	defer r.trim()
 	C.gp_begin(C.int(w), C.int(h))
 	for _, p := range []*pipeline{&r.quad, &r.shadow, &r.glyph} {
 		if len(p.data) > 0 {
@@ -253,7 +467,47 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
 	}
 	subpixel := atlas != nil && atlas.Subpixel
+	stack := []target{{w: w, h: h}}
 	for _, b := range l.Batches {
+		cur := stack[len(stack)-1]
+		switch b.Kind {
+		case render.KindLayerBegin:
+			ly := l.Layers[b.Start]
+			lw, lh := int(ly.Rect.W), int(ly.Rect.H)
+			var t *rtarget
+			if !cur.skip && lw > 0 && lh > 0 && ly.Opacity > 0 {
+				t = r.get(lw, lh)
+			}
+			if t == nil {
+				stack = append(stack, target{skip: true})
+				continue
+			}
+			C.gp_bind(t.fbo, C.int(lw), C.int(lh), 1)
+			stack = append(stack, target{fbo: t.fbo, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, rt: t})
+			continue
+		case render.KindLayerEnd:
+			stack = stack[:len(stack)-1]
+			if cur.skip {
+				continue
+			}
+			parent := stack[len(stack)-1]
+			ly := l.Layers[b.Start]
+			C.gp_bind(parent.fbo, C.int(parent.w), C.int(parent.h), 0)
+			r.drawImage(parent, cur.rt, ly.Rect, ly.Rect, [2]float32{ly.Rect.W, ly.Rect.H}, render.Radii{}, render.NoClip, ly.Opacity)
+			cur.rt.busy = false
+			if r.atlasTex != 0 {
+				C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+			}
+			continue
+		case render.KindBackdrop:
+			if !cur.skip {
+				r.backdrop(cur, l.Backdrops[b.Start])
+			}
+			continue
+		}
+		if cur.skip {
+			continue
+		}
 		var p *pipeline
 		switch b.Kind {
 		case render.KindQuad:
@@ -264,7 +518,8 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 			p = &r.glyph
 		}
 		draw := func() {
-			C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, C.int(w), C.int(h), C.int(b.Start), C.int(b.End-b.Start), C.int(p.stride))
+			C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy),
+				C.int(b.Start), C.int(b.End-b.Start), C.int(p.stride))
 		}
 		if b.Kind != render.KindGlyph {
 			draw()

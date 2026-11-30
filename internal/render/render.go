@@ -9,6 +9,8 @@
 // coordinates are physical pixels with the origin at the top left.
 package render
 
+import "math"
+
 // Color is a straight (not premultiplied) sRGB color, components 0..1.
 type Color struct{ R, G, B, A float32 }
 
@@ -79,7 +81,33 @@ const (
 	KindQuad Kind = iota
 	KindShadow
 	KindGlyph
+	// KindLayerBegin starts drawing into an offscreen layer
+	// (Layers[Start]); the matching KindLayerEnd composites it. Layers
+	// nest.
+	KindLayerBegin
+	KindLayerEnd
+	// KindBackdrop blurs what's been drawn behind Backdrops[Start].
+	KindBackdrop
 )
+
+// Layer is a group drawn offscreen and composited as one: its opacity
+// applies to the group, so overlapping members don't show through each
+// other.
+type Layer struct {
+	Rect    Rect // the area the group covers (the texture's extent)
+	Opacity float32
+}
+
+// Backdrop blurs the pixels already drawn under a rounded rectangle, for
+// translucent "frosted" surfaces; the element's own background is drawn
+// over it.
+type Backdrop struct {
+	Rect    Rect
+	Radii   Radii
+	Sigma   float32 // blur standard deviation in pixels
+	Opacity float32
+	Clip    Clip
+}
 
 // Batch is a run of consecutive primitives of one kind.
 type Batch struct {
@@ -90,12 +118,79 @@ type Batch struct {
 // List is a frame's primitives. Build it with the methods; a backend
 // draws Batches in order, each from its kind's slice.
 type List struct {
-	Quads   []Quad
-	Shadows []Shadow
-	Glyphs  []Glyph
-	Batches []Batch
+	Quads     []Quad
+	Shadows   []Shadow
+	Glyphs    []Glyph
+	Layers    []Layer
+	Backdrops []Backdrop
+	Batches   []Batch
 
 	clips []Clip
+}
+
+// BeginLayer starts a group drawn offscreen over rect (the members must
+// stay inside it); EndLayer composites it at opacity. It returns the
+// layer's index, for EndLayer.
+func (l *List) BeginLayer(rect Rect) int {
+	l.Layers = append(l.Layers, Layer{Rect: rect, Opacity: 1})
+	i := len(l.Layers) - 1
+	l.Batches = append(l.Batches, Batch{KindLayerBegin, i, i + 1})
+	return i
+}
+
+// EndLayer ends layer i, setting its opacity. A layer that drew nothing
+// is dropped.
+func (l *List) EndLayer(i int, opacity float32) {
+	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == KindLayerBegin && l.Batches[b-1].Start == i {
+		l.Batches = l.Batches[:b-1]
+		return
+	}
+	l.Layers[i].Opacity = opacity
+	l.Batches = append(l.Batches, Batch{KindLayerEnd, i, i + 1})
+}
+
+// Bounds is the area covered by everything added after m (within its
+// clips), rounded out to whole pixels.
+func (l *List) Bounds(m Mark) Rect {
+	x0, y0 := float32(math.Inf(1)), float32(math.Inf(1))
+	x1, y1 := float32(math.Inf(-1)), float32(math.Inf(-1))
+	add := func(r Rect, c Clip) {
+		r = r.Intersect(c.Rect)
+		if r.Empty() {
+			return
+		}
+		x0, y0 = min(x0, r.X), min(y0, r.Y)
+		x1, y1 = max(x1, r.X+r.W), max(y1, r.Y+r.H)
+	}
+	for _, q := range l.Quads[m.quads:] {
+		add(q.Rect, q.Clip)
+	}
+	for _, s := range l.Shadows[m.shadows:] {
+		e := 3 * s.Sigma
+		add(Rect{s.Rect.X - e, s.Rect.Y - e, s.Rect.W + 2*e, s.Rect.H + 2*e}, s.Clip)
+	}
+	for _, g := range l.Glyphs[m.glyphs:] {
+		add(g.Rect, g.Clip)
+	}
+	for _, y := range l.Layers[m.layers:] {
+		add(y.Rect, NoClip)
+	}
+	for _, b := range l.Backdrops[m.backdrops:] {
+		add(b.Rect, b.Clip)
+	}
+	if x0 > x1 {
+		return Rect{}
+	}
+	fx, fy := float32(math.Floor(float64(x0))), float32(math.Floor(float64(y0)))
+	return Rect{fx, fy, float32(math.Ceil(float64(x1))) - fx, float32(math.Ceil(float64(y1))) - fy}
+}
+
+// AddBackdrop blurs what's under b.
+func (l *List) AddBackdrop(b Backdrop) {
+	b.Clip = l.Clip()
+	l.Backdrops = append(l.Backdrops, b)
+	i := len(l.Backdrops) - 1
+	l.Batches = append(l.Batches, Batch{KindBackdrop, i, i + 1})
 }
 
 // NoClip is a clip that clips nothing.
@@ -104,15 +199,18 @@ var NoClip = Clip{Rect: Rect{-1e6, -1e6, 2e6, 2e6}}
 // Reset empties the list, keeping its storage.
 func (l *List) Reset() {
 	l.Quads, l.Shadows, l.Glyphs, l.Batches = l.Quads[:0], l.Shadows[:0], l.Glyphs[:0], l.Batches[:0]
+	l.Layers, l.Backdrops = l.Layers[:0], l.Backdrops[:0]
 	l.clips = l.clips[:0]
 }
 
 // Translate moves everything in the list by (dx, dy).
 // Mark is a position in a list: what has been added so far.
-type Mark struct{ quads, shadows, glyphs int }
+type Mark struct{ quads, shadows, glyphs, layers, backdrops int }
 
 // Mark returns the list's current position.
-func (l *List) Mark() Mark { return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs)} }
+func (l *List) Mark() Mark {
+	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops)}
+}
 
 // ScaleSince scales everything added after m by k about (cx, cy): rects,
 // radii, borders, blurs and clips.
@@ -147,6 +245,18 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		sr(&l.Glyphs[i].Rect)
 		sc(&l.Glyphs[i].Clip)
 	}
+	for i := m.layers; i < len(l.Layers); i++ {
+		sr(&l.Layers[i].Rect)
+	}
+	for i := m.backdrops; i < len(l.Backdrops); i++ {
+		b := &l.Backdrops[i]
+		sr(&b.Rect)
+		sc(&b.Clip)
+		b.Sigma *= k
+		for j := range b.Radii {
+			b.Radii[j] *= k
+		}
+	}
 }
 
 func (l *List) Translate(dx, dy float32) {
@@ -162,6 +272,13 @@ func (l *List) Translate(dx, dy float32) {
 	for i := range l.Glyphs {
 		mv(&l.Glyphs[i].Rect)
 		mv(&l.Glyphs[i].Clip.Rect)
+	}
+	for i := range l.Layers {
+		mv(&l.Layers[i].Rect)
+	}
+	for i := range l.Backdrops {
+		mv(&l.Backdrops[i].Rect)
+		mv(&l.Backdrops[i].Clip.Rect)
 	}
 }
 
@@ -198,7 +315,7 @@ func (l *List) PopClip() { l.clips = l.clips[:len(l.clips)-1] }
 func (l *List) Clipped(r Rect) bool { return l.Clip().Rect.Intersect(r).Empty() }
 
 func (l *List) extend(k Kind, n int) {
-	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == k {
+	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == k && k <= KindGlyph {
 		l.Batches[b-1].End = n
 		return
 	}

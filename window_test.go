@@ -1177,3 +1177,75 @@ func TestIconElement(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupOpacityLayer(t *testing.T) {
+	card := func(op float32) *El {
+		return Col(
+			Col(Text("inner")).ID("inner").Bg(Hex("#ff0000")).Opacity(0.5),
+		).ID("card").Bg(Hex("#0000ff")).Padding(10).Opacity(op).
+			Shadow(Shadow{Y: 4, Blur: 8, Color: Hex("#000000")})
+	}
+	h := newHarness(t, Col(card(0.5)).Padding(20))
+	l := &h.w.list
+	var kinds []render.Kind
+	for _, b := range l.Batches {
+		kinds = append(kinds, b.Kind)
+	}
+	// Two nested layers: the card's and the inner box's.
+	var begins, ends int
+	for _, k := range kinds {
+		switch k {
+		case render.KindLayerBegin:
+			begins++
+		case render.KindLayerEnd:
+			ends++
+		}
+	}
+	if begins != 2 || ends != 2 || len(l.Layers) != 2 {
+		t.Fatalf("batches %v, %d layers", kinds, len(l.Layers))
+	}
+	// Members draw at full opacity; the layers carry it.
+	for _, q := range l.Quads {
+		if (q.Fill.B == 1 || q.Fill.R == 1) && q.Opacity != 1 {
+			t.Fatalf("quad %+v drawn at %v inside a layer", q.Fill, q.Opacity)
+		}
+	}
+	if l.Layers[0].Opacity != 0.5 || l.Layers[1].Opacity != 0.5 {
+		t.Fatalf("layer opacities %v %v", l.Layers[0].Opacity, l.Layers[1].Opacity)
+	}
+	// The card's layer covers its shadow's blur.
+	card0 := h.node("card").abs
+	if lr := l.Layers[0].Rect; lr.Y+lr.H < card0.Y+card0.H+4+8 || lr.X > card0.X {
+		t.Fatalf("layer %+v doesn't cover the card %+v and its shadow", lr, card0)
+	}
+	// Opaque groups and leaves don't get layers.
+	h.show(Col(card(1)).Padding(20))
+	if len(h.w.list.Layers) != 1 { // only the inner box (opacity 0.5, has a text child)
+		t.Fatalf("%d layers for an opaque card", len(h.w.list.Layers))
+	}
+	h.show(Col(Text("leaf").Opacity(0.5)))
+	if len(h.w.list.Layers) != 0 {
+		t.Fatal("a leaf got a layer")
+	}
+}
+
+func TestBackdropBlur(t *testing.T) {
+	h := newHarness(t, Col(Col(Text("x")).ID("frost").BackdropBlur(10).Radius(8).Opacity(0.5)).Padding(20))
+	l := &h.w.list
+	if len(l.Backdrops) != 1 {
+		t.Fatalf("%d backdrops", len(l.Backdrops))
+	}
+	b := l.Backdrops[0]
+	if b.Sigma != 10 || b.Radii[0] != 8 || b.Opacity != 0.5 || b.Rect != h.node("frost").abs {
+		t.Fatalf("backdrop %+v", b)
+	}
+	// It reads the window, not the element's own layer: it comes first.
+	for _, bt := range l.Batches {
+		if bt.Kind == render.KindLayerBegin {
+			t.Fatal("layer began before the backdrop")
+		}
+		if bt.Kind == render.KindBackdrop {
+			break
+		}
+	}
+}

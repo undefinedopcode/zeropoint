@@ -107,7 +107,7 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 		BlockClicks().TrapFocus(open).Translate(0, ty).Scale(k).Transition(d).
 		Enter(func(s *Style) { s.TranslateY, s.Scale = 8, 0.96 })
 	return Col(box).ID(id).Justify(Center).Align(Center).
-		Bg(Hex("#000000").WithAlpha(0.45)).Opacity(op).Inert(!open).Transition(d).
+		Bg(Hex("#000000").WithAlpha(0.45)).BackdropBlur(4).Opacity(op).Inert(!open).Transition(d).
 		Enter(func(s *Style) { s.Opacity = 0 })
 }
 
