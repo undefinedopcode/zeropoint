@@ -17,6 +17,7 @@ type Theme struct {
 	Shadow        Color
 	Radius        float32 // window corners
 	ControlRadius float32
+	Font          string // UI font family: a name, or "sans-serif" (the default)
 	FontSize      float32
 	Transition    time.Duration
 }
@@ -36,6 +37,7 @@ var DarkTheme = Theme{
 	Shadow:        Hex("#000000").WithAlpha(0.5),
 	Radius:        10,
 	ControlRadius: 6,
+	Font:          "sans-serif",
 	FontSize:      13,
 	Transition:    120 * time.Millisecond,
 }

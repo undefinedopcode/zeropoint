@@ -59,3 +59,22 @@ func TestCarets(t *testing.T) {
 		t.Fatal("empty line carets")
 	}
 }
+
+func TestMonospaceAdvancesAreWholePixels(t *testing.T) {
+	s := New(256)
+	l := s.Shape("does something", Style{Family: "monospace", Size: 13}).Lines[0]
+	for i, g := range l.Glyphs {
+		if g.X != float32(int(g.X)) {
+			t.Fatalf("glyph %d at x=%v, not a whole pixel", i, g.X)
+		}
+	}
+	// Proportional text keeps fractional advances.
+	p := s.Shape("does something", Style{Size: 13}).Lines[0]
+	frac := false
+	for _, g := range p.Glyphs {
+		frac = frac || g.X != float32(int(g.X))
+	}
+	if !frac {
+		t.Fatal("proportional text was snapped too")
+	}
+}

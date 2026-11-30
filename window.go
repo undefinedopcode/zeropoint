@@ -350,7 +350,11 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	}
 	if w.styleDirty {
 		t := w.theme
-		w.tree.restyle(ctx, inherited{fg: t.Text, font: "sans-serif", size: t.FontSize})
+		uiFont := t.Font
+		if uiFont == "" {
+			uiFont = "sans-serif"
+		}
+		w.tree.restyle(ctx, inherited{fg: t.Text, font: uiFont, size: t.FontSize})
 		root := w.tree.buildLayout(scale, false)
 		root.Style.Size = [2]layout.Dimension{layout.Length(float32(bufW)), layout.Length(float32(bufH))}
 		layout.Compute(root, float32(bufW), float32(bufH))

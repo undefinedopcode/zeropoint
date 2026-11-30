@@ -7,6 +7,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 	"strings"
@@ -140,6 +141,11 @@ func view(s *state) *gopu.El {
 }
 
 func main() {
+	font := flag.String("font", "", `UI font family, e.g. "SF Pro Text" (default: the system's sans-serif)`)
+	flag.Parse()
+	if *font != "" {
+		t.Font = *font
+	}
 	app, err := gopu.NewApp()
 	if err != nil {
 		log.Fatal(err)

@@ -93,6 +93,7 @@ type System struct {
 	pack      shelfPacker
 	full      bool
 	raster    *vector.Rasterizer
+	mono      map[*font.Font]bool
 	scratch   []byte
 	lang      language.Language
 }
@@ -107,6 +108,7 @@ func New(size int) *System {
 		maps:   map[mapKey]*fontscan.FontMap{},
 		blocks: map[blockKey]*Block{},
 		glyphs: map[glyphKey]glyphSlot{},
+		mono:   map[*font.Font]bool{},
 		raster: vector.NewRasterizer(0, 0),
 		lang:   language.DefaultLanguage(),
 	}
@@ -131,6 +133,34 @@ func (s *System) fontMap(family string, weight font.Weight) (*fontscan.FontMap, 
 	})
 	s.maps[k] = fm
 	return fm, nil
+}
+
+// monospace reports (and caches) whether a face is fixed-pitch, judged as
+// terminals do: by whether narrow and wide Latin glyphs share an advance.
+// (font.IsMonospace requires every glyph to, which fonts like Noto Sans
+// Mono fail because of a few double-width or zero-width glyphs.)
+func (s *System) monospace(f *font.Face) bool {
+	m, ok := s.mono[f.Font]
+	if !ok {
+		m = true
+		var first float32
+		for _, r := range "iMW. 0" {
+			gid, found := f.NominalGlyph(r)
+			if !found {
+				m = false
+				break
+			}
+			adv := f.HorizontalAdvance(gid)
+			if first == 0 {
+				first = adv
+			} else if adv != first {
+				m = false
+				break
+			}
+		}
+		s.mono[f.Font] = m
+	}
+	return m
 }
 
 // Warm loads the font maps for the given families ahead of first use.
@@ -201,6 +231,10 @@ func (s *System) shapeLine(str string, st Style) *Line {
 		if len(str) == 0 {
 			continue
 		}
+		// Monospaced faces get whole-pixel advances, as in terminals: every
+		// glyph then sits at the same subpixel phase, so identical stems
+		// render identically and columns stay on a pixel grid.
+		mono := s.monospace(run.Face)
 		for _, g := range out.Glyphs {
 			l.Glyphs = append(l.Glyphs, Glyph{
 				Face: run.Face, ID: g.GlyphID,
@@ -208,7 +242,11 @@ func (s *System) shapeLine(str string, st Style) *Line {
 				Cluster: g.ClusterIndex,
 			})
 			starts = append(starts, pen)
-			pen += f26(g.XAdvance)
+			adv := f26(g.XAdvance)
+			if mono && adv > 0 {
+				adv = max(1, float32(math.Round(float64(adv))))
+			}
+			pen += adv
 		}
 	}
 	l.Width = pen

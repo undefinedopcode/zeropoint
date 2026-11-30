@@ -168,9 +168,20 @@ in vec2 vPos, vUV;
 flat in vec4 vColor, vClip, vParams;
 out vec4 fragColor;
 
+// Blending coverage in sRGB space (as the framebuffer does) makes light
+// text on dark backgrounds look thin and grey: half coverage of white on
+// black lands far below half brightness. Raising coverage to a power below
+// 1 for light text counters that; dark text, which sRGB blending already
+// makes slightly heavy, is left alone. Exponent 1/2.2 would be fully
+// gamma-correct for white on black; that looks too bold, so it stops short.
+const float lightTextGamma = 0.6;
+
 void main() {
 	// Glyphs are placed on whole pixels, so each fragment maps to one texel.
 	float cov = texelFetch(uAtlas, ivec2(vUV), 0).r;
+	vec3 straight = vColor.rgb / max(vColor.a, 1e-4);
+	float luma = dot(straight, vec3(0.2126, 0.7152, 0.0722));
+	cov = pow(cov, mix(1.0, lightTextGamma, luma));
 	fragColor = vColor * cov * clipAlpha(vPos, vClip, vParams.x);
 }
 `
