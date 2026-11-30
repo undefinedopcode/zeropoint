@@ -1,0 +1,244 @@
+# gopu design
+
+gopu is a GPU-rendered, declarative widget toolkit for Go with a polished,
+modern look. Linux (Wayland) comes first; the structure keeps X11, Windows
+and macOS reachable without rewrites.
+
+This document records the decisions made so far, how the pieces fit, and
+what comes next. Milestone 1 (below) is implemented.
+
+## Decisions
+
+### Own the toolkit; borrow from Gio rather than build on it
+
+Gio was the obvious base. It solves the hard platform work well (Wayland,
+X11, IME, clipboard, text shaping, several GPU backends), but three things
+clash with gopu's goals:
+
+1. **Programming model.** Gio is immediate mode: the app redraws the UI
+   from code every frame. gopu wants a declared tree that persists between
+   frames, with events on channels, and transitions (fades, smooth resizes)
+   are far easier on retained nodes. On Gio we'd replace everything above
+   its drawing commands anyway.
+2. **Custom rendering is closed.** Gio's GPU layer is internal, so custom
+   shaders (blur and backdrop effects, proper soft shadows,
+   custom-rendered components) aren't possible.
+3. **The renderer is built for arbitrary vector paths.** The UIs we want
+   are almost all rounded rectangles, hairline borders, shadows and text.
+   Zed's GPUI showed that a few instanced primitive kinds render these
+   faster and more simply than a general path renderer, especially with
+   thousands of glyphs per frame in terminal panes.
+
+What we take instead:
+- **go-text/typesetting** (also used by Gio and Fyne) for HarfBuzz-quality
+  shaping and font fallback.
+- **Gio's platform code** as a reference. It is MIT/Unlicense, so copying
+  pieces (X11, IME, Win32/Cocoa later) is allowed.
+- **puddle's layout engine**, a Go port of taffy (flexbox and grid).
+
+### OpenGL ES 3.0 first, behind a narrow backend
+
+GLES 3 through EGL is the quickest path to pixels on Linux, works on every
+Mesa and proprietary driver, and covers what the primitive set needs
+(instancing, `texelFetch`, R8 textures). The renderer sees only
+`render.List`, so a Vulkan, Metal or wgpu backend means porting three small
+shader pairs, not the toolkit. cgo is used; it is unavoidable for EGL and
+`libwayland-client` (pure-Go Wayland can't hand EGL a `wl_display*`).
+
+### gopu draws window borders by default
+
+GNOME has no server-side decorations, so gopu has to draw its own borders
+anyway, and drawing them is what makes the look consistent. Server-drawn
+borders are an option (`WindowOptions.ServerDecorations`), negotiated via
+xdg-decoration.
+
+### Channels at the app boundary, one UI thread inside
+
+The app's logic runs in its own goroutine, owns its state, and talks to
+windows through values:
+
+- `Window.Show(*El)` hands over an immutable element tree.
+- `Window.Events()` is a channel of typed events (`Click`, `KeyPress`,
+  `Resize`, `Focus`, `CloseRequest`).
+
+Hover, press, transitions and window chrome are handled in the toolkit
+with no round trip. The toolkit never blocks on the channel: it is
+buffered (256), and when it is full, events are dropped with a one-time
+warning. Everything native (Wayland, EGL, GL) runs on the main OS thread,
+which `init` locks; other goroutines reach it only through `Show`,
+`SetTitle`, `Close`, `NewWindow` and `App.Post`, which wake the loop
+through an eventfd.
+
+## Architecture
+
+```
+app code         gopu.Row/Col/Grid/Text… → Window.Show;  <-Window.Events()
+─────────────────────────────────────────────────────────────────────────
+gopu (public)    El trees · Style · widgets · theme · window chrome
+                 retained nodes: reconcile → restyle → layout → paint
+internal/layout  flexbox + grid (taffy port from puddle), physical pixels
+internal/text    shaping + fallback (go-text), glyph raster, atlas packing
+internal/render  List of Quad / Shadow / Glyph primitives + clips, Atlas
+internal/gpu/gles   GLES 3 instanced pipelines, SDF shaders
+internal/platform   backend-neutral events, Window interface, Frame
+internal/platform/wayland   C shim (wl + xdg-shell + EGL + xkb) + Go side
+```
+
+### Frame pipeline
+
+Per window, on the UI thread:
+
+1. **Reconcile.** A new `El` tree (wrapped in gopu's chrome, itself built
+   from ordinary elements) is matched against the retained `node` tree by
+   position and `Key`, so hover and animation state survive updates.
+2. **Restyle.** Each node's effective style is computed: base, plus
+   `Hover`/`Active` modifiers, plus inherited text properties. Animation
+   targets are set here, and text is shaped.
+3. **Layout.** Styles become layout nodes in *physical* pixels, so the
+   engine's rounding lands edges on device pixels at any fractional scale.
+   Borders are laid out as padding.
+4. **Paint.** Nodes emit shadows, quads and glyphs into a `render.List`.
+   Each primitive carries its rounded clip, so a rounded panel clips its
+   contents exactly without a stencil.
+5. **Present.** The configure ack, window geometry, input region and
+   viewport are set, the GL backend draws, and `eglSwapBuffers` commits
+   everything atomically.
+
+Steps 1–3 run only when something changed (new tree, hover or press,
+scale, size). Animation frames repaint only.
+
+### Rendering
+
+Three primitive kinds, each one instanced draw per run in paint order:
+
+- **Quad:** a rounded rectangle with per-corner radii, fill and an inside
+  border. The fragment shader evaluates a rounded-box SDF; the inner edge
+  is the same SDF offset by the border width, which gives the CSS inner
+  radius `r - bw`.
+- **Shadow:** Evan Wallace's closed-form gaussian-blurred rounded rect
+  (erf along x, 4-tap integration along y). It's cheap, with no blur pass.
+- **Glyph:** a coverage texel from an R8 atlas tinted by color. Glyphs sit
+  on whole pixels, with 4 horizontal subpixel positions baked into the
+  atlas.
+
+All output is premultiplied alpha into an RGBA8 surface, so the
+compositor blends the window's rounded corners and shadow over the
+desktop.
+
+### Text
+
+`internal/text` shapes each line with HarfBuzz (go-text), splitting runs
+by script and by which system font covers each rune (fontscan, which
+indexes system fonts on first run and caches the index in
+`~/.cache/fontscan`). Outlines are rasterized with `x/image/vector` into a
+2048² shelf-packed atlas. When the atlas fills, glyphs are dropped for that
+frame, and the atlas is cleared and repacked on the next.
+
+### Windows (Wayland)
+
+- **Scaling:** fractional-scale-v1 + viewporter (buffer = round(surface ×
+  scale)), with `preferred_buffer_scale` integer scaling as the fallback.
+- **Frame pacing:** `wl_surface.frame` callbacks with swap interval 0, so
+  hidden windows don't block the loop and nothing renders faster than the
+  compositor shows.
+- **Smooth resize:** a configure renders immediately at the new size,
+  ignoring frame pacing, and acks in the same commit.
+- **gopu-drawn borders:** a 24px transparent margin holds the shadow. The
+  input region covers the frame plus an 8px resize band, and
+  `set_window_geometry` excludes the margin. Margin, radius and shadow
+  drop away when the window is maximized, tiled or fullscreen. The title
+  bar uses `xdg_toplevel.move`, double-click maximizes, and right-click
+  opens the compositor's window menu.
+- **Cursors:** cursor-shape-v1.
+- **Keyboard:** xkbcommon keymaps; key repeat is synthesized from
+  `repeat_info`.
+
+## Milestone 1: done
+
+- [x] Wayland toplevel with EGL/GLES3, fractional scaling, frame pacing,
+      transparent surface
+- [x] gopu-drawn borders: rounded frame, shadow, title bar, min/max/close,
+      move, edge/corner resize, window menu, inactive styling
+- [x] SDF quads with per-corner radii and borders, soft shadows, rounded
+      clips
+- [x] Shaped text with system font fallback, subpixel glyph atlas
+- [x] Flex and grid layout from puddle in physical pixels
+- [x] Declarative `El` API, reconciliation with keys, hover/active styles,
+      color/opacity transitions
+- [x] Click / KeyPress / Resize / Focus / CloseRequest events on a channel
+- [x] `cmd/gopu-demo`: a mock-up of a terminal multiplexer layout
+
+Verified by running on KDE Plasma (Wayland, scale 1): rendering, text,
+click → state → re-render, hover styles, a near-idle loop. Not yet
+verified: fractional scales other than 1, window move/resize/maximize
+by hand, key events, GNOME and wlroots compositors.
+
+## Roadmap
+
+**Milestone 2: interaction and widgets**
+- Focus model and keyboard navigation; text input with selection, IME
+  (text-input-v3) and clipboard (wl_data_device, primary selection)
+- Scroll containers (layout already reserves scrollbars), with kinetic
+  scrolling and scrollbar overlays
+- Drag events; draggable split dividers (`Split` widget with persisted
+  ratios)
+- Absolute/overlay layer: modals, popovers, tooltips, menus (xdg_popup
+  for menus that escape the window)
+- Mixing app content into the title bar (toolbar-in-titlebar like the
+  reference screenshot)
+
+**Milestone 3: polish**
+- Transitions on layout properties (smooth resizes of panels), enter/exit
+  animations for modals (fade + scale)
+- Group opacity and backdrop blur via offscreen layers (needs a render
+  target in the backend)
+- Text: wrapping, ellipsis, bidi, color emoji (bitmap/COLR glyphs),
+  gamma-correct coverage
+- Icons: an SVG/path primitive, or an icon font
+- CSS-like style sheets (puddle's `web_css.go` is a starting point)
+
+**Milestone 4: custom rendering and terminal panes**
+- A `Canvas` element whose paint callback emits primitives, plus an escape
+  hatch for custom GL passes (`render.Custom` batches)
+- A terminal pane: VT parser, grid of glyph instances, damage tracking
+- Batch merging: sort primitives by layer and kind where they don't
+  overlap, to cut draw calls
+
+**Later: other platforms**
+- X11 (via Gio's code as reference), then Win32 + D3D11/GL, Cocoa + Metal
+- The puddle bridge: the same `El` vocabulary rendered by puddle in a
+  terminal or by gopu on the GPU
+
+## Open questions
+
+- **Element model sharing with puddle.** puddle's Go SDK builds similar
+  trees (`Col`, `Button`, chained methods). Converging the two would let
+  apps target TUI and GPU from one view function, at the cost of keeping
+  the vocabularies in lockstep.
+- **Event routing granularity.** One channel per window is simple. Per-
+  element channels (`OnClick(ch)`) read nicely but risk leaks and
+  ordering surprises. Revisit once there are more event types.
+- **wgpu vs native backends** for Windows/macOS: one dependency and API,
+  or per-platform backends sharing the shaders.
+
+## Layout of the repository
+
+```
+app.go, window.go       App, event loop, Window, chrome, input handling
+el.go, style.go         the element builder and style
+node.go                 retained tree: reconcile, restyle, animate, layout, paint
+events.go, theme.go, widgets.go
+cmd/gopu-demo/          milestone 1 demo
+internal/layout/        flex + grid (from puddle)
+internal/text/          shaping, rasterization, atlas
+internal/render/        primitives and draw list
+internal/gpu/gles/      OpenGL ES 3 renderer
+internal/platform/      backend-neutral types
+internal/platform/wayland/   gp.c/gp.h shim, generated protocol glue,
+                             protocols/*.xml + generate.sh
+```
+
+Building needs `libwayland-client`, `wayland-egl`, `EGL`, `GLESv2` and
+`xkbcommon` development files (on Arch: `wayland`, `mesa`, `libxkbcommon`).
+The protocol glue is committed; `go generate ./internal/platform/wayland`
+regenerates it with `wayland-scanner`.

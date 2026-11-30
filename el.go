@@ -1,0 +1,136 @@
+package gopu
+
+import "time"
+
+type elKind uint8
+
+const (
+	kindBox elKind = iota
+	kindText
+)
+
+// El is an element: a box with children, or a run of text. Trees of
+// elements are values: build one, hand it to Window.Show, and build a new
+// one for the next change. Don't modify an El after showing it.
+//
+// Constructors (Row, Col, Grid, Text, ...) make elements, and chained
+// methods style them:
+//
+//	gopu.Row(
+//		gopu.Text("Hello").Size(15).Bold(),
+//		gopu.Spacer(),
+//		gopu.Button("ok", "OK"),
+//	).Padding(8).Gap(6).Bg(gopu.Hex("#2b2f3a")).Radius(8)
+type El struct {
+	kind   elKind
+	id     string
+	key    string
+	text   string
+	style  Style
+	hover  []func(*Style)
+	active []func(*Style)
+	kids   []*El
+}
+
+func box(column bool, kids []*El) *El {
+	e := &El{kind: kindBox, style: newStyle(), kids: kids}
+	e.style.Column = column
+	return e
+}
+
+// Row lays out its children horizontally (a flex row).
+func Row(kids ...*El) *El { return box(false, kids) }
+
+// Col lays out its children vertically (a flex column).
+func Col(kids ...*El) *El { return box(true, kids) }
+
+// Grid places children in the given columns, wrapping into rows.
+func Grid(columns []Track, kids ...*El) *El {
+	e := box(false, kids)
+	e.style.Grid = true
+	e.style.Columns = columns
+	return e
+}
+
+// Text is a run of text; '\n' starts a new line.
+func Text(s string) *El {
+	return &El{kind: kindText, text: s, style: newStyle()}
+}
+
+// Spacer is an empty element that takes up free space.
+func Spacer() *El { return Row().Grow(1) }
+
+// Kids appends children.
+func (e *El) Kids(kids ...*El) *El { e.kids = append(e.kids, kids...); return e }
+
+// ID makes the element interactive: clicks on it are reported as Click
+// events carrying this ID. IDs starting with "gopu:" are reserved.
+func (e *El) ID(id string) *El { e.id = id; return e }
+
+// Key identifies an element among its siblings across trees, so state such
+// as running transitions follows it when siblings are added or removed.
+func (e *El) Key(k string) *El { e.key = k; return e }
+
+// Style replaces the element's style wholesale.
+func (e *El) Style(s Style) *El { e.style = s; return e }
+
+// With applies f to the element's style.
+func (e *El) With(f func(*Style)) *El { f(&e.style); return e }
+
+// Hover applies f to the style while the pointer is over the element.
+func (e *El) Hover(f func(*Style)) *El { e.hover = append(e.hover, f); return e }
+
+// Active applies f to the style while the element is pressed.
+func (e *El) Active(f func(*Style)) *El { e.active = append(e.active, f); return e }
+
+func (e *El) Gap(px float32) *El   { e.style.Gap = px; return e }
+func (e *El) Grow(f float32) *El   { e.style.Grow = f; return e }
+func (e *El) Shrink(f float32) *El { e.style.Shrink = f; return e }
+
+// Basis sets the flex basis: Px(0) with Grow shares space evenly.
+func (e *El) Basis(d Dim) *El                { e.style.Basis = d; return e }
+func (e *El) Wrap() *El                      { e.style.Wrap = true; return e }
+func (e *El) Align(a Alignment) *El          { e.style.Align = a; return e }
+func (e *El) Justify(a Alignment) *El        { e.style.Justify = a; return e }
+func (e *El) W(d Dim) *El                    { e.style.Width = d; return e }
+func (e *El) H(d Dim) *El                    { e.style.Height = d; return e }
+func (e *El) MinW(d Dim) *El                 { e.style.MinW = d; return e }
+func (e *El) MinH(d Dim) *El                 { e.style.MinH = d; return e }
+func (e *El) MaxW(d Dim) *El                 { e.style.MaxW = d; return e }
+func (e *El) MaxH(d Dim) *El                 { e.style.MaxH = d; return e }
+func (e *El) Rows(tracks ...Track) *El       { e.style.Rows = tracks; return e }
+func (e *El) Span(cols, rows int) *El        { e.style.ColSpan, e.style.RowSpan = cols, rows; return e }
+func (e *El) Hidden(h bool) *El              { e.style.Hidden = h; return e }
+func (e *El) Clip() *El                      { e.style.Clip = true; return e }
+func (e *El) Bg(c Color) *El                 { e.style.Background = c; return e }
+func (e *El) Fg(c Color) *El                 { e.style.Foreground = c; return e }
+func (e *El) Opacity(o float32) *El          { e.style.Opacity = o; return e }
+func (e *El) Font(family string) *El         { e.style.Font = family; return e }
+func (e *El) Mono() *El                      { e.style.Font = "monospace"; return e }
+func (e *El) Size(px float32) *El            { e.style.FontSize = px; return e }
+func (e *El) Bold() *El                      { e.style.Bold = true; return e }
+func (e *El) Transition(d time.Duration) *El { e.style.Transition = d; return e }
+
+// Cursor sets the pointer shape over the element.
+func (e *El) Cursor(c Cursor) *El { e.style.Cursor, e.style.CursorOn = c, true; return e }
+
+// Padding takes 1, 2 or 4 values, as in CSS.
+func (e *El) Padding(v ...float32) *El { e.style.Padding = edges(v); return e }
+
+// Margin takes 1, 2 or 4 values, as in CSS.
+func (e *El) Margin(v ...float32) *El { e.style.Margin = edges(v); return e }
+
+// Border draws a border of width px inside the element's edge.
+func (e *El) Border(px float32, c Color) *El {
+	e.style.BorderWidth, e.style.BorderColor = px, c
+	return e
+}
+
+// Radius rounds all corners.
+func (e *El) Radius(r float32) *El { e.style.Radius = [4]float32{r, r, r, r}; return e }
+
+// Radii rounds each corner: top left, top right, bottom right, bottom left.
+func (e *El) Radii(tl, tr, br, bl float32) *El { e.style.Radius = [4]float32{tl, tr, br, bl}; return e }
+
+// Shadow adds a box shadow.
+func (e *El) Shadow(s Shadow) *El { e.style.Shadows = append(e.style.Shadows, s); return e }

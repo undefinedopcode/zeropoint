@@ -1,0 +1,302 @@
+// Package wayland is gopu's Wayland backend: xdg-shell toplevels with an
+// OpenGL ES 3 context through EGL, fractional scaling (fractional-scale-v1
+// with viewporter, falling back to integer buffer scales), xdg-decoration,
+// cursor-shape-v1 cursors and xkbcommon keyboards.
+//
+// Everything here must be used from one OS thread: the one that called
+// Open (see runtime.LockOSThread). Only Display.Wake may be called from
+// other goroutines.
+package wayland
+
+/*
+#cgo pkg-config: wayland-client wayland-egl egl glesv2 xkbcommon
+#include <stdlib.h>
+#include "gp.h"
+#include "proto_cursor-shape-v1.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"time"
+	"unsafe"
+
+	"github.com/undefinedopcode/gopu/internal/platform"
+)
+
+// Display is a connection to the compositor.
+type Display struct {
+	d       *C.gp_display
+	windows map[uintptr]*Window
+	nextID  uintptr
+	mods    uint32
+
+	// Key repeat, synthesized here since Wayland leaves it to clients.
+	repeatRate, repeatDelay int // keys/s, ms
+	repeatKey               platform.KeyEvent
+	repeatCode              uint32
+	repeatWin               uintptr
+	repeatAt                time.Time
+	repeating               bool
+
+	pending []Delivery
+}
+
+// Delivery is an event for one window.
+type Delivery struct {
+	Window *Window
+	Event  platform.Event
+}
+
+func errBuf() (*C.char, C.int) {
+	const n = 256
+	return (*C.char)(C.calloc(n, 1)), n
+}
+
+// Open connects to $WAYLAND_DISPLAY and sets up EGL.
+func Open() (*Display, error) {
+	buf, n := errBuf()
+	defer C.free(unsafe.Pointer(buf))
+	d := C.gp_open(buf, n)
+	if d == nil {
+		return nil, errors.New("wayland: " + C.GoString(buf))
+	}
+	return &Display{d: d, windows: map[uintptr]*Window{}, repeatRate: 25, repeatDelay: 600}, nil
+}
+
+// Close destroys every window and disconnects.
+func (d *Display) Close() {
+	if d.d != nil {
+		C.gp_close(d.d)
+		d.d = nil
+	}
+}
+
+// FractionalScaling reports whether the compositor supports fractional
+// scales (otherwise scales are whole numbers).
+func (d *Display) FractionalScaling() bool { return C.gp_has_fractional_scale(d.d) != 0 }
+
+// Wake interrupts a Wait; it may be called from any goroutine.
+func (d *Display) Wake() { C.gp_wake(d.d) }
+
+// Wait blocks for up to timeout (forever if negative) until there are
+// events, then collects them; it returns early when woken.
+func (d *Display) Wait(timeout time.Duration) ([]Delivery, error) {
+	d.pending = d.pending[:0]
+	if d.repeating {
+		until := time.Until(d.repeatAt)
+		if until < 0 {
+			until = 0
+		}
+		if timeout < 0 || until < timeout {
+			timeout = until
+		}
+	}
+	ms := -1
+	if timeout >= 0 {
+		ms = int((timeout + time.Millisecond - 1) / time.Millisecond)
+	}
+	if C.gp_wait(d.d, C.int(ms)) < 0 {
+		return nil, errors.New("wayland: connection lost")
+	}
+	var ev C.gp_event
+	for C.gp_next_event(d.d, &ev) != 0 {
+		d.translate(&ev)
+	}
+	d.repeatTick()
+	return d.pending, nil
+}
+
+func (d *Display) deliver(id uintptr, e platform.Event) {
+	if w := d.windows[id]; w != nil {
+		d.pending = append(d.pending, Delivery{w, e})
+	}
+}
+
+func (d *Display) translate(ev *C.gp_event) {
+	id := uintptr(ev.window)
+	pos := func() (float32, float32) { return float32(ev.d0), float32(ev.d1) }
+	switch ev._type {
+	case C.GP_EV_CONFIGURE:
+		d.deliver(id, platform.ConfigureEvent{
+			W: int(ev.i0), H: int(ev.i1), Serial: uint32(ev.u0),
+			State: uint32(ev.u1), Decoration: int(ev.u2),
+		})
+	case C.GP_EV_CLOSE:
+		d.deliver(id, platform.CloseEvent{})
+	case C.GP_EV_FRAME:
+		d.deliver(id, platform.FrameEvent{})
+	case C.GP_EV_SCALE:
+		d.deliver(id, platform.ScaleEvent{Scale: float32(ev.d0)})
+	case C.GP_EV_POINTER_ENTER:
+		x, y := pos()
+		d.deliver(id, platform.PointerEvent{Kind: platform.PointerEnter, X: x, Y: y})
+	case C.GP_EV_POINTER_LEAVE:
+		d.deliver(id, platform.PointerEvent{Kind: platform.PointerLeave})
+	case C.GP_EV_POINTER_MOTION:
+		x, y := pos()
+		d.deliver(id, platform.PointerEvent{Kind: platform.PointerMove, X: x, Y: y})
+	case C.GP_EV_POINTER_BUTTON:
+		k := platform.PointerRelease
+		if ev.i0 != 0 {
+			k = platform.PointerPress
+		}
+		d.deliver(id, platform.PointerEvent{Kind: k, Button: uint32(ev.u0)})
+	case C.GP_EV_POINTER_AXIS:
+		e := platform.PointerEvent{Kind: platform.PointerScroll}
+		if ev.i0 != 0 {
+			e.ScrollX = float32(ev.d0)
+		} else {
+			e.ScrollY = float32(ev.d0)
+		}
+		d.deliver(id, e)
+	case C.GP_EV_KEY:
+		k := platform.KeyEvent{
+			Keysym:  uint32(ev.u0),
+			Text:    C.GoString(&ev.text[0]),
+			Pressed: ev.i0 != 0,
+			Mods:    d.mods,
+		}
+		code := uint32(ev.u1)
+		if k.Pressed && ev.i1 != 0 && d.repeatRate > 0 {
+			d.repeating, d.repeatKey, d.repeatCode, d.repeatWin = true, k, code, id
+			d.repeatKey.Repeat = true
+			d.repeatAt = time.Now().Add(time.Duration(d.repeatDelay) * time.Millisecond)
+		} else if !k.Pressed && code == d.repeatCode {
+			d.repeating = false
+		}
+		d.deliver(id, k)
+	case C.GP_EV_KEYBOARD_ENTER:
+		d.deliver(id, platform.FocusEvent{Focused: true})
+	case C.GP_EV_KEYBOARD_LEAVE:
+		d.repeating = false
+		d.deliver(id, platform.FocusEvent{Focused: false})
+	case C.GP_EV_MODIFIERS:
+		d.mods = uint32(ev.u0)
+		d.repeatKey.Mods = d.mods
+	case C.GP_EV_REPEAT_INFO:
+		d.repeatRate, d.repeatDelay = int(ev.i0), int(ev.i1)
+		if d.repeatRate <= 0 {
+			d.repeating = false
+		}
+	}
+}
+
+func (d *Display) repeatTick() {
+	if !d.repeating {
+		return
+	}
+	now := time.Now()
+	interval := time.Second / time.Duration(d.repeatRate)
+	for !d.repeatAt.After(now) {
+		d.deliver(d.repeatWin, d.repeatKey)
+		d.repeatAt = d.repeatAt.Add(interval)
+	}
+}
+
+// Window is an xdg-shell toplevel.
+type Window struct {
+	d  *Display
+	w  *C.gp_window
+	id uintptr
+}
+
+var _ platform.Window = (*Window)(nil)
+
+// NewWindow creates a toplevel of about w x h logical pixels; it is shown
+// on the first Present after its first ConfigureEvent.
+func (d *Display) NewWindow(w, h int, appID string) (*Window, error) {
+	d.nextID++
+	buf, n := errBuf()
+	defer C.free(unsafe.Pointer(buf))
+	cw := C.gp_window_create(d.d, C.uintptr_t(d.nextID), C.int(w), C.int(h), buf, n)
+	if cw == nil {
+		return nil, errors.New("wayland: " + C.GoString(buf))
+	}
+	win := &Window{d: d, w: cw, id: d.nextID}
+	d.windows[win.id] = win
+	if appID != "" {
+		cs := C.CString(appID)
+		C.gp_window_set_app_id(cw, cs)
+		C.free(unsafe.Pointer(cs))
+	}
+	return win, nil
+}
+
+// RequestDecorations asks the compositor to draw borders (server) or
+// leave them to the toolkit (client). The answer comes in a
+// ConfigureEvent; compositors without xdg-decoration always say client.
+func (w *Window) RequestDecorations(mode int) { C.gp_window_request_decoration(w.w, C.int(mode)) }
+
+func (w *Window) SetTitle(title string) {
+	cs := C.CString(title)
+	C.gp_window_set_title(w.w, cs)
+	C.free(unsafe.Pointer(cs))
+}
+
+func (w *Window) SetMinSize(width, height int) {
+	C.gp_window_set_min_size(w.w, C.int(width), C.int(height))
+}
+func (w *Window) StartMove()              { C.gp_window_move(w.w) }
+func (w *Window) StartResize(edges int)   { C.gp_window_resize(w.w, C.int(edges)) }
+func (w *Window) Minimize()               { C.gp_window_set_minimized(w.w) }
+func (w *Window) ShowWindowMenu(x, y int) { C.gp_window_show_menu(w.w, C.int(x), C.int(y)) }
+
+func (w *Window) SetMaximized(on bool) {
+	v := 0
+	if on {
+		v = 1
+	}
+	C.gp_window_set_maximized(w.w, C.int(v))
+}
+
+var cursorShapes = [...]C.int{
+	platform.CursorDefault:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+	platform.CursorPointer:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+	platform.CursorText:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
+	platform.CursorMove:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE,
+	platform.CursorResizeN:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
+	platform.CursorResizeS:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
+	platform.CursorResizeE:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
+	platform.CursorResizeW:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
+	platform.CursorResizeNE:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
+	platform.CursorResizeNW:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
+	platform.CursorResizeSE:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
+	platform.CursorResizeSW:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
+	platform.CursorResizeCol: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
+	platform.CursorResizeRow: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE,
+}
+
+func (w *Window) SetCursor(c platform.Cursor) {
+	if int(c) < len(cursorShapes) {
+		C.gp_window_set_cursor(w.w, cursorShapes[c])
+	}
+}
+
+func (w *Window) Prepare(f platform.Frame) error {
+	if C.gp_window_make_current(w.w) == 0 {
+		return errors.New("wayland: eglMakeCurrent failed")
+	}
+	g, in := f.Geometry, f.Input
+	C.gp_window_prepare(w.w, C.uint32_t(f.Serial),
+		C.int(f.SurfaceW), C.int(f.SurfaceH), C.int(f.BufferW), C.int(f.BufferH), C.int(f.IntScale),
+		C.int(g[0]), C.int(g[1]), C.int(g[2]), C.int(g[3]),
+		C.int(in[0]), C.int(in[1]), C.int(in[2]), C.int(in[3]))
+	return nil
+}
+
+func (w *Window) Present() error {
+	if C.gp_window_swap(w.w) == 0 {
+		return errors.New("wayland: eglSwapBuffers failed")
+	}
+	return nil
+}
+
+func (w *Window) Destroy() {
+	if w.w == nil {
+		return
+	}
+	delete(w.d.windows, w.id)
+	C.gp_window_destroy(w.w)
+	w.w = nil
+}

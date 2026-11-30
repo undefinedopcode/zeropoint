@@ -1,0 +1,176 @@
+package gles
+
+// Every primitive is an instance of a 4-vertex strip; the vertex shader
+// places the corners from gl_VertexID. Fragment shaders work in physical
+// pixels and antialias with signed distances, so edges stay crisp at any
+// fractional scale. Output is premultiplied alpha.
+
+const shaderCommon = `#version 300 es
+precision highp float;
+uniform vec2 uViewport;
+
+vec4 toClip(vec2 p) {
+	return vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
+}
+
+vec2 corner() {
+	return vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+}
+`
+
+const fragCommon = `#version 300 es
+precision highp float;
+
+// Signed distance from p to a rounded box of half-size b and radius r
+// centered on the origin.
+float sdRoundBox(vec2 p, vec2 b, float r) {
+	r = min(r, min(b.x, b.y));
+	vec2 q = abs(p) - b + r;
+	return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+// clipAlpha is the coverage of the pixel at p by the clip (x, y, w, h)
+// rounded by r.
+float clipAlpha(vec2 p, vec4 clip, float r) {
+	vec2 h = clip.zw * 0.5;
+	return clamp(0.5 - sdRoundBox(p - clip.xy - h, h, r), 0.0, 1.0);
+}
+`
+
+const quadVert = shaderCommon + `
+layout(location = 0) in vec4 aRect;
+layout(location = 1) in vec4 aRadii;
+layout(location = 2) in vec4 aFill;
+layout(location = 3) in vec4 aBorder;
+layout(location = 4) in vec4 aParams; // border width, clip radius
+layout(location = 5) in vec4 aClip;
+
+out vec2 vPos;
+flat out vec4 vRect, vRadii, vFill, vBorder, vParams, vClip;
+
+void main() {
+	vec2 p = aRect.xy + corner() * aRect.zw;
+	vPos = p;
+	vRect = aRect; vRadii = aRadii; vFill = aFill; vBorder = aBorder; vParams = aParams; vClip = aClip;
+	gl_Position = toClip(p);
+}
+`
+
+const quadFrag = fragCommon + `
+in vec2 vPos;
+flat in vec4 vRect, vRadii, vFill, vBorder, vParams, vClip;
+out vec4 fragColor;
+
+void main() {
+	vec2 half_ = vRect.zw * 0.5;
+	vec2 p = vPos - vRect.xy - half_;
+	// Radii are top left, top right, bottom right, bottom left (y down).
+	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);
+	float d = sdRoundBox(p, half_, r);
+	float outer = clamp(0.5 - d, 0.0, 1.0);
+	vec4 color = vFill;
+	float bw = vParams.x;
+	if (bw > 0.0) {
+		// Offsetting the outer shape inward by bw gives the inner edge
+		// with radius r - bw, which is what CSS draws.
+		float inner = clamp(0.5 - (d + bw), 0.0, 1.0);
+		color = mix(vBorder, vFill, inner);
+	}
+	fragColor = color * outer * clipAlpha(vPos, vClip, vParams.y);
+}
+`
+
+const shadowVert = shaderCommon + `
+layout(location = 0) in vec4 aRect;
+layout(location = 1) in vec4 aColor;
+layout(location = 2) in vec4 aParams; // radius, sigma, clip radius
+layout(location = 3) in vec4 aClip;
+
+out vec2 vPos;
+flat out vec4 vRect, vColor, vParams, vClip;
+
+void main() {
+	float margin = 3.0 * aParams.y;
+	vec2 p = aRect.xy - margin + corner() * (aRect.zw + 2.0 * margin);
+	vPos = p;
+	vRect = aRect; vColor = aColor; vParams = aParams; vClip = aClip;
+	gl_Position = toClip(p);
+}
+`
+
+// The blur is Evan Wallace's closed-form approximation of a gaussian
+// convolved with a rounded rectangle: exact along x via erf, integrated
+// numerically along y.
+const shadowFrag = fragCommon + `
+in vec2 vPos;
+flat in vec4 vRect, vColor, vParams, vClip;
+out vec4 fragColor;
+
+float gaussian(float x, float sigma) {
+	return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
+}
+
+vec2 erf2(vec2 x) {
+	vec2 s = sign(x), a = abs(x);
+	x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+	x *= x;
+	return s - s / (x * x);
+}
+
+float shadowX(float x, float y, float sigma, float r, vec2 half_) {
+	float delta = min(half_.y - r - abs(y), 0.0);
+	float curved = half_.x - r + sqrt(max(0.0, r * r - delta * delta));
+	vec2 integral = 0.5 + 0.5 * erf2((x + vec2(-curved, curved)) * (sqrt(0.5) / sigma));
+	return integral.y - integral.x;
+}
+
+void main() {
+	float sigma = max(vParams.y, 0.5);
+	vec2 half_ = vRect.zw * 0.5;
+	float r = min(vParams.x, min(half_.x, half_.y));
+	vec2 p = vPos - vRect.xy - half_;
+	float low = p.y - half_.y, high = p.y + half_.y;
+	float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
+	float step_ = (end - start) / 4.0;
+	float y = start + step_ * 0.5;
+	float v = 0.0;
+	for (int i = 0; i < 4; i++) {
+		v += shadowX(p.x, p.y - y, sigma, r, half_) * gaussian(y, sigma) * step_;
+		y += step_;
+	}
+	fragColor = vColor * v * clipAlpha(vPos, vClip, vParams.z);
+}
+`
+
+const glyphVert = shaderCommon + `
+layout(location = 0) in vec4 aRect;
+layout(location = 1) in vec4 aUV;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec4 aClip;
+layout(location = 4) in vec4 aParams; // clip radius
+
+out vec2 vPos, vUV;
+flat out vec4 vColor, vClip, vParams;
+
+void main() {
+	vec2 c = corner();
+	vec2 p = aRect.xy + c * aRect.zw;
+	vPos = p;
+	vUV = aUV.xy + c * aUV.zw;
+	vColor = aColor; vClip = aClip; vParams = aParams;
+	gl_Position = toClip(p);
+}
+`
+
+const glyphFrag = fragCommon + `
+uniform sampler2D uAtlas;
+in vec2 vPos, vUV;
+flat in vec4 vColor, vClip, vParams;
+out vec4 fragColor;
+
+void main() {
+	// Glyphs are placed on whole pixels, so each fragment maps to one texel.
+	float cov = texelFetch(uAtlas, ivec2(vUV), 0).r;
+	fragColor = vColor * cov * clipAlpha(vPos, vClip, vParams.x);
+}
+`

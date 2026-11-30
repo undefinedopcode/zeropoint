@@ -1,0 +1,760 @@
+// gp.c: see gp.h.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <wayland-client.h>
+#include <wayland-egl.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "gp.h"
+#include "proto_cursor-shape-v1.h"
+#include "proto_fractional-scale-v1.h"
+#include "proto_viewporter.h"
+#include "proto_xdg-decoration-unstable-v1.h"
+#include "proto_xdg-shell.h"
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+
+struct gp_window {
+	gp_display *d;
+	uintptr_t id;
+	struct wl_surface *surface;
+	struct xdg_surface *xdg_surface;
+	struct xdg_toplevel *toplevel;
+	struct zxdg_toplevel_decoration_v1 *decoration;
+	struct wp_viewport *viewport;
+	struct wp_fractional_scale_v1 *fractional;
+	struct wl_callback *frame_cb;
+	struct wl_egl_window *egl_window;
+	EGLSurface egl_surface;
+	int swap_interval_set;
+
+	// Pending configure state, emitted on xdg_surface.configure.
+	int pending_w, pending_h;
+	uint32_t pending_states;
+	int deco_mode;
+
+	// Last state set by gp_window_prepare, to skip redundant requests.
+	int buf_w, buf_h, surf_w, surf_h, int_scale;
+	int gx, gy, gw, gh, ix, iy, iw, ih;
+
+	int cursor_shape;
+	struct gp_window *next;
+};
+
+struct gp_display {
+	struct wl_display *display;
+	struct wl_registry *registry;
+	struct wl_compositor *compositor;
+	uint32_t compositor_version;
+	struct xdg_wm_base *wm_base;
+	struct wl_seat *seat;
+	struct wl_pointer *pointer;
+	struct wl_keyboard *keyboard;
+	struct zxdg_decoration_manager_v1 *deco_manager;
+	struct wp_viewporter *viewporter;
+	struct wp_fractional_scale_manager_v1 *fractional_manager;
+	struct wp_cursor_shape_manager_v1 *cursor_manager;
+	struct wp_cursor_shape_device_v1 *cursor_device;
+
+	struct xkb_context *xkb;
+	struct xkb_keymap *keymap;
+	struct xkb_state *xkb_state;
+
+	EGLDisplay egl;
+	EGLConfig egl_config;
+	EGLContext egl_context;
+
+	int wake_fd;
+	gp_window *windows;
+	gp_window *pointer_focus;
+	gp_window *keyboard_focus;
+	uint32_t pointer_serial; // from wl_pointer.enter, for cursors
+	uint32_t input_serial;   // latest button or key press, for move/resize/menu
+
+	gp_event *queue;
+	int qhead, qlen, qcap;
+};
+
+// ------------------------------------------------------------ event queue --
+
+static gp_event *push(gp_display *d, int type, gp_window *w) {
+	if (d->qhead > 0 && d->qhead == d->qlen) {
+		d->qhead = d->qlen = 0;
+	}
+	if (d->qlen == d->qcap) {
+		d->qcap = d->qcap ? d->qcap * 2 : 64;
+		d->queue = realloc(d->queue, d->qcap * sizeof(gp_event));
+	}
+	gp_event *ev = &d->queue[d->qlen++];
+	memset(ev, 0, sizeof(*ev));
+	ev->type = type;
+	ev->window = w ? w->id : 0;
+	return ev;
+}
+
+int gp_next_event(gp_display *d, gp_event *ev) {
+	if (d->qhead >= d->qlen) {
+		d->qhead = d->qlen = 0;
+		return 0;
+	}
+	*ev = d->queue[d->qhead++];
+	return 1;
+}
+
+// ----------------------------------------------------------------- shell --
+
+static void wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }
+static const struct xdg_wm_base_listener wm_listener = {.ping = wm_ping};
+
+static void xdg_surface_configure(void *data, struct xdg_surface *s, uint32_t serial) {
+	gp_window *w = data;
+	gp_event *ev = push(w->d, GP_EV_CONFIGURE, w);
+	ev->i0 = w->pending_w;
+	ev->i1 = w->pending_h;
+	ev->u0 = serial;
+	ev->u1 = w->pending_states;
+	ev->u2 = w->deco_mode;
+}
+static const struct xdg_surface_listener xdg_surface_listener = {.configure = xdg_surface_configure};
+
+static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width, int32_t height,
+                               struct wl_array *states) {
+	gp_window *w = data;
+	w->pending_w = width;
+	w->pending_h = height;
+	w->pending_states = 0;
+	uint32_t *s;
+	wl_array_for_each(s, states) {
+		switch (*s) {
+		case XDG_TOPLEVEL_STATE_MAXIMIZED: w->pending_states |= GP_STATE_MAXIMIZED; break;
+		case XDG_TOPLEVEL_STATE_FULLSCREEN: w->pending_states |= GP_STATE_FULLSCREEN; break;
+		case XDG_TOPLEVEL_STATE_RESIZING: w->pending_states |= GP_STATE_RESIZING; break;
+		case XDG_TOPLEVEL_STATE_ACTIVATED: w->pending_states |= GP_STATE_ACTIVATED; break;
+		case XDG_TOPLEVEL_STATE_TILED_LEFT: w->pending_states |= GP_STATE_TILED_LEFT; break;
+		case XDG_TOPLEVEL_STATE_TILED_RIGHT: w->pending_states |= GP_STATE_TILED_RIGHT; break;
+		case XDG_TOPLEVEL_STATE_TILED_TOP: w->pending_states |= GP_STATE_TILED_TOP; break;
+		case XDG_TOPLEVEL_STATE_TILED_BOTTOM: w->pending_states |= GP_STATE_TILED_BOTTOM; break;
+		case XDG_TOPLEVEL_STATE_SUSPENDED: w->pending_states |= GP_STATE_SUSPENDED; break;
+		}
+	}
+}
+static void toplevel_close(void *data, struct xdg_toplevel *t) {
+	gp_window *w = data;
+	push(w->d, GP_EV_CLOSE, w);
+}
+static void toplevel_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32_t h) {}
+static void toplevel_caps(void *data, struct xdg_toplevel *t, struct wl_array *caps) {}
+static const struct xdg_toplevel_listener toplevel_listener = {
+    .configure = toplevel_configure,
+    .close = toplevel_close,
+    .configure_bounds = toplevel_bounds,
+    .wm_capabilities = toplevel_caps,
+};
+
+static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) {
+	gp_window *w = data;
+	w->deco_mode = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? GP_DECO_SERVER : GP_DECO_CLIENT;
+}
+static const struct zxdg_toplevel_decoration_v1_listener deco_listener = {.configure = deco_configure};
+
+static void fractional_preferred(void *data, struct wp_fractional_scale_v1 *f, uint32_t scale) {
+	gp_window *w = data;
+	gp_event *ev = push(w->d, GP_EV_SCALE, w);
+	ev->d0 = scale / 120.0;
+	ev->i0 = 1;
+}
+static const struct wp_fractional_scale_v1_listener fractional_listener = {.preferred_scale = fractional_preferred};
+
+static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) {}
+static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) {}
+static void surface_buffer_scale(void *data, struct wl_surface *s, int32_t factor) {
+	gp_window *w = data;
+	if (w->fractional) {
+		return; // the fractional scale wins
+	}
+	gp_event *ev = push(w->d, GP_EV_SCALE, w);
+	ev->d0 = factor;
+}
+static void surface_buffer_transform(void *data, struct wl_surface *s, uint32_t t) {}
+static const struct wl_surface_listener surface_listener = {
+    .enter = surface_enter,
+    .leave = surface_leave,
+    .preferred_buffer_scale = surface_buffer_scale,
+    .preferred_buffer_transform = surface_buffer_transform,
+};
+
+static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
+	gp_window *w = data;
+	wl_callback_destroy(cb);
+	w->frame_cb = NULL;
+	push(w->d, GP_EV_FRAME, w);
+}
+static const struct wl_callback_listener frame_listener = {.done = frame_done};
+
+// --------------------------------------------------------------- pointer --
+
+static gp_window *window_of(gp_display *d, struct wl_surface *s) {
+	for (gp_window *w = d->windows; w; w = w->next) {
+		if (w->surface == s) {
+			return w;
+		}
+	}
+	return NULL;
+}
+
+static void apply_cursor(gp_display *d) {
+	if (d->cursor_device && d->pointer_focus) {
+		wp_cursor_shape_device_v1_set_shape(d->cursor_device, d->pointer_serial, d->pointer_focus->cursor_shape);
+	}
+}
+
+static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
+                          wl_fixed_t y) {
+	gp_display *d = data;
+	d->pointer_focus = window_of(d, s);
+	d->pointer_serial = serial;
+	if (!d->pointer_focus) {
+		return;
+	}
+	apply_cursor(d);
+	gp_event *ev = push(d, GP_EV_POINTER_ENTER, d->pointer_focus);
+	ev->d0 = wl_fixed_to_double(x);
+	ev->d1 = wl_fixed_to_double(y);
+}
+static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+	gp_display *d = data;
+	if (d->pointer_focus) {
+		push(d, GP_EV_POINTER_LEAVE, d->pointer_focus);
+	}
+	d->pointer_focus = NULL;
+}
+static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+	gp_display *d = data;
+	if (!d->pointer_focus) {
+		return;
+	}
+	gp_event *ev = push(d, GP_EV_POINTER_MOTION, d->pointer_focus);
+	ev->d0 = wl_fixed_to_double(x);
+	ev->d1 = wl_fixed_to_double(y);
+}
+static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
+                           uint32_t state) {
+	gp_display *d = data;
+	if (!d->pointer_focus) {
+		return;
+	}
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		d->input_serial = serial;
+	}
+	gp_event *ev = push(d, GP_EV_POINTER_BUTTON, d->pointer_focus);
+	ev->u0 = button;
+	ev->i0 = state == WL_POINTER_BUTTON_STATE_PRESSED;
+}
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+	gp_display *d = data;
+	if (!d->pointer_focus) {
+		return;
+	}
+	gp_event *ev = push(d, GP_EV_POINTER_AXIS, d->pointer_focus);
+	ev->i0 = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL;
+	ev->d0 = wl_fixed_to_double(value);
+}
+static void pointer_frame(void *data, struct wl_pointer *p) {}
+static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) {}
+static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {}
+static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete) {}
+static void pointer_axis_value120(void *data, struct wl_pointer *p, uint32_t axis, int32_t v) {}
+static void pointer_axis_dir(void *data, struct wl_pointer *p, uint32_t axis, uint32_t dir) {}
+static const struct wl_pointer_listener pointer_listener = {
+    .enter = pointer_enter,
+    .leave = pointer_leave,
+    .motion = pointer_motion,
+    .button = pointer_button,
+    .axis = pointer_axis,
+    .frame = pointer_frame,
+    .axis_source = pointer_axis_source,
+    .axis_stop = pointer_axis_stop,
+    .axis_discrete = pointer_axis_discrete,
+    .axis_value120 = pointer_axis_value120,
+    .axis_relative_direction = pointer_axis_dir,
+};
+
+// -------------------------------------------------------------- keyboard --
+
+static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
+	gp_display *d = data;
+	if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+		close(fd);
+		return;
+	}
+	char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (map == MAP_FAILED) {
+		return;
+	}
+	struct xkb_keymap *keymap =
+	    xkb_keymap_new_from_string(d->xkb, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	munmap(map, size);
+	if (!keymap) {
+		return;
+	}
+	struct xkb_state *state = xkb_state_new(keymap);
+	if (!state) {
+		xkb_keymap_unref(keymap);
+		return;
+	}
+	if (d->xkb_state) {
+		xkb_state_unref(d->xkb_state);
+	}
+	if (d->keymap) {
+		xkb_keymap_unref(d->keymap);
+	}
+	d->keymap = keymap;
+	d->xkb_state = state;
+}
+static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+                           struct wl_array *keys) {
+	gp_display *d = data;
+	d->keyboard_focus = window_of(d, s);
+	if (d->keyboard_focus) {
+		push(d, GP_EV_KEYBOARD_ENTER, d->keyboard_focus);
+	}
+}
+static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+	gp_display *d = data;
+	if (d->keyboard_focus) {
+		push(d, GP_EV_KEYBOARD_LEAVE, d->keyboard_focus);
+	}
+	d->keyboard_focus = NULL;
+}
+static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key,
+                         uint32_t state) {
+	gp_display *d = data;
+	if (!d->keyboard_focus || !d->xkb_state) {
+		return;
+	}
+	int pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	if (pressed) {
+		d->input_serial = serial;
+	}
+	xkb_keycode_t code = key + 8;
+	gp_event *ev = push(d, GP_EV_KEY, d->keyboard_focus);
+	ev->u0 = xkb_state_key_get_one_sym(d->xkb_state, code);
+	ev->u1 = code;
+	ev->i0 = pressed;
+	ev->i1 = xkb_keymap_key_repeats(d->keymap, code);
+	if (pressed) {
+		xkb_state_key_get_utf8(d->xkb_state, code, ev->text, sizeof(ev->text));
+	}
+}
+static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed,
+                               uint32_t latched, uint32_t locked, uint32_t group) {
+	gp_display *d = data;
+	if (!d->xkb_state) {
+		return;
+	}
+	xkb_state_update_mask(d->xkb_state, depressed, latched, locked, 0, 0, group);
+	uint32_t mods = 0;
+	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0)
+		mods |= GP_MOD_SHIFT;
+	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0)
+		mods |= GP_MOD_CTRL;
+	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0)
+		mods |= GP_MOD_ALT;
+	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0)
+		mods |= GP_MOD_SUPER;
+	gp_event *ev = push(d, GP_EV_MODIFIERS, NULL);
+	ev->u0 = mods;
+}
+static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {
+	gp_display *d = data;
+	gp_event *ev = push(d, GP_EV_REPEAT_INFO, NULL);
+	ev->i0 = rate;
+	ev->i1 = delay;
+}
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = keyboard_keymap,
+    .enter = keyboard_enter,
+    .leave = keyboard_leave,
+    .key = keyboard_key,
+    .modifiers = keyboard_modifiers,
+    .repeat_info = keyboard_repeat,
+};
+
+// ------------------------------------------------------------------ seat --
+
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+	gp_display *d = data;
+	int has_pointer = caps & WL_SEAT_CAPABILITY_POINTER;
+	int has_keyboard = caps & WL_SEAT_CAPABILITY_KEYBOARD;
+	if (has_pointer && !d->pointer) {
+		d->pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(d->pointer, &pointer_listener, d);
+		if (d->cursor_manager) {
+			d->cursor_device = wp_cursor_shape_manager_v1_get_pointer(d->cursor_manager, d->pointer);
+		}
+	} else if (!has_pointer && d->pointer) {
+		if (d->cursor_device) {
+			wp_cursor_shape_device_v1_destroy(d->cursor_device);
+			d->cursor_device = NULL;
+		}
+		wl_pointer_release(d->pointer);
+		d->pointer = NULL;
+		d->pointer_focus = NULL;
+	}
+	if (has_keyboard && !d->keyboard) {
+		d->keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(d->keyboard, &keyboard_listener, d);
+	} else if (!has_keyboard && d->keyboard) {
+		wl_keyboard_release(d->keyboard);
+		d->keyboard = NULL;
+		d->keyboard_focus = NULL;
+	}
+}
+static void seat_name(void *data, struct wl_seat *seat, const char *name) {}
+static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
+
+// -------------------------------------------------------------- registry --
+
+static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
+	gp_display *d = data;
+	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+		d->compositor_version = MIN(version, 6);
+		d->compositor = wl_registry_bind(r, name, &wl_compositor_interface, d->compositor_version);
+	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+		d->wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, MIN(version, 6));
+		xdg_wm_base_add_listener(d->wm_base, &wm_listener, d);
+	} else if (strcmp(iface, wl_seat_interface.name) == 0 && !d->seat) {
+		d->seat = wl_registry_bind(r, name, &wl_seat_interface, MIN(version, 5));
+		wl_seat_add_listener(d->seat, &seat_listener, d);
+	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+		d->deco_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+	} else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
+		d->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+	} else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+		d->fractional_manager = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+	} else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
+		d->cursor_manager = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
+	}
+}
+static void registry_remove(void *data, struct wl_registry *r, uint32_t name) {}
+static const struct wl_registry_listener registry_listener = {.global = registry_global,
+                                                              .global_remove = registry_remove};
+
+// ------------------------------------------------------------------- EGL --
+
+static int egl_init(gp_display *d, char *err, int errlen) {
+	PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
+	    (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+	if (get_platform_display) {
+		d->egl = get_platform_display(EGL_PLATFORM_WAYLAND_KHR, d->display, NULL);
+	} else {
+		d->egl = eglGetDisplay((EGLNativeDisplayType)d->display);
+	}
+	if (d->egl == EGL_NO_DISPLAY || !eglInitialize(d->egl, NULL, NULL)) {
+		snprintf(err, errlen, "egl: cannot initialize display");
+		return 0;
+	}
+	if (!eglBindAPI(EGL_OPENGL_ES_API)) {
+		snprintf(err, errlen, "egl: OpenGL ES unavailable");
+		return 0;
+	}
+	EGLint attrs[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+	                  EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+	EGLint n = 0;
+	if (!eglChooseConfig(d->egl, attrs, &d->egl_config, 1, &n) || n < 1) {
+		snprintf(err, errlen, "egl: no RGBA8888 OpenGL ES 3 config");
+		return 0;
+	}
+	EGLint ctx_attrs[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_NONE};
+	d->egl_context = eglCreateContext(d->egl, d->egl_config, EGL_NO_CONTEXT, ctx_attrs);
+	if (d->egl_context == EGL_NO_CONTEXT) {
+		snprintf(err, errlen, "egl: cannot create OpenGL ES 3 context (0x%x)", eglGetError());
+		return 0;
+	}
+	return 1;
+}
+
+// --------------------------------------------------------------- display --
+
+gp_display *gp_open(char *err, int errlen) {
+	gp_display *d = calloc(1, sizeof(*d));
+	d->wake_fd = -1;
+	d->display = wl_display_connect(NULL);
+	if (!d->display) {
+		snprintf(err, errlen, "cannot connect to a Wayland display (is WAYLAND_DISPLAY set?)");
+		free(d);
+		return NULL;
+	}
+	d->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	d->registry = wl_display_get_registry(d->display);
+	wl_registry_add_listener(d->registry, &registry_listener, d);
+	wl_display_roundtrip(d->display); // globals
+	wl_display_roundtrip(d->display); // seat capabilities, keymap
+	// The seat may have been announced before the cursor shape manager.
+	if (d->pointer && d->cursor_manager && !d->cursor_device) {
+		d->cursor_device = wp_cursor_shape_manager_v1_get_pointer(d->cursor_manager, d->pointer);
+	}
+	if (!d->compositor || !d->wm_base) {
+		snprintf(err, errlen, "compositor lacks wl_compositor or xdg_wm_base");
+		gp_close(d);
+		return NULL;
+	}
+	if (!egl_init(d, err, errlen)) {
+		gp_close(d);
+		return NULL;
+	}
+	d->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+	return d;
+}
+
+void gp_close(gp_display *d) {
+	while (d->windows) {
+		gp_window_destroy(d->windows);
+	}
+	if (d->egl != EGL_NO_DISPLAY && d->egl) {
+		eglMakeCurrent(d->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+		if (d->egl_context) {
+			eglDestroyContext(d->egl, d->egl_context);
+		}
+		eglTerminate(d->egl);
+	}
+	if (d->cursor_device) wp_cursor_shape_device_v1_destroy(d->cursor_device);
+	if (d->cursor_manager) wp_cursor_shape_manager_v1_destroy(d->cursor_manager);
+	if (d->fractional_manager) wp_fractional_scale_manager_v1_destroy(d->fractional_manager);
+	if (d->viewporter) wp_viewporter_destroy(d->viewporter);
+	if (d->deco_manager) zxdg_decoration_manager_v1_destroy(d->deco_manager);
+	if (d->pointer) wl_pointer_release(d->pointer);
+	if (d->keyboard) wl_keyboard_release(d->keyboard);
+	if (d->seat) wl_seat_destroy(d->seat);
+	if (d->wm_base) xdg_wm_base_destroy(d->wm_base);
+	if (d->compositor) wl_compositor_destroy(d->compositor);
+	if (d->registry) wl_registry_destroy(d->registry);
+	if (d->xkb_state) xkb_state_unref(d->xkb_state);
+	if (d->keymap) xkb_keymap_unref(d->keymap);
+	if (d->xkb) xkb_context_unref(d->xkb);
+	if (d->display) wl_display_disconnect(d->display);
+	if (d->wake_fd >= 0) close(d->wake_fd);
+	free(d->queue);
+	free(d);
+}
+
+int gp_has_fractional_scale(gp_display *d) { return d->fractional_manager && d->viewporter; }
+int gp_has_decorations(gp_display *d) { return d->deco_manager != NULL; }
+
+void gp_wake(gp_display *d) {
+	uint64_t one = 1;
+	ssize_t n = write(d->wake_fd, &one, sizeof(one));
+	(void)n;
+}
+
+int gp_wait(gp_display *d, int timeout_ms) {
+	int dispatched = 0;
+	while (wl_display_prepare_read(d->display) != 0) {
+		int n = wl_display_dispatch_pending(d->display);
+		if (n < 0) {
+			return -1;
+		}
+		dispatched += n;
+	}
+	if (wl_display_flush(d->display) < 0 && errno != EAGAIN) {
+		wl_display_cancel_read(d->display);
+		return -1;
+	}
+	if (dispatched > 0 || d->qhead < d->qlen) {
+		timeout_ms = 0; // there is work already: just collect what's readable
+	}
+	struct pollfd fds[2] = {
+	    {.fd = wl_display_get_fd(d->display), .events = POLLIN},
+	    {.fd = d->wake_fd, .events = POLLIN},
+	};
+	int r;
+	do {
+		r = poll(fds, 2, timeout_ms);
+	} while (r < 0 && errno == EINTR);
+	if (r > 0 && (fds[0].revents & POLLIN)) {
+		if (wl_display_read_events(d->display) < 0) {
+			return -1;
+		}
+	} else {
+		wl_display_cancel_read(d->display);
+	}
+	if (r > 0 && (fds[0].revents & (POLLERR | POLLHUP))) {
+		return -1;
+	}
+	if (r > 0 && (fds[1].revents & POLLIN)) {
+		uint64_t v;
+		ssize_t n = read(d->wake_fd, &v, sizeof(v));
+		(void)n;
+	}
+	return wl_display_dispatch_pending(d->display) < 0 ? -1 : 0;
+}
+
+// ---------------------------------------------------------------- window --
+
+gp_window *gp_window_create(gp_display *d, uintptr_t id, int width, int height, char *err, int errlen) {
+	gp_window *w = calloc(1, sizeof(*w));
+	w->d = d;
+	w->id = id;
+	w->cursor_shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	w->deco_mode = GP_DECO_NONE;
+	w->surface = wl_compositor_create_surface(d->compositor);
+	wl_surface_add_listener(w->surface, &surface_listener, w);
+	w->xdg_surface = xdg_wm_base_get_xdg_surface(d->wm_base, w->surface);
+	xdg_surface_add_listener(w->xdg_surface, &xdg_surface_listener, w);
+	w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
+	xdg_toplevel_add_listener(w->toplevel, &toplevel_listener, w);
+	if (d->deco_manager) {
+		w->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(d->deco_manager, w->toplevel);
+		zxdg_toplevel_decoration_v1_add_listener(w->decoration, &deco_listener, w);
+		w->deco_mode = GP_DECO_CLIENT;
+	}
+	if (gp_has_fractional_scale(d)) {
+		w->viewport = wp_viewporter_get_viewport(d->viewporter, w->surface);
+		w->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(d->fractional_manager, w->surface);
+		wp_fractional_scale_v1_add_listener(w->fractional, &fractional_listener, w);
+	}
+	w->egl_window = wl_egl_window_create(w->surface, width > 0 ? width : 1, height > 0 ? height : 1);
+	w->buf_w = width;
+	w->buf_h = height;
+	w->egl_surface = eglCreateWindowSurface(d->egl, d->egl_config, (EGLNativeWindowType)w->egl_window, NULL);
+	if (w->egl_surface == EGL_NO_SURFACE) {
+		snprintf(err, errlen, "egl: cannot create window surface (0x%x)", eglGetError());
+		gp_window_destroy(w);
+		return NULL;
+	}
+	w->next = d->windows;
+	d->windows = w;
+	wl_surface_commit(w->surface); // the initial commit asks for a configure
+	return w;
+}
+
+void gp_window_destroy(gp_window *w) {
+	gp_display *d = w->d;
+	for (gp_window **p = &d->windows; *p; p = &(*p)->next) {
+		if (*p == w) {
+			*p = w->next;
+			break;
+		}
+	}
+	if (d->pointer_focus == w) d->pointer_focus = NULL;
+	if (d->keyboard_focus == w) d->keyboard_focus = NULL;
+	if (w->egl_surface) {
+		if (eglGetCurrentSurface(EGL_DRAW) == w->egl_surface) {
+			eglMakeCurrent(d->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+		}
+		eglDestroySurface(d->egl, w->egl_surface);
+	}
+	if (w->egl_window) wl_egl_window_destroy(w->egl_window);
+	if (w->frame_cb) wl_callback_destroy(w->frame_cb);
+	if (w->fractional) wp_fractional_scale_v1_destroy(w->fractional);
+	if (w->viewport) wp_viewport_destroy(w->viewport);
+	if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
+	if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
+	if (w->xdg_surface) xdg_surface_destroy(w->xdg_surface);
+	if (w->surface) wl_surface_destroy(w->surface);
+	free(w);
+	wl_display_flush(d->display);
+}
+
+void gp_window_set_title(gp_window *w, const char *title) { xdg_toplevel_set_title(w->toplevel, title); }
+void gp_window_set_app_id(gp_window *w, const char *app_id) { xdg_toplevel_set_app_id(w->toplevel, app_id); }
+void gp_window_set_min_size(gp_window *w, int width, int height) {
+	xdg_toplevel_set_min_size(w->toplevel, width, height);
+}
+
+void gp_window_request_decoration(gp_window *w, int mode) {
+	if (!w->decoration) {
+		return;
+	}
+	zxdg_toplevel_decoration_v1_set_mode(w->decoration, mode == GP_DECO_SERVER
+	                                                        ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+	                                                        : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+}
+
+void gp_window_move(gp_window *w) {
+	if (w->d->seat) xdg_toplevel_move(w->toplevel, w->d->seat, w->d->input_serial);
+}
+void gp_window_resize(gp_window *w, int edges) {
+	if (w->d->seat) xdg_toplevel_resize(w->toplevel, w->d->seat, w->d->input_serial, edges);
+}
+void gp_window_set_maximized(gp_window *w, int on) {
+	if (on) {
+		xdg_toplevel_set_maximized(w->toplevel);
+	} else {
+		xdg_toplevel_unset_maximized(w->toplevel);
+	}
+}
+void gp_window_set_minimized(gp_window *w) { xdg_toplevel_set_minimized(w->toplevel); }
+void gp_window_show_menu(gp_window *w, int x, int y) {
+	if (w->d->seat) xdg_toplevel_show_window_menu(w->toplevel, w->d->seat, w->d->input_serial, x, y);
+}
+
+void gp_window_set_cursor(gp_window *w, int shape) {
+	if (w->cursor_shape == shape) {
+		return;
+	}
+	w->cursor_shape = shape;
+	if (w->d->pointer_focus == w) {
+		apply_cursor(w->d);
+	}
+}
+
+int gp_window_make_current(gp_window *w) {
+	if (!eglMakeCurrent(w->d->egl, w->egl_surface, w->egl_surface, w->d->egl_context)) {
+		return 0;
+	}
+	if (!w->swap_interval_set) {
+		// Frames are paced by wl_surface.frame callbacks; a blocking swap
+		// would stall the event loop (and resizes) on hidden windows.
+		eglSwapInterval(w->d->egl, 0);
+		w->swap_interval_set = 1;
+	}
+	return 1;
+}
+
+void gp_window_prepare(gp_window *w, uint32_t ack_serial, int surf_w, int surf_h, int buf_w, int buf_h,
+                       int int_scale, int gx, int gy, int gw, int gh, int ix, int iy, int iw, int ih) {
+	if (ack_serial) {
+		xdg_surface_ack_configure(w->xdg_surface, ack_serial);
+	}
+	if (gx != w->gx || gy != w->gy || gw != w->gw || gh != w->gh) {
+		xdg_surface_set_window_geometry(w->xdg_surface, gx, gy, gw, gh);
+		w->gx = gx, w->gy = gy, w->gw = gw, w->gh = gh;
+	}
+	if (ix != w->ix || iy != w->iy || iw != w->iw || ih != w->ih) {
+		struct wl_region *r = wl_compositor_create_region(w->d->compositor);
+		wl_region_add(r, ix, iy, iw, ih);
+		wl_surface_set_input_region(w->surface, r);
+		wl_region_destroy(r);
+		w->ix = ix, w->iy = iy, w->iw = iw, w->ih = ih;
+	}
+	if (w->viewport) {
+		if (surf_w != w->surf_w || surf_h != w->surf_h) {
+			wp_viewport_set_destination(w->viewport, surf_w, surf_h);
+		}
+	} else if (int_scale != w->int_scale && w->d->compositor_version >= 3) {
+		wl_surface_set_buffer_scale(w->surface, int_scale);
+	}
+	w->surf_w = surf_w, w->surf_h = surf_h, w->int_scale = int_scale;
+	if (buf_w != w->buf_w || buf_h != w->buf_h) {
+		wl_egl_window_resize(w->egl_window, buf_w, buf_h, 0, 0);
+		w->buf_w = buf_w, w->buf_h = buf_h;
+	}
+	if (!w->frame_cb) {
+		w->frame_cb = wl_surface_frame(w->surface);
+		wl_callback_add_listener(w->frame_cb, &frame_listener, w);
+	}
+}
+
+int gp_window_swap(gp_window *w) { return eglSwapBuffers(w->d->egl, w->egl_surface) == EGL_TRUE; }

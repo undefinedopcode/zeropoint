@@ -1,0 +1,96 @@
+// gp.h: a small C shim over libwayland-client, xkbcommon and EGL.
+//
+// Protocol callbacks run in C and append gp_event records to a queue that
+// Go drains after each gp_wait, so the cgo boundary is a handful of plain
+// calls instead of exported Go callbacks.
+#ifndef GOPU_GP_H
+#define GOPU_GP_H
+
+#include <stdint.h>
+
+typedef struct gp_display gp_display;
+typedef struct gp_window gp_window;
+
+enum {
+	GP_EV_CONFIGURE = 1, // i0,i1 = size (0 = client chooses); u0 = serial; u1 = state flags; u2 = decoration mode
+	GP_EV_CLOSE,
+	GP_EV_FRAME,
+	GP_EV_SCALE,          // d0 = scale; i0 = 1 when fractional
+	GP_EV_POINTER_ENTER,  // d0,d1 = position
+	GP_EV_POINTER_LEAVE,
+	GP_EV_POINTER_MOTION, // d0,d1 = position
+	GP_EV_POINTER_BUTTON, // u0 = linux button code; i0 = pressed
+	GP_EV_POINTER_AXIS,   // i0 = axis (0 vertical, 1 horizontal); d0 = value
+	GP_EV_KEY,            // u0 = keysym; i0 = pressed; i1 = key repeats; u1 = keycode; text = utf8
+	GP_EV_KEYBOARD_ENTER,
+	GP_EV_KEYBOARD_LEAVE,
+	GP_EV_MODIFIERS,      // u0 = modifier flags
+	GP_EV_REPEAT_INFO,    // i0 = rate (keys/s), i1 = delay (ms)
+};
+
+enum {
+	GP_STATE_MAXIMIZED = 1 << 0,
+	GP_STATE_FULLSCREEN = 1 << 1,
+	GP_STATE_RESIZING = 1 << 2,
+	GP_STATE_ACTIVATED = 1 << 3,
+	GP_STATE_TILED_LEFT = 1 << 4,
+	GP_STATE_TILED_RIGHT = 1 << 5,
+	GP_STATE_TILED_TOP = 1 << 6,
+	GP_STATE_TILED_BOTTOM = 1 << 7,
+	GP_STATE_SUSPENDED = 1 << 8,
+};
+
+enum {
+	GP_MOD_SHIFT = 1 << 0,
+	GP_MOD_CTRL = 1 << 1,
+	GP_MOD_ALT = 1 << 2,
+	GP_MOD_SUPER = 1 << 3,
+};
+
+enum {
+	GP_DECO_NONE = 0, // no decoration protocol: the client draws its own
+	GP_DECO_CLIENT = 1,
+	GP_DECO_SERVER = 2,
+};
+
+typedef struct {
+	int type;
+	uintptr_t window; // the id given to gp_window_create, 0 for seat-wide events
+	int32_t i0, i1;
+	uint32_t u0, u1, u2;
+	double d0, d1;
+	char text[32];
+} gp_event;
+
+// Display.
+gp_display *gp_open(char *err, int errlen);
+void gp_close(gp_display *d);
+int gp_wait(gp_display *d, int timeout_ms); // dispatches; returns -1 on a lost connection
+int gp_next_event(gp_display *d, gp_event *ev);
+void gp_wake(gp_display *d); // safe from any thread
+int gp_has_fractional_scale(gp_display *d);
+int gp_has_decorations(gp_display *d);
+
+// Windows. Sizes are logical (surface) pixels.
+gp_window *gp_window_create(gp_display *d, uintptr_t id, int w, int h, char *err, int errlen);
+void gp_window_destroy(gp_window *w);
+void gp_window_set_title(gp_window *w, const char *title);
+void gp_window_set_app_id(gp_window *w, const char *app_id);
+void gp_window_set_min_size(gp_window *w, int width, int height);
+void gp_window_request_decoration(gp_window *w, int mode);
+void gp_window_move(gp_window *w);
+void gp_window_resize(gp_window *w, int edges); // xdg_toplevel resize_edge values
+void gp_window_set_maximized(gp_window *w, int on);
+void gp_window_set_minimized(gp_window *w);
+void gp_window_set_cursor(gp_window *w, int shape); // wp_cursor_shape_device_v1 shape values
+void gp_window_show_menu(gp_window *w, int x, int y);
+
+// Rendering. gp_window_make_current binds the window's EGL surface; the
+// configure ack, geometry, viewport and frame request set by
+// gp_window_prepare are committed by gp_window_swap.
+int gp_window_make_current(gp_window *w);
+void gp_window_prepare(gp_window *w, uint32_t ack_serial, int surf_w, int surf_h, int buf_w, int buf_h,
+                       int int_scale, int gx, int gy, int gw, int gh, int ix, int iy, int iw, int ih);
+int gp_window_swap(gp_window *w);
+
+#endif

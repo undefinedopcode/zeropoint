@@ -1,0 +1,31 @@
+## gopu - a declarative GPU based windowing and widget toolkit with a modern and stylish flair
+
+- Go based, leveraging opengl, vulkan etc
+- Supports common ui widgets with styling of many options (borders, rounding, opacity, font, tints, css style styling)
+- ui declared in go, with channels as communication for events.
+- modals, visual polish (fades, smooth resizes)
+- grid and flex layouts
+- operating system or gopu window borders 
+- scope for custom rendered components
+
+Code that might be of use:
+- Puddle (flex/css/grid code): ~/Projects/puddle
+
+Also, consider how complex split views with multiple panes (a terminal) might be rendered in style:
+- /home/april/Pictures/Screenshots/Screenshot_20261129_130353.png
+
+Consider if something like GIO might provide a basis to build on.
+
+## Status
+
+Milestone 1 (a Wayland window with gopu-drawn borders, SDF rendering, shaped
+text, flex/grid layout and a declarative API with events on channels) is in
+place. See [DESIGN.md](DESIGN.md) for the architecture and roadmap.
+
+```sh
+go run ./cmd/gopu-demo
+```
+
+Building needs the development files for libwayland-client, wayland-egl, EGL,
+GLESv2 and xkbcommon. The first run indexes system fonts, which takes a few
+seconds; later runs use a cache.
