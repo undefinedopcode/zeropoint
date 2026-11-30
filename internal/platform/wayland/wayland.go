@@ -138,7 +138,12 @@ func (d *Display) Wait(timeout time.Duration) ([]Delivery, error) {
 }
 
 func (d *Display) deliver(id uintptr, e platform.Event) {
-	if w := d.windows[id]; w != nil {
+	w := d.windows[id]
+	switch {
+	case w == nil:
+	case w.owner != nil:
+		d.pending = append(d.pending, Delivery{w.owner, platform.PopupEvent{Popup: w, Event: e}})
+	default:
 		d.pending = append(d.pending, Delivery{w, e})
 	}
 }
@@ -180,6 +185,12 @@ func (d *Display) translate(ev *C.gp_event) {
 			ScrollStop: ev.i0 != 0,
 			Time:       uint32(ev.u1),
 		})
+	case C.GP_EV_POPUP_CONFIGURE:
+		d.deliver(id, platform.PopupConfigureEvent{
+			X: int(ev.i0), Y: int(ev.i1), W: int(ev.d0), H: int(ev.d1), Serial: uint32(ev.u0),
+		})
+	case C.GP_EV_POPUP_DONE:
+		d.deliver(id, platform.PopupDoneEvent{})
 	case C.GP_EV_TEXT_INPUT_ENTER, C.GP_EV_TEXT_INPUT_LEAVE:
 		d.deliver(id, platform.TextInputFocusEvent{In: ev._type == C.GP_EV_TEXT_INPUT_ENTER})
 	case C.GP_EV_IME:
@@ -243,11 +254,12 @@ func (d *Display) repeatTick() {
 	}
 }
 
-// Window is an xdg-shell toplevel.
+// Window is an xdg-shell toplevel, or a popup (with an owner).
 type Window struct {
-	d  *Display
-	w  *C.gp_window
-	id uintptr
+	d     *Display
+	w     *C.gp_window
+	id    uintptr
+	owner *Window // for popups: the toplevel whose events carry ours
 }
 
 var _ platform.Window = (*Window)(nil)
@@ -270,6 +282,33 @@ func (d *Display) NewWindow(w, h int, appID string) (*Window, error) {
 		C.free(unsafe.Pointer(cs))
 	}
 	return win, nil
+}
+
+// NewPopup makes an xdg_popup beside w.
+func (w *Window) NewPopup(p platform.PopupPlacement) (platform.Popup, error) {
+	d := w.d
+	d.nextID++
+	buf, n := errBuf()
+	defer C.free(unsafe.Pointer(buf))
+	a := p.Anchor
+	cw := C.gp_popup_create(w.w, C.uintptr_t(d.nextID), C.int(a[0]), C.int(a[1]), C.int(a[2]), C.int(a[3]),
+		C.int(p.W), C.int(p.H), C.int(p.Side), C.int(p.Gap), cbool(p.Grab), buf, n)
+	if cw == nil {
+		return nil, errors.New("wayland: " + C.GoString(buf))
+	}
+	pw := &Window{d: d, w: cw, id: d.nextID, owner: w}
+	d.windows[pw.id] = pw
+	return pw, nil
+}
+
+// Reposition moves or resizes a popup.
+func (w *Window) Reposition(p platform.PopupPlacement) bool {
+	if w.owner == nil || w.w == nil {
+		return false
+	}
+	a := p.Anchor
+	return C.gp_popup_reposition(w.w, C.int(a[0]), C.int(a[1]), C.int(a[2]), C.int(a[3]),
+		C.int(p.W), C.int(p.H), C.int(p.Side), C.int(p.Gap)) != 0
 }
 
 // RequestDecorations asks the compositor to draw borders (server) or

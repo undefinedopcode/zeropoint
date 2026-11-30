@@ -26,12 +26,16 @@ enum {
 	GP_EV_KEYBOARD_LEAVE,
 	GP_EV_MODIFIERS,      // u0 = modifier flags
 	GP_EV_REPEAT_INFO,    // i0 = rate (keys/s), i1 = delay (ms)
+	GP_EV_POPUP_CONFIGURE, // i0,i1 = position relative to the parent's geometry; d0,d1 = size; u0 = serial
+	GP_EV_POPUP_DONE,      // the compositor dismissed the popup
 	GP_EV_TEXT_INPUT_ENTER, // the input method may now serve this window
 	GP_EV_TEXT_INPUT_LEAVE,
 	GP_EV_IME,            // s0 = preedit (i0,i1 = its cursor, bytes; -1 hides), s1 = commit text;
 	                      // u0,u1 = bytes to delete before/after the caret. s0 and s1 are
 	                      // malloc'd (or NULL) and the receiver frees them.
 };
+
+enum { GP_SIDE_BELOW, GP_SIDE_ABOVE, GP_SIDE_RIGHT, GP_SIDE_LEFT };
 
 enum {
 	GP_AXIS_SOURCE_UNKNOWN,
@@ -124,5 +128,14 @@ int gp_window_make_current(gp_window *w);
 void gp_window_prepare(gp_window *w, uint32_t ack_serial, int surf_w, int surf_h, int buf_w, int buf_h,
                        int int_scale, int gx, int gy, int gw, int gh, int ix, int iy, int iw, int ih);
 int gp_window_swap(gp_window *w);
+
+// Popups (xdg_popup): a surface placed by the compositor beside anchor (a
+// rectangle relative to the parent's window geometry), width x height in
+// geometry size, on side (GP_SIDE_*) at gap pixels, flipping or sliding
+// to stay on screen. grab takes the pointer and keyboard grab menus use.
+// A popup is a gp_window: prepare, swap, cursors and destroy work on it.
+gp_window *gp_popup_create(gp_window *parent, uintptr_t id, int ax, int ay, int aw, int ah, int width, int height,
+                           int side, int gap, int grab, char *err, int errlen);
+int gp_popup_reposition(gp_window *w, int ax, int ay, int aw, int ah, int width, int height, int side, int gap);
 
 #endif

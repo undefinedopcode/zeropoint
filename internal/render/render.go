@@ -107,6 +107,23 @@ func (l *List) Reset() {
 	l.clips = l.clips[:0]
 }
 
+// Translate moves everything in the list by (dx, dy).
+func (l *List) Translate(dx, dy float32) {
+	mv := func(r *Rect) { r.X, r.Y = r.X+dx, r.Y+dy }
+	for i := range l.Quads {
+		mv(&l.Quads[i].Rect)
+		mv(&l.Quads[i].Clip.Rect)
+	}
+	for i := range l.Shadows {
+		mv(&l.Shadows[i].Rect)
+		mv(&l.Shadows[i].Clip.Rect)
+	}
+	for i := range l.Glyphs {
+		mv(&l.Glyphs[i].Rect)
+		mv(&l.Glyphs[i].Clip.Rect)
+	}
+}
+
 // Clip is the current clip.
 func (l *List) Clip() Clip {
 	if len(l.clips) == 0 {

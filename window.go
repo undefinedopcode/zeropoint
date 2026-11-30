@@ -81,20 +81,30 @@ type Window struct {
 	sentH       float32
 	sentSize    bool
 
-	focus         *node
-	lastScope     *node // the focus trap last seen, to notice new ones
-	drag          dragState
-	blinkStart    time.Time // caret blink phase origin: reset on activity
-	wakeAt        time.Time // redraw then (caret blink), if set
-	overlays      []overlay // popovers and the tooltip, as painted last frame
-	tip           tooltipState
-	fling         flingState // the touchpad gesture in progress
-	flung         *node      // the scroll container moving kinetically
-	primary       string     // what this window last made the primary selection
-	imeIn         bool       // the input method serves this window
-	imeSent       platform.TextInputState
-	imeCaused     bool // the last edit came from the input method
-	windowFocused bool
+	focus      *node
+	lastScope  *node // the focus trap last seen, to notice new ones
+	drag       dragState
+	blinkStart time.Time // caret blink phase origin: reset on activity
+	wakeAt     time.Time // redraw then (caret blink), if set
+	overlays   []overlay // popovers and the tooltip, as painted last frame
+	tip        tooltipState
+	fling      flingState // the touchpad gesture in progress
+	flung      *node      // the scroll container moving kinetically
+	primary    string     // what this window last made the primary selection
+	imeIn      bool       // the input method serves this window
+	// Popups: popovers in their own surfaces (see popup.go).
+	popups          map[*node]*popupSurf
+	popupWant       map[*node]popupWant
+	noPopups        bool       // the platform has none: popovers stay in the window
+	ptrPopup        *popupSurf // the popup under the pointer
+	kbdPopup        *popupSurf // the popup with the keyboard
+	dismissedAnchor *node      // a popup the compositor just dismissed, and when
+	dismissedAt     time.Time
+	// Keyboard focus: the window's own surface, and what the app was told.
+	mainFocused, focusSeen, focusSent, focusReported bool
+	imeSent                                          platform.TextInputState
+	imeCaused                                        bool // the last edit came from the input method
+	windowFocused                                    bool
 }
 
 // Events delivers what happens in the window. It is closed after the
@@ -374,6 +384,10 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	a.text.BeginFrame()
 	w.list.Reset()
 	w.tree.paint(&w.list, ctx, 0, 0, 1)
+	if w.popups == nil {
+		w.popups, w.popupWant = map[*node]*popupSurf{}, map[*node]popupWant{}
+	}
+	clear(w.popupWant)
 	w.paintOverlays(&w.list, ctx, now)
 	w.dirty = a.text.Overflowed()
 
@@ -389,6 +403,14 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		Geometry: [4]int{m, m, w.width, w.height},
 		Input:    in,
 	}
+}
+
+// scaleOf is the scale a frame was drawn at.
+func scaleOf(f platform.Frame) float32 {
+	if f.SurfaceW == 0 {
+		return 1
+	}
+	return float32(f.BufferW) / float32(f.SurfaceW)
 }
 
 func (w *Window) render() error {
@@ -407,6 +429,10 @@ func (w *Window) render() error {
 	if err := w.native.Present(); err != nil {
 		return err
 	}
+	if err := w.renderPopups(scaleOf(f), f.IntScale); err != nil {
+		return err
+	}
+	w.syncPopups()
 	w.syncTextInput()
 	w.serial, w.needRender, w.frameWait = 0, false, true
 	// The layout moved under the pointer: hover follows it.

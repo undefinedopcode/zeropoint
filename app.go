@@ -197,6 +197,9 @@ func (a *App) Run() error {
 				}
 			}
 		}
+		for _, w := range a.windows {
+			w.flushFocus()
+		}
 	}
 }
 

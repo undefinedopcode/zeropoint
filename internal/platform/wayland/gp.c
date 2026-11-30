@@ -52,6 +52,12 @@ struct gp_window {
 
 	int cursor_shape;
 	struct gp_window *next;
+
+	// Popups: the xdg_popup and where the compositor put it, relative to
+	// the parent's window geometry.
+	struct xdg_popup *popup;
+	int popup_x, popup_y;
+	uint32_t reposition_token;
 };
 
 struct gp_display {
@@ -60,6 +66,7 @@ struct gp_display {
 	struct wl_compositor *compositor;
 	uint32_t compositor_version;
 	struct xdg_wm_base *wm_base;
+	uint32_t wm_version;
 	struct wl_seat *seat;
 	struct wl_pointer *pointer;
 	struct wl_keyboard *keyboard;
@@ -150,6 +157,13 @@ static const struct xdg_wm_base_listener wm_listener = {.ping = wm_ping};
 
 static void xdg_surface_configure(void *data, struct xdg_surface *s, uint32_t serial) {
 	gp_window *w = data;
+	if (w->popup) {
+		gp_event *ev = push(w->d, GP_EV_POPUP_CONFIGURE, w);
+		ev->i0 = w->popup_x, ev->i1 = w->popup_y;
+		ev->d0 = w->pending_w, ev->d1 = w->pending_h;
+		ev->u0 = serial;
+		return;
+	}
 	gp_event *ev = push(w->d, GP_EV_CONFIGURE, w);
 	ev->i0 = w->pending_w;
 	ev->i1 = w->pending_h;
@@ -844,7 +858,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->compositor_version = MIN(version, 6);
 		d->compositor = wl_registry_bind(r, name, &wl_compositor_interface, d->compositor_version);
 	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
-		d->wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, MIN(version, 6));
+		d->wm_version = MIN(version, 6);
+		d->wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, d->wm_version);
 		xdg_wm_base_add_listener(d->wm_base, &wm_listener, d);
 	} else if (strcmp(iface, wl_seat_interface.name) == 0 && !d->seat) {
 		d->seat_version = MIN(version, 5);
@@ -1096,6 +1111,7 @@ void gp_window_destroy(gp_window *w) {
 	if (w->viewport) wp_viewport_destroy(w->viewport);
 	if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
 	if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
+	if (w->popup) xdg_popup_destroy(w->popup);
 	if (w->xdg_surface) xdg_surface_destroy(w->xdg_surface);
 	if (w->surface) wl_surface_destroy(w->surface);
 	free(w);
@@ -1193,3 +1209,108 @@ void gp_window_prepare(gp_window *w, uint32_t ack_serial, int surf_w, int surf_h
 }
 
 int gp_window_swap(gp_window *w) { return eglSwapBuffers(w->d->egl, w->egl_surface) == EGL_TRUE; }
+
+// ---------------------------------------------------------------- popups --
+
+static void popup_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y, int32_t width, int32_t height) {
+	gp_window *w = data;
+	w->popup_x = x, w->popup_y = y;
+	w->pending_w = width, w->pending_h = height;
+}
+static void popup_done(void *data, struct xdg_popup *p) {
+	gp_window *w = data;
+	push(w->d, GP_EV_POPUP_DONE, w);
+}
+static void popup_repositioned(void *data, struct xdg_popup *p, uint32_t token) {}
+static const struct xdg_popup_listener popup_listener = {
+    .configure = popup_configure, .popup_done = popup_done, .repositioned = popup_repositioned};
+
+// positioner describes where a popup of geometry size width x height goes
+// beside anchor (relative to the parent's window geometry), leaving room
+// to flip to the other side or slide along it when it doesn't fit.
+static struct xdg_positioner *positioner(gp_display *d, int ax, int ay, int aw, int ah, int width, int height,
+                                         int side, int gap) {
+	struct xdg_positioner *pos = xdg_wm_base_create_positioner(d->wm_base);
+	xdg_positioner_set_size(pos, width > 0 ? width : 1, height > 0 ? height : 1);
+	xdg_positioner_set_anchor_rect(pos, ax, ay, aw > 0 ? aw : 1, ah > 0 ? ah : 1);
+	switch (side) {
+	case GP_SIDE_ABOVE:
+		xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+		xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_TOP_RIGHT);
+		xdg_positioner_set_offset(pos, 0, -gap);
+		break;
+	case GP_SIDE_RIGHT:
+		xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_RIGHT);
+		xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+		xdg_positioner_set_offset(pos, gap, 0);
+		break;
+	case GP_SIDE_LEFT:
+		xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+		xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_LEFT);
+		xdg_positioner_set_offset(pos, -gap, 0);
+		break;
+	default:
+		xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+		xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+		xdg_positioner_set_offset(pos, 0, gap);
+		break;
+	}
+	xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+	                                                  XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+	                                                  XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+	                                                  XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+	if (d->wm_version >= 3) xdg_positioner_set_reactive(pos);
+	return pos;
+}
+
+gp_window *gp_popup_create(gp_window *parent, uintptr_t id, int ax, int ay, int aw, int ah, int width, int height,
+                           int side, int gap, int grab, char *err, int errlen) {
+	gp_display *d = parent->d;
+	gp_window *w = calloc(1, sizeof(*w));
+	w->d = d;
+	w->id = id;
+	w->cursor_shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	w->deco_mode = GP_DECO_NONE;
+	w->surface = wl_compositor_create_surface(d->compositor);
+	wl_surface_add_listener(w->surface, &surface_listener, w);
+	w->xdg_surface = xdg_wm_base_get_xdg_surface(d->wm_base, w->surface);
+	xdg_surface_add_listener(w->xdg_surface, &xdg_surface_listener, w);
+	struct xdg_positioner *pos = positioner(d, ax, ay, aw, ah, width, height, side, gap);
+	w->popup = xdg_surface_get_popup(w->xdg_surface, parent->xdg_surface, pos);
+	xdg_positioner_destroy(pos);
+	xdg_popup_add_listener(w->popup, &popup_listener, w);
+	if (grab && d->seat && d->input_serial) {
+		// The compositor dismisses a grabbing popup (popup_done) when the
+		// user clicks another application, and gives it keyboard focus.
+		xdg_popup_grab(w->popup, d->seat, d->input_serial);
+	}
+	if (d->viewporter) {
+		w->viewport = wp_viewporter_get_viewport(d->viewporter, w->surface);
+	}
+	w->egl_window = wl_egl_window_create(w->surface, 1, 1);
+	w->buf_w = w->buf_h = 1;
+	w->egl_surface = eglCreateWindowSurface(d->egl, d->egl_config, (EGLNativeWindowType)w->egl_window, NULL);
+	if (w->egl_surface == EGL_NO_SURFACE) {
+		snprintf(err, errlen, "egl: cannot create popup surface (0x%x)", eglGetError());
+		gp_window_destroy(w);
+		return NULL;
+	}
+	w->next = d->windows;
+	d->windows = w;
+	wl_surface_commit(w->surface);
+	wl_display_flush(d->display);
+	return w;
+}
+
+// gp_popup_reposition moves or resizes a popup; it returns 0 if the
+// compositor can't (xdg_wm_base before version 3), when the caller should
+// make a new popup instead.
+int gp_popup_reposition(gp_window *w, int ax, int ay, int aw, int ah, int width, int height, int side, int gap) {
+	gp_display *d = w->d;
+	if (d->wm_version < 3) return 0;
+	struct xdg_positioner *pos = positioner(d, ax, ay, aw, ah, width, height, side, gap);
+	xdg_popup_reposition(w->popup, pos, ++w->reposition_token);
+	xdg_positioner_destroy(pos);
+	wl_display_flush(d->display);
+	return 1;
+}

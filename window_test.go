@@ -1,6 +1,7 @@
 package gopu
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -39,11 +40,39 @@ func (f *fakeSys) Clipboard(primary bool) (string, bool) {
 
 func (f *fakeNative) SetTextInput(st platform.TextInputState) { f.ime = append(f.ime, st) }
 
+func (f *fakeNative) NewPopup(p platform.PopupPlacement) (platform.Popup, error) {
+	if !f.popupsOK {
+		return nil, errors.New("no popups")
+	}
+	fp := &fakePopup{place: p}
+	f.popups = append(f.popups, fp)
+	return fp, nil
+}
+
+type fakePopup struct {
+	place     platform.PopupPlacement
+	moves     int
+	destroyed bool
+	cursor    platform.Cursor
+}
+
+func (p *fakePopup) Prepare(platform.Frame) error { return nil }
+func (p *fakePopup) Present() error               { return nil }
+func (p *fakePopup) SetCursor(c platform.Cursor)  { p.cursor = c }
+func (p *fakePopup) Reposition(pl platform.PopupPlacement) bool {
+	p.place = pl
+	p.moves++
+	return true
+}
+func (p *fakePopup) Destroy() { p.destroyed = true }
+
 type fakeNative struct {
-	ime     []platform.TextInputState
-	cursor  platform.Cursor
-	moved   int
-	resized int
+	ime      []platform.TextInputState
+	popupsOK bool
+	popups   []*fakePopup
+	cursor   platform.Cursor
+	moved    int
+	resized  int
 }
 
 func (f *fakeNative) SetTitle(string)              {}
@@ -94,17 +123,24 @@ func (h *harness) show(root *El) {
 // frame paints, letting all transitions finish.
 func (h *harness) frame() {
 	h.now = h.now.Add(time.Second)
-	h.w.paintFrame(h.now)
-	h.w.rehover()
-	h.w.syncTextInput()
+	h.paint()
 	for range 4 {
-		if !h.w.styleDirty && !h.w.treeDirty && !h.w.animating {
+		if !h.w.styleDirty && !h.w.treeDirty && !h.w.animating && !h.w.dirty {
 			break
 		}
 		h.now = h.now.Add(time.Second)
-		h.w.paintFrame(h.now)
-		h.w.rehover()
+		h.paint()
 	}
+}
+
+// paint does what Window.render does, minus the GPU.
+func (h *harness) paint() {
+	h.w.dirty = false
+	h.w.paintFrame(h.now)
+	h.w.syncPopups()
+	h.w.syncTextInput()
+	h.w.rehover()
+	h.w.flushFocus()
 }
 
 func (h *harness) node(id string) *node {
@@ -866,5 +902,99 @@ func TestSurroundingTextLimit(t *testing.T) {
 	text, cur, anc := e.surrounding()
 	if len(text) > 4000 || cur != anc || text[:cur] != strings.Repeat("é", cur/2) || cur == 0 {
 		t.Fatalf("len %d cursor %d anchor %d", len(text), cur, anc)
+	}
+}
+
+func TestPopoverInPopup(t *testing.T) {
+	h := newHarness(t, menuView(false, false))
+	h.native.popupsOK = true
+	btn := h.node("menu-btn")
+	h.show(menuView(true, false))
+	if len(h.native.popups) != 1 {
+		t.Fatalf("%d popups made", len(h.native.popups))
+	}
+	fp := h.native.popups[0]
+	m := float32(h.w.margin())
+	sc := h.w.scale
+	// The anchor is the button, relative to the window's geometry.
+	want := [4]int{int(btn.abs.X/sc - m), int(btn.abs.Y/sc - m), int(btn.abs.W / sc), int(btn.abs.H / sc)}
+	if fp.place.Anchor != want || !fp.place.Grab || fp.place.W == 0 || fp.place.H == 0 {
+		t.Fatalf("placement %+v, want anchor %v", fp.place, want)
+	}
+	// Nothing shows until the compositor places it: far below the window,
+	// as if the menu were near the bottom of the screen.
+	if len(h.w.overlays) != 0 {
+		t.Fatal("drawn before it was configured")
+	}
+	px, py := want[0], want[1]+want[3]+popoverGap+700
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PopupConfigureEvent{X: px, Y: py, W: fp.place.W, H: fp.place.H, Serial: 7}})
+	h.frame()
+	ps := h.w.popups[btn]
+	if ps == nil || !ps.configured || ps.serial != 7 {
+		t.Fatalf("popup state %+v", ps)
+	}
+	root := btn.pop
+	// Laid out where the compositor put it, in window coordinates...
+	if root.abs.X != (m+float32(px))*sc || root.abs.Y != (m+float32(py))*sc {
+		t.Fatalf("menu at %+v, want (%v, %v)", root.abs, (m+float32(px))*sc, (m+float32(py))*sc)
+	}
+	// ...and drawn into the popup's list, inside its shadow margin.
+	panel := false
+	for _, q := range ps.list.Quads {
+		if q.Rect.X == popupMargin*sc && q.Rect.Y == popupMargin*sc && q.Rect.W == root.abs.W {
+			panel = true
+		}
+	}
+	if !panel || len(ps.list.Glyphs) == 0 {
+		t.Fatalf("popup list: panel %v, %d glyphs", panel, len(ps.list.Glyphs))
+	}
+	// Pointer events from the popup hit its items.
+	item := h.node("open")
+	ix := (item.abs.X+item.abs.W/2)/sc - (m + float32(px) - popupMargin)
+	iy := (item.abs.Y+item.abs.H/2)/sc - (m + float32(py) - popupMargin)
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PointerEvent{Kind: platform.PointerLeave}})
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PointerEvent{Kind: platform.PointerEnter, X: ix, Y: iy}})
+	h.frame()
+	if !item.hovered || fp.cursor != platform.CursorPointer {
+		t.Fatalf("item hovered %v, popup cursor %v", item.hovered, fp.cursor)
+	}
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonLeft}})
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonLeft}})
+	h.frame()
+	if ev := h.events(); len(ev) != 1 || ev[0].(Click).ID != "open" {
+		t.Fatalf("click in popup: %+v", ev)
+	}
+	// The grab moves the keyboard to the popup: not a focus change for the
+	// app, and keys still reach the window.
+	h.w.handle(platform.FocusEvent{Focused: false})
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.FocusEvent{Focused: true}})
+	h.frame()
+	if ev := h.events(); len(ev) != 0 || !h.w.windowFocused {
+		t.Fatalf("focus moved to popup: %+v (focused %v)", ev, h.w.windowFocused)
+	}
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.KeyEvent{Keysym: uint32(KeyEscape), Pressed: true}})
+	if ev := h.events(); len(ev) != 1 || ev[0] != (Dismiss{ID: "menu-btn"}) {
+		t.Fatalf("escape in popup: %+v", ev)
+	}
+	// The compositor dismissing it (a click in another app) sends Dismiss
+	// and destroys it; a press on the anchor right after doesn't reopen it.
+	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PopupDoneEvent{}})
+	if ev := h.events(); len(ev) != 1 || ev[0] != (Dismiss{ID: "menu-btn"}) || !fp.destroyed {
+		t.Fatalf("popup done: %+v destroyed %v", ev, fp.destroyed)
+	}
+	h.show(menuView(false, false))
+	h.click(btn)
+	if ev := h.events(); len(ev) != 0 {
+		t.Fatalf("press after dismiss reached the anchor: %+v", ev)
+	}
+	// Opening again makes a new popup; closing destroys it.
+	h.w.dismissedAnchor = nil
+	h.show(menuView(true, false))
+	if len(h.native.popups) != 2 {
+		t.Fatalf("%d popups", len(h.native.popups))
+	}
+	h.show(menuView(false, false))
+	if !h.native.popups[1].destroyed || len(h.w.popups) != 0 {
+		t.Fatal("closing didn't destroy the popup")
 	}
 }

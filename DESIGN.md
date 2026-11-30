@@ -199,7 +199,7 @@ by hand, key events, GNOME and wlroots compositors.
 
 ## Roadmap
 
-**Milestone 2: interaction and widgets (in progress)**
+**Milestone 2: interaction and widgets (done)**
 
 Done:
 - [x] Pointer capture and drags: `Draggable()` elements report `Drag`
@@ -260,9 +260,21 @@ Done:
       as edits. Tested headless, because no input method was running
       during development
 
-Remaining:
-- xdg_popup surfaces for menus that must extend past the window. Today
-  popovers are clamped inside it
+- [x] Popups (xdg_popup): an open popover gets its own surface, which
+      the compositor places beside the anchor (flipping and sliding it to
+      stay on screen) and which may extend past the window. It holds a
+      grab, so a click in another application dismisses it. The toolkit
+      keeps a single coordinate space: the popup's tree is laid out and
+      hit-tested where the compositor put it, in window coordinates, and
+      painted into its own draw list shifted by a whole number of pixels
+      to the popup's origin. Pointer events from the popup are shifted
+      back. Moving the keyboard between the window and its popup isn't
+      reported as a focus change. Popovers stay in the window where popups
+      aren't available. Tooltips always stay in the window
+
+Milestone 2 is complete. Known gaps: the input method serves only the
+window's own surface, not text fields inside popups, and a popover's
+fade-in can be partly over by the time the compositor places its popup.
 
 ## Open questions
 

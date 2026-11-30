@@ -94,6 +94,7 @@ type overlay struct {
 	anchor *node // nil for the tooltip
 	root   *node
 	tip    bool
+	popup  *popupSurf // the popup surface it's shown in, if any
 }
 
 // layoutOverlay sizes an overlay's tree to its content.
@@ -149,6 +150,13 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 	for i := 0; i < len(c.anchors); i++ {
 		a := c.anchors[i]
 		p := a.pop
+		if !w.noPopups {
+			// Popovers go in popup surfaces; a closing one just goes.
+			if a.el.popOpen {
+				w.paintPopup(a, c, w.popupOf(a))
+			}
+			continue
+		}
 		if p.ln == nil || c.relayout {
 			layoutOverlay(p, c.scale, bounds.W, bounds.H)
 		}

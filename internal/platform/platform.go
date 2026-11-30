@@ -177,6 +177,10 @@ type Window interface {
 	// SetTextInput describes the focused text field to the input method
 	// (or, with Enabled false, says there is none).
 	SetTextInput(TextInputState)
+	// NewPopup makes a surface the compositor places beside the window
+	// (xdg_popup), which may extend past it. Its events arrive as
+	// PopupEvents for this window. It fails where popups aren't supported.
+	NewPopup(PopupPlacement) (Popup, error)
 	// Prepare makes the window's GL context current and readies the
 	// buffer for a frame described by f; Present shows what was drawn.
 	Prepare(f Frame) error
@@ -214,3 +218,58 @@ type IMEEvent struct {
 
 func (TextInputFocusEvent) isEvent() {}
 func (IMEEvent) isEvent()            {}
+
+// Popup is a surface placed by the compositor relative to its window: for
+// menus and popovers that may extend past the window.
+type Popup interface {
+	Prepare(f Frame) error
+	Present() error
+	SetCursor(Cursor)
+	// Reposition asks for a new placement (or size); false means the
+	// compositor can't, and the caller should make a new popup.
+	Reposition(PopupPlacement) bool
+	Destroy()
+}
+
+// Popup sides.
+const (
+	SideBelow = iota
+	SideAbove
+	SideRight
+	SideLeft
+)
+
+// PopupPlacement says where a popup goes: beside Anchor (x, y, w, h in
+// logical pixels relative to the window's geometry), on Side at Gap
+// pixels, flipped or slid by the compositor to stay on screen. W and H are
+// the popup's geometry size. Grab makes it a menu-style popup with the
+// keyboard, dismissed when the user clicks another application.
+type PopupPlacement struct {
+	Anchor    [4]int
+	W, H      int
+	Side, Gap int
+	Grab      bool
+}
+
+// PopupEvent is an event for one of a window's popups. Pointer
+// coordinates in it are relative to the popup's surface.
+type PopupEvent struct {
+	Popup Popup
+	Event Event
+}
+
+// PopupConfigureEvent places a popup: X, Y are its geometry's position
+// relative to the parent window's geometry, W, H its size. Ack it with
+// Serial in the next Frame.
+type PopupConfigureEvent struct {
+	X, Y, W, H int
+	Serial     uint32
+}
+
+// PopupDoneEvent says the compositor dismissed the popup (the user
+// clicked elsewhere); destroy it.
+type PopupDoneEvent struct{}
+
+func (PopupEvent) isEvent()          {}
+func (PopupConfigureEvent) isEvent() {}
+func (PopupDoneEvent) isEvent()      {}

@@ -40,10 +40,10 @@ func (w *Window) handle(e platform.Event) {
 	case platform.CloseEvent:
 		w.emit(CloseRequest{})
 	case platform.FocusEvent:
-		w.windowFocused = e.Focused
-		w.blinkStart = time.Now()
-		w.dirty = true
-		w.emit(Focus{Focused: e.Focused})
+		w.mainFocused, w.focusSeen = e.Focused, true
+		w.focusChanged()
+	case platform.PopupEvent:
+		w.popupEvent(e)
 	case platform.KeyEvent:
 		if e.Pressed {
 			w.key(Key(e.Keysym), e.Text, Mods(e.Mods), e.Repeat)
@@ -169,28 +169,35 @@ func (w *Window) updateCursor() {
 	if w.drag.kind == dragDivider || w.drag.kind == dragSelect {
 		return // keep the cursor the drag started with
 	}
-	if e := w.edgeAt(w.ptrX, w.ptrY); e != 0 {
-		w.native.SetCursor(edgeCursors[e])
+	set := w.native.SetCursor
+	if ps := w.ptrPopup; ps != nil {
+		set = ps.native.SetCursor
+	} else if e := w.edgeAt(w.ptrX, w.ptrY); e != 0 {
+		set(edgeCursors[e])
 		return
 	}
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		if s := w.hoverPath[i].style; s.CursorOn {
-			w.native.SetCursor(cursors[s.Cursor])
+			set(cursors[s.Cursor])
 			return
 		}
 	}
-	w.native.SetCursor(platform.CursorDefault)
+	set(platform.CursorDefault)
 }
 
 func (w *Window) rehover() {
 	if w.drag.kind != dragNone {
 		return // hover stays with the captured element
 	}
+	x, y := w.ptrX*w.scale, w.ptrY*w.scale
+	if w.ptrPopup != nil && w.ptrIn { // over a popup: only overlays are there
+		w.setHover(w.overlayHit(x, y))
+		return
+	}
 	if w.tree == nil || !w.ptrIn || w.edgeAt(w.ptrX, w.ptrY) != 0 {
 		w.setHover(nil)
 		return
 	}
-	x, y := w.ptrX*w.scale, w.ptrY*w.scale
 	if p := w.overlayHit(x, y); p != nil {
 		w.setHover(p)
 		return
@@ -370,7 +377,15 @@ func (w *Window) press(b uint32) {
 	}
 	sc := w.scale
 	px, py := w.ptrX*sc, w.ptrY*sc
-	if b == platform.ButtonLeft {
+	if a := w.dismissedAnchor; a != nil {
+		w.dismissedAnchor = nil
+		// The compositor just closed this anchor's popup because of this
+		// very press: don't let it reopen the popup.
+		if time.Since(w.dismissedAt) < 300*time.Millisecond && w.target() == a {
+			return
+		}
+	}
+	if b == platform.ButtonLeft && w.ptrPopup == nil {
 		if edge := w.edgeAt(w.ptrX, w.ptrY); edge != 0 {
 			w.native.StartResize(edge)
 			return
