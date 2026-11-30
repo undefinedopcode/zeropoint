@@ -33,9 +33,10 @@ type Style struct {
 // Glyph is a shaped glyph, positioned relative to its line's baseline
 // origin (y grows down).
 type Glyph struct {
-	Face *font.Face
-	ID   font.GID
-	X, Y float32
+	Face    *font.Face
+	ID      font.GID
+	X, Y    float32
+	Cluster int // index of the first rune the glyph renders
 }
 
 // Line is one shaped line.
@@ -43,6 +44,8 @@ type Line struct {
 	Width           float32
 	Ascent, Descent float32 // both positive
 	Glyphs          []Glyph
+	Runes           int // number of runes in the line
+	carets          []float32
 	size            fixed.Int26_6
 }
 
@@ -187,6 +190,7 @@ func (s *System) shapeLine(str string, st Style) *Line {
 		Size: size, Language: s.lang,
 	}
 	var pen float32
+	var starts []float32
 	for _, run := range s.segmenter.Split(in, fm) {
 		if run.Face == nil {
 			continue
@@ -201,12 +205,55 @@ func (s *System) shapeLine(str string, st Style) *Line {
 			l.Glyphs = append(l.Glyphs, Glyph{
 				Face: run.Face, ID: g.GlyphID,
 				X: pen + f26(g.XOffset), Y: -f26(g.YOffset),
+				Cluster: g.ClusterIndex,
 			})
+			starts = append(starts, pen)
 			pen += f26(g.XAdvance)
 		}
 	}
 	l.Width = pen
+	l.Runes = len([]rune(str))
+	l.carets = carets(l, starts)
 	return l
+}
+
+// carets finds the x position before each rune (and after the last). Runes
+// inside a multi-rune cluster (a ligature, a combining sequence) share the
+// cluster's start.
+func carets(l *Line, starts []float32) []float32 {
+	c := make([]float32, l.Runes+1)
+	set := make([]bool, l.Runes+1)
+	for i, g := range l.Glyphs {
+		if g.Cluster < 0 || g.Cluster > l.Runes {
+			continue
+		}
+		if !set[g.Cluster] || starts[i] < c[g.Cluster] {
+			c[g.Cluster], set[g.Cluster] = starts[i], true
+		}
+	}
+	c[l.Runes], set[l.Runes] = l.Width, true
+	for i := 1; i < l.Runes; i++ {
+		if !set[i] {
+			c[i] = c[i-1]
+		}
+	}
+	return c
+}
+
+// CaretX is the x offset of the caret before rune i.
+func (l *Line) CaretX(i int) float32 {
+	return l.carets[max(0, min(i, len(l.carets)-1))]
+}
+
+// RuneAt is the caret position (0..Runes) nearest to x.
+func (l *Line) RuneAt(x float32) int {
+	best, bestD := 0, float32(math.Inf(1))
+	for i, cx := range l.carets {
+		if d := float32(math.Abs(float64(cx - x))); d < bestD {
+			best, bestD = i, d
+		}
+	}
+	return best
 }
 
 // BeginFrame must be called before a frame's Draw calls: if the atlas

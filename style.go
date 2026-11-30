@@ -140,6 +140,8 @@ const (
 	CursorPointer
 	CursorText
 	CursorMove
+	CursorResizeCol
+	CursorResizeRow
 )
 
 // Style is an element's appearance and layout. Elements are styled with
@@ -170,6 +172,9 @@ type Style struct {
 	RowSpan  int
 	Hidden   bool
 	Clip     bool // clip children to the (rounded) padding box
+	Inert    bool // no hit testing or focus for the element and its children
+	Self     Alignment
+	SelfSet  bool
 	Cursor   Cursor
 	CursorOn bool
 
@@ -180,6 +185,8 @@ type Style struct {
 	Radius      [4]float32 // top left, top right, bottom right, bottom left
 	Shadows     []Shadow
 	Opacity     float32 // 1 is opaque; elements start at 1
+	TranslateX  float32 // offsets from the laid-out position
+	TranslateY  float32
 
 	// Text, inherited by descendants when unset (zero).
 	Foreground Color
@@ -187,8 +194,9 @@ type Style struct {
 	FontSize   float32
 	Bold       bool
 
-	// Transition animates Background, BorderColor, Foreground and Opacity
-	// changes (from hover, active, or a new tree) over this duration.
+	// Transition animates Background, BorderColor, Foreground, Opacity
+	// and Translate changes (from hover, active, focus, Enter or a new
+	// tree) over this duration.
 	Transition time.Duration
 }
 
@@ -269,6 +277,9 @@ func (s *Style) layout(scale float32) layout.Style {
 	}
 	if s.Clip {
 		l.Overflow = [2]layout.Overflow{layout.Hidden, layout.Hidden}
+	}
+	if s.SelfSet {
+		l.AlignSelf, l.JustifySelf = align(s.Self), align(s.Self)
 	}
 	return l
 }

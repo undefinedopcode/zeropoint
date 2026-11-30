@@ -175,17 +175,47 @@ by hand, key events, GNOME and wlroots compositors.
 
 ## Roadmap
 
-**Milestone 2: interaction and widgets**
-- Focus model and keyboard navigation; text input with selection, IME
-  (text-input-v3) and clipboard (wl_data_device, primary selection)
-- Scroll containers (layout already reserves scrollbars), with kinetic
-  scrolling and scrollbar overlays
-- Drag events; draggable split dividers (`Split` widget with persisted
-  ratios)
-- Absolute/overlay layer: modals, popovers, tooltips, menus (xdg_popup
-  for menus that escape the window)
-- Mixing app content into the title bar (toolbar-in-titlebar like the
-  reference screenshot)
+**Milestone 2: interaction and widgets (in progress)**
+
+Done:
+- [x] Pointer capture and drags: `Draggable()` elements report `Drag`
+      events (start/move/end past a 4px threshold) instead of clicks
+- [x] `Split`: a draggable divider between two panes. The toolkit keeps
+      the ratio across re-renders, reports `SplitChanged` after a drag, and
+      adopts a new ratio when the app passes one
+- [x] `Scroll`: wheel and touchpad scrolling (wheel steps animated over
+      90ms, touchpad deltas followed directly), an overlay scrollbar that
+      fades in on hover, thumb dragging, and nested scrolling that falls
+      through to outer containers at the ends
+- [x] `Stack` (a single-cell grid, so layers overlap without absolute
+      positioning), `Enter` styles, `Translate`, `Inert` and
+      `BlockClicks`, and on top of these `Modal`, which fades and slides
+      in and out and closes on a backdrop click
+- [x] Focus: `Focusable()`, `Focused` styles, Tab/Shift+Tab in tree
+      order, Enter/Space click the focused element, `TrapFocus` (a
+      modal's dialog traps focus and focuses its first control on open)
+- [x] `TextInput`: single line, caret and selection by mouse (click,
+      drag, double-click for a word, triple-click for everything) and
+      keyboard (arrows, Ctrl word jumps, Home/End, Shift to extend,
+      Ctrl+A), Ctrl+Backspace/Delete, a blinking caret,
+      `Placeholder`, and `TextChanged`/`Submit` events. A late echo from
+      the app never clobbers newer typing
+- [x] Clipboard: copy, cut and paste via wl_data_device
+- [x] `El.Titlebar`: app content in the title bar; its empty parts still
+      move the window
+- [x] Headless tests: `window_test.go` drives the real
+      reconcile/layout/paint/input path with a fake display (splits,
+      scrolling, text input, focus and modals, drags, title bar content,
+      transitions)
+
+Remaining:
+- IME (text-input-v3), primary selection (middle-click paste)
+- Popovers, tooltips and menus anchored to elements; xdg_popup for menus
+  that extend past the window
+- Kinetic scrolling (needs wl_pointer axis_source/axis_stop), horizontal
+  scrollbars
+- Text input: grapheme-cluster caret movement (it moves by rune today),
+  undo, multi-line editing
 
 **Milestone 3: polish**
 - Transitions on layout properties (smooth resizes of panels), enter/exit

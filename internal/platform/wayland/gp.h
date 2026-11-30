@@ -71,6 +71,12 @@ void gp_wake(gp_display *d); // safe from any thread
 int gp_has_fractional_scale(gp_display *d);
 int gp_has_decorations(gp_display *d);
 
+// Clipboard (the regular selection). gp_get_clipboard returns a malloc'd
+// UTF-8 string (NULL if there is no text on the clipboard); it blocks for
+// up to a second while another client sends it.
+void gp_set_clipboard(gp_display *d, const char *text, int len);
+char *gp_get_clipboard(gp_display *d, int *len);
+
 // Windows. Sizes are logical (surface) pixels.
 gp_window *gp_window_create(gp_display *d, uintptr_t id, int w, int h, char *err, int errlen);
 void gp_window_destroy(gp_window *w);

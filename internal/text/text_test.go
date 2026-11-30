@@ -33,3 +33,29 @@ func TestShapeAndRasterize(t *testing.T) {
 		}
 	}
 }
+
+func TestCarets(t *testing.T) {
+	s := New(256)
+	l := s.Shape("héllo ✓ ffi", Style{Size: 16}).Lines[0]
+	if l.Runes != 11 {
+		t.Fatalf("runes = %d", l.Runes)
+	}
+	prev := float32(-1)
+	for i := 0; i <= l.Runes; i++ {
+		x := l.CaretX(i)
+		if x < prev {
+			t.Fatalf("caret %d at %v goes backwards from %v", i, x, prev)
+		}
+		prev = x
+	}
+	if l.CaretX(l.Runes) != l.Width || l.CaretX(0) != 0 {
+		t.Fatalf("ends: %v, %v (width %v)", l.CaretX(0), l.CaretX(l.Runes), l.Width)
+	}
+	if got := l.RuneAt(l.CaretX(3) + 0.4); got != 3 {
+		t.Fatalf("RuneAt near caret 3 = %d", got)
+	}
+	empty := s.Shape("", Style{Size: 16}).Lines[0]
+	if empty.Runes != 0 || empty.CaretX(0) != 0 || empty.RuneAt(50) != 0 {
+		t.Fatal("empty line carets")
+	}
+}

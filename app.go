@@ -51,6 +51,7 @@ func init() { runtime.LockOSThread() }
 // App is a connection to the windowing system and its event loop.
 type App struct {
 	disp     *wayland.Display
+	sys      system // disp, or a fake in tests
 	text     *text.System
 	renderer *gles.Renderer
 
@@ -60,6 +61,14 @@ type App struct {
 	quit      bool
 	windows   []*Window
 	hadWindow bool
+}
+
+// system is what windows need from the display connection.
+type system interface {
+	Wake()
+	Mods() uint32
+	SetClipboard(string)
+	Clipboard() (string, bool)
 }
 
 // NewApp connects to the windowing system. Call it, and Run, from the
@@ -75,7 +84,7 @@ func NewApp() (*App, error) {
 		disp.Close()
 		return nil, err
 	}
-	return &App{disp: disp, text: ts}, nil
+	return &App{disp: disp, sys: disp, text: ts}, nil
 }
 
 // Post runs f on the event loop's goroutine. It may be called from any
@@ -84,7 +93,7 @@ func (a *App) Post(f func()) {
 	a.mu.Lock()
 	a.posted = append(a.posted, f)
 	a.mu.Unlock()
-	a.disp.Wake()
+	a.sys.Wake()
 }
 
 // Quit makes Run return after the current iteration.
@@ -92,7 +101,7 @@ func (a *App) Quit() {
 	a.mu.Lock()
 	a.quit = true
 	a.mu.Unlock()
-	a.disp.Wake()
+	a.sys.Wake()
 }
 
 // Run processes events until Quit is called or the last window closes.
@@ -139,17 +148,26 @@ func (a *App) Run() error {
 
 		timeout := time.Duration(-1)
 		for _, w := range a.windows {
-			if w.wantsFrame() {
-				timeout = 0 // e.g. the atlas overflowed: draw again now
+			if w.wakeAt.IsZero() {
+				continue
+			}
+			if d := time.Until(w.wakeAt); timeout < 0 || d < timeout {
+				timeout = max(d, 0)
 			}
 		}
 		ds, err := a.disp.Wait(timeout)
 		if err != nil {
 			return err
 		}
+		now := time.Now()
+		for _, w := range a.windows {
+			if !w.wakeAt.IsZero() && !now.Before(w.wakeAt) {
+				w.wakeAt, w.dirty = time.Time{}, true
+			}
+		}
 		for _, d := range ds {
 			for _, w := range a.windows {
-				if w.native == d.Window {
+				if w.native == platform.Window(d.Window) {
 					w.handle(d.Event)
 				}
 			}
@@ -180,8 +198,6 @@ func (a *App) NewWindow(opts WindowOptions) *Window {
 	a.mu.Lock()
 	a.newWins = append(a.newWins, w)
 	a.mu.Unlock()
-	a.disp.Wake()
+	a.sys.Wake()
 	return w
 }
-
-var _ platform.Window = (*wayland.Window)(nil)

@@ -19,7 +19,7 @@ const (
 //	gopu.Row(
 //		gopu.Text("Hello").Size(15).Bold(),
 //		gopu.Spacer(),
-//		gopu.Button("ok", "OK"),
+//		gopu.Button(&gopu.DarkTheme, "ok", "OK"),
 //	).Padding(8).Gap(6).Bg(gopu.Hex("#2b2f3a")).Radius(8)
 type El struct {
 	kind   elKind
@@ -29,8 +29,32 @@ type El struct {
 	style  Style
 	hover  []func(*Style)
 	active []func(*Style)
+	focus  []func(*Style)
+	enter  []func(*Style)
 	kids   []*El
+
+	role        role
+	ratio       float32 // Split
+	value       string  // TextInput
+	placeholder string  // TextInput
+	focusable   bool
+	draggable   bool
+	block       bool // clicks inside don't reach ancestors
+	trap        bool // keyboard focus stays inside
+	titlebar    *El  // on a window's root: content for the title bar
 }
+
+// role marks elements with behavior implemented by the toolkit.
+type role uint8
+
+const (
+	roleNone role = iota
+	roleSplit
+	roleDivider
+	roleScroll
+	roleInput
+	roleStack
+)
 
 func box(column bool, kids []*El) *El {
 	e := &El{kind: kindBox, style: newStyle(), kids: kids}
@@ -82,6 +106,47 @@ func (e *El) Hover(f func(*Style)) *El { e.hover = append(e.hover, f); return e 
 
 // Active applies f to the style while the element is pressed.
 func (e *El) Active(f func(*Style)) *El { e.active = append(e.active, f); return e }
+
+// Focused applies f to the style while the element has keyboard focus.
+func (e *El) Focused(f func(*Style)) *El { e.focus = append(e.focus, f); return e }
+
+// Enter applies f to the style the element starts from when it first
+// appears; with a Transition, it animates from there to its normal style.
+// (To animate an element out, keep it in the tree and change its style,
+// e.g. Opacity(0) and Inert().)
+func (e *El) Enter(f func(*Style)) *El { e.enter = append(e.enter, f); return e }
+
+// Focusable lets the element take keyboard focus (Tab moves between
+// focusable elements); Enter or Space on it is reported as a Click.
+func (e *El) Focusable() *El { e.focusable = true; return e }
+
+// Draggable reports pointer drags that start on the element as Drag
+// events (instead of a Click). The element needs an ID.
+func (e *El) Draggable() *El { e.draggable = true; return e }
+
+// BlockClicks stops clicks inside the element from reaching its
+// ancestors' IDs, e.g. a dialog over a backdrop that closes on click.
+func (e *El) BlockClicks() *El { e.block = true; return e }
+
+// TrapFocus keeps keyboard focus inside the element while it's in the
+// tree (and not Inert), as for a modal dialog.
+func (e *El) TrapFocus(on bool) *El { e.trap = on; return e }
+
+// Titlebar puts el in the window's title bar, between the title and the
+// window buttons. Set it on the root given to Window.Show. Parts of el
+// without an ID still move the window when dragged.
+func (e *El) Titlebar(el *El) *El { e.titlebar = el; return e }
+
+// Inert takes the element and its children out of hit testing and focus.
+func (e *El) Inert(on bool) *El { e.style.Inert = on; return e }
+
+// Translate offsets the element (and its children) from where layout put
+// it, without affecting layout. It animates with Transition.
+func (e *El) Translate(x, y float32) *El { e.style.TranslateX, e.style.TranslateY = x, y; return e }
+
+// Self aligns the element within its parent's cell, overriding the
+// parent's Align (and, in a Grid or Stack, horizontally too).
+func (e *El) Self(a Alignment) *El { e.style.Self, e.style.SelfSet = a, true; return e }
 
 func (e *El) Gap(px float32) *El   { e.style.Gap = px; return e }
 func (e *El) Grow(f float32) *El   { e.style.Grow = f; return e }

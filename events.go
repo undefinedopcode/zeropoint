@@ -1,7 +1,8 @@
 package gopu
 
 // Event is something that happened in a window: one of Click, KeyPress,
-// Resize, Focus or CloseRequest. Events arrive on Window.Events.
+// Drag, TextChanged, Submit, SplitChanged, Resize, Focus or CloseRequest.
+// Events arrive on Window.Events.
 type Event interface{ isEvent() }
 
 // MouseButton is a pointer button.
@@ -67,7 +68,48 @@ type Focus struct{ Focused bool }
 // the compositor). The window stays open until Window.Close.
 type CloseRequest struct{}
 
+// DragPhase is where a Drag is in its gesture.
+type DragPhase uint8
+
+const (
+	DragStart DragPhase = iota
+	DragMove
+	DragEnd
+)
+
+// Drag reports a pointer drag that started on a Draggable element.
+// Positions are logical pixels relative to the element's top left; DX and
+// DY are the distance from where the drag started.
+type Drag struct {
+	ID     string
+	Phase  DragPhase
+	X, Y   float32
+	DX, DY float32
+}
+
+// TextChanged reports a TextInput's new text after an edit.
+type TextChanged struct {
+	ID   string
+	Text string
+}
+
+// Submit reports Enter in a TextInput.
+type Submit struct {
+	ID   string
+	Text string
+}
+
+// SplitChanged reports a Split's new ratio after its divider is dragged.
+type SplitChanged struct {
+	ID    string
+	Ratio float32
+}
+
 func (Click) isEvent()        {}
+func (Drag) isEvent()         {}
+func (TextChanged) isEvent()  {}
+func (Submit) isEvent()       {}
+func (SplitChanged) isEvent() {}
 func (KeyPress) isEvent()     {}
 func (Resize) isEvent()       {}
 func (Focus) isEvent()        {}

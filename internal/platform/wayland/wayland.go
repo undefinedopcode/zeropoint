@@ -72,6 +72,28 @@ func (d *Display) Close() {
 	}
 }
 
+// SetClipboard puts text on the clipboard.
+func (d *Display) SetClipboard(text string) {
+	cs := C.CString(text)
+	C.gp_set_clipboard(d.d, cs, C.int(len(text)))
+	C.free(unsafe.Pointer(cs))
+}
+
+// Clipboard is the clipboard's text, if any. It may block briefly while
+// another application sends it.
+func (d *Display) Clipboard() (string, bool) {
+	var n C.int
+	p := C.gp_get_clipboard(d.d, &n)
+	if p == nil {
+		return "", false
+	}
+	defer C.free(unsafe.Pointer(p))
+	return C.GoStringN(p, n), true
+}
+
+// Mods are the keyboard modifiers currently held.
+func (d *Display) Mods() uint32 { return d.mods }
+
 // FractionalScaling reports whether the compositor supports fractional
 // scales (otherwise scales are whole numbers).
 func (d *Display) FractionalScaling() bool { return C.gp_has_fractional_scale(d.d) != 0 }

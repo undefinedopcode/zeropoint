@@ -1,16 +1,20 @@
 package gopu
 
-// Widgets are plain functions returning styled elements; anything they
-// do, app code can do too.
+import "time"
+
+// Widgets are functions returning styled elements. Most are plain
+// compositions app code could write itself; Split, Scroll, Stack and
+// TextInput also carry behavior the toolkit implements.
 
 // Button is a labelled push button reporting Click{ID: id}.
 func Button(t *Theme, id, label string) *El {
-	return Row(Text(label)).ID(id).
+	return Row(Text(label)).ID(id).Focusable().
 		Padding(5, 12).Radius(t.ControlRadius).
 		Bg(t.Surface).Border(1, t.Border).Justify(Center).Align(Center).
 		Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.08) }).
-		Active(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.16) })
+		Active(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.16) }).
+		Focused(func(s *Style) { s.BorderColor = t.Accent })
 }
 
 // PrimaryButton is a Button in the accent color.
@@ -18,7 +22,8 @@ func PrimaryButton(t *Theme, id, label string) *El {
 	return Button(t, id, label).Bg(t.Accent).Border(1, t.Accent.Mix(Hex("#ffffff"), 0.15)).
 		Fg(Hex("#ffffff")).
 		Hover(func(s *Style) { s.Background = t.Accent.Mix(Hex("#ffffff"), 0.12) }).
-		Active(func(s *Style) { s.Background = t.Accent.Mix(Hex("#000000"), 0.12) })
+		Active(func(s *Style) { s.Background = t.Accent.Mix(Hex("#000000"), 0.12) }).
+		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) })
 }
 
 // IconButton is a small square button showing a symbol.
@@ -29,3 +34,86 @@ func IconButton(t *Theme, id, symbol string) *El {
 		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
 		Active(func(s *Style) { s.Background = t.Pressed })
 }
+
+// Split shows a and b side by side (or stacked, if vertical) with a
+// draggable divider between them. ratio (0..1) is a's share of the space;
+// after a drag, the toolkit keeps the new ratio and reports it in a
+// SplitChanged event. Passing a different ratio later moves the divider.
+func Split(t *Theme, id string, vertical bool, ratio float32, a, b *El) *El {
+	pane := func(e *El) *El {
+		c := *e // a copy: the app's El is left alone
+		c.style.Grow = max(c.style.Grow, 1)
+		return box(true, []*El{&c}).Basis(Px(0)).MinW(Px(0)).MinH(Px(0))
+	}
+	div := Col().Fg(t.Border).Transition(t.Transition).Shrink(0).
+		Hover(func(s *Style) { s.Foreground = t.Accent }).
+		Active(func(s *Style) { s.Foreground = t.Accent })
+	div.role = roleDivider
+	if vertical {
+		div.H(Px(7)).Cursor(CursorResizeRow)
+	} else {
+		div.W(Px(7)).Cursor(CursorResizeCol)
+	}
+	e := box(vertical, []*El{pane(a), div, pane(b)}).ID(id)
+	e.role = roleSplit
+	e.ratio = max(0, min(ratio, 1))
+	return e
+}
+
+// Scroll is a column that scrolls when its children don't fit, with an
+// overlay scrollbar that shows while the pointer is over it. Give it a
+// bounded size (Grow in a sized parent, or H).
+func Scroll(kids ...*El) *El {
+	inner := Col(kids...).Shrink(0)
+	e := Col(inner).MinH(Px(0)).MinW(Px(0))
+	e.role = roleScroll
+	return e
+}
+
+// Stack layers its children on top of each other, each filling the stack
+// (or placed with Self). Later children are drawn over earlier ones.
+func Stack(kids ...*El) *El {
+	e := box(false, kids).MinW(Px(0)).MinH(Px(0))
+	e.role = roleStack
+	return e
+}
+
+// Modal is a dialog over a dimmed backdrop, for the last layer of a
+// Stack. Keep it in the tree and toggle open, so it fades and slides in
+// and out. Clicks on the backdrop are reported as Click{ID: id} (to close
+// it); keyboard focus stays inside the dialog while it's open.
+func Modal(t *Theme, id string, open bool, dialog *El) *El {
+	const d = 180 * time.Millisecond
+	ty, op := float32(0), float32(1)
+	if !open {
+		ty, op = 14, 0
+	}
+	box := Col(dialog).Bg(t.Surface).Border(1, t.Border).Radius(12).Padding(20).Gap(12).
+		Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)}).
+		BlockClicks().TrapFocus(open).Translate(0, ty).Transition(d).
+		Enter(func(s *Style) { s.TranslateY = 14 })
+	return Col(box).ID(id).Justify(Center).Align(Center).
+		Bg(Hex("#000000").WithAlpha(0.45)).Opacity(op).Inert(!open).Transition(d).
+		Enter(func(s *Style) { s.Opacity = 0 })
+}
+
+// TextInput is a single-line text field. As the user edits, the toolkit
+// keeps the text and reports it in TextChanged events, and Enter sends
+// Submit. The value replaces the text when it differs from the value
+// passed last time: an app that keeps the text from TextChanged and passes
+// it back can clear the field by passing "" (echoes, even late ones, never
+// clobber typing). An app that always passes the same value never resets
+// the field.
+func TextInput(t *Theme, id, value string) *El {
+	e := Row().ID(id).Focusable().W(Px(220)).
+		Padding(6, 9).Radius(t.ControlRadius).Bg(t.Window.Mix(Hex("#000000"), 0.15)).Border(1, t.Border).
+		Cursor(CursorText).Transition(t.Transition).
+		Hover(func(s *Style) { s.BorderColor = t.Border.Mix(Hex("#ffffff"), 0.15) }).
+		Focused(func(s *Style) { s.BorderColor = t.Accent })
+	e.role = roleInput
+	e.value = value
+	return e
+}
+
+// Placeholder is shown, dimmed, while a TextInput is empty.
+func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }

@@ -1,6 +1,7 @@
-// gopu-demo is the first milestone's showcase: gopu-drawn window chrome,
-// a sidebar, a toolbar and split panes in the style of a terminal
-// multiplexer, with hover transitions and events on a channel.
+// gopu-demo shows off the toolkit in the style of a terminal multiplexer:
+// gopu-drawn window chrome with a toolbar in the title bar, a scrolling
+// sidebar, draggable split panes, and a modal dialog with a text input,
+// all driven by events on a channel.
 //
 //	go run ./cmd/gopu-demo
 package main
@@ -16,44 +17,54 @@ import (
 
 var t = &gopu.DarkTheme
 
+type session struct{ id, title, sub string }
+
 type state struct {
-	selected string
-	clicks   int
-	lastKey  string
-	size     string
-	splitV   bool
+	sessions  []session
+	selected  string
+	lastEvent string
+	size      string
+	splitV    bool
+	modalOpen bool
+	draft     string
 }
 
-var sessions = []struct{ id, title, sub string }{
-	{"s1", "april@ninjakittylx:~", "~ · 3 panes"},
-	{"s2", "april@ninjakittylx:~", "~"},
-	{"s3", "Window 30fdace4", "brisk-drake"},
+func newState() *state {
+	s := &state{selected: "s1", lastEvent: "—"}
+	hosts := []string{"ninjakittylx", "brisk-drake", "pallid-owl", "quiet-moth"}
+	for i := range 14 {
+		h := hosts[i%len(hosts)]
+		s.sessions = append(s.sessions, session{
+			id: fmt.Sprintf("s%d", i+1), title: "april@" + h + ":~",
+			sub: fmt.Sprintf("%s · %d panes", h, i%3+1),
+		})
+	}
+	return s
 }
 
 func sidebar(s *state) *gopu.El {
-	items := gopu.Col().Gap(4)
-	for _, it := range sessions {
-		sel := it.id == s.selected
+	items := make([]*gopu.El, 0, len(s.sessions))
+	for _, it := range s.sessions {
 		card := gopu.Row(
-			gopu.Col().W(gopu.Px(44)).H(gopu.Px(30)).Radius(4).Bg(t.Titlebar).Border(1, t.Border),
+			gopu.Col().W(gopu.Px(44)).H(gopu.Px(30)).Radius(4).Bg(t.Titlebar).Border(1, t.Border).Shrink(0),
 			gopu.Col(
 				gopu.Text(it.title).Bold(),
 				gopu.Text(it.sub).Fg(t.TextDim).Size(11),
 			).Gap(2),
-		).ID(it.id).Key(it.id).Gap(10).Padding(8).Radius(8).Align(gopu.Center).
+		).ID(it.id).Key(it.id).Focusable().Gap(10).Padding(8).Radius(8).Align(gopu.Center).Shrink(0).
 			Border(1.5, gopu.Transparent).Cursor(gopu.CursorPointer).Transition(150 * time.Millisecond).
-			Hover(func(st *gopu.Style) { st.Background = t.Hover })
-		if sel {
+			Hover(func(st *gopu.Style) { st.Background = t.Hover }).
+			Focused(func(st *gopu.Style) { st.BorderColor = t.Accent.WithAlpha(0.5) })
+		if it.id == s.selected {
 			card.Bg(t.Accent.WithAlpha(0.14)).Border(1.5, t.Accent)
 		}
-		items.Kids(card)
+		items = append(items, card)
 	}
 	return gopu.Col(
-		gopu.Row(gopu.Text("○ Default •").Bold()).Justify(gopu.Center).Padding(8),
+		gopu.Row(gopu.Text("○ Default •").Bold()).Justify(gopu.Center).Padding(8).Shrink(0),
 		gopu.Text("LOCAL").Size(10).Fg(t.TextDim).Bold().Margin(4, 6),
-		items,
-		gopu.Spacer(),
-		gopu.Row(gopu.Text("+ New Tab")).ID("new-tab").Justify(gopu.Center).Padding(8).Radius(6).
+		gopu.Scroll(gopu.Col(items...).Gap(4).Padding(0, 2)).Grow(1),
+		gopu.Row(gopu.Text("+ New Tab")).ID("new-tab").Justify(gopu.Center).Padding(8).Radius(6).Shrink(0).
 			Cursor(gopu.CursorPointer).Transition(t.Transition).
 			Hover(func(st *gopu.Style) { st.Background = t.Hover }),
 	).W(gopu.Px(250)).Shrink(0).Padding(10).Gap(6).Bg(t.Titlebar.Mix(t.Window, 0.5))
@@ -61,17 +72,12 @@ func sidebar(s *state) *gopu.El {
 
 func toolbar(s *state) *gopu.El {
 	return gopu.Row(
-		gopu.IconButton(t, "add", "+"),
+		gopu.IconButton(t, "new-tab", "+"),
 		gopu.IconButton(t, "split-v", "◫"),
 		gopu.IconButton(t, "split-h", "⊟"),
-		gopu.IconButton(t, "search", "⌕"),
 		gopu.Col().W(gopu.Px(1)).H(gopu.Px(18)).Bg(t.Border).Margin(0, 6),
-		gopu.PrimaryButton(t, "count", fmt.Sprintf("Clicked %d", s.clicks)),
-		gopu.Button(t, "reset", "Reset"),
-		gopu.Spacer(),
 		gopu.Text(s.size).Fg(t.TextDim).Size(12),
-	).Gap(4).Padding(6, 10).Align(gopu.Center).Shrink(0).
-		Bg(t.Titlebar).Border(0, t.Border)
+	).Gap(2).Align(gopu.Center)
 }
 
 func pane(id, title string, lines []string) *gopu.El {
@@ -80,46 +86,57 @@ func pane(id, title string, lines []string) *gopu.El {
 		gopu.Spacer(),
 		gopu.IconButton(t, id+":close", "✕").H(gopu.Px(18)).W(gopu.Px(22)),
 	).Padding(2, 4, 2, 8).Align(gopu.Center).Shrink(0).Bg(t.Titlebar)
-	body := gopu.Text(strings.Join(lines, "\n")).Mono().Size(13).Padding(6, 10)
-	return gopu.Col(header, body).Key(id).Grow(1).Basis(gopu.Px(0)).
+	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Mono().Size(13).Padding(6, 10)).Grow(1)
+	return gopu.Col(header, body).Key(id).
 		Bg(gopu.Hex("#1f232b")).Border(1, t.Border).Radius(8).Clip().
 		Transition(t.Transition).
 		Hover(func(st *gopu.Style) { st.BorderColor = t.Accent.WithAlpha(0.6) })
 }
 
-var helpLines = []string{
-	"gopu — a GPU toolkit for Go",
-	"",
-	"Server:",
-	"  server       Manage the server",
-	"  config       Work with the config file",
-	"  keymap       Show what each key does",
-	"",
-	"Options:",
-	"  -h, --help       help for gopu",
-	"  -v, --verbose    increase verbosity",
+func helpLines() []string {
+	lines := []string{"gopu — a GPU toolkit for Go", "", "Commands:"}
+	for _, c := range []string{"server", "config", "keymap", "login", "home", "hosts", "whoami", "completion", "terminfo", "skill", "help", "version"} {
+		lines = append(lines, fmt.Sprintf("  %-12s %s", c, "does something with "+c))
+	}
+	lines = append(lines, "", "Options:", "  -h, --help       help for gopu", "  -v, --verbose    increase verbosity", "", "(this pane scrolls)")
+	return lines
+}
+
+func dialog(s *state) *gopu.El {
+	return gopu.Col(
+		gopu.Text("New tab").Size(16).Bold(),
+		gopu.Text("Give the tab a name. Enter creates it, Escape cancels.").Fg(t.TextDim),
+		gopu.TextInput(t, "tab-name", s.draft).Placeholder("e.g. build server").W(gopu.Px(320)),
+		gopu.Row(
+			gopu.Spacer(),
+			gopu.Button(t, "cancel", "Cancel"),
+			gopu.PrimaryButton(t, "create", "Create"),
+		).Gap(8),
+	).Gap(12)
 }
 
 func view(s *state) *gopu.El {
-	top := pane("p1", "zsh · ~", helpLines)
+	top := pane("p1", "zsh · ~", helpLines())
 	left := pane("p2", "micro · ~", []string{"1 package main", "2", "3 func main() {", "4     println(\"hi\")", "5 }"})
 	right := pane("p3", "vim · ~", []string{"~", "~", "~      VIM - Vi IMproved", "~", "~   version 9.2"})
+	bottom := gopu.Split(t, "split-bottom", false, 0.5, left, right)
 	var panes *gopu.El
 	if s.splitV {
-		panes = gopu.Row(top, left, right).Gap(8)
+		panes = gopu.Split(t, "split-main-v", false, 0.4, top, bottom)
 	} else {
-		panes = gopu.Col(top, gopu.Row(left, right).Gap(8).Grow(1).Basis(gopu.Px(0))).Gap(8)
+		panes = gopu.Split(t, "split-main", true, 0.55, top, bottom)
 	}
 	status := gopu.Row(
 		gopu.Text("april@ninjakittylx:~").Size(12),
 		gopu.Spacer(),
-		gopu.Text("last key: "+s.lastKey).Size(12).Fg(t.TextDim),
+		gopu.Text(s.lastEvent).Size(12).Fg(t.TextDim),
 	).Padding(4, 12).Shrink(0).Bg(t.Titlebar)
-	return gopu.Col(
-		toolbar(s),
+	main := gopu.Col(
 		gopu.Row(sidebar(s), panes.Grow(1).Padding(8)).Grow(1).Basis(gopu.Px(0)),
 		status,
 	)
+	return gopu.Stack(main, gopu.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
+		Titlebar(toolbar(s))
 }
 
 func main() {
@@ -132,7 +149,16 @@ func main() {
 		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360,
 	})
 	go func() {
-		s := &state{selected: "s1", lastKey: "—"}
+		s := newState()
+		create := func() {
+			name := strings.TrimSpace(s.draft)
+			if name == "" {
+				name = fmt.Sprintf("tab %d", len(s.sessions)+1)
+			}
+			id := fmt.Sprintf("s%d", len(s.sessions)+1)
+			s.sessions = append(s.sessions, session{id: id, title: name, sub: "new"})
+			s.selected, s.modalOpen, s.draft = id, false, ""
+		}
 		for {
 			win.Show(view(s))
 			ev, ok := <-win.Events()
@@ -141,24 +167,33 @@ func main() {
 			}
 			switch ev := ev.(type) {
 			case gopu.Click:
-				switch ev.ID {
-				case "count":
-					s.clicks++
-				case "reset":
-					s.clicks = 0
-				case "split-v":
+				s.lastEvent = "click " + ev.ID
+				switch {
+				case ev.ID == "new-tab":
+					s.modalOpen = true
+				case ev.ID == "cancel" || ev.ID == "modal-backdrop":
+					s.modalOpen = false
+				case ev.ID == "create":
+					create()
+				case ev.ID == "split-v":
 					s.splitV = true
-				case "split-h":
+				case ev.ID == "split-h":
 					s.splitV = false
-				case "s1", "s2", "s3":
+				case strings.HasPrefix(ev.ID, "s"):
 					s.selected = ev.ID
 				}
+			case gopu.TextChanged:
+				s.draft = ev.Text
+			case gopu.Submit:
+				create()
+			case gopu.SplitChanged:
+				s.lastEvent = fmt.Sprintf("%s → %.2f", ev.ID, ev.Ratio)
 			case gopu.KeyPress:
-				if ev.Key == gopu.KeyEscape {
-					win.Close()
+				if ev.Key == gopu.KeyEscape && s.modalOpen {
+					s.modalOpen = false
 					continue
 				}
-				s.lastKey = fmt.Sprintf("%q (keysym %#x)", ev.Text, uint32(ev.Key))
+				s.lastEvent = fmt.Sprintf("key %q (%#x)", ev.Text, uint32(ev.Key))
 			case gopu.Resize:
 				s.size = fmt.Sprintf("%.0f × %.0f", ev.W, ev.H)
 			case gopu.CloseRequest:

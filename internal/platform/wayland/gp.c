@@ -1,6 +1,7 @@
 // gp.c: see gp.h.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +66,13 @@ struct gp_display {
 	struct wp_fractional_scale_manager_v1 *fractional_manager;
 	struct wp_cursor_shape_manager_v1 *cursor_manager;
 	struct wp_cursor_shape_device_v1 *cursor_device;
+	struct wl_data_device_manager *data_manager;
+	struct wl_data_device *data_device;
+	struct wl_data_offer *selection_offer; // the clipboard, when another client owns it
+	struct wl_data_offer *dnd_offer;
+	struct wl_data_source *source; // the clipboard, when we own it
+	char *source_text;
+	int source_len;
 
 	struct xkb_context *xkb;
 	struct xkb_keymap *keymap;
@@ -424,6 +432,165 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
 static void seat_name(void *data, struct wl_seat *seat, const char *name) {}
 static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
 
+// ------------------------------------------------------------- clipboard --
+
+typedef struct {
+	int utf8, plain;
+} offer_info;
+
+static const char *text_mimes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"};
+
+static void offer_offer(void *data, struct wl_data_offer *o, const char *mime) {
+	offer_info *info = data;
+	if (strcmp(mime, "text/plain;charset=utf-8") == 0 || strcmp(mime, "UTF8_STRING") == 0) {
+		info->utf8 = 1;
+	} else if (strcmp(mime, "text/plain") == 0 || strcmp(mime, "TEXT") == 0 || strcmp(mime, "STRING") == 0) {
+		info->plain = 1;
+	}
+}
+static void offer_actions(void *data, struct wl_data_offer *o, uint32_t actions) {}
+static void offer_action(void *data, struct wl_data_offer *o, uint32_t action) {}
+static const struct wl_data_offer_listener offer_listener = {
+    .offer = offer_offer, .source_actions = offer_actions, .action = offer_action};
+
+static void destroy_offer(struct wl_data_offer *o) {
+	if (o) {
+		free(wl_data_offer_get_user_data(o));
+		wl_data_offer_destroy(o);
+	}
+}
+
+static void device_data_offer(void *data, struct wl_data_device *dev, struct wl_data_offer *o) {
+	wl_data_offer_add_listener(o, &offer_listener, calloc(1, sizeof(offer_info)));
+}
+static void device_enter(void *data, struct wl_data_device *dev, uint32_t serial, struct wl_surface *s,
+                         wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
+	gp_display *d = data;
+	destroy_offer(d->dnd_offer);
+	d->dnd_offer = o; // drag and drop isn't supported yet: never accepted
+}
+static void device_leave(void *data, struct wl_data_device *dev) {
+	gp_display *d = data;
+	destroy_offer(d->dnd_offer);
+	d->dnd_offer = NULL;
+}
+static void device_motion(void *data, struct wl_data_device *dev, uint32_t time, wl_fixed_t x, wl_fixed_t y) {}
+static void device_drop(void *data, struct wl_data_device *dev) {}
+static void device_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *o) {
+	gp_display *d = data;
+	if (d->selection_offer != o) {
+		destroy_offer(d->selection_offer);
+	}
+	d->selection_offer = o;
+}
+static const struct wl_data_device_listener device_listener = {
+    .data_offer = device_data_offer, .enter = device_enter, .leave = device_leave,
+    .motion = device_motion, .drop = device_drop, .selection = device_selection};
+
+static void source_target(void *data, struct wl_data_source *s, const char *mime) {}
+static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
+	gp_display *d = data;
+	int off = 0;
+	while (off < d->source_len) {
+		ssize_t n = write(fd, d->source_text + off, d->source_len - off);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) break;
+		off += n;
+	}
+	close(fd);
+}
+static void clear_source(gp_display *d) {
+	if (d->source) wl_data_source_destroy(d->source);
+	d->source = NULL;
+	free(d->source_text);
+	d->source_text = NULL;
+	d->source_len = 0;
+}
+static void source_cancelled(void *data, struct wl_data_source *s) {
+	gp_display *d = data;
+	if (d->source == s) {
+		clear_source(d);
+	} else {
+		wl_data_source_destroy(s);
+	}
+}
+static void source_dnd_drop(void *data, struct wl_data_source *s) {}
+static void source_dnd_finished(void *data, struct wl_data_source *s) {}
+static void source_action(void *data, struct wl_data_source *s, uint32_t a) {}
+static const struct wl_data_source_listener source_listener = {
+    .target = source_target, .send = source_send, .cancelled = source_cancelled,
+    .dnd_drop_performed = source_dnd_drop, .dnd_finished = source_dnd_finished, .action = source_action};
+
+static void setup_data_device(gp_display *d) {
+	if (d->data_manager && d->seat && !d->data_device) {
+		d->data_device = wl_data_device_manager_get_data_device(d->data_manager, d->seat);
+		wl_data_device_add_listener(d->data_device, &device_listener, d);
+	}
+}
+
+void gp_set_clipboard(gp_display *d, const char *text, int len) {
+	if (!d->data_device) {
+		return;
+	}
+	clear_source(d);
+	d->source_text = malloc(len > 0 ? len : 1);
+	memcpy(d->source_text, text, len);
+	d->source_len = len;
+	d->source = wl_data_device_manager_create_data_source(d->data_manager);
+	wl_data_source_add_listener(d->source, &source_listener, d);
+	for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
+		wl_data_source_offer(d->source, text_mimes[i]);
+	}
+	wl_data_device_set_selection(d->data_device, d->source, d->input_serial);
+	wl_display_flush(d->display);
+}
+
+char *gp_get_clipboard(gp_display *d, int *len) {
+	*len = 0;
+	if (d->source) { // ours: no need to ask the compositor
+		char *out = malloc(d->source_len + 1);
+		memcpy(out, d->source_text, d->source_len);
+		out[d->source_len] = 0;
+		*len = d->source_len;
+		return out;
+	}
+	if (!d->selection_offer) {
+		return NULL;
+	}
+	offer_info *info = wl_data_offer_get_user_data(d->selection_offer);
+	const char *mime = info->utf8 ? "text/plain;charset=utf-8" : info->plain ? "text/plain" : NULL;
+	if (!mime) {
+		return NULL;
+	}
+	int fds[2];
+	if (pipe2(fds, O_CLOEXEC) < 0) {
+		return NULL;
+	}
+	wl_data_offer_receive(d->selection_offer, mime, fds[1]);
+	close(fds[1]);
+	wl_display_flush(d->display);
+	int cap = 4096, n = 0;
+	char *out = malloc(cap);
+	for (;;) {
+		struct pollfd p = {.fd = fds[0], .events = POLLIN};
+		int r = poll(&p, 1, 1000);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) break; // the other client is stuck: give up
+		if (n + 4096 > cap) {
+			cap *= 2;
+			out = realloc(out, cap);
+		}
+		ssize_t got = read(fds[0], out + n, cap - n - 1);
+		if (got < 0 && errno == EINTR) continue;
+		if (got <= 0) break;
+		n += got;
+	}
+	close(fds[0]);
+	out[n] = 0;
+	*len = n;
+	return out;
+}
+
 // -------------------------------------------------------------- registry --
 
 static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
@@ -443,6 +610,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
 	} else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
 		d->fractional_manager = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+	} else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+		d->data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, MIN(version, 3));
 	} else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
 		d->cursor_manager = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
 	}
@@ -501,6 +670,7 @@ gp_display *gp_open(char *err, int errlen) {
 	wl_registry_add_listener(d->registry, &registry_listener, d);
 	wl_display_roundtrip(d->display); // globals
 	wl_display_roundtrip(d->display); // seat capabilities, keymap
+	setup_data_device(d);
 	// The seat may have been announced before the cursor shape manager.
 	if (d->pointer && d->cursor_manager && !d->cursor_device) {
 		d->cursor_device = wp_cursor_shape_manager_v1_get_pointer(d->cursor_manager, d->pointer);
@@ -529,6 +699,11 @@ void gp_close(gp_display *d) {
 		}
 		eglTerminate(d->egl);
 	}
+	clear_source(d);
+	destroy_offer(d->selection_offer);
+	destroy_offer(d->dnd_offer);
+	if (d->data_device) wl_data_device_release(d->data_device);
+	if (d->data_manager) wl_data_device_manager_destroy(d->data_manager);
 	if (d->cursor_device) wp_cursor_shape_device_v1_destroy(d->cursor_device);
 	if (d->cursor_manager) wp_cursor_shape_manager_v1_destroy(d->cursor_manager);
 	if (d->fractional_manager) wp_fractional_scale_manager_v1_destroy(d->fractional_manager);

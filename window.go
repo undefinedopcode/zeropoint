@@ -3,14 +3,12 @@ package gopu
 import (
 	"log"
 	"math"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/undefinedopcode/gopu/internal/gpu/gles"
 	"github.com/undefinedopcode/gopu/internal/layout"
 	"github.com/undefinedopcode/gopu/internal/platform"
-	"github.com/undefinedopcode/gopu/internal/platform/wayland"
 	"github.com/undefinedopcode/gopu/internal/render"
 )
 
@@ -52,7 +50,7 @@ type Window struct {
 	closing    bool
 
 	// Event loop state.
-	native      *wayland.Window
+	native      platform.Window
 	content     *El
 	tree        *node
 	configured  bool
@@ -82,6 +80,13 @@ type Window struct {
 	sentW       float32 // the last Resize sent
 	sentH       float32
 	sentSize    bool
+
+	focus         *node
+	lastScope     *node // the focus trap last seen, to notice new ones
+	drag          dragState
+	blinkStart    time.Time // caret blink phase origin: reset on activity
+	wakeAt        time.Time // redraw then (caret blink), if set
+	windowFocused bool
 }
 
 // Events delivers what happens in the window. It is closed after the
@@ -95,7 +100,7 @@ func (w *Window) Show(root *El) {
 	w.mu.Lock()
 	w.pending, w.hasPending = root, true
 	w.mu.Unlock()
-	w.app.disp.Wake()
+	w.app.sys.Wake()
 }
 
 // SetTitle changes the window's title.
@@ -103,7 +108,7 @@ func (w *Window) SetTitle(title string) {
 	w.mu.Lock()
 	w.title, w.titleDirty = title, true
 	w.mu.Unlock()
-	w.app.disp.Wake()
+	w.app.sys.Wake()
 }
 
 // Close closes the window; Events is closed once it is gone.
@@ -111,7 +116,7 @@ func (w *Window) Close() {
 	w.mu.Lock()
 	w.closing = true
 	w.mu.Unlock()
-	w.app.disp.Wake()
+	w.app.sys.Wake()
 }
 
 func (w *Window) emit(e Event) {
@@ -131,13 +136,14 @@ func (w *Window) emit(e Event) {
 // ----------------------------------------------------------- lifecycle --
 
 func (w *Window) open() error {
-	nw, err := w.app.disp.NewWindow(int(w.opts.Width), int(w.opts.Height), w.opts.AppID)
+	disp := w.app.disp
+	nw, err := disp.NewWindow(int(w.opts.Width), int(w.opts.Height), w.opts.AppID)
 	if err != nil {
 		return err
 	}
 	w.native = nw
 	w.width, w.height = int(w.opts.Width), int(w.opts.Height)
-	w.intScale = !w.app.disp.FractionalScaling()
+	w.intScale = !disp.FractionalScaling()
 	if w.opts.ServerDecorations {
 		nw.RequestDecorations(platform.DecorationServer)
 	} else {
@@ -203,6 +209,14 @@ func (w *Window) chrome() *El {
 	t := w.theme
 	content := *w.content // a shallow copy, so the app's tree is untouched
 	content.style.Grow = max(content.style.Grow, 1)
+	// The content fits the window, however much it holds (CSS's
+	// min-height: 0 on a flex item).
+	if content.style.MinH == Auto {
+		content.style.MinH = Px(0)
+	}
+	if content.style.MinW == Auto {
+		content.style.MinW = Px(0)
+	}
 	if !w.csd() {
 		return Col(&content).Key("root")
 	}
@@ -218,9 +232,15 @@ func (w *Window) chrome() *El {
 	if w.state&platform.StateMaximized != 0 {
 		maxSymbol = "❐"
 	}
+	middle := Spacer()
+	if tb := w.content.titlebar; tb != nil {
+		c := *tb
+		c.style.Grow = max(c.style.Grow, 1)
+		middle = &c
+	}
 	titlebar := Row(
-		Text(title).Fg(titleFg).Transition(t.Transition),
-		Spacer(),
+		Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0),
+		middle,
 		IconButton(t, "gopu:minimize", "—"),
 		IconButton(t, "gopu:maximize", maxSymbol),
 		IconButton(t, "gopu:close", "✕").Hover(func(s *Style) {
@@ -286,224 +306,21 @@ var edgeCursors = map[int]platform.Cursor{
 }
 
 var cursors = [...]platform.Cursor{
-	CursorDefault: platform.CursorDefault,
-	CursorPointer: platform.CursorPointer,
-	CursorText:    platform.CursorText,
-	CursorMove:    platform.CursorMove,
-}
-
-// ------------------------------------------------------------- events --
-
-func (w *Window) handle(e platform.Event) {
-	switch e := e.(type) {
-	case platform.ConfigureEvent:
-		if e.W > 0 {
-			w.width = e.W
-		}
-		if e.H > 0 {
-			w.height = e.H
-		}
-		if e.State != w.state || e.Decoration != w.decoration {
-			w.treeDirty = true
-		}
-		w.state, w.decoration = e.State, e.Decoration
-		w.serial = e.Serial
-		w.configured, w.needRender, w.styleDirty = true, true, true
-		if cw, ch := w.contentSize(); !w.sentSize || cw != w.sentW || ch != w.sentH {
-			w.emit(Resize{W: cw, H: ch})
-			w.sentW, w.sentH, w.sentSize = cw, ch, true
-		}
-	case platform.ScaleEvent:
-		if e.Scale > 0 && e.Scale != w.scale {
-			w.scale = e.Scale
-			w.styleDirty, w.needRender = true, true
-		}
-	case platform.FrameEvent:
-		w.frameWait = false
-	case platform.CloseEvent:
-		w.emit(CloseRequest{})
-	case platform.FocusEvent:
-		w.emit(Focus{Focused: e.Focused})
-	case platform.KeyEvent:
-		if e.Pressed {
-			w.emit(KeyPress{Key: Key(e.Keysym), Text: e.Text, Mods: Mods(e.Mods), Repeat: e.Repeat})
-		}
-	case platform.PointerEvent:
-		w.pointer(e)
-	}
-}
-
-func (w *Window) contentSize() (float32, float32) {
-	h := float32(w.height)
-	if w.csd() {
-		h -= titleHeight
-	}
-	return float32(w.width), h
-}
-
-func (w *Window) setHover(path []*node) {
-	changed := len(path) != len(w.hoverPath)
-	for i := 0; !changed && i < len(path); i++ {
-		changed = path[i] != w.hoverPath[i]
-	}
-	if !changed {
-		return
-	}
-	for _, n := range w.hoverPath {
-		n.hovered = false
-	}
-	for _, n := range path {
-		n.hovered = true
-	}
-	w.hoverPath = path
-	w.styleDirty = true
-}
-
-// target is the innermost node with an ID on the hover path.
-func (w *Window) target() *node {
-	for i := len(w.hoverPath) - 1; i >= 0; i-- {
-		if w.hoverPath[i].el.id != "" {
-			return w.hoverPath[i]
-		}
-	}
-	return nil
-}
-
-func (w *Window) updateCursor() {
-	if e := w.edgeAt(w.ptrX, w.ptrY); e != 0 {
-		w.native.SetCursor(edgeCursors[e])
-		return
-	}
-	for i := len(w.hoverPath) - 1; i >= 0; i-- {
-		if s := w.hoverPath[i].style; s.CursorOn {
-			w.native.SetCursor(cursors[s.Cursor])
-			return
-		}
-	}
-	w.native.SetCursor(platform.CursorDefault)
-}
-
-func (w *Window) rehover() {
-	if w.tree == nil || !w.ptrIn || w.edgeAt(w.ptrX, w.ptrY) != 0 {
-		w.setHover(nil)
-		return
-	}
-	w.setHover(w.tree.hitPath(w.ptrX*w.scale, w.ptrY*w.scale, nil))
-}
-
-func button(b uint32) MouseButton {
-	switch b {
-	case platform.ButtonRight:
-		return ButtonRight
-	case platform.ButtonMiddle:
-		return ButtonMiddle
-	}
-	return ButtonLeft
-}
-
-func (w *Window) setPressed(n *node) {
-	if w.pressed == n {
-		return
-	}
-	if w.pressed != nil {
-		w.pressed.active = false
-	}
-	if n != nil {
-		n.active = true
-	}
-	w.pressed = n
-	w.styleDirty = true
-}
-
-func (w *Window) pointer(e platform.PointerEvent) {
-	switch e.Kind {
-	case platform.PointerEnter, platform.PointerMove:
-		if e.Kind == platform.PointerEnter {
-			w.setPressed(nil) // a move or resize grab may have eaten the release
-		}
-		w.ptrIn, w.ptrX, w.ptrY = true, e.X, e.Y
-		w.rehover()
-		w.updateCursor()
-	case platform.PointerLeave:
-		w.ptrIn = false
-		w.setHover(nil)
-		w.setPressed(nil)
-	case platform.PointerPress:
-		if edge := w.edgeAt(w.ptrX, w.ptrY); edge != 0 && e.Button == platform.ButtonLeft {
-			w.native.StartResize(edge)
-			return
-		}
-		t := w.target()
-		if t == nil {
-			return
-		}
-		if t.el.id == "gopu:titlebar" {
-			w.titlebarPress(e.Button)
-			return
-		}
-		w.setPressed(t)
-	case platform.PointerRelease:
-		p := w.pressed
-		w.setPressed(nil)
-		if p == nil || p != w.target() {
-			return
-		}
-		w.click(p.el.id, button(e.Button))
-	}
-}
-
-func (w *Window) countClick(id string) int {
-	now := time.Now()
-	if id == w.lastClickID && now.Sub(w.lastClickAt) < 400*time.Millisecond {
-		w.clickCount++
-	} else {
-		w.clickCount = 1
-	}
-	w.lastClickID, w.lastClickAt = id, now
-	return w.clickCount
-}
-
-func (w *Window) titlebarPress(b uint32) {
-	switch b {
-	case platform.ButtonLeft:
-		if w.countClick("gopu:titlebar") == 2 {
-			w.toggleMaximized()
-			return
-		}
-		w.native.StartMove()
-	case platform.ButtonRight:
-		m := float32(w.margin())
-		w.native.ShowWindowMenu(int(w.ptrX-m), int(w.ptrY-m))
-	}
-}
-
-func (w *Window) toggleMaximized() {
-	w.native.SetMaximized(w.state&platform.StateMaximized == 0)
-}
-
-func (w *Window) click(id string, b MouseButton) {
-	if strings.HasPrefix(id, "gopu:") {
-		if b != ButtonLeft {
-			return
-		}
-		switch id {
-		case "gopu:minimize":
-			w.native.Minimize()
-		case "gopu:maximize":
-			w.toggleMaximized()
-		case "gopu:close":
-			w.emit(CloseRequest{})
-		}
-		return
-	}
-	w.emit(Click{ID: id, Button: b, Count: w.countClick(id)})
+	CursorDefault:   platform.CursorDefault,
+	CursorPointer:   platform.CursorPointer,
+	CursorText:      platform.CursorText,
+	CursorMove:      platform.CursorMove,
+	CursorResizeCol: platform.CursorResizeCol,
+	CursorResizeRow: platform.CursorResizeRow,
 }
 
 // ------------------------------------------------------------- render --
 
-func (w *Window) render() error {
+// paintFrame brings the tree up to date and paints it into w.list; it
+// returns what Present needs. It touches no GPU or native state, so tests
+// can drive it.
+func (w *Window) paintFrame(now time.Time) platform.Frame {
 	a := w.app
-	now := time.Now()
 	m := w.margin()
 	surfW, surfH := w.width+2*m, w.height+2*m
 	var bufW, bufH, intScale int
@@ -521,12 +338,20 @@ func (w *Window) render() error {
 	if w.treeDirty {
 		w.tree = reconcile(w.tree, w.chrome())
 		w.treeDirty, w.styleDirty = false, true
+		w.fixFocus()
 	}
-	ctx := &frameCtx{text: a.text, scale: scale, now: now}
+	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now}
+	w.wakeAt = time.Time{}
+	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {
+		const blink = 530 * time.Millisecond
+		phase := now.Sub(w.blinkStart) / blink
+		ctx.caretOn = phase%2 == 0
+		w.wakeAt = w.blinkStart.Add((phase + 1) * blink)
+	}
 	if w.styleDirty {
 		t := w.theme
 		w.tree.restyle(ctx, inherited{fg: t.Text, font: "sans-serif", size: t.FontSize})
-		root := w.tree.buildLayout(scale)
+		root := w.tree.buildLayout(scale, false)
 		root.Style.Size = [2]layout.Dimension{layout.Length(float32(bufW)), layout.Length(float32(bufH))}
 		layout.Compute(root, float32(bufW), float32(bufH))
 		w.styleDirty = false
@@ -542,23 +367,29 @@ func (w *Window) render() error {
 	if w.floating() {
 		in = [4]int{m - resizeBand, m - resizeBand, w.width + 2*resizeBand, w.height + 2*resizeBand}
 	}
-	err := w.native.Prepare(platform.Frame{
+	return platform.Frame{
 		Serial:   w.serial,
 		SurfaceW: surfW, SurfaceH: surfH,
 		BufferW: bufW, BufferH: bufH,
 		IntScale: intScale,
 		Geometry: [4]int{m, m, w.width, w.height},
 		Input:    in,
-	})
-	if err != nil {
+	}
+}
+
+func (w *Window) render() error {
+	a := w.app
+	f := w.paintFrame(time.Now())
+	if err := w.native.Prepare(f); err != nil {
 		return err
 	}
 	if a.renderer == nil {
+		var err error
 		if a.renderer, err = gles.New(); err != nil {
 			return err
 		}
 	}
-	a.renderer.Draw(&w.list, &a.text.Atlas, bufW, bufH)
+	a.renderer.Draw(&w.list, &a.text.Atlas, f.BufferW, f.BufferH)
 	if err := w.native.Present(); err != nil {
 		return err
 	}
