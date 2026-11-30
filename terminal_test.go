@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -29,6 +30,8 @@ type fakeTerm struct {
 	tracking     bool   // the program has the mouse
 	autoscroll   int    // what drags report
 	selection    string // what Selection returns
+	images       []TermImage
+	imageWake    time.Time
 }
 
 func (f *fakeTerm) Update(s *TermScreen) {
@@ -39,6 +42,7 @@ func (f *fakeTerm) Update(s *TermScreen) {
 	}
 	s.Fg, s.Bg, s.Title, s.Exited = f.fg, f.bg, f.title, f.exited
 	s.Cursor = TermCursor{X: 0, Y: 0, Visible: true}
+	s.Images, s.Wake = f.images, f.imageWake
 	if !f.dirty {
 		return
 	}
@@ -428,4 +432,48 @@ func TestTerminalMouse(t *testing.T) {
 		t.Fatalf("%d ticks after stopping; autoscroll %d", ticks(), h.w.drag.autoscroll)
 	}
 	h.release()
+}
+
+func TestTerminalImages(t *testing.T) {
+	h, ft := termHarness(t)
+	img := func(c byte) *ImageData { return NewImageRGBA(1, 1, []byte{c, 0, 0, 255}) }
+	under, mid, over := img(1), img(2), img(3)
+	ft.images = []TermImage{
+		{Image: under, SrcW: 1, SrcH: 1, X: 0, Y: 0, W: 20, H: 20, Layer: TermImageBelowBackground},
+		{Image: mid, SrcW: 1, SrcH: 1, X: 10, Y: 5, W: 20, H: 20, Layer: TermImageBelowText},
+		{Image: over, SrcW: 1, SrcH: 1, X: 0, Y: 0, W: 20, H: 20, Layer: TermImageAboveText},
+	}
+	ft.imageWake = h.now.Add(time.Hour + 50*time.Millisecond)
+	ft.write(0, "hi")
+	h.w.sync()
+	h.frame()
+
+	// Under the cells, then between their backgrounds and the text, then
+	// over it; placed from the grid's top left.
+	l := &h.w.list
+	var order []string
+	for _, b := range l.Batches {
+		switch b.Kind {
+		case render.KindImage:
+			im := l.Images[b.Start]
+			order = append(order, fmt.Sprint("img", im.Src.Pix[0]))
+			if im.Src.Pix[0] == 2 {
+				n := h.node("term")
+				if im.Rect.X != n.term.ox+10 || im.Rect.Y != n.term.oy+5 || im.Rect.W != 20 {
+					t.Fatalf("placed at %+v (grid at %v,%v)", im.Rect, n.term.ox, n.term.oy)
+				}
+			}
+		case render.KindGlyph:
+			if len(order) == 0 || order[len(order)-1] != "text" {
+				order = append(order, "text")
+			}
+		}
+	}
+	if got := strings.Join(order, " "); !strings.Contains(got, "img1 img2 text img3") {
+		t.Fatalf("order %q", got)
+	}
+	// An animation's next frame wakes the window.
+	if h.w.wakeAt.IsZero() || h.w.wakeAt.After(ft.imageWake) {
+		t.Fatalf("wake %v, want by %v", h.w.wakeAt, ft.imageWake)
+	}
 }

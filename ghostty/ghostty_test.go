@@ -3,6 +3,11 @@
 package ghostty
 
 import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -274,4 +279,37 @@ func (t *Terminal) trackingNow() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.tracking()
+}
+
+func TestKittyImage(t *testing.T) {
+	// A 2×2 RGB image (red, green / blue, white) over 4×2 cells (the cursor moves down past it), then a
+	// 1×1 PNG with half alpha.
+	rgb := base64.StdEncoding.EncodeToString([]byte{255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255})
+	var buf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	img.Pix = []byte{200, 100, 50, 128}
+	png.Encode(&buf, img)
+	pngData := base64.StdEncoding.EncodeToString(buf.Bytes())
+	script := fmt.Sprintf(`printf 'ab\033_Ga=T,i=7,f=24,s=2,v=2,c=4,r=2;%s\033\\'; printf '\n\n\n\033_Ga=T,i=8,f=100,z=-1;%s\033\\'; sleep 5`, rgb, pngData)
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", script}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 8, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "two images", func() bool { return len(s.Images) == 2 })
+	png1, rgb1 := s.Images[0], s.Images[1] // below the text (z < 0) first
+	if rgb1.Layer != zp.TermImageAboveText || rgb1.X != 16 || rgb1.Y != 0 || rgb1.W != 32 || rgb1.H != 32 || rgb1.SrcW != 2 {
+		t.Fatalf("rgb placement %+v", rgb1)
+	}
+	if w, h, pix := rgb1.Image.Pixels(); w != 2 || h != 2 || pix[0] != 255 || pix[3] != 255 || pix[5] != 255 || pix[12] != 255 {
+		t.Fatalf("rgb pixels %d×%d %v", w, h, pix)
+	}
+	if png1.Layer != zp.TermImageBelowText || png1.Y != 4*16 || png1.W != 1 {
+		t.Fatalf("png placement %+v", png1)
+	}
+	if _, _, pix := png1.Image.Pixels(); pix[3] != 128 || pix[0] != 100 { // premultiplied
+		t.Fatalf("png pixels %v", pix)
+	}
 }

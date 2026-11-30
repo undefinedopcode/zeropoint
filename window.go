@@ -494,3 +494,10 @@ func (w *Window) render() error {
 	w.rehover()
 	return nil
 }
+
+// wakeBy asks for a redraw no later than t.
+func (w *Window) wakeBy(t time.Time) {
+	if w.wakeAt.IsZero() || t.Before(w.wakeAt) {
+		w.wakeAt = t
+	}
+}

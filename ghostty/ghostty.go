@@ -33,6 +33,7 @@ type Options struct {
 // zeropoint.TermEngine.
 type Terminal struct {
 	mu     sync.Mutex
+	sized  chan struct{} // closed by the first Resize: the program starts
 	vt     *gt.Terminal
 	rs     *gt.RenderState
 	ri     *gt.RenderStateRowIterator
@@ -61,13 +62,19 @@ type Terminal struct {
 	cellW, cellH            float32
 	mouseX, mouseY          float32 // the pointer, for wheel reports
 	selecting               bool    // a left-button drag is selecting text
+
+	// Kitty graphics (kitty.go).
+	kg     *gt.KittyGraphics
+	imgs   *gt.RenderStateImageIterator
+	info   gt.RenderStateImageInfo
+	images map[uint32]*kittyImage
 }
 
 var _ zp.TermEngine = (*Terminal)(nil)
 
 // Start runs a program on a new terminal.
 func Start(o Options) (*Terminal, error) {
-	t := &Terminal{in: newWriter()}
+	t := &Terminal{in: newWriter(), sized: make(chan struct{})}
 	scroll := o.Scrollback
 	if scroll == 0 {
 		scroll = 10000
@@ -106,6 +113,7 @@ func Start(o Options) (*Terminal, error) {
 			t.gTick, err = gt.NewSelectionGestureEvent(gt.SelectionGestureEventTypeAutoscrollTick)
 			return
 		},
+		t.enableKitty,
 	} {
 		if err = step(); err != nil {
 			break
@@ -130,14 +138,49 @@ func Start(o Options) (*Terminal, error) {
 	}
 	t.cmd.Dir = o.Dir
 	t.cmd.Env = append(append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=zeropoint"), o.Env...)
-	t.pty, err = pty.StartWithSize(t.cmd, &pty.Winsize{Cols: 80, Rows: 24})
-	if err != nil {
+	if _, err := exec.LookPath(args[0]); err != nil {
 		t.free()
 		return nil, err
 	}
-	go t.in.run(t.pty)
-	go t.read()
+	go t.launch()
 	return t, nil
+}
+
+// launch starts the program once the terminal knows its size, cells and
+// pixels both (programs that draw images ask at once), or after a moment
+// if no Resize comes.
+func (t *Terminal) launch() {
+	select {
+	case <-t.sized:
+	case <-time.After(time.Second):
+	}
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	cols, rows := max(t.cols, 1), max(t.rows, 1)
+	if t.cols == 0 {
+		cols, rows = 80, 24
+	}
+	p, err := pty.StartWithSize(t.cmd, &pty.Winsize{
+		Cols: uint16(cols), Rows: uint16(rows),
+		X: uint16(min(float32(cols)*t.cellW, 65535)), Y: uint16(min(float32(rows)*t.cellH, 65535)),
+	})
+	if err != nil {
+		t.exited, t.code = true, 127
+		wake := t.wake
+		t.mu.Unlock()
+		t.in.close()
+		if wake != nil {
+			wake()
+		}
+		return
+	}
+	t.pty = p
+	t.mu.Unlock()
+	go t.in.run(p)
+	t.read()
 }
 
 // read feeds the program's output to the emulator until it ends.
@@ -194,12 +237,17 @@ func (t *Terminal) Close() {
 	if p := t.cmd.Process; p != nil && !t.exited {
 		syscall.Kill(-p.Pid, syscall.SIGHUP)
 	}
-	t.pty.Close()
+	if t.pty != nil {
+		t.pty.Close()
+	}
 	t.free()
 	t.mu.Unlock()
 }
 
 func (t *Terminal) free() {
+	if t.imgs != nil {
+		t.imgs.Close()
+	}
 	for _, e := range []*gt.SelectionGestureEvent{t.gPress, t.gDrag, t.gRelease, t.gTick} {
 		if e != nil {
 			e.Close()
@@ -257,6 +305,7 @@ func (t *Terminal) Update(s *zp.TermScreen) {
 	if t.closed {
 		return
 	}
+	s.Wake = t.advanceAnimations()
 	if err := t.rs.Update(t.vt); err != nil {
 		return
 	}
@@ -298,6 +347,7 @@ func (t *Terminal) Update(s *zp.TermScreen) {
 			s.Cursor.Color = color(colors.Cursor)
 		}
 	}
+	t.copyImages(s)
 	if dirty == gt.RenderStateDirtyFalse && !full {
 		return
 	}
@@ -401,6 +451,14 @@ func (t *Terminal) Resize(cols, rows int, cellW, cellH float32) {
 	}
 	t.vt.Resize(uint16(cols), uint16(rows), uint32(cellW), uint32(cellH))
 	t.cols, t.rows, t.cellW, t.cellH = cols, rows, cellW, cellH
+	if t.pty == nil { // not started yet
+		select {
+		case <-t.sized:
+		default:
+			close(t.sized)
+		}
+		return
+	}
 	pty.Setsize(t.pty, &pty.Winsize{
 		Cols: uint16(cols), Rows: uint16(rows),
 		X: uint16(min(float32(cols)*cellW, 65535)), Y: uint16(min(float32(rows)*cellH, 65535)),

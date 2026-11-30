@@ -89,6 +89,33 @@ type TermScreen struct {
 	Cursor     TermCursor
 	Title      string
 	Exited     bool // the program has ended
+	// Images are pictures programs placed (kitty graphics), in drawing
+	// order: by layer, then Z.
+	Images []TermImage
+	// Wake is when an animated image next changes (zero: none is playing);
+	// the terminal is drawn again then.
+	Wake time.Time
+}
+
+// TermImageLayer is where a TermImage is drawn among the cells.
+type TermImageLayer uint8
+
+const (
+	TermImageBelowBackground TermImageLayer = iota // under cell backgrounds
+	TermImageBelowText                             // over backgrounds, under text
+	TermImageAboveText                             // over the text
+)
+
+// TermImage is a picture in the terminal: the region (SrcX, SrcY, SrcW,
+// SrcH) of Image, in image pixels, drawn at X, Y from the grid's top
+// left, W by H, in the pixels of the cell size the engine was given
+// (parts outside the grid are clipped).
+type TermImage struct {
+	Image                  *ImageData
+	SrcX, SrcY, SrcW, SrcH float32
+	X, Y, W, H             float32
+	Layer                  TermImageLayer
+	Z                      int32
 }
 
 // SetSize resizes the screen, keeping what fits, and marks every row
@@ -465,12 +492,32 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	}
 	// Backgrounds, then lines and shapes, then text, so glyphs that
 	// overhang their cells aren't covered by the next row's background.
+	// Images go between them by layer.
+	images := func(layer TermImageLayer) {
+		for _, im := range sc.Images {
+			if im.Layer != layer || im.Image == nil {
+				continue
+			}
+			src := im.Image.src.Load()
+			if src == nil {
+				continue
+			}
+			l.AddImage(render.Image{
+				Rect:    render.Rect{X: ox + im.X, Y: oy + im.Y, W: im.W, H: im.H},
+				Src:     src,
+				SrcRect: render.Rect{X: im.SrcX, Y: im.SrcY, W: im.SrcW, H: im.SrcH},
+				Opacity: op,
+			})
+		}
+	}
+	images(TermImageBelowBackground)
 	for y := range sc.Rows {
 		addQuads(ts.rowCache[y].bg, ox, oy+float32(y)*ts.cellH)
 	}
 	for y := range sc.Rows {
 		addQuads(ts.rowCache[y].deco, ox, oy+float32(y)*ts.cellH)
 	}
+	images(TermImageBelowText)
 	for y := range sc.Rows {
 		ry := oy + float32(y)*ts.cellH
 		for _, g := range ts.rowCache[y].glyphs {
@@ -478,6 +525,10 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 			g.Opacity *= op
 			l.AddGlyph(g)
 		}
+	}
+	images(TermImageAboveText)
+	if !sc.Wake.IsZero() && c.win != nil {
+		c.win.wakeBy(sc.Wake)
 	}
 	ts.paintCursor(l, c, ox, oy, op)
 }
@@ -524,7 +575,11 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 		if cell.Text == "" || cell.Text == " " {
 			continue
 		}
-		if r, size := utf8.DecodeRuneInString(cell.Text); size == len(cell.Text) && ts.drawShape(l, r, cx, fg) {
+		r, size := utf8.DecodeRuneInString(cell.Text)
+		if r == kittyPlaceholder { // stands for part of an image, drawn as one
+			continue
+		}
+		if size == len(cell.Text) && ts.drawShape(l, r, cx, fg) {
 			continue
 		}
 		v := ts.fit(c, cell.Text, cell.Attrs&TermBold != 0, span)
@@ -534,6 +589,10 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 	row.glyphs = append(row.glyphs[:0], glyphs.Glyphs...)
 	row.valid = true
 }
+
+// kittyPlaceholder is the kitty graphics protocol's Unicode placeholder:
+// cells of it (with diacritics giving the row and column) show an image.
+const kittyPlaceholder = 0x10EEEE
 
 func cellFg(cell *TermCell, sc *TermScreen) Color {
 	fg := cell.Fg

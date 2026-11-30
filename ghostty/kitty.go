@@ -1,0 +1,214 @@
+//go:build ghostty
+
+package ghostty
+
+import (
+	"bytes"
+	"image"
+	"image/draw"
+	"image/png"
+	"slices"
+	"sync"
+	"time"
+
+	gt "go.mitchellh.com/libghostty"
+
+	zp "github.com/undefinedopcode/zeropoint"
+)
+
+// Kitty graphics: libghostty stores the images and works out where each
+// placement goes; Update copies the placements into the screen and keeps
+// an ImageData per image, refreshed when its generation changes.
+
+// kittyImage is an image's pixels as the toolkit holds them.
+type kittyImage struct {
+	data *zp.ImageData
+	gen  uint64
+	seen bool
+}
+
+var pngOnce sync.Once
+
+// decodePNG decodes PNG data for libghostty, as straight RGBA.
+func decodePNG(data []byte) (*gt.SysImage, error) {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	n, ok := img.(*image.NRGBA)
+	if !ok || n.Stride != 4*b.Dx() || b.Min != (image.Point{}) {
+		n = image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+		draw.Draw(n, n.Bounds(), img, b.Min, draw.Src)
+	}
+	return &gt.SysImage{Width: uint32(b.Dx()), Height: uint32(b.Dy()), Data: n.Pix}, nil
+}
+
+// enableKitty turns on PNG decoding and the local mediums (files, temp
+// files and shared memory) on a new terminal.
+func (t *Terminal) enableKitty() error {
+	pngOnce.Do(func() { gt.SysSetDecodePng(decodePNG) })
+	if err := t.vt.SetKittyImageMediumFile(true); err != nil {
+		return err
+	}
+	tmp := ""
+	if err := t.vt.SetKittyImageMediumTempFile(&tmp); err != nil {
+		return err
+	}
+	if err := t.vt.SetKittyImageMediumSharedMem(true); err != nil {
+		return err
+	}
+	limit := uint64(320 << 20) // as kitty's default
+	if err := t.vt.SetKittyImageStorageLimit(&limit); err != nil {
+		return err
+	}
+	var err error
+	t.kg, err = t.vt.KittyGraphics()
+	if err != nil {
+		return err
+	}
+	t.imgs, err = gt.NewRenderStateImageIterator()
+	return err
+}
+
+// advanceAnimations moves playing animations on (before the render state
+// is updated) and reports when the next frame is due.
+func (t *Terminal) advanceAnimations() time.Time {
+	if t.kg == nil {
+		return time.Time{}
+	}
+	next, ok, err := t.kg.AdvanceAnimations(time.Since(epoch))
+	if err != nil || !ok {
+		return time.Time{}
+	}
+	return epoch.Add(max(next, time.Since(epoch)+8*time.Millisecond))
+}
+
+// copyImages fills s.Images from the render state's placements.
+func (t *Terminal) copyImages(s *zp.TermScreen) {
+	s.Images = s.Images[:0]
+	if t.kg == nil || t.imgs == nil || t.rs.ImageIterator(t.imgs) != nil {
+		return
+	}
+	for _, k := range t.images {
+		k.seen = false
+	}
+	for t.imgs.Next() {
+		if err := t.imgs.InfoInto(&t.info); err != nil || t.info.Protocol != gt.ImageProtocolKitty {
+			continue
+		}
+		in := &t.info
+		k := t.image(in.ImageID, in.ImageGeneration)
+		if k == nil {
+			continue
+		}
+		k.seen = true
+		layer := zp.TermImageAboveText
+		switch in.Layer {
+		case gt.ImageLayerBelowBackground:
+			layer = zp.TermImageBelowBackground
+		case gt.ImageLayerBelowText:
+			layer = zp.TermImageBelowText
+		}
+		s.Images = append(s.Images, zp.TermImage{
+			Image: k.data,
+			SrcX:  float32(in.SourceX), SrcY: float32(in.SourceY), SrcW: float32(in.SourceWidth), SrcH: float32(in.SourceHeight),
+			X: float32(in.ViewportCol)*t.cellW + float32(in.CellOffsetX),
+			Y: float32(in.ViewportRow)*t.cellH + float32(in.CellOffsetY),
+			W: float32(in.PixelWidth), H: float32(in.PixelHeight),
+			Layer: layer, Z: in.Z,
+		})
+	}
+	slices.SortStableFunc(s.Images, func(a, b zp.TermImage) int {
+		if a.Layer != b.Layer {
+			return int(a.Layer) - int(b.Layer)
+		}
+		return int(a.Z) - int(b.Z)
+	})
+	for id, k := range t.images {
+		if !k.seen {
+			delete(t.images, id) // off screen: its texture goes in time
+		}
+	}
+}
+
+// image is the toolkit's copy of image id at generation gen, converted
+// from libghostty's format if it changed.
+func (t *Terminal) image(id uint32, gen uint64) *kittyImage {
+	if t.images == nil {
+		t.images = map[uint32]*kittyImage{}
+	}
+	k := t.images[id]
+	if k != nil && k.gen == gen {
+		return k
+	}
+	img := t.kg.Image(id)
+	if img == nil {
+		return k
+	}
+	info, err := img.Info()
+	if err != nil {
+		return k
+	}
+	pix, err := img.Pixels()
+	if err != nil {
+		return k
+	}
+	w, h := int(info.Width), int(info.Height)
+	rgba := toRGBA(pix, info.Format, w, h)
+	if rgba == nil {
+		return k
+	}
+	if k == nil {
+		k = &kittyImage{data: zp.NewImageRGBA(w, h, rgba)}
+		t.images[id] = k
+	} else {
+		k.data.SetRGBA(w, h, rgba)
+	}
+	k.gen = gen
+	return k
+}
+
+// toRGBA converts libghostty's pixels to premultiplied RGBA (a copy: the
+// borrowed pixels don't outlive the next terminal call).
+func toRGBA(pix []byte, f gt.KittyImageFormat, w, h int) []byte {
+	n := w * h
+	out := make([]byte, n*4)
+	switch f {
+	case gt.KittyImageFormatRGBA, gt.KittyImageFormatPNG: // PNGs are stored decoded
+		if len(pix) < n*4 {
+			return nil
+		}
+		for i := range n {
+			r, g, b, a := pix[i*4], pix[i*4+1], pix[i*4+2], pix[i*4+3]
+			out[i*4], out[i*4+1], out[i*4+2], out[i*4+3] = mul(r, a), mul(g, a), mul(b, a), a
+		}
+	case gt.KittyImageFormatRGB:
+		if len(pix) < n*3 {
+			return nil
+		}
+		for i := range n {
+			out[i*4], out[i*4+1], out[i*4+2], out[i*4+3] = pix[i*3], pix[i*3+1], pix[i*3+2], 255
+		}
+	case gt.KittyImageFormatGrayAlpha:
+		if len(pix) < n*2 {
+			return nil
+		}
+		for i := range n {
+			v := mul(pix[i*2], pix[i*2+1])
+			out[i*4], out[i*4+1], out[i*4+2], out[i*4+3] = v, v, v, pix[i*2+1]
+		}
+	case gt.KittyImageFormatGray:
+		if len(pix) < n {
+			return nil
+		}
+		for i := range n {
+			out[i*4], out[i*4+1], out[i*4+2], out[i*4+3] = pix[i], pix[i], pix[i], 255
+		}
+	default:
+		return nil
+	}
+	return out
+}
+
+func mul(c, a byte) byte { return byte((uint16(c)*uint16(a) + 127) / 255) }

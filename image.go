@@ -56,6 +56,15 @@ func (d *ImageData) SetRGBA(w, h int, pix []byte) {
 	d.src.Store(&render.ImageSource{ID: id, Version: version, W: w, H: h, Pix: pix})
 }
 
+// Pixels is the image's size and its pixels: premultiplied RGBA, rows
+// top first. Don't change them.
+func (d *ImageData) Pixels() (w, h int, pix []byte) {
+	if s := d.src.Load(); s != nil {
+		return s.W, s.H, s.Pix
+	}
+	return 0, 0, nil
+}
+
 // Size is the image's size in pixels.
 func (d *ImageData) Size() (w, h int) {
 	if s := d.src.Load(); s != nil {
