@@ -423,6 +423,13 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
 	gp_event *ev = push(d, GP_EV_KEY, d->keyboard_focus);
 	ev->u0 = xkb_state_key_get_one_sym(d->xkb_state, code);
 	ev->u1 = code;
+	// The key's symbol with no modifiers (its first level), for terminals'
+	// keyboard protocols.
+	const xkb_keysym_t *syms;
+	xkb_layout_index_t layout = xkb_state_key_get_layout(d->xkb_state, code);
+	if (layout != XKB_LAYOUT_INVALID && xkb_keymap_key_get_syms_by_level(d->keymap, code, layout, 0, &syms) > 0) {
+		ev->u2 = syms[0];
+	}
 	ev->i0 = pressed;
 	ev->i1 = xkb_keymap_key_repeats(d->keymap, code);
 	if (pressed) {

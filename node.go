@@ -50,6 +50,7 @@ type node struct {
 	barHeld  bool
 	// Input.
 	edit *textEdit
+	term *termState // Terminal
 	// Popover: the attached overlay's tree.
 	pop   *node
 	textX float32 // physical x of the text origin (before scrolling)
@@ -222,7 +223,8 @@ type frameCtx struct {
 	relayout bool      // styles changed this frame: overlays need new layouts
 	anchors  []*node   // elements with popovers, as painted this frame
 
-	wantFrame bool // a canvas asked to paint again next frame
+	wantFrame bool    // a canvas asked to paint again next frame
+	win       *Window // nil in some tests
 
 	sheet   *compiledSheet // the window's style sheet, if any
 	anc     []*node        // ancestors of the node being restyled, root first
@@ -613,6 +615,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		l.AddQuad(render.Quad{Rect: line, Fill: n.fg.cur.r(), Opacity: op})
 	case n.el.role == roleInput:
 		n.paintInput(l, c, content, op)
+	case n.el.role == roleTerminal:
+		n.paintTerminal(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.canvas != nil:
 		n.paintCanvas(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	}

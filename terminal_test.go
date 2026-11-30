@@ -1,0 +1,306 @@
+package zeropoint
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+)
+
+// fakeTerm is a TermEngine holding a screen the test writes.
+type fakeTerm struct {
+	cols, rows   int
+	cellW, cellH float32
+	lines        []string
+	fg, bg       Color
+	keys         []TermKey
+	pastes       []string
+	scrolled     int
+	focused      bool
+	title        string
+	exited       bool
+	dirty        bool
+	updates      int
+	wake         func()
+}
+
+func (f *fakeTerm) Update(s *TermScreen) {
+	f.updates++
+	if s.Cols != f.cols || s.Rows != f.rows {
+		s.SetSize(f.cols, f.rows)
+		f.dirty = true
+	}
+	s.Fg, s.Bg, s.Title, s.Exited = f.fg, f.bg, f.title, f.exited
+	s.Cursor = TermCursor{X: 0, Y: 0, Visible: true}
+	if !f.dirty {
+		return
+	}
+	f.dirty = false
+	for y := range f.rows {
+		row := s.Row(y)
+		var want []TermCell
+		if y < len(f.lines) {
+			for _, r := range f.lines[y] {
+				c := TermCell{Text: string(r)}
+				if r >= 0x1100 && (r <= 0x115f || r >= 0x2e80 && r < 0xa4d0 || r >= 0x1f300) {
+					c.Attrs = TermWide
+					want = append(want, c, TermCell{})
+					continue
+				}
+				want = append(want, c)
+			}
+		}
+		for x := range row {
+			nc := TermCell{}
+			if x < len(want) {
+				nc = want[x]
+			}
+			if row[x] != nc {
+				row[x] = nc
+				s.Dirty[y] = true
+			}
+		}
+	}
+}
+func (f *fakeTerm) Resize(cols, rows int, cw, ch float32) {
+	f.cols, f.rows, f.cellW, f.cellH = cols, rows, cw, ch
+}
+func (f *fakeTerm) SetColors(fg, bg Color) { f.fg, f.bg = fg, bg }
+func (f *fakeTerm) Key(k TermKey)          { f.keys = append(f.keys, k) }
+func (f *fakeTerm) Paste(s string)         { f.pastes = append(f.pastes, s) }
+func (f *fakeTerm) Focus(in bool)          { f.focused = in }
+func (f *fakeTerm) Scroll(n int)           { f.scrolled += n }
+func (f *fakeTerm) Notify(wake func())     { f.wake = wake }
+func (f *fakeTerm) write(y int, s string) {
+	for len(f.lines) <= y {
+		f.lines = append(f.lines, "")
+	}
+	f.lines[y] = s
+	f.dirty = true
+	f.wake()
+}
+
+func termHarness(t *testing.T) (*harness, *fakeTerm) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).W(Px(400)).H(Px(200)).Padding(4)).Align(Start))
+	h.frame()
+	return h, ft
+}
+
+func TestTerminalGrid(t *testing.T) {
+	h, ft := termHarness(t)
+	n := h.node("term")
+	ts := n.term
+	if ts == nil || ts.cellW <= 0 || ts.cellH <= 0 {
+		t.Fatalf("no metrics: %+v", ts)
+	}
+	if want := int(392 / ts.cellW); ft.cols != want || ft.rows != int(192/ts.cellH) {
+		t.Fatalf("grid %dx%d, want %dx%d (cell %vx%v)", ft.cols, ft.rows, want, int(192/ts.cellH), ts.cellW, ts.cellH)
+	}
+	if ft.cellW != ts.cellW || ft.wake == nil || ft.bg.A != 1 {
+		t.Fatalf("engine told %v, wake %v, bg %+v", ft.cellW, ft.wake != nil, ft.bg)
+	}
+
+	// Output wakes the window; only the changed row is rebuilt.
+	ft.write(0, "hello")
+	ft.write(1, "world")
+	if !h.w.termWake.Load() {
+		t.Fatal("no wake")
+	}
+	h.w.sync()
+	h.frame()
+	if got := joinCells(ts.screen.Row(0)); got != "hello" {
+		t.Fatalf("row 0 %q", got)
+	}
+	if len(ts.rowCache[0].glyphs) != 5 || len(ts.rowCache[1].glyphs) != 5 {
+		t.Fatalf("glyphs %d, %d", len(ts.rowCache[0].glyphs), len(ts.rowCache[1].glyphs))
+	}
+	row1 := &ts.rowCache[1].glyphs[0]
+	ft.write(0, "hellO")
+	h.w.sync()
+	h.frame()
+	if &ts.rowCache[1].glyphs[0] != row1 {
+		t.Fatal("unchanged row rebuilt")
+	}
+	// Each glyph's ink is inside its own cell.
+	for i, g := range ts.rowCache[0].glyphs {
+		x0, x1 := float32(i)*ts.cellW, float32(i+1)*ts.cellW
+		if g.Rect.X < x0-1 || g.Rect.X+g.Rect.W > x1+1 || g.Rect.Y < -1 || g.Rect.Y+g.Rect.H > ts.cellH+1 {
+			t.Fatalf("glyph %d at %+v, cell %v..%v x %v", i, g.Rect, x0, x1, ts.cellH)
+		}
+	}
+	// Drawn offset into the element's content box.
+	drawn := 0
+	for _, g := range h.w.list.Glyphs {
+		if g.Rect.Y >= n.abs.Y+4-1 && g.Rect.Y < n.abs.Y+4+ts.cellH && g.Rect.X >= n.abs.X+4-1 {
+			drawn++
+		}
+	}
+	if drawn != 5 {
+		t.Fatalf("%d glyphs drawn in row 0", drawn)
+	}
+
+	// Title and exit events.
+	h.events()
+	ft.title, ft.exited = "vim", true
+	h.w.dirty = true
+	h.frame()
+	var title, exited bool
+	for _, e := range h.events() {
+		switch e := e.(type) {
+		case TerminalTitle:
+			title = e.Title == "vim" && e.ID == "term"
+		case TerminalExited:
+			exited = e.ID == "term"
+		}
+	}
+	if !title || !exited {
+		t.Fatalf("title %v, exited %v", title, exited)
+	}
+}
+
+func TestTerminalFit(t *testing.T) {
+	h, ft := termHarness(t)
+	ts := h.node("term").term
+	// A wide character spans two cells; anything drawn wider than its
+	// cells is scaled to fit and centred.
+	ft.write(0, "a漢bwmWy")
+	ft.write(1, "⚙✔★🙂⇒∑λ")
+	h.w.sync()
+	h.frame()
+	for y := range 2 {
+		cells := ts.screen.Row(y)
+		x := 0
+		for x < len(cells) && cells[x].Text != "" {
+			span := 1
+			if cells[x].Attrs&TermWide != 0 {
+				span = 2
+			}
+			c := &frameCtx{text: testText}
+			v := ts.fit(c, cells[x].Text, false, span)
+			ink, ok := ts.ink(c, testText.Shape(cells[x].Text, v.st))
+			avail := ts.cellW * float32(span)
+			if !ok {
+				t.Errorf("%q: no ink", cells[x].Text)
+			} else if x0, y0 := v.dx+ink.X, v.dy+ink.Y; !ts.fromPrimary(testText.Shape(cells[x].Text, v.st)) && (x0 < -1 || y0 < -1 || x0+ink.W > avail+1 || y0+ink.H > ts.cellH+1) {
+				t.Errorf("%q: ink %v,%v %vx%v outside %d cells of %vx%v", cells[x].Text, x0, y0, ink.W, ink.H, span, ts.cellW, ts.cellH)
+			}
+			if strings.ContainsAny(cells[x].Text, "abwmWy") && (v.st != ts.metricsKey || v.dy != ts.base-float32(math.Round(float64(testText.Shape(cells[x].Text, v.st).Ascent)))) {
+				t.Errorf("%q from the primary font moved or resized: %+v", cells[x].Text, v)
+			}
+			if strings.ContainsAny(cells[x].Text, "⇒∑λ") && v.st.Size < ts.metricsKey.Size*0.7 {
+				t.Errorf("%q shrunk to %v of %v", cells[x].Text, v.st.Size, ts.metricsKey.Size)
+			}
+			x += span
+		}
+	}
+	for _, g := range ts.rowCache[1].glyphs {
+		if g.Rect.X < -1 || g.Rect.X+g.Rect.W > ts.cellW*float32(ts.screen.Cols)+1 {
+			t.Errorf("glyph outside the row: %+v", g.Rect)
+		}
+	}
+}
+
+func TestTerminalBoxDrawing(t *testing.T) {
+	h, ft := termHarness(t)
+	ts := h.node("term").term
+	ft.write(0, "┌─┬╥╔═╗╭╮")
+	ft.write(1, "│█▌░▚┃┇╳ ")
+	ft.write(2, "│ab⇒│")
+	h.w.sync()
+	h.frame()
+	if n := len(ts.rowCache[0].glyphs) + len(ts.rowCache[1].glyphs); n != 0 {
+		t.Fatalf("%d glyphs for shapes", n)
+	}
+	deco := ts.rowCache[0].deco
+	if len(deco) < 9 {
+		t.Fatalf("%d quads", len(deco))
+	}
+	// Horizontal lines reach both edges of their cells, so they join.
+	var span [2]float32
+	span[0] = 1e9
+	for _, q := range deco {
+		if q.Segment || q.Rect.H > ts.line*3 {
+			continue
+		}
+		if q.Rect.X >= ts.cellW && q.Rect.X+q.Rect.W <= 2*ts.cellW { // the ─ cell
+			span[0], span[1] = min(span[0], q.Rect.X), max(span[1], q.Rect.X+q.Rect.W)
+		}
+	}
+	if span[0] != ts.cellW || span[1] != 2*ts.cellW {
+		t.Fatalf("─ spans %v, cell %v..%v", span, ts.cellW, 2*ts.cellW)
+	}
+	// Shapes before text survive the text being fitted.
+	for _, col := range []int{0, 4} { // each │ covers its cell top to bottom
+		y0, y1 := float32(1e9), float32(-1e9)
+		for _, q := range ts.rowCache[2].deco {
+			if q.Rect.X >= float32(col)*ts.cellW && q.Rect.X < float32(col+1)*ts.cellW {
+				y0, y1 = min(y0, q.Rect.Y), max(y1, q.Rect.Y+q.Rect.H)
+			}
+		}
+		if y0 != 0 || y1 != ts.cellH {
+			t.Fatalf("│ in column %d covers %v..%v of %v", col, y0, y1, ts.cellH)
+		}
+	}
+	// The full block fills its cell exactly.
+	found := false
+	for _, q := range ts.rowCache[1].deco {
+		if q.Rect == (render.Rect{X: ts.cellW, W: ts.cellW, H: ts.cellH}) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no full block")
+	}
+	// Every box drawing, block and Powerline character draws something.
+	for r := rune(0x2500); r <= 0xe0b3; r++ {
+		if !isShape(r) {
+			continue
+		}
+		var l render.List
+		if !ts.drawShape(&l, r, 0, Hex("#fff")) || len(l.Quads) == 0 {
+			t.Errorf("%U drew nothing", r)
+		}
+		for _, q := range l.Quads {
+			if !q.Segment && (q.Rect.X < 0 || q.Rect.Y < 0 || q.Rect.X+q.Rect.W > ts.cellW+0.01 || q.Rect.Y+q.Rect.H > ts.cellH+0.01) {
+				t.Errorf("%U outside its cell: %+v", r, q.Rect)
+				break
+			}
+		}
+	}
+}
+
+func TestTerminalInput(t *testing.T) {
+	h, ft := termHarness(t)
+	n := h.node("term")
+	h.click(n)
+	if h.w.focus != n || !ft.focused {
+		t.Fatalf("focus %v, engine focused %v", h.w.focus == n, ft.focused)
+	}
+	h.w.handle(platform.KeyEvent{Keysym: 'a', Unshifted: 'a', Code: 30, Text: "a", Pressed: true})
+	h.w.handle(platform.KeyEvent{Keysym: 'a', Unshifted: 'a', Code: 30})
+	h.w.handle(platform.KeyEvent{Keysym: uint32(KeyTab), Code: 15, Text: "\t", Pressed: true})
+	if len(ft.keys) != 3 || ft.keys[0].Text != "a" || ft.keys[0].Code != 30 || ft.keys[1].Action != TermRelease || ft.keys[2].Key != KeyTab {
+		t.Fatalf("keys %+v", ft.keys)
+	}
+	if h.w.focus != n {
+		t.Fatal("Tab moved focus out of the terminal")
+	}
+	h.sys.clipboard = "pasted"
+	h.w.handle(platform.KeyEvent{Keysym: 'V', Code: 47, Pressed: true, Mods: uint32(ModCtrl | ModShift)})
+	if len(ft.pastes) != 1 || ft.pastes[0] != "pasted" || len(ft.keys) != 3 {
+		t.Fatalf("pastes %q, keys %d", ft.pastes, len(ft.keys))
+	}
+	h.w.handle(platform.KeyEvent{Keysym: uint32(KeyPageUp), Code: 104, Pressed: true, Mods: uint32(ModShift)})
+	if ft.scrolled >= 0 {
+		t.Fatalf("scrolled %d", ft.scrolled)
+	}
+	ft.scrolled = 0
+	h.over(n)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: -3 * n.term.cellH, Source: platform.SourceWheel})
+	if ft.scrolled != -3 {
+		t.Fatalf("wheel scrolled %d", ft.scrolled)
+	}
+}

@@ -21,7 +21,7 @@ enum {
 	GP_EV_POINTER_MOTION, // d0,d1 = position
 	GP_EV_POINTER_BUTTON, // u0 = linux button code; i0 = pressed
 	GP_EV_POINTER_AXIS,   // d0,d1 = x,y distance; u0 = GP_AXIS_SOURCE_*; i0 = stop flags (1 vertical, 2 horizontal); u1 = time (ms)
-	GP_EV_KEY,            // u0 = keysym; i0 = pressed; i1 = key repeats; u1 = keycode; text = utf8
+	GP_EV_KEY,            // u0 = keysym; i0 = pressed; i1 = key repeats; u1 = keycode; u2 = unshifted keysym; text = utf8
 	GP_EV_KEYBOARD_ENTER,
 	GP_EV_KEYBOARD_LEAVE,
 	GP_EV_MODIFIERS,      // u0 = modifier flags

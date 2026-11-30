@@ -1,0 +1,930 @@
+package zeropoint
+
+import (
+	"math"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/go-text/typesetting/font"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
+)
+
+// A TermEngine is a terminal emulator, usually with a program attached on
+// a PTY, that a Terminal element shows. zeropoint draws the screen and
+// passes input on; the engine parses output and encodes input. The
+// ghostty subpackage implements one with libghostty-vt.
+//
+// Methods are called on the UI thread; the engine guards its own state
+// against its output reader.
+type TermEngine interface {
+	// Update copies what changed since the last call into s, marking those
+	// rows in s.Dirty (zeropoint clears the marks after drawing them).
+	// Engines call s.SetSize when the size changes.
+	Update(s *TermScreen)
+	// Resize sets the grid size, and the cell size in physical pixels (for
+	// pixel-reporting protocols).
+	Resize(cols, rows int, cellW, cellH float32)
+	// SetColors sets the default foreground and background, which programs
+	// may override.
+	SetColors(fg, bg Color)
+	Key(k TermKey)
+	Paste(text string)
+	Focus(focused bool)
+	// Scroll moves the view into the scrollback by lines (negative: back
+	// into history).
+	Scroll(lines int)
+	// Notify registers wake, which the engine calls (from any goroutine)
+	// when there is something new to show.
+	Notify(wake func())
+}
+
+// TermScreen is a copy of a terminal's visible screen, which an engine
+// fills in.
+type TermScreen struct {
+	Cols, Rows int
+	Cells      []TermCell // row by row
+	Dirty      []bool     // per row: changed since drawn
+	Fg, Bg     Color      // the default colors
+	Cursor     TermCursor
+	Title      string
+	Exited     bool // the program has ended
+}
+
+// SetSize resizes the screen, keeping what fits, and marks every row
+// dirty.
+func (s *TermScreen) SetSize(cols, rows int) {
+	if cols != s.Cols || rows != s.Rows {
+		cells := make([]TermCell, cols*rows)
+		for y := range min(rows, s.Rows) {
+			copy(cells[y*cols:y*cols+min(cols, s.Cols)], s.Cells[y*s.Cols:])
+		}
+		s.Cols, s.Rows, s.Cells = cols, rows, cells
+		s.Dirty = make([]bool, rows)
+	}
+	for i := range s.Dirty {
+		s.Dirty[i] = true
+	}
+}
+
+// Row is row y's cells.
+func (s *TermScreen) Row(y int) []TermCell { return s.Cells[y*s.Cols : (y+1)*s.Cols] }
+
+// TermCell is one cell. A wide character's cell has TermWide and the
+// next cell is empty.
+type TermCell struct {
+	Text  string // a grapheme cluster; "" or " " for blank
+	Fg    Color  // zero: the default foreground
+	Bg    Color  // zero: the default background
+	Attrs TermAttr
+}
+
+// TermAttr is a cell's text attributes. Engines resolve inverse video
+// into the colors.
+type TermAttr uint8
+
+const (
+	TermBold TermAttr = 1 << iota
+	TermItalic
+	TermFaint
+	TermUnderline
+	TermStrike
+	TermWide
+	TermSelected
+)
+
+// TermCursor is the terminal's cursor.
+type TermCursor struct {
+	X, Y    int
+	Visible bool
+	Style   TermCursorStyle
+	Color   Color // zero: the cell's foreground
+}
+
+// TermCursorStyle is the cursor's shape.
+type TermCursorStyle uint8
+
+const (
+	TermCursorBlock TermCursorStyle = iota
+	TermCursorBar
+	TermCursorUnderline
+)
+
+// TermKey is a key event for a terminal: key releases too, for the kitty
+// keyboard protocol.
+type TermKey struct {
+	Key       Key    // the keysym, with modifiers applied
+	Unshifted Key    // the keysym without modifiers
+	Code      uint32 // the evdev scancode: the physical key
+	Text      string // what the key types, if anything
+	Mods      Mods
+	Action    TermKeyAction
+}
+
+// TermKeyAction is a press, an auto-repeat or a release.
+type TermKeyAction uint8
+
+const (
+	TermPress TermKeyAction = iota
+	TermRepeat
+	TermRelease
+)
+
+// TerminalTitle reports a program setting its terminal's title.
+type TerminalTitle struct {
+	ID    string
+	Title string
+}
+
+// TerminalExited reports that a terminal's program has ended.
+type TerminalExited struct{ ID string }
+
+func (TerminalTitle) isEvent()  {}
+func (TerminalExited) isEvent() {}
+
+// Terminal shows a terminal engine's screen: a grid of monospace cells as
+// many as fit, which it tells the engine about as it resizes. It takes
+// keyboard focus, and while focused every key goes to the engine, except
+// Ctrl+Shift+V (paste) and Shift+PageUp/PageDown (scrollback); the wheel
+// scrolls the scrollback. Its Font (monospace) and Size set the cells, and
+// its Bg and Fg the default colors.
+//
+// Glyphs are fitted to the grid: a character from a fallback font that is
+// wider than its cells, or much taller, is drawn smaller and centred, and
+// box drawing and block elements are drawn as shapes that join from cell
+// to cell, whatever the font has.
+func Terminal(t *Theme, id string, engine TermEngine) *El {
+	e := box(false, nil).ID(id).Focusable().Mono().Cursor(CursorText).
+		Bg(t.Window.Mix(Hex("#000000"), 0.2)).Fg(t.Text)
+	e.role = roleTerminal
+	e.term = engine
+	return e.widget("terminal")
+}
+
+// termState is a terminal node's drawing state.
+type termState struct {
+	eng    TermEngine
+	screen TermScreen
+
+	// Cell metrics, physical pixels, for metricsKey.
+	metricsKey   text.Style
+	cellW, cellH float32
+	base         float32 // baseline from the cell top
+	line         float32 // light line thickness
+	cols, rows   int
+	fg, bg       Color // defaults last sent
+	focused      bool
+	title        string
+	exited       bool
+	wheel        float32 // wheel travel not yet scrolled, logical px
+	scale        float32
+	win          *Window
+	fits         map[fitKey]fitVal
+	primary      map[*font.Face]bool // the font's regular and bold faces
+	inkList      render.List
+	rowCache     []termRow
+	atlasGen     int
+	scratch      render.List
+}
+
+type termRow struct {
+	valid  bool
+	bg     []render.Quad
+	deco   []render.Quad // box drawing, underlines
+	glyphs []render.Glyph
+}
+
+type fitKey struct {
+	s    string
+	bold bool
+	span int8
+}
+
+type fitVal struct {
+	st     text.Style
+	dx, dy float32
+}
+
+func (n *node) termState(c *frameCtx) *termState {
+	if n.term == nil || n.term.eng != n.el.term {
+		n.term = &termState{eng: n.el.term}
+		if n.term.eng != nil && c.win != nil {
+			n.term.eng.Notify(c.win.wakeTerm)
+		}
+	}
+	return n.term
+}
+
+// metrics sets the cell size from the font.
+func (ts *termState) metrics(c *frameCtx, st text.Style) {
+	if st == ts.metricsKey && ts.cellW > 0 {
+		return
+	}
+	ts.metricsKey = st
+	b := c.text.Shape("M", st)
+	ts.cellW = max(1, float32(math.Round(float64(b.Width))))
+	ts.cellH = max(1, float32(math.Round(float64(b.LineHeight))))
+	ts.base = float32(math.Round(float64(b.Ascent)))
+	ts.line = max(1, float32(math.Floor(float64(ts.cellH/15))))
+	ts.primary = map[*font.Face]bool{}
+	for _, w := range []font.Weight{font.WeightNormal, font.WeightBold} {
+		pst := st
+		pst.Weight = w
+		for _, ln := range c.text.Shape("M", pst).Lines {
+			for _, g := range ln.Glyphs {
+				ts.primary[g.Face] = true
+			}
+		}
+	}
+	ts.fits = map[fitKey]fitVal{}
+	ts.invalidate()
+}
+
+func (ts *termState) invalidate() {
+	for i := range ts.rowCache {
+		ts.rowCache[i].valid = false
+	}
+}
+
+// fit finds how to draw s in span cells: the style (smaller, for a glyph
+// that doesn't fit) and the offset of its block from the cells' top left.
+func (ts *termState) fit(c *frameCtx, s string, bold bool, span int) fitVal {
+	k := fitKey{s, bold, int8(span)}
+	if v, ok := ts.fits[k]; ok {
+		return v
+	}
+	st := ts.metricsKey
+	if bold {
+		st.Weight = font.WeightBold
+	}
+	b := c.text.Shape(s, st)
+	avail := ts.cellW * float32(span)
+	// On the baseline, centred by advance: where the primary font's glyphs
+	// go.
+	v := fitVal{
+		st: st,
+		dx: float32(math.Round(float64((avail - b.Width) / 2))),
+		dy: ts.base - float32(math.Round(float64(b.Ascent))),
+	}
+	// The primary font's glyphs stay as the font designed them (some
+	// overhang their cell a little). A fallback font's may be wider than
+	// the cells, or taller, or sit too high or low: its ink decides (its
+	// metrics say little: symbol fonts have huge line gaps around small
+	// glyphs).
+	if ts.fromPrimary(b) {
+		ts.store(k, v)
+		return v
+	}
+	ink, ok := ts.ink(c, b)
+	if ok {
+		x0, y0 := v.dx+ink.X, v.dy+ink.Y
+		over := ink.W > avail+1 || ink.H > ts.cellH+1
+		outside := x0 < -1 || x0+ink.W > avail+1 || y0 < -1 || y0+ink.H > ts.cellH+1
+		if over {
+			scale := min(avail/ink.W, ts.cellH/ink.H)
+			v.st.Size = st.Size * scale
+			b = c.text.Shape(s, v.st)
+			ink, ok = ts.ink(c, b)
+		}
+		if ok && (over || outside) { // centre the ink in the cells
+			v.dx = float32(math.Round(float64((avail-ink.W)/2 - ink.X)))
+			v.dy = float32(math.Round(float64((ts.cellH-ink.H)/2 - ink.Y)))
+		}
+	}
+	ts.store(k, v)
+	return v
+}
+
+func (ts *termState) store(k fitKey, v fitVal) {
+	if len(ts.fits) > 4096 {
+		clear(ts.fits)
+	}
+	ts.fits[k] = v
+}
+
+// fromPrimary reports whether all of b's glyphs are from the primary font.
+func (ts *termState) fromPrimary(b *text.Block) bool {
+	for _, ln := range b.Lines {
+		for _, g := range ln.Glyphs {
+			if !ts.primary[g.Face] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ink is the box b's glyphs cover when drawn at the origin.
+func (ts *termState) ink(c *frameCtx, b *text.Block) (render.Rect, bool) {
+	l := &ts.inkList // not scratch: rows are built in that while fitting
+	l.Reset()
+	c.text.Draw(l, b, 0, 0, render.Color{A: 1}, 1)
+	if len(l.Glyphs) == 0 {
+		return render.Rect{}, false
+	}
+	x0, y0 := float32(math.Inf(1)), float32(math.Inf(1))
+	x1, y1 := float32(math.Inf(-1)), float32(math.Inf(-1))
+	for _, g := range l.Glyphs {
+		x0, y0 = min(x0, g.Rect.X), min(y0, g.Rect.Y)
+		x1, y1 = max(x1, g.Rect.X+g.Rect.W), max(y1, g.Rect.Y+g.Rect.H)
+	}
+	l.Reset()
+	return render.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, true
+}
+
+// paintTerminal draws the terminal in content, its default background over
+// padBox.
+func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render.Rect, op float32) {
+	ts := n.termState(c)
+	if ts.eng == nil {
+		return
+	}
+	ts.scale, ts.win = c.scale, c.win
+	st := n.textStyle(c)
+	st.Weight = font.WeightNormal
+	ts.metrics(c, st)
+
+	// The grid and the engine's size.
+	cols := max(1, int(content.W/ts.cellW))
+	rows := max(1, int(content.H/ts.cellH))
+	if cols != ts.cols || rows != ts.rows {
+		ts.cols, ts.rows = cols, rows
+		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
+	}
+	if fg, bg := n.fg.cur, n.bg.cur; fg != ts.fg || bg != ts.bg {
+		ts.fg, ts.bg = fg, bg
+		ts.eng.SetColors(fg, bg.WithAlpha(1))
+		ts.invalidate()
+	}
+	focused := n.focused && c.win != nil && c.win.windowFocused
+	if focused != ts.focused {
+		ts.focused = focused
+		ts.eng.Focus(focused)
+	}
+	sc := &ts.screen
+	ts.eng.Update(sc)
+	if sc.Title != ts.title {
+		ts.title = sc.Title
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalTitle{ID: n.el.id, Title: sc.Title})
+		}
+	}
+	if sc.Exited && !ts.exited {
+		ts.exited = true
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalExited{ID: n.el.id})
+		}
+	}
+	if sc.Rows == 0 || sc.Cols == 0 {
+		return
+	}
+	if len(ts.rowCache) != sc.Rows {
+		ts.rowCache = make([]termRow, sc.Rows)
+	}
+	if gen := c.text.Atlas.Generation; gen != ts.atlasGen {
+		ts.atlasGen = gen
+		ts.invalidate()
+	}
+	for y := range sc.Rows {
+		if sc.Dirty[y] {
+			ts.rowCache[y].valid = false
+			sc.Dirty[y] = false
+		}
+		if !ts.rowCache[y].valid {
+			ts.buildRow(c, y)
+		}
+	}
+
+	// The default background fills the padding box (programs can change
+	// it), with the element's rounded corners.
+	if sc.Bg.A > 0 {
+		r := n.style.Radius
+		bw := n.style.BorderWidth
+		l.AddQuad(render.Quad{Rect: padBox, Radii: render.Radii{
+			max(0, r[0]-bw) * c.scale, max(0, r[1]-bw) * c.scale, max(0, r[2]-bw) * c.scale, max(0, r[3]-bw) * c.scale,
+		}, Fill: sc.Bg.r(), Opacity: op})
+	}
+	ox := float32(math.Round(float64(content.X)))
+	oy := float32(math.Round(float64(content.Y)))
+	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}})
+	defer l.PopClip()
+	addQuads := func(qs []render.Quad, x, y float32) {
+		for _, q := range qs {
+			q.Rect.X, q.Rect.Y = q.Rect.X+x, q.Rect.Y+y
+			if q.Segment {
+				q.Radii = render.Radii{q.Radii[0] + x, q.Radii[1] + y, q.Radii[2] + x, q.Radii[3] + y}
+			}
+			q.Opacity *= op
+			l.AddQuad(q)
+		}
+	}
+	// Backgrounds, then lines and shapes, then text, so glyphs that
+	// overhang their cells aren't covered by the next row's background.
+	for y := range sc.Rows {
+		addQuads(ts.rowCache[y].bg, ox, oy+float32(y)*ts.cellH)
+	}
+	for y := range sc.Rows {
+		addQuads(ts.rowCache[y].deco, ox, oy+float32(y)*ts.cellH)
+	}
+	for y := range sc.Rows {
+		ry := oy + float32(y)*ts.cellH
+		for _, g := range ts.rowCache[y].glyphs {
+			g.Rect.X, g.Rect.Y = g.Rect.X+ox, g.Rect.Y+ry
+			g.Opacity *= op
+			l.AddGlyph(g)
+		}
+	}
+	ts.paintCursor(l, c, ox, oy, op)
+}
+
+// buildRow draws row y into its cache, relative to the row's top left.
+func (ts *termState) buildRow(c *frameCtx, y int) {
+	sc := &ts.screen
+	cells := sc.Row(y)
+	row := &ts.rowCache[y]
+	l := &ts.scratch
+	l.Reset()
+
+	// Backgrounds, merged into runs.
+	for x := 0; x < len(cells); {
+		bg := cellBg(&cells[x], sc)
+		end := x + 1
+		for end < len(cells) && cellBg(&cells[end], sc) == bg {
+			end++
+		}
+		if bg.A > 0 && bg != sc.Bg {
+			l.AddQuad(render.Quad{Rect: render.Rect{X: float32(x) * ts.cellW, W: float32(end-x) * ts.cellW, H: ts.cellH}, Fill: bg.r(), Opacity: 1})
+		}
+		x = end
+	}
+	row.bg = append(row.bg[:0], l.Quads...)
+	l.Reset()
+
+	// Box drawing and decorations, then text.
+	var glyphs render.List
+	for x := range cells {
+		cell := &cells[x]
+		fg := cellFg(cell, sc)
+		cx := float32(x) * ts.cellW
+		span := 1
+		if cell.Attrs&TermWide != 0 {
+			span = 2
+		}
+		if cell.Attrs&TermUnderline != 0 {
+			l.AddQuad(render.Quad{Rect: render.Rect{X: cx, Y: min(ts.base+ts.line, ts.cellH-ts.line), W: ts.cellW * float32(span), H: ts.line}, Fill: fg.r(), Opacity: 1})
+		}
+		if cell.Attrs&TermStrike != 0 {
+			l.AddQuad(render.Quad{Rect: render.Rect{X: cx, Y: float32(math.Round(float64(ts.base * 0.65))), W: ts.cellW * float32(span), H: ts.line}, Fill: fg.r(), Opacity: 1})
+		}
+		if cell.Text == "" || cell.Text == " " {
+			continue
+		}
+		if r, size := utf8.DecodeRuneInString(cell.Text); size == len(cell.Text) && ts.drawShape(l, r, cx, fg) {
+			continue
+		}
+		v := ts.fit(c, cell.Text, cell.Attrs&TermBold != 0, span)
+		c.text.Draw(&glyphs, c.text.Shape(cell.Text, v.st), cx+v.dx, v.dy, fg.r(), 1)
+	}
+	row.deco = append(row.deco[:0], l.Quads...)
+	row.glyphs = append(row.glyphs[:0], glyphs.Glyphs...)
+	row.valid = true
+}
+
+func cellFg(cell *TermCell, sc *TermScreen) Color {
+	fg := cell.Fg
+	if fg.A == 0 {
+		fg = sc.Fg
+	}
+	if cell.Attrs&TermFaint != 0 {
+		fg.A *= 0.55
+	}
+	return fg
+}
+
+func cellBg(cell *TermCell, sc *TermScreen) Color {
+	if cell.Attrs&TermSelected != 0 {
+		return sc.Fg.WithAlpha(0.3)
+	}
+	if cell.Bg.A == 0 {
+		return sc.Bg
+	}
+	return cell.Bg
+}
+
+// paintCursor draws the cursor over its cell: a block (hollow while the
+// terminal isn't focused), a bar or an underline.
+func (ts *termState) paintCursor(l *render.List, c *frameCtx, ox, oy, op float32) {
+	sc := &ts.screen
+	cur := sc.Cursor
+	if !cur.Visible || cur.X < 0 || cur.Y < 0 || cur.X >= sc.Cols || cur.Y >= sc.Rows {
+		return
+	}
+	cell := &sc.Row(cur.Y)[cur.X]
+	span := float32(1)
+	if cell.Attrs&TermWide != 0 {
+		span = 2
+	}
+	color := cur.Color
+	if color.A == 0 {
+		color = cellFg(cell, sc)
+	}
+	r := render.Rect{X: ox + float32(cur.X)*ts.cellW, Y: oy + float32(cur.Y)*ts.cellH, W: ts.cellW * span, H: ts.cellH}
+	switch {
+	case !ts.focused:
+		l.AddQuad(render.Quad{Rect: r, Border: color.r(), BorderWidth: ts.line, Opacity: op})
+	case cur.Style == TermCursorBar:
+		r.W = ts.line * 2
+		l.AddQuad(render.Quad{Rect: r, Fill: color.r(), Opacity: op})
+	case cur.Style == TermCursorUnderline:
+		r.Y, r.H = r.Y+ts.cellH-ts.line*2, ts.line*2
+		l.AddQuad(render.Quad{Rect: r, Fill: color.r(), Opacity: op})
+	default:
+		l.AddQuad(render.Quad{Rect: r, Fill: color.r(), Opacity: op})
+		// The character over the block, in the cell's background.
+		if cell.Text != "" && cell.Text != " " {
+			bg := cellBg(cell, sc).WithAlpha(1)
+			if r0, size := utf8.DecodeRuneInString(cell.Text); size == len(cell.Text) && isShape(r0) {
+				var shapes render.List
+				ts.drawShape(&shapes, r0, 0, bg)
+				for _, q := range shapes.Quads {
+					q.Rect.X, q.Rect.Y = q.Rect.X+r.X, q.Rect.Y+r.Y
+					if q.Segment {
+						q.Radii = render.Radii{q.Radii[0] + r.X, q.Radii[1] + r.Y, q.Radii[2] + r.X, q.Radii[3] + r.Y}
+					}
+					q.Opacity = op
+					l.AddQuad(q)
+				}
+				return
+			}
+			v := ts.fit(c, cell.Text, cell.Attrs&TermBold != 0, int(span))
+			c.text.Draw(l, c.text.Shape(cell.Text, v.st), r.X+v.dx, r.Y+v.dy, bg.r(), op)
+		}
+	}
+}
+
+// ------------------------------------------------------------- shapes --
+
+func isShape(r rune) bool { return r >= 0x2500 && r <= 0x259f || r >= 0xe0b0 && r <= 0xe0b3 }
+
+// boxLines gives U+2500..U+257F's arms as up, right, down, left weights:
+// 0 none, 1 light, 2 heavy, 3 double. Dashes, arcs and diagonals are
+// handled separately.
+const boxLines = "" +
+	"0101020210102020" + "0101020210102020" + "0101020210102020" + // 2500-250B
+	"0110" + "0210" + "0120" + "0220" + "0011" + "0012" + "0021" + "0022" + // 250C-2513
+	"1100" + "1200" + "2100" + "2200" + "1001" + "1002" + "2001" + "2002" + // 2514-251B
+	"1110" + "1210" + "2110" + "1120" + "2120" + "2210" + "1220" + "2220" + // 251C-2523
+	"1011" + "1012" + "2011" + "1021" + "2021" + "2012" + "1022" + "2022" + // 2524-252B
+	"0111" + "0112" + "0211" + "0212" + "0121" + "0122" + "0221" + "0222" + // 252C-2533
+	"1101" + "1102" + "1201" + "1202" + "2101" + "2102" + "2201" + "2202" + // 2534-253B
+	"1111" + "1112" + "1211" + "1212" + "2111" + "1121" + "2121" + "2112" + // 253C-2543
+	"2211" + "1122" + "1221" + "2212" + "1222" + "2122" + "2221" + "2222" + // 2544-254B
+	"0101" + "0202" + "1010" + "2020" + // 254C-254F
+	"0303" + "3030" + "0310" + "0130" + "0330" + "0013" + "0031" + "0033" + // 2550-2557
+	"1300" + "3100" + "3300" + "1003" + "3001" + "3003" + "1310" + "3130" + // 2558-255F
+	"3330" + "1013" + "3031" + "3033" + "0313" + "0131" + "0333" + "1303" + // 2560-2567
+	"3101" + "3303" + "1313" + "3131" + "3333" + // 2568-256C
+	"0110" + "0011" + "1001" + "1100" + // 256D-2570 (arcs)
+	"0000" + "0000" + "0000" + // 2571-2573 (diagonals)
+	"0001" + "1000" + "0100" + "0010" + "0002" + "2000" + "0200" + "0020" + // 2574-257B
+	"0201" + "1020" + "0102" + "2010" // 257C-257F
+
+// drawShape draws box drawing and block elements as geometry in a cell
+// whose top left is (x, 0); it reports whether r is one.
+func (ts *termState) drawShape(l *render.List, r rune, x float32, c Color) bool {
+	if !isShape(r) {
+		return false
+	}
+	w, h, t := ts.cellW, ts.cellH, ts.line
+	fill := func(x0, y0, x1, y1 float32) {
+		if x1 > x0 && y1 > y0 {
+			l.AddQuad(render.Quad{Rect: render.Rect{X: x + x0, Y: y0, W: x1 - x0, H: y1 - y0}, Fill: c.r(), Opacity: 1})
+		}
+	}
+	if r >= 0xe0b0 { // Powerline: solid and outline arrows, pointing right or left
+		right := r == 0xe0b0 || r == 0xe0b1
+		if r == 0xe0b0 || r == 0xe0b2 {
+			// A filled triangle, one quad per pixel row, with a
+			// fractional edge for antialiasing.
+			for y := float32(0); y < h; y++ {
+				d := 1 - float32(math.Abs(float64((y+0.5)-h/2)))/(h/2) // 0 at the tips, 1 in the middle
+				span := w * d
+				whole := float32(math.Floor(float64(span)))
+				if right {
+					fill(0, y, whole, y+1)
+				} else {
+					fill(w-whole, y, w, y+1)
+				}
+				if frac := span - whole; frac > 0.01 {
+					cc := c
+					cc.A *= frac
+					ex := whole
+					if !right {
+						ex = w - whole - 1
+					}
+					l.AddQuad(render.Quad{Rect: render.Rect{X: x + ex, Y: y, W: 1, H: 1}, Fill: cc.r(), Opacity: 1})
+				}
+			}
+			return true
+		}
+		if right {
+			l.AddLine(x, 0, x+w-t/2, h/2, t, c.r(), 1)
+			l.AddLine(x+w-t/2, h/2, x, h, t, c.r(), 1)
+		} else {
+			l.AddLine(x+w, 0, x+t/2, h/2, t, c.r(), 1)
+			l.AddLine(x+t/2, h/2, x+w, h, t, c.r(), 1)
+		}
+		return true
+	}
+	if r >= 0x2580 {
+		ts.drawBlock(r, fill, func(a float32) {
+			cc := c
+			cc.A *= a
+			l.AddQuad(render.Quad{Rect: render.Rect{X: x, W: w, H: h}, Fill: cc.r(), Opacity: 1})
+		})
+		return true
+	}
+	i := int(r - 0x2500)
+	// Dashed lines: segments of a light or heavy line.
+	dashes := 0
+	switch {
+	case i >= 0x04 && i <= 0x07:
+		dashes = 3
+	case i >= 0x08 && i <= 0x0b:
+		dashes = 4
+	case i >= 0x4c && i <= 0x4f:
+		dashes = 2
+	}
+	// Lines are centred on the cell, on whole pixels.
+	cx := float32(math.Floor(float64((w - t) / 2)))
+	cy := float32(math.Floor(float64((h - t) / 2)))
+	thick := func(wt byte) float32 {
+		if wt == 2 {
+			return t * 2
+		}
+		return t
+	}
+	if dashes > 0 { // dashed lines are straight: one dash per segment
+		wt := boxLines[i*4+1] - '0'
+		vertical := wt == 0
+		if vertical {
+			wt = boxLines[i*4] - '0'
+		}
+		th := thick(wt)
+		for k := range dashes {
+			if vertical {
+				seg := h / float32(dashes)
+				x0 := float32(math.Floor(float64(cx + t/2 - th/2)))
+				fill(x0, float32(math.Round(float64(float32(k)*seg+seg*0.2))), x0+th, float32(math.Round(float64(float32(k)*seg+seg*0.8))))
+			} else {
+				seg := w / float32(dashes)
+				y0 := float32(math.Floor(float64(cy + t/2 - th/2)))
+				fill(float32(math.Round(float64(float32(k)*seg+seg*0.2))), y0, float32(math.Round(float64(float32(k)*seg+seg*0.8))), y0+th)
+			}
+		}
+		return true
+	}
+	switch {
+	case i >= 0x71 && i <= 0x73: // diagonals
+		if i != 0x72 {
+			l.AddLine(x, h, x+w, 0, t, c.r(), 1)
+		}
+		if i != 0x71 {
+			l.AddLine(x, 0, x+w, h, t, c.r(), 1)
+		}
+		return true
+	case i >= 0x6d && i <= 0x70: // arcs: a quarter circle into the arms
+		rad := min(w, h) / 2
+		mx, my := x+cx+t/2, cy+t/2 // the line's centre
+		// Corner centre and the arms' directions.
+		var sx, sy float32 // +1: the arc's arms go right / down
+		switch i {
+		case 0x6d:
+			sx, sy = 1, 1
+		case 0x6e:
+			sx, sy = -1, 1
+		case 0x6f:
+			sx, sy = -1, -1
+		default:
+			sx, sy = 1, -1
+		}
+		ccx, ccy := mx+sx*rad, my+sy*rad
+		const steps = 8
+		px, py := mx, my+sy*rad
+		for k := 1; k <= steps; k++ {
+			a := float64(k) / steps * math.Pi / 2
+			nx := ccx - sx*rad*float32(math.Cos(a))
+			ny := ccy - sy*rad*float32(math.Sin(a))
+			l.AddLine(px, py, nx, ny, t, c.r(), 1)
+			px, py = nx, ny
+		}
+		// Straight on to the cell's edges.
+		if sx > 0 {
+			fill(cx+t/2+rad, cy, w, cy+t)
+		} else {
+			fill(0, cy, cx+t/2-rad, cy+t)
+		}
+		if sy > 0 {
+			fill(cx, cy+t/2+rad, cx+t, h)
+		} else {
+			fill(cx, 0, cx+t, cy+t/2-rad)
+		}
+		return true
+	}
+	arms := boxLines[i*4 : i*4+4]
+	up, right, down, left := arms[0]-'0', arms[1]-'0', arms[2]-'0', arms[3]-'0'
+	// The widest line across each axis, so arms overlap at the centre.
+	hw := max(thick(up), thick(down))
+	vw := max(thick(left), thick(right))
+	if up == 3 || down == 3 {
+		hw = 3 * t
+	}
+	if left == 3 || right == 3 {
+		vw = 3 * t
+	}
+	// Single lines: from the edge to past the centre.
+	hline := func(x0, x1 float32, wt byte) {
+		th := thick(wt)
+		y0 := float32(math.Floor(float64(cy + t/2 - th/2)))
+		fill(x0, y0, x1, y0+th)
+	}
+	vline := func(y0, y1 float32, wt byte) {
+		th := thick(wt)
+		x0 := float32(math.Floor(float64(cx + t/2 - th/2)))
+		fill(x0, y0, x0+th, y1)
+	}
+	mid := func(c, extent float32) (float32, float32) { // overlap at the centre
+		return c + t/2 - extent/2, c + t/2 + extent/2
+	}
+	g := t // half the distance between a double line's strokes
+	// Double arms: two strokes, which stop short or run on at the centre
+	// depending on the arms beside them, so corners and junctions join.
+	stop := func(side byte, sign float32) float32 {
+		switch side {
+		case 3:
+			return sign * g
+		case 0:
+			return -sign * g
+		}
+		return 0
+	}
+	if right != 0 {
+		if right == 3 {
+			fill(cx+stop(up, 1), cy-g, w, cy-g+t)
+			fill(cx+stop(down, 1), cy+g, w, cy+g+t)
+		} else {
+			a, _ := mid(cx, max(hw, t))
+			hline(a, w, right)
+		}
+	}
+	if left != 0 {
+		if left == 3 {
+			fill(0, cy-g, cx+t-stop(up, 1), cy-g+t)
+			fill(0, cy+g, cx+t-stop(down, 1), cy+g+t)
+		} else {
+			_, b := mid(cx, max(hw, t))
+			hline(0, b, left)
+		}
+	}
+	if down != 0 {
+		if down == 3 {
+			fill(cx-g, cy+stop(left, 1), cx-g+t, h)
+			fill(cx+g, cy+stop(right, 1), cx+g+t, h)
+		} else {
+			a, _ := mid(cy, max(vw, t))
+			vline(a, h, down)
+		}
+	}
+	if up != 0 {
+		if up == 3 {
+			fill(cx-g, 0, cx-g+t, cy+t-stop(left, 1))
+			fill(cx+g, 0, cx+g+t, cy+t-stop(right, 1))
+		} else {
+			_, b := mid(cy, max(vw, t))
+			vline(0, b, up)
+		}
+	}
+	return true
+}
+
+// drawBlock draws U+2580..U+259F: eighths, halves, quadrants and shades.
+func (ts *termState) drawBlock(r rune, fill func(x0, y0, x1, y1 float32), shade func(a float32)) {
+	w, h := ts.cellW, ts.cellH
+	px := func(v float32) float32 { return float32(math.Round(float64(v))) }
+	switch {
+	case r == 0x2580:
+		fill(0, 0, w, px(h/2))
+	case r >= 0x2581 && r <= 0x2588: // lower eighths
+		fill(0, px(h-h*float32(r-0x2580)/8), w, h)
+	case r >= 0x2589 && r <= 0x258f: // left eighths
+		fill(0, 0, px(w*float32(0x2590-r)/8), h)
+	case r == 0x2590:
+		fill(px(w/2), 0, w, h)
+	case r >= 0x2591 && r <= 0x2593:
+		shade(float32(r-0x2590) / 4)
+	case r == 0x2594:
+		fill(0, 0, w, px(h/8))
+	case r == 0x2595:
+		fill(px(w-w/8), 0, w, h)
+	default: // quadrants
+		const ul, ur, ll, lr = 1, 2, 4, 8
+		q := [...]int{ll, lr, ul, ul | ll | lr, ul | lr, ul | ur | ll, ul | ur | lr, ur, ur | ll, ur | ll | lr}[r-0x2596]
+		mx, my := px(w/2), px(h/2)
+		if q&ul != 0 {
+			fill(0, 0, mx, my)
+		}
+		if q&ur != 0 {
+			fill(mx, 0, w, my)
+		}
+		if q&ll != 0 {
+			fill(0, my, mx, h)
+		}
+		if q&lr != 0 {
+			fill(mx, my, w, h)
+		}
+	}
+}
+
+// --------------------------------------------------------------- input --
+
+// termKey sends a key event to a focused terminal; it reports whether the
+// terminal took it.
+func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string, mods Mods, pressed, repeat bool) bool {
+	eng := n.el.term
+	if eng == nil {
+		return false
+	}
+	if pressed {
+		w.hideTooltip()
+		switch {
+		case mods == ModCtrl|ModShift && (k == 'V' || k == 'v'):
+			if s, ok := w.app.sys.Clipboard(false); ok && s != "" {
+				eng.Paste(s)
+			}
+			return true
+		case mods == ModShift && (k == KeyPageUp || k == KeyPageDown):
+			lines := max(1, n.termRows()/2)
+			if k == KeyPageUp {
+				lines = -lines
+			}
+			eng.Scroll(lines)
+			w.dirty = true
+			return true
+		}
+	} else if mods&ModCtrl != 0 && mods&ModShift != 0 && (k == 'V' || k == 'v') {
+		return true
+	}
+	action := TermPress
+	switch {
+	case !pressed:
+		action = TermRelease
+	case repeat:
+		action = TermRepeat
+	}
+	eng.Key(TermKey{Key: k, Unshifted: unshifted, Code: code, Text: text, Mods: mods, Action: action})
+	w.dirty = true // the view may scroll back to the bottom
+	return true
+}
+
+func (n *node) termRows() int {
+	if n.term == nil {
+		return 0
+	}
+	return n.term.rows
+}
+
+// termWheel scrolls a terminal's scrollback; dy is logical pixels.
+func (n *node) termWheel(dy float32) {
+	ts := n.term
+	if ts == nil || ts.eng == nil || ts.cellH == 0 {
+		return
+	}
+	ts.wheel += dy
+	cell := ts.cellH / max(ts.scale, 0.01)
+	lines := int(ts.wheel / cell)
+	if lines != 0 {
+		ts.wheel -= float32(lines) * cell
+		ts.eng.Scroll(lines)
+		if c := ts.win; c != nil {
+			c.dirty = true
+		}
+	}
+}
+
+// joinCells is the text of cells, trailing blanks trimmed (for tests and
+// copying).
+func joinCells(cells []TermCell) string {
+	var sb strings.Builder
+	tail := false // the cell after a wide character
+	for _, c := range cells {
+		switch {
+		case tail:
+		case c.Text == "":
+			sb.WriteByte(' ')
+		default:
+			sb.WriteString(c.Text)
+		}
+		tail = c.Attrs&TermWide != 0
+	}
+	return strings.TrimRight(sb.String(), " ")
+}

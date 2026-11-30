@@ -7,4 +7,8 @@ require (
 	golang.org/x/image v0.48.0
 )
 
-require golang.org/x/sys v0.50.0 // indirect
+require (
+	github.com/creack/pty v1.1.24 // indirect
+	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+)

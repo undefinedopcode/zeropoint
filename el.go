@@ -59,6 +59,7 @@ type El struct {
 	tooltip     string
 	icon        *IconImage
 	canvas      func(*Painter)
+	term        TermEngine
 	scrollX     bool // Scroll: which ways it scrolls
 	scrollY     bool
 }
@@ -73,6 +74,7 @@ const (
 	roleScroll
 	roleInput
 	roleStack
+	roleTerminal
 )
 
 func box(column bool, kids []*El) *El {

@@ -26,6 +26,7 @@ type state struct {
 	sessions  []session
 	selected  string
 	lastEvent string
+	termTitle string
 	size      string
 	splitV    bool
 	modalOpen bool
@@ -201,7 +202,7 @@ func dialog(s *state) *zeropoint.El {
 }
 
 func view(s *state) *zeropoint.El {
-	top := pane("p1", "zsh · ~", helpLines())
+	top := topPane(s)
 	left := pane("p2", "micro · ~", []string{"1 package main", "2", "3 func main() {", "4     println(\"hi\")", "5 }"})
 	right := paneWith("p3", "htop · graph", graph())
 	bottom := zeropoint.Split(t, "split-bottom", false, 0.5, left, right)
@@ -277,6 +278,11 @@ func main() {
 				return
 			}
 			switch ev := ev.(type) {
+			case zeropoint.TerminalTitle:
+				s.termTitle = ev.Title
+			case zeropoint.TerminalExited:
+				s.termTitle = ""
+				restartShell()
 			case zeropoint.Click:
 				s.lastEvent = "click " + ev.ID
 				if ev.ID != "menu" {

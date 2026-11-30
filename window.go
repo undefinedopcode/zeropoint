@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
@@ -47,6 +48,7 @@ type Window struct {
 	pending *El
 	// Style sheet: set from the app (pendingSheet), compiled for the
 	// window's theme in the UI loop.
+	termWake      atomic.Bool // a terminal has output to show
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
 	sheet         *compiledSheet
@@ -128,6 +130,12 @@ func (w *Window) Show(root *El) {
 	w.app.sys.Wake()
 }
 
+// wakeTerm is how terminal engines say they have output (any goroutine).
+func (w *Window) wakeTerm() {
+	w.termWake.Store(true)
+	w.app.sys.Wake()
+}
+
 // SetStyleSheet styles the window's elements with ss (nil removes it).
 // See StyleSheet.
 func (w *Window) SetStyleSheet(ss *StyleSheet) {
@@ -200,6 +208,9 @@ func (w *Window) sync() bool {
 	w.mu.Unlock()
 	if sheetDirty {
 		w.setSheet(ss)
+	}
+	if w.termWake.Swap(false) {
+		w.dirty = true
 	}
 	if closing {
 		w.native.Destroy()
@@ -391,7 +402,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.treeDirty, w.styleDirty = false, true
 		w.fixFocus()
 	}
-	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet}
+	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w}
 	w.wakeAt = time.Time{}
 	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {
 		const blink = 530 * time.Millisecond

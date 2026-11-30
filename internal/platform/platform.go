@@ -99,11 +99,13 @@ const (
 )
 
 type KeyEvent struct {
-	Keysym  uint32 // an XKB keysym
-	Text    string // the text the key types, if any
-	Pressed bool
-	Repeat  bool // a synthesized auto-repeat
-	Mods    uint32
+	Keysym    uint32 // an XKB keysym
+	Unshifted uint32 // the keysym with no modifiers
+	Code      uint32 // the evdev scancode: the physical key
+	Text      string // the text the key types, if any
+	Pressed   bool
+	Repeat    bool // a synthesized auto-repeat
+	Mods      uint32
 }
 
 type FocusEvent struct{ Focused bool }

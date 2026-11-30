@@ -212,10 +212,12 @@ func (d *Display) translate(ev *C.gp_event) {
 		d.deliver(id, e)
 	case C.GP_EV_KEY:
 		k := platform.KeyEvent{
-			Keysym:  uint32(ev.u0),
-			Text:    C.GoString(&ev.text[0]),
-			Pressed: ev.i0 != 0,
-			Mods:    d.mods,
+			Keysym:    uint32(ev.u0),
+			Unshifted: uint32(ev.u2),
+			Code:      uint32(ev.u1) - 8,
+			Text:      C.GoString(&ev.text[0]),
+			Pressed:   ev.i0 != 0,
+			Mods:      d.mods,
 		}
 		code := uint32(ev.u1)
 		if k.Pressed && ev.i1 != 0 && d.repeatRate > 0 {

@@ -397,7 +397,40 @@ fade-in can be partly over by the time the compositor places its popup.
   the state it relies on. Known gaps: rounded clips clip custom drawing to
   their bounding rectangle; polyline joins overlap (visible with
   translucent lines).
-- A terminal pane: VT parser, grid of glyph instances, damage tracking
+- [x] Terminal panes: `Terminal(theme, id, engine)` draws a `TermEngine`'s
+  screen as a grid of monospace cells sized from its font, tells the engine
+  its size, and sends it every key while focused (presses and releases,
+  with the evdev scancode and unshifted keysym the platform now reports,
+  for the kitty keyboard protocol); Ctrl+Shift+V pastes, Shift+PageUp/Down
+  and the wheel scroll back. Engines copy changed rows into a plain Go
+  `TermScreen`, so painting needs no locks or cgo; rows are cached as
+  render primitives and rebuilt only when dirty (or when the glyph atlas
+  is reset). Backgrounds, then shapes and decorations, then text are
+  drawn across all rows, so overhanging glyphs aren't covered.
+  Glyphs are fitted to the grid: the primary font's are drawn as
+  designed, on the baseline; a fallback font's glyph whose ink overflows
+  its cells (one, or two for wide characters) is shaped again smaller and
+  its ink centred (ink, not metrics: symbol fonts have huge line gaps).
+  Box drawing (U+2500–257F: light, heavy, double with proper joins,
+  dashes, rounded corners, diagonals), block elements (U+2580–259F) and
+  Powerline separators (U+E0B0–E0B3) are drawn as geometry, so they join
+  from cell to cell in any font. Cursor: block (hollow when unfocused),
+  bar or underline. `TerminalTitle` and `TerminalExited` events.
+- [x] `zeropoint/ghostty`: a `TermEngine` on libghostty-vt (Ghostty's VT
+  library, as atlantis uses) with a PTY (creack/pty): output parsed on a
+  reader goroutine, replies queued to a writer goroutine so parsing never
+  blocks on the program, keys encoded by Ghostty's encoder (cursor-key
+  modes, kitty protocol) from physical keys, bracketed paste, focus
+  reports, wheel as arrow keys on the alternate screen. libghostty-vt is
+  linked statically from the pinned Ghostty revision built with Zig, so
+  the package is behind the `ghostty` build tag; `scripts/build.sh`
+  (adapted from atlantis's) builds it once and prints the environment
+  (`GHOSTTY_PREFIX` can point at another project's build of the same
+  revision). With the tag, the demo's top pane is a real shell.
+  Known gaps: no mouse selection or copy yet, no mouse reporting, no
+  italic faces, no cursor blink, no scrollbar; underline styles (double,
+  curly) draw as single; a full redraw of a large grid makes ~3 cgo calls
+  per non-blank cell.
 - Batch merging: sort primitives by layer and kind where they don't
   overlap, to cut draw calls
 
@@ -424,6 +457,9 @@ fade-in can be partly over by the time the compositor places its popup.
 app.go, window.go       App, event loop, Window, chrome, input handling
 el.go, style.go         the element builder and style
 canvas.go               Canvas and Painter
+terminal.go             Terminal: grid painting, glyph fitting, box drawing
+ghostty/                a TermEngine on libghostty-vt (build tag ghostty)
+scripts/build.sh        builds libghostty-vt and the demo with terminals
 node.go                 retained tree: reconcile, restyle, animate, layout, paint
 events.go, theme.go, widgets.go
 cmd/zeropoint-demo/          milestone 1 demo

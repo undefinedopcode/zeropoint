@@ -45,6 +45,10 @@ func (w *Window) handle(e platform.Event) {
 	case platform.PopupEvent:
 		w.popupEvent(e)
 	case platform.KeyEvent:
+		if f := w.focus; f != nil && f.el.role == roleTerminal &&
+			w.termKey(f, Key(e.Keysym), Key(e.Unshifted), e.Code, e.Text, Mods(e.Mods), e.Pressed, e.Repeat) {
+			return
+		}
 		if e.Pressed {
 			w.key(Key(e.Keysym), e.Text, Mods(e.Mods), e.Repeat)
 		}
@@ -585,6 +589,10 @@ func (w *Window) scroll(e platform.PointerEvent) {
 	sc := w.scale
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		n := w.hoverPath[i]
+		if n.el.role == roleTerminal {
+			n.termWheel(dy)
+			return
+		}
 		if e := n.edit; n.el.role == roleInput && e.multiline && n.block != nil {
 			span := n.block.Height - e.viewH
 			if to := max(0, min(e.scrollY+dy*sc, span)); span > 0 && to != e.scrollY {
