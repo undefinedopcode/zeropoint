@@ -273,7 +273,9 @@ func (w *Window) dismissOutside() bool {
 			insideAny = true
 			continue
 		}
-		w.emit(Dismiss{ID: a.el.id})
+		if !w.dismissSelect(a) {
+			w.emit(Dismiss{ID: a.el.id})
+		}
 		dismissed = true
 	}
 	return dismissed && !insideAny
@@ -288,7 +290,9 @@ func (w *Window) popoverKey(k Key, mods Mods) bool {
 	a := open[len(open)-1]
 	switch k {
 	case KeyEscape:
-		w.emit(Dismiss{ID: a.el.id})
+		if !w.dismissSelect(a) {
+			w.emit(Dismiss{ID: a.el.id})
+		}
 		if w.focus != nil && contains(a.pop, w.focus) && a.el.focusable {
 			w.setFocus(a)
 		}

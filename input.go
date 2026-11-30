@@ -243,7 +243,8 @@ const (
 	dragThumb            // a scrollbar thumb
 	dragSelect           // selecting text in an input
 	dragUser             // a Draggable element: Drag events
-	dragTerm             // a button held on a terminal
+	dragSlider
+	dragTerm // a button held on a terminal
 )
 
 type dragState struct {
@@ -301,6 +302,8 @@ func (w *Window) dragMove() {
 		w.dirty = true
 	case dragTerm:
 		w.termDrag()
+	case dragSlider:
+		w.sliderAt(d.node, false)
 	case dragUser:
 		dx, dy := w.ptrX-d.startX, w.ptrY-d.startY
 		if !d.started {
@@ -340,6 +343,9 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragTerm:
 		w.termRelease(d)
+		return false
+	case dragSlider:
+		w.sliderAt(d.node, true)
 		return false
 	case dragUser:
 		if d.started {
@@ -455,6 +461,11 @@ func (w *Window) press(b uint32) {
 			w.drag = dragState{kind: dragDivider, node: t, parent: p, startX: w.ptrX, startY: w.ptrY}
 			w.setPressed(t)
 		}
+		return
+	case roleSlider:
+		w.setFocus(t)
+		w.drag = dragState{kind: dragSlider, node: t}
+		w.sliderAt(t, false)
 		return
 	case roleInput:
 		w.setFocus(t)
@@ -681,6 +692,9 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 		}
 		return
 	}
+	if b == ButtonLeft && w.controlClick(n) {
+		return
+	}
 	sc := w.scale
 	x, y := n.abs.W/2/sc, n.abs.H/2/sc
 	if pointer {
@@ -695,10 +709,13 @@ func (w *Window) setFocus(n *node) {
 	if w.focus == n {
 		return
 	}
-	if w.focus != nil {
-		w.focus.focused = false
-		if ed := w.focus.edit; ed != nil {
+	if old := w.focus; old != nil {
+		old.focused = false
+		if ed := old.edit; ed != nil {
 			ed.setPreedit("", -1) // the input method drops the composition too
+			if old.el.num != nil {
+				w.numCommit(old) // a number typed and left
+			}
 		}
 	}
 	if n != nil {
@@ -806,6 +823,9 @@ func (w *Window) fixFocus() {
 
 func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	w.hideTooltip()
+	if f := w.focus; f != nil && w.controlKey(f, k, mods) {
+		return
+	}
 	if f := w.focus; f != nil && f.el.role == roleInput {
 		ed := f.edit
 		changed := false
@@ -817,6 +837,10 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		case keyEdited:
 			changed = true
 		case keySubmit:
+			if f.el.num != nil {
+				w.numCommit(f)
+				return
+			}
 			w.emit(Submit{ID: f.el.id, Text: string(ed.text)})
 			return
 		case keyCopy:

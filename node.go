@@ -52,9 +52,14 @@ type node struct {
 	edit *textEdit
 	term *termState // Terminal
 	// Popover: the attached overlay's tree.
-	pop   *node
-	textX float32 // physical x of the text origin (before scrolling)
-	textY float32 // and y of its first line's top
+	pop *node
+	// Controls: a Select's menu; the value a slider or number input shows
+	// ahead of the app's (numFrom: the app's when it was set).
+	selOpen, selFocus bool
+	num, numFrom      float64
+	numSet            bool
+	textX             float32 // physical x of the text origin (before scrolling)
+	textY             float32 // and y of its first line's top
 }
 
 // ----------------------------------------------------------- reconcile --
@@ -70,6 +75,7 @@ func reconcile(old *node, e *El) *node {
 		n = &node{fresh: true}
 	}
 	n.el = e
+	n.syncControl(e)
 	var keyed map[string]*node
 	for _, k := range n.kids {
 		if k.el.key != "" {

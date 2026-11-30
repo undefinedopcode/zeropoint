@@ -1,0 +1,570 @@
+package zeropoint
+
+import (
+	"math"
+	"strconv"
+	"strings"
+)
+
+// Controls: checkboxes, switches, radio groups, selects, sliders, number
+// inputs, progress bars and badges. Like TextInput they are controlled:
+// the app passes the value in, the toolkit reports the user's change in an
+// event (Toggled, Selected, ValueChanged), and the app passes the new
+// value back.
+
+// Toggled reports a Checkbox or Switch being flipped; On is the new state.
+type Toggled struct {
+	ID string
+	On bool
+}
+
+// Selected reports a choice in a Select or RadioGroup: the chosen
+// Option's Value.
+type Selected struct {
+	ID    string
+	Value string
+}
+
+// ValueChanged reports a Slider's or NumberInput's new value. While a
+// slider is dragged Final is false; the release (and every keyboard or
+// typed change) sends Final.
+type ValueChanged struct {
+	ID    string
+	Value float64
+	Final bool
+}
+
+func (Toggled) isEvent()      {}
+func (Selected) isEvent()     {}
+func (ValueChanged) isEvent() {}
+
+// Option is one choice in a Select or RadioGroup.
+type Option struct {
+	Value  string
+	Label  string
+	Detail string     // dimmed: beside the label in a Select's menu, below it in a RadioGroup
+	Icon   *IconImage // optional
+}
+
+// Opts makes Options whose labels are their values.
+func Opts(values ...string) []Option {
+	out := make([]Option, len(values))
+	for i, v := range values {
+		out[i] = Option{Value: v, Label: v}
+	}
+	return out
+}
+
+// ------------------------------------------------------------ toggles --
+
+// Checkbox is a box with a check mark and a label (which may be ""):
+// clicking either, or Space while it's focused, sends Toggled.
+func Checkbox(t *Theme, id, label string, checked bool) *El {
+	boxBg, boxBorder, markOp := t.Window.Mix(Hex("#000000"), 0.15), t.Border.Mix(Hex("#ffffff"), 0.1), float32(0)
+	if checked {
+		boxBg, boxBorder, markOp = t.Accent, t.Accent, 1
+	}
+	mark := Icon(IconCheck, 14).Fg(Hex("#ffffff")).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
+	box := Row(mark).W(Px(16)).H(Px(16)).Shrink(0).Radius(4).Justify(Center).Align(Center).
+		Bg(boxBg).Border(1, boxBorder).Transition(t.Transition).widget("checkbox-box")
+	return toggleRow(t, id, label, checked, box).widget("checkbox")
+}
+
+// Switch is an on/off track with a sliding knob, and a label (which may
+// be ""); it works as a Checkbox.
+func Switch(t *Theme, id, label string, on bool) *El {
+	const w, h, knob = 32, 18, 14
+	track, x := t.Border.Mix(Hex("#000000"), 0.1), float32(0)
+	if on {
+		track, x = t.Accent, w-h
+	}
+	k := Col().W(Px(knob)).H(Px(knob)).Radius(knob/2).Bg(Hex("#ffffff")).
+		Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).
+		Translate(x, 0).Transition(t.Transition).widget("switch-knob")
+	sw := Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding((h - knob) / 2).Align(Center).
+		Bg(track).Transition(t.Transition).widget("switch-track")
+	return toggleRow(t, id, label, on, sw).widget("switch")
+}
+
+func toggleRow(t *Theme, id, label string, on bool, control *El) *El {
+	row := Row(control).ID(id).Focusable().Gap(8).Align(Center).Cursor(CursorPointer).
+		Padding(2).Radius(t.ControlRadius).Transition(t.Transition).
+		Focused(func(s *Style) { s.BorderColor = t.Accent; s.BorderWidth = 1 })
+	if label != "" {
+		row.Kids(Text(label))
+	}
+	row.role, row.on = roleToggle, on
+	return row
+}
+
+// RadioGroup is a column of options, one chosen (value): clicking one, or
+// the arrow keys, sends Selected.
+func RadioGroup(t *Theme, id string, options []Option, value string) *El {
+	col := Col().ID(id).Gap(2)
+	for _, o := range options {
+		on := o.Value == value
+		ring, dot := t.Border.Mix(Hex("#ffffff"), 0.1), float32(0)
+		if on {
+			ring, dot = t.Accent, 1
+		}
+		mark := Row(Col().W(Px(8)).H(Px(8)).Radius(4).Bg(Hex("#ffffff")).Scale(dot).Opacity(dot).Transition(t.Transition)).
+			W(Px(16)).H(Px(16)).Shrink(0).Radius(8).Justify(Center).Align(Center).
+			Bg(t.Window.Mix(Hex("#000000"), 0.15)).Border(1, ring).Transition(t.Transition).
+			widget("radio-mark")
+		if on {
+			mark.Bg(t.Accent)
+		}
+		label := Col(Text(o.Label))
+		if o.Detail != "" {
+			label.Kids(Text(o.Detail).Fg(t.TextDim).Size(t.FontSize - 1))
+		}
+		opt := Row(mark, label).ID(id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(8).Align(Center).
+			Padding(3, 4).Radius(t.ControlRadius).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background = t.Hover }).
+			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).
+			widget("radio")
+		opt.role, opt.optOf, opt.optValue, opt.on = roleOption, id, o.Value, on
+		col.Kids(opt)
+	}
+	return col.widget("radio-group")
+}
+
+// ------------------------------------------------------------- select --
+
+// Select shows the chosen option (value) and, when clicked (or Space,
+// Enter or Down while focused), a menu of the options; choosing one sends
+// Selected. The toolkit opens and closes the menu itself.
+func Select(t *Theme, id string, options []Option, value string) *El {
+	label, icon := "", (*IconImage)(nil)
+	for _, o := range options {
+		if o.Value == value {
+			label, icon = o.Label, o.Icon
+		}
+	}
+	row := Row().ID(id).Focusable().Gap(8).Align(Center).MinW(Px(160)).Shrink(0).
+		Padding(5, 8, 5, 10).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
+		Cursor(CursorPointer).Transition(t.Transition).
+		Hover(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.06) }).
+		Focused(func(s *Style) { s.BorderColor = t.Accent })
+	if icon != nil {
+		row.Kids(Icon(icon, 16).Fg(t.TextDim))
+	}
+	row.Kids(Text(label).Ellipsis().Grow(1).Shrink(1), Icon(IconChevronDown, 14).Fg(t.TextDim))
+	row.role, row.options, row.optValue, row.theme = roleSelect, options, value, t
+	return row.widget("select")
+}
+
+// selectMenu is a Select's popover: its options, the chosen one ticked.
+func selectMenu(e *El) *El {
+	t := e.theme
+	menu := Menu(t)
+	for _, o := range e.options {
+		tick := Icon(IconCheck, 14).Fg(t.Accent)
+		if o.Value != e.optValue {
+			tick.Opacity(0)
+		}
+		row := Row(tick)
+		if o.Icon != nil {
+			row.Kids(Icon(o.Icon, 16).Fg(t.TextDim))
+		}
+		row.Kids(Text(o.Label), Spacer())
+		if o.Detail != "" {
+			row.Kids(Text(o.Detail).Fg(t.TextDim).Size(t.FontSize-1).Margin(0, 0, 0, 16))
+		}
+		row.ID(e.id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(6).Align(Center).Padding(5, 10, 5, 6).Radius(5).
+			Cursor(CursorPointer).Transition(t.Transition/2).
+			Hover(func(s *Style) { s.Background = t.Hover }).
+			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) }).
+			widget("menu-item", "select-option")
+		row.role, row.optOf, row.optValue = roleOption, e.id, o.Value
+		menu.Kids(row)
+	}
+	return menu.widget("select-menu")
+}
+
+// ------------------------------------------------------------- slider --
+
+// Slider picks a value between lo and hi in steps of step (0: any): drag
+// the knob or click the track, or use the arrow keys (Page Up and Down
+// for ten steps, Home and End for the ends). It sends ValueChanged.
+func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
+	const knob = 16
+	f := float32(0)
+	if hi > lo {
+		f = float32(max(0, min((value-lo)/(hi-lo), 1)))
+	}
+	fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(t.Border).Radius(2)).
+		H(Px(4)).Margin(0, knob/2).widget("slider-track")
+	thumb := Row(Col().Grow(f).Basis(Px(0)), Col().W(Px(knob)).H(Px(knob)).Shrink(0).Radius(knob/2).Bg(Hex("#ffffff")).
+		Border(3, t.Accent).Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).widget("slider-knob"),
+		Col().Grow(1-f).Basis(Px(0))).Align(Center)
+	s := Row(Stack(Col(fill).Justify(Center), thumb).Grow(1)).ID(id).Focusable().W(Px(200)).H(Px(22)).Shrink(0).Cursor(CursorPointer).
+		Radius(t.ControlRadius).
+		Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.12) })
+	s.role = roleSlider
+	s.num = &numSpec{value: value, lo: lo, hi: hi, step: step, inset: knob / 2}
+	return s.widget("slider")
+}
+
+// ------------------------------------------------------- number input --
+
+// NumberInput is a text field for a number between lo and hi, with
+// buttons (and Up and Down) that step it by step. Typed values are taken
+// on Enter or when focus leaves, clamped (and rounded to step); it sends
+// ValueChanged. Suffix and Special refine it.
+func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
+	spec := &numSpec{value: value, lo: lo, hi: hi, step: step}
+	in := TextInput(t, id, spec.format(value)).W(Px(70)).Grow(1).
+		Bg(Transparent).Border(0, Transparent).Padding(5, 4, 5, 8).
+		Focused(func(s *Style) { s.BorderColor = Transparent }).widget("number-field")
+	in.num = spec
+	btn := func(dir int, ic *IconImage) *El {
+		b := Row(Icon(ic, 12)).ID(id + "\x00" + strconv.Itoa(dir)).W(Px(18)).Grow(1).Justify(Center).Align(Center).
+			Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
+			Active(func(s *Style) { s.Background = t.Pressed }).widget("number-step")
+		b.role, b.optOf, b.stepDir = roleStep, id, dir
+		return b
+	}
+	steps := Col(btn(1, IconChevronUp), btn(-1, IconChevronDown)).Shrink(0)
+	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Window.Mix(Hex("#000000"), 0.15)).
+		Border(1, t.Border).Transition(t.Transition).Clip()
+	e.numField, e.theme = in, t
+	return e.widget("number-input")
+}
+
+// Suffix shows s after a NumberInput's number ("pt", "px", "%").
+func (e *El) Suffix(s string) *El {
+	if e.numField != nil { // between the field and the steps
+		steps := e.kids[len(e.kids)-1]
+		e.kids = append(e.kids[:len(e.kids)-1], Text(s).Fg(e.theme.TextDim).Self(Center).Margin(0, 6, 0, 0), steps)
+	}
+	return e
+}
+
+// Special shows text in place of a NumberInput's lowest value (lo), for
+// one that means something else: "Inherit", "None", "Off".
+func (e *El) Special(text string) *El {
+	if f := e.numField; f != nil {
+		f.num.special = text
+		f.value = f.num.format(f.num.value)
+	}
+	return e
+}
+
+// numSpec is a Slider's or NumberInput's range.
+type numSpec struct {
+	value, lo, hi, step float64
+	special             string
+	inset               float32 // Slider: track inset, logical px
+}
+
+func (s *numSpec) clamp(v float64) float64 {
+	if s.step > 0 {
+		v = s.lo + math.Round((v-s.lo)/s.step)*s.step
+	}
+	return max(s.lo, min(v, s.hi))
+}
+
+func (s *numSpec) decimals() int {
+	if s.step <= 0 || s.step >= 1 {
+		return 0
+	}
+	return int(math.Ceil(-math.Log10(s.step) - 1e-9))
+}
+
+func (s *numSpec) format(v float64) string {
+	if s.special != "" && v <= s.lo {
+		return s.special
+	}
+	return strconv.FormatFloat(v, 'f', s.decimals(), 64)
+}
+
+// parse reads typed text; ok is false for text that isn't a number.
+func (s *numSpec) parse(text string) (float64, bool) {
+	text = strings.TrimSpace(text)
+	if s.special != "" && strings.EqualFold(text, s.special) || text == "" && s.special != "" {
+		return s.lo, true
+	}
+	text = strings.TrimRightFunc(text, func(r rune) bool { return r < '0' || r > '9' && r != '.' })
+	v, err := strconv.ParseFloat(strings.ReplaceAll(text, ",", "."), 64)
+	return v, err == nil
+}
+
+// --------------------------------------------------- progress, badges --
+
+// ProgressBar is a thin bar filled to frac (0..1).
+func ProgressBar(t *Theme, frac float64) *El {
+	f := float32(max(0, min(frac, 1)))
+	return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(2).Transition(t.Transition),
+		Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
+		H(Px(4)).Bg(t.Border).Radius(2).Clip().widget("progress")
+}
+
+// Badge is a small rounded label in c: a host, a status, a count.
+func Badge(t *Theme, text string, c Color) *El {
+	return Row(Text(text).Size(t.FontSize-2).Bold()).Padding(1, 7).Radius(9).
+		Bg(c.WithAlpha(0.2)).Fg(c.Mix(Hex("#ffffff"), 0.25)).Shrink(0).widget("badge")
+}
+
+// Dot is a filled circle size across: an unread or status mark.
+func Dot(c Color, size float32) *El {
+	return Col().W(Px(size)).H(Px(size)).Radius(size / 2).Bg(c).Shrink(0).widget("dot")
+}
+
+// ----------------------------------------------------------- behavior --
+
+// controlClick handles a click on a control: it reports whether it was
+// one (and sent its event).
+func (w *Window) controlClick(n *node) bool {
+	e := n.el
+	switch e.role {
+	case roleToggle:
+		w.emit(Toggled{ID: e.id, On: !e.on})
+	case roleOption:
+		w.emit(Selected{ID: e.optOf, Value: e.optValue})
+		if a := w.selectOf(n); a != nil {
+			w.setSelectOpen(a, false)
+			w.setFocus(a)
+		}
+	case roleSelect:
+		w.setSelectOpen(n, !n.selOpen)
+	case roleStep:
+		if f := w.byID(e.optOf); f != nil && f.el.num != nil {
+			w.numStep(f, e.stepDir)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// selectOf is the open Select whose menu holds n, or nil.
+func (w *Window) selectOf(n *node) *node {
+	if o := w.overlayContaining(n); o != nil && o.anchor != nil && o.anchor.el.role == roleSelect {
+		return o.anchor
+	}
+	return nil
+}
+
+// setSelectOpen opens or closes a Select's menu, focusing the chosen
+// option as it opens.
+func (w *Window) setSelectOpen(n *node, open bool) {
+	if n.selOpen == open {
+		return
+	}
+	n.selOpen = open
+	n.selFocus = open
+	w.treeDirty, w.dirty = true, true
+}
+
+// byID finds the node with id, in the tree or an overlay.
+func (w *Window) byID(id string) *node {
+	var found *node
+	find := func(root *node) {
+		if root == nil || found != nil {
+			return
+		}
+		root.walk(func(m *node) bool {
+			if m.el.id == id {
+				found = m
+			}
+			return found == nil
+		})
+	}
+	find(w.tree)
+	return found
+}
+
+// controlKey handles keys for a focused control; it reports whether it
+// took the key.
+func (w *Window) controlKey(f *node, k Key, mods Mods) bool {
+	if mods&(ModCtrl|ModAlt|ModSuper) != 0 {
+		return false
+	}
+	e := f.el
+	switch e.role {
+	case roleSelect:
+		if k == KeyDown || k == KeyUp {
+			w.setSelectOpen(f, true)
+			return true
+		}
+	case roleOption:
+		if w.selectOf(f) != nil {
+			return false // a Select's menu: popoverKey moves through it
+		}
+		// A radio group: the arrows choose the next or previous option.
+		d := 0
+		switch k {
+		case KeyDown, KeyRight:
+			d = 1
+		case KeyUp, KeyLeft:
+			d = -1
+		}
+		if d == 0 {
+			return false
+		}
+		group := w.parentOf(f)
+		if group == nil {
+			group = w.byID(e.optOf)
+		}
+		if group == nil {
+			return false
+		}
+		for i, kid := range group.kids {
+			if kid == f {
+				if j := i + d; j >= 0 && j < len(group.kids) && group.kids[j].el.role == roleOption {
+					next := group.kids[j]
+					w.setFocus(next)
+					w.emit(Selected{ID: e.optOf, Value: next.el.optValue})
+				}
+				return true
+			}
+		}
+	case roleSlider:
+		s := e.num
+		step := s.step
+		if step <= 0 {
+			step = (s.hi - s.lo) / 100
+		}
+		v := f.numValue()
+		switch k {
+		case KeyLeft, KeyDown:
+			v -= step
+		case KeyRight, KeyUp:
+			v += step
+		case KeyPageDown:
+			v -= 10 * step
+		case KeyPageUp:
+			v += 10 * step
+		case KeyHome:
+			v = s.lo
+		case KeyEnd:
+			v = s.hi
+		default:
+			return false
+		}
+		w.setNum(f, s.clamp(v), true)
+		return true
+	case roleInput:
+		if e.num == nil {
+			return false
+		}
+		switch k {
+		case KeyUp:
+			w.numStep(f, 1)
+		case KeyDown:
+			w.numStep(f, -1)
+		case KeyPageUp:
+			w.numStep(f, 10)
+		case KeyPageDown:
+			w.numStep(f, -10)
+		default:
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// numValue is a slider's or number input's current value: the one shown,
+// which may be ahead of the app's.
+func (n *node) numValue() float64 {
+	if n.numSet {
+		return n.num
+	}
+	return n.el.num.value
+}
+
+// setNum shows v at once and reports it.
+func (w *Window) setNum(n *node, v float64, final bool) {
+	changed := v != n.numValue()
+	n.num, n.numSet, n.numFrom = v, true, n.el.num.value
+	if n.el.role == roleInput && n.edit != nil {
+		n.edit.set(n.el.num.format(v))
+		w.styleDirty = true
+	}
+	if changed || final {
+		w.emit(ValueChanged{ID: n.el.id, Value: v, Final: final})
+	}
+	w.dirty = true
+}
+
+// numStep steps a number input by dir steps from what it shows (typed
+// text included).
+func (w *Window) numStep(n *node, dir int) {
+	s := n.el.num
+	v := n.numValue()
+	if n.edit != nil {
+		if typed, ok := s.parse(string(n.edit.text)); ok {
+			v = typed
+		}
+	}
+	step := s.step
+	if step <= 0 {
+		step = 1
+	}
+	w.setNum(n, s.clamp(v+float64(dir)*step), true)
+}
+
+// numCommit takes what was typed into a number input (on Enter, or as
+// focus leaves): a number is clamped and reported, anything else reverts.
+func (w *Window) numCommit(n *node) {
+	s := n.el.num
+	if string(n.edit.text) == s.format(n.numValue()) {
+		return // untouched
+	}
+	v, ok := s.parse(string(n.edit.text))
+	if !ok { // not a number: show the value again, quietly
+		n.edit.set(s.format(n.numValue()))
+		w.styleDirty, w.dirty = true, true
+		return
+	}
+	w.setNum(n, s.clamp(v), true)
+}
+
+// sliderAt sets a slider from the pointer.
+func (w *Window) sliderAt(n *node, final bool) {
+	s := n.el.num
+	inset := s.inset * w.scale
+	f := float64((w.ptrX*w.scale - n.abs.X - inset) / max(1, n.abs.W-2*inset))
+	w.setNum(n, s.clamp(s.lo+max(0, min(f, 1))*(s.hi-s.lo)), final)
+}
+
+// syncControl brings a slider or number input's node up to date with its
+// element: a new value from the app replaces the one shown (and a
+// Select's menu is rebuilt with its open state). reconcile calls it.
+func (n *node) syncControl(e *El) {
+	if e.num != nil && n.numSet && e.num.value != n.numFrom {
+		n.numSet = false // the app has answered
+	}
+	if e.role == roleSelect {
+		e.Popover(n.selOpen, selectMenu(e))
+	}
+}
+
+// focusChosen moves focus into a Select's menu, to the chosen option,
+// once the menu is open. The window calls it after a reconcile.
+func (w *Window) focusChosen() {
+	w.tree.walk(func(n *node) bool {
+		if n.el.role == roleSelect && n.selFocus && n.pop != nil {
+			n.selFocus = false
+			for _, k := range n.pop.kids {
+				if k.el.optValue == n.el.optValue {
+					w.setFocus(k)
+				}
+			}
+		}
+		return true
+	})
+}
+
+// dismissSelect closes a Select's menu in place of sending Dismiss; it
+// reports whether a was a Select.
+func (w *Window) dismissSelect(a *node) bool {
+	if a.el.role != roleSelect {
+		return false
+	}
+	w.setSelectOpen(a, false)
+	return true
+}

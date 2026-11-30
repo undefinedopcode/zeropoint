@@ -401,6 +401,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.tree = reconcile(w.tree, w.chrome())
 		w.treeDirty, w.styleDirty = false, true
 		w.fixFocus()
+		w.focusChosen()
 	}
 	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w}
 	w.wakeAt = time.Time{}

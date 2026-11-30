@@ -1,0 +1,217 @@
+# Porting PuddleJumper's terminal to zeropoint
+
+An audit of `~/projects/puddlejumper` (the Qt Widgets app in `src-widgets/`;
+VNC, RDP and web tabs left out), and what zeropoint needs to host a port of
+its terminal functionality: in the toolkit, in the terminal widget and its
+Ghostty engine, and in the app's session layer.
+
+The short version:
+
+- **The terminal engine gets simpler.** PuddleJumper runs on a patched
+  qtermwidget (16+ patches), plus 2,300 lines that decode Ghostty snapshots
+  and replay them as escape codes. zeropoint already runs on libghostty-vt.
+  It already handles most of those patches, and it decodes snapshots
+  straight into a terminal. Kitty graphics, OSC 8 links, OSC 52, the bell,
+  notifications, cwd and progress all come from libghostty. The remaining
+  work is drawing, and a few hooks.
+- **The toolkit needs about a dozen more widgets.** Most can be composites
+  of what exists. Three need new rendering:
+  - textured images, for kitty graphics and icons;
+  - live previews of other elements, for sidebar thumbnails;
+  - edge fades, for the scrolling tab strip.
+- **The session layer is mostly in atlantis already, in Go.** But it is all
+  under `internal/`, so the first decision is how to share it (§5).
+
+## 1. Toolkit: widgets
+
+What the PuddleJumper UI uses, against what zeropoint has. "Composite" means
+built from existing elements as a styled widget in zeropoint, with keyboard
+and focus behaviour. "Core" means it needs new code below the element tree.
+
+| Need | Used for | zeropoint today | Plan |
+| --- | --- | --- | --- |
+| Checkbox, switch | every settings page | **done**: `Checkbox`, `Switch` (`controls.go`) | `Toggled` event; Space toggles |
+| Radio group | menus (group by, layout) | **done**: `RadioGroup` | `Selected`; arrows choose. Checkable `MenuItem`s still to do |
+| Select / combo box | font, cursor shape, contrast, scrollbar, kind | **done**: `Select` | the toolkit opens and closes the menu; the chosen option is ticked and focused; ↑↓ Enter Esc. Typeahead still to do |
+| Number input (spin box) | font size 8–32 by 0.5, margins, scrollback, silence s | **done**: `NumberInput` with `.Suffix`, `.Special` | `ValueChanged`; steps by buttons and ↑↓/PgUp/PgDn; typed values taken on Enter or blur, clamped and rounded; nonsense reverts. Wheel steps still to do |
+| Slider | background opacity 30–100 % | **done**: `Slider` | drag or click the track, arrows/PgUp/PgDn/Home/End; `ValueChanged` with `Final` on release |
+| Progress bar | program status (working) on cards | **done**: `ProgressBar` | — |
+| Badge, pill, dot | host badges, status pills, unread dots, count pills | **done**: `Badge`, `Dot` | — |
+| List with selection and keyboard navigation | settings sections, profiles, servers, palette results | `Col` of rows | composite `ListView`: a selected row, ↑↓/PgUp/PgDn/Home/End, activate on Enter or click, scrolling the selection into view. Not virtualised: the longest lists are about 40 schemes and tens of tabs |
+| Drag-to-reorder | sidebar cards, tab strip | `Draggable` (raw drags) | a reorder helper: a drop indicator and a `Reordered{from,to}` event, kept within a group |
+| Collapsible group header | sidebar groups | none | composite (chevron + label + count, toggles a section) |
+| Tab strip | tabs along the top | none | composite: cards in a horizontal `Scroll` that narrow to a minimum, then scroll; **edge fades need core support** (a gradient mask on a scroll edge); a "⌄ all tabs" menu when some are hidden |
+| Toolbar with split buttons | new tab ▾, screenshot ▾ | `IconButton`, `Popover` | composite |
+| Context menu at the pointer | tab, card and terminal menus | `Menu` via an anchored `Popover` | core: open a popover at a point, not anchored to an element (a Wayland popup positioned at the pointer); small |
+| Command palette / prompt | Ctrl+Shift+A, Rex prompts (input, pick, multi-pick) | `TextInput`, `Modal` | composite: a top-anchored panel; the field keeps focus while ↑↓ move a list; typed words in bold in matches; a hint footer ("↵ Submit Esc Cancel"); tick circles for multiple choice |
+| Message box | confirmations (quit with programs running), errors | `Modal` | composite: heading, body, a monospace detail box, buttons with a destructive style; Esc cancels |
+| Scheme gallery card | Colours page | `Grid`, `Canvas` | composite: a `Canvas` painting the sample prompt and 16 swatches in the scheme's colours |
+| Colour picker | scheme editor's 18 swatches | none | composite: a popover with a hue/saturation area (`Canvas`), a hex field and the palette; the largest of the composites |
+| Status bar with links | screenshot "Save…", project file notice | `Row` of `Text` | composite; clickable text spans are enough |
+| Image | kitty graphics, scheme previews, about logo | `Icon` (SVG, monochrome) | **core**: an RGBA texture primitive and an `Image` element (§2) |
+| Live preview of another element | sidebar thumbnails of every tab, hidden ones too | none | **core** (§2) |
+| Frameless rounded popups with shadows | palette, prompts | done (popovers, `Modal`, box shadows) | — |
+| Tooltips | everywhere | done (`Tooltip`) | rich text not needed beyond two lines |
+| Text area (YAML editor) | Save Workspace As | `TextArea` | done (monospace via `Mono`) |
+
+None of the screens need animations, a font dialog or a key-sequence
+editor. Fonts are a select of monospace families, which needs
+fontconfig's list of fixed-pitch families from the text system: small.
+
+## 2. Toolkit: rendering and platform
+
+- **Textured images** (`render.KindImage`). An image primitive is an RGBA
+  texture (by id plus generation, uploaded once and cached), a source rect,
+  a destination rect, opacity and clip. The GLES backend needs a texture
+  cache with eviction. It serves kitty graphics, an `Image` element, and
+  thumbnails if those are textures.
+- **Live previews.** A sidebar card shows its tab's panes, scaled down, for
+  hidden tabs as well. In zeropoint the cheapest route draws the terminal
+  grid again: a `Terminal` can paint its cached rows at any scale, since it
+  is quads and glyphs. A `TerminalPreview(engine)` element can reuse the
+  same `TermScreen` at 0.2× with no offscreen pass. A smaller glyph size
+  does mean more glyphs in the atlas. A general "mirror this subtree" via
+  render-to-texture can wait.
+- **Edge fade on scroll containers** (tab strip): a per-quad gradient mask,
+  or a gradient quad in the background colour over the edge. The second is
+  enough when the background is flat.
+- **Drag and drop from other apps**: dropping files on a terminal types the
+  paths, or uploads them on Rex panes. Dropping themes on the gallery
+  imports them. Needs Wayland `wl_data_device` drag-and-drop (offers and
+  MIME types); clipboard support is already there.
+- **Clipboard images**: screenshots go to the clipboard as `image/png`.
+  This is an extra MIME type on the existing clipboard source.
+- **Desktop notifications**: freedesktop `org.freedesktop.Notifications`
+  over D-Bus (replace-id, default action, `ActionInvoked`). This is an app
+  library (godbus), not toolkit core.
+- **Desktop colours**: the System scheme follows the desktop's accent and
+  light/dark mode, through the settings portal
+  (`org.freedesktop.appearance` `color-scheme` and `accent-color`), with
+  change signals. zeropoint's themes should follow it too.
+- **File dialogs**: the file chooser portal (open, save, directory) over
+  D-Bus.
+- **Attention**: `xdg_activation_v1` to ask for attention when a program
+  is blocked waiting on you.
+- **Window state**: remember size and maximized state; a minimum size.
+- **Offscreen capture** for screenshots: read back a rect of the frame
+  (`glReadPixels` after drawing), or re-render a pane into a framebuffer at
+  device resolution.
+
+## 3. The terminal widget and Ghostty engine
+
+zeropoint's `Terminal` + `ghostty` already have:
+- the cell grid, glyph fallback fitting, and box/block/Powerline geometry;
+- key encoding (including the kitty keyboard protocol), bracketed paste,
+  focus reports, mouse reporting, selection (word, line, rectangle,
+  autoscroll), copy, primary selection;
+- wheel and Shift+PgUp scrollback, titles, exit.
+
+Beyond that:
+
+| Feature | PuddleJumper | Where it comes from in zeropoint |
+| --- | --- | --- |
+| **Kitty graphics** | ~1,050 lines in qtermwidget: all mediums and formats, placements, z layers, Unicode placeholders, animation | libghostty-vt implements the protocol and storage. Its render state lists the visible placements with layer, z, cell position, pixel size and source rect (`RenderStateImageIterator`), and `KittyGraphics.Image(id).Pixels()` gives the data. PNG decoding is a Go callback (`SysDecodePngFn` → `image/png`). Work: copy the placements in `Update` into `TermScreen.Images` (id, generation, rects, layer); draw them in three layers (under backgrounds, under text, over text) with `KindImage`; drive animation with `AdvanceAnimations` and a wake timer; enable the file, temp-file and shared-memory mediums with PuddleJumper's file safety rules; pixel size reports (the PTY already gets pixel sizes). Check Unicode placeholders against the render state. |
+| Hyperlinks | regex URL detection only (OSC 8 unsupported); Ctrl+click opens; menu Open/Copy Link | OSC 8 per cell (`GridRef.HyperlinkURI`), plus regex detection for plain URLs; hover underline and a hand pointer while Ctrl is held |
+| Search | bar at the pane bottom: case, regex, highlight all, next/previous | libghostty has search (`search.go`); UI: a composite bar over the pane; matches as a cell attribute like selection |
+| Scrollbar | hidden/left/right, only with history, never on alternate screen | `Terminal.Scrollbar()` gives total/offset/length; draw an overlay bar, drag it |
+| Cursor | shape and blink settings; DECSCUSR | shape done; blink: a wake timer like the text caret's |
+| Bell | ignored (signal not connected) | `WithBell`: mark the tab, optional visual flash |
+| Activity / silence | dots on background tabs; silence after N s | app level: the engine's wake marks output; a timer for silence |
+| Minimum contrast | lifts low-contrast colours, keeping hue (3:1, 4.5:1) | a pass over the palette before `SetColorPalette`, plus a per-cell check for true colour (Ghostty has `minimum-contrast` in its renderer; here it's ours) |
+| Background opacity | cell background alpha (no real see-through) | real translucency: the window is already a transparent surface, so draw the terminal background at alpha |
+| Fonts | family, size 0.5 pt steps, line spacing, bold-as-bright, italic | family and size done; line spacing (a cell height offset); bold-as-bright (a palette rule); italic faces (pending in zeropoint's text system) |
+| Colour schemes | Konsole `.colorscheme` (20 roles), 20+ bundled, editor, Ghostty/Konsole import, System scheme from the desktop | `SetColorPalette` + fg/bg/cursor; a scheme package (parse Konsole and Ghostty formats, write Konsole); bundled schemes as files |
+| Margin follows the app | the margin takes a full-screen program's background | compare with the majority background of the rows; the padding box colour is ours already |
+| Copy/paste | multi-line paste confirmation, trim trailing newlines, CR conversion | a hook before `Paste`; the confirmation is a message box |
+| OSC 52 / 5522 clipboard | writes allowed (status bar notice), reads refused | `WithClipboardWrite` / `WithClipboardRead` |
+| Desktop notifications from programs | OSC 9 / 777 | `WithDesktopNotification` |
+| cwd (OSC 7) | new splits start there; saving | `PwdChangedFn`, `Pwd()`; else `/proc/<pid>/cwd` |
+| Program status (OSC 7501) and ConEmu progress (OSC 9;4) | card colours, notifications, inbox, "next tab needing you" | 9;4: `ProgressReportFn`; 7501: `UnknownSequenceFn` (check it delivers unknown OSCs with their payload); the parser and rules port directly (`programstatus.cpp`) |
+| Program resume (OSC 7577) | signed with a per-pane token; trust rules | `UnknownSequenceFn`; atlantis has `internal/resume` (rules) |
+| Prompt marks (OSC 133) | clear status at the prompt; time resume | libghostty tracks semantic prompts; expose "at prompt" |
+| Foreground process | quit warning, card titles, status owner | atlantis `internal/term` (`Foreground` via TIOCGPGRP) and `internal/proc` |
+| Feeding without a PTY | tmux and Rex panes: fixed size, queries off, redraw feed | a second engine constructor, `ghostty.New(Options{Write: fn})` with no PTY: output in via `Feed`, input out via the callback; queries answered or not by option |
+| Rex snapshots | 2,300 lines to decode and replay into qtermwidget | `gt.NewSnapshotDecoder` → a `*gt.Terminal` directly; the engine adopts it |
+| Screenshots | region (cell-snapped, Shift for pixels) or whole pane, to clipboard; Save… | offscreen capture (§2) + an overlay composite |
+| Save output | full scrollback as text | the formatter over the whole screen |
+| Zoom | Ctrl+= / − / 0, global font size | app level |
+| Drop files | typed as quoted paths | drag and drop (§2) |
+
+## 4. App: panes, tabs, workspaces
+
+These are app code, built on toolkit pieces:
+- **Splits:** nested `Split`s. zeropoint's `Split` is two panes with a
+  ratio, so a tree of them works. A configurable gap is needed, and for
+  tmux and Rex, splits sized in whole cells.
+- **Pane cards:** a rounded panel, a title strip (program · dir) and hover
+  buttons.
+- **Rex only:** floating panes, which are a `Stack` with draggable,
+  resizable panels.
+- **Workspaces:** sets of tabs, colours and unseen-output dots.
+- **Workspace files** (smug YAML plus extensions, trust prompts) and
+  session restore (JSON).
+- **Profiles** with inheritance; settings storage.
+
+A new app can store its settings as plain JSON or TOML. Reading
+PuddleJumper's `QSettings` INI once, to migrate, is about 100 lines.
+
+## 5. Sessions: what exists in Go
+
+From atlantis (`github.com/undefinedopcode/atlantis`, every package under
+`internal/`):
+
+| Component | atlantis | Work |
+| --- | --- | --- |
+| Rex control channel (WebSocket JSON) | `internal/client` (hello at revision 18) | raise to revision 27; add `reconnect_token`, `idempotency_key` resends keyed by `instance_id`, and the `rex.as.ACCOUNT` subprotocol (~150 lines) |
+| Addresses (`http(s)`, `unix:`, `npipe:`), local dialing | `internal/client` | done; certificate pinning (~100) |
+| SSH-key, certificate and proxy-command sign-in | `internal/client/sshlogin.go`, `sshcert.go`, `authcmd.go`, `internal/sshauth` | reuse |
+| OIDC (PKCE, loopback redirect, refresh token in a keychain) | server side only | port (~300 + a keychain library) |
+| Data channel (`rex.data.terminal.v1`: tickets, resume tokens, grace) | server side only | port (~250) |
+| Output stream markers (`ESC _ rex1;nonce;json`) | none | port (~120) |
+| Snapshot decode + replay | — | **drop**: libghostty decodes snapshots |
+| Session model (view, layout, events, offline and reconnect backoff) | `internal/model` (types) | port the logic (~1,000) |
+| Keymap lookup (sequences, modes) | `internal/config/keys.go` (spelling) | port the lookup (~200) |
+| File copy (PAX tar over `rex.data.bytes.v1`) | server side only | port (~400, `archive/tar`) |
+| Local PTY, ConPTY, foreground process, proc info | `internal/term`, `internal/proc` | reuse |
+| tmux control mode | `internal/tmuximport` (layout parser) | port the client (~400) and the window/pane mapping (~500) |
+| Workspace files | none | port (~600, `yaml.v3`) |
+| Via (OSC 6522 native views) | none | optional; and interesting here: a Via frame is a widget tree, which zeropoint can draw natively |
+
+**Decision needed: how the port gets atlantis's packages.** Go won't import
+`internal/` from another module. The options:
+- move the shared ones to `pkg/` in atlantis (client, sshauth, proc, term,
+  model, tmuximport, resume, config/keys);
+- build the app inside the atlantis module (it is a Rex client, so this is
+  plausible);
+- vendor copies.
+
+The first keeps one implementation of the protocol, so the server and
+clients can't drift.
+
+## 6. A suggested order
+
+1. **Toolkit widgets**: checkbox and switch, select, number input, slider,
+   list view, palette/prompt, message box, context menu at a point,
+   progress, pills. Then the demo's settings page as their test bed.
+2. **Images**: `KindImage` and the texture cache, an `Image` element,
+   then kitty graphics in the terminal (the engine's placements, three
+   layers, animation, the PNG callback).
+3. **Terminal gaps**:
+   - Scrollbar, search, hyperlinks, cursor blink, bell.
+   - Clipboard writes, notifications, cwd, OSC 7501/7577/133 hooks.
+   - Colour schemes and minimum contrast.
+   - Line spacing, translucency.
+   - Paste safety, screenshots.
+   - The PTY-less engine for tmux and Rex.
+4. **App skeleton** (a new `cmd/` or repo):
+   - Tabs, splits and pane cards; the thumbnail sidebar with
+     `TerminalPreview`, groups and reorder.
+   - The tab strip, the toolbar, the status bar.
+   - The command palette, settings, profiles, workspaces, restore.
+5. **Sessions**: local first; then Rex via atlantis's client (after the
+   `pkg/` move); then tmux control mode.
+6. **Platform**:
+   - Drag and drop.
+   - D-Bus notifications and portals (settings, file chooser).
+   - Attention.
+   - Clipboard images.

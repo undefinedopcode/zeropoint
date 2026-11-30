@@ -62,6 +62,15 @@ type El struct {
 	term        TermEngine
 	scrollX     bool // Scroll: which ways it scrolls
 	scrollY     bool
+	// Controls (controls.go).
+	on       bool     // Checkbox, Switch, a chosen radio option
+	options  []Option // Select
+	optOf    string   // an option's (or step button's) control
+	optValue string   // an option's value; a Select's chosen one
+	theme    *Theme   // Select (for its menu), NumberInput
+	num      *numSpec // Slider, NumberInput's field
+	numField *El      // NumberInput: its field
+	stepDir  int      // a NumberInput's step button
 }
 
 // role marks elements with behavior implemented by the toolkit.
@@ -75,6 +84,11 @@ const (
 	roleInput
 	roleStack
 	roleTerminal
+	roleToggle // Checkbox, Switch
+	roleOption // a RadioGroup's or Select menu's option
+	roleSelect
+	roleSlider
+	roleStep // a NumberInput's step button
 )
 
 func box(column bool, kids []*El) *El {
