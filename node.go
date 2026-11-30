@@ -48,6 +48,7 @@ type node struct {
 	klast    time.Time
 	barAlpha floatAnim
 	barHeld  bool
+	autoDone bool // an AutoFocus element has taken focus
 	// Input.
 	edit *textEdit
 	term *termState // Terminal

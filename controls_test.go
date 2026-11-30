@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -670,4 +671,52 @@ func TestColorPicker(t *testing.T) {
 	if c := only[ColorChanged](h.events()); len(c) != 1 || c[0].Color.Hex() != "#e0719e" {
 		t.Fatalf("hex: %+v", c)
 	}
+}
+
+func TestSearchBar(t *testing.T) {
+	th := &DarkTheme
+	view := func(q string, st TermSearch) *El {
+		return Col(SearchBar(th, "find", q, st, false)).Align(Start)
+	}
+	h := newHarness(t, view("", TermSearch{}))
+	if h.w.focus != h.node("find.query") {
+		t.Fatal("the field isn't focused")
+	}
+	h.key('n', "n", 0)
+	if ch := only[TextChanged](h.events()); len(ch) != 1 || ch[0].ID != "find.query" || ch[0].Text != "n" {
+		t.Fatalf("changes %+v", ch)
+	}
+	h.show(view("n", TermSearch{Active: true, Count: 12, Index: 2, Done: true}))
+	if got := textOf(h.w.tree); !strings.Contains(got, "3 of 12") {
+		t.Fatalf("text %q", got)
+	}
+	h.key(KeyEnter, "\r", 0)
+	h.key(KeyEnter, "\r", ModShift)
+	h.key(KeyEscape, "", 0)
+	var ids []string
+	for _, c := range only[Click](h.events()) {
+		ids = append(ids, c.ID)
+	}
+	if got := strings.Join(ids, " "); got != "find.next find.prev find.close" {
+		t.Fatalf("clicks %q", got)
+	}
+	if only[Submit](h.events()) != nil {
+		t.Fatal("a Submit too")
+	}
+	h.show(view("zz", TermSearch{Active: true, Done: true, Index: -1}))
+	if got := textOf(h.w.tree); !strings.Contains(got, "No matches") {
+		t.Fatalf("text %q", got)
+	}
+}
+
+// textOf is the text of the Text elements under n, space separated.
+func textOf(n *node) string {
+	var parts []string
+	n.walk(func(k *node) bool {
+		if k.el.kind == kindText && k.el.text != "" {
+			parts = append(parts, k.el.text)
+		}
+		return true
+	})
+	return strings.Join(parts, " ")
 }

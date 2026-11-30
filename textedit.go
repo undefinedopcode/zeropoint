@@ -787,8 +787,10 @@ func (e *textEdit) historyResult(changed bool) editKey {
 
 // Keysyms the toolkit handles but doesn't export.
 const (
-	keyKPEnter Key = 0xff8d
-	keyLeftTab Key = 0xfe20 // Shift+Tab
-	keySpace   Key = 0x20
-	keyKPSpace Key = 0xff80
+	keyKPEnter  Key = 0xff8d
+	keyLeftTab  Key = 0xfe20 // Shift+Tab
+	keySpace    Key = 0x20
+	keyKPSpace  Key = 0xff80
+	keyControlL Key = 0xffe3
+	keyControlR Key = 0xffe4
 )

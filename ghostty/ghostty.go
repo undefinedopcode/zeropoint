@@ -68,6 +68,9 @@ type Terminal struct {
 	imgs   *gt.RenderStateImageIterator
 	info   gt.RenderStateImageInfo
 	images map[uint32]*kittyImage
+
+	find    findState       // search.go
+	effects []zp.TermEffect // effects.go: queued for Update
 }
 
 var _ zp.TermEngine = (*Terminal)(nil)
@@ -80,11 +83,11 @@ func Start(o Options) (*Terminal, error) {
 		scroll = 10000
 	}
 	var err error
-	t.vt, err = gt.NewTerminal(
+	t.vt, err = gt.NewTerminal(append([]gt.TerminalOption{
 		gt.WithSize(80, 24),
 		gt.WithMaxScrollbackLines(uint(scroll)),
 		gt.WithWritePty(func(_ *gt.Terminal, data []byte) { t.in.write(data) }),
-	)
+	}, t.effectOptions()...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +248,9 @@ func (t *Terminal) Close() {
 }
 
 func (t *Terminal) free() {
+	if t.find.s != nil {
+		t.find.s.Close()
+	}
 	if t.imgs != nil {
 		t.imgs.Close()
 	}
@@ -305,6 +311,9 @@ func (t *Terminal) Update(s *zp.TermScreen) {
 	if t.closed {
 		return
 	}
+	s.Effects = append(s.Effects, t.effects...)
+	clear(t.effects)
+	t.effects = t.effects[:0]
 	s.Wake = t.advanceAnimations()
 	if err := t.rs.Update(t.vt); err != nil {
 		return
@@ -333,6 +342,7 @@ func (t *Terminal) Update(s *zp.TermScreen) {
 		s.Cursor = zp.TermCursor{
 			X: int(cur.ViewportX), Y: int(cur.ViewportY),
 			Visible: cur.Visible && cur.ViewportHasValue,
+			Blink:   cur.Blinking,
 		}
 		if cur.WideTail && s.Cursor.X > 0 {
 			s.Cursor.X--
@@ -347,7 +357,15 @@ func (t *Terminal) Update(s *zp.TermScreen) {
 			s.Cursor.Color = color(colors.Cursor)
 		}
 	}
+	if sb, err := t.vt.Scrollbar(); err == nil {
+		s.Scroll = zp.TermScroll{Total: int(sb.Total), Offset: int(sb.Offset), Len: int(sb.Len)}
+	}
 	t.copyImages(s)
+	defer func() {
+		if at := t.updateFind(s); !at.IsZero() && (s.Wake.IsZero() || at.Before(s.Wake)) {
+			s.Wake = at
+		}
+	}()
 	if dirty == gt.RenderStateDirtyFalse && !full {
 		return
 	}
@@ -438,8 +456,28 @@ func (t *Terminal) copyRow(row []zp.TermCell, colors *gt.RenderStateColors) {
 		if sel, err := t.rc.Selected(); err == nil && sel {
 			c.Attrs |= zp.TermSelected
 		}
+		if rawErr == nil && x < raw.Len() {
+			if l, err := raw.Cell(x).HasHyperlink(); err == nil && l {
+				c.Attrs |= zp.TermLink
+			}
+		}
 		row[x] = c
 	}
+}
+
+// LinkAt implements zeropoint.TermEngine.
+func (t *Terminal) LinkAt(col, row int) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ""
+	}
+	ref, err := t.vt.GridRef(gt.Point{Tag: gt.PointTagViewport, X: uint16(col), Y: uint32(row)})
+	if err != nil {
+		return ""
+	}
+	url, _ := ref.HyperlinkURI()
+	return url
 }
 
 // Resize implements zeropoint.TermEngine.

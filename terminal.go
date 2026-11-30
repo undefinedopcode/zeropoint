@@ -44,6 +44,9 @@ type TermEngine interface {
 	Mouse(m TermMouse) TermMouseResult
 	// Selection is the selected text, or "" if nothing is selected.
 	Selection() string
+	// LinkAt is the URL of the program's link (OSC 8) at a cell of the
+	// view, or "".
+	LinkAt(col, row int) string
 }
 
 // TermMouse is a pointer event over a terminal. While a button is held
@@ -92,6 +95,11 @@ type TermScreen struct {
 	// Images are pictures programs placed (kitty graphics), in drawing
 	// order: by layer, then Z.
 	Images []TermImage
+	Scroll TermScroll // the view's place in the history
+	Search TermSearch
+	// Effects are what programs did for the app to act on, in order;
+	// the toolkit sends them as events and empties the list.
+	Effects []TermEffect
 	// Wake is when an animated image next changes (zero: none is playing);
 	// the terminal is drawn again then.
 	Wake time.Time
@@ -148,7 +156,7 @@ type TermCell struct {
 
 // TermAttr is a cell's text attributes. Engines resolve inverse video
 // into the colors.
-type TermAttr uint8
+type TermAttr uint16
 
 const (
 	TermBold TermAttr = 1 << iota
@@ -158,7 +166,29 @@ const (
 	TermStrike
 	TermWide
 	TermSelected
+	TermLink         // part of a link the program made (OSC 8): see LinkAt
+	TermMatch        // part of a search match
+	TermMatchCurrent // part of the selected search match
 )
+
+// TermSearch is how a search of the terminal is going: Count matches
+// (so far, until Done), the selected one at Index (-1: none), newest
+// first.
+type TermSearch struct {
+	Active bool
+	Count  int
+	Index  int
+	Done   bool
+}
+
+// TerminalSearch reports a terminal's search changing: more matches
+// found, or another selected.
+type TerminalSearch struct {
+	ID string
+	TermSearch
+}
+
+func (TerminalSearch) isEvent() {}
 
 // TermCursor is the terminal's cursor.
 type TermCursor struct {
@@ -166,7 +196,27 @@ type TermCursor struct {
 	Visible bool
 	Style   TermCursorStyle
 	Color   Color // zero: the cell's foreground
+	Blink   bool  // the program asked for a blinking cursor
 }
+
+// TermBlink is whether a terminal's cursor blinks.
+type TermBlink uint8
+
+const (
+	TermBlinkProgram TermBlink = iota // as the program asks (DECSCUSR)
+	TermBlinkOn
+	TermBlinkOff
+)
+
+// CursorBlink sets whether a terminal's cursor blinks: as the program
+// asks (the default), always, or never. It blinks only while focused,
+// and restarts solid when the cursor moves or a key is typed.
+func (e *El) CursorBlink(b TermBlink) *El {
+	e.termBlink = b
+	return e
+}
+
+const termBlink = 600 * time.Millisecond // each phase
 
 // TermCursorStyle is the cursor's shape.
 type TermCursorStyle uint8
@@ -256,6 +306,22 @@ type termState struct {
 	rowCache     []termRow
 	atlasGen     int
 	scratch      render.List
+
+	// The scrollbar (termbar.go), physical px.
+	thumb, track render.Rect
+	barOffset    int       // the offset last drawn
+	barMoved     time.Time // when it changed
+	barAway      bool      // the view was scrolled back
+
+	blinkStart time.Time // the cursor's blink phase origin
+	blinkAt    [2]int    // where the cursor was
+	blinkMode  TermBlink
+
+	barSent int      // the scrollbar's offset asked for while dragging
+	near    bool     // the pointer is near the scrollbar
+	link    termLink // the link under the pointer, Ctrl held
+	search  TermSearch
+	bellAt  time.Time // the visual bell rang
 }
 
 type termRow struct {
@@ -278,7 +344,7 @@ type fitVal struct {
 
 func (n *node) termState(c *frameCtx) *termState {
 	if n.term == nil || n.term.eng != n.el.term {
-		n.term = &termState{eng: n.el.term}
+		n.term = &termState{eng: n.el.term, blinkAt: [2]int{-1, -1}}
 		if n.term.eng != nil && c.win != nil {
 			n.term.eng.Notify(c.win.wakeTerm)
 		}
@@ -410,7 +476,7 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	if ts.eng == nil {
 		return
 	}
-	ts.scale, ts.win = c.scale, c.win
+	ts.scale, ts.win, ts.blinkMode = c.scale, c.win, n.el.termBlink
 	st := n.textStyle(c)
 	st.Weight = font.WeightNormal
 	ts.metrics(c, st)
@@ -434,6 +500,13 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	}
 	sc := &ts.screen
 	ts.eng.Update(sc)
+	n.termEffects(c)
+	if sc.Search != ts.search {
+		ts.search = sc.Search
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalSearch{ID: n.el.id, TermSearch: sc.Search})
+		}
+	}
 	if sc.Title != ts.title {
 		ts.title = sc.Title
 		if c.win != nil && n.el.id != "" {
@@ -479,7 +552,6 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	oy := float32(math.Round(float64(content.Y)))
 	ts.ox, ts.oy = ox, oy
 	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}})
-	defer l.PopClip()
 	addQuads := func(qs []render.Quad, x, y float32) {
 		for _, q := range qs {
 			q.Rect.X, q.Rect.Y = q.Rect.X+x, q.Rect.Y+y
@@ -527,10 +599,25 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		}
 	}
 	images(TermImageAboveText)
+	if !n.hovered {
+		ts.link = termLink{}
+	}
+	ts.paintLink(l, c, ox, oy, op)
 	if !sc.Wake.IsZero() && c.win != nil {
 		c.win.wakeBy(sc.Wake)
 	}
 	ts.paintCursor(l, c, ox, oy, op)
+	l.PopClip()
+	if d := c.now.Sub(ts.bellAt); !ts.bellAt.IsZero() && d < bellFlash {
+		a := 0.16 * (1 - float32(d)/float32(bellFlash))
+		r := n.style.Radius
+		bw := n.style.BorderWidth
+		l.AddQuad(render.Quad{Rect: padBox, Radii: render.Radii{
+			max(0, r[0]-bw) * c.scale, max(0, r[1]-bw) * c.scale, max(0, r[2]-bw) * c.scale, max(0, r[3]-bw) * c.scale,
+		}, Fill: sc.Fg.WithAlpha(1).r(), Opacity: op * a})
+		c.wantFrame = true
+	}
+	n.paintTermBar(l, c, padBox, op)
 }
 
 // buildRow draws row y into its cache, relative to the row's top left.
@@ -594,7 +681,18 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 // cells of it (with diacritics giving the row and column) show an image.
 const kittyPlaceholder = 0x10EEEE
 
+// Search highlights: the selected match stands out; the others are a
+// tint over the background, keeping their text color.
+var (
+	termMatch     = Hex("#e5b93c")
+	termCurrentBg = Hex("#f7d154")
+	termCurrentFg = Hex("#1a1a1a")
+)
+
 func cellFg(cell *TermCell, sc *TermScreen) Color {
+	if cell.Attrs&TermMatchCurrent != 0 {
+		return termCurrentFg
+	}
 	fg := cell.Fg
 	if fg.A == 0 {
 		fg = sc.Fg
@@ -606,6 +704,12 @@ func cellFg(cell *TermCell, sc *TermScreen) Color {
 }
 
 func cellBg(cell *TermCell, sc *TermScreen) Color {
+	switch {
+	case cell.Attrs&TermMatchCurrent != 0:
+		return termCurrentBg
+	case cell.Attrs&TermMatch != 0:
+		return sc.Bg.WithAlpha(1).Mix(termMatch, 0.38)
+	}
 	bg := cell.Bg
 	if bg.A == 0 {
 		bg = sc.Bg
@@ -623,6 +727,19 @@ func (ts *termState) paintCursor(l *render.List, c *frameCtx, ox, oy, op float32
 	cur := sc.Cursor
 	if !cur.Visible || cur.X < 0 || cur.Y < 0 || cur.X >= sc.Cols || cur.Y >= sc.Rows {
 		return
+	}
+	if at := [2]int{cur.X, cur.Y}; at != ts.blinkAt {
+		ts.blinkAt, ts.blinkStart = at, c.now
+	}
+	blink := cur.Blink && ts.blinkMode == TermBlinkProgram || ts.blinkMode == TermBlinkOn
+	if blink && ts.focused {
+		phase := c.now.Sub(ts.blinkStart) / termBlink
+		if c.win != nil {
+			c.win.wakeBy(ts.blinkStart.Add((phase + 1) * termBlink))
+		}
+		if phase%2 == 1 {
+			return
+		}
 	}
 	cell := &sc.Row(cur.Y)[cur.X]
 	span := float32(1)
@@ -961,6 +1078,9 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 	}
 	if pressed {
 		w.hideTooltip()
+		if n.term != nil {
+			n.term.blinkStart, w.dirty = time.Now(), true
+		}
 		switch {
 		case mods == ModCtrl|ModShift && (k == 'C' || k == 'c'):
 			if s := eng.Selection(); s != "" {
@@ -1043,6 +1163,16 @@ func (w *Window) termPress(n *node, b MouseButton) {
 	if !termReady(n) {
 		return
 	}
+	if b == ButtonLeft && w.termBarPress(n) {
+		return
+	}
+	mods := Mods(w.app.sys.Mods())
+	if b == ButtonLeft && mods&ModCtrl != 0 && w.termLinkClick(n, b) {
+		return
+	}
+	if b == ButtonRight {
+		w.termLinkClick(n, b)
+	}
 	eng := n.term.eng
 	r := eng.Mouse(w.termMouse(n, TermMousePress, b, false))
 	if b == ButtonMiddle && !r.Reported {
@@ -1117,6 +1247,11 @@ func (w *Window) termRelease(d dragState) {
 // held, for programs that track all motion.
 func (w *Window) termHover() {
 	if t := w.target(); t != nil && t.el.role == roleTerminal && termReady(t) {
+		if near := t.term.barNear(w); near != t.term.near {
+			t.term.near = near
+			w.dirty = true
+		}
+		w.termLinkHover(t, Mods(w.app.sys.Mods())&ModCtrl != 0)
 		if t.term.eng.Mouse(w.termMouse(t, TermMouseMove, ButtonLeft, false)).Reported {
 			w.dirty = true
 		}

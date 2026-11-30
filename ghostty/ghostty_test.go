@@ -313,3 +313,133 @@ func TestKittyImage(t *testing.T) {
 		t.Fatalf("png pixels %v", pix)
 	}
 }
+
+func TestHyperlink(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `printf 'see \033]8;;https://example.com/\033\\here\033]8;;\033\\ ok'; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 4, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "output", func() bool { return rowText(&s, 0) == "see here ok" })
+	row := s.Row(0)
+	if row[3].Attrs&zp.TermLink != 0 || row[4].Attrs&zp.TermLink == 0 || row[7].Attrs&zp.TermLink == 0 || row[8].Attrs&zp.TermLink != 0 {
+		t.Fatalf("link cells %v", []zp.TermAttr{row[3].Attrs, row[4].Attrs, row[7].Attrs, row[8].Attrs})
+	}
+	if got := term.LinkAt(5, 0); got != "https://example.com/" {
+		t.Fatalf("LinkAt %q", got)
+	}
+	if got := term.LinkAt(1, 0); got != "" {
+		t.Fatalf("LinkAt off the link %q", got)
+	}
+}
+
+func TestFind(t *testing.T) {
+	// 30 lines in a 6-row view: most of them in the history.
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `for i in $(seq 1 30); do if [ $((i % 10)) = 0 ]; then echo "line $i Needle"; else echo "line $i needle"; fi; done; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(30, 6, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "output", func() bool { return strings.Contains(dump(&s), "line 30") })
+
+	marked := func(y int) string {
+		var b strings.Builder
+		for _, c := range s.Row(y) {
+			switch {
+			case c.Attrs&zp.TermMatchCurrent != 0:
+				b.WriteByte('#')
+			case c.Attrs&zp.TermMatch != 0:
+				b.WriteByte('=')
+			default:
+				b.WriteByte('.')
+			}
+		}
+		return strings.TrimRight(b.String(), ".")
+	}
+
+	term.Find("needle", FindOptions{})
+	waitFor(t, term, &s, "all matches", func() bool { return s.Search.Done && s.Search.Count == 30 })
+	if s.Search.Index != 0 {
+		t.Fatalf("selected %d", s.Search.Index)
+	}
+	// The newest is selected; the others in view are marked.
+	y := -1
+	for i := range s.Rows {
+		if strings.HasPrefix(rowText(&s, i), "line 30") {
+			y = i
+		}
+	}
+	if y < 0 || marked(y) != "........######" || marked(y-1) != "........======" {
+		t.Fatalf("marks:\n%q\n%q\n%s", marked(y-1), marked(y), dump(&s))
+	}
+
+	// Stepping back into the history scrolls there.
+	for range 25 {
+		term.FindNext()
+	}
+	waitFor(t, term, &s, "the 26th match", func() bool { return s.Search.Index == 25 })
+	if !strings.Contains(dump(&s), "line 5 needle") {
+		t.Fatalf("not scrolled to it:\n%s", dump(&s))
+	}
+
+	// With case: only the capitalised ones.
+	term.Find("Needle", FindOptions{CaseSensitive: true})
+	waitFor(t, term, &s, "case matches", func() bool { return s.Search.Done && s.Search.Count == 3 })
+	term.FindNext()
+	waitFor(t, term, &s, "the next", func() bool { return s.Search.Index == 1 })
+	if !strings.Contains(dump(&s), "line 20 Needle") {
+		t.Fatalf("not at line 20:\n%s", dump(&s))
+	}
+
+	term.Find("", FindOptions{})
+	waitFor(t, term, &s, "no search", func() bool { return !s.Search.Active })
+	for i := range s.Rows {
+		if marked(i) != "" {
+			t.Fatalf("row %d still marked %q", i, marked(i))
+		}
+	}
+}
+
+func TestEffects(t *testing.T) {
+	seqs := []string{
+		`\a`,                                    // bell
+		`\033]9;build done\033\\`,               // OSC 9 notification
+		`\033]777;notify;Title;Body text\033\\`, // OSC 777
+		`\033]7;file://host/tmp/a%%20b\033\\`,   // cwd
+		`\033]9;4;1;42\033\\`,                   // progress
+		`\033]7501;state=blocked:kind=permission:app=tf:msg=QXBwbHk/\033\\`, // status
+		`\033]52;c;aGVsbG8=\033\\`,               // clipboard write: "hello"
+		`\033]133;A\033\\`, `\033]133;D;3\033\\`, // prompt marks
+	}
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", "printf '" + strings.Join(seqs, "") + "done'; sleep 5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 4, 8, 16)
+	var s zp.TermScreen
+	var got []zp.TermEffect
+	waitFor(t, term, &s, "output", func() bool {
+		got = append(got, s.Effects...)
+		s.Effects = s.Effects[:0]
+		return strings.Contains(rowText(&s, 0), "done")
+	})
+	want := []zp.TermEffect{
+		zp.TerminalBell{},
+		zp.TerminalNotify{Body: "build done"},
+		zp.TerminalNotify{Title: "Title", Body: "Body text"},
+		zp.TerminalCwd{Dir: "/tmp/a b"},
+		zp.TerminalProgress{State: zp.TermProgressSet, Percent: 42},
+		zp.TerminalStatus{State: zp.TermStatusBlocked, Kind: zp.TermNeedsPermission, Progress: -1, App: "tf", Message: "Apply?"},
+		zp.TerminalClipboard{Text: "hello"},
+		zp.TerminalPrompt{Step: zp.TermPromptShown},
+		zp.TerminalPrompt{Step: zp.TermPromptEnded, ExitCode: 3, HasExit: true},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("effects\n got %+v\nwant %+v", got, want)
+	}
+}

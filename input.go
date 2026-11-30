@@ -45,6 +45,11 @@ func (w *Window) handle(e platform.Event) {
 	case platform.PopupEvent:
 		w.popupEvent(e)
 	case platform.KeyEvent:
+		if k := Key(e.Keysym); k == keyControlL || k == keyControlR {
+			if t := w.target(); t != nil && t.el.role == roleTerminal {
+				w.termLinkHover(t, e.Pressed)
+			}
+		}
 		if f := w.focus; f != nil && f.el.role == roleTerminal &&
 			w.termKey(f, Key(e.Keysym), Key(e.Unshifted), e.Code, e.Text, Mods(e.Mods), e.Pressed, e.Repeat) {
 			return
@@ -184,6 +189,10 @@ func (w *Window) updateCursor() {
 		set(edgeCursors[e])
 		return
 	}
+	if t := w.target(); t != nil && t.term != nil && t.term.link.url != "" {
+		set(platform.CursorPointer)
+		return
+	}
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		if s := w.hoverPath[i].style; s.CursorOn {
 			set(cursors[s.Cursor])
@@ -251,6 +260,7 @@ const (
 	dragReorder
 	dragPick // a ColorPicker's square or hue bar
 	dragTerm // a button held on a terminal
+	dragTermBar
 )
 
 type dragState struct {
@@ -309,6 +319,8 @@ func (w *Window) dragMove() {
 		w.dirty = true
 	case dragTerm:
 		w.termDrag()
+	case dragTermBar:
+		w.termBarDrag()
 	case dragSlider:
 		w.sliderAt(d.node, false)
 	case dragReorder:
@@ -354,6 +366,10 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragTerm:
 		w.termRelease(d)
+		return false
+	case dragTermBar:
+		d.node.barHeld = false
+		w.dirty = true
 		return false
 	case dragSlider:
 		w.sliderAt(d.node, true)
@@ -841,6 +857,21 @@ func (w *Window) fixFocus() {
 			}
 		}
 	}
+	// A new element marked AutoFocus takes focus, once.
+	var auto *node
+	scope.walk(func(n *node) bool {
+		if n.el.autofocus && !n.autoDone {
+			n.autoDone = true
+			if auto == nil {
+				auto = n
+			}
+		}
+		return !n.el.style.Hidden && !n.el.style.Inert
+	})
+	if auto != nil {
+		w.setFocus(auto)
+		return
+	}
 	if w.focus == nil {
 		return
 	}
@@ -890,6 +921,13 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 				w.hexCommit(f)
 				return
 			}
+			if to := f.el.submitAs; to[0] != "" { // Enter clicks a button
+				if mods&ModShift != 0 && to[1] != "" {
+					to[0] = to[1]
+				}
+				w.emit(Click{ID: to[0], Button: ButtonLeft, Count: 1})
+				return
+			}
 			w.emit(Submit{ID: f.el.id, Text: string(ed.text)})
 			return
 		case keyCopy:
@@ -917,6 +955,17 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		return
 	}
 	if k == KeyEscape && mods == 0 {
+		// The nearest cancellable element round the focus (a search
+		// bar), or the open focus trap (a dialog).
+		if f := w.focus; f != nil {
+			path := pathTo(w.tree, f)
+			for i := len(path) - 1; i >= 0; i-- {
+				if c := path[i].el.cancel; c != "" {
+					w.emit(Click{ID: c, Button: ButtonLeft, Count: 1})
+					return
+				}
+			}
+		}
 		if s := w.focusScope(); s != w.tree && s.el.cancel != "" {
 			w.emit(Click{ID: s.el.cancel, Button: ButtonLeft, Count: 1})
 			return

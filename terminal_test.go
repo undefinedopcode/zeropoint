@@ -31,6 +31,9 @@ type fakeTerm struct {
 	autoscroll   int    // what drags report
 	selection    string // what Selection returns
 	images       []TermImage
+	scroll       TermScroll
+	links        map[[2]int]string // OSC 8 links by cell
+	effects      []TermEffect
 	imageWake    time.Time
 }
 
@@ -42,7 +45,9 @@ func (f *fakeTerm) Update(s *TermScreen) {
 	}
 	s.Fg, s.Bg, s.Title, s.Exited = f.fg, f.bg, f.title, f.exited
 	s.Cursor = TermCursor{X: 0, Y: 0, Visible: true}
-	s.Images, s.Wake = f.images, f.imageWake
+	s.Images, s.Wake, s.Scroll = f.images, f.imageWake, f.scroll
+	s.Effects = append(s.Effects, f.effects...)
+	f.effects = nil
 	if !f.dirty {
 		return
 	}
@@ -66,6 +71,9 @@ func (f *fakeTerm) Update(s *TermScreen) {
 			if x < len(want) {
 				nc = want[x]
 			}
+			if f.links[[2]int{x, y}] != "" {
+				nc.Attrs |= TermLink
+			}
 			if row[x] != nc {
 				row[x] = nc
 				s.Dirty[y] = true
@@ -80,9 +88,15 @@ func (f *fakeTerm) SetColors(fg, bg Color) { f.fg, f.bg = fg, bg }
 func (f *fakeTerm) Key(k TermKey)          { f.keys = append(f.keys, k) }
 func (f *fakeTerm) Paste(s string)         { f.pastes = append(f.pastes, s) }
 func (f *fakeTerm) Focus(in bool)          { f.focused = in }
-func (f *fakeTerm) Scroll(n int)           { f.scrolled += n }
-func (f *fakeTerm) Notify(wake func())     { f.wake = wake }
-func (f *fakeTerm) Selection() string      { return f.selection }
+func (f *fakeTerm) Scroll(n int) {
+	f.scrolled += n
+	f.scroll.Offset = max(0, min(f.scroll.Offset+n, f.scroll.Total-f.scroll.Len))
+}
+func (f *fakeTerm) Notify(wake func()) { f.wake = wake }
+func (f *fakeTerm) Selection() string  { return f.selection }
+func (f *fakeTerm) LinkAt(col, row int) string {
+	return f.links[[2]int{col, row}]
+}
 func (f *fakeTerm) Mouse(m TermMouse) TermMouseResult {
 	f.mouse = append(f.mouse, m)
 	if f.tracking && m.Mods&ModShift == 0 {
@@ -475,5 +489,240 @@ func TestTerminalImages(t *testing.T) {
 	// An animation's next frame wakes the window.
 	if h.w.wakeAt.IsZero() || h.w.wakeAt.After(ft.imageWake) {
 		t.Fatalf("wake %v, want by %v", h.w.wakeAt, ft.imageWake)
+	}
+}
+
+func TestTerminalScrollbar(t *testing.T) {
+	h, ft := termHarness(t)
+	n := h.node("term")
+	ts := n.term
+	h.frame()
+	if !ts.track.Empty() {
+		t.Fatal("a scrollbar with no history")
+	}
+
+	// Output following the bottom doesn't show it; scrolling back does,
+	// for a moment.
+	ft.scroll = TermScroll{Total: 200, Offset: 150, Len: 50}
+	h.w.dirty = true
+	h.paint()
+	if n.barAlpha.to != 0 {
+		t.Fatal("shown by output")
+	}
+	ft.Scroll(-10)
+	h.w.dirty = true
+	h.paint()
+	if n.barAlpha.to != 1 {
+		t.Fatal("not shown on scrolling back")
+	}
+	ft.Scroll(10)
+	h.w.dirty = true
+	h.paint()
+	if ts.track.Empty() || ts.thumb.Y+ts.thumb.H < ts.track.Y+ts.track.H-1 {
+		t.Fatalf("thumb %+v on track %+v", ts.thumb, ts.track)
+	}
+	if want := ts.track.H / 4; ts.thumb.H < want-1 || ts.thumb.H > want+1 {
+		t.Fatalf("thumb length %v, want %v", ts.thumb.H, want)
+	}
+	h.frame()
+	h.frame()
+	if n.barAlpha.cur > 0.01 {
+		t.Fatalf("still shown: %v", n.barAlpha.cur)
+	}
+	// Near the edge shows it again.
+	sc := h.w.scale
+	h.at((ts.track.X+ts.track.W/2)/sc, (ts.track.Y+ts.track.H/2)/sc)
+	h.frame()
+	if n.barAlpha.cur < 0.99 {
+		t.Fatalf("not shown near the edge: %v", n.barAlpha.cur)
+	}
+
+	// Pressing the track's top jumps there; dragging down follows.
+	h.at((ts.track.X+ts.track.W/2)/sc, (ts.track.Y+2)/sc)
+	h.press()
+	if ft.scroll.Offset != 0 || !n.barHeld {
+		t.Fatalf("offset %d after pressing the top", ft.scroll.Offset)
+	}
+	h.frame()
+	span := ts.track.H - ts.thumb.H
+	h.at((ts.track.X+ts.track.W/2)/sc, (ts.track.Y+2+span/2)/sc)
+	if ft.scroll.Offset < 70 || ft.scroll.Offset > 80 {
+		t.Fatalf("offset %d halfway down", ft.scroll.Offset)
+	}
+	h.release()
+	if n.barHeld {
+		t.Fatal("still held")
+	}
+	for _, m := range ft.mouse {
+		if m.Action != TermMouseMove {
+			t.Fatalf("the program got %+v", m)
+		}
+	}
+
+	// Hidden, or on the alternate screen (no history): none.
+	ft.scroll = TermScroll{Total: 50, Offset: 0, Len: 50}
+	h.w.dirty = true
+	h.frame()
+	if !ts.track.Empty() {
+		t.Fatal("a scrollbar on the alternate screen")
+	}
+}
+
+func TestTerminalCursorBlink(t *testing.T) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).CursorBlink(TermBlinkOn).W(Px(400)).H(Px(200))).Align(Start))
+	h.frame()
+	n := h.node("term")
+	h.click(n)
+	if !n.term.focused {
+		t.Fatal("not focused")
+	}
+	quads := func(at time.Duration) int {
+		h.now = n.term.blinkStart.Add(at)
+		h.w.dirty = true
+		h.paint()
+		return len(h.w.list.Quads)
+	}
+	on, off, on2 := quads(100*time.Millisecond), quads(termBlink+100*time.Millisecond), quads(2*termBlink+100*time.Millisecond)
+	if on != off+1 || on2 != on {
+		t.Fatalf("quads on %d, off %d, on again %d", on, off, on2)
+	}
+	if want := n.term.blinkStart.Add(3 * termBlink); !h.w.wakeAt.Equal(want) {
+		t.Fatalf("wake %v, want %v", h.w.wakeAt, want)
+	}
+	// Typing restarts it solid.
+	quads(termBlink + 100*time.Millisecond)
+	h.key('a', "a", 0)
+	if got := quads(100 * time.Millisecond); got != on {
+		t.Fatalf("quads after typing %d, want %d", got, on)
+	}
+}
+
+func TestTerminalLinks(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"https://example.com/a.", "https://example.com/a"},
+		{"(see https://en.wikipedia.org/wiki/Go_(game))", "https://en.wikipedia.org/wiki/Go_(game)"},
+		{"(https://example.com/x)", "https://example.com/x"},
+		{"mail mailto:me@example.com,", "mailto:me@example.com"},
+	} {
+		u := urlRE.FindString(c.in)
+		if got := u[:len(u)-trimURL(u)]; got != c.want {
+			t.Errorf("%q: %q, want %q", c.in, got, c.want)
+		}
+	}
+
+	h, ft := termHarness(t)
+	n := h.node("term")
+	ts := n.term
+	ft.write(0, "go to https://example.com/x. now")
+	ft.write(1, "漢 http://a.b/c")
+	ft.write(2, "docs here")
+	ft.links = map[[2]int]string{{0, 2}: "https://docs/", {1, 2}: "https://docs/", {2, 2}: "https://docs/", {3, 2}: "https://docs/"}
+	ft.dirty = true
+	h.w.sync()
+	h.frame()
+	for _, c := range []struct {
+		col, row int
+		url      string
+		from, to int
+	}{
+		{8, 0, "https://example.com/x", 6, 27},
+		{27, 0, "", 0, 0}, // the full stop
+		{1, 0, "", 0, 0},
+		{4, 1, "http://a.b/c", 3, 15}, // after a wide character
+		{2, 2, "https://docs/", 0, 4}, // the program's own
+		{5, 2, "", 0, 0},
+	} {
+		l, ok := ts.linkAt(c.col, c.row)
+		if ok != (c.url != "") || l.url != c.url || ok && (l.from != c.from || l.to != c.to) {
+			t.Errorf("at %d,%d: %+v %v", c.col, c.row, l, ok)
+		}
+	}
+
+	// Ctrl over a link underlines it; Ctrl+click reports it, and the
+	// program doesn't get the click.
+	cell := func(col, row int) {
+		h.at((ts.ox+(float32(col)+0.5)*ts.cellW)/h.w.scale, (ts.oy+(float32(row)+0.5)*ts.cellH)/h.w.scale)
+	}
+	cell(10, 0)
+	if ts.link.url != "" {
+		t.Fatal("a link without Ctrl")
+	}
+	h.w.handle(platform.KeyEvent{Keysym: uint32(keyControlL), Pressed: true})
+	if ts.link.url != "https://example.com/x" {
+		t.Fatalf("hovered %+v", ts.link)
+	}
+	h.sys.mods = uint32(ModCtrl)
+	h.events()
+	ft.mouse = nil
+	h.press()
+	h.release()
+	var got []TerminalLink
+	for _, e := range h.events() {
+		if l, ok := e.(TerminalLink); ok {
+			got = append(got, l)
+		}
+	}
+	if len(got) != 1 || got[0].URL != "https://example.com/x" || got[0].Button != ButtonLeft {
+		t.Fatalf("events %+v", got)
+	}
+	for _, m := range ft.mouse {
+		if m.Action == TermMousePress {
+			t.Fatal("the program got the click")
+		}
+	}
+	h.sys.mods = 0
+	h.w.handle(platform.KeyEvent{Keysym: uint32(keyControlL)})
+	if ts.link.url != "" {
+		t.Fatal("still underlined")
+	}
+}
+
+func TestTerminalEffects(t *testing.T) {
+	ft := &fakeTerm{}
+	view := func(clip bool) *El {
+		return Col(Terminal(&DarkTheme, "term", ft).VisualBell(true).ClipboardWrite(clip).W(Px(400)).H(Px(200))).Align(Start)
+	}
+	h := newHarness(t, view(true))
+	h.frame()
+	h.events()
+	ft.effects = []TermEffect{TerminalBell{}, TerminalCwd{Dir: "/tmp"}, TerminalClipboard{Text: "hi"}}
+	h.w.dirty = true
+	h.paint()
+	evs := h.events()
+	if b := only[TerminalBell](evs); len(b) != 1 || b[0].ID != "term" {
+		t.Fatalf("bell %+v", evs)
+	}
+	if c := only[TerminalCwd](evs); len(c) != 1 || c[0] != (TerminalCwd{ID: "term", Dir: "/tmp"}) {
+		t.Fatalf("cwd %+v", c)
+	}
+	if c := only[TerminalClipboard](evs); len(c) != 1 || !c[0].Set || h.sys.clipboard != "hi" {
+		t.Fatalf("clipboard %+v %q", c, h.sys.clipboard)
+	}
+	// The flash: the default foreground over the terminal, fading.
+	flash := func() float32 {
+		for _, q := range h.w.list.Quads {
+			if q.Rect.W >= 400 && q.Fill == ft.fg.r() {
+				return q.Opacity
+			}
+		}
+		return 0
+	}
+	if a := flash(); a < 0.1 {
+		t.Fatalf("no flash: %v", a)
+	}
+	h.frame()
+	if a := flash(); a != 0 {
+		t.Fatalf("still flashing: %v", a)
+	}
+
+	// Clipboard writes off: reported, not set.
+	h.show(view(false))
+	h.events()
+	ft.effects = []TermEffect{TerminalClipboard{Text: "secret"}}
+	h.w.dirty = true
+	h.paint()
+	if c := only[TerminalClipboard](h.events()); len(c) != 1 || c[0].Set || h.sys.clipboard != "hi" {
+		t.Fatalf("clipboard %+v %q", c, h.sys.clipboard)
 	}
 }

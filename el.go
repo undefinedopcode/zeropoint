@@ -68,7 +68,12 @@ type El struct {
 	fit         ImageFit
 	canvas      func(*Painter)
 	term        TermEngine
-	scrollX     bool // Scroll: which ways it scrolls
+	termBar     TermBar
+	termBlink   TermBlink
+	termFlash   bool      // VisualBell
+	termNoClip  bool      // ClipboardWrite(false)
+	submitAs    [2]string // Enter (and Shift+Enter) in a field: Click these
+	scrollX     bool      // Scroll: which ways it scrolls
 	scrollY     bool
 	reorder     bool    // Reorderable
 	color       Color   // ColorPicker's value; a swatch's
@@ -220,8 +225,9 @@ func (e *El) BlockClicks() *El { e.block = true; return e }
 // tree (and not Inert), as for a modal dialog.
 func (e *El) TrapFocus(on bool) *El { e.trap = on; return e }
 
-// AutoFocus marks the element to take focus when the focus trap it's in
-// (a Modal's dialog) opens, in place of the trap's first focusable.
+// AutoFocus marks the element to take focus when it appears (a search
+// bar's field), and when the focus trap it's in (a Modal's dialog) opens,
+// in place of the trap's first focusable.
 func (e *El) AutoFocus() *El { e.autofocus = true; return e }
 
 // Titlebar puts el in the window's title bar, between the title and the
