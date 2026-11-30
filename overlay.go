@@ -49,6 +49,34 @@ func (e *El) Popover(open bool, content *El) *El {
 	return e
 }
 
+// PopoverAt is Popover placed at a point (x, y) in e, in logical pixels
+// from its top left, rather than beside it: a context menu, opened where
+// a Click{Button: ButtonRight} reports it was. The popover's top left goes
+// at the point, flipped or slid to fit. A press anywhere but in the
+// popover, e included, sends Dismiss.
+func (e *El) PopoverAt(open bool, x, y float32, content *El) *El {
+	e.Popover(open, content)
+	e.popAt, e.popX, e.popY = true, x, y
+	return e
+}
+
+// anchorRect is where a's popover is placed beside (physical pixels): a
+// itself, or its PopoverAt point (an empty rectangle).
+func anchorRect(a *node, scale float32) render.Rect {
+	if a.el.popAt {
+		return render.Rect{X: a.abs.X + a.el.popX*scale, Y: a.abs.Y + a.el.popY*scale}
+	}
+	return a.abs
+}
+
+// popGap is the space between a popover and what it's placed beside.
+func popGap(a *node) float32 {
+	if a.el.popAt {
+		return 0
+	}
+	return popoverGap
+}
+
 // PopoverSide sets which side of e its popover appears on.
 func (e *El) PopoverSide(s Side) *El { e.popSide = s; return e }
 
@@ -148,7 +176,6 @@ func (w *Window) contentBounds(scale float32) render.Rect {
 // popovers add to it as they paint), then the tooltip.
 func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 	bounds := w.contentBounds(c.scale)
-	gap := popoverGap * c.scale
 	w.overlays = w.overlays[:0]
 	for i := 0; i < len(c.anchors); i++ {
 		a := c.anchors[i]
@@ -164,7 +191,7 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 			layoutOverlay(p, c, bounds.W, bounds.H)
 		}
 		lay := p.ln.Layout
-		x, y := placeOverlay(a.abs, lay.W, lay.H, a.el.popSide, gap, false, bounds)
+		x, y := placeOverlay(anchorRect(a, c.scale), lay.W, lay.H, a.el.popSide, popGap(a)*c.scale, false, bounds)
 		p.paint(l, c, x-lay.X, y-lay.Y, 1)
 		w.overlays = append(w.overlays, overlay{anchor: a, root: p})
 	}
@@ -186,7 +213,7 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 		w.animating = r.animate(now, &relayout) || w.animating
 		layoutOverlay(r, c, bounds.W, bounds.H)
 		lay := r.ln.Layout
-		x, y := placeOverlay(t.anchor.abs, lay.W, lay.H, SideBelow, gap+2*c.scale, true, bounds)
+		x, y := placeOverlay(t.anchor.abs, lay.W, lay.H, SideBelow, (popoverGap+2)*c.scale, true, bounds)
 		r.paint(l, c, x-lay.X, y-lay.Y, 1)
 		w.overlays = append(w.overlays, overlay{root: r, tip: true})
 		w.tip.visible = true
@@ -233,7 +260,7 @@ func contains(root, n *node) bool {
 // popover, counting popovers opened from inside a's popover (submenus).
 func (w *Window) within(a *node, path []*node) bool {
 	for _, n := range path {
-		if n == a || n == a.pop {
+		if (n == a && !a.el.popAt) || n == a.pop {
 			return true
 		}
 	}

@@ -28,6 +28,17 @@ func PrimaryButton(t *Theme, id, label string) *El {
 		widget("primary")
 }
 
+// DangerButton is a Button for a destructive action, in the danger
+// color.
+func DangerButton(t *Theme, id, label string) *El {
+	return Button(t, id, label).Bg(t.Danger).Border(1, t.Danger.Mix(Hex("#ffffff"), 0.15)).
+		Fg(Hex("#ffffff")).
+		Hover(func(s *Style) { s.Background = t.Danger.Mix(Hex("#ffffff"), 0.12) }).
+		Active(func(s *Style) { s.Background = t.Danger.Mix(Hex("#000000"), 0.12) }).
+		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) }).
+		widget("danger")
+}
+
 // IconButton is a small square button showing an icon.
 func IconButton(t *Theme, id string, img *IconImage) *El {
 	return toolButton(t, id, Icon(img, 16))
@@ -98,8 +109,10 @@ func Stack(kids ...*El) *El {
 
 // Modal is a dialog over a dimmed backdrop, for the last layer of a
 // Stack. Keep it in the tree and toggle open, so it fades and grows in,
-// and fades and shrinks out. Clicks on the backdrop are reported as Click{ID: id} (to close
-// it); keyboard focus stays inside the dialog while it's open.
+// and fades and shrinks out. Clicks on the backdrop, and Escape, are
+// reported as Click{ID: id} (to close it); keyboard focus stays inside the
+// dialog while it's open, starting on its first focusable element or the
+// one marked AutoFocus.
 func Modal(t *Theme, id string, open bool, dialog *El) *El {
 	const d = 180 * time.Millisecond
 	ty, op, k := float32(0), float32(1), float32(1)
@@ -111,6 +124,7 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 		BlockClicks().TrapFocus(open).Translate(0, ty).Scale(k).Transition(d).
 		Enter(func(s *Style) { s.TranslateY, s.Scale = 8, 0.96 }).
 		widget("modal")
+	box.cancel = id
 	return Col(box).ID(id).Justify(Center).Align(Center).
 		Bg(Hex("#000000").WithAlpha(0.45)).BackdropBlur(4).Opacity(op).Inert(!open).Transition(d).
 		Enter(func(s *Style) { s.Opacity = 0 }).

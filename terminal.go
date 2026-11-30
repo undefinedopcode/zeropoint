@@ -991,6 +991,9 @@ func (w *Window) termPress(n *node, b MouseButton) {
 			eng.Paste(s)
 		}
 	}
+	if b == ButtonRight && !r.Reported && n.el.id != "" {
+		w.click(n, ButtonRight, true) // for a context menu
+	}
 	w.drag = dragState{kind: dragTerm, node: n, button: b, reported: r.Reported}
 	w.dirty = true
 }

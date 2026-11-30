@@ -50,12 +50,18 @@ type El struct {
 	multiline   bool
 	focusable   bool
 	draggable   bool
-	block       bool // clicks inside don't reach ancestors
-	trap        bool // keyboard focus stays inside
-	titlebar    *El  // on a window's root: content for the title bar
-	popover     *El  // floats beside this element (see Popover)
+	block       bool   // clicks inside don't reach ancestors
+	trap        bool   // keyboard focus stays inside
+	autofocus   bool   // focused when its focus trap opens
+	cancel      string // a focus trap: Escape inside sends Click with this ID
+	clickAs     string // clicks report this ID in place of the element's
+	listFor     string // a Palette's field: its list; the list: its field
+	titlebar    *El    // on a window's root: content for the title bar
+	popover     *El    // floats beside this element (see Popover)
 	popOpen     bool
 	popSide     Side
+	popAt       bool // PopoverAt: placed at (popX, popY) in the element
+	popX, popY  float32
 	tooltip     string
 	icon        *IconImage
 	canvas      func(*Painter)
@@ -89,6 +95,8 @@ const (
 	roleSelect
 	roleSlider
 	roleStep // a NumberInput's step button
+	roleList
+	roleListItem
 )
 
 func box(column bool, kids []*El) *El {
@@ -195,6 +203,10 @@ func (e *El) BlockClicks() *El { e.block = true; return e }
 // TrapFocus keeps keyboard focus inside the element while it's in the
 // tree (and not Inert), as for a modal dialog.
 func (e *El) TrapFocus(on bool) *El { e.trap = on; return e }
+
+// AutoFocus marks the element to take focus when the focus trap it's in
+// (a Modal's dialog) opens, in place of the trap's first focusable.
+func (e *El) AutoFocus() *El { e.autofocus = true; return e }
 
 // Titlebar puts el in the window's title bar, between the title and the
 // window buttons. Set it on the root given to Window.Show. Parts of el

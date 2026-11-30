@@ -462,6 +462,12 @@ func (w *Window) press(b uint32) {
 			w.setPressed(t)
 		}
 		return
+	case roleListItem:
+		if l := w.byID(t.el.optOf); l != nil {
+			w.setFocus(w.listFocus(l))
+		}
+		w.setPressed(t)
+		return
 	case roleSlider:
 		w.setFocus(t)
 		w.drag = dragState{kind: dragSlider, node: t}
@@ -700,6 +706,9 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 	if pointer {
 		x, y = (w.ptrX*sc-n.abs.X)/sc, (w.ptrY*sc-n.abs.Y)/sc
 	}
+	if n.el.clickAs != "" {
+		id = n.el.clickAs
+	}
 	w.emit(Click{ID: id, Button: b, Count: w.countClick(id), X: x, Y: y})
 }
 
@@ -777,6 +786,7 @@ func (w *Window) focusNext(back bool) {
 		i = (i + 1) % len(fs)
 	}
 	w.setFocus(fs[i])
+	w.reveal(fs[i])
 	if n := fs[i]; n.el.role == roleInput {
 		n.edit.selectAll()
 	}
@@ -791,7 +801,14 @@ func (w *Window) fixFocus() {
 		w.lastScope = scope
 		if scope != w.tree {
 			if fs := w.focusables(scope); len(fs) > 0 {
-				w.setFocus(fs[0])
+				first := fs[0]
+				for _, n := range fs {
+					if n.el.autofocus {
+						first = n
+						break
+					}
+				}
+				w.setFocus(first)
 				return
 			}
 		}
@@ -866,6 +883,12 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	}
 	if w.popoverKey(k, mods) {
 		return
+	}
+	if k == KeyEscape && mods == 0 {
+		if s := w.focusScope(); s != w.tree && s.el.cancel != "" {
+			w.emit(Click{ID: s.el.cancel, Button: ButtonLeft, Count: 1})
+			return
+		}
 	}
 	if (k == KeyTab || k == keyLeftTab) && mods&(ModCtrl|ModAlt|ModSuper) == 0 {
 		w.focusNext(k == keyLeftTab || mods&ModShift != 0)

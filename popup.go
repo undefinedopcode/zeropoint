@@ -62,16 +62,17 @@ func (w *Window) paintPopup(a *node, c *frameCtx, parent *popupSurf) {
 	}
 	lay := p.ln.Layout
 	m := float32(w.margin())
-	ax, ay := a.abs.X/sc-m, a.abs.Y/sc-m
+	r := anchorRect(a, sc)
+	ax, ay := r.X/sc-m, r.Y/sc-m
 	if parent != nil { // relative to the parent popup's geometry
 		ax, ay = ax-float32(parent.x), ay-float32(parent.y)
 	}
 	place := platform.PopupPlacement{
 		Anchor: [4]int{int(math.Round(float64(ax))), int(math.Round(float64(ay))),
-			int(math.Round(float64(a.abs.W / sc))), int(math.Round(float64(a.abs.H / sc)))},
+			int(math.Round(float64(r.W / sc))), int(math.Round(float64(r.H / sc)))},
 		W:    int(math.Ceil(float64(lay.W / sc))),
 		H:    int(math.Ceil(float64(lay.H / sc))),
-		Side: int(a.el.popSide), Gap: popoverGap, Grab: true,
+		Side: int(a.el.popSide), Gap: int(popGap(a)), Grab: true,
 	}
 	w.popupWant[a] = popupWant{place: place, parent: parent}
 	ps := w.popups[a]

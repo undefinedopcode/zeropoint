@@ -1,7 +1,10 @@
 package zeropoint
 
 import (
+	"fmt"
 	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
 
 // only returns the events of type T.
@@ -239,4 +242,194 @@ func (w *Window) edit(n *node, s string) {
 	w.setFocus(n)
 	n.edit.selectAll()
 	n.edit.insert(s)
+}
+
+func TestPopoverAt(t *testing.T) {
+	th := &DarkTheme
+	view := func(open bool) *El {
+		menu := Menu(th, MenuItem(th, "copy", "Copy", ""), MenuItem(th, "paste", "Paste", ""))
+		return Col(Col().ID("pane").W(Px(400)).H(Px(300)).PopoverAt(open, 120, 80, menu)).Padding(20).Align(Start)
+	}
+	h := newHarness(t, view(false))
+	pane := h.node("pane")
+	h.over(pane)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonRight})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonRight})
+	clicks := only[Click](h.events())
+	if len(clicks) != 1 || clicks[0].Button != ButtonRight || clicks[0].X != 200 || clicks[0].Y != 150 {
+		t.Fatalf("right click %+v", clicks)
+	}
+	// In the window (no popups): the menu's top left at the point.
+	h.show(view(true))
+	root := pane.pop
+	if root.abs.X != pane.abs.X+120 || root.abs.Y != pane.abs.Y+80 {
+		t.Fatalf("menu at %v, pane at %v", root.abs, pane.abs)
+	}
+	// A press elsewhere on the pane dismisses it.
+	h.at(30, 30)
+	h.press()
+	h.release()
+	if d := only[Dismiss](h.events()); len(d) != 1 || d[0].ID != "pane" {
+		t.Fatalf("dismiss %+v", d)
+	}
+	// In a popup: anchored at the point, with no gap.
+	h2 := newHarness(t, view(false))
+	h2.native.popupsOK = true
+	h2.show(view(true))
+	if len(h2.native.popups) != 1 {
+		t.Fatalf("%d popups", len(h2.native.popups))
+	}
+	p, m := h2.native.popups[0].place, h2.w.margin()
+	pn := h2.node("pane")
+	if want := [4]int{int(pn.abs.X) - m + 120, int(pn.abs.Y) - m + 80, 0, 0}; p.Anchor != want || p.Gap != 0 {
+		t.Fatalf("placement %+v, want anchor %v gap 0", p, want)
+	}
+}
+
+func TestMessageBox(t *testing.T) {
+	th := &DarkTheme
+	view := func(open bool) *El {
+		return Stack(Col(Button(th, "quit", "Quit")).Align(Start), MessageBox(th, "confirm", open, Message{
+			Title: "Quit with programs running?", Text: "These will be closed:", Detail: "vim notes.md\nnpm run dev",
+			Buttons: []MessageButton{{ID: "cancel", Label: "Cancel"}, {ID: "really", Label: "Quit", Kind: ButtonDanger, Default: true}},
+		}))
+	}
+	h := newHarness(t, view(false))
+	h.show(view(true))
+	if h.w.focus != h.node("really") {
+		t.Fatal("the default button isn't focused")
+	}
+	h.key(KeyEnter, "\r", 0)
+	h.key(KeyEscape, "", 0)
+	clicks := only[Click](h.events())
+	if len(clicks) != 2 || clicks[0].ID != "really" || clicks[1].ID != "confirm" {
+		t.Fatalf("clicks %+v", clicks)
+	}
+	// Closed, Escape is an ordinary key again.
+	h.show(view(false))
+	h.key(KeyEscape, "", 0)
+	evs := h.events()
+	if len(only[Click](evs)) != 0 || len(only[KeyPress](evs)) != 1 {
+		t.Fatalf("closed: %+v", evs)
+	}
+}
+
+func TestListView(t *testing.T) {
+	th := &DarkTheme
+	view := func(sel string) *El {
+		rows := []*El{ListHeader(th, "grp", "Servers", 30, true)}
+		for i := range 30 {
+			k := fmt.Sprint("s", i)
+			r := Row(Text(k)).Key(k).Padding(6, 8)
+			if i == 3 {
+				r.ID("third")
+			}
+			rows = append(rows, r)
+		}
+		return Col(ListView(th, "servers", sel, rows...).H(Px(200)), Button(th, "after", "After")).Align(Start)
+	}
+	h := newHarness(t, view("s0"))
+	h.click(h.node("servers\x00s2"))
+	evs := h.events()
+	if got := only[Selected](evs); len(got) != 1 || got[0] != (Selected{"servers", "s2"}) {
+		t.Fatalf("click: %+v", evs)
+	}
+	if h.w.focus != h.node("servers") {
+		t.Fatal("the list isn't focused")
+	}
+	h.show(view("s2"))
+	// Keys move from what's shown, ahead of the app; the header is skipped.
+	h.key(KeyDown, "", 0)
+	h.key(KeyDown, "", 0)
+	h.key(KeyHome, "", 0)
+	got := only[Selected](h.events())
+	if len(got) != 3 || got[0].Value != "s3" || got[1].Value != "s4" || got[2].Value != "s0" {
+		t.Fatalf("keys: %+v", got)
+	}
+	// End scrolls the last row into view.
+	h.key(KeyEnd, "", 0)
+	h.frame()
+	sc := scrollIn(h.node("servers"))
+	last := h.node("servers\x00s29")
+	if sc.sy.cur <= 0 || last.abs.Y+last.abs.H > sc.abs.Y+sc.viewH+0.5 {
+		t.Fatalf("not revealed: sy %v, row %v, view %v+%v", sc.sy.cur, last.abs, sc.abs.Y, sc.viewH)
+	}
+	h.events()
+	h.show(view("s29"))
+	h.key(KeyEnter, "\r", 0)
+	if got := only[Activated](h.events()); len(got) != 1 || got[0] != (Activated{"servers", "s29"}) {
+		t.Fatalf("enter: %+v", got)
+	}
+	// A row's own ID; double click activates; the header toggles.
+	h.key(KeyHome, "", 0)
+	h.show(view("s0"))
+	h.frame()
+	third := h.node("third")
+	h.over(third)
+	h.press()
+	h.release()
+	h.press()
+	h.release()
+	evs = h.events()
+	if got := only[Activated](evs); len(got) != 1 || got[0].Value != "s3" {
+		t.Fatalf("double click: %+v", evs)
+	}
+	h.click(h.node("grp"))
+	if got := only[Toggled](h.events()); len(got) != 1 || got[0] != (Toggled{"grp", false}) {
+		t.Fatalf("header: %+v", got)
+	}
+}
+
+func TestPalette(t *testing.T) {
+	th := &DarkTheme
+	items := []PaletteItem{{Key: "split", Label: "Split right", Hint: "Ctrl+Shift+D"}, {Key: "close", Label: "Close tab"}, {Key: "rename", Label: "Rename tab"}}
+	view := func(open bool, sel string) *El {
+		return Stack(Col(Button(th, "under", "Under")).Align(Start),
+			Palette(th, "pal", open, PaletteSpec{Query: "tab", Items: items, Selected: sel}))
+	}
+	h := newHarness(t, view(false, ""))
+	h.show(view(true, "split"))
+	field := h.node("pal.query")
+	if h.w.focus != field {
+		t.Fatal("the field isn't focused")
+	}
+	h.typeText("x")
+	h.key(KeyDown, "", 0)
+	h.key(KeyEnter, "\r", 0)
+	h.key(KeyEnter, "\r", ModCtrl)
+	evs := h.events()
+	if got := only[TextChanged](evs); len(got) != 1 || got[0].ID != "pal.query" {
+		t.Fatalf("typing: %+v", evs)
+	}
+	if got := only[Selected](evs); len(got) != 1 || got[0] != (Selected{"pal", "close"}) {
+		t.Fatalf("down: %+v", evs)
+	}
+	if got := only[Activated](evs); len(got) != 1 || got[0] != (Activated{"pal", "close"}) {
+		t.Fatalf("enter: %+v", evs)
+	}
+	if got := only[Submit](evs); len(got) != 1 || got[0].ID != "pal.query" {
+		t.Fatalf("ctrl+enter: %+v", evs)
+	}
+	// A click activates and leaves focus in the field.
+	h.click(h.node("pal\x00rename"))
+	if got := only[Activated](h.events()); len(got) != 1 || got[0].Value != "rename" {
+		t.Fatal("click didn't activate")
+	}
+	if h.w.focus != field {
+		t.Fatal("click took focus from the field")
+	}
+	// Escape and the backdrop cancel.
+	h.key(KeyEscape, "", 0)
+	h.at(400, 500)
+	h.press()
+	h.release()
+	clicks := only[Click](h.events())
+	if len(clicks) != 2 || clicks[0].ID != "pal" || clicks[1].ID != "pal" {
+		t.Fatalf("cancel: %+v", clicks)
+	}
+	// Words of the query in bold.
+	hl := highlight("Close tab", []string{"tab"})
+	if len(hl.kids) != 2 || hl.kids[0].text != "Close " || hl.kids[1].text != "tab" || !hl.kids[1].style.Bold {
+		t.Fatalf("highlight %+v", hl.kids)
+	}
 }

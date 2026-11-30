@@ -37,14 +37,14 @@ and focus behaviour. "Core" means it needs new code below the element tree.
 | Slider | background opacity 30–100 % | **done**: `Slider` | drag or click the track, arrows/PgUp/PgDn/Home/End; `ValueChanged` with `Final` on release |
 | Progress bar | program status (working) on cards | **done**: `ProgressBar` | — |
 | Badge, pill, dot | host badges, status pills, unread dots, count pills | **done**: `Badge`, `Dot` | — |
-| List with selection and keyboard navigation | settings sections, profiles, servers, palette results | `Col` of rows | composite `ListView`: a selected row, ↑↓/PgUp/PgDn/Home/End, activate on Enter or click, scrolling the selection into view. Not virtualised: the longest lists are about 40 schemes and tens of tabs |
+| List with selection and keyboard navigation | settings sections, profiles, servers, palette results | **done**: `ListView` (`list.go`) | rows with a Key are items, others (headers) are passed over; ↑↓/PgUp/PgDn/Home/End send `Selected` and scroll the row into view; Enter and double click send `Activated`; one tab stop. `reveal` also keeps Tab focus in view |
 | Drag-to-reorder | sidebar cards, tab strip | `Draggable` (raw drags) | a reorder helper: a drop indicator and a `Reordered{from,to}` event, kept within a group |
-| Collapsible group header | sidebar groups | none | composite (chevron + label + count, toggles a section) |
+| Collapsible group header | sidebar groups | **done**: `ListHeader` | `Toggled`; the app hides the group's rows |
 | Tab strip | tabs along the top | none | composite: cards in a horizontal `Scroll` that narrow to a minimum, then scroll; **edge fades need core support** (a gradient mask on a scroll edge); a "⌄ all tabs" menu when some are hidden |
 | Toolbar with split buttons | new tab ▾, screenshot ▾ | `IconButton`, `Popover` | composite |
-| Context menu at the pointer | tab, card and terminal menus | `Menu` via an anchored `Popover` | core: open a popover at a point, not anchored to an element (a Wayland popup positioned at the pointer); small |
-| Command palette / prompt | Ctrl+Shift+A, Rex prompts (input, pick, multi-pick) | `TextInput`, `Modal` | composite: a top-anchored panel; the field keeps focus while ↑↓ move a list; typed words in bold in matches; a hint footer ("↵ Submit Esc Cancel"); tick circles for multiple choice |
-| Message box | confirmations (quit with programs running), errors | `Modal` | composite: heading, body, a monospace detail box, buttons with a destructive style; Esc cancels |
+| Context menu at the pointer | tab, card and terminal menus | **done**: `PopoverAt` | a popup anchored at a point of the element (from `Click{ButtonRight}`); a press anywhere else dismisses. Terminals report right presses the program doesn't take as `Click` |
+| Command palette / prompt | Ctrl+Shift+A, Rex prompts (input, pick, multi-pick) | **done**: `Palette` (`palette.go`) | the field keeps focus while ↑↓ move the list; query words in bold; Enter/click `Activated`, Ctrl+Enter `Submit`; tick circles for checkable items; hint footer; Esc and the backdrop send `Click` |
+| Message box | confirmations (quit with programs running), errors | **done**: `MessageBox` (`dialogs.go`), `DangerButton` | Esc now cancels any `Modal` (as a backdrop click); `AutoFocus` picks the default button |
 | Scheme gallery card | Colours page | `Grid`, `Canvas` | composite: a `Canvas` painting the sample prompt and 16 swatches in the scheme's colours |
 | Colour picker | scheme editor's 18 swatches | none | composite: a popover with a hue/saturation area (`Canvas`), a hex field and the palette; the largest of the composites |
 | Status bar with links | screenshot "Save…", project file notice | `Row` of `Text` | composite; clickable text spans are enough |

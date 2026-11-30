@@ -329,6 +329,16 @@ func (w *Window) controlClick(n *node) bool {
 		}
 	case roleSelect:
 		w.setSelectOpen(n, !n.selOpen)
+	case roleListItem:
+		if list := w.byID(e.optOf); list != nil {
+			w.setFocus(w.listFocus(list))
+			if list.listShown() != e.optValue {
+				w.listSelect(list, n)
+			}
+			if w.countClick(e.id) == 2 || list.el.listFor != "" {
+				w.emit(Activated{ID: e.optOf, Value: e.optValue})
+			}
+		}
 	case roleStep:
 		if f := w.byID(e.optOf); f != nil && f.el.num != nil {
 			w.numStep(f, e.stepDir)
@@ -379,10 +389,13 @@ func (w *Window) byID(id string) *node {
 // controlKey handles keys for a focused control; it reports whether it
 // took the key.
 func (w *Window) controlKey(f *node, k Key, mods Mods) bool {
+	e := f.el
+	if e.role == roleInput && e.listFor != "" {
+		return w.paletteKey(f, k, mods)
+	}
 	if mods&(ModCtrl|ModAlt|ModSuper) != 0 {
 		return false
 	}
-	e := f.el
 	switch e.role {
 	case roleSelect:
 		if k == KeyDown || k == KeyUp {
@@ -421,6 +434,8 @@ func (w *Window) controlKey(f *node, k Key, mods Mods) bool {
 				return true
 			}
 		}
+	case roleList:
+		return w.listKey(f, k)
 	case roleSlider:
 		s := e.num
 		step := s.step
@@ -537,6 +552,9 @@ func (w *Window) sliderAt(n *node, final bool) {
 func (n *node) syncControl(e *El) {
 	if e.num != nil && n.numSet && e.num.value != n.numFrom {
 		n.numSet = false // the app has answered
+	}
+	if e.role == roleList && n.listSet && e.optValue != n.listFrom {
+		n.listSet = false
 	}
 	if e.role == roleSelect {
 		e.Popover(n.selOpen, selectMenu(e))

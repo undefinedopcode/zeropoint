@@ -58,6 +58,9 @@ type node struct {
 	selOpen, selFocus bool
 	num, numFrom      float64
 	numSet            bool
+	// ListView: a selection made ahead of the app's answer.
+	listSel, listFrom string
+	listSet           bool
 	textX             float32 // physical x of the text origin (before scrolling)
 	textY             float32 // and y of its first line's top
 }
