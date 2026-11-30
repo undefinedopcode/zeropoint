@@ -246,7 +246,8 @@ func (e *El) AutoFocus() *El { e.autofocus = true; return e }
 
 // Titlebar puts el in the window's title bar, between the title and the
 // window buttons. Set it on the root given to Window.Show. Parts of el
-// without an ID still move the window when dragged.
+// without an ID still move the window when dragged. When the compositor
+// draws the frame (ServerDecorations), el goes in a bar above the content.
 func (e *El) Titlebar(el *El) *El { e.titlebar = el; return e }
 
 // FrameTheme draws the window's frame (the title bar, its buttons, the

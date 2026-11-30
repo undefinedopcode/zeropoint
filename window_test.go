@@ -469,6 +469,16 @@ func TestTitlebarContent(t *testing.T) {
 	if h.native.moved != 1 {
 		t.Fatal("dragging the title bar's empty space didn't move the window")
 	}
+	h.release()
+
+	// With the compositor's frame, the content goes in a bar at the top,
+	// over the app's content.
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationServer, Serial: 2})
+	h.show(Col(Col().ID("body").Grow(1)).Titlebar(Row(IconButton(&DarkTheme, "tb-add", IconPlus))))
+	n, body := h.node("tb-add"), h.node("body")
+	if n == nil || n.abs.Y >= body.abs.Y || body.abs.Y < titleHeight*h.w.scale {
+		t.Fatalf("server-side frame: button %v, body %v", n, body.abs)
+	}
 }
 
 func TestFrameTheme(t *testing.T) {

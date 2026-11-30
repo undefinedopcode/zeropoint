@@ -1022,3 +1022,45 @@ func TestReportTyping(t *testing.T) {
 		t.Fatalf("keys %d", len(ft.keys))
 	}
 }
+
+func TestWindowCopyPaste(t *testing.T) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).PasteConfirm(true).W(Px(400)).H(Px(200))))
+	ft.selection = "picked"
+	h.w.Copy("term")
+	h.w.sync()
+	if h.sys.clipboard != "picked" {
+		t.Fatalf("copied %q", h.sys.clipboard)
+	}
+	h.sys.clipboard = "ls"
+	h.w.Paste("term")
+	h.w.Paste("nothing") // no such terminal: ignored
+	h.w.sync()
+	if len(ft.pastes) != 1 || ft.pastes[0] != "ls" {
+		t.Fatalf("pasted %q", ft.pastes)
+	}
+	// Several lines go to the app to confirm, as with the keys.
+	h.sys.clipboard = "a\nb"
+	h.w.Paste("term")
+	h.w.sync()
+	if p := only[TerminalPaste](h.events()); len(p) != 1 || len(ft.pastes) != 1 {
+		t.Fatalf("confirm: %+v, pasted %q", p, ft.pastes)
+	}
+}
+
+func TestTerminalResized(t *testing.T) {
+	ft := &fakeTerm{}
+	view := func(w float32) *El { return Col(Terminal(&DarkTheme, "term", ft).W(Px(w)).H(Px(200))).Align(Start) }
+	h := newHarness(t, view(400))
+	h.show(view(400))
+	h.events()
+	h.show(view(600))
+	ev := only[TerminalResized](h.events())
+	if len(ev) != 1 || ev[0].ID != "term" || ev[0].Cols <= 0 || ev[0].Rows <= 0 {
+		t.Fatalf("resized %+v", ev)
+	}
+	h.show(view(600))
+	if ev := only[TerminalResized](h.events()); len(ev) != 0 {
+		t.Fatalf("no change, but %+v", ev)
+	}
+}

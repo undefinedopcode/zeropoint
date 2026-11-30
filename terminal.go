@@ -264,6 +264,15 @@ type TerminalActivity struct{ ID string }
 
 func (TerminalActivity) isEvent() {}
 
+// TerminalResized reports a terminal's grid changing size (it fits
+// the space it's given): for a status bar's "80 × 24".
+type TerminalResized struct {
+	ID         string
+	Cols, Rows int
+}
+
+func (TerminalResized) isEvent() {}
+
 // TerminalTyped reports a key going to the program in a terminal set to
 // ReportTyping.
 type TerminalTyped struct{ ID string }
@@ -529,6 +538,9 @@ func (n *node) sizeTerminal(c *frameCtx, content render.Rect) (ts *termState, re
 		ts.cols, ts.rows = cols, rows
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
 		resync = true
+		if c.win != nil && n.el.id != "" {
+			c.win.emit(TerminalResized{ID: n.el.id, Cols: cols, Rows: rows})
+		}
 	}
 	return ts, resync
 }

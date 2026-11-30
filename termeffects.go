@@ -242,3 +242,42 @@ func (w *Window) termPaste(n *node, s string) {
 	}
 	n.el.term.Paste(s)
 }
+
+// A copy or paste asked for by the app (a toolbar's buttons).
+type termOp struct {
+	id    string
+	paste bool
+}
+
+// Copy copies the selection in the terminal with this ID to the
+// clipboard, as Ctrl+Shift+C does there. Safe from any goroutine.
+func (w *Window) Copy(id string) { w.queueTermOp(termOp{id: id}) }
+
+// Paste pastes the clipboard into the terminal with this ID, as
+// Ctrl+Shift+V does there (trimmed, and confirmed with TerminalPaste, as
+// its options say). Safe from any goroutine.
+func (w *Window) Paste(id string) { w.queueTermOp(termOp{id: id, paste: true}) }
+
+func (w *Window) queueTermOp(op termOp) {
+	w.mu.Lock()
+	w.termOps = append(w.termOps, op)
+	w.mu.Unlock()
+	w.app.sys.Wake()
+}
+
+func (w *Window) runTermOp(op termOp) {
+	n := w.byID(op.id)
+	if n == nil || n.el.term == nil {
+		return
+	}
+	if !op.paste {
+		if s := n.el.term.Selection(); s != "" {
+			w.app.sys.SetClipboard(s, false)
+		}
+		return
+	}
+	if s, ok := w.app.sys.Clipboard(false); ok && s != "" {
+		w.termPaste(n, s)
+		w.dirty = true
+	}
+}

@@ -68,6 +68,7 @@ type Window struct {
 	titleDirty    bool
 	attention     bool       // RequestAttention was called
 	captureIDs    []string   // Capture: wanted (under mu)
+	termOps       []termOp   // Copy, Paste: wanted (under mu)
 	shortcuts     []Shortcut // under mu
 	swallowed     uint32     // the key code a shortcut took, until released
 	capturing     []string   // to read back after the next frame
@@ -255,6 +256,8 @@ func (w *Window) sync() bool {
 		w.focusTo, w.focusPending, w.focusWanted = w.focusWant, true, false
 		w.dirty = true
 	}
+	ops := w.termOps
+	w.termOps = nil
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
 	w.hasPending, w.titleDirty, w.sheetDirty = false, false, false
 	w.mu.Unlock()
@@ -280,6 +283,9 @@ func (w *Window) sync() bool {
 	if titleDirty {
 		w.native.SetTitle(title)
 		w.treeDirty = true
+	}
+	for _, op := range ops {
+		w.runTermOp(op)
 	}
 	return true
 }
@@ -338,6 +344,15 @@ func (w *Window) chrome() *El {
 		content.style.MinW = Px(0)
 	}
 	if !w.csd() {
+		// The compositor draws the frame: title bar content goes in a
+		// bar of its own above the content.
+		if tb := w.content.titlebar; tb != nil {
+			c := *tb
+			c.style.Grow = max(c.style.Grow, 1)
+			bar := Row(&c).ID("zeropoint:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 6).
+				Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
+			return Col(bar, &content).Key("root").Bg(t.Window)
+		}
 		return Col(&content).Key("root")
 	}
 	w.mu.Lock()
