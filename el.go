@@ -284,6 +284,14 @@ func (e *El) Translate(x, y float32) *El { e.style.TranslateX, e.style.Translate
 // parent's Align (and, in a Grid or Stack, horizontally too).
 func (e *El) Self(a Alignment) *El { e.style.Self, e.style.SelfSet = a, true; return e }
 
+// Place puts the element in its Grid or Stack cell at x across and y
+// down: Place(End, Start) for a bar floating at a stack's top right.
+func (e *El) Place(x, y Alignment) *El {
+	e.style.Self, e.style.SelfSet = y, true
+	e.style.SelfX, e.style.SelfXSet = x, true
+	return e
+}
+
 func (e *El) Gap(px float32) *El   { e.style.Gap = px; return e }
 func (e *El) Grow(f float32) *El   { e.style.Grow = f; return e }
 func (e *El) Shrink(f float32) *El { e.style.Shrink = f; return e }

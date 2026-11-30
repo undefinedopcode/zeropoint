@@ -181,6 +181,8 @@ type Style struct {
 	Inert     bool // no hit testing or focus for the element and its children
 	Self      Alignment
 	SelfSet   bool
+	SelfX     Alignment // horizontally in a Grid or Stack, if SelfXSet
+	SelfXSet  bool
 	Cursor    Cursor
 	CursorOn  bool
 
@@ -307,6 +309,9 @@ func (s *Style) layout(scale float32) layout.Style {
 	}
 	if s.SelfSet {
 		l.AlignSelf, l.JustifySelf = align(s.Self), align(s.Self)
+	}
+	if s.SelfXSet {
+		l.JustifySelf = align(s.SelfX)
 	}
 	return l
 }

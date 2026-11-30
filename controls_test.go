@@ -756,3 +756,20 @@ func TestLongSelectScrolls(t *testing.T) {
 		t.Fatalf("down, enter: %+v", got)
 	}
 }
+
+// Place puts a stack's layer at a corner, sized to its content: a bar at
+// the top right over what fills the stack, which is still clickable
+// elsewhere.
+func TestStackPlace(t *testing.T) {
+	h := newHarness(t, Stack(
+		Col().ID("under").Grow(1),
+		Row().ID("bar").W(Px(120)).H(Px(30)).Place(End, Start),
+	).ID("stack").W(Px(400)).H(Px(300)))
+	st, bar := h.node("stack").abs, h.node("bar").abs
+	if bar.X != st.X+400-120 || bar.Y != st.Y || bar.W != 120 || bar.H != 30 {
+		t.Fatalf("bar at %+v in %+v", bar, st)
+	}
+	if p := h.w.tree.hitPath(st.X+10, st.Y+200, nil); p[len(p)-1].el.id != "under" {
+		t.Fatalf("a press at the bottom left went to %q", p[len(p)-1].el.id)
+	}
+}
