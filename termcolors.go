@@ -37,6 +37,13 @@ func (e *El) BoldBright(on bool) *El {
 	return e
 }
 
+// Italic sets whether a terminal draws italic text in italics (on by
+// default); off, it's upright.
+func (e *El) Italic(on bool) *El {
+	e.termNoItalic = !on
+	return e
+}
+
 // ReportTyping makes a terminal send TerminalTyped as keys go to its
 // program, for an app clearing a mark when the user responds (a program's
 // "done" status). Turn it on only while wanted: it's an event a key.

@@ -27,10 +27,11 @@ type fakeTerm struct {
 	updates      int
 	wake         func()
 	mouse        []TermMouse
-	tracking     bool   // the program has the mouse
-	autoscroll   int    // what drags report
-	selection    string // what Selection returns
-	cellBg       Color  // every cell's background
+	tracking     bool     // the program has the mouse
+	autoscroll   int      // what drags report
+	selection    string   // what Selection returns
+	cellBg       Color    // every cell's background
+	cellAttrs    TermAttr // and attributes
 	images       []TermImage
 	scroll       TermScroll
 	links        map[[2]int]string // OSC 8 links by cell
@@ -74,6 +75,9 @@ func (f *fakeTerm) Update(s *TermScreen) {
 				nc = want[x]
 			}
 			nc.Bg = f.cellBg
+			if nc.Text != "" {
+				nc.Attrs |= f.cellAttrs
+			}
 			if f.links[[2]int{x, y}] != "" {
 				nc.Attrs |= TermLink
 			}
@@ -1102,7 +1106,9 @@ func (s *shapeTerm) SetCursorShape(c TermCursorStyle) { s.shapes = append(s.shap
 
 func TestCursorShapeOption(t *testing.T) {
 	st := &shapeTerm{}
-	view := func(s TermCursorStyle) *El { return Col(Terminal(&DarkTheme, "term", st).CursorShape(s).W(Px(400)).H(Px(200))) }
+	view := func(s TermCursorStyle) *El {
+		return Col(Terminal(&DarkTheme, "term", st).CursorShape(s).W(Px(400)).H(Px(200)))
+	}
 	h := newHarness(t, view(TermCursorBar))
 	h.show(view(TermCursorBar))
 	h.show(view(TermCursorUnderline))
@@ -1143,5 +1149,28 @@ func TestSchemeWithMinContrast(t *testing.T) {
 	}
 	if cs.WithMinContrast(1) != cs {
 		t.Fatal("1 changed it")
+	}
+}
+
+func TestTerminalItalicOff(t *testing.T) {
+	ft := &fakeTerm{cols: 10, rows: 2, lines: []string{"slanted"}, cellAttrs: TermItalic}
+	view := func(on bool) *El { return Col(Terminal(&DarkTheme, "term", ft).Italic(on).W(Px(200)).H(Px(60))) }
+	faces := func(h *harness) (italic bool) {
+		for k := range h.node("term").term.fits {
+			italic = italic || k.face&2 != 0
+		}
+		return italic
+	}
+	h := newHarness(t, view(true))
+	ft.dirty = true
+	h.w.termWake.Store(true)
+	h.frame()
+	if !faces(h) {
+		t.Fatal("italic text not drawn in italics")
+	}
+	clear(h.node("term").term.fits)
+	h.show(view(false))
+	if faces(h) {
+		t.Fatal("italic drawn with Italic(false)")
 	}
 }

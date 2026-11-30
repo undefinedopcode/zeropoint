@@ -354,6 +354,7 @@ type termState struct {
 	colors       TermColors // last sent
 	selColor     Color      // the scheme's selection color, if any
 	contrast     float64    // MinContrast
+	noItalic     bool       // Italic(false)
 	spacing      float32    // LineSpacing
 	focused      bool
 	title        string
@@ -463,6 +464,9 @@ func (ts *termState) invalidate() {
 // fit finds how to draw s in span cells: the style (smaller, for a glyph
 // that doesn't fit) and the offset of its block from the cells' top left.
 func (ts *termState) fit(c *frameCtx, s string, attrs TermAttr, span int) fitVal {
+	if ts.noItalic {
+		attrs &^= TermItalic
+	}
 	var face uint8
 	if attrs&TermBold != 0 {
 		face |= 1
@@ -614,8 +618,8 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	if cs := n.el.termScheme; cs != nil {
 		sel = cs.Selection
 	}
-	if sel != ts.selColor || n.el.termContrast != ts.contrast {
-		ts.selColor, ts.contrast = sel, n.el.termContrast
+	if sel != ts.selColor || n.el.termContrast != ts.contrast || n.el.termNoItalic != ts.noItalic {
+		ts.selColor, ts.contrast, ts.noItalic = sel, n.el.termContrast, n.el.termNoItalic
 		ts.invalidate()
 	}
 	focused := n.focused && c.win != nil && c.win.windowFocused
