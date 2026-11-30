@@ -38,8 +38,10 @@ func (e *El) BoldBright(on bool) *El {
 }
 
 // MinContrast keeps a terminal's text at least ratio (WCAG: 3 for large
-// text, 4.5 for body text; 1 is off) from its background, lightening or
-// darkening colors that are too close while keeping their hue.
+// text, 4.5 for body text; 1 is off) from the default background,
+// lightening or darkening colors that are too close while keeping their
+// hue. Text on a background of its own is left as the program chose it
+// (a prompt's segments, a selection drawn by the program).
 func (e *El) MinContrast(ratio float64) *El {
 	e.termContrast = ratio
 	return e

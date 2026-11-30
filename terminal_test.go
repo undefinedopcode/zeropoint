@@ -933,3 +933,13 @@ func TestTerminalActivity(t *testing.T) {
 		t.Fatalf("hidden again: %+v", a)
 	}
 }
+
+func TestContrastOnlyOnDefaultBg(t *testing.T) {
+	sc := &TermScreen{Bg: Hex("#101010")}
+	if !onDefaultBg(&TermCell{Fg: Hex("#202060")}, sc) || !onDefaultBg(&TermCell{Bg: Hex("#101010")}, sc) {
+		t.Fatal("text on the default background isn't lifted")
+	}
+	if onDefaultBg(&TermCell{Fg: Hex("#ffffff"), Bg: Hex("#1ba8f0")}, sc) {
+		t.Fatal("a prompt segment's white on blue would be changed")
+	}
+}

@@ -691,7 +691,7 @@ func (ts *termState) buildRow(c *frameCtx, y int) {
 	for x := range cells {
 		cell := &cells[x]
 		fg := cellFg(cell, sc)
-		if ts.contrast > 1 {
+		if ts.contrast > 1 && onDefaultBg(cell, sc) {
 			fg = withContrast(fg, ts.cellBg(cell).WithAlpha(1), ts.contrast)
 		}
 		cx := float32(x) * ts.cellW
@@ -1331,6 +1331,14 @@ func joinCells(cells []TermCell) string {
 // tree syncs each frame before painting, shown or not, so one in a hidden
 // tab still reports its bell, notifications and exit (and previews of it
 // stay current).
+// onDefaultBg says whether a cell's text is on the default background,
+// where minimum contrast applies: a background a program gave text is a
+// pair it chose (a prompt's white on blue), as a scheme's palette lifted
+// against its background would leave it.
+func onDefaultBg(cell *TermCell, sc *TermScreen) bool {
+	return cell.Bg.A == 0 || cell.Bg == sc.Bg
+}
+
 func (n *node) syncTerminal(c *frameCtx) {
 	ts := n.termState(c)
 	if ts.eng == nil {
