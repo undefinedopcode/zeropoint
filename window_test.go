@@ -1249,3 +1249,58 @@ func TestBackdropBlur(t *testing.T) {
 		}
 	}
 }
+
+func TestBidiInput(t *testing.T) {
+	const s = "ab שלום cd"
+	h := newHarness(t, Col(TextInput(&DarkTheme, "in", s).W(Px(300))).Padding(10))
+	n := h.node("in")
+	h.click(n)
+	h.key(KeyHome, "", 0)
+	e := n.edit
+	if !e.layout().Lines[0].RTL(3) {
+		t.Skip("no right-to-left run (no Hebrew font?)")
+	}
+	xOf := func() float32 { _, x := e.pos(e.caret); return x }
+	seen := map[int]bool{e.caret: true}
+	last := xOf()
+	for range 20 {
+		h.key(KeyRight, "", 0)
+		if x := xOf(); x <= last {
+			if seen[e.caret] {
+				break // at the visual end
+			}
+			t.Fatalf("Right moved the caret left: %v -> %v (at %d)", last, x, e.caret)
+		}
+		last = xOf()
+		seen[e.caret] = true
+	}
+	if last != e.layout().Lines[0].Width {
+		t.Fatalf("Right stopped at x %v, not the end %v", last, e.layout().Lines[0].Width)
+	}
+	if len(seen) < 10 { // 11 positions, two pairs of which share an x
+		t.Fatalf("Right visited %d positions: %v", len(seen), seen)
+	}
+	for range 20 {
+		before := xOf()
+		h.key(KeyLeft, "", 0)
+		if x := xOf(); x >= before {
+			break
+		}
+	}
+	if xOf() != 0 {
+		t.Fatalf("Left stopped at x %v", xOf())
+	}
+	// Selecting "b ש" paints two pieces.
+	e.caret, e.anchor = 1, 4
+	h.w.dirty = true
+	h.frame()
+	sel := 0
+	for _, q := range h.w.list.Quads {
+		if q.Fill.A > 0.3 && q.Fill.A < 0.4 { // the accent at 0.35
+			sel++
+		}
+	}
+	if sel != 2 {
+		t.Fatalf("%d selection quads, want 2", sel)
+	}
+}

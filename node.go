@@ -839,14 +839,15 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		for k, line := range b.Lines {
 			end := start + line.Runes
 			if a <= end && z >= start {
-				x0 := line.CaretX(max(a, start) - start)
-				x1 := line.CaretX(min(z, end) - start)
+				// In mixed-direction text a range can be several pieces.
+				spans := line.Spans(max(a, start)-start, min(z, end)-start)
 				if z > end { // the selection runs past this line's newline
-					x1 += lh / 3
+					x := line.CaretX(line.Runes)
+					spans = append(spans, [2]float32{x, x + lh/3})
 				}
-				if x1 > x0 {
+				for _, sp := range spans {
 					l.AddQuad(render.Quad{
-						Rect:    render.Rect{X: n.textX + x0, Y: ty + float32(k)*lh, W: x1 - x0, H: lh},
+						Rect:    render.Rect{X: n.textX + sp[0], Y: ty + float32(k)*lh, W: sp[1] - sp[0], H: lh},
 						Radii:   render.Radii{2 * sc, 2 * sc, 2 * sc, 2 * sc},
 						Fill:    c.theme.Accent.WithAlpha(0.35).r(),
 						Opacity: op,

@@ -333,7 +333,20 @@ fade-in can be partly over by the time the compositor places its popup.
   Known gaps: COLR/SVG vector colour fonts aren't drawn in colour (they
   fall back to their monochrome outlines); VS16 is tracked per paragraph
   and code point, not per occurrence.
-- [ ] Text: RTL caret and selection
+- [x] Bidi editing: each rune knows its direction; the caret before a
+  rune sits at its cluster's leading edge (right edge in right-to-left
+  text), and the end of a line at the last rune's trailing edge. Clicks
+  pick the nearest caret. Selections paint one piece per visual span
+  (`Line.Spans`), so a range crossing a direction change is two or more
+  highlights. Left/Right move visually: to the nearest boundary that way
+  on the line, falling back to logical order to change lines. Runs are
+  ordered by the bidi algorithm's L2 over levels that also nest numbers
+  after right-to-left text ("مرحبا 123" shows as "123 مرحبا"), which
+  go-text's own ordering misses.
+  Known gaps: the paragraph direction is always left to right (no
+  right-to-left base direction or right alignment yet); Ctrl+arrows move
+  by words in logical order; embeddings deeper than numbers aren't
+  modelled.
 - [x] Icons: `Icon(img, size)` draws a monochrome vector icon in the
   foreground colour. `internal/icon` parses SVG path data (all commands,
   arcs included) and simple SVG documents (path, circle, ellipse, rect,

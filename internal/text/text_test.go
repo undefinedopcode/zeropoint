@@ -252,3 +252,63 @@ func TestEmojiSpacing(t *testing.T) {
 		t.Fatalf("emoji + \" a\" is %v wide; emoji %v + \" a\" %v", with.Width, alone.Width, plain.Width)
 	}
 }
+
+func TestBidiCarets(t *testing.T) {
+	s := New(1024, nil)
+	// a b ␠ ש ל ו ם ␠ c d: the Hebrew is drawn reversed between "ab " and " cd".
+	l := s.Shape("ab שלום cd", Style{Size: 16}).Lines[0]
+	if !l.RTL(3) || l.RTL(2) || l.RTL(8) {
+		t.Skip("no right-to-left run (no Hebrew font?)")
+	}
+	x := func(i int) float32 { return l.CaretX(i) }
+	if !(x(3) > x(4) && x(4) > x(5) && x(5) > x(6)) {
+		t.Fatalf("carets don't run right to left in the Hebrew: %v %v %v %v", x(3), x(4), x(5), x(6))
+	}
+	if d := x(3) - x(7); d > 0.01 || d < -0.01 {
+		t.Fatalf("the Hebrew's start (%v) and the position after it (%v) should both be its right edge", x(3), x(7))
+	}
+	if x(6) <= x(2) || x(10) != l.CaretX(10) || x(10) < x(9) {
+		t.Fatalf("edges: before ם %v, before space %v, end %v", x(6), x(2), x(10))
+	}
+	// "b ש" crosses into the Hebrew: b and the space on the left, ש at
+	// the Hebrew run's right end.
+	sp := l.Spans(1, 4)
+	if len(sp) != 2 || sp[0][0] != x(1) || sp[1][1] != x(3) {
+		t.Fatalf("spans %v (carets 1=%v 3=%v)", sp, x(1), x(3))
+	}
+	// One-direction ranges are one span.
+	if sp := l.Spans(3, 7); len(sp) != 1 {
+		t.Fatalf("the whole Hebrew word is %d spans", len(sp))
+	}
+	// Clicking the right half of ש puts the caret before it (logically).
+	mid := (x(3) + x(4)) / 2
+	if got := l.RuneAt(mid + 1); got != 3 && got != 7 {
+		t.Fatalf("RuneAt right half of ש = %d", got)
+	}
+}
+
+func TestBidiNumbers(t *testing.T) {
+	s := New(1024, nil)
+	// Numbers after Arabic join its right-to-left run: "— مرحبا 123"
+	// shows as "— 123 مرحبا".
+	l := s.Shape("— مرحبا 123", Style{Size: 16}).Lines[0]
+	if !l.RTL(2) {
+		t.Skip("no right-to-left run (no Arabic font?)")
+	}
+	pos := map[int]float32{}
+	for _, g := range l.Glyphs {
+		if _, ok := pos[g.Cluster]; !ok {
+			pos[g.Cluster] = g.X
+		}
+	}
+	// "1" (rune 8) is left of the Arabic's first letter (rune 2), and
+	// "123" still reads left to right.
+	if !(pos[8] < pos[2] && pos[8] < pos[9] && pos[9] < pos[10]) {
+		t.Fatalf("positions: 1=%v 2=%v 3=%v, م=%v", pos[8], pos[9], pos[10], pos[2])
+	}
+	// Numbers after Latin text stay put.
+	l = s.Shape("ab 123", Style{Size: 16}).Lines[0]
+	if l.Glyphs[3].Cluster != 3 {
+		t.Fatalf("plain number reordered: %+v", l.Glyphs[3])
+	}
+}

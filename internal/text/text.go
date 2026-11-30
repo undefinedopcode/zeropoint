@@ -12,6 +12,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
@@ -37,6 +38,8 @@ type Glyph struct {
 	ID      font.GID
 	X, Y    float32
 	Cluster int // index of the first rune the glyph renders
+
+	pen, adv float32 // pen position and advance (X includes the offset)
 }
 
 // Line is one shaped line.
@@ -44,8 +47,9 @@ type Line struct {
 	Width           float32
 	Ascent, Descent float32 // both positive
 	Glyphs          []Glyph
-	Runes           int  // number of runes in the line
-	Truncated       bool // ends in an ellipsis: text was cut
+	Runes           int    // number of runes in the line
+	rtl             []bool // per rune: laid out right to left
+	Truncated       bool   // ends in an ellipsis: text was cut
 	carets          []float32
 	size            fixed.Int26_6
 }
@@ -347,7 +351,7 @@ func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, mor
 		}
 		// A cut line holds the runes up to where the cut began.
 		end := min(wl.NextLine-wl.Truncated, len(runes))
-		lines = append(lines, s.buildLine(wl.Line, start, max(end, start), size, cfg.Truncator))
+		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator))
 		start = wl.NextLine
 		if done || wl.Truncated > 0 {
 			break
@@ -369,17 +373,20 @@ func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
 
 // buildLine turns a wrapped line (shaped runs over runes start..end of the
 // paragraph) into a Line, placing runs in their visual order.
-func (s *System) buildLine(wl shaping.Line, start, end int, size fixed.Int26_6, trunc shaping.Output) *Line {
+func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output) *Line {
 	l := &Line{size: size, Runes: end - start}
-	order := make([]int, len(wl))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return int(wl[a].VisualIndex) - int(wl[b].VisualIndex) })
+	order := visualOrder(wl, para, trunc)
 	var pen float32
-	var starts []float32
+	l.rtl = make([]bool, l.Runes)
 	for _, i := range order {
 		o := wl[i]
+		if o.Direction.Progression() == di.TowardTopLeft {
+			for r := o.Runes.Offset; r < o.Runes.Offset+o.Runes.Count; r++ {
+				if r >= start && r < end {
+					l.rtl[r-start] = true
+				}
+			}
+		}
 		l.Ascent = max(l.Ascent, f26(o.LineBounds.Ascent))
 		l.Descent = max(l.Descent, -f26(o.LineBounds.Descent))
 		isTrunc := len(o.Glyphs) > 0 && len(trunc.Glyphs) > 0 && &o.Glyphs[0] == &trunc.Glyphs[0]
@@ -396,37 +403,241 @@ func (s *System) buildLine(wl shaping.Line, start, end int, size fixed.Int26_6, 
 				Face: o.Face, ID: g.GlyphID,
 				X: pen + f26(g.XOffset), Y: -f26(g.YOffset),
 				Cluster: cluster,
+				pen:     pen, adv: f26(g.XAdvance),
 			})
-			starts = append(starts, pen)
 			pen += f26(g.XAdvance)
 		}
 	}
 	l.Width = pen
-	l.carets = carets(l, starts)
+	l.carets = carets(l)
 	return l
 }
 
-// carets finds the x position before each rune (and after the last). Runes
-// inside a multi-rune cluster (a ligature, a combining sequence) share the
-// cluster's start.
-func carets(l *Line, starts []float32) []float32 {
-	c := make([]float32, l.Runes+1)
-	set := make([]bool, l.Runes+1)
-	for i, g := range l.Glyphs {
-		if g.Cluster < 0 || g.Cluster > l.Runes {
+// visualOrder puts a line's runs (shaped in logical order) in display
+// order, by the Unicode bidi algorithm's reordering (rule L2) over run
+// levels: 0 for left-to-right text, 1 for right-to-left runs, and 2 for
+// numbers that follow right-to-left text (rules W2/W7 and I1: "مرحبا 123"
+// shows as "123 مرحبا" in a left-to-right paragraph). go-text resolves
+// directions but not the numbers' embedding, so this redoes the levels.
+func visualOrder(wl shaping.Line, para []rune, trunc shaping.Output) []int {
+	n := len(wl)
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	isTrunc := func(o *shaping.Output) bool {
+		return len(o.Glyphs) > 0 && len(trunc.Glyphs) > 0 && &o.Glyphs[0] == &trunc.Glyphs[0]
+	}
+	// Logical order (the ellipsis last).
+	slices.SortStableFunc(idx, func(a, b int) int {
+		ta, tb := isTrunc(&wl[a]), isTrunc(&wl[b])
+		if ta != tb {
+			if ta {
+				return 1
+			}
+			return -1
+		}
+		return wl[a].Runes.Offset - wl[b].Runes.Offset
+	})
+	level := make([]int, n)
+	afterRTL := false // the last strong run was right to left
+	for k, i := range idx {
+		o := &wl[i]
+		if isTrunc(o) {
 			continue
 		}
-		if !set[g.Cluster] || starts[i] < c[g.Cluster] {
-			c[g.Cluster], set[g.Cluster] = starts[i], true
+		if o.Direction.Progression() == di.TowardTopLeft {
+			level[k], afterRTL = 1, true
+			continue
+		}
+		if afterRTL && numeric(para, o.Runes.Offset, o.Runes.Count) {
+			level[k] = 2
+			continue
+		}
+		if strong(para, o.Runes.Offset, o.Runes.Count) {
+			afterRTL = false
 		}
 	}
-	c[l.Runes], set[l.Runes] = l.Width, true
-	for i := 1; i < l.Runes; i++ {
-		if !set[i] {
-			c[i] = c[i-1]
+	// L2: from the highest level down, reverse every run of runs at that
+	// level or above.
+	top := slices.Max(append(level, 0))
+	for lv := top; lv >= 1; lv-- {
+		for k := 0; k < n; {
+			if level[k] < lv {
+				k++
+				continue
+			}
+			j := k
+			for j < n && level[j] >= lv {
+				j++
+			}
+			slices.Reverse(idx[k:j])
+			slices.Reverse(level[k:j])
+			k = j
 		}
 	}
+	return idx
+}
+
+// numeric reports whether runes [off, off+n) are a number (digits and
+// the separators within numbers, with spaces around).
+func numeric(para []rune, off, n int) bool {
+	digits := false
+	for _, r := range para[max(0, off):min(len(para), off+n)] {
+		switch {
+		case unicode.IsDigit(r):
+			digits = true
+		case strings.ContainsRune(" .,:/%+-\u00a0", r):
+		default:
+			return false
+		}
+	}
+	return digits
+}
+
+// strong reports whether runes [off, off+n) hold a letter (a strong
+// left-to-right character, in a left-to-right run).
+func strong(para []rune, off, n int) bool {
+	for _, r := range para[max(0, off):min(len(para), off+n)] {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// carets finds the x position of the caret before each rune (and after
+// the last): the leading edge of the rune's cluster, which is its left
+// edge in left-to-right text and its right edge in right-to-left text.
+// The position after the last rune is that rune's trailing edge. Runes
+// inside a multi-rune cluster (a ligature, a combining sequence) share the
+// cluster's position.
+func carets(l *Line) []float32 {
+	n := l.Runes
+	c := make([]float32, n+1)
+	if n == 0 {
+		return c
+	}
+	type extent struct {
+		l, r float32
+		ok   bool
+	}
+	ext := make([]extent, n)
+	for _, g := range l.Glyphs {
+		if g.Cluster < 0 || g.Cluster >= n {
+			continue // the ellipsis
+		}
+		x0, x1 := g.pen, g.pen+g.adv
+		e := &ext[g.Cluster]
+		if !e.ok {
+			*e = extent{x0, x1, true}
+		} else {
+			e.l, e.r = min(e.l, x0), max(e.r, x1)
+		}
+	}
+	owner := make([]int, n) // the cluster each rune belongs to
+	last := -1
+	for i := range n {
+		if ext[i].ok {
+			last = i
+		}
+		owner[i] = max(last, 0)
+	}
+	edge := func(i int, leading bool) float32 {
+		e := ext[owner[i]]
+		if l.rtl[i] == leading {
+			return e.r
+		}
+		return e.l
+	}
+	for i := range n {
+		c[i] = edge(i, true)
+	}
+	c[n] = edge(n-1, false)
 	return c
+}
+
+// RTL reports whether rune i is laid out right to left.
+func (l *Line) RTL(i int) bool {
+	if len(l.rtl) == 0 {
+		return false
+	}
+	return l.rtl[max(0, min(i, len(l.rtl)-1))]
+}
+
+// Spans are the x intervals covering runes a..b (logical order): one in
+// single-direction text, several when the range crosses a change of
+// direction. Sorted left to right.
+func (l *Line) Spans(a, b int) [][2]float32 {
+	var out [][2]float32
+	if b <= a {
+		return nil
+	}
+	// Each rune's cluster extent: between its caret and the next caret
+	// position along its direction.
+	for i := max(0, a); i < min(b, l.Runes); i++ {
+		x0, x1 := l.carets[i], l.carets[i+1]
+		if i+1 < l.Runes && l.RTL(i) != l.RTL(i+1) {
+			// The next caret is in another run: use this rune's trailing
+			// edge instead.
+			x1 = l.trailing(i)
+		}
+		if x1 < x0 {
+			x0, x1 = x1, x0
+		}
+		if x1 > x0 {
+			out = append(out, [2]float32{x0, x1})
+		}
+	}
+	slices.SortFunc(out, func(p, q [2]float32) int {
+		switch {
+		case p[0] < q[0]:
+			return -1
+		case p[0] > q[0]:
+			return 1
+		}
+		return 0
+	})
+	merged := out[:0]
+	for _, s := range out {
+		if k := len(merged); k > 0 && s[0] <= merged[k-1][1]+0.01 {
+			merged[k-1][1] = max(merged[k-1][1], s[1])
+			continue
+		}
+		merged = append(merged, s)
+	}
+	return merged
+}
+
+// trailing is the x of rune i's trailing edge: where its cluster ends in
+// its direction.
+func (l *Line) trailing(i int) float32 {
+	owner := i
+	for owner > 0 && !l.hasGlyph(owner) {
+		owner-- // inside a ligature: the cluster starts earlier
+	}
+	lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
+	for _, g := range l.Glyphs {
+		if g.Cluster == owner {
+			lo, hi = min(lo, g.pen), max(hi, g.pen+g.adv)
+		}
+	}
+	if lo > hi {
+		return l.carets[i]
+	}
+	if l.RTL(i) {
+		return lo
+	}
+	return hi
+}
+
+func (l *Line) hasGlyph(i int) bool {
+	for _, g := range l.Glyphs {
+		if g.Cluster == i {
+			return true
+		}
+	}
+	return false
 }
 
 // CaretX is the x offset of the caret before rune i.

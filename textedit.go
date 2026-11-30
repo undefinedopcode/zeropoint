@@ -1,6 +1,7 @@
 package gopu
 
 import (
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -117,6 +118,76 @@ func (e *textEdit) nextBoundary(i int) int {
 		}
 	}
 	return len(e.text)
+}
+
+// visual is the caret position one step left (dir -1) or right (+1) of i
+// on screen: the nearest boundary on the same line whose caret is that
+// way. In one-direction text that's the previous or next boundary; in
+// mixed text it walks across right-to-left runs as the eye does. Off the
+// end of a line it falls back to logical order, onto the next line.
+func (e *textEdit) visual(i, dir int) int {
+	if e.shape == nil { // not laid out (headless): logical order
+		if dir > 0 {
+			return e.nextBoundary(i)
+		}
+		return e.prevBoundary(i)
+	}
+	k, start := e.lineOf(i)
+	end := e.lineEnd(start)
+	_, x := e.pos(i)
+	best, bestD := -1, float32(math.Inf(1))
+	for _, j := range e.boundaries() {
+		if j < start || j > end || j == i {
+			continue
+		}
+		xj := e.colX(k, e.dispIndex(j)-e.dispIndex(start))
+		d := (xj - x) * float32(dir)
+		if d <= 0.01 {
+			continue
+		}
+		// Ties (two positions drawn at one x, where runs meet): the one
+		// logically nearer.
+		if d < bestD-0.01 || (d < bestD+0.01 && abs(j-i) < abs(best-i)) {
+			best, bestD = j, d
+		}
+	}
+	if best >= 0 {
+		return best
+	}
+	// Nothing further this way on the line: leave it logically (in a
+	// left-to-right paragraph, right means forward).
+	if dir > 0 {
+		if end < len(e.text) && i == end || !e.lineHasRTL(k) {
+			return e.nextBoundary(i)
+		}
+		return i
+	}
+	if i == start && start > 0 || !e.lineHasRTL(k) {
+		return e.prevBoundary(i)
+	}
+	return i
+}
+
+// lineHasRTL reports whether display line k has right-to-left text.
+func (e *textEdit) lineHasRTL(k int) bool {
+	b := e.layout()
+	if k >= len(b.Lines) {
+		return false
+	}
+	l := b.Lines[k]
+	for i := range l.Runes {
+		if l.RTL(i) {
+			return true
+		}
+	}
+	return false
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // snap moves i to the nearest grapheme boundary at or before it.
@@ -614,7 +685,7 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 			a, _ := e.selection()
 			e.moveTo(a, false)
 		default:
-			e.moveTo(e.prevBoundary(e.caret), shift)
+			e.moveTo(e.visual(e.caret, -1), shift)
 		}
 		return keyHandled
 	case KeyRight:
@@ -625,7 +696,7 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 			_, b := e.selection()
 			e.moveTo(b, false)
 		default:
-			e.moveTo(e.nextBoundary(e.caret), shift)
+			e.moveTo(e.visual(e.caret, 1), shift)
 		}
 		return keyHandled
 	case KeyHome:
