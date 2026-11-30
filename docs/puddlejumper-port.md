@@ -75,9 +75,8 @@ fontconfig's list of fixed-pitch families from the text system: small.
   tree now syncs each frame before painting, whether it's shown or not, so
   one in a hidden tab still reports its bell, notifications, title and exit.
   A general "mirror this subtree" through render-to-texture can wait.
-- **Edge fade on scroll containers** (tab strip): a per-quad gradient mask,
-  or a gradient quad in the background colour over the edge. The second is
-  enough when the background is flat.
+- **Edge fade on scroll containers** — **done** (already there):
+  `EdgeFade(px, color)` on a `Scroll`, which `TabStrip` uses.
 - **Drag and drop from other apps** — **done** (receiving). The Wayland
   layer accepts `text/uri-list` or text, asks for a copy, and reads the
   drop like a clipboard paste. `Droppable(DropFiles|DropText)` makes an
@@ -98,9 +97,15 @@ fontconfig's list of fixed-pitch families from the text system: small.
   change signals. zeropoint's themes should follow it too.
 - **File dialogs**: the file chooser portal (open, save, directory) over
   D-Bus.
-- **Attention**: `xdg_activation_v1` to ask for attention when a program
-  is blocked waiting on you.
-- **Window state**: remember size and maximized state; a minimum size.
+- **Attention** — **done**. `Window.RequestAttention()` asks through
+  `xdg_activation_v1` (a token made without an input serial, so the
+  compositor marks the window rather than focusing it); it does nothing
+  while the window is focused. A launcher's `$XDG_ACTIVATION_TOKEN` focuses
+  the new window and isn't passed on to programs it starts.
+- **Window state** — **done**. The `WindowState{Maximized, Fullscreen, W, H}`
+  event (W, H: the size to restore) is for the app to save;
+  `WindowOptions.Maximized` and `Width`/`Height` restore it. Minimum size
+  was already there.
 - **Offscreen capture** for screenshots: read back a rect of the frame
   (`glReadPixels` after drawing), or re-render a pane into a framebuffer at
   device resolution.

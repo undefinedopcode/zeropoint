@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"log"
 	"math"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,9 @@ type WindowOptions struct {
 	// don't support server decorations (GNOME) always get zeropoint's.
 	ServerDecorations bool
 	Theme             *Theme
+	// Maximized opens the window maximized (Width and Height are then the
+	// size it restores to): with WindowState, to open it as it was.
+	Maximized bool
 }
 
 const (
@@ -51,7 +55,9 @@ type Window struct {
 	termWake      atomic.Bool // a terminal has output to show
 	terms         []*node     // the terminals in the tree (syncTerms)
 	dropOver      *node       // the element a drag from another app is over
-	dropX, dropY  float32     // where, physical px
+	lastState     WindowState // as last sent
+	stateSent     bool
+	dropX, dropY  float32 // where, physical px
 	termsStale    bool
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
@@ -60,6 +66,7 @@ type Window struct {
 	hasPending    bool
 	title         string
 	titleDirty    bool
+	attention     bool // RequestAttention was called
 	closing       bool
 
 	// Event loop state.
@@ -150,6 +157,17 @@ func (w *Window) SetStyleSheet(ss *StyleSheet) {
 	w.app.sys.Wake()
 }
 
+// RequestAttention asks the desktop to show that the window wants
+// attention (its taskbar entry is marked), for a program waiting on the
+// user in a window that isn't focused. Desktops don't let an app take
+// focus itself. It does nothing on a focused window.
+func (w *Window) RequestAttention() {
+	w.mu.Lock()
+	w.attention = true
+	w.mu.Unlock()
+	w.app.sys.Wake()
+}
+
 // SetTitle changes the window's title.
 func (w *Window) SetTitle(title string) {
 	w.mu.Lock()
@@ -200,6 +218,15 @@ func (w *Window) open() error {
 	if w.opts.MinWidth > 0 || w.opts.MinHeight > 0 {
 		nw.SetMinSize(int(w.opts.MinWidth), int(w.opts.MinHeight))
 	}
+	if w.opts.Maximized {
+		nw.SetMaximized(true)
+	}
+	// Launched from a launcher or another app: its token focuses us. Not
+	// passed on to programs we start.
+	if tok := os.Getenv("XDG_ACTIVATION_TOKEN"); tok != "" {
+		nw.ActivateToken(tok)
+		os.Unsetenv("XDG_ACTIVATION_TOKEN")
+	}
 	return nil
 }
 
@@ -208,6 +235,8 @@ func (w *Window) open() error {
 func (w *Window) sync() bool {
 	w.mu.Lock()
 	root, has, title, titleDirty, closing := w.pending, w.hasPending, w.title, w.titleDirty, w.closing
+	attention := w.attention
+	w.attention = false
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
 	w.hasPending, w.titleDirty, w.sheetDirty = false, false, false
 	w.mu.Unlock()
@@ -226,6 +255,9 @@ func (w *Window) sync() bool {
 	if has {
 		w.content = root
 		w.treeDirty = true
+	}
+	if attention && !w.windowFocused {
+		w.native.RequestAttention()
 	}
 	if titleDirty {
 		w.native.SetTitle(title)

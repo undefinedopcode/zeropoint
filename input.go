@@ -30,6 +30,7 @@ func (w *Window) handle(e platform.Event) {
 			w.emit(Resize{W: cw, H: ch})
 			w.sentW, w.sentH, w.sentSize = cw, ch, true
 		}
+		w.stateChanged()
 	case platform.ScaleEvent:
 		if e.Scale > 0 && e.Scale != w.scale {
 			w.scale = e.Scale
@@ -115,6 +116,23 @@ func (w *Window) syncTextInput() {
 		w.native.SetTextInput(st)
 		w.imeSent = st
 		w.imeCaused = false
+	}
+}
+
+// stateChanged sends WindowState if the state or the size to restore
+// changed.
+func (w *Window) stateChanged() {
+	st := w.lastState
+	st.Maximized = w.state&platform.StateMaximized != 0
+	st.Fullscreen = w.state&platform.StateFullscreen != 0
+	if w.state&(platform.StateMaximized|platform.StateFullscreen|platform.StateTiled) == 0 {
+		st.W, st.H = w.contentSize()
+	} else if st.W == 0 {
+		st.W, st.H = w.opts.Width, w.opts.Height // opened maximized
+	}
+	if st != w.lastState || !w.stateSent {
+		w.lastState, w.stateSent = st, true
+		w.emit(st)
 	}
 }
 

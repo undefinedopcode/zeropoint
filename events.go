@@ -64,6 +64,16 @@ type KeyPress struct {
 // Resize reports the window's new content size in logical pixels.
 type Resize struct{ W, H float32 }
 
+// WindowState reports the window's state when it changes, for an app to
+// save and open the window the same way next time (WindowOptions Width,
+// Height and Maximized).
+type WindowState struct {
+	Maximized, Fullscreen bool
+	// W, H is the content size the window has when it's neither
+	// maximized, fullscreen nor tiled: the size to restore, logical px.
+	W, H float32
+}
+
 // Focus reports the window gaining or losing keyboard focus.
 type Focus struct{ Focused bool }
 
@@ -123,3 +133,5 @@ func (CloseRequest) isEvent() {}
 type Dismiss struct{ ID string }
 
 func (Dismiss) isEvent() {}
+
+func (WindowState) isEvent() {}

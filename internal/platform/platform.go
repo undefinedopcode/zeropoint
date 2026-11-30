@@ -175,6 +175,11 @@ type Window interface {
 	SetMaximized(bool)
 	Minimize()
 	ShowWindowMenu(x, y int)
+	// RequestAttention marks the window as wanting attention (where the
+	// compositor supports it); ActivateToken focuses it with a token a
+	// launcher gave.
+	RequestAttention()
+	ActivateToken(token string)
 	SetCursor(Cursor)
 	// SetTextInput describes the focused text field to the input method
 	// (or, with Enabled false, says there is none).

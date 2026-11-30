@@ -13,6 +13,7 @@ package wayland
 #include <stdlib.h>
 #include "gp.h"
 #include "proto_cursor-shape-v1.h"
+#include "proto_xdg-activation-v1.h"
 */
 import "C"
 
@@ -339,6 +340,13 @@ func (w *Window) StartMove()              { C.gp_window_move(w.w) }
 func (w *Window) StartResize(edges int)   { C.gp_window_resize(w.w, C.int(edges)) }
 func (w *Window) Minimize()               { C.gp_window_set_minimized(w.w) }
 func (w *Window) ShowWindowMenu(x, y int) { C.gp_window_show_menu(w.w, C.int(x), C.int(y)) }
+func (w *Window) RequestAttention()       { C.gp_window_request_attention(w.w) }
+
+func (w *Window) ActivateToken(token string) {
+	ct := C.CString(token)
+	defer C.free(unsafe.Pointer(ct))
+	C.gp_window_activate_token(w.w, ct)
+}
 
 func (w *Window) SetMaximized(on bool) {
 	v := 0

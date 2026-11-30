@@ -126,6 +126,12 @@ void gp_window_set_maximized(gp_window *w, int on);
 void gp_window_set_minimized(gp_window *w);
 void gp_window_set_cursor(gp_window *w, int shape); // wp_cursor_shape_device_v1 shape values
 void gp_window_show_menu(gp_window *w, int x, int y);
+// gp_window_request_attention asks the compositor to mark the window as
+// wanting attention; gp_window_activate_token focuses it with a token a
+// launcher gave ($XDG_ACTIVATION_TOKEN). Both do nothing without
+// xdg-activation.
+void gp_window_request_attention(gp_window *w);
+void gp_window_activate_token(gp_window *w, const char *token);
 
 // Rendering. gp_window_make_current binds the window's EGL surface; the
 // configure ack, geometry, viewport and frame request set by

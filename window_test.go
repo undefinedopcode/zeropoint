@@ -67,12 +67,13 @@ func (p *fakePopup) Reposition(pl platform.PopupPlacement) bool {
 func (p *fakePopup) Destroy() { p.destroyed = true }
 
 type fakeNative struct {
-	ime      []platform.TextInputState
-	popupsOK bool
-	popups   []*fakePopup
-	cursor   platform.Cursor
-	moved    int
-	resized  int
+	attention int
+	ime       []platform.TextInputState
+	popupsOK  bool
+	popups    []*fakePopup
+	cursor    platform.Cursor
+	moved     int
+	resized   int
 }
 
 func (f *fakeNative) SetTitle(string)              {}
@@ -81,6 +82,8 @@ func (f *fakeNative) StartMove()                   { f.moved++ }
 func (f *fakeNative) StartResize(int)              { f.resized++ }
 func (f *fakeNative) SetMaximized(bool)            {}
 func (f *fakeNative) Minimize()                    {}
+func (f *fakeNative) RequestAttention()            { f.attention++ }
+func (f *fakeNative) ActivateToken(string)         {}
 func (f *fakeNative) ShowWindowMenu(int, int)      {}
 func (f *fakeNative) SetCursor(c platform.Cursor)  { f.cursor = c }
 func (f *fakeNative) Prepare(platform.Frame) error { return nil }
@@ -1302,5 +1305,46 @@ func TestBidiInput(t *testing.T) {
 	}
 	if sel != 2 {
 		t.Fatalf("%d selection quads, want 2", sel)
+	}
+}
+
+func TestWindowState(t *testing.T) {
+	h := newHarness(t, Col(Text("x")))
+	h.frame()
+	states := func() []WindowState { return only[WindowState](h.events()) }
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 640})
+	s := states()
+	if len(s) != 1 || s[0].Maximized || s[0].W != 800 {
+		t.Fatalf("normal %+v", s)
+	}
+	normalH := s[0].H
+	h.w.handle(platform.ConfigureEvent{W: 1920, H: 1080, State: platform.StateMaximized})
+	if s := states(); len(s) != 1 || !s[0].Maximized || s[0].W != 800 || s[0].H != normalH {
+		t.Fatalf("maximized %+v", s)
+	}
+	h.w.handle(platform.ConfigureEvent{W: 1920, H: 1080, State: platform.StateMaximized | platform.StateActivated})
+	if s := states(); len(s) != 0 {
+		t.Fatalf("no change, but %+v", s)
+	}
+	h.w.handle(platform.ConfigureEvent{W: 700, H: 500})
+	if s := states(); len(s) != 1 || s[0].Maximized || s[0].W != 700 {
+		t.Fatalf("restored %+v", s)
+	}
+}
+
+func TestRequestAttention(t *testing.T) {
+	h := newHarness(t, Col(Text("x")))
+	h.frame()
+	h.w.RequestAttention()
+	h.w.sync()
+	if h.native.attention != 0 {
+		t.Fatal("asked for attention while focused")
+	}
+	h.w.handle(platform.FocusEvent{Focused: false})
+	h.w.RequestAttention()
+	h.w.sync()
+	h.w.sync()
+	if h.native.attention != 1 {
+		t.Fatalf("attention asked %d times", h.native.attention)
 	}
 }

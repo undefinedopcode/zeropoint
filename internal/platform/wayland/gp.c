@@ -23,6 +23,7 @@
 #include "proto_text-input-unstable-v3.h"
 #include "proto_viewporter.h"
 #include "proto_xdg-decoration-unstable-v1.h"
+#include "proto_xdg-activation-v1.h"
 #include "proto_xdg-shell.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -74,6 +75,7 @@ struct gp_display {
 	struct wp_viewporter *viewporter;
 	struct wp_fractional_scale_manager_v1 *fractional_manager;
 	struct wp_cursor_shape_manager_v1 *cursor_manager;
+	struct xdg_activation_v1 *activation;
 	struct wp_cursor_shape_device_v1 *cursor_device;
 	struct wl_data_device_manager *data_manager;
 	struct wl_data_device *data_device;
@@ -944,6 +946,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, MIN(version, 3));
 	} else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
 		d->cursor_manager = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
+	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
+		d->activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
 	}
 }
 static void registry_remove(void *data, struct wl_registry *r, uint32_t name) {}
@@ -1046,6 +1050,7 @@ void gp_close(gp_display *d) {
 	if (d->data_manager) wl_data_device_manager_destroy(d->data_manager);
 	if (d->cursor_device) wp_cursor_shape_device_v1_destroy(d->cursor_device);
 	if (d->cursor_manager) wp_cursor_shape_manager_v1_destroy(d->cursor_manager);
+	if (d->activation) xdg_activation_v1_destroy(d->activation);
 	if (d->fractional_manager) wp_fractional_scale_manager_v1_destroy(d->fractional_manager);
 	if (d->viewporter) wp_viewporter_destroy(d->viewporter);
 	if (d->deco_manager) zxdg_decoration_manager_v1_destroy(d->deco_manager);
@@ -1186,6 +1191,49 @@ void gp_window_destroy(gp_window *w) {
 
 void gp_window_set_title(gp_window *w, const char *title) { xdg_toplevel_set_title(w->toplevel, title); }
 void gp_window_set_app_id(gp_window *w, const char *app_id) { xdg_toplevel_set_app_id(w->toplevel, app_id); }
+
+// --------------------------------------------------------------- activation --
+//
+// xdg-activation: a token from a launcher ($XDG_ACTIVATION_TOKEN) focuses
+// a new window; a token we make ourselves, without the serial of an input
+// event, asks for attention instead (the taskbar entry is marked), as
+// compositors don't let a client take focus on its own.
+
+typedef struct {
+	gp_display *d;
+	uintptr_t id; // the window's: it may be gone by the time the token comes
+} activation_req;
+
+static void token_done(void *data, struct xdg_activation_token_v1 *t, const char *token) {
+	activation_req *req = data;
+	for (gp_window *w = req->d->windows; w; w = w->next) {
+		if (w->id == req->id) {
+			xdg_activation_v1_activate(req->d->activation, token, w->surface);
+			break;
+		}
+	}
+	xdg_activation_token_v1_destroy(t);
+	free(req);
+}
+static const struct xdg_activation_token_v1_listener token_listener = {.done = token_done};
+
+void gp_window_request_attention(gp_window *w) {
+	gp_display *d = w->d;
+	if (!d->activation) return;
+	struct xdg_activation_token_v1 *t = xdg_activation_v1_get_activation_token(d->activation);
+	activation_req *req = malloc(sizeof(*req));
+	req->d = d, req->id = w->id;
+	xdg_activation_token_v1_add_listener(t, &token_listener, req);
+	xdg_activation_token_v1_set_surface(t, w->surface);
+	xdg_activation_token_v1_commit(t);
+	wl_display_flush(d->display);
+}
+
+void gp_window_activate_token(gp_window *w, const char *token) {
+	if (w->d->activation && token && *token) {
+		xdg_activation_v1_activate(w->d->activation, token, w->surface);
+	}
+}
 void gp_window_set_min_size(gp_window *w, int width, int height) {
 	xdg_toplevel_set_min_size(w->toplevel, width, height);
 }
