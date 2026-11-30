@@ -1388,3 +1388,21 @@ func TestCapture(t *testing.T) {
 		t.Fatalf("clipboard %q %v", h.sys.dataMime, h.sys.data)
 	}
 }
+
+func TestShortcuts(t *testing.T) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).W(Px(200)).H(Px(100)).AutoFocus()))
+	h.frame()
+	h.events()
+	h.w.SetShortcuts([]Shortcut{{ID: "new-tab", Key: 't', Mods: ModCtrl | ModShift}})
+	h.key('T', "T", ModCtrl|ModShift)
+	h.key('x', "x", 0)
+	if s := only[ShortcutPressed](h.events()); len(s) != 1 || s[0].ID != "new-tab" {
+		t.Fatalf("shortcuts %+v", s)
+	}
+	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(ModCtrl | ModShift), Pressed: true})
+	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(ModCtrl | ModShift)})
+	if len(ft.keys) != 1 || ft.keys[0].Key != 'x' { // not T's press or release
+		t.Fatalf("terminal got %+v", ft.keys)
+	}
+}

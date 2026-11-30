@@ -888,3 +888,13 @@ func TestTerminalHiddenAndPreview(t *testing.T) {
 		t.Fatalf("updates per frame %d", ft.updates-updates)
 	}
 }
+
+func TestHiddenTerminalColors(t *testing.T) {
+	ft := &fakeTerm{cols: 10, rows: 2}
+	cs := ColorScheme{Foreground: Hex("#c0c0c0"), Background: Hex("#102030")}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).Scheme(cs).Hidden(true)))
+	h.frame()
+	if ft.colors.Bg != cs.Background {
+		t.Fatalf("hidden terminal colors %+v", ft.colors)
+	}
+}

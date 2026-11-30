@@ -66,9 +66,11 @@ type Window struct {
 	hasPending    bool
 	title         string
 	titleDirty    bool
-	attention     bool     // RequestAttention was called
-	captureIDs    []string // Capture: wanted (under mu)
-	capturing     []string // to read back after the next frame
+	attention     bool       // RequestAttention was called
+	captureIDs    []string   // Capture: wanted (under mu)
+	shortcuts     []Shortcut // under mu
+	swallowed     uint32     // the key code a shortcut took, until released
+	capturing     []string   // to read back after the next frame
 	closing       bool
 
 	// Event loop state.

@@ -46,6 +46,14 @@ func (w *Window) handle(e platform.Event) {
 	case platform.PopupEvent:
 		w.popupEvent(e)
 	case platform.KeyEvent:
+		if e.Pressed && w.shortcut(Key(e.Keysym), Mods(e.Mods)) {
+			w.swallowed = e.Code // its release isn't anyone's
+			return
+		}
+		if !e.Pressed && w.swallowed != 0 && e.Code == w.swallowed {
+			w.swallowed = 0
+			return
+		}
 		if k := Key(e.Keysym); k == keyControlL || k == keyControlR {
 			if t := w.target(); t != nil && t.el.role == roleTerminal {
 				w.termLinkHover(t, e.Pressed)

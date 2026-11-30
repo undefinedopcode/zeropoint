@@ -513,7 +513,7 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
 		resync = true
 	}
-	if colors := n.termColors(); colors != ts.colors {
+	if colors := n.termColors(); colors != ts.colors { // changed since the sync
 		ts.colors = colors
 		ts.eng.SetColors(colors)
 		ts.invalidate()
@@ -1323,6 +1323,13 @@ func (n *node) syncTerminal(c *frameCtx) {
 		return
 	}
 	sc := &ts.screen
+	// Colors go to the engine here, not when painting, so a hidden
+	// terminal has its scheme too.
+	if colors := n.termColors(); colors != ts.colors {
+		ts.colors = colors
+		ts.eng.SetColors(colors)
+		ts.invalidate()
+	}
 	rows, cols := sc.Rows, sc.Cols
 	ts.eng.Update(sc)
 	ts.synced = true
