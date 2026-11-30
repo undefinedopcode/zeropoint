@@ -1,8 +1,8 @@
-package gopu
+package zeropoint
 
 import "time"
 
-// Theme holds the colors and metrics gopu's own chrome and widgets use.
+// Theme holds the colors and metrics zeropoint's own chrome and widgets use.
 type Theme struct {
 	Window        Color // window background
 	Surface       Color // raised panels

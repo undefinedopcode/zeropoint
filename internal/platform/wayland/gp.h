@@ -3,8 +3,8 @@
 // Protocol callbacks run in C and append gp_event records to a queue that
 // Go drains after each gp_wait, so the cgo boundary is a handful of plain
 // calls instead of exported Go callbacks.
-#ifndef GOPU_GP_H
-#define GOPU_GP_H
+#ifndef ZEROPOINT_GP_H
+#define ZEROPOINT_GP_H
 
 #include <stdint.h>
 

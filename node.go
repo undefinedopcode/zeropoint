@@ -1,15 +1,15 @@
-package gopu
+package zeropoint
 
 import (
-	"github.com/undefinedopcode/gopu/internal/icon"
+	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"math"
 	"time"
 
 	"github.com/go-text/typesetting/font"
 
-	"github.com/undefinedopcode/gopu/internal/layout"
-	"github.com/undefinedopcode/gopu/internal/render"
-	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/layout"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // node is the retained counterpart of an El: it survives across trees

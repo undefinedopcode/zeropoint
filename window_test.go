@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"errors"
@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/platform"
-	"github.com/undefinedopcode/gopu/internal/render"
-	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // A headless window: real reconcile, style, layout, paint and input
@@ -446,7 +446,7 @@ func TestTitlebarContent(t *testing.T) {
 		t.Fatalf("%+v", ev)
 	}
 	// Empty title bar space still moves the window.
-	tb := h.node("gopu:titlebar")
+	tb := h.node("zeropoint:titlebar")
 	h.at((tb.abs.X+tb.abs.W/2)/h.w.scale, (tb.abs.Y+4)/h.w.scale)
 	h.press()
 	if h.native.moved != 1 {

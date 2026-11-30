@@ -16,7 +16,7 @@
 // rounded the way taffy rounds it, so results match cell for cell.
 //
 // Copied from puddle (github.com/undefinedopcode/puddle, internal/layout at
-// 6898499), where it lays out terminal cells. gopu feeds it physical
+// 6898499), where it lays out terminal cells. zeropoint feeds it physical
 // pixels, so the rounding lands edges on device pixels.
 package layout
 

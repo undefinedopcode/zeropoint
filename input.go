@@ -1,11 +1,11 @@
-package gopu
+package zeropoint
 
 import (
 	"math"
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
 
 // Pointer positions (ptrX, ptrY) are logical surface coordinates; node
@@ -414,7 +414,7 @@ func (w *Window) press(b uint32) {
 		w.setFocus(nil)
 		return
 	}
-	if t.el.id == "gopu:titlebar" {
+	if t.el.id == "zeropoint:titlebar" {
 		w.titlebarPress(b)
 		return
 	}
@@ -621,7 +621,7 @@ func (w *Window) countClick(id string) int {
 func (w *Window) titlebarPress(b uint32) {
 	switch b {
 	case platform.ButtonLeft:
-		if w.countClick("gopu:titlebar") == 2 {
+		if w.countClick("zeropoint:titlebar") == 2 {
 			w.toggleMaximized()
 			return
 		}
@@ -640,16 +640,16 @@ func (w *Window) toggleMaximized() {
 // its centre.
 func (w *Window) click(n *node, b MouseButton, pointer bool) {
 	id := n.el.id
-	if strings.HasPrefix(id, "gopu:") {
+	if strings.HasPrefix(id, "zeropoint:") {
 		if b != ButtonLeft {
 			return
 		}
 		switch id {
-		case "gopu:minimize":
+		case "zeropoint:minimize":
 			w.native.Minimize()
-		case "gopu:maximize":
+		case "zeropoint:maximize":
 			w.toggleMaximized()
-		case "gopu:close":
+		case "zeropoint:close":
 			w.emit(CloseRequest{})
 		}
 		return

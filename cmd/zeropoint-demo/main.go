@@ -1,9 +1,9 @@
-// gopu-demo shows off the toolkit in the style of a terminal multiplexer:
-// gopu-drawn window chrome with a toolbar in the title bar, a scrolling
+// zeropoint-demo shows off the toolkit in the style of a terminal multiplexer:
+// zeropoint-drawn window chrome with a toolbar in the title bar, a scrolling
 // sidebar, draggable split panes, and a modal dialog with a text input,
 // all driven by events on a channel.
 //
-//	go run ./cmd/gopu-demo
+//	go run ./cmd/zeropoint-demo
 package main
 
 import (
@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/gopu"
+	"github.com/undefinedopcode/zeropoint"
 )
 
-var t = &gopu.DarkTheme
+var t = &zeropoint.DarkTheme
 
 type session struct{ id, title, sub string }
 
@@ -49,76 +49,76 @@ func newState() *state {
 	return s
 }
 
-func sidebar(s *state) *gopu.El {
-	items := make([]*gopu.El, 0, len(s.sessions))
+func sidebar(s *state) *zeropoint.El {
+	items := make([]*zeropoint.El, 0, len(s.sessions))
 	for _, it := range s.sessions {
-		card := gopu.Row(
-			gopu.Col().W(gopu.Px(44)).H(gopu.Px(30)).Radius(4).Bg(t.Titlebar).Border(1, t.Border).Shrink(0),
-			gopu.Col(
-				gopu.Text(it.title).Bold().Ellipsis(),
-				gopu.Text(it.sub).Fg(t.TextDim).Size(11).Ellipsis(),
-			).Gap(2).Shrink(1).MinW(gopu.Px(0)),
-		).ID(it.id).Key(it.id).Focusable().Gap(10).Padding(8).Radius(8).Align(gopu.Center).Shrink(0).
-			Border(1.5, gopu.Transparent).Cursor(gopu.CursorPointer).Transition(150 * time.Millisecond).
-			Hover(func(st *gopu.Style) { st.Background = t.Hover }).
-			Focused(func(st *gopu.Style) { st.BorderColor = t.Accent.WithAlpha(0.5) })
+		card := zeropoint.Row(
+			zeropoint.Col().W(zeropoint.Px(44)).H(zeropoint.Px(30)).Radius(4).Bg(t.Titlebar).Border(1, t.Border).Shrink(0),
+			zeropoint.Col(
+				zeropoint.Text(it.title).Bold().Ellipsis(),
+				zeropoint.Text(it.sub).Fg(t.TextDim).Size(11).Ellipsis(),
+			).Gap(2).Shrink(1).MinW(zeropoint.Px(0)),
+		).ID(it.id).Key(it.id).Focusable().Gap(10).Padding(8).Radius(8).Align(zeropoint.Center).Shrink(0).
+			Border(1.5, zeropoint.Transparent).Cursor(zeropoint.CursorPointer).Transition(150 * time.Millisecond).
+			Hover(func(st *zeropoint.Style) { st.Background = t.Hover }).
+			Focused(func(st *zeropoint.Style) { st.BorderColor = t.Accent.WithAlpha(0.5) })
 		if it.id == s.selected {
 			card.Bg(t.Accent.WithAlpha(0.14)).Border(1.5, t.Accent)
 		}
 		items = append(items, card)
 	}
-	return gopu.Col(
-		gopu.Row(gopu.Text("○ Default •").Bold()).Justify(gopu.Center).Padding(8).Shrink(0),
-		gopu.Text("LOCAL").Size(10).Fg(t.TextDim).Bold().Margin(4, 6),
-		gopu.Scroll(gopu.Col(items...).Gap(4).Padding(0, 2)).Grow(1),
-		gopu.Row(gopu.Text("+ New Tab")).ID("new-tab").Justify(gopu.Center).Padding(8).Radius(6).Shrink(0).
-			Cursor(gopu.CursorPointer).Transition(t.Transition).
-			Hover(func(st *gopu.Style) { st.Background = t.Hover }),
-	).W(gopu.Px(250)).Shrink(0).Padding(10).Gap(6).Bg(t.Titlebar.Mix(t.Window, 0.5))
+	return zeropoint.Col(
+		zeropoint.Row(zeropoint.Text("○ Default •").Bold()).Justify(zeropoint.Center).Padding(8).Shrink(0),
+		zeropoint.Text("LOCAL").Size(10).Fg(t.TextDim).Bold().Margin(4, 6),
+		zeropoint.Scroll(zeropoint.Col(items...).Gap(4).Padding(0, 2)).Grow(1),
+		zeropoint.Row(zeropoint.Text("+ New Tab")).ID("new-tab").Justify(zeropoint.Center).Padding(8).Radius(6).Shrink(0).
+			Cursor(zeropoint.CursorPointer).Transition(t.Transition).
+			Hover(func(st *zeropoint.Style) { st.Background = t.Hover }),
+	).W(zeropoint.Px(250)).Shrink(0).Padding(10).Gap(6).Bg(t.Titlebar.Mix(t.Window, 0.5))
 }
 
 // sidebarSlot reveals the sidebar: its width animates, and the sidebar
 // keeps its own width inside it, so it slides rather than reflowing.
-func sidebarSlot(s *state) *gopu.El {
+func sidebarSlot(s *state) *zeropoint.El {
 	w := float32(250)
 	if s.hideSide {
 		w = 0
 	}
 	// The sidebar fills the slot's height (rather than growing to fit its
 	// cards), so its list scrolls.
-	return gopu.Col(sidebar(s).Grow(1).Basis(gopu.Px(0))).W(gopu.Px(w)).Shrink(0).Clip().Align(gopu.End).
+	return zeropoint.Col(sidebar(s).Grow(1).Basis(zeropoint.Px(0))).W(zeropoint.Px(w)).Shrink(0).Clip().Align(zeropoint.End).
 		LayoutTransition(220 * time.Millisecond)
 }
 
-func toolbar(s *state) *gopu.El {
-	menu := gopu.Menu(t,
-		gopu.MenuItem(t, "new-tab", "New tab…", "Ctrl+T"),
-		gopu.MenuItem(t, "split-v", "Split vertically", ""),
-		gopu.MenuItem(t, "split-h", "Split horizontally", ""),
-		gopu.MenuSeparator(t),
-		gopu.MenuItem(t, "quit", "Quit", "Ctrl+Q"),
+func toolbar(s *state) *zeropoint.El {
+	menu := zeropoint.Menu(t,
+		zeropoint.MenuItem(t, "new-tab", "New tab…", "Ctrl+T"),
+		zeropoint.MenuItem(t, "split-v", "Split vertically", ""),
+		zeropoint.MenuItem(t, "split-h", "Split horizontally", ""),
+		zeropoint.MenuSeparator(t),
+		zeropoint.MenuItem(t, "quit", "Quit", "Ctrl+Q"),
 	)
-	return gopu.Row(
-		gopu.IconButton(t, "menu", gopu.IconMenu).Tooltip("Menu").Popover(s.menuOpen, menu),
-		gopu.IconButton(t, "toggle-sidebar", gopu.IconSidebar).Tooltip("Toggle sidebar"),
-		gopu.IconButton(t, "new-tab", gopu.IconPlus).Tooltip("New tab"),
-		gopu.IconButton(t, "split-v", gopu.IconColumns).Tooltip("Split vertically"),
-		gopu.IconButton(t, "split-h", gopu.IconRows).Tooltip("Split horizontally"),
-		gopu.Col().W(gopu.Px(1)).H(gopu.Px(18)).Bg(t.Border).Margin(0, 6),
-		gopu.Text(s.size).Fg(t.TextDim).Size(12),
-	).Gap(2).Align(gopu.Center)
+	return zeropoint.Row(
+		zeropoint.IconButton(t, "menu", zeropoint.IconMenu).Tooltip("Menu").Popover(s.menuOpen, menu),
+		zeropoint.IconButton(t, "toggle-sidebar", zeropoint.IconSidebar).Tooltip("Toggle sidebar"),
+		zeropoint.IconButton(t, "new-tab", zeropoint.IconPlus).Tooltip("New tab"),
+		zeropoint.IconButton(t, "split-v", zeropoint.IconColumns).Tooltip("Split vertically"),
+		zeropoint.IconButton(t, "split-h", zeropoint.IconRows).Tooltip("Split horizontally"),
+		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
+		zeropoint.Text(s.size).Fg(t.TextDim).Size(12),
+	).Gap(2).Align(zeropoint.Center)
 }
 
-func pane(id, title string, lines []string) *gopu.El {
-	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Class("pane-text").NoWrap()).ScrollAxes(true, true).Grow(1)
+func pane(id, title string, lines []string) *zeropoint.El {
+	body := zeropoint.Scroll(zeropoint.Text(strings.Join(lines, "\n")).Class("pane-text").NoWrap()).ScrollAxes(true, true).Grow(1)
 	return paneWith(id, title, body)
 }
 
 var start = time.Now()
 
 // graph is a canvas: a load graph that scrolls by itself.
-func graph() *gopu.El {
-	return gopu.Canvas(func(p *gopu.Painter) {
+func graph() *zeropoint.El {
+	return zeropoint.Canvas(func(p *zeropoint.Painter) {
 		w, h := p.Size()
 		const pad, step = 10, 6
 		left, top, right, bottom := float32(pad+28), float32(pad), w-pad, h-pad-14
@@ -126,7 +126,7 @@ func graph() *gopu.El {
 			return
 		}
 		dim := p.Foreground().WithAlpha(0.45)
-		small := gopu.TextStyle{Size: 11, Color: dim}
+		small := zeropoint.TextStyle{Size: 11, Color: dim}
 		for i := 0; i <= 4; i++ {
 			y := top + (bottom-top)*float32(i)/4
 			p.Line(left, y, right, y, 1, p.Foreground().WithAlpha(0.08))
@@ -148,21 +148,21 @@ func graph() *gopu.El {
 		}
 		p.Polyline(pts, 2, t.Accent)
 		last := pts[len(pts)-2:]
-		p.Box(last[0]-4, last[1]-4, 8, 8, gopu.BoxStyle{Fill: t.Accent, Radius: [4]float32{4, 4, 4, 4}})
+		p.Box(last[0]-4, last[1]-4, 8, 8, zeropoint.BoxStyle{Fill: t.Accent, Radius: [4]float32{4, 4, 4, 4}})
 		p.Text(left, bottom+4, "cpu · last 60s", small)
 		p.Animate()
 	}).Grow(1)
 }
 
-func paneWith(id, title string, body *gopu.El) *gopu.El {
-	header := gopu.Row(
-		gopu.Text(title).Size(11).Fg(t.TextDim).Ellipsis(),
-		gopu.Spacer(),
-		gopu.Row(gopu.Icon(gopu.IconClose, 12)).ID(id+":close").H(gopu.Px(18)).W(gopu.Px(22)).
-			Justify(gopu.Center).Align(gopu.Center).Radius(4).Fg(t.TextDim).Cursor(gopu.CursorPointer).
-			Hover(func(st *gopu.Style) { st.Background, st.Foreground = t.Hover, t.Text }),
-	).Class("pane-header").Align(gopu.Center).Shrink(0)
-	return gopu.Col(header, body).Key(id).Class("pane").Clip()
+func paneWith(id, title string, body *zeropoint.El) *zeropoint.El {
+	header := zeropoint.Row(
+		zeropoint.Text(title).Size(11).Fg(t.TextDim).Ellipsis(),
+		zeropoint.Spacer(),
+		zeropoint.Row(zeropoint.Icon(zeropoint.IconClose, 12)).ID(id+":close").H(zeropoint.Px(18)).W(zeropoint.Px(22)).
+			Justify(zeropoint.Center).Align(zeropoint.Center).Radius(4).Fg(t.TextDim).Cursor(zeropoint.CursorPointer).
+			Hover(func(st *zeropoint.Style) { st.Background, st.Foreground = t.Hover, t.Text }),
+	).Class("pane-header").Align(zeropoint.Center).Shrink(0)
+	return zeropoint.Col(header, body).Key(id).Class("pane").Clip()
 }
 
 // sheet styles the panes; -css adds the user's sheet after it.
@@ -178,56 +178,56 @@ var sheet = `
 `
 
 func helpLines() []string {
-	lines := []string{"gopu — a GPU toolkit for Go 🚀", "", "Commands:"}
+	lines := []string{"zeropoint — a GPU toolkit for Go 🚀", "", "Commands:"}
 	for _, c := range []string{"server", "config", "keymap", "login", "home", "hosts", "whoami", "completion", "terminfo", "skill", "help", "version"} {
 		lines = append(lines, fmt.Sprintf("  %-12s %s", c, "does something with "+c))
 	}
-	lines = append(lines, "", "Options:", "  -h, --help       help for gopu", "  -v, --verbose    increase verbosity", "", "(this pane scrolls)")
+	lines = append(lines, "", "Options:", "  -h, --help       help for zeropoint", "  -v, --verbose    increase verbosity", "", "(this pane scrolls)")
 	return lines
 }
 
-func dialog(s *state) *gopu.El {
-	return gopu.Col(
-		gopu.Text("New tab ✨").Size(16).Bold(),
-		gopu.Text("Give the tab a name. Enter creates it, Escape cancels; the notes below are optional and can span several lines.").Fg(t.TextDim),
-		gopu.TextInput(t, "tab-name", s.draft).Placeholder("e.g. build server").W(gopu.Px(320)),
-		gopu.TextArea(t, "tab-notes", s.notes).Placeholder("Notes (Ctrl+Enter creates)").W(gopu.Px(320)).H(gopu.Px(90)),
-		gopu.Row(
-			gopu.Spacer(),
-			gopu.Button(t, "cancel", "Cancel"),
-			gopu.PrimaryButton(t, "create", "Create"),
+func dialog(s *state) *zeropoint.El {
+	return zeropoint.Col(
+		zeropoint.Text("New tab ✨").Size(16).Bold(),
+		zeropoint.Text("Give the tab a name. Enter creates it, Escape cancels; the notes below are optional and can span several lines.").Fg(t.TextDim),
+		zeropoint.TextInput(t, "tab-name", s.draft).Placeholder("e.g. build server").W(zeropoint.Px(320)),
+		zeropoint.TextArea(t, "tab-notes", s.notes).Placeholder("Notes (Ctrl+Enter creates)").W(zeropoint.Px(320)).H(zeropoint.Px(90)),
+		zeropoint.Row(
+			zeropoint.Spacer(),
+			zeropoint.Button(t, "cancel", "Cancel"),
+			zeropoint.PrimaryButton(t, "create", "Create"),
 		).Gap(8),
-	).Gap(12).MaxW(gopu.Px(340))
+	).Gap(12).MaxW(zeropoint.Px(340))
 }
 
-func view(s *state) *gopu.El {
+func view(s *state) *zeropoint.El {
 	top := pane("p1", "zsh · ~", helpLines())
 	left := pane("p2", "micro · ~", []string{"1 package main", "2", "3 func main() {", "4     println(\"hi\")", "5 }"})
 	right := paneWith("p3", "htop · graph", graph())
-	bottom := gopu.Split(t, "split-bottom", false, 0.5, left, right)
-	var panes *gopu.El
+	bottom := zeropoint.Split(t, "split-bottom", false, 0.5, left, right)
+	var panes *zeropoint.El
 	if s.splitV {
-		panes = gopu.Split(t, "split-main-v", false, 0.4, top, bottom)
+		panes = zeropoint.Split(t, "split-main-v", false, 0.4, top, bottom)
 	} else {
-		panes = gopu.Split(t, "split-main", true, 0.55, top, bottom)
+		panes = zeropoint.Split(t, "split-main", true, 0.55, top, bottom)
 	}
-	status := gopu.Row(
-		gopu.Text("april@ninjakittylx:~").Size(12),
-		gopu.Spacer(),
-		gopu.Text(s.lastEvent).Size(12).Fg(t.TextDim),
+	status := zeropoint.Row(
+		zeropoint.Text("april@ninjakittylx:~").Size(12),
+		zeropoint.Spacer(),
+		zeropoint.Text(s.lastEvent).Size(12).Fg(t.TextDim),
 	).Padding(4, 12).Shrink(0).Bg(t.Titlebar)
-	main := gopu.Col(
-		gopu.Row(sidebarSlot(s), panes.Grow(1).Padding(8)).Grow(1).Basis(gopu.Px(0)),
+	main := zeropoint.Col(
+		zeropoint.Row(sidebarSlot(s), panes.Grow(1).Padding(8)).Grow(1).Basis(zeropoint.Px(0)),
 		status,
 	)
-	return gopu.Stack(main, gopu.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
+	return zeropoint.Stack(main, zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
 		Titlebar(toolbar(s))
 }
 
 func main() {
 	font := flag.String("font", "", `UI font family, e.g. "SF Pro Text" (default: the system's sans-serif)`)
 	size := flag.Float64("font-size", 0, "UI font size in pixels (11pt is 14.67px at 96 DPI)")
-	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see gopu.StyleSheet)")
+	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see zeropoint.StyleSheet)")
 	flag.Parse()
 	if *font != "" {
 		t.Font = *font
@@ -243,19 +243,19 @@ func main() {
 		}
 		css += "\n" + string(b)
 	}
-	ss, err := gopu.ParseStyleSheet(css)
+	ss, err := zeropoint.ParseStyleSheet(css)
 	if err != nil {
 		log.Fatal(err)
 	}
 	for _, p := range ss.Check(t) {
 		log.Printf("style sheet: %s", p)
 	}
-	app, err := gopu.NewApp()
+	app, err := zeropoint.NewApp()
 	if err != nil {
 		log.Fatal(err)
 	}
-	win := app.NewWindow(gopu.WindowOptions{
-		Title: "gopu demo", AppID: "gopu-demo",
+	win := app.NewWindow(zeropoint.WindowOptions{
+		Title: "zeropoint demo", AppID: "zeropoint-demo",
 		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360,
 	})
 	win.SetStyleSheet(ss)
@@ -277,7 +277,7 @@ func main() {
 				return
 			}
 			switch ev := ev.(type) {
-			case gopu.Click:
+			case zeropoint.Click:
 				s.lastEvent = "click " + ev.ID
 				if ev.ID != "menu" {
 					s.menuOpen = false // choosing an item closes the menu
@@ -302,27 +302,27 @@ func main() {
 				case strings.HasPrefix(ev.ID, "s"):
 					s.selected = ev.ID
 				}
-			case gopu.Dismiss:
+			case zeropoint.Dismiss:
 				s.menuOpen = false
-			case gopu.TextChanged:
+			case zeropoint.TextChanged:
 				if ev.ID == "tab-notes" {
 					s.notes = ev.Text
 				} else {
 					s.draft = ev.Text
 				}
-			case gopu.Submit:
+			case zeropoint.Submit:
 				create()
-			case gopu.SplitChanged:
+			case zeropoint.SplitChanged:
 				s.lastEvent = fmt.Sprintf("%s → %.2f", ev.ID, ev.Ratio)
-			case gopu.KeyPress:
-				if ev.Key == gopu.KeyEscape && s.modalOpen {
+			case zeropoint.KeyPress:
+				if ev.Key == zeropoint.KeyEscape && s.modalOpen {
 					s.modalOpen = false
 					continue
 				}
 				s.lastEvent = fmt.Sprintf("key %q (%#x)", ev.Text, uint32(ev.Key))
-			case gopu.Resize:
+			case zeropoint.Resize:
 				s.size = fmt.Sprintf("%.0f × %.0f", ev.W, ev.H)
-			case gopu.CloseRequest:
+			case zeropoint.CloseRequest:
 				win.Close()
 			}
 		}

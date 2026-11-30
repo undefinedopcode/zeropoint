@@ -1,9 +1,9 @@
-package gopu
+package zeropoint
 
 import (
 	"testing"
 
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 func TestCanvas(t *testing.T) {

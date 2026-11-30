@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"log"
@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/gpu/gles"
-	"github.com/undefinedopcode/gopu/internal/layout"
-	"github.com/undefinedopcode/gopu/internal/platform"
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
+	"github.com/undefinedopcode/zeropoint/internal/layout"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 // WindowOptions configure a new window.
@@ -21,8 +21,8 @@ type WindowOptions struct {
 	MinWidth      float32
 	MinHeight     float32
 	// ServerDecorations asks the compositor to draw the window's borders
-	// and title bar. By default gopu draws its own; compositors that
-	// don't support server decorations (GNOME) always get gopu's.
+	// and title bar. By default zeropoint draws its own; compositors that
+	// don't support server decorations (GNOME) always get zeropoint's.
 	ServerDecorations bool
 	Theme             *Theme
 }
@@ -161,7 +161,7 @@ func (w *Window) emit(e Event) {
 	case w.events <- e:
 	default:
 		if !w.dropWarned {
-			log.Printf("gopu: window %q: event buffer full, dropping events", w.title)
+			log.Printf("zeropoint: window %q: event buffer full, dropping events", w.title)
 			w.dropWarned = true
 		}
 	}
@@ -292,12 +292,12 @@ func (w *Window) chrome() *El {
 	titlebar := Row(
 		Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0),
 		middle,
-		IconButton(t, "gopu:minimize", iconWinMin).widget("window-button"),
-		IconButton(t, "gopu:maximize", maxIcon).widget("window-button"),
-		IconButton(t, "gopu:close", iconWinClose).Hover(func(s *Style) {
+		IconButton(t, "zeropoint:minimize", iconWinMin).widget("window-button"),
+		IconButton(t, "zeropoint:maximize", maxIcon).widget("window-button"),
+		IconButton(t, "zeropoint:close", iconWinClose).Hover(func(s *Style) {
 			s.Background, s.Foreground = t.Danger, Hex("#ffffff")
 		}).widget("window-button", "window-close"),
-	).ID("gopu:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).
+	).ID("zeropoint:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).
 		Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
 
 	frame := Col(titlebar, &content).Key("frame").Grow(1).Bg(t.Window).Clip()

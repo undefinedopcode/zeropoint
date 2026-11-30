@@ -1,11 +1,11 @@
-package gopu
+package zeropoint
 
 import (
 	"math"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/platform"
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 // Popovers can live in popup surfaces (xdg_popup on Wayland) rather than

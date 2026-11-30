@@ -1,13 +1,13 @@
-package gopu
+package zeropoint
 
 import (
 	"math"
 	"time"
 
 	"github.com/go-text/typesetting/font"
-	"github.com/undefinedopcode/gopu/internal/icon"
-	"github.com/undefinedopcode/gopu/internal/render"
-	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/icon"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // Canvas is an element drawn by paint, for what elements don't describe
@@ -183,7 +183,7 @@ type GLTarget struct {
 // Custom runs draw in the middle of painting, with the window's OpenGL ES
 // 3 context current, to draw an area with the app's own GL: a 3D view, a
 // video frame, a shader effect. It's an escape hatch: draw is called on
-// the UI thread (it must not block), it may change any GL state (gopu
+// the UI thread (it must not block), it may change any GL state (zeropoint
 // restores what it uses), and it must draw only through the framebuffer
 // and viewport it is given, with premultiplied alpha, which is what the
 // rest of the frame blends with. Rounded clips clip it to their bounding

@@ -1,4 +1,4 @@
-// Package gopu is a GPU-rendered, declarative widget toolkit.
+// Package zeropoint is a GPU-rendered, declarative widget toolkit.
 //
 // An App owns the connection to the windowing system and runs the event
 // loop on the main thread. Windows show trees of elements (see El) and
@@ -6,19 +6,19 @@
 // ordinary goroutine that owns its state:
 //
 //	func main() {
-//		app, err := gopu.NewApp()
+//		app, err := zeropoint.NewApp()
 //		if err != nil {
 //			log.Fatal(err)
 //		}
-//		win := app.NewWindow(gopu.WindowOptions{Title: "Counter"})
+//		win := app.NewWindow(zeropoint.WindowOptions{Title: "Counter"})
 //		go func() {
 //			n := 0
 //			for {
 //				win.Show(view(n))
 //				switch ev := (<-win.Events()).(type) {
-//				case gopu.Click:
+//				case zeropoint.Click:
 //					n++
-//				case gopu.CloseRequest:
+//				case zeropoint.CloseRequest:
 //					win.Close()
 //					return
 //				}
@@ -31,7 +31,7 @@
 //
 // Hover and press feedback, transitions and window chrome are handled by
 // the toolkit without a round trip through app code.
-package gopu
+package zeropoint
 
 import (
 	"log"
@@ -40,11 +40,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/gpu/gles"
-	"github.com/undefinedopcode/gopu/internal/platform"
-	"github.com/undefinedopcode/gopu/internal/platform/wayland"
-	"github.com/undefinedopcode/gopu/internal/text"
-	"github.com/undefinedopcode/gopu/internal/text/freetype"
+	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/platform/wayland"
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/text/freetype"
 )
 
 // The windowing system and GL must be driven from one OS thread; keep the
@@ -92,11 +92,11 @@ func NewApp() (*App, error) {
 
 // newRasterizer picks how glyphs are drawn: FreeType configured like the
 // rest of the desktop (fontconfig's antialiasing, hinting and subpixel
-// order), unless $GOPU_TEXT asks for "gray" or "lcd" FreeType rendering,
+// order), unless $ZEROPOINT_TEXT asks for "gray" or "lcd" FreeType rendering,
 // or "vector" for the built-in pure-Go rasterizer.
 func newRasterizer() text.Rasterizer {
 	mode := freetype.ModeSystem
-	switch os.Getenv("GOPU_TEXT") {
+	switch os.Getenv("ZEROPOINT_TEXT") {
 	case "vector":
 		return nil
 	case "gray":
@@ -106,7 +106,7 @@ func newRasterizer() text.Rasterizer {
 	}
 	r, err := freetype.New(freetype.SystemSettings(), mode)
 	if err != nil {
-		log.Printf("gopu: %v; using the built-in rasterizer", err)
+		log.Printf("zeropoint: %v; using the built-in rasterizer", err)
 		return nil
 	}
 	return r

@@ -3,12 +3,12 @@ package text
 import (
 	"testing"
 
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 func TestShapeAndRasterize(t *testing.T) {
 	s := New(512, nil)
-	b := s.Shape("Hello, gopu ✓\nsecond line", Style{Size: 16})
+	b := s.Shape("Hello, zeropoint ✓\nsecond line", Style{Size: 16})
 	if len(b.Lines) != 2 || b.Width <= 0 || b.LineHeight <= 0 {
 		t.Fatalf("bad block: %d lines, width %v, line height %v", len(b.Lines), b.Width, b.LineHeight)
 	}

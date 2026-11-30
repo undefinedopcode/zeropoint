@@ -3,8 +3,8 @@ package freetype
 import (
 	"testing"
 
-	"github.com/undefinedopcode/gopu/internal/render"
-	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 var white = render.Color{R: 1, G: 1, B: 1, A: 1}

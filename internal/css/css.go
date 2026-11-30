@@ -1,4 +1,4 @@
-// Package css has the syntax-level pieces of CSS that gopu's style sheets
+// Package css has the syntax-level pieces of CSS that zeropoint's style sheets
 // use: comments, nesting-aware scanning and splitting, and colours.
 // Adapted from puddle's web CSS support.
 package css

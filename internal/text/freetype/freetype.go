@@ -1,6 +1,6 @@
 // Package freetype rasterizes glyphs with FreeType, configured the way the
 // desktop configures it (fontconfig's antialiasing, hinting, subpixel order
-// and LCD filter), so gopu's text matches other applications'. Shaping
+// and LCD filter), so zeropoint's text matches other applications'. Shaping
 // stays with go-text; FreeType only draws the glyphs it picks, loading the
 // same font files.
 package freetype
@@ -74,7 +74,7 @@ import (
 
 	"github.com/go-text/typesetting/fontscan"
 
-	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // Subpixel orders, as fontconfig's FC_RGBA.

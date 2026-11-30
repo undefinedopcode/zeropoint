@@ -1,6 +1,6 @@
-# gopu design
+# zeropoint design
 
-gopu is a GPU-rendered, declarative widget toolkit for Go with a polished,
+zeropoint is a GPU-rendered, declarative widget toolkit for Go with a polished,
 modern look. Linux (Wayland) comes first; the structure keeps X11, Windows
 and macOS reachable without rewrites.
 
@@ -13,10 +13,10 @@ what comes next. Milestone 1 (below) is implemented.
 
 Gio was the obvious base. It solves the hard platform work well (Wayland,
 X11, IME, clipboard, text shaping, several GPU backends), but three things
-clash with gopu's goals:
+clash with zeropoint's goals:
 
 1. **Programming model.** Gio is immediate mode: the app redraws the UI
-   from code every frame. gopu wants a declared tree that persists between
+   from code every frame. zeropoint wants a declared tree that persists between
    frames, with events on channels, and transitions (fades, smooth resizes)
    are far easier on retained nodes. On Gio we'd replace everything above
    its drawing commands anyway.
@@ -45,9 +45,9 @@ Mesa and proprietary driver, and covers what the primitive set needs
 shader pairs, not the toolkit. cgo is used; it is unavoidable for EGL and
 `libwayland-client` (pure-Go Wayland can't hand EGL a `wl_display*`).
 
-### gopu draws window borders by default
+### zeropoint draws window borders by default
 
-GNOME has no server-side decorations, so gopu has to draw its own borders
+GNOME has no server-side decorations, so zeropoint has to draw its own borders
 anyway, and drawing them is what makes the look consistent. Server-drawn
 borders are an option (`WindowOptions.ServerDecorations`), negotiated via
 xdg-decoration.
@@ -72,9 +72,9 @@ through an eventfd.
 ## Architecture
 
 ```
-app code         gopu.Row/Col/Grid/Text… → Window.Show;  <-Window.Events()
+app code         zeropoint.Row/Col/Grid/Text… → Window.Show;  <-Window.Events()
 ─────────────────────────────────────────────────────────────────────────
-gopu (public)    El trees · Style · widgets · theme · window chrome
+zeropoint (public)    El trees · Style · widgets · theme · window chrome
                  retained nodes: reconcile → restyle → layout → paint
 internal/layout  flexbox + grid (taffy port from puddle), physical pixels
 internal/text    shaping + fallback (go-text), glyph raster, atlas packing
@@ -90,7 +90,7 @@ internal/platform/wayland   C shim (wl + xdg-shell + EGL + xkb) + Go side
 
 Per window, on the UI thread:
 
-1. **Reconcile.** A new `El` tree (wrapped in gopu's chrome, itself built
+1. **Reconcile.** A new `El` tree (wrapped in zeropoint's chrome, itself built
    from ordinary elements) is matched against the retained `node` tree by
    position and `Key`, so hover and animation state survive updates.
 2. **Restyle.** Each node's effective style is computed: base, plus
@@ -140,16 +140,16 @@ Rasterizing is pluggable (`text.Rasterizer`):
 - **FreeType** (`internal/text/freetype`, cgo, the default): it renders
   with the desktop's own fontconfig settings (antialiasing, hinting and
   hint style, subpixel order, LCD filter), loading the same font files
-  go-text chose, so text matches other applications. `GOPU_TEXT=gray` or
+  go-text chose, so text matches other applications. `ZEROPOINT_TEXT=gray` or
   `lcd` forces a mode.
 - **Built-in** (`x/image/vector`, pure Go, unhinted grayscale): used with
-  `GOPU_TEXT=vector`, when FreeType can't start, and for any glyph
+  `ZEROPOINT_TEXT=vector`, when FreeType can't start, and for any glyph
   FreeType can't draw.
 
 Subpixel (LCD) glyphs carry red, green and blue coverage. GLES 3 has no
 dual-source blending, so the renderer draws subpixel glyph batches four
 times, with writes masked to one channel each (R, G, B, then alpha).
-Subpixel text needs an opaque background and an unscaled surface; gopu
+Subpixel text needs an opaque background and an unscaled surface; zeropoint
 renders at the native buffer size, so the second holds.
 
 Two small corrections apply to every rasterizer:
@@ -168,7 +168,7 @@ Two small corrections apply to every rasterizer:
   compositor shows.
 - **Smooth resize:** a configure renders immediately at the new size,
   ignoring frame pacing, and acks in the same commit.
-- **gopu-drawn borders:** a 24px transparent margin holds the shadow. The
+- **zeropoint-drawn borders:** a 24px transparent margin holds the shadow. The
   input region covers the frame plus an 8px resize band, and
   `set_window_geometry` excludes the margin. Margin, radius and shadow
   drop away when the window is maximized, tiled or fullscreen. The title
@@ -182,7 +182,7 @@ Two small corrections apply to every rasterizer:
 
 - [x] Wayland toplevel with EGL/GLES3, fractional scaling, frame pacing,
       transparent surface
-- [x] gopu-drawn borders: rounded frame, shadow, title bar, min/max/close,
+- [x] zeropoint-drawn borders: rounded frame, shadow, title bar, min/max/close,
       move, edge/corner resize, window menu, inactive styling
 - [x] SDF quads with per-corner radii and borders, soft shadows, rounded
       clips
@@ -191,7 +191,7 @@ Two small corrections apply to every rasterizer:
 - [x] Declarative `El` API, reconciliation with keys, hover/active styles,
       color/opacity transitions
 - [x] Click / KeyPress / Resize / Focus / CloseRequest events on a channel
-- [x] `cmd/gopu-demo`: a mock-up of a terminal multiplexer layout
+- [x] `cmd/zeropoint-demo`: a mock-up of a terminal multiplexer layout
 
 Verified by running on KDE Plasma (Wayland, scale 1): rendering, text,
 click → state → re-render, hover styles, a near-idle loop. Not yet
@@ -404,7 +404,7 @@ fade-in can be partly over by the time the compositor places its popup.
 **Later: other platforms**
 - X11 (via Gio's code as reference), then Win32 + D3D11/GL, Cocoa + Metal
 - The puddle bridge: the same `El` vocabulary rendered by puddle in a
-  terminal or by gopu on the GPU
+  terminal or by zeropoint on the GPU
 
 ## Open questions
 
@@ -426,7 +426,7 @@ el.go, style.go         the element builder and style
 canvas.go               Canvas and Painter
 node.go                 retained tree: reconcile, restyle, animate, layout, paint
 events.go, theme.go, widgets.go
-cmd/gopu-demo/          milestone 1 demo
+cmd/zeropoint-demo/          milestone 1 demo
 stylesheet.go           style sheets: parsing, selectors, cascade
 internal/css/           CSS syntax helpers and colours (from puddle)
 internal/layout/        flex + grid (from puddle)

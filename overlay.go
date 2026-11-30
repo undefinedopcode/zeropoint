@@ -1,10 +1,10 @@
-package gopu
+package zeropoint
 
 import (
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/layout"
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/layout"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 // Overlays are content painted above the window's tree: popovers

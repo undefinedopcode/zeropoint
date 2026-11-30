@@ -1,4 +1,4 @@
-// Package wayland is gopu's Wayland backend: xdg-shell toplevels with an
+// Package wayland is zeropoint's Wayland backend: xdg-shell toplevels with an
 // OpenGL ES 3 context through EGL, fractional scaling (fractional-scale-v1
 // with viewporter, falling back to integer buffer scales), xdg-decoration,
 // cursor-shape-v1 cursors and xkbcommon keyboards.
@@ -21,7 +21,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/undefinedopcode/gopu/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
 
 // Display is a connection to the compositor.

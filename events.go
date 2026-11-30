@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 // Event is something that happened in a window: one of Click, KeyPress,
 // Drag, TextChanged, Submit, SplitChanged, Resize, Focus or CloseRequest.

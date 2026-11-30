@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"fmt"
@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/layout"
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/layout"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 // Color is a straight-alpha sRGB color with components from 0 to 1.
@@ -35,7 +35,7 @@ func Hex(s string) Color {
 	}
 	v, err := strconv.ParseUint(h, 16, 32)
 	if len(h) != 8 || err != nil {
-		panic(fmt.Sprintf("gopu: bad color %q", s))
+		panic(fmt.Sprintf("zeropoint: bad color %q", s))
 	}
 	return RGBA(uint8(v>>24), uint8(v>>16), uint8(v>>8), float32(v&0xff)/255)
 }

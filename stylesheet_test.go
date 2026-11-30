@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"strings"

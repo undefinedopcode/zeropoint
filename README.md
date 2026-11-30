@@ -1,11 +1,11 @@
-## gopu - a declarative GPU based windowing and widget toolkit with a modern and stylish flair
+## zeropoint - a declarative GPU based windowing and widget toolkit with a modern and stylish flair
 
 - Go based, leveraging opengl, vulkan etc
 - Supports common ui widgets with styling of many options (borders, rounding, opacity, font, tints, css style styling)
 - ui declared in go, with channels as communication for events.
 - modals, visual polish (fades, smooth resizes)
 - grid and flex layouts
-- operating system or gopu window borders 
+- operating system or zeropoint window borders 
 - scope for custom rendered components
 
 Code that might be of use:
@@ -18,12 +18,12 @@ Consider if something like GIO might provide a basis to build on.
 
 ## Status
 
-Milestone 1 (a Wayland window with gopu-drawn borders, SDF rendering, shaped
+Milestone 1 (a Wayland window with zeropoint-drawn borders, SDF rendering, shaped
 text, flex/grid layout and a declarative API with events on channels) is in
 place. See [DESIGN.md](DESIGN.md) for the architecture and roadmap.
 
 ```sh
-go run ./cmd/gopu-demo
+go run ./cmd/zeropoint-demo
 ```
 
 Building needs the development files for libwayland-client, wayland-egl, EGL,

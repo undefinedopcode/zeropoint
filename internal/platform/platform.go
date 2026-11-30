@@ -1,9 +1,9 @@
-// Package platform defines what gopu needs from a windowing system. Backends
+// Package platform defines what zeropoint needs from a windowing system. Backends
 // (internal/platform/wayland today; X11, Win32 and Cocoa later) deliver
 // these events and implement Window.
 //
 // Positions and sizes are logical pixels relative to the window's surface
-// (which, with gopu-drawn borders, includes the shadow margin). Scale gives
+// (which, with zeropoint-drawn borders, includes the shadow margin). Scale gives
 // the ratio of buffer (physical) pixels to logical ones.
 package platform
 

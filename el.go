@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"slices"
@@ -20,11 +20,11 @@ const (
 // Constructors (Row, Col, Grid, Text, ...) make elements, and chained
 // methods style them:
 //
-//	gopu.Row(
-//		gopu.Text("Hello").Size(15).Bold(),
-//		gopu.Spacer(),
-//		gopu.Button(&gopu.DarkTheme, "ok", "OK"),
-//	).Padding(8).Gap(6).Bg(gopu.Hex("#2b2f3a")).Radius(8)
+//	zeropoint.Row(
+//		zeropoint.Text("Hello").Size(15).Bold(),
+//		zeropoint.Spacer(),
+//		zeropoint.Button(&zeropoint.DarkTheme, "ok", "OK"),
+//	).Padding(8).Gap(6).Bg(zeropoint.Hex("#2b2f3a")).Radius(8)
 type El struct {
 	kind  elKind
 	id    string
@@ -136,7 +136,7 @@ func Spacer() *El { return Row().Grow(1) }
 func (e *El) Kids(kids ...*El) *El { e.kids = append(e.kids, kids...); return e }
 
 // ID makes the element interactive: clicks on it are reported as Click
-// events carrying this ID. IDs starting with "gopu:" are reserved.
+// events carrying this ID. IDs starting with "zeropoint:" are reserved.
 func (e *El) ID(id string) *El { e.id = id; return e }
 
 // Key identifies an element among its siblings across trees, so state such

@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"fmt"
@@ -25,8 +25,8 @@ func TestTextEditTyping(t *testing.T) {
 	if e.selected() != "world" {
 		t.Fatalf("selection %q", e.selected())
 	}
-	typed(e, "gopu")
-	if string(e.text) != "hello gopu" {
+	typed(e, "zeropoint")
+	if string(e.text) != "hello zeropoint" {
 		t.Fatalf("replace selection: %q", string(e.text))
 	}
 	e.key(KeyBackspace, "", ModCtrl)

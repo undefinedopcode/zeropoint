@@ -231,7 +231,7 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/undefinedopcode/gopu/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
 type pipeline struct {

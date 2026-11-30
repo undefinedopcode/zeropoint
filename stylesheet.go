@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/gopu/internal/css"
+	"github.com/undefinedopcode/zeropoint/internal/css"
 )
 
 // A StyleSheet styles elements by selector, as CSS does, so an app's look
@@ -35,7 +35,7 @@ import (
 // The cascade, lowest first: a widget's own style; resting-state rules,
 // by specificity and then order; what the app set on the element after
 // making it (like an inline style); then state styles, which win over
-// resting ones as they always do in gopu: the widget's, the sheet's
+// resting ones as they always do in zeropoint: the widget's, the sheet's
 // :hover/:active/:focus rules, the app's.
 type StyleSheet struct {
 	rules    []sheetRule
@@ -104,13 +104,13 @@ func ParseStyleSheet(src string) (*StyleSheet, error) {
 		}
 		open := css.ScanTo(s, "{")
 		if open >= len(s) {
-			return ss, fmt.Errorf("gopu: style sheet: expected '{' after %q", firstLine(s))
+			return ss, fmt.Errorf("zeropoint: style sheet: expected '{' after %q", firstLine(s))
 		}
 		prelude := strings.TrimSpace(s[:open])
 		body := s[open+1:]
 		end := css.BlockEnd(body)
 		if end >= len(body) {
-			return ss, fmt.Errorf("gopu: style sheet: unclosed block after %q", prelude)
+			return ss, fmt.Errorf("zeropoint: style sheet: unclosed block after %q", prelude)
 		}
 		decls := parseDeclarations(body[:end])
 		s = body[end+1:]

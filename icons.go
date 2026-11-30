@@ -1,6 +1,6 @@
-package gopu
+package zeropoint
 
-import "github.com/undefinedopcode/gopu/internal/icon"
+import "github.com/undefinedopcode/zeropoint/internal/icon"
 
 // IconImage is a monochrome vector icon, drawn in the element's
 // foreground colour at whatever size it's given. Make one from SVG

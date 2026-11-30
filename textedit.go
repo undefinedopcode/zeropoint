@@ -1,4 +1,4 @@
-package gopu
+package zeropoint
 
 import (
 	"math"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-text/typesetting/segmenter"
 
-	"github.com/undefinedopcode/gopu/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // textEdit is an editing buffer with a caret and a selection (between

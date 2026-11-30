@@ -1,9 +1,9 @@
-// Package render is gopu's backend-neutral scene description: a list of
+// Package render is zeropoint's backend-neutral scene description: a list of
 // a few primitive kinds (rounded quads with borders, soft shadows, and
 // glyph sprites from a texture atlas) in paint order, each carrying the
 // rounded clip ("content mask") it is drawn through.
 //
-// Everything a UI in gopu's style needs (panels, cards, buttons, splits,
+// Everything a UI in zeropoint's style needs (panels, cards, buttons, splits,
 // text, terminal grids) is built from these, so a GPU backend only needs a
 // pipeline per kind and can draw thousands of instances per call. All
 // coordinates are physical pixels with the origin at the top left.

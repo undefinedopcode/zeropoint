@@ -1,4 +1,4 @@
-module github.com/undefinedopcode/gopu
+module github.com/undefinedopcode/zeropoint
 
 go 1.27.4
 
