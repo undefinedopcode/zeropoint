@@ -159,21 +159,30 @@ func scrollIn(list *node) *node {
 func (w *Window) reveal(n *node) {
 	path := pathTo(w.tree, n)
 	pad := 4 * w.scale
+	// into is how far to scroll so [lo, hi) shows in a view size long.
+	into := func(lo, hi, size float32) float32 {
+		lo, hi = lo-pad, hi+pad
+		switch {
+		case lo < 0:
+			return lo
+		case hi > size:
+			return min(hi-size, lo)
+		}
+		return 0
+	}
 	for i := len(path) - 2; i >= 0; i-- {
 		s := path[i]
-		if s.el.role != roleScroll || !s.el.scrollY || s.contentH <= s.viewH {
+		if s.el.role != roleScroll {
 			continue
 		}
-		top := n.abs.Y - s.abs.Y - pad
-		bottom := n.abs.Y + n.abs.H - s.abs.Y + pad
-		var dy float32
-		switch {
-		case top < 0:
-			dy = top
-		case bottom > s.viewH:
-			dy = min(bottom-s.viewH, top)
+		var dx, dy float32
+		if s.el.scrollX && s.contentW > s.viewW {
+			dx = into(n.abs.X-s.abs.X, n.abs.X+n.abs.W-s.abs.X, s.viewW)
 		}
-		if dy != 0 && s.scrollBy(0, dy, w.scale, true, time.Now()) {
+		if s.el.scrollY && s.contentH > s.viewH {
+			dy = into(n.abs.Y-s.abs.Y, n.abs.Y+n.abs.H-s.abs.Y, s.viewH)
+		}
+		if (dx != 0 || dy != 0) && s.scrollBy(dx, dy, w.scale, true, time.Now()) {
 			w.dirty = true
 		}
 	}

@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
@@ -431,5 +432,113 @@ func TestPalette(t *testing.T) {
 	hl := highlight("Close tab", []string{"tab"})
 	if len(hl.kids) != 2 || hl.kids[0].text != "Close " || hl.kids[1].text != "tab" || !hl.kids[1].style.Bold {
 		t.Fatalf("highlight %+v", hl.kids)
+	}
+}
+
+func TestReorder(t *testing.T) {
+	view := func(keys ...string) *El {
+		row := Row().ID("tabs").Gap(10).Reorderable()
+		for _, k := range keys {
+			row.Kids(Row(Text(k)).Key(k).ID("tab-" + k).W(Px(100)).H(Px(30)))
+		}
+		return Col(row).Padding(20).Align(Start)
+	}
+	h := newHarness(t, view("a", "b", "c"))
+	a, b := h.node("tab-a"), h.node("tab-b")
+	ax, ay := (a.abs.X+50)/h.w.scale, (a.abs.Y+15)/h.w.scale
+	// A small wobble is still a click.
+	h.at(ax, ay)
+	h.press()
+	h.at(ax+2, ay)
+	h.release()
+	if c := only[Click](h.events()); len(c) != 1 || c[0].ID != "tab-a" {
+		t.Fatalf("click: %+v", c)
+	}
+	// Drag a past c.
+	h.at(ax, ay)
+	h.press()
+	h.at(ax+60, ay)
+	h.at(ax+230, ay)
+	h.now = h.now.Add(time.Second)
+	h.paint()
+	if b.rdx.cur != -110 {
+		t.Fatalf("b made room by %v", b.rdx.cur)
+	}
+	shown := a.abs.X
+	h.release()
+	evs := h.events()
+	if got := only[Reordered](evs); len(got) != 1 || got[0] != (Reordered{"tabs", "a", 0, 2}) {
+		t.Fatalf("reordered: %+v", evs)
+	}
+	if len(only[Click](evs)) != 0 {
+		t.Fatal("a drop clicked")
+	}
+	// The app's new order: a starts where it was dropped, then settles.
+	h.w.content, h.w.treeDirty = view("b", "c", "a"), true
+	h.now = h.now.Add(time.Millisecond)
+	h.paint()
+	if d := a.abs.X - shown; d < -1 || d > 1 {
+		t.Fatalf("a jumped from %v to %v", shown, a.abs.X)
+	}
+	h.frame()
+	if a.rdx.cur != 0 || b.rdx.cur != 0 || a.abs.X != h.node("tab-c").abs.X+110 {
+		t.Fatalf("not settled: a %v (+%v), b +%v", a.abs.X, a.rdx.cur, b.rdx.cur)
+	}
+}
+
+func TestTabStrip(t *testing.T) {
+	th := &DarkTheme
+	view := func(n int, active string) *El {
+		tabs := make([]Tab, n)
+		for i := range tabs {
+			tabs[i] = Tab{Key: fmt.Sprint("t", i), Title: fmt.Sprint("shell ", i)}
+		}
+		return Col(TabStrip(th, "tabs", tabs, active, th.Window).W(Px(700)))
+	}
+	h := newHarness(t, view(3, "t0"))
+	if w := h.node("t1").abs.W; w != tabMaxW {
+		t.Fatalf("3 tabs: %v wide", w)
+	}
+	h.click(h.node("t1"))
+	h.click(h.node("t2\x00close"))
+	h.over(h.node("t0"))
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonMiddle})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonMiddle})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonRight})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonRight})
+	evs := h.events()
+	if got := only[Selected](evs); len(got) != 1 || got[0] != (Selected{"tabs", "t1"}) {
+		t.Fatalf("selected %+v", evs)
+	}
+	if got := only[Closed](evs); len(got) != 2 || got[0].Value != "t2" || got[1].Value != "t0" {
+		t.Fatalf("closed %+v", evs)
+	}
+	if got := only[Click](evs); len(got) != 1 || got[0].ID != "t0" || got[0].Button != ButtonRight {
+		t.Fatalf("right click %+v", evs)
+	}
+	// Many tabs: narrowed to the minimum, scrolling; the app activating
+	// the last scrolls it into view.
+	h.show(view(12, "t0"))
+	if w := h.node("t1").abs.W; w != tabMinW {
+		t.Fatalf("12 tabs: %v wide", w)
+	}
+	h.show(view(12, "t11"))
+	h.frame()
+	last := h.node("t11")
+	var sc *node
+	h.w.tree.walk(func(n *node) bool {
+		if n.el.role == roleScroll {
+			sc = n
+		}
+		return true
+	})
+	if sc.sx.cur <= 0 || last.abs.X+last.abs.W > sc.abs.X+sc.viewW+0.5 {
+		t.Fatalf("t11 at %v, view %v+%v (sx %v)", last.abs, sc.abs.X, sc.viewW, sc.sx.cur)
+	}
+	// The ⌄ menu chooses a tab.
+	h.click(h.node("tabs.all"))
+	h.click(h.node("tabs.all\x00t3"))
+	if got := only[Selected](h.events()); len(got) != 1 || got[0] != (Selected{"tabs", "t3"}) {
+		t.Fatalf("menu: %+v", got)
 	}
 }

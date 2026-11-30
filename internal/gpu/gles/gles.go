@@ -482,7 +482,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		if p.Segment {
 			seg = 1
 		}
-		q = append(q, p.BorderWidth, p.Clip.Radius, seg, 0)
+		q = append(q, p.BorderWidth, p.Clip.Radius, seg, float32(p.Fade))
 		q = append(q, clipVec(p.Clip)...)
 	}
 	r.quad.data = q

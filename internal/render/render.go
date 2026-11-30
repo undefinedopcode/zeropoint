@@ -57,7 +57,21 @@ type Quad struct {
 	// Segment quads draw a line with round caps from (Radii[0], Radii[1])
 	// to (Radii[2], Radii[3]), BorderWidth wide, in Fill; Rect bounds it.
 	Segment bool
+	// Fade makes the quad fade out across its rectangle (eased, from
+	// opaque over its first fifth), to transparent at the given side.
+	Fade Fade
 }
+
+// Fade is the side a Quad fades out toward.
+type Fade uint8
+
+const (
+	FadeNone Fade = iota
+	FadeRight
+	FadeLeft
+	FadeDown
+	FadeUp
+)
 
 // Shadow is a gaussian-blurred rounded rectangle, drawn under a quad.
 type Shadow struct {

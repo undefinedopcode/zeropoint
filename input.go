@@ -244,6 +244,7 @@ const (
 	dragSelect           // selecting text in an input
 	dragUser             // a Draggable element: Drag events
 	dragSlider
+	dragReorder
 	dragTerm // a button held on a terminal
 )
 
@@ -253,7 +254,8 @@ type dragState struct {
 	startX       float32 // logical surface coordinates
 	startY       float32
 	startScroll  float32
-	started      bool // dragUser: moved past the threshold
+	started      bool // dragUser, dragReorder: moved past the threshold
+	to           int  // dragReorder: the index the item would take
 	horizontal   bool // dragThumb: the horizontal scrollbar
 
 	// dragTerm
@@ -304,6 +306,8 @@ func (w *Window) dragMove() {
 		w.termDrag()
 	case dragSlider:
 		w.sliderAt(d.node, false)
+	case dragReorder:
+		w.reorderMove(d)
 	case dragUser:
 		dx, dy := w.ptrX-d.startX, w.ptrY-d.startY
 		if !d.started {
@@ -347,6 +351,8 @@ func (w *Window) dragEnd() bool {
 	case dragSlider:
 		w.sliderAt(d.node, true)
 		return false
+	case dragReorder:
+		return w.reorderEnd(d)
 	case dragUser:
 		if d.started {
 			w.emitDrag(&d, DragEnd)
@@ -467,6 +473,7 @@ func (w *Window) press(b uint32) {
 			w.setFocus(w.listFocus(l))
 		}
 		w.setPressed(t)
+		w.maybeReorder()
 		return
 	case roleSlider:
 		w.setFocus(t)
@@ -501,6 +508,7 @@ func (w *Window) press(b uint32) {
 	if t.el.draggable && t.el.id != "" {
 		w.drag = dragState{kind: dragUser, node: t, startX: w.ptrX, startY: w.ptrY}
 	}
+	w.maybeReorder()
 }
 
 // publishSelection makes an input's selection the primary selection
@@ -698,7 +706,7 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 		}
 		return
 	}
-	if b == ButtonLeft && w.controlClick(n) {
+	if b == ButtonLeft && w.controlClick(n) || w.tabClick(n, b) {
 		return
 	}
 	sc := w.scale

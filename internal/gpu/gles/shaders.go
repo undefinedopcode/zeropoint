@@ -46,7 +46,7 @@ layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aRadii;
 layout(location = 2) in vec4 aFill;
 layout(location = 3) in vec4 aBorder;
-layout(location = 4) in vec4 aParams; // border width, clip radius, segment
+layout(location = 4) in vec4 aParams; // border width, clip radius, segment, fade
 layout(location = 5) in vec4 aClip;
 
 out vec2 vPos;
@@ -90,6 +90,14 @@ void main() {
 		// with radius r - bw, which is what CSS draws.
 		float inner = clamp(0.5 - (d + bw), 0.0, 1.0);
 		color = mix(vBorder, vFill, inner);
+	}
+	if (vParams.w > 0.5) {
+		// Fading out toward a side (right, left, down, up), eased, and
+		// solid for the last fifth so nothing shows at the far edge.
+		vec2 t = clamp((vPos - vRect.xy) / max(vRect.zw, vec2(1.0)), 0.0, 1.0);
+		float f = vParams.w;
+		float a = f < 1.5 ? 1.0 - t.x : f < 2.5 ? t.x : f < 3.5 ? 1.0 - t.y : t.y;
+		color *= smoothstep(0.0, 0.8, a);
 	}
 	fragColor = color * outer * clipAlpha(vPos, vClip, vParams.y);
 }

@@ -68,6 +68,10 @@ type El struct {
 	term        TermEngine
 	scrollX     bool // Scroll: which ways it scrolls
 	scrollY     bool
+	reorder     bool    // Reorderable
+	selectAs    string  // a Select: the ID its Selected events carry
+	fadePx      float32 // Scroll: edge fades this wide (logical px)
+	fadeColor   Color
 	// Controls (controls.go).
 	on       bool     // Checkbox, Switch, a chosen radio option
 	options  []Option // Select
@@ -97,6 +101,9 @@ const (
 	roleStep // a NumberInput's step button
 	roleList
 	roleListItem
+	roleTabs
+	roleTab
+	roleTabClose
 )
 
 func box(column bool, kids []*El) *El {

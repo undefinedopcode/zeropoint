@@ -177,6 +177,9 @@ func selectMenu(e *El) *El {
 			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) }).
 			widget("menu-item", "select-option")
 		row.role, row.optOf, row.optValue = roleOption, e.id, o.Value
+		if e.selectAs != "" {
+			row.optOf = e.selectAs
+		}
 		menu.Kids(row)
 	}
 	return menu.widget("select-menu")
@@ -552,6 +555,9 @@ func (w *Window) sliderAt(n *node, final bool) {
 func (n *node) syncControl(e *El) {
 	if e.num != nil && n.numSet && e.num.value != n.numFrom {
 		n.numSet = false // the app has answered
+	}
+	if e.reorder {
+		n.syncReorder(e)
 	}
 	if e.role == roleList && n.listSet && e.optValue != n.listFrom {
 		n.listSet = false

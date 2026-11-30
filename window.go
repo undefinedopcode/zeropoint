@@ -90,17 +90,18 @@ type Window struct {
 	sentH       float32
 	sentSize    bool
 
-	focus      *node
-	lastScope  *node // the focus trap last seen, to notice new ones
-	drag       dragState
-	blinkStart time.Time // caret blink phase origin: reset on activity
-	wakeAt     time.Time // redraw then (caret blink), if set
-	overlays   []overlay // popovers and the tooltip, as painted last frame
-	tip        tooltipState
-	fling      flingState // the touchpad gesture in progress
-	flung      *node      // the scroll container moving kinetically
-	primary    string     // what this window last made the primary selection
-	imeIn      bool       // the input method serves this window
+	focus       *node
+	lastScope   *node // the focus trap last seen, to notice new ones
+	drag        dragState
+	blinkStart  time.Time // caret blink phase origin: reset on activity
+	wakeAt      time.Time // redraw then (caret blink), if set
+	overlays    []overlay // popovers and the tooltip, as painted last frame
+	tabsChanged bool      // a new tree: check tab strips' active tabs
+	tip         tooltipState
+	fling       flingState // the touchpad gesture in progress
+	flung       *node      // the scroll container moving kinetically
+	primary     string     // what this window last made the primary selection
+	imeIn       bool       // the input method serves this window
 	// Popups: popovers in their own surfaces (see popup.go).
 	popups          map[*node]*popupSurf
 	popupWant       map[*node]popupWant
@@ -402,6 +403,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.treeDirty, w.styleDirty = false, true
 		w.fixFocus()
 		w.focusChosen()
+		w.tabsChanged = true
 	}
 	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w}
 	w.wakeAt = time.Time{}
@@ -443,6 +445,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame
 
+	w.revealTabs()
 	in := [4]int{0, 0, surfW, surfH}
 	if w.floating() {
 		in = [4]int{m - resizeBand, m - resizeBand, w.width + 2*resizeBand, w.height + 2*resizeBand}

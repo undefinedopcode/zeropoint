@@ -166,5 +166,14 @@ func (e *El) ScrollAxes(x, y bool) *El {
 	return e
 }
 
+// EdgeFade fades a Scroll's content out over px at each edge with more
+// content beyond it, into c (the background behind the Scroll), so the
+// cut-off reads as "more this way". The fade grows in over the first px
+// of scrolling.
+func (e *El) EdgeFade(px float32, c Color) *El {
+	e.fadePx, e.fadeColor = px, c
+	return e
+}
+
 // Placeholder is shown, dimmed, while a TextInput is empty.
 func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }

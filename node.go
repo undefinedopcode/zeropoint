@@ -61,8 +61,17 @@ type node struct {
 	// ListView: a selection made ahead of the app's answer.
 	listSel, listFrom string
 	listSet           bool
-	textX             float32 // physical x of the text origin (before scrolling)
-	textY             float32 // and y of its first line's top
+	// Reorderable: an item's drag offset (physical px), whether it's the
+	// one being dragged; a container's dropped positions, until the app
+	// answers.
+	rdx, rdy    floatAnim
+	rdxP, rdyP  float32 // the offsets abs was painted with
+	tabShown    string  // TabStrip: the active tab last scrolled to
+	lifted      bool
+	settle      map[string]float32
+	settleOrder []string
+	textX       float32 // physical x of the text origin (before scrolling)
+	textY       float32 // and y of its first line's top
 }
 
 // ----------------------------------------------------------- reconcile --
@@ -385,6 +394,8 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 	running = n.tx.step(now) || running
 	running = n.ty.step(now) || running
 	running = n.scale.step(now) || running
+	running = n.rdx.step(now) || running
+	running = n.rdy.step(now) || running
 	if n.el.role == roleScroll {
 		running = n.kinetic(now) || running
 		running = n.sx.step(now) || running
@@ -545,8 +556,8 @@ func (n *node) paint(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	lay := n.ln.Layout
 	sc := c.scale
-	r := render.Rect{X: ox + lay.X + n.tx.cur*sc, Y: oy + lay.Y + n.ty.cur*sc, W: lay.W, H: lay.H}
-	n.abs = r
+	r := render.Rect{X: ox + lay.X + n.tx.cur*sc + n.rdx.cur, Y: oy + lay.Y + n.ty.cur*sc + n.rdy.cur, W: lay.W, H: lay.H}
+	n.abs, n.rdxP, n.rdyP = r, n.rdx.cur, n.rdy.cur
 	if n.style.Hidden {
 		return
 	}
@@ -642,10 +653,19 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		n.measureScroll(r, sc)
 		kx, ky = r.X-float32(math.Round(float64(n.sx.cur))), r.Y-float32(math.Round(float64(n.sy.cur)))
 	}
+	var lifted *node
 	for _, k := range n.kids {
+		if k.lifted {
+			lifted = k // over its siblings
+			continue
+		}
 		k.paint(l, c, kx, ky, op)
 	}
+	if lifted != nil {
+		lifted.paint(l, c, kx, ky, op)
+	}
 	if n.el.role == roleScroll {
+		n.paintEdgeFades(l, c, r, op)
 		n.paintScrollbar(l, c, r, op)
 	}
 	if clip {
@@ -694,6 +714,27 @@ const (
 	scrollbarInset = 2
 	thumbMin       = 24
 )
+
+// paintEdgeFades draws a Scroll's EdgeFades over its content.
+func (n *node) paintEdgeFades(l *render.List, c *frameCtx, r render.Rect, op float32) {
+	px := n.el.fadePx * c.scale
+	if px <= 0 {
+		return
+	}
+	col := n.el.fadeColor.r()
+	edge := func(hidden float32, rect render.Rect, f render.Fade) {
+		if a := min(1, hidden/px); a > 0.01 {
+			l.AddQuad(render.Quad{Rect: rect, Fill: col, Opacity: op * a, Fade: f})
+		}
+	}
+	// Each reaches a pixel past its edge (the clip trims it), so content
+	// can't show through the antialiased rim.
+	w, h, e := min(px, r.W/2), min(px, r.H/2), c.scale
+	edge(n.sx.cur, render.Rect{X: r.X - e, Y: r.Y, W: w + e, H: r.H}, render.FadeRight)
+	edge(n.contentW-n.viewW-n.sx.cur, render.Rect{X: r.X + r.W - w, Y: r.Y, W: w + e, H: r.H}, render.FadeLeft)
+	edge(n.sy.cur, render.Rect{X: r.X, Y: r.Y - e, W: r.W, H: h + e}, render.FadeDown)
+	edge(n.contentH-n.viewH-n.sy.cur, render.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h + e}, render.FadeUp)
+}
 
 func (n *node) paintScrollbar(l *render.List, c *frameCtx, r render.Rect, op float32) {
 	n.thumb, n.thumbX = render.Rect{}, render.Rect{}
