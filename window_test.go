@@ -1050,3 +1050,97 @@ func TestScrollContentFitsWidth(t *testing.T) {
 		t.Fatalf("ellipsis text is %v wide", tt.ln.Layout.W)
 	}
 }
+
+func TestScaleTransform(t *testing.T) {
+	h := newHarness(t, Col(Col(Text("hi")).ID("box").W(Px(100)).H(Px(50)).Bg(Hex("#ff0000")).Scale(0.5)).Padding(10))
+	b := h.node("box")
+	var q *render.Quad
+	for i := range h.w.list.Quads {
+		if h.w.list.Quads[i].Fill.R == 1 && h.w.list.Quads[i].Fill.G == 0 {
+			q = &h.w.list.Quads[i]
+		}
+	}
+	if q == nil {
+		t.Fatal("no box quad")
+	}
+	cx, cy := b.abs.X+b.abs.W/2, b.abs.Y+b.abs.H/2
+	if q.Rect.W != b.abs.W/2 || q.Rect.X+q.Rect.W/2 != cx || q.Rect.Y+q.Rect.H/2 != cy {
+		t.Fatalf("scaled quad %+v, box %+v", q.Rect, b.abs)
+	}
+	n := 0
+	for _, g := range h.w.list.Glyphs {
+		if g.Rect.Y+g.Rect.H < b.abs.Y || g.Rect.Y > b.abs.Y+b.abs.H {
+			continue // the title bar's
+		}
+		n++
+		if g.Rect.X < q.Rect.X || g.Rect.X+g.Rect.W > q.Rect.X+q.Rect.W {
+			t.Fatalf("glyph %+v outside the scaled box %+v", g.Rect, q.Rect)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d glyphs in the box, want 2", n)
+	}
+}
+
+func TestLayoutTransition(t *testing.T) {
+	ui := func(open bool) *El {
+		w := float32(0)
+		if open {
+			w = 200
+		}
+		return Row(
+			Col(Text("a long sidebar title that wraps")).ID("side").W(Px(w)).Shrink(0).Clip().
+				LayoutTransition(200*time.Millisecond),
+			Col().ID("main").Grow(1),
+		).W(Px(600)).H(Px(100))
+	}
+	h := newHarness(t, ui(true))
+	side, main := h.node("side"), h.node("main")
+	if side.ln.Layout.W != 200 || main.ln.Layout.X != 200 {
+		t.Fatalf("open: side %v wide, main at %v", side.ln.Layout.W, main.ln.Layout.X)
+	}
+	h.w.content, h.w.treeDirty = ui(false), true
+	h.paint() // the change: starts the transition
+	h.now = h.now.Add(100 * time.Millisecond)
+	h.paint()
+	mid := side.ln.Layout.W
+	if mid <= 0 || mid >= 200 || main.ln.Layout.X != mid {
+		t.Fatalf("halfway: side %v wide, main at %v", mid, main.ln.Layout.X)
+	}
+	if !h.w.animating {
+		t.Fatal("not animating halfway")
+	}
+	h.frame()
+	if side.ln.Layout.W != 0 || main.ln.Layout.X != 0 || h.w.animating {
+		t.Fatalf("closed: side %v wide, main at %v, animating %v", side.ln.Layout.W, main.ln.Layout.X, h.w.animating)
+	}
+	// Without LayoutTransition sizes change at once; units that differ
+	// don't animate either.
+	h.show(Row(Col().ID("p").W(Px(50)).LayoutTransition(time.Second)).W(Px(600)))
+	h.w.content, h.w.treeDirty = Row(Col().ID("p").W(Pct(50)).LayoutTransition(time.Second)).W(Px(600)), true
+	h.paint()
+	if p := h.node("p"); p.ln.Layout.W != 300 {
+		t.Fatalf("Px to Pct: %v wide, want 300 at once", p.ln.Layout.W)
+	}
+}
+
+// A Scroll inside a clipped, width-animated slot still scrolls when its
+// column fills the slot.
+func TestScrollInSlot(t *testing.T) {
+	items := []*El{}
+	for range 20 {
+		items = append(items, Col().H(Px(40)).Shrink(0))
+	}
+	side := Col(Text("hdr"), Scroll(Col(items...)).ID("sc").Grow(1)).W(Px(250)).Shrink(0).Grow(1).Basis(Px(0))
+	h := newHarness(t, Row(Col(side).W(Px(250)).Shrink(0).Clip().LayoutTransition(100*time.Millisecond)))
+	sc := h.node("sc")
+	if sc.viewH >= sc.contentH {
+		t.Fatalf("view %v, content %v: nothing to scroll", sc.viewH, sc.contentH)
+	}
+	h.at(100, 300)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, X: 100, Y: 300, ScrollY: 120})
+	h.frame()
+	if sc.sy.cur <= 0 {
+		t.Fatalf("wheel didn't scroll: sy %v", sc.sy.cur)
+	}
+}

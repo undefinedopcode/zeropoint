@@ -290,8 +290,17 @@ fade-in can be partly over by the time the compositor places its popup.
 - [x] `Scroll` scrolls vertically by default and its content is exactly the
   view's width (so text wraps to it); `ScrollAxes(true, true)` brings back
   sideways scrolling for wide content such as terminal output.
-- [ ] Transitions on layout properties (smooth resizes of panels),
-  enter/exit animations for modals (fade + scale)
+- [x] Layout transitions: `LayoutTransition(d)` animates W/H, min/max
+  sizes, Gap and Grow. The style values animate (between values of one
+  unit), not the resolved boxes, so window resizes never lag; each
+  animated frame lays out again, with transitions stepped before layout.
+  The demo's ◧ button slides the sidebar out this way.
+- [x] `Scale(k)`: an element and its subtree drawn scaled about the centre
+  (primitives added while painting it are scaled afterwards: rects, radii,
+  borders, blurs, clips). Paint-only: hit testing keeps the unscaled
+  boxes. Modals now fade and grow in (0.96 → 1) and shrink out. Glyphs
+  are sampled bilinearly, which at whole-pixel placement is the texel
+  exactly, so scaled text stays smooth mid-transition.
 - [ ] Group opacity and backdrop blur via offscreen layers (needs a render
   target in the backend)
 - [ ] Text: color emoji (bitmap/COLR glyphs), RTL caret and selection

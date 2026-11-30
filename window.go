@@ -371,15 +371,20 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		uiFont = "sans-serif"
 	}
 	ctx.rootIn = inherited{fg: w.theme.Text, font: uiFont, size: w.theme.FontSize}
-	ctx.relayout = w.styleDirty
 	if w.styleDirty {
 		w.tree.restyle(ctx, ctx.rootIn)
+	}
+	// Transitions step before layout, so animated sizes are laid out in
+	// the frame they take effect.
+	var relayout bool
+	w.animating = w.tree.animate(now, &relayout)
+	ctx.relayout = w.styleDirty || relayout
+	if ctx.relayout {
 		root := w.tree.buildLayout(ctx, false)
 		root.Style.Size = [2]layout.Dimension{layout.Length(float32(bufW)), layout.Length(float32(bufH))}
 		layout.Compute(root, float32(bufW), float32(bufH))
 		w.styleDirty = false
 	}
-	w.animating = w.tree.animate(now)
 
 	a.text.BeginFrame()
 	w.list.Reset()

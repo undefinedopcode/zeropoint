@@ -68,6 +68,11 @@ func Px(v float32) Dim { return Dim{layout.DimLength, v} }
 // Pct is a percentage (0..100) of the parent's size.
 func Pct(v float32) Dim { return Dim{layout.DimPercent, v / 100} }
 
+// layoutDims are the animatable sizes, in a fixed order.
+func (s *Style) layoutDims() [6]*Dim {
+	return [6]*Dim{&s.Width, &s.Height, &s.MinW, &s.MinH, &s.MaxW, &s.MaxH}
+}
+
 func (d Dim) layout(scale float32) layout.Dimension {
 	if d.kind == layout.DimLength {
 		return layout.Length(d.v * scale)
@@ -187,6 +192,7 @@ type Style struct {
 	Opacity     float32 // 1 is opaque; elements start at 1
 	TranslateX  float32 // offsets from the laid-out position
 	TranslateY  float32
+	Scale       float32 // drawn scaled about the centre; 1 is natural size
 
 	// Text, inherited by descendants when unset (zero).
 	Foreground Color
@@ -205,9 +211,15 @@ type Style struct {
 	// and Translate changes (from hover, active, focus, Enter or a new
 	// tree) over this duration.
 	Transition time.Duration
+	// LayoutTransition animates changes to W, H, MinW, MinH, MaxW, MaxH,
+	// Gap and Grow, laying out again each frame so the element and its
+	// neighbours move smoothly. A size animates only between values of the
+	// same unit (Px to Px, Pct to Pct); others change at once. The window
+	// resizing doesn't animate anything: only the style values do.
+	LayoutTransition time.Duration
 }
 
-func newStyle() Style { return Style{Shrink: 1, Opacity: 1, Align: Stretch} }
+func newStyle() Style { return Style{Shrink: 1, Opacity: 1, Scale: 1, Align: Stretch} }
 
 func align(a Alignment) layout.Align {
 	switch a {

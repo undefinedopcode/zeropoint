@@ -149,6 +149,11 @@ func (e *El) Inert(on bool) *El { e.style.Inert = on; return e }
 
 // Translate offsets the element (and its children) from where layout put
 // it, without affecting layout. It animates with Transition.
+// Scale draws the element (and its children) scaled about its centre,
+// without changing its layout. Hit testing uses the unscaled boxes, so
+// it's for transitions (a dialog growing in), not for resting states.
+func (e *El) Scale(k float32) *El { e.style.Scale = k; return e }
+
 func (e *El) Translate(x, y float32) *El { e.style.TranslateX, e.style.TranslateY = x, y; return e }
 
 // Self aligns the element within its parent's cell, overriding the
@@ -192,6 +197,11 @@ func (e *El) Ellipsis() *El { e.style.NoWrap, e.style.Ellipsis = true, true; ret
 // MaxLines wraps text to at most n lines, the last ending in "…" if cut.
 func (e *El) MaxLines(n int) *El             { e.style.MaxLines, e.style.Ellipsis = n, true; return e }
 func (e *El) Transition(d time.Duration) *El { e.style.Transition = d; return e }
+
+// LayoutTransition animates changes to the element's size, gap and grow
+// over d (see Style.LayoutTransition): a panel whose W changes slides open
+// or closed, its neighbours following.
+func (e *El) LayoutTransition(d time.Duration) *El { e.style.LayoutTransition = d; return e }
 
 // Cursor sets the pointer shape over the element.
 func (e *El) Cursor(c Cursor) *El { e.style.Cursor, e.style.CursorOn = c, true; return e }

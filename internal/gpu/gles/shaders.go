@@ -150,13 +150,14 @@ layout(location = 3) in vec4 aClip;
 layout(location = 4) in vec4 aParams; // clip radius
 
 out vec2 vPos, vUV;
-flat out vec4 vColor, vClip, vParams;
+flat out vec4 vColor, vClip, vParams, vCell;
 
 void main() {
 	vec2 c = corner();
 	vec2 p = aRect.xy + c * aRect.zw;
 	vPos = p;
 	vUV = aUV.xy + c * aUV.zw;
+	vCell = vec4(aUV.xy, aUV.xy + aUV.zw - 1.0);
 	vColor = aColor; vClip = aClip; vParams = aParams;
 	gl_Position = toClip(p);
 }
@@ -169,8 +170,25 @@ uniform sampler2D uAtlas;
 // for the framebuffer's alpha.
 uniform int uChannel;
 in vec2 vPos, vUV;
-flat in vec4 vColor, vClip, vParams;
+flat in vec4 vColor, vClip, vParams, vCell;
 out vec4 fragColor;
+
+// texel reads the glyph's own atlas cell, clamped so neighbours don't
+// bleed in.
+vec4 texel(vec2 t) { return texelFetch(uAtlas, ivec2(clamp(t, vCell.xy, vCell.zw)), 0); }
+
+// sample filters bilinearly. Glyphs are normally placed on whole pixels,
+// where each fragment centre is a texel centre and this is that texel
+// exactly; scaled glyphs (a transform mid-transition) come out smooth.
+vec4 sampleGlyph(vec2 uv) {
+	vec2 t = uv - 0.5;
+	vec2 f = fract(t), i = floor(t);
+	if (all(lessThan(abs(f), vec2(1e-3))) || all(greaterThan(f, vec2(1.0 - 1e-3)))) {
+		return texel(floor(uv)); // on a texel centre: skip the filtering
+	}
+	return mix(mix(texel(i), texel(i + vec2(1, 0)), f.x),
+	           mix(texel(i + vec2(0, 1)), texel(i + vec2(1, 1)), f.x), f.y);
+}
 
 // Blending coverage in sRGB space (as the framebuffer does) makes light
 // text on dark backgrounds look thin and grey: half coverage of white on
@@ -181,8 +199,7 @@ out vec4 fragColor;
 const float lightTextGamma = 0.6;
 
 void main() {
-	// Glyphs are placed on whole pixels, so each fragment maps to one texel.
-	vec4 cov4 = texelFetch(uAtlas, ivec2(vUV), 0);
+	vec4 cov4 = sampleGlyph(vUV);
 	vec3 straight = vColor.rgb / max(vColor.a, 1e-4);
 	float luma = dot(straight, vec3(0.2126, 0.7152, 0.0722));
 	cov4 = pow(cov4, vec4(mix(1.0, lightTextGamma, luma)));

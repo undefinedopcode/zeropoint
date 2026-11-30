@@ -29,6 +29,9 @@ type node struct {
 	bg, border, fg colorAnim
 	opacity        floatAnim
 	tx, ty         floatAnim
+	scale          floatAnim
+	lay            [6]dimAnim // Style.layoutDims, animated
+	gap, grow      floatAnim
 
 	// Split.
 	ratio, elRatio float32
@@ -149,6 +152,28 @@ type floatAnim struct {
 	init          bool
 }
 
+// dimAnim animates a length while its unit stays the same.
+type dimAnim struct {
+	kind layout.DimKind
+	a    floatAnim
+}
+
+func (d *dimAnim) target(v Dim, dur time.Duration, now time.Time) {
+	if v.kind != d.kind || v.kind == layout.DimAuto || !d.a.init {
+		d.kind = v.kind
+		d.a.jump(v.v)
+		return
+	}
+	d.a.target(v.v, dur, now)
+}
+
+// moved steps a; it reports whether the value changed.
+func moved(a *floatAnim, now time.Time) bool {
+	before := a.cur
+	a.step(now)
+	return a.cur != before
+}
+
 func (a *floatAnim) target(v float32, d time.Duration, now time.Time) {
 	if !a.init || d <= 0 {
 		a.from, a.to, a.cur, a.init, a.dur = v, v, v, true, 0
@@ -248,6 +273,12 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.opacity.target(e.Opacity, 0, c.now)
 		n.tx.target(e.TranslateX, 0, c.now)
 		n.ty.target(e.TranslateY, 0, c.now)
+		n.scale.target(e.Scale, 0, c.now)
+		for i, d := range e.layoutDims() {
+			n.lay[i].target(*d, 0, c.now)
+		}
+		n.gap.target(e.Gap, 0, c.now)
+		n.grow.target(e.Grow, 0, c.now)
 	}
 	n.fresh = false
 	n.bg.target(s.Background, s.Transition, c.now)
@@ -256,6 +287,12 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	n.opacity.target(s.Opacity, s.Transition, c.now)
 	n.tx.target(s.TranslateX, s.Transition, c.now)
 	n.ty.target(s.TranslateY, s.Transition, c.now)
+	n.scale.target(s.Scale, s.Transition, c.now)
+	for i, d := range s.layoutDims() {
+		n.lay[i].target(*d, s.LayoutTransition, c.now)
+	}
+	n.gap.target(s.Gap, s.LayoutTransition, c.now)
+	n.grow.target(s.Grow, s.LayoutTransition, c.now)
 
 	switch n.el.role {
 	case roleSplit:
@@ -295,13 +332,31 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 }
 
 // animate advances transitions; it reports whether any are running.
-func (n *node) animate(now time.Time) bool {
-	running := n.bg.step(now)
+// animate advances transitions; it reports whether any are running, and
+// sets *relayout if a layout value changed.
+func (n *node) animate(now time.Time, relayout *bool) bool {
+	running := false
+	if n.style.LayoutTransition > 0 || n.grow.cur != n.grow.to || n.gap.cur != n.gap.to {
+		for i := range n.lay {
+			if moved(&n.lay[i].a, now) {
+				*relayout = true
+			}
+			running = running || n.lay[i].a.cur != n.lay[i].a.to
+		}
+		for _, a := range []*floatAnim{&n.gap, &n.grow} {
+			if moved(a, now) {
+				*relayout = true
+			}
+			running = running || a.cur != a.to
+		}
+	}
+	running = n.bg.step(now) || running
 	running = n.border.step(now) || running
 	running = n.fg.step(now) || running
 	running = n.opacity.step(now) || running
 	running = n.tx.step(now) || running
 	running = n.ty.step(now) || running
+	running = n.scale.step(now) || running
 	if n.el.role == roleScroll {
 		running = n.kinetic(now) || running
 		running = n.sx.step(now) || running
@@ -309,10 +364,10 @@ func (n *node) animate(now time.Time) bool {
 		running = n.barAlpha.step(now) || running
 	}
 	for _, k := range n.kids {
-		running = k.animate(now) || running
+		running = k.animate(now, relayout) || running
 	}
 	if n.pop != nil {
-		running = n.pop.animate(now) || running
+		running = n.pop.animate(now, relayout) || running
 	}
 	return running
 }
@@ -321,7 +376,16 @@ func (n *node) animate(now time.Time) bool {
 
 func (n *node) buildLayout(c *frameCtx, inStack bool) *layout.Node {
 	scale := c.scale
-	ln := &layout.Node{Style: n.style.layout(scale)}
+	st := &n.style
+	if st.LayoutTransition > 0 { // lay out at the animated values
+		cur := n.style
+		for i, d := range cur.layoutDims() {
+			*d = Dim{n.lay[i].kind, n.lay[i].a.cur}
+		}
+		cur.Gap, cur.Grow = n.gap.cur, n.grow.cur
+		st = &cur
+	}
+	ln := &layout.Node{Style: st.layout(scale)}
 	if inStack {
 		ln.Style.Column, ln.Style.Row = layout.Placement{Start: 1}, layout.Placement{Start: 1}
 		// As CSS's min-width/min-height: 0, so the stack's single 1fr
@@ -439,6 +503,18 @@ func scaled(r [4]float32, s float32) render.Radii {
 }
 
 func (n *node) paint(l *render.List, c *frameCtx, ox, oy, opacity float32) {
+	k := n.scale.cur
+	if k == 1 || k <= 0 {
+		n.paintBox(l, c, ox, oy, opacity)
+		return
+	}
+	m := l.Mark()
+	n.paintBox(l, c, ox, oy, opacity)
+	r := n.abs
+	l.ScaleSince(m, r.X+r.W/2, r.Y+r.H/2, k)
+}
+
+func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	lay := n.ln.Layout
 	sc := c.scale
 	r := render.Rect{X: ox + lay.X + n.tx.cur*sc, Y: oy + lay.Y + n.ty.cur*sc, W: lay.W, H: lay.H}

@@ -179,7 +179,8 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 		}
 		r := w.tip.root
 		r.restyle(c, c.rootIn)
-		w.animating = r.animate(now) || w.animating
+		var relayout bool // laid out every frame anyway
+		w.animating = r.animate(now, &relayout) || w.animating
 		layoutOverlay(r, c, bounds.W, bounds.H)
 		lay := r.ln.Layout
 		x, y := placeOverlay(t.anchor.abs, lay.W, lay.H, SideBelow, gap+2*c.scale, true, bounds)

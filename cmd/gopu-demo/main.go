@@ -28,6 +28,7 @@ type state struct {
 	splitV    bool
 	modalOpen bool
 	menuOpen  bool
+	hideSide  bool
 	draft     string
 	notes     string
 }
@@ -73,6 +74,19 @@ func sidebar(s *state) *gopu.El {
 	).W(gopu.Px(250)).Shrink(0).Padding(10).Gap(6).Bg(t.Titlebar.Mix(t.Window, 0.5))
 }
 
+// sidebarSlot reveals the sidebar: its width animates, and the sidebar
+// keeps its own width inside it, so it slides rather than reflowing.
+func sidebarSlot(s *state) *gopu.El {
+	w := float32(250)
+	if s.hideSide {
+		w = 0
+	}
+	// The sidebar fills the slot's height (rather than growing to fit its
+	// cards), so its list scrolls.
+	return gopu.Col(sidebar(s).Grow(1).Basis(gopu.Px(0))).W(gopu.Px(w)).Shrink(0).Clip().Align(gopu.End).
+		LayoutTransition(220 * time.Millisecond)
+}
+
 func toolbar(s *state) *gopu.El {
 	menu := gopu.Menu(t,
 		gopu.MenuItem(t, "new-tab", "New tab…", "Ctrl+T"),
@@ -83,6 +97,7 @@ func toolbar(s *state) *gopu.El {
 	)
 	return gopu.Row(
 		gopu.IconButton(t, "menu", "☰").Tooltip("Menu").Popover(s.menuOpen, menu),
+		gopu.IconButton(t, "toggle-sidebar", "◧").Tooltip("Toggle sidebar"),
 		gopu.IconButton(t, "new-tab", "+").Tooltip("New tab"),
 		gopu.IconButton(t, "split-v", "◫").Tooltip("Split vertically"),
 		gopu.IconButton(t, "split-h", "⊟").Tooltip("Split horizontally"),
@@ -144,7 +159,7 @@ func view(s *state) *gopu.El {
 		gopu.Text(s.lastEvent).Size(12).Fg(t.TextDim),
 	).Padding(4, 12).Shrink(0).Bg(t.Titlebar)
 	main := gopu.Col(
-		gopu.Row(sidebar(s), panes.Grow(1).Padding(8)).Grow(1).Basis(gopu.Px(0)),
+		gopu.Row(sidebarSlot(s), panes.Grow(1).Padding(8)).Grow(1).Basis(gopu.Px(0)),
 		status,
 	)
 	return gopu.Stack(main, gopu.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
@@ -197,6 +212,8 @@ func main() {
 					s.menuOpen = !s.menuOpen
 				case ev.ID == "quit":
 					win.Close()
+				case ev.ID == "toggle-sidebar":
+					s.hideSide = !s.hideSide
 				case ev.ID == "new-tab":
 					s.modalOpen = true
 				case ev.ID == "cancel" || ev.ID == "modal-backdrop":

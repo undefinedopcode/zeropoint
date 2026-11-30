@@ -108,6 +108,47 @@ func (l *List) Reset() {
 }
 
 // Translate moves everything in the list by (dx, dy).
+// Mark is a position in a list: what has been added so far.
+type Mark struct{ quads, shadows, glyphs int }
+
+// Mark returns the list's current position.
+func (l *List) Mark() Mark { return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs)} }
+
+// ScaleSince scales everything added after m by k about (cx, cy): rects,
+// radii, borders, blurs and clips.
+func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
+	sr := func(r *Rect) {
+		r.X, r.Y = cx+(r.X-cx)*k, cy+(r.Y-cy)*k
+		r.W, r.H = r.W*k, r.H*k
+	}
+	sc := func(c *Clip) {
+		if c.Rect.W < 1e6 { // the unbounded clip stays unbounded
+			sr(&c.Rect)
+		}
+		c.Radius *= k
+	}
+	for i := m.quads; i < len(l.Quads); i++ {
+		q := &l.Quads[i]
+		sr(&q.Rect)
+		sc(&q.Clip)
+		for j := range q.Radii {
+			q.Radii[j] *= k
+		}
+		q.BorderWidth *= k
+	}
+	for i := m.shadows; i < len(l.Shadows); i++ {
+		sh := &l.Shadows[i]
+		sr(&sh.Rect)
+		sc(&sh.Clip)
+		sh.Radius *= k
+		sh.Sigma *= k
+	}
+	for i := m.glyphs; i < len(l.Glyphs); i++ {
+		sr(&l.Glyphs[i].Rect)
+		sc(&l.Glyphs[i].Clip)
+	}
+}
+
 func (l *List) Translate(dx, dy float32) {
 	mv := func(r *Rect) { r.X, r.Y = r.X+dx, r.Y+dy }
 	for i := range l.Quads {

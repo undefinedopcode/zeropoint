@@ -83,19 +83,19 @@ func Stack(kids ...*El) *El {
 }
 
 // Modal is a dialog over a dimmed backdrop, for the last layer of a
-// Stack. Keep it in the tree and toggle open, so it fades and slides in
-// and out. Clicks on the backdrop are reported as Click{ID: id} (to close
+// Stack. Keep it in the tree and toggle open, so it fades and grows in,
+// and fades and shrinks out. Clicks on the backdrop are reported as Click{ID: id} (to close
 // it); keyboard focus stays inside the dialog while it's open.
 func Modal(t *Theme, id string, open bool, dialog *El) *El {
 	const d = 180 * time.Millisecond
-	ty, op := float32(0), float32(1)
+	ty, op, k := float32(0), float32(1), float32(1)
 	if !open {
-		ty, op = 14, 0
+		ty, op, k = 8, 0, 0.96
 	}
 	box := Col(dialog).Bg(t.Surface).Border(1, t.Border).Radius(12).Padding(20).Gap(12).
 		Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)}).
-		BlockClicks().TrapFocus(open).Translate(0, ty).Transition(d).
-		Enter(func(s *Style) { s.TranslateY = 14 })
+		BlockClicks().TrapFocus(open).Translate(0, ty).Scale(k).Transition(d).
+		Enter(func(s *Style) { s.TranslateY, s.Scale = 8, 0.96 })
 	return Col(box).ID(id).Justify(Center).Align(Center).
 		Bg(Hex("#000000").WithAlpha(0.45)).Opacity(op).Inert(!open).Transition(d).
 		Enter(func(s *Style) { s.Opacity = 0 })
