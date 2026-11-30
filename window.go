@@ -66,7 +66,9 @@ type Window struct {
 	hasPending    bool
 	title         string
 	titleDirty    bool
-	attention     bool // RequestAttention was called
+	attention     bool     // RequestAttention was called
+	captureIDs    []string // Capture: wanted (under mu)
+	capturing     []string // to read back after the next frame
 	closing       bool
 
 	// Event loop state.
@@ -237,6 +239,11 @@ func (w *Window) sync() bool {
 	root, has, title, titleDirty, closing := w.pending, w.hasPending, w.title, w.titleDirty, w.closing
 	attention := w.attention
 	w.attention = false
+	if len(w.captureIDs) > 0 {
+		w.capturing = append(w.capturing, w.captureIDs...)
+		w.captureIDs = nil
+		w.dirty = true
+	}
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
 	w.hasPending, w.titleDirty, w.sheetDirty = false, false, false
 	w.mu.Unlock()
@@ -520,6 +527,7 @@ func (w *Window) render() error {
 		}
 	}
 	a.renderer.Draw(&w.list, &a.text.Atlas, f.BufferW, f.BufferH)
+	w.capture(f.BufferW, f.BufferH, scaleOf(f), a.renderer.ReadPixels)
 	if err := w.native.Present(); err != nil {
 		return err
 	}

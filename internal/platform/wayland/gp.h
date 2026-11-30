@@ -100,6 +100,7 @@ int gp_has_decorations(gp_display *d);
 // primary selects the primary selection (middle-click paste) instead.
 void gp_set_clipboard(gp_display *d, int primary, const char *text, int len);
 char *gp_get_clipboard(gp_display *d, int primary, int *len);
+void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len);
 int gp_has_primary_selection(gp_display *d);
 
 // Text input (IME). gp_text_input_set enables the input method for a

@@ -81,6 +81,18 @@ func (d *Display) SetClipboard(text string, primary bool) {
 	C.free(unsafe.Pointer(cs))
 }
 
+// SetClipboardData puts data of type mime on the clipboard.
+func (d *Display) SetClipboardData(mime string, data []byte) {
+	cm := C.CString(mime)
+	defer C.free(unsafe.Pointer(cm))
+	var p *C.char
+	if len(data) > 0 {
+		p = (*C.char)(C.CBytes(data))
+		defer C.free(unsafe.Pointer(p))
+	}
+	C.gp_set_clipboard_data(d.d, cm, p, C.int(len(data)))
+}
+
 // Clipboard is the clipboard's (or primary selection's) text, if any. It
 // may block briefly while another application sends it.
 func (d *Display) Clipboard(primary bool) (string, bool) {

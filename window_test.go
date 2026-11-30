@@ -20,6 +20,8 @@ type fakeSys struct {
 	mods      uint32
 	clipboard string
 	primary   string
+	dataMime  string
+	data      []byte
 }
 
 func (f *fakeSys) Wake()        {}
@@ -30,6 +32,9 @@ func (f *fakeSys) SetClipboard(s string, primary bool) {
 	} else {
 		f.clipboard = s
 	}
+}
+func (f *fakeSys) SetClipboardData(mime string, data []byte) {
+	f.dataMime, f.data = mime, data
 }
 func (f *fakeSys) Clipboard(primary bool) (string, bool) {
 	if primary {
@@ -1346,5 +1351,40 @@ func TestRequestAttention(t *testing.T) {
 	h.w.sync()
 	if h.native.attention != 1 {
 		t.Fatalf("attention asked %d times", h.native.attention)
+	}
+}
+
+func TestCapture(t *testing.T) {
+	h := newHarness(t, Col(Col().ID("panel").W(Px(120)).H(Px(50))).Align(Start))
+	h.frame()
+	h.w.Capture("panel")
+	h.w.Capture("missing")
+	h.w.sync()
+	h.frame()
+	var asked [4]int
+	h.w.capture(800, 600, 1, func(x, y, w, hh, bufH int) []byte {
+		asked = [4]int{x, y, w, hh}
+		return make([]byte, w*hh*4)
+	})
+	c := only[Captured](h.events())
+	if len(c) != 2 || c[0].ID != "panel" || c[0].Image == nil || c[0].Image.Bounds().Dx() != 120 || c[0].Image.Bounds().Dy() != 50 {
+		t.Fatalf("captured %+v", c)
+	}
+	if a := h.node("panel").abs; asked[0] != int(a.X) || asked[1] != int(a.Y) {
+		t.Fatalf("read %v, element at %+v", asked, a)
+	}
+	if c[1].Image != nil {
+		t.Fatal("an image for a missing element")
+	}
+	if len(h.w.capturing) != 0 {
+		t.Fatal("captures kept")
+	}
+	// Clipboard data goes to the system.
+	h.w.app.SetClipboardData("image/png", []byte{1, 2})
+	for _, f := range h.w.app.posted {
+		f()
+	}
+	if h.sys.dataMime != "image/png" || len(h.sys.data) != 2 {
+		t.Fatalf("clipboard %q %v", h.sys.dataMime, h.sys.data)
 	}
 }

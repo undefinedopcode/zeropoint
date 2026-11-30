@@ -699,3 +699,26 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		C.gp_channel(-1)
 	}
 }
+
+// ReadPixels reads back a rectangle of the window's framebuffer (top-left
+// origin, in a buffer bufH pixels high) after Draw, as premultiplied RGBA
+// rows top to bottom.
+func (r *Renderer) ReadPixels(x, y, w, h, bufH int) []byte {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	C.glBindFramebuffer(C.GL_FRAMEBUFFER, 0)
+	C.glPixelStorei(C.GL_PACK_ALIGNMENT, 1)
+	buf := make([]byte, w*h*4)
+	C.glReadPixels(C.GLint(x), C.GLint(bufH-y-h), C.GLsizei(w), C.GLsizei(h), C.GL_RGBA, C.GL_UNSIGNED_BYTE, unsafe.Pointer(&buf[0]))
+	// GL's rows go bottom to top.
+	row := w * 4
+	tmp := make([]byte, row)
+	for i, j := 0, h-1; i < j; i, j = i+1, j-1 {
+		a, b := buf[i*row:(i+1)*row], buf[j*row:(j+1)*row]
+		copy(tmp, a)
+		copy(a, b)
+		copy(b, tmp)
+	}
+	return buf
+}

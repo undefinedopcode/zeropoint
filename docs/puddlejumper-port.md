@@ -86,8 +86,11 @@ fontconfig's list of fixed-pitch families from the text system: small.
   paths (or the text) and taking focus; `DropPaste(false)` leaves them to
   the app (Rex uploads). Dropping themes on the gallery is a `Droppable`
   in the app. Dragging out of the app isn't supported.
-- **Clipboard images**: screenshots go to the clipboard as `image/png`.
-  This is an extra MIME type on the existing clipboard source.
+- **Clipboard images** — **done**. `App.SetClipboardData(mime, data)`
+  offers one type (`image/png`). New public `App.SetClipboard(text)` and
+  `App.Clipboard()`, which is safe from app goroutines. Selections now use
+  the keyboard-enter serial too, so a focused window can set the clipboard
+  before any press. Checked with `wl-paste -t image/png`.
 - **Desktop notifications** — **done** (package `desktop`, godbus).
   `Notify(Notification{App, Icon, Title, Body, Replaces, Actions, Urgency,
   Timeout, DesktopEntry})` returns the ID, `CloseNotification(id)`, and
@@ -113,9 +116,10 @@ fontconfig's list of fixed-pitch families from the text system: small.
   event (W, H: the size to restore) is for the app to save;
   `WindowOptions.Maximized` and `Width`/`Height` restore it. Minimum size
   was already there.
-- **Offscreen capture** for screenshots: read back a rect of the frame
-  (`glReadPixels` after drawing), or re-render a pane into a framebuffer at
-  device resolution.
+- **Offscreen capture** — **done**. `Window.Capture(id)` reads the
+  element's box back after the next frame (`glReadPixels`, rows flipped,
+  premultiplied RGBA) and sends `Captured{ID, Image, Scale}`. Cell-snapped
+  regions are the app's to crop. Checked live: terminal → PNG → clipboard.
 
 ## 3. The terminal widget and Ghostty engine
 

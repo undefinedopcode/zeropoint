@@ -102,6 +102,7 @@ struct gp_display {
 	int ti_pre_begin, ti_pre_end;
 	uint32_t ti_del_before, ti_del_after;
 	char *source_text;
+	char *source_mime; // set: the clipboard is data of this type, not text
 	int source_len;
 
 	struct xkb_context *xkb;
@@ -123,6 +124,7 @@ struct gp_display {
 	double axis_dx, axis_dy;
 	uint32_t axis_time;
 	uint32_t input_serial;   // latest button or key press, for move/resize/menu
+	uint32_t select_serial;  // that, or the keyboard entering: for setting the clipboard
 
 	gp_event *queue;
 	int qhead, qlen, qcap;
@@ -304,7 +306,7 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
 		return;
 	}
 	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		d->input_serial = serial;
+		d->input_serial = d->select_serial = serial;
 	}
 	gp_event *ev = push(d, GP_EV_POINTER_BUTTON, d->pointer_focus);
 	ev->u0 = button;
@@ -403,6 +405,7 @@ static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial, s
 	gp_display *d = data;
 	d->keyboard_focus = window_of(d, s);
 	if (d->keyboard_focus) {
+		d->select_serial = serial;
 		push(d, GP_EV_KEYBOARD_ENTER, d->keyboard_focus);
 	}
 }
@@ -421,7 +424,7 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
 	}
 	int pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
 	if (pressed) {
-		d->input_serial = serial;
+		d->input_serial = d->select_serial = serial;
 	}
 	xkb_keycode_t code = key + 8;
 	gp_event *ev = push(d, GP_EV_KEY, d->keyboard_focus);
@@ -640,6 +643,8 @@ static void clear_source(gp_display *d) {
 	free(d->source_text);
 	d->source_text = NULL;
 	d->source_len = 0;
+	free(d->source_mime);
+	d->source_mime = NULL;
 }
 static void source_cancelled(void *data, struct wl_data_source *s) {
 	gp_display *d = data;
@@ -734,7 +739,7 @@ void gp_set_clipboard(gp_display *d, int primary, const char *text, int len) {
 		for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
 			zwp_primary_selection_source_v1_offer(d->primary_source, text_mimes[i]);
 		}
-		zwp_primary_selection_device_v1_set_selection(d->primary_device, d->primary_source, d->input_serial);
+		zwp_primary_selection_device_v1_set_selection(d->primary_device, d->primary_source, d->select_serial);
 		wl_display_flush(d->display);
 		return;
 	}
@@ -750,7 +755,23 @@ void gp_set_clipboard(gp_display *d, int primary, const char *text, int len) {
 	for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
 		wl_data_source_offer(d->source, text_mimes[i]);
 	}
-	wl_data_device_set_selection(d->data_device, d->source, d->input_serial);
+	wl_data_device_set_selection(d->data_device, d->source, d->select_serial);
+	wl_display_flush(d->display);
+}
+
+// gp_set_clipboard_data puts len bytes of type mime (an image/png, say)
+// on the clipboard.
+void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len) {
+	if (!d->data_device) return;
+	clear_source(d);
+	d->source_text = malloc(len > 0 ? len : 1);
+	memcpy(d->source_text, data, len);
+	d->source_len = len;
+	d->source_mime = strdup(mime);
+	d->source = wl_data_device_manager_create_data_source(d->data_manager);
+	wl_data_source_add_listener(d->source, &source_listener, d);
+	wl_data_source_offer(d->source, mime);
+	wl_data_device_set_selection(d->data_device, d->source, d->select_serial);
 	wl_display_flush(d->display);
 }
 
@@ -792,7 +813,10 @@ char *gp_get_clipboard(gp_display *d, int primary, int *len) {
 	*len = 0;
 	// Ours: no need to ask the compositor.
 	if (primary && d->primary_source) return copy_text(d->primary_text, d->primary_len, len);
-	if (!primary && d->source) return copy_text(d->source_text, d->source_len, len);
+	if (!primary && d->source) {
+		if (d->source_mime) return NULL; // ours, but not text
+		return copy_text(d->source_text, d->source_len, len);
+	}
 	offer_info *info = NULL;
 	if (primary && d->primary_offer) {
 		info = zwp_primary_selection_offer_v1_get_user_data(d->primary_offer);

@@ -71,7 +71,37 @@ type system interface {
 	Wake()
 	Mods() uint32
 	SetClipboard(text string, primary bool)
+	SetClipboardData(mime string, data []byte)
 	Clipboard(primary bool) (string, bool)
+}
+
+// SetClipboard puts text on the clipboard (safe from any goroutine).
+func (a *App) SetClipboard(text string) {
+	a.Post(func() { a.sys.SetClipboard(text, false) })
+}
+
+// SetClipboardData puts data of a MIME type on the clipboard: an image as
+// "image/png", say (safe from any goroutine).
+func (a *App) SetClipboardData(mime string, data []byte) {
+	data = append([]byte(nil), data...)
+	a.Post(func() { a.sys.SetClipboardData(mime, data) })
+}
+
+// Clipboard is the clipboard's text, if it has any. It waits for the event
+// loop (and briefly for another app sending it), so call it from the
+// app's own goroutines, never from a function given to Post.
+func (a *App) Clipboard() (string, bool) {
+	type res struct {
+		s  string
+		ok bool
+	}
+	ch := make(chan res, 1)
+	a.Post(func() {
+		s, ok := a.sys.Clipboard(false)
+		ch <- res{s, ok}
+	})
+	r := <-ch
+	return r.s, r.ok
 }
 
 // NewApp connects to the windowing system. Call it, and Run, from the
