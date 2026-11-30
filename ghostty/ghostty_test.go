@@ -654,3 +654,21 @@ func TestCursorShape(t *testing.T) {
 	waitFor(t, term, &s, "the program's bar", func() bool { return s.Cursor.Style == zp.TermCursorBar })
 	waitFor(t, term, &s, "reset to the default", func() bool { return s.Cursor.Style == zp.TermCursorUnderline })
 }
+
+// Clear empties the history and the screen above the prompt, which
+// moves to the top with the cursor still after it.
+func TestClear(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `i=0; while [ $i -lt 30 ]; do i=$((i+1)); echo line $i; done; printf 'PROMPT$ '; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 10, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "the prompt", func() bool { return strings.Contains(term.Text(), "PROMPT$") })
+	term.Clear()
+	waitFor(t, term, &s, "the clear", func() bool { return term.Text() == "PROMPT$" })
+	if s.Cursor.X != 8 || s.Cursor.Y != 0 || rowText(&s, 0) != "PROMPT$" {
+		t.Fatalf("cursor %d,%d, row 0 %q", s.Cursor.X, s.Cursor.Y, rowText(&s, 0))
+	}
+}

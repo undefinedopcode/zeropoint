@@ -1042,6 +1042,31 @@ func (t *Terminal) ForegroundPid() int {
 	return pgrp
 }
 
+// Clear clears the history, and the screen above the cursor's line,
+// which moves to the top so a prompt stays where it can be seen, as
+// Ghostty's Clear Screen. Only the terminal changes: the program isn't
+// told. The alternate screen (a full-screen program's) is left alone.
+func (t *Terminal) Clear() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	if screen, err := t.vt.ActiveScreen(); err != nil || screen == gt.ScreenAlternate {
+		return
+	}
+	var b []byte
+	if y, err := t.vt.CursorY(); err == nil && y > 0 {
+		// Save the cursor, delete the rows above it from the top, and put
+		// it back as many rows up.
+		b = fmt.Appendf(b, "\x1b7\x1b[H\x1b[%dM\x1b8\x1b[%dA", y, y)
+	}
+	b = append(b, "\x1b[3J"...) // the history
+	t.vt.VTWrite(b)
+	t.rs.SetDirty(gt.RenderStateDirtyFull)
+	t.wakeLocked()
+}
+
 // Text is the screen's text with its history, soft-wrapped lines joined
 // and trailing spaces trimmed: to save a terminal's output.
 func (t *Terminal) Text() string {
