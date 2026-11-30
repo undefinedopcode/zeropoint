@@ -4,7 +4,9 @@ package ghostty
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	gt "go.mitchellh.com/libghostty"
 
@@ -18,7 +20,35 @@ import (
 
 func (t *Terminal) effectOptions() []gt.TerminalOption {
 	add := func(e zp.TermEffect) { t.effects = append(t.effects, e) }
+	limit := t.opts.OSCLimit
+	if limit == 0 {
+		limit = 64 << 10
+	}
+	limit = max(limit, 64) // OSC 7577 reports always
 	return []gt.TerminalOption{
+		gt.WithReset(func(*gt.Terminal) { add(zp.TerminalReset{}) }),
+		gt.WithUnknownMaxBytes(uint(limit)),
+		gt.WithUnknownSequence(func(_ *gt.Terminal, seq gt.TerminalUnknownSequence) {
+			if seq.Tag != gt.TerminalUnknownSequenceOSC {
+				return
+			}
+			num, body, _ := strings.Cut(string(seq.OSC.Content), ";")
+			n, err := strconv.Atoi(num)
+			if err != nil {
+				return
+			}
+			if n == 7577 {
+				if !t.opts.NoResume && !seq.OSC.Truncated {
+					if r := zp.ParseResume(body, t.opts.ResumeToken, time.Now()); r.Verdict != zp.ResumeIgnore {
+						add(zp.TerminalResume{ResumeReport: r})
+					}
+				}
+				return
+			}
+			if t.opts.OSCLimit >= 0 {
+				add(zp.TerminalOSC{Number: n, Body: body, Truncated: seq.OSC.Truncated})
+			}
+		}),
 		gt.WithBell(func(*gt.Terminal) { add(zp.TerminalBell{}) }),
 		gt.WithDesktopNotification(func(_ *gt.Terminal, n gt.TerminalDesktopNotification) {
 			add(zp.TerminalNotify{Title: n.Title, Body: n.Body})

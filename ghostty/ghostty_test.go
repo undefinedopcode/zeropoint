@@ -443,3 +443,61 @@ func TestEffects(t *testing.T) {
 		t.Fatalf("effects\n got %+v\nwant %+v", got, want)
 	}
 }
+
+func TestResumeAndHooks(t *testing.T) {
+	// The shell gets the token; a report signed with it arrives checked,
+	// a forged one doesn't; other unknown OSCs pass through; ESC c resets.
+	script := `now=$(date +%s); body="pid=$$:time=$now:argv=$(printf vim | base64),$(printf notes.md | base64)"
+mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha256sum | cut -c1-64)
+forged=$(printf '%s' "$body:wrong" | sha256sum | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$forged"
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+printf '\033]7400;hello there\033\\'
+printf '\033c'
+seq 1 30; printf done; sleep 5`
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", script}, ResumeToken: "tok-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	if term.ResumeToken() != "tok-123" {
+		t.Fatal("token not kept")
+	}
+	term.Resize(40, 6, 8, 16)
+	var s zp.TermScreen
+	var got []zp.TermEffect
+	waitFor(t, term, &s, "output", func() bool {
+		got = append(got, s.Effects...)
+		s.Effects = s.Effects[:0]
+		return strings.HasSuffix(rowText(&s, s.Rows-1), "done")
+	})
+	var resumes []zp.TerminalResume
+	var oscs []zp.TerminalOSC
+	resets := 0
+	for _, e := range got {
+		switch e := e.(type) {
+		case zp.TerminalResume:
+			resumes = append(resumes, e)
+		case zp.TerminalOSC:
+			oscs = append(oscs, e)
+		case zp.TerminalReset:
+			resets++
+		}
+	}
+	if len(resumes) != 1 || resumes[0].Verdict != zp.ResumeSet || resumes[0].Pid != term.Pid() ||
+		strings.Join(resumes[0].Argv, " ") != "vim notes.md" {
+		t.Fatalf("resumes %+v (pid %d)", resumes, term.Pid())
+	}
+	if len(oscs) != 1 || oscs[0].Number != 7400 || oscs[0].Body != "hello there" {
+		t.Fatalf("oscs %+v", oscs)
+	}
+	if resets != 1 {
+		t.Fatalf("resets %d", resets)
+	}
+	if fg := term.ForegroundPid(); fg == 0 {
+		t.Fatal("no foreground process")
+	}
+	if text := term.Text(); !strings.HasPrefix(text, "1\n2\n") || !strings.HasSuffix(text, "30\ndone") {
+		t.Fatalf("text %q", text)
+	}
+}

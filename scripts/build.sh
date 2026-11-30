@@ -14,6 +14,12 @@
 #   scripts/build.sh env        print the environment for go build/test/vet
 #   eval "$(scripts/build.sh env)"; go test -tags ghostty ./...
 #
+# An app depending on zeropoint runs it from the module cache, where the
+# library is built in ~/.cache/zeropoint (or $ZEROPOINT_BUILD_DIR):
+#
+#   eval "$(bash "$(go list -m -f '{{.Dir}}' github.com/undefinedopcode/zeropoint)/scripts/build.sh" env)"
+#   go build -tags ghostty .
+#
 # Adapted from atlantis's scripts/build.sh.
 set -euo pipefail
 
@@ -24,7 +30,13 @@ archive_sha=6e4c62593405c7fa53096c3ccba39b140cfe6d615ee59f01a7e09737da211fcd
 # Ghostty's own check: the same major and minor, and at least this patch.
 zig_minor=0.17
 zig_patch=1
-build_dir=${ZEROPOINT_BUILD_DIR:-"$root/.build"}
+# In the checkout; from the module cache (an app depending on zeropoint
+# runs this from there, read-only), in the user's cache.
+if [[ -w $root ]]; then
+  build_dir=${ZEROPOINT_BUILD_DIR:-"$root/.build"}
+else
+  build_dir=${ZEROPOINT_BUILD_DIR:-"${XDG_CACHE_HOME:-$HOME/.cache}/zeropoint"}
+fi
 target=$(go env GOOS)-$(go env GOARCH)
 case "$target" in
   linux-amd64) zig_target=x86_64-linux-gnu ;;

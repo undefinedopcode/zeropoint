@@ -44,23 +44,35 @@ func decodePNG(data []byte) (*gt.SysImage, error) {
 	return &gt.SysImage{Width: uint32(b.Dx()), Height: uint32(b.Dy()), Data: n.Pix}, nil
 }
 
-// enableKitty turns on PNG decoding and the local mediums (files, temp
-// files and shared memory) on a new terminal.
+// enableKitty sets up kitty graphics on a new terminal: PNG decoding, the
+// storage limit, and the local mediums (files, temporary files and shared
+// memory), as the options say.
 func (t *Terminal) enableKitty() error {
 	pngOnce.Do(func() { gt.SysSetDecodePng(decodePNG) })
-	if err := t.vt.SetKittyImageMediumFile(true); err != nil {
-		return err
-	}
-	tmp := ""
-	if err := t.vt.SetKittyImageMediumTempFile(&tmp); err != nil {
-		return err
-	}
-	if err := t.vt.SetKittyImageMediumSharedMem(true); err != nil {
-		return err
-	}
 	limit := uint64(320 << 20) // as kitty's default
+	switch o := t.opts.ImageStorage; {
+	case o < 0:
+		limit = 0 // off
+	case o > 0:
+		limit = uint64(o)
+	}
 	if err := t.vt.SetKittyImageStorageLimit(&limit); err != nil {
 		return err
+	}
+	if limit == 0 {
+		return nil
+	}
+	if !t.opts.NoImageFiles {
+		if err := t.vt.SetKittyImageMediumFile(true); err != nil {
+			return err
+		}
+		tmp := ""
+		if err := t.vt.SetKittyImageMediumTempFile(&tmp); err != nil {
+			return err
+		}
+		if err := t.vt.SetKittyImageMediumSharedMem(true); err != nil {
+			return err
+		}
 	}
 	var err error
 	t.kg, err = t.vt.KittyGraphics()

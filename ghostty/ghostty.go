@@ -15,6 +15,7 @@ import (
 
 	"github.com/creack/pty"
 	gt "go.mitchellh.com/libghostty"
+	"golang.org/x/sys/unix"
 
 	zp "github.com/undefinedopcode/zeropoint"
 )
@@ -27,12 +28,33 @@ type Options struct {
 	Dir        string   // the working directory; empty: the current one
 	Env        []string // added to the environment
 	Scrollback int      // lines of history; 0: 10000
+	// Term is $TERM; empty: xterm-256color.
+	Term string
+
+	// ResumeToken signs program resume reports (OSC 7577), given to the
+	// shell in $OSC7577_TOKEN; empty: a new random one. A restored
+	// session can pass the old one so a program resumed in it keeps
+	// reporting. NoResume turns the protocol off.
+	ResumeToken string
+	NoResume    bool
+
+	// ImageStorage is the bytes kept for kitty graphics images; 0: 320
+	// MB; negative turns kitty graphics off. NoImageFiles stops programs
+	// sending images by file, temporary file or shared memory (they can
+	// still send the data inline).
+	ImageStorage int64
+	NoImageFiles bool
+
+	// OSCLimit is how many bytes of an OSC the terminal doesn't know are
+	// kept for TerminalOSC; 0: 64 KiB; negative: none are reported.
+	OSCLimit int
 }
 
 // Terminal is a program on a PTY, emulated by libghostty-vt. It is a
 // zeropoint.TermEngine.
 type Terminal struct {
 	mu     sync.Mutex
+	opts   Options
 	sized  chan struct{} // closed by the first Resize: the program starts
 	vt     *gt.Terminal
 	rs     *gt.RenderState
@@ -77,7 +99,10 @@ var _ zp.TermEngine = (*Terminal)(nil)
 
 // Start runs a program on a new terminal.
 func Start(o Options) (*Terminal, error) {
-	t := &Terminal{in: newWriter(), sized: make(chan struct{})}
+	t := &Terminal{in: newWriter(), sized: make(chan struct{}), opts: o}
+	if !o.NoResume && o.ResumeToken == "" {
+		t.opts.ResumeToken = zp.NewResumeToken()
+	}
 	scroll := o.Scrollback
 	if scroll == 0 {
 		scroll = 10000
@@ -140,7 +165,15 @@ func Start(o Options) (*Terminal, error) {
 		t.cmd.Args = []string{"-" + filepath.Base(args[0])}
 	}
 	t.cmd.Dir = o.Dir
-	t.cmd.Env = append(append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=zeropoint"), o.Env...)
+	term := o.Term
+	if term == "" {
+		term = "xterm-256color"
+	}
+	env := append(os.Environ(), "TERM="+term, "COLORTERM=truecolor", "TERM_PROGRAM=zeropoint")
+	if !o.NoResume {
+		env = append(env, zp.ResumeEnv+"="+t.opts.ResumeToken)
+	}
+	t.cmd.Env = append(env, o.Env...)
 	if _, err := exec.LookPath(args[0]); err != nil {
 		t.free()
 		return nil, err
@@ -876,4 +909,52 @@ func (w *writer) run(out io.Writer) {
 			}
 		}
 	}
+}
+
+// ResumeToken is the token program resume reports (OSC 7577) are signed
+// with, to save with a session, or "" with Options.NoResume.
+func (t *Terminal) ResumeToken() string { return t.opts.ResumeToken }
+
+// Pid is the program's process ID (the shell's, for a shell), or 0 before
+// it has started.
+func (t *Terminal) Pid() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cmd.Process == nil {
+		return 0
+	}
+	return t.cmd.Process.Pid
+}
+
+// ForegroundPid is the process group in the terminal's foreground (the
+// job the shell is running, or the shell), or 0 if it can't be told: to
+// warn before closing a terminal with something running.
+func (t *Terminal) ForegroundPid() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.pty == nil || t.exited {
+		return 0
+	}
+	pgrp, err := unix.IoctlGetInt(int(t.pty.Fd()), unix.TIOCGPGRP)
+	if err != nil {
+		return 0
+	}
+	return pgrp
+}
+
+// Text is the screen's text with its history, soft-wrapped lines joined
+// and trailing spaces trimmed: to save a terminal's output.
+func (t *Terminal) Text() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ""
+	}
+	f, err := gt.NewFormatter(t.vt, gt.WithFormatterUnwrap(true), gt.WithFormatterTrim(true))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	text, _ := f.FormatString()
+	return text
 }

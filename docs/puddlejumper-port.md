@@ -127,13 +127,13 @@ Beyond that:
 | Desktop notifications from programs — **done** (event) | OSC 9 / 777 | `TerminalNotify{Title, Body}`; showing it is the platform work (§5). |
 | cwd (OSC 7) — **done** (event) | new splits start there; saving | `TerminalCwd{Dir}` (the path from the `file://` URL, unescaped); `/proc/<pid>/cwd` fallback still to do at app level. |
 | Program status (OSC 7501) and ConEmu progress (OSC 9;4) — **done** (events) | card colours, notifications, inbox, "next tab needing you" | libghostty parses both: `TerminalStatus{Record, State, Kind, Progress, App, Title, Message}` and `TerminalProgress{State, Percent}`. Keeping the records (the protocol's rules) is app work. |
-| Program resume (OSC 7577) | signed with a per-pane token; trust rules | `UnknownSequenceFn`; atlantis has `internal/resume` (rules) |
+| Program resume (OSC 7577) — **done** (protocol; trust is the app's) | signed with a per-pane token; trust rules | `termresume.go`: `NewResumeToken`, `ParseResume` (PuddleJumper's checks: SHA-256 mac in constant time, 60 s window, keys and values, argv and cwd rules, `need`). The ghostty engine puts `OSC7577_TOKEN` in the environment (`Options.ResumeToken` to keep one across a restore, `NoResume` to turn it off) and sends authentic reports as `TerminalResume` (set, clear, reject). Trust rules: atlantis `pkg/resume`; the record per owner pid is the app's. Also `TerminalReset` (ESC c) and `TerminalOSC` for OSCs nothing handles. |
 | Prompt marks (OSC 133) — **done** (events) | clear status at the prompt; time resume | `TerminalPrompt{Step, ExitCode, HasExit}`: prompt shown, input, command running, ended (primary prompts only). |
-| Foreground process | quit warning, card titles, status owner | atlantis `internal/term` (`Foreground` via TIOCGPGRP) and `internal/proc` |
+| Foreground process — **done** (engine) | quit warning, card titles, status owner | `Terminal.ForegroundPid()` (TIOCGPGRP) and `Pid()`; names from atlantis `pkg/proc`. |
 | Feeding without a PTY | tmux and Rex panes: fixed size, queries off, redraw feed | a second engine constructor, `ghostty.New(Options{Write: fn})` with no PTY: output in via `Feed`, input out via the callback; queries answered or not by option |
 | Rex snapshots | 2,300 lines to decode and replay into qtermwidget | `gt.NewSnapshotDecoder` → a `*gt.Terminal` directly; the engine adopts it |
 | Screenshots | region (cell-snapped, Shift for pixels) or whole pane, to clipboard; Save… | offscreen capture (§2) + an overlay composite |
-| Save output | full scrollback as text | the formatter over the whole screen |
+| Save output — **done** (engine) | full scrollback as text | `Terminal.Text()`: the screen and history, wrapped lines joined. |
 | Zoom | Ctrl+= / − / 0, global font size | app level |
 | Drop files | typed as quoted paths | drag and drop (§2) |
 

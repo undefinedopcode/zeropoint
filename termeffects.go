@@ -3,8 +3,10 @@ package zeropoint
 import "time"
 
 // Things programs do in a terminal for the app to act on: ring the bell,
-// post a notification, change directory, report progress or status,
-// mark their prompts, write the clipboard. An engine queues them in
+// post a notification, change directory, report progress or status
+// (OSC 7501) or how to resume them (OSC 7577, termresume.go), mark their
+// prompts, write the clipboard, reset the terminal, or send an OSC the
+// terminal doesn't know. An engine queues them in
 // TermScreen.Effects; the toolkit sends each as an event carrying the
 // terminal's ID (Terminal elements without an ID drop them).
 
@@ -90,6 +92,21 @@ type TerminalStatus struct {
 	Message  string
 }
 
+// TerminalReset reports a program resetting the terminal (RIS, ESC c).
+// Program status records from it should go (a TerminalStatus clearing
+// them all comes first).
+type TerminalReset struct{ ID string }
+
+// TerminalOSC is an operating system command the terminal doesn't handle
+// itself, for apps with their own: Number, and Body after its ";"
+// (Truncated if longer than the engine keeps).
+type TerminalOSC struct {
+	ID        string
+	Number    int
+	Body      string
+	Truncated bool
+}
+
 // TermPromptStep is a step of a shell command (OSC 133).
 type TermPromptStep uint8
 
@@ -126,6 +143,8 @@ func (TerminalProgress) isEvent()  {}
 func (TerminalStatus) isEvent()    {}
 func (TerminalPrompt) isEvent()    {}
 func (TerminalClipboard) isEvent() {}
+func (TerminalReset) isEvent()     {}
+func (TerminalOSC) isEvent()       {}
 
 func (e TerminalBell) withID(id string) Event      { e.ID = id; return e }
 func (e TerminalNotify) withID(id string) Event    { e.ID = id; return e }
@@ -134,6 +153,8 @@ func (e TerminalProgress) withID(id string) Event  { e.ID = id; return e }
 func (e TerminalStatus) withID(id string) Event    { e.ID = id; return e }
 func (e TerminalPrompt) withID(id string) Event    { e.ID = id; return e }
 func (e TerminalClipboard) withID(id string) Event { e.ID = id; return e }
+func (e TerminalReset) withID(id string) Event     { e.ID = id; return e }
+func (e TerminalOSC) withID(id string) Event       { e.ID = id; return e }
 
 // VisualBell flashes the terminal when the bell rings.
 func (e *El) VisualBell(on bool) *El {
