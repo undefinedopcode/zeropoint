@@ -101,31 +101,71 @@ func TestMenuBar(t *testing.T) {
 		t.Fatal("Close callable over D-Bus")
 	}
 
-	// An update: told, and the item keeps its ID.
-	sigs := make(chan *dbus.Signal, 4)
+	// Updates, as Qt reports them: a property change as properties (the
+	// item keeping its ID), a new item as its menu's layout; never the
+	// whole bar's.
+	sigs := make(chan *dbus.Signal, 16)
 	client.Signal(sigs)
 	client.AddMatchSignal(dbus.WithMatchInterface(menuIface))
+	next := func() *dbus.Signal {
+		select {
+		case s := <-sigs:
+			return s
+		case <-time.After(2 * time.Second):
+			t.Fatal("no signal")
+		}
+		return nil
+	}
+	quiet := func() {
+		select {
+		case s := <-sigs:
+			t.Fatalf("unexpected %s %v", s.Name, s.Body)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 	items[0].Items[2].Disabled = false
+	items[1].Items[0].Checked = false
 	m.Set(items)
 	m.Set(items) // the same: not told again
-	select {
-	case s := <-sigs:
-		if s.Name != menuIface+".LayoutUpdated" || s.Body[0].(uint32) != rev+1 {
-			t.Fatalf("signal %v %v", s.Name, s.Body)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("no LayoutUpdated")
+	s := next()
+	if s.Name != menuIface+".ItemsPropertiesUpdated" {
+		t.Fatalf("property change sent %s", s.Name)
 	}
+	var upd []menuItemProps
+	if err := dbus.Store(s.Body[:1], &upd); err != nil {
+		t.Fatal(err)
+	}
+	if len(upd) != 2 || upd[0].ID != quit.ID || upd[0].Props["enabled"].Value() != true || len(upd[0].Props) != 1 {
+		t.Fatalf("updated %+v", upd)
+	}
+	if v := upd[1].Props["toggle-state"].Value(); v != int32(0) || len(upd[1].Props) != 1 {
+		t.Fatalf("toggled %+v", upd[1])
+	}
+	quiet()
+
+	items[0].Items = append(items[0].Items, Item{ID: "rename", Label: "Rename"})
+	m.Set(items)
+	s = next()
+	if s.Name != menuIface+".LayoutUpdated" || s.Body[1].(int32) != file.ID {
+		t.Fatalf("new item sent %s %v", s.Name, s.Body)
+	}
+	quiet()
 	var props []menuItemProps
 	if err := obj.Call(menuIface+".GetGroupProperties", 0, []int32{quit.ID}, []string{}).Store(&props); err != nil {
 		t.Fatal(err)
 	}
-	if len(props) != 1 || props[0].Props["enabled"].Value() == false {
+	if len(props) != 1 || props[0].Props["enabled"].Value() != true {
 		t.Fatalf("quit after update %+v", props)
 	}
-	select {
-	case s := <-sigs:
-		t.Fatalf("told twice: %v", s.Name)
-	case <-time.After(200 * time.Millisecond):
+
+	// Two items with one ID keep theirs across updates.
+	items[1].Items = append(items[1].Items, Item{ID: "dup", Label: "A"}, Item{ID: "dup", Label: "B"})
+	m.Set(items)
+	next()
+	items[1].Items[1].Label = "A2"
+	m.Set(items)
+	if s := next(); s.Name != menuIface+".ItemsPropertiesUpdated" {
+		t.Fatalf("relabelled duplicate sent %s", s.Name)
 	}
+	quiet()
 }

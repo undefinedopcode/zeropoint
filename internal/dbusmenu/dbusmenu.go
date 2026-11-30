@@ -7,6 +7,8 @@ package dbusmenu
 import (
 	"fmt"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +56,7 @@ type Bar struct {
 
 type menuNode struct {
 	item     Item
+	parent   int32
 	children []int32
 }
 
@@ -132,10 +135,82 @@ func (m *Bar) Set(items []Item) {
 		m.mu.Unlock()
 		return
 	}
+	old := m.nodes
 	m.build(items)
+	updated, removed, layout := m.changes(old)
 	rev := m.rev
 	m.mu.Unlock()
-	m.conn.Emit(m.path, menuIface+".LayoutUpdated", rev, int32(0))
+	// As Qt reports changes: properties as properties, and a change in a
+	// menu's items for that menu alone. (Telling Plasma the whole bar
+	// changed while the pointer is over its global menu sets it rebuilding
+	// the bar in a loop.)
+	if len(updated) > 0 || len(removed) > 0 {
+		m.conn.Emit(m.path, menuIface+".ItemsPropertiesUpdated", updated, removed)
+	}
+	for _, id := range layout {
+		m.conn.Emit(m.path, menuIface+".LayoutUpdated", rev, id)
+	}
+}
+
+type menuItemRemoved struct {
+	ID    int32
+	Names []string
+}
+
+// structural properties: a change in one is a change in its menu's
+// layout (importers take them only when they create the item).
+var structural = []string{"type", "toggle-type", "children-display"}
+
+// changes compares the nodes built with old: the items whose properties
+// changed (and lost), and the menus whose items changed.
+func (m *Bar) changes(old map[int32]*menuNode) (updated []menuItemProps, removed []menuItemRemoved, layout []int32) {
+	relayout := map[int32]bool{}
+	for id, n := range m.nodes {
+		o := old[id]
+		if o == nil {
+			continue // new: its menu's items changed
+		}
+		if !slices.Equal(o.children, n.children) {
+			relayout[id] = true
+		}
+		op, np := m.nodeProps(id, o), m.nodeProps(id, n)
+		changed := map[string]dbus.Variant{}
+		for k, v := range np {
+			if ov, ok := op[k]; !ok || !reflect.DeepEqual(ov.Value(), v.Value()) {
+				changed[k] = v
+			}
+		}
+		var gone []string
+		for k := range op {
+			if _, ok := np[k]; !ok {
+				gone = append(gone, k)
+			}
+		}
+		if slices.ContainsFunc(structural, func(k string) bool { _, c := changed[k]; return c || slices.Contains(gone, k) }) {
+			relayout[n.parent] = true
+			continue
+		}
+		if len(changed) > 0 {
+			updated = append(updated, menuItemProps{id, changed})
+		}
+		if len(gone) > 0 {
+			sort.Strings(gone)
+			removed = append(removed, menuItemRemoved{id, gone})
+		}
+	}
+	for id := range relayout {
+		layout = append(layout, id)
+	}
+	slices.Sort(layout)
+	sort.Slice(updated, func(i, j int) bool { return updated[i].ID < updated[j].ID })
+	sort.Slice(removed, func(i, j int) bool { return removed[i].ID < removed[j].ID })
+	if updated == nil {
+		updated = []menuItemProps{}
+	}
+	if removed == nil {
+		removed = []menuItemRemoved{}
+	}
+	return updated, removed, layout
 }
 
 // Close stops exporting the menu bar.
@@ -151,13 +226,20 @@ func (m *Bar) build(items []Item) {
 	m.items = cloneItems(items)
 	m.rev++
 	m.nodes = map[int32]*menuNode{}
-	var add func(items []Item, path string) []int32
-	add = func(items []Item, path string) []int32 {
+	seen := map[string]int{}
+	var add func(items []Item, path string, parent int32) []int32
+	add = func(items []Item, path string, parent int32) []int32 {
 		var ids []int32
 		for i, it := range items {
 			key := it.ID
 			if key == "" {
 				key = fmt.Sprintf("%s/%d:%s", path, i, it.Label)
+			}
+			if n := seen[key]; n > 0 { // two items with one key: the second its own, as steadily
+				seen[key]++
+				key = fmt.Sprintf("%s#%d", key, n)
+			} else {
+				seen[key] = 1
 			}
 			id, ok := m.ids[key]
 			if !ok {
@@ -165,18 +247,14 @@ func (m *Bar) build(items []Item) {
 				id = m.next
 				m.ids[key] = id
 			}
-			if m.nodes[id] != nil { // two items with one ID: number the second apart
-				m.next++
-				id = m.next
-			}
-			n := &menuNode{item: it}
+			n := &menuNode{item: it, parent: parent}
 			m.nodes[id] = n
-			n.children = add(it.Items, key)
+			n.children = add(it.Items, key, id)
 			ids = append(ids, id)
 		}
 		return ids
 	}
-	m.nodes[0] = &menuNode{children: add(m.items, "")}
+	m.nodes[0] = &menuNode{children: add(m.items, "", 0)}
 	m.nodes[0].item.Items = m.items
 }
 
@@ -194,7 +272,19 @@ func cloneItems(items []Item) []Item {
 
 // props are an item's dbusmenu properties (those in names, or all).
 func (m *Bar) props(id int32, names []string) map[string]dbus.Variant {
-	n := m.nodes[id]
+	p := m.nodeProps(id, m.nodes[id])
+	if len(names) > 0 {
+		for k := range p {
+			if !contains(names, k) {
+				delete(p, k)
+			}
+		}
+	}
+	return p
+}
+
+// nodeProps are all of a node's properties.
+func (m *Bar) nodeProps(id int32, n *menuNode) map[string]dbus.Variant {
 	p := map[string]dbus.Variant{}
 	if n == nil {
 		return p
@@ -207,9 +297,7 @@ func (m *Bar) props(id int32, names []string) map[string]dbus.Variant {
 		p["type"] = dbus.MakeVariant("separator")
 	default:
 		p["label"] = dbus.MakeVariant(mnemonic(it.Label))
-		if it.Disabled {
-			p["enabled"] = dbus.MakeVariant(false)
-		}
+		p["enabled"] = dbus.MakeVariant(!it.Disabled) // always: a change is an update, not a removal
 		if it.Icon != "" {
 			p["icon-name"] = dbus.MakeVariant(it.Icon)
 		}
@@ -226,13 +314,6 @@ func (m *Bar) props(id int32, names []string) map[string]dbus.Variant {
 		}
 		if sc := shortcut(it.Shortcut); sc != nil {
 			p["shortcut"] = dbus.MakeVariant(sc)
-		}
-	}
-	if len(names) > 0 {
-		for k := range p {
-			if !contains(names, k) {
-				delete(p, k)
-			}
 		}
 	}
 	return p
