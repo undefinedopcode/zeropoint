@@ -47,6 +47,8 @@ type El struct {
 	popOpen     bool
 	popSide     Side
 	tooltip     string
+	scrollX     bool // Scroll: which ways it scrolls
+	scrollY     bool
 }
 
 // role marks elements with behavior implemented by the toolkit.
@@ -158,27 +160,37 @@ func (e *El) Grow(f float32) *El   { e.style.Grow = f; return e }
 func (e *El) Shrink(f float32) *El { e.style.Shrink = f; return e }
 
 // Basis sets the flex basis: Px(0) with Grow shares space evenly.
-func (e *El) Basis(d Dim) *El                { e.style.Basis = d; return e }
-func (e *El) Wrap() *El                      { e.style.Wrap = true; return e }
-func (e *El) Align(a Alignment) *El          { e.style.Align = a; return e }
-func (e *El) Justify(a Alignment) *El        { e.style.Justify = a; return e }
-func (e *El) W(d Dim) *El                    { e.style.Width = d; return e }
-func (e *El) H(d Dim) *El                    { e.style.Height = d; return e }
-func (e *El) MinW(d Dim) *El                 { e.style.MinW = d; return e }
-func (e *El) MinH(d Dim) *El                 { e.style.MinH = d; return e }
-func (e *El) MaxW(d Dim) *El                 { e.style.MaxW = d; return e }
-func (e *El) MaxH(d Dim) *El                 { e.style.MaxH = d; return e }
-func (e *El) Rows(tracks ...Track) *El       { e.style.Rows = tracks; return e }
-func (e *El) Span(cols, rows int) *El        { e.style.ColSpan, e.style.RowSpan = cols, rows; return e }
-func (e *El) Hidden(h bool) *El              { e.style.Hidden = h; return e }
-func (e *El) Clip() *El                      { e.style.Clip = true; return e }
-func (e *El) Bg(c Color) *El                 { e.style.Background = c; return e }
-func (e *El) Fg(c Color) *El                 { e.style.Foreground = c; return e }
-func (e *El) Opacity(o float32) *El          { e.style.Opacity = o; return e }
-func (e *El) Font(family string) *El         { e.style.Font = family; return e }
-func (e *El) Mono() *El                      { e.style.Font = "monospace"; return e }
-func (e *El) Size(px float32) *El            { e.style.FontSize = px; return e }
-func (e *El) Bold() *El                      { e.style.Bold = true; return e }
+func (e *El) Basis(d Dim) *El          { e.style.Basis = d; return e }
+func (e *El) Wrap() *El                { e.style.Wrap = true; return e }
+func (e *El) Align(a Alignment) *El    { e.style.Align = a; return e }
+func (e *El) Justify(a Alignment) *El  { e.style.Justify = a; return e }
+func (e *El) W(d Dim) *El              { e.style.Width = d; return e }
+func (e *El) H(d Dim) *El              { e.style.Height = d; return e }
+func (e *El) MinW(d Dim) *El           { e.style.MinW = d; return e }
+func (e *El) MinH(d Dim) *El           { e.style.MinH = d; return e }
+func (e *El) MaxW(d Dim) *El           { e.style.MaxW = d; return e }
+func (e *El) MaxH(d Dim) *El           { e.style.MaxH = d; return e }
+func (e *El) Rows(tracks ...Track) *El { e.style.Rows = tracks; return e }
+func (e *El) Span(cols, rows int) *El  { e.style.ColSpan, e.style.RowSpan = cols, rows; return e }
+func (e *El) Hidden(h bool) *El        { e.style.Hidden = h; return e }
+func (e *El) Clip() *El                { e.style.Clip = true; return e }
+func (e *El) Bg(c Color) *El           { e.style.Background = c; return e }
+func (e *El) Fg(c Color) *El           { e.style.Foreground = c; return e }
+func (e *El) Opacity(o float32) *El    { e.style.Opacity = o; return e }
+func (e *El) Font(family string) *El   { e.style.Font = family; return e }
+func (e *El) Mono() *El                { e.style.Font = "monospace"; return e }
+func (e *El) Size(px float32) *El      { e.style.FontSize = px; return e }
+func (e *El) Bold() *El                { e.style.Bold = true; return e }
+
+// NoWrap keeps text on one line per paragraph (text wraps by default).
+func (e *El) NoWrap() *El { e.style.NoWrap = true; return e }
+
+// Ellipsis keeps text on one line, cut with "…" when it doesn't fit; the
+// element can then shrink below the text's width.
+func (e *El) Ellipsis() *El { e.style.NoWrap, e.style.Ellipsis = true, true; return e }
+
+// MaxLines wraps text to at most n lines, the last ending in "…" if cut.
+func (e *El) MaxLines(n int) *El             { e.style.MaxLines, e.style.Ellipsis = n, true; return e }
 func (e *El) Transition(d time.Duration) *El { e.style.Transition = d; return e }
 
 // Cursor sets the pointer shape over the element.

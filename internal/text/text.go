@@ -2,12 +2,15 @@
 // shaping from go-text/typesetting, with per-rune fallback across the
 // system's fonts) and rasterizes glyphs into a render.Atlas.
 //
-// Sizes are physical pixels. Text is laid out left to right, one line per
-// '\n'; bidi reordering and wrapping are later milestones.
+// Sizes are physical pixels. Each '\n' starts a paragraph; paragraphs wrap
+// at Unicode line-break opportunities when given a width, and may be cut
+// short with an ellipsis. Mixed-direction text is ordered for display by
+// the Unicode bidi algorithm (runs in visual order on each line).
 package text
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/go-text/typesetting/di"
@@ -41,7 +44,8 @@ type Line struct {
 	Width           float32
 	Ascent, Descent float32 // both positive
 	Glyphs          []Glyph
-	Runes           int // number of runes in the line
+	Runes           int  // number of runes in the line
+	Truncated       bool // ends in an ellipsis: text was cut
 	carets          []float32
 	size            fixed.Int26_6
 }
@@ -62,6 +66,31 @@ type mapKey struct {
 type blockKey struct {
 	s     string
 	style Style
+	wrap  Wrap
+}
+
+// Wrap controls line breaking. The zero value lays out each paragraph on
+// one line.
+type Wrap struct {
+	// MaxWidth wraps lines to this width (0: no limit).
+	MaxWidth float32
+	// MaxLines keeps at most this many lines (0: no limit).
+	MaxLines int
+	// Ellipsis ends the last kept line with "…" when text was cut: by
+	// MaxLines, or, with NoWrap, by MaxWidth.
+	Ellipsis bool
+	// NoWrap keeps each paragraph on one line even with a MaxWidth (which
+	// then only matters for the ellipsis).
+	NoWrap bool
+	// minContent breaks at every opportunity but never inside words: the
+	// narrowest the text can be without overflowing a word.
+	minContent bool
+}
+
+// MinContent lays out str as narrow as it goes without breaking words:
+// its width is that of the longest word.
+func (s *System) MinContent(str string, st Style) *Block {
+	return s.ShapeWrap(str, st, Wrap{MaxWidth: 0.01, minContent: true})
 }
 
 type glyphKey struct {
@@ -85,6 +114,7 @@ type System struct {
 	maps      map[mapKey]*fontscan.FontMap
 	shaper    shaping.HarfbuzzShaper
 	segmenter shaping.Segmenter
+	wrapper   shaping.LineWrapper
 	blocks    map[blockKey]*Block
 	glyphs    map[glyphKey]glyphSlot
 	pack      shelfPacker
@@ -176,15 +206,19 @@ func (s *System) Warm(families ...string) error {
 	return nil
 }
 
-// Shape shapes str (cached until the cache fills).
-func (s *System) Shape(str string, st Style) *Block {
+// Shape lays out str with each paragraph on one line (cached until the
+// cache fills).
+func (s *System) Shape(str string, st Style) *Block { return s.ShapeWrap(str, st, Wrap{}) }
+
+// ShapeWrap lays out str with line wrapping and truncation.
+func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
 	if st.Weight == 0 {
 		st.Weight = font.WeightNormal
 	}
 	if st.Family == "" {
 		st.Family = fontscan.SansSerif
 	}
-	k := blockKey{str, st}
+	k := blockKey{str, st, w}
 	if b := s.blocks[k]; b != nil {
 		return b
 	}
@@ -192,9 +226,19 @@ func (s *System) Shape(str string, st Style) *Block {
 		clear(s.blocks)
 	}
 	b := &Block{}
-	for _, ln := range strings.Split(str, "\n") {
-		l := s.shapeLine(ln, st)
-		b.Lines = append(b.Lines, l)
+	paras := strings.Split(str, "\n")
+	for i, para := range paras {
+		left := 0
+		if w.MaxLines > 0 {
+			left = w.MaxLines - len(b.Lines)
+			if left <= 0 {
+				break
+			}
+		}
+		lines := s.shapeParagraph(para, st, w, left, i < len(paras)-1)
+		b.Lines = append(b.Lines, lines...)
+	}
+	for _, l := range b.Lines {
 		b.Width = max(b.Width, l.Width)
 		b.LineHeight = max(b.LineHeight, l.Ascent+l.Descent)
 	}
@@ -207,23 +251,24 @@ func (s *System) Shape(str string, st Style) *Block {
 
 func f26(v fixed.Int26_6) float32 { return float32(v) / 64 }
 
-func (s *System) shapeLine(str string, st Style) *Line {
+// shapeParagraph shapes one paragraph into lines. linesLeft (if not 0)
+// is how many lines it may use; more says other paragraphs follow it.
+func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, more bool) []*Line {
 	size := fixed.Int26_6(st.Size*64 + 0.5)
-	l := &Line{size: size}
 	fm, err := s.fontMap(st.Family, st.Weight)
 	if err != nil {
-		return l
+		return []*Line{{size: size}}
 	}
 	runes := []rune(str)
-	if len(runes) == 0 {
+	empty := len(runes) == 0
+	if empty {
 		runes = []rune{' '} // for the metrics
 	}
 	in := shaping.Input{
 		Text: runes, RunEnd: len(runes), Direction: di.DirectionLTR,
 		Size: size, Language: s.lang,
 	}
-	var pen float32
-	var starts []float32
+	var outs []shaping.Output
 	for _, run := range s.segmenter.Split(in, fm) {
 		if run.Face == nil {
 			continue
@@ -232,31 +277,121 @@ func (s *System) shapeLine(str string, st Style) *Line {
 			s.locs[run.Face.Font] = fm.FontLocation(run.Face.Font)
 		}
 		out := s.shaper.Shape(run)
-		l.Ascent = max(l.Ascent, f26(out.LineBounds.Ascent))
-		l.Descent = max(l.Descent, -f26(out.LineBounds.Descent))
-		if len(str) == 0 {
-			continue
-		}
 		// Monospaced faces get whole-pixel advances, as in terminals: every
 		// glyph then sits at the same subpixel phase, so identical stems
 		// render identically and columns stay on a pixel grid.
-		mono := s.monospace(run.Face)
-		for _, g := range out.Glyphs {
+		if s.monospace(run.Face) {
+			for i, g := range out.Glyphs {
+				if g.XAdvance > 0 {
+					out.Glyphs[i].XAdvance = max(64, (g.XAdvance+32)&^63)
+				}
+			}
+			out.RecomputeAdvance()
+		}
+		outs = append(outs, out)
+	}
+	if empty || len(outs) == 0 {
+		l := &Line{size: size}
+		for _, o := range outs {
+			l.Ascent = max(l.Ascent, f26(o.LineBounds.Ascent))
+			l.Descent = max(l.Descent, -f26(o.LineBounds.Descent))
+		}
+		l.carets = []float32{0}
+		return []*Line{l}
+	}
+
+	cfg := shaping.WrapConfig{Direction: di.DirectionLTR}
+	maxW := fixed.Int26_6(math.MaxInt32 >> 1)
+	wraps := w.MaxWidth > 0 && !w.NoWrap
+	if wraps {
+		maxW = fixed.Int26_6(w.MaxWidth * 64)
+	} else {
+		// Unwrapped text (inputs, labels) keeps its trailing spaces: a caret
+		// after them must move.
+		cfg.DisableTrailingWhitespaceTrim = true
+	}
+	if w.minContent {
+		cfg.BreakPolicy = shaping.Never
+	}
+	if w.Ellipsis {
+		switch {
+		case w.NoWrap && w.MaxWidth > 0:
+			cfg.TruncateAfterLines = 1
+			maxW = fixed.Int26_6(w.MaxWidth * 64)
+			cfg.BreakPolicy = shaping.Always // cut mid-word, as text-overflow does
+		case linesLeft > 0:
+			cfg.TruncateAfterLines = linesLeft
+		}
+		if cfg.TruncateAfterLines > 0 {
+			cfg.TextContinues = more
+			cfg.Truncator = s.truncator(outs[len(outs)-1].Face, size)
+		}
+	}
+	s.wrapper.Prepare(cfg, runes, shaping.NewSliceIterator(outs))
+	var lines []*Line
+	start := 0
+	for linesLeft == 0 || len(lines) < linesLeft {
+		wl, done := s.wrapper.WrapNextLineF(maxW)
+		if len(wl.Line) == 0 && done {
+			break
+		}
+		// A cut line holds the runes up to where the cut began.
+		end := min(wl.NextLine-wl.Truncated, len(runes))
+		lines = append(lines, s.buildLine(wl.Line, start, max(end, start), size, cfg.Truncator))
+		start = wl.NextLine
+		if done || wl.Truncated > 0 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, &Line{size: size, carets: []float32{0}})
+	}
+	return lines
+}
+
+// truncator is the shaped "…" a cut line ends with.
+func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
+	r := []rune{'…'}
+	return s.shaper.Shape(shaping.Input{
+		Text: r, RunEnd: 1, Direction: di.DirectionLTR, Face: face, Size: size, Language: s.lang,
+	})
+}
+
+// buildLine turns a wrapped line (shaped runs over runes start..end of the
+// paragraph) into a Line, placing runs in their visual order.
+func (s *System) buildLine(wl shaping.Line, start, end int, size fixed.Int26_6, trunc shaping.Output) *Line {
+	l := &Line{size: size, Runes: end - start}
+	order := make([]int, len(wl))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return int(wl[a].VisualIndex) - int(wl[b].VisualIndex) })
+	var pen float32
+	var starts []float32
+	for _, i := range order {
+		o := wl[i]
+		l.Ascent = max(l.Ascent, f26(o.LineBounds.Ascent))
+		l.Descent = max(l.Descent, -f26(o.LineBounds.Descent))
+		isTrunc := len(o.Glyphs) > 0 && len(trunc.Glyphs) > 0 && &o.Glyphs[0] == &trunc.Glyphs[0]
+		inText := !isTrunc
+		if isTrunc {
+			l.Truncated = true
+		}
+		for _, g := range o.Glyphs {
+			cluster := -1
+			if inText {
+				cluster = g.ClusterIndex - start
+			}
 			l.Glyphs = append(l.Glyphs, Glyph{
-				Face: run.Face, ID: g.GlyphID,
+				Face: o.Face, ID: g.GlyphID,
 				X: pen + f26(g.XOffset), Y: -f26(g.YOffset),
-				Cluster: g.ClusterIndex,
+				Cluster: cluster,
 			})
 			starts = append(starts, pen)
-			adv := f26(g.XAdvance)
-			if mono && adv > 0 {
-				adv = max(1, float32(math.Round(float64(adv))))
-			}
-			pen += adv
+			pen += f26(g.XAdvance)
 		}
 	}
 	l.Width = pen
-	l.Runes = len([]rune(str))
 	l.carets = carets(l, starts)
 	return l
 }

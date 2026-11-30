@@ -721,7 +721,7 @@ func scrollView() *El {
 	for i := range rows {
 		rows[i] = Row(Text("row")).H(Px(30)).W(Px(1500)).Shrink(0)
 	}
-	return Col(Col(Scroll(rows...).ID("scroll").Grow(1)).H(Px(300)).W(Px(400)))
+	return Col(Col(Scroll(rows...).ScrollAxes(true, true).ID("scroll").Grow(1)).H(Px(300)).W(Px(400)))
 }
 
 // swipe sends a touchpad gesture: n events of dy logical pixels 10ms
@@ -996,5 +996,57 @@ func TestPopoverInPopup(t *testing.T) {
 	h.show(menuView(false, false))
 	if !h.native.popups[1].destroyed || len(h.w.popups) != 0 {
 		t.Fatal("closing didn't destroy the popup")
+	}
+}
+
+func TestTextWrapsInLayout(t *testing.T) {
+	para := "The quick brown fox jumps over the lazy dog, again and again and again."
+	h := newHarness(t, Col(
+		Col(Text(para).ID("wrap")).W(Px(120)),
+		Row(Text(para).ID("ell").Ellipsis(), Text("END").ID("end").NoWrap()).W(Px(200)),
+		Row(Text("short").ID("short"), Spacer()).W(Px(300)),
+		Col(Text(para).ID("clamp").MaxLines(2)).W(Px(120)),
+	).Padding(10).Gap(6))
+	one := h.node("short").ln.Layout.H
+	wrap := h.node("wrap")
+	if wrap.ln.Layout.H < 3*one || wrap.ln.Layout.W > 120 {
+		t.Fatalf("wrapped text is %vx%v (one line is %v)", wrap.ln.Layout.W, wrap.ln.Layout.H, one)
+	}
+	// The ellipsis label gives way so its neighbour stays inside the row.
+	ell, end := h.node("ell"), h.node("end")
+	if end.abs.X+end.abs.W > ell.abs.X+200+0.5 || ell.ln.Layout.H != one {
+		t.Fatalf("ellipsis row: label %+v, end %+v", ell.abs, end.abs)
+	}
+	ellGlyphs := 0
+	for _, g := range h.w.list.Glyphs {
+		if g.Rect.Y >= ell.abs.Y && g.Rect.Y < ell.abs.Y+ell.abs.H && g.Rect.X < end.abs.X {
+			ellGlyphs++
+			if g.Rect.X+g.Rect.W > ell.abs.X+ell.abs.W+1 {
+				t.Fatalf("ellipsis glyph at %+v overflows the label %+v", g.Rect, ell.abs)
+			}
+		}
+	}
+	if ellGlyphs == 0 {
+		t.Fatal("ellipsis label drew nothing")
+	}
+	// Short text isn't stretched or wrapped.
+	if s := h.node("short"); s.ln.Layout.H != one {
+		t.Fatalf("short text is %v tall", s.ln.Layout.H)
+	}
+	if c := h.node("clamp"); c.ln.Layout.H != 2*one {
+		t.Fatalf("MaxLines(2) is %v tall, want %v", c.ln.Layout.H, 2*one)
+	}
+}
+
+func TestScrollContentFitsWidth(t *testing.T) {
+	title := "april@ninjakittylx:~ and then some more"
+	card := Row(Col().W(Px(44)).H(Px(30)).Shrink(0),
+		Col(Text(title).ID("ct").Ellipsis()).Shrink(1).MinW(Px(0))).ID("c").Gap(10).Padding(8).Shrink(0)
+	h := newHarness(t, Col(Scroll(card)).W(Px(165)))
+	if c := h.node("c"); c.ln.Layout.W != 165 {
+		t.Fatalf("card in a vertical Scroll is %v wide, want the view's 165", c.ln.Layout.W)
+	}
+	if tt := h.node("ct"); tt.ln.Layout.W >= 165 {
+		t.Fatalf("ellipsis text is %v wide", tt.ln.Layout.W)
 	}
 }

@@ -374,7 +374,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	ctx.relayout = w.styleDirty
 	if w.styleDirty {
 		w.tree.restyle(ctx, ctx.rootIn)
-		root := w.tree.buildLayout(scale, false)
+		root := w.tree.buildLayout(ctx, false)
 		root.Style.Size = [2]layout.Dimension{layout.Length(float32(bufW)), layout.Length(float32(bufH))}
 		layout.Compute(root, float32(bufW), float32(bufH))
 		w.styleDirty = false

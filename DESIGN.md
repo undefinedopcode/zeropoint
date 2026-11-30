@@ -276,6 +276,40 @@ Milestone 2 is complete. Known gaps: the input method serves only the
 window's own surface, not text fields inside popups, and a popover's
 fade-in can be partly over by the time the compositor places its popup.
 
+**Milestone 3: polish (in progress)**
+- [x] Text wrapping: paragraphs break at UAX #14 opportunities (go-text's
+  `LineWrapper`) to the width layout gives them. Text measures as its
+  longest word at min-content and its longest line at max-content, so it
+  wraps inside rows and columns the way CSS text does. `NoWrap` keeps
+  lines whole (terminal output, labels).
+- [x] Ellipsis: `Ellipsis()` cuts a one-line label with "…" and lets it
+  shrink to nothing in a row; `MaxLines(n)` clamps wrapped text.
+- [x] Bidi display order: runs on a line are placed in visual order, so
+  mixed Latin/Hebrew/Arabic text reads correctly. Caret movement and
+  selection in RTL text are still logical-order (known gap).
+- [x] `Scroll` scrolls vertically by default and its content is exactly the
+  view's width (so text wraps to it); `ScrollAxes(true, true)` brings back
+  sideways scrolling for wide content such as terminal output.
+- [ ] Transitions on layout properties (smooth resizes of panels),
+  enter/exit animations for modals (fade + scale)
+- [ ] Group opacity and backdrop blur via offscreen layers (needs a render
+  target in the backend)
+- [ ] Text: color emoji (bitmap/COLR glyphs), RTL caret and selection
+- [ ] Icons: an SVG/path primitive, or an icon font
+- [ ] CSS-like style sheets (puddle's `web_css.go` is a starting point)
+
+**Milestone 4: custom rendering and terminal panes**
+- A `Canvas` element whose paint callback emits primitives, plus an escape
+  hatch for custom GL passes (`render.Custom` batches)
+- A terminal pane: VT parser, grid of glyph instances, damage tracking
+- Batch merging: sort primitives by layer and kind where they don't
+  overlap, to cut draw calls
+
+**Later: other platforms**
+- X11 (via Gio's code as reference), then Win32 + D3D11/GL, Cocoa + Metal
+- The puddle bridge: the same `El` vocabulary rendered by puddle in a
+  terminal or by gopu on the GPU
+
 ## Open questions
 
 - **Element model sharing with puddle.** puddle's Go SDK builds similar

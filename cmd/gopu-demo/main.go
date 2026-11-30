@@ -51,9 +51,9 @@ func sidebar(s *state) *gopu.El {
 		card := gopu.Row(
 			gopu.Col().W(gopu.Px(44)).H(gopu.Px(30)).Radius(4).Bg(t.Titlebar).Border(1, t.Border).Shrink(0),
 			gopu.Col(
-				gopu.Text(it.title).Bold(),
-				gopu.Text(it.sub).Fg(t.TextDim).Size(11),
-			).Gap(2),
+				gopu.Text(it.title).Bold().Ellipsis(),
+				gopu.Text(it.sub).Fg(t.TextDim).Size(11).Ellipsis(),
+			).Gap(2).Shrink(1).MinW(gopu.Px(0)),
 		).ID(it.id).Key(it.id).Focusable().Gap(10).Padding(8).Radius(8).Align(gopu.Center).Shrink(0).
 			Border(1.5, gopu.Transparent).Cursor(gopu.CursorPointer).Transition(150 * time.Millisecond).
 			Hover(func(st *gopu.Style) { st.Background = t.Hover }).
@@ -93,11 +93,11 @@ func toolbar(s *state) *gopu.El {
 
 func pane(id, title string, lines []string) *gopu.El {
 	header := gopu.Row(
-		gopu.Text(title).Size(11).Fg(t.TextDim),
+		gopu.Text(title).Size(11).Fg(t.TextDim).Ellipsis(),
 		gopu.Spacer(),
 		gopu.IconButton(t, id+":close", "✕").H(gopu.Px(18)).W(gopu.Px(22)),
 	).Padding(2, 4, 2, 8).Align(gopu.Center).Shrink(0).Bg(t.Titlebar)
-	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Mono().Size(13).Padding(6, 10)).Grow(1)
+	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Mono().Size(13).NoWrap().Padding(6, 10)).ScrollAxes(true, true).Grow(1)
 	return gopu.Col(header, body).Key(id).
 		Bg(gopu.Hex("#1f232b")).Border(1, t.Border).Radius(8).Clip().
 		Transition(t.Transition).
@@ -116,7 +116,7 @@ func helpLines() []string {
 func dialog(s *state) *gopu.El {
 	return gopu.Col(
 		gopu.Text("New tab").Size(16).Bold(),
-		gopu.Text("Give the tab a name. Enter creates it, Escape cancels.").Fg(t.TextDim),
+		gopu.Text("Give the tab a name. Enter creates it, Escape cancels; the notes below are optional and can span several lines.").Fg(t.TextDim),
 		gopu.TextInput(t, "tab-name", s.draft).Placeholder("e.g. build server").W(gopu.Px(320)),
 		gopu.TextArea(t, "tab-notes", s.notes).Placeholder("Notes (Ctrl+Enter creates)").W(gopu.Px(320)).H(gopu.Px(90)),
 		gopu.Row(
@@ -124,7 +124,7 @@ func dialog(s *state) *gopu.El {
 			gopu.Button(t, "cancel", "Cancel"),
 			gopu.PrimaryButton(t, "create", "Create"),
 		).Gap(8),
-	).Gap(12)
+	).Gap(12).MaxW(gopu.Px(340))
 }
 
 func view(s *state) *gopu.El {

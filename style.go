@@ -193,6 +193,13 @@ type Style struct {
 	Font       string // family; "sans-serif", "monospace", or a name
 	FontSize   float32
 	Bold       bool
+	// Text wrapping: text wraps to its box by default. NoWrap keeps each
+	// line whole; Ellipsis cuts a NoWrap line that doesn't fit with "…";
+	// MaxLines keeps at most that many lines (with Ellipsis, the last ends
+	// in "…").
+	NoWrap   bool
+	Ellipsis bool
+	MaxLines int
 
 	// Transition animates Background, BorderColor, Foreground, Opacity
 	// and Translate changes (from hover, active, focus, Enter or a new

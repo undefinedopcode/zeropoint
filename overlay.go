@@ -98,8 +98,8 @@ type overlay struct {
 }
 
 // layoutOverlay sizes an overlay's tree to its content.
-func layoutOverlay(n *node, scale float32, maxW, maxH float32) {
-	root := n.buildLayout(scale, false)
+func layoutOverlay(n *node, c *frameCtx, maxW, maxH float32) {
+	root := n.buildLayout(c, false)
 	layout.Compute(root, maxW, maxH)
 }
 
@@ -158,7 +158,7 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 			continue
 		}
 		if p.ln == nil || c.relayout {
-			layoutOverlay(p, c.scale, bounds.W, bounds.H)
+			layoutOverlay(p, c, bounds.W, bounds.H)
 		}
 		lay := p.ln.Layout
 		x, y := placeOverlay(a.abs, lay.W, lay.H, a.el.popSide, gap, false, bounds)
@@ -180,7 +180,7 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 		r := w.tip.root
 		r.restyle(c, c.rootIn)
 		w.animating = r.animate(now) || w.animating
-		layoutOverlay(r, c.scale, bounds.W, bounds.H)
+		layoutOverlay(r, c, bounds.W, bounds.H)
 		lay := r.ln.Layout
 		x, y := placeOverlay(t.anchor.abs, lay.W, lay.H, SideBelow, gap+2*c.scale, true, bounds)
 		r.paint(l, c, x-lay.X, y-lay.Y, 1)

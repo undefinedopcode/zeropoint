@@ -58,7 +58,7 @@ func (w *Window) paintPopup(a *node, c *frameCtx, parent *popupSurf) {
 	sc := c.scale
 	p := a.pop
 	if p.ln == nil || c.relayout {
-		layoutOverlay(p, sc, 1e5, 1e5) // a popup isn't limited by the window
+		layoutOverlay(p, c, 1e5, 1e5) // a popup isn't limited by the window
 	}
 	lay := p.ln.Layout
 	m := float32(w.margin())

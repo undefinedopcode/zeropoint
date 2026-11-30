@@ -319,7 +319,8 @@ func (n *node) animate(now time.Time) bool {
 
 // -------------------------------------------------------------- layout --
 
-func (n *node) buildLayout(scale float32, inStack bool) *layout.Node {
+func (n *node) buildLayout(c *frameCtx, inStack bool) *layout.Node {
+	scale := c.scale
 	ln := &layout.Node{Style: n.style.layout(scale)}
 	if inStack {
 		ln.Style.Column, ln.Style.Row = layout.Placement{Start: 1}, layout.Placement{Start: 1}
@@ -340,21 +341,35 @@ func (n *node) buildLayout(scale float32, inStack bool) *layout.Node {
 			ln.Style.Display = layout.None
 		}
 	case roleScroll:
-		ln.Style.Overflow = [2]layout.Overflow{layout.Scroll, layout.Scroll}
+		ln.Style.Overflow = [2]layout.Overflow{layout.Hidden, layout.Hidden}
+		if n.el.scrollX {
+			ln.Style.Overflow[0] = layout.Scroll
+		}
+		if n.el.scrollY {
+			ln.Style.Overflow[1] = layout.Scroll
+		}
 		ln.Style.ScrolledMinContent = true
 	}
 	if b := n.block; b != nil {
-		input := n.el.role == roleInput
-		ln.Measure = func(known [2]float32, avail [2]layout.AvailableSpace) [2]float32 {
-			if input { // inputs are sized by their style; text scrolls inside
-				return [2]float32{0, b.LineHeight}
+		if n.el.role == roleInput {
+			ln.Measure = func(known [2]float32, avail [2]layout.AvailableSpace) [2]float32 {
+				return [2]float32{0, b.LineHeight} // sized by its style; the text scrolls inside
 			}
-			return [2]float32{float32(math.Ceil(float64(b.Width))), b.Height}
+		} else {
+			ln.Measure = n.measureText(c)
 		}
 	}
 	ln.Children = make([]*layout.Node, len(n.kids))
 	for i, k := range n.kids {
-		ln.Children[i] = k.buildLayout(scale, n.el.role == roleStack)
+		ln.Children[i] = k.buildLayout(c, n.el.role == roleStack)
+	}
+	if n.el.role == roleScroll && !n.el.scrollX && len(ln.Children) == 1 {
+		// Not scrolling sideways: the content is exactly as wide as the
+		// view, so text wraps or ellipsizes to it.
+		k := ln.Children[0]
+		k.Style.AlignSelf = layout.AlignStretch
+		k.Style.MinSize[0] = layout.Dimension{}
+		k.Style.MaxSize[0] = layout.Percent(1)
 	}
 	if n.el.role == roleSplit && len(ln.Children) == 3 {
 		ln.Children[0].Style.Grow = n.ratio
@@ -362,6 +377,59 @@ func (n *node) buildLayout(scale float32, inStack bool) *layout.Node {
 	}
 	n.ln = ln
 	return ln
+}
+
+// textWrap is how a text element lays out in a box width wide (physical
+// pixels; +Inf for no limit).
+func (n *node) textWrap(width float32) text.Wrap {
+	s := &n.style
+	w := text.Wrap{NoWrap: s.NoWrap, MaxLines: s.MaxLines, Ellipsis: s.Ellipsis}
+	if !math.IsInf(float64(width), 1) {
+		w.MaxWidth = max(width, 0.01)
+	}
+	return w
+}
+
+// measureText sizes a text element for layout. Wrapping text is as wide
+// as its longest word at min-content, its longest line at max-content,
+// and wraps to a definite width; Ellipsis text can shrink to nothing.
+func (n *node) measureText(c *frameCtx) layout.MeasureFunc {
+	ts, st, str := c.text, n.textStyle(c), n.el.text
+	full := n.block // unwrapped
+	return func(known [2]float32, avail [2]layout.AvailableSpace) [2]float32 {
+		s := &n.style
+		width := float32(math.Inf(1))
+		minContent := false
+		switch {
+		case !math.IsNaN(float64(known[0])):
+			width = known[0]
+		case avail[0].IsDefinite():
+			width = avail[0].Value()
+		case avail[0].IsMinContent():
+			minContent = true
+		}
+		if s.NoWrap && (!s.Ellipsis || math.IsInf(float64(width), 1) && !minContent) {
+			return [2]float32{float32(math.Ceil(float64(full.Width))), full.Height}
+		}
+		if s.NoWrap { // Ellipsis
+			w := float32(0)
+			if !minContent {
+				w = min(width, float32(math.Ceil(float64(full.Width))))
+			}
+			return [2]float32{w, full.LineHeight}
+		}
+		var b *text.Block
+		if minContent {
+			b = ts.MinContent(str, st)
+		} else {
+			b = ts.ShapeWrap(str, st, n.textWrap(width))
+		}
+		w := float32(math.Ceil(float64(b.Width)))
+		if !math.IsNaN(float64(known[0])) {
+			w = known[0]
+		}
+		return [2]float32{w, b.Height}
+	}
 }
 
 // --------------------------------------------------------------- paint --
@@ -411,7 +479,13 @@ func (n *node) paint(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	switch {
 	case n.el.kind == kindText:
-		c.text.Draw(l, n.block, content.X, content.Y, n.fg.cur.r(), op)
+		b := n.block
+		if s.Ellipsis || !s.NoWrap {
+			// Lay out again in the width the layout settled on (half a pixel
+			// spare for rounding).
+			b = c.text.ShapeWrap(n.el.text, n.textStyle(c), n.textWrap(content.W+0.5))
+		}
+		c.text.Draw(l, b, content.X, content.Y, n.fg.cur.r(), op)
 	case n.el.role == roleDivider:
 		// A hairline centered in the (wider) grab area, in the foreground
 		// color so Hover and Active can light it up.
@@ -462,6 +536,13 @@ func (n *node) measureScroll(r render.Rect, sc float32) {
 	n.contentW = w + (s.Padding.Right+s.BorderWidth)*sc
 	n.contentH = h + (s.Padding.Bottom+s.BorderWidth)*sc
 	n.viewW, n.viewH = r.W, r.H
+	// An axis that doesn't scroll clips whatever overflows it.
+	if !n.el.scrollX {
+		n.contentW = n.viewW
+	}
+	if !n.el.scrollY {
+		n.contentH = n.viewH
+	}
 	clampAnim(&n.sx, max(0, n.contentW-n.viewW))
 	clampAnim(&n.sy, max(0, n.contentH-n.viewH))
 }

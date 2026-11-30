@@ -64,11 +64,13 @@ func Split(t *Theme, id string, vertical bool, ratio float32, a, b *El) *El {
 // overlay scrollbar that shows while the pointer is over it. Give it a
 // bounded size (Grow in a sized parent, or H).
 func Scroll(kids ...*El) *El {
-	// The content is at least as wide as the view (so rows fill it) and
-	// grows past it for wide content, which then scrolls sideways.
+	// The content is at least as wide as the view, so rows fill it; with
+	// ScrollAxes(true, ...) it grows past it for wide content, which then
+	// scrolls sideways.
 	inner := Col(kids...).Shrink(0).Self(Start).MinW(Pct(100))
 	e := Col(inner).MinH(Px(0)).MinW(Px(0))
 	e.role = roleScroll
+	e.scrollY = true
 	return e
 }
 
@@ -123,6 +125,14 @@ func TextInput(t *Theme, id, value string) *El {
 func TextArea(t *Theme, id, value string) *El {
 	e := TextInput(t, id, value).W(Px(320)).H(Px(120))
 	e.multiline = true
+	return e
+}
+
+// ScrollAxes sets which ways a Scroll scrolls. It scrolls only vertically
+// by default, so its content wraps (or is cut with an ellipsis) to the
+// view's width; with x, content wider than the view scrolls sideways.
+func (e *El) ScrollAxes(x, y bool) *El {
+	e.scrollX, e.scrollY = x, y
 	return e
 }
 

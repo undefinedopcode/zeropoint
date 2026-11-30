@@ -78,3 +78,95 @@ func TestMonospaceAdvancesAreWholePixels(t *testing.T) {
 		t.Fatal("proportional text was snapped too")
 	}
 }
+
+func lineText(l *Line, src []rune, start int) string { return string(src[start : start+l.Runes]) }
+
+func TestWrap(t *testing.T) {
+	s := New(1024, nil)
+	st := Style{Size: 14}
+	str := "the quick brown fox jumps over the lazy dog"
+	full := s.Shape(str, st)
+	if len(full.Lines) != 1 {
+		t.Fatalf("unwrapped: %d lines", len(full.Lines))
+	}
+	w := full.Width / 3
+	b := s.ShapeWrap(str, st, Wrap{MaxWidth: w})
+	if len(b.Lines) < 3 {
+		t.Fatalf("wrapped to %v: %d lines", w, len(b.Lines))
+	}
+	src, at, total := []rune(str), 0, 0
+	for _, l := range b.Lines {
+		if l.Width > w+0.5 {
+			t.Fatalf("line %q is %v wide, limit %v", lineText(l, src, at), l.Width, w)
+		}
+		// Lines break between words: each starts with a letter.
+		if txt := lineText(l, src, at); txt[0] == ' ' {
+			t.Fatalf("line starts with a space: %q", txt)
+		}
+		at += l.Runes
+		total += l.Runes
+	}
+	if total != len(src) {
+		t.Fatalf("lines cover %d of %d runes", total, len(src))
+	}
+	// A long word with no break opportunity still breaks (when necessary).
+	long := s.ShapeWrap("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", st, Wrap{MaxWidth: 50})
+	if len(long.Lines) < 2 {
+		t.Fatal("an overlong word didn't break")
+	}
+}
+
+func TestEllipsis(t *testing.T) {
+	s := New(1024, nil)
+	st := Style{Size: 14}
+	str := "a fairly long label that will not fit"
+	full := s.Shape(str, st)
+	b := s.ShapeWrap(str, st, Wrap{MaxWidth: full.Width / 2, NoWrap: true, Ellipsis: true})
+	l := b.Lines[0]
+	if len(b.Lines) != 1 || !l.Truncated || l.Width > full.Width/2+0.5 || l.Runes >= len([]rune(str)) {
+		t.Fatalf("ellipsis: %d lines, truncated %v, width %v (limit %v), %d runes",
+			len(b.Lines), l.Truncated, l.Width, full.Width/2, l.Runes)
+	}
+	// Text that fits is left alone.
+	if fit := s.ShapeWrap(str, st, Wrap{MaxWidth: full.Width + 10, NoWrap: true, Ellipsis: true}); fit.Lines[0].Truncated {
+		t.Fatal("truncated text that fits")
+	}
+	// MaxLines clamps wrapped text, ending the last line with "…".
+	c := s.ShapeWrap(str+" "+str+" "+str, st, Wrap{MaxWidth: full.Width / 2, MaxLines: 2, Ellipsis: true})
+	if len(c.Lines) != 2 || !c.Lines[1].Truncated || c.Lines[0].Truncated {
+		t.Fatalf("max lines: %d lines, truncated %v %v", len(c.Lines), c.Lines[0].Truncated, c.Lines[len(c.Lines)-1].Truncated)
+	}
+	// Across paragraphs too.
+	p := s.ShapeWrap("one\ntwo\nthree", st, Wrap{MaxLines: 2, Ellipsis: true})
+	if len(p.Lines) != 2 || !p.Lines[1].Truncated {
+		t.Fatalf("paragraphs: %d lines, last truncated %v", len(p.Lines), p.Lines[len(p.Lines)-1].Truncated)
+	}
+}
+
+func TestTrailingSpaceKept(t *testing.T) {
+	s := New(1024, nil)
+	a, b := s.Shape("ab", Style{Size: 14}), s.Shape("ab  ", Style{Size: 14})
+	if b.Width <= a.Width || b.Lines[0].CaretX(4) <= b.Lines[0].CaretX(2) {
+		t.Fatalf("trailing spaces have no width: %v vs %v", b.Width, a.Width)
+	}
+}
+
+func TestBidiOrder(t *testing.T) {
+	s := New(1024, nil)
+	// Latin, then Hebrew: the Hebrew run is drawn right to left, so its
+	// first letter (shin, U+05E9) comes last visually.
+	b := s.Shape("ab שלום", Style{Size: 14})
+	g := b.Lines[0].Glyphs
+	if len(g) < 6 {
+		t.Skipf("no Hebrew font: %d glyphs", len(g))
+	}
+	last := g[len(g)-1]
+	if last.Cluster != 3 {
+		t.Fatalf("rightmost glyph is rune %d, want 3 (the first Hebrew letter)", last.Cluster)
+	}
+	for i := 1; i < len(g); i++ {
+		if g[i].X < g[i-1].X {
+			t.Fatalf("glyphs not in visual order at %d", i)
+		}
+	}
+}
