@@ -451,7 +451,11 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		g = append(g, p.UV[:]...)
 		g = append(g, c[:]...)
 		g = append(g, clipVec(p.Clip)...)
-		g = append(g, p.Clip.Radius, 0, 0, 0)
+		colored := float32(0)
+		if p.Colored {
+			colored = 1
+		}
+		g = append(g, p.Clip.Radius, colored, 0, 0)
 	}
 	r.glyph.data = g
 

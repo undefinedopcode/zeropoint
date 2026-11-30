@@ -103,6 +103,7 @@ type glyphKey struct {
 type glyphSlot struct {
 	x, y, w, h int // in the atlas; w == 0 for blank glyphs
 	left, top  int // bitmap offset from the pen position (top is up)
+	color      bool
 }
 
 const subpixelSteps = 4
@@ -125,6 +126,10 @@ type System struct {
 	lang      language.Language
 
 	rasterizer Rasterizer
+
+	emojiFM *fontscan.FontMap
+	noEmoji bool
+	fonts   emojiFontmap // reused per paragraph
 }
 
 type quietLogger struct{}
@@ -257,10 +262,12 @@ func f26(v fixed.Int26_6) float32 { return float32(v) / 64 }
 // is how many lines it may use; more says other paragraphs follow it.
 func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, more bool) []*Line {
 	size := fixed.Int26_6(st.Size*64 + 0.5)
-	fm, err := s.fontMap(st.Family, st.Weight)
+	tfm, err := s.fontMap(st.Family, st.Weight)
 	if err != nil {
 		return []*Line{{size: size}}
 	}
+	fm := &s.fonts
+	fm.text, fm.emoji = tfm, s.emojiMap()
 	runes := []rune(str)
 	empty := len(runes) == 0
 	if empty {
@@ -271,7 +278,8 @@ func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, mor
 		Size: size, Language: s.lang,
 	}
 	var outs []shaping.Output
-	for _, run := range s.segmenter.Split(in, fm) {
+	fm.prepare(runes)
+	for _, run := range fm.respace(s.segmenter.Split(in, fm), runes) {
 		if run.Face == nil {
 			continue
 		}
@@ -478,11 +486,16 @@ func (s *System) Draw(l *render.List, b *Block, x, y float32, c render.Color, op
 				continue
 			}
 			gy := float32(math.Round(float64(baseline + g.Y)))
+			gc := c
+			if slot.color {
+				gc = render.Color{R: 1, G: 1, B: 1, A: 1} // its own colours
+			}
 			l.AddGlyph(render.Glyph{
 				Rect:    render.Rect{X: float32(int(ix) + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)},
 				UV:      [4]float32{float32(slot.x), float32(slot.y), float32(slot.w), float32(slot.h)},
-				Color:   c,
+				Color:   gc,
 				Opacity: opacity,
+				Colored: slot.color,
 			})
 		}
 	}
@@ -546,6 +559,9 @@ func (s *System) glyph(k glyphKey) (glyphSlot, bool) {
 
 // rasterize renders a glyph and packs it into the atlas.
 func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
+	if bm, ok := colorGlyph(k.face, k.id, f26(k.size)); ok {
+		return s.pack1(bm)
+	}
 	bm, ok := s.rasterizer.Rasterize(GlyphRequest{
 		Face: k.face, Location: s.locs[k.face.Font], ID: k.id,
 		Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps,
@@ -556,6 +572,11 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 	if !ok || bm.W <= 0 || bm.H <= 0 {
 		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet
 	}
+	return s.pack1(bm)
+}
+
+// pack1 copies a bitmap into the atlas.
+func (s *System) pack1(bm Bitmap) (glyphSlot, bool) {
 	ax, ay, fits := s.pack.alloc(bm.W+1, bm.H+1) // 1px gutter
 	if !fits {
 		s.full = true
@@ -567,7 +588,7 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 		copy(a.Pix[((ay+y)*a.W+ax)*4:], bm.Pix[y*row:(y+1)*row])
 	}
 	a.MarkDirty(render.Rect{X: float32(ax), Y: float32(ay), W: float32(bm.W), H: float32(bm.H)})
-	return glyphSlot{x: ax, y: ay, w: bm.W, h: bm.H, left: bm.Left, top: bm.Top}, true
+	return glyphSlot{x: ax, y: ay, w: bm.W, h: bm.H, left: bm.Left, top: bm.Top, color: bm.Color}, true
 }
 
 // shelfPacker packs rectangles in rows ("shelves") of similar height.

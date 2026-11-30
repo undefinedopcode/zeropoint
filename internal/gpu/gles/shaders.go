@@ -151,7 +151,7 @@ layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aUV;
 layout(location = 2) in vec4 aColor;
 layout(location = 3) in vec4 aClip;
-layout(location = 4) in vec4 aParams; // clip radius
+layout(location = 4) in vec4 aParams; // clip radius, colored
 
 out vec2 vPos, vUV;
 flat out vec4 vColor, vClip, vParams, vCell;
@@ -203,6 +203,14 @@ vec4 sampleGlyph(vec2 uv) {
 const float lightTextGamma = 0.6;
 
 void main() {
+	float clip0 = clipAlpha(vPos, vClip, vParams.x);
+	if (vParams.y > 0.5) {
+		// A colour glyph: premultiplied colour of its own, faded by the
+		// opacity (vColor is white × opacity). Every channel pass writes
+		// the same value, so the channel masks still assemble it.
+		fragColor = sampleGlyph(vUV) * vColor.a * clip0;
+		return;
+	}
 	vec4 cov4 = sampleGlyph(vUV);
 	vec3 straight = vColor.rgb / max(vColor.a, 1e-4);
 	float luma = dot(straight, vec3(0.2126, 0.7152, 0.0722));

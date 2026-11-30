@@ -26,6 +26,9 @@ type Bitmap struct {
 	W, H      int
 	Left, Top int // offset of the bitmap's top left from the pen position (Top is up)
 	Pix       []byte
+	// Color marks a colour glyph (emoji): Pix is premultiplied RGBA, drawn
+	// as is rather than as coverage of the text colour.
+	Color bool
 }
 
 // Rasterizer turns glyph outlines into coverage bitmaps.

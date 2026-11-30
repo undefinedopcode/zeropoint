@@ -72,6 +72,9 @@ type Glyph struct {
 	Color   Color
 	Opacity float32
 	Clip    Clip
+	// Colored glyphs (emoji) hold premultiplied colour, not coverage;
+	// Color is ignored.
+	Colored bool
 }
 
 // Kind tells which slice a Batch indexes.

@@ -321,7 +321,19 @@ fade-in can be partly over by the time the compositor places its popup.
   Known gaps: LCD text in a layer composites with a single alpha (fine
   over the layer's own opaque background, slightly off over transparent
   areas); the blur is redone whenever the window repaints.
-- [ ] Text: color emoji (bitmap/COLR glyphs), RTL caret and selection
+- [x] Colour emoji: bitmap colour glyphs (CBDT/sbix PNG strikes, as
+  Noto Color Emoji ships) are read through go-text, scaled to size
+  (Catmull-Rom, minifying) into premultiplied RGBA, and flagged so the
+  glyph shader draws their own colours (each LCD channel pass writes the
+  same value). Font fallback is emoji-aware: runes with emoji
+  presentation, or followed by VS16, prefer the `emoji` family; others
+  stay with the text font (so ♥, ©, digits don't turn into emoji). Skin
+  tones, flags and ZWJ sequences shape to single glyphs. Spaces are moved
+  out of emoji-font runs (its space is far wider than text's).
+  Known gaps: COLR/SVG vector colour fonts aren't drawn in colour (they
+  fall back to their monochrome outlines); VS16 is tracked per paragraph
+  and code point, not per occurrence.
+- [ ] Text: RTL caret and selection
 - [x] Icons: `Icon(img, size)` draws a monochrome vector icon in the
   foreground colour. `internal/icon` parses SVG path data (all commands,
   arcs included) and simple SVG documents (path, circle, ellipse, rect,

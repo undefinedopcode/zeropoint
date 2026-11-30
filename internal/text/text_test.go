@@ -1,6 +1,10 @@
 package text
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/undefinedopcode/gopu/internal/render"
+)
 
 func TestShapeAndRasterize(t *testing.T) {
 	s := New(512, nil)
@@ -168,5 +172,83 @@ func TestBidiOrder(t *testing.T) {
 		if g[i].X < g[i-1].X {
 			t.Fatalf("glyphs not in visual order at %d", i)
 		}
+	}
+}
+
+func TestEmojiFaces(t *testing.T) {
+	s := New(1024, nil)
+	if s.emojiMap() == nil {
+		t.Skip("no font map")
+	}
+	isEmojiFont := func(g Glyph) bool {
+		_, ok := g.Face.GlyphDataBitmap(g.ID)
+		return ok
+	}
+	b := s.Shape("a😀 ♥ ❤️ ©", Style{Size: 20})
+	byCluster := map[int]Glyph{}
+	for _, g := range b.Lines[0].Glyphs {
+		if _, seen := byCluster[g.Cluster]; !seen {
+			byCluster[g.Cluster] = g
+		}
+	}
+	if !isEmojiFont(byCluster[1]) {
+		t.Skip("no colour emoji font for 😀")
+	}
+	if isEmojiFont(byCluster[0]) || isEmojiFont(byCluster[3]) || isEmojiFont(byCluster[8]) {
+		t.Fatal("text characters (a, ♥, ©) came from the emoji font")
+	}
+	if !isEmojiFont(byCluster[5]) {
+		t.Fatal("❤ with VS16 didn't come from the emoji font")
+	}
+	// A skin-toned emoji is one glyph.
+	tone := s.Shape("👍🏽", Style{Size: 20}).Lines[0].Glyphs
+	if len(tone) != 1 {
+		t.Fatalf("👍🏽 is %d glyphs", len(tone))
+	}
+	if !emojiPresentation('😀') || emojiPresentation('©') || emojiPresentation('a') || !emojiPresentation(0x1F1F3) {
+		t.Fatal("emojiPresentation table")
+	}
+}
+
+func TestColorGlyph(t *testing.T) {
+	s := New(1024, nil)
+	g := s.Shape("😀", Style{Size: 24}).Lines[0].Glyphs[0]
+	bm, ok := colorGlyph(g.Face, g.ID, 24)
+	if !ok {
+		t.Skip("no bitmap colour emoji font")
+	}
+	if !bm.Color || bm.W < 18 || bm.W > 32 || bm.H < 18 || bm.H > 32 || bm.Top < 15 {
+		t.Fatalf("emoji bitmap %dx%d at (%d, %d), color %v", bm.W, bm.H, bm.Left, bm.Top, bm.Color)
+	}
+	colors := map[[3]uint8]bool{}
+	for i := 0; i < len(bm.Pix); i += 4 {
+		r, gg, b, a := bm.Pix[i], bm.Pix[i+1], bm.Pix[i+2], bm.Pix[i+3]
+		if r > a || gg > a || b > a {
+			t.Fatalf("pixel %d isn't premultiplied: %d %d %d %d", i/4, r, gg, b, a)
+		}
+		if a == 255 {
+			colors[[3]uint8{r >> 5, gg >> 5, b >> 5}] = true
+		}
+	}
+	if len(colors) < 3 {
+		t.Fatalf("emoji has %d colours", len(colors))
+	}
+	// Drawn untinted, from a colour slot.
+	var l render.List
+	s.Draw(&l, s.Shape("😀", Style{Size: 24}), 0, 0, render.Color{R: 1, A: 1}, 1)
+	if len(l.Glyphs) != 1 || !l.Glyphs[0].Colored || l.Glyphs[0].Color.G != 1 {
+		t.Fatalf("drawn glyph %+v", l.Glyphs)
+	}
+}
+
+func TestEmojiSpacing(t *testing.T) {
+	s := New(1024, nil)
+	st := Style{Size: 14}
+	// The space after an emoji is the text font's space.
+	with := s.Shape("😀 a", st).Lines[0]
+	alone := s.Shape("😀", st).Lines[0]
+	plain := s.Shape(" a", st).Lines[0]
+	if d := with.Width - alone.Width - plain.Width; d > 0.5 || d < -0.5 {
+		t.Fatalf("emoji + \" a\" is %v wide; emoji %v + \" a\" %v", with.Width, alone.Width, plain.Width)
 	}
 }

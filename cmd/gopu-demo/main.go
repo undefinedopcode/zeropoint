@@ -36,11 +36,12 @@ type state struct {
 func newState() *state {
 	s := &state{selected: "s1", lastEvent: "—"}
 	hosts := []string{"ninjakittylx", "brisk-drake", "pallid-owl", "quiet-moth"}
+	marks := []string{"🐱", "🐉", "🦉", "🦋"}
 	for i := range 14 {
 		h := hosts[i%len(hosts)]
 		s.sessions = append(s.sessions, session{
 			id: fmt.Sprintf("s%d", i+1), title: "april@" + h + ":~",
-			sub: fmt.Sprintf("%s · %d panes", h, i%3+1),
+			sub: fmt.Sprintf("%s %s · %d panes", marks[i%len(marks)], h, i%3+1),
 		})
 	}
 	return s
@@ -122,7 +123,7 @@ func pane(id, title string, lines []string) *gopu.El {
 }
 
 func helpLines() []string {
-	lines := []string{"gopu — a GPU toolkit for Go", "", "Commands:"}
+	lines := []string{"gopu — a GPU toolkit for Go 🚀", "", "Commands:"}
 	for _, c := range []string{"server", "config", "keymap", "login", "home", "hosts", "whoami", "completion", "terminfo", "skill", "help", "version"} {
 		lines = append(lines, fmt.Sprintf("  %-12s %s", c, "does something with "+c))
 	}
@@ -132,7 +133,7 @@ func helpLines() []string {
 
 func dialog(s *state) *gopu.El {
 	return gopu.Col(
-		gopu.Text("New tab").Size(16).Bold(),
+		gopu.Text("New tab ✨").Size(16).Bold(),
 		gopu.Text("Give the tab a name. Enter creates it, Escape cancels; the notes below are optional and can span several lines.").Fg(t.TextDim),
 		gopu.TextInput(t, "tab-name", s.draft).Placeholder("e.g. build server").W(gopu.Px(320)),
 		gopu.TextArea(t, "tab-notes", s.notes).Placeholder("Notes (Ctrl+Enter creates)").W(gopu.Px(320)).H(gopu.Px(90)),
