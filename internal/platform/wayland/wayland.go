@@ -19,6 +19,7 @@ import "C"
 
 import (
 	"errors"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -27,7 +28,12 @@ import (
 
 // Display is a connection to the compositor.
 type Display struct {
-	d       *C.gp_display
+	d *C.gp_display
+	// Held by Wake (any goroutine) and Close, so a wake can't reach a
+	// display closed under it: a terminal's reader may wake the app as
+	// its window closes.
+	wakeMu sync.RWMutex
+
 	windows map[uintptr]*Window
 	nextID  uintptr
 	mods    uint32
@@ -67,6 +73,8 @@ func Open() (*Display, error) {
 
 // Close destroys every window and disconnects.
 func (d *Display) Close() {
+	d.wakeMu.Lock()
+	defer d.wakeMu.Unlock()
 	if d.d != nil {
 		C.gp_close(d.d)
 		d.d = nil
@@ -119,8 +127,15 @@ func (d *Display) Mods() uint32 { return d.mods }
 // scales (otherwise scales are whole numbers).
 func (d *Display) FractionalScaling() bool { return C.gp_has_fractional_scale(d.d) != 0 }
 
-// Wake interrupts a Wait; it may be called from any goroutine.
-func (d *Display) Wake() { C.gp_wake(d.d) }
+// Wake interrupts a Wait; it may be called from any goroutine, even
+// during or after Close (when it does nothing).
+func (d *Display) Wake() {
+	d.wakeMu.RLock()
+	defer d.wakeMu.RUnlock()
+	if d.d != nil {
+		C.gp_wake(d.d)
+	}
+}
 
 // Wait blocks for up to timeout (forever if negative) until there are
 // events, then collects them; it returns early when woken.
