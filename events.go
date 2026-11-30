@@ -107,6 +107,7 @@ type Drag struct {
 	Phase  DragPhase
 	X, Y   float32
 	DX, DY float32
+	Mods   Mods // held now (a change mid-drag sends a DragMove)
 }
 
 // TextChanged reports a TextInput's new text after an edit.

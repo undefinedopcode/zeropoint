@@ -42,10 +42,14 @@ func (w *Window) handle(e platform.Event) {
 		w.emit(CloseRequest{})
 	case platform.FocusEvent:
 		w.mainFocused, w.focusSeen = e.Focused, true
+		if !e.Focused {
+			w.mods = 0 // their releases go elsewhere
+		}
 		w.focusChanged()
 	case platform.PopupEvent:
 		w.popupEvent(e)
 	case platform.KeyEvent:
+		w.modsFrom(e)
 		if e.Pressed && w.shortcut(Key(e.Keysym), Mods(e.Mods)) {
 			w.swallowed = e.Code // its release isn't anyone's
 			return
@@ -373,8 +377,29 @@ func (w *Window) emitDrag(d *dragState, phase DragPhase) {
 	w.emit(Drag{
 		ID: d.node.el.id, Phase: phase,
 		X: (w.ptrX*sc - d.node.abs.X) / sc, Y: (w.ptrY*sc - d.node.abs.Y) / sc,
-		DX: w.ptrX - d.startX, DY: w.ptrY - d.startY,
+		DX: w.ptrX - d.startX, DY: w.ptrY - d.startY, Mods: w.mods,
 	})
+}
+
+// modsFrom keeps the modifiers held up to date from a key event: its
+// Mods are as they were before it, so a modifier key itself counts too.
+// A drag under way hears of a change (Shift to select freely).
+func (w *Window) modsFrom(e platform.KeyEvent) {
+	m := Mods(e.Mods)
+	bit := map[Key]Mods{keyShiftL: ModShift, keyShiftR: ModShift, keyControlL: ModCtrl, keyControlR: ModCtrl,
+		keyAltL: ModAlt, keyAltR: ModAlt, keySuperL: ModSuper, keySuperR: ModSuper}[Key(e.Keysym)]
+	if e.Pressed {
+		m |= bit
+	} else {
+		m &^= bit
+	}
+	if m == w.mods {
+		return
+	}
+	w.mods = m
+	if d := &w.drag; d.kind == dragUser && d.started {
+		w.emitDrag(d, DragMove)
+	}
 }
 
 // dragEnd finishes a drag; it reports whether the release should still

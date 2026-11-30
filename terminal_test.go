@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"strings"
 	"testing"
@@ -1217,5 +1218,27 @@ func TestTerminalResizedCellAndReportSize(t *testing.T) {
 		case Sized, TerminalResized:
 			t.Fatalf("%T again at the same size", e)
 		}
+	}
+}
+
+// A terminal's capture says where its grid is in the image, and its
+// cells' size, for snapping a selection to cells.
+func TestTerminalCaptureGrid(t *testing.T) {
+	h, ft := termHarness(t)
+	n := h.node("term")
+	h.w.Capture("term")
+	h.w.sync()
+	h.frame()
+	h.w.capture(800, 600, 1, func(x, y, w, hh, bufH int) []byte { return make([]byte, w*hh*4) })
+	c := only[Captured](h.events())
+	if len(c) != 1 || c[0].Image == nil {
+		t.Fatalf("captured %+v", c)
+	}
+	ts := n.term
+	cw, ch := int(ts.cellW), int(ts.cellH)
+	ox, oy := int(ts.ox)-int(n.abs.X), int(ts.oy)-int(n.abs.Y)
+	want := image.Rect(ox, oy, ox+ft.cols*cw, oy+ft.rows*ch)
+	if c[0].Cell != image.Pt(cw, ch) || c[0].Grid != want || ox != 4 {
+		t.Fatalf("grid %v cell %v, want %v %v", c[0].Grid, c[0].Cell, want, image.Pt(cw, ch))
 	}
 }

@@ -1491,3 +1491,23 @@ func TestFocusByID(t *testing.T) {
 		t.Fatalf("FocusMoved %q, want %q", h.focusMoves, want)
 	}
 }
+
+// A drag says which modifiers are held, and hears of Shift going down
+// mid-drag without the pointer moving.
+func TestDragMods(t *testing.T) {
+	h := newHarness(t, Col(Col().ID("knob").Draggable().W(Px(50)).H(Px(50))).Padding(40))
+	h.events()
+	h.over(h.node("knob"))
+	h.press()
+	h.at(h.w.ptrX+20, h.w.ptrY+10)
+	h.w.handle(platform.KeyEvent{Keysym: uint32(keyShiftL), Pressed: true})
+	h.w.handle(platform.KeyEvent{Keysym: uint32(keyShiftL), Mods: platform.ModShift})
+	h.release()
+	var mods []Mods
+	for _, e := range only[Drag](h.events()) {
+		mods = append(mods, e.Mods)
+	}
+	if len(mods) != 5 || mods[0] != 0 || mods[2] != ModShift || mods[3] != 0 || mods[4] != 0 {
+		t.Fatalf("mods through the drag %v", mods)
+	}
+}

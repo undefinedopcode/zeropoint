@@ -102,6 +102,7 @@ type Window struct {
 	list        render.List
 	ptrIn       bool
 	ptrX, ptrY  float32 // logical surface coordinates
+	mods        Mods    // the modifiers held, as the keys last said
 	hoverPath   []*node
 	pressed     *node
 	lastClickAt time.Time

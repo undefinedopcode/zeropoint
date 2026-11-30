@@ -793,4 +793,10 @@ const (
 	keyKPSpace  Key = 0xff80
 	keyControlL Key = 0xffe3
 	keyControlR Key = 0xffe4
+	keyShiftL   Key = 0xffe1
+	keyShiftR   Key = 0xffe2
+	keyAltL     Key = 0xffe9
+	keyAltR     Key = 0xffea
+	keySuperL   Key = 0xffeb
+	keySuperR   Key = 0xffec
 )
