@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +107,8 @@ type harness struct {
 	sys    *fakeSys
 	native *fakeNative
 	now    time.Time
+
+	focusMoves []string // the FocusMoved IDs events() set aside
 }
 
 func newHarness(t *testing.T, root *El) *harness {
@@ -200,11 +203,17 @@ func (h *harness) typeText(s string) {
 	}
 }
 
+// events is what the window sent since the last call, leaving out
+// FocusMoved (see focusEvents).
 func (h *harness) events() []Event {
 	var out []Event
 	for {
 		select {
 		case e := <-h.w.events:
+			if f, ok := e.(FocusMoved); ok {
+				h.focusMoves = append(h.focusMoves, f.ID)
+				continue
+			}
 			out = append(out, e)
 		default:
 			return out
@@ -1394,15 +1403,58 @@ func TestShortcuts(t *testing.T) {
 	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).W(Px(200)).H(Px(100)).AutoFocus()))
 	h.frame()
 	h.events()
-	h.w.SetShortcuts([]Shortcut{{ID: "new-tab", Key: 't', Mods: ModCtrl | ModShift}})
+	h.w.SetShortcuts([]Shortcut{{ID: "new-tab", Key: 't', Mods: ModCtrl | ModShift}, {ID: "prev", Key: KeyTab, Mods: ModCtrl | ModShift}})
 	h.key('T', "T", ModCtrl|ModShift)
 	h.key('x', "x", 0)
-	if s := only[ShortcutPressed](h.events()); len(s) != 1 || s[0].ID != "new-tab" {
+	h.key(keyLeftTab, "", ModCtrl|ModShift) // xkb's Shift+Tab
+	if s := only[ShortcutPressed](h.events()); len(s) != 2 || s[0].ID != "new-tab" || s[1].ID != "prev" {
 		t.Fatalf("shortcuts %+v", s)
 	}
 	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(ModCtrl | ModShift), Pressed: true})
 	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(ModCtrl | ModShift)})
 	if len(ft.keys) != 1 || ft.keys[0].Key != 'x' { // not T's press or release
 		t.Fatalf("terminal got %+v", ft.keys)
+	}
+}
+
+func TestFocusByID(t *testing.T) {
+	th := &DarkTheme
+	view := func(active int) *El {
+		return Stack(
+			TextInput(th, "a", "").Hidden(active != 0).AutoFocus(),
+			TextInput(th, "b", "").Hidden(active != 1).AutoFocus(),
+		)
+	}
+	h := newHarness(t, view(0))
+	h.events()
+	if h.w.focus == nil || h.w.focus.el.id != "a" {
+		t.Fatalf("auto focus %v", h.w.focus)
+	}
+	// Hiding the focused element drops focus; a shown AutoFocus takes it
+	// the first time.
+	h.show(view(1))
+	if h.w.focus == nil || h.w.focus.el.id != "b" {
+		t.Fatalf("b shown: focus %v", h.w.focus)
+	}
+	h.show(view(0))
+	if h.w.focus != nil {
+		t.Fatalf("a shown again: focus %q, want none (AutoFocus is once)", h.w.focus.el.id)
+	}
+	h.w.Focus("a")
+	h.w.sync()
+	h.frame()
+	if h.w.focus == nil || h.w.focus.el.id != "a" {
+		t.Fatalf("Focus(a): %v", h.w.focus)
+	}
+	// A hidden element can't be given focus.
+	h.w.Focus("b")
+	h.w.sync()
+	h.frame()
+	if h.w.focus.el.id != "a" {
+		t.Fatalf("Focus(hidden b) moved focus to %q", h.w.focus.el.id)
+	}
+	h.events()
+	if want := []string{"a", "b", "", "a"}; !slices.Equal(h.focusMoves, want) {
+		t.Fatalf("FocusMoved %q, want %q", h.focusMoves, want)
 	}
 }

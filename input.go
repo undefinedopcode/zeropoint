@@ -805,6 +805,11 @@ func (w *Window) setFocus(n *node) {
 	w.focus = n
 	w.blinkStart = time.Now()
 	w.styleDirty = true
+	id := ""
+	if n != nil {
+		id = n.el.id
+	}
+	w.emit(FocusMoved{ID: id})
 }
 
 // focusScope is the innermost-last focus trap in the tree, or the root.
@@ -885,16 +890,19 @@ func (w *Window) fixFocus() {
 			}
 		}
 	}
-	// A new element marked AutoFocus takes focus, once.
+	// A new element marked AutoFocus takes focus, once it's shown.
 	var auto *node
 	scope.walk(func(n *node) bool {
+		if n.el.style.Hidden || n.el.style.Inert {
+			return false
+		}
 		if n.el.autofocus && !n.autoDone {
 			n.autoDone = true
 			if auto == nil {
 				auto = n
 			}
 		}
-		return !n.el.style.Hidden && !n.el.style.Inert
+		return true
 	})
 	if auto != nil {
 		w.setFocus(auto)
@@ -903,12 +911,17 @@ func (w *Window) fixFocus() {
 	if w.focus == nil {
 		return
 	}
+	// Focus on an element that left the tree, or was hidden, is dropped,
+	// so keys don't go to it.
 	found := false
 	scope.walk(func(n *node) bool {
+		if n.el.style.Hidden || n.el.style.Inert {
+			return false
+		}
 		if n == w.focus {
 			found = true
 		}
-		return !found && !n.el.style.Hidden && !n.el.style.Inert
+		return !found
 	})
 	if !found {
 		// Focus inside a popover that closed goes back to its anchor.

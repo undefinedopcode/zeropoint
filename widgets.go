@@ -91,6 +91,8 @@ func toolButton(t *Theme, id string, content *El) *El {
 // draggable divider between them. ratio (0..1) is a's share of the space;
 // after a drag, the toolkit keeps the new ratio and reports it in a
 // SplitChanged event. Passing a different ratio later moves the divider.
+// The divider (class "divider") is 7px; a style sheet can change its
+// size and color, as the gap between panes.
 func Split(t *Theme, id string, vertical bool, ratio float32, a, b *El) *El {
 	pane := func(e *El) *El {
 		c := *e // a copy: the app's El is left alone
@@ -110,6 +112,9 @@ func Split(t *Theme, id string, vertical bool, ratio float32, a, b *El) *El {
 	e := box(vertical, []*El{pane(a), div, pane(b)}).ID(id)
 	e.role = roleSplit
 	e.ratio = max(0, min(ratio, 1))
+	if vertical {
+		e.widget("vertical") // for style sheets: .split.vertical > .divider
+	}
 	return e.widget("split")
 }
 

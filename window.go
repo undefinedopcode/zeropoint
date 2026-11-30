@@ -71,6 +71,10 @@ type Window struct {
 	shortcuts     []Shortcut // under mu
 	swallowed     uint32     // the key code a shortcut took, until released
 	capturing     []string   // to read back after the next frame
+	focusWant     string     // Focus: the element wanted (under mu)
+	focusWanted   bool       // under mu
+	focusTo       string     // the Focus to apply after the next reconcile
+	focusPending  bool
 	closing       bool
 
 	// Event loop state.
@@ -244,6 +248,10 @@ func (w *Window) sync() bool {
 	if len(w.captureIDs) > 0 {
 		w.capturing = append(w.capturing, w.captureIDs...)
 		w.captureIDs = nil
+		w.dirty = true
+	}
+	if w.focusWanted {
+		w.focusTo, w.focusPending, w.focusWanted = w.focusWant, true, false
 		w.dirty = true
 	}
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
@@ -451,6 +459,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.focusChosen()
 		w.tabsChanged = true
 	}
+	w.applyFocus()
 	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w}
 	w.wakeAt = time.Time{}
 	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {

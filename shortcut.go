@@ -7,7 +7,7 @@ import "unicode"
 // ShortcutPressed: an app's own commands, like a new tab.
 type Shortcut struct {
 	ID   string
-	Key  Key // a letter matches either case
+	Key  Key // a letter matches either case, and KeyTab Shift+Tab's ISO_Left_Tab
 	Mods Mods
 }
 
@@ -30,6 +30,9 @@ func (w *Window) shortcut(k Key, mods Mods) bool {
 	list := w.shortcuts
 	w.mu.Unlock()
 	fold := func(k Key) Key {
+		if k == keyLeftTab {
+			return KeyTab
+		}
 		if k < 0x80 {
 			return Key(unicode.ToLower(rune(k)))
 		}
