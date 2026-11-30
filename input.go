@@ -504,7 +504,7 @@ func (w *Window) release(b uint32) {
 	if !click || p == nil || p != w.target() || p.el.id == "" {
 		return
 	}
-	w.click(p.el.id, button(b))
+	w.click(p, button(b), true)
 }
 
 // flingState gathers a touchpad gesture's recent motion, to start kinetic
@@ -636,7 +636,10 @@ func (w *Window) toggleMaximized() {
 	w.native.SetMaximized(w.state&platform.StateMaximized == 0)
 }
 
-func (w *Window) click(id string, b MouseButton) {
+// click reports a click on n: at the pointer, or (from the keyboard) at
+// its centre.
+func (w *Window) click(n *node, b MouseButton, pointer bool) {
+	id := n.el.id
 	if strings.HasPrefix(id, "gopu:") {
 		if b != ButtonLeft {
 			return
@@ -651,7 +654,12 @@ func (w *Window) click(id string, b MouseButton) {
 		}
 		return
 	}
-	w.emit(Click{ID: id, Button: b, Count: w.countClick(id)})
+	sc := w.scale
+	x, y := n.abs.W/2/sc, n.abs.H/2/sc
+	if pointer {
+		x, y = (w.ptrX*sc-n.abs.X)/sc, (w.ptrY*sc-n.abs.Y)/sc
+	}
+	w.emit(Click{ID: id, Button: b, Count: w.countClick(id), X: x, Y: y})
 }
 
 // ---------------------------------------------------------------- focus --
@@ -814,7 +822,7 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	}
 	if f := w.focus; f != nil && f.el.role != roleInput && f.el.id != "" && mods == 0 && !repeat &&
 		(k == KeyEnter || k == keyKPEnter || k == keySpace || k == keyKPSpace) {
-		w.click(f.el.id, ButtonLeft)
+		w.click(f, ButtonLeft, false)
 		return
 	}
 	w.emit(KeyPress{Key: k, Text: text, Mods: mods, Repeat: repeat})

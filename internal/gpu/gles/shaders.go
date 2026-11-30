@@ -46,7 +46,7 @@ layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aRadii;
 layout(location = 2) in vec4 aFill;
 layout(location = 3) in vec4 aBorder;
-layout(location = 4) in vec4 aParams; // border width, clip radius
+layout(location = 4) in vec4 aParams; // border width, clip radius, segment
 layout(location = 5) in vec4 aClip;
 
 out vec2 vPos;
@@ -66,6 +66,17 @@ flat in vec4 vRect, vRadii, vFill, vBorder, vParams, vClip;
 out vec4 fragColor;
 
 void main() {
+	if (vParams.z > 0.5) {
+		// A line from vRadii.xy to vRadii.zw, vParams.x wide. Lines thinner
+		// than a pixel are drawn a pixel wide and fainter.
+		vec2 a = vRadii.xy, ba = vRadii.zw - a, pa = vPos - a;
+		float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+		float w = max(vParams.x, 1.0);
+		float d = length(pa - ba * h) - w * 0.5;
+		float cov = clamp(0.5 - d, 0.0, 1.0) * min(vParams.x, 1.0);
+		fragColor = vFill * cov * clipAlpha(vPos, vClip, vParams.y);
+		return;
+	}
 	vec2 half_ = vRect.zw * 0.5;
 	vec2 p = vPos - vRect.xy - half_;
 	// Radii are top left, top right, bottom right, bottom left (y down).

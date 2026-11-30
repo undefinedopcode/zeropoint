@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -109,6 +110,51 @@ func toolbar(s *state) *gopu.El {
 }
 
 func pane(id, title string, lines []string) *gopu.El {
+	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Class("pane-text").NoWrap()).ScrollAxes(true, true).Grow(1)
+	return paneWith(id, title, body)
+}
+
+var start = time.Now()
+
+// graph is a canvas: a load graph that scrolls by itself.
+func graph() *gopu.El {
+	return gopu.Canvas(func(p *gopu.Painter) {
+		w, h := p.Size()
+		const pad, step = 10, 6
+		left, top, right, bottom := float32(pad+28), float32(pad), w-pad, h-pad-14
+		if right-left < 20 || bottom-top < 20 {
+			return
+		}
+		dim := p.Foreground().WithAlpha(0.45)
+		small := gopu.TextStyle{Size: 11, Color: dim}
+		for i := 0; i <= 4; i++ {
+			y := top + (bottom-top)*float32(i)/4
+			p.Line(left, y, right, y, 1, p.Foreground().WithAlpha(0.08))
+			p.Text(pad, y-7, fmt.Sprintf("%d%%", 100-i*25), small)
+		}
+		// A sum of slow waves, sampled every step pixels, sliding left.
+		secs := float32(p.Now().Sub(start).Seconds())
+		load := func(x float32) float32 {
+			u := x/40 + secs*1.5
+			v := 0.5 + 0.22*float32(math.Sin(float64(u))) + 0.15*float32(math.Sin(float64(u*2.7+1))) +
+				0.08*float32(math.Sin(float64(u*7.1)))
+			return max(0, min(1, v))
+		}
+		var pts []float32
+		for x := left; x <= right; x += step {
+			y := bottom - (bottom-top)*load(x)
+			pts = append(pts, x, y)
+			p.Rect(x-step/2, y, step, bottom-y, t.Accent.WithAlpha(0.12))
+		}
+		p.Polyline(pts, 2, t.Accent)
+		last := pts[len(pts)-2:]
+		p.Box(last[0]-4, last[1]-4, 8, 8, gopu.BoxStyle{Fill: t.Accent, Radius: [4]float32{4, 4, 4, 4}})
+		p.Text(left, bottom+4, "cpu · last 60s", small)
+		p.Animate()
+	}).Grow(1)
+}
+
+func paneWith(id, title string, body *gopu.El) *gopu.El {
 	header := gopu.Row(
 		gopu.Text(title).Size(11).Fg(t.TextDim).Ellipsis(),
 		gopu.Spacer(),
@@ -116,7 +162,6 @@ func pane(id, title string, lines []string) *gopu.El {
 			Justify(gopu.Center).Align(gopu.Center).Radius(4).Fg(t.TextDim).Cursor(gopu.CursorPointer).
 			Hover(func(st *gopu.Style) { st.Background, st.Foreground = t.Hover, t.Text }),
 	).Class("pane-header").Align(gopu.Center).Shrink(0)
-	body := gopu.Scroll(gopu.Text(strings.Join(lines, "\n")).Class("pane-text").NoWrap()).ScrollAxes(true, true).Grow(1)
 	return gopu.Col(header, body).Key(id).Class("pane").Clip()
 }
 
@@ -158,7 +203,7 @@ func dialog(s *state) *gopu.El {
 func view(s *state) *gopu.El {
 	top := pane("p1", "zsh · ~", helpLines())
 	left := pane("p2", "micro · ~", []string{"1 package main", "2", "3 func main() {", "4     println(\"hi\")", "5 }"})
-	right := pane("p3", "vim · ~", []string{"~", "~", "~      VIM - Vi IMproved", "~", "~   version 9.2"})
+	right := paneWith("p3", "htop · graph", graph())
 	bottom := gopu.Split(t, "split-bottom", false, 0.5, left, right)
 	var panes *gopu.El
 	if s.splitV {

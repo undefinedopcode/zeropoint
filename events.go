@@ -19,6 +19,9 @@ type Click struct {
 	ID     string
 	Button MouseButton
 	Count  int // 2 for a double click, and so on
+	// X, Y is where, in logical pixels from the element's top left (its
+	// centre for a click from the keyboard).
+	X, Y float32
 }
 
 // Mods are keyboard modifiers.

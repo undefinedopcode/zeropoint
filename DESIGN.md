@@ -380,9 +380,23 @@ fade-in can be partly over by the time the compositor places its popup.
   calls, and the app's settings are told apart by value, so an app
   setting a property to the widget's own default doesn't beat the sheet.
 
-**Milestone 4: custom rendering and terminal panes**
-- A `Canvas` element whose paint callback emits primitives, plus an escape
-  hatch for custom GL passes (`render.Custom` batches)
+**Milestone 4: custom rendering and terminal panes (in progress)**
+- [x] `Canvas(paint)`: an element drawn by a callback each paint, through
+  a `Painter` in logical pixels from its content box, clipped to its
+  padding box: `Rect`, `Box` (fill, border, radii), `Shadow`, `Line` and
+  `Polyline` (antialiased, round caps: a segment mode of the quad shader,
+  so lines batch with boxes), `Text` and `MeasureText` (shaped blocks are
+  cached by the text system), `Icon`, `Clip`. `Animate()` asks for another
+  frame, with `Now()` to animate by. `Click` now carries the position
+  in the element, so canvases can hit-test what they draw. The demo's
+  graph pane is a canvas.
+- [x] Custom GL: `Painter.Custom(x, y, w, h, draw)` adds a
+  `render.Custom` batch; the GLES backend sets the viewport and a scissor
+  (the area within the clip, in the current target, so it works inside
+  layers), calls draw with the framebuffer and both rects, then restores
+  the state it relies on. Known gaps: rounded clips clip custom drawing to
+  their bounding rectangle; polyline joins overlap (visible with
+  translucent lines).
 - A terminal pane: VT parser, grid of glyph instances, damage tracking
 - Batch merging: sort primitives by layer and kind where they don't
   overlap, to cut draw calls
@@ -409,6 +423,7 @@ fade-in can be partly over by the time the compositor places its popup.
 ```
 app.go, window.go       App, event loop, Window, chrome, input handling
 el.go, style.go         the element builder and style
+canvas.go               Canvas and Painter
 node.go                 retained tree: reconcile, restyle, animate, layout, paint
 events.go, theme.go, widgets.go
 cmd/gopu-demo/          milestone 1 demo

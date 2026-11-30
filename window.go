@@ -428,6 +428,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	clear(w.popupWant)
 	w.paintOverlays(&w.list, ctx, now)
 	w.dirty = a.text.Overflowed()
+	w.animating = w.animating || ctx.wantFrame
 
 	in := [4]int{0, 0, surfW, surfH}
 	if w.floating() {

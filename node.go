@@ -222,6 +222,8 @@ type frameCtx struct {
 	relayout bool      // styles changed this frame: overlays need new layouts
 	anchors  []*node   // elements with popovers, as painted this frame
 
+	wantFrame bool // a canvas asked to paint again next frame
+
 	sheet   *compiledSheet // the window's style sheet, if any
 	anc     []*node        // ancestors of the node being restyled, root first
 	matched []*compiledRule
@@ -611,6 +613,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		l.AddQuad(render.Quad{Rect: line, Fill: n.fg.cur.r(), Opacity: op})
 	case n.el.role == roleInput:
 		n.paintInput(l, c, content, op)
+	case n.el.canvas != nil:
+		n.paintCanvas(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	}
 
 	clip := s.Clip || n.el.role == roleScroll

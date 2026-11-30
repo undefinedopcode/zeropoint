@@ -189,6 +189,34 @@ static void gp_channel(int c) {
 	glColorMask(c < 0 || c == 0, c < 0 || c == 1, c < 0 || c == 2, c < 0 || c == 3);
 }
 
+// gp_custom_begin sets up for app drawing: the viewport and scissor.
+static void gp_custom_begin(int vx, int vy, int vw, int vh, int sx, int sy, int sw, int sh) {
+	glBindVertexArray(0);
+	glViewport(vx, vy, vw, vh);
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(sx, sy, sw, sh);
+}
+
+// gp_custom_end restores the state the renderer relies on after app
+// drawing into fbo (w x h).
+static void gp_custom_end(GLuint fbo, int w, int h) {
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glViewport(0, 0, w, h);
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_STENCIL_TEST);
+	glDisable(GL_CULL_FACE);
+	glEnable(GL_BLEND);
+	glBlendEquation(GL_FUNC_ADD);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	glColorMask(1, 1, 1, 1);
+	glBindVertexArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glActiveTexture(GL_TEXTURE0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+}
+
 static void gp_bind_atlas(GLuint prog, GLuint t) {
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, t);
@@ -418,6 +446,26 @@ func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	r.drawImage(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity)
 }
 
+// custom runs app drawing in c.Rect of the current target.
+func (r *Renderer) custom(cur target, c render.Custom) {
+	// To the target's pixels, then to GL's bottom-left origin.
+	box := func(rc render.Rect) [4]int {
+		x0 := int(math.Floor(float64(rc.X - cur.ox)))
+		y0 := int(math.Floor(float64(rc.Y - cur.oy)))
+		x1 := int(math.Ceil(float64(rc.X + rc.W - cur.ox)))
+		y1 := int(math.Ceil(float64(rc.Y + rc.H - cur.oy)))
+		return [4]int{x0, cur.h - y1, x1 - x0, y1 - y0}
+	}
+	vp := box(c.Rect)
+	sc := box(c.Rect.Intersect(c.Clip.Rect).Intersect(render.Rect{X: cur.ox, Y: cur.oy, W: float32(cur.w), H: float32(cur.h)}))
+	if vp[2] <= 0 || vp[3] <= 0 || sc[2] <= 0 || sc[3] <= 0 || c.Draw == nil {
+		return
+	}
+	C.gp_custom_begin(C.int(vp[0]), C.int(vp[1]), C.int(vp[2]), C.int(vp[3]), C.int(sc[0]), C.int(sc[1]), C.int(sc[2]), C.int(sc[3]))
+	c.Draw(render.CustomTarget{Framebuffer: uint32(cur.fbo), Viewport: vp, Scissor: sc})
+	C.gp_custom_end(cur.fbo, C.int(cur.w), C.int(cur.h))
+}
+
 // Draw clears the w x h framebuffer to transparent and draws l.
 func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	r.syncAtlas(atlas)
@@ -429,7 +477,11 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		q = append(q, p.Radii[0], p.Radii[1], p.Radii[2], p.Radii[3])
 		q = append(q, f[:]...)
 		q = append(q, b[:]...)
-		q = append(q, p.BorderWidth, p.Clip.Radius, 0, 0)
+		seg := float32(0)
+		if p.Segment {
+			seg = 1
+		}
+		q = append(q, p.BorderWidth, p.Clip.Radius, seg, 0)
 		q = append(q, clipVec(p.Clip)...)
 	}
 	r.quad.data = q
@@ -506,6 +558,14 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		case render.KindBackdrop:
 			if !cur.skip {
 				r.backdrop(cur, l.Backdrops[b.Start])
+			}
+			continue
+		case render.KindCustom:
+			if !cur.skip {
+				r.custom(cur, l.Customs[b.Start])
+				if r.atlasTex != 0 {
+					C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+				}
 			}
 			continue
 		}

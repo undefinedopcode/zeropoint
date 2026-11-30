@@ -44,7 +44,8 @@ type Clip struct {
 	Radius float32
 }
 
-// Quad is a filled rounded rectangle with an optional inside border.
+// Quad is a filled rounded rectangle with an optional inside border, or
+// (Segment) an antialiased line: see AddLine.
 type Quad struct {
 	Rect        Rect
 	Radii       Radii
@@ -53,6 +54,9 @@ type Quad struct {
 	BorderWidth float32
 	Opacity     float32
 	Clip        Clip
+	// Segment quads draw a line with round caps from (Radii[0], Radii[1])
+	// to (Radii[2], Radii[3]), BorderWidth wide, in Fill; Rect bounds it.
+	Segment bool
 }
 
 // Shadow is a gaussian-blurred rounded rectangle, drawn under a quad.
@@ -91,7 +95,27 @@ const (
 	KindLayerEnd
 	// KindBackdrop blurs what's been drawn behind Backdrops[Start].
 	KindBackdrop
+	// KindCustom runs Customs[Start]'s draw function.
+	KindCustom
 )
+
+// Custom is drawing the backend leaves to the app: Draw runs with the
+// backend's GL context current, the viewport set to Rect and the scissor
+// to Rect within Clip (its corner radius is ignored). It may change GL
+// state freely; the backend restores what it relies on.
+type Custom struct {
+	Rect Rect
+	Clip Clip
+	Draw func(CustomTarget)
+}
+
+// CustomTarget tells a Custom's Draw where it's drawing, in the bound
+// framebuffer's pixels with GL's bottom-left origin.
+type CustomTarget struct {
+	Framebuffer uint32 // the bound framebuffer (0: the window's)
+	Viewport    [4]int // x, y, w, h
+	Scissor     [4]int
+}
 
 // Layer is a group drawn offscreen and composited as one: its opacity
 // applies to the group, so overlapping members don't show through each
@@ -126,6 +150,7 @@ type List struct {
 	Glyphs    []Glyph
 	Layers    []Layer
 	Backdrops []Backdrop
+	Customs   []Custom
 	Batches   []Batch
 
 	clips []Clip
@@ -181,6 +206,9 @@ func (l *List) Bounds(m Mark) Rect {
 	for _, b := range l.Backdrops[m.backdrops:] {
 		add(b.Rect, b.Clip)
 	}
+	for _, c := range l.Customs[m.customs:] {
+		add(c.Rect, c.Clip)
+	}
 	if x0 > x1 {
 		return Rect{}
 	}
@@ -202,17 +230,16 @@ var NoClip = Clip{Rect: Rect{-1e6, -1e6, 2e6, 2e6}}
 // Reset empties the list, keeping its storage.
 func (l *List) Reset() {
 	l.Quads, l.Shadows, l.Glyphs, l.Batches = l.Quads[:0], l.Shadows[:0], l.Glyphs[:0], l.Batches[:0]
-	l.Layers, l.Backdrops = l.Layers[:0], l.Backdrops[:0]
+	l.Layers, l.Backdrops, l.Customs = l.Layers[:0], l.Backdrops[:0], l.Customs[:0]
 	l.clips = l.clips[:0]
 }
 
-// Translate moves everything in the list by (dx, dy).
 // Mark is a position in a list: what has been added so far.
-type Mark struct{ quads, shadows, glyphs, layers, backdrops int }
+type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs int }
 
 // Mark returns the list's current position.
 func (l *List) Mark() Mark {
-	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops)}
+	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs)}
 }
 
 // ScaleSince scales everything added after m by k about (cx, cy): rects,
@@ -232,8 +259,14 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		q := &l.Quads[i]
 		sr(&q.Rect)
 		sc(&q.Clip)
-		for j := range q.Radii {
-			q.Radii[j] *= k
+		if q.Segment {
+			for j := 0; j < 4; j += 2 {
+				q.Radii[j], q.Radii[j+1] = cx+(q.Radii[j]-cx)*k, cy+(q.Radii[j+1]-cy)*k
+			}
+		} else {
+			for j := range q.Radii {
+				q.Radii[j] *= k
+			}
 		}
 		q.BorderWidth *= k
 	}
@@ -260,13 +293,26 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 			b.Radii[j] *= k
 		}
 	}
+	for i := m.customs; i < len(l.Customs); i++ {
+		sr(&l.Customs[i].Rect)
+		sc(&l.Customs[i].Clip)
+	}
 }
 
+// Translate moves everything in the list by (dx, dy).
 func (l *List) Translate(dx, dy float32) {
 	mv := func(r *Rect) { r.X, r.Y = r.X+dx, r.Y+dy }
 	for i := range l.Quads {
-		mv(&l.Quads[i].Rect)
-		mv(&l.Quads[i].Clip.Rect)
+		q := &l.Quads[i]
+		mv(&q.Rect)
+		mv(&q.Clip.Rect)
+		if q.Segment {
+			q.Radii[0], q.Radii[1], q.Radii[2], q.Radii[3] = q.Radii[0]+dx, q.Radii[1]+dy, q.Radii[2]+dx, q.Radii[3]+dy
+		}
+	}
+	for i := range l.Customs {
+		mv(&l.Customs[i].Rect)
+		mv(&l.Customs[i].Clip.Rect)
 	}
 	for i := range l.Shadows {
 		mv(&l.Shadows[i].Rect)
@@ -329,6 +375,28 @@ func (l *List) AddQuad(q Quad) {
 	q.Clip = l.Clip()
 	l.Quads = append(l.Quads, q)
 	l.extend(KindQuad, len(l.Quads))
+}
+
+// AddLine adds an antialiased line from (x0, y0) to (x1, y1), width
+// wide, with round caps.
+func (l *List) AddLine(x0, y0, x1, y1, width float32, c Color, opacity float32) {
+	e := width/2 + 1
+	r := Rect{min(x0, x1) - e, min(y0, y1) - e, abs(x1-x0) + 2*e, abs(y1-y0) + 2*e}
+	l.AddQuad(Quad{Rect: r, Radii: Radii{x0, y0, x1, y1}, Fill: c, BorderWidth: width, Opacity: opacity, Segment: true})
+}
+
+func abs(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// AddCustom adds app drawing over rect; see Custom.
+func (l *List) AddCustom(rect Rect, draw func(CustomTarget)) {
+	l.Customs = append(l.Customs, Custom{Rect: rect, Clip: l.Clip(), Draw: draw})
+	i := len(l.Customs) - 1
+	l.Batches = append(l.Batches, Batch{KindCustom, i, i + 1})
 }
 
 func (l *List) AddShadow(s Shadow) {

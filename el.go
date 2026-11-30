@@ -58,6 +58,7 @@ type El struct {
 	popSide     Side
 	tooltip     string
 	icon        *IconImage
+	canvas      func(*Painter)
 	scrollX     bool // Scroll: which ways it scrolls
 	scrollY     bool
 }
