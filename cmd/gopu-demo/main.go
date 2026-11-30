@@ -27,7 +27,9 @@ type state struct {
 	size      string
 	splitV    bool
 	modalOpen bool
+	menuOpen  bool
 	draft     string
+	notes     string
 }
 
 func newState() *state {
@@ -72,10 +74,18 @@ func sidebar(s *state) *gopu.El {
 }
 
 func toolbar(s *state) *gopu.El {
+	menu := gopu.Menu(t,
+		gopu.MenuItem(t, "new-tab", "New tab…", "Ctrl+T"),
+		gopu.MenuItem(t, "split-v", "Split vertically", ""),
+		gopu.MenuItem(t, "split-h", "Split horizontally", ""),
+		gopu.MenuSeparator(t),
+		gopu.MenuItem(t, "quit", "Quit", "Ctrl+Q"),
+	)
 	return gopu.Row(
-		gopu.IconButton(t, "new-tab", "+"),
-		gopu.IconButton(t, "split-v", "◫"),
-		gopu.IconButton(t, "split-h", "⊟"),
+		gopu.IconButton(t, "menu", "☰").Tooltip("Menu").Popover(s.menuOpen, menu),
+		gopu.IconButton(t, "new-tab", "+").Tooltip("New tab"),
+		gopu.IconButton(t, "split-v", "◫").Tooltip("Split vertically"),
+		gopu.IconButton(t, "split-h", "⊟").Tooltip("Split horizontally"),
 		gopu.Col().W(gopu.Px(1)).H(gopu.Px(18)).Bg(t.Border).Margin(0, 6),
 		gopu.Text(s.size).Fg(t.TextDim).Size(12),
 	).Gap(2).Align(gopu.Center)
@@ -108,6 +118,7 @@ func dialog(s *state) *gopu.El {
 		gopu.Text("New tab").Size(16).Bold(),
 		gopu.Text("Give the tab a name. Enter creates it, Escape cancels.").Fg(t.TextDim),
 		gopu.TextInput(t, "tab-name", s.draft).Placeholder("e.g. build server").W(gopu.Px(320)),
+		gopu.TextArea(t, "tab-notes", s.notes).Placeholder("Notes (Ctrl+Enter creates)").W(gopu.Px(320)).H(gopu.Px(90)),
 		gopu.Row(
 			gopu.Spacer(),
 			gopu.Button(t, "cancel", "Cancel"),
@@ -167,7 +178,7 @@ func main() {
 			}
 			id := fmt.Sprintf("s%d", len(s.sessions)+1)
 			s.sessions = append(s.sessions, session{id: id, title: name, sub: "new"})
-			s.selected, s.modalOpen, s.draft = id, false, ""
+			s.selected, s.modalOpen, s.draft, s.notes = id, false, "", ""
 		}
 		for {
 			win.Show(view(s))
@@ -178,7 +189,14 @@ func main() {
 			switch ev := ev.(type) {
 			case gopu.Click:
 				s.lastEvent = "click " + ev.ID
+				if ev.ID != "menu" {
+					s.menuOpen = false // choosing an item closes the menu
+				}
 				switch {
+				case ev.ID == "menu":
+					s.menuOpen = !s.menuOpen
+				case ev.ID == "quit":
+					win.Close()
 				case ev.ID == "new-tab":
 					s.modalOpen = true
 				case ev.ID == "cancel" || ev.ID == "modal-backdrop":
@@ -192,8 +210,14 @@ func main() {
 				case strings.HasPrefix(ev.ID, "s"):
 					s.selected = ev.ID
 				}
+			case gopu.Dismiss:
+				s.menuOpen = false
 			case gopu.TextChanged:
-				s.draft = ev.Text
+				if ev.ID == "tab-notes" {
+					s.notes = ev.Text
+				} else {
+					s.draft = ev.Text
+				}
 			case gopu.Submit:
 				create()
 			case gopu.SplitChanged:

@@ -70,8 +70,8 @@ type App struct {
 type system interface {
 	Wake()
 	Mods() uint32
-	SetClipboard(string)
-	Clipboard() (string, bool)
+	SetClipboard(text string, primary bool)
+	Clipboard(primary bool) (string, bool)
 }
 
 // NewApp connects to the windowing system. Call it, and Run, from the

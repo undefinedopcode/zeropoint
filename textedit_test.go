@@ -1,6 +1,9 @@
 package gopu
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func typed(e *textEdit, s string) {
 	for _, r := range s {
@@ -93,5 +96,69 @@ func TestTextEditAdoptIgnoresLateEchoes(t *testing.T) {
 	e.adopt("")
 	if string(e.text) != "" || e.caret != 0 {
 		t.Fatalf("app reset ignored: %q", string(e.text))
+	}
+}
+
+func TestGraphemeMovement(t *testing.T) {
+	var e textEdit
+	// "e" + combining acute, a flag (two regional indicators), "x".
+	e.set("é\U0001F1EB\U0001F1F7x")
+	e.moveTo(0, false)
+	var stops []int
+	for range 4 {
+		e.key(KeyRight, "", 0)
+		stops = append(stops, e.caret)
+	}
+	if fmt.Sprint(stops) != "[2 4 5 5]" {
+		t.Fatalf("right stops %v", stops)
+	}
+	e.key(KeyLeft, "", 0)
+	e.key(KeyBackspace, "", 0) // deletes the whole flag
+	if string(e.text) != "éx" || e.caret != 2 {
+		t.Fatalf("after backspace %q caret %d", string(e.text), e.caret)
+	}
+	e.moveTo(1, false) // inside the cluster: snaps back
+	if e.caret != 0 {
+		t.Fatalf("snap %d", e.caret)
+	}
+}
+
+func TestUndo(t *testing.T) {
+	var e textEdit
+	typ := func(s string) {
+		for _, r := range s {
+			e.key(Key(r), string(r), 0)
+		}
+	}
+	typ("hello world")
+	e.key(KeyBackspace, "", 0)
+	e.key(KeyBackspace, "", 0)
+	if string(e.text) != "hello wor" {
+		t.Fatalf("%q", string(e.text))
+	}
+	steps := []string{}
+	for e.key('z', "z", ModCtrl) == keyEdited {
+		steps = append(steps, string(e.text))
+	}
+	// The backspaces undo together, then words come back as typed: the
+	// space starts its own step.
+	want := []string{"hello world", "hello ", "hello", ""}
+	if fmt.Sprint(steps) != fmt.Sprint(want) {
+		t.Fatalf("undo steps %q, want %q", steps, want)
+	}
+	e.key('z', "Z", ModCtrl|ModShift)
+	e.key('y', "y", ModCtrl)
+	if string(e.text) != "hello " {
+		t.Fatalf("redo %q", string(e.text))
+	}
+	typ("x") // a new edit drops the redo history
+	if e.key('y', "y", ModCtrl) != keyHandled || string(e.text) != "hello x" {
+		t.Fatalf("redo after edit %q", string(e.text))
+	}
+	// An app-side reset can be undone.
+	e.set("")
+	e.key('z', "z", ModCtrl)
+	if string(e.text) != "hello x" {
+		t.Fatalf("undo reset %q", string(e.text))
 	}
 }

@@ -86,6 +86,14 @@ type Window struct {
 	drag          dragState
 	blinkStart    time.Time // caret blink phase origin: reset on activity
 	wakeAt        time.Time // redraw then (caret blink), if set
+	overlays      []overlay // popovers and the tooltip, as painted last frame
+	tip           tooltipState
+	fling         flingState // the touchpad gesture in progress
+	flung         *node      // the scroll container moving kinetically
+	primary       string     // what this window last made the primary selection
+	imeIn         bool       // the input method serves this window
+	imeSent       platform.TextInputState
+	imeCaused     bool // the last edit came from the input method
 	windowFocused bool
 }
 
@@ -348,13 +356,14 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		ctx.caretOn = phase%2 == 0
 		w.wakeAt = w.blinkStart.Add((phase + 1) * blink)
 	}
+	uiFont := w.theme.Font
+	if uiFont == "" {
+		uiFont = "sans-serif"
+	}
+	ctx.rootIn = inherited{fg: w.theme.Text, font: uiFont, size: w.theme.FontSize}
+	ctx.relayout = w.styleDirty
 	if w.styleDirty {
-		t := w.theme
-		uiFont := t.Font
-		if uiFont == "" {
-			uiFont = "sans-serif"
-		}
-		w.tree.restyle(ctx, inherited{fg: t.Text, font: uiFont, size: t.FontSize})
+		w.tree.restyle(ctx, ctx.rootIn)
 		root := w.tree.buildLayout(scale, false)
 		root.Style.Size = [2]layout.Dimension{layout.Length(float32(bufW)), layout.Length(float32(bufH))}
 		layout.Compute(root, float32(bufW), float32(bufH))
@@ -365,6 +374,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	a.text.BeginFrame()
 	w.list.Reset()
 	w.tree.paint(&w.list, ctx, 0, 0, 1)
+	w.paintOverlays(&w.list, ctx, now)
 	w.dirty = a.text.Overflowed()
 
 	in := [4]int{0, 0, surfW, surfH}
@@ -397,6 +407,7 @@ func (w *Window) render() error {
 	if err := w.native.Present(); err != nil {
 		return err
 	}
+	w.syncTextInput()
 	w.serial, w.needRender, w.frameWait = 0, false, true
 	// The layout moved under the pointer: hover follows it.
 	w.rehover()

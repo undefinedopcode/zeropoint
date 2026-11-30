@@ -72,23 +72,31 @@ func (d *Display) Close() {
 	}
 }
 
-// SetClipboard puts text on the clipboard.
-func (d *Display) SetClipboard(text string) {
+// SetClipboard puts text on the clipboard, or with primary on the primary
+// selection (what middle-click pastes).
+func (d *Display) SetClipboard(text string, primary bool) {
 	cs := C.CString(text)
-	C.gp_set_clipboard(d.d, cs, C.int(len(text)))
+	C.gp_set_clipboard(d.d, cbool(primary), cs, C.int(len(text)))
 	C.free(unsafe.Pointer(cs))
 }
 
-// Clipboard is the clipboard's text, if any. It may block briefly while
-// another application sends it.
-func (d *Display) Clipboard() (string, bool) {
+// Clipboard is the clipboard's (or primary selection's) text, if any. It
+// may block briefly while another application sends it.
+func (d *Display) Clipboard(primary bool) (string, bool) {
 	var n C.int
-	p := C.gp_get_clipboard(d.d, &n)
+	p := C.gp_get_clipboard(d.d, cbool(primary), &n)
 	if p == nil {
 		return "", false
 	}
 	defer C.free(unsafe.Pointer(p))
 	return C.GoStringN(p, n), true
+}
+
+func cbool(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Mods are the keyboard modifiers currently held.
@@ -165,11 +173,30 @@ func (d *Display) translate(ev *C.gp_event) {
 		}
 		d.deliver(id, platform.PointerEvent{Kind: k, Button: uint32(ev.u0)})
 	case C.GP_EV_POINTER_AXIS:
-		e := platform.PointerEvent{Kind: platform.PointerScroll}
-		if ev.i0 != 0 {
-			e.ScrollX = float32(ev.d0)
-		} else {
-			e.ScrollY = float32(ev.d0)
+		d.deliver(id, platform.PointerEvent{
+			Kind:    platform.PointerScroll,
+			ScrollX: float32(ev.d0), ScrollY: float32(ev.d1),
+			Source:     platform.ScrollSource(ev.u0),
+			ScrollStop: ev.i0 != 0,
+			Time:       uint32(ev.u1),
+		})
+	case C.GP_EV_TEXT_INPUT_ENTER, C.GP_EV_TEXT_INPUT_LEAVE:
+		d.deliver(id, platform.TextInputFocusEvent{In: ev._type == C.GP_EV_TEXT_INPUT_ENTER})
+	case C.GP_EV_IME:
+		e := platform.IMEEvent{
+			DeleteBefore: int(ev.u0), DeleteAfter: int(ev.u1),
+			PreeditCursor: int(ev.i0),
+		}
+		if ev.s0 != nil {
+			e.Preedit = C.GoString(ev.s0)
+			C.free(unsafe.Pointer(ev.s0))
+		}
+		if ev.s1 != nil {
+			e.Commit = C.GoString(ev.s1)
+			C.free(unsafe.Pointer(ev.s1))
+		}
+		if e.Preedit == "" {
+			e.PreeditCursor = -1
 		}
 		d.deliver(id, e)
 	case C.GP_EV_KEY:
@@ -287,6 +314,17 @@ var cursorShapes = [...]C.int{
 	platform.CursorResizeSW:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
 	platform.CursorResizeCol: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
 	platform.CursorResizeRow: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE,
+}
+
+func (w *Window) SetTextInput(st platform.TextInputState) {
+	hint, purpose := 0, 0
+	if st.Multiline {
+		hint |= 0x200 // multiline
+	}
+	text := C.CString(st.Text)
+	C.gp_text_input_set(w.w, cbool(st.Enabled), text, C.int(st.Cursor), C.int(st.Anchor), cbool(st.FromIME),
+		C.int(hint), C.int(purpose), C.int(st.Caret[0]), C.int(st.Caret[1]), C.int(st.Caret[2]), C.int(st.Caret[3]))
+	C.free(unsafe.Pointer(text))
 }
 
 func (w *Window) SetCursor(c platform.Cursor) {

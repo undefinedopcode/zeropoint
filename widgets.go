@@ -64,7 +64,9 @@ func Split(t *Theme, id string, vertical bool, ratio float32, a, b *El) *El {
 // overlay scrollbar that shows while the pointer is over it. Give it a
 // bounded size (Grow in a sized parent, or H).
 func Scroll(kids ...*El) *El {
-	inner := Col(kids...).Shrink(0)
+	// The content is at least as wide as the view (so rows fill it) and
+	// grows past it for wide content, which then scrolls sideways.
+	inner := Col(kids...).Shrink(0).Self(Start).MinW(Pct(100))
 	e := Col(inner).MinH(Px(0)).MinW(Px(0))
 	e.role = roleScroll
 	return e
@@ -112,6 +114,15 @@ func TextInput(t *Theme, id, value string) *El {
 		Focused(func(s *Style) { s.BorderColor = t.Accent })
 	e.role = roleInput
 	e.value = value
+	return e
+}
+
+// TextArea is a multi-line text field: Enter starts a new line and
+// Ctrl+Enter sends Submit. It scrolls when the text outgrows it. Values
+// work as in TextInput.
+func TextArea(t *Theme, id, value string) *El {
+	e := TextInput(t, id, value).W(Px(320)).H(Px(120))
+	e.multiline = true
 	return e
 }
 

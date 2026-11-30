@@ -38,11 +38,18 @@ type node struct {
 	contentH     float32
 	viewW, viewH float32
 	thumb        render.Rect // vertical scrollbar thumb, when shown
-	barAlpha     floatAnim
-	barHeld      bool
+	thumbX       render.Rect // horizontal scrollbar thumb, when shown
+	// Kinetic scrolling: velocity in physical pixels per second, decaying.
+	kvx, kvy float32
+	klast    time.Time
+	barAlpha floatAnim
+	barHeld  bool
 	// Input.
-	edit  *textEdit
+	edit *textEdit
+	// Popover: the attached overlay's tree.
+	pop   *node
 	textX float32 // physical x of the text origin (before scrolling)
+	textY float32 // and y of its first line's top
 }
 
 // ----------------------------------------------------------- reconcile --
@@ -78,6 +85,11 @@ func reconcile(old *node, e *El) *node {
 		kids[i] = reconcile(prev, ke)
 	}
 	n.kids = kids
+	if e.popover != nil {
+		n.pop = reconcile(n.pop, e.popover)
+	} else {
+		n.pop = nil
+	}
 	return n
 }
 
@@ -89,6 +101,9 @@ func (n *node) walk(f func(*node) bool) {
 	}
 	for _, k := range n.kids {
 		k.walk(f)
+	}
+	if n.pop != nil {
+		n.pop.walk(f)
 	}
 }
 
@@ -176,6 +191,10 @@ type frameCtx struct {
 	now   time.Time
 	// Caret blink: whether the caret is drawn this frame.
 	caretOn bool
+
+	rootIn   inherited // what the window's root inherits: overlays start from it
+	relayout bool      // styles changed this frame: overlays need new layouts
+	anchors  []*node   // elements with popovers, as painted this frame
 }
 
 func (n *node) textStyle(c *frameCtx) text.Style {
@@ -251,12 +270,17 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.barAlpha.target(show, 200*time.Millisecond, c.now)
 	case roleInput:
 		if n.edit == nil {
-			n.edit = &textEdit{}
+			n.edit = &textEdit{multiline: n.el.multiline}
 			n.edit.set(n.el.value)
 			n.edit.elValue = n.el.value
+			n.edit.undo = n.edit.undo[:0] // the initial value isn't an edit
 		}
+		n.edit.multiline = n.el.multiline
+		st, ts := n.textStyle(c), c.text
+		n.edit.shape = func(s string) *text.Block { return ts.Shape(s, st) }
+		n.edit.block = nil
 		n.edit.adopt(n.el.value)
-		n.block = c.text.Shape(string(n.edit.text), n.textStyle(c))
+		n.block = n.edit.layout()
 	}
 	if n.el.kind == kindText {
 		n.block = c.text.Shape(n.el.text, n.textStyle(c))
@@ -264,6 +288,9 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold}
 	for _, k := range n.kids {
 		k.restyle(c, kin)
+	}
+	if n.pop != nil {
+		n.pop.restyle(c, c.rootIn)
 	}
 }
 
@@ -276,12 +303,16 @@ func (n *node) animate(now time.Time) bool {
 	running = n.tx.step(now) || running
 	running = n.ty.step(now) || running
 	if n.el.role == roleScroll {
+		running = n.kinetic(now) || running
 		running = n.sx.step(now) || running
 		running = n.sy.step(now) || running
 		running = n.barAlpha.step(now) || running
 	}
 	for _, k := range n.kids {
 		running = k.animate(now) || running
+	}
+	if n.pop != nil {
+		running = n.pop.animate(now) || running
 	}
 	return running
 }
@@ -350,6 +381,9 @@ func (n *node) paint(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	op := opacity * n.opacity.cur
 	if op <= 0.001 || l.Clipped(render.Rect{X: r.X - 64, Y: r.Y - 64, W: r.W + 128, H: r.H + 128}) {
 		return
+	}
+	if n.pop != nil {
+		c.anchors = append(c.anchors, n)
 	}
 	s := &n.style
 	radii := scaled(s.Radius, sc)
@@ -445,17 +479,27 @@ const (
 )
 
 func (n *node) paintScrollbar(l *render.List, c *frameCtx, r render.Rect, op float32) {
-	n.thumb = render.Rect{}
-	if n.contentH <= n.viewH+0.5 {
-		return
-	}
+	n.thumb, n.thumbX = render.Rect{}, render.Rect{}
 	sc := c.scale
-	track := r.H - 2*scrollbarInset*sc
-	length := max(thumbMin*sc, track*n.viewH/n.contentH)
-	pos := (n.sy.cur / (n.contentH - n.viewH)) * (track - length)
-	n.thumb = render.Rect{
-		X: r.X + r.W - (scrollbarWidth+scrollbarInset)*sc, Y: r.Y + scrollbarInset*sc + pos,
-		W: scrollbarWidth * sc, H: length,
+	vert, horiz := n.contentH > n.viewH+0.5, n.contentW > n.viewW+0.5
+	trackV, trackH := n.tracks(sc)
+	if vert {
+		track := trackV
+		length := max(thumbMin*sc, track*n.viewH/n.contentH)
+		pos := (n.sy.cur / (n.contentH - n.viewH)) * (track - length)
+		n.thumb = render.Rect{
+			X: r.X + r.W - (scrollbarWidth+scrollbarInset)*sc, Y: r.Y + scrollbarInset*sc + pos,
+			W: scrollbarWidth * sc, H: length,
+		}
+	}
+	if horiz {
+		track := trackH
+		length := max(thumbMin*sc, track*n.viewW/n.contentW)
+		pos := (n.sx.cur / (n.contentW - n.viewW)) * (track - length)
+		n.thumbX = render.Rect{
+			X: r.X + scrollbarInset*sc + pos, Y: r.Y + r.H - (scrollbarWidth+scrollbarInset)*sc,
+			W: length, H: scrollbarWidth * sc,
+		}
 	}
 	a := n.barAlpha.cur
 	if a <= 0.001 {
@@ -465,15 +509,79 @@ func (n *node) paintScrollbar(l *render.List, c *frameCtx, r render.Rect, op flo
 	if n.barHeld {
 		col = c.theme.TextDim.WithAlpha(0.75)
 	}
-	l.AddQuad(render.Quad{
-		Rect: n.thumb, Radii: render.Radii{3 * sc, 3 * sc, 3 * sc, 3 * sc},
-		Fill: col.r(), Opacity: op * a,
-	})
+	for _, t := range []render.Rect{n.thumb, n.thumbX} {
+		if t.Empty() {
+			continue
+		}
+		l.AddQuad(render.Quad{
+			Rect: t, Radii: render.Radii{3 * sc, 3 * sc, 3 * sc, 3 * sc},
+			Fill: col.r(), Opacity: op * a,
+		})
+	}
 }
 
-// scrollBy moves the offsets by (dx, dy) physical pixels, animating
-// larger (wheel-sized) steps. It reports whether anything moved.
-func (n *node) scrollBy(dx, dy float32, sc float32, now time.Time) bool {
+// tracks are the lengths the vertical and horizontal thumbs move along.
+// With both bars, each track stops short of the corner the other uses.
+func (n *node) tracks(sc float32) (float32, float32) {
+	corner := float32(0)
+	if n.contentH > n.viewH+0.5 && n.contentW > n.viewW+0.5 {
+		corner = (scrollbarWidth + scrollbarInset) * sc
+	}
+	return n.viewH - 2*scrollbarInset*sc - corner, n.viewW - 2*scrollbarInset*sc - corner
+}
+
+const (
+	kineticTau = 0.325 // seconds for the velocity to fall to 1/e
+	kineticMin = 20    // logical pixels per second: below this, stop
+)
+
+// fling starts kinetic scrolling at (vx, vy) physical pixels per second.
+func (n *node) fling(vx, vy float32, now time.Time) {
+	n.kvx, n.kvy, n.klast = vx, vy, now
+	n.sx.jump(n.sx.to)
+	n.sy.jump(n.sy.to)
+}
+
+func (n *node) stopKinetic() { n.kvx, n.kvy = 0, 0 }
+
+// kinetic advances kinetic scrolling: the velocity decays exponentially
+// (the distance is integrated exactly, so it doesn't depend on the frame
+// rate) and stops at the ends. It reports whether it's still moving.
+func (n *node) kinetic(now time.Time) bool {
+	if n.kvx == 0 && n.kvy == 0 {
+		return false
+	}
+	dt := float32(now.Sub(n.klast).Seconds())
+	n.klast = now
+	if dt <= 0 {
+		return true
+	}
+	decay := float32(math.Exp(float64(-dt / kineticTau)))
+	for _, ax := range []struct {
+		a    *floatAnim
+		v    *float32
+		span float32
+	}{{&n.sx, &n.kvx, n.contentW - n.viewW}, {&n.sy, &n.kvy, n.contentH - n.viewH}} {
+		if *ax.v == 0 {
+			continue
+		}
+		to := ax.a.cur + *ax.v*kineticTau*(1-decay)
+		if to <= 0 || to >= ax.span {
+			to, *ax.v = max(0, min(to, ax.span)), 0
+		}
+		ax.a.jump(to)
+		*ax.v *= decay
+		if math.Abs(float64(*ax.v)) < kineticMin {
+			*ax.v = 0
+		}
+	}
+	return n.kvx != 0 || n.kvy != 0
+}
+
+// scrollBy moves the offsets by (dx, dy) physical pixels; with smooth,
+// larger (wheel-sized) steps are animated. It reports whether anything
+// moved.
+func (n *node) scrollBy(dx, dy float32, sc float32, smooth bool, now time.Time) bool {
 	moved := false
 	for _, ax := range []struct {
 		a       *floatAnim
@@ -487,7 +595,7 @@ func (n *node) scrollBy(dx, dy float32, sc float32, now time.Time) bool {
 			continue
 		}
 		moved = true
-		if math.Abs(float64(ax.d)) >= 10*float64(sc) {
+		if smooth && math.Abs(float64(ax.d)) >= 10*float64(sc) {
 			ax.a.target(to, 90*time.Millisecond, now)
 		} else {
 			ax.a.jump(to) // touchpads send many small steps: follow them directly
@@ -503,9 +611,10 @@ func (n *node) canScroll(dx, dy float32) bool {
 
 func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op float32) {
 	e := n.edit
-	line := n.block.Lines[0]
-	sc := c.scale
-	caretX := line.CaretX(e.caret)
+	b := e.layout()
+	n.block = b
+	sc, lh := c.scale, b.LineHeight
+	caretLine, caretX, caretShown := e.caretPos()
 	// Keep the caret in view.
 	if caretX-e.scrollX > content.W-2*sc {
 		e.scrollX = caretX - content.W + 2*sc
@@ -513,35 +622,86 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	if caretX-e.scrollX < 0 {
 		e.scrollX = caretX
 	}
-	e.scrollX = max(0, min(e.scrollX, max(0, line.Width-content.W+2*sc)))
+	e.scrollX = max(0, min(e.scrollX, max(0, b.Width-content.W+2*sc)))
 	n.textX = content.X - e.scrollX
+	var ty float32
+	if e.multiline {
+		e.viewH = content.H
+		// Follow the caret when it moved or the text changed; otherwise
+		// leave the view where the wheel put it.
+		if e.caret != e.seenCaret || e.version != e.seenVersion {
+			e.seenCaret, e.seenVersion = e.caret, e.version
+			cy := float32(caretLine) * lh
+			if cy+lh-e.scrollY > content.H {
+				e.scrollY = cy + lh - content.H
+			}
+			if cy < e.scrollY {
+				e.scrollY = cy
+			}
+		}
+		e.scrollY = max(0, min(e.scrollY, max(0, b.Height-content.H)))
+		ty = content.Y - e.scrollY
+	} else {
+		ty = content.Y + (content.H-lh)/2
+	}
+	n.textY = ty
 
 	l.PushClip(render.Clip{Rect: render.Rect{X: content.X - 1, Y: r0(content.Y), W: content.W + 2, H: content.H}})
-	ty := content.Y + (content.H-n.block.LineHeight)/2
 	if n.focused && e.hasSelection() {
-		a, b := e.selection()
-		x0, x1 := line.CaretX(a), line.CaretX(b)
-		l.AddQuad(render.Quad{
-			Rect:    render.Rect{X: n.textX + x0, Y: ty, W: x1 - x0, H: n.block.LineHeight},
-			Radii:   render.Radii{2 * sc, 2 * sc, 2 * sc, 2 * sc},
-			Fill:    c.theme.Accent.WithAlpha(0.35).r(),
-			Opacity: op,
-		})
+		a, z := e.selection()
+		start := 0
+		for k, line := range b.Lines {
+			end := start + line.Runes
+			if a <= end && z >= start {
+				x0 := line.CaretX(max(a, start) - start)
+				x1 := line.CaretX(min(z, end) - start)
+				if z > end { // the selection runs past this line's newline
+					x1 += lh / 3
+				}
+				if x1 > x0 {
+					l.AddQuad(render.Quad{
+						Rect:    render.Rect{X: n.textX + x0, Y: ty + float32(k)*lh, W: x1 - x0, H: lh},
+						Radii:   render.Radii{2 * sc, 2 * sc, 2 * sc, 2 * sc},
+						Fill:    c.theme.Accent.WithAlpha(0.35).r(),
+						Opacity: op,
+					})
+				}
+			}
+			start = end + 1
+		}
 	}
 	if len(e.text) == 0 && n.el.placeholder != "" {
 		ph := c.text.Shape(n.el.placeholder, n.textStyle(c))
 		c.text.Draw(l, ph, content.X, ty, c.theme.TextDim.r(), op)
 	} else {
-		c.text.Draw(l, n.block, n.textX, ty, n.fg.cur.r(), op)
+		c.text.Draw(l, b, n.textX, ty, n.fg.cur.r(), op)
 	}
-	if n.focused && c.caretOn {
+	if line, x0, x1, ok := e.preeditSpan(); ok && n.focused {
+		// The composition is underlined, as input methods expect.
+		th := max(1, float32(math.Round(float64(sc))))
 		l.AddQuad(render.Quad{
-			Rect:    render.Rect{X: float32(math.Round(float64(n.textX + caretX))), Y: ty, W: max(1, float32(math.Round(float64(1.5*sc)))), H: n.block.LineHeight},
+			Rect:    render.Rect{X: n.textX + x0, Y: r0(ty + float32(line+1)*lh - 2*th), W: x1 - x0, H: th},
+			Fill:    n.fg.cur.r(),
+			Opacity: op,
+		})
+	}
+	if n.focused && c.caretOn && caretShown {
+		l.AddQuad(render.Quad{
+			Rect:    render.Rect{X: float32(math.Round(float64(n.textX + caretX))), Y: ty + float32(caretLine)*lh, W: max(1, float32(math.Round(float64(1.5*sc)))), H: lh},
 			Fill:    c.theme.Accent.r(),
 			Opacity: op,
 		})
 	}
 	l.PopClip()
+}
+
+// inputIndex is the caret position in an input nearest the point (px, py).
+func (n *node) inputIndex(px, py float32) int {
+	line := 0
+	if n.edit.multiline && n.block != nil && n.block.LineHeight > 0 {
+		line = int(math.Floor(float64((py - n.textY) / n.block.LineHeight)))
+	}
+	return n.edit.at(line, px-n.textX)
 }
 
 func r0(v float32) float32 { return float32(math.Floor(float64(v))) }

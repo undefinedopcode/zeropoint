@@ -72,7 +72,23 @@ type PointerEvent struct {
 	Button uint32
 	// ScrollX and ScrollY are scroll distances in logical pixels.
 	ScrollX, ScrollY float32
+	// Source is the device behind a scroll; ScrollStop marks the end of a
+	// touchpad gesture (fingers lifted), which may start kinetic
+	// scrolling. Time is the event's timestamp in milliseconds.
+	Source     ScrollSource
+	ScrollStop bool
+	Time       uint32
 }
+
+// ScrollSource is what produced a scroll.
+type ScrollSource uint8
+
+const (
+	SourceUnknown    ScrollSource = iota
+	SourceWheel                   // discrete wheel steps
+	SourceFinger                  // a touchpad: continuous, with a stop at the end
+	SourceContinuous              // e.g. a trackpoint: continuous, no stop
+)
 
 // Modifier flags.
 const (
@@ -158,9 +174,43 @@ type Window interface {
 	Minimize()
 	ShowWindowMenu(x, y int)
 	SetCursor(Cursor)
+	// SetTextInput describes the focused text field to the input method
+	// (or, with Enabled false, says there is none).
+	SetTextInput(TextInputState)
 	// Prepare makes the window's GL context current and readies the
 	// buffer for a frame described by f; Present shows what was drawn.
 	Prepare(f Frame) error
 	Present() error
 	Destroy()
 }
+
+// TextInputState describes a focused text field to the input method.
+type TextInputState struct {
+	Enabled bool
+	// Text around the caret (UTF-8, at most 4000 bytes); Cursor and Anchor
+	// are byte offsets into it (equal without a selection).
+	Text           string
+	Cursor, Anchor int
+	FromIME        bool // the last change came from the input method
+	Multiline      bool
+	Caret          [4]int // the caret's rectangle, in logical surface coordinates
+}
+
+// TextInputFocusEvent reports that the input method can (In) or can no
+// longer serve the window; the window should describe its focused field
+// again after it gets In.
+type TextInputFocusEvent struct{ In bool }
+
+// IMEEvent is one update from the input method, applied in this order:
+// delete DeleteBefore and DeleteAfter bytes around the caret, insert
+// Commit, then show Preedit (the composition in progress) at the caret,
+// with the caret PreeditCursor bytes into it (-1 to hide the caret).
+type IMEEvent struct {
+	DeleteBefore, DeleteAfter int
+	Commit                    string
+	Preedit                   string
+	PreeditCursor             int
+}
+
+func (TextInputFocusEvent) isEvent() {}
+func (IMEEvent) isEvent()            {}

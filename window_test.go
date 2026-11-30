@@ -1,11 +1,14 @@
 package gopu
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/undefinedopcode/gopu/internal/platform"
+	"github.com/undefinedopcode/gopu/internal/render"
 	"github.com/undefinedopcode/gopu/internal/text"
 )
 
@@ -15,14 +18,29 @@ import (
 type fakeSys struct {
 	mods      uint32
 	clipboard string
+	primary   string
 }
 
-func (f *fakeSys) Wake()                     {}
-func (f *fakeSys) Mods() uint32              { return f.mods }
-func (f *fakeSys) SetClipboard(s string)     { f.clipboard = s }
-func (f *fakeSys) Clipboard() (string, bool) { return f.clipboard, f.clipboard != "" }
+func (f *fakeSys) Wake()        {}
+func (f *fakeSys) Mods() uint32 { return f.mods }
+func (f *fakeSys) SetClipboard(s string, primary bool) {
+	if primary {
+		f.primary = s
+	} else {
+		f.clipboard = s
+	}
+}
+func (f *fakeSys) Clipboard(primary bool) (string, bool) {
+	if primary {
+		return f.primary, f.primary != ""
+	}
+	return f.clipboard, f.clipboard != ""
+}
+
+func (f *fakeNative) SetTextInput(st platform.TextInputState) { f.ime = append(f.ime, st) }
 
 type fakeNative struct {
+	ime     []platform.TextInputState
 	cursor  platform.Cursor
 	moved   int
 	resized int
@@ -78,9 +96,14 @@ func (h *harness) frame() {
 	h.now = h.now.Add(time.Second)
 	h.w.paintFrame(h.now)
 	h.w.rehover()
-	if h.w.styleDirty || h.w.treeDirty {
+	h.w.syncTextInput()
+	for range 4 {
+		if !h.w.styleDirty && !h.w.treeDirty && !h.w.animating {
+			break
+		}
 		h.now = h.now.Add(time.Second)
 		h.w.paintFrame(h.now)
+		h.w.rehover()
 	}
 }
 
@@ -427,5 +450,421 @@ func TestStackFitsWindow(t *testing.T) {
 	bottom := frame.abs.Y + frame.abs.H
 	if st.abs.Y+st.abs.H > bottom+0.5 || st.abs.Y+st.abs.H < bottom-2 {
 		t.Fatalf("status bar ends at %v, not at the window's bottom %v", st.abs.Y+st.abs.H, bottom)
+	}
+}
+
+func TestTextArea(t *testing.T) {
+	h := newHarness(t, Col(TextArea(&DarkTheme, "notes", "")).Padding(20))
+	in := h.node("notes")
+	h.click(in)
+	h.typeText("first line")
+	h.key(KeyEnter, "\r", 0)
+	h.typeText("2nd")
+	h.key(KeyEnter, "\r", 0)
+	h.typeText("third line")
+	ed := in.edit
+	if string(ed.text) != "first line\n2nd\nthird line" {
+		t.Fatalf("text %q", string(ed.text))
+	}
+	// Up from the end of "third line" lands at the end of the short line,
+	// and up again keeps the original column.
+	h.key(KeyUp, "", 0)
+	if ed.caret != len("first line\n2nd") {
+		t.Fatalf("up: caret %d", ed.caret)
+	}
+	h.key(KeyUp, "", 0)
+	if ed.caret != len("first line") {
+		t.Fatalf("up again: caret %d", ed.caret)
+	}
+	h.key(KeyHome, "", 0)
+	h.key(KeyDown, "", ModShift)
+	if ed.selected() != "first line\n" {
+		t.Fatalf("selection %q", ed.selected())
+	}
+	h.key(KeyEnd, "", ModCtrl)
+	if ed.caret != len(ed.text) {
+		t.Fatalf("ctrl+end: caret %d", ed.caret)
+	}
+	// Clicking on the second line puts the caret there. (Click counting
+	// uses the real clock: forget the earlier click so this isn't a
+	// double-click.)
+	h.w.lastClickAt = time.Time{}
+	lh := in.block.LineHeight
+	h.at((in.textX+1)/h.w.scale, (in.textY+lh*1.5)/h.w.scale)
+	h.press()
+	h.release()
+	h.frame()
+	if ed.caret != len("first line\n") {
+		t.Fatalf("click: caret %d", ed.caret)
+	}
+	h.events()
+	h.key(KeyEnter, "\r", ModCtrl)
+	ev := h.events()
+	if len(ev) != 1 {
+		t.Fatalf("ctrl+enter: %+v", ev)
+	}
+	if s, ok := ev[0].(Submit); !ok || s.Text != string(ed.text) {
+		t.Fatalf("ctrl+enter: %+v", ev)
+	}
+	// Pasted CRLF text keeps its lines.
+	h.sys.clipboard = "a\r\nb"
+	h.key('v', "\x16", ModCtrl)
+	if !strings.Contains(string(ed.text), "a\nb") {
+		t.Fatalf("paste %q", string(ed.text))
+	}
+}
+
+func TestTextAreaScrollsToCaret(t *testing.T) {
+	h := newHarness(t, Col(TextArea(&DarkTheme, "notes", "")).Padding(20))
+	in := h.node("notes")
+	h.click(in)
+	for i := range 20 {
+		h.typeText(fmt.Sprint(i))
+		h.key(KeyEnter, "\r", 0)
+	}
+	ed := in.edit
+	if ed.scrollY <= 0 {
+		t.Fatal("didn't scroll to follow the caret")
+	}
+	lh := in.block.LineHeight
+	if cy := in.textY + 20*lh; cy+lh > in.abs.Y+in.abs.H {
+		t.Fatalf("caret line at %v is below the input (bottom %v)", cy, in.abs.Y+in.abs.H)
+	}
+	// The wheel scrolls it back up, and the view stays there.
+	h.over(in)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: -1000})
+	h.frame()
+	if ed.scrollY != 0 {
+		t.Fatalf("wheel: scrollY %v", ed.scrollY)
+	}
+}
+
+func menuView(open bool, bottom bool) *El {
+	th := &DarkTheme
+	btn := Button(th, "menu-btn", "File").Popover(open, Menu(th,
+		MenuItem(th, "new", "New", "Ctrl+N"),
+		MenuItem(th, "open", "Open…", "Ctrl+O"),
+		MenuSeparator(th),
+		MenuItem(th, "quit", "Quit", ""),
+	))
+	var top, under *El
+	if bottom {
+		top = Spacer()
+	}
+	under = Button(th, "under", "Under the menu")
+	// The anchor sits in a clipped box: the popover must escape the clip.
+	box := Col(btn).Clip().H(Px(40)).Shrink(0)
+	kids := []*El{}
+	if top != nil {
+		kids = append(kids, top)
+	}
+	if bottom {
+		kids = append(kids, under, box)
+	} else {
+		kids = append(kids, box, under)
+	}
+	return Col(kids...).Padding(20).Gap(4).Grow(1)
+}
+
+func TestPopoverMenu(t *testing.T) {
+	h := newHarness(t, menuView(false, false))
+	btn := h.node("menu-btn")
+	h.click(btn)
+	if ev := h.events(); len(ev) != 1 || ev[0].(Click).ID != "menu-btn" {
+		t.Fatalf("open click: %+v", ev)
+	}
+	h.show(menuView(true, false))
+	item := h.node("new")
+	if item.abs.Y < btn.abs.Y+btn.abs.H || item.abs.W == 0 {
+		t.Fatalf("menu item at %+v, anchor %+v: not below", item.abs, btn.abs)
+	}
+	// The popover paints outside the anchor's clip.
+	panel := false
+	for _, q := range h.w.list.Quads {
+		if q.Rect == btn.pop.abs {
+			panel = true
+			if q.Clip != render.NoClip {
+				t.Fatalf("popover clipped by %+v", q.Clip)
+			}
+		}
+	}
+	if !panel {
+		t.Fatal("menu panel not painted")
+	}
+	// It's on top: hovering where it overlaps the button below finds the
+	// menu, and clicking an item sends its Click.
+	h.click(h.node("open"))
+	if ev := h.events(); len(ev) != 1 || ev[0].(Click).ID != "open" {
+		t.Fatalf("item click: %+v", ev)
+	}
+	// A press outside dismisses it and goes no further.
+	under := h.node("under")
+	h.at(under.abs.X/h.w.scale+2, (under.abs.Y+under.abs.H)/h.w.scale-2)
+	h.frame()
+	if h.w.hoverPath[0] != h.w.tree {
+		// Pointer is over the menu; pick a point clear of it.
+		h.at((under.abs.X+under.abs.W)/h.w.scale-2, (under.abs.Y+under.abs.H)/h.w.scale-2)
+	}
+	h.press()
+	h.release()
+	h.frame()
+	if ev := h.events(); len(ev) != 1 || ev[0] != (Dismiss{ID: "menu-btn"}) {
+		t.Fatalf("outside press: %+v", ev)
+	}
+	// Keyboard: with no item focused, Down focuses the first; arrows move
+	// through the items (wrapping), Enter clicks, Escape dismisses.
+	h.w.setFocus(nil)
+	h.key(KeyDown, "", 0)
+	if h.w.focus != h.node("new") {
+		t.Fatalf("down: focus %q", h.w.focus.el.id)
+	}
+	h.key(KeyUp, "", 0)
+	if h.w.focus != h.node("quit") {
+		t.Fatalf("up wraps: focus %q", h.w.focus.el.id)
+	}
+	h.key(KeyUp, "", 0)
+	h.key(KeyEnter, "\r", 0)
+	if ev := h.events(); len(ev) != 1 || ev[0].(Click).ID != "open" {
+		t.Fatalf("enter: %+v", ev)
+	}
+	h.key(KeyEscape, "\x1b", 0)
+	if ev := h.events(); len(ev) != 1 || ev[0] != (Dismiss{ID: "menu-btn"}) {
+		t.Fatalf("escape: %+v", ev)
+	}
+	// Closing it returns focus to the button.
+	h.show(menuView(false, false))
+	h.frame()
+	if h.w.focus != btn {
+		t.Fatalf("focus after close: %v", h.w.focus)
+	}
+	if len(h.w.openPopovers()) != 0 {
+		t.Fatal("still open")
+	}
+}
+
+func TestPopoverFlipsAbove(t *testing.T) {
+	h := newHarness(t, menuView(true, true))
+	btn, item := h.node("menu-btn"), h.node("quit")
+	if item.abs.Y+item.abs.H > btn.abs.Y {
+		t.Fatalf("menu (last item %+v) should be above the anchor %+v", item.abs, btn.abs)
+	}
+}
+
+func TestTooltip(t *testing.T) {
+	th := &DarkTheme
+	h := newHarness(t, Row(IconButton(th, "save", "S").Tooltip("Save the file"), Spacer()).Padding(20))
+	b := h.node("save")
+	h.over(b)
+	h.frame() // the harness clock runs ahead of the delay
+	h.frame()
+	if !h.w.tip.visible || len(h.w.overlays) != 1 || !h.w.overlays[0].tip {
+		t.Fatalf("tooltip not shown: %+v", h.w.tip)
+	}
+	tip := h.w.overlays[0].root
+	if tip.abs.Y < b.abs.Y+b.abs.H {
+		t.Fatalf("tooltip %+v not below %+v", tip.abs, b.abs)
+	}
+	// It doesn't take the pointer, and a press hides it.
+	h.at((tip.abs.X+tip.abs.W/2)/h.w.scale, (tip.abs.Y+tip.abs.H/2)/h.w.scale)
+	for _, n := range h.w.hoverPath {
+		if n == tip {
+			t.Fatal("tooltip is hoverable")
+		}
+	}
+	h.over(b)
+	h.press()
+	h.release()
+	h.frame()
+	if h.w.tip.visible || len(h.w.overlays) != 0 {
+		t.Fatal("press didn't hide the tooltip")
+	}
+}
+
+func scrollView() *El {
+	rows := make([]*El, 60)
+	for i := range rows {
+		rows[i] = Row(Text("row")).H(Px(30)).W(Px(1500)).Shrink(0)
+	}
+	return Col(Col(Scroll(rows...).ID("scroll").Grow(1)).H(Px(300)).W(Px(400)))
+}
+
+// swipe sends a touchpad gesture: n events of dy logical pixels 10ms
+// apart, then the fingers lift after rest ms.
+func (h *harness) swipe(dy float32, n int, rest uint32) {
+	t := uint32(1000)
+	for range n {
+		h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: dy, Source: platform.SourceFinger, Time: t})
+		t += 10
+	}
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, Source: platform.SourceFinger, ScrollStop: true, Time: t - 10 + rest})
+}
+
+func TestKineticScroll(t *testing.T) {
+	h := newHarness(t, scrollView())
+	sc := h.node("scroll")
+	h.over(sc)
+	h.swipe(10, 9, 5) // 1000 px/s
+	if sc.kvy == 0 {
+		t.Fatal("no fling after a fast swipe")
+	}
+	h.frame()
+	// It coasts about v*tau further than the 90px the fingers moved.
+	want := float32(90 + 1000*kineticTau)
+	if d := sc.sy.cur - want; d < -2 || d > 2 {
+		t.Fatalf("coasted to %v, want about %v", sc.sy.cur, want)
+	}
+	if sc.kvy != 0 {
+		t.Fatal("still moving after it settled")
+	}
+	// Resting before lifting the fingers doesn't fling.
+	h.swipe(10, 9, 200)
+	if sc.kvy != 0 {
+		t.Fatal("flung after the fingers rested")
+	}
+	// A press catches a fling.
+	h.swipe(-10, 9, 5)
+	h.press()
+	h.release()
+	if sc.kvy != 0 {
+		t.Fatal("press didn't stop the fling")
+	}
+}
+
+func TestHorizontalScroll(t *testing.T) {
+	h := newHarness(t, scrollView())
+	sc := h.node("scroll")
+	h.over(sc)
+	h.frame()
+	if sc.thumbX.Empty() || sc.thumb.Empty() {
+		t.Fatalf("thumbs: vertical %+v horizontal %+v", sc.thumb, sc.thumbX)
+	}
+	// The tracks leave the corner free: neither bar runs under the other.
+	trackV, trackH := sc.tracks(h.w.scale)
+	if trackV >= sc.viewH-2*scrollbarInset || trackH >= sc.viewW-2*scrollbarInset {
+		t.Fatalf("tracks %v, %v overlap the corner", trackV, trackH)
+	}
+	// Shift+wheel scrolls sideways.
+	h.sys.mods = uint32(ModShift)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: 40, Source: platform.SourceWheel})
+	h.sys.mods = 0
+	h.frame()
+	if sc.sx.cur != 40 || sc.sy.cur != 0 {
+		t.Fatalf("shift+wheel: sx %v sy %v", sc.sx.cur, sc.sy.cur)
+	}
+	// Dragging the horizontal thumb to the far right reaches the end.
+	tx := sc.thumbX
+	h.at((tx.X+tx.W/2)/h.w.scale, (tx.Y+tx.H/2)/h.w.scale)
+	h.press()
+	h.at((tx.X+tx.W/2)/h.w.scale+1000, (tx.Y+tx.H/2)/h.w.scale)
+	h.release()
+	h.frame()
+	if end := sc.contentW - sc.viewW; sc.sx.cur != end {
+		t.Fatalf("thumb drag: sx %v, want %v", sc.sx.cur, end)
+	}
+}
+
+func TestPrimarySelection(t *testing.T) {
+	th := &DarkTheme
+	view := Col(TextInput(th, "a", "hello world"), TextInput(th, "b", "")).Padding(20).Gap(10)
+	h := newHarness(t, view)
+	a, b := h.node("a"), h.node("b")
+	// Double-clicking a word selects it and makes it the primary selection.
+	h.at((a.textX+2)/h.w.scale, (a.abs.Y+a.abs.H/2)/h.w.scale)
+	h.w.lastClickAt = time.Time{}
+	h.press()
+	h.release()
+	h.press()
+	h.release()
+	h.frame()
+	if h.sys.primary != "hello" {
+		t.Fatalf("primary %q", h.sys.primary)
+	}
+	if h.sys.clipboard != "" {
+		t.Fatal("selecting touched the clipboard")
+	}
+	// Shift+End extends it; the primary selection follows.
+	h.key(KeyEnd, "", ModShift)
+	if h.sys.primary != "hello world" {
+		t.Fatalf("primary after shift+end %q", h.sys.primary)
+	}
+	h.events()
+	// Middle-click pastes it into the other input, focusing it.
+	h.over(b)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonMiddle})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonMiddle})
+	h.frame()
+	if string(b.edit.text) != "hello world" || h.w.focus != b {
+		t.Fatalf("after middle-click: %q, focus %v", string(b.edit.text), h.w.focus == b)
+	}
+	ev := h.events()
+	if len(ev) != 1 || ev[0] != (TextChanged{ID: "b", Text: "hello world"}) {
+		t.Fatalf("events %+v", ev)
+	}
+}
+
+func TestIME(t *testing.T) {
+	th := &DarkTheme
+	h := newHarness(t, Col(TextInput(th, "q", ""), Button(th, "b", "B")).Padding(20).Gap(8))
+	in := h.node("q")
+	h.click(in)
+	h.w.handle(platform.TextInputFocusEvent{In: true})
+	h.frame()
+	nat := h.native
+	last := func() platform.TextInputState { return nat.ime[len(nat.ime)-1] }
+	if st := last(); !st.Enabled || st.Caret[3] == 0 {
+		t.Fatalf("not enabled on focus: %+v", st)
+	}
+	h.events()
+
+	// A composition shows at the caret without changing the text.
+	h.w.handle(platform.IMEEvent{Preedit: "にほ", PreeditCursor: len("にほ")})
+	h.frame()
+	ed := in.edit
+	if len(ed.text) != 0 || len(h.events()) != 0 {
+		t.Fatalf("preedit changed the text: %q", string(ed.text))
+	}
+	if _, x, show := ed.caretPos(); !show || x <= 0 {
+		t.Fatalf("caret not after the preedit: x %v shown %v", x, show)
+	}
+	if ed.display() != "にほ" {
+		t.Fatalf("display %q", ed.display())
+	}
+	// Committing replaces it with text.
+	h.w.handle(platform.IMEEvent{Commit: "日本", PreeditCursor: -1})
+	h.frame()
+	if string(ed.text) != "日本" || len(ed.preedit) != 0 {
+		t.Fatalf("after commit %q, preedit %q", string(ed.text), string(ed.preedit))
+	}
+	if ev := h.events(); len(ev) != 1 || ev[0] != (TextChanged{ID: "q", Text: "日本"}) {
+		t.Fatalf("events %+v", ev)
+	}
+	if st := last(); st.Text != "日本" || st.Cursor != len("日本") || !st.FromIME {
+		t.Fatalf("state after commit %+v", st)
+	}
+	// A correction deletes surrounding bytes, then commits.
+	h.typeText(" wrold")
+	h.w.handle(platform.IMEEvent{DeleteBefore: len("wrold"), Commit: "world", PreeditCursor: -1})
+	h.frame()
+	if string(ed.text) != "日本 world" {
+		t.Fatalf("after correction %q", string(ed.text))
+	}
+	// Moving focus away disables it, dropping any composition.
+	h.w.handle(platform.IMEEvent{Preedit: "x", PreeditCursor: 1})
+	h.click(h.node("b"))
+	if st := last(); st.Enabled {
+		t.Fatalf("still enabled after blur: %+v", st)
+	}
+	if len(ed.preedit) != 0 {
+		t.Fatal("preedit survived blur")
+	}
+}
+
+func TestSurroundingTextLimit(t *testing.T) {
+	var e textEdit
+	e.set(strings.Repeat("é", 5000)) // 10000 bytes
+	e.moveTo(2500, false)
+	text, cur, anc := e.surrounding()
+	if len(text) > 4000 || cur != anc || text[:cur] != strings.Repeat("é", cur/2) || cur == 0 {
+		t.Fatalf("len %d cursor %d anchor %d", len(text), cur, anc)
 	}
 }

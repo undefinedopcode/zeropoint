@@ -114,3 +114,9 @@ func (KeyPress) isEvent()     {}
 func (Resize) isEvent()       {}
 func (Focus) isEvent()        {}
 func (CloseRequest) isEvent() {}
+
+// Dismiss asks the app to close the popover attached to the element ID:
+// the user pressed outside it or pressed Escape.
+type Dismiss struct{ ID string }
+
+func (Dismiss) isEvent() {}

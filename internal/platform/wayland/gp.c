@@ -19,6 +19,8 @@
 #include "gp.h"
 #include "proto_cursor-shape-v1.h"
 #include "proto_fractional-scale-v1.h"
+#include "proto_primary-selection-unstable-v1.h"
+#include "proto_text-input-unstable-v3.h"
 #include "proto_viewporter.h"
 #include "proto_xdg-decoration-unstable-v1.h"
 #include "proto_xdg-shell.h"
@@ -71,6 +73,23 @@ struct gp_display {
 	struct wl_data_offer *selection_offer; // the clipboard, when another client owns it
 	struct wl_data_offer *dnd_offer;
 	struct wl_data_source *source; // the clipboard, when we own it
+	// The primary selection (middle-click paste), when the compositor has it.
+	struct zwp_primary_selection_device_manager_v1 *primary_manager;
+	struct zwp_primary_selection_device_v1 *primary_device;
+	struct zwp_primary_selection_offer_v1 *primary_offer;
+	struct zwp_primary_selection_source_v1 *primary_source;
+	char *primary_text;
+	int primary_len;
+	// text-input-v3: the input method connection, and the state gathered
+	// until its done event.
+	struct zwp_text_input_manager_v3 *ti_manager;
+	struct zwp_text_input_v3 *text_input;
+	gp_window *ti_window; // the surface the text input entered
+	int ti_enabled;
+	uint32_t ti_serial; // commit requests sent
+	char *ti_preedit, *ti_commit;
+	int ti_pre_begin, ti_pre_end;
+	uint32_t ti_del_before, ti_del_after;
 	char *source_text;
 	int source_len;
 
@@ -87,6 +106,11 @@ struct gp_display {
 	gp_window *pointer_focus;
 	gp_window *keyboard_focus;
 	uint32_t pointer_serial; // from wl_pointer.enter, for cursors
+	// Axis events gathered until wl_pointer.frame (seat v5+).
+	int seat_version;
+	int axis_pending, axis_source, axis_stop;
+	double axis_dx, axis_dy;
+	uint32_t axis_time;
 	uint32_t input_serial;   // latest button or key press, for move/resize/menu
 
 	gp_event *queue;
@@ -268,18 +292,44 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
 	ev->u0 = button;
 	ev->i0 = state == WL_POINTER_BUTTON_STATE_PRESSED;
 }
+static void flush_axis(gp_display *d) {
+	if (!d->axis_pending) return;
+	if (d->pointer_focus) {
+		gp_event *ev = push(d, GP_EV_POINTER_AXIS, d->pointer_focus);
+		ev->d0 = d->axis_dx, ev->d1 = d->axis_dy;
+		ev->u0 = d->axis_source;
+		ev->i0 = d->axis_stop;
+		ev->u1 = d->axis_time;
+	}
+	d->axis_pending = 0, d->axis_stop = 0, d->axis_dx = 0, d->axis_dy = 0;
+	d->axis_source = GP_AXIS_SOURCE_UNKNOWN;
+}
 static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
 	gp_display *d = data;
-	if (!d->pointer_focus) {
-		return;
-	}
-	gp_event *ev = push(d, GP_EV_POINTER_AXIS, d->pointer_focus);
-	ev->i0 = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL;
-	ev->d0 = wl_fixed_to_double(value);
+	if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL)
+		d->axis_dx += wl_fixed_to_double(value);
+	else
+		d->axis_dy += wl_fixed_to_double(value);
+	d->axis_time = time;
+	d->axis_pending = 1;
+	if (d->seat_version < 5) flush_axis(d); // no frame events to wait for
 }
-static void pointer_frame(void *data, struct wl_pointer *p) {}
-static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) {}
-static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {}
+static void pointer_frame(void *data, struct wl_pointer *p) { flush_axis(data); }
+static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) {
+	gp_display *d = data;
+	switch (source) {
+	case WL_POINTER_AXIS_SOURCE_WHEEL: d->axis_source = GP_AXIS_SOURCE_WHEEL; break;
+	case WL_POINTER_AXIS_SOURCE_FINGER: d->axis_source = GP_AXIS_SOURCE_FINGER; break;
+	case WL_POINTER_AXIS_SOURCE_CONTINUOUS: d->axis_source = GP_AXIS_SOURCE_CONTINUOUS; break;
+	default: d->axis_source = GP_AXIS_SOURCE_WHEEL; break; // wheel tilt
+	}
+}
+static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {
+	gp_display *d = data;
+	d->axis_stop |= axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? 2 : 1;
+	d->axis_time = time;
+	d->axis_pending = 1;
+}
 static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete) {}
 static void pointer_axis_value120(void *data, struct wl_pointer *p, uint32_t axis, int32_t v) {}
 static void pointer_axis_dir(void *data, struct wl_pointer *p, uint32_t axis, uint32_t dir) {}
@@ -487,17 +537,21 @@ static const struct wl_data_device_listener device_listener = {
     .data_offer = device_data_offer, .enter = device_enter, .leave = device_leave,
     .motion = device_motion, .drop = device_drop, .selection = device_selection};
 
-static void source_target(void *data, struct wl_data_source *s, const char *mime) {}
-static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
-	gp_display *d = data;
+static void write_all(int fd, const char *text, int len) {
 	int off = 0;
-	while (off < d->source_len) {
-		ssize_t n = write(fd, d->source_text + off, d->source_len - off);
+	while (off < len) {
+		ssize_t n = write(fd, text + off, len - off);
 		if (n < 0 && errno == EINTR) continue;
 		if (n <= 0) break;
 		off += n;
 	}
 	close(fd);
+}
+
+static void source_target(void *data, struct wl_data_source *s, const char *mime) {}
+static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
+	gp_display *d = data;
+	write_all(fd, d->source_text, d->source_len);
 }
 static void clear_source(gp_display *d) {
 	if (d->source) wl_data_source_destroy(d->source);
@@ -528,7 +582,81 @@ static void setup_data_device(gp_display *d) {
 	}
 }
 
-void gp_set_clipboard(gp_display *d, const char *text, int len) {
+// ------------------------------------------------------- primary selection --
+
+static void poffer_offer(void *data, struct zwp_primary_selection_offer_v1 *o, const char *mime) {
+	offer_offer(data, NULL, mime);
+}
+static const struct zwp_primary_selection_offer_v1_listener poffer_listener = {.offer = poffer_offer};
+
+static void destroy_poffer(struct zwp_primary_selection_offer_v1 *o) {
+	if (o) {
+		free(zwp_primary_selection_offer_v1_get_user_data(o));
+		zwp_primary_selection_offer_v1_destroy(o);
+	}
+}
+static void pdevice_data_offer(void *data, struct zwp_primary_selection_device_v1 *dev,
+                               struct zwp_primary_selection_offer_v1 *o) {
+	zwp_primary_selection_offer_v1_add_listener(o, &poffer_listener, calloc(1, sizeof(offer_info)));
+}
+static void pdevice_selection(void *data, struct zwp_primary_selection_device_v1 *dev,
+                              struct zwp_primary_selection_offer_v1 *o) {
+	gp_display *d = data;
+	if (d->primary_offer != o) {
+		destroy_poffer(d->primary_offer);
+	}
+	d->primary_offer = o;
+}
+static const struct zwp_primary_selection_device_v1_listener pdevice_listener = {
+    .data_offer = pdevice_data_offer, .selection = pdevice_selection};
+
+static void clear_psource(gp_display *d) {
+	if (d->primary_source) zwp_primary_selection_source_v1_destroy(d->primary_source);
+	d->primary_source = NULL;
+	free(d->primary_text);
+	d->primary_text = NULL;
+	d->primary_len = 0;
+}
+static void psource_send(void *data, struct zwp_primary_selection_source_v1 *s, const char *mime, int32_t fd) {
+	gp_display *d = data;
+	write_all(fd, d->primary_text, d->primary_len);
+}
+static void psource_cancelled(void *data, struct zwp_primary_selection_source_v1 *s) {
+	gp_display *d = data;
+	if (d->primary_source == s) {
+		clear_psource(d);
+	} else {
+		zwp_primary_selection_source_v1_destroy(s);
+	}
+}
+static const struct zwp_primary_selection_source_v1_listener psource_listener = {
+    .send = psource_send, .cancelled = psource_cancelled};
+
+static void setup_primary_device(gp_display *d) {
+	if (d->primary_manager && d->seat && !d->primary_device) {
+		d->primary_device = zwp_primary_selection_device_manager_v1_get_device(d->primary_manager, d->seat);
+		zwp_primary_selection_device_v1_add_listener(d->primary_device, &pdevice_listener, d);
+	}
+}
+
+// --------------------------------------------------------- set / get text --
+
+void gp_set_clipboard(gp_display *d, int primary, const char *text, int len) {
+	if (primary) {
+		if (!d->primary_device) return;
+		clear_psource(d);
+		d->primary_text = malloc(len > 0 ? len : 1);
+		memcpy(d->primary_text, text, len);
+		d->primary_len = len;
+		d->primary_source = zwp_primary_selection_device_manager_v1_create_source(d->primary_manager);
+		zwp_primary_selection_source_v1_add_listener(d->primary_source, &psource_listener, d);
+		for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
+			zwp_primary_selection_source_v1_offer(d->primary_source, text_mimes[i]);
+		}
+		zwp_primary_selection_device_v1_set_selection(d->primary_device, d->primary_source, d->input_serial);
+		wl_display_flush(d->display);
+		return;
+	}
 	if (!d->data_device) {
 		return;
 	}
@@ -545,19 +673,54 @@ void gp_set_clipboard(gp_display *d, const char *text, int len) {
 	wl_display_flush(d->display);
 }
 
-char *gp_get_clipboard(gp_display *d, int *len) {
-	*len = 0;
-	if (d->source) { // ours: no need to ask the compositor
-		char *out = malloc(d->source_len + 1);
-		memcpy(out, d->source_text, d->source_len);
-		out[d->source_len] = 0;
-		*len = d->source_len;
-		return out;
+static char *copy_text(const char *text, int len, int *out_len) {
+	char *out = malloc(len + 1);
+	memcpy(out, text, len);
+	out[len] = 0;
+	*out_len = len;
+	return out;
+}
+
+// read_all reads fd to the end (giving up if the sender stalls for a
+// second) and closes it.
+static char *read_all(gp_display *d, int fd, int *len) {
+	wl_display_flush(d->display);
+	int cap = 4096, n = 0;
+	char *out = malloc(cap);
+	for (;;) {
+		struct pollfd p = {.fd = fd, .events = POLLIN};
+		int r = poll(&p, 1, 1000);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) break; // the other client is stuck: give up
+		if (n + 4096 > cap) {
+			cap *= 2;
+			out = realloc(out, cap);
+		}
+		ssize_t got = read(fd, out + n, cap - n - 1);
+		if (got < 0 && errno == EINTR) continue;
+		if (got <= 0) break;
+		n += got;
 	}
-	if (!d->selection_offer) {
+	close(fd);
+	out[n] = 0;
+	*len = n;
+	return out;
+}
+
+char *gp_get_clipboard(gp_display *d, int primary, int *len) {
+	*len = 0;
+	// Ours: no need to ask the compositor.
+	if (primary && d->primary_source) return copy_text(d->primary_text, d->primary_len, len);
+	if (!primary && d->source) return copy_text(d->source_text, d->source_len, len);
+	offer_info *info = NULL;
+	if (primary && d->primary_offer) {
+		info = zwp_primary_selection_offer_v1_get_user_data(d->primary_offer);
+	} else if (!primary && d->selection_offer) {
+		info = wl_data_offer_get_user_data(d->selection_offer);
+	}
+	if (!info) {
 		return NULL;
 	}
-	offer_info *info = wl_data_offer_get_user_data(d->selection_offer);
 	const char *mime = info->utf8 ? "text/plain;charset=utf-8" : info->plain ? "text/plain" : NULL;
 	if (!mime) {
 		return NULL;
@@ -566,30 +729,112 @@ char *gp_get_clipboard(gp_display *d, int *len) {
 	if (pipe2(fds, O_CLOEXEC) < 0) {
 		return NULL;
 	}
-	wl_data_offer_receive(d->selection_offer, mime, fds[1]);
-	close(fds[1]);
-	wl_display_flush(d->display);
-	int cap = 4096, n = 0;
-	char *out = malloc(cap);
-	for (;;) {
-		struct pollfd p = {.fd = fds[0], .events = POLLIN};
-		int r = poll(&p, 1, 1000);
-		if (r < 0 && errno == EINTR) continue;
-		if (r <= 0) break; // the other client is stuck: give up
-		if (n + 4096 > cap) {
-			cap *= 2;
-			out = realloc(out, cap);
-		}
-		ssize_t got = read(fds[0], out + n, cap - n - 1);
-		if (got < 0 && errno == EINTR) continue;
-		if (got <= 0) break;
-		n += got;
+	if (primary) {
+		zwp_primary_selection_offer_v1_receive(d->primary_offer, mime, fds[1]);
+	} else {
+		wl_data_offer_receive(d->selection_offer, mime, fds[1]);
 	}
-	close(fds[0]);
-	out[n] = 0;
-	*len = n;
-	return out;
+	close(fds[1]);
+	return read_all(d, fds[0], len);
 }
+
+int gp_has_primary_selection(gp_display *d) { return d->primary_device != NULL; }
+
+// ------------------------------------------------------------ text input --
+//
+// text-input-v3 connects focused text fields to the input method (IME):
+// the client says where the field is and what's around the caret; the
+// input method sends composition (preedit) text, committed text and
+// deletions, applied together on done.
+
+static void ti_enter(void *data, struct zwp_text_input_v3 *ti, struct wl_surface *s) {
+	gp_display *d = data;
+	d->ti_window = window_of(d, s);
+	d->ti_enabled = 0; // the client enables it again for the new surface
+	if (d->ti_window) push(d, GP_EV_TEXT_INPUT_ENTER, d->ti_window);
+}
+static void ti_leave(void *data, struct zwp_text_input_v3 *ti, struct wl_surface *s) {
+	gp_display *d = data;
+	if (d->ti_enabled) {
+		zwp_text_input_v3_disable(ti);
+		zwp_text_input_v3_commit(ti);
+		d->ti_serial++;
+	}
+	if (d->ti_window) push(d, GP_EV_TEXT_INPUT_LEAVE, d->ti_window);
+	d->ti_window = NULL;
+	d->ti_enabled = 0;
+}
+static void ti_preedit(void *data, struct zwp_text_input_v3 *ti, const char *text, int32_t begin, int32_t end) {
+	gp_display *d = data;
+	free(d->ti_preedit);
+	d->ti_preedit = text ? strdup(text) : NULL;
+	d->ti_pre_begin = begin, d->ti_pre_end = end;
+}
+static void ti_commit_string(void *data, struct zwp_text_input_v3 *ti, const char *text) {
+	gp_display *d = data;
+	free(d->ti_commit);
+	d->ti_commit = text ? strdup(text) : NULL;
+}
+static void ti_delete(void *data, struct zwp_text_input_v3 *ti, uint32_t before, uint32_t after) {
+	gp_display *d = data;
+	d->ti_del_before = before, d->ti_del_after = after;
+}
+static void ti_done(void *data, struct zwp_text_input_v3 *ti, uint32_t serial) {
+	gp_display *d = data;
+	if (d->ti_window) {
+		gp_event *ev = push(d, GP_EV_IME, d->ti_window);
+		ev->s0 = d->ti_preedit, ev->s1 = d->ti_commit; // the receiver frees them
+		ev->i0 = d->ti_pre_begin, ev->i1 = d->ti_pre_end;
+		ev->u0 = d->ti_del_before, ev->u1 = d->ti_del_after;
+	} else {
+		free(d->ti_preedit);
+		free(d->ti_commit);
+	}
+	d->ti_preedit = d->ti_commit = NULL;
+	d->ti_pre_begin = d->ti_pre_end = 0;
+	d->ti_del_before = d->ti_del_after = 0;
+}
+static const struct zwp_text_input_v3_listener ti_listener = {
+    .enter = ti_enter, .leave = ti_leave, .preedit_string = ti_preedit,
+    .commit_string = ti_commit_string, .delete_surrounding_text = ti_delete, .done = ti_done};
+
+static void setup_text_input(gp_display *d) {
+	if (d->ti_manager && d->seat && !d->text_input) {
+		d->text_input = zwp_text_input_manager_v3_get_text_input(d->ti_manager, d->seat);
+		zwp_text_input_v3_add_listener(d->text_input, &ti_listener, d);
+	}
+}
+
+void gp_text_input_set(gp_window *w, int enabled, const char *text, int cursor, int anchor, int cause,
+                       int hint, int purpose, int x, int y, int cw, int ch) {
+	gp_display *d = w->d;
+	struct zwp_text_input_v3 *ti = d->text_input;
+	if (!ti || d->ti_window != w) return;
+	if (!enabled) {
+		if (d->ti_enabled) {
+			zwp_text_input_v3_disable(ti);
+			zwp_text_input_v3_commit(ti);
+			d->ti_serial++;
+			d->ti_enabled = 0;
+			wl_display_flush(d->display);
+		}
+		return;
+	}
+	if (!d->ti_enabled) {
+		zwp_text_input_v3_enable(ti);
+		d->ti_enabled = 1;
+	}
+	zwp_text_input_v3_set_surrounding_text(ti, text, cursor, anchor);
+	zwp_text_input_v3_set_text_change_cause(ti, cause ? ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_INPUT_METHOD
+	                                                  : ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER);
+	zwp_text_input_v3_set_content_type(ti, hint, purpose);
+	zwp_text_input_v3_set_cursor_rectangle(ti, x, y, cw, ch);
+	zwp_text_input_v3_commit(ti);
+	d->ti_serial++;
+	wl_display_flush(d->display);
+}
+
+int gp_has_text_input(gp_display *d) { return d->text_input != NULL; }
 
 // -------------------------------------------------------------- registry --
 
@@ -602,7 +847,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, MIN(version, 6));
 		xdg_wm_base_add_listener(d->wm_base, &wm_listener, d);
 	} else if (strcmp(iface, wl_seat_interface.name) == 0 && !d->seat) {
-		d->seat = wl_registry_bind(r, name, &wl_seat_interface, MIN(version, 5));
+		d->seat_version = MIN(version, 5);
+		d->seat = wl_registry_bind(r, name, &wl_seat_interface, d->seat_version);
 		wl_seat_add_listener(d->seat, &seat_listener, d);
 	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
 		d->deco_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
@@ -610,6 +856,10 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
 	} else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
 		d->fractional_manager = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+	} else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0) {
+		d->ti_manager = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
+	} else if (strcmp(iface, zwp_primary_selection_device_manager_v1_interface.name) == 0) {
+		d->primary_manager = wl_registry_bind(r, name, &zwp_primary_selection_device_manager_v1_interface, 1);
 	} else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
 		d->data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, MIN(version, 3));
 	} else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
@@ -671,6 +921,8 @@ gp_display *gp_open(char *err, int errlen) {
 	wl_display_roundtrip(d->display); // globals
 	wl_display_roundtrip(d->display); // seat capabilities, keymap
 	setup_data_device(d);
+	setup_primary_device(d);
+	setup_text_input(d);
 	// The seat may have been announced before the cursor shape manager.
 	if (d->pointer && d->cursor_manager && !d->cursor_device) {
 		d->cursor_device = wp_cursor_shape_manager_v1_get_pointer(d->cursor_manager, d->pointer);
@@ -702,6 +954,14 @@ void gp_close(gp_display *d) {
 	clear_source(d);
 	destroy_offer(d->selection_offer);
 	destroy_offer(d->dnd_offer);
+	if (d->text_input) zwp_text_input_v3_destroy(d->text_input);
+	if (d->ti_manager) zwp_text_input_manager_v3_destroy(d->ti_manager);
+	free(d->ti_preedit);
+	free(d->ti_commit);
+	clear_psource(d);
+	destroy_poffer(d->primary_offer);
+	if (d->primary_device) zwp_primary_selection_device_v1_destroy(d->primary_device);
+	if (d->primary_manager) zwp_primary_selection_device_manager_v1_destroy(d->primary_manager);
 	if (d->data_device) wl_data_device_release(d->data_device);
 	if (d->data_manager) wl_data_device_manager_destroy(d->data_manager);
 	if (d->cursor_device) wp_cursor_shape_device_v1_destroy(d->cursor_device);

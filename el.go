@@ -37,11 +37,16 @@ type El struct {
 	ratio       float32 // Split
 	value       string  // TextInput
 	placeholder string  // TextInput
+	multiline   bool
 	focusable   bool
 	draggable   bool
 	block       bool // clicks inside don't reach ancestors
 	trap        bool // keyboard focus stays inside
 	titlebar    *El  // on a window's root: content for the title bar
+	popover     *El  // floats beside this element (see Popover)
+	popOpen     bool
+	popSide     Side
+	tooltip     string
 }
 
 // role marks elements with behavior implemented by the toolkit.

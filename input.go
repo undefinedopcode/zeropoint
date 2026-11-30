@@ -50,6 +50,60 @@ func (w *Window) handle(e platform.Event) {
 		}
 	case platform.PointerEvent:
 		w.pointer(e)
+	case platform.TextInputFocusEvent:
+		w.imeIn = e.In
+		w.imeSent = platform.TextInputState{} // describe the field afresh
+		w.dirty = true
+	case platform.IMEEvent:
+		w.ime(e)
+	}
+}
+
+// ime applies an update from the input method to the focused input.
+func (w *Window) ime(e platform.IMEEvent) {
+	f := w.focus
+	if f == nil || f.el.role != roleInput {
+		return
+	}
+	ed := f.edit
+	changed := ed.deleteAround(e.DeleteBefore, e.DeleteAfter)
+	if e.Commit != "" {
+		ed.preedit = nil
+		ed.insert(e.Commit)
+		changed = true
+	}
+	ed.setPreedit(e.Preedit, e.PreeditCursor)
+	if changed {
+		w.imeCaused = true
+		w.emit(TextChanged{ID: f.el.id, Text: ed.changed()})
+	}
+	w.blinkStart, w.styleDirty = time.Now(), true
+}
+
+// syncTextInput tells the input method about the focused field when it
+// changed: its text around the caret and where the caret is on screen, so
+// candidate windows open beside it.
+func (w *Window) syncTextInput() {
+	var st platform.TextInputState
+	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused && w.imeIn && f.block != nil {
+		ed := f.edit
+		text, cur, anc := ed.surrounding()
+		line, x := ed.pos(ed.caret)
+		sc := w.scale
+		lh := f.block.LineHeight
+		st = platform.TextInputState{
+			Enabled: true, Text: text, Cursor: cur, Anchor: anc,
+			FromIME: w.imeCaused, Multiline: ed.multiline,
+			Caret: [4]int{
+				int((f.textX + x) / sc), int((f.textY + float32(line)*lh) / sc),
+				1, int(math.Ceil(float64(lh / sc))),
+			},
+		}
+	}
+	if st != w.imeSent {
+		w.native.SetTextInput(st)
+		w.imeSent = st
+		w.imeCaused = false
 	}
 }
 
@@ -79,6 +133,7 @@ func (w *Window) setHover(path []*node) {
 	}
 	w.hoverPath = path
 	w.styleDirty = true
+	w.updateTooltip()
 }
 
 func interactive(n *node) bool {
@@ -135,7 +190,12 @@ func (w *Window) rehover() {
 		w.setHover(nil)
 		return
 	}
-	w.setHover(w.tree.hitPath(w.ptrX*w.scale, w.ptrY*w.scale, nil))
+	x, y := w.ptrX*w.scale, w.ptrY*w.scale
+	if p := w.overlayHit(x, y); p != nil {
+		w.setHover(p)
+		return
+	}
+	w.setHover(w.tree.hitPath(x, y, nil))
 }
 
 func button(b uint32) MouseButton {
@@ -181,6 +241,7 @@ type dragState struct {
 	startY       float32
 	startScroll  float32
 	started      bool // dragUser: moved past the threshold
+	horizontal   bool // dragThumb: the horizontal scrollbar
 }
 
 const dragThreshold = 4 // logical pixels before a press becomes a drag
@@ -205,17 +266,19 @@ func (w *Window) dragMove() {
 		w.styleDirty = true
 	case dragThumb:
 		n := d.node
-		track := n.viewH - 2*scrollbarInset*sc
-		span := n.contentH - n.viewH
-		if track-n.thumb.H <= 0 || span <= 0 {
+		trackV, trackH := n.tracks(sc)
+		track, length, span, delta, a := trackV, n.thumb.H, n.contentH-n.viewH, w.ptrY-d.startY, &n.sy
+		if d.horizontal {
+			track, length, span, delta, a = trackH, n.thumbX.W, n.contentW-n.viewW, w.ptrX-d.startX, &n.sx
+		}
+		if track-length <= 0 || span <= 0 {
 			return
 		}
-		dy := (w.ptrY - d.startY) * sc
-		n.sy.jump(max(0, min(d.startScroll+dy*span/(track-n.thumb.H), span)))
+		a.jump(max(0, min(d.startScroll+delta*sc*span/(track-length), span)))
 		w.dirty = true
 	case dragSelect:
 		n := d.node
-		n.edit.moveTo(n.block.Lines[0].RuneAt(px-n.textX), true)
+		n.edit.moveTo(n.inputIndex(px, py), true)
 		w.blinkStart = time.Now()
 		w.dirty = true
 	case dragUser:
@@ -289,12 +352,20 @@ func (w *Window) pointer(e platform.PointerEvent) {
 	case platform.PointerRelease:
 		w.release(e.Button)
 	case platform.PointerScroll:
-		w.scroll(e.ScrollX, e.ScrollY)
+		w.scroll(e)
 	}
 }
 
 func (w *Window) press(b uint32) {
 	if w.drag.kind != dragNone {
+		return
+	}
+	w.hideTooltip()
+	if n := w.flung; n != nil {
+		n.stopKinetic() // a press catches a kinetic scroll
+		w.flung = nil
+	}
+	if w.dismissOutside() {
 		return
 	}
 	sc := w.scale
@@ -308,9 +379,14 @@ func (w *Window) press(b uint32) {
 		for i := len(w.hoverPath) - 1; i >= 0; i-- {
 			n := w.hoverPath[i]
 			if n.el.role == roleScroll && n.barAlpha.cur > 0.1 {
-				t := n.thumb
-				if px >= t.X-2*sc && px < t.X+t.W+2*sc && py >= t.Y && py < t.Y+t.H {
+				if t := n.thumb; px >= t.X-2*sc && px < t.X+t.W+2*sc && py >= t.Y && py < t.Y+t.H {
 					w.drag = dragState{kind: dragThumb, node: n, startX: w.ptrX, startY: w.ptrY, startScroll: n.sy.to}
+					n.barHeld = true
+					w.styleDirty = true
+					return
+				}
+				if t := n.thumbX; px >= t.X && px < t.X+t.W && py >= t.Y-2*sc && py < t.Y+t.H+2*sc {
+					w.drag = dragState{kind: dragThumb, node: n, startX: w.ptrX, startY: w.ptrY, startScroll: n.sx.to, horizontal: true}
 					n.barHeld = true
 					w.styleDirty = true
 					return
@@ -327,6 +403,10 @@ func (w *Window) press(b uint32) {
 		w.titlebarPress(b)
 		return
 	}
+	if b == platform.ButtonMiddle && t.el.role == roleInput {
+		w.pastePrimary(t)
+		return
+	}
 	if b != platform.ButtonLeft {
 		w.setPressed(t)
 		return
@@ -341,15 +421,17 @@ func (w *Window) press(b uint32) {
 	case roleInput:
 		w.setFocus(t)
 		ed := t.edit
-		i := t.block.Lines[0].RuneAt(px - t.textX)
+		i := t.inputIndex(px, py)
 		switch w.countClick(t.el.id + "\x00input") {
 		case 1:
 			ed.moveTo(i, Mods(w.app.sys.Mods())&ModShift != 0)
 			w.drag = dragState{kind: dragSelect, node: t}
 		case 2:
 			ed.selectWord(i)
+			w.publishSelection(ed)
 		default:
 			ed.selectAll()
+			w.publishSelection(ed)
 		}
 		w.blinkStart = time.Now()
 		w.dirty = true
@@ -366,9 +448,38 @@ func (w *Window) press(b uint32) {
 	}
 }
 
+// publishSelection makes an input's selection the primary selection
+// (what middle-click pastes), as X11 and most Wayland apps do.
+func (w *Window) publishSelection(ed *textEdit) {
+	if !ed.hasSelection() {
+		return
+	}
+	if s := ed.selected(); s != w.primary {
+		w.primary = s
+		w.app.sys.SetClipboard(s, true)
+	}
+}
+
+// pastePrimary inserts the primary selection into input n at the pointer.
+func (w *Window) pastePrimary(n *node) {
+	s, ok := w.app.sys.Clipboard(true)
+	if !ok || s == "" {
+		return
+	}
+	w.setFocus(n)
+	ed := n.edit
+	ed.moveTo(n.inputIndex(w.ptrX*w.scale, w.ptrY*w.scale), false)
+	ed.insert(s)
+	w.emit(TextChanged{ID: n.el.id, Text: ed.changed()})
+	w.blinkStart, w.styleDirty = time.Now(), true
+}
+
 func (w *Window) release(b uint32) {
 	p := w.pressed
 	click := true
+	if w.drag.kind == dragSelect {
+		w.publishSelection(w.drag.node.edit)
+	}
 	if w.drag.kind != dragNone {
 		click = w.dragEnd()
 		w.rehover()
@@ -381,12 +492,99 @@ func (w *Window) release(b uint32) {
 	w.click(p.el.id, button(b))
 }
 
-func (w *Window) scroll(dx, dy float32) {
+// flingState gathers a touchpad gesture's recent motion, to start kinetic
+// scrolling when the fingers lift.
+type flingState struct {
+	node    *node
+	samples [8]scrollSample
+	n       int // samples recorded (the ring holds the last 8)
+}
+
+type scrollSample struct {
+	t      uint32 // ms
+	dx, dy float32
+}
+
+func (f *flingState) add(n *node, s scrollSample) {
+	if n != f.node {
+		*f = flingState{node: n}
+	}
+	f.samples[f.n%len(f.samples)] = s
+	f.n++
+}
+
+// velocity is the gesture's speed (logical pixels per second) over its
+// last 100ms, or zero if the fingers rested before lifting.
+func (f *flingState) velocity(stopAt uint32) (float32, float32) {
+	if f.n < 3 {
+		return 0, 0
+	}
+	last := f.samples[(f.n-1)%len(f.samples)]
+	if stopAt-last.t > 50 {
+		return 0, 0
+	}
+	var dx, dy float32
+	first := last.t
+	for i := 1; i < min(f.n, len(f.samples)); i++ {
+		s := f.samples[(f.n-1-i)%len(f.samples)]
+		if last.t-s.t > 100 {
+			break
+		}
+		// Each sample's distance was covered since the one before it, so
+		// the oldest sample only marks the start time.
+		next := f.samples[(f.n-i)%len(f.samples)]
+		dx, dy = dx+next.dx, dy+next.dy
+		first = s.t
+	}
+	span := float32(last.t-first) / 1000
+	if span <= 0 {
+		return 0, 0
+	}
+	return dx / span, dy / span
+}
+
+func (w *Window) scroll(e platform.PointerEvent) {
+	w.hideTooltip()
+	dx, dy := e.ScrollX, e.ScrollY
+	if e.Source == platform.SourceWheel && dx == 0 && Mods(w.app.sys.Mods())&ModShift != 0 {
+		dx, dy = dy, 0 // Shift+wheel scrolls sideways
+	}
+	if f := &w.fling; e.ScrollStop && f.node != nil {
+		if e.Source == platform.SourceFinger || e.Source == platform.SourceUnknown {
+			vx, vy := f.velocity(e.Time)
+			sc := w.scale
+			if math.Hypot(float64(vx), float64(vy)) > 3*kineticMin {
+				f.node.fling(vx*sc, vy*sc, time.Now())
+				w.flung, w.dirty = f.node, true
+			}
+		}
+		*f = flingState{}
+	}
+	if dx == 0 && dy == 0 {
+		return
+	}
+	if w.flung != nil { // new scrolling takes over from a kinetic one
+		w.flung.stopKinetic()
+		w.flung = nil
+	}
 	sc := w.scale
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		n := w.hoverPath[i]
+		if e := n.edit; n.el.role == roleInput && e.multiline && n.block != nil {
+			span := n.block.Height - e.viewH
+			if to := max(0, min(e.scrollY+dy*sc, span)); span > 0 && to != e.scrollY {
+				e.scrollY = to
+				w.dirty = true
+				return
+			}
+		}
 		if n.el.role == roleScroll && n.canScroll(dx, dy) {
-			if n.scrollBy(dx*sc, dy*sc, sc, time.Now()) {
+			n.stopKinetic()
+			if e.Source == platform.SourceFinger {
+				w.fling.add(n, scrollSample{e.Time, dx, dy})
+			}
+			smooth := e.Source != platform.SourceFinger && e.Source != platform.SourceContinuous
+			if n.scrollBy(dx*sc, dy*sc, sc, smooth, time.Now()) {
 				w.dirty = true
 			}
 			return
@@ -449,6 +647,9 @@ func (w *Window) setFocus(n *node) {
 	}
 	if w.focus != nil {
 		w.focus.focused = false
+		if ed := w.focus.edit; ed != nil {
+			ed.setPreedit("", -1) // the input method drops the composition too
+		}
 	}
 	if n != nil {
 		n.focused = true
@@ -539,19 +740,29 @@ func (w *Window) fixFocus() {
 		return !found && !n.el.style.Hidden && !n.el.style.Inert
 	})
 	if !found {
-		w.setFocus(nil)
+		// Focus inside a popover that closed goes back to its anchor.
+		var anchor *node
+		w.tree.walk(func(n *node) bool {
+			if n.pop != nil && n.el.focusable && contains(n.pop, w.focus) {
+				anchor = n
+			}
+			return !n.el.style.Hidden && !n.el.style.Inert
+		})
+		w.setFocus(anchor)
 	}
 }
 
 // ------------------------------------------------------------------ keys --
 
 func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
+	w.hideTooltip()
 	if f := w.focus; f != nil && f.el.role == roleInput {
 		ed := f.edit
 		changed := false
 		switch ed.key(k, text, mods) {
 		case keyHandled:
 			w.blinkStart, w.dirty = time.Now(), true
+			w.publishSelection(ed)
 			return
 		case keyEdited:
 			changed = true
@@ -560,15 +771,15 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 			return
 		case keyCopy:
 			if ed.hasSelection() {
-				w.app.sys.SetClipboard(ed.selected())
+				w.app.sys.SetClipboard(ed.selected(), false)
 			}
 			return
 		case keyCut:
-			w.app.sys.SetClipboard(ed.selected())
-			ed.deleteSelection()
+			w.app.sys.SetClipboard(ed.selected(), false)
+			ed.cut()
 			changed = true
 		case keyPaste:
-			if s, ok := w.app.sys.Clipboard(); ok && s != "" {
+			if s, ok := w.app.sys.Clipboard(false); ok && s != "" {
 				ed.insert(s)
 				changed = true
 			}
@@ -578,6 +789,9 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 			w.blinkStart, w.styleDirty = time.Now(), true
 			return
 		}
+	}
+	if w.popoverKey(k, mods) {
+		return
 	}
 	if (k == KeyTab || k == keyLeftTab) && mods&(ModCtrl|ModAlt|ModSuper) == 0 {
 		w.focusNext(k == keyLeftTab || mods&ModShift != 0)

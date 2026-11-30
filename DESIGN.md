@@ -233,38 +233,36 @@ Done:
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,
-      transitions)
+      transitions, popovers, tooltips, kinetic scrolling, IME)
+- [x] Text editing: caret movement and deletion by grapheme cluster
+      (go-text's segmenter), undo/redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y) that
+      groups runs of typing and deleting, and `TextArea` for multi-line
+      text (Up/Down keep the caret's column, Home/End work per line,
+      Enter adds a line, Ctrl+Enter submits; it scrolls to follow the
+      caret and with the wheel)
+- [x] Overlays: `El.Popover(open, content)` floats content beside an
+      element. It is placed below (or `PopoverSide`), flips when there's
+      no room, stays inside the window, ignores the anchor's clip, and is
+      hit-tested first. A press outside it or Escape sends `Dismiss`, and
+      Up/Down move through its items. `Menu`, `MenuItem` and
+      `MenuSeparator` are built on it. `El.Tooltip` shows a label after
+      the pointer rests for 600ms, and at once if another tooltip was just
+      shown
+- [x] Scrolling: kinetic scrolling after a touchpad flick (wl_pointer
+      axis_source/axis_stop, batched per pointer frame; the velocity
+      decays exponentially with τ = 325ms), horizontal scrollbars with
+      draggable thumbs, and Shift+wheel for sideways scrolling
+- [x] Primary selection (zwp_primary_selection_v1): selecting text in an
+      input publishes it, and middle-click pastes it at the pointer
+- [x] IME (text-input-v3): the focused input tells the input method its
+      surrounding text and caret rectangle. Compositions show inline and
+      underlined, and commits and surrounding-text deletions are applied
+      as edits. Tested headless, because no input method was running
+      during development
 
 Remaining:
-- IME (text-input-v3), primary selection (middle-click paste)
-- Popovers, tooltips and menus anchored to elements; xdg_popup for menus
-  that extend past the window
-- Kinetic scrolling (needs wl_pointer axis_source/axis_stop), horizontal
-  scrollbars
-- Text input: grapheme-cluster caret movement (it moves by rune today),
-  undo, multi-line editing
-
-**Milestone 3: polish**
-- Transitions on layout properties (smooth resizes of panels), enter/exit
-  animations for modals (fade + scale)
-- Group opacity and backdrop blur via offscreen layers (needs a render
-  target in the backend)
-- Text: wrapping, ellipsis, bidi, color emoji (bitmap/COLR glyphs),
-  gamma-correct coverage
-- Icons: an SVG/path primitive, or an icon font
-- CSS-like style sheets (puddle's `web_css.go` is a starting point)
-
-**Milestone 4: custom rendering and terminal panes**
-- A `Canvas` element whose paint callback emits primitives, plus an escape
-  hatch for custom GL passes (`render.Custom` batches)
-- A terminal pane: VT parser, grid of glyph instances, damage tracking
-- Batch merging: sort primitives by layer and kind where they don't
-  overlap, to cut draw calls
-
-**Later: other platforms**
-- X11 (via Gio's code as reference), then Win32 + D3D11/GL, Cocoa + Metal
-- The puddle bridge: the same `El` vocabulary rendered by puddle in a
-  terminal or by gopu on the GPU
+- xdg_popup surfaces for menus that must extend past the window. Today
+  popovers are clamped inside it
 
 ## Open questions
 

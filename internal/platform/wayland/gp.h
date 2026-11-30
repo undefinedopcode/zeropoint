@@ -20,12 +20,24 @@ enum {
 	GP_EV_POINTER_LEAVE,
 	GP_EV_POINTER_MOTION, // d0,d1 = position
 	GP_EV_POINTER_BUTTON, // u0 = linux button code; i0 = pressed
-	GP_EV_POINTER_AXIS,   // i0 = axis (0 vertical, 1 horizontal); d0 = value
+	GP_EV_POINTER_AXIS,   // d0,d1 = x,y distance; u0 = GP_AXIS_SOURCE_*; i0 = stop flags (1 vertical, 2 horizontal); u1 = time (ms)
 	GP_EV_KEY,            // u0 = keysym; i0 = pressed; i1 = key repeats; u1 = keycode; text = utf8
 	GP_EV_KEYBOARD_ENTER,
 	GP_EV_KEYBOARD_LEAVE,
 	GP_EV_MODIFIERS,      // u0 = modifier flags
 	GP_EV_REPEAT_INFO,    // i0 = rate (keys/s), i1 = delay (ms)
+	GP_EV_TEXT_INPUT_ENTER, // the input method may now serve this window
+	GP_EV_TEXT_INPUT_LEAVE,
+	GP_EV_IME,            // s0 = preedit (i0,i1 = its cursor, bytes; -1 hides), s1 = commit text;
+	                      // u0,u1 = bytes to delete before/after the caret. s0 and s1 are
+	                      // malloc'd (or NULL) and the receiver frees them.
+};
+
+enum {
+	GP_AXIS_SOURCE_UNKNOWN,
+	GP_AXIS_SOURCE_WHEEL,
+	GP_AXIS_SOURCE_FINGER,
+	GP_AXIS_SOURCE_CONTINUOUS,
 };
 
 enum {
@@ -60,6 +72,7 @@ typedef struct {
 	uint32_t u0, u1, u2;
 	double d0, d1;
 	char text[32];
+	char *s0, *s1;
 } gp_event;
 
 // Display.
@@ -74,8 +87,21 @@ int gp_has_decorations(gp_display *d);
 // Clipboard (the regular selection). gp_get_clipboard returns a malloc'd
 // UTF-8 string (NULL if there is no text on the clipboard); it blocks for
 // up to a second while another client sends it.
-void gp_set_clipboard(gp_display *d, const char *text, int len);
-char *gp_get_clipboard(gp_display *d, int *len);
+// primary selects the primary selection (middle-click paste) instead.
+void gp_set_clipboard(gp_display *d, int primary, const char *text, int len);
+char *gp_get_clipboard(gp_display *d, int primary, int *len);
+int gp_has_primary_selection(gp_display *d);
+
+// Text input (IME). gp_text_input_set enables the input method for a
+// window's focused field and describes it: the text around the caret
+// (UTF-8, at most 4000 bytes), the caret and selection anchor as byte
+// offsets into it, whether the input method caused the last change, the
+// content hint and purpose (text-input-v3 values), and the caret's
+// rectangle in surface coordinates. It does nothing unless the text input
+// has entered w; the caller repeats it on GP_EV_TEXT_INPUT_ENTER.
+void gp_text_input_set(gp_window *w, int enabled, const char *text, int cursor, int anchor, int cause,
+                       int hint, int purpose, int x, int y, int cw, int ch);
+int gp_has_text_input(gp_display *d);
 
 // Windows. Sizes are logical (surface) pixels.
 gp_window *gp_window_create(gp_display *d, uintptr_t id, int w, int h, char *err, int errlen);
