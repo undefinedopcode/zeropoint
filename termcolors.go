@@ -133,6 +133,18 @@ func (e *El) MarginFollows(on bool) *El {
 	return e
 }
 
+// TerminalEdge reports the background a full-screen program paints its
+// terminal's edges with (an editor's, htop's) appearing, changing or
+// going (OK false): for an app to colour the frame round the terminal
+// to match, as MarginFollows does its margin.
+type TerminalEdge struct {
+	ID    string
+	Color Color
+	OK    bool
+}
+
+func (TerminalEdge) isEvent() {}
+
 // edgeBg is the background the cells round the grid's edge share, if
 // nearly all of them (a full-screen program's) have one of their own.
 // A color covering 80% of the edge covers a corner, so only the corners'

@@ -331,6 +331,8 @@ type termState struct {
 	focused      bool
 	title        string
 	exited       bool
+	edge         Color // the last TerminalEdge reported
+	edgeOK       bool
 	wheel        float32 // wheel travel not yet scrolled, logical px
 	ox, oy       float32 // the grid's top left in the window, physical px
 	scale        float32
@@ -1489,6 +1491,10 @@ func (n *node) syncTerminal(c *frameCtx) {
 	}
 	if changed {
 		ts.gen++
+		if bg, ok := ts.edgeBg(); (ok != ts.edgeOK || bg != ts.edge) && c.win != nil && n.el.id != "" {
+			ts.edge, ts.edgeOK = bg, ok
+			c.win.emit(TerminalEdge{ID: n.el.id, Color: bg, OK: ok})
+		}
 	}
 	// Output in a hidden terminal is reported once each time it's hidden
 	// (not in its first moments, while a shell starts).

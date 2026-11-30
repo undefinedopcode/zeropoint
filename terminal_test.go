@@ -30,6 +30,7 @@ type fakeTerm struct {
 	tracking     bool   // the program has the mouse
 	autoscroll   int    // what drags report
 	selection    string // what Selection returns
+	cellBg       Color  // every cell's background
 	images       []TermImage
 	scroll       TermScroll
 	links        map[[2]int]string // OSC 8 links by cell
@@ -72,6 +73,7 @@ func (f *fakeTerm) Update(s *TermScreen) {
 			if x < len(want) {
 				nc = want[x]
 			}
+			nc.Bg = f.cellBg
 			if f.links[[2]int{x, y}] != "" {
 				nc.Attrs |= TermLink
 			}
@@ -1062,5 +1064,31 @@ func TestTerminalResized(t *testing.T) {
 	h.show(view(600))
 	if ev := only[TerminalResized](h.events()); len(ev) != 0 {
 		t.Fatalf("no change, but %+v", ev)
+	}
+}
+
+func TestTerminalEdge(t *testing.T) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).W(Px(400)).H(Px(200))).Align(Start))
+	h.frame()
+	if ev := only[TerminalEdge](h.events()); len(ev) != 0 {
+		t.Fatalf("an edge with nothing on screen: %+v", ev)
+	}
+	// A full-screen program paints it all: reported once.
+	blue := Hex("#223366")
+	ft.cellBg, ft.dirty = blue, true
+	h.w.dirty = true
+	h.frame()
+	h.w.dirty = true
+	h.frame()
+	if ev := only[TerminalEdge](h.events()); len(ev) != 1 || !ev[0].OK || ev[0].Color != blue || ev[0].ID != "term" {
+		t.Fatalf("edge %+v", ev)
+	}
+	// And it goes.
+	ft.cellBg, ft.dirty = Color{}, true
+	h.w.dirty = true
+	h.frame()
+	if ev := only[TerminalEdge](h.events()); len(ev) != 1 || ev[0].OK {
+		t.Fatalf("edge gone %+v", ev)
 	}
 }
