@@ -2,7 +2,6 @@ package zeropoint
 
 import (
 	"math"
-	"slices"
 )
 
 // A terminal's colors: the defaults and palette the engine resolves cells
@@ -159,44 +158,42 @@ type TerminalEdge struct {
 
 func (TerminalEdge) isEvent() {}
 
-// edgeBg is the background the cells round the grid's edge share, if
-// nearly all of them (a full-screen program's) have one of their own.
-// A color covering 80% of the edge covers a corner, so only the corners'
-// colors are counted.
+// edgeBg is the background most of the cells round the grid's edge
+// share, if it's one of their own (a full-screen program's) and covers
+// more than half the edge. Not all of it: an editor's cursor line,
+// status line and message bar are rows of the edge in other colors.
 func (ts *termState) edgeBg() (Color, bool) {
 	sc := &ts.screen
 	if sc.Rows < 2 || sc.Cols < 2 {
 		return Color{}, false
 	}
 	const marks = TermSelected | TermMatch | TermMatchCurrent
+	counts := map[Color]int{}
+	n := 0
+	count := func(c *TermCell) {
+		n++
+		if c.Bg.A != 0 && c.Bg != sc.Bg && c.Attrs&marks == 0 {
+			counts[c.Bg]++
+		}
+	}
 	last := sc.Cols - 1
-	corners := [4]*TermCell{&sc.Row(0)[0], &sc.Row(0)[last], &sc.Row(sc.Rows - 1)[0], &sc.Row(sc.Rows - 1)[last]}
-	for i, cc := range corners {
-		want := cc.Bg
-		if want.A == 0 || want == sc.Bg || cc.Attrs&marks != 0 {
-			continue
+	for x := range sc.Cols {
+		count(&sc.Row(0)[x])
+		count(&sc.Row(sc.Rows - 1)[x])
+	}
+	for y := 1; y < sc.Rows-1; y++ {
+		count(&sc.Row(y)[0])
+		count(&sc.Row(y)[last])
+	}
+	var best Color
+	k := 0
+	for c, m := range counts {
+		if m > k {
+			best, k = c, m
 		}
-		if i > 0 && slices.ContainsFunc(corners[:i], func(p *TermCell) bool { return p.Bg == want }) {
-			continue // counted already
-		}
-		k, n := 0, 0
-		count := func(c *TermCell) {
-			n++
-			if c.Bg == want && c.Attrs&marks == 0 {
-				k++
-			}
-		}
-		for x := range sc.Cols {
-			count(&sc.Row(0)[x])
-			count(&sc.Row(sc.Rows - 1)[x])
-		}
-		for y := 1; y < sc.Rows-1; y++ {
-			count(&sc.Row(y)[0])
-			count(&sc.Row(y)[last])
-		}
-		if k*10 >= n*8 {
-			return want, true
-		}
+	}
+	if k*2 > n {
+		return best, true
 	}
 	return Color{}, false
 }

@@ -836,6 +836,19 @@ func TestTerminalMarginAndPaste(t *testing.T) {
 	if _, ok := ts.edgeBg(); ok && sc.Cols > sc.Rows {
 		t.Fatal("a margin color from part of the edge")
 	}
+	// An editor's: its background, but a cursor line along the top, a
+	// status line and a message bar along the foot.
+	for i := range sc.Cells {
+		sc.Cells[i].Bg = blue
+	}
+	line, status := Hex("#334477"), Hex("#eeeeee")
+	for x := range sc.Cols {
+		sc.Row(0)[x].Bg, sc.Row(sc.Rows - 2)[x].Bg = line, status
+	}
+	sc.Row(sc.Rows - 1)[0].Bg = Color{}
+	if c, ok := ts.edgeBg(); !ok || c != blue {
+		t.Fatalf("an editor's edge %v %v", c, ok)
+	}
 
 	// Pastes: trailing newlines go; more than one line waits for the app.
 	n := h.node("term")
