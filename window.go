@@ -69,6 +69,7 @@ type Window struct {
 	attention     bool       // RequestAttention was called
 	captureIDs    []string   // Capture: wanted (under mu)
 	termOps       []termOp   // Copy, Paste: wanted (under mu)
+	menu          globalMenu // SetGlobalMenu (menubar.go)
 	shortcuts     []Shortcut // under mu
 	swallowed     uint32     // the key code a shortcut took, until released
 	capturing     []string   // to read back after the next frame
@@ -268,6 +269,7 @@ func (w *Window) sync() bool {
 		w.dirty = true
 	}
 	if closing {
+		w.closeMenu()
 		w.native.Destroy()
 		w.closed = true
 		close(w.events)
@@ -287,6 +289,7 @@ func (w *Window) sync() bool {
 	for _, op := range ops {
 		w.runTermOp(op)
 	}
+	w.syncMenu()
 	return true
 }
 

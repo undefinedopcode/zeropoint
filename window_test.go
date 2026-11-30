@@ -80,16 +80,22 @@ type fakeNative struct {
 	cursor    platform.Cursor
 	moved     int
 	resized   int
+	appMenu   bool      // the desktop takes a global menu
+	menuAt    [2]string // where it was told the menu is
 }
 
-func (f *fakeNative) SetTitle(string)              {}
-func (f *fakeNative) SetMinSize(int, int)          {}
-func (f *fakeNative) StartMove()                   { f.moved++ }
-func (f *fakeNative) StartResize(int)              { f.resized++ }
-func (f *fakeNative) SetMaximized(bool)            {}
-func (f *fakeNative) Minimize()                    {}
-func (f *fakeNative) RequestAttention()            { f.attention++ }
-func (f *fakeNative) ActivateToken(string)         {}
+func (f *fakeNative) SetTitle(string)      {}
+func (f *fakeNative) SetMinSize(int, int)  {}
+func (f *fakeNative) StartMove()           { f.moved++ }
+func (f *fakeNative) StartResize(int)      { f.resized++ }
+func (f *fakeNative) SetMaximized(bool)    {}
+func (f *fakeNative) Minimize()            {}
+func (f *fakeNative) RequestAttention()    { f.attention++ }
+func (f *fakeNative) ActivateToken(string) {}
+func (f *fakeNative) SetAppMenu(service, path string) bool {
+	f.menuAt = [2]string{service, path}
+	return f.appMenu
+}
 func (f *fakeNative) ShowWindowMenu(int, int)      {}
 func (f *fakeNative) SetCursor(c platform.Cursor)  { f.cursor = c }
 func (f *fakeNative) Prepare(platform.Frame) error { return nil }

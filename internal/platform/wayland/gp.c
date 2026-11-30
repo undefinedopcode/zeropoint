@@ -24,6 +24,7 @@
 #include "proto_viewporter.h"
 #include "proto_xdg-decoration-unstable-v1.h"
 #include "proto_xdg-activation-v1.h"
+#include "proto_appmenu.h"
 #include "proto_xdg-shell.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -35,6 +36,7 @@ struct gp_window {
 	struct xdg_surface *xdg_surface;
 	struct xdg_toplevel *toplevel;
 	struct zxdg_toplevel_decoration_v1 *decoration;
+	struct org_kde_kwin_appmenu *appmenu;
 	struct wp_viewport *viewport;
 	struct wp_fractional_scale_v1 *fractional;
 	struct wl_callback *frame_cb;
@@ -76,6 +78,7 @@ struct gp_display {
 	struct wp_fractional_scale_manager_v1 *fractional_manager;
 	struct wp_cursor_shape_manager_v1 *cursor_manager;
 	struct xdg_activation_v1 *activation;
+	struct org_kde_kwin_appmenu_manager *appmenu_manager; // KDE: where a window's menu is
 	struct wp_cursor_shape_device_v1 *cursor_device;
 	struct wl_data_device_manager *data_manager;
 	struct wl_data_device *data_device;
@@ -972,6 +975,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->cursor_manager = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
 	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
 		d->activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+	} else if (strcmp(iface, org_kde_kwin_appmenu_manager_interface.name) == 0) {
+		d->appmenu_manager = wl_registry_bind(r, name, &org_kde_kwin_appmenu_manager_interface, 1);
 	}
 }
 static void registry_remove(void *data, struct wl_registry *r, uint32_t name) {}
@@ -1075,6 +1080,7 @@ void gp_close(gp_display *d) {
 	if (d->cursor_device) wp_cursor_shape_device_v1_destroy(d->cursor_device);
 	if (d->cursor_manager) wp_cursor_shape_manager_v1_destroy(d->cursor_manager);
 	if (d->activation) xdg_activation_v1_destroy(d->activation);
+	if (d->appmenu_manager) org_kde_kwin_appmenu_manager_destroy(d->appmenu_manager);
 	if (d->fractional_manager) wp_fractional_scale_manager_v1_destroy(d->fractional_manager);
 	if (d->viewporter) wp_viewporter_destroy(d->viewporter);
 	if (d->deco_manager) zxdg_decoration_manager_v1_destroy(d->deco_manager);
@@ -1205,6 +1211,7 @@ void gp_window_destroy(gp_window *w) {
 	if (w->fractional) wp_fractional_scale_v1_destroy(w->fractional);
 	if (w->viewport) wp_viewport_destroy(w->viewport);
 	if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
+	if (w->appmenu) org_kde_kwin_appmenu_release(w->appmenu);
 	if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
 	if (w->popup) xdg_popup_destroy(w->popup);
 	if (w->xdg_surface) xdg_surface_destroy(w->xdg_surface);
@@ -1251,6 +1258,20 @@ void gp_window_request_attention(gp_window *w) {
 	xdg_activation_token_v1_set_surface(t, w->surface);
 	xdg_activation_token_v1_commit(t);
 	wl_display_flush(d->display);
+}
+
+int gp_window_set_appmenu(gp_window *w, const char *service, const char *path) {
+	gp_display *d = w->d;
+	if (!d->appmenu_manager) return 0;
+	if (!service || !*service) {
+		if (w->appmenu) org_kde_kwin_appmenu_release(w->appmenu);
+		w->appmenu = NULL;
+	} else {
+		if (!w->appmenu) w->appmenu = org_kde_kwin_appmenu_manager_create(d->appmenu_manager, w->surface);
+		org_kde_kwin_appmenu_set_address(w->appmenu, service, path);
+	}
+	wl_display_flush(d->display);
+	return 1;
 }
 
 void gp_window_activate_token(gp_window *w, const char *token) {

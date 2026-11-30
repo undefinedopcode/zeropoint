@@ -133,6 +133,10 @@ void gp_window_show_menu(gp_window *w, int x, int y);
 // xdg-activation.
 void gp_window_request_attention(gp_window *w);
 void gp_window_activate_token(gp_window *w, const char *token);
+// gp_window_set_appmenu tells a KDE compositor where the window's menu
+// is on DBus (an empty service: it has none); it returns 0 when the
+// compositor has no use for it.
+int gp_window_set_appmenu(gp_window *w, const char *service, const char *path);
 
 // Rendering. gp_window_make_current binds the window's EGL surface; the
 // configure ack, geometry, viewport and frame request set by

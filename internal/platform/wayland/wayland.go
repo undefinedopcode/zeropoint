@@ -360,6 +360,13 @@ func (w *Window) ActivateToken(token string) {
 	C.gp_window_activate_token(w.w, ct)
 }
 
+func (w *Window) SetAppMenu(service, path string) bool {
+	cs, cp := C.CString(service), C.CString(path)
+	defer C.free(unsafe.Pointer(cs))
+	defer C.free(unsafe.Pointer(cp))
+	return C.gp_window_set_appmenu(w.w, cs, cp) != 0
+}
+
 func (w *Window) SetMaximized(on bool) {
 	v := 0
 	if on {

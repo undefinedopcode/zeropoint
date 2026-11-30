@@ -180,6 +180,10 @@ type Window interface {
 	// launcher gave.
 	RequestAttention()
 	ActivateToken(token string)
+	// SetAppMenu tells the desktop where the window's menu bar is
+	// exported on DBus (com.canonical.dbusmenu; an empty service: none),
+	// for a global menu. It reports whether the desktop has a use for it.
+	SetAppMenu(service, path string) bool
 	SetCursor(Cursor)
 	// SetTextInput describes the focused text field to the input method
 	// (or, with Enabled false, says there is none).
