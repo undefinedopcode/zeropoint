@@ -286,6 +286,20 @@ func (e *El) MaxH(d Dim) *El           { e.style.MaxH = d; return e }
 func (e *El) Rows(tracks ...Track) *El { e.style.Rows = tracks; return e }
 func (e *El) Span(cols, rows int) *El  { e.style.ColSpan, e.style.RowSpan = cols, rows; return e }
 func (e *El) Hidden(h bool) *El        { e.style.Hidden = h; return e }
+
+// Invisible keeps the element in the layout, taking its space, but
+// doesn't draw it, and makes it inert (no hit testing or focus). Unlike
+// Hidden, terminals inside it keep the size they'd have if shown, so a
+// background tab's programs lay out for it, and it can be previewed at
+// that size; they count as hidden for TerminalActivity. Overlap it with
+// what is shown (a Stack's layers).
+func (e *El) Invisible(on bool) *El {
+	e.style.Invisible = on
+	if on {
+		e.style.Inert = true
+	}
+	return e
+}
 func (e *El) Clip() *El                { e.style.Clip = true; return e }
 func (e *El) Bg(c Color) *El           { e.style.Background = c; return e }
 func (e *El) Fg(c Color) *El           { e.style.Foreground = c; return e }

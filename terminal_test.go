@@ -943,3 +943,35 @@ func TestContrastOnlyOnDefaultBg(t *testing.T) {
 		t.Fatal("a prompt segment's white on blue would be changed")
 	}
 }
+
+func TestInvisibleTerminalSized(t *testing.T) {
+	shown, back := &fakeTerm{cols: 80, rows: 24}, &fakeTerm{cols: 80, rows: 24}
+	view := func(backHidden bool) *El {
+		b := Col(Terminal(&DarkTheme, "back", back).Grow(1)).Grow(1)
+		if backHidden {
+			b.Hidden(true)
+		} else {
+			b.Invisible(true)
+		}
+		return Stack(Col(Terminal(&DarkTheme, "shown", shown).Grow(1)).Grow(1), b).Grow(1)
+	}
+	h := newHarness(t, view(true))
+	h.frame()
+	if back.cols != 80 || shown.cols == 80 {
+		t.Fatalf("hidden: back %dx%d, shown %dx%d", back.cols, back.rows, shown.cols, shown.rows)
+	}
+	h.show(view(false))
+	if back.cols != shown.cols || back.rows != shown.rows {
+		t.Fatalf("invisible: back %dx%d, shown %dx%d", back.cols, back.rows, shown.cols, shown.rows)
+	}
+	// Not drawn or hit, and still hidden for TerminalActivity.
+	n := h.w.byID("back")
+	if n.termHidden != true {
+		t.Fatal("an invisible terminal isn't hidden")
+	}
+	for _, p := range h.w.tree.hitPath(20, 20, nil) {
+		if p == n {
+			t.Fatal("an invisible terminal is hit")
+		}
+	}
+}

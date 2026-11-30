@@ -154,34 +154,35 @@ const (
 // copy of the style.
 type Style struct {
 	// Layout.
-	Column   bool // flex direction: column instead of row
-	Grid     bool
-	Wrap     bool
-	Gap      float32
-	Align    Alignment // cross axis (align-items); Stretch by default
-	Justify  Alignment // main axis (justify-content)
-	Grow     float32
-	Shrink   float32
-	Basis    Dim
-	Width    Dim
-	Height   Dim
-	MinW     Dim
-	MinH     Dim
-	MaxW     Dim
-	MaxH     Dim
-	Padding  Edges
-	Margin   Edges
-	Columns  []Track
-	Rows     []Track
-	ColSpan  int
-	RowSpan  int
-	Hidden   bool
-	Clip     bool // clip children to the (rounded) padding box
-	Inert    bool // no hit testing or focus for the element and its children
-	Self     Alignment
-	SelfSet  bool
-	Cursor   Cursor
-	CursorOn bool
+	Column    bool // flex direction: column instead of row
+	Grid      bool
+	Wrap      bool
+	Gap       float32
+	Align     Alignment // cross axis (align-items); Stretch by default
+	Justify   Alignment // main axis (justify-content)
+	Grow      float32
+	Shrink    float32
+	Basis     Dim
+	Width     Dim
+	Height    Dim
+	MinW      Dim
+	MinH      Dim
+	MaxW      Dim
+	MaxH      Dim
+	Padding   Edges
+	Margin    Edges
+	Columns   []Track
+	Rows      []Track
+	ColSpan   int
+	RowSpan   int
+	Hidden    bool
+	Invisible bool // laid out but not drawn, and inert (see El.Invisible)
+	Clip      bool // clip children to the (rounded) padding box
+	Inert     bool // no hit testing or focus for the element and its children
+	Self      Alignment
+	SelfSet   bool
+	Cursor    Cursor
+	CursorOn  bool
 
 	// Paint.
 	Background  Color

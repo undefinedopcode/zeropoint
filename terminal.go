@@ -506,26 +506,52 @@ func (ts *termState) ink(c *frameCtx, b *text.Block) (render.Rect, bool) {
 	return render.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, true
 }
 
-// paintTerminal draws the terminal in content, its default background over
-// padBox.
-func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render.Rect, op float32) {
-	ts := n.termState(c)
+// sizeTerminal gives the terminal's engine the grid that fits content;
+// resync says it changed. ts is nil without an engine.
+func (n *node) sizeTerminal(c *frameCtx, content render.Rect) (ts *termState, resync bool) {
+	ts = n.termState(c)
 	if ts.eng == nil {
-		return
+		return nil, false
 	}
 	ts.scale, ts.win, ts.blinkMode = c.scale, c.win, n.el.termBlink
 	st := n.textStyle(c)
 	st.Weight = font.WeightNormal
 	ts.metrics(c, st, n.el.termSpacing)
-
-	// The grid and the engine's size.
 	cols := max(1, int(content.W/ts.cellW))
 	rows := max(1, int(content.H/ts.cellH))
-	resync := false
 	if cols != ts.cols || rows != ts.rows {
 		ts.cols, ts.rows = cols, rows
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
 		resync = true
+	}
+	return ts, resync
+}
+
+// sizeTerms sizes the terminals in an invisible element, at (x, y), as
+// painting would.
+func (n *node) sizeTerms(c *frameCtx, x, y float32) {
+	if n.style.Hidden {
+		return
+	}
+	if n.el.role == roleTerminal && n.el.term != nil {
+		s, sc := &n.style, c.scale
+		p := s.Padding
+		n.sizeTerminal(c, render.Rect{
+			X: x + (p.Left+s.BorderWidth)*sc, Y: y + (p.Top+s.BorderWidth)*sc,
+			W: n.ln.Layout.W - (p.Left+p.Right+2*s.BorderWidth)*sc, H: n.ln.Layout.H - (p.Top+p.Bottom+2*s.BorderWidth)*sc,
+		})
+	}
+	for _, k := range n.kids {
+		k.sizeTerms(c, x+k.ln.Layout.X, y+k.ln.Layout.Y)
+	}
+}
+
+// paintTerminal draws the terminal in content, its default background over
+// padBox.
+func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render.Rect, op float32) {
+	ts, resync := n.sizeTerminal(c, content)
+	if ts == nil {
+		return
 	}
 	if colors := n.termColors(); colors != ts.colors { // changed since the sync
 		ts.colors = colors
@@ -1408,7 +1434,7 @@ func (w *Window) syncTerms(c *frameCtx) {
 		w.terms = w.terms[:0]
 		var visit func(n *node, hidden bool)
 		visit = func(n *node, hidden bool) {
-			hidden = hidden || n.el.style.Hidden
+			hidden = hidden || n.el.style.Hidden || n.el.style.Invisible
 			if n.el.role == roleTerminal && n.el.term != nil {
 				n.termHidden = hidden
 				w.terms = append(w.terms, n)

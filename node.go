@@ -574,6 +574,10 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if n.style.Hidden {
 		return
 	}
+	if n.style.Invisible {
+		n.sizeTerms(c, r.X, r.Y)
+		return
+	}
 	op := opacity * n.opacity.cur
 	if op <= 0.001 || l.Clipped(render.Rect{X: r.X - 64, Y: r.Y - 64, W: r.W + 128, H: r.H + 128}) {
 		return

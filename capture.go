@@ -32,7 +32,7 @@ func (w *Window) Capture(id string) {
 func (w *Window) capture(bufW, bufH int, scale float32, read func(x, y, w, h, bufH int) []byte) {
 	for _, id := range w.capturing {
 		ev := Captured{ID: id, Scale: scale}
-		if n := w.byID(id); n != nil && !n.style.Hidden {
+		if n := w.byID(id); n != nil && !n.style.Hidden && !n.style.Invisible {
 			r := n.abs
 			x0 := max(0, int(math.Floor(float64(r.X))))
 			y0 := max(0, int(math.Floor(float64(r.Y))))
