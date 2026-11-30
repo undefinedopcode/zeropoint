@@ -1174,3 +1174,35 @@ func TestTerminalItalicOff(t *testing.T) {
 		t.Fatal("italic drawn with Italic(false)")
 	}
 }
+
+func TestTerminalResizedCellAndReportSize(t *testing.T) {
+	ft := &fakeTerm{cols: 10, rows: 2}
+	view := func(w float32) *El {
+		return Col(Col(Terminal(&DarkTheme, "term", ft).Grow(1)).ID("area").ReportSize().W(Px(w)).H(Px(100)))
+	}
+	h := newHarness(t, view(200)) // its first events are drained
+	h.show(view(240))
+	var rs *TerminalResized
+	var sz *Sized
+	for _, e := range h.events() {
+		switch e := e.(type) {
+		case TerminalResized:
+			rs = &e
+		case Sized:
+			sz = &e
+		}
+	}
+	if rs == nil || rs.CellW <= 0 || rs.CellH <= 0 || rs.Cols != int(240/rs.CellW) {
+		t.Fatalf("resized %+v", rs)
+	}
+	if sz == nil || sz.ID != "area" || sz.W != 240 || sz.H != 100 {
+		t.Fatalf("sized %+v", sz)
+	}
+	h.show(view(240))
+	for _, e := range h.events() {
+		switch e.(type) {
+		case Sized, TerminalResized:
+			t.Fatalf("%T again at the same size", e)
+		}
+	}
+}

@@ -279,10 +279,13 @@ type TerminalActivity struct{ ID string }
 func (TerminalActivity) isEvent() {}
 
 // TerminalResized reports a terminal's grid changing size (it fits
-// the space it's given): for a status bar's "80 × 24".
+// the space it's given): for a status bar's "80 × 24". It's sent too
+// when only the cell changes (a new font): CellW and CellH are a cell's
+// size in logical pixels, for an app laying out panes in whole cells.
 type TerminalResized struct {
-	ID         string
-	Cols, Rows int
+	ID           string
+	Cols, Rows   int
+	CellW, CellH float32
 }
 
 func (TerminalResized) isEvent() {}
@@ -351,6 +354,7 @@ type termState struct {
 	base         float32 // baseline from the cell top
 	line         float32 // light line thickness
 	cols, rows   int
+	reported     [3]float32 // the cell size and scale last in TerminalResized
 	colors       TermColors // last sent
 	selColor     Color      // the scheme's selection color, if any
 	contrast     float64    // MinContrast
@@ -575,8 +579,11 @@ func (n *node) sizeTerminal(c *frameCtx, content render.Rect) (ts *termState, re
 		ts.cols, ts.rows = cols, rows
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
 		resync = true
+	}
+	if cell := [3]float32{ts.cellW, ts.cellH, c.scale}; resync || cell != ts.reported {
+		ts.reported = cell
 		if c.win != nil && n.el.id != "" {
-			c.win.emit(TerminalResized{ID: n.el.id, Cols: cols, Rows: rows})
+			c.win.emit(TerminalResized{ID: n.el.id, Cols: cols, Rows: rows, CellW: ts.cellW / c.scale, CellH: ts.cellH / c.scale})
 		}
 	}
 	return ts, resync

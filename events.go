@@ -64,6 +64,15 @@ type KeyPress struct {
 // Resize reports the window's new content size in logical pixels.
 type Resize struct{ W, H float32 }
 
+// Sized reports an element set to ReportSize being laid out at a new
+// size, in logical pixels.
+type Sized struct {
+	ID   string
+	W, H float32
+}
+
+func (Sized) isEvent() {}
+
 // WindowState reports the window's state when it changes, for an app to
 // save and open the window the same way next time (WindowOptions Width,
 // Height and Maximized).

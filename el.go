@@ -80,6 +80,7 @@ type El struct {
 	termBoldBright bool
 	termTyping     bool // ReportTyping
 	termNoItalic   bool // Italic(false)
+	reportSize     bool // ReportSize
 	termShape      TermCursorStyle
 	termShapeSet   bool          // CursorShape
 	termSilence    time.Duration // ReportSilence

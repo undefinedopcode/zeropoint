@@ -37,6 +37,13 @@ func (e *El) BoldBright(on bool) *El {
 	return e
 }
 
+// ReportSize makes an element (with an ID) send Sized when it's laid out
+// at a new size: for an app that sizes what's in it to the room it has.
+func (e *El) ReportSize() *El {
+	e.reportSize = true
+	return e
+}
+
 // Italic sets whether a terminal draws italic text in italics (on by
 // default); off, it's upright.
 func (e *El) Italic(on bool) *El {

@@ -16,7 +16,8 @@ import (
 // (matched by position and Key) and carries interaction, animation and
 // widget state, the layout node and the last painted rectangle.
 type node struct {
-	termHidden bool // a terminal that's hidden, or under a hidden element (syncTerms)
+	termHidden bool       // a terminal that's hidden, or under a hidden element (syncTerms)
+	sized      [2]float32 // the size last in Sized (ReportSize)
 	el         *El
 	kids       []*node
 	fresh      bool // created by the last reconcile; Enter styles not yet applied
@@ -573,6 +574,12 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	n.abs, n.rdxP, n.rdyP = r, n.rdx.cur, n.rdy.cur
 	if n.style.Hidden {
 		return
+	}
+	if n.el.reportSize && n.el.id != "" && c.win != nil {
+		if size := [2]float32{lay.W / sc, lay.H / sc}; size != n.sized {
+			n.sized = size
+			c.win.emit(Sized{ID: n.el.id, W: size[0], H: size[1]})
+		}
 	}
 	if n.style.Invisible {
 		n.sizeTerms(c, r.X, r.Y)
