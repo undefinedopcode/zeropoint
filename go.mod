@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/creack/pty v1.1.24
 	github.com/go-text/typesetting v0.3.5
+	github.com/godbus/dbus/v5 v5.2.2
 	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0

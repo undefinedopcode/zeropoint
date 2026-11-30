@@ -88,15 +88,22 @@ fontconfig's list of fixed-pitch families from the text system: small.
   in the app. Dragging out of the app isn't supported.
 - **Clipboard images**: screenshots go to the clipboard as `image/png`.
   This is an extra MIME type on the existing clipboard source.
-- **Desktop notifications**: freedesktop `org.freedesktop.Notifications`
-  over D-Bus (replace-id, default action, `ActionInvoked`). This is an app
-  library (godbus), not toolkit core.
-- **Desktop colours**: the System scheme follows the desktop's accent and
-  light/dark mode, through the settings portal
-  (`org.freedesktop.appearance` `color-scheme` and `accent-color`), with
-  change signals. zeropoint's themes should follow it too.
-- **File dialogs**: the file chooser portal (open, save, directory) over
-  D-Bus.
+- **Desktop notifications** — **done** (package `desktop`, godbus).
+  `Notify(Notification{App, Icon, Title, Body, Replaces, Actions, Urgency,
+  Timeout, DesktopEntry})` returns the ID, `CloseNotification(id)`, and
+  `WatchNotifications(f)` reports `ActionInvoked` and `NotificationClosed`.
+  Checked live against Plasma: show, replace, close.
+- **Desktop colours** — **done** (`desktop`). `ReadAppearance()` and
+  `WatchAppearance(f)` read the settings portal: `color-scheme`,
+  `accent-color`, `contrast`. `Appearance.Theme(base)` puts the accent in a
+  theme, and `schemes.System(theme)` makes the terminal scheme from it. Left:
+  a light toolkit theme for `Light`.
+- **File dialogs** — **done** (`desktop`). `OpenFiles(ctx, FileDialog)` and
+  `SaveFile` go through the file chooser portal, with filters, folder, name,
+  multiple and directory options. They block until the user chooses;
+  `ErrCancelled` means the dialog was closed. Left: a parent window handle
+  (xdg-foreign), so the dialog is modal to its window. Not yet checked with
+  a real dialog.
 - **Attention** — **done**. `Window.RequestAttention()` asks through
   `xdg_activation_v1` (a token made without an input serial, so the
   compositor marks the window rather than focusing it); it does nothing

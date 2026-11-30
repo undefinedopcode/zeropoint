@@ -1,0 +1,135 @@
+package desktop
+
+import (
+	"github.com/godbus/dbus/v5"
+
+	zp "github.com/undefinedopcode/zeropoint"
+)
+
+// Scheme is the desktop's light or dark preference.
+type Scheme int
+
+const (
+	NoPreference Scheme = iota
+	Dark
+	Light
+)
+
+// Appearance is how the desktop looks, from the settings portal.
+type Appearance struct {
+	Scheme Scheme
+	// Accent is the desktop's accent color; zero alpha if it has none.
+	Accent zp.Color
+	// HighContrast: the user asked for more contrast.
+	HighContrast bool
+}
+
+const appearanceNS = "org.freedesktop.appearance"
+
+// ReadAppearance reads the desktop's appearance. Settings the portal
+// doesn't have are left at their zero values.
+func ReadAppearance() (Appearance, error) {
+	conn, err := session()
+	if err != nil {
+		return Appearance{}, err
+	}
+	obj := conn.Object(portalName, portalPath)
+	var a Appearance
+	read := func(key string) (dbus.Variant, bool) {
+		var v dbus.Variant
+		if err := obj.Call("org.freedesktop.portal.Settings.ReadOne", 0, appearanceNS, key).Store(&v); err != nil {
+			return v, false
+		}
+		return v, true
+	}
+	if v, ok := read("color-scheme"); ok {
+		a.apply("color-scheme", v)
+	}
+	if v, ok := read("accent-color"); ok {
+		a.apply("accent-color", v)
+	}
+	if v, ok := read("contrast"); ok {
+		a.apply("contrast", v)
+	}
+	return a, nil
+}
+
+// apply sets the setting key from its value.
+func (a *Appearance) apply(key string, v dbus.Variant) bool {
+	// Values may come wrapped in another variant (older portals).
+	if inner, ok := v.Value().(dbus.Variant); ok {
+		v = inner
+	}
+	switch key {
+	case "color-scheme":
+		if n, ok := v.Value().(uint32); ok && n <= 2 {
+			a.Scheme = Scheme(n)
+			return true
+		}
+	case "contrast":
+		if n, ok := v.Value().(uint32); ok {
+			a.HighContrast = n == 1
+			return true
+		}
+	case "accent-color":
+		// (ddd), each 0..1; out of range means none.
+		var rgb []any
+		switch t := v.Value().(type) {
+		case []any:
+			rgb = t
+		}
+		if len(rgb) == 3 {
+			var c [3]float64
+			for i, x := range rgb {
+				f, ok := x.(float64)
+				if !ok {
+					return false
+				}
+				c[i] = f
+			}
+			if c[0] < 0 || c[0] > 1 || c[1] < 0 || c[1] > 1 || c[2] < 0 || c[2] > 1 {
+				a.Accent = zp.Color{}
+			} else {
+				a.Accent = zp.Color{R: float32(c[0]), G: float32(c[1]), B: float32(c[2]), A: 1}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// WatchAppearance calls f with the new appearance whenever the desktop's
+// changes (on its own goroutine), until stop is called.
+func WatchAppearance(f func(Appearance)) (stop func(), err error) {
+	a, err := ReadAppearance()
+	if err != nil {
+		return nil, err
+	}
+	return signals([]dbus.MatchOption{
+		dbus.WithMatchInterface("org.freedesktop.portal.Settings"),
+		dbus.WithMatchMember("SettingChanged"),
+		dbus.WithMatchObjectPath(portalPath),
+	}, func(s *dbus.Signal) {
+		if s.Name != "org.freedesktop.portal.Settings.SettingChanged" || len(s.Body) != 3 {
+			return
+		}
+		ns, _ := s.Body[0].(string)
+		key, _ := s.Body[1].(string)
+		v, ok := s.Body[2].(dbus.Variant)
+		if ns != appearanceNS || !ok {
+			return
+		}
+		if a.apply(key, v) {
+			f(a)
+		}
+	})
+}
+
+// Theme is base with the desktop's accent, if it has one.
+func (a Appearance) Theme(base *zp.Theme) zp.Theme {
+	t := *base
+	if a.Accent.A > 0 {
+		t.Accent = a.Accent
+	}
+	return t
+}
