@@ -219,6 +219,20 @@ func (e *El) CursorBlink(b TermBlink) *El {
 
 const termBlink = 600 * time.Millisecond // each phase
 
+// CursorShape sets the shape of a terminal's cursor when its program
+// hasn't asked for one (or has reset it): an engine that can (it has
+// SetCursorShape) takes it as its default. A change applies at once,
+// even over a shape the program chose, until the program sets one again.
+func (e *El) CursorShape(s TermCursorStyle) *El {
+	e.termShape, e.termShapeSet = s, true
+	return e
+}
+
+// TermCursorShaper is an engine that takes a default cursor shape.
+type TermCursorShaper interface {
+	SetCursorShape(s TermCursorStyle)
+}
+
 // TermCursorStyle is the cursor's shape.
 type TermCursorStyle uint8
 
@@ -272,6 +286,19 @@ type TerminalResized struct {
 }
 
 func (TerminalResized) isEvent() {}
+
+// TerminalSilence reports a terminal set to ReportSilence going quiet:
+// output, then none for the time it was given (a build finishing).
+type TerminalSilence struct{ ID string }
+
+func (TerminalSilence) isEvent() {}
+
+// ReportSilence makes a terminal send TerminalSilence when its output
+// stops for d after some arrives (0: off).
+func (e *El) ReportSilence(d time.Duration) *El {
+	e.termSilence = d
+	return e
+}
 
 // TerminalTyped reports a key going to the program in a terminal set to
 // ReportTyping.
@@ -331,7 +358,11 @@ type termState struct {
 	focused      bool
 	title        string
 	exited       bool
-	edge         Color // the last TerminalEdge reported
+	edge         Color           // the last TerminalEdge reported
+	shape        TermCursorStyle // the default cursor shape last sent
+	shapeSent    bool
+	lastOut      time.Time // output last changed the screen (with ReportSilence)
+	quiet        bool      // TerminalSilence sent since
 	edgeOK       bool
 	wheel        float32 // wheel travel not yet scrolled, logical px
 	ox, oy       float32 // the grid's top left in the window, physical px
@@ -1472,6 +1503,12 @@ func (n *node) syncTerminal(c *frameCtx) {
 		ts.eng.SetColors(colors)
 		ts.invalidate()
 	}
+	if n.el.termShapeSet && (!ts.shapeSent || ts.shape != n.el.termShape) {
+		if sh, ok := ts.eng.(TermCursorShaper); ok {
+			sh.SetCursorShape(n.el.termShape)
+		}
+		ts.shape, ts.shapeSent = n.el.termShape, true
+	}
 	rows, cols := sc.Rows, sc.Cols
 	ts.eng.Update(sc)
 	ts.synced = true
@@ -1494,6 +1531,20 @@ func (n *node) syncTerminal(c *frameCtx) {
 		if bg, ok := ts.edgeBg(); (ok != ts.edgeOK || bg != ts.edge) && c.win != nil && n.el.id != "" {
 			ts.edge, ts.edgeOK = bg, ok
 			c.win.emit(TerminalEdge{ID: n.el.id, Color: bg, OK: ok})
+		}
+	}
+	// Silence: output that then stops for the time asked.
+	if d := n.el.termSilence; d > 0 && c.win != nil && n.el.id != "" {
+		switch {
+		case changed && c.now.Sub(ts.born) > activityGrace:
+			ts.lastOut, ts.quiet = c.now, false
+			c.win.wakeBy(c.now.Add(d))
+		case ts.quiet || ts.lastOut.IsZero():
+		case c.now.Sub(ts.lastOut) >= d:
+			ts.quiet = true
+			c.win.emit(TerminalSilence{ID: n.el.id})
+		default:
+			c.win.wakeBy(ts.lastOut.Add(d))
 		}
 	}
 	// Output in a hidden terminal is reported once each time it's hidden

@@ -79,6 +79,9 @@ type El struct {
 	termScheme     *ColorScheme
 	termBoldBright bool
 	termTyping     bool // ReportTyping
+	termShape      TermCursorStyle
+	termShapeSet   bool          // CursorShape
+	termSilence    time.Duration // ReportSilence
 	termContrast   float64
 	termOpacity    float32
 	termOpacitySet bool
@@ -311,9 +314,9 @@ func (e *El) Invisible(on bool) *El {
 	}
 	return e
 }
-func (e *El) Clip() *El                { e.style.Clip = true; return e }
-func (e *El) Bg(c Color) *El           { e.style.Background = c; return e }
-func (e *El) Fg(c Color) *El           { e.style.Foreground = c; return e }
+func (e *El) Clip() *El      { e.style.Clip = true; return e }
+func (e *El) Bg(c Color) *El { e.style.Background = c; return e }
+func (e *El) Fg(c Color) *El { e.style.Foreground = c; return e }
 
 // Opacity fades the element. An element with children fades as a group
 // (drawn offscreen, then composited), as CSS opacity does, so its parts

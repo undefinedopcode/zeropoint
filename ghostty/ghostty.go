@@ -631,6 +631,22 @@ func (t *Terminal) SetColors(c zp.TermColors) {
 	t.rs.SetDirty(gt.RenderStateDirtyFull)
 }
 
+// SetCursorShape implements zeropoint.TermCursorShaper: the shape a
+// reset (DECSCUSR 0) selects, applied now as a reset would.
+func (t *Terminal) SetCursorShape(s zp.TermCursorStyle) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	style := map[zp.TermCursorStyle]gt.CursorStyle{
+		zp.TermCursorBlock: gt.CursorStyleBlock, zp.TermCursorBar: gt.CursorStyleBar, zp.TermCursorUnderline: gt.CursorStyleUnderline,
+	}[s]
+	t.vt.SetDefaultCursorStyle(&style)
+	t.vt.VTWrite([]byte("\x1b[0 q"))
+	t.rs.SetDirty(gt.RenderStateDirtyFull)
+}
+
 // Key implements zeropoint.TermEngine, encoding the key as the program's
 // modes ask (application cursor keys, the kitty keyboard protocol).
 func (t *Terminal) Key(k zp.TermKey) {

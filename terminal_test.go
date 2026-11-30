@@ -1092,3 +1092,56 @@ func TestTerminalEdge(t *testing.T) {
 		t.Fatalf("edge gone %+v", ev)
 	}
 }
+
+type shapeTerm struct {
+	fakeTerm
+	shapes []TermCursorStyle
+}
+
+func (s *shapeTerm) SetCursorShape(c TermCursorStyle) { s.shapes = append(s.shapes, c) }
+
+func TestCursorShapeOption(t *testing.T) {
+	st := &shapeTerm{}
+	view := func(s TermCursorStyle) *El { return Col(Terminal(&DarkTheme, "term", st).CursorShape(s).W(Px(400)).H(Px(200))) }
+	h := newHarness(t, view(TermCursorBar))
+	h.show(view(TermCursorBar))
+	h.show(view(TermCursorUnderline))
+	if len(st.shapes) != 2 || st.shapes[0] != TermCursorBar || st.shapes[1] != TermCursorUnderline {
+		t.Fatalf("shapes sent %v, want bar then underline, once each", st.shapes)
+	}
+}
+
+func TestTerminalSilence(t *testing.T) {
+	ft := &fakeTerm{cols: 10, rows: 2}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).ReportSilence(10*time.Second)))
+	h.now = h.now.Add(activityGrace)
+	ft.lines, ft.dirty = []string{"building"}, true
+	h.w.termWake.Store(true)
+	h.frame()
+	if s := only[TerminalSilence](h.events()); len(s) != 0 {
+		t.Fatalf("silence while output arrives: %+v", s)
+	}
+	if h.w.wakeAt.IsZero() {
+		t.Fatal("no wake asked for when the silence is due")
+	}
+	h.now = h.now.Add(11 * time.Second)
+	h.w.dirty = true
+	h.frame()
+	h.w.dirty = true
+	h.frame()
+	if s := only[TerminalSilence](h.events()); len(s) != 1 || s[0].ID != "term" {
+		t.Fatalf("silence %+v, want one", s)
+	}
+}
+
+func TestSchemeWithMinContrast(t *testing.T) {
+	cs := ColorScheme{Background: Hex("#fdf6e3"), Foreground: Hex("#93a1a1")}
+	cs.Palette[3] = Hex("#b58900")
+	got := cs.WithMinContrast(4.5)
+	if got.Foreground.Contrast(cs.Background) < 4.4 || got.Palette[3].Contrast(cs.Background) < 4.4 {
+		t.Fatalf("contrast %v %v", got.Foreground.Contrast(cs.Background), got.Palette[3].Contrast(cs.Background))
+	}
+	if cs.WithMinContrast(1) != cs {
+		t.Fatal("1 changed it")
+	}
+}

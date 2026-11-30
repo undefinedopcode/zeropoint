@@ -48,3 +48,17 @@ func SchemeCard(t *Theme, id string, cs ColorScheme, selected bool) *El {
 		Focused(func(s *Style) { s.BorderColor = t.Accent }).
 		widget("scheme-card")
 }
+
+// WithMinContrast is cs as a terminal with MinContrast(ratio) shows text
+// on its background: the foreground and palette lifted to at least ratio
+// against it (a gallery's preview of the setting).
+func (cs ColorScheme) WithMinContrast(ratio float64) ColorScheme {
+	if ratio <= 1 {
+		return cs
+	}
+	cs.Foreground = withContrast(cs.Foreground, cs.Background, ratio)
+	for i, c := range cs.Palette {
+		cs.Palette[i] = withContrast(c, cs.Background, ratio)
+	}
+	return cs
+}

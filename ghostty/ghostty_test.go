@@ -639,3 +639,18 @@ func TestSourceReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorShape(t *testing.T) {
+	// The program sets a bar, then resets: the default the app gave.
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `sleep 0.3; printf '\033[6 q'; sleep 0.3; printf '\033[0 q'; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 5, 8, 16)
+	term.SetCursorShape(zp.TermCursorUnderline)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "the default", func() bool { return s.Cursor.Style == zp.TermCursorUnderline })
+	waitFor(t, term, &s, "the program's bar", func() bool { return s.Cursor.Style == zp.TermCursorBar })
+	waitFor(t, term, &s, "reset to the default", func() bool { return s.Cursor.Style == zp.TermCursorUnderline })
+}
