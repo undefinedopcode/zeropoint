@@ -64,6 +64,7 @@ var (
 	IconSearch       = line("M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z", "M20 20l-4.8-4.8")
 	IconSidebar      = line("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M9 4v16")
 	IconColumns      = line("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M12 4v16")
+	IconReset        = line("M3 12a9 9 0 1 0 2.6-6.4L3 8", "M3 3v5h5")
 	IconRows         = line("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M3 12h18")
 
 	// Window controls: thinner, as title bars draw them.

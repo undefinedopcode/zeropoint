@@ -246,6 +246,15 @@ Done:
       drawer on narrow windows); and `Shell`, which lays them out full
       height (macOS's) or inset under the toolbar, the Nav as tabs when
       the sidebar's closed, crossfading between arrangements
+- [x] Settings as data (settingsview.go): `Setting` (page, section,
+      label, description, keywords, value and default, its control from
+      the value's type or the app's own) and `SettingsPage`, shown by
+      `SettingsView`: the pages beside the page shown, a search across
+      every page (`SettingsMatches`; results by page, the match marked),
+      reset per setting and per page (the controls' own events with the
+      defaults), Ctrl+F (`SettingsFind`), and on a narrow window the pages
+      as a list you go into, with a back button. `SettingsState.Event`
+      keeps the page and search
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,
