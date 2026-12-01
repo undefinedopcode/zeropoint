@@ -231,6 +231,13 @@ Done:
       correction, whole-pixel monospace advances, and `Theme.Font`
 - [x] `El.Titlebar`: app content in the title bar; its empty parts still
       move the window
+- [x] The chrome in pieces (chrome.go): `WindowControls(t, side)` places
+      the window's buttons anywhere (a sidebar's header, a row of tabs),
+      `El.DragsWindow` makes any element move the window like a title bar,
+      and `El.OwnTitlebar` on the root drops the window's own title bar.
+      Which buttons go on which side is `Window.SetButtonLayout`: the
+      desktop's (`desktop.Appearance.Buttons`, from GNOME's button-layout,
+      which Plasma mirrors) or the app's
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,

@@ -79,6 +79,8 @@ type fakeNative struct {
 	popups    []*fakePopup
 	cursor    platform.Cursor
 	moved     int
+	minimized int
+	maximized int
 	resized   int
 	appMenu   bool      // the desktop takes a global menu
 	menuAt    [2]string // where it was told the menu is
@@ -88,8 +90,8 @@ func (f *fakeNative) SetTitle(string)      {}
 func (f *fakeNative) SetMinSize(int, int)  {}
 func (f *fakeNative) StartMove()           { f.moved++ }
 func (f *fakeNative) StartResize(int)      { f.resized++ }
-func (f *fakeNative) SetMaximized(bool)    {}
-func (f *fakeNative) Minimize()            {}
+func (f *fakeNative) SetMaximized(bool)    { f.maximized++ }
+func (f *fakeNative) Minimize()            { f.minimized++ }
 func (f *fakeNative) RequestAttention()    { f.attention++ }
 func (f *fakeNative) ActivateToken(string) {}
 func (f *fakeNative) SetAppMenu(service, path string) bool {

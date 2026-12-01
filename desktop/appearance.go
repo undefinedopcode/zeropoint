@@ -38,13 +38,29 @@ type Appearance struct {
 	// monospace-font-name.
 	Font, Mono Font
 
+	// ButtonLayout is which window buttons go on each side of a title
+	// bar (GNOME's button-layout, which Plasma writes from its own), if
+	// HasButtonLayout; see Buttons.
+	ButtonLayout    zp.ButtonLayout
+	HasButtonLayout bool
+
 	kdeFont, kdeMono bool // Font and Mono are Plasma's (GNOME's are mirrors)
+}
+
+// Buttons is the desktop's window button layout, or zeropoint's default
+// where it says none: for Window.SetButtonLayout.
+func (a Appearance) Buttons() zp.ButtonLayout {
+	if !a.HasButtonLayout {
+		return zp.DefaultButtonLayout
+	}
+	return a.ButtonLayout
 }
 
 // Where desktops say whether to animate, read through the portal too.
 const (
 	gnomeAnimations = "org.gnome.desktop.interface/enable-animations"
 	kdeAnimations   = "org.kde.kdeglobals.KDE/AnimationDurationFactor"
+	gnomeButtons    = "org.gnome.desktop.wm.preferences/button-layout"
 )
 
 const appearanceNS = "org.freedesktop.appearance"
@@ -76,7 +92,7 @@ func ReadAppearance() (Appearance, error) {
 	}
 	a.Desktop = desktopName()
 	readDesktop(obj, &a)
-	for _, k := range []string{gnomeAnimations, kdeAnimations} {
+	for _, k := range []string{gnomeAnimations, kdeAnimations, gnomeButtons} {
 		ns, key, _ := strings.Cut(k, "/")
 		var v dbus.Variant
 		if obj.Call("org.freedesktop.portal.Settings.ReadOne", 0, ns, key).Store(&v) == nil {
@@ -106,6 +122,13 @@ func (a *Appearance) apply(key string, v dbus.Variant) bool {
 			a.HighContrast = n == 1
 			return true
 		}
+	case gnomeButtons:
+		s, ok := v.Value().(string)
+		if !ok {
+			return false
+		}
+		a.ButtonLayout, a.HasButtonLayout = zp.ParseButtonLayout(s)
+		return true
 	case gnomeAnimations:
 		if b, ok := v.Value().(bool); ok {
 			a.ReducedMotion = !b

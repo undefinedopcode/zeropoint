@@ -1,0 +1,135 @@
+package zeropoint
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+)
+
+func TestParseButtonLayout(t *testing.T) {
+	m, x, c := ButtonMinimize, ButtonMaximize, ButtonClose
+	for s, want := range map[string]ButtonLayout{
+		"icon:minimize,maximize,close": {Trailing: []WindowButton{m, x, c}}, // Plasma's, mirrored
+		"appmenu:close":                {Trailing: []WindowButton{c}},       // GNOME's default
+		"close,minimize,maximize:":     {Leading: []WindowButton{c, m, x}},  // macOS-like
+		"close:spacer,menu":            {Leading: []WindowButton{c}},
+		" : ":                          {},
+	} {
+		got, ok := ParseButtonLayout(s)
+		if !ok || !slices.Equal(got.Leading, want.Leading) || !slices.Equal(got.Trailing, want.Trailing) {
+			t.Errorf("%q: %+v, want %+v", s, got, want)
+		}
+	}
+	if _, ok := ParseButtonLayout("close,minimize"); ok {
+		t.Error("no colon read as a layout")
+	}
+}
+
+// The app's own title bar: the window draws none; the buttons go where
+// the app puts them (a sidebar's header), on the side the layout says;
+// the header's empty space and plain text move the window, its buttons
+// still click.
+func TestOwnTitlebar(t *testing.T) {
+	th := &DarkTheme
+	root := func() *El {
+		header := Row(
+			WindowControls(th, Leading),
+			Text("Sidebar").ID("").Grow(1),
+			IconButton(th, "toggle", IconPlus),
+			WindowControls(th, Trailing),
+		).ID("").H(Px(38)).DragsWindow()
+		sidebar := Col(header, Col().Grow(1)).W(Px(220)).Key("sidebar")
+		return Row(sidebar, Col().ID("body").Grow(1)).OwnTitlebar(true)
+	}
+	h := newHarness(t, root())
+	if h.has("zeropoint:titlebar") {
+		t.Fatal("the window drew its title bar")
+	}
+	// The default layout: the buttons trail, in the header.
+	cl := h.node("zeropoint:close")
+	if cl == nil || !h.has("zeropoint:minimize") || cl.abs.X > 220*h.w.scale+shadowMargin*h.w.scale {
+		t.Fatalf("close %v: not in the sidebar header", cl)
+	}
+	// macOS's: close, minimize, maximize leading.
+	h.w.SetButtonLayout(ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}})
+	h.w.sync()
+	h.show(root())
+	cl, mn, tg := h.node("zeropoint:close"), h.node("zeropoint:minimize"), h.node("toggle")
+	if cl == nil || mn == nil || !(cl.abs.X < mn.abs.X && mn.abs.X < tg.abs.X) {
+		t.Fatalf("leading: close %v minimize %v toggle %v", cl, mn, tg)
+	}
+	h.click(cl)
+	h.click(h.node("zeropoint:maximize"))
+	h.click(mn)
+	h.click(tg)
+	ev := h.events()
+	if len(ev) != 2 || h.native.maximized != 1 || h.native.minimized != 1 {
+		t.Fatalf("clicks: %+v, maximized %d minimized %d", ev, h.native.maximized, h.native.minimized)
+	}
+	if _, ok := ev[0].(CloseRequest); !ok {
+		t.Fatalf("close gave %+v", ev[0])
+	}
+	if c, ok := ev[1].(Click); !ok || c.ID != "toggle" {
+		t.Fatalf("toggle gave %+v", ev[1])
+	}
+	// The header's text, and its empty space, move the window.
+	sc := h.w.scale
+	h.at((tg.abs.X-30)/sc, (tg.abs.Y+tg.abs.H/2)/sc)
+	h.press()
+	h.release()
+	if h.native.moved != 1 {
+		t.Fatalf("dragging the header moved the window %d times", h.native.moved)
+	}
+	// Elsewhere doesn't.
+	body := h.node("body")
+	h.at((body.abs.X+body.abs.W/2)/sc, (body.abs.Y+body.abs.H/2)/sc)
+	h.press()
+	h.release()
+	if h.native.moved != 1 {
+		t.Fatal("the body moved the window")
+	}
+
+	// The compositor's frame: no buttons of the app's; the content fills
+	// the window (no bar of the app's own over it either).
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationServer, Serial: 2})
+	h.show(root())
+	if h.has("zeropoint:close") || h.has("zeropoint:titlebar") {
+		t.Fatal("buttons or a title bar with the compositor's frame")
+	}
+}
+
+// The window's own title bar follows the layout too: close before the
+// title when it leads.
+func TestTitlebarButtonLayout(t *testing.T) {
+	h := newHarness(t, Col())
+	tb := h.node("zeropoint:titlebar")
+	if cl := h.node("zeropoint:close"); cl == nil || cl.abs.X < tb.abs.X+tb.abs.W/2 {
+		t.Fatal("close not trailing by default")
+	}
+	h.w.SetButtonLayout(ButtonLayout{Leading: []WindowButton{ButtonClose}})
+	h.w.sync()
+	h.show(Col())
+	cl := h.node("zeropoint:close")
+	if cl == nil || cl.abs.X > tb.abs.X+tb.abs.W/2 || h.has("zeropoint:minimize") {
+		t.Fatalf("close-only, leading: close %v", cl)
+	}
+	// Maximized: the restore icon (the tree is made again for the state).
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated | platform.StateMaximized, Decoration: platform.DecorationClient, Serial: 3})
+	h.w.SetButtonLayout(DefaultButtonLayout)
+	h.w.sync()
+	h.show(Col())
+	if mx := h.node("zeropoint:maximize"); mx == nil || mx.el.kids[0].icon != iconWinRestore {
+		t.Fatal("no restore icon when maximized")
+	}
+}
+
+// has reports whether the tree has a node by this ID.
+func (h *harness) has(id string) bool {
+	found := false
+	h.w.tree.walk(func(n *node) bool {
+		found = found || n.el.id == id
+		return !found
+	})
+	return found
+}

@@ -170,3 +170,23 @@ func TestFontParsing(t *testing.T) {
 		t.Error("bad color read")
 	}
 }
+
+// The window buttons' layout, as the portal gives it (Plasma mirrors its
+// own into GNOME's key); none said, the default.
+func TestButtonLayout(t *testing.T) {
+	var a Appearance
+	if b := a.Buttons(); len(b.Trailing) != 3 || len(b.Leading) != 0 {
+		t.Errorf("default %+v", b)
+	}
+	if !a.apply(gnomeButtons, dbus.MakeVariant("close,minimize:appmenu")) {
+		t.Fatal("not taken")
+	}
+	if b := a.Buttons(); !a.HasButtonLayout || len(b.Leading) != 2 || b.Leading[0] != zp.ButtonClose || len(b.Trailing) != 0 {
+		t.Errorf("leading %+v", b)
+	}
+	// Wrapped in another variant (older portals).
+	a.apply(gnomeButtons, dbus.MakeVariant(dbus.MakeVariant("icon:minimize,maximize,close")))
+	if b := a.Buttons(); len(b.Trailing) != 3 || b.Trailing[2] != zp.ButtonClose {
+		t.Errorf("trailing %+v", b)
+	}
+}

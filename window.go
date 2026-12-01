@@ -71,6 +71,9 @@ type Window struct {
 	hasPending    bool
 	title         string
 	titleDirty    bool
+	buttons       ButtonLayout // SetButtonLayout (under mu); buttonsSet: it was called
+	buttonsSet    bool
+	buttonsDirty  bool
 	attention     bool                // RequestAttention was called
 	captureIDs    []string            // Capture: wanted (under mu)
 	termOps       []termOp            // Copy, Paste: wanted (under mu)
@@ -282,6 +285,9 @@ func (w *Window) sync() bool {
 	w.termOps = nil
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
 	theme := w.pendingTheme
+	if w.buttonsDirty {
+		w.buttonsDirty, w.treeDirty = false, true
+	}
 	w.hasPending, w.titleDirty, w.sheetDirty, w.pendingTheme = false, false, false, nil
 	w.mu.Unlock()
 	if theme != nil {
@@ -403,6 +409,10 @@ func (w *Window) chrome() *El {
 	if content.style.MinW == Auto {
 		content.style.MinW = Px(0)
 	}
+	w.mu.Lock()
+	title, buttons := w.title, w.buttonLayout()
+	w.mu.Unlock()
+	w.fillControls(w.content, buttons)
 	if !w.csd() {
 		// The compositor draws the frame: title bar content goes in a
 		// bar of its own above the content.
@@ -415,36 +425,11 @@ func (w *Window) chrome() *El {
 		}
 		return Col(&content).Key("root")
 	}
-	w.mu.Lock()
-	title := w.title
-	w.mu.Unlock()
 	active := w.state&platform.StateActivated != 0
-	titleFg := t.Text
-	if !active {
-		titleFg = t.TextDim
+	frame := Col(&content).Key("frame").Grow(1).Bg(t.Window).Clip()
+	if !w.content.ownTitlebar {
+		frame = Col(w.titlebar(t, title, buttons, active), &content).Key("frame").Grow(1).Bg(t.Window).Clip()
 	}
-	maxIcon := iconWinMax
-	if w.state&platform.StateMaximized != 0 {
-		maxIcon = iconWinRestore
-	}
-	middle := Spacer()
-	if tb := w.content.titlebar; tb != nil {
-		c := *tb
-		c.style.Grow = max(c.style.Grow, 1)
-		middle = &c
-	}
-	titlebar := Row(
-		Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0),
-		middle,
-		IconButton(t, "zeropoint:minimize", iconWinMin).widget("window-button"),
-		IconButton(t, "zeropoint:maximize", maxIcon).widget("window-button"),
-		IconButton(t, "zeropoint:close", iconWinClose).Hover(func(s *Style) {
-			s.Background, s.Foreground = t.Danger, Hex("#ffffff")
-		}).widget("window-button", "window-close"),
-	).ID("zeropoint:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).
-		Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
-
-	frame := Col(titlebar, &content).Key("frame").Grow(1).Bg(t.Window).Clip()
 	border := t.Border
 	if !active {
 		border = border.Mix(t.Window, 0.4)
@@ -454,6 +439,35 @@ func (w *Window) chrome() *El {
 		frame.Radius(t.Radius).Shadow(Shadow{Y: 6, Blur: 28, Color: t.Shadow})
 	}
 	return Col(frame).Key("root").Padding(float32(w.margin()))
+}
+
+// titlebar is the window's own title bar: the buttons on each side as
+// the layout has them, the title, and the app's title bar content.
+func (w *Window) titlebar(t *Theme, title string, buttons ButtonLayout, active bool) *El {
+	titleFg := t.Text
+	if !active {
+		titleFg = t.TextDim
+	}
+	middle := Spacer()
+	if tb := w.content.titlebar; tb != nil {
+		c := *tb
+		c.style.Grow = max(c.style.Grow, 1)
+		middle = &c
+	}
+	label := Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0)
+	bar := Row().ID("zeropoint:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).
+		Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
+	if len(buttons.Leading) > 0 {
+		bar.Padding(0, 6, 0, 6)
+		label.Margin(0, 12, 0, 8)
+		bar.kids = append(bar.kids, WindowControls(t, Leading))
+	}
+	bar.kids = append(bar.kids, label, middle)
+	if len(buttons.Trailing) > 0 {
+		bar.kids = append(bar.kids, WindowControls(t, Trailing))
+	}
+	w.fillControls(bar, buttons)
+	return bar
 }
 
 // edgeAt is the resize edge under the logical surface point (x, y).

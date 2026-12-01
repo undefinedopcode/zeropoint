@@ -185,7 +185,7 @@ func interactive(n *node) bool {
 	case roleDivider, roleInput, roleColorArea, roleHueBar:
 		return true
 	}
-	return n.el.id != "" || n.el.focusable
+	return n.el.id != "" || n.el.focusable || n.el.dragsWindow
 }
 
 // target is the innermost interactive node on the hover path, or nil if
@@ -532,7 +532,7 @@ func (w *Window) press(b uint32) {
 		w.setFocus(nil)
 		return
 	}
-	if t.el.id == "zeropoint:titlebar" {
+	if t.el.id == "zeropoint:titlebar" || t.el.dragsWindow {
 		w.titlebarPress(b)
 		return
 	}
