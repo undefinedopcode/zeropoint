@@ -1,11 +1,21 @@
-// Package gles draws render.Lists with OpenGL ES 3.0. A renderer must be
-// created and used with a GL context current on the calling thread.
+// Package gles draws render.Lists with OpenGL ES 3.0, or on macOS its
+// desktop counterpart, OpenGL 4.1 core (the shaders' "#version 300 es"
+// becomes "#version 410 core"; the rest is common to both). A renderer
+// must be created and used with a GL context current on the calling
+// thread.
 package gles
 
 /*
-#cgo pkg-config: glesv2
+#cgo linux pkg-config: glesv2
+#cgo darwin CFLAGS: -DGL_SILENCE_DEPRECATION
+#cgo darwin LDFLAGS: -framework OpenGL
 #include <stdlib.h>
+#include <stdint.h>
+#ifdef __APPLE__
+#include <OpenGL/gl3.h>
+#else
 #include <GLES3/gl3.h>
+#endif
 
 static GLuint gp_compile(GLenum type, const char *src, char *log, int loglen) {
 	GLuint s = glCreateShader(type);
@@ -136,7 +146,9 @@ static void gp_blit(GLuint src, int sx0, int sy0, int sx1, int sy1, GLuint dst, 
 
 // gp_blur runs one Gaussian pass from src's texture into dst over the
 // bottom left w x h, replacing what's there.
-static void gp_blur(GLuint prog, GLuint src, GLuint dst, int w, int h, int dx, int dy, float sigma) {
+// vao is an empty one: desktop GL's core profile draws nothing without
+// one bound.
+static void gp_blur(GLuint prog, GLuint vao, GLuint src, GLuint dst, int w, int h, int dx, int dy, float sigma) {
 	glBindFramebuffer(GL_FRAMEBUFFER, dst);
 	glViewport(0, 0, w, h);
 	glDisable(GL_BLEND);
@@ -147,7 +159,7 @@ static void gp_blur(GLuint prog, GLuint src, GLuint dst, int w, int h, int dx, i
 	glUniform2i(glGetUniformLocation(prog, "uDir"), dx, dy);
 	glUniform2i(glGetUniformLocation(prog, "uMax"), w - 1, h - 1);
 	glUniform1f(glGetUniformLocation(prog, "uSigma"), sigma);
-	glBindVertexArray(0);
+	glBindVertexArray(vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	glEnable(GL_BLEND);
 	glActiveTexture(GL_TEXTURE0);
@@ -269,7 +281,7 @@ type pipeline struct {
 type Renderer struct {
 	quad, shadow, glyph pipeline
 	image               pipeline
-	blur                C.GLuint
+	blur, blurVAO       C.GLuint // blurVAO: empty, for its attribute-less draw
 	targets             []*rtarget
 	kept                map[uint64]keptTex // Layer.Keep: textures kept between frames
 	frame               int
@@ -339,7 +351,7 @@ func (r *Renderer) dropImages() {
 }
 
 func newPipeline(vs, fs string, stride int) (pipeline, error) {
-	cvs, cfs := C.CString(vs), C.CString(fs)
+	cvs, cfs := C.CString(glsl(vs)), C.CString(glsl(fs))
 	defer C.free(unsafe.Pointer(cvs))
 	defer C.free(unsafe.Pointer(cfs))
 	const n = 4096
@@ -363,7 +375,7 @@ func uniform(prog C.GLuint, name string) C.GLint {
 }
 
 func program(vs, fs string) (C.GLuint, error) {
-	cvs, cfs := C.CString(vs), C.CString(fs)
+	cvs, cfs := C.CString(glsl(vs)), C.CString(glsl(fs))
 	defer C.free(unsafe.Pointer(cvs))
 	defer C.free(unsafe.Pointer(cfs))
 	const n = 4096
@@ -395,6 +407,7 @@ func New() (*Renderer, error) {
 	if r.blur, err = program(blurVert, blurFrag); err != nil {
 		return nil, err
 	}
+	C.glGenVertexArrays(1, &r.blurVAO)
 	r.channelLoc = uniform(r.glyph.prog, "uChannel")
 	return r, nil
 }
@@ -566,8 +579,8 @@ func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	sy0 := cur.h - int(region.Y-cur.oy+region.H) // GL rows count up
 	C.gp_blit(cur.fbo, C.int(sx0), C.int(sy0), C.int(sx0+int(region.W)), C.int(sy0+int(region.H)), a.fbo, C.int(dw), C.int(dh))
 	sigma := C.float(b.Sigma / ds)
-	C.gp_blur(r.blur, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, sigma)
-	C.gp_blur(r.blur, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma)
+	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, sigma)
+	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma)
 	C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
 	r.drawImage(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity)
 }

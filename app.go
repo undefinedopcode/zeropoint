@@ -42,7 +42,6 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
 	"github.com/undefinedopcode/zeropoint/internal/platform"
-	"github.com/undefinedopcode/zeropoint/internal/platform/wayland"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/internal/text/freetype"
 )
@@ -53,7 +52,7 @@ func init() { runtime.LockOSThread() }
 
 // App is a connection to the windowing system and its event loop.
 type App struct {
-	disp     *wayland.Display
+	disp     platform.Display
 	sys      system // disp, or a fake in tests
 	text     *text.System
 	renderer *gles.Renderer
@@ -107,7 +106,7 @@ func (a *App) Clipboard() (string, bool) {
 // NewApp connects to the windowing system. Call it, and Run, from the
 // main goroutine.
 func NewApp() (*App, error) {
-	disp, err := wayland.Open()
+	disp, err := openDisplay()
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +223,7 @@ func (a *App) Run() error {
 		}
 		for _, d := range ds {
 			for _, w := range a.windows {
-				if w.native == platform.Window(d.Window) {
+				if w.native == d.Window {
 					w.handle(d.Event)
 				}
 			}

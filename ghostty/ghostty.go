@@ -1089,9 +1089,10 @@ func (t *Terminal) Text() string {
 }
 
 // Cwd is the working directory of the job in the terminal's foreground
-// (or the shell), read from /proc: for shells that don't report it with
-// OSC 7 (TerminalCwd), to open a new terminal where this one is. "" if
-// it can't be told (it has exited, or it's a Source).
+// (or the shell), as the system says (/proc on Linux, proc_pidinfo on
+// macOS): for shells that don't report it with OSC 7 (TerminalCwd), to
+// open a new terminal where this one is. "" if it can't be told (it has
+// exited, or it's a Source).
 func (t *Terminal) Cwd() string {
 	pid := t.ForegroundPid()
 	if pid == 0 {
@@ -1100,9 +1101,5 @@ func (t *Terminal) Cwd() string {
 	if pid == 0 {
 		return ""
 	}
-	dir, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
-	if err != nil {
-		return ""
-	}
-	return dir
+	return processCwd(pid)
 }

@@ -7,6 +7,8 @@
 // the ratio of buffer (physical) pixels to logical ones.
 package platform
 
+import "time"
+
 // Event is one of the *Event types below.
 type Event interface{ isEvent() }
 
@@ -164,6 +166,36 @@ type Frame struct {
 	// Geometry is the visible window within the surface (excluding
 	// shadows); Input the part of the surface that takes pointer input.
 	Geometry, Input [4]int
+}
+
+// Display is a connection to the windowing system: it makes windows,
+// waits for their events, and holds what's shared between them (the
+// clipboard, the keyboard's modifiers). It's driven from one OS thread.
+type Display interface {
+	// NewWindow makes a toplevel window of w x h logical pixels; appID
+	// names the app's desktop file, for the compositor.
+	NewWindow(w, h int, appID string) (Window, error)
+	// Wait returns the events that have arrived, waiting up to timeout
+	// for one (negative: until one comes, or Wake).
+	Wait(timeout time.Duration) ([]Delivery, error)
+	// Wake makes a Wait return early; it's safe from any goroutine.
+	Wake()
+	// Mods is the keyboard's modifiers now (zeropoint's Mod flags).
+	Mods() uint32
+	SetClipboard(text string, primary bool)
+	SetClipboardData(mime string, data []byte)
+	// Clipboard is the clipboard's (or primary selection's) text.
+	Clipboard(primary bool) (string, bool)
+	// FractionalScaling reports whether windows may have non-integer
+	// scales (else Frame.IntScale is used).
+	FractionalScaling() bool
+	Close()
+}
+
+// Delivery is an event for one window.
+type Delivery struct {
+	Window Window
+	Event  Event
 }
 
 // Window is a native toplevel window with a GL context.

@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package wayland is zeropoint's Wayland backend: xdg-shell toplevels with an
 // OpenGL ES 3 context through EGL, fractional scaling (fractional-scale-v1
 // with viewporter, falling back to integer buffer scales), xdg-decoration,
@@ -50,10 +52,7 @@ type Display struct {
 }
 
 // Delivery is an event for one window.
-type Delivery struct {
-	Window *Window
-	Event  platform.Event
-}
+type Delivery = platform.Delivery
 
 func errBuf() (*C.char, C.int) {
 	const n = 256
@@ -170,9 +169,9 @@ func (d *Display) deliver(id uintptr, e platform.Event) {
 	switch {
 	case w == nil:
 	case w.owner != nil:
-		d.pending = append(d.pending, Delivery{w.owner, platform.PopupEvent{Popup: w, Event: e}})
+		d.pending = append(d.pending, Delivery{Window: w.owner, Event: platform.PopupEvent{Popup: w, Event: e}})
 	default:
-		d.pending = append(d.pending, Delivery{w, e})
+		d.pending = append(d.pending, Delivery{Window: w, Event: e})
 	}
 }
 
@@ -300,11 +299,14 @@ type Window struct {
 	owner *Window // for popups: the toplevel whose events carry ours
 }
 
-var _ platform.Window = (*Window)(nil)
+var (
+	_ platform.Window  = (*Window)(nil)
+	_ platform.Display = (*Display)(nil)
+)
 
 // NewWindow creates a toplevel of about w x h logical pixels; it is shown
 // on the first Present after its first ConfigureEvent.
-func (d *Display) NewWindow(w, h int, appID string) (*Window, error) {
+func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 	d.nextID++
 	buf, n := errBuf()
 	defer C.free(unsafe.Pointer(buf))

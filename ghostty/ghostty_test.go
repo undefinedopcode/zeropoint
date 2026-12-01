@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -449,9 +450,10 @@ func TestEffects(t *testing.T) {
 func TestResumeAndHooks(t *testing.T) {
 	// The shell gets the token; a report signed with it arrives checked,
 	// a forged one doesn't; other unknown OSCs pass through; ESC c resets.
-	script := `now=$(date +%s); body="pid=$$:time=$now:argv=$(printf vim | base64),$(printf notes.md | base64)"
-mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha256sum | cut -c1-64)
-forged=$(printf '%s' "$body:wrong" | sha256sum | cut -c1-64)
+	script := `sha() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+now=$(date +%s); body="pid=$$:time=$now:argv=$(printf vim | base64),$(printf notes.md | base64)"
+mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha | cut -c1-64)
+forged=$(printf '%s' "$body:wrong" | sha | cut -c1-64)
 printf '\033]7577;%s:mac=%s\033\\' "$body" "$forged"
 printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
 printf '\033]7400;hello there\033\\'
@@ -603,7 +605,10 @@ func TestSource(t *testing.T) {
 }
 
 func TestCwd(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // macOS: /var is /private/var
+	if err != nil {
+		t.Fatal(err)
+	}
 	term, err := Start(Options{Command: []string{"/bin/sh", "-c", "cd " + dir + " && sleep 5"}})
 	if err != nil {
 		t.Fatal(err)

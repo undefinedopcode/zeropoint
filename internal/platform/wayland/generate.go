@@ -1,3 +1,5 @@
+//go:build linux
+
 package wayland
 
 // The C protocol glue is generated from the XML in protocols/ (copied from
