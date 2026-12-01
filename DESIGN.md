@@ -279,8 +279,14 @@ Done:
       jumps, children can load when opened; `Tree.Event` and `Apply`);
       `Combobox` (a field with the app's suggestions below it while
       typing: ↓↑ pick, Enter or a click chooses, Tab takes the first,
-      strict or free text). `$ZEROPOINT_POPUPS=off` keeps popovers in
-      the window.
+      strict or free text); `Chip` (a filter that toggles, or a tag to
+      remove) and `TokenInput` (typed words become chips: space, comma
+      or Enter; Backspace and the ×s take them off; `TokensChanged`);
+      `Disclosure` and `Accordion` (folding sections, one open at a
+      time in an accordion, the rest gliding); `Breadcrumb` (links up a
+      path, the middle under a "…" menu past a limit; `CrumbOf`), and
+      `El.DropdownMenu` (a ContextMenu a click opens, below the
+      element). `$ZEROPOINT_POPUPS=off` keeps popovers in the window.
       The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,

@@ -73,7 +73,9 @@ type El struct {
 	popSide        Side
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element
 	popX, popY     float32
-	ctxMenu        func() *El // ContextMenu
+	ctxMenu        func() *El // ContextMenu, or DropdownMenu
+	ctxOnClick     bool       // DropdownMenu: a click opens it, below
+	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	tree           *treeInfo  // a TreeView's row
 	combo          *comboSpec // a Combobox's suggestions
 	comboOf        string     // a Combobox's suggestions' list: its field
@@ -142,6 +144,7 @@ const (
 	roleTerminal
 	roleToggle // Checkbox, Switch
 	roleOption // a RadioGroup's or Select menu's option
+	roleTokenRemove
 	roleSelect
 	roleSlider
 	roleStep // a NumberInput's step button

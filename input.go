@@ -805,6 +805,14 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 	if b == ButtonRight && w.openContext(n, pointer) {
 		return
 	}
+	if b == ButtonLeft && n.el.ctxOnClick && n.el.ctxMenu != nil {
+		if n.ctxOpen {
+			w.dismissSelect(n) // a second click closes it
+		} else {
+			w.showMenu(n, false, !pointer)
+		}
+		return
+	}
 	defer w.closeContextFor(n) // chosen from a context menu: it closes
 	if b == ButtonLeft && (w.controlClick(n) || w.toastClick(n)) || w.tabClick(n, b) {
 		return

@@ -18,6 +18,14 @@ import (
 // right click. e needs an ID.
 func (e *El) ContextMenu(menu func() *El) *El { e.ctxMenu = menu; return e }
 
+// DropdownMenu gives e (a button) a menu that a click on it opens below
+// it, as a ContextMenu, which see; from the keyboard (Enter or Space)
+// its first item takes the keyboard.
+func (e *El) DropdownMenu(menu func() *El) *El {
+	e.ctxMenu, e.ctxOnClick = menu, true
+	return e
+}
+
 // syncContextMenu attaches n's context menu as its popover while it's
 // open, and for a moment after, to fade out.
 func (n *node) syncContextMenu(e *El) {
@@ -40,7 +48,7 @@ func (n *node) syncContextMenu(e *El) {
 // a context menu, or nil.
 func contextHolder(path []*node) *node {
 	for i := len(path) - 1; i >= 0; i-- {
-		if path[i].el.ctxMenu != nil && path[i].el.id != "" {
+		if path[i].el.ctxMenu != nil && !path[i].el.ctxOnClick && path[i].el.id != "" {
 			return path[i]
 		}
 	}
@@ -59,15 +67,23 @@ func (w *Window) openContext(n *node, pointer bool) bool {
 	if h == nil {
 		return false
 	}
+	w.showMenu(h, pointer, !pointer)
+	return true
+}
+
+// showMenu opens h's menu: at the pointer, or below h; focus puts the
+// keyboard in it.
+func (w *Window) showMenu(h *node, atPointer, focus bool) {
 	sc := w.scale
-	h.ctxOpen, h.ctxFocus = true, !pointer
+	h.ctxOpen, h.ctxFocus = true, focus
 	h.ctxX, h.ctxY = 0, h.abs.H/sc
-	if pointer {
+	if atPointer {
 		h.ctxX, h.ctxY = (w.ptrX*sc-h.abs.X)/sc, (w.ptrY*sc-h.abs.Y)/sc
 	}
 	w.treeDirty, w.dirty = true, true
-	w.emit(ContextMenuOpened{ID: h.el.id})
-	return true
+	if !h.el.ctxOnClick {
+		w.emit(ContextMenuOpened{ID: h.el.id})
+	}
 }
 
 // closeContextFor closes the context menu n was chosen from, if it was

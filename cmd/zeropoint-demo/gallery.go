@@ -25,7 +25,16 @@ type galleryState struct {
 	host    string // the comboboxes' text
 	lang    string
 	combo   string // what they last chose
+	filters map[string]bool
+	tags    []string
+	tagText string
+	acc     string // the accordion's open section
+	adv     bool   // the disclosure's open
+	path    []zeropoint.Crumb
 }
+
+var galleryPath = []zeropoint.Crumb{{Key: "home", Label: "april", Icon: zeropoint.IconFolder}, {Key: "src", Label: "src"},
+	{Key: "gopu", Label: "gopu"}, {Key: "cmd", Label: "cmd"}, {Key: "demo", Label: "zeropoint-demo"}, {Key: "gallery", Label: "gallery.go", Icon: zeropoint.IconFile}}
 
 var galleryHosts = []string{"april@pallid-owl", "april@quiet-moth", "brisk-drake", "ninjakittylx", "build@ci-runner-01", "build@ci-runner-02"}
 var galleryLangs = []string{"Go", "Rust", "Zig", "C", "C++", "Python", "TypeScript", "Odin", "Haskell", "OCaml"}
@@ -64,7 +73,8 @@ func demoTree() zeropoint.Tree {
 
 func newGalleryState() galleryState {
 	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
-		tree: demoTree(), opened: "Nothing opened yet.", combo: "Type in either field."}
+		tree: demoTree(), opened: "Nothing opened yet.", combo: "Type in either field.",
+		filters: map[string]bool{"running": true}, tags: []string{"go", "wayland"}, acc: "general", path: galleryPath}
 }
 
 func gallerySection(title, about string, body ...*zeropoint.El) *zeropoint.El {
@@ -123,6 +133,24 @@ func gallery(s *state) *zeropoint.El {
 			).Gap(12),
 			zeropoint.Text(g.combo).Fg(t.TextDim),
 		),
+		gallerySection("Chips and tokens", "Filters turn on and off; type tags, ending each with a space, comma or Enter. Backspace takes the last off.",
+			galleryChips(s),
+			zeropoint.TokenInput(t, "gal.tags", g.tags, g.tagText, "Add tags").W(zeropoint.Px(420)),
+		),
+		gallerySection("Disclosure and accordion", "Sections that fold; in an accordion, one at a time.",
+			zeropoint.Col(zeropoint.Disclosure(t, "gal.adv", "Advanced options", g.adv, zeropoint.Col(
+				zeropoint.Switch(t, "gal.adv.trace", "Trace frames", false),
+				zeropoint.Switch(t, "gal.adv.gl", "Log GL errors", true),
+			).Gap(8))).W(zeropoint.Px(420)).AnimateLayout(160*time.Millisecond),
+			zeropoint.Accordion(t, "gal.acc", g.acc,
+				zeropoint.AccordionSection{Key: "general", Title: "General", Body: zeropoint.Text("Start-up, updates and language.").Fg(t.TextDim)},
+				zeropoint.AccordionSection{Key: "keys", Title: "Keyboard", Body: zeropoint.Text("Shortcuts, and what the Menu key does.").Fg(t.TextDim)},
+				zeropoint.AccordionSection{Key: "privacy", Title: "Privacy", Body: zeropoint.Text("History kept, and for how long.").Fg(t.TextDim)},
+			).W(zeropoint.Px(420)).Padding(4).Radius(8).Bg(t.Surface).Border(1, t.Border),
+		),
+		gallerySection("Breadcrumb", "Click a place to go up to it; past four, the middle ones are under …",
+			zeropoint.Breadcrumb(t, "gal.path", g.path, 4),
+		),
 		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
 			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
 			zeropoint.Text(g.opened).Fg(t.TextDim),
@@ -136,6 +164,15 @@ func gallery(s *state) *zeropoint.El {
 			cards,
 		),
 	).Gap(28).Padding(20, 24)).Grow(1)
+}
+
+// galleryChips are filter chips.
+func galleryChips(s *state) *zeropoint.El {
+	row := zeropoint.Row().Gap(6).Wrap()
+	for _, f := range []string{"running", "waiting", "failed", "remote"} {
+		row.Kids(zeropoint.Chip(t, zeropoint.ChipSpec{ID: "gal.f." + f, Label: strings.ToUpper(f[:1]) + f[1:], Toggle: true, On: s.gal.filters[f]}))
+	}
+	return row
 }
 
 var galleryFileNames = []string{"notes.md", "build.log", "main.go"}
@@ -172,6 +209,18 @@ func galleryFiles(s *state) *zeropoint.El {
 // galleryEvent handles the gallery's events.
 func galleryEvent(s *state, ev zeropoint.Event) bool {
 	g := &s.gal
+	if k, ok := zeropoint.AccordionEvent("gal.acc", ev); ok {
+		g.acc = k
+		return true
+	}
+	if k, ok := zeropoint.CrumbOf("gal.path", ev); ok {
+		for i, c := range galleryPath {
+			if c.Key == k {
+				g.path = galleryPath[:i+1]
+			}
+		}
+		return true
+	}
 	if e, ok := g.tree.Event(ev); ok {
 		g.tree.Apply(e)
 		switch e.Kind {
@@ -209,8 +258,25 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			return false
 		}
 		return true
+	case zeropoint.TokensChanged:
+		if e.ID == "gal.tags" {
+			g.tags = e.Tokens
+			return true
+		}
+	case zeropoint.Toggled:
+		switch {
+		case strings.HasPrefix(e.ID, "gal.f."):
+			g.filters[strings.TrimPrefix(e.ID, "gal.f.")] = e.On
+		case e.ID == "gal.adv":
+			g.adv = e.On
+		default:
+			return false
+		}
+		return true
 	case zeropoint.TextChanged:
 		switch e.ID {
+		case "gal.tags.text":
+			g.tagText = e.Text
 		case "gal.host":
 			g.host = e.Text
 		case "gal.lang":

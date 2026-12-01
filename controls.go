@@ -356,6 +356,8 @@ func (w *Window) controlClick(n *node) bool {
 				w.emit(Activated{ID: e.optOf, Value: e.optValue})
 			}
 		}
+	case roleTokenRemove:
+		w.tokenRemove(n)
 	case roleSwatch:
 		if p := w.pickerOf(n); p != nil {
 			h, s, v := e.color.HSV()
@@ -416,6 +418,9 @@ func (w *Window) byID(id string) *node {
 func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 	e := f.el
 	if e.role == roleInput && e.combo != nil && w.comboKey(f, k, mods) {
+		return true
+	}
+	if e.role == roleInput && e.tokens != nil && w.tokenKey(f, k, text, mods) {
 		return true
 	}
 	if e.role == roleInput && e.listFor != "" && e.combo == nil {
