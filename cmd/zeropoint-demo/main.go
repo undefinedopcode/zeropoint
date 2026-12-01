@@ -74,6 +74,24 @@ type state struct {
 	toasts    []zeropoint.Toast
 	toastN    int
 	corner    zeropoint.Corner
+	// layout is the window's layout (layouts); sb the Shell's sidebar.
+	layout int
+	sb     zeropoint.SidebarState
+	folded map[string]bool // the Shell's sections folded
+}
+
+// layouts are the demo's window layouts: its own (a title bar with the
+// toolbar, the sidebar below), then zeropoint's Shell's.
+var layouts = []struct {
+	name  string
+	shell zeropoint.ShellLayout
+	tabs  bool // closed, the sessions as tabs
+}{
+	{name: "classic"},
+	{name: "full height", shell: zeropoint.ShellFullHeight},
+	{name: "inset", shell: zeropoint.ShellInset},
+	{name: "full height, tabs", shell: zeropoint.ShellFullHeight, tabs: true},
+	{name: "inset, tabs", shell: zeropoint.ShellInset, tabs: true},
 }
 
 // addToast shows the next of the demo's toasts: each kind, buttons, a
@@ -106,7 +124,8 @@ func removeToast(s *state, key string) {
 }
 
 func newState() *state {
-	s := &state{selected: "s1", lastEvent: "—", next: 15}
+	s := &state{selected: "s1", lastEvent: "—", next: 15, folded: map[string]bool{},
+		sb: zeropoint.SidebarState{ID: "shell", Open: true, Width: 250, Breakpoint: 760}}
 	hosts := []string{"ninjakittylx", "brisk-drake", "pallid-owl", "quiet-moth"}
 	marks := []string{"🐱", "🐉", "🦉", "🦋"}
 	for i := range 14 {
@@ -165,7 +184,11 @@ func sidebarSlot(s *state) *zeropoint.El {
 		LayoutTransition(220 * time.Millisecond)
 }
 
-func toolbar(s *state) *zeropoint.El {
+func toolbar(s *state) *zeropoint.El { return toolbarItems(s, true) }
+
+// toolbarItems are the toolbar's buttons: with the sidebar's toggle, or
+// without (the Shell has its own).
+func toolbarItems(s *state, toggle bool) *zeropoint.El {
 	menu := zeropoint.Menu(t,
 		zeropoint.MenuItem(t, "new-tab", "New tab…", "Ctrl+T"),
 		zeropoint.MenuItem(t, "split-v", "Split vertically", ""),
@@ -175,7 +198,12 @@ func toolbar(s *state) *zeropoint.El {
 	)
 	return zeropoint.Row(
 		zeropoint.IconButton(t, "menu", zeropoint.IconMenu).Tooltip("Menu").Popover(s.menuOpen, menu),
-		zeropoint.IconButton(t, "toggle-sidebar", zeropoint.IconSidebar).Tooltip("Toggle sidebar"),
+		func() *zeropoint.El {
+			if !toggle {
+				return nil
+			}
+			return zeropoint.IconButton(t, "toggle-sidebar", zeropoint.IconSidebar).Tooltip("Toggle sidebar")
+		}(),
 		zeropoint.IconButton(t, "new-tab", zeropoint.IconPlus).Tooltip("New tab"),
 		zeropoint.IconButton(t, "split-v", zeropoint.IconColumns).Tooltip("Split vertically"),
 		zeropoint.IconButton(t, "split-h", zeropoint.IconRows).Tooltip("Split horizontally"),
@@ -184,6 +212,7 @@ func toolbar(s *state) *zeropoint.El {
 		zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"),
 		zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"),
 		zeropoint.Button(t, "theme", "Theme: "+themeName).Tooltip("zeropoint's dark, its light, or the desktop's colours and fonts"),
+		zeropoint.Button(t, "layout", "Layout: "+layouts[s.layout].name).Tooltip("The demo's own layout, or zeropoint's Shell's"),
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
 		zeropoint.Text(s.size).Fg(t.TextDim).Size(12),
 	).Gap(2).Align(zeropoint.Center)
@@ -324,14 +353,45 @@ func view(s *state) *zeropoint.El {
 		zeropoint.Spacer(),
 		zeropoint.Text(s.lastEvent).Size(12).Fg(t.TextDim),
 	).Padding(4, 12).Shrink(0).Bg(t.Titlebar)
+	toasts := zeropoint.Toaster(t, "toasts", s.toasts, zeropoint.ToasterSpec{Corner: s.corner,
+		Inset: zeropoint.Edges{Bottom: 26}}) // clear the status bar
+	modal := zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))
+	if l := layouts[s.layout]; l.name != "classic" {
+		content := zeropoint.Col(panes.Grow(1).Padding(8), status)
+		shell := zeropoint.Shell(t, nav(s), zeropoint.ShellOpts{
+			Layout: l.shell, State: &s.sb, TabsWhenClosed: l.tabs,
+			Title: "zeropoint demo", Toolbar: toolbarItems(s, false),
+			Sidebar: zeropoint.SidebarOpts{
+				Header: zeropoint.Row(zeropoint.Text("○ Default •").Bold()).Justify(zeropoint.Center).Padding(4),
+				Footer: zeropoint.Button(t, "new-tab", "+ New Tab"),
+			},
+			TabsTrailing: zeropoint.IconButton(t, "new-tab", zeropoint.IconPlus).Tooltip("New tab"),
+		}, content)
+		return zeropoint.Stack(shell, toasts, modal).OwnTitlebar(true).FrameTheme(t)
+	}
 	main := zeropoint.Col(
 		zeropoint.Row(sidebarSlot(s), panes.Grow(1).Padding(8)).Grow(1).Basis(zeropoint.Px(0)),
 		status,
 	)
-	toasts := zeropoint.Toaster(t, "toasts", s.toasts, zeropoint.ToasterSpec{Corner: s.corner,
-		Inset: zeropoint.Edges{Bottom: 26}}) // clear the status bar
-	return zeropoint.Stack(main, toasts, zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
-		Titlebar(toolbar(s)).FrameTheme(t)
+	return zeropoint.Stack(main, toasts, modal).Titlebar(toolbar(s)).FrameTheme(t)
+}
+
+// nav is the sessions as the Shell's: by host, in sections.
+func nav(s *state) zeropoint.Nav {
+	n := zeropoint.Nav{ID: "nav", Selected: s.selected, Reorderable: true}
+	seen := map[string]bool{}
+	for _, it := range s.sessions {
+		host := "new"
+		if _, h, ok := strings.Cut(it.title, "@"); ok {
+			host, _, _ = strings.Cut(h, ":")
+		}
+		if !seen[host] {
+			seen[host] = true
+			n.Sections = append(n.Sections, zeropoint.NavSection{Key: host, Label: host, Collapsed: s.folded[host]})
+		}
+		n.Items = append(n.Items, zeropoint.NavItem{ID: it.id, Label: it.title, Section: host, Closable: true, Tooltip: it.sub})
+	}
+	return n
 }
 
 func main() {
@@ -339,6 +399,7 @@ func main() {
 	size := flag.Float64("font-size", 0, "UI font size in pixels (11pt is 14.67px at 96 DPI)")
 	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see zeropoint.StyleSheet)")
 	theme := flag.String("theme", "dark", `"dark", "light", or "desktop" (its colours and fonts)`)
+	layout := flag.Int("layout", 0, "the window layout to start in: 0 the demo's own, 1-4 the Shell's (the Layout button cycles them)")
 	flag.Parse()
 	fontFlag, sizeFlag = *font, float32(*size)
 	setTheme(*theme)
@@ -366,8 +427,10 @@ func main() {
 		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360, Theme: t,
 	})
 	win.SetStyleSheet(ss)
+	win.SetShortcuts([]zeropoint.Shortcut{zeropoint.SidebarShortcut("shell")})
 	go func() {
 		s := newState()
+		s.layout = min(max(*layout, 0), len(layouts)-1)
 		create := func() {
 			name := strings.TrimSpace(s.draft)
 			if name == "" {
@@ -383,6 +446,30 @@ func main() {
 			ev, ok := <-win.Events()
 			if !ok {
 				return
+			}
+			if layouts[s.layout].name != "classic" {
+				if s.sb.Event(ev) {
+					continue
+				}
+				if e, ok := nav(s).Event(ev); ok {
+					switch e.Kind {
+					case zeropoint.NavSelect:
+						s.selected, s.sb.Drawer = e.Item, false
+					case zeropoint.NavClose:
+						s.sessions = slices.DeleteFunc(s.sessions, func(x session) bool { return x.id == e.Item })
+					case zeropoint.NavMove:
+						byID := map[string]session{}
+						for _, x := range s.sessions {
+							byID[x.id] = x
+						}
+						for i, id := range e.Order {
+							s.sessions[i] = byID[id]
+						}
+					case zeropoint.NavToggleSection:
+						s.folded[e.Section] = e.Collapsed
+					}
+					continue
+				}
 			}
 			switch ev := ev.(type) {
 			case zeropoint.TerminalTitle:
@@ -421,6 +508,8 @@ func main() {
 				case ev.ID == "theme":
 					setTheme(map[string]string{"dark": "light", "light": "desktop", "desktop": "dark"}[themeName])
 					win.SetTheme(t)
+				case ev.ID == "layout":
+					s.layout = (s.layout + 1) % len(layouts)
 				case ev.ID == "corner":
 					s.corner = (s.corner + 1) % 6
 				case strings.HasPrefix(ev.ID, "close-"):
@@ -461,6 +550,7 @@ func main() {
 				s.lastEvent = fmt.Sprintf("key %q (%#x)", ev.Text, uint32(ev.Key))
 			case zeropoint.Resize:
 				s.size = fmt.Sprintf("%.0f × %.0f", ev.W, ev.H)
+				s.sb.Event(ev)
 			case zeropoint.CloseRequest:
 				win.Close()
 			}

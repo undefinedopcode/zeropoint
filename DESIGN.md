@@ -238,6 +238,14 @@ Done:
       Which buttons go on which side is `Window.SetButtonLayout`: the
       desktop's (`desktop.Appearance.Buttons`, from GNOME's button-layout,
       which Plasma mirrors) or the app's
+- [x] Navigation and the Shell (nav.go, shell.go): a `Nav` (items,
+      sections, the selected one) drawn by `Sidebar` (rows under section
+      headings, dragged to reorder) or `NavTabs`, read back with
+      `Nav.Event`; `SidebarToggle`, `SidebarShortcut`, `ContentToolbar`;
+      `SidebarState` (open, width, the edge's drag with snap-to-close, a
+      drawer on narrow windows); and `Shell`, which lays them out full
+      height (macOS's) or inset under the toolbar, the Nav as tabs when
+      the sidebar's closed, crossfading between arrangements
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,

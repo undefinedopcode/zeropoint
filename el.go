@@ -153,7 +153,7 @@ const (
 )
 
 func box(column bool, kids []*El) *El {
-	e := &El{kind: kindBox, style: newStyle(), kids: kids}
+	e := &El{kind: kindBox, style: newStyle(), kids: dropNil(kids)}
 	e.style.Column = column
 	return e.markBase()
 }
@@ -210,7 +210,16 @@ func Text(s string) *El {
 func Spacer() *El { return Row().Grow(1) }
 
 // Kids appends children.
-func (e *El) Kids(kids ...*El) *El { e.kids = append(e.kids, kids...); return e }
+// A nil child is left out (nothing there), for children only sometimes
+// wanted.
+func (e *El) Kids(kids ...*El) *El { e.kids = append(e.kids, dropNil(kids)...); return e }
+
+func dropNil(kids []*El) []*El {
+	if !slices.Contains(kids, nil) {
+		return kids
+	}
+	return slices.DeleteFunc(slices.Clone(kids), func(k *El) bool { return k == nil })
+}
 
 // ID makes the element interactive: clicks on it are reported as Click
 // events carrying this ID. IDs starting with "zeropoint:" are reserved.
