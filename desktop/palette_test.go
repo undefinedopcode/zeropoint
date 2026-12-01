@@ -99,6 +99,22 @@ func TestBreezeLight(t *testing.T) {
 	}
 }
 
+// A scheme whose buttons stand well out from the window (WhiteSur
+// Dark's: 101 grey on 54) doesn't make dialogs and menus a glare: their
+// surface stays near the window.
+func TestLoudButtons(t *testing.T) {
+	a := fromKDE(t, map[string]string{
+		"Colors:Window/BackgroundNormal": "54,54,54",
+		"Colors:Window/ForegroundNormal": "252,252,252",
+		"Colors:Button/BackgroundNormal": "101,101,101",
+		"Colors:View/BackgroundNormal":   "36,36,36",
+	})
+	th := a.Theme(&zp.DarkTheme)
+	if c := th.Surface.Contrast(th.Window); c > 1.4 || th.Surface == th.Window || th.IsLight() {
+		t.Fatalf("surface %s on window %s (contrast %.2f)", th.Surface.Hex(), th.Window.Hex(), c)
+	}
+}
+
 func TestBreezeDark(t *testing.T) {
 	a := fromKDE(t, breezeDark)
 	th := a.Theme(&zp.LightTheme)

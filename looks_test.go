@@ -101,3 +101,22 @@ func TestLookWindowButtons(t *testing.T) {
 		t.Fatalf("gnome: close %v, bar %v", cl.abs, bar.abs)
 	}
 }
+
+// Each look's own colors: light ones light, dark ones dark, text legible,
+// the look's shapes.
+func TestLookTheme(t *testing.T) {
+	for _, l := range Looks {
+		for _, dark := range []bool{false, true} {
+			th := l.Theme(dark)
+			if th.IsLight() == dark || th.Look != l || th.Text.Contrast(th.Window) < 7 || th.TextDim.Contrast(th.Window) < 3 {
+				t.Errorf("%v dark=%v: %+v", l, dark, th)
+			}
+			if th.OnAccent().Contrast(th.Accent) < 2.4 { // Breeze has white on its 2.5:1 blue
+				t.Errorf("%v dark=%v: on accent %.1f", l, dark, th.OnAccent().Contrast(th.Accent))
+			}
+		}
+	}
+	if LookZeropoint.Theme(true) != DarkTheme {
+		t.Fatal("zeropoint's dark isn't DarkTheme")
+	}
+}

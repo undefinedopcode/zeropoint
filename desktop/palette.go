@@ -283,7 +283,7 @@ func adwaita(dark bool) Palette {
 func themeFrom(base *zp.Theme, p Palette, accent zp.Color) zp.Theme {
 	t := *base
 	t.Window, t.Text = p.Window, p.Text
-	t.Surface = first(p.Button, p.View, p.Window)
+	t.Surface = surface(p)
 	t.Titlebar = first(p.Titlebar, p.Window)
 	t.TextDim = first(p.TextDim, p.Text.Mix(p.Window, 0.4))
 	fc := p.FrameContrast
@@ -299,6 +299,18 @@ func themeFrom(base *zp.Theme, p Palette, accent zp.Color) zp.Theme {
 	}
 	t.Overlays()
 	return t
+}
+
+// surface is the raised panels' color: the buttons', as Plasma's own
+// schemes have it a step from the window. Some schemes (WhiteSur's) make
+// buttons stand well out from the window, which on dialogs and menus
+// would be a glare: those take a step toward it instead.
+func surface(p Palette) zp.Color {
+	b := first(p.Button, p.View, p.Window)
+	if b.Contrast(p.Window) > 1.4 {
+		return p.Window.Mix(b, 0.3)
+	}
+	return b
 }
 
 func first(cs ...zp.Color) zp.Color {

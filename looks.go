@@ -170,3 +170,52 @@ func (t *Theme) focusRing(s *Style) {
 // fill is a filled look's tint for a control's background: the text's
 // color, faint (a bit more under the pointer, more pressed).
 func (t *Theme) fill(amount float32) Color { return t.Text.WithAlpha(amount) }
+
+// lookColors are a look's stock colors, light and dark: the platform's
+// own (macOS's system colors, Windows 11's, libadwaita's, Breeze's).
+// Borders are the window mixed toward the text by border.
+type lookColors struct {
+	window, surface, titlebar, text, dim, accent, danger string
+	border                                               float32
+}
+
+var lookPalettes = [...][2]lookColors{ // [light, dark]
+	LookMac: {
+		{window: "#ececec", surface: "#ffffff", titlebar: "#e3e3e3", text: "#262626", dim: "#86868b", accent: "#007aff", danger: "#ff3b30", border: 0.16},
+		{window: "#262626", surface: "#323232", titlebar: "#303030", text: "#e5e5e5", dim: "#8e8e93", accent: "#0a84ff", danger: "#ff453a", border: 0.14},
+	},
+	LookWindows: {
+		{window: "#f3f3f3", surface: "#fbfbfb", titlebar: "#eeeeee", text: "#1b1b1b", dim: "#616161", accent: "#005fb8", danger: "#c42b1c", border: 0.13},
+		{window: "#202020", surface: "#2d2d2d", titlebar: "#1c1c1c", text: "#ffffff", dim: "#a0a0a0", accent: "#60cdff", danger: "#c42b1c", border: 0.1},
+	},
+	LookGnome: {
+		{window: "#fafafb", surface: "#ffffff", titlebar: "#ebebed", text: "#333338", dim: "#79797c", accent: "#3584e4", danger: "#e01b24", border: 0.15},
+		{window: "#222226", surface: "#2e2e32", titlebar: "#2e2e32", text: "#ffffff", dim: "#a1a1a3", accent: "#3584e4", danger: "#c01c28", border: 0.12},
+	},
+	LookBreeze: {
+		{window: "#eff0f1", surface: "#fcfcfc", titlebar: "#dee0e2", text: "#232629", dim: "#707d8a", accent: "#3daee9", danger: "#da4453", border: 0.2},
+		{window: "#202326", surface: "#292c30", titlebar: "#272c31", text: "#fcfcfc", dim: "#a1a9b1", accent: "#3daee9", danger: "#da4453", border: 0.2},
+	},
+}
+
+// Theme is the look in its platform's own colors, light or dark: macOS's,
+// Windows 11's, libadwaita's, Breeze's (zeropoint's: DarkTheme and
+// LightTheme). Fonts and the rest are DarkTheme's.
+func (l Look) Theme(dark bool) Theme {
+	if l == LookZeropoint || int(l) >= len(lookPalettes) {
+		if dark {
+			return DarkTheme
+		}
+		return LightTheme
+	}
+	c := lookPalettes[l][0]
+	if dark {
+		c = lookPalettes[l][1]
+	}
+	t := DarkTheme
+	t.Window, t.Surface, t.Titlebar = Hex(c.window), Hex(c.surface), Hex(c.titlebar)
+	t.Text, t.TextDim, t.Accent, t.Danger = Hex(c.text), Hex(c.dim), Hex(c.accent), Hex(c.danger)
+	t.Border = t.Window.Mix(t.Text, c.border)
+	t.Overlays()
+	return t.WithLook(l)
+}
