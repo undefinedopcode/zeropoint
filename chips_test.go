@@ -78,7 +78,9 @@ func TestTokenInput(t *testing.T) {
 func TestDisclosureAndAccordion(t *testing.T) {
 	th := &DarkTheme
 	open := false
-	view := func() *El { return Col(Disclosure(th, "adv", "Advanced", open, Text("body").ID("adv.text"))).W(Px(300)) }
+	view := func() *El {
+		return Col(Disclosure(th, "adv", "Advanced", open, Text("body").ID("adv.text"))).W(Px(300))
+	}
 	h := newHarness(t, view())
 	if h.w.byID("adv.text") != nil {
 		t.Fatal("closed: body shown")

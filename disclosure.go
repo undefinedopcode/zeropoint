@@ -97,7 +97,7 @@ func Breadcrumb(t *Theme, id string, crumbs []Crumb, most int) *El {
 			return e.Kids(label.Bold()).Shrink(0).widget("crumb", "crumb-current")
 		}
 		e.Kids(label.Fg(t.TextDim))
-		return e.ID(id+"\x00"+c.Key).Focusable().Cursor(CursorPointer).Transition(t.Transition).
+		return e.ID(id + "\x00" + c.Key).Focusable().Cursor(CursorPointer).Transition(t.Transition).
 			Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
 			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).widget("crumb")
 	}
