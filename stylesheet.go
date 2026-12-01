@@ -817,6 +817,8 @@ func property(prop, v string, t *Theme) (func(*Style), error) {
 			"default": CursorDefault, "auto": CursorDefault, "pointer": CursorPointer, "text": CursorText,
 			"move": CursorMove, "col-resize": CursorResizeCol, "ew-resize": CursorResizeCol,
 			"row-resize": CursorResizeRow, "ns-resize": CursorResizeRow,
+			"nwse-resize": CursorResizeNWSE, "se-resize": CursorResizeNWSE, "nw-resize": CursorResizeNWSE,
+			"nesw-resize": CursorResizeNESW, "sw-resize": CursorResizeNESW, "ne-resize": CursorResizeNESW,
 		}[lv]
 		if ok {
 			return func(s *Style) { s.Cursor, s.CursorOn = c, true }, nil

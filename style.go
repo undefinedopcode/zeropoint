@@ -147,6 +147,8 @@ const (
 	CursorMove
 	CursorResizeCol
 	CursorResizeRow
+	CursorResizeNWSE // a corner's: top left to bottom right
+	CursorResizeNESW // top right to bottom left
 )
 
 // Style is an element's appearance and layout. Elements are styled with

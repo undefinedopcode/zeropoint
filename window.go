@@ -445,12 +445,14 @@ var edgeCursors = map[int]platform.Cursor{
 }
 
 var cursors = [...]platform.Cursor{
-	CursorDefault:   platform.CursorDefault,
-	CursorPointer:   platform.CursorPointer,
-	CursorText:      platform.CursorText,
-	CursorMove:      platform.CursorMove,
-	CursorResizeCol: platform.CursorResizeCol,
-	CursorResizeRow: platform.CursorResizeRow,
+	CursorDefault:    platform.CursorDefault,
+	CursorPointer:    platform.CursorPointer,
+	CursorText:       platform.CursorText,
+	CursorMove:       platform.CursorMove,
+	CursorResizeCol:  platform.CursorResizeCol,
+	CursorResizeRow:  platform.CursorResizeRow,
+	CursorResizeNWSE: platform.CursorResizeSE,
+	CursorResizeNESW: platform.CursorResizeSW,
 }
 
 // ------------------------------------------------------------- render --
