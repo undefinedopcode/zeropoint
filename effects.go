@@ -62,7 +62,8 @@ func (noScale) motion() bool                           { return false }
 
 // Effect plays fx each time trigger changes (a focus count, a pane's ID:
 // whatever says "again"); not when the element first appears, unless fx
-// says to, nor while trigger is "". The element needs an ID or Key, so
+// says to, nor while trigger is "": back to "", a running one stops (a
+// pulse while something waits). The element needs an ID or Key, so
 // it's the same element from one build to the next.
 func (e *El) Effect(trigger string, fx Effect) *El {
 	e.effects = append(e.effects, elEffect{trigger, fx})
@@ -412,6 +413,9 @@ func (n *node) startEffects(c *frameCtx, fresh bool) {
 		play := e.trigger != run.trigger && e.trigger != ""
 		if fresh && e.fx.onAppear() && e.trigger != "" {
 			play = true
+		}
+		if e.trigger == "" && run.trigger != "" {
+			run.start = time.Time{} // "" again: it stops
 		}
 		run.trigger = e.trigger
 		if play && on && !(c.reduced && e.fx.motion()) {

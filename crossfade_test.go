@@ -8,7 +8,7 @@ import (
 )
 
 func fadeBox(key string) *El {
-	content := Col(Text("content "+key)).Key(key).Grow(1).Bg(Hex("#303030"))
+	content := Col(Text("content " + key)).Key(key).Grow(1).Bg(Hex("#303030"))
 	return Col(Col(content).ID("fade").W(Px(200)).H(Px(100)).Crossfade(200 * time.Millisecond)).Padding(20)
 }
 
@@ -86,4 +86,41 @@ func TestGroupColour(t *testing.T) {
 		t.Fatalf("end %+v", ly)
 	}
 	_ = render.Layer{}
+}
+
+// CrossfadeOn: pages in a stack, one shown; switching fades from the page
+// just hidden (painted as it was, into the texture) to the one shown.
+func TestCrossfadeOn(t *testing.T) {
+	pages := func(cur string) *El {
+		var kids []*El
+		for _, k := range []string{"a", "b"} {
+			kids = append(kids, Col(Text("page "+k)).Key(k).Grow(1).Bg(Hex("#303030")).Invisible(k != cur))
+		}
+		return Col(Stack(kids...).W(Px(200)).H(Px(100)).CrossfadeOn(cur, 120*time.Millisecond)).Padding(20)
+	}
+	h := newHarness(t, pages("a"))
+	step(h, pages("a"), 0)
+	if h.w.animating || len(h.w.list.Layers) != 0 {
+		t.Fatal("faded with no change")
+	}
+	glyphsA := len(h.w.list.Glyphs)
+	step(h, pages("b"), 0)
+	var kept bool
+	for _, ly := range h.w.list.Layers {
+		kept = kept || ly.Keep != 0
+	}
+	// The hidden page a is in the texture, and b drawn too (in the layer
+	// at 0): both pages' glyphs.
+	if !kept || len(h.w.list.Glyphs) <= glyphsA {
+		t.Fatalf("kept %v glyphs %d (one page %d)", kept, len(h.w.list.Glyphs), glyphsA)
+	}
+	step(h, nil, 60*time.Millisecond)
+	if len(h.w.list.Kepts) != 1 {
+		t.Fatalf("kepts %v", h.w.list.Kepts)
+	}
+	step(h, nil, 80*time.Millisecond)
+	step(h, nil, 16*time.Millisecond)
+	if h.w.animating || len(h.w.list.Layers) != 0 {
+		t.Fatal("still fading")
+	}
 }

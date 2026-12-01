@@ -240,3 +240,25 @@ func TestBorderRadiusDim(t *testing.T) {
 		t.Fatal("no dim")
 	}
 }
+
+// A trigger back to "" stops its effect; then a new trigger plays it.
+func TestEffectStopsOnEmpty(t *testing.T) {
+	p := Pulse{Color: Hex("#e8a317"), Times: 3}
+	h := newHarness(t, shadowBox("", p))
+	step(h, shadowBox("1", p), 0)
+	if !h.node("box").effectRuns[0].start.Equal(h.now) || !h.w.animating {
+		t.Fatal("didn't start")
+	}
+	step(h, shadowBox("", p), 100*time.Millisecond)
+	if !h.node("box").effectRuns[0].start.IsZero() {
+		t.Fatal("still running")
+	}
+	step(h, nil, 16*time.Millisecond)
+	if h.w.animating {
+		t.Fatal("still animating")
+	}
+	step(h, shadowBox("2", p), 0)
+	if h.node("box").effectRuns[0].start.IsZero() {
+		t.Fatal("didn't play again")
+	}
+}

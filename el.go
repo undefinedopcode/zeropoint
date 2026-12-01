@@ -46,6 +46,7 @@ type El struct {
 	toast                            *toastMark // part of a Toaster's toast
 	effects                          []elEffect // Effect
 	crossfade                        time.Duration
+	xfTrigger                        *string // CrossfadeOn
 	animateLayout                    time.Duration
 	kids                             []*El
 
@@ -433,5 +434,16 @@ func (e *El) Brightness(v float32) *El { e.style.Brightness = v; return e }
 // kept as a texture and the new fades in over it for d, then the texture
 // is freed. Nothing is kept between changes.
 func (e *El) Crossfade(d time.Duration) *El { e.crossfade = d; return e }
+
+// CrossfadeOn fades between this container's content each time trigger
+// changes (not the first time it's seen): the children that were
+// showing are kept as a texture and the content as it is now fades in
+// over it, for d. For pages that stay in the tree, shown one at a time
+// with Invisible (a stack of tabs, say, with the shown tab's ID as the
+// trigger): the page just hidden is the old content.
+func (e *El) CrossfadeOn(trigger string, d time.Duration) *El {
+	e.crossfade, e.xfTrigger = d, &trigger
+	return e
+}
 
 func (e *El) Shadow(s Shadow) *El { e.style.Shadows = append(e.style.Shadows, s); return e }

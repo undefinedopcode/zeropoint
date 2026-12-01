@@ -24,7 +24,10 @@ type crossfade struct {
 	dur      time.Duration // its length
 	dx, dy   float32       // the texture's place from the container's
 	w, h     float32
-	finished bool // ended: drop the texture at the next paint
+	finished bool   // ended: drop the texture at the next paint
+	trigger  string // CrossfadeOn's, last seen
+	seen     bool
+	shown    bool // old are still in the tree, now Invisible: shown for the paint
 }
 
 // firstKey is the key of the first child still in the tree.
@@ -41,6 +44,22 @@ func firstKey(kids []*node) string {
 // content changed: if so its old children are kept to paint once more.
 func (n *node) noteCrossfade(e *El, live, kids []*node) {
 	n.xf.old = nil
+	if t := e.xfTrigger; t != nil {
+		changed := n.xf.seen && *t != n.xf.trigger
+		n.xf.trigger, n.xf.seen = *t, true
+		if !changed || n.fresh || e.crossfade <= 0 {
+			return
+		}
+		// What was showing: the children not hidden, as they were
+		// styled the frame before (restyle comes after).
+		for _, k := range live {
+			if !k.leaving && !k.style.Hidden && !k.style.Invisible && slices.Contains(kids, k) {
+				n.xf.old = append(n.xf.old, k)
+			}
+		}
+		n.xf.dur, n.xf.shown = e.crossfade, true
+		return
+	}
 	if e.crossfade <= 0 || n.fresh || len(live) == 0 || len(e.kids) == 0 || firstKey(live) == e.kids[0].key {
 		return
 	}
@@ -49,7 +68,7 @@ func (n *node) noteCrossfade(e *El, live, kids []*node) {
 			return
 		}
 	}
-	n.xf.old, n.xf.dur = slices.Clone(live), e.crossfade
+	n.xf.old, n.xf.dur, n.xf.shown = slices.Clone(live), e.crossfade, false
 }
 
 // running reports whether the crossfade needs frames.
@@ -89,7 +108,12 @@ func (x *crossfade) begin(l *render.List, c *frameCtx, r render.Rect, kx, ky, op
 		gen := c.text.Atlas.Generation
 		c.ghost = true
 		for _, k := range old {
+			inv := k.style.Invisible
+			if x.shown {
+				k.style.Invisible = false // drawn as it was
+			}
 			k.paint(l, c, kx, ky, op)
+			k.style.Invisible = inv
 		}
 		c.ghost = false
 		if c.text.Atlas.Generation != gen {
