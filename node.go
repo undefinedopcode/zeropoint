@@ -88,8 +88,10 @@ type node struct {
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time
-	comboOpen         bool // a Combobox's suggestions are showing
-	hcOpen            bool // HoverCard: showing; hcEl built, kept to fade out
+	comboOpen         bool    // a Combobox's suggestions are showing
+	tblTop, tblView   float32 // a DataTable's body: scrolled to, and its height (logical), as painted
+	tblFrom, tblTo    int     // and the rows built
+	hcOpen            bool    // HoverCard: showing; hcEl built, kept to fade out
 	hcEl              *El
 	hcClosed          time.Time
 	typed             string // Select: typeahead so far
@@ -713,6 +715,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	if m := n.el.toast; m != nil && m.root && !n.leaving && !c.ghost {
 		c.toasts = append(c.toasts, n)
+	}
+	if n.el.table != nil && n.el.role == roleScroll && !c.ghost {
+		n.checkTable(c)
 	}
 	if n.el.reportSize && n.el.id != "" && c.win != nil && !c.ghost {
 		if size := [2]float32{lay.W / sc, lay.H / sc}; size != n.sized {

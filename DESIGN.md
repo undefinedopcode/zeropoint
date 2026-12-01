@@ -293,6 +293,12 @@ Done:
       Modal; `HelpFor` builds its list from []Shortcut, `ShortcutLabel`
       and `Kbd` write chords), and `Coachmark` (a ring on an element and
       a callout beside it, steps with Back/Skip/Next/Got it).
+      `DataTable` (a `Table` the app keeps: a header that stays while
+      the rows scroll, sorting by a header's click, columns sized by
+      dragging their edges, rows picked singly or with Ctrl/Shift from
+      the pointer or keys; only the rows in view, and a dozen either
+      side, are built, so 100k rows cost what 50 do; `Table.Event` and
+      `Apply`, the sort itself the app's).
       `$ZEROPOINT_POPUPS=off` keeps popovers in the window.
       The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +37,98 @@ type galleryState struct {
 	keys    bool   // the shortcut cheat sheet's open
 	keysQ   string // and searched for
 	tour    int    // the coachmark tour's step, or -1
+	procs   []demoProc
+	table   *zeropoint.Table
+	tableOn string // what the table last said
+}
+
+// demoProc is a row of the demo's process table.
+type demoProc struct {
+	pid       int
+	name, usr string
+	cpu, mem  float64
+}
+
+// demoProcs makes n plausible processes.
+func demoProcs(n int) []demoProc {
+	names := []string{"zeropoint-demo", "puddle-jumper", "kwin_wayland", "plasmashell", "firefox", "go", "gopls", "tmux", "zsh", "pipewire", "Xwayland", "systemd", "dbus-broker", "ghostty", "rg", "node", "cargo", "postgres", "redis-server", "sshd"}
+	users := []string{"april", "april", "april", "root", "postgres"}
+	out := make([]demoProc, n)
+	seed := uint32(7)
+	rnd := func() uint32 { seed = seed*1664525 + 1013904223; return seed >> 8 }
+	for i := range out {
+		out[i] = demoProc{pid: 1000 + i*3 + int(rnd()%3), name: names[rnd()%uint32(len(names))], usr: users[rnd()%uint32(len(users))],
+			cpu: float64(rnd()%1000) / 10, mem: float64(rnd()%40000) / 10}
+	}
+	return out
+}
+
+// sortProcs puts the processes in the table's order, and gives it their keys.
+func sortProcs(g *galleryState) {
+	tb := g.table
+	sort.SliceStable(g.procs, func(a, b int) bool {
+		x, y := g.procs[a], g.procs[b]
+		var less, more bool
+		switch tb.Sort {
+		case "name":
+			less, more = x.name < y.name, x.name > y.name
+		case "user":
+			less, more = x.usr < y.usr, x.usr > y.usr
+		case "cpu":
+			less, more = x.cpu < y.cpu, x.cpu > y.cpu
+		case "mem":
+			less, more = x.mem < y.mem, x.mem > y.mem
+		default:
+			less, more = x.pid < y.pid, x.pid > y.pid
+		}
+		if tb.Desc {
+			return more
+		}
+		return less
+	})
+	tb.Keys = tb.Keys[:0]
+	for _, p := range g.procs {
+		tb.Keys = append(tb.Keys, strconv.Itoa(p.pid))
+	}
+}
+
+// galleryTable is the process table.
+func galleryTable(s *state) *zeropoint.El {
+	g := &s.gal
+	if g.table == nil {
+		g.procs = demoProcs(20000)
+		g.table = &zeropoint.Table{ID: "gal.procs", Multi: true, Sort: "cpu", Desc: true, Columns: []zeropoint.Column{
+			{Key: "pid", Title: "PID", Width: 70, Numeric: true, Sortable: true},
+			{Key: "name", Title: "Name", Width: 180, Fill: true, Sortable: true},
+			{Key: "user", Title: "User", Width: 90, Sortable: true},
+			{Key: "cpu", Title: "CPU %", Width: 80, Numeric: true, Sortable: true},
+			{Key: "mem", Title: "Memory", Width: 100, Numeric: true, Sortable: true},
+		}}
+		g.table.Cell = func(r, c int) *zeropoint.El {
+			p := g.procs[r]
+			switch c {
+			case 0:
+				return zeropoint.Text(strconv.Itoa(p.pid)).Fg(t.TextDim)
+			case 1:
+				return zeropoint.Text(p.name)
+			case 2:
+				return zeropoint.Text(p.usr).Fg(t.TextDim)
+			case 3:
+				e := zeropoint.Text(fmt.Sprintf("%.1f", p.cpu))
+				if p.cpu > 80 {
+					e.Fg(t.Danger)
+				}
+				return e
+			}
+			return zeropoint.Text(fmt.Sprintf("%.1f MB", p.mem))
+		}
+		sortProcs(g)
+		g.tableOn = "20,000 processes. Click a header to sort; drag a header's edge to size it."
+	}
+	return zeropoint.Col(
+		zeropoint.DataTable(t, g.table).H(zeropoint.Px(320)).W(zeropoint.Pct(100)),
+		zeropoint.Text(g.tableOn).Fg(t.TextDim),
+	).Gap(8).W(zeropoint.Px(640))
 }
 
 var galleryPath = []zeropoint.Crumb{{Key: "home", Label: "april", Icon: zeropoint.IconFolder}, {Key: "src", Label: "src"},
@@ -213,6 +308,9 @@ func galleryPage(s *state) *zeropoint.El {
 		gallerySection("Hover card, shortcuts and coachmarks", "Rest the pointer on @ada. The tour rings each in turn.",
 			galleryHelp(s),
 		),
+		gallerySection("Data table", "Sort, resize, pick with Ctrl and Shift; only the rows in view are built.",
+			galleryTable(s),
+		),
 		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
 			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
 			zeropoint.Text(g.opened).Fg(t.TextDim),
@@ -271,6 +369,20 @@ func galleryFiles(s *state) *zeropoint.El {
 // galleryEvent handles the gallery's events.
 func galleryEvent(s *state, ev zeropoint.Event) bool {
 	g := &s.gal
+	if g.table != nil {
+		if e, ok := g.table.Event(ev); ok {
+			g.table.Apply(e)
+			switch e.Kind {
+			case zeropoint.TableSort:
+				sortProcs(g)
+			case zeropoint.TableSelect:
+				g.tableOn = fmt.Sprintf("%d selected.", len(e.Selected))
+			case zeropoint.TableActivate:
+				g.tableOn = "Opened process " + e.Cursor + "."
+			}
+			return true
+		}
+	}
 	if k, ok := zeropoint.AccordionEvent("gal.acc", ev); ok {
 		g.acc = k
 		return true

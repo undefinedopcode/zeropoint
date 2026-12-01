@@ -358,6 +358,8 @@ func (w *Window) controlClick(n *node) bool {
 		}
 	case roleTokenRemove:
 		w.tokenRemove(n)
+	case roleTableHeader, roleTableRow:
+		w.tableClick(n)
 	case roleSwatch:
 		if p := w.pickerOf(n); p != nil {
 			h, s, v := e.color.HSV()
@@ -425,6 +427,9 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 	}
 	if e.role == roleInput && e.listFor != "" && e.combo == nil {
 		return w.paletteKey(f, k, mods)
+	}
+	if e.role == roleTable { // Ctrl and Shift pick
+		return w.tableKey(f, k, mods)
 	}
 	if mods&(ModCtrl|ModAlt|ModSuper) != 0 {
 		return false
@@ -616,6 +621,9 @@ func (n *node) syncControl(e *El) {
 	}
 	if e.ctxMenu != nil || n.ctxEl != nil {
 		n.syncContextMenu(e)
+	}
+	if e.table != nil && e.role == roleScroll {
+		n.syncTable(e)
 	}
 	if e.hoverCard != nil || n.hcEl != nil {
 		n.syncHoverCard(e)
