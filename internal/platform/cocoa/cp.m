@@ -14,7 +14,16 @@
 static cp_event *queue;
 static int queue_len, queue_cap, queue_head;
 
+// Callbacks that come outside an event (an input method answering after
+// the key, out of process) still wake cp_wait: once until it sees it.
+static int wake_posted;
+void cp_wake(void);
+
 static cp_event *push(int type, uintptr_t window) {
+	if (!wake_posted) {
+		wake_posted = 1;
+		cp_wake();
+	}
 	if (queue_len == queue_cap) {
 		queue_cap = queue_cap ? queue_cap * 2 : 64;
 		queue = realloc(queue, queue_cap * sizeof *queue);
@@ -149,6 +158,15 @@ struct cp_window {
 	// top left goes, in global top-left coordinates.
 	cp_window *parent;
 	int gx, gy;
+	// The input method's view of the focused text field: its text around
+	// the caret, the selection (UTF-16, as AppKit counts), the caret's
+	// rectangle, and the composition in progress.
+	int ime_on;
+	NSMutableString *text;
+	NSRange sel;
+	NSRect caret;
+	NSString *marked;
+	NSRange marked_sel;
 };
 
 // One context draws every window and popup, switching drawables, as
@@ -194,11 +212,14 @@ static NSCursor *cursor_of(int c) {
 
 static int dismiss_popups(NSWindow *win);
 
-@interface CPView : NSView <NSWindowDelegate> {
+@interface CPView : NSView <NSWindowDelegate, NSTextInputClient> {
 @public
 	cp_window *w;
 	NSTrackingArea *tracking;
 	NSEvent *lastDown;
+	// The key being interpreted, and whether the input method took it.
+	NSEvent *cur;
+	int handled, command;
 }
 @end
 
@@ -298,7 +319,11 @@ static int dismiss_popups(NSWindow *win) {
 	ev->u1 = (uint32_t)(e.timestamp * 1000);
 }
 
-- (void)key:(NSEvent *)e pressed:(int)pressed {
+- (void)key:(NSEvent *)e pressed:(int)pressed { [self key:e pressed:pressed text:nil]; }
+
+// key: e as a key event; text, when given, is what it typed (composed by
+// the input method: a dead key's accent and this key).
+- (void)key:(NSEvent *)e pressed:(int)pressed text:(NSString *)typed {
 	unsigned short kc = e.keyCode;
 	keymap k = kc < 128 ? keys[kc] : (keymap){0};
 	cp_event *ev = push(CP_EV_KEY, w->id);
@@ -315,7 +340,11 @@ static int dismiss_popups(NSWindow *win) {
 	}
 	ev->u0 = sym, ev->u2 = unshifted;
 	NSEventModifierFlags f = e.modifierFlags;
-	if (pressed && !(f & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) {
+	if (typed) {
+		const char *u = typed.UTF8String;
+		if (u && strlen(u) < sizeof ev->text) strcpy(ev->text, u);
+		if (keysym_of(typed)) ev->u0 = keysym_of(typed);
+	} else if (pressed && !(f & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) {
 		NSString *t = e.characters;
 		if (keysym_of(t) && t.length) {
 			const char *u = t.UTF8String;
@@ -324,7 +353,136 @@ static int dismiss_popups(NSWindow *win) {
 	}
 }
 
-- (void)keyDown:(NSEvent *)e { [self key:e pressed:1]; }
+// Keys go through the input method (dead keys, compositions, the accent
+// menu) unless Command or Control is held: those are shortcuts. Keys it
+// passes on as commands (arrows, Return, Backspace), or doesn't take,
+// are key events. A held key repeats as itself outside text fields (the
+// terminal's), rather than open the accent menu.
+- (void)keyDown:(NSEvent *)e {
+	NSEventModifierFlags f = e.modifierFlags;
+	if ((f & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) ||
+	    (e.isARepeat && !w->ime_on && !w->marked.length)) {
+		[self key:e pressed:1];
+		return;
+	}
+	// The input method may answer later (out of process): what it took
+	// is its, answered or not. A key it hands back as a command, or
+	// doesn't take, goes as itself.
+	cur = e, handled = 0, command = 0;
+	BOOL took = [self.inputContext handleEvent:e];
+	cur = nil;
+	if (!handled && (!took || command)) [self key:e pressed:1];
+}
+
+// ------------------------------------------------------ NSTextInputClient --
+
+static NSString *plain(id s) { return [s isKindOfClass:NSAttributedString.class] ? [s string] : s; }
+
+static int utf8len(NSString *s) { return (int)[s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
+
+// ime_push sends an update from the input method: rep (a range of the
+// text, or NSNotFound) replaced, commit inserted, preedit shown with its
+// cursor pcur characters in. The text kept here follows, for the input
+// method's questions until zeropoint describes the field again.
+static void ime_push(cp_window *w, NSRange rep, NSString *commit, NSString *preedit, NSUInteger pcur) {
+	cp_event *ev = push(CP_EV_IME, w->id);
+	NSMutableString *t = w->text;
+	if (rep.location != NSNotFound && t) {
+		NSUInteger lo = MIN(rep.location, t.length), hi = MIN(NSMaxRange(rep), t.length);
+		NSUInteger ss = w->sel.location, se = NSMaxRange(w->sel);
+		if (lo < ss) ev->u0 = utf8len([t substringWithRange:NSMakeRange(lo, ss - lo)]);
+		if (hi > se) ev->u1 = utf8len([t substringWithRange:NSMakeRange(se, hi - se)]);
+		NSUInteger a = MIN(lo, ss), b = MAX(hi, se);
+		[t deleteCharactersInRange:NSMakeRange(a, b - a)];
+		w->sel = NSMakeRange(a, 0);
+	}
+	if (commit.length) {
+		ev->s1 = strdup(commit.UTF8String);
+		if (t) {
+			[t replaceCharactersInRange:w->sel withString:commit];
+			w->sel = NSMakeRange(w->sel.location + commit.length, 0);
+		}
+	}
+	if (!preedit) preedit = @"";
+	ev->s0 = strdup(preedit.UTF8String);
+	ev->i0 = utf8len([preedit substringToIndex:MIN(pcur, preedit.length)]);
+}
+
+- (BOOL)hasMarkedText { return w->marked.length > 0; }
+
+- (NSRange)markedRange {
+	return w->marked.length ? NSMakeRange(w->sel.location, w->marked.length) : NSMakeRange(NSNotFound, 0);
+}
+
+- (NSRange)selectedRange {
+	if (w->marked.length) return NSMakeRange(w->sel.location + w->marked_sel.location, w->marked_sel.length);
+	return w->sel;
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)sr replacementRange:(NSRange)rep {
+	NSString *s = plain(string);
+	[w->marked release];
+	w->marked = s.length ? [s copy] : nil;
+	w->marked_sel = sr;
+	handled = 1;
+	if (w->ime_on) ime_push(w, rep, nil, s, sr.location);
+}
+
+- (void)unmarkText {
+	NSString *m = w->marked;
+	w->marked = nil;
+	if (m.length && w->ime_on) ime_push(w, NSMakeRange(NSNotFound, 0), m, nil, 0);
+	[m release];
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
+
+// doc is the field as the input method sees it: the composition in it,
+// in place of the selection.
+static NSString *doc(cp_window *w) {
+	if (!w->text) return w->marked ? w->marked : @"";
+	if (!w->marked.length) return w->text;
+	return [w->text stringByReplacingCharactersInRange:w->sel withString:w->marked];
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)actual {
+	NSString *t = doc(w);
+	if (r.location >= t.length) return nil;
+	r.length = MIN(r.length, t.length - r.location);
+	if (actual) *actual = r;
+	return [[[NSAttributedString alloc] initWithString:[t substringWithRange:r]] autorelease];
+}
+
+// Text typed: into the field through the input method, or, outside one,
+// as the key's text. A function key's private-use character isn't text:
+// the key goes as itself.
+- (void)insertText:(id)string replacementRange:(NSRange)rep {
+	NSString *s = plain(string);
+	int composed = w->marked.length > 0;
+	[w->marked release];
+	w->marked = nil;
+	if (s.length == 1 && !composed) {
+		unichar c = [s characterAtIndex:0];
+		if (c < 0x20 || c == 0x7f || (c >= 0xF700 && c <= 0xF8FF)) {
+			command = 1;
+			return;
+		}
+	}
+	handled = 1;
+	if (w->ime_on) ime_push(w, rep, s, nil, 0);
+	else if (cur && s.length) [self key:cur pressed:1 text:s];
+}
+
+- (void)doCommandBySelector:(SEL)sel { command = 1; } // the key goes as itself
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)p { return NSNotFound; }
+
+// Where candidate windows go: under the caret.
+- (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)actual {
+	if (actual) *actual = r;
+	NSRect c = w->ime_on ? w->caret : NSMakeRect(0, 0, 1, 1);
+	return [w->win convertRectToScreen:[self convertRect:c toView:nil]];
+}
 - (void)keyUp:(NSEvent *)e { [self key:e pressed:0]; }
 
 // A modifier going down or up: which, from its device flag.
@@ -359,10 +517,12 @@ static int dismiss_popups(NSWindow *win) {
 - (void)windowDidBecomeKey:(NSNotification *)n {
 	configure(w);
 	push(CP_EV_FOCUS, w->id)->i0 = 1;
+	push(CP_EV_TEXT_INPUT, w->id)->i0 = 1;
 }
 - (void)windowDidResignKey:(NSNotification *)n {
 	configure(w);
 	push(CP_EV_FOCUS, w->id)->i0 = 0;
+	push(CP_EV_TEXT_INPUT, w->id)->i0 = 0;
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)n { configure(w); }
 - (void)windowDidExitFullScreen:(NSNotification *)n { configure(w); }
@@ -456,6 +616,7 @@ int cp_wait(double timeout) {
 			NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
 			if (!e) break;
 			if (e.type == NSEventTypeApplicationDefined && e.subtype == WAKE) {
+				wake_posted = 0;
 				until = [NSDate distantPast];
 				continue;
 			}
@@ -584,6 +745,8 @@ void cp_window_destroy(cp_window *w) {
 		[windows removeObject:w->view];
 		[w->view release];
 		[w->cursor release];
+		[w->text release];
+		[w->marked release];
 		free(w);
 	}
 }
@@ -657,4 +820,49 @@ int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h
 void cp_window_present(cp_window *w) {
 	[gl flushBuffer];
 	if (!w->parent) push(CP_EV_FRAME, w->id);
+}
+
+// utf16 is how many UTF-16 units the first n bytes of s are.
+static NSUInteger utf16(const char *s, int n) {
+	NSString *t = [[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
+	NSUInteger l = t.length;
+	[t release];
+	return l;
+}
+
+void cp_window_set_text_input(cp_window *w, int enabled, const char *text, int cursor, int anchor,
+                              int cx, int cy, int cw, int ch, int from_ime) {
+	@autoreleasepool {
+		NSTextInputContext *ic = [w->view inputContext];
+		if (!enabled) {
+			w->ime_on = 0;
+			[w->text release];
+			w->text = nil;
+			w->sel = NSMakeRange(0, 0);
+			if (w->marked) {
+				[w->marked release];
+				w->marked = nil;
+				[ic discardMarkedText];
+			}
+			return;
+		}
+		NSString *t = [NSString stringWithUTF8String:text];
+		NSUInteger c = utf16(text, cursor), a = utf16(text, anchor);
+		NSRange sel = NSMakeRange(MIN(c, a), c > a ? c - a : a - c);
+		// The field changed under a composition (a click elsewhere in it,
+		// another field): it's abandoned.
+		int moved = !w->ime_on || ![w->text isEqualToString:t] || !NSEqualRanges(sel, w->sel);
+		if (moved && !from_ime && w->marked) {
+			[w->marked release];
+			w->marked = nil;
+			[ic discardMarkedText];
+			ime_push(w, NSMakeRange(NSNotFound, 0), nil, nil, 0);
+		}
+		w->ime_on = 1;
+		[w->text release];
+		w->text = [t mutableCopy];
+		w->sel = sel;
+		w->caret = NSMakeRect(cx, cy, cw, ch);
+		[ic invalidateCharacterCoordinates];
+	}
 }

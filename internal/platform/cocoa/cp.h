@@ -23,6 +23,9 @@ enum {
 	CP_EV_KEY,            // u0 = keysym; u2 = unshifted keysym; u1 = evdev code; i0 = pressed; i1 = repeat; text = utf8
 	CP_EV_FOCUS,          // i0 = focused
 	CP_EV_POPUP_DONE,     // the popup is dismissed (a press outside it, or another app came forward)
+	CP_EV_TEXT_INPUT,     // i0 = the input method serves the window (it's key)
+	CP_EV_IME,            // s0 = preedit (i0 = its cursor, bytes), s1 = commit; u0,u1 = bytes to
+	                      // delete before/after the caret. s0 and s1 are malloc'd: the reader frees them.
 };
 
 // State flags, as platform's.
@@ -48,6 +51,7 @@ typedef struct {
 	uint32_t u0, u1, u2;
 	double d0, d1;
 	char text[32];
+	char *s0, *s1;
 } cp_event;
 
 typedef struct cp_window cp_window;
@@ -72,6 +76,12 @@ void cp_window_set_maximized(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
 void cp_window_set_cursor(cp_window *w, int cursor);
+// The focused text field, for the input method (enabled 0: none): text
+// around the caret, the caret and anchor as byte offsets into it, the
+// caret's rectangle (logical, the view's top-left coordinates), and
+// whether the last change came from the input method.
+void cp_window_set_text_input(cp_window *w, int enabled, const char *text, int cursor, int anchor,
+                              int cx, int cy, int cw, int ch, int from_ime);
 int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h, int geo_x, int geo_y);
 void cp_window_present(cp_window *w);
 // Where a window's geometry is (top left, in global coordinates that grow

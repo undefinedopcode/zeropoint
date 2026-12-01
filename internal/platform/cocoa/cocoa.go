@@ -9,8 +9,11 @@
 // parent, placed by platform.PlacePopup; a press in the window under
 // them, or another app coming forward, dismisses them.
 //
-// Not yet: the input method (keys type their characters; no dead keys or
-// composition), drag and drop, a global menu, and drawing during a live
+// Keys go through the input method: in text fields its compositions
+// arrive as IMEEvents; elsewhere (the terminal) what it composes, a dead
+// key's accent and the next key, is that key's text.
+//
+// Not yet: drag and drop, a global menu, and drawing during a live
 // resize.
 //
 // AppKit must be driven from the main thread: zeropoint locks its main
@@ -170,6 +173,15 @@ func (d *Display) translate(ev *C.cp_event) {
 		d.deliver(id, platform.FocusEvent{Focused: ev.i0 != 0})
 	case C.CP_EV_POPUP_DONE:
 		d.deliver(id, platform.PopupDoneEvent{})
+	case C.CP_EV_TEXT_INPUT:
+		d.deliver(id, platform.TextInputFocusEvent{In: ev.i0 != 0})
+	case C.CP_EV_IME:
+		d.deliver(id, platform.IMEEvent{
+			DeleteBefore: int(ev.u0), DeleteAfter: int(ev.u1),
+			Commit: C.GoString(ev.s1), Preedit: C.GoString(ev.s0), PreeditCursor: int(ev.i0),
+		})
+		C.free(unsafe.Pointer(ev.s0))
+		C.free(unsafe.Pointer(ev.s1))
 	}
 }
 
@@ -283,8 +295,25 @@ func (w *Window) SetAppMenu(service, path string) bool { return false }
 
 func (w *Window) SetCursor(c platform.Cursor) { C.cp_window_set_cursor(w.w, C.int(c)) }
 
-// SetTextInput: no input method yet.
-func (w *Window) SetTextInput(platform.TextInputState) {}
+// SetTextInput describes the focused text field to the input method.
+func (w *Window) SetTextInput(st platform.TextInputState) {
+	if !st.Enabled {
+		C.cp_window_set_text_input(w.w, 0, nil, 0, 0, 0, 0, 0, 0, 0)
+		return
+	}
+	text := C.CString(st.Text)
+	defer C.free(unsafe.Pointer(text))
+	c := st.Caret
+	C.cp_window_set_text_input(w.w, 1, text, C.int(st.Cursor), C.int(st.Anchor),
+		C.int(c[0]), C.int(c[1]), C.int(c[2]), C.int(c[3]), C.int(boolInt(st.FromIME)))
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 // NewPopup makes a popup beside w (a window, or a popup), placed as p
 // says; it appears with its first frame.
