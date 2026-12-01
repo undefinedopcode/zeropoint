@@ -132,6 +132,7 @@ type Window struct {
 	overlays    []overlay // popovers and the tooltip, as painted last frame
 	tabsChanged bool      // a new tree: check tab strips' active tabs
 	tip         tooltipState
+	hover       hoverCardState
 	fling       flingState // the touchpad gesture in progress
 	flung       *node      // the scroll container moving kinetically
 	primary     string     // what this window last made the primary selection

@@ -88,7 +88,10 @@ type node struct {
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time
-	comboOpen         bool   // a Combobox's suggestions are showing
+	comboOpen         bool // a Combobox's suggestions are showing
+	hcOpen            bool // HoverCard: showing; hcEl built, kept to fade out
+	hcEl              *El
+	hcClosed          time.Time
 	typed             string // Select: typeahead so far
 	typedAt           time.Time
 	num, numFrom      float64

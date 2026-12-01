@@ -76,6 +76,7 @@ type El struct {
 	ctxMenu        func() *El // ContextMenu, or DropdownMenu
 	ctxOnClick     bool       // DropdownMenu: a click opens it, below
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
+	hoverCard      func() *El // HoverCard
 	tree           *treeInfo  // a TreeView's row
 	combo          *comboSpec // a Combobox's suggestions
 	comboOf        string     // a Combobox's suggestions' list: its field

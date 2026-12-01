@@ -286,7 +286,14 @@ Done:
       time in an accordion, the rest gliding); `Breadcrumb` (links up a
       path, the middle under a "…" menu past a limit; `CrumbOf`), and
       `El.DropdownMenu` (a ContextMenu a click opens, below the
-      element). `$ZEROPOINT_POPUPS=off` keeps popovers in the window.
+      element); `El.HoverCard` (a card of elements after the pointer
+      rests, kept while it's on the element or the card, a grace period
+      to cross the gap; Escape closes it till the pointer leaves);
+      `ShortcutSheet` (the app's shortcuts by group, searchable, for a
+      Modal; `HelpFor` builds its list from []Shortcut, `ShortcutLabel`
+      and `Kbd` write chords), and `Coachmark` (a ring on an element and
+      a callout beside it, steps with Back/Skip/Next/Got it).
+      `$ZEROPOINT_POPUPS=off` keeps popovers in the window.
       The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,

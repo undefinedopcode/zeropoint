@@ -31,6 +31,9 @@ type galleryState struct {
 	acc     string // the accordion's open section
 	adv     bool   // the disclosure's open
 	path    []zeropoint.Crumb
+	keys    bool   // the shortcut cheat sheet's open
+	keysQ   string // and searched for
+	tour    int    // the coachmark tour's step, or -1
 }
 
 var galleryPath = []zeropoint.Crumb{{Key: "home", Label: "april", Icon: zeropoint.IconFolder}, {Key: "src", Label: "src"},
@@ -74,7 +77,7 @@ func demoTree() zeropoint.Tree {
 func newGalleryState() galleryState {
 	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
 		tree: demoTree(), opened: "Nothing opened yet.", combo: "Type in either field.",
-		filters: map[string]bool{"running": true}, tags: []string{"go", "wayland"}, acc: "general", path: galleryPath}
+		filters: map[string]bool{"running": true}, tags: []string{"go", "wayland"}, acc: "general", path: galleryPath, tour: -1}
 }
 
 func gallerySection(title, about string, body ...*zeropoint.El) *zeropoint.El {
@@ -85,7 +88,63 @@ func gallerySection(title, about string, body ...*zeropoint.El) *zeropoint.El {
 	).Gap(4)
 }
 
+// gallery is the Widgets page, and its shortcut cheat sheet.
 func gallery(s *state) *zeropoint.El {
+	return zeropoint.Stack(galleryPage(s),
+		zeropoint.Modal(t, "gal.keys", s.gal.keys, zeropoint.ShortcutSheet(t, "gal.keys", galleryKeys, s.gal.keysQ)),
+	).Grow(1).MinH(zeropoint.Px(0))
+}
+
+// galleryKeys are the demo's shortcuts, for the cheat sheet.
+var galleryKeys = append(zeropoint.HelpFor([]zeropoint.Shortcut{zeropoint.SidebarShortcut("shell"),
+	{ID: "palette", Key: zeropoint.Key('k'), Mods: zeropoint.ModCtrl}}, func(id string) (string, string) {
+	return "Window", map[string]string{"palette": "Command palette", "shell.toggle": "Show or hide the sidebar"}[id]
+}),
+	zeropoint.ShortcutHelp{Group: "Lists and trees", Label: "Move", Keys: "↑+↓"},
+	zeropoint.ShortcutHelp{Group: "Lists and trees", Label: "Open a folder, or go in", Key: zeropoint.KeyRight},
+	zeropoint.ShortcutHelp{Group: "Lists and trees", Label: "Close a folder, or go up", Key: zeropoint.KeyLeft},
+	zeropoint.ShortcutHelp{Group: "Lists and trees", Label: "Context menu", Key: zeropoint.KeyF10, Mods: zeropoint.ModShift},
+	zeropoint.ShortcutHelp{Group: "Fields", Label: "Accept a suggestion", Key: zeropoint.KeyTab},
+	zeropoint.ShortcutHelp{Group: "Fields", Label: "Remove the last tag", Key: zeropoint.KeyBackspace},
+	zeropoint.ShortcutHelp{Group: "Fields", Label: "Close what's open", Key: zeropoint.KeyEscape},
+)
+
+// initials is a round badge of someone's initials.
+func initials(s string, size float32) *zeropoint.El {
+	return zeropoint.Row(zeropoint.Text(s).Size(size * 0.42).Bold().Fg(zeropoint.Hex("#ffffff"))).
+		W(zeropoint.Px(size)).H(zeropoint.Px(size)).Radius(size / 2).Bg(zeropoint.Hex("#8957e5")).
+		Justify(zeropoint.Center).Align(zeropoint.Center).Shrink(0)
+}
+
+// galleryHelp is the hover card, cheat sheet and coachmark section.
+func galleryHelp(s *state) *zeropoint.El {
+	g := &s.gal
+	user := zeropoint.Row(initials("AL", 20), zeropoint.Text("@ada").Fg(t.Accent)).
+		ID("gal.ada").Gap(6).Align(zeropoint.Center).Padding(4, 8).Radius(6).Bg(t.Raise(t.Surface, 0.03)).
+		HoverCard(func() *zeropoint.El {
+			return zeropoint.HoverCardPanel(t,
+				zeropoint.Row(initials("AL", 40), zeropoint.Col(
+					zeropoint.Text("Ada Lovelace").Bold(), zeropoint.Text("@ada · London").Size(12).Fg(t.TextDim)).Gap(2)).Gap(10).Align(zeropoint.Center),
+				zeropoint.Text("Wrote the first program, for an engine not yet built.").Fg(t.TextDim).MaxW(zeropoint.Px(260)),
+				zeropoint.Row(zeropoint.PrimaryButton(t, "gal.ada.follow", "Follow"), zeropoint.Button(t, "gal.ada.msg", "Message")).Gap(6),
+			)
+		})
+	keys := zeropoint.Button(t, "gal.keys.open", "Keyboard shortcuts")
+	tour := zeropoint.Button(t, "gal.tour.start", "Take the tour")
+	steps := []zeropoint.CoachSpec{
+		{Title: "People", Text: "Rest the pointer on someone for their card; you can move into it to follow them."},
+		{Title: "Shortcuts", Text: "Every shortcut, grouped and searchable."},
+		{Title: "That's it", Text: "Start the tour again from here.", Side: zeropoint.SideAbove},
+	}
+	if g.tour >= 0 && g.tour < len(steps) {
+		c := steps[g.tour]
+		c.ID, c.Step, c.Steps = "gal.tour", g.tour, len(steps)
+		zeropoint.Coachmark(t, []*zeropoint.El{user, keys, tour}[g.tour], c)
+	}
+	return zeropoint.Row(user, keys, tour).Gap(10).Align(zeropoint.Center)
+}
+
+func galleryPage(s *state) *zeropoint.El {
 	g := &s.gal
 	cards := zeropoint.Row().Gap(12).Wrap()
 	for i := range 3 {
@@ -150,6 +209,9 @@ func gallery(s *state) *zeropoint.El {
 		),
 		gallerySection("Breadcrumb", "Click a place to go up to it; past four, the middle ones are under …",
 			zeropoint.Breadcrumb(t, "gal.path", g.path, 4),
+		),
+		gallerySection("Hover card, shortcuts and coachmarks", "Rest the pointer on @ada. The tour rings each in turn.",
+			galleryHelp(s),
 		),
 		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
 			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
@@ -275,6 +337,8 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 		return true
 	case zeropoint.TextChanged:
 		switch e.ID {
+		case "gal.keys.search":
+			g.keysQ = e.Text
 		case "gal.tags.text":
 			g.tagText = e.Text
 		case "gal.host":
@@ -296,6 +360,26 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			return true
 		}
 	case zeropoint.Click:
+		switch e.ID {
+		case "gal.keys.open":
+			g.keys, g.keysQ = true, ""
+			return true
+		case "gal.keys", "gal.keys.close":
+			g.keys = false
+			return true
+		case "gal.tour.start":
+			g.tour = 0
+			return true
+		case "gal.tour.next":
+			g.tour++
+			return true
+		case "gal.tour.back":
+			g.tour--
+			return true
+		case "gal.tour.done":
+			g.tour = -1
+			return true
+		}
 		if e.ID == "gal.load" {
 			g.loading = !g.loading
 			return true

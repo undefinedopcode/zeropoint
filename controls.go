@@ -617,6 +617,9 @@ func (n *node) syncControl(e *El) {
 	if e.ctxMenu != nil || n.ctxEl != nil {
 		n.syncContextMenu(e)
 	}
+	if e.hoverCard != nil || n.hcEl != nil {
+		n.syncHoverCard(e)
+	}
 	if e.combo != nil {
 		text := ""
 		if n.edit != nil {
@@ -663,6 +666,10 @@ func menuOptions(menu *node) []*node {
 // dismissSelect closes a Select's menu or a context menu in place of
 // sending Dismiss; it reports whether a was one.
 func (w *Window) dismissSelect(a *node) bool {
+	if a.hcOpen { // a hover card
+		w.closeHoverCard(a)
+		return true
+	}
 	if a.comboOpen { // a Combobox's suggestions
 		w.setComboOpen(a, false)
 		return true

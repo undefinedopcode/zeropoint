@@ -178,6 +178,7 @@ func (w *Window) setHover(path []*node) {
 	w.hoverPath = path
 	w.styleDirty = true
 	w.updateTooltip()
+	w.updateHoverCard(time.Now())
 }
 
 func interactive(n *node) bool {

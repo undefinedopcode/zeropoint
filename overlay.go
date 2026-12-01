@@ -197,6 +197,7 @@ func (w *Window) contentBounds(scale float32) render.Rect {
 // painted this frame (c.anchors, in paint order; popovers inside
 // popovers add to it as they paint), then the tooltip.
 func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
+	w.updateHoverCard(now) // one due opens or closes next frame
 	bounds := w.contentBounds(c.scale)
 	w.overlays = w.overlays[:0]
 	for i := 0; i < len(c.anchors); i++ {
@@ -339,6 +340,10 @@ func (w *Window) popoverKey(k Key, mods Mods) bool {
 	a := open[len(open)-1]
 	switch k {
 	case KeyEscape:
+		if c := a.el.popover; c != nil && c.cancel != "" { // a coachmark: its own
+			w.emit(Click{ID: c.cancel, Button: ButtonLeft, Count: 1})
+			return true
+		}
 		if !w.dismissSelect(a) {
 			w.emit(Dismiss{ID: a.el.id})
 		}
@@ -389,6 +394,9 @@ type tooltipState struct {
 func (w *Window) updateTooltip() {
 	var a *node
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
+		if w.hoverPath[i].el.hoverCard != nil {
+			break // its card stands in for a tooltip
+		}
 		if w.hoverPath[i].el.tooltip != "" {
 			a = w.hoverPath[i]
 			break
