@@ -176,6 +176,7 @@ type ShellOpts struct {
 	Title          string // in the toolbar
 	Toolbar        *El    // the toolbar's content, after the title
 	NoToggle       bool   // the app has its own SidebarToggle (in Toolbar, say)
+	ToggleTooltip  string // the toggle's, for the app's own shortcut (default Ctrl+\'s)
 	// Sidebar is the sidebar's header, footer and spacing.
 	Sidebar      SidebarOpts
 	TabsLeading  *El // before the tabs
@@ -241,7 +242,11 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		if o.NoToggle {
 			return nil
 		}
-		return SidebarToggle(t, s.ID, on)
+		b := SidebarToggle(t, s.ID, on)
+		if o.ToggleTooltip != "" {
+			b.Tooltip(o.ToggleTooltip)
+		}
+		return b
 	}
 	title := func() *El {
 		if o.Title == "" {
