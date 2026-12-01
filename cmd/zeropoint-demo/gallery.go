@@ -40,6 +40,10 @@ type galleryState struct {
 	procs   []demoProc
 	table   *zeropoint.Table
 	tableOn string // what the table last said
+	cal     *zeropoint.Calendar
+	due     *zeropoint.Calendar
+	hour    int
+	minute  int
 }
 
 // demoProc is a row of the demo's process table.
@@ -172,7 +176,10 @@ func demoTree() zeropoint.Tree {
 func newGalleryState() galleryState {
 	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
 		tree: demoTree(), opened: "Nothing opened yet.", combo: "Type in either field.",
-		filters: map[string]bool{"running": true}, tags: []string{"go", "wayland"}, acc: "general", path: galleryPath, tour: -1}
+		filters: map[string]bool{"running": true}, tags: []string{"go", "wayland"}, acc: "general", path: galleryPath, tour: -1,
+		cal:  &zeropoint.Calendar{ID: "gal.cal", WeekStart: zeropoint.LocaleWeekStart()},
+		due:  &zeropoint.Calendar{ID: "gal.due", WeekStart: zeropoint.LocaleWeekStart(), Min: time.Now()},
+		hour: 9, minute: 30}
 }
 
 func gallerySection(title, about string, body ...*zeropoint.El) *zeropoint.El {
@@ -203,6 +210,18 @@ var galleryKeys = append(zeropoint.HelpFor([]zeropoint.Shortcut{zeropoint.Sideba
 	zeropoint.ShortcutHelp{Group: "Fields", Label: "Remove the last tag", Key: zeropoint.KeyBackspace},
 	zeropoint.ShortcutHelp{Group: "Fields", Label: "Close what's open", Key: zeropoint.KeyEscape},
 )
+
+// galleryWhen says what the date fields hold.
+func galleryWhen(g *galleryState) string {
+	s := "Nothing picked yet."
+	if !g.cal.Value.IsZero() {
+		s = "Picked " + g.cal.Value.Format("Monday 2 January") + "."
+	}
+	if !g.due.Value.IsZero() {
+		s += fmt.Sprintf(" Due %s at %02d:%02d.", g.due.Value.Format("2 Jan"), g.hour, g.minute)
+	}
+	return s
+}
 
 // initials is a round badge of someone's initials.
 func initials(s string, size float32) *zeropoint.El {
@@ -311,6 +330,16 @@ func galleryPage(s *state) *zeropoint.El {
 		gallerySection("Data table", "Sort, resize, pick with Ctrl and Shift; only the rows in view are built.",
 			galleryTable(s),
 		),
+		gallerySection("Date and time", "A month, a field that opens one (only days from today), and a time: arrows, typing or the wheel.",
+			zeropoint.Row(
+				zeropoint.CalendarView(t, g.cal),
+				zeropoint.Col(
+					zeropoint.DatePicker(t, g.due, "", "Due date"),
+					zeropoint.TimeInput(t, "gal.at", g.hour, g.minute, 5),
+					zeropoint.Text(galleryWhen(g)).Fg(t.TextDim),
+				).Gap(10),
+			).Gap(24).Align(zeropoint.Start),
+		),
 		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
 			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
 			zeropoint.Text(g.opened).Fg(t.TextDim),
@@ -382,6 +411,16 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			}
 			return true
 		}
+	}
+	for _, c := range []*zeropoint.Calendar{g.cal, g.due} {
+		if e, ok := c.Event(ev); ok {
+			c.Apply(e)
+			return true
+		}
+	}
+	if e, ok := ev.(zeropoint.TimeChanged); ok && e.ID == "gal.at" {
+		g.hour, g.minute = e.Hour, e.Minute
+		return true
 	}
 	if k, ok := zeropoint.AccordionEvent("gal.acc", ev); ok {
 		g.acc = k

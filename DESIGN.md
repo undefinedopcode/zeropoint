@@ -299,6 +299,14 @@ Done:
       the pointer or keys; only the rows in view, and a dozen either
       side, are built, so 100k rows cost what 50 do; `Table.Event` and
       `Apply`, the sort itself the app's).
+      `CalendarView` and `DatePicker` (a `Calendar` the app keeps: a
+      month, today ringed, Min/Max, the week's start from the locale
+      by CLDR's table (`LocaleWeekStart`) or the app; arrows, Page
+      Up/Down and Home/End move a day, week, month, the week's ends;
+      the picker's popover takes the keyboard and closes on a pick;
+      `Calendar.Event` and `Apply`), and `TimeInput` (24-hour parts
+      that step with ↑↓ and the wheel, by a minute step, and take
+      typed digits; `TimeChanged`).
       `$ZEROPOINT_POPUPS=off` keeps popovers in the window.
       The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real

@@ -78,6 +78,8 @@ type El struct {
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	hoverCard      func() *El // HoverCard
 	table          *tableSpec // a DataTable, its body, or a row
+	cal            *calSpec   // a calendar's days
+	clock          *timeSpec  // a TimeInput's part
 	tree           *treeInfo  // a TreeView's row
 	combo          *comboSpec // a Combobox's suggestions
 	comboOf        string     // a Combobox's suggestions' list: its field
@@ -150,6 +152,9 @@ const (
 	roleTable
 	roleTableHeader
 	roleTableRow
+	roleCalendar
+	roleCalDay
+	roleTimePart
 	roleSelect
 	roleSlider
 	roleStep // a NumberInput's step button

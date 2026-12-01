@@ -720,7 +720,7 @@ func (w *Window) scroll(e platform.PointerEvent) {
 	if dx == 0 && dy == 0 {
 		return
 	}
-	if e.Source == platform.SourceWheel && dy != 0 && w.wheelNumber(dy) {
+	if e.Source == platform.SourceWheel && dy != 0 && (w.wheelNumber(dy) || w.wheelTime(dy)) {
 		return
 	}
 	if w.flung != nil { // new scrolling takes over from a kinetic one

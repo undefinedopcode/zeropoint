@@ -360,6 +360,16 @@ func (w *Window) controlClick(n *node) bool {
 		w.tokenRemove(n)
 	case roleTableHeader, roleTableRow:
 		w.tableClick(n)
+	case roleCalDay:
+		if d, err := time.ParseInLocation(dateKey, e.optValue, time.Local); err == nil {
+			if g := w.byID(e.optOf); g != nil && g.el.cal != nil {
+				d = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, g.el.cal.focus.Location())
+				w.setFocus(g)
+			}
+			w.emit(DateEvent{ID: e.optOf, Kind: DatePick, Date: d})
+		}
+	case roleTimePart:
+		w.setFocus(n)
 	case roleSwatch:
 		if p := w.pickerOf(n); p != nil {
 			h, s, v := e.color.HSV()
@@ -430,6 +440,12 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 	}
 	if e.role == roleTable { // Ctrl and Shift pick
 		return w.tableKey(f, k, mods)
+	}
+	if e.role == roleCalendar {
+		return w.calendarKey(f, k, mods)
+	}
+	if e.role == roleTimePart {
+		return w.timeKey(f, k, text, mods)
 	}
 	if mods&(ModCtrl|ModAlt|ModSuper) != 0 {
 		return false
