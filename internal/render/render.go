@@ -123,6 +123,8 @@ const (
 	KindCustom
 	// KindImage draws Images[Start].
 	KindImage
+	// KindKept draws Kepts[Start].
+	KindKept
 )
 
 // ImageSource is pixels for Images: premultiplied RGBA, rows top to
@@ -170,6 +172,22 @@ type CustomTarget struct {
 type Layer struct {
 	Rect    Rect // the area the group covers (the texture's extent)
 	Opacity float32
+	// A color matrix applied as it's composited: 1 and 1 leave it be;
+	// saturation 0 is grey, brightness 0 black.
+	Saturation, Brightness float32
+	// Keep, if not 0, keeps the layer's texture after the frame under
+	// this ID (replacing one kept before), for drawing with AddKept in
+	// later frames until it's dropped (Drop).
+	Keep uint64
+}
+
+// Kept draws a texture kept from an earlier frame (Layer.Keep) at Rect,
+// which it fills.
+type Kept struct {
+	ID      uint64
+	Rect    Rect
+	Opacity float32
+	Clip    Clip
 }
 
 // Backdrop blurs the pixels already drawn under a rounded rectangle, for
@@ -199,7 +217,10 @@ type List struct {
 	Backdrops []Backdrop
 	Customs   []Custom
 	Images    []Image
+	Kepts     []Kept
 	Batches   []Batch
+	// Drop is the kept textures (Layer.Keep IDs) to free after the frame.
+	Drop []uint64
 
 	clips []Clip
 	merge mergeState
@@ -218,7 +239,7 @@ type mergeState struct {
 // stay inside it); EndLayer composites it at opacity. It returns the
 // layer's index, for EndLayer.
 func (l *List) BeginLayer(rect Rect) int {
-	l.Layers = append(l.Layers, Layer{Rect: rect, Opacity: 1})
+	l.Layers = append(l.Layers, Layer{Rect: rect, Opacity: 1, Saturation: 1, Brightness: 1})
 	i := len(l.Layers) - 1
 	l.Batches = append(l.Batches, Batch{KindLayerBegin, i, i + 1})
 	return i
@@ -270,11 +291,25 @@ func (l *List) Bounds(m Mark) Rect {
 	for _, im := range l.Images[m.images:] {
 		add(im.Rect, im.Clip)
 	}
+	for _, k := range l.Kepts[m.kepts:] {
+		add(k.Rect, k.Clip)
+	}
 	if x0 > x1 {
 		return Rect{}
 	}
 	fx, fy := float32(math.Floor(float64(x0))), float32(math.Floor(float64(y0)))
 	return Rect{fx, fy, float32(math.Ceil(float64(x1))) - fx, float32(math.Ceil(float64(y1))) - fy}
+}
+
+// AddKept draws a texture kept from an earlier frame.
+func (l *List) AddKept(k Kept) {
+	k.Clip = l.Clip()
+	if k.Clip.Rect.Intersect(k.Rect).Empty() || k.Opacity <= 0 {
+		return
+	}
+	l.Kepts = append(l.Kepts, k)
+	i := len(l.Kepts) - 1
+	l.Batches = append(l.Batches, Batch{KindKept, i, i + 1})
 }
 
 // AddBackdrop blurs what's under b.
@@ -292,15 +327,16 @@ var NoClip = Clip{Rect: Rect{-1e6, -1e6, 2e6, 2e6}}
 func (l *List) Reset() {
 	l.Quads, l.Shadows, l.Glyphs, l.Batches = l.Quads[:0], l.Shadows[:0], l.Glyphs[:0], l.Batches[:0]
 	l.Layers, l.Backdrops, l.Customs, l.Images = l.Layers[:0], l.Backdrops[:0], l.Customs[:0], l.Images[:0]
+	l.Kepts, l.Drop = l.Kepts[:0], l.Drop[:0]
 	l.clips = l.clips[:0]
 }
 
 // Mark is a position in a list: what has been added so far.
-type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs, images int }
+type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs, images, kepts int }
 
 // Mark returns the list's current position.
 func (l *List) Mark() Mark {
-	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs), len(l.Images)}
+	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs), len(l.Images), len(l.Kepts)}
 }
 
 // ScaleSince scales everything added after m by k about (cx, cy): rects,
@@ -357,6 +393,10 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 	for i := m.customs; i < len(l.Customs); i++ {
 		sr(&l.Customs[i].Rect)
 		sc(&l.Customs[i].Clip)
+	}
+	for i := m.kepts; i < len(l.Kepts); i++ {
+		sr(&l.Kepts[i].Rect)
+		sc(&l.Kepts[i].Clip)
 	}
 	for i := m.images; i < len(l.Images); i++ {
 		im := &l.Images[i]

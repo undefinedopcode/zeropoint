@@ -200,13 +200,18 @@ type Style struct {
 	BorderAngle float32
 	// Dim darkens the element's content with DimColor (black by default)
 	// at this alpha, over its children.
-	Dim        float32
-	DimColor   Color
-	Shadows    []Shadow
-	Opacity    float32 // 1 is opaque; elements start at 1
-	TranslateX float32 // offsets from the laid-out position
-	TranslateY float32
-	Scale      float32 // drawn scaled about the centre; 1 is natural size
+	Dim      float32
+	DimColor Color
+	// Saturation and Brightness change the element and its content's
+	// colors, 1 as they are (Saturation 0 is grey). Anything else draws it
+	// in an offscreen layer every frame it changes: a full pass, so use
+	// them where it's worth it.
+	Saturation, Brightness float32
+	Shadows                []Shadow
+	Opacity                float32 // 1 is opaque; elements start at 1
+	TranslateX             float32 // offsets from the laid-out position
+	TranslateY             float32
+	Scale                  float32 // drawn scaled about the centre; 1 is natural size
 	// BackdropBlur blurs what's behind the element (by this standard
 	// deviation, logical pixels), for frosted translucent surfaces.
 	BackdropBlur float32
@@ -240,7 +245,9 @@ type Style struct {
 	LayoutTransition time.Duration
 }
 
-func newStyle() Style { return Style{Shrink: 1, Opacity: 1, Scale: 1, Align: Stretch} }
+func newStyle() Style {
+	return Style{Shrink: 1, Opacity: 1, Scale: 1, Align: Stretch, Saturation: 1, Brightness: 1}
+}
 
 func align(a Alignment) layout.Align {
 	switch a {

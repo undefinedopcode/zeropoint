@@ -155,7 +155,7 @@ static void gp_blur(GLuint prog, GLuint src, GLuint dst, int w, int h, int dx, i
 
 // gp_image binds tex (tw x th) for the image pipeline, its used region
 // starting at (ox, oy), its rows top first if top_down.
-static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy, int top_down) {
+static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy, int top_down, float sat, float bright) {
 	glUseProgram(prog);
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, tex);
@@ -163,6 +163,7 @@ static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy
 	glUniform2f(glGetUniformLocation(prog, "uTexSize"), (float)tw, (float)th);
 	glUniform2f(glGetUniformLocation(prog, "uTexOrigin"), ox, oy);
 	glUniform1f(glGetUniformLocation(prog, "uTopDown"), top_down ? 1.0f : 0.0f);
+	glUniform2f(glGetUniformLocation(prog, "uColor"), sat, bright);
 	glActiveTexture(GL_TEXTURE0);
 }
 
@@ -270,6 +271,7 @@ type Renderer struct {
 	image               pipeline
 	blur                C.GLuint
 	targets             []*rtarget
+	kept                map[uint64]keptTex // Layer.Keep: textures kept between frames
 	frame               int
 	atlasTex            C.GLuint
 	channelLoc          C.GLint
@@ -322,7 +324,7 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 		im.Opacity, clip.Radius, sr.W, sr.H,
 		dst.X, dst.Y, dst.W, dst.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
-	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), C.float(sr.X), C.float(sr.Y), 1)
+	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), C.float(sr.X), C.float(sr.Y), 1, 1, 1)
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
 }
 
@@ -426,7 +428,8 @@ type rtarget struct {
 	fbo, tex C.GLuint
 	w, h     int // texture size (a bucket: drawing uses its bottom left)
 	busy     bool
-	last     int // frame it was last used
+	kept     bool // held between frames (Layer.Keep): not free
+	last     int  // frame it was last used
 }
 
 // target is where batches are drawn: the window or a layer.
@@ -444,7 +447,7 @@ func (r *Renderer) get(w, h int) *rtarget {
 	const bucket = 128
 	bw, bh := (w+bucket-1)/bucket*bucket, (h+bucket-1)/bucket*bucket
 	for _, t := range r.targets {
-		if !t.busy && t.w == bw && t.h == bh {
+		if !t.busy && !t.kept && t.w == bw && t.h == bh {
 			t.busy, t.last = true, r.frame
 			return t
 		}
@@ -458,11 +461,48 @@ func (r *Renderer) get(w, h int) *rtarget {
 	return t
 }
 
+// keptTex is a layer's texture kept between frames, and the area it
+// covered.
+type keptTex struct {
+	rt   *rtarget
+	rect render.Rect
+}
+
+// keep holds on to t under id (freeing what id held before).
+func (r *Renderer) keep(id uint64, t *rtarget, rect render.Rect) {
+	if r.kept == nil {
+		r.kept = map[uint64]keptTex{}
+	}
+	if old, ok := r.kept[id]; ok && old.rt != t {
+		old.rt.kept = false
+	}
+	t.kept, t.busy = true, false
+	r.kept[id] = keptTex{t, rect}
+}
+
+// drop frees kept textures, back to the pool.
+func (r *Renderer) drop(ids []uint64) {
+	for _, id := range ids {
+		if k, ok := r.kept[id]; ok {
+			k.rt.kept = false
+			delete(r.kept, id)
+		}
+	}
+}
+
+// Finish waits for the GPU to finish drawing (for timing frames).
+func (r *Renderer) Finish() { C.glFinish() }
+
 // trim frees targets unused for a while.
 func (r *Renderer) trim() {
 	keep := r.targets[:0]
 	for _, t := range r.targets {
 		t.busy = false
+		if t.kept {
+			t.last = r.frame
+			keep = append(keep, t)
+			continue
+		}
 		if r.frame-t.last > 120 {
 			C.gp_delete_target(t.fbo, t.tex)
 			continue
@@ -476,6 +516,12 @@ func (r *Renderer) trim() {
 // drawImage draws texture t, which holds the window region src (scaled
 // to used), into dst masked by radii and clip.
 func (r *Renderer) drawImage(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity float32) {
+	r.drawImageColor(cur, t, dst, src, used, radii, clip, opacity, 1, 1)
+}
+
+// drawImageColor is drawImage through a color matrix: saturation and
+// brightness.
+func (r *Renderer) drawImageColor(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32) {
 	p := &r.image
 	p.data = append(p.data[:0],
 		dst.X, dst.Y, dst.W, dst.H,
@@ -484,7 +530,7 @@ func (r *Renderer) drawImage(cur target, t *rtarget, dst, src render.Rect, used 
 		opacity, clip.Radius, used[0], used[1],
 		src.X, src.Y, src.W, src.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
-	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0)
+	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0, C.float(sat), C.float(bright))
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
 }
 
@@ -603,6 +649,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	r.frame++
 	defer r.trim()
 	defer r.dropImages()
+	defer r.drop(l.Drop)
 	C.gp_begin(C.int(w), C.int(h))
 	for _, p := range []*pipeline{&r.quad, &r.shadow, &r.glyph} {
 		if len(p.data) > 0 {
@@ -629,6 +676,11 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 				continue
 			}
 			C.gp_bind(t.fbo, C.int(lw), C.int(lh), 1)
+			if r.atlasTex != 0 {
+				// A new target's texture was bound making it, on the
+				// atlas's unit: glyphs would sample it.
+				C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+			}
 			stack = append(stack, target{fbo: t.fbo, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, rt: t})
 			continue
 		case render.KindLayerEnd:
@@ -639,10 +691,25 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 			parent := stack[len(stack)-1]
 			ly := l.Layers[b.Start]
 			C.gp_bind(parent.fbo, C.int(parent.w), C.int(parent.h), 0)
-			r.drawImage(parent, cur.rt, ly.Rect, ly.Rect, [2]float32{ly.Rect.W, ly.Rect.H}, render.Radii{}, render.NoClip, ly.Opacity)
-			cur.rt.busy = false
+			r.drawImageColor(parent, cur.rt, ly.Rect, ly.Rect, [2]float32{ly.Rect.W, ly.Rect.H}, render.Radii{}, render.NoClip,
+				ly.Opacity, ly.Saturation, ly.Brightness)
+			if ly.Keep != 0 {
+				r.keep(ly.Keep, cur.rt, ly.Rect)
+			} else {
+				cur.rt.busy = false
+			}
 			if r.atlasTex != 0 {
 				C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+			}
+			continue
+		case render.KindKept:
+			if k, ok := r.kept[l.Kepts[b.Start].ID]; ok && !cur.skip {
+				d := l.Kepts[b.Start]
+				r.drawImage(cur, k.rt, d.Rect, render.Rect{X: d.Rect.X, Y: d.Rect.Y, W: d.Rect.W, H: d.Rect.H},
+					[2]float32{k.rect.W, k.rect.H}, render.Radii{}, d.Clip, d.Opacity)
+				if r.atlasTex != 0 {
+					C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+				}
 			}
 			continue
 		case render.KindBackdrop:

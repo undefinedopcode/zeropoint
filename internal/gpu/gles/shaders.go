@@ -294,6 +294,7 @@ uniform sampler2D uImage;
 uniform vec2 uTexSize;
 uniform vec2 uTexOrigin; // where the used region starts, in texels
 uniform float uTopDown;  // rows stored top first (uploads), not GL's bottom first (layers)
+uniform vec2 uColor;     // saturation, brightness (1, 1: as it is)
 in vec2 vPos;
 flat in vec4 vRect, vRadii, vClip, vParams, vSrc;
 out vec4 fragColor;
@@ -303,6 +304,12 @@ void main() {
 	float ly = uTopDown > 0.5 ? local.y : vSrc.w - local.y;
 	vec2 t = vec2(local.x, ly) * vParams.zw / vSrc.zw + uTexOrigin;
 	vec4 c = texture(uImage, t / uTexSize);
+	if (uColor != vec2(1.0)) {
+		// Linear in the color, so it works on premultiplied pixels.
+		float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+		c.rgb = min(mix(vec3(luma), c.rgb, uColor.x) * uColor.y, vec3(c.a));
+		c.rgb = max(c.rgb, vec3(0.0));
+	}
 	vec2 half_ = vRect.zw * 0.5;
 	vec2 p = vPos - vRect.xy - half_;
 	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);

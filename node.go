@@ -48,6 +48,8 @@ type node struct {
 	opacity        floatAnim
 	shadows        shadowAnim
 	bw, dim        floatAnim    // the border's drawn width, Dim
+	sat, bright    floatAnim    // Saturation, Brightness
+	xf             crossfade    // Crossfade (crossfade.go)
 	radius         [4]floatAnim // as drawn
 	effectRuns     []fxRun      // its Effects (effects.go)
 	tx, ty         floatAnim
@@ -152,6 +154,7 @@ func reconcile(old *node, e *El) *node {
 		k.leaving = true
 		kids = slices.Insert(kids, min(i, len(kids)), k)
 	}
+	n.noteCrossfade(e, live, kids)
 	n.kids = kids
 	if e.popover != nil {
 		n.pop = reconcile(n.pop, e.popover)
@@ -285,6 +288,9 @@ type frameCtx struct {
 	reduced bool
 	// The toasts painted, for their timeouts.
 	toasts []*node
+	// ghost: painting content that has left (a Crossfade's last frame):
+	// draw only, report nothing.
+	ghost bool
 
 	rootIn   inherited // what the window's root inherits: overlays start from it
 	relayout bool      // styles changed this frame: overlays need new layouts
@@ -367,6 +373,8 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.shadows.target(e.Shadows, 0, c.now)
 		n.bw.target(e.BorderWidth, 0, c.now)
 		n.dim.target(e.Dim, 0, c.now)
+		n.sat.target(e.Saturation, 0, c.now)
+		n.bright.target(e.Brightness, 0, c.now)
 		for i := range n.radius {
 			n.radius[i].target(e.Radius[i], 0, c.now)
 		}
@@ -380,11 +388,16 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.grow.target(e.Grow, 0, c.now)
 	}
 	n.startEffects(c, n.fresh)
+	if n.xf.old != nil && (c.effectsStrength() == 0 || c.reduced) {
+		n.xf.old = nil // no crossfade
+	}
 	n.fresh = false
 	n.bg.target(s.Background, s.Transition, c.now)
 	n.shadows.target(s.Shadows, s.Transition, c.now)
 	n.bw.target(s.BorderWidth, s.Transition, c.now)
 	n.dim.target(s.Dim, s.Transition, c.now)
+	n.sat.target(s.Saturation, s.Transition, c.now)
+	n.bright.target(s.Brightness, s.Transition, c.now)
 	for i := range n.radius {
 		n.radius[i].target(s.Radius[i], s.Transition, c.now)
 	}
@@ -465,6 +478,9 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 	running = n.shadows.step(now) || running
 	running = n.bw.step(now) || running
 	running = n.dim.step(now) || running
+	running = n.sat.step(now) || running
+	running = n.bright.step(now) || running
+	running = n.xf.running(now) || running
 	for i := range n.radius {
 		running = n.radius[i].step(now) || running
 	}
@@ -684,10 +700,10 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if n.style.Hidden {
 		return
 	}
-	if m := n.el.toast; m != nil && m.root && !n.leaving {
+	if m := n.el.toast; m != nil && m.root && !n.leaving && !c.ghost {
 		c.toasts = append(c.toasts, n)
 	}
-	if n.el.reportSize && n.el.id != "" && c.win != nil {
+	if n.el.reportSize && n.el.id != "" && c.win != nil && !c.ghost {
 		if size := [2]float32{lay.W / sc, lay.H / sc}; size != n.sized {
 			n.sized = size
 			c.win.emit(Sized{ID: n.el.id, W: size[0], H: size[1]})
@@ -714,7 +730,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	// limit of its members' backdrop blurs.)
 	layer := -1
 	var layerMark render.Mark
-	if n.opacity.cur < 1 && len(n.kids) > 0 {
+	colored := n.sat.init && (n.sat.cur != 1 || n.bright.cur != 1)
+	if n.opacity.cur < 1 && len(n.kids) > 0 || colored {
 		layer = l.BeginLayer(render.Rect{})
 		layerMark = l.Mark()
 		op = 1
@@ -815,6 +832,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		n.measureScroll(r, sc)
 		kx, ky = r.X-float32(math.Round(float64(n.sx.cur))), r.Y-float32(math.Round(float64(n.sy.cur)))
 	}
+	kidsLayer, kidsMark, kidsOp := n.xf.begin(l, c, r, kx, ky, op)
 	var lifted *node
 	for _, k := range n.kids {
 		if k.lifted {
@@ -825,6 +843,10 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	if lifted != nil {
 		lifted.paint(l, c, kx, ky, op)
+	}
+	if kidsLayer >= 0 {
+		l.Layers[kidsLayer].Rect = l.Bounds(kidsMark)
+		l.EndLayer(kidsLayer, kidsOp)
 	}
 	if n.el.role == roleScroll {
 		n.paintEdgeFades(l, c, r, op)
@@ -843,6 +865,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	n.paintEffects(l, c, r, op, fxOver)
 	if layer >= 0 {
 		l.Layers[layer].Rect = l.Bounds(layerMark)
+		if colored {
+			l.Layers[layer].Saturation, l.Layers[layer].Brightness = max(0, n.sat.cur), max(0, n.bright.cur)
+		}
 		l.EndLayer(layer, opacity*n.opacity.cur)
 	}
 }

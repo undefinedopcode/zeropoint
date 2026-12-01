@@ -45,6 +45,7 @@ type El struct {
 	exit                             []func(*Style)
 	toast                            *toastMark // part of a Toaster's toast
 	effects                          []elEffect // Effect
+	crossfade                        time.Duration
 	animateLayout                    time.Duration
 	kids                             []*El
 
@@ -418,5 +419,19 @@ func (e *El) BorderGradient(angle float32, stops ...Color) *El {
 // Dim darkens the element's content (over its children) by v, 0 to 1;
 // with Transition, it fades.
 func (e *El) Dim(v float32) *El { e.style.Dim = v; return e }
+
+// Saturation sets the element's color saturation (0 grey, 1 as it is,
+// more vivid above); animated with Transition. Not 1, it costs a layer.
+func (e *El) Saturation(v float32) *El { e.style.Saturation = v; return e }
+
+// Brightness scales the element's colors (0 black, 1 as they are);
+// animated with Transition. Not 1, it costs a layer.
+func (e *El) Brightness(v float32) *El { e.style.Brightness = v; return e }
+
+// Crossfade fades between this container's content when it changes:
+// when its first child's Key changes, the old content's last frame is
+// kept as a texture and the new fades in over it for d, then the texture
+// is freed. Nothing is kept between changes.
+func (e *El) Crossfade(d time.Duration) *El { e.crossfade = d; return e }
 
 func (e *El) Shadow(s Shadow) *El { e.style.Shadows = append(e.style.Shadows, s); return e }

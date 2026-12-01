@@ -641,12 +641,12 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		ts.invalidate()
 	}
 	focused := n.focused && c.win != nil && c.win.windowFocused
-	if focused != ts.focused {
+	if focused != ts.focused && !c.ghost {
 		ts.focused = focused
 		ts.eng.Focus(focused)
 	}
 	sc := &ts.screen
-	if resync || !ts.synced {
+	if (resync || !ts.synced) && !c.ghost { // a ghost draws what it last had
 		n.syncTerminal(c)
 	}
 	ts.synced = false

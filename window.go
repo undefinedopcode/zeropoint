@@ -44,6 +44,7 @@ const (
 // goroutine.
 type Window struct {
 	effects       EffectsLevel // SetEffects
+	timing        frameTimes   // $ZEROPOINT_FRAMETIME
 	reducedMotion bool         // SetReducedMotion
 	app           *App
 	opts          WindowOptions
@@ -600,7 +601,8 @@ func scaleOf(f platform.Frame) float32 {
 
 func (w *Window) render() error {
 	a := w.app
-	f := w.paintFrame(time.Now())
+	t0 := time.Now()
+	f := w.paintFrame(t0)
 	if err := w.native.Prepare(f); err != nil {
 		return err
 	}
@@ -611,6 +613,10 @@ func (w *Window) render() error {
 		}
 	}
 	a.renderer.Draw(&w.list, &a.text.Atlas, f.BufferW, f.BufferH)
+	if frameTiming {
+		a.renderer.Finish()
+		w.timing.add(time.Since(t0))
+	}
 	w.capture(f.BufferW, f.BufferH, scaleOf(f), a.renderer.ReadPixels)
 	if err := w.native.Present(); err != nil {
 		return err
