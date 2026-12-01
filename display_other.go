@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package zeropoint
 
@@ -9,8 +9,8 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
 
-// openDisplay connects to the windowing system: none yet here (Cocoa and
-// Win32 backends are to come).
+// openDisplay connects to the windowing system: none yet here (a Win32
+// backend is to come).
 func openDisplay() (platform.Display, error) {
 	return nil, errors.New("zeropoint: no windowing backend for " + runtime.GOOS + " yet")
 }

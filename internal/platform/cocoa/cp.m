@@ -1,0 +1,556 @@
+// cp.m: zeropoint's Cocoa shim (see cp.h). Manual reference counting.
+
+#ifndef GL_SILENCE_DEPRECATION
+#define GL_SILENCE_DEPRECATION
+#endif
+#import <Cocoa/Cocoa.h>
+#import <OpenGL/gl3.h>
+#include <stdlib.h>
+#include <string.h>
+#include "cp.h"
+
+// ------------------------------------------------------------ the queue --
+
+static cp_event *queue;
+static int queue_len, queue_cap, queue_head;
+
+static cp_event *push(int type, uintptr_t window) {
+	if (queue_len == queue_cap) {
+		queue_cap = queue_cap ? queue_cap * 2 : 64;
+		queue = realloc(queue, queue_cap * sizeof *queue);
+	}
+	cp_event *ev = &queue[queue_len++];
+	memset(ev, 0, sizeof *ev);
+	ev->type = type, ev->window = window;
+	return ev;
+}
+
+int cp_next_event(cp_event *ev) {
+	if (queue_head == queue_len) {
+		queue_head = queue_len = 0;
+		return 0;
+	}
+	*ev = queue[queue_head++];
+	return 1;
+}
+
+// ----------------------------------------------------------------- keys --
+
+// Mac virtual key codes (Carbon's kVK_*) to evdev codes and, for keys that
+// type no text, X keysyms.
+typedef struct {
+	uint16_t evdev;
+	uint32_t keysym;
+} keymap;
+
+static const keymap keys[128] = {
+	[0x00] = {30}, [0x01] = {31}, [0x02] = {32}, [0x03] = {33}, [0x04] = {35}, [0x05] = {34},
+	[0x06] = {44}, [0x07] = {45}, [0x08] = {46}, [0x09] = {47}, [0x0A] = {86}, [0x0B] = {48},
+	[0x0C] = {16}, [0x0D] = {17}, [0x0E] = {18}, [0x0F] = {19}, [0x10] = {21}, [0x11] = {20},
+	[0x12] = {2}, [0x13] = {3}, [0x14] = {4}, [0x15] = {5}, [0x16] = {7}, [0x17] = {6},
+	[0x18] = {13}, [0x19] = {10}, [0x1A] = {8}, [0x1B] = {12}, [0x1C] = {9}, [0x1D] = {11},
+	[0x1E] = {27}, [0x1F] = {24}, [0x20] = {22}, [0x21] = {26}, [0x22] = {23}, [0x23] = {25},
+	[0x24] = {28, 0xff0d},  // Return
+	[0x25] = {38}, [0x26] = {36}, [0x27] = {40}, [0x28] = {37}, [0x29] = {39}, [0x2A] = {43},
+	[0x2B] = {51}, [0x2C] = {53}, [0x2D] = {49}, [0x2E] = {50}, [0x2F] = {52},
+	[0x30] = {15, 0xff09},  // Tab
+	[0x31] = {57},          // Space
+	[0x32] = {41},          // `
+	[0x33] = {14, 0xff08},  // Delete (backspace)
+	[0x35] = {1, 0xff1b},   // Escape
+	[0x36] = {126, 0xffec}, // right Command: Super_R
+	[0x37] = {125, 0xffeb}, // Command: Super_L
+	[0x38] = {42, 0xffe1},  // Shift_L
+	[0x39] = {58, 0xffe5},  // Caps_Lock
+	[0x3A] = {56, 0xffe9},  // Option: Alt_L
+	[0x3B] = {29, 0xffe3},  // Control_L
+	[0x3C] = {54, 0xffe2},  // Shift_R
+	[0x3D] = {100, 0xffea}, // Alt_R
+	[0x3E] = {97, 0xffe4},  // Control_R
+	[0x40] = {187, 0xffce}, // F17
+	[0x41] = {83, 0xffae},  // KP_Decimal
+	[0x43] = {55, 0xffaa},  // KP_Multiply
+	[0x45] = {78, 0xffab},  // KP_Add
+	[0x47] = {69, 0xff7f},  // Clear: Num_Lock
+	[0x4B] = {98, 0xffaf},  // KP_Divide
+	[0x4C] = {96, 0xff8d},  // KP_Enter
+	[0x4E] = {74, 0xffad},  // KP_Subtract
+	[0x4F] = {188, 0xffcf}, // F18
+	[0x50] = {189, 0xffd0}, // F19
+	[0x51] = {117, 0xffbd}, // KP_Equal
+	[0x52] = {82, 0xffb0}, [0x53] = {79, 0xffb1}, [0x54] = {80, 0xffb2}, [0x55] = {81, 0xffb3},
+	[0x56] = {75, 0xffb4}, [0x57] = {76, 0xffb5}, [0x58] = {77, 0xffb6}, [0x59] = {71, 0xffb7},
+	[0x5A] = {190, 0xffd1}, // F20
+	[0x5B] = {72, 0xffb8}, [0x5C] = {73, 0xffb9},
+	[0x60] = {63, 0xffc2}, // F5
+	[0x61] = {64, 0xffc3}, // F6
+	[0x62] = {65, 0xffc4}, // F7
+	[0x63] = {61, 0xffc0}, // F3
+	[0x64] = {66, 0xffc5}, // F8
+	[0x65] = {67, 0xffc6}, // F9
+	[0x67] = {87, 0xffc8}, // F11
+	[0x69] = {183, 0xffca}, // F13
+	[0x6A] = {186, 0xffcd}, // F16
+	[0x6B] = {184, 0xffcb}, // F14
+	[0x6D] = {68, 0xffc7}, // F10
+	[0x6E] = {127, 0xff67}, // the context-menu key: Menu
+	[0x6F] = {88, 0xffc9}, // F12
+	[0x71] = {185, 0xffcc}, // F15
+	[0x72] = {110, 0xff63}, // Help: Insert
+	[0x73] = {102, 0xff50}, // Home
+	[0x74] = {104, 0xff55}, // Page_Up
+	[0x75] = {111, 0xffff}, // forward Delete
+	[0x76] = {62, 0xffc1}, // F4
+	[0x77] = {107, 0xff57}, // End
+	[0x78] = {60, 0xffbf}, // F2
+	[0x79] = {109, 0xff56}, // Page_Down
+	[0x7A] = {59, 0xffbe}, // F1
+	[0x7B] = {105, 0xff51}, // Left
+	[0x7C] = {106, 0xff53}, // Right
+	[0x7D] = {108, 0xff54}, // Down
+	[0x7E] = {103, 0xff52}, // Up
+};
+
+// keysym_of is the X keysym for a character: Latin-1 as itself, the rest
+// as Unicode keysyms.
+static uint32_t keysym_of(NSString *s) {
+	if (s.length == 0) return 0;
+	uint32_t c = [s characterAtIndex:0];
+	if (CFStringIsSurrogateHighCharacter(c) && s.length > 1)
+		c = CFStringGetLongCharacterForSurrogatePair(c, [s characterAtIndex:1]);
+	if (c >= 0xF700 && c <= 0xF8FF) return 0; // AppKit's function keys
+	if (c == 0x7f || c < 0x20) return 0;
+	if (c < 0x100) return c;
+	return 0x01000000 | c;
+}
+
+static uint32_t mods_of(NSEventModifierFlags f) {
+	uint32_t m = 0;
+	if (f & NSEventModifierFlagShift) m |= CP_MOD_SHIFT;
+	if (f & NSEventModifierFlagControl) m |= CP_MOD_CTRL;
+	if (f & NSEventModifierFlagOption) m |= CP_MOD_ALT;
+	if (f & NSEventModifierFlagCommand) m |= CP_MOD_SUPER;
+	return m;
+}
+
+uint32_t cp_mods(void) { return mods_of([NSEvent modifierFlags]); }
+
+// ------------------------------------------------------------- windows --
+
+struct cp_window {
+	uintptr_t id;
+	NSWindow *win;
+	id view;
+	NSOpenGLContext *gl;
+	int shown;
+	uint32_t serial;
+	int buf_w, buf_h;
+	NSCursor *cursor;
+};
+
+static uint32_t window_state(cp_window *w) {
+	uint32_t s = 0;
+	if (w->win.isKeyWindow) s |= CP_STATE_ACTIVATED;
+	if (w->win.styleMask & NSWindowStyleMaskFullScreen) s |= CP_STATE_FULLSCREEN;
+	else if (w->win.isZoomed) s |= CP_STATE_MAXIMIZED;
+	if (w->win.inLiveResize) s |= CP_STATE_RESIZING;
+	return s;
+}
+
+static void configure(cp_window *w) {
+	NSRect r = [w->win contentRectForFrameRect:w->win.frame];
+	cp_event *ev = push(CP_EV_CONFIGURE, w->id);
+	ev->i0 = (int)r.size.width, ev->i1 = (int)r.size.height;
+	ev->u0 = ++w->serial;
+	ev->u1 = window_state(w);
+}
+
+static NSCursor *cursor_of(int c) {
+	switch (c) {
+	case 1: return [NSCursor pointingHandCursor];
+	case 2: return [NSCursor IBeamCursor];
+	case 3: return [NSCursor openHandCursor];
+	case 4: case 5: case 13: return [NSCursor resizeUpDownCursor];
+	case 6: case 7: case 12: return [NSCursor resizeLeftRightCursor];
+	default: return [NSCursor arrowCursor];
+	}
+}
+
+@interface CPView : NSView <NSWindowDelegate> {
+@public
+	cp_window *w;
+	NSTrackingArea *tracking;
+	NSEvent *lastDown;
+}
+@end
+
+@implementation CPView
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+- (BOOL)isOpaque { return YES; }
+
+- (void)updateTrackingAreas {
+	if (tracking) {
+		[self removeTrackingArea:tracking];
+		[tracking release];
+	}
+	tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+	                                        options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
+	                                                NSTrackingActiveAlways | NSTrackingInVisibleRect |
+	                                                NSTrackingCursorUpdate
+	                                          owner:self
+	                                       userInfo:nil];
+	[self addTrackingArea:tracking];
+	[super updateTrackingAreas];
+}
+
+- (NSPoint)at:(NSEvent *)e { return [self convertPoint:e.locationInWindow fromView:nil]; }
+
+- (void)pointer:(int)type event:(NSEvent *)e {
+	NSPoint p = [self at:e];
+	cp_event *ev = push(type, w->id);
+	ev->d0 = p.x, ev->d1 = p.y;
+}
+
+- (void)button:(uint32_t)code pressed:(int)pressed event:(NSEvent *)e {
+	[self pointer:CP_EV_POINTER_MOTION event:e];
+	cp_event *ev = push(CP_EV_POINTER_BUTTON, w->id);
+	ev->u0 = code, ev->i0 = pressed;
+	if (pressed) {
+		[lastDown release];
+		lastDown = [e retain];
+	}
+}
+
+- (void)mouseEntered:(NSEvent *)e {
+	[self pointer:CP_EV_POINTER_ENTER event:e];
+	[w->cursor set];
+}
+- (void)mouseExited:(NSEvent *)e { push(CP_EV_POINTER_LEAVE, w->id); }
+- (void)cursorUpdate:(NSEvent *)e { [w->cursor set]; }
+- (void)mouseMoved:(NSEvent *)e { [self pointer:CP_EV_POINTER_MOTION event:e]; }
+- (void)mouseDragged:(NSEvent *)e { [self pointer:CP_EV_POINTER_MOTION event:e]; }
+- (void)rightMouseDragged:(NSEvent *)e { [self pointer:CP_EV_POINTER_MOTION event:e]; }
+- (void)otherMouseDragged:(NSEvent *)e { [self pointer:CP_EV_POINTER_MOTION event:e]; }
+- (void)mouseDown:(NSEvent *)e { [self button:0x110 pressed:1 event:e]; }
+- (void)mouseUp:(NSEvent *)e { [self button:0x110 pressed:0 event:e]; }
+- (void)rightMouseDown:(NSEvent *)e { [self button:0x111 pressed:1 event:e]; }
+- (void)rightMouseUp:(NSEvent *)e { [self button:0x111 pressed:0 event:e]; }
+- (void)otherMouseDown:(NSEvent *)e {
+	if (e.buttonNumber == 2) [self button:0x112 pressed:1 event:e];
+}
+- (void)otherMouseUp:(NSEvent *)e {
+	if (e.buttonNumber == 2) [self button:0x112 pressed:0 event:e];
+}
+
+- (void)scrollWheel:(NSEvent *)e {
+	// The system's own momentum: zeropoint flings for itself after the
+	// fingers lift.
+	if (e.momentumPhase != NSEventPhaseNone) return;
+	cp_event *ev = push(CP_EV_POINTER_AXIS, w->id);
+	double dx = e.scrollingDeltaX, dy = e.scrollingDeltaY;
+	if (e.hasPreciseScrollingDeltas) {
+		ev->u0 = 2; // a touchpad
+		ev->i0 = (e.phase & (NSEventPhaseEnded | NSEventPhaseCancelled)) != 0;
+	} else {
+		ev->u0 = 1; // a wheel, in lines: as Wayland's 15 px a notch
+		dx *= 15, dy *= 15;
+	}
+	ev->d0 = -dx, ev->d1 = -dy;
+	ev->u1 = (uint32_t)(e.timestamp * 1000);
+}
+
+- (void)key:(NSEvent *)e pressed:(int)pressed {
+	unsigned short kc = e.keyCode;
+	keymap k = kc < 128 ? keys[kc] : (keymap){0};
+	cp_event *ev = push(CP_EV_KEY, w->id);
+	ev->u1 = k.evdev;
+	ev->i0 = pressed;
+	ev->i1 = pressed && e.isARepeat;
+	uint32_t sym = k.keysym;
+	uint32_t unshifted = k.keysym;
+	if (!sym) {
+		sym = keysym_of(e.charactersIgnoringModifiers);
+		if (@available(macOS 10.15, *)) unshifted = keysym_of([e charactersByApplyingModifiers:0]);
+		else unshifted = sym;
+		if (!unshifted) unshifted = sym;
+	}
+	ev->u0 = sym, ev->u2 = unshifted;
+	NSEventModifierFlags f = e.modifierFlags;
+	if (pressed && !(f & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) {
+		NSString *t = e.characters;
+		if (keysym_of(t) && t.length) {
+			const char *u = t.UTF8String;
+			if (u && strlen(u) < sizeof ev->text) strcpy(ev->text, u);
+		}
+	}
+}
+
+- (void)keyDown:(NSEvent *)e { [self key:e pressed:1]; }
+- (void)keyUp:(NSEvent *)e { [self key:e pressed:0]; }
+
+// A modifier going down or up: which, from its device flag.
+- (void)flagsChanged:(NSEvent *)e {
+	unsigned short kc = e.keyCode;
+	NSUInteger dev = 0;
+	switch (kc) {
+	case 0x38: dev = 0x0002; break; // NX_DEVICELSHIFTKEYMASK
+	case 0x3C: dev = 0x0004; break;
+	case 0x3B: dev = 0x0001; break;
+	case 0x3E: dev = 0x2000; break;
+	case 0x3A: dev = 0x0020; break;
+	case 0x3D: dev = 0x0040; break;
+	case 0x37: dev = 0x0008; break;
+	case 0x36: dev = 0x0010; break;
+	case 0x39: dev = NSEventModifierFlagCapsLock; break;
+	default: return;
+	}
+	[self key:e pressed:(e.modifierFlags & dev) != 0];
+}
+
+// Keys with Command come here first: let keyDown have them (the menu's
+// own, Quit, went before).
+- (BOOL)performKeyEquivalent:(NSEvent *)e { return NO; }
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+	push(CP_EV_CLOSE, w->id);
+	return NO;
+}
+- (void)windowDidResize:(NSNotification *)n { configure(w); }
+- (void)windowDidEndLiveResize:(NSNotification *)n { configure(w); }
+- (void)windowDidBecomeKey:(NSNotification *)n {
+	configure(w);
+	push(CP_EV_FOCUS, w->id)->i0 = 1;
+}
+- (void)windowDidResignKey:(NSNotification *)n {
+	configure(w);
+	push(CP_EV_FOCUS, w->id)->i0 = 0;
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)n { configure(w); }
+- (void)windowDidExitFullScreen:(NSNotification *)n { configure(w); }
+- (void)windowDidChangeBackingProperties:(NSNotification *)n {
+	push(CP_EV_SCALE, w->id)->d0 = w->win.backingScaleFactor;
+}
+
+- (void)dealloc {
+	[tracking release];
+	[lastDown release];
+	[super dealloc];
+}
+
+@end
+
+// ----------------------------------------------------------------- app --
+
+@interface CPDelegate : NSObject <NSApplicationDelegate>
+@end
+
+static NSMutableArray *windows; // the CPViews, to ask each to close on Quit
+
+@implementation CPDelegate
+// Quit asks every window to close, as their close buttons do: the app
+// decides.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+	for (CPView *v in windows) push(CP_EV_CLOSE, v->w->id);
+	return NSTerminateCancel;
+}
+@end
+
+static const short WAKE = 0x7a70;
+
+int cp_open(char *err, int errlen) {
+	@autoreleasepool {
+		if (![NSThread isMainThread]) {
+			snprintf(err, errlen, "AppKit must run on the main thread");
+			return 0;
+		}
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		[NSApp setDelegate:[[CPDelegate alloc] init]];
+		windows = [[NSMutableArray alloc] init];
+
+		// A menu bar with the app's menu: Hide, Quit.
+		NSString *name = [[NSProcessInfo processInfo] processName];
+		NSMenu *bar = [[NSMenu alloc] init];
+		NSMenuItem *appItem = [[NSMenuItem alloc] init];
+		[bar addItem:appItem];
+		NSMenu *appMenu = [[NSMenu alloc] init];
+		[appMenu addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+		[appMenu addItem:[NSMenuItem separatorItem]];
+		[appMenu addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+		appItem.submenu = appMenu;
+		NSApp.mainMenu = bar;
+
+		[NSApp finishLaunching];
+		[NSApp activateIgnoringOtherApps:YES];
+	}
+	return 1;
+}
+
+int cp_wait(double timeout) {
+	@autoreleasepool {
+		NSDate *until = timeout < 0 ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:timeout];
+		if (queue_len > queue_head) until = [NSDate distantPast];
+		for (;;) {
+			NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+			if (!e) break;
+			if (e.type == NSEventTypeApplicationDefined && e.subtype == WAKE) {
+				until = [NSDate distantPast];
+				continue;
+			}
+			[NSApp sendEvent:e];
+			// AppKit drops key-ups with Command held; the window wants them.
+			if (e.type == NSEventTypeKeyUp && (e.modifierFlags & NSEventModifierFlagCommand)) [NSApp.keyWindow sendEvent:e];
+			[NSApp updateWindows];
+			until = [NSDate distantPast];
+		}
+	}
+	return 0;
+}
+
+void cp_wake(void) {
+	@autoreleasepool {
+		NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+		                               timestamp:0 windowNumber:0 context:nil subtype:WAKE data1:0 data2:0];
+		[NSApp postEvent:e atStart:NO];
+	}
+}
+
+void cp_set_clipboard(const char *text) {
+	@autoreleasepool {
+		NSPasteboard *pb = [NSPasteboard generalPasteboard];
+		[pb clearContents];
+		[pb setString:[NSString stringWithUTF8String:text] forType:NSPasteboardTypeString];
+	}
+}
+
+void cp_set_clipboard_data(const char *type, const void *data, int len) {
+	@autoreleasepool {
+		NSPasteboard *pb = [NSPasteboard generalPasteboard];
+		[pb clearContents];
+		[pb setData:[NSData dataWithBytes:data length:len] forType:[NSString stringWithUTF8String:type]];
+	}
+}
+
+char *cp_clipboard(void) {
+	@autoreleasepool {
+		NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+		return s ? strdup(s.UTF8String) : NULL;
+	}
+}
+
+cp_window *cp_window_create(uintptr_t id, int width, int height, char *err, int errlen) {
+	@autoreleasepool {
+		NSOpenGLPixelFormatAttribute attrs[] = {
+			NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core,
+			NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
+			NSOpenGLPFADoubleBuffer, 0,
+		};
+		NSOpenGLPixelFormat *pf = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+		if (!pf) {
+			snprintf(err, errlen, "no OpenGL 4.1 core pixel format");
+			return NULL;
+		}
+		cp_window *w = calloc(1, sizeof *w);
+		w->id = id;
+		w->cursor = [[NSCursor arrowCursor] retain];
+		w->gl = [[NSOpenGLContext alloc] initWithFormat:pf shareContext:nil];
+		[pf release];
+		if (!w->gl) {
+			free(w);
+			snprintf(err, errlen, "no OpenGL context");
+			return NULL;
+		}
+		GLint one = 1;
+		[w->gl setValues:&one forParameter:NSOpenGLContextParameterSwapInterval];
+
+		NSRect r = NSMakeRect(0, 0, width, height);
+		w->win = [[NSWindow alloc] initWithContentRect:r
+		                                     styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+		                                               NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+		                                       backing:NSBackingStoreBuffered
+		                                         defer:NO];
+		w->win.releasedWhenClosed = NO;
+		w->win.acceptsMouseMovedEvents = YES;
+		w->win.tabbingMode = NSWindowTabbingModeDisallowed;
+		CPView *v = [[CPView alloc] initWithFrame:r];
+		v->w = w;
+		v.wantsBestResolutionOpenGLSurface = YES;
+		w->view = v;
+		w->win.contentView = v;
+		w->win.delegate = v;
+		[w->win center];
+		[windows addObject:v];
+
+		push(CP_EV_SCALE, id)->d0 = w->win.backingScaleFactor;
+		configure(w);
+		return w;
+	}
+}
+
+void cp_window_destroy(cp_window *w) {
+	@autoreleasepool {
+		[NSOpenGLContext clearCurrentContext];
+		[w->gl clearDrawable];
+		[w->gl release];
+		w->win.delegate = nil;
+		[w->win close];
+		[w->win release];
+		[windows removeObject:w->view];
+		[w->view release];
+		[w->cursor release];
+		free(w);
+	}
+}
+
+void cp_window_set_title(cp_window *w, const char *title) {
+	@autoreleasepool {
+		w->win.title = [NSString stringWithUTF8String:title];
+	}
+}
+
+void cp_window_set_min_size(cp_window *w, int width, int height) { w->win.contentMinSize = NSMakeSize(width, height); }
+
+void cp_window_start_move(cp_window *w) {
+	CPView *v = w->view;
+	if (v->lastDown) [w->win performWindowDragWithEvent:v->lastDown];
+}
+
+void cp_window_set_maximized(cp_window *w, int on) {
+	if (!w->win.isZoomed != !on) [w->win zoom:nil];
+}
+
+void cp_window_minimize(cp_window *w) { [w->win miniaturize:nil]; }
+
+void cp_window_request_attention(cp_window *w) { [NSApp requestUserAttention:NSInformationalRequest]; }
+
+void cp_window_set_cursor(cp_window *w, int cursor) {
+	NSCursor *c = cursor_of(cursor);
+	if (c == w->cursor) return;
+	[w->cursor release];
+	w->cursor = [c retain];
+	NSPoint p = [w->view convertPoint:[w->win mouseLocationOutsideOfEventStream] fromView:nil];
+	if (NSPointInRect(p, [w->view bounds])) [c set];
+}
+
+int cp_window_prepare(cp_window *w, int buf_w, int buf_h) {
+	// On screen for the first frame: the context needs a visible drawable.
+	if (!w->shown) {
+		w->shown = 1;
+		[w->win makeKeyAndOrderFront:nil];
+	}
+	if (w->gl.view != w->view) w->gl.view = w->view;
+	if (buf_w != w->buf_w || buf_h != w->buf_h) {
+		[w->gl update];
+		w->buf_w = buf_w, w->buf_h = buf_h;
+	}
+	[w->gl makeCurrentContext];
+	return 1;
+}
+
+void cp_window_present(cp_window *w) {
+	[w->gl flushBuffer];
+	push(CP_EV_FRAME, w->id);
+}

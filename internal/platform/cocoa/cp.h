@@ -1,0 +1,77 @@
+// cp.h: a small C shim over AppKit and NSOpenGLContext, for zeropoint's
+// Cocoa backend.
+//
+// AppKit calls back into the shim's views and delegates while Go is in
+// cp_wait; they append cp_event records to a queue that Go drains after
+// it, as the Wayland backend's gp_events are, so the cgo boundary is a
+// handful of plain calls.
+#ifndef ZEROPOINT_CP_H
+#define ZEROPOINT_CP_H
+
+#include <stdint.h>
+
+enum {
+	CP_EV_CONFIGURE = 1,  // i0,i1 = content size (logical); u0 = serial; u1 = state flags
+	CP_EV_CLOSE,
+	CP_EV_FRAME,
+	CP_EV_SCALE,          // d0 = scale
+	CP_EV_POINTER_ENTER,  // d0,d1 = position
+	CP_EV_POINTER_LEAVE,
+	CP_EV_POINTER_MOTION, // d0,d1 = position
+	CP_EV_POINTER_BUTTON, // u0 = linux button code; i0 = pressed
+	CP_EV_POINTER_AXIS,   // d0,d1 = x,y distance; u0 = source (platform.ScrollSource); i0 = stop; u1 = time (ms)
+	CP_EV_KEY,            // u0 = keysym; u2 = unshifted keysym; u1 = evdev code; i0 = pressed; i1 = repeat; text = utf8
+	CP_EV_FOCUS,          // i0 = focused
+};
+
+// State flags, as platform's.
+enum {
+	CP_STATE_MAXIMIZED = 1 << 0,
+	CP_STATE_FULLSCREEN = 1 << 1,
+	CP_STATE_RESIZING = 1 << 2,
+	CP_STATE_ACTIVATED = 1 << 3,
+};
+
+// Modifier flags, as platform's.
+enum {
+	CP_MOD_SHIFT = 1 << 0,
+	CP_MOD_CTRL = 1 << 1,
+	CP_MOD_ALT = 1 << 2,
+	CP_MOD_SUPER = 1 << 3,
+};
+
+typedef struct {
+	int type;
+	uintptr_t window; // the id given to cp_window_create
+	int32_t i0, i1;
+	uint32_t u0, u1, u2;
+	double d0, d1;
+	char text[32];
+} cp_event;
+
+typedef struct cp_window cp_window;
+
+// The app: call cp_open first, on the main thread.
+int cp_open(char *err, int errlen);
+int cp_wait(double timeout); // runs the event loop until events are queued or timeout (seconds; < 0 forever)
+int cp_next_event(cp_event *ev);
+void cp_wake(void); // safe from any thread
+uint32_t cp_mods(void);
+void cp_set_clipboard(const char *text);
+void cp_set_clipboard_data(const char *type, const void *data, int len);
+char *cp_clipboard(void); // malloc'd, or NULL
+
+// Windows.
+cp_window *cp_window_create(uintptr_t id, int w, int h, char *err, int errlen);
+void cp_window_destroy(cp_window *w);
+void cp_window_set_title(cp_window *w, const char *title);
+void cp_window_set_min_size(cp_window *w, int width, int height);
+void cp_window_start_move(cp_window *w);
+void cp_window_set_maximized(cp_window *w, int on);
+void cp_window_minimize(cp_window *w);
+void cp_window_request_attention(cp_window *w);
+void cp_window_set_cursor(cp_window *w, int cursor);
+int cp_window_prepare(cp_window *w, int buf_w, int buf_h);
+void cp_window_present(cp_window *w);
+
+#endif

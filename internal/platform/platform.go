@@ -1,5 +1,5 @@
 // Package platform defines what zeropoint needs from a windowing system. Backends
-// (internal/platform/wayland today; X11, Win32 and Cocoa later) deliver
+// (internal/platform/wayland and cocoa today; X11 and Win32 later) deliver
 // these events and implement Window.
 //
 // Positions and sizes are logical pixels relative to the window's surface
