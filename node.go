@@ -1016,11 +1016,28 @@ func (n *node) hitPath(x, y float32, path []*node) []*node {
 	}
 	path = append(path, n)
 	for i := len(n.kids) - 1; i >= 0; i-- {
-		if p := n.kids[i].hitPath(x, y, path); len(p) > len(path) {
-			return p
+		k := n.kids[i]
+		p := k.hitPath(x, y, path)
+		if len(p) <= len(path) {
+			continue
 		}
+		// A Stack's layer that's only a container, with nothing of its own
+		// under the pointer, lets it through to the layers below: a group of
+		// closed dialogs over an app mustn't take its clicks.
+		if n.el.role == roleStack && len(p) == len(path)+1 && k.passThrough() {
+			continue
+		}
+		return p
 	}
 	return path
+}
+
+// passThrough is a node that's only a container: nothing drawn, nothing
+// to click or point at.
+func (n *node) passThrough() bool {
+	e, s := n.el, &n.style
+	return e.id == "" && !e.focusable && !e.block && !e.draggable && e.role == roleStack &&
+		s.Background.A == 0 && (s.BorderWidth == 0 || s.BorderColor.A == 0) && len(s.Shadows) == 0 && !s.CursorOn
 }
 
 // fadeOf maps Style.Fade (a Side plus one) to a linear quad fade.

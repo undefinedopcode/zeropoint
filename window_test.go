@@ -1534,3 +1534,28 @@ func TestFrameCallbackOverdue(t *testing.T) {
 		t.Fatal("a deadline with nothing to draw")
 	}
 }
+
+// A Stack layer that only groups others (closed dialogs, say) doesn't take
+// the clicks meant for the layers under it.
+func TestStackLayerPassesClicks(t *testing.T) {
+	closed := Stack(Col(Text("dialog")).Hidden(true), Col(Text("other")).Hidden(true))
+	h := newHarness(t, Stack(Col(Col().ID("under").Grow(1)).Grow(1), closed).Grow(1))
+	h.click(h.node("under"))
+	got := false
+	for _, e := range h.events() {
+		if c, ok := e.(Click); ok && c.ID == "under" {
+			got = true
+		}
+	}
+	if !got {
+		t.Fatal("the empty layer took the click")
+	}
+	// A layer that draws something (a backdrop) still takes them.
+	h = newHarness(t, Stack(Col(Col().ID("under").Grow(1)).Grow(1), Stack().Bg(Hex("#000000").WithAlpha(0.3))).Grow(1))
+	h.click(h.node("under"))
+	for _, e := range h.events() {
+		if c, ok := e.(Click); ok && c.ID == "under" {
+			t.Fatal("a backdrop let the click through")
+		}
+	}
+}
