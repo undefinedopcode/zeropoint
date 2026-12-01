@@ -551,6 +551,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	a.text.BeginFrame()
 	w.list.Reset()
 	w.tree.paint(&w.list, ctx, 0, 0, 1)
+	w.tickToasts(ctx.toasts, now)
 	if w.popups == nil {
 		w.popups, w.popupWant = map[*node]*popupSurf{}, map[*node]popupWant{}
 	}

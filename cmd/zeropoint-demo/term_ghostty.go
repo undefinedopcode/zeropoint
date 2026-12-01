@@ -36,3 +36,11 @@ func restartShell() {
 		shell = nil
 	}
 }
+
+// shellPreview is a live thumbnail of the shell, for a toast.
+func shellPreview() *zeropoint.El {
+	if shell == nil {
+		return nil
+	}
+	return zeropoint.TerminalPreview(t, shell)
+}

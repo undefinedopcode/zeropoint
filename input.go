@@ -296,6 +296,7 @@ const (
 	dragPick // a ColorPicker's square or hue bar
 	dragTerm // a button held on a terminal
 	dragTermBar
+	dragSwipe // a toast, sideways
 )
 
 type dragState struct {
@@ -360,6 +361,8 @@ func (w *Window) dragMove() {
 		w.sliderAt(d.node, false)
 	case dragReorder:
 		w.reorderMove(d)
+	case dragSwipe:
+		w.swipeMove(d)
 	case dragPick:
 		w.pickAt(d.node, false)
 	case dragUser:
@@ -432,6 +435,8 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragReorder:
 		return w.reorderEnd(d)
+	case dragSwipe:
+		return w.swipeEnd(d)
 	case dragPick:
 		w.pickAt(d.node, true)
 		return false
@@ -556,6 +561,7 @@ func (w *Window) press(b uint32) {
 		}
 		w.setPressed(t)
 		w.maybeReorder()
+		w.maybeSwipe()
 		return
 	case roleColorArea, roleHueBar:
 		w.drag = dragState{kind: dragPick, node: t}
@@ -595,6 +601,7 @@ func (w *Window) press(b uint32) {
 		w.drag = dragState{kind: dragUser, node: t, startX: w.ptrX, startY: w.ptrY}
 	}
 	w.maybeReorder()
+	w.maybeSwipe()
 }
 
 // publishSelection makes an input's selection the primary selection
@@ -795,7 +802,7 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 		}
 		return
 	}
-	if b == ButtonLeft && w.controlClick(n) || w.tabClick(n, b) {
+	if b == ButtonLeft && (w.controlClick(n) || w.toastClick(n)) || w.tabClick(n, b) {
 		return
 	}
 	sc := w.scale
@@ -1029,6 +1036,10 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		if f := w.focus; f != nil {
 			path := pathTo(w.tree, f)
 			for i := len(path) - 1; i >= 0; i-- {
+				if m := path[i].el.toast; m != nil && m.root { // a toast: dismissed
+					w.dismissToast(path[i], ToastClosed)
+					return
+				}
 				if c := path[i].el.cancel; c != "" {
 					w.emit(Click{ID: c, Button: ButtonLeft, Count: 1})
 					return

@@ -9,3 +9,5 @@ import "github.com/undefinedopcode/zeropoint"
 func topPane(s *state) *zeropoint.El { return pane("p1", "zsh · ~", helpLines()) }
 
 func restartShell() {}
+
+func shellPreview() *zeropoint.El { return nil }

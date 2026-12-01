@@ -36,6 +36,38 @@ type state struct {
 	draft     string
 	notes     string
 	next      int // the next new tab's number
+	toasts    []zeropoint.Toast
+	toastN    int
+	corner    zeropoint.Corner
+}
+
+// addToast shows the next of the demo's toasts: each kind, buttons, a
+// progress bar, and a live thumbnail of the shell.
+func addToast(s *state) {
+	key := fmt.Sprintf("t%d", s.toastN)
+	ts := zeropoint.Toast{Key: key, Progress: zeropoint.NoProgress}
+	switch s.toastN % 5 {
+	case 0:
+		ts.Title, ts.Body, ts.Kind, ts.Icon = "Build finished", "go test ./... passed in 4.2 s", zeropoint.ToastSuccess, zeropoint.IconCheck
+		ts.Timeout = 6 * time.Second
+	case 1:
+		ts.Title, ts.Body, ts.Kind = "Disk almost full", "/home has 2.1 GB left", zeropoint.ToastWarning
+		ts.Buttons = []zeropoint.ToastButton{{ID: "ignore", Label: "Ignore"}, {ID: "show", Label: "Show", Primary: true}}
+	case 2:
+		ts.Title, ts.Body, ts.Kind = "Copy failed", "quiet-moth refused the copy: a file would have replaced a directory", zeropoint.ToastError
+	case 3:
+		ts.Title, ts.Progress = "Copying 3 items to quiet-moth…", 0.6
+		ts.Buttons = []zeropoint.ToastButton{{ID: "cancel", Label: "Cancel"}}
+	case 4:
+		ts.Title, ts.Body, ts.Media = "Waiting for input", "claude · ~/projects/gopu", shellPreview()
+		ts.Buttons = []zeropoint.ToastButton{{ID: "dismiss", Label: "Dismiss"}, {ID: "show", Label: "Show", Primary: true}}
+	}
+	s.toastN++
+	s.toasts = append(s.toasts, ts)
+}
+
+func removeToast(s *state, key string) {
+	s.toasts = slices.DeleteFunc(s.toasts, func(x zeropoint.Toast) bool { return x.Key == key })
 }
 
 func newState() *state {
@@ -112,6 +144,9 @@ func toolbar(s *state) *zeropoint.El {
 		zeropoint.IconButton(t, "new-tab", zeropoint.IconPlus).Tooltip("New tab"),
 		zeropoint.IconButton(t, "split-v", zeropoint.IconColumns).Tooltip("Split vertically"),
 		zeropoint.IconButton(t, "split-h", zeropoint.IconRows).Tooltip("Split horizontally"),
+		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
+		zeropoint.Button(t, "toast", "Toast").Tooltip("Show a toast"),
+		zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"),
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
 		zeropoint.Text(s.size).Fg(t.TextDim).Size(12),
 	).Gap(2).Align(zeropoint.Center)
@@ -228,7 +263,9 @@ func view(s *state) *zeropoint.El {
 		zeropoint.Row(sidebarSlot(s), panes.Grow(1).Padding(8)).Grow(1).Basis(zeropoint.Px(0)),
 		status,
 	)
-	return zeropoint.Stack(main, zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
+	toasts := zeropoint.Toaster(t, "toasts", s.toasts, zeropoint.ToasterSpec{Corner: s.corner,
+		Inset: zeropoint.Edges{Bottom: 26}}) // clear the status bar
+	return zeropoint.Stack(main, toasts, zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
 		Titlebar(toolbar(s))
 }
 
@@ -313,12 +350,24 @@ func main() {
 					s.splitV = true
 				case ev.ID == "split-h":
 					s.splitV = false
+				case ev.ID == "toast":
+					addToast(s)
+				case ev.ID == "corner":
+					s.corner = (s.corner + 1) % 6
 				case strings.HasPrefix(ev.ID, "close-"):
 					id := strings.TrimPrefix(ev.ID, "close-")
 					s.sessions = slices.DeleteFunc(s.sessions, func(x session) bool { return x.id == id })
 				case strings.HasPrefix(ev.ID, "s"):
 					s.selected = ev.ID
 				}
+			case zeropoint.ToastDismissed:
+				s.lastEvent = fmt.Sprintf("toast %s dismissed (%d)", ev.Key, ev.Reason)
+				removeToast(s, ev.Key)
+			case zeropoint.ToastAction:
+				s.lastEvent = "toast " + ev.Key + ": " + ev.Action
+				removeToast(s, ev.Key)
+			case zeropoint.ToastActivated:
+				s.lastEvent = "toast " + ev.Key + " clicked"
 			case zeropoint.Dismiss:
 				s.menuOpen = false
 			case zeropoint.TextChanged:

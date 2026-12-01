@@ -24,6 +24,13 @@ type node struct {
 	fresh      bool // created by the last reconcile; Enter styles not yet applied
 	leaving    bool // left the tree: shown, inert and out of layout, while its Exit transition runs
 
+	// A toast (toast.go): its timeout left, as of toastLast (zero while
+	// paused); whether its dismissal was reported; what it was for.
+	toastLeft  time.Duration
+	toastLast  time.Time
+	toastSent  bool
+	toastStamp string
+
 	// AnimateLayout: where the layout last put it (relative to its
 	// parent, physical pixels), and the offset gliding from there.
 	px, py float32
@@ -272,6 +279,8 @@ type frameCtx struct {
 	caretOn bool
 	// Reduced motion: transitions and glides are instant.
 	reduced bool
+	// The toasts painted, for their timeouts.
+	toasts []*node
 
 	rootIn   inherited // what the window's root inherits: overlays start from it
 	relayout bool      // styles changed this frame: overlays need new layouts
@@ -650,6 +659,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	n.abs, n.rdxP, n.rdyP = r, n.rdx.cur, n.rdy.cur
 	if n.style.Hidden {
 		return
+	}
+	if m := n.el.toast; m != nil && m.root && !n.leaving {
+		c.toasts = append(c.toasts, n)
 	}
 	if n.el.reportSize && n.el.id != "" && c.win != nil {
 		if size := [2]float32{lay.W / sc, lay.H / sc}; size != n.sized {
