@@ -34,7 +34,6 @@
 package zeropoint
 
 import (
-	"log"
 	"os"
 	"runtime"
 	"sync"
@@ -43,7 +42,6 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"github.com/undefinedopcode/zeropoint/internal/text"
-	"github.com/undefinedopcode/zeropoint/internal/text/freetype"
 )
 
 // The windowing system and GL must be driven from one OS thread; keep the
@@ -117,28 +115,6 @@ func NewApp() (*App, error) {
 		return nil, err
 	}
 	return &App{disp: disp, sys: disp, text: ts}, nil
-}
-
-// newRasterizer picks how glyphs are drawn: FreeType configured like the
-// rest of the desktop (fontconfig's antialiasing, hinting and subpixel
-// order), unless $ZEROPOINT_TEXT asks for "gray" or "lcd" FreeType rendering,
-// or "vector" for the built-in pure-Go rasterizer.
-func newRasterizer() text.Rasterizer {
-	mode := freetype.ModeSystem
-	switch os.Getenv("ZEROPOINT_TEXT") {
-	case "vector":
-		return nil
-	case "gray":
-		mode = freetype.ModeGray
-	case "lcd":
-		mode = freetype.ModeLCD
-	}
-	r, err := freetype.New(freetype.SystemSettings(), mode)
-	if err != nil {
-		log.Printf("zeropoint: %v; using the built-in rasterizer", err)
-		return nil
-	}
-	return r
 }
 
 // Post runs f on the event loop's goroutine. It may be called from any

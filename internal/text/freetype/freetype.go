@@ -1,3 +1,5 @@
+//go:build !darwin
+
 // Package freetype rasterizes glyphs with FreeType, configured the way the
 // desktop configures it (fontconfig's antialiasing, hinting, subpixel order
 // and LCD filter), so zeropoint's text matches other applications'. Shaping

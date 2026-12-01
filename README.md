@@ -33,3 +33,13 @@ and writes `bin/zeropoint-demo`, whose top pane is then a real shell.
 Building needs the development files for libwayland-client, wayland-egl, EGL,
 GLESv2 and xkbcommon. The first run indexes system fonts, which takes a few
 seconds; later runs use a cache.
+
+On macOS (12 or later) zeropoint uses AppKit and OpenGL, and needs nothing but
+the Xcode command line tools (and Zig, for terminals): it links only the
+system's frameworks. There `scripts/build.sh` also writes
+`bin/Zeropoint Demo.app`. To bundle your own app:
+
+```sh
+go run github.com/undefinedopcode/zeropoint/cmd/zeropoint-bundle \
+	-name "My App" -id com.example.myapp -icon icon.png bin/myapp
+```

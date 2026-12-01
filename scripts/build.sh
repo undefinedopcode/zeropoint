@@ -10,7 +10,8 @@
 # another project's build of the same revision to share it. The system
 # libghostty-vt is never used: its headers rarely match the Go binding.
 #
-#   scripts/build.sh            build bin/zeropoint-demo with terminals
+#   scripts/build.sh            build bin/zeropoint-demo with terminals (and on
+#                               a Mac, bin/Zeropoint Demo.app)
 #   scripts/build.sh env        print the environment for go build/test/vet
 #   eval "$(scripts/build.sh env)"; go test -tags ghostty ./...
 #
@@ -95,11 +96,12 @@ if [[ $need_build == yes ]]; then
 fi
 
 # The Go binding asks pkg-config for libghostty-vt-static; answer with the
-# pinned static library. Every other package (freetype2, fontconfig) goes
-# to the real pkg-config.
+# pinned static library. Every other package (on Linux: Wayland, EGL,
+# xkbcommon, FreeType, fontconfig) goes to the real pkg-config; macOS
+# needs no other (zeropoint uses only the system's frameworks there).
 real_pkg_config=${ZEROPOINT_PKG_CONFIG:-$(command -v pkg-config || command -v pkgconf || true)}
-if [[ -z $real_pkg_config ]]; then
-  echo "pkg-config is needed (for freetype2 and fontconfig)" >&2
+if [[ -z $real_pkg_config && $target != darwin-* ]]; then
+  echo "pkg-config is needed (for Wayland, EGL, xkbcommon, freetype2 and fontconfig)" >&2
   exit 1
 fi
 export PKG_CONFIG="$build_dir/pkg-config-ghostty"
@@ -137,3 +139,8 @@ fi
 mkdir -p "$root/bin"
 go build -tags ghostty -trimpath -o "$root/bin/$exe" ./cmd/zeropoint-demo
 echo "$root/bin/$exe"
+# On a Mac, an app bundle as well: open "bin/Zeropoint Demo.app".
+if [[ $target == darwin-* && $(uname -s) == Darwin ]]; then
+  go run ./cmd/zeropoint-bundle -name "Zeropoint Demo" -id dev.zeropoint.demo \
+    -icon cmd/zeropoint-demo/icon.png "$root/bin/$exe"
+fi

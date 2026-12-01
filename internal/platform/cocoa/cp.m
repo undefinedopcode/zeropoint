@@ -591,7 +591,11 @@ int cp_open(char *err, int errlen) {
 		windows = [[NSMutableArray alloc] init];
 
 		// A menu bar with the app's menu: Hide, Quit.
-		NSString *name = [[NSProcessInfo processInfo] processName];
+		// The bundle's name, or outside one the binary's.
+		NSBundle *b = NSBundle.mainBundle;
+		NSString *name = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+		if (!name.length) name = [b objectForInfoDictionaryKey:@"CFBundleName"];
+		if (!name.length) name = [[NSProcessInfo processInfo] processName];
 		NSMenu *bar = [[NSMenu alloc] init];
 		NSMenuItem *appItem = [[NSMenuItem alloc] init];
 		[bar addItem:appItem];
