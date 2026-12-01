@@ -70,6 +70,8 @@ var (
 	IconInfo         = line("M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z", "M12 11v6", "M12 7.5v.5")
 	IconWarning      = line("M10.3 4.2L2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z", "M12 9.5v4.5", "M12 17.5v.5")
 	IconRows         = line("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M3 12h18")
+	IconFolder       = line("M4 5h5l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 1-2z")
+	IconFile         = line("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5")
 
 	// Window controls: thinner, as title bars draw them.
 	iconWinMin     = MustIcon(PathIcon(24, 1.5, "M6 12h12"))

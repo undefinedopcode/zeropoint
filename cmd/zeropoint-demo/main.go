@@ -462,9 +462,16 @@ func main() {
 		}
 		for {
 			win.Show(view(s))
-			ev, ok := <-win.Events()
-			if !ok {
-				return
+			var ev zeropoint.Event
+			select {
+			case f := <-posts: // work finished elsewhere (the tree's loading)
+				f(s)
+				continue
+			case e, ok := <-win.Events():
+				if !ok {
+					return
+				}
+				ev = e
 			}
 			if layouts[s.layout].name != "classic" {
 				if r, ok := shellEvent(s, ev); ok {

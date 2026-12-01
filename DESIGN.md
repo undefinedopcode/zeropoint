@@ -273,8 +273,11 @@ Done:
       across the window); `El.ContextMenu` (a menu the toolkit opens at
       a right click on the element or anything in it, or below it on
       Shift+F10 or the Menu key, and closes on a choice, Escape or a
-      press elsewhere; `ContextMenuOpened` tells the app). The demo's
-      Widgets page shows them
+      press elsewhere; `ContextMenuOpened` tells the app); `TreeView`
+      (a `Tree` of `TreeItem`s drawn as an indented ListView with
+      guides: chevrons and ← → open, close and move in and out, typing
+      jumps, children can load when opened; `Tree.Event` and `Apply`).
+      The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,

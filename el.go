@@ -74,6 +74,7 @@ type El struct {
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element
 	popX, popY     float32
 	ctxMenu        func() *El // ContextMenu
+	tree           *treeInfo  // a TreeView's row
 	tooltip        string
 	icon           *IconImage
 	image          *ImageData

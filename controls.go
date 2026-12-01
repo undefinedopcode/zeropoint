@@ -472,7 +472,7 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 			}
 		}
 	case roleList:
-		return w.listKey(f, k)
+		return w.treeKey(f, k, text) || w.listKey(f, k)
 	case roleSlider:
 		s := e.num
 		step := s.step

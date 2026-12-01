@@ -47,37 +47,13 @@ func contextHolder(path []*node) *node {
 	return nil
 }
 
-// pathTo is the nodes from the root down to n (nil if n isn't in the
-// tree).
-func (w *Window) pathTo(n *node) []*node {
-	var path []*node
-	var find func(m *node) bool
-	find = func(m *node) bool {
-		path = append(path, m)
-		if m == n {
-			return true
-		}
-		for _, k := range m.kids {
-			if find(k) {
-				return true
-			}
-		}
-		path = path[:len(path)-1]
-		return false
-	}
-	if w.tree != nil && find(w.tree) {
-		return path
-	}
-	return nil
-}
-
 // openContext opens the context menu of n or what holds it: at the
 // pointer, or (from the keyboard) below it. It reports whether there was
 // one.
 func (w *Window) openContext(n *node, pointer bool) bool {
 	path := w.hoverPath // under the pointer: n and what holds it
 	if !pointer || !slices.Contains(path, n) {
-		path = w.pathTo(n)
+		path = pathTo(w.tree, n)
 	}
 	h := contextHolder(path)
 	if h == nil {

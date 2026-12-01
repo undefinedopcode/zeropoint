@@ -2,11 +2,16 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint"
 )
 
 // The widget gallery: the toolkit's smaller widgets, a section each.
+
+// posts are changes to the state from other goroutines, run by the event
+// loop.
+var posts = make(chan func(*state), 8)
 
 // galleryState is the gallery's.
 type galleryState struct {
@@ -15,10 +20,34 @@ type galleryState struct {
 	loading bool   // the skeletons stand in for the cards
 	chose   string // what the context menus last did
 	pinned  map[string]bool
+	tree    zeropoint.Tree
+	opened  string // the tree's last activated file
+}
+
+// demoTree is a project's files; vendor's are loaded when it's opened.
+func demoTree() zeropoint.Tree {
+	dir := func(id, label string, kids ...zeropoint.TreeItem) zeropoint.TreeItem {
+		return zeropoint.TreeItem{ID: id, Label: label, Icon: zeropoint.IconFolder, Kids: kids}
+	}
+	file := func(id, label, badge string) zeropoint.TreeItem {
+		return zeropoint.TreeItem{ID: id, Label: label, Icon: zeropoint.IconFile, Badge: badge}
+	}
+	return zeropoint.Tree{ID: "gal.tree", Selected: "cmd/demo/main.go", Open: map[string]bool{"cmd": true, "cmd/demo": true, "internal": true}, Items: []zeropoint.TreeItem{
+		dir("cmd", "cmd", dir("cmd/demo", "zeropoint-demo", file("cmd/demo/main.go", "main.go", "M"), file("cmd/demo/gallery.go", "gallery.go", "A"))),
+		dir("internal", "internal",
+			dir("internal/layout", "layout", file("internal/layout/flex.go", "flex.go", ""), file("internal/layout/grid.go", "grid.go", "")),
+			dir("internal/render", "render", file("internal/render/gl.go", "gl.go", "")),
+		),
+		{ID: "vendor", Label: "vendor", Icon: zeropoint.IconFolder, HasKids: true},
+		file("tree.go", "tree.go", "A"),
+		file("go.mod", "go.mod", ""),
+		file("README.md", "README.md", ""),
+	}}
 }
 
 func newGalleryState() galleryState {
-	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{}}
+	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
+		tree: demoTree(), opened: "Nothing opened yet."}
 }
 
 func gallerySection(title, about string, body ...*zeropoint.El) *zeropoint.El {
@@ -70,6 +99,10 @@ func gallery(s *state) *zeropoint.El {
 			zeropoint.Row(zeropoint.Spinner(t, 14, ""), zeropoint.Spinner(t, 20, ""), zeropoint.Spinner(t, 32, ""),
 				zeropoint.Spinner(t, 16, "Connecting to pallid-owl…")).Gap(20).Align(zeropoint.Center),
 		),
+		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
+			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
+			zeropoint.Text(g.opened).Fg(t.TextDim),
+		),
 		gallerySection("Context menu", "Right-click a file, or focus one and press Shift+F10 or the Menu key.",
 			galleryFiles(s),
 			zeropoint.Text(g.chose).Fg(t.TextDim),
@@ -115,6 +148,28 @@ func galleryFiles(s *state) *zeropoint.El {
 // galleryEvent handles the gallery's events.
 func galleryEvent(s *state, ev zeropoint.Event) bool {
 	g := &s.gal
+	if e, ok := g.tree.Event(ev); ok {
+		g.tree.Apply(e)
+		switch e.Kind {
+		case zeropoint.TreeActivate:
+			g.opened = "Opened " + e.Item + "."
+		case zeropoint.TreeOpen:
+			if e.Item == "vendor" && len(g.tree.Items[2].Kids) == 0 {
+				g.tree.Items[2].Loading = true
+				go func() { // as if read from a slow disk
+					time.Sleep(1200 * time.Millisecond)
+					posts <- func(s *state) {
+						v := &s.gal.tree.Items[2]
+						v.Loading = false
+						for _, m := range []string{"golang.org/x/sys", "golang.org/x/text", "github.com/go-text/typesetting"} {
+							v.Kids = append(v.Kids, zeropoint.TreeItem{ID: "vendor/" + m, Label: m, Icon: zeropoint.IconFolder})
+						}
+					}
+				}()
+			}
+		}
+		return true
+	}
 	switch e := ev.(type) {
 	case zeropoint.Selected:
 		switch e.ID {
