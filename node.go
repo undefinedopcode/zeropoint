@@ -46,6 +46,8 @@ type node struct {
 
 	bg, border, fg colorAnim
 	opacity        floatAnim
+	shadows        shadowAnim
+	effectRuns     []fxRun // its Effects (effects.go)
 	tx, ty         floatAnim
 	scale          floatAnim
 	lay            [6]dimAnim // Style.layoutDims, animated
@@ -360,6 +362,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.border.target(e.BorderColor, 0, c.now)
 		n.fg.target(e.Foreground, 0, c.now)
 		n.opacity.target(e.Opacity, 0, c.now)
+		n.shadows.target(e.Shadows, 0, c.now)
 		n.tx.target(e.TranslateX, 0, c.now)
 		n.ty.target(e.TranslateY, 0, c.now)
 		n.scale.target(e.Scale, 0, c.now)
@@ -369,8 +372,10 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.gap.target(e.Gap, 0, c.now)
 		n.grow.target(e.Grow, 0, c.now)
 	}
+	n.startEffects(c, n.fresh)
 	n.fresh = false
 	n.bg.target(s.Background, s.Transition, c.now)
+	n.shadows.target(s.Shadows, s.Transition, c.now)
 	n.border.target(s.BorderColor, s.Transition, c.now)
 	n.fg.target(s.Foreground, s.Transition, c.now)
 	n.opacity.target(s.Opacity, s.Transition, c.now)
@@ -445,6 +450,8 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 	running = n.border.step(now) || running
 	running = n.fg.step(now) || running
 	running = n.opacity.step(now) || running
+	running = n.shadows.step(now) || running
+	running = n.stepEffects(now) || running
 	running = n.tx.step(now) || running
 	running = n.ty.step(now) || running
 	running = n.scale.step(now) || running
@@ -697,7 +704,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	s := &n.style
 	radii := scaled(s.Radius, sc)
-	for _, sh := range s.Shadows {
+	n.paintEffects(l, c, r, op)
+	for _, sh := range n.shadows.cur {
 		sp := sh.Spread * sc
 		l.AddShadow(render.Shadow{
 			Rect:    render.Rect{X: r.X + sh.X*sc - sp, Y: r.Y + sh.Y*sc - sp, W: r.W + 2*sp, H: r.H + 2*sp},
@@ -1125,7 +1133,7 @@ func (n *node) hitPath(x, y float32, path []*node) []*node {
 func (n *node) passThrough() bool {
 	e, s := n.el, &n.style
 	return e.id == "" && !e.focusable && !e.block && !e.draggable && e.role == roleStack &&
-		s.Background.A == 0 && (s.BorderWidth == 0 || s.BorderColor.A == 0) && len(s.Shadows) == 0 && !s.CursorOn
+		s.Background.A == 0 && (s.BorderWidth == 0 || s.BorderColor.A == 0) && len(s.Shadows) == 0 && len(n.el.effects) == 0 && !s.CursorOn
 }
 
 // fadeOf maps Style.Fade (a Side plus one) to a linear quad fade.

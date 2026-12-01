@@ -43,6 +43,7 @@ type El struct {
 	enter                            []func(*Style)
 	exit                             []func(*Style)
 	toast                            *toastMark // part of a Toaster's toast
+	effects                          []elEffect // Effect
 	animateLayout                    time.Duration
 	kids                             []*El
 

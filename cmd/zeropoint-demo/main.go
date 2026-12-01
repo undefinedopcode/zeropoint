@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -197,6 +198,17 @@ func graph() *zeropoint.El {
 	}).Grow(1)
 }
 
+// activePane is the pane last clicked or focused; focusN counts the
+// moves, so the pane that's moved to glows (Effect) each time.
+var activePane, focusN = "p1", 0
+
+func setActivePane(id string) {
+	if id != activePane {
+		activePane = id
+		focusN++
+	}
+}
+
 func paneWith(id, title string, body *zeropoint.El) *zeropoint.El {
 	header := zeropoint.Row(
 		zeropoint.Text(title).Size(11).Fg(t.TextDim).Ellipsis(),
@@ -205,7 +217,12 @@ func paneWith(id, title string, body *zeropoint.El) *zeropoint.El {
 			Justify(zeropoint.Center).Align(zeropoint.Center).Radius(4).Fg(t.TextDim).Cursor(zeropoint.CursorPointer).
 			Hover(func(st *zeropoint.Style) { st.Background, st.Foreground = t.Hover, t.Text }),
 	).Class("pane-header").Align(zeropoint.Center).Shrink(0)
-	return zeropoint.Col(header, body).Key(id).Class("pane").Clip()
+	trigger := ""
+	if id == activePane {
+		trigger = strconv.Itoa(focusN)
+	}
+	return zeropoint.Col(header, body).Key(id).ID(id).Class("pane").Clip().
+		Effect(trigger, zeropoint.Glow{Color: t.Accent.WithAlpha(0.8)})
 }
 
 // sheet styles the panes; -css adds the user's sheet after it.
@@ -350,6 +367,8 @@ func main() {
 					s.splitV = true
 				case ev.ID == "split-h":
 					s.splitV = false
+				case ev.ID == "p1" || ev.ID == "p2" || ev.ID == "p3":
+					setActivePane(ev.ID)
 				case ev.ID == "toast":
 					addToast(s)
 				case ev.ID == "corner":
@@ -359,6 +378,10 @@ func main() {
 					s.sessions = slices.DeleteFunc(s.sessions, func(x session) bool { return x.id == id })
 				case strings.HasPrefix(ev.ID, "s"):
 					s.selected = ev.ID
+				}
+			case zeropoint.FocusMoved:
+				if ev.ID == "term" {
+					setActivePane("p1")
 				}
 			case zeropoint.ToastDismissed:
 				s.lastEvent = fmt.Sprintf("toast %s dismissed (%d)", ev.Key, ev.Reason)

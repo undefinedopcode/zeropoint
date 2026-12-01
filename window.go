@@ -43,7 +43,8 @@ const (
 // Window is a toplevel window. Its methods may be called from any
 // goroutine.
 type Window struct {
-	reducedMotion bool // SetReducedMotion
+	effects       EffectsLevel // SetEffects
+	reducedMotion bool         // SetReducedMotion
 	app           *App
 	opts          WindowOptions
 	theme         *Theme
