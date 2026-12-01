@@ -72,23 +72,28 @@ type Window struct {
 	hasPending    bool
 	title         string
 	titleDirty    bool
-	buttons       ButtonLayout // SetButtonLayout (under mu); buttonsSet: it was called
-	buttonsSet    bool
-	buttonsDirty  bool
-	attention     bool                // RequestAttention was called
-	captureIDs    []string            // Capture: wanted (under mu)
-	termOps       []termOp            // Copy, Paste: wanted (under mu)
-	menu          globalMenu          // SetGlobalMenu (menubar.go)
-	shortcuts     []Shortcut          // under mu
-	swallowed     uint32              // the key code a shortcut took, until released
-	captured      map[uint32]keyState // keys a capturing terminal sent the app: forwarded back, or not yet
-	capturing     []string            // to read back after the next frame
-	focusWant     string              // Focus: the element wanted (under mu)
-	focusWanted   bool                // under mu
-	focusTo       string              // the Focus to apply after the next reconcile
-	focusPending  bool
-	revealNext    *node // to scroll into view after the next layout
-	closing       bool
+	serverDeco    bool // SetServerDecorations' (under mu); decoDirty: to ask for
+	// serverDecorated: the compositor draws the frame, as it last said
+	// (under mu, for ServerDecorated).
+	serverDecorated bool
+	decoDirty       bool
+	buttons         ButtonLayout // SetButtonLayout (under mu); buttonsSet: it was called
+	buttonsSet      bool
+	buttonsDirty    bool
+	attention       bool                // RequestAttention was called
+	captureIDs      []string            // Capture: wanted (under mu)
+	termOps         []termOp            // Copy, Paste: wanted (under mu)
+	menu            globalMenu          // SetGlobalMenu (menubar.go)
+	shortcuts       []Shortcut          // under mu
+	swallowed       uint32              // the key code a shortcut took, until released
+	captured        map[uint32]keyState // keys a capturing terminal sent the app: forwarded back, or not yet
+	capturing       []string            // to read back after the next frame
+	focusWant       string              // Focus: the element wanted (under mu)
+	focusWanted     bool                // under mu
+	focusTo         string              // the Focus to apply after the next reconcile
+	focusPending    bool
+	revealNext      *node // to scroll into view after the next layout
+	closing         bool
 
 	// Event loop state.
 	native      platform.Window
@@ -205,6 +210,33 @@ func (w *Window) RequestAttention() {
 	w.app.sys.Wake()
 }
 
+// SetServerDecorations asks the compositor to draw the window's borders
+// and title bar (on), or has zeropoint draw them (off), as the window
+// is: ServerDecorations, changed. Compositors without server
+// decorations (GNOME) keep zeropoint's; ServerDecorated says which the
+// window has.
+func (w *Window) SetServerDecorations(on bool) {
+	w.mu.Lock()
+	w.serverDeco, w.decoDirty = on, true
+	w.mu.Unlock()
+	w.app.sys.Wake()
+}
+
+// ServerDecorated reports whether the compositor is drawing the window's
+// frame, as it last said.
+func (w *Window) ServerDecorated() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.serverDecorated
+}
+
+func decoMode(server bool) int {
+	if server {
+		return platform.DecorationServer
+	}
+	return platform.DecorationClient
+}
+
 // SetTitle changes the window's title.
 func (w *Window) SetTitle(title string) {
 	w.mu.Lock()
@@ -246,11 +278,10 @@ func (w *Window) open() error {
 	w.native = nw
 	w.width, w.height = int(w.opts.Width), int(w.opts.Height)
 	w.intScale = !disp.FractionalScaling()
-	if w.opts.ServerDecorations {
-		nw.RequestDecorations(platform.DecorationServer)
-	} else {
-		nw.RequestDecorations(platform.DecorationClient)
-	}
+	w.mu.Lock()
+	w.serverDeco, w.decoDirty = w.opts.ServerDecorations, false
+	w.mu.Unlock()
+	nw.RequestDecorations(decoMode(w.opts.ServerDecorations))
 	nw.SetTitle(w.title)
 	if w.opts.MinWidth > 0 || w.opts.MinHeight > 0 {
 		nw.SetMinSize(int(w.opts.MinWidth), int(w.opts.MinHeight))
@@ -287,6 +318,8 @@ func (w *Window) sync() bool {
 	w.termOps = nil
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
 	theme := w.pendingTheme
+	deco, decoDirty := w.serverDeco, w.decoDirty
+	w.decoDirty = false
 	if w.buttonsDirty {
 		w.buttonsDirty, w.treeDirty = false, true
 	}
@@ -321,6 +354,9 @@ func (w *Window) sync() bool {
 	if titleDirty {
 		w.native.SetTitle(title)
 		w.treeDirty = true
+	}
+	if decoDirty {
+		w.native.RequestDecorations(decoMode(deco))
 	}
 	for _, op := range ops {
 		w.runTermOp(op)

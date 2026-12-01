@@ -83,17 +83,19 @@ type fakeNative struct {
 	maximized int
 	resized   int
 	appMenu   bool      // the desktop takes a global menu
+	deco      []int     // decoration modes asked for
 	menuAt    [2]string // where it was told the menu is
 }
 
-func (f *fakeNative) SetTitle(string)      {}
-func (f *fakeNative) SetMinSize(int, int)  {}
-func (f *fakeNative) StartMove()           { f.moved++ }
-func (f *fakeNative) StartResize(int)      { f.resized++ }
-func (f *fakeNative) SetMaximized(bool)    { f.maximized++ }
-func (f *fakeNative) Minimize()            { f.minimized++ }
-func (f *fakeNative) RequestAttention()    { f.attention++ }
-func (f *fakeNative) ActivateToken(string) {}
+func (f *fakeNative) SetTitle(string)             {}
+func (f *fakeNative) SetMinSize(int, int)         {}
+func (f *fakeNative) StartMove()                  { f.moved++ }
+func (f *fakeNative) StartResize(int)             { f.resized++ }
+func (f *fakeNative) SetMaximized(bool)           { f.maximized++ }
+func (f *fakeNative) Minimize()                   { f.minimized++ }
+func (f *fakeNative) RequestAttention()           { f.attention++ }
+func (f *fakeNative) ActivateToken(string)        {}
+func (f *fakeNative) RequestDecorations(mode int) { f.deco = append(f.deco, mode) }
 func (f *fakeNative) SetAppMenu(service, path string) bool {
 	f.menuAt = [2]string{service, path}
 	return f.appMenu

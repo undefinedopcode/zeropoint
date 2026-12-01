@@ -180,6 +180,10 @@ type Window interface {
 	// launcher gave.
 	RequestAttention()
 	ActivateToken(token string)
+	// RequestDecorations asks for the compositor's frame
+	// (DecorationServer) or none (DecorationClient); the next
+	// ConfigureEvent says which it's drawing.
+	RequestDecorations(mode int)
 	// SetAppMenu tells the desktop where the window's menu bar is
 	// exported on DBus (com.canonical.dbusmenu; an empty service: none),
 	// for a global menu. It reports whether the desktop has a use for it.

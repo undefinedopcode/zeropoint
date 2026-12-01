@@ -24,6 +24,9 @@ func (w *Window) handle(e platform.Event) {
 			w.treeDirty = true
 		}
 		w.state, w.decoration = e.State, e.Decoration
+		w.mu.Lock()
+		w.serverDecorated = e.Decoration == platform.DecorationServer
+		w.mu.Unlock()
 		w.serial = e.Serial
 		w.configured, w.needRender, w.styleDirty = true, true, true
 		if cw, ch := w.contentSize(); !w.sentSize || cw != w.sentW || ch != w.sentH {

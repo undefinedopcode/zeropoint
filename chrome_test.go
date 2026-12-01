@@ -133,3 +133,34 @@ func (h *harness) has(id string) bool {
 	})
 	return found
 }
+
+// SetServerDecorations asks the compositor for its frame (or none) while
+// the window's open; ServerDecorated follows what it says it's drawing.
+func TestSetServerDecorations(t *testing.T) {
+	h := newHarness(t, Col())
+	if h.w.ServerDecorated() || !h.has("zeropoint:close") {
+		t.Fatal("not zeropoint's frame to start")
+	}
+	h.w.SetServerDecorations(true)
+	h.w.sync()
+	if len(h.native.deco) != 1 || h.native.deco[0] != platform.DecorationServer {
+		t.Fatalf("asked for %v", h.native.deco)
+	}
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationServer, Serial: 2})
+	h.frame()
+	if !h.w.ServerDecorated() || h.has("zeropoint:close") {
+		t.Fatal("the compositor's frame: still zeropoint's buttons")
+	}
+	h.w.SetServerDecorations(false)
+	h.w.sync()
+	h.w.sync() // asked once
+	if len(h.native.deco) != 2 || h.native.deco[1] != platform.DecorationClient {
+		t.Fatalf("asked for %v", h.native.deco)
+	}
+	// A compositor without server decorations keeps saying client.
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationClient, Serial: 3})
+	h.frame()
+	if h.w.ServerDecorated() || !h.has("zeropoint:close") {
+		t.Fatal("back: no zeropoint frame")
+	}
+}
