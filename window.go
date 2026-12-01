@@ -66,16 +66,17 @@ type Window struct {
 	hasPending    bool
 	title         string
 	titleDirty    bool
-	attention     bool       // RequestAttention was called
-	captureIDs    []string   // Capture: wanted (under mu)
-	termOps       []termOp   // Copy, Paste: wanted (under mu)
-	menu          globalMenu // SetGlobalMenu (menubar.go)
-	shortcuts     []Shortcut // under mu
-	swallowed     uint32     // the key code a shortcut took, until released
-	capturing     []string   // to read back after the next frame
-	focusWant     string     // Focus: the element wanted (under mu)
-	focusWanted   bool       // under mu
-	focusTo       string     // the Focus to apply after the next reconcile
+	attention     bool                // RequestAttention was called
+	captureIDs    []string            // Capture: wanted (under mu)
+	termOps       []termOp            // Copy, Paste: wanted (under mu)
+	menu          globalMenu          // SetGlobalMenu (menubar.go)
+	shortcuts     []Shortcut          // under mu
+	swallowed     uint32              // the key code a shortcut took, until released
+	captured      map[uint32]keyState // keys a capturing terminal sent the app: forwarded back, or not yet
+	capturing     []string            // to read back after the next frame
+	focusWant     string              // Focus: the element wanted (under mu)
+	focusWanted   bool                // under mu
+	focusTo       string              // the Focus to apply after the next reconcile
 	focusPending  bool
 	revealNext    *node // to scroll into view after the next layout
 	closing       bool

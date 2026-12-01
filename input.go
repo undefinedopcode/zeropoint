@@ -50,6 +50,9 @@ func (w *Window) handle(e platform.Event) {
 		w.popupEvent(e)
 	case platform.KeyEvent:
 		w.modsFrom(e)
+		if w.captureKey(e) {
+			return
+		}
 		if e.Pressed && w.shortcut(Key(e.Keysym), Mods(e.Mods)) {
 			w.swallowed = e.Code // its release isn't anyone's
 			return

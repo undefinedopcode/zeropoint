@@ -1278,3 +1278,67 @@ func TestTerminalFixedGrid(t *testing.T) {
 		t.Fatalf("fitted %dx%d", ft.cols, ft.rows)
 	}
 }
+
+// A terminal that captures its keys sends them to the app first, shortcuts
+// and all; those passed back are typed, their releases after them, even a
+// release that came while the app was deciding.
+func TestCaptureKeys(t *testing.T) {
+	ft := &fakeTerm{}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).CaptureKeys(true).W(Px(400)).H(Px(200))))
+	h.w.SetShortcuts([]Shortcut{{ID: "new", Key: 't', Mods: ModCtrl | ModShift}})
+	h.click(h.node("term"))
+	h.events()
+	ft.keys = nil
+	press := func(sym, code uint32, text string, mods Mods) {
+		h.w.handle(platform.KeyEvent{Keysym: sym, Unshifted: sym, Code: code, Text: text, Pressed: true, Mods: uint32(mods)})
+	}
+	release := func(sym, code uint32) {
+		h.w.handle(platform.KeyEvent{Keysym: sym, Unshifted: sym, Code: code})
+	}
+	// A shortcut's chord: the app's, not the window's shortcut.
+	press('T', 20, "", ModCtrl|ModShift)
+	release('T', 20)
+	ev := h.events()
+	if k := only[KeyPressed](ev); len(k) != 1 || k[0].ID != "term" || k[0].Key != 'T' || k[0].Mods != ModCtrl|ModShift {
+		t.Fatalf("captured %+v", k)
+	}
+	if s := only[ShortcutPressed](ev); len(s) != 0 || len(ft.keys) != 0 {
+		t.Fatalf("shortcut %+v, keys %+v", s, ft.keys)
+	}
+	// A modifier alone goes straight on.
+	press(0xffe1, 42, "", 0)
+	if k := only[KeyPressed](h.events()); len(k) != 0 || len(ft.keys) != 1 {
+		t.Fatalf("shift captured %+v, keys %d", k, len(ft.keys))
+	}
+	release(0xffe1, 42)
+	ft.keys = nil
+	// Passed back: typed, then its release.
+	press('a', 30, "a", 0)
+	k := only[KeyPressed](h.events())
+	if len(ft.keys) != 0 {
+		t.Fatal("typed before the app passed it on")
+	}
+	release('a', 30) // released while the app decides
+	h.w.TerminalKey("term", k[0])
+	h.w.sync()
+	if len(ft.keys) != 2 || ft.keys[0].Action != TermPress || ft.keys[0].Text != "a" || ft.keys[1].Action != TermRelease {
+		t.Fatalf("keys %+v", ft.keys)
+	}
+	// Passed back before its release: the release follows as usual.
+	ft.keys = nil
+	press('b', 48, "b", 0)
+	k = only[KeyPressed](h.events())
+	h.w.TerminalKey("term", k[0])
+	h.w.sync()
+	release('b', 48)
+	if len(ft.keys) != 2 || ft.keys[1].Action != TermRelease {
+		t.Fatalf("keys %+v", ft.keys)
+	}
+	// Kept by the app: neither it nor its release reaches the terminal.
+	ft.keys = nil
+	press('c', 46, "c", 0)
+	release('c', 46)
+	if len(ft.keys) != 0 {
+		t.Fatalf("a kept key reached the terminal: %+v", ft.keys)
+	}
+}

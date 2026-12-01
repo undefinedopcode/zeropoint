@@ -247,6 +247,7 @@ func (w *Window) termPaste(n *node, s string) {
 type termOp struct {
 	id    string
 	paste bool
+	key   *KeyPressed // TerminalKey
 }
 
 // Copy copies the selection in the terminal with this ID to the
@@ -268,6 +269,10 @@ func (w *Window) queueTermOp(op termOp) {
 func (w *Window) runTermOp(op termOp) {
 	n := w.byID(op.id)
 	if n == nil || n.el.term == nil {
+		return
+	}
+	if op.key != nil {
+		w.forwardKey(n, *op.key)
 		return
 	}
 	if !op.paste {

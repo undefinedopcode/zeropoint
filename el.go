@@ -79,6 +79,7 @@ type El struct {
 	termScheme     *ColorScheme
 	termBoldBright bool
 	termTyping     bool // ReportTyping
+	captureKeys    bool // CaptureKeys
 	termNoItalic   bool // Italic(false)
 	reportSize     bool // ReportSize
 	termShape      TermCursorStyle
