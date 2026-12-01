@@ -36,12 +36,22 @@ func session() (*dbus.Conn, error) {
 // signals delivers the session bus's signals matching opts to f, on its
 // own goroutine, until stop is called.
 func signals(opts []dbus.MatchOption, f func(*dbus.Signal)) (stop func(), err error) {
+	return signalsOf([][]dbus.MatchOption{opts}, f)
+}
+
+// signalsOf is signals for several match rules, all to f.
+func signalsOf(matches [][]dbus.MatchOption, f func(*dbus.Signal)) (stop func(), err error) {
 	conn, err := session()
 	if err != nil {
 		return nil, err
 	}
-	if err := conn.AddMatchSignal(opts...); err != nil {
-		return nil, err
+	for i, opts := range matches {
+		if err := conn.AddMatchSignal(opts...); err != nil {
+			for _, o := range matches[:i] {
+				conn.RemoveMatchSignal(o...)
+			}
+			return nil, err
+		}
 	}
 	ch := make(chan *dbus.Signal, 16)
 	conn.Signal(ch)
@@ -60,7 +70,9 @@ func signals(opts []dbus.MatchOption, f func(*dbus.Signal)) (stop func(), err er
 	return func() {
 		once.Do(func() {
 			conn.RemoveSignal(ch)
-			conn.RemoveMatchSignal(opts...)
+			for _, opts := range matches {
+				conn.RemoveMatchSignal(opts...)
+			}
 			close(done)
 		})
 	}, nil

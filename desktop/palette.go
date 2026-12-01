@@ -55,19 +55,34 @@ const (
 
 // readDesktop reads the palette and fonts into a.
 func readDesktop(obj dbus.BusObject, a *Appearance) {
-	var all map[string]map[string]dbus.Variant
-	if obj.Call("org.freedesktop.portal.Settings.ReadAll", 0, []string{kdeNS + "*"}).Store(&all) == nil {
-		for ns, kv := range all {
-			for k, v := range kv {
-				a.apply(ns+"/"+k, v)
-			}
-		}
-	}
+	readKDE(obj, a)
 	for _, k := range []string{gnomeFont, gnomeMonoFont} {
 		ns, key, _ := strings.Cut(k, "/")
 		var v dbus.Variant
 		if obj.Call("org.freedesktop.portal.Settings.ReadOne", 0, ns, key).Store(&v) == nil {
 			a.apply(k, v)
+		}
+	}
+}
+
+// readKDE reads Plasma's settings (its palette, fonts, ...) into a.
+func readKDE(obj dbus.BusObject, a *Appearance) bool {
+	var all map[string]map[string]dbus.Variant
+	if obj.Call("org.freedesktop.portal.Settings.ReadAll", 0, []string{kdeNS + "*"}).Store(&all) != nil {
+		return false
+	}
+	a.applyKDEAll(all)
+	return true
+}
+
+// applyKDEAll sets Plasma's settings from all of them (ReadAll's: by
+// namespace, then key), its palette afresh: a color the scheme doesn't
+// set is cleared.
+func (a *Appearance) applyKDEAll(all map[string]map[string]dbus.Variant) {
+	a.Palette = Palette{}
+	for ns, kv := range all {
+		for k, v := range kv {
+			a.apply(ns+"/"+k, v)
 		}
 	}
 }

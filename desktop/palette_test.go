@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"maps"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -188,5 +190,53 @@ func TestButtonLayout(t *testing.T) {
 	a.apply(gnomeButtons, dbus.MakeVariant(dbus.MakeVariant("icon:minimize,maximize,close")))
 	if b := a.Buttons(); len(b.Trailing) != 3 || b.Trailing[2] != zp.ButtonClose {
 		t.Errorf("trailing %+v", b)
+	}
+}
+
+// asReadAll is a scheme's values as the portal's ReadAll gives them: by
+// namespace, then key.
+func asReadAll(scheme map[string]string) map[string]map[string]dbus.Variant {
+	all := map[string]map[string]dbus.Variant{}
+	for k, v := range scheme {
+		group, key, _ := strings.Cut(k, "/")
+		ns := kdeNS + group
+		if all[ns] == nil {
+			all[ns] = map[string]dbus.Variant{}
+		}
+		all[ns][key] = dbus.MakeVariant(v)
+	}
+	return all
+}
+
+// A scheme read afresh (the scheme switched) is that scheme's palette,
+// with no color left from the one before.
+func TestSchemeSwitch(t *testing.T) {
+	var a Appearance
+	light := maps.Clone(breezeLight)
+	light["General/AccentColor"] = "61,174,233"
+	a.applyKDEAll(asReadAll(light))
+	if a.Palette.Window.Hex() != "#eff0f1" || a.Palette.Accent.A == 0 {
+		t.Fatalf("light: %+v", a.Palette)
+	}
+	a.applyKDEAll(asReadAll(breezeDark))
+	if a.Palette.Window.Hex() != "#202326" || a.Palette.Accent.A != 0 {
+		t.Fatalf("dark: window %s, accent %+v (left from light)", a.Palette.Window.Hex(), a.Palette.Accent)
+	}
+}
+
+func TestPaletteChanged(t *testing.T) {
+	sig := func(name string, body ...any) *dbus.Signal { return &dbus.Signal{Name: name, Body: body} }
+	for _, c := range []struct {
+		s    *dbus.Signal
+		want bool
+	}{
+		{sig("org.kde.KGlobalSettings.notifyChange", int32(0), int32(0)), true},
+		{sig("org.kde.KGlobalSettings.notifyChange", int32(2), int32(0)), false}, // fonts, styles...
+		{sig("org.kde.KGlobalSettings.notifyChange"), false},
+		{sig("org.freedesktop.portal.Settings.SettingChanged", int32(0)), false},
+	} {
+		if got := paletteChanged(c.s); got != c.want {
+			t.Errorf("%s %v: %v", c.s.Name, c.s.Body, got)
+		}
 	}
 }

@@ -1,9 +1,12 @@
 package desktop
 
 import (
-	"github.com/godbus/dbus/v5"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/godbus/dbus/v5"
 
 	zp "github.com/undefinedopcode/zeropoint"
 )
@@ -178,16 +181,42 @@ func (a *Appearance) apply(key string, v dbus.Variant) bool {
 
 // WatchAppearance calls f with the new appearance whenever the desktop's
 // changes (on its own goroutine), until stop is called.
+//
+// Plasma's portal says when its color scheme changes (its name) but not
+// the colors that change with it, so on that, or Plasma's "palette
+// changed", the palette's read afresh.
 func WatchAppearance(f func(Appearance)) (stop func(), err error) {
 	a, err := ReadAppearance()
 	if err != nil {
 		return nil, err
 	}
-	return signals([]dbus.MatchOption{
+	conn, err := session()
+	if err != nil {
+		return nil, err
+	}
+	obj := conn.Object(portalName, portalPath)
+	var mu sync.Mutex // a: the signals' goroutine's, and a timer's
+	reread := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		before := a.Palette
+		if readKDE(obj, &a) && a.Palette != before {
+			f(a)
+		}
+	}
+	return signalsOf([][]dbus.MatchOption{{
 		dbus.WithMatchInterface("org.freedesktop.portal.Settings"),
 		dbus.WithMatchMember("SettingChanged"),
 		dbus.WithMatchObjectPath(portalPath),
-	}, func(s *dbus.Signal) {
+	}, {
+		dbus.WithMatchInterface(kdeGlobalSettings),
+		dbus.WithMatchMember("notifyChange"),
+	}}, func(s *dbus.Signal) {
+		if paletteChanged(s) {
+			// Plasma says so before the portal's read the new scheme.
+			time.AfterFunc(paletteSettle, reread)
+			return
+		}
 		if s.Name != "org.freedesktop.portal.Settings.SettingChanged" || len(s.Body) != 3 {
 			return
 		}
@@ -200,10 +229,34 @@ func WatchAppearance(f func(Appearance)) (stop func(), err error) {
 		if ns != appearanceNS {
 			key = ns + "/" + key // apply's other namespaces
 		}
+		if key == kdeColorScheme {
+			reread()
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
 		if a.apply(key, v) {
 			f(a)
 		}
 	})
+}
+
+// Plasma's color scheme's name (the portal says when it changes), and
+// its "palette changed" (KGlobalSettings.notifyChange, change type 0),
+// sent when a scheme's applied or the one in use is edited.
+const (
+	kdeColorScheme    = kdeNS + "General/ColorScheme"
+	kdeGlobalSettings = "org.kde.KGlobalSettings"
+	paletteSettle     = 300 * time.Millisecond
+)
+
+// paletteChanged reports whether s is Plasma's "palette changed".
+func paletteChanged(s *dbus.Signal) bool {
+	if s.Name != kdeGlobalSettings+".notifyChange" || len(s.Body) < 1 {
+		return false
+	}
+	kind, ok := s.Body[0].(int32)
+	return ok && kind == 0
 }
 
 // Theme is base in the desktop's colors and fonts, where it has them:
