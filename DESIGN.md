@@ -270,7 +270,11 @@ Done:
       choices, its highlight gliding; `Setting.Segmented` in settings);
       `Spinner` and `Skeleton`/`SkeletonText` (busy and loading; they
       breathe in place with reduced motion, and skeletons' light lines up
-      across the window). The demo's Widgets page shows them
+      across the window); `El.ContextMenu` (a menu the toolkit opens at
+      a right click on the element or anything in it, or below it on
+      Shift+F10 or the Menu key, and closes on a choice, Escape or a
+      press elsewhere; `ContextMenuOpened` tells the app). The demo's
+      Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,

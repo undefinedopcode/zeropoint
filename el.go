@@ -73,6 +73,7 @@ type El struct {
 	popSide        Side
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element
 	popX, popY     float32
+	ctxMenu        func() *El // ContextMenu
 	tooltip        string
 	icon           *IconImage
 	image          *ImageData

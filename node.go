@@ -81,6 +81,13 @@ type node struct {
 	// Controls: a Select's menu; the value a slider or number input shows
 	// ahead of the app's (numFrom: the app's when it was set).
 	selOpen, selFocus bool
+	// ContextMenu: open, where (logical, in the element), focus its first
+	// item once shown (opened from the keyboard), and the menu last built
+	// (kept to fade out).
+	ctxOpen, ctxFocus bool
+	ctxX, ctxY        float32
+	ctxEl             *El
+	ctxClosed         time.Time
 	typed             string // Select: typeahead so far
 	typedAt           time.Time
 	num, numFrom      float64

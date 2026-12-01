@@ -802,6 +802,10 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 		}
 		return
 	}
+	if b == ButtonRight && w.openContext(n, pointer) {
+		return
+	}
+	defer w.closeContextFor(n) // chosen from a context menu: it closes
 	if b == ButtonLeft && (w.controlClick(n) || w.toastClick(n)) || w.tabClick(n, b) {
 		return
 	}
@@ -975,6 +979,10 @@ func (w *Window) fixFocus() {
 
 func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	w.hideTooltip()
+	if f := w.focus; f != nil && !repeat && (k == KeyMenu && mods == 0 || k == KeyF10 && mods == ModShift) &&
+		f.el.role != roleTerminal && w.openContext(f, false) {
+		return
+	}
 	if f := w.focus; f != nil && w.controlKey(f, k, text, mods) {
 		return
 	}

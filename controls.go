@@ -602,12 +602,18 @@ func (n *node) syncControl(e *El) {
 	if e.role == roleSelect {
 		e.Popover(n.selOpen, selectMenu(e))
 	}
+	if e.ctxMenu != nil || n.ctxEl != nil {
+		n.syncContextMenu(e)
+	}
 }
 
 // focusChosen moves focus into a Select's menu, to the chosen option,
 // once the menu is open. The window calls it after a reconcile.
 func (w *Window) focusChosen() {
 	w.tree.walk(func(n *node) bool {
+		if n.ctxFocus {
+			w.focusContext(n)
+		}
 		if n.el.role == roleSelect && n.selFocus && n.pop != nil {
 			n.selFocus = false
 			for _, k := range menuOptions(n.pop) {
@@ -635,9 +641,14 @@ func menuOptions(menu *node) []*node {
 	return out
 }
 
-// dismissSelect closes a Select's menu in place of sending Dismiss; it
-// reports whether a was a Select.
+// dismissSelect closes a Select's menu or a context menu in place of
+// sending Dismiss; it reports whether a was one.
 func (w *Window) dismissSelect(a *node) bool {
+	if a.ctxOpen { // a context menu, likewise
+		a.ctxOpen, a.ctxClosed = false, time.Now()
+		w.treeDirty, w.dirty = true, true
+		return true
+	}
 	if a.el.role != roleSelect {
 		return false
 	}

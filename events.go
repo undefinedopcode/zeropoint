@@ -51,6 +51,8 @@ const (
 	KeyPageDown  Key = 0xff56
 	KeyEnd       Key = 0xff57
 	KeyDelete    Key = 0xffff
+	KeyMenu      Key = 0xff67 // the context-menu key
+	KeyF10       Key = 0xffc7
 )
 
 // KeyPress is a key going down (or auto-repeating).
@@ -143,5 +145,13 @@ func (CloseRequest) isEvent() {}
 type Dismiss struct{ ID string }
 
 func (Dismiss) isEvent() {}
+
+// ContextMenuOpened tells the app that the toolkit opened the context menu
+// of the element ID (El.ContextMenu): a right click on it, or Shift+F10 or
+// the Menu key while it (or something in it) had the keyboard. The app
+// may select what was clicked, say; the menu's items send Clicks.
+type ContextMenuOpened struct{ ID string }
+
+func (ContextMenuOpened) isEvent() {}
 
 func (WindowState) isEvent() {}
