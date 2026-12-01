@@ -154,7 +154,7 @@ func (w *Window) stateChanged() {
 func (w *Window) contentSize() (float32, float32) {
 	h := float32(w.height)
 	if w.csd() {
-		h -= titleHeight
+		h -= w.theme.TitleHeight()
 	}
 	return float32(w.width), h
 }

@@ -284,10 +284,11 @@ func (a *floatAnim) step(now time.Time) bool {
 // ------------------------------------------------------------- restyle --
 
 type inherited struct {
-	fg   Color
-	font string
-	size float32
-	bold bool
+	fg    Color
+	font  string
+	size  float32
+	bold  bool
+	group bool // in a hovered HoverGroup
 }
 
 type frameCtx struct {
@@ -350,6 +351,15 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 			for _, f := range n.el.focus {
 				f(&s)
 			}
+		}
+	}
+	group := in.group
+	if n.el.hoverGroup {
+		group = n.hovered
+	}
+	if group {
+		for _, f := range n.el.groupHover {
+			f(&s)
 		}
 	}
 	if s.Foreground.A == 0 {
@@ -454,7 +464,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	if n.el.kind == kindText {
 		n.block = c.text.Shape(n.el.text, n.textStyle(c))
 	}
-	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold}
+	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group}
 	c.anc = append(c.anc, n)
 	for _, k := range n.kids {
 		k.restyle(c, kin)

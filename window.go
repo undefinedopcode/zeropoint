@@ -65,6 +65,7 @@ type Window struct {
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
 	pendingTheme  *Theme      // SetTheme's
+	look          Look        // the theme's (set), for its window button order
 	sheetSrc      *StyleSheet // the sheet set, to compile again for a new theme
 	sheet         *compiledSheet
 	sheetProblems []string
@@ -188,7 +189,7 @@ func (w *Window) SetStyleSheet(ss *StyleSheet) {
 func (w *Window) SetTheme(t *Theme) {
 	c := *t
 	w.mu.Lock()
-	w.pendingTheme = &c
+	w.pendingTheme, w.look, w.buttonsDirty = &c, c.Look, true
 	w.mu.Unlock()
 	w.app.sys.Wake()
 }
@@ -420,7 +421,7 @@ func (w *Window) chrome() *El {
 		if tb := w.content.titlebar; tb != nil {
 			c := *tb
 			c.style.Grow = max(c.style.Grow, 1)
-			bar := Row(&c).ID("zeropoint:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 6).
+			bar := Row(&c).ID("zeropoint:titlebar").H(Px(t.TitleHeight())).Padding(0, 6, 0, 6).
 				Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
 			return Col(bar, &content).Key("root").Bg(t.Window)
 		}
@@ -455,15 +456,25 @@ func (w *Window) titlebar(t *Theme, title string, buttons ButtonLayout, active b
 		c.style.Grow = max(c.style.Grow, 1)
 		middle = &c
 	}
+	sp := t.spec()
 	label := Text(title).Fg(titleFg).Transition(t.Transition).Hidden(title == "").Margin(0, 12, 0, 0)
-	bar := Row().ID("zeropoint:titlebar").H(Px(titleHeight)).Padding(0, 6, 0, 14).Gap(2).
+	if sp.titleBold {
+		label.Bold()
+	}
+	bar := Row().ID("zeropoint:titlebar").H(Px(sp.titleH)).Padding(0, 6, 0, 14).Gap(2).
 		Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
 	if len(buttons.Leading) > 0 {
 		bar.Padding(0, 6, 0, 6)
 		label.Margin(0, 12, 0, 8)
 		bar.kids = append(bar.kids, WindowControls(t, Leading))
 	}
-	bar.kids = append(bar.kids, label, middle)
+	if sp.titleCenter && w.content.titlebar == nil {
+		// The title in the middle of the bar, between the buttons.
+		label.Margin(0, 12)
+		bar.kids = append(bar.kids, Row(label).Grow(1).MinW(Px(0)).Justify(Center).Align(Center))
+	} else {
+		bar.kids = append(bar.kids, label, middle)
+	}
 	if len(buttons.Trailing) > 0 {
 		bar.kids = append(bar.kids, WindowControls(t, Trailing))
 	}

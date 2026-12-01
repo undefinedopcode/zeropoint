@@ -291,3 +291,16 @@ func (a Appearance) Theme(base *zp.Theme) zp.Theme {
 	}
 	return t
 }
+
+// Look is the stock look nearest the desktop's: Breeze-like on Plasma,
+// GNOME-like on GNOME, zeropoint's own elsewhere. For a Theme's WithLook,
+// when the app's asked to look like the desktop.
+func (a Appearance) Look() zp.Look {
+	switch strings.ToUpper(a.Desktop) {
+	case "KDE":
+		return zp.LookBreeze
+	case "GNOME":
+		return zp.LookGnome
+	}
+	return zp.LookZeropoint
+}

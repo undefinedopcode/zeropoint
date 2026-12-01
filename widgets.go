@@ -8,14 +8,20 @@ import "time"
 
 // Button is a labelled push button reporting Click{ID: id}.
 func Button(t *Theme, id, label string) *El {
-	return Row(Text(label)).ID(id).Focusable().
-		Padding(5, 12).Radius(t.ControlRadius).
+	sp := t.spec()
+	b := Row(Text(label)).ID(id).Focusable().
+		Padding(sp.buttonPad[0], sp.buttonPad[1]).Radius(t.ControlRadius).
 		Bg(t.Surface).Border(1, t.Border).Justify(Center).Align(Center).
 		Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Raise(t.Surface, 0.08) }).
 		Active(func(s *Style) { s.Background = t.Raise(t.Surface, 0.16) }).
-		Focused(func(s *Style) { s.BorderColor = t.Accent }).
-		widget("button")
+		Focused(t.focusRing)
+	if sp.filled {
+		b.Bg(t.fill(0.1)).Border(1, Transparent).
+			Hover(func(s *Style) { s.Background = t.fill(0.15) }).
+			Active(func(s *Style) { s.Background = t.fill(0.3) })
+	}
+	return b.widget("button")
 }
 
 // PrimaryButton is a Button in the accent color.
@@ -24,7 +30,11 @@ func PrimaryButton(t *Theme, id, label string) *El {
 		Fg(t.OnAccent()).
 		Hover(func(s *Style) { s.Background = t.Accent.Mix(Hex("#ffffff"), 0.12) }).
 		Active(func(s *Style) { s.Background = t.Accent.Mix(Hex("#000000"), 0.12) }).
-		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) }).
+		Focused(func(s *Style) {
+			if !t.spec().ring {
+				s.BorderColor = Hex("#ffffff").WithAlpha(0.8)
+			}
+		}).
 		widget("primary")
 }
 
@@ -35,7 +45,11 @@ func DangerButton(t *Theme, id, label string) *El {
 		Fg(Hex("#ffffff")).
 		Hover(func(s *Style) { s.Background = t.Danger.Mix(Hex("#ffffff"), 0.12) }).
 		Active(func(s *Style) { s.Background = t.Danger.Mix(Hex("#000000"), 0.12) }).
-		Focused(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.8) }).
+		Focused(func(s *Style) {
+			if !t.spec().ring {
+				s.BorderColor = Hex("#ffffff").WithAlpha(0.8)
+			}
+		}).
 		widget("danger")
 }
 
@@ -172,11 +186,16 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 // clobber typing). An app that always passes the same value never resets
 // the field.
 func TextInput(t *Theme, id, value string) *El {
+	sp := t.spec()
 	e := Row().ID(id).Focusable().W(Px(220)).
-		Padding(6, 9).Radius(t.ControlRadius).Bg(t.Sunken()).Border(1, t.Border).
-		Cursor(CursorText).Transition(t.Transition).
-		Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.15) }).
-		Focused(func(s *Style) { s.BorderColor = t.Accent })
+		Padding(sp.fieldPad[0], sp.fieldPad[1]).Radius(t.ControlRadius).Bg(t.Sunken()).Border(1, t.Border).
+		Cursor(CursorText).Transition(t.Transition)
+	if sp.filled {
+		e.Bg(t.fill(0.08)).Border(1, Transparent)
+	} else {
+		e.Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.15) })
+	}
+	e.Focused(t.focusRing)
 	e.role = roleInput
 	e.value = value
 	return e.widget("input")

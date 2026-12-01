@@ -91,15 +91,20 @@ func (w *Window) SetButtonLayout(l ButtonLayout) {
 }
 
 // ButtonLayout is the window buttons' layout in use: for an app placing
-// WindowControls, which side has which.
+// WindowControls, which side has which. It's the theme's look's, for a
+// look with its own (macOS-like, Windows-like), else SetButtonLayout's.
 func (w *Window) ButtonLayout() ButtonLayout {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.buttonLayout()
 }
 
-// buttonLayout is the layout set, or the default (under mu).
+// buttonLayout is the theme's look's order if it has one, else the
+// layout set, or the default (under mu).
 func (w *Window) buttonLayout() ButtonLayout {
+	if own := lookSpecs[min(int(w.look), len(lookSpecs)-1)].buttons; own != nil {
+		return *own
+	}
 	if !w.buttonsSet {
 		return DefaultButtonLayout
 	}
@@ -151,6 +156,20 @@ func (w *Window) fillControls(e *El, buttons ButtonLayout) {
 				e.kids = append(e.kids, w.windowButton(c.theme, b))
 			}
 		}
+		sp := c.theme.spec()
+		e.Gap(sp.winGap)
+		switch {
+		case sp.win == winTraffic && len(e.kids) > 0:
+			e.HoverGroup().Padding(0, 6)
+		case sp.win == winCaption && len(e.kids) > 0:
+			// Across the bar's corner: its full height, past its padding.
+			e.Self(Stretch)
+			if c.side == Trailing {
+				e.Margin(0, -6, 0, 0)
+			} else {
+				e.Margin(0, 0, 0, -6)
+			}
+		}
 		return
 	}
 	for _, k := range e.kids {
@@ -161,17 +180,89 @@ func (w *Window) fillControls(e *El, buttons ButtonLayout) {
 }
 
 func (w *Window) windowButton(t *Theme, b WindowButton) *El {
+	maximized := w.state&platform.StateMaximized != 0
+	id, icon := "zeropoint:close", iconWinClose
 	switch b {
 	case ButtonMinimize:
-		return IconButton(t, "zeropoint:minimize", iconWinMin).widget("window-button")
+		id, icon = "zeropoint:minimize", iconWinMin
 	case ButtonMaximize:
-		icon := iconWinMax
-		if w.state&platform.StateMaximized != 0 {
+		id, icon = "zeropoint:maximize", iconWinMax
+		if maximized {
 			icon = iconWinRestore
 		}
-		return IconButton(t, "zeropoint:maximize", icon).widget("window-button")
 	}
-	return IconButton(t, "zeropoint:close", iconWinClose).Hover(func(s *Style) {
-		s.Background, s.Foreground = t.Danger, Hex("#ffffff")
-	}).widget("window-button", "window-close")
+	classes := []string{"window-button"}
+	if b == ButtonClose {
+		classes = append(classes, "window-close")
+	}
+	var e *El
+	switch t.spec().win {
+	case winTraffic:
+		e = trafficLight(t, id, b, w.state&platform.StateActivated != 0)
+	case winCaption:
+		e = Row(Icon(icon, 16)).ID(id).W(Px(46)).Self(Stretch).Justify(Center).Align(Center).
+			Fg(t.Text).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background = t.Hover }).
+			Active(func(s *Style) { s.Background = t.Pressed })
+		if b == ButtonClose {
+			e.Hover(func(s *Style) { s.Background, s.Foreground = Hex("#c42b1c"), Hex("#ffffff") }).
+				Active(func(s *Style) { s.Background = Hex("#c42b1c").Mix(Hex("#ffffff"), 0.15) })
+		}
+	case winCircle:
+		e = Row(Icon(icon, 16)).ID(id).W(Px(24)).H(Px(24)).Radius(12).Justify(Center).Align(Center).
+			Bg(t.fill(0.1)).Fg(t.Text).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background = t.fill(0.15) }).
+			Active(func(s *Style) { s.Background = t.fill(0.3) })
+	case winBreeze:
+		if b != ButtonClose {
+			icon = IconChevronDown
+			if b == ButtonMaximize {
+				icon = IconChevronUp
+				if maximized {
+					icon = iconWinRestore
+				}
+			}
+		}
+		e = Row(Icon(icon, 14)).ID(id).W(Px(18)).H(Px(18)).Radius(9).Justify(Center).Align(Center).
+			Fg(t.Text).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background, s.Foreground = t.Text, t.Window }).
+			Active(func(s *Style) { s.Background, s.Foreground = t.TextDim, t.Window })
+		if b == ButtonClose {
+			e.Hover(func(s *Style) { s.Background, s.Foreground = Hex("#da4453"), Hex("#ffffff") })
+		}
+	default:
+		e = IconButton(t, id, icon)
+		if b == ButtonClose {
+			e.Hover(func(s *Style) { s.Background, s.Foreground = t.Danger, Hex("#ffffff") })
+		}
+	}
+	return e.widget(classes...)
+}
+
+// The traffic lights' colors: close, minimize, maximize.
+var trafficColors = map[WindowButton]Color{
+	ButtonClose: Hex("#ff5f57"), ButtonMinimize: Hex("#febc2e"), ButtonMaximize: Hex("#28c840"),
+}
+
+var (
+	iconTrafficClose = MustIcon(PathIcon(24, 3.5, "M7 7l10 10M17 7L7 17"))
+	iconTrafficMin   = MustIcon(PathIcon(24, 3.5, "M5.5 12h13"))
+	iconTrafficMax   = MustIcon(PathIcon(24, 3.5, "M12 5.5v13M5.5 12h13"))
+)
+
+// trafficLight is a macOS-like window button: a colored dot (grey while
+// the window's inactive) whose symbol shows with the pointer over any of
+// them.
+func trafficLight(t *Theme, id string, b WindowButton, active bool) *El {
+	c := trafficColors[b]
+	if !active {
+		c = t.TextDim.WithAlpha(0.45)
+	}
+	glyph := map[WindowButton]*IconImage{ButtonClose: iconTrafficClose, ButtonMinimize: iconTrafficMin, ButtonMaximize: iconTrafficMax}[b]
+	sym := Icon(glyph, 8).Fg(Hex("#000000").WithAlpha(0.55)).Opacity(0).Transition(t.Transition).
+		GroupHover(func(s *Style) { s.Opacity = 1 })
+	return Row(sym).ID(id).W(Px(12)).H(Px(12)).Shrink(0).Radius(6).Justify(Center).Align(Center).
+		Bg(c).Border(0.5, Hex("#000000").WithAlpha(0.18)).Cursor(CursorPointer).Transition(t.Transition).
+		GroupHover(func(s *Style) { s.Background = trafficColors[b] }).
+		Active(func(s *Style) { s.Background = trafficColors[b].Mix(Hex("#000000"), 0.2) })
 }

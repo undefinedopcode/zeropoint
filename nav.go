@@ -341,6 +341,6 @@ func SidebarShortcut(id string) Shortcut {
 // whole window): a row as tall as the title bar whose empty space moves
 // the window.
 func ContentToolbar(t *Theme, kids ...*El) *El {
-	return Row(kids...).H(Px(titleHeight)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).
+	return Row(kids...).H(Px(t.TitleHeight())).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).
 		DragsWindow().widget("content-toolbar")
 }

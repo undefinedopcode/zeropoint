@@ -1,0 +1,103 @@
+package zeropoint
+
+import (
+	"testing"
+)
+
+func TestLookNames(t *testing.T) {
+	for _, l := range Looks {
+		if got, ok := ParseLook(l.String()); !ok || got != l {
+			t.Errorf("%v: parsed %v %v", l, got, ok)
+		}
+		if l.Label() == "" {
+			t.Errorf("%v: no label", l)
+		}
+	}
+	if l, ok := ParseLook("MAC"); !ok || l != LookMac {
+		t.Fatal("any case")
+	}
+	if _, ok := ParseLook("amiga"); ok {
+		t.Fatal("parsed an unknown look")
+	}
+	if Look(99).String() != "zeropoint" || (&Theme{Look: 99}).TitleHeight() != lookSpecs[0].titleH {
+		t.Fatal("out of range: not zeropoint's")
+	}
+}
+
+func TestWithLook(t *testing.T) {
+	g := DarkTheme.WithLook(LookGnome)
+	if g.Look != LookGnome || g.ControlRadius != 9 || g.Radius != 12 || g.Accent != DarkTheme.Accent || g.Window != DarkTheme.Window {
+		t.Fatalf("gnome: %+v", g)
+	}
+	if z := g.WithLook(LookZeropoint); z != DarkTheme {
+		t.Fatal("back to zeropoint's isn't DarkTheme")
+	}
+	// Controls take the look's shapes.
+	w := DarkTheme.WithLook(LookWindows)
+	if sw := Switch(&w, "s", "", false).kids[0]; sw.style.Width != Px(40) || sw.style.Background != Transparent {
+		t.Fatalf("windows switch: %+v", sw.style)
+	}
+	if b := Button(&g, "b", "OK"); b.style.BorderColor != Transparent || b.style.Padding != edges([]float32{8, 16}) {
+		t.Fatalf("gnome button: %+v", b.style)
+	}
+	if b := Button(&DarkTheme, "b", "OK"); b.style.BorderColor != DarkTheme.Border || b.style.Padding != edges([]float32{5, 12}) {
+		t.Fatalf("zeropoint button: %+v", b.style)
+	}
+}
+
+// A hover group's descendants take their GroupHover styles while it's
+// hovered, wherever in it the pointer is.
+func TestGroupHover(t *testing.T) {
+	dot := func(id string) *El {
+		return Row(Text("x").ID(id + ".sym").Opacity(0).GroupHover(func(s *Style) { s.Opacity = 1 })).
+			ID(id).W(Px(20)).H(Px(20))
+	}
+	h := newHarness(t, Col(Row(dot("a"), dot("b")).HoverGroup().Gap(10), Row().ID("away").H(Px(40)).W(Px(100))))
+	if h.node("b.sym").style.Opacity != 0 {
+		t.Fatal("shown before hovering")
+	}
+	h.over(h.node("a"))
+	h.frame()
+	if h.node("a.sym").style.Opacity != 1 || h.node("b.sym").style.Opacity != 1 {
+		t.Fatal("hovering a: not both shown")
+	}
+	h.over(h.node("away"))
+	h.frame()
+	if h.node("b.sym").style.Opacity != 0 {
+		t.Fatal("still shown after leaving")
+	}
+}
+
+// Each look draws the window's buttons its way, and the looks with an
+// order of their own put them there whatever the desktop says.
+func TestLookWindowButtons(t *testing.T) {
+	h := newHarness(t, Col())
+	set := func(l Look) {
+		th := DarkTheme.WithLook(l)
+		h.w.theme, h.w.look, h.w.treeDirty = &th, l, true
+		h.frame()
+	}
+	h.w.buttons, h.w.buttonsSet = ButtonLayout{Trailing: []WindowButton{ButtonClose}}, true // the desktop's: close only
+
+	set(LookMac)
+	cl, mn, bar := h.node("zeropoint:close"), h.node("zeropoint:minimize"), h.node("zeropoint:titlebar")
+	if cl.abs.W != 12 || cl.abs.X > mn.abs.X || cl.abs.X > bar.abs.X+bar.abs.W/2 {
+		t.Fatalf("mac: close %v, minimize %v", cl.abs, mn.abs)
+	}
+	if bar.abs.H != 32 {
+		t.Fatalf("mac: bar %v high", bar.abs.H)
+	}
+
+	set(LookWindows)
+	cl, bar = h.node("zeropoint:close"), h.node("zeropoint:titlebar")
+	h.node("zeropoint:minimize")
+	if cl.abs.W != 46 || cl.abs.H != bar.abs.H || cl.abs.X+cl.abs.W != bar.abs.X+bar.abs.W {
+		t.Fatalf("windows: close %v in bar %v (not across its corner)", cl.abs, bar.abs)
+	}
+
+	set(LookGnome) // the desktop's order: close only
+	cl, bar = h.node("zeropoint:close"), h.node("zeropoint:titlebar")
+	if cl.abs.W != 24 || cl.el.style.Radius[0] != 12 || bar.abs.H != 46 || h.has("zeropoint:minimize") {
+		t.Fatalf("gnome: close %v, bar %v", cl.abs, bar.abs)
+	}
+}

@@ -74,6 +74,7 @@ func shellToolbar(s *state) *zeropoint.El {
 		zeropoint.ToolbarItem{ID: "corner", El: zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"), Label: "Next Toast Corner", Priority: 10},
 		zeropoint.ToolbarItem{ID: "fx", El: zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"), Label: "Effects", Priority: 10},
 		zeropoint.ToolbarItem{ID: "theme", El: zeropoint.Button(t, "theme", "Theme: "+themeName).Tooltip("zeropoint's dark, its light, or the desktop's colours and fonts"), Label: "Next Theme", Priority: 30},
+		zeropoint.ToolbarItem{ID: "look", El: zeropoint.Button(t, "look", "Look: "+look.Label()).Tooltip("The controls' and window's shapes: zeropoint's, macOS-, Windows-, GNOME- or Breeze-like"), Label: "Next Look", Priority: 65},
 		zeropoint.ToolbarItem{ID: "layout", El: zeropoint.Button(t, "layout", "Layout: "+layouts[s.layout].name).Tooltip("The demo's own layout, or zeropoint's Shell's"), Label: "Next Layout", Priority: 70},
 		zeropoint.ToolbarItem{El: sep(), Priority: 5},
 		zeropoint.ToolbarItem{El: zeropoint.Text(s.size).Fg(t.TextDim).Size(12), Priority: 5},
@@ -153,6 +154,7 @@ var commands = []zeropoint.PaletteItem{
 	{Key: "split-h", Label: "Split Horizontally"},
 	{Key: "toast", Label: "Show a Toast"},
 	{Key: "theme", Label: "Next Theme"},
+	{Key: "look", Label: "Next Look"},
 	{Key: "layout", Label: "Next Layout"},
 	{Key: "info", Label: "Show the Info Bar"},
 }

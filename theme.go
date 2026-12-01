@@ -24,6 +24,9 @@ type Theme struct {
 	Mono       string
 	MonoSize   float32
 	Transition time.Duration
+	// Look is the controls' and chrome's shapes (see WithLook, which sets
+	// the radii to match).
+	Look Look
 }
 
 // DarkTheme is the default: a muted slate with a pink accent.

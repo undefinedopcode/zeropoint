@@ -43,12 +43,16 @@ type El struct {
 	focus                            []func(*Style)
 	enter                            []func(*Style)
 	exit                             []func(*Style)
-	toast                            *toastMark // part of a Toaster's toast
-	effects                          []elEffect // Effect
-	crossfade                        time.Duration
-	xfTrigger                        *string // CrossfadeOn
-	animateLayout                    time.Duration
-	kids                             []*El
+	// groupHover styles apply while the nearest HoverGroup around the
+	// element (or it) is hovered.
+	groupHover    []func(*Style)
+	hoverGroup    bool
+	toast         *toastMark // part of a Toaster's toast
+	effects       []elEffect // Effect
+	crossfade     time.Duration
+	xfTrigger     *string // CrossfadeOn
+	animateLayout time.Duration
+	kids          []*El
 
 	role           role
 	ratio          float32 // Split
@@ -251,6 +255,15 @@ func (e *El) Style(s Style) *El { e.style = s; return e }
 
 // With applies f to the element's style.
 func (e *El) With(f func(*Style)) *El { f(&e.style); return e }
+
+// HoverGroup makes the element a hover group: while the pointer's over
+// it, its descendants' GroupHover styles apply (a title bar's buttons all
+// showing their symbols with the pointer over any of them, say).
+func (e *El) HoverGroup() *El { e.hoverGroup = true; return e }
+
+// GroupHover styles the element while its hover group (see HoverGroup)
+// is hovered.
+func (e *El) GroupHover(f func(*Style)) *El { e.groupHover = append(e.groupHover, f); return e }
 
 // Hover applies f to the style while the pointer is over the element.
 func (e *El) Hover(f func(*Style)) *El { e.hover = append(e.hover, f); return e }

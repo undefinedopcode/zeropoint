@@ -44,6 +44,11 @@ type galleryState struct {
 	due     *zeropoint.Calendar
 	hour    int
 	minute  int
+	ctl     map[string]bool // the controls section's check boxes and switches
+	ctlPick string          // its radio buttons'
+	ctlSel  string          // its select's
+	ctlText string
+	ctlVol  float64
 }
 
 // demoProc is a row of the demo's process table.
@@ -174,7 +179,8 @@ func demoTree() zeropoint.Tree {
 }
 
 func newGalleryState() galleryState {
-	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
+	return galleryState{ctl: map[string]bool{"wrap": true, "bell": true}, ctlPick: "block", ctlSel: "zsh", ctlVol: 60,
+		density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
 		tree: demoTree(), opened: "Nothing opened yet.", combo: "Type in either field.",
 		filters: map[string]bool{"running": true}, tags: []string{"go", "wayland"}, acc: "general", path: galleryPath, tour: -1,
 		cal:  &zeropoint.Calendar{ID: "gal.cal", WeekStart: zeropoint.LocaleWeekStart()},
@@ -285,6 +291,21 @@ func galleryPage(s *state) *zeropoint.El {
 		loadLabel = "Unload"
 	}
 	return zeropoint.Scroll(zeropoint.Col(
+		gallerySection("Controls", "The basics, in the look the Look button picks: buttons, fields, check boxes, switches, radio buttons, a select and a slider.",
+			zeropoint.Row(zeropoint.Button(t, "gal.c.cancel", "Cancel"), zeropoint.PrimaryButton(t, "gal.c.ok", "Save"),
+				zeropoint.DangerButton(t, "gal.c.del", "Delete"), zeropoint.IconButton(t, "gal.c.add", zeropoint.IconPlus).Tooltip("Add"),
+				zeropoint.TextInput(t, "gal.c.text", g.ctlText).Placeholder("Name"),
+				zeropoint.Select(t, "gal.c.sel", []zeropoint.Option{{Value: "zsh", Label: "zsh"}, {Value: "bash", Label: "bash"}, {Value: "fish", Label: "fish"}}, g.ctlSel),
+			).Gap(8).Align(zeropoint.Center).Wrap(),
+			zeropoint.Row(
+				zeropoint.Col(zeropoint.Checkbox(t, "gal.c.wrap", "Wrap long lines", g.ctl["wrap"]),
+					zeropoint.Checkbox(t, "gal.c.blink", "Blinking cursor", g.ctl["blink"])).Gap(6),
+				zeropoint.Col(zeropoint.Switch(t, "gal.c.bell", "Bell", g.ctl["bell"]),
+					zeropoint.Switch(t, "gal.c.dim", "Dim when inactive", g.ctl["dim"])).Gap(6),
+				zeropoint.RadioGroup(t, "gal.c.pick", []zeropoint.Option{{Value: "block", Label: "Block"}, {Value: "bar", Label: "Bar"}}, g.ctlPick),
+				zeropoint.Slider(t, "gal.c.vol", g.ctlVol, 0, 100, 1),
+			).Gap(28).Align(zeropoint.Center).Wrap(),
+		),
 		gallerySection("Segmented control", "Equal-width choices; the highlight glides. Arrows move it when focused.",
 			zeropoint.Segmented(t, "gal.density", []zeropoint.Option{
 				{Value: "compact", Label: "Compact"}, {Value: "comfy", Label: "Comfortable"}, {Value: "roomy", Label: "Roomy"},
@@ -467,10 +488,19 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			g.density = e.Value
 		case "gal.view":
 			g.view = e.Value
+		case "gal.c.pick":
+			g.ctlPick = e.Value
+		case "gal.c.sel":
+			g.ctlSel = e.Value
 		default:
 			return false
 		}
 		return true
+	case zeropoint.ValueChanged:
+		if e.ID == "gal.c.vol" {
+			g.ctlVol = e.Value
+			return true
+		}
 	case zeropoint.TokensChanged:
 		if e.ID == "gal.tags" {
 			g.tags = e.Tokens
@@ -482,6 +512,8 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			g.filters[strings.TrimPrefix(e.ID, "gal.f.")] = e.On
 		case e.ID == "gal.adv":
 			g.adv = e.On
+		case strings.HasPrefix(e.ID, "gal.c."):
+			g.ctl[strings.TrimPrefix(e.ID, "gal.c.")] = e.On
 		default:
 			return false
 		}
@@ -496,6 +528,8 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			g.host = e.Text
 		case "gal.lang":
 			g.lang = e.Text
+		case "gal.c.text":
+			g.ctlText = e.Text
 		default:
 			return false
 		}

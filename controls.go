@@ -65,8 +65,9 @@ func Checkbox(t *Theme, id, label string, checked bool) *El {
 	if checked {
 		boxBg, boxBorder, markOp = t.Accent, t.Accent, 1
 	}
-	mark := Icon(IconCheck, 14).Fg(t.OnAccent()).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
-	box := Row(mark).W(Px(16)).H(Px(16)).Shrink(0).Radius(4).Justify(Center).Align(Center).
+	sp := t.spec()
+	mark := Icon(IconCheck, sp.check-2).Fg(t.OnAccent()).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
+	box := Row(mark).W(Px(sp.check)).H(Px(sp.check)).Shrink(0).Radius(sp.checkRadius).Justify(Center).Align(Center).
 		Bg(boxBg).Border(1, boxBorder).Transition(t.Transition).widget("checkbox-box")
 	return toggleRow(t, id, label, checked, box).widget("checkbox")
 }
@@ -74,16 +75,24 @@ func Checkbox(t *Theme, id, label string, checked bool) *El {
 // Switch is an on/off track with a sliding knob, and a label (which may
 // be ""); it works as a Checkbox.
 func Switch(t *Theme, id, label string, on bool) *El {
-	const w, h, knob = 32, 18, 14
+	sp := t.spec()
+	w, h, knob := sp.switchW, sp.switchH, sp.knob
+	pad := (h - knob) / 2
 	track, x := t.Border.Mix(Hex("#000000"), 0.1), float32(0)
 	if on {
-		track, x = t.Accent, w-h
+		track, x = t.Accent, w-knob-2*pad
 	}
 	k := Col().W(Px(knob)).H(Px(knob)).Radius(knob/2).Bg(Hex("#ffffff")).
 		Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).
 		Translate(x, 0).Transition(t.Transition).widget("switch-knob")
-	sw := Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding((h - knob) / 2).Align(Center).
+	sw := Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding(pad).Align(Center).
 		Bg(track).Transition(t.Transition).widget("switch-track")
+	if sp.hollowOff && !on {
+		// Fluent's off: an outline, its knob dark.
+		sw.Bg(Transparent).Border(1, t.TextDim).Padding(pad - 1)
+		k.Bg(t.TextDim)
+		k.style.Shadows = nil
+	}
 	return toggleRow(t, id, label, on, sw).widget("switch")
 }
 
@@ -142,11 +151,16 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 			label, icon = o.Label, o.Icon
 		}
 	}
+	sp := t.spec()
+	pv := sp.buttonPad[0]
 	row := Row().ID(id).Focusable().Gap(8).Align(Center).MinW(Px(160)).Shrink(0).
-		Padding(5, 8, 5, 10).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
+		Padding(pv, 8, pv, 10).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
 		Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Raise(t.Surface, 0.06) }).
-		Focused(func(s *Style) { s.BorderColor = t.Accent })
+		Focused(t.focusRing)
+	if sp.filled {
+		row.Bg(t.fill(0.1)).Border(1, Transparent).Hover(func(s *Style) { s.Background = t.fill(0.15) })
+	}
 	if icon != nil {
 		row.Kids(Icon(icon, 16).Fg(t.TextDim))
 	}

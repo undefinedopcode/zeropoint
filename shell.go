@@ -323,7 +323,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		return e
 	}
 	tabRow := func(lead, tog, trail bool) *El {
-		r := Row().H(Px(titleHeight+4)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).Bg(sbBg).DragsWindow()
+		r := Row().H(Px(t.TitleHeight()+4)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).Bg(sbBg).DragsWindow()
 		if lead {
 			r.Kids(WindowControls(t, Leading))
 		}
@@ -414,7 +414,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		var header *El
 		if open {
 			header = Row(WindowControls(t, Leading), Spacer(), toggle(true)).
-				H(Px(titleHeight)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
+				H(Px(t.TitleHeight())).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
 		}
 		main := Col(bar(!open, !open, true), withDrawer(area())).Grow(1).MinW(Px(0))
 		kids := []*El{column(header)}

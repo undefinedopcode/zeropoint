@@ -254,6 +254,7 @@ func (a *App) NewWindow(opts WindowOptions) *Window {
 		app:      a,
 		opts:     opts,
 		theme:    opts.Theme,
+		look:     opts.Theme.Look,
 		events:   make(chan Event, 256),
 		title:    opts.Title,
 		scale:    1,
