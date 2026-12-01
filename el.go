@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -403,4 +404,19 @@ func (e *El) Radius(r float32) *El { e.style.Radius = [4]float32{r, r, r, r}; re
 func (e *El) Radii(tl, tr, br, bl float32) *El { e.style.Radius = [4]float32{tl, tr, br, bl}; return e }
 
 // Shadow adds a box shadow.
+// BorderGradient draws the border as a gradient of two or three colors
+// across the box, at angle degrees (0 left to right, 90 top to bottom).
+func (e *El) BorderGradient(angle float32, stops ...Color) *El {
+	n := copy(e.style.BorderStops[:], stops)
+	if n < 2 {
+		return e
+	}
+	e.style.BorderStopN, e.style.BorderAngle, e.style.BorderColor = uint8(n), angle*math.Pi/180, stops[0]
+	return e
+}
+
+// Dim darkens the element's content (over its children) by v, 0 to 1;
+// with Transition, it fades.
+func (e *El) Dim(v float32) *El { e.style.Dim = v; return e }
+
 func (e *El) Shadow(s Shadow) *El { e.style.Shadows = append(e.style.Shadows, s); return e }

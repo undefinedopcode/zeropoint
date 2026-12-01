@@ -48,22 +48,43 @@ layout(location = 2) in vec4 aFill;
 layout(location = 3) in vec4 aBorder;
 layout(location = 4) in vec4 aParams; // border width, clip radius, segment, fade
 layout(location = 5) in vec4 aClip;
+layout(location = 6) in vec4 aBorder2;
+layout(location = 7) in vec4 aBorder3;
+layout(location = 8) in vec4 aGrad; // stops, angle, conic
 
 out vec2 vPos;
-flat out vec4 vRect, vRadii, vFill, vBorder, vParams, vClip;
+flat out vec4 vRect, vRadii, vFill, vBorder, vParams, vClip, vBorder2, vBorder3, vGrad;
 
 void main() {
 	vec2 p = aRect.xy + corner() * aRect.zw;
 	vPos = p;
 	vRect = aRect; vRadii = aRadii; vFill = aFill; vBorder = aBorder; vParams = aParams; vClip = aClip;
+	vBorder2 = aBorder2; vBorder3 = aBorder3; vGrad = aGrad;
 	gl_Position = toClip(p);
 }
 `
 
 const quadFrag = fragCommon + `
 in vec2 vPos;
-flat in vec4 vRect, vRadii, vFill, vBorder, vParams, vClip;
+flat in vec4 vRect, vRadii, vFill, vBorder, vParams, vClip, vBorder2, vBorder3, vGrad;
 out vec4 fragColor;
+
+// borderAt is the border's color at p (from the centre): its one color,
+// or where p falls in its gradient.
+vec4 borderAt(vec2 p, vec2 half_) {
+	if (vGrad.x < 1.5) return vBorder;
+	float t;
+	if (vGrad.z > 0.5) {
+		// Round the centre, clockwise (y down) from the angle.
+		t = fract((atan(p.y, p.x) - vGrad.y) / 6.2831853);
+	} else {
+		vec2 dir = vec2(cos(vGrad.y), sin(vGrad.y));
+		float reach = abs(dir.x) * half_.x + abs(dir.y) * half_.y;
+		t = clamp(0.5 + 0.5 * dot(p, dir) / max(reach, 1.0), 0.0, 1.0);
+	}
+	if (vGrad.x < 2.5) return mix(vBorder, vBorder2, t);
+	return t < 0.5 ? mix(vBorder, vBorder2, t * 2.0) : mix(vBorder2, vBorder3, t * 2.0 - 1.0);
+}
 
 void main() {
 	if (vParams.z > 0.5) {
@@ -89,7 +110,7 @@ void main() {
 		// Offsetting the outer shape inward by bw gives the inner edge
 		// with radius r - bw, which is what CSS draws.
 		float inner = clamp(0.5 - (d + bw), 0.0, 1.0);
-		color = mix(vBorder, vFill, inner);
+		color = mix(borderAt(p, half_), vFill, inner);
 	}
 	if (vParams.w > 0.5) {
 		// Fading out toward a side (right, left, down, up): eased and

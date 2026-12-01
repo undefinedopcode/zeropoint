@@ -378,7 +378,7 @@ func program(vs, fs string) (C.GLuint, error) {
 func New() (*Renderer, error) {
 	r := &Renderer{}
 	var err error
-	if r.quad, err = newPipeline(quadVert, quadFrag, 6); err != nil {
+	if r.quad, err = newPipeline(quadVert, quadFrag, 9); err != nil {
 		return nil, err
 	}
 	if r.shadow, err = newPipeline(shadowVert, shadowFrag, 4); err != nil {
@@ -564,6 +564,14 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		}
 		q = append(q, p.BorderWidth, p.Clip.Radius, seg, float32(p.Fade))
 		q = append(q, clipVec(p.Clip)...)
+		b2, b3 := p.Border2.Premul(p.Opacity), p.Border3.Premul(p.Opacity)
+		q = append(q, b2[:]...)
+		q = append(q, b3[:]...)
+		conic := float32(0)
+		if p.BorderConic {
+			conic = 1
+		}
+		q = append(q, float32(p.BorderStops), p.BorderAngle, conic, 0)
 	}
 	r.quad.data = q
 

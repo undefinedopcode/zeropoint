@@ -47,7 +47,9 @@ type node struct {
 	bg, border, fg colorAnim
 	opacity        floatAnim
 	shadows        shadowAnim
-	effectRuns     []fxRun // its Effects (effects.go)
+	bw, dim        floatAnim    // the border's drawn width, Dim
+	radius         [4]floatAnim // as drawn
+	effectRuns     []fxRun      // its Effects (effects.go)
 	tx, ty         floatAnim
 	scale          floatAnim
 	lay            [6]dimAnim // Style.layoutDims, animated
@@ -363,6 +365,11 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.fg.target(e.Foreground, 0, c.now)
 		n.opacity.target(e.Opacity, 0, c.now)
 		n.shadows.target(e.Shadows, 0, c.now)
+		n.bw.target(e.BorderWidth, 0, c.now)
+		n.dim.target(e.Dim, 0, c.now)
+		for i := range n.radius {
+			n.radius[i].target(e.Radius[i], 0, c.now)
+		}
 		n.tx.target(e.TranslateX, 0, c.now)
 		n.ty.target(e.TranslateY, 0, c.now)
 		n.scale.target(e.Scale, 0, c.now)
@@ -376,6 +383,11 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	n.fresh = false
 	n.bg.target(s.Background, s.Transition, c.now)
 	n.shadows.target(s.Shadows, s.Transition, c.now)
+	n.bw.target(s.BorderWidth, s.Transition, c.now)
+	n.dim.target(s.Dim, s.Transition, c.now)
+	for i := range n.radius {
+		n.radius[i].target(s.Radius[i], s.Transition, c.now)
+	}
 	n.border.target(s.BorderColor, s.Transition, c.now)
 	n.fg.target(s.Foreground, s.Transition, c.now)
 	n.opacity.target(s.Opacity, s.Transition, c.now)
@@ -451,6 +463,11 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 	running = n.fg.step(now) || running
 	running = n.opacity.step(now) || running
 	running = n.shadows.step(now) || running
+	running = n.bw.step(now) || running
+	running = n.dim.step(now) || running
+	for i := range n.radius {
+		running = n.radius[i].step(now) || running
+	}
 	running = n.stepEffects(now) || running
 	running = n.tx.step(now) || running
 	running = n.ty.step(now) || running
@@ -648,7 +665,7 @@ func scaled(r [4]float32, s float32) render.Radii {
 }
 
 func (n *node) paint(l *render.List, c *frameCtx, ox, oy, opacity float32) {
-	k := n.scale.cur
+	k := n.scale.cur * n.effectScale(c)
 	if k == 1 || k <= 0 {
 		n.paintBox(l, c, ox, oy, opacity)
 		return
@@ -703,8 +720,11 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		op = 1
 	}
 	s := &n.style
-	radii := scaled(s.Radius, sc)
-	n.paintEffects(l, c, r, op)
+	radii := render.Radii{n.radius[0].cur * sc, n.radius[1].cur * sc, n.radius[2].cur * sc, n.radius[3].cur * sc}
+	if !n.radius[0].init {
+		radii = scaled(s.Radius, sc)
+	}
+	n.paintEffects(l, c, r, op, fxUnder)
 	for _, sh := range n.shadows.cur {
 		sp := sh.Spread * sc
 		l.AddShadow(render.Shadow{
@@ -716,12 +736,22 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		})
 	}
 	bw := s.BorderWidth * sc
-	if n.bg.cur.A > 0 || (bw > 0 && n.border.cur.A > 0) {
-		l.AddQuad(render.Quad{
-			Rect: r, Radii: radii, Fill: n.bg.cur.r(),
-			Border: n.border.cur.r(), BorderWidth: bw, Opacity: op, Fade: fadeOf(s.Fade),
-		})
+	dbw := bw // as drawn: animated (layout keeps the real width)
+	if n.bw.init {
+		dbw = n.bw.cur * sc
 	}
+	if n.bg.cur.A > 0 || (dbw > 0 && n.border.cur.A > 0) {
+		q := render.Quad{
+			Rect: r, Radii: radii, Fill: n.bg.cur.r(),
+			Border: n.border.cur.r(), BorderWidth: dbw, Opacity: op, Fade: fadeOf(s.Fade),
+		}
+		if s.BorderStopN >= 2 {
+			q.Border, q.Border2, q.Border3 = s.BorderStops[0].r(), s.BorderStops[1].r(), s.BorderStops[2].r()
+			q.BorderStops, q.BorderAngle = s.BorderStopN, s.BorderAngle
+		}
+		l.AddQuad(q)
+	}
+	n.paintEffects(l, c, r, op, fxOverBg)
 	p := s.Padding
 	content := render.Rect{
 		X: r.X + (p.Left+s.BorderWidth)*sc, Y: r.Y + (p.Top+s.BorderWidth)*sc,
@@ -800,9 +830,17 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		n.paintEdgeFades(l, c, r, op)
 		n.paintScrollbar(l, c, r, op)
 	}
+	if d := n.dim.cur; d > 0 {
+		dc := s.DimColor
+		if dc.A == 0 {
+			dc = Hex("#000000")
+		}
+		l.AddQuad(render.Quad{Rect: r, Radii: radii, Fill: dc.WithAlpha(dc.A * min(d, 1)).r(), Opacity: op})
+	}
 	if clip {
 		l.PopClip()
 	}
+	n.paintEffects(l, c, r, op, fxOver)
 	if layer >= 0 {
 		l.Layers[layer].Rect = l.Bounds(layerMark)
 		l.EndLayer(layer, opacity*n.opacity.cur)

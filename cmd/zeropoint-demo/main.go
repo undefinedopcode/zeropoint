@@ -148,6 +148,7 @@ func toolbar(s *state) *zeropoint.El {
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
 		zeropoint.Button(t, "toast", "Toast").Tooltip("Show a toast"),
 		zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"),
+		zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"),
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
 		zeropoint.Text(s.size).Fg(t.TextDim).Size(12),
 	).Gap(2).Align(zeropoint.Center)
@@ -202,6 +203,15 @@ func graph() *zeropoint.El {
 // moves, so the pane that's moved to glows (Effect) each time.
 var activePane, focusN = "p1", 0
 
+// fxN counts presses of Effects: each pane plays its own.
+var fxN = 0
+
+var paneFX = map[string]zeropoint.Effect{
+	"p1": zeropoint.Sweep{Color: t.Accent},
+	"p2": zeropoint.Flash{Color: zeropoint.Hex("#e8a317")},
+	"p3": zeropoint.Pulse{Color: t.Accent, Period: 600 * time.Millisecond, Times: 2},
+}
+
 func setActivePane(id string) {
 	if id != activePane {
 		activePane = id
@@ -221,8 +231,12 @@ func paneWith(id, title string, body *zeropoint.El) *zeropoint.El {
 	if id == activePane {
 		trigger = strconv.Itoa(focusN)
 	}
-	return zeropoint.Col(header, body).Key(id).ID(id).Class("pane").Clip().
+	e := zeropoint.Col(header, body).Key(id).ID(id).Class("pane").Clip().
 		Effect(trigger, zeropoint.Glow{Color: t.Accent.WithAlpha(0.8)})
+	if fx := paneFX[id]; fx != nil {
+		e.Effect(strconv.Itoa(fxN), fx)
+	}
+	return e
 }
 
 // sheet styles the panes; -css adds the user's sheet after it.
@@ -371,6 +385,8 @@ func main() {
 					setActivePane(ev.ID)
 				case ev.ID == "toast":
 					addToast(s)
+				case ev.ID == "fx":
+					fxN++
 				case ev.ID == "corner":
 					s.corner = (s.corner + 1) % 6
 				case strings.HasPrefix(ev.ID, "close-"):

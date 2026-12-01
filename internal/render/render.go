@@ -61,6 +61,14 @@ type Quad struct {
 	// the given side: eased (opaque over its first fifth), or linearly
 	// with FadeLinear.
 	Fade Fade
+	// A gradient border: BorderStops (2 or 3) colors from Border through
+	// Border2 to Border3. Linear across the box at BorderAngle (radians,
+	// 0 left to right, y down); or with BorderConic, round its centre,
+	// starting at BorderAngle and going clockwise.
+	Border2, Border3 Color
+	BorderStops      uint8
+	BorderAngle      float32
+	BorderConic      bool
 }
 
 // Fade is the side a Quad fades out toward.

@@ -193,11 +193,20 @@ type Style struct {
 	BorderWidth float32
 	BorderColor Color
 	Radius      [4]float32 // top left, top right, bottom right, bottom left
-	Shadows     []Shadow
-	Opacity     float32 // 1 is opaque; elements start at 1
-	TranslateX  float32 // offsets from the laid-out position
-	TranslateY  float32
-	Scale       float32 // drawn scaled about the centre; 1 is natural size
+	// A gradient border (BorderGradient): BorderStopN colors, at
+	// BorderAngle (radians); BorderColor is the first.
+	BorderStops [3]Color
+	BorderStopN uint8
+	BorderAngle float32
+	// Dim darkens the element's content with DimColor (black by default)
+	// at this alpha, over its children.
+	Dim        float32
+	DimColor   Color
+	Shadows    []Shadow
+	Opacity    float32 // 1 is opaque; elements start at 1
+	TranslateX float32 // offsets from the laid-out position
+	TranslateY float32
+	Scale      float32 // drawn scaled about the centre; 1 is natural size
 	// BackdropBlur blurs what's behind the element (by this standard
 	// deviation, logical pixels), for frosted translucent surfaces.
 	BackdropBlur float32
