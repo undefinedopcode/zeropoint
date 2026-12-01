@@ -10,6 +10,11 @@ import (
 
 func TestApply(t *testing.T) {
 	var a Appearance
+	if !a.apply(gnomeAnimations, dbus.MakeVariant(false)) || !a.ReducedMotion ||
+		!a.apply(kdeAnimations, dbus.MakeVariant("1.5")) || a.ReducedMotion ||
+		!a.apply(kdeAnimations, dbus.MakeVariant(0.0)) || !a.ReducedMotion {
+		t.Fatal("reduced motion")
+	}
 	if !a.apply("color-scheme", dbus.MakeVariant(uint32(1))) || a.Scheme != Dark {
 		t.Fatalf("scheme %+v", a)
 	}

@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"github.com/godbus/dbus/v5"
+	"strconv"
+	"strings"
 
 	zp "github.com/undefinedopcode/zeropoint"
 )
@@ -22,7 +24,16 @@ type Appearance struct {
 	Accent zp.Color
 	// HighContrast: the user asked for more contrast.
 	HighContrast bool
+	// ReducedMotion: the user turned animations off (GNOME's
+	// enable-animations, KDE's animation speed at instant).
+	ReducedMotion bool
 }
+
+// Where desktops say whether to animate, read through the portal too.
+const (
+	gnomeAnimations = "org.gnome.desktop.interface/enable-animations"
+	kdeAnimations   = "org.kde.kdeglobals.KDE/AnimationDurationFactor"
+)
 
 const appearanceNS = "org.freedesktop.appearance"
 
@@ -51,6 +62,13 @@ func ReadAppearance() (Appearance, error) {
 	if v, ok := read("contrast"); ok {
 		a.apply("contrast", v)
 	}
+	for _, k := range []string{gnomeAnimations, kdeAnimations} {
+		ns, key, _ := strings.Cut(k, "/")
+		var v dbus.Variant
+		if obj.Call("org.freedesktop.portal.Settings.ReadOne", 0, ns, key).Store(&v) == nil {
+			a.apply(k, v)
+		}
+	}
 	return a, nil
 }
 
@@ -71,6 +89,26 @@ func (a *Appearance) apply(key string, v dbus.Variant) bool {
 			a.HighContrast = n == 1
 			return true
 		}
+	case gnomeAnimations:
+		if b, ok := v.Value().(bool); ok {
+			a.ReducedMotion = !b
+			return true
+		}
+	case kdeAnimations:
+		var f float64
+		switch x := v.Value().(type) {
+		case float64:
+			f = x
+		case string:
+			var err error
+			if f, err = strconv.ParseFloat(strings.TrimSpace(x), 64); err != nil {
+				return false
+			}
+		default:
+			return false
+		}
+		a.ReducedMotion = f == 0
+		return true
 	case "accent-color":
 		// (ddd), each 0..1; out of range means none.
 		var rgb []any
@@ -116,8 +154,11 @@ func WatchAppearance(f func(Appearance)) (stop func(), err error) {
 		ns, _ := s.Body[0].(string)
 		key, _ := s.Body[1].(string)
 		v, ok := s.Body[2].(dbus.Variant)
-		if ns != appearanceNS || !ok {
+		if !ok {
 			return
+		}
+		if ns != appearanceNS {
+			key = ns + "/" + key // apply's other namespaces
 		}
 		if a.apply(key, v) {
 			f(a)
