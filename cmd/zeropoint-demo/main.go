@@ -18,9 +18,43 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/desktop"
 )
 
-var t = &zeropoint.DarkTheme
+// t is the demo's theme: zeropoint's dark (a copy, so changing it leaves
+// DarkTheme be), light, or the desktop's (-theme, or the Theme button).
+var (
+	shown = zeropoint.DarkTheme
+	t     = &shown
+	// themeName is t's: "dark", "light" or "desktop"; fonts as flags set.
+	themeName          = "dark"
+	fontFlag, sizeFlag = "", float32(0)
+)
+
+// setTheme makes t zeropoint's dark or light theme, or the desktop's
+// (its colors and fonts, from the settings portal) over the dark.
+func setTheme(name string) {
+	themeName = name
+	switch name {
+	case "light":
+		shown = zeropoint.LightTheme
+	case "desktop":
+		shown = zeropoint.DarkTheme
+		if a, err := desktop.ReadAppearance(); err == nil {
+			shown = a.Theme(&zeropoint.DarkTheme)
+		} else {
+			log.Printf("desktop theme: %v", err)
+		}
+	default:
+		themeName, shown = "dark", zeropoint.DarkTheme
+	}
+	if fontFlag != "" {
+		shown.Font = fontFlag
+	}
+	if sizeFlag > 0 {
+		shown.FontSize = sizeFlag
+	}
+}
 
 type session struct{ id, title, sub string }
 
@@ -149,6 +183,7 @@ func toolbar(s *state) *zeropoint.El {
 		zeropoint.Button(t, "toast", "Toast").Tooltip("Show a toast"),
 		zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"),
 		zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"),
+		zeropoint.Button(t, "theme", "Theme: "+themeName).Tooltip("zeropoint's dark, its light, or the desktop's colours and fonts"),
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
 		zeropoint.Text(s.size).Fg(t.TextDim).Size(12),
 	).Gap(2).Align(zeropoint.Center)
@@ -241,14 +276,13 @@ func paneWith(id, title string, body *zeropoint.El) *zeropoint.El {
 
 // sheet styles the panes; -css adds the user's sheet after it.
 var sheet = `
-:root { --pane: #1f232b; --pane-hover: ` + fmt.Sprintf("rgba(%g, %g, %g, 0.6)", t.Accent.R*255, t.Accent.G*255, t.Accent.B*255) + `; }
 .pane {
-	background: var(--pane); border: 1px solid var(--border); border-radius: 8px;
+	background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
 	transition: 150ms;
 }
-.pane:hover { border-color: var(--pane-hover); }
+.pane:hover { border-color: var(--accent); }
 .pane-header { background: var(--titlebar); padding: 2px 4px 2px 8px; }
-.pane-text { font-family: monospace; font-size: 13px; padding: 6px 10px; }
+.pane-text { font-family: var(--mono); font-size: 13px; padding: 6px 10px; }
 `
 
 func helpLines() []string {
@@ -297,20 +331,17 @@ func view(s *state) *zeropoint.El {
 	toasts := zeropoint.Toaster(t, "toasts", s.toasts, zeropoint.ToasterSpec{Corner: s.corner,
 		Inset: zeropoint.Edges{Bottom: 26}}) // clear the status bar
 	return zeropoint.Stack(main, toasts, zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))).
-		Titlebar(toolbar(s))
+		Titlebar(toolbar(s)).FrameTheme(t)
 }
 
 func main() {
 	font := flag.String("font", "", `UI font family, e.g. "SF Pro Text" (default: the system's sans-serif)`)
 	size := flag.Float64("font-size", 0, "UI font size in pixels (11pt is 14.67px at 96 DPI)")
 	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see zeropoint.StyleSheet)")
+	theme := flag.String("theme", "dark", `"dark", "light", or "desktop" (its colours and fonts)`)
 	flag.Parse()
-	if *font != "" {
-		t.Font = *font
-	}
-	if *size > 0 {
-		t.FontSize = float32(*size)
-	}
+	fontFlag, sizeFlag = *font, float32(*size)
+	setTheme(*theme)
 	css := sheet
 	if *cssFile != "" {
 		b, err := os.ReadFile(*cssFile)
@@ -332,7 +363,7 @@ func main() {
 	}
 	win := app.NewWindow(zeropoint.WindowOptions{
 		Title: "zeropoint demo", AppID: "zeropoint-demo",
-		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360,
+		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360, Theme: t,
 	})
 	win.SetStyleSheet(ss)
 	go func() {
@@ -387,6 +418,9 @@ func main() {
 					addToast(s)
 				case ev.ID == "fx":
 					fxN++
+				case ev.ID == "theme":
+					setTheme(map[string]string{"dark": "light", "light": "desktop", "desktop": "dark"}[themeName])
+					win.SetTheme(t)
 				case ev.ID == "corner":
 					s.corner = (s.corner + 1) % 6
 				case strings.HasPrefix(ev.ID, "close-"):

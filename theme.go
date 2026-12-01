@@ -19,7 +19,11 @@ type Theme struct {
 	ControlRadius float32
 	Font          string // UI font family: a name, or "sans-serif" (the default)
 	FontSize      float32
-	Transition    time.Duration
+	// Mono is the monospace family terminals use unless given a Font
+	// ("" or "monospace": fontconfig's), MonoSize their size (0: theirs).
+	Mono       string
+	MonoSize   float32
+	Transition time.Duration
 }
 
 // DarkTheme is the default: a muted slate with a pink accent.
@@ -40,4 +44,68 @@ var DarkTheme = Theme{
 	Font:          "sans-serif",
 	FontSize:      13,
 	Transition:    120 * time.Millisecond,
+}
+
+// LightTheme is DarkTheme's light counterpart.
+var LightTheme = Theme{
+	Window:        Hex("#eef0f3"),
+	Surface:       Hex("#ffffff"),
+	Titlebar:      Hex("#e4e7ec"),
+	Border:        Hex("#cdd2da"),
+	Text:          Hex("#1f2329"),
+	TextDim:       Hex("#646c79"),
+	Accent:        Hex("#c94f82"),
+	Hover:         Hex("#000000").WithAlpha(0.05),
+	Pressed:       Hex("#000000").WithAlpha(0.1),
+	Danger:        Hex("#c9302c"),
+	Shadow:        Hex("#000000").WithAlpha(0.18),
+	Radius:        10,
+	ControlRadius: 6,
+	Font:          "sans-serif",
+	FontSize:      13,
+	Transition:    120 * time.Millisecond,
+}
+
+// IsLight reports whether t is a light theme (dark text on a light
+// window).
+func (t *Theme) IsLight() bool { return t.Window.luminance() > 0.35 }
+
+// Raise is c moved amount of the way toward more contrast with the
+// window: toward white in a dark theme, black in a light one. For hover
+// and pressed tints of surfaces and borders.
+func (t *Theme) Raise(c Color, amount float32) Color {
+	if t.IsLight() {
+		return c.Mix(Hex("#000000"), amount)
+	}
+	return c.Mix(Hex("#ffffff"), amount)
+}
+
+// Sunken is the background of a field set into the window (a text box, a
+// check box): darker than the window in a dark theme, white-ish in a
+// light one.
+func (t *Theme) Sunken() Color {
+	if t.IsLight() {
+		return t.Window.Mix(Hex("#ffffff"), 0.7)
+	}
+	return t.Window.Mix(Hex("#000000"), 0.15)
+}
+
+// OnAccent is the color for text and marks drawn on the accent: white,
+// unless the accent is too light for it.
+func (t *Theme) OnAccent() Color {
+	white, black := Hex("#ffffff"), Hex("#000000")
+	if t.Accent.Contrast(white) < 2.2 && t.Accent.Contrast(black) > t.Accent.Contrast(white) {
+		return black
+	}
+	return white
+}
+
+// Overlays are a theme's Hover and Pressed and Shadow for its window's
+// lightness: for themes made from a desktop's colors.
+func (t *Theme) Overlays() {
+	if t.IsLight() {
+		t.Hover, t.Pressed, t.Shadow = Hex("#000000").WithAlpha(0.05), Hex("#000000").WithAlpha(0.1), Hex("#000000").WithAlpha(0.18)
+		return
+	}
+	t.Hover, t.Pressed, t.Shadow = Hex("#ffffff").WithAlpha(0.07), Hex("#ffffff").WithAlpha(0.13), Hex("#000000").WithAlpha(0.5)
 }

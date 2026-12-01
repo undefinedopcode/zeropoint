@@ -395,11 +395,15 @@ func themeVars(t *Theme) map[string]string {
 	if font == "" {
 		font = "sans-serif"
 	}
+	mono := t.Mono
+	if mono == "" {
+		mono = "monospace"
+	}
 	return map[string]string{
 		"--window": col(t.Window), "--surface": col(t.Surface), "--titlebar": col(t.Titlebar),
 		"--border": col(t.Border), "--text": col(t.Text), "--text-dim": col(t.TextDim),
 		"--accent": col(t.Accent), "--hover": col(t.Hover), "--pressed": col(t.Pressed),
-		"--danger": col(t.Danger), "--shadow": col(t.Shadow), "--font": font,
+		"--danger": col(t.Danger), "--shadow": col(t.Shadow), "--font": font, "--mono": mono,
 		"--font-size": fmt.Sprintf("%gpx", t.FontSize), "--radius": fmt.Sprintf("%gpx", t.Radius),
 		"--control-radius": fmt.Sprintf("%gpx", t.ControlRadius),
 	}

@@ -89,7 +89,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		}
 	}
 	panel.Kids(Row(Text(footer).Size(t.FontSize-2).Fg(t.TextDim)).Padding(7, 14).
-		Bg(t.Window.Mix(Hex("#000000"), 0.15)).widget("palette-footer"))
+		Bg(t.Sunken()).widget("palette-footer"))
 
 	ty, op, k := float32(0), float32(1), float32(1)
 	if !open {
@@ -113,10 +113,10 @@ func (e *El) cancelAs(id string) *El { e.clickAs = id; return e }
 // tickCircle is a multiple-choice mark: an empty ring, or a filled circle
 // with a tick.
 func tickCircle(t *Theme, on bool) *El {
-	c := Row(Icon(IconCheck, 12).Fg(Hex("#ffffff")).Opacity(0)).W(Px(18)).H(Px(18)).Shrink(0).Radius(9).
+	c := Row(Icon(IconCheck, 12).Fg(t.OnAccent()).Opacity(0)).W(Px(18)).H(Px(18)).Shrink(0).Radius(9).
 		Justify(Center).Align(Center).Border(1.5, t.TextDim).Transition(t.Transition)
 	if on {
-		c = Row(Icon(IconCheck, 12).Fg(Hex("#ffffff"))).W(Px(18)).H(Px(18)).Shrink(0).Radius(9).
+		c = Row(Icon(IconCheck, 12).Fg(t.OnAccent())).W(Px(18)).H(Px(18)).Shrink(0).Radius(9).
 			Justify(Center).Align(Center).Bg(t.Accent).Border(1.5, t.Accent).Transition(t.Transition)
 	}
 	return c.widget("tick-circle")

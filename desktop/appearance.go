@@ -27,6 +27,18 @@ type Appearance struct {
 	// ReducedMotion: the user turned animations off (GNOME's
 	// enable-animations, KDE's animation speed at instant).
 	ReducedMotion bool
+
+	// Desktop is the desktop running ("KDE", "GNOME", ...: as
+	// $XDG_CURRENT_DESKTOP says).
+	Desktop string
+	// Palette is the desktop's color scheme: Plasma's (see Complete).
+	Palette Palette
+	// Font is the desktop's UI font, Mono its monospace one: Plasma's
+	// general and fixed fonts, or GNOME's font-name and
+	// monospace-font-name.
+	Font, Mono Font
+
+	kdeFont, kdeMono bool // Font and Mono are Plasma's (GNOME's are mirrors)
 }
 
 // Where desktops say whether to animate, read through the portal too.
@@ -62,6 +74,8 @@ func ReadAppearance() (Appearance, error) {
 	if v, ok := read("contrast"); ok {
 		a.apply("contrast", v)
 	}
+	a.Desktop = desktopName()
+	readDesktop(obj, &a)
 	for _, k := range []string{gnomeAnimations, kdeAnimations} {
 		ns, key, _ := strings.Cut(k, "/")
 		var v dbus.Variant
@@ -77,6 +91,9 @@ func (a *Appearance) apply(key string, v dbus.Variant) bool {
 	// Values may come wrapped in another variant (older portals).
 	if inner, ok := v.Value().(dbus.Variant); ok {
 		v = inner
+	}
+	if a.applyDesktop(key, v) {
+		return true
 	}
 	switch key {
 	case "color-scheme":
@@ -166,11 +183,35 @@ func WatchAppearance(f func(Appearance)) (stop func(), err error) {
 	})
 }
 
-// Theme is base with the desktop's accent, if it has one.
+// Theme is base in the desktop's colors and fonts, where it has them:
+// Plasma's color scheme; on GNOME, Adwaita's colors in its light or dark;
+// elsewhere base's colors with the desktop's accent. The fonts are the
+// desktop's UI and monospace ones (Theme.Font and Theme.Mono, with their
+// sizes); radii, metrics and transitions stay base's.
 func (a Appearance) Theme(base *zp.Theme) zp.Theme {
-	t := *base
-	if a.Accent.A > 0 {
-		t.Accent = a.Accent
+	var t zp.Theme
+	switch {
+	case a.Palette.Complete():
+		t = themeFrom(base, a.Palette, a.Accent)
+	case strings.EqualFold(a.Desktop, "GNOME"):
+		t = themeFrom(base, adwaita(a.Scheme == Dark), a.Accent)
+	default:
+		t = *base
+		if a.Accent.A > 0 {
+			t.Accent = a.Accent
+		}
+	}
+	if a.Font.Family != "" {
+		t.Font = a.Font.Family
+		if px := a.Font.Px(); px > 0 {
+			t.FontSize = px
+		}
+	}
+	if a.Mono.Family != "" {
+		t.Mono = a.Mono.Family
+		if px := a.Mono.Px(); px > 0 {
+			t.MonoSize = px
+		}
 	}
 	return t
 }

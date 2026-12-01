@@ -333,6 +333,12 @@ func (TerminalExited) isEvent() {}
 func Terminal(t *Theme, id string, engine TermEngine) *El {
 	e := box(false, nil).ID(id).Focusable().Mono().Cursor(CursorText).
 		Bg(t.Window.Mix(Hex("#000000"), 0.2)).Fg(t.Text)
+	if t.Mono != "" {
+		e.style.Font = t.Mono
+	}
+	if t.MonoSize > 0 {
+		e.Size(t.MonoSize)
+	}
 	e.role = roleTerminal
 	e.term = engine
 	return e.widget("terminal")

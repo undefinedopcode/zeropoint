@@ -42,7 +42,7 @@ func SchemeCard(t *Theme, id string, cs ColorScheme, selected bool) *El {
 		Radius(11).Bg(t.Surface).Border(2, ring).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) {
 			if !selected {
-				s.BorderColor = t.Border.Mix(Hex("#ffffff"), 0.15)
+				s.BorderColor = t.Raise(t.Border, 0.15)
 			}
 		}).
 		Focused(func(s *Style) { s.BorderColor = t.Accent }).

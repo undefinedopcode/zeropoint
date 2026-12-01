@@ -64,6 +64,8 @@ type Window struct {
 	termsStale    bool
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
+	pendingTheme  *Theme      // SetTheme's
+	sheetSrc      *StyleSheet // the sheet set, to compile again for a new theme
 	sheet         *compiledSheet
 	sheetProblems []string
 	hasPending    bool
@@ -175,6 +177,18 @@ func (w *Window) SetStyleSheet(ss *StyleSheet) {
 	w.app.sys.Wake()
 }
 
+// SetTheme changes the theme the window draws its frame and chrome in, and
+// its style sheet's theme variables come from (as WindowOptions.Theme):
+// the desktop's colors changing, say. Elements built with the old theme
+// keep its colors until rebuilt.
+func (w *Window) SetTheme(t *Theme) {
+	c := *t
+	w.mu.Lock()
+	w.pendingTheme = &c
+	w.mu.Unlock()
+	w.app.sys.Wake()
+}
+
 // RequestAttention asks the desktop to show that the window wants
 // attention (its taskbar entry is marked), for a program waiting on the
 // user in a window that isn't focused. Desktops don't let an app take
@@ -267,8 +281,15 @@ func (w *Window) sync() bool {
 	ops := w.termOps
 	w.termOps = nil
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
-	w.hasPending, w.titleDirty, w.sheetDirty = false, false, false
+	theme := w.pendingTheme
+	w.hasPending, w.titleDirty, w.sheetDirty, w.pendingTheme = false, false, false, nil
 	w.mu.Unlock()
+	if theme != nil {
+		w.theme, w.dirty = theme, true
+		if !sheetDirty {
+			ss, sheetDirty = w.sheetSrc, true // its variables again
+		}
+	}
 	if sheetDirty {
 		w.setSheet(ss)
 	}
@@ -302,6 +323,7 @@ func (w *Window) sync() bool {
 
 // setSheet compiles ss for the window's theme.
 func (w *Window) setSheet(ss *StyleSheet) {
+	w.sheetSrc = ss
 	w.sheet, w.sheetProblems = nil, nil
 	if ss != nil {
 		w.sheet, w.sheetProblems = ss.compile(w.theme)

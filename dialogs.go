@@ -41,7 +41,7 @@ func MessageBox(t *Theme, id string, open bool, m Message) *El {
 	}
 	if m.Detail != "" {
 		body.Kids(Col(Text(m.Detail).Mono().Size(t.FontSize-1)).
-			Padding(8, 10).Radius(t.ControlRadius).Bg(t.Window.Mix(Hex("#000000"), 0.2)).Border(1, t.Border).
+			Padding(8, 10).Radius(t.ControlRadius).Bg(t.Sunken()).Border(1, t.Border).
 			widget("message-detail"))
 	}
 	buttons := Row(Spacer()).Gap(8).Margin(8, 0, 0, 0)

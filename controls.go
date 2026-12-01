@@ -61,11 +61,11 @@ func Opts(values ...string) []Option {
 // Checkbox is a box with a check mark and a label (which may be ""):
 // clicking either, or Space while it's focused, sends Toggled.
 func Checkbox(t *Theme, id, label string, checked bool) *El {
-	boxBg, boxBorder, markOp := t.Window.Mix(Hex("#000000"), 0.15), t.Border.Mix(Hex("#ffffff"), 0.1), float32(0)
+	boxBg, boxBorder, markOp := t.Sunken(), t.Raise(t.Border, 0.1), float32(0)
 	if checked {
 		boxBg, boxBorder, markOp = t.Accent, t.Accent, 1
 	}
-	mark := Icon(IconCheck, 14).Fg(Hex("#ffffff")).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
+	mark := Icon(IconCheck, 14).Fg(t.OnAccent()).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
 	box := Row(mark).W(Px(16)).H(Px(16)).Shrink(0).Radius(4).Justify(Center).Align(Center).
 		Bg(boxBg).Border(1, boxBorder).Transition(t.Transition).widget("checkbox-box")
 	return toggleRow(t, id, label, checked, box).widget("checkbox")
@@ -104,13 +104,13 @@ func RadioGroup(t *Theme, id string, options []Option, value string) *El {
 	col := Col().ID(id).Gap(2)
 	for _, o := range options {
 		on := o.Value == value
-		ring, dot := t.Border.Mix(Hex("#ffffff"), 0.1), float32(0)
+		ring, dot := t.Raise(t.Border, 0.1), float32(0)
 		if on {
 			ring, dot = t.Accent, 1
 		}
-		mark := Row(Col().W(Px(8)).H(Px(8)).Radius(4).Bg(Hex("#ffffff")).Scale(dot).Opacity(dot).Transition(t.Transition)).
+		mark := Row(Col().W(Px(8)).H(Px(8)).Radius(4).Bg(t.OnAccent()).Scale(dot).Opacity(dot).Transition(t.Transition)).
 			W(Px(16)).H(Px(16)).Shrink(0).Radius(8).Justify(Center).Align(Center).
-			Bg(t.Window.Mix(Hex("#000000"), 0.15)).Border(1, ring).Transition(t.Transition).
+			Bg(t.Sunken()).Border(1, ring).Transition(t.Transition).
 			widget("radio-mark")
 		if on {
 			mark.Bg(t.Accent)
@@ -145,7 +145,7 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 	row := Row().ID(id).Focusable().Gap(8).Align(Center).MinW(Px(160)).Shrink(0).
 		Padding(5, 8, 5, 10).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
 		Cursor(CursorPointer).Transition(t.Transition).
-		Hover(func(s *Style) { s.Background = t.Surface.Mix(Hex("#ffffff"), 0.06) }).
+		Hover(func(s *Style) { s.Background = t.Raise(t.Surface, 0.06) }).
 		Focused(func(s *Style) { s.BorderColor = t.Accent })
 	if icon != nil {
 		row.Kids(Icon(icon, 16).Fg(t.TextDim))
@@ -240,7 +240,7 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 		return b
 	}
 	steps := Col(btn(1, IconChevronUp), btn(-1, IconChevronDown)).Shrink(0)
-	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Window.Mix(Hex("#000000"), 0.15)).
+	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Sunken()).
 		Border(1, t.Border).Transition(t.Transition).Clip()
 	e.numField, e.theme = in, t
 	return e.widget("number-input")
@@ -317,7 +317,7 @@ func ProgressBar(t *Theme, frac float64) *El {
 // Badge is a small rounded label in c: a host, a status, a count.
 func Badge(t *Theme, text string, c Color) *El {
 	return Row(Text(text).Size(t.FontSize-2).Bold()).Padding(1, 7).Radius(9).
-		Bg(c.WithAlpha(0.2)).Fg(c.Mix(Hex("#ffffff"), 0.25)).Shrink(0).widget("badge")
+		Bg(c.WithAlpha(0.2)).Fg(t.Raise(c, 0.25)).Shrink(0).widget("badge")
 }
 
 // Dot is a filled circle size across: an unread or status mark.

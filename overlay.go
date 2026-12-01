@@ -124,9 +124,18 @@ func MenuSeparator(t *Theme) *El {
 	return Col().H(Px(1)).Bg(t.Border).Margin(4, 6).widget("menu-separator")
 }
 
+// tipBg is a tooltip's background: darker than the surface in a dark
+// theme; the surface in a light one.
+func tipBg(t *Theme) Color {
+	if t.IsLight() {
+		return t.Surface
+	}
+	return t.Surface.Mix(Hex("#000000"), 0.25)
+}
+
 func tooltipEl(t *Theme, s string) *El {
 	return Col(Text(s).Size(max(10, t.FontSize-1))).Padding(4, 8).
-		Bg(t.Surface.Mix(Hex("#000000"), 0.25)).Border(1, t.Border).Radius(5).
+		Bg(tipBg(t)).Border(1, t.Border).Radius(5).
 		Shadow(Shadow{Y: 3, Blur: 10, Color: Hex("#000000").WithAlpha(0.35)}).
 		Transition(100 * time.Millisecond).
 		Enter(func(s *Style) { s.Opacity = 0 }).

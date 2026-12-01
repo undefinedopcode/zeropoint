@@ -36,7 +36,7 @@ func ColorWell(t *Theme, id string, c Color, open bool, swatches ...Color) *El {
 		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)})
 	return Row(Col().Grow(1).Radius(4).Bg(c)).ID(id).Focusable().W(Px(36)).H(Px(24)).Padding(3).
 		Radius(t.ControlRadius).Border(1, t.Border).Cursor(CursorPointer).Transition(t.Transition).
-		Hover(func(s *Style) { s.BorderColor = t.Border.Mix(Hex("#ffffff"), 0.2) }).
+		Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.2) }).
 		Focused(func(s *Style) { s.BorderColor = t.Accent }).
 		Popover(open, panel).widget("color-well")
 }
@@ -77,9 +77,9 @@ func (n *node) pickerKids(e *El) []*El {
 	if len(e.swatches) > 0 {
 		grid := Row().Wrap().Gap(5).Padding(0, pickerInset)
 		for i, c := range e.swatches {
-			sw := Col().ID(fmt.Sprint(e.optOf, "\x00swatch", i)).W(Px(22)).H(Px(22)).Radius(4).Bg(c).Border(1, Hex("#ffffff").WithAlpha(0.12)).
+			sw := Col().ID(fmt.Sprint(e.optOf, "\x00swatch", i)).W(Px(22)).H(Px(22)).Radius(4).Bg(c).Border(1, t.Text.WithAlpha(0.12)).
 				Cursor(CursorPointer).Transition(t.Transition).
-				Hover(func(s *Style) { s.BorderColor = Hex("#ffffff").WithAlpha(0.7) })
+				Hover(func(s *Style) { s.BorderColor = t.Text.WithAlpha(0.7) })
 			sw.role, sw.optOf, sw.color = roleSwatch, e.optOf, c
 			grid.Kids(sw)
 		}
