@@ -92,8 +92,10 @@ type Window struct {
 	decoration  int
 	scale       float32
 	intScale    bool
-	frameWait   bool // a frame callback is pending
-	needRender  bool // render regardless of frame callbacks (configure)
+	frameWait   bool      // a frame callback is pending
+	frameAt     time.Time // when it was asked for
+	frameLate   bool      // one never came (logged once)
+	needRender  bool      // render regardless of frame callbacks (configure)
 	dirty       bool
 	treeDirty   bool
 	styleDirty  bool
@@ -327,7 +329,35 @@ func (w *Window) wantsFrame() bool {
 	if !w.configured || w.content == nil {
 		return false
 	}
+	w.frameOverdue(time.Now())
 	return w.needRender || (!w.frameWait && (w.dirty || w.treeDirty || w.styleDirty || w.animating))
+}
+
+// frameLimit is how long a frame callback is waited for. A compositor
+// may withhold one (a window it considers hidden, or a callback lost):
+// waiting for it forever would leave the window frozen, taking input but
+// never drawing it.
+const frameLimit = 250 * time.Millisecond
+
+// frameOverdue stops waiting for a frame callback that's late.
+func (w *Window) frameOverdue(now time.Time) {
+	if !w.frameWait || now.Sub(w.frameAt) < frameLimit {
+		return
+	}
+	w.frameWait = false
+	if !w.frameLate {
+		w.frameLate = true
+		log.Printf("zeropoint: no frame callback from the compositor in %v; drawing without it", frameLimit)
+	}
+}
+
+// frameDeadline is when a pending frame callback is given up on, for the
+// event loop's wait (zero: none pending, or nothing to draw).
+func (w *Window) frameDeadline() time.Time {
+	if !w.frameWait || !(w.dirty || w.treeDirty || w.styleDirty || w.animating) {
+		return time.Time{}
+	}
+	return w.frameAt.Add(frameLimit)
 }
 
 // ------------------------------------------------------------- chrome --
@@ -585,7 +615,7 @@ func (w *Window) render() error {
 	}
 	w.syncPopups()
 	w.syncTextInput()
-	w.serial, w.needRender, w.frameWait = 0, false, true
+	w.serial, w.needRender, w.frameWait, w.frameAt = 0, false, true, time.Now()
 	// The layout moved under the pointer: hover follows it.
 	w.rehover()
 	return nil

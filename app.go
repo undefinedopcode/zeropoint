@@ -203,11 +203,13 @@ func (a *App) Run() error {
 
 		timeout := time.Duration(-1)
 		for _, w := range a.windows {
-			if w.wakeAt.IsZero() {
-				continue
-			}
-			if d := time.Until(w.wakeAt); timeout < 0 || d < timeout {
-				timeout = max(d, 0)
+			for _, at := range []time.Time{w.wakeAt, w.frameDeadline()} {
+				if at.IsZero() {
+					continue
+				}
+				if d := time.Until(at); timeout < 0 || d < timeout {
+					timeout = max(d, 0)
+				}
 			}
 		}
 		ds, err := a.disp.Wait(timeout)

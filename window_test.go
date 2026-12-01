@@ -1511,3 +1511,26 @@ func TestDragMods(t *testing.T) {
 		t.Fatalf("mods through the drag %v", mods)
 	}
 }
+
+// A frame callback that never comes doesn't freeze the window: after
+// frameLimit it draws without it, and the event loop wakes for that.
+func TestFrameCallbackOverdue(t *testing.T) {
+	h := newHarness(t, Col(Text("hi")))
+	w := h.w
+	w.frameWait, w.frameAt, w.dirty, w.needRender = true, time.Now(), true, false
+	if w.wantsFrame() {
+		t.Fatal("drew while the callback is pending")
+	}
+	if d := w.frameDeadline(); d.IsZero() || d.After(time.Now().Add(frameLimit)) {
+		t.Fatalf("deadline %v", d)
+	}
+	w.frameAt = time.Now().Add(-2 * frameLimit)
+	if !w.wantsFrame() || w.frameWait {
+		t.Fatal("still waiting for a late callback")
+	}
+	// Nothing to draw: no deadline to wake for.
+	w.frameWait, w.frameAt, w.dirty, w.treeDirty, w.styleDirty, w.animating = true, time.Now(), false, false, false, false
+	if !w.frameDeadline().IsZero() {
+		t.Fatal("a deadline with nothing to draw")
+	}
+}
