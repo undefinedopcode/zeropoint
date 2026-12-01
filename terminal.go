@@ -1310,12 +1310,12 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 			n.term.blinkStart, w.dirty = time.Now(), true
 		}
 		switch {
-		case mods == ModCtrl|ModShift && (k == 'C' || k == 'c'):
+		case termClipboardChord(mods) && (k == 'C' || k == 'c'):
 			if s := eng.Selection(); s != "" {
 				w.app.sys.SetClipboard(s, false)
 			}
 			return true
-		case mods == ModCtrl|ModShift && (k == 'V' || k == 'v'):
+		case termClipboardChord(mods) && (k == 'V' || k == 'v'):
 			if s, ok := w.app.sys.Clipboard(false); ok && s != "" {
 				w.termPaste(n, s)
 			}
@@ -1329,7 +1329,7 @@ func (w *Window) termKey(n *node, k Key, unshifted Key, code uint32, text string
 			w.dirty = true
 			return true
 		}
-	} else if mods&ModCtrl != 0 && mods&ModShift != 0 && (k == 'V' || k == 'v' || k == 'C' || k == 'c') {
+	} else if termClipboardChord(mods) && (k == 'V' || k == 'v' || k == 'C' || k == 'c') {
 		return true
 	}
 	action := TermPress
@@ -1397,7 +1397,7 @@ func (w *Window) termPress(n *node, b MouseButton) {
 	if b == ButtonLeft && w.termBarPress(n) {
 		return
 	}
-	mods := Mods(w.app.sys.Mods())
+	mods := appMods(Mods(w.app.sys.Mods()))
 	if b == ButtonLeft && mods&ModCtrl != 0 && w.termLinkClick(n, b) {
 		return
 	}
@@ -1482,7 +1482,7 @@ func (w *Window) termHover() {
 			t.term.near = near
 			w.dirty = true
 		}
-		w.termLinkHover(t, Mods(w.app.sys.Mods())&ModCtrl != 0)
+		w.termLinkHover(t, appMods(Mods(w.app.sys.Mods()))&ModCtrl != 0)
 		if t.term.eng.Mouse(w.termMouse(t, TermMouseMove, ButtonLeft, false)).Reported {
 			w.dirty = true
 		}

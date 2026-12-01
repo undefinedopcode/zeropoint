@@ -56,7 +56,7 @@ func (w *Window) handle(e platform.Event) {
 		if w.captureKey(e) {
 			return
 		}
-		if e.Pressed && w.shortcut(Key(e.Keysym), Mods(e.Mods)) {
+		if e.Pressed && w.shortcut(Key(e.Keysym), appMods(Mods(e.Mods))) {
 			w.swallowed = e.Code // its release isn't anyone's
 			return
 		}
@@ -64,7 +64,7 @@ func (w *Window) handle(e platform.Event) {
 			w.swallowed = 0
 			return
 		}
-		if k := Key(e.Keysym); k == keyControlL || k == keyControlR {
+		if k := Key(e.Keysym); isLinkKey(k) {
 			if t := w.target(); t != nil && t.el.role == roleTerminal {
 				w.termLinkHover(t, e.Pressed)
 			}
@@ -74,7 +74,7 @@ func (w *Window) handle(e platform.Event) {
 			return
 		}
 		if e.Pressed {
-			w.key(Key(e.Keysym), e.Text, Mods(e.Mods), e.Repeat)
+			w.key(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Repeat)
 		}
 	case platform.PointerEvent:
 		w.pointer(e)
@@ -403,7 +403,7 @@ func (w *Window) modsFrom(e platform.KeyEvent) {
 	} else {
 		m &^= bit
 	}
-	if m == w.mods {
+	if m = appMods(m); m == w.mods {
 		return
 	}
 	w.mods = m

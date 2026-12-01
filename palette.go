@@ -65,7 +65,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		}
 		r.Kids(label)
 		if it.Hint != "" {
-			r.Kids(Text(it.Hint).Size(t.FontSize - 1).Fg(t.TextDim).Shrink(0))
+			r.Kids(Text(ChordLabel(it.Hint)).Size(t.FontSize - 1).Fg(t.TextDim).Shrink(0))
 		}
 		rows = append(rows, r)
 	}

@@ -97,7 +97,7 @@ func Menu(t *Theme, items ...*El) *El {
 func MenuItem(t *Theme, id, label, shortcut string) *El {
 	row := Row(Text(label), Spacer())
 	if shortcut != "" {
-		row.Kids(Text(shortcut).Fg(t.TextDim).Size(t.FontSize-1).Margin(0, 0, 0, 24))
+		row.Kids(Text(ChordLabel(shortcut)).Fg(t.TextDim).Size(t.FontSize-1).Margin(0, 0, 0, 24))
 	}
 	return row.ID(id).Focusable().Align(Center).Padding(5, 10).Radius(5).
 		Cursor(CursorPointer).Transition(t.Transition / 2).

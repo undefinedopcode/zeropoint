@@ -39,8 +39,14 @@ func HelpFor(shortcuts []Shortcut, label func(id string) (group, label string)) 
 	return out
 }
 
-// ShortcutLabel writes a chord as people read it: "Ctrl+Shift+T".
+// ShortcutLabel writes a chord as people read it: "Ctrl+Shift+T" (on
+// macOS "⇧⌘T": see ChordLabel).
 func ShortcutLabel(k Key, m Mods) string {
+	return ChordLabel(plainLabel(k, m))
+}
+
+// plainLabel is "Ctrl+Shift+T".
+func plainLabel(k Key, m Mods) string {
 	var b strings.Builder
 	for _, p := range []struct {
 		m    Mods
@@ -97,17 +103,32 @@ func keyName(k Key) string {
 	return fmt.Sprintf("0x%x", uint32(k))
 }
 
-// Kbd is a chord as keycaps: "Ctrl+Shift+T" as three.
+// Kbd is a chord as keycaps: "Ctrl+Shift+T" as three (on macOS "⇧⌘T"
+// as three).
 func Kbd(t *Theme, chord string) *El {
 	row := Row().Gap(3).Align(Center).Shrink(0).widget("kbd")
+	keycap := func(p string) {
+		row.Kids(Text(p).Size(t.FontSize-2).Mono().Padding(1, 6).
+			Radius(4).Bg(t.Raise(t.Surface, 0.08)).Border(1, t.Border).widget("keycap"))
+	}
+	if macCommand {
+		rest := []rune(ChordLabel(chord))
+		for len(rest) > 0 && isMacModifier(rest[0]) {
+			keycap(string(rest[0]))
+			rest = rest[1:]
+		}
+		if len(rest) > 0 {
+			keycap(string(rest))
+		}
+		return row
+	}
 	parts := strings.Split(chord, "+")
 	for i := 0; i < len(parts); i++ {
 		p := parts[i]
 		if p == "" && i+1 < len(parts) { // "Ctrl++": the plus key
 			p, i = "+", i+1
 		}
-		row.Kids(Text(p).Size(t.FontSize-2).Mono().Padding(1, 6).
-			Radius(4).Bg(t.Raise(t.Surface, 0.08)).Border(1, t.Border).widget("keycap"))
+		keycap(p)
 	}
 	return row
 }

@@ -678,11 +678,11 @@ func TestTerminalLinks(t *testing.T) {
 	if ts.link.url != "" {
 		t.Fatal("a link without Ctrl")
 	}
-	h.w.handle(platform.KeyEvent{Keysym: uint32(keyControlL), Pressed: true})
+	h.w.handle(platform.KeyEvent{Keysym: uint32(linkKey()), Pressed: true})
 	if ts.link.url != "https://example.com/x" {
 		t.Fatalf("hovered %+v", ts.link)
 	}
-	h.sys.mods = uint32(ModCtrl)
+	h.sys.mods = uint32(appMods(ModCtrl))
 	h.events()
 	ft.mouse = nil
 	h.press()
@@ -702,7 +702,7 @@ func TestTerminalLinks(t *testing.T) {
 		}
 	}
 	h.sys.mods = 0
-	h.w.handle(platform.KeyEvent{Keysym: uint32(keyControlL)})
+	h.w.handle(platform.KeyEvent{Keysym: uint32(linkKey())})
 	if ts.link.url != "" {
 		t.Fatal("still underlined")
 	}
@@ -1364,4 +1364,12 @@ func TestPreviewTail(t *testing.T) {
 	if r0, r1, c1 := tailWindow(sc, 3); r0 != 0 || r1 != 2 || c1 != 70 {
 		t.Fatalf("at the top: %d-%d × %d", r0, r1, c1)
 	}
+}
+
+// linkKey is the key held to open links: Ctrl, or Command on macOS.
+func linkKey() Key {
+	if macCommand {
+		return keySuperL
+	}
+	return keyControlL
 }

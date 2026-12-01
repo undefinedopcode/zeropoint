@@ -64,10 +64,10 @@ func TestHoverCard(t *testing.T) {
 
 func TestShortcutSheet(t *testing.T) {
 	th := &DarkTheme
-	if s := ShortcutLabel(Key('t'), ModCtrl|ModShift); s != "Ctrl+Shift+T" {
+	if s := ShortcutLabel(Key('t'), ModCtrl|ModShift); s != ChordLabel("Ctrl+Shift+T") {
 		t.Fatal(s)
 	}
-	if s := ShortcutLabel(KeyPageDown, ModAlt); s != "Alt+PgDn" {
+	if s := ShortcutLabel(KeyPageDown, ModAlt); s != ChordLabel("Alt+PgDn") {
 		t.Fatal(s)
 	}
 	if s := ShortcutLabel(0xffbe+4, 0); s != "F5" {
@@ -88,9 +88,13 @@ func TestShortcutSheet(t *testing.T) {
 	if h.w.focus == nil || h.w.focus.el.id != "keys.search" {
 		t.Fatal("search doesn't take the keyboard")
 	}
+	primaryCap := "Ctrl"
+	if macCommand {
+		primaryCap = "⌘"
+	}
 	count := func() (n int) {
 		h.w.tree.walk(func(x *node) bool {
-			if slices.Contains(x.el.classes, "keycap") && x.el.text == "Ctrl" {
+			if slices.Contains(x.el.classes, "keycap") && x.el.text == primaryCap {
 				n++
 			}
 			return true

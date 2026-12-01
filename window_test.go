@@ -203,7 +203,7 @@ func (h *harness) click(n *node) {
 }
 
 func (h *harness) key(k Key, text string, mods Mods) {
-	h.w.handle(platform.KeyEvent{Keysym: uint32(k), Text: text, Pressed: true, Mods: uint32(mods)})
+	h.w.handle(platform.KeyEvent{Keysym: uint32(k), Text: text, Pressed: true, Mods: uint32(appMods(mods))}) // as the keyboard has them
 	h.frame()
 }
 
@@ -1447,8 +1447,8 @@ func TestShortcuts(t *testing.T) {
 	if s := only[ShortcutPressed](h.events()); len(s) != 2 || s[0].ID != "new-tab" || s[1].ID != "prev" {
 		t.Fatalf("shortcuts %+v", s)
 	}
-	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(ModCtrl | ModShift), Pressed: true})
-	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(ModCtrl | ModShift)})
+	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(appMods(ModCtrl | ModShift)), Pressed: true})
+	h.w.handle(platform.KeyEvent{Keysym: 'T', Code: 20, Mods: uint32(appMods(ModCtrl | ModShift))})
 	if len(ft.keys) != 1 || ft.keys[0].Key != 'x' { // not T's press or release
 		t.Fatalf("terminal got %+v", ft.keys)
 	}

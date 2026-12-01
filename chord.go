@@ -1,0 +1,72 @@
+package zeropoint
+
+import "strings"
+
+// ChordLabel is a chord written "Ctrl+Shift+T" as this system writes it:
+// as it is, or on macOS with the Mac's symbols in its order, "⇧⌘T" (Ctrl
+// being Command there). Shortcut hints in menus, the palette and keycaps
+// go through it, so apps can write their chords one way.
+func ChordLabel(chord string) string {
+	if !macCommand || chord == "" {
+		return chord
+	}
+	return macChord(chord)
+}
+
+// macChord writes chord with the Mac's modifier symbols, ⌃⌥⇧⌘ in that
+// order, then its key. Ctrl is ⌘ and Super ⌃, as appMods swaps them.
+func macChord(chord string) string {
+	parts := strings.Split(chord, "+")
+	var mods Mods
+	var keys []string
+	for i := 0; i < len(parts); i++ {
+		p := parts[i]
+		if p == "" && i+1 < len(parts) { // "Ctrl++": the plus key
+			keys = append(keys, "+")
+			i++
+			continue
+		}
+		switch strings.ToLower(p) {
+		case "ctrl", "control", "cmd", "command":
+			mods |= ModCtrl
+		case "shift":
+			mods |= ModShift
+		case "alt", "option":
+			mods |= ModAlt
+		case "super", "meta":
+			mods |= ModSuper
+		default:
+			keys = append(keys, p)
+		}
+	}
+	var b strings.Builder
+	for _, m := range []struct {
+		m Mods
+		s string
+	}{{ModSuper, "⌃"}, {ModAlt, "⌥"}, {ModShift, "⇧"}, {ModCtrl, "⌘"}} {
+		if mods&m.m != 0 {
+			b.WriteString(m.s)
+		}
+	}
+	b.WriteString(strings.Join(keys, "+"))
+	return b.String()
+}
+
+// isMacModifier: one of the Mac's modifier symbols, a keycap of its own.
+func isMacModifier(r rune) bool { return r == '⌃' || r == '⌥' || r == '⇧' || r == '⌘' }
+
+// termClipboardChord: copy and paste in a terminal, whose Ctrl+C and
+// Ctrl+V are the program's: Ctrl+Shift+C and V, and on macOS Command+C
+// and V (with Shift or not).
+func termClipboardChord(m Mods) bool {
+	return m == ModCtrl|ModShift || macCommand && m&^ModShift == ModSuper
+}
+
+// isLinkKey: the key held to open a terminal's links with a click, Ctrl
+// (Command on macOS).
+func isLinkKey(k Key) bool {
+	if macCommand {
+		return k == keySuperL || k == keySuperR
+	}
+	return k == keyControlL || k == keyControlR
+}
