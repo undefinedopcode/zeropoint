@@ -73,6 +73,7 @@ type El struct {
 	canvas         func(*Painter)
 	term           TermEngine
 	termPreview    TermEngine // TerminalPreview
+	previewTail    int        // PreviewTail
 	dropKinds      DropKinds
 	termNoDrop     bool
 	termBar        TermBar

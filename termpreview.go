@@ -19,6 +19,29 @@ func TerminalPreview(t *Theme, engine TermEngine) *El {
 	return e.widget("terminal-preview")
 }
 
+// PreviewTail has a TerminalPreview show only the last rows up to the
+// cursor (a prompt and what led to it), filling the box's height (at
+// least 24 columns across), long lines running off its right: large
+// enough to make out in a small box, such as a toast's.
+func (e *El) PreviewTail(rows int) *El { e.previewTail = rows; return e }
+
+// tailWindow is the cells PreviewTail shows: rows [r0, r1), columns [0, c1).
+func tailWindow(sc *TermScreen, rows int) (r0, r1, c1 int) {
+	r1 = min(max(sc.Cursor.Y+1, 1), sc.Rows)
+	r0 = max(0, r1-rows)
+	c1 = min(sc.Cols, max(sc.Cursor.X+1, 24))
+	for y := r0; y < r1; y++ {
+		row := sc.Row(y)
+		for x := sc.Cols - 1; x >= c1; x-- {
+			if inked(&row[x]) {
+				c1 = x + 1
+				break
+			}
+		}
+	}
+	return r0, r1, c1
+}
+
 // previewState is a preview's drawing, in the source grid's cells, made
 // again when the source changes.
 type previewState struct {
@@ -55,13 +78,29 @@ func (n *node) paintPreview(l *render.List, c *frameCtx, content, padBox render.
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 1, 2
 	}
-	gw, gh := float32(sc.Cols)*cw, float32(sc.Rows)*ch
+	r0, r1, c1 := 0, sc.Rows, sc.Cols
+	if n.el.previewTail > 0 {
+		r0, r1, c1 = tailWindow(sc, n.el.previewTail)
+	}
+	gw, gh := float32(c1)*cw, float32(r1-r0)*ch
 	s := min(content.W/gw, content.H/gh)
 	if s <= 0 {
 		return
 	}
 	ox := content.X + (content.W-gw*s)/2
 	oy := content.Y + (content.H-gh*s)/2
+	clip := render.Rect{X: ox, Y: oy, W: gw * s, H: gh * s}
+	if n.el.previewTail > 0 {
+		// The rows fill the height (showing at least 24 columns); long
+		// lines run off the right.
+		s = min(content.H/gh, content.W/(24*cw))
+		if gh*s < content.H { // short of the height: at the bottom, like the terminal
+			content.Y += content.H - gh*s
+		}
+		ox, oy = content.X, content.Y
+		clip = render.Rect{X: ox, Y: oy, W: min(content.W, gw*s), H: gh * s}
+	}
+	oy -= float32(r0) * ch * s
 	sx, sy := cw*s, ch*s // one cell, physical px
 
 	r := n.style.Radius
@@ -69,7 +108,7 @@ func (n *node) paintPreview(l *render.List, c *frameCtx, content, padBox render.
 	l.AddQuad(render.Quad{Rect: padBox, Radii: render.Radii{
 		max(0, r[0]-bw) * c.scale, max(0, r[1]-bw) * c.scale, max(0, r[2]-bw) * c.scale, max(0, r[3]-bw) * c.scale,
 	}, Fill: ps.margin.r(), Opacity: op})
-	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: gw * s, H: gh * s}})
+	l.PushClip(render.Clip{Rect: clip})
 	// Edges on whole pixels, so neighbouring rows' backgrounds meet
 	// without seams.
 	snap := func(v float32) float32 { return float32(math.Round(float64(v))) }

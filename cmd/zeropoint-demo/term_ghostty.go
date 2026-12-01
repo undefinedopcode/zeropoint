@@ -42,5 +42,5 @@ func shellPreview() *zeropoint.El {
 	if shell == nil {
 		return nil
 	}
-	return zeropoint.TerminalPreview(t, shell)
+	return zeropoint.TerminalPreview(t, shell).PreviewTail(4)
 }

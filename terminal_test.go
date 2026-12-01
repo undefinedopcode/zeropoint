@@ -1342,3 +1342,26 @@ func TestCaptureKeys(t *testing.T) {
 		t.Fatalf("a kept key reached the terminal: %+v", ft.keys)
 	}
 }
+
+// PreviewTail's window: the rows up to the cursor, as wide as their text
+// (at least 24 columns).
+func TestPreviewTail(t *testing.T) {
+	sc := &TermScreen{Cols: 80, Rows: 10, Cells: make([]TermCell, 800)}
+	put := func(y int, s string) {
+		for i, r := range s {
+			sc.Row(y)[i].Text = string(r)
+		}
+	}
+	put(0, strings.Repeat("x", 70)) // above the window: not counted
+	put(4, "$ go test ./...")
+	put(5, "ok  zeropoint 4.2s and then some more words here")
+	put(6, "? Continue [y/N] ")
+	sc.Cursor = TermCursor{X: 17, Y: 6}
+	if r0, r1, c1 := tailWindow(sc, 3); r0 != 4 || r1 != 7 || c1 != 48 {
+		t.Fatalf("window %d-%d × %d", r0, r1, c1)
+	}
+	sc.Cursor = TermCursor{X: 0, Y: 1}
+	if r0, r1, c1 := tailWindow(sc, 3); r0 != 0 || r1 != 2 || c1 != 70 {
+		t.Fatalf("at the top: %d-%d × %d", r0, r1, c1)
+	}
+}
