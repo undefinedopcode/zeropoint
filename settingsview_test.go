@@ -163,3 +163,26 @@ func TestSettingsView(t *testing.T) {
 		t.Fatal("segmented: a Segmented's options, a Select's not")
 	}
 }
+
+// The search field keeps the keyboard as the first letter's typed (the
+// clear button showing beside it then).
+func TestSettingsSearchKeepsFocus(t *testing.T) {
+	pages, settings := testSettings()
+	st := &SettingsState{ID: "set"}
+	view := func() *El { return Col(SettingsView(&DarkTheme, st, pages, settings)).W(Px(700)).H(Px(500)) }
+	h := newHarness(t, view())
+	h.click(h.node("set.search"))
+	for i, c := range "sil" {
+		h.typeText(string(c))
+		for _, ev := range h.events() {
+			st.Event(ev, settings)
+		}
+		h.show(view())
+		if h.w.focus != h.node("set.search") {
+			t.Fatalf("after %d letters (%q): focus lost", i+1, st.Query)
+		}
+	}
+	if st.Query != "sil" || !h.has("set.clear") {
+		t.Fatalf("query %q", st.Query)
+	}
+}

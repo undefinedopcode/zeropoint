@@ -241,10 +241,13 @@ func SettingsView(t *Theme, st *SettingsState, pages []SettingsPage, settings []
 	if st.Page == "" && !st.Narrow && len(pages) > 0 {
 		st.Page = pages[0].Key
 	}
-	search := TextInput(t, st.ID+".search", st.Query).Placeholder("Search settings").W(Pct(100))
+	// The field's in the same row with the search or without (the clear
+	// button comes and goes beside it), so it keeps the keyboard as the
+	// first letter's typed.
+	search := Row(TextInput(t, st.ID+".search", st.Query).Placeholder("Search settings").Grow(1).MinW(Px(0))).
+		Gap(4).Align(Center)
 	if st.Query != "" {
-		search = Row(search.Grow(1).W(Auto),
-			IconButton(t, st.ID+".clear", IconClose).Tooltip("Clear the search")).Gap(4).Align(Center)
+		search.Kids(IconButton(t, st.ID+".clear", IconClose).Tooltip("Clear the search"))
 	}
 	var items []*El
 	for _, p := range pages {
