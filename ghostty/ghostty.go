@@ -117,10 +117,10 @@ type Terminal struct {
 	selecting               bool    // a left-button drag is selecting text
 
 	// Kitty graphics (kitty.go).
-	kg     *gt.KittyGraphics
+	kitty  bool // kitty graphics on (the storage limit isn't 0)
 	imgs   *gt.RenderStateImageIterator
 	info   gt.RenderStateImageInfo
-	images map[uint32]*kittyImage
+	images map[imageKey]*kittyImage
 
 	boldBright bool            // draw bold text in palette 0-7 as 8-15
 	find       findState       // search.go

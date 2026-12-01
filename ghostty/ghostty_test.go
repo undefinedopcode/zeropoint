@@ -672,3 +672,28 @@ func TestClear(t *testing.T) {
 		t.Fatalf("cursor %d,%d, row 0 %q", s.Cursor.X, s.Cursor.Y, rowText(&s, 0))
 	}
 }
+
+// Images on the alternate screen (a full-screen program's, and tmux's),
+// placed directly or by Unicode placeholders, are drawn: the screen has
+// its own storage. (They weren't: the main screen's was looked in.)
+func TestKittyImageAltScreen(t *testing.T) {
+	rgb := base64.StdEncoding.EncodeToString([]byte{255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255})
+	// Image 7 placed directly; image 9 virtually, shown by two
+	// placeholder cells (its ID in the colour, row and column in marks).
+	script := fmt.Sprintf(`printf '\033[?1049h\033_Ga=T,i=7,f=24,s=2,v=2,c=2,r=1;%s\033\\\n'
+printf '\033_Ga=T,i=9,U=1,f=24,s=2,v=2,c=2,r=1;%s\033\\'
+printf '\033[38;2;0;0;9m\364\216\273\256\314\205\314\205\364\216\273\256\314\205\314\215\033[39m'; sleep 5`, rgb, rgb)
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", script}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(40, 8, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "both images on the alternate screen", func() bool { return len(s.Images) == 2 })
+	for _, im := range s.Images {
+		if w, h, _ := im.Image.Pixels(); w != 2 || h != 2 {
+			t.Fatalf("image %d×%d", w, h)
+		}
+	}
+}

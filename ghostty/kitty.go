@@ -20,6 +20,12 @@ import (
 // placement goes; Update copies the placements into the screen and keeps
 // an ImageData per image, refreshed when its generation changes.
 
+// imageKey is an image's: each screen keeps its own, IDs and all.
+type imageKey struct {
+	alt bool
+	id  uint32
+}
+
 // kittyImage is an image's pixels as the toolkit holds them.
 type kittyImage struct {
 	data *zp.ImageData
@@ -75,21 +81,33 @@ func (t *Terminal) enableKitty() error {
 		}
 	}
 	var err error
-	t.kg, err = t.vt.KittyGraphics()
-	if err != nil {
-		return err
-	}
 	t.imgs, err = gt.NewRenderStateImageIterator()
+	t.kitty = err == nil
 	return err
+}
+
+// graphics is the active screen's image storage: asked for each time, as
+// libghostty's handle is the screen's (the alternate screen has its own)
+// and lasts only until the terminal next changes. nil if graphics are off.
+func (t *Terminal) graphics() *gt.KittyGraphics {
+	if !t.kitty {
+		return nil
+	}
+	kg, err := t.vt.KittyGraphics()
+	if err != nil {
+		return nil
+	}
+	return kg
 }
 
 // advanceAnimations moves playing animations on (before the render state
 // is updated) and reports when the next frame is due.
 func (t *Terminal) advanceAnimations() time.Time {
-	if t.kg == nil {
+	kg := t.graphics()
+	if kg == nil {
 		return time.Time{}
 	}
-	next, ok, err := t.kg.AdvanceAnimations(time.Since(epoch))
+	next, ok, err := kg.AdvanceAnimations(time.Since(epoch))
 	if err != nil || !ok {
 		return time.Time{}
 	}
@@ -99,9 +117,12 @@ func (t *Terminal) advanceAnimations() time.Time {
 // copyImages fills s.Images from the render state's placements.
 func (t *Terminal) copyImages(s *zp.TermScreen) {
 	s.Images = s.Images[:0]
-	if t.kg == nil || t.imgs == nil || t.rs.ImageIterator(t.imgs) != nil {
+	kg := t.graphics()
+	if kg == nil || t.imgs == nil || t.rs.ImageIterator(t.imgs) != nil {
 		return
 	}
+	screen, _ := t.vt.ActiveScreen()
+	alt := screen == gt.ScreenAlternate
 	for _, k := range t.images {
 		k.seen = false
 	}
@@ -110,7 +131,7 @@ func (t *Terminal) copyImages(s *zp.TermScreen) {
 			continue
 		}
 		in := &t.info
-		k := t.image(in.ImageID, in.ImageGeneration)
+		k := t.image(kg, imageKey{alt, in.ImageID}, in.ImageGeneration)
 		if k == nil {
 			continue
 		}
@@ -144,17 +165,17 @@ func (t *Terminal) copyImages(s *zp.TermScreen) {
 	}
 }
 
-// image is the toolkit's copy of image id at generation gen, converted
+// image is the toolkit's copy of the image at generation gen, converted
 // from libghostty's format if it changed.
-func (t *Terminal) image(id uint32, gen uint64) *kittyImage {
+func (t *Terminal) image(kg *gt.KittyGraphics, key imageKey, gen uint64) *kittyImage {
 	if t.images == nil {
-		t.images = map[uint32]*kittyImage{}
+		t.images = map[imageKey]*kittyImage{}
 	}
-	k := t.images[id]
+	k := t.images[key]
 	if k != nil && k.gen == gen {
 		return k
 	}
-	img := t.kg.Image(id)
+	img := kg.Image(key.id)
 	if img == nil {
 		return k
 	}
@@ -173,7 +194,7 @@ func (t *Terminal) image(id uint32, gen uint64) *kittyImage {
 	}
 	if k == nil {
 		k = &kittyImage{data: zp.NewImageRGBA(w, h, rgba)}
-		t.images[id] = k
+		t.images[key] = k
 	} else {
 		k.data.SetRGBA(w, h, rgba)
 	}
