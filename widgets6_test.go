@@ -145,6 +145,9 @@ func TestCoachmark(t *testing.T) {
 	if h.w.byID("tour.back") == nil || h.w.byID("tour.done") == nil || h.w.byID("tour.next") != nil {
 		t.Fatal("last step's buttons")
 	}
+	if h.w.focus != nil && h.w.focus.el.id == "tour.done" {
+		t.Fatal("took the keyboard without Focus")
+	}
 	h.key(KeyEscape, "", 0)
 	if e := only[Click](h.events()); len(e) != 1 || e[0].ID != "tour.done" {
 		t.Fatalf("escape: %+v", e)

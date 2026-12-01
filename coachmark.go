@@ -16,12 +16,14 @@ type CoachSpec struct {
 	Step  int // from 0
 	Steps int
 	Side  Side
+	Focus bool // its Next (or Got it) takes the keyboard: for a tour the person started
 }
 
 // Coachmark puts the coachmark c on target (the element it's about,
-// which it returns, its shadow replaced): a ring round it and a callout beside it,
-// shown until the app takes it off (on c's buttons' Clicks). Escape
-// sends Click{ID: c.ID + ".done"}.
+// which it returns, its shadow replaced): a ring round it and a callout
+// beside it, shown until the app takes it off (on c's buttons' Clicks).
+// Escape sends Click{ID: c.ID + ".done"}. It leaves the keyboard where
+// it is unless c.Focus.
 func Coachmark(t *Theme, target *El, c CoachSpec) *El {
 	ring := t.Accent
 	target.Shadow(Shadow{Spread: 3, Color: ring.WithAlpha(0.85)}).
@@ -37,9 +39,9 @@ func Coachmark(t *Theme, target *El, c CoachSpec) *El {
 		buttons.Kids(Spacer())
 	}
 	if last {
-		buttons.Kids(PrimaryButton(t, c.ID+".done", "Got it").AutoFocus())
+		buttons.Kids(focusIf(PrimaryButton(t, c.ID+".done", "Got it"), c.Focus))
 	} else {
-		buttons.Kids(Button(t, c.ID+".done", "Skip"), PrimaryButton(t, c.ID+".next", "Next").AutoFocus())
+		buttons.Kids(Button(t, c.ID+".done", "Skip"), focusIf(PrimaryButton(t, c.ID+".next", "Next"), c.Focus))
 	}
 	callout := Col(
 		Row(Icon(IconInfo, 16).Fg(ring), Text(c.Title).Bold().Grow(1).MinW(Px(0))).Gap(8).Align(Center),
@@ -53,4 +55,12 @@ func Coachmark(t *Theme, target *El, c CoachSpec) *El {
 		side = SideBelow
 	}
 	return target.Popover(true, callout).PopoverSide(side)
+}
+
+// focusIf marks e AutoFocus if focus.
+func focusIf(e *El, focus bool) *El {
+	if focus {
+		e.AutoFocus()
+	}
+	return e
 }

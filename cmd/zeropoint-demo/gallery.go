@@ -138,7 +138,7 @@ func galleryHelp(s *state) *zeropoint.El {
 	}
 	if g.tour >= 0 && g.tour < len(steps) {
 		c := steps[g.tour]
-		c.ID, c.Step, c.Steps = "gal.tour", g.tour, len(steps)
+		c.ID, c.Step, c.Steps, c.Focus = "gal.tour", g.tour, len(steps), true
 		zeropoint.Coachmark(t, []*zeropoint.El{user, keys, tour}[g.tour], c)
 	}
 	return zeropoint.Row(user, keys, tour).Gap(10).Align(zeropoint.Center)
