@@ -22,6 +22,7 @@ enum {
 	CP_EV_POINTER_AXIS,   // d0,d1 = x,y distance; u0 = source (platform.ScrollSource); i0 = stop; u1 = time (ms)
 	CP_EV_KEY,            // u0 = keysym; u2 = unshifted keysym; u1 = evdev code; i0 = pressed; i1 = repeat; text = utf8
 	CP_EV_FOCUS,          // i0 = focused
+	CP_EV_POPUP_DONE,     // the popup is dismissed (a press outside it, or another app came forward)
 };
 
 // State flags, as platform's.
@@ -71,7 +72,15 @@ void cp_window_set_maximized(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
 void cp_window_set_cursor(cp_window *w, int cursor);
-int cp_window_prepare(cp_window *w, int buf_w, int buf_h);
+int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h, int geo_x, int geo_y);
 void cp_window_present(cp_window *w);
+// Where a window's geometry is (top left, in global coordinates that grow
+// down from the primary screen's top), and its screen's usable area.
+void cp_window_geometry(cp_window *w, int *x, int *y);
+void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height);
+
+// Popups: placed (their geometry's top left, globally) by the caller.
+cp_window *cp_popup_create(cp_window *parent, uintptr_t id);
+void cp_popup_place(cp_window *w, int gx, int gy);
 
 #endif

@@ -141,12 +141,25 @@ struct cp_window {
 	uintptr_t id;
 	NSWindow *win;
 	id view;
-	NSOpenGLContext *gl;
 	int shown;
 	uint32_t serial;
 	int buf_w, buf_h;
 	NSCursor *cursor;
+	// A popup: its parent (a window or popup), and where its geometry's
+	// top left goes, in global top-left coordinates.
+	cp_window *parent;
+	int gx, gy;
 };
+
+// One context draws every window and popup, switching drawables, as
+// zeropoint's renderer keeps its GL objects (VAOs among them, which
+// contexts don't share) in one.
+static NSOpenGLContext *gl;
+static id gl_view;
+
+// primary_h is the primary screen's height: Cocoa's screen coordinates
+// grow upward from its bottom; zeropoint's grow downward from its top.
+static CGFloat primary_h(void) { return NSScreen.screens.count ? NSScreen.screens[0].frame.size.height : 0; }
 
 static uint32_t window_state(cp_window *w) {
 	uint32_t s = 0;
@@ -158,6 +171,7 @@ static uint32_t window_state(cp_window *w) {
 }
 
 static void configure(cp_window *w) {
+	if (w->parent) return; // popups are placed, not configured
 	NSRect r = [w->win contentRectForFrameRect:w->win.frame];
 	cp_event *ev = push(CP_EV_CONFIGURE, w->id);
 	ev->i0 = (int)r.size.width, ev->i1 = (int)r.size.height;
@@ -176,6 +190,10 @@ static NSCursor *cursor_of(int c) {
 	}
 }
 
+@class CPView;
+
+static int dismiss_popups(NSWindow *win);
+
 @interface CPView : NSView <NSWindowDelegate> {
 @public
 	cp_window *w;
@@ -184,12 +202,27 @@ static NSCursor *cursor_of(int c) {
 }
 @end
 
+// dismiss_popups says the popups over win (and theirs) are dismissed; it
+// reports whether there were any.
+static int dismiss_popups(NSWindow *win) {
+	int any = 0;
+	for (NSWindow *c in win.childWindows) {
+		if (![c.contentView isKindOfClass:NSClassFromString(@"CPView")]) continue;
+		dismiss_popups(c);
+		cp_window *pw = ((CPView *)c.contentView)->w;
+		push(CP_EV_POPUP_DONE, pw->id);
+		any = 1;
+	}
+	return any;
+}
+
+
 @implementation CPView
 
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
-- (BOOL)isOpaque { return YES; }
+- (BOOL)isOpaque { return w->parent == NULL; }
 
 - (void)updateTrackingAreas {
 	if (tracking) {
@@ -215,6 +248,9 @@ static NSCursor *cursor_of(int c) {
 }
 
 - (void)button:(uint32_t)code pressed:(int)pressed event:(NSEvent *)e {
+	// A press outside its popups (in the window under them) dismisses
+	// them, and the press goes no further, as Wayland's popup grabs do.
+	if (pressed && !w->parent && dismiss_popups(w->win)) return;
 	[self pointer:CP_EV_POINTER_MOTION event:e];
 	cp_event *ev = push(CP_EV_POINTER_BUTTON, w->id);
 	ev->u0 = code, ev->i0 = pressed;
@@ -353,8 +389,14 @@ static NSMutableArray *windows; // the CPViews, to ask each to close on Quit
 // Quit asks every window to close, as their close buttons do: the app
 // decides.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-	for (CPView *v in windows) push(CP_EV_CLOSE, v->w->id);
+	for (CPView *v in windows)
+		if (!v->w->parent) push(CP_EV_CLOSE, v->w->id);
 	return NSTerminateCancel;
+}
+// Another app came forward: popups are dismissed, as on Wayland.
+- (void)applicationDidResignActive:(NSNotification *)n {
+	for (CPView *v in windows)
+		if (v->w->parent) push(CP_EV_POPUP_DONE, v->w->id);
 }
 @end
 
@@ -366,6 +408,23 @@ int cp_open(char *err, int errlen) {
 			snprintf(err, errlen, "AppKit must run on the main thread");
 			return 0;
 		}
+		NSOpenGLPixelFormatAttribute attrs[] = {
+			NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core,
+			NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
+			NSOpenGLPFADoubleBuffer, 0,
+		};
+		NSOpenGLPixelFormat *pf = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+		if (!pf) {
+			snprintf(err, errlen, "no OpenGL 4.1 core pixel format");
+			return 0;
+		}
+		gl = [[NSOpenGLContext alloc] initWithFormat:pf shareContext:nil];
+		[pf release];
+		if (!gl) {
+			snprintf(err, errlen, "no OpenGL context");
+			return 0;
+		}
+
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 		[NSApp setDelegate:[[CPDelegate alloc] init]];
@@ -441,60 +500,84 @@ char *cp_clipboard(void) {
 	}
 }
 
+static cp_window *new_window(uintptr_t id, NSRect r, NSWindowStyleMask style, cp_window *parent) {
+	cp_window *w = calloc(1, sizeof *w);
+	w->id = id;
+	w->parent = parent;
+	w->cursor = [[NSCursor arrowCursor] retain];
+	w->win = [[NSWindow alloc] initWithContentRect:r styleMask:style backing:NSBackingStoreBuffered defer:NO];
+	w->win.releasedWhenClosed = NO;
+	w->win.acceptsMouseMovedEvents = YES;
+	w->win.tabbingMode = NSWindowTabbingModeDisallowed;
+	CPView *v = [[CPView alloc] initWithFrame:NSMakeRect(0, 0, r.size.width, r.size.height)];
+	v->w = w;
+	v.wantsBestResolutionOpenGLSurface = YES;
+	w->view = v;
+	w->win.contentView = v;
+	w->win.delegate = v;
+	[windows addObject:v];
+	return w;
+}
+
 cp_window *cp_window_create(uintptr_t id, int width, int height, char *err, int errlen) {
 	@autoreleasepool {
-		NSOpenGLPixelFormatAttribute attrs[] = {
-			NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core,
-			NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
-			NSOpenGLPFADoubleBuffer, 0,
-		};
-		NSOpenGLPixelFormat *pf = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
-		if (!pf) {
-			snprintf(err, errlen, "no OpenGL 4.1 core pixel format");
-			return NULL;
-		}
-		cp_window *w = calloc(1, sizeof *w);
-		w->id = id;
-		w->cursor = [[NSCursor arrowCursor] retain];
-		w->gl = [[NSOpenGLContext alloc] initWithFormat:pf shareContext:nil];
-		[pf release];
-		if (!w->gl) {
-			free(w);
-			snprintf(err, errlen, "no OpenGL context");
-			return NULL;
-		}
-		GLint one = 1;
-		[w->gl setValues:&one forParameter:NSOpenGLContextParameterSwapInterval];
-
-		NSRect r = NSMakeRect(0, 0, width, height);
-		w->win = [[NSWindow alloc] initWithContentRect:r
-		                                     styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-		                                               NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-		                                       backing:NSBackingStoreBuffered
-		                                         defer:NO];
-		w->win.releasedWhenClosed = NO;
-		w->win.acceptsMouseMovedEvents = YES;
-		w->win.tabbingMode = NSWindowTabbingModeDisallowed;
-		CPView *v = [[CPView alloc] initWithFrame:r];
-		v->w = w;
-		v.wantsBestResolutionOpenGLSurface = YES;
-		w->view = v;
-		w->win.contentView = v;
-		w->win.delegate = v;
+		cp_window *w = new_window(id, NSMakeRect(0, 0, width, height),
+		                          NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+		                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable,
+		                          NULL);
 		[w->win center];
-		[windows addObject:v];
-
 		push(CP_EV_SCALE, id)->d0 = w->win.backingScaleFactor;
 		configure(w);
 		return w;
 	}
 }
 
+// A popup: a borderless, see-through window over its parent (moving with
+// it), drawn margin and all (zeropoint draws its shadow), never the key
+// window: keys stay with the window, as zeropoint handles them there.
+cp_window *cp_popup_create(cp_window *parent, uintptr_t id) {
+	@autoreleasepool {
+		cp_window *w = new_window(id, NSMakeRect(0, 0, 1, 1), NSWindowStyleMaskBorderless, parent);
+		w->win.opaque = NO;
+		w->win.backgroundColor = NSColor.clearColor;
+		w->win.hasShadow = NO;
+		w->win.level = NSPopUpMenuWindowLevel;
+		return w;
+	}
+}
+
+void cp_popup_place(cp_window *w, int gx, int gy) {
+	w->gx = gx, w->gy = gy;
+}
+
+void cp_window_geometry(cp_window *w, int *x, int *y) {
+	if (w->parent) {
+		*x = w->gx, *y = w->gy;
+		return;
+	}
+	NSView *v = w->view;
+	NSRect r = [w->win convertRectToScreen:[v convertRect:v.bounds toView:nil]];
+	*x = (int)r.origin.x;
+	*y = (int)(primary_h() - (r.origin.y + r.size.height));
+}
+
+void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height) {
+	cp_window *top = w;
+	while (top->parent) top = top->parent;
+	NSScreen *s = top->win.screen ? top->win.screen : NSScreen.mainScreen;
+	NSRect r = s.visibleFrame;
+	*x = (int)r.origin.x, *width = (int)r.size.width, *height = (int)r.size.height;
+	*y = (int)(primary_h() - (r.origin.y + r.size.height));
+}
+
 void cp_window_destroy(cp_window *w) {
 	@autoreleasepool {
-		[NSOpenGLContext clearCurrentContext];
-		[w->gl clearDrawable];
-		[w->gl release];
+		if (gl_view == w->view) {
+			[NSOpenGLContext clearCurrentContext];
+			[gl clearDrawable];
+			gl_view = nil;
+		}
+		if (w->parent && w->parent->win) [w->parent->win removeChildWindow:w->win];
 		w->win.delegate = nil;
 		[w->win close];
 		[w->win release];
@@ -535,22 +618,43 @@ void cp_window_set_cursor(cp_window *w, int cursor) {
 	if (NSPointInRect(p, [w->view bounds])) [c set];
 }
 
-int cp_window_prepare(cp_window *w, int buf_w, int buf_h) {
-	// On screen for the first frame: the context needs a visible drawable.
-	if (!w->shown) {
+// cp_window_prepare readies the shared context to draw w: a surface of
+// surf logical pixels into a buffer of buf pixels; for a popup, its
+// geometry at (geo_x, geo_y) in the surface goes where it was placed.
+int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h, int geo_x, int geo_y) {
+	if (w->parent) {
+		NSRect f = NSMakeRect(w->gx - geo_x, primary_h() - (w->gy - geo_y + surf_h), surf_w, surf_h);
+		if (!NSEqualRects(w->win.frame, f)) [w->win setFrame:f display:NO];
+		if (!w->shown) {
+			w->shown = 1;
+			[w->parent->win addChildWindow:w->win ordered:NSWindowAbove];
+			[w->win orderFront:nil];
+		}
+	} else if (!w->shown) {
+		// On screen for the first frame: the context needs a visible
+		// drawable.
 		w->shown = 1;
 		[w->win makeKeyAndOrderFront:nil];
 	}
-	if (w->gl.view != w->view) w->gl.view = w->view;
+	if (gl_view != w->view) {
+		gl.view = w->view;
+		gl_view = w->view;
+		w->buf_w = w->buf_h = 0;
+	}
 	if (buf_w != w->buf_w || buf_h != w->buf_h) {
-		[w->gl update];
+		[gl update];
 		w->buf_w = buf_w, w->buf_h = buf_h;
 	}
-	[w->gl makeCurrentContext];
+	GLint opaque = w->parent == NULL, swap = w->parent == NULL;
+	[gl setValues:&opaque forParameter:NSOpenGLContextParameterSurfaceOpacity];
+	// Only the window waits for the display: a popup drawn after it in the
+	// same frame mustn't wait again.
+	[gl setValues:&swap forParameter:NSOpenGLContextParameterSwapInterval];
+	[gl makeCurrentContext];
 	return 1;
 }
 
 void cp_window_present(cp_window *w) {
-	[w->gl flushBuffer];
-	push(CP_EV_FRAME, w->id);
+	[gl flushBuffer];
+	if (!w->parent) push(CP_EV_FRAME, w->id);
 }

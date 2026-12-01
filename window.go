@@ -461,7 +461,7 @@ func (w *Window) chrome() *El {
 				Align(Center).Bg(t.Titlebar).Shrink(0).widget("titlebar")
 			return Col(bar, &content).Key("root").Bg(t.Window)
 		}
-		return Col(&content).Key("root")
+		return Col(&content).Key("root").Bg(t.Window)
 	}
 	active := w.state&platform.StateActivated != 0
 	frame := Col(&content).Key("frame").Grow(1).Bg(t.Window).Clip()

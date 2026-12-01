@@ -5,9 +5,13 @@
 // their backing scale, with the system's title bar and border (zeropoint
 // draws no frame of its own here yet).
 //
-// Not yet: popups (menus and popovers stay inside the window), the input
-// method (keys type their characters; no dead keys or composition),
-// drag and drop, a global menu, and drawing during a live resize.
+// Popups (menus, popovers) are borderless see-through windows over their
+// parent, placed by platform.PlacePopup; a press in the window under
+// them, or another app coming forward, dismisses them.
+//
+// Not yet: the input method (keys type their characters; no dead keys or
+// composition), drag and drop, a global menu, and drawing during a live
+// resize.
 //
 // AppKit must be driven from the main thread: zeropoint locks its main
 // goroutine to it.
@@ -32,6 +36,7 @@ import (
 
 var (
 	_ platform.Window  = (*Window)(nil)
+	_ platform.Popup   = (*Window)(nil)
 	_ platform.Display = (*Display)(nil)
 )
 
@@ -40,7 +45,8 @@ type Display struct {
 	windows map[uintptr]*Window
 	nextID  uintptr
 	pending []platform.Delivery
-	primary string // the primary selection: macOS has none, so it's ours
+	queued  []platform.Delivery // made outside Wait (popups' placing): the next Wait's
+	primary string              // the primary selection: macOS has none, so it's ours
 
 	wakeMu sync.RWMutex
 	open   bool
@@ -83,9 +89,12 @@ func (d *Display) Wake() {
 // Wait runs AppKit's event loop for up to timeout (forever if negative),
 // returning once there are events.
 func (d *Display) Wait(timeout time.Duration) ([]platform.Delivery, error) {
-	d.pending = d.pending[:0]
+	d.pending = append(d.pending[:0], d.queued...)
+	d.queued = d.queued[:0]
 	secs := -1.0
-	if timeout >= 0 {
+	if len(d.pending) > 0 {
+		secs = 0
+	} else if timeout >= 0 {
 		secs = timeout.Seconds()
 	}
 	C.cp_wait(C.double(secs))
@@ -98,8 +107,16 @@ func (d *Display) Wait(timeout time.Duration) ([]platform.Delivery, error) {
 
 func (d *Display) deliver(id uintptr, e platform.Event) {
 	if w := d.windows[id]; w != nil {
-		d.pending = append(d.pending, platform.Delivery{Window: w, Event: e})
+		d.pending = append(d.pending, w.delivery(e))
 	}
+}
+
+// delivery is e for w: a popup's go to its window, as PopupEvents.
+func (w *Window) delivery(e platform.Event) platform.Delivery {
+	if w.owner != nil {
+		return platform.Delivery{Window: w.owner, Event: platform.PopupEvent{Popup: w, Event: e}}
+	}
+	return platform.Delivery{Window: w, Event: e}
 }
 
 func (d *Display) translate(ev *C.cp_event) {
@@ -151,6 +168,8 @@ func (d *Display) translate(ev *C.cp_event) {
 		})
 	case C.CP_EV_FOCUS:
 		d.deliver(id, platform.FocusEvent{Focused: ev.i0 != 0})
+	case C.CP_EV_POPUP_DONE:
+		d.deliver(id, platform.PopupDoneEvent{})
 	}
 }
 
@@ -216,11 +235,16 @@ func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 	return win, nil
 }
 
-// Window is an NSWindow with an OpenGL context.
+// Window is an NSWindow drawn with the display's OpenGL context: a
+// toplevel, or a popup (with an owner, the toplevel its events go to,
+// and a parent, the window or popup it's placed against).
 type Window struct {
-	d  *Display
-	w  *C.cp_window
-	id uintptr
+	d      *Display
+	w      *C.cp_window
+	id     uintptr
+	owner  *Window
+	parent *Window
+	serial uint32
 }
 
 func (w *Window) SetTitle(title string) {
@@ -262,15 +286,51 @@ func (w *Window) SetCursor(c platform.Cursor) { C.cp_window_set_cursor(w.w, C.in
 // SetTextInput: no input method yet.
 func (w *Window) SetTextInput(platform.TextInputState) {}
 
-// NewPopup: none yet; zeropoint draws its popovers inside the window.
-func (w *Window) NewPopup(platform.PopupPlacement) (platform.Popup, error) {
-	return nil, errors.New("cocoa: no popups yet")
+// NewPopup makes a popup beside w (a window, or a popup), placed as p
+// says; it appears with its first frame.
+func (w *Window) NewPopup(p platform.PopupPlacement) (platform.Popup, error) {
+	d := w.d
+	d.nextID++
+	cw := C.cp_popup_create(w.w, C.uintptr_t(d.nextID))
+	owner := w
+	if w.owner != nil {
+		owner = w.owner
+	}
+	pw := &Window{d: d, w: cw, id: d.nextID, owner: owner, parent: w}
+	d.windows[pw.id] = pw
+	pw.place(p)
+	return pw, nil
 }
 
-// Prepare makes the window's context current for a frame of f's buffer
-// size (the view's size at the window's backing scale).
+// Reposition places the popup again (or at a new size).
+func (w *Window) Reposition(p platform.PopupPlacement) bool {
+	if w.parent == nil {
+		return false
+	}
+	w.place(p)
+	return true
+}
+
+// place puts the popup where p says, kept on its screen, and tells its
+// window where that is (relative to the parent's geometry).
+func (w *Window) place(p platform.PopupPlacement) {
+	var px, py, sx, sy, sw, sh C.int
+	C.cp_window_geometry(w.parent.w, &px, &py)
+	C.cp_window_screen(w.parent.w, &sx, &sy, &sw, &sh)
+	screen := [4]int{int(sx - px), int(sy - py), int(sw), int(sh)}
+	x, y := platform.PlacePopup(p, screen)
+	C.cp_popup_place(w.w, px+C.int(x), py+C.int(y))
+	w.serial++
+	w.d.queued = append(w.d.queued, w.delivery(platform.PopupConfigureEvent{
+		X: x, Y: y, W: p.W, H: p.H, Serial: w.serial,
+	}))
+}
+
+// Prepare makes the display's context draw into w for a frame of f's
+// buffer size (the view's size at the window's backing scale).
 func (w *Window) Prepare(f platform.Frame) error {
-	if C.cp_window_prepare(w.w, C.int(f.BufferW), C.int(f.BufferH)) == 0 {
+	if C.cp_window_prepare(w.w, C.int(f.BufferW), C.int(f.BufferH),
+		C.int(f.SurfaceW), C.int(f.SurfaceH), C.int(f.Geometry[0]), C.int(f.Geometry[1])) == 0 {
 		return errors.New("cocoa: no drawable")
 	}
 	return nil
@@ -286,6 +346,12 @@ func (w *Window) Present() error {
 func (w *Window) Destroy() {
 	if w.w == nil {
 		return
+	}
+	// Its popups first: AppKit's child windows go with their parent.
+	for _, c := range w.d.windows {
+		if c.parent == w {
+			c.Destroy()
+		}
 	}
 	delete(w.d.windows, w.id)
 	C.cp_window_destroy(w.w)

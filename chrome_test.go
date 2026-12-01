@@ -151,6 +151,9 @@ func TestSetServerDecorations(t *testing.T) {
 	if !h.w.ServerDecorated() || h.has("zeropoint:close") {
 		t.Fatal("the compositor's frame: still zeropoint's buttons")
 	}
+	if bg := h.w.tree.el.style.Background; bg != DarkTheme.Window {
+		t.Fatalf("the compositor's frame: window background %v, not painted", bg)
+	}
 	h.w.SetServerDecorations(false)
 	h.w.sync()
 	h.w.sync() // asked once
