@@ -1242,3 +1242,39 @@ func TestTerminalCaptureGrid(t *testing.T) {
 		t.Fatalf("grid %v cell %v, want %v %v", c[0].Grid, c[0].Cell, want, image.Pt(cw, ch))
 	}
 }
+
+// A fixed grid: the engine gets it whatever the room; drawing is cut off
+// at the content box; Grid(0, 0) fits again.
+func TestTerminalFixedGrid(t *testing.T) {
+	ft := &fakeTerm{}
+	view := func(cols, rows int) *El {
+		return Col(Terminal(&DarkTheme, "term", ft).Grid(cols, rows).W(Px(400)).H(Px(200)).Padding(4)).Align(Start)
+	}
+	h := newHarness(t, view(200, 3))
+	if ft.cols != 200 || ft.rows != 3 {
+		t.Fatalf("grid %dx%d", ft.cols, ft.rows)
+	}
+	ft.write(0, strings.Repeat("x", 200))
+	h.w.sync()
+	h.frame()
+	n := h.node("term")
+	right := n.abs.X + n.abs.W
+	drawn := 0
+	for _, g := range h.w.list.Glyphs {
+		if g.Rect.Y < n.abs.Y || g.Rect.Y > n.abs.Y+n.abs.H {
+			continue // the window's title
+		}
+		drawn++
+		if g.Clip.Rect.X+g.Clip.Rect.W > right+1 {
+			t.Fatalf("drawn to %v, past the box%cs %v (clip %+v, abs %+v, glyph %+v)", g.Clip.Rect.X+g.Clip.Rect.W, 39, right, g.Clip, n.abs, g.Rect)
+		}
+	}
+	if drawn == 0 {
+		t.Fatal("nothing drawn")
+	}
+	h.show(view(0, 0))
+	n = h.node("term")
+	if ts := n.term; ft.cols != int(392/ts.cellW) || ft.rows != int(192/ts.cellH) {
+		t.Fatalf("fitted %dx%d", ft.cols, ft.rows)
+	}
+}

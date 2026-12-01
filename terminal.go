@@ -338,6 +338,14 @@ func Terminal(t *Theme, id string, engine TermEngine) *El {
 	return e.widget("terminal")
 }
 
+// Grid fixes a terminal's grid at cols×rows, whatever room it has: a
+// remote terminal another client sizes, say. What doesn't fit is cut
+// off, and room to spare is margin. Grid(0, 0) is as many as fit again.
+func (e *El) Grid(cols, rows int) *El {
+	e.termGrid = [2]int{max(0, cols), max(0, rows)}
+	return e
+}
+
 // termState is a terminal node's drawing state.
 type termState struct {
 	eng    TermEngine
@@ -575,6 +583,9 @@ func (n *node) sizeTerminal(c *frameCtx, content render.Rect) (ts *termState, re
 	ts.metrics(c, st, n.el.termSpacing)
 	cols := max(1, int(content.W/ts.cellW))
 	rows := max(1, int(content.H/ts.cellH))
+	if g := n.el.termGrid; g[0] > 0 && g[1] > 0 {
+		cols, rows = g[0], g[1]
+	}
 	if cols != ts.cols || rows != ts.rows {
 		ts.cols, ts.rows = cols, rows
 		ts.eng.Resize(cols, rows, ts.cellW, ts.cellH)
@@ -682,7 +693,9 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 	ox := float32(math.Round(float64(content.X)))
 	oy := float32(math.Round(float64(content.Y)))
 	ts.ox, ts.oy = ox, oy
-	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}})
+	// The grid, within the content box (a fixed grid may be larger).
+	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}.
+		Intersect(render.Rect{X: ox, Y: oy, W: content.X + content.W - ox, H: content.Y + content.H - oy})})
 	addQuads := func(qs []render.Quad, x, y float32) {
 		for _, q := range qs {
 			q.Rect.X, q.Rect.Y = q.Rect.X+x, q.Rect.Y+y

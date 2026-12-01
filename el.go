@@ -84,6 +84,7 @@ type El struct {
 	termShape      TermCursorStyle
 	termShapeSet   bool          // CursorShape
 	termSilence    time.Duration // ReportSilence
+	termGrid       [2]int        // Grid: a fixed size (0: as many as fit)
 	termContrast   float64
 	termOpacity    float32
 	termOpacitySet bool
