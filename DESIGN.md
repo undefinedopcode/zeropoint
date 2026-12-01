@@ -265,6 +265,12 @@ Done:
       defaults), Ctrl+F (`SettingsFind`), and on a narrow window the pages
       as a list you go into, with a back button. `SettingsState.Event`
       keeps the page and search
+- [x] Smaller widgets: `FilterField` (an icon that slides open into a
+      field, with `FilterState` and `FilterNav`); `Segmented` (equal
+      choices, its highlight gliding; `Setting.Segmented` in settings);
+      `Spinner` and `Skeleton`/`SkeletonText` (busy and loading; they
+      breathe in place with reduced motion, and skeletons' light lines up
+      across the window). The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,
       scrolling, text input, focus and modals, drags, title bar content,

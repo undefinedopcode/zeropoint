@@ -79,6 +79,7 @@ type state struct {
 	sb     zeropoint.SidebarState
 	folded map[string]bool // the Shell's sections folded
 	sh     shellState      // the Shell's smaller pieces (shellparts.go)
+	gal    galleryState    // the widget gallery (gallery.go)
 }
 
 // layouts are the demo's window layouts: its own (a title bar with the
@@ -127,7 +128,7 @@ func removeToast(s *state, key string) {
 func newState() *state {
 	s := &state{selected: "s1", lastEvent: "—", next: 15, folded: map[string]bool{},
 		sb: zeropoint.SidebarState{ID: "shell", Open: true, Width: 250, Breakpoint: 760, RailBreakpoint: 1000},
-		sh: newShellState()}
+		sh: newShellState(), gal: newGalleryState()}
 	hosts := []string{"ninjakittylx", "brisk-drake", "pallid-owl", "quiet-moth"}
 	marks := []string{"🐱", "🐉", "🦉", "🦋"}
 	for i := range 14 {
@@ -362,6 +363,8 @@ func view(s *state) *zeropoint.El {
 		main := panes.Grow(1).Padding(8)
 		if s.sh.inbox {
 			main = inbox(s).Grow(1)
+		} else if s.sh.gallery {
+			main = gallery(s)
 		}
 		content := zeropoint.Col(infoBar(s), main, status)
 		shell := zeropoint.Shell(t, nav(s), zeropoint.ShellOpts{

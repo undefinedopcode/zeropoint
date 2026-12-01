@@ -25,6 +25,7 @@ type shellState struct {
 	tb        zeropoint.ToolbarState
 	ins       zeropoint.SidebarState
 	inbox     bool   // the content is the inbox, not the panes
+	gallery   bool   // the content is the widget gallery
 	message   string // the message shown
 	info      bool   // the info bar's shown
 	palette   bool
@@ -57,6 +58,10 @@ func shellToolbar(s *state) *zeropoint.El {
 	if s.sh.inbox {
 		inbox = "Panes"
 	}
+	gallery := "Widgets"
+	if s.sh.gallery {
+		gallery = "Panes"
+	}
 	return zeropoint.OverflowToolbar(t, &s.sh.tb,
 		zeropoint.ToolbarItem{ID: "menu", El: zeropoint.IconButton(t, "menu", zeropoint.IconMenu).Tooltip("Menu").Popover(s.menuOpen, menu), Priority: 100},
 		zeropoint.ToolbarItem{ID: "new-tab", El: zeropoint.IconButton(t, "new-tab", zeropoint.IconPlus).Tooltip("New tab"), Label: "New Tab", Shortcut: "Ctrl+T", Priority: 90},
@@ -64,6 +69,7 @@ func shellToolbar(s *state) *zeropoint.El {
 		zeropoint.ToolbarItem{ID: "split-h", El: zeropoint.IconButton(t, "split-h", zeropoint.IconRows).Tooltip("Split horizontally"), Label: "Split Horizontally", Priority: 40},
 		zeropoint.ToolbarItem{El: sep(), Priority: 40},
 		zeropoint.ToolbarItem{ID: "inbox", El: zeropoint.Button(t, "inbox", inbox).Tooltip("A list beside its detail"), Label: inbox, Priority: 80},
+		zeropoint.ToolbarItem{ID: "gallery", El: zeropoint.Button(t, "gallery", gallery).Tooltip("The widget gallery"), Label: gallery, Priority: 75},
 		zeropoint.ToolbarItem{ID: "toast", El: zeropoint.Button(t, "toast", "Toast").Tooltip("Show a toast"), Label: "Show a Toast", Priority: 20},
 		zeropoint.ToolbarItem{ID: "corner", El: zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"), Label: "Next Toast Corner", Priority: 10},
 		zeropoint.ToolbarItem{ID: "fx", El: zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"), Label: "Effects", Priority: 10},
@@ -140,6 +146,7 @@ func infoBar(s *state) *zeropoint.El {
 var commands = []zeropoint.PaletteItem{
 	{Key: "new-tab", Label: "New Tab", Hint: "Ctrl+T"},
 	{Key: "inbox", Label: "Inbox / Panes"},
+	{Key: "gallery", Label: "Widget Gallery / Panes"},
 	{Key: "insp", Label: "Show or Hide the Inspector"},
 	{Key: "shell.toggle", Label: "Show or Hide the Sidebar", Hint: "Ctrl+\\"},
 	{Key: "split-v", Label: "Split Vertically"},
@@ -184,7 +191,7 @@ func containsKey(items []zeropoint.PaletteItem, k string) bool {
 // A command (from the palette) comes back as the click it stands for.
 func shellEvent(s *state, ev zeropoint.Event) (zeropoint.Event, bool) {
 	sh := &s.sh
-	if sh.tb.Event(ev) || sh.ins.Event(ev) {
+	if sh.tb.Event(ev) || sh.ins.Event(ev) || galleryEvent(s, ev) {
 		return nil, true
 	}
 	switch e := ev.(type) {

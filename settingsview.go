@@ -29,7 +29,8 @@ type SettingsPage struct {
 }
 
 // Setting is a setting: where it's shown, what it's called, and its
-// control: a Switch (Value a bool), a Select (a string, with Options), a
+// control: a Switch (Value a bool), a Select or Segmented (a string, with
+// Options), a
 // TextInput (a string), a NumberInput or Slider (a float64), or the app's
 // own Control.
 type Setting struct {
@@ -43,6 +44,7 @@ type Setting struct {
 	Options        []Option
 	Min, Max, Step float64
 	Slider         bool   // a float64 as a Slider, not a NumberInput
+	Segmented      bool   // a string with a few short Options as a Segmented, not a Select
 	Format         string // the slider's value as shown ("%.0f%%"); default "%g"
 	Suffix         string // a NumberInput's unit
 	Placeholder    string // a TextInput's
@@ -103,7 +105,9 @@ func (s Setting) control(t *Theme) *El {
 			}
 		}
 	case string:
-		if s.Options != nil {
+		if s.Options != nil && s.Segmented {
+			c = Segmented(t, s.ID, s.Options, v)
+		} else if s.Options != nil {
 			c = Select(t, s.ID, s.Options, v).W(Px(240))
 		} else {
 			c = TextInput(t, s.ID, v).Placeholder(s.Placeholder).W(Px(240))

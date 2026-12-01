@@ -21,6 +21,8 @@ func testSettings() ([]SettingsPage, []Setting) {
 			Options: []Option{{Value: "block"}, {Value: "bar"}}},
 		{ID: "contrast", Page: "colours", Section: "Readability", Label: "Minimum contrast", Value: 3.0, Default: 1.0,
 			Slider: true, Min: 1, Max: 7, Step: 0.5, Format: "%.1f:1"},
+		{ID: "blink", Page: "term", Section: "Cursor", Label: "Blink", Value: "on", Default: "on", Segmented: true,
+			Options: []Option{{Value: "on"}, {Value: "off"}}},
 		{ID: "dir", Page: "term", Label: "Start in", Value: "~/src", Default: ""},
 		{ID: "silence", Page: "term", Label: "Silence", Control: func() *El { return Row(Switch(&DarkTheme, "watch", "", true)) }, Value: true, Default: false,
 			Reset: []Event{Toggled{ID: "watch", On: false}}},
@@ -156,5 +158,8 @@ func TestSettingsView(t *testing.T) {
 	h.show(view())
 	if !h.has("set.back") || !h.has("shape") || h.has("set.page") {
 		t.Fatal("narrow page")
+	}
+	if !h.has("blink\x00off") || h.node("shape").el.role != roleSelect {
+		t.Fatal("segmented: a Segmented's options, a Select's not")
 	}
 }
