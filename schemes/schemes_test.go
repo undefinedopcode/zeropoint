@@ -83,6 +83,11 @@ func TestSystem(t *testing.T) {
 				t.Errorf("color %d contrast %v (%s on %s)", i, r, cs.Palette[i].Hex(), cs.Background.Hex())
 			}
 		}
+		// The background: below a dark window, above a light one (not
+		// a murky grey).
+		if l := th.IsLight(); l != (cs.Background.Contrast(zp.Hex("#ffffff")) < th.Window.Contrast(zp.Hex("#ffffff"))) {
+			t.Errorf("background %s for window %s", cs.Background.Hex(), th.Window.Hex())
+		}
 		// Red is reddish, blue bluish.
 		if r := cs.Palette[1]; r.R <= r.B || r.R <= r.G {
 			t.Errorf("red %s", r.Hex())

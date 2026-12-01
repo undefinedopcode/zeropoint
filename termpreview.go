@@ -14,7 +14,7 @@ import (
 // costs no engine work and changes nothing in it; it's empty while no
 // Terminal in the window shows the engine.
 func TerminalPreview(t *Theme, engine TermEngine) *El {
-	e := box(false, nil).Bg(t.Window.Mix(Hex("#000000"), 0.2)).Clip()
+	e := box(false, nil).Bg(t.TermBg()).Clip()
 	e.termPreview = engine
 	return e.widget("terminal-preview")
 }

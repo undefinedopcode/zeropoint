@@ -13,7 +13,7 @@ import (
 // leaning toward it, and black and white tinted with the background's
 // hue. As PuddleJumper's "System" scheme.
 func System(t *zp.Theme) zp.ColorScheme {
-	bg := t.Window.Mix(zp.Hex("#000000"), 0.2).WithAlpha(1) // a terminal's own background
+	bg := t.TermBg().WithAlpha(1) // a terminal's own background
 	fg := t.Text.WithAlpha(1)
 	back, front, acc := toLab(bg), toLab(fg), toLab(t.Accent)
 	dark := back.L < front.L

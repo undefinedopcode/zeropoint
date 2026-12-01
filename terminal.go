@@ -332,7 +332,7 @@ func (TerminalExited) isEvent() {}
 // to cell, whatever the font has.
 func Terminal(t *Theme, id string, engine TermEngine) *El {
 	e := box(false, nil).ID(id).Focusable().Mono().Cursor(CursorText).
-		Bg(t.Window.Mix(Hex("#000000"), 0.2)).Fg(t.Text)
+		Bg(t.TermBg()).Fg(t.Text)
 	if t.Mono != "" {
 		e.style.Font = t.Mono
 	}

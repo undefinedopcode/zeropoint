@@ -90,6 +90,15 @@ func (t *Theme) Sunken() Color {
 	return t.Window.Mix(Hex("#000000"), 0.15)
 }
 
+// TermBg is a terminal's own background in the theme: a little darker
+// than the window in a dark theme, near white in a light one.
+func (t *Theme) TermBg() Color {
+	if t.IsLight() {
+		return t.Window.Mix(Hex("#ffffff"), 0.75)
+	}
+	return t.Window.Mix(Hex("#000000"), 0.2)
+}
+
 // OnAccent is the color for text and marks drawn on the accent: white,
 // unless the accent is too light for it.
 func (t *Theme) OnAccent() Color {

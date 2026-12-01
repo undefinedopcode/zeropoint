@@ -48,6 +48,11 @@ func TestThemeLightness(t *testing.T) {
 			t.Errorf("dim contrast %.1f", c)
 		}
 	}
+	// A terminal's background: darker than a dark window, lighter than
+	// a light one.
+	if d.TermBg().luminance() >= d.Window.luminance() || l.TermBg().luminance() <= l.Window.luminance() {
+		t.Fatal("terminal background")
+	}
 	// A terminal takes the theme's monospace font and size.
 	m := d
 	m.Mono, m.MonoSize = "Hack", 15
