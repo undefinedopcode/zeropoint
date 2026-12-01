@@ -78,6 +78,7 @@ type state struct {
 	layout int
 	sb     zeropoint.SidebarState
 	folded map[string]bool // the Shell's sections folded
+	sh     shellState      // the Shell's smaller pieces (shellparts.go)
 }
 
 // layouts are the demo's window layouts: its own (a title bar with the
@@ -125,7 +126,8 @@ func removeToast(s *state, key string) {
 
 func newState() *state {
 	s := &state{selected: "s1", lastEvent: "—", next: 15, folded: map[string]bool{},
-		sb: zeropoint.SidebarState{ID: "shell", Open: true, Width: 250, Breakpoint: 760}}
+		sb: zeropoint.SidebarState{ID: "shell", Open: true, Width: 250, Breakpoint: 760, RailBreakpoint: 1000},
+		sh: newShellState()}
 	hosts := []string{"ninjakittylx", "brisk-drake", "pallid-owl", "quiet-moth"}
 	marks := []string{"🐱", "🐉", "🦉", "🦋"}
 	for i := range 14 {
@@ -357,17 +359,23 @@ func view(s *state) *zeropoint.El {
 		Inset: zeropoint.Edges{Bottom: 26}}) // clear the status bar
 	modal := zeropoint.Modal(t, "modal-backdrop", s.modalOpen, dialog(s))
 	if l := layouts[s.layout]; l.name != "classic" {
-		content := zeropoint.Col(panes.Grow(1).Padding(8), status)
+		main := panes.Grow(1).Padding(8)
+		if s.sh.inbox {
+			main = inbox(s).Grow(1)
+		}
+		content := zeropoint.Col(infoBar(s), main, status)
 		shell := zeropoint.Shell(t, nav(s), zeropoint.ShellOpts{
 			Layout: l.shell, State: &s.sb, TabsWhenClosed: l.tabs,
-			Title: "zeropoint demo", Toolbar: toolbarItems(s, false),
+			Title: "zeropoint demo", Toolbar: shellToolbar(s),
+			Inspector: inspector(s), InspectorState: &s.sh.ins,
+			Toaster: toasts, Palette: palette(s),
 			Sidebar: zeropoint.SidebarOpts{
 				Header: zeropoint.Row(zeropoint.Text("○ Default •").Bold()).Justify(zeropoint.Center).Padding(4),
 				Footer: zeropoint.Button(t, "new-tab", "+ New Tab"),
 			},
 			TabsTrailing: zeropoint.IconButton(t, "new-tab", zeropoint.IconPlus).Tooltip("New tab"),
 		}, content)
-		return zeropoint.Stack(shell, toasts, modal).OwnTitlebar(true).FrameTheme(t)
+		return zeropoint.Stack(shell, modal).OwnTitlebar(true).FrameTheme(t)
 	}
 	main := zeropoint.Col(
 		zeropoint.Row(sidebarSlot(s), panes.Grow(1).Padding(8)).Grow(1).Basis(zeropoint.Px(0)),
@@ -389,7 +397,14 @@ func nav(s *state) zeropoint.Nav {
 			seen[host] = true
 			n.Sections = append(n.Sections, zeropoint.NavSection{Key: host, Label: host, Collapsed: s.folded[host]})
 		}
-		n.Items = append(n.Items, zeropoint.NavItem{ID: it.id, Label: it.title, Section: host, Closable: true, Tooltip: it.sub})
+		item := zeropoint.NavItem{ID: it.id, Label: it.title, Section: host, Closable: true, Tooltip: it.sub}
+		switch it.id { // a few with news, for the rail's badges and dots
+		case "s2":
+			item.Badge = "3"
+		case "s5":
+			item.Dot = zeropoint.Hex("#d29922")
+		}
+		n.Items = append(n.Items, item)
 	}
 	return n
 }
@@ -427,7 +442,8 @@ func main() {
 		Width: 1100, Height: 700, MinWidth: 560, MinHeight: 360, Theme: t,
 	})
 	win.SetStyleSheet(ss)
-	win.SetShortcuts([]zeropoint.Shortcut{zeropoint.SidebarShortcut("shell")})
+	win.SetShortcuts([]zeropoint.Shortcut{zeropoint.SidebarShortcut("shell"),
+		{ID: "palette", Key: zeropoint.Key('k'), Mods: zeropoint.ModCtrl}})
 	go func() {
 		s := newState()
 		s.layout = min(max(*layout, 0), len(layouts)-1)
@@ -448,6 +464,12 @@ func main() {
 				return
 			}
 			if layouts[s.layout].name != "classic" {
+				if r, ok := shellEvent(s, ev); ok {
+					if r == nil {
+						continue
+					}
+					ev = r // a palette command: the click it stands for
+				}
 				if s.sb.Event(ev) {
 					continue
 				}
@@ -551,6 +573,8 @@ func main() {
 			case zeropoint.Resize:
 				s.size = fmt.Sprintf("%.0f × %.0f", ev.W, ev.H)
 				s.sb.Event(ev)
+				s.sh.ins.Event(ev)
+				shellEvent(s, ev)
 			case zeropoint.CloseRequest:
 				win.Close()
 			}

@@ -254,25 +254,26 @@ func SettingsView(t *Theme, st *SettingsState, pages []SettingsPage, settings []
 	if st.Query != "" {
 		selected = ""
 	}
-	list := Col(search, ListView(t, st.ID+".page", selected, items...).Grow(1)).Gap(8)
+	pageList := ListView(t, st.ID+".page", selected, items...).Grow(1)
 
+	// Narrow, the search's results are under the field, in the list; a
+	// page shows by itself, with a back button.
 	var body *El
 	switch {
+	case st.Query != "" && st.Narrow:
+		pageList = settingsResults(t, st, pages, settings)
 	case st.Query != "":
 		body = settingsResults(t, st, pages, settings)
 	case st.Page != "":
 		body = settingsPage(t, st, pages, settings)
 	}
-	if st.Narrow {
-		if body == nil {
-			return list.Grow(1).widget("settings")
-		}
-		return body.Grow(1).widget("settings")
+	title := ""
+	if i := slices.IndexFunc(pages, func(p SettingsPage) bool { return p.Key == st.Page }); i >= 0 {
+		title = pages[i].Label
 	}
-	if body == nil {
-		body = Col()
-	}
-	return Row(list.W(Px(190)).Shrink(0), body.Grow(1).MinW(Px(0))).Gap(16).Grow(1).MinH(Px(0)).widget("settings")
+	list := Col(search, pageList).Gap(8).MinH(Px(0))
+	return MasterDetail(t, MasterDetailOpts{ID: st.ID, Narrow: st.Narrow, Showing: body != nil, Title: title,
+		ListW: 190, NoDivider: true}, list, body).widget("settings")
 }
 
 // settingsPage is the page shown: its own content, its settings by
@@ -283,12 +284,7 @@ func settingsPage(t *Theme, st *SettingsState, pages []SettingsPage, settings []
 		return Col()
 	}
 	p := pages[i]
-	col := Col()
-	if st.Narrow {
-		col.Kids(Row(IconButton(t, st.ID+".back", IconChevronLeft).Tooltip("All settings"),
-			Text(p.Label).Bold().Size(t.FontSize+1)).Gap(6).Align(Center).Margin(0, 0, 6, 0))
-	}
-	col.Kids(p.Top)
+	col := Col(p.Top)
 	var mine []Setting
 	for _, s := range settings {
 		if s.Page == p.Key {

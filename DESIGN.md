@@ -246,6 +246,16 @@ Done:
       drawer on narrow windows); and `Shell`, which lays them out full
       height (macOS's) or inset under the toolbar, the Nav as tabs when
       the sidebar's closed, crossfading between arrangements
+- [x] The Shell's smaller pieces (shellparts.go): `Rail` (the sidebar
+      as icons with badges, which a Shell shows between
+      `SidebarState.RailBreakpoint` and `Breakpoint`, or closed with
+      `RailWhenClosed`); an inspector (`ShellOpts.Inspector`, a trailing
+      `SidebarState`, with `InspectorToggle`); `OverflowToolbar` (items
+      move into a "more" menu by priority as it narrows, measured with
+      `ReportSize`); `MasterDetail` (side by side, or list then detail
+      with a back button; the settings' narrow layout uses it); `InfoBar`
+      and `EmptyState`; and the Shell's places for a `Toaster` (over the
+      content, below the bars) and a `Palette` (over the window)
 - [x] Settings as data (settingsview.go): `Setting` (page, section,
       label, description, keywords, value and default, its control from
       the value's type or the app's own) and `SettingsPage`, shown by

@@ -1,6 +1,9 @@
 package zeropoint
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Shell is a ready-made window layout from the navigation pieces: a
 // sidebar of the app's Nav beside its content, with the window's buttons
@@ -26,6 +29,13 @@ type SidebarState struct {
 	// beside the content (0: never): a Shell shows it as a drawer, or
 	// tabs.
 	Breakpoint float32
+	// RailBreakpoint is the window width below which (and above
+	// Breakpoint) the open sidebar is a Rail, its items as icons (0:
+	// never).
+	RailBreakpoint float32
+	// Trailing is an inspector's: it's at the window's end, so its edge
+	// drags the other way.
+	Trailing bool
 	// Drawer is the drawer out, on a narrow window.
 	Drawer bool
 	// WinW is the window's width, from its Resize events.
@@ -61,6 +71,12 @@ func (s *SidebarState) W() float32 {
 // Narrow reports whether the window is narrower than the breakpoint.
 func (s *SidebarState) Narrow() bool {
 	return s.Breakpoint > 0 && s.WinW > 0 && s.WinW < s.Breakpoint
+}
+
+// Rail reports whether the window is narrow enough for the sidebar to be
+// a Rail, but not for it to be a drawer.
+func (s *SidebarState) Rail() bool {
+	return s.RailBreakpoint > 0 && s.WinW > 0 && s.WinW < s.RailBreakpoint && !s.Narrow()
 }
 
 // Toggle shows or hides the sidebar: the drawer, on a narrow window.
@@ -99,7 +115,11 @@ func (s *SidebarState) Event(ev Event) bool {
 		if e.Phase == DragStart {
 			s.dragFrom, s.dragging = s.W(), true
 		}
-		want := s.dragFrom + e.DX
+		dx := e.DX
+		if s.Trailing {
+			dx = -dx
+		}
+		want := s.dragFrom + dx
 		s.Width = min(max(want, lo), hi)
 		if e.Phase == DragEnd {
 			s.dragging = false
@@ -168,6 +188,30 @@ type ShellOpts struct {
 	// Crossfade is the fade between arrangements (sidebar and tabs, one
 	// layout and another): default 180ms, negative none.
 	Crossfade time.Duration
+	// RailWhenClosed shows the sidebar as a Rail while it's closed
+	// (rather than tabs, or nothing); Rail is its header and footer.
+	RailWhenClosed bool
+	Rail           RailOpts
+	// Inspector is a sidebar at the content's end (properties, details),
+	// shown as InspectorState says: its toggle goes at the toolbar's end,
+	// its edge drags to size it, and on a narrow window it's a drawer.
+	// InspectorBg is behind it (default the theme's Surface).
+	Inspector      *El
+	InspectorState *SidebarState
+	InspectorBg    Color
+	// Toaster (a Toaster) lies over the content, below the toolbar; and
+	// Palette (a Palette) over the whole window.
+	Toaster, Palette *El
+}
+
+// InspectorToggle is the button that shows and hides an inspector: its ID
+// is id + ".toggle", as the inspector's SidebarState.Event reads it.
+func InspectorToggle(t *Theme, id string, open bool) *El {
+	b := IconButton(t, id+".toggle", IconInspector).Tooltip("Show or hide the inspector")
+	if open {
+		b.Bg(t.Pressed).Fg(t.Text)
+	}
+	return b
 }
 
 // Shell lays out n, o's parts and content as o says (see ShellLayout).
@@ -187,8 +231,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		sbBg = t.Titlebar
 	}
 	narrow := s.Narrow()
-	open := s.Open && !narrow
-	tabs := o.TabsWhenClosed && !open
+	rail := !narrow && (s.Open && s.Rail() || o.RailWhenClosed && !s.Open)
+	open := s.Open && !narrow && !rail // the sidebar, at its width
+	tabs := o.TabsWhenClosed && !open && !rail
 	drawer := narrow && !tabs
 	content.Grow(1).MinW(Px(0)).MinH(Px(0))
 
@@ -214,14 +259,21 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			r.Kids(WindowControls(t, Leading))
 		}
 		if tog {
-			r.Kids(toggle(open || s.Drawer))
+			r.Kids(toggle(open || rail || s.Drawer))
 		}
 		r.Kids(title())
-		if o.Toolbar != nil {
+		switch {
+		case o.Toolbar != nil && slices.Contains(o.Toolbar.classes, "overflow-toolbar"):
+			// It fills the room, and moves what doesn't fit into its menu.
+			r.Kids(Row(o.Toolbar).Grow(1).Shrink(1).Basis(Px(0)).MinW(Px(0)))
+		case o.Toolbar != nil:
 			// Room short, it's cut off at the end rather than squeezed.
 			r.Kids(Row(o.Toolbar.Shrink(0)).Grow(1).Shrink(1).MinW(Px(0)).Clip())
-		} else {
+		default:
 			r.Kids(Spacer())
+		}
+		if ins := o.InspectorState; ins != nil && o.Inspector != nil && !o.NoToggle {
+			r.Kids(InspectorToggle(t, ins.ID, ins.Open && !ins.Narrow() || ins.Drawer))
 		}
 		if trail {
 			r.Kids(WindowControls(t, Trailing))
@@ -231,19 +283,25 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 	items := func() *El {
 		return Sidebar(st, n, o.Sidebar)
 	}
-	// column is the sidebar beside the content: at its width, or none
-	// (closed: it's there to animate, but inert).
+	// column is the sidebar beside the content: at its width, a rail, or
+	// none (closed: it's there to animate, but inert).
 	column := func(header *El) *El {
 		c := Col()
 		if header != nil {
 			c.Kids(header)
 		}
-		c.Kids(items())
 		w := s.W()
-		if !open {
+		switch {
+		case rail:
+			c.Kids(Rail(st, n, o.Rail))
+			w = RailW
+		case open:
+			c.Kids(items())
+		default:
+			c.Kids(items())
 			w = 0
 		}
-		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Inert(!open).Key("sidebar")
+		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Inert(!open && !rail).Key("sidebar")
 		if !s.dragging {
 			c.Transition(t.Transition)
 		}
@@ -273,15 +331,67 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		}
 		return r
 	}
-	// withDrawer lays the drawer over body, when it's out.
+	// drawerOver lays a drawer (panel, with a scrim beside it) over body:
+	// from the start, or the end.
+	drawerOver := func(body, panel *El, id string, end, out bool) *El {
+		dx := float32(4)
+		if end {
+			dx = -4
+		}
+		panel.Shrink(0).Shadow(Shadow{X: dx, Blur: 24, Color: t.Shadow})
+		scrim := Col().ID(id + ".scrim").Grow(1).Bg(Hex("#000000").WithAlpha(0.25))
+		layer := Row(panel, scrim).Grow(1).Hidden(!out)
+		if end {
+			layer = Row(scrim, panel).Grow(1).Hidden(!out)
+		}
+		return Stack(body, layer).Grow(1).MinH(Px(0)).MinW(Px(0))
+	}
+	// withDrawer lays the sidebar's drawer over body, when it's out.
 	withDrawer := func(body *El) *El {
 		if !drawer {
 			return body
 		}
-		panel := Col(items()).W(Px(s.W())).Shrink(0).Bg(sbBg).Shadow(Shadow{X: 4, Blur: 24, Color: t.Shadow})
-		scrim := Col().ID(s.ID + ".scrim").Grow(1).Bg(Hex("#000000").WithAlpha(0.25))
-		layer := Row(panel, scrim).Grow(1).Hidden(!s.Drawer)
-		return Stack(body, layer).Grow(1).MinH(Px(0))
+		return drawerOver(body, Col(items()).W(Px(s.W())).Bg(sbBg), s.ID, false, s.Drawer)
+	}
+	// area is the content with the toaster over it, and the inspector
+	// beside it (or its drawer over it).
+	area := func() *El {
+		body := content
+		if o.Toaster != nil {
+			body = Stack(content, o.Toaster).Grow(1).MinW(Px(0)).MinH(Px(0))
+		}
+		ins := o.InspectorState
+		if ins == nil || o.Inspector == nil {
+			return body
+		}
+		ibg := o.InspectorBg
+		if ibg.A == 0 {
+			ibg = t.Surface
+		}
+		if ins.Narrow() {
+			return drawerOver(body, Col(o.Inspector).W(Px(ins.W())).Bg(ibg), ins.ID, true, ins.Drawer)
+		}
+		w := ins.W()
+		if !ins.Open {
+			w = 0
+		}
+		col := Col(o.Inspector.Grow(1).MinH(Px(0))).W(Px(w)).Shrink(0).Clip().Bg(ibg).Inert(!ins.Open).Key("inspector")
+		if !ins.dragging {
+			col.Transition(t.Transition)
+		}
+		kids := []*El{body}
+		if ins.Open {
+			e := Row().ID(ins.ID+".edge").W(Px(6)).Margin(0, -5, 0, 0).Self(Stretch).Shrink(0).Justify(Start).
+				Draggable().Cursor(CursorResizeCol).Transition(t.Transition).
+				Hover(func(st *Style) { st.Background = t.Border.WithAlpha(0.5) }).
+				Tooltip("Drag to size the inspector; double-click for the default")
+			if !o.NoDivider {
+				e.Kids(Col().W(Px(1)).Self(Stretch).Bg(t.Border.WithAlpha(0.6)))
+			}
+			kids = append(kids, e)
+		}
+		kids = append(kids, col)
+		return Row(kids...).Grow(1).MinW(Px(0)).MinH(Px(0))
 	}
 
 	var body *El
@@ -293,7 +403,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		if o.Title != "" || o.Toolbar != nil {
 			rows = append(rows, bar(false, false, false))
 		}
-		body = Col(append(rows, content)...)
+		body = Col(append(rows, area())...)
 	case o.Layout == ShellFullHeight:
 		key = "full"
 		var header *El
@@ -301,7 +411,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			header = Row(WindowControls(t, Leading), Spacer(), toggle(true)).
 				H(Px(titleHeight)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
 		}
-		main := Col(bar(!open, !open, true), withDrawer(content)).Grow(1).MinW(Px(0))
+		main := Col(bar(!open, !open, true), withDrawer(area())).Grow(1).MinW(Px(0))
 		kids := []*El{column(header)}
 		if open {
 			kids = append(kids, edge())
@@ -309,14 +419,14 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		body = Row(append(kids, main)...)
 	case tabs: // inset
 		key = "inset-tabs"
-		body = Col(bar(true, true, true).Bg(t.Titlebar), tabRow(false, false, false), content)
+		body = Col(bar(true, true, true).Bg(t.Titlebar), tabRow(false, false, false), area())
 	default: // inset
 		key = "inset"
 		kids := []*El{column(nil)}
 		if open {
 			kids = append(kids, edge())
 		}
-		body = Col(bar(true, true, true).Bg(t.Titlebar), withDrawer(Row(append(kids, content)...).Grow(1).MinH(Px(0))))
+		body = Col(bar(true, true, true).Bg(t.Titlebar), withDrawer(Row(append(kids, area())...).Grow(1).MinH(Px(0))))
 	}
 	d := o.Crossfade
 	if d == 0 {
@@ -325,6 +435,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 	root := Col(body.Key(key).Grow(1).MinH(Px(0))).Grow(1).MinH(Px(0))
 	if d > 0 {
 		root.Crossfade(d)
+	}
+	if o.Palette != nil {
+		root = Stack(root, o.Palette).Grow(1).MinH(Px(0))
 	}
 	return root.widget("shell")
 }
