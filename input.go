@@ -828,6 +828,9 @@ func (w *Window) setFocus(n *node) {
 	}
 	if old := w.focus; old != nil {
 		old.focused = false
+		if old.comboOpen && (n == nil || old.pop == nil || !contains(old.pop, n)) {
+			w.setComboOpen(old, false) // leaving a Combobox closes its suggestions
+		}
 		if ed := old.edit; ed != nil {
 			ed.setPreedit("", -1) // the input method drops the composition too
 			if old.el.num != nil {
@@ -1030,6 +1033,9 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 			}
 		}
 		if changed {
+			if f.el.combo != nil {
+				w.setComboOpen(f, true)
+			}
 			w.emit(TextChanged{ID: f.el.id, Text: ed.changed()})
 			w.blinkStart, w.styleDirty = time.Now(), true
 			return

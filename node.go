@@ -88,6 +88,7 @@ type node struct {
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time
+	comboOpen         bool   // a Combobox's suggestions are showing
 	typed             string // Select: typeahead so far
 	typedAt           time.Time
 	num, numFrom      float64

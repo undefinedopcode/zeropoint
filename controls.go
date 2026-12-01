@@ -343,7 +343,11 @@ func (w *Window) controlClick(n *node) bool {
 	case roleSelect:
 		w.setSelectOpen(n, !n.selOpen)
 	case roleListItem:
-		if list := w.byID(e.optOf); list != nil {
+		if list := w.byID(e.optOf); list != nil && list.el.comboOf != "" {
+			if f := w.byID(list.el.comboOf); f != nil {
+				w.comboChoose(f, e.optValue)
+			}
+		} else if list != nil {
 			w.setFocus(w.listFocus(list))
 			if list.listShown() != e.optValue {
 				w.listSelect(list, n)
@@ -411,7 +415,10 @@ func (w *Window) byID(id string) *node {
 // took the key.
 func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 	e := f.el
-	if e.role == roleInput && e.listFor != "" {
+	if e.role == roleInput && e.combo != nil && w.comboKey(f, k, mods) {
+		return true
+	}
+	if e.role == roleInput && e.listFor != "" && e.combo == nil {
 		return w.paletteKey(f, k, mods)
 	}
 	if mods&(ModCtrl|ModAlt|ModSuper) != 0 {
@@ -605,6 +612,13 @@ func (n *node) syncControl(e *El) {
 	if e.ctxMenu != nil || n.ctxEl != nil {
 		n.syncContextMenu(e)
 	}
+	if e.combo != nil {
+		text := ""
+		if n.edit != nil {
+			text = string(n.edit.text)
+		}
+		e.Popover(n.comboOpen && len(e.combo.items) > 0, comboMenu(e, text))
+	}
 }
 
 // focusChosen moves focus into a Select's menu, to the chosen option,
@@ -644,6 +658,10 @@ func menuOptions(menu *node) []*node {
 // dismissSelect closes a Select's menu or a context menu in place of
 // sending Dismiss; it reports whether a was one.
 func (w *Window) dismissSelect(a *node) bool {
+	if a.comboOpen { // a Combobox's suggestions
+		w.setComboOpen(a, false)
+		return true
+	}
 	if a.ctxOpen { // a context menu, likewise
 		a.ctxOpen, a.ctxClosed = false, time.Now()
 		w.treeDirty, w.dirty = true, true

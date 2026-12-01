@@ -134,7 +134,9 @@ func (w *Window) listKey(list *node, k Key) bool {
 // scrolls it into view.
 func (w *Window) listSelect(list, item *node) {
 	list.listSel, list.listFrom, list.listSet = item.el.optValue, list.el.optValue, true
-	w.emit(Selected{ID: list.el.id, Value: item.el.optValue})
+	if list.el.comboOf == "" { // a Combobox's pick is its own until chosen
+		w.emit(Selected{ID: list.el.id, Value: item.el.optValue})
+	}
 	w.reveal(item)
 }
 

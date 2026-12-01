@@ -75,6 +75,8 @@ type El struct {
 	popX, popY     float32
 	ctxMenu        func() *El // ContextMenu
 	tree           *treeInfo  // a TreeView's row
+	combo          *comboSpec // a Combobox's suggestions
+	comboOf        string     // a Combobox's suggestions' list: its field
 	tooltip        string
 	icon           *IconImage
 	image          *ImageData

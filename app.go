@@ -237,6 +237,9 @@ func (a *App) Run() error {
 
 // NewWindow creates a window; it may be called from any goroutine. It
 // appears once the event loop runs and the window has something to show.
+// $ZEROPOINT_POPUPS=off keeps its popovers (menus, tooltips) inside it
+// rather than in popup surfaces of their own, as on a platform without
+// them: for Window.Capture to include them, say.
 func (a *App) NewWindow(opts WindowOptions) *Window {
 	if opts.Width <= 0 {
 		opts.Width = 960
@@ -248,12 +251,13 @@ func (a *App) NewWindow(opts WindowOptions) *Window {
 		opts.Theme = &DarkTheme
 	}
 	w := &Window{
-		app:    a,
-		opts:   opts,
-		theme:  opts.Theme,
-		events: make(chan Event, 256),
-		title:  opts.Title,
-		scale:  1,
+		app:      a,
+		opts:     opts,
+		theme:    opts.Theme,
+		events:   make(chan Event, 256),
+		title:    opts.Title,
+		scale:    1,
+		noPopups: os.Getenv("ZEROPOINT_POPUPS") == "off",
 	}
 	a.mu.Lock()
 	a.newWins = append(a.newWins, w)

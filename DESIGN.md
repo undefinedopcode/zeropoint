@@ -276,7 +276,11 @@ Done:
       press elsewhere; `ContextMenuOpened` tells the app); `TreeView`
       (a `Tree` of `TreeItem`s drawn as an indented ListView with
       guides: chevrons and ← → open, close and move in and out, typing
-      jumps, children can load when opened; `Tree.Event` and `Apply`).
+      jumps, children can load when opened; `Tree.Event` and `Apply`);
+      `Combobox` (a field with the app's suggestions below it while
+      typing: ↓↑ pick, Enter or a click chooses, Tab takes the first,
+      strict or free text). `$ZEROPOINT_POPUPS=off` keeps popovers in
+      the window.
       The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real
       reconcile/layout/paint/input path with a fake display (splits,

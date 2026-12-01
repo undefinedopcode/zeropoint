@@ -22,6 +22,23 @@ type galleryState struct {
 	pinned  map[string]bool
 	tree    zeropoint.Tree
 	opened  string // the tree's last activated file
+	host    string // the comboboxes' text
+	lang    string
+	combo   string // what they last chose
+}
+
+var galleryHosts = []string{"april@pallid-owl", "april@quiet-moth", "brisk-drake", "ninjakittylx", "build@ci-runner-01", "build@ci-runner-02"}
+var galleryLangs = []string{"Go", "Rust", "Zig", "C", "C++", "Python", "TypeScript", "Odin", "Haskell", "OCaml"}
+
+// matching are the words that contain q (any case), as Options.
+func matching(words []string, q string, detail string) []zeropoint.Option {
+	var out []zeropoint.Option
+	for _, w := range words {
+		if q != "" && strings.Contains(strings.ToLower(w), strings.ToLower(q)) && w != q {
+			out = append(out, zeropoint.Option{Value: w, Detail: detail})
+		}
+	}
+	return out
 }
 
 // demoTree is a project's files; vendor's are loaded when it's opened.
@@ -47,7 +64,7 @@ func demoTree() zeropoint.Tree {
 
 func newGalleryState() galleryState {
 	return galleryState{density: "comfy", view: "grid", loading: true, chose: "Nothing yet.", pinned: map[string]bool{},
-		tree: demoTree(), opened: "Nothing opened yet."}
+		tree: demoTree(), opened: "Nothing opened yet.", combo: "Type in either field."}
 }
 
 func gallerySection(title, about string, body ...*zeropoint.El) *zeropoint.El {
@@ -98,6 +115,13 @@ func gallery(s *state) *zeropoint.El {
 		gallerySection("Spinner", "Working, length unknown. With reduced motion it breathes instead of turning.",
 			zeropoint.Row(zeropoint.Spinner(t, 14, ""), zeropoint.Spinner(t, 20, ""), zeropoint.Spinner(t, 32, ""),
 				zeropoint.Spinner(t, 16, "Connecting to pallid-owl…")).Gap(20).Align(zeropoint.Center),
+		),
+		gallerySection("Combobox", "Suggestions as you type: ↓↑ to pick, Enter or a click to choose, Tab for the first. Languages must be one of the list.",
+			zeropoint.Row(
+				zeropoint.Combobox(t, "gal.host", g.host, matching(galleryHosts, g.host, "ssh config"), false).Placeholder("Host").W(zeropoint.Px(240)),
+				zeropoint.Combobox(t, "gal.lang", g.lang, matching(galleryLangs, g.lang, ""), true).Placeholder("Language").W(zeropoint.Px(200)),
+			).Gap(12),
+			zeropoint.Text(g.combo).Fg(t.TextDim),
 		),
 		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
 			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
@@ -173,6 +197,10 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 	switch e := ev.(type) {
 	case zeropoint.Selected:
 		switch e.ID {
+		case "gal.host":
+			g.combo = "Chose the host " + e.Value + "."
+		case "gal.lang":
+			g.combo = "Chose " + e.Value + "."
 		case "gal.density":
 			g.density = e.Value
 		case "gal.view":
@@ -181,6 +209,21 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 			return false
 		}
 		return true
+	case zeropoint.TextChanged:
+		switch e.ID {
+		case "gal.host":
+			g.host = e.Text
+		case "gal.lang":
+			g.lang = e.Text
+		default:
+			return false
+		}
+		return true
+	case zeropoint.Submit:
+		if e.ID == "gal.host" {
+			g.combo = "Connecting to " + e.Text + " (typed)."
+			return true
+		}
 	case zeropoint.ContextMenuOpened:
 		if strings.HasPrefix(e.ID, "file.") {
 			g.chose = "Menu opened for " + strings.TrimPrefix(e.ID, "file.") + "."
