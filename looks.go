@@ -92,7 +92,8 @@ type lookSpec struct {
 	buttonPad, fieldPad [2]float32
 	// filled: buttons and fields are tinted, with no borders (libadwaita).
 	filled bool
-	// ring: the focused control has a glow round it, not an accent border.
+	// ring: the focused control has a glow round it, not an accent border
+	// (not for filled looks).
 	ring bool
 	// A check box's size and corner radius.
 	check, checkRadius float32
@@ -122,7 +123,7 @@ var lookSpecs = [...]lookSpec{
 	},
 	LookGnome: {
 		radius: 12, controlRadius: 9, titleH: 46, titleCenter: true, titleBold: true, win: winCircle, winGap: 12,
-		buttonPad: [2]float32{8, 16}, fieldPad: [2]float32{8, 10}, filled: true, ring: true,
+		buttonPad: [2]float32{8, 16}, fieldPad: [2]float32{8, 10}, filled: true,
 		check: 16, checkRadius: 5, switchW: 46, switchH: 26, knob: 22,
 	},
 	LookBreeze: {
@@ -156,9 +157,10 @@ func (t *Theme) spec() *lookSpec {
 func (t *Theme) TitleHeight() float32 { return t.spec().titleH }
 
 // focusRing styles a focused control in t's look: an accent border, or
-// a glow round it.
+// a glow round it. (Filled looks' controls are see-through, so a glow
+// behind them would tint them: an accent border there.)
 func (t *Theme) focusRing(s *Style) {
-	if !t.spec().ring {
+	if sp := t.spec(); !sp.ring || sp.filled {
 		s.BorderColor = t.Accent
 		return
 	}
