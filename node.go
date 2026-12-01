@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/go-text/typesetting/font"
@@ -21,6 +22,13 @@ type node struct {
 	el         *El
 	kids       []*node
 	fresh      bool // created by the last reconcile; Enter styles not yet applied
+	leaving    bool // left the tree: shown, inert and out of layout, while its Exit transition runs
+
+	// AnimateLayout: where the layout last put it (relative to its
+	// parent, physical pixels), and the offset gliding from there.
+	px, py float32
+	placed bool
+	fx, fy floatAnim
 
 	hovered, active, focused bool
 
@@ -98,6 +106,7 @@ func reconcile(old *node, e *El) *node {
 		n = &node{fresh: true}
 	}
 	n.el = e
+	n.leaving = false
 	n.syncControl(e)
 	var keyed map[string]*node
 	for _, k := range n.kids {
@@ -108,15 +117,29 @@ func reconcile(old *node, e *El) *node {
 			keyed[k.el.key] = k
 		}
 	}
+	// Unkeyed children match by index among those still in the tree.
+	live := n.kids
+	if slices.ContainsFunc(live, func(k *node) bool { return k.leaving }) {
+		live = slices.DeleteFunc(slices.Clone(live), func(k *node) bool { return k.leaving })
+	}
 	kids := make([]*node, len(e.kids))
 	for i, ke := range e.kids {
 		var prev *node
 		if ke.key != "" {
 			prev = keyed[ke.key]
-		} else if i < len(n.kids) && n.kids[i].el.key == "" {
-			prev = n.kids[i]
+		} else if i < len(live) && live[i].el.key == "" {
+			prev = live[i]
 		}
 		kids[i] = reconcile(prev, ke)
+	}
+	// Keyed children that left, with an Exit and a Transition, stay as
+	// they were until it ends, about where they were.
+	for i, k := range n.kids {
+		if k.el.key == "" || slices.Contains(kids, k) || len(k.el.exit) == 0 || k.style.Transition <= 0 {
+			continue
+		}
+		k.leaving = true
+		kids = slices.Insert(kids, min(i, len(kids)), k)
 	}
 	n.kids = kids
 	if e.popover != nil {
@@ -247,6 +270,8 @@ type frameCtx struct {
 	now   time.Time
 	// Caret blink: whether the caret is drawn this frame.
 	caretOn bool
+	// Reduced motion: transitions and glides are instant.
+	reduced bool
 
 	rootIn   inherited // what the window's root inherits: overlays start from it
 	relayout bool      // styles changed this frame: overlays need new layouts
@@ -305,6 +330,15 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		s.FontSize = in.size
 	}
 	s.Bold = s.Bold || in.bold
+	if n.leaving {
+		for _, f := range n.el.exit {
+			f(&s)
+		}
+		s.Inert = true
+	}
+	if c.reduced {
+		s.Transition, s.LayoutTransition = 0, 0
+	}
 	n.style = s
 
 	if n.fresh && len(n.el.enter) > 0 {
@@ -407,19 +441,58 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 	running = n.scale.step(now) || running
 	running = n.rdx.step(now) || running
 	running = n.rdy.step(now) || running
+	running = n.fx.step(now) || running
+	running = n.fy.step(now) || running
 	if n.el.role == roleScroll {
 		running = n.kinetic(now) || running
 		running = n.sx.step(now) || running
 		running = n.sy.step(now) || running
 		running = n.barAlpha.step(now) || running
 	}
+	var done []*node
 	for _, k := range n.kids {
-		running = k.animate(now, relayout) || running
+		r := k.animate(now, relayout)
+		running = r || running
+		if k.leaving && !r { // its exit ended
+			done = append(done, k)
+		}
+	}
+	if len(done) > 0 {
+		n.kids = slices.DeleteFunc(n.kids, func(k *node) bool { return slices.Contains(done, k) })
 	}
 	if n.pop != nil {
 		running = n.pop.animate(now, relayout) || running
 	}
 	return running
+}
+
+// glide starts the AnimateLayout children's glides from where they were
+// to where the layout just put them; it reports whether any started.
+func (n *node) glide(now time.Time, reduced bool) bool {
+	started := false
+	d := n.el.animateLayout
+	for _, k := range n.kids {
+		if k.leaving || k.ln == nil {
+			continue
+		}
+		if d > 0 {
+			x, y := k.ln.Layout.X, k.ln.Layout.Y
+			if k.placed && !reduced && (x != k.px || y != k.py) {
+				// From where it's shown now (its old place and any glide
+				// under way) to the new place.
+				k.fx.jump(k.px + k.fx.cur - x)
+				k.fy.jump(k.py + k.fy.cur - y)
+				k.fx.target(0, d, now)
+				k.fy.target(0, d, now)
+				started = true
+			}
+			k.px, k.py, k.placed = x, y, true
+		} else {
+			k.placed = false
+		}
+		started = k.glide(now, reduced) || started
+	}
+	return started
 }
 
 // -------------------------------------------------------------- layout --
@@ -476,9 +549,12 @@ func (n *node) buildLayout(c *frameCtx, inStack bool) *layout.Node {
 	if n.el.image != nil {
 		ln.Measure = n.measureImage(scale)
 	}
-	ln.Children = make([]*layout.Node, len(n.kids))
-	for i, k := range n.kids {
-		ln.Children[i] = k.buildLayout(c, n.el.role == roleStack)
+	ln.Children = make([]*layout.Node, 0, len(n.kids))
+	for _, k := range n.kids {
+		if k.leaving { // keeps the layout it last had
+			continue
+		}
+		ln.Children = append(ln.Children, k.buildLayout(c, n.el.role == roleStack))
 	}
 	if n.el.role == roleScroll && !n.el.scrollX && len(ln.Children) == 1 {
 		// Not scrolling sideways: the content is exactly as wide as the
@@ -570,7 +646,7 @@ func (n *node) paint(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	lay := n.ln.Layout
 	sc := c.scale
-	r := render.Rect{X: ox + lay.X + n.tx.cur*sc + n.rdx.cur, Y: oy + lay.Y + n.ty.cur*sc + n.rdy.cur, W: lay.W, H: lay.H}
+	r := render.Rect{X: ox + lay.X + n.tx.cur*sc + n.rdx.cur + n.fx.cur, Y: oy + lay.Y + n.ty.cur*sc + n.rdy.cur + n.fy.cur, W: lay.W, H: lay.H}
 	n.abs, n.rdxP, n.rdyP = r, n.rdx.cur, n.rdy.cur
 	if n.style.Hidden {
 		return
@@ -1011,7 +1087,7 @@ func (n *node) contains(x, y float32) bool {
 // hitPath is the chain of nodes from n down to the topmost one under
 // (x, y), in physical pixels.
 func (n *node) hitPath(x, y float32, path []*node) []*node {
-	if n.style.Hidden || n.style.Inert || !n.contains(x, y) {
+	if n.style.Hidden || n.style.Inert || n.leaving || !n.contains(x, y) {
 		return path
 	}
 	path = append(path, n)

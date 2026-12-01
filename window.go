@@ -43,10 +43,11 @@ const (
 // Window is a toplevel window. Its methods may be called from any
 // goroutine.
 type Window struct {
-	app    *App
-	opts   WindowOptions
-	theme  *Theme
-	events chan Event
+	reducedMotion bool // SetReducedMotion
+	app           *App
+	opts          WindowOptions
+	theme         *Theme
+	events        chan Event
 
 	mu      sync.Mutex
 	pending *El
@@ -516,7 +517,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.tabsChanged = true
 	}
 	w.applyFocus()
-	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w}
+	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w, reduced: w.reducedMotion}
 	w.wakeAt = time.Time{}
 	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {
 		const blink = 530 * time.Millisecond
@@ -543,6 +544,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		root.Style.Size = [2]layout.Dimension{layout.Length(float32(bufW)), layout.Length(float32(bufH))}
 		layout.Compute(root, float32(bufW), float32(bufH))
 		w.styleDirty = false
+		w.animating = w.tree.glide(now, w.reducedMotion) || w.animating
 	}
 
 	w.syncTerms(ctx)
@@ -626,5 +628,13 @@ func (w *Window) render() error {
 func (w *Window) wakeBy(t time.Time) {
 	if w.wakeAt.IsZero() || t.Before(w.wakeAt) {
 		w.wakeAt = t
+	}
+}
+
+// SetReducedMotion turns animation off (on, for people it bothers):
+// transitions, glides (AnimateLayout) and exits (Exit) are instant.
+func (w *Window) SetReducedMotion(on bool) {
+	if w.reducedMotion != on {
+		w.reducedMotion, w.styleDirty, w.dirty = on, true, true
 	}
 }

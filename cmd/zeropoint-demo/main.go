@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,10 +35,11 @@ type state struct {
 	hideSide  bool
 	draft     string
 	notes     string
+	next      int // the next new tab's number
 }
 
 func newState() *state {
-	s := &state{selected: "s1", lastEvent: "—"}
+	s := &state{selected: "s1", lastEvent: "—", next: 15}
 	hosts := []string{"ninjakittylx", "brisk-drake", "pallid-owl", "quiet-moth"}
 	marks := []string{"🐱", "🐉", "🦉", "🦋"}
 	for i := range 14 {
@@ -58,9 +60,14 @@ func sidebar(s *state) *zeropoint.El {
 			zeropoint.Col(
 				zeropoint.Text(it.title).Bold().Ellipsis(),
 				zeropoint.Text(it.sub).Fg(t.TextDim).Size(11).Ellipsis(),
-			).Gap(2).Shrink(1).MinW(zeropoint.Px(0)),
+			).Gap(2).Shrink(1).MinW(zeropoint.Px(0)).Grow(1),
+			zeropoint.IconButton(t, "close-"+it.id, zeropoint.IconClose).Size(12).Tooltip("Close"),
 		).ID(it.id).Key(it.id).Focusable().Gap(10).Padding(8).Radius(8).Align(zeropoint.Center).Shrink(0).
-			Border(1.5, zeropoint.Transparent).Cursor(zeropoint.CursorPointer).Transition(150 * time.Millisecond).
+			Border(1.5, zeropoint.Transparent).Cursor(zeropoint.CursorPointer).Transition(180 * time.Millisecond).
+			// New cards slide in from the left; closed ones slide out, and
+			// the rest glide up (the list's AnimateLayout).
+			Enter(func(st *zeropoint.Style) { st.Opacity, st.TranslateX = 0, -24 }).
+			Exit(func(st *zeropoint.Style) { st.Opacity, st.TranslateX = 0, -48 }).
 			Hover(func(st *zeropoint.Style) { st.Background = t.Hover }).
 			Focused(func(st *zeropoint.Style) { st.BorderColor = t.Accent.WithAlpha(0.5) })
 		if it.id == s.selected {
@@ -71,7 +78,7 @@ func sidebar(s *state) *zeropoint.El {
 	return zeropoint.Col(
 		zeropoint.Row(zeropoint.Text("○ Default •").Bold()).Justify(zeropoint.Center).Padding(8).Shrink(0),
 		zeropoint.Text("LOCAL").Size(10).Fg(t.TextDim).Bold().Margin(4, 6),
-		zeropoint.Scroll(zeropoint.Col(items...).Gap(4).Padding(0, 2)).Grow(1),
+		zeropoint.Scroll(zeropoint.Col(items...).Gap(4).Padding(0, 2).AnimateLayout(220*time.Millisecond)).Grow(1),
 		zeropoint.Row(zeropoint.Text("+ New Tab")).ID("new-tab").Justify(zeropoint.Center).Padding(8).Radius(6).Shrink(0).
 			Cursor(zeropoint.CursorPointer).Transition(t.Transition).
 			Hover(func(st *zeropoint.Style) { st.Background = t.Hover }),
@@ -267,7 +274,8 @@ func main() {
 			if name == "" {
 				name = fmt.Sprintf("tab %d", len(s.sessions)+1)
 			}
-			id := fmt.Sprintf("s%d", len(s.sessions)+1)
+			id := fmt.Sprintf("s%d", s.next)
+			s.next++
 			s.sessions = append(s.sessions, session{id: id, title: name, sub: "new"})
 			s.selected, s.modalOpen, s.draft, s.notes = id, false, "", ""
 		}
@@ -305,6 +313,9 @@ func main() {
 					s.splitV = true
 				case ev.ID == "split-h":
 					s.splitV = false
+				case strings.HasPrefix(ev.ID, "close-"):
+					id := strings.TrimPrefix(ev.ID, "close-")
+					s.sessions = slices.DeleteFunc(s.sessions, func(x session) bool { return x.id == id })
 				case strings.HasPrefix(ev.ID, "s"):
 					s.selected = ev.ID
 				}

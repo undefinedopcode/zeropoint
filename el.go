@@ -41,6 +41,8 @@ type El struct {
 	active                           []func(*Style)
 	focus                            []func(*Style)
 	enter                            []func(*Style)
+	exit                             []func(*Style)
+	animateLayout                    time.Duration
 	kids                             []*El
 
 	role           role
@@ -229,6 +231,19 @@ func (e *El) Focused(f func(*Style)) *El { e.focus = append(e.focus, f); return 
 // (To animate an element out, keep it in the tree and change its style,
 // e.g. Opacity(0) and Inert().)
 func (e *El) Enter(f func(*Style)) *El { e.enter = append(e.enter, f); return e }
+
+// Exit applies f to the style a keyed element (Key) animates to as it
+// leaves the tree: with a Transition, it stays where it was drawn, out of
+// the layout and inert (no clicks, no focus), until the transition ends.
+// It comes back, from where it's got to, if its key returns meanwhile.
+// Without a Transition (or with reduced motion) it goes at once.
+func (e *El) Exit(f func(*Style)) *El { e.exit = append(e.exit, f); return e }
+
+// AnimateLayout makes the element's keyed children glide to their new
+// places when they move (one arrived or left before them, the order
+// changed, the container resized), over d, instead of jumping there.
+// New children appear in place (use Enter for them).
+func (e *El) AnimateLayout(d time.Duration) *El { e.animateLayout = d; return e }
 
 // Focusable lets the element take keyboard focus (Tab moves between
 // focusable elements); Enter or Space on it is reported as a Click.
