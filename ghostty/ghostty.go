@@ -52,7 +52,8 @@ type Options struct {
 
 	// Source, if set, is where the program is instead of a local process
 	// (Command, Dir, Env and Term are then unused): a tmux pane, a remote
-	// session, a recording.
+	// session, a recording. Its output can include Ghostty snapshots to
+	// start again from (see Snapshot).
 	Source Source
 	// NoReplies drops the terminal's answers to the program's queries
 	// (device attributes, cursor position, colors), for a Source whose
@@ -123,6 +124,8 @@ type Terminal struct {
 	images map[imageKey]*kittyImage
 
 	boldBright bool            // draw bold text in palette 0-7 as 8-15
+	colors     *zp.TermColors  // the last SetColors, for a restored terminal
+	cursor     *gt.CursorStyle // the last SetCursorShape's, likewise
 	find       findState       // search.go
 	effects    []zp.TermEffect // effects.go: queued for Update
 }
@@ -135,24 +138,13 @@ func Start(o Options) (*Terminal, error) {
 	if !o.NoResume && o.ResumeToken == "" {
 		t.opts.ResumeToken = zp.NewResumeToken()
 	}
-	scroll := o.Scrollback
-	if scroll == 0 {
-		scroll = 10000
-	}
-	var err error
-	t.vt, err = gt.NewTerminal(append([]gt.TerminalOption{
-		gt.WithSize(80, 24),
-		gt.WithMaxScrollbackLines(uint(scroll)),
-		gt.WithWritePty(func(_ *gt.Terminal, data []byte) {
-			if !o.NoReplies {
-				t.in.write(data)
-			}
-		}),
-	}, t.effectOptions()...)...)
+	vt, err := gt.NewTerminal(gt.WithSize(80, 24))
 	if err != nil {
 		return nil, err
 	}
+	t.vt = vt
 	for _, step := range []func() error{
+		func() error { return t.setUp(vt) },
 		func() (err error) { t.rs, err = gt.NewRenderState(); return },
 		func() (err error) { t.ri, err = gt.NewRenderStateRowIterator(); return },
 		func() (err error) { t.rc, err = gt.NewRenderStateRowCells(); return },
@@ -285,6 +277,11 @@ func (t *Terminal) read(r io.Reader, wait func() int) {
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := r.Read(buf)
+		if snap := (*Snapshot)(nil); errors.As(err, &snap) {
+			if err = t.restore(snap.R); err == nil {
+				continue
+			}
+		}
 		if n > 0 {
 			t.mu.Lock()
 			if !t.closed {
@@ -613,12 +610,20 @@ func (t *Terminal) SetColors(c zp.TermColors) {
 	if t.closed {
 		return
 	}
-	t.vt.SetColorForeground(rgb(c.Fg))
-	t.vt.SetColorBackground(rgb(c.Bg))
+	setColors(t.vt, c)
+	t.boldBright = c.BoldBright
+	t.colors = &c
+	t.rs.SetDirty(gt.RenderStateDirtyFull)
+}
+
+// setColors gives vt c's default colours and palette.
+func setColors(vt *gt.Terminal, c zp.TermColors) {
+	vt.SetColorForeground(rgb(c.Fg))
+	vt.SetColorBackground(rgb(c.Bg))
 	if c.Cursor.A > 0 {
-		t.vt.SetColorCursor(rgb(c.Cursor))
+		vt.SetColorCursor(rgb(c.Cursor))
 	} else {
-		t.vt.SetColorCursor(nil)
+		vt.SetColorCursor(nil)
 	}
 	p := gt.DefaultPalette()
 	for i, col := range c.Palette {
@@ -626,9 +631,7 @@ func (t *Terminal) SetColors(c zp.TermColors) {
 			p[i] = *rgb(col)
 		}
 	}
-	t.vt.SetColorPalette(&p)
-	t.boldBright = c.BoldBright
-	t.rs.SetDirty(gt.RenderStateDirtyFull)
+	vt.SetColorPalette(&p)
 }
 
 // SetCursorShape implements zeropoint.TermCursorShaper: the shape a
@@ -643,6 +646,7 @@ func (t *Terminal) SetCursorShape(s zp.TermCursorStyle) {
 		zp.TermCursorBlock: gt.CursorStyleBlock, zp.TermCursorBar: gt.CursorStyleBar, zp.TermCursorUnderline: gt.CursorStyleUnderline,
 	}[s]
 	t.vt.SetDefaultCursorStyle(&style)
+	t.cursor = &style
 	t.vt.VTWrite([]byte("\x1b[0 q"))
 	t.rs.SetDirty(gt.RenderStateDirtyFull)
 }

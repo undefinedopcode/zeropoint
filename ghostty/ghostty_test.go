@@ -697,3 +697,120 @@ printf '\033[38;2;0;0;9m\364\216\273\256\314\205\314\205\364\216\273\256\314\205
 		}
 	}
 }
+
+// chanSource is a Source fed from a test: byte chunks, snapshots, or a
+// reader to read the rest of (after a snapshot from it).
+type chanSource struct {
+	ch   chan any // []byte, *Snapshot or io.Reader
+	in   bytes.Buffer
+	mu   sync.Mutex
+	rest []byte
+}
+
+func (c *chanSource) Read(p []byte) (int, error) {
+	if len(c.rest) == 0 {
+		v, ok := <-c.ch
+		if !ok {
+			return 0, io.EOF
+		}
+		switch v := v.(type) {
+		case *Snapshot:
+			return 0, v
+		case io.Reader:
+			c.rest, _ = io.ReadAll(v)
+		default:
+			c.rest = v.([]byte)
+		}
+		if len(c.rest) == 0 {
+			return 0, nil
+		}
+	}
+	n := copy(p, c.rest)
+	c.rest = c.rest[n:]
+	return n, nil
+}
+func (c *chanSource) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.in.Write(p)
+}
+func (c *chanSource) Resize(cols, rows, w, h int) error { return nil }
+func (c *chanSource) Close() error                      { return nil }
+
+// A Source's snapshot replaces the terminal's state (screen, history,
+// title), the output after it carries on from there, and a later one
+// resyncs; the terminal keeps its effects and colours throughout.
+func TestSnapshot(t *testing.T) {
+	// The state elsewhere: 30 numbered lines, a title.
+	far, err := Start(Options{Source: &chanSource{ch: make(chan any)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer far.Close()
+	far.Resize(20, 5, 8, 16)
+	var b strings.Builder
+	b.WriteString("\033]2;far away\007")
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "line %d\r\n", i)
+	}
+	far.vt.VTWrite([]byte(b.String()))
+	snap, err := far.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src := &chanSource{ch: make(chan any, 8)}
+	term, err := Start(Options{Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(20, 5, 8, 16)
+	term.SetColors(zp.TermColors{Fg: zp.Hex("#102030"), Bg: zp.Hex("#405060")})
+	src.ch <- []byte("before")
+	// The snapshot followed by output in the same reader: only the
+	// snapshot is decoded, and the rest comes from Read.
+	r := bytes.NewReader(append(append([]byte{}, snap...), "\033]7;file:///far/dir\033\\after\007"...))
+	src.ch <- &Snapshot{R: r}
+	src.ch <- io.Reader(r)
+
+	var s zp.TermScreen
+	waitFor(t, term, &s, "the snapshot's screen and the output after it", func() bool {
+		return strings.HasPrefix(rowText(&s, 4), "after") && rowText(&s, 3) == "line 30"
+	})
+	if s.Title != "far away" {
+		t.Errorf("title %q", s.Title)
+	}
+	if text := term.Text(); !strings.Contains(text, "line 1\n") || strings.Contains(text, "before") {
+		t.Errorf("history not the snapshot's:\n%s", text)
+	}
+	var cwd, bell bool
+	for _, e := range s.Effects {
+		switch e := e.(type) {
+		case zp.TerminalCwd:
+			cwd = e.Dir == "/far/dir"
+		case zp.TerminalBell:
+			bell = true
+		}
+	}
+	if !cwd || !bell {
+		t.Errorf("effects after the snapshot: cwd %v bell %v (%v)", cwd, bell, s.Effects)
+	}
+	if s.Bg != zp.Hex("#405060") {
+		t.Errorf("background %v", s.Bg)
+	}
+
+	// A second snapshot resyncs, images and all.
+	rgb := base64.StdEncoding.EncodeToString([]byte{255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255})
+	far.vt.VTWrite([]byte("\033[2J\033[Hresynced\r\n\033_Ga=T,i=3,f=24,s=2,v=2,c=2,r=1;" + rgb + "\033\\"))
+	snap2, _ := far.Snapshot()
+	src.ch <- &Snapshot{R: bytes.NewReader(snap2)}
+	waitFor(t, term, &s, "the second snapshot", func() bool { return rowText(&s, 0) == "resynced" && len(s.Images) == 1 })
+	if w, h, pix := s.Images[0].Image.Pixels(); w != 2 || h != 2 || pix[0] != 255 {
+		t.Errorf("image %d×%d %v", w, h, pix)
+	}
+
+	// One that won't decode ends the stream.
+	src.ch <- &Snapshot{R: strings.NewReader("GHOSTSNP garbage")}
+	waitFor(t, term, &s, "the stream ending", func() bool { _, done := term.ExitCode(); return done })
+}

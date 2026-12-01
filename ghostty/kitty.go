@@ -50,40 +50,49 @@ func decodePNG(data []byte) (*gt.SysImage, error) {
 	return &gt.SysImage{Width: uint32(b.Dx()), Height: uint32(b.Dy()), Data: n.Pix}, nil
 }
 
-// enableKitty sets up kitty graphics on a new terminal: PNG decoding, the
-// storage limit, and the local mediums (files, temporary files and shared
-// memory), as the options say.
-func (t *Terminal) enableKitty() error {
-	pngOnce.Do(func() { gt.SysSetDecodePng(decodePNG) })
-	limit := uint64(320 << 20) // as kitty's default
+// imageLimit is the bytes kept for images, as the options say: 0 turns
+// kitty graphics off.
+func (t *Terminal) imageLimit() uint64 {
 	switch o := t.opts.ImageStorage; {
 	case o < 0:
-		limit = 0 // off
+		return 0
 	case o > 0:
-		limit = uint64(o)
+		return uint64(o)
 	}
-	if err := t.vt.SetKittyImageStorageLimit(&limit); err != nil {
-		return err
-	}
-	if limit == 0 {
+	return 320 << 20 // as kitty's default
+}
+
+// enableKitty sets up kitty graphics for the terminal: PNG decoding, and
+// the iterator over the placements, if the options have images on.
+func (t *Terminal) enableKitty() error {
+	pngOnce.Do(func() { gt.SysSetDecodePng(decodePNG) })
+	if t.imageLimit() == 0 {
 		return nil
-	}
-	if !t.opts.NoImageFiles {
-		if err := t.vt.SetKittyImageMediumFile(true); err != nil {
-			return err
-		}
-		tmp := ""
-		if err := t.vt.SetKittyImageMediumTempFile(&tmp); err != nil {
-			return err
-		}
-		if err := t.vt.SetKittyImageMediumSharedMem(true); err != nil {
-			return err
-		}
 	}
 	var err error
 	t.imgs, err = gt.NewRenderStateImageIterator()
 	t.kitty = err == nil
 	return err
+}
+
+// setKitty gives vt the storage limit and the local mediums (files,
+// temporary files and shared memory), as the options say.
+func (t *Terminal) setKitty(vt *gt.Terminal) error {
+	limit := t.imageLimit()
+	if err := vt.SetKittyImageStorageLimit(&limit); err != nil {
+		return err
+	}
+	if limit == 0 || t.opts.NoImageFiles {
+		return nil
+	}
+	if err := vt.SetKittyImageMediumFile(true); err != nil {
+		return err
+	}
+	tmp := ""
+	if err := vt.SetKittyImageMediumTempFile(&tmp); err != nil {
+		return err
+	}
+	return vt.SetKittyImageMediumSharedMem(true)
 }
 
 // graphics is the active screen's image storage: asked for each time, as
