@@ -278,6 +278,23 @@ type NavTabsOpts struct {
 	Bg                Color // what's behind the tabs, for the fade at a scrolled edge
 }
 
+// NavTab is the tab NavTabs draws for it (in the Nav with ID navID),
+// TabStrip's: for an app to take as NavItem.Tab with something of its own
+// added (a context menu, an effect). Clicking it sends Selected{ID:
+// navID, Value: it.ID}; closing it, Closed. Its Dot shows in its colour,
+// selected or not.
+func NavTab(t *Theme, navID string, it NavItem, selected bool) *El {
+	tab := tabEl(t, navID, Tab{Key: it.ID, Title: it.Label, Icon: it.Icon, Dot: it.Dot}, selected)
+	if !it.Closable {
+		tab.kids = slices.DeleteFunc(tab.kids, func(k *El) bool { return k.role == roleTabClose })
+		tab.Padding(0, 10, 0, 10)
+	}
+	if it.Tooltip != "" {
+		tab.Tooltip(it.Tooltip)
+	}
+	return tab
+}
+
 // NavTabs is n's items as a row of tabs (sections ignored), scrolling
 // sideways when they don't fit, with o's leading and trailing content.
 // Choosing a tab sends NavSelect, its close button or a middle click
@@ -290,14 +307,7 @@ func NavTabs(t *Theme, n Nav, o NavTabsOpts) *El {
 	for _, it := range n.Items {
 		tab := it.Tab
 		if tab == nil {
-			tab = tabEl(t, n.ID, Tab{Key: it.ID, Title: it.Label, Icon: it.Icon, Activity: it.Dot.A > 0}, it.ID == n.Selected)
-			if !it.Closable {
-				tab.kids = slices.DeleteFunc(tab.kids, func(k *El) bool { return k.role == roleTabClose })
-				tab.Padding(0, 10, 0, 10)
-			}
-			if it.Tooltip != "" {
-				tab.Tooltip(it.Tooltip)
-			}
+			tab = NavTab(t, n.ID, it, it.ID == n.Selected)
 		}
 		row.Kids(tab.Key(it.ID))
 	}

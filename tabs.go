@@ -15,6 +15,9 @@ type Tab struct {
 	Title    string
 	Icon     *IconImage
 	Activity bool // a dot: something happened while it was in the background
+	// Dot is a status dot in its own colour (zero alpha none), shown
+	// whether the tab's active or not; it takes Activity's place.
+	Dot Color
 }
 
 const (
@@ -66,7 +69,10 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 		e.Kids(Icon(tb.Icon, 14).Fg(fg))
 	}
 	e.Kids(Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0)))
-	if tb.Activity && !active {
+	switch {
+	case tb.Dot.A > 0:
+		e.Kids(Dot(tb.Dot, 6))
+	case tb.Activity && !active:
 		e.Kids(Dot(t.Accent, 6))
 	}
 	x := Row(Icon(IconClose, 12)).ID(tb.Key + "\x00close").W(Px(20)).H(Px(20)).Shrink(0).Radius(5).
