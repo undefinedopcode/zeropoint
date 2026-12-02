@@ -2,8 +2,9 @@
 
 // Package cocoa is zeropoint's macOS backend: AppKit windows with an
 // OpenGL 4.1 core context (NSOpenGLContext), drawn on Retina screens at
-// their backing scale, with the system's title bar and border (zeropoint
-// draws no frame of its own here yet).
+// their backing scale. The system draws the window's border, shadow and
+// rounded corners; the title bar is zeropoint's (its content under a
+// hidden one) or, with server decorations, the system's.
 //
 // Popups (menus, popovers) are borderless see-through windows over their
 // parent, placed by platform.PlacePopup; a press in the window under
@@ -174,7 +175,7 @@ func (d *Display) translate(ev *C.cp_event) {
 	case C.CP_EV_CONFIGURE:
 		d.deliver(id, platform.ConfigureEvent{
 			W: int(ev.i0), H: int(ev.i1), Serial: uint32(ev.u0),
-			State: uint32(ev.u1), Decoration: platform.DecorationServer,
+			State: uint32(ev.u1), Decoration: decoration(ev.u2 != 0),
 		})
 	case C.CP_EV_CLOSE:
 		d.deliver(id, platform.CloseEvent{})
@@ -348,9 +349,19 @@ func (w *Window) RequestAttention() { C.cp_window_request_attention(w.w) }
 // ActivateToken: launchers on macOS activate the app themselves.
 func (w *Window) ActivateToken(token string) {}
 
-// RequestDecorations: the system's frame, always, for now; the window's
-// ConfigureEvents say so.
-func (w *Window) RequestDecorations(mode int) {}
+// RequestDecorations: zeropoint's title bar (DecorationClient), drawn in
+// the window under the system's border and shadow, or the system's.
+// The window's ConfigureEvents say which it has.
+func (w *Window) RequestDecorations(mode int) {
+	C.cp_window_set_titlebar(w.w, cbool(mode != platform.DecorationServer))
+}
+
+func decoration(own bool) int {
+	if own {
+		return platform.DecorationTitlebar
+	}
+	return platform.DecorationServer
+}
 
 // SetAppMenu: no DBus menus on macOS (SetMenuBar instead).
 func (w *Window) SetAppMenu(service, path string) bool { return false }

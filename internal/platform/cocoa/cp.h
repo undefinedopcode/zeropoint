@@ -11,7 +11,8 @@
 #include <stdint.h>
 
 enum {
-	CP_EV_CONFIGURE = 1,  // i0,i1 = content size (logical); u0 = serial; u1 = state flags
+	CP_EV_CONFIGURE = 1,  // i0,i1 = content size (logical); u0 = serial; u1 = state flags;
+	                      // u2 = zeropoint draws the title bar (cp_window_set_titlebar)
 	CP_EV_CLOSE,
 	CP_EV_FRAME,
 	CP_EV_SCALE,          // d0 = scale
@@ -81,6 +82,11 @@ void cp_window_set_maximized(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
 void cp_window_set_cursor(cp_window *w, int cursor);
+// Whether zeropoint draws the title bar (its content under a hidden,
+// transparent one; the system still drawing the border, shadow and
+// corners), or the system does. The content keeps its size. A window
+// is configured (CP_EV_CONFIGURE) once this has said which.
+void cp_window_set_titlebar(cp_window *w, int own);
 // The focused text field, for the input method (enabled 0: none): text
 // around the caret, the caret and anchor as byte offsets into it, the
 // caret's rectangle (logical, the view's top-left coordinates), and

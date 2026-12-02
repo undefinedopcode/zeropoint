@@ -383,9 +383,12 @@ func (w *Window) setSheet(ss *StyleSheet) {
 
 func (w *Window) csd() bool { return w.decoration != platform.DecorationServer }
 
-// floating is a window with room for a shadow and resize margins.
+// floating is a window with room for a shadow and resize margins (not
+// one whose border and shadow the system draws round zeropoint's title
+// bar).
 func (w *Window) floating() bool {
-	return w.csd() && w.state&(platform.StateMaximized|platform.StateFullscreen|platform.StateTiled) == 0
+	return w.csd() && w.decoration != platform.DecorationTitlebar &&
+		w.state&(platform.StateMaximized|platform.StateFullscreen|platform.StateTiled) == 0
 }
 
 func (w *Window) margin() int {
@@ -472,7 +475,9 @@ func (w *Window) chrome() *El {
 	if !active {
 		border = border.Mix(t.Window, 0.4)
 	}
-	frame.Border(1, border).Transition(t.Transition)
+	if w.decoration != platform.DecorationTitlebar { // the system draws the border
+		frame.Border(1, border).Transition(t.Transition)
+	}
 	if w.floating() {
 		frame.Radius(t.Radius).Shadow(Shadow{Y: 6, Blur: 28, Color: t.Shadow})
 	}

@@ -168,6 +168,8 @@ struct cp_window {
 	NSString *marked;
 	NSRange marked_sel;
 	NSMenu *bar; // its menu bar, or nil for the app's own
+	int own_titlebar;
+	int deco_known; // asked for: until then, no configure
 };
 
 static NSMenu *app_bar; // the menu bar of windows without one: the app menu
@@ -192,12 +194,13 @@ static uint32_t window_state(cp_window *w) {
 }
 
 static void configure(cp_window *w) {
-	if (w->parent) return; // popups are placed, not configured
+	if (w->parent || !w->deco_known) return; // popups are placed, not configured
 	NSRect r = [w->win contentRectForFrameRect:w->win.frame];
 	cp_event *ev = push(CP_EV_CONFIGURE, w->id);
 	ev->i0 = (int)r.size.width, ev->i1 = (int)r.size.height;
 	ev->u0 = ++w->serial;
 	ev->u1 = window_state(w);
+	ev->u2 = w->own_titlebar;
 }
 
 static NSCursor *cursor_of(int c) {
@@ -247,6 +250,9 @@ static int dismiss_popups(NSWindow *win) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (BOOL)isOpaque { return w->parent == NULL; }
+// zeropoint decides what moves the window (its title bar, StartMove),
+// not the window server.
+- (BOOL)mouseDownCanMoveWindow { return NO; }
 
 - (void)updateTrackingAreas {
 	if (tracking) {
@@ -1038,5 +1044,23 @@ void cp_window_set_text_input(cp_window *w, int enabled, const char *text, int c
 		w->sel = sel;
 		w->caret = NSMakeRect(cx, cy, cw, ch);
 		[ic invalidateCharacterCoordinates];
+	}
+}
+
+void cp_window_set_titlebar(cp_window *w, int own) {
+	if (w->parent || (w->deco_known && !w->own_titlebar == !own)) return;
+	w->deco_known = 1;
+	@autoreleasepool {
+		NSWindow *win = w->win;
+		NSSize content = [win contentRectForFrameRect:win.frame].size;
+		w->own_titlebar = own;
+		if (own) win.styleMask |= NSWindowStyleMaskFullSizeContentView;
+		else win.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+		win.titlebarAppearsTransparent = own;
+		win.titleVisibility = own ? NSWindowTitleHidden : NSWindowTitleVisible;
+		for (NSWindowButton b = NSWindowCloseButton; b <= NSWindowZoomButton; b++)
+			[win standardWindowButton:b].hidden = own;
+		if (!(win.styleMask & NSWindowStyleMaskFullScreen) && !win.isZoomed) [win setContentSize:content];
+		configure(w);
 	}
 }

@@ -32,6 +32,11 @@ const StateTiled = StateTiledLeft | StateTiledRight | StateTiledTop | StateTiled
 const (
 	DecorationClient = 1 // the toolkit draws the borders
 	DecorationServer = 2 // the compositor draws them
+	// DecorationTitlebar: the toolkit draws the title bar, the system the
+	// border, shadow and rounded corners round it (macOS's windows with
+	// their content under a hidden title bar). Asked for as
+	// DecorationClient.
+	DecorationTitlebar = 3
 )
 
 // ConfigureEvent asks the window to take a size and state. W or H of 0

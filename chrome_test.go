@@ -167,3 +167,36 @@ func TestSetServerDecorations(t *testing.T) {
 		t.Fatal("back: no zeropoint frame")
 	}
 }
+
+// Under the system's border and shadow (macOS), zeropoint draws its
+// title bar and buttons, but no margin, border, shadow or resize edges.
+func TestTitlebarDecoration(t *testing.T) {
+	h := newHarness(t, Col())
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationTitlebar, Serial: 2})
+	h.frame()
+	if h.w.ServerDecorated() || !h.has("zeropoint:close") || !h.has("zeropoint:titlebar") {
+		t.Fatal("not zeropoint's title bar")
+	}
+	if m := h.w.margin(); m != 0 {
+		t.Fatalf("margin %d", m)
+	}
+	var fr *node // the frame: the title bar's parent
+	bar := h.node("zeropoint:titlebar")
+	h.w.tree.walk(func(n *node) bool {
+		for _, k := range n.kids {
+			if k == bar {
+				fr = n
+			}
+		}
+		return fr == nil
+	})
+	if fr == nil || fr.el.style.BorderWidth != 0 || len(fr.el.style.Shadows) != 0 {
+		t.Fatalf("frame drawn: %+v", fr)
+	}
+	if h.w.edgeAt(799, 599) != 0 || h.w.edgeAt(1, 1) != 0 {
+		t.Fatal("resize edges")
+	}
+	if _, ch := h.w.contentSize(); ch != 600-h.w.theme.TitleHeight() {
+		t.Fatalf("content %v high", ch)
+	}
+}
