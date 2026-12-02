@@ -17,3 +17,18 @@ func TestGLSLVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestSoftwareGL(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Apple Software Renderer":                   true,
+		"llvmpipe (LLVM 19.1.7, 256 bits)":          true,
+		"Google SwiftShader":                        true,
+		"Mesa Intel(R) Graphics (ADL GT2)":          false,
+		"AMD Radeon RX 7900 XTX (radeonsi, navi31)": false,
+		"Apple M2": false,
+	} {
+		if softwareGL(name) != want {
+			t.Errorf("%q: %v", name, !want)
+		}
+	}
+}

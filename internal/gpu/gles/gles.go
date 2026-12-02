@@ -262,7 +262,9 @@ import "C"
 
 import (
 	"errors"
+	"log"
 	"math"
+	"strings"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -290,6 +292,22 @@ type Renderer struct {
 	atlasW, atlasH      int
 	atlasGen            int
 	images              map[uint64]*imageTex
+	// noBlur: a software rasterizer, too slow to blur backdrops at a
+	// frame's pace; the elements' own translucent backgrounds still dim.
+	noBlur bool
+}
+
+// softwareGL reports whether a GL_RENDERER string names a rasterizer
+// running on the CPU: macOS's in a VM without Metal, Mesa's llvmpipe
+// and softpipe, SwiftShader.
+func softwareGL(name string) bool {
+	n := strings.ToLower(name)
+	for _, s := range []string{"software", "llvmpipe", "softpipe", "swiftshader", "swrast"} {
+		if strings.Contains(n, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // imageTex is an ImageSource's texture.
@@ -409,6 +427,12 @@ func New() (*Renderer, error) {
 	}
 	C.glGenVertexArrays(1, &r.blurVAO)
 	r.channelLoc = uniform(r.glyph.prog, "uChannel")
+	if s := C.glGetString(C.GL_RENDERER); s != nil {
+		name := C.GoString((*C.char)(unsafe.Pointer(s)))
+		if r.noBlur = softwareGL(name); r.noBlur {
+			log.Printf("zeropoint: %s renders on the CPU: backdrops are dimmed, not blurred", name)
+		}
+	}
 	return r, nil
 }
 
@@ -726,7 +750,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 			}
 			continue
 		case render.KindBackdrop:
-			if !cur.skip {
+			if !cur.skip && !r.noBlur {
 				r.backdrop(cur, l.Backdrops[b.Start])
 			}
 			continue
