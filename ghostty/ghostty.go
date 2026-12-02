@@ -90,6 +90,7 @@ type Terminal struct {
 	opts    Options
 	sized   chan struct{} // closed by the first Resize: the program starts
 	vt      *gt.Terminal
+	titles  titleStrip // screen's title sequences, dropped from the output
 	rs      *gt.RenderState
 	ri      *gt.RenderStateRowIterator
 	rc      *gt.RenderStateRowCells
@@ -287,7 +288,7 @@ func (t *Terminal) read(r io.Reader, wait func() int) {
 		if n > 0 {
 			t.mu.Lock()
 			if !t.closed {
-				t.vt.VTWrite(buf[:n])
+				t.vt.VTWrite(t.titles.Filter(buf[:n]))
 			}
 			wake := t.wake
 			t.mu.Unlock()
