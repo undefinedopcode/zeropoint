@@ -160,3 +160,24 @@ func macFieldBox(t *Theme, e *El) {
 	e.Radius(t.ControlRadius - 1)
 	e.focusIn = []func(*Style){func(s *Style) { macFieldFocus(t, s) }}
 }
+
+// macSelect is macOS's pop-up button: a push button's face with the
+// choice, and at its end a small accent square with ⌃⌄ (grey while the
+// window is inactive).
+func macSelect(t *Theme, e *El, icon *IconImage, label string) *El {
+	macFace(t, &e.style)
+	if icon != nil {
+		e.Kids(Icon(icon, 14).Fg(t.TextDim))
+	}
+	a := t.Accent
+	ind := Row(Icon(IconUpDown, 14).Fg(white)).W(Px(16)).H(Px(16)).Shrink(0).Radius(4).Justify(Center).Align(Center).
+		BgGradient(a.Mix(white, 0.14), a).
+		WindowInactive(func(s *Style) {
+			s.BgGradient, s.Background = false, t.TextDim.WithAlpha(0.6)
+		})
+	return e.Kids(Text(label).Ellipsis().Grow(1).Shrink(1), ind).
+		Focusable().Gap(6).Align(Center).MinW(Px(110)).H(Px(22)).Shrink(0).Padding(0, 3, 0, 9).
+		Radius(t.ControlRadius).Cursor(CursorDefault).
+		Active(func(s *Style) { s.Background = macPressed(t) }).
+		FocusVisible(t.focusRing)
+}

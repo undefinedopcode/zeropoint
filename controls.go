@@ -176,6 +176,11 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 		}
 	}
 	sp := t.spec()
+	if sp.mac {
+		row := macSelect(t, Row().ID(id), icon, label)
+		row.role, row.options, row.optValue, row.theme = roleSelect, options, value, t
+		return row.widget("select")
+	}
 	pv := sp.buttonPad[0]
 	row := Row().ID(id).Focusable().Gap(8).Align(Center).MinW(Px(160)).Shrink(0).
 		Padding(pv, 8, pv, 10).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
