@@ -449,7 +449,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.barAlpha.target(show, 200*time.Millisecond, c.now)
 	case roleInput:
 		if n.edit == nil {
-			n.edit = &textEdit{multiline: n.el.multiline}
+			n.edit = &textEdit{multiline: n.el.multiline, code: n.el.code != nil}
 			n.edit.set(n.el.value)
 			n.edit.elValue = n.el.value
 			n.edit.undo = n.edit.undo[:0] // the initial value isn't an edit
@@ -464,9 +464,8 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 			n.edit.code = false
 		}
 		n.edit.shape = func(s string) *text.Block { return ts.Shape(s, st) }
-		n.edit.block = nil
 		n.edit.adopt(n.el.value)
-		n.block = n.edit.layout()
+		n.block = n.edit.summary()
 	}
 	if n.el.kind == kindText {
 		n.block = c.text.Shape(n.el.text, n.textStyle(c))
@@ -1101,7 +1100,7 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		n.paintCode(l, c, content, op)
 		return
 	}
-	b := e.layout()
+	b := e.summary()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
 	caretLine, caretX, caretShown := e.caretPos()
@@ -1136,11 +1135,18 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	}
 	n.textY = ty
 
+	// The lines in view.
+	first, last := 0, 0
+	if e.multiline {
+		first = max(0, int((content.Y-ty)/lh))
+		last = min(e.lineCount()-1, int((content.Y+content.H-ty)/lh))
+	}
 	l.PushClip(render.Clip{Rect: render.Rect{X: content.X - 1, Y: r0(content.Y), W: content.W + 2, H: content.H}})
 	if n.focused && e.hasSelection() {
 		a, z := e.selection()
-		start := 0
-		for k, line := range b.Lines {
+		start := e.lineStartOf(first)
+		for k := first; k <= last; k++ {
+			line := e.line(k)
 			end := start + line.Runes
 			if a <= end && z >= start {
 				// In mixed-direction text a range can be several pieces.
@@ -1159,13 +1165,18 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 				}
 			}
 			start = end + 1
+			if len(e.preedit) > 0 && k == e.caretLine() {
+				start -= len(e.preedit)
+			}
 		}
 	}
 	if len(e.text) == 0 && n.el.placeholder != "" {
 		ph := c.text.Shape(n.el.placeholder, n.textStyle(c))
 		c.text.Draw(l, ph, content.X, ty, c.theme.TextDim.r(), op)
 	} else {
-		c.text.Draw(l, b, n.textX, ty, n.fg.cur.r(), op)
+		for k := first; k <= last; k++ {
+			c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, nil, n.fg.cur.r(), op)
+		}
 	}
 	if line, x0, x1, ok := e.preeditSpan(); ok && n.focused {
 		// The composition is underlined, as input methods expect.

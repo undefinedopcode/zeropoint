@@ -270,6 +270,10 @@ func (d *Doc) For(lexer chroma.Lexer, lines []string) bool {
 	return d != nil && d.lexer == lexer && slices.Equal(d.lines, lines)
 }
 
+// Lexed is how many lines from the top have been worked out: Line is
+// quick for them, and lexes up to the line asked for otherwise.
+func (d *Doc) Lexed() int { return len(d.spans) }
+
 // Line is the spans of line i, in order and covering all of it.
 func (d *Doc) Line(i int) []Span {
 	if i < 0 || i >= len(d.lines) {

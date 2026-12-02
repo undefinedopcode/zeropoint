@@ -4,14 +4,15 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
-// kinds is line k's syntax kind per rune (nil when it has no syntax),
-// highlighted as it's first asked for since the text changed.
-func (e *textEdit) kinds(k int) []SyntaxKind {
+// syntaxDoc is the highlighting of the text as it is (nil without a
+// syntax).
+func (e *textEdit) syntaxDoc() SyntaxDoc {
 	if e.syntax == nil {
 		e.synDoc, e.lineKinds, e.synOf = nil, nil, nil
 		return nil
@@ -24,6 +25,44 @@ func (e *textEdit) kinds(k int) []SyntaxKind {
 		e.synDoc = e.syntax.Highlight(e.synDoc, e.synLines)
 		e.synAt = e.version
 		e.lineKinds = make([][]SyntaxKind, len(e.synLines))
+	}
+	return e.synDoc
+}
+
+// syntaxProgress is a SyntaxDoc that says how many lines it has worked
+// out (package highlight's): a long way into a long file, the editor
+// highlights a few milliseconds' worth a frame rather than stall, and
+// shows lines not yet done plain.
+type syntaxProgress interface{ Lexed() int }
+
+// lexBudget is how long a frame may spend highlighting lines it hasn't
+// reached.
+const lexBudget = 6 * time.Millisecond
+
+// lexTo highlights up to line last, for as long as lexBudget, and says
+// how many lines are done (all, if the doc doesn't say).
+func (e *textEdit) lexTo(last int) (ready int, more bool) {
+	doc := e.syntaxDoc()
+	p, ok := doc.(syntaxProgress)
+	if !ok {
+		return math.MaxInt, false
+	}
+	deadline := time.Now().Add(lexBudget)
+	for j := p.Lexed(); j <= last && j < len(e.synLines); j++ {
+		if j%16 == 0 && time.Now().After(deadline) {
+			break
+		}
+		doc.Line(j)
+	}
+	ready = p.Lexed()
+	return ready, ready <= last && ready < len(e.synLines)
+}
+
+// kinds is line k's syntax kind per rune (nil when it has no syntax),
+// highlighted as it's first asked for since the text changed.
+func (e *textEdit) kinds(k int) []SyntaxKind {
+	if e.syntaxDoc() == nil {
+		return nil
 	}
 	if k < 0 || k >= len(e.lineKinds) {
 		return nil
@@ -67,9 +106,10 @@ func (n *node) codeColors(c *frameCtx) SyntaxColors {
 func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op float32) {
 	e := n.edit
 	e.syntax = n.el.code.syntax
-	b := e.layout()
+	b := e.summary()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
+	lines := e.lineCount()
 	fg := n.fg.cur
 	st := n.textStyle(c)
 
@@ -77,7 +117,7 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 	gutter := float32(0)
 	digitW := c.text.Shape("0", st).Width
 	if n.el.code.lineNumbers {
-		digits := max(2, len(strconv.Itoa(len(b.Lines))))
+		digits := max(2, len(strconv.Itoa(lines)))
 		gutter = float32(math.Ceil(float64(float32(digits)*digitW + 2*digitW)))
 	}
 	view := render.Rect{X: content.X + gutter, Y: content.Y, W: max(0, content.W-gutter), H: content.H}
@@ -109,7 +149,7 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 
 	// The lines in view.
 	first := max(0, int(e.scrollY/lh))
-	last := min(len(b.Lines)-1, int((e.scrollY+view.H)/lh))
+	last := min(lines-1, int((e.scrollY+view.H)/lh))
 	focused := n.focused
 
 	l.PushClip(render.Clip{Rect: render.Rect{X: content.X, Y: r0(content.Y), W: content.W, H: content.H}})
@@ -135,7 +175,7 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 		a, z := e.selection()
 		start := e.lineStartOf(first)
 		for k := first; k <= last; k++ {
-			line := b.Lines[k]
+			line := e.line(k)
 			end := start + line.Runes
 			if a <= end && z >= start {
 				spans := line.Spans(max(a, start)-start, min(z, end)-start)
@@ -169,8 +209,15 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 		pc = e.caret - start
 	}
 	plain := fg.r()
+	ready, more := e.lexTo(last)
+	if more {
+		c.wantFrame = true
+	}
 	for k := first; k <= last; k++ {
-		kinds := e.kinds(k)
+		var kinds []SyntaxKind
+		if k < ready {
+			kinds = e.kinds(k)
+		}
 		var color func(int) render.Color
 		if kinds != nil {
 			color = func(i int) render.Color {
@@ -190,7 +237,7 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 				return plain
 			}
 		}
-		c.text.DrawLine(l, b.Lines[k], tx, ty+float32(k)*b.LineHeight, color, plain, op)
+		c.text.DrawLine(l, e.line(k), tx, ty+float32(k)*lh, color, plain, op)
 	}
 	if line, x0, x1, ok := e.preeditSpan(); ok && focused {
 		th := max(1, float32(math.Round(float64(sc))))

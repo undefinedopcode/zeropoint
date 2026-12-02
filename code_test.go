@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
@@ -175,5 +176,56 @@ func TestCodeEditorScheme(t *testing.T) {
 	h.show(Col(CodeEditor(&DarkTheme, "src", "func").Syntax(wordSyntax{&asked}).Scheme(cs).SyntaxColors(sc)).Padding(20))
 	if glyphColors(h)[sc[SyntaxKeyword]] != 4 {
 		t.Fatal("keyword not in its own colour")
+	}
+}
+
+// slowSyntax lexes a line in about a millisecond, from the top, saying
+// how far it's got.
+type slowSyntax struct{}
+
+type slowDoc struct {
+	lines []string
+	done  int
+}
+
+func (slowSyntax) Highlight(prev SyntaxDoc, lines []string) SyntaxDoc { return &slowDoc{lines: lines} }
+
+func (d *slowDoc) Lexed() int { return d.done }
+
+func (d *slowDoc) Line(i int) []SyntaxSpan {
+	for ; d.done <= i; d.done++ {
+		for t := time.Now(); time.Since(t) < time.Millisecond; {
+		}
+	}
+	return []SyntaxSpan{{Start: 0, End: len(d.lines[i]), Kind: SyntaxKeyword}}
+}
+
+// Far into a long file the editor highlights a little a frame, plain
+// until then, rather than stall.
+func TestCodeEditorLexesInSteps(t *testing.T) {
+	src := strings.Repeat("word\n", 800)
+	h := newHarness(t, Col(CodeEditor(&DarkTheme, "src", src).Syntax(slowSyntax{}).H(Px(200))).Padding(20))
+	n := h.node("src")
+	if glyphColors(h)[DarkSyntax[SyntaxKeyword]] == 0 {
+		t.Fatal("the top isn't highlighted")
+	}
+	h.click(n)
+	start := time.Now()
+	n.edit.moveTo(len(n.edit.text), false)
+	h.paint()
+	if d := time.Since(start); d > 200*time.Millisecond {
+		t.Fatalf("a frame took %v", d)
+	}
+	if glyphColors(h)[DarkSyntax[SyntaxKeyword]] != 0 {
+		t.Fatal("highlighted lines it can't have reached")
+	}
+	if !h.w.animating {
+		t.Fatal("no frame asked for to go on")
+	}
+	for i := 0; i < 1000 && h.w.animating; i++ {
+		h.paint()
+	}
+	if glyphColors(h)[DarkSyntax[SyntaxKeyword]] == 0 {
+		t.Fatal("never got there")
 	}
 }

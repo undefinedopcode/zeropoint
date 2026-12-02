@@ -917,8 +917,8 @@ func TestIME(t *testing.T) {
 	if _, x, show := ed.caretPos(); !show || x <= 0 {
 		t.Fatalf("caret not after the preedit: x %v shown %v", x, show)
 	}
-	if ed.display() != "にほ" {
-		t.Fatalf("display %q", ed.display())
+	if ed.dispLine(0) != "にほ" {
+		t.Fatalf("display %q", ed.dispLine(0))
 	}
 	// Committing replaces it with text.
 	h.w.handle(platform.IMEEvent{Commit: "日本", PreeditCursor: -1})
@@ -1312,7 +1312,7 @@ func TestBidiInput(t *testing.T) {
 	h.click(n)
 	h.key(KeyHome, "", 0)
 	e := n.edit
-	if !e.layout().Lines[0].RTL(3) {
+	if !e.line(0).RTL(3) {
 		t.Skip("no right-to-left run (no Hebrew font?)")
 	}
 	xOf := func() float32 { _, x := e.pos(e.caret); return x }
@@ -1329,8 +1329,8 @@ func TestBidiInput(t *testing.T) {
 		last = xOf()
 		seen[e.caret] = true
 	}
-	if last != e.layout().Lines[0].Width {
-		t.Fatalf("Right stopped at x %v, not the end %v", last, e.layout().Lines[0].Width)
+	if last != e.line(0).Width {
+		t.Fatalf("Right stopped at x %v, not the end %v", last, e.line(0).Width)
 	}
 	if len(seen) < 10 { // 11 positions, two pairs of which share an x
 		t.Fatalf("Right visited %d positions: %v", len(seen), seen)

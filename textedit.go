@@ -1,7 +1,10 @@
 package zeropoint
 
 import (
+	"hash/maphash"
 	"math"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -43,24 +46,31 @@ type textEdit struct {
 	seenVersion int
 	blinkStart  time.Time
 
-	// shape lays out a string as the input draws it; goalX is the x the
-	// caret keeps when moving up and down through shorter lines.
+	// shape lays out a line as the input draws it (text.System caches
+	// what it shapes, so lines are shaped once, as they're shown); goalX
+	// is the x the caret keeps when moving up and down through shorter
+	// lines.
 	shape   func(string) *text.Block
-	block   *text.Block
-	blockAt int
 	goalX   float32
 	hasGoal bool
 
 	// The El's value when last adopted, and values recently reported in
-	// TextChanged events: an El carrying one of those is the app echoing
-	// an edit back, possibly late, and must not clobber newer typing.
+	// TextChanged events (as hashes: a long text's copies would add up):
+	// an El carrying one of those is the app echoing an edit back,
+	// possibly late, and must not clobber newer typing.
 	elValue string
-	emitted []string
+	emitted []uint64
 
-	// Grapheme cluster boundaries (rune offsets, including 0 and
-	// len(text)), recomputed when version moves past boundsAt.
-	version, boundsAt int
-	bounds            []int
+	// version counts changes to the text (and preedit). starts are the
+	// lines' first runes as of startsAt; widest the widest line's width
+	// as of widestAt. bounds are lines' grapheme cluster boundaries (rune
+	// offsets in the line, including 0 and its length), by its text.
+	version  int
+	starts   []int
+	startsAt int
+	widest   float32
+	widestAt int
+	bounds   map[string][]int
 
 	// The input method's composition in progress, shown at the caret but
 	// not part of the text, and the caret's place in it (runes; -1 hides
@@ -68,15 +78,24 @@ type textEdit struct {
 	preedit   []rune
 	preCursor int
 
-	undo, redo []editState
+	// Undo and redo steps; open says edits join the last undo step.
+	undo, redo []undoStep
+	open       bool
 	group      editGroup // what the last edit was, to merge runs of typing
 	groupAt    time.Time
 }
 
-// editState is a snapshot for undo.
-type editState struct {
-	text          string
+// undoStep is an undoable step: its edits, in the order made, and the
+// caret and selection before it.
+type undoStep struct {
+	edits         []textChange
 	caret, anchor int
+}
+
+// textChange is an edit: the runes at At, Old, replaced by New.
+type textChange struct {
+	At       int
+	Old, New []rune
 }
 
 // editGroup classifies edits: consecutive edits of the same kind (typing
@@ -98,42 +117,68 @@ const (
 
 var graphemes segmenter.Segmenter
 
-// boundaries are the grapheme cluster boundaries: the caret positions.
-func (e *textEdit) boundaries() []int {
-	if e.bounds != nil && e.boundsAt == e.version {
-		return e.bounds
-	}
-	e.bounds = e.bounds[:0]
-	if len(e.text) > 0 {
-		graphemes.Init(e.text)
-		it := graphemes.GraphemeIterator()
-		for it.Next() {
-			e.bounds = append(e.bounds, it.Grapheme().Offset)
-		}
-	}
-	e.bounds = append(e.bounds, len(e.text))
-	e.boundsAt = e.version
-	return e.bounds
-}
+// echoSeed hashes the values reported in TextChanged.
+var echoSeed = maphash.MakeSeed()
 
 // prevBoundary is the caret position before i; nextBoundary the one after.
+// A line's end and the next line's start are a newline apart.
 func (e *textEdit) prevBoundary(i int) int {
-	b := e.boundaries()
-	for k := len(b) - 1; k >= 0; k-- {
-		if b[k] < i {
-			return b[k]
+	if i <= 0 {
+		return 0
+	}
+	i = min(i, len(e.text))
+	k, start := e.lineOf(i)
+	if i == start {
+		return i - 1
+	}
+	b := e.lineBounds(k)
+	for m := len(b) - 1; m >= 0; m-- {
+		if start+b[m] < i {
+			return start + b[m]
 		}
 	}
-	return 0
+	return start
 }
 
 func (e *textEdit) nextBoundary(i int) int {
-	for _, x := range e.boundaries() {
-		if x > i {
-			return x
+	if i >= len(e.text) {
+		return len(e.text)
+	}
+	k, start := e.lineOf(max(i, 0))
+	end := e.lineEnd(start)
+	if i >= end {
+		return i + 1
+	}
+	for _, x := range e.lineBounds(k) {
+		if start+x > i {
+			return start + x
 		}
 	}
-	return len(e.text)
+	return end
+}
+
+// lineBounds are line k's grapheme cluster boundaries, from its start.
+func (e *textEdit) lineBounds(k int) []int {
+	start := e.lineStartOf(k)
+	line := e.text[start:e.lineEnd(start)]
+	key := string(line)
+	if b, ok := e.bounds[key]; ok {
+		return b
+	}
+	var b []int
+	if len(line) > 0 {
+		graphemes.Init(line)
+		it := graphemes.GraphemeIterator()
+		for it.Next() {
+			b = append(b, it.Grapheme().Offset)
+		}
+	}
+	b = append(b, len(line))
+	if e.bounds == nil || len(e.bounds) > 4096 {
+		e.bounds = map[string][]int{}
+	}
+	e.bounds[key] = b
+	return b
 }
 
 // visual is the caret position one step left (dir -1) or right (+1) of i
@@ -152,8 +197,9 @@ func (e *textEdit) visual(i, dir int) int {
 	end := e.lineEnd(start)
 	_, x := e.pos(i)
 	best, bestD := -1, float32(math.Inf(1))
-	for _, j := range e.boundaries() {
-		if j < start || j > end || j == i {
+	for _, b := range e.lineBounds(k) {
+		j := start + b
+		if j == i {
 			continue
 		}
 		xj := e.colX(k, e.dispIndex(j)-e.dispIndex(start))
@@ -186,11 +232,10 @@ func (e *textEdit) visual(i, dir int) int {
 
 // lineHasRTL reports whether display line k has right-to-left text.
 func (e *textEdit) lineHasRTL(k int) bool {
-	b := e.layout()
-	if k >= len(b.Lines) {
+	if k >= e.lineCount() {
 		return false
 	}
-	l := b.Lines[k]
+	l := e.line(k)
 	for i := range l.Runes {
 		if l.RTL(i) {
 			return true
@@ -215,22 +260,67 @@ func (e *textEdit) snap(i int) int {
 	return e.prevBoundary(i + 1)
 }
 
-// layout is the shaped text as shown (with any preedit at the caret),
-// reshaped after edits.
-func (e *textEdit) layout() *text.Block {
-	if e.block == nil || e.blockAt != e.version {
-		e.block = e.shape(e.display())
-		e.blockAt = e.version
-	}
-	return e.block
+// lineCount is how many lines the text has.
+func (e *textEdit) lineCount() int { return len(e.lineStarts()) }
+
+// line is display line k shaped: the text's line, with any preedit at
+// the caret.
+func (e *textEdit) line(k int) *text.Line {
+	return e.shape(e.dispLine(k)).Lines[0]
 }
 
-// display is the text with the preedit inserted at the caret.
-func (e *textEdit) display() string {
-	if len(e.preedit) == 0 {
-		return string(e.text)
+// dispLine is line k as shown: with the preedit, if the caret is on it.
+func (e *textEdit) dispLine(k int) string {
+	start := e.lineStartOf(k)
+	end := e.lineEnd(start)
+	if len(e.preedit) > 0 && e.caret >= start && e.caret <= end {
+		return string(e.text[start:e.caret]) + string(e.preedit) + string(e.text[e.caret:end])
 	}
-	return string(e.text[:e.caret]) + string(e.preedit) + string(e.text[e.caret:])
+	return string(e.text[start:end])
+}
+
+// caretLine is the line the caret is on.
+func (e *textEdit) caretLine() int {
+	k, _ := e.lineOf(e.caret)
+	return k
+}
+
+// lineH is the height of a line: the font's, for every line.
+func (e *textEdit) lineH() float32 { return e.shape(" ").LineHeight }
+
+// width is the widest line's width, found by shaping the line longest
+// in columns (exact in a monospaced font) and the caret's.
+func (e *textEdit) width() float32 {
+	if e.widestAt != e.version || e.widest == 0 {
+		long, cols := 0, -1
+		k, c, tabs := 0, 0, e.tabs()
+		for _, r := range e.text {
+			switch r {
+			case '\n':
+				if c > cols {
+					long, cols = k, c
+				}
+				k, c = k+1, 0
+			case '\t':
+				c += tabs - c%tabs
+			default:
+				c++
+			}
+		}
+		if c > cols {
+			long = k
+		}
+		e.widest, e.widestAt = e.line(long).Width, e.version
+	}
+	k, _ := e.lineOf(e.caret)
+	return max(e.widest, e.line(k).Width)
+}
+
+// summary is the text's extent as a Block without lines: its line height,
+// width and height.
+func (e *textEdit) summary() *text.Block {
+	lh := e.lineH()
+	return &text.Block{LineHeight: lh, Width: e.width(), Height: lh * float32(e.lineCount())}
 }
 
 // dispIndex maps a rune offset in the text to one in display().
@@ -256,11 +346,10 @@ func (e *textEdit) textIndex(j int) int {
 
 // colX is the x of display column col on line k.
 func (e *textEdit) colX(k, col int) float32 {
-	b := e.layout()
-	if k >= len(b.Lines) {
+	if k >= e.lineCount() {
 		return 0
 	}
-	return b.Lines[k].CaretX(col)
+	return e.line(k).CaretX(col)
 }
 
 // caretPos is where the caret is drawn: inside the preedit while
@@ -318,9 +407,8 @@ func (e *textEdit) deleteAround(before, after int) bool {
 		return false
 	}
 	e.checkpoint(groupOther)
-	e.text = append(e.text[:from], e.text[to:]...)
+	e.replace(from, to, nil)
 	e.caret, e.anchor = from, from
-	e.mutated()
 	return true
 }
 
@@ -350,40 +438,42 @@ func (e *textEdit) surrounding() (string, int, int) {
 // pos is the line and x (from the line's start) of the caret before rune
 // i of the text.
 
+// lineStarts are the lines' first runes.
+func (e *textEdit) lineStarts() []int {
+	if e.starts == nil || e.startsAt != e.version {
+		e.starts = append(e.starts[:0], 0)
+		for i, r := range e.text {
+			if r == '\n' {
+				e.starts = append(e.starts, i+1)
+			}
+		}
+		e.startsAt = e.version
+	}
+	return e.starts
+}
+
 // lineOf is the line holding rune offset i, and that line's first rune.
 func (e *textEdit) lineOf(i int) (line, start int) {
-	for k, r := range e.text[:min(i, len(e.text))] {
-		if r == '\n' {
-			line, start = line+1, k+1
-		}
-	}
-	return line, start
+	st := e.lineStarts()
+	k := sort.SearchInts(st, i+1) - 1 // the last start at or before i
+	k = max(0, k)
+	return k, st[k]
 }
 
 // lineEnd is the offset of the end of the line starting at start.
 func (e *textEdit) lineEnd(start int) int {
-	for i := start; i < len(e.text); i++ {
-		if e.text[i] == '\n' {
-			return i
-		}
+	st := e.lineStarts()
+	k := sort.SearchInts(st, start+1) // the next line's
+	if k < len(st) {
+		return st[k] - 1
 	}
 	return len(e.text)
 }
 
 // lineStartOf is the first rune of line k (clamped to the last line).
 func (e *textEdit) lineStartOf(k int) int {
-	if k <= 0 {
-		return 0
-	}
-	for i, r := range e.text {
-		if r == '\n' {
-			if k--; k == 0 {
-				return i + 1
-			}
-		}
-	}
-	_, start := e.lineOf(len(e.text))
-	return start
+	st := e.lineStarts()
+	return st[max(0, min(k, len(st)-1))]
 }
 
 func (e *textEdit) pos(i int) (line int, x float32) {
@@ -393,10 +483,9 @@ func (e *textEdit) pos(i int) (line int, x float32) {
 
 // at is the caret position nearest x on line k.
 func (e *textEdit) at(k int, x float32) int {
-	b := e.layout()
-	k = max(0, min(k, len(b.Lines)-1))
+	k = max(0, min(k, e.lineCount()-1))
 	start := e.lineStartOf(k)
-	j := e.dispIndex(start) + b.Lines[k].RuneAt(x)
+	j := e.dispIndex(start) + e.line(k).RuneAt(x)
 	return e.snap(min(e.textIndex(j), e.lineEnd(start)))
 }
 
@@ -410,7 +499,7 @@ func (e *textEdit) vertical(dl int, extend bool) {
 	switch {
 	case target < 0:
 		e.moveTo(0, extend)
-	case target >= len(e.layout().Lines):
+	case target >= e.lineCount():
 		e.moveTo(len(e.text), extend)
 	default:
 		e.moveTo(e.at(target, x), extend)
@@ -421,30 +510,32 @@ func (e *textEdit) vertical(dl int, extend bool) {
 // mutated marks the text as changed.
 func (e *textEdit) mutated() { e.version++ }
 
-// checkpoint records the state before an edit of kind g, unless it
+// checkpoint starts an undo step before an edit of kind g, unless it
 // continues the previous edit's group.
 func (e *textEdit) checkpoint(g editGroup) {
 	now := time.Now()
-	if g != groupOther && g == e.group && now.Sub(e.groupAt) < groupTimeout && !e.hasSelection() {
+	if g != groupOther && g == e.group && now.Sub(e.groupAt) < groupTimeout && !e.hasSelection() && e.open {
 		e.groupAt = now
 		return
 	}
 	e.group, e.groupAt = g, now
-	e.undo = append(e.undo, e.state())
+	e.undo = append(e.undo, undoStep{caret: e.caret, anchor: e.anchor})
 	if len(e.undo) > undoMemory {
 		e.undo = e.undo[1:]
 	}
+	e.open = true
 	e.redo = e.redo[:0]
 }
 
-func (e *textEdit) state() editState {
-	return editState{string(e.text), e.caret, e.anchor}
-}
-
-func (e *textEdit) restore(st editState) {
-	e.text = []rune(st.text)
-	e.caret, e.anchor = st.caret, st.anchor
-	e.group = groupNone
+// replace puts with in place of runes from..to, as part of the open undo
+// step (or one of its own).
+func (e *textEdit) replace(from, to int, with []rune) {
+	if !e.open {
+		e.checkpoint(groupOther)
+	}
+	step := &e.undo[len(e.undo)-1]
+	step.edits = append(step.edits, textChange{At: from, Old: slices.Clone(e.text[from:to]), New: slices.Clone(with)})
+	e.text = slices.Replace(e.text, from, to, with...)
 	e.mutated()
 }
 
@@ -453,9 +544,15 @@ func (e *textEdit) undoStep() bool {
 	if len(e.undo) == 0 {
 		return false
 	}
-	e.redo = append(e.redo, e.state())
-	e.restore(e.undo[len(e.undo)-1])
+	st := e.undo[len(e.undo)-1]
 	e.undo = e.undo[:len(e.undo)-1]
+	for i := len(st.edits) - 1; i >= 0; i-- {
+		c := st.edits[i]
+		e.text = slices.Replace(e.text, c.At, c.At+len(c.New), c.Old...)
+	}
+	e.redo = append(e.redo, undoStep{edits: st.edits, caret: e.caret, anchor: e.anchor})
+	e.caret, e.anchor = st.caret, st.anchor
+	e.settled()
 	return true
 }
 
@@ -463,10 +560,22 @@ func (e *textEdit) redoStep() bool {
 	if len(e.redo) == 0 {
 		return false
 	}
-	e.undo = append(e.undo, e.state())
-	e.restore(e.redo[len(e.redo)-1])
+	st := e.redo[len(e.redo)-1]
 	e.redo = e.redo[:len(e.redo)-1]
+	for _, c := range st.edits {
+		e.text = slices.Replace(e.text, c.At, c.At+len(c.Old), c.New...)
+	}
+	e.undo = append(e.undo, undoStep{edits: st.edits, caret: e.caret, anchor: e.anchor})
+	e.caret, e.anchor = st.caret, st.anchor
+	e.settled()
 	return true
+}
+
+// settled ends an undo or redo: the next edit starts its own step.
+func (e *textEdit) settled() {
+	e.caret, e.anchor = max(0, min(e.caret, len(e.text))), max(0, min(e.anchor, len(e.text)))
+	e.group, e.open = groupNone, false
+	e.mutated()
 }
 
 // adopt takes the El's value if the app changed it (rather than echoing
@@ -479,23 +588,29 @@ func (e *textEdit) adopt(v string) {
 	if v == string(e.text) {
 		return
 	}
+	h := maphash.String(echoSeed, v)
 	for _, s := range e.emitted {
-		if s == v {
+		if s == h {
 			return
 		}
 	}
 	e.set(v)
 }
 
-// set replaces the text with the app's value. The app setting the value
-// (clearing an input after submit, say) is an edit like any other, so it
-// can be undone.
+// set replaces the text with the app's value, the caret at its end (a
+// code editor's at its start). The app setting the value (clearing an
+// input after submit, say) is an edit like any other, so it can be
+// undone.
 func (e *textEdit) set(v string) {
 	if len(e.text) > 0 || v != "" {
 		e.checkpoint(groupOther)
+		e.replace(0, len(e.text), []rune(v))
 	}
-	e.text = []rune(v)
 	e.caret, e.anchor = len(e.text), len(e.text)
+	if e.code { // source is read from the top
+		e.caret, e.anchor = 0, 0
+		e.scrollX, e.scrollY = 0, 0
+	}
 	e.emitted = e.emitted[:0]
 	e.group = groupNone
 	e.mutated()
@@ -508,7 +623,7 @@ func (e *textEdit) changed() string {
 		copy(e.emitted, e.emitted[1:])
 		e.emitted = e.emitted[:echoMemory-1]
 	}
-	e.emitted = append(e.emitted, s)
+	e.emitted = append(e.emitted, maphash.String(echoSeed, s))
 	return s
 }
 
@@ -538,9 +653,8 @@ func (e *textEdit) deleteSelection() bool {
 		return false
 	}
 	a, b := e.selection()
-	e.text = append(e.text[:a], e.text[b:]...)
+	e.replace(a, b, nil)
 	e.caret, e.anchor = a, a
-	e.mutated()
 	return true
 }
 
@@ -571,13 +685,10 @@ func (e *textEdit) insert(s string) {
 		g = groupType
 	}
 	e.checkpoint(g)
-	e.deleteSelection()
-	t := make([]rune, 0, len(e.text)+len(rs))
-	t = append(append(append(t, e.text[:e.caret]...), rs...), e.text[e.caret:]...)
-	e.text = t
-	e.caret += len(rs)
+	a, b := e.selection()
+	e.replace(a, b, rs)
+	e.caret = a + len(rs)
 	e.anchor = e.caret
-	e.mutated()
 }
 
 func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
@@ -646,9 +757,8 @@ func (e *textEdit) backspace(word bool) bool {
 	if word {
 		from = e.wordLeft(e.caret)
 	}
-	e.text = append(e.text[:from], e.text[e.caret:]...)
+	e.replace(from, e.caret, nil)
 	e.caret, e.anchor = from, from
-	e.mutated()
 	return true
 }
 
@@ -665,8 +775,7 @@ func (e *textEdit) deleteForward(word bool) bool {
 	if word {
 		to = e.wordRight(e.caret)
 	}
-	e.text = append(e.text[:e.caret], e.text[to:]...)
-	e.mutated()
+	e.replace(e.caret, to, nil)
 	return true
 }
 
@@ -860,7 +969,7 @@ const (
 func (e *textEdit) pageLines() int {
 	lh := float32(0)
 	if e.shape != nil {
-		lh = e.layout().LineHeight
+		lh = e.lineH()
 	}
 	if lh <= 0 || e.viewH <= 0 {
 		return 10
@@ -988,14 +1097,13 @@ func (e *textEdit) indentKey(out bool) {
 	ins := []rune(unit)
 	for i := len(edits) - 1; i >= 0; i-- {
 		d := edits[i]
-		t := append([]rune{}, e.text[:d.at]...)
 		if d.ins > 0 {
-			t = append(t, ins...)
+			e.replace(d.at, d.at+d.del, ins)
+		} else {
+			e.replace(d.at, d.at+d.del, nil)
 		}
-		e.text = append(t, e.text[d.at+d.del:]...)
 	}
 	e.caret, e.anchor = caret, anchor
-	e.mutated()
 }
 
 func (e *textEdit) tabs() int { return max(1, e.tabWidth) }
@@ -1047,9 +1155,8 @@ func (e *textEdit) backspaceIndent() bool {
 		n = len(unit)
 	}
 	e.checkpoint(groupDelete)
-	e.text = append(e.text[:e.caret-n], e.text[e.caret:]...)
+	e.replace(e.caret-n, e.caret, nil)
 	e.caret -= n
 	e.anchor = e.caret
-	e.mutated()
 	return true
 }
