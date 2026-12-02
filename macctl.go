@@ -97,21 +97,11 @@ func macRadio(t *Theme, on bool) *El {
 // accent on, a white knob that slides.
 func macSwitch(t *Theme, on bool) *El {
 	const w, h, knob, pad = 38, 22, 20, 1
-	off, knobC := black.WithAlpha(0.09), white
-	if !t.IsLight() {
-		off, knobC = white.WithAlpha(0.11), Hex("#e8e8e8")
-	}
-	track, x := off, float32(0)
+	track, x := macMid(t), float32(0)
 	if on {
 		track, x = t.Accent, w-knob-2*pad
 	}
-	ring := black.WithAlpha(0.18)
-	if !t.IsLight() {
-		ring = black.WithAlpha(0.3)
-	}
-	k := Col().W(Px(knob)).H(Px(knob)).Radius(knob/2).Bg(knobC).Border(0.5, ring).
-		Shadow(Shadow{Y: 1, Blur: 3, Color: black.WithAlpha(0.22)}).
-		Translate(x, 0).Transition(200 * time.Millisecond).widget("switch-knob")
+	k := macKnob(t, knob, knob).Translate(x, 0).Transition(200 * time.Millisecond).widget("switch-knob")
 	return Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding(pad).Align(Center).
 		Bg(track).Transition(200 * time.Millisecond).widget("switch-track")
 }
@@ -216,4 +206,31 @@ func macSegmented(t *Theme, id string, segs *El, n, at int, slot float32, glide 
 	segs.H(Px(22))
 	return Stack(lines, hi, segs).Key(id).Radius(t.ControlRadius).
 		Bg(macFill(t)).Border(0.5, macFill(t)).Shrink(0).Self(Start).widget("segmented")
+}
+
+// macMid and macStrong are macOS's stronger fills: a progress bar's track,
+// a slider's.
+func macMid(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.09)
+	}
+	return white.WithAlpha(0.11)
+}
+
+func macStrong(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.14)
+	}
+	return white.WithAlpha(0.18)
+}
+
+// macKnob is a switch's or slider's knob: white (light grey in the dark),
+// a hairline and a soft shadow, w×h with round ends.
+func macKnob(t *Theme, w, h float32) *El {
+	c, ring := white, black.WithAlpha(0.18)
+	if !t.IsLight() {
+		c, ring = Hex("#e8e8e8"), black.WithAlpha(0.3)
+	}
+	return Col().W(Px(w)).H(Px(h)).Shrink(0).Radius(h/2).Bg(c).Border(0.5, ring).
+		Shadow(Shadow{Y: 1, Blur: 3, Color: black.WithAlpha(0.22)})
 }

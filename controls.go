@@ -249,16 +249,25 @@ func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
 	if hi > lo {
 		f = float32(max(0, min((value-lo)/(hi-lo), 1)))
 	}
-	fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(t.Border).Radius(2)).
-		H(Px(4)).Margin(0, knob/2).widget("slider-track")
-	thumb := Row(Col().Grow(f).Basis(Px(0)), Col().W(Px(knob)).H(Px(knob)).Shrink(0).Radius(knob/2).Bg(Hex("#ffffff")).
-		Border(3, t.Accent).Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).widget("slider-knob"),
-		Col().Grow(1-f).Basis(Px(0))).Align(Center)
+	mac := t.spec().mac
+	rest := t.Border
+	k := Col().W(Px(knob)).H(Px(knob)).Shrink(0).Radius(knob/2).Bg(Hex("#ffffff")).
+		Border(3, t.Accent).Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).widget("slider-knob")
+	if mac {
+		rest, k = macStrong(t), macKnob(t, 20, 20).FocusShownIn(t.focusRing).widget("slider-knob")
+	}
+	kw := k.style.Width.v
+	fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(rest).Radius(2)).
+		H(Px(4)).Margin(0, kw/2).widget("slider-track")
+	thumb := Row(Col().Grow(f).Basis(Px(0)), k, Col().Grow(1-f).Basis(Px(0))).Align(Center)
 	s := Row(Stack(Col(fill).Justify(Center), thumb).Grow(1)).ID(id).Focusable().W(Px(200)).H(Px(22)).Shrink(0).Cursor(CursorPointer).
 		Radius(t.ControlRadius).
 		FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.12) })
+	if mac {
+		s.Cursor(CursorDefault).focusVis = nil // the knob rings
+	}
 	s.role = roleSlider
-	s.num = &numSpec{value: value, lo: lo, hi: hi, step: step, inset: knob / 2}
+	s.num = &numSpec{value: value, lo: lo, hi: hi, step: step, inset: kw / 2}
 	return s.widget("slider")
 }
 
@@ -355,6 +364,11 @@ func (s *numSpec) parse(text string) (float64, bool) {
 // ProgressBar is a thin bar filled to frac (0..1).
 func ProgressBar(t *Theme, frac float64) *El {
 	f := float32(max(0, min(frac, 1)))
+	if t.spec().mac { // 6px, a fainter track
+		return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(3).Transition(t.Transition),
+			Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
+			H(Px(6)).Bg(macMid(t)).Radius(3).Clip().widget("progress")
+	}
 	return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(2).Transition(t.Transition),
 		Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
 		H(Px(4)).Bg(t.Border).Radius(2).Clip().widget("progress")
