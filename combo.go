@@ -59,7 +59,7 @@ func comboMenu(e *El, text string) *El {
 		rows = append(rows, r)
 	}
 	list := ListView(t, comboList(e.id), "", rows...).MaxH(Px(280)).Border(0, Transparent).
-		Focused(func(s *Style) { s.BorderColor = Transparent })
+		Focused(unringed)
 	list.focusable, list.listFor, list.comboOf = false, e.id, e.id
 	w := float32(220)
 	if d := e.style.Width; d.kind == layout.DimLength && d.v > w {

@@ -74,7 +74,7 @@ type tokenSpec struct {
 func TokenInput(t *Theme, id string, tokens []string, text, placeholder string) *El {
 	spec := &tokenSpec{id: id, tokens: tokens}
 	box := Row().ID(id).Wrap().Gap(4).Align(Center).Padding(3, 4).MinH(Px(32)).
-		Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).Transition(t.Transition)
+		Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).Transition(t.Transition).FocusWithin(t.focusRing)
 	for i, tok := range tokens {
 		c := Chip(t, ChipSpec{ID: id + "\x00" + strconv.Itoa(i), Label: tok, Removable: true}).Key("tok." + tok)
 		x := c.kids[len(c.kids)-1]
@@ -87,7 +87,7 @@ func TokenInput(t *Theme, id string, tokens []string, text, placeholder string) 
 	}
 	field := TextInput(t, id+".text", text).Key("field").Placeholder(placeholder).W(Px(60)).Grow(1).
 		Bg(Transparent).Border(0, Transparent).Padding(3, 4).
-		Focused(func(s *Style) { s.BorderColor = Transparent })
+		Focused(unringed)
 	field.tokens = spec
 	box.Kids(field)
 	return box.widget("token-input")

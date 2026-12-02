@@ -167,6 +167,14 @@ func (t *Theme) focusRing(s *Style) {
 	s.Shadows = append(s.Shadows[:len(s.Shadows):len(s.Shadows)], Shadow{Spread: 3, Color: t.Accent.WithAlpha(0.45)})
 }
 
+// unringed takes focusRing away again, for a field inside another box
+// (which shows the focus, or needn't): with no background of its own, a
+// ring's shadow showed through it as a fill.
+func unringed(s *Style) {
+	s.BorderColor = Transparent
+	s.Shadows = nil
+}
+
 // fill is a filled look's tint for a control's background: the text's
 // color, faint (a bit more under the pointer, more pressed).
 func (t *Theme) fill(amount float32) Color { return t.Text.WithAlpha(amount) }

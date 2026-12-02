@@ -41,6 +41,7 @@ type El struct {
 	hover                            []func(*Style)
 	active                           []func(*Style)
 	focus                            []func(*Style)
+	focusIn                          []func(*Style) // FocusWithin's
 	enter                            []func(*Style)
 	exit                             []func(*Style)
 	// groupHover styles apply while the nearest HoverGroup around the
@@ -277,6 +278,10 @@ func (e *El) Active(f func(*Style)) *El { e.active = append(e.active, f); return
 
 // Focused applies f to the style while the element has keyboard focus.
 func (e *El) Focused(f func(*Style)) *El { e.focus = append(e.focus, f); return e }
+
+// FocusWithin styles the element while it or anything in it has the
+// keyboard focus: a box around a borderless field shows the focus there.
+func (e *El) FocusWithin(f func(*Style)) *El { e.focusIn = append(e.focusIn, f); return e }
 
 // Enter applies f to the style the element starts from when it first
 // appears; with a Transition, it animates from there to its normal style.

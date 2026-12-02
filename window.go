@@ -656,6 +656,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	}
 	ctx.rootIn = inherited{fg: w.theme.Text, font: uiFont, size: w.theme.FontSize}
 	if w.styleDirty {
+		w.tree.markFocusIn(w.focus)
 		w.tree.restyle(ctx, ctx.rootIn)
 	}
 	// Transitions step before layout, so animated sizes are laid out in

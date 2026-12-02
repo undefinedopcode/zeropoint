@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -118,5 +119,37 @@ func TestLookTheme(t *testing.T) {
 	}
 	if LookZeropoint.Theme(true) != DarkTheme {
 		t.Fatal("zeropoint's dark isn't DarkTheme")
+	}
+}
+
+// A field inside a box (the filter's, a palette's) shows no ring of its
+// own, whose shadow showed through it as a fill in a ringed look; the
+// box shows the focus instead.
+func TestFocusWithinRing(t *testing.T) {
+	th := LookMac.Theme(true)
+	root := func() *El {
+		return Col(FilterField(&th, &FilterState{ID: "f", Open: true}, "Filter"), TextInput(&th, "other", ""))
+	}
+	h := newHarness(t, root())
+	field := h.w.byID("f")
+	var box *node
+	h.w.tree.walk(func(n *node) bool {
+		if slices.Contains(n.kids, field) {
+			box = n
+		}
+		return true
+	})
+	h.w.setFocus(field)
+	h.show(root())
+	if len(field.style.Shadows) != 0 {
+		t.Fatalf("the field has a ring: %+v", field.style.Shadows)
+	}
+	if box == nil || len(box.style.Shadows) == 0 {
+		t.Fatal("the box shows no focus")
+	}
+	h.w.setFocus(h.w.byID("other"))
+	h.show(root())
+	if len(box.style.Shadows) != 0 {
+		t.Fatal("the box kept the ring")
 	}
 }

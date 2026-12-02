@@ -53,7 +53,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 	const d = 140 * time.Millisecond
 	field := TextInput(t, id+".query", p.Query).Placeholder(p.Placeholder).W(Px(100)).Grow(1).
 		Bg(Transparent).Border(0, Transparent).Padding(4, 2).Size(t.FontSize + 3).
-		Focused(func(s *Style) { s.BorderColor = Transparent }).AutoFocus()
+		Focused(unringed).AutoFocus()
 	field.listFor = id
 	if slices.ContainsFunc(p.Items, func(it PaletteItem) bool { return it.Recording }) {
 		field.ReadOnly(true) // the keys are for the shortcut
@@ -108,7 +108,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 	}
 	if len(rows) > 0 {
 		list := ListView(t, id, p.Selected, rows...).Padding(4).MaxH(Px(360)).Border(0, Transparent).
-			Focused(func(s *Style) { s.BorderColor = Transparent })
+			Focused(unringed)
 		list.focusable, list.listFor = false, id+".query"
 		panel.Kids(Col().H(Px(1)).Bg(t.Border), list)
 	} else if p.Empty != "" {

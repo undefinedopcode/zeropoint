@@ -243,7 +243,7 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 	spec := &numSpec{value: value, lo: lo, hi: hi, step: step}
 	in := TextInput(t, id, spec.format(value)).W(Px(70)).Grow(1).
 		Bg(Transparent).Border(0, Transparent).Padding(5, 4, 5, 8).
-		Focused(func(s *Style) { s.BorderColor = Transparent }).widget("number-field")
+		Focused(unringed).widget("number-field")
 	in.num = spec
 	btn := func(dir int, ic *IconImage) *El {
 		b := Row(Icon(ic, 12)).ID(id + "\x00" + strconv.Itoa(dir)).W(Px(18)).Grow(1).Justify(Center).Align(Center).
@@ -255,7 +255,7 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 	}
 	steps := Col(btn(1, IconChevronUp), btn(-1, IconChevronDown)).Shrink(0)
 	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Sunken()).
-		Border(1, t.Border).Transition(t.Transition).Clip()
+		Border(1, t.Border).Transition(t.Transition).FocusWithin(t.focusRing).Clip()
 	e.numField, e.theme = in, t
 	return e.widget("number-input")
 }

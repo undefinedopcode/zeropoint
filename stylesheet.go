@@ -942,6 +942,7 @@ func (n *node) cascade(matched []*compiledRule) Style {
 	apply(e.hover, e.baseHover, len(e.hover), n.hovered)
 	apply(e.active, e.baseActive, len(e.active), n.active)
 	apply(e.focus, e.baseFocus, len(e.focus), n.focused)
+	apply(e.focusIn, 0, len(e.focusIn), n.focusIn)
 	return s
 }
 

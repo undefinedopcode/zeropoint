@@ -38,6 +38,7 @@ type node struct {
 	fx, fy floatAnim
 
 	hovered, active, focused bool
+	focusIn                  bool // it or one of its own has the focus (markFocusIn)
 
 	style Style       // effective: base + hover/active/focus, inherited text props
 	block *text.Block // shaped text, for text and input nodes
@@ -179,6 +180,20 @@ func reconcile(old *node, e *El) *node {
 
 // walk calls f on n and its descendants in tree order until f returns
 // false for a node (whose children are then skipped).
+// markFocusIn sets focusIn on focus and the nodes it's in, and clears it
+// elsewhere; it reports whether focus is in n.
+func (n *node) markFocusIn(focus *node) bool {
+	in := n == focus
+	for _, k := range n.kids {
+		in = k.markFocusIn(focus) || in
+	}
+	if n.pop != nil {
+		in = n.pop.markFocusIn(focus) || in
+	}
+	n.focusIn = in && focus != nil
+	return n.focusIn
+}
+
 func (n *node) walk(f func(*node) bool) {
 	if !f(n) {
 		return
@@ -351,6 +366,11 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 			for _, f := range n.el.focus {
 				f(&s)
 			}
+		}
+	}
+	if n.focusIn {
+		for _, f := range n.el.focusIn {
+			f(&s)
 		}
 	}
 	group := in.group

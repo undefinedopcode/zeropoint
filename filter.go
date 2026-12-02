@@ -73,13 +73,13 @@ func FilterField(t *Theme, f *FilterState, placeholder string) *El {
 	}
 	field := TextInput(t, f.ID, f.Query).Placeholder(placeholder).AutoFocus().W(Px(40)).Grow(1).
 		Bg(Transparent).Border(0, Transparent).Padding(3, 2).
-		Focused(func(s *Style) { s.BorderColor = Transparent })
+		Focused(unringed)
 	box := Row(
 		Icon(IconSearch, 13).Fg(t.TextDim).Shrink(0),
 		field,
 		IconButton(t, f.ID+".clear", IconClose).Size(11).W(Px(20)).H(Px(20)).Shrink(0).Tooltip("Clear (Escape)"),
 	).Key(f.ID+".box").Gap(4).Align(Center).H(Px(28)).Padding(0, 4, 0, 8).Grow(100).Shrink(1).MinW(Px(0)).
-		Bg(t.Surface).Border(1, t.Border).Radius(t.ControlRadius).LayoutTransition(d)
+		Bg(t.Surface).Border(1, t.Border).Radius(t.ControlRadius).FocusWithin(t.focusRing).LayoutTransition(d)
 	box.cancel = f.ID + ".clear"
 	return box.widget("filter", "filter-open")
 }
