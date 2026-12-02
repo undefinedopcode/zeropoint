@@ -96,7 +96,9 @@ type Shadow struct {
 	Opacity float32
 	Clip    Clip
 	// Inset: drawn inside Box (corner radius BoxRadius), where Rect, the
-	// box offset and shrunk, doesn't cover it.
+	// box offset and shrunk, doesn't cover it. Otherwise, with a Box, it's
+	// not drawn inside the box (CSS's box-shadow: a translucent box
+	// doesn't show its shadow through it).
 	Inset     bool
 	Box       Rect
 	BoxRadius float32

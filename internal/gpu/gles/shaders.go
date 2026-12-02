@@ -134,7 +134,7 @@ void main() {
 const shadowVert = shaderCommon + `
 layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aColor;
-layout(location = 2) in vec4 aParams; // radius, sigma, clip radius, inset box radius + 1
+layout(location = 2) in vec4 aParams; // radius, sigma, clip radius, ±(box radius + 1): inset +, outer -
 layout(location = 3) in vec4 aClip;
 layout(location = 4) in vec4 aBox; // inset: the box it's inside
 
@@ -191,11 +191,13 @@ void main() {
 		v += shadowX(p.x, p.y - y, sigma, r, half_) * gaussian(y, sigma) * step_;
 		y += step_;
 	}
-	if (vParams.w > 0.5) {
-		// Inset: the box where the hole (vRect, blurred) isn't.
+	if (abs(vParams.w) > 0.5) {
 		vec2 bh = vBox.zw * 0.5;
-		float bd = sdRoundBox(vPos - vBox.xy - bh, bh, min(vParams.w - 1.0, min(bh.x, bh.y)));
-		v = (1.0 - v) * clamp(0.5 - bd, 0.0, 1.0);
+		float bd = sdRoundBox(vPos - vBox.xy - bh, bh, min(abs(vParams.w) - 1.0, min(bh.x, bh.y)));
+		float inBox = clamp(0.5 - bd, 0.0, 1.0);
+		// Inset: the box where the hole (vRect, blurred) isn't; outer:
+		// only outside the box.
+		v = vParams.w > 0.0 ? (1.0 - v) * inBox : v * (1.0 - inBox);
 	}
 	fragColor = vColor * v * clipAlpha(vPos, vClip, vParams.z);
 }

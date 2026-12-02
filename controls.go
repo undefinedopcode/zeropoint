@@ -266,7 +266,7 @@ func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
 func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 	spec := &numSpec{value: value, lo: lo, hi: hi, step: step}
 	in := TextInput(t, id, spec.format(value)).W(Px(70)).Grow(1).
-		Bg(Transparent).Border(0, Transparent).Padding(5, 4, 5, 8).
+		bare().Padding(5, 4, 5, 8).
 		Focused(unringed).widget("number-field")
 	in.num = spec
 	btn := func(dir int, ic *IconImage) *El {
@@ -280,6 +280,9 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 	steps := Col(btn(1, IconChevronUp), btn(-1, IconChevronDown)).Shrink(0)
 	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Sunken()).
 		Border(1, t.Border).Transition(t.Transition).FocusWithin(t.focusRing).Clip()
+	if t.spec().mac {
+		macFieldBox(t, e)
+	}
 	e.numField, e.theme = in, t
 	return e.widget("number-input")
 }

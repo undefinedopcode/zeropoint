@@ -115,7 +115,7 @@ var lookSpecs = [...]lookSpec{
 	LookMac: {
 		radius: 10, controlRadius: 6, titleH: 32, titleCenter: true, win: winTraffic, winGap: 8,
 		buttons:   &ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}},
-		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{5, 8}, ring: true, mac: true,
+		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{3, 6}, ring: true, mac: true,
 		check: 15, checkRadius: 4, switchW: 38, switchH: 22, knob: 20,
 	},
 	LookWindows: {

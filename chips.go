@@ -86,10 +86,13 @@ func TokenInput(t *Theme, id string, tokens []string, text, placeholder string) 
 		placeholder = ""
 	}
 	field := TextInput(t, id+".text", text).Key("field").Placeholder(placeholder).W(Px(60)).Grow(1).
-		Bg(Transparent).Border(0, Transparent).Padding(3, 4).
+		bare().Padding(3, 4).
 		Focused(unringed)
 	field.tokens = spec
 	box.Kids(field)
+	if t.spec().mac {
+		macFieldBox(t, box)
+	}
 	return box.widget("token-input")
 }
 

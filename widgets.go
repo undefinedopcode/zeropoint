@@ -199,12 +199,17 @@ func TextInput(t *Theme, id, value string) *El {
 	e := Row().ID(id).Focusable().W(Px(220)).
 		Padding(sp.fieldPad[0], sp.fieldPad[1]).Radius(t.ControlRadius).Bg(t.Sunken()).Border(1, t.Border).
 		Cursor(CursorText).Transition(t.Transition)
-	if sp.filled {
+	switch {
+	case sp.mac:
+		macField(t, &e.style)
+		e.Radius(t.ControlRadius - 1).Focused(func(s *Style) { macFieldFocus(t, s) })
+	case sp.filled:
 		e.Bg(t.fill(0.08)).Border(1, Transparent)
-	} else {
+		e.Focused(t.focusRing)
+	default:
 		e.Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.15) })
+		e.Focused(t.focusRing)
 	}
-	e.Focused(t.focusRing)
 	e.role = roleInput
 	e.value = value
 	return e.widget("input")

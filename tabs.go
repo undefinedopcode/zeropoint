@@ -44,7 +44,7 @@ func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 	}
 	sc := Scroll(row).ScrollAxes(true, false).EdgeFade(28, bg).Grow(1).Basis(Px(0)).MinW(Px(0))
 	sc.kids[0].W(Pct(100)).MinW(Px(float32(len(tabs))*(tabMinW+tabGap)-tabGap)).Justify(Center).Padding(4, 0)
-	all := Select(t, id+".all", opts, active).MinW(Px(0)).Padding(0).Bg(Transparent).Border(0, Transparent).
+	all := Select(t, id+".all", opts, active).MinW(Px(0)).Padding(0).bare().
 		W(Px(28)).H(Px(26)).Justify(Center).
 		Hover(func(s *Style) { s.Background = t.Hover })
 	all.kids = []*El{Icon(IconChevronDown, 14).Fg(t.TextDim)}

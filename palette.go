@@ -52,7 +52,7 @@ type PaletteSpec struct {
 func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 	const d = 140 * time.Millisecond
 	field := TextInput(t, id+".query", p.Query).Placeholder(p.Placeholder).W(Px(100)).Grow(1).
-		Bg(Transparent).Border(0, Transparent).Padding(4, 2).Size(t.FontSize + 3).
+		bare().Padding(4, 2).Size(t.FontSize + 3).
 		Focused(unringed).AutoFocus()
 	field.listFor = id
 	if slices.ContainsFunc(p.Items, func(it PaletteItem) bool { return it.Recording }) {

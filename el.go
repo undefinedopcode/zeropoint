@@ -525,3 +525,11 @@ func (e *El) CrossfadeOn(trigger string, d time.Duration) *El {
 }
 
 func (e *El) Shadow(s Shadow) *El { e.style.Shadows = append(e.style.Shadows, s); return e }
+
+// bare takes away a field's box (its background, border and shadows), for
+// a field inside another box that draws one.
+func (e *El) bare() *El {
+	e.style.Background, e.style.BorderWidth, e.style.BorderColor = Transparent, 0, Transparent
+	e.style.Shadows, e.style.BgGradient = nil, false
+	return e
+}

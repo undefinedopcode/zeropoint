@@ -669,9 +669,12 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		c := p.Color.Premul(p.Opacity)
 		s = append(s, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
 		s = append(s, c[:]...)
-		inset := float32(0) // the box's radius plus one, if inset
-		if p.Inset {
+		inset := float32(0) // the box's radius plus one: inside it if inset, else outside
+		switch {
+		case p.Inset:
 			inset = p.BoxRadius + 1
+		case !p.Box.Empty():
+			inset = -(p.BoxRadius + 1)
 		}
 		s = append(s, p.Radius, p.Sigma, p.Clip.Radius, inset)
 		s = append(s, clipVec(p.Clip)...)

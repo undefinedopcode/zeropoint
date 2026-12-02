@@ -828,6 +828,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 			Color:   sh.Color.r(),
 			Sigma:   sh.Blur * sc / 2,
 			Opacity: op,
+			Box:     r, BoxRadius: max(radii[0], radii[1]), // not under the box
 		})
 	}
 	bw := s.BorderWidth * sc

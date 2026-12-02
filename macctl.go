@@ -115,3 +115,48 @@ func macSwitch(t *Theme, on bool) *El {
 	return Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding(pad).Align(Center).
 		Bg(track).Transition(200 * time.Millisecond).widget("switch-track")
 }
+
+// macField is a macOS text field: white (faint white in the dark), a
+// hairline edge and a faint shadow inside at the top.
+func macField(t *Theme, s *Style) {
+	if t.IsLight() {
+		s.Background, s.BorderColor = white, black.WithAlpha(0.24)
+		s.Shadows = []Shadow{{Y: 0.5, Blur: 1, Color: black.WithAlpha(0.05), Inset: true}}
+	} else {
+		s.Background, s.BorderColor = white.WithAlpha(0.05), white.WithAlpha(0.16)
+		s.Shadows = []Shadow{{Y: 0.5, Blur: 1, Color: black.WithAlpha(0.2), Inset: true}}
+	}
+	s.BorderWidth = 0.5
+}
+
+// macFieldFocus is a focused field: an accent edge and the glow.
+func macFieldFocus(t *Theme, s *Style) {
+	s.BorderColor = t.Accent.WithAlpha(0.8)
+	t.focusRing(s)
+}
+
+// macSearch is a macOS search field's box: a faint grey fill, white with
+// the field's ring when focused.
+func macSearch(t *Theme, e *El) *El {
+	fill := black.WithAlpha(0.05)
+	if !t.IsLight() {
+		fill = white.WithAlpha(0.06)
+	}
+	return e.Bg(fill).Border(0.5, fill).
+		FocusWithin(func(s *Style) {
+			if t.IsLight() {
+				s.Background = white
+			} else {
+				s.Background = white.WithAlpha(0.05)
+			}
+			macFieldFocus(t, s)
+		})
+}
+
+// macFieldBox makes e, a box round a bare field (and its buttons), a
+// macOS field, focused while the field is.
+func macFieldBox(t *Theme, e *El) {
+	macField(t, &e.style)
+	e.Radius(t.ControlRadius - 1)
+	e.focusIn = []func(*Style){func(s *Style) { macFieldFocus(t, s) }}
+}
