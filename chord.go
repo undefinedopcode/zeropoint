@@ -52,6 +52,25 @@ func macChord(chord string) string {
 	return b.String()
 }
 
+// chordText is a chord's label (as ChordLabel wrote it) as an element:
+// its text, with any ⇧ drawn as IconShift, which reads better than the
+// fonts' thin arrow.
+func chordText(label string, size float32, fg Color) *El {
+	if !strings.ContainsRune(label, '⇧') {
+		return Text(label).Size(size).Fg(fg)
+	}
+	row := Row().Align(Center).Shrink(0)
+	for i, part := range strings.Split(label, "⇧") {
+		if i > 0 {
+			row.Kids(Icon(IconShift, size*1.1).Fg(fg))
+		}
+		if part != "" {
+			row.Kids(Text(part).Size(size).Fg(fg))
+		}
+	}
+	return row
+}
+
 // isMacModifier: one of the Mac's modifier symbols, a keycap of its own.
 func isMacModifier(r rune) bool { return r == '⌃' || r == '⌥' || r == '⇧' || r == '⌘' }
 

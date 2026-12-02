@@ -108,8 +108,13 @@ func keyName(k Key) string {
 func Kbd(t *Theme, chord string) *El {
 	row := Row().Gap(3).Align(Center).Shrink(0).widget("kbd")
 	keycap := func(p string) {
-		row.Kids(Text(p).Size(t.FontSize-2).Mono().Padding(1, 6).
-			Radius(4).Bg(t.Raise(t.Surface, 0.08)).Border(1, t.Border).widget("keycap"))
+		var cap *El
+		if strings.ContainsRune(p, '⇧') {
+			cap = Row(chordText(p, t.FontSize-2, t.Text)).Align(Center).Justify(Center).MinH(Px(t.FontSize * 1.25))
+		} else {
+			cap = Text(p).Size(t.FontSize - 2).Mono()
+		}
+		row.Kids(cap.Padding(1, 6).Radius(4).Bg(t.Raise(t.Surface, 0.08)).Border(1, t.Border).widget("keycap"))
 	}
 	if macCommand {
 		rest := []rune(ChordLabel(chord))
@@ -141,7 +146,7 @@ func KeyPill(t *Theme, chord string) *El {
 	for i, s := range strokes {
 		strokes[i] = ChordLabel(s)
 	}
-	return Text(strings.Join(strokes, " ")).Size(t.FontSize-2).Fg(t.TextDim).Padding(2, 8).
+	return Row(chordText(strings.Join(strokes, " "), t.FontSize-2, t.TextDim)).Align(Center).Padding(2, 8).
 		Radius(t.FontSize).Bg(t.Text.WithAlpha(0.08)).Shrink(0).widget("key-pill")
 }
 

@@ -84,7 +84,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		}
 		r.Kids(label)
 		if it.Hint != "" {
-			r.Kids(Text(ChordLabel(it.Hint)).Size(t.FontSize - 1).Fg(t.TextDim).Shrink(0))
+			r.Kids(chordText(ChordLabel(it.Hint), t.FontSize-1, t.TextDim).Shrink(0))
 		}
 		switch {
 		case it.Recording:
@@ -148,7 +148,7 @@ func keyHints(t *Theme, s string) *El {
 			continue
 		}
 		key, what, _ := strings.Cut(h, " ")
-		hint := Row(Text(ChordLabel(key)).Size(t.FontSize - 2).Fg(t.Text.Mix(t.TextDim, 0.35))).Gap(5).Align(Center)
+		hint := Row(chordText(ChordLabel(key), t.FontSize-2, t.Text.Mix(t.TextDim, 0.35))).Gap(5).Align(Center)
 		if what = strings.TrimSpace(what); what != "" {
 			hint.Kids(Text(what).Size(t.FontSize - 2).Fg(t.TextDim))
 		}

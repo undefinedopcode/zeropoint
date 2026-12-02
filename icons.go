@@ -52,7 +52,10 @@ func line(d ...string) *IconImage { return MustIcon(PathIcon(24, 2, d...)) }
 
 // Built-in icons: 24×24, 2px strokes.
 var (
-	IconClose        = line("M6 6l12 12M18 6L6 18")
+	IconClose = line("M6 6l12 12M18 6L6 18")
+	// IconShift is the Shift key's hollow arrow, as macOS draws ⇧ (which
+	// fonts draw thin): chords' labels show it in its place.
+	IconShift        = line("M8 20v-7H4l8-9 8 9h-4v7z")
 	IconMenu         = line("M4 7h16M4 12h16M4 17h16")
 	IconPlus         = line("M12 5v14M5 12h14")
 	IconMinus        = line("M5 12h14")

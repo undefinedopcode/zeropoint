@@ -799,7 +799,7 @@ func TestPaletteKeyPills(t *testing.T) {
 	if macCommand {
 		want = []string{"⇧⌘Q", "⌘A X"}
 	}
-	if len(pills) != 2 || pills[0].text != want[0] || pills[1].text != want[1] {
+	if len(pills) != 2 || chordOf(pills[0]) != want[0] || chordOf(pills[1]) != want[1] {
 		t.Fatalf("pills %v", pills)
 	}
 	var texts []string
@@ -861,5 +861,44 @@ func TestRecordKey(t *testing.T) {
 	h.typeText("b")
 	if evs := h.events(); len(only[KeyRecorded](evs)) != 0 || len(only[TextChanged](evs)) != 1 {
 		t.Fatalf("stopped: %+v", evs)
+	}
+}
+
+// chordOf is the chord an element shows: its text, IconShift as ⇧.
+func chordOf(e *El) string {
+	s := e.text
+	if e.icon == IconShift {
+		s = "⇧"
+	}
+	for _, k := range e.kids {
+		s += chordOf(k)
+	}
+	return s
+}
+
+// A ⇧ in a chord is drawn as IconShift, the rest as text.
+func TestChordShiftIcon(t *testing.T) {
+	th := &DarkTheme
+	for _, c := range []string{"⇧⌘T", "⌥⇧↵", "⇧", "Ctrl+Shift+T"} {
+		e := KeyPill(th, c)
+		if got := chordOf(e); got != ChordLabel(c) {
+			t.Errorf("%q shows %q", c, got)
+		}
+		var texts []string
+		var walk func(*El)
+		walk = func(e *El) {
+			if e.text != "" {
+				texts = append(texts, e.text)
+			}
+			for _, k := range e.kids {
+				walk(k)
+			}
+		}
+		walk(e)
+		for _, x := range texts {
+			if strings.ContainsRune(x, '⇧') {
+				t.Errorf("%q: ⇧ as text in %q", c, x)
+			}
+		}
 	}
 }
