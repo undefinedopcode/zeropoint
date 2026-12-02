@@ -12,7 +12,8 @@
 
 enum {
 	CP_EV_CONFIGURE = 1,  // i0,i1 = content size (logical); u0 = serial; u1 = state flags;
-	                      // u2 = zeropoint draws the title bar (cp_window_set_titlebar)
+	                      // u2 = the title bar: 0 the system's, 1 zeropoint's, 2 zeropoint's
+	                      // with the system's buttons in it (cp_window_set_titlebar)
 	CP_EV_CLOSE,
 	CP_EV_FRAME,
 	CP_EV_SCALE,          // d0 = scale
@@ -86,7 +87,12 @@ void cp_window_set_cursor(cp_window *w, int cursor);
 // transparent one; the system still drawing the border, shadow and
 // corners), or the system does. The content keeps its size. A window
 // is configured (CP_EV_CONFIGURE) once this has said which.
-void cp_window_set_titlebar(cp_window *w, int own);
+void cp_window_set_titlebar(cp_window *w, int own); // own: as CP_EV_CONFIGURE's u2
+// The system's buttons in zeropoint's title bar (own 2): their size, and
+// where they go (their top-left, in the content's top-left coordinates),
+// or hidden.
+void cp_window_controls_size(cp_window *w, int *width, int *height);
+void cp_window_place_controls(cp_window *w, int x, int y, int show);
 // The focused text field, for the input method (enabled 0: none): text
 // around the caret, the caret and anchor as byte offsets into it, the
 // caret's rectangle (logical, the view's top-left coordinates), and

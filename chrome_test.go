@@ -200,3 +200,88 @@ func TestTitlebarDecoration(t *testing.T) {
 		t.Fatalf("content %v high", ch)
 	}
 }
+
+// ctlNative is a window with the system's buttons (macOS's traffic
+// lights): 52 by 14, put where it's told.
+type ctlNative struct {
+	*fakeNative
+	placed []([3]int)
+}
+
+func (c *ctlNative) ControlsSize() (int, int) { return 52, 14 }
+func (c *ctlNative) PlaceControls(x, y int, show bool) {
+	s := 0
+	if show {
+		s = 1
+	}
+	c.placed = append(c.placed, [3]int{x, y, s})
+}
+
+// With NativeButtons, zeropoint's title bar leaves room for the system's
+// buttons on the leading side, draws none of its own, and puts them in
+// the room: zeropoint's title bar's, an app's own WindowControls', or
+// nowhere (hidden).
+func TestNativeButtons(t *testing.T) {
+	h := newHarness(t, Col())
+	cn := &ctlNative{fakeNative: h.native}
+	h.w.native = cn
+	h.w.SetNativeButtons(true)
+	h.w.sync()
+	if d := h.native.deco; len(d) != 1 || d[0] != platform.DecorationControls {
+		t.Fatalf("asked for %v", d)
+	}
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationControls, Serial: 2})
+	h.frame()
+	for _, id := range []string{"zeropoint:close", "zeropoint:minimize", "zeropoint:maximize"} {
+		if h.has(id) {
+			t.Fatalf("zeropoint drew %s", id)
+		}
+	}
+	if !h.has("zeropoint:titlebar") || h.w.margin() != 0 || h.w.ServerDecorated() {
+		t.Fatal("not zeropoint's title bar under the system's border")
+	}
+	if b := h.w.ButtonLayout(); len(b.Leading) != 3 || len(b.Trailing) != 0 {
+		t.Fatalf("layout %+v", b)
+	}
+	var room *node
+	h.w.tree.walk(func(n *node) bool {
+		if n.el.winctl != nil && n.el.winctl.side == Leading {
+			room = n
+		}
+		return room == nil
+	})
+	if room == nil || room.abs.W != 52 || room.abs.H != 14 {
+		t.Fatalf("room %+v", room)
+	}
+	th := h.w.theme.TitleHeight()
+	want := [3]int{int(room.abs.X), int((th - 14) / 2), 1}
+	if len(cn.placed) == 0 || cn.placed[len(cn.placed)-1] != want {
+		t.Fatalf("placed %v, want %v", cn.placed, want)
+	}
+
+	// Painted again unchanged: not placed again.
+	n := len(cn.placed)
+	h.w.treeDirty = true
+	h.frame()
+	if len(cn.placed) != n {
+		t.Fatalf("placed again: %v", cn.placed[n:])
+	}
+
+	// An app's own title bar: in its WindowControls, wherever that is.
+	h.show(Col(Row(Col().W(Px(100)).Shrink(0), WindowControls(h.w.theme, Leading)).H(Px(40)).Align(Center), Col().Grow(1)).OwnTitlebar(true))
+	if got := cn.placed[len(cn.placed)-1]; got != [3]int{100 + 6, 13, 1} {
+		t.Fatalf("in the app's title bar: %v", got)
+	}
+	// None: hidden.
+	h.show(Col(Text("no controls")).OwnTitlebar(true))
+	if got := cn.placed[len(cn.placed)-1]; got[2] != 0 {
+		t.Fatalf("not hidden: %v", got)
+	}
+
+	// Back to zeropoint's own buttons.
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationTitlebar, Serial: 3})
+	h.show(Col())
+	if !h.has("zeropoint:close") {
+		t.Fatal("zeropoint's buttons not back")
+	}
+}

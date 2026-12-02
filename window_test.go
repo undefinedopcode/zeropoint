@@ -160,6 +160,7 @@ func (h *harness) paint() {
 	h.w.paintFrame(h.now)
 	h.w.syncPopups()
 	h.w.syncTextInput()
+	h.w.syncControls()
 	h.w.rehover()
 	h.w.flushFocus()
 }

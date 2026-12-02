@@ -175,7 +175,7 @@ func (d *Display) translate(ev *C.cp_event) {
 	case C.CP_EV_CONFIGURE:
 		d.deliver(id, platform.ConfigureEvent{
 			W: int(ev.i0), H: int(ev.i1), Serial: uint32(ev.u0),
-			State: uint32(ev.u1), Decoration: decoration(ev.u2 != 0),
+			State: uint32(ev.u1), Decoration: decoration(int(ev.u2)),
 		})
 	case C.CP_EV_CLOSE:
 		d.deliver(id, platform.CloseEvent{})
@@ -353,14 +353,37 @@ func (w *Window) ActivateToken(token string) {}
 // the window under the system's border and shadow, or the system's.
 // The window's ConfigureEvents say which it has.
 func (w *Window) RequestDecorations(mode int) {
-	C.cp_window_set_titlebar(w.w, cbool(mode != platform.DecorationServer))
+	own := 1
+	switch mode {
+	case platform.DecorationServer:
+		own = 0
+	case platform.DecorationControls:
+		own = 2
+	}
+	C.cp_window_set_titlebar(w.w, C.int(own))
 }
 
-func decoration(own bool) int {
-	if own {
+// decoration is the mode of a CP_EV_CONFIGURE's title bar.
+func decoration(own int) int {
+	switch own {
+	case 1:
 		return platform.DecorationTitlebar
+	case 2:
+		return platform.DecorationControls
 	}
 	return platform.DecorationServer
+}
+
+// ControlsSize is the traffic lights' size (DecorationControls).
+func (w *Window) ControlsSize() (width, height int) {
+	var cw, ch C.int
+	C.cp_window_controls_size(w.w, &cw, &ch)
+	return int(cw), int(ch)
+}
+
+// PlaceControls puts the traffic lights at x, y in the window.
+func (w *Window) PlaceControls(x, y int, show bool) {
+	C.cp_window_place_controls(w.w, C.int(x), C.int(y), cbool(show))
 }
 
 // SetAppMenu: no DBus menus on macOS (SetMenuBar instead).

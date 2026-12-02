@@ -37,6 +37,12 @@ const (
 	// their content under a hidden title bar). Asked for as
 	// DecorationClient.
 	DecorationTitlebar = 3
+	// DecorationControls: the toolkit's title bar, as with
+	// DecorationTitlebar, with the system's window controls (macOS's
+	// traffic lights) in it, where the toolkit leaves room for them
+	// (NativeControls). Asked for, a platform without them gives
+	// DecorationClient.
+	DecorationControls = 4
 )
 
 // ConfigureEvent asks the window to take a size and state. W or H of 0
@@ -195,6 +201,15 @@ type Display interface {
 	// scales (else Frame.IntScale is used).
 	FractionalScaling() bool
 	Close()
+}
+
+// NativeControls is a window whose system window controls sit in the
+// toolkit's title bar (DecorationControls): the toolkit leaves room of
+// ControlsSize and says where it is, in logical surface coordinates
+// (show false: nowhere, they're hidden).
+type NativeControls interface {
+	ControlsSize() (w, h int)
+	PlaceControls(x, y int, show bool)
 }
 
 // LiveDisplay is a display whose windowing system can hold the event

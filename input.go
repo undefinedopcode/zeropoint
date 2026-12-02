@@ -26,6 +26,9 @@ func (w *Window) handle(e platform.Event) {
 		w.state, w.decoration = e.State, e.Decoration
 		w.mu.Lock()
 		w.serverDecorated = e.Decoration == platform.DecorationServer
+		if nc := e.Decoration == platform.DecorationControls; nc != w.nativeControls {
+			w.nativeControls, w.treeDirty = nc, true
+		}
 		w.mu.Unlock()
 		w.serial = e.Serial
 		w.configured, w.needRender, w.styleDirty = true, true, true

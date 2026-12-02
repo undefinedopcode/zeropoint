@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"math"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -102,6 +103,9 @@ func (w *Window) ButtonLayout() ButtonLayout {
 // buttonLayout is the theme's look's order if it has one, else the
 // layout set, or the default (under mu).
 func (w *Window) buttonLayout() ButtonLayout {
+	if w.nativeControls { // the system's, where it puts them
+		return ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}}
+	}
 	if own := lookSpecs[min(int(w.look), len(lookSpecs)-1)].buttons; own != nil {
 		return *own
 	}
@@ -151,6 +155,10 @@ func (w *Window) fillControls(e *El, buttons ButtonLayout) {
 	}
 	if c := e.winctl; c != nil {
 		e.kids = nil
+		if w.decoration == platform.DecorationControls {
+			w.nativeRoom(e, c)
+			return
+		}
 		if w.csd() {
 			for _, b := range buttons.Side(c.side) {
 				e.kids = append(e.kids, w.windowButton(c.theme, b))
@@ -265,4 +273,49 @@ func trafficLight(t *Theme, id string, b WindowButton, active bool) *El {
 		Bg(c).Border(0.5, Hex("#000000").WithAlpha(0.18)).Cursor(CursorPointer).Transition(t.Transition).
 		GroupHover(func(s *Style) { s.Background = trafficColors[b] }).
 		Active(func(s *Style) { s.Background = trafficColors[b].Mix(Hex("#000000"), 0.2) })
+}
+
+// nativeRoom makes a WindowControls element room for the system's
+// buttons (on the leading side; none on the trailing). In full screen
+// the system shows them in a bar of its own: no room.
+func (w *Window) nativeRoom(e *El, c *winControls) {
+	cw, ch := 0, 0
+	if c.side == Leading && w.state&platform.StateFullscreen == 0 {
+		if w.ctlSize == [2]int{} {
+			if nc, ok := w.native.(platform.NativeControls); ok {
+				w.ctlSize[0], w.ctlSize[1] = nc.ControlsSize()
+			}
+		}
+		cw, ch = w.ctlSize[0], w.ctlSize[1]
+	}
+	e.W(Px(float32(cw))).H(Px(float32(ch)))
+	if cw > 0 {
+		e.Margin(0, 6)
+	}
+}
+
+// syncControls puts the system's buttons where the first leading
+// WindowControls laid out (zeropoint's title bar's, or the app's), or
+// hides them if there's none.
+func (w *Window) syncControls() {
+	nc, ok := w.native.(platform.NativeControls)
+	if !ok || w.decoration != platform.DecorationControls || w.state&platform.StateFullscreen != 0 || w.tree == nil {
+		return
+	}
+	var at *node
+	w.tree.walk(func(n *node) bool {
+		if c := n.el.winctl; c != nil && c.side == Leading && n.abs.W > 0 {
+			at = n
+		}
+		return at == nil
+	})
+	want := [3]int{}
+	if at != nil {
+		sc := w.scale
+		want = [3]int{int(math.Round(float64(at.abs.X / sc))), int(math.Round(float64(at.abs.Y / sc))), 1}
+	}
+	if want != w.ctlPlaced {
+		w.ctlPlaced = want
+		nc.PlaceControls(want[0], want[1], want[2] == 1)
+	}
 }

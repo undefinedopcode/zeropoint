@@ -26,7 +26,12 @@ type WindowOptions struct {
 	// and title bar. By default zeropoint draws its own; compositors that
 	// don't support server decorations (GNOME) always get zeropoint's.
 	ServerDecorations bool
-	Theme             *Theme
+	// NativeButtons, with zeropoint's frame, has the system draw the
+	// window's buttons in zeropoint's title bar (macOS's traffic lights),
+	// where its WindowControls would put its own; elsewhere zeropoint
+	// draws its own.
+	NativeButtons bool
+	Theme         *Theme
 	// Maximized opens the window maximized (Width and Height are then the
 	// size it restores to): with WindowState, to open it as it was.
 	Maximized bool
@@ -77,23 +82,29 @@ type Window struct {
 	// (under mu, for ServerDecorated).
 	serverDecorated bool
 	decoDirty       bool
-	buttons         ButtonLayout // SetButtonLayout (under mu); buttonsSet: it was called
-	buttonsSet      bool
-	buttonsDirty    bool
-	attention       bool                // RequestAttention was called
-	captureIDs      []string            // Capture: wanted (under mu)
-	termOps         []termOp            // Copy, Paste: wanted (under mu)
-	menu            globalMenu          // SetGlobalMenu (menubar.go)
-	shortcuts       []Shortcut          // under mu
-	swallowed       uint32              // the key code a shortcut took, until released
-	captured        map[uint32]keyState // keys a capturing terminal sent the app: forwarded back, or not yet
-	capturing       []string            // to read back after the next frame
-	focusWant       string              // Focus: the element wanted (under mu)
-	focusWanted     bool                // under mu
-	focusTo         string              // the Focus to apply after the next reconcile
-	focusPending    bool
-	revealNext      *node // to scroll into view after the next layout
-	closing         bool
+	nativeButtons   bool // SetNativeButtons' (under mu)
+	// nativeControls: the system's buttons are in the title bar, as the
+	// platform last said (under mu, for buttonLayout).
+	nativeControls bool
+	ctlSize        [2]int       // the system buttons' size (logical)
+	ctlPlaced      [3]int       // where they were last put: x, y, shown
+	buttons        ButtonLayout // SetButtonLayout (under mu); buttonsSet: it was called
+	buttonsSet     bool
+	buttonsDirty   bool
+	attention      bool                // RequestAttention was called
+	captureIDs     []string            // Capture: wanted (under mu)
+	termOps        []termOp            // Copy, Paste: wanted (under mu)
+	menu           globalMenu          // SetGlobalMenu (menubar.go)
+	shortcuts      []Shortcut          // under mu
+	swallowed      uint32              // the key code a shortcut took, until released
+	captured       map[uint32]keyState // keys a capturing terminal sent the app: forwarded back, or not yet
+	capturing      []string            // to read back after the next frame
+	focusWant      string              // Focus: the element wanted (under mu)
+	focusWanted    bool                // under mu
+	focusTo        string              // the Focus to apply after the next reconcile
+	focusPending   bool
+	revealNext     *node // to scroll into view after the next layout
+	closing        bool
 
 	// Event loop state.
 	native      platform.Window
@@ -222,6 +233,17 @@ func (w *Window) SetServerDecorations(on bool) {
 	w.app.sys.Wake()
 }
 
+// SetNativeButtons has the system draw the window's buttons in
+// zeropoint's title bar (on: macOS's traffic lights, where its
+// WindowControls would put its own), or zeropoint (off), as the window
+// is: NativeButtons, changed. Platforms without them keep zeropoint's.
+func (w *Window) SetNativeButtons(on bool) {
+	w.mu.Lock()
+	w.nativeButtons, w.decoDirty = on, true
+	w.mu.Unlock()
+	w.app.sys.Wake()
+}
+
 // ServerDecorated reports whether the compositor is drawing the window's
 // frame, as it last said.
 func (w *Window) ServerDecorated() bool {
@@ -230,9 +252,12 @@ func (w *Window) ServerDecorated() bool {
 	return w.serverDecorated
 }
 
-func decoMode(server bool) int {
-	if server {
+func decoMode(server, native bool) int {
+	switch {
+	case server:
 		return platform.DecorationServer
+	case native:
+		return platform.DecorationControls
 	}
 	return platform.DecorationClient
 }
@@ -279,9 +304,9 @@ func (w *Window) open() error {
 	w.width, w.height = int(w.opts.Width), int(w.opts.Height)
 	w.intScale = !disp.FractionalScaling()
 	w.mu.Lock()
-	w.serverDeco, w.decoDirty = w.opts.ServerDecorations, false
+	w.serverDeco, w.nativeButtons, w.decoDirty = w.opts.ServerDecorations, w.opts.NativeButtons, false
 	w.mu.Unlock()
-	nw.RequestDecorations(decoMode(w.opts.ServerDecorations))
+	nw.RequestDecorations(decoMode(w.opts.ServerDecorations, w.opts.NativeButtons))
 	nw.SetTitle(w.title)
 	if w.opts.MinWidth > 0 || w.opts.MinHeight > 0 {
 		nw.SetMinSize(int(w.opts.MinWidth), int(w.opts.MinHeight))
@@ -318,7 +343,7 @@ func (w *Window) sync() bool {
 	w.termOps = nil
 	ss, sheetDirty := w.pendingSheet, w.sheetDirty
 	theme := w.pendingTheme
-	deco, decoDirty := w.serverDeco, w.decoDirty
+	deco, native, decoDirty := w.serverDeco, w.nativeButtons, w.decoDirty
 	w.decoDirty = false
 	if w.buttonsDirty {
 		w.buttonsDirty, w.treeDirty = false, true
@@ -356,7 +381,7 @@ func (w *Window) sync() bool {
 		w.treeDirty = true
 	}
 	if decoDirty {
-		w.native.RequestDecorations(decoMode(deco))
+		w.native.RequestDecorations(decoMode(deco, native))
 	}
 	for _, op := range ops {
 		w.runTermOp(op)
@@ -387,8 +412,14 @@ func (w *Window) csd() bool { return w.decoration != platform.DecorationServer }
 // one whose border and shadow the system draws round zeropoint's title
 // bar).
 func (w *Window) floating() bool {
-	return w.csd() && w.decoration != platform.DecorationTitlebar &&
+	return w.csd() && !w.systemBorder() &&
 		w.state&(platform.StateMaximized|platform.StateFullscreen|platform.StateTiled) == 0
+}
+
+// systemBorder: zeropoint draws the title bar, the system the border,
+// shadow and corners round it.
+func (w *Window) systemBorder() bool {
+	return w.decoration == platform.DecorationTitlebar || w.decoration == platform.DecorationControls
 }
 
 func (w *Window) margin() int {
@@ -475,7 +506,7 @@ func (w *Window) chrome() *El {
 	if !active {
 		border = border.Mix(t.Window, 0.4)
 	}
-	if w.decoration != platform.DecorationTitlebar { // the system draws the border
+	if !w.systemBorder() { // the system draws the border
 		frame.Border(1, border).Transition(t.Transition)
 	}
 	if w.floating() {
@@ -715,6 +746,7 @@ func (w *Window) render() error {
 	}
 	w.syncPopups()
 	w.syncTextInput()
+	w.syncControls()
 	w.serial, w.needRender, w.frameWait, w.frameAt = 0, false, true, time.Now()
 	// The layout moved under the pointer: hover follows it.
 	w.rehover()

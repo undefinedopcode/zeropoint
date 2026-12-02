@@ -168,7 +168,9 @@ struct cp_window {
 	NSString *marked;
 	NSRange marked_sel;
 	NSMenu *bar; // its menu bar, or nil for the app's own
-	int own_titlebar;
+	int own_titlebar; // as CP_EV_CONFIGURE's u2
+	int ctl_x, ctl_y, ctl_show, ctl_set; // where the system's buttons go (own 2)
+	int ctl_moved; NSRect ctl_box, ctl_btn[3]; // AppKit's layout, before they were moved
 	int deco_known; // asked for: until then, no configure
 };
 
@@ -575,27 +577,31 @@ static int drop_kind(NSPasteboard *pb) {
 	push(CP_EV_CLOSE, w->id);
 	return NO;
 }
+static void place_controls(cp_window *w);
 // While the window's resized AppKit keeps the event loop in its own:
 // the app draws from inside it, to follow the pointer.
 extern void cpLive(void);
 - (void)windowDidResize:(NSNotification *)n {
 	configure(w);
+	place_controls(w);
 	if (w->win.inLiveResize) cpLive();
 }
-- (void)windowDidEndLiveResize:(NSNotification *)n { configure(w); }
+- (void)windowDidEndLiveResize:(NSNotification *)n { configure(w); place_controls(w); }
 - (void)windowDidBecomeKey:(NSNotification *)n {
 	configure(w);
+	place_controls(w);
 	NSApp.mainMenu = w->bar ? w->bar : app_bar;
 	push(CP_EV_FOCUS, w->id)->i0 = 1;
 	push(CP_EV_TEXT_INPUT, w->id)->i0 = 1;
 }
 - (void)windowDidResignKey:(NSNotification *)n {
 	configure(w);
+	place_controls(w);
 	push(CP_EV_FOCUS, w->id)->i0 = 0;
 	push(CP_EV_TEXT_INPUT, w->id)->i0 = 0;
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)n { configure(w); }
-- (void)windowDidExitFullScreen:(NSNotification *)n { configure(w); }
+- (void)windowDidExitFullScreen:(NSNotification *)n { configure(w); place_controls(w); }
 - (void)windowDidChangeBackingProperties:(NSNotification *)n {
 	push(CP_EV_SCALE, w->id)->d0 = w->win.backingScaleFactor;
 }
@@ -1047,20 +1053,80 @@ void cp_window_set_text_input(cp_window *w, int enabled, const char *text, int c
 	}
 }
 
+static NSButton *window_button(cp_window *w, int i) {
+	return [w->win standardWindowButton:NSWindowCloseButton + i];
+}
+
+// place_controls moves the system's buttons where zeropoint left room
+// for them: AppKit lays the title bar out again on resizes, full screen
+// and focus changes, so after each. The title bar's container is made as
+// high as the room plus its margin above and below, so the buttons sit in
+// it as AppKit has them (and their hover area with them).
+static void place_controls(cp_window *w) {
+	if (w->own_titlebar != 2 || !w->ctl_set || (w->win.styleMask & NSWindowStyleMaskFullScreen)) return;
+	NSButton *b0 = window_button(w, 0);
+	NSView *bar = b0.superview, *box = bar.superview;
+	if (!box || !box.superview) return;
+	if (!w->ctl_moved) {
+		w->ctl_moved = 1;
+		w->ctl_box = box.frame;
+		for (int i = 0; i < 3; i++) w->ctl_btn[i] = window_button(w, i).frame;
+	}
+	CGFloat bh = NSHeight(b0.frame), gap = NSMinX(w->ctl_btn[1]) - NSMinX(w->ctl_btn[0]);
+	CGFloat h = 2 * w->ctl_y + bh, top = NSHeight(box.superview.bounds);
+	box.frame = NSMakeRect(0, top - h, NSWidth(box.superview.bounds), h);
+	bar.frame = box.bounds;
+	for (int i = 0; i < 3; i++) {
+		NSButton *b = window_button(w, i);
+		[b setFrameOrigin:NSMakePoint(w->ctl_x + i * gap, bar.isFlipped ? w->ctl_y : h - w->ctl_y - bh)];
+		b.hidden = !w->ctl_show;
+	}
+}
+
+// unplace_controls gives AppKit its layout back.
+static void unplace_controls(cp_window *w) {
+	if (!w->ctl_moved) return;
+	w->ctl_moved = 0;
+	NSView *bar = window_button(w, 0).superview, *box = bar.superview;
+	if (box.superview) { // at the top, however the window's size changed since
+		NSRect sb = box.superview.bounds;
+		CGFloat h = NSHeight(w->ctl_box);
+		box.frame = NSMakeRect(0, NSHeight(sb) - h, NSWidth(sb), h);
+	}
+	bar.frame = box.bounds;
+	for (int i = 0; i < 3; i++) window_button(w, i).frame = w->ctl_btn[i];
+}
+
 void cp_window_set_titlebar(cp_window *w, int own) {
-	if (w->parent || (w->deco_known && !w->own_titlebar == !own)) return;
+	if (w->parent || (w->deco_known && w->own_titlebar == own)) return;
 	w->deco_known = 1;
 	@autoreleasepool {
 		NSWindow *win = w->win;
 		NSSize content = [win contentRectForFrameRect:win.frame].size;
+		int resize = !w->own_titlebar != !own;
+		if (own != 2) unplace_controls(w);
 		w->own_titlebar = own;
 		if (own) win.styleMask |= NSWindowStyleMaskFullSizeContentView;
 		else win.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
-		win.titlebarAppearsTransparent = own;
+		win.titlebarAppearsTransparent = own != 0;
 		win.titleVisibility = own ? NSWindowTitleHidden : NSWindowTitleVisible;
-		for (NSWindowButton b = NSWindowCloseButton; b <= NSWindowZoomButton; b++)
-			[win standardWindowButton:b].hidden = own;
-		if (!(win.styleMask & NSWindowStyleMaskFullScreen) && !win.isZoomed) [win setContentSize:content];
+		for (int i = 0; i < 3; i++) window_button(w, i).hidden = own == 1;
+		if (resize && !(win.styleMask & NSWindowStyleMaskFullScreen) && !win.isZoomed) [win setContentSize:content];
+		place_controls(w);
 		configure(w);
 	}
+}
+
+void cp_window_controls_size(cp_window *w, int *width, int *height) {
+	@autoreleasepool {
+		NSRect a = w->ctl_moved ? w->ctl_btn[0] : window_button(w, 0).frame;
+		NSRect c = w->ctl_moved ? w->ctl_btn[2] : window_button(w, 2).frame;
+		*width = (int)ceil(NSMaxX(c) - NSMinX(a));
+		*height = (int)ceil(NSHeight(a));
+	}
+}
+
+void cp_window_place_controls(cp_window *w, int x, int y, int show) {
+	w->ctl_x = x; w->ctl_y = y; w->ctl_show = show; w->ctl_set = 1;
+	@autoreleasepool { place_controls(w); }
 }
