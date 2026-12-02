@@ -37,7 +37,7 @@ func ColorWell(t *Theme, id string, c Color, open bool, swatches ...Color) *El {
 	return Row(Col().Grow(1).Radius(4).Bg(c)).ID(id).Focusable().W(Px(36)).H(Px(24)).Padding(3).
 		Radius(t.ControlRadius).Border(1, t.Border).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.2) }).
-		Focused(func(s *Style) { s.BorderColor = t.Accent }).
+		FocusVisible(func(s *Style) { s.BorderColor = t.Accent }).
 		Popover(open, panel).widget("color-well")
 }
 

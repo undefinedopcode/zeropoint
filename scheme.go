@@ -45,7 +45,7 @@ func SchemeCard(t *Theme, id string, cs ColorScheme, selected bool) *El {
 				s.BorderColor = t.Raise(t.Border, 0.15)
 			}
 		}).
-		Focused(func(s *Style) { s.BorderColor = t.Accent }).
+		FocusVisible(func(s *Style) { s.BorderColor = t.Accent }).
 		widget("scheme-card")
 }
 

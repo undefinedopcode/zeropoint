@@ -497,6 +497,7 @@ func (w *Window) press(b uint32) {
 	if w.drag.kind != dragNone {
 		return
 	}
+	w.showFocus(false)
 	w.hideTooltip()
 	if n := w.flung; n != nil {
 		n.stopKinetic() // a press catches a kinetic scroll
@@ -1011,6 +1012,9 @@ func (w *Window) fixFocus() {
 
 func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	w.hideTooltip()
+	if !isModifier(k) && mods&(ModCtrl|ModSuper) == 0 {
+		w.showFocus(true) // typing or moving with keys: shortcuts don't
+	}
 	if f := w.focus; f != nil && !repeat && (k == KeyMenu && mods == 0 || k == KeyF10 && mods == ModShift) &&
 		f.el.role != roleTerminal && w.openContext(f, false) {
 		return

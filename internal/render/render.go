@@ -69,6 +69,10 @@ type Quad struct {
 	BorderStops      uint8
 	BorderAngle      float32
 	BorderConic      bool
+	// FillGrad fills it with a gradient from Fill at the top to Fill2 at
+	// the bottom.
+	Fill2    Color
+	FillGrad bool
 }
 
 // Fade is the side a Quad fades out toward.
@@ -91,6 +95,21 @@ type Shadow struct {
 	Sigma   float32 // blur standard deviation in pixels
 	Opacity float32
 	Clip    Clip
+	// Inset: drawn inside Box (corner radius BoxRadius), where Rect, the
+	// box offset and shrunk, doesn't cover it.
+	Inset     bool
+	Box       Rect
+	BoxRadius float32
+}
+
+// Bounds is what the shadow can draw on: the blur's reach round Rect, or
+// (Inset) the box.
+func (s *Shadow) Bounds() Rect {
+	if s.Inset {
+		return s.Box
+	}
+	e := 3 * max(s.Sigma, 0.5)
+	return Rect{s.Rect.X - e, s.Rect.Y - e, s.Rect.W + 2*e, s.Rect.H + 2*e}
 }
 
 // Glyph is an alpha mask from the atlas, tinted with Color.
@@ -273,8 +292,7 @@ func (l *List) Bounds(m Mark) Rect {
 		add(q.Rect, q.Clip)
 	}
 	for _, s := range l.Shadows[m.shadows:] {
-		e := 3 * s.Sigma
-		add(Rect{s.Rect.X - e, s.Rect.Y - e, s.Rect.W + 2*e, s.Rect.H + 2*e}, s.Clip)
+		add(s.Bounds(), s.Clip)
 	}
 	for _, g := range l.Glyphs[m.glyphs:] {
 		add(g.Rect, g.Clip)
@@ -370,8 +388,10 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 	for i := m.shadows; i < len(l.Shadows); i++ {
 		sh := &l.Shadows[i]
 		sr(&sh.Rect)
+		sr(&sh.Box)
 		sc(&sh.Clip)
 		sh.Radius *= k
+		sh.BoxRadius *= k
 		sh.Sigma *= k
 	}
 	for i := m.glyphs; i < len(l.Glyphs); i++ {
@@ -425,6 +445,7 @@ func (l *List) Translate(dx, dy float32) {
 	}
 	for i := range l.Shadows {
 		mv(&l.Shadows[i].Rect)
+		mv(&l.Shadows[i].Box)
 		mv(&l.Shadows[i].Clip.Rect)
 	}
 	for i := range l.Glyphs {

@@ -99,7 +99,7 @@ func Switch(t *Theme, id, label string, on bool) *El {
 func toggleRow(t *Theme, id, label string, on bool, control *El) *El {
 	row := Row(control).ID(id).Focusable().Gap(8).Align(Center).Cursor(CursorPointer).
 		Padding(2).Radius(t.ControlRadius).Transition(t.Transition).
-		Focused(func(s *Style) { s.BorderColor = t.Accent; s.BorderWidth = 1 })
+		FocusVisible(func(s *Style) { s.BorderColor = t.Accent; s.BorderWidth = 1 })
 	if label != "" {
 		row.Kids(Text(label))
 	}
@@ -131,7 +131,7 @@ func RadioGroup(t *Theme, id string, options []Option, value string) *El {
 		opt := Row(mark, label).ID(id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(8).Align(Center).
 			Padding(3, 4).Radius(t.ControlRadius).Cursor(CursorPointer).Transition(t.Transition).
 			Hover(func(s *Style) { s.Background = t.Hover }).
-			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).
+			FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).
 			widget("radio")
 		opt.role, opt.optOf, opt.optValue, opt.on = roleOption, id, o.Value, on
 		col.Kids(opt)
@@ -157,7 +157,7 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 		Padding(pv, 8, pv, 10).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
 		Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Raise(t.Surface, 0.06) }).
-		Focused(t.focusRing)
+		FocusVisible(t.focusRing)
 	if sp.filled {
 		row.Bg(t.fill(0.1)).Border(1, Transparent).Hover(func(s *Style) { s.Background = t.fill(0.15) })
 	}
@@ -227,7 +227,7 @@ func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
 		Col().Grow(1-f).Basis(Px(0))).Align(Center)
 	s := Row(Stack(Col(fill).Justify(Center), thumb).Grow(1)).ID(id).Focusable().W(Px(200)).H(Px(22)).Shrink(0).Cursor(CursorPointer).
 		Radius(t.ControlRadius).
-		Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.12) })
+		FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.12) })
 	s.role = roleSlider
 	s.num = &numSpec{value: value, lo: lo, hi: hi, step: step, inset: knob / 2}
 	return s.widget("slider")

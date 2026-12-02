@@ -20,3 +20,15 @@ func TestSegmentTransforms(t *testing.T) {
 		t.Fatalf("batches %+v", l.Batches)
 	}
 }
+
+func TestShadowBounds(t *testing.T) {
+	box := Rect{10, 10, 100, 40}
+	in := Shadow{Rect: Rect{10, 12, 100, 40}, Sigma: 4, Inset: true, Box: box}
+	if b := in.Bounds(); b != box {
+		t.Errorf("inset bounds %v, want the box %v", b, box)
+	}
+	out := Shadow{Rect: box, Sigma: 4}
+	if b := out.Bounds(); b != (Rect{-2, -2, 124, 64}) {
+		t.Errorf("outer bounds %v, want the blur's reach", b)
+	}
+}

@@ -27,7 +27,7 @@ func Disclosure(t *Theme, id, title string, open bool, body *El) *El {
 	head := Row(chev, Text(title).Bold().Grow(1).MinW(Px(0))).ID(id).Focusable().Gap(8).Align(Center).
 		Padding(7, 8).Radius(t.ControlRadius).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Hover }).
-		Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).widget("disclosure-header")
+		FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).widget("disclosure-header")
 	head.role, head.on = roleToggle, open
 	col := Col(head).Key(id).widget("disclosure")
 	if open && body != nil {
@@ -99,7 +99,7 @@ func Breadcrumb(t *Theme, id string, crumbs []Crumb, most int) *El {
 		e.Kids(label.Fg(t.TextDim))
 		return e.ID(id + "\x00" + c.Key).Focusable().Cursor(CursorPointer).Transition(t.Transition).
 			Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
-			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).widget("crumb")
+			FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).widget("crumb")
 	}
 	shown := crumbs
 	var hidden []Crumb

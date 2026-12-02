@@ -262,7 +262,19 @@ func (w *Window) focusChanged() {
 	if f != w.windowFocused {
 		w.windowFocused = f
 		w.blinkStart = time.Now()
-		w.dirty = true
+		w.dirty, w.styleDirty = true, true // WindowInactive styles
+	}
+}
+
+// inactive: the window has been told it lost the keyboard, to another
+// window (El.WindowInactive). Before it hears either way, it's active.
+func (w *Window) inactive() bool { return w.focusSeen && !w.windowFocused }
+
+// showFocus sets whether the focus shows (El.FocusVisible): keys show it,
+// the pointer hides it.
+func (w *Window) showFocus(on bool) {
+	if w.focusVisible != on {
+		w.focusVisible, w.styleDirty = on, true
 	}
 }
 

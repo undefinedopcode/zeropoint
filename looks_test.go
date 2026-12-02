@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"slices"
 	"testing"
 )
@@ -151,5 +152,54 @@ func TestFocusWithinRing(t *testing.T) {
 	h.show(root())
 	if len(box.style.Shadows) != 0 {
 		t.Fatal("the box kept the ring")
+	}
+}
+
+func TestFocusVisible(t *testing.T) {
+	red, blue := Hex("#ff0000"), Hex("#0000ff")
+	root := func() *El {
+		return Col(
+			Row(Text("one")).ID("a").Focusable().Padding(4).FocusVisible(func(s *Style) { s.Background = red }),
+			Row(Text("two")).ID("b").Focusable().Padding(4).FocusVisible(func(s *Style) { s.Background = red }),
+			Row(Text("x")).ID("c").Padding(4).WindowInactive(func(s *Style) { s.Background = blue }),
+		)
+	}
+	h := newHarness(t, root())
+	a := h.node("a")
+	h.click(a)
+	h.frame()
+	if h.w.focus != a || a.style.Background == red {
+		t.Fatalf("clicked: focus %v, background %v; want focused, no ring", h.w.focus == a, a.style.Background)
+	}
+	h.key(KeyTab, "", 0)
+	h.frame()
+	b := h.node("b")
+	if h.w.focus != b || b.style.Background != red {
+		t.Fatalf("tabbed: focus %v, background %v; want focused with the ring", h.w.focus == b, b.style.Background)
+	}
+	h.click(a)
+	h.frame()
+	if a.style.Background == red {
+		t.Fatal("clicked again: the ring stayed")
+	}
+	h.key(KeyTab, "", ModCtrl) // a shortcut doesn't show it
+	h.frame()
+	if n := h.w.focus; n != nil && n.style.Background == red {
+		t.Fatal("a shortcut showed the focus")
+	}
+
+	c := h.node("c")
+	if c.style.Background == blue {
+		t.Fatal("inactive styling in an active window")
+	}
+	h.w.handle(platform.FocusEvent{Focused: false})
+	h.frame()
+	if c.style.Background != blue {
+		t.Fatal("no inactive styling once the window lost the keyboard")
+	}
+	h.w.handle(platform.FocusEvent{Focused: true})
+	h.frame()
+	if c.style.Background == blue {
+		t.Fatal("inactive styling stayed")
 	}
 }

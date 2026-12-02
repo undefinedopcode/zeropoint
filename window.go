@@ -169,6 +169,9 @@ type Window struct {
 	imeSent                                          platform.TextInputState
 	imeCaused                                        bool // the last edit came from the input method
 	windowFocused                                    bool
+	// focusVisible: the focus shows (El.FocusVisible): a key was pressed
+	// since the pointer last pressed.
+	focusVisible bool
 }
 
 // Events delivers what happens in the window. It is closed after the
@@ -641,7 +644,8 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.tabsChanged = true
 	}
 	w.applyFocus()
-	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w, reduced: w.reducedMotion}
+	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w, reduced: w.reducedMotion,
+		focusVisible: w.focusVisible, inactive: w.inactive()}
 	w.wakeAt = time.Time{}
 	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {
 		const blink = 530 * time.Millisecond

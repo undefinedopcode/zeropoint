@@ -50,23 +50,24 @@ layout(location = 4) in vec4 aParams; // border width, clip radius, segment, fad
 layout(location = 5) in vec4 aClip;
 layout(location = 6) in vec4 aBorder2;
 layout(location = 7) in vec4 aBorder3;
-layout(location = 8) in vec4 aGrad; // stops, angle, conic
+layout(location = 8) in vec4 aGrad; // stops, angle, conic, fill gradient
+layout(location = 9) in vec4 aFill2;
 
 out vec2 vPos;
-flat out vec4 vRect, vRadii, vFill, vBorder, vParams, vClip, vBorder2, vBorder3, vGrad;
+flat out vec4 vRect, vRadii, vFill, vBorder, vParams, vClip, vBorder2, vBorder3, vGrad, vFill2;
 
 void main() {
 	vec2 p = aRect.xy + corner() * aRect.zw;
 	vPos = p;
 	vRect = aRect; vRadii = aRadii; vFill = aFill; vBorder = aBorder; vParams = aParams; vClip = aClip;
-	vBorder2 = aBorder2; vBorder3 = aBorder3; vGrad = aGrad;
+	vBorder2 = aBorder2; vBorder3 = aBorder3; vGrad = aGrad; vFill2 = aFill2;
 	gl_Position = toClip(p);
 }
 `
 
 const quadFrag = fragCommon + `
 in vec2 vPos;
-flat in vec4 vRect, vRadii, vFill, vBorder, vParams, vClip, vBorder2, vBorder3, vGrad;
+flat in vec4 vRect, vRadii, vFill, vBorder, vParams, vClip, vBorder2, vBorder3, vGrad, vFill2;
 out vec4 fragColor;
 
 // borderAt is the border's color at p (from the centre): its one color,
@@ -104,13 +105,16 @@ void main() {
 	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);
 	float d = sdRoundBox(p, half_, r);
 	float outer = clamp(0.5 - d, 0.0, 1.0);
-	vec4 color = vFill;
+	vec4 fill = vFill;
+	if (vGrad.w > 0.5) // top to bottom, vFill to vFill2
+		fill = mix(vFill, vFill2, clamp((vPos.y - vRect.y) / max(vRect.w, 1.0), 0.0, 1.0));
+	vec4 color = fill;
 	float bw = vParams.x;
 	if (bw > 0.0) {
 		// Offsetting the outer shape inward by bw gives the inner edge
 		// with radius r - bw, which is what CSS draws.
 		float inner = clamp(0.5 - (d + bw), 0.0, 1.0);
-		color = mix(borderAt(p, half_), vFill, inner);
+		color = mix(borderAt(p, half_), fill, inner);
 	}
 	if (vParams.w > 0.5) {
 		// Fading out toward a side (right, left, down, up): eased and
@@ -130,17 +134,19 @@ void main() {
 const shadowVert = shaderCommon + `
 layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aColor;
-layout(location = 2) in vec4 aParams; // radius, sigma, clip radius
+layout(location = 2) in vec4 aParams; // radius, sigma, clip radius, inset box radius + 1
 layout(location = 3) in vec4 aClip;
+layout(location = 4) in vec4 aBox; // inset: the box it's inside
 
 out vec2 vPos;
-flat out vec4 vRect, vColor, vParams, vClip;
+flat out vec4 vRect, vColor, vParams, vClip, vBox;
 
 void main() {
 	float margin = 3.0 * aParams.y;
 	vec2 p = aRect.xy - margin + corner() * (aRect.zw + 2.0 * margin);
+	if (aParams.w > 0.5) p = aBox.xy + corner() * aBox.zw; // inset: only the box
 	vPos = p;
-	vRect = aRect; vColor = aColor; vParams = aParams; vClip = aClip;
+	vRect = aRect; vColor = aColor; vParams = aParams; vClip = aClip; vBox = aBox;
 	gl_Position = toClip(p);
 }
 `
@@ -150,7 +156,7 @@ void main() {
 // numerically along y.
 const shadowFrag = fragCommon + `
 in vec2 vPos;
-flat in vec4 vRect, vColor, vParams, vClip;
+flat in vec4 vRect, vColor, vParams, vClip, vBox;
 out vec4 fragColor;
 
 float gaussian(float x, float sigma) {
@@ -184,6 +190,12 @@ void main() {
 	for (int i = 0; i < 4; i++) {
 		v += shadowX(p.x, p.y - y, sigma, r, half_) * gaussian(y, sigma) * step_;
 		y += step_;
+	}
+	if (vParams.w > 0.5) {
+		// Inset: the box where the hole (vRect, blurred) isn't.
+		vec2 bh = vBox.zw * 0.5;
+		float bd = sdRoundBox(vPos - vBox.xy - bh, bh, min(vParams.w - 1.0, min(bh.x, bh.y)));
+		v = (1.0 - v) * clamp(0.5 - bd, 0.0, 1.0);
 	}
 	fragColor = vColor * v * clipAlpha(vPos, vClip, vParams.z);
 }

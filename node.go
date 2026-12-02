@@ -325,8 +325,11 @@ type frameCtx struct {
 	relayout bool      // styles changed this frame: overlays need new layouts
 	anchors  []*node   // elements with popovers, as painted this frame
 
-	wantFrame bool    // a canvas asked to paint again next frame
-	win       *Window // nil in some tests
+	wantFrame bool // a canvas asked to paint again next frame
+	// focusVisible: the focus shows (FocusVisible); inactive: the window
+	// isn't the active one (WindowInactive).
+	focusVisible, inactive bool
+	win                    *Window // nil in some tests
 
 	sheet   *compiledSheet // the window's style sheet, if any
 	anc     []*node        // ancestors of the node being restyled, root first
@@ -370,6 +373,16 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	}
 	if n.focusIn {
 		for _, f := range n.el.focusIn {
+			f(&s)
+		}
+	}
+	if n.focused && c.focusVisible {
+		for _, f := range n.el.focusVis {
+			f(&s)
+		}
+	}
+	if c.inactive {
+		for _, f := range n.el.inactive {
 			f(&s)
 		}
 	}
@@ -798,6 +811,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	n.paintEffects(l, c, r, op, fxUnder)
 	for _, sh := range n.shadows.cur {
+		if sh.Inset {
+			continue // over the background, below
+		}
 		sp := sh.Spread * sc
 		l.AddShadow(render.Shadow{
 			Rect:    render.Rect{X: r.X + sh.X*sc - sp, Y: r.Y + sh.Y*sc - sp, W: r.W + 2*sp, H: r.H + 2*sp},
@@ -812,7 +828,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if n.bw.init {
 		dbw = n.bw.cur * sc
 	}
-	if n.bg.cur.A > 0 || (dbw > 0 && n.border.cur.A > 0) {
+	if n.bg.cur.A > 0 || s.BgGradient || (dbw > 0 && n.border.cur.A > 0) {
 		q := render.Quad{
 			Rect: r, Radii: radii, Fill: n.bg.cur.r(),
 			Border: n.border.cur.r(), BorderWidth: dbw, Opacity: op, Fade: fadeOf(s.Fade),
@@ -821,7 +837,22 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 			q.Border, q.Border2, q.Border3 = s.BorderStops[0].r(), s.BorderStops[1].r(), s.BorderStops[2].r()
 			q.BorderStops, q.BorderAngle = s.BorderStopN, s.BorderAngle
 		}
+		if s.BgGradient {
+			q.Fill2, q.FillGrad = s.BackgroundTo.r(), true
+		}
 		l.AddQuad(q)
+	}
+	for _, sh := range n.shadows.cur {
+		if !sh.Inset {
+			continue
+		}
+		// The hole the shadow's cast around: the box moved and shrunk.
+		sp, br := sh.Spread*sc, max(radii[0], radii[1])
+		l.AddShadow(render.Shadow{
+			Rect:   render.Rect{X: r.X + sh.X*sc + sp, Y: r.Y + sh.Y*sc + sp, W: max(r.W-2*sp, 0), H: max(r.H-2*sp, 0)},
+			Radius: max(br-sp, 0), Color: sh.Color.r(), Sigma: max(sh.Blur*sc/2, 0.5), Opacity: op,
+			Inset: true, Box: r, BoxRadius: br,
+		})
 	}
 	n.paintEffects(l, c, r, op, fxOverBg)
 	p := s.Padding

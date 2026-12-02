@@ -122,6 +122,10 @@ type Shadow struct {
 	Blur   float32 // blur radius (twice the gaussian's standard deviation)
 	Spread float32
 	Color  Color
+	// Inset casts it inside the box, from its edges (CSS's inset): a
+	// field's sunken top, an inner highlight. It's drawn over the
+	// background, under the content.
+	Inset bool
 }
 
 // Alignment, as CSS align-items / justify-content.
@@ -198,6 +202,10 @@ type Style struct {
 	BorderStops [3]Color
 	BorderStopN uint8
 	BorderAngle float32
+	// A gradient background (BgGradient): Background at the top to
+	// BackgroundTo at the bottom.
+	BackgroundTo Color
+	BgGradient   bool
 	// Dim darkens the element's content with DimColor (black by default)
 	// at this alpha, over its children.
 	Dim      float32

@@ -42,6 +42,8 @@ type El struct {
 	active                           []func(*Style)
 	focus                            []func(*Style)
 	focusIn                          []func(*Style) // FocusWithin's
+	focusVis                         []func(*Style) // FocusVisible's
+	inactive                         []func(*Style) // WindowInactive's
 	enter                            []func(*Style)
 	exit                             []func(*Style)
 	// groupHover styles apply while the nearest HoverGroup around the
@@ -283,6 +285,17 @@ func (e *El) Focused(f func(*Style)) *El { e.focus = append(e.focus, f); return 
 // keyboard focus: a box around a borderless field shows the focus there.
 func (e *El) FocusWithin(f func(*Style)) *El { e.focusIn = append(e.focusIn, f); return e }
 
+// FocusVisible applies f while the element has keyboard focus and the
+// focus should show: the keyboard moved it there, or a key was pressed
+// since the pointer last did. Clicking a button doesn't ring it; tabbing
+// to it does (CSS's :focus-visible). For fields, which show the focus
+// either way, use Focused.
+func (e *El) FocusVisible(f func(*Style)) *El { e.focusVis = append(e.focusVis, f); return e }
+
+// WindowInactive applies f while the element's window isn't the active
+// one: macOS greys the accent, list selections and the default button.
+func (e *El) WindowInactive(f func(*Style)) *El { e.inactive = append(e.inactive, f); return e }
+
 // Enter applies f to the style the element starts from when it first
 // appears; with a Transition, it animates from there to its normal style.
 // (To animate an element out, keep it in the tree and change its style,
@@ -457,6 +470,14 @@ func (e *El) Radius(r float32) *El { e.style.Radius = [4]float32{r, r, r, r}; re
 func (e *El) Radii(tl, tr, br, bl float32) *El { e.style.Radius = [4]float32{tl, tr, br, bl}; return e }
 
 // Shadow adds a box shadow.
+// BgGradient fills the background with a gradient from top to bottom:
+// a control lit from above. (Background is top; a state style changing
+// Background moves only the top: set both, or BackgroundTo too.)
+func (e *El) BgGradient(top, bottom Color) *El {
+	e.style.Background, e.style.BackgroundTo, e.style.BgGradient = top, bottom, true
+	return e
+}
+
 // BorderGradient draws the border as a gradient of two or three colors
 // across the box, at angle degrees (0 left to right, 90 top to bottom).
 func (e *El) BorderGradient(angle float32, stops ...Color) *El {

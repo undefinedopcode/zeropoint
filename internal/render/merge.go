@@ -147,8 +147,7 @@ func (l *List) bounds(k Kind, i int) Rect {
 		r, c = q.Rect, q.Clip
 	case KindShadow:
 		s := &l.Shadows[i]
-		e := 3 * max(s.Sigma, 0.5)
-		r, c = Rect{s.Rect.X - e, s.Rect.Y - e, s.Rect.W + 2*e, s.Rect.H + 2*e}, s.Clip
+		r, c = s.Bounds(), s.Clip
 	case KindGlyph:
 		g := &l.Glyphs[i]
 		r, c = g.Rect, g.Clip

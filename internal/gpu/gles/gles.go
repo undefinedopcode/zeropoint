@@ -410,10 +410,10 @@ func program(vs, fs string) (C.GLuint, error) {
 func New() (*Renderer, error) {
 	r := &Renderer{}
 	var err error
-	if r.quad, err = newPipeline(quadVert, quadFrag, 9); err != nil {
+	if r.quad, err = newPipeline(quadVert, quadFrag, 10); err != nil {
 		return nil, err
 	}
-	if r.shadow, err = newPipeline(shadowVert, shadowFrag, 4); err != nil {
+	if r.shadow, err = newPipeline(shadowVert, shadowFrag, 5); err != nil {
 		return nil, err
 	}
 	if r.glyph, err = newPipeline(glyphVert, glyphFrag, 5); err != nil {
@@ -654,7 +654,13 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		if p.BorderConic {
 			conic = 1
 		}
-		q = append(q, float32(p.BorderStops), p.BorderAngle, conic, 0)
+		fillGrad := float32(0)
+		if p.FillGrad {
+			fillGrad = 1
+		}
+		f2 := p.Fill2.Premul(p.Opacity)
+		q = append(q, float32(p.BorderStops), p.BorderAngle, conic, fillGrad)
+		q = append(q, f2[:]...)
 	}
 	r.quad.data = q
 
@@ -663,8 +669,13 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		c := p.Color.Premul(p.Opacity)
 		s = append(s, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
 		s = append(s, c[:]...)
-		s = append(s, p.Radius, p.Sigma, p.Clip.Radius, 0)
+		inset := float32(0) // the box's radius plus one, if inset
+		if p.Inset {
+			inset = p.BoxRadius + 1
+		}
+		s = append(s, p.Radius, p.Sigma, p.Clip.Radius, inset)
 		s = append(s, clipVec(p.Clip)...)
+		s = append(s, p.Box.X, p.Box.Y, p.Box.W, p.Box.H)
 	}
 	r.shadow.data = s
 

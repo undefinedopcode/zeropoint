@@ -534,7 +534,7 @@ func (a *shadowAnim) step(now time.Time) bool {
 		cur[i] = Shadow{
 			X: f.X + (g.X-f.X)*e, Y: f.Y + (g.Y-f.Y)*e,
 			Blur: f.Blur + (g.Blur-f.Blur)*e, Spread: f.Spread + (g.Spread-f.Spread)*e,
-			Color: f.Color.Mix(g.Color, e),
+			Color: f.Color.Mix(g.Color, e), Inset: g.Inset,
 		}
 	}
 	a.cur = cur

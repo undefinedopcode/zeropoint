@@ -15,7 +15,7 @@ func Button(t *Theme, id, label string) *El {
 		Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background = t.Raise(t.Surface, 0.08) }).
 		Active(func(s *Style) { s.Background = t.Raise(t.Surface, 0.16) }).
-		Focused(t.focusRing)
+		FocusVisible(t.focusRing)
 	if sp.filled {
 		b.Bg(t.fill(0.1)).Border(1, Transparent).
 			Hover(func(s *Style) { s.Background = t.fill(0.15) }).
@@ -30,7 +30,7 @@ func PrimaryButton(t *Theme, id, label string) *El {
 		Fg(t.OnAccent()).
 		Hover(func(s *Style) { s.Background = t.Accent.Mix(Hex("#ffffff"), 0.12) }).
 		Active(func(s *Style) { s.Background = t.Accent.Mix(Hex("#000000"), 0.12) }).
-		Focused(func(s *Style) {
+		FocusVisible(func(s *Style) {
 			if !t.spec().ring {
 				s.BorderColor = Hex("#ffffff").WithAlpha(0.8)
 			}
@@ -45,7 +45,7 @@ func DangerButton(t *Theme, id, label string) *El {
 		Fg(Hex("#ffffff")).
 		Hover(func(s *Style) { s.Background = t.Danger.Mix(Hex("#ffffff"), 0.12) }).
 		Active(func(s *Style) { s.Background = t.Danger.Mix(Hex("#000000"), 0.12) }).
-		Focused(func(s *Style) {
+		FocusVisible(func(s *Style) {
 			if !t.spec().ring {
 				s.BorderColor = Hex("#ffffff").WithAlpha(0.8)
 			}

@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-style="classic">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macOS-style controls — CSS reference</title>
+<!-- Fallback font for non-Apple platforms. On a Mac, -apple-system (SF Pro) wins. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
+<style>
+/* ==========================================================================
+   1. TOKENS
+   ========================================================================== */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Inter", "Helvetica Neue", "Segoe UI", sans-serif;
+  --accent: #007aff;                                  /* set from JS */
+  --focus: color-mix(in srgb, var(--accent) 50%, transparent);
+  --acc: var(--accent);                               /* per-window accent (grey when inactive) */
+  --acc-grad: linear-gradient(180deg, color-mix(in srgb, var(--acc) 86%, white), var(--acc));
+
+  /* Metrics: Sequoia (macOS 15) */
+  --btn-h: 22px;  --btn-h-sm: 19px;  --btn-h-lg: 28px;
+  --r-btn: 6px;   --r-field: 5px;    --r-search: 6px;
+  --r-window: 10px; --r-menu: 7px;   --r-item: 4px;
+  --r-group: 8px; --r-alert: 12px;   --r-tbtn: 6px;
+  --knob-w: 20px; --knob-h: 20px;
+}
+/* Metrics: Tahoe (macOS 26) — capsules, bigger radii. An approximation: no real glass refraction. */
+html[data-style="tahoe"] {
+  --btn-h: 24px;  --btn-h-sm: 20px;  --btn-h-lg: 32px;
+  --r-btn: 999px; --r-field: 8px;    --r-search: 999px;
+  --r-window: 16px; --r-menu: 12px;  --r-item: 7px;
+  --r-group: 12px; --r-alert: 26px;  --r-tbtn: 999px;
+  --knob-w: 30px; --knob-h: 20px;
+}
+html[data-style="tahoe"], html[data-style="tahoe"] .window { --acc-grad: var(--acc); }
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --desk: radial-gradient(1100px 700px at 8% 0%, #b8cdf2 0, transparent 60%),
+          radial-gradient(900px 700px at 100% 25%, #f1c4d9 0, transparent 60%),
+          radial-gradient(900px 700px at 30% 100%, #c3e8d0 0, transparent 60%), #e9e6ef;
+  --window-bg: #ececec;  --content-bg: #ffffff;  --toolbar-bg: #f6f6f6;
+  --sidebar-bg: rgba(232,232,236,.62);
+  --label: rgba(0,0,0,.85); --label-2: rgba(0,0,0,.5); --label-3: rgba(0,0,0,.26);
+  --sep: rgba(0,0,0,.1);
+  --fill-1: rgba(0,0,0,.05); --fill-2: rgba(0,0,0,.09); --fill-3: rgba(0,0,0,.14);
+  --ctl-bg: #ffffff; --ctl-bg-pressed: #e4e4e4;
+  --ctl-ring: 0 0 0 .5px rgba(0,0,0,.17), 0 .5px 1.5px rgba(0,0,0,.16);
+  --field-bg: #ffffff;
+  --field-ring: 0 0 0 .5px rgba(0,0,0,.24), inset 0 .5px 1px rgba(0,0,0,.05);
+  --knob: #ffffff; --knob-ring: 0 0 0 .5px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.22);
+  --menu-bg: rgba(240,240,242,.78);
+  --menu-ring: 0 0 0 .5px rgba(0,0,0,.2);
+  --glass: rgba(255,255,255,.62);
+  --shadow-window: 0 0 0 .5px rgba(0,0,0,.22), 0 22px 70px rgba(0,0,0,.26), 0 4px 14px rgba(0,0,0,.08);
+  --shadow-window-inactive: 0 0 0 .5px rgba(0,0,0,.18), 0 12px 36px rgba(0,0,0,.14);
+  --window-hilite: transparent;
+  --row-alt: rgba(0,0,0,.03);
+  --group-bg: rgba(0,0,0,.035); --group-ring: rgba(0,0,0,.07);
+  --traffic-off: #d0d0d0;
+  --inactive-accent: #b4b4b4;
+  --tooltip-bg: #fbfbfb;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --desk: radial-gradient(1100px 700px at 8% 0%, #20365e 0, transparent 60%),
+          radial-gradient(900px 700px at 100% 25%, #4f2440 0, transparent 60%),
+          radial-gradient(900px 700px at 30% 100%, #183f2e 0, transparent 60%), #141419;
+  --window-bg: #2a2a2c;  --content-bg: #1e1e1e;  --toolbar-bg: #2c2c2e;
+  --sidebar-bg: rgba(46,46,50,.62);
+  --label: rgba(255,255,255,.86); --label-2: rgba(255,255,255,.55); --label-3: rgba(255,255,255,.25);
+  --sep: rgba(255,255,255,.1);
+  --fill-1: rgba(255,255,255,.06); --fill-2: rgba(255,255,255,.11); --fill-3: rgba(255,255,255,.18);
+  --ctl-bg: rgba(255,255,255,.22); --ctl-bg-pressed: rgba(255,255,255,.32);
+  --ctl-ring: 0 0 0 .5px rgba(0,0,0,.35), inset 0 .5px 0 rgba(255,255,255,.1), 0 .5px 1px rgba(0,0,0,.3);
+  --field-bg: rgba(255,255,255,.05);
+  --field-ring: 0 0 0 .5px rgba(255,255,255,.16), inset 0 .5px 1px rgba(0,0,0,.2);
+  --knob: #e8e8e8; --knob-ring: 0 0 0 .5px rgba(0,0,0,.3), 0 1px 3px rgba(0,0,0,.4);
+  --menu-bg: rgba(38,38,40,.78);
+  --menu-ring: 0 0 0 .5px rgba(0,0,0,.6), inset 0 0 0 .5px rgba(255,255,255,.14);
+  --glass: rgba(70,70,74,.55);
+  --shadow-window: 0 0 0 .5px rgba(0,0,0,.7), 0 22px 70px rgba(0,0,0,.55), 0 4px 14px rgba(0,0,0,.3);
+  --shadow-window-inactive: 0 0 0 .5px rgba(0,0,0,.6), 0 12px 36px rgba(0,0,0,.4);
+  --window-hilite: rgba(255,255,255,.13);
+  --row-alt: rgba(255,255,255,.035);
+  --group-bg: rgba(255,255,255,.04); --group-ring: rgba(255,255,255,.07);
+  --traffic-off: #4b4b4d;
+  --inactive-accent: #6c6c6e;
+  --tooltip-bg: #3a3a3c;
+}
+
+/* ==========================================================================
+   2. BASE — the "native feel" defaults
+   ========================================================================== */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: var(--font);
+  font-size: 13px;               /* macOS body size */
+  line-height: 1.3;
+  color: var(--label);
+  background: var(--desk) fixed;
+  min-height: 100vh;
+  padding: 24px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  cursor: default;               /* native apps don't use the hand cursor */
+  user-select: none;             /* chrome isn't selectable; fields re-enable it */
+  -webkit-user-select: none;
+}
+input, textarea, select, button { font: inherit; color: inherit; }
+input[type="text"], input[type="search"], textarea, .selectable { user-select: text; -webkit-user-select: text; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* ==========================================================================
+   3. PUSH BUTTONS
+   ========================================================================== */
+.btn {
+  -webkit-appearance: none; appearance: none; border: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: var(--btn-h); padding: 0 12px;
+  border-radius: var(--r-btn);
+  background: var(--ctl-bg);
+  box-shadow: var(--ctl-ring);
+  color: var(--label);
+  font-size: 13px; white-space: nowrap; cursor: default;
+  outline: none;
+}
+/* No :hover state — macOS push buttons don't react to hover. Only pressed. */
+.btn:active:not(:disabled) { background: var(--ctl-bg-pressed); }
+.btn:focus-visible { box-shadow: var(--ctl-ring), 0 0 0 3.5px var(--focus); }
+.btn:disabled { color: var(--label-3); }
+.btn svg.i { width: 14px; height: 14px; }
+
+.btn.default {
+  color: #fff;
+  background: var(--acc-grad);
+  box-shadow: 0 0 0 .5px color-mix(in srgb, var(--acc) 65%, black), 0 .5px 1.5px rgba(0,0,0,.2), inset 0 .5px 0 rgba(255,255,255,.16);
+}
+.btn.default:active:not(:disabled) { filter: brightness(.88); background: var(--acc-grad); }
+.btn.default:disabled, .inactive .btn.default { color: var(--label); background: var(--ctl-bg); box-shadow: var(--ctl-ring); }
+.btn.default:disabled { color: var(--label-3); }
+.btn.destructive { color: #ff3b30; }
+html[data-theme="dark"] .btn.destructive { color: #ff453a; }
+
+.btn.small { height: var(--btn-h-sm); font-size: 11px; padding: 0 9px; }
+.btn.large { height: var(--btn-h-lg); padding: 0 16px; }
+.btn.help { width: 21px; height: 21px; padding: 0; border-radius: 50%; font-weight: 600; font-size: 13px; }
+
+/* Toolbar buttons: borderless, DO show a hover fill */
+.tbtn {
+  -webkit-appearance: none; appearance: none; border: 0; background: transparent;
+  height: 28px; min-width: 32px; padding: 0 6px; border-radius: var(--r-tbtn);
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  color: var(--label-2); cursor: default; outline: none;
+}
+.tbtn svg.i { width: 17px; height: 17px; }
+.tbtn:hover { background: var(--fill-1); }
+.tbtn:active { background: var(--fill-2); color: var(--label); }
+.tbtn:disabled { color: var(--label-3); background: transparent; }
+.tb-group { display: inline-flex; align-items: center; gap: 2px; }
+html[data-style="tahoe"] .tb-group {
+  background: var(--glass); padding: 2px; border-radius: 999px;
+  box-shadow: 0 0 0 .5px var(--sep), 0 2px 8px rgba(0,0,0,.08), inset 0 .5px 0 rgba(255,255,255,.35);
+  backdrop-filter: blur(16px) saturate(1.6); -webkit-backdrop-filter: blur(16px) saturate(1.6);
+}
+
+/* Gradient (+/−) buttons under tables and lists */
+.grad-btns { display: inline-flex; }
+.grad-btns button {
+  -webkit-appearance: none; appearance: none; border: 0; background: transparent; color: var(--label);
+  width: 24px; height: 20px; display: grid; place-items: center; cursor: default;
+}
+.grad-btns button + button { box-shadow: -.5px 0 0 var(--sep); }
+.grad-btns button:active { background: var(--fill-2); }
+.grad-btns svg.i { width: 11px; height: 11px; stroke-width: 1.6; }
+
+/* ==========================================================================
+   4. CHECKBOX / RADIO / SWITCH
+   ========================================================================== */
+.check { display: inline-flex; align-items: center; gap: 6px; }
+.check.disabled { color: var(--label-3); }
+
+input.cb, input.rb {
+  -webkit-appearance: none; appearance: none; margin: 0; flex: none;
+  width: 14px; height: 14px;
+  background: var(--ctl-bg); box-shadow: var(--ctl-ring);
+  outline: none;
+}
+input.cb { border-radius: 3.5px; }
+input.rb { border-radius: 50%; }
+input.cb:active, input.rb:active { filter: brightness(.94); }
+input.cb:checked {
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'><path d='M2.6 6.3l2.3 2.4L9.4 3.5' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>") center/11px no-repeat, var(--acc-grad);
+}
+input.cb:indeterminate { background: linear-gradient(#fff, #fff) center/8px 2px no-repeat, var(--acc-grad); }
+input.rb:checked { background: radial-gradient(circle, #fff 0 2.7px, transparent 3.2px), var(--acc-grad); }
+input.cb:checked, input.cb:indeterminate, input.rb:checked {
+  box-shadow: 0 0 0 .5px color-mix(in srgb, var(--acc) 65%, black), 0 .5px 1px rgba(0,0,0,.15);
+}
+input.cb:focus-visible, input.rb:focus-visible { box-shadow: var(--ctl-ring), 0 0 0 3px var(--focus); }
+input.cb:disabled, input.rb:disabled { opacity: .5; }
+
+/* Switch: <label class="switch"><input type="checkbox"><span></span></label> */
+.switch { position: relative; display: inline-block; width: 38px; height: 22px; flex: none; }
+.switch input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.switch span {
+  position: absolute; inset: 0; border-radius: 999px; pointer-events: none;
+  background: var(--fill-2); box-shadow: inset 0 0 0 .5px var(--fill-2);
+  transition: background .2s;
+}
+.switch span::before {
+  content: ""; position: absolute; top: 1px; left: 1px; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--knob); box-shadow: var(--knob-ring);
+  transition: transform .22s cubic-bezier(.3,.7,.4,1);
+}
+.switch input:checked + span { background: var(--acc); }
+.switch input:checked + span::before { transform: translateX(16px); }
+.switch input:active + span::before { filter: brightness(.95); }
+.switch input:focus-visible + span { box-shadow: 0 0 0 3px var(--focus); }
+.switch input:disabled + span { opacity: .45; }
+.switch.small { width: 26px; height: 15px; }
+.switch.small span::before { width: 13px; height: 13px; }
+.switch.small input:checked + span::before { transform: translateX(11px); }
+
+/* ==========================================================================
+   5. SEGMENTED CONTROL
+   ========================================================================== */
+.seg {
+  display: inline-flex; height: var(--btn-h); border-radius: var(--r-btn);
+  background: var(--fill-1); box-shadow: inset 0 0 0 .5px var(--fill-1);
+}
+.seg button {
+  -webkit-appearance: none; appearance: none; border: 0; background: transparent; cursor: default;
+  position: relative; height: 100%; padding: 0 12px; border-radius: var(--r-btn);
+  display: inline-flex; align-items: center; gap: 4px; outline: none; color: var(--label);
+}
+.seg button + button::before {
+  content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 1px; background: var(--sep);
+}
+.seg button.on { background: var(--ctl-bg); box-shadow: var(--ctl-ring); z-index: 1; }
+.seg button.on::before, .seg button.on + button::before { display: none; }
+.seg button:active:not(.on) { background: var(--fill-1); }
+.seg.accent button.on { background: var(--acc-grad); color: #fff; box-shadow: 0 0 0 .5px color-mix(in srgb, var(--acc) 65%, black); }
+.seg.icons button { padding: 0 9px; }
+.seg.icons svg.i { width: 15px; height: 15px; }
+.seg.small { height: var(--btn-h-sm); font-size: 11px; }
+
+/* ==========================================================================
+   6. POP-UP / PULL-DOWN / COMBO BOX
+   ========================================================================== */
+.popup { position: relative; display: inline-flex; }
+.popup select {
+  -webkit-appearance: none; appearance: none; border: 0; outline: none; cursor: default;
+  height: var(--btn-h); padding: 0 28px 0 9px; min-width: 110px;
+  border-radius: var(--r-btn); background: var(--ctl-bg); box-shadow: var(--ctl-ring); color: var(--label);
+}
+.popup select:focus-visible { box-shadow: var(--ctl-ring), 0 0 0 3.5px var(--focus); }
+.popup::after, .popup::before {
+  content: ""; position: absolute; pointer-events: none;
+  top: 3px; right: 3px; width: calc(var(--btn-h) - 6px); height: calc(var(--btn-h) - 6px);
+}
+.popup::after { border-radius: 4px; background: var(--acc-grad); }      /* accent square */
+.popup::before {                                                     /* chevrons on top */
+  z-index: 1; background: #fff;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5.5 6.5L8 4l2.5 2.5M5.5 9.5L8 12l2.5-2.5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>") center/16px no-repeat;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5.5 6.5L8 4l2.5 2.5M5.5 9.5L8 12l2.5-2.5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>") center/16px no-repeat;
+}
+.popup.pulldown::before {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5 6.8l3 3 3-3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+          mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5 6.8l3 3 3-3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+}
+/* Tahoe + "plain" (System Settings rows): no accent square, just chevrons */
+html[data-style="tahoe"] .popup::after, .popup.plain::after { background: transparent; }
+html[data-style="tahoe"] .popup::before, .popup.plain::before { background: var(--label-2); }
+.popup.plain select { background: transparent; box-shadow: none; padding-right: 22px; min-width: 0; text-align: right; color: var(--label-2); }
+.popup.plain select:hover { color: var(--label); }
+.popup select:disabled { color: var(--label-3); }
+.popup:has(select:disabled)::after { background: var(--fill-3); }
+
+.combo { position: relative; display: inline-flex; }
+.combo .field { padding-right: 24px; width: 160px; }
+.combo button {
+  position: absolute; right: 3px; top: 3px; width: calc(var(--btn-h) - 6px); height: calc(var(--btn-h) - 6px);
+  border: 0; padding: 0; border-radius: 4px; background: var(--acc-grad); color: #fff; display: grid; place-items: center;
+}
+.combo button svg.i { width: 10px; height: 10px; stroke-width: 1.8; }
+html[data-style="tahoe"] .combo button { background: transparent; color: var(--label-2); }
+
+/* ==========================================================================
+   7. TEXT FIELDS
+   ========================================================================== */
+.field {
+  -webkit-appearance: none; appearance: none; border: 0; outline: none;
+  height: var(--btn-h); padding: 0 6px; width: 180px;
+  border-radius: var(--r-field); background: var(--field-bg); box-shadow: var(--field-ring);
+  color: var(--label);
+  transition: box-shadow .12s;
+}
+.field::placeholder { color: var(--label-3); }
+.field:focus { box-shadow: 0 0 0 .5px color-mix(in srgb, var(--accent) 80%, transparent), 0 0 0 3.5px var(--focus); }
+.field:disabled { color: var(--label-3); background: var(--fill-1); }
+textarea.field { height: auto; padding: 4px 6px; resize: none; line-height: 1.38; }
+.field.num { width: 56px; text-align: right; }
+
+.search { position: relative; display: inline-flex; align-items: center; }
+.search svg.i { position: absolute; left: 7px; width: 13px; height: 13px; color: var(--label-2); pointer-events: none; stroke-width: 1.6; }
+.search input {
+  -webkit-appearance: none; appearance: none; border: 0; outline: none;
+  height: var(--btn-h); width: 180px; padding: 0 8px 0 25px;
+  border-radius: var(--r-search); background: var(--fill-1); box-shadow: inset 0 0 0 .5px var(--fill-1);
+}
+.search input::placeholder { color: var(--label-2); }
+.search input:focus { box-shadow: 0 0 0 .5px color-mix(in srgb, var(--accent) 80%, transparent), 0 0 0 3.5px var(--focus); background: var(--field-bg); }
+.search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search.tall input { height: 28px; }
+
+.stepper {
+  display: inline-flex; flex-direction: column; width: 13px; height: var(--btn-h); flex: none;
+  border-radius: 6.5px; background: var(--ctl-bg); box-shadow: var(--ctl-ring); overflow: hidden;
+}
+.stepper button { flex: 1; border: 0; padding: 0; background: transparent; color: var(--label); display: grid; place-items: center; cursor: default; }
+.stepper button:active { background: var(--fill-2); }
+.stepper button + button { box-shadow: 0 -.5px 0 var(--sep); }
+.stepper svg { width: 7px; height: 4px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ==========================================================================
+   8. SLIDER / PROGRESS / SPINNER
+   ========================================================================== */
+input.slider { -webkit-appearance: none; appearance: none; width: 200px; height: 22px; margin: 0; background: transparent; outline: none; --v: 50%; }
+input.slider::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--acc) 0 var(--v), var(--fill-3) var(--v) 100%);
+}
+input.slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: var(--knob-w); height: var(--knob-h); border-radius: 999px;
+  background: var(--knob); box-shadow: var(--knob-ring); margin-top: calc((4px - var(--knob-h)) / 2);
+}
+input.slider:active::-webkit-slider-thumb { filter: brightness(.94); }
+input.slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--fill-3); }
+input.slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--acc); }
+input.slider::-moz-range-thumb { width: var(--knob-w); height: var(--knob-h); border: 0; border-radius: 999px; background: var(--knob); box-shadow: var(--knob-ring); }
+input.slider:focus-visible::-webkit-slider-thumb { box-shadow: var(--knob-ring), 0 0 0 3px var(--focus); }
+input.slider.ticked::-webkit-slider-runnable-track { background: var(--fill-3); }   /* tick sliders aren't filled */
+input.slider.ticked::-moz-range-progress { background: var(--fill-3); }
+.ticks { display: flex; justify-content: space-between; width: 200px; padding: 0 calc(var(--knob-w) / 2 - .5px); margin-top: -2px; }
+.ticks i { width: 1px; height: 5px; background: var(--label-3); }
+
+.progress { width: 220px; height: 6px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.progress > i { display: block; height: 100%; width: var(--p, 40%); border-radius: 3px; background: var(--acc); }
+.progress.indet > i { width: 30%; animation: indet 1.3s ease-in-out infinite; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+.spinner { --s: 16px; position: relative; width: var(--s); height: var(--s); animation: spin 1s steps(12) infinite; flex: none; }
+.spinner.large { --s: 32px; }
+.spinner i {
+  position: absolute; top: 0; left: calc(50% - 1px); width: 2px; height: 28%;
+  border-radius: 1px; background: var(--label); transform-origin: 1px calc(var(--s) / 2);
+}
+.spinner.large i { left: calc(50% - 1.5px); width: 3px; border-radius: 1.5px; transform-origin: 1.5px calc(var(--s) / 2); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ==========================================================================
+   9. GROUPS, TAB VIEW, SETTINGS-STYLE FORM, DISCLOSURE, TOOLTIP
+   ========================================================================== */
+.group { background: var(--group-bg); box-shadow: inset 0 0 0 .5px var(--group-ring); border-radius: var(--r-group); padding: 14px; }
+.tabview { position: relative; padding-top: 11px; }
+.tabview > .seg { position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 2; }
+.tabview > .group { padding-top: 24px; min-height: 96px; }
+.tabpanel[hidden] { display: none; }
+
+.form { background: var(--group-bg); box-shadow: inset 0 0 0 .5px var(--group-ring); border-radius: var(--r-group); }
+.form-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; padding: 7px 10px; position: relative; }
+.form-row + .form-row::before { content: ""; position: absolute; top: 0; left: 10px; right: 10px; height: 1px; background: var(--sep); }
+.form-row .cap { margin-top: 1px; }
+
+.disc { display: inline-flex; align-items: center; gap: 4px; }
+.disc svg { width: 10px; height: 10px; fill: none; stroke: var(--label-2); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.open > .disc svg, .disc.open svg, .side-group.open > .side-item .disc svg { transform: rotate(90deg); }
+
+.tooltip, [data-tip]::after {
+  font-size: 11px; line-height: 1.3; padding: 2px 6px; border-radius: 4px; color: var(--label);
+  background: var(--tooltip-bg); box-shadow: 0 0 0 .5px var(--sep), 0 2px 7px rgba(0,0,0,.18); white-space: nowrap;
+}
+.tooltip { display: inline-block; }
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip); position: absolute; left: 4px; top: calc(100% + 6px); z-index: 50;
+  opacity: 0; pointer-events: none; transition: opacity .1s;
+}
+[data-tip]:hover::after { opacity: 1; transition-delay: .9s; }   /* macOS tooltips are slow to appear */
+
+/* ==========================================================================
+   10. WINDOW CHROME
+   ========================================================================== */
+.window {
+  position: relative; border-radius: var(--r-window); overflow: hidden;
+  background: var(--window-bg); box-shadow: var(--shadow-window); color: var(--label);
+  transition: box-shadow .2s;
+}
+.window::after {  /* dark-mode inner highlight */
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 20;
+  box-shadow: inset 0 0 0 .5px var(--window-hilite);
+}
+.window.inactive { --acc: var(--inactive-accent); box-shadow: var(--shadow-window-inactive); }
+.window.inactive .titlebar .title, .window.inactive .tb-title { color: var(--label-2); }
+
+.titlebar { height: 28px; display: flex; align-items: center; padding: 0 9px; position: relative; border-bottom: .5px solid var(--sep); background: var(--toolbar-bg); }
+.titlebar .title { position: absolute; left: 0; right: 0; text-align: center; font-weight: 600; pointer-events: none; }
+
+.traffic { display: flex; gap: 8px; position: relative; z-index: 3; }
+.traffic span { width: 12px; height: 12px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.14); }
+.traffic .c { background: #ff5f57; } .traffic .m { background: #febc2e; } .traffic .z { background: #28c840; }
+.traffic svg { width: 8px; height: 8px; opacity: 0; fill: none; stroke: rgba(0,0,0,.55); stroke-width: 1.3; stroke-linecap: round; }
+.traffic svg.fill { fill: rgba(0,0,0,.55); stroke: none; }
+.traffic:hover svg { opacity: 1; }
+.inactive .traffic:not(:hover) span { background: var(--traffic-off); }
+
+/* App window: sidebar + unified toolbar + table */
+.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); height: 430px; background: transparent; }
+.app .traffic { position: absolute; top: 20px; left: 20px; }
+.sidebar {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  border-right: .5px solid var(--sep);
+  padding: 52px 10px 10px; overflow: auto;
+}
+html[data-style="tahoe"] .app { background: var(--content-bg); }
+html[data-style="tahoe"] .sidebar {
+  margin: 7px 0 7px 7px; border-radius: calc(var(--r-window) - 6px); border-right: 0;
+  box-shadow: 0 0 0 .5px var(--sep), 0 4px 16px rgba(0,0,0,.08);
+}
+html[data-style="tahoe"] .app .traffic { top: 19px; left: 19px; }
+.side-head { font-size: 11px; font-weight: 600; color: var(--label-3); padding: 10px 8px 4px; }
+.side-item { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border-radius: 6px; }
+.side-item svg.i { color: var(--acc); width: 17px; height: 17px; }
+.side-item.sel { background: var(--fill-2); }
+.side-item .dot { width: 10px; height: 10px; border-radius: 50%; margin: 0 3.5px; }
+.side-group > .kids { padding-left: 16px; }
+.side-group:not(.open) > .kids { display: none; }
+.side-group > .side-item { padding-left: 2px; }
+
+.main { display: flex; flex-direction: column; background: var(--content-bg); min-width: 0; }
+html[data-style="tahoe"] .main { background: transparent; }
+.toolbar { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--toolbar-bg); border-bottom: .5px solid var(--sep); }
+html[data-style="tahoe"] .toolbar { background: transparent; border-bottom: 0; }
+.tb-title { font-size: 15px; font-weight: 600; margin-left: 4px; }
+.tb-sub { font-size: 11px; color: var(--label-2); font-weight: 400; }
+.spacer { flex: 1; }
+.statusbar { height: 26px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 6px; border-top: .5px solid var(--sep); font-size: 11px; color: var(--label-2); }
+
+/* Table / list */
+.table-wrap { flex: 1; overflow: auto; padding: 0 10px; }
+.table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.table th {
+  position: sticky; top: 0; z-index: 1; background: var(--content-bg);
+  height: 28px; padding: 0 8px; text-align: left; font-weight: 400; font-size: 12px; color: var(--label-2);
+  box-shadow: inset 0 -.5px 0 var(--sep);
+}
+html[data-style="tahoe"] .table th { background: transparent; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.table th + th { background-image: linear-gradient(var(--sep), var(--sep)); background-size: 1px 14px; background-position: left center; background-repeat: no-repeat; }
+.table td { height: 24px; padding: 0 8px; white-space: nowrap; }
+.table td.dim { color: var(--label-2); }
+.table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.table tbody tr:nth-child(even) td { background: var(--row-alt); }
+.table td:first-child { border-radius: 5px 0 0 5px; }
+.table td:last-child  { border-radius: 0 5px 5px 0; }
+.table tr.sel td { background: var(--acc) !important; color: #fff; }
+.inactive .table tr.sel td { background: var(--fill-3) !important; color: var(--label); }
+.table .name { display: inline-flex; align-items: center; gap: 6px; }
+.table .name svg.i { color: var(--acc); width: 15px; height: 15px; }
+.table tr.sel .name svg.i { color: #fff; }
+.inactive .table tr.sel .name svg.i { color: var(--label-2); }
+
+/* Overlay-style scrollbars (Chromium/WebKit), thin in Firefox */
+.scroll::-webkit-scrollbar { width: 14px; height: 14px; }
+.scroll::-webkit-scrollbar-track { background: transparent; }
+.scroll::-webkit-scrollbar-thumb { background: var(--label-3); border: 4px solid transparent; background-clip: content-box; border-radius: 7px; }
+.scroll::-webkit-scrollbar-thumb:hover { border-width: 3px; background-color: var(--label-2); }
+@supports not selector(::-webkit-scrollbar) { .scroll { scrollbar-width: thin; scrollbar-color: var(--label-3) transparent; } }
+
+/* ==========================================================================
+   11. MENUS & ALERTS (vibrant surfaces)
+   ========================================================================== */
+.menu {
+  width: 236px; padding: 5px; border-radius: var(--r-menu); font-size: 13px; color: var(--label);
+  background: var(--menu-bg);
+  backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: var(--menu-ring), 0 10px 32px rgba(0,0,0,.24);
+}
+.mi { display: flex; align-items: center; height: 22px; padding: 0 9px 0 22px; border-radius: var(--r-item); position: relative; white-space: nowrap; }
+.mi .kbd { margin-left: auto; padding-left: 24px; color: var(--label-3); letter-spacing: .04em; }
+.mi:hover:not(.disabled), .mi.hl { background: var(--accent); color: #fff; }
+.menu:hover .mi.hl:not(:hover) { background: transparent; color: var(--label); }
+.mi:hover:not(.disabled) .kbd, .mi.hl .kbd { color: rgba(255,255,255,.8); }
+.menu:hover .mi.hl:not(:hover) .kbd { color: var(--label-3); }
+.mi.checked::before { content: "✓"; position: absolute; left: 8px; font-size: 12px; font-weight: 600; }
+.mi.disabled { color: var(--label-3); }
+.mi.sub::after {
+  content: ""; margin-left: auto; width: 6px; height: 9px; background: currentColor; opacity: .55;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 10'><path d='M1 1l4 4-4 4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") center/contain no-repeat;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 10'><path d='M1 1l4 4-4 4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") center/contain no-repeat;
+}
+.mhead { font-size: 11px; font-weight: 600; color: var(--label-2); padding: 4px 9px 2px 22px; }
+.msep { height: 1px; margin: 5px 9px; background: var(--sep); }
+.mi.blink { animation: blink .2s steps(2) 1; }
+@keyframes blink { 50% { background: transparent; color: var(--label); } }
+#ctxMenu { position: fixed; z-index: 100; display: none; }
+
+.alert {
+  width: 260px; padding: 20px 16px 16px; text-align: center; border-radius: var(--r-alert);
+  background: var(--menu-bg);
+  backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: var(--menu-ring), 0 18px 50px rgba(0,0,0,.3);
+}
+.alert .icon {
+  width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 22%;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, white), var(--accent));
+  box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 0 0 .5px rgba(0,0,0,.1);
+  display: grid; place-items: center; color: #fff;
+}
+.alert .icon svg.i { width: 34px; height: 34px; stroke-width: 1.6; }
+.alert h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; }
+.alert p { margin: 0 0 14px; font-size: 11px; line-height: 1.4; }
+.alert .btns { display: flex; gap: 8px; }
+.alert .btns .btn { flex: 1; }
+html[data-style="tahoe"] .alert .btns .btn { height: 28px; }
+.alert .suppress { display: flex; justify-content: center; margin-top: 12px; font-size: 11px; }
+
+/* ==========================================================================
+   12. DEMO PAGE LAYOUT (not part of the kit)
+   ========================================================================== */
+.page { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+.topbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; padding: 10px 14px;
+  border-radius: 12px; background: var(--menu-bg); box-shadow: var(--menu-ring), 0 6px 20px rgba(0,0,0,.12);
+  backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8);
+}
+.topbar h1 { font-size: 13px; font-weight: 700; margin: 0 6px 0 0; }
+.tb-item { display: inline-flex; align-items: center; gap: 8px; }
+.lbl { color: var(--label-2); }
+.hint { font-size: 11px; color: var(--label-2); margin-left: auto; }
+.accents { display: flex; gap: 7px; }
+.accents button {
+  width: 15px; height: 15px; border-radius: 50%; border: 0; padding: 0; cursor: default; background: var(--c);
+  box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18);
+}
+.accents button.on { background: radial-gradient(circle, #fff 0 2.5px, transparent 3px), var(--c); }
+
+.content { padding: 18px 22px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 24px 32px; }
+.sec h4 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+.demo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 10px; }
+.demo.col { flex-direction: column; align-items: flex-start; gap: 7px; }
+.cap { font-size: 11px; color: var(--label-2); }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 28px; align-items: start; }
+.side-col { display: flex; flex-direction: column; gap: 24px; align-items: center; }
+@media (max-width: 980px) { .row2 { grid-template-columns: 1fr; } }
+
+.notes { padding: 18px 22px 20px; background: var(--window-bg); }
+.notes ul { margin: 0; padding-left: 18px; columns: 2 360px; column-gap: 36px; }
+.notes li { margin: 0 0 7px; break-inside: avoid; line-height: 1.45; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; background: var(--fill-1); padding: 0 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<!-- Inline icon set (generic, stroke-based) -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.8.6-1.4 1.4-1.4h3l1.5 1.6h5.1c.8 0 1.4.6 1.4 1.4v6.4c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.4 1.5"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12.5 5v8.4c0 .5-.4.8-.8.8H4.3c-.5 0-.8-.4-.8-.8V2.6c0-.5.3-.8.5-.8z"/><path d="M9 1.9V5h3.4"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.8v6M5.5 8.5L8 11l2.5-2.5"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></symbol>
+  <symbol id="i-desk" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2"/><path d="M5.5 13.8h5M8 11v2.8"/></symbol>
+  <symbol id="i-left" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"/></symbol>
+  <symbol id="i-cols" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
+  <symbol id="i-share" viewBox="0 0 16 16"><path d="M8 1.8v8.4M5.4 4.3L8 1.8l2.6 2.5M5.5 6.5H4.2c-.6 0-1 .4-1 1v5.8c0 .6.4 1 1 1h7.6c.6 0 1-.4 1-1V7.5c0-.6-.4-1-1-1h-1.3"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M6.2 2.8v10.4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4L14 14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 16 16"><path d="M2 8h12"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6l4.5 4.5L12.5 6"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 16 16"><path d="M8 1.8C8 1.8 3.4 6.9 3.4 9.9a4.6 4.6 0 0 0 9.2 0C12.6 6.9 8 1.8 8 1.8z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.8 4.2h10.4M6.2 4.2V2.6h3.6v1.6M4.2 4.2l.7 9.2h6.2l.7-9.2"/></symbol>
+</svg>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="tl-close" viewBox="0 0 8 8"><path d="M1.8 1.8l4.4 4.4M6.2 1.8L1.8 6.2"/></symbol>
+  <symbol id="tl-min" viewBox="0 0 8 8"><path d="M1.4 4h5.2"/></symbol>
+  <symbol id="tl-zoom" viewBox="0 0 8 8"><path d="M1.6 2.4v4h4zM6.4 5.6v-4h-4z"/></symbol>
+</svg>
+
+<div class="page">
+
+  <!-- ===== Demo controls ===== -->
+  <header class="topbar">
+    <h1>macOS controls in CSS</h1>
+    <div class="tb-item"><span class="lbl">Appearance</span>
+      <div class="seg" data-mode="one" id="themeSeg"><button data-v="light" class="on">Light</button><button data-v="dark">Dark</button><button data-v="auto">Auto</button></div>
+    </div>
+    <div class="tb-item"><span class="lbl">Accent</span><div class="accents" id="accents"></div></div>
+    <div class="tb-item"><span class="lbl">Style</span>
+      <div class="seg" data-mode="one" id="styleSeg"><button data-v="classic" class="on">Sequoia</button><button data-v="tahoe">Tahoe</button></div>
+    </div>
+    <span class="hint">Click a window to focus it. Right-click the file list for a context menu.</span>
+  </header>
+
+  <!-- ===== Controls window ===== -->
+  <div class="window" id="w-controls">
+    <div class="titlebar">
+      <div class="traffic">
+        <span class="c"><svg><use href="#tl-close"/></svg></span>
+        <span class="m"><svg><use href="#tl-min"/></svg></span>
+        <span class="z"><svg class="fill"><use href="#tl-zoom"/></svg></span>
+      </div>
+      <div class="title">Controls</div>
+    </div>
+
+    <div class="content">
+
+      <section class="sec">
+        <h4>Push buttons</h4>
+        <div class="demo">
+          <button class="btn">Cancel</button>
+          <button class="btn default">OK</button>
+          <button class="btn" disabled>Disabled</button>
+          <button class="btn destructive">Delete</button>
+          <button class="btn help" data-tip="Help">?</button>
+        </div>
+        <div class="demo">
+          <button class="btn small">Small</button>
+          <button class="btn">Regular</button>
+          <button class="btn large">Large</button>
+          <button class="btn"><svg class="i"><use href="#i-share"/></svg>Share…</button>
+        </div>
+        <div class="demo">
+          <span class="tb-group">
+            <button class="tbtn" data-tip="Back"><svg class="i"><use href="#i-left"/></svg></button>
+            <button class="tbtn" disabled><svg class="i"><use href="#i-right"/></svg></button>
+          </span>
+          <span class="tb-group"><button class="tbtn" data-tip="Share"><svg class="i"><use href="#i-share"/></svg></button></span>
+          <span class="cap">Toolbar buttons (hover shows a fill)</span>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Checkboxes &amp; radio buttons</h4>
+        <div class="demo col">
+          <label class="check"><input type="checkbox" class="cb" checked> Show hidden files</label>
+          <label class="check"><input type="checkbox" class="cb"> Open in new window</label>
+          <label class="check"><input type="checkbox" class="cb" id="mixedCb"> Select all (mixed)</label>
+          <label class="check disabled"><input type="checkbox" class="cb" disabled checked> Disabled</label>
+        </div>
+        <div class="demo col" style="margin-top:12px">
+          <label class="check"><input type="radio" class="rb" name="r1" checked> Every hour</label>
+          <label class="check"><input type="radio" class="rb" name="r1"> Every day</label>
+          <label class="check disabled"><input type="radio" class="rb" name="r1" disabled> Never</label>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Switches</h4>
+        <div class="demo">
+          <label class="switch"><input type="checkbox" checked><span></span></label>
+          <label class="switch"><input type="checkbox"><span></span></label>
+          <label class="switch"><input type="checkbox" checked disabled><span></span></label>
+          <span class="cap">regular</span>
+        </div>
+        <div class="demo">
+          <label class="switch small"><input type="checkbox" checked><span></span></label>
+          <label class="switch small"><input type="checkbox"><span></span></label>
+          <span class="cap">small (System Settings rows)</span>
+        </div>
+        <h4 style="margin-top:16px">Segmented controls</h4>
+        <div class="demo">
+          <div class="seg" data-mode="one"><button class="on">Day</button><button>Week</button><button>Month</button><button>Year</button></div>
+        </div>
+        <div class="demo">
+          <div class="seg accent" data-mode="any"><button class="on"><b>B</b></button><button><i>I</i></button><button class="on"><u>U</u></button></div>
+          <div class="seg icons" data-mode="one">
+            <button class="on"><svg class="i"><use href="#i-list"/></svg></button>
+            <button><svg class="i"><use href="#i-grid"/></svg></button>
+            <button><svg class="i"><use href="#i-cols"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Pop-up, pull-down &amp; combo box</h4>
+        <div class="demo">
+          <span class="popup"><select><option>Automatic</option><option>Light</option><option>Dark</option></select></span>
+          <span class="popup pulldown"><select><option>Actions</option><option>Duplicate</option><option>Rename…</option></select></span>
+        </div>
+        <div class="demo">
+          <span class="combo"><input class="field" type="text" value="Helvetica"><button tabindex="-1"><svg class="i"><use href="#i-chev-down"/></svg></button></span>
+          <span class="popup"><select disabled><option>Disabled</option></select></span>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Text fields</h4>
+        <div class="demo">
+          <input class="field" type="text" placeholder="Name">
+          <input class="field" type="text" value="Disabled" disabled style="width:110px">
+        </div>
+        <div class="demo">
+          <label class="search"><svg class="i"><use href="#i-search"/></svg><input type="search" placeholder="Search"></label>
+          <span style="display:inline-flex;gap:4px;align-items:center">
+            <input class="field num" type="text" value="12" id="stepVal">
+            <span class="stepper">
+              <button data-step="1"><svg viewBox="0 0 7 4"><path d="M.8 3.3L3.5.8l2.7 2.5"/></svg></button>
+              <button data-step="-1"><svg viewBox="0 0 7 4"><path d="M.8.7l2.7 2.5L6.2.7"/></svg></button>
+            </span>
+          </span>
+        </div>
+        <div class="demo">
+          <textarea class="field" rows="3" style="width:100%" placeholder="Notes"></textarea>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Sliders, progress &amp; spinners</h4>
+        <div class="demo"><input type="range" class="slider" min="0" max="100" value="62"></div>
+        <div class="demo col" style="gap:0">
+          <input type="range" class="slider ticked" min="0" max="4" step="1" value="2">
+          <div class="ticks"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="demo"><div class="progress" style="--p:64%"><i></i></div><span class="cap">64%</span></div>
+        <div class="demo"><div class="progress indet"><i></i></div><span class="cap">indeterminate</span></div>
+        <div class="demo"><div class="spinner"></div><div class="spinner large"></div><span class="cap">Loading…</span></div>
+      </section>
+
+      <section class="sec">
+        <h4>Tab view &amp; group box</h4>
+        <div class="tabview">
+          <div class="seg" data-mode="one" id="tabSeg"><button class="on" data-v="general">General</button><button data-v="advanced">Advanced</button><button data-v="sync">Sync</button></div>
+          <div class="group">
+            <div class="tabpanel" data-tab="general">
+              <div class="demo"><label class="check"><input type="checkbox" class="cb" checked> Launch at login</label></div>
+              <div class="demo"><span>Default folder:</span><span class="popup"><select><option>Documents</option><option>Desktop</option></select></span></div>
+            </div>
+            <div class="tabpanel" data-tab="advanced" hidden>
+              <div class="demo"><span>Cache size:</span><input class="field num" type="text" value="512"><span class="cap">MB</span></div>
+              <div class="demo"><button class="btn">Clear Cache</button></div>
+            </div>
+            <div class="tabpanel" data-tab="sync" hidden>
+              <div class="demo"><div class="spinner"></div><span>Syncing 14 items…</span></div>
+              <div class="demo"><div class="progress" style="--p:30%"><i></i></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Settings-style form</h4>
+        <div class="form">
+          <div class="form-row"><span>Show preview</span><label class="switch small"><input type="checkbox" checked><span></span></label></div>
+          <div class="form-row"><span>Sort by</span><span class="popup plain"><select><option>Name</option><option>Date Modified</option><option>Size</option></select></span></div>
+          <div class="form-row"><div><div>Auto-save</div><div class="cap">Save changes every few minutes</div></div><label class="switch small"><input type="checkbox"><span></span></label></div>
+          <div class="form-row"><span>Text size</span><input type="range" class="slider" min="0" max="100" value="35" style="width:150px"></div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h4>Disclosure &amp; tooltip</h4>
+        <div class="demo">
+          <span class="disc open" id="discDemo"><svg viewBox="0 0 10 10"><path d="M3.5 1.5L7 5 3.5 8.5"/></svg> Details</span>
+        </div>
+        <div class="demo" id="discBody" style="padding-left:14px"><span class="cap">Disclosed content. Click "Details" to collapse.</span></div>
+        <div class="demo"><span class="tooltip">Shows the file's location</span><span class="cap">Tooltips appear after ~1s of hover</span></div>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- ===== App window + menu + alert ===== -->
+  <div class="row2">
+    <div class="window app inactive" id="w-app">
+      <div class="traffic">
+        <span class="c"><svg><use href="#tl-close"/></svg></span>
+        <span class="m"><svg><use href="#tl-min"/></svg></span>
+        <span class="z"><svg class="fill"><use href="#tl-zoom"/></svg></span>
+      </div>
+
+      <aside class="sidebar scroll">
+        <div class="side-head">Favourites</div>
+        <div class="side-item"><svg class="i"><use href="#i-clock"/></svg>Recents</div>
+        <div class="side-item"><svg class="i"><use href="#i-apps"/></svg>Applications</div>
+        <div class="side-item"><svg class="i"><use href="#i-desk"/></svg>Desktop</div>
+        <div class="side-item sel"><svg class="i"><use href="#i-doc"/></svg>Documents</div>
+        <div class="side-item"><svg class="i"><use href="#i-down"/></svg>Downloads</div>
+        <div class="side-head">Locations</div>
+        <div class="side-group open">
+          <div class="side-item"><span class="disc"><svg viewBox="0 0 10 10"><path d="M3.5 1.5L7 5 3.5 8.5"/></svg></span><svg class="i"><use href="#i-folder"/></svg>Projects</div>
+          <div class="kids">
+            <div class="side-item"><svg class="i"><use href="#i-folder"/></svg>meter-fleet</div>
+            <div class="side-item"><svg class="i"><use href="#i-folder"/></svg>infra</div>
+          </div>
+        </div>
+        <div class="side-head">Tags</div>
+        <div class="side-item"><span class="dot" style="background:#ff3b30"></span>Urgent</div>
+        <div class="side-item"><span class="dot" style="background:#ff9500"></span>Review</div>
+        <div class="side-item"><span class="dot" style="background:#28cd41"></span>Done</div>
+      </aside>
+
+      <div class="main">
+        <div class="toolbar">
+          <span class="tb-group">
+            <button class="tbtn"><svg class="i"><use href="#i-left"/></svg></button>
+            <button class="tbtn" disabled><svg class="i"><use href="#i-right"/></svg></button>
+          </span>
+          <div class="tb-title">Documents <div class="tb-sub">10 items</div></div>
+          <div class="spacer"></div>
+          <div class="seg icons small" data-mode="one">
+            <button class="on"><svg class="i"><use href="#i-list"/></svg></button>
+            <button><svg class="i"><use href="#i-grid"/></svg></button>
+          </div>
+          <span class="tb-group"><button class="tbtn" data-tip="Share"><svg class="i"><use href="#i-share"/></svg></button></span>
+          <label class="search"><svg class="i"><use href="#i-search"/></svg><input type="search" placeholder="Search" style="width:150px"></label>
+        </div>
+
+        <div class="table-wrap scroll" id="fileList">
+          <table class="table">
+            <thead><tr><th>Name</th><th>Date Modified</th><th style="text-align:right">Size</th><th>Kind</th></tr></thead>
+            <tbody>
+              <tr><td><span class="name"><svg class="i"><use href="#i-folder"/></svg>Archive</span></td><td class="dim">Yesterday at 4:12 pm</td><td class="dim num">--</td><td class="dim">Folder</td></tr>
+              <tr class="sel"><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>Quarterly Report.pdf</span></td><td class="dim">Today at 9:41 am</td><td class="dim num">2.4 MB</td><td class="dim">PDF Document</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>meter-readings.csv</span></td><td class="dim">2 Dec 2026 at 11:03 am</td><td class="dim num">18.7 MB</td><td class="dim">CSV Document</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>Notes.txt</span></td><td class="dim">1 Dec 2026 at 7:55 pm</td><td class="dim num">4 KB</td><td class="dim">Plain Text</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-folder"/></svg>Screenshots</span></td><td class="dim">28 Nov 2026 at 2:20 pm</td><td class="dim num">--</td><td class="dim">Folder</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>terraform.tfstate</span></td><td class="dim">27 Nov 2026 at 10:16 am</td><td class="dim num">312 KB</td><td class="dim">Document</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>Budget 2027.xlsx</span></td><td class="dim">25 Nov 2026 at 3:48 pm</td><td class="dim num">96 KB</td><td class="dim">Spreadsheet</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>diagram.svg</span></td><td class="dim">20 Nov 2026 at 8:02 am</td><td class="dim num">22 KB</td><td class="dim">SVG Image</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-doc"/></svg>README.md</span></td><td class="dim">14 Nov 2026 at 5:31 pm</td><td class="dim num">6 KB</td><td class="dim">Markdown</td></tr>
+              <tr><td><span class="name"><svg class="i"><use href="#i-folder"/></svg>Old Builds</span></td><td class="dim">2 Nov 2026 at 1:09 pm</td><td class="dim num">--</td><td class="dim">Folder</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="statusbar">
+          <span class="grad-btns"><button><svg class="i"><use href="#i-plus"/></svg></button><button><svg class="i"><use href="#i-minus"/></svg></button></span>
+          <span>1 of 10 selected, 212 GB available</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="side-col">
+      <div class="menu" id="demoMenu">
+        <div class="mi">Open</div>
+        <div class="mi sub">Open With</div>
+        <div class="msep"></div>
+        <div class="mi hl">Copy<span class="kbd">⌘C</span></div>
+        <div class="mi">Duplicate<span class="kbd">⌘D</span></div>
+        <div class="mi">Rename…</div>
+        <div class="mi disabled">Paste<span class="kbd">⌘V</span></div>
+        <div class="msep"></div>
+        <div class="mhead">View</div>
+        <div class="mi checked">as List<span class="kbd">⌘2</span></div>
+        <div class="mi">as Icons<span class="kbd">⌘1</span></div>
+        <div class="msep"></div>
+        <div class="mi">Move to Trash<span class="kbd">⌘⌫</span></div>
+      </div>
+
+      <div class="alert">
+        <div class="icon"><svg class="i"><use href="#i-trash"/></svg></div>
+        <h3>Delete "Quarterly Report.pdf"?</h3>
+        <p>This item will be deleted immediately. You can't undo this action.</p>
+        <div class="btns"><button class="btn">Cancel</button><button class="btn default">Delete</button></div>
+        <label class="check suppress"><input type="checkbox" class="cb"> Don't ask again</label>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Notes ===== -->
+  <div class="window">
+    <div class="titlebar">
+      <div class="traffic">
+        <span class="c"><svg><use href="#tl-close"/></svg></span>
+        <span class="m"><svg><use href="#tl-min"/></svg></span>
+        <span class="z"><svg class="fill"><use href="#tl-zoom"/></svg></span>
+      </div>
+      <div class="title">What makes it feel native</div>
+    </div>
+    <div class="notes">
+      <ul>
+        <li><b>Type:</b> 13px body, 11px secondary. Use <code>-apple-system</code> first. Off-Mac, Inter is the closest free match to SF Pro. The font is the single biggest giveaway.</li>
+        <li><b>Cursor:</b> <code>cursor: default</code> everywhere, including on buttons and links inside the app chrome. A pointer hand looks like a web page.</li>
+        <li><b>No hover on push buttons</b>, only a pressed state. Toolbar buttons and menu items are the exceptions.</li>
+        <li><b>Hairlines:</b> use <code>box-shadow: 0 0 0 .5px</code> rather than 1px borders. They render as true hairlines on Retina screens.</li>
+        <li><b>Focus rings:</b> about 3.5px of accent at 50% alpha, following the control's shape. Show them only on <code>:focus-visible</code>.</li>
+        <li><b>Selection:</b> no text selection on chrome (<code>user-select: none</code>). Turn it back on for fields and content.</li>
+        <li><b>Inactive windows:</b> grey traffic lights, grey list selection, default buttons lose their accent and the window shadow gets lighter. This page shows it: click between the windows.</li>
+        <li><b>Menus:</b> open on <code>mousedown</code>, select on <code>mouseup</code> (so press-drag-release works), and flash the chosen item once before closing.</li>
+        <li><b>Keyboard:</b> Return triggers the default button, Esc and ⌘. cancel. Use ⌘ shortcuts with symbol glyphs, in the order ⌃⌥⇧⌘.</li>
+        <li><b>Casing:</b> Title Case for buttons, menu items and window titles. Sentence case for checkbox and switch labels. Use "…" when an action opens a further dialog.</li>
+        <li><b>Vibrancy:</b> sidebars, menus and alerts are translucent: <code>backdrop-filter: blur() saturate(1.8)</code>. It only shows if something is behind them, so keep the window transparent there.</li>
+        <li><b>Motion:</b> short (~0.2s) and functional. No bouncy easing on standard controls, no ripples.</li>
+        <li><b>Scrollbars:</b> overlay style that is thin and fades. Use the <code>::-webkit-scrollbar</code> rules for Chromium and <code>scrollbar-width: thin</code> for Firefox.</li>
+        <li><b>Dark mode</b> isn't inverted light mode. Controls are translucent white over dark surfaces, and windows get a faint inner highlight edge.</li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+
+<!-- Context menu (cloned from the demo menu) -->
+<div class="menu" id="ctxMenu"></div>
+
+<script>
+const root = document.documentElement;
+const mq = matchMedia('(prefers-color-scheme: dark)');
+const ACCENTS = [
+  { n: 'Blue',     l: '#007aff', d: '#0a84ff' },
+  { n: 'Purple',   l: '#953d96', d: '#a550a7' },
+  { n: 'Pink',     l: '#e0408c', d: '#f74f9e' },
+  { n: 'Red',      l: '#e0383e', d: '#ff5257' },
+  { n: 'Orange',   l: '#f7821b', d: '#f7821b' },
+  { n: 'Yellow',   l: '#fcb827', d: '#ffc600' },
+  { n: 'Green',    l: '#62ba46', d: '#62ba46' },
+  { n: 'Graphite', l: '#8c8c8c', d: '#8c8c8c' },
+];
+let themePref = 'light', accentIdx = 0;
+
+const effTheme = () => themePref === 'auto' ? (mq.matches ? 'dark' : 'light') : themePref;
+function applyTheme() {
+  const t = effTheme();
+  root.dataset.theme = t;
+  const a = ACCENTS[accentIdx];
+  root.style.setProperty('--accent', t === 'dark' ? a.d : a.l);
+}
+mq.addEventListener('change', applyTheme);
+
+// Accent swatches
+const acc = document.getElementById('accents');
+ACCENTS.forEach((a, i) => {
+  const b = document.createElement('button');
+  b.style.setProperty('--c', a.l);
+  b.title = a.n;
+  if (i === 0) b.classList.add('on');
+  b.onclick = () => { accentIdx = i; acc.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); applyTheme(); };
+  acc.appendChild(b);
+});
+
+// Segmented controls (generic)
+document.addEventListener('click', e => {
+  const b = e.target.closest('.seg button');
+  if (!b) return;
+  const seg = b.parentElement;
+  if (seg.dataset.mode === 'any') b.classList.toggle('on');
+  else seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  seg.dispatchEvent(new CustomEvent('segchange', { detail: b.dataset.v }));
+});
+document.getElementById('themeSeg').addEventListener('segchange', e => { themePref = e.detail; applyTheme(); });
+document.getElementById('styleSeg').addEventListener('segchange', e => { root.dataset.style = e.detail; });
+document.getElementById('tabSeg').addEventListener('segchange', e => {
+  document.querySelectorAll('.tabpanel').forEach(p => p.hidden = p.dataset.tab !== e.detail);
+});
+
+// Window focus: clicking a window makes it key; others go inactive
+document.addEventListener('mousedown', e => {
+  const w = e.target.closest('.window');
+  if (!w) return;
+  document.querySelectorAll('.window').forEach(x => x.classList.toggle('inactive', x !== w));
+});
+
+// Mixed checkbox
+document.getElementById('mixedCb').indeterminate = true;
+
+// Slider fill
+document.querySelectorAll('input.slider').forEach(s => {
+  const u = () => s.style.setProperty('--v', ((s.value - s.min) / (s.max - s.min) * 100) + '%');
+  s.addEventListener('input', u); u();
+});
+
+// Spinners
+document.querySelectorAll('.spinner').forEach(sp => {
+  for (let i = 0; i < 12; i++) {
+    const s = document.createElement('i');
+    s.style.transform = `rotate(${i * 30}deg)`;
+    s.style.opacity = (0.18 + 0.82 * i / 11).toFixed(2);
+    sp.appendChild(s);
+  }
+});
+
+// Stepper
+document.querySelectorAll('.stepper button').forEach(b => b.addEventListener('click', () => {
+  const f = document.getElementById('stepVal');
+  f.value = Math.max(0, (parseInt(f.value, 10) || 0) + Number(b.dataset.step));
+}));
+
+// Disclosure demo
+document.getElementById('discDemo').addEventListener('click', e => {
+  const d = e.currentTarget; d.classList.toggle('open');
+  document.getElementById('discBody').style.display = d.classList.contains('open') ? '' : 'none';
+});
+document.querySelectorAll('.side-group > .side-item .disc').forEach(d =>
+  d.addEventListener('click', e => { e.stopPropagation(); d.closest('.side-group').classList.toggle('open'); }));
+
+// Sidebar + table selection
+document.querySelectorAll('.side-item').forEach(it => it.addEventListener('mousedown', () => {
+  document.querySelectorAll('.side-item').forEach(x => x.classList.toggle('sel', x === it));
+}));
+document.querySelectorAll('.table tbody tr').forEach(tr => tr.addEventListener('mousedown', () => {
+  tr.parentElement.querySelectorAll('tr').forEach(x => x.classList.toggle('sel', x === tr));
+}));
+
+// Context menu: opens on right-click, item flashes once before closing
+const ctx = document.getElementById('ctxMenu');
+ctx.innerHTML = document.getElementById('demoMenu').innerHTML;
+ctx.querySelectorAll('.hl').forEach(x => x.classList.remove('hl'));
+document.getElementById('fileList').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const tr = e.target.closest('tbody tr');
+  if (tr) tr.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  ctx.style.display = 'block';
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = Math.min(e.clientX, innerWidth - r.width - 6) + 'px';
+  ctx.style.top = Math.min(e.clientY, innerHeight - r.height - 6) + 'px';
+});
+document.addEventListener('mousedown', e => { if (!ctx.contains(e.target)) ctx.style.display = 'none'; });
+ctx.addEventListener('mouseup', e => {
+  const mi = e.target.closest('.mi');
+  if (!mi || mi.classList.contains('disabled') || mi.classList.contains('sub')) return;
+  mi.classList.add('blink');
+  setTimeout(() => { mi.classList.remove('blink'); ctx.style.display = 'none'; }, 220);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') ctx.style.display = 'none'; });
+
+applyTheme();
+</script>
+</body>
+</html>
