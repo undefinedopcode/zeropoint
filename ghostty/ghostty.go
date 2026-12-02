@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -24,7 +25,8 @@ import (
 // Options start a terminal.
 type Options struct {
 	// Command is the program and its arguments; empty runs the user's
-	// shell ($SHELL, or /bin/sh) as a login shell.
+	// shell ($SHELL; else zsh on macOS, /bin/sh elsewhere) as a login
+	// shell.
 	Command    []string
 	Dir        string   // the working directory; empty: the current one
 	Env        []string // added to the environment
@@ -188,7 +190,7 @@ func Start(o Options) (*Terminal, error) {
 	if len(args) == 0 {
 		shell := os.Getenv("SHELL")
 		if shell == "" {
-			shell = "/bin/sh"
+			shell = defaultShell()
 		}
 		args = []string{shell}
 	}
@@ -1102,4 +1104,12 @@ func (t *Terminal) Cwd() string {
 		return ""
 	}
 	return processCwd(pid)
+}
+
+// defaultShell is the shell with no $SHELL: the system's own.
+func defaultShell() string {
+	if runtime.GOOS == "darwin" {
+		return "/bin/zsh"
+	}
+	return "/bin/sh"
 }
