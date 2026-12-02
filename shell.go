@@ -307,6 +307,12 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			w = 0
 		}
 		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Inert(!open && !rail).Key("sidebar")
+		if t.spec().tahoe && w > 0 { // macOS 26: a panel floating inside the window
+			c.Bg(Transparent).Padding(7, 0, 7, 7)
+			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Radius(max(t.Radius-6, 4)).
+				Border(0.5, macSeparator(t)).Shadow(Shadow{Y: 4, Blur: 16, Color: black.WithAlpha(0.08)})
+			c.kids = []*El{panel}
+		}
 		if !s.dragging {
 			c.Transition(t.Transition)
 		}
@@ -317,7 +323,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			Draggable().Cursor(CursorResizeCol).Transition(t.Transition).
 			Hover(func(st *Style) { st.Background = t.Border.WithAlpha(0.5) }).
 			Tooltip("Drag to size the sidebar; double-click for the default")
-		if !o.NoDivider {
+		if !o.NoDivider && !t.spec().tahoe { // Tahoe's sidebar floats: no line
 			e.Kids(Col().W(Px(1)).Self(Stretch).Bg(t.Border.WithAlpha(0.6)))
 		}
 		return e
@@ -422,6 +428,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			kids = append(kids, edge())
 		}
 		body = Row(append(kids, main)...)
+		if t.spec().tahoe && open { // the content's color behind the floating sidebar and the toolbar
+			body.Bg(t.Surface)
+		}
 	case tabs: // inset
 		key = "inset-tabs"
 		body = Col(bar(true, true, true).Bg(t.Titlebar), tabRow(false, false, false), area())

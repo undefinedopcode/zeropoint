@@ -260,7 +260,8 @@ func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
 	k := Col().W(Px(knob)).H(Px(knob)).Shrink(0).Radius(knob/2).Bg(Hex("#ffffff")).
 		Border(3, t.Accent).Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).widget("slider-knob")
 	if mac {
-		rest, k = macStrong(t), macKnob(t, 20, 20).FocusShownIn(t.focusRing).widget("slider-knob")
+		m := macM(t)
+		rest, k = macStrong(t), macKnob(t, m.knobW, m.knobH).FocusShownIn(t.focusRing).widget("slider-knob")
 	}
 	kw := k.style.Width.v
 	fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(rest).Radius(2)).

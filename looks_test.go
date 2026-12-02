@@ -273,3 +273,15 @@ func TestMacMenuItem(t *testing.T) {
 		t.Fatal("highlighted by a focus that doesn't show")
 	}
 }
+
+func TestMacLookFor(t *testing.T) {
+	for v, want := range map[string]Look{"26.1": LookTahoe, "27": LookTahoe, "15.6.1": LookMac, "": LookMac, "x": LookMac} {
+		if got := macLookFor(v); got != want {
+			t.Errorf("%q: %v, want %v", v, got, want)
+		}
+	}
+	th := LookTahoe.Theme(true)
+	if l, ok := ParseLook("tahoe"); !ok || l != LookTahoe || !th.spec().tahoe {
+		t.Fatal("tahoe isn't a look")
+	}
+}

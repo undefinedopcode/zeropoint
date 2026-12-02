@@ -10,6 +10,34 @@ var (
 	white = Hex("#ffffff")
 )
 
+// macMetrics are a macOS look's sizes: macOS 15's (Sequoia), or 26's
+// (Tahoe: capsules, larger corners).
+type macMetrics struct {
+	btnH, btnR   float32 // push buttons, pop-ups, segmented controls
+	fieldR       float32
+	menuR, itemR float32
+	knobW, knobH float32 // a slider's knob
+	flat         bool    // accents without the light from above
+	plainPopup   bool    // pop-ups' chevrons without the accent square
+	pillSearch   bool    // search fields are capsules
+}
+
+func macM(t *Theme) macMetrics {
+	if t.spec().tahoe {
+		return macMetrics{btnH: 24, btnR: 12, fieldR: 8, menuR: 12, itemR: 7, knobW: 30, knobH: 20,
+			flat: true, plainPopup: true, pillSearch: true}
+	}
+	return macMetrics{btnH: 22, btnR: 6, fieldR: 5, menuR: 7, itemR: 4, knobW: 20, knobH: 20}
+}
+
+// macLit is the accent lit from above, or (Tahoe) flat.
+func macLit(t *Theme, e *El, a Color) *El {
+	if macM(t).flat {
+		return e.Bg(a)
+	}
+	return e.BgGradient(a.Mix(white, 0.14), a)
+}
+
 // macFace is a macOS push button's face (and a pop-up's, a check box's):
 // white with a hairline and a soft shadow; in the dark, translucent white
 // with a faint top highlight.
@@ -37,7 +65,8 @@ func macPressed(t *Theme) Color {
 // keyboard.
 func macButton(t *Theme, e *El) *El {
 	macFace(t, &e.style)
-	return e.Focusable().MinH(Px(22)).Padding(0, 12).Radius(t.ControlRadius).
+	m := macM(t)
+	return e.Focusable().MinH(Px(m.btnH)).Padding(0, 12).Radius(m.btnR).
 		Justify(Center).Align(Center).Gap(5).Cursor(CursorDefault).Shrink(0).
 		Active(func(s *Style) { s.Background = macPressed(t) }).
 		FocusVisible(t.focusRing)
@@ -48,7 +77,7 @@ func macButton(t *Theme, e *El) *El {
 // button, as macOS greys it.
 func macDefault(t *Theme, e *El) *El {
 	a := t.Accent
-	e.BgGradient(a.Mix(white, 0.14), a).Border(0.5, a.Mix(black, 0.35)).Fg(white)
+	macLit(t, e, a).Border(0.5, a.Mix(black, 0.35)).Fg(white)
 	e.style.Shadows = []Shadow{{Y: 0.5, Blur: 1.5, Color: black.WithAlpha(0.2)}, {Y: 0.5, Color: white.WithAlpha(0.16), Inset: true}}
 	return e.
 		Active(func(s *Style) { s.Background, s.BackgroundTo = a.Mix(black, 0.06), a.Mix(black, 0.12) }).
@@ -62,7 +91,7 @@ func macDefault(t *Theme, e *El) *El {
 // (a checked box, a chosen radio).
 func macAccentFace(t *Theme, e *El) *El {
 	a := t.Accent
-	e.BgGradient(a.Mix(white, 0.14), a).Border(0.5, a.Mix(black, 0.35))
+	macLit(t, e, a).Border(0.5, a.Mix(black, 0.35))
 	e.style.Shadows = []Shadow{{Y: 0.5, Blur: 1, Color: black.WithAlpha(0.15)}}
 	return e
 }
@@ -129,6 +158,9 @@ func macFieldFocus(t *Theme, s *Style) {
 // the field's ring when focused.
 func macSearch(t *Theme, e *El) *El {
 	fill := macFill(t)
+	if macM(t).pillSearch && e.style.Height.v > 0 {
+		e.Radius(e.style.Height.v / 2)
+	}
 	return e.Bg(fill).Border(0.5, fill).
 		FocusWithin(func(s *Style) {
 			if t.IsLight() {
@@ -144,7 +176,7 @@ func macSearch(t *Theme, e *El) *El {
 // macOS field, focused while the field is.
 func macFieldBox(t *Theme, e *El) {
 	macField(t, &e.style)
-	e.Radius(t.ControlRadius - 1)
+	e.Radius(macM(t).fieldR)
 	e.focusIn = []func(*Style){func(s *Style) { macFieldFocus(t, s) }}
 }
 
@@ -156,15 +188,18 @@ func macSelect(t *Theme, e *El, icon *IconImage, label string) *El {
 	if icon != nil {
 		e.Kids(Icon(icon, 14).Fg(t.TextDim))
 	}
-	a := t.Accent
-	ind := Row(Icon(IconUpDown, 14).Fg(white)).W(Px(16)).H(Px(16)).Shrink(0).Radius(4).Justify(Center).Align(Center).
-		BgGradient(a.Mix(white, 0.14), a).
-		WindowInactive(func(s *Style) {
+	m := macM(t)
+	ind := Row(Icon(IconUpDown, 14).Fg(t.TextDim)).W(Px(16)).H(Px(16)).Shrink(0).Justify(Center).Align(Center)
+	if !m.plainPopup {
+		a := t.Accent
+		ind.Radius(4).BgGradient(a.Mix(white, 0.14), a).kids[0].Fg(white)
+		ind.WindowInactive(func(s *Style) {
 			s.BgGradient, s.Background = false, t.TextDim.WithAlpha(0.6)
 		})
+	}
 	return e.Kids(Text(label).Ellipsis().Grow(1).Shrink(1), ind).
-		Focusable().Gap(6).Align(Center).MinW(Px(110)).H(Px(22)).Shrink(0).Padding(0, 3, 0, 9).
-		Radius(t.ControlRadius).Cursor(CursorDefault).
+		Focusable().Gap(6).Align(Center).MinW(Px(110)).H(Px(m.btnH)).Shrink(0).Padding(0, 3+(m.btnR-6)/2, 0, 9+(m.btnR-6)/2).
+		Radius(m.btnR).Cursor(CursorDefault).
 		Active(func(s *Style) { s.Background = macPressed(t) }).
 		FocusVisible(t.focusRing)
 }
@@ -190,7 +225,8 @@ func macSeparator(t *Theme) Color {
 // segment a raised button face (gliding when the choice changes), thin
 // lines between the others.
 func macSegmented(t *Theme, id string, segs *El, n, at int, slot float32, glide time.Duration) *El {
-	face := Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(t.ControlRadius).
+	m := macM(t)
+	face := Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(m.btnR).
 		Opacity(map[bool]float32{true: 1, false: 0}[at >= 0]).
 		LayoutTransition(glide).Transition(t.Transition)
 	macFace(t, &face.style)
@@ -203,8 +239,11 @@ func macSegmented(t *Theme, id string, segs *El, n, at int, slot float32, glide 
 		}
 		lines.Kids(Row(Col().W(Px(1)).H(Px(12)).Bg(c)).Grow(1).Basis(Px(0)).Align(Center))
 	}
-	segs.H(Px(22))
-	return Stack(lines, hi, segs).Key(id).Radius(t.ControlRadius).
+	segs.H(Px(m.btnH))
+	for _, seg := range segs.kids {
+		seg.Radius(m.btnR)
+	}
+	return Stack(lines, hi, segs).Key(id).Radius(m.btnR).
 		Bg(macFill(t)).Border(0.5, macFill(t)).Shrink(0).Self(Start).widget("segmented")
 }
 
@@ -250,7 +289,7 @@ func macMenu(t *Theme, e *El) *El {
 	if !t.IsLight() {
 		bg, edge = Hex("#262628").WithAlpha(0.78), black.WithAlpha(0.6)
 	}
-	e.Padding(5).MinW(Px(180)).Bg(bg).BackdropBlur(15).Border(0.5, edge).Radius(t.ControlRadius + 1).
+	e.Padding(5).MinW(Px(180)).Bg(bg).BackdropBlur(15).Border(0.5, edge).Radius(macM(t).menuR).
 		Shadow(Shadow{Y: 10, Blur: 32, Color: black.WithAlpha(0.24)})
 	if !t.IsLight() {
 		e.Shadow(Shadow{Spread: 0.5, Color: white.WithAlpha(0.14), Inset: true})
@@ -263,7 +302,7 @@ func macMenu(t *Theme, e *El) *El {
 // the keyboard's focus).
 func macMenuItem(t *Theme, row *El) *El {
 	hi := func(s *Style) { s.Background, s.Foreground = t.Accent, white }
-	return row.Focusable().HoverGroup().Align(Center).H(Px(22)).Padding(0, 9, 0, 22).Radius(t.ControlRadius - 2).
+	return row.Focusable().HoverGroup().Align(Center).H(Px(22)).Padding(0, 9, 0, 22).Radius(macM(t).itemR).
 		Cursor(CursorDefault).Hover(hi).FocusVisible(hi)
 }
 

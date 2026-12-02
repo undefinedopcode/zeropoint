@@ -202,7 +202,7 @@ func TextInput(t *Theme, id, value string) *El {
 	switch {
 	case sp.mac:
 		macField(t, &e.style)
-		e.Radius(t.ControlRadius - 1).Focused(func(s *Style) { macFieldFocus(t, s) })
+		e.Radius(macM(t).fieldR).Focused(func(s *Style) { macFieldFocus(t, s) })
 	case sp.filled:
 		e.Bg(t.fill(0.08)).Border(1, Transparent)
 		e.Focused(t.focusRing)

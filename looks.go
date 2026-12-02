@@ -29,17 +29,21 @@ const (
 	// LookBreeze is Breeze-like (KDE Plasma): small radii, a centered
 	// title, round window buttons that fill under the pointer.
 	LookBreeze
+	// LookTahoe is like macOS 26 (Tahoe): LookMac's controls, rounder:
+	// capsule buttons, larger corners, flat accents, plain pop-up
+	// chevrons.
+	LookTahoe
 )
 
 // Looks are the stock looks, in order.
-var Looks = []Look{LookZeropoint, LookMac, LookWindows, LookGnome, LookBreeze}
+var Looks = []Look{LookZeropoint, LookMac, LookTahoe, LookWindows, LookGnome, LookBreeze}
 
-var lookNames = [...]string{"zeropoint", "mac", "windows", "gnome", "breeze"}
+var lookNames = [...]string{"zeropoint", "mac", "windows", "gnome", "breeze", "tahoe"}
 
-var lookLabels = [...]string{"Zeropoint", "macOS-like", "Windows-like", "GNOME-like", "Breeze-like"}
+var lookLabels = [...]string{"Zeropoint", "macOS-like (Sequoia)", "Windows-like", "GNOME-like", "Breeze-like", "macOS-like (Tahoe)"}
 
-// String is the look's name: "zeropoint", "mac", "windows", "gnome",
-// "breeze" (for settings files and flags; see ParseLook).
+// String is the look's name: "zeropoint", "mac", "tahoe", "windows",
+// "gnome", "breeze" (for settings files and flags; see ParseLook).
 func (l Look) String() string {
 	if int(l) < len(lookNames) {
 		return lookNames[l]
@@ -103,7 +107,8 @@ type lookSpec struct {
 	hollowOff              bool
 	// mac: controls drawn as macOS's (macctl.go): push buttons with no
 	// hover, hairline edges and soft shadows, the accent's default button.
-	mac bool
+	// tahoe: macOS 26's (macMetrics).
+	mac, tahoe bool
 }
 
 var lookSpecs = [...]lookSpec{
@@ -133,6 +138,12 @@ var lookSpecs = [...]lookSpec{
 		radius: 6, controlRadius: 4, titleH: 32, titleCenter: true, win: winBreeze, winGap: 6,
 		buttonPad: [2]float32{5, 10}, fieldPad: [2]float32{5, 7},
 		check: 16, checkRadius: 3, switchW: 36, switchH: 18, knob: 18,
+	},
+	LookTahoe: {
+		radius: 16, controlRadius: 8, titleH: 32, titleCenter: true, win: winTraffic, winGap: 8,
+		buttons:   &ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}},
+		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{4, 7}, ring: true, mac: true, tahoe: true,
+		check: 14, checkRadius: 4, switchW: 38, switchH: 22, knob: 20,
 	},
 }
 
@@ -190,11 +201,13 @@ type lookColors struct {
 	border                                               float32
 }
 
+var lookPaletteMac = [2]lookColors{
+	{window: "#ececec", surface: "#ffffff", titlebar: "#e3e3e3", text: "#262626", dim: "#86868b", accent: "#007aff", danger: "#ff3b30", border: 0.16},
+	{window: "#262626", surface: "#323232", titlebar: "#303030", text: "#e5e5e5", dim: "#8e8e93", accent: "#0a84ff", danger: "#ff453a", border: 0.14},
+}
+
 var lookPalettes = [...][2]lookColors{ // [light, dark]
-	LookMac: {
-		{window: "#ececec", surface: "#ffffff", titlebar: "#e3e3e3", text: "#262626", dim: "#86868b", accent: "#007aff", danger: "#ff3b30", border: 0.16},
-		{window: "#262626", surface: "#323232", titlebar: "#303030", text: "#e5e5e5", dim: "#8e8e93", accent: "#0a84ff", danger: "#ff453a", border: 0.14},
-	},
+	LookMac: lookPaletteMac,
 	LookWindows: {
 		{window: "#f3f3f3", surface: "#fbfbfb", titlebar: "#eeeeee", text: "#1b1b1b", dim: "#616161", accent: "#005fb8", danger: "#c42b1c", border: 0.13},
 		{window: "#202020", surface: "#2d2d2d", titlebar: "#1c1c1c", text: "#ffffff", dim: "#a0a0a0", accent: "#60cdff", danger: "#c42b1c", border: 0.1},
@@ -207,6 +220,7 @@ var lookPalettes = [...][2]lookColors{ // [light, dark]
 		{window: "#eff0f1", surface: "#fcfcfc", titlebar: "#dee0e2", text: "#232629", dim: "#707d8a", accent: "#3daee9", danger: "#da4453", border: 0.2},
 		{window: "#202326", surface: "#292c30", titlebar: "#272c31", text: "#fcfcfc", dim: "#a1a9b1", accent: "#3daee9", danger: "#da4453", border: 0.2},
 	},
+	LookTahoe: lookPaletteMac,
 }
 
 // Theme is the look in its platform's own colors, light or dark: macOS's,
@@ -229,4 +243,20 @@ func (l Look) Theme(dark bool) Theme {
 	t.Border = t.Window.Mix(t.Text, c.border)
 	t.Overlays()
 	return t.WithLook(l)
+}
+
+// macLookFor is the look for macOS version v ("26.1"): Tahoe from 26.
+func macLookFor(v string) Look {
+	major, _, _ := strings.Cut(v, ".")
+	n := 0
+	for _, c := range major {
+		if c < '0' || c > '9' {
+			return LookMac
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n >= 26 {
+		return LookTahoe
+	}
+	return LookMac
 }
