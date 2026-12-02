@@ -13,6 +13,7 @@ func Segmented(t *Theme, id string, options []Option, value string) *El {
 		return Row().ID(id).widget("segmented")
 	}
 	at := -1
+	mac := t.spec().mac
 	segs := Grid(nil).ID(id) // the arrows find the options here
 	cols := make([]Track, n)
 	for i, o := range options {
@@ -22,14 +23,21 @@ func Segmented(t *Theme, id string, options []Option, value string) *El {
 			at = i
 		}
 		fg := t.TextDim
-		if on {
+		if on || mac {
 			fg = t.Text
 		}
 		seg := Row().ID(id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(6).Align(Center).Justify(Center).
 			Padding(4, 12).Radius(t.ControlRadius-1).Fg(fg).Border(1, Transparent).
 			Cursor(CursorPointer).Transition(t.Transition).
 			FocusVisible(func(s *Style) { s.BorderColor = t.Accent })
-		if !on {
+		switch {
+		case mac: // no hover; pressed, a faint fill
+			seg.Padding(0, 12).Radius(t.ControlRadius).Cursor(CursorDefault).Border(0, Transparent)
+			seg.focusVis = []func(*Style){t.focusRing}
+			if !on {
+				seg.Active(func(s *Style) { s.Background = macFill(t) })
+			}
+		case !on:
 			seg.Hover(func(s *Style) { s.Foreground = t.Text })
 		}
 		if o.Icon != nil {
@@ -50,6 +58,9 @@ func Segmented(t *Theme, id string, options []Option, value string) *El {
 	// It glides when at changes.
 	const glide = 180 * time.Millisecond
 	slot := float32(100) / float32(n)
+	if mac {
+		return macSegmented(t, id, segs, n, at, slot, glide)
+	}
 	hi := Row(
 		Col().Key("before").W(Pct(slot*float32(max(at, 0)))).Shrink(0),
 		Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(t.ControlRadius-1).

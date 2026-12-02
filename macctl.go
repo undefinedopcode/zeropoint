@@ -138,10 +138,7 @@ func macFieldFocus(t *Theme, s *Style) {
 // macSearch is a macOS search field's box: a faint grey fill, white with
 // the field's ring when focused.
 func macSearch(t *Theme, e *El) *El {
-	fill := black.WithAlpha(0.05)
-	if !t.IsLight() {
-		fill = white.WithAlpha(0.06)
-	}
+	fill := macFill(t)
 	return e.Bg(fill).Border(0.5, fill).
 		FocusWithin(func(s *Style) {
 			if t.IsLight() {
@@ -180,4 +177,43 @@ func macSelect(t *Theme, e *El, icon *IconImage, label string) *El {
 		Radius(t.ControlRadius).Cursor(CursorDefault).
 		Active(func(s *Style) { s.Background = macPressed(t) }).
 		FocusVisible(t.focusRing)
+}
+
+// macFill is macOS's faint fill: a search field's, a segmented control's
+// track.
+func macFill(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.05)
+	}
+	return white.WithAlpha(0.06)
+}
+
+// macSeparator is macOS's separator line color.
+func macSeparator(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.1)
+	}
+	return white.WithAlpha(0.1)
+}
+
+// macSegmented is macOS's segmented control: a faint track, the chosen
+// segment a raised button face (gliding when the choice changes), thin
+// lines between the others.
+func macSegmented(t *Theme, id string, segs *El, n, at int, slot float32, glide time.Duration) *El {
+	face := Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(t.ControlRadius).
+		Opacity(map[bool]float32{true: 1, false: 0}[at >= 0]).
+		LayoutTransition(glide).Transition(t.Transition)
+	macFace(t, &face.style)
+	hi := Row(Col().Key("before").W(Pct(slot*float32(max(at, 0)))).Shrink(0), face).Key("track")
+	lines := Row().Key("lines")
+	for i := range n {
+		c := Transparent
+		if i > 0 && i != at && i-1 != at {
+			c = macSeparator(t)
+		}
+		lines.Kids(Row(Col().W(Px(1)).H(Px(12)).Bg(c)).Grow(1).Basis(Px(0)).Align(Center))
+	}
+	segs.H(Px(22))
+	return Stack(lines, hi, segs).Key(id).Radius(t.ControlRadius).
+		Bg(macFill(t)).Border(0.5, macFill(t)).Shrink(0).Self(Start).widget("segmented")
 }
