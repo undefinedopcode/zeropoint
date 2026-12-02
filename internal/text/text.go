@@ -30,6 +30,9 @@ type Style struct {
 	Weight font.Weight
 	Italic bool    // the family's italic (or oblique) face, if it has one
 	Size   float32 // pixels
+	// Tab lays tabs out to stops this many spaces apart, as code editors
+	// do (0: a tab is shaped as a space).
+	Tab int
 }
 
 // Glyph is a shaped glyph, positioned relative to its line's baseline
@@ -283,6 +286,17 @@ func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, mor
 	if empty {
 		runes = []rune{' '} // for the metrics
 	}
+	// Tabs are shaped as spaces (fonts draw a tab as a box, if at all),
+	// then widened to their stops as lines are built.
+	var tabs []bool
+	if strings.ContainsRune(str, '\t') {
+		tabs = make([]bool, len(runes))
+		for i, r := range runes {
+			if r == '\t' {
+				runes[i], tabs[i] = ' ', st.Tab > 0
+			}
+		}
+	}
 	in := shaping.Input{
 		Text: runes, RunEnd: len(runes), Direction: di.DirectionLTR,
 		Size: size, Language: s.lang,
@@ -357,7 +371,7 @@ func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, mor
 		}
 		// A cut line holds the runes up to where the cut began.
 		end := min(wl.NextLine-wl.Truncated, len(runes))
-		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator))
+		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, st.Tab))
 		start = wl.NextLine
 		if done || wl.Truncated > 0 {
 			break
@@ -379,7 +393,10 @@ func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
 
 // buildLine turns a wrapped line (shaped runs over runes start..end of the
 // paragraph) into a Line, placing runs in their visual order.
-func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output) *Line {
+//
+// tabs marks the runes that were tabs, to be widened to the next stop of
+// tab spaces (the space's advance each).
+func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, tab int) *Line {
 	l := &Line{size: size, Runes: end - start}
 	order := visualOrder(wl, para, trunc)
 	var pen float32
@@ -405,13 +422,18 @@ func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fi
 			if inText {
 				cluster = g.ClusterIndex - start
 			}
+			adv := f26(g.XAdvance)
+			if ci := g.ClusterIndex; inText && ci < len(tabs) && tabs[ci] && adv > 0 {
+				stop := adv * float32(tab) // the space's advance, tab times
+				adv = (float32(math.Floor(float64(pen/stop+1e-3)))+1)*stop - pen
+			}
 			l.Glyphs = append(l.Glyphs, Glyph{
 				Face: o.Face, ID: g.GlyphID,
 				X: pen + f26(g.XOffset), Y: -f26(g.YOffset),
 				Cluster: cluster,
-				pen:     pen, adv: f26(g.XAdvance),
+				pen:     pen, adv: adv,
 			})
-			pen += f26(g.XAdvance)
+			pen += adv
 		}
 	}
 	l.Width = pen
@@ -686,35 +708,45 @@ func (s *System) Overflowed() bool { return s.full }
 // Draw adds b's glyphs to l with the top left of the block at (x, y).
 func (s *System) Draw(l *render.List, b *Block, x, y float32, c render.Color, opacity float32) {
 	for i, line := range b.Lines {
-		baseline := float32(math.Round(float64(y + float32(i)*b.LineHeight + line.Ascent)))
-		row := render.Rect{X: x, Y: baseline - line.Ascent, W: line.Width, H: line.Ascent + line.Descent}
-		if l.Clipped(row) {
+		s.DrawLine(l, line, x, y+float32(i)*b.LineHeight, nil, c, opacity)
+	}
+}
+
+// DrawLine adds a line's glyphs to l with its top left at (x, y), each in
+// color(its cluster: the rune it starts at) if color isn't nil, else in c.
+// An ellipsis (cluster -1) is in c.
+func (s *System) DrawLine(l *render.List, line *Line, x, y float32, color func(cluster int) render.Color, c render.Color, opacity float32) {
+	baseline := float32(math.Round(float64(y + line.Ascent)))
+	row := render.Rect{X: x, Y: baseline - line.Ascent, W: line.Width, H: line.Ascent + line.Descent}
+	if l.Clipped(row) {
+		return
+	}
+	for _, g := range line.Glyphs {
+		px := x + g.X
+		ix := math.Floor(float64(px))
+		sub := int(math.Round((float64(px) - ix) * subpixelSteps))
+		if sub == subpixelSteps {
+			ix, sub = ix+1, 0
+		}
+		slot, ok := s.glyph(glyphKey{g.Face, g.ID, line.size, uint8(sub)})
+		if !ok || slot.w == 0 {
 			continue
 		}
-		for _, g := range line.Glyphs {
-			px := x + g.X
-			ix := math.Floor(float64(px))
-			sub := int(math.Round((float64(px) - ix) * subpixelSteps))
-			if sub == subpixelSteps {
-				ix, sub = ix+1, 0
-			}
-			slot, ok := s.glyph(glyphKey{g.Face, g.ID, line.size, uint8(sub)})
-			if !ok || slot.w == 0 {
-				continue
-			}
-			gy := float32(math.Round(float64(baseline + g.Y)))
-			gc := c
-			if slot.color {
-				gc = render.Color{R: 1, G: 1, B: 1, A: 1} // its own colours
-			}
-			l.AddGlyph(render.Glyph{
-				Rect:    render.Rect{X: float32(int(ix) + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)},
-				UV:      [4]float32{float32(slot.x), float32(slot.y), float32(slot.w), float32(slot.h)},
-				Color:   gc,
-				Opacity: opacity,
-				Colored: slot.color,
-			})
+		gy := float32(math.Round(float64(baseline + g.Y)))
+		gc := c
+		if color != nil && g.Cluster >= 0 {
+			gc = color(g.Cluster)
 		}
+		if slot.color {
+			gc = render.Color{R: 1, G: 1, B: 1, A: 1} // its own colours
+		}
+		l.AddGlyph(render.Glyph{
+			Rect:    render.Rect{X: float32(int(ix) + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)},
+			UV:      [4]float32{float32(slot.x), float32(slot.y), float32(slot.w), float32(slot.h)},
+			Color:   gc,
+			Opacity: opacity,
+			Colored: slot.color,
+		})
 	}
 }
 

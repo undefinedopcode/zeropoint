@@ -1,6 +1,7 @@
 package text
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -334,5 +335,45 @@ func TestItalic(t *testing.T) {
 	if desc(face("Agave Nerd Font Mono", false)).Family == "Agave Nerd Font Mono" &&
 		desc(face("Agave Nerd Font Mono", true)).Family != "Agave Nerd Font Mono" {
 		t.Fatalf("italic Agave fell back to %q", desc(face("Agave Nerd Font Mono", true)).Family)
+	}
+}
+
+func TestTabStops(t *testing.T) {
+	s := New(512, nil)
+	st := Style{Family: "monospace", Size: 16, Tab: 4}
+	sp := s.Shape(" ", st).Lines[0].Width
+	for _, c := range []struct {
+		str  string
+		col  int // the caret after the last rune, in columns
+		want int
+	}{
+		{"\tx", 1, 4}, {"ab\tx", 3, 4}, {"abcd\tx", 5, 8}, {"\t\t", 2, 8}, {"abc\t", 4, 4},
+	} {
+		l := s.Shape(c.str, st).Lines[0]
+		if got := l.CaretX(c.col); math.Abs(float64(got-float32(c.want)*sp)) > 0.01 {
+			t.Errorf("%q: caret %d at %v, want column %d (%v)", c.str, c.col, got, c.want, float32(c.want)*sp)
+		}
+	}
+	// Without Tab a tab is a space, and never a glyph of its own.
+	l := s.Shape("a\tb", Style{Family: "monospace", Size: 16}).Lines[0]
+	if math.Abs(float64(l.CaretX(2)-2*sp)) > 0.01 {
+		t.Errorf("a plain tab is %v wide", l.CaretX(2)-sp)
+	}
+}
+
+func TestDrawLineColors(t *testing.T) {
+	s := New(512, nil)
+	l := s.Shape("ab", Style{Size: 16}).Lines[0]
+	red, blue := render.Color{R: 1, A: 1}, render.Color{B: 1, A: 1}
+	var list render.List
+	list.Reset()
+	s.DrawLine(&list, l, 0, 0, func(c int) render.Color {
+		if c == 0 {
+			return red
+		}
+		return blue
+	}, render.Color{}, 1)
+	if len(list.Glyphs) != 2 || list.Glyphs[0].Color != red || list.Glyphs[1].Color != blue {
+		t.Fatalf("glyphs %+v", list.Glyphs)
 	}
 }

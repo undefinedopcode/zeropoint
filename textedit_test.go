@@ -3,6 +3,8 @@ package zeropoint
 import (
 	"fmt"
 	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 func typed(e *textEdit, s string) {
@@ -160,5 +162,137 @@ func TestUndo(t *testing.T) {
 	e.key('z', "z", ModCtrl)
 	if string(e.text) != "hello x" {
 		t.Fatalf("undo reset %q", string(e.text))
+	}
+}
+
+func codeEdit(text string) *textEdit {
+	e := &textEdit{multiline: true, code: true, tabWidth: 4}
+	e.set(text)
+	return e
+}
+
+func TestCodeEditIndent(t *testing.T) {
+	// Tab at the caret: a tab, kept as one.
+	e := codeEdit("x")
+	e.moveTo(0, false)
+	e.key(KeyTab, "\t", 0)
+	if string(e.text) != "\tx" || e.caret != 1 {
+		t.Fatalf("tab: %q caret %d", string(e.text), e.caret)
+	}
+	e.insert("a\tb")
+	if string(e.text) != "\ta\tbx" {
+		t.Fatalf("tabs not kept: %q", string(e.text))
+	}
+
+	// A text indented with spaces indents with them, to the next stop.
+	e = codeEdit("if x:\n  y\nz")
+	if u := e.indentUnit(); u != "  " {
+		t.Fatalf("unit %q", u)
+	}
+	e.moveTo(len([]rune("if x:\n  y\n"))+1, false) // after the z
+	e.key(KeyTab, "\t", 0)
+	if string(e.text) != "if x:\n  y\nz " {
+		t.Fatalf("to the stop: %q", string(e.text))
+	}
+
+	// Lines: indented together, empty ones left; the selection keeps them.
+	e = codeEdit("a\n\nb\nc")
+	e.anchor, e.caret = 0, len([]rune("a\n\nb")) // a to the end of b
+	e.key(KeyTab, "\t", 0)
+	if string(e.text) != "\ta\n\n\tb\nc" || e.selected() != "\ta\n\n\tb" {
+		t.Fatalf("indent lines: %q, selected %q", string(e.text), e.selected())
+	}
+	e.key(keyLeftTab, "", ModShift)
+	if string(e.text) != "a\n\nb\nc" || e.selected() != "a\n\nb" {
+		t.Fatalf("outdent lines: %q, selected %q", string(e.text), e.selected())
+	}
+	// A selection ending at a line's start leaves that line.
+	e.anchor, e.caret = 0, len([]rune("a\n\n"))
+	e.key(KeyTab, "\t", 0)
+	if string(e.text) != "\ta\n\nb\nc" {
+		t.Fatalf("to a line start: %q", string(e.text))
+	}
+	e.key('z', "z", ModCtrl)
+	if string(e.text) != "a\n\nb\nc" {
+		t.Fatalf("undo: %q", string(e.text))
+	}
+	// Shift+Tab with no selection outdents the line, spaces too.
+	e = codeEdit("    x")
+	e.moveTo(5, false)
+	e.key(KeyTab, "", ModShift)
+	if string(e.text) != "x" || e.caret != 1 {
+		t.Fatalf("outdent spaces: %q caret %d", string(e.text), e.caret)
+	}
+}
+
+func TestCodeEditNewline(t *testing.T) {
+	e := codeEdit("\tif x {")
+	e.moveTo(len(e.text), false)
+	e.key(KeyEnter, "\r", 0)
+	if string(e.text) != "\tif x {\n\t\t" {
+		t.Fatalf("after a bracket: %q", string(e.text))
+	}
+	// Between brackets the closer goes below, the caret in between.
+	e = codeEdit("f(){}")
+	e.moveTo(4, false)
+	e.key(KeyEnter, "\r", 0)
+	if string(e.text) != "f(){\n\t\n}" || e.caret != 6 {
+		t.Fatalf("between: %q caret %d", string(e.text), e.caret)
+	}
+	// Plain lines keep the indent; Ctrl+Enter submits.
+	e = codeEdit("  a")
+	e.moveTo(3, false)
+	e.key(KeyEnter, "\r", 0)
+	if string(e.text) != "  a\n  " {
+		t.Fatalf("keep indent: %q", string(e.text))
+	}
+	if r := e.key(KeyEnter, "\r", ModCtrl); r != keySubmit {
+		t.Fatalf("ctrl+enter: %v", r)
+	}
+	// Backspace in space indent goes back a level.
+	e.key(KeyBackspace, "", 0)
+	if string(e.text) != "  a\n" {
+		t.Fatalf("backspace a level: %q", string(e.text))
+	}
+}
+
+func TestCodeEditHomeAndPages(t *testing.T) {
+	e := codeEdit("\t\tcode")
+	e.moveTo(len(e.text), false)
+	e.key(KeyHome, "", 0)
+	if e.caret != 2 {
+		t.Fatalf("home to the code: %d", e.caret)
+	}
+	e.key(KeyHome, "", 0)
+	if e.caret != 0 {
+		t.Fatalf("home again: %d", e.caret)
+	}
+	e = codeEdit("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12")
+	ts := text.New(256, nil)
+	e.shape = func(s string) *text.Block { return ts.Shape(s, text.Style{Family: "monospace", Size: 14}) }
+	e.moveTo(0, false)
+	e.key(KeyPageDown, "", 0) // no view yet: ten lines
+	if l, _ := e.lineOf(e.caret); l != 10 {
+		t.Fatalf("page down to line %d", l)
+	}
+}
+
+func TestReadOnlyEdit(t *testing.T) {
+	e := &textEdit{multiline: true, readOnly: true}
+	e.set("abc")
+	for _, k := range []struct {
+		k    Key
+		text string
+		mods Mods
+	}{{'x', "x", 0}, {KeyBackspace, "", 0}, {KeyDelete, "", 0}, {KeyEnter, "\r", 0}, {'v', "", ModCtrl}, {'x', "", ModCtrl}, {'z', "", ModCtrl}} {
+		if r := e.key(k.k, k.text, k.mods); r != keyIgnored {
+			t.Errorf("%v %q: %v", k.k, k.text, r)
+		}
+	}
+	if string(e.text) != "abc" {
+		t.Fatalf("edited: %q", string(e.text))
+	}
+	if e.key(KeyLeft, "", ModShift) != keyHandled || e.selected() != "c" || e.key('c', "", ModCtrl) != keyCopy {
+		t.Fatal("can't select and copy")
 	}
 }

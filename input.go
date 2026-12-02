@@ -97,7 +97,7 @@ func (w *Window) handle(e platform.Event) {
 // ime applies an update from the input method to the focused input.
 func (w *Window) ime(e platform.IMEEvent) {
 	f := w.focus
-	if f == nil || f.el.role != roleInput {
+	if f == nil || f.el.role != roleInput || f.edit.readOnly {
 		return
 	}
 	ed := f.edit
@@ -120,7 +120,7 @@ func (w *Window) ime(e platform.IMEEvent) {
 // candidate windows open beside it.
 func (w *Window) syncTextInput() {
 	var st platform.TextInputState
-	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused && w.imeIn && f.block != nil {
+	if f := w.focus; f != nil && f.el.role == roleInput && !f.edit.readOnly && w.windowFocused && w.imeIn && f.block != nil {
 		ed := f.edit
 		text, cur, anc := ed.surrounding()
 		line, x := ed.pos(ed.caret)
@@ -549,7 +549,7 @@ func (w *Window) press(b uint32) {
 		w.termPress(t, button(b))
 		return
 	}
-	if b == platform.ButtonMiddle && t.el.role == roleInput {
+	if b == platform.ButtonMiddle && t.el.role == roleInput && !t.el.readOnly {
 		w.pastePrimary(t)
 		return
 	}
@@ -743,9 +743,18 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			return
 		}
 		if e := n.edit; n.el.role == roleInput && e.multiline && n.block != nil {
+			moved := false
 			span := n.block.Height - e.viewH
 			if to := max(0, min(e.scrollY+dy*sc, span)); span > 0 && to != e.scrollY {
-				e.scrollY = to
+				e.scrollY, moved = to, true
+			}
+			if e.code { // and sideways: it doesn't wrap
+				span := n.block.Width - e.viewW
+				if to := max(0, min(e.scrollX+dx*sc, span)); span > 0 && to != e.scrollX {
+					e.scrollX, moved = to, true
+				}
+			}
+			if moved {
 				w.dirty = true
 				return
 			}
@@ -1082,7 +1091,9 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 			return
 		}
 	}
-	if (k == KeyTab || k == keyLeftTab) && mods&(ModCtrl|ModAlt|ModSuper) == 0 {
+	// Tab moves the focus on; a code editor keeps Tab, so there Ctrl+Tab.
+	codeTab := mods&ModCtrl != 0 && w.focus != nil && w.focus.edit != nil && w.focus.edit.code
+	if (k == KeyTab || k == keyLeftTab) && mods&(ModAlt|ModSuper) == 0 && (mods&ModCtrl == 0 || codeTab) {
 		w.focusNext(k == keyLeftTab || mods&ModShift != 0)
 		return
 	}

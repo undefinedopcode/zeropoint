@@ -30,6 +30,11 @@ For terminal panes (the `ghostty` package, on libghostty-vt), build with
 `scripts/build.sh`, which builds libghostty-vt with Zig 0.17 the first time
 and writes `bin/zeropoint-demo`, whose top pane is then a real shell.
 
+For source code there's `CodeEditor` (and the read-only `CodeView`): line
+numbers, tabs, indenting, and syntax colours as you type from the
+`highlight` package (`.Syntax(highlight.For("go"))`, or `highlight.ForFile`
+by a file's name or `#!` line), on chroma's lexers.
+
 Building needs the development files for libwayland-client, wayland-egl, EGL,
 GLESv2 and xkbcommon. The first run indexes system fonts, which takes a few
 seconds; later runs use a cache.

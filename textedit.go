@@ -20,12 +20,28 @@ type textEdit struct {
 	text          []rune
 	caret, anchor int
 	multiline     bool
-	scrollX       float32 // physical pixels the text is scrolled left by
-	scrollY       float32 // and up by (multi-line)
-	viewH         float32 // the visible height when last painted
-	seenCaret     int     // caret and version when the view last followed the caret
-	seenVersion   int
-	blinkStart    time.Time
+	readOnly      bool
+	// A code editor's: tabs kept, Tab indents (by indent, or as the text
+	// does), new lines keep the indent; tabWidth columns a tab.
+	code     bool
+	indent   string
+	tabWidth int
+	scrollX  float32 // physical pixels the text is scrolled left by
+	scrollY  float32 // and up by (multi-line)
+	viewH    float32 // the visible height when last painted
+	viewW    float32 // and width (a code editor's, less its gutter)
+
+	// A code editor's highlighting: the doc for the text at synAt, and
+	// each line's kind per rune, worked out as lines are drawn.
+	syntax      Syntax
+	synOf       Syntax // what synDoc was made by
+	synDoc      SyntaxDoc
+	synAt       int
+	synLines    []string
+	lineKinds   [][]SyntaxKind
+	seenCaret   int // caret and version when the view last followed the caret
+	seenVersion int
+	blinkStart  time.Time
 
 	// shape lays out a string as the input draws it; goalX is the x the
 	// caret keeps when moving up and down through shorter lines.
@@ -535,7 +551,7 @@ func (e *textEdit) insert(s string) {
 		s = strings.ReplaceAll(s, "\r\n", "\n")
 	}
 	s = strings.Map(func(r rune) rune {
-		if r == '\n' && e.multiline {
+		if r == '\n' && e.multiline || r == '\t' && e.code {
 			return r
 		}
 		if r == '\n' || r == '\r' || r == '\t' {
@@ -676,6 +692,29 @@ const (
 // key applies a key press.
 func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 	shift, ctrl := mods&ModShift != 0, mods&ModCtrl != 0
+	if e.readOnly {
+		switch k {
+		case KeyBackspace, KeyDelete, KeyEnter, keyKPEnter, KeyTab, keyLeftTab:
+			return keyIgnored
+		}
+		if ctrl && mods&ModAlt == 0 && strings.ContainsRune("xXvVzZyY", rune(k)) {
+			return keyIgnored
+		}
+	}
+	if e.code && !e.readOnly && !ctrl && mods&(ModAlt|ModSuper) == 0 {
+		switch k {
+		case KeyTab, keyLeftTab:
+			e.indentKey(shift || k == keyLeftTab)
+			return keyEdited
+		case KeyEnter, keyKPEnter:
+			e.newline()
+			return keyEdited
+		case KeyBackspace:
+			if e.backspaceIndent() {
+				return keyEdited
+			}
+		}
+	}
 	switch k {
 	case KeyLeft:
 		switch {
@@ -702,6 +741,11 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 	case KeyHome:
 		if e.multiline && !ctrl {
 			_, start := e.lineOf(e.caret)
+			if e.code { // to the code, then to the line's start
+				if first := e.indentEnd(start); e.caret != first {
+					start = first
+				}
+			}
 			e.moveTo(start, shift)
 		} else {
 			e.moveTo(0, shift)
@@ -722,6 +766,16 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 		dl := 1
 		if k == KeyUp {
 			dl = -1
+		}
+		e.vertical(dl, shift)
+		return keyHandled
+	case KeyPageUp, KeyPageDown:
+		if !e.multiline {
+			return keyIgnored
+		}
+		dl := e.pageLines()
+		if k == KeyPageUp {
+			dl = -dl
 		}
 		e.vertical(dl, shift)
 		return keyHandled
@@ -766,7 +820,7 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 		}
 		return keyIgnored
 	}
-	if mods&(ModAlt|ModSuper) != 0 || text == "" {
+	if mods&(ModAlt|ModSuper) != 0 || text == "" || e.readOnly {
 		return keyIgnored
 	}
 	for _, r := range text {
@@ -800,3 +854,202 @@ const (
 	keySuperL   Key = 0xffeb
 	keySuperR   Key = 0xffec
 )
+
+// pageLines is how many lines Page Up and Down move: a view's worth, less
+// one to keep for context.
+func (e *textEdit) pageLines() int {
+	lh := float32(0)
+	if e.shape != nil {
+		lh = e.layout().LineHeight
+	}
+	if lh <= 0 || e.viewH <= 0 {
+		return 10
+	}
+	return max(1, int(e.viewH/lh)-1)
+}
+
+// indentEnd is where the indent ends on the line starting at start.
+func (e *textEdit) indentEnd(start int) int {
+	i := start
+	for i < len(e.text) && (e.text[i] == ' ' || e.text[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+// indentUnit is what a level of indent is: the editor's, or the text's
+// (spaces, as many as its shallowest space-indented line has, if more of
+// its lines start with spaces than tabs), or a tab.
+func (e *textEdit) indentUnit() string {
+	if e.indent != "" {
+		return e.indent
+	}
+	tabs, spaces, least := 0, 0, 0
+	for i := 0; i < len(e.text); {
+		n := 0
+		for i+n < len(e.text) && e.text[i+n] == ' ' {
+			n++
+		}
+		switch {
+		case i < len(e.text) && e.text[i] == '\t':
+			tabs++
+		case n > 0 && i+n < len(e.text) && e.text[i+n] != '\n':
+			spaces++
+			if least == 0 || n < least {
+				least = n
+			}
+		}
+		for i < len(e.text) && e.text[i] != '\n' {
+			i++
+		}
+		i++
+	}
+	if spaces > tabs {
+		return strings.Repeat(" ", max(2, min(least, 8)))
+	}
+	return "\t"
+}
+
+// indentKey indents (or with out, outdents) the lines the selection
+// touches; with no selection, Tab inserts a level of indent at the caret
+// (spaces to the next stop) and Shift+Tab outdents the line.
+func (e *textEdit) indentKey(out bool) {
+	unit := e.indentUnit()
+	a, b := e.selection()
+	k0, s0 := e.lineOf(a)
+	k1, s1 := e.lineOf(b)
+	if !out && k0 == k1 {
+		if unit != "\t" {
+			_, start := e.lineOf(e.caret)
+			col := 0
+			for _, r := range e.text[start:e.caret] {
+				if r == '\t' {
+					col += e.tabs() - col%e.tabs()
+				} else {
+					col++
+				}
+			}
+			unit = strings.Repeat(" ", len(unit)-col%len(unit))
+		}
+		e.insert(unit)
+		return
+	}
+	if k1 > k0 && b == s1 { // a selection ending at a line's start leaves that line be
+		k1--
+	}
+	e.checkpoint(groupOther)
+	// The edits, last line first so earlier offsets hold.
+	type edit struct{ at, del, ins int }
+	var edits []edit
+	start := s0
+	for k := k0; k <= k1; k++ {
+		end := e.lineEnd(start)
+		switch {
+		case !out && end > start: // empty lines stay empty
+			edits = append(edits, edit{start, 0, len([]rune(unit))})
+		case out:
+			n := 0
+			if start < len(e.text) && e.text[start] == '\t' {
+				n = 1
+			} else {
+				for n < max(len(unit), 1) && unit != "\t" && start+n < end && e.text[start+n] == ' ' {
+					n++
+				}
+				if unit == "\t" {
+					for n < e.tabs() && start+n < end && e.text[start+n] == ' ' {
+						n++
+					}
+				}
+			}
+			if n > 0 {
+				edits = append(edits, edit{start, n, 0})
+			}
+		}
+		start = end + 1
+	}
+	if len(edits) == 0 {
+		return
+	}
+	move := func(p int) int {
+		q := p
+		for _, d := range edits {
+			switch {
+			case p > d.at+d.del:
+				q += d.ins - d.del
+			case p > d.at: // inside what's removed
+				q -= p - d.at
+			case p == d.at && d.ins > 0 && p != a: // the caret at a line's start moves with its text
+				q += d.ins
+			}
+		}
+		return q
+	}
+	caret, anchor := move(e.caret), move(e.anchor)
+	ins := []rune(unit)
+	for i := len(edits) - 1; i >= 0; i-- {
+		d := edits[i]
+		t := append([]rune{}, e.text[:d.at]...)
+		if d.ins > 0 {
+			t = append(t, ins...)
+		}
+		e.text = append(t, e.text[d.at+d.del:]...)
+	}
+	e.caret, e.anchor = caret, anchor
+	e.mutated()
+}
+
+func (e *textEdit) tabs() int { return max(1, e.tabWidth) }
+
+// newline starts a new line with the current one's indent, a level more
+// after an opening bracket; between a pair of brackets the closing one
+// goes on a line of its own below.
+func (e *textEdit) newline() {
+	a, _ := e.selection()
+	_, start := e.lineOf(a)
+	ind := string(e.text[start:min(e.indentEnd(start), a)])
+	before := strings.TrimRight(string(e.text[start:a]), " \t")
+	ins := "\n" + ind
+	after := ""
+	if before != "" && strings.ContainsRune("{[(", rune(before[len(before)-1])) {
+		ins += e.indentUnit()
+		_, b := e.selection()
+		rest := strings.TrimLeft(string(e.text[b:e.lineEnd(b)]), " \t")
+		if rest != "" && rest[0] == map[byte]byte{'{': '}', '[': ']', '(': ')'}[before[len(before)-1]] {
+			after = "\n" + ind
+		}
+	}
+	e.insert(ins + after)
+	if after != "" {
+		e.caret -= len([]rune(after))
+		e.anchor = e.caret
+	}
+}
+
+// backspaceIndent deletes back to the previous indent stop when the caret
+// is in a line's leading spaces (indenting with spaces), as one level.
+func (e *textEdit) backspaceIndent() bool {
+	unit := e.indentUnit()
+	if e.hasSelection() || unit == "\t" {
+		return false
+	}
+	_, start := e.lineOf(e.caret)
+	col := e.caret - start
+	if col == 0 || e.indentEnd(start) < e.caret {
+		return false
+	}
+	for _, r := range e.text[start:e.caret] {
+		if r != ' ' {
+			return false
+		}
+	}
+	n := col % len(unit)
+	if n == 0 {
+		n = len(unit)
+	}
+	e.checkpoint(groupDelete)
+	e.text = append(e.text[:e.caret-n], e.text[e.caret:]...)
+	e.caret -= n
+	e.anchor = e.caret
+	e.mutated()
+	return true
+}

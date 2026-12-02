@@ -59,6 +59,8 @@ type El struct {
 	value          string  // TextInput
 	placeholder    string  // TextInput
 	multiline      bool
+	readOnly       bool      // an input that can't be edited
+	code           *codeOpts // CodeEditor
 	focusable      bool
 	draggable      bool
 	block          bool         // clicks inside don't reach ancestors

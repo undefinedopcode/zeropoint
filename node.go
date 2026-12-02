@@ -455,7 +455,14 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 			n.edit.undo = n.edit.undo[:0] // the initial value isn't an edit
 		}
 		n.edit.multiline = n.el.multiline
+		n.edit.readOnly = n.el.readOnly
 		st, ts := n.textStyle(c), c.text
+		if co := n.el.code; co != nil {
+			n.edit.code, n.edit.indent, n.edit.tabWidth = true, co.indent, co.tabWidth
+			st.Tab = co.tabWidth
+		} else {
+			n.edit.code = false
+		}
 		n.edit.shape = func(s string) *text.Block { return ts.Shape(s, st) }
 		n.edit.block = nil
 		n.edit.adopt(n.el.value)
@@ -1090,6 +1097,10 @@ func (n *node) canScroll(dx, dy float32) bool {
 
 func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op float32) {
 	e := n.edit
+	if e.code {
+		n.paintCode(l, c, content, op)
+		return
+	}
 	b := e.layout()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
