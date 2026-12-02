@@ -13,8 +13,12 @@
 // arrive as IMEEvents; elsewhere (the terminal) what it composes, a dead
 // key's accent and the next key, is that key's text.
 //
-// Not yet: drag and drop, a global menu, and drawing during a live
-// resize.
+// The app's menus show in the menu bar (platform.MenuBar). While a
+// window is resized, AppKit keeps the event loop in its own: the app
+// draws from within it (platform.LiveDisplay), so the window follows the
+// pointer.
+//
+// Not yet: drag and drop.
 //
 // AppKit must be driven from the main thread: zeropoint locks its main
 // goroutine to it.
@@ -38,9 +42,10 @@ import (
 )
 
 var (
-	_ platform.Window  = (*Window)(nil)
-	_ platform.Popup   = (*Window)(nil)
-	_ platform.Display = (*Display)(nil)
+	_ platform.LiveDisplay = (*Display)(nil)
+	_ platform.Window      = (*Window)(nil)
+	_ platform.Popup       = (*Window)(nil)
+	_ platform.Display     = (*Display)(nil)
 )
 
 // Display is the app's connection to AppKit. There's one per process.
@@ -49,7 +54,9 @@ type Display struct {
 	nextID  uintptr
 	pending []platform.Delivery
 	queued  []platform.Delivery // made outside Wait (popups' placing): the next Wait's
-	primary string              // the primary selection: macOS has none, so it's ours
+	live    func([]platform.Delivery)
+	inLive  bool
+	primary string // the primary selection: macOS has none, so it's ours
 
 	wakeMu sync.RWMutex
 	open   bool
@@ -106,6 +113,43 @@ func (d *Display) Wait(timeout time.Duration) ([]platform.Delivery, error) {
 		d.translate(&ev)
 	}
 	return d.pending, nil
+}
+
+// SetLive sets what runs inside AppKit's own loops: a live resize.
+func (d *Display) SetLive(live func([]platform.Delivery)) {
+	d.live = live
+	if live != nil {
+		liveDisplay = d
+	} else if liveDisplay == d {
+		liveDisplay = nil
+	}
+}
+
+// liveDisplay is the display whose live func cpLive runs (there's one
+// AppKit app, so one display).
+var liveDisplay *Display
+
+// cpLive is called by the shim from inside AppKit's loop during a live
+// resize, the window just resized: it hands the app what's come so far
+// (and what Wait began with), for it to handle them and draw.
+//
+//export cpLive
+func cpLive() {
+	d := liveDisplay
+	if d == nil || d.live == nil || d.inLive {
+		return
+	}
+	d.inLive = true
+	defer func() { d.inLive = false }()
+	d.pending = append(d.pending, d.queued...)
+	d.queued = d.queued[:0]
+	var ev C.cp_event
+	for C.cp_next_event(&ev) != 0 {
+		d.translate(&ev)
+	}
+	ds := d.pending
+	d.pending = nil
+	d.live(ds)
 }
 
 func (d *Display) deliver(id uintptr, e platform.Event) {

@@ -192,6 +192,15 @@ type Display interface {
 	Close()
 }
 
+// LiveDisplay is a display whose windowing system can hold the event
+// loop in a modal loop of its own, as macOS's does while a window is
+// resized: from within Wait it calls live with the events so far, for
+// the app to handle them and draw (the window following the pointer
+// rather than freezing until the button is let go).
+type LiveDisplay interface {
+	SetLive(live func([]Delivery))
+}
+
 // Delivery is an event for one window.
 type Delivery struct {
 	Window Window

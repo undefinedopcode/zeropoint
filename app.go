@@ -34,6 +34,7 @@
 package zeropoint
 
 import (
+	"log"
 	"os"
 	"runtime"
 	"sync"
@@ -137,6 +138,10 @@ func (a *App) Quit() {
 // Run processes events until Quit is called or the last window closes.
 func (a *App) Run() error {
 	defer a.disp.Close()
+	if ld, ok := a.disp.(platform.LiveDisplay); ok {
+		ld.SetLive(a.live)
+		defer ld.SetLive(nil)
+	}
 	for {
 		a.mu.Lock()
 		posted, newWins, quit := a.posted, a.newWins, a.quit
@@ -197,15 +202,41 @@ func (a *App) Run() error {
 				w.wakeAt, w.dirty = time.Time{}, true
 			}
 		}
-		for _, d := range ds {
-			for _, w := range a.windows {
-				if w.native == d.Window {
-					w.handle(d.Event)
-				}
+		a.deliver(ds)
+	}
+}
+
+// deliver hands each window its events.
+func (a *App) deliver(ds []platform.Delivery) {
+	for _, d := range ds {
+		for _, w := range a.windows {
+			if w.native == d.Window {
+				w.handle(d.Event)
 			}
 		}
-		for _, w := range a.windows {
-			w.flushFocus()
+	}
+	for _, w := range a.windows {
+		w.flushFocus()
+	}
+}
+
+// live runs inside the platform's own modal loop (macOS's live resize):
+// it handles the events so far and draws the windows that want a frame,
+// at their new size. The tree is laid out afresh for it, and the app's
+// answer to the Resize (a new Show) comes into a later one.
+func (a *App) live(ds []platform.Delivery) {
+	a.deliver(ds)
+	for _, w := range a.windows {
+		w.mu.Lock()
+		closing := w.closing
+		w.mu.Unlock()
+		if closing || w.closed {
+			continue // Run closes it, outside the platform's loop
+		}
+		if w.sync() && w.wantsFrame() {
+			if err := w.render(); err != nil {
+				log.Printf("zeropoint: %v", err)
+			}
 		}
 	}
 }

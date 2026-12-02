@@ -516,7 +516,13 @@ static NSString *doc(cp_window *w) {
 	push(CP_EV_CLOSE, w->id);
 	return NO;
 }
-- (void)windowDidResize:(NSNotification *)n { configure(w); }
+// While the window's resized AppKit keeps the event loop in its own:
+// the app draws from inside it, to follow the pointer.
+extern void cpLive(void);
+- (void)windowDidResize:(NSNotification *)n {
+	configure(w);
+	if (w->win.inLiveResize) cpLive();
+}
 - (void)windowDidEndLiveResize:(NSNotification *)n { configure(w); }
 - (void)windowDidBecomeKey:(NSNotification *)n {
 	configure(w);
