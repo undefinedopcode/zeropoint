@@ -5,11 +5,13 @@ import (
 	"sync/atomic"
 
 	"github.com/undefinedopcode/zeropoint/internal/dbusmenu"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
 
-// A window's menu bar in the desktop's global menu (KDE Plasma's panel):
-// exported over D-Bus, the window telling the compositor where. Choosing
-// an item sends MenuChosen. Desktops without a global menu show nothing;
+// A window's menu bar in the desktop's global menu: KDE Plasma's panel
+// (exported over D-Bus, the window telling the compositor where), or
+// macOS's menu bar, while the window is the key window. Choosing an item
+// sends MenuChosen. Desktops without a global menu show nothing;
 // HasGlobalMenu says which it is, for an app that would show its own.
 
 // MenuChosen reports an item of the window's global menu being chosen.
@@ -76,6 +78,11 @@ func (w *Window) syncMenu() {
 		return
 	}
 	m := &w.menu
+	if mb, ok := w.native.(platform.MenuBar); ok { // the platform's own (macOS's)
+		mb.SetMenuBar(menuItems(items))
+		m.has.Store(true)
+		return
+	}
 	if m.bar == nil {
 		bar, err := dbusmenu.Export(items, func(id string) {
 			w.mu.Lock()
@@ -105,4 +112,20 @@ func (w *Window) closeMenu() {
 		w.menu.bar.Close()
 		w.menu.bar = nil
 	}
+}
+
+// menuItems is items for a platform's own menu bar.
+func menuItems(items []MenuBarItem) []platform.MenuItem {
+	if items == nil {
+		return nil
+	}
+	out := make([]platform.MenuItem, len(items))
+	for i, it := range items {
+		out[i] = platform.MenuItem{
+			ID: it.ID, Label: it.Label, Shortcut: it.Shortcut, Disabled: it.Disabled,
+			Checkable: it.Check != MenuCheckNone, Radio: it.Check == MenuCheckRadio, Checked: it.Checked,
+			Separator: it.Separator, Items: menuItems(it.Items),
+		}
+	}
+	return out
 }

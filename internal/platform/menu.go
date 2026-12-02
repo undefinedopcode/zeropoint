@@ -1,0 +1,149 @@
+package platform
+
+import (
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// MenuBar is a window that shows the app's menu bar itself (macOS's, at
+// the top of the screen), rather than export it to the desktop. Choosing
+// an item sends a MenuEvent for the window.
+type MenuBar interface {
+	SetMenuBar(menus []MenuItem)
+}
+
+// MenuItem is a menu bar's menu, or an item in one (zeropoint's
+// MenuBarItem).
+type MenuItem struct {
+	ID        string
+	Label     string // "&File": & marks the mnemonic
+	Shortcut  string // "Ctrl+Shift+T"
+	Disabled  bool
+	Radio     bool // a radio item rather than a checkbox (with Checkable)
+	Checkable bool
+	Checked   bool
+	Separator bool
+	Items     []MenuItem
+}
+
+// MenuEvent reports a menu bar item being chosen.
+type MenuEvent struct{ ID string }
+
+func (MenuEvent) isEvent() {}
+
+// PlainLabel is a menu label without its mnemonic marks: "&File" is
+// "File", "Save && Quit" "Save & Quit".
+func PlainLabel(s string) string {
+	if !strings.Contains(s, "&") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '&' {
+			if i+1 < len(s) && s[i+1] == '&' {
+				b.WriteByte('&')
+				i++
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// Mac function key characters (NSF1FunctionKey and the like), as menu key
+// equivalents name them.
+const (
+	macUp     = 0xF700
+	macDown   = 0xF701
+	macLeft   = 0xF702
+	macRight  = 0xF703
+	macF1     = 0xF704
+	macDelete = 0xF728
+	macHome   = 0xF729
+	macEnd    = 0xF72B
+	macPgUp   = 0xF72C
+	macPgDn   = 0xF72D
+)
+
+// KeyEquivalent is a shortcut ("Ctrl+Shift+T", "Ctrl++", "F5") as a Mac
+// menu's key equivalent: the key's character and the modifiers (Mod
+// flags, zeropoint's: Ctrl is the Mac's Command). The key is "" for a
+// shortcut it can't show.
+func KeyEquivalent(chord string) (key string, mods uint32) {
+	if chord == "" {
+		return "", 0
+	}
+	parts := strings.Split(chord, "+")
+	name := ""
+	for i := 0; i < len(parts); i++ {
+		p := parts[i]
+		if p == "" && i+1 < len(parts) { // "Ctrl++": the plus key
+			name = "+"
+			i++
+			continue
+		}
+		switch strings.ToLower(p) {
+		case "ctrl", "control", "cmd", "command":
+			mods |= ModCtrl
+		case "shift":
+			mods |= ModShift
+		case "alt", "option":
+			mods |= ModAlt
+		case "super", "meta":
+			mods |= ModSuper
+		default:
+			name = p
+		}
+	}
+	r := rune(0)
+	switch strings.ToLower(name) {
+	case "backspace":
+		r = 0x08
+	case "tab":
+		r = '\t'
+	case "enter", "return":
+		r = '\r'
+	case "esc", "escape":
+		r = 0x1b
+	case "space":
+		r = ' '
+	case "del", "delete":
+		r = macDelete
+	case "home":
+		r = macHome
+	case "end":
+		r = macEnd
+	case "pgup", "pageup":
+		r = macPgUp
+	case "pgdn", "pagedown":
+		r = macPgDn
+	case "←", "left":
+		r = macLeft
+	case "→", "right":
+		r = macRight
+	case "↑", "up":
+		r = macUp
+	case "↓", "down":
+		r = macDown
+	case "plus":
+		r = '+'
+	case "minus":
+		r = '-'
+	}
+	if r == 0 && len(name) > 1 && (name[0] == 'F' || name[0] == 'f') {
+		if n, err := strconv.Atoi(name[1:]); err == nil && n >= 1 && n <= 35 {
+			r = rune(macF1 + n - 1)
+		}
+	}
+	if r == 0 && utf8.RuneCountInString(name) == 1 {
+		r, _ = utf8.DecodeRuneInString(name)
+		r = unicode.ToLower(r)
+	}
+	if r == 0 {
+		return "", 0
+	}
+	return string(r), mods
+}

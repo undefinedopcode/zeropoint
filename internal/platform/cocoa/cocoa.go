@@ -167,12 +167,16 @@ func (d *Display) translate(ev *C.cp_event) {
 			Text:      C.GoString(&ev.text[0]),
 			Pressed:   ev.i0 != 0,
 			Repeat:    ev.i1 != 0,
-			Mods:      d.Mods(),
+			Mods:      uint32(ev.mods),
 		})
 	case C.CP_EV_FOCUS:
 		d.deliver(id, platform.FocusEvent{Focused: ev.i0 != 0})
 	case C.CP_EV_POPUP_DONE:
 		d.deliver(id, platform.PopupDoneEvent{})
+	case C.CP_EV_MENU:
+		if w := d.windows[id]; w != nil && int(ev.u0) < len(w.menuIDs) {
+			d.deliver(id, platform.MenuEvent{ID: w.menuIDs[ev.u0]})
+		}
 	case C.CP_EV_TEXT_INPUT:
 		d.deliver(id, platform.TextInputFocusEvent{In: ev.i0 != 0})
 	case C.CP_EV_IME:
@@ -251,13 +255,16 @@ func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 // toplevel, or a popup (with an owner, the toplevel its events go to,
 // and a parent, the window or popup it's placed against).
 type Window struct {
-	d      *Display
-	w      *C.cp_window
-	id     uintptr
-	owner  *Window
-	parent *Window
-	serial uint32
+	d       *Display
+	w       *C.cp_window
+	id      uintptr
+	owner   *Window
+	parent  *Window
+	serial  uint32
+	menuIDs []string // its menu bar's items' IDs, by tag
 }
+
+var _ platform.MenuBar = (*Window)(nil)
 
 func (w *Window) SetTitle(title string) {
 	cs := C.CString(title)
@@ -290,8 +297,59 @@ func (w *Window) ActivateToken(token string) {}
 // ConfigureEvents say so.
 func (w *Window) RequestDecorations(mode int) {}
 
-// SetAppMenu: no DBus menus on macOS.
+// SetAppMenu: no DBus menus on macOS (SetMenuBar instead).
 func (w *Window) SetAppMenu(service, path string) bool { return false }
+
+// SetMenuBar sets the menus the menu bar shows while w is the key window,
+// after the app menu.
+func (w *Window) SetMenuBar(menus []platform.MenuItem) {
+	var items []C.cp_menu_item
+	var strs []*C.char
+	cstr := func(s string) *C.char {
+		c := C.CString(s)
+		strs = append(strs, c)
+		return c
+	}
+	w.menuIDs = w.menuIDs[:0]
+	var add func(its []platform.MenuItem)
+	add = func(its []platform.MenuItem) {
+		for _, it := range its {
+			key, mods := platform.KeyEquivalent(it.Shortcut)
+			var flags C.int
+			for _, f := range []struct {
+				on   bool
+				flag C.int
+			}{
+				{it.Disabled, C.CP_MENU_DISABLED}, {it.Checkable, C.CP_MENU_CHECKABLE},
+				{it.Checked, C.CP_MENU_CHECKED}, {it.Radio, C.CP_MENU_RADIO}, {it.Separator, C.CP_MENU_SEPARATOR},
+			} {
+				if f.on {
+					flags |= f.flag
+				}
+			}
+			items = append(items, C.cp_menu_item{
+				label: cstr(platform.PlainLabel(it.Label)), key: cstr(key), mods: C.uint32_t(mods),
+				tag: C.int(len(w.menuIDs)), flags: flags, children: C.int(len(it.Items)),
+			})
+			w.menuIDs = append(w.menuIDs, it.ID)
+			add(it.Items)
+		}
+	}
+	add(menus)
+	defer func() {
+		for _, s := range strs {
+			C.free(unsafe.Pointer(s))
+		}
+	}()
+	if len(items) == 0 {
+		C.cp_window_set_menu(w.w, nil, 0)
+		return
+	}
+	arr := (*C.cp_menu_item)(C.malloc(C.size_t(len(items)) * C.size_t(unsafe.Sizeof(items[0]))))
+	defer C.free(unsafe.Pointer(arr))
+	copy(unsafe.Slice(arr, len(items)), items)
+	C.cp_window_set_menu(w.w, arr, C.int(len(menus)))
+}
 
 func (w *Window) SetCursor(c platform.Cursor) { C.cp_window_set_cursor(w.w, C.int(c)) }
 

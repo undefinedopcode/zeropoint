@@ -2,10 +2,12 @@ package zeropoint
 
 import (
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
 
 // Run with a session bus (dbus-run-session -- go test -run GlobalMenu).
@@ -44,6 +46,51 @@ func TestGlobalMenu(t *testing.T) {
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no MenuChosen")
+}
+
+// menuNative is a platform window with its own menu bar (macOS's).
+type menuNative struct {
+	*fakeNative
+	menus [][]platform.MenuItem
+}
+
+func (m *menuNative) SetMenuBar(menus []platform.MenuItem) { m.menus = append(m.menus, menus) }
+
+// A platform with its own menu bar gets the menu as is (no D-Bus), and
+// its choices are MenuChosen.
+func TestNativeMenuBar(t *testing.T) {
+	h := newHarness(t, Col())
+	nat := &menuNative{fakeNative: h.native}
+	h.w.native = nat
+	h.w.SetGlobalMenu([]MenuBarItem{{Label: "&View", Items: []MenuBarItem{
+		{ID: "wrap", Label: "&Wrap", Shortcut: "Ctrl+W", Check: MenuCheckBox, Checked: true},
+		{Separator: true},
+		{ID: "dark", Label: "Dark", Check: MenuCheckRadio, Disabled: true},
+	}}})
+	h.w.sync()
+	if !h.w.HasGlobalMenu() || len(nat.menus) != 1 || h.w.menu.bar != nil {
+		t.Fatalf("has %v, set %d times, dbus %v", h.w.HasGlobalMenu(), len(nat.menus), h.w.menu.bar)
+	}
+	view := nat.menus[0][0]
+	want := []platform.MenuItem{
+		{ID: "wrap", Label: "&Wrap", Shortcut: "Ctrl+W", Checkable: true, Checked: true},
+		{Separator: true},
+		{ID: "dark", Label: "Dark", Checkable: true, Radio: true, Disabled: true},
+	}
+	if view.Label != "&View" || !reflect.DeepEqual(view.Items, want) {
+		t.Fatalf("menu %+v", view)
+	}
+	h.w.sync()
+	if len(nat.menus) != 1 {
+		t.Fatal("set again unchanged")
+	}
+	h.w.handle(platform.MenuEvent{ID: "wrap"})
+	for _, e := range h.events() {
+		if c, ok := e.(MenuChosen); ok && c.ID == "wrap" {
+			return
+		}
 	}
 	t.Fatal("no MenuChosen")
 }

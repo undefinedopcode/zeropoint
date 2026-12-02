@@ -20,10 +20,12 @@ enum {
 	CP_EV_POINTER_MOTION, // d0,d1 = position
 	CP_EV_POINTER_BUTTON, // u0 = linux button code; i0 = pressed
 	CP_EV_POINTER_AXIS,   // d0,d1 = x,y distance; u0 = source (platform.ScrollSource); i0 = stop; u1 = time (ms)
-	CP_EV_KEY,            // u0 = keysym; u2 = unshifted keysym; u1 = evdev code; i0 = pressed; i1 = repeat; text = utf8
+	CP_EV_KEY,            // u0 = keysym; u2 = unshifted keysym; u1 = evdev code; i0 = pressed; i1 = repeat; text = utf8;
+	                      // mods = the modifiers with it (CP_MOD_*)
 	CP_EV_FOCUS,          // i0 = focused
 	CP_EV_POPUP_DONE,     // the popup is dismissed (a press outside it, or another app came forward)
 	CP_EV_TEXT_INPUT,     // i0 = the input method serves the window (it's key)
+	CP_EV_MENU,           // u0 = the chosen item's tag
 	CP_EV_IME,            // s0 = preedit (i0 = its cursor, bytes), s1 = commit; u0,u1 = bytes to
 	                      // delete before/after the caret. s0 and s1 are malloc'd: the reader frees them.
 };
@@ -52,6 +54,7 @@ typedef struct {
 	double d0, d1;
 	char text[32];
 	char *s0, *s1;
+	uint32_t mods;
 } cp_event;
 
 typedef struct cp_window cp_window;
@@ -88,6 +91,19 @@ void cp_window_present(cp_window *w);
 // down from the primary screen's top), and its screen's usable area.
 void cp_window_geometry(cp_window *w, int *x, int *y);
 void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height);
+
+// A window's menu bar, shown while it's the key window, after the app
+// menu: n menus, they and their items in preorder, each followed by its
+// children. Choosing an item sends
+// CP_EV_MENU with its tag. Shortcuts show but don't act: the window gets
+// their keys.
+enum { CP_MENU_DISABLED = 1, CP_MENU_CHECKABLE = 2, CP_MENU_CHECKED = 4, CP_MENU_RADIO = 8, CP_MENU_SEPARATOR = 16 };
+typedef struct {
+	const char *label, *key; // key: the key equivalent's character ("" for none)
+	uint32_t mods;           // CP_MOD_* (CTRL is Command)
+	int tag, flags, children;
+} cp_menu_item;
+void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n);
 
 // Popups: placed (their geometry's top left, globally) by the caller.
 cp_window *cp_popup_create(cp_window *parent, uintptr_t id);

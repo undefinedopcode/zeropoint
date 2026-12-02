@@ -167,7 +167,10 @@ struct cp_window {
 	NSRect caret;
 	NSString *marked;
 	NSRange marked_sel;
+	NSMenu *bar; // its menu bar, or nil for the app's own
 };
+
+static NSMenu *app_bar; // the menu bar of windows without one: the app menu
 
 // One context draws every window and popup, switching drawables, as
 // zeropoint's renderer keeps its GL objects (VAOs among them, which
@@ -340,6 +343,7 @@ static int dismiss_popups(NSWindow *win) {
 	}
 	ev->u0 = sym, ev->u2 = unshifted;
 	NSEventModifierFlags f = e.modifierFlags;
+	ev->mods = mods_of(f);
 	if (typed) {
 		const char *u = typed.UTF8String;
 		if (u && strlen(u) < sizeof ev->text) strcpy(ev->text, u);
@@ -516,6 +520,7 @@ static NSString *doc(cp_window *w) {
 - (void)windowDidEndLiveResize:(NSNotification *)n { configure(w); }
 - (void)windowDidBecomeKey:(NSNotification *)n {
 	configure(w);
+	NSApp.mainMenu = w->bar ? w->bar : app_bar;
 	push(CP_EV_FOCUS, w->id)->i0 = 1;
 	push(CP_EV_TEXT_INPUT, w->id)->i0 = 1;
 }
@@ -562,6 +567,121 @@ static NSMutableArray *windows; // the CPViews, to ask each to close on Quit
 
 static const short WAKE = 0x7a70;
 
+// app_menu_item is the app menu (the app's name, bold, first in the
+// menu bar): Hide, Hide Others, Show All, Quit.
+static NSMenuItem *app_menu_item(void) {
+	// The bundle's name, or outside one the binary's.
+	NSBundle *b = NSBundle.mainBundle;
+	NSString *name = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+	if (!name.length) name = [b objectForInfoDictionaryKey:@"CFBundleName"];
+	if (!name.length) name = [[NSProcessInfo processInfo] processName];
+	NSMenuItem *appItem = [[[NSMenuItem alloc] init] autorelease];
+	NSMenu *m = [[[NSMenu alloc] initWithTitle:name] autorelease];
+	[m addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+	NSMenuItem *others = [m addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
+	others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+	[m addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+	[m addItem:[NSMenuItem separatorItem]];
+	[m addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+	appItem.submenu = m;
+	return appItem;
+}
+
+// An app's menus show their shortcuts but leave the keys to the window,
+// where zeropoint handles them (on every platform alike); only the app
+// menu's own (Hide, Quit) act from the menu bar, which answers for its
+// menus' key equivalents.
+@interface CPBar : NSMenu
+@end
+@implementation CPBar
+- (BOOL)performKeyEquivalent:(NSEvent *)e {
+	return self.numberOfItems && [[self itemAtIndex:0].submenu performKeyEquivalent:e];
+}
+@end
+
+// Choosing an item: CP_EV_MENU for its window (the represented object).
+@interface CPMenuTarget : NSObject
+@end
+@implementation CPMenuTarget
+- (void)chosen:(NSMenuItem *)it {
+	push(CP_EV_MENU, (uintptr_t)[it.representedObject unsignedLongLongValue])->u0 = (uint32_t)it.tag;
+}
+@end
+static CPMenuTarget *menu_target;
+
+static NSEventModifierFlags ns_mods(uint32_t m) {
+	NSEventModifierFlags f = 0;
+	if (m & CP_MOD_CTRL) f |= NSEventModifierFlagCommand;
+	if (m & CP_MOD_SUPER) f |= NSEventModifierFlagControl;
+	if (m & CP_MOD_ALT) f |= NSEventModifierFlagOption;
+	if (m & CP_MOD_SHIFT) f |= NSEventModifierFlagShift;
+	return f;
+}
+
+// add_items adds n items from items[*i] on (each with its children) to m.
+static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int n) {
+	for (int k = 0; k < n; k++) {
+		cp_menu_item *it = &items[(*i)++];
+		if (it->flags & CP_MENU_SEPARATOR) {
+			[m addItem:[NSMenuItem separatorItem]];
+			continue;
+		}
+		NSString *title = [NSString stringWithUTF8String:it->label];
+		NSMenuItem *mi = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
+		mi.enabled = !(it->flags & CP_MENU_DISABLED);
+		if (it->children) {
+			NSMenu *sub = [[[NSMenu alloc] initWithTitle:title] autorelease];
+			sub.autoenablesItems = NO;
+			add_items(sub, w, items, i, it->children);
+			mi.submenu = sub;
+		} else {
+			mi.target = menu_target;
+			mi.action = @selector(chosen:);
+			mi.tag = it->tag;
+			mi.representedObject = @((unsigned long long)w->id);
+			if (it->key[0]) {
+				mi.keyEquivalent = [NSString stringWithUTF8String:it->key];
+				mi.keyEquivalentModifierMask = ns_mods(it->mods);
+			}
+			if (it->flags & CP_MENU_CHECKABLE) {
+				mi.state = it->flags & CP_MENU_CHECKED ? NSControlStateValueOn : NSControlStateValueOff;
+				if (it->flags & CP_MENU_RADIO) {
+					if (@available(macOS 11, *))
+						mi.onStateImage = [NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:nil];
+				}
+			}
+		}
+		[m addItem:mi];
+	}
+}
+
+void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n) {
+	@autoreleasepool {
+		if (!menu_target) menu_target = [[CPMenuTarget alloc] init];
+		NSMenu *bar = nil;
+		if (n > 0) {
+			bar = [[CPBar alloc] init];
+			[bar addItem:app_menu_item()];
+			int i = 0;
+			for (int t = 0; t < n; t++) {
+				cp_menu_item *top = &items[i++];
+				NSString *title = [NSString stringWithUTF8String:top->label];
+				NSMenu *m = [[[NSMenu alloc] initWithTitle:title] autorelease];
+				m.autoenablesItems = NO;
+				add_items(m, w, items, &i, top->children);
+				NSMenuItem *mi = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
+				mi.submenu = m;
+				mi.enabled = !(top->flags & CP_MENU_DISABLED);
+				[bar addItem:mi];
+			}
+		}
+		NSMenu *old = w->bar;
+		w->bar = bar;
+		if (w->win.isKeyWindow) NSApp.mainMenu = bar ? bar : app_bar;
+		[old release];
+	}
+}
+
 int cp_open(char *err, int errlen) {
 	@autoreleasepool {
 		if (![NSThread isMainThread]) {
@@ -590,21 +710,9 @@ int cp_open(char *err, int errlen) {
 		[NSApp setDelegate:[[CPDelegate alloc] init]];
 		windows = [[NSMutableArray alloc] init];
 
-		// A menu bar with the app's menu: Hide, Quit.
-		// The bundle's name, or outside one the binary's.
-		NSBundle *b = NSBundle.mainBundle;
-		NSString *name = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
-		if (!name.length) name = [b objectForInfoDictionaryKey:@"CFBundleName"];
-		if (!name.length) name = [[NSProcessInfo processInfo] processName];
-		NSMenu *bar = [[NSMenu alloc] init];
-		NSMenuItem *appItem = [[NSMenuItem alloc] init];
-		[bar addItem:appItem];
-		NSMenu *appMenu = [[NSMenu alloc] init];
-		[appMenu addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
-		[appMenu addItem:[NSMenuItem separatorItem]];
-		[appMenu addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
-		appItem.submenu = appMenu;
-		NSApp.mainMenu = bar;
+		app_bar = [[CPBar alloc] init];
+		[app_bar addItem:app_menu_item()];
+		NSApp.mainMenu = app_bar;
 
 		[NSApp finishLaunching];
 		[NSApp activateIgnoringOtherApps:YES];
@@ -751,6 +859,8 @@ void cp_window_destroy(cp_window *w) {
 		[w->cursor release];
 		[w->text release];
 		[w->marked release];
+		if (w->bar && NSApp.mainMenu == w->bar) NSApp.mainMenu = app_bar;
+		[w->bar release];
 		free(w);
 	}
 }
