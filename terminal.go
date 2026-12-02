@@ -676,32 +676,36 @@ func (n *node) paintTerminal(l *render.List, c *frameCtx, content, padBox render
 		}
 	}
 
-	// The default background fills the padding box (programs can change
-	// it), with the element's rounded corners; or a full-screen program's
-	// own, so the margin matches it.
-	margin := sc.Bg
-	if !n.el.termNoMargin {
-		if bg, ok := ts.edgeBg(); ok {
-			margin = bg
-		}
-	}
-	if margin.A > 0 {
-		bgA := float32(1)
-		if n.el.termOpacitySet {
-			bgA = n.el.termOpacity
-		}
-		r := n.style.Radius
-		bw := n.style.BorderWidth
-		l.AddQuad(render.Quad{Rect: padBox, Radii: render.Radii{
-			max(0, r[0]-bw) * c.scale, max(0, r[1]-bw) * c.scale, max(0, r[2]-bw) * c.scale, max(0, r[3]-bw) * c.scale,
-		}, Fill: margin.WithAlpha(bgA).r(), Opacity: op})
-	}
 	ox := float32(math.Round(float64(content.X)))
 	oy := float32(math.Round(float64(content.Y)))
 	ts.ox, ts.oy = ox, oy
 	// The grid, within the content box (a fixed grid may be larger).
-	l.PushClip(render.Clip{Rect: render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}.
-		Intersect(render.Rect{X: ox, Y: oy, W: content.X + content.W - ox, H: content.Y + content.H - oy})})
+	grid := render.Rect{X: ox, Y: oy, W: float32(sc.Cols) * ts.cellW, H: float32(sc.Rows) * ts.cellH}.
+		Intersect(render.Rect{X: ox, Y: oy, W: content.X + content.W - ox, H: content.Y + content.H - oy})
+
+	// The default background fills the padding box (programs can change
+	// it), with the element's rounded corners, at the terminal's opacity.
+	r := n.style.Radius
+	bw := n.style.BorderWidth
+	radii := render.Radii{
+		max(0, r[0]-bw) * c.scale, max(0, r[1]-bw) * c.scale, max(0, r[2]-bw) * c.scale, max(0, r[3]-bw) * c.scale,
+	}
+	if sc.Bg.A > 0 {
+		bgA := float32(1)
+		if n.el.termOpacitySet {
+			bgA = n.el.termOpacity
+		}
+		l.AddQuad(render.Quad{Rect: padBox, Radii: radii, Fill: sc.Bg.WithAlpha(bgA).r(), Opacity: op})
+	}
+	// A full-screen program's own background fills the margin round the
+	// grid, so the margin matches it: opaque, as its cells are, or the
+	// window would show through round them.
+	if !n.el.termNoMargin {
+		if bg, ok := ts.edgeBg(); ok {
+			paintRing(l, padBox, grid, radii, bg.r(), op)
+		}
+	}
+	l.PushClip(render.Clip{Rect: grid})
 	addQuads := func(qs []render.Quad, x, y float32) {
 		for _, q := range qs {
 			q.Rect.X, q.Rect.Y = q.Rect.X+x, q.Rect.Y+y
@@ -1643,4 +1647,33 @@ func (w *Window) termNode(eng TermEngine) *node {
 		}
 	}
 	return nil
+}
+
+// paintRing fills box (with its rounded corners) but for hole, the grid:
+// the margin round it. The hole is a pixel smaller than the grid, so the
+// ring runs under its edge cells, drawn over it, and leaves no seam.
+func paintRing(l *render.List, box, hole render.Rect, radii render.Radii, fill render.Color, op float32) {
+	quad := render.Quad{Rect: box, Radii: radii, Fill: fill, Opacity: op}
+	// Whole pixels, so the strips meet without antialiased seams.
+	hx0, hy0 := float32(math.Ceil(float64(hole.X+1))), float32(math.Ceil(float64(hole.Y+1)))
+	hx1, hy1 := float32(math.Floor(float64(hole.X+hole.W-1))), float32(math.Floor(float64(hole.Y+hole.H-1)))
+	hole = render.Rect{X: hx0, Y: hy0, W: hx1 - hx0, H: hy1 - hy0}
+	if hole.Empty() {
+		l.AddQuad(quad)
+		return
+	}
+	x0, y0, x1, y1 := box.X, box.Y, box.X+box.W, box.Y+box.H
+	for _, s := range []render.Rect{
+		{X: x0, Y: y0, W: box.W, H: hole.Y - y0},      // above
+		{X: x0, Y: hy1, W: box.W, H: y1 - hy1},        // below
+		{X: x0, Y: hole.Y, W: hole.X - x0, H: hole.H}, // left
+		{X: hx1, Y: hole.Y, W: x1 - hx1, H: hole.H},   // right
+	} {
+		if s.Empty() {
+			continue
+		}
+		l.PushClip(render.Clip{Rect: s})
+		l.AddQuad(quad)
+		l.PopClip()
+	}
 }

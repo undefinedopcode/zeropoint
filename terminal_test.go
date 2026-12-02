@@ -1373,3 +1373,40 @@ func linkKey() Key {
 	}
 	return keyControlL
 }
+
+// A full-screen program's margin on a translucent terminal: opaque, as
+// its cells are, only round the grid; the default background keeps the
+// opacity.
+func TestTerminalMarginOpaque(t *testing.T) {
+	blue := Hex("#223366")
+	ft := &fakeTerm{cellBg: blue}
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", ft).BgOpacity(0.5).W(Px(400)).H(Px(200)).Padding(8)).Align(Start))
+	h.frame()
+	ts := h.node("term").term
+	grid := render.Rect{X: ts.ox, Y: ts.oy, W: float32(ts.screen.Cols) * ts.cellW, H: float32(ts.screen.Rows) * ts.cellH}
+	var ring []render.Rect
+	for _, q := range h.w.list.Quads {
+		switch {
+		case q.Fill == blue.WithAlpha(0.5).r():
+			t.Fatal("the program's colour translucent")
+		case q.Fill == blue.r() && q.Rect.W >= 400:
+			ring = append(ring, q.Clip.Rect)
+		}
+	}
+	if len(ring) != 4 {
+		t.Fatalf("margin drawn through %d clips, want 4: %v", len(ring), ring)
+	}
+	for _, r := range ring {
+		if in := r.Intersect(grid); in.W > 1.01 && in.H > 1.01 {
+			t.Fatalf("the margin %v covers the grid %v", r, grid)
+		}
+	}
+	// With nothing of the program's, no margin colour.
+	ft.cellBg, ft.dirty = Color{}, true
+	h.frame()
+	for _, q := range h.w.list.Quads {
+		if q.Fill == blue.r() {
+			t.Fatal("margin left after the program went")
+		}
+	}
+}
