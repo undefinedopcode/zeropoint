@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,11 +79,28 @@ func Checkbox(t *Theme, id, label string, checked bool) *El {
 // Switch is an on/off track with a sliding knob, and a label (which may
 // be ""); it works as a Checkbox.
 func Switch(t *Theme, id, label string, on bool) *El {
+	return toggleRow(t, id, label, on, switchTrack(t, on, false)).widget("switch")
+}
+
+// SmallSwitch is a Switch about two thirds the size: for rows of
+// settings (GroupedRows), as macOS's System Settings has them.
+func SmallSwitch(t *Theme, id, label string, on bool) *El {
+	return toggleRow(t, id, label, on, switchTrack(t, on, true)).widget("switch", "small")
+}
+
+// switchTrack is a switch's track and knob, regular or small.
+func switchTrack(t *Theme, on, small bool) *El {
 	sp := t.spec()
 	if sp.mac {
-		return toggleRow(t, id, label, on, macSwitch(t, on)).widget("switch")
+		if small {
+			return macSwitch(t, on, 26, 15, 13)
+		}
+		return macSwitch(t, on, 38, 22, 20)
 	}
 	w, h, knob := sp.switchW, sp.switchH, sp.knob
+	if small {
+		w, h, knob = float32(math.Round(float64(w*0.68))), float32(math.Round(float64(h*0.68))), float32(math.Round(float64(knob*0.68)))
+	}
 	pad := (h - knob) / 2
 	track, x := t.Border.Mix(Hex("#000000"), 0.1), float32(0)
 	if on {
@@ -99,7 +117,7 @@ func Switch(t *Theme, id, label string, on bool) *El {
 		k.Bg(t.TextDim)
 		k.style.Shadows = nil
 	}
-	return toggleRow(t, id, label, on, sw).widget("switch")
+	return sw
 }
 
 func toggleRow(t *Theme, id, label string, on bool, control *El) *El {
@@ -298,19 +316,25 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 		b.role, b.optOf, b.stepDir = roleStep, id, dir
 		return b
 	}
+	if t.spec().mac { // the field, and beside it macOS's stepper
+		box := Row(in.Padding(3, 6, 3, 6)).Align(Center).Grow(1).Clip().widget("number-box")
+		macFieldBox(t, box)
+		e := Row(box, macStepper(t, btn(1, IconChevronUp), btn(-1, IconChevronDown))).Gap(4).Align(Center).Shrink(0)
+		e.numField, e.theme = in, t
+		return e.widget("number-input")
+	}
 	steps := Col(btn(1, IconChevronUp), btn(-1, IconChevronDown)).Shrink(0)
 	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Sunken()).
 		Border(1, t.Border).Transition(t.Transition).FocusWithin(t.focusRing).Clip()
-	if t.spec().mac {
-		macFieldBox(t, e)
-	}
 	e.numField, e.theme = in, t
 	return e.widget("number-input")
 }
 
 // Suffix shows s after a NumberInput's number ("pt", "px", "%").
 func (e *El) Suffix(s string) *El {
-	if e.numField != nil { // between the field and the steps
+	if e.numField != nil && slices.Contains(e.kids[0].classes, "number-box") { // macOS: in the field's box
+		e.kids[0].Kids(Text(s).Fg(e.theme.TextDim).Margin(0, 6, 0, 0))
+	} else if e.numField != nil { // between the field and the steps
 		steps := e.kids[len(e.kids)-1]
 		e.kids = append(e.kids[:len(e.kids)-1], Text(s).Fg(e.theme.TextDim).Self(Center).Margin(0, 6, 0, 0), steps)
 	}
@@ -368,8 +392,15 @@ func (s *numSpec) parse(text string) (float64, bool) {
 
 // --------------------------------------------------- progress, badges --
 
-// ProgressBar is a thin bar filled to frac (0..1).
+// ProgressBar is a thin bar filled to frac (0..1); with frac below 0
+// (not known), a segment slides across it.
 func ProgressBar(t *Theme, frac float64) *El {
+	if frac < 0 { // not known: a segment sliding across
+		if t.spec().mac {
+			return indeterminate(t, macMid(t), t.Accent, 6)
+		}
+		return indeterminate(t, t.Border, t.Accent, 4)
+	}
 	f := float32(max(0, min(frac, 1)))
 	if t.spec().mac { // 6px, a fainter track
 		return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(3).Transition(t.Transition),

@@ -93,6 +93,7 @@ type El struct {
 	tree           *treeInfo  // a TreeView's row
 	combo          *comboSpec // a Combobox's suggestions
 	comboOf        string     // a Combobox's suggestions' list: its field
+	comboBtn       string     // a Combobox's ▾: its field
 	tooltip        string
 	icon           *IconImage
 	image          *ImageData

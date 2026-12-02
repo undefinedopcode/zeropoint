@@ -109,3 +109,35 @@ func TestCombobox(t *testing.T) {
 		t.Fatal("leaving didn't close")
 	}
 }
+
+func TestComboboxButton(t *testing.T) {
+	th := LookMac.Theme(false)
+	view := func() *El {
+		return Col(Combobox(&th, "font", "Helvetica", Opts("Helvetica", "Menlo", "Monaco"), false).W(Px(200))).Padding(20).Align(Start)
+	}
+	h := newHarness(t, view())
+	field := h.node("font")
+	var btn *node
+	field.walk(func(n *node) bool {
+		if n.el.comboBtn != "" {
+			btn = n
+		}
+		return true
+	})
+	if btn == nil {
+		t.Fatal("no ▾")
+	}
+	if b, f := btn.abs, field.abs; b.X+b.W > f.X+f.W || b.X < f.X+f.W-30 {
+		t.Fatalf("the ▾ at %v, the field %v: want it at the field's end", b, f)
+	}
+	h.click(btn)
+	h.show(view())
+	if h.w.focus != field || !field.comboOpen || field.pop == nil {
+		t.Fatalf("clicked the ▾: focus %v, open %v; want the suggestions", h.w.focus == field, field.comboOpen)
+	}
+	h.click(btn)
+	h.show(view())
+	if field.comboOpen {
+		t.Fatal("clicked again: still open")
+	}
+}

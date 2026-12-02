@@ -197,7 +197,7 @@ func interactive(n *node) bool {
 	case roleDivider, roleInput, roleColorArea, roleHueBar:
 		return true
 	}
-	return n.el.id != "" || n.el.focusable || n.el.dragsWindow
+	return n.el.id != "" || n.el.focusable || n.el.dragsWindow || n.el.comboBtn != ""
 }
 
 // target is the innermost interactive node on the hover path, or nil if
@@ -551,6 +551,11 @@ func (w *Window) press(b uint32) {
 	}
 	if t.el.role == roleTerminal {
 		w.termPress(t, button(b))
+		return
+	}
+	if f := w.byID(t.el.comboBtn); t.el.comboBtn != "" && f != nil && b == platform.ButtonLeft {
+		w.setFocus(f) // a Combobox's ▾: the suggestions, or away again
+		w.setComboOpen(f, !f.comboOpen && len(f.el.combo.items) > 0)
 		return
 	}
 	if b == platform.ButtonMiddle && t.el.role == roleInput && !t.el.readOnly {

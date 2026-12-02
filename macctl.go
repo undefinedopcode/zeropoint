@@ -16,6 +16,7 @@ type macMetrics struct {
 	btnH, btnR   float32 // push buttons, pop-ups, segmented controls
 	fieldR       float32
 	menuR, itemR float32
+	groupR       float32
 	knobW, knobH float32 // a slider's knob
 	flat         bool    // accents without the light from above
 	plainPopup   bool    // pop-ups' chevrons without the accent square
@@ -24,10 +25,10 @@ type macMetrics struct {
 
 func macM(t *Theme) macMetrics {
 	if t.spec().tahoe {
-		return macMetrics{btnH: 24, btnR: 12, fieldR: 8, menuR: 12, itemR: 7, knobW: 30, knobH: 20,
+		return macMetrics{btnH: 24, btnR: 12, fieldR: 8, menuR: 12, itemR: 7, groupR: 12, knobW: 30, knobH: 20,
 			flat: true, plainPopup: true, pillSearch: true}
 	}
-	return macMetrics{btnH: 22, btnR: 6, fieldR: 5, menuR: 7, itemR: 4, knobW: 20, knobH: 20}
+	return macMetrics{btnH: 22, btnR: 6, fieldR: 5, menuR: 7, itemR: 4, groupR: 8, knobW: 20, knobH: 20}
 }
 
 // macLit is the accent lit from above, or (Tahoe) flat.
@@ -124,8 +125,8 @@ func macRadio(t *Theme, on bool) *El {
 
 // macSwitch is macOS's switch: a 38×22 track, faint grey off and the
 // accent on, a white knob that slides.
-func macSwitch(t *Theme, on bool) *El {
-	const w, h, knob, pad = 38, 22, 20, 1
+func macSwitch(t *Theme, on bool, w, h, knob float32) *El {
+	const pad = 1
 	track, x := macMid(t), float32(0)
 	if on {
 		track, x = t.Accent, w-knob-2*pad
@@ -320,4 +321,35 @@ func macTick(checked bool) *El {
 		tick.Opacity(0)
 	}
 	return tick
+}
+
+// macGroupFill and macGroupEdge are a group box's: a faint fill, a faint
+// hairline.
+func macGroupFill(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.035)
+	}
+	return white.WithAlpha(0.04)
+}
+
+func macGroupEdge(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.07)
+	}
+	return white.WithAlpha(0.07)
+}
+
+// macStepper is macOS's stepper: a narrow capsule with a push button's
+// face, up over down, each pressed darker.
+func macStepper(t *Theme, up, down *El) *El {
+	h := macM(t).btnH
+	for i, b := range []*El{up, down} {
+		b.style.Width = Px(13)
+		b.hover, b.active, b.baseHover, b.baseActive = nil, nil, 0, 0
+		b.Cursor(CursorDefault).Fg(t.Text).Active(func(s *Style) { s.Background = macMid(t) })
+		b.kids[0] = Icon([]*IconImage{IconChevronUp, IconChevronDown}[i], 9)
+	}
+	e := Col(up, Col().H(Px(0.5)).Bg(macSeparator(t)), down).W(Px(13)).H(Px(h)).Shrink(0).Radius(6.5).Clip()
+	macFace(t, &e.style)
+	return e.widget("stepper")
 }

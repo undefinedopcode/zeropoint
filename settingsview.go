@@ -90,6 +90,9 @@ func (s Setting) control(t *Theme) *El {
 	switch v := s.Value.(type) {
 	case bool:
 		c = Switch(t, s.ID, "", v)
+		if t.spec().mac {
+			c = SmallSwitch(t, s.ID, "", v)
+		}
 	case float64:
 		if s.Slider {
 			f := s.Format
@@ -107,6 +110,8 @@ func (s Setting) control(t *Theme) *El {
 	case string:
 		if s.Options != nil && s.Segmented {
 			c = Segmented(t, s.ID, s.Options, v)
+		} else if s.Options != nil && t.spec().mac {
+			c = PlainSelect(t, s.ID, s.Options, v)
 		} else if s.Options != nil {
 			c = Select(t, s.ID, s.Options, v).W(Px(240))
 		} else {
@@ -355,7 +360,12 @@ func settingSections(t *Theme, settings []Setting, ws []string) []*El {
 		if sec != "" {
 			c.Kids(Text(sec).Bold().Fg(t.TextDim).Size(t.FontSize-1).Margin(10, 0, 2, 0))
 		}
-		out = append(out, c.Kids(by[sec]...))
+		if t.spec().mac { // System Settings' rounded groups of rows
+			c.Kids(GroupedRows(t, by[sec]...).Margin(4, 0, 0, 0))
+		} else {
+			c.Kids(by[sec]...)
+		}
+		out = append(out, c)
 	}
 	return out
 }

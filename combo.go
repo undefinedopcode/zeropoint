@@ -31,7 +31,16 @@ func Combobox(t *Theme, id, text string, items []Option, strict bool) *El {
 	e := TextInput(t, id, text)
 	e.combo = &comboSpec{items: items, strict: strict}
 	e.theme = t
-	return e.widget("combobox")
+	// The ▾ at its end opens the suggestions, as Down does: in the
+	// padding, so the text stops short of it.
+	btn := Row(Icon(IconChevronDown, 10)).W(Px(16)).H(Px(16)).Shrink(0).Justify(Center).Align(Center).
+		Margin(0, -20, 0, 0).Self(Center).Fg(t.TextDim).Cursor(CursorDefault).widget("combobox-button")
+	if t.spec().mac && !macM(t).plainPopup {
+		macLit(t, btn.Radius(4), t.Accent).Fg(white)
+	}
+	btn.comboBtn = id
+	e.style.Padding.Right += 20
+	return e.Kids(btn).Justify(End).widget("combobox")
 }
 
 // comboList is a Combobox's suggestions' list's ID.
