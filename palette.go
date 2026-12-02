@@ -8,11 +8,13 @@ import (
 
 // PaletteItem is one of a Palette's results.
 type PaletteItem struct {
-	Key    string
-	Label  string
-	Detail string // dimmed, below the label
-	Hint   string // dimmed, on the right: a shortcut, a kind
-	Icon   *IconImage
+	Key      string
+	Label    string
+	Category string // dimmed, just after the label: "Pane", "App"
+	Detail   string // dimmed, below the label
+	Hint     string // dimmed, on the right: a kind, a count
+	Keys     string // a shortcut, "Ctrl+Shift+T", as a key pill on the right
+	Icon     *IconImage
 	// Checkable items show a tick circle, for picking several: Enter or a
 	// click sends Activated, the app flips Checked, and Ctrl+Enter
 	// (Submit) finishes.
@@ -27,7 +29,10 @@ type PaletteSpec struct {
 	Items       []PaletteItem
 	Selected    string // the selected item's Key
 	Empty       string // shown when there are no items
-	Footer      string // key hints; "" for the default
+	// Footer is key hints, "key what" separated by four spaces, as
+	// "↑↓ Move    ↵ Run    Esc Close" ("" for the default): each key
+	// shown brighter than what it does.
+	Footer string
 }
 
 // Palette is a command palette or prompt: a panel near the top of the
@@ -59,13 +64,22 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		if it.Icon != nil {
 			r.Kids(Icon(it.Icon, 16).Fg(t.TextDim))
 		}
-		label := Col(highlight(it.Label, words)).Grow(1).MinW(Px(0))
+		var label *El
+		if it.Category != "" {
+			label = Col(Row(highlight(it.Label, words).Shrink(1),
+				Text(it.Category).Fg(t.TextDim).Shrink(0)).Gap(8).Align(Center).MinW(Px(0))).Grow(1).MinW(Px(0))
+		} else {
+			label = Col(highlight(it.Label, words)).Grow(1).MinW(Px(0))
+		}
 		if it.Detail != "" {
 			label.Kids(Text(it.Detail).Size(t.FontSize - 1).Fg(t.TextDim).Ellipsis())
 		}
 		r.Kids(label)
 		if it.Hint != "" {
 			r.Kids(Text(ChordLabel(it.Hint)).Size(t.FontSize - 1).Fg(t.TextDim).Shrink(0))
+		}
+		if it.Keys != "" {
+			r.Kids(KeyPill(t, it.Keys))
 		}
 		rows = append(rows, r)
 	}
@@ -88,8 +102,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 			footer = "↑↓ Navigate    ↵ Toggle    Ctrl+↵ Done    Esc Cancel"
 		}
 	}
-	panel.Kids(Row(Text(footer).Size(t.FontSize-2).Fg(t.TextDim)).Padding(7, 14).
-		Bg(t.Sunken()).widget("palette-footer"))
+	panel.Kids(keyHints(t, footer).Padding(7, 14).Bg(t.Sunken()).widget("palette-footer"))
 
 	ty, op, k := float32(0), float32(1), float32(1)
 	if !open {
@@ -105,6 +118,24 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		Bg(Hex("#000000").WithAlpha(0.25)).Opacity(op).Inert(!open).Transition(d).
 		Enter(func(s *Style) { s.Opacity = 0 }).
 		widget("palette-backdrop").cancelAs(id)
+}
+
+// keyHints is a footer's "key what    key what": the keys brighter.
+func keyHints(t *Theme, s string) *El {
+	row := Row().Gap(16).Align(Center)
+	for _, h := range strings.Split(s, "    ") {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		key, what, _ := strings.Cut(h, " ")
+		hint := Row(Text(ChordLabel(key)).Size(t.FontSize - 2).Fg(t.Text.Mix(t.TextDim, 0.35))).Gap(5).Align(Center)
+		if what = strings.TrimSpace(what); what != "" {
+			hint.Kids(Text(what).Size(t.FontSize - 2).Fg(t.TextDim))
+		}
+		row.Kids(hint)
+	}
+	return row
 }
 
 // cancelAs makes clicks on e report Click{ID: id}.

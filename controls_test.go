@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -771,5 +772,63 @@ func TestStackPlace(t *testing.T) {
 	}
 	if p := h.w.tree.hitPath(st.X+10, st.Y+200, nil); p[len(p)-1].el.id != "under" {
 		t.Fatalf("a press at the bottom left went to %q", p[len(p)-1].el.id)
+	}
+}
+
+// A palette item's category sits beside its label, its keys in a pill,
+// and the footer's keys are brighter than what they do.
+func TestPaletteKeyPills(t *testing.T) {
+	th := &DarkTheme
+	p := Palette(th, "pal", true, PaletteSpec{Footer: "↑↓ Move    ↵ Run    Esc Close", Items: []PaletteItem{
+		{Key: "quit", Label: "Quit", Category: "App", Keys: "Ctrl+Shift+Q"},
+		{Key: "seq", Label: "Sequence", Keys: "Ctrl+A X"},
+	}})
+	var find func(e *El, class string) []*El
+	find = func(e *El, class string) []*El {
+		var out []*El
+		if slices.Contains(e.classes, class) {
+			out = append(out, e)
+		}
+		for _, k := range e.kids {
+			out = append(out, find(k, class)...)
+		}
+		return out
+	}
+	pills := find(p, "key-pill")
+	want := []string{"Ctrl+Shift+Q", "Ctrl+A X"}
+	if macCommand {
+		want = []string{"⇧⌘Q", "⌘A X"}
+	}
+	if len(pills) != 2 || pills[0].text != want[0] || pills[1].text != want[1] {
+		t.Fatalf("pills %v", pills)
+	}
+	var texts []string
+	var walk func(e *El)
+	walk = func(e *El) {
+		if e.text != "" {
+			texts = append(texts, e.text)
+		}
+		for _, k := range e.kids {
+			walk(k)
+		}
+	}
+	walk(p)
+	if i := slices.Index(texts, "Quit"); i < 0 || texts[i+1] != "App" {
+		t.Fatalf("the category isn't beside the label: %q", texts)
+	}
+	foot := find(p, "palette-footer")[0]
+	var ft []*El
+	var all func(e *El)
+	all = func(e *El) {
+		if e.text != "" {
+			ft = append(ft, e)
+		}
+		for _, k := range e.kids {
+			all(k)
+		}
+	}
+	all(foot)
+	if len(ft) != 6 || ft[0].text != "↑↓" || ft[1].text != "Move" || ft[0].style.Foreground == ft[1].style.Foreground {
+		t.Fatalf("footer %v", ft)
 	}
 }

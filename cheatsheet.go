@@ -133,6 +133,18 @@ func Kbd(t *Theme, chord string) *El {
 	return row
 }
 
+// KeyPill is a chord as one rounded pill, "Ctrl+Shift+T" (on macOS
+// "⇧⌘T"), dimmed: a shortcut beside what it does, in a palette or list.
+// A sequence's strokes are separated by spaces: "Ctrl+A X".
+func KeyPill(t *Theme, chord string) *El {
+	strokes := strings.Fields(chord)
+	for i, s := range strokes {
+		strokes[i] = ChordLabel(s)
+	}
+	return Text(strings.Join(strokes, " ")).Size(t.FontSize-2).Fg(t.TextDim).Padding(2, 8).
+		Radius(t.FontSize).Bg(t.Text.WithAlpha(0.08)).Shrink(0).widget("key-pill")
+}
+
 // ShortcutSheet is the cheat sheet, for a Modal: a search field (ID id +
 // ".search", which takes the keyboard; give its TextChanged back as
 // query) and the shortcuts matching it, by group in the order they come.
