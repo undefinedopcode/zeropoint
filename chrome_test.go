@@ -285,3 +285,35 @@ func TestNativeButtons(t *testing.T) {
 		t.Fatal("zeropoint's buttons not back")
 	}
 }
+
+// In the Shell, the system's buttons go in its top row: the sidebar's
+// header while it's open, the toolbar when it's closed.
+func TestNativeButtonsShell(t *testing.T) {
+	th := &DarkTheme
+	h := newHarness(t, Col())
+	cn := &ctlNative{fakeNative: h.native}
+	h.w.native = cn
+	h.w.handle(platform.ConfigureEvent{W: 800, H: 600, State: platform.StateActivated, Decoration: platform.DecorationControls, Serial: 2})
+	for _, open := range []bool{true, false} {
+		o := ShellOpts{State: &SidebarState{ID: "shell", Open: open}, Title: "Title"}
+		h.show(Shell(th, testNav(false), o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+		if h.has("zeropoint:close") {
+			t.Fatal("zeropoint's buttons drawn")
+		}
+		got := cn.placed[len(cn.placed)-1]
+		if got[2] != 1 || got[0] < 0 || got[0] > 20 || got[1] < 0 || float32(got[1]) > th.TitleHeight() {
+			t.Fatalf("open %v: placed %v", open, got)
+		}
+		// The title clear of them.
+		var title *node
+		h.w.tree.walk(func(n *node) bool {
+			if n.el.text == "Title" {
+				title = n
+			}
+			return title == nil
+		})
+		if !open && (title == nil || title.abs.X < float32(got[0]+52)) {
+			t.Fatalf("title at %+v, buttons at %v", title, got)
+		}
+	}
+}
