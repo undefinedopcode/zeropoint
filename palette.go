@@ -28,6 +28,7 @@ type PaletteItem struct {
 // PaletteSpec is what a Palette shows.
 type PaletteSpec struct {
 	Title       string // optional: a prompt's question
+	Note        string // optional: a dimmed line under the title, what to type
 	Placeholder string
 	Query       string // the field's text, as for TextInput
 	Items       []PaletteItem
@@ -95,8 +96,15 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		rows = append(rows, r)
 	}
 	panel := Col(head).Shrink(1).MinH(Px(0))
-	if p.Title != "" {
-		panel = Col(Text(p.Title).Bold().Padding(12, 16, 0, 16), head).Shrink(1).MinH(Px(0))
+	if p.Title != "" || p.Note != "" {
+		top := Col().Gap(3).Padding(12, 16, 0, 16)
+		if p.Title != "" {
+			top.Kids(Text(p.Title).Bold())
+		}
+		if p.Note != "" {
+			top.Kids(Text(p.Note).Size(t.FontSize - 1).Fg(t.TextDim).Wrap())
+		}
+		panel = Col(top, head).Shrink(1).MinH(Px(0))
 	}
 	if len(rows) > 0 {
 		list := ListView(t, id, p.Selected, rows...).Padding(4).MaxH(Px(360)).Border(0, Transparent).
