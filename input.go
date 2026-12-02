@@ -56,6 +56,9 @@ func (w *Window) handle(e platform.Event) {
 		w.popupEvent(e)
 	case platform.KeyEvent:
 		w.modsFrom(e)
+		if w.recordKey(e) {
+			return
+		}
 		if w.captureKey(e) {
 			return
 		}

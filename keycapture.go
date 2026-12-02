@@ -1,6 +1,10 @@
 package zeropoint
 
-import "github.com/undefinedopcode/zeropoint/internal/platform"
+import (
+	"unicode"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+)
 
 // KeyPressed is a key pressed in a terminal that captures its keys
 // (El.CaptureKeys): neither the window's shortcuts nor the terminal have
@@ -94,4 +98,58 @@ func (w *Window) forwardKey(n *node, k KeyPressed) {
 		w.termKey(n, k.Key, k.Unshifted, k.Code, k.Text, k.Mods, false, false)
 	}
 	w.dirty = true
+}
+
+// KeyRecorded is the key RecordKey asked for: a chord to bind. Key is a
+// letter in lower case (Shift is in Mods), and Esc, Backspace and the
+// rest come as themselves, for the app to read as cancel or clear.
+type KeyRecorded struct {
+	ID   string
+	Key  Key
+	Mods Mods
+}
+
+func (KeyRecorded) isEvent() {}
+
+// RecordKey takes the next key pressed (a modifier alone doesn't count)
+// in this window, before its shortcuts, the focus and any terminal, and
+// sends it as KeyRecorded with id: for "press the new shortcut". It's
+// taken once; "" stops waiting. Safe from any goroutine.
+func (w *Window) RecordKey(id string) {
+	w.mu.Lock()
+	w.recordFor = id
+	w.mu.Unlock()
+}
+
+// recordKey takes a key for RecordKey; it reports whether it did.
+func (w *Window) recordKey(e platform.KeyEvent) bool {
+	if !e.Pressed {
+		if w.recorded != 0 && e.Code == w.recorded {
+			w.recorded = 0
+			return true
+		}
+		return false
+	}
+	w.mu.Lock()
+	id := w.recordFor
+	if id != "" && !isModifier(Key(e.Keysym)) {
+		w.recordFor = ""
+	}
+	w.mu.Unlock()
+	if id == "" {
+		return false
+	}
+	if isModifier(Key(e.Keysym)) {
+		return true // waiting for the key they modify
+	}
+	k := Key(e.Keysym)
+	if k == keyLeftTab {
+		k = KeyTab
+	}
+	if k < 0x80 {
+		k = Key(unicode.ToLower(rune(k)))
+	}
+	w.recorded = e.Code
+	w.emit(KeyRecorded{ID: id, Key: k, Mods: appMods(Mods(e.Mods))})
+	return true
 }

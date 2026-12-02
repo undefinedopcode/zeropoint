@@ -832,3 +832,34 @@ func TestPaletteKeyPills(t *testing.T) {
 		t.Fatalf("footer %v", ft)
 	}
 }
+
+// RecordKey takes the next chord (not a lone modifier) before shortcuts
+// and the focused field, once.
+func TestRecordKey(t *testing.T) {
+	th := &DarkTheme
+	h := newHarness(t, Col(TextInput(th, "f", "").AutoFocus()))
+	h.w.SetShortcuts([]Shortcut{{ID: "quit", Key: 'q', Mods: ModCtrl | ModShift}})
+	h.w.RecordKey("rec")
+	h.key(0xffe1, "", ModShift) // Shift alone
+	h.key('Q', "Q", ModCtrl|ModShift)
+	evs := h.events()
+	if got := only[KeyRecorded](evs); len(got) != 1 || got[0] != (KeyRecorded{ID: "rec", Key: 'q', Mods: ModCtrl | ModShift}) {
+		t.Fatalf("recorded %+v", evs)
+	}
+	if len(only[ShortcutPressed](evs)) != 0 || len(only[TextChanged](evs)) != 0 {
+		t.Fatalf("the key went on: %+v", evs)
+	}
+	h.key('Q', "Q", ModCtrl|ModShift)
+	h.typeText("a")
+	evs = h.events()
+	if len(only[KeyRecorded](evs)) != 0 || len(only[ShortcutPressed](evs)) != 1 || len(only[TextChanged](evs)) != 1 {
+		t.Fatalf("after: %+v", evs)
+	}
+	// "" stops waiting.
+	h.w.RecordKey("rec")
+	h.w.RecordKey("")
+	h.typeText("b")
+	if evs := h.events(); len(only[KeyRecorded](evs)) != 0 || len(only[TextChanged](evs)) != 1 {
+		t.Fatalf("stopped: %+v", evs)
+	}
+}

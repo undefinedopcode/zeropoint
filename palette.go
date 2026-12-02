@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,7 +15,10 @@ type PaletteItem struct {
 	Detail   string // dimmed, below the label
 	Hint     string // dimmed, on the right: a kind, a count
 	Keys     string // a shortcut, "Ctrl+Shift+T", as a key pill on the right
-	Icon     *IconImage
+	// Recording shows the item waiting for a new shortcut (Window.RecordKey):
+	// an accent pill in place of Keys saying so.
+	Recording bool
+	Icon      *IconImage
 	// Checkable items show a tick circle, for picking several: Enter or a
 	// click sends Activated, the app flips Checked, and Ctrl+Enter
 	// (Submit) finishes.
@@ -50,6 +54,9 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		Bg(Transparent).Border(0, Transparent).Padding(4, 2).Size(t.FontSize + 3).
 		Focused(func(s *Style) { s.BorderColor = Transparent }).AutoFocus()
 	field.listFor = id
+	if slices.ContainsFunc(p.Items, func(it PaletteItem) bool { return it.Recording }) {
+		field.ReadOnly(true) // the keys are for the shortcut
+	}
 	head := Row(Icon(IconSearch, 18).Fg(t.TextDim), field).Gap(8).Align(Center).Padding(10, 14)
 
 	words := strings.Fields(strings.ToLower(p.Query))
@@ -78,7 +85,11 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		if it.Hint != "" {
 			r.Kids(Text(ChordLabel(it.Hint)).Size(t.FontSize - 1).Fg(t.TextDim).Shrink(0))
 		}
-		if it.Keys != "" {
+		switch {
+		case it.Recording:
+			r.Kids(Text("Press the new shortcut…").Size(t.FontSize-2).Fg(t.Accent).Padding(1, 8).
+				Radius(t.FontSize).Border(1, t.Accent).Shrink(0).widget("key-pill", "recording"))
+		case it.Keys != "":
 			r.Kids(KeyPill(t, it.Keys))
 		}
 		rows = append(rows, r)
