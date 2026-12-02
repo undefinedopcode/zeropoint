@@ -10,8 +10,8 @@ func TestTitleStrip(t *testing.T) {
 		{"\x1bkmicro\x1b\\$ ", "$ "},
 		{"a\x1bkmicro\x07b", "ab"},
 		{"\x1b[1mbold\x1b[0m", "\x1b[1mbold\x1b[0m"},
-		{"\x1bktitle\x1b[2Jafter", "\x1b[2Jafter"},                  // ended by another sequence
-		{"\x1bktitle\x1bkagain\x1b\\x", "x"},                        // and another title
+		{"\x1bktitle\x1b[2Jafter", "\x1b[2Jafter"},                     // ended by another sequence
+		{"\x1bktitle\x1bkagain\x1b\\x", "x"},                           // and another title
 		{"\x1b]2;\x1bknot a title\x07", "\x1b]2;\x1bknot a title\x07"}, // inside an OSC
 		{"\x1bPtmux;\x1b\x1bkx\x1b\x1b\\\x1b\\y", "\x1bPtmux;\x1b\x1bkx\x1b\x1b\\\x1b\\y"},
 		{"\x1b7saved\x1b8", "\x1b7saved\x1b8"},
