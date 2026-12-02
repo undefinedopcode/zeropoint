@@ -29,6 +29,17 @@ type MenuBarItem = dbusmenu.Item
 // MenuBarCheck is how a global menu's item shows being on.
 type MenuBarCheck = dbusmenu.Check
 
+// MenuBarRole is where macOS shows an item, rather than where it's put:
+// in the app's own menu, as Mac apps have their About and Settings items.
+// Elsewhere it's where it's put.
+type MenuBarRole = dbusmenu.Role
+
+const (
+	MenuRoleNone     = dbusmenu.RoleNone
+	MenuRoleAbout    = dbusmenu.RoleAbout    // the app menu's first item
+	MenuRoleSettings = dbusmenu.RoleSettings // after About; give it Ctrl+, (Command+,)
+)
+
 const (
 	MenuCheckNone  = dbusmenu.CheckNone
 	MenuCheckBox   = dbusmenu.CheckBox   // a checkmark
@@ -124,7 +135,7 @@ func menuItems(items []MenuBarItem) []platform.MenuItem {
 		out[i] = platform.MenuItem{
 			ID: it.ID, Label: it.Label, Shortcut: it.Shortcut, Disabled: it.Disabled,
 			Checkable: it.Check != MenuCheckNone, Radio: it.Check == MenuCheckRadio, Checked: it.Checked,
-			Separator: it.Separator, Items: menuItems(it.Items),
+			Separator: it.Separator, Items: menuItems(it.Items), Role: int(it.Role),
 		}
 	}
 	return out

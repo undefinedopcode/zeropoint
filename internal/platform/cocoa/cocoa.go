@@ -416,6 +416,12 @@ func (w *Window) SetMenuBar(menus []platform.MenuItem) {
 					flags |= f.flag
 				}
 			}
+			switch it.Role {
+			case platform.MenuRoleAbout:
+				flags |= C.CP_MENU_ABOUT
+			case platform.MenuRoleSettings:
+				flags |= C.CP_MENU_SETTINGS
+			}
 			items = append(items, C.cp_menu_item{
 				label: cstr(platform.PlainLabel(it.Label)), key: cstr(key), mods: C.uint32_t(mods),
 				tag: C.int(len(w.menuIDs)), flags: flags, children: C.int(len(it.Items)),

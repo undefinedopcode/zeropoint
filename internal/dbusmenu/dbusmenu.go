@@ -29,7 +29,18 @@ type Item struct {
 	Checked   bool   // and whether it's on
 	Separator bool   // a line between groups (nothing else is used)
 	Items     []Item // a submenu (or, at the top, a menu's items)
+	Role      Role   // where macOS puts it, rather than where it is (not exported here)
 }
+
+// Role is an item that macOS shows in the app's own menu (the one named
+// for the app), where Mac apps have it, rather than where it's put.
+type Role uint8
+
+const (
+	RoleNone     Role = iota
+	RoleAbout         // "About App": the app menu's first item
+	RoleSettings      // "Settings…" (Command+,): after About
+)
 
 // Check is how a menu item shows being on.
 type Check uint8

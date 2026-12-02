@@ -111,7 +111,9 @@ void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height);
 // children. Choosing an item sends
 // CP_EV_MENU with its tag. Shortcuts show but don't act: the window gets
 // their keys.
-enum { CP_MENU_DISABLED = 1, CP_MENU_CHECKABLE = 2, CP_MENU_CHECKED = 4, CP_MENU_RADIO = 8, CP_MENU_SEPARATOR = 16 };
+enum { CP_MENU_DISABLED = 1, CP_MENU_CHECKABLE = 2, CP_MENU_CHECKED = 4, CP_MENU_RADIO = 8, CP_MENU_SEPARATOR = 16,
+       // Shown in the app menu, not where they are: About, Settings.
+       CP_MENU_ABOUT = 32, CP_MENU_SETTINGS = 64 };
 typedef struct {
 	const char *label, *key; // key: the key equivalent's character ("" for none)
 	uint32_t mods;           // CP_MOD_* (CTRL is Command)

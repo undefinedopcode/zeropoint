@@ -26,7 +26,15 @@ type MenuItem struct {
 	Checked   bool
 	Separator bool
 	Items     []MenuItem
+	Role      int // MenuRole*: macOS shows it in the app menu
 }
+
+// Menu item roles (MenuItem.Role).
+const (
+	MenuRoleNone = iota
+	MenuRoleAbout
+	MenuRoleSettings
+)
 
 // MenuEvent reports a menu bar item being chosen.
 type MenuEvent struct{ ID string }

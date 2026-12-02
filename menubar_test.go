@@ -68,6 +68,7 @@ func TestNativeMenuBar(t *testing.T) {
 		{ID: "wrap", Label: "&Wrap", Shortcut: "Ctrl+W", Check: MenuCheckBox, Checked: true},
 		{Separator: true},
 		{ID: "dark", Label: "Dark", Check: MenuCheckRadio, Disabled: true},
+		{ID: "prefs", Label: "&Settings…", Shortcut: "Ctrl+,", Role: MenuRoleSettings},
 	}}})
 	h.w.sync()
 	if !h.w.HasGlobalMenu() || len(nat.menus) != 1 || h.w.menu.bar != nil {
@@ -78,6 +79,7 @@ func TestNativeMenuBar(t *testing.T) {
 		{ID: "wrap", Label: "&Wrap", Shortcut: "Ctrl+W", Checkable: true, Checked: true},
 		{Separator: true},
 		{ID: "dark", Label: "Dark", Checkable: true, Radio: true, Disabled: true},
+		{ID: "prefs", Label: "&Settings…", Shortcut: "Ctrl+,", Role: platform.MenuRoleSettings},
 	}
 	if view.Label != "&View" || !reflect.DeepEqual(view.Items, want) {
 		t.Fatalf("menu %+v", view)

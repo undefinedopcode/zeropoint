@@ -643,7 +643,7 @@ static const short WAKE = 0x7a70;
 
 // app_menu_item is the app menu (the app's name, bold, first in the
 // menu bar): Hide, Hide Others, Show All, Quit.
-static NSMenuItem *app_menu_item(void) {
+static NSMenuItem *app_menu_item_with(NSMenuItem *about, NSMenuItem *settings) {
 	// The bundle's name, or outside one the binary's.
 	NSBundle *b = NSBundle.mainBundle;
 	NSString *name = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
@@ -651,6 +651,19 @@ static NSMenuItem *app_menu_item(void) {
 	if (!name.length) name = [[NSProcessInfo processInfo] processName];
 	NSMenuItem *appItem = [[[NSMenuItem alloc] init] autorelease];
 	NSMenu *m = [[[NSMenu alloc] initWithTitle:name] autorelease];
+	m.autoenablesItems = NO;
+	if (about) {
+		[m addItem:about];
+		[m addItem:[NSMenuItem separatorItem]];
+	}
+	if (settings) {
+		[m addItem:settings];
+		[m addItem:[NSMenuItem separatorItem]];
+	}
+	NSMenuItem *services = [m addItemWithTitle:@"Services" action:NULL keyEquivalent:@""];
+	services.submenu = [[[NSMenu alloc] initWithTitle:@"Services"] autorelease];
+	NSApp.servicesMenu = services.submenu;
+	[m addItem:[NSMenuItem separatorItem]];
 	[m addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
 	NSMenuItem *others = [m addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
 	others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
@@ -659,6 +672,18 @@ static NSMenuItem *app_menu_item(void) {
 	[m addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
 	appItem.submenu = m;
 	return appItem;
+}
+
+static NSMenuItem *app_menu_item(void) { return app_menu_item_with(nil, nil); }
+
+// tidy drops the separators that moving items to the app menu left at a
+// menu's ends or next to each other.
+static void tidy(NSMenu *m) {
+	for (NSInteger k = m.numberOfItems - 1; k >= 0; k--) {
+		if (![m itemAtIndex:k].isSeparatorItem) continue;
+		if (k == 0 || k == m.numberOfItems - 1 || [m itemAtIndex:k - 1].isSeparatorItem) [m removeItemAtIndex:k];
+	}
+	if (m.numberOfItems && [m itemAtIndex:0].isSeparatorItem) [m removeItemAtIndex:0];
 }
 
 // An app's menus show their shortcuts but leave the keys to the window,
@@ -693,6 +718,9 @@ static NSEventModifierFlags ns_mods(uint32_t m) {
 }
 
 // add_items adds n items from items[*i] on (each with its children) to m.
+// The items with roles found while adding a bar's: for its app menu.
+static NSMenuItem *role_about, *role_settings;
+
 static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int n) {
 	for (int k = 0; k < n; k++) {
 		cp_menu_item *it = &items[(*i)++];
@@ -707,6 +735,7 @@ static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int 
 			NSMenu *sub = [[[NSMenu alloc] initWithTitle:title] autorelease];
 			sub.autoenablesItems = NO;
 			add_items(sub, w, items, i, it->children);
+			tidy(sub);
 			mi.submenu = sub;
 		} else {
 			mi.target = menu_target;
@@ -724,6 +753,14 @@ static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int 
 						mi.onStateImage = [NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:nil];
 				}
 			}
+			if (it->flags & CP_MENU_ABOUT) {
+				role_about = mi;
+				continue;
+			}
+			if (it->flags & CP_MENU_SETTINGS) {
+				role_settings = mi;
+				continue;
+			}
 		}
 		[m addItem:mi];
 	}
@@ -735,7 +772,8 @@ void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n) {
 		NSMenu *bar = nil;
 		if (n > 0) {
 			bar = [[CPBar alloc] init];
-			[bar addItem:app_menu_item()];
+			role_about = role_settings = nil;
+			NSMutableArray *menus = [NSMutableArray array];
 			int i = 0;
 			for (int t = 0; t < n; t++) {
 				cp_menu_item *top = &items[i++];
@@ -743,11 +781,16 @@ void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n) {
 				NSMenu *m = [[[NSMenu alloc] initWithTitle:title] autorelease];
 				m.autoenablesItems = NO;
 				add_items(m, w, items, &i, top->children);
+				tidy(m);
+				if (!m.numberOfItems && top->children) continue; // all moved to the app menu
 				NSMenuItem *mi = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
 				mi.submenu = m;
 				mi.enabled = !(top->flags & CP_MENU_DISABLED);
-				[bar addItem:mi];
+				[menus addObject:mi];
 			}
+			[bar addItem:app_menu_item_with(role_about, role_settings)];
+			for (NSMenuItem *mi in menus) [bar addItem:mi];
+			role_about = role_settings = nil;
 		}
 		NSMenu *old = w->bar;
 		w->bar = bar;
