@@ -203,3 +203,27 @@ func TestFocusVisible(t *testing.T) {
 		t.Fatal("inactive styling stayed")
 	}
 }
+
+func TestMacButtons(t *testing.T) {
+	th := LookMac.Theme(false)
+	root := func() *El { return Row(Button(&th, "b", "Cancel"), PrimaryButton(&th, "ok", "OK")) }
+	h := newHarness(t, root())
+	b, ok := h.node("b"), h.node("ok")
+	rest := b.style.Background
+	h.over(b)
+	h.frame()
+	if b.style.Background != rest {
+		t.Fatal("a macOS push button changed under the pointer")
+	}
+	if b.style.Cursor != CursorDefault || b.style.BorderWidth != 0.5 {
+		t.Fatalf("cursor %v, border %v: want the arrow and a hairline", b.style.Cursor, b.style.BorderWidth)
+	}
+	if !ok.style.BgGradient || ok.style.BackgroundTo != th.Accent {
+		t.Fatal("the default button isn't the accent, lit from above")
+	}
+	h.w.handle(platform.FocusEvent{Focused: false})
+	h.frame()
+	if ok.style.BgGradient || ok.style.Background != rest {
+		t.Fatal("the default button kept the accent in an inactive window")
+	}
+}

@@ -101,6 +101,9 @@ type lookSpec struct {
 	// smaller dark knob (Fluent).
 	switchW, switchH, knob float32
 	hollowOff              bool
+	// mac: controls drawn as macOS's (macctl.go): push buttons with no
+	// hover, hairline edges and soft shadows, the accent's default button.
+	mac bool
 }
 
 var lookSpecs = [...]lookSpec{
@@ -110,9 +113,9 @@ var lookSpecs = [...]lookSpec{
 		check: 16, checkRadius: 4, switchW: 32, switchH: 18, knob: 14,
 	},
 	LookMac: {
-		radius: 12, controlRadius: 8, titleH: 32, titleCenter: true, win: winTraffic, winGap: 8,
+		radius: 10, controlRadius: 6, titleH: 32, titleCenter: true, win: winTraffic, winGap: 8,
 		buttons:   &ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}},
-		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{5, 8}, ring: true,
+		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{5, 8}, ring: true, mac: true,
 		check: 15, checkRadius: 4, switchW: 38, switchH: 22, knob: 20,
 	},
 	LookWindows: {
@@ -164,7 +167,7 @@ func (t *Theme) focusRing(s *Style) {
 		s.BorderColor = t.Accent
 		return
 	}
-	s.Shadows = append(s.Shadows[:len(s.Shadows):len(s.Shadows)], Shadow{Spread: 3, Color: t.Accent.WithAlpha(0.45)})
+	s.Shadows = append(s.Shadows[:len(s.Shadows):len(s.Shadows)], Shadow{Spread: 3.5, Color: t.Accent.WithAlpha(0.5)})
 }
 
 // unringed takes focusRing away again, for a field inside another box

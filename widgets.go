@@ -9,6 +9,9 @@ import "time"
 // Button is a labelled push button reporting Click{ID: id}.
 func Button(t *Theme, id, label string) *El {
 	sp := t.spec()
+	if sp.mac {
+		return macButton(t, Row(Text(label)).ID(id)).widget("button")
+	}
 	b := Row(Text(label)).ID(id).Focusable().
 		Padding(sp.buttonPad[0], sp.buttonPad[1]).Radius(t.ControlRadius).
 		Bg(t.Surface).Border(1, t.Border).Justify(Center).Align(Center).
@@ -26,6 +29,9 @@ func Button(t *Theme, id, label string) *El {
 
 // PrimaryButton is a Button in the accent color.
 func PrimaryButton(t *Theme, id, label string) *El {
+	if t.spec().mac {
+		return macDefault(t, Button(t, id, label)).widget("primary")
+	}
 	return Button(t, id, label).Bg(t.Accent).Border(1, t.Accent.Mix(Hex("#ffffff"), 0.15)).
 		Fg(t.OnAccent()).
 		Hover(func(s *Style) { s.Background = t.Accent.Mix(Hex("#ffffff"), 0.12) }).
@@ -41,6 +47,9 @@ func PrimaryButton(t *Theme, id, label string) *El {
 // DangerButton is a Button for a destructive action, in the danger
 // color.
 func DangerButton(t *Theme, id, label string) *El {
+	if t.spec().mac { // macOS: red words on a plain button
+		return Button(t, id, label).Fg(t.Danger).widget("danger")
+	}
 	return Button(t, id, label).Bg(t.Danger).Border(1, t.Danger.Mix(Hex("#ffffff"), 0.15)).
 		Fg(Hex("#ffffff")).
 		Hover(func(s *Style) { s.Background = t.Danger.Mix(Hex("#ffffff"), 0.12) }).
