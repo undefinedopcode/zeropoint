@@ -26,6 +26,8 @@ enum {
 	CP_EV_POPUP_DONE,     // the popup is dismissed (a press outside it, or another app came forward)
 	CP_EV_TEXT_INPUT,     // i0 = the input method serves the window (it's key)
 	CP_EV_MENU,           // u0 = the chosen item's tag
+	CP_EV_DROP,           // u0 = phase (platform.DropPhase); i0 = kind (platform.DropKind); d0,d1 = position;
+	                      // s0 = on the drop, the text, or the files as a text/uri-list (malloc'd)
 	CP_EV_IME,            // s0 = preedit (i0 = its cursor, bytes), s1 = commit; u0,u1 = bytes to
 	                      // delete before/after the caret. s0 and s1 are malloc'd: the reader frees them.
 };

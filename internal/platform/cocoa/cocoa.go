@@ -18,7 +18,8 @@
 // draws from within it (platform.LiveDisplay), so the window follows the
 // pointer.
 //
-// Not yet: drag and drop.
+// Files and text dragged in from other apps drop on the window
+// (platform.DropEvent); dragging out isn't done yet, on any platform.
 //
 // AppKit must be driven from the main thread: zeropoint locks its main
 // goroutine to it.
@@ -217,6 +218,16 @@ func (d *Display) translate(ev *C.cp_event) {
 		d.deliver(id, platform.FocusEvent{Focused: ev.i0 != 0})
 	case C.CP_EV_POPUP_DONE:
 		d.deliver(id, platform.PopupDoneEvent{})
+	case C.CP_EV_DROP:
+		e := platform.DropEvent{
+			Phase: platform.DropPhase(ev.u0), Kind: platform.DropKind(ev.i0),
+			X: float32(ev.d0), Y: float32(ev.d1),
+		}
+		if ev.s0 != nil {
+			e.Data = C.GoString(ev.s0)
+			C.free(unsafe.Pointer(ev.s0))
+		}
+		d.deliver(id, e)
 	case C.CP_EV_MENU:
 		if w := d.windows[id]; w != nil && int(ev.u0) < len(w.menuIDs) {
 			d.deliver(id, platform.MenuEvent{ID: w.menuIDs[ev.u0]})

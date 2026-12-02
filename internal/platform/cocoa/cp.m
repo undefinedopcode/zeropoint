@@ -512,6 +512,59 @@ static NSString *doc(cp_window *w) {
 // own, Quit, went before).
 - (BOOL)performKeyEquivalent:(NSEvent *)e { return NO; }
 
+// ------------------------------------------------- dragging in, dropping --
+
+// What a drag offers that a window takes: files (1) or text (2), as
+// platform.DropKind.
+static int drop_kind(NSPasteboard *pb) {
+	if ([pb canReadObjectForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}]) return 1;
+	if ([pb canReadObjectForClasses:@[ NSString.class ] options:nil]) return 2;
+	return 0;
+}
+
+- (cp_event *)drag:(id<NSDraggingInfo>)d phase:(int)phase {
+	cp_event *ev = push(CP_EV_DROP, w->id);
+	NSPoint p = [self convertPoint:d.draggingLocation fromView:nil];
+	ev->u0 = phase, ev->i0 = drop_kind(d.draggingPasteboard);
+	ev->d0 = p.x, ev->d1 = p.y;
+	return ev;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)d {
+	if (!drop_kind(d.draggingPasteboard)) return NSDragOperationNone;
+	[self drag:d phase:1];
+	return NSDragOperationCopy;
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)d {
+	if (!drop_kind(d.draggingPasteboard)) return NSDragOperationNone;
+	[self drag:d phase:2];
+	return NSDragOperationCopy;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)d { [self drag:d phase:3]; }
+
+// The drop: its text, or its files as a URI list (file URLs,
+// percent-encoded, a line each), as Wayland's drops come.
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)d {
+	NSPasteboard *pb = d.draggingPasteboard;
+	int kind = drop_kind(pb);
+	if (!kind) return NO;
+	NSString *data = nil;
+	if (kind == 1) {
+		NSArray<NSURL *> *urls = [pb readObjectsForClasses:@[ NSURL.class ]
+		                                           options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+		NSMutableString *list = [NSMutableString string];
+		for (NSURL *u in urls) [list appendFormat:@"%@\r\n", u.absoluteURL.absoluteString];
+		data = list;
+	} else {
+		data = [pb stringForType:NSPasteboardTypeString];
+	}
+	cp_event *ev = [self drag:d phase:4];
+	ev->s0 = strdup(data ? data.UTF8String : "");
+	return YES;
+}
+
 - (BOOL)windowShouldClose:(NSWindow *)sender {
 	push(CP_EV_CLOSE, w->id);
 	return NO;
@@ -793,6 +846,7 @@ static cp_window *new_window(uintptr_t id, NSRect r, NSWindowStyleMask style, cp
 	v.wantsBestResolutionOpenGLSurface = YES;
 	w->view = v;
 	w->win.contentView = v;
+	if (!parent) [v registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeString ]];
 	w->win.delegate = v;
 	[windows addObject:v];
 	return w;
