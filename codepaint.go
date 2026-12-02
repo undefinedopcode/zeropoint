@@ -123,6 +123,13 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 	view := render.Rect{X: content.X + gutter, Y: content.Y, W: max(0, content.W-gutter), H: content.H}
 	e.viewW, e.viewH = view.W, view.H
 
+	if e.goLine > 0 { // GoTo: the line a third of the way down
+		k := min(e.goLine, lines) - 1
+		e.goLine = 0
+		e.moveTo(e.lineStartOf(k), false)
+		e.scrollY, e.scrollX = float32(k)*lh-view.H/3, 0
+		e.seenCaret, e.seenVersion = e.caret, e.version
+	}
 	caretLine, caretX, caretShown := e.caretPos()
 	if e.caret != e.seenCaret || e.version != e.seenVersion {
 		e.seenCaret, e.seenVersion = e.caret, e.version
@@ -153,6 +160,12 @@ func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op fl
 	focused := n.focused
 
 	l.PushClip(render.Clip{Rect: render.Rect{X: content.X, Y: r0(content.Y), W: content.W, H: content.H}})
+	if k := e.markLine - 1; k >= first && k <= last {
+		l.AddQuad(render.Quad{
+			Rect: render.Rect{X: content.X, Y: ty + float32(k)*lh, W: content.W, H: lh},
+			Fill: c.theme.Accent.WithAlpha(0.16).r(), Opacity: op,
+		})
+	}
 	if focused && !e.hasSelection() {
 		l.AddQuad(render.Quad{
 			Rect: render.Rect{X: content.X, Y: ty + float32(caretLine)*lh, W: content.W, H: lh},

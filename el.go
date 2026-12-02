@@ -115,6 +115,8 @@ type El struct {
 	termGrid       [2]int        // Grid: a fixed size (0: as many as fit)
 	termContrast   float64
 	termOpacity    float32
+	termFiles      bool              // FileLinks
+	termFileExists func(string) bool // and which bare names are files
 	termOpacitySet bool
 	termSpacing    float32
 	termNoMargin   bool

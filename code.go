@@ -7,6 +7,7 @@ type codeOpts struct {
 	lineNumbers bool
 	tabWidth    int
 	indent      string // "" works it out from the text
+	goLine      int    // GoTo
 }
 
 // CodeEditor is a text area for source code: monospace and unwrapped
@@ -57,3 +58,8 @@ func (e *El) Indent(unit string) *El { e.codeOpts().indent = unit; return e }
 // ReadOnly stops the user editing a text input, text area or code
 // editor; they can still move through it, select and copy.
 func (e *El) ReadOnly(on bool) *El { e.readOnly = on; return e }
+
+// GoTo shows line n (from 1) of a code editor, a third of the way down,
+// with the caret at its start and the line marked: when the line or the
+// text changes (0: none).
+func (e *El) GoTo(n int) *El { e.codeOpts().goLine = n; return e }

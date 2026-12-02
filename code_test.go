@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -229,3 +230,35 @@ func TestCodeEditorLexesInSteps(t *testing.T) {
 		t.Fatal("never got there")
 	}
 }
+
+func TestCodeViewGoTo(t *testing.T) {
+	var b strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&b, "line %d\n", i+1)
+	}
+	src := b.String()
+	h := newHarness(t, Col(CodeView(&DarkTheme, "src", src).GoTo(150).H(Px(200))).Padding(20))
+	n := h.node("src")
+	ed := n.edit
+	if k, _ := ed.lineOf(ed.caret); k != 149 || ed.scrollY <= 0 {
+		t.Fatalf("caret on line %d, scrolled %v", k+1, ed.scrollY)
+	}
+	lh := n.block.LineHeight
+	if top := ed.scrollY / lh; top > 149 || top < 149-int32ish(ed.viewH/lh) {
+		t.Fatalf("line 150 not in view: top line %v", top)
+	}
+	// Another file, the same line: gone to again.
+	h.show(Col(CodeView(&DarkTheme, "src", "a\n"+src).GoTo(150).H(Px(200))).Padding(20))
+	if k, _ := ed.lineOf(ed.caret); k != 149 {
+		t.Fatalf("new text: caret on line %d", k+1)
+	}
+	// The user scrolling away stays away.
+	h.over(n)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: -10000})
+	h.frame()
+	if ed.scrollY != 0 {
+		t.Fatalf("scrolled back: %v", ed.scrollY)
+	}
+}
+
+func int32ish(v float32) float32 { return float32(int(v)) }

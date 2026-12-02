@@ -247,6 +247,7 @@ func (w *Window) termPaste(n *node, s string) {
 type termOp struct {
 	id    string
 	paste bool
+	links bool        // ListLinks
 	key   *KeyPressed // TerminalKey
 }
 
@@ -269,10 +270,17 @@ func (w *Window) queueTermOp(op termOp) {
 func (w *Window) runTermOp(op termOp) {
 	n := w.byID(op.id)
 	if n == nil || n.el.term == nil {
+		if op.links { // no terminal: no links, but an answer
+			w.emit(TerminalLinks{ID: op.id, Pointer: -1})
+		}
 		return
 	}
 	if op.key != nil {
 		w.forwardKey(n, *op.key)
+		return
+	}
+	if op.links {
+		w.listLinks(n)
 		return
 	}
 	if !op.paste {

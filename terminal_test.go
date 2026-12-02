@@ -663,7 +663,7 @@ func TestTerminalLinks(t *testing.T) {
 		{2, 2, "https://docs/", 0, 4}, // the program's own
 		{5, 2, "", 0, 0},
 	} {
-		l, ok := ts.linkAt(c.col, c.row)
+		l, ok := ts.linkAt(c.col, c.row, false, nil)
 		if ok != (c.url != "") || l.url != c.url || ok && (l.from != c.from || l.to != c.to) {
 			t.Errorf("at %d,%d: %+v %v", c.col, c.row, l, ok)
 		}

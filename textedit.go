@@ -33,6 +33,9 @@ type textEdit struct {
 	scrollY  float32 // and up by (multi-line)
 	viewH    float32 // the visible height when last painted
 	viewW    float32 // and width (a code editor's, less its gutter)
+	wentLine int     // the GoTo line last gone to (-1: go again)
+	goLine   int     // a line (from 1) to go to when next painted
+	markLine int     // the GoTo line, marked (from 1; 0: none)
 
 	// A code editor's highlighting: the doc for the text at synAt, and
 	// each line's kind per rune, worked out as lines are drawn.
@@ -610,6 +613,7 @@ func (e *textEdit) set(v string) {
 	if e.code { // source is read from the top
 		e.caret, e.anchor = 0, 0
 		e.scrollX, e.scrollY = 0, 0
+		e.wentLine = -1 // and its GoTo is gone to again
 	}
 	e.emitted = e.emitted[:0]
 	e.group = groupNone

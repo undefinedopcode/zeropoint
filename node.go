@@ -465,6 +465,9 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		}
 		n.edit.shape = func(s string) *text.Block { return ts.Shape(s, st) }
 		n.edit.adopt(n.el.value)
+		if co := n.el.code; co != nil && co.goLine != n.edit.wentLine {
+			n.edit.wentLine, n.edit.goLine, n.edit.markLine = co.goLine, co.goLine, co.goLine
+		}
 		n.block = n.edit.summary()
 	}
 	if n.el.kind == kindText {

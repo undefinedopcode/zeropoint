@@ -2,6 +2,8 @@ package zeropoint
 
 import (
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -13,42 +15,117 @@ import (
 // reports it too, for a context menu.
 
 // TerminalLink reports a link clicked in a terminal: Ctrl+left click (to
-// open it) or a right click (to offer Open and Copy Link; the Click for
-// the context menu follows).
+// open it; Mods says what else was held) or a right click (to offer Open
+// and Copy Link; the Click for the context menu follows). A file path
+// (FileLinks) is File, its URL the path as shown ("src/main.go"), and
+// Line and Col what followed it ("main.go:12:5"), if anything.
 type TerminalLink struct {
-	ID     string
-	URL    string
-	Button MouseButton
+	ID        string
+	URL       string
+	Button    MouseButton
+	Mods      Mods
+	File      bool
+	Line, Col int
 }
 
 func (TerminalLink) isEvent() {}
+
+// TermLinkInfo is a link shown in a terminal (TerminalLinks): as in
+// TerminalLink, and its place, cells From..To (exclusive) of Row.
+type TermLinkInfo struct {
+	URL           string
+	File          bool
+	Line, Col     int
+	Row, From, To int
+}
+
+// TerminalLinks lists the links shown in a terminal, asked for with
+// Window.ListLinks: top to bottom, and Pointer the index of the one under
+// the pointer (-1 for none).
+type TerminalLinks struct {
+	ID      string
+	Links   []TermLinkInfo
+	Pointer int
+}
+
+func (TerminalLinks) isEvent() {}
+
+// ListLinks asks for the links shown in the terminal with this ID, sent
+// as TerminalLinks: for a viewer that steps through them. Safe from any
+// goroutine.
+func (w *Window) ListLinks(id string) { w.queueTermOp(termOp{id: id, links: true}) }
+
+// FileLinks makes file paths in a terminal links, as URLs are: absolute
+// ones, ~/ and ./ ones, and relative ones with a slash ("src/main.go"),
+// with any :line:col after. A bare name ("main.go", as ls prints) is one
+// only if exists says so (called with it as shown, on the window's
+// goroutine; nil: never). The app resolves the path, against the
+// terminal's directory.
+func (e *El) FileLinks(on bool, exists func(name string) bool) *El {
+	e.termFiles, e.termFileExists = on, exists
+	return e
+}
 
 // termLink is a link's place: cells From..To (exclusive) of Row.
 type termLink struct {
 	url           string
 	row, from, to int
+	file          bool
+	line, col     int
+}
+
+func (l termLink) info() TermLinkInfo {
+	return TermLinkInfo{URL: l.url, File: l.file, Line: l.line, Col: l.col, Row: l.row, From: l.from, To: l.to}
 }
 
 // urlRE finds URLs in text. Trailing punctuation is trimmed after.
 var urlRE = regexp.MustCompile(`\b(?:https?|ftp|file)://[^\s<>"'` + "`" + `]+|\bmailto:[^\s<>"'` + "`" + `]+`)
 
+// fileRE finds file paths in text: absolute, ~/ and ./ ones; relative
+// ones with a slash; and bare names with an extension (the second group,
+// links only if they exist). Then any :line[:col].
+var fileRE = regexp.MustCompile(`(?:(?:~|\.{1,2})?/[^\s'"<>|;(){}\[\]` + "`" + `:]+` +
+	`|[\w@+.-]+(?:/[\w@+.-]+)+/?` +
+	`|([\w@+-][\w@+.-]*\.[A-Za-z][A-Za-z0-9]{0,7}))` +
+	`(?::(\d+)(?::(\d+))?)?`)
+
 // linkAt is the link at cell (col, row), if any.
-func (ts *termState) linkAt(col, row int) (termLink, bool) {
+func (ts *termState) linkAt(col, row int, files bool, exists func(string) bool) (termLink, bool) {
+	for _, l := range ts.rowLinks(row, files, exists) {
+		if col >= l.from && col < l.to {
+			return l, true
+		}
+	}
+	return termLink{}, false
+}
+
+// rowLinks are a row's links, left to right: the program's (OSC 8), URLs,
+// and with files, file paths.
+func (ts *termState) rowLinks(row int, files bool, exists func(string) bool) []termLink {
 	sc := &ts.screen
-	if row < 0 || row >= sc.Rows || col < 0 || col >= sc.Cols {
-		return termLink{}, false
+	if row < 0 || row >= sc.Rows {
+		return nil
 	}
 	cells := sc.Row(row)
-	if cells[col].Attrs&TermLink != 0 {
-		from, to := col, col+1
-		for from > 0 && cells[from-1].Attrs&TermLink != 0 {
-			from--
+	var out []termLink
+	taken := func(from, to int) bool {
+		for _, l := range out {
+			if from < l.to && to > l.from {
+				return true
+			}
 		}
-		for to < len(cells) && cells[to].Attrs&TermLink != 0 {
-			to++
+		return false
+	}
+	for x := 0; x < len(cells); x++ {
+		if cells[x].Attrs&TermLink == 0 {
+			continue
 		}
-		if url := ts.eng.LinkAt(col, row); url != "" {
-			return termLink{url, row, from, to}, true
+		from := x
+		for x < len(cells) && cells[x].Attrs&TermLink != 0 {
+			x++
+		}
+		if url := ts.eng.LinkAt(from, row); url != "" {
+			out = append(out, termLink{url: url, row: row, from: from, to: x})
 		}
 	}
 	// The row's text, with each byte's cell.
@@ -68,20 +145,72 @@ func (ts *termState) linkAt(col, row int) (termLink, bool) {
 		}
 	}
 	text := sb.String()
+	span := func(a, b int) (int, int) {
+		from, to := cellOf[a], cellOf[b-1]+1
+		if cells[to-1].Attrs&TermWide != 0 {
+			to++
+		}
+		return from, to
+	}
 	for _, m := range urlRE.FindAllStringIndex(text, -1) {
 		end := m[1] - trimURL(text[m[0]:m[1]])
 		if end <= m[0] {
 			continue
 		}
-		from, to := cellOf[m[0]], cellOf[end-1]+1
-		if cells[to-1].Attrs&TermWide != 0 {
-			to++
-		}
-		if col >= from && col < to {
-			return termLink{text[m[0]:end], row, from, to}, true
+		if from, to := span(m[0], end); !taken(from, to) {
+			out = append(out, termLink{url: text[m[0]:end], row: row, from: from, to: to})
 		}
 	}
-	return termLink{}, false
+	if files {
+		for _, m := range fileRE.FindAllStringSubmatchIndex(text, -1) {
+			if l, ok := fileLink(text, m, exists); ok {
+				l.row = row
+				if l.from, l.to = span(l.from, l.to); !taken(l.from, l.to) {
+					out = append(out, l)
+				}
+			}
+		}
+		slices.SortFunc(out, func(a, b termLink) int { return a.from - b.from })
+	}
+	return out
+}
+
+// fileLink makes a file link of fileRE's match m in text (its from and to
+// in bytes), or says it isn't one: in a word (a@b/c, x=y/z is fine), all
+// punctuation, or a bare name that doesn't exist.
+func fileLink(text string, m []int, exists func(string) bool) (termLink, bool) {
+	a, b := m[0], m[1]
+	if a > 0 {
+		if c := text[a-1]; c == '@' || c == '.' || c == '-' || c == '_' || c == '+' ||
+			c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == ':' {
+			return termLink{}, false // part of something else (a URL's host, user@host:path)
+		}
+	}
+	pathEnd := b
+	if m[4] >= 0 { // :line
+		pathEnd = m[4] - 1
+	}
+	path := text[a:pathEnd]
+	if m[4] < 0 { // trailing punctuation isn't the path's
+		path = path[:len(path)-trimURL(path)]
+		b = a + len(path)
+	}
+	if strings.Trim(path, "./~") == "" {
+		return termLink{}, false
+	}
+	if m[2] == a && m[3] == pathEnd { // a bare name
+		if exists == nil || !exists(path) {
+			return termLink{}, false
+		}
+	}
+	l := termLink{url: path, file: true, from: a, to: b}
+	if m[4] >= 0 {
+		l.line, _ = strconv.Atoi(text[m[4]:m[5]])
+	}
+	if m[6] >= 0 {
+		l.col, _ = strconv.Atoi(text[m[6]:m[7]])
+	}
+	return l, true
 }
 
 // trimURL is how many bytes of trailing punctuation to drop from a URL
@@ -113,7 +242,7 @@ func (w *Window) termLinkHover(n *node, ctrl bool) {
 	if ctrl && termReady(n) && n.hovered {
 		m := w.termMouse(n, TermMouseMove, ButtonLeft, false)
 		if m.X >= 0 && m.Y >= 0 && m.X < float32(ts.cols)*ts.cellW && m.Y < float32(ts.rows)*ts.cellH {
-			l, ok = ts.linkAt(m.Col, m.Row)
+			l, ok = ts.linkAt(m.Col, m.Row, n.el.termFiles, n.el.termFileExists)
 		}
 	}
 	if !ok {
@@ -135,11 +264,38 @@ func (w *Window) termLinkClick(n *node, b MouseButton) bool {
 	if m.X < 0 || m.Y < 0 || m.X >= float32(n.term.cols)*n.term.cellW || m.Y >= float32(n.term.rows)*n.term.cellH {
 		return false
 	}
-	l, ok := n.term.linkAt(m.Col, m.Row)
+	l, ok := n.term.linkAt(m.Col, m.Row, n.el.termFiles, n.el.termFileExists)
 	if ok {
-		w.emit(TerminalLink{ID: n.el.id, URL: l.url, Button: b})
+		w.emit(TerminalLink{ID: n.el.id, URL: l.url, Button: b, Mods: appMods(Mods(w.app.sys.Mods())),
+			File: l.file, Line: l.line, Col: l.col})
 	}
 	return ok
+}
+
+// listLinks sends the links a terminal shows (ListLinks).
+func (w *Window) listLinks(n *node) {
+	ev := TerminalLinks{ID: n.el.id, Pointer: -1}
+	ts := n.term
+	if ts == nil || !termReady(n) {
+		w.emit(ev)
+		return
+	}
+	col, row := -1, -1
+	if n.hovered {
+		m := w.termMouse(n, TermMouseMove, ButtonLeft, false)
+		if m.X >= 0 && m.Y >= 0 {
+			col, row = m.Col, m.Row
+		}
+	}
+	for y := range ts.screen.Rows {
+		for _, l := range ts.rowLinks(y, n.el.termFiles, n.el.termFileExists) {
+			if y == row && col >= l.from && col < l.to {
+				ev.Pointer = len(ev.Links)
+			}
+			ev.Links = append(ev.Links, l.info())
+		}
+	}
+	w.emit(ev)
 }
 
 // paintLink underlines the hovered link.
