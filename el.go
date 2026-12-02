@@ -85,6 +85,7 @@ type El struct {
 	popX, popY     float32
 	ctxMenu        func() *El // ContextMenu, or DropdownMenu
 	ctxOnClick     bool       // DropdownMenu: a click opens it, below
+	subMenu        *El        // a SubMenu's menu
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	hoverCard      func() *El // HoverCard
 	table          *tableSpec // a DataTable, its body, or a row
@@ -180,6 +181,7 @@ const (
 	roleColorArea
 	roleHueBar
 	roleSwatch
+	roleSubmenu // a SubMenu's item
 )
 
 func box(column bool, kids []*El) *El {

@@ -733,6 +733,9 @@ func (n *node) syncControl(e *El) {
 	if e.role == roleSelect {
 		e.Popover(n.selOpen, selectMenu(e))
 	}
+	if e.role == roleSubmenu {
+		n.syncSubmenu(e)
+	}
 	if e.ctxMenu != nil || n.ctxEl != nil {
 		n.syncContextMenu(e)
 	}
@@ -757,6 +760,12 @@ func (w *Window) focusChosen() {
 	w.tree.walk(func(n *node) bool {
 		if n.ctxFocus {
 			w.focusContext(n)
+		}
+		if n.subFocus && n.pop != nil {
+			n.subFocus = false
+			if fs := w.focusables(n.pop); len(fs) > 0 {
+				w.setFocus(fs[0])
+			}
 		}
 		if n.el.role == roleSelect && n.selFocus && n.pop != nil {
 			n.selFocus = false
@@ -788,6 +797,10 @@ func menuOptions(menu *node) []*node {
 // dismissSelect closes a Select's menu or a context menu in place of
 // sending Dismiss; it reports whether a was one.
 func (w *Window) dismissSelect(a *node) bool {
+	if a.el.role == roleSubmenu {
+		w.setSubOpen(a, false, false)
+		return true
+	}
 	if a.hcOpen { // a hover card
 		w.closeHoverCard(a)
 		return true

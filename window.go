@@ -162,6 +162,9 @@ type Window struct {
 	noPopups        bool       // the platform has none: popovers stay in the window
 	ptrPopup        *popupSurf // the popup under the pointer
 	kbdPopup        *popupSurf // the popup with the keyboard
+	menuDrag        *menuDrag  // a menu opened by a press, the button held
+	flash           *menuFlash // a chosen menu item blinking
+	sub             subHover   // the menu item the pointer rests on, for submenus
 	dismissedAnchor *node      // a popup the compositor just dismissed, and when
 	dismissedAt     time.Time
 	// Keyboard focus: the window's own surface, and what the app was told.
@@ -647,6 +650,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		w.focusChosen()
 		w.tabsChanged = true
 	}
+	w.stepFlash(now)
 	w.applyFocus()
 	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w, reduced: w.reducedMotion,
 		focusVisible: w.focusVisible, inactive: w.inactive()}

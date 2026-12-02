@@ -286,7 +286,12 @@ Done:
       time in an accordion, the rest gliding); `Breadcrumb` (links up a
       path, the middle under a "…" menu past a limit; `CrumbOf`), and
       `El.DropdownMenu` (a ContextMenu a click opens, below the
-      element); `El.HoverCard` (a card of elements after the pointer
+      element; `PullDown` is a button with one); menus the toolkit
+      opens (a Select's, a dropdown, a context menu) open on the press,
+      so dragging to an item and letting go chooses it, and in the
+      macOS looks the chosen item blinks before its Click; `SubMenu`
+      (an item whose menu opens beside it as the pointer rests on it,
+      Right/Left from the keyboard); `El.HoverCard` (a card of elements after the pointer
       rests, kept while it's on the element or the card, a grace period
       to cross the gap; Escape closes it till the pointer leaves);
       `ShortcutSheet` (the app's shortcuts by group, searchable, for a

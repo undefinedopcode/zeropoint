@@ -77,9 +77,9 @@ func ToolbarGroup(t *Theme, kids ...*El) *El {
 }
 
 // PullDown is a button with a ⌄ that opens a menu of actions (unlike a
-// Select, it doesn't show a choice): clicking it sends Click{ID: id}, and
-// menu is its popover while open (Dismiss carries id).
-func PullDown(t *Theme, id, label string, open bool, menu *El) *El {
+// Select, it doesn't show a choice): a DropdownMenu, which see. Its items
+// send their Clicks; menu is called while it's open.
+func PullDown(t *Theme, id, label string, menu func() *El) *El {
 	var e *El
 	if t.spec().mac {
 		e = macSelect(t, Row().ID(id), nil, label)
@@ -90,9 +90,9 @@ func PullDown(t *Theme, id, label string, open bool, menu *El) *El {
 		e.kids = []*El{Text(label), Icon(IconChevronDown, 14).Fg(t.TextDim)}
 	}
 	if menu != nil {
-		e.Popover(open, menu).PopoverSide(SideBelow)
+		e.DropdownMenu(menu)
 	}
-	return e.widget("pull-down")
+	return e.Focusable().widget("pull-down")
 }
 
 // MenuHeader is a small heading over a group of menu items.

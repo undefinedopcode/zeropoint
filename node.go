@@ -17,6 +17,7 @@ import (
 // (matched by position and Key) and carries interaction, animation and
 // widget state, the layout node and the last painted rectangle.
 type node struct {
+	flashing   bool       // a menu item whose flash is done: its click goes through
 	termHidden bool       // a terminal that's hidden, or under a hidden element (syncTerms)
 	sized      [2]float32 // the size last in Sized (ReportSize)
 	el         *El
@@ -86,6 +87,7 @@ type node struct {
 	// item once shown (opened from the keyboard), and the menu last built
 	// (kept to fade out).
 	ctxOpen, ctxFocus bool
+	subOpen, subFocus bool // a SubMenu's menu shown; its first item to take the keyboard
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time

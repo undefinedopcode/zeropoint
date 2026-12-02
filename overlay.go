@@ -66,6 +66,11 @@ func anchorRect(a *node, scale float32) render.Rect {
 	if a.el.popAt {
 		return render.Rect{X: a.abs.X + a.el.popX*scale, Y: a.abs.Y + a.el.popY*scale}
 	}
+	if a.el.role == roleSubmenu { // its first item level with it
+		r := a.abs
+		r.Y -= subMenuPad * scale
+		return r
+	}
 	return a.abs
 }
 
@@ -73,6 +78,9 @@ func anchorRect(a *node, scale float32) render.Rect {
 func popGap(a *node) float32 {
 	if a.el.popAt {
 		return 0
+	}
+	if a.el.role == roleSubmenu { // against its menu's edge
+		return subMenuPad
 	}
 	return popoverGap
 }
@@ -226,6 +234,7 @@ func (w *Window) contentBounds(scale float32) render.Rect {
 // popovers add to it as they paint), then the tooltip.
 func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 	w.updateHoverCard(now) // one due opens or closes next frame
+	w.updateSubmenus(now)
 	bounds := w.contentBounds(c.scale)
 	w.overlays = w.overlays[:0]
 	for i := 0; i < len(c.anchors); i++ {
@@ -378,6 +387,19 @@ func (w *Window) popoverKey(k Key, mods Mods) bool {
 		if w.focus != nil && contains(a.pop, w.focus) && a.el.focusable {
 			w.setFocus(a)
 		}
+		return true
+	case KeyRight:
+		if f := w.focus; f != nil && f.el.role == roleSubmenu {
+			w.setSubOpen(f, true, true)
+			return true
+		}
+		return false
+	case KeyLeft:
+		if a.el.role != roleSubmenu {
+			return false
+		}
+		w.setSubOpen(a, false, false)
+		w.setFocus(a)
 		return true
 	case KeyUp, KeyDown:
 		fs := w.focusables(a.pop)

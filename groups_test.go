@@ -10,7 +10,7 @@ func TestNewControlsEvents(t *testing.T) {
 			SegmentedToggles(&th, "fmt", Opts("b", "i"), []string{"b"}),
 			NumberInput(&th, "size", 12, 0, 100, 1).Suffix("pt"),
 			AddRemoveButtons(&th, "list", false),
-			PullDown(&th, "act", "Actions", false, Menu(&th, MenuItem(&th, "dup", "Duplicate", ""))),
+			PullDown(&th, "act", "Actions", func() *El { return Menu(&th, MenuItem(&th, "dup", "Duplicate", "")) }),
 			SmallSwitch(&th, "sw", "", false),
 		)
 		h := newHarness(t, root)
@@ -52,9 +52,11 @@ func TestNewControlsEvents(t *testing.T) {
 			t.Errorf("%v: − sent a click while it can't remove", look)
 		}
 		h.click(h.node("act"))
-		if evs := got(); !has(evs, Click{ID: "act"}) {
-			t.Errorf("%v: pull-down: %v", look, evs)
+		got()
+		if h.w.byID("dup") == nil {
+			t.Errorf("%v: pull-down clicked: no menu", look)
 		}
+		h.click(h.node("act")) // and closed again
 		h.click(h.node("sw"))
 		if evs := got(); !has(evs, Toggled{ID: "sw", On: true}) {
 			t.Errorf("%v: small switch: %v", look, evs)

@@ -90,6 +90,10 @@ func (w *Window) showMenu(h *node, atPointer, focus bool) {
 // in one, giving the keyboard back to what had it.
 func (w *Window) closeContextFor(n *node) {
 	o := w.overlayContaining(n)
+	for o != nil && o.anchor != nil && o.anchor.el.role == roleSubmenu { // and the submenus it's in
+		w.setSubOpen(o.anchor, false, false)
+		o = w.overlayContaining(o.anchor)
+	}
 	if o == nil || o.anchor == nil || o.anchor.el.ctxMenu == nil || !o.anchor.ctxOpen {
 		return
 	}

@@ -250,10 +250,14 @@ func (w *Window) updateCursor() {
 }
 
 func (w *Window) rehover() {
-	if w.drag.kind != dragNone {
-		return // hover stays with the captured element
+	if w.drag.kind != dragNone || w.flash != nil {
+		return // hover stays with the captured element, or the flash
 	}
 	x, y := w.ptrX*w.scale, w.ptrY*w.scale
+	if p := w.overlayHit(x, y); p != nil && w.menuDrag != nil { // dragged out of the window into its menu
+		w.setHover(p)
+		return
+	}
 	if w.ptrPopup != nil && w.ptrIn { // over a popup: only overlays are there
 		w.setHover(w.overlayHit(x, y))
 		return
@@ -494,7 +498,7 @@ func (w *Window) pointer(e platform.PointerEvent) {
 }
 
 func (w *Window) press(b uint32) {
-	if w.drag.kind != dragNone {
+	if w.drag.kind != dragNone || w.flash != nil || w.menuDrag != nil {
 		return
 	}
 	w.showFocus(false)
@@ -560,6 +564,9 @@ func (w *Window) press(b uint32) {
 	}
 	if b == platform.ButtonMiddle && t.el.role == roleInput && !t.el.readOnly {
 		w.pastePrimary(t)
+		return
+	}
+	if (b == platform.ButtonLeft || b == platform.ButtonRight) && w.menuPress(t, b == platform.ButtonRight) {
 		return
 	}
 	if b != platform.ButtonLeft {
@@ -649,6 +656,10 @@ func (w *Window) pastePrimary(n *node) {
 }
 
 func (w *Window) release(b uint32) {
+	if w.menuDrag != nil {
+		w.menuRelease()
+		return
+	}
 	p := w.pressed
 	click := true
 	if w.drag.kind == dragSelect {
@@ -839,6 +850,15 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 			w.showMenu(n, false, !pointer)
 		}
 		return
+	}
+	if n.el.role == roleSubmenu {
+		if b == ButtonLeft {
+			w.setSubOpen(n, true, !pointer)
+		}
+		return
+	}
+	if !n.flashing && w.startFlash(n, b, pointer) {
+		return // acted on once it's blinked
 	}
 	defer w.closeContextFor(n) // chosen from a context menu: it closes
 	if b == ButtonLeft && (w.controlClick(n) || w.toastClick(n)) || w.tabClick(n, b) {
