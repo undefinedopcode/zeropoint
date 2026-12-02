@@ -337,13 +337,16 @@ static int dismiss_popups(NSWindow *win) {
 - (void)key:(NSEvent *)e pressed:(int)pressed text:(NSString *)typed {
 	unsigned short kc = e.keyCode;
 	keymap k = kc < 128 ? keys[kc] : (keymap){0};
+	// A modifier's (flagsChanged) has no characters or repeat: asked, AppKit
+	// throws.
+	int typing = e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp;
 	cp_event *ev = push(CP_EV_KEY, w->id);
 	ev->u1 = k.evdev;
 	ev->i0 = pressed;
-	ev->i1 = pressed && e.isARepeat;
+	ev->i1 = pressed && typing && e.isARepeat;
 	uint32_t sym = k.keysym;
 	uint32_t unshifted = k.keysym;
-	if (!sym) {
+	if (!sym && typing) {
 		sym = keysym_of(e.charactersIgnoringModifiers);
 		if (@available(macOS 10.15, *)) unshifted = keysym_of([e charactersByApplyingModifiers:0]);
 		else unshifted = sym;
@@ -356,7 +359,7 @@ static int dismiss_popups(NSWindow *win) {
 		const char *u = typed.UTF8String;
 		if (u && strlen(u) < sizeof ev->text) strcpy(ev->text, u);
 		if (keysym_of(typed)) ev->u0 = keysym_of(typed);
-	} else if (pressed && !(f & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) {
+	} else if (pressed && typing && !(f & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) {
 		NSString *t = e.characters;
 		if (keysym_of(t) && t.length) {
 			const char *u = t.UTF8String;
@@ -803,9 +806,15 @@ int cp_wait(double timeout) {
 				until = [NSDate distantPast];
 				continue;
 			}
-			[NSApp sendEvent:e];
-			// AppKit drops key-ups with Command held; the window wants them.
-			if (e.type == NSEventTypeKeyUp && (e.modifierFlags & NSEventModifierFlagCommand)) [NSApp.keyWindow sendEvent:e];
+			// As [NSApp run] would, an exception in handling an event is
+			// reported, not the end of the app.
+			@try {
+				[NSApp sendEvent:e];
+				// AppKit drops key-ups with Command held; the window wants them.
+				if (e.type == NSEventTypeKeyUp && (e.modifierFlags & NSEventModifierFlagCommand)) [NSApp.keyWindow sendEvent:e];
+			} @catch (NSException *x) {
+				[NSApp reportException:x];
+			}
 			[NSApp updateWindows];
 			until = [NSDate distantPast];
 		}
