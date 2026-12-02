@@ -54,6 +54,16 @@ func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 	return strip.widget("tab-strip")
 }
 
+// TabLook styles e as a tab is: the active one raised (the surface, a
+// border, a shadow), the others plain until hovered. For an app's own
+// tab-like items (cards in a sidebar) to look like TabStrip's.
+func TabLook(t *Theme, e *El, active bool) *El {
+	if active {
+		return e.Bg(t.Surface).Border(1, t.Border).Shadow(Shadow{Y: 1, Blur: 4, Color: Hex("#000000").WithAlpha(0.25)})
+	}
+	return e.Bg(Transparent).Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
+}
+
 func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 	e := Row().Key(tb.Key).ID(tb.Key).Gap(7).Align(Center).H(Px(30)).
 		W(Px(tabMaxW)).MinW(Px(tabMinW)).Shrink(1).Padding(0, 4, 0, 10).Radius(8).
@@ -61,10 +71,8 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 	fg := t.TextDim
 	if active {
 		fg = t.Text
-		e.Bg(t.Surface).Border(1, t.Border).Shadow(Shadow{Y: 1, Blur: 4, Color: Hex("#000000").WithAlpha(0.25)})
-	} else {
-		e.Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
 	}
+	TabLook(t, e, active)
 	if tb.Icon != nil {
 		e.Kids(Icon(tb.Icon, 14).Fg(fg))
 	}
