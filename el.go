@@ -44,6 +44,7 @@ type El struct {
 	focusIn                          []func(*Style) // FocusWithin's
 	focusVis                         []func(*Style) // FocusVisible's
 	inactive                         []func(*Style) // WindowInactive's
+	focusShown                       []func(*Style) // FocusShownIn's
 	enter                            []func(*Style)
 	exit                             []func(*Style)
 	// groupHover styles apply while the nearest HoverGroup around the
@@ -291,6 +292,11 @@ func (e *El) FocusWithin(f func(*Style)) *El { e.focusIn = append(e.focusIn, f);
 // to it does (CSS's :focus-visible). For fields, which show the focus
 // either way, use Focused.
 func (e *El) FocusVisible(f func(*Style)) *El { e.focusVis = append(e.focusVis, f); return e }
+
+// FocusShownIn applies f while the element, or one it's in, has the
+// focus and it shows (FocusVisible): a check box's box rings when its
+// row has the focus.
+func (e *El) FocusShownIn(f func(*Style)) *El { e.focusShown = append(e.focusShown, f); return e }
 
 // WindowInactive applies f while the element's window isn't the active
 // one: macOS greys the accent, list selections and the default button.

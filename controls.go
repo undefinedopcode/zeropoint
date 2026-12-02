@@ -66,6 +66,9 @@ func Checkbox(t *Theme, id, label string, checked bool) *El {
 		boxBg, boxBorder, markOp = t.Accent, t.Accent, 1
 	}
 	sp := t.spec()
+	if sp.mac {
+		return toggleRow(t, id, label, checked, macCheckBox(t, checked)).widget("checkbox")
+	}
 	mark := Icon(IconCheck, sp.check-2).Fg(t.OnAccent()).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
 	box := Row(mark).W(Px(sp.check)).H(Px(sp.check)).Shrink(0).Radius(sp.checkRadius).Justify(Center).Align(Center).
 		Bg(boxBg).Border(1, boxBorder).Transition(t.Transition).widget("checkbox-box")
@@ -76,6 +79,9 @@ func Checkbox(t *Theme, id, label string, checked bool) *El {
 // be ""); it works as a Checkbox.
 func Switch(t *Theme, id, label string, on bool) *El {
 	sp := t.spec()
+	if sp.mac {
+		return toggleRow(t, id, label, on, macSwitch(t, on)).widget("switch")
+	}
 	w, h, knob := sp.switchW, sp.switchH, sp.knob
 	pad := (h - knob) / 2
 	track, x := t.Border.Mix(Hex("#000000"), 0.1), float32(0)
@@ -97,6 +103,14 @@ func Switch(t *Theme, id, label string, on bool) *El {
 }
 
 func toggleRow(t *Theme, id, label string, on bool, control *El) *El {
+	if t.spec().mac { // macOS rings the box, not the row; no pointing hand
+		row := Row(control.FocusShownIn(t.focusRing)).ID(id).Focusable().Gap(6).Align(Center).Padding(2)
+		if label != "" {
+			row.Kids(Text(label))
+		}
+		row.role, row.on = roleToggle, on
+		return row
+	}
 	row := Row(control).ID(id).Focusable().Gap(8).Align(Center).Cursor(CursorPointer).
 		Padding(2).Radius(t.ControlRadius).Transition(t.Transition).
 		FocusVisible(func(s *Style) { s.BorderColor = t.Accent; s.BorderWidth = 1 })
@@ -116,6 +130,16 @@ func RadioGroup(t *Theme, id string, options []Option, value string) *El {
 		ring, dot := t.Raise(t.Border, 0.1), float32(0)
 		if on {
 			ring, dot = t.Accent, 1
+		}
+		if t.spec().mac {
+			opt := Row(macRadio(t, on).FocusShownIn(t.focusRing), Text(o.Label)).ID(id + "\x00" + o.Value).Key(o.Value).
+				Focusable().Gap(6).Align(Center).Padding(2).widget("radio")
+			if o.Detail != "" {
+				opt.Tooltip(o.Detail)
+			}
+			opt.role, opt.optOf, opt.optValue, opt.on = roleOption, id, o.Value, on
+			col.Kids(opt)
+			continue
 		}
 		mark := Row(Col().W(Px(8)).H(Px(8)).Radius(4).Bg(t.OnAccent()).Scale(dot).Opacity(dot).Transition(t.Transition)).
 			W(Px(16)).H(Px(16)).Shrink(0).Radius(8).Justify(Center).Align(Center).

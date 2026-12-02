@@ -227,3 +227,22 @@ func TestMacButtons(t *testing.T) {
 		t.Fatal("the default button kept the accent in an inactive window")
 	}
 }
+
+func TestMacToggleRing(t *testing.T) {
+	th := LookMac.Theme(false)
+	root := func() *El { return Col(Button(&th, "first", "First"), Checkbox(&th, "c", "Check", true)) }
+	h := newHarness(t, root())
+	row := h.node("c")
+	box := row.kids[0]
+	rings := func() int { return len(box.style.Shadows) }
+	rest := rings()
+	h.click(h.node("first"))
+	h.key(KeyTab, "", 0)
+	h.frame()
+	if h.w.focus != row || rings() != rest+1 {
+		t.Fatalf("tabbed to the check box: focus %v, box shadows %d (was %d); want a ring on the box", h.w.focus == row, rings(), rest)
+	}
+	if len(row.style.Shadows) != 0 || row.style.BorderWidth != 0 {
+		t.Fatal("the row rang, not the box")
+	}
+}

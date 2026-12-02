@@ -1,5 +1,7 @@
 package zeropoint
 
+import "time"
+
 // macOS's controls, for looks with lookSpec.mac (docs/macos-controls.html
 // is the reference, from macOS 15's metrics and colors).
 
@@ -54,4 +56,62 @@ func macDefault(t *Theme, e *El) *El {
 			macFace(t, s)
 			s.Foreground = t.Text
 		})
+}
+
+// macAccentFace is a control's face when on: the accent lit from above
+// (a checked box, a chosen radio).
+func macAccentFace(t *Theme, e *El) *El {
+	a := t.Accent
+	e.BgGradient(a.Mix(white, 0.14), a).Border(0.5, a.Mix(black, 0.35))
+	e.style.Shadows = []Shadow{{Y: 0.5, Blur: 1, Color: black.WithAlpha(0.15)}}
+	return e
+}
+
+// macCheckBox is macOS's check box: 14px, white with a hairline, or the
+// accent with a white check.
+func macCheckBox(t *Theme, checked bool) *El {
+	mark := Icon(IconCheck, 11).Fg(white).Opacity(0)
+	box := Row(mark).W(Px(14)).H(Px(14)).Shrink(0).Radius(3.5).Justify(Center).Align(Center).widget("checkbox-box")
+	if checked {
+		mark.Opacity(1)
+		return macAccentFace(t, box)
+	}
+	macFace(t, &box.style)
+	return box
+}
+
+// macRadio is macOS's radio button: a 14px circle, white with a hairline,
+// or the accent with a white dot.
+func macRadio(t *Theme, on bool) *El {
+	dot := Col().W(Px(5.5)).H(Px(5.5)).Radius(2.75).Bg(white)
+	mark := Row(dot).W(Px(14)).H(Px(14)).Shrink(0).Radius(7).Justify(Center).Align(Center).widget("radio-mark")
+	if on {
+		return macAccentFace(t, mark)
+	}
+	dot.Opacity(0)
+	macFace(t, &mark.style)
+	return mark
+}
+
+// macSwitch is macOS's switch: a 38×22 track, faint grey off and the
+// accent on, a white knob that slides.
+func macSwitch(t *Theme, on bool) *El {
+	const w, h, knob, pad = 38, 22, 20, 1
+	off, knobC := black.WithAlpha(0.09), white
+	if !t.IsLight() {
+		off, knobC = white.WithAlpha(0.11), Hex("#e8e8e8")
+	}
+	track, x := off, float32(0)
+	if on {
+		track, x = t.Accent, w-knob-2*pad
+	}
+	ring := black.WithAlpha(0.18)
+	if !t.IsLight() {
+		ring = black.WithAlpha(0.3)
+	}
+	k := Col().W(Px(knob)).H(Px(knob)).Radius(knob/2).Bg(knobC).Border(0.5, ring).
+		Shadow(Shadow{Y: 1, Blur: 3, Color: black.WithAlpha(0.22)}).
+		Translate(x, 0).Transition(200 * time.Millisecond).widget("switch-knob")
+	return Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding(pad).Align(Center).
+		Bg(track).Transition(200 * time.Millisecond).widget("switch-track")
 }

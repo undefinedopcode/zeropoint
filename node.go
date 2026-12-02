@@ -304,6 +304,7 @@ type inherited struct {
 	size  float32
 	bold  bool
 	group bool // in a hovered HoverGroup
+	shown bool // in an element whose focus shows (El.FocusShownIn)
 }
 
 type frameCtx struct {
@@ -383,6 +384,12 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	}
 	if c.inactive {
 		for _, f := range n.el.inactive {
+			f(&s)
+		}
+	}
+	shown := in.shown || n.focused && c.focusVisible
+	if shown {
+		for _, f := range n.el.focusShown {
 			f(&s)
 		}
 	}
@@ -506,7 +513,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	if n.el.kind == kindText {
 		n.block = c.text.Shape(n.el.text, n.textStyle(c))
 	}
-	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group}
+	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group, shown: shown}
 	c.anc = append(c.anc, n)
 	for _, k := range n.kids {
 		k.restyle(c, kin)
