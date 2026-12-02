@@ -434,6 +434,11 @@ func (e *El) Bold() *El              { e.style.Bold = true; return e }
 // NoWrap keeps text on one line per paragraph (text wraps by default).
 func (e *El) NoWrap() *El { e.style.NoWrap = true; return e }
 
+// TextCenter centres each line of e's text in its box (an alert's
+// message); give the text a width, or let it stretch, so lines have
+// room to centre in.
+func (e *El) TextCenter() *El { e.style.TextCenter = true; return e }
+
 // Ellipsis keeps text on one line, cut with "…" when it doesn't fit; the
 // element can then shrink below the text's width.
 // FadeToward makes e's background fade out linearly, from opaque at the

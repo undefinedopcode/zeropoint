@@ -515,7 +515,11 @@ func (w *Window) chrome() *El {
 		frame.Border(1, border).Transition(t.Transition)
 	}
 	if w.floating() {
-		frame.Radius(t.Radius).Shadow(Shadow{Y: 6, Blur: 28, Color: t.Shadow})
+		sh := Shadow{Y: 6, Blur: 28, Color: t.Shadow}
+		if !active { // further back: a lighter shadow, as macOS draws it
+			sh.Y, sh.Blur, sh.Color = 4, 18, t.Shadow.WithAlpha(t.Shadow.A*0.6)
+		}
+		frame.Radius(t.Radius).Shadow(sh).Transition(t.Transition)
 	}
 	return Col(frame).Key("root").Padding(float32(w.margin()))
 }

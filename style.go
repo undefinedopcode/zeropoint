@@ -236,10 +236,11 @@ type Style struct {
 	// line whole; Ellipsis cuts a NoWrap line that doesn't fit with "…";
 	// MaxLines keeps at most that many lines (with Ellipsis, the last ends
 	// in "…").
-	NoWrap    bool
-	Ellipsis  bool
-	MaxLines  int
-	Underline bool // a line under the text
+	NoWrap     bool
+	Ellipsis   bool
+	MaxLines   int
+	Underline  bool // a line under the text
+	TextCenter bool // each line centred in the box
 
 	// Transition animates Background, BorderColor, Foreground, Opacity
 	// and Translate changes (from hover, active, focus, Enter or a new

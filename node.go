@@ -887,7 +887,13 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 			// spare for rounding).
 			b = c.text.ShapeWrap(n.el.text, n.textStyle(c), n.textWrap(content.W+0.5))
 		}
-		c.text.Draw(l, b, content.X, content.Y, n.fg.cur.r(), op)
+		if s.TextCenter {
+			for i, line := range b.Lines {
+				c.text.DrawLine(l, line, content.X+max(0, (content.W-line.Width)/2), content.Y+float32(i)*b.LineHeight, nil, n.fg.cur.r(), op)
+			}
+		} else {
+			c.text.Draw(l, b, content.X, content.Y, n.fg.cur.r(), op)
+		}
 		if s.Underline {
 			th := max(1, float32(math.Round(float64(c.scale))))
 			for i, line := range b.Lines {
@@ -1056,12 +1062,22 @@ func (n *node) paintScrollbar(l *render.List, c *frameCtx, r render.Rect, op flo
 	if n.barHeld {
 		col = c.theme.TextDim.WithAlpha(0.75)
 	}
+	if c.theme.spec().mac { // macOS's overlay scroller: black on light, white on dark
+		col = black.WithAlpha(0.4)
+		if !c.theme.IsLight() {
+			col = white.WithAlpha(0.42)
+		}
+		if n.barHeld {
+			col = col.WithAlpha(col.A + 0.2)
+		}
+	}
+	rad := 3 * sc // a capsule
 	for _, t := range []render.Rect{n.thumb, n.thumbX} {
 		if t.Empty() {
 			continue
 		}
 		l.AddQuad(render.Quad{
-			Rect: t, Radii: render.Radii{3 * sc, 3 * sc, 3 * sc, 3 * sc},
+			Rect: t, Radii: render.Radii{rad, rad, rad, rad},
 			Fill: col.r(), Opacity: op * a,
 		})
 	}

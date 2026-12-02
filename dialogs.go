@@ -31,6 +31,9 @@ const (
 // keep it in the tree and toggle open; a backdrop click or Escape sends
 // Click{ID: id}, which should cancel.
 func MessageBox(t *Theme, id string, open bool, m Message) *El {
+	if t.spec().mac {
+		return Modal(t, id, open, macAlert(t, m))
+	}
 	head := Row(Text(m.Title).Bold().Size(t.FontSize + 2)).Gap(10).Align(Center)
 	if m.Icon != nil {
 		head = Row(Icon(m.Icon, 20).Fg(t.Accent), head).Gap(10).Align(Center)
@@ -46,20 +49,55 @@ func MessageBox(t *Theme, id string, open bool, m Message) *El {
 	}
 	buttons := Row(Spacer()).Gap(8).Margin(8, 0, 0, 0)
 	for _, b := range m.Buttons {
-		var e *El
-		switch b.Kind {
-		case ButtonPrimary:
-			e = PrimaryButton(t, b.ID, b.Label)
-		case ButtonDanger:
-			e = DangerButton(t, b.ID, b.Label)
-		default:
-			e = Button(t, b.ID, b.Label)
-		}
-		if b.Default {
-			e.AutoFocus()
-		}
-		buttons.Kids(e)
+		buttons.Kids(messageButton(t, b))
 	}
 	body.Kids(buttons)
 	return Modal(t, id, open, body.widget("message-box"))
+}
+
+// messageButton is b's button.
+func messageButton(t *Theme, b MessageButton) *El {
+	var e *El
+	switch b.Kind {
+	case ButtonPrimary:
+		e = PrimaryButton(t, b.ID, b.Label)
+	case ButtonDanger:
+		e = DangerButton(t, b.ID, b.Label)
+	default:
+		e = Button(t, b.ID, b.Label)
+	}
+	if b.Default {
+		e.AutoFocus()
+	}
+	return e
+}
+
+// macAlert is macOS's alert: a narrow column, centred, its icon large
+// above a bold title and small text, its buttons equally wide (side by
+// side when there are two, else stacked, the default first).
+func macAlert(t *Theme, m Message) *El {
+	body := Col().W(Px(260)).Align(Center).Gap(0).widget("message-box")
+	if m.Icon != nil {
+		body.Kids(Icon(m.Icon, 52).Fg(t.Accent).Margin(4, 0, 12, 0))
+	}
+	body.Kids(Text(m.Title).Bold().Size(13).TextCenter().Self(Stretch))
+	if m.Text != "" {
+		body.Kids(Text(m.Text).Size(11).TextCenter().Self(Stretch).Margin(6, 0, 0, 0))
+	}
+	if m.Detail != "" {
+		body.Kids(Col(Text(m.Detail).Mono().Size(11)).Self(Stretch).Margin(10, 0, 0, 0).
+			Padding(6, 8).Radius(macM(t).fieldR).Bg(macFill(t)).widget("message-detail"))
+	}
+	buttons := Row().Gap(8).Self(Stretch).Margin(16, 0, 0, 0)
+	if len(m.Buttons) > 2 {
+		buttons = Col().Gap(8).Self(Stretch).Margin(16, 0, 0, 0)
+		for i := len(m.Buttons) - 1; i >= 0; i-- { // the expected choice first
+			buttons.Kids(messageButton(t, m.Buttons[i]).Large().Justify(Center))
+		}
+	} else {
+		for _, b := range m.Buttons {
+			buttons.Kids(messageButton(t, b).Large().Grow(1).Basis(Px(0)).Justify(Center))
+		}
+	}
+	return body.Kids(buttons)
 }

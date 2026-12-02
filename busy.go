@@ -22,6 +22,9 @@ const (
 // the accent; with a label, the label beside it (dimmed).
 func Spinner(t *Theme, size float32, label string) *El {
 	c, track := t.Accent, t.Border
+	if t.spec().mac {
+		return spinnerLabel(t, macSpinner(t, size), label)
+	}
 	ring := Canvas(func(p *Painter) {
 		w, h := p.Size()
 		d := min(w, h)
@@ -39,10 +42,40 @@ func Spinner(t *Theme, size float32, label string) *El {
 			BorderAngle: angle, BorderConic: true})
 		p.Animate()
 	}).W(Px(size)).H(Px(size)).Shrink(0).widget("spinner")
+	return spinnerLabel(t, ring, label)
+}
+
+func spinnerLabel(t *Theme, ring *El, label string) *El {
 	if label == "" {
 		return ring
 	}
 	return Row(ring, Text(label).Fg(t.TextDim)).Gap(8).Align(Center).widget("spinner-labelled")
+}
+
+// macSpinner is macOS's spinner: twelve spokes in the label's color,
+// fading behind the brightest as it steps round once a second (still,
+// with reduced motion).
+func macSpinner(t *Theme, size float32) *El {
+	fg := t.Text
+	return Canvas(func(p *Painter) {
+		w, h := p.Size()
+		d := min(w, h)
+		cx, cy := w/2, h/2
+		lw := max(1.5, d/8)
+		in, out := d*0.22, d/2-lw/2
+		head := 0
+		if !p.c.reduced {
+			head = int(p.Now().UnixNano()/int64(time.Second/12)) % 12
+		}
+		for i := range 12 {
+			a := float64(i)*math.Pi/6 - math.Pi/2
+			age := (head - i + 12) % 12 // 0: the brightest
+			op := 1 - 0.82*float32(age)/11
+			sx, sy := float32(math.Cos(a)), float32(math.Sin(a))
+			p.Line(cx+sx*in, cy+sy*in, cx+sx*out, cy+sy*out, lw, fg.WithAlpha(fg.A*op))
+		}
+		p.Animate()
+	}).W(Px(size)).H(Px(size)).Shrink(0).widget("spinner")
 }
 
 // spinnerAt is the arc's angle at now (radians) and its opacity: going

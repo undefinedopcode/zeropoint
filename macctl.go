@@ -353,3 +353,23 @@ func macStepper(t *Theme, up, down *El) *El {
 	macFace(t, &e.style)
 	return e.widget("stepper")
 }
+
+// macTableRow styles a macOS table's row: every other one faintly
+// shaded, the selected ones the accent with white words (grey while the
+// window is inactive), rounded, no hover.
+func macTableRow(t *Theme, r *El, i int, selected bool) {
+	r.hover, r.baseHover = nil, 0
+	r.Radius(5).Margin(0, 4).Border(0, Transparent)
+	if i%2 == 1 {
+		alt := black.WithAlpha(0.03)
+		if !t.IsLight() {
+			alt = white.WithAlpha(0.035)
+		}
+		r.Bg(alt)
+	}
+	if selected {
+		r.Bg(t.Accent).Fg(white).WindowInactive(func(s *Style) {
+			s.Background, s.Foreground = macStrong(t), t.Text
+		})
+	}
+}

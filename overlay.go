@@ -151,6 +151,17 @@ func tipBg(t *Theme) Color {
 }
 
 func tooltipEl(t *Theme, s string) *El {
+	if t.spec().mac { // small, a hairline, a light shadow
+		bg := Hex("#fbfbfb")
+		if !t.IsLight() {
+			bg = Hex("#3a3a3c")
+		}
+		return Col(Text(s).Size(11)).Padding(2, 6).Bg(bg).Border(0.5, macSeparator(t)).Radius(4).
+			Shadow(Shadow{Y: 2, Blur: 7, Color: black.WithAlpha(0.18)}).
+			Transition(100 * time.Millisecond).
+			Enter(func(s *Style) { s.Opacity = 0 }).
+			widget("tooltip")
+	}
 	return Col(Text(s).Size(max(10, t.FontSize-1))).Padding(4, 8).
 		Bg(tipBg(t)).Border(1, t.Border).Radius(5).
 		Shadow(Shadow{Y: 3, Blur: 10, Color: Hex("#000000").WithAlpha(0.35)}).
@@ -427,6 +438,9 @@ func (w *Window) updateTooltip() {
 		w.tip.hiddenAt = now
 	}
 	delay := tooltipDelay
+	if w.theme.spec().mac {
+		delay = 900 * time.Millisecond // macOS's are slow to come
+	}
 	if now.Sub(w.tip.hiddenAt) < tooltipWarm {
 		delay = 0
 	}

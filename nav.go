@@ -226,13 +226,23 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 	fg := t.TextDim
 	e := Row().ID(it.ID).Gap(8).Align(Center).H(Px(30)).Padding(0, 4, 0, 10).Radius(t.ControlRadius).
 		Cursor(CursorPointer).Transition(t.Transition)
-	if selected {
+	mac := t.spec().mac
+	switch {
+	case mac: // macOS: words at full strength, icons in the accent, a grey selection, no hover
+		fg = t.Text
+		e.H(Px(28)).Gap(7).Radius(6).Cursor(CursorDefault)
+		if selected {
+			e.Bg(macMid(t))
+		}
+	case selected:
 		fg = t.Text
 		e.Bg(t.Accent.WithAlpha(0.22))
-	} else {
+	default:
 		e.Hover(func(s *Style) { s.Background = t.Hover })
 	}
-	if it.Icon != nil {
+	if it.Icon != nil && mac {
+		e.Kids(Icon(it.Icon, 17).Fg(t.Accent).Shrink(0).WindowInactive(func(s *Style) { s.Foreground = t.TextDim }))
+	} else if it.Icon != nil {
 		e.Kids(Icon(it.Icon, 15).Fg(fg).Shrink(0))
 	}
 	label := Text(it.Label).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0))
@@ -248,6 +258,8 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 	}
 	if it.Closable {
 		e.Kids(navClose(t, nav, it.ID, selected))
+	} else if mac {
+		e.Padding(0, 8, 0, 8)
 	} else {
 		e.Padding(0, 10, 0, 10)
 	}

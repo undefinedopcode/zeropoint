@@ -95,9 +95,13 @@ const tableOverscan = 12 // rows built either side of the view
 // picking, Space then adding the row), Ctrl+A picks every row, and Enter
 // activates. Every change is a TableEvent; Apply it.
 func DataTable(t *Theme, tb *Table) *El {
+	mac := t.spec().mac
 	rh := tb.RowH
 	if rh <= 0 {
 		rh = 28
+		if mac {
+			rh = 24
+		}
 	}
 	width := func(c Column) float32 {
 		if w, ok := tb.Widths[c.Key]; ok {
@@ -122,8 +126,15 @@ func DataTable(t *Theme, tb *Table) *El {
 	}
 	head := Row().Shrink(0).H(Px(30)).Align(Stretch).Bg(t.Raise(t.Surface, 0.03)).
 		Padding(0, 1).widget("table-header") // as wide as the rows inside their borders
+	if mac { // macOS: the content's color, a hairline under it
+		head.H(Px(28)).Bg(Transparent)
+	}
 	for _, c := range tb.Columns {
-		label := Row(Text(c.Title).Bold().Size(t.FontSize - 1).Fg(t.TextDim).Ellipsis().MinW(Px(0))).Gap(4).Align(Center).MinW(Px(0))
+		title := Text(c.Title).Bold().Size(t.FontSize - 1).Fg(t.TextDim).Ellipsis().MinW(Px(0))
+		if mac {
+			title = Text(c.Title).Size(t.FontSize - 1).Fg(t.TextDim).Ellipsis().MinW(Px(0))
+		}
+		label := Row(title).Gap(4).Align(Center).MinW(Px(0))
 		if c.Key == tb.Sort {
 			ic := IconChevronUp
 			if tb.Desc {
@@ -137,7 +148,11 @@ func DataTable(t *Theme, tb *Table) *El {
 				Hover(func(s *Style) { s.Background = t.Hover })
 			h.role, h.optOf, h.optValue = roleTableHeader, tb.ID, c.Key
 		}
-		grip := Row(Row().W(Px(1)).H(Px(14)).Bg(t.Border)).ID(tb.ID + "\x00resize\x00" + c.Key).W(Px(7)).Shrink(0).Self(Stretch).
+		line := t.Border
+		if mac {
+			line = macSeparator(t)
+		}
+		grip := Row(Row().W(Px(1)).H(Px(14)).Bg(line)).ID(tb.ID + "\x00resize\x00" + c.Key).W(Px(7)).Shrink(0).Self(Stretch).
 			Justify(Center).Align(Center).Cursor(CursorResizeCol).Draggable().
 			Hover(func(s *Style) { s.Background = t.Accent.WithAlpha(0.3) })
 		if c.Numeric { // the title over the numbers' ends
@@ -158,14 +173,19 @@ func DataTable(t *Theme, tb *Table) *El {
 					s.Background = t.Hover
 				}
 			}).widget("table-row")
-		if i%2 == 1 {
-			r.Bg(t.Raise(t.Surface, 0.02).WithAlpha(0.5))
-		}
-		if tb.Selected[k] {
-			r.Bg(t.Accent.WithAlpha(0.22))
-		}
-		if k == tb.Cursor {
-			r.Border(1, t.Accent.WithAlpha(0.55))
+		switch {
+		case mac:
+			macTableRow(t, r, i, tb.Selected[k])
+		default:
+			if i%2 == 1 {
+				r.Bg(t.Raise(t.Surface, 0.02).WithAlpha(0.5))
+			}
+			if tb.Selected[k] {
+				r.Bg(t.Accent.WithAlpha(0.22))
+			}
+			if k == tb.Cursor {
+				r.Border(1, t.Accent.WithAlpha(0.55))
+			}
 		}
 		for j, c := range tb.Columns {
 			var e *El
@@ -182,9 +202,17 @@ func DataTable(t *Theme, tb *Table) *El {
 	}
 	body := Scroll().Grow(1)
 	body.table = spec
-	e := Col(head, Row().H(Px(1)).Shrink(0).Bg(t.Border), body).ID(tb.ID).Focusable().MinH(Px(0)).Clip().
+	under := t.Border
+	if mac {
+		under = macSeparator(t)
+	}
+	e := Col(head, Row().H(Px(1)).Shrink(0).Bg(under), body).ID(tb.ID).Focusable().MinH(Px(0)).Clip().
 		Radius(t.ControlRadius).Border(1, t.Border).Transition(t.Transition).
 		Focused(func(s *Style) { s.BorderColor = t.Accent.WithAlpha(0.6) })
+	if mac { // macOS: no box of its own; the selection shows the focus
+		e.Border(0.5, macSeparator(t))
+		e.focus, e.baseFocus = nil, 0
+	}
 	e.role, e.table = roleTable, spec
 	return e.widget("data-table")
 }

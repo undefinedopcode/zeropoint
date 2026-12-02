@@ -285,3 +285,22 @@ func TestMacLookFor(t *testing.T) {
 		t.Fatal("tahoe isn't a look")
 	}
 }
+
+func TestMacPolish(t *testing.T) {
+	th := LookMac.Theme(true)
+	nav := Nav{ID: "nav", Selected: "a", Items: []NavItem{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}}
+	tb := &Table{ID: "tb", Keys: []string{"x", "y"}, Columns: []Column{{Key: "k", Title: "K", Width: 80}},
+		Cell: func(r, c int) *El { return Text("v") }}
+	h := newHarness(t, Row(Col(Sidebar(&th, nav, SidebarOpts{})).W(Px(200)), Col(DataTable(&th, tb)).W(Px(200)).H(Px(200))))
+	if got := h.node("a").abs.H / h.w.scale; got != 28 {
+		t.Errorf("sidebar row %vpx high; want macOS's 28", got)
+	}
+	if got := h.node("tb\x00row\x00x").abs.H / h.w.scale; got != 24 {
+		t.Errorf("table row %vpx high; want macOS's 24", got)
+	}
+	m := MessageBox(&th, "mb", true, Message{Title: "T", Buttons: []MessageButton{{ID: "c", Label: "Cancel"}, {ID: "ok", Label: "A much longer label"}}})
+	h.show(Col(m))
+	if c, o := h.node("c").abs.W, h.node("ok").abs.W; c != o {
+		t.Errorf("alert buttons %v and %v wide; want them equal", c, o)
+	}
+}

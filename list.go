@@ -57,6 +57,13 @@ func ListHeader(t *Theme, id, label string, count int, open bool) *El {
 	if !open {
 		rot = IconChevronRight
 	}
+	if t.spec().mac { // macOS: a small faint heading, its chevron showing under the pointer
+		chev := Icon(rot, 10).Opacity(0).Transition(t.Transition).GroupHover(func(s *Style) { s.Opacity = 1 })
+		row := Row(Text(label).Bold().Size(t.FontSize-2), Spacer(), chev).ID(id).HoverGroup().
+			Align(Center).Padding(10, 8, 4, 8).Fg(macLabel3(t)).Cursor(CursorDefault)
+		row.role, row.on = roleToggle, open
+		return row.widget("list-header")
+	}
 	row := Row(Icon(rot, 12).Fg(t.TextDim), Text(label).Bold().Size(t.FontSize-1).Fg(t.TextDim), Spacer()).
 		ID(id).Gap(6).Align(Center).Padding(6, 8, 4, 6).Cursor(CursorPointer).Radius(t.ControlRadius).
 		Hover(func(s *Style) { s.Background = t.Hover })
