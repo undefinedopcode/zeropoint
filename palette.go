@@ -102,7 +102,7 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 			footer = "↑↓ Navigate    ↵ Toggle    Ctrl+↵ Done    Esc Cancel"
 		}
 	}
-	panel.Kids(keyHints(t, footer).Padding(7, 14).Bg(t.Sunken()).widget("palette-footer"))
+	panel.Kids(keyHints(t, footer).Padding(4, 14, 9, 14).widget("palette-footer"))
 
 	ty, op, k := float32(0), float32(1), float32(1)
 	if !open {
