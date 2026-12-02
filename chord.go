@@ -59,13 +59,13 @@ func chordText(label string, size float32, fg Color) *El {
 	if !strings.ContainsRune(label, '⇧') {
 		return Text(label).Size(size).Fg(fg)
 	}
-	row := Row().Align(Center).Shrink(0)
+	row := Row().Align(Center).Shrink(0).Fg(fg) // its parts inherit it: a state can change it
 	for i, part := range strings.Split(label, "⇧") {
 		if i > 0 {
-			row.Kids(Icon(IconShift, size*1.1).Fg(fg))
+			row.Kids(Icon(IconShift, size*1.1))
 		}
 		if part != "" {
-			row.Kids(Text(part).Size(size).Fg(fg))
+			row.Kids(Text(part).Size(size))
 		}
 	}
 	return row

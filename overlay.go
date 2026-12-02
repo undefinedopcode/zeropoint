@@ -86,6 +86,9 @@ func (e *El) Tooltip(s string) *El { e.tooltip = s; return e }
 // Menu is a panel of MenuItems (and MenuSeparators), for use as popover
 // content.
 func Menu(t *Theme, items ...*El) *El {
+	if t.spec().mac {
+		return macMenu(t, Col(items...)).widget("menu")
+	}
 	return Col(items...).Padding(4).Gap(1).MinW(Px(180)).
 		Bg(t.Surface).Border(1, t.Border).Radius(8).
 		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)}).
@@ -96,6 +99,12 @@ func Menu(t *Theme, items ...*El) *El {
 // is shown dimmed on the right ("" for none).
 func MenuItem(t *Theme, id, label, shortcut string) *El {
 	row := Row(Text(label), Spacer())
+	if t.spec().mac {
+		if shortcut != "" {
+			row.Kids(macShortcut(t, chordText(ChordLabel(shortcut), t.FontSize, macLabel3(t)).Margin(0, 0, 0, 24)))
+		}
+		return macMenuItem(t, row.ID(id)).widget("menu-item")
+	}
 	if shortcut != "" {
 		row.Kids(chordText(ChordLabel(shortcut), t.FontSize-1, t.TextDim).Margin(0, 0, 0, 24))
 	}
@@ -110,6 +119,11 @@ func MenuItem(t *Theme, id, label, shortcut string) *El {
 // menu (sends Click; the app flips it). Radio-style groups are MenuChecks
 // with one checked.
 func MenuCheck(t *Theme, id, label, shortcut string, checked bool) *El {
+	if t.spec().mac { // the tick in the items' left margin, in the label's color
+		e := MenuItem(t, id, label, shortcut)
+		e.kids = append([]*El{macTick(checked)}, e.kids...)
+		return e.Gap(3).Padding(0, 9, 0, 6).widget("menu-check")
+	}
 	tick := Icon(IconCheck, 14).Fg(t.Accent)
 	if !checked {
 		tick.Opacity(0)
@@ -121,6 +135,9 @@ func MenuCheck(t *Theme, id, label, shortcut string, checked bool) *El {
 
 // MenuSeparator is a thin rule between groups of menu items.
 func MenuSeparator(t *Theme) *El {
+	if t.spec().mac {
+		return Col().H(Px(1)).Bg(macSeparator(t)).Margin(5, 9).widget("menu-separator")
+	}
 	return Col().H(Px(1)).Bg(t.Border).Margin(4, 6).widget("menu-separator")
 }
 

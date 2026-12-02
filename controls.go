@@ -217,11 +217,17 @@ func selectMenu(e *El) *El {
 		if o.Detail != "" {
 			row.Kids(Text(o.Detail).Fg(t.TextDim).Size(t.FontSize-1).Margin(0, 0, 0, 16))
 		}
-		row.ID(e.id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(6).Align(Center).Padding(5, 10, 5, 6).Radius(5).
-			Cursor(CursorPointer).Transition(t.Transition/2).
-			Hover(func(s *Style) { s.Background = t.Hover }).
-			Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) }).
-			widget("menu-item", "select-option")
+		row.ID(e.id + "\x00" + o.Value).Key(o.Value)
+		if t.spec().mac {
+			row.kids[0] = macTick(o.Value == e.optValue)
+			macMenuItem(t, row).Gap(3).Padding(0, 9, 0, 6)
+		} else {
+			row.Focusable().Gap(6).Align(Center).Padding(5, 10, 5, 6).Radius(5).
+				Cursor(CursorPointer).Transition(t.Transition / 2).
+				Hover(func(s *Style) { s.Background = t.Hover }).
+				Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) })
+		}
+		row.widget("menu-item", "select-option")
 		row.role, row.optOf, row.optValue = roleOption, e.id, o.Value
 		if e.selectAs != "" {
 			row.optOf = e.selectAs

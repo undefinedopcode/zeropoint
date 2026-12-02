@@ -234,3 +234,51 @@ func macKnob(t *Theme, w, h float32) *El {
 	return Col().W(Px(w)).H(Px(h)).Shrink(0).Radius(h/2).Bg(c).Border(0.5, ring).
 		Shadow(Shadow{Y: 1, Blur: 3, Color: black.WithAlpha(0.22)})
 }
+
+// macLabel3 is macOS's faintest label color: placeholders, shortcuts.
+func macLabel3(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.26)
+	}
+	return white.WithAlpha(0.25)
+}
+
+// macMenu is macOS's menu: translucent and blurred, a hairline edge, 7px
+// corners, a deep soft shadow.
+func macMenu(t *Theme, e *El) *El {
+	bg, edge := Hex("#f0f0f2").WithAlpha(0.78), black.WithAlpha(0.2)
+	if !t.IsLight() {
+		bg, edge = Hex("#262628").WithAlpha(0.78), black.WithAlpha(0.6)
+	}
+	e.Padding(5).MinW(Px(180)).Bg(bg).BackdropBlur(15).Border(0.5, edge).Radius(t.ControlRadius + 1).
+		Shadow(Shadow{Y: 10, Blur: 32, Color: black.WithAlpha(0.24)})
+	if !t.IsLight() {
+		e.Shadow(Shadow{Spread: 0.5, Color: white.WithAlpha(0.14), Inset: true})
+	}
+	return e
+}
+
+// macMenuItem makes row a macOS menu item: 22px, room on the left for a
+// tick, the whole row the accent with white words under the pointer (or
+// the keyboard's focus).
+func macMenuItem(t *Theme, row *El) *El {
+	hi := func(s *Style) { s.Background, s.Foreground = t.Accent, white }
+	return row.Focusable().HoverGroup().Align(Center).H(Px(22)).Padding(0, 9, 0, 22).Radius(t.ControlRadius - 2).
+		Cursor(CursorDefault).Hover(hi).FocusVisible(hi)
+}
+
+// macShortcut is a menu item's shortcut: faint, white-ish when the item's
+// highlighted.
+func macShortcut(t *Theme, e *El) *El {
+	return e.GroupHover(func(s *Style) { s.Foreground = white.WithAlpha(0.8) }).
+		FocusShownIn(func(s *Style) { s.Foreground = white.WithAlpha(0.8) })
+}
+
+// macTick is a checked menu item's tick, in the label's color.
+func macTick(checked bool) *El {
+	tick := Icon(IconCheck, 13).Shrink(0)
+	if !checked {
+		tick.Opacity(0)
+	}
+	return tick
+}

@@ -246,3 +246,30 @@ func TestMacToggleRing(t *testing.T) {
 		t.Fatal("the row rang, not the box")
 	}
 }
+
+func TestMacMenuItem(t *testing.T) {
+	th := LookMac.Theme(false)
+	root := func() *El {
+		return Menu(&th, MenuItem(&th, "copy", "Copy", "Ctrl+C"), MenuItem(&th, "paste", "Paste", ""))
+	}
+	h := newHarness(t, root())
+	item := h.node("copy")
+	short := item.kids[len(item.kids)-1]
+	if item.style.Background == th.Accent || short.style.Foreground == white.WithAlpha(0.8) {
+		t.Fatal("highlighted at rest")
+	}
+	h.over(item)
+	h.frame()
+	if item.style.Background != th.Accent || item.style.Foreground != white {
+		t.Fatalf("under the pointer: %v on %v; want white on the accent", item.style.Foreground, item.style.Background)
+	}
+	if short.style.Foreground != white.WithAlpha(0.8) {
+		t.Fatalf("the shortcut is %v under the pointer", short.style.Foreground)
+	}
+	h.over(h.node("paste"))
+	h.w.setFocus(item) // focused by the pointer: not highlighted
+	h.frame()
+	if item.style.Background == th.Accent {
+		t.Fatal("highlighted by a focus that doesn't show")
+	}
+}
