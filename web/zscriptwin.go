@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/grafana/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"golang.org/x/net/html/atom"
 
 	zp "github.com/undefinedopcode/zeropoint"

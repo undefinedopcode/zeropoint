@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/grafana/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"

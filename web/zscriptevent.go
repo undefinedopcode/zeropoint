@@ -3,7 +3,7 @@ package web
 import (
 	"strings"
 
-	"github.com/grafana/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )

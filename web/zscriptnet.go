@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/grafana/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 )
 
 // The network as scripts have it: fetch and XMLHttpRequest (the prelude

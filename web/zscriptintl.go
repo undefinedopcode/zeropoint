@@ -14,7 +14,7 @@ import (
 	"unicode"
 
 	"github.com/go-text/typesetting/segmenter"
-	"github.com/grafana/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
