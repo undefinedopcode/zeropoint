@@ -93,6 +93,7 @@ type Zero struct {
 	menuID      string // its items' IDs' prefix
 	cursor      zp.Cursor
 	pending     string // a #fragment to scroll to once laid out
+	zscript
 }
 
 // ZeroOptions configure a Zero engine.
@@ -109,6 +110,13 @@ type ZeroOptions struct {
 	// http, https and file links. Anchors in the page are always
 	// followed.
 	Follow func(url string) bool
+	// Scripts runs pages' scripts (A8's light scripting).
+	Scripts bool
+	// Console, if set, has what scripts log (and the errors they throw).
+	Console func(level, msg string)
+	// StorageDir is where pages' localStorage is kept, by origin; "" keeps
+	// it for the engine's life only.
+	StorageDir string
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -117,7 +125,8 @@ func NewZero(o ZeroOptions) *Zero {
 	if f == nil {
 		f = &NetFetcher{}
 	}
-	z := &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{}}
+	z := &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
+		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir}
 	z.SetTheme(o.Theme)
 	return z
 }
@@ -236,7 +245,10 @@ func (z *Zero) Stop() {
 	z.notify()
 }
 
-func (z *Zero) Close() { z.Stop() }
+func (z *Zero) Close() {
+	z.Stop()
+	z.closeScripts()
+}
 
 func (z *Zero) notify() {
 	if z.wake != nil {
@@ -288,7 +300,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	if err != nil {
 		rd = body
 	}
-	doc, err := dom.Parse(rd)
+	doc, err := dom.ParseScripting(rd, z.scripts)
 	if err != nil {
 		return nil, err
 	}
@@ -299,9 +311,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		d.title = pathBase(u)
 	}
 	l.prefetch(doc, d.base)
-	st := style.New(zeroEnv(w, h, dark))
-	st.LoadDocument(doc, d.base, l.get)
-	d.styler, d.sheets = st, l
+	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	return d, nil
 }
 
@@ -406,9 +416,22 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	}
 	if late {
 		// The sheets that came late: style it again with all of them.
-		st := style.New(zeroEnv(w, h, dark))
-		st.LoadDocument(d.dom, d.base, d.sheets.arrived().get)
-		d.styler = st
+		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
+		z.laidW = -1
+	}
+	z.viewW, z.viewH, z.viewTS, z.lastImg = w, h, ts, imgGen
+	z.scriptsFor(d)
+	z.layoutDoc(d, ts, w, h, imgGen)
+	z.pumpScripts(d, ts, w, h, imgGen)
+}
+
+// layoutDoc styles and lays out d if it, the view or the images changed
+// (or a script changed the tree).
+func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
+	z.mu.Lock()
+	dark := z.dark
+	z.mu.Unlock()
+	if z.scriptDirty(d) {
 		z.laidW = -1
 	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg && z.restyle(d) {
@@ -548,11 +571,20 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 	z.mu.Unlock()
 	switch e.Action {
 	case zp.WebMove:
+		if js := z.scriptsOn(); js != nil && js.wants("mousemove") {
+			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, e.Button, e.Mods)
+		}
 		if e.Held && e.Button == zp.ButtonLeft {
 			z.selectDrag(e.X, e.Y)
 		}
 	case zp.WebPress:
 		z.pressed = link
+		if !z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods) {
+			// The page took it: no selecting or focusing.
+			z.setChain(z.activeEl, z.hoverEl, dom.Active)
+			z.activeEl = z.hoverEl
+			return
+		}
 		if e.Button == zp.ButtonLeft {
 			if link == "" {
 				z.selectPress(e.X, e.Y, e.Time)
@@ -575,7 +607,16 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 			z.activeEl = nil
 			z.restyled()
 		}
-		if e.Button == zp.ButtonLeft && link == "" && pressed != nil && pressed == z.hoverEl {
+		z.mouse(z.hoverEl, "mouseup", e.X, e.Y, e.Button, e.Mods)
+		clicked := pressed != nil && pressed == z.hoverEl
+		if clicked && e.Button == zp.ButtonLeft && !z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) {
+			z.pressed = ""
+			return // the page handled it
+		}
+		if clicked && e.Button == zp.ButtonMiddle {
+			z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
+		}
+		if e.Button == zp.ButtonLeft && link == "" && clicked {
 			z.pageClick(pressed)
 		}
 		if link != "" && link == z.pressed {
@@ -588,6 +629,9 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 // follow follows a link: in the page for an anchor, here, or (a new
 // window, or a scheme the engine doesn't load) by asking the app.
 func (z *Zero) follow(link string, newWindow bool) {
+	if z.jsLink(link) {
+		return
+	}
 	u, err := url.Parse(link)
 	if err != nil {
 		return
@@ -661,6 +705,7 @@ func (z *Zero) scrollTo(y float32) bool {
 	if z.finding && z.form != nil {
 		z.form.gen++ // the find bar stays at the top
 	}
+	z.scrolled()
 	z.mu.Lock()
 	wake := z.wake
 	z.mu.Unlock()
@@ -671,6 +716,9 @@ func (z *Zero) scrollTo(y float32) bool {
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {
+	if !z.keyEvent(e) {
+		return true // the page took it
+	}
 	if !e.Pressed {
 		return false
 	}

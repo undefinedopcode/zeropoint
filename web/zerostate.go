@@ -60,9 +60,11 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		n = element(n)
 	}
 	if n != z.hoverEl {
+		old := z.hoverEl
 		z.setChain(z.hoverEl, n, dom.Hover)
 		z.hoverEl = n
 		z.restyled()
+		z.hovered(old, n)
 	}
 	c := zp.CursorDefault
 	if n != nil {
@@ -165,7 +167,8 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 		}
 		return
 	}
-	if old := z.focusEl; old != nil {
+	old := z.focusEl
+	if old != nil {
 		z.setState(old, dom.Focus, false)
 		z.setState(old, dom.FocusVisible, false)
 	}
@@ -175,6 +178,7 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 		z.setState(n, dom.FocusVisible, visible)
 	}
 	z.restyled()
+	z.focusMoved(old, n)
 }
 
 // textual says whether an input type is typed into.

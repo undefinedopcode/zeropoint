@@ -607,7 +607,15 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         style sheets fetched at once, holding first paint 2.5s at most,
                         late ones applied when they come), restores scroll positions on
                         Back and Forward, follows <base> and meta refresh, and has a
-                        reader view (Readability-style article finding)
+                        reader view (Readability-style article finding). Scripts
+                        (ZeroOptions.Scripts) run on goja (pure Go): a DOM over the
+                        engine's own tree, events (capture, bubble, on<type>, default
+                        actions a page can prevent), timers and requestAnimationFrame
+                        on the frame clock, fetch and XHR through the Fetcher (CORS,
+                        no files), localStorage per origin, document.cookie; tasks run
+                        on the UI thread with 8ms a frame and 500ms a task at most.
+                        Light scripting: apps built by script are Backend B's
+                        (ScriptHeavy says which)
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets

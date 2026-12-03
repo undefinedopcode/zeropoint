@@ -1,0 +1,638 @@
+package web
+
+import (
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/net/html/atom"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// The engine's side of scripting: a document shown whole gets a scriptEnv;
+// its tasks run as the engine lays out each frame; what they change is
+// styled and laid out again (at once, when a script asks where something
+// is); the user's clicks, keys and typing are dispatched to it as events
+// before the engine acts on them, so a page can prevent that.
+
+// zscript is the engine's scripting state (in Zero).
+type zscript struct {
+	scripts     bool
+	consoleFn   func(level, msg string)
+	storageDir  string
+	memStores   map[string]*webStorage
+	js          *scriptEnv // the shown document's (UI thread)
+	scriptStart time.Time
+	// rects are the page's boxes, for scripts asking (rectsOf the page
+	// they're of).
+	rects   map[*dom.Node][4]float32
+	rectsOf *layout.Page
+	// What the last layout had: the view's size and text system, for a
+	// layout a script asks for.
+	viewW, viewH float32
+	viewTS       *text.System
+	laying       bool
+	// lastImg is the image generation laid out (for a script's layout).
+	lastImg int
+}
+
+var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript { display: none !important; }", css.Options{}) })
+
+// newStyler is a document's styler: the UA sheets (hiding <noscript> when
+// scripts run) and the page's.
+func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *style.Styler {
+	st := style.New(zeroEnv(w, h, dark))
+	if z.scripts {
+		st.AddSheet(noscriptOnce(), style.UA, nil, "")
+	}
+	st.LoadDocument(d.dom, d.base, get)
+	return st
+}
+
+// scriptable says whether d's scripts run: the whole page, not the
+// reader view of one, nor an error.
+func scriptable(d *zeroDoc) bool {
+	return !d.partial && d.readerOf == nil && d.url != nil && (d.url.Scheme == "http" || d.url.Scheme == "https" ||
+		d.url.Scheme == "file" || d.url.Scheme == "data" || d.url.Scheme == "about" && d.url.Opaque == "blank")
+}
+
+// scriptsFor starts d's scripting when it's newly shown (closing the
+// last page's).
+func (z *Zero) scriptsFor(d *zeroDoc) {
+	if !z.scripts {
+		return
+	}
+	if z.js != nil && z.js.d == d {
+		return
+	}
+	if z.js != nil {
+		z.js.fire(windowKey{}, newEvent("pagehide", false, false))
+		z.closeScripts()
+	}
+	if scriptable(d) {
+		z.scriptStart = time.Now()
+		z.js = newScriptEnv(z, d)
+	}
+}
+
+func (z *Zero) closeScripts() {
+	if z.js != nil {
+		z.js.close()
+		z.js = nil
+	}
+}
+
+// scriptsOn is the shown document's scripting, if it has any.
+func (z *Zero) scriptsOn() *scriptEnv {
+	if z.js != nil && z.js.d == z.cur {
+		return z.js
+	}
+	return nil
+}
+
+// scriptDirty brings the engine up to date with what scripts changed in
+// the tree: its sheets, its form fields; it reports whether the page must
+// be laid out again.
+func (z *Zero) scriptDirty(d *zeroDoc) bool {
+	e := z.js
+	if e == nil || e.d != d || !e.domDirty {
+		return false
+	}
+	e.domDirty = false
+	e.shape = d.dom.Shape
+	if e.sheetsDirty {
+		e.sheetsDirty = false
+		d.sheets.prefetch(d.dom, d.base)
+		d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
+		if d.sheets.pending() {
+			go func(l *sheetLoader) {
+				l.settled(15 * time.Second)
+				z.restyleLate(d)
+			}(d.sheets)
+		}
+	}
+	if z.cur == d {
+		z.reform(d)
+	}
+	return true
+}
+
+// reform finds the document's fields again after a change, keeping what
+// the user has put in those still there.
+func (z *Zero) reform(d *zeroDoc) {
+	old := z.form
+	nf := parseForm(d)
+	if old != nil {
+		nf.gen = old.gen + 1
+		for _, f := range nf.fields {
+			if of := old.byNode[f.n]; of != nil {
+				if v, ok := old.vals[of]; ok {
+					nf.vals[f] = v
+				}
+				if old.focused == of {
+					nf.focused = f
+				}
+			}
+		}
+	}
+	z.form = nf
+}
+
+// scriptLayout lays the page out now if scripts changed it (a script
+// asking where something is).
+func (z *Zero) scriptLayout() {
+	e := z.scriptsOn()
+	if e == nil || z.laying || z.viewTS == nil {
+		return
+	}
+	d := z.cur
+	if !e.domDirty && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
+		return
+	}
+	z.laying = true
+	defer func() { z.laying = false }()
+	z.layoutDoc(d, z.viewTS, z.viewW, z.viewH, z.lastImg)
+}
+
+// scriptStyled styles the page now if scripts changed it
+// (getComputedStyle).
+func (z *Zero) scriptStyled() {
+	if e := z.scriptsOn(); e != nil && !z.laying {
+		if e.domDirty {
+			z.scriptLayout()
+			return
+		}
+		z.cur.styler.Compute(z.cur.dom)
+	}
+}
+
+// pumpScripts runs the shown document's tasks for this frame, and lays
+// out what they changed.
+func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
+	e := z.scriptsOn()
+	if e == nil {
+		return
+	}
+	if e.resized(w, h) {
+		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "UIEvent", trusted: true})
+	}
+	e.pump(true)
+	z.layoutDoc(d, ts, w, h, imgGen)
+}
+
+// resized notes the view's size; it reports a change after the first.
+func (e *scriptEnv) resized(w, h float32) bool {
+	if e.sizeW == w && e.sizeH == h {
+		return false
+	}
+	first := e.sizeW == 0 && e.sizeH == 0
+	e.sizeW, e.sizeH = w, h
+	return !first && e.wants("resize")
+}
+
+// ----------------------------------------------- what scripts ask for --
+
+// scriptFocus is element.focus() and blur().
+func (z *Zero) scriptFocus(n *dom.Node) {
+	if n != nil {
+		if ok, _ := focusable(n); !ok {
+			return
+		}
+	}
+	z.setFocus(n, true)
+	if f := z.fieldAt(n); f != nil && z.page != nil && z.page.Controls[n] != 0 {
+		z.form.focusReq = f.id
+	}
+}
+
+// scriptClick is element.click(): the event, then what a click does.
+func (z *Zero) scriptClick(n *dom.Node) {
+	e := z.scriptsOn()
+	if e == nil || e.clicking[n] {
+		return
+	}
+	e.clicking[n] = true
+	defer delete(e.clicking, n)
+	ev := &jsEvent{typ: "click", kind: "MouseEvent", bubbles: true, cancelable: true, init: map[string]any{"button": 0, "detail": 1}}
+	if !e.fire(n, ev) {
+		return
+	}
+	z.activate(n)
+}
+
+// activate does what clicking n does when no script prevents it.
+func (z *Zero) activate(n *dom.Node) {
+	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		if (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") {
+			if link := z.resolve(x.Attr("href")); link != "" {
+				z.follow(link, false)
+			}
+			return
+		}
+	}
+	if f := z.fieldAt(n); f != nil && !f.disabled {
+		switch f.kind {
+		case fieldCheck:
+			v := z.form.value(f)
+			v.checked = !v.checked
+			z.fieldChanged(f)
+			return
+		case fieldRadio:
+			z.form.pick(f)
+			z.fieldChanged(f)
+			return
+		}
+	}
+	z.pageClick(n)
+}
+
+// scriptSubmit is form.submit() (no event, no checks) and
+// requestSubmit() (as a submit button would).
+func (z *Zero) scriptSubmit(form *dom.Node, request bool) {
+	fm := z.form
+	if fm == nil {
+		return
+	}
+	var first *zfield
+	for _, f := range fm.fields {
+		if f.form == form {
+			first = f
+			break
+		}
+	}
+	if first == nil {
+		// A form without fields still goes to its action.
+		first = &zfield{n: form, form: form, kind: fieldHidden}
+	}
+	if request {
+		z.submit(first, nil)
+		return
+	}
+	z.submitNow(first, nil)
+}
+
+func (z *Zero) scriptTitle(t string) {
+	z.mu.Lock()
+	if z.doc != nil {
+		z.doc.title = t
+	}
+	z.effects = append(z.effects, zp.WebTitleChanged{Title: t})
+	z.mu.Unlock()
+	z.restyled()
+}
+
+// scriptOpen is window.open: the app decides.
+func (z *Zero) scriptOpen(link string) {
+	z.mu.Lock()
+	z.effects = append(z.effects, zp.WebOpenRequested{URL: link, NewWindow: true})
+	z.mu.Unlock()
+	z.restyled()
+}
+
+// scriptPushURL is history.pushState and replaceState: the address
+// changes, the page stays.
+func (z *Zero) scriptPushURL(link string, replace bool) {
+	z.mu.Lock()
+	if e, ok := z.hist.Current(); ok {
+		e.ScrollY = z.scrollY
+	}
+	if replace {
+		z.hist.Replace(link)
+	} else {
+		z.hist.Push(link)
+	}
+	z.effects = append(z.effects, zp.WebNavigated{URL: link})
+	z.mu.Unlock()
+	z.restyled()
+}
+
+// scriptNavigate is location.href = …: the page goes (a fragment just
+// scrolls).
+func (z *Zero) scriptNavigate(link string, replace bool) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return
+	}
+	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" && u.Scheme != "data" && u.Scheme != "about" {
+		z.follow(link, false) // the app's to open
+		return
+	}
+	if replace {
+		z.mu.Lock()
+		z.hist.Replace(link)
+		z.mu.Unlock()
+		z.start(u, "", false)
+		return
+	}
+	z.follow(link, false)
+}
+
+// ------------------------------------------------ what the user does --
+
+// mouseInit is a mouse event's fields.
+func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, detail int) map[string]any {
+	b := 0
+	switch button {
+	case zp.ButtonMiddle:
+		b = 1
+	case zp.ButtonRight:
+		b = 2
+	}
+	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x, "pageY": y + z.scrollY,
+		"screenX": x, "screenY": y, "offsetX": x, "offsetY": y, "button": b, "buttons": 0, "which": b + 1, "detail": detail,
+		"ctrlKey": mods&zp.ModCtrl != 0, "shiftKey": mods&zp.ModShift != 0, "altKey": mods&zp.ModAlt != 0,
+		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nil}
+	return m
+}
+
+// mouse dispatches a mouse event at n; it reports whether the default
+// action may go ahead.
+func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButton, mods zp.Mods) bool {
+	e := z.scriptsOn()
+	if e == nil || n == nil {
+		return true
+	}
+	bubbles := typ != "mouseenter" && typ != "mouseleave"
+	detail := 0
+	if typ == "click" || typ == "mousedown" || typ == "mouseup" {
+		detail = 1
+	}
+	return e.uiEvent(n, "MouseEvent", typ, bubbles, bubbles, z.mouseInit(x, y, button, mods, detail))
+}
+
+// hovered dispatches mouseout and mouseover (and leave and enter) as the
+// pointer moves from one element to another.
+func (z *Zero) hovered(old, n *dom.Node) {
+	e := z.scriptsOn()
+	if e == nil || old == n {
+		return
+	}
+	if old != nil && old.Connected() {
+		z.mouse(old, "mouseout", z.px, z.py, 0, 0)
+	}
+	if n != nil {
+		z.mouse(n, "mouseover", z.px, z.py, 0, 0)
+	}
+	if !e.wants("mouseenter") && !e.wants("mouseleave") {
+		return
+	}
+	in := map[*dom.Node]bool{}
+	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		in[x] = true
+	}
+	was := map[*dom.Node]bool{}
+	for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		was[x] = true
+		if !in[x] {
+			z.mouse(x, "mouseleave", z.px, z.py, 0, 0)
+		}
+	}
+	var enter []*dom.Node
+	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		if !was[x] {
+			enter = append(enter, x)
+		}
+	}
+	for i := len(enter) - 1; i >= 0; i-- {
+		z.mouse(enter[i], "mouseenter", z.px, z.py, 0, 0)
+	}
+}
+
+// domKey is a key as the DOM names it: key, code and the old keyCode.
+func domKey(k zp.Key, txt string) (key, code string, keyCode int) {
+	switch k {
+	case zp.KeyBackspace:
+		return "Backspace", "Backspace", 8
+	case zp.KeyTab:
+		return "Tab", "Tab", 9
+	case zp.KeyEnter:
+		return "Enter", "Enter", 13
+	case zp.KeyEscape:
+		return "Escape", "Escape", 27
+	case zp.KeyPageUp:
+		return "PageUp", "PageUp", 33
+	case zp.KeyPageDown:
+		return "PageDown", "PageDown", 34
+	case zp.KeyEnd:
+		return "End", "End", 35
+	case zp.KeyHome:
+		return "Home", "Home", 36
+	case zp.KeyLeft:
+		return "ArrowLeft", "ArrowLeft", 37
+	case zp.KeyUp:
+		return "ArrowUp", "ArrowUp", 38
+	case zp.KeyRight:
+		return "ArrowRight", "ArrowRight", 39
+	case zp.KeyDown:
+		return "ArrowDown", "ArrowDown", 40
+	case zp.KeyDelete:
+		return "Delete", "Delete", 46
+	case zp.KeyMenu:
+		return "ContextMenu", "ContextMenu", 93
+	}
+	if k >= 0xffbe && k <= 0xffc9 { // F1…F12
+		n := int(k-0xffbe) + 1
+		s := "F" + itoa(n)
+		return s, s, 111 + n
+	}
+	r := rune(k)
+	if txt != "" {
+		r, _ = utf8.DecodeRuneInString(txt)
+	}
+	if k < 0x10000 && r != utf8.RuneError {
+		key = string(r)
+		up := strings.ToUpper(key)
+		switch {
+		case up >= "A" && up <= "Z" && len(up) == 1:
+			return key, "Key" + up, int(up[0])
+		case r >= '0' && r <= '9':
+			return key, "Digit" + key, int(r)
+		case r == ' ':
+			return " ", "Space", 32
+		}
+		return key, "", int(r)
+	}
+	return "Unidentified", "", 0
+}
+
+func itoa(n int) string {
+	if n < 10 {
+		return string(rune('0' + n))
+	}
+	return string(rune('0'+n/10)) + string(rune('0'+n%10))
+}
+
+// keyEvent dispatches keydown (and keypress, for a key that types) or
+// keyup at the focused element; it reports whether the engine may act on
+// the key.
+func (z *Zero) keyEvent(k zp.WebKey) bool {
+	e := z.scriptsOn()
+	if e == nil {
+		return true
+	}
+	target := z.focusEl
+	if target == nil {
+		target = e.d.dom.Body()
+		if target == nil {
+			target = e.d.dom.DocumentElement()
+		}
+	}
+	key, code, kc := domKey(k.Key, k.Text)
+	init := map[string]any{"key": key, "code": code, "keyCode": kc, "which": kc, "charCode": 0,
+		"ctrlKey": k.Mods&zp.ModCtrl != 0, "shiftKey": k.Mods&zp.ModShift != 0, "altKey": k.Mods&zp.ModAlt != 0,
+		"metaKey": k.Mods&zp.ModSuper != 0, "repeat": false, "location": 0, "isComposing": false}
+	if !k.Pressed {
+		return e.uiEvent(target, "KeyboardEvent", "keyup", true, true, init)
+	}
+	if !e.uiEvent(target, "KeyboardEvent", "keydown", true, true, init) {
+		return false
+	}
+	if k.Text != "" && k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 || k.Key == zp.KeyEnter {
+		p := map[string]any{}
+		for a, b := range init {
+			p[a] = b
+		}
+		p["charCode"] = kc
+		return e.uiEvent(target, "KeyboardEvent", "keypress", true, true, p)
+	}
+	return true
+}
+
+// fieldChanged tells scripts a field's value changed: input, and change
+// (a text field's change comes when it loses the focus).
+func (z *Zero) fieldChanged(f *zfield) {
+	e := z.scriptsOn()
+	if e == nil {
+		return
+	}
+	e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
+	switch f.kind {
+	case fieldText, fieldPassword, fieldTextArea:
+		e.edited[f.n] = true
+	default:
+		e.uiEvent(f.n, "Event", "change", true, false, nil)
+	}
+}
+
+// focusMoved dispatches blur and focusout, then focus and focusin, as the
+// focus moves (and change, for a text field edited).
+func (z *Zero) focusMoved(old, n *dom.Node) {
+	e := z.scriptsOn()
+	if e == nil {
+		return
+	}
+	if old != nil {
+		if e.edited[old] {
+			delete(e.edited, old)
+			e.uiEvent(old, "Event", "change", true, false, nil)
+		}
+		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nil})
+		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nil})
+	}
+	if n != nil {
+		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nil})
+		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nil})
+	}
+}
+
+// submitting fires submit at a form; it reports whether it may go.
+func (z *Zero) submitting(form *dom.Node, submitter *zfield) bool {
+	e := z.scriptsOn()
+	if e == nil || form == nil {
+		return true
+	}
+	init := map[string]any{"submitter": nil}
+	if submitter != nil {
+		init["submitter"] = e.wrap(submitter.n)
+	}
+	return e.uiEvent(form, "SubmitEvent", "submit", true, true, init)
+}
+
+// scrolled fires scroll at the document.
+func (z *Zero) scrolled() {
+	if e := z.scriptsOn(); e != nil && e.wants("scroll") {
+		e.fire(e.d.dom.Root, &jsEvent{typ: "scroll", kind: "Event", bubbles: true, trusted: true})
+	}
+}
+
+// jsLink runs a javascript: link; it reports whether it was one.
+func (z *Zero) jsLink(link string) bool {
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(link)), "javascript:") {
+		return false
+	}
+	if e := z.scriptsOn(); e != nil {
+		e.navigate(link, false)
+	}
+	return true
+}
+
+// ScriptHeavy says the page looks like an app built by script (a body
+// with next to nothing in it but a root for a framework, and scripts):
+// one for Backend B, which the app can offer to switch to.
+func (z *Zero) ScriptHeavy() bool {
+	z.mu.Lock()
+	d := z.doc
+	z.mu.Unlock()
+	if d == nil || d.partial {
+		return false
+	}
+	return scriptHeavy(d.dom)
+}
+
+func scriptHeavy(doc *dom.Document) bool {
+	b := doc.Body()
+	if b == nil {
+		return false
+	}
+	scripts, words := 0, 0
+	doc.Root.Walk(func(n *dom.Node) bool {
+		switch {
+		case n.Is(atom.Script):
+			scripts++
+			return false
+		case n.Is(atom.Noscript), n.Is(atom.Style), n.Is(atom.Template):
+			return false
+		case n.Type == dom.TextNode && b.Contains(n):
+			words += len(strings.Fields(n.Data))
+		}
+		return true
+	})
+	return scripts > 0 && words < 30
+}
+
+// Console is what the shown page's scripts have logged lately ("level:
+// message"), for tests and tools.
+func (z *Zero) Console() []string {
+	if z.js == nil {
+		return nil
+	}
+	return append([]string(nil), z.js.console...)
+}
+
+// Settle runs the shown page's scripts until they're quiet (nothing
+// queued, no frame asked for) or for d at most, laying the page out; for
+// tools that take one picture of a page (UI thread, no frames running).
+func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		z.layoutIn(ts, w, h)
+		e := z.scriptsOn()
+		if e == nil {
+			return
+		}
+		if !e.pending() && len(e.rafs) == 0 && !e.loading() {
+			if !e.timersSoon(50 * time.Millisecond) {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

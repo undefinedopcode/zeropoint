@@ -136,7 +136,28 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 
 // Cookies are the cookies to send with a request to u: the most specific
 // paths first, then the oldest.
-func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie {
+func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie { return j.cookiesFor(u, false) }
+
+// ScriptCookies is document.cookie for a page at u: the cookies it would
+// send, but not those for HTTP alone.
+func (j *CookieJar) ScriptCookies(u *url.URL) string {
+	var parts []string
+	for _, c := range j.cookiesFor(u, true) {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// SetScriptCookie is a page at u setting document.cookie.
+func (j *CookieJar) SetScriptCookie(u *url.URL, line string) {
+	c, err := http.ParseSetCookie(line)
+	if err != nil || c.HttpOnly {
+		return
+	}
+	j.SetCookies(u, []*http.Cookie{c})
+}
+
+func (j *CookieJar) cookiesFor(u *url.URL, script bool) []*http.Cookie {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil
 	}
@@ -159,7 +180,7 @@ func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie {
 		if c.HostOnly && c.Domain != host || !c.HostOnly && !domainMatch(host, c.Domain) {
 			continue
 		}
-		if !pathMatch(path, c.Path) {
+		if !pathMatch(path, c.Path) || script && c.HTTPOnly {
 			continue
 		}
 		found = append(found, c)

@@ -23,7 +23,15 @@ import (
 var engines = map[string]func() web.Engine{
 	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
 	"zero": func() web.Engine {
-		o := web.ZeroOptions{Dark: darkFlag}
+		o := web.ZeroOptions{Dark: darkFlag, Scripts: jsFlag}
+		if jsFlag {
+			o.Console = func(level, msg string) {
+				if len(msg) > 300 {
+					msg = msg[:300] + "…"
+				}
+				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
+			}
+		}
 		if darkFlag {
 			o.Theme = &zp.DarkTheme // as an app would: its colours for pages that set none
 		}
@@ -31,8 +39,9 @@ var engines = map[string]func() web.Engine{
 	},
 }
 
-// darkFlag is -dark, for engines that take it when they're made.
-var darkFlag bool
+// darkFlag is -dark and jsFlag -js, for engines that take them when
+// they're made.
+var darkFlag, jsFlag bool
 
 // atStart and atExit run before the app starts and after it ends (an
 // engine's own setup: CEF re-runs this program as its subprocesses).
@@ -59,10 +68,11 @@ func main() {
 	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
 	find := flag.String("find", "", "before capturing, find this text in the page (zero)")
 	hover := flag.String("hover", "", "before capturing, move the pointer to X,Y in the view")
+	js := flag.Bool("js", false, "run the page's scripts (zero)")
 	reader := flag.Bool("reader", false, "before capturing, show the page's reader view (zero)")
 	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
 	flag.Parse()
-	darkFlag = *dark
+	darkFlag, jsFlag = *dark, *js
 	if *cpuProfile != "" {
 		f, err := os.Create(*cpuProfile)
 		if err != nil {

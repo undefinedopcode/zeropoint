@@ -1,0 +1,120 @@
+package dom
+
+import (
+	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// What scripts need of the tree beyond what parsing gives: fragments,
+// copies, HTML in and out.
+
+// NewFragment is an empty DocumentFragment.
+func (d *Document) NewFragment() *Node { return &Node{Type: FragmentNode, doc: d} }
+
+// NewComment is a new comment node.
+func (d *Document) NewComment(s string) *Node {
+	return &Node{Type: CommentNode, Data: s, doc: d}
+}
+
+// Clone is a copy of n (deep: with its subtree), not in the tree.
+func (n *Node) Clone(deep bool) *Node {
+	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Data: n.Data,
+		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty}
+	if deep {
+		for k := n.FirstChild; k != nil; k = k.Next {
+			c.appendRaw(k.Clone(true))
+		}
+	}
+	return c
+}
+
+// ParseFragment parses s as HTML in the context of element ctx (as
+// innerHTML does), returning the nodes made, in a fragment.
+func (d *Document) ParseFragment(ctx *Node, s string) *Node {
+	hctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
+	if ctx != nil && ctx.Type == ElementNode {
+		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ctx.Namespace}
+	}
+	f := d.NewFragment()
+	nodes, err := html.ParseFragment(strings.NewReader(s), hctx)
+	if err != nil {
+		return f
+	}
+	for _, h := range nodes {
+		f.appendRaw(d.convert(h))
+	}
+	return f
+}
+
+// voids are elements with no end tag.
+var voids = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
+	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
+}
+
+// HTML is n serialized as HTML: outer (its own tags too) or only what it
+// holds (innerHTML).
+func (n *Node) HTML(outer bool) string {
+	var sb strings.Builder
+	if outer {
+		serialize(&sb, n)
+	} else {
+		for k := n.FirstChild; k != nil; k = k.Next {
+			serialize(&sb, k)
+		}
+	}
+	return sb.String()
+}
+
+var textEsc = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", " ", "&nbsp;")
+var attrEsc = strings.NewReplacer("&", "&amp;", `"`, "&quot;", " ", "&nbsp;")
+
+func serialize(sb *strings.Builder, n *Node) {
+	switch n.Type {
+	case TextNode:
+		if p := n.Parent; p != nil && p.Type == ElementNode && p.Namespace == "" {
+			switch p.Tag {
+			case "script", "style", "xmp", "iframe", "noembed", "noframes", "plaintext", "noscript":
+				sb.WriteString(n.Data)
+				return
+			}
+		}
+		sb.WriteString(textEsc.Replace(n.Data))
+	case CommentNode:
+		sb.WriteString("<!--" + n.Data + "-->")
+	case DoctypeNode:
+		sb.WriteString("<!DOCTYPE " + n.Data + ">")
+	case DocumentNode, FragmentNode:
+		for k := n.FirstChild; k != nil; k = k.Next {
+			serialize(sb, k)
+		}
+	case ElementNode:
+		sb.WriteString("<" + n.Tag)
+		for _, a := range n.Attrs {
+			sb.WriteString(" " + a.Name + `="` + attrEsc.Replace(a.Value) + `"`)
+		}
+		sb.WriteString(">")
+		if voids[n.Tag] && n.Namespace == "" {
+			return
+		}
+		for k := n.FirstChild; k != nil; k = k.Next {
+			serialize(sb, k)
+		}
+		sb.WriteString("</" + n.Tag + ">")
+	}
+}
+
+// Contains says whether c is n or under it.
+func (n *Node) Contains(c *Node) bool {
+	for ; c != nil; c = c.Parent {
+		if c == n {
+			return true
+		}
+	}
+	return false
+}
+
+// Connected says whether n is in its document's tree.
+func (n *Node) Connected() bool { return n.attached() }

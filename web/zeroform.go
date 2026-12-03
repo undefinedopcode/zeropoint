@@ -603,10 +603,23 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		return
 	}
 	v := fm.value(f)
+	switch e.(type) {
+	case zp.Toggled, zp.Click:
+		// The page hears the click first, and may stop what it does.
+		if !z.mouse(f.n, "click", z.px, z.py, zp.ButtonLeft, 0) {
+			fm.gen++ // the control shows the value it had
+			z.restyled()
+			return
+		}
+		if z.form != fm {
+			return // the page changed under it
+		}
+	}
 	switch e := e.(type) {
 	case zp.TextChanged:
-		if !f.readOnly {
+		if !f.readOnly && v.text != e.Text {
 			v.text = e.Text
+			z.fieldChanged(f)
 		}
 		return // the field has it already
 	case zp.Submit:
@@ -646,12 +659,27 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			fm.reset(f.form)
 		}
 	}
+	switch e.(type) {
+	case zp.Toggled, zp.Selected, zp.ValueChanged, zp.ColorChanged:
+		z.fieldChanged(f)
+	}
 	fm.gen++
 	z.restyled()
 }
 
 // submit submits f's form, by submitter (nil: Enter in a field).
 func (z *Zero) submit(f, submitter *zfield) {
+	if !z.submitting(f.form, submitter) {
+		return // the page handles it
+	}
+	z.submitNow(f, submitter)
+}
+
+// submitNow submits without asking the page (form.submit()).
+func (z *Zero) submitNow(f, submitter *zfield) {
+	if z.form == nil {
+		return
+	}
 	u, post, ok := z.form.submission(f, submitter)
 	if !ok {
 		return

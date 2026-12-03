@@ -1,0 +1,1032 @@
+package web
+
+import (
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/dop251/goja"
+	"golang.org/x/net/html/atom"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// ------------------------------------------------------------ geometry --
+
+// rect is n's border box in the document (laying the page out first if a
+// script changed it).
+func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
+	z := e.z
+	z.scriptLayout()
+	if z.page == nil {
+		return [4]float32{}, false
+	}
+	if z.rects == nil || z.rectsOf != z.page {
+		z.rects, z.rectsOf = z.page.Rects(), z.page
+	}
+	r, ok := z.rects[n]
+	return r, ok
+}
+
+func (e *scriptEnv) domRect(x, y, w, h float32) *goja.Object {
+	o := e.vm.NewObject()
+	for k, v := range map[string]float32{"x": x, "y": y, "width": w, "height": h, "left": x, "top": y,
+		"right": x + w, "bottom": y + h} {
+		o.Set(k, v)
+	}
+	o.Set("toJSON", func() goja.Value { return o })
+	return o
+}
+
+func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
+	z := e.z
+	sy := func() float32 { return z.scrollY }
+	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ goja.FunctionCall) any {
+		r, _ := e.rect(n)
+		return e.domRect(r[0], r[1]-sy(), r[2], r[3])
+	})
+	e.method(el, "getClientRects", func(n *dom.Node, _ goja.FunctionCall) any {
+		r, ok := e.rect(n)
+		if !ok {
+			return e.vm.NewArray()
+		}
+		return e.vm.NewArray(e.domRect(r[0], r[1]-sy(), r[2], r[3]))
+	})
+	dim := func(o *goja.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
+		e.acc(o, name, func(n *dom.Node) any {
+			r, ok := e.rect(n)
+			if !ok {
+				return 0
+			}
+			return int(f(n, r) + 0.5)
+		}, nil)
+	}
+	dim(html, "offsetWidth", func(_ *dom.Node, r [4]float32) float32 { return r[2] })
+	dim(html, "offsetHeight", func(_ *dom.Node, r [4]float32) float32 { return r[3] })
+	dim(html, "offsetLeft", func(_ *dom.Node, r [4]float32) float32 { return r[0] })
+	dim(html, "offsetTop", func(_ *dom.Node, r [4]float32) float32 { return r[1] })
+	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
+		if n.Is(atom.Html) {
+			return z.laidW
+		}
+		return r[2]
+	})
+	dim(el, "clientHeight", func(n *dom.Node, r [4]float32) float32 {
+		if n.Is(atom.Html) {
+			return z.laidH
+		}
+		return r[3]
+	})
+	dim(el, "clientLeft", func(*dom.Node, [4]float32) float32 { return 0 })
+	dim(el, "clientTop", func(*dom.Node, [4]float32) float32 { return 0 })
+	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			return z.laidW
+		}
+		return r[2]
+	})
+	dim(el, "scrollHeight", func(n *dom.Node, r [4]float32) float32 {
+		if (n.Is(atom.Html) || n.Is(atom.Body)) && z.page != nil {
+			return z.page.Height
+		}
+		return r[3]
+	})
+	e.acc(el, "scrollTop", func(n *dom.Node) any {
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			return z.scrollY
+		}
+		return z.scrolls[n][1]
+	}, func(n *dom.Node, v goja.Value) {
+		y := float32(v.ToFloat())
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			z.scrollTo(y)
+			return
+		}
+		if z.scrolls != nil {
+			s := z.scrolls[n]
+			s[1] = max(0, y)
+			z.scrolls[n] = s
+			z.restyled()
+		}
+	})
+	e.acc(el, "scrollLeft", func(n *dom.Node) any { return z.scrolls[n][0] }, func(n *dom.Node, v goja.Value) {
+		if z.scrolls != nil {
+			s := z.scrolls[n]
+			s[0] = max(0, float32(v.ToFloat()))
+			z.scrolls[n] = s
+			z.restyled()
+		}
+	})
+	e.method(el, "scrollIntoView", func(n *dom.Node, _ goja.FunctionCall) any {
+		if r, ok := e.rect(n); ok {
+			z.scrollTo(r[1])
+		}
+		return goja.Undefined()
+	})
+	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
+		by := name == "scrollBy"
+		e.method(el, name, func(n *dom.Node, c goja.FunctionCall) any {
+			x, y := scrollArgs(c)
+			if n.Is(atom.Html) || n.Is(atom.Body) {
+				if by {
+					y += z.scrollY
+				}
+				z.scrollTo(y)
+				return goja.Undefined()
+			}
+			if z.scrolls != nil {
+				s := z.scrolls[n]
+				if by {
+					x, y = x+s[0], y+s[1]
+				}
+				z.scrolls[n] = [2]float32{max(0, x), max(0, y)}
+				z.restyled()
+			}
+			return goja.Undefined()
+		})
+	}
+}
+
+// scrollArgs reads scrollTo's (x, y) or ({left, top}).
+func scrollArgs(c goja.FunctionCall) (x, y float32) {
+	if o, ok := c.Argument(0).(*goja.Object); ok && len(c.Arguments) == 1 {
+		if v := o.Get("left"); v != nil {
+			x = float32(v.ToFloat())
+		}
+		if v := o.Get("top"); v != nil {
+			y = float32(v.ToFloat())
+		}
+		return
+	}
+	return float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat())
+}
+
+// --------------------------------------------------------------- forms --
+
+// field is n's form field, if it's one.
+func (e *scriptEnv) field(n *dom.Node) (*zform, *zfield) {
+	fm := e.z.form
+	if fm == nil || fm.doc != e.d {
+		return nil, nil
+	}
+	return fm, fm.byNode[n]
+}
+
+// options are a <select>'s options, in order.
+func options(n *dom.Node) []*dom.Node {
+	return descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) })
+}
+
+func optionValue(o *dom.Node) string {
+	if v, ok := attrValue(o, "value"); ok {
+		return v
+	}
+	return strings.Join(strings.Fields(o.TextContent()), " ")
+}
+
+func (e *scriptEnv) setupForms() {
+	html := e.protos["HTMLElement"]
+	vm := e.vm
+	z := e.z
+	changed := func(fm *zform) {
+		fm.gen++
+		z.restyled()
+	}
+	e.acc(html, "value", func(n *dom.Node) any {
+		fm, f := e.field(n)
+		switch {
+		case n.Is(atom.Option):
+			return optionValue(n)
+		case f == nil && n.Is(atom.Select):
+			for _, o := range options(n) {
+				if o.HasAttr("selected") {
+					return optionValue(o)
+				}
+			}
+			if os := options(n); len(os) > 0 {
+				return optionValue(os[0])
+			}
+			return ""
+		case f == nil && n.Is(atom.Textarea):
+			return n.TextContent()
+		case f == nil:
+			v, _ := attrValue(n, "value")
+			if n.Is(atom.Input) && v == "" && (n.Attr("type") == "checkbox" || n.Attr("type") == "radio") {
+				return "on"
+			}
+			return v
+		}
+		v := fm.value(f)
+		switch f.kind {
+		case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
+			if f.value == "" && (f.kind == fieldCheck || f.kind == fieldRadio) {
+				return "on"
+			}
+			return f.value
+		case fieldSelect:
+			return v.choice
+		case fieldRange:
+			return strconv.FormatFloat(v.num, 'f', -1, 64)
+		case fieldColor:
+			return v.color.Hex()
+		}
+		return v.text
+	}, func(n *dom.Node, val goja.Value) {
+		s := val.String()
+		if goja.IsNull(val) {
+			s = ""
+		}
+		fm, f := e.field(n)
+		if f == nil {
+			switch {
+			case n.Is(atom.Textarea):
+				setText(n, s)
+			case n.Is(atom.Select):
+				for _, o := range options(n) {
+					if optionValue(o) == s {
+						o.SetAttr("selected", "")
+					} else {
+						o.RemoveAttr("selected")
+					}
+				}
+			default:
+				n.SetAttr("value", s)
+			}
+			return
+		}
+		v := fm.value(f)
+		switch f.kind {
+		case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
+			n.SetAttr("value", s)
+			f.value = s
+		case fieldSelect:
+			v.choice = s
+		case fieldRange:
+			if x, err := strconv.ParseFloat(s, 64); err == nil {
+				v.num = x
+			}
+		case fieldColor:
+			v.color = zp.Hex(s)
+		default:
+			v.text = s
+		}
+		changed(fm)
+	})
+	e.acc(html, "defaultValue", func(n *dom.Node) any {
+		if n.Is(atom.Textarea) {
+			return n.TextContent()
+		}
+		v, _ := attrValue(n, "value")
+		return v
+	}, func(n *dom.Node, v goja.Value) {
+		if n.Is(atom.Textarea) {
+			setText(n, v.String())
+		} else {
+			n.SetAttr("value", v.String())
+		}
+	})
+	e.acc(html, "checked", func(n *dom.Node) any {
+		fm, f := e.field(n)
+		if f == nil {
+			_, ok := attrValue(n, "checked")
+			return ok
+		}
+		return fm.value(f).checked
+	}, func(n *dom.Node, v goja.Value) {
+		fm, f := e.field(n)
+		if f == nil {
+			if v.ToBoolean() {
+				n.SetAttr("checked", "")
+			} else {
+				n.RemoveAttr("checked")
+			}
+			return
+		}
+		if f.kind == fieldRadio && v.ToBoolean() {
+			fm.pick(f)
+		} else {
+			fm.value(f).checked = v.ToBoolean()
+		}
+		changed(fm)
+	})
+	e.acc(html, "type", func(n *dom.Node) any {
+		t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+		switch {
+		case n.Is(atom.Input) && t == "":
+			return "text"
+		case n.Is(atom.Button) && t == "":
+			return "submit"
+		case n.Is(atom.Select):
+			if n.HasAttr("multiple") {
+				return "select-multiple"
+			}
+			return "select-one"
+		case n.Is(atom.Textarea):
+			return "textarea"
+		}
+		return t
+	}, func(n *dom.Node, v goja.Value) { n.SetAttr("type", v.String()) })
+	e.acc(html, "options", func(n *dom.Node) any { return options(n) }, nil)
+	e.acc(html, "selectedOptions", func(n *dom.Node) any {
+		v := e.wrap(n).(*goja.Object).Get("value").String()
+		return descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v })
+	}, nil)
+	e.acc(html, "selectedIndex", func(n *dom.Node) any {
+		v := e.wrap(n).(*goja.Object).Get("value").String()
+		for i, o := range options(n) {
+			if optionValue(o) == v {
+				return i
+			}
+		}
+		return -1
+	}, func(n *dom.Node, v goja.Value) {
+		os := options(n)
+		i := int(v.ToInteger())
+		if i >= 0 && i < len(os) {
+			e.wrap(n).(*goja.Object).Set("value", optionValue(os[i]))
+		}
+	})
+	e.acc(html, "selected", func(n *dom.Node) any {
+		sel := n.Parent
+		for sel != nil && !sel.Is(atom.Select) {
+			sel = sel.Parent
+		}
+		if sel == nil {
+			return n.HasAttr("selected")
+		}
+		return e.wrap(sel).(*goja.Object).Get("value").String() == optionValue(n)
+	}, func(n *dom.Node, v goja.Value) {
+		sel := n.Parent
+		for sel != nil && !sel.Is(atom.Select) {
+			sel = sel.Parent
+		}
+		if sel != nil && v.ToBoolean() {
+			e.wrap(sel).(*goja.Object).Set("value", optionValue(n))
+		}
+	})
+	e.acc(html, "text", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v goja.Value) { setText(n, v.String()) })
+	e.acc(html, "index", func(n *dom.Node) any {
+		for p := n.Parent; p != nil; p = p.Parent {
+			if p.Is(atom.Select) {
+				for i, o := range options(p) {
+					if o == n {
+						return i
+					}
+				}
+			}
+		}
+		return 0
+	}, nil)
+	e.acc(html, "form", func(n *dom.Node) any {
+		if id := n.Attr("form"); id != "" {
+			return e.d.dom.ByID(id)
+		}
+		for p := n.Parent; p != nil; p = p.Parent {
+			if p.Is(atom.Form) {
+				return p
+			}
+		}
+		return nil
+	}, nil)
+	e.acc(html, "elements", func(n *dom.Node) any {
+		els := descendants(n, func(x *dom.Node) bool {
+			return x.Is(atom.Input) || x.Is(atom.Select) || x.Is(atom.Textarea) || x.Is(atom.Button) || x.Is(atom.Fieldset)
+		})
+		a := e.list(els)
+		for _, x := range els {
+			if nm := x.Attr("name"); nm != "" && a.Get(nm) == nil {
+				a.Set(nm, e.wrap(x))
+			}
+			if id := x.ID(); id != "" && a.Get(id) == nil {
+				a.Set(id, e.wrap(x))
+			}
+		}
+		a.Set("namedItem", func(name string) goja.Value {
+			if v := a.Get(name); v != nil {
+				return v
+			}
+			return goja.Null()
+		})
+		return a
+	}, nil)
+	e.acc(html, "length", func(n *dom.Node) any {
+		if n.Is(atom.Select) {
+			return len(options(n))
+		}
+		if n.Is(atom.Form) {
+			return int(e.wrap(n).(*goja.Object).Get("elements").ToObject(vm).Get("length").ToInteger())
+		}
+		return nil
+	}, nil)
+	e.method(html, "submit", func(n *dom.Node, _ goja.FunctionCall) any {
+		z.scriptSubmit(n, false)
+		return goja.Undefined()
+	})
+	e.method(html, "requestSubmit", func(n *dom.Node, _ goja.FunctionCall) any {
+		z.scriptSubmit(n, true)
+		return goja.Undefined()
+	})
+	e.method(html, "reset", func(n *dom.Node, _ goja.FunctionCall) any {
+		if fm := z.form; fm != nil && e.fire(n, newEvent("reset", true, true)) {
+			fm.reset(n)
+			changed(fm)
+		}
+		return goja.Undefined()
+	})
+	e.method(html, "select", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
+	e.method(html, "setSelectionRange", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
+	e.method(html, "checkValidity", func(n *dom.Node, _ goja.FunctionCall) any { return true })
+	e.method(html, "reportValidity", func(n *dom.Node, _ goja.FunctionCall) any { return true })
+	e.method(html, "setCustomValidity", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
+	e.acc(html, "validity", func(n *dom.Node) any {
+		o := vm.NewObject()
+		o.Set("valid", true)
+		return o
+	}, nil)
+	// Images and media: what scripts ask before drawing them.
+	e.acc(html, "complete", func(n *dom.Node) any { return true }, nil)
+	for _, k := range []string{"naturalWidth", "naturalHeight", "width", "height"} {
+		k := k
+		e.acc(html, k, func(n *dom.Node) any {
+			if v, ok := attrValue(n, strings.ToLower(k)); ok && (k == "width" || k == "height") {
+				if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+					return i
+				}
+			}
+			r, _ := e.rect(n)
+			if strings.HasSuffix(strings.ToLower(k), "width") {
+				return int(r[2])
+			}
+			return int(r[3])
+		}, func(n *dom.Node, v goja.Value) { n.SetAttr(strings.ToLower(k), v.String()) })
+	}
+	e.acc(html, "content", func(n *dom.Node) any {
+		if n.Is(atom.Template) {
+			f := e.d.dom.NewFragment()
+			for k := n.FirstChild; k != nil; k = k.Next {
+				f.AppendChild(k.Clone(true))
+			}
+			return f
+		}
+		v, _ := attrValue(n, "content")
+		return v
+	}, nil)
+	// <details> and <dialog>.
+	e.method(html, "showModal", func(n *dom.Node, _ goja.FunctionCall) any { n.SetAttr("open", ""); return goja.Undefined() })
+	e.method(html, "show", func(n *dom.Node, _ goja.FunctionCall) any { n.SetAttr("open", ""); return goja.Undefined() })
+	e.method(html, "close", func(n *dom.Node, _ goja.FunctionCall) any { n.RemoveAttr("open"); return goja.Undefined() })
+	// <a>'s URL parts.
+	for _, part := range []string{"protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
+		part := part
+		e.acc(html, part, func(n *dom.Node) any {
+			v, ok := attrValue(n, "href")
+			if !ok {
+				return ""
+			}
+			u, err := url.Parse(e.resolve(v))
+			if err != nil {
+				return ""
+			}
+			return urlPart(u, part)
+		}, nil)
+	}
+}
+
+// urlPart is a part of a URL as location and <a> give it.
+func urlPart(u *url.URL, part string) string {
+	switch part {
+	case "protocol":
+		return u.Scheme + ":"
+	case "host":
+		return u.Host
+	case "hostname":
+		return u.Hostname()
+	case "port":
+		return u.Port()
+	case "pathname":
+		if u.Opaque != "" {
+			return u.Opaque
+		}
+		if u.Path == "" {
+			return "/"
+		}
+		return u.EscapedPath()
+	case "search":
+		if u.RawQuery == "" {
+			return ""
+		}
+		return "?" + u.RawQuery
+	case "hash":
+		if u.Fragment == "" {
+			return ""
+		}
+		return "#" + u.EscapedFragment()
+	case "origin":
+		if u.Scheme == "file" {
+			return "null"
+		}
+		return u.Scheme + "://" + u.Host
+	case "href":
+		return u.String()
+	}
+	return ""
+}
+
+// ------------------------------------------------------------ document --
+
+func (e *scriptEnv) setupDocument(doc *goja.Object) {
+	vm := e.vm
+	d := e.d.dom
+	z := e.z
+	e.acc(doc, "documentElement", func(*dom.Node) any { return d.DocumentElement() }, nil)
+	e.acc(doc, "head", func(*dom.Node) any { return d.Head() }, nil)
+	e.acc(doc, "body", func(*dom.Node) any { return d.Body() }, nil)
+	e.acc(doc, "doctype", func(*dom.Node) any {
+		return d.Root.Find(func(x *dom.Node) bool { return x.Type == dom.DoctypeNode })
+	}, nil)
+	e.acc(doc, "title", func(*dom.Node) any { return d.Title() }, func(_ *dom.Node, v goja.Value) {
+		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })
+		if t == nil {
+			h := d.Head()
+			if h == nil {
+				return
+			}
+			t = d.NewElement("title")
+			h.AppendChild(t)
+		}
+		setText(t, v.String())
+		z.scriptTitle(d.Title())
+	})
+	for _, k := range []string{"URL", "documentURI"} {
+		e.acc(doc, k, func(*dom.Node) any { return e.d.url.String() }, nil)
+	}
+	e.acc(doc, "domain", func(*dom.Node) any { return e.d.url.Hostname() }, nil)
+	e.acc(doc, "referrer", func(*dom.Node) any { return "" }, nil)
+	e.acc(doc, "readyState", func(*dom.Node) any { return e.ready }, nil)
+	e.acc(doc, "characterSet", func(*dom.Node) any { return "UTF-8" }, nil)
+	e.acc(doc, "charset", func(*dom.Node) any { return "UTF-8" }, nil)
+	e.acc(doc, "contentType", func(*dom.Node) any { return "text/html" }, nil)
+	e.acc(doc, "compatMode", func(*dom.Node) any {
+		if d.Quirks {
+			return "BackCompat"
+		}
+		return "CSS1Compat"
+	}, nil)
+	e.acc(doc, "hidden", func(*dom.Node) any { return false }, nil)
+	e.acc(doc, "visibilityState", func(*dom.Node) any { return "visible" }, nil)
+	e.acc(doc, "defaultView", func(*dom.Node) any { return e.window }, nil)
+	e.acc(doc, "activeElement", func(*dom.Node) any {
+		if z.focusEl != nil {
+			return z.focusEl
+		}
+		return d.Body()
+	}, nil)
+	e.acc(doc, "currentScript", func(*dom.Node) any { return e.running }, nil)
+	e.acc(doc, "scrollingElement", func(*dom.Node) any { return d.DocumentElement() }, nil)
+	e.acc(doc, "location", func(*dom.Node) any { return e.window.Get("location") }, func(_ *dom.Node, v goja.Value) {
+		e.navigate(v.String(), false)
+	})
+	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v goja.Value) {
+		e.z.setScriptCookie(e.d.url, v.String())
+	})
+	coll := func(name string, f func(*dom.Node) bool) {
+		e.acc(doc, name, func(*dom.Node) any { return descendants(d.Root, f) }, nil)
+	}
+	coll("forms", func(x *dom.Node) bool { return x.Is(atom.Form) })
+	coll("images", func(x *dom.Node) bool { return x.Is(atom.Img) })
+	coll("scripts", func(x *dom.Node) bool { return x.Is(atom.Script) })
+	coll("links", func(x *dom.Node) bool { return (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") })
+	coll("anchors", func(x *dom.Node) bool { return x.Is(atom.A) && x.HasAttr("name") })
+	e.method(doc, "getElementById", func(_ *dom.Node, c goja.FunctionCall) any { return d.ByID(c.Argument(0).String()) })
+	e.method(doc, "getElementsByName", func(_ *dom.Node, c goja.FunctionCall) any {
+		nm := c.Argument(0).String()
+		return descendants(d.Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
+	})
+	e.method(doc, "createElement", func(_ *dom.Node, c goja.FunctionCall) any { return d.NewElement(c.Argument(0).String()) })
+	e.method(doc, "createElementNS", func(_ *dom.Node, c goja.FunctionCall) any {
+		n := d.NewElement(c.Argument(1).String())
+		if strings.Contains(c.Argument(0).String(), "svg") {
+			n.Namespace, n.Tag = "svg", c.Argument(1).String()
+		}
+		return n
+	})
+	e.method(doc, "createTextNode", func(_ *dom.Node, c goja.FunctionCall) any { return d.NewText(c.Argument(0).String()) })
+	e.method(doc, "createComment", func(_ *dom.Node, c goja.FunctionCall) any { return d.NewComment(c.Argument(0).String()) })
+	e.method(doc, "createDocumentFragment", func(*dom.Node, goja.FunctionCall) any { return d.NewFragment() })
+	e.method(doc, "createEvent", func(_ *dom.Node, c goja.FunctionCall) any {
+		kind := strings.TrimSuffix(c.Argument(0).String(), "s")
+		if e.protos[kind] == nil {
+			kind = "Event"
+		}
+		x := &jsEvent{kind: kind}
+		return e.eventObj(x)
+	})
+	e.method(doc, "importNode", func(_ *dom.Node, c goja.FunctionCall) any {
+		return e.argNode(c, 0).Clone(c.Argument(1).ToBoolean())
+	})
+	e.method(doc, "adoptNode", func(_ *dom.Node, c goja.FunctionCall) any { return e.argNode(c, 0) })
+	e.method(doc, "hasFocus", func(*dom.Node, goja.FunctionCall) any { return true })
+	e.method(doc, "elementFromPoint", func(_ *dom.Node, c goja.FunctionCall) any {
+		z.scriptLayout()
+		if z.page == nil {
+			return nil
+		}
+		n, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		return element(n)
+	})
+	write := func(nl bool) func(n *dom.Node, c goja.FunctionCall) any {
+		return func(_ *dom.Node, c goja.FunctionCall) any {
+			var sb strings.Builder
+			for _, a := range c.Arguments {
+				sb.WriteString(a.String())
+			}
+			if nl {
+				sb.WriteString("\n")
+			}
+			e.write(sb.String())
+			return goja.Undefined()
+		}
+	}
+	e.method(doc, "write", write(false))
+	e.method(doc, "writeln", write(true))
+	e.method(doc, "open", func(*dom.Node, goja.FunctionCall) any { return e.wrap(d.Root) })
+	e.method(doc, "close", func(*dom.Node, goja.FunctionCall) any { return goja.Undefined() })
+	e.method(doc, "getSelection", func(*dom.Node, goja.FunctionCall) any { return e.window.Get("getSelection").Export() })
+	e.method(doc, "execCommand", func(*dom.Node, goja.FunctionCall) any { return false })
+	e.method(doc, "queryCommandSupported", func(*dom.Node, goja.FunctionCall) any { return false })
+	vm.GlobalObject().Set("document", e.wrap(d.Root))
+}
+
+// write is document.write: while the page's own scripts run, the markup
+// goes in after the script writing it (and its scripts run); later it's
+// ignored, rather than blanking the page as browsers would.
+func (e *scriptEnv) write(s string) {
+	at := e.running
+	if !e.parsing || at == nil || at.Parent == nil {
+		e.log("warn", "document.write after the page loaded is ignored")
+		return
+	}
+	f := e.d.dom.ParseFragment(at.Parent, s)
+	added := children(f)
+	at.Parent.InsertBefore(f, at.Next)
+	for _, a := range added {
+		e.inserted(a)
+	}
+}
+
+// -------------------------------------------------------------- window --
+
+func (e *scriptEnv) setupWindow(target *goja.Object) {
+	vm := e.vm
+	z := e.z
+	g := vm.GlobalObject()
+	wproto := vm.CreateObject(target)
+	g.SetPrototype(wproto)
+	e.window = g
+	for _, k := range []string{"window", "self", "globalThis", "top", "parent", "frames"} {
+		g.Set(k, g)
+	}
+	g.Set("frameElement", goja.Null())
+	g.Set("opener", goja.Null())
+	g.Set("name", "")
+	g.Set("length", 0)
+	g.Set("closed", false)
+	g.Set("isSecureContext", e.d.url.Scheme == "https")
+	g.Set("origin", urlPart(e.d.url, "origin"))
+	wacc := func(name string, get func() any, set func(goja.Value)) {
+		gv := vm.ToValue(func(goja.FunctionCall) goja.Value { return e.value(get()) })
+		var sv goja.Value
+		if set != nil {
+			sv = vm.ToValue(func(c goja.FunctionCall) goja.Value { set(c.Argument(0)); return goja.Undefined() })
+		}
+		wproto.DefineAccessorProperty(name, gv, sv, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
+	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
+	wacc("outerWidth", func() any { return int(z.viewW) }, nil)
+	wacc("outerHeight", func() any { return int(z.viewH) }, nil)
+	wacc("devicePixelRatio", func() any { return max(z.scale, 1) }, nil)
+	for _, k := range []string{"scrollY", "pageYOffset"} {
+		wacc(k, func() any { return z.scrollY }, nil)
+	}
+	for _, k := range []string{"scrollX", "pageXOffset"} {
+		wacc(k, func() any { return 0 }, nil)
+	}
+	screen := vm.NewObject()
+	screen.Set("width", 1920)
+	screen.Set("height", 1080)
+	screen.Set("availWidth", 1920)
+	screen.Set("availHeight", 1080)
+	screen.Set("colorDepth", 24)
+	screen.Set("pixelDepth", 24)
+	g.Set("screen", screen)
+	nav := vm.NewObject()
+	ua := DefaultUserAgent
+	if nf, ok := z.fetch.(*NetFetcher); ok && nf.UserAgent != "" {
+		ua = nf.UserAgent
+	}
+	nav.Set("userAgent", ua)
+	nav.Set("appName", "Netscape")
+	nav.Set("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
+	nav.Set("platform", "Linux x86_64")
+	nav.Set("vendor", "")
+	nav.Set("language", "en")
+	nav.Set("languages", vm.NewArray("en"))
+	nav.Set("onLine", true)
+	nav.Set("cookieEnabled", true)
+	nav.Set("doNotTrack", "1")
+	nav.Set("hardwareConcurrency", 4)
+	nav.Set("maxTouchPoints", 0)
+	nav.Set("webdriver", false)
+	nav.Set("javaEnabled", func() bool { return false })
+	nav.Set("sendBeacon", func() bool { return true })
+	g.Set("navigator", nav)
+
+	// Timers and frames.
+	g.Set("setTimeout", func(c goja.FunctionCall) goja.Value {
+		return vm.ToValue(e.setTimer(c.Argument(0), c.Argument(1).ToFloat(), rest(c, 2), false))
+	})
+	g.Set("setInterval", func(c goja.FunctionCall) goja.Value {
+		return vm.ToValue(e.setTimer(c.Argument(0), c.Argument(1).ToFloat(), rest(c, 2), true))
+	})
+	for _, k := range []string{"clearTimeout", "clearInterval"} {
+		g.Set(k, func(c goja.FunctionCall) goja.Value {
+			e.clearTimer(int(c.Argument(0).ToInteger()))
+			return goja.Undefined()
+		})
+	}
+	g.Set("requestAnimationFrame", func(c goja.FunctionCall) goja.Value {
+		e.rafID++
+		e.rafs = append(e.rafs, rafCall{e.rafID, c.Argument(0)})
+		z.restyled()
+		return vm.ToValue(e.rafID)
+	})
+	g.Set("cancelAnimationFrame", func(c goja.FunctionCall) goja.Value {
+		id := int(c.Argument(0).ToInteger())
+		for i := range e.rafs {
+			if e.rafs[i].id == id {
+				e.rafs[i].fn = nil
+			}
+		}
+		return goja.Undefined()
+	})
+	perf := vm.NewObject()
+	perf.Set("now", func() float64 { return e.now() })
+	perf.Set("timeOrigin", float64(z.scriptStart.UnixMicro())/1000)
+	perf.Set("mark", func() {})
+	perf.Set("measure", func() {})
+	perf.Set("getEntriesByType", func() goja.Value { return vm.NewArray() })
+	perf.Set("getEntriesByName", func() goja.Value { return vm.NewArray() })
+	g.Set("performance", perf)
+
+	// Console.
+	con := vm.NewObject()
+	for _, lv := range []string{"log", "info", "warn", "error", "debug", "trace"} {
+		lv := lv
+		con.Set(lv, func(c goja.FunctionCall) goja.Value {
+			parts := make([]string, len(c.Arguments))
+			for i, a := range c.Arguments {
+				parts[i] = consoleString(a)
+			}
+			e.log(lv, strings.Join(parts, " "))
+			return goja.Undefined()
+		})
+	}
+	for _, k := range []string{"group", "groupCollapsed", "groupEnd", "time", "timeEnd", "count", "assert", "table", "dir"} {
+		con.Set(k, func() {})
+	}
+	g.Set("console", con)
+
+	// Dialogs can't block the app: alert logs, confirm says no.
+	g.Set("alert", func(c goja.FunctionCall) goja.Value { e.log("alert", c.Argument(0).String()); return goja.Undefined() })
+	g.Set("confirm", func(c goja.FunctionCall) goja.Value {
+		e.log("confirm", c.Argument(0).String())
+		return vm.ToValue(false)
+	})
+	g.Set("prompt", func(c goja.FunctionCall) goja.Value { e.log("prompt", c.Argument(0).String()); return goja.Null() })
+	g.Set("print", func() {})
+	g.Set("focus", func() {})
+	g.Set("blur", func() {})
+	g.Set("close", func() {})
+	g.Set("stop", func() { z.Stop() })
+	g.Set("postMessage", func() {})
+	g.Set("open", func(c goja.FunctionCall) goja.Value {
+		if u := strings.TrimSpace(c.Argument(0).String()); u != "" && !goja.IsUndefined(c.Argument(0)) {
+			z.scriptOpen(e.resolve(u))
+		}
+		return goja.Null()
+	})
+	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
+		by := name == "scrollBy"
+		g.Set(name, func(c goja.FunctionCall) goja.Value {
+			_, y := scrollArgs(c)
+			if by {
+				y += z.scrollY
+			}
+			z.scrollTo(y)
+			return goja.Undefined()
+		})
+	}
+	g.Set("getComputedStyle", func(c goja.FunctionCall) goja.Value {
+		n := e.argNode(c, 0)
+		return vm.NewDynamicObject(&computedStyle{e, n})
+	})
+	g.Set("matchMedia", func(c goja.FunctionCall) goja.Value {
+		q := c.Argument(0).String()
+		ml := css.ParseMediaList(css.Tokenize(q))
+		o := vm.NewObject()
+		o.Set("media", q)
+		o.DefineAccessorProperty("matches", vm.ToValue(func(goja.FunctionCall) goja.Value {
+			return vm.ToValue(ml.Matches(zeroEnv(z.viewW, z.viewH, z.dark)))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		for _, k := range []string{"addListener", "removeListener", "addEventListener", "removeEventListener"} {
+			o.Set(k, func() {})
+		}
+		o.Set("onchange", goja.Null())
+		return o
+	})
+	g.Set("getSelection", func(goja.FunctionCall) goja.Value {
+		o := vm.NewObject()
+		text := z.SelectedText()
+		o.Set("toString", func() string { return text })
+		o.Set("rangeCount", 0)
+		o.Set("isCollapsed", text == "")
+		o.Set("removeAllRanges", func() {})
+		o.Set("addRange", func() {})
+		o.Set("getRangeAt", func() goja.Value { return goja.Null() })
+		return o
+	})
+	g.Set("atob", func(c goja.FunctionCall) goja.Value {
+		s := strings.Map(func(r rune) rune {
+			if r == ' ' || r == '\n' || r == '\t' || r == '\r' || r == '\f' {
+				return -1
+			}
+			return r
+		}, c.Argument(0).String())
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "="))
+		}
+		if err != nil {
+			panic(vm.NewGoError(&domError{"InvalidCharacterError", "the string to be decoded is not correctly encoded"}))
+		}
+		r := make([]rune, len(b))
+		for i, x := range b {
+			r[i] = rune(x)
+		}
+		return vm.ToValue(string(r))
+	})
+	g.Set("btoa", func(c goja.FunctionCall) goja.Value {
+		s := c.Argument(0).String()
+		b := make([]byte, 0, len(s))
+		for _, r := range s {
+			if r > 255 {
+				panic(vm.NewGoError(&domError{"InvalidCharacterError", "the string contains characters outside of the Latin1 range"}))
+			}
+			b = append(b, byte(r))
+		}
+		return vm.ToValue(base64.StdEncoding.EncodeToString(b))
+	})
+	g.Set("localStorage", vm.NewDynamicObject(&storageObject{e, e.storage}))
+	g.Set("sessionStorage", vm.NewDynamicObject(&storageObject{e, e.session}))
+	e.setupLocation(g)
+}
+
+func rest(c goja.FunctionCall, from int) []goja.Value {
+	if len(c.Arguments) <= from {
+		return nil
+	}
+	return append([]goja.Value(nil), c.Arguments[from:]...)
+}
+
+// consoleString is a value as the console shows it.
+func consoleString(v goja.Value) string {
+	if o, ok := v.(*goja.Object); ok {
+		if _, isFn := goja.AssertFunction(o); isFn {
+			return "function"
+		}
+		if b, err := o.MarshalJSON(); err == nil && len(b) < 400 {
+			return string(b)
+		}
+	}
+	return v.String()
+}
+
+// ------------------------------------------------- location and history --
+
+func (e *scriptEnv) setupLocation(g *goja.Object) {
+	vm := e.vm
+	z := e.z
+	cur := func() *url.URL {
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		if h, ok := z.hist.Current(); ok {
+			if u, err := url.Parse(h.URL); err == nil {
+				return u
+			}
+		}
+		return e.d.url
+	}
+	loc := vm.NewObject()
+	for _, part := range []string{"href", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
+		part := part
+		var set goja.Value
+		if part != "origin" {
+			set = vm.ToValue(func(c goja.FunctionCall) goja.Value {
+				u := *cur()
+				v := c.Argument(0).String()
+				switch part {
+				case "href":
+					e.navigate(v, false)
+					return goja.Undefined()
+				case "hash":
+					u.Fragment = strings.TrimPrefix(v, "#")
+				case "search":
+					u.RawQuery = strings.TrimPrefix(v, "?")
+				case "pathname":
+					u.Path = v
+				case "hostname":
+					u.Host = v
+				case "host":
+					u.Host = v
+				case "protocol":
+					u.Scheme = strings.TrimSuffix(v, ":")
+				}
+				e.navigate(u.String(), false)
+				return goja.Undefined()
+			})
+		}
+		loc.DefineAccessorProperty(part, vm.ToValue(func(goja.FunctionCall) goja.Value {
+			return vm.ToValue(urlPart(cur(), part))
+		}), set, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	loc.Set("assign", func(c goja.FunctionCall) goja.Value {
+		e.navigate(c.Argument(0).String(), false)
+		return goja.Undefined()
+	})
+	loc.Set("replace", func(c goja.FunctionCall) goja.Value {
+		e.navigate(c.Argument(0).String(), true)
+		return goja.Undefined()
+	})
+	loc.Set("reload", func() { e.post(func() { z.Reload() }) })
+	loc.Set("toString", func() string { return cur().String() })
+	g.Set("location", loc)
+
+	hist := vm.NewObject()
+	var state goja.Value = goja.Null()
+	hist.DefineAccessorProperty("length", vm.ToValue(func(goja.FunctionCall) goja.Value {
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		return vm.ToValue(z.hist.Len())
+	}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	hist.DefineAccessorProperty("state", vm.ToValue(func(goja.FunctionCall) goja.Value { return state }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	hist.Set("scrollRestoration", "auto")
+	hist.Set("back", func() { e.post(z.Back) })
+	hist.Set("forward", func() { e.post(z.Forward) })
+	hist.Set("go", func(c goja.FunctionCall) goja.Value {
+		switch n := c.Argument(0).ToInteger(); {
+		case n < 0:
+			e.post(z.Back)
+		case n > 0:
+			e.post(z.Forward)
+		default:
+			e.post(z.Reload)
+		}
+		return goja.Undefined()
+	})
+	push := func(replace bool) func(c goja.FunctionCall) goja.Value {
+		return func(c goja.FunctionCall) goja.Value {
+			state = c.Argument(0)
+			if u := c.Argument(2); !goja.IsUndefined(u) && !goja.IsNull(u) {
+				to, err := url.Parse(e.resolve(u.String()))
+				if err != nil || urlPart(to, "origin") != urlPart(e.d.url, "origin") {
+					panic(vm.NewGoError(&domError{"SecurityError", "a history state's URL must be the page's origin"}))
+				}
+				z.scriptPushURL(to.String(), replace)
+			}
+			return goja.Undefined()
+		}
+	}
+	hist.Set("pushState", push(false))
+	hist.Set("replaceState", push(true))
+	g.Set("history", hist)
+}
+
+// navigate goes to a URL a script asked for (after the task, as browsers
+// do), or runs a javascript: one.
+func (e *scriptEnv) navigate(s string, replace bool) {
+	to := e.resolve(s)
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
+		src, _ := url.PathUnescape(strings.TrimSpace(s)[len("javascript:"):])
+		e.run("a javascript: URL", src)
+		return
+	}
+	e.post(func() { e.z.scriptNavigate(to, replace) })
+}
+
+// String renders an error for logs.
+func (d *domError) String() string { return fmt.Sprint(d.name, ": ", d.msg) }

@@ -1,0 +1,550 @@
+package web
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/dop251/goja"
+)
+
+// The network as scripts have it: fetch and XMLHttpRequest (the prelude
+// makes both) over one host request through the engine's Fetcher. A
+// request to another origin is sent without cookies and its answer is
+// only given to the page if the server allows it (CORS), after a
+// preflight when it isn't a simple request. Scripts can't read files.
+// document.cookie is the jar's (not HttpOnly cookies); localStorage is
+// kept per origin under StorageDir.
+
+const scriptBodyMax = 16 << 20
+
+// origin is a URL's origin, as a string ("null" for files and the like).
+func origin(u *url.URL) string {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "null"
+	}
+	h := strings.ToLower(u.Host)
+	if (u.Scheme == "http" && strings.HasSuffix(h, ":80")) || (u.Scheme == "https" && strings.HasSuffix(h, ":443")) {
+		h = h[:strings.LastIndexByte(h, ':')]
+	}
+	return u.Scheme + "://" + h
+}
+
+// simpleHeader says whether a request header needs no preflight.
+func simpleHeader(k, v string) bool {
+	switch strings.ToLower(k) {
+	case "accept", "accept-language", "content-language":
+		return true
+	case "content-type":
+		mt := strings.ToLower(strings.TrimSpace(strings.Split(v, ";")[0]))
+		return mt == "application/x-www-form-urlencoded" || mt == "multipart/form-data" || mt == "text/plain"
+	}
+	return false
+}
+
+// forbiddenHeader is a header scripts may not set.
+func forbiddenHeader(k string) bool {
+	k = strings.ToLower(k)
+	switch k {
+	case "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+		"connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
+		"origin", "referer", "te", "trailer", "transfer-encoding", "upgrade", "via", "user-agent":
+		return true
+	}
+	return strings.HasPrefix(k, "proxy-") || strings.HasPrefix(k, "sec-")
+}
+
+// corsOK says whether a response lets the page's origin read it.
+func corsOK(h http.Header, from string) bool {
+	a := strings.TrimSpace(h.Get("Access-Control-Allow-Origin"))
+	return a == "*" || a == from
+}
+
+// hostRequest is a script's request, as the prelude gives it.
+type hostRequest struct {
+	Method  string     `json:"method"`
+	URL     string     `json:"url"`
+	Headers [][]string `json:"headers"`
+	Mode    string     `json:"mode"`
+}
+
+// hostReply is what the prelude gets back.
+type hostReply struct {
+	Status     int        `json:"status"`
+	StatusText string     `json:"statusText"`
+	URL        string     `json:"url"`
+	Headers    [][]string `json:"headers"`
+	Type       string     `json:"type"` // basic, cors, opaque
+	Redirected bool       `json:"redirected"`
+}
+
+func (e *scriptEnv) setupNet() {
+	vm := e.vm
+	host := vm.NewObject()
+	// request(req, body, done): done(error, reply, ArrayBuffer) later, as
+	// a task.
+	host.Set("request", func(c goja.FunctionCall) goja.Value {
+		var req hostRequest
+		if err := vm.ExportTo(c.Argument(0), &req); err != nil {
+			panic(vm.NewTypeError("bad request"))
+		}
+		var body []byte
+		switch b := c.Argument(1).Export().(type) {
+		case string:
+			body = []byte(b)
+		case goja.ArrayBuffer:
+			body = append([]byte(nil), b.Bytes()...)
+		case []byte:
+			body = append([]byte(nil), b...)
+		}
+		done := c.Argument(2)
+		go func() {
+			reply, data, err := e.request(req, body)
+			e.post(func() {
+				if err != nil {
+					e.call(done, goja.Undefined(), vm.ToValue(err.Error()), goja.Null(), goja.Null())
+					return
+				}
+				e.call(done, goja.Undefined(), goja.Null(), vm.ToValue(reply), vm.ToValue(vm.NewArrayBuffer(data)))
+			})
+		}()
+		return goja.Undefined()
+	})
+	host.Set("utf8", func(c goja.FunctionCall) goja.Value {
+		var b []byte
+		switch x := c.Argument(0).Export().(type) {
+		case goja.ArrayBuffer:
+			b = x.Bytes()
+		case []byte:
+			b = x
+		case string:
+			return vm.ToValue(x)
+		}
+		if !utf8.Valid(b) {
+			return vm.ToValue(strings.ToValidUTF8(string(b), "�"))
+		}
+		return vm.ToValue(string(b))
+	})
+	host.Set("encode", func(s string) goja.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
+	host.Set("resolve", func(s string) string { return e.resolve(s) })
+	host.Set("origin", origin(e.d.url))
+	vm.GlobalObject().Set("__host", host)
+}
+
+// request makes a script's request (off the UI thread).
+func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, error) {
+	u, err := url.Parse(e.resolve(req.URL))
+	if err != nil {
+		return nil, nil, errors.New("TypeError: Failed to fetch (a bad URL)")
+	}
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	if u.Scheme == "data" {
+		b, err := dataURL(u.String())
+		if err != nil {
+			return nil, nil, errors.New("TypeError: Failed to fetch")
+		}
+		mt := strings.TrimPrefix(strings.SplitN(u.Opaque, ",", 2)[0], "")
+		if i := strings.IndexByte(mt, ';'); i >= 0 {
+			mt = mt[:i]
+		}
+		return &hostReply{Status: 200, StatusText: "OK", URL: u.String(), Type: "basic",
+			Headers: [][]string{{"content-type", mt}}}, b, nil
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, nil, errors.New("TypeError: Failed to fetch (scripts can only fetch http and https)")
+	}
+	page := origin(e.d.url)
+	cross := origin(u) != page
+	h := http.Header{}
+	simple := method == http.MethodGet || method == http.MethodHead || method == http.MethodPost
+	for _, kv := range req.Headers {
+		if len(kv) != 2 || forbiddenHeader(kv[0]) {
+			continue
+		}
+		h.Add(kv[0], kv[1])
+		if !simpleHeader(kv[0], kv[1]) {
+			simple = false
+		}
+	}
+	if h.Get("Accept") == "" {
+		h.Set("Accept", "*/*")
+	}
+	if cross {
+		if req.Mode == "no-cors" {
+			// The page can't read it anyway: don't send it.
+			return &hostReply{Status: 0, Type: "opaque"}, nil, nil
+		}
+		if req.Mode == "same-origin" {
+			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in same-origin mode)")
+		}
+		h.Set("Origin", page)
+		if !simple && !e.preflight(u, method, h, page) {
+			return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
+		}
+	}
+	var rd io.Reader
+	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
+		rd = strings.NewReader(string(body))
+	}
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, Anonymous: cross})
+	if err != nil {
+		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
+	}
+	defer r.Body.Close()
+	if cross && !corsOK(r.Header, page) {
+		return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, scriptBodyMax))
+	if err != nil {
+		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
+	}
+	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic",
+		Redirected: r.URL.String() != u.String()}
+	if cross {
+		reply.Type = "cors"
+	}
+	exposed := map[string]bool{}
+	if cross {
+		for _, k := range strings.Split(r.Header.Get("Access-Control-Expose-Headers"), ",") {
+			exposed[strings.ToLower(strings.TrimSpace(k))] = true
+		}
+	}
+	for k, vs := range r.Header {
+		lk := strings.ToLower(k)
+		if lk == "set-cookie" || lk == "set-cookie2" {
+			continue
+		}
+		if cross && !exposed["*"] && !exposed[lk] {
+			switch lk {
+			case "cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma":
+			default:
+				continue
+			}
+		}
+		for _, v := range vs {
+			reply.Headers = append(reply.Headers, []string{lk, v})
+		}
+	}
+	if r.ContentType != "" && r.Header.Get("Content-Type") == "" {
+		ct := r.ContentType
+		if r.Charset != "" {
+			ct += "; charset=" + r.Charset
+		}
+		reply.Headers = append(reply.Headers, []string{"content-type", ct})
+	}
+	return reply, data, nil
+}
+
+// preflight asks another origin whether a request that isn't simple may
+// be sent.
+func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string) bool {
+	var names []string
+	for k, vs := range h {
+		if strings.EqualFold(k, "Origin") || strings.EqualFold(k, "Accept") || simpleHeader(k, strings.Join(vs, "")) {
+			continue
+		}
+		names = append(names, strings.ToLower(k))
+	}
+	ph := http.Header{"Origin": {page}, "Access-Control-Request-Method": {method}}
+	if len(names) > 0 {
+		ph.Set("Access-Control-Request-Headers", strings.Join(names, ","))
+	}
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: ph, Anonymous: true})
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	if r.Status < 200 || r.Status >= 300 || !corsOK(r.Header, page) {
+		return false
+	}
+	list := func(k string) map[string]bool {
+		m := map[string]bool{}
+		for _, x := range strings.Split(r.Header.Get(k), ",") {
+			m[strings.ToLower(strings.TrimSpace(x))] = true
+		}
+		return m
+	}
+	ms, hs := list("Access-Control-Allow-Methods"), list("Access-Control-Allow-Headers")
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodPost && !ms["*"] && !ms[strings.ToLower(method)] {
+		return false
+	}
+	for _, n := range names {
+		if !hs["*"] && !hs[n] {
+			return false
+		}
+	}
+	return true
+}
+
+// ------------------------------------------------------------ cookies --
+
+func (z *Zero) jar() *CookieJar {
+	if nf, ok := z.fetch.(*NetFetcher); ok {
+		return nf.Cookies
+	}
+	return nil
+}
+
+func (z *Zero) scriptCookies(u *url.URL) string {
+	if j := z.jar(); j != nil {
+		return j.ScriptCookies(u)
+	}
+	return ""
+}
+
+func (z *Zero) setScriptCookie(u *url.URL, line string) {
+	if j := z.jar(); j != nil {
+		j.SetScriptCookie(u, line)
+	}
+}
+
+// ------------------------------------------------------------ storage --
+
+// storageQuota is how much an origin may keep, in UTF-16 units as
+// browsers count (near enough).
+const storageQuota = 5 << 20
+
+// webStorage is an origin's localStorage (or a page's sessionStorage):
+// kept in a file when it has a path.
+type webStorage struct {
+	mu    sync.Mutex
+	path  string
+	items map[string]string
+	order []string
+	size  int
+	save  *time.Timer
+}
+
+var (
+	storesMu sync.Mutex
+	stores   = map[string]*webStorage{}
+)
+
+func newWebStorage(path string) *webStorage {
+	s := &webStorage{path: path, items: map[string]string{}}
+	if path == "" {
+		return s
+	}
+	if b, err := os.ReadFile(path); err == nil {
+		var kept struct {
+			Order []string          `json:"order"`
+			Items map[string]string `json:"items"`
+		}
+		if json.Unmarshal(b, &kept) == nil && kept.Items != nil {
+			for _, k := range kept.Order {
+				if v, ok := kept.Items[k]; ok {
+					if _, dup := s.items[k]; !dup {
+						s.items[k] = v
+						s.order = append(s.order, k)
+						s.size += len(k) + len(v)
+					}
+				}
+			}
+		}
+	}
+	return s
+}
+
+// storageFor is the localStorage of u's origin: one per origin and
+// directory, shared by every engine (as tabs share it).
+func (z *Zero) storageFor(u *url.URL) *webStorage {
+	o := origin(u)
+	if o == "null" {
+		return newWebStorage("") // files and the like: for the page's life
+	}
+	if z.storageDir == "" {
+		if z.memStores == nil {
+			z.memStores = map[string]*webStorage{}
+		}
+		if z.memStores[o] == nil {
+			z.memStores[o] = newWebStorage("")
+		}
+		return z.memStores[o]
+	}
+	key := z.storageDir + "\x00" + o
+	storesMu.Lock()
+	defer storesMu.Unlock()
+	if s, ok := stores[key]; ok {
+		return s
+	}
+	path := ""
+	if z.storageDir != "" {
+		sum := sha256.Sum256([]byte(o))
+		name := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-' {
+				return r
+			}
+			return '_'
+		}, o) + "-" + hex.EncodeToString(sum[:4]) + ".json"
+		path = filepath.Join(z.storageDir, name)
+	}
+	s := newWebStorage(path)
+	stores[key] = s
+	return s
+}
+
+func (s *webStorage) get(k string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.items[k]
+	return v, ok
+}
+
+// set keeps a value; false: past the quota.
+func (s *webStorage) set(k, v string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, had := s.items[k]
+	size := s.size + len(v) - len(old)
+	if !had {
+		size += len(k)
+	}
+	if size > storageQuota {
+		return false
+	}
+	if had && old == v {
+		return true
+	}
+	if !had {
+		s.order = append(s.order, k)
+	}
+	s.items[k], s.size = v, size
+	s.saveSoon()
+	return true
+}
+
+func (s *webStorage) remove(k string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.items[k]
+	if !ok {
+		return
+	}
+	delete(s.items, k)
+	s.size -= len(k) + len(v)
+	for i, x := range s.order {
+		if x == k {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+	s.saveSoon()
+}
+
+func (s *webStorage) clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.items) == 0 {
+		return
+	}
+	s.items, s.order, s.size = map[string]string{}, nil, 0
+	s.saveSoon()
+}
+
+func (s *webStorage) keys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.order...)
+}
+
+// saveSoon writes it a moment later (pages write often). Locked.
+func (s *webStorage) saveSoon() {
+	if s.path == "" || s.save != nil {
+		return
+	}
+	s.save = time.AfterFunc(500*time.Millisecond, func() { s.Flush() })
+}
+
+// Flush writes it now.
+func (s *webStorage) Flush() error {
+	s.mu.Lock()
+	if s.save != nil {
+		s.save.Stop()
+		s.save = nil
+	}
+	if s.path == "" {
+		s.mu.Unlock()
+		return nil
+	}
+	b, err := json.Marshal(struct {
+		Order []string          `json:"order"`
+		Items map[string]string `json:"items"`
+	}{s.order, s.items})
+	path := s.path
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, b)
+}
+
+// storageObject is a Storage as scripts see it: methods, and the items as
+// properties.
+type storageObject struct {
+	e *scriptEnv
+	s *webStorage
+}
+
+func (o *storageObject) Get(k string) goja.Value {
+	vm := o.e.vm
+	s := o.s
+	switch k {
+	case "getItem":
+		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+			if v, ok := s.get(c.Argument(0).String()); ok {
+				return vm.ToValue(v)
+			}
+			return goja.Null()
+		})
+	case "setItem":
+		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+			if !s.set(c.Argument(0).String(), c.Argument(1).String()) {
+				panic(vm.NewGoError(&domError{"QuotaExceededError", "the quota has been exceeded"}))
+			}
+			return goja.Undefined()
+		})
+	case "removeItem":
+		return vm.ToValue(func(c goja.FunctionCall) goja.Value { s.remove(c.Argument(0).String()); return goja.Undefined() })
+	case "clear":
+		return vm.ToValue(func(goja.FunctionCall) goja.Value { s.clear(); return goja.Undefined() })
+	case "key":
+		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+			ks := s.keys()
+			if i := int(c.Argument(0).ToInteger()); i >= 0 && i < len(ks) {
+				return vm.ToValue(ks[i])
+			}
+			return goja.Null()
+		})
+	case "length":
+		return vm.ToValue(len(s.keys()))
+	case "toString":
+		return vm.ToValue(func() string { return "[object Storage]" })
+	}
+	if v, ok := s.get(k); ok {
+		return vm.ToValue(v)
+	}
+	return nil
+}
+
+func (o *storageObject) Set(k string, v goja.Value) bool {
+	return o.s.set(k, v.String())
+}
+func (o *storageObject) Has(k string) bool    { _, ok := o.s.get(k); return ok }
+func (o *storageObject) Delete(k string) bool { o.s.remove(k); return true }
+func (o *storageObject) Keys() []string       { return o.s.keys() }

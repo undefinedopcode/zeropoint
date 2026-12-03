@@ -361,6 +361,20 @@ func (z *Zero) restyleLate(d *zeroDoc) {
 	}
 }
 
+// pending says a sheet is still coming.
+func (l *sheetLoader) pending() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, f := range l.sheets {
+		select {
+		case <-f.done:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 // arrived is a loader with the sheets l has fetched, waiting for none.
 func (l *sheetLoader) arrived() *sheetLoader {
 	n := newSheetLoader(l.ctx, l.fetch, l.ref, 0)

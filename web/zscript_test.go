@@ -1,0 +1,409 @@
+package web
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// site serves pages, with headers, and records what was asked.
+type site struct {
+	pages map[string]string
+	heads map[string]http.Header
+	mu    sync.Mutex
+	asked []*Request
+}
+
+func (s *site) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	s.mu.Lock()
+	s.asked = append(s.asked, r)
+	s.mu.Unlock()
+	src, ok := s.pages[r.URL.String()]
+	if !ok {
+		return &Response{URL: r.URL, Status: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}
+	h := s.heads[r.URL.String()]
+	if h == nil {
+		h = http.Header{}
+	}
+	ct := "text/html"
+	if strings.HasSuffix(r.URL.Path, ".js") {
+		ct = "text/javascript"
+	} else if strings.HasSuffix(r.URL.Path, ".json") {
+		ct = "application/json"
+	}
+	return &Response{URL: r.URL, Status: 200, ContentType: ct, Header: h, Body: io.NopCloser(strings.NewReader(src))}, nil
+}
+
+// scripted is a Zero running the scripts of the page at u (the first of
+// the site's), laid out and settled.
+func scripted(t *testing.T, s *site, u string, o ...func(*ZeroOptions)) *Zero {
+	t.Helper()
+	opts := ZeroOptions{Fetcher: s, Scripts: true}
+	for _, f := range o {
+		f(&opts)
+	}
+	z := NewZero(opts)
+	z.Load(u)
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if z.js == nil {
+		t.Fatal("no scripting")
+	}
+	return z
+}
+
+func onePage(src string) *site {
+	return &site{pages: map[string]string{"https://e.com/": src}}
+}
+
+// eval runs JS in the page and gives its result as a string.
+func eval(t *testing.T, z *Zero, src string) string {
+	t.Helper()
+	v, err := z.js.vm.RunString(src)
+	if err != nil {
+		t.Fatalf("%s: %v", src, err)
+	}
+	return v.String()
+}
+
+func TestScriptDOM(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><title>T</title>
+<body><div id=a class="x y" data-user-id=7 style="color: red">Hello <b>there</b></div>
+<ul id=list><li>1</li><li class=odd>2</li></ul>
+<script>
+var log = [];
+document.addEventListener("DOMContentLoaded", function () { log.push("dcl:" + document.readyState); });
+window.addEventListener("load", function () { log.push("load:" + document.readyState); });
+log.push("run:" + document.readyState + ":" + document.currentScript.tagName);
+var a = document.getElementById("a");
+a.classList.add("z"); a.classList.remove("x"); a.classList.toggle("y");
+a.dataset.mode = "dark";
+a.style.backgroundColor = "blue";
+var li = document.createElement("li");
+li.textContent = "3";
+li.setAttribute("id", "three");
+document.querySelector("#list").appendChild(li);
+document.title = "Changed";
+</script>`), "https://e.com/")
+	cases := map[string]string{
+		`log.join(",")`:                                                                                                 "run:loading:SCRIPT,dcl:interactive,load:complete",
+		`document.getElementById("a").className`:                                                                        "z",
+		`document.getElementById("a").getAttribute("data-mode")`:                                                        "dark",
+		`document.getElementById("a").dataset.userId`:                                                                   "7",
+		`document.getElementById("a").style.cssText`:                                                                    "color: red; background-color: blue;",
+		`document.getElementById("a").textContent`:                                                                      "Hello there",
+		`document.getElementById("a").innerHTML`:                                                                        "Hello <b>there</b>",
+		`document.querySelectorAll("#list li").length`:                                                                  "3",
+		`document.querySelector("li.odd").nextElementSibling === document.getElementById("three")`:                      "true",
+		`document.getElementById("a") === document.querySelector("div")`:                                                "true",
+		`document.body instanceof HTMLBodyElement && document.body instanceof Element && document.body instanceof Node`: "true",
+		`document.getElementById("a").closest("body").tagName`:                                                          "BODY",
+		`document.title`: "Changed",
+		`typeof fetch + typeof XMLHttpRequest + typeof URL`:    "functionfunctionfunction",
+		`new URL("../b?q=1#h", "https://e.com/x/y/z").href`:    "https://e.com/x/b?q=1#h",
+		`new URLSearchParams("a=1&b=two+words").get("b")`:      "two words",
+		`getComputedStyle(document.getElementById("a")).color`: "rgb(255, 0, 0)",
+	}
+	for src, want := range cases {
+		if got := eval(t, z, src); got != want {
+			t.Errorf("%s = %q, want %q", src, got, want)
+		}
+	}
+	if s := zupdate(z); s.Title != "Changed" {
+		t.Errorf("title %q", s.Title)
+	}
+	// What scripts added is laid out.
+	z.relayout()
+	if _, ok := z.page.Places()[z.cur.dom.ByID("three")]; !ok {
+		t.Error("the added item isn't laid out")
+	}
+	if c := style.Of(z.cur.dom.ByID("a")); c == nil || c.Background.Color.String() != "rgb(0, 0, 255)" {
+		t.Errorf("inline style from script: %v", c)
+	}
+	// innerHTML: parsed, its scripts not run; an inserted script runs.
+	eval(t, z, `var ran = 0; document.getElementById("a").innerHTML = "<i id=i>x</i><script>ran++<\/script>";`)
+	eval(t, z, `var s = document.createElement("script"); s.textContent = "ran += 10"; document.body.appendChild(s);`)
+	if got := eval(t, z, `ran + ":" + document.getElementById("i").tagName`); got != "10:I" {
+		t.Errorf("scripts by markup and by node: %s", got)
+	}
+	// Geometry comes from a layout.
+	if got := eval(t, z, `var r = document.getElementById("a").getBoundingClientRect(); r.width > 100 && r.height > 5`); got != "true" {
+		t.Errorf("rect: %s", got)
+	}
+}
+
+func TestScriptEvents(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>
+<div id=outer><a id=link href="/elsewhere">go <span id=in>in</span></a></div>
+<button id=b onclick="clicks++; return false">B</button>
+<script>
+var clicks = 0, order = [];
+var outer = document.getElementById("outer"), link = document.getElementById("link");
+outer.addEventListener("click", function (e) { order.push("outer-capture:" + e.eventPhase); }, true);
+outer.addEventListener("click", function (e) { order.push("outer-bubble:" + e.eventPhase); });
+link.addEventListener("click", function (e) { order.push("link:" + e.eventPhase + ":" + e.target.id); e.preventDefault(); });
+document.addEventListener("custom", function (e) { order.push("custom:" + e.detail); });
+</script>`), "https://e.com/")
+	// A click from the user, on the span in the link.
+	x, y := centre(t, z, "in")
+	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y})
+	z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x, Y: y})
+	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x, Y: y})
+	if got := eval(t, z, `order.join(",")`); got != "outer-capture:1,link:3:in,outer-bubble:3" {
+		t.Errorf("order: %s", got)
+	}
+	if s := zupdate(z); s.Loading || s.URL != "https://e.com/" {
+		t.Errorf("the prevented link was followed: %+v", s)
+	}
+	eval(t, z, `order = []; document.getElementById("outer").dispatchEvent(new CustomEvent("custom", {bubbles: true, detail: 5}))`)
+	if got := eval(t, z, `order.join(",")`); got != "custom:5" {
+		t.Errorf("custom: %s", got)
+	}
+	// stopPropagation.
+	eval(t, z, `order = []; link.addEventListener("click", function (e) { e.stopPropagation(); }); link.click()`)
+	if got := eval(t, z, `order.join(",")`); got != "outer-capture:1,link:2:link" {
+		t.Errorf("stopped: %s", got)
+	}
+	// An inline handler returning false.
+	eval(t, z, `document.getElementById("b").click()`)
+	if got := eval(t, z, `clicks`); got != "1" {
+		t.Errorf("inline: %s", got)
+	}
+	// Keys go to the focused element, and can be prevented.
+	eval(t, z, `var keys = []; document.addEventListener("keydown", function (e) { keys.push(e.key + ":" + e.code); if (e.key === "ArrowDown") e.preventDefault(); });`)
+	z.Key(zp.WebKey{Key: zp.Key('q'), Text: "q", Pressed: true})
+	if !z.Key(zp.WebKey{Key: zp.KeyDown, Pressed: true}) {
+		t.Error("the prevented key went to the engine")
+	}
+	if got := eval(t, z, `keys.join(",")`); got != "q:KeyQ,ArrowDown:ArrowDown" {
+		t.Errorf("keys: %s", got)
+	}
+}
+
+func TestScriptTimers(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+var log = [];
+setTimeout(function () { log.push("timeout"); }, 0);
+Promise.resolve().then(function () { log.push("micro"); });
+requestAnimationFrame(function (ts) { log.push("raf:" + (typeof ts)); });
+var n = 0, iv = setInterval(function () { if (++n === 3) { clearInterval(iv); log.push("interval"); } }, 5);
+var gone = setTimeout(function () { log.push("cleared"); }, 1); clearTimeout(gone);
+log.push("sync");
+</script>`), "https://e.com/")
+	got := eval(t, z, `log.join(",")`)
+	if !strings.HasPrefix(got, "sync,micro,") || !strings.Contains(got, "timeout") || !strings.Contains(got, "raf:number") ||
+		!strings.Contains(got, "interval") || strings.Contains(got, "cleared") {
+		t.Errorf("log: %s", got)
+	}
+}
+
+func TestScriptBudget(t *testing.T) {
+	old := scriptTaskLimit
+	scriptTaskLimit = 100 * time.Millisecond
+	defer func() { scriptTaskLimit = old }()
+	z := scripted(t, onePage(`<!doctype html><body><p id=p>x</p><script>
+var after = 0;
+setTimeout(function () { after = 1; }, 0);
+while (true) {}
+</script>`), "https://e.com/")
+	start := time.Now()
+	z.Settle(testText, 800, 600, time.Second)
+	if time.Since(start) > 900*time.Millisecond {
+		t.Error("a busy script held the engine")
+	}
+	if got := eval(t, z, `after`); got != "1" {
+		t.Errorf("tasks after the stopped one: %s", got)
+	}
+	found := false
+	for _, l := range z.Console() {
+		found = found || strings.Contains(l, "too long")
+	}
+	if !found {
+		t.Errorf("console: %v", z.Console())
+	}
+}
+
+func TestScriptNetwork(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><script src="app.js"></script>`,
+		"https://e.com/app.js": `var got = {}; fetch("/data.json").then(r => r.json()).then(d => got.same = d.n);
+fetch("https://other.com/open.json").then(r => r.text()).then(t => got.open = t);
+fetch("https://other.com/closed.json").then(() => got.closed = "read", e => got.closed = "refused");
+fetch("file:///etc/passwd").then(() => got.file = "read", e => got.file = "refused");
+var x = new XMLHttpRequest(); x.open("GET", "/data.json"); x.onload = function () { got.xhr = x.status + ":" + JSON.parse(x.responseText).n; }; x.send();
+fetch("/data.json", {method: "PUT", headers: {"X-Custom": "1"}}).then(r => got.put = r.status);`,
+		"https://e.com/data.json":       `{"n": 42}`,
+		"https://other.com/open.json":   `open`,
+		"https://other.com/closed.json": `secret`,
+	}, heads: map[string]http.Header{"https://other.com/open.json": {"Access-Control-Allow-Origin": {"*"}}}}
+	z := scripted(t, s, "https://e.com/")
+	if got := eval(t, z, `JSON.stringify(got)`); got != `{"same":42,"closed":"refused","file":"refused","open":"open","xhr":"200:42","put":200}` &&
+		!(strings.Contains(got, `"same":42`) && strings.Contains(got, `"open":"open"`) && strings.Contains(got, `"closed":"refused"`) &&
+			strings.Contains(got, `"file":"refused"`) && strings.Contains(got, `"xhr":"200:42"`) && strings.Contains(got, `"put":200`)) {
+		t.Errorf("got %s", got)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.asked {
+		if r.URL.Host == "other.com" && (!r.Anonymous || r.Header.Get("Origin") != "https://e.com") {
+			t.Errorf("a cross-origin request sent as %+v", r)
+		}
+		if r.URL.Scheme == "file" {
+			t.Error("a script read a file")
+		}
+	}
+}
+
+func TestScriptStorage(t *testing.T) {
+	dir := t.TempDir()
+	src := onePage(`<!doctype html><body><script>
+localStorage.setItem("visits", String(Number(localStorage.getItem("visits") || 0) + 1));
+sessionStorage.x = "1";
+document.cookie = "a=1; path=/";
+document.cookie = "b=2";
+</script>`)
+	jar := NewCookieJar("")
+	jar.SetCookies(mustURL("https://e.com/"), []*http.Cookie{{Name: "secret", Value: "s", HttpOnly: true}})
+	for i := 1; i <= 2; i++ {
+		z := scripted(t, src, "https://e.com/", func(o *ZeroOptions) { o.StorageDir = dir })
+		if got := eval(t, z, `localStorage.getItem("visits") + ":" + sessionStorage.getItem("x") + ":" + localStorage.length`); got != itoa(i)+":1:1" {
+			t.Errorf("visit %d: %s", i, got)
+		}
+		z.js.storage.Flush()
+		z.Close()
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	if len(files) != 1 || !strings.Contains(files[0], "https___e.com") {
+		t.Errorf("stored: %v", files)
+	}
+	if b, _ := os.ReadFile(files[0]); !strings.Contains(string(b), `"visits":"2"`) {
+		t.Errorf("file: %s", b)
+	}
+	// Cookies, through the jar (not HttpOnly ones).
+	if got := jar.ScriptCookies(mustURL("https://e.com/")); got != "" {
+		t.Errorf("script cookies: %q", got)
+	}
+	jar.SetScriptCookie(mustURL("https://e.com/"), "a=1; path=/")
+	jar.SetScriptCookie(mustURL("https://e.com/"), "secret=hacked; HttpOnly")
+	if got := jar.ScriptCookies(mustURL("https://e.com/")); got != "a=1" {
+		t.Errorf("script cookies: %q", got)
+	}
+	if cs := jar.Cookies(mustURL("https://e.com/")); len(cs) != 2 {
+		t.Errorf("cookies: %v", cs)
+	}
+}
+
+func mustURL(s string) *url.URL {
+	u, err := url.Parse(s)
+	if err != nil {
+		panic(err)
+	}
+	return u
+}
+
+func TestScriptForms(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>
+<form id=f action="/search"><input id=q name=q value=start><input type=checkbox id=c name=c><button id=go>Go</button></form>
+<noscript><p id=ns>no scripts</p></noscript>
+<script>
+var submits = 0, inputs = 0;
+var f = document.getElementById("f");
+f.addEventListener("submit", function (e) { submits++; e.preventDefault(); });
+document.getElementById("q").addEventListener("input", function () { inputs++; });
+</script>`), "https://e.com/")
+	if got := eval(t, z, `document.getElementById("q").value`); got != "start" {
+		t.Errorf("value: %s", got)
+	}
+	eval(t, z, `document.getElementById("q").value = "set"; document.getElementById("c").checked = true;`)
+	fm := z.form
+	if v := fm.value(fm.byNode[z.cur.dom.ByID("q")]); v.text != "set" {
+		t.Errorf("the field has %q", v.text)
+	}
+	if v := fm.value(fm.byNode[z.cur.dom.ByID("c")]); !v.checked {
+		t.Error("not checked")
+	}
+	// Typing fires input; submitting fires submit, which the page stops.
+	q := fm.byNode[z.cur.dom.ByID("q")]
+	z.ControlEvent(zp.TextChanged{ID: q.id, Text: "typed"})
+	z.ControlEvent(zp.Submit{ID: q.id})
+	if got := eval(t, z, `inputs + ":" + submits + ":" + document.getElementById("q").value`); got != "1:1:typed" {
+		t.Errorf("events: %s", got)
+	}
+	if s := zupdate(z); s.Loading {
+		t.Error("the prevented form was submitted")
+	}
+	// noscript is hidden when scripts run.
+	if _, ok := z.page.Places()[z.cur.dom.ByID("ns")]; ok {
+		t.Error("noscript shown")
+	}
+	// A field a script adds is a field.
+	eval(t, z, `var i = document.createElement("input"); i.id = "added"; i.name = "added"; f.appendChild(i);`)
+	z.relayout()
+	if z.form.byNode[z.cur.dom.ByID("added")] == nil {
+		t.Error("the added field isn't one")
+	}
+	if v := z.form.value(z.form.byNode[z.cur.dom.ByID("q")]); v.text != "typed" {
+		t.Errorf("the value went: %q", v.text)
+	}
+}
+
+func TestNoScriptsShowNoscript(t *testing.T) {
+	z := laidOut(t, `<!doctype html><noscript><p id=ns>no scripts</p></noscript><script>document.body.id = "x"</script>`)
+	if _, ok := z.page.Places()[z.cur.dom.ByID("ns")]; !ok {
+		t.Error("noscript not shown without scripts")
+	}
+	if z.js != nil || z.cur.dom.Body().ID() == "x" {
+		t.Error("scripts ran")
+	}
+}
+
+func TestScriptHeavy(t *testing.T) {
+	for src, want := range map[string]bool{
+		`<body><div id=root></div><script src=app.js></script>`:                   true,
+		`<body><p>` + strings.Repeat("words ", 50) + `</p><script>var x</script>`: false,
+		`<body><div id=root></div>`:                                               false,
+	} {
+		d, _ := dom.ParseString(src)
+		if scriptHeavy(d) != want {
+			t.Errorf("%s: %v", src, !want)
+		}
+	}
+}
+
+func TestScriptNavigation(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/":  `<!doctype html><body><a id=js href="javascript:document.body.className='hit'">x</a><script>history.pushState({a: 1}, "", "/pushed");</script>`,
+		"https://e.com/b": `<!doctype html><title>B</title>`,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	if st := zupdate(z); st.URL != "https://e.com/pushed" || st.Loading {
+		t.Errorf("pushState: %+v", st)
+	}
+	if got := eval(t, z, `location.pathname + ":" + history.state.a`); got != "/pushed:1" {
+		t.Errorf("location: %s", got)
+	}
+	z.follow(z.resolve(z.cur.dom.ByID("js").Attr("href")), false)
+	if got := eval(t, z, `document.body.className`); got != "hit" {
+		t.Errorf("javascript: link: %s", got)
+	}
+	eval(t, z, `location.href = "/b"`)
+	z.Settle(testText, 800, 600, time.Second)
+	z.WaitLoaded(time.Second)
+	if st := zupdate(z); st.Title != "B" {
+		t.Errorf("location.href: %+v", st)
+	}
+}

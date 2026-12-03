@@ -43,6 +43,9 @@ type Request struct {
 	Body   io.Reader
 	// Referrer is the page asking for it, if any.
 	Referrer *url.URL
+	// Anonymous sends no cookies and keeps none it's sent (a script's
+	// request to another origin).
+	Anonymous bool
 }
 
 // Response is what a fetch got. Close its Body.
@@ -177,7 +180,7 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	}
 	key := r.URL.String()
 	var cached *cacheEntry
-	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" {
+	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" && !r.Anonymous {
 		if cached = f.Cache.get(key); cached != nil {
 			if cached.fresh(f.Cache.now()) && r.Header.Get("Cache-Control") != "no-cache" {
 				return cached.response(&Response{URL: r.URL}), nil
@@ -194,7 +197,7 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if c == nil {
 		c = defaultClient
 	}
-	if f.Cookies != nil {
+	if f.Cookies != nil && !r.Anonymous {
 		cc := *c
 		cc.Jar = f.Cookies
 		if cc.CheckRedirect == nil {

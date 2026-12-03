@@ -22,6 +22,9 @@ const (
 	TextNode
 	CommentNode
 	DoctypeNode
+	// FragmentNode is a DocumentFragment: inserted, its children go in
+	// its place.
+	FragmentNode
 )
 
 // Attr is an attribute. Names are lower case (HTML's) and may carry a
@@ -90,8 +93,12 @@ const (
 // Document is a document: its tree, and indexes into it.
 type Document struct {
 	Root *Node // the document node
-	// Version counts changes, for caches.
+	// Version counts changes, for caches; Shape the ones that may change
+	// the boxes the tree makes (nodes added, removed or with new text,
+	// attributes other than those styles and scripts alone read), not
+	// classes and states, which restyling takes care of.
 	Version uint64
+	Shape   uint64
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool
@@ -108,8 +115,13 @@ func (n *Node) Doc() *Document { return n.doc }
 // ------------------------------------------------------------ parsing --
 
 // Parse reads an HTML document.
-func Parse(r io.Reader) (*Document, error) {
-	root, err := html.Parse(r)
+func Parse(r io.Reader) (*Document, error) { return ParseScripting(r, false) }
+
+// ParseScripting reads an HTML document as a browser does with scripts
+// on or off: with them on, <noscript>'s content is text (left unshown);
+// off, it's markup and shown.
+func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
+	root, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(scripting))
 	if err != nil {
 		return nil, err
 	}
@@ -464,6 +476,9 @@ func (n *Node) RemoveAttr(name string) {
 }
 
 func (n *Node) attrChanged(name string) {
+	if shapes(name) && n.doc != nil {
+		n.doc.Shape++
+	}
 	if name == "id" && n.doc != nil {
 		if id := n.ID(); id != "" {
 			n.doc.ids[id] = n
@@ -533,6 +548,9 @@ func (n *Node) SetData(s string) {
 		return
 	}
 	n.Data = s
+	if n.doc != nil {
+		n.doc.Shape++
+	}
 	if p := n.Parent; p != nil {
 		p.changed(false) // :empty, and its text's layout
 		p.MarkLayout()
@@ -542,8 +560,15 @@ func (n *Node) SetData(s string) {
 // AppendChild adds c as n's last child (moving it from where it was).
 func (n *Node) AppendChild(c *Node) { n.InsertBefore(c, nil) }
 
-// InsertBefore adds c to n before ref (nil: at the end).
+// InsertBefore adds c to n before ref (nil: at the end). A fragment's
+// children go in its place, leaving it empty.
 func (n *Node) InsertBefore(c, ref *Node) {
+	if c.Type == FragmentNode {
+		for k := c.FirstChild; k != nil; k = c.FirstChild {
+			n.InsertBefore(k, ref)
+		}
+		return
+	}
 	if c.Parent != nil {
 		c.Parent.RemoveChild(c)
 	}
@@ -566,6 +591,9 @@ func (n *Node) InsertBefore(c, ref *Node) {
 		}
 		ref.Prev = c
 	}
+	if n.doc != nil {
+		n.doc.Shape++
+	}
 	n.changed(true) // :empty, :first-child, :nth-child… under n
 }
 
@@ -585,7 +613,20 @@ func (n *Node) RemoveChild(c *Node) {
 		n.LastChild = c.Prev
 	}
 	c.Parent, c.Prev, c.Next = nil, nil, nil
+	if n.doc != nil {
+		n.doc.Shape++
+	}
 	n.changed(true)
+}
+
+// shapes says whether an attribute's change may change boxes (beyond
+// their style): not class, style, id and the like.
+func shapes(name string) bool {
+	switch name {
+	case "class", "style", "id", "title", "role", "tabindex", "lang", "dir", "slot":
+		return false
+	}
+	return !strings.HasPrefix(name, "data-") && !strings.HasPrefix(name, "aria-") && !strings.HasPrefix(name, "on")
 }
 
 func (n *Node) setDoc(d *Document) {
