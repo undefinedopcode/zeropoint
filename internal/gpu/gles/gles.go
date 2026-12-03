@@ -195,6 +195,30 @@ static GLuint gp_upload_image(GLuint tex, int w, int h, const void *pix) {
 	return tex;
 }
 
+// gp_upload_live puts a w x h image that changes often into tex,
+// creating it if 0: no mipmaps.
+static GLuint gp_upload_live(GLuint tex, int w, int h, const void *pix) {
+	if (!tex) glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+	return tex;
+}
+
+// gp_update_rect uploads the rectangle x, y, w, h of a stride-wide image
+// into tex.
+static void gp_update_rect(GLuint tex, int stride, const unsigned char *pix, int x, int y, int w, int h) {
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix + ((size_t)y * stride + x) * 4);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+}
+
 static void gp_delete_texture(GLuint tex) { glDeleteTextures(1, &tex); }
 
 static GLuint gp_atlas_texture(int w, int h) {
@@ -337,7 +361,20 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 			t = &imageTex{}
 			r.images[src.ID] = t
 		}
-		t.tex = C.gp_upload_image(t.tex, C.int(src.W), C.int(src.H), unsafe.Pointer(&src.Pix[0]))
+		switch {
+		case t.tex != 0 && src.Dirty != nil && t.version+1 == src.Version && t.w == src.W && t.h == src.H:
+			for _, d := range src.Dirty { // just what changed
+				x0, y0 := max(0, int(d.X)), max(0, int(d.Y))
+				x1, y1 := min(src.W, int(d.X+d.W)), min(src.H, int(d.Y+d.H))
+				if x1 > x0 && y1 > y0 {
+					C.gp_update_rect(t.tex, C.int(src.W), (*C.uchar)(unsafe.Pointer(&src.Pix[0])), C.int(x0), C.int(y0), C.int(x1-x0), C.int(y1-y0))
+				}
+			}
+		case src.Live:
+			t.tex = C.gp_upload_live(t.tex, C.int(src.W), C.int(src.H), unsafe.Pointer(&src.Pix[0]))
+		default:
+			t.tex = C.gp_upload_image(t.tex, C.int(src.W), C.int(src.H), unsafe.Pointer(&src.Pix[0]))
+		}
 		t.w, t.h, t.version = src.W, src.H, src.Version
 	}
 	t.last = r.frame

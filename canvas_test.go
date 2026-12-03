@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"image"
 	"testing"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -117,4 +118,32 @@ func TestCanvasScaled(t *testing.T) {
 		}
 	}
 	t.Fatal("no line")
+}
+
+func TestCanvasImage(t *testing.T) {
+	img := testImage(4, 2)
+	h := newHarness(t, Col(Canvas(func(p *Painter) {
+		p.Image(img, 10, 5, 40, 20)
+	}).ID("cv").W(Px(100)).H(Px(50))).Align(Start))
+	cv := h.node("cv")
+	if len(h.w.list.Images) != 1 {
+		t.Fatalf("%d images", len(h.w.list.Images))
+	}
+	im := h.w.list.Images[0]
+	if im.Rect != (render.Rect{X: cv.abs.X + 10, Y: cv.abs.Y + 5, W: 40, H: 20}) || im.Src.W != 4 {
+		t.Fatalf("image %+v", im)
+	}
+
+	// UpdateRGBA: a new version, live, with what changed.
+	w, hh, pix := img.Pixels()
+	v := im.Src.Version
+	img.UpdateRGBA(w, hh, pix, []image.Rectangle{image.Rect(1, 0, 3, 1)})
+	s := img.src.Load()
+	if s.Version != v+1 || !s.Live || len(s.Dirty) != 1 || s.Dirty[0] != (render.Rect{X: 1, W: 2, H: 1}) {
+		t.Fatalf("updated %+v", s)
+	}
+	img.UpdateRGBA(w, hh, pix, nil)
+	if s := img.src.Load(); s.Dirty != nil || s.Version != v+2 {
+		t.Fatalf("updated whole %+v", s)
+	}
 }
