@@ -98,6 +98,7 @@ type compiledYieldExpression struct {
 	baseCompiledExpr
 	arg      compiledExpr
 	delegate bool
+	async    bool // in an async generator
 }
 
 type funcType uint8
@@ -297,6 +298,9 @@ func (c *compiler) compileExpression(v ast.Expression) compiledExpr {
 		r := &compiledYieldExpression{
 			arg:      c.compileExpression(v.Argument),
 			delegate: v.Delegate,
+		}
+		if s := c.scope.nearestFunction(); s != nil && s.asyncGen {
+			r.async = true
 		}
 		r.init(c, v.Yield)
 		return r
@@ -1337,6 +1341,7 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 	e.c.newScope()
 	s := e.c.scope
 	s.funcType = e.typ
+	s.asyncGen = e.isAsync && e.isGenerator
 
 	if e.name != nil {
 		name = e.name.Name
@@ -1718,7 +1723,9 @@ func (e *compiledFunctionLiteral) emitGetter(putOnStack bool) {
 			e.c.emit(&newArrowFunc{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}})
 		}
 	case funcMethod, funcClsInit:
-		if e.isAsync {
+		if e.isAsync && e.isGenerator {
+			e.c.emit(&newAsyncGeneratorMethod{newMethod: newMethod{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}, homeObjOffset: e.homeObjOffset}})
+		} else if e.isAsync {
 			e.c.emit(&newAsyncMethod{newMethod: newMethod{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}, homeObjOffset: e.homeObjOffset}})
 		} else {
 			if e.isGenerator {
@@ -1728,7 +1735,9 @@ func (e *compiledFunctionLiteral) emitGetter(putOnStack bool) {
 			}
 		}
 	case funcRegular:
-		if e.isAsync {
+		if e.isAsync && e.isGenerator {
+			e.c.emit(&newAsyncGeneratorFunc{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}})
+		} else if e.isAsync {
 			e.c.emit(&newAsyncFunc{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}})
 		} else {
 			if e.isGenerator {
@@ -1750,9 +1759,6 @@ func (c *compiler) compileFunctionLiteral(v *ast.FunctionLiteral, isExpr bool) *
 	if v.Name != nil && (c.scope.strict || strictBody != nil) {
 		c.checkIdentifierName(v.Name.Name, int(v.Name.Idx)-1)
 		c.checkIdentifierLName(v.Name.Name, int(v.Name.Idx)-1)
-	}
-	if v.Async && v.Generator {
-		c.throwSyntaxError(int(v.Function)-1, "Async generators are not supported yet")
 	}
 	r := &compiledFunctionLiteral{
 		name:            v.Name,
@@ -2903,7 +2909,9 @@ func (e *compiledObjectLiteral) emitGetter(putOnStack bool) {
 					panic("unreachable")
 				}
 			} else {
-				isProto := key == __proto__ && !prop.Computed
+				// Only __proto__: value sets the prototype (not a method, getter
+				// or setter of that name; zeropoint).
+				isProto := key == __proto__ && !prop.Computed && prop.Kind == ast.PropertyKindValue
 				if isProto {
 					if hasProto {
 						e.c.throwSyntaxError(int(prop.Idx0())-1, "Duplicate __proto__ fields are not allowed in object literals")
@@ -3639,6 +3647,9 @@ func (e *compiledYieldExpression) emitGetter(putOnStack bool) {
 		e.arg.emitGetter(true)
 	} else {
 		e.c.emit(loadUndef)
+	}
+	if e.async && !e.delegate {
+		e.c.emit(await) // an async generator yields what its operand settles to
 	}
 	if putOnStack {
 		if e.delegate {

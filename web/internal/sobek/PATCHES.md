@@ -20,3 +20,25 @@ then `go test -run TestTC39 .`.
    `[1, 99]`. Callbacks called with extra arguments (forEach's index and
    array) hit it. Now only the parameters are copied, as `enterFunc1`
    does. Test: zeropoint_test.go.
+
+2. **Async generators** (asyncgen.go; compiler.go `scope.asyncGen`;
+   compiler_expr.go, compiler_stmt.go; runtime.go globals). `async
+   function*`, async generator methods (object, class, static, private)
+   and `AsyncGeneratorFunction`. An async generator is a generator (the
+   same coroutine machinery) driven by a queue of next/throw/return
+   requests, each answered with a promise: an `await` suspends it until
+   the promise settles; a `yield` answers the front request; `yield*`
+   passes requests on to the inner async (or sync, wrapped) iterator. The
+   compiler emits `yield await v` for `yield v` and `return await v` for
+   `return v` in them. New: %AsyncIteratorPrototype%,
+   %AsyncGeneratorPrototype%, %AsyncGeneratorFunction.prototype%. test262's
+   async-iteration feature is no longer skipped (tc39_test.go). Tests:
+   zeropoint_asyncgen_test.go.
+
+3. **The async-from-sync iterator** (runtime.go,
+   `createAsyncFromSyncIterator`) passes next/return's argument on and
+   has `throw`, as `yield*` in an async generator needs.
+
+4. **Methods named `__proto__`** (compiler_expr.go): only a `__proto__:
+   value` property sets the prototype, so `{ __proto__: a, __proto__() {} }`
+   is no longer a duplicate-`__proto__` syntax error.

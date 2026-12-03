@@ -332,6 +332,8 @@ type scope struct {
 	argsInStash bool
 	// need 'arguments' object (functions only)
 	argsNeeded bool
+	// an async generator's (zeropoint): yield and return await
+	asyncGen bool
 }
 
 type block struct {

@@ -162,7 +162,6 @@ var (
 	}
 
 	featuresBlackList = []string{
-		"async-iteration",
 		"resizable-arraybuffer",
 		"regexp-duplicate-named-groups",
 		"regexp-unicode-property-escapes",
@@ -193,10 +192,7 @@ var (
 	}
 
 	// Path prefixes of tests that are run despite having a blacklisted feature.
-	featuresBlackListExceptions = map[string][]string{
-		// async generators are not supported yet, but for-await-of is
-		"async-iteration": {"test/language/statements/for-await-of/"},
-	}
+	featuresBlackListExceptions = map[string][]string{}
 )
 
 func isFeatureBlackListException(feature, name string) bool {
