@@ -233,6 +233,19 @@ var timing = os.Getenv("WEBSTYLE_TIME") != ""
 func compareLayout(doc *dom.Document, docURL *url.URL, els []*dom.Node, theirs map[string]map[string]string, w, h float32, quiet bool) {
 	t0 := time.Now()
 	base := style.DocumentBase(doc, docURL)
+	// Chrome's boxes come from the page with scripting on, where
+	// noscript shows nothing: ours too, to compare like with like.
+	var noscript []*dom.Node
+	doc.Root.Walk(func(n *dom.Node) bool {
+		if n.IsElement() && n.Tag == "noscript" {
+			noscript = append(noscript, n)
+			return false
+		}
+		return true
+	})
+	for _, n := range noscript {
+		n.Parent.RemoveChild(n)
+	}
 	root := layout.Build(doc, func(s string) string {
 		if base == nil {
 			return s

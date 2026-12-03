@@ -14,6 +14,10 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 		edges(b, 0)
 		w, _ := l.replacedSize(b, -1, -1)
 		mn, mx = w, w
+	case isFlex(b) || isGrid(b):
+		mn, mx = l.flexGridPreferred(b)
+	case isTable(b):
+		mn, mx = l.tablePreferred(b)
 	case l.inlineContent(b):
 		it := l.ifcOf(b, false)
 		indent := b.Style.TextIndent.Resolve(0)

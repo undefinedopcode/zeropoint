@@ -137,6 +137,8 @@ type Reset struct {
 	GridColumnEnd       []css.Token
 	GridRowStart        []css.Token
 	GridRowEnd          []css.Token
+	// Grid is what they say, parsed (nil when all are initial).
+	Grid *Grid
 
 	// Multi-column.
 	ColumnCount int // 0 for auto

@@ -721,6 +721,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		s.TextAlign = parent.TextAlign
 	}
 	st.fixup(s, root)
+	s.Grid = c.grid()
 	return s
 }
 

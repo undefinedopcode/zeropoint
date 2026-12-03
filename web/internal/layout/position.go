@@ -151,10 +151,11 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 	right, rok := inset(1, cw)
 	top, tok := inset(0, ch)
 	bottom, bok := inset(2, ch)
-	if !lok && !rok {
+	staticH, staticV := !lok && !rok, !tok && !bok
+	if staticH {
 		left, lok = b.sx-cx, true
 	}
-	if !tok && !bok {
+	if staticV {
 		top, tok = b.sy-cy, true
 	}
 
@@ -213,6 +214,9 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 	if !lok {
 		left = cw - right - w - hz - b.M[1] - b.M[3]
 	}
+	if staticH && b.staticAlign[0] != 0 {
+		left += (b.staticSpace[0] - (w + hz + b.M[1] + b.M[3])) * b.staticAlign[0]
+	}
 
 	// The height, if it's known before the content.
 	fh := float32(-1)
@@ -252,6 +256,9 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 	}
 	if !tok {
 		top = ch - bottom - b.H - b.M[0] - b.M[2]
+	}
+	if staticV && b.staticAlign[1] != 0 {
+		top += (b.staticSpace[1] - (b.H + b.M[0] + b.M[2])) * b.staticAlign[1]
 	}
 	b.X, b.Y = cx+left+b.M[3], cy+top+b.M[0]
 	place(b, 0, 0)

@@ -13,7 +13,12 @@ import (
 // hints are the declarations HTML's presentational attributes make
 // (bgcolor, width, align…): author-level, below every author rule.
 func hints(n *dom.Node) []css.Decl {
-	if n.Namespace != "" || len(n.Attrs) == 0 {
+	if n.Namespace == "svg" && n.Tag == "svg" {
+		return svgHints(n)
+	}
+	// (A cell takes its table's cellpadding and border with no
+	// attributes of its own.)
+	if n.Namespace != "" || len(n.Attrs) == 0 && n.Atom != atom.Td && n.Atom != atom.Th {
 		return nil
 	}
 	var out []css.Decl
@@ -306,4 +311,36 @@ func fontSizeAttr(v string) string {
 	}
 	n = max(1, min(7, n))
 	return [...]string{"", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"}[n]
+}
+
+// svgHints are an <svg>'s width and height attributes, which are
+// presentation attributes: CSS widths and heights (a bare number is in
+// pixels).
+func svgHints(n *dom.Node) []css.Decl {
+	var out []css.Decl
+	for _, name := range []string{"width", "height"} {
+		v := strings.TrimSpace(n.Attr(name))
+		if v == "" || strings.EqualFold(v, "auto") {
+			continue
+		}
+		ts := css.TrimWS(css.Tokenize(v))
+		if len(ts) != 1 {
+			continue
+		}
+		switch t := ts[0]; t.Kind {
+		case css.Number:
+			if t.Num < 0 {
+				continue
+			}
+			ts = css.Tokenize(strconv.FormatFloat(t.Num, 'f', -1, 64) + "px")
+		case css.Percentage, css.Dimension:
+			if t.Num < 0 {
+				continue
+			}
+		default:
+			continue
+		}
+		out = append(out, css.Decl{Name: name, Value: ts})
+	}
+	return out
 }

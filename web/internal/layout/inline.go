@@ -383,6 +383,11 @@ func (it *ifc) canBreak(i int) bool {
 		if it.runes[i-1] == '/' && (unicode.IsLetter(it.runes[i]) || unicode.IsDigit(it.runes[i])) {
 			return false
 		}
+		// Nor does it break between punctuation and an opening bracket
+		// ("version 2.[8]": a footnote stays with its sentence).
+		if strings.ContainsRune(".,:;", it.runes[i-1]) && strings.ContainsRune("([{", it.runes[i]) {
+			return false
+		}
 		return true
 	}
 	if (a.all || b.all) && !isSpace(it.runes[i]) && !unicode.Is(unicode.Mn, it.runes[i]) {
@@ -1018,6 +1023,14 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		}
 	}
 	quirks := l.Quirks
+	// In quirks mode a line holding only a <br> is as tall as the
+	// block's strut; one with something else in it isn't.
+	onlyBreak := lr.forced
+	for bi := range boxes {
+		if boxes[bi].text || boxes[bi].atomic {
+			onlyBreak = false
+		}
+	}
 	var top, bot float32
 	first := true
 	for bi := range boxes {
@@ -1025,7 +1038,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		if bx.aligned != "" {
 			continue
 		}
-		if quirks && !bx.atomic && !bx.text && !bx.edges && !(bi == 0 && lr.forced) {
+		if quirks && !bx.atomic && !bx.text && !bx.edges && !(bi == 0 && onlyBreak) {
 			continue
 		}
 		t, b := bx.shift+bx.top, bx.shift+bx.bot

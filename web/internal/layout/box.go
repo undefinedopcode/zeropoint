@@ -4,7 +4,12 @@
 // different fonts, baselines and vertical-align, text-align, white space
 // and line breaking), with images and inline-blocks as atomic inlines,
 // floats (lines shorten beside them; clear; formatting contexts avoid
-// them) and positioning (relative, absolute, fixed and sticky). It paints
+// them) and positioning (relative, absolute, fixed and sticky). Flex and
+// grid containers are laid out by zeropoint's flex and grid engine
+// (internal/layout), each item a leaf measured by block layout; tables by
+// CSS 2.1's model: anonymous table parts, the auto and fixed column
+// algorithms, row and column spans, separated and collapsed borders,
+// captions and vertical-align in cells. It paints
 // a page in CSS's order, by stacking context and z-index, with scroll
 // containers clipping and scrolling what's in them.
 package layout
@@ -83,10 +88,19 @@ type Box struct {
 	// parent during layout, then (sx, sy) in the document.
 	staticX, staticY float32
 	sx, sy           float32
-	forced           *[2]float32 // content width and height set by positioning (-1: not)
-	rel              [2]float32  // a relatively positioned box's offset
+	// In a flex or grid container, an absolute box's static position is
+	// aligned in the content box (staticSpace) by these fractions.
+	staticAlign, staticSpace [2]float32
+	forced                   *[2]float32 // content width and height set by positioning (-1: not)
+	// indefH says a forced height isn't definite: percentages in the box
+	// aren't of it (a flex item not stretched, say).
+	indefH bool
+	rel    [2]float32 // a relatively positioned box's offset
 	// inInline are the inline elements a block was split out of.
 	inInline []*dom.Node
+	// tg is a table's grid; coll a cell's collapsed borders.
+	tg   *tgrid
+	coll *[4]style.BorderSide
 }
 
 // Deco is a text decoration a box gives its text.
@@ -107,6 +121,9 @@ type Replaced struct {
 	Control     string // input, textarea, select, button (input types)
 	Label       string // a control's text
 	Placeholder bool   // Label is a placeholder
+	// Ratio is an aspect ratio without a natural size (an <svg>'s
+	// viewBox): it fills the line's width when nothing sizes it.
+	Ratio float32
 }
 
 // BlockLevel says whether the box stacks in block flow.
@@ -393,7 +410,16 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 // replaced is what a replaced element shows, or nil if n isn't one.
 func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	if n.Namespace == "svg" && n.Tag == "svg" {
-		return &Replaced{DefaultW: 300, DefaultH: 150}
+		r := &Replaced{DefaultW: 300, DefaultH: 150}
+		// The viewBox gives it an aspect ratio, if not a size.
+		if f := strings.FieldsFunc(n.Attr("viewBox"), func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' }); len(f) == 4 {
+			w, err1 := strconv.ParseFloat(f[2], 32)
+			h, err2 := strconv.ParseFloat(f[3], 32)
+			if err1 == nil && err2 == nil && w > 0 && h > 0 {
+				r.Ratio = float32(w / h)
+			}
+		}
+		return r
 	}
 	if n.Namespace != "" {
 		return nil
@@ -628,6 +654,9 @@ func normalize(b *Box) {
 	if b.Kind == Text || b.Kind == Break || b.Replaced != nil {
 		return
 	}
+	if b.Kind != Inline {
+		tableFixup(b)
+	}
 	for _, c := range b.Children {
 		normalize(c)
 	}
@@ -644,7 +673,8 @@ func normalize(b *Box) {
 			}
 		}
 	}
-	if !blocks {
+	// A flex or grid container's text runs are items: anonymous blocks.
+	if !blocks && !(b.Style != nil && (isFlex(b) || isGrid(b))) {
 		b.Children = flat
 		for _, c := range flat {
 			c.Parent = b
@@ -695,7 +725,7 @@ func normalize(b *Box) {
 }
 
 func outOfFlow(b *Box) bool {
-	return b.Style != nil && (b.Style.OutOfFlow() || b.Style.Float != "none") && b.Node != nil
+	return b.Style != nil && (b.Style.OutOfFlow() || isFloat(b)) && b.Node != nil
 }
 
 // split flattens an inline box that holds block-level boxes into pieces

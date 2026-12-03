@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Flexbox, more</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+
+.f { display: flex; gap: 6px; border: 1px dashed #aaa; padding: 4px; margin-bottom: 8px; }
+.f > * { background: #cde; padding: 4px 8px; }
+.basis > :nth-child(1) { flex: 1 1 100px; } .basis > :nth-child(2) { flex: 2 1 0; } .basis > :nth-child(3) { flex: 0 0 25%; }
+.wrapc { flex-wrap: wrap; width: 300px; height: 150px; align-content: space-between; } .wrapc > * { width: 80px; }
+.wrapr { flex-wrap: wrap-reverse; width: 260px; } .wrapr > * { width: 70px; }
+.am > :last-child { margin-left: auto; } .am2 { height: 60px; } .am2 > * { margin: auto; }
+.colj { flex-direction: column; height: 140px; justify-content: space-evenly; align-items: flex-end; width: 200px; }
+.colr { flex-direction: column-reverse; width: 200px; }
+.minw > :first-child { flex: 1; } .minw { width: 220px; } .minw > :last-child { white-space: nowrap; }
+.minz > :first-child { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; } .minz { width: 220px; }
+.maxw > * { flex: 1; } .maxw > :first-child { max-width: 60px; } .maxw { width: 400px; }
+.nest > :first-child { display: flex; flex-direction: column; gap: 2px; flex: 1; } .nest > :first-child > * { background: #fd9; }
+.inl { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #aaa; vertical-align: baseline; } .inl > * { background: #dfd; padding: 2px 6px; }
+.absf { position: relative; height: 80px; justify-content: center; align-items: center; } .absf > .abs { position: absolute; width: 40px; height: 20px; background: #f99; }
+.st > * { align-self: stretch; } .st { align-items: flex-start; height: 70px; } .st > :first-child { align-self: auto; }
+.pct { height: 90px; } .pct > * { height: 50%; }
+.ord > :nth-child(1) { order: 3; } .ord > :nth-child(2) { order: -1; } .ord > :nth-child(3) { order: 1; }
+.img img { display: block; width: 60px; height: 40px; background: #888; } .img { align-items: center; }
+.txt { width: 300px; } .txt > p { margin: 0; flex: 1; }
+</style></head><body>
+<h1>Flexbox, more</h1>
+<h2>Basis, grow, shrink</h2>
+<div class="f basis"><div>1 1 100px</div><div>2 1 0</div><div>0 0 25%</div></div>
+<h2>Wrapping</h2>
+<div class="f wrapc"><div>a</div><div>b</div><div>c</div><div>d</div><div>e</div></div>
+<div class="f wrapr"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div></div>
+<h2>Auto margins</h2>
+<div class="f am"><div>logo</div><div>nav</div><div>sign in</div></div>
+<div class="f am2"><div>centred</div></div>
+<h2>Columns</h2>
+<div class="f colj"><div>one</div><div>two two</div><div>three</div></div>
+<div class="f colr"><div>first</div><div>second</div></div>
+<h2>Min and max sizes</h2>
+<div class="f minw"><div>grows</div><div>a long unbreakable label</div></div>
+<div class="f minz"><div>this one shrinks below its content because min-width is zero</div><div>end</div></div>
+<div class="f maxw"><div>max 60</div><div>b</div><div>c</div></div>
+<h2>Nesting, inline-flex</h2>
+<div class="f nest"><div><span>column</span><span>in a row</span></div><div>side</div></div>
+<p>Text <span class="inl"><span>inline</span><span>flex</span></span> after.</p>
+<h2>Absolute child, stretch, percentages</h2>
+<div class="f absf"><div>item</div><div class="abs"></div></div>
+<div class="f st"><div>start</div><div>stretched</div></div>
+<div class="f pct"><div>50%</div><div>50% too</div></div>
+<h2>Order, images, text</h2>
+<div class="f ord"><div>1st (order 3)</div><div>2nd (order -1)</div><div>3rd (order 1)</div></div>
+<div class="f img"><img alt=""><div>beside an image</div></div>
+<div class="f txt"><span>A</span><p>Paragraph text that wraps inside a flex item, as it would in a card.</p></div>
+</body></html>

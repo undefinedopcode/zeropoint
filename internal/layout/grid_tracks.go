@@ -66,9 +66,44 @@ type gridTrack struct {
 	basePlanned   f32
 	growthPlanned f32
 	infGrowable   bool
+	// fit is a fit-content() track's limit (NaN: none): it grows as a
+	// max-content one, but no further than this.
+	fit f32
 }
 
 func newTrack(t Track) gridTrack {
+	if t.Kind == TrackFitContent {
+		return gridTrack{minFn: trackFn{fnAuto, 0}, maxFn: trackFn{fnMaxContent, 0}, fit: t.MaxValue}
+	}
+	if t.HasMax {
+		g := gridTrack{minFn: fnOf(t.Kind, t.Value), maxFn: fnOf(t.MaxKind, t.MaxValue), fit: none}
+		if g.minFn.kind == fnFr {
+			g.minFn = trackFn{fnAuto, 0}
+		}
+		return g
+	}
+	g := newTrack1(t)
+	g.fit = none
+	return g
+}
+
+func fnOf(k TrackKind, v f32) trackFn {
+	switch k {
+	case TrackLength:
+		return trackFn{fnLength, v}
+	case TrackPercent:
+		return trackFn{fnPercent, v}
+	case TrackFr:
+		return trackFn{fnFr, v}
+	case TrackMinContent:
+		return trackFn{fnMinContent, 0}
+	case TrackMaxContent:
+		return trackFn{fnMaxContent, 0}
+	}
+	return trackFn{fnAuto, 0}
+}
+
+func newTrack1(t Track) gridTrack {
 	switch t.Kind {
 	case TrackLength:
 		return gridTrack{minFn: trackFn{fnLength, t.Value}, maxFn: trackFn{fnLength, t.Value}}
@@ -85,7 +120,7 @@ func newTrack(t Track) gridTrack {
 }
 
 func gutterTrack(gap f32) gridTrack {
-	return gridTrack{gutter: true, minFn: trackFn{fnLength, gap}, maxFn: trackFn{fnLength, gap}}
+	return gridTrack{gutter: true, minFn: trackFn{fnLength, gap}, maxFn: trackFn{fnLength, gap}, fit: none}
 }
 
 func (t *gridTrack) collapse() {
@@ -574,6 +609,9 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 				}
 				t.infGrowable = false
 				t.growthPlanned = 0
+				if some(t.fit) && t.growth != inff {
+					t.growth = fmin(t.growth, fmax(t.fit, t.base))
+				}
 				if t.growth < t.base {
 					t.growth = t.base
 				}
@@ -798,6 +836,9 @@ func distributeToGrowth(space f32, tracks []gridTrack, affected func(*gridTrack)
 		t := &tracks[i]
 		if t.itemIncurred > t.growthPlanned {
 			t.growthPlanned = t.itemIncurred
+		}
+		if some(t.fit) {
+			t.growthPlanned = fmin(t.growthPlanned, fmax(t.fit, t.base))
 		}
 		t.itemIncurred = 0
 	}

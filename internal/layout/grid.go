@@ -20,6 +20,12 @@ type ozLine [2]ozPlacement
 
 func lineOf(p Placement) ozLine {
 	switch {
+	case p.Start > 0 && p.End > 0:
+		return ozLine{{ozkLine, p.Start - 1}, {ozkLine, p.End - 1}}
+	case p.End > 0 && p.Span > 1:
+		return ozLine{{ozkSpan, p.Span}, {ozkLine, p.End - 1}}
+	case p.End > 0:
+		return ozLine{{}, {ozkLine, p.End - 1}}
 	case p.Start > 0 && p.Span > 1:
 		return ozLine{{ozkLine, p.Start - 1}, {ozkSpan, p.Span}}
 	case p.Start > 0:
@@ -361,10 +367,16 @@ func placeIndefinite(o *occupancy, p [2]ozLine, primIdx, secIdx int) ([2]int, [2
 
 // ------------------------------------------------------------- layout --
 
-func initTracks(counts trackCounts, template []Track, gap f32) []gridTrack {
+func initTracks(counts trackCounts, template, auto []Track, gap f32) []gridTrack {
 	tracks := []gridTrack{gutterTrack(gap)}
-	for range counts.neg {
-		tracks = append(tracks, newTrack(Track{}), gutterTrack(gap))
+	implicit := func(i int) gridTrack {
+		if len(auto) == 0 {
+			return newTrack(Track{})
+		}
+		return newTrack(auto[((i%len(auto))+len(auto))%len(auto)])
+	}
+	for i := range counts.neg {
+		tracks = append(tracks, implicit(i-counts.neg), gutterTrack(gap))
 	}
 	n := 0
 	for _, t := range template {
@@ -373,8 +385,8 @@ func initTracks(counts trackCounts, template []Track, gap f32) []gridTrack {
 			n++
 		}
 	}
-	for range counts.pos + (counts.explicit - n) {
-		tracks = append(tracks, newTrack(Track{}), gutterTrack(gap))
+	for i := range counts.pos + (counts.explicit - n) {
+		tracks = append(tracks, implicit(i), gutterTrack(gap))
 	}
 	tracks[0].collapse()
 	tracks[len(tracks)-1].collapse()
@@ -403,7 +415,7 @@ func gridLayout(n *Node, in input) output {
 	if justifyContent == ContentNormal {
 		justifyContent = ContentStretch
 	}
-	alignItems, justifyItems := s.AlignItems, AlignNormal
+	alignItems, justifyItems := s.AlignItems, s.JustifyItems
 
 	var availGrid [2]AvailableSpace
 	var outer, innerMin, innerMax, inner [2]f32
@@ -463,8 +475,8 @@ func gridLayout(n *Node, in input) output {
 	occ := newOccupancy(est[0], est[1])
 	placeItems(occ, items, places)
 	counts := occ.counts
-	columns := initTracks(counts[0], s.Columns, s.Gap[0])
-	rows := initTracks(counts[1], s.Rows, s.Gap[1])
+	columns := initTracks(counts[0], s.Columns, s.AutoColumns, s.Gap[0])
+	rows := initTracks(counts[1], s.Rows, s.AutoRows, s.Gap[1])
 
 	for _, it := range items {
 		it.colIdx = [2]int{2 * counts[0].toTrack(it.col[0]), 2 * counts[0].toTrack(it.col[1])}

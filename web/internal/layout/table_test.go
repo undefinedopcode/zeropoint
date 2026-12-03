@@ -1,0 +1,53 @@
+package layout
+
+import "testing"
+
+const cell = `td{padding:0;border:0;height:10px}table{border-spacing:0}`
+
+func TestTableAutoWidths(t *testing.T) {
+	// Fixed widths stay; a percentage takes its share; the rest share
+	// what's left by their max-content.
+	checkBoxes(t, `<style>`+cell+`</style><table style="width:400px"><tr><td id="a" style="width:100px"></td><td id="b" style="width:25%"></td><td id="c"><div style="width:50px"></div></td><td id="d"><div style="width:150px"></div></td></tr></table>`, 800,
+		[]box{{"a", 0, 0, 100, 10}, {"b", 100, 0, 100, 10}, {"c", 200, 0, 50, 10}, {"d", 250, 0, 150, 10}})
+	// A shrink-to-fit table is as wide as its content.
+	checkBoxes(t, `<style>`+cell+`</style><table id="t"><tr><td id="a"><div style="width:30px"></div></td><td><div style="width:40px"></div></td></tr></table>`, 800,
+		[]box{{"t", 0, 0, 70, 10}, {"a", 0, 0, 30, 10}})
+}
+
+func TestTableSpans(t *testing.T) {
+	checkBoxes(t, `<style>`+cell+`</style><table><tr><td id="r" rowspan="2"><div style="width:20px;height:50px"></div></td><td id="x"><div style="width:30px"></div></td></tr><tr><td id="y"></td></tr>
+<tr><td id="c" colspan="2"><div style="width:100px"></div></td></tr></table>`, 800,
+		// The colspan's excess is spread by the columns' widths.
+		[]box{{"r", 0, 0, 40, 50}, {"x", 40, 0, 60, 25}, {"y", 40, 25, 60, 25}, {"c", 0, 50, 100, 10}})
+}
+
+func TestTableFixedLayout(t *testing.T) {
+	// Columns come from <col> and the first row; later rows' content
+	// doesn't widen them.
+	checkBoxes(t, `<style>`+cell+`</style><table style="table-layout:fixed;width:300px"><col style="width:50px"><tr><td id="a"></td><td id="b" style="width:100px"></td><td id="c"></td></tr>
+<tr><td id="d"><div style="width:200px"></div></td><td></td><td></td></tr></table>`, 800,
+		[]box{{"a", 0, 0, 50, 10}, {"b", 50, 0, 100, 10}, {"c", 150, 0, 150, 10}, {"d", 0, 10, 50, 10}})
+}
+
+func TestTableCaptionAndGroups(t *testing.T) {
+	// The caption is above the grid; thead comes first and tfoot last
+	// whatever their source order.
+	checkBoxes(t, `<style>`+cell+`caption{height:15px}</style><table id="t" style="width:100px"><caption id="cap"></caption><tfoot><tr><td id="f"></td></tr></tfoot><tbody><tr><td id="b"></td></tr></tbody><thead><tr><td id="h"></td></tr></thead></table>`, 800,
+		[]box{{"t", 0, 0, 100, 45}, {"cap", 0, 0, 100, 15}, {"h", 0, 15, 100, 10}, {"b", 0, 25, 100, 10}, {"f", 0, 35, 100, 10}})
+}
+
+func TestTableSpacingAndCollapse(t *testing.T) {
+	checkBoxes(t, `<style>td{padding:0;height:10px;width:20px}</style><table id="t" style="border-spacing:10px 4px;border:1px solid"><tr><td id="a" style="border:0"></td><td id="b" style="border:0"></td></tr></table>`, 800,
+		[]box{{"t", 0, 0, 72, 20}, {"a", 11, 5, 20, 10}, {"b", 41, 5, 20, 10}})
+	// Collapsed: the wider border wins, half of it in each cell.
+	checkBoxes(t, `<style>td{padding:0;height:10px;width:20px;border:2px solid}</style><table id="t" style="border-collapse:collapse;border:4px solid"><tr><td id="a"></td><td id="b" style="border-left-width:6px"></td></tr></table>`, 800,
+		// (Chrome's boxes: the 6px edge is shared 3 and 3, and the
+		// cells are 10px of content with 1px and 3px of border each side.)
+		[]box{{"t", 0, 0, 54, 18}, {"a", 2, 2, 25, 14}, {"b", 27, 2, 25, 14}})
+}
+
+func TestTableAnonymousAndVerticalAlign(t *testing.T) {
+	// display:table-cell without a table gets one; cells align in rows.
+	checkBoxes(t, `<style>td{padding:0}</style><div><span id="a" style="display:table-cell;width:30px;height:40px"></span><span id="b" style="display:table-cell;vertical-align:middle;width:10px"><span id="in" style="display:block;height:10px"></span></span></div>`, 800,
+		[]box{{"a", 0, 0, 30, 40}, {"b", 30, 0, 10, 40}, {"in", 30, 15, 10, 10}})
+}

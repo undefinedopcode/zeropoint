@@ -131,7 +131,7 @@ func (l *Layout) float(f *Box, cbW, cbH float32, fc *floats, y, cl, cr, ox, oy f
 // isFloat says whether a box is floated (and not positioned out of flow,
 // which wins).
 func isFloat(b *Box) bool {
-	return b.Style.Float != "none" && b.Style.Float != "" && !b.Style.OutOfFlow()
+	return b.Style.Float != "none" && b.Style.Float != "" && !b.Style.OutOfFlow() && !flexItem(b)
 }
 
 // leadStrut is the margins collapsing at c's top, as far as can be told
@@ -157,4 +157,11 @@ func (l *Layout) leadStrut(c *Box, cbW float32) mstrut {
 		s = s.add(first.Style.Margin[0].Resolve(cbW))
 		x = first
 	}
+}
+
+// flexItem says whether b is a flex or grid item (which float doesn't
+// apply to).
+func flexItem(b *Box) bool {
+	p := b.Parent
+	return p != nil && p.Style != nil && (isFlex(p) || isGrid(p))
 }

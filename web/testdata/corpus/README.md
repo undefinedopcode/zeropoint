@@ -4,8 +4,13 @@ Self-written test pages for zeropoint's web engines, one per feature area,
 in the order the engine is built: text, blocks, inline formatting, floats,
 positioning, flexbox, grid, tables, forms, painting, values (custom
 properties, `calc()`, units, `@media`, the cascade), a typical article,
-and flow's edge cases (margins collapsing, white space, breaking words,
-lists).
+flow's edge cases (margins collapsing, white space, breaking words,
+lists), and more flexbox, grid and tables, written as a conformance suite:
+small cases whose boxes we expect to match Chrome's (flex-basis, wrapping,
+align-content, order, auto margins; grid areas, named lines, auto-fill,
+minmax, auto placement; table widths, fixed layout, collapsed borders,
+vertical-align, captions, spans, anonymous and inline tables). The
+layout package's Go tests check many of the same cases without Chrome.
 
 `scripts/webcorpus.sh` renders them, and snapshots of a few real sites,
 with Chrome (with and without scripts) and with an engine, side by side:

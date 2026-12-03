@@ -448,6 +448,7 @@ func TestShorthands(t *testing.T) {
 .fl2 { flex: 1 1 100px }
 .fl3 { flex: none }
 .fl4 { flex: 30% }
+.fl5 { flex: 2 1 0 }
 .rtl { direction: rtl; margin-inline-start: 5px; padding-inline: 1px 2px }
 .ltr { margin-inline-start: 5px; padding-block: 3px }
 .ins { inset: 1px 2px }
@@ -464,7 +465,7 @@ func TestShorthands(t *testing.T) {
 .wk { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3 }
 </style></head><body>
 <p class="b">b</p><p class="bg">bg</p><p class="f">f</p><p class="f2">f2</p><p class="fl">fl</p><p class="fl2">fl2</p>
-<p class="fl3">fl3</p><p class="fl4">fl4</p><p class="rtl">rtl</p><p class="ltr">ltr</p><p class="ins">ins</p><p class="ov">ov</p>
+<p class="fl3">fl3</p><p class="fl4">fl4</p><p class="fl5">fl5</p><p class="rtl">rtl</p><p class="ltr">ltr</p><p class="ins">ins</p><p class="ov">ov</p>
 <p class="ws">ws</p><p class="td">td</p><ul><li class="ls">ls</li><li class="ls2">ls2</li></ul><p class="br">br</p>
 <p class="ga">ga</p><p class="gc">gc</p><p class="place">pl</p><p class="gap">gap</p><p class="wk">wk</p>
 </body></html>`, testEnv)
@@ -492,7 +493,7 @@ func TestShorthands(t *testing.T) {
 	if f2 := sel(t, doc, ".f2").Style; f2.Font.Size != 20 || f2.Font.Weight != 400 || f2.LineHeight.Kind != LineNormal {
 		t.Errorf("font 2: %+v", f2.Font)
 	}
-	for s, want := range map[string]string{".fl": "2 1 0%", ".fl2": "1 1 100px", ".fl3": "0 0 auto", ".fl4": "1 1 30%"} {
+	for s, want := range map[string]string{".fl": "2 1 0%", ".fl2": "1 1 100px", ".fl3": "0 0 auto", ".fl4": "1 1 30%", ".fl5": "2 1 0px"} {
 		if got := describe(sel(t, doc, s).Style, "flex"); got != want {
 			t.Errorf("%s flex: %s, want %s", s, got, want)
 		}

@@ -12,6 +12,7 @@ type flexItem struct {
 	minSize   [2]f32
 	maxSize   [2]f32
 	margin    Edges
+	auto      [4]bool // auto margins: left, right, top, bottom
 	padding   Edges
 	alignSelf Align
 	overflow  [2]Overflow
@@ -39,7 +40,26 @@ func (it *flexItem) scrollContainer() bool {
 }
 
 func (it *flexItem) stretched(cross int) bool {
-	return it.alignSelf == AlignStretch && it.sizeStyle[cross].Kind == DimAuto
+	return it.alignSelf == AlignStretch && it.sizeStyle[cross].Kind == DimAuto &&
+		!it.auto[2*cross] && !it.auto[2*cross+1]
+}
+
+// autoStart and autoEnd say whether the item's margins along axis are
+// auto.
+func (it *flexItem) autoStart(axis int) bool { return it.auto[2*axis] }
+func (it *flexItem) autoEnd(axis int) bool   { return it.auto[2*axis+1] }
+
+func addMargin(e *Edges, axis int, end bool, v f32) {
+	switch {
+	case axis == 0 && !end:
+		e.Left += v
+	case axis == 0:
+		e.Right += v
+	case !end:
+		e.Top += v
+	default:
+		e.Bottom += v
+	}
 }
 
 type flexLine struct {
@@ -51,6 +71,8 @@ type flexLine struct {
 type flexConsts struct {
 	main, cross        int
 	isRow, isWrap      bool
+	reverse            bool
+	wrapReverse        bool
 	minSize            [2]f32
 	maxSize            [2]f32
 	gap                [2]f32
@@ -68,6 +90,13 @@ type flexConsts struct {
 	crossAvailDefinite bool
 	container          [2]f32
 	innerContainer     [2]f32
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func sumGaps(gap f32, n int) f32 {
@@ -105,7 +134,7 @@ func flexLayout(n *Node, in input) output {
 }
 
 func flexConstants(s Style, in input) flexConsts {
-	c := flexConsts{main: 0, cross: 1, isRow: s.Direction == Row, isWrap: s.Wrap}
+	c := flexConsts{main: 0, cross: 1, isRow: s.Direction == Row, isWrap: s.Wrap, reverse: s.Reverse, wrapReverse: s.Wrap && s.WrapReverse}
 	if !c.isRow {
 		c.main, c.cross = 1, 0
 	}
@@ -220,6 +249,7 @@ func flexItems(n *Node, c *flexConsts) []*flexItem {
 			minSize:   resolve2(s.MinSize, percentBasis),
 			maxSize:   resolve2(s.MaxSize, percentBasis),
 			margin:    s.Margin,
+			auto:      s.MarginAuto,
 			padding:   s.Padding,
 			alignSelf: align,
 			overflow:  s.Overflow,
@@ -773,6 +803,35 @@ func distributeFreeSpace(lines []*flexLine, c *flexConsts) {
 			used += it.outerTarget[main]
 		}
 		free := c.innerContainer[main] - used
+		autos := 0
+		for _, it := range l.items {
+			if it.autoStart(main) {
+				autos++
+			}
+			if it.autoEnd(main) {
+				autos++
+			}
+		}
+		if autos > 0 {
+			// Auto margins take the free space, before justify-content.
+			share := fmax(free, 0) / f32(autos)
+			for i, it := range l.items {
+				if it.autoStart(main) {
+					addMargin(&it.margin, main, false, share)
+				}
+				if it.autoEnd(main) {
+					addMargin(&it.margin, main, true, share)
+				}
+				if it.autoStart(main) || it.autoEnd(main) {
+					it.outerTarget[main] += share * f32(btoi(it.autoStart(main))+btoi(it.autoEnd(main)))
+				}
+				it.offsetMain = 0
+				if i > 0 {
+					it.offsetMain = c.gap[main]
+				}
+			}
+			continue
+		}
 		mode := alignmentFallback(free, len(l.items), c.justifyContent)
 		for i, it := range l.items {
 			it.offsetMain = alignmentOffset(free, len(l.items), c.gap[main], mode, i == 0)
@@ -785,6 +844,18 @@ func alignItemsCross(lines []*flexLine, c *flexConsts) {
 	for _, l := range lines {
 		for _, it := range l.items {
 			free := l.crossSize - it.outerTarget[cross]
+			if s, e := it.autoStart(cross), it.autoEnd(cross); s || e {
+				free = fmax(free, 0)
+				switch {
+				case s && e:
+					it.offsetCross = free / 2
+				case s:
+					it.offsetCross = free
+				default:
+					it.offsetCross = 0
+				}
+				continue
+			}
 			switch it.alignSelf {
 			case AlignEnd, AlignFlexEnd:
 				it.offsetCross = free
@@ -838,6 +909,14 @@ func flexFinalPass(lines []*flexLine, c *flexConsts) Rect {
 			})
 			om := offsetMain + it.offsetMain + it.margin.start(main)
 			oc := offsetCross + it.offsetCross + l.offsetCross + it.margin.start(cross)
+			if c.reverse {
+				s0 := c.inset.start(main)
+				om = s0 + c.innerContainer[main] - (om - s0) - out.size[main]
+			}
+			if c.wrapReverse {
+				s0 := c.inset.start(cross)
+				oc = s0 + c.innerContainer[cross] - (oc - s0) - out.size[cross]
+			}
 			var loc [2]f32
 			loc[main], loc[cross] = om, oc
 			sb := scrollbarSize(it.node.Style)

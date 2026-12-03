@@ -474,6 +474,9 @@ func init() {
 					grow = w[0].String()
 				case shrink == "":
 					shrink = w[0].String()
+				case w[0].Num == 0 && basis == nil:
+					// A unitless zero after both factors is the basis.
+					basis = css.Tokenize("0px")
 				default:
 					return nil
 				}

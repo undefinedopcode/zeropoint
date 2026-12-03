@@ -404,10 +404,24 @@ func (pt *painter) own(b *Box) {
 	}
 	propagated := b == pt.pg.Root || b.Node != nil && b.Node.Tag == "body" && b.Parent == pt.pg.Root &&
 		pt.pg.Root.Style.Background.Color.A == 0
-	if !propagated {
-		pt.background(b.X, b.Y, b.W, b.H, b)
+	x, y, w, h := b.X, b.Y, b.W, b.H
+	if b.tg != nil {
+		// A table's captions are outside its background and borders.
+		y, h = y+b.tg.top, b.tg.h
 	}
-	pt.borders(b.X, b.Y, b.W, b.H, b, true, true)
+	if !propagated {
+		pt.background(x, y, w, h, b)
+	}
+	switch k := dk(b); {
+	case b.coll != nil:
+		pt.collapsed(b)
+	case b.tg != nil && b.Style.BorderCollapse:
+		// drawn by its cells
+	case isRowGroup(k) || k == style.DisplayTableRow || isColumn(k):
+		// borders of these are drawn only collapsed, by the cells
+	default:
+		pt.borders(x, y, w, h, b, true, true)
+	}
 	if b.Replaced != nil {
 		pt.replaced(b)
 	}
@@ -617,6 +631,30 @@ func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
 	}
 	if t := side[1].Width; t > 0 && side[1].Style != "" {
 		pt.p.Rect(x+w-t, y+side[0].Width, t, h-side[0].Width-side[2].Width, col(1))
+	}
+}
+
+// collapsed paints a cell's collapsed borders, each centred on the grid
+// line it's on (so half of it is the neighbour's side).
+func (pt *painter) collapsed(b *Box) {
+	e := b.coll
+	x, y, w, h := b.X+pt.dx, b.Y+pt.dy, b.W, b.H
+	t, r, bt, l := e[0].Width, e[1].Width, e[2].Width, e[3].Width
+	// Its content box is inside the lines' inner halves.
+	x0, x1 := x+b.B[3]-l, x+w-b.B[1]+r
+	y0, y1 := y+b.B[0]-t, y+h-b.B[2]+bt
+	col := func(i int) zp.Color { return zc(e[i].Color) }
+	if t > 0 {
+		pt.p.Rect(x0, y0, x1-x0, t, col(0))
+	}
+	if bt > 0 {
+		pt.p.Rect(x0, y1-bt, x1-x0, bt, col(2))
+	}
+	if l > 0 {
+		pt.p.Rect(x0, y0+t, l, y1-y0-t-bt, col(3))
+	}
+	if r > 0 {
+		pt.p.Rect(x1-r, y0+t, r, y1-y0-t-bt, col(1))
 	}
 }
 

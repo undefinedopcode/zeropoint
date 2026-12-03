@@ -592,7 +592,8 @@ events.go, theme.go, widgets.go
 cmd/zeropoint-demo/          milestone 1 demo
 stylesheet.go           style sheets: parsing, selectors, cascade
 internal/css/           CSS syntax helpers and colours (from puddle)
-internal/layout/        flex + grid (from puddle)
+internal/layout/        flex + grid (from puddle; extended for CSS: auto margins, reversed
+                        directions, fit-content, minmax, implicit tracks, end placements)
 markdown/               Markdown documents as elements (goldmark)
 webview.go              WebView: a web engine's page as an element (WebContent)
 web/                    web engines behind one interface: Engine, Fetcher, History;
@@ -601,7 +602,9 @@ web/internal/dom/       the engine's mutable document, with style and layout dir
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets
 web/internal/layout/    box tree, block and inline layout (line boxes), floats, positioning,
-                        and painting by stacking context; scroll containers
+                        flex and grid (on internal/layout), tables (auto and fixed,
+                        spans, collapsed borders, captions), and painting by stacking
+                        context; scroll containers
 web/cmd/webstyle/       our computed styles and boxes beside Chrome's
 internal/canvasx/       a Painter's list and text system, for the web engine
 web/testdata/corpus/    self-written test pages, one per feature area

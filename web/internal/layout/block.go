@@ -19,6 +19,7 @@ type Layout struct {
 	Quirks bool
 
 	intrinsic map[*Box][2]float32
+	heights   map[hkey]float32
 }
 
 // Page is a laid-out document.
@@ -37,6 +38,7 @@ type Page struct {
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic = map[*Box][2]float32{}
+	l.heights = map[hkey]float32{}
 	p := &Page{Root: root, W: w, H: h, Height: h}
 	if root == nil {
 		return p
@@ -77,6 +79,18 @@ func edges(b *Box, cbW float32) {
 			b.B[i] = s.Border[i].Width
 		}
 	}
+	// Collapsed borders: half of each shared edge is the cell's (or the
+	// table's), and a table has no padding.
+	if s.BorderCollapse && b.Kind != Inline {
+		switch {
+		case isTable(b):
+			b.B, b.P = tableGrid(b).outer, [4]float32{}
+		case b.coll != nil:
+			for i := range 4 {
+				b.B[i] = b.coll[i].Width / 2
+			}
+		}
+	}
 }
 
 // bfcRoot says whether b lays its content out on its own, so its margins
@@ -103,7 +117,7 @@ func bfcRoot(b *Box, root bool) bool {
 // content instead of filling its containing block.
 func shrinks(b *Box) bool {
 	s := b.Style
-	if s.OutOfFlow() || s.Float != "none" || b.Kind == Atomic {
+	if s.OutOfFlow() || isFloat(b) || b.Kind == Atomic {
 		return true
 	}
 	switch s.Display.Kind {
@@ -168,7 +182,7 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 		w = max(w, contentSize(b, s.MinWidth, cbW, true))
 	}
 	// Auto margins share what's left.
-	if b.Kind == Block && !s.OutOfFlow() && s.Float == "none" {
+	if b.Kind == Block && !s.OutOfFlow() && !isFloat(b) {
 		left := cbW - w - hz - b.M[1] - b.M[3]
 		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
 		switch {
@@ -179,6 +193,15 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 			b.M[3] = max(0, left)
 		case ra:
 			b.M[1] = left
+		case b.Parent != nil && b.Parent.Style != nil && left > 0:
+			// <center> and align="center": blocks are centred (or put
+			// right) when their margins don't say.
+			switch b.Parent.Style.TextAlign {
+			case "-webkit-center":
+				b.M[3] += left / 2
+			case "-webkit-right":
+				b.M[3] += left
+			}
 		}
 	}
 	return w
@@ -222,8 +245,13 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if ownH >= 0 {
 		ownH = l.clampH(b, ownH, cbH)
 	}
+	// What percentages in it are of: its height, if that's definite.
+	pct := ownH
 	if b.forced != nil && b.forced[1] >= 0 {
 		ownH = b.forced[1]
+		if !b.indefH {
+			pct = ownH
+		}
 	}
 
 	collapseTop := !isRoot && b.B[0] == 0 && b.P[0] == 0
@@ -235,9 +263,14 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		contentH = ownH
 		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
 		b.selfCollapse = false
+	case isFlex(b) || isGrid(b):
+		contentH = l.flexGrid(b, w, ownH, pct, cbH)
+	case isTable(b):
+		contentH = l.table(b, w, ownH)
+		w = b.W - hz
 	case l.inlineContent(b):
 		top, left := b.B[0]+b.P[0], b.B[3]+b.P[3]
-		contentH = l.inline(b, w, ownH, fc, bx+left, by+top)
+		contentH = l.inline(b, w, pct, fc, bx+left, by+top)
 		l.ellipsize(b, w)
 		for _, ln := range b.Lines {
 			ln.X += left
@@ -254,16 +287,19 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		if b.selfCollapse {
 			b.top = b.top.join(b.bottom)
 		}
-		l.outOfFlowChildren(b, w, ownH, 0)
+		l.outOfFlowChildren(b, w, pct, 0)
 	default:
-		contentH = l.blocks(b, w, ownH, collapseTop, collapseBottom, fc, bx, by)
+		contentH = l.blocks(b, w, pct, collapseTop, collapseBottom, fc, bx, by)
+		if ownH >= 0 && pct < 0 {
+			contentH = ownH
+		}
 	}
 	// A formatting context's root holds its floats.
 	if isRoot && b.Replaced == nil && len(fc.list) > 0 {
 		contentH = max(contentH, fc.bottom()-(b.B[0]+b.P[0]))
 		b.selfCollapse = false
 	}
-	if b.Replaced == nil {
+	if b.Replaced == nil && !isTable(b) {
 		if ownH >= 0 {
 			contentH = ownH
 		} else {
@@ -276,7 +312,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
 	}
 	// An inline-block's baseline is its last line's, unless it clips.
-	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") {
+	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		b.LastBaseline = -1
 	}
 	l.placeMarker(b)
@@ -533,9 +569,12 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		ok = true
 	}
 	ratio := float32(0)
-	if s.AspectRatio > 0 {
+	switch {
+	case s.AspectRatio > 0:
 		ratio = s.AspectRatio
-	} else if ok && nh > 0 {
+	case r.Ratio > 0:
+		ratio = r.Ratio
+	case ok && nh > 0:
 		ratio = nw / nh
 	}
 	if b.Node != nil && b.Node.Is(atom.Img) && !ok {
@@ -559,6 +598,10 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if ratio > 0 {
 			w = h * ratio
 		}
+	case r.Ratio > 0 && cbW >= 0:
+		// No natural size: as wide as there's room for.
+		w = max(0, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3])
+		h = w / r.Ratio
 	default:
 		w, h = nw, nh
 	}

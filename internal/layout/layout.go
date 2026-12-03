@@ -8,9 +8,13 @@
 // grow/shrink/basis, min/max sizes, padding, margins, gaps, alignment and
 // justification, scroll containers that reserve scrollbar space, CSS grid
 // with fixed, percentage, fr, auto and content-sized tracks, spans and
-// placement, hidden nodes, and leaves measured by a callback. It does not
-// support absolute positioning, auto margins, borders, aspect ratios,
-// baselines, reversed directions or right-to-left layout.
+// placement, hidden nodes, and leaves measured by a callback. For the web
+// engine it also has auto margins, reversed directions and wrap-reverse,
+// minmax() and fit-content() tracks, implicit (grid-auto-*) tracks,
+// placements by their end line and justify-items, and ComputeExact for
+// unrounded results. It does not support absolute positioning, borders
+// (callers fold them into padding), aspect ratios, baselines or
+// right-to-left layout.
 //
 // All arithmetic is in float32, as in taffy, and the final layout is
 // rounded the way taffy rounds it, so results match cell for cell.
@@ -94,6 +98,9 @@ func round(v f32) f32 { return f32(math.Floor(float64(v + 0.5))) }
 type Dimension struct {
 	Kind  DimKind
 	Value f32
+	// Add is added to a length or percentage (calc(50% + 10px), or a
+	// content-box size's padding and border).
+	Add f32
 }
 
 type DimKind uint8
@@ -108,18 +115,18 @@ const (
 // (0.5 is 50%).
 var Auto = Dimension{}
 
-func Length(v f32) Dimension  { return Dimension{DimLength, v} }
-func Percent(v f32) Dimension { return Dimension{DimPercent, v} }
+func Length(v f32) Dimension  { return Dimension{Kind: DimLength, Value: v} }
+func Percent(v f32) Dimension { return Dimension{Kind: DimPercent, Value: v} }
 
 // resolve is the size against basis, or none for auto (or a percentage of
 // an unknown basis).
 func (d Dimension) resolve(basis f32) f32 {
 	switch d.Kind {
 	case DimLength:
-		return d.Value
+		return d.Value + d.Add
 	case DimPercent:
 		if some(basis) {
-			return d.Value * basis
+			return d.Value*basis + d.Add
 		}
 	}
 	return none
@@ -215,40 +222,51 @@ const (
 	TrackFr
 	TrackMinContent
 	TrackMaxContent
+	TrackFitContent
 )
 
 // Track is a grid track: Percent takes a fraction, as for Dimension.
+// With HasMax it's minmax(Kind Value, MaxKind MaxValue); FitContent
+// makes it fit-content(MaxValue, a length).
 type Track struct {
-	Kind  TrackKind
-	Value f32
+	Kind     TrackKind
+	Value    f32
+	HasMax   bool
+	MaxKind  TrackKind
+	MaxValue f32
 }
 
 // Placement is where a grid item goes on one axis: a 1-based start line
-// (0 for auto placement) and a span (0 or 1 for a single track).
+// (0 for auto placement) and a span (0 or 1 for a single track), or an
+// end line (0 for none) instead of the span or with the start.
 type Placement struct {
 	Start int
 	Span  int
+	End   int
 }
 
 // Style is a node's CSS. Make one with NewStyle: flex-shrink defaults to 1.
 type Style struct {
-	Display        Display
-	Direction      FlexDirection
-	Wrap           bool
-	Gap            [2]f32
-	AlignItems     Align
-	AlignSelf      Align
-	JustifySelf    Align
-	JustifyContent Content
-	AlignContent   Content
-	Grow, Shrink   f32
-	Basis          Dimension
-	Size           [2]Dimension
-	MinSize        [2]Dimension
-	MaxSize        [2]Dimension
-	Padding        Edges
-	Margin         Edges
-	Overflow       [2]Overflow
+	Display   Display
+	Direction FlexDirection
+	Wrap      bool
+	// Reverse lays the main axis out end to start (row-reverse,
+	// column-reverse), WrapReverse the lines.
+	Reverse, WrapReverse bool
+	Gap                  [2]f32
+	AlignItems           Align
+	AlignSelf            Align
+	JustifySelf          Align
+	JustifyContent       Content
+	AlignContent         Content
+	Grow, Shrink         f32
+	Basis                Dimension
+	Size                 [2]Dimension
+	MinSize              [2]Dimension
+	MaxSize              [2]Dimension
+	Padding              Edges
+	Margin               Edges
+	Overflow             [2]Overflow
 	// ScrolledMinContent leaves the content out of the node's
 	// min-content size along the axes it scrolls: not CSS (see
 	// scrollMinContent).
@@ -256,6 +274,13 @@ type Style struct {
 	ScrollbarWidth     f32
 	Columns, Rows      []Track
 	Column, Row        Placement
+	// AutoColumns and AutoRows size the tracks the explicit grid doesn't
+	// have (repeating; none: auto).
+	AutoColumns, AutoRows []Track
+	JustifyItems          Align
+	// MarginAuto says which margins (left, right, top, bottom) are auto:
+	// they take the free space a flex item leaves.
+	MarginAuto [4]bool
 }
 
 func NewStyle() Style { return Style{Shrink: 1} }
@@ -467,6 +492,33 @@ func roundLayout(n *Node, cx, cy f32) {
 	n.Layout = l
 	for _, c := range n.Children {
 		roundLayout(c, cx, cy)
+	}
+}
+
+// ComputeExact is Compute for CSS: the room may be a min- or max-content
+// constraint (an auto height is MaxContent), and the results aren't
+// rounded (Layout holds them unrounded, relative to the parent).
+func ComputeExact(root *Node, width, height AvailableSpace) {
+	in := input{
+		known:    [2]f32{none, none},
+		knownDef: [2]bool{true, true},
+		parent:   [2]f32{width.Value(), height.Value()},
+		avail:    [2]AvailableSpace{width, height},
+		sizing:   inherentSize,
+		run:      performLayout,
+	}
+	m := root.Style.Margin
+	in.avail[0] = width.mapDefinite(func(v f32) f32 { return fmax(v-m.Left-m.Right, 0) })
+	in.avail[1] = height.mapDefinite(func(v f32) f32 { return fmax(v-m.Top-m.Bottom, 0) })
+	out := computeChild(root, in)
+	root.unrounded = Layout{X: m.Left, Y: m.Top, W: out.size[0], H: out.size[1], Overflow: out.overflow}
+	exactLayout(root)
+}
+
+func exactLayout(n *Node) {
+	n.Layout = n.unrounded
+	for _, c := range n.Children {
+		exactLayout(c)
 	}
 }
 

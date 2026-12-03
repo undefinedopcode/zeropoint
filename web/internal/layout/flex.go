@@ -1,0 +1,475 @@
+package layout
+
+import (
+	"math"
+	"slices"
+	"strings"
+
+	zl "github.com/undefinedopcode/zeropoint/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Flex and grid containers are laid out by zeropoint's own flexbox and
+// grid engine (internal/layout, after taffy): each in-flow child becomes a
+// leaf whose content is measured by laying it out here, as a block, at
+// the width the engine asks about. Once the engine has sized and placed
+// the items, each is laid out for good at its size.
+
+func isFlex(b *Box) bool {
+	k := b.Style.Display.Kind
+	return b.Replaced == nil && (k == style.DisplayFlex || k == style.DisplayInlineFlex)
+}
+
+func isGrid(b *Box) bool {
+	k := b.Style.Display.Kind
+	return b.Replaced == nil && (k == style.DisplayGrid || k == style.DisplayInlineGrid)
+}
+
+// isTable says whether b lays its children out as a table.
+func isTable(b *Box) bool {
+	k := b.Style.Display.Kind
+	return b.Replaced == nil && (k == style.DisplayTable || k == style.DisplayInlineTable)
+}
+
+var nan = float32(math.NaN())
+
+func isNaN(v float32) bool { return v != v }
+
+// items are a flex or grid container's in-flow children, in order.
+func items(b *Box) []*Box {
+	var out []*Box
+	for _, c := range b.Children {
+		if c.Kind == Text || c.Kind == Break || c.Kind == Inline || isAbs(c) {
+			continue
+		}
+		out = append(out, c)
+	}
+	slices.SortStableFunc(out, func(a, c *Box) int { return a.Style.Order - c.Style.Order })
+	return out
+}
+
+// lastWord is an alignment keyword's last word (space-between, center…).
+func lastWord(s string) string {
+	if i := strings.LastIndexByte(s, ' '); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+func alignOf(s string) zl.Align {
+	switch lastWord(s) {
+	case "start", "self-start":
+		return zl.AlignStart
+	case "end", "self-end":
+		return zl.AlignEnd
+	case "flex-start", "left", "baseline":
+		return zl.AlignFlexStart
+	case "flex-end", "right":
+		return zl.AlignFlexEnd
+	case "center":
+		return zl.AlignCenter
+	case "stretch":
+		return zl.AlignStretch
+	}
+	return zl.AlignNormal
+}
+
+func contentOf(s string) zl.Content {
+	switch lastWord(s) {
+	case "start", "left":
+		return zl.ContentStart
+	case "end", "right":
+		return zl.ContentEnd
+	case "flex-start":
+		return zl.ContentFlexStart
+	case "flex-end":
+		return zl.ContentFlexEnd
+	case "center":
+		return zl.ContentCenter
+	case "stretch":
+		return zl.ContentStretch
+	case "space-between":
+		return zl.ContentSpaceBetween
+	case "space-around":
+		return zl.ContentSpaceAround
+	case "space-evenly":
+		return zl.ContentSpaceEvenly
+	case "baseline":
+		return zl.ContentFlexStart
+	}
+	return zl.ContentNormal
+}
+
+// dim is a length for the engine, in border-box terms (add: what a
+// content-box size leaves out), resolved against base (< 0: unknown).
+func dim(l style.Length, base, add float32) zl.Dimension {
+	if l.Kind != style.Fixed || l.HasPct() && base < 0 {
+		return zl.Auto
+	}
+	return zl.Length(max(0, l.Resolve(base)) + add)
+}
+
+func gapOf(l style.Length, base float32) float32 {
+	if l.Kind != style.Fixed || l.HasPct() && base < 0 {
+		return 0
+	}
+	return max(0, l.Resolve(base))
+}
+
+func overflowOf(v string) zl.Overflow {
+	if v == "visible" || v == "clip" || v == "" {
+		return zl.Visible
+	}
+	return zl.Hidden
+}
+
+// itemStyle is an item's style for the engine, in a container whose
+// content box is cw by ch (ch < 0: unknown).
+func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
+	s := c.Style
+	edges(c, max(cw, 0))
+	hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
+	vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
+	ah, av := hz, vt
+	if s.BoxSizing == "border-box" {
+		ah, av = 0, 0
+	}
+	st := zl.NewStyle()
+	st.Padding = zl.Edges{Left: c.B[3] + c.P[3], Right: c.B[1] + c.P[1], Top: c.B[0] + c.P[0], Bottom: c.B[2] + c.P[2]}
+	st.Margin = zl.Edges{Left: c.M[3], Right: c.M[1], Top: c.M[0], Bottom: c.M[2]}
+	st.MarginAuto = [4]bool{s.Margin[3].IsAuto(), s.Margin[1].IsAuto(), s.Margin[0].IsAuto(), s.Margin[2].IsAuto()}
+	st.Size = [2]zl.Dimension{dim(s.Width, cw, ah), dim(s.Height, ch, av)}
+	st.MinSize = [2]zl.Dimension{dim(s.MinWidth, cw, ah), dim(s.MinHeight, ch, av)}
+	st.MaxSize = [2]zl.Dimension{dim(s.MaxWidth, cw, ah), dim(s.MaxHeight, ch, av)}
+	if c.Replaced != nil {
+		// A replaced element's size comes from it, through the measure.
+		st.Size = [2]zl.Dimension{zl.Auto, zl.Auto}
+		if definite(s.Width, cw) {
+			st.Size[0] = dim(s.Width, cw, ah)
+		}
+		if definite(s.Height, ch) {
+			st.Size[1] = dim(s.Height, ch, av)
+		}
+	}
+	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
+	st.AlignSelf = alignOf(s.AlignSelf)
+	st.JustifySelf = alignOf(s.JustifySelf)
+	if flex {
+		st.Grow, st.Shrink = s.FlexGrow, s.FlexShrink
+		main := cw
+		if col := strings.HasPrefix(c.Parent.Style.FlexDirection, "column"); col {
+			main = ch
+		}
+		switch b := s.FlexBasis; {
+		case b.Kind == style.MaxContent:
+			st.Basis = zl.Auto
+			st.Size[0] = zl.Auto // content: size from what's in it
+		case b.Kind == style.Fixed:
+			if b.HasPct() && main < 0 {
+				st.Basis = zl.Auto
+			} else {
+				add := ah
+				if strings.HasPrefix(c.Parent.Style.FlexDirection, "column") {
+					add = av
+				}
+				st.Basis = zl.Length(max(0, b.Resolve(main)) + add)
+			}
+		}
+	}
+	return st
+}
+
+// containerStyle is a flex or grid container's style for the engine:
+// its content box w wide, h tall (h < 0: auto, up to its min and max
+// heights in a containing block cbH tall).
+func containerStyle(b *Box, w, h, cbH float32) zl.Style {
+	s := b.Style
+	st := zl.NewStyle()
+	if w >= 0 {
+		st.Size[0] = zl.Length(w)
+	}
+	if h >= 0 {
+		st.Size[1] = zl.Length(h)
+	} else {
+		vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
+		if s.BoxSizing != "border-box" {
+			vt = 0
+		}
+		if definite(s.MinHeight, cbH) {
+			st.MinSize[1] = zl.Length(max(0, s.MinHeight.Resolve(cbH)-vt))
+		}
+		if definite(s.MaxHeight, cbH) {
+			st.MaxSize[1] = zl.Length(max(0, s.MaxHeight.Resolve(cbH)-vt))
+		}
+	}
+	st.Gap = [2]float32{gapOf(s.ColumnGap, w), gapOf(s.RowGap, h)}
+	st.AlignItems = alignOf(s.AlignItems)
+	st.JustifyItems = alignOf(s.JustifyItems)
+	st.AlignContent = contentOf(s.AlignContent)
+	st.JustifyContent = contentOf(s.JustifyContent)
+	if isFlex(b) {
+		st.Display = zl.Flex
+		st.Direction = zl.Row
+		if strings.HasPrefix(s.FlexDirection, "column") {
+			st.Direction = zl.Column
+		}
+		st.Reverse = strings.HasSuffix(s.FlexDirection, "-reverse")
+		st.Wrap = s.FlexWrap == "wrap" || s.FlexWrap == "wrap-reverse"
+		st.WrapReverse = s.FlexWrap == "wrap-reverse"
+	} else {
+		st.Display = zl.Grid
+	}
+	return st
+}
+
+// measureItem is an item's content measure for the engine: its content box
+// at the width asked about (or its intrinsic widths), and its height
+// laid out at that width; cw, ch are its containing block.
+func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
+	return func(known [2]float32, avail [2]zl.AvailableSpace) [2]float32 {
+		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
+		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
+		kw, kh := known[0]-hz, known[1]-vt
+		if c.Replaced != nil {
+			w, h := l.replacedSize(c, cw, ch)
+			switch {
+			case !isNaN(kw) && !isNaN(kh):
+				return [2]float32{kw, kh}
+			case !isNaN(kw) && w > 0 && !definite(c.Style.Height, ch):
+				return [2]float32{kw, kw * h / w}
+			case !isNaN(kh) && h > 0 && !definite(c.Style.Width, cw):
+				return [2]float32{kh * w / h, kh}
+			}
+			return [2]float32{w, h}
+		}
+		w := kw
+		if isNaN(w) {
+			mn, mx := l.preferred(c)
+			switch {
+			case avail[0].IsMinContent():
+				w = mn
+			case avail[0].IsDefinite():
+				w = min(max(mn, avail[0].Value()), mx)
+			default:
+				w = mx
+			}
+		}
+		if !isNaN(kh) {
+			return [2]float32{w, kh}
+		}
+		return [2]float32{w, l.heightAt(c, w, cw, ch)}
+	}
+}
+
+type hkey struct {
+	b    *Box
+	w    float32
+	cw   float32
+	ch   float32
+	kind uint8
+}
+
+// heightAt is an item's content height laid out with a content box w
+// wide.
+func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
+	cw = max(cw, 0)
+	k := hkey{c, w, cw, ch, 0}
+	if h, ok := l.heights[k]; ok {
+		return h
+	}
+	c.forced = &[2]float32{w, -1}
+	l.block(c, cw, ch, true, nil, 0, 0)
+	c.forced = nil
+	h := c.H - (c.B[0] + c.B[2] + c.P[0] + c.P[2])
+	l.heights[k] = h
+	return h
+}
+
+// flexGrid lays out a flex or grid container's items in its content box,
+// w wide and ownH tall (< 0: auto), and returns its content height.
+func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
+	root, kids := l.engineTree(b, w, ownH, pct, cbH)
+	hAvail := zl.MaxContent
+	if ownH >= 0 {
+		hAvail = zl.Definite(ownH)
+	}
+	zl.ComputeExact(root, zl.Definite(w), hAvail)
+	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
+	pctH := pct
+	col := isFlex(b) && strings.HasPrefix(b.Style.FlexDirection, "column")
+	b.Baseline, b.LastBaseline = -1, -1
+	for i, c := range kids {
+		n := root.Children[i].Layout
+		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
+		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
+		m := c.M
+		c.forced = &[2]float32{max(0, n.W-hz), max(0, n.H-vt)}
+		// Its height is definite if it says, or the container's is and
+		// the item fills it (stretched, or flexed down a column).
+		c.indefH = !definite(c.Style.Height, pctH) && !(pctH >= 0 && (col || stretched(b, c)))
+		l.block(c, w, pctH, true, nil, 0, 0)
+		c.forced, c.indefH = nil, false
+		c.M = m
+		c.X, c.Y = left+n.X, top+n.Y
+	}
+	h := root.Layout.H
+	if isFlex(b) && !strings.HasPrefix(b.Style.FlexDirection, "column") {
+		if bottom := baselineAlign(b, kids, root); ownH < 0 && bottom-top > h {
+			h = bottom - top
+		}
+	}
+	for _, c := range kids {
+		if b.Baseline < 0 && c.Baseline >= 0 {
+			b.Baseline = c.Y + c.Baseline
+		}
+	}
+	if b.Baseline < 0 && len(kids) > 0 {
+		// No item has a line: the first item's bottom edge.
+		b.Baseline = kids[0].Y + kids[0].H
+	}
+	// In a line, a flex or grid container sits on its first baseline.
+	b.LastBaseline = b.Baseline
+	for _, c := range b.Children {
+		if isAbs(c) {
+			c.staticX, c.staticY = left, top
+			c.staticSpace = [2]float32{w, h}
+			c.staticAlign = staticAlign(b, c)
+		}
+	}
+	b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+	b.selfCollapse = false
+	return h
+}
+
+// stretched says whether a flex or grid item is stretched across its
+// container (align-self stretch, or normal, and no height or auto
+// margins).
+func stretched(b, c *Box) bool {
+	cs := c.Style
+	if !cs.Height.IsAuto() || cs.Margin[0].IsAuto() || cs.Margin[2].IsAuto() {
+		return false
+	}
+	a := cs.AlignSelf
+	if a == "auto" || a == "" {
+		a = b.Style.AlignItems
+	}
+	switch lastWord(a) {
+	case "stretch", "normal", "":
+		return true
+	}
+	return false
+}
+
+// staticAlign is where an absolutely positioned child of a flex or grid
+// container goes in its content box, as if it were its only item: a
+// fraction of the free space across and down.
+func staticAlign(b, c *Box) [2]float32 {
+	frac := func(v string, reverse bool) float32 {
+		var f float32
+		switch lastWord(v) {
+		case "center", "space-around", "space-evenly":
+			f = 0.5
+		case "end", "flex-end", "self-end", "right":
+			f = 1
+		}
+		if reverse && (lastWord(v) == "flex-end" || lastWord(v) == "flex-start" || v == "normal" || v == "") {
+			f = 1 - f
+		}
+		return f
+	}
+	s, cs := b.Style, c.Style
+	self := func(own, items string) string {
+		if own == "auto" || own == "" || own == "normal" {
+			return items
+		}
+		return own
+	}
+	if isGrid(b) {
+		return [2]float32{frac(self(cs.JustifySelf, s.JustifyItems), false), frac(self(cs.AlignSelf, s.AlignItems), false)}
+	}
+	main := frac(s.JustifyContent, strings.HasSuffix(s.FlexDirection, "-reverse"))
+	cross := frac(self(cs.AlignSelf, s.AlignItems), s.FlexWrap == "wrap-reverse")
+	if strings.HasPrefix(s.FlexDirection, "column") {
+		return [2]float32{cross, main}
+	}
+	return [2]float32{main, cross}
+}
+
+// baselineAlign moves a row flex container's baseline-aligned items so
+// their first baselines line up, line by line (the engine aligns them at
+// the start), and returns how far down the items now reach.
+func baselineAlign(b *Box, kids []*Box, root *zl.Node) float32 {
+	var bottom float32
+	type line struct {
+		top    float32
+		items  []*Box
+		target float32
+	}
+	var lines []*line
+	for _, c := range kids {
+		bottom = max(bottom, c.Y+c.H+c.M[2])
+		al := c.Style.AlignSelf
+		if al == "auto" || al == "" || al == "normal" {
+			al = b.Style.AlignItems
+		}
+		if lastWord(al) != "baseline" || c.Baseline < 0 || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
+			continue
+		}
+		top := c.Y - c.M[0]
+		var ln *line
+		for _, x := range lines {
+			if abs32(x.top-top) < 0.5 {
+				ln = x
+			}
+		}
+		if ln == nil {
+			ln = &line{top: top}
+			lines = append(lines, ln)
+		}
+		ln.items = append(ln.items, c)
+		ln.target = max(ln.target, c.Y+c.Baseline)
+	}
+	for _, ln := range lines {
+		for _, c := range ln.items {
+			c.Y += ln.target - (c.Y + c.Baseline)
+			bottom = max(bottom, c.Y+c.H+c.M[2])
+		}
+	}
+	return bottom
+}
+
+// engineTree is b's items as engine nodes.
+func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box) {
+	kids := items(b)
+	root := &zl.Node{Style: containerStyle(b, w, ownH, cbH)}
+	flex := isFlex(b)
+	var g *gridSetup
+	if !flex {
+		g = newGridSetup(b, w, ownH)
+		g.apply(&root.Style)
+	}
+	for _, c := range kids {
+		st := itemStyle(c, w, pct, flex)
+		if g != nil {
+			g.place(c, &st)
+		}
+		root.Children = append(root.Children, &zl.Node{Style: st, Measure: l.measureItem(c, w, pct)})
+	}
+	return root, kids
+}
+
+// flexGridPreferred is a flex or grid container's min- and max-content
+// widths.
+func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
+	for i, a := range []zl.AvailableSpace{zl.MinContent, zl.MaxContent} {
+		root, _ := l.engineTree(b, -1, -1, -1, -1)
+		root.Style.Size[0] = zl.Auto
+		zl.ComputeExact(root, a, zl.MaxContent)
+		if i == 0 {
+			mn = root.Layout.W
+		} else {
+			mx = root.Layout.W
+		}
+	}
+	return mn, max(mn, mx)
+}
