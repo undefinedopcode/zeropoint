@@ -6,13 +6,11 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
+	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
-
-// Painted gives an image's pixels, nil until they've arrived.
-type Painted func(url string) *zp.ImageData
 
 // painter walks a page in CSS's painting order (Appendix E): each
 // stacking context's background, its negative z-index children, the
@@ -26,8 +24,10 @@ type painter struct {
 	sy     float32 // the page's scroll
 	dx, dy float32 // from the document to the view, here
 	vw, vh float32
-	images Painted
+	images PaintImages
 	canvas style.Color
+	// outlines are drawn after the stacking context they're in.
+	outlines []func()
 
 	hit    *hitState
 	hclips []vrect // hit testing: the clips in force, in the view
@@ -67,6 +67,9 @@ func (pg *Page) Canvas() style.Color {
 	if r.Style.ColorScheme == "dark" {
 		return style.Color{R: 0x12 / 255.0, G: 0x12 / 255.0, B: 0x12 / 255.0, A: 1}
 	}
+	if pg.Theme != nil {
+		return pg.Theme.Canvas
+	}
 	return style.Color{R: 1, G: 1, B: 1, A: 1}
 }
 
@@ -80,7 +83,7 @@ func (pg *Page) body() *Box {
 }
 
 // Paint draws the page with the document's y = sy at the top of p.
-func (pg *Page) Paint(p *zp.Painter, sy float32, images Painted) {
+func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	w, h := p.Size()
 	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, vw: w, vh: h, images: images}
 	c := pg.Canvas()
@@ -89,7 +92,29 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images Painted) {
 	if pg.Root == nil {
 		return
 	}
+	pg.paints++
+	// The root's background images cover the canvas.
+	if r := pg.Root; len(r.Style.Background.Layers) > 0 {
+		pt.rootImages(r)
+	} else if b := pg.body(); b != nil && r.Style.Background.Color.A == 0 && len(b.Style.Background.Layers) > 0 {
+		pt.rootImages(b)
+	}
 	pt.stacking(pg.Root)
+	pg.trimCache()
+}
+
+// rootImages paints the canvas's background images: the root's (or the
+// body's), positioned against the root's box but drawn over the whole
+// canvas.
+func (pt *painter) rootImages(b *Box) {
+	bg := b.Style.Background
+	r := pt.pg.Root
+	h := max(r.H, pt.pg.Height)
+	for i := len(bg.Layers) - 1; i >= 0; i-- {
+		l := bg.Layers[i]
+		l.Clip = ""
+		pt.bgLayerArea(&l, b, r.X, r.Y, r.W, h, corners{}, [4]float32{-pt.dx, -pt.dy, pt.vw, pt.vh})
+	}
 }
 
 // HitTest is the topmost node at (x, y) in the document, unscrolled:
@@ -137,8 +162,23 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	pt.hit.node, pt.hit.box = n, b
 }
 
+// clipTo clips what follows to b's padding box (its corners rounded as
+// its inner border edge is: circularly, near enough).
+func (pt *painter) clipTo(b *Box) {
+	x, y, w, h := paddingBox(b)
+	r := float32(0)
+	if b.Kind != Inline {
+		c := cornersOf(b, b.W, b.H).inset(b.B[0], b.B[1], b.B[2], b.B[3])
+		r = max(c[0][0], c[1][0], c[2][0], c[3][0])
+	}
+	pt.pushClipR(x, y, w, h, r)
+}
+
 // pushClip clips what follows to a rectangle in the document.
-func (pt *painter) pushClip(x, y, w, h float32) {
+func (pt *painter) pushClip(x, y, w, h float32) { pt.pushClipR(x, y, w, h, 0) }
+
+// pushClipR clips what follows to a rounded rectangle in the document.
+func (pt *painter) pushClipR(x, y, w, h, rad float32) {
 	r := vrect{x + pt.dx, y + pt.dy, max(0, w), max(0, h)}
 	if pt.hit != nil {
 		if n := len(pt.hclips); n > 0 {
@@ -148,7 +188,7 @@ func (pt *painter) pushClip(x, y, w, h float32) {
 		return
 	}
 	t := pt.t
-	pt.t.List.PushClip(render.Clip{Rect: render.Rect{X: t.X + r.x*t.Scale, Y: t.Y + r.y*t.Scale, W: r.w * t.Scale, H: r.h * t.Scale}})
+	pt.t.List.PushClip(render.Clip{Rect: render.Rect{X: t.X + r.x*t.Scale, Y: t.Y + r.y*t.Scale, W: r.w * t.Scale, H: r.h * t.Scale}, Radius: rad * t.Scale})
 }
 
 func (pt *painter) popClip() {
@@ -174,7 +214,9 @@ func makesContext(b *Box) bool {
 		return false
 	}
 	s := b.Style
-	return s.Positioned() && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky"
+	return s.Positioned() && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
+		len(s.Transforms) > 0 || len(s.Filters) > 0 || s.ClipInset != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
+		s.MixBlendMode != "" && s.MixBlendMode != "normal"
 }
 
 func zOf(b *Box) int {
@@ -202,6 +244,16 @@ func (pt *painter) clips(b *Box) bool {
 
 // stacking paints a stacking context.
 func (pt *painter) stacking(b *Box) {
+	end := pt.effects(b)
+	defer end()
+	outlines := pt.outlines
+	pt.outlines = nil
+	defer func() {
+		for _, f := range pt.outlines {
+			f()
+		}
+		pt.outlines = outlines
+	}()
 	var neg, mid, pos []*Box
 	pt.collect(b, &neg, &mid, &pos)
 	sort.SliceStable(neg, func(i, j int) bool { return zOf(neg[i]) < zOf(neg[j]) })
@@ -298,17 +350,18 @@ func (pt *painter) frame(b *Box, f func()) {
 			continue
 		}
 		sx, sy := pt.sticky(a)
-		pt.dx, pt.dy = pt.dx+sx, pt.dy+sy
+		tx, ty := shift(a)
+		pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
 		if pt.clips(a) {
-			x, y, w, h := paddingBox(a)
-			pt.pushClip(x, y, w, h)
+			pt.clipTo(a)
 			n++
 			ox, oy := pt.pg.scrollOf(a)
 			pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
 		}
 	}
 	sx, sy := pt.sticky(b)
-	pt.dx, pt.dy = pt.dx+sx, pt.dy+sy
+	tx, ty := shift(b)
+	pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
 	f()
 	for range n {
 		pt.popClip()
@@ -322,8 +375,7 @@ func (pt *painter) inside(b *Box, f func()) {
 		f()
 		return
 	}
-	x, y, w, h := paddingBox(b)
-	pt.pushClip(x, y, w, h)
+	pt.clipTo(b)
 	dx, dy := pt.dx, pt.dy
 	ox, oy := pt.pg.scrollOf(b)
 	pt.dx, pt.dy = dx-ox, dy-oy
@@ -409,8 +461,19 @@ func (pt *painter) own(b *Box) {
 		// A table's captions are outside its background and borders.
 		y, h = y+b.tg.top, b.tg.h
 	}
+	pt.shadows(x, y, w, h, b, false)
 	if !propagated {
 		pt.background(x, y, w, h, b)
+	}
+	pt.shadows(x, y, w, h, b, true)
+	if o := b.Style.Outline; o.Visible() {
+		dx, dy := pt.dx, pt.dy
+		pt.outlines = append(pt.outlines, func() {
+			odx, ody := pt.dx, pt.dy
+			pt.dx, pt.dy = dx, dy
+			pt.outline(x, y, w, h, b)
+			pt.dx, pt.dy = odx, ody
+		})
 	}
 	switch k := dk(b); {
 	case b.coll != nil:
@@ -552,88 +615,6 @@ func (pt *painter) lines(b *Box) {
 	}
 }
 
-// background paints a box's background colour (and, later, images).
-func (pt *painter) background(x, y, w, h float32, b *Box) {
-	bg := b.Style.Background
-	if bg.Color.A == 0 || w <= 0 || h <= 0 {
-		return
-	}
-	switch bg.Clip {
-	case "padding-box":
-		x, y, w, h = x+b.B[3], y+b.B[0], w-b.B[1]-b.B[3], h-b.B[0]-b.B[2]
-	case "content-box":
-		x, y, w, h = x+b.B[3]+b.P[3], y+b.B[0]+b.P[0], w-b.B[1]-b.B[3]-b.P[1]-b.P[3], h-b.B[0]-b.B[2]-b.P[0]-b.P[2]
-	}
-	r := radii(b, w, h)
-	if r != [4]float32{} {
-		pt.p.Box(x+pt.dx, y+pt.dy, w, h, zp.BoxStyle{Fill: zc(bg.Color), Radius: r})
-		return
-	}
-	pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(bg.Color))
-}
-
-func radii(b *Box, w, h float32) [4]float32 {
-	var r [4]float32
-	for i := range 4 {
-		r[i] = min(b.Style.Radius[i][0].Resolve(w), b.Style.Radius[i][1].Resolve(h))
-	}
-	return r
-}
-
-// borders paints a box's borders (start and end: whether its left and
-// right edges are here, for inline boxes split across lines).
-func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
-	s := b.Style
-	var side [4]style.BorderSide
-	for i := range 4 {
-		if s.Border[i].Visible() {
-			side[i] = s.Border[i]
-		}
-	}
-	if b.Kind == Inline {
-		if !start {
-			side[3] = style.BorderSide{}
-		}
-		if !end {
-			side[1] = style.BorderSide{}
-		}
-	}
-	if side == [4]style.BorderSide{} {
-		return
-	}
-	x, y = x+pt.dx, y+pt.dy
-	if side[0] == side[1] && side[1] == side[2] && side[2] == side[3] && plain(side[0].Style) {
-		pt.p.Box(x, y, w, h, zp.BoxStyle{Border: zc(side[0].Color), BorderWidth: side[0].Width, Radius: radii(b, w, h)})
-		return
-	}
-	col := func(i int) zp.Color {
-		c := side[i].Color
-		switch side[i].Style {
-		case "inset", "groove":
-			if i == 0 || i == 3 {
-				c = darken(c)
-			}
-		case "outset", "ridge":
-			if i == 1 || i == 2 {
-				c = darken(c)
-			}
-		}
-		return zc(c)
-	}
-	if t := side[0].Width; t > 0 && side[0].Style != "" {
-		pt.p.Rect(x, y, w, t, col(0))
-	}
-	if t := side[2].Width; t > 0 && side[2].Style != "" {
-		pt.p.Rect(x, y+h-t, w, t, col(2))
-	}
-	if t := side[3].Width; t > 0 && side[3].Style != "" {
-		pt.p.Rect(x, y+side[0].Width, t, h-side[0].Width-side[2].Width, col(3))
-	}
-	if t := side[1].Width; t > 0 && side[1].Style != "" {
-		pt.p.Rect(x+w-t, y+side[0].Width, t, h-side[0].Width-side[2].Width, col(1))
-	}
-}
-
 // collapsed paints a cell's collapsed borders, each centred on the grid
 // line it's on (so half of it is the neighbour's side).
 func (pt *painter) collapsed(b *Box) {
@@ -658,49 +639,193 @@ func (pt *painter) collapsed(b *Box) {
 	}
 }
 
-func plain(st string) bool {
-	switch st {
-	case "solid", "dashed", "dotted", "double":
-		return true
-	}
-	return false
-}
-
+// darken and lighten are the 3D border styles' shades of a colour, as
+// Chrome makes them: the brightest channel moved a third down or up.
 func darken(c style.Color) style.Color {
-	return style.Color{R: c.R * 0.5, G: c.G * 0.5, B: c.B * 0.5, A: c.A}
+	v := max(c.R, c.G, c.B)
+	if v == 0 {
+		return style.Color{A: c.A}
+	}
+	m := max(0, v-0.33) / v
+	return style.Color{R: c.R * m, G: c.G * m, B: c.B * m, A: c.A}
 }
 
-// text paints a text fragment and its decorations.
+func lighten(c style.Color) style.Color {
+	v := max(c.R, c.G, c.B)
+	if v == 0 {
+		g := float32(0x54) / 255
+		return style.Color{R: g, G: g, B: g, A: c.A}
+	}
+	m := min(1, v+0.33) / v
+	// Chrome truncates these to whole levels (and rounds darker ones).
+	ch := func(x float32) float32 { return float32(math.Floor(float64(min(1, x*m))*255.999)) / 255 }
+	return style.Color{R: ch(c.R), G: ch(c.G), B: ch(c.B), A: c.A}
+}
+
+// text paints a text fragment: its shadows, then its underlines and
+// overlines, the glyphs, and line-throughs.
 func (pt *painter) text(f *Frag) {
 	s := f.Box.Style
-	if s.Hidden() || !pt.visible(f.X, f.Y, f.W, f.H) {
+	if s.Hidden() || !pt.visible(f.X-20, f.Y-20, f.W+40, f.H+40) {
 		return
 	}
 	c := s.Color
 	if s.FillColor != nil {
 		c = *s.FillColor
 	}
+	c = pt.readable(f.Box, c)
+	// Shadows: the first is on top.
+	for i := len(s.TextShadow) - 1; i >= 0; i-- {
+		if sh := s.TextShadow[i]; sh.Color.A > 0 {
+			pt.textShadow(f, sh)
+		}
+	}
+	pt.decorations(f, false, nil)
+	pt.glyphs(f, c, 0, 0)
+	pt.decorations(f, true, nil)
+}
+
+// glyphs draws a fragment's glyphs in a colour, moved by ox, oy.
+func (pt *painter) glyphs(f *Frag, c style.Color, ox, oy float32) {
+	if len(f.Glyphs) == 0 || c.A <= 0 {
+		return
+	}
 	t := pt.t
-	if len(f.Glyphs) > 0 && c.A > 0 {
-		x := t.X + (f.X+pt.dx)*t.Scale
-		y := t.Y + (f.Baseline+pt.dy)*t.Scale
-		t.Text.DrawGlyphs(t.List, f.Glyphs, x, y, t.Scale, render.Color(c), t.Opacity)
+	x := t.X + (f.X+ox+pt.dx)*t.Scale
+	y := t.Y + (f.Baseline+oy+pt.dy)*t.Scale
+	t.Text.DrawGlyphs(t.List, f.Glyphs, x, y, t.Scale, render.Color(c), t.Opacity)
+}
+
+// shadowOf is a shadow's colour and offset, for drawing decorations as
+// part of it.
+type shadowOf struct {
+	c      style.Color
+	dx, dy float32
+}
+
+// textShadow draws a fragment's text and decorations again in a shadow's
+// colour, offset, and blurred in a layer if it's blurred.
+func (pt *painter) textShadow(f *Frag, sh style.Shadow) {
+	l := pt.t.List
+	ly := -1
+	var mark render.Mark
+	if sh.Blur > 0 {
+		mark = l.Mark()
+		ly = l.BeginLayer(render.Rect{})
+	}
+	so := &shadowOf{sh.Color, sh.X, sh.Y}
+	pt.decorations(f, false, so)
+	pt.glyphs(f, sh.Color, sh.X, sh.Y)
+	pt.decorations(f, true, so)
+	if ly < 0 {
+		return
+	}
+	r := l.Bounds(mark)
+	if r.Empty() {
+		l.EndLayer(ly, 1)
+		return
+	}
+	sigma := sh.Blur * pt.t.Scale / 2
+	pad := float32(math.Ceil(float64(3 * sigma)))
+	l.Layers[ly].Rect = render.Rect{X: r.X - pad, Y: r.Y - pad, W: r.W + 2*pad, H: r.H + 2*pad}
+	l.Layers[ly].Blur = sigma
+	l.EndLayer(ly, 1)
+}
+
+// decorations draws a fragment's lines: underlines and overlines (over
+// false) or line-throughs (over true); in a shadow's colour, offset, if
+// sh isn't nil.
+func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
+	if len(f.Box.Deco) == 0 || f.W <= 0 {
+		return
 	}
 	m := f.Metrics
+	s := f.Box.Style
+	var ox, oy float32
+	if sh != nil {
+		ox, oy = sh.dx, sh.dy
+	}
 	for _, d := range f.Box.Deco {
-		th := max(1, round(m.UnderlineThickness))
-		dc := d.Color
-		if d.Underline {
-			y := f.Baseline + float32(math.Floor(float64(m.UnderlinePos+0.5)))
-			pt.p.Rect(f.X+pt.dx, y+pt.dy, f.W, th, zc(dc))
+		col := pt.readable(f.Box, d.Color)
+		if sh != nil {
+			col = sh.c
 		}
-		if d.Overline {
-			pt.p.Rect(f.X+pt.dx, f.Baseline-f.Ascent+pt.dy, f.W, th, zc(dc))
+		th := d.Thickness
+		if th < 0 {
+			th = max(1, round(m.UnderlineThickness))
 		}
-		if d.LineThrough {
-			y := f.Baseline - round(m.StrikePos) - th/2
-			pt.p.Rect(f.X+pt.dx, y+pt.dy, f.W, max(1, round(m.StrikeThickness)), zc(dc))
+		var ys []float32 // tops of the lines
+		if !over {
+			if d.Underline {
+				y := f.Baseline + float32(math.Floor(float64(m.UnderlinePos+0.5)))
+				if l := s.TextUnderlineOffset; !l.IsAuto() {
+					y = f.Baseline + l.Resolve(s.Font.Size)
+				}
+				ys = append(ys, y)
+			}
+			if d.Overline {
+				ys = append(ys, f.Baseline-f.Ascent)
+			}
+		} else if d.LineThrough {
+			if d.Thickness < 0 {
+				th = max(1, round(m.StrikeThickness))
+			}
+			ys = append(ys, f.Baseline-round(m.StrikePos)-th/2)
 		}
+		for _, y := range ys {
+			pt.decoLine(f.X+ox, y+oy, f.W, th, d.Style, col)
+		}
+	}
+}
+
+// decoLine draws one decoration line from x, y (its top), w long and th
+// thick, in a style.
+func (pt *painter) decoLine(x, y, w, th float32, st string, c style.Color) {
+	X, Y := x+pt.dx, y+pt.dy
+	col := zc(c)
+	switch st {
+	case "double":
+		pt.p.Rect(X, Y, w, th, col)
+		pt.p.Rect(X, Y+2*th, w, th, col)
+	case "dotted", "dashed":
+		on, period := th, 2*th
+		if st == "dashed" {
+			on, period = 3*th, 5*th
+		}
+		// In step with the page, so neighbouring fragments' dashes line up.
+		start := float32(math.Floor(float64(x/period))) * period
+		for at := start; at < x+w; at += period {
+			a, b := max(at, x), min(at+on, x+w)
+			if b <= a {
+				continue
+			}
+			if st == "dotted" && b-a >= th*0.99 {
+				r := th / 2
+				pt.p.Box(a+pt.dx, Y, th, th, zp.BoxStyle{Fill: col, Radius: [4]float32{r, r, r, r}})
+				continue
+			}
+			pt.p.Rect(a+pt.dx, Y, b-a, th, col)
+		}
+	case "wavy":
+		// A zigzag (its round joins smooth it), a wave per 6 thicknesses.
+		amp := max(1.5*th, 1)
+		step := 2 * amp
+		start := float32(math.Floor(float64(x/(2*step)))) * 2 * step
+		var pts []float32
+		up := true
+		for at := start; at <= x+w+step; at += step {
+			yy := Y + th/2 + amp/2
+			if up {
+				yy = Y + th/2 - amp/2
+			}
+			pts = append(pts, at+pt.dx, yy)
+			up = !up
+		}
+		pt.p.Clip(X, Y-amp-th, w, 2*amp+3*th, 0, func() {
+			pt.p.Polyline(pts, th, col)
+		})
+	default:
+		pt.p.Rect(X, Y, w, th, col)
 	}
 }
 
@@ -711,13 +836,21 @@ func (pt *painter) replaced(b *Box) {
 		return
 	}
 	r := b.Replaced
-	x, y = x+pt.dx, y+pt.dy
-	if r.URL != "" && pt.images != nil {
-		if img := pt.images(r.URL); img != nil {
-			pt.p.Image(img, x, y, w, h)
-		}
+	if r.Failed {
+		pt.alt(b, x, y, w, h)
 		return
 	}
+	if r.URL != "" && pt.images != nil {
+		if nw, _, _ := pt.images.Natural(r.URL); nw < 0 {
+			pt.alt(b, x, y, w, h) // it failed, and its size didn't depend on it
+			return
+		}
+	}
+	if r.URL != "" && pt.images != nil {
+		pt.image(b, r.URL, x, y, w, h)
+		return
+	}
+	x, y = x+pt.dx, y+pt.dy
 	s := b.Style
 	switch r.Control {
 	case "checkbox", "radio":
@@ -826,8 +959,30 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 		x1, y1 := max(r[0]+r[2], x+w), max(r[1]+r[3], y+h)
 		out[n] = [4]float32{x0, y0, x1 - x0, y1 - y0}
 	}
+	// Transformed boxes' rectangles are the boxes round them as they're
+	// drawn (as getBoundingClientRect's are).
+	xf := icon.Identity
+	plain := true
+	add0 := add
+	add = func(n *dom.Node, x, y, w, h float32) {
+		if !plain {
+			x0, y0 := math.Inf(1), math.Inf(1)
+			x1, y1 := math.Inf(-1), math.Inf(-1)
+			for _, p := range [4][2]float32{{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}} {
+				q := xf.Apply(icon.Point{X: float64(p[0]), Y: float64(p[1])})
+				x0, y0, x1, y1 = math.Min(x0, q.X), math.Min(y0, q.Y), math.Max(x1, q.X), math.Max(y1, q.Y)
+			}
+			x, y, w, h = float32(x0), float32(y0), float32(x1-x0), float32(y1-y0)
+		}
+		add0(n, x, y, w, h)
+	}
 	var walk func(b *Box)
 	walk = func(b *Box) {
+		if m, _, ok := transformOf(b); ok {
+			saved, savedPlain := xf, plain
+			xf, plain = xf.Mul(m), false
+			defer func() { xf, plain = saved, savedPlain }()
+		}
 		if (b.Kind == Block || b.Kind == Atomic) && b.Pseudo == "" && b.Node != nil && !b.Anonymous {
 			add(b.Node, b.X, b.Y, b.W, b.H)
 		}
@@ -864,4 +1019,86 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 		walk(pg.Root)
 	}
 	return out
+}
+
+// image draws an image element's picture in its content box x, y, w, h
+// (in the document), fitted as object-fit and object-position say and
+// clipped to the box's rounded content edge.
+func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
+	nw, nh, ok := pt.images.Natural(url)
+	if !ok {
+		return
+	}
+	s := b.Style
+	dx, dy, dw, dh := x, y, w, h
+	if nw > 0 && nh > 0 {
+		fit := s.ObjectFit
+		if fit == "scale-down" {
+			if nw <= w && nh <= h {
+				fit = "none"
+			} else {
+				fit = "contain"
+			}
+		}
+		switch fit {
+		case "contain", "cover":
+			k := min(w/nw, h/nh)
+			if fit == "cover" {
+				k = max(w/nw, h/nh)
+			}
+			dw, dh = nw*k, nh*k
+		case "none":
+			dw, dh = nw, nh
+		}
+		px, py := s.ObjectPosition[0], s.ObjectPosition[1]
+		if px.IsAuto() && py.IsAuto() || px == (style.Length{}) && py == (style.Length{}) {
+			px, py = style.Pct(50), style.Pct(50)
+		}
+		dx, dy = x+px.Resolve(w-dw), y+py.Resolve(h-dh)
+	}
+	dr := pt.dev(dx, dy, dw, dh)
+	img := pt.images.Pixels(url, int(math.Ceil(float64(dr.W))), int(math.Ceil(float64(dr.H))))
+	src := canvasx.Source(img)
+	if src == nil {
+		return
+	}
+	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
+	k := pt.t.Scale
+	l := pt.t.List
+	fits := dx >= x-0.01 && dy >= y-0.01 && dx+dw <= x+w+0.01 && dy+dh <= y+h+0.01
+	im := render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity}
+	if fits && dx == x && dy == y && dw == w && dh == h {
+		r := c.radii()
+		im.Radii = render.Radii{r[0] * k, r[1] * k, r[2] * k, r[3] * k}
+		l.AddImage(im)
+		return
+	}
+	if !fits || !c.zero() {
+		l.PushClip(render.Clip{Rect: pt.dev(x, y, w, h), Radius: max(c[0][0], c[1][0], c[2][0], c[3][0]) * k})
+		defer l.PopClip()
+	}
+	l.AddImage(im)
+}
+
+// alt draws a broken image's icon and alt text in its content box.
+func (pt *painter) alt(b *Box, x, y, w, h float32) {
+	s := b.Style
+	X, Y := x+pt.dx, y+pt.dy
+	pt.p.Clip(X, Y, w, h, 0, func() {
+		// The icon: a page with a fold, outlined.
+		ix, iy := X+2, Y+(min(h, altIcon)-12)/2
+		pt.p.Box(ix, iy, 11, 12, zp.BoxStyle{Fill: zp.RGB(255, 255, 255), Border: zp.RGB(150, 150, 150), BorderWidth: 1})
+		pt.p.Rect(ix+3, iy+7, 5, 2, zp.RGB(110, 170, 90))
+		alt := altText(b)
+		if alt == "" {
+			return
+		}
+		fam := "sans-serif"
+		if len(s.Font.Families) > 0 {
+			fam = fontStyle(s.Font).Family
+		}
+		st := zp.TextStyle{Color: zc(s.Color), Font: fam, Size: s.Font.Size, Bold: s.Font.Weight >= 600}
+		_, th := pt.p.MeasureText(alt, st)
+		pt.p.Text(X+altIcon, Y+(h-th)/2, alt, st)
+	})
 }

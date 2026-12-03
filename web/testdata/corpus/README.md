@@ -9,7 +9,10 @@ lists), and more flexbox, grid and tables, written as a conformance suite:
 small cases whose boxes we expect to match Chrome's (flex-basis, wrapping,
 align-content, order, auto margins; grid areas, named lines, auto-fill,
 minmax, auto placement; table widths, fixed layout, collapsed borders,
-vertical-align, captions, spans, anonymous and inline tables). The
+vertical-align, captions, spans, anonymous and inline tables), and more
+painting (background layers, repeats and clips, gradients of each kind,
+rounded and styled borders, shadows, filters, transforms, clip-path, text
+decoration styles and shadows, object-fit). The
 layout package's Go tests check many of the same cases without Chrome.
 
 `scripts/webcorpus.sh` renders them, and snapshots of a few real sites,

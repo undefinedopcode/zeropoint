@@ -53,6 +53,11 @@ func scrollBench(app *zp.App, page web.Engine, d time.Duration, px float32) {
 	f1, p1 := frames()
 	cpu1 := treeCPU()
 	rss, pss, procs := treeMem()
+	if pt, ok := page.(interface{ PaintTime() time.Duration }); ok && p1 > 0 {
+		done := make(chan time.Duration)
+		app.Post(func() { done <- pt.PaintTime() })
+		fmt.Printf("paint: %v a frame on average\n", (<-done)/time.Duration(p1))
+	}
 	fmt.Printf("scroll %.1fs: page frames %.1f/s, drawn %.1f/s, CPU %.0f%% of a core (all processes), RSS %d MB, PSS %d MB in %d processes\n",
 		el, float64(f1-f0)/el, float64(p1-p0)/el, 100*(cpu1-cpu0)/el, rss>>20, pss>>20, procs)
 }

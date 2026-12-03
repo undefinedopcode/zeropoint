@@ -1,0 +1,574 @@
+package style
+
+import (
+	"math"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// Painting values parsed for painting: gradients, transforms, filters
+// and clip-path, with their lengths in px (percentages kept, for the box
+// they're of).
+
+// Gradient is a parsed gradient image.
+type Gradient struct {
+	Kind      string // linear radial conic
+	Repeating bool
+	// Linear: the angle (radians, 0 up, clockwise), or with Corner a
+	// side or corner ("to right": {1, 0}; "to top left": {-1, -1}).
+	Angle  float64
+	Corner [2]int
+	// Radial: a circle or an ellipse, sized by a keyword
+	// (closest-side, closest-corner, farthest-side, farthest-corner) or
+	// by RX, RY; centred at PosX, PosY. Conic: from Angle round PosX,
+	// PosY.
+	Circle     bool
+	Size       string
+	RX, RY     Length
+	PosX, PosY Length
+	Stops      []Stop
+}
+
+// Stop is a colour stop: a colour and maybe where it is (along the
+// gradient line; for conic gradients a percentage of a turn), or a
+// colour hint (Hint: where the midpoint between two stops is).
+type Stop struct {
+	Color  Color
+	Pos    Length
+	HasPos bool
+	Hint   bool
+}
+
+// gradient parses a gradient function's tokens.
+func (c *computer) gradient(v []css.Token) *Gradient {
+	if len(v) == 0 || v[0].Kind != css.Function {
+		return nil
+	}
+	name := strings.ToLower(v[0].Value)
+	name = strings.TrimPrefix(name, "-webkit-")
+	g := &Gradient{PosX: Pct(50), PosY: Pct(50), Size: "farthest-corner"}
+	if strings.HasPrefix(name, "repeating-") {
+		g.Repeating, name = true, strings.TrimPrefix(name, "repeating-")
+	}
+	switch name {
+	case "linear-gradient":
+		g.Kind, g.Angle = "linear", math.Pi
+	case "radial-gradient":
+		g.Kind = "radial"
+	case "conic-gradient":
+		g.Kind = "conic"
+	default:
+		return nil
+	}
+	inner, _ := css.Block(v, 0)
+	parts := css.SplitTop(inner, css.Comma)
+	if len(parts) == 0 {
+		return nil
+	}
+	first := words(css.TrimWS(parts[0]))
+	if c.gradientShape(g, first, v[0].Value) {
+		parts = parts[1:]
+	}
+	for _, p := range parts {
+		ws := words(css.TrimWS(p))
+		if len(ws) == 0 {
+			return nil
+		}
+		// A hint: a lone position.
+		if len(ws) == 1 {
+			if l, ok := c.stopPos(ws[0], g.Kind); ok {
+				g.Stops = append(g.Stops, Stop{Pos: l, HasPos: true, Hint: true})
+				continue
+			}
+		}
+		var col Color
+		var poss []Length
+		found := false
+		for _, w := range ws {
+			if l, ok := c.stopPos(w, g.Kind); ok {
+				poss = append(poss, l)
+				continue
+			}
+			cl, ok := parseColor(w, c.cc)
+			if !ok || found {
+				return nil
+			}
+			col, found = cl, true
+		}
+		if !found || len(poss) > 2 {
+			return nil
+		}
+		if len(poss) == 0 {
+			g.Stops = append(g.Stops, Stop{Color: col})
+		}
+		for _, l := range poss {
+			g.Stops = append(g.Stops, Stop{Color: col, Pos: l, HasPos: true})
+		}
+	}
+	colors := 0
+	for _, s := range g.Stops {
+		if !s.Hint {
+			colors++
+		}
+	}
+	if colors < 1 {
+		return nil
+	}
+	return g
+}
+
+// stopPos reads a colour stop's position: a length or percentage (or for
+// conic gradients an angle, as a percentage of a turn).
+func (c *computer) stopPos(w []css.Token, kind string) (Length, bool) {
+	if kind == "conic" && len(w) == 1 {
+		if a, ok := parseAngle(w[0]); ok && w[0].Kind == css.Dimension {
+			return Pct(float32(a / 360 * 100)), true
+		}
+	}
+	return c.u.parseLength(w, allowPct|allowNeg)
+}
+
+// gradientShape reads a gradient's first argument when it isn't a colour
+// stop: its direction, or shape and position. fn is the function's name
+// as written (-webkit- gradients' angles go the other way).
+func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool {
+	if len(ws) == 0 {
+		return false
+	}
+	legacy := strings.HasPrefix(strings.ToLower(fn), "-webkit-")
+	switch g.Kind {
+	case "linear":
+		if len(ws) == 1 && len(ws[0]) == 1 {
+			if a, ok := parseAngle(ws[0][0]); ok {
+				if legacy {
+					a = 90 - a
+				}
+				g.Angle = a * math.Pi / 180
+				return true
+			}
+		}
+		i := 0
+		if ws[0][0].IsIdent("to") {
+			i = 1
+		} else if !legacy {
+			return false
+		}
+		var dx, dy int
+		for _, w := range ws[i:] {
+			if len(w) != 1 || w[0].Kind != css.Ident {
+				return false
+			}
+			switch strings.ToLower(w[0].Value) {
+			case "left":
+				dx = -1
+			case "right":
+				dx = 1
+			case "top":
+				dy = -1
+			case "bottom":
+				dy = 1
+			default:
+				return false
+			}
+		}
+		if legacy { // -webkit-linear-gradient(left, ...) starts there
+			dx, dy = -dx, -dy
+		}
+		if dx == 0 && dy == 0 {
+			return false
+		}
+		g.Corner = [2]int{dx, dy}
+		return true
+	case "conic":
+		ok := false
+		for i := 0; i < len(ws); i++ {
+			switch {
+			case ws[i][0].IsIdent("from") && i+1 < len(ws) && len(ws[i+1]) == 1:
+				a, good := parseAngle(ws[i+1][0])
+				if !good {
+					return false
+				}
+				g.Angle, ok = a*math.Pi/180, true
+				i++
+			case ws[i][0].IsIdent("at"):
+				x, y, good := c.position(joinWords(ws[i+1:]))
+				if !good {
+					return false
+				}
+				g.PosX, g.PosY, ok = x, y, true
+				i = len(ws)
+			default:
+				return false
+			}
+		}
+		return ok
+	}
+	// Radial: [shape || size] [at position].
+	ok := false
+	explicit := 0
+	for i := 0; i < len(ws); i++ {
+		w := ws[i]
+		if len(w) == 1 && w[0].Kind == css.Ident {
+			switch k := strings.ToLower(w[0].Value); k {
+			case "circle":
+				g.Circle, ok = true, true
+				continue
+			case "ellipse":
+				ok = true
+				continue
+			case "closest-side", "closest-corner", "farthest-side", "farthest-corner", "contain", "cover":
+				switch k {
+				case "contain":
+					k = "closest-side"
+				case "cover":
+					k = "farthest-corner"
+				}
+				g.Size, ok = k, true
+				continue
+			case "at":
+				x, y, good := c.position(joinWords(ws[i+1:]))
+				if !good {
+					return false
+				}
+				g.PosX, g.PosY = x, y
+				return true
+			}
+		}
+		l, good := c.u.parseLength(w, allowPct)
+		if !good {
+			if legacy && i == 0 {
+				// -webkit-radial-gradient(position, shape size, ...).
+				x, y, good := c.position(w)
+				if good {
+					g.PosX, g.PosY, ok = x, y, true
+					continue
+				}
+			}
+			return false
+		}
+		if explicit == 0 {
+			g.RX, g.RY = l, l
+		} else {
+			g.RY = l
+		}
+		explicit++
+		g.Size, ok = "", true
+	}
+	if explicit == 1 && !g.Circle {
+		g.Circle = true
+	}
+	return ok
+}
+
+func joinWords(ws [][]css.Token) []css.Token {
+	return join(ws)
+}
+
+// TransformFn is one transform function, with its arguments: lengths
+// (translations, which may be percentages of the box) and numbers
+// (angles in radians, scales, a matrix's six values).
+type TransformFn struct {
+	Name string // matrix translate scale rotate skew (2D)
+	L    [2]Length
+	N    [6]float64
+}
+
+// transforms parses transform's functions (nil for none, or any it
+// doesn't know: a 3D one, say).
+func (c *computer) transforms(v []css.Token) []TransformFn {
+	if len(v) == 0 || kw(v) == "none" {
+		return nil
+	}
+	var out []TransformFn
+	for _, w := range words(css.TrimWS(v)) {
+		if w[0].Kind != css.Function {
+			return nil
+		}
+		inner, _ := css.Block(w, 0)
+		args := css.SplitTop(inner, css.Comma)
+		for i := range args {
+			args[i] = css.TrimWS(args[i])
+		}
+		num := func(i int, def float64) (float64, bool) {
+			if i >= len(args) {
+				return def, true
+			}
+			if len(args[i]) == 1 && args[i][0].Kind == css.Percentage {
+				return args[i][0].Num / 100, true
+			}
+			return c.u.parseNumber(args[i])
+		}
+		ang := func(i int) (float64, bool) {
+			if i >= len(args) {
+				return 0, true
+			}
+			if len(args[i]) != 1 {
+				return 0, false
+			}
+			a, ok := parseAngle(args[i][0])
+			return a * math.Pi / 180, ok
+		}
+		ln := func(i int) (Length, bool) {
+			if i >= len(args) {
+				return Px(0), true
+			}
+			return c.u.parseLength(args[i], allowPct|allowNeg)
+		}
+		f := TransformFn{}
+		ok := true
+		switch name := strings.ToLower(w[0].Value); name {
+		case "translate", "translatex", "translatey", "translate3d":
+			f.Name = "translate"
+			var a, b Length
+			var ok1, ok2 bool
+			switch name {
+			case "translatey":
+				a, ok1 = Px(0), true
+				b, ok2 = ln(0)
+			default:
+				a, ok1 = ln(0)
+				b, ok2 = ln(1)
+				if name == "translatex" {
+					b = Px(0)
+				}
+			}
+			f.L, ok = [2]Length{a, b}, ok1 && ok2
+		case "scale", "scalex", "scaley", "scale3d":
+			f.Name = "scale"
+			x, ok1 := num(0, 1)
+			y, ok2 := num(1, x)
+			switch name {
+			case "scalex":
+				y = 1
+			case "scaley":
+				x, y = 1, x
+			}
+			f.N[0], f.N[1], ok = x, y, ok1 && ok2
+		case "rotate", "rotatez":
+			f.Name = "rotate"
+			f.N[0], ok = ang(0)
+		case "skew", "skewx", "skewy":
+			f.Name = "skew"
+			x, ok1 := ang(0)
+			y, ok2 := ang(1)
+			switch name {
+			case "skewx":
+				y = 0
+			case "skewy":
+				x, y = 0, x
+			}
+			f.N[0], f.N[1], ok = x, y, ok1 && ok2
+		case "matrix":
+			f.Name = "matrix"
+			if len(args) != 6 {
+				return nil
+			}
+			for i := range 6 {
+				f.N[i], ok = num(i, 0)
+				if !ok {
+					break
+				}
+			}
+		case "translatez", "perspective":
+			continue // nothing in 2D
+		default:
+			return nil
+		}
+		if !ok {
+			return nil
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// FilterFn is one filter function: an amount (1: as it is, for the
+// colour ones), a blur in px, or a drop shadow.
+type FilterFn struct {
+	Name   string // brightness contrast grayscale invert opacity saturate sepia hue-rotate blur drop-shadow
+	Amount float64
+	Shadow Shadow
+}
+
+func (c *computer) filters(v []css.Token) []FilterFn {
+	if len(v) == 0 || kw(v) == "none" {
+		return nil
+	}
+	var out []FilterFn
+	for _, w := range words(css.TrimWS(v)) {
+		if w[0].Kind != css.Function {
+			return nil // url() filters: none
+		}
+		inner, _ := css.Block(w, 0)
+		inner = css.TrimWS(inner)
+		f := FilterFn{Name: strings.ToLower(w[0].Value), Amount: 1}
+		switch f.Name {
+		case "brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia":
+			if len(inner) == 1 && inner[0].Kind == css.Percentage {
+				f.Amount = inner[0].Num / 100
+			} else if len(inner) > 0 {
+				n, ok := c.u.parseNumber(inner)
+				if !ok {
+					return nil
+				}
+				f.Amount = n
+			}
+		case "hue-rotate":
+			f.Amount = 0
+			if len(inner) == 1 {
+				a, ok := parseAngle(inner[0])
+				if !ok {
+					return nil
+				}
+				f.Amount = a * math.Pi / 180
+			}
+		case "blur":
+			f.Amount = 0
+			if len(inner) > 0 {
+				l, ok := c.u.parseLength(inner, 0)
+				if !ok {
+					return nil
+				}
+				f.Amount = float64(l.Resolve(0))
+			}
+		case "drop-shadow":
+			sh, ok := c.shadows(inner, false)
+			if !ok || len(sh) != 1 {
+				return nil
+			}
+			f.Shadow = sh[0]
+		default:
+			return nil
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// ClipInset is clip-path: inset(): each side's inset and the corners'
+// radii, of the border box.
+type ClipInset struct {
+	Inset  [4]Length
+	Radius [4][2]Length
+}
+
+func (c *computer) clipInset(v []css.Token) *ClipInset {
+	ws := words(css.TrimWS(v))
+	if len(ws) == 0 || ws[0][0].Kind != css.Function {
+		return nil
+	}
+	name := strings.ToLower(ws[0][0].Value)
+	if name != "inset" {
+		return nil
+	}
+	inner, _ := css.Block(ws[0], 0)
+	parts := words(css.TrimWS(inner))
+	var ins []Length
+	var rad [][]css.Token
+	for i, p := range parts {
+		if p[0].IsIdent("round") {
+			rad = parts[i+1:]
+			break
+		}
+		l, ok := c.u.parseLength(p, allowPct|allowNeg)
+		if !ok {
+			return nil
+		}
+		ins = append(ins, l)
+	}
+	if len(ins) == 0 || len(ins) > 4 {
+		return nil
+	}
+	ci := &ClipInset{}
+	switch len(ins) {
+	case 1:
+		ci.Inset = [4]Length{ins[0], ins[0], ins[0], ins[0]}
+	case 2:
+		ci.Inset = [4]Length{ins[0], ins[1], ins[0], ins[1]}
+	case 3:
+		ci.Inset = [4]Length{ins[0], ins[1], ins[2], ins[1]}
+	case 4:
+		ci.Inset = [4]Length{ins[0], ins[1], ins[2], ins[3]}
+	}
+	if len(rad) > 0 {
+		var rs []Length
+		for _, p := range rad {
+			if p[0].Is('/') {
+				break // elliptical radii: the horizontal ones for both
+			}
+			l, ok := c.u.parseLength(p, allowPct)
+			if !ok {
+				return nil
+			}
+			rs = append(rs, l)
+		}
+		var four [4]Length
+		switch len(rs) {
+		case 1:
+			four = [4]Length{rs[0], rs[0], rs[0], rs[0]}
+		case 2:
+			four = [4]Length{rs[0], rs[1], rs[0], rs[1]}
+		case 3:
+			four = [4]Length{rs[0], rs[1], rs[2], rs[1]}
+		case 4:
+			four = [4]Length{rs[0], rs[1], rs[2], rs[3]}
+		default:
+			return nil
+		}
+		for i := range 4 {
+			ci.Radius[i] = [2]Length{four[i], four[i]}
+		}
+	}
+	return ci
+}
+
+// paintValues parses the painting effects kept as tokens.
+func (c *computer) paintValues() {
+	s := c.s
+	s.Transforms = c.transforms(s.Transform)
+	// translate, rotate and scale come before transform.
+	if len(s.Translate) > 0 && kw(s.Translate) != "none" {
+		if f := c.transforms(append(css.Tokenize("translate("), append(commas(s.Translate), css.Token{Kind: css.RParen})...)); f != nil {
+			s.Transforms = append(f, s.Transforms...)
+		}
+	}
+	if len(s.Rotate) > 0 && kw(s.Rotate) != "none" {
+		if f := c.transforms(append(css.Tokenize("rotate("), append(s.Rotate, css.Token{Kind: css.RParen})...)); f != nil {
+			s.Transforms = append(f, s.Transforms...)
+		}
+	}
+	if len(s.Scale) > 0 && kw(s.Scale) != "none" {
+		if f := c.transforms(append(css.Tokenize("scale("), append(commas(s.Scale), css.Token{Kind: css.RParen})...)); f != nil {
+			s.Transforms = append(f, s.Transforms...)
+		}
+	}
+	s.Filters = c.filters(s.Filter)
+	s.ClipInset = nil
+	if len(s.ClipPath) > 0 {
+		s.ClipInset = c.clipInset(s.ClipPath)
+	}
+	s.TransformOriginX, s.TransformOriginY = Pct(50), Pct(50)
+	if len(s.TransformOrigin) > 0 {
+		ws := words(css.TrimWS(s.TransformOrigin))
+		if len(ws) > 2 {
+			ws = ws[:2] // the z offset doesn't matter in 2D
+		}
+		if x, y, ok := c.position(join(ws)); ok {
+			s.TransformOriginX, s.TransformOriginY = x, y
+		}
+	}
+}
+
+// commas puts commas between a value's words: "10px 20px" as
+// translate()'s arguments.
+func commas(v []css.Token) []css.Token {
+	var out []css.Token
+	for i, w := range words(css.TrimWS(v)) {
+		if i > 0 {
+			out = append(out, css.Token{Kind: css.Comma})
+		}
+		out = append(out, w...)
+	}
+	return out
+}

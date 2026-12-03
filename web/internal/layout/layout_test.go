@@ -32,7 +32,7 @@ func lay(t testing.TB, src string, w float32, images ...map[string][2]int) (*Pag
 	if len(images) > 0 {
 		l.Images = func(u string) (int, int, bool) {
 			s, ok := images[0][u]
-			return s[0], s[1], ok
+			return s[0], s[1], ok && s[0] >= 0 // a negative width: it failed
 		}
 	}
 	return l.Run(root, w, 600), doc

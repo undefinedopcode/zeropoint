@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Painting, more</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.row { display: flex; flex-wrap: wrap; gap: 14px; }
+.row > div { width: 110px; height: 70px; font-size: 11px; display: flex; align-items: center; justify-content: center; text-align: center; }
+
+/* backgrounds */
+.layers { background: url(img/pattern.svg) no-repeat 10px 10px / 24px, linear-gradient(#fd8, #f80); }
+.pos { background: #eef url(img/checker.png) no-repeat right 8px bottom 4px / 30px; }
+.round { background: url(img/pattern.svg) round; background-size: 30px; }
+.space { background: url(img/pattern.svg) space; background-size: 30px; }
+.clipc { background: #6ad content-box; padding: 10px; border: 4px dashed #369; }
+.clipp { background: #6ad padding-box; padding: 6px; border: 6px solid rgba(0,0,0,.25); }
+.svgbg { background: url(img/pattern.svg) center / contain no-repeat #eee; }
+.gif { background: url(img/blink.gif) 0 0 / 24px; }
+
+/* gradients */
+.rep { background: repeating-linear-gradient(45deg, #333 0 6px, #fc0 6px 12px); color: #fff; }
+.conic { background: conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); border-radius: 50%; }
+.rad2 { background: radial-gradient(ellipse closest-side at 30% 40%, #fff, #c06 60%, #303); color: #fff; }
+.rad3 { background: radial-gradient(circle 20px at 70% 50%, #0c9 50%, transparent 52%), #234; }
+.hint { background: linear-gradient(to right, #00f, 20%, #f00); }
+.multi { background: linear-gradient(to bottom right, #fff 25%, #39f 25% 50%, #f93 50% 75%, #333 75%); }
+.repr { background: repeating-radial-gradient(circle at center, #9c6 0 5px, #fff 5px 10px); }
+.wk { background: -webkit-linear-gradient(left, #c3f, #3cf); }
+
+/* borders */
+.rdash { border: 3px dashed #c33; border-radius: 18px; }
+.rdot { border: 4px dotted #36c; border-radius: 50%; }
+.rmix { border-width: 6px; border-style: solid; border-color: #e33 #3a3 #33e #fa0; border-radius: 20px 4px; }
+.groove { border: 8px groove #69c; } .ridge { border: 8px ridge #c96; }
+.inset { border: 6px inset #999; background: #eee; } .outset { border: 6px outset #999; background: #eee; }
+.ell { border: 5px solid #a5c; border-radius: 55px / 35px; }
+.dbl { border: 9px double #333; border-radius: 16px; }
+.half { border: 4px solid #333; border-top-color: transparent; border-radius: 50%; }
+
+/* shadows and effects */
+.sp { background: #fff; box-shadow: 0 0 0 6px #c9f, 0 8px 16px -4px rgba(0,0,0,.5); border-radius: 10px; }
+.ins2 { background: #fff; box-shadow: inset 6px 6px 0 #fc6, inset -2px -2px 8px #369; border-radius: 12px; }
+.nest { background: #c33; opacity: .5; } .nest > span { background: #33c; opacity: .5; padding: 10px; color: #fff; }
+.blur { background: #36c; filter: blur(3px); color: #fff; }
+.orig { background: #6c9; transform: rotate(15deg); transform-origin: top left; }
+.clip { background: linear-gradient(#f66, #66f); clip-path: inset(10px 20px round 10px); }
+.sat { background: linear-gradient(to right, red, blue); filter: saturate(.3); }
+.trc { background: #fc6; translate: 10px 5px; }
+</style></head><body>
+<h1>Painting, more</h1>
+<h2>Backgrounds</h2>
+<div class="row">
+<div class="layers">layers</div><div class="pos">right 8px bottom 4px</div><div class="round">round</div><div class="space">space</div>
+<div class="clipc">content-box</div><div class="clipp">padding-box</div><div class="svgbg">svg contain</div><div class="gif">gif</div>
+</div>
+<h2>Gradients</h2>
+<div class="row">
+<div class="rep">repeating</div><div class="conic">conic</div><div class="rad2">ellipse closest-side</div><div class="rad3">circle 20px</div>
+<div class="hint">hint 20%</div><div class="multi">hard stops</div><div class="repr">repeating radial</div><div class="wk">-webkit-</div>
+</div>
+<h2>Borders</h2>
+<div class="row">
+<div class="rdash">dashed round</div><div class="rdot">dotted ellipse</div><div class="rmix">mixed colours</div><div class="groove">groove</div>
+<div class="ridge">ridge</div><div class="inset">inset</div><div class="outset">outset</div><div class="ell">55px / 35px</div>
+<div class="dbl">double round</div><div class="half">spinner</div>
+</div>
+<h2>Shadows and effects</h2>
+<div class="row">
+<div class="sp">spread ring</div><div class="ins2">two insets</div><div class="nest"><span>nested opacity</span></div><div class="blur">blur 3px</div>
+<div class="orig">origin top left</div><div class="clip">clip-path inset</div><div class="sat">saturate .3</div><div class="trc">translate</div>
+</div>
+<h2>Text</h2>
+<p style="font-size:18px">
+<span style="text-decoration: underline wavy #c33">wavy</span>,
+<span style="text-decoration: underline dotted #36c 2px">dotted 2px</span>,
+<span style="text-decoration: underline dashed">dashed</span>,
+<span style="text-decoration: underline double #393">double</span>,
+<span style="text-decoration: underline 3px #fa0; text-underline-offset: 5px">offset 5px</span>,
+<span style="text-decoration: overline line-through #909">over and through</span>,
+<span style="text-shadow: 1px 1px 0 #fc0, -1px -1px 0 #0cf; font-weight: bold">two shadows</span>,
+<span style="text-shadow: 0 0 6px #f0f; color: #fff; background: #333; padding: 0 4px">glow</span>
+</p>
+<h2>Images</h2>
+<p>
+<img src="img/checker.png" style="width:80px;height:50px;object-fit:contain;background:#eee" alt="">
+<img src="img/checker.png" style="width:80px;height:50px;object-fit:none;object-position:right top;background:#eee" alt="">
+<img src="img/checker.png" style="width:60px;height:60px;border-radius:50%;object-fit:cover" alt="">
+<img src="img/shapes.svg" style="width:150px" alt="svg large">
+<img src="img/shapes.svg" style="height:20px" alt="svg small">
+<img src="img/blink.gif" alt="gif">
+</p>
+</body></html>

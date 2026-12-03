@@ -830,3 +830,23 @@ func TestNeverPanics(t *testing.T) {
 		t.Fatal("no body")
 	}
 }
+
+func TestMask(t *testing.T) {
+	doc, _ := styled(t, `<style>
+	#a { -webkit-mask: url(a.svg) no-repeat center / 20px; }
+	#b { mask-image: url(b.svg); mask-size: contain; mask-repeat: no-repeat; mask-position: right 2px top; }
+	#c { background: url(c.png); }
+	</style><div id=a></div><div id=b></div><div id=c></div>`, css.Env{Width: 800, Height: 600})
+	a := sel(t, doc, "#a").Style
+	if len(a.Mask) != 1 || !strings.HasSuffix(a.Mask[0].Image.URL, "a.svg") || a.Mask[0].RepeatX != "no-repeat" ||
+		a.Mask[0].SizeW != Px(20) || a.Mask[0].PosX != Pct(50) || a.Mask[0].Origin != "border-box" {
+		t.Errorf("-webkit-mask: %+v", a.Mask)
+	}
+	b := sel(t, doc, "#b").Style
+	if len(b.Mask) != 1 || b.Mask[0].SizeKw != "contain" || b.Mask[0].RepeatY != "no-repeat" || b.Mask[0].PosY.Resolve(100) != 0 || b.Mask[0].PosX.Resolve(100) != 98 {
+		t.Errorf("mask-*: %+v", b.Mask)
+	}
+	if c := sel(t, doc, "#c").Style; len(c.Mask) != 0 || len(c.Background.Layers) != 1 {
+		t.Errorf("background made a mask: %+v %+v", c.Mask, c.Background.Layers)
+	}
+}

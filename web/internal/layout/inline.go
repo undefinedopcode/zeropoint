@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -60,9 +61,31 @@ type lm struct {
 }
 
 func (l *Layout) metrics(s *style.Style) lm {
-	tm := l.Text.Metrics(fontStyle(s.Font))
+	if m, ok := l.lms[s]; ok {
+		return m
+	}
+	tm := l.Text.Metrics(l.font(s))
 	a, d := round(tm.Ascent), round(tm.Descent)
-	return lm{a: a, d: d, normal: a + d + round(tm.Gap), tm: tm}
+	m := lm{a: a, d: d, normal: a + d + round(tm.Gap), tm: tm}
+	if l.lms == nil {
+		l.lms = map[*style.Style]lm{}
+	}
+	l.lms[s] = m
+	return m
+}
+
+// font is a style's font, for the text system (kept: styles are shared,
+// and it's asked for often).
+func (l *Layout) font(s *style.Style) text.Style {
+	if f, ok := l.fonts[s]; ok {
+		return f
+	}
+	f := fontStyle(s.Font)
+	if l.fonts == nil {
+		l.fonts = map[*style.Style]text.Style{}
+	}
+	l.fonts[s] = f
+	return f
 }
 
 func (m lm) lineHeight(s *style.Style) float32 {
@@ -82,7 +105,7 @@ func (l *Layout) measure(s string, st *style.Style) float32 {
 	if s == "" {
 		return 0
 	}
-	b := l.Text.Shape(s, fontStyle(st.Font))
+	b := l.Text.Shape(s, l.font(st))
 	return b.Width
 }
 
@@ -120,6 +143,9 @@ type item struct {
 	aw    float32 // atomic: margin box width for the current pass
 	tab   float32 // a tab stop's width
 	pair  int     // close: its open item
+	// ordered: 1 if line's glyphs are in cluster order (so a range of
+	// runes' glyphs can be found by bisection), 2 if not, 0 not known.
+	ordered uint8
 }
 
 type unitKind uint8
@@ -300,7 +326,7 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, capNext *bool) {
 		any:  s.OverflowWrap == "anywhere" || s.OverflowWrap == "break-word" || s.WordBreak == "break-word",
 	}
 	in.anyMC = s.OverflowWrap == "anywhere"
-	ts := fontStyle(s.Font)
+	ts := l.font(s)
 	str := string(rs)
 	if s.Font.Size > 0 {
 		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
@@ -585,7 +611,7 @@ func (l *Layout) atomics(it *ifc, w float32, minContent bool) {
 			b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
 			b.Baseline, b.LastBaseline = -1, -1
 			if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
-				b.Replaced.Control != "range" && b.Replaced.Control != "color" {
+				b.Replaced.Control != "range" && b.Replaced.Control != "color" || b.Replaced.Failed && altText(b) != "" {
 				// Text controls' baseline is their text's.
 				m := l.metrics(b.Style)
 				lh := m.lineHeight(b.Style)
@@ -905,15 +931,37 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				run += d
 				w += in.nat[i] + d
 			}
-			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, Ascent: in.m.a, Metrics: in.m.tm,
-				Text: string(it.runes[p.a:p.b])}
+			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, Ascent: in.m.a, Metrics: in.m.tm}
 			f.H = in.m.a + in.m.d
-			if in.line != nil {
+			// Measuring, the text's glyphs aren't needed: it will be laid
+			// out again where it goes.
+			if l.measuring == 0 {
+				f.Text = string(it.runes[p.a:p.b])
+			}
+			if in.line != nil && l.measuring == 0 {
 				x0 := float32(math.MaxFloat32)
 				for i := a; i < b; i++ {
 					x0 = min(x0, in.gx0[i])
 				}
-				for _, g := range in.line.Glyphs {
+				gs := in.line.Glyphs
+				if in.ordered == 0 {
+					in.ordered = 1
+					for i := 1; i < len(gs); i++ {
+						if gs[i].Cluster < gs[i-1].Cluster {
+							in.ordered = 2
+							break
+						}
+					}
+				}
+				if in.ordered == 1 {
+					// Just this range's glyphs (else each line would look
+					// at all of a paragraph's).
+					i := sort.Search(len(gs), func(i int) bool { return gs[i].Cluster >= a })
+					j := i + sort.Search(len(gs)-i, func(k int) bool { return gs[i+k].Cluster >= b })
+					gs = gs[i:j]
+					f.Glyphs = make([]text.Glyph, 0, len(gs))
+				}
+				for _, g := range gs {
 					if g.Cluster < a || g.Cluster >= b {
 						continue
 					}
@@ -1174,7 +1222,7 @@ func hasEdgesV(b *Box) bool {
 // clips them and asks for that (text-overflow: ellipsis).
 func (l *Layout) ellipsize(b *Box, w float32) {
 	s := b.Style
-	if s.TextOverflow != "ellipsis" || s.OverflowX == "visible" {
+	if s.TextOverflow != "ellipsis" || s.OverflowX == "visible" || l.measuring > 0 {
 		return
 	}
 	var dots *text.Line
@@ -1188,7 +1236,7 @@ func (l *Layout) ellipsize(b *Box, w float32) {
 			continue
 		}
 		if dots == nil {
-			blk := l.Text.Shape("…", fontStyle(s.Font))
+			blk := l.Text.Shape("…", l.font(s))
 			if len(blk.Lines) == 0 {
 				return
 			}

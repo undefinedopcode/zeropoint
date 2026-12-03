@@ -278,7 +278,9 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 		return h
 	}
 	c.forced = &[2]float32{w, -1}
+	l.measuring++
 	l.block(c, cw, ch, true, nil, 0, 0)
+	l.measuring--
 	c.forced = nil
 	h := c.H - (c.B[0] + c.B[2] + c.P[0] + c.P[2])
 	l.heights[k] = h

@@ -9,9 +9,16 @@
 // (internal/layout), each item a leaf measured by block layout; tables by
 // CSS 2.1's model: anonymous table parts, the auto and fixed column
 // algorithms, row and column spans, separated and collapsed borders,
-// captions and vertical-align in cells. It paints
-// a page in CSS's order, by stacking context and z-index, with scroll
-// containers clipping and scrolling what's in them.
+// captions and vertical-align in cells. It paints a page in CSS's order,
+// by stacking context and z-index, with scroll containers clipping and
+// scrolling what's in them: backgrounds (colours, images and gradients,
+// sized, positioned and repeated), borders in every style with
+// elliptical corners, box and text shadows, outlines, text decorations;
+// a stacking context's opacity, filters, transforms, clip-path and mask
+// as a layer composited with them. What the GPU can't draw (gradients,
+// non-circular corners, styled borders) is drawn on the CPU and kept
+// between paints. Given a theme, it colours what the page leaves to the
+// browser.
 package layout
 
 import (
@@ -108,6 +115,7 @@ type Deco struct {
 	Underline, Overline, LineThrough bool
 	Color                            style.Color
 	Style                            string
+	Thickness                        float32 // px; < 0: the font's
 }
 
 // Replaced is what a replaced element shows: an image's natural size (0
@@ -124,6 +132,9 @@ type Replaced struct {
 	// Ratio is an aspect ratio without a natural size (an <svg>'s
 	// viewBox): it fills the line's width when nothing sizes it.
 	Ratio float32
+	// Failed: the image couldn't be loaded; its alt text is shown
+	// instead.
+	Failed bool
 }
 
 // BlockLevel says whether the box stacks in block flow.
@@ -153,6 +164,7 @@ func (b *Box) Element() *dom.Node {
 }
 
 // Images answers what the layout needs of images: their natural sizes
+// (a negative width, not ok, for one that couldn't be loaded)
 // (ok false until known).
 type Images func(url string) (w, h int, ok bool)
 
@@ -244,8 +256,7 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 	}
 	if !s.TextDecoration.None() {
 		td := s.TextDecoration
-		deco = append(deco[:len(deco):len(deco)], Deco{Underline: td.Underline, Overline: td.Overline,
-			LineThrough: td.LineThrough, Color: td.Color, Style: td.Style})
+		deco = append(deco[:len(deco):len(deco)], decoOf(td, s.Font.Size))
 	}
 	if rep != nil {
 		return []*Box{box}
@@ -317,8 +328,7 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 	}
 	if !s.TextDecoration.None() {
 		td := s.TextDecoration
-		deco = append(deco[:len(deco):len(deco)], Deco{Underline: td.Underline, Overline: td.Overline,
-			LineThrough: td.LineThrough, Color: td.Color, Style: td.Style})
+		deco = append(deco[:len(deco):len(deco)], decoOf(td, s.Font.Size))
 	}
 	box.Node = n // hit testing finds the element
 	if txt != "" {
@@ -833,3 +843,14 @@ func fontStyle(f style.Font) text.Style {
 }
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }
+
+// decoOf is the decoration a text-decoration gives text, for a font size
+// (what percentage thicknesses are of).
+func decoOf(td style.TextDecoration, size float32) Deco {
+	th := float32(-1)
+	if td.Thickness.Kind == style.Fixed {
+		th = td.Thickness.Resolve(size)
+	}
+	return Deco{Underline: td.Underline, Overline: td.Overline, LineThrough: td.LineThrough,
+		Color: td.Color, Style: td.Style, Thickness: th}
+}

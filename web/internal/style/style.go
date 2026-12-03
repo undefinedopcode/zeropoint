@@ -157,6 +157,16 @@ type Reset struct {
 	ObjectFit      string
 	ObjectPosition [2]Length
 
+	// Painting effects, parsed (nil: none) from the tokens below.
+	// Mask is mask-image's layers (only position, size and repeat are
+	// used; images' alpha masks the element).
+	Mask       []BgLayer
+	Transforms []TransformFn
+	Filters    []FilterFn
+	ClipInset  *ClipInset
+	// TransformOriginX, Y are transform-origin (in the border box).
+	TransformOriginX, TransformOriginY Length
+
 	// Painting effects kept as tokens: later stages parse them.
 	Transform       []css.Token
 	TransformOrigin []css.Token
@@ -266,6 +276,7 @@ func (t TextDecoration) None() bool { return !t.Underline && !t.Overline && !t.L
 type Image struct {
 	URL      string
 	Gradient []css.Token
+	Grad     *Gradient // parsed (nil if it couldn't be)
 }
 
 // Background is the background properties.

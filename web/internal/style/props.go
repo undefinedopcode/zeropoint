@@ -134,7 +134,7 @@ func (c *computer) image(v []css.Token) (*Image, bool) {
 				}
 			}
 		case strings.HasSuffix(t.Value, "gradient"):
-			return &Image{Gradient: append([]css.Token(nil), v[:next]...)}, true
+			return &Image{Gradient: append([]css.Token(nil), v[:next]...), Grad: c.gradient(v[:next])}, true
 		case t.Value == "image-set" || t.Value == "-webkit-image-set":
 			// The first candidate.
 			for _, part := range css.SplitTop(inner, css.Comma) {
@@ -721,23 +721,112 @@ func init() {
 	// Backgrounds.
 	reg("background-color", false, "transparent", colorProp(func(s *Style) *Color { return &s.Background.Color }),
 		field(func(s *Style) *Color { return &s.Background.Color }))
-	reg("background-image", false, "none", func(c *computer, v []css.Token) bool {
-		parts := css.SplitTop(v, css.Comma)
-		layers := c.s.Background.layers(len(parts))
-		for i, p := range parts {
-			im, ok := c.image(p)
-			if !ok {
+	for _, kind := range []struct {
+		pre string
+		get func(*Style) *[]BgLayer
+	}{{"background", func(s *Style) *[]BgLayer { return &s.Background.Layers }}, {"mask", func(s *Style) *[]BgLayer { return &s.Mask }}} {
+		pre, get := kind.pre, kind.get
+		reg(pre+"-image", false, "none", func(c *computer, v []css.Token) bool {
+			parts := css.SplitTop(v, css.Comma)
+			layers := c.s.Background.layers(len(parts))
+			if pre == "mask" {
+				for i := range layers {
+					layers[i].Origin = "border-box"
+				}
+			}
+			for i, p := range parts {
+				im, ok := c.image(p)
+				if !ok {
+					return false
+				}
+				if im == nil {
+					layers[i].Image = Image{}
+				} else {
+					layers[i].Image = *im
+				}
+			}
+			*get(c.s) = trimLayers(layers)
+			return true
+		}, field(get))
+		bgList := func(name string, one func(c *computer, l *BgLayer, v []css.Token) bool) {
+			reg(name, false, bgInitial["background"+strings.TrimPrefix(name, pre)], func(c *computer, v []css.Token) bool {
+				parts := css.SplitTop(v, css.Comma)
+				if len(*get(c.s)) == 0 {
+					return true // no images: nothing to place
+				}
+				// A copy: the slice may be the parent's.
+				ls := append([]BgLayer(nil), *get(c.s)...)
+				for i := range ls {
+					if !one(c, &ls[i], parts[i%len(parts)]) {
+						return false
+					}
+				}
+				*get(c.s) = ls
+				return true
+			}, field(get))
+		}
+		bgList(pre+"-position-x", func(c *computer, l *BgLayer, v []css.Token) bool {
+			p, ok := c.position1(v, "left", "right")
+			l.PosX = p
+			return ok
+		})
+		bgList(pre+"-position-y", func(c *computer, l *BgLayer, v []css.Token) bool {
+			p, ok := c.position1(v, "top", "bottom")
+			l.PosY = p
+			return ok
+		})
+		bgList(pre+"-size", func(c *computer, l *BgLayer, v []css.Token) bool {
+			switch k := kw(v); k {
+			case "cover", "contain":
+				l.SizeKw = k
+				return true
+			}
+			var ls []Length
+			for _, t := range v {
+				if t.Kind == css.Whitespace {
+					continue
+				}
+				x, ok := c.u.parseLength([]css.Token{t}, allowPct|allowAuto)
+				if !ok {
+					return false
+				}
+				ls = append(ls, x)
+			}
+			switch len(ls) {
+			case 1:
+				l.SizeKw, l.SizeW, l.SizeH = "", ls[0], Length{Kind: Auto}
+			case 2:
+				l.SizeKw, l.SizeW, l.SizeH = "", ls[0], ls[1]
+			default:
 				return false
 			}
-			if im == nil {
-				layers[i].Image = Image{}
-			} else {
-				layers[i].Image = *im
+			if ls[0].IsAuto() && l.SizeH.IsAuto() {
+				l.SizeKw = "auto"
 			}
-		}
-		c.s.Background.Layers = trimLayers(layers)
-		return true
-	}, field(func(s *Style) *[]BgLayer { return &s.Background.Layers }))
+			return true
+		})
+		bgList(pre+"-repeat", func(c *computer, l *BgLayer, v []css.Token) bool {
+			var ks []string
+			for _, t := range v {
+				if t.Kind == css.Ident {
+					ks = append(ks, strings.ToLower(t.Value))
+				}
+			}
+			switch {
+			case len(ks) == 1 && ks[0] == "repeat-x":
+				l.RepeatX, l.RepeatY = "repeat", "no-repeat"
+			case len(ks) == 1 && ks[0] == "repeat-y":
+				l.RepeatX, l.RepeatY = "no-repeat", "repeat"
+			case len(ks) == 1:
+				l.RepeatX, l.RepeatY = ks[0], ks[0]
+			case len(ks) == 2:
+				l.RepeatX, l.RepeatY = ks[0], ks[1]
+			default:
+				return false
+			}
+			return true
+		})
+	}
 	bgList := func(name string, one func(c *computer, l *BgLayer, v []css.Token) bool) {
 		reg(name, false, bgInitial[name], func(c *computer, v []css.Token) bool {
 			parts := css.SplitTop(v, css.Comma)
@@ -755,67 +844,6 @@ func init() {
 			return true
 		}, field(func(s *Style) *[]BgLayer { return &s.Background.Layers }))
 	}
-	bgList("background-position-x", func(c *computer, l *BgLayer, v []css.Token) bool {
-		p, ok := c.position1(v, "left", "right")
-		l.PosX = p
-		return ok
-	})
-	bgList("background-position-y", func(c *computer, l *BgLayer, v []css.Token) bool {
-		p, ok := c.position1(v, "top", "bottom")
-		l.PosY = p
-		return ok
-	})
-	bgList("background-size", func(c *computer, l *BgLayer, v []css.Token) bool {
-		switch k := kw(v); k {
-		case "cover", "contain":
-			l.SizeKw = k
-			return true
-		}
-		var ls []Length
-		for _, t := range v {
-			if t.Kind == css.Whitespace {
-				continue
-			}
-			x, ok := c.u.parseLength([]css.Token{t}, allowPct|allowAuto)
-			if !ok {
-				return false
-			}
-			ls = append(ls, x)
-		}
-		switch len(ls) {
-		case 1:
-			l.SizeKw, l.SizeW, l.SizeH = "", ls[0], Length{Kind: Auto}
-		case 2:
-			l.SizeKw, l.SizeW, l.SizeH = "", ls[0], ls[1]
-		default:
-			return false
-		}
-		if ls[0].IsAuto() && l.SizeH.IsAuto() {
-			l.SizeKw = "auto"
-		}
-		return true
-	})
-	bgList("background-repeat", func(c *computer, l *BgLayer, v []css.Token) bool {
-		var ks []string
-		for _, t := range v {
-			if t.Kind == css.Ident {
-				ks = append(ks, strings.ToLower(t.Value))
-			}
-		}
-		switch {
-		case len(ks) == 1 && ks[0] == "repeat-x":
-			l.RepeatX, l.RepeatY = "repeat", "no-repeat"
-		case len(ks) == 1 && ks[0] == "repeat-y":
-			l.RepeatX, l.RepeatY = "no-repeat", "repeat"
-		case len(ks) == 1:
-			l.RepeatX, l.RepeatY = ks[0], ks[0]
-		case len(ks) == 2:
-			l.RepeatX, l.RepeatY = ks[0], ks[1]
-		default:
-			return false
-		}
-		return true
-	})
 	bgList("background-attachment", func(c *computer, l *BgLayer, v []css.Token) bool {
 		l.Attachment = kw(v)
 		return l.Attachment != ""
@@ -1134,7 +1162,8 @@ var bgInitial = map[string]string{
 func (b *Background) layers(n int) []BgLayer {
 	out := make([]BgLayer, n)
 	for i := range out {
-		out[i] = BgLayer{PosX: Pct(0), PosY: Pct(0), SizeKw: "auto", RepeatX: "repeat", RepeatY: "repeat",
+		out[i] = BgLayer{PosX: Pct(0), PosY: Pct(0), SizeKw: "auto", SizeW: Length{Kind: Auto}, SizeH: Length{Kind: Auto},
+			RepeatX: "repeat", RepeatY: "repeat",
 			Attachment: "scroll", Origin: "padding-box", Clip: "border-box"}
 	}
 	return out

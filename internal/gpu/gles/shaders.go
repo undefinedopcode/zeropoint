@@ -292,14 +292,18 @@ layout(location = 2) in vec4 aClip;
 layout(location = 3) in vec4 aParams; // opacity, clip radius, used w, used h
 layout(location = 4) in vec4 aSrc;    // the window region the texture holds
 
-out vec2 vPos;
+// uXform maps where it's drawn to the window: rows (a, c, e), (b, d, f).
+uniform vec3 uXformX, uXformY;
+
+out vec2 vPos, vWin;
 flat out vec4 vRect, vRadii, vClip, vParams, vSrc;
 
 void main() {
 	vec2 p = aRect.xy + corner() * aRect.zw;
 	vPos = p;
+	vWin = vec2(dot(uXformX, vec3(p, 1.0)), dot(uXformY, vec3(p, 1.0)));
 	vRect = aRect; vRadii = aRadii; vClip = aClip; vParams = aParams; vSrc = aSrc;
-	gl_Position = toClip(p);
+	gl_Position = toClip(vWin);
 }
 `
 
@@ -309,15 +313,23 @@ uniform vec2 uTexSize;
 uniform vec2 uTexOrigin; // where the used region starts, in texels
 uniform float uTopDown;  // rows stored top first (uploads), not GL's bottom first (layers)
 uniform vec2 uColor;     // saturation, brightness (1, 1: as it is)
-in vec2 vPos;
+uniform vec2 uRepeat;    // repeat the source rectangle across x, y
+in vec2 vPos, vWin;
 flat in vec4 vRect, vRadii, vClip, vParams, vSrc;
 out vec4 fragColor;
 
 void main() {
 	vec2 local = vPos - vSrc.xy;
+	// The unrepeated coordinate's derivatives pick the mipmap level, so
+	// there's no seam where a repeat wraps.
+	vec2 scale = vParams.zw / vSrc.zw / uTexSize;
+	vec2 gx = dFdx(local) * scale, gy = dFdy(local) * scale;
+	if (uRepeat.x > 0.5) local.x = mod(local.x, vSrc.z);
+	if (uRepeat.y > 0.5) local.y = mod(local.y, vSrc.w);
 	float ly = uTopDown > 0.5 ? local.y : vSrc.w - local.y;
 	vec2 t = vec2(local.x, ly) * vParams.zw / vSrc.zw + uTexOrigin;
-	vec4 c = texture(uImage, t / uTexSize);
+	if (uTopDown < 0.5) { gx.y = -gx.y; gy.y = -gy.y; }
+	vec4 c = textureGrad(uImage, t / uTexSize, gx, gy);
 	if (uColor != vec2(1.0)) {
 		// Linear in the color, so it works on premultiplied pixels.
 		float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -328,7 +340,7 @@ void main() {
 	vec2 p = vPos - vRect.xy - half_;
 	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);
 	float mask = clamp(0.5 - sdRoundBox(p, half_, r), 0.0, 1.0);
-	fragColor = c * vParams.x * mask * clipAlpha(vPos, vClip, vParams.y);
+	fragColor = c * vParams.x * mask * clipAlpha(vWin, vClip, vParams.y);
 }
 `
 

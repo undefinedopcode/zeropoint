@@ -12,8 +12,10 @@
 // documents and app content that should look of a piece with the app;
 // and a real browser engine, for the web as it is. Zero is the first:
 // pages styled by their CSS and laid out in blocks and lines, with floats
-// and positioning (flexbox, grids and tables come next). Basic, its earlier
-// stand-in, shows a page's text, headings and links without styles.
+// and positioning, flexbox, grids and tables, painted with backgrounds,
+// borders, shadows, effects and images (PNG, JPEG, GIF, WebP and SVG).
+// Basic, its earlier stand-in, shows a page's text, headings and links
+// without styles.
 package web
 
 import (

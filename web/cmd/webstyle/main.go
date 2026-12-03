@@ -22,6 +22,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"runtime/pprof"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
 
 // compared are the properties compared, in Chrome's names.
@@ -258,8 +260,20 @@ func compareLayout(doc *dom.Document, docURL *url.URL, els []*dom.Node, theirs m
 	imgs := imageSizes(root)
 	l := &layout.Layout{Text: text.New(1024, nil), Quirks: doc.Quirks, Images: func(u string) (int, int, bool) {
 		sz, ok := imgs[u]
-		return sz[0], sz[1], ok
+		return sz[0], sz[1], ok && sz[0] >= 0
 	}}
+	if p := os.Getenv("WEBSTYLE_PROF"); p != "" {
+		// A CPU profile of laying it out (a few times, for samples).
+		f, err := os.Create(p)
+		if err == nil {
+			pprof.StartCPUProfile(f)
+			for range 3 {
+				l.Run(root, w, h)
+			}
+			pprof.StopCPUProfile()
+			f.Close()
+		}
+	}
 	t1 := time.Now()
 	page := l.Run(root, w, h)
 	t2 := time.Now()
@@ -326,11 +340,20 @@ func imageSizes(root *layout.Box) map[string][2]int {
 		if r := b.Replaced; r != nil && r.URL != "" {
 			if _, ok := out[r.URL]; !ok {
 				if u, err := url.Parse(r.URL); err == nil && u.Scheme == "file" {
-					if f, err := os.Open(u.Path); err == nil {
-						if cfg, _, err := image.DecodeConfig(f); err == nil {
+					out[r.URL] = [2]int{-1, 0} // couldn't be loaded, unless…
+					if data, err := os.ReadFile(u.Path); err == nil {
+						if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
 							out[r.URL] = [2]int{cfg.Width, cfg.Height}
+						} else if d, err := svg.Parse(data); err == nil {
+							w, h, ok := d.Size()
+							if !ok {
+								w, h = 300, 150
+								if r := d.Ratio(); r > 0 {
+									h = w / r
+								}
+							}
+							out[r.URL] = [2]int{int(w + 0.5), int(h + 0.5)}
 						}
-						f.Close()
 					}
 				}
 			}

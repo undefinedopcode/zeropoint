@@ -20,6 +20,11 @@ type Layout struct {
 
 	intrinsic map[*Box][2]float32
 	heights   map[hkey]float32
+	fonts     map[*style.Style]text.Style
+	// measuring > 0: laying out only to measure (in heightAt); what's
+	// laid out will be laid out again, so text's glyphs are left out.
+	measuring int
+	lms       map[*style.Style]lm
 }
 
 // Page is a laid-out document.
@@ -33,12 +38,23 @@ type Page struct {
 	Scroll map[*dom.Node][2]float32
 
 	ranges map[*Box][2]float32
+
+	// Theme, if set, colours what the page leaves to the browser: the
+	// canvas, when nothing gives it a colour, and text in the browser's
+	// default colours, where it wouldn't be readable on what's behind it.
+	Theme *Theme
+
+	// What painting drew on the CPU, kept between paints.
+	cache      map[string]*cached
+	cacheBytes int
+	paints     int
 }
 
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic = map[*Box][2]float32{}
 	l.heights = map[hkey]float32{}
+	l.fonts, l.lms = nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h}
 	if root == nil {
 		return p
@@ -558,10 +574,21 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	r, s := b.Replaced, b.Style
 	nw, nh, ok := r.DefaultW, r.DefaultH, r.DefaultW > 0
-	if r.URL != "" && l.Images != nil {
-		if iw, ih, loaded := l.Images(r.URL); loaded {
+	wSet := s.Width.Kind == style.Fixed && (!s.Width.HasPct() || cbW >= 0)
+	hSet := definite(s.Height, cbH)
+	// An image's natural size is asked for only if it matters: the
+	// engine lays the page out again when it arrives.
+	if r.URL != "" && l.Images != nil && !(wSet && hSet) {
+		iw, ih, loaded := l.Images(r.URL)
+		if loaded {
 			nw, nh, ok = float32(iw), float32(ih), true
 			r.Loaded = true
+		}
+		r.Failed = !loaded && iw < 0
+		if alt := altText(b); r.Failed && alt != "" && b.Node.Is(atom.Img) {
+			// Its alt text, after a broken image icon, as Chrome shows it.
+			nw, nh = altIcon+l.measure(alt, s), max(altIcon, l.metrics(s).lineHeight(s))
+			ok = true
 		}
 	}
 	if r.Control != "" && r.DefaultW == 0 {
@@ -581,8 +608,6 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// Not loaded (yet): the attributes' size if any, else nothing.
 		nw, nh = 0, 0
 	}
-	wSet := s.Width.Kind == style.Fixed && (!s.Width.HasPct() || cbW >= 0)
-	hSet := definite(s.Height, cbH)
 	switch {
 	case wSet && hSet:
 		w, h = contentSize(b, s.Width, cbW, true), contentSize(b, s.Height, cbH, false)
@@ -633,7 +658,7 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 	r, s := b.Replaced, b.Style
 	m := l.metrics(s)
 	lh := m.lineHeight(s)
-	avg := l.Text.Metrics(fontStyle(s.Font)).Zero
+	avg := l.Text.Metrics(l.font(s)).Zero
 	switch r.Control {
 	case "button":
 		return l.measure(r.Label, s), lh
@@ -794,3 +819,15 @@ func extent(b *Box) float32 {
 }
 
 func round(v float32) float32 { return float32(math.Round(float64(v))) }
+
+// altIcon is the size of the icon a broken image shows before its alt
+// text.
+const altIcon = 16
+
+// altText is an image element's alt attribute.
+func altText(b *Box) string {
+	if b.Node == nil {
+		return ""
+	}
+	return b.Node.Attr("alt")
+}

@@ -1,0 +1,922 @@
+package layout
+
+import (
+	"fmt"
+	"math"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/canvasx"
+	"github.com/undefinedopcode/zeropoint/internal/icon"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Box decorations: backgrounds (colours, images, gradients), borders of
+// every style, shadows and outlines. What the renderer draws directly
+// (rectangles, boxes with circular corners and one solid border, shadows,
+// images, tiled) is drawn so; the rest (elliptical corners, styled or
+// mixed borders round corners, gradients) is drawn on the CPU into
+// images, cached on the page between frames.
+
+// PaintImages is how painting gets the images a page shows.
+type PaintImages interface {
+	// Natural is an image's natural size in CSS px (ok false until it's
+	// arrived, or if it has none).
+	Natural(url string) (w, h float32, ok bool) // w < 0: it couldn't be loaded
+	// Pixels is an image's pixels for drawing at about w×h device pixels
+	// (vector images are drawn at that size), nil until they've arrived.
+	Pixels(url string, w, h int) *zp.ImageData
+}
+
+// cached is an image the painter drew, and when it was last used.
+type cached struct {
+	img  *zp.ImageData
+	used int
+	size int
+}
+
+// raster is an image drawn by draw (w×h premultiplied pixels), cached
+// under key.
+func (pt *painter) raster(key string, w, h int, draw func() []byte) *render.ImageSource {
+	pg := pt.pg
+	if pg.cache == nil {
+		pg.cache = map[string]*cached{}
+	}
+	c := pg.cache[key]
+	if c == nil {
+		pix := draw()
+		if pix == nil {
+			return nil
+		}
+		c = &cached{img: zp.NewImageRGBA(w, h, pix), size: len(pix)}
+		pg.cache[key] = c
+		pg.cacheBytes += c.size
+	}
+	c.used = pg.paints
+	return canvasx.Source(c.img)
+}
+
+// trimCache drops cached images not used for a while, or the oldest
+// when there are too many.
+func (pg *Page) trimCache() {
+	for k, c := range pg.cache {
+		if pg.paints-c.used > 120 || pg.cacheBytes > 96<<20 && pg.paints-c.used > 2 {
+			pg.cacheBytes -= c.size
+			delete(pg.cache, k)
+		}
+	}
+}
+
+// dev is a rectangle in the document as device pixels in the target.
+func (pt *painter) dev(x, y, w, h float32) render.Rect {
+	t := pt.t
+	return render.Rect{X: t.X + (x+pt.dx)*t.Scale, Y: t.Y + (y+pt.dy)*t.Scale, W: w * t.Scale, H: h * t.Scale}
+}
+
+// ------------------------------------------------------------- corners --
+
+// corners are a box's corner radii, each horizontal and vertical: top
+// left, top right, bottom right, bottom left.
+type corners [4][2]float32
+
+// cornersOf are b's radii for a w×h border box, scaled down together
+// where adjacent ones would overlap (CSS Backgrounds 3 §5.5).
+func cornersOf(b *Box, w, h float32) corners {
+	var c corners
+	any := false
+	for i := range 4 {
+		r := b.Style.Radius[i]
+		c[i] = [2]float32{max(0, r[0].Resolve(w)), max(0, r[1].Resolve(h))}
+		if c[i][0] <= 0 || c[i][1] <= 0 {
+			c[i] = [2]float32{}
+		} else {
+			any = true
+		}
+	}
+	if !any {
+		return c
+	}
+	f := float32(1)
+	for _, s := range [][3]float32{
+		{c[0][0] + c[1][0], w}, {c[3][0] + c[2][0], w}, // top, bottom
+		{c[0][1] + c[3][1], h}, {c[1][1] + c[2][1], h}, // left, right
+	} {
+		if s[0] > s[1] && s[0] > 0 {
+			f = min(f, s[1]/s[0])
+		}
+	}
+	if f < 1 {
+		for i := range c {
+			c[i][0] *= f
+			c[i][1] *= f
+		}
+	}
+	return c
+}
+
+// inset is the radii of a box inside this one by t, r, b, l.
+func (c corners) inset(t, r, b, l float32) corners {
+	in := [4][2]float32{{l, t}, {r, t}, {r, b}, {l, b}}
+	var out corners
+	for i := range 4 {
+		out[i] = [2]float32{max(0, c[i][0]-in[i][0]), max(0, c[i][1]-in[i][1])}
+		if out[i][0] == 0 || out[i][1] == 0 {
+			out[i] = [2]float32{}
+		}
+	}
+	return out
+}
+
+func (c corners) zero() bool { return c == corners{} }
+
+// ratio is the corners' common width-to-height ratio (0 if they have
+// none, or none are rounded).
+func (c corners) ratio() float32 {
+	q := float32(0)
+	for _, r := range c {
+		if r[0] <= 0 {
+			continue
+		}
+		if rq := r[0] / r[1]; q == 0 {
+			q = rq
+		} else if math.Abs(float64(rq/q-1)) > 0.01 {
+			return 0
+		}
+	}
+	return q
+}
+
+// elliptic draws an image clipped to a rectangle (device px) with
+// elliptical corners c, all q times as wide as tall: squashed q times
+// taller in a layer, where the corners are circular, which is squashed
+// back as it's composited. whole says the image fills the rectangle.
+func (pt *painter) elliptic(im render.Image, clip render.Rect, c corners, q float32, whole bool) {
+	l := pt.t.List
+	k := pt.t.Scale
+	y0 := clip.Y
+	stretch := func(r render.Rect) render.Rect {
+		return render.Rect{X: r.X, Y: y0 + (r.Y-y0)*q, W: r.W, H: r.H * q}
+	}
+	outer := l.Clip()
+	mark := l.Mark()
+	ly := l.BeginLayer(render.Rect{})
+	l.ResetClip(render.Clip{Rect: render.Rect{X: -1e6, Y: -1e6, W: 2e6, H: 2e6}})
+	im.Rect, im.Tile = stretch(im.Rect), stretch(im.Tile)
+	sc := stretch(clip)
+	r := c.radii()
+	if whole {
+		im.Radii = render.Radii{r[0] * k, r[1] * k, r[2] * k, r[3] * k}
+		l.AddImage(im)
+	} else {
+		l.PushClip(render.Clip{Rect: sc, Radius: max(r[0], r[1], r[2], r[3]) * k})
+		l.AddImage(im)
+		l.PopClip()
+	}
+	l.PopClip()
+	b := l.Bounds(mark)
+	ly2 := &l.Layers[ly]
+	ly2.Rect = render.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}
+	ly2.Transform = [6]float32{1, 0, 0, 1 / q, 0, y0 - y0/q}
+	ly2.Clip = outer
+	l.EndLayer(ly, 1)
+}
+
+// circular says whether every corner is a quarter circle (or square).
+func (c corners) circular() bool {
+	for _, r := range c {
+		if math.Abs(float64(r[0]-r[1])) > 0.01 {
+			return false
+		}
+	}
+	return true
+}
+
+func (c corners) radii() [4]float32 {
+	return [4]float32{c[0][0], c[1][0], c[2][0], c[3][0]}
+}
+
+// path is a rounded rectangle's outline, in device pixels from (ox, oy).
+func (c corners) path(x, y, w, h float32, k, ox, oy float64) []icon.Seg {
+	X, Y := float64(x)*k-ox, float64(y)*k-oy
+	W, H := float64(w)*k, float64(h)*k
+	const m = 0.5522847498
+	r := func(i int) (float64, float64) { return float64(c[i][0]) * k, float64(c[i][1]) * k }
+	p := func(px, py float64) icon.Point { return icon.Point{X: px, Y: py} }
+	var s []icon.Seg
+	move := func(a icon.Point) { s = append(s, icon.Seg{Op: icon.MoveTo, P: [3]icon.Point{a}}) }
+	line := func(a icon.Point) { s = append(s, icon.Seg{Op: icon.LineTo, P: [3]icon.Point{a}}) }
+	cube := func(a, b, e icon.Point) { s = append(s, icon.Seg{Op: icon.CubeTo, P: [3]icon.Point{a, b, e}}) }
+	rx, ry := r(0)
+	move(p(X+rx, Y))
+	rx, ry = r(1)
+	line(p(X+W-rx, Y))
+	if rx > 0 {
+		cube(p(X+W-rx+m*rx, Y), p(X+W, Y+ry-m*ry), p(X+W, Y+ry))
+	}
+	rx, ry = r(2)
+	line(p(X+W, Y+H-ry))
+	if rx > 0 {
+		cube(p(X+W, Y+H-ry+m*ry), p(X+W-rx+m*rx, Y+H), p(X+W-rx, Y+H))
+	}
+	rx, ry = r(3)
+	line(p(X+rx, Y+H))
+	if rx > 0 {
+		cube(p(X+rx-m*rx, Y+H), p(X, Y+H-ry+m*ry), p(X, Y+H-ry))
+	}
+	rx, ry = r(0)
+	line(p(X, Y+ry))
+	if rx > 0 {
+		cube(p(X, Y+ry-m*ry), p(X+rx-m*rx, Y), p(X+rx, Y))
+	}
+	s = append(s, icon.Seg{Op: icon.Close})
+	return s
+}
+
+// pixelBox is the whole device pixels covering a document rectangle (with
+// room round it), its origin and size.
+func (pt *painter) pixelBox(x, y, w, h, pad float32) (ox, oy float64, pw, ph int) {
+	r := pt.dev(x-pad, y-pad, w+2*pad, h+2*pad)
+	ox, oy = math.Floor(float64(r.X)), math.Floor(float64(r.Y))
+	pw = int(math.Ceil(float64(r.X+r.W))-ox) + 1
+	ph = int(math.Ceil(float64(r.Y+r.H))-oy) + 1
+	return
+}
+
+// tooBig says whether a CPU-drawn image would be unreasonably large.
+func tooBig(pw, ph int) bool {
+	return pw <= 0 || ph <= 0 || pw*ph > 4096*4096 || pw > 8192 || ph > 8192
+}
+
+// fillShape fills a rounded rectangle (document coordinates) with a
+// colour: through the renderer when its corners are circular, else drawn
+// on the CPU.
+func (pt *painter) fillShape(x, y, w, h float32, c corners, col style.Color) {
+	if col.A <= 0 || w <= 0 || h <= 0 {
+		return
+	}
+	if c.zero() {
+		pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(col))
+		return
+	}
+	if c.circular() {
+		pt.p.Box(x+pt.dx, y+pt.dy, w, h, zp.BoxStyle{Fill: zc(col), Radius: c.radii()})
+		return
+	}
+	pt.cpuShape(x, y, w, h, fmt.Sprintf("fill|%v|%v", c, col), func(cv *icon.Canvas, k, ox, oy float64) {
+		cv.Fill(c.path(x, y, w, h, k, ox, oy), icon.Identity, false, icon.Paint{Color: rgba(col)})
+	})
+}
+
+// cpuShape draws something on the CPU over a document rectangle (key
+// says what, apart from where it is in a pixel and its size) and draws
+// the image there.
+func (pt *painter) cpuShape(x, y, w, h float32, key string, draw func(cv *icon.Canvas, k, ox, oy float64)) {
+	ox, oy, pw, ph := pt.pixelBox(x, y, w, h, 1)
+	if tooBig(pw, ph) || !pt.visible(x, y, w, h) {
+		return
+	}
+	k := float64(pt.t.Scale)
+	// The image depends on where the shape falls within a pixel.
+	r := pt.dev(x, y, w, h)
+	fx, fy := float64(r.X)-ox, float64(r.Y)-oy
+	full := fmt.Sprintf("%s|%.2f|%.2f|%.3f|%.3f|%dx%d|%g", key, fx, fy, w, h, pw, ph, k)
+	src := pt.raster(full, pw, ph, func() []byte {
+		cv := icon.NewCanvas(pw, ph)
+		// Paths are in device px from the image's corner.
+		draw(cv, k, ox-float64(pt.t.X)-float64(pt.dx)*k, oy-float64(pt.t.Y)-float64(pt.dy)*k)
+		return cv.Bytes()
+	})
+	if src == nil {
+		return
+	}
+	pt.t.List.AddImage(render.Image{Rect: render.Rect{X: float32(ox), Y: float32(oy), W: float32(pw), H: float32(ph)}, Src: src, Opacity: pt.t.Opacity})
+}
+
+func rgba(c style.Color) icon.RGBA {
+	return icon.RGBA{R: c.R * c.A, G: c.G * c.A, B: c.B * c.A, A: c.A}
+}
+
+// ---------------------------------------------------------- backgrounds --
+
+// edgeBox is a box inside the border box x, y, w, h: its border box,
+// padding box or content box.
+func edgeBox(b *Box, x, y, w, h float32, which string) (float32, float32, float32, float32) {
+	switch which {
+	case "padding-box":
+		return x + b.B[3], y + b.B[0], w - b.B[1] - b.B[3], h - b.B[0] - b.B[2]
+	case "content-box":
+		return x + b.B[3] + b.P[3], y + b.B[0] + b.P[0], w - b.B[1] - b.B[3] - b.P[1] - b.P[3], h - b.B[0] - b.B[2] - b.P[0] - b.P[2]
+	}
+	return x, y, w, h
+}
+
+func edgeCorners(b *Box, c corners, which string) corners {
+	switch which {
+	case "padding-box":
+		return c.inset(b.B[0], b.B[1], b.B[2], b.B[3])
+	case "content-box":
+		return c.inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
+	}
+	return c
+}
+
+// background paints a box's background: its colour, then its images
+// from the bottom layer up.
+func (pt *painter) background(x, y, w, h float32, b *Box) {
+	bg := b.Style.Background
+	if bg.Color.A == 0 && len(bg.Layers) == 0 || w <= 0 || h <= 0 {
+		return
+	}
+	c := cornersOf(b, w, h)
+	if bg.Color.A > 0 {
+		cx, cy, cw, ch := edgeBox(b, x, y, w, h, bg.Clip)
+		pt.fillShape(cx, cy, cw, ch, edgeCorners(b, c, bg.Clip), bg.Color)
+	}
+	for i := len(bg.Layers) - 1; i >= 0; i-- {
+		pt.bgLayer(&bg.Layers[i], b, x, y, w, h, c)
+	}
+}
+
+// bgLayer paints one background image.
+func (pt *painter) bgLayer(l *style.BgLayer, b *Box, x, y, w, h float32, c corners) {
+	pt.bgLayerArea(l, b, x, y, w, h, c, [4]float32{0, 0, -1, -1})
+}
+
+// bgLayerArea paints one background image of a border box x, y, w, h
+// over area (its clip box when area's width is negative).
+func (pt *painter) bgLayerArea(l *style.BgLayer, b *Box, x, y, w, h float32, c corners, area [4]float32) {
+	if l.Image.URL == "" && l.Image.Grad == nil || pt.images == nil && l.Image.URL != "" {
+		return
+	}
+	origin := l.Origin
+	if origin == "" {
+		origin = "padding-box"
+	}
+	ox, oy, ow, oh := edgeBox(b, x, y, w, h, origin)
+	if l.Attachment == "fixed" {
+		ox, oy, ow, oh = -pt.dx, -pt.dy, pt.vw, pt.vh
+	}
+	cx, cy, cw, ch := edgeBox(b, x, y, w, h, l.Clip)
+	cc := edgeCorners(b, c, l.Clip)
+	if area[2] >= 0 {
+		cx, cy, cw, ch = area[0], area[1], area[2], area[3]
+		cc = corners{}
+	}
+	if cw <= 0 || ch <= 0 || ow <= 0 || oh <= 0 || !pt.visible(cx, cy, cw, ch) {
+		return
+	}
+	im, px, py, tw, th, ok := pt.bgImage(l, ox, oy, ow, oh, cx, cy, cw, ch)
+	if !ok {
+		return
+	}
+	src := im.Src
+	whole := im.Rect == pt.dev(cx, cy, cw, ch) // it fills the clip box
+	// Spaced repeats: as many whole tiles as fit, the space shared
+	// between them; drawn one by one (the renderer's repeats are
+	// unspaced).
+	xs, xok := spaced(l.RepeatX, px, tw, ox, ow, cx, cw)
+	ys, yok := spaced(l.RepeatY, py, th, oy, oh, cy, ch)
+	if (xok || yok) && len(xs)*len(ys) <= 1024 {
+		pt.t.List.PushClip(render.Clip{Rect: pt.dev(cx, cy, cw, ch), Radius: max(cc[0][0], cc[1][0], cc[2][0], cc[3][0]) * pt.t.Scale})
+		defer pt.t.List.PopClip()
+		for _, ty := range ys {
+			for _, tx := range xs {
+				r := pt.dev(tx, ty, tw, th)
+				pt.t.List.AddImage(render.Image{Rect: r, Src: src, Opacity: pt.t.Opacity})
+			}
+		}
+		return
+	}
+	if q := cc.ratio(); q > 0 && q != 1 {
+		pt.elliptic(im, pt.dev(cx, cy, cw, ch), cc, q, whole)
+		return
+	}
+	if !cc.zero() {
+		// The clip box's corners (circular, near enough, for images).
+		k := pt.t.Scale
+		if whole {
+			r := cc.radii()
+			im.Radii = render.Radii{r[0] * k, r[1] * k, r[2] * k, r[3] * k}
+		} else {
+			pt.t.List.PushClip(render.Clip{Rect: pt.dev(cx, cy, cw, ch), Radius: max(cc[0][0], cc[1][0], cc[2][0], cc[3][0]) * k})
+			defer pt.t.List.PopClip()
+		}
+	}
+	pt.t.List.AddImage(im)
+}
+
+// bgImage is a background (or mask) layer's image for an origin box and
+// a clip box (in the document): where its first tile is, and how big.
+func (pt *painter) bgImage(l *style.BgLayer, ox, oy, ow, oh, cx, cy, cw, ch float32) (im render.Image, px, py, tw, th float32, ok bool) {
+	// Its natural size, if any.
+	var nw, nh float32
+	hasSize := false
+	if l.Image.URL != "" {
+		var ok bool
+		nw, nh, ok = pt.images.Natural(l.Image.URL)
+		if !ok {
+			return im, 0, 0, 0, 0, false
+		}
+		hasSize = nw > 0 && nh > 0
+	}
+	tw, th = bgSize(l, ow, oh, nw, nh, hasSize)
+	if tw <= 0 || th <= 0 {
+		return im, 0, 0, 0, 0, false
+	}
+	rx, ry := l.RepeatX != "no-repeat", l.RepeatY != "no-repeat"
+	if l.RepeatX == "round" && tw < ow {
+		n := max(1, float32(math.Round(float64(ow/tw))))
+		nwid := ow / n
+		if l.SizeH.IsAuto() && l.RepeatY != "round" && l.SizeKw == "" {
+			th *= nwid / tw
+		}
+		tw = nwid
+	}
+	if l.RepeatY == "round" && th < oh {
+		n := max(1, float32(math.Round(float64(oh/th))))
+		th = oh / n
+	}
+	px = ox + l.PosX.Resolve(ow-tw)
+	py = oy + l.PosY.Resolve(oh-th)
+	if l.RepeatX == "space" && tw <= ow {
+		px = ox // spaced repeats start at the edge (the space isn't kept)
+	}
+	if l.RepeatY == "space" && th <= oh {
+		py = oy
+	}
+	// Where it's drawn: the clip box, or the one tile's row or column.
+	ax, ay, aw, ah := cx, cy, cw, ch
+	if !rx {
+		x0, x1 := max(ax, px), min(ax+aw, px+tw)
+		ax, aw = x0, x1-x0
+	}
+	if !ry {
+		y0, y1 := max(ay, py), min(ay+ah, py+th)
+		ay, ah = y0, y1-y0
+	}
+	if aw <= 0 || ah <= 0 {
+		return im, 0, 0, 0, 0, false
+	}
+	tile := pt.dev(px, py, tw, th)
+	var src *render.ImageSource
+	if l.Image.URL != "" {
+		d := pt.images.Pixels(l.Image.URL, int(math.Ceil(float64(tile.W))), int(math.Ceil(float64(tile.H))))
+		if d == nil {
+			return im, 0, 0, 0, 0, false
+		}
+		src = canvasx.Source(d)
+	} else {
+		src = pt.gradient(l.Image.Grad, tw, th, tile.W, tile.H)
+	}
+	if src == nil {
+		return im, 0, 0, 0, 0, false
+	}
+	im = render.Image{Rect: pt.dev(ax, ay, aw, ah), Src: src, Opacity: pt.t.Opacity, Tile: tile, RepeatX: rx, RepeatY: ry}
+	return im, px, py, tw, th, true
+}
+
+// spaced places a background's tiles along one axis over the clip box
+// c..c+cl: for repeat: space (ok true) as many as fit in the origin box
+// o..o+ol, evenly, the first and last at its edges; for other repeats
+// from its position p, a tile apart (or just there for no-repeat).
+func spaced(repeat string, p, t, o, ol, c, cl float32) (at []float32, ok bool) {
+	if t <= 0 || repeat == "no-repeat" {
+		return []float32{p}, false
+	}
+	n := int(math.Floor(float64(ol / t)))
+	if repeat != "space" || n < 1 {
+		// Repeated unspaced from p, over the clip box.
+		start := p - float32(math.Ceil(float64((p-c)/t)))*t
+		for x := start; x < c+cl && len(at) < 1024; x += t {
+			at = append(at, x)
+		}
+		return at, false
+	}
+	if n == 1 {
+		return []float32{p}, true // one, where it's positioned
+	}
+	step := t + (ol-float32(n)*t)/float32(n-1)
+	start := o - float32(math.Ceil(float64((o-c)/step)))*step
+	for x := start; x < c+cl && len(at) < 1024; x += step {
+		at = append(at, x)
+	}
+	return at, true
+}
+
+// bgSize is a background image's size in an origin box ow×oh, from its
+// natural size (if it has one).
+func bgSize(l *style.BgLayer, ow, oh, nw, nh float32, hasSize bool) (float32, float32) {
+	switch l.SizeKw {
+	case "cover", "contain":
+		if !hasSize {
+			return ow, oh
+		}
+		k := max(ow/nw, oh/nh)
+		if l.SizeKw == "contain" {
+			k = min(ow/nw, oh/nh)
+		}
+		return nw * k, nh * k
+	}
+	wAuto, hAuto := l.SizeW.IsAuto(), l.SizeH.IsAuto()
+	w, h := l.SizeW.Resolve(ow), l.SizeH.Resolve(oh)
+	switch {
+	case !wAuto && !hAuto:
+		return w, h
+	case wAuto && hAuto:
+		if hasSize {
+			return nw, nh
+		}
+		return ow, oh
+	case wAuto:
+		if hasSize {
+			return h * nw / nh, h
+		}
+		return ow, h
+	default:
+		if hasSize {
+			return w, w * nh / nw
+		}
+		return w, oh
+	}
+}
+
+// gradient is a gradient drawn for a w×h (CSS px) tile shown dw×dh
+// device pixels big.
+func (pt *painter) gradient(g *style.Gradient, w, h, dw, dh float32) *render.ImageSource {
+	if g == nil {
+		return nil
+	}
+	// Smooth: at most 1024 pixels a side (stretched), and one pixel
+	// across for a gradient along an axis.
+	pw, ph := int(math.Ceil(float64(min(dw, 1024)))), int(math.Ceil(float64(min(dh, 1024))))
+	if g.Kind == "linear" && g.Corner == [2]int{} || g.Kind == "linear" && (g.Corner[0] == 0 || g.Corner[1] == 0) {
+		a := g.Angle
+		if g.Corner != [2]int{} {
+			a = math.Atan2(float64(g.Corner[0]), -float64(g.Corner[1]))
+		}
+		s, c := math.Abs(math.Sin(a)), math.Abs(math.Cos(a))
+		if s < 1e-9 {
+			pw = 1
+		} else if c < 1e-9 {
+			ph = 1
+		}
+	}
+	if repeatingNarrow(g, dw, dh) {
+		// Hard, repeated stripes stay crisp: full size.
+		pw, ph = int(math.Ceil(float64(min(dw, 4096)))), int(math.Ceil(float64(min(dh, 4096))))
+		if pw == 0 || ph == 0 {
+			return nil
+		}
+	}
+	pw, ph = max(1, pw), max(1, ph)
+	key := fmt.Sprintf("grad|%p|%g|%g|%dx%d", g, w, h, pw, ph)
+	return pt.raster(key, pw, ph, func() []byte {
+		return gradientPixels(g, float64(w), float64(h), pw, ph)
+	})
+}
+
+// repeatingNarrow says whether a gradient is repeated so finely that
+// drawing it smaller and stretching it would blur it.
+func repeatingNarrow(g *style.Gradient, dw, dh float32) bool {
+	return g.Repeating && (dw > 1024 || dh > 1024)
+}
+
+// -------------------------------------------------------------- borders --
+
+// side is a border side as drawn.
+type side struct {
+	style string
+	w     float32
+	c     style.Color
+}
+
+// borders paints a box's borders (start and end: whether its left and
+// right edges are here, for inline boxes split across lines).
+func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
+	s := b.Style
+	var sd [4]side
+	any := false
+	for i := range 4 {
+		bs := s.Border[i]
+		if bs.Visible() {
+			sd[i] = side{bs.Style, bs.Width, bs.Color}
+			any = true
+		} else if bs.Width > 0 && bs.Style != "none" && bs.Style != "hidden" {
+			// Not drawn, but its width still splits the corners.
+			sd[i] = side{w: bs.Width}
+		}
+	}
+	if b.Kind == Inline {
+		if !start {
+			sd[3] = side{}
+		}
+		if !end {
+			sd[1] = side{}
+		}
+	}
+	if !any || w <= 0 || h <= 0 {
+		return
+	}
+	c := cornersOf(b, w, h)
+	if b.Kind == Inline && (!start || !end) {
+		if !start {
+			c[0], c[3] = [2]float32{}, [2]float32{}
+		}
+		if !end {
+			c[1], c[2] = [2]float32{}, [2]float32{}
+		}
+	}
+	pt.drawBorder(x, y, w, h, sd, c)
+}
+
+// drawBorder draws four border sides round a border box with corners c.
+func (pt *painter) drawBorder(x, y, w, h float32, sd [4]side, c corners) {
+	same := sd[0] == sd[1] && sd[1] == sd[2] && sd[2] == sd[3]
+	if same && sd[0].style == "solid" && c.circular() {
+		pt.p.Box(x+pt.dx, y+pt.dy, w, h, zp.BoxStyle{Border: zc(sd[0].c), BorderWidth: sd[0].w, Radius: c.radii()})
+		return
+	}
+	if c.zero() && pt.straightBorder(x, y, w, h, sd) {
+		return
+	}
+	pt.cpuShape(x, y, w, h, fmt.Sprintf("border|%v|%v", sd, c), func(cv *icon.Canvas, k, ox, oy float64) {
+		drawBorderCPU(cv, x, y, w, h, sd, c, k, ox, oy)
+	})
+}
+
+// shade is a side's colour for the 3D styles: darker on the shadowed
+// sides (and for groove and ridge, the other half the other way).
+func shade(s side, i int, outer bool) style.Color {
+	dark := false
+	switch s.style {
+	case "inset":
+		dark = i == 0 || i == 3
+	case "outset":
+		dark = i == 1 || i == 2
+	case "groove":
+		dark = (i == 0 || i == 3) == outer
+	case "ridge":
+		dark = (i == 1 || i == 2) == outer
+	default:
+		return s.c
+	}
+	if dark {
+		return darken(s.c)
+	}
+	return lighten(s.c)
+}
+
+// straightBorder draws square-cornered borders with rectangles and
+// circles where it can (sides of one colour meeting, dashes, dots),
+// reporting whether it did.
+func (pt *painter) straightBorder(x, y, w, h float32, sd [4]side) bool {
+	// Where two visible sides of different colours meet, the corner is
+	// split diagonally: that needs the CPU.
+	for i := range 4 {
+		a, b := sd[i], sd[(i+1)%4]
+		if a.w > 0 && b.w > 0 && (a.style == "") != (b.style == "") {
+			return false // a drawn side meeting an undrawn one: split diagonally
+		}
+		if a.w > 0 && b.w > 0 && a.style != "" && b.style != "" && shade(a, i, true) != shade(b, (i+1)%4, true) {
+			return false
+		}
+		switch a.style {
+		case "groove", "ridge":
+			return false
+		}
+	}
+	X, Y := x+pt.dx, y+pt.dy
+	t, r, bt, l := sd[0].w, sd[1].w, sd[2].w, sd[3].w
+	// Each side's rectangle: top and bottom the whole width.
+	rects := [4][4]float32{
+		{X, Y, w, t}, {X + w - r, Y + t, r, h - t - bt}, {X, Y + h - bt, w, bt}, {X, Y + t, l, h - t - bt},
+	}
+	for i, s := range sd {
+		if s.w <= 0 || s.style == "" {
+			continue
+		}
+		rc := rects[i]
+		col := zc(shade(s, i, true))
+		horiz := i == 0 || i == 2
+		switch s.style {
+		case "dashed", "dotted":
+			pt.dashSide(rc, s, horiz, col)
+		case "double":
+			third := s.w / 3
+			if s.w < 3 {
+				pt.p.Rect(rc[0], rc[1], rc[2], rc[3], col)
+				continue
+			}
+			if horiz {
+				pt.p.Rect(rc[0], rc[1], rc[2], third, col)
+				pt.p.Rect(rc[0], rc[1]+rc[3]-third, rc[2], third, col)
+			} else {
+				pt.p.Rect(rc[0], rc[1], third, rc[3], col)
+				pt.p.Rect(rc[0]+rc[2]-third, rc[1], third, rc[3], col)
+			}
+		default:
+			pt.p.Rect(rc[0], rc[1], rc[2], rc[3], col)
+		}
+	}
+	return true
+}
+
+// dashPattern spaces dashes (or dots) along a side length long so that
+// they start and end at its ends: n of them, each on long, period apart.
+func dashPattern(length, width float32, dotted bool) (n int, on, period float32) {
+	on, off := 3*width, 2*width // Chrome's are about so
+	if dotted {
+		on, off = width, width
+	}
+	if length <= on {
+		return 1, length, length
+	}
+	n = max(1, int(math.Round(float64((length+off)/(on+off)))))
+	if n == 1 {
+		return 1, length, length
+	}
+	// Stretch the gaps so the last dash ends at the end.
+	period = (length - on) / float32(n-1)
+	return n, on, period
+}
+
+// dashSide draws a dashed or dotted straight side in the rectangle rc.
+func (pt *painter) dashSide(rc [4]float32, s side, horiz bool, col zp.Color) {
+	length, thick := rc[3], rc[2]
+	if horiz {
+		length, thick = rc[2], rc[3]
+	}
+	dotted := s.style == "dotted"
+	n, on, period := dashPattern(length, thick, dotted)
+	for k := range n {
+		at := float32(k) * period
+		if horiz {
+			if dotted {
+				pt.p.Box(rc[0]+at, rc[1], thick, thick, zp.BoxStyle{Fill: col, Radius: [4]float32{thick / 2, thick / 2, thick / 2, thick / 2}})
+			} else {
+				pt.p.Rect(rc[0]+at, rc[1], on, thick, col)
+			}
+		} else {
+			if dotted {
+				pt.p.Box(rc[0], rc[1]+at, thick, thick, zp.BoxStyle{Fill: col, Radius: [4]float32{thick / 2, thick / 2, thick / 2, thick / 2}})
+			} else {
+				pt.p.Rect(rc[0], rc[1]+at, thick, on, col)
+			}
+		}
+	}
+}
+
+// drawBorderCPU draws border sides round corners c on a canvas: each
+// side within its wedge (the trapezoid from its outer corners to its
+// inner ones).
+func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k, ox, oy float64) {
+	t, r, b, l := sd[0].w, sd[1].w, sd[2].w, sd[3].w
+	outer := c.path(x, y, w, h, k, ox, oy)
+	in := c.inset(t, r, b, l)
+	inner := in.path(x+l, y+t, w-l-r, h-t-b, k, ox, oy)
+	X, Y := float64(x)*k-ox, float64(y)*k-oy
+	W, H := float64(w)*k, float64(h)*k
+	T, R, B, L := float64(t)*k, float64(r)*k, float64(b)*k, float64(l)*k
+	// The wedges reach past the box so antialiased edges aren't cut.
+	const e = 2.0
+	pt := func(px, py float64) icon.Point { return icon.Point{X: px, Y: py} }
+	poly := func(ps ...icon.Point) []icon.Seg {
+		s := []icon.Seg{{Op: icon.MoveTo, P: [3]icon.Point{ps[0]}}}
+		for _, p := range ps[1:] {
+			s = append(s, icon.Seg{Op: icon.LineTo, P: [3]icon.Point{p}})
+		}
+		return append(s, icon.Seg{Op: icon.Close})
+	}
+	// Each side's wedge is split from its neighbours' by the line from
+	// the outer corner through the inner one, carried on to the box's
+	// middle (so rounded corners, which bulge in past the inner corner,
+	// stay in their sides' wedges); they meet at the centre.
+	cx, cy := X+W/2, Y+H/2
+	ray := func(ox, oy, dx, dy float64) icon.Point {
+		if dx == 0 && dy == 0 {
+			dx, dy = 1, 1
+		}
+		s := math.Inf(1)
+		if dx != 0 {
+			s = math.Abs(W/2) / dx
+		}
+		if dy != 0 {
+			s = math.Min(s, math.Abs(H/2)/dy)
+		}
+		return pt(ox+math.Copysign(1, ox-cx)*-dx*s, oy+math.Copysign(1, oy-cy)*-dy*s)
+	}
+	itl, itr := ray(X, Y, L, T), ray(X+W, Y, R, T)
+	ibr, ibl := ray(X+W, Y+H, R, B), ray(X, Y+H, L, B)
+	c0 := pt(cx, cy)
+	wedges := [4][]icon.Seg{
+		poly(pt(X-e, Y-e), pt(X+W+e, Y-e), itr, c0, itl),
+		poly(pt(X+W+e, Y-e), pt(X+W+e, Y+H+e), ibr, c0, itr),
+		poly(pt(X+W+e, Y+H+e), pt(X-e, Y+H+e), ibl, c0, ibr),
+		poly(pt(X-e, Y+H+e), pt(X-e, Y-e), itl, c0, ibl),
+	}
+	ring := func(a, b []icon.Seg) []icon.Seg { return append(append([]icon.Seg(nil), a...), b...) }
+	for i, s := range sd {
+		if s.w <= 0 || s.style == "" {
+			continue
+		}
+		cv.PushClip(wedges[i], icon.Identity, false)
+		switch s.style {
+		case "double":
+			// The outer and inner thirds.
+			th := [4]float32{t / 3, r / 3, b / 3, l / 3}
+			m1 := c.inset(th[0], th[1], th[2], th[3]).path(x+th[3], y+th[0], w-th[1]-th[3], h-th[0]-th[2], k, ox, oy)
+			th2 := [4]float32{t * 2 / 3, r * 2 / 3, b * 2 / 3, l * 2 / 3}
+			m2 := c.inset(th2[0], th2[1], th2[2], th2[3]).path(x+th2[3], y+th2[0], w-th2[1]-th2[3], h-th2[0]-th2[2], k, ox, oy)
+			cv.Fill(ring(outer, m1), icon.Identity, true, icon.Paint{Color: rgba(s.c)})
+			cv.Fill(ring(m2, inner), icon.Identity, true, icon.Paint{Color: rgba(s.c)})
+		case "groove", "ridge":
+			half := c.inset(t/2, r/2, b/2, l/2).path(x+l/2, y+t/2, w-l/2-r/2, h-t/2-b/2, k, ox, oy)
+			cv.Fill(ring(outer, half), icon.Identity, true, icon.Paint{Color: rgba(shade(s, i, true))})
+			cv.Fill(ring(half, inner), icon.Identity, true, icon.Paint{Color: rgba(shade(s, i, false))})
+		case "dashed", "dotted":
+			// Along the middle of the border, dashed.
+			mid := c.inset(t/2, r/2, b/2, l/2).path(x+l/2, y+t/2, w-l/2-r/2, h-t/2-b/2, k, ox, oy)
+			wd := float64(s.w) * k
+			on, off := 3*wd, 2*wd
+			cp := icon.CapButt
+			if s.style == "dotted" {
+				on, off, cp = 0, 2*wd, icon.CapRound
+			}
+			cv.Stroke(mid, icon.Identity, icon.StrokeStyle{Width: wd, Cap: cp, Join: icon.JoinMiter, Dashes: []float64{on, off}}, icon.Paint{Color: rgba(s.c)})
+		default:
+			cv.Fill(ring(outer, inner), icon.Identity, true, icon.Paint{Color: rgba(shade(s, i, true))})
+		}
+		cv.PopClip()
+	}
+}
+
+// --------------------------------------------------------------- shadows --
+
+// shadows paints a box's box-shadows: the outer ones (inset false),
+// drawn under its background, or the inset ones, over it.
+func (pt *painter) shadows(x, y, w, h float32, b *Box, inset bool) {
+	sh := b.Style.BoxShadow
+	if len(sh) == 0 || w <= 0 || h <= 0 {
+		return
+	}
+	c := cornersOf(b, w, h)
+	rad := max(c[0][0], c[1][0], c[2][0], c[3][0])
+	t := pt.t
+	k := t.Scale
+	// Painted last first: the first shadow is on top.
+	for i := len(sh) - 1; i >= 0; i-- {
+		s := sh[i]
+		if s.Inset != inset || s.Color.A <= 0 {
+			continue
+		}
+		if !inset {
+			bx := pt.dev(x, y, w, h)
+			r := pt.dev(x+s.X-s.Spread, y+s.Y-s.Spread, w+2*s.Spread, h+2*s.Spread)
+			t.List.AddShadow(render.Shadow{Rect: r, Radius: max(0, rad+s.Spread) * k, Color: render.Color(s.Color),
+				Sigma: s.Blur * k / 2, Opacity: t.Opacity, Box: bx, BoxRadius: rad * k})
+			continue
+		}
+		px, py, pw, ph := edgeBox(b, x, y, w, h, "padding-box")
+		pc := edgeCorners(b, c, "padding-box")
+		prad := max(pc[0][0], pc[1][0], pc[2][0], pc[3][0])
+		box := pt.dev(px, py, pw, ph)
+		r := pt.dev(px+s.X+s.Spread, py+s.Y+s.Spread, pw-2*s.Spread, ph-2*s.Spread)
+		if r.W < 0 {
+			r.W = 0
+		}
+		if r.H < 0 {
+			r.H = 0
+		}
+		t.List.AddShadow(render.Shadow{Rect: r, Radius: max(0, prad-s.Spread) * k, Color: render.Color(s.Color),
+			Sigma: s.Blur * k / 2, Opacity: t.Opacity, Inset: true, Box: box, BoxRadius: prad * k})
+	}
+}
+
+// --------------------------------------------------------------- outlines --
+
+// outline paints a box's outline round its border box (x, y, w, h).
+func (pt *painter) outline(x, y, w, h float32, b *Box) {
+	o := b.Style.Outline
+	if !o.Visible() || o.Style == "auto" && o.Width <= 0 {
+		return
+	}
+	st := o.Style
+	if st == "auto" {
+		st = "solid"
+	}
+	off := b.Style.OutlineOffset
+	ow := o.Width
+	ox, oy, w2, h2 := x-off-ow, y-off-ow, w+2*(off+ow), h+2*(off+ow)
+	c := cornersOf(b, w, h)
+	var oc corners
+	if !c.zero() {
+		grow := off + ow
+		for i := range c {
+			if c[i] != [2]float32{} {
+				oc[i] = [2]float32{max(0, c[i][0]+grow), max(0, c[i][1]+grow)}
+			}
+		}
+	}
+	s := side{st, ow, o.Color}
+	pt.drawBorder(ox, oy, w2, h2, [4]side{s, s, s, s}, oc)
+}

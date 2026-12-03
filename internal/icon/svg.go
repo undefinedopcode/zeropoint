@@ -224,3 +224,17 @@ func shapeOf(name string, a map[string]string) ([]Seg, error) {
 	}
 	return nil, nil // not drawn (defs, title, …)
 }
+
+// EllipsePath is a closed ellipse.
+func EllipsePath(cx, cy, rx, ry float64) []Seg { return ellipsePath(cx, cy, rx, ry) }
+
+// RectPath is a closed rectangle with elliptical corners of radii rx, ry
+// (clamped to half its sides).
+func RectPath(x, y, w, h, rx, ry float64) []Seg {
+	segs, _ := shapeOf("rect", map[string]string{
+		"x": ftoa(x), "y": ftoa(y), "width": ftoa(w), "height": ftoa(h), "rx": ftoa(rx), "ry": ftoa(ry),
+	})
+	return segs
+}
+
+func ftoa(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }

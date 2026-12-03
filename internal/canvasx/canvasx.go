@@ -20,3 +20,6 @@ type Target struct {
 
 // Of is the Target of a *zp.Painter (set by package zeropoint).
 var Of func(p any) Target
+
+// Source is a *zp.ImageData's pixels (nil if it has none yet).
+var Source func(img any) *render.ImageSource

@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"io"
 	"strings"
@@ -128,7 +129,7 @@ func TestZeroImages(t *testing.T) {
 	for z.ImagesPending() > 0 && time.Now().Before(end) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if w, h, ok := z.image("https://e.com/i.png"); !ok || w != 3 || h != 2 || z.painted("https://e.com/i.png") == nil {
+	if w, h, ok := z.image("https://e.com/i.png"); !ok || w != 3 || h != 2 || z.painted("https://e.com/i.png", 3, 2) == nil {
 		t.Fatalf("image: %v %v %v", w, h, ok)
 	}
 	if _, _, ok := z.image("https://e.com/missing.png"); ok {
@@ -190,5 +191,59 @@ func TestZeroTextAndImagesAsPages(t *testing.T) {
 	z.WaitLoaded(time.Second)
 	if s := zupdate(z); s.Title != "Can't load the page" {
 		t.Fatalf("binary: %v", s.Title)
+	}
+}
+
+func TestZeroSVGAndAnimatedImages(t *testing.T) {
+	// A two-frame GIF, 4x3, and an SVG 20x10.
+	pal := color.Palette{color.RGBA{255, 0, 0, 255}, color.RGBA{0, 0, 255, 255}}
+	g := &gif.GIF{Delay: []int{10, 30}}
+	for i := range 2 {
+		f := image.NewPaletted(image.Rect(0, 0, 4, 3), pal)
+		for p := range f.Pix {
+			f.Pix[p] = uint8(i)
+		}
+		g.Image = append(g.Image, f)
+	}
+	var gb bytes.Buffer
+	if err := gif.EncodeAll(&gb, g); err != nil {
+		t.Fatal(err)
+	}
+	svgSrc := `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="#0f0"/></svg>`
+	z := NewZero(ZeroOptions{Fetcher: FetcherFunc(func(ctx context.Context, r *Request) (*Response, error) {
+		switch r.URL.Path {
+		case "/a.gif":
+			return &Response{URL: r.URL, Status: 200, ContentType: "image/gif", Body: io.NopCloser(bytes.NewReader(gb.Bytes()))}, nil
+		case "/s.svg":
+			return &Response{URL: r.URL, Status: 200, ContentType: "image/svg+xml", Body: io.NopCloser(strings.NewReader(svgSrc))}, nil
+		}
+		return &Response{URL: r.URL, Status: 200, ContentType: "image/png", Body: io.NopCloser(strings.NewReader("not a png"))}, nil
+	})})
+	for _, u := range []string{"https://e.com/a.gif", "https://e.com/s.svg", "https://e.com/bad.png"} {
+		z.image(u)
+	}
+	for end := time.Now().Add(2 * time.Second); z.ImagesPending() > 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if w, h, ok := z.image("https://e.com/s.svg"); !ok || w != 20 || h != 10 {
+		t.Errorf("svg size %v %v %v", w, h, ok)
+	}
+	if d := z.painted("https://e.com/s.svg", 40, 20); d == nil || func() bool { w, _ := d.Size(); return w != 40 }() {
+		t.Error("an SVG is drawn at the size it's shown")
+	}
+	if w, _, ok := z.image("https://e.com/bad.png"); ok || w >= 0 {
+		t.Errorf("an undecodable image: %v %v (want a negative width)", w, ok)
+	}
+	if w, _, ok := (zeroPaint{z}).Natural("https://e.com/bad.png"); ok || w >= 0 {
+		t.Errorf("painting's view of it: %v %v", w, ok)
+	}
+	// The frame shown is the one for the time since animation started.
+	z.animStart = time.Unix(100, 0)
+	z.now = z.animStart.Add(50 * time.Millisecond)
+	first := z.painted("https://e.com/a.gif", 4, 3)
+	z.now = z.animStart.Add(200 * time.Millisecond)
+	second := z.painted("https://e.com/a.gif", 4, 3)
+	if first == nil || second == nil || first == second || !z.animating {
+		t.Errorf("animated GIF frames: %p %p animating %v", first, second, z.animating)
 	}
 }

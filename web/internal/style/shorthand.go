@@ -79,6 +79,9 @@ func logical(side, dir string) string {
 // aliases are prefixed and old names for properties.
 var aliases = map[string]string{
 	"word-wrap": "overflow-wrap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap", "grid-gap": "gap",
+	"-webkit-mask": "mask", "-webkit-mask-image": "mask-image", "-webkit-mask-size": "mask-size",
+	"-webkit-mask-position": "mask-position", "-webkit-mask-repeat": "mask-repeat",
+	"-webkit-mask-position-x": "mask-position-x", "-webkit-mask-position-y": "mask-position-y",
 	"-webkit-box-shadow": "box-shadow", "-moz-box-shadow": "box-shadow", "-webkit-border-radius": "border-radius",
 	"-moz-border-radius": "border-radius", "-webkit-transform": "transform", "-ms-transform": "transform",
 	"-webkit-transform-origin": "transform-origin", "-webkit-transition": "transition", "-moz-transition": "transition",
@@ -710,6 +713,29 @@ func init() {
 		return []longhand{{"background-position-x", commaJoin(xs)}, {"background-position-y", commaJoin(ys)}}
 	}}
 
+	shorthands["mask-position"] = shorthand{fixed("mask-position-x", "mask-position-y"), func(v []css.Token, _ string) []longhand {
+		var xs, ys [][]css.Token
+		for _, layer := range css.SplitTop(v, css.Comma) {
+			x, y, ok := splitPosition(words(layer))
+			if !ok {
+				return nil
+			}
+			xs, ys = append(xs, x), append(ys, y)
+		}
+		return []longhand{{"mask-position-x", commaJoin(xs)}, {"mask-position-y", commaJoin(ys)}}
+	}}
+	// mask: background's syntax, near enough (mask-mode and the like are
+	// dropped as if colours).
+	shorthands["mask"] = shorthand{fixed("mask-image", "mask-position-x", "mask-position-y", "mask-size", "mask-repeat"), func(v []css.Token, n string) []longhand {
+		var out []longhand
+		for _, l := range expandBackground(v, n) {
+			switch l.name {
+			case "background-image", "background-position-x", "background-position-y", "background-size", "background-repeat":
+				out = append(out, longhand{"mask" + strings.TrimPrefix(l.name, "background"), l.value})
+			}
+		}
+		return out
+	}}
 	shorthands["font"] = shorthand{fixed("font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family"), expandFont}
 
 	// -webkit-box's old flexbox properties.

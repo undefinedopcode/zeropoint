@@ -173,6 +173,11 @@ type Image struct {
 	SrcRect Rect
 	Opacity float32
 	Clip    Clip
+	// Tile, if not empty, is where one copy of the image goes, and it's
+	// repeated from there along the axes RepeatX and RepeatY say, as
+	// far as Rect (which clips it, and is where it's drawn).
+	Tile             Rect
+	RepeatX, RepeatY bool
 }
 
 // Custom is drawing the backend leaves to the app: Draw runs with the
@@ -206,6 +211,35 @@ type Layer struct {
 	// this ID (replacing one kept before), for drawing with AddKept in
 	// later frames until it's dropped (Drop).
 	Keep uint64
+	// Blur blurs the group as it's composited (standard deviation in
+	// pixels); Rect must leave room for it (3 x Blur round what's drawn).
+	Blur float32
+	// Transform, if not zero, is an affine map applied as it's
+	// composited: (x, y) goes to (a x + c y + e, b x + d y + f), for
+	// [a b c d e f], in window pixels. Clip clips the result (Clip's
+	// zero value: nothing is clipped).
+	Transform [6]float32
+	Clip      Clip
+	// Mask, if not empty, multiplies the group by these images' alpha
+	// (where they're drawn, in window pixels; the rest is left as it
+	// is) before it's composited.
+	Mask []Image
+}
+
+// Transformed is the box round the layer's Rect as its Transform puts it.
+func (y *Layer) Transformed() Rect {
+	t := y.Transform
+	if t == [6]float32{} {
+		return y.Rect
+	}
+	x0, y0 := float32(math.Inf(1)), float32(math.Inf(1))
+	x1, y1 := float32(math.Inf(-1)), float32(math.Inf(-1))
+	r := y.Rect
+	for _, p := range [4][2]float32{{r.X, r.Y}, {r.X + r.W, r.Y}, {r.X, r.Y + r.H}, {r.X + r.W, r.Y + r.H}} {
+		px, py := t[0]*p[0]+t[2]*p[1]+t[4], t[1]*p[0]+t[3]*p[1]+t[5]
+		x0, y0, x1, y1 = min(x0, px), min(y0, py), max(x1, px), max(y1, py)
+	}
+	return Rect{x0, y0, x1 - x0, y1 - y0}
 }
 
 // Kept draws a texture kept from an earlier frame (Layer.Keep) at Rect,
@@ -306,7 +340,15 @@ func (l *List) Bounds(m Mark) Rect {
 		add(g.Rect, g.Clip)
 	}
 	for _, y := range l.Layers[m.layers:] {
-		add(y.Rect, NoClip)
+		if y.Transform == [6]float32{} {
+			add(y.Rect, NoClip)
+			continue
+		}
+		c := y.Clip
+		if c.Rect.Empty() {
+			c = NoClip
+		}
+		add(y.Transformed(), c)
 	}
 	for _, b := range l.Backdrops[m.backdrops:] {
 		add(b.Rect, b.Clip)
@@ -407,7 +449,21 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		sc(&l.Glyphs[i].Clip)
 	}
 	for i := m.layers; i < len(l.Layers); i++ {
-		sr(&l.Layers[i].Rect)
+		ly := &l.Layers[i]
+		sr(&ly.Rect)
+		ly.Blur *= k
+		for j := range ly.Mask {
+			sr(&ly.Mask[j].Rect)
+			sr(&ly.Mask[j].Tile)
+			sc(&ly.Mask[j].Clip)
+		}
+		if t := &ly.Transform; *t != [6]float32{} {
+			// S T S⁻¹: the same linear part, the translation moved.
+			lx, ly2 := t[0]*cx+t[2]*cy, t[1]*cx+t[3]*cy
+			t[4] = cx + k*(lx+t[4]-cx) - lx
+			t[5] = cy + k*(ly2+t[5]-cy) - ly2
+			sc(&ly.Clip)
+		}
 	}
 	for i := m.backdrops; i < len(l.Backdrops); i++ {
 		b := &l.Backdrops[i]
@@ -430,6 +486,7 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		im := &l.Images[i]
 		sr(&im.Rect)
 		sc(&im.Clip)
+		sr(&im.Tile)
 		for j := range im.Radii {
 			im.Radii[j] *= k
 		}
@@ -461,7 +518,20 @@ func (l *List) Translate(dx, dy float32) {
 		mv(&l.Glyphs[i].Clip.Rect)
 	}
 	for i := range l.Layers {
-		mv(&l.Layers[i].Rect)
+		ly := &l.Layers[i]
+		mv(&ly.Rect)
+		for j := range ly.Mask {
+			mv(&ly.Mask[j].Rect)
+			mv(&ly.Mask[j].Tile)
+			mv(&ly.Mask[j].Clip.Rect)
+		}
+		if ly.Transform != [6]float32{} {
+			// What's in it moved: keep its image where it was, moved.
+			t := &ly.Transform
+			t[4] += dx - (t[0]*dx + t[2]*dy)
+			t[5] += dy - (t[1]*dx + t[3]*dy)
+			mv(&ly.Clip.Rect)
+		}
 	}
 	for i := range l.Backdrops {
 		mv(&l.Backdrops[i].Rect)
@@ -470,6 +540,11 @@ func (l *List) Translate(dx, dy float32) {
 	for i := range l.Images {
 		mv(&l.Images[i].Rect)
 		mv(&l.Images[i].Clip.Rect)
+		mv(&l.Images[i].Tile)
+	}
+	for i := range l.Kepts {
+		mv(&l.Kepts[i].Rect)
+		mv(&l.Kepts[i].Clip.Rect)
 	}
 }
 
@@ -501,6 +576,11 @@ func (l *List) PushClip(c Clip) {
 }
 
 func (l *List) PopClip() { l.clips = l.clips[:len(l.clips)-1] }
+
+// ResetClip replaces the clip with c (not intersected with the current
+// one), until the matching PopClip: for what's drawn into a transformed
+// layer, which is clipped where it's composited instead.
+func (l *List) ResetClip(c Clip) { l.clips = append(l.clips, c) }
 
 // Clipped reports whether r is entirely outside the current clip.
 func (l *List) Clipped(r Rect) bool { return l.Clip().Rect.Intersect(r).Empty() }

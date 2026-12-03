@@ -1,0 +1,290 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/draw"
+	"image/gif"
+	"io"
+	"net/url"
+	"strings"
+	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/svg"
+)
+
+// zeroImage is an image a page shows: a bitmap (or an animated GIF's
+// frames), or an SVG drawn at the sizes it's shown at.
+type zeroImage struct {
+	w, h int
+	done bool
+	// layout: the layout has asked for its size, so its arriving changes
+	// the layout (a background image's doesn't).
+	layout bool
+
+	data *zp.ImageData
+
+	frames []*zp.ImageData
+	delays []time.Duration
+	total  time.Duration
+
+	svg   *svg.Doc
+	sized []sizedImage // the latest sizes it was drawn at
+}
+
+type sizedImage struct {
+	w, h int
+	data *zp.ImageData
+}
+
+// image is an image's natural size for layout, fetching it the first
+// time it's asked for.
+func (z *Zero) image(u string) (w, h int, ok bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	if im == nil {
+		im = &zeroImage{layout: true}
+		z.images[u] = im
+		go z.fetchImage(u, im)
+		return 0, 0, false
+	}
+	if !im.layout {
+		im.layout = true
+	}
+	if im.done && im.w <= 0 {
+		return -1, 0, false // couldn't be loaded
+	}
+	return im.w, im.h, im.done && im.w > 0
+}
+
+func (z *Zero) fetchImage(s string, im *zeroImage) {
+	finish := func(set func()) {
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		im.done = true
+		if set != nil {
+			set()
+		}
+		if im.layout {
+			z.imgGen++ // laid out again
+		}
+		z.paintGen++
+		z.notify()
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		finish(nil)
+		return
+	}
+	var data []byte
+	ctype := ""
+	if u.Scheme == "data" {
+		data, err = dataURL(s)
+		if i := strings.IndexAny(u.Opaque, ";,"); i >= 0 {
+			ctype = u.Opaque[:i]
+		}
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var r *Response
+		r, err = z.fetch.Fetch(ctx, &Request{URL: u})
+		if err == nil {
+			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
+			r.Body.Close()
+			ctype = r.ContentType
+		}
+	}
+	if err != nil {
+		finish(nil)
+		return
+	}
+	if isSVG(ctype, u.Path, data) {
+		doc, err := svg.Parse(data)
+		if err != nil {
+			finish(nil)
+			return
+		}
+		finish(func() {
+			im.svg = doc
+			w, h, ok := doc.Size()
+			if !ok {
+				// No size, maybe a ratio: the default object size's width.
+				w, h = 300, 150
+				if r := doc.Ratio(); r > 0 {
+					h = w / r
+				}
+			}
+			im.w, im.h = max(1, int(w+0.5)), max(1, int(h+0.5))
+		})
+		return
+	}
+	if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil && len(g.Image) > 1 {
+		frames, delays := gifFrames(g)
+		finish(func() {
+			im.frames, im.delays = frames, delays
+			for _, d := range delays {
+				im.total += d
+			}
+			im.data = frames[0]
+			im.w, im.h = g.Config.Width, g.Config.Height
+			if im.w == 0 || im.h == 0 {
+				b := g.Image[0].Bounds()
+				im.w, im.h = b.Dx(), b.Dy()
+			}
+		})
+		return
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		finish(nil)
+		return
+	}
+	finish(func() {
+		b := img.Bounds()
+		im.data = zp.NewImage(img)
+		im.w, im.h = b.Dx(), b.Dy()
+	})
+}
+
+func isSVG(ctype, path string, data []byte) bool {
+	if strings.Contains(ctype, "svg") {
+		return true
+	}
+	if strings.HasSuffix(strings.ToLower(path), ".svg") {
+		return true
+	}
+	head := data
+	if len(head) > 512 {
+		head = head[:512]
+	}
+	t := strings.TrimSpace(string(head))
+	return (strings.HasPrefix(t, "<?xml") || strings.HasPrefix(t, "<svg") || strings.HasPrefix(t, "<!--")) &&
+		strings.Contains(string(data[:min(len(data), 4096)]), "<svg")
+}
+
+// gifFrames composes an animated GIF's frames (each drawn over the last
+// as its disposal says) and their delays.
+func gifFrames(g *gif.GIF) ([]*zp.ImageData, []time.Duration) {
+	w, h := g.Config.Width, g.Config.Height
+	if w == 0 || h == 0 {
+		b := g.Image[0].Bounds()
+		w, h = b.Max.X, b.Max.Y
+	}
+	canvas := image.NewRGBA(image.Rect(0, 0, w, h))
+	var frames []*zp.ImageData
+	var delays []time.Duration
+	for i, fr := range g.Image {
+		var prev *image.RGBA
+		disposal := byte(0)
+		if i < len(g.Disposal) {
+			disposal = g.Disposal[i]
+		}
+		if disposal == gif.DisposalPrevious {
+			prev = image.NewRGBA(canvas.Bounds())
+			copy(prev.Pix, canvas.Pix)
+		}
+		draw.Draw(canvas, fr.Bounds(), fr, fr.Bounds().Min, draw.Over)
+		snap := image.NewRGBA(canvas.Bounds())
+		copy(snap.Pix, canvas.Pix)
+		frames = append(frames, zp.NewImage(snap))
+		d := time.Duration(0)
+		if i < len(g.Delay) {
+			d = time.Duration(g.Delay[i]) * 10 * time.Millisecond
+		}
+		if d < 20*time.Millisecond {
+			d = 100 * time.Millisecond // as browsers treat 0 and 1
+		}
+		delays = append(delays, d)
+		switch disposal {
+		case gif.DisposalBackground:
+			draw.Draw(canvas, fr.Bounds(), image.Transparent, image.Point{}, draw.Src)
+		case gif.DisposalPrevious:
+			copy(canvas.Pix, prev.Pix)
+		}
+	}
+	return frames, delays
+}
+
+// painted is an image's pixels for painting at about w×h device pixels
+// (an SVG is drawn at that size), fetching it the first time it's asked
+// for (background images aren't asked for by the layout); nil until it's
+// arrived.
+func (z *Zero) painted(u string, w, h int) *zp.ImageData {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	if im == nil {
+		im = &zeroImage{}
+		z.images[u] = im
+		go z.fetchImage(u, im)
+		return nil
+	}
+	switch {
+	case im.svg != nil:
+		w, h = max(1, min(w, 4096)), max(1, min(h, 4096))
+		for i, s := range im.sized {
+			if s.w == w && s.h == h {
+				if i > 0 { // most recent first
+					copy(im.sized[1:i+1], im.sized[:i])
+					im.sized[0] = s
+				}
+				return s.data
+			}
+		}
+		d := zp.NewImageRGBA(w, h, im.svg.Render(w, h))
+		im.sized = append([]sizedImage{{w, h, d}}, im.sized...)
+		if len(im.sized) > 4 {
+			im.sized = im.sized[:4]
+		}
+		return d
+	case len(im.frames) > 0:
+		z.animating = true
+		t := time.Duration(z.now.Sub(z.animStart)) % im.total
+		for i, d := range im.delays {
+			if t < d {
+				return im.frames[i]
+			}
+			t -= d
+		}
+		return im.frames[len(im.frames)-1]
+	}
+	return im.data
+}
+
+// ImagesPending says how many images are still loading.
+func (z *Zero) ImagesPending() int {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	n := 0
+	for _, im := range z.images {
+		if !im.done {
+			n++
+		}
+	}
+	return n
+}
+
+// zeroPaint gives painting the page's images.
+type zeroPaint struct{ z *Zero }
+
+func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
+	z := p.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	if im == nil {
+		im = &zeroImage{}
+		z.images[u] = im
+		go z.fetchImage(u, im)
+		return 0, 0, false
+	}
+	if im.done && im.w <= 0 {
+		return -1, 0, false
+	}
+	return float32(im.w), float32(im.h), im.done && im.w > 0
+}
+
+func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData { return p.z.painted(u, w, h) }

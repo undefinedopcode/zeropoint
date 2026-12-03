@@ -604,7 +604,11 @@ web/internal/style/     the cascade and computed values in px; UA, quirks and SV
 web/internal/layout/    box tree, block and inline layout (line boxes), floats, positioning,
                         flex and grid (on internal/layout), tables (auto and fixed,
                         spans, collapsed borders, captions), and painting by stacking
-                        context; scroll containers
+                        context (backgrounds, gradients, every border style, shadows,
+                        opacity, filters, transforms, clip-path, masks, text decoration
+                        and shadows; the app's theme for what pages leave unset)
+web/internal/svg/       an SVG renderer for images: shapes, paths, gradients, clips,
+                        use, styles (on internal/icon's canvas)
 web/cmd/webstyle/       our computed styles and boxes beside Chrome's
 internal/canvasx/       a Painter's list and text system, for the web engine
 web/testdata/corpus/    self-written test pages, one per feature area

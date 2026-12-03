@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"runtime/pprof"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -21,7 +22,13 @@ import (
 // engines makes each engine by name; files built with tags add more.
 var engines = map[string]func() web.Engine{
 	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
-	"zero":  func() web.Engine { return web.NewZero(web.ZeroOptions{Dark: darkFlag}) },
+	"zero": func() web.Engine {
+		o := web.ZeroOptions{Dark: darkFlag}
+		if darkFlag {
+			o.Theme = &zp.DarkTheme // as an app would: its colours for pages that set none
+		}
+		return web.NewZero(o)
+	},
 }
 
 // darkFlag is -dark, for engines that take it when they're made.
@@ -43,6 +50,7 @@ func main() {
 	out := flag.String("o", "page.png", "the PNG to write")
 	engine := flag.String("engine", "basic", "the engine: basic, zero, or cef with -tags cef")
 	dark := flag.Bool("dark", false, "a dark theme (pages that follow it)")
+	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile of the run here")
 	wait := flag.Duration("wait", 20*time.Second, "how long to wait for the page")
 	settle := flag.Duration("settle", 400*time.Millisecond, "how long after it loads to capture")
 	scroll := flag.Duration("scroll", 0, "before capturing, scroll the page for this long and print frame rates, CPU and memory")
@@ -51,6 +59,14 @@ func main() {
 	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
 	flag.Parse()
 	darkFlag = *dark
+	if *cpuProfile != "" {
+		f, err := os.Create(*cpuProfile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		pprof.StartCPUProfile(f)
+		atExit = append(atExit, pprof.StopCPUProfile)
+	}
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: webshot [flags] URL-or-path")
 		os.Exit(2)

@@ -1,12 +1,10 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"html"
-	"image"
 	_ "image/gif"  // decoders for <img>
 	_ "image/jpeg" //
 	_ "image/png"  //
@@ -34,9 +32,13 @@ import (
 // floats, positioning, flexbox, grids and tables are laid out as plain
 // blocks for now.
 type Zero struct {
-	fetch    Fetcher
-	dark     bool
-	followFn func(string) bool
+	fetch Fetcher
+	dark  bool
+	theme *layout.Theme
+	// Paints counted, and the time they took (for benchmarks).
+	paints    int64
+	paintTime time.Duration
+	followFn  func(string) bool
 
 	mu      sync.Mutex
 	wake    func()
@@ -49,6 +51,13 @@ type Zero struct {
 	effects []zp.WebEffect
 	images  map[string]*zeroImage
 	imgGen  int // counts images arriving: they change the layout
+	// paintGen counts what changes the picture but not the layout
+	// (images arriving); animating says an animated image was painted, at
+	// now, since animStart.
+	paintGen  int
+	animating bool
+	now       time.Time
+	animStart time.Time
 
 	// UI thread only.
 	w, h, scale float32
@@ -71,6 +80,10 @@ type ZeroOptions struct {
 	Fetcher Fetcher // nil: a NetFetcher
 	// Dark tells pages the app is dark (prefers-color-scheme).
 	Dark bool
+	// Theme, if set, colours what pages leave to the browser: their
+	// background when they set none, and text in the browser's default
+	// colours where it would be hard to read on the theme's background.
+	Theme *zp.Theme
 	// Follow decides whether a link clicked loads in the view (true), or
 	// is handed to the app as a WebOpenRequested (false). nil follows
 	// http, https and file links. Anchors in the page are always
@@ -84,7 +97,9 @@ func NewZero(o ZeroOptions) *Zero {
 	if f == nil {
 		f = &NetFetcher{}
 	}
-	return &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{}}
+	z := &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{}}
+	z.SetTheme(o.Theme)
+	return z
 }
 
 var _ Engine = (*Zero)(nil)
@@ -95,12 +110,6 @@ type zeroDoc struct {
 	title  string
 	dom    *dom.Document
 	styler *style.Styler
-}
-
-type zeroImage struct {
-	w, h int
-	data *zp.ImageData
-	done bool
 }
 
 // ------------------------------------------------------------ loading --
@@ -320,81 +329,26 @@ func zeroEnv(w, h float32, dark bool) css.Env {
 	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), Scale: 1, Dark: dark}
 }
 
+// SetTheme sets the theme pages' unset colours come from (nil: the
+// browser's, white and black).
+func (z *Zero) SetTheme(t *zp.Theme) {
+	var th *layout.Theme
+	if t != nil {
+		th = &layout.Theme{Canvas: styleColor(t.Window), Text: styleColor(t.Text), Link: styleColor(t.Accent)}
+	}
+	z.mu.Lock()
+	z.theme = th
+	z.mu.Unlock()
+}
+
+func styleColor(c zp.Color) style.Color { return style.Color{R: c.R, G: c.G, B: c.B, A: c.A} }
+
 // SetDark tells pages whether the app is dark.
 func (z *Zero) SetDark(dark bool) {
 	z.mu.Lock()
 	z.dark = dark
 	z.mu.Unlock()
 	z.laidW = -1
-}
-
-// ------------------------------------------------------------- images --
-
-// image is an image's natural size for layout, fetching it the first
-// time it's asked for.
-func (z *Zero) image(u string) (w, h int, ok bool) {
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	im := z.images[u]
-	if im == nil {
-		im = &zeroImage{}
-		z.images[u] = im
-		go z.fetchImage(u, im)
-		return 0, 0, false
-	}
-	return im.w, im.h, im.done && im.w > 0
-}
-
-func (z *Zero) fetchImage(s string, im *zeroImage) {
-	finish := func(img image.Image) {
-		z.mu.Lock()
-		defer z.mu.Unlock()
-		im.done = true
-		if img != nil {
-			b := img.Bounds()
-			im.data = zp.NewImage(img)
-			im.w, im.h = b.Dx(), b.Dy()
-		}
-		z.imgGen++
-		z.notify()
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		finish(nil)
-		return
-	}
-	var data []byte
-	if u.Scheme == "data" {
-		data, err = dataURL(s)
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		var r *Response
-		r, err = z.fetch.Fetch(ctx, &Request{URL: u})
-		if err == nil {
-			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
-			r.Body.Close()
-		}
-	}
-	if err != nil {
-		finish(nil)
-		return
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		finish(nil)
-		return
-	}
-	finish(img)
-}
-
-func (z *Zero) painted(u string) *zp.ImageData {
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	if im := z.images[u]; im != nil {
-		return im.data
-	}
-	return nil
 }
 
 // ------------------------------------------------- zp.WebContent ------
@@ -481,7 +435,20 @@ func (z *Zero) Paint(p *zp.Painter) {
 		p.Rect(0, 0, w, h, zp.RGB(255, 255, 255))
 		return
 	}
-	z.page.Paint(p, z.scrollY, z.painted)
+	z.now, z.animating = p.Now(), false
+	if z.animStart.IsZero() {
+		z.animStart = z.now
+	}
+	z.mu.Lock()
+	z.page.Theme = z.theme
+	z.mu.Unlock()
+	t0 := time.Now()
+	z.page.Paint(p, z.scrollY, zeroPaint{z})
+	z.paints++
+	z.paintTime += time.Since(t0)
+	if z.animating {
+		p.Animate()
+	}
 	_, h := p.Size()
 	if z.page.Height > h { // where the view is in the page
 		w := z.laidW
@@ -612,6 +579,12 @@ func (z *Zero) scrollTo(y float32) bool {
 		return false
 	}
 	z.scrollY = y
+	z.mu.Lock()
+	wake := z.wake
+	z.mu.Unlock()
+	if wake != nil {
+		wake() // a frame for it, however it was scrolled
+	}
 	return true
 }
 
@@ -663,19 +636,6 @@ func (z *Zero) WaitLoaded(d time.Duration) bool {
 	return false
 }
 
-// ImagesPending says how many images are still loading.
-func (z *Zero) ImagesPending() int {
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	n := 0
-	for _, im := range z.images {
-		if !im.done {
-			n++
-		}
-	}
-	return n
-}
-
 // dataURL decodes a data: URL's bytes.
 func dataURL(s string) ([]byte, error) {
 	i := strings.IndexByte(s, ',')
@@ -697,3 +657,11 @@ func dataURL(s string) ([]byte, error) {
 	p, err := url.PathUnescape(payload)
 	return []byte(p), err
 }
+
+// Frames and Painted count the page's paints (for benchmarks: Zero draws
+// a frame whenever it paints).
+func (z *Zero) Frames() int64  { return z.paints }
+func (z *Zero) Painted() int64 { return z.paints }
+
+// PaintTime is how long the page's paints have taken in all.
+func (z *Zero) PaintTime() time.Duration { return z.paintTime }

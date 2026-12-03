@@ -205,7 +205,11 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 					if b.Y < a.Y {
 						dir = -1
 					}
-					xs = append(xs, crossing{a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X), dir})
+					x := a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X)
+					if math.IsNaN(x) || math.IsInf(x, 0) {
+						continue
+					}
+					xs = append(xs, crossing{x, dir})
 				}
 			}
 			slices.SortFunc(xs, func(a, b crossing) int {

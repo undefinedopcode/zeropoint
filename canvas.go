@@ -229,4 +229,10 @@ func init() {
 		pp := p.(*Painter)
 		return canvasx.Target{List: pp.l, Text: pp.c.text, X: pp.ox, Y: pp.oy, Scale: pp.sc, Opacity: pp.op}
 	}
+	canvasx.Source = func(img any) *render.ImageSource {
+		if d, ok := img.(*ImageData); ok && d != nil {
+			return d.src.Load()
+		}
+		return nil
+	}
 }

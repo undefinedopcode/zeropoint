@@ -122,6 +122,13 @@ static void gp_delete_target(GLuint fbo, GLuint tex) {
 
 // gp_bind draws into fbo (0: the window) through a w x h viewport at its
 // bottom left; clear empties that area.
+// gp_blend_mask makes what's drawn multiply what's there by its alpha
+// (on), or blend normally (off).
+static void gp_blend_mask(int on) {
+	if (on) glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
+	else glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 static void gp_bind(GLuint fbo, int w, int h, int clear) {
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 	glViewport(0, 0, w, h);
@@ -176,7 +183,23 @@ static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy
 	glUniform2f(glGetUniformLocation(prog, "uTexOrigin"), ox, oy);
 	glUniform1f(glGetUniformLocation(prog, "uTopDown"), top_down ? 1.0f : 0.0f);
 	glUniform2f(glGetUniformLocation(prog, "uColor"), sat, bright);
+	glUniform2f(glGetUniformLocation(prog, "uRepeat"), 0, 0);
+	glUniform3f(glGetUniformLocation(prog, "uXformX"), 1, 0, 0);
+	glUniform3f(glGetUniformLocation(prog, "uXformY"), 0, 1, 0);
 	glActiveTexture(GL_TEXTURE0);
+}
+
+// gp_image_repeat repeats the image pipeline's source along x, y (after
+// gp_image).
+static void gp_image_repeat(GLuint prog, int rx, int ry) {
+	glUniform2f(glGetUniformLocation(prog, "uRepeat"), rx ? 1.0f : 0.0f, ry ? 1.0f : 0.0f);
+}
+
+// gp_image_xform maps what the image pipeline draws by the affine
+// transform a b c d e f (after gp_image).
+static void gp_image_xform(GLuint prog, float a, float b, float c, float d, float e, float f) {
+	glUniform3f(glGetUniformLocation(prog, "uXformX"), a, c, e);
+	glUniform3f(glGetUniformLocation(prog, "uXformY"), b, d, f);
 }
 
 // gp_upload_image puts w x h premultiplied RGBA pixels (rows top first)
@@ -387,14 +410,22 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 	}
 	p := &r.image
 	dst, clip := im.Rect, im.Clip
+	at := dst // where the source goes
+	tiled := !im.Tile.Empty()
+	if tiled {
+		at = im.Tile
+	}
 	p.data = append(p.data[:0],
 		dst.X, dst.Y, dst.W, dst.H,
 		im.Radii[0], im.Radii[1], im.Radii[2], im.Radii[3],
 		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
 		im.Opacity, clip.Radius, sr.W, sr.H,
-		dst.X, dst.Y, dst.W, dst.H)
+		at.X, at.Y, at.W, at.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
 	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), C.float(sr.X), C.float(sr.Y), 1, 1, 1)
+	if tiled {
+		C.gp_image_repeat(p.prog, cbool(im.RepeatX), cbool(im.RepeatY))
+	}
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
 }
 
@@ -507,6 +538,7 @@ type rtarget struct {
 	busy     bool
 	kept     bool // held between frames (Layer.Keep): not free
 	last     int  // frame it was last used
+	uw, uh   int  // a blur's used size
 }
 
 // target is where batches are drawn: the window or a layer.
@@ -596,9 +628,22 @@ func (r *Renderer) drawImage(cur target, t *rtarget, dst, src render.Rect, used 
 	r.drawImageColor(cur, t, dst, src, used, radii, clip, opacity, 1, 1)
 }
 
+func cbool(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // drawImageColor is drawImage through a color matrix: saturation and
 // brightness.
 func (r *Renderer) drawImageColor(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32) {
+	r.drawImageXform(cur, t, dst, src, used, radii, clip, opacity, sat, bright, nil)
+}
+
+// drawImageXform is drawImageColor mapped by an affine transform (nil:
+// none).
+func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[6]float32) {
 	p := &r.image
 	p.data = append(p.data[:0],
 		dst.X, dst.Y, dst.W, dst.H,
@@ -608,6 +653,9 @@ func (r *Renderer) drawImageColor(cur target, t *rtarget, dst, src render.Rect, 
 		src.X, src.Y, src.W, src.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
 	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0, C.float(sat), C.float(bright))
+	if xf != nil {
+		C.gp_image_xform(p.prog, C.float(xf[0]), C.float(xf[1]), C.float(xf[2]), C.float(xf[3]), C.float(xf[4]), C.float(xf[5]))
+	}
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
 }
 
@@ -647,6 +695,33 @@ func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma)
 	C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
 	r.drawImage(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity)
+}
+
+// blurLayer blurs the layer being drawn into (cur) into another target,
+// downsampled for wide blurs, whose used size it sets; nil if it can't.
+func (r *Renderer) blurLayer(cur target, sigma float32) *rtarget {
+	ds := 1
+	for sigma/float32(ds) > 6 && ds < 8 {
+		ds *= 2
+	}
+	dw, dh := (cur.w+ds-1)/ds, (cur.h+ds-1)/ds
+	a, c := r.get(dw, dh), r.get(dw, dh)
+	if a == nil || c == nil {
+		if a != nil {
+			a.busy = false
+		}
+		if c != nil {
+			c.busy = false
+		}
+		return nil
+	}
+	C.gp_blit(cur.fbo, 0, 0, C.int(cur.w), C.int(cur.h), a.fbo, C.int(dw), C.int(dh))
+	s := C.float(sigma / float32(ds))
+	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, s)
+	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, s)
+	c.busy = false
+	a.uw, a.uh = dw, dh
+	return a
 }
 
 // custom runs app drawing in c.Rect of the current target.
@@ -781,9 +856,35 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 			}
 			parent := stack[len(stack)-1]
 			ly := l.Layers[b.Start]
+			if len(ly.Mask) > 0 {
+				C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
+				C.gp_blend_mask(1)
+				for _, m := range ly.Mask {
+					r.drawSource(cur, m)
+				}
+				C.gp_blend_mask(0)
+			}
+			src, used := cur.rt, [2]float32{ly.Rect.W, ly.Rect.H}
+			var tmp *rtarget
+			if ly.Blur > 0 && !r.noBlur {
+				if tmp = r.blurLayer(cur, ly.Blur); tmp != nil {
+					src = tmp
+					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
+				}
+			}
 			C.gp_bind(parent.fbo, C.int(parent.w), C.int(parent.h), 0)
-			r.drawImageColor(parent, cur.rt, ly.Rect, ly.Rect, [2]float32{ly.Rect.W, ly.Rect.H}, render.Radii{}, render.NoClip,
-				ly.Opacity, ly.Saturation, ly.Brightness)
+			clip, xf := render.NoClip, (*[6]float32)(nil)
+			if ly.Transform != [6]float32{} {
+				xf = &ly.Transform
+				if !ly.Clip.Rect.Empty() {
+					clip = ly.Clip
+				}
+			}
+			r.drawImageXform(parent, src, ly.Rect, ly.Rect, used, render.Radii{}, clip,
+				ly.Opacity, ly.Saturation, ly.Brightness, xf)
+			if tmp != nil {
+				tmp.busy = false
+			}
 			if ly.Keep != 0 {
 				r.keep(ly.Keep, cur.rt, ly.Rect)
 			} else {

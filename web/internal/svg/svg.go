@@ -1,0 +1,892 @@
+// Package svg draws SVG images: the document's shapes (path, rect,
+// circle, ellipse, line, polyline, polygon), in groups, nested svg
+// elements and use'd symbols, with transforms, fills and strokes in
+// colours or linear and radial gradients, opacity, clip paths, and the
+// presentation attributes and simple style sheets (type, class and ID
+// selectors) that set them. Text, images, masks, filters and markers
+// aren't drawn.
+package svg
+
+import (
+	"encoding/xml"
+	"errors"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/internal/icon"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// node is an element of the document.
+type node struct {
+	name   string
+	attr   map[string]string
+	kids   []*node
+	parent *node
+}
+
+// Doc is a parsed SVG document.
+type Doc struct {
+	root *node
+	ids  map[string]*node
+	// W, H are its size in px (0 if it doesn't say: then only a ratio,
+	// from its view box).
+	W, H    float64
+	ViewBox [4]float64 // zero: none
+	rules   []rule
+}
+
+type rule struct {
+	sel   []simple // a list of compound selectors (any of them)
+	decls map[string]string
+	spec  int
+}
+
+type simple struct {
+	tag, id string
+	classes []string
+}
+
+// Parse reads an SVG document.
+func Parse(src []byte) (*Doc, error) {
+	dec := xml.NewDecoder(strings.NewReader(string(src)))
+	dec.Strict = false
+	dec.AutoClose = xml.HTMLAutoClose
+	dec.Entity = xml.HTMLEntity
+	d := &Doc{ids: map[string]*node{}}
+	var stack []*node
+	var styleText strings.Builder
+	inStyle := 0
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			if d.root != nil {
+				break // keep what parsed
+			}
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			n := &node{name: t.Name.Local, attr: map[string]string{}}
+			for _, a := range t.Attr {
+				k := a.Name.Local
+				if a.Name.Space == "xlink" || strings.HasSuffix(a.Name.Space, "xlink") {
+					if k == "href" {
+						k = "href"
+					}
+				}
+				n.attr[k] = a.Value
+			}
+			if id := n.attr["id"]; id != "" {
+				d.ids[id] = n
+			}
+			if len(stack) > 0 {
+				n.parent = stack[len(stack)-1]
+				n.parent.kids = append(n.parent.kids, n)
+			} else if d.root == nil {
+				d.root = n
+			}
+			stack = append(stack, n)
+			if n.name == "style" {
+				inStyle++
+			}
+		case xml.EndElement:
+			if len(stack) > 0 {
+				if stack[len(stack)-1].name == "style" {
+					inStyle--
+				}
+				stack = stack[:len(stack)-1]
+			}
+		case xml.CharData:
+			if inStyle > 0 {
+				styleText.Write(t)
+			}
+		}
+	}
+	if d.root == nil || d.root.name != "svg" {
+		return nil, errors.New("svg: no <svg> element")
+	}
+	d.parseRules(styleText.String())
+	if vb := numbers(d.root.attr["viewBox"]); len(vb) == 4 && vb[2] > 0 && vb[3] > 0 {
+		copy(d.ViewBox[:], vb)
+	}
+	d.W = absLength(d.root.attr["width"])
+	d.H = absLength(d.root.attr["height"])
+	return d, nil
+}
+
+// Size is the image's natural size in px, and whether it has one: its
+// width and height, or one of them and its view box's ratio (300×150 if
+// it has neither, as browsers do).
+func (d *Doc) Size() (w, h float64, ok bool) {
+	w, h = d.W, d.H
+	vbw, vbh := d.ViewBox[2], d.ViewBox[3]
+	switch {
+	case w > 0 && h > 0:
+	case w > 0 && vbw > 0:
+		h = w * vbh / vbw
+	case h > 0 && vbh > 0:
+		w = h * vbw / vbh
+	case vbw > 0 && w == 0 && h == 0:
+		return 0, 0, false
+	default:
+		if w == 0 {
+			w = 300
+		}
+		if h == 0 {
+			h = 150
+		}
+	}
+	return w, h, true
+}
+
+// Ratio is its width over height (0: none).
+func (d *Doc) Ratio() float64 {
+	if w, h, ok := d.Size(); ok && h > 0 {
+		return w / h
+	}
+	if d.ViewBox[3] > 0 {
+		return d.ViewBox[2] / d.ViewBox[3]
+	}
+	return 0
+}
+
+// Render draws the document at w×h pixels: premultiplied RGBA bytes.
+func (d *Doc) Render(w, h int) []byte {
+	c := icon.NewCanvas(w, h)
+	r := &renderer{d: d, c: c, used: map[*node]bool{}}
+	// The root's own size is the image's: its view box fits into it.
+	st := defaultState()
+	vw, vh := float64(w), float64(h)
+	m := d.viewBoxXform(d.root, 0, 0, vw, vh)
+	r.vp = [2]float64{vw, vh}
+	if d.ViewBox[2] > 0 {
+		r.vp = [2]float64{d.ViewBox[2], d.ViewBox[3]}
+	}
+	r.children(d.root, m, st)
+	return c.Bytes()
+}
+
+// viewBoxXform maps an svg (or symbol) element's view box into the
+// viewport x, y, w, h by its preserveAspectRatio.
+func (d *Doc) viewBoxXform(n *node, x, y, w, h float64) icon.Affine {
+	vb := numbers(n.attr["viewBox"])
+	if len(vb) != 4 || vb[2] <= 0 || vb[3] <= 0 {
+		return icon.Affine{1, 0, 0, 1, x, y}
+	}
+	sx, sy := w/vb[2], h/vb[3]
+	par := strings.Fields(n.attr["preserveAspectRatio"])
+	align, slice := "xMidYMid", false
+	if len(par) > 0 {
+		align = par[0]
+		if len(par) > 1 && par[1] == "slice" {
+			slice = true
+		}
+	}
+	if align != "none" {
+		k := math.Min(sx, sy)
+		if slice {
+			k = math.Max(sx, sy)
+		}
+		sx, sy = k, k
+	}
+	tx, ty := x-vb[0]*sx, y-vb[1]*sy
+	if align != "none" {
+		ex, ey := w-vb[2]*sx, h-vb[3]*sy
+		switch {
+		case strings.Contains(align, "xMid"):
+			tx += ex / 2
+		case strings.Contains(align, "xMax"):
+			tx += ex
+		}
+		switch {
+		case strings.Contains(align, "YMid"):
+			ty += ey / 2
+		case strings.Contains(align, "YMax"):
+			ty += ey
+		}
+	}
+	return icon.Affine{sx, 0, 0, sy, tx, ty}
+}
+
+// state is the inherited presentation properties.
+type state struct {
+	fill, stroke         paint
+	fillOp, strokeOp     float64
+	strokeW              float64
+	cap                  icon.Cap
+	join                 icon.Join
+	miter                float64
+	dashes               []float64
+	dashOff              float64
+	evenOdd, clipEvenOdd bool
+	color                style.Color
+	visible              bool
+}
+
+// paint is a fill or stroke: none, a colour, or a gradient's node.
+type paint struct {
+	none     bool
+	color    style.Color
+	grad     *node
+	current  bool // currentColor
+	fallback *style.Color
+}
+
+func defaultState() state {
+	black := style.Color{A: 1}
+	return state{
+		fill: paint{color: black}, stroke: paint{none: true},
+		fillOp: 1, strokeOp: 1, strokeW: 1, cap: icon.CapButt, join: icon.JoinMiter, miter: 4,
+		color: black, visible: true,
+	}
+}
+
+type renderer struct {
+	d    *Doc
+	c    *icon.Canvas
+	vp   [2]float64 // the nearest viewport's size, for percentages
+	used map[*node]bool
+}
+
+// props is a node's properties: presentation attributes, then the style
+// sheet's rules by specificity, then its style attribute.
+func (r *renderer) props(n *node) map[string]string {
+	p := map[string]string{}
+	for k, v := range n.attr {
+		p[k] = v
+	}
+	best := map[string]int{}
+	for _, ru := range r.d.rules {
+		if !ru.matches(n) {
+			continue
+		}
+		for k, v := range ru.decls {
+			if s, ok := best[k]; !ok || ru.spec >= s {
+				p[k], best[k] = v, ru.spec
+			}
+		}
+	}
+	for _, decl := range strings.Split(n.attr["style"], ";") {
+		if k, v, ok := strings.Cut(decl, ":"); ok {
+			v = strings.TrimSpace(v)
+			v = strings.TrimSpace(strings.TrimSuffix(v, "!important"))
+			p[strings.ToLower(strings.TrimSpace(k))] = v
+		}
+	}
+	return p
+}
+
+func (r *renderer) inherit(st state, p map[string]string) state {
+	if v, ok := p["color"]; ok {
+		if c, ok := style.ParseColor(v); ok {
+			st.color = c
+		}
+	}
+	if v, ok := p["fill"]; ok {
+		st.fill = r.paintOf(v, st.fill)
+	}
+	if v, ok := p["stroke"]; ok {
+		st.stroke = r.paintOf(v, st.stroke)
+	}
+	if v, ok := p["fill-opacity"]; ok {
+		st.fillOp = opacity(v)
+	}
+	if v, ok := p["stroke-opacity"]; ok {
+		st.strokeOp = opacity(v)
+	}
+	if v, ok := p["stroke-width"]; ok {
+		st.strokeW = r.length(v, math.Hypot(r.vp[0], r.vp[1])/math.Sqrt2)
+	}
+	switch p["stroke-linecap"] {
+	case "round":
+		st.cap = icon.CapRound
+	case "square":
+		st.cap = icon.CapSquare
+	case "butt":
+		st.cap = icon.CapButt
+	}
+	switch p["stroke-linejoin"] {
+	case "round":
+		st.join = icon.JoinRound
+	case "bevel":
+		st.join = icon.JoinBevel
+	case "miter", "miter-clip", "arcs":
+		st.join = icon.JoinMiter
+	}
+	if v, ok := p["stroke-miterlimit"]; ok {
+		st.miter = num(v)
+	}
+	if v, ok := p["stroke-dasharray"]; ok {
+		st.dashes = nil
+		if v != "none" {
+			for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+				st.dashes = append(st.dashes, r.length(f, r.vp[0]))
+			}
+		}
+	}
+	if v, ok := p["stroke-dashoffset"]; ok {
+		st.dashOff = r.length(v, r.vp[0])
+	}
+	if v, ok := p["fill-rule"]; ok {
+		st.evenOdd = v == "evenodd"
+	}
+	if v, ok := p["clip-rule"]; ok {
+		st.clipEvenOdd = v == "evenodd"
+	}
+	if v, ok := p["visibility"]; ok {
+		st.visible = v == "visible"
+	}
+	return st
+}
+
+func (r *renderer) paintOf(v string, cur paint) paint {
+	v = strings.TrimSpace(v)
+	switch {
+	case v == "none":
+		return paint{none: true}
+	case v == "inherit":
+		return cur
+	case strings.EqualFold(v, "currentColor"):
+		return paint{current: true}
+	case strings.HasPrefix(v, "url("):
+		end := strings.Index(v, ")")
+		if end < 0 {
+			return paint{none: true}
+		}
+		id := strings.Trim(strings.TrimSpace(v[4:end]), `'"`)
+		id = strings.TrimPrefix(id, "#")
+		p := paint{none: true}
+		if g := r.d.ids[id]; g != nil && (g.name == "linearGradient" || g.name == "radialGradient") {
+			p = paint{grad: g}
+		}
+		if rest := strings.TrimSpace(v[end+1:]); rest != "" {
+			if c, ok := style.ParseColor(rest); ok {
+				if p.grad == nil {
+					return paint{color: c}
+				}
+				p.fallback = &c
+			}
+		}
+		return p
+	}
+	if c, ok := style.ParseColor(v); ok {
+		return paint{color: c}
+	}
+	return cur
+}
+
+func (r *renderer) children(n *node, m icon.Affine, st state) {
+	for _, k := range n.kids {
+		r.draw(k, m, st)
+	}
+}
+
+// draw draws a node and what's in it.
+func (r *renderer) draw(n *node, m icon.Affine, st state) {
+	switch n.name {
+	case "defs", "symbol", "linearGradient", "radialGradient", "clipPath", "mask", "pattern",
+		"marker", "style", "title", "desc", "metadata", "script", "filter", "text", "image", "foreignObject":
+		return
+	}
+	p := r.props(n)
+	if p["display"] == "none" {
+		return
+	}
+	st = r.inherit(st, p)
+	if t, ok := p["transform"]; ok {
+		m = m.Mul(parseTransform(t))
+	}
+	op := 1.0
+	if v, ok := p["opacity"]; ok {
+		op = opacity(v)
+	}
+	if op <= 0 {
+		return
+	}
+	clip := r.clipOf(p["clip-path"])
+	group := op < 1 && (len(n.kids) > 0 || n.name == "use")
+	target := r.c
+	if group {
+		r.c = icon.NewCanvas(target.W, target.H)
+	} else if op < 1 {
+		st.fillOp *= op
+		st.strokeOp *= op
+	}
+	if clip != nil {
+		r.pushClip(clip, m, st)
+	}
+	switch n.name {
+	case "g", "a", "switch":
+		r.children(n, m, st)
+	case "svg":
+		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
+		w, h := r.lengthOr(p["width"], r.vp[0], r.vp[0]), r.lengthOr(p["height"], r.vp[1], r.vp[1])
+		vp := r.vp
+		if vb := numbers(n.attr["viewBox"]); len(vb) == 4 {
+			r.vp = [2]float64{vb[2], vb[3]}
+		} else {
+			r.vp = [2]float64{w, h}
+		}
+		r.children(n, m.Mul(r.d.viewBoxXform(n, x, y, w, h)), st)
+		r.vp = vp
+	case "use":
+		href := strings.TrimPrefix(p["href"], "#")
+		ref := r.d.ids[href]
+		if ref == nil || r.used[ref] {
+			break
+		}
+		r.used[ref] = true
+		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
+		mm := m.Mul(icon.Affine{1, 0, 0, 1, x, y})
+		if ref.name == "symbol" || ref.name == "svg" {
+			w := r.lengthOr(p["width"], r.vp[0], r.vp[0])
+			h := r.lengthOr(p["height"], r.vp[1], r.vp[1])
+			vp := r.vp
+			if vb := numbers(ref.attr["viewBox"]); len(vb) == 4 {
+				r.vp = [2]float64{vb[2], vb[3]}
+			}
+			rp := r.props(ref)
+			r.children(ref, mm.Mul(r.d.viewBoxXform(ref, 0, 0, w, h)), r.inherit(st, rp))
+			r.vp = vp
+		} else {
+			r.draw(ref, mm, st)
+		}
+		delete(r.used, ref)
+	default:
+		if segs := r.shape(n.name, p); segs != nil && st.visible {
+			r.paintShape(segs, n.name, m, st)
+		}
+	}
+	if clip != nil {
+		r.c.PopClip()
+	}
+	if group {
+		g := r.c
+		r.c = target
+		r.c.Draw(g, float32(op))
+	}
+}
+
+func (r *renderer) clipOf(v string) *node {
+	if !strings.HasPrefix(v, "url(") {
+		return nil
+	}
+	end := strings.Index(v, ")")
+	if end < 0 {
+		return nil
+	}
+	id := strings.TrimPrefix(strings.Trim(strings.TrimSpace(v[4:end]), `'"`), "#")
+	if n := r.d.ids[id]; n != nil && n.name == "clipPath" {
+		return n
+	}
+	return nil
+}
+
+// pushClip narrows drawing to a clipPath's shapes (in the user space of
+// the element it clips).
+func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
+	cm := m
+	if t, ok := cp.attr["transform"]; ok {
+		cm = cm.Mul(parseTransform(t))
+	}
+	cov := make([]float32, r.c.W*r.c.H)
+	for _, k := range cp.kids {
+		p := r.props(k)
+		if p["display"] == "none" {
+			continue
+		}
+		km := cm
+		if t, ok := p["transform"]; ok {
+			km = km.Mul(parseTransform(t))
+		}
+		segs := r.shape(k.name, p)
+		if k.name == "use" {
+			if ref := r.d.ids[strings.TrimPrefix(p["href"], "#")]; ref != nil {
+				rp := r.props(ref)
+				segs = r.shape(ref.name, rp)
+				km = km.Mul(icon.Affine{1, 0, 0, 1, r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])})
+			}
+		}
+		if segs == nil {
+			continue
+		}
+		even := st.clipEvenOdd
+		if v, ok := p["clip-rule"]; ok {
+			even = v == "evenodd"
+		}
+		c := r.c.Coverage(segs, km, even)
+		for i := range cov {
+			cov[i] += c[i] * (1 - cov[i])
+		}
+	}
+	r.c.PushMask(cov)
+}
+
+func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st state) {
+	open := name == "line" || name == "polyline"
+	if !st.fill.none && !(name == "line") {
+		if pt, ok := r.paintFor(st.fill, st, st.fillOp, segs, m); ok {
+			_ = open
+			r.c.Fill(segs, m, st.evenOdd, pt)
+		}
+	}
+	if !st.stroke.none && st.strokeW > 0 {
+		if pt, ok := r.paintFor(st.stroke, st, st.strokeOp, segs, m); ok {
+			r.c.Stroke(segs, m, icon.StrokeStyle{Width: st.strokeW, Cap: st.cap, Join: st.join,
+				MiterLimit: st.miter, Dashes: st.dashes, DashOffset: st.dashOff}, pt)
+		}
+	}
+}
+
+func premul(c style.Color, op float64) icon.RGBA {
+	a := c.A * float32(op)
+	return icon.RGBA{R: c.R * a, G: c.G * a, B: c.B * a, A: a}
+}
+
+// paintFor is a fill or stroke's paint for a shape (whose box gradients
+// in objectBoundingBox units are of).
+func (r *renderer) paintFor(p paint, st state, op float64, segs []icon.Seg, m icon.Affine) (icon.Paint, bool) {
+	switch {
+	case p.current:
+		return icon.Paint{Color: premul(st.color, op)}, true
+	case p.grad != nil:
+		if g := r.gradient(p.grad, segs, m, op); g != nil {
+			return icon.Paint{At: g}, true
+		}
+		if p.fallback != nil {
+			return icon.Paint{Color: premul(*p.fallback, op)}, true
+		}
+		return icon.Paint{}, false
+	}
+	return icon.Paint{Color: premul(p.color, op)}, true
+}
+
+// shape is an element's outline in its user space.
+func (r *renderer) shape(name string, p map[string]string) []icon.Seg {
+	w, h := r.vp[0], r.vp[1]
+	diag := math.Hypot(w, h) / math.Sqrt2
+	switch name {
+	case "path":
+		segs, err := icon.ParsePath(p["d"])
+		if err != nil && len(segs) == 0 {
+			return nil
+		}
+		return segs
+	case "rect":
+		x, y := r.length(p["x"], w), r.length(p["y"], h)
+		rw, rh := r.length(p["width"], w), r.length(p["height"], h)
+		if rw <= 0 || rh <= 0 {
+			return nil
+		}
+		rx, okx := p["rx"]
+		ry, oky := p["ry"]
+		if !okx || rx == "auto" {
+			rx = ry
+		}
+		if !oky || ry == "auto" {
+			ry = rx
+		}
+		return icon.RectPath(x, y, rw, rh, r.length(rx, w), r.length(ry, h))
+	case "circle":
+		rad := r.length(p["r"], diag)
+		if rad <= 0 {
+			return nil
+		}
+		return icon.EllipsePath(r.length(p["cx"], w), r.length(p["cy"], h), rad, rad)
+	case "ellipse":
+		rx, ry := r.length(p["rx"], w), r.length(p["ry"], h)
+		if p["rx"] == "" || p["rx"] == "auto" {
+			rx = ry
+		}
+		if p["ry"] == "" || p["ry"] == "auto" {
+			ry = rx
+		}
+		if rx <= 0 || ry <= 0 {
+			return nil
+		}
+		return icon.EllipsePath(r.length(p["cx"], w), r.length(p["cy"], h), rx, ry)
+	case "line":
+		return []icon.Seg{
+			{Op: icon.MoveTo, P: [3]icon.Point{{X: r.length(p["x1"], w), Y: r.length(p["y1"], h)}}},
+			{Op: icon.LineTo, P: [3]icon.Point{{X: r.length(p["x2"], w), Y: r.length(p["y2"], h)}}},
+		}
+	case "polyline", "polygon":
+		v := numbers(p["points"])
+		var out []icon.Seg
+		for i := 0; i+1 < len(v); i += 2 {
+			op := icon.LineTo
+			if i == 0 {
+				op = icon.MoveTo
+			}
+			out = append(out, icon.Seg{Op: op, P: [3]icon.Point{{X: v[i], Y: v[i+1]}}})
+		}
+		if name == "polygon" && out != nil {
+			out = append(out, icon.Seg{Op: icon.Close})
+		}
+		return out
+	}
+	return nil
+}
+
+// --------------------------------------------------------------- values --
+
+func num(s string) float64 {
+	v, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return v
+}
+
+func opacity(s string) float64 {
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, "%") {
+		return math.Max(0, math.Min(1, num(strings.TrimSuffix(s, "%"))/100))
+	}
+	return math.Max(0, math.Min(1, num(s)))
+}
+
+func numbers(s string) []float64 {
+	var out []float64
+	s = strings.TrimSpace(s)
+	for len(s) > 0 {
+		s = strings.TrimLeft(s, " ,\t\n\r")
+		if s == "" {
+			break
+		}
+		// A number: sign, digits, a point, digits, an exponent.
+		i := 0
+		if i < len(s) && (s[i] == '-' || s[i] == '+') {
+			i++
+		}
+		dot := false
+		for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.' && !dot) {
+			if s[i] == '.' {
+				dot = true
+			}
+			i++
+		}
+		if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+			j := i + 1
+			if j < len(s) && (s[j] == '-' || s[j] == '+') {
+				j++
+			}
+			if j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				i = j
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					i++
+				}
+			}
+		}
+		if i == 0 {
+			break
+		}
+		v, err := strconv.ParseFloat(s[:i], 64)
+		if err != nil {
+			break
+		}
+		out = append(out, v)
+		s = s[i:]
+	}
+	return out
+}
+
+// absLength is a length in px without a percentage base (0 for none or
+// a percentage).
+func absLength(s string) float64 {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasSuffix(s, "%") {
+		return 0
+	}
+	return unitLength(s, 0)
+}
+
+func unitLength(s string, base float64) float64 {
+	s = strings.TrimSpace(s)
+	for _, u := range []struct {
+		suffix string
+		k      float64
+	}{{"px", 1}, {"pt", 96.0 / 72}, {"pc", 16}, {"mm", 96 / 25.4}, {"cm", 96 / 2.54}, {"in", 96}, {"em", 16}, {"ex", 8}, {"%", -1}} {
+		if strings.HasSuffix(s, u.suffix) {
+			v := num(strings.TrimSuffix(s, u.suffix))
+			if u.k < 0 {
+				return v / 100 * base
+			}
+			return v * u.k
+		}
+	}
+	return num(s)
+}
+
+func (r *renderer) length(s string, base float64) float64 { return unitLength(s, base) }
+
+func (r *renderer) lengthOr(s string, base, def float64) float64 {
+	if strings.TrimSpace(s) == "" || s == "auto" {
+		return def
+	}
+	return unitLength(s, base)
+}
+
+// parseTransform reads a transform attribute.
+func parseTransform(s string) icon.Affine {
+	m := icon.Identity
+	for {
+		s = strings.TrimLeft(s, " ,\t\n\r")
+		open := strings.IndexByte(s, '(')
+		if open < 0 {
+			break
+		}
+		close := strings.IndexByte(s[open:], ')')
+		if close < 0 {
+			break
+		}
+		name := strings.TrimSpace(s[:open])
+		v := numbers(s[open+1 : open+close])
+		s = s[open+close+1:]
+		arg := func(i int, def float64) float64 {
+			if i < len(v) {
+				return v[i]
+			}
+			return def
+		}
+		var t icon.Affine
+		switch name {
+		case "matrix":
+			if len(v) != 6 {
+				continue
+			}
+			t = icon.Affine{v[0], v[1], v[2], v[3], v[4], v[5]}
+		case "translate":
+			t = icon.Affine{1, 0, 0, 1, arg(0, 0), arg(1, 0)}
+		case "scale":
+			sx := arg(0, 1)
+			t = icon.Affine{sx, 0, 0, arg(1, sx), 0, 0}
+		case "rotate":
+			a := arg(0, 0) * math.Pi / 180
+			cos, sin := math.Cos(a), math.Sin(a)
+			cx, cy := arg(1, 0), arg(2, 0)
+			t = icon.Affine{1, 0, 0, 1, cx, cy}.Mul(icon.Affine{cos, sin, -sin, cos, 0, 0}).Mul(icon.Affine{1, 0, 0, 1, -cx, -cy})
+		case "skewX":
+			t = icon.Affine{1, 0, math.Tan(arg(0, 0) * math.Pi / 180), 1, 0, 0}
+		case "skewY":
+			t = icon.Affine{1, math.Tan(arg(0, 0) * math.Pi / 180), 0, 1, 0, 0}
+		default:
+			continue
+		}
+		m = m.Mul(t)
+	}
+	return m
+}
+
+// ------------------------------------------------------- style sheets --
+
+func (d *Doc) parseRules(src string) {
+	// Comments out; at-rules' blocks are skipped with their selectors.
+	for {
+		a := strings.Index(src, "/*")
+		if a < 0 {
+			break
+		}
+		b := strings.Index(src[a+2:], "*/")
+		if b < 0 {
+			src = src[:a]
+			break
+		}
+		src = src[:a] + src[a+2+b+2:]
+	}
+	for {
+		open := strings.IndexByte(src, '{')
+		if open < 0 {
+			break
+		}
+		close := strings.IndexByte(src[open:], '}')
+		if close < 0 {
+			break
+		}
+		sel, body := strings.TrimSpace(src[:open]), src[open+1:open+close]
+		src = src[open+close+1:]
+		if strings.HasPrefix(sel, "@") {
+			continue
+		}
+		decls := map[string]string{}
+		for _, dc := range strings.Split(body, ";") {
+			if k, v, ok := strings.Cut(dc, ":"); ok {
+				v = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "!important"))
+				decls[strings.ToLower(strings.TrimSpace(k))] = v
+			}
+		}
+		for _, part := range strings.Split(sel, ",") {
+			s, spec, ok := parseSimple(strings.TrimSpace(part))
+			if ok {
+				d.rules = append(d.rules, rule{sel: []simple{s}, decls: decls, spec: spec})
+			}
+		}
+	}
+}
+
+// parseSimple reads a compound selector of a type, an ID and classes
+// (the last of a descendant list, which is assumed to match).
+func parseSimple(s string) (simple, int, bool) {
+	if f := strings.Fields(s); len(f) > 0 {
+		s = f[len(f)-1]
+	}
+	var out simple
+	spec := 0
+	for len(s) > 0 {
+		var part string
+		i := strings.IndexAny(s[1:], ".#")
+		if i < 0 {
+			part, s = s, ""
+		} else {
+			part, s = s[:i+1], s[i+1:]
+		}
+		switch part[0] {
+		case '.':
+			out.classes = append(out.classes, part[1:])
+			spec += 10
+		case '#':
+			out.id = part[1:]
+			spec += 100
+		default:
+			if strings.ContainsAny(part, ":[>+~*") {
+				return out, 0, part == "*"
+			}
+			out.tag = part
+			spec++
+		}
+	}
+	return out, spec, true
+}
+
+func (ru rule) matches(n *node) bool {
+	for _, s := range ru.sel {
+		if s.tag != "" && s.tag != n.name {
+			continue
+		}
+		if s.id != "" && s.id != n.attr["id"] {
+			continue
+		}
+		cls := strings.Fields(n.attr["class"])
+		ok := true
+		for _, c := range s.classes {
+			found := false
+			for _, k := range cls {
+				if k == c {
+					found = true
+					break
+				}
+			}
+			if !found {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
