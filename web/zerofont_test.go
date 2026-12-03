@@ -1,0 +1,142 @@
+package web
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"time"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("internal/woff/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// width is how wide an element is laid out.
+func fontStyleFor(z *Zero, fam string) text.Style {
+	return text.Style{Family: z.cur.fonts.webFont(fam) + ",sans-serif", Size: 40, Weight: 400}
+}
+
+func width(t *testing.T, z *Zero, id string) float32 {
+	t.Helper()
+	p, ok := z.page.Places()[z.cur.dom.ByID(id)]
+	if !ok {
+		t.Fatalf("%s isn't laid out", id)
+	}
+	return p.W
+}
+
+func TestWebFonts(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><style>
+@font-face { font-family: "Page Sans"; src: local("Nope"), url(/f/roboto.woff2) format("woff2"), url(/f/roboto.woff) format("woff"); }
+@font-face { font-family: "Page Sans"; src: url(/f/cyrillic.woff2) format("woff2"); unicode-range: U+0400-045F; }
+@font-face { font-family: "Unused"; src: url(/f/unused.woff2); }
+@font-face { font-family: Var; src: url(/f/inter.woff2) format("woff2-variations"); font-weight: 100 900; }
+span { display: inline-block; font-size: 40px }
+#a { font-family: "Page Sans", sans-serif }
+#v1 { font-family: Var; font-weight: 300 } #v2 { font-family: Var; font-weight: 800 }
+</style><span id=a>Hello World</span><br><span id=v1>Hello</span> <span id=v2>Hello</span>`,
+		"https://e.com/f/roboto.woff2": fixture(t, "roboto.woff2"),
+		"https://e.com/f/roboto.woff":  fixture(t, "roboto.woff"),
+		"https://e.com/f/inter.woff2":  fixture(t, "inter-vf.woff2"),
+	}}
+	z := NewZero(ZeroOptions{Fetcher: s})
+	z.Load("https://e.com/")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	z.relayout()
+	before := width(t, z, "a")
+	deadline := time.Now().Add(3 * time.Second)
+	for z.cur.fonts.webFont("Page Sans") == "" || z.cur.fonts.webFont("Var") == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("the fonts weren't added")
+		}
+		time.Sleep(10 * time.Millisecond)
+		z.relayout()
+	}
+	z.relayout()
+	after := width(t, z, "a")
+	if before == after {
+		t.Errorf("the text wasn't laid out again in the font: %v", after)
+	}
+	// Variable weights are instances: bolder is wider.
+	if w1, w2 := width(t, z, "v1"), width(t, z, "v2"); w2 <= w1 {
+		t.Errorf("weights 300 and 800: %v %v", w1, w2)
+	}
+	// Only what the page needs was fetched: not the unused family, not the
+	// range its text hasn't.
+	s.mu.Lock()
+	for _, r := range s.asked {
+		if strings.Contains(r.URL.Path, "unused") || strings.Contains(r.URL.Path, "cyrillic") || strings.HasSuffix(r.URL.Path, ".woff") {
+			t.Errorf("fetched %s", r.URL)
+		}
+	}
+	s.mu.Unlock()
+	// The document's fonts go with it.
+	z.dropFonts(z.cur, testText)
+	if z.cur.fonts.webFont("Page Sans") != "" {
+		t.Error("not dropped")
+	}
+	z.relayout() // and come back when it's shown
+	if z.cur.fonts.webFont("Page Sans") == "" {
+		t.Error("not added again")
+	}
+}
+
+// A family split by unicode-range: whichever part comes first, the text
+// takes the part that has its characters.
+func TestWebFontRanges(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><style>
+@font-face { font-family: P; src: url(/f/greek.woff2); unicode-range: U+0370-03FF; }
+@font-face { font-family: P; src: url(/f/latin.woff2); unicode-range: U+0000-00FF; }
+span { display: inline-block; font: 40px P, sans-serif }
+</style><span id=a>Hello World</span><span>Ω</span>`,
+		// The "greek" part is really Inter: added first, it mustn't be what
+		// Latin text gets.
+		"https://e.com/f/greek.woff2": fixture(t, "inter-vf.woff2"),
+		"https://e.com/f/latin.woff2": fixture(t, "roboto.woff2"),
+	}}
+	z := NewZero(ZeroOptions{Fetcher: s})
+	z.Load("https://e.com/")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	z.relayout()
+	deadline := time.Now().Add(3 * time.Second)
+	for strings.Count(z.cur.fonts.webFont("P"), ",") < 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fonts weren't added: %q", z.cur.fonts.webFont("P"))
+		}
+		time.Sleep(10 * time.Millisecond)
+		z.relayout()
+	}
+	z.relayout()
+	b := testText.Shape("Hello World", fontStyleFor(z, "P"))
+	if d := b.Lines[0].Glyphs[0].Face.Describe(); d.Family != "Roboto" {
+		t.Errorf("Latin text in %v", d)
+	}
+}
+
+func TestFontFaceRules(t *testing.T) {
+	sh := css.Parse(`@font-face { font-family: 'A B'; src: url("a.eot"), url(a.svg#x) format("svg"), local(A), url(a.woff2) format(woff2) tech(color-COLRv1), url(a.ttf); font-weight: bold; font-style: italic; font-stretch: condensed; font-display: swap; unicode-range: U+0-7F, U+4??; }`, css.Options{})
+	f := parseFontFace(style.FontFaceRule{FontFace: sh.FontFaces[0], Base: mustURL("https://e.com/css/")})
+	if f == nil {
+		t.Fatal("no face")
+	}
+	if f.family != "ab" || len(f.srcs) != 1 || f.srcs[0].url != "https://e.com/css/a.ttf" || f.weight != [2]float32{700, 700} ||
+		!f.italic || f.stretch != 75 || f.display != "swap" || len(f.ranges) != 2 || f.ranges[1] != [2]rune{0x400, 0x4ff} {
+		t.Errorf("%+v", f)
+	}
+}

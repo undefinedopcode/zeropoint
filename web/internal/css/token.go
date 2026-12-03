@@ -20,7 +20,8 @@ const (
 	Hash // Value without the #; ID says it's a valid identifier
 	String
 	BadString
-	URL // url(...) unquoted; Value is the address
+	URL    // url(...) unquoted; Value is the address
+	URange // a unicode range, as written (U+0-7F), where unicode-range has them
 	BadURL
 	Delim // one character in Value
 	Number
@@ -71,6 +72,8 @@ func (t Token) String() string {
 		return strconv.Quote(t.Value)
 	case URL:
 		return "url(" + t.Value + ")"
+	case URange:
+		return t.Value
 	case Delim:
 		return t.Value
 	case Number:
@@ -146,6 +149,12 @@ func preprocess(s string) string {
 type tokenizer struct {
 	s string
 	i int
+	// depth is how deep in braces it is, and last the last token's kind
+	// (not whitespace): a unicode range is read as one only after a colon
+	// or comma in a block, where @font-face's unicode-range has them (so
+	// the selector u+a stays three tokens).
+	depth int
+	last  Kind
 }
 
 func (t *tokenizer) peek(k int) rune {
@@ -394,6 +403,55 @@ func (t *tokenizer) badURL() {
 }
 
 func (t *tokenizer) next() Token {
+	if t.depth > 0 && (t.last == Colon || t.last == Comma) {
+		if u, ok := t.urange(); ok {
+			t.last = URange
+			return u
+		}
+	}
+	tok := t.next0()
+	switch tok.Kind {
+	case LBrace:
+		t.depth++
+	case RBrace:
+		t.depth = max(0, t.depth-1)
+	}
+	if tok.Kind != Whitespace {
+		t.last = tok.Kind
+	}
+	return tok
+}
+
+// urange reads a unicode range (U+0-7F, U+4??, U+1E00), its text as
+// written in Value.
+func (t *tokenizer) urange() (Token, bool) {
+	rest := t.s[t.i:]
+	if len(rest) < 3 || rest[0] != 'u' && rest[0] != 'U' || rest[1] != '+' {
+		return Token{}, false
+	}
+	hex := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+	j := 2
+	for j < len(rest) && j < 2+6 && (hex(rest[j]) || rest[j] == '?') {
+		j++
+	}
+	if j == 2 {
+		return Token{}, false
+	}
+	if j+1 < len(rest) && rest[j] == '-' && hex(rest[j+1]) {
+		k := j + 1
+		for k < len(rest) && k < j+1+6 && hex(rest[k]) {
+			k++
+		}
+		j = k
+	}
+	if j < len(rest) && (isName(rune(rest[j]))) {
+		return Token{}, false // not a range after all
+	}
+	t.i += j
+	return Token{Kind: URange, Value: rest[:j]}, true
+}
+
+func (t *tokenizer) next0() Token {
 	// Comments.
 	for strings.HasPrefix(t.s[t.i:], "/*") {
 		end := strings.Index(t.s[t.i+2:], "*/")

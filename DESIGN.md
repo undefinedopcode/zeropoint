@@ -615,10 +615,25 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         no files), localStorage per origin, document.cookie; tasks run
                         on the UI thread with 8ms a frame and 500ms a task at most.
                         Light scripting: apps built by script are Backend B's
-                        (ScriptHeavy says which)
+                        (ScriptHeavy says which). Web fonts: @font-face (TTF, OTF,
+                        WOFF, WOFF2) fetched for the families and unicode-ranges a page
+                        uses, font-display's block, swap, fallback and optional; added
+                        to text.System per range (AddFont, FontFace.Ranges limiting the
+                        cmap). Motion: transitions and @keyframes animations run on the
+                        frame clock (Styler.OnStyle reports style changes; animated
+                        styles are swapped in per frame, paint-only changes restyled in
+                        place), with transitionend and animation events; reduced motion
+                        makes them instant. Speed: style sharing, an ancestor Bloom
+                        filter, memoized custom properties, width-only measuring and a
+                        two-generation shaping cache (a 2MB Wikipedia page lays out in
+                        ~140ms). Limits: elements 512 deep (deeper tags dropped), CSS
+                        blocks and selector functions 32 deep, tables laid out once
+                        each past 16 nested; TestWebNeverPanics, TestWebLimits and
+                        fuzz targets (FuzzZeroPage, css and dom FuzzParse) keep it so
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets
+web/internal/woff/      WOFF and WOFF2 (brotli, glyf/loca transform) to sfnt
 web/internal/layout/    box tree, block and inline layout (line boxes), floats, positioning,
                         flex and grid (on internal/layout), tables (auto and fixed,
                         spans, collapsed borders, captions), and painting by stacking

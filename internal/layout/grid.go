@@ -494,6 +494,12 @@ func gridLayout(n *Node, in input) output {
 	trackSizing(0, innerMin[0], innerMax[0], justifyContent, alignContent, availGrid, inner,
 		columns, rows, items, maxDefinite)
 	colSum := sumBase(columns)
+	if in.run == computeSize && in.need == 1 {
+		// Only the width is wanted: the rows needn't be sized (nor the
+		// items' heights found).
+		w := fmax(mClamp(or(or(in.known[0], preferred[0]), colSum+insetSum[0]), minSize[0], maxSize[0]), pb[0])
+		return output{size: [2]f32{w, 0}}
+	}
 	inner[0] = or(inner[0], colSum)
 	for _, it := range items {
 		it.areaCached = false

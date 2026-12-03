@@ -108,8 +108,15 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 // (the ones in them are laid out with them, then placed in turn).
 func (l *Layout) positioned(p *Page) {
 	var abs []*Box
+	// An atomic inline is both a child and in a line: once each (twice
+	// would be twice at each level it's nested in).
+	seen := map[*Box]bool{}
 	var walk func(b *Box)
 	walk = func(b *Box) {
+		if seen[b] {
+			return
+		}
+		seen[b] = true
 		for _, c := range b.Children {
 			if isAbs(c) {
 				abs = append(abs, c)

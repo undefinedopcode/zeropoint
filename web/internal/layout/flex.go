@@ -244,15 +244,7 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		}
 		w := kw
 		if isNaN(w) {
-			mn, mx := l.preferred(c)
-			switch {
-			case avail[0].IsMinContent():
-				w = mn
-			case avail[0].IsDefinite():
-				w = min(max(mn, avail[0].Value()), mx)
-			default:
-				w = mx
-			}
+			w = l.itemWidth(c, avail)
 		}
 		if !isNaN(kh) {
 			return [2]float32{w, kh}
@@ -260,6 +252,59 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		return [2]float32{w, l.heightAt(c, w, cw, ch)}
 	}
 }
+
+// itemWidth is an item's width with none given: its preferred widths in
+// the space it has.
+func (l *Layout) itemWidth(c *Box, avail [2]zl.AvailableSpace) float32 {
+	mn, mx := l.preferred(c)
+	switch {
+	case avail[0].IsMinContent():
+		return mn
+	case avail[0].IsDefinite() && finite(avail[0].Value()):
+		return min(max(mn, avail[0].Value()), mx)
+	}
+	return mx
+}
+
+// measureWidth is measureItem's width alone (no laying out for a height).
+func (l *Layout) measureWidth(c *Box, cw, ch float32) func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
+	return func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
+		if c.Replaced != nil {
+			return l.measureItem(c, cw, ch)(known, avail)[0]
+		}
+		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
+		if kw := known[0] - hz; !isNaN(kw) {
+			return kw
+		}
+		return l.itemWidth(c, avail)
+	}
+}
+
+// big says whether a box has many boxes in it (laying it out is slow).
+func (l *Layout) big(b *Box) bool {
+	if n, ok := l.sizes[b]; ok {
+		return n >= bigBoxes
+	}
+	n := 0
+	var count func(x *Box) bool
+	count = func(x *Box) bool {
+		n++
+		for _, k := range x.Children {
+			if n >= bigBoxes || !count(k) {
+				return false
+			}
+		}
+		return true
+	}
+	count(b)
+	if l.sizes == nil {
+		l.sizes = map[*Box]int{}
+	}
+	l.sizes[b] = n
+	return n >= bigBoxes
+}
+
+const bigBoxes = 1000
 
 type hkey struct {
 	b    *Box
@@ -273,17 +318,30 @@ type hkey struct {
 // wide.
 func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	cw = max(cw, 0)
+	if !finite(w) {
+		_, w = l.preferred(c) // laid out as wide as it would be
+	}
 	k := hkey{c, w, cw, ch, 0}
 	if h, ok := l.heights[k]; ok {
 		return h
 	}
 	c.forced = &[2]float32{w, -1}
-	l.measuring++
+	// A big item is laid out in full: its container will most likely
+	// put it at this width, and then needn't lay it out again.
+	full := l.measuring == 0 && l.big(c)
+	if !full {
+		l.measuring++
+	}
 	l.block(c, cw, ch, true, nil, 0, 0)
-	l.measuring--
+	if !full {
+		l.measuring--
+	}
 	c.forced = nil
 	h := c.H - (c.B[0] + c.B[2] + c.P[0] + c.P[2])
 	l.heights[k] = h
+	if full {
+		c.fullAt = &[4]float32{w, cw, ch, h}
+	}
 	return h
 }
 
@@ -309,7 +367,10 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		// Its height is definite if it says, or the container's is and
 		// the item fills it (stretched, or flexed down a column).
 		c.indefH = !definite(c.Style.Height, pctH) && !(pctH >= 0 && (col || stretched(b, c)))
-		l.block(c, w, pctH, true, nil, 0, 0)
+		if f := c.fullAt; f == nil || !c.indefH || f[0] != c.forced[0] || f[1] != w || f[2] != pctH || abs32(f[3]-c.forced[1]) > 0.01 {
+			l.block(c, w, pctH, true, nil, 0, 0)
+		} // else laid out at this size already, measuring it
+		c.fullAt = nil
 		c.forced, c.indefH = nil, false
 		c.M = m
 		c.X, c.Y = left+n.X, top+n.Y
@@ -455,7 +516,7 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 		if g != nil {
 			g.place(c, &st)
 		}
-		root.Children = append(root.Children, &zl.Node{Style: st, Measure: l.measureItem(c, w, pct)})
+		root.Children = append(root.Children, &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct)})
 	}
 	return root, kids
 }
@@ -466,11 +527,11 @@ func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
 	for i, a := range []zl.AvailableSpace{zl.MinContent, zl.MaxContent} {
 		root, _ := l.engineTree(b, -1, -1, -1, -1)
 		root.Style.Size[0] = zl.Auto
-		zl.ComputeExact(root, a, zl.MaxContent)
+		w := zl.ComputeWidth(root, a)
 		if i == 0 {
-			mn = root.Layout.W
+			mn = w
 		} else {
-			mx = root.Layout.W
+			mx = w
 		}
 	}
 	return mn, max(mn, mx)

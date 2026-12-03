@@ -841,7 +841,7 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 		o := vm.NewObject()
 		o.Set("media", q)
 		o.DefineAccessorProperty("matches", vm.ToValue(func(goja.FunctionCall) goja.Value {
-			return vm.ToValue(ml.Matches(zeroEnv(z.viewW, z.viewH, z.dark)))
+			return vm.ToValue(ml.Matches(z.env(z.viewW, z.viewH, z.dark)))
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 		for _, k := range []string{"addListener", "removeListener", "addEventListener", "removeEventListener"} {
 			o.Set(k, func() {})

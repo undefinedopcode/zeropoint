@@ -12,11 +12,15 @@ import (
 
 // Layout lays a box tree out.
 type Layout struct {
+	tables int // how deep in tables the layout is
 	Text   *text.System
 	Images Images
 	// Quirks lays lines out as browsers do in quirks mode: boxes without
 	// text don't hold lines open.
 	Quirks bool
+	// WebFont, if set, is the text system's family for a CSS family the
+	// page has fonts of (web fonts), or "".
+	WebFont func(family string) string
 
 	intrinsic map[*Box][2]float32
 	heights   map[hkey]float32
@@ -25,6 +29,12 @@ type Layout struct {
 	// laid out will be laid out again, so text's glyphs are left out.
 	measuring int
 	lms       map[*style.Style]lm
+	sizes     map[*Box]int
+	// buildLine's scratch.
+	lnBoxes   []lbox
+	lnPieces  []linePiece
+	lnFragBox []int
+	lnBoxOf   map[int]int
 }
 
 // Page is a laid-out document.
@@ -246,6 +256,7 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 // formatting context it's in (nil: it starts one), with its containing
 // block's content box starting at cx and its border box's top at by.
 func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by float32) {
+	b.fullAt = nil // whatever it was laid out as before, it isn't now
 	edges(b, cbW)
 	s := b.Style
 	w := l.widthOf(b, cbW)

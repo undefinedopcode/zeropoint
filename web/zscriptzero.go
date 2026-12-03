@@ -49,7 +49,7 @@ var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript
 // newStyler is a document's styler: the UA sheets (hiding <noscript> when
 // scripts run) and the page's.
 func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *style.Styler {
-	st := style.New(zeroEnv(w, h, dark))
+	st := style.New(z.env(w, h, dark))
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
@@ -179,12 +179,30 @@ func (z *Zero) scriptStyled() {
 func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
 	e := z.scriptsOn()
 	if e == nil {
+		if d.motion != nil {
+			d.motion.events = nil
+		}
 		return
 	}
 	if e.resized(w, h) {
 		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "UIEvent", trusted: true})
 	}
 	e.pump(true)
+	if m := d.motion; m != nil && len(m.events) > 0 {
+		evs := m.events
+		m.events = nil
+		for _, ev := range evs {
+			if !e.wants(ev.typ) || ev.n.Parent == nil {
+				continue
+			}
+			kind, key := "AnimationEvent", "animationName"
+			if ev.typ == "transitionend" {
+				kind, key = "TransitionEvent", "propertyName"
+			}
+			e.fire(ev.n, &jsEvent{typ: ev.typ, bubbles: true, trusted: true, kind: kind,
+				init: map[string]any{key: ev.name, "elapsedTime": ev.elapsed, "pseudoElement": ""}})
+		}
+	}
 	z.layoutDoc(d, ts, w, h, imgGen)
 }
 

@@ -50,6 +50,10 @@ func (p *Painter) Scale() float32 { return p.sc }
 // Now is the frame's time, for animation (see Animate).
 func (p *Painter) Now() time.Time { return p.c.now }
 
+// ReducedMotion says whether the window has reduced motion on
+// (Window.SetReducedMotion): animate less, or not at all.
+func (p *Painter) ReducedMotion() bool { return p.c.reduced }
+
 // Foreground is the color the canvas inherits for text and lines.
 func (p *Painter) Foreground() Color { return p.fg }
 

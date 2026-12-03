@@ -23,6 +23,8 @@ type tcell struct {
 	natural float32
 	// need is the border-box height it needs: content or height.
 	need float32
+	// laidH is the border-box height the measuring pass left it.
+	laidH float32
 }
 
 type tgrid struct {
@@ -605,6 +607,8 @@ func widths(cols []colw, avail float32) []float32 {
 // (ownH: its specified height, < 0 auto), and returns the height of its
 // content with the captions, which sit outside its borders.
 func (l *Layout) table(b *Box, w, ownH float32) float32 {
+	l.tables++
+	defer func() { l.tables-- }()
 	tg := tableGrid(b)
 	hs, vs := spacing(b)
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
@@ -668,6 +672,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		cb.forced = &[2]float32{max(0, cellW(c)-chz), -1}
 		l.block(cb, w, -1, true, nil, 0, 0)
 		cb.forced = nil
+		c.laidH = cb.H
 		// What's in it, without a height it was given.
 		c.natural = max(0, contentBottom(cb)-(cb.B[0]+cb.P[0]))
 		natural := c.natural + cvt
@@ -843,9 +848,16 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		chz := cb.B[1] + cb.B[3] + cb.P[1] + cb.P[3]
 		cvt := cb.B[0] + cb.B[2] + cb.P[0] + cb.P[2]
 		h := rowY[c.row+c.rs] - vs - rowY[c.row]
-		cb.forced = &[2]float32{max(0, cellW(c)-chz), max(0, h-cvt)}
-		l.block(cb, w, -1, true, nil, 0, 0)
-		cb.forced = nil
+		// Laid out again at the row's height, unless that's the height
+		// it has (and nothing in it goes by it), or tables are nested
+		// so deep that twice at each level would be forever.
+		if (abs32(h-c.laidH) < 0.01 && !pctHeights(cb)) || l.tables > 16 {
+			cb.H = h
+		} else {
+			cb.forced = &[2]float32{max(0, cellW(c)-chz), max(0, h-cvt)}
+			l.block(cb, w, -1, true, nil, 0, 0)
+			cb.forced = nil
+		}
 		var off float32
 		free := h - cvt - c.natural
 		switch valign(cb) {
@@ -944,4 +956,15 @@ func contentBottom(b *Box) float32 {
 		}
 	}
 	return y
+}
+
+// pctHeights says whether any of a box's children have a height in
+// percent (of the box's, so they change with it).
+func pctHeights(b *Box) bool {
+	for _, c := range b.Children {
+		if c.Style != nil && (c.Style.Height.HasPct() || c.Style.MinHeight.HasPct() || c.Style.MaxHeight.HasPct()) {
+			return true
+		}
+	}
+	return false
 }

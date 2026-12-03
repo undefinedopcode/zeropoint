@@ -1,0 +1,465 @@
+package web
+
+import (
+	"math"
+	"sort"
+	"time"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Motion: CSS transitions and @keyframes animations. The styler tells of
+// each element it styles (style.Styler.OnStyle); a change of a property
+// an element transitions starts a transition from what was shown, and an
+// animation-name starts an animation. Each frame, an element in motion
+// shows its cascaded style with the properties in motion set to their
+// step (style.Interpolate), taken into the laid-out page as a restyle when
+// only painting changes (opacity, colours, transforms) and laid out again
+// when not (widths, margins). With reduced motion, transitions don't run
+// and animations go straight to their end.
+
+// motion is a document's transitions and animations.
+type motion struct {
+	st      *style.Styler // the one frames are of
+	els     map[*dom.Node]*elMotion
+	pending []style.Change // styled since the last frame (Old nil: the first time)
+	frames  map[string]*style.Frames
+	// events are transitionend and animation events for scripts, fired
+	// at the next pump (not in the middle of laying out).
+	events []motionEvent
+	// quiet keeps restyles from starting transitions (all the sheets
+	// coming in at once isn't a change to animate).
+	quiet bool
+}
+
+type motionEvent struct {
+	n       *dom.Node
+	typ     string
+	name    string // propertyName or animationName
+	elapsed float64
+}
+
+// elMotion is an element's.
+type elMotion struct {
+	base  *style.Style // the cascade's
+	trans map[string]*transition
+	anims []*anim
+	// inherited: the element moved something its children inherit.
+	inherited bool
+	// held is its style while nothing runs but animations fill (kept,
+	// not made each frame).
+	held *style.Style
+}
+
+type transition struct {
+	from, to *style.Style
+	start    time.Time
+	t        style.Transition
+}
+
+type anim struct {
+	a      style.Animation
+	frames *style.Frames
+	start  time.Time
+	// paused is when it was paused (zero: running).
+	paused time.Time
+	// started and ended: its events were sent.
+	started, ended bool
+	// tracks are each property's keyframes, and kf their styles (nil
+	// until wanted; dropped when the element is styled again).
+	tracks map[string][]kfPoint
+	kf     []*style.Style
+}
+
+// kfPoint is a property's keyframe: at off, frame (-1: the element's own
+// value).
+type kfPoint struct {
+	off   float64
+	frame int
+}
+
+// inherited are the properties children inherit that motion moves.
+var inheritedMotion = map[string]bool{"color": true, "font-size": true, "font-weight": true, "letter-spacing": true,
+	"word-spacing": true, "line-height": true, "visibility": true, "text-shadow": true, "text-indent": true, "fill": true}
+
+func (z *Zero) motionOf(d *zeroDoc) *motion {
+	m := d.motion
+	if m == nil {
+		m = &motion{els: map[*dom.Node]*elMotion{}}
+		d.motion = m
+	}
+	if m.st != d.styler {
+		// A new styler (sheets came late): its keyframes, and quiet.
+		m.st, m.frames, m.quiet = d.styler, map[string]*style.Frames{}, m.st != nil
+		for _, em := range m.els {
+			for _, a := range em.anims {
+				a.frames, a.tracks, a.kf = nil, nil, nil
+			}
+		}
+		d.styler.OnStyle = m.styled
+	}
+	return m
+}
+
+// styled is the styler's OnStyle.
+func (m *motion) styled(n *dom.Node, old, c *style.Computed) {
+	if m.els[n] == nil && (old == nil || !old.Moves()) && !c.Moves() {
+		return
+	}
+	m.pending = append(m.pending, style.Change{Node: n, Old: old, New: c})
+}
+
+// clock is the frame's time.
+func (z *Zero) clock() time.Time {
+	if !z.frameNow.IsZero() {
+		return z.frameNow
+	}
+	return time.Now()
+}
+
+// motionStyled starts and stops what the elements styled since the last
+// frame do (UI thread).
+func (z *Zero) motionStyled(d *zeroDoc) {
+	m := z.motionOf(d)
+	if len(m.pending) == 0 {
+		m.quiet = false
+		return
+	}
+	now := z.clock()
+	for _, c := range m.pending {
+		n := c.Node
+		if cur, _ := n.Style.(*style.Computed); cur != c.New {
+			continue // styled again since
+		}
+		em := m.els[n]
+		if c.New.Display.Kind == style.DisplayNone {
+			delete(m.els, n) // nothing runs on what isn't shown
+			continue
+		}
+		if em == nil {
+			em = &elMotion{trans: map[string]*transition{}}
+		}
+		oldBase, shown := (*style.Style)(nil), (*style.Style)(nil)
+		if c.Old != nil {
+			oldBase, shown = c.Old.Style, c.Old.Style
+			if em.base != nil {
+				oldBase = em.base
+			}
+		}
+		base := c.New.Style
+		em.base = base
+		// Transitions.
+		if oldBase != nil && !m.quiet && !z.reduced {
+			want := map[string]style.Transition{}
+			for _, t := range base.Transitions() {
+				for _, p := range style.Longhands(t.Property) {
+					if style.Interpolable(p) {
+						want[p] = t
+					}
+				}
+			}
+			for p := range em.trans {
+				if _, ok := want[p]; !ok {
+					delete(em.trans, p) // no longer transitioned
+				}
+			}
+			for p, t := range want {
+				if style.Same(oldBase, base, p) {
+					if tr := em.trans[p]; tr != nil {
+						tr.to = base
+					}
+					continue
+				}
+				if tr := em.trans[p]; tr != nil && style.Same(tr.to, base, p) {
+					tr.to = base
+					continue
+				}
+				if style.Same(shown, base, p) {
+					delete(em.trans, p)
+					continue
+				}
+				em.trans[p] = &transition{from: shown, to: base, start: now, t: t}
+			}
+		} else {
+			clear(em.trans)
+		}
+		// Animations: those named that weren't start, those gone stop.
+		var anims []*anim
+		for _, a := range base.Animations() {
+			var have *anim
+			for _, x := range em.anims {
+				if x.a.Name == a.Name && !slicesContains(anims, x) {
+					have = x
+					break
+				}
+			}
+			if have == nil {
+				have = &anim{start: now}
+			}
+			switch {
+			case a.Paused && have.paused.IsZero():
+				have.paused = now
+			case !a.Paused && !have.paused.IsZero():
+				have.start = have.start.Add(now.Sub(have.paused))
+				have.paused = time.Time{}
+			}
+			have.a = a
+			have.kf = nil // the element's style changed: so may its keyframes'
+			anims = append(anims, have)
+		}
+		em.anims, em.held = anims, nil
+		if len(em.trans) == 0 && len(em.anims) == 0 {
+			delete(m.els, n)
+			continue
+		}
+		m.els[n] = em
+	}
+	m.pending = m.pending[:0]
+	m.quiet = false
+}
+
+func slicesContains(as []*anim, a *anim) bool {
+	for _, x := range as {
+		if x == a {
+			return true
+		}
+	}
+	return false
+}
+
+// motionTick sets the elements in motion to their step now, returning
+// what changed (for Page.Restyle) and whether anything is still moving.
+func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
+	m := d.motion
+	if m == nil || len(m.els) == 0 {
+		return nil, false
+	}
+	now := z.clock()
+	for n, em := range m.els {
+		c, _ := n.Style.(*style.Computed)
+		if c == nil || n.Parent == nil {
+			delete(m.els, n) // gone from the tree
+			continue
+		}
+		s := *em.base
+		applied, running := false, false
+		for _, a := range em.anims {
+			ap, run := z.animate(m, n, a, &s, now)
+			applied, running = applied || ap, running || run
+		}
+		for p, tr := range em.trans {
+			el := now.Sub(tr.start).Seconds() - tr.t.Delay
+			var f float64
+			switch {
+			case el < 0:
+				f = 0
+			case tr.t.Duration <= 0 || el >= tr.t.Duration:
+				delete(em.trans, p)
+				m.event(n, "transitionend", p, tr.t.Duration)
+				continue
+			default:
+				f = tr.t.Ease.At(el / tr.t.Duration)
+			}
+			style.Interpolate(&s, tr.from, tr.to, p, f)
+			applied, running = true, true
+		}
+		shown := c.Style
+		next := em.base
+		switch {
+		case running:
+			next, em.held = &s, nil
+		case applied:
+			// Filling: the same style each frame.
+			if em.held == nil {
+				em.held = &s
+			}
+			next = em.held
+		}
+		if !running && len(em.trans) == 0 && len(em.anims) == 0 {
+			delete(m.els, n)
+		}
+		moving = moving || running
+		if next == shown {
+			continue
+		}
+		c.Style = next
+		changes = append(changes, style.Change{Node: n, Old: &style.Computed{Style: shown, Before: c.Before, After: c.After, Marker: c.Marker},
+			New: &style.Computed{Style: next, Before: c.Before, After: c.After, Marker: c.Marker}})
+		inh := false
+		for p := range inheritedMotion {
+			if !style.Same(shown, next, p) {
+				inh = true
+				break
+			}
+		}
+		if inh || em.inherited {
+			// Children take the step at the next frame.
+			em.inherited = inh
+			marked := false
+			for k := n.FirstChild; k != nil; k = k.Next {
+				if k.Type == dom.ElementNode {
+					k.Dirty |= dom.StyleDirty
+					marked = true
+				}
+			}
+			if marked {
+				for p := n; p != nil; p = p.Parent {
+					p.Dirty |= dom.ChildStyleDirty
+				}
+				moving = true
+			}
+		}
+	}
+	return changes, moving
+}
+
+// animate sets s's properties a animates to its step now; it reports
+// whether it set them, and whether it is running (needs frames: not
+// ended, nor paused).
+func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time.Time) (applied, running bool) {
+	if a.frames == nil {
+		k, ok := m.st.Keyframes[a.a.Name]
+		if !ok {
+			return false, false
+		}
+		f := m.frames[a.a.Name]
+		if f == nil {
+			f = m.st.Frames(k)
+			m.frames[a.a.Name] = f
+		}
+		a.frames, a.tracks = f, nil
+	}
+	if a.tracks == nil {
+		a.tracks = tracks(a.frames)
+	}
+	at := now
+	if !a.paused.IsZero() {
+		at = a.paused
+	}
+	dur, delay, iters := a.a.Duration, a.a.Delay, a.a.Iterations
+	if z.reduced {
+		dur, delay = 0, 0 // straight to the end
+	}
+	local := at.Sub(a.start).Seconds() - delay
+	active := dur * iters
+	if dur == 0 {
+		active = 0
+	}
+	if local >= 0 && !a.started {
+		a.started = true
+		m.event(n, "animationstart", a.a.Name, 0)
+	}
+	if local >= active && !a.ended && !math.IsInf(active, 1) {
+		a.ended = true
+		m.event(n, "animationend", a.a.Name, active)
+	}
+	var iter, p float64
+	running = a.paused.IsZero()
+	switch {
+	case local < 0:
+		if a.a.Fill != "backwards" && a.a.Fill != "both" {
+			return false, running
+		}
+		iter, p = 0, 0
+	case local >= active:
+		running = false
+		if a.a.Fill != "forwards" && a.a.Fill != "both" {
+			return false, false
+		}
+		if math.IsInf(iters, 1) {
+			iters = 1 // an infinite animation of no duration
+		}
+		iter, p = math.Ceil(iters)-1, iters-math.Floor(iters)
+		if p == 0 {
+			p = 1
+		} else {
+			iter = math.Floor(iters)
+		}
+		if iters == 0 {
+			iter, p = 0, 0
+		}
+	default:
+		iter = math.Floor(local / dur)
+		p = local/dur - iter
+	}
+	rev := false
+	switch a.a.Direction {
+	case "reverse":
+		rev = true
+	case "alternate":
+		rev = int64(iter)%2 == 1
+	case "alternate-reverse":
+		rev = int64(iter)%2 == 0
+	}
+	if rev {
+		p = 1 - p
+	}
+	if a.kf == nil {
+		a.kf = make([]*style.Style, len(a.frames.Offsets))
+	}
+	frame := func(i int) *style.Style {
+		if a.kf[i] == nil {
+			a.kf[i] = m.st.Keyframe(n, a.frames, i)
+		}
+		return a.kf[i]
+	}
+	own := *s // the value below the animation, for the implicit ends
+	for prop, pts := range a.tracks {
+		j := sort.Search(len(pts), func(i int) bool { return pts[i].off > p }) // the keyframe after p
+		var x, y kfPoint
+		switch {
+		case j == 0:
+			x, y = pts[0], pts[min(1, len(pts)-1)]
+		case j == len(pts):
+			x, y = pts[max(0, len(pts)-2)], pts[len(pts)-1]
+		default:
+			x, y = pts[j-1], pts[j]
+		}
+		fx, fy := &own, &own
+		if x.frame >= 0 {
+			fx = frame(x.frame)
+		}
+		if y.frame >= 0 {
+			fy = frame(y.frame)
+		}
+		t := 1.0
+		if y.off > x.off {
+			t = a.a.Ease.At((p - x.off) / (y.off - x.off))
+		}
+		style.Interpolate(s, fx, fy, prop, t)
+	}
+	return true, running
+}
+
+// tracks are each animated property's keyframes, in order, with the
+// element's own value at 0% and 100% where no frame sets it.
+func tracks(f *style.Frames) map[string][]kfPoint {
+	out := map[string][]kfPoint{}
+	for i, props := range f.Props {
+		for _, p := range props {
+			for _, off := range f.Offsets[i] {
+				out[p] = append(out[p], kfPoint{off, i})
+			}
+		}
+	}
+	for p, pts := range out {
+		sort.SliceStable(pts, func(i, j int) bool { return pts[i].off < pts[j].off })
+		if pts[0].off > 0 {
+			pts = append([]kfPoint{{0, -1}}, pts...)
+		}
+		if pts[len(pts)-1].off < 1 {
+			pts = append(pts, kfPoint{1, -1})
+		}
+		out[p] = pts
+	}
+	return out
+}
+
+// event queues an event for scripts (only so many: a page that never
+// pumps doesn't pile them up).
+func (m *motion) event(n *dom.Node, typ, name string, elapsed float64) {
+	if len(m.events) < 1000 {
+		m.events = append(m.events, motionEvent{n, typ, name, elapsed})
+	}
+}

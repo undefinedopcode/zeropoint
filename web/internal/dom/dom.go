@@ -6,6 +6,7 @@
 package dom
 
 import (
+	"bytes"
 	"io"
 	"strings"
 
@@ -121,7 +122,20 @@ func Parse(r io.Reader) (*Document, error) { return ParseScripting(r, false) }
 // on or off: with them on, <noscript>'s content is text (left unshown);
 // off, it's markup and shown.
 func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
-	root, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(scripting))
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	root, err := html.ParseWithOptions(bytes.NewReader(data), html.ParseOptionEnableScripting(scripting))
+	// The parser won't nest elements more than 512 deep; browsers put
+	// those deeper beside the last ones instead. Here they're left out
+	// (their content kept) and the page parsed again.
+	for _, limit := range []int{400, 200, 50} {
+		if err == nil || !strings.Contains(err.Error(), "exceeds") {
+			break
+		}
+		root, err = html.ParseWithOptions(bytes.NewReader(capDepth(data, limit)), html.ParseOptionEnableScripting(scripting))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +144,57 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	d.Quirks = quirks(root)
 	return d, nil
 }
+
+// MaxDepth is how deep elements are nested in a document parsed (and
+// how deep the engine goes in one scripts make).
+const MaxDepth = 512
+
+// capDepth rewrites a document without the tags of elements nested
+// deeper than limit (counting as the tags say: the tree is no deeper).
+func capDepth(data []byte, limit int) []byte {
+	var out bytes.Buffer
+	out.Grow(len(data))
+	z := html.NewTokenizer(bytes.NewReader(data))
+	var open []string // the elements open, by name
+	skipped := map[string]int{}
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return out.Bytes()
+		}
+		raw := z.Raw()
+		switch tt {
+		case html.StartTagToken:
+			name, _ := z.TagName()
+			n := string(name)
+			if voidElements[n] {
+				break
+			}
+			if len(open) >= limit {
+				skipped[n]++
+				continue
+			}
+			open = append(open, n)
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			n := string(name)
+			if skipped[n] > 0 {
+				skipped[n]--
+				continue
+			}
+			for i := len(open) - 1; i >= 0; i-- {
+				if open[i] == n {
+					open = open[:i]
+					break
+				}
+			}
+		}
+		out.Write(raw)
+	}
+}
+
+var voidElements = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true,
+	"img": true, "input": true, "link": true, "meta": true, "param": true, "source": true, "track": true, "wbr": true}
 
 // ParseString reads an HTML document from a string.
 func ParseString(s string) (*Document, error) { return Parse(strings.NewReader(s)) }

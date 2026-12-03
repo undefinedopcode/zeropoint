@@ -80,7 +80,7 @@ func (l *Layout) font(s *style.Style) text.Style {
 	if f, ok := l.fonts[s]; ok {
 		return f
 	}
-	f := fontStyle(s.Font)
+	f := fontStyleWith(s.Font, l.WebFont)
 	if l.fonts == nil {
 		l.fonts = map[*style.Style]text.Style{}
 	}
@@ -749,6 +749,19 @@ type lbox struct {
 
 // buildLine makes the line box for a range of units. open are the items
 // of the inline boxes open at its start; it returns those open at its end.
+// linePiece is a piece of a line buildLine makes: text, an atomic, or an
+// inline box's edge.
+type linePiece struct {
+	kind  FragKind
+	box   int // the lbox: text's parent, or the atomic's or inline box's own
+	item  int
+	a, b  int       // text: its runes
+	ws    []float32 // text: each rune's width on this line
+	x, w  float32
+	close bool
+	oof   bool
+}
+
 func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent float32, last bool) (*Line, []int) {
 	root := it.root
 	rs := root.Style
@@ -779,9 +792,14 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 
 	// The root inline box, and the boxes open at the start.
-	boxes := []lbox{{item: -1, parent: -1, s: rs, m: l.metrics(rs), frag: -1}}
+	// The scratch slices are the Layout's, kept between lines.
+	boxes := append(l.lnBoxes[:0], lbox{item: -1, parent: -1, s: rs, m: l.metrics(rs), frag: -1})
 	cur := 0
-	boxOf := map[int]int{} // an open item → its lbox
+	if l.lnBoxOf == nil {
+		l.lnBoxOf = map[int]int{}
+	}
+	boxOf := l.lnBoxOf // an open item → its lbox
+	clear(boxOf)
 	for _, i := range open {
 		in := &it.items[i]
 		boxes = append(boxes, lbox{item: i, parent: cur, s: in.s, m: in.m, frag: -1, open: true, cont: true})
@@ -789,17 +807,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		boxOf[i] = cur
 	}
 
-	type piece struct {
-		kind  FragKind
-		box   int // the lbox: text's parent, or the atomic's or inline box's own
-		item  int
-		a, b  int       // text: its runes
-		ws    []float32 // text: each rune's width on this line
-		x, w  float32
-		close bool
-		oof   bool
-	}
-	var pieces []piece
+	pieces := l.lnPieces[:0]
 	x := indent
 	spaces := 0
 	hasContent := lr.forced
@@ -811,7 +819,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, m: in.m, frag: -1, open: true})
 			cur = len(boxes) - 1
 			boxOf[int(un.it)] = cur
-			pieces = append(pieces, piece{kind: FragBox, box: cur, item: int(un.it), x: x, w: in.edge})
+			pieces = append(pieces, linePiece{kind: FragBox, box: cur, item: int(un.it), x: x, w: in.edge})
 			if in.edge != 0 || hasEdgesV(in.box) {
 				hasContent = true
 			}
@@ -821,7 +829,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			if !ok {
 				bi = cur
 			}
-			pieces = append(pieces, piece{kind: FragBox, box: bi, item: int(un.it), x: x, w: in.edge, close: true})
+			pieces = append(pieces, linePiece{kind: FragBox, box: bi, item: int(un.it), x: x, w: in.edge, close: true})
 			if in.edge != 0 {
 				hasContent = true
 			}
@@ -831,11 +839,11 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				cur = boxes[bi].parent
 			}
 		case uOOF:
-			pieces = append(pieces, piece{oof: true, item: int(un.it), x: x})
+			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x})
 		case uRune:
 			if in.kind == itAtomic {
 				boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, frag: -1})
-				pieces = append(pieces, piece{kind: FragAtomic, box: len(boxes) - 1, item: int(un.it), x: x, w: in.aw})
+				pieces = append(pieces, linePiece{kind: FragAtomic, box: len(boxes) - 1, item: int(un.it), x: x, w: in.aw})
 				x += in.aw
 				hasContent = true
 				continue
@@ -852,7 +860,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				pieces[n-1].w += w
 				pieces[n-1].ws = append(pieces[n-1].ws, w)
 			} else {
-				pieces = append(pieces, piece{kind: FragText, box: cur, item: int(un.it), a: int(un.r), b: int(un.r) + 1,
+				pieces = append(pieces, linePiece{kind: FragText, box: cur, item: int(un.it), a: int(un.r), b: int(un.r) + 1,
 					ws: []float32{w}, x: x, w: w})
 			}
 			boxes[cur].text = true
@@ -910,7 +918,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	// Horizontal positions.
 	var extra float32 // justification so far
 	frags := make([]Frag, 0, len(pieces))
-	fragBox := make([]int, 0, len(pieces)) // text fragments' lbox
+	fragBox := l.lnFragBox[:0] // text fragments' lbox
 	for _, p := range pieces {
 		if p.oof {
 			continue
@@ -1162,6 +1170,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		}
 	}
 	ln.Frags = frags
+	clear(pieces) // the widths they hold
+	l.lnBoxes, l.lnPieces, l.lnFragBox = boxes[:0], pieces[:0], fragBox[:0]
 	return ln, stillOpen
 }
 

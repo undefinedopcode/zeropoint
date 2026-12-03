@@ -99,6 +99,10 @@ type Box struct {
 	// aligned in the content box (staticSpace) by these fractions.
 	staticAlign, staticSpace [2]float32
 	forced                   *[2]float32 // content width and height set by positioning (-1: not)
+	// fullAt is the width, containing block and height a flex or grid
+	// item was last laid out at in full while measuring it (nil if not,
+	// or it has been since).
+	fullAt *[4]float32
 	// indefH says a forced height isn't definite: percentages in the box
 	// aren't of it (a flex item not stretched, say).
 	indefH bool
@@ -817,9 +821,18 @@ func hasEdges(b *Box) bool {
 }
 
 // fontStyle is the text system's style for a computed font.
-func fontStyle(f style.Font) text.Style {
+func fontStyle(f style.Font) text.Style { return fontStyleWith(f, nil) }
+
+// fontStyleWith is fontStyle, with the page's web fonts (web gives the
+// text system's family for a CSS one it has).
+func fontStyleWith(f style.Font, web func(string) string) text.Style {
 	fams := make([]string, 0, len(f.Families))
 	for _, n := range f.Families {
+		if web != nil {
+			if w := web(n); w != "" {
+				fams = append(fams, w)
+			}
+		}
 		switch strings.ToLower(n) {
 		case "serif":
 			n = "Times New Roman"

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -46,6 +47,9 @@ type rule struct {
 	container []css.MediaList
 	base      *url.URL
 	active    bool
+	// anc are hashes of what its selector's ancestors must have (the
+	// ancestor filter's).
+	anc []uint32
 }
 
 // Styler computes the styles of a document's elements.
@@ -77,8 +81,16 @@ type Styler struct {
 	Restyled int
 	// Track keeps the elements restyled (when they had a style before) in
 	// Changes, for the engine to work out what to lay out or paint again.
-	Track   bool
-	Changes []Change
+	Track      bool
+	Changes    []Change
+	customMemo map[string]customEntry
+	filter     ancFilter
+	shared     map[shareKey][]shareItem
+	ebuf       []entry
+	depth      int // the walk's
+	// OnStyle, if set, is told of each element styled: its style before
+	// (nil the first time) and after (for transitions and animations).
+	OnStyle func(n *dom.Node, old, new *Computed)
 
 	reach    *reachInfo
 	reachFor int // the rule count reach was worked out for
@@ -214,6 +226,7 @@ func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: st.order, media: sr.Media,
 				container: sr.Container, base: base}
 			r.active = st.mediaMatch(r)
+			r.anc = ancestors(sel)
 			st.rules = append(st.rules, r)
 			key := sel.Key()
 			if sel.Pseudo != "" {
@@ -329,6 +342,9 @@ type entry struct {
 	order  int
 	base   *url.URL
 	state  bool // from a rule that asks for interactive state (:hover…)
+	// own marks a declaration of the element's own (style attribute,
+	// presentational hint): its style isn't shared.
+	own bool
 }
 
 func (st *Styler) rank(origin Origin, important bool) int {
@@ -377,11 +393,13 @@ func less(a, b *entry) bool {
 
 // matched collects the declarations that apply to n (or its
 // pseudo-element), in cascade order, lowest first.
+// The entries are in a buffer the next call reuses: done with them first.
 func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
-	var out []entry
+	out := st.ebuf[:0]
+	defer func() { st.ebuf = out[:0] }()
 	add := func(rs []*rule) {
 		for _, r := range rs {
-			if !r.active || !r.sel.Matches(n) {
+			if !r.active || !r.mayMatch(&st.filter) || !r.sel.Matches(n) {
 				continue
 			}
 			for i := range r.decls {
@@ -411,14 +429,14 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		for _, d := range hints(n) {
 			for _, cd := range st.prepare([]css.Decl{d}) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), layer: st.layerRank(0, false, true)})
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), layer: st.layerRank(0, false, true), own: true})
 			}
 		}
 		if src := n.Attr("style"); src != "" {
 			for _, cd := range st.prepare(css.ParseDecls(src)) {
 				cd := cd
 				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), inline: true,
-					layer: st.layerRank(-1, cd.important, false)})
+					layer: st.layerRank(-1, cd.important, false), own: true})
 			}
 		}
 	}
@@ -427,6 +445,18 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 }
 
 // ------------------------------------------------------------- compute --
+
+// inheritedSame says whether two elements' inherited values are the same
+// (what their children inherit). Custom properties are mostly the
+// parent's map, passed down: the same map is the same.
+func inheritedSame(a, b *Inherited) bool {
+	if len(a.Custom) != len(b.Custom) {
+		return false
+	}
+	// By pointer (copies would be boxed); DeepEqual takes the same map as
+	// equal without looking in it.
+	return reflect.DeepEqual(a, b)
+}
 
 // Compute brings the document's computed styles up to date: those of
 // elements whose style is marked dirty, and of what inherits from a
@@ -438,7 +468,10 @@ func (st *Styler) Compute(doc *dom.Document) {
 	if root == nil {
 		return
 	}
+	st.filter = ancFilter{on: true}
+	clear(st.shared)
 	st.walk(root, st.initial, nil, force)
+	st.filter.on = false
 	doc.Root.Dirty &^= dom.ChildStyleDirty
 }
 
@@ -451,17 +484,30 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 	changed := false
 	if force || old == nil || n.Dirty&dom.StyleDirty != 0 {
 		c := st.computeElement(n, parent, parentEl)
-		if old == nil || !reflect.DeepEqual(old.Inherited, c.Inherited) || old.Display != c.Display {
+		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited) || old.Display != c.Display {
 			changed = true
 		}
 		if st.Track && old != nil {
 			st.Changes = append(st.Changes, Change{n, old, c})
 		}
+		if st.OnStyle != nil {
+			st.OnStyle(n, old, c)
+		}
 		n.Style = c
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty
+	if st.depth >= dom.MaxDepth {
+		// Deeper than any page goes (a script's doing): what's in it
+		// isn't styled, so isn't shown (nor laid out, recursing).
+		n.Dirty &^= dom.ChildStyleDirty
+		return
+	}
 	if changed || force || n.Dirty&dom.ChildStyleDirty != 0 {
+		st.depth++
+		defer func() { st.depth-- }()
+		st.filter.push(n, 1)
+		defer st.filter.push(n, -1)
 		for k := n.FirstChild; k != nil; k = k.Next {
 			if changed && k.Type == dom.ElementNode {
 				k.Dirty |= dom.StyleDirty
@@ -494,13 +540,19 @@ func (st *Styler) ComputeOne(n *dom.Node) *Computed {
 
 func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed) *Computed {
 	st.Restyled++
-	s := st.compute(n, st.matched(n, ""), parent, n.Parent != nil && n.Parent.Type == dom.DocumentNode)
-	// Blockify the children of flex and grid containers.
-	if parentEl != nil {
-		switch parentEl.Display.Kind {
-		case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
-			s.Display = s.Display.blockify()
+	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
+	es := st.matched(n, "")
+	s := st.sharedStyle(es, parent, root)
+	if s == nil {
+		s = st.compute(n, es, parent, root)
+		// Blockify the children of flex and grid containers.
+		if parentEl != nil {
+			switch parentEl.Display.Kind {
+			case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
+				s.Display = s.Display.blockify()
+			}
 		}
+		st.share(es, parent, root, s)
 	}
 	c := &Computed{Style: s, el: n, st: st}
 	if s.Display.Kind != DisplayNone {
@@ -589,7 +641,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		own[d.name] = d.value
 	}
 	if own != nil {
-		s.Custom = st.customs(own, parent.Custom)
+		s.Custom = st.customsOnce(own, parent.Custom)
 	}
 
 	// Direction, for logical properties.
@@ -868,6 +920,48 @@ func longhandsOf(name, dir string) []string {
 // customs computes custom properties: the parent's, with the element's
 // own, var() substituted. A cycle or a missing reference without a
 // fallback makes a property invalid (absent).
+type customEntry struct {
+	m, parent map[string][]css.Token
+	keep      [][]css.Token
+}
+
+// customsOnce is customs, kept: the same declarations over the same
+// parent's give the same map, so a restyle that changes nothing leaves
+// them the same (and comparing them is quick).
+func (st *Styler) customsOnce(own map[string][]css.Token, parent map[string][]css.Token) map[string][]css.Token {
+	names := make([]string, 0, len(own))
+	for k := range own {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	key := make([]byte, 0, 16+len(names)*24)
+	key = strconv.AppendUint(key, uint64(reflect.ValueOf(parent).Pointer()), 16)
+	for _, k := range names {
+		v := own[k]
+		key = append(key, 0)
+		key = append(key, k...)
+		key = append(key, 0)
+		key = strconv.AppendUint(key, uint64(reflect.ValueOf(v).Pointer()), 16)
+		key = append(key, ':')
+		key = strconv.AppendInt(key, int64(len(v)), 10)
+	}
+	if e, ok := st.customMemo[string(key)]; ok {
+		return e.m
+	}
+	// The entry holds what its key has the addresses of (the values, and
+	// the parent's map, itself an entry's), so they aren't reused.
+	keep := make([][]css.Token, 0, len(own))
+	for _, v := range own {
+		keep = append(keep, v)
+	}
+	m := st.customs(own, parent)
+	if st.customMemo == nil || len(st.customMemo) > 4096 {
+		st.customMemo = map[string]customEntry{}
+	}
+	st.customMemo[string(key)] = customEntry{m, parent, keep}
+	return m
+}
+
 func (st *Styler) customs(own map[string][]css.Token, parent map[string][]css.Token) map[string][]css.Token {
 	out := make(map[string][]css.Token, len(parent)+len(own))
 	for k, v := range parent {

@@ -42,17 +42,23 @@ type Zero struct {
 	paintTime time.Duration
 	followFn  func(string) bool
 
-	mu      sync.Mutex
-	wake    func()
-	hist    *History
-	gen     int
-	cancel  context.CancelFunc
-	loading bool
-	prog    float32
-	doc     *zeroDoc
-	effects []zp.WebEffect
-	images  map[string]*zeroImage
-	imgGen  int // counts images arriving: they change the layout
+	mu   sync.Mutex
+	wake func()
+	// reduced is the window's reduced motion (UI thread).
+	reduced bool
+	// frameNow is the frame's time (UI thread; zero outside a paint), and
+	// moving says transitions or animations want the next frame.
+	frameNow time.Time
+	moving   bool
+	hist     *History
+	gen      int
+	cancel   context.CancelFunc
+	loading  bool
+	prog     float32
+	doc      *zeroDoc
+	effects  []zp.WebEffect
+	images   map[string]*zeroImage
+	imgGen   int // counts images arriving: they change the layout
 	// paintGen counts what changes the picture but not the layout
 	// (images arriving); animating says an animated image was painted, at
 	// now, since animStart.
@@ -150,6 +156,10 @@ type zeroDoc struct {
 	readerOf *zeroDoc
 	// partial says it's what had come of the page so far.
 	partial bool
+	// fonts are its web fonts.
+	fonts *fontSet
+	// motion is its transitions and animations.
+	motion *motion
 	// lateSheets says sheets that came too late for it have now come:
 	// style it again (the UI thread, under the engine's lock).
 	lateSheets bool
@@ -247,6 +257,9 @@ func (z *Zero) Stop() {
 
 func (z *Zero) Close() {
 	z.Stop()
+	if z.cur != nil {
+		z.dropFonts(z.cur, z.viewTS)
+	}
 	z.closeScripts()
 }
 
@@ -312,11 +325,12 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	}
 	l.prefetch(doc, d.base)
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
+	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))
 	return d, nil
 }
 
-func zeroEnv(w, h float32, dark bool) css.Env {
-	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), Scale: 1, Dark: dark}
+func (z *Zero) env(w, h float32, dark bool) css.Env {
+	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), Scale: 1, Dark: dark, ReducedMotion: z.reduced}
 }
 
 // SetTheme sets the theme pages' unset colours come from (nil: the
@@ -417,6 +431,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	if late {
 		// The sheets that came late: style it again with all of them.
 		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
+		z.mergeFonts(d, z.env(w, h, dark))
 		z.laidW = -1
 	}
 	z.viewW, z.viewH, z.viewTS, z.lastImg = w, h, ts, imgGen
@@ -434,10 +449,25 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	if z.scriptDirty(d) {
 		z.laidW = -1
 	}
-	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg && z.restyle(d) {
-		return
+	if d == z.cur && z.addFonts(d, ts) {
+		z.laidW = -1 // a font came: lay the text out again
+	}
+	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
+		ok := z.restyle(d)
+		z.motionStyled(d)
+		if ok {
+			changes, moving := z.motionTick(d)
+			z.moving = moving
+			if len(changes) == 0 || z.page.Restyle(changes) {
+				return
+			}
+		}
 	}
 	if d != z.cur {
+		if z.cur != nil {
+			z.dropFonts(z.cur, ts)
+		}
+		z.addFonts(d, ts) // those it had, shown again
 		z.reader = d.readerOf != nil
 		z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
 		gen := uint64(0)
@@ -455,8 +485,11 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		}
 	}
 	z.cur, z.laidW, z.laidH, z.laidImg = d, w, h, imgGen
-	d.styler.SetEnv(zeroEnv(w, h, dark))
+	d.styler.SetEnv(z.env(w, h, dark))
+	z.motionOf(d)
 	d.styler.Compute(d.dom)
+	z.motionStyled(d)
+	_, z.moving = z.motionTick(d)
 	base := d.base
 	root := layout.Build(d.dom, func(s string) string {
 		if base == nil {
@@ -468,7 +501,13 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		return s
 	})
 	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks}
+	if d.fonts != nil {
+		l.WebFont = d.fonts.webFont
+	}
 	z.page = l.Run(root, w, h)
+	if !d.partial {
+		z.startFonts(d)
+	}
 	z.page.Scroll = z.scrolls
 	z.form.controlModes(z.page)
 	z.form.gen++
@@ -497,7 +536,12 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 }
 
 func (z *Zero) Paint(p *zp.Painter) {
+	if r := p.ReducedMotion(); r != z.reduced {
+		z.reduced, z.laidW = r, -1 // prefers-reduced-motion changed
+	}
+	z.frameNow = p.Now()
 	z.layout(p)
+	z.frameNow = time.Time{}
 	if z.page == nil {
 		w, h := p.Size()
 		p.Rect(0, 0, w, h, zp.RGB(255, 255, 255))
@@ -517,7 +561,7 @@ func (z *Zero) Paint(p *zp.Painter) {
 	}
 	z.paints++
 	z.paintTime += time.Since(t0)
-	if z.animating {
+	if z.animating || z.moving {
 		p.Animate()
 	}
 	_, h := p.Size()

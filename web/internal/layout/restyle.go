@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -16,13 +17,14 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	if pg.Root == nil {
 		return false
 	}
-	swap := map[*style.Style]*style.Style{}
+	// Elements may share a style: what changes is an element's.
+	swap := map[swapKey]*style.Style{}
 	deco := false
 	for _, c := range changes {
 		if !paintOnly(c.Old.Style, c.New.Style) {
 			return false
 		}
-		swap[c.Old.Style] = c.New.Style
+		swap[swapKey{c.Node, c.Old.Style}] = c.New.Style
 		deco = deco || !reflect.DeepEqual(c.Old.TextDecoration, c.New.TextDecoration) ||
 			c.Old.Color != c.New.Color || !reflect.DeepEqual(c.Old.Font, c.New.Font)
 		for _, p := range [][2]*style.Style{{c.Old.Before, c.New.Before}, {c.Old.After, c.New.After}, {c.Old.Marker, c.New.Marker}} {
@@ -33,14 +35,14 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 				if !paintOnly(p[0], p[1]) || !reflect.DeepEqual(p[0].Content, p[1].Content) {
 					return false
 				}
-				swap[p[0]] = p[1]
+				swap[swapKey{nil, p[0]}] = p[1]
 			}
 		}
 	}
 	var walk func(b *Box, d []Deco, parentSwapped bool)
 	walk = func(b *Box, d []Deco, parentSwapped bool) {
 		swapped := false
-		if s, ok := swap[b.Style]; ok {
+		if s, ok := swap[boxKey(b)]; ok {
 			b.Style, swapped = s, true
 		} else if parentSwapped && b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Parent != nil && b.Style != nil {
 			// An anonymous wrapper inherits from its parent.
@@ -72,6 +74,23 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	return true
 }
 
+type swapKey struct {
+	n *dom.Node
+	s *style.Style
+}
+
+// boxKey is whose style a box has: its element's (a text box, its
+// parent's), or a pseudo-element's (nil: theirs aren't shared).
+func boxKey(b *Box) swapKey {
+	switch {
+	case b.Pseudo != "" || b.Node == nil:
+		return swapKey{nil, b.Style}
+	case b.Node.Type == dom.TextNode:
+		return swapKey{b.Node.Parent, b.Style}
+	}
+	return swapKey{b.Node, b.Style}
+}
+
 // paintOnly says whether two styles differ only in what painting reads.
 func paintOnly(a, b *style.Style) bool {
 	if a == b {
@@ -96,7 +115,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.Filters, s.Filter, s.BackdropFilter = nil, nil, nil
 		s.ClipInset, s.ClipPath, s.Mask = nil, nil, nil
-		s.Transition, s.Animation = nil, nil
+		s.Motion = style.Motion{}
 		for i := range s.Border {
 			s.Border[i].Color = style.Color{}
 			if s.Border[i].Style != "none" && s.Border[i].Style != "hidden" {

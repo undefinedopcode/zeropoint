@@ -179,8 +179,7 @@ type Reset struct {
 	MixBlendMode    string
 	Isolation       string
 
-	Transition []css.Token
-	Animation  []css.Token
+	Motion Motion
 
 	UserSelect string
 	Appearance string

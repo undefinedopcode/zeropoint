@@ -151,6 +151,9 @@ type System struct {
 	segmenter shaping.Segmenter
 	wrapper   shaping.LineWrapper
 	blocks    map[blockKey]*Block
+	// blocksOld is the blocks before blocks last filled up: what's used
+	// again comes back, the rest goes at the next.
+	blocksOld map[blockKey]*Block
 	rich      map[string]*Block // ShapeRich's
 	glyphs    map[glyphKey]glyphSlot
 	masks     map[maskKey]glyphSlot
@@ -162,6 +165,9 @@ type System struct {
 	lang      language.Language
 
 	rasterizer Rasterizer
+
+	added  map[string][]addedFace // AddFont's, by normalized family
+	addedN int
 
 	emojiFM *fontscan.FontMap
 	noEmoji bool
@@ -213,6 +219,7 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	if strings.Contains(family, ",") {
 		fams = strings.Split(family, ",")
 	}
+	s.addFaces(fm, fams)
 	fm.SetQuery(fontscan.Query{
 		Families: append(fams, fontscan.SansSerif),
 		Aspect:   font.Aspect{Style: style, Weight: weight},
@@ -275,8 +282,12 @@ func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
 	if b := s.blocks[k]; b != nil {
 		return b
 	}
-	if len(s.blocks) > 8192 {
-		clear(s.blocks)
+	if b := s.blocksOld[k]; b != nil {
+		s.blocks[k] = b
+		return b
+	}
+	if len(s.blocks) > 16384 {
+		s.blocksOld, s.blocks = s.blocks, map[blockKey]*Block{}
 	}
 	b := &Block{}
 	paras := strings.Split(str, "\n")

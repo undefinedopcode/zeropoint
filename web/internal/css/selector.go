@@ -92,12 +92,35 @@ var errSel = errors.New("invalid selector")
 
 // ParseSelectors parses a selector list.
 func ParseSelectors(ts []Token) ([]*Complex, error) {
+	if tooDeep(ts) {
+		return nil, errSel
+	}
 	return parseList(ts, false, nil)
+}
+
+// tooDeep says whether a selector's functions nest further than any
+// page needs (:is(:is(:is(…))) a hundred thousand deep).
+func tooDeep(ts []Token) bool {
+	d := 0
+	for _, t := range ts {
+		switch t.Kind {
+		case Function, LParen:
+			if d++; d > maxNesting {
+				return true
+			}
+		case RParen:
+			d--
+		}
+	}
+	return false
 }
 
 // ParseNested parses a nested rule's selector list: relative to parent,
 // & standing for it.
 func ParseNested(ts []Token, parent []*Complex) ([]*Complex, error) {
+	if tooDeep(ts) {
+		return nil, errSel
+	}
 	return parseList(ts, true, parent)
 }
 

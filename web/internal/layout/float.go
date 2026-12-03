@@ -1,5 +1,7 @@
 package layout
 
+import "math"
+
 // Floats. Each block formatting context keeps the floats placed in it,
 // in its root's coordinates (the root's border box at 0, 0): blocks in
 // it are laid out knowing where they are in that space, so their lines
@@ -96,10 +98,15 @@ func (fs *floats) place(right bool, w, h, y, l, r float32) (float32, float32) {
 	for _, f := range fs.list {
 		y = max(y, f.y0)
 	}
-	for {
+	if !finite(w) || !finite(h) || !finite(y) || !finite(l) || !finite(r) {
+		// Nothing to fit it against: where it asked.
+		fs.list = append(fs.list, flt{right: right, x0: l, y0: y, x1: l + w, y1: y + h})
+		return l, y
+	}
+	for tries := 0; ; tries++ {
 		bl, br := fs.band(y, max(h, eps), l, r)
 		free := bl <= l+eps && br >= r-eps
-		if br-bl >= w-eps || free {
+		if br-bl >= w-eps || free || tries > len(fs.list)+1 {
 			x := bl
 			if right {
 				x = br - w
@@ -165,3 +172,5 @@ func flexItem(b *Box) bool {
 	p := b.Parent
 	return p != nil && p.Style != nil && (isFlex(p) || isGrid(p))
 }
+
+func finite(v float32) bool { return v == v && v < math.MaxFloat32 && v > -math.MaxFloat32 }

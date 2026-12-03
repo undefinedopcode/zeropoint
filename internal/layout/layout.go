@@ -350,6 +350,10 @@ type Node struct {
 	Style    Style
 	Children []*Node
 	Measure  MeasureFunc
+	// MeasureWidth, if set, is Measure's width alone, for when only that
+	// is wanted (sizing columns): a leaf whose height takes laying out its
+	// content needn't, then.
+	MeasureWidth func(known [2]float32, avail [2]AvailableSpace) float32
 
 	unrounded Layout
 	// Layout is the result of the last Compute, rounded to whole cells.
@@ -394,6 +398,8 @@ type input struct {
 	avail    [2]AvailableSpace
 	sizing   uint8
 	run      uint8
+	// need is the size wanted: 0 both, 1 the width, 2 the height.
+	need uint8
 }
 
 type output struct {
@@ -406,6 +412,7 @@ type cacheKey struct {
 	knownDef      [2]bool
 	avail         [2]AvailableSpace
 	sizing, run   uint8
+	need          uint8
 }
 
 type cacheEntry struct {
@@ -414,7 +421,7 @@ type cacheEntry struct {
 }
 
 func keyOf(in input) cacheKey {
-	k := cacheKey{knownDef: in.knownDef, avail: in.avail, sizing: in.sizing, run: in.run}
+	k := cacheKey{knownDef: in.knownDef, avail: in.avail, sizing: in.sizing, run: in.run, need: in.need}
 	for i := range 2 {
 		k.known[i], k.parent[i] = or(in.known[i], -1), or(in.parent[i], -1)
 		if !in.avail[i].IsDefinite() {
@@ -515,6 +522,23 @@ func ComputeExact(root *Node, width, height AvailableSpace) {
 	exactLayout(root)
 }
 
+// ComputeWidth is root's width in the room width gives (a min- or
+// max-content constraint, or definite), worked out without sizing what
+// doesn't bear on it (a grid's rows).
+func ComputeWidth(root *Node, width AvailableSpace) float32 {
+	m := root.Style.Margin
+	in := input{
+		known:    [2]f32{none, none},
+		knownDef: [2]bool{true, true},
+		parent:   [2]f32{width.Value(), none},
+		avail:    [2]AvailableSpace{width.mapDefinite(func(v f32) f32 { return fmax(v-m.Left-m.Right, 0) }), MaxContent},
+		sizing:   inherentSize,
+		run:      computeSize,
+		need:     1,
+	}
+	return computeChild(root, in).size[0]
+}
+
 func exactLayout(n *Node) {
 	n.Layout = n.unrounded
 	for _, c := range n.Children {
@@ -596,7 +620,7 @@ func hide(n *Node) {
 // measureSize is taffy's measure_child_size: one axis of a child's size.
 func measureSize(n *Node, known, parent [2]f32, avail [2]AvailableSpace, sizing uint8, axis int) f32 {
 	return computeChild(n, input{known: known, knownDef: [2]bool{true, true}, parent: parent,
-		avail: avail, sizing: sizing, run: computeSize}).size[axis]
+		avail: avail, sizing: sizing, run: computeSize, need: uint8(axis + 1)}).size[axis]
 }
 
 // ----------------------------------------------------------------- leaf --
@@ -638,7 +662,10 @@ func leafLayout(n *Node, in input) output {
 		known = in.known
 	}
 	var measured [2]f32
-	if n.Measure != nil {
+	switch {
+	case in.need == 1 && n.MeasureWidth != nil && in.run == computeSize:
+		measured[0] = n.MeasureWidth(known, avail)
+	case n.Measure != nil:
 		measured = n.Measure(known, avail)
 	}
 	var out output

@@ -104,7 +104,13 @@ type ctx struct {
 	layer     int
 	layerName string
 	parent    []*Complex
+	// depth is how many blocks in (rules nested, or in at-rules).
+	depth int
 }
+
+// maxNesting is how deep blocks go: those deeper are left out (only a
+// page out to break things nests that far).
+const maxNesting = 32
 
 func (c ctx) withMedia(m MediaList) ctx {
 	c.media = append(c.media[:len(c.media):len(c.media)], m)
@@ -171,6 +177,9 @@ func (p *parser) qualified(ts []Token, i int, c ctx) int {
 	}
 	rc := c
 	rc.parent = sels
+	if rc.depth++; rc.depth > maxNesting {
+		return next
+	}
 	decls, nested := p.block(body, rc, nil)
 	if len(decls) > 0 {
 		p.sheet.Rules = append(p.sheet.Rules, &StyleRule{Selectors: sels, Decls: decls, Media: c.media, Container: c.container, Layer: c.layer})
@@ -215,7 +224,7 @@ func (p *parser) block(ts []Token, c ctx, _ any) ([]Decl, []func()) {
 		case AtKeyword:
 			start := i
 			end, isBlock := prelude(ts, i)
-			next := end + 1
+			next := min(end+1, len(ts)) // cut off at the end: to it
 			if isBlock {
 				_, next = Block(ts, end)
 			}
@@ -418,6 +427,9 @@ func layerName(ts []Token) string {
 // rulesOrBlock consumes a conditional block's contents: rules, or inside
 // a style rule (nesting), declarations and rules.
 func (p *parser) rulesOrBlock(body []Token, c ctx) {
+	if c.depth++; c.depth > maxNesting {
+		return
+	}
 	if c.parent == nil {
 		p.rules(body, c, false)
 		return

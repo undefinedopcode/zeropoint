@@ -1,0 +1,66 @@
+package style
+
+import "unsafe"
+
+// Style sharing: elements with the same parent style and the same
+// declarations matched (siblings of a kind: a list's items, a paragraph's
+// links) have the same computed style, so the first one's is theirs too.
+// It lasts one Compute (the environment and the root's font size may
+// change between).
+
+type shareKey struct {
+	parent *Style
+	root   bool
+	n      int
+	h      uint64
+}
+
+type shareItem struct {
+	decls []*decl
+	s     *Style
+}
+
+func shareKeyOf(es []entry, parent *Style, root bool) (shareKey, bool) {
+	k := shareKey{parent: parent, root: root, n: len(es), h: 14695981039346656037}
+	for i := range es {
+		if es[i].own {
+			return k, false
+		}
+		k.h = (k.h ^ uint64(uintptr(unsafe.Pointer(es[i].d)))) * 1099511628211
+	}
+	return k, true
+}
+
+// sharedStyle is the style of an element styled before with these
+// declarations over this parent, or nil.
+func (st *Styler) sharedStyle(es []entry, parent *Style, root bool) *Style {
+	k, ok := shareKeyOf(es, parent, root)
+	if !ok {
+		return nil
+	}
+next:
+	for _, it := range st.shared[k] {
+		for i := range es {
+			if it.decls[i] != es[i].d {
+				continue next
+			}
+		}
+		return it.s
+	}
+	return nil
+}
+
+func (st *Styler) share(es []entry, parent *Style, root bool, s *Style) {
+	k, ok := shareKeyOf(es, parent, root)
+	if !ok {
+		return
+	}
+	if st.shared == nil {
+		st.shared = map[shareKey][]shareItem{}
+	}
+	ds := make([]*decl, len(es))
+	for i := range es {
+		ds[i] = es[i].d
+	}
+	st.shared[k] = append(st.shared[k], shareItem{ds, s})
+}
