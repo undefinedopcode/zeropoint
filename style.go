@@ -239,8 +239,9 @@ type Style struct {
 	NoWrap     bool
 	Ellipsis   bool
 	MaxLines   int
-	Underline  bool // a line under the text
-	TextCenter bool // each line centred in the box
+	Underline  bool    // a line under the text
+	TextCenter bool    // each line centred in the box
+	LineHeight float32 // lines spaced this many times their height (0: as the fonts say)
 
 	// Transition animates Background, BorderColor, Foreground, Opacity
 	// and Translate changes (from hover, active, focus, Enter or a new

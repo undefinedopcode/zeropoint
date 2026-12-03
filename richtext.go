@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-text/typesetting/font"
 
@@ -172,8 +173,8 @@ func (n *node) paintRich(l *render.List, c *frameCtx, b *text.Block, content ren
 			}
 			return fg.r()
 		}
-		c.text.DrawLine(l, line, content.X, y, color, fg.r(), op)
-		base := float32(math.Round(float64(y + line.Ascent)))
+		c.text.DrawLine(l, line, content.X, y+b.Lead, color, fg.r(), op)
+		base := float32(math.Round(float64(y + b.Lead + line.Ascent)))
 		each(func(k int, s Span, xs [][2]float32) {
 			col := fg
 			if s.Color.A > 0 {
@@ -259,7 +260,72 @@ func (w *Window) richClick(n *node) bool {
 	if k < 0 {
 		return false
 	}
-	w.emit(LinkClicked{ID: n.el.id, URL: n.el.rich.spans[k].Link})
+	url := n.el.rich.spans[k].Link
+	if name, ok := strings.CutPrefix(url, "#"); ok && w.scrollToAnchor(name) {
+		return true
+	}
+	w.emit(LinkClicked{ID: n.el.id, URL: url})
+	return true
+}
+
+// LinkURL makes e a link: a click sends LinkClicked{ID: e's ID, URL: url}
+// (or, for "#name", scrolls to that Anchor), with the pointing hand.
+func (e *El) LinkURL(url string) *El {
+	e.linkURL = url
+	return e.Cursor(CursorPointer)
+}
+
+// CopyOnClick puts s on the clipboard when e's clicked (as well as
+// sending its Click): a code block's copy button.
+func (e *El) CopyOnClick(s string) *El { e.copyText = s; return e }
+
+// linkClick acts on a click on a LinkURL or CopyOnClick element; it
+// reports whether it was a link.
+func (w *Window) linkClick(n *node) bool {
+	if n.el.copyText != "" {
+		w.app.sys.SetClipboard(n.el.copyText, false)
+	}
+	url := n.el.linkURL
+	if url == "" {
+		return false
+	}
+	if name, ok := strings.CutPrefix(url, "#"); ok && w.scrollToAnchor(name) {
+		return true
+	}
+	w.emit(LinkClicked{ID: n.el.id, URL: url})
+	return true
+}
+
+// Anchor names e as a place in a document: a RichText's link to "#name"
+// scrolls it to the top of the Scroll it's in, rather than sending
+// LinkClicked.
+func (e *El) Anchor(name string) *El { e.anchor = name; return e }
+
+// scrollToAnchor scrolls the element anchored name (Anchor) to the top of
+// its Scrolls; it reports whether there was one.
+func (w *Window) scrollToAnchor(name string) bool {
+	var a *node
+	w.tree.walk(func(n *node) bool {
+		if n.el.anchor == name {
+			a = n
+		}
+		return a == nil
+	})
+	if a == nil {
+		return false
+	}
+	path := pathTo(w.tree, a)
+	for i := len(path) - 2; i >= 0; i-- {
+		s := path[i]
+		if s.el.role != roleScroll || !s.el.scrollY || s.contentH <= s.viewH {
+			continue
+		}
+		dy := a.abs.Y - s.abs.Y - 8*w.scale
+		if s.scrollBy(0, dy, w.scale, true, time.Now()) {
+			w.dirty = true
+		}
+		break
+	}
 	return true
 }
 

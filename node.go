@@ -514,7 +514,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.block = n.edit.summary()
 	}
 	if n.el.kind == kindText {
-		n.block = n.shapeText(c, text.Wrap{})
+		n.block = n.shapeText(c, text.Wrap{Leading: n.style.LineHeight})
 	}
 	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group, shown: shown}
 	c.anc = append(c.anc, n)
@@ -700,7 +700,7 @@ func (n *node) buildLayout(c *frameCtx, inStack bool) *layout.Node {
 // pixels; +Inf for no limit).
 func (n *node) textWrap(width float32) text.Wrap {
 	s := &n.style
-	w := text.Wrap{NoWrap: s.NoWrap, MaxLines: s.MaxLines, Ellipsis: s.Ellipsis}
+	w := text.Wrap{NoWrap: s.NoWrap, MaxLines: s.MaxLines, Ellipsis: s.Ellipsis, Leading: s.LineHeight}
 	if !math.IsInf(float64(width), 1) {
 		w.MaxWidth = max(width, 0.01)
 	}
@@ -905,7 +905,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		}
 		if s.TextCenter {
 			for i, line := range b.Lines {
-				c.text.DrawLine(l, line, content.X+max(0, (content.W-line.Width)/2), content.Y+float32(i)*b.LineHeight, nil, n.fg.cur.r(), op)
+				c.text.DrawLine(l, line, content.X+max(0, (content.W-line.Width)/2), content.Y+b.Lead+float32(i)*b.LineHeight, nil, n.fg.cur.r(), op)
 			}
 		} else {
 			c.text.Draw(l, b, content.X, content.Y, n.fg.cur.r(), op)
@@ -913,7 +913,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		if s.Underline {
 			th := max(1, float32(math.Round(float64(c.scale))))
 			for i, line := range b.Lines {
-				base := float32(math.Round(float64(content.Y + float32(i)*b.LineHeight + line.Ascent)))
+				base := float32(math.Round(float64(content.Y + b.Lead + float32(i)*b.LineHeight + line.Ascent)))
 				off := max(th, float32(math.Round(float64(line.Descent*0.35))))
 				l.AddQuad(render.Quad{Rect: render.Rect{X: content.X, Y: base + off, W: line.Width, H: th}, Fill: n.fg.cur.r(), Opacity: op})
 			}

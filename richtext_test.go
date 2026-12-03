@@ -90,3 +90,48 @@ func TestRichTextSelect(t *testing.T) {
 		t.Fatal("clicked: still selected")
 	}
 }
+
+func TestAnchorsAndLinks(t *testing.T) {
+	th := DarkTheme
+	fill := func() []*El {
+		var f []*El
+		for range 40 {
+			f = append(f, Text("filler"))
+		}
+		return f
+	}
+	filler := fill()
+	doc := Col(append(append([]*El{RichText(&th, "doc", Span{Text: "Go to "}, Span{Text: "usage", Link: "#usage"})}, filler...),
+		Text("Usage").Anchor("usage").ID("usage"),
+		Text("logo").LinkURL("https://e.com").ID("img"),
+		IconButton(&th, "copy", IconCopy).CopyOnClick("make build"))...).Kids(fill()...)
+	h := newHarness(t, Col(Scroll(doc).ID("scroll").H(Px(200))))
+	p := h.node("doc")
+	var lx, ly float32
+	for x := p.abs.X; x < p.abs.X+p.abs.W; x++ {
+		if p.richLinkAt(x, p.abs.Y+p.abs.H/2) == 1 {
+			lx, ly = x, p.abs.Y+p.abs.H/2
+			break
+		}
+	}
+	h.at(lx/h.w.scale, ly/h.w.scale)
+	h.press()
+	h.release()
+	h.frame()
+	if evs := h.events(); len(evs) != 0 {
+		t.Fatalf("clicked #usage: sent %v; want it handled", evs)
+	}
+	sc, u := h.node("scroll"), h.node("usage")
+	if top := u.abs.Y - sc.abs.Y; top < 0 || top > 20*h.w.scale {
+		t.Fatalf("clicked #usage: Usage %vpx from the view's top; want it at the top", top)
+	}
+	h.click(h.node("img"))
+	if evs := h.events(); len(evs) != 1 || evs[0] != (LinkClicked{ID: "img", URL: "https://e.com"}) {
+		t.Fatalf("clicked a LinkURL: %v", evs)
+	}
+	h.click(h.node("copy"))
+	h.events()
+	if got, _ := h.w.app.sys.Clipboard(false); got != "make build" {
+		t.Fatalf("clicked copy: clipboard %q", got)
+	}
+}

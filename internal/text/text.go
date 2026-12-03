@@ -71,6 +71,9 @@ type Block struct {
 	// Starts are where each line starts, in runes of the text (newlines
 	// counted): ShapeRich's.
 	Starts []int
+	// Lead is the space above each line's text within LineHeight (Wrap's
+	// Leading).
+	Lead float32
 }
 
 type mapKey struct {
@@ -98,6 +101,9 @@ type Wrap struct {
 	// NoWrap keeps each paragraph on one line even with a MaxWidth (which
 	// then only matters for the ellipsis).
 	NoWrap bool
+	// Leading spaces lines this many times their height (0 or 1: as the
+	// fonts say), the extra split above and below each.
+	Leading float32
 	// minContent breaks at every opportunity but never inside words: the
 	// narrowest the text can be without overflowing a word.
 	minContent bool
@@ -277,6 +283,11 @@ func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
 		b.LineHeight = max(b.LineHeight, l.Ascent+l.Descent)
 	}
 	b.LineHeight = float32(math.Ceil(float64(b.LineHeight)))
+	if w.Leading > 1 {
+		nat := b.LineHeight
+		b.LineHeight = float32(math.Ceil(float64(nat * w.Leading)))
+		b.Lead = float32(math.Floor(float64((b.LineHeight - nat) / 2)))
+	}
 	b.Height = b.LineHeight * float32(len(b.Lines))
 	b.Ascent = b.Lines[0].Ascent
 	s.blocks[k] = b
@@ -348,6 +359,11 @@ func (s *System) ShapeRich(str string, runs []Run, w Wrap) *Block {
 		b.LineHeight = max(b.LineHeight, l.Ascent+l.Descent)
 	}
 	b.LineHeight = float32(math.Ceil(float64(b.LineHeight)))
+	if w.Leading > 1 {
+		nat := b.LineHeight
+		b.LineHeight = float32(math.Ceil(float64(nat * w.Leading)))
+		b.Lead = float32(math.Floor(float64((b.LineHeight - nat) / 2)))
+	}
 	b.Height = b.LineHeight * float32(len(b.Lines))
 	b.Ascent = b.Lines[0].Ascent
 	s.rich[k] = b
@@ -825,7 +841,7 @@ func (s *System) Overflowed() bool { return s.full }
 // Draw adds b's glyphs to l with the top left of the block at (x, y).
 func (s *System) Draw(l *render.List, b *Block, x, y float32, c render.Color, opacity float32) {
 	for i, line := range b.Lines {
-		s.DrawLine(l, line, x, y+float32(i)*b.LineHeight, nil, c, opacity)
+		s.DrawLine(l, line, x, y+b.Lead+float32(i)*b.LineHeight, nil, c, opacity)
 	}
 }
 

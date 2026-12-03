@@ -197,7 +197,7 @@ func interactive(n *node) bool {
 	case roleDivider, roleInput, roleColorArea, roleHueBar:
 		return true
 	}
-	return n.el.id != "" || n.el.focusable || n.el.dragsWindow || n.el.comboBtn != "" || n.el.rich != nil && n.el.rich.links
+	return n.el.id != "" || n.el.focusable || n.el.dragsWindow || n.el.comboBtn != "" || n.el.rich != nil && n.el.rich.links || n.el.linkURL != ""
 }
 
 // target is the innermost interactive node on the hover path, or nil if
@@ -701,7 +701,7 @@ func (w *Window) release(b uint32) {
 		w.updateCursor()
 	}
 	w.setPressed(nil)
-	if !click || p == nil || p != w.target() || p.el.id == "" {
+	if !click || p == nil || p != w.target() || p.el.id == "" && p.el.linkURL == "" && (p.el.rich == nil || !p.el.rich.links) {
 		return
 	}
 	w.click(p, button(b), true)
@@ -887,7 +887,7 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 		}
 		return
 	}
-	if b == ButtonLeft && pointer && w.richClick(n) {
+	if b == ButtonLeft && (pointer && w.richClick(n) || w.linkClick(n)) {
 		return
 	}
 	if !n.flashing && w.startFlash(n, b, pointer) {

@@ -159,6 +159,23 @@ Two small corrections apply to every rasterizer:
 - **Monospace:** faces whose `iMW. 0` share an advance get whole-pixel
   advances, so every glyph renders at the same subpixel phase.
 
+**Rich text.** `ShapeRich` shapes a text in runs of styles (weight,
+italic, family, size): each run is segmented and shaped in its own fonts,
+and go-text's line wrapper wraps all the runs' outputs as one paragraph.
+Glyphs carry their run's size, and `Block.Starts` maps lines back to the
+text. Plain text is the same code with one run. `RichText` builds on it:
+spans' colours come from a per-cluster colour function when drawing, and
+code grounds, strike lines and link underlines from `Line.Spans`.
+`El.LineHeight` spreads lines (half the extra above, half below).
+
+**Markdown** is its own package (`markdown`), so apps that don't show
+documents don't link goldmark. `markdown.View` walks goldmark's tree
+(CommonMark and GFM) into ordinary elements: RichText paragraphs and
+headings (headings are `Anchor`s, GitHub's slugs), code blocks coloured
+by a `Syntax` (`highlight.For`) as RichText in a sideways Scroll, lists,
+quotes, tables as a Grid, and images through the app's loader. Links
+send `LinkClicked` for the app; `#anchor` links scroll in place.
+
 ### Windows (Wayland)
 
 - **Scaling:** fractional-scale-v1 + viewporter (buffer = round(surface ×
@@ -574,6 +591,8 @@ cmd/zeropoint-demo/          milestone 1 demo
 stylesheet.go           style sheets: parsing, selectors, cascade
 internal/css/           CSS syntax helpers and colours (from puddle)
 internal/layout/        flex + grid (from puddle)
+markdown/               Markdown documents as elements (goldmark)
+highlight/              code colouring for editors and Markdown (chroma)
 internal/text/          shaping, rasterization, atlas
 internal/text/freetype/ FreeType + fontconfig rasterizer
 internal/icon/          vector icons: SVG parsing, scanline rasterizer, strokes

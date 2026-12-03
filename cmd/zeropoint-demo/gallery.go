@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/highlight"
+	"github.com/undefinedopcode/zeropoint/markdown"
 )
 
 // The widget gallery: the toolkit's smaller widgets, a section each.
@@ -373,6 +375,10 @@ func galleryPage(s *state) *zeropoint.El {
 			zeropoint.Button(t, "gal.load", loadLabel).Self(zeropoint.Start),
 			cards,
 		),
+		gallerySection("Markdown", "A document from Markdown (package markdown): select text and copy it; #links scroll.",
+			zeropoint.Col(markdown.View(t, "gal.md", galleryMarkdown, markdown.Options{Syntax: highlight.For})).
+				Padding(16).Radius(t.Radius).Border(1, t.Border).MaxW(zeropoint.Px(680)),
+		),
 	).Gap(28).Padding(20, 24)).Grow(1)
 }
 
@@ -580,3 +586,25 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 	}
 	return false
 }
+
+const galleryMarkdown = `## Quick start
+
+Build with **Go 1.27** and *Ghostty*'s terminal, then run the demo. See [Keys](#keys).
+
+` + "```sh" + `
+go build -tags ghostty ./cmd/zeropoint-demo
+./zeropoint-demo --gallery
+` + "```" + `
+
+### Keys
+
+| Key | Does |
+|:----|:-----|
+| <kbd>Ctrl+F</kbd> | Find |
+| <kbd>F11</kbd> | Full screen |
+
+- [x] Rich text, wrapped as one
+- [ ] Selecting across paragraphs
+
+> Links to other files send ` + "`LinkClicked`" + ` for the app to open.
+`

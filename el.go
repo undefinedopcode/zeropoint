@@ -87,6 +87,9 @@ type El struct {
 	ctxOnClick     bool       // DropdownMenu: a click opens it, below
 	subMenu        *El        // a SubMenu's menu
 	rich           *richSpec  // RichText's spans
+	anchor         string     // Anchor's name
+	linkURL        string     // LinkURL's
+	copyText       string     // CopyOnClick's
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	hoverCard      func() *El // HoverCard
 	table          *tableSpec // a DataTable, its body, or a row
@@ -441,6 +444,10 @@ func (e *El) NoWrap() *El { e.style.NoWrap = true; return e }
 // message); give the text a width, or let it stretch, so lines have
 // room to centre in.
 func (e *El) TextCenter() *El { e.style.TextCenter = true; return e }
+
+// LineHeight spaces e's lines of text k times their height (1.5 for
+// reading), the extra split above and below each line.
+func (e *El) LineHeight(k float32) *El { e.style.LineHeight = k; return e }
 
 // Ellipsis keeps text on one line, cut with "…" when it doesn't fit; the
 // element can then shrink below the text's width.

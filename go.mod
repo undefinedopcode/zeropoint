@@ -3,15 +3,14 @@ module github.com/undefinedopcode/zeropoint
 go 1.27.4
 
 require (
+	github.com/alecthomas/chroma/v2 v2.24.1
 	github.com/creack/pty v1.1.24
 	github.com/go-text/typesetting v0.3.5
 	github.com/godbus/dbus/v5 v5.2.2
+	github.com/yuin/goldmark v1.8.7
 	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
 )
 
-require (
-	github.com/alecthomas/chroma/v2 v2.24.1 // indirect
-	github.com/dlclark/regexp2 v1.12.0 // indirect
-)
+require github.com/dlclark/regexp2 v1.12.0 // indirect
