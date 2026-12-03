@@ -1,0 +1,777 @@
+// Package layout turns a styled document into boxes and lays them out in
+// CSS pixels: block formatting (normal flow, margin collapsing, sizes and
+// their limits) and inline formatting (line boxes across elements of
+// different fonts, baselines and vertical-align, text-align, white space
+// and line breaking), with images and inline-blocks as atomic inlines.
+package layout
+
+import (
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Kind is what a box is.
+type Kind uint8
+
+const (
+	// Block is a block-level block container.
+	Block Kind = iota
+	// Inline is an inline box: its content flows in its parent's lines.
+	Inline
+	// Text is a run of text in an inline formatting context.
+	Text
+	// Atomic is an inline-level box laid out as a whole: an inline-block
+	// or a replaced element (an image, a form control).
+	Atomic
+	// Break is a forced line break (<br>).
+	Break
+)
+
+// Box is a box in the box tree, and, after layout, where it is.
+type Box struct {
+	Kind     Kind
+	Node     *dom.Node // the element or text node; nil for anonymous boxes
+	Style    *style.Style
+	Pseudo   string // before, after or marker for generated boxes
+	Parent   *Box
+	Children []*Box
+
+	// Text is a Text box's text, as in the document.
+	Text string
+	// Replaced is a replaced element's content: what sizes it.
+	Replaced *Replaced
+	// Deco are the text decorations a Text box draws, from its ancestors.
+	Deco []Deco
+	// Marker is a list item's outside marker, laid out beside its first
+	// line.
+	Marker *Box
+	// NoStart and NoEnd mark the pieces of an inline box split around a
+	// block: the first has no end edge, the last no start edge.
+	NoStart, NoEnd bool
+	// Anonymous marks a box the tree needed but no element made.
+	Anonymous bool
+
+	// Layout results, in CSS pixels. X, Y, W, H are the border box, in
+	// the document after layout (relative to the parent's border box
+	// during it). Inline boxes have no rectangle of their own: their
+	// fragments are in their block's Lines.
+	X, Y, W, H float32
+	M, B, P    [4]float32 // used margins, borders and padding: top right bottom left
+	Lines      []*Line    // a block container's line boxes
+	// Baseline is the first line's baseline from the border box's top,
+	// and LastBaseline the last's; -1 when there are no lines.
+	Baseline, LastBaseline float32
+
+	// margin collapsing state (block layout)
+	top, bottom  mstrut
+	selfCollapse bool
+	ifc          *ifc // inline content, kept between layouts of one tree
+	staticY      float32
+	staticLine   *Line // the line an out-of-flow box in inline content was on
+	// inInline are the inline elements a block was split out of.
+	inInline []*dom.Node
+}
+
+// Deco is a text decoration a box gives its text.
+type Deco struct {
+	Underline, Overline, LineThrough bool
+	Color                            style.Color
+	Style                            string
+}
+
+// Replaced is what a replaced element shows: an image's natural size (0
+// until it's known), or a control's.
+type Replaced struct {
+	URL         string // an image's, resolved
+	W, H        float32
+	Loaded      bool
+	DefaultW    float32 // size when there's none (300x150 for video, canvas…)
+	DefaultH    float32
+	Control     string // input, textarea, select, button (input types)
+	Label       string // a control's text
+	Placeholder bool   // Label is a placeholder
+}
+
+// BlockLevel says whether the box stacks in block flow.
+func (b *Box) BlockLevel() bool { return b.Kind == Block }
+
+// InlineLevel says whether the box sits in lines.
+func (b *Box) InlineLevel() bool { return b.Kind != Block }
+
+// ContentBox is the content box in document coordinates.
+func (b *Box) ContentBox() (x, y, w, h float32) {
+	return b.X + b.B[3] + b.P[3], b.Y + b.B[0] + b.P[0],
+		b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3], b.H - b.B[0] - b.B[2] - b.P[0] - b.P[2]
+}
+
+// Element is the element the box belongs to: its own, or for text and
+// anonymous boxes the nearest ancestor's.
+func (b *Box) Element() *dom.Node {
+	for x := b; x != nil; x = x.Parent {
+		if x.Node != nil {
+			if x.Node.Type == dom.ElementNode {
+				return x.Node
+			}
+			return x.Node.ParentElement()
+		}
+	}
+	return nil
+}
+
+// Images answers what the layout needs of images: their natural sizes
+// (ok false until known).
+type Images func(url string) (w, h int, ok bool)
+
+// builder makes the box tree.
+type builder struct {
+	counters map[string][]counter
+	quotes   int // open-quote depth
+	resolve  func(string) string
+	depth    int
+}
+
+type counter struct {
+	v     int
+	depth int
+}
+
+// Build makes the box tree of a styled document: the root element's box,
+// or nil if it has none. resolve makes an image's src absolute.
+func Build(doc *dom.Document, resolve func(string) string) *Box {
+	root := doc.DocumentElement()
+	if root == nil {
+		return nil
+	}
+	if resolve == nil {
+		resolve = func(s string) string { return s }
+	}
+	b := &builder{counters: map[string][]counter{}, resolve: resolve}
+	boxes := b.element(root, nil)
+	if len(boxes) == 0 {
+		return nil
+	}
+	r := boxes[0]
+	if r.Kind != Block {
+		r.Kind = Block
+	}
+	normalize(r)
+	return r
+}
+
+// element makes the boxes an element generates (none, one, or for
+// display: contents its children's).
+func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
+	c := style.Of(n)
+	if c == nil || c.Display.Kind == style.DisplayNone {
+		return nil
+	}
+	s := c.Style
+	b.depth++
+	defer func() { b.depth-- }()
+	b.countersFor(n, s)
+	defer b.leave()
+
+	if c.Display.Kind == style.DisplayContents {
+		var out []*Box
+		if c.Before != nil {
+			out = append(out, b.generated(n, c.Before, "before", deco)...)
+		}
+		out = append(out, b.children(n, deco)...)
+		if c.After != nil {
+			out = append(out, b.generated(n, c.After, "after", deco)...)
+		}
+		return out
+	}
+
+	box := &Box{Node: n, Style: s}
+	rep := b.replaced(n, s)
+	switch {
+	case rep != nil:
+		box.Replaced = rep
+		if s.Display.InlineLevel() {
+			box.Kind = Atomic
+		} else {
+			box.Kind = Block
+		}
+	case n.Is(atom.Br):
+		box.Kind = Break
+		return []*Box{box}
+	case s.Display.Kind == style.DisplayInline:
+		box.Kind = Inline
+	case s.Display.InlineLevel():
+		box.Kind = Atomic
+	default:
+		box.Kind = Block
+	}
+	// Decorations reach in-flow inline content, not atomic inlines or
+	// what's out of flow.
+	if box.Kind == Atomic || s.OutOfFlow() || s.Float != "none" {
+		deco = nil
+	}
+	if !s.TextDecoration.None() {
+		td := s.TextDecoration
+		deco = append(deco[:len(deco):len(deco)], Deco{Underline: td.Underline, Overline: td.Overline,
+			LineThrough: td.LineThrough, Color: td.Color, Style: td.Style})
+	}
+	if rep != nil {
+		return []*Box{box}
+	}
+	var kids []*Box
+	if c.Marker != nil && s.ListStyleType != "none" || c.Marker != nil && c.Marker.Content != nil {
+		if m := b.marker(n, s, c.Marker); m != nil {
+			if s.ListStylePosition == "inside" || box.Kind != Block {
+				kids = append(kids, m)
+			} else {
+				box.Marker = m
+				m.Parent = box
+			}
+		}
+	}
+	if c.Before != nil {
+		kids = append(kids, b.generated(n, c.Before, "before", deco)...)
+	}
+	kids = append(kids, b.children(n, deco)...)
+	if c.After != nil {
+		kids = append(kids, b.generated(n, c.After, "after", deco)...)
+	}
+	box.Children = kids
+	for _, k := range kids {
+		k.Parent = box
+	}
+	return []*Box{box}
+}
+
+// children makes the boxes of n's child nodes.
+func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
+	var out []*Box
+	ps := style.Of(n)
+	for ch := n.FirstChild; ch != nil; ch = ch.Next {
+		switch ch.Type {
+		case dom.TextNode:
+			if ch.Data == "" || ps == nil {
+				continue
+			}
+			out = append(out, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})
+		case dom.ElementNode:
+			if ch.Namespace != "" && n.Namespace == "" && ch.Tag != "svg" && ch.Tag != "math" {
+				continue
+			}
+			if n.Namespace == "svg" {
+				continue // SVG content is painted as the <svg>'s picture
+			}
+			out = append(out, b.element(ch, deco)...)
+		}
+	}
+	return out
+}
+
+// generated makes a ::before or ::after box.
+func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []Deco) []*Box {
+	b.depth++
+	b.countersFor(nil, s)
+	txt := b.content(n, s.Content)
+	b.leave()
+	b.depth--
+	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Anonymous: true}
+	switch {
+	case s.Display.Kind == style.DisplayInline:
+		box.Kind = Inline
+	case s.Display.InlineLevel():
+		box.Kind = Atomic
+	default:
+		box.Kind = Block
+	}
+	if !s.TextDecoration.None() {
+		td := s.TextDecoration
+		deco = append(deco[:len(deco):len(deco)], Deco{Underline: td.Underline, Overline: td.Overline,
+			LineThrough: td.LineThrough, Color: td.Color, Style: td.Style})
+	}
+	box.Node = n // hit testing finds the element
+	if txt != "" {
+		t := &Box{Kind: Text, Style: s, Text: txt, Deco: deco, Parent: box, Anonymous: true}
+		box.Children = []*Box{t}
+	}
+	return []*Box{box}
+}
+
+// content is generated content's text.
+func (b *builder) content(n *dom.Node, items []style.ContentItem) string {
+	var sb strings.Builder
+	for _, it := range items {
+		switch it.Kind {
+		case "text":
+			sb.WriteString(it.Text)
+		case "counter":
+			sb.WriteString(formatCounter(b.value(it.Name), it.Style))
+		case "counters":
+			vs := b.counters[it.Name]
+			if len(vs) == 0 {
+				sb.WriteString(formatCounter(0, it.Style))
+			}
+			for i, v := range vs {
+				if i > 0 {
+					sb.WriteString(it.Text)
+				}
+				sb.WriteString(formatCounter(v.v, it.Style))
+			}
+		case "open-quote":
+			sb.WriteString(quote(b.quotes, true))
+			b.quotes++
+		case "close-quote":
+			if b.quotes > 0 {
+				b.quotes--
+			}
+			sb.WriteString(quote(b.quotes, false))
+		case "no-open-quote":
+			b.quotes++
+		case "no-close-quote":
+			if b.quotes > 0 {
+				b.quotes--
+			}
+		}
+	}
+	return sb.String()
+}
+
+func quote(depth int, open bool) string {
+	q := [][2]string{{"“", "”"}, {"‘", "’"}}[min(depth, 1)]
+	if open {
+		return q[0]
+	}
+	return q[1]
+}
+
+// marker makes a list item's marker box.
+func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
+	var txt string
+	if ms.Content != nil {
+		txt = b.content(n, ms.Content)
+	} else {
+		v := b.value("list-item")
+		switch t := s.ListStyleType; {
+		case s.ListStyleString:
+			txt = t
+		case t == "disc":
+			txt = "• "
+		case t == "circle":
+			txt = "◦ "
+		case t == "square":
+			txt = "▪ "
+		case t == "disclosure-closed":
+			txt = "▸ "
+		case t == "disclosure-open":
+			txt = "▾ "
+		default:
+			txt = formatCounter(v, t) + ". "
+		}
+	}
+	if txt == "" {
+		return nil
+	}
+	m := &Box{Kind: Inline, Node: n, Style: ms, Pseudo: "marker", Anonymous: true}
+	m.Children = []*Box{{Kind: Text, Style: ms, Text: txt, Parent: m, Anonymous: true}}
+	return m
+}
+
+// replaced is what a replaced element shows, or nil if n isn't one.
+func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
+	if n.Namespace == "svg" && n.Tag == "svg" {
+		return &Replaced{DefaultW: 300, DefaultH: 150}
+	}
+	if n.Namespace != "" {
+		return nil
+	}
+	switch n.Atom {
+	case atom.Img:
+		src := strings.TrimSpace(n.Attr("src"))
+		if src == "" {
+			src = firstSrcset(n.Attr("srcset"))
+		}
+		r := &Replaced{}
+		if src != "" {
+			r.URL = b.resolve(src)
+		}
+		return r
+	case atom.Video, atom.Canvas, atom.Iframe, atom.Embed, atom.Object:
+		return &Replaced{DefaultW: 300, DefaultH: 150}
+	case atom.Input:
+		t := strings.ToLower(n.Attr("type"))
+		switch t {
+		case "hidden":
+			return nil
+		case "checkbox", "radio":
+			return &Replaced{Control: t, DefaultW: 13, DefaultH: 13}
+		case "submit", "button", "reset":
+			l := n.Attr("value")
+			if !n.HasAttr("value") {
+				l = map[string]string{"submit": "Submit", "reset": "Reset"}[t]
+			}
+			return &Replaced{Control: "button", Label: l}
+		case "image":
+			return &Replaced{URL: b.resolve(n.Attr("src"))}
+		case "range":
+			return &Replaced{Control: t, DefaultW: 129, DefaultH: 16}
+		case "color":
+			return &Replaced{Control: t, DefaultW: 50, DefaultH: 27}
+		}
+		r := &Replaced{Control: "input", Label: n.Attr("value")}
+		if r.Label == "" && n.Attr("placeholder") != "" {
+			r.Label, r.Placeholder = n.Attr("placeholder"), true
+		}
+		if t == "password" {
+			r.Label = strings.Repeat("•", utf8.RuneCountInString(r.Label))
+		}
+		return r
+	case atom.Textarea:
+		r := &Replaced{Control: "textarea", Label: n.TextContent()}
+		if r.Label == "" && n.Attr("placeholder") != "" {
+			r.Label, r.Placeholder = n.Attr("placeholder"), true
+		}
+		return r
+	case atom.Select:
+		r := &Replaced{Control: "select"}
+		var first, sel string
+		n.Walk(func(o *dom.Node) bool {
+			if o.Is(atom.Option) {
+				t := strings.Join(strings.Fields(o.TextContent()), " ")
+				if first == "" {
+					first = t
+				}
+				if o.HasAttr("selected") && sel == "" {
+					sel = t
+				}
+				if len(t) > len(r.Label) {
+					r.Label = t // the widest sizes it
+				}
+			}
+			return true
+		})
+		r.Placeholder = false
+		if sel == "" {
+			sel = first
+		}
+		r.Label = sel + "\x00" + r.Label
+		return r
+	}
+	return nil
+}
+
+func firstSrcset(s string) string {
+	f := strings.Fields(strings.Split(s, ",")[0])
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
+
+// ------------------------------------------------------------ counters --
+
+// countersFor applies an element's counter-reset, counter-increment and
+// counter-set (and a list item's implicit increment).
+func (b *builder) countersFor(n *dom.Node, s *style.Style) {
+	for _, c := range s.CounterReset {
+		st := b.counters[c.Name]
+		if len(st) > 0 && st[len(st)-1].depth == b.depth {
+			st[len(st)-1].v = c.Value
+		} else {
+			b.counters[c.Name] = append(st, counter{c.Value, b.depth})
+		}
+	}
+	incList := s.Display.Kind == style.DisplayListItem || s.Display.ListItem
+	for _, c := range s.CounterIncrement {
+		if c.Name == "list-item" {
+			incList = false
+		}
+		b.add(c.Name, c.Value)
+	}
+	if incList {
+		b.add("list-item", 1)
+	}
+	for _, c := range s.CounterSet {
+		b.set(c.Name, c.Value)
+	}
+	if n != nil && n.Is(atom.Li) {
+		if v, err := strconv.Atoi(strings.TrimSpace(n.Attr("value"))); err == nil {
+			b.set("list-item", v)
+		}
+	}
+}
+
+func (b *builder) add(name string, d int) {
+	st := b.counters[name]
+	if len(st) == 0 {
+		st = append(st, counter{0, b.depth})
+	}
+	st[len(st)-1].v += d
+	b.counters[name] = st
+}
+
+func (b *builder) set(name string, v int) {
+	st := b.counters[name]
+	if len(st) == 0 {
+		st = append(st, counter{0, b.depth})
+	}
+	st[len(st)-1].v = v
+	b.counters[name] = st
+}
+
+func (b *builder) value(name string) int {
+	st := b.counters[name]
+	if len(st) == 0 {
+		return 0
+	}
+	return st[len(st)-1].v
+}
+
+// leave ends the scope of counters made inside the element being left:
+// those made by its children.
+func (b *builder) leave() {
+	for name, st := range b.counters {
+		i := len(st)
+		for i > 0 && st[i-1].depth > b.depth {
+			i--
+		}
+		b.counters[name] = st[:i]
+	}
+}
+
+// formatCounter writes v in a list style.
+func formatCounter(v int, t string) string {
+	switch t {
+	case "none":
+		return ""
+	case "disc":
+		return "•"
+	case "circle":
+		return "◦"
+	case "square":
+		return "▪"
+	case "decimal-leading-zero":
+		if v >= 0 && v < 10 {
+			return "0" + strconv.Itoa(v)
+		}
+	case "lower-roman", "upper-roman":
+		if v > 0 && v < 4000 {
+			r := roman(v)
+			if t == "lower-roman" {
+				r = strings.ToLower(r)
+			}
+			return r
+		}
+	case "lower-alpha", "lower-latin", "upper-alpha", "upper-latin":
+		if v > 0 {
+			s := alpha(v, 'a', 26)
+			if strings.HasPrefix(t, "upper") {
+				s = strings.ToUpper(s)
+			}
+			return s
+		}
+	case "lower-greek":
+		if v > 0 {
+			return alpha(v, 'α', 24)
+		}
+	}
+	return strconv.Itoa(v)
+}
+
+func roman(v int) string {
+	vals := []int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
+	syms := []string{"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"}
+	var sb strings.Builder
+	for i, n := range vals {
+		for v >= n {
+			sb.WriteString(syms[i])
+			v -= n
+		}
+	}
+	return sb.String()
+}
+
+func alpha(v int, first rune, n int) string {
+	var rs []rune
+	for v > 0 {
+		v--
+		r := first + rune(v%n)
+		if first == 'α' && r >= 'ς' {
+			r++ // skip final sigma
+		}
+		rs = append([]rune{r}, rs...)
+		v /= n
+	}
+	return string(rs)
+}
+
+// ---------------------------------------------------- normalizing --
+
+// normalize fixes the tree up as CSS requires: an inline box holding
+// blocks is split around them, and a block container holding both
+// block-level and inline-level boxes wraps runs of the inline ones in
+// anonymous blocks.
+func normalize(b *Box) {
+	if b.Kind == Text || b.Kind == Break || b.Replaced != nil {
+		return
+	}
+	for _, c := range b.Children {
+		normalize(c)
+	}
+	if b.Kind == Inline {
+		return // split by its block container
+	}
+	var flat []*Box
+	blocks := false
+	for _, c := range b.Children {
+		for _, p := range split(c) {
+			flat = append(flat, p)
+			if p.Kind == Block && !outOfFlow(p) {
+				blocks = true
+			}
+		}
+	}
+	if !blocks {
+		b.Children = flat
+		for _, c := range flat {
+			c.Parent = b
+		}
+		return
+	}
+	var out, run []*Box
+	flush := func() {
+		if len(run) > 0 && !collapsible(run) {
+			a := &Box{Kind: Block, Style: style.Anonymous(b.Style, style.DisplayBlock), Anonymous: true, Parent: b}
+			a.Children = run
+			for _, c := range run {
+				c.Parent = a
+			}
+			out = append(out, a)
+		}
+		run = nil
+	}
+	for _, c := range flat {
+		if c.Kind == Block && !outOfFlow(c) {
+			flush()
+			c.Parent = b
+			out = append(out, c)
+		} else {
+			run = append(run, c)
+		}
+	}
+	flush()
+	b.Children = out
+}
+
+func outOfFlow(b *Box) bool {
+	return b.Style != nil && (b.Style.OutOfFlow() || b.Style.Float != "none") && b.Node != nil
+}
+
+// split flattens an inline box that holds block-level boxes into pieces
+// of it with the blocks between them.
+func split(b *Box) []*Box {
+	if b.Kind != Inline || !holdsBlock(b) {
+		return []*Box{b}
+	}
+	var out []*Box
+	piece := func() *Box {
+		p := *b
+		p.Children = nil
+		p.NoStart = true
+		return &p
+	}
+	cur := piece()
+	cur.NoStart = b.NoStart
+	for _, c := range b.Children {
+		for _, p := range split(c) {
+			if p.Kind == Block && !outOfFlow(p) {
+				if b.Node != nil && b.Pseudo == "" {
+					p.inInline = append(p.inInline, b.Node)
+				}
+				cur.NoEnd = true
+				out = append(out, cur, p)
+				cur = piece()
+			} else {
+				p.Parent = cur
+				cur.Children = append(cur.Children, p)
+			}
+		}
+	}
+	cur.NoEnd = b.NoEnd
+	return append(out, cur)
+}
+
+func holdsBlock(b *Box) bool {
+	for _, c := range b.Children {
+		if c.Kind == Block && !outOfFlow(c) || c.Kind == Inline && holdsBlock(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// collapsible says whether inline boxes hold nothing but white space
+// that collapses away (so need no anonymous block).
+func collapsible(bs []*Box) bool {
+	for _, c := range bs {
+		switch c.Kind {
+		case Text:
+			if c.Style.PreservesSpaces() || c.Style.PreservesBreaks() && strings.ContainsAny(c.Text, "\n\r") {
+				return false
+			}
+			if strings.TrimFunc(c.Text, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }) != "" {
+				return false
+			}
+		case Inline:
+			if !collapsible(c.Children) || hasEdges(c) {
+				return false
+			}
+		case Block:
+			// out of flow: placed by its own rules
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func hasEdges(b *Box) bool {
+	s := b.Style
+	for _, i := range []int{1, 3} {
+		if s.Border[i].Visible() || s.Padding[i].Resolve(0) != 0 || s.Margin[i].Resolve(0) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// fontStyle is the text system's style for a computed font.
+func fontStyle(f style.Font) text.Style {
+	fams := make([]string, 0, len(f.Families))
+	for _, n := range f.Families {
+		switch strings.ToLower(n) {
+		case "serif":
+			n = "Times New Roman"
+		case "sans-serif":
+			n = "Arial"
+		case "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif":
+			n = "sans-serif"
+		case "ui-monospace":
+			n = "monospace"
+		case "ui-serif":
+			n = "Times New Roman"
+		}
+		fams = append(fams, n)
+	}
+	if len(fams) == 0 {
+		fams = []string{"Times New Roman"}
+	}
+	st := text.Style{Family: strings.Join(fams, ","), Size: f.Size, Exact: true, Italic: f.Style != "normal"}
+	st.Weight = fontWeight(f.Weight)
+	return st
+}
+
+func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flow edge cases</title>
+<style>
+body { font-family: sans-serif; margin: 20px; color: #222; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; }
+.box { border: 1px solid #999; }
+.w200 { width: 200px; }
+.narrow { width: 120px; border: 1px solid #aaa; }
+.mc > div { background: #def; }
+.ib { display: inline-block; background: #fd8; padding: 4px; }
+.pre-wrap { white-space: pre-wrap; }
+.pre-line { white-space: pre-line; }
+.nowrap { white-space: nowrap; }
+.break-all { word-break: break-all; }
+.anywhere { overflow-wrap: anywhere; }
+.break-word { overflow-wrap: break-word; }
+.minmax { min-width: 300px; max-width: 360px; background: #eef; }
+.minh { min-height: 50px; background: #efe; }
+.maxh { max-height: 30px; overflow: hidden; background: #fee; }
+.bb { box-sizing: border-box; width: 200px; padding: 10px; border: 5px solid #ccc; }
+.auto { width: 300px; margin: 0 auto; background: #ffe; }
+.right { width: 300px; margin-left: auto; background: #ffe; }
+.neg { margin-top: -10px; background: #fef; }
+.clear { padding: 1px 0; }
+.lh { line-height: 30px; }
+.big { font-size: 28px; }
+.small { font-size: 10px; }
+.indent { text-indent: 3em; }
+.hanging { text-indent: -2em; padding-left: 2em; }
+.caps { font-variant: small-caps; }
+.spaced { letter-spacing: 3px; word-spacing: 6px; }
+ol.roman { list-style-type: lower-roman; }
+ol.alpha { list-style-type: upper-alpha; }
+ul.inside { list-style-position: inside; }
+ul.none { list-style: none; padding: 0; }
+.counter { counter-reset: sec; }
+.counter p::before { counter-increment: sec; content: counter(sec) ". "; font-weight: bold; }
+blockquote { border-left: 4px solid #ccc; padding-left: 12px; }
+</style>
+</head>
+<body>
+<h1>Flow edge cases</h1>
+
+<h2>Margins</h2>
+<div class="box"><div style="margin: 20px 0"><p style="margin: 30px 0">Child margins collapse through the wrapper</p></div></div>
+<div class="mc"><div style="margin-bottom: 25px">A</div><div style="margin-top: 15px">B (25px apart)</div><div style="margin: 10px 0"></div><div style="margin-top: 5px">C: through an empty block</div></div>
+<div class="neg">Negative top margin</div>
+<div class="clear"><p>Padding stops the collapse</p></div>
+
+<h2>Widths and heights</h2>
+<div class="minmax">min-width 300, max-width 360</div>
+<div class="minh">min-height 50</div>
+<div class="maxh">max-height 30 with overflow hidden and a lot of text that wraps onto more than two lines of this box, which is clipped at its height so the rest isn't shown at all.</div>
+<div class="bb">border-box</div>
+<div class="auto">Centred by auto margins</div>
+<div class="right">Pushed right by margin-left: auto</div>
+<div style="width: 50%; background: #eee">Half the width</div>
+<div style="width: calc(100% - 100px); background: #ddd">calc(100% - 100px)</div>
+
+<h2>Lines</h2>
+<p class="lh">line-height 30px with <span class="big">big</span> and <span class="small">small</span> text, and an <span class="ib">inline-block</span> in it.</p>
+<p class="narrow indent">An indented first line in a narrow box that wraps.</p>
+<p class="narrow hanging">A hanging indent: the first line hangs out to the left of the rest.</p>
+<p class="spaced">Letters and words spaced apart.</p>
+<p>Sub<sub>script</sub> and super<sup>script</sup> and <span style="vertical-align: 5px">raised 5px</span> and <span style="vertical-align: -30%">lowered</span>.</p>
+<p><span class="ib" style="height: 40px">tall ib</span> <span class="ib" style="vertical-align: top">top ib</span> <span class="ib" style="vertical-align: middle">mid</span> <span class="ib" style="overflow: hidden">clips: bottom on baseline</span> <span class="ib"></span>empty ib</p>
+<p>Inline with padding: <span style="padding: 6px; background: #cef; border: 2px solid #8ab">padded inline box that wraps across a line break when the line is too narrow for it to fit on one line</span> after.</p>
+
+<h2>White space</h2>
+<div class="narrow pre-wrap">pre-wrap   keeps   spaces
+and newlines, and wraps.</div>
+<div class="narrow pre-line">pre-line   collapses spaces
+but keeps newlines.</div>
+<div class="narrow nowrap">nowrap keeps this on one line however long it is</div>
+<pre>pre:
+	tab	stops	here
+    and   spaces</pre>
+<p>Collapsing <b> across </b> elements <i> and </i>  spaces.</p>
+
+<h2>Breaking words</h2>
+<div class="narrow">Averyveryverylongwordthatoverflowsthebox and more</div>
+<div class="narrow break-all">break-all breaks inside words anywhere</div>
+<div class="narrow anywhere">Averyveryverylongwordthatwraps anywhere</div>
+<div class="narrow break-word">Averyveryverylongwordthatwraps break-word</div>
+<div class="narrow">http://example.com/a/long/path/with/slashes?and=query</div>
+<div class="narrow">soft&shy;hyphen&shy;ated&shy;word&shy;here and more text</div>
+
+<h2>Lists</h2>
+<ol><li>One</li><li>Two<ol class="roman"><li>i</li><li>ii</li></ol></li><li value="10">Ten</li><li>Eleven</li></ol>
+<ol class="alpha" start="3"><li>C</li><li>D</li></ol>
+<ul><li>Disc<ul><li>Circle<ul><li>Square</li></ul></li></ul></li></ul>
+<ul class="inside"><li>Inside marker that wraps onto another line when it's long enough to need to.</li></ul>
+<ul class="none"><li>No marker</li></ul>
+<ul><li><p>Paragraph in an item</p></li><li><div style="height: 20px; background: #eee"></div></li></ul>
+<dl><dt>Term</dt><dd>Definition, indented.</dd></dl>
+<div class="counter"><p>First</p><p>Second</p></div>
+
+<h2>Blocks in inlines</h2>
+<span style="background: #fec">Before the block <div style="background: #cef">a block inside an inline</div> after it.</span>
+<blockquote><p>A quote.</p></blockquote>
+<hr>
+<hr style="width: 50%">
+<address>An address</address>
+<p>Last paragraph.</p>
+</body>
+</html>

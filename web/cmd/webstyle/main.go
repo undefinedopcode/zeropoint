@@ -27,8 +27,16 @@ import (
 	"strings"
 	"time"
 
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 
 	"github.com/undefinedopcode/zeropoint/web"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -51,7 +59,7 @@ var compared = []string{
 }
 
 const probe = `<script id="__webstyle">
-(() => {
+addEventListener('load', () => {
   const props = %s;
   const out = [];
   for (const el of document.querySelectorAll('*')) {
@@ -59,12 +67,14 @@ const probe = `<script id="__webstyle">
     const cs = getComputedStyle(el);
     const row = {"data-ws": el.getAttribute('data-ws') || ''};
     for (const p of props) row[p] = cs.getPropertyValue(p);
+    const r = el.getBoundingClientRect();
+    row["box"] = [r.x + scrollX, r.y + scrollY, r.width, r.height].join(",");
     out.push(row);
   }
   document.documentElement.setAttribute('data-webstyle', JSON.stringify(out));
   document.documentElement.setAttribute('data-webstyle-env', JSON.stringify({
     w: innerWidth, h: innerHeight, dark: matchMedia('(prefers-color-scheme: dark)').matches}));
-})();
+});
 </script>`
 
 func main() {
@@ -74,6 +84,7 @@ func main() {
 	h := flag.Float64("h", 768, "viewport height")
 	dark := flag.Bool("dark", false, "prefers-color-scheme: dark")
 	quiet := flag.Bool("q", false, "print only the summary line")
+	flag.Float64Var(&tol, "tol", 1, "print boxes further than this from Chrome's")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		flag.Usage()
@@ -90,6 +101,16 @@ func main() {
 		fail(err)
 	}
 	if *inject {
+		// The probe may be written elsewhere: relative URLs resolve
+		// against the original.
+		if u, err := web.ParseLocation(flag.Arg(0)); err == nil && !strings.Contains(strings.ToLower(src), "<base ") {
+			if i := strings.Index(strings.ToLower(src), "<head"); i >= 0 {
+				if j := strings.IndexByte(src[i:], '>'); j >= 0 {
+					i += j + 1
+					src = src[:i] + `<base href="` + html.EscapeString(u.String()) + `">` + src[i:]
+				}
+			}
+		}
 		js, _ := json.Marshal(compared)
 		script := fmt.Sprintf(probe, js)
 		if i := strings.LastIndex(strings.ToLower(src), "</body>"); i >= 0 {
@@ -137,7 +158,11 @@ func main() {
 		b, err := io.ReadAll(io.LimitReader(r.Body, web.MaxBody))
 		return string(b), err
 	})
+	tc := time.Now()
 	st.Compute(doc)
+	if timing {
+		fmt.Fprintf(os.Stderr, "style %v\n", time.Since(tc))
+	}
 	var els []*dom.Node
 	doc.Root.Walk(func(n *dom.Node) bool {
 		if n.IsElement() {
@@ -197,6 +222,112 @@ func main() {
 	}
 	fmt.Printf("%s: %d of %d values match (%.1f%%)%s %s\n", flag.Arg(0), total-bad, total,
 		100*float64(total-bad)/math.Max(1, float64(total)), note, strings.Join(parts, ", "))
+	compareLayout(doc, docURL, els, theirs, float32(*w), float32(*h), *quiet)
+}
+
+var tol float64
+var timing = os.Getenv("WEBSTYLE_TIME") != ""
+
+// compareLayout lays the page out and compares each element's border box
+// with Chrome's getBoundingClientRect.
+func compareLayout(doc *dom.Document, docURL *url.URL, els []*dom.Node, theirs map[string]map[string]string, w, h float32, quiet bool) {
+	t0 := time.Now()
+	base := style.DocumentBase(doc, docURL)
+	root := layout.Build(doc, func(s string) string {
+		if base == nil {
+			return s
+		}
+		if u, err := base.Parse(s); err == nil {
+			return u.String()
+		}
+		return s
+	})
+	imgs := imageSizes(root)
+	l := &layout.Layout{Text: text.New(1024, nil), Quirks: doc.Quirks, Images: func(u string) (int, int, bool) {
+		sz, ok := imgs[u]
+		return sz[0], sz[1], ok
+	}}
+	t1 := time.Now()
+	page := l.Run(root, w, h)
+	t2 := time.Now()
+	page = l.Run(root, w, h)
+	if timing {
+		fmt.Fprintf(os.Stderr, "build %v, layout %v, again %v\n", t1.Sub(t0), t2.Sub(t1), time.Since(t2))
+	}
+	rects := page.Rects()
+	total, near, close1 := 0, 0, 0
+	var worst []string
+	for _, n := range els {
+		row, ok := theirs[n.Attr("data-ws")]
+		if !ok || n.Tag == "br" || n.Tag == "wbr" {
+			continue
+		}
+		var c [4]float64
+		parts := strings.Split(row["box"], ",")
+		if len(parts) != 4 {
+			continue
+		}
+		for i, p := range parts {
+			c[i], _ = strconv.ParseFloat(p, 64)
+		}
+		o, mine := rects[n]
+		if !mine && c[2] == 0 && c[3] == 0 {
+			continue // neither has a box
+		}
+		total++
+		d := 0.0
+		for i := range 4 {
+			d = math.Max(d, math.Abs(float64(o[i])-c[i]))
+		}
+		if !mine {
+			d = math.Max(c[2], c[3]) + 1000
+		}
+		switch {
+		case d <= 1:
+			close1++
+			near++
+		case d <= 4:
+			near++
+		}
+		if d > tol && !quiet {
+			worst = append(worst, fmt.Sprintf("box %-40s ours %6.1f %6.1f %6.1f %6.1f  chrome %6.1f %6.1f %6.1f %6.1f",
+				path(n), o[0], o[1], o[2], o[3], c[0], c[1], c[2], c[3]))
+		}
+	}
+	for _, s := range worst {
+		fmt.Println(s)
+	}
+	fmt.Printf("%s: layout: %d of %d boxes within 1px (%.1f%%), %d within 4px (%.1f%%)\n", flag.Arg(0), close1, total,
+		100*float64(close1)/math.Max(1, float64(total)), near, 100*float64(near)/math.Max(1, float64(total)))
+}
+
+// imageSizes reads the natural sizes of the images a page shows from
+// their files (http ones aren't fetched).
+func imageSizes(root *layout.Box) map[string][2]int {
+	out := map[string][2]int{}
+	var walk func(b *layout.Box)
+	walk = func(b *layout.Box) {
+		if b == nil {
+			return
+		}
+		if r := b.Replaced; r != nil && r.URL != "" {
+			if _, ok := out[r.URL]; !ok {
+				if u, err := url.Parse(r.URL); err == nil && u.Scheme == "file" {
+					if f, err := os.Open(u.Path); err == nil {
+						if cfg, _, err := image.DecodeConfig(f); err == nil {
+							out[r.URL] = [2]int{cfg.Width, cfg.Height}
+						}
+						f.Close()
+					}
+				}
+			}
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return out
 }
 
 func fail(err error) {

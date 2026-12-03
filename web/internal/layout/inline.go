@@ -1,0 +1,1071 @@
+package layout
+
+import (
+	"math"
+	"strings"
+	"unicode"
+
+	"github.com/go-text/typesetting/font"
+	"github.com/go-text/typesetting/segmenter"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Line is a line box.
+type Line struct {
+	// X, Y are the line box's top left (the content box's left edge), W
+	// the width lines have, H the line's height.
+	X, Y, W, H float32
+	// Baseline is the root inline box's baseline below the line's top.
+	Baseline float32
+	Frags    []Frag
+	// Empty marks a line with nothing on it: no height, and it doesn't
+	// count as content (margins collapse past it).
+	Empty bool
+}
+
+// FragKind is what a fragment shows.
+type FragKind uint8
+
+const (
+	// FragText is text: Glyphs on Baseline.
+	FragText FragKind = iota
+	// FragBox is an inline box's piece on a line: its background and
+	// borders (Start and End say whether its edges are on this line).
+	FragBox
+	// FragAtomic is an atomic inline, laid out as Box.
+	FragAtomic
+)
+
+// Frag is a piece of a line.
+type Frag struct {
+	Kind FragKind
+	Box  *Box
+	// X, Y, W, H: text's content area, an inline box's border box on the
+	// line, or an atomic inline's border box.
+	X, Y, W, H float32
+	Baseline   float32
+	Glyphs     []text.Glyph // X relative to the fragment's
+	Text       string
+	Start, End bool
+	Ascent     float32 // text: its font's, and the decorations' metrics
+	Metrics    text.Metrics
+}
+
+// lm are a font's line metrics as browsers round them.
+type lm struct {
+	a, d, normal float32
+	tm           text.Metrics
+}
+
+func (l *Layout) metrics(s *style.Style) lm {
+	tm := l.Text.Metrics(fontStyle(s.Font))
+	a, d := round(tm.Ascent), round(tm.Descent)
+	return lm{a: a, d: d, normal: a + d + round(tm.Gap), tm: tm}
+}
+
+func (m lm) lineHeight(s *style.Style) float32 {
+	switch s.LineHeight.Kind {
+	case style.LineNumber:
+		return s.LineHeight.V * s.Font.Size
+	case style.LinePx:
+		return s.LineHeight.V
+	}
+	return m.normal
+}
+
+func fontWeight(w int) font.Weight { return font.Weight(w) }
+
+// measure is the width of s in st's font, on one line.
+func (l *Layout) measure(s string, st *style.Style) float32 {
+	if s == "" {
+		return 0
+	}
+	b := l.Text.Shape(s, fontStyle(st.Font))
+	return b.Width
+}
+
+// --------------------------------------------------------- the content --
+
+type itemKind uint8
+
+const (
+	itText itemKind = iota
+	itAtomic
+	itOpen
+	itClose
+	itBreak
+	itOOF
+)
+
+type item struct {
+	kind  itemKind
+	box   *Box
+	s     *style.Style
+	from  int // text and atomics: their runes
+	to    int
+	line  *text.Line
+	gx0   []float32 // per rune: its first glyph's x in line (for slicing)
+	nat   []float32 // natural advance per rune
+	adv   []float32 // with letter and word spacing
+	edge  float32   // open, close: the inline edge's width (margin, border, padding)
+	wrap  bool
+	pre   bool // preserves spaces
+	hang  bool // its spaces hang at line ends (collapsed or pre-wrap)
+	all   bool // word-break: break-all
+	any   bool // overflow-wrap: anywhere or break-word
+	anyMC bool // ... and anywhere for min-content
+	m     lm
+	aw    float32 // atomic: margin box width for the current pass
+	tab   float32 // a tab stop's width
+	pair  int     // close: its open item
+}
+
+type unitKind uint8
+
+const (
+	uRune unitKind = iota
+	uOpen
+	uClose
+	uBreak
+	uOOF
+)
+
+type unit struct {
+	kind unitKind
+	it   int32
+	r    int32 // uRune: the rune
+}
+
+// ifc is an inline formatting context's content.
+type ifc struct {
+	root  *Box
+	self  bool
+	runes []rune
+	ritem []int32
+	items []item
+	units []unit
+	brk   []bool
+}
+
+// ifcOf collects the inline content of b (or, self, b as an inline box).
+func (l *Layout) ifcOf(b *Box, self bool) *ifc {
+	if b.ifc != nil && b.ifc.self == self {
+		return b.ifc
+	}
+	it := &ifc{root: b, self: self}
+	prevSpace := true
+	capNext := true
+	var add func(c *Box)
+	add = func(c *Box) {
+		switch c.Kind {
+		case Text:
+			l.addText(it, c, &prevSpace, &capNext)
+		case Break:
+			it.items = append(it.items, item{kind: itBreak, box: c, s: c.Style})
+			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1)})
+			prevSpace = true
+		case Inline:
+			e := float32(0)
+			if !c.NoStart {
+				e = l.inlineEdge(c, 3)
+			}
+			openIdx := len(it.items)
+			it.items = append(it.items, item{kind: itOpen, box: c, s: c.Style, edge: e, m: l.metrics(c.Style)})
+			it.units = append(it.units, unit{kind: uOpen, it: int32(len(it.items) - 1)})
+			for _, k := range c.Children {
+				add(k)
+			}
+			e = 0
+			if !c.NoEnd {
+				e = l.inlineEdge(c, 1)
+			}
+			it.items = append(it.items, item{kind: itClose, box: c, s: c.Style, edge: e, pair: openIdx})
+			it.units = append(it.units, unit{kind: uClose, it: int32(len(it.items) - 1)})
+		case Atomic:
+			r := len(it.runes)
+			it.runes = append(it.runes, '￼')
+			it.items = append(it.items, item{kind: itAtomic, box: c, s: c.Style, from: r, to: r + 1,
+				wrap: c.Parent == nil || c.Parent.Style.Wraps()})
+			it.ritem = append(it.ritem, int32(len(it.items)-1))
+			it.units = append(it.units, unit{kind: uRune, it: int32(len(it.items) - 1), r: int32(r)})
+			prevSpace, capNext = false, false
+		case Block:
+			it.items = append(it.items, item{kind: itOOF, box: c, s: c.Style})
+			it.units = append(it.units, unit{kind: uOOF, it: int32(len(it.items) - 1)})
+		}
+	}
+	if self {
+		add(b)
+	} else {
+		for _, c := range b.Children {
+			add(c)
+		}
+	}
+	it.findBreaks()
+	b.ifc = it
+	return it
+}
+
+// inlineEdge is an inline box's margin, border and padding on one side
+// (1 right, 3 left), percentages of nothing.
+func (l *Layout) inlineEdge(b *Box, side int) float32 {
+	s := b.Style
+	e := s.Margin[side].Resolve(0) + max(0, s.Padding[side].Resolve(0))
+	if s.Border[side].Style != "none" && s.Border[side].Style != "hidden" {
+		e += s.Border[side].Width
+	}
+	return e
+}
+
+// addText adds a text box's text, its white space processed.
+func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
+	s := b.Style
+	collapse := !s.PreservesSpaces()
+	breaks := s.PreservesBreaks()
+	var cur []rune
+	emit := func() {
+		if len(cur) > 0 {
+			l.textItem(it, b, cur, capNext)
+		}
+		cur = nil
+	}
+	src := []rune(b.Text)
+	for i := 0; i < len(src); i++ {
+		r := src[i]
+		if r == '\r' {
+			if i+1 < len(src) && src[i+1] == '\n' {
+				continue
+			}
+			r = '\n'
+		}
+		switch {
+		case r == '\n' && breaks:
+			emit()
+			it.items = append(it.items, item{kind: itBreak, box: b, s: s})
+			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1)})
+			*prevSpace = collapse
+		case collapse && isSpace(r):
+			if *prevSpace {
+				continue
+			}
+			cur = append(cur, ' ')
+			*prevSpace = true
+		default:
+			if r == '\f' {
+				r = ' '
+			}
+			cur = append(cur, r)
+			*prevSpace = false
+		}
+	}
+	emit()
+}
+
+// textItem shapes a run of processed text.
+func (l *Layout) textItem(it *ifc, b *Box, rs []rune, capNext *bool) {
+	s := b.Style
+	switch s.TextTransform {
+	case "uppercase":
+		for i, r := range rs {
+			rs[i] = unicode.ToUpper(r)
+		}
+	case "lowercase":
+		for i, r := range rs {
+			rs[i] = unicode.ToLower(r)
+		}
+	case "capitalize":
+		for i, r := range rs {
+			if *capNext && unicode.IsLetter(r) {
+				rs[i] = unicode.ToTitle(r)
+			}
+			*capNext = isSpace(r) || r == ' '
+		}
+	}
+	if s.TextTransform != "capitalize" && len(rs) > 0 {
+		*capNext = isSpace(rs[len(rs)-1])
+	}
+	from := len(it.runes)
+	it.runes = append(it.runes, rs...)
+	idx := int32(len(it.items))
+	for range rs {
+		it.ritem = append(it.ritem, idx)
+	}
+	m := l.metrics(s)
+	in := item{kind: itText, box: b, s: s, from: from, to: len(it.runes), m: m,
+		wrap: s.Wraps(), pre: s.PreservesSpaces(),
+		hang: !s.PreservesSpaces() || s.WhiteSpaceCollapse == "preserve" && s.Wraps(),
+		all:  s.WordBreak == "break-all",
+		any:  s.OverflowWrap == "anywhere" || s.OverflowWrap == "break-word" || s.WordBreak == "break-word",
+	}
+	in.anyMC = s.OverflowWrap == "anywhere"
+	ts := fontStyle(s.Font)
+	str := string(rs)
+	if s.Font.Size > 0 {
+		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
+		if len(blk.Lines) > 0 {
+			in.line = blk.Lines[0]
+		}
+	}
+	n := len(rs)
+	in.nat = make([]float32, n)
+	in.adv = make([]float32, n)
+	in.gx0 = make([]float32, n)
+	if in.line != nil {
+		for i := range n {
+			in.nat[i] = abs(in.line.CaretX(i+1) - in.line.CaretX(i))
+			in.gx0[i] = min(in.line.CaretX(i), in.line.CaretX(i+1))
+		}
+	}
+	space := m.tm.Space
+	for i, r := range rs {
+		if r == '­' || r == '​' {
+			in.nat[i] = 0
+		}
+		a := in.nat[i]
+		if a > 0 || r == ' ' {
+			a += s.LetterSpacing
+		}
+		if r == ' ' || r == ' ' {
+			a += s.WordSpacing
+		}
+		in.adv[i] = a
+	}
+	tab := s.TabSize
+	if !s.TabSizePx {
+		tab *= space + s.LetterSpacing + s.WordSpacing
+	}
+	in.tab = tab
+	it.items = append(it.items, in)
+	for i := range rs {
+		it.units = append(it.units, unit{kind: uRune, it: idx, r: int32(from + i)})
+	}
+}
+
+func abs(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// findBreaks finds where lines may break (UAX #14).
+func (it *ifc) findBreaks() {
+	n := len(it.runes)
+	it.brk = make([]bool, n+1)
+	if n == 0 {
+		return
+	}
+	var seg segmenter.Segmenter
+	seg.Init(it.runes)
+	li := seg.LineIterator()
+	for li.Next() {
+		ln := li.Line()
+		end := ln.Offset + len(ln.Text)
+		if end > 0 && end < n {
+			it.brk[end] = true
+		}
+	}
+}
+
+// canBreak says whether a line may break before rune i.
+func (it *ifc) canBreak(i int) bool {
+	if i <= 0 || i >= len(it.runes) {
+		return false
+	}
+	a, b := &it.items[it.ritem[i-1]], &it.items[it.ritem[i]]
+	if !a.wrap {
+		return false
+	}
+	if it.brk[i] {
+		// Chrome keeps a slash with what follows it (paths and URLs).
+		if it.runes[i-1] == '/' && (unicode.IsLetter(it.runes[i]) || unicode.IsDigit(it.runes[i])) {
+			return false
+		}
+		return true
+	}
+	if (a.all || b.all) && !isSpace(it.runes[i]) && !unicode.Is(unicode.Mn, it.runes[i]) {
+		return true
+	}
+	return false
+}
+
+// breakPoint is where a break before rune unit u goes: before the boxes
+// that open just before it (they move to the next line with it).
+func (it *ifc) breakPoint(u int) int {
+	for u > 0 && (it.units[u-1].kind == uOpen || it.units[u-1].kind == uOOF) {
+		u--
+	}
+	return u
+}
+
+// width is unit u's width when it starts at x.
+func (it *ifc) width(u int, x float32) float32 {
+	un := it.units[u]
+	in := &it.items[un.it]
+	switch un.kind {
+	case uRune:
+		if in.kind == itAtomic {
+			return in.aw
+		}
+		i := int(un.r) - in.from
+		if it.runes[un.r] == '\t' && in.pre && in.tab > 0 {
+			next := float32(math.Floor(float64(x/in.tab+1e-3))+1) * in.tab
+			return next - x
+		}
+		return in.adv[i]
+	case uOpen, uClose:
+		return in.edge
+	}
+	return 0
+}
+
+// isHangSpace says whether unit u is a space that hangs at a line's end.
+func (it *ifc) isHangSpace(u int) bool {
+	un := it.units[u]
+	if un.kind != uRune {
+		return false
+	}
+	in := &it.items[un.it]
+	r := it.runes[un.r]
+	return in.kind == itText && in.hang && (r == ' ' || r == '\t' && in.pre)
+}
+
+// lineRange is a line's units.
+type lineRange struct {
+	from, to int
+	forced   bool // ends at a forced break
+}
+
+// breakLines breaks the content into lines avail wide (the first
+// indented); minContent breaks wherever it may.
+func (it *ifc) breakLines(avail, indent float32, minContent bool) []lineRange {
+	var out []lineRange
+	n := len(it.units)
+	const eps = 0.01
+	for start := 0; start < n; {
+		x := float32(0)
+		if len(out) == 0 {
+			x = indent
+		}
+		lastOpp, end, forced := -1, -1, false
+		var trail float32
+		content := false
+		u := start
+		for ; u < n && end < 0; u++ {
+			un := it.units[u]
+			if un.kind == uBreak {
+				if x-trail > avail+eps && lastOpp > start {
+					end = lastOpp
+				} else {
+					end, forced = u+1, true
+				}
+				break
+			}
+			if un.kind == uRune {
+				if u > start && it.canBreak(int(un.r)) {
+					bp := it.breakPoint(u)
+					if bp > start {
+						wbp := x
+						for k := bp; k < u; k++ {
+							wbp -= it.width(k, 0)
+						}
+						if wbp-trail > avail+eps || minContent && content {
+							if lastOpp > start {
+								end = lastOpp
+							} else {
+								end = bp
+							}
+							break
+						}
+						lastOpp = bp
+					}
+				}
+				in := &it.items[un.it]
+				w := it.width(u, x)
+				if (in.any && !minContent || in.anyMC && minContent) && lastOpp <= start && content &&
+					x+w > avail+eps && !it.isHangSpace(u) {
+					end = u
+					break
+				}
+				if it.isHangSpace(u) {
+					trail += w
+				} else {
+					trail = 0
+					content = true
+				}
+				x += w
+				continue
+			}
+			x += it.width(u, x)
+		}
+		if end < 0 {
+			if x-trail > avail+eps && lastOpp > start {
+				end = lastOpp
+			} else {
+				end = n
+			}
+		}
+		if end <= start {
+			end = start + 1
+		}
+		out = append(out, lineRange{start, end, forced})
+		start = end
+	}
+	return out
+}
+
+// rangeWidth is a line's width, its hanging spaces left out.
+func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
+	x := indent
+	var trail float32
+	for u := lr.from; u < lr.to; u++ {
+		w := it.width(u, x)
+		if it.isHangSpace(u) {
+			trail += w
+		} else if it.units[u].kind == uRune {
+			trail = 0
+		}
+		x += w
+	}
+	return x - trail
+}
+
+// ---------------------------------------------------------- the lines --
+
+// inline lays out b's inline content in lines w wide and returns their
+// height.
+func (l *Layout) inline(b *Box, w, ownH float32) float32 {
+	it := l.ifcOf(b, false)
+	lines := l.lines(it, w, ownH)
+	var y float32
+	for _, ln := range lines {
+		ln.Y = y
+		y += ln.H
+	}
+	b.Lines = lines
+	return y
+}
+
+// atomics lays out (or, w < 0, sizes for min or max content) the atomic
+// inlines.
+func (l *Layout) atomics(it *ifc, w float32, minContent bool) {
+	for i := range it.items {
+		in := &it.items[i]
+		if in.kind != itAtomic {
+			continue
+		}
+		b := in.box
+		if w < 0 {
+			mn, mx := l.contribution(b)
+			in.aw = mx
+			if minContent {
+				in.aw = mn
+			}
+			continue
+		}
+		if b.Replaced != nil {
+			edges(b, w)
+			cw, ch := l.replacedSize(b, w, -1)
+			b.W = cw + b.B[1] + b.B[3] + b.P[1] + b.P[3]
+			b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
+			b.Baseline, b.LastBaseline = -1, -1
+			if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
+				b.Replaced.Control != "range" && b.Replaced.Control != "color" {
+				// Text controls' baseline is their text's.
+				m := l.metrics(b.Style)
+				lh := m.lineHeight(b.Style)
+				b.LastBaseline = b.B[0] + b.P[0] + (ch-lh)/2 + (lh-(m.a+m.d))/2 + m.a
+				b.Baseline = b.LastBaseline
+			}
+		} else {
+			l.block(b, w, -1, false)
+		}
+		in.aw = b.W + b.M[1] + b.M[3]
+	}
+}
+
+// lines breaks and builds the line boxes of content w wide.
+func (l *Layout) lines(it *ifc, w, ownH float32) []*Line {
+	l.atomics(it, w, false)
+	root := it.root
+	indent := root.Style.TextIndent.Resolve(w)
+	if it.self {
+		indent = 0
+	}
+	ranges := it.breakLines(w, indent, false)
+	out := make([]*Line, 0, len(ranges))
+	var stack []int // the items of the inline boxes open at the line's start
+	for i, lr := range ranges {
+		ind := float32(0)
+		if i == 0 {
+			ind = indent
+		}
+		ln, st := l.buildLine(it, lr, stack, w, ind, i == len(ranges)-1)
+		stack = st
+		out = append(out, ln)
+	}
+	return out
+}
+
+// lbox is an inline box (or atomic inline) on one line, for vertical
+// alignment.
+type lbox struct {
+	item     int // -1 for the root
+	parent   int // index in the line's boxes
+	s        *style.Style
+	m        lm
+	lh       float32
+	atomic   bool
+	shift    float32 // baseline below the root's
+	top, bot float32 // the box's extent around the root baseline
+	text     bool    // holds text directly
+	edges    bool    // has vertical padding or borders (quirks)
+	aligned  string  // top or bottom: placed after the line's height is known
+	frag     int     // its FragBox or FragAtomic, -1 for none
+	x0, x1   float32
+	open     bool // still open at the line's end
+	cont     bool // opened on an earlier line
+}
+
+// buildLine makes the line box for a range of units. open are the items
+// of the inline boxes open at its start; it returns those open at its end.
+func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent float32, last bool) (*Line, []int) {
+	root := it.root
+	rs := root.Style
+	ln := &Line{W: avail}
+
+	// Hanging spaces at the end, collapsible ones at the start.
+	hung := map[int]bool{}
+	for u := lr.to - 1; u >= lr.from; u-- {
+		if it.units[u].kind != uRune {
+			continue
+		}
+		if !it.isHangSpace(u) {
+			break
+		}
+		hung[u] = true
+	}
+	for u := lr.from; u < lr.to; u++ {
+		un := it.units[u]
+		if un.kind != uRune {
+			continue
+		}
+		in := &it.items[un.it]
+		if in.kind == itText && !in.pre && it.runes[un.r] == ' ' {
+			hung[u] = true
+			continue
+		}
+		break
+	}
+
+	// The root inline box, and the boxes open at the start.
+	boxes := []lbox{{item: -1, parent: -1, s: rs, m: l.metrics(rs), frag: -1}}
+	cur := 0
+	boxOf := map[int]int{} // an open item → its lbox
+	for _, i := range open {
+		in := &it.items[i]
+		boxes = append(boxes, lbox{item: i, parent: cur, s: in.s, m: in.m, frag: -1, open: true, cont: true})
+		cur = len(boxes) - 1
+		boxOf[i] = cur
+	}
+
+	type piece struct {
+		kind  FragKind
+		box   int // the lbox: text's parent, or the atomic's or inline box's own
+		item  int
+		a, b  int       // text: its runes
+		ws    []float32 // text: each rune's width on this line
+		x, w  float32
+		close bool
+		oof   bool
+	}
+	var pieces []piece
+	x := indent
+	spaces := 0
+	hasContent := lr.forced
+	for u := lr.from; u < lr.to; u++ {
+		un := it.units[u]
+		in := &it.items[un.it]
+		switch un.kind {
+		case uOpen:
+			boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, m: in.m, frag: -1, open: true})
+			cur = len(boxes) - 1
+			boxOf[int(un.it)] = cur
+			pieces = append(pieces, piece{kind: FragBox, box: cur, item: int(un.it), x: x, w: in.edge})
+			if in.edge != 0 || hasEdgesV(in.box) {
+				hasContent = true
+			}
+			x += in.edge
+		case uClose:
+			bi, ok := boxOf[in.pair]
+			if !ok {
+				bi = cur
+			}
+			pieces = append(pieces, piece{kind: FragBox, box: bi, item: int(un.it), x: x, w: in.edge, close: true})
+			if in.edge != 0 {
+				hasContent = true
+			}
+			x += in.edge
+			boxes[bi].open = false
+			if bi > 0 {
+				cur = boxes[bi].parent
+			}
+		case uOOF:
+			pieces = append(pieces, piece{oof: true, item: int(un.it)})
+		case uRune:
+			if in.kind == itAtomic {
+				boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, frag: -1})
+				pieces = append(pieces, piece{kind: FragAtomic, box: len(boxes) - 1, item: int(un.it), x: x, w: in.aw})
+				x += in.aw
+				hasContent = true
+				continue
+			}
+			if hung[u] {
+				continue
+			}
+			w := it.width(u, x-indent)
+			if r := it.runes[un.r]; r == ' ' || r == '\u00a0' {
+				spaces++
+			}
+			if n := len(pieces); n > 0 && pieces[n-1].kind == FragText && !pieces[n-1].oof && pieces[n-1].item == int(un.it) && pieces[n-1].b == int(un.r) {
+				pieces[n-1].b++
+				pieces[n-1].w += w
+				pieces[n-1].ws = append(pieces[n-1].ws, w)
+			} else {
+				pieces = append(pieces, piece{kind: FragText, box: cur, item: int(un.it), a: int(un.r), b: int(un.r) + 1,
+					ws: []float32{w}, x: x, w: w})
+			}
+			boxes[cur].text = true
+			hasContent = true
+			x += w
+		}
+	}
+	var stillOpen []int
+	for bi := cur; bi > 0; bi = boxes[bi].parent {
+		stillOpen = append([]int{boxes[bi].item}, stillOpen...)
+	}
+	width := x
+
+	// Horizontal alignment.
+	align := rs.TextAlign
+	if last || lr.forced {
+		if rs.TextAlignLast != "" && rs.TextAlignLast != "auto" {
+			align = rs.TextAlignLast
+		} else if align == "justify" {
+			align = "start"
+		}
+	}
+	rtl := rs.Direction == "rtl"
+	switch align {
+	case "start":
+		align = "left"
+		if rtl {
+			align = "right"
+		}
+	case "end":
+		align = "right"
+		if rtl {
+			align = "left"
+		}
+	case "-webkit-left":
+		align = "left"
+	case "-webkit-right":
+		align = "right"
+	case "-webkit-center":
+		align = "center"
+	}
+	var shift, perSpace float32
+	free := avail - width
+	switch align {
+	case "right":
+		shift = max(0, free)
+	case "center":
+		shift = max(0, free/2)
+	case "justify":
+		if spaces > 0 && free > 0 {
+			perSpace = free / float32(spaces)
+		}
+	}
+
+	// Horizontal positions.
+	var extra float32 // justification so far
+	frags := make([]Frag, 0, len(pieces))
+	fragBox := make([]int, 0, len(pieces)) // text fragments' lbox
+	for _, p := range pieces {
+		if p.oof {
+			continue
+		}
+		px := p.x + shift + extra
+		switch p.kind {
+		case FragText:
+			in := &it.items[p.item]
+			a, b := p.a-in.from, p.b-in.from
+			off := make([]float32, b-a+1) // the shift of each rune's glyphs
+			var run, w float32
+			for i := a; i < b; i++ {
+				off[i-a] = run
+				d := p.ws[i-a] - in.nat[i]
+				if r := it.runes[in.from+i]; perSpace > 0 && (r == ' ' || r == '\u00a0') {
+					d += perSpace
+				}
+				run += d
+				w += in.nat[i] + d
+			}
+			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, Ascent: in.m.a, Metrics: in.m.tm,
+				Text: string(it.runes[p.a:p.b])}
+			f.H = in.m.a + in.m.d
+			if in.line != nil {
+				x0 := float32(math.MaxFloat32)
+				for i := a; i < b; i++ {
+					x0 = min(x0, in.gx0[i])
+				}
+				for _, g := range in.line.Glyphs {
+					if g.Cluster < a || g.Cluster >= b {
+						continue
+					}
+					if r := it.runes[in.from+g.Cluster]; r == '\u00ad' || r == '\u200b' || r == '\t' {
+						continue
+					}
+					g.X = g.X - x0 + off[g.Cluster-a]
+					f.Glyphs = append(f.Glyphs, g)
+				}
+			}
+			extra += w - p.w
+			frags = append(frags, f)
+			fragBox = append(fragBox, p.box)
+		case FragAtomic:
+			b := it.items[p.item].box
+			frags = append(frags, Frag{Kind: FragAtomic, Box: b, X: px + b.M[3]})
+			fragBox = append(fragBox, p.box)
+			boxes[p.box].frag = len(frags) - 1
+		case FragBox:
+			bx := &boxes[p.box]
+			b := it.items[p.item].box
+			if !p.close {
+				bx.x0 = px + b.Style.Margin[3].Resolve(0)
+				bx.frag = len(frags)
+				frags = append(frags, Frag{Kind: FragBox, Box: b, Start: !b.NoStart})
+				fragBox = append(fragBox, p.box)
+			} else {
+				if bx.frag < 0 { // opened on an earlier line
+					bx.frag = len(frags)
+					frags = append(frags, Frag{Kind: FragBox, Box: b})
+					fragBox = append(fragBox, p.box)
+					bx.x0 = indent + shift
+				}
+				bx.x1 = px + p.w - b.Style.Margin[1].Resolve(0)
+				frags[bx.frag].End = !b.NoEnd
+			}
+		}
+	}
+	for bi := 1; bi < len(boxes); bi++ {
+		bx := &boxes[bi]
+		if bx.atomic {
+			continue
+		}
+		if bx.frag < 0 { // open across the whole line
+			bx.frag = len(frags)
+			frags = append(frags, Frag{Kind: FragBox, Box: it.items[bx.item].box})
+			fragBox = append(fragBox, bi)
+			bx.x0 = indent + shift
+		}
+		if bx.open {
+			bx.x1 = width + shift + extra
+		}
+	}
+
+	// Vertical alignment.
+	for bi := range boxes {
+		bx := &boxes[bi]
+		if bx.atomic {
+			b := it.items[bx.item].box
+			mh := b.H + b.M[0] + b.M[2]
+			base := mh
+			if b.LastBaseline >= 0 {
+				base = b.M[0] + b.LastBaseline
+			}
+			bx.top, bx.bot = -base, mh-base
+		} else {
+			// Leading is split as Blink does: the half above the text
+			// rounded down to whole pixels.
+			bx.lh = bx.m.lineHeight(bx.s)
+			half := float32(math.Floor(float64((bx.lh - (bx.m.a + bx.m.d)) / 2)))
+			bx.top = -bx.m.a - half
+			bx.bot = bx.top + bx.lh
+			if bi > 0 {
+				bx.edges = hasEdgesV(it.items[bx.item].box)
+			}
+		}
+		if bi == 0 {
+			continue
+		}
+		p := &boxes[bx.parent]
+		va := bx.s.VerticalAlign
+		switch va.Keyword {
+		case "":
+			h := bx.lh
+			if bx.atomic {
+				h = bx.bot - bx.top
+			}
+			bx.shift = p.shift - va.Length.Resolve(h)
+		case "sub":
+			bx.shift = p.shift + p.s.Font.Size/5 + 1
+		case "super":
+			bx.shift = p.shift - (p.s.Font.Size/3 + 1)
+		case "text-top":
+			bx.shift = p.shift - p.m.a - bx.top
+		case "text-bottom":
+			bx.shift = p.shift + p.m.d - bx.bot
+		case "middle":
+			bx.shift = p.shift - p.m.tm.XHeight/2 - (bx.top+bx.bot)/2
+		case "top", "bottom":
+			bx.aligned = va.Keyword
+		default:
+			bx.shift = p.shift
+		}
+		if bx.aligned == "" && p.aligned != "" {
+			bx.aligned = "in"
+			bx.shift -= anchorShift(boxes, bx.parent)
+		}
+	}
+	quirks := l.Quirks
+	var top, bot float32
+	first := true
+	for bi := range boxes {
+		bx := &boxes[bi]
+		if bx.aligned != "" {
+			continue
+		}
+		if quirks && !bx.atomic && !bx.text && !bx.edges && !(bi == 0 && lr.forced) {
+			continue
+		}
+		t, b := bx.shift+bx.top, bx.shift+bx.bot
+		if first {
+			top, bot, first = t, b, false
+		} else {
+			top, bot = min(top, t), max(bot, b)
+		}
+	}
+	// Boxes aligned to the line's top or bottom (with what's in them).
+	for bi := range boxes {
+		bx := &boxes[bi]
+		if bx.aligned != "top" && bx.aligned != "bottom" {
+			continue
+		}
+		t, b := subtreeExtent(boxes, bi)
+		h := b - t
+		if first {
+			top, bot, first = 0, h, false
+		}
+		if bot-top < h {
+			if bx.aligned == "top" {
+				bot = top + h
+			} else {
+				top = bot - h
+			}
+		}
+	}
+	for bi := range boxes {
+		bx := &boxes[bi]
+		t, b := subtreeExtent(boxes, bi)
+		switch bx.aligned {
+		case "top":
+			moveSubtree(boxes, bi, top-t)
+		case "bottom":
+			moveSubtree(boxes, bi, bot-b)
+		}
+	}
+	if first || !hasContent {
+		top, bot = 0, 0
+	}
+	ln.Empty = !hasContent
+	baseline := -top
+	ln.H = bot - top
+	ln.Baseline = baseline
+
+	// Vertical positions.
+	for i := range frags {
+		f := &frags[i]
+		bx := &boxes[fragBox[i]]
+		switch f.Kind {
+		case FragText:
+			f.Baseline = baseline + bx.shift
+			f.Y = f.Baseline - f.Ascent
+		case FragAtomic:
+			b := f.Box
+			f.Y = baseline + bx.shift + bx.top + b.M[0]
+			f.W, f.H = b.W, b.H
+		case FragBox:
+			s := f.Box.Style
+			bt, bb := sideW(s, 0), sideW(s, 2)
+			pt, pb := max(0, s.Padding[0].Resolve(avail)), max(0, s.Padding[2].Resolve(avail))
+			f.X = bx.x0
+			f.W = bx.x1 - bx.x0
+			f.Y = baseline + bx.shift - bx.m.a - pt - bt
+			f.H = bx.m.a + bx.m.d + pt + pb + bt + bb
+		}
+	}
+	for _, p := range pieces {
+		if p.oof {
+			it.items[p.item].box.staticY = 0 // the line's top; the block adds it
+			it.items[p.item].box.staticLine = ln
+		}
+	}
+	ln.Frags = frags
+	return ln, stillOpen
+}
+
+// anchorShift is the shift of the top- or bottom-aligned box a box sits
+// in, so its own shift can be made relative to it.
+func anchorShift(boxes []lbox, i int) float32 {
+	for i > 0 && boxes[i].aligned == "in" {
+		i = boxes[i].parent
+	}
+	return boxes[i].shift
+}
+
+// subtreeExtent is the extent of box i with the boxes inside it.
+func subtreeExtent(boxes []lbox, i int) (top, bot float32) {
+	top, bot = boxes[i].shift+boxes[i].top, boxes[i].shift+boxes[i].bot
+	for j := i + 1; j < len(boxes); j++ {
+		if inside(boxes, j, i) {
+			top, bot = min(top, boxes[j].shift+boxes[j].top), max(bot, boxes[j].shift+boxes[j].bot)
+		}
+	}
+	return top, bot
+}
+
+func moveSubtree(boxes []lbox, i int, d float32) {
+	boxes[i].shift += d
+	for j := i + 1; j < len(boxes); j++ {
+		if inside(boxes, j, i) {
+			boxes[j].shift += d
+		}
+	}
+}
+
+func inside(boxes []lbox, j, i int) bool {
+	for p := boxes[j].parent; p >= 0; p = boxes[p].parent {
+		if p == i {
+			return true
+		}
+	}
+	return false
+}
+
+func sideW(s *style.Style, i int) float32 {
+	if s.Border[i].Style == "none" || s.Border[i].Style == "hidden" {
+		return 0
+	}
+	return s.Border[i].Width
+}
+
+// hasEdgesV says whether an inline box has padding or borders above or
+// below (quirks mode lines count those).
+func hasEdgesV(b *Box) bool {
+	s := b.Style
+	return sideW(s, 0) > 0 || sideW(s, 2) > 0 || s.Padding[0].Resolve(0) > 0 || s.Padding[2].Resolve(0) > 0 ||
+		sideW(s, 1) > 0 || sideW(s, 3) > 0 || s.Padding[1].Resolve(0) > 0 || s.Padding[3].Resolve(0) > 0
+}

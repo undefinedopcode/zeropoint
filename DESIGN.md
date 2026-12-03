@@ -596,11 +596,13 @@ internal/layout/        flex + grid (from puddle)
 markdown/               Markdown documents as elements (goldmark)
 webview.go              WebView: a web engine's page as an element (WebContent)
 web/                    web engines behind one interface: Engine, Fetcher, History;
-                        Basic, a stand-in until zeropoint's own engine
+                        Zero, zeropoint's own engine; Basic, its first stand-in
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets
-web/cmd/webstyle/       our computed styles beside Chrome's getComputedStyle
+web/internal/layout/    box tree, block and inline layout (line boxes), and painting
+web/cmd/webstyle/       our computed styles and boxes beside Chrome's
+internal/canvasx/       a Painter's list and text system, for the web engine
 web/testdata/corpus/    self-written test pages, one per feature area
 cmd/webshot/            renders a page with an engine to a PNG
 scripts/webcorpus.sh    the corpus beside Chrome: snapshots, references, report, styles

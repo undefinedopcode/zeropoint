@@ -21,7 +21,11 @@ import (
 // engines makes each engine by name; files built with tags add more.
 var engines = map[string]func() web.Engine{
 	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
+	"zero":  func() web.Engine { return web.NewZero(web.ZeroOptions{Dark: darkFlag}) },
 }
+
+// darkFlag is -dark, for engines that take it when they're made.
+var darkFlag bool
 
 // atStart and atExit run before the app starts and after it ends (an
 // engine's own setup: CEF re-runs this program as its subprocesses).
@@ -37,7 +41,7 @@ func main() {
 	w := flag.Float64("w", 1024, "view width, logical pixels")
 	h := flag.Float64("h", 768, "view height, logical pixels")
 	out := flag.String("o", "page.png", "the PNG to write")
-	engine := flag.String("engine", "basic", "the engine: basic, or cef with -tags cef")
+	engine := flag.String("engine", "basic", "the engine: basic, zero, or cef with -tags cef")
 	dark := flag.Bool("dark", false, "a dark theme (pages that follow it)")
 	wait := flag.Duration("wait", 20*time.Second, "how long to wait for the page")
 	settle := flag.Duration("settle", 400*time.Millisecond, "how long after it loads to capture")
@@ -46,6 +50,7 @@ func main() {
 	click := flag.String("click", "", "before capturing, click at X,Y in the view (logical pixels)")
 	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
 	flag.Parse()
+	darkFlag = *dark
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: webshot [flags] URL-or-path")
 		os.Exit(2)
@@ -122,6 +127,15 @@ func main() {
 						if *scroll > 0 {
 							scrollBench(app, page, *scroll, float32(*scrollPx))
 						}
+						close(benched)
+					}()
+				} else if ip, ok := page.(interface{ ImagesPending() int }); ok {
+					// Wait for the page's images (a while at most).
+					go func() {
+						for end := time.Now().Add(15 * time.Second); time.Now().Before(end) && ip.ImagesPending() > 0; {
+							time.Sleep(50 * time.Millisecond)
+						}
+						time.Sleep(*settle)
 						close(benched)
 					}()
 				} else {

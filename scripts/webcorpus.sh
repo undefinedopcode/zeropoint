@@ -160,7 +160,7 @@ styles() {
 			echo "$name: Chrome failed"
 		[ "$probe" = "$DIR/styles/$name.probe.html" ] || rm -f "$probe"
 		"$DIR/webstyle" -w $W -h $H -against "$DIR/styles/$name.chrome.html" "$file" >"$DIR/styles/$name.txt" 2>&1 || true
-		tail -1 "$DIR/styles/$name.txt"
+		tail -2 "$DIR/styles/$name.txt"
 	done
 }
 

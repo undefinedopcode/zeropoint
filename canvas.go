@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-text/typesetting/font"
+	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/internal/text"
@@ -220,5 +221,12 @@ func (n *node) paintCanvas(l *render.List, c *frameCtx, content, padBox render.R
 	n.el.canvas(p)
 	if p.animate {
 		c.wantFrame = true
+	}
+}
+
+func init() {
+	canvasx.Of = func(p any) canvasx.Target {
+		pp := p.(*Painter)
+		return canvasx.Target{List: pp.l, Text: pp.c.text, X: pp.ox, Y: pp.oy, Scale: pp.sc, Opacity: pp.op}
 	}
 }

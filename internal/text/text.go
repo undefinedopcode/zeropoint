@@ -36,6 +36,10 @@ type Style struct {
 	// Tab lays tabs out to stops this many spaces apart, as code editors
 	// do (0: a tab is shaped as a space).
 	Tab int
+	// Exact keeps monospaced faces' advances as the font has them, for
+	// documents (otherwise they're rounded to whole pixels, as terminals
+	// do).
+	Exact bool
 }
 
 // Glyph is a shaped glyph, positioned relative to its line's baseline
@@ -49,6 +53,9 @@ type Glyph struct {
 
 	pen, adv float32 // pen position and advance (X includes the offset)
 }
+
+// Advance is how far the glyph moves the pen.
+func (g Glyph) Advance() float32 { return g.adv }
 
 // Line is one shaped line.
 type Line struct {
@@ -151,6 +158,7 @@ type System struct {
 	full      bool
 	mono      map[*font.Font]bool
 	locs      map[*font.Font]fontscan.Location
+	metrics   map[Style]Metrics
 	lang      language.Language
 
 	rasterizer Rasterizer
@@ -178,6 +186,7 @@ func New(size int, r Rasterizer) *System {
 		masks:      map[maskKey]glyphSlot{},
 		mono:       map[*font.Font]bool{},
 		locs:       map[*font.Font]fontscan.Location{},
+		metrics:    map[Style]Metrics{},
 		lang:       language.DefaultLanguage(),
 		rasterizer: r,
 	}
@@ -200,8 +209,12 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	if err := fm.UseSystemFonts(""); err != nil {
 		return nil, err
 	}
+	fams := []string{family}
+	if strings.Contains(family, ",") {
+		fams = strings.Split(family, ",")
+	}
 	fm.SetQuery(fontscan.Query{
-		Families: []string{family, fontscan.SansSerif},
+		Families: append(fams, fontscan.SansSerif),
 		Aspect:   font.Aspect{Style: style, Weight: weight},
 	})
 	s.maps[k] = fm
@@ -443,11 +456,20 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		if _, ok := s.locs[run.Face.Font]; !ok {
 			s.locs[run.Face.Font] = fm.FontLocation(run.Face.Font)
 		}
+		// go-text shapes at whole pixel sizes (it rounds up): exact text
+		// at a fractional size is shaped large and scaled down.
+		want := run.Size
+		if st.Exact && want&63 != 0 {
+			run.Size = fixed.I(1024)
+		}
 		out := s.shaper.Shape(run)
+		if run.Size != want {
+			scaleOutput(&out, want)
+		}
 		// Monospaced faces get whole-pixel advances, as in terminals: every
 		// glyph then sits at the same subpixel phase, so identical stems
 		// render identically and columns stay on a pixel grid.
-		if s.monospace(run.Face) {
+		if !st.Exact && s.monospace(run.Face) {
 			for i, g := range out.Glyphs {
 				if g.XAdvance > 0 {
 					// Advance too: it's what the line wrapper measures.
@@ -516,6 +538,24 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		lines = append(lines, &Line{size: size, carets: []float32{0}})
 	}
 	return lines
+}
+
+// scaleOutput scales a shaped run to another size.
+func scaleOutput(o *shaping.Output, to fixed.Int26_6) {
+	from := float64(o.Size)
+	k := float64(to) / from
+	sc := func(v fixed.Int26_6) fixed.Int26_6 { return fixed.Int26_6(math.Round(float64(v) * k)) }
+	for i := range o.Glyphs {
+		g := &o.Glyphs[i]
+		g.Width, g.Height = sc(g.Width), sc(g.Height)
+		g.XBearing, g.YBearing = sc(g.XBearing), sc(g.YBearing)
+		g.XAdvance, g.YAdvance, g.Advance = sc(g.XAdvance), sc(g.YAdvance), sc(g.Advance)
+		g.XOffset, g.YOffset = sc(g.XOffset), sc(g.YOffset)
+	}
+	o.Advance = sc(o.Advance)
+	o.LineBounds = shaping.Bounds{Ascent: sc(o.LineBounds.Ascent), Descent: sc(o.LineBounds.Descent), Gap: sc(o.LineBounds.Gap)}
+	o.GlyphBounds = shaping.Bounds{Ascent: sc(o.GlyphBounds.Ascent), Descent: sc(o.GlyphBounds.Descent), Gap: sc(o.GlyphBounds.Gap)}
+	o.Size = to
 }
 
 // truncator is the shaped "…" a cut line ends with.
@@ -887,6 +927,111 @@ func (s *System) DrawLine(l *render.List, line *Line, x, y float32, color func(c
 			Colored: slot.color,
 		})
 	}
+}
+
+// DrawGlyphs adds glyphs (from Lines shaped at 1/scale of the size they're
+// drawn at, with X moved as the caller likes) to l, each at x+X*scale on
+// the baseline y, in c.
+func (s *System) DrawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, c render.Color, opacity float32) {
+	baseline := float32(math.Round(float64(y)))
+	for _, g := range gs {
+		px := x + g.X*scale
+		ix := math.Floor(float64(px))
+		sub := int(math.Round((float64(px) - ix) * subpixelSteps))
+		if sub == subpixelSteps {
+			ix, sub = ix+1, 0
+		}
+		size := fixed.Int26_6(float32(g.size)*scale + 0.5)
+		slot, ok := s.glyph(glyphKey{g.Face, g.ID, size, uint8(sub)})
+		if !ok || slot.w == 0 {
+			continue
+		}
+		gy := float32(math.Round(float64(baseline + g.Y*scale)))
+		gc := c
+		if slot.color {
+			gc = render.Color{R: 1, G: 1, B: 1, A: 1}
+		}
+		r := render.Rect{X: float32(int(ix) + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)}
+		if l.Clipped(r) {
+			continue
+		}
+		l.AddGlyph(render.Glyph{
+			Rect:    r,
+			UV:      [4]float32{float32(slot.x), float32(slot.y), float32(slot.w), float32(slot.h)},
+			Color:   gc,
+			Opacity: opacity,
+			Colored: slot.color,
+		})
+	}
+}
+
+// Metrics are a style's first available face's measurements, in pixels:
+// what CSS lays lines out with.
+type Metrics struct {
+	Ascent, Descent, Gap float32 // Descent positive
+	XHeight, CapHeight   float32
+	Zero                 float32 // the advance of "0"
+	Space                float32 // the advance of " "
+	UnderlinePos         float32 // below the baseline: positive
+	UnderlineThickness   float32
+	StrikePos            float32 // above the baseline: positive
+	StrikeThickness      float32
+}
+
+// Metrics measures st's primary face: the first of its families that has
+// a Latin "x" (or what sans-serif gives).
+func (s *System) Metrics(st Style) Metrics {
+	st.Weight = cmp.Or(st.Weight, font.WeightNormal)
+	st.Family = cmp.Or(st.Family, fontscan.SansSerif)
+	st.Tab = 0
+	if m, ok := s.metrics[st]; ok {
+		return m
+	}
+	var m Metrics
+	fm, err := s.fontMap(st.Family, st.Weight, st.Italic)
+	if err == nil {
+		if face := fm.ResolveFace('x'); face != nil {
+			scale := st.Size / float32(face.Upem())
+			if ext, ok := face.FontHExtents(); ok {
+				m.Ascent, m.Descent, m.Gap = ext.Ascender*scale, -ext.Descender*scale, ext.LineGap*scale
+			}
+			m.XHeight = face.LineMetric(font.XHeight) * scale
+			m.CapHeight = face.LineMetric(font.CapHeight) * scale
+			if g, ok := face.NominalGlyph('0'); ok {
+				m.Zero = face.HorizontalAdvance(g) * scale
+			}
+			if g, ok := face.NominalGlyph(' '); ok {
+				m.Space = face.HorizontalAdvance(g) * scale
+			}
+			m.UnderlinePos = -face.LineMetric(font.UnderlinePosition) * scale
+			m.UnderlineThickness = face.LineMetric(font.UnderlineThickness) * scale
+			m.StrikePos = face.LineMetric(font.StrikethroughPosition) * scale
+			m.StrikeThickness = face.LineMetric(font.StrikethroughThickness) * scale
+		}
+	}
+	if m.Ascent == 0 && m.Descent == 0 {
+		m.Ascent, m.Descent = st.Size*0.9, st.Size*0.25
+	}
+	if m.XHeight <= 0 {
+		m.XHeight = st.Size / 2
+	}
+	if m.Zero <= 0 {
+		m.Zero = st.Size / 2
+	}
+	if m.UnderlineThickness <= 0 {
+		m.UnderlineThickness = max(1, st.Size/14)
+	}
+	if m.StrikeThickness <= 0 {
+		m.StrikeThickness = m.UnderlineThickness
+	}
+	if m.StrikePos <= 0 {
+		m.StrikePos = m.XHeight / 2
+	}
+	if m.UnderlinePos <= 0 {
+		m.UnderlinePos = m.Descent / 2
+	}
+	s.metrics[st] = m
+	return m
 }
 
 // maskKey identifies a coverage mask (an icon at a pixel size).

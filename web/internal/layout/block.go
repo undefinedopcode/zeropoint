@@ -1,0 +1,636 @@
+package layout
+
+import (
+	"math"
+
+	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Layout lays a box tree out.
+type Layout struct {
+	Text   *text.System
+	Images Images
+	// Quirks lays lines out as browsers do in quirks mode: boxes without
+	// text don't hold lines open.
+	Quirks bool
+
+	intrinsic map[*Box][2]float32
+}
+
+// Page is a laid-out document.
+type Page struct {
+	Root *Box
+	// W, H are the viewport's size; Height is how tall the content is
+	// (at least the viewport).
+	W, H, Height float32
+}
+
+// Run lays out root in a viewport w by h.
+func (l *Layout) Run(root *Box, w, h float32) *Page {
+	l.intrinsic = map[*Box][2]float32{}
+	p := &Page{Root: root, W: w, H: h, Height: h}
+	if root == nil {
+		return p
+	}
+	l.block(root, w, h, true)
+	root.X, root.Y = root.M[3], root.M[0]
+	place(root, 0, 0)
+	p.Height = max(h, root.Y+root.H+root.M[2], extent(root))
+	return p
+}
+
+// mstrut is a set of adjoining margins: the most positive and most
+// negative, which collapse to their sum.
+type mstrut struct{ pos, neg float32 }
+
+func (s mstrut) add(m float32) mstrut {
+	if m > 0 {
+		s.pos = max(s.pos, m)
+	} else {
+		s.neg = min(s.neg, m)
+	}
+	return s
+}
+
+func (s mstrut) join(o mstrut) mstrut { return mstrut{max(s.pos, o.pos), min(s.neg, o.neg)} }
+func (s mstrut) v() float32           { return s.pos + s.neg }
+
+// edges resolves a box's margins, borders and padding against its
+// containing block's width (auto margins as 0).
+func edges(b *Box, cbW float32) {
+	s := b.Style
+	for i := range 4 {
+		b.M[i] = s.Margin[i].Resolve(cbW)
+		b.P[i] = max(0, s.Padding[i].Resolve(cbW))
+		b.B[i] = 0
+		if s.Border[i].Style != "none" && s.Border[i].Style != "hidden" {
+			b.B[i] = s.Border[i].Width
+		}
+	}
+}
+
+// bfcRoot says whether b lays its content out on its own, so its margins
+// don't collapse with its children's.
+func bfcRoot(b *Box, root bool) bool {
+	if root || b.Kind == Atomic {
+		return true
+	}
+	s := b.Style
+	if s.OutOfFlow() || s.Float != "none" || s.OverflowX != "visible" && s.OverflowX != "clip" ||
+		s.OverflowY != "visible" && s.OverflowY != "clip" {
+		return true
+	}
+	switch s.Display.Kind {
+	case style.DisplayFlowRoot, style.DisplayFlex, style.DisplayGrid, style.DisplayTable, style.DisplayTableCell,
+		style.DisplayTableCaption, style.DisplayInlineBlock, style.DisplayInlineFlex, style.DisplayInlineGrid,
+		style.DisplayInlineTable:
+		return true
+	}
+	return false
+}
+
+// shrinks says whether a block-level box's auto width shrinks to fit its
+// content instead of filling its containing block.
+func shrinks(b *Box) bool {
+	s := b.Style
+	if s.OutOfFlow() || s.Float != "none" || b.Kind == Atomic {
+		return true
+	}
+	switch s.Display.Kind {
+	case style.DisplayTable, style.DisplayInlineTable:
+		return true
+	}
+	return false
+}
+
+// boxSizing is what a specified width or height is of: the border box
+// adds nothing, the content box adds borders and padding.
+func contentSize(b *Box, l style.Length, base float32, horizontal bool) float32 {
+	v := l.Resolve(base)
+	if b.Style.BoxSizing == "border-box" {
+		if horizontal {
+			v -= b.B[1] + b.B[3] + b.P[1] + b.P[3]
+		} else {
+			v -= b.B[0] + b.B[2] + b.P[0] + b.P[2]
+		}
+	}
+	return max(0, v)
+}
+
+// definite says whether a length can be resolved: not auto, and any
+// percentage against a known size (base >= 0).
+func definite(l style.Length, base float32) bool {
+	if l.Kind != style.Fixed {
+		return false
+	}
+	return !l.HasPct() || base >= 0
+}
+
+// widthOf is the content width of a block-level box in a containing block
+// cbW wide, after min and max, with auto margins resolved.
+func (l *Layout) widthOf(b *Box, cbW float32) float32 {
+	s := b.Style
+	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
+	var w float32
+	switch {
+	case b.Replaced != nil:
+		w, _ = l.replacedSize(b, cbW, -1)
+	case s.Width.Kind == style.Fixed:
+		w = contentSize(b, s.Width, cbW, true)
+	case s.Width.Kind == style.MinContent || s.Width.Kind == style.MaxContent || s.Width.Kind == style.FitContent || shrinks(b):
+		mn, mx := l.preferred(b)
+		avail := cbW - b.M[1] - b.M[3] - hz
+		switch s.Width.Kind {
+		case style.MinContent:
+			w = mn
+		case style.MaxContent:
+			w = mx
+		default:
+			w = min(max(mn, avail), mx)
+		}
+	default:
+		w = max(0, cbW-b.M[1]-b.M[3]-hz)
+	}
+	if s.MaxWidth.Kind == style.Fixed {
+		w = min(w, contentSize(b, s.MaxWidth, cbW, true))
+	}
+	if s.MinWidth.Kind == style.Fixed {
+		w = max(w, contentSize(b, s.MinWidth, cbW, true))
+	}
+	// Auto margins share what's left.
+	if b.Kind == Block && !s.OutOfFlow() && s.Float == "none" {
+		left := cbW - w - hz - b.M[1] - b.M[3]
+		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
+		switch {
+		case la && ra:
+			b.M[3] = max(0, left/2)
+			b.M[1] = b.M[3]
+		case la:
+			b.M[3] = max(0, left)
+		case ra:
+			b.M[1] = left
+		}
+	}
+	return w
+}
+
+// block lays out a block-level box (or an atomic inline as one) in a
+// containing block cbW wide and cbH tall (cbH < 0: unknown): its size,
+// and its content relative to its border box.
+func (l *Layout) block(b *Box, cbW, cbH float32, root bool) {
+	edges(b, cbW)
+	s := b.Style
+	w := l.widthOf(b, cbW)
+	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
+	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
+	b.W = w + hz
+	b.Baseline, b.LastBaseline = -1, -1
+	b.Lines = nil
+
+	// The height children's percentages are of.
+	var ownH float32 = -1
+	if b.Replaced != nil {
+		_, h := l.replacedSize(b, cbW, cbH)
+		ownH = h
+	} else if definite(s.Height, cbH) {
+		ownH = contentSize(b, s.Height, cbH, false)
+	} else if root && s.Height.IsAuto() && l.Quirks {
+		ownH = -1
+	}
+	if ownH >= 0 {
+		ownH = l.clampH(b, ownH, cbH)
+	}
+
+	isRoot := bfcRoot(b, root)
+	collapseTop := !isRoot && b.B[0] == 0 && b.P[0] == 0
+	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && s.Height.IsAuto()
+
+	var contentH float32
+	switch {
+	case b.Replaced != nil:
+		contentH = ownH
+		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+		b.selfCollapse = false
+	case l.inlineContent(b):
+		contentH = l.inline(b, w, ownH)
+		top, left := b.B[0]+b.P[0], b.B[3]+b.P[3]
+		for _, ln := range b.Lines {
+			ln.X += left
+			ln.Y += top
+		}
+		if len(b.Lines) > 0 {
+			b.Baseline = b.Lines[0].Y + b.Lines[0].Baseline
+			last := b.Lines[len(b.Lines)-1]
+			b.LastBaseline = last.Y + last.Baseline
+		}
+		empty := contentH == 0 && !anyLine(b)
+		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+		b.selfCollapse = empty && collapseTop && collapseBottom && zeroMinH(b)
+		if b.selfCollapse {
+			b.top = b.top.join(b.bottom)
+		}
+		l.outOfFlowChildren(b, w, ownH, 0)
+	default:
+		contentH = l.blocks(b, w, ownH, collapseTop, collapseBottom)
+	}
+	if b.Replaced == nil {
+		if ownH >= 0 {
+			contentH = ownH
+		} else {
+			contentH = l.clampH(b, contentH, cbH)
+		}
+	}
+	b.H = contentH + vt
+	if b.selfCollapse && b.H > 0 {
+		b.selfCollapse = false
+		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+	}
+	// An inline-block's baseline is its last line's, unless it clips.
+	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") {
+		b.LastBaseline = -1
+	}
+	l.placeMarker(b)
+}
+
+func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
+	s := b.Style
+	if definite(s.MaxHeight, cbH) {
+		h = min(h, contentSize(b, s.MaxHeight, cbH, false))
+	}
+	if definite(s.MinHeight, cbH) {
+		h = max(h, contentSize(b, s.MinHeight, cbH, false))
+	}
+	return h
+}
+
+func zeroMinH(b *Box) bool {
+	m := b.Style.MinHeight
+	return m.Kind != style.Fixed || m.Resolve(0) == 0 && !m.HasPct()
+}
+
+func anyLine(b *Box) bool {
+	for _, ln := range b.Lines {
+		if !ln.Empty {
+			return true
+		}
+	}
+	return false
+}
+
+// inlineContent says whether b's children flow in lines (none are
+// block-level in flow).
+func (l *Layout) inlineContent(b *Box) bool {
+	if len(b.Children) == 0 {
+		return false
+	}
+	for _, c := range b.Children {
+		if c.Kind == Block && !outOfFlow(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// blocks lays out b's block-level children one below the other,
+// collapsing margins, and returns the content height. It sets b's own
+// collapsed margins (top, bottom) and whether it collapses through.
+func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom bool) float32 {
+	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
+	topStrut := mstrut{}.add(b.M[0])
+	atTop := collapseTop
+	var cursor float32
+	pending := mstrut{}
+	var floats []*Box
+	for _, c := range b.Children {
+		if outOfFlow(c) {
+			floats = append(floats, c)
+			c.Y = cursor + pending.v() // static position, for now
+			continue
+		}
+		l.block(c, w, ownH, false)
+		c.X = left + c.M[3]
+		if atTop {
+			topStrut = topStrut.join(c.top)
+			if c.selfCollapse {
+				c.Y = top
+				continue
+			}
+			atTop = false
+			c.Y = top
+			cursor = c.H
+			pending = c.bottom
+			continue
+		}
+		if c.selfCollapse {
+			pending = pending.join(c.top)
+			c.Y = top + cursor + pending.v()
+			continue
+		}
+		m := pending.join(c.top)
+		c.Y = top + cursor + m.v()
+		cursor = c.Y - top + c.H
+		pending = c.bottom
+	}
+	for _, f := range floats {
+		l.oof(f, w, ownH)
+		f.X = left + f.M[3]
+		f.Y += top + f.M[0]
+	}
+	var h float32
+	switch {
+	case atTop:
+		// Nothing but margins: they collapse through b if it's empty.
+		b.top = topStrut
+		b.bottom = mstrut{}.add(b.M[2])
+		b.selfCollapse = collapseTop && collapseBottom && zeroMinH(b)
+		if b.selfCollapse {
+			b.top = b.top.join(b.bottom)
+		} else if !collapseTop {
+			b.top = mstrut{}.add(b.M[0])
+		}
+		h = 0
+	case collapseBottom:
+		b.top = mstrut{}.add(b.M[0])
+		if collapseTop {
+			b.top = topStrut
+		}
+		b.bottom = pending.add(b.M[2])
+		b.selfCollapse = false
+		h = cursor
+	default:
+		b.top = mstrut{}.add(b.M[0])
+		if collapseTop {
+			b.top = topStrut
+		}
+		b.bottom = mstrut{}.add(b.M[2])
+		b.selfCollapse = false
+		h = cursor + pending.v()
+	}
+	return max(0, h)
+}
+
+// oof lays out a box taken out of flow (a float or an absolutely
+// positioned box) at its static position, shrunk to fit: until floats
+// and positioning are laid out properly, it sits where it would have
+// started without taking room.
+func (l *Layout) oof(b *Box, cbW, cbH float32) {
+	l.block(b, cbW, cbH, false)
+	s := b.Style
+	if s.Float == "right" {
+		b.X = cbW - b.W - b.M[1]
+	}
+}
+
+// outOfFlowChildren lays out the out-of-flow boxes among inline content.
+func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
+	var walk func(p *Box)
+	walk = func(p *Box) {
+		for _, c := range p.Children {
+			switch {
+			case c.Kind == Block && outOfFlow(c):
+				l.oof(c, w, ownH)
+				if c.Style.Float != "right" {
+					c.X = b.B[3] + b.P[3] + c.M[3]
+				} else {
+					c.X += b.B[3] + b.P[3]
+				}
+				c.Y = b.B[0] + b.P[0] + c.M[0]
+				if c.staticLine != nil {
+					c.Y = c.staticLine.Y + c.M[0]
+				}
+			case c.Kind == Inline:
+				walk(c)
+			}
+		}
+	}
+	walk(b)
+}
+
+// replacedSize is a replaced element's content size in a containing
+// block cbW wide (cbH tall, < 0 unknown).
+func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
+	r, s := b.Replaced, b.Style
+	nw, nh, ok := r.DefaultW, r.DefaultH, r.DefaultW > 0
+	if r.URL != "" && l.Images != nil {
+		if iw, ih, loaded := l.Images(r.URL); loaded {
+			nw, nh, ok = float32(iw), float32(ih), true
+			r.Loaded = true
+		}
+	}
+	if r.Control != "" && r.DefaultW == 0 {
+		nw, nh = l.controlSize(b)
+		ok = true
+	}
+	ratio := float32(0)
+	if s.AspectRatio > 0 {
+		ratio = s.AspectRatio
+	} else if ok && nh > 0 {
+		ratio = nw / nh
+	}
+	if b.Node != nil && b.Node.Is(atom.Img) && !ok {
+		// Not loaded (yet): the attributes' size if any, else nothing.
+		nw, nh = 0, 0
+	}
+	wSet := s.Width.Kind == style.Fixed && (!s.Width.HasPct() || cbW >= 0)
+	hSet := definite(s.Height, cbH)
+	switch {
+	case wSet && hSet:
+		w, h = contentSize(b, s.Width, cbW, true), contentSize(b, s.Height, cbH, false)
+	case wSet:
+		w = contentSize(b, s.Width, cbW, true)
+		h = nh
+		if ratio > 0 {
+			h = w / ratio
+		}
+	case hSet:
+		h = contentSize(b, s.Height, cbH, false)
+		w = nw
+		if ratio > 0 {
+			w = h * ratio
+		}
+	default:
+		w, h = nw, nh
+	}
+	if s.MaxWidth.Kind == style.Fixed && cbW >= 0 {
+		if mw := contentSize(b, s.MaxWidth, cbW, true); w > mw {
+			w = mw
+			if !hSet && ratio > 0 {
+				h = w / ratio
+			}
+		}
+	}
+	if s.MinWidth.Kind == style.Fixed {
+		w = max(w, contentSize(b, s.MinWidth, cbW, true))
+	}
+	if definite(s.MaxHeight, cbH) {
+		if mh := contentSize(b, s.MaxHeight, cbH, false); h > mh {
+			h = mh
+			if !wSet && ratio > 0 {
+				w = h * ratio
+			}
+		}
+	}
+	return max(0, w), max(0, h)
+}
+
+// controlSize is a form control's content size, as Chrome sizes them
+// before they're styled.
+func (l *Layout) controlSize(b *Box) (w, h float32) {
+	r, s := b.Replaced, b.Style
+	m := l.metrics(s)
+	lh := m.lineHeight(s)
+	avg := l.Text.Metrics(fontStyle(s.Font)).Zero
+	switch r.Control {
+	case "button":
+		return l.measure(r.Label, s), lh
+	case "select":
+		_, widest, _ := cut(r.Label, "\x00")
+		return l.measure(widest, s) + 20, lh
+	case "textarea":
+		cols, rows := attrInt(b.Node, "cols", 20), attrInt(b.Node, "rows", 2)
+		return float32(cols) * avg, float32(rows) * lh
+	}
+	size := attrInt(b.Node, "size", 20)
+	return float32(size)*avg*0.95 + 1, lh
+}
+
+func attrInt(n *dom.Node, name string, def int) int {
+	if n == nil {
+		return def
+	}
+	v := 0
+	for _, c := range n.Attr(name) {
+		if c < '0' || c > '9' {
+			break
+		}
+		v = v*10 + int(c-'0')
+	}
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+func cut(s, sep string) (string, string, bool) {
+	for i := 0; i+len(sep) <= len(s); i++ {
+		if s[i:i+len(sep)] == sep {
+			return s[:i], s[i+len(sep):], true
+		}
+	}
+	return s, "", false
+}
+
+// placeMarker puts a list item's outside marker beside its first line.
+func (l *Layout) placeMarker(b *Box) {
+	m := b.Marker
+	if m == nil {
+		return
+	}
+	it := l.ifcOf(m, true)
+	lines := l.lines(it, 1e9, -1)
+	if len(lines) == 0 {
+		return
+	}
+	ln := lines[0]
+	// The first line box in b, however deep.
+	bx, by, base := b.B[3]+b.P[3], b.B[0]+b.P[0], float32(-1)
+	var find func(x *Box, ox, oy float32) bool
+	find = func(x *Box, ox, oy float32) bool {
+		if len(x.Lines) > 0 {
+			for _, fl := range x.Lines {
+				if !fl.Empty {
+					bx, base = ox+fl.X, oy+fl.Y+fl.Baseline
+					return true
+				}
+			}
+			return false
+		}
+		for _, c := range x.Children {
+			if c.Kind == Block && !outOfFlow(c) && find(c, ox+c.X, oy+c.Y) {
+				return true
+			}
+		}
+		return false
+	}
+	find(b, 0, 0)
+	if base < 0 {
+		base = by + ln.Baseline
+	}
+	m.Lines = []*Line{ln}
+	var w float32 // the marker's own width
+	for _, f := range ln.Frags {
+		w = max(w, f.X+f.W)
+	}
+	ln.W = w
+	ln.X = bx - w
+	ln.Y = base - ln.Baseline
+	m.X, m.Y, m.W, m.H = 0, 0, 0, 0
+}
+
+// place moves positions relative to parents into the document: b's
+// X, Y are relative to (ox, oy), and its lines' and children's to b.
+func place(b *Box, ox, oy float32) {
+	b.X += ox
+	b.Y += oy
+	for _, ln := range b.Lines {
+		for i := range ln.Frags {
+			f := &ln.Frags[i]
+			if f.Kind == FragAtomic {
+				f.Box.X, f.Box.Y = ln.X+f.X, ln.Y+f.Y
+				place(f.Box, b.X, b.Y)
+			}
+			f.X += ln.X + b.X
+			f.Y += ln.Y + b.Y
+			f.Baseline += ln.Y + b.Y
+		}
+		ln.X += b.X
+		ln.Y += b.Y
+	}
+	if b.Marker != nil {
+		for _, ln := range b.Marker.Lines {
+			for i := range ln.Frags {
+				f := &ln.Frags[i]
+				f.X += ln.X + b.X
+				f.Y += ln.Y + b.Y
+				f.Baseline += ln.Y + b.Y
+			}
+			ln.X += b.X
+			ln.Y += b.Y
+		}
+	}
+	var kids func(p *Box)
+	kids = func(p *Box) {
+		for _, c := range p.Children {
+			switch c.Kind {
+			case Block:
+				place(c, b.X, b.Y)
+			case Inline:
+				kids(c)
+			}
+		}
+	}
+	kids(b)
+}
+
+// extent is how far down the content reaches.
+func extent(b *Box) float32 {
+	y := b.Y + b.H
+	if b.Style != nil && (b.Style.OverflowY == "hidden" || b.Style.OverflowY == "clip") {
+		return y
+	}
+	for _, c := range b.Children {
+		if c.Kind == Block {
+			y = max(y, extent(c))
+		}
+	}
+	for _, ln := range b.Lines {
+		y = max(y, ln.Y+ln.H)
+	}
+	return y
+}
+
+func round(v float32) float32 { return float32(math.Round(float64(v))) }

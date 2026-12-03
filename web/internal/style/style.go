@@ -6,6 +6,8 @@
 package style
 
 import (
+	"sync"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 )
 
@@ -416,3 +418,13 @@ func (s *Style) Positioned() bool { return s.Position != "static" }
 
 // OutOfFlow says whether the box is absolutely positioned.
 func (s *Style) OutOfFlow() bool { return s.Position == "absolute" || s.Position == "fixed" }
+
+var initialOnce = sync.OnceValue(initialStyle)
+
+// Anonymous is the style of an anonymous box inside parent's: parent's
+// inherited properties, the rest initial, with display d.
+func Anonymous(parent *Style, d DisplayKind) *Style {
+	s := &Style{Inherited: parent.Inherited, Reset: initialOnce().Reset}
+	s.Display = Display{Kind: d}
+	return s
+}
