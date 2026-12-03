@@ -30,23 +30,30 @@ func (z *Zero) setState(n *dom.Node, s dom.State, on bool) {
 // that aren't among them.
 func (z *Zero) setChain(old, n *dom.Node, s dom.State) {
 	in := map[*dom.Node]bool{}
-	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+	for x := n; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
 		in[x] = true
 	}
-	for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+	for x := old; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
 		if !in[x] {
 			z.setState(x, s, false)
 		}
 	}
-	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+	for x := n; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
 		z.setState(x, s, true)
 	}
 }
 
-// element is the element a hit node is (or is in).
+// element is the element a hit node is (or is in), in the flat tree: a
+// slotted text's is its slot, in the shadow tree (as a pointer event's
+// target is, and :hover's chain); FlatParentElement goes on up, through
+// slots to their hosts.
 func element(n *dom.Node) *dom.Node {
 	for n != nil && n.Type != dom.ElementNode {
-		n = n.Parent
+		if p := dom.FlatParent(n); p != nil {
+			n = p
+		} else {
+			n = n.Parent
+		}
 	}
 	return n
 }
@@ -146,7 +153,7 @@ func focusable(n *dom.Node) (ok bool, index int) {
 
 // focusIn is the focusable element n is (or is in), or nil.
 func focusIn(n *dom.Node) *dom.Node {
-	for x := element(n); x != nil && x.Type == dom.ElementNode; x = x.Parent {
+	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
 		if ok, _ := focusable(x); ok {
 			return x
 		}
@@ -203,7 +210,7 @@ func (z *Zero) tabOrder() []*dom.Node {
 	}
 	var pos, zero []ent
 	places := z.page.Places()
-	z.cur.dom.Root.Walk(func(x *dom.Node) bool {
+	z.cur.dom.Root.WalkShadow(func(x *dom.Node) bool {
 		if x.Type != dom.ElementNode {
 			return true
 		}

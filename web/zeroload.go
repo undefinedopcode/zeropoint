@@ -128,7 +128,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL) {
 	if base == nil {
 		return
 	}
-	doc.Root.Walk(func(n *dom.Node) bool {
+	doc.Root.WalkShadow(func(n *dom.Node) bool {
 		if n.Is(atom.Link) {
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") {

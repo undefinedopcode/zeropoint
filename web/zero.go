@@ -580,7 +580,7 @@ func (z *Zero) linkAt(x, y float32) string {
 		return ""
 	}
 	n, _ := z.page.Hit(x, y, z.scrollY)
-	for ; n != nil; n = n.ParentElement() {
+	for n = element(n); n != nil; n = dom.FlatParentElement(n) {
 		if (n.Is(atom.A) || n.Is(atom.Area)) && n.HasAttr("href") {
 			return z.resolve(n.Attr("href"))
 		}

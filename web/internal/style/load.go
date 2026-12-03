@@ -49,8 +49,9 @@ func DocumentBase(doc *dom.Document, docURL *url.URL) *url.URL {
 }
 
 // LoadDocument adds the document's style sheets, <style> and <link
-// rel=stylesheet> in document order, with what they @import. fetch may
-// be nil (linked sheets are skipped). Errors fetching a sheet skip it, as
+// rel=stylesheet> in document order, with what they @import, then its
+// adoptedStyleSheets; and each shadow tree's, for that tree. fetch may be
+// nil (linked sheets are skipped). Errors fetching a sheet skip it, as
 // browsers do.
 func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) {
 	base := DocumentBase(doc, docURL)
@@ -58,7 +59,36 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 		st.quirks = true
 		st.AddSheet(quirksOnce(), UA, nil, "")
 	}
-	doc.Root.Walk(func(n *dom.Node) bool {
+	st.loadTree(doc.Root, base, fetch, nil)
+	for _, src := range doc.Adopted {
+		st.AddSheet(st.parseCached(src), Author, base, "")
+	}
+	for _, r := range doc.Root.ShadowRoots() {
+		st.loadTree(r, base, fetch, r)
+		for _, src := range r.ShadowInfo().Adopted {
+			st.AddScopedSheet(st.parseCached(src), base, r)
+		}
+	}
+}
+
+// parseCached parses a sheet's text once for this Styler (components
+// share their sheets between instances).
+func (st *Styler) parseCached(src string) *css.Sheet {
+	if sh, ok := st.parsed[src]; ok {
+		return sh
+	}
+	if st.parsed == nil {
+		st.parsed = map[string]*css.Sheet{}
+	}
+	sh := st.ParseSheet(src)
+	st.parsed[src] = sh
+	return sh
+}
+
+// loadTree adds the sheets in one tree (not in shadow trees in it), for
+// scope (nil the document).
+func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *dom.Node) {
+	root.Walk(func(n *dom.Node) bool {
 		if n.Type != dom.ElementNode || n.Namespace == "svg" && n.Tag != "style" {
 			return true
 		}
@@ -67,8 +97,17 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 			if t := strings.ToLower(strings.TrimSpace(n.Attr("type"))); t != "" && t != "text/css" {
 				return false
 			}
-			sh := st.ParseSheet(n.TextContent())
-			st.addWithImports(sh, base, mediaAttr(n), "", fetch, 0, map[string]bool{})
+			var sh *css.Sheet
+			media := mediaAttr(n)
+			switch {
+			case scope == nil:
+				sh = st.ParseSheet(n.TextContent())
+			case media != nil:
+				sh = st.copySheet(st.parseCached(n.TextContent())) // takes the media
+			default:
+				sh = st.parseCached(n.TextContent())
+			}
+			st.addWithImports(sh, base, media, "", fetch, 0, map[string]bool{}, scope)
 			return false
 		case n.Is(atom.Link):
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
@@ -90,13 +129,25 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 			if err != nil {
 				return false
 			}
-			st.addWithImports(st.ParseSheet(src), u, mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true})
+			st.addWithImports(st.ParseSheet(src), u, mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true}, scope)
 			return false
 		case n.Is(atom.Template), n.Is(atom.Noscript):
 			return false
 		}
 		return true
 	})
+}
+
+// copySheet is a shallow copy of a cached sheet whose rules can take
+// media conditions without changing the cached one.
+func (st *Styler) copySheet(sh *css.Sheet) *css.Sheet {
+	c := *sh
+	c.Rules = make([]*css.StyleRule, len(sh.Rules))
+	for i, r := range sh.Rules {
+		rc := *r
+		c.Rules[i] = &rc
+	}
+	return &c
 }
 
 func mediaAttr(n *dom.Node) []css.MediaList {
@@ -109,7 +160,7 @@ func mediaAttr(n *dom.Node) []css.MediaList {
 
 // addWithImports adds a sheet after the sheets it imports, under media
 // conditions and a layer.
-func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.MediaList, layer string, fetch Fetch, depth int, seen map[string]bool) {
+func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.MediaList, layer string, fetch Fetch, depth int, seen map[string]bool, scope *dom.Node) {
 	for _, imp := range sh.Imports {
 		if fetch == nil || depth >= maxImportDepth || base == nil {
 			break
@@ -139,7 +190,7 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 				l = name
 			}
 		}
-		st.addWithImports(st.ParseSheet(src), u, m, l, fetch, depth+1, seen)
+		st.addWithImports(st.ParseSheet(src), u, m, l, fetch, depth+1, seen, scope)
 		delete(seen, u.String())
 	}
 	if len(media) > 0 {
@@ -147,5 +198,5 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 			r.Media = append(media[:len(media):len(media)], r.Media...)
 		}
 	}
-	st.AddSheet(sh, Author, base, layer)
+	st.addSheet(sh, Author, base, layer, scope)
 }

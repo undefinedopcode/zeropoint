@@ -863,8 +863,8 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 	parent := st.initial
 	var parentEl *Computed
-	if n.Parent != nil && n.Parent.Type == dom.ElementNode {
-		if p, ok := n.Parent.Style.(*Computed); ok {
+	if fp := dom.FlatParentElement(n); fp != nil {
+		if p, ok := fp.Style.(*Computed); ok {
 			parent, parentEl = p.Style, p
 		}
 	}

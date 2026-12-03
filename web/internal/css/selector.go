@@ -51,7 +51,14 @@ type Complex struct {
 	// Pseudo is the pseudo-element it selects ("before", "after",
 	// "marker", "placeholder"…), or "".
 	Pseudo string
-	Spec   Specificity
+	// PseudoArgs are ::slotted()'s compound selectors; Parts ::part()'s
+	// names.
+	PseudoArgs []*Complex
+	Parts      []string
+	// PartState is what pseudo-classes follow ::part() (::part(x):hover),
+	// for the part element to match; nil without any.
+	PartState *Compound
+	Spec      Specificity
 }
 
 // Compound is a compound selector: a type selector and simple selectors.
@@ -155,6 +162,8 @@ type selParser struct {
 	i      int
 	parent []*Complex
 	nested bool // saw &
+	// A functional pseudo-element's arguments (::slotted(), ::part()).
+	pseudoArgs []Token
 }
 
 func (p *selParser) peek() Token {
@@ -182,7 +191,41 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 		c.Compounds = append(c.Compounds, cp)
 		if pseudo != "" {
 			c.Pseudo = pseudo
+			switch pseudo {
+			case "slotted":
+				list, err := parseList(p.pseudoArgs, false, nil)
+				if err != nil || len(list) == 0 {
+					return nil, errSel
+				}
+				c.PseudoArgs = list
+			case "part":
+				for _, t := range p.pseudoArgs {
+					switch {
+					case t.Kind == Ident:
+						c.Parts = append(c.Parts, t.Value)
+					case t.Kind != Whitespace:
+						return nil, errSel
+					}
+				}
+				if len(c.Parts) == 0 {
+					return nil, errSel
+				}
+			}
 			p.skipWS()
+			if pseudo == "part" && p.i < len(p.ts) {
+				// ::part() takes pseudo-classes, of the part element.
+				list, err := parseList(p.ts[p.i:], false, nil)
+				if err != nil || len(list) != 1 || len(list[0].Compounds) != 1 || list[0].Pseudo != "" {
+					return nil, errSel
+				}
+				for _, sm := range list[0].Compounds[0].Simple {
+					if sm.Kind != SelPseudo {
+						return nil, errSel
+					}
+				}
+				c.PartState = &list[0].Compounds[0]
+				p.i = len(p.ts)
+			}
 			if p.i < len(p.ts) {
 				// Only pseudo-classes may follow a pseudo-element; we
 				// accept the common :hover form as part of it.
@@ -330,9 +373,10 @@ func (p *selParser) compound() (Compound, string, error) {
 				case Ident:
 					pseudo = strings.ToLower(e.Value)
 				case Function:
-					_, next := Block(p.ts, p.i-1)
+					args, next := Block(p.ts, p.i-1)
 					p.i = next
-					pseudo = e.Value
+					pseudo = strings.ToLower(e.Value)
+					p.pseudoArgs = TrimWS(args)
 				default:
 					return cp, "", errSel
 				}
@@ -458,7 +502,17 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 			return s, errSel
 		}
 		s.Value = strings.ToLower(args[0].Value)
-	case "host", "host-context", "state":
+	case "host", "host-context":
+		list, err := parseList(args, false, nil)
+		if err != nil || len(list) == 0 {
+			return s, errSel
+		}
+		s.Args = list
+	case "state":
+		if len(args) != 1 || args[0].Kind != Ident {
+			return s, errSel
+		}
+		s.Value = args[0].Value
 	default:
 		return s, errSel
 	}
@@ -609,7 +663,17 @@ func (c *Complex) Matches(e *dom.Node) bool {
 	if e == nil || e.Type != dom.ElementNode {
 		return false
 	}
-	return matchFrom(c, len(c.Compounds)-1, e, nil)
+	return matchFrom(c, len(c.Compounds)-1, e, nil, false)
+}
+
+// MatchesHost says whether shadow host e matches c from inside its shadow
+// tree, where it's featureless: only :host, :host() and :host-context()
+// match it.
+func (c *Complex) MatchesHost(e *dom.Node) bool {
+	if e == nil || e.Type != dom.ElementNode {
+		return false
+	}
+	return matchFrom(c, len(c.Compounds)-1, e, nil, true)
 }
 
 // MatchesAny says whether e matches any of cs.
@@ -624,8 +688,10 @@ func MatchesAny(cs []*Complex, e *dom.Node) bool {
 
 // matchFrom matches compounds i and to its left, ending at e; a relative
 // selector's leftmost must stand in its Lead relation to scope.
-func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node) bool {
-	if !c.Compounds[i].matches(e, scope) {
+// host says e is a shadow host seen from inside its shadow tree
+// (featureless).
+func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool {
+	if !c.Compounds[i].matches(e, scope, host) {
 		return false
 	}
 	if i == 0 {
@@ -634,26 +700,42 @@ func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node) bool {
 		}
 		return related(c.Lead, scope, e)
 	}
+	if host {
+		return false // nothing's above or beside the host, in its tree
+	}
+	// up is e's parent element, or past the top of a shadow tree its host.
+	up := func(x *dom.Node) (*dom.Node, bool) {
+		if p := x.ParentElement(); p != nil {
+			return p, false
+		}
+		if x.Parent != nil && x.Parent.IsShadowRoot() {
+			return x.Parent.Host(), true
+		}
+		return nil, false
+	}
 	switch c.Combinators[i-1] {
 	case '>':
-		p := e.ParentElement()
-		return p != nil && matchFrom(c, i-1, p, scope)
+		p, h := up(e)
+		return p != nil && matchFrom(c, i-1, p, scope, h)
 	case ' ':
-		for p := e.ParentElement(); p != nil; p = p.ParentElement() {
+		for p, h := up(e); p != nil; p, h = up(p) {
 			if scope != nil && p == scope && c.Lead != 0 {
 				break // a relative selector stays below its anchor
 			}
-			if matchFrom(c, i-1, p, scope) {
+			if matchFrom(c, i-1, p, scope, h) {
 				return true
+			}
+			if h {
+				break
 			}
 		}
 		return false
 	case '+':
 		s := e.PrevElement()
-		return s != nil && matchFrom(c, i-1, s, scope)
+		return s != nil && matchFrom(c, i-1, s, scope, false)
 	case '~':
 		for s := e.PrevElement(); s != nil; s = s.PrevElement() {
-			if matchFrom(c, i-1, s, scope) {
+			if matchFrom(c, i-1, s, scope, false) {
 				return true
 			}
 		}
@@ -684,7 +766,19 @@ func related(comb byte, anchor, e *dom.Node) bool {
 	return false
 }
 
-func (cp *Compound) matches(e *dom.Node, scope *dom.Node) bool {
+func (cp *Compound) matches(e *dom.Node, scope *dom.Node, host bool) bool {
+	if host {
+		// Featureless: :host and its kin, and nothing else.
+		if cp.Tag != "" || len(cp.Simple) == 0 {
+			return false
+		}
+		for i := range cp.Simple {
+			if !hostMatches(e, &cp.Simple[i]) {
+				return false
+			}
+		}
+		return true
+	}
 	if cp.Tag != "" && !strings.EqualFold(e.Tag, cp.Tag) {
 		return false
 	}
@@ -697,6 +791,24 @@ func (cp *Compound) matches(e *dom.Node, scope *dom.Node) bool {
 		}
 	}
 	return true
+}
+
+// hostMatches matches :host, :host() and :host-context() against host e.
+func hostMatches(e *dom.Node, s *Simple) bool {
+	if s.Kind != SelPseudo {
+		return false
+	}
+	switch s.Name {
+	case "host":
+		return s.Args == nil || MatchesAny(s.Args, e)
+	case "host-context":
+		for x := e; x != nil; x = x.HostParent() {
+			if x.Type == dom.ElementNode && MatchesAny(s.Args, x) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Simple) matches(e *dom.Node, scope *dom.Node) bool {
@@ -813,7 +925,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	switch s.Name {
 	case "is", "where":
 		for _, c := range s.Args {
-			if matchFrom(c, len(c.Compounds)-1, e, scope) {
+			if matchFrom(c, len(c.Compounds)-1, e, scope, false) {
 				return true
 			}
 		}
@@ -1044,7 +1156,7 @@ func hasMatch(e *dom.Node, rel []*Complex) bool {
 			}
 		}
 		for _, x := range cands {
-			if matchFrom(c, len(c.Compounds)-1, x, e) {
+			if matchFrom(c, len(c.Compounds)-1, x, e, false) {
 				return true
 			}
 		}
@@ -1072,7 +1184,11 @@ func (c *Complex) Key() string {
 // UsesState says whether matching c may depend on interactive state
 // (:hover…), or :has() (a change below), for invalidation.
 func (c *Complex) UsesState() bool {
-	for _, cp := range c.Compounds {
+	cps := c.Compounds
+	if c.PartState != nil {
+		cps = append(cps[:len(cps):len(cps)], *c.PartState)
+	}
+	for _, cp := range cps {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
@@ -1198,6 +1314,11 @@ func namespaceName(url string) string {
 // interactive-state pseudo-classes (:hover, :active, :focus,
 // :focus-visible, :focus-within) taken as matching: whether a change of
 // e's state could make it match.
+// Matches says whether element e matches the compound alone.
+func (cp *Compound) Matches(e *dom.Node) bool {
+	return e != nil && e.Type == dom.ElementNode && cp.matches(e, nil, false)
+}
+
 func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 	if cp.Tag != "" && !strings.EqualFold(e.Tag, cp.Tag) {
 		return false
@@ -1211,7 +1332,7 @@ func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 			switch s.Name {
 			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring":
 				continue
-			case "is", "where", "matches", "-webkit-any", "not", "has":
+			case "is", "where", "matches", "-webkit-any", "not", "has", "host", "host-context":
 				continue // may hold state: assume it can match
 			}
 		}

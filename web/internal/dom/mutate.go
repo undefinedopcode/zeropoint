@@ -115,6 +115,3 @@ func (n *Node) Contains(c *Node) bool {
 	}
 	return false
 }
-
-// Connected says whether n is in its document's tree.
-func (n *Node) Connected() bool { return n.attached() }

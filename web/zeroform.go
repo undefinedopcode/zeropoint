@@ -106,7 +106,7 @@ func parseForm(d *zeroDoc) *zform {
 		}
 		return true
 	})
-	d.dom.Root.Walk(func(n *dom.Node) bool {
+	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 		if n.Type != dom.ElementNode {
 			return true
 		}
@@ -701,7 +701,7 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 	if fm == nil {
 		return false
 	}
-	for x := element(n); x != nil && x.Type == dom.ElementNode; x = x.Parent {
+	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
 		if f := fm.byNode[x]; f != nil && !f.disabled {
 			switch f.kind {
 			case fieldSubmit:

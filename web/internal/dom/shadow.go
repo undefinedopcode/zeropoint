@@ -1,0 +1,306 @@
+package dom
+
+import (
+	"strings"
+)
+
+// Shadow trees. A host element's shadow root is a FragmentNode whose Host
+// is the element; the root isn't among the host's children, so walks of
+// the document (Walk, Find, selectors) stay in their own tree. Rendering
+// goes by the flat tree (FlatChildren): a host's children are its shadow
+// root's, and a <slot> in it stands for the host's children assigned to
+// it (or, if none, its own).
+
+// ShadowRoot is what attachShadow, or a declarative <template
+// shadowrootmode>, gives an element.
+type ShadowRoot struct {
+	Mode           string // "open" or "closed"
+	DelegatesFocus bool
+	// Adopted are adoptedStyleSheets' texts, in order.
+	Adopted []string
+
+	ver   uint64
+	slots map[string]*Node // the first slot of each name ("" the default)
+}
+
+// Shadow is n's shadow root, or nil.
+func (n *Node) Shadow() *Node { return n.shadow }
+
+// Host is the element whose shadow root n is, or nil.
+func (n *Node) Host() *Node { return n.host }
+
+// ShadowInfo is a shadow root's details (nil for other nodes).
+func (n *Node) ShadowInfo() *ShadowRoot { return n.sr }
+
+// IsShadowRoot says whether n is a shadow root.
+func (n *Node) IsShadowRoot() bool { return n.host != nil }
+
+// AttachShadow gives n a shadow root (it hasn't one: callers check).
+func (n *Node) AttachShadow(mode string, delegatesFocus bool) *Node {
+	r := &Node{Type: FragmentNode, doc: n.doc, host: n, sr: &ShadowRoot{Mode: mode, DelegatesFocus: delegatesFocus}}
+	n.shadow = r
+	// What the host showed is now the shadow tree's to place.
+	n.MarkStyle(true)
+	n.MarkLayout()
+	if d := n.doc; d != nil {
+		d.Version++
+		d.Shape++
+		if d.Changed != nil {
+			d.Changed(n)
+		}
+	}
+	return r
+}
+
+// RootOf is the root of n's tree: the document node, a shadow root, or
+// the top of a detached tree.
+func (n *Node) RootOf() *Node {
+	for n.Parent != nil {
+		n = n.Parent
+	}
+	return n
+}
+
+// ShadowRootOf is the shadow root n is in, or nil (n in the document, or
+// detached).
+func ShadowRootOf(n *Node) *Node {
+	if r := n.RootOf(); r.host != nil {
+		return r
+	}
+	return nil
+}
+
+// HostParent is the node above n in the shadow-including tree: its parent,
+// or for a shadow root its host.
+func (n *Node) HostParent() *Node {
+	if n.Parent != nil {
+		return n.Parent
+	}
+	return n.host
+}
+
+// Connected says whether n is in its document, through shadow roots'
+// hosts.
+func (n *Node) Connected() bool {
+	for p := n; p != nil; p = p.HostParent() {
+		if p.Type == DocumentNode {
+			return true
+		}
+	}
+	return false
+}
+
+// SlotName is the slot a host's child asks for ("" the default slot).
+func SlotName(n *Node) string {
+	if n.Type == ElementNode {
+		return n.Attr("slot")
+	}
+	return ""
+}
+
+// slottable says whether n can be assigned to a slot.
+func slottable(n *Node) bool { return n.Type == ElementNode || n.Type == TextNode }
+
+// isSlotEl says whether n is a <slot> element (in a shadow tree or not).
+func isSlotEl(n *Node) bool { return n.Type == ElementNode && n.Tag == "slot" && n.Namespace == "" }
+
+// slotsOf is root's slots by name, worked out again when the document
+// changed.
+func slotsOf(root *Node) map[string]*Node {
+	sr := root.sr
+	v := uint64(0)
+	if root.doc != nil {
+		v = root.doc.Version
+	}
+	if sr.slots != nil && sr.ver == v && v != 0 {
+		return sr.slots
+	}
+	m := map[string]*Node{}
+	var walk func(x *Node)
+	walk = func(x *Node) {
+		for c := x.FirstChild; c != nil; c = c.Next {
+			if c.Type != ElementNode {
+				continue
+			}
+			if isSlotEl(c) {
+				name := c.Attr("name")
+				if _, ok := m[name]; !ok {
+					m[name] = c
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(root)
+	sr.slots, sr.ver = m, v
+	return m
+}
+
+// AssignedSlot is the slot n (a host's child) is shown in, or nil.
+func AssignedSlot(n *Node) *Node {
+	p := n.Parent
+	if p == nil || p.shadow == nil || !slottable(n) {
+		return nil
+	}
+	return slotsOf(p.shadow)[SlotName(n)]
+}
+
+// IsSlot says whether n is a <slot> in a shadow tree.
+func IsSlot(n *Node) bool { return isSlotEl(n) && ShadowRootOf(n) != nil }
+
+// Assigned is what's assigned to slot s: its host's children that ask
+// for it, in order.
+func Assigned(s *Node) []*Node {
+	r := ShadowRootOf(s)
+	if r == nil {
+		return nil
+	}
+	name := s.Attr("name")
+	if slotsOf(r)[name] != s {
+		return nil
+	}
+	var out []*Node
+	for c := r.host.FirstChild; c != nil; c = c.Next {
+		if slottable(c) && SlotName(c) == name {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// AssignedFlat is Assigned with slots in it replaced by what's assigned to
+// them (assignedNodes({flatten: true})), or the slot's own children
+// without any.
+func AssignedFlat(s *Node) []*Node {
+	in := Assigned(s)
+	if len(in) == 0 {
+		for c := s.FirstChild; c != nil; c = c.Next {
+			in = append(in, c)
+		}
+	}
+	var out []*Node
+	for _, c := range in {
+		if IsSlot(c) {
+			out = append(out, AssignedFlat(c)...)
+		} else {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// FlatChildren calls f with n's children in the flat tree, the one that's
+// rendered: a host's are its shadow root's; a slot's what's assigned to
+// it, or its own without any.
+func FlatChildren(n *Node, f func(c *Node)) {
+	if n.shadow != nil {
+		n = n.shadow
+	} else if isSlotEl(n) {
+		if as := Assigned(n); len(as) > 0 {
+			for _, c := range as {
+				f(c)
+			}
+			return
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.Next {
+		f(c)
+	}
+}
+
+// FlatParent is n's parent in the flat tree: a host's child's is its
+// slot (nil if it hasn't one: not rendered); a shadow root's top's the
+// host.
+func FlatParent(n *Node) *Node {
+	p := n.Parent
+	if p == nil {
+		return nil
+	}
+	if p.shadow != nil {
+		return AssignedSlot(n)
+	}
+	if p.host != nil {
+		return p.host
+	}
+	if isSlotEl(p) && len(Assigned(p)) > 0 {
+		return nil // fallback content, not shown
+	}
+	return p
+}
+
+// FlatParentElement is FlatParent if it's an element.
+func FlatParentElement(n *Node) *Node {
+	if p := FlatParent(n); p != nil && p.Type == ElementNode {
+		return p
+	}
+	return nil
+}
+
+// WalkShadow is Walk, into shadow roots (a host's shadow root before its
+// children).
+func (n *Node) WalkShadow(f func(*Node) bool) {
+	if !f(n) {
+		return
+	}
+	if n.shadow != nil {
+		n.shadow.WalkShadow(f)
+	}
+	for c := n.FirstChild; c != nil; c = c.Next {
+		c.WalkShadow(f)
+	}
+}
+
+// ShadowRoots are the shadow roots in or under n, outermost first.
+func (n *Node) ShadowRoots() []*Node {
+	var out []*Node
+	n.WalkShadow(func(x *Node) bool {
+		if x.shadow != nil {
+			out = append(out, x.shadow)
+		}
+		return true
+	})
+	return out
+}
+
+// declarative attaches the shadow roots of <template shadowrootmode>
+// elements under n (in parsed markup): the template's content becomes
+// its parent's shadow root, and the template goes.
+func (d *Document) declarative(n *Node) {
+	for c := n.FirstChild; c != nil; {
+		next := c.Next
+		if c.Type == ElementNode {
+			d.declarative(c)
+			if c.Tag == "template" && c.Namespace == "" && n.Type == ElementNode && n.shadow == nil {
+				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
+					r := &Node{Type: FragmentNode, doc: d, host: n,
+						sr: &ShadowRoot{Mode: mode, DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus")}}
+					n.shadow = r
+					for k := c.FirstChild; k != nil; {
+						kn := k.Next
+						k.Parent, k.Prev, k.Next = nil, nil, nil
+						r.appendRaw(k)
+						k = kn
+					}
+					c.FirstChild, c.LastChild = nil, nil
+					n.unlink(c)
+				}
+			}
+		}
+		c = next
+	}
+}
+
+// unlink takes c out of n's children (no hooks: parsing).
+func (n *Node) unlink(c *Node) {
+	if c.Prev != nil {
+		c.Prev.Next = c.Next
+	} else {
+		n.FirstChild = c.Next
+	}
+	if c.Next != nil {
+		c.Next.Prev = c.Prev
+	} else {
+		n.LastChild = c.Prev
+	}
+	c.Parent, c.Prev, c.Next = nil, nil, nil
+}

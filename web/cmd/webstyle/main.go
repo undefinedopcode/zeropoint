@@ -64,7 +64,10 @@ const probe = `<script id="__webstyle">
 addEventListener('load', () => {
   const props = %s;
   const out = [];
-  for (const el of document.querySelectorAll('*')) {
+  const all = [];
+  const visit = (r) => { for (const el of r.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) visit(el.shadowRoot); } };
+  visit(document);
+  for (const el of all) {
     if (el.id === '__webstyle') continue;
     const cs = getComputedStyle(el);
     const row = {"data-ws": el.getAttribute('data-ws') || ''};
@@ -166,7 +169,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "style %v\n", time.Since(tc))
 	}
 	var els []*dom.Node
-	doc.Root.Walk(func(n *dom.Node) bool {
+	doc.Root.WalkShadow(func(n *dom.Node) bool { // declarative shadow trees' too
 		if n.IsElement() {
 			els = append(els, n)
 		}
@@ -193,6 +196,10 @@ func main() {
 			continue
 		}
 		c := style.Of(els[i])
+		if c == nil {
+			unpaired++ // not in the flat tree (a host's child no slot takes): not styled
+			continue
+		}
 		for _, p := range compared {
 			v, ok := ours(c.Style, p)
 			if !ok {

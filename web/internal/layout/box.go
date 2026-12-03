@@ -22,6 +22,7 @@
 package layout
 
 import (
+	"encoding/base64"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -294,23 +295,24 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 	var out []*Box
 	ps := style.Of(n)
-	for ch := n.FirstChild; ch != nil; ch = ch.Next {
+	// By the flat tree: a shadow host's shadow tree, slots' assignees.
+	dom.FlatChildren(n, func(ch *dom.Node) {
 		switch ch.Type {
 		case dom.TextNode:
 			if ch.Data == "" || ps == nil {
-				continue
+				return
 			}
 			out = append(out, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})
 		case dom.ElementNode:
 			if ch.Namespace != "" && n.Namespace == "" && ch.Tag != "svg" && ch.Tag != "math" {
-				continue
+				return
 			}
 			if n.Namespace == "svg" {
-				continue // SVG content is painted as the <svg>'s picture
+				return // SVG content is painted as the <svg>'s picture
 			}
 			out = append(out, b.element(ch, deco)...)
 		}
-	}
+	})
 	return out
 }
 
@@ -424,7 +426,7 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 // replaced is what a replaced element shows, or nil if n isn't one.
 func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	if n.Namespace == "svg" && n.Tag == "svg" {
-		r := &Replaced{DefaultW: 300, DefaultH: 150}
+		r := &Replaced{DefaultW: 300, DefaultH: 150, URL: inlineSVG(n, s)}
 		// The viewBox gives it an aspect ratio, if not a size.
 		if f := strings.FieldsFunc(n.Attr("viewBox"), func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' }); len(f) == 4 {
 			w, err1 := strconv.ParseFloat(f[2], 32)
@@ -870,3 +872,24 @@ func decoOf(td style.TextDecoration, size float32) Deco {
 
 // FontFamily is the family list text in style s is drawn in.
 func FontFamily(s *style.Style) string { return fontStyle(s.Font).Family }
+
+// inlineSVG is an <svg> in the page as an image's URL (a data: URL of its
+// markup), drawn as an SVG file would be. Its color is its computed color,
+// for currentColor; what the page's style sheets say of its shapes isn't
+// carried over, only their attributes and its own <style>s.
+func inlineSVG(n *dom.Node, s *style.Style) string {
+	markup := n.HTML(true)
+	head, rest, ok := strings.Cut(markup, ">")
+	if !ok {
+		return ""
+	}
+	if !strings.Contains(head, "xmlns=") {
+		head += ` xmlns="http://www.w3.org/2000/svg"`
+	}
+	if s != nil {
+		// The root's color: after its own attributes, so it wins.
+		head += ` color="` + s.Color.String() + `"`
+		head = strings.Replace(head, ` color="`, ` data-c="`, strings.Count(head, ` color="`)-1)
+	}
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest))
+}

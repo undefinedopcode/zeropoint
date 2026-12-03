@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/base64"
 	"fmt"
+	"html"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,6 +15,25 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
+
+// templateContent is a <template>'s content: one fragment, which what was
+// parsed in the template moves into (scripts change it, and clone it).
+func (e *scriptEnv) templateContent(n *dom.Node) *dom.Node {
+	if f := e.templates[n]; f != nil {
+		return f
+	}
+	f := e.d.dom.NewFragment()
+	for n.FirstChild != nil {
+		k := n.FirstChild
+		n.RemoveChild(k)
+		f.AppendChild(k)
+	}
+	if e.templates == nil {
+		e.templates = map[*dom.Node]*dom.Node{}
+	}
+	e.templates[n] = f
+	return f
+}
 
 // ------------------------------------------------------------ geometry --
 
@@ -471,11 +491,7 @@ func (e *scriptEnv) setupForms() {
 	}
 	e.acc(html, "content", func(n *dom.Node) any {
 		if n.Is(atom.Template) {
-			f := e.d.dom.NewFragment()
-			for k := n.FirstChild; k != nil; k = k.Next {
-				f.AppendChild(k.Clone(true))
-			}
-			return f
+			return e.templateContent(n)
 		}
 		v, _ := attrValue(n, "content")
 		return v
@@ -547,13 +563,21 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	vm := e.vm
 	d := e.d.dom
 	z := e.z
-	e.acc(doc, "documentElement", func(*dom.Node) any { return d.DocumentElement() }, nil)
-	e.acc(doc, "head", func(*dom.Node) any { return d.Head() }, nil)
-	e.acc(doc, "body", func(*dom.Node) any { return d.Body() }, nil)
-	e.acc(doc, "doctype", func(*dom.Node) any {
-		return d.Root.Find(func(x *dom.Node) bool { return x.Type == dom.DoctypeNode })
+	// of is the document a Document object is (the page's, or one
+	// DOMParser or createHTMLDocument made).
+	of := func(n *dom.Node) *dom.Document {
+		if n != nil && n.Doc() != nil {
+			return n.Doc()
+		}
+		return d
+	}
+	e.acc(doc, "documentElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
+	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)
+	e.acc(doc, "body", func(n *dom.Node) any { return of(n).Body() }, nil)
+	e.acc(doc, "doctype", func(n *dom.Node) any {
+		return of(n).Root.Find(func(x *dom.Node) bool { return x.Type == dom.DoctypeNode })
 	}, nil)
-	e.acc(doc, "title", func(*dom.Node) any { return d.Title() }, func(_ *dom.Node, v sobek.Value) {
+	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(_ *dom.Node, v sobek.Value) {
 		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })
 		if t == nil {
 			h := d.Head()
@@ -586,7 +610,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	e.acc(doc, "defaultView", func(*dom.Node) any { return e.window }, nil)
 	e.acc(doc, "activeElement", func(*dom.Node) any {
 		if z.focusEl != nil {
-			return z.focusEl
+			return retarget(z.focusEl, nil) // a host, for what's in its shadow tree
 		}
 		return d.Body()
 	}, nil)
@@ -606,7 +630,53 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	coll("scripts", func(x *dom.Node) bool { return x.Is(atom.Script) })
 	coll("links", func(x *dom.Node) bool { return (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") })
 	coll("anchors", func(x *dom.Node) bool { return x.Is(atom.A) && x.HasAttr("name") })
-	e.method(doc, "getElementById", func(_ *dom.Node, c sobek.FunctionCall) any { return d.ByID(c.Argument(0).String()) })
+	e.method(doc, "getElementById", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).ByID(c.Argument(0).String()) })
+	// Other documents: DOMParser's, and document.implementation's.
+	parse := func(src, typ string) *dom.Node {
+		typ = strings.ToLower(strings.TrimSpace(typ))
+		if typ == "text/html" || typ == "" {
+			nd, err := dom.ParseString(src)
+			if err != nil {
+				nd, _ = dom.ParseString("")
+			}
+			return nd.Root
+		}
+		// XML (SVG mostly): parsed as HTML's foreign content, its root
+		// element made the document's.
+		nd, err := dom.ParseString("<!doctype html><body>" + src)
+		if err != nil || nd.Body() == nil {
+			nd, _ = dom.ParseString("")
+			return nd.Root
+		}
+		el := nd.Body().FirstElement()
+		if h := nd.DocumentElement(); h != nil {
+			nd.Root.RemoveChild(h)
+		}
+		for c := nd.Root.FirstChild; c != nil; c = nd.Root.FirstChild {
+			nd.Root.RemoveChild(c)
+		}
+		if el != nil {
+			el.Parent.RemoveChild(el)
+			nd.Root.AppendChild(el)
+		}
+		return nd.Root
+	}
+	parser := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
+		c.This.Set("parseFromString", func(src, typ string) any { return e.wrap(parse(src, typ)) })
+		return nil
+	}).(*sobek.Object)
+	vm.GlobalObject().Set("DOMParser", parser)
+	impl := vm.NewObject()
+	impl.Set("createHTMLDocument", func(title sobek.Value) any {
+		src := "<!doctype html><html><head></head><body></body></html>"
+		if !sobek.IsUndefined(title) {
+			src = "<!doctype html><html><head><title>" + html.EscapeString(title.String()) + "</title></head><body></body></html>"
+		}
+		return e.wrap(parse(src, "text/html"))
+	})
+	impl.Set("createDocument", func() any { return e.wrap(parse("", "application/xml")) })
+	impl.Set("hasFeature", func() bool { return true })
+	e.acc(doc, "implementation", func(*dom.Node) any { return impl }, nil)
 	e.method(doc, "getElementsByName", func(_ *dom.Node, c sobek.FunctionCall) any {
 		nm := c.Argument(0).String()
 		return descendants(d.Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
@@ -649,7 +719,10 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			return nil
 		}
 		n, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
-		return element(n)
+		if el := element(n); el != nil {
+			return retarget(el, nil)
+		}
+		return nil
 	})
 	write := func(nl bool) func(n *dom.Node, c sobek.FunctionCall) any {
 		return func(_ *dom.Node, c sobek.FunctionCall) any {

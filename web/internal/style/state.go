@@ -107,4 +107,12 @@ func (ri *reachInfo) note(c *css.Complex) {
 			ri.ents[f] = append(ri.ents[f], e)
 		}
 	}
+	// ::part(x):hover: the part element's own state.
+	if c.PartState != nil {
+		for _, sm := range c.PartState.Simple {
+			if f, ok := stateNames[sm.Name]; ok && sm.Kind == css.SelPseudo {
+				ri.ents[f] = append(ri.ents[f], reachEnt{cp: c.PartState, self: true})
+			}
+		}
+	}
 }

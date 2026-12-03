@@ -47,6 +47,9 @@ type rule struct {
 	container []css.MediaList
 	base      *url.URL
 	active    bool
+	// scope is the shadow root whose sheet the rule is from (nil: the
+	// document's).
+	scope *dom.Node
 	// anc are hashes of what its selector's ancestors must have (the
 	// ancestor filter's).
 	anc []uint32
@@ -54,14 +57,19 @@ type rule struct {
 
 // Styler computes the styles of a document's elements.
 type Styler struct {
-	env      css.Env
-	envSet   bool
-	rules    []*rule
-	byKey    map[string][]*rule
-	pseudo   map[string]map[string][]*rule
-	layers   []string
-	layerIdx map[string]int
-	order    int
+	env    css.Env
+	envSet bool
+	rules  []*rule
+	byKey  map[string][]*rule
+	pseudo map[string]map[string][]*rule
+	// scopes are shadow trees' rules (and the document's ::part() and
+	// ::slotted() ones, under nil).
+	scopes     map[*dom.Node]*scopeRules
+	parsed     map[string]*css.Sheet // shadow trees' sheets by text
+	preparedOf map[*css.StyleRule][]decl
+	layers     []string
+	layerIdx   map[string]int
+	order      int
 
 	// Keyframes and FontFaces are the sheets' at-rules, for animation
 	// and font loading.
@@ -191,10 +199,62 @@ func (st *Styler) layer(name string) int {
 	return len(st.layers) - 1
 }
 
+// scopeRules are a tree's rules beyond the document's index: a shadow
+// tree's own, those for its host (:host), for what's in its slots
+// (::slotted()), and for parts of shadow trees in it (::part()).
+type scopeRules struct {
+	byKey   map[string][]*rule
+	pseudo  map[string]map[string][]*rule
+	host    []*rule
+	slotted []*rule
+	parts   []*rule
+}
+
+func (st *Styler) scopeOf(scope *dom.Node) *scopeRules {
+	if st.scopes == nil {
+		st.scopes = map[*dom.Node]*scopeRules{}
+	}
+	sr := st.scopes[scope]
+	if sr == nil {
+		sr = &scopeRules{byKey: map[string][]*rule{}, pseudo: map[string]map[string][]*rule{}}
+		if scope == nil {
+			sr.byKey, sr.pseudo = st.byKey, st.pseudo
+		}
+		st.scopes[scope] = sr
+	}
+	return sr
+}
+
+// forHost says whether c's subject is a featureless :host (its last
+// compound is :host, :host() or :host-context()).
+func forHost(c *css.Complex) bool {
+	cp := c.Compounds[len(c.Compounds)-1]
+	if cp.Tag != "" || len(cp.Simple) == 0 {
+		return false
+	}
+	for _, s := range cp.Simple {
+		if s.Kind != css.SelPseudo || s.Name != "host" && s.Name != "host-context" {
+			return false
+		}
+	}
+	return true
+}
+
+// AddScopedSheet adds a shadow tree's sheet (its <style>s and <link>s,
+// adoptedStyleSheets): its rules apply in that tree, and to its host and
+// slotted elements through :host and ::slotted().
+func (st *Styler) AddScopedSheet(sh *css.Sheet, base *url.URL, scope *dom.Node) {
+	st.addSheet(sh, Author, base, "", scope)
+}
+
 // AddSheet adds a style sheet's rules after those already added. base
 // resolves its URLs; layer puts it all in a cascade layer (an @import
 // with layer()).
 func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer string) {
+	st.addSheet(sh, origin, base, layer, nil)
+}
+
+func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer string, scope *dom.Node) {
 	return2 := func(name string) string {
 		if layer == "" {
 			return name
@@ -211,7 +271,20 @@ func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 		st.layer(return2(l))
 	}
 	for _, sr := range sh.Rules {
-		decls := st.prepare(sr.Decls)
+		var decls []decl
+		if scope != nil {
+			// Shadow trees' sheets are mostly the same few, many times.
+			var ok bool
+			if decls, ok = st.preparedOf[sr]; !ok {
+				decls = st.prepare(sr.Decls)
+				if st.preparedOf == nil {
+					st.preparedOf = map[*css.StyleRule][]decl{}
+				}
+				st.preparedOf[sr] = decls
+			}
+		} else {
+			decls = st.prepare(sr.Decls)
+		}
 		if len(decls) == 0 {
 			continue
 		}
@@ -224,20 +297,40 @@ func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 		for _, sel := range sr.Selectors {
 			st.order++
 			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: st.order, media: sr.Media,
-				container: sr.Container, base: base}
+				container: sr.Container, base: base, scope: scope}
 			r.active = st.mediaMatch(r)
 			r.anc = ancestors(sel)
 			st.rules = append(st.rules, r)
+			byKey, pseudo := st.byKey, st.pseudo
+			switch {
+			case sel.Pseudo == "slotted":
+				if scope != nil {
+					sc := st.scopeOf(scope)
+					sc.slotted = append(sc.slotted, r)
+				}
+				continue
+			case sel.Pseudo == "part":
+				sc := st.scopeOf(scope)
+				sc.parts = append(sc.parts, r)
+				continue
+			case scope != nil && forHost(sel):
+				sc := st.scopeOf(scope)
+				sc.host = append(sc.host, r)
+				continue
+			case scope != nil:
+				sc := st.scopeOf(scope)
+				byKey, pseudo = sc.byKey, sc.pseudo
+			}
 			key := sel.Key()
 			if sel.Pseudo != "" {
-				m := st.pseudo[sel.Pseudo]
+				m := pseudo[sel.Pseudo]
 				if m == nil {
 					m = map[string][]*rule{}
-					st.pseudo[sel.Pseudo] = m
+					pseudo[sel.Pseudo] = m
 				}
 				m[key] = append(m[key], r)
 			} else {
-				st.byKey[key] = append(st.byKey[key], r)
+				byKey[key] = append(byKey[key], r)
 			}
 		}
 	}
@@ -335,7 +428,11 @@ type entry struct {
 	origin Origin
 	// rank orders origin and importance; inline marks a style attribute;
 	// layer orders layers within the origin.
-	rank   int
+	rank int
+	// ctx orders tree contexts: for normal declarations a shadow tree's
+	// (:host, ::slotted()) lose to the element's own tree's, which lose
+	// to an outer tree's (::part()); important ones the reverse.
+	ctx    int
 	inline bool
 	layer  int
 	spec   css.Specificity
@@ -379,6 +476,9 @@ func less(a, b *entry) bool {
 	if a.rank != b.rank {
 		return a.rank < b.rank
 	}
+	if a.ctx != b.ctx {
+		return a.ctx < b.ctx
+	}
 	if a.inline != b.inline {
 		return b.inline
 	}
@@ -397,24 +497,64 @@ func less(a, b *entry) bool {
 func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	out := st.ebuf[:0]
 	defer func() { st.ebuf = out[:0] }()
+	emit := func(r *rule, ctx int) {
+		for i := range r.decls {
+			d := &r.decls[i]
+			c := ctx
+			if d.important {
+				c = 2 - ctx
+			}
+			out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important), ctx: c,
+				layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: r.order, base: r.base,
+				state: r.sel.UsesState()})
+		}
+	}
 	add := func(rs []*rule) {
 		for _, r := range rs {
 			if !r.active || !r.mayMatch(&st.filter) || !r.sel.Matches(n) {
 				continue
 			}
-			for i := range r.decls {
-				d := &r.decls[i]
-				out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important),
-					layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: r.order, base: r.base,
-					state: r.sel.UsesState()})
-			}
+			emit(r, 1)
 		}
 	}
+	// The UA's and user's rules apply in every tree.
+	addUA := func(rs []*rule) {
+		for _, r := range rs {
+			if r.origin == Author || !r.active || !r.sel.Matches(n) {
+				continue
+			}
+			emit(r, 1)
+		}
+	}
+	// Shadow trees: rules from n's own tree, then those that reach into
+	// or out of it.
 	index := st.byKey
+	pindex := st.pseudo
+	own := dom.ShadowRootOf(n)
+	if own != nil || len(st.scopes) > 0 {
+		if own != nil {
+			index, pindex = nil, nil
+			if sc := st.scopes[own]; sc != nil {
+				index, pindex = sc.byKey, sc.pseudo
+			}
+		}
+		st.crossScope(n, pseudo, own, emit)
+	}
 	if pseudo != "" {
-		index = st.pseudo[pseudo]
-		if index == nil {
-			return nil
+		index = pindex[pseudo] // nil maps read as empty
+	}
+	if own != nil {
+		ua := st.byKey
+		if pseudo != "" {
+			ua = st.pseudo[pseudo]
+		}
+		addUA(ua[""])
+		addUA(ua[n.Tag])
+		if id := n.ID(); id != "" {
+			addUA(ua["#"+id])
+		}
+		for _, c := range n.Classes() {
+			addUA(ua["."+c])
 		}
 	}
 	add(index[""])
@@ -429,18 +569,108 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		for _, d := range hints(n) {
 			for _, cd := range st.prepare([]css.Decl{d}) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), layer: st.layerRank(0, false, true), own: true})
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), own: true})
 			}
 		}
 		if src := n.Attr("style"); src != "" {
 			for _, cd := range st.prepare(css.ParseDecls(src)) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), inline: true,
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), ctx: 1, inline: true,
 					layer: st.layerRank(-1, cd.important, false), own: true})
 			}
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return less(&out[i], &out[j]) })
+	return out
+}
+
+// crossScope adds the rules from other trees than n's own that match n:
+// its shadow tree's :host rules, ::slotted() from the slots it's in, and
+// ::part() from the trees its parts are exported to.
+func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit func(*rule, int)) {
+	if r := n.Shadow(); r != nil {
+		if sc := st.scopes[r]; sc != nil {
+			for _, ru := range sc.host {
+				if ru.active && ru.sel.Pseudo == pseudo && ru.sel.MatchesHost(n) {
+					emit(ru, 0)
+				}
+			}
+		}
+	}
+	if pseudo != "" {
+		return
+	}
+	// ::slotted() matches the flattened slottables: a slot assigned to
+	// another slot isn't one (what's assigned to it is).
+	for x := n; !dom.IsSlot(n); {
+		slot := dom.AssignedSlot(x)
+		if slot == nil {
+			break
+		}
+		if sc := st.scopes[dom.ShadowRootOf(slot)]; sc != nil {
+			for _, ru := range sc.slotted {
+				if ru.active && ru.sel.Matches(slot) && css.MatchesAny(ru.sel.PseudoArgs, n) {
+					emit(ru, 0)
+				}
+			}
+		}
+		x = slot
+	}
+	if own == nil || !n.HasAttr("part") {
+		return
+	}
+	names := strings.Fields(n.Attr("part"))
+	for r := own; r != nil && len(names) > 0; {
+		host := r.Host()
+		outer := dom.ShadowRootOf(host)
+		if sc := st.scopes[outer]; sc != nil {
+			for _, ru := range sc.parts {
+				if ru.active && hasAll(names, ru.sel.Parts) && ru.sel.Matches(host) && (ru.sel.PartState == nil || ru.sel.PartState.Matches(n)) {
+					emit(ru, 2)
+				}
+			}
+		}
+		names = exported(host, names)
+		r = outer
+	}
+}
+
+func hasAll(have, want []string) bool {
+	for _, w := range want {
+		found := false
+		for _, h := range have {
+			if h == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// exported maps part names through a host's exportparts ("a, b: c"): the
+// names they go by outside it.
+func exported(host *dom.Node, names []string) []string {
+	ep := host.Attr("exportparts")
+	if ep == "" {
+		return nil
+	}
+	var out []string
+	for _, item := range strings.Split(ep, ",") {
+		in, as, ok := strings.Cut(item, ":")
+		in, as = strings.TrimSpace(in), strings.TrimSpace(as)
+		if !ok {
+			as = in
+		}
+		for _, n := range names {
+			if n == in && as != "" {
+				out = append(out, as)
+			}
+		}
+	}
 	return out
 }
 
@@ -539,12 +769,18 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		defer func() { st.depth-- }()
 		st.filter.push(n, 1)
 		defer st.filter.push(n, -1)
-		for k := n.FirstChild; k != nil; k = k.Next {
+		// Blockification goes by the box's parent: through display:
+		// contents (a slot's, say) to what's above it.
+		lp := old
+		if old.Display.Kind == DisplayContents {
+			lp = parentEl
+		}
+		dom.FlatChildren(n, func(k *dom.Node) {
 			if changed && k.Type == dom.ElementNode {
 				k.Dirty |= dom.StyleDirty
 			}
-			st.walk(k, old.Style, old, force)
-		}
+			st.walk(k, old.Style, lp, force)
+		})
 	}
 	n.Dirty &^= dom.ChildStyleDirty
 }
@@ -560,13 +796,26 @@ func Of(n *dom.Node) *Computed {
 func (st *Styler) ComputeOne(n *dom.Node) *Computed {
 	parent := st.initial
 	var pc *Computed
-	if p := n.ParentElement(); p != nil {
+	p := dom.FlatParentElement(n)
+	if p == nil {
+		p = n.ParentElement()
+	}
+	if p != nil {
 		if pc = Of(p); pc == nil {
 			pc = st.ComputeOne(p)
 		}
 		parent = pc.Style
 	}
-	return st.computeElement(n, parent, pc)
+	// The box's parent, for blockification: through display: contents.
+	lp := pc
+	for q := p; lp != nil && lp.Display.Kind == DisplayContents; {
+		if q = dom.FlatParentElement(q); q == nil {
+			lp = nil
+		} else if lp = Of(q); lp == nil {
+			lp = st.ComputeOne(q)
+		}
+	}
+	return st.computeElement(n, parent, lp)
 }
 
 func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed) *Computed {

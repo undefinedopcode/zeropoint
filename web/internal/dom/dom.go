@@ -76,6 +76,11 @@ type Node struct {
 
 	classes []string // cached split of the class attribute
 	clsSrc  string
+
+	// shadow is a host's shadow root; host and sr a shadow root's host
+	// and details (shadow.go).
+	shadow, host *Node
+	sr           *ShadowRoot
 }
 
 // State is an element's interactive state.
@@ -116,6 +121,8 @@ func CustomName(tag string) bool {
 // Document is a document: its tree, and indexes into it.
 type Document struct {
 	Root *Node // the document node
+	// Adopted are document.adoptedStyleSheets' texts, in order.
+	Adopted []string
 	// Version counts changes, for caches; Shape the ones that may change
 	// the boxes the tree makes (nodes added, removed or with new text,
 	// attributes other than those styles and scripts alone read), not
@@ -170,6 +177,7 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	}
 	d := &Document{ids: map[string]*Node{}}
 	d.Root = d.convert(root)
+	d.declarative(d.Root)
 	d.Quirks = quirks(root)
 	return d, nil
 }
@@ -496,31 +504,48 @@ func (n *Node) TextContent() string {
 func (n *Node) MarkStyle(subtree bool) {
 	n.Dirty |= StyleDirty | LayoutDirty
 	if subtree {
-		n.Walk(func(x *Node) bool {
+		// Shadow trees too (:host() rules), and slots (what they show).
+		n.WalkShadow(func(x *Node) bool {
 			x.Dirty |= StyleDirty | LayoutDirty
-			if x.FirstChild != nil {
+			if x.FirstChild != nil || x.shadow != nil || isSlotEl(x) {
 				x.Dirty |= ChildStyleDirty | ChildLayoutDirty
 			}
 			return true
 		})
 	}
-	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Dirty&ChildStyleDirty != 0 && p.Dirty&ChildLayoutDirty != 0 {
-			break
+	markUp(n, ChildStyleDirty|ChildLayoutDirty, 0)
+}
+
+// markUp marks n's ancestors with bits (and extra), stopping at one that
+// has them: those in its tree and, past a shadow root, its host's; and
+// those in the flat tree (a host's child's slot), which is what's styled
+// and laid out.
+func markUp(n *Node, bits, extra Dirty) {
+	for p := n; ; {
+		up := p.Parent
+		if p.Parent != nil && p.Parent.shadow != nil {
+			if s := AssignedSlot(p); s != nil && s.Dirty&(bits|extra) != bits|extra {
+				s.Dirty |= bits | extra // its slot shows it: up that path too
+				markUp(s, bits, extra)
+			}
 		}
-		p.Dirty |= ChildStyleDirty | ChildLayoutDirty
+		if up != nil && up.host != nil {
+			up = up.host // shadow roots aren't styled or laid out: no marks
+		} else if up == nil {
+			return
+		}
+		if up.Dirty&(bits|extra) == bits|extra {
+			return
+		}
+		up.Dirty |= bits | extra
+		p = up
 	}
 }
 
 // MarkLayout marks n's box for laying out again.
 func (n *Node) MarkLayout() {
 	n.Dirty |= LayoutDirty
-	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Dirty&ChildLayoutDirty != 0 {
-			break
-		}
-		p.Dirty |= ChildLayoutDirty | LayoutDirty
-	}
+	markUp(n, ChildLayoutDirty, LayoutDirty)
 }
 
 // changed records a change to the tree at n: its own style and what

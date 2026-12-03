@@ -246,7 +246,8 @@ func (z *Zero) scriptClick(n *dom.Node) {
 	}
 	e.clicking[n] = true
 	defer delete(e.clicking, n)
-	ev := &jsEvent{typ: "click", kind: "MouseEvent", bubbles: true, cancelable: true, init: map[string]any{"button": 0, "detail": 1}}
+	ev := &jsEvent{typ: "click", kind: "MouseEvent", bubbles: true, cancelable: true, composed: true,
+		init: map[string]any{"button": 0, "detail": 1}}
 	if !e.fire(n, ev) {
 		return
 	}
@@ -255,7 +256,8 @@ func (z *Zero) scriptClick(n *dom.Node) {
 
 // activate does what clicking n does when no script prevents it.
 func (z *Zero) activate(n *dom.Node) {
-	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+	// Up the event path: out of shadow trees to their hosts.
+	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
 		if (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") {
 			if link := z.resolve(x.Attr("href")); link != "" {
 				z.follow(link, false)

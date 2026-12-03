@@ -138,6 +138,16 @@ func (e *scriptEnv) setupNet() {
 	host.Set("encode", func(s string) sobek.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
 	host.Set("resolve", func(s string) string { return e.resolve(s) })
 	host.Set("origin", origin(e.d.url))
+	host.Set("adopt", func(c sobek.FunctionCall) sobek.Value {
+		var texts []string
+		if o, ok := c.Argument(1).(*sobek.Object); ok {
+			for _, k := range o.Keys() {
+				texts = append(texts, o.Get(k).String())
+			}
+		}
+		e.adopt(e.nodeOf(c.Argument(0)), texts)
+		return sobek.Undefined()
+	})
 	vm.GlobalObject().Set("__host", host)
 }
 

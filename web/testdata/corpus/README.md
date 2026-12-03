@@ -12,7 +12,9 @@ minmax, auto placement; table widths, fixed layout, collapsed borders,
 vertical-align, captions, spans, anonymous and inline tables), and more
 painting (background layers, repeats and clips, gradients of each kind,
 rounded and styled borders, shadows, filters, transforms, clip-path, text
-decoration styles and shadows, object-fit). The
+decoration styles and shadows, object-fit), and shadow DOM (declarative
+shadow roots: named, default and nested slots, fallback, `:host()`,
+`:host-context()`, `::slotted()`, `::part()` and `exportparts`). The
 layout package's Go tests check many of the same cases without Chrome.
 
 `scripts/webcorpus.sh` renders them, and snapshots of a few real sites,

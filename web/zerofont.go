@@ -314,7 +314,7 @@ func (z *Zero) startFonts(d *zeroDoc) {
 	fs.mu.Unlock()
 	used := map[string]bool{}
 	runes := map[rune]bool{}
-	d.dom.Root.Walk(func(n *dom.Node) bool {
+	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 		switch n.Type {
 		case dom.ElementNode:
 			if c := style.Of(n); c != nil {

@@ -120,9 +120,9 @@
   def(g, "structuredClone", function (v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); });
 
   // ------------------------------------------- constructable sheets --
-  // CSSStyleSheet as scripts make them, for adoptedStyleSheets: kept and
-  // read back (not applied: shadow trees aren't shown, and documents'
-  // adopted sheets aren't styled from yet).
+  // CSSStyleSheet as scripts make them, for adoptedStyleSheets: their
+  // rules kept as text, which documents and shadow roots that adopt them
+  // are styled with (sent again whenever a sheet or the list changes).
   function splitRules(text) {
     var out = [], depth = 0, start = 0, q = null;
     for (var i = 0; i < text.length; i++) {
@@ -137,19 +137,38 @@
     return out.filter(function (r) { return r; });
   }
   function CSSRule(text, sheet) { this.cssText = text; this.parentStyleSheet = sheet; var m = /^([^{]*)\{/.exec(text); if (m) this.selectorText = m[1].trim(); }
+  var owners = new WeakMap(); // sheet → Set of owners (document, shadow roots)
+  var adoptedOf = new WeakMap(); // owner → its adoptedStyleSheets (a Proxy)
+  function sheetText(sh) {
+    var t = sh.cssRules.map(function (r) { return r.cssText; }).join("\n");
+    var m = typeof sh.media === "string" ? sh.media : (sh.media && sh.media.mediaText) || "";
+    return m ? "@media " + m + " {\n" + t + "\n}" : t;
+  }
+  function sync(owner) {
+    var list = adoptedOf.get(owner) || [];
+    host.adopt(owner, list.filter(function (s) { return s && !s.disabled; }).map(sheetText));
+  }
+  function changed(sh) {
+    var os = owners.get(sh);
+    if (os) os.forEach(sync);
+  }
   function CSSStyleSheet(opts) {
     if (!(this instanceof CSSStyleSheet)) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator");
     opts = opts || {};
     this.cssRules = [];
-    this.disabled = Boolean(opts.disabled);
+    this._disabled = Boolean(opts.disabled);
     this.media = opts.media || "";
     this.href = null;
     this.ownerNode = null;
     this.type = "text/css";
   }
+  Object.defineProperty(CSSStyleSheet.prototype, "disabled", {
+    get: function () { return this._disabled; }, set: function (v) { this._disabled = Boolean(v); changed(this); }
+  });
   CSSStyleSheet.prototype.replaceSync = function (text) {
     var self = this;
     this.cssRules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return new CSSRule(r, self); });
+    changed(this);
   };
   CSSStyleSheet.prototype.replace = function (text) {
     try { this.replaceSync(text); return Promise.resolve(this); } catch (e) { return Promise.reject(e); }
@@ -158,11 +177,13 @@
     index = index === undefined ? 0 : Number(index);
     if (index < 0 || index > this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
     this.cssRules.splice(index, 0, new CSSRule(String(rule).trim(), this));
+    changed(this);
     return index;
   };
   CSSStyleSheet.prototype.deleteRule = function (index) {
     if (index < 0 || index >= this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
     this.cssRules.splice(index, 1);
+    changed(this);
   };
   Object.defineProperty(CSSStyleSheet.prototype, "rules", { get: function () { return this.cssRules; } });
   CSSStyleSheet.prototype.addRule = function (sel, style, index) { return this.insertRule(sel + " { " + style + " }", index === undefined ? this.cssRules.length : index); };
@@ -170,10 +191,280 @@
   def(g, "CSSStyleSheet", CSSStyleSheet);
   def(g, "StyleSheet", CSSStyleSheet);
   def(g, "CSSRule", CSSRule);
-  if (g.document && !("adoptedStyleSheets" in g.document)) {
-    var adopted = [];
-    Object.defineProperty(g.document, "adoptedStyleSheets", {
-      configurable: true, get: function () { return adopted; }, set: function (v) { adopted = Array.prototype.slice.call(v); }
+  // adoptedStyleSheets: an array that tells the engine when it changes
+  // (assigned anew, or pushed to as ObservableArray allows).
+  function adoptedList(owner) {
+    var list = adoptedOf.get(owner);
+    if (list) return list;
+    var arr = [];
+    function track(old) {
+      old.forEach(function (s) { var o = owners.get(s); if (o) o.delete(owner); });
+      arr.forEach(function (s) {
+        if (!(s instanceof CSSStyleSheet)) throw new TypeError("Failed to set 'adoptedStyleSheets': not a CSSStyleSheet");
+        var o = owners.get(s); if (!o) owners.set(s, o = new Set()); o.add(owner);
+      });
+      sync(owner);
+    }
+    list = new Proxy(arr, {
+      set: function (t, k, v) { var old = t.slice(); t[k] = v; if (k !== "length" || v < old.length) track(old); return true; },
+      deleteProperty: function (t, k) { var old = t.slice(); delete t[k]; track(old); return true; },
+    });
+    list._replace = function (v) { var old = arr.slice(); arr.length = 0; Array.prototype.push.apply(arr, Array.prototype.slice.call(v)); track(old); };
+    Object.defineProperty(list, "_replace", { enumerable: false });
+    adoptedOf.set(owner, list);
+    return list;
+  }
+  var adoptedProp = {
+    configurable: true, enumerable: true,
+    get: function () { return adoptedList(this); },
+    set: function (v) { adoptedList(this)._replace(v); },
+  };
+  if (g.ShadowRoot && g.ShadowRoot.prototype) Object.defineProperty(g.ShadowRoot.prototype, "adoptedStyleSheets", adoptedProp);
+  // On Document.prototype, where feature checks look (Lit's).
+  if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "adoptedStyleSheets", adoptedProp);
+  else if (g.document) Object.defineProperty(g.document, "adoptedStyleSheets", adoptedProp);
+
+  // ---------------------------------------------------- Web Animations --
+  // element.animate(): an Animation that finishes at once (as with reduced
+  // motion), its last keyframe left in place by fill forwards or both;
+  // scripts waiting on finish, finished or onfinish go on.
+  class Animation extends EventTarget {
+    constructor(effect, timeline) {
+      super();
+      this.effect = effect || null; this.timeline = timeline || null; this.id = "";
+      this.playState = "idle"; this.currentTime = null; this.startTime = null; this.playbackRate = 1;
+      this.onfinish = null; this.oncancel = null; this.onremove = null; this.pending = false;
+      this.replaceState = "active";
+      var self = this;
+      this._reset();
+      this.ready = Promise.resolve(this);
+    }
+    _reset() {
+      var self = this;
+      this.finished = new Promise(function (res, rej) { self._res = res; self._rej = rej; });
+      this.finished.catch(function () {});
+    }
+    play() {
+      var self = this;
+      if (this.playState === "finished") this._reset();
+      this.playState = "running";
+      g.setTimeout(function () { if (self.playState === "running") self.finish(); }, 0);
+    }
+    pause() { if (this.playState === "running") this.playState = "paused"; }
+    reverse() { this.playbackRate = -this.playbackRate; this.play(); }
+    updatePlaybackRate(r) { this.playbackRate = r; }
+    finish() {
+      if (this.playState === "finished") return;
+      this.playState = "finished";
+      var t = this.effect && this.effect.getComputedTiming ? this.effect.getComputedTiming().endTime : 0;
+      this.currentTime = t;
+      this._res(this);
+      var ev = new Event("finish");
+      ev.currentTime = t; ev.timelineTime = null;
+      if (typeof this.onfinish === "function") this.onfinish.call(this, ev);
+      this.dispatchEvent(ev);
+    }
+    cancel() {
+      if (this.playState === "idle") return;
+      this.playState = "idle"; this.currentTime = null;
+      var err = new DOMException("The user aborted a request.", "AbortError");
+      this._rej(err);
+      this._reset();
+      var ev = new Event("cancel");
+      if (typeof this.oncancel === "function") this.oncancel.call(this, ev);
+      this.dispatchEvent(ev);
+    }
+    commitStyles() { if (this.effect) this.effect._apply(); }
+    persist() { this.replaceState = "persisted"; }
+  }
+  class KeyframeEffect {
+    constructor(target, keyframes, options) {
+      this.target = target || null;
+      this._frames = Array.isArray(keyframes) ? keyframes.slice() : keyframes ? [keyframes] : [];
+      var o = typeof options === "number" ? { duration: options } : options || {};
+      this._timing = { delay: o.delay || 0, endDelay: o.endDelay || 0, duration: o.duration === undefined ? "auto" : o.duration,
+        iterations: o.iterations === undefined ? 1 : o.iterations, fill: o.fill || "auto", easing: o.easing || "linear",
+        direction: o.direction || "normal" };
+      this.composite = o.composite || "replace";
+    }
+    getKeyframes() { return this._frames.slice(); }
+    setKeyframes(k) { this._frames = Array.isArray(k) ? k.slice() : [k]; }
+    getTiming() { return Object.assign({}, this._timing); }
+    updateTiming(t) { Object.assign(this._timing, t || {}); }
+    getComputedTiming() {
+      var d = typeof this._timing.duration === "number" ? this._timing.duration : 0;
+      var it = this._timing.iterations;
+      return Object.assign({}, this._timing, { duration: d, endTime: this._timing.delay + d * (isFinite(it) ? it : 1) + this._timing.endDelay,
+        activeDuration: d * (isFinite(it) ? it : 1), progress: null, currentIteration: null });
+    }
+    _apply() {
+      var f = this._frames[this._frames.length - 1];
+      if (!f || !this.target || !this.target.style) return;
+      for (var k in f) {
+        if (k === "offset" || k === "easing" || k === "composite") continue;
+        try { this.target.style[k] = f[k]; } catch (e) {}
+      }
+    }
+  }
+  def(g, "Animation", Animation);
+  def(g, "KeyframeEffect", KeyframeEffect);
+  if (g.Element && g.Element.prototype) {
+    def(g.Element.prototype, "animate", function (keyframes, options) {
+      var eff = new KeyframeEffect(this, keyframes, options), a = new Animation(eff);
+      if (options && options.id) a.id = options.id;
+      var fill = eff._timing.fill;
+      if (fill === "forwards" || fill === "both") a.finished.then(function () { eff._apply(); });
+      a.play();
+      return a;
+    });
+    def(g.Element.prototype, "getAnimations", function () { return []; });
+  }
+  if (g.document) def(g.document, "getAnimations", function () { return []; });
+
+  // -------------------------------------- TreeWalker and NodeIterator --
+  var NodeFilter = {
+    FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3,
+    SHOW_ALL: 0xFFFFFFFF, SHOW_ELEMENT: 0x1, SHOW_ATTRIBUTE: 0x2, SHOW_TEXT: 0x4, SHOW_CDATA_SECTION: 0x8,
+    SHOW_ENTITY_REFERENCE: 0x10, SHOW_ENTITY: 0x20, SHOW_PROCESSING_INSTRUCTION: 0x40, SHOW_COMMENT: 0x80,
+    SHOW_DOCUMENT: 0x100, SHOW_DOCUMENT_TYPE: 0x200, SHOW_DOCUMENT_FRAGMENT: 0x400, SHOW_NOTATION: 0x800,
+  };
+  def(g, "NodeFilter", NodeFilter);
+  function acceptNode(w, n) {
+    if (!((1 << (n.nodeType - 1)) & w.whatToShow)) return 3;
+    var f = w.filter;
+    if (!f) return 1;
+    var r = typeof f === "function" ? f.call(undefined, n) : f.acceptNode(n);
+    return Number(r) || 3;
+  }
+  function TreeWalker(root, what, filter) {
+    this.root = root; this.whatToShow = what >>> 0; this.filter = filter || null; this.currentNode = root;
+  }
+  TreeWalker.prototype.parentNode = function () {
+    var n = this.currentNode;
+    while (n && n !== this.root) {
+      n = n.parentNode;
+      if (n && acceptNode(this, n) === 1) { this.currentNode = n; return n; }
+    }
+    return null;
+  };
+  function walkChild(w, first) {
+    var n = first ? w.currentNode.firstChild : w.currentNode.lastChild;
+    while (n) {
+      var r = acceptNode(w, n);
+      if (r === 1) { w.currentNode = n; return n; }
+      if (r === 3) { var c = first ? n.firstChild : n.lastChild; if (c) { n = c; continue; } }
+      while (n) {
+        var s = first ? n.nextSibling : n.previousSibling;
+        if (s) { n = s; break; }
+        var p = n.parentNode;
+        if (!p || p === w.root || p === w.currentNode) return null;
+        n = p;
+      }
+    }
+    return null;
+  }
+  TreeWalker.prototype.firstChild = function () { return walkChild(this, true); };
+  TreeWalker.prototype.lastChild = function () { return walkChild(this, false); };
+  function walkSibling(w, next) {
+    var n = w.currentNode;
+    if (n === w.root) return null;
+    for (;;) {
+      var s = next ? n.nextSibling : n.previousSibling;
+      while (s) {
+        n = s;
+        var r = acceptNode(w, n);
+        if (r === 1) { w.currentNode = n; return n; }
+        s = next ? n.firstChild : n.lastChild;
+        if (r === 2 || !s) s = next ? n.nextSibling : n.previousSibling;
+      }
+      n = n.parentNode;
+      if (!n || n === w.root) return null;
+      if (acceptNode(w, n) === 1) return null;
+    }
+  }
+  TreeWalker.prototype.nextSibling = function () { return walkSibling(this, true); };
+  TreeWalker.prototype.previousSibling = function () { return walkSibling(this, false); };
+  TreeWalker.prototype.nextNode = function () {
+    var n = this.currentNode, r = 1;
+    for (;;) {
+      while (r !== 2 && n.firstChild) {
+        n = n.firstChild;
+        r = acceptNode(this, n);
+        if (r === 1) { this.currentNode = n; return n; }
+      }
+      var s = null, t = n;
+      while (t) {
+        if (t === this.root) return null;
+        s = t.nextSibling;
+        if (s) break;
+        t = t.parentNode;
+      }
+      if (!s) return null;
+      n = s;
+      r = acceptNode(this, n);
+      if (r === 1) { this.currentNode = n; return n; }
+    }
+  };
+  TreeWalker.prototype.previousNode = function () {
+    var n = this.currentNode;
+    while (n !== this.root) {
+      var s = n.previousSibling;
+      while (s) {
+        n = s;
+        var r = acceptNode(this, n);
+        while (r !== 2 && n.lastChild) { n = n.lastChild; r = acceptNode(this, n); }
+        if (r === 1) { this.currentNode = n; return n; }
+        s = n.previousSibling;
+      }
+      if (n === this.root || !n.parentNode) return null;
+      n = n.parentNode;
+      if (acceptNode(this, n) === 1) { this.currentNode = n; return n; }
+    }
+    return null;
+  };
+  function NodeIterator(root, what, filter) {
+    this.root = root; this.whatToShow = what >>> 0; this.filter = filter || null;
+    this.referenceNode = root; this.pointerBeforeReferenceNode = true;
+  }
+  function following(n, root) {
+    if (n.firstChild) return n.firstChild;
+    for (; n && n !== root; n = n.parentNode) if (n.nextSibling) return n.nextSibling;
+    return null;
+  }
+  function preceding(n, root) {
+    if (n === root) return null;
+    var s = n.previousSibling;
+    if (!s) return n.parentNode;
+    while (s.lastChild) s = s.lastChild;
+    return s;
+  }
+  NodeIterator.prototype.nextNode = function () {
+    var n = this.referenceNode, before = this.pointerBeforeReferenceNode;
+    for (;;) {
+      if (!before) { n = following(n, this.root); if (!n) return null; }
+      before = false;
+      if (acceptNode(this, n) === 1) { this.referenceNode = n; this.pointerBeforeReferenceNode = false; return n; }
+    }
+  };
+  NodeIterator.prototype.previousNode = function () {
+    var n = this.referenceNode, before = this.pointerBeforeReferenceNode;
+    for (;;) {
+      if (before) { n = preceding(n, this.root); if (!n) return null; }
+      before = true;
+      if (acceptNode(this, n) === 1) { this.referenceNode = n; this.pointerBeforeReferenceNode = true; return n; }
+    }
+  };
+  NodeIterator.prototype.detach = function () {};
+  def(g, "TreeWalker", TreeWalker);
+  def(g, "NodeIterator", NodeIterator);
+  if (g.Document && g.Document.prototype) {
+    def(g.Document.prototype, "createTreeWalker", function (root, what, filter) {
+      if (!root || typeof root.nodeType !== "number") throw new TypeError("createTreeWalker: root is not a Node");
+      return new TreeWalker(root, what === undefined ? 0xFFFFFFFF : what, filter);
+    });
+    def(g.Document.prototype, "createNodeIterator", function (root, what, filter) {
+      if (!root || typeof root.nodeType !== "number") throw new TypeError("createNodeIterator: root is not a Node");
+      return new NodeIterator(root, what === undefined ? 0xFFFFFFFF : what, filter);
     });
   }
 

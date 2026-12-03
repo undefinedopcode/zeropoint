@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Shadow DOM</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+
+/* The page's rules reach shadow trees only through ::part, inheritance,
+   and the host itself (where they beat :host). */
+x-card { margin: 4px; }
+x-card.wide { width: 260px; }
+x-card::part(title) { color: #036; letter-spacing: .02em; }
+x-card::part(title):hover { color: #c30; }
+x-tabs::part(tab) { padding: 4px 10px; border: 1px solid #aac; border-bottom: 0; background: #eef; }
+x-tabs::part(tab active) { background: #fff; font-weight: bold; }
+x-outer::part(inner-label) { text-decoration: underline; color: #090; }
+x-outer::part(nope) { color: red; }
+span.slotted { color: #a0a; }
+p { color: #444; }
+.dark { background: #223; color: #eee; padding: 8px; }
+x-hostish { border: 3px solid #f90; }
+</style></head>
+<body>
+<h1>Shadow DOM</h1>
+
+<h2>Slots: named, default, fallback, order</h2>
+<div class="row">
+  <x-card class="wide">
+    <template shadowrootmode="open">
+      <style>
+        :host { display: block; border: 1px solid #99a; border-radius: 6px; padding: 10px; background: #fafaff; }
+        header { font-weight: bold; margin-bottom: 6px; }
+        footer { margin-top: 6px; font-size: 12px; color: #777; }
+        ::slotted(*) { margin: 0; }
+        ::slotted(p) { font-style: italic; }
+        ::slotted(.hi) { background: #ff9; }
+        p { color: red; } /* the slotted <p>s are the page's: not these */
+      </style>
+      <header part="title"><slot name="title">Untitled</slot></header>
+      <slot></slot>
+      <footer><slot name="footer">fallback footer</slot></footer>
+    </template>
+    <span slot="title">A card</span>
+    <p>Default slot, first.</p>
+    <p class="hi">Default slot, second (highlighted).</p>
+    <span slot="nowhere">Not shown: no such slot.</span>
+  </x-card>
+  <x-card class="wide">
+    <template shadowrootmode="open">
+      <style>
+        :host { display: block; border: 1px dashed #999; padding: 10px; }
+        header { font-weight: bold; }
+      </style>
+      <header part="title"><slot name="title">Untitled</slot></header>
+      <slot><em>Nothing slotted: the fallback.</em></slot>
+    </template>
+  </x-card>
+  <x-card class="wide">
+    <template shadowrootmode="open">
+      <style>:host { display: block; padding: 10px; border: 1px solid #ccc; } div { display: flex; gap: 6px; }</style>
+      <div><slot name="b"></slot><slot name="a"></slot><slot></slot></div>
+    </template>
+    <span slot="a" class="slotted">a</span>
+    <span slot="b" class="slotted">b</span>
+    text, then
+    <span class="slotted">c</span>
+  </x-card>
+</div>
+
+<h2>:host, :host(), :host-context()</h2>
+<div class="row">
+  <x-hostish>
+    <template shadowrootmode="open">
+      <style>
+        :host { display: inline-block; padding: 8px; border: 3px solid #39c; }
+        :host(.big) { font-size: 22px; }
+        :host(:not(.big)) { font-size: 13px; }
+        :host-context(.dark) { color: #fd6; }
+        b { color: inherit; }
+      </style>
+      <b>host</b> <slot></slot>
+    </template>
+    plain (the page's border wins)
+  </x-hostish>
+  <x-hostish class="big">
+    <template shadowrootmode="open">
+      <style>
+        :host { display: inline-block; padding: 8px; border: 3px solid #39c; }
+        :host(.big) { font-size: 22px; }
+        :host(:not(.big)) { font-size: 13px; }
+        :host-context(.dark) { color: #fd6; }
+      </style>
+      <b>host</b> <slot></slot>
+    </template>
+    big
+  </x-hostish>
+  <div class="dark">
+    <x-hostish>
+      <template shadowrootmode="open">
+        <style>
+          :host { display: inline-block; padding: 8px; }
+          :host(.big) { font-size: 22px; }
+          :host-context(.dark) { color: #fd6; }
+        </style>
+        <b>in .dark</b> <slot></slot>
+      </template>
+      inherits
+    </x-hostish>
+  </div>
+</div>
+
+<h2>::part and exportparts</h2>
+<div class="row">
+  <x-tabs>
+    <template shadowrootmode="open">
+      <style>:host { display: block; } nav { display: flex; gap: 2px; } section { border: 1px solid #aac; padding: 8px; }</style>
+      <nav><span part="tab">One</span><span part="tab active">Two</span><span part="tab">Three</span></nav>
+      <section part="panel"><slot></slot></section>
+    </template>
+    Panel content, from the page.
+  </x-tabs>
+  <x-outer>
+    <template shadowrootmode="open">
+      <style>:host { display: inline-block; padding: 6px; border: 1px solid #ccc; }</style>
+      <x-inner exportparts="label: inner-label">
+        <template shadowrootmode="open">
+          <style>:host { display: inline-block; } span { padding: 2px 4px; background: #efe; }</style>
+          <span part="label">exported label</span>
+          <span part="other">not exported</span>
+        </template>
+      </x-inner>
+    </template>
+  </x-outer>
+</div>
+
+<h2>Nested slots and layout</h2>
+<div class="row">
+  <x-shell>
+    <template shadowrootmode="open">
+      <style>:host { display: block; width: 300px; border: 2px solid #696; } .bar { background: #dfd; padding: 4px; }</style>
+      <x-bar class="bar">
+        <template shadowrootmode="open">
+          <style>:host { display: flex; justify-content: space-between; } ::slotted(*) { font-weight: bold; }</style>
+          <slot name="start"></slot><slot></slot>
+        </template>
+        <slot name="left" slot="start"></slot>
+        <slot></slot>
+      </x-bar>
+    </template>
+    <span slot="left">left, through two slots</span>
+    <span>right</span>
+  </x-shell>
+  <x-grid>
+    <template shadowrootmode="open">
+      <style>:host { display: grid; grid-template-columns: repeat(3, 60px); gap: 4px; } ::slotted(div) { background: #ddf; height: 30px; }</style>
+      <slot></slot>
+    </template>
+    <div>1</div><div>2</div><div>3</div><div>4</div><div>5</div>
+  </x-grid>
+</div>
+</body></html>

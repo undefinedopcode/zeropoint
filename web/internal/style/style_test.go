@@ -669,7 +669,8 @@ func TestCorpusPages(t *testing.T) {
 		n := 0
 		doc.Root.Walk(func(x *dom.Node) bool {
 			if x.IsElement() {
-				if Of(x) == nil {
+				if Of(x) == nil && !(x.Parent != nil && x.Parent.Shadow() != nil && dom.AssignedSlot(x) == nil) {
+					// (A host's child no slot takes isn't styled.)
 					t.Errorf("%s: <%s> has no style", filepath.Base(f), x.Tag)
 				}
 				n++

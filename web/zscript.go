@@ -85,13 +85,15 @@ type scriptEnv struct {
 	mods                  *modLoader
 	ce                    *ceRegistry
 	unhandled             map[*sobek.Promise]bool // rejected, with nothing to catch it yet
-	shadows               map[*dom.Node]*dom.Node // host → its shadow root
-	hosts                 map[*dom.Node]*dom.Node // shadow root → its host
-	shadowOpen            map[*dom.Node]bool
-	storage               *webStorage
-	session               *webStorage
-	console               []string
-	errors                int
+	// slotRoots are shadow roots whose slots' assignees may have changed
+	// this task; slotSeen what each slot had (for slotchange).
+	slotRoots map[*dom.Node]bool
+	slotSeen  map[*dom.Node][]*dom.Node
+	templates map[*dom.Node]*dom.Node // <template>s' content
+	storage   *webStorage
+	session   *webStorage
+	console   []string
+	errors    int
 }
 
 type listener struct {
@@ -127,8 +129,7 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 		nodeSym: sobek.NewSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]sobek.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
-		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{},
-		shadows: map[*dom.Node]*dom.Node{}, hosts: map[*dom.Node]*dom.Node{}, shadowOpen: map[*dom.Node]bool{}}
+		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}}
 	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
 	e.storage = z.storageFor(d.url)
 	e.session = newWebStorage("")

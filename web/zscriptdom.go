@@ -71,7 +71,16 @@ var htmlKinds = map[string]string{
 	"span": "HTMLSpanElement", "style": "HTMLStyleElement", "table": "HTMLTableElement", "td": "HTMLTableCellElement",
 	"th": "HTMLTableCellElement", "tr": "HTMLTableRowElement", "template": "HTMLTemplateElement",
 	"textarea": "HTMLTextAreaElement", "title": "HTMLTitleElement", "ul": "HTMLUListElement", "video": "HTMLVideoElement",
-	"audio": "HTMLAudioElement",
+	"audio": "HTMLAudioElement", "slot": "HTMLSlotElement", "hr": "HTMLHRElement", "progress": "HTMLProgressElement",
+	"meter": "HTMLMeterElement", "picture": "HTMLPictureElement", "source": "HTMLSourceElement",
+	"object": "HTMLObjectElement", "embed": "HTMLEmbedElement", "fieldset": "HTMLFieldSetElement",
+	"legend": "HTMLLegendElement", "output": "HTMLOutputElement", "optgroup": "HTMLOptGroupElement",
+	"datalist": "HTMLDataListElement", "menu": "HTMLMenuElement", "dl": "HTMLDListElement",
+	"q": "HTMLQuoteElement", "blockquote": "HTMLQuoteElement", "ins": "HTMLModElement", "del": "HTMLModElement",
+	"base": "HTMLBaseElement", "caption": "HTMLTableCaptionElement", "col": "HTMLTableColElement",
+	"colgroup": "HTMLTableColElement", "thead": "HTMLTableSectionElement", "tbody": "HTMLTableSectionElement",
+	"tfoot": "HTMLTableSectionElement", "time": "HTMLTimeElement", "data": "HTMLDataElement", "map": "HTMLMapElement",
+	"track": "HTMLTrackElement", "dir": "HTMLDirectoryElement",
 }
 
 func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
@@ -85,7 +94,7 @@ func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
 	case dom.DoctypeNode:
 		return e.protos["DocumentType"]
 	case dom.FragmentNode:
-		if e.hosts[n] != nil {
+		if n.IsShadowRoot() {
 			return e.protos["ShadowRoot"]
 		}
 		return e.protos["DocumentFragment"]
@@ -503,11 +512,18 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 	e.method(node, "cloneNode", func(n *dom.Node, c sobek.FunctionCall) any { return n.Clone(c.Argument(0).ToBoolean()) })
 	e.method(node, "contains", func(n *dom.Node, c sobek.FunctionCall) any { return n.Contains(e.nodeOf(c.Argument(0))) })
 	e.method(node, "isSameNode", func(n *dom.Node, c sobek.FunctionCall) any { return n == e.nodeOf(c.Argument(0)) })
-	e.method(node, "getRootNode", func(n *dom.Node, _ sobek.FunctionCall) any {
-		for n.Parent != nil {
-			n = n.Parent
+	e.method(node, "getRootNode", func(n *dom.Node, c sobek.FunctionCall) any {
+		composed := false
+		if o, ok := c.Argument(0).(*sobek.Object); ok {
+			if v := o.Get("composed"); v != nil {
+				composed = v.ToBoolean()
+			}
 		}
-		return n
+		r := n.RootOf()
+		for composed && r.IsShadowRoot() {
+			r = r.Host().RootOf()
+		}
+		return r
 	})
 	e.method(node, "normalize", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
 	e.method(node, "compareDocumentPosition", func(n *dom.Node, c sobek.FunctionCall) any {
@@ -786,7 +802,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	reflect(el, "id", "id")
 	reflect(el, "className", "class")
 	reflect(el, "slot", "slot")
-	for _, a := range []string{"title", "lang", "dir", "name", "alt", "placeholder", "rel", "target", "content",
+	for _, a := range []string{"title", "lang", "dir", "name", "alt", "placeholder", "rel", "target",
 		"accessKey", "autocomplete", "role", "download", "hreflang", "media", "sizes", "srcset", "crossOrigin",
 		"referrerPolicy", "enctype", "kind", "label", "pattern", "inputMode", "wrap", "scope", "headers",
 		"charset", "httpEquiv", "shape", "coords", "align", "bgColor", "color", "face", "valign", "useMap"} {
@@ -847,8 +863,16 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	e.acc(html, "draggable", func(n *dom.Node) any { v, _ := attrValue(n, "draggable"); return v == "true" }, nil)
 
 	// Markup.
-	e.acc(el, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v sobek.Value) {
+	e.acc(el, "innerHTML", func(n *dom.Node) any {
+		if n.Is(atom.Template) {
+			return e.templateContent(n).HTML(false)
+		}
+		return n.HTML(false)
+	}, func(n *dom.Node, v sobek.Value) {
 		f := e.d.dom.ParseFragment(n, v.String())
+		if n.Is(atom.Template) {
+			n = e.templateContent(n) // a template's markup is its content's
+		}
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
@@ -933,6 +957,13 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 		return o
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("class", v.String()) })
+	for _, a := range []struct{ prop, attr string }{{"part", "part"}, {"relList", "rel"}} {
+		e.acc(el, a.prop, func(n *dom.Node) any {
+			o := vm.CreateObject(e.protos["DOMTokenList:"+a.attr])
+			o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			return o
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(a.attr, v.String()) })
+	}
 	e.acc(html, "dataset", func(n *dom.Node) any { return vm.NewDynamicObject(&dataset{e, n}) }, nil)
 	e.acc(el, "style", func(n *dom.Node) any { return vm.NewDynamicObject(&inlineStyle{e: e, n: n}) },
 		func(n *dom.Node, v sobek.Value) { n.SetAttr("style", v.String()) })
@@ -963,10 +994,19 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 // --------------------------------------------------------- classList --
 
 func (e *scriptEnv) setupTokenList() {
+	e.tokenList(e.ctor("DOMTokenList", nil), "class")
+	// part and relList: DOMTokenLists over other attributes.
+	for _, a := range []string{"part", "rel"} {
+		e.protos["DOMTokenList:"+a] = e.vm.CreateObject(e.protos["DOMTokenList"])
+		e.tokenList(e.protos["DOMTokenList:"+a], a)
+	}
+}
+
+// tokenList is a DOMTokenList's members, over attribute attr.
+func (e *scriptEnv) tokenList(p *sobek.Object, attr string) {
 	vm := e.vm
-	p := e.ctor("DOMTokenList", nil)
-	classes := func(n *dom.Node) []string { return strings.Fields(n.Attr("class")) }
-	set := func(n *dom.Node, cs []string) { n.SetAttr("class", strings.Join(cs, " ")) }
+	classes := func(n *dom.Node) []string { return strings.Fields(n.Attr(attr)) }
+	set := func(n *dom.Node, cs []string) { n.SetAttr(attr, strings.Join(cs, " ")) }
 	has := func(cs []string, c string) int {
 		for i, x := range cs {
 			if x == c {
@@ -976,7 +1016,7 @@ func (e *scriptEnv) setupTokenList() {
 		return -1
 	}
 	e.acc(p, "length", func(n *dom.Node) any { return len(classes(n)) }, nil)
-	e.acc(p, "value", func(n *dom.Node) any { return n.Attr("class") }, func(n *dom.Node, v sobek.Value) { n.SetAttr("class", v.String()) })
+	e.acc(p, "value", func(n *dom.Node) any { return n.Attr(attr) }, func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
 	e.method(p, "item", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := classes(n)
 		i := int(c.Argument(0).ToInteger())
@@ -1040,7 +1080,7 @@ func (e *scriptEnv) setupTokenList() {
 		set(n, cs)
 		return true
 	})
-	e.method(p, "toString", func(n *dom.Node, _ sobek.FunctionCall) any { return n.Attr("class") })
+	e.method(p, "toString", func(n *dom.Node, _ sobek.FunctionCall) any { return n.Attr(attr) })
 	_ = vm
 }
 

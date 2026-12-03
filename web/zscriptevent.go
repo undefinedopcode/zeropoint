@@ -23,6 +23,8 @@ type jsEvent struct {
 	prevented            bool
 	stop, stopNow        bool
 	dispatching, trusted bool
+	composed             bool  // crosses shadow roots
+	path                 []any // while dispatching: composedPath()
 	ts                   float64
 	init                 map[string]any // its other fields: clientX, key, detail…
 	kind                 string         // its interface: Event, MouseEvent…
@@ -52,7 +54,7 @@ func (e *scriptEnv) eventObj(ev *jsEvent) *sobek.Object {
 	o.Set("cancelable", ev.cancelable)
 	o.Set("isTrusted", ev.trusted)
 	o.Set("timeStamp", ev.ts)
-	o.Set("composed", false)
+	o.Set("composed", ev.composed)
 	for k, v := range ev.init {
 		o.Set(k, v)
 	}
@@ -105,19 +107,26 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	if ev.ts == 0 {
 		ev.ts = e.now()
 	}
+	if ev.trusted && composedTypes[ev.typ] {
+		ev.composed = true
+		if ev.obj != nil {
+			ev.obj.Set("composed", true)
+		}
+	}
 	var path []any
 	switch t := target.(type) {
 	case *dom.Node:
-		for x := t; x != nil; x = x.Parent {
+		root := t.RootOf()
+		for x := t; x != nil; x = eventParent(x, root, ev.composed) {
 			path = append(path, x)
 		}
-		if t.Connected() && ev.typ != "load" {
+		if last, _ := path[len(path)-1].(*dom.Node); last != nil && last.Type == dom.DocumentNode && ev.typ != "load" {
 			path = append(path, windowKey{})
 		}
 	default:
 		path = []any{target}
 	}
-	ev.target, ev.dispatching = target, true
+	ev.target, ev.dispatching, ev.path = target, true, path
 	ev.stop, ev.stopNow = false, false
 	obj := e.eventObj(ev)
 	for i := len(path) - 1; i > 0 && !ev.stop; i-- {
@@ -134,8 +143,78 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			e.invoke(path[i], ev, obj, 3)
 		}
 	}
-	ev.phase, ev.current, ev.dispatching = 0, nil, false
+	ev.phase, ev.current, ev.dispatching, ev.path = 0, nil, false, nil
+	// Seen from outside afterwards: retargeted to the outermost host.
+	if n, ok := target.(*dom.Node); ok {
+		ev.target = retarget(n, nil)
+	}
 	return !ev.prevented
+}
+
+// composedTypes are the UA's events that cross shadow boundaries.
+var composedTypes = map[string]bool{
+	"click": true, "dblclick": true, "auxclick": true, "contextmenu": true, "mousedown": true, "mouseup": true,
+	"mousemove": true, "mouseover": true, "mouseout": true, "pointerdown": true, "pointerup": true,
+	"pointermove": true, "pointerover": true, "pointerout": true, "pointercancel": true, "wheel": true,
+	"keydown": true, "keyup": true, "keypress": true, "focus": true, "blur": true, "focusin": true,
+	"focusout": true, "input": true, "beforeinput": true, "compositionstart": true, "compositionupdate": true,
+	"compositionend": true, "touchstart": true, "touchmove": true, "touchend": true, "touchcancel": true,
+	"select": true, "selectstart": true, "dragstart": true, "drag": true, "dragend": true, "dragenter": true,
+	"dragover": true, "dragleave": true, "drop": true, "copy": true, "cut": true, "paste": true,
+}
+
+// eventParent is the next node on an event's path above x: a slotted
+// node's slot, a shadow root's host (if the event's composed or didn't
+// start in that tree), else its parent.
+func eventParent(x, root *dom.Node, composed bool) *dom.Node {
+	if s := dom.AssignedSlot(x); s != nil {
+		return s
+	}
+	if x.IsShadowRoot() {
+		if !composed && x == root {
+			return nil
+		}
+		return x.Host()
+	}
+	return x.Parent
+}
+
+// retarget is target as a listener on cur sees it: hosts in place of
+// what's in shadow trees cur isn't in (cur nil: the document's view).
+func retarget(target, cur *dom.Node) *dom.Node {
+	for t := target; ; {
+		r := t.RootOf()
+		if !r.IsShadowRoot() || cur != nil && inShadowIncluding(r, cur) {
+			return t
+		}
+		t = r.Host()
+	}
+}
+
+// inShadowIncluding says whether n is root or under it, through hosts.
+func inShadowIncluding(root, n *dom.Node) bool {
+	for x := n; x != nil; x = x.HostParent() {
+		if x == root {
+			return true
+		}
+	}
+	return false
+}
+
+// seenTarget is ev's target as its current listener sees it.
+func seenTarget(ev *jsEvent) any {
+	t, ok := ev.target.(*dom.Node)
+	if !ok {
+		return ev.target
+	}
+	cur, _ := ev.current.(*dom.Node)
+	if ev.dispatching && cur != nil {
+		return retarget(t, cur)
+	}
+	if ev.dispatching {
+		return retarget(t, nil)
+	}
+	return t
 }
 
 // fireOn fires a plain event of a type at a node.
@@ -283,7 +362,7 @@ func (e *scriptEnv) wants(typ string) bool {
 	// The on<type> attributes in the page, found again when it changes.
 	if e.attrTypes == nil || e.attrAt != [2]uint64{e.d.dom.Shape, e.onGen} {
 		e.attrTypes, e.attrAt = map[string]bool{}, [2]uint64{e.d.dom.Shape, e.onGen}
-		e.d.dom.Root.Walk(func(n *dom.Node) bool {
+		e.d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 			if n.Type == dom.ElementNode {
 				for _, a := range n.Attrs {
 					if strings.HasPrefix(a.Name, "on") {
@@ -310,8 +389,8 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 			return sobek.Undefined()
 		}), nil, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
 	}
-	get(ev, "target", func(x *jsEvent) any { return e.targetValue(x.target) })
-	get(ev, "srcElement", func(x *jsEvent) any { return e.targetValue(x.target) })
+	get(ev, "target", func(x *jsEvent) any { return e.targetValue(seenTarget(x)) })
+	get(ev, "srcElement", func(x *jsEvent) any { return e.targetValue(seenTarget(x)) })
 	get(ev, "currentTarget", func(x *jsEvent) any {
 		if o, ok := x.current.(*sobek.Object); ok {
 			return o
@@ -349,12 +428,21 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		return sobek.Undefined()
 	})
 	method(ev, "composedPath", func(x *jsEvent, _ sobek.FunctionCall) sobek.Value {
+		// While dispatching: the path, less what's in closed shadow trees
+		// the current target isn't in.
 		var out []any
-		if n, ok := x.target.(*dom.Node); ok {
-			for y := n; y != nil; y = y.Parent {
-				out = append(out, e.wrap(y))
+		cur, _ := x.current.(*dom.Node)
+		for _, p := range x.path {
+			if n, ok := p.(*dom.Node); ok {
+				if r := dom.ShadowRootOf(n); r != nil && r.ShadowInfo().Mode == "closed" && (cur == nil || !inShadowIncluding(r, cur)) {
+					continue
+				}
 			}
-			out = append(out, e.window)
+			if o, ok := p.(*sobek.Object); ok {
+				out = append(out, o)
+			} else {
+				out = append(out, e.targetValue(p))
+			}
 		}
 		return vm.NewArray(out...)
 	})
@@ -389,6 +477,8 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 						x.bubbles = init.Get(k).ToBoolean()
 					case "cancelable":
 						x.cancelable = init.Get(k).ToBoolean()
+					case "composed":
+						x.composed = init.Get(k).ToBoolean()
 					default:
 						x.init[k] = init.Get(k)
 					}

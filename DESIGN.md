@@ -620,9 +620,18 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         import.meta, defer/async/nomodule. Custom elements: define,
                         upgrades (in document order, on insertion, on construction),
                         connected/disconnected/attributeChanged callbacks, :defined.
-                        Shadow roots are minimal: scripts can fill them, but hosts show
-                        their light children (shadow trees and adoptedStyleSheets aren't
-                        rendered). DOM errors are DOMExceptions; unhandled rejections
+                        Shadow DOM: attachShadow and declarative <template
+                        shadowrootmode>; style, layout, hit-testing and painting go by
+                        the flat tree (a host's children are its shadow root's, a slot's
+                        what's assigned to it, or its fallback). Each shadow tree's
+                        sheets (and adoptedStyleSheets) apply in it only; :host(),
+                        :host-context(), ::slotted() (flattened) and ::part() with
+                        exportparts cross over, in the cascade's context order (inner
+                        trees' normal rules lose to outer ones, their !important win).
+                        Events are retargeted per listener, composed or not
+                        (composedPath() hides closed trees); slotchange fires.
+                        Inline <svg> draws through the SVG renderer as an image (its
+                        attributes and own <style>, currentColor from its color). DOM errors are DOMExceptions; unhandled rejections
                         are logged. Intl is JS over a Go time-zone helper, en-US only.
                         The prelude fills sobek's gaps (WeakRef holds on;
                         FinalizationRegistry never calls back; Array.fromAsync;

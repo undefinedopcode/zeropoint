@@ -113,11 +113,13 @@ func (e *scriptEnv) setupCustomElements() {
 
 	d := e.d.dom
 	d.Inserted = func(n *dom.Node) {
+		e.slotWatch(n.Parent)
 		if len(r.defs) > 0 && e.connected(n) {
 			e.connectAll(n)
 		}
 	}
 	d.Removed = func(n, from *dom.Node) {
+		e.slotWatch(from)
 		if len(r.defs) > 0 && e.connected(from) {
 			e.walkShadow(n, func(x *dom.Node) bool {
 				if x.State&dom.Custom != 0 {
@@ -130,6 +132,9 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if name == "slot" || name == "name" && n.Tag == "slot" {
+			e.slotWatch(n.Parent)
+		}
 		if n.State&dom.Custom == 0 {
 			return
 		}
@@ -384,68 +389,123 @@ func (e *scriptEnv) createElement(tag string, is string) *dom.Node {
 
 // connected says whether n is in the document, through shadow roots'
 // hosts.
-func (e *scriptEnv) connected(n *dom.Node) bool {
-	for n != nil {
-		if n.Connected() {
-			return true
-		}
-		for n.Parent != nil {
-			n = n.Parent
-		}
-		n = e.hosts[n]
-	}
-	return false
-}
+func (e *scriptEnv) connected(n *dom.Node) bool { return n.Connected() }
 
 // walkShadow walks n and what's in it, into shadow roots, as f does
 // (false: not into x).
-func (e *scriptEnv) walkShadow(n *dom.Node, f func(x *dom.Node) bool) {
-	n.Walk(func(x *dom.Node) bool {
-		if !f(x) {
-			return false
-		}
-		if r := e.shadows[x]; r != nil {
-			e.walkShadow(r, f)
-		}
-		return true
-	})
-}
+func (e *scriptEnv) walkShadow(n *dom.Node, f func(x *dom.Node) bool) { n.WalkShadow(f) }
+
+// shadowHosts are the elements that may have a shadow root (beside
+// custom elements).
+var shadowHosts = map[string]bool{"article": true, "aside": true, "blockquote": true, "body": true, "div": true,
+	"footer": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "header": true,
+	"main": true, "nav": true, "p": true, "section": true, "span": true}
 
 func (e *scriptEnv) setupShadow(el *sobek.Object) {
 	vm := e.vm
 	e.method(el, "attachShadow", func(n *dom.Node, c sobek.FunctionCall) any {
-		if e.shadows[n] != nil {
+		if n.Namespace != "" || !shadowHosts[n.Tag] && !dom.CustomName(n.Tag) {
+			panic(e.domErr("NotSupportedError", "this element doesn't support attachShadow"))
+		}
+		if n.Shadow() != nil {
 			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
 		}
-		mode := "open"
+		mode, focus := "", false
 		if o, ok := c.Argument(0).(*sobek.Object); ok {
 			if m := o.Get("mode"); m != nil && !sobek.IsUndefined(m) {
 				mode = m.String()
 			}
+			if f := o.Get("delegatesFocus"); f != nil {
+				focus = f.ToBoolean()
+			}
 		}
-		r := e.d.dom.NewFragment()
-		e.shadows[n], e.hosts[r], e.shadowOpen[r] = r, n, mode == "open"
-		w := e.wrap(r).(*sobek.Object)
-		w.Set("mode", mode)
-		w.Set("delegatesFocus", false)
-		w.Set("adoptedStyleSheets", vm.NewArray())
-		return w
+		if mode != "open" && mode != "closed" {
+			panic(vm.NewTypeError("attachShadow: mode must be \"open\" or \"closed\""))
+		}
+		return n.AttachShadow(mode, focus)
 	})
 	e.acc(el, "shadowRoot", func(n *dom.Node) any {
-		if r := e.shadows[n]; r != nil && e.shadowOpen[r] {
+		if r := n.Shadow(); r != nil && r.ShadowInfo().Mode == "open" {
 			return r
 		}
 		return nil
 	}, nil)
-	sr := e.protos["ShadowRoot"]
-	e.acc(sr, "host", func(n *dom.Node) any { return e.hosts[n] }, nil)
-	e.acc(sr, "activeElement", func(n *dom.Node) any { return nil }, nil)
-	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v sobek.Value) {
-		ctx := e.hosts[n]
-		if ctx == nil {
-			return
+	e.acc(el, "assignedSlot", func(n *dom.Node) any {
+		if s := dom.AssignedSlot(n); s != nil && dom.ShadowRootOf(s).ShadowInfo().Mode == "open" {
+			return s
 		}
-		f := e.d.dom.ParseFragment(ctx, v.String())
+		return nil
+	}, nil)
+	e.acc(el, "slot", func(n *dom.Node) any { return n.Attr("slot") }, func(n *dom.Node, v sobek.Value) {
+		n.SetAttr("slot", v.String())
+	})
+	if t := e.protos["Text"]; t != nil {
+		e.acc(t, "assignedSlot", func(n *dom.Node) any {
+			if s := dom.AssignedSlot(n); s != nil && dom.ShadowRootOf(s).ShadowInfo().Mode == "open" {
+				return s
+			}
+			return nil
+		}, nil)
+	}
+	// Slots.
+	flatten := func(c sobek.FunctionCall) bool {
+		if o, ok := c.Argument(0).(*sobek.Object); ok {
+			if f := o.Get("flatten"); f != nil {
+				return f.ToBoolean()
+			}
+		}
+		return false
+	}
+	assigned := func(n *dom.Node, c sobek.FunctionCall) []*dom.Node {
+		if !dom.IsSlot(n) {
+			return nil
+		}
+		if flatten(c) {
+			return dom.AssignedFlat(n)
+		}
+		return dom.Assigned(n)
+	}
+	e.method(el, "assignedNodes", func(n *dom.Node, c sobek.FunctionCall) any {
+		var out []any
+		for _, x := range assigned(n, c) {
+			out = append(out, e.wrap(x))
+		}
+		return vm.NewArray(out...)
+	})
+	e.method(el, "assignedElements", func(n *dom.Node, c sobek.FunctionCall) any {
+		var out []any
+		for _, x := range assigned(n, c) {
+			if x.Type == dom.ElementNode {
+				out = append(out, e.wrap(x))
+			}
+		}
+		return vm.NewArray(out...)
+	})
+	sr := e.protos["ShadowRoot"]
+	e.acc(sr, "host", func(n *dom.Node) any { return n.Host() }, nil)
+	e.acc(sr, "mode", func(n *dom.Node) any { return n.ShadowInfo().Mode }, nil)
+	e.acc(sr, "delegatesFocus", func(n *dom.Node) any { return n.ShadowInfo().DelegatesFocus }, nil)
+	e.acc(sr, "slotAssignment", func(n *dom.Node) any { return "named" }, nil)
+	e.acc(sr, "activeElement", func(n *dom.Node) any {
+		f := e.z.focusEl
+		if f == nil {
+			return nil
+		}
+		// The focused element, retargeted into this tree.
+		for x := f; x != nil; {
+			if dom.ShadowRootOf(x) == n {
+				return x
+			}
+			r := x.RootOf()
+			if !r.IsShadowRoot() {
+				return nil
+			}
+			x = r.Host()
+		}
+		return nil
+	}, nil)
+	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v sobek.Value) {
+		f := e.d.dom.ParseFragment(n.Host(), v.String())
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
@@ -453,13 +513,102 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 	})
 	e.method(sr, "getElementById", func(n *dom.Node, c sobek.FunctionCall) any {
 		id := c.Argument(0).String()
-		var found *dom.Node
-		n.Walk(func(x *dom.Node) bool {
-			if found == nil && x.Type == dom.ElementNode && x.ID() == id {
-				found = x
-			}
-			return found == nil
-		})
-		return found
+		return n.Find(func(x *dom.Node) bool { return x.ID() == id })
 	})
+	e.method(sr, "elementFromPoint", func(n *dom.Node, c sobek.FunctionCall) any {
+		z := e.z
+		z.scriptLayout()
+		if z.page == nil {
+			return nil
+		}
+		hit, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		x := element(hit)
+		if x == nil {
+			return nil
+		}
+		t := retarget(x, n)
+		if dom.ShadowRootOf(t) != n {
+			return nil
+		}
+		return t
+	})
+}
+
+// adopt sets a document's or shadow root's adoptedStyleSheets (their
+// texts), restyling with them.
+func (e *scriptEnv) adopt(owner *dom.Node, texts []string) {
+	switch {
+	case owner == nil:
+		return
+	case owner.Type == dom.DocumentNode:
+		e.d.dom.Adopted = texts
+	case owner.IsShadowRoot():
+		owner.ShadowInfo().Adopted = texts
+	default:
+		return
+	}
+	e.sheetsDirty, e.domDirty = true, true
+}
+
+// slotWatch notes the slots whose assigned nodes may have changed (a
+// host's child came or went, or its slot attribute or a slot's name
+// changed, or slots came or went); slotchange is fired for those that
+// did, after the task.
+func (e *scriptEnv) slotWatch(parent *dom.Node) {
+	if parent == nil || !e.wants("slotchange") {
+		return
+	}
+	root := parent.Shadow() // a host's child
+	if root == nil {
+		root = dom.ShadowRootOf(parent) // slots, in a shadow tree
+	}
+	if root == nil {
+		return
+	}
+	if e.slotRoots == nil {
+		e.slotRoots = map[*dom.Node]bool{}
+		e.post(e.slotChanges) // once this task's done
+	}
+	e.slotRoots[root] = true
+}
+
+// slotChanges fires slotchange at the slots whose assignees changed since
+// last time.
+func (e *scriptEnv) slotChanges() {
+	if len(e.slotRoots) == 0 {
+		return
+	}
+	roots := e.slotRoots
+	e.slotRoots = nil
+	if e.slotSeen == nil {
+		e.slotSeen = map[*dom.Node][]*dom.Node{}
+	}
+	var fire []*dom.Node
+	for r := range roots {
+		r.Walk(func(x *dom.Node) bool {
+			if dom.IsSlot(x) {
+				now := dom.Assigned(x)
+				if !sameNodes(now, e.slotSeen[x]) {
+					e.slotSeen[x] = now
+					fire = append(fire, x)
+				}
+			}
+			return true
+		})
+	}
+	for _, s := range fire {
+		e.fire(s, newEvent("slotchange", true, false))
+	}
+}
+
+func sameNodes(a, b []*dom.Node) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
