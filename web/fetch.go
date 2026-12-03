@@ -71,6 +71,10 @@ type NetFetcher struct {
 	Cookies   *CookieJar   // nil: no cookies
 	Cache     *HTTPCache   // nil: nothing kept
 	PerHost   int          // 0: 6
+	// Languages are the user's, most preferred first (BCP 47: "en-CA"),
+	// for Accept-Language, navigator.languages and Intl's default
+	// locale; nil: from the environment (DefaultLanguages).
+	Languages []string
 
 	mu    sync.Mutex
 	hosts map[string]chan struct{}
@@ -172,7 +176,7 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 	}
 	if req.Header.Get("Accept-Language") == "" {
-		req.Header.Set("Accept-Language", "en;q=0.9")
+		req.Header.Set("Accept-Language", acceptLanguage(f.languages()))
 	}
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	if r.Referrer != nil && r.Referrer.Scheme == r.URL.Scheme {

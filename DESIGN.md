@@ -632,7 +632,14 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         (composedPath() hides closed trees); slotchange fires.
                         Inline <svg> draws through the SVG renderer as an image (its
                         attributes and own <style>, currentColor from its color). DOM errors are DOMExceptions; unhandled rejections
-                        are logged. Intl is JS over a Go time-zone helper, en-US only.
+                        are logged. Intl is JS over locale data
+                        that web/cmd/intlgen reads out of Chrome's Intl (ICU's CLDR:
+                        symbols, patterns, names; 47 locales, 460KB gzipped, a
+                        section parsed when first used), Go's zone database,
+                        x/text collation and UAX #29 segmenting; the default locale
+                        is the user's ($LANG, or NetFetcher.Languages), as are
+                        navigator.languages and Accept-Language. TestIntlChrome
+                        compares 9,000 cases with Chrome's results.
                         The prelude fills sobek's gaps (WeakRef holds on;
                         FinalizationRegistry never calls back; Array.fromAsync;
                         structuredClone through JSON) and has it compile "." under the

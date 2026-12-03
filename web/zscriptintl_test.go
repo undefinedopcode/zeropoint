@@ -1,6 +1,12 @@
 package web
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+)
 
 func TestIntl(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
@@ -58,5 +64,79 @@ func TestIntl(t *testing.T) {
 		if got := eval(t, z, c.src); got != c.want {
 			t.Errorf("%s\n got %q\nwant %q", c.src, got, c.want)
 		}
+	}
+}
+
+// TestIntlChrome compares Intl with Chrome's, for the cases in
+// cmd/intlgen/cases.js in a dozen locales (testdata/intl/chrome.json,
+// made by intlgen -cases).
+func TestIntlChrome(t *testing.T) {
+	b, err := os.ReadFile("testdata/intl/chrome.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Locale, Expr, Want string }
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	have := map[string]bool{}
+	for _, l := range intlLocales() {
+		have[l] = true
+	}
+	failed, near, n := map[string]int{}, map[string]int{}, map[string]int{}
+	for _, c := range cases {
+		if _, ok := intlKnown[c.Locale+" "+c.Expr]; ok {
+			continue
+		}
+		src := `(function (L) { try { return String(` + c.Expr + `); } catch (e) { return "throws " + e.name; } })(` + strconv.Quote(c.Locale) + `)`
+		got := eval(t, z, src)
+		if !have[c.Locale] {
+			// Formatted with another locale's data: mostly the same.
+			n[c.Locale]++
+			if got != c.Want {
+				near[c.Locale]++
+			}
+			continue
+		}
+		if got != c.Want {
+			failed[c.Locale]++
+			t.Errorf("%s: %s\n got %q\nwant %q", c.Locale, c.Expr, got, c.Want)
+		}
+	}
+	if len(failed) > 0 {
+		t.Logf("failures by locale: %v (of %d cases)", failed, len(cases))
+	}
+	for l, k := range n {
+		t.Logf("%s (another's data): %d of %d differ", l, near[l], k)
+	}
+}
+
+// intlKnown are cases where we differ from Chrome, and why.
+var intlKnown = map[string]string{
+	"nb-NO new Intl.NumberFormat(L).resolvedOptions().locale": "Chrome says nb: ICU's nb-NO is an alias",
+}
+
+func TestLanguagesFromEnv(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{}, "en-US"},
+		{map[string]string{"LANG": "C.UTF-8"}, "en-US"},
+		{map[string]string{"LANG": "en_CA.UTF-8"}, "en-CA"},
+		{map[string]string{"LANG": "de_DE.UTF-8", "LC_MESSAGES": "fr_FR.UTF-8"}, "fr-FR"},
+		{map[string]string{"LANG": "de_DE.UTF-8", "LC_ALL": "ja_JP.UTF-8", "LC_MESSAGES": "fr_FR"}, "ja-JP"},
+		{map[string]string{"LANG": "pt_BR.UTF-8", "LANGUAGE": "pt_BR:pt:en"}, "pt-BR pt en"},
+		{map[string]string{"LANGUAGE": "fr"}, "en-US"},
+		{map[string]string{"LANG": "sr_RS@latin"}, "sr-Latn-RS"},
+	} {
+		got := strings.Join(envLanguages(func(k string) string { return c.env[k] }), " ")
+		if got != c.want {
+			t.Errorf("%v: got %q, want %q", c.env, got, c.want)
+		}
+	}
+	if got := acceptLanguage([]string{"en-CA", "fr-CA"}); got != "en-CA,en;q=0.9,fr-CA;q=0.8,fr;q=0.7" {
+		t.Errorf("Accept-Language %q", got)
 	}
 }
