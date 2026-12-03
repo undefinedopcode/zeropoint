@@ -691,6 +691,8 @@ func (n *Node) SetData(s string) {
 			p.changed(false) // :empty, and its text's layout
 		}
 		p.MarkLayout()
+		n.Dirty |= LayoutDirty // the text itself changed
+		p.Dirty |= ChildLayoutDirty
 	}
 }
 
@@ -763,6 +765,10 @@ func (n *Node) RemoveChild(c *Node) {
 	}
 }
 
+// Shapes says whether an attribute's change may change boxes (beyond
+// their style).
+func Shapes(name string) bool { return shapes(name) }
+
 // shapes says whether an attribute's change may change boxes (beyond
 // their style): not class, style, id and the like.
 func shapes(name string) bool {
@@ -793,5 +799,38 @@ func (n *Node) ClearDirty(mask Dirty) {
 	n.Walk(func(x *Node) bool {
 		x.Dirty &^= mask
 		return true
+	})
+}
+
+// LayoutChanged are the nodes marked LayoutDirty in and under n (shadow
+// trees too) since ClearLayout, following the ChildLayoutDirty marks; ok
+// is false when there are more than limit.
+func (n *Node) LayoutChanged(limit int) (out []*Node, ok bool) {
+	ok = true
+	n.WalkShadow(func(x *Node) bool {
+		if !ok || x.Dirty&(LayoutDirty|ChildLayoutDirty) == 0 {
+			return false
+		}
+		if x.Dirty&LayoutDirty != 0 {
+			if out = append(out, x); len(out) > limit {
+				ok = false
+				return false
+			}
+		}
+		return x.Dirty&ChildLayoutDirty != 0
+	})
+	return out, ok
+}
+
+// ClearLayout clears the layout marks in and under n (once it's been laid
+// out), following the ChildLayoutDirty marks.
+func (n *Node) ClearLayout() {
+	n.WalkShadow(func(x *Node) bool {
+		if x.Dirty&(LayoutDirty|ChildLayoutDirty) == 0 {
+			return false
+		}
+		below := x.Dirty&ChildLayoutDirty != 0
+		x.Dirty &^= LayoutDirty | ChildLayoutDirty
+		return below
 	})
 }

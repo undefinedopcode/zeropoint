@@ -542,3 +542,57 @@ func TestScriptRangeAndMessages(t *testing.T) {
 		z.Settle(testText, 800, 600, 100*time.Millisecond)
 	}
 }
+
+// Geometry read while only absolutely positioned boxes changed (a chart
+// library measuring text off-screen) comes without laying the page out
+// again, and agrees with a full layout; an in-flow change lays it out.
+// offsetTop and offsetLeft are from the offsetParent's padding edge.
+func TestScriptMeasureOutOfFlow(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:8px">
+<p id=before>Some text</p>
+<div id=rel style="position:relative; padding:5px; border:3px solid">
+ <div id=st>static</div><div id=ab style="position:absolute; top:10px; left:20px">abs</div>
+</div>
+<table><tr><td id=td><span id=sp style="display:inline-block">c</span></td></tr></table>`), "https://e.com/")
+	eval(t, z, `var ab, st, sp, rel, before; ["ab", "st", "sp", "rel", "before"].forEach(function (k) { window[k] = document.getElementById(k); }); 0`)
+	if got := eval(t, z, `[ab.offsetTop, ab.offsetLeft, st.offsetTop, st.offsetLeft, ab.offsetParent.id, sp.offsetParent.id].join()`); got != "10,20,5,5,rel,td" {
+		t.Errorf("offsets: %s", got)
+	}
+	p0 := z.page
+	const measure = `var ws = [];
+for (var i = 0; i < 20; i++) {
+  var m = document.createElement("div");
+  m.style.cssText = "position:absolute; top:-4000px; white-space:pre; font:12px sans-serif";
+  m.textContent = "x".repeat(i + 1);
+  document.body.appendChild(m);
+  ws.push(m.offsetWidth + "x" + m.offsetHeight + "@" + m.offsetLeft + "," + m.offsetTop);
+  if (i < 19) m.remove();
+}
+ws.join(" ")`
+	fast := eval(t, z, measure)
+	if z.page != p0 {
+		t.Error("measuring out of flow laid the page out")
+	}
+	ws := strings.Fields(fast)
+	if len(ws) != 20 || ws[0] == ws[19] || !strings.HasPrefix(ws[0], "6x14@8,") {
+		t.Fatalf("widths: %s", fast)
+	}
+	if got := eval(t, z, `rel.offsetTop + "," + ab.getBoundingClientRect().width`); z.page != p0 || got == "" {
+		t.Errorf("reading in flow laid out: %v", z.page != p0)
+	}
+	// The last box, kept, as a full layout has it.
+	last := ws[19]
+	z.Settle(testText, 800, 600, time.Second)
+	if z.page == p0 {
+		t.Fatal("no layout after the change")
+	}
+	if got := eval(t, z, `m.offsetWidth + "x" + m.offsetHeight + "@" + m.offsetLeft + "," + m.offsetTop`); got != last {
+		t.Errorf("measured %s, laid out %s", last, got)
+	}
+	// In flow: what follows moves.
+	if got := eval(t, z, `var y0 = rel.offsetTop; var d = document.createElement("div"); d.style.height = "50px";
+document.body.insertBefore(d, rel); var y1 = rel.offsetTop;
+before.textContent = "much longer text ".repeat(200); (y1 - y0) + "," + (rel.offsetTop > y1 + 20)`); got != "50,true" {
+		t.Errorf("in-flow changes: %s", got)
+	}
+}

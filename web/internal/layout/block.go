@@ -48,6 +48,7 @@ type Page struct {
 	Scroll map[*dom.Node][2]float32
 
 	ranges map[*Box][2]float32
+	boxes  map[*dom.Node]*Box // by element (BoxOf)
 
 	// Theme, if set, colours what the page leaves to the browser: the
 	// canvas, when nothing gives it a colour, and text in the browser's

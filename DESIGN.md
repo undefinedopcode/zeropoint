@@ -614,7 +614,9 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         and requestAnimationFrame on the frame clock, fetch and XHR
                         through the Fetcher (CORS, no files), localStorage per origin,
                         document.cookie; tasks run on the UI thread with 8ms a frame and
-                        500ms a task at most (5s for a script's or module's top level).
+                        3s a task at most (5s for a script's or module's top level);
+                        geometry read while only out-of-flow boxes changed lays out just
+                        those (a chart's text measured off-screen), not the page.
                         Modules: graphs fetched whole off the UI thread (CORS, JS MIME
                         types) and linked there, import maps, dynamic import(),
                         import.meta, defer/async/nomodule. Custom elements: define,

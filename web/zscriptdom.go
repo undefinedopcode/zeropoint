@@ -982,10 +982,8 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		return sobek.Undefined()
 	})
 	e.acc(html, "offsetParent", func(n *dom.Node) any {
-		for p := n.Parent; p != nil && p.Type == dom.ElementNode; p = p.Parent {
-			if c := style.Of(p); c != nil && c.Position != "static" || p.Is(atom.Body) {
-				return p
-			}
+		if p := offsetParent(n); p != nil {
+			return p
 		}
 		return nil
 	}, nil)
@@ -1367,3 +1365,25 @@ func (cs *computedStyle) Set(string, sobek.Value) bool { return false }
 func (cs *computedStyle) Has(string) bool              { return true }
 func (cs *computedStyle) Delete(string) bool           { return false }
 func (cs *computedStyle) Keys() []string               { return nil }
+
+// offsetParent is n's offsetParent: the nearest positioned ancestor, or
+// table cell or table when n's not positioned, or body; nil for a fixed
+// element (or one out of the tree).
+func offsetParent(n *dom.Node) *dom.Node {
+	if c := style.Of(n); c != nil && c.Position == "fixed" {
+		return nil
+	}
+	static := true
+	if c := style.Of(n); c != nil && c.Position != "static" {
+		static = false
+	}
+	for p := n.Parent; p != nil && p.Type == dom.ElementNode; p = p.Parent {
+		if c := style.Of(p); c != nil && c.Position != "static" || p.Is(atom.Body) {
+			return p
+		}
+		if static && (p.Is(atom.Td) || p.Is(atom.Th) || p.Is(atom.Table)) {
+			return p
+		}
+	}
+	return nil
+}

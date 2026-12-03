@@ -113,12 +113,14 @@ func (e *scriptEnv) setupCustomElements() {
 
 	d := e.d.dom
 	d.Inserted = func(n *dom.Node) {
+		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
 		if len(r.defs) > 0 && e.connected(n) {
 			e.connectAll(n)
 		}
 	}
 	d.Removed = func(n, from *dom.Node) {
+		e.flowNote(from, n)
 		e.slotWatch(from)
 		if len(r.defs) > 0 && e.connected(from) {
 			e.walkShadow(n, func(x *dom.Node) bool {
@@ -132,6 +134,9 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if dom.Shapes(name) {
+			e.flowNote(n, nil)
+		}
 		if name == "slot" || name == "name" && n.Tag == "slot" {
 			e.slotWatch(n.Parent)
 		}

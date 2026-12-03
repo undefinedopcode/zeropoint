@@ -37,7 +37,7 @@ import (
 // run before it's stopped.
 var (
 	scriptFrameBudget = 8 * time.Millisecond
-	scriptTaskLimit   = 500 * time.Millisecond
+	scriptTaskLimit   = 3 * time.Second
 	scriptRunLimit    = 5 * time.Second // a script's or module's top level
 )
 
@@ -53,6 +53,14 @@ type scriptEnv struct {
 	// waiting is >0 while a script waits on the network (a synchronous
 	// XHR): the task's time limit waits too.
 	waiting atomic.Int32
+	// measure is what geometry queries worked out without a layout, for
+	// the tree's current version (measured).
+	measure *measurement
+	// flow are the children put in or taken out of each element since the
+	// page was last laid out (a nil child: an attribute that changes its
+	// box); flowOver says there were too many to keep.
+	flow     map[*dom.Node][]*dom.Node
+	flowOver bool
 
 	ctx    context.Context
 	cancel context.CancelFunc

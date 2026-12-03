@@ -490,21 +490,12 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	d.styler.Compute(d.dom)
 	z.motionStyled(d)
 	_, z.moving = z.motionTick(d)
-	base := d.base
-	root := layout.Build(d.dom, func(s string) string {
-		if base == nil {
-			return s
-		}
-		if r, err := base.Parse(s); err == nil {
-			return r.String()
-		}
-		return s
-	})
-	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks}
-	if d.fonts != nil {
-		l.WebFont = d.fonts.webFont
+	root := layout.Build(d.dom, d.resolveSrc)
+	z.page = z.newLayout(d, ts).Run(root, w, h)
+	d.dom.Root.ClearLayout() // laid out: changes from here on are new
+	if e := z.scriptsOn(); e != nil && e.d == d {
+		e.flow, e.flowOver, e.measure = nil, false, nil
 	}
-	z.page = l.Run(root, w, h)
 	if !d.partial {
 		z.startFonts(d)
 	}
@@ -908,3 +899,23 @@ func (z *Zero) Painted() int64 { return z.paints }
 
 // PaintTime is how long the page's paints have taken in all.
 func (z *Zero) PaintTime() time.Duration { return z.paintTime }
+
+// resolveSrc makes an image's src absolute, against the document's base.
+func (d *zeroDoc) resolveSrc(s string) string {
+	if d.base == nil {
+		return s
+	}
+	if r, err := d.base.Parse(s); err == nil {
+		return r.String()
+	}
+	return s
+}
+
+// newLayout is a layout of d's boxes with ts.
+func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
+	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks}
+	if d.fonts != nil {
+		l.WebFont = d.fonts.webFont
+	}
+	return l
+}

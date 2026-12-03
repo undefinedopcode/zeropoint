@@ -3,8 +3,11 @@ package web
 import (
 	"encoding/base64"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"html"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -41,6 +44,9 @@ func (e *scriptEnv) templateContent(n *dom.Node) *dom.Node {
 // script changed it).
 func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
 	z := e.z
+	if r, ok, done := e.measured(n); done {
+		return r, ok
+	}
 	z.scriptLayout()
 	if z.page == nil {
 		return [4]float32{}, false
@@ -92,8 +98,25 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	}
 	dim(html, "offsetWidth", func(_ *dom.Node, r [4]float32) float32 { return r[2] })
 	dim(html, "offsetHeight", func(_ *dom.Node, r [4]float32) float32 { return r[3] })
-	dim(html, "offsetLeft", func(_ *dom.Node, r [4]float32) float32 { return r[0] })
-	dim(html, "offsetTop", func(_ *dom.Node, r [4]float32) float32 { return r[1] })
+	// offsetLeft and offsetTop are from the offsetParent's padding edge
+	// (the page's, when that's body or there's none).
+	offset := func(n *dom.Node, r [4]float32, i int) float32 {
+		p := offsetParent(n)
+		if p == nil || p.Is(atom.Body) {
+			return r[i]
+		}
+		pr, ok := e.rect(p)
+		if !ok {
+			return r[i]
+		}
+		border := float32(0)
+		if c := style.Of(p); c != nil {
+			border = c.Border[3-3*i].Width // left (i 0) or top (i 1)
+		}
+		return r[i] - pr[i] - border
+	}
+	dim(html, "offsetLeft", func(n *dom.Node, r [4]float32) float32 { return offset(n, r, 0) })
+	dim(html, "offsetTop", func(n *dom.Node, r [4]float32) float32 { return offset(n, r, 1) })
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
 			return z.viewW
@@ -1180,4 +1203,153 @@ func (e *scriptEnv) cloneHost(o *sobek.Object) (sobek.Value, bool, error) {
 		return nil, false, err
 	}
 	return b, true, nil
+}
+
+// measured answers a geometry query without laying the page out again
+// when every change since the last layout is inside absolutely
+// positioned boxes, which nothing outside them depends on, or adds or
+// takes away such boxes: for n in one, from laying that box out on its
+// own; for n outside them, from the last layout. Chart libraries measure
+// text so, in a box off-screen, once per label: laying a big page out
+// for each took seconds. done is false when it can't (the page must be
+// laid out).
+func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
+	z := e.z
+	d := z.cur
+	if z.page == nil || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver ||
+		z.laidW != z.viewW || z.laidH != z.viewH || z.laidImg != z.lastImg {
+		return
+	}
+	if !e.domDirty && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
+		return // laid out already
+	}
+	z.scriptStyled()
+	if m := e.measure; m != nil && m.version == d.dom.Version && m.page == z.page {
+		return m.answer(z, n)
+	}
+	changed, fits := d.dom.Root.LayoutChanged(256)
+	if !fits || len(changed) == 0 {
+		return
+	}
+	m := &measurement{version: d.dom.Version, page: z.page, boxes: map[*dom.Node]map[*dom.Node][4]float32{}}
+	for _, c := range changed {
+		if a := absElement(c); a != nil {
+			m.boxes[a] = nil
+		} else if !e.unmoved(c) {
+			return
+		}
+	}
+	e.measure = m
+	return m.answer(z, n)
+}
+
+// unmoved says whether element n, marked for layout but not in an
+// absolutely positioned box, lays out as it did: its style is as it was,
+// with no generated boxes, no attribute that shapes its box changed, and
+// the children put in or taken out are out of flow (or weren't laid out).
+func (e *scriptEnv) unmoved(n *dom.Node) bool {
+	pg := e.z.page
+	c := style.Of(n)
+	if n.Type != dom.ElementNode || c == nil || c.Before != nil || c.After != nil || c.Marker != nil {
+		return false
+	}
+	b := pg.BoxOf(n)
+	if b == nil || b.Generated() || !reflect.DeepEqual(b.Style, c.Style) {
+		return false
+	}
+	for _, k := range e.flow[n] {
+		switch {
+		case k == nil:
+			return false // a shaping attribute
+		case k.Parent == n: // put in (and still there)
+			if absElement(k) != k {
+				return false
+			}
+			if old := pg.BoxOf(k); old != nil && !old.Out() {
+				return false
+			}
+		default: // taken out (or moved): laid out in flow here?
+			if old := pg.BoxOf(k); old != nil && !old.Out() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// flowNote records a change to p's children (k put in or taken out), or
+// to an attribute shaping its box (k nil), for measured.
+func (e *scriptEnv) flowNote(p, k *dom.Node) {
+	if p == nil || e.flowOver {
+		return
+	}
+	if e.flow == nil {
+		e.flow = map[*dom.Node][]*dom.Node{}
+	}
+	if len(e.flow[p]) >= 64 || len(e.flow) >= 256 {
+		e.flowOver = true
+		return
+	}
+	e.flow[p] = append(e.flow[p], k)
+}
+
+// measurement is what measured worked out for a version of the tree.
+type measurement struct {
+	version uint64
+	page    *layout.Page
+	// boxes are the absolutely positioned elements changed, with their
+	// rectangles once laid out (nil until asked).
+	boxes  map[*dom.Node]map[*dom.Node][4]float32
+	failed bool
+}
+
+func (m *measurement) answer(z *Zero, n *dom.Node) (r [4]float32, ok, done bool) {
+	if m.failed {
+		return
+	}
+	// The outermost changed box n is in: one inside it moves with it.
+	var top, at *dom.Node
+	for x := n; x != nil; x = x.Parent {
+		top = x
+		if _, in := m.boxes[x]; in {
+			at = x
+		}
+	}
+	if x := at; x != nil {
+		rects := m.boxes[x]
+		if rects == nil {
+			var laid bool
+			rects, laid = z.newLayout(z.cur, z.viewTS).Measure(z.page, x, z.cur.resolveSrc)
+			if !laid {
+				m.failed = true
+				return
+			}
+			m.boxes[x] = rects
+		}
+		r, ok = rects[n]
+		return r, ok, true
+	}
+	if top != z.cur.dom.Root {
+		return // not in the document (or in a shadow tree)
+	}
+	// Outside them: as the last layout had it.
+	if z.rects == nil || z.rectsOf != z.page {
+		z.rects, z.rectsOf = z.page.Rects(), z.page
+	}
+	r, ok = z.rects[n]
+	return r, ok, true
+}
+
+// absElement is the absolutely (or fixed) positioned element n is in (or
+// is), or nil.
+func absElement(n *dom.Node) *dom.Node {
+	for x := n; x != nil; x = x.Parent {
+		if x.Type != dom.ElementNode {
+			continue
+		}
+		if c := style.Of(x); c != nil && c.Display.Kind != style.DisplayNone && (c.Position == "absolute" || c.Position == "fixed") {
+			return x
+		}
+	}
+	return nil
 }
