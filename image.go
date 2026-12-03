@@ -56,6 +56,28 @@ func (d *ImageData) SetRGBA(w, h int, pix []byte) {
 	d.src.Store(&render.ImageSource{ID: id, Version: version, W: w, H: h, Pix: pix})
 }
 
+// UpdateRGBA replaces the pixels with w×h premultiplied RGBA pix that
+// change often (a video, a web page): drawn without mipmaps, and, when
+// dirty isn't nil, uploaded only where dirty says they changed since the
+// last Set or Update. pix may be the same slice each time, changed in
+// place, if it's changed and drawn on the UI thread only.
+func (d *ImageData) UpdateRGBA(w, h int, pix []byte, dirty []image.Rectangle) {
+	id, version := uint64(0), uint64(1)
+	if old := d.src.Load(); old != nil {
+		id, version = old.ID, old.Version+1
+	} else {
+		id = imageIDs.Add(1)
+	}
+	var rs []render.Rect
+	if dirty != nil {
+		rs = make([]render.Rect, 0, len(dirty))
+		for _, r := range dirty {
+			rs = append(rs, render.Rect{X: float32(r.Min.X), Y: float32(r.Min.Y), W: float32(r.Dx()), H: float32(r.Dy())})
+		}
+	}
+	d.src.Store(&render.ImageSource{ID: id, Version: version, W: w, H: h, Pix: pix, Dirty: rs, Live: true})
+}
+
 // Pixels is the image's size and its pixels: premultiplied RGBA, rows
 // top first. Don't change them.
 func (d *ImageData) Pixels() (w, h int, pix []byte) {

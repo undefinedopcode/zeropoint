@@ -162,6 +162,18 @@ func (p *Painter) Icon(img *IconImage, x, y, size float32, c Color) {
 	p.c.text.DrawMask(p.l, img, px, py, n, n, func() []byte { return icon.Rasterize(ic, n, n) }, c.r(), p.op)
 }
 
+// Image draws img stretched over the rectangle x, y, w, h.
+func (p *Painter) Image(img *ImageData, x, y, w, h float32) {
+	if img == nil {
+		return
+	}
+	src := img.src.Load()
+	if src == nil {
+		return
+	}
+	p.l.AddImage(render.Image{Rect: p.rect(x, y, w, h), Src: src, Opacity: p.op})
+}
+
 // Clip runs f with drawing clipped to a rectangle with corner radius r.
 func (p *Painter) Clip(x, y, w, h, r float32, f func()) {
 	p.l.PushClip(render.Clip{Rect: p.rect(x, y, w, h), Radius: r * p.sc})

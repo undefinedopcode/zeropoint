@@ -156,6 +156,12 @@ type ImageSource struct {
 	Version uint64
 	W, H    int
 	Pix     []byte
+	// Dirty, if not nil, is the only part of Pix that changed since
+	// Version-1 (pixel rectangles), so a backend holding that version
+	// may upload just these.
+	Dirty []Rect
+	// Live: the pixels change often (a video, a web page): no mipmaps.
+	Live bool
 }
 
 // Image draws Src's pixels (the region SrcRect, in source pixels; empty
