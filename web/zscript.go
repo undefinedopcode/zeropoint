@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
@@ -8,22 +9,24 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
-// Scripts, on goja (pure Go; chosen over modernc's QuickJS for how cleanly
-// it binds Go objects: see the A8 card). A document gets a scriptEnv when
+// Scripts, on sobek (Grafana's fork of goja, pure Go, for its ES modules;
+// goja was chosen over modernc's QuickJS for how cleanly it binds Go
+// objects: see the A8 card). A document gets a scriptEnv when
 // it's shown whole; everything in it runs on the UI thread, from the
 // engine's layout, as tasks from a queue with a time budget per frame, so
 // a busy page can't hold the app up. Promise jobs (microtasks) run as
-// each task's call returns, as goja does. Network replies, timers and the
+// each task's call returns, as sobek does. Network replies, timers and the
 // like arrive from other goroutines by post.
 //
 // The scope is light scripting: menus, tabs, collapsing comments, simple
@@ -34,6 +37,7 @@ import (
 var (
 	scriptFrameBudget = 8 * time.Millisecond
 	scriptTaskLimit   = 500 * time.Millisecond
+	scriptRunLimit    = 5 * time.Second // a script's or module's top level
 )
 
 //go:embed zscript_prelude.js
@@ -43,7 +47,7 @@ var scriptPrelude string
 type scriptEnv struct {
 	z  *Zero
 	d  *zeroDoc
-	vm *goja.Runtime
+	vm *sobek.Runtime
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -53,13 +57,13 @@ type scriptEnv struct {
 	closed bool
 
 	// UI thread only.
-	nodeSym   *goja.Symbol
-	wrappers  map[*dom.Node]*goja.Object
-	protos    map[string]*goja.Object
-	window    *goja.Object
+	nodeSym   *sobek.Symbol
+	wrappers  map[*dom.Node]*sobek.Object
+	protos    map[string]*sobek.Object
+	window    *sobek.Object
 	listeners map[any]map[string][]*listener
-	handlers  map[any]map[string]goja.Value // onclick=… properties
-	types     map[string]int                // listeners by event type (to skip dispatching)
+	handlers  map[any]map[string]sobek.Value // onclick=… properties
+	types     map[string]int                 // listeners by event type (to skip dispatching)
 	timers    map[int]*jsTimer
 	timerID   int
 	rafs      []rafCall
@@ -78,6 +82,12 @@ type scriptEnv struct {
 	onGen                 uint64             // counts on<type> attributes set by scripts
 	clicking              map[*dom.Node]bool // click() running (no loops)
 	edited                map[*dom.Node]bool // text fields typed in since focused (change on blur)
+	mods                  *modLoader
+	ce                    *ceRegistry
+	unhandled             map[*sobek.Promise]bool // rejected, with nothing to catch it yet
+	shadows               map[*dom.Node]*dom.Node // host → its shadow root
+	hosts                 map[*dom.Node]*dom.Node // shadow root → its host
+	shadowOpen            map[*dom.Node]bool
 	storage               *webStorage
 	session               *webStorage
 	console               []string
@@ -85,15 +95,15 @@ type scriptEnv struct {
 }
 
 type listener struct {
-	fn      goja.Value // a function, or an object with handleEvent
+	fn      sobek.Value // a function, or an object with handleEvent
 	capture bool
 	once    bool
 	removed bool
 }
 
 type jsTimer struct {
-	fn       goja.Value
-	args     []goja.Value
+	fn       sobek.Value
+	args     []sobek.Value
 	interval time.Duration
 	repeat   bool
 	t        *time.Timer
@@ -103,7 +113,7 @@ type jsTimer struct {
 
 type rafCall struct {
 	id int
-	fn goja.Value
+	fn sobek.Value
 }
 
 // windowKey is the window as an event target.
@@ -113,16 +123,26 @@ type windowKey struct{}
 // then run in order as one task, then DOMContentLoaded and load.
 func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &scriptEnv{z: z, d: d, vm: goja.New(), ctx: ctx, cancel: cancel,
-		nodeSym: goja.NewSymbol("node"), wrappers: map[*dom.Node]*goja.Object{}, protos: map[string]*goja.Object{},
-		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]goja.Value{},
+	e := &scriptEnv{z: z, d: d, vm: sobek.New(), ctx: ctx, cancel: cancel,
+		nodeSym: sobek.NewSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
+		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]sobek.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
-		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}}
-	e.vm.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
+		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{},
+		shadows: map[*dom.Node]*dom.Node{}, hosts: map[*dom.Node]*dom.Node{}, shadowOpen: map[*dom.Node]bool{}}
+	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
 	e.storage = z.storageFor(d.url)
 	e.session = newWebStorage("")
 	e.shape = d.dom.Shape
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
+	e.mods = newModLoader(e)
+	e.unhandled = map[*sobek.Promise]bool{}
+	e.vm.SetPromiseRejectionTracker(func(p *sobek.Promise, op sobek.PromiseRejectionOperation) {
+		if op == sobek.PromiseRejectionReject {
+			e.unhandled[p] = true
+		} else {
+			delete(e.unhandled, p)
+		}
+	})
 	e.setup()
 	e.startScripts()
 	return e
@@ -141,6 +161,7 @@ func (e *scriptEnv) close() {
 		}
 	}
 	e.d.dom.Changed = nil
+	e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged = nil, nil, nil
 }
 
 // post queues a task, from any goroutine, and wakes the engine.
@@ -176,6 +197,7 @@ func (e *scriptEnv) pump(frame bool) {
 		e.queue = e.queue[1:]
 		e.mu.Unlock()
 		f()
+		e.rejections()
 	}
 	if frame && len(e.rafs) > 0 {
 		calls := e.rafs
@@ -183,12 +205,22 @@ func (e *scriptEnv) pump(frame bool) {
 		now := e.vm.ToValue(e.now())
 		for _, c := range calls {
 			if c.fn != nil {
-				e.call(c.fn, goja.Undefined(), now)
+				e.call(c.fn, sobek.Undefined(), now)
 			}
 		}
 	}
 	if e.pending() {
 		e.z.restyled() // the rest next frame
+	}
+}
+
+// rejections logs promises rejected with nothing to catch them, once a
+// task's over (as browsers' "Uncaught (in promise)").
+func (e *scriptEnv) rejections() {
+	for p := range e.unhandled {
+		delete(e.unhandled, p)
+		e.errors++
+		e.log("error", "Uncaught (in promise) "+promiseError(p).Error())
 	}
 }
 
@@ -198,16 +230,39 @@ func (e *scriptEnv) now() float64 {
 }
 
 // guard runs f, stopping it if it runs past the task limit, and logs what
-// it throws.
+// it throws (or that it was stopped).
 func (e *scriptEnv) guard(what string, f func() error) {
-	t := time.AfterFunc(scriptTaskLimit, func() { e.vm.Interrupt("the script ran too long") })
+	e.guardFor(scriptTaskLimit, what, f)
+}
+
+// guardFor is guard with a limit of its own: running a script or a
+// module's top level gets longer than a callback (big bundles take a
+// while, once).
+func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
+	var mu sync.Mutex
+	done, fired := false, false
+	t := time.AfterFunc(limit, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !done { // not once f's over: that would stop what runs next
+			fired = true
+			e.vm.Interrupt("the script ran too long")
+		}
+	})
 	err := f()
 	t.Stop()
+	mu.Lock()
+	done = true
 	e.vm.ClearInterrupt()
+	stopped := fired
+	mu.Unlock()
+	if err == nil && stopped {
+		err = fmt.Errorf("the script ran too long (stopped after %v)", limit)
+	}
 	if err != nil {
 		e.errors++
 		msg := err.Error()
-		if ex, ok := err.(*goja.Exception); ok {
+		if ex, ok := err.(*sobek.Exception); ok {
 			msg = ex.String()
 		}
 		e.log("error", what+": "+msg)
@@ -215,32 +270,32 @@ func (e *scriptEnv) guard(what string, f func() error) {
 }
 
 // call calls a JS function (or an object's handleEvent) safely.
-func (e *scriptEnv) call(fn goja.Value, this goja.Value, args ...goja.Value) goja.Value {
-	var out goja.Value
-	f, ok := goja.AssertFunction(fn)
+func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) sobek.Value {
+	var out sobek.Value
+	f, ok := sobek.AssertFunction(fn)
 	if !ok {
-		if o, isObj := fn.(*goja.Object); isObj {
-			if h, ok2 := goja.AssertFunction(o.Get("handleEvent")); ok2 {
+		if o, isObj := fn.(*sobek.Object); isObj {
+			if h, ok2 := sobek.AssertFunction(o.Get("handleEvent")); ok2 {
 				f, this, ok = h, o, true
 			}
 		}
 	}
 	if !ok {
-		return goja.Undefined()
+		return sobek.Undefined()
 	}
 	e.guard("a callback", func() (err error) {
 		out, err = f(this, args...)
 		return
 	})
 	if out == nil {
-		out = goja.Undefined()
+		out = sobek.Undefined()
 	}
 	return out
 }
 
 // run runs a script's source.
 func (e *scriptEnv) run(name, src string) {
-	e.guard(name, func() error {
+	e.guardFor(scriptRunLimit, name, func() error {
 		_, err := e.vm.RunScript(name, src)
 		return err
 	})
@@ -285,20 +340,46 @@ type scriptSource struct {
 	url  string
 	done chan struct{}
 	err  error
+	// module: the module's URL (its key, inline) once fetched; later says
+	// it runs after the page's other scripts (deferred, or a module).
+	module bool
+	modURL string
+	later  bool
 }
 
-// runnable says whether a <script> is classic JavaScript to run.
-func runnable(n *dom.Node) bool {
+// Kinds of <script>.
+const (
+	scriptNone = iota
+	scriptClassic
+	scriptModule
+	scriptImportMap
+)
+
+// scriptKind says what a <script> is to the engine.
+func scriptKind(n *dom.Node) int {
 	if !n.Is(atom.Script) {
-		return false
+		return scriptNone
 	}
 	t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
 	switch t {
 	case "", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript",
 		"application/x-javascript", "text/jscript":
-		return true
+		if n.HasAttr("nomodule") {
+			return scriptNone // for browsers without modules
+		}
+		return scriptClassic
+	case "module":
+		return scriptModule
+	case "importmap":
+		return scriptImportMap
 	}
-	return false // modules, JSON, templates…
+	return scriptNone // JSON, templates…
+}
+
+// runnable says whether a <script> is one to run.
+func runnable(n *dom.Node) bool {
+	k := scriptKind(n)
+	return k == scriptClassic || k == scriptModule
 }
 
 // startScripts fetches the page's scripts at once, then runs them in order
@@ -309,11 +390,27 @@ func (e *scriptEnv) startScripts() {
 		if n.Is(atom.Template) {
 			return false
 		}
-		if runnable(n) {
+		switch scriptKind(n) {
+		case scriptImportMap:
+			e.ran[n] = true
+			if err := e.mods.addImportMap(n.TextContent(), e.resolve("")); err != nil {
+				e.log("error", "import map: "+err.Error())
+			}
+		case scriptModule:
+			s := &scriptSource{n: n, module: true, later: true, done: make(chan struct{})}
+			if src := strings.TrimSpace(n.Attr("src")); src != "" {
+				s.url = e.resolve(src)
+			} else {
+				s.src = n.TextContent()
+			}
+			go e.fetchModule(s)
+			list = append(list, s)
+		case scriptClassic:
 			s := &scriptSource{n: n}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 				s.done = make(chan struct{})
+				s.later = n.HasAttr("defer") || n.HasAttr("async")
 				go e.fetchScript(s)
 			} else {
 				s.src = n.TextContent()
@@ -322,6 +419,8 @@ func (e *scriptEnv) startScripts() {
 		}
 		return true
 	})
+	// The parser's scripts, then deferred ones and modules, each in order.
+	sort.SliceStable(list, func(i, j int) bool { return !list[i].later && list[j].later })
 	go func() {
 		for _, s := range list {
 			if s.done != nil {
@@ -342,8 +441,15 @@ func (e *scriptEnv) startScripts() {
 				}
 				e.ran[s.n] = true
 				if s.err != nil {
-					e.log("error", "can't load "+s.url+": "+s.err.Error())
+					e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
 					e.fireOn(s.n, "error", false)
+					continue
+				}
+				if s.module {
+					e.mods.run(s.modURL)
+					if s.url != "" {
+						e.fireOn(s.n, "load", false)
+					}
 					continue
 				}
 				e.running = s.n
@@ -393,14 +499,73 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 	s.src, s.err = string(b), err
 }
 
+// fetchModule fetches a module script's graph.
+func (e *scriptEnv) fetchModule(s *scriptSource) {
+	defer close(s.done)
+	o := e.mods.cors(s.n)
+	if s.url != "" {
+		s.modURL = s.url
+		s.err = e.mods.graph(s.url, o)
+		return
+	}
+	s.modURL, s.err = e.mods.inline(s.src, o)
+}
+
 // inserted runs a <script> a script put in the document (not one from
-// innerHTML, which never runs).
+// innerHTML, which never runs), and fetches a style sheet's it links,
+// telling the <link> (load or error) when it's come: loaders wait for
+// that.
 func (e *scriptEnv) inserted(n *dom.Node) {
 	n.Walk(func(x *dom.Node) bool {
+		if x.Is(atom.Link) && x.Connected() && !e.ran[x] {
+			rels := strings.Fields(strings.ToLower(x.Attr("rel")))
+			if href := strings.TrimSpace(x.Attr("href")); has(rels, "stylesheet") && href != "" && e.d.sheets != nil {
+				e.ran[x] = true
+				f := e.d.sheets.start(e.resolve(href))
+				go func() {
+					select {
+					case <-f.done:
+					case <-e.ctx.Done():
+						return
+					}
+					e.post(func() {
+						if f.err != nil {
+							e.fireOn(x, "error", false)
+						} else {
+							e.fireOn(x, "load", false)
+						}
+					})
+				}()
+			}
+			return true
+		}
 		if !runnable(x) || e.ran[x] || !x.Connected() {
 			return true
 		}
 		e.ran[x] = true
+		if scriptKind(x) == scriptModule {
+			s := &scriptSource{n: x, module: true, done: make(chan struct{})}
+			if src := strings.TrimSpace(x.Attr("src")); src != "" {
+				s.url = e.resolve(src)
+			} else {
+				s.src = x.TextContent()
+			}
+			go func() {
+				e.fetchModule(s)
+				e.post(func() {
+					if s.err != nil {
+						e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
+						e.fireOn(x, "error", false)
+						return
+					}
+					e.mods.run(s.modURL)
+					if s.url != "" {
+						e.fireOn(x, "load", false)
+					}
+				})
+			}()
+			return true
+		}
 		if src := strings.TrimSpace(x.Attr("src")); src != "" {
 			s := &scriptSource{n: x, url: e.resolve(src), done: make(chan struct{})}
 			go func() {
@@ -444,7 +609,7 @@ func (e *scriptEnv) resolve(s string) string {
 
 // ------------------------------------------------------------- timers --
 
-func (e *scriptEnv) setTimer(fn goja.Value, ms float64, args []goja.Value, repeat bool) int {
+func (e *scriptEnv) setTimer(fn sobek.Value, ms float64, args []sobek.Value, repeat bool) int {
 	e.timerID++
 	id := e.timerID
 	d := time.Duration(max(ms, 0) * float64(time.Millisecond))
@@ -471,7 +636,7 @@ func (e *scriptEnv) arm(id int, t *jsTimer) {
 			if s, ok := t.fn.Export().(string); ok {
 				e.run("a timer", s)
 			} else {
-				e.call(t.fn, goja.Undefined(), t.args...)
+				e.call(t.fn, sobek.Undefined(), t.args...)
 			}
 			if t.repeat && !t.gone {
 				e.arm(id, t)

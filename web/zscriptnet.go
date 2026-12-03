@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 )
 
 // The network as scripts have it: fetch and XMLHttpRequest (the prelude
@@ -93,7 +93,7 @@ func (e *scriptEnv) setupNet() {
 	host := vm.NewObject()
 	// request(req, body, done): done(error, reply, ArrayBuffer) later, as
 	// a task.
-	host.Set("request", func(c goja.FunctionCall) goja.Value {
+	host.Set("request", func(c sobek.FunctionCall) sobek.Value {
 		var req hostRequest
 		if err := vm.ExportTo(c.Argument(0), &req); err != nil {
 			panic(vm.NewTypeError("bad request"))
@@ -102,7 +102,7 @@ func (e *scriptEnv) setupNet() {
 		switch b := c.Argument(1).Export().(type) {
 		case string:
 			body = []byte(b)
-		case goja.ArrayBuffer:
+		case sobek.ArrayBuffer:
 			body = append([]byte(nil), b.Bytes()...)
 		case []byte:
 			body = append([]byte(nil), b...)
@@ -112,18 +112,18 @@ func (e *scriptEnv) setupNet() {
 			reply, data, err := e.request(req, body)
 			e.post(func() {
 				if err != nil {
-					e.call(done, goja.Undefined(), vm.ToValue(err.Error()), goja.Null(), goja.Null())
+					e.call(done, sobek.Undefined(), vm.ToValue(err.Error()), sobek.Null(), sobek.Null())
 					return
 				}
-				e.call(done, goja.Undefined(), goja.Null(), vm.ToValue(reply), vm.ToValue(vm.NewArrayBuffer(data)))
+				e.call(done, sobek.Undefined(), sobek.Null(), vm.ToValue(reply), vm.ToValue(vm.NewArrayBuffer(data)))
 			})
 		}()
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	host.Set("utf8", func(c goja.FunctionCall) goja.Value {
+	host.Set("utf8", func(c sobek.FunctionCall) sobek.Value {
 		var b []byte
 		switch x := c.Argument(0).Export().(type) {
-		case goja.ArrayBuffer:
+		case sobek.ArrayBuffer:
 			b = x.Bytes()
 		case []byte:
 			b = x
@@ -135,7 +135,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		return vm.ToValue(string(b))
 	})
-	host.Set("encode", func(s string) goja.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
+	host.Set("encode", func(s string) sobek.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
 	host.Set("resolve", func(s string) string { return e.resolve(s) })
 	host.Set("origin", origin(e.d.url))
 	vm.GlobalObject().Set("__host", host)
@@ -501,35 +501,35 @@ type storageObject struct {
 	s *webStorage
 }
 
-func (o *storageObject) Get(k string) goja.Value {
+func (o *storageObject) Get(k string) sobek.Value {
 	vm := o.e.vm
 	s := o.s
 	switch k {
 	case "getItem":
-		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			if v, ok := s.get(c.Argument(0).String()); ok {
 				return vm.ToValue(v)
 			}
-			return goja.Null()
+			return sobek.Null()
 		})
 	case "setItem":
-		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			if !s.set(c.Argument(0).String(), c.Argument(1).String()) {
-				panic(vm.NewGoError(&domError{"QuotaExceededError", "the quota has been exceeded"}))
+				panic(o.e.domErr("QuotaExceededError", "the quota has been exceeded"))
 			}
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	case "removeItem":
-		return vm.ToValue(func(c goja.FunctionCall) goja.Value { s.remove(c.Argument(0).String()); return goja.Undefined() })
+		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value { s.remove(c.Argument(0).String()); return sobek.Undefined() })
 	case "clear":
-		return vm.ToValue(func(goja.FunctionCall) goja.Value { s.clear(); return goja.Undefined() })
+		return vm.ToValue(func(sobek.FunctionCall) sobek.Value { s.clear(); return sobek.Undefined() })
 	case "key":
-		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			ks := s.keys()
 			if i := int(c.Argument(0).ToInteger()); i >= 0 && i < len(ks) {
 				return vm.ToValue(ks[i])
 			}
-			return goja.Null()
+			return sobek.Null()
 		})
 	case "length":
 		return vm.ToValue(len(s.keys()))
@@ -542,7 +542,7 @@ func (o *storageObject) Get(k string) goja.Value {
 	return nil
 }
 
-func (o *storageObject) Set(k string, v goja.Value) bool {
+func (o *storageObject) Set(k string, v sobek.Value) bool {
 	return o.s.set(k, v.String())
 }
 func (o *storageObject) Has(k string) bool    { _, ok := o.s.get(k); return ok }

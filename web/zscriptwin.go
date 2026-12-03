@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 	"golang.org/x/net/html/atom"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -32,32 +32,37 @@ func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
 	return r, ok
 }
 
-func (e *scriptEnv) domRect(x, y, w, h float32) *goja.Object {
+func (e *scriptEnv) domRect(x, y, w, h float32) *sobek.Object {
 	o := e.vm.NewObject()
 	for k, v := range map[string]float32{"x": x, "y": y, "width": w, "height": h, "left": x, "top": y,
 		"right": x + w, "bottom": y + h} {
 		o.Set(k, v)
 	}
-	o.Set("toJSON", func() goja.Value { return o })
+	o.Set("toJSON", func() sobek.Value { return o })
 	return o
 }
 
-func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
+func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	z := e.z
 	sy := func() float32 { return z.scrollY }
-	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, _ := e.rect(n)
 		return e.domRect(r[0], r[1]-sy(), r[2], r[3])
 	})
-	e.method(el, "getClientRects", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(el, "getClientRects", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, ok := e.rect(n)
 		if !ok {
 			return e.vm.NewArray()
 		}
 		return e.vm.NewArray(e.domRect(r[0], r[1]-sy(), r[2], r[3]))
 	})
-	dim := func(o *goja.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
+	dim := func(o *sobek.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
 		e.acc(o, name, func(n *dom.Node) any {
+			// The root's client size is the viewport's: no layout needed
+			// (pages read it often, mid-change).
+			if n.Is(atom.Html) && (name == "clientWidth" || name == "clientHeight") {
+				return int(f(n, [4]float32{}) + 0.5)
+			}
 			r, ok := e.rect(n)
 			if !ok {
 				return 0
@@ -71,13 +76,13 @@ func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
 	dim(html, "offsetTop", func(_ *dom.Node, r [4]float32) float32 { return r[1] })
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
-			return z.laidW
+			return z.viewW
 		}
 		return r[2]
 	})
 	dim(el, "clientHeight", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
-			return z.laidH
+			return z.viewH
 		}
 		return r[3]
 	})
@@ -100,7 +105,7 @@ func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
 			return z.scrollY
 		}
 		return z.scrolls[n][1]
-	}, func(n *dom.Node, v goja.Value) {
+	}, func(n *dom.Node, v sobek.Value) {
 		y := float32(v.ToFloat())
 		if n.Is(atom.Html) || n.Is(atom.Body) {
 			z.scrollTo(y)
@@ -113,7 +118,7 @@ func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
 			z.restyled()
 		}
 	})
-	e.acc(el, "scrollLeft", func(n *dom.Node) any { return z.scrolls[n][0] }, func(n *dom.Node, v goja.Value) {
+	e.acc(el, "scrollLeft", func(n *dom.Node) any { return z.scrolls[n][0] }, func(n *dom.Node, v sobek.Value) {
 		if z.scrolls != nil {
 			s := z.scrolls[n]
 			s[0] = max(0, float32(v.ToFloat()))
@@ -121,22 +126,22 @@ func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
 			z.restyled()
 		}
 	})
-	e.method(el, "scrollIntoView", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(el, "scrollIntoView", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if r, ok := e.rect(n); ok {
 			z.scrollTo(r[1])
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
-		e.method(el, name, func(n *dom.Node, c goja.FunctionCall) any {
+		e.method(el, name, func(n *dom.Node, c sobek.FunctionCall) any {
 			x, y := scrollArgs(c)
 			if n.Is(atom.Html) || n.Is(atom.Body) {
 				if by {
 					y += z.scrollY
 				}
 				z.scrollTo(y)
-				return goja.Undefined()
+				return sobek.Undefined()
 			}
 			if z.scrolls != nil {
 				s := z.scrolls[n]
@@ -146,14 +151,14 @@ func (e *scriptEnv) setupGeometry(el, html *goja.Object) {
 				z.scrolls[n] = [2]float32{max(0, x), max(0, y)}
 				z.restyled()
 			}
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	}
 }
 
 // scrollArgs reads scrollTo's (x, y) or ({left, top}).
-func scrollArgs(c goja.FunctionCall) (x, y float32) {
-	if o, ok := c.Argument(0).(*goja.Object); ok && len(c.Arguments) == 1 {
+func scrollArgs(c sobek.FunctionCall) (x, y float32) {
+	if o, ok := c.Argument(0).(*sobek.Object); ok && len(c.Arguments) == 1 {
 		if v := o.Get("left"); v != nil {
 			x = float32(v.ToFloat())
 		}
@@ -235,9 +240,9 @@ func (e *scriptEnv) setupForms() {
 			return v.color.Hex()
 		}
 		return v.text
-	}, func(n *dom.Node, val goja.Value) {
+	}, func(n *dom.Node, val sobek.Value) {
 		s := val.String()
-		if goja.IsNull(val) {
+		if sobek.IsNull(val) {
 			s = ""
 		}
 		fm, f := e.field(n)
@@ -282,7 +287,7 @@ func (e *scriptEnv) setupForms() {
 		}
 		v, _ := attrValue(n, "value")
 		return v
-	}, func(n *dom.Node, v goja.Value) {
+	}, func(n *dom.Node, v sobek.Value) {
 		if n.Is(atom.Textarea) {
 			setText(n, v.String())
 		} else {
@@ -296,7 +301,7 @@ func (e *scriptEnv) setupForms() {
 			return ok
 		}
 		return fm.value(f).checked
-	}, func(n *dom.Node, v goja.Value) {
+	}, func(n *dom.Node, v sobek.Value) {
 		fm, f := e.field(n)
 		if f == nil {
 			if v.ToBoolean() {
@@ -329,25 +334,25 @@ func (e *scriptEnv) setupForms() {
 			return "textarea"
 		}
 		return t
-	}, func(n *dom.Node, v goja.Value) { n.SetAttr("type", v.String()) })
+	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("type", v.String()) })
 	e.acc(html, "options", func(n *dom.Node) any { return options(n) }, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
-		v := e.wrap(n).(*goja.Object).Get("value").String()
+		v := e.wrap(n).(*sobek.Object).Get("value").String()
 		return descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v })
 	}, nil)
 	e.acc(html, "selectedIndex", func(n *dom.Node) any {
-		v := e.wrap(n).(*goja.Object).Get("value").String()
+		v := e.wrap(n).(*sobek.Object).Get("value").String()
 		for i, o := range options(n) {
 			if optionValue(o) == v {
 				return i
 			}
 		}
 		return -1
-	}, func(n *dom.Node, v goja.Value) {
+	}, func(n *dom.Node, v sobek.Value) {
 		os := options(n)
 		i := int(v.ToInteger())
 		if i >= 0 && i < len(os) {
-			e.wrap(n).(*goja.Object).Set("value", optionValue(os[i]))
+			e.wrap(n).(*sobek.Object).Set("value", optionValue(os[i]))
 		}
 	})
 	e.acc(html, "selected", func(n *dom.Node) any {
@@ -358,17 +363,17 @@ func (e *scriptEnv) setupForms() {
 		if sel == nil {
 			return n.HasAttr("selected")
 		}
-		return e.wrap(sel).(*goja.Object).Get("value").String() == optionValue(n)
-	}, func(n *dom.Node, v goja.Value) {
+		return e.wrap(sel).(*sobek.Object).Get("value").String() == optionValue(n)
+	}, func(n *dom.Node, v sobek.Value) {
 		sel := n.Parent
 		for sel != nil && !sel.Is(atom.Select) {
 			sel = sel.Parent
 		}
 		if sel != nil && v.ToBoolean() {
-			e.wrap(sel).(*goja.Object).Set("value", optionValue(n))
+			e.wrap(sel).(*sobek.Object).Set("value", optionValue(n))
 		}
 	})
-	e.acc(html, "text", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v goja.Value) { setText(n, v.String()) })
+	e.acc(html, "text", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v sobek.Value) { setText(n, v.String()) })
 	e.acc(html, "index", func(n *dom.Node) any {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if p.Is(atom.Select) {
@@ -405,11 +410,11 @@ func (e *scriptEnv) setupForms() {
 				a.Set(id, e.wrap(x))
 			}
 		}
-		a.Set("namedItem", func(name string) goja.Value {
+		a.Set("namedItem", func(name string) sobek.Value {
 			if v := a.Get(name); v != nil {
 				return v
 			}
-			return goja.Null()
+			return sobek.Null()
 		})
 		return a
 	}, nil)
@@ -418,30 +423,30 @@ func (e *scriptEnv) setupForms() {
 			return len(options(n))
 		}
 		if n.Is(atom.Form) {
-			return int(e.wrap(n).(*goja.Object).Get("elements").ToObject(vm).Get("length").ToInteger())
+			return int(e.wrap(n).(*sobek.Object).Get("elements").ToObject(vm).Get("length").ToInteger())
 		}
 		return nil
 	}, nil)
-	e.method(html, "submit", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(html, "submit", func(n *dom.Node, _ sobek.FunctionCall) any {
 		z.scriptSubmit(n, false)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(html, "requestSubmit", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(html, "requestSubmit", func(n *dom.Node, _ sobek.FunctionCall) any {
 		z.scriptSubmit(n, true)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(html, "reset", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(html, "reset", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if fm := z.form; fm != nil && e.fire(n, newEvent("reset", true, true)) {
 			fm.reset(n)
 			changed(fm)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(html, "select", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
-	e.method(html, "setSelectionRange", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
-	e.method(html, "checkValidity", func(n *dom.Node, _ goja.FunctionCall) any { return true })
-	e.method(html, "reportValidity", func(n *dom.Node, _ goja.FunctionCall) any { return true })
-	e.method(html, "setCustomValidity", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
+	e.method(html, "select", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(html, "setSelectionRange", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(html, "checkValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return true })
+	e.method(html, "reportValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return true })
+	e.method(html, "setCustomValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
 	e.acc(html, "validity", func(n *dom.Node) any {
 		o := vm.NewObject()
 		o.Set("valid", true)
@@ -462,7 +467,7 @@ func (e *scriptEnv) setupForms() {
 				return int(r[2])
 			}
 			return int(r[3])
-		}, func(n *dom.Node, v goja.Value) { n.SetAttr(strings.ToLower(k), v.String()) })
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(strings.ToLower(k), v.String()) })
 	}
 	e.acc(html, "content", func(n *dom.Node) any {
 		if n.Is(atom.Template) {
@@ -476,9 +481,9 @@ func (e *scriptEnv) setupForms() {
 		return v
 	}, nil)
 	// <details> and <dialog>.
-	e.method(html, "showModal", func(n *dom.Node, _ goja.FunctionCall) any { n.SetAttr("open", ""); return goja.Undefined() })
-	e.method(html, "show", func(n *dom.Node, _ goja.FunctionCall) any { n.SetAttr("open", ""); return goja.Undefined() })
-	e.method(html, "close", func(n *dom.Node, _ goja.FunctionCall) any { n.RemoveAttr("open"); return goja.Undefined() })
+	e.method(html, "showModal", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
+	e.method(html, "show", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
+	e.method(html, "close", func(n *dom.Node, _ sobek.FunctionCall) any { n.RemoveAttr("open"); return sobek.Undefined() })
 	// <a>'s URL parts.
 	for _, part := range []string{"protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
@@ -538,7 +543,7 @@ func urlPart(u *url.URL, part string) string {
 
 // ------------------------------------------------------------ document --
 
-func (e *scriptEnv) setupDocument(doc *goja.Object) {
+func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	vm := e.vm
 	d := e.d.dom
 	z := e.z
@@ -548,7 +553,7 @@ func (e *scriptEnv) setupDocument(doc *goja.Object) {
 	e.acc(doc, "doctype", func(*dom.Node) any {
 		return d.Root.Find(func(x *dom.Node) bool { return x.Type == dom.DoctypeNode })
 	}, nil)
-	e.acc(doc, "title", func(*dom.Node) any { return d.Title() }, func(_ *dom.Node, v goja.Value) {
+	e.acc(doc, "title", func(*dom.Node) any { return d.Title() }, func(_ *dom.Node, v sobek.Value) {
 		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })
 		if t == nil {
 			h := d.Head()
@@ -587,10 +592,10 @@ func (e *scriptEnv) setupDocument(doc *goja.Object) {
 	}, nil)
 	e.acc(doc, "currentScript", func(*dom.Node) any { return e.running }, nil)
 	e.acc(doc, "scrollingElement", func(*dom.Node) any { return d.DocumentElement() }, nil)
-	e.acc(doc, "location", func(*dom.Node) any { return e.window.Get("location") }, func(_ *dom.Node, v goja.Value) {
+	e.acc(doc, "location", func(*dom.Node) any { return e.window.Get("location") }, func(_ *dom.Node, v sobek.Value) {
 		e.navigate(v.String(), false)
 	})
-	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v goja.Value) {
+	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v sobek.Value) {
 		e.z.setScriptCookie(e.d.url, v.String())
 	})
 	coll := func(name string, f func(*dom.Node) bool) {
@@ -601,23 +606,31 @@ func (e *scriptEnv) setupDocument(doc *goja.Object) {
 	coll("scripts", func(x *dom.Node) bool { return x.Is(atom.Script) })
 	coll("links", func(x *dom.Node) bool { return (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") })
 	coll("anchors", func(x *dom.Node) bool { return x.Is(atom.A) && x.HasAttr("name") })
-	e.method(doc, "getElementById", func(_ *dom.Node, c goja.FunctionCall) any { return d.ByID(c.Argument(0).String()) })
-	e.method(doc, "getElementsByName", func(_ *dom.Node, c goja.FunctionCall) any {
+	e.method(doc, "getElementById", func(_ *dom.Node, c sobek.FunctionCall) any { return d.ByID(c.Argument(0).String()) })
+	e.method(doc, "getElementsByName", func(_ *dom.Node, c sobek.FunctionCall) any {
 		nm := c.Argument(0).String()
 		return descendants(d.Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
 	})
-	e.method(doc, "createElement", func(_ *dom.Node, c goja.FunctionCall) any { return d.NewElement(c.Argument(0).String()) })
-	e.method(doc, "createElementNS", func(_ *dom.Node, c goja.FunctionCall) any {
+	e.method(doc, "createElement", func(_ *dom.Node, c sobek.FunctionCall) any {
+		is := ""
+		if o, ok := c.Argument(1).(*sobek.Object); ok {
+			if v := o.Get("is"); v != nil && !sobek.IsUndefined(v) {
+				is = v.String()
+			}
+		}
+		return e.createElement(c.Argument(0).String(), is)
+	})
+	e.method(doc, "createElementNS", func(_ *dom.Node, c sobek.FunctionCall) any {
 		n := d.NewElement(c.Argument(1).String())
 		if strings.Contains(c.Argument(0).String(), "svg") {
 			n.Namespace, n.Tag = "svg", c.Argument(1).String()
 		}
 		return n
 	})
-	e.method(doc, "createTextNode", func(_ *dom.Node, c goja.FunctionCall) any { return d.NewText(c.Argument(0).String()) })
-	e.method(doc, "createComment", func(_ *dom.Node, c goja.FunctionCall) any { return d.NewComment(c.Argument(0).String()) })
-	e.method(doc, "createDocumentFragment", func(*dom.Node, goja.FunctionCall) any { return d.NewFragment() })
-	e.method(doc, "createEvent", func(_ *dom.Node, c goja.FunctionCall) any {
+	e.method(doc, "createTextNode", func(_ *dom.Node, c sobek.FunctionCall) any { return d.NewText(c.Argument(0).String()) })
+	e.method(doc, "createComment", func(_ *dom.Node, c sobek.FunctionCall) any { return d.NewComment(c.Argument(0).String()) })
+	e.method(doc, "createDocumentFragment", func(*dom.Node, sobek.FunctionCall) any { return d.NewFragment() })
+	e.method(doc, "createEvent", func(_ *dom.Node, c sobek.FunctionCall) any {
 		kind := strings.TrimSuffix(c.Argument(0).String(), "s")
 		if e.protos[kind] == nil {
 			kind = "Event"
@@ -625,12 +638,12 @@ func (e *scriptEnv) setupDocument(doc *goja.Object) {
 		x := &jsEvent{kind: kind}
 		return e.eventObj(x)
 	})
-	e.method(doc, "importNode", func(_ *dom.Node, c goja.FunctionCall) any {
+	e.method(doc, "importNode", func(_ *dom.Node, c sobek.FunctionCall) any {
 		return e.argNode(c, 0).Clone(c.Argument(1).ToBoolean())
 	})
-	e.method(doc, "adoptNode", func(_ *dom.Node, c goja.FunctionCall) any { return e.argNode(c, 0) })
-	e.method(doc, "hasFocus", func(*dom.Node, goja.FunctionCall) any { return true })
-	e.method(doc, "elementFromPoint", func(_ *dom.Node, c goja.FunctionCall) any {
+	e.method(doc, "adoptNode", func(_ *dom.Node, c sobek.FunctionCall) any { return e.argNode(c, 0) })
+	e.method(doc, "hasFocus", func(*dom.Node, sobek.FunctionCall) any { return true })
+	e.method(doc, "elementFromPoint", func(_ *dom.Node, c sobek.FunctionCall) any {
 		z.scriptLayout()
 		if z.page == nil {
 			return nil
@@ -638,8 +651,8 @@ func (e *scriptEnv) setupDocument(doc *goja.Object) {
 		n, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
 		return element(n)
 	})
-	write := func(nl bool) func(n *dom.Node, c goja.FunctionCall) any {
-		return func(_ *dom.Node, c goja.FunctionCall) any {
+	write := func(nl bool) func(n *dom.Node, c sobek.FunctionCall) any {
+		return func(_ *dom.Node, c sobek.FunctionCall) any {
 			var sb strings.Builder
 			for _, a := range c.Arguments {
 				sb.WriteString(a.String())
@@ -648,16 +661,16 @@ func (e *scriptEnv) setupDocument(doc *goja.Object) {
 				sb.WriteString("\n")
 			}
 			e.write(sb.String())
-			return goja.Undefined()
+			return sobek.Undefined()
 		}
 	}
 	e.method(doc, "write", write(false))
 	e.method(doc, "writeln", write(true))
-	e.method(doc, "open", func(*dom.Node, goja.FunctionCall) any { return e.wrap(d.Root) })
-	e.method(doc, "close", func(*dom.Node, goja.FunctionCall) any { return goja.Undefined() })
-	e.method(doc, "getSelection", func(*dom.Node, goja.FunctionCall) any { return e.window.Get("getSelection").Export() })
-	e.method(doc, "execCommand", func(*dom.Node, goja.FunctionCall) any { return false })
-	e.method(doc, "queryCommandSupported", func(*dom.Node, goja.FunctionCall) any { return false })
+	e.method(doc, "open", func(*dom.Node, sobek.FunctionCall) any { return e.wrap(d.Root) })
+	e.method(doc, "close", func(*dom.Node, sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(doc, "getSelection", func(*dom.Node, sobek.FunctionCall) any { return e.window.Get("getSelection").Export() })
+	e.method(doc, "execCommand", func(*dom.Node, sobek.FunctionCall) any { return false })
+	e.method(doc, "queryCommandSupported", func(*dom.Node, sobek.FunctionCall) any { return false })
 	vm.GlobalObject().Set("document", e.wrap(d.Root))
 }
 
@@ -680,7 +693,7 @@ func (e *scriptEnv) write(s string) {
 
 // -------------------------------------------------------------- window --
 
-func (e *scriptEnv) setupWindow(target *goja.Object) {
+func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	vm := e.vm
 	z := e.z
 	g := vm.GlobalObject()
@@ -690,20 +703,20 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 	for _, k := range []string{"window", "self", "globalThis", "top", "parent", "frames"} {
 		g.Set(k, g)
 	}
-	g.Set("frameElement", goja.Null())
-	g.Set("opener", goja.Null())
+	g.Set("frameElement", sobek.Null())
+	g.Set("opener", sobek.Null())
 	g.Set("name", "")
 	g.Set("length", 0)
 	g.Set("closed", false)
 	g.Set("isSecureContext", e.d.url.Scheme == "https")
 	g.Set("origin", urlPart(e.d.url, "origin"))
-	wacc := func(name string, get func() any, set func(goja.Value)) {
-		gv := vm.ToValue(func(goja.FunctionCall) goja.Value { return e.value(get()) })
-		var sv goja.Value
+	wacc := func(name string, get func() any, set func(sobek.Value)) {
+		gv := vm.ToValue(func(sobek.FunctionCall) sobek.Value { return e.value(get()) })
+		var sv sobek.Value
 		if set != nil {
-			sv = vm.ToValue(func(c goja.FunctionCall) goja.Value { set(c.Argument(0)); return goja.Undefined() })
+			sv = vm.ToValue(func(c sobek.FunctionCall) sobek.Value { set(c.Argument(0)); return sobek.Undefined() })
 		}
-		wproto.DefineAccessorProperty(name, gv, sv, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		wproto.DefineAccessorProperty(name, gv, sv, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
@@ -747,53 +760,53 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 	g.Set("navigator", nav)
 
 	// Timers and frames.
-	g.Set("setTimeout", func(c goja.FunctionCall) goja.Value {
+	g.Set("setTimeout", func(c sobek.FunctionCall) sobek.Value {
 		return vm.ToValue(e.setTimer(c.Argument(0), c.Argument(1).ToFloat(), rest(c, 2), false))
 	})
-	g.Set("setInterval", func(c goja.FunctionCall) goja.Value {
+	g.Set("setInterval", func(c sobek.FunctionCall) sobek.Value {
 		return vm.ToValue(e.setTimer(c.Argument(0), c.Argument(1).ToFloat(), rest(c, 2), true))
 	})
 	for _, k := range []string{"clearTimeout", "clearInterval"} {
-		g.Set(k, func(c goja.FunctionCall) goja.Value {
+		g.Set(k, func(c sobek.FunctionCall) sobek.Value {
 			e.clearTimer(int(c.Argument(0).ToInteger()))
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	}
-	g.Set("requestAnimationFrame", func(c goja.FunctionCall) goja.Value {
+	g.Set("requestAnimationFrame", func(c sobek.FunctionCall) sobek.Value {
 		e.rafID++
 		e.rafs = append(e.rafs, rafCall{e.rafID, c.Argument(0)})
 		z.restyled()
 		return vm.ToValue(e.rafID)
 	})
-	g.Set("cancelAnimationFrame", func(c goja.FunctionCall) goja.Value {
+	g.Set("cancelAnimationFrame", func(c sobek.FunctionCall) sobek.Value {
 		id := int(c.Argument(0).ToInteger())
 		for i := range e.rafs {
 			if e.rafs[i].id == id {
 				e.rafs[i].fn = nil
 			}
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	perf := vm.NewObject()
 	perf.Set("now", func() float64 { return e.now() })
 	perf.Set("timeOrigin", float64(z.scriptStart.UnixMicro())/1000)
 	perf.Set("mark", func() {})
 	perf.Set("measure", func() {})
-	perf.Set("getEntriesByType", func() goja.Value { return vm.NewArray() })
-	perf.Set("getEntriesByName", func() goja.Value { return vm.NewArray() })
+	perf.Set("getEntriesByType", func() sobek.Value { return vm.NewArray() })
+	perf.Set("getEntriesByName", func() sobek.Value { return vm.NewArray() })
 	g.Set("performance", perf)
 
 	// Console.
 	con := vm.NewObject()
 	for _, lv := range []string{"log", "info", "warn", "error", "debug", "trace"} {
 		lv := lv
-		con.Set(lv, func(c goja.FunctionCall) goja.Value {
+		con.Set(lv, func(c sobek.FunctionCall) sobek.Value {
 			parts := make([]string, len(c.Arguments))
 			for i, a := range c.Arguments {
 				parts[i] = consoleString(a)
 			}
 			e.log(lv, strings.Join(parts, " "))
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	}
 	for _, k := range []string{"group", "groupCollapsed", "groupEnd", "time", "timeEnd", "count", "assert", "table", "dir"} {
@@ -802,54 +815,57 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 	g.Set("console", con)
 
 	// Dialogs can't block the app: alert logs, confirm says no.
-	g.Set("alert", func(c goja.FunctionCall) goja.Value { e.log("alert", c.Argument(0).String()); return goja.Undefined() })
-	g.Set("confirm", func(c goja.FunctionCall) goja.Value {
+	g.Set("alert", func(c sobek.FunctionCall) sobek.Value {
+		e.log("alert", c.Argument(0).String())
+		return sobek.Undefined()
+	})
+	g.Set("confirm", func(c sobek.FunctionCall) sobek.Value {
 		e.log("confirm", c.Argument(0).String())
 		return vm.ToValue(false)
 	})
-	g.Set("prompt", func(c goja.FunctionCall) goja.Value { e.log("prompt", c.Argument(0).String()); return goja.Null() })
+	g.Set("prompt", func(c sobek.FunctionCall) sobek.Value { e.log("prompt", c.Argument(0).String()); return sobek.Null() })
 	g.Set("print", func() {})
 	g.Set("focus", func() {})
 	g.Set("blur", func() {})
 	g.Set("close", func() {})
 	g.Set("stop", func() { z.Stop() })
 	g.Set("postMessage", func() {})
-	g.Set("open", func(c goja.FunctionCall) goja.Value {
-		if u := strings.TrimSpace(c.Argument(0).String()); u != "" && !goja.IsUndefined(c.Argument(0)) {
+	g.Set("open", func(c sobek.FunctionCall) sobek.Value {
+		if u := strings.TrimSpace(c.Argument(0).String()); u != "" && !sobek.IsUndefined(c.Argument(0)) {
 			z.scriptOpen(e.resolve(u))
 		}
-		return goja.Null()
+		return sobek.Null()
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
-		g.Set(name, func(c goja.FunctionCall) goja.Value {
+		g.Set(name, func(c sobek.FunctionCall) sobek.Value {
 			_, y := scrollArgs(c)
 			if by {
 				y += z.scrollY
 			}
 			z.scrollTo(y)
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	}
-	g.Set("getComputedStyle", func(c goja.FunctionCall) goja.Value {
+	g.Set("getComputedStyle", func(c sobek.FunctionCall) sobek.Value {
 		n := e.argNode(c, 0)
 		return vm.NewDynamicObject(&computedStyle{e, n})
 	})
-	g.Set("matchMedia", func(c goja.FunctionCall) goja.Value {
+	g.Set("matchMedia", func(c sobek.FunctionCall) sobek.Value {
 		q := c.Argument(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
 		o := vm.NewObject()
 		o.Set("media", q)
-		o.DefineAccessorProperty("matches", vm.ToValue(func(goja.FunctionCall) goja.Value {
+		o.DefineAccessorProperty("matches", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
 			return vm.ToValue(ml.Matches(z.env(z.viewW, z.viewH, z.dark)))
-		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 		for _, k := range []string{"addListener", "removeListener", "addEventListener", "removeEventListener"} {
 			o.Set(k, func() {})
 		}
-		o.Set("onchange", goja.Null())
+		o.Set("onchange", sobek.Null())
 		return o
 	})
-	g.Set("getSelection", func(goja.FunctionCall) goja.Value {
+	g.Set("getSelection", func(sobek.FunctionCall) sobek.Value {
 		o := vm.NewObject()
 		text := z.SelectedText()
 		o.Set("toString", func() string { return text })
@@ -857,10 +873,10 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 		o.Set("isCollapsed", text == "")
 		o.Set("removeAllRanges", func() {})
 		o.Set("addRange", func() {})
-		o.Set("getRangeAt", func() goja.Value { return goja.Null() })
+		o.Set("getRangeAt", func() sobek.Value { return sobek.Null() })
 		return o
 	})
-	g.Set("atob", func(c goja.FunctionCall) goja.Value {
+	g.Set("atob", func(c sobek.FunctionCall) sobek.Value {
 		s := strings.Map(func(r rune) rune {
 			if r == ' ' || r == '\n' || r == '\t' || r == '\r' || r == '\f' {
 				return -1
@@ -872,7 +888,7 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 			b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "="))
 		}
 		if err != nil {
-			panic(vm.NewGoError(&domError{"InvalidCharacterError", "the string to be decoded is not correctly encoded"}))
+			panic(e.domErr("InvalidCharacterError", "the string to be decoded is not correctly encoded"))
 		}
 		r := make([]rune, len(b))
 		for i, x := range b {
@@ -880,12 +896,12 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 		}
 		return vm.ToValue(string(r))
 	})
-	g.Set("btoa", func(c goja.FunctionCall) goja.Value {
+	g.Set("btoa", func(c sobek.FunctionCall) sobek.Value {
 		s := c.Argument(0).String()
 		b := make([]byte, 0, len(s))
 		for _, r := range s {
 			if r > 255 {
-				panic(vm.NewGoError(&domError{"InvalidCharacterError", "the string contains characters outside of the Latin1 range"}))
+				panic(e.domErr("InvalidCharacterError", "the string contains characters outside of the Latin1 range"))
 			}
 			b = append(b, byte(r))
 		}
@@ -896,18 +912,34 @@ func (e *scriptEnv) setupWindow(target *goja.Object) {
 	e.setupLocation(g)
 }
 
-func rest(c goja.FunctionCall, from int) []goja.Value {
+func rest(c sobek.FunctionCall, from int) []sobek.Value {
 	if len(c.Arguments) <= from {
 		return nil
 	}
-	return append([]goja.Value(nil), c.Arguments[from:]...)
+	return append([]sobek.Value(nil), c.Arguments[from:]...)
 }
 
 // consoleString is a value as the console shows it.
-func consoleString(v goja.Value) string {
-	if o, ok := v.(*goja.Object); ok {
-		if _, isFn := goja.AssertFunction(o); isFn {
+func consoleString(v sobek.Value) string {
+	if o, ok := v.(*sobek.Object); ok {
+		if _, isFn := sobek.AssertFunction(o); isFn {
 			return "function"
+		}
+		// Errors (theirs, and DOMExceptions): their stack, or name and
+		// message; JSON would give {}.
+		if st := o.Get("stack"); st != nil && !sobek.IsUndefined(st) && st.ExportType() != nil && st.ExportType().Kind().String() == "string" {
+			if msg := o.Get("message"); msg != nil && !sobek.IsUndefined(msg) {
+				s := st.String()
+				if !strings.Contains(s, msg.String()) {
+					s = o.Get("name").String() + ": " + msg.String() + "\n" + s
+				}
+				return s
+			}
+		}
+		if msg := o.Get("message"); msg != nil && !sobek.IsUndefined(msg) {
+			if n := o.Get("name"); n != nil && !sobek.IsUndefined(n) {
+				return n.String() + ": " + msg.String()
+			}
 		}
 		if b, err := o.MarshalJSON(); err == nil && len(b) < 400 {
 			return string(b)
@@ -918,7 +950,7 @@ func consoleString(v goja.Value) string {
 
 // ------------------------------------------------- location and history --
 
-func (e *scriptEnv) setupLocation(g *goja.Object) {
+func (e *scriptEnv) setupLocation(g *sobek.Object) {
 	vm := e.vm
 	z := e.z
 	cur := func() *url.URL {
@@ -934,15 +966,15 @@ func (e *scriptEnv) setupLocation(g *goja.Object) {
 	loc := vm.NewObject()
 	for _, part := range []string{"href", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
-		var set goja.Value
+		var set sobek.Value
 		if part != "origin" {
-			set = vm.ToValue(func(c goja.FunctionCall) goja.Value {
+			set = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 				u := *cur()
 				v := c.Argument(0).String()
 				switch part {
 				case "href":
 					e.navigate(v, false)
-					return goja.Undefined()
+					return sobek.Undefined()
 				case "hash":
 					u.Fragment = strings.TrimPrefix(v, "#")
 				case "search":
@@ -957,37 +989,37 @@ func (e *scriptEnv) setupLocation(g *goja.Object) {
 					u.Scheme = strings.TrimSuffix(v, ":")
 				}
 				e.navigate(u.String(), false)
-				return goja.Undefined()
+				return sobek.Undefined()
 			})
 		}
-		loc.DefineAccessorProperty(part, vm.ToValue(func(goja.FunctionCall) goja.Value {
+		loc.DefineAccessorProperty(part, vm.ToValue(func(sobek.FunctionCall) sobek.Value {
 			return vm.ToValue(urlPart(cur(), part))
-		}), set, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}), set, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
-	loc.Set("assign", func(c goja.FunctionCall) goja.Value {
+	loc.Set("assign", func(c sobek.FunctionCall) sobek.Value {
 		e.navigate(c.Argument(0).String(), false)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	loc.Set("replace", func(c goja.FunctionCall) goja.Value {
+	loc.Set("replace", func(c sobek.FunctionCall) sobek.Value {
 		e.navigate(c.Argument(0).String(), true)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	loc.Set("reload", func() { e.post(func() { z.Reload() }) })
 	loc.Set("toString", func() string { return cur().String() })
 	g.Set("location", loc)
 
 	hist := vm.NewObject()
-	var state goja.Value = goja.Null()
-	hist.DefineAccessorProperty("length", vm.ToValue(func(goja.FunctionCall) goja.Value {
+	var state sobek.Value = sobek.Null()
+	hist.DefineAccessorProperty("length", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
 		z.mu.Lock()
 		defer z.mu.Unlock()
 		return vm.ToValue(z.hist.Len())
-	}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
-	hist.DefineAccessorProperty("state", vm.ToValue(func(goja.FunctionCall) goja.Value { return state }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	hist.DefineAccessorProperty("state", vm.ToValue(func(sobek.FunctionCall) sobek.Value { return state }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	hist.Set("scrollRestoration", "auto")
 	hist.Set("back", func() { e.post(z.Back) })
 	hist.Set("forward", func() { e.post(z.Forward) })
-	hist.Set("go", func(c goja.FunctionCall) goja.Value {
+	hist.Set("go", func(c sobek.FunctionCall) sobek.Value {
 		switch n := c.Argument(0).ToInteger(); {
 		case n < 0:
 			e.post(z.Back)
@@ -996,19 +1028,19 @@ func (e *scriptEnv) setupLocation(g *goja.Object) {
 		default:
 			e.post(z.Reload)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	push := func(replace bool) func(c goja.FunctionCall) goja.Value {
-		return func(c goja.FunctionCall) goja.Value {
+	push := func(replace bool) func(c sobek.FunctionCall) sobek.Value {
+		return func(c sobek.FunctionCall) sobek.Value {
 			state = c.Argument(0)
-			if u := c.Argument(2); !goja.IsUndefined(u) && !goja.IsNull(u) {
+			if u := c.Argument(2); !sobek.IsUndefined(u) && !sobek.IsNull(u) {
 				to, err := url.Parse(e.resolve(u.String()))
 				if err != nil || urlPart(to, "origin") != urlPart(e.d.url, "origin") {
-					panic(vm.NewGoError(&domError{"SecurityError", "a history state's URL must be the page's origin"}))
+					panic(e.domErr("SecurityError", "a history state's URL must be the page's origin"))
 				}
 				z.scriptPushURL(to.String(), replace)
 			}
-			return goja.Undefined()
+			return sobek.Undefined()
 		}
 	}
 	hist.Set("pushState", push(false))

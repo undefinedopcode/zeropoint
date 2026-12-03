@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -22,27 +22,27 @@ import (
 
 const bodyAtom = atom.Body
 
-// nodeRef is how a wrapper holds its node (goja keeps Go pointers as they
+// nodeRef is how a wrapper holds its node (sobek keeps Go pointers as they
 // are).
 type nodeRef struct{ n *dom.Node }
 
 // wrap is n's wrapper.
-func (e *scriptEnv) wrap(n *dom.Node) goja.Value {
+func (e *scriptEnv) wrap(n *dom.Node) sobek.Value {
 	if n == nil {
-		return goja.Null()
+		return sobek.Null()
 	}
 	if o, ok := e.wrappers[n]; ok {
 		return o
 	}
 	o := e.vm.CreateObject(e.protoFor(n))
-	o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 	e.wrappers[n] = o
 	return o
 }
 
 // nodeOf is the node a wrapper is for (nil: not a node).
-func (e *scriptEnv) nodeOf(v goja.Value) *dom.Node {
-	o, ok := v.(*goja.Object)
+func (e *scriptEnv) nodeOf(v sobek.Value) *dom.Node {
+	o, ok := v.(*sobek.Object)
 	if !ok || o == nil {
 		return nil
 	}
@@ -74,7 +74,7 @@ var htmlKinds = map[string]string{
 	"audio": "HTMLAudioElement",
 }
 
-func (e *scriptEnv) protoFor(n *dom.Node) *goja.Object {
+func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
 	switch n.Type {
 	case dom.DocumentNode:
 		return e.protos["Document"]
@@ -85,6 +85,9 @@ func (e *scriptEnv) protoFor(n *dom.Node) *goja.Object {
 	case dom.DoctypeNode:
 		return e.protos["DocumentType"]
 	case dom.FragmentNode:
+		if e.hosts[n] != nil {
+			return e.protos["ShadowRoot"]
+		}
 		return e.protos["DocumentFragment"]
 	}
 	if n.Namespace == "svg" {
@@ -100,15 +103,15 @@ func (e *scriptEnv) protoFor(n *dom.Node) *goja.Object {
 }
 
 // list is nodes as an array (a NodeList or HTMLCollection, not live).
-func (e *scriptEnv) list(ns []*dom.Node) *goja.Object {
+func (e *scriptEnv) list(ns []*dom.Node) *sobek.Object {
 	vals := make([]any, len(ns))
 	for i, n := range ns {
 		vals[i] = e.wrap(n)
 	}
 	a := e.vm.NewArray(vals...)
-	a.Set("item", func(i int) goja.Value {
+	a.Set("item", func(i int) sobek.Value {
 		if i < 0 || i >= len(ns) {
-			return goja.Null()
+			return sobek.Null()
 		}
 		return e.wrap(ns[i])
 	})
@@ -118,31 +121,31 @@ func (e *scriptEnv) list(ns []*dom.Node) *goja.Object {
 // ------------------------------------------------------------- helpers --
 
 type getter func(n *dom.Node) any
-type setter func(n *dom.Node, v goja.Value)
+type setter func(n *dom.Node, v sobek.Value)
 
-func (e *scriptEnv) acc(o *goja.Object, name string, get getter, set setter) {
+func (e *scriptEnv) acc(o *sobek.Object, name string, get getter, set setter) {
 	vm := e.vm
-	g := vm.ToValue(func(c goja.FunctionCall) goja.Value {
+	g := vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 		n := e.nodeOf(c.This)
 		if n == nil {
-			return goja.Undefined()
+			return sobek.Undefined()
 		}
 		return e.value(get(n))
 	})
-	var s goja.Value
+	var s sobek.Value
 	if set != nil {
-		s = vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		s = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			if n := e.nodeOf(c.This); n != nil {
 				set(n, c.Argument(0))
 			}
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	}
-	o.DefineAccessorProperty(name, g, s, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	o.DefineAccessorProperty(name, g, s, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 }
 
-func (e *scriptEnv) method(o *goja.Object, name string, f func(n *dom.Node, c goja.FunctionCall) any) {
-	o.Set(name, func(c goja.FunctionCall) goja.Value {
+func (e *scriptEnv) method(o *sobek.Object, name string, f func(n *dom.Node, c sobek.FunctionCall) any) {
+	o.Set(name, func(c sobek.FunctionCall) sobek.Value {
 		n := e.nodeOf(c.This)
 		if n == nil {
 			panic(e.vm.NewTypeError("Illegal invocation"))
@@ -152,11 +155,11 @@ func (e *scriptEnv) method(o *goja.Object, name string, f func(n *dom.Node, c go
 }
 
 // value is a Go result as JS: nodes wrapped, nil null.
-func (e *scriptEnv) value(v any) goja.Value {
+func (e *scriptEnv) value(v any) sobek.Value {
 	switch x := v.(type) {
 	case nil:
-		return goja.Null()
-	case goja.Value:
+		return sobek.Null()
+	case sobek.Value:
 		return x
 	case *dom.Node:
 		return e.wrap(x)
@@ -167,7 +170,7 @@ func (e *scriptEnv) value(v any) goja.Value {
 }
 
 // argNode is a node argument, or a TypeError.
-func (e *scriptEnv) argNode(c goja.FunctionCall, i int) *dom.Node {
+func (e *scriptEnv) argNode(c sobek.FunctionCall, i int) *dom.Node {
 	n := e.nodeOf(c.Argument(i))
 	if n == nil {
 		panic(e.vm.NewTypeError("parameter " + strconv.Itoa(i+1) + " is not of type 'Node'"))
@@ -209,7 +212,7 @@ func descendants(n *dom.Node, f func(*dom.Node) bool) []*dom.Node {
 func (e *scriptEnv) selectors(s string) []*css.Complex {
 	cs, err := css.ParseSelectorString(s)
 	if err != nil || len(cs) == 0 {
-		panic(e.vm.NewGoError(&domError{"SyntaxError", "'" + s + "' is not a valid selector"}))
+		panic(e.domErr("SyntaxError", "'"+s+"' is not a valid selector"))
 	}
 	return cs
 }
@@ -222,10 +225,10 @@ func (d *domError) Error() string { return d.name + ": " + d.msg }
 // brings, and noting the change).
 func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 	if c.Contains(n) {
-		panic(e.vm.NewGoError(&domError{"HierarchyRequestError", "the new child contains the parent"}))
+		panic(e.domErr("HierarchyRequestError", "the new child contains the parent"))
 	}
 	if ref != nil && ref.Parent != n {
-		panic(e.vm.NewGoError(&domError{"NotFoundError", "the node before which to insert isn't a child"}))
+		panic(e.domErr("NotFoundError", "the node before which to insert isn't a child"))
 	}
 	added := []*dom.Node{c}
 	if c.Type == dom.FragmentNode {
@@ -239,7 +242,7 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 
 // nodesArg is append()'s and before()'s arguments as one node (strings as
 // text).
-func (e *scriptEnv) nodesArg(c goja.FunctionCall) *dom.Node {
+func (e *scriptEnv) nodesArg(c sobek.FunctionCall) *dom.Node {
 	f := e.d.dom.NewFragment()
 	for _, a := range c.Arguments {
 		if n := e.nodeOf(a); n != nil {
@@ -338,30 +341,36 @@ func camel(s string) string {
 
 // ctor makes an interface's prototype (inheriting parent's) and a global
 // constructor for it that scripts can't call (but instanceof works with).
-func (e *scriptEnv) ctor(name string, parent *goja.Object) *goja.Object {
+func (e *scriptEnv) ctor(name string, parent *sobek.Object) *sobek.Object {
 	vm := e.vm
-	var p *goja.Object
+	var p *sobek.Object
 	if parent == nil {
 		p = vm.NewObject()
 	} else {
 		p = vm.CreateObject(parent)
 	}
 	e.protos[name] = p
-	f := vm.ToValue(func(c goja.ConstructorCall) *goja.Object {
+	f := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
 		switch name {
 		case "Text":
-			return e.wrap(e.d.dom.NewText(c.Argument(0).String())).(*goja.Object)
+			return e.wrap(e.d.dom.NewText(c.Argument(0).String())).(*sobek.Object)
 		case "Comment":
-			return e.wrap(e.d.dom.NewComment(c.Argument(0).String())).(*goja.Object)
+			return e.wrap(e.d.dom.NewComment(c.Argument(0).String())).(*sobek.Object)
 		case "DocumentFragment":
-			return e.wrap(e.d.dom.NewFragment()).(*goja.Object)
+			return e.wrap(e.d.dom.NewFragment()).(*sobek.Object)
 		case "EventTarget":
+			if c.This != nil {
+				return c.This // its prototype new.target's: subclasses keep theirs
+			}
 			return vm.CreateObject(p)
 		}
+		if strings.HasPrefix(name, "HTML") && name != "HTMLDocument" {
+			return e.construct(c) // super() from a custom element's
+		}
 		panic(vm.NewTypeError("Illegal constructor"))
-	}).(*goja.Object)
+	}).(*sobek.Object)
 	f.Set("prototype", p)
-	p.DefineDataProperty("constructor", f, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	p.DefineDataProperty("constructor", f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
 	vm.GlobalObject().Set(name, f)
 	return p
 }
@@ -377,7 +386,7 @@ func (e *scriptEnv) setup() {
 		"COMMENT_NODE", "DOCUMENT_NODE", "DOCUMENT_TYPE_NODE", "DOCUMENT_FRAGMENT_NODE"} {
 		if k != "" {
 			node.Set(k, i+1)
-			vm.GlobalObject().Get("Node").(*goja.Object).Set(k, i+1)
+			vm.GlobalObject().Get("Node").(*sobek.Object).Set(k, i+1)
 		}
 	}
 	chars := e.ctor("CharacterData", node)
@@ -385,6 +394,7 @@ func (e *scriptEnv) setup() {
 	e.ctor("Comment", chars)
 	e.ctor("DocumentType", node)
 	frag := e.ctor("DocumentFragment", node)
+	e.ctor("ShadowRoot", frag)
 	doc := e.ctor("Document", node)
 	e.ctor("HTMLDocument", doc)
 	el := e.ctor("Element", node)
@@ -402,15 +412,18 @@ func (e *scriptEnv) setup() {
 	e.setupParent(doc)
 	e.setupParent(frag)
 	e.setupElement(el, html)
+	e.setupShadow(el)
 	e.setupForms()
 	e.setupDocument(doc)
 	e.setupWindow(target)
+	e.setupCustomElements()
 	e.setupNet()
 	e.run("prelude", scriptPrelude)
+	e.setupIntl()
 }
 
 // setupNode is Node's and CharacterData's members.
-func (e *scriptEnv) setupNode(node, chars *goja.Object) {
+func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 	e.acc(node, "nodeType", func(n *dom.Node) any { return nodeType(n) }, nil)
 	e.acc(node, "nodeName", func(n *dom.Node) any { return nodeName(n) }, nil)
 	e.acc(node, "nodeValue", func(n *dom.Node) any {
@@ -418,7 +431,7 @@ func (e *scriptEnv) setupNode(node, chars *goja.Object) {
 			return n.Data
 		}
 		return nil
-	}, func(n *dom.Node, v goja.Value) {
+	}, func(n *dom.Node, v sobek.Value) {
 		if n.Type == dom.TextNode || n.Type == dom.CommentNode {
 			n.SetData(v.String())
 		}
@@ -441,43 +454,43 @@ func (e *scriptEnv) setupNode(node, chars *goja.Object) {
 		}
 		return e.d.dom.Root
 	}, nil)
-	e.acc(node, "isConnected", func(n *dom.Node) any { return n.Connected() }, nil)
+	e.acc(node, "isConnected", func(n *dom.Node) any { return e.connected(n) }, nil)
 	e.acc(node, "textContent", func(n *dom.Node) any {
 		if n.Type == dom.DocumentNode {
 			return nil
 		}
 		return n.TextContent()
-	}, func(n *dom.Node, v goja.Value) {
+	}, func(n *dom.Node, v sobek.Value) {
 		s := ""
-		if !goja.IsNull(v) && !goja.IsUndefined(v) {
+		if !sobek.IsNull(v) && !sobek.IsUndefined(v) {
 			s = v.String()
 		}
 		setText(n, s)
 	})
 	e.acc(node, "baseURI", func(n *dom.Node) any { return e.resolve("") }, nil)
-	e.method(node, "hasChildNodes", func(n *dom.Node, _ goja.FunctionCall) any { return n.FirstChild != nil })
-	e.method(node, "appendChild", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(node, "hasChildNodes", func(n *dom.Node, _ sobek.FunctionCall) any { return n.FirstChild != nil })
+	e.method(node, "appendChild", func(n *dom.Node, c sobek.FunctionCall) any {
 		k := e.argNode(c, 0)
 		e.insert(n, k, nil)
 		return k
 	})
-	e.method(node, "insertBefore", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(node, "insertBefore", func(n *dom.Node, c sobek.FunctionCall) any {
 		k := e.argNode(c, 0)
 		e.insert(n, k, e.nodeOf(c.Argument(1)))
 		return k
 	})
-	e.method(node, "removeChild", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(node, "removeChild", func(n *dom.Node, c sobek.FunctionCall) any {
 		k := e.argNode(c, 0)
 		if k.Parent != n {
-			panic(e.vm.NewGoError(&domError{"NotFoundError", "the node to remove isn't a child"}))
+			panic(e.domErr("NotFoundError", "the node to remove isn't a child"))
 		}
 		n.RemoveChild(k)
 		return k
 	})
-	e.method(node, "replaceChild", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(node, "replaceChild", func(n *dom.Node, c sobek.FunctionCall) any {
 		nw, old := e.argNode(c, 0), e.argNode(c, 1)
 		if old.Parent != n {
-			panic(e.vm.NewGoError(&domError{"NotFoundError", "the node to replace isn't a child"}))
+			panic(e.domErr("NotFoundError", "the node to replace isn't a child"))
 		}
 		next := old.Next
 		if next == nw {
@@ -487,17 +500,17 @@ func (e *scriptEnv) setupNode(node, chars *goja.Object) {
 		e.insert(n, nw, next)
 		return old
 	})
-	e.method(node, "cloneNode", func(n *dom.Node, c goja.FunctionCall) any { return n.Clone(c.Argument(0).ToBoolean()) })
-	e.method(node, "contains", func(n *dom.Node, c goja.FunctionCall) any { return n.Contains(e.nodeOf(c.Argument(0))) })
-	e.method(node, "isSameNode", func(n *dom.Node, c goja.FunctionCall) any { return n == e.nodeOf(c.Argument(0)) })
-	e.method(node, "getRootNode", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(node, "cloneNode", func(n *dom.Node, c sobek.FunctionCall) any { return n.Clone(c.Argument(0).ToBoolean()) })
+	e.method(node, "contains", func(n *dom.Node, c sobek.FunctionCall) any { return n.Contains(e.nodeOf(c.Argument(0))) })
+	e.method(node, "isSameNode", func(n *dom.Node, c sobek.FunctionCall) any { return n == e.nodeOf(c.Argument(0)) })
+	e.method(node, "getRootNode", func(n *dom.Node, _ sobek.FunctionCall) any {
 		for n.Parent != nil {
 			n = n.Parent
 		}
 		return n
 	})
-	e.method(node, "normalize", func(n *dom.Node, _ goja.FunctionCall) any { return goja.Undefined() })
-	e.method(node, "compareDocumentPosition", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(node, "normalize", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(node, "compareDocumentPosition", func(n *dom.Node, c sobek.FunctionCall) any {
 		o := e.argNode(c, 0)
 		switch {
 		case o == n:
@@ -526,26 +539,26 @@ func (e *scriptEnv) setupNode(node, chars *goja.Object) {
 		return 2
 	})
 	// CharacterData.
-	e.acc(chars, "data", func(n *dom.Node) any { return n.Data }, func(n *dom.Node, v goja.Value) { n.SetData(v.String()) })
+	e.acc(chars, "data", func(n *dom.Node) any { return n.Data }, func(n *dom.Node, v sobek.Value) { n.SetData(v.String()) })
 	e.acc(chars, "length", func(n *dom.Node) any { return len([]rune(n.Data)) }, nil)
 	e.acc(chars, "wholeText", func(n *dom.Node) any { return n.Data }, nil)
-	e.method(chars, "appendData", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(chars, "appendData", func(n *dom.Node, c sobek.FunctionCall) any {
 		n.SetData(n.Data + c.Argument(0).String())
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	for _, p := range []*goja.Object{chars} {
+	for _, p := range []*sobek.Object{chars} {
 		e.childMethods(p)
 	}
-	e.method(chars, "remove", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(chars, "remove", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if n.Parent != nil {
 			n.Parent.RemoveChild(n)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 }
 
 // childMethods are ChildNode's: before, after, replaceWith, remove.
-func (e *scriptEnv) childMethods(p *goja.Object) {
+func (e *scriptEnv) childMethods(p *sobek.Object) {
 	e.acc(p, "nextElementSibling", func(n *dom.Node) any {
 		for x := n.Next; x != nil; x = x.Next {
 			if x.Type == dom.ElementNode {
@@ -562,32 +575,32 @@ func (e *scriptEnv) childMethods(p *goja.Object) {
 		}
 		return nil
 	}, nil)
-	e.method(p, "before", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "before", func(n *dom.Node, c sobek.FunctionCall) any {
 		if n.Parent != nil {
 			e.insert(n.Parent, e.nodesArg(c), n)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(p, "after", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "after", func(n *dom.Node, c sobek.FunctionCall) any {
 		if n.Parent != nil {
 			e.insert(n.Parent, e.nodesArg(c), n.Next)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(p, "replaceWith", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "replaceWith", func(n *dom.Node, c sobek.FunctionCall) any {
 		if par := n.Parent; par != nil {
 			next := n.Next
 			f := e.nodesArg(c)
 			par.RemoveChild(n)
 			e.insert(par, f, next)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 }
 
 // setupParent is ParentNode's members (elements, documents, fragments):
 // children and queries.
-func (e *scriptEnv) setupParent(p *goja.Object) {
+func (e *scriptEnv) setupParent(p *sobek.Object) {
 	e.acc(p, "children", func(n *dom.Node) any { return elements(n) }, nil)
 	e.acc(p, "childElementCount", func(n *dom.Node) any { return len(elements(n)) }, nil)
 	e.acc(p, "firstElementChild", func(n *dom.Node) any {
@@ -602,7 +615,7 @@ func (e *scriptEnv) setupParent(p *goja.Object) {
 		}
 		return nil
 	}, nil)
-	e.method(p, "querySelector", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "querySelector", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := e.selectors(c.Argument(0).String())
 		var found *dom.Node
 		n.Walk(func(x *dom.Node) bool {
@@ -616,15 +629,15 @@ func (e *scriptEnv) setupParent(p *goja.Object) {
 		})
 		return found
 	})
-	e.method(p, "querySelectorAll", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "querySelectorAll", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := e.selectors(c.Argument(0).String())
 		return descendants(n, func(x *dom.Node) bool { return css.MatchesAny(cs, x) })
 	})
-	e.method(p, "getElementsByTagName", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "getElementsByTagName", func(n *dom.Node, c sobek.FunctionCall) any {
 		t := strings.ToLower(c.Argument(0).String())
 		return descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) })
 	})
-	e.method(p, "getElementsByClassName", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "getElementsByClassName", func(n *dom.Node, c sobek.FunctionCall) any {
 		want := strings.Fields(c.Argument(0).String())
 		return descendants(n, func(x *dom.Node) bool {
 			for _, w := range want {
@@ -635,33 +648,33 @@ func (e *scriptEnv) setupParent(p *goja.Object) {
 			return len(want) > 0
 		})
 	})
-	e.method(p, "append", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "append", func(n *dom.Node, c sobek.FunctionCall) any {
 		e.insert(n, e.nodesArg(c), nil)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(p, "prepend", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "prepend", func(n *dom.Node, c sobek.FunctionCall) any {
 		e.insert(n, e.nodesArg(c), n.FirstChild)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(p, "replaceChildren", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "replaceChildren", func(n *dom.Node, c sobek.FunctionCall) any {
 		f := e.nodesArg(c)
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
 		e.insert(n, f, nil)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 }
 
 // setupElement is Element's and HTMLElement's members.
-func (e *scriptEnv) setupElement(el, html *goja.Object) {
+func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	vm := e.vm
 	e.childMethods(el)
-	e.method(el, "remove", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(el, "remove", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if n.Parent != nil {
 			n.Parent.RemoveChild(n)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	e.acc(el, "tagName", func(n *dom.Node) any { return nodeName(n) }, nil)
 	e.acc(el, "localName", func(n *dom.Node) any { return n.Tag }, nil)
@@ -672,43 +685,43 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 		return "http://www.w3.org/1999/xhtml"
 	}, nil)
 	// Attributes.
-	e.method(el, "getAttribute", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "getAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
 		if v, ok := attrValue(n, strings.ToLower(c.Argument(0).String())); ok {
 			return v
 		}
 		return nil
 	})
-	e.method(el, "getAttributeNS", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "getAttributeNS", func(n *dom.Node, c sobek.FunctionCall) any {
 		if v, ok := attrValue(n, strings.ToLower(c.Argument(1).String())); ok {
 			return v
 		}
 		return nil
 	})
-	e.method(el, "setAttribute", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "setAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
 		if strings.HasPrefix(strings.ToLower(c.Argument(0).String()), "on") {
 			e.onGen++
 		}
 		n.SetAttr(c.Argument(0).String(), c.Argument(1).String())
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(el, "setAttributeNS", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "setAttributeNS", func(n *dom.Node, c sobek.FunctionCall) any {
 		n.SetAttr(c.Argument(1).String(), c.Argument(2).String())
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(el, "removeAttribute", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "removeAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
 		n.RemoveAttr(c.Argument(0).String())
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(el, "hasAttribute", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "hasAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
 		_, ok := attrValue(n, strings.ToLower(c.Argument(0).String()))
 		return ok
 	})
-	e.method(el, "hasAttributes", func(n *dom.Node, _ goja.FunctionCall) any { return len(n.Attrs) > 0 })
-	e.method(el, "toggleAttribute", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "hasAttributes", func(n *dom.Node, _ sobek.FunctionCall) any { return len(n.Attrs) > 0 })
+	e.method(el, "toggleAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
 		name := strings.ToLower(c.Argument(0).String())
 		_, has := attrValue(n, name)
 		on := !has
-		if len(c.Arguments) > 1 && !goja.IsUndefined(c.Argument(1)) {
+		if len(c.Arguments) > 1 && !sobek.IsUndefined(c.Argument(1)) {
 			on = c.Argument(1).ToBoolean()
 		}
 		if on && !has {
@@ -718,7 +731,7 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 		}
 		return on
 	})
-	e.method(el, "getAttributeNames", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(el, "getAttributeNames", func(n *dom.Node, _ sobek.FunctionCall) any {
 		out := make([]any, len(n.Attrs))
 		for i, a := range n.Attrs {
 			out[i] = a.Name
@@ -737,23 +750,23 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 			out[i] = o
 		}
 		arr := vm.NewArray(out...)
-		arr.Set("getNamedItem", func(name string) goja.Value {
+		arr.Set("getNamedItem", func(name string) sobek.Value {
 			for i, a := range n.Attrs {
 				if a.Name == strings.ToLower(name) {
-					return out[i].(*goja.Object)
+					return out[i].(*sobek.Object)
 				}
 			}
-			return goja.Null()
+			return sobek.Null()
 		})
 		return arr
 	}, nil)
-	reflect := func(o *goja.Object, prop, attr string) {
+	reflect := func(o *sobek.Object, prop, attr string) {
 		e.acc(o, prop, func(n *dom.Node) any { v, _ := attrValue(n, attr); return v },
-			func(n *dom.Node, v goja.Value) { n.SetAttr(attr, v.String()) })
+			func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
 	}
-	reflectBool := func(o *goja.Object, prop, attr string) {
+	reflectBool := func(o *sobek.Object, prop, attr string) {
 		e.acc(o, prop, func(n *dom.Node) any { _, ok := attrValue(n, attr); return ok },
-			func(n *dom.Node, v goja.Value) {
+			func(n *dom.Node, v sobek.Value) {
 				if v.ToBoolean() {
 					n.SetAttr(attr, "")
 				} else {
@@ -761,14 +774,14 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 				}
 			})
 	}
-	reflectURL := func(o *goja.Object, prop, attr string) {
+	reflectURL := func(o *sobek.Object, prop, attr string) {
 		e.acc(o, prop, func(n *dom.Node) any {
 			v, ok := attrValue(n, attr)
 			if !ok {
 				return ""
 			}
 			return e.resolve(v)
-		}, func(n *dom.Node, v goja.Value) { n.SetAttr(attr, v.String()) })
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
 	}
 	reflect(el, "id", "id")
 	reflect(el, "className", "class")
@@ -796,14 +809,14 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 	e.acc(html, "action", func(n *dom.Node) any {
 		v, _ := attrValue(n, "action")
 		return e.resolve(v)
-	}, func(n *dom.Node, v goja.Value) { n.SetAttr("action", v.String()) })
+	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("action", v.String()) })
 	e.acc(html, "method", func(n *dom.Node) any {
 		v, _ := attrValue(n, "method")
 		if strings.EqualFold(v, "post") || strings.EqualFold(v, "dialog") {
 			return strings.ToLower(v)
 		}
 		return "get"
-	}, func(n *dom.Node, v goja.Value) { n.SetAttr("method", v.String()) })
+	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("method", v.String()) })
 	e.acc(html, "tabIndex", func(n *dom.Node) any {
 		if v, ok := attrValue(n, "tabindex"); ok {
 			if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
@@ -814,7 +827,7 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 			return 0
 		}
 		return -1
-	}, func(n *dom.Node, v goja.Value) { n.SetAttr("tabindex", strconv.Itoa(int(v.ToInteger()))) })
+	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("tabindex", strconv.Itoa(int(v.ToInteger()))) })
 	for _, a := range []string{"colSpan", "rowSpan", "span", "start", "size", "cols", "rows", "maxLength", "minLength"} {
 		attr := strings.ToLower(a)
 		e.acc(html, a, func(n *dom.Node) any {
@@ -827,21 +840,21 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 				return 0
 			}
 			return i
-		}, func(n *dom.Node, v goja.Value) { n.SetAttr(attr, strconv.Itoa(int(v.ToInteger()))) })
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, strconv.Itoa(int(v.ToInteger()))) })
 	}
 	e.acc(html, "isContentEditable", func(n *dom.Node) any { return false }, nil)
 	e.acc(html, "contentEditable", func(n *dom.Node) any { return "inherit" }, nil)
 	e.acc(html, "draggable", func(n *dom.Node) any { v, _ := attrValue(n, "draggable"); return v == "true" }, nil)
 
 	// Markup.
-	e.acc(el, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v goja.Value) {
+	e.acc(el, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v sobek.Value) {
 		f := e.d.dom.ParseFragment(n, v.String())
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
 		n.InsertBefore(f, nil) // scripts in it don't run
 	})
-	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v goja.Value) {
+	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v sobek.Value) {
 		if p := n.Parent; p != nil {
 			f := e.d.dom.ParseFragment(p, v.String())
 			next := n.Next
@@ -849,7 +862,7 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 			p.InsertBefore(f, next)
 		}
 	})
-	e.acc(html, "innerText", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v goja.Value) {
+	e.acc(html, "innerText", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v sobek.Value) {
 		setText(n, v.String())
 	})
 	e.acc(html, "outerText", func(n *dom.Node) any { return n.TextContent() }, nil)
@@ -868,10 +881,10 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 				e.insert(n.Parent, add, n.Next)
 			}
 		default:
-			panic(vm.NewGoError(&domError{"SyntaxError", "'" + where + "' is not a valid position"}))
+			panic(e.domErr("SyntaxError", "'"+where+"' is not a valid position"))
 		}
 	}
-	e.method(el, "insertAdjacentHTML", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "insertAdjacentHTML", func(n *dom.Node, c sobek.FunctionCall) any {
 		ctx := n
 		if w := strings.ToLower(c.Argument(0).String()); (w == "beforebegin" || w == "afterend") && n.Parent != nil {
 			ctx = n.Parent
@@ -887,24 +900,24 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 			return true
 		})
 		adjacent(n, c.Argument(0).String(), f)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(el, "insertAdjacentElement", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "insertAdjacentElement", func(n *dom.Node, c sobek.FunctionCall) any {
 		k := e.argNode(c, 1)
 		adjacent(n, c.Argument(0).String(), k)
 		return k
 	})
-	e.method(el, "insertAdjacentText", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "insertAdjacentText", func(n *dom.Node, c sobek.FunctionCall) any {
 		adjacent(n, c.Argument(0).String(), e.d.dom.NewText(c.Argument(1).String()))
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	// Selectors.
-	e.method(el, "matches", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "matches", func(n *dom.Node, c sobek.FunctionCall) any {
 		return css.MatchesAny(e.selectors(c.Argument(0).String()), n)
 	})
 	el.Set("webkitMatchesSelector", el.Get("matches"))
 	el.Set("msMatchesSelector", el.Get("matches"))
-	e.method(el, "closest", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(el, "closest", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := e.selectors(c.Argument(0).String())
 		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
 			if css.MatchesAny(cs, x) {
@@ -917,25 +930,25 @@ func (e *scriptEnv) setupElement(el, html *goja.Object) {
 	e.setupTokenList()
 	e.acc(el, "classList", func(n *dom.Node) any {
 		o := vm.CreateObject(e.protos["DOMTokenList"])
-		o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+		o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 		return o
-	}, func(n *dom.Node, v goja.Value) { n.SetAttr("class", v.String()) })
+	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("class", v.String()) })
 	e.acc(html, "dataset", func(n *dom.Node) any { return vm.NewDynamicObject(&dataset{e, n}) }, nil)
 	e.acc(el, "style", func(n *dom.Node) any { return vm.NewDynamicObject(&inlineStyle{e: e, n: n}) },
-		func(n *dom.Node, v goja.Value) { n.SetAttr("style", v.String()) })
+		func(n *dom.Node, v sobek.Value) { n.SetAttr("style", v.String()) })
 	// Where it is (laid out first, if need be).
 	e.setupGeometry(el, html)
 	// Focus and clicks.
-	e.method(html, "focus", func(n *dom.Node, _ goja.FunctionCall) any { e.z.scriptFocus(n); return goja.Undefined() })
-	e.method(html, "blur", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(html, "focus", func(n *dom.Node, _ sobek.FunctionCall) any { e.z.scriptFocus(n); return sobek.Undefined() })
+	e.method(html, "blur", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if e.z.focusEl == n {
 			e.z.scriptFocus(nil)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(html, "click", func(n *dom.Node, _ goja.FunctionCall) any {
+	e.method(html, "click", func(n *dom.Node, _ sobek.FunctionCall) any {
 		e.z.scriptClick(n)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	e.acc(html, "offsetParent", func(n *dom.Node) any {
 		for p := n.Parent; p != nil && p.Type == dom.ElementNode; p = p.Parent {
@@ -963,8 +976,8 @@ func (e *scriptEnv) setupTokenList() {
 		return -1
 	}
 	e.acc(p, "length", func(n *dom.Node) any { return len(classes(n)) }, nil)
-	e.acc(p, "value", func(n *dom.Node) any { return n.Attr("class") }, func(n *dom.Node, v goja.Value) { n.SetAttr("class", v.String()) })
-	e.method(p, "item", func(n *dom.Node, c goja.FunctionCall) any {
+	e.acc(p, "value", func(n *dom.Node) any { return n.Attr("class") }, func(n *dom.Node, v sobek.Value) { n.SetAttr("class", v.String()) })
+	e.method(p, "item", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := classes(n)
 		i := int(c.Argument(0).ToInteger())
 		if i < 0 || i >= len(cs) {
@@ -972,8 +985,8 @@ func (e *scriptEnv) setupTokenList() {
 		}
 		return cs[i]
 	})
-	e.method(p, "contains", func(n *dom.Node, c goja.FunctionCall) any { return has(classes(n), c.Argument(0).String()) >= 0 })
-	e.method(p, "add", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "contains", func(n *dom.Node, c sobek.FunctionCall) any { return has(classes(n), c.Argument(0).String()) >= 0 })
+	e.method(p, "add", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := classes(n)
 		changed := false
 		for _, a := range c.Arguments {
@@ -985,9 +998,9 @@ func (e *scriptEnv) setupTokenList() {
 		if changed {
 			set(n, cs)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(p, "remove", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "remove", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := classes(n)
 		changed := false
 		for _, a := range c.Arguments {
@@ -999,14 +1012,14 @@ func (e *scriptEnv) setupTokenList() {
 		if changed {
 			set(n, cs)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	e.method(p, "toggle", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "toggle", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := classes(n)
 		name := c.Argument(0).String()
 		i := has(cs, name)
 		on := i < 0
-		if len(c.Arguments) > 1 && !goja.IsUndefined(c.Argument(1)) {
+		if len(c.Arguments) > 1 && !sobek.IsUndefined(c.Argument(1)) {
 			on = c.Argument(1).ToBoolean()
 		}
 		switch {
@@ -1017,7 +1030,7 @@ func (e *scriptEnv) setupTokenList() {
 		}
 		return on
 	})
-	e.method(p, "replace", func(n *dom.Node, c goja.FunctionCall) any {
+	e.method(p, "replace", func(n *dom.Node, c sobek.FunctionCall) any {
 		cs := classes(n)
 		i := has(cs, c.Argument(0).String())
 		if i < 0 {
@@ -1027,7 +1040,7 @@ func (e *scriptEnv) setupTokenList() {
 		set(n, cs)
 		return true
 	})
-	e.method(p, "toString", func(n *dom.Node, _ goja.FunctionCall) any { return n.Attr("class") })
+	e.method(p, "toString", func(n *dom.Node, _ sobek.FunctionCall) any { return n.Attr("class") })
 	_ = vm
 }
 
@@ -1037,13 +1050,13 @@ type dataset struct {
 	n *dom.Node
 }
 
-func (d *dataset) Get(k string) goja.Value {
+func (d *dataset) Get(k string) sobek.Value {
 	if v, ok := attrValue(d.n, "data-"+kebab(k)); ok {
 		return d.e.vm.ToValue(v)
 	}
 	return nil
 }
-func (d *dataset) Set(k string, v goja.Value) bool {
+func (d *dataset) Set(k string, v sobek.Value) bool {
 	d.n.SetAttr("data-"+kebab(k), v.String())
 	return true
 }
@@ -1082,7 +1095,7 @@ func decls(s string) []decl {
 			if i := strings.LastIndex(strings.ToLower(v), "!important"); i >= 0 && strings.TrimSpace(v[i+10:]) == "" {
 				v, prio = strings.TrimSpace(v[:i]), "important"
 			}
-			out = append(out, decl{strings.ToLower(strings.TrimSpace(k)), v, prio})
+			out = append(out, decl{cssName(strings.TrimSpace(k)), v, prio})
 		}
 	}
 	for i, r := range s {
@@ -1154,11 +1167,22 @@ func (st *inlineStyle) set(prop, value, prio string) {
 
 // propName is a style property as scripts name it (backgroundColor,
 // "background-color", cssFloat, --custom).
+// cssName is a property name as declarations key it: lower case, but for
+// custom properties (case-sensitive).
+func cssName(k string) string {
+	if strings.HasPrefix(k, "--") {
+		return k
+	}
+	return strings.ToLower(k)
+}
+
 func propName(k string) string {
 	switch {
 	case k == "cssFloat":
 		return "float"
-	case strings.HasPrefix(k, "--") || strings.Contains(k, "-"):
+	case strings.HasPrefix(k, "--"):
+		return k
+	case strings.Contains(k, "-"):
 		return strings.ToLower(k)
 	case strings.HasPrefix(k, "webkit"):
 		return "-" + kebab(k)
@@ -1166,7 +1190,7 @@ func propName(k string) string {
 	return kebab(k)
 }
 
-func (st *inlineStyle) Get(k string) goja.Value {
+func (st *inlineStyle) Get(k string) sobek.Value {
 	vm := st.e.vm
 	switch k {
 	case "cssText":
@@ -1174,33 +1198,33 @@ func (st *inlineStyle) Get(k string) goja.Value {
 	case "length":
 		return vm.ToValue(len(st.decls()))
 	case "getPropertyValue":
-		return vm.ToValue(func(p string) string { return st.get(strings.ToLower(p)) })
+		return vm.ToValue(func(p string) string { return st.get(cssName(p)) })
 	case "getPropertyPriority":
 		return vm.ToValue(func(p string) string {
 			for _, d := range st.decls() {
-				if d.prop == strings.ToLower(p) {
+				if d.prop == cssName(p) {
 					return d.prio
 				}
 			}
 			return ""
 		})
 	case "setProperty":
-		return vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			v := ""
-			if !goja.IsNull(c.Argument(1)) && !goja.IsUndefined(c.Argument(1)) {
+			if !sobek.IsNull(c.Argument(1)) && !sobek.IsUndefined(c.Argument(1)) {
 				v = c.Argument(1).String()
 			}
 			prio := ""
 			if strings.EqualFold(c.Argument(2).String(), "important") {
 				prio = "important"
 			}
-			st.set(strings.ToLower(c.Argument(0).String()), v, prio)
-			return goja.Undefined()
+			st.set(cssName(c.Argument(0).String()), v, prio)
+			return sobek.Undefined()
 		})
 	case "removeProperty":
 		return vm.ToValue(func(p string) string {
-			old := st.get(strings.ToLower(p))
-			st.set(strings.ToLower(p), "", "")
+			old := st.get(cssName(p))
+			st.set(cssName(p), "", "")
 			return old
 		})
 	case "item":
@@ -1220,9 +1244,9 @@ func (st *inlineStyle) Get(k string) goja.Value {
 	return vm.ToValue(st.get(propName(k)))
 }
 
-func (st *inlineStyle) Set(k string, v goja.Value) bool {
+func (st *inlineStyle) Set(k string, v sobek.Value) bool {
 	s := ""
-	if v != nil && !goja.IsNull(v) && !goja.IsUndefined(v) {
+	if v != nil && !sobek.IsNull(v) && !sobek.IsUndefined(v) {
 		s = v.String()
 		if _, isNum := v.Export().(int64); isNum && s != "0" {
 			// Numbers without units are ignored, as browsers do (but z-index…).
@@ -1264,7 +1288,7 @@ func (cs *computedStyle) value(prop string) string {
 		return ""
 	}
 	if strings.HasPrefix(prop, "--") {
-		return ""
+		return strings.TrimSpace(css.Serialize(c.Custom[prop]))
 	}
 	if v, ok := style.Value(c.Style, prop); ok {
 		return v
@@ -1287,11 +1311,11 @@ func (cs *computedStyle) value(prop string) string {
 
 func px32(f float32) string { return strconv.FormatFloat(float64(f), 'f', -1, 32) + "px" }
 
-func (cs *computedStyle) Get(k string) goja.Value {
+func (cs *computedStyle) Get(k string) sobek.Value {
 	vm := cs.e.vm
 	switch k {
 	case "getPropertyValue":
-		return vm.ToValue(func(p string) string { return cs.value(strings.ToLower(p)) })
+		return vm.ToValue(func(p string) string { return cs.value(cssName(p)) })
 	case "length":
 		return vm.ToValue(0)
 	case "cssText":
@@ -1299,7 +1323,7 @@ func (cs *computedStyle) Get(k string) goja.Value {
 	}
 	return vm.ToValue(cs.value(propName(k)))
 }
-func (cs *computedStyle) Set(string, goja.Value) bool { return false }
-func (cs *computedStyle) Has(string) bool             { return true }
-func (cs *computedStyle) Delete(string) bool          { return false }
-func (cs *computedStyle) Keys() []string              { return nil }
+func (cs *computedStyle) Set(string, sobek.Value) bool { return false }
+func (cs *computedStyle) Has(string) bool              { return true }
+func (cs *computedStyle) Delete(string) bool           { return false }
+func (cs *computedStyle) Keys() []string               { return nil }

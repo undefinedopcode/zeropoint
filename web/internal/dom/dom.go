@@ -89,7 +89,29 @@ const (
 	Checked
 	Visited
 	Target
+	// Custom marks a custom element that's been upgraded (defined).
+	Custom
 )
+
+// CustomName says whether a tag is a valid custom element name: a
+// lowercase letter first, a hyphen in it, and not one of the names SVG
+// and MathML have.
+func CustomName(tag string) bool {
+	if tag == "" || tag[0] < 'a' || tag[0] > 'z' || !strings.Contains(tag, "-") {
+		return false
+	}
+	switch tag {
+	case "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format",
+		"font-face-name", "missing-glyph":
+		return false
+	}
+	for _, r := range tag {
+		if r >= 'A' && r <= 'Z' {
+			return false
+		}
+	}
+	return true
+}
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
@@ -108,6 +130,13 @@ type Document struct {
 	// Changed, if set, is called when the tree changes (after the marks
 	// are made).
 	Changed func(n *Node)
+	// Inserted and Removed, if set, are called when a node is put in a
+	// parent and taken out of one (moved: both); AttrChanged when an
+	// element's attribute is set or removed (had: it was there before).
+	// Each after the change.
+	Inserted    func(n *Node)
+	Removed     func(n, from *Node)
+	AttrChanged func(n *Node, name, old string, had bool)
 }
 
 // Doc is the document n belongs to.
@@ -517,15 +546,25 @@ func (n *Node) SetAttr(name, value string) {
 	for i := range n.Attrs {
 		if n.Attrs[i].Name == name {
 			if n.Attrs[i].Value == value {
+				n.attrHook(name, value, true) // set, if not changed
 				return
 			}
+			old := n.Attrs[i].Value
 			n.Attrs[i].Value = value
 			n.attrChanged(name)
+			n.attrHook(name, old, true)
 			return
 		}
 	}
 	n.Attrs = append(n.Attrs, Attr{Name: name, Value: value})
 	n.attrChanged(name)
+	n.attrHook(name, "", false)
+}
+
+func (n *Node) attrHook(name, old string, had bool) {
+	if d := n.doc; d != nil && d.AttrChanged != nil {
+		d.AttrChanged(n, name, old, had)
+	}
 }
 
 // RemoveAttr removes an attribute.
@@ -533,8 +572,10 @@ func (n *Node) RemoveAttr(name string) {
 	name = strings.ToLower(name)
 	for i := range n.Attrs {
 		if n.Attrs[i].Name == name {
+			old := n.Attrs[i].Value
 			n.Attrs = append(n.Attrs[:i], n.Attrs[i+1:]...)
 			n.attrChanged(name)
+			n.attrHook(name, old, true)
 			return
 		}
 	}
@@ -660,6 +701,9 @@ func (n *Node) InsertBefore(c, ref *Node) {
 		n.doc.Shape++
 	}
 	n.changed(true) // :empty, :first-child, :nth-child… under n
+	if d := n.doc; d != nil && d.Inserted != nil {
+		d.Inserted(c)
+	}
 }
 
 // RemoveChild takes c out of n.
@@ -682,6 +726,9 @@ func (n *Node) RemoveChild(c *Node) {
 		n.doc.Shape++
 	}
 	n.changed(true)
+	if d := n.doc; d != nil && d.Removed != nil {
+		d.Removed(c, n)
+	}
 }
 
 // shapes says whether an attribute's change may change boxes (beyond

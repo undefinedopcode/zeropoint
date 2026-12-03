@@ -1,0 +1,62 @@
+package web
+
+import "testing"
+
+func TestIntl(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	d := `new Date(Date.UTC(2024, 2, 5, 13, 2, 3, 45))`
+	cases := []struct{ src, want string }{
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC"}).format(` + d + `)`, "3/5/2024"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC", dateStyle: "full", timeStyle: "long"}).format(` + d + `)`, "Tuesday, March 5, 2024 at 1:02:03 PM UTC"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC", dateStyle: "medium"}).format(` + d + `)`, "Mar 5, 2024"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC", dateStyle: "short", timeStyle: "short"}).format(` + d + `)`, "3/5/24, 1:02 PM"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC", month: "short", day: "numeric"}).format(` + d + `)`, "Mar 5"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC", month: "long", year: "numeric"}).format(` + d + `)`, "March 2024"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "UTC", hour: "numeric", minute: "2-digit", hour12: false}).format(` + d + `)`, "13:02"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", hour: "numeric", timeZoneName: "short"}).format(` + d + `)`, "8 AM EST"},
+		{`new Intl.DateTimeFormat("en-US", {timeZone: "Asia/Kolkata", hour: "numeric", minute: "numeric", timeZoneName: "shortOffset"}).format(` + d + `)`, "6:32 PM GMT+5:30"},
+		{`new Intl.DateTimeFormat("en", {timeZone: "UTC", weekday: "short"}).formatToParts(` + d + `)[0].value`, "Tue"},
+		{`try { new Intl.DateTimeFormat("en", {timeZone: "Mars/Base"}) } catch (e) { e instanceof RangeError }`, "true"},
+		{d + `.toLocaleDateString("en-US", {timeZone: "UTC", year: "numeric", month: "long", day: "numeric"})`, "March 5, 2024"},
+		{d + `.toLocaleString("en-US", {timeZone: "UTC"})`, "3/5/2024, 1:02:03 PM"},
+		{`new Intl.NumberFormat().format(1234567.891)`, "1,234,567.891"},
+		{`new Intl.NumberFormat("en-US", {notation: "compact", maximumSignificantDigits: 3}).format(8819)`, "8.82K"},
+		{`new Intl.NumberFormat("en-US", {notation: "compact", maximumFractionDigits: 1}).format(8819)`, "8.8K"},
+		{`new Intl.NumberFormat("en-US", {maximumSignificantDigits: 2}).format(8.8)`, "8.8"},
+		{`new Intl.NumberFormat("en-US", {maximumSignificantDigits: 3}).format(100)`, "100"},
+		{`new Intl.NumberFormat("en-US", {maximumSignificantDigits: 2}).format(1.5e22)`, "15,000,000,000,000,000,000,000"},
+		{`new Intl.NumberFormat("en-US", {maximumFractionDigits: 1}).format(-0.05)`, "-0.1"},
+		{`new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"}).format(-1234.5)`, "-$1,234.50"},
+		{`new Intl.NumberFormat("en-US", {style: "currency", currency: "EUR"}).format(3)`, "€3.00"},
+		{`new Intl.NumberFormat("en-US", {style: "percent"}).format(0.256)`, "26%"},
+		{`[999, 1234, 15000, 999999, 1500000, 2.5e9].map(n => new Intl.NumberFormat("en", {notation: "compact"}).format(n)).join(" ")`, "999 1.2K 15K 1M 1.5M 2.5B"},
+		{`new Intl.NumberFormat("en", {notation: "compact", compactDisplay: "long"}).format(1234)`, "1.2 thousand"},
+		{`new Intl.NumberFormat("en", {minimumIntegerDigits: 2}).format(5)`, "05"},
+		{`new Intl.NumberFormat("en", {style: "unit", unit: "kilobyte"}).format(12)`, "12 kB"},
+		{`new Intl.NumberFormat("en", {signDisplay: "exceptZero"}).format(5)`, "+5"},
+		{`(1234.5).toLocaleString()`, "1,234.5"},
+		{`(1234.5).toLocaleString("en-US", {minimumFractionDigits: 2})`, "1,234.50"},
+		{`new Intl.RelativeTimeFormat("en").format(-3, "days")`, "3 days ago"},
+		{`new Intl.RelativeTimeFormat("en").format(1, "hour")`, "in 1 hour"},
+		{`new Intl.RelativeTimeFormat("en", {numeric: "auto"}).format(-1, "day")`, "yesterday"},
+		{`new Intl.RelativeTimeFormat("en", {numeric: "auto"}).format(0, "second")`, "now"},
+		{`new Intl.RelativeTimeFormat("en", {style: "short"}).format(-2, "month")`, "2 mo. ago"},
+		{`new Intl.PluralRules("en").select(1) + new Intl.PluralRules("en").select(2)`, "oneother"},
+		{`[1, 2, 3, 4, 11, 22].map(n => new Intl.PluralRules("en", {type: "ordinal"}).select(n)).join()`, "one,two,few,other,other,two"},
+		{`new Intl.ListFormat("en").format(["a", "b", "c"])`, "a, b, and c"},
+		{`new Intl.ListFormat("en", {type: "disjunction"}).format(["a", "b"])`, "a or b"},
+		{`["b", "a", "C", "item10", "item2"].sort(new Intl.Collator("en", {numeric: true}).compare).join()`, "a,b,C,item2,item10"},
+		{`new Intl.Collator("en", {sensitivity: "base"}).compare("é", "E")`, "0"},
+		{`Array.from(new Intl.Segmenter("en").segment("é👍🏽x")).length`, "3"},
+		{`Array.from(new Intl.Segmenter("en", {granularity: "word"}).segment("Hi, there")).filter(s => s.isWordLike).map(s => s.segment).join("|")`, "Hi|there"},
+		{`new Intl.Locale("en-us").baseName + " " + Intl.getCanonicalLocales("EN-gb")[0]`, "en-US en-GB"},
+		{`typeof Intl.DateTimeFormat().resolvedOptions().timeZone`, "string"},
+		{`new Intl.DateTimeFormat("en").format === new Intl.DateTimeFormat("en").format`, "false"},
+		{`"a".localeCompare("b")`, "-1"},
+	}
+	for _, c := range cases {
+		if got := eval(t, z, c.src); got != c.want {
+			t.Errorf("%s\n got %q\nwant %q", c.src, got, c.want)
+		}
+	}
+}

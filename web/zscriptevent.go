@@ -3,7 +3,7 @@ package web
 import (
 	"strings"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -26,7 +26,7 @@ type jsEvent struct {
 	ts                   float64
 	init                 map[string]any // its other fields: clientX, key, detail…
 	kind                 string         // its interface: Event, MouseEvent…
-	obj                  *goja.Object
+	obj                  *sobek.Object
 }
 
 func newEvent(typ string, bubbles, cancelable bool) *jsEvent {
@@ -34,10 +34,10 @@ func newEvent(typ string, bubbles, cancelable bool) *jsEvent {
 }
 
 // eventSym holds an Event object's Go event.
-var eventSym = goja.NewSymbol("event")
+var eventSym = sobek.NewSymbol("event")
 
 // eventObj is ev as a JS object.
-func (e *scriptEnv) eventObj(ev *jsEvent) *goja.Object {
+func (e *scriptEnv) eventObj(ev *jsEvent) *sobek.Object {
 	if ev.obj != nil {
 		return ev.obj
 	}
@@ -46,7 +46,7 @@ func (e *scriptEnv) eventObj(ev *jsEvent) *goja.Object {
 		proto = e.protos["Event"]
 	}
 	o := e.vm.CreateObject(proto)
-	o.DefineDataPropertySymbol(eventSym, e.vm.ToValue(ev), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	o.DefineDataPropertySymbol(eventSym, e.vm.ToValue(ev), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 	o.Set("type", ev.typ)
 	o.Set("bubbles", ev.bubbles)
 	o.Set("cancelable", ev.cancelable)
@@ -61,8 +61,8 @@ func (e *scriptEnv) eventObj(ev *jsEvent) *goja.Object {
 }
 
 // eventOf is the Go event of an Event object.
-func eventOf(v goja.Value) *jsEvent {
-	o, ok := v.(*goja.Object)
+func eventOf(v sobek.Value) *jsEvent {
+	o, ok := v.(*sobek.Object)
 	if !ok {
 		return nil
 	}
@@ -75,25 +75,25 @@ func eventOf(v goja.Value) *jsEvent {
 }
 
 // targetValue is an event target as JS sees it.
-func (e *scriptEnv) targetValue(t any) goja.Value {
+func (e *scriptEnv) targetValue(t any) sobek.Value {
 	switch t := t.(type) {
 	case *dom.Node:
 		return e.wrap(t)
 	case windowKey:
 		return e.window
 	}
-	return goja.Null()
+	return sobek.Null()
 }
 
 // targetOf is what a JS value is as an event target.
-func (e *scriptEnv) targetOf(v goja.Value) any {
-	if o, ok := v.(*goja.Object); ok && o == e.window {
+func (e *scriptEnv) targetOf(v sobek.Value) any {
+	if o, ok := v.(*sobek.Object); ok && o == e.window {
 		return windowKey{}
 	}
 	if n := e.nodeOf(v); n != nil {
 		return n
 	}
-	if o, ok := v.(*goja.Object); ok {
+	if o, ok := v.(*sobek.Object); ok {
 		return o // an XHR or another object that's a target
 	}
 	return nil
@@ -145,10 +145,10 @@ func (e *scriptEnv) fireOn(n *dom.Node, typ string, bubbles bool) bool {
 
 // invoke calls t's listeners for ev in a phase (1 capturing, 2 at the
 // target, 3 bubbling), then its on<type> handler.
-func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *goja.Object, phase int) {
+func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 	ev.current = t
 	this := e.targetValue(t)
-	if o, ok := t.(*goja.Object); ok {
+	if o, ok := t.(*sobek.Object); ok {
 		this = o
 	}
 	ls := e.listeners[t][ev.typ]
@@ -181,7 +181,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *goja.Object, phase int) {
 
 // handler is t's on<type> handler: the property set, else the attribute
 // compiled.
-func (e *scriptEnv) handler(t any, typ string) goja.Value {
+func (e *scriptEnv) handler(t any, typ string) sobek.Value {
 	if h, ok := e.handlers[t][typ]; ok {
 		return h
 	}
@@ -205,12 +205,12 @@ func (e *scriptEnv) handler(t any, typ string) goja.Value {
 }
 
 // attrHandler compiles an on<type> attribute as a function.
-func (e *scriptEnv) attrHandler(n *dom.Node, typ string) goja.Value {
+func (e *scriptEnv) attrHandler(n *dom.Node, typ string) sobek.Value {
 	src, ok := attrValue(n, "on"+typ)
 	if !ok {
 		return nil
 	}
-	var fn goja.Value
+	var fn sobek.Value
 	e.guard("an on"+typ+" attribute", func() (err error) {
 		fn, err = e.vm.RunString("(function(event){\n" + src + "\n})")
 		return
@@ -235,8 +235,8 @@ func isWindowEvent(typ string) bool {
 	return false
 }
 
-func (e *scriptEnv) addListener(t any, typ string, fn goja.Value, capture, once bool) {
-	if fn == nil || goja.IsNull(fn) || goja.IsUndefined(fn) {
+func (e *scriptEnv) addListener(t any, typ string, fn sobek.Value, capture, once bool) {
+	if fn == nil || sobek.IsNull(fn) || sobek.IsUndefined(fn) {
 		return
 	}
 	if e.listeners[t] == nil {
@@ -251,7 +251,7 @@ func (e *scriptEnv) addListener(t any, typ string, fn goja.Value, capture, once 
 	e.types[typ]++
 }
 
-func (e *scriptEnv) removeListener(t any, typ string, fn goja.Value, capture bool) {
+func (e *scriptEnv) removeListener(t any, typ string, fn sobek.Value, capture bool) {
 	ls := e.listeners[t][typ]
 	for i, l := range ls {
 		if l.fn.SameAs(fn) && l.capture == capture {
@@ -264,11 +264,11 @@ func (e *scriptEnv) removeListener(t any, typ string, fn goja.Value, capture boo
 }
 
 // listenerOpts reads addEventListener's third argument.
-func listenerOpts(v goja.Value) (capture, once bool) {
-	if v == nil || goja.IsUndefined(v) {
+func listenerOpts(v sobek.Value) (capture, once bool) {
+	if v == nil || sobek.IsUndefined(v) {
 		return false, false
 	}
-	if o, ok := v.(*goja.Object); ok {
+	if o, ok := v.(*sobek.Object); ok {
 		return o.Get("capture") != nil && o.Get("capture").ToBoolean(), o.Get("once") != nil && o.Get("once").ToBoolean()
 	}
 	return v.ToBoolean(), false
@@ -298,57 +298,57 @@ func (e *scriptEnv) wants(typ string) bool {
 }
 
 // setupEvents makes Event and its kin, and EventTarget's methods.
-func (e *scriptEnv) setupEvents(target *goja.Object) {
+func (e *scriptEnv) setupEvents(target *sobek.Object) {
 	vm := e.vm
 	ev := vm.NewObject()
 	e.protos["Event"] = ev
-	get := func(o *goja.Object, name string, f func(*jsEvent) any) {
-		o.DefineAccessorProperty(name, vm.ToValue(func(c goja.FunctionCall) goja.Value {
+	get := func(o *sobek.Object, name string, f func(*jsEvent) any) {
+		o.DefineAccessorProperty(name, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			if x := eventOf(c.This); x != nil {
 				return vm.ToValue(f(x))
 			}
-			return goja.Undefined()
-		}), nil, goja.FLAG_TRUE, goja.FLAG_FALSE)
+			return sobek.Undefined()
+		}), nil, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
 	}
 	get(ev, "target", func(x *jsEvent) any { return e.targetValue(x.target) })
 	get(ev, "srcElement", func(x *jsEvent) any { return e.targetValue(x.target) })
 	get(ev, "currentTarget", func(x *jsEvent) any {
-		if o, ok := x.current.(*goja.Object); ok {
+		if o, ok := x.current.(*sobek.Object); ok {
 			return o
 		}
 		return e.targetValue(x.current)
 	})
 	get(ev, "eventPhase", func(x *jsEvent) any { return x.phase })
 	get(ev, "defaultPrevented", func(x *jsEvent) any { return x.prevented })
-	ev.DefineAccessorProperty("returnValue", vm.ToValue(func(c goja.FunctionCall) goja.Value {
+	ev.DefineAccessorProperty("returnValue", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 		x := eventOf(c.This)
 		return vm.ToValue(x == nil || !x.prevented)
-	}), vm.ToValue(func(c goja.FunctionCall) goja.Value {
+	}), vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 		if x := eventOf(c.This); x != nil && !c.Argument(0).ToBoolean() && x.cancelable {
 			x.prevented = true
 		}
-		return goja.Undefined()
-	}), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	method := func(o *goja.Object, name string, f func(x *jsEvent, c goja.FunctionCall) goja.Value) {
-		o.Set(name, func(c goja.FunctionCall) goja.Value {
+		return sobek.Undefined()
+	}), sobek.FLAG_TRUE, sobek.FLAG_FALSE)
+	method := func(o *sobek.Object, name string, f func(x *jsEvent, c sobek.FunctionCall) sobek.Value) {
+		o.Set(name, func(c sobek.FunctionCall) sobek.Value {
 			if x := eventOf(c.This); x != nil {
 				return f(x, c)
 			}
-			return goja.Undefined()
+			return sobek.Undefined()
 		})
 	}
-	method(ev, "preventDefault", func(x *jsEvent, _ goja.FunctionCall) goja.Value {
+	method(ev, "preventDefault", func(x *jsEvent, _ sobek.FunctionCall) sobek.Value {
 		if x.cancelable {
 			x.prevented = true
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	method(ev, "stopPropagation", func(x *jsEvent, _ goja.FunctionCall) goja.Value { x.stop = true; return goja.Undefined() })
-	method(ev, "stopImmediatePropagation", func(x *jsEvent, _ goja.FunctionCall) goja.Value {
+	method(ev, "stopPropagation", func(x *jsEvent, _ sobek.FunctionCall) sobek.Value { x.stop = true; return sobek.Undefined() })
+	method(ev, "stopImmediatePropagation", func(x *jsEvent, _ sobek.FunctionCall) sobek.Value {
 		x.stop, x.stopNow = true, true
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	method(ev, "composedPath", func(x *jsEvent, _ goja.FunctionCall) goja.Value {
+	method(ev, "composedPath", func(x *jsEvent, _ sobek.FunctionCall) sobek.Value {
 		var out []any
 		if n, ok := x.target.(*dom.Node); ok {
 			for y := n; y != nil; y = y.Parent {
@@ -358,29 +358,30 @@ func (e *scriptEnv) setupEvents(target *goja.Object) {
 		}
 		return vm.NewArray(out...)
 	})
-	method(ev, "initEvent", func(x *jsEvent, c goja.FunctionCall) goja.Value {
+	method(ev, "initEvent", func(x *jsEvent, c sobek.FunctionCall) sobek.Value {
 		x.typ, x.bubbles, x.cancelable = c.Argument(0).String(), c.Argument(1).ToBoolean(), c.Argument(2).ToBoolean()
 		if x.obj != nil {
 			x.obj.Set("type", x.typ)
 			x.obj.Set("bubbles", x.bubbles)
 			x.obj.Set("cancelable", x.cancelable)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	ev.Set("NONE", 0)
 	ev.Set("CAPTURING_PHASE", 1)
 	ev.Set("AT_TARGET", 2)
 	ev.Set("BUBBLING_PHASE", 3)
 	// Constructors: new Event(type, {bubbles, cancelable, …}).
-	ctor := func(kind string, parent *goja.Object) {
+	ctor := func(kind string, parent *sobek.Object) {
 		proto := ev
 		if kind != "Event" {
 			proto = vm.CreateObject(parent)
 			e.protos[kind] = proto
 		}
-		f := vm.ToValue(func(c goja.ConstructorCall) *goja.Object {
+		var f *sobek.Object
+		f = vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
 			x := &jsEvent{typ: c.Argument(0).String(), kind: kind}
-			if init, ok := c.Argument(1).(*goja.Object); ok {
+			if init, ok := c.Argument(1).(*sobek.Object); ok {
 				x.init = map[string]any{}
 				for _, k := range init.Keys() {
 					switch k {
@@ -398,17 +399,24 @@ func (e *scriptEnv) setupEvents(target *goja.Object) {
 					if x.init == nil {
 						x.init = map[string]any{}
 					}
-					x.init["detail"] = goja.Null()
+					x.init["detail"] = sobek.Null()
 				}
 			}
-			return e.eventObj(x)
-		}).(*goja.Object)
+			o := e.eventObj(x)
+			// class X extends Event: X's prototype.
+			if c.NewTarget != nil && c.NewTarget != f {
+				if p, ok := c.NewTarget.Get("prototype").(*sobek.Object); ok {
+					o.SetPrototype(p)
+				}
+			}
+			return o
+		}).(*sobek.Object)
 		f.Set("prototype", proto)
-		proto.DefineDataProperty("constructor", f, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+		proto.DefineDataProperty("constructor", f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
 		vm.GlobalObject().Set(kind, f)
 	}
 	ctor("Event", nil)
-	for _, k := range []string{"CustomEvent", "UIEvent", "HashChangeEvent", "PopStateEvent", "ProgressEvent", "SubmitEvent"} {
+	for _, k := range []string{"CustomEvent", "UIEvent", "HashChangeEvent", "PopStateEvent", "ProgressEvent", "SubmitEvent", "ErrorEvent"} {
 		ctor(k, ev)
 	}
 	ui := e.protos["UIEvent"]
@@ -417,21 +425,21 @@ func (e *scriptEnv) setupEvents(target *goja.Object) {
 	}
 
 	// EventTarget's methods, on what every target's prototype inherits.
-	target.Set("addEventListener", func(c goja.FunctionCall) goja.Value {
+	target.Set("addEventListener", func(c sobek.FunctionCall) sobek.Value {
 		capture, once := listenerOpts(c.Argument(2))
 		if t := e.targetOf(c.This); t != nil {
 			e.addListener(t, c.Argument(0).String(), c.Argument(1), capture, once)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	target.Set("removeEventListener", func(c goja.FunctionCall) goja.Value {
+	target.Set("removeEventListener", func(c sobek.FunctionCall) sobek.Value {
 		capture, _ := listenerOpts(c.Argument(2))
 		if t := e.targetOf(c.This); t != nil {
 			e.removeListener(t, c.Argument(0).String(), c.Argument(1), capture)
 		}
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
-	target.Set("dispatchEvent", func(c goja.FunctionCall) goja.Value {
+	target.Set("dispatchEvent", func(c sobek.FunctionCall) sobek.Value {
 		x := eventOf(c.Argument(0))
 		t := e.targetOf(c.This)
 		if x == nil || t == nil || x.dispatching {
@@ -447,7 +455,7 @@ func (e *scriptEnv) setupEvents(target *goja.Object) {
 		pointerdown pointerup pointermove touchstart touchend touchmove animationend transitionend
 		beforeunload unload pageshow pagehide message`) {
 		typ := typ
-		target.DefineAccessorProperty("on"+typ, vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		target.DefineAccessorProperty("on"+typ, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			t := e.targetOf(c.This)
 			if h, ok := e.handlers[t][typ]; ok {
 				return h
@@ -455,26 +463,26 @@ func (e *scriptEnv) setupEvents(target *goja.Object) {
 			if h := e.handler(t, typ); h != nil {
 				return h
 			}
-			return goja.Null()
-		}), vm.ToValue(func(c goja.FunctionCall) goja.Value {
+			return sobek.Null()
+		}), vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			t := e.targetOf(c.This)
 			if t == nil {
-				return goja.Undefined()
+				return sobek.Undefined()
 			}
 			if e.handlers[t] == nil {
-				e.handlers[t] = map[string]goja.Value{}
+				e.handlers[t] = map[string]sobek.Value{}
 			}
 			v := c.Argument(0)
-			if _, ok := goja.AssertFunction(v); ok {
+			if _, ok := sobek.AssertFunction(v); ok {
 				if _, had := e.handlers[t][typ]; !had {
 					e.types[typ]++
 				}
 				e.handlers[t][typ] = v
 			} else {
-				e.handlers[t][typ] = goja.Null()
+				e.handlers[t][typ] = sobek.Null()
 			}
-			return goja.Undefined()
-		}), goja.FLAG_TRUE, goja.FLAG_FALSE)
+			return sobek.Undefined()
+		}), sobek.FLAG_TRUE, sobek.FLAG_FALSE)
 	}
 }
 

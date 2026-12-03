@@ -932,7 +932,10 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return textField(e) && !e.HasAttr("readonly") && !disabled(e) || e.HasAttr("contenteditable")
 	case "read-only":
 		return !(textField(e) && !e.HasAttr("readonly") && !disabled(e) || e.HasAttr("contenteditable"))
-	case "valid", "user-valid", "in-range", "defined":
+	case "defined":
+		// Built-in elements are; custom ones once a script defines them.
+		return e.Namespace != "" || !dom.CustomName(e.Tag) || e.State&dom.Custom != 0
+	case "valid", "user-valid", "in-range":
 		return true
 	case "invalid", "user-invalid", "out-of-range", "autofill", "-webkit-autofill", "popover-open", "modal",
 		"fullscreen", "playing", "paused", "host", "host-context", "state":

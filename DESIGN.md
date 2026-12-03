@@ -608,12 +608,27 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         late ones applied when they come), restores scroll positions on
                         Back and Forward, follows <base> and meta refresh, and has a
                         reader view (Readability-style article finding). Scripts
-                        (ZeroOptions.Scripts) run on goja (pure Go): a DOM over the
-                        engine's own tree, events (capture, bubble, on<type>, default
-                        actions a page can prevent), timers and requestAnimationFrame
-                        on the frame clock, fetch and XHR through the Fetcher (CORS,
-                        no files), localStorage per origin, document.cookie; tasks run
-                        on the UI thread with 8ms a frame and 500ms a task at most.
+                        (ZeroOptions.Scripts) run on sobek (pure Go, goja's fork with
+                        ES modules): a DOM over the engine's own tree, events (capture,
+                        bubble, on<type>, default actions a page can prevent), timers
+                        and requestAnimationFrame on the frame clock, fetch and XHR
+                        through the Fetcher (CORS, no files), localStorage per origin,
+                        document.cookie; tasks run on the UI thread with 8ms a frame and
+                        500ms a task at most (5s for a script's or module's top level).
+                        Modules: graphs fetched whole off the UI thread (CORS, JS MIME
+                        types) and linked there, import maps, dynamic import(),
+                        import.meta, defer/async/nomodule. Custom elements: define,
+                        upgrades (in document order, on insertion, on construction),
+                        connected/disconnected/attributeChanged callbacks, :defined.
+                        Shadow roots are minimal: scripts can fill them, but hosts show
+                        their light children (shadow trees and adoptedStyleSheets aren't
+                        rendered). DOM errors are DOMExceptions; unhandled rejections
+                        are logged. Intl is JS over a Go time-zone helper, en-US only.
+                        The prelude fills sobek's gaps (WeakRef holds on;
+                        FinalizationRegistry never calls back; Array.fromAsync;
+                        structuredClone through JSON) and has it compile "." under the
+                        i flag as a class (regexp2 takes ~13ms otherwise); still
+                        missing: async generators, regexp v and d flags, Atomics.
                         Light scripting: apps built by script are Backend B's
                         (ScriptHeavy says which). Web fonts: @font-face (TTF, OTF,
                         WOFF, WOFF2) fetched for the families and unicode-ranges a page

@@ -73,7 +73,11 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 			f.err = err
 			return
 		}
-		r, err := l.fetch.Fetch(l.ctx, &Request{URL: pu, Referrer: l.ref, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
+		// Not the navigation's context: that ends once the page has
+		// loaded, and sheets scripts add come after.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 30*time.Second)
+		defer cancel()
+		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
 		if err != nil {
 			f.err = err
 			return

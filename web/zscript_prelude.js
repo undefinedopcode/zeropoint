@@ -10,13 +10,172 @@
     Object.defineProperty(o, name, { value: v, writable: true, configurable: true, enumerable: false });
   }
 
+  // ----------------------------------------------------------- RegExp --
+  // The engine compiles "." under the i flag as a case-folded class of
+  // nearly every character, ~13ms a time; routers build such patterns per
+  // route per navigation. Outside a class "." (without s) is exactly
+  // [^\n\r\u2028\u2029], which compiles in microseconds.
+  (function () {
+    var R = g.RegExp, dot = "[^\\n\\r\\u2028\\u2029]";
+    function fast(src) {
+      var out = "", cls = false, changed = false;
+      for (var i = 0; i < src.length; i++) {
+        var c = src[i];
+        if (c === "\\") { out += c + (src[i + 1] || ""); i++; continue; }
+        if (cls) { if (c === "]") cls = false; } else if (c === "[") cls = true;
+        else if (c === ".") { out += dot; changed = true; continue; }
+        out += c;
+      }
+      return changed ? out : null;
+    }
+    // A plain function sharing R's prototype (instanceof here won't take
+    // a Proxy).
+    var P = function RegExp(p, f) {
+      var nt = new.target;
+      if (!nt) {
+        // RegExp(re) with no flags gives re itself; otherwise as new.
+        if (p instanceof R && f === undefined) return p;
+        nt = P;
+      }
+      if (nt === P) nt = R;
+      if (typeof f === "string" && f.indexOf("i") >= 0 && f.indexOf("s") < 0 && !(p instanceof R)) {
+        var src = p === undefined ? "" : String(p), r = fast(src);
+        if (r !== null) {
+          var re = Reflect.construct(R, [r, f], nt);
+          Object.defineProperty(re, "source", { value: new R(src, f.replace(/[gyi]/g, "")).source, configurable: true });
+          return re;
+        }
+      }
+      return Reflect.construct(R, arguments.length > 1 ? [p, f] : [p], nt);
+    };
+    P.prototype = R.prototype;
+    Object.defineProperty(P, Symbol.species, { get: function () { return this; }, configurable: true });
+    def(R.prototype, "constructor", P);
+    def(g, "RegExp", P);
+  })();
+
+  // ---------------------------------------------- what the engine lacks --
+  // WeakRef holds on (a page lasts as long as its engine anyway), and a
+  // FinalizationRegistry's callbacks never come: both as the spec allows.
+  if (typeof g.WeakRef !== "function") {
+    def(g, "WeakRef", class WeakRef {
+      #t;
+      constructor(t) {
+        if (t === null || (typeof t !== "object" && typeof t !== "function")) throw new TypeError("WeakRef: invalid target");
+        this.#t = t;
+      }
+      deref() { return this.#t; }
+      get [Symbol.toStringTag]() { return "WeakRef"; }
+    });
+  }
+  if (typeof g.FinalizationRegistry !== "function") {
+    def(g, "FinalizationRegistry", class FinalizationRegistry {
+      constructor(f) { if (typeof f !== "function") throw new TypeError("FinalizationRegistry: callback must be a function"); }
+      register() {}
+      unregister() { return false; }
+      get [Symbol.toStringTag]() { return "FinalizationRegistry"; }
+    });
+  }
+  if (typeof Array.fromAsync !== "function") {
+    def(Array, "fromAsync", async function fromAsync(items, map, self) {
+      var out = [], i = 0;
+      if (items != null && (items[Symbol.asyncIterator] || items[Symbol.iterator])) {
+        for await (var v of items) out.push(map ? await map.call(self, v, i++) : v);
+      } else {
+        var o = Object(items), n = Math.min(Number(o.length) || 0, Number.MAX_SAFE_INTEGER);
+        for (; i < n; i++) { var w = await o[i]; out.push(map ? await map.call(self, w, i) : w); }
+      }
+      return out;
+    });
+  }
+
   // ------------------------------------------------------- microtasks --
   def(g, "queueMicrotask", function (f) { Promise.resolve().then(f); });
   def(g, "requestIdleCallback", function (f) {
     return g.setTimeout(function () { f({ didTimeout: false, timeRemaining: function () { return 10; } }); }, 1);
   });
   def(g, "cancelIdleCallback", function (id) { g.clearTimeout(id); });
+  def(g, "reportError", function (err) {
+    var ev;
+    try {
+      ev = new g.ErrorEvent("error", { cancelable: true });
+      ev.message = err && err.message !== undefined ? String(err.message) : String(err);
+      ev.error = err;
+    } catch (e) { ev = null; }
+    if (!ev || g.dispatchEvent(ev)) console.error("Uncaught " + (err && err.stack ? err.stack : err));
+  });
+  // ElementInternals: form-associated custom elements' (values and
+  // validity aren't part of forms here) and custom states.
+  def(g.HTMLElement.prototype, "attachInternals", function () {
+    var el = this, states = new Set();
+    var i = {
+      states: states, form: null, labels: [], willValidate: false, validationMessage: "",
+      validity: { valid: true },
+      setFormValue: function () {}, setValidity: function () {},
+      checkValidity: function () { return true; }, reportValidity: function () { return true; }
+    };
+    Object.defineProperty(i, "shadowRoot", { get: function () { return el.shadowRoot; } });
+    return i;
+  });
   def(g, "structuredClone", function (v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); });
+
+  // ------------------------------------------- constructable sheets --
+  // CSSStyleSheet as scripts make them, for adoptedStyleSheets: kept and
+  // read back (not applied: shadow trees aren't shown, and documents'
+  // adopted sheets aren't styled from yet).
+  function splitRules(text) {
+    var out = [], depth = 0, start = 0, q = null;
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
+      if (c === '"' || c === "'") q = c;
+      else if (c === "/" && text[i + 1] === "*") { var e = text.indexOf("*/", i + 2); i = e < 0 ? text.length : e + 1; }
+      else if (c === "{") depth++;
+      else if (c === "}" && depth > 0 && --depth === 0) { out.push(text.slice(start, i + 1).trim()); start = i + 1; }
+      else if (c === ";" && depth === 0) { var r = text.slice(start, i + 1).trim(); if (r.charAt(0) === "@") out.push(r); start = i + 1; }
+    }
+    return out.filter(function (r) { return r; });
+  }
+  function CSSRule(text, sheet) { this.cssText = text; this.parentStyleSheet = sheet; var m = /^([^{]*)\{/.exec(text); if (m) this.selectorText = m[1].trim(); }
+  function CSSStyleSheet(opts) {
+    if (!(this instanceof CSSStyleSheet)) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator");
+    opts = opts || {};
+    this.cssRules = [];
+    this.disabled = Boolean(opts.disabled);
+    this.media = opts.media || "";
+    this.href = null;
+    this.ownerNode = null;
+    this.type = "text/css";
+  }
+  CSSStyleSheet.prototype.replaceSync = function (text) {
+    var self = this;
+    this.cssRules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return new CSSRule(r, self); });
+  };
+  CSSStyleSheet.prototype.replace = function (text) {
+    try { this.replaceSync(text); return Promise.resolve(this); } catch (e) { return Promise.reject(e); }
+  };
+  CSSStyleSheet.prototype.insertRule = function (rule, index) {
+    index = index === undefined ? 0 : Number(index);
+    if (index < 0 || index > this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
+    this.cssRules.splice(index, 0, new CSSRule(String(rule).trim(), this));
+    return index;
+  };
+  CSSStyleSheet.prototype.deleteRule = function (index) {
+    if (index < 0 || index >= this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
+    this.cssRules.splice(index, 1);
+  };
+  Object.defineProperty(CSSStyleSheet.prototype, "rules", { get: function () { return this.cssRules; } });
+  CSSStyleSheet.prototype.addRule = function (sel, style, index) { return this.insertRule(sel + " { " + style + " }", index === undefined ? this.cssRules.length : index); };
+  CSSStyleSheet.prototype.removeRule = function (index) { this.deleteRule(index || 0); };
+  def(g, "CSSStyleSheet", CSSStyleSheet);
+  def(g, "StyleSheet", CSSStyleSheet);
+  def(g, "CSSRule", CSSRule);
+  if (g.document && !("adoptedStyleSheets" in g.document)) {
+    var adopted = [];
+    Object.defineProperty(g.document, "adoptedStyleSheets", {
+      configurable: true, get: function () { return adopted; }, set: function (v) { adopted = Array.prototype.slice.call(v); }
+    });
+  }
 
   // ------------------------------------------------------ DOMException --
   function DOMException(message, name) {

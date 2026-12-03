@@ -450,12 +450,38 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 // (what their children inherit). Custom properties are mostly the
 // parent's map, passed down: the same map is the same.
 func inheritedSame(a, b *Inherited) bool {
-	if len(a.Custom) != len(b.Custom) {
+	if !customsSame(a.Custom, b.Custom) {
 		return false
 	}
-	// By pointer (copies would be boxed); DeepEqual takes the same map as
-	// equal without looking in it.
-	return reflect.DeepEqual(a, b)
+	// The rest by reflection, without the maps (pages with thousands of
+	// custom properties would have it walk them).
+	ca, cb := *a, *b
+	ca.Custom, cb.Custom = nil, nil
+	return reflect.DeepEqual(&ca, &cb)
+}
+
+func customsSame(a, b map[string][]css.Token) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 || reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer() {
+		return true
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || len(va) != len(vb) {
+			return false
+		}
+		if len(va) == 0 || &va[0] == &vb[0] {
+			continue
+		}
+		for i := range va {
+			if va[i] != vb[i] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Compute brings the document's computed styles up to date: those of
@@ -484,6 +510,11 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 	changed := false
 	if force || old == nil || n.Dirty&dom.StyleDirty != 0 {
 		c := st.computeElement(n, parent, parentEl)
+		// Unchanged custom properties keep their map: what inherits it
+		// then sees the same one (and its memo hits).
+		if old != nil && len(c.Custom) > 0 && customsSame(old.Custom, c.Custom) {
+			c.Custom = old.Custom
+		}
 		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited) || old.Display != c.Display {
 			changed = true
 		}

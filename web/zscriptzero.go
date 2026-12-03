@@ -108,21 +108,28 @@ func (z *Zero) scriptDirty(d *zeroDoc) bool {
 	}
 	e.domDirty = false
 	e.shape = d.dom.Shape
-	if e.sheetsDirty {
-		e.sheetsDirty = false
-		d.sheets.prefetch(d.dom, d.base)
-		d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
-		if d.sheets.pending() {
-			go func(l *sheetLoader) {
-				l.settled(15 * time.Second)
-				z.restyleLate(d)
-			}(d.sheets)
-		}
-	}
+	z.scriptSheets(d)
 	if z.cur == d {
 		z.reform(d)
 	}
 	return true
+}
+
+// scriptSheets takes in the sheets scripts added or removed, if they did.
+func (z *Zero) scriptSheets(d *zeroDoc) {
+	e := z.js
+	if e == nil || e.d != d || !e.sheetsDirty {
+		return
+	}
+	e.sheetsDirty = false
+	d.sheets.prefetch(d.dom, d.base)
+	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
+	if d.sheets.pending() {
+		go func(l *sheetLoader) {
+			l.settled(15 * time.Second)
+			z.restyleLate(d)
+		}(d.sheets)
+	}
 }
 
 // reform finds the document's fields again after a change, keeping what
@@ -165,11 +172,11 @@ func (z *Zero) scriptLayout() {
 // scriptStyled styles the page now if scripts changed it
 // (getComputedStyle).
 func (z *Zero) scriptStyled() {
+	// Styles only: a tree changed since the last frame needs no layout
+	// for them (reading styles between changes, as React does, would lay
+	// the page out each time).
 	if e := z.scriptsOn(); e != nil && !z.laying {
-		if e.domDirty {
-			z.scriptLayout()
-			return
-		}
+		z.scriptSheets(z.cur)
 		z.cur.styler.Compute(z.cur.dom)
 	}
 }
