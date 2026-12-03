@@ -165,6 +165,7 @@ type Window struct {
 	menuDrag        *menuDrag  // a menu opened by a press, the button held
 	flash           *menuFlash // a chosen menu item blinking
 	sub             subHover   // the menu item the pointer rests on, for submenus
+	richSel         *node      // the RichText with text selected
 	dismissedAnchor *node      // a popup the compositor just dismissed, and when
 	dismissedAt     time.Time
 	// Keyboard focus: the window's own surface, and what the app was told.

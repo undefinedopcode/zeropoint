@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-text/typesetting/font"
+	"golang.org/x/image/math/fixed"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
 )
@@ -375,5 +376,53 @@ func TestDrawLineColors(t *testing.T) {
 	}, render.Color{}, 1)
 	if len(list.Glyphs) != 2 || list.Glyphs[0].Color != red || list.Glyphs[1].Color != blue {
 		t.Fatalf("glyphs %+v", list.Glyphs)
+	}
+}
+
+func TestShapeRich(t *testing.T) {
+	s := New(512, nil)
+	plain := Style{Size: 14}
+	bold := Style{Size: 14, Weight: font.WeightBold}
+	code := Style{Size: 12, Family: "monospace"}
+	str := "a bold word and code here"
+	// "a " plain, "bold" bold, " word and " plain, "code" code, " here" plain
+	runs := []Run{{2, plain}, {6, bold}, {16, plain}, {20, code}, {25, plain}}
+	b := s.ShapeRich(str, runs, Wrap{})
+	if len(b.Lines) != 1 {
+		t.Fatalf("%d lines, want 1", len(b.Lines))
+	}
+	all := s.ShapeWrap(str, plain, Wrap{})
+	if b.Lines[0].Runes != all.Lines[0].Runes {
+		t.Fatalf("%d runes, want %d", b.Lines[0].Runes, all.Lines[0].Runes)
+	}
+	var sizes = map[int]fixed.Int26_6{}
+	for _, g := range b.Lines[0].Glyphs {
+		sizes[g.Cluster] = g.size
+	}
+	if sizes[16] != 12*64 || sizes[0] != 14*64 {
+		t.Errorf("glyph sizes %v at 'code', %v at 'a'; want each its run's", sizes[16], sizes[0])
+	}
+	plainBold := s.ShapeWrap("bold", plain, Wrap{}).Width
+	if bw := s.ShapeWrap("bold", bold, Wrap{}).Width; bw <= plainBold {
+		t.Skipf("no bold face here (%v vs %v)", bw, plainBold)
+	}
+
+	// Wrapped narrow, every rune lands on a line once, in order.
+	w := s.ShapeRich(str, runs, Wrap{MaxWidth: 60})
+	if len(w.Lines) < 3 {
+		t.Fatalf("%d lines at 60px; want it wrapped", len(w.Lines))
+	}
+	total := 0
+	for _, l := range w.Lines {
+		total += l.Runes
+	}
+	if total != len([]rune(str)) {
+		t.Errorf("lines hold %d runes; want %d", total, len([]rune(str)))
+	}
+
+	// A newline starts a paragraph, runs carrying across it.
+	p := s.ShapeRich("one\ntwo", []Run{{5, bold}, {7, plain}}, Wrap{})
+	if len(p.Lines) != 2 || p.Lines[1].Runes != 3 {
+		t.Fatalf("two paragraphs: %d lines", len(p.Lines))
 	}
 }

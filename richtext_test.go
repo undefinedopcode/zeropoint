@@ -1,0 +1,92 @@
+package zeropoint
+
+import "testing"
+
+func TestRichText(t *testing.T) {
+	th := DarkTheme
+	spans := []Span{{Text: "Read the "}, {Text: "install guide", Link: "docs/INSTALL.md"},
+		{Text: ", then run "}, {Text: "make build", Code: true}, {Text: " — it's "}, {Text: "quick", Bold: true, Italic: true}, {Text: "."}}
+	h := newHarness(t, Col(RichText(&th, "p", spans...)).W(Px(160)).Padding(10))
+	p := h.node("p")
+	if p.rich == nil || len(p.rich.block.Lines) < 3 {
+		t.Fatalf("160px wide: want it wrapped over lines")
+	}
+	if p.abs.H < 3*p.rich.block.LineHeight-1 {
+		t.Fatalf("laid out %vpx high for %d lines", p.abs.H, len(p.rich.block.Lines))
+	}
+	// Find a point on the link, and one off it.
+	var lx, ly float32
+	found := false
+	for y := p.abs.Y; y < p.abs.Y+p.abs.H && !found; y += 2 {
+		for x := p.abs.X; x < p.abs.X+p.abs.W; x += 2 {
+			if p.richLinkAt(x, y) == 1 {
+				lx, ly, found = x, y, true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no point on the link")
+	}
+	if p.richLinkAt(p.abs.X+1, p.abs.Y+1) >= 0 {
+		t.Fatal("\"Read\" counted as the link")
+	}
+	h.at(lx/h.w.scale, ly/h.w.scale)
+	if p.rich.hover != 1 {
+		t.Fatalf("pointer on the link: hover %d", p.rich.hover)
+	}
+	h.press()
+	h.release()
+	h.frame()
+	evs := h.events()
+	if len(evs) != 1 || evs[0] != (LinkClicked{ID: "p", URL: "docs/INSTALL.md"}) {
+		t.Fatalf("clicked the link: %v", evs)
+	}
+	h.at(p.abs.X/h.w.scale+1, p.abs.Y/h.w.scale+1)
+	h.press()
+	h.release()
+	h.frame()
+	for _, e := range h.events() {
+		if _, ok := e.(LinkClicked); ok {
+			t.Fatal("clicked off the link: sent LinkClicked")
+		}
+	}
+}
+
+func TestRichTextSelect(t *testing.T) {
+	th := DarkTheme
+	h := newHarness(t, Col(RichText(&th, "", Span{Text: "copy "}, Span{Text: "this", Bold: true}, Span{Text: " text"})).Padding(10).Align(Start))
+	var p *node
+	h.w.tree.walk(func(n *node) bool {
+		if n.el.rich != nil {
+			p = n
+		}
+		return p == nil
+	})
+	b := p.rich.block
+	line := b.Lines[0]
+	at := func(i int) (float32, float32) {
+		return (p.rich.x + line.CaretX(i)) / h.w.scale, (p.rich.y + b.LineHeight/2) / h.w.scale
+	}
+	h.at(at(5))
+	h.press()
+	h.at(at(9))
+	h.release()
+	h.frame()
+	if got := p.richSelected(); got != "this" {
+		t.Fatalf("dragged over \"this\": selected %q", got)
+	}
+	if h.w.primary != "this" {
+		t.Fatalf("primary selection %q", h.w.primary)
+	}
+	h.key(Key('c'), "c", ModCtrl)
+	if got, _ := h.w.app.sys.Clipboard(false); got != "this" {
+		t.Fatalf("Ctrl+C: clipboard %q", got)
+	}
+	h.at(at(1))
+	h.press()
+	h.release()
+	if _, _, ok := p.richSelection(); ok {
+		t.Fatal("clicked: still selected")
+	}
+}

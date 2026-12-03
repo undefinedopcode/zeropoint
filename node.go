@@ -87,7 +87,8 @@ type node struct {
 	// item once shown (opened from the keyboard), and the menu last built
 	// (kept to fade out).
 	ctxOpen, ctxFocus bool
-	subOpen, subFocus bool // a SubMenu's menu shown; its first item to take the keyboard
+	rich              *richState // a RichText's, once painted
+	subOpen, subFocus bool       // a SubMenu's menu shown; its first item to take the keyboard
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time
@@ -513,7 +514,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.block = n.edit.summary()
 	}
 	if n.el.kind == kindText {
-		n.block = c.text.Shape(n.el.text, n.textStyle(c))
+		n.block = n.shapeText(c, text.Wrap{})
 	}
 	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group, shown: shown}
 	c.anc = append(c.anc, n)
@@ -711,6 +712,10 @@ func (n *node) textWrap(width float32) text.Wrap {
 // and wraps to a definite width; Ellipsis text can shrink to nothing.
 func (n *node) measureText(c *frameCtx) layout.MeasureFunc {
 	ts, st, str := c.text, n.textStyle(c), n.el.text
+	var runs []text.Run
+	if n.el.rich != nil {
+		runs = n.richRuns(c)
+	}
 	full := n.block // unwrapped
 	return func(known [2]float32, avail [2]layout.AvailableSpace) [2]float32 {
 		s := &n.style
@@ -735,9 +740,14 @@ func (n *node) measureText(c *frameCtx) layout.MeasureFunc {
 			return [2]float32{w, full.LineHeight}
 		}
 		var b *text.Block
-		if minContent {
+		switch {
+		case minContent && runs != nil:
+			b = ts.MinContentRich(str, runs)
+		case minContent:
 			b = ts.MinContent(str, st)
-		} else {
+		case runs != nil:
+			b = ts.ShapeRich(str, runs, n.textWrap(width))
+		default:
 			b = ts.ShapeWrap(str, st, n.textWrap(width))
 		}
 		w := float32(math.Ceil(float64(b.Width)))
@@ -887,7 +897,11 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		if s.Ellipsis || !s.NoWrap {
 			// Lay out again in the width the layout settled on (half a pixel
 			// spare for rounding).
-			b = c.text.ShapeWrap(n.el.text, n.textStyle(c), n.textWrap(content.W+0.5))
+			b = n.shapeText(c, n.textWrap(content.W+0.5))
+		}
+		if n.el.rich != nil {
+			n.paintRich(l, c, b, content, op)
+			break
 		}
 		if s.TextCenter {
 			for i, line := range b.Lines {

@@ -1,0 +1,350 @@
+package zeropoint
+
+import (
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/go-text/typesetting/font"
+
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
+)
+
+// Span is a run of RichText in one style.
+type Span struct {
+	Text   string
+	Bold   bool
+	Italic bool
+	Code   bool   // monospace, a little smaller, on a tinted ground
+	Strike bool   // a line through it
+	Link   string // a URL: in the accent, underlined under the pointer; a click sends LinkClicked
+	Color  Color  // zero: the text's (a link's: the accent)
+}
+
+// LinkClicked reports a click on a RichText's link (ID the RichText's).
+type LinkClicked struct{ ID, URL string }
+
+func (LinkClicked) isEvent() {}
+
+// richSpec is a RichText's spans, and where each ends in its text (in
+// runes).
+type richSpec struct {
+	spans []Span
+	ends  []int
+	theme *Theme
+	links bool
+}
+
+// RichText is a paragraph whose spans differ in style (bold, italic,
+// code, links), wrapped as one text. Its links send LinkClicked{ID: id};
+// give it an ID if it has any. Newlines in spans break lines.
+func RichText(t *Theme, id string, spans ...Span) *El {
+	var sb strings.Builder
+	spec := &richSpec{theme: t}
+	n := 0
+	for _, s := range spans {
+		if s.Text == "" {
+			continue
+		}
+		sb.WriteString(s.Text)
+		n += len([]rune(s.Text))
+		spec.spans, spec.ends = append(spec.spans, s), append(spec.ends, n)
+		spec.links = spec.links || s.Link != ""
+	}
+	e := Text(sb.String())
+	e.rich = spec
+	if id != "" {
+		e.ID(id)
+	}
+	return e.widget("rich-text")
+}
+
+// spanAt is the span holding rune i, or -1.
+func (r *richSpec) spanAt(i int) int {
+	k := sort.SearchInts(r.ends, i+1)
+	if k >= len(r.spans) {
+		return -1
+	}
+	return k
+}
+
+// codeScale is inline code's size, of the text's.
+const codeScale = 0.88
+
+// richRuns are n's spans as runs of text styles.
+func (n *node) richRuns(c *frameCtx) []text.Run {
+	base := n.textStyle(c)
+	runs := make([]text.Run, len(n.el.rich.spans))
+	for i, s := range n.el.rich.spans {
+		st := base
+		if s.Bold {
+			st.Weight = font.WeightBold
+		}
+		st.Italic = s.Italic
+		if s.Code {
+			st.Family, st.Size = "monospace", base.Size*codeScale
+		}
+		runs[i] = text.Run{End: n.el.rich.ends[i], Style: st}
+	}
+	return runs
+}
+
+// shapeText shapes n's text (rich or not) wrapped as w says.
+func (n *node) shapeText(c *frameCtx, w text.Wrap) *text.Block {
+	if n.el.rich != nil {
+		return c.text.ShapeRich(n.el.text, n.richRuns(c), w)
+	}
+	return c.text.ShapeWrap(n.el.text, n.textStyle(c), w)
+}
+
+// richState is a RichText node's: the block as painted, where, and the
+// link under the pointer.
+type richState struct {
+	block *text.Block
+	x, y  float32 // its top left (physical)
+	hover int     // the span of the link under the pointer, or -1
+	selA  int     // the selection: where it started
+	selB  int     // and where it's been dragged to
+}
+
+// paintRich draws a RichText: code's grounds, the glyphs in their spans'
+// colours, strike lines, and the hovered link's underline.
+func (n *node) paintRich(l *render.List, c *frameCtx, b *text.Block, content render.Rect, op float32) {
+	r := n.el.rich
+	t := r.theme
+	if t == nil {
+		t = c.theme
+	}
+	if n.rich == nil {
+		n.rich = &richState{hover: -1}
+	}
+	n.rich.block, n.rich.x, n.rich.y = b, content.X, content.Y
+	fg := n.fg.cur
+	sc := c.scale
+	codeBg := t.Text.WithAlpha(0.08)
+	th := max(1, float32(math.Round(float64(sc))))
+	for i, line := range b.Lines {
+		y := content.Y + float32(i)*b.LineHeight
+		start := b.Starts[i]
+		end := start + line.Runes
+		// Each span's part of this line.
+		each := func(f func(k int, s Span, xs [][2]float32)) {
+			for k, s := range r.spans {
+				a := 0
+				if k > 0 {
+					a = r.ends[k-1]
+				}
+				z := r.ends[k]
+				if z <= start || a >= end {
+					continue
+				}
+				f(k, s, line.Spans(max(a, start)-start, min(z, end)-start))
+			}
+		}
+		if a, z, ok := n.richSelection(); ok && z > start && a < end {
+			for _, x := range line.Spans(max(a, start)-start, min(z, end)-start) {
+				l.AddQuad(render.Quad{Rect: render.Rect{X: content.X + x[0], Y: y, W: x[1] - x[0], H: b.LineHeight}, Fill: t.Accent.WithAlpha(0.32).r(), Opacity: op})
+			}
+		}
+		each(func(k int, s Span, xs [][2]float32) {
+			if !s.Code {
+				return
+			}
+			h := min(b.LineHeight, line.Ascent+line.Descent) * 0.95
+			for _, x := range xs {
+				l.AddQuad(render.Quad{
+					Rect:  render.Rect{X: content.X + x[0] - 2*sc, Y: y + (b.LineHeight-h)/2, W: x[1] - x[0] + 4*sc, H: h},
+					Radii: render.Radii{4 * sc, 4 * sc, 4 * sc, 4 * sc}, Fill: codeBg.r(), Opacity: op,
+				})
+			}
+		})
+		color := func(cluster int) render.Color {
+			k := r.spanAt(start + cluster)
+			if k < 0 {
+				return fg.r()
+			}
+			switch s := r.spans[k]; {
+			case s.Color.A > 0:
+				return s.Color.r()
+			case s.Link != "":
+				return t.Accent.r()
+			}
+			return fg.r()
+		}
+		c.text.DrawLine(l, line, content.X, y, color, fg.r(), op)
+		base := float32(math.Round(float64(y + line.Ascent)))
+		each(func(k int, s Span, xs [][2]float32) {
+			col := fg
+			if s.Color.A > 0 {
+				col = s.Color
+			} else if s.Link != "" {
+				col = t.Accent
+			}
+			for _, x := range xs {
+				if s.Strike {
+					l.AddQuad(render.Quad{Rect: render.Rect{X: content.X + x[0], Y: float32(math.Round(float64(base - line.Ascent*0.32))), W: x[1] - x[0], H: th}, Fill: col.r(), Opacity: op})
+				}
+				if s.Link != "" && k == n.rich.hover {
+					off := max(th, float32(math.Round(float64(line.Descent*0.35))))
+					l.AddQuad(render.Quad{Rect: render.Rect{X: content.X + x[0], Y: base + off, W: x[1] - x[0], H: th}, Fill: col.r(), Opacity: op})
+				}
+			}
+		})
+	}
+}
+
+// richLinkAt is the span of n's link at the physical point (x, y), or -1.
+func (n *node) richLinkAt(x, y float32) int {
+	if n.el.rich == nil || !n.el.rich.links || n.rich == nil || n.rich.block == nil {
+		return -1
+	}
+	b := n.rich.block
+	i := int(math.Floor(float64((y - n.rich.y) / b.LineHeight)))
+	if i < 0 || i >= len(b.Lines) {
+		return -1
+	}
+	line, start := b.Lines[i], b.Starts[i]
+	x -= n.rich.x
+	r := n.el.rich
+	for k, s := range r.spans {
+		if s.Link == "" {
+			continue
+		}
+		a := 0
+		if k > 0 {
+			a = r.ends[k-1]
+		}
+		z := r.ends[k]
+		if z <= start || a >= start+line.Runes {
+			continue
+		}
+		for _, xs := range line.Spans(max(a, start)-start, min(z, start+line.Runes)-start) {
+			if x >= xs[0] && x < xs[1] {
+				return k
+			}
+		}
+	}
+	return -1
+}
+
+// richHover follows the pointer over RichText's links: the one under it
+// is underlined, with the pointing hand. It reports whether the pointer's
+// on one.
+func (w *Window) richHover() bool {
+	sc := w.scale
+	on := false
+	for _, n := range w.hoverPath {
+		if n.el.rich == nil || n.rich == nil {
+			continue
+		}
+		k := n.richLinkAt(w.ptrX*sc, w.ptrY*sc)
+		if k != n.rich.hover {
+			n.rich.hover = k
+			w.dirty = true
+		}
+		on = on || k >= 0
+	}
+	return on
+}
+
+// richClick sends LinkClicked for a click on a RichText's link; it
+// reports whether it was one.
+func (w *Window) richClick(n *node) bool {
+	if n.el.rich == nil {
+		return false
+	}
+	sc := w.scale
+	k := n.richLinkAt(w.ptrX*sc, w.ptrY*sc)
+	if k < 0 {
+		return false
+	}
+	w.emit(LinkClicked{ID: n.el.id, URL: n.el.rich.spans[k].Link})
+	return true
+}
+
+// Selecting a RichText's text: a press and drag over it selects (from
+// rune selA to selB, either way round), Ctrl+C copies it, and it's the
+// primary selection; a press elsewhere clears it.
+
+// richRuneAt is the caret index in n's text nearest the physical point
+// (x, y): before the first rune above it, after the last below.
+func (n *node) richRuneAt(x, y float32) int {
+	b := n.rich.block
+	if b == nil || len(b.Lines) == 0 {
+		return 0
+	}
+	i := int(math.Floor(float64((y - n.rich.y) / b.LineHeight)))
+	if i < 0 {
+		return 0
+	}
+	if i >= len(b.Lines) {
+		return len([]rune(n.el.text))
+	}
+	return b.Starts[i] + b.Lines[i].RuneAt(x-n.rich.x)
+}
+
+// richSelection is n's selection, in order, and whether it has one.
+func (n *node) richSelection() (int, int, bool) {
+	if n.rich == nil || n.rich.selA == n.rich.selB {
+		return 0, 0, false
+	}
+	a, b := n.rich.selA, n.rich.selB
+	return min(a, b), max(a, b), true
+}
+
+// richSelected is n's selected text.
+func (n *node) richSelected() string {
+	a, b, ok := n.richSelection()
+	if !ok {
+		return ""
+	}
+	r := []rune(n.el.text)
+	return string(r[min(a, len(r)):min(b, len(r))])
+}
+
+// richPress starts selecting in t, a RichText, if the press isn't on a
+// link; it reports whether it did.
+func (w *Window) richPress(t *node) bool {
+	if t.el.rich == nil || t.rich == nil || t.rich.block == nil {
+		return false
+	}
+	sc := w.scale
+	px, py := w.ptrX*sc, w.ptrY*sc
+	if t.richLinkAt(px, py) >= 0 {
+		return false
+	}
+	w.clearRichSel()
+	i := t.richRuneAt(px, py)
+	t.rich.selA, t.rich.selB = i, i
+	w.richSel = t
+	w.drag = dragState{kind: dragRich, node: t}
+	w.dirty = true
+	return true
+}
+
+// clearRichSel clears the RichText selection, if there is one.
+func (w *Window) clearRichSel() {
+	if n := w.richSel; n != nil && n.rich != nil {
+		n.rich.selA, n.rich.selB = 0, 0
+		w.dirty = true
+	}
+	w.richSel = nil
+}
+
+// richCopy copies the RichText selection on Ctrl+C; it reports whether
+// it did.
+func (w *Window) richCopy(k Key, mods Mods) bool {
+	n := w.richSel
+	if n == nil || mods&ModCtrl == 0 || mods&ModAlt != 0 || (k != Key('c') && k != Key('C')) {
+		return false
+	}
+	if f := w.focus; f != nil && f.el.role == roleInput && f.edit.hasSelection() {
+		return false // the field's own
+	}
+	if s := n.richSelected(); s != "" {
+		w.app.sys.SetClipboard(s, false)
+		return true
+	}
+	return false
+}

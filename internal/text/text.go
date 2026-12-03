@@ -9,10 +9,13 @@
 package text
 
 import (
+	"cmp"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
@@ -41,7 +44,8 @@ type Glyph struct {
 	Face    *font.Face
 	ID      font.GID
 	X, Y    float32
-	Cluster int // index of the first rune the glyph renders
+	Cluster int           // index of the first rune the glyph renders
+	size    fixed.Int26_6 // its run's size (rich text's differ)
 
 	pen, adv float32 // pen position and advance (X includes the offset)
 }
@@ -64,6 +68,9 @@ type Block struct {
 	Width, Height float32
 	LineHeight    float32
 	Ascent        float32 // of the first line, for baselines
+	// Starts are where each line starts, in runes of the text (newlines
+	// counted): ShapeRich's.
+	Starts []int
 }
 
 type mapKey struct {
@@ -102,6 +109,11 @@ func (s *System) MinContent(str string, st Style) *Block {
 	return s.ShapeWrap(str, st, Wrap{MaxWidth: 0.01, minContent: true})
 }
 
+// MinContentRich is MinContent for rich text (ShapeRich).
+func (s *System) MinContentRich(str string, runs []Run) *Block {
+	return s.ShapeRich(str, runs, Wrap{MaxWidth: 0.01, minContent: true})
+}
+
 type glyphKey struct {
 	face *font.Face
 	id   font.GID
@@ -126,6 +138,7 @@ type System struct {
 	segmenter shaping.Segmenter
 	wrapper   shaping.LineWrapper
 	blocks    map[blockKey]*Block
+	rich      map[string]*Block // ShapeRich's
 	glyphs    map[glyphKey]glyphSlot
 	masks     map[maskKey]glyphSlot
 	pack      shelfPacker
@@ -154,6 +167,7 @@ func New(size int, r Rasterizer) *System {
 	s := &System{
 		maps:       map[mapKey]*fontscan.FontMap{},
 		blocks:     map[blockKey]*Block{},
+		rich:       map[string]*Block{},
 		glyphs:     map[glyphKey]glyphSlot{},
 		masks:      map[maskKey]glyphSlot{},
 		mono:       map[*font.Font]bool{},
@@ -271,17 +285,96 @@ func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
 
 func f26(v fixed.Int26_6) float32 { return float32(v) / 64 }
 
+// Run is a run of rich text in one Style: from the previous Run's End (or
+// the start) to its own, counted in runes.
+type Run struct {
+	End   int
+	Style Style
+}
+
+// ShapeRich shapes str in runs of styles, wrapped as one text (each "\n"
+// starts a paragraph). Glyph clusters count runes of str, the newlines
+// left out as in ShapeWrap.
+func (s *System) ShapeRich(str string, runs []Run, w Wrap) *Block {
+	if len(runs) == 0 {
+		return s.ShapeWrap(str, Style{}, w)
+	}
+	var key strings.Builder
+	key.WriteString(str)
+	for _, r := range runs {
+		fmt.Fprintf(&key, "\x00%d %v", r.End, r.Style)
+	}
+	fmt.Fprintf(&key, "\x00%v", w)
+	k := key.String()
+	if b := s.rich[k]; b != nil {
+		return b
+	}
+	if len(s.rich) > 2048 {
+		clear(s.rich)
+	}
+	b := &Block{}
+	runes := []rune(str)
+	start := 0 // the paragraph's first rune in str
+	paras := strings.Split(str, "\n")
+	for i, para := range paras {
+		n := utf8.RuneCountInString(para)
+		var pr []Run // runs within the paragraph, from its start
+		for _, r := range runs {
+			if r.End > start {
+				pr = append(pr, Run{End: min(r.End, start+n) - start, Style: r.Style})
+				if r.End >= start+n {
+					break
+				}
+			}
+		}
+		if len(pr) == 0 {
+			pr = []Run{{End: n, Style: runs[len(runs)-1].Style}}
+		}
+		left := 0
+		if w.MaxLines > 0 {
+			if left = w.MaxLines - len(b.Lines); left <= 0 {
+				break
+			}
+		}
+		at := start
+		for _, l := range s.shapeRuns(runes[start:start+n], pr, w, left, i < len(paras)-1) {
+			b.Lines, b.Starts = append(b.Lines, l), append(b.Starts, at)
+			at += l.Runes
+		}
+		start += n + 1
+	}
+	for _, l := range b.Lines {
+		b.Width = max(b.Width, l.Width)
+		b.LineHeight = max(b.LineHeight, l.Ascent+l.Descent)
+	}
+	b.LineHeight = float32(math.Ceil(float64(b.LineHeight)))
+	b.Height = b.LineHeight * float32(len(b.Lines))
+	b.Ascent = b.Lines[0].Ascent
+	s.rich[k] = b
+	return b
+}
+
 // shapeParagraph shapes one paragraph into lines. linesLeft (if not 0)
 // is how many lines it may use; more says other paragraphs follow it.
 func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, more bool) []*Line {
+	runes := []rune(str)
+	return s.shapeRuns(runes, []Run{{End: len(runes), Style: st}}, w, linesLeft, more)
+}
+
+// shapeRuns shapes a paragraph whose runes are in runs of styles (ending
+// at each Run's End), wrapped as one.
+func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, more bool) []*Line {
+	st := styles[0].Style
+	st.Weight = cmp.Or(st.Weight, font.WeightNormal)
+	st.Family = cmp.Or(st.Family, fontscan.SansSerif)
 	size := fixed.Int26_6(st.Size*64 + 0.5)
-	tfm, err := s.fontMap(st.Family, st.Weight, st.Italic)
-	if err != nil {
+	if _, err := s.fontMap(st.Family, st.Weight, st.Italic); err != nil {
 		return []*Line{{size: size}}
 	}
 	fm := &s.fonts
-	fm.text, fm.emoji = tfm, s.emojiMap()
-	runes := []rune(str)
+	fm.emoji = s.emojiMap()
+	str := string(runes)
+	runes = slices.Clone(runes)
 	empty := len(runes) == 0
 	if empty {
 		runes = []rune{' '} // for the metrics
@@ -297,13 +390,37 @@ func (s *System) shapeParagraph(str string, st Style, w Wrap, linesLeft int, mor
 			}
 		}
 	}
-	in := shaping.Input{
-		Text: runes, RunEnd: len(runes), Direction: di.DirectionLTR,
-		Size: size, Language: s.lang,
-	}
 	var outs []shaping.Output
 	fm.prepare(runes)
-	for _, run := range fm.respace(s.segmenter.Split(in, fm), runes) {
+	var split []shaping.Input
+	from := 0
+	for _, r := range styles {
+		end := min(r.End, len(runes))
+		if end <= from && !empty {
+			continue
+		}
+		rs := r.Style
+		rs.Weight = cmp.Or(rs.Weight, font.WeightNormal)
+		rs.Family = cmp.Or(rs.Family, fontscan.SansSerif)
+		tfm, err := s.fontMap(rs.Family, rs.Weight, rs.Italic)
+		if err != nil {
+			continue
+		}
+		fm.text = tfm
+		in := shaping.Input{
+			Text: runes, RunStart: from, RunEnd: max(end, from), Direction: di.DirectionLTR,
+			Size: fixed.Int26_6(rs.Size*64 + 0.5), Language: s.lang,
+		}
+		if empty {
+			in.RunStart, in.RunEnd = 0, len(runes)
+		}
+		split = append(split, fm.respace(s.segmenter.Split(in, fm), runes)...)
+		from = end
+		if empty {
+			break
+		}
+	}
+	for _, run := range split {
 		if run.Face == nil {
 			continue
 		}
@@ -430,8 +547,8 @@ func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fi
 			l.Glyphs = append(l.Glyphs, Glyph{
 				Face: o.Face, ID: g.GlyphID,
 				X: pen + f26(g.XOffset), Y: -f26(g.YOffset),
-				Cluster: cluster,
-				pen:     pen, adv: adv,
+				Cluster: cluster, size: o.Size,
+				pen: pen, adv: adv,
 			})
 			pen += adv
 		}
@@ -728,7 +845,11 @@ func (s *System) DrawLine(l *render.List, line *Line, x, y float32, color func(c
 		if sub == subpixelSteps {
 			ix, sub = ix+1, 0
 		}
-		slot, ok := s.glyph(glyphKey{g.Face, g.ID, line.size, uint8(sub)})
+		gs := line.size
+		if g.size != 0 {
+			gs = g.size
+		}
+		slot, ok := s.glyph(glyphKey{g.Face, g.ID, gs, uint8(sub)})
 		if !ok || slot.w == 0 {
 			continue
 		}

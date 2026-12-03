@@ -86,6 +86,7 @@ type El struct {
 	ctxMenu        func() *El // ContextMenu, or DropdownMenu
 	ctxOnClick     bool       // DropdownMenu: a click opens it, below
 	subMenu        *El        // a SubMenu's menu
+	rich           *richSpec  // RichText's spans
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	hoverCard      func() *El // HoverCard
 	table          *tableSpec // a DataTable, its body, or a row
