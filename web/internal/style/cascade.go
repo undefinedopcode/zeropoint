@@ -1,0 +1,994 @@
+package style
+
+import (
+	"net/url"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// Origin is where a style sheet comes from.
+type Origin uint8
+
+const (
+	UA Origin = iota
+	User
+	Author
+)
+
+// decl is a declaration checked when its sheet was added: valid, or
+// (with var()) to be checked when it's used.
+type decl struct {
+	name      string
+	value     []css.Token
+	important bool
+	// pending marks a value with var() or env(), checked after
+	// substitution.
+	pending bool
+	// ltr is the declaration's longhands for left-to-right text (nil if
+	// pending); logical says they depend on the direction.
+	ltr     []longhand
+	logical bool
+}
+
+// rule is one selector of a style rule, with its declarations.
+type rule struct {
+	sel       *css.Complex
+	decls     []decl
+	origin    Origin
+	layer     int // index into Styler.layers, or -1
+	order     int
+	media     []css.MediaList
+	container []css.MediaList
+	base      *url.URL
+	active    bool
+}
+
+// Styler computes the styles of a document's elements.
+type Styler struct {
+	env      css.Env
+	envSet   bool
+	rules    []*rule
+	byKey    map[string][]*rule
+	pseudo   map[string]map[string][]*rule
+	layers   []string
+	layerIdx map[string]int
+	order    int
+
+	// Keyframes and FontFaces are the sheets' at-rules, for animation
+	// and font loading.
+	Keyframes map[string]css.Keyframes
+	FontFaces []FontFaceRule
+
+	// Metrics gives a font's "0" advance and x-height, for ch and ex;
+	// nil uses estimates.
+	Metrics func(f *Font) (ch, ex float32)
+
+	initial *Style
+	rootFS  float32
+	quirks  bool
+	// stale is set when the rules changed: everything restyles.
+	stale bool
+	// Restyled counts elements styled, for tests of invalidation.
+	Restyled int
+}
+
+// FontFaceRule is an @font-face rule, with its sheet's address for its
+// src URLs.
+type FontFaceRule struct {
+	css.FontFace
+	Base *url.URL
+}
+
+// Computed is an element's computed style, with its pseudo-elements'.
+type Computed struct {
+	*Style
+	// Before, After and Marker are the generated boxes' styles, nil for
+	// none.
+	Before, After, Marker *Style
+	el                    *dom.Node
+	st                    *Styler
+	lazy                  map[string]*Style
+}
+
+// New is a Styler with the UA style sheet.
+func New(env css.Env) *Styler {
+	s := &Styler{env: env, envSet: true, byKey: map[string][]*rule{}, pseudo: map[string]map[string][]*rule{},
+		layerIdx: map[string]int{}, Keyframes: map[string]css.Keyframes{}}
+	s.initial = initialStyle()
+	s.AddSheet(uaSheet(), UA, nil, "")
+	s.AddSheet(svgOnce(), UA, nil, "")
+	return s
+}
+
+// initialStyle is every property at its initial value, with the root's
+// font.
+func initialStyle() *Style {
+	s := &Style{}
+	c := &computer{s: s, parent: s, u: units{em: 16, rem: 16, vw: 0, vh: 0, ch: 8, ex: 8, lh: 19.2, rlh: 19.2}}
+	s.Font = Font{Families: []string{"serif"}, Size: 16, Weight: 400, Style: "normal", Stretch: 100, kw: 1}
+	s.Color = RGB8(0, 0, 0)
+	c.cc.current = s.Color
+	for _, p := range props {
+		if p.name == "font-size" || p.name == "font-family" {
+			continue
+		}
+		p.apply(c, p.initial)
+	}
+	return s
+}
+
+// Env is the environment media queries and viewport units use.
+func (st *Styler) Env() css.Env { return st.env }
+
+// SetEnv changes the environment; the next Compute restyles what it
+// affects (everything, simply).
+func (st *Styler) SetEnv(env css.Env) {
+	if env == st.env {
+		return
+	}
+	st.env = env
+	st.refreshMedia()
+	st.stale = true
+}
+
+func (st *Styler) refreshMedia() {
+	for _, r := range st.rules {
+		r.active = st.mediaMatch(r)
+	}
+}
+
+func (st *Styler) mediaMatch(r *rule) bool {
+	for _, m := range r.media {
+		if !m.Matches(st.env) {
+			return false
+		}
+	}
+	for _, m := range r.container {
+		if !m.Matches(st.env) {
+			return false
+		}
+	}
+	return true
+}
+
+// layer is a layer name's index, adding it at the end if new.
+func (st *Styler) layer(name string) int {
+	if i, ok := st.layerIdx[name]; ok {
+		return i
+	}
+	st.layerIdx[name] = len(st.layers)
+	st.layers = append(st.layers, name)
+	return len(st.layers) - 1
+}
+
+// AddSheet adds a style sheet's rules after those already added. base
+// resolves its URLs; layer puts it all in a cascade layer (an @import
+// with layer()).
+func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer string) {
+	return2 := func(name string) string {
+		if layer == "" {
+			return name
+		}
+		if name == "" {
+			return layer
+		}
+		return layer + "." + name
+	}
+	if layer != "" {
+		st.layer(layer)
+	}
+	for _, l := range sh.Layers {
+		st.layer(return2(l))
+	}
+	for _, sr := range sh.Rules {
+		decls := st.prepare(sr.Decls)
+		if len(decls) == 0 {
+			continue
+		}
+		li := -1
+		if sr.Layer >= 0 {
+			li = st.layer(return2(sh.Layers[sr.Layer]))
+		} else if layer != "" {
+			li = st.layer(layer)
+		}
+		for _, sel := range sr.Selectors {
+			st.order++
+			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: st.order, media: sr.Media,
+				container: sr.Container, base: base}
+			r.active = st.mediaMatch(r)
+			st.rules = append(st.rules, r)
+			key := sel.Key()
+			if sel.Pseudo != "" {
+				m := st.pseudo[sel.Pseudo]
+				if m == nil {
+					m = map[string][]*rule{}
+					st.pseudo[sel.Pseudo] = m
+				}
+				m[key] = append(m[key], r)
+			} else {
+				st.byKey[key] = append(st.byKey[key], r)
+			}
+		}
+	}
+	for _, k := range sh.Keyframes {
+		st.Keyframes[k.Name] = k
+	}
+	for _, f := range sh.FontFaces {
+		st.FontFaces = append(st.FontFaces, FontFaceRule{f, base})
+	}
+	st.stale = true
+}
+
+// scratch is a computer for checking values: what it computes is thrown
+// away.
+func (st *Styler) scratch() *computer {
+	s := *st.initial
+	return &computer{s: &s, parent: st.initial, u: units{em: 16, rem: 16, vw: 8, vh: 6, ch: 8, ex: 8, lh: 19.2, rlh: 19.2}}
+}
+
+// prepare checks declarations, dropping those that aren't valid.
+func (st *Styler) prepare(in []css.Decl) []decl {
+	var out []decl
+	c := st.scratch()
+	for _, d := range in {
+		if strings.HasPrefix(d.Name, "--") {
+			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important})
+			continue
+		}
+		if hasSubst(d.Value) {
+			if d.Name != "all" && expand(d.Name, css.Tokenize("initial"), "ltr") == nil {
+				continue // not a property we know
+			}
+			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true})
+			continue
+		}
+		ls, ok := st.check(c, d.Name, d.Value, "ltr")
+		if !ok {
+			continue
+		}
+		out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, ltr: ls, logical: isLogical(d.Name)})
+	}
+	return out
+}
+
+// check expands a declaration and tests each longhand's value.
+func (st *Styler) check(c *computer, name string, v []css.Token, dir string) ([]longhand, bool) {
+	if name == "all" {
+		k := kw(v)
+		if !isWide(k) {
+			return nil, false
+		}
+		var ls []longhand
+		for n := range props {
+			if n != "direction" {
+				ls = append(ls, longhand{n, v})
+			}
+		}
+		sort.Slice(ls, func(i, j int) bool { return ls[i].name < ls[j].name })
+		return ls, true
+	}
+	ls := expand(name, v, dir)
+	if ls == nil {
+		return nil, false
+	}
+	for _, l := range ls {
+		if isWide(kw(l.value)) {
+			continue
+		}
+		if !props[l.name].apply(c, l.value) {
+			return nil, false
+		}
+	}
+	return ls, true
+}
+
+func isLogical(name string) bool {
+	return strings.Contains(name, "inline") || strings.Contains(name, "block-") && !strings.HasPrefix(name, "block-size") ||
+		strings.Contains(name, "-start") || strings.Contains(name, "-end") && !strings.HasPrefix(name, "grid")
+}
+
+func hasSubst(v []css.Token) bool {
+	for _, t := range v {
+		if t.Kind == css.Function && (t.Value == "var" || t.Value == "env") {
+			return true
+		}
+	}
+	return false
+}
+
+// ------------------------------------------------------------ priority --
+
+// entry is a matched declaration and its place in the cascade.
+type entry struct {
+	d      *decl
+	origin Origin
+	// rank orders origin and importance; inline marks a style attribute;
+	// layer orders layers within the origin.
+	rank   int
+	inline bool
+	layer  int
+	spec   css.Specificity
+	order  int
+	base   *url.URL
+}
+
+func (st *Styler) rank(origin Origin, important bool) int {
+	if important {
+		return 6 - int(origin) // important UA highest
+	}
+	return int(origin)
+}
+
+// layerRank orders a rule's layer: normal declarations in later layers
+// win, and unlayered ones beat all; important ones the reverse.
+func (st *Styler) layerRank(layer int, important bool, hint bool) int {
+	n := len(st.layers)
+	switch {
+	case hint:
+		if important {
+			return n + 2
+		}
+		return 0
+	case layer < 0:
+		if important {
+			return 0
+		}
+		return n + 1
+	case important:
+		return n - layer
+	}
+	return layer + 1
+}
+
+func less(a, b *entry) bool {
+	if a.rank != b.rank {
+		return a.rank < b.rank
+	}
+	if a.inline != b.inline {
+		return b.inline
+	}
+	if a.layer != b.layer {
+		return a.layer < b.layer
+	}
+	if a.spec != b.spec {
+		return a.spec.Less(b.spec)
+	}
+	return a.order < b.order
+}
+
+// matched collects the declarations that apply to n (or its
+// pseudo-element), in cascade order, lowest first.
+func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
+	var out []entry
+	add := func(rs []*rule) {
+		for _, r := range rs {
+			if !r.active || !r.sel.Matches(n) {
+				continue
+			}
+			for i := range r.decls {
+				d := &r.decls[i]
+				out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important),
+					layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: r.order, base: r.base})
+			}
+		}
+	}
+	index := st.byKey
+	if pseudo != "" {
+		index = st.pseudo[pseudo]
+		if index == nil {
+			return nil
+		}
+	}
+	add(index[""])
+	add(index[n.Tag])
+	if id := n.ID(); id != "" {
+		add(index["#"+id])
+	}
+	for _, c := range n.Classes() {
+		add(index["."+c])
+	}
+	if pseudo == "" {
+		for _, d := range hints(n) {
+			for _, cd := range st.prepare([]css.Decl{d}) {
+				cd := cd
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), layer: st.layerRank(0, false, true)})
+			}
+		}
+		if src := n.Attr("style"); src != "" {
+			for _, cd := range st.prepare(css.ParseDecls(src)) {
+				cd := cd
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), inline: true,
+					layer: st.layerRank(-1, cd.important, false)})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return less(&out[i], &out[j]) })
+	return out
+}
+
+// ------------------------------------------------------------- compute --
+
+// Compute brings the document's computed styles up to date: those of
+// elements whose style is marked dirty, and of what inherits from a
+// style that changed.
+func (st *Styler) Compute(doc *dom.Document) {
+	force := st.stale
+	st.stale = false
+	root := doc.DocumentElement()
+	if root == nil {
+		return
+	}
+	st.walk(root, st.initial, nil, force)
+	doc.Root.Dirty &^= dom.ChildStyleDirty
+}
+
+func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force bool) {
+	if n.Type != dom.ElementNode {
+		n.Dirty &^= dom.StyleDirty | dom.ChildStyleDirty
+		return
+	}
+	old, _ := n.Style.(*Computed)
+	changed := false
+	if force || old == nil || n.Dirty&dom.StyleDirty != 0 {
+		c := st.computeElement(n, parent, parentEl)
+		if old == nil || !reflect.DeepEqual(old.Inherited, c.Inherited) || old.Display != c.Display {
+			changed = true
+		}
+		n.Style = c
+		old = c
+	}
+	n.Dirty &^= dom.StyleDirty
+	if changed || force || n.Dirty&dom.ChildStyleDirty != 0 {
+		for k := n.FirstChild; k != nil; k = k.Next {
+			if changed && k.Type == dom.ElementNode {
+				k.Dirty |= dom.StyleDirty
+			}
+			st.walk(k, old.Style, old, force)
+		}
+	}
+	n.Dirty &^= dom.ChildStyleDirty
+}
+
+// Of is n's computed style (after Compute), or nil.
+func Of(n *dom.Node) *Computed {
+	c, _ := n.Style.(*Computed)
+	return c
+}
+
+// ComputeOne computes n's style on its own (its ancestors already
+// computed): for getComputedStyle on a detached or dirty node.
+func (st *Styler) ComputeOne(n *dom.Node) *Computed {
+	parent := st.initial
+	var pc *Computed
+	if p := n.ParentElement(); p != nil {
+		if pc = Of(p); pc == nil {
+			pc = st.ComputeOne(p)
+		}
+		parent = pc.Style
+	}
+	return st.computeElement(n, parent, pc)
+}
+
+func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed) *Computed {
+	st.Restyled++
+	s := st.compute(n, st.matched(n, ""), parent, n.Parent != nil && n.Parent.Type == dom.DocumentNode)
+	// Blockify the children of flex and grid containers.
+	if parentEl != nil {
+		switch parentEl.Display.Kind {
+		case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
+			s.Display = s.Display.blockify()
+		}
+	}
+	c := &Computed{Style: s, el: n, st: st}
+	if s.Display.Kind != DisplayNone {
+		c.Before = st.pseudoStyle(n, "before", s)
+		c.After = st.pseudoStyle(n, "after", s)
+		if s.Display.ListItem {
+			c.Marker = st.pseudoStyle(n, "marker", s)
+			if c.Marker == nil {
+				c.Marker = st.compute(n, nil, s, false)
+				st.fixMarker(c.Marker)
+			}
+		}
+	}
+	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
+		st.rootFS = s.Font.Size
+	}
+	return c
+}
+
+// pseudoStyle is a pseudo-element's style, nil if no rules make one
+// (before and after need content).
+func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
+	es := st.matched(n, name)
+	if len(es) == 0 {
+		return nil
+	}
+	s := st.compute(n, es, el, false)
+	switch name {
+	case "before", "after":
+		if s.Content == nil || s.Display.Kind == DisplayNone {
+			return nil
+		}
+		for i, it := range s.Content {
+			if it.Kind == "attr" {
+				s.Content[i] = ContentItem{Kind: "text", Text: n.Attr(it.Name)}
+			}
+		}
+	case "marker":
+		st.fixMarker(s)
+	}
+	return s
+}
+
+func (st *Styler) fixMarker(s *Style) {
+	s.Display = Display{Kind: DisplayInline}
+	s.TextTransform = "none"
+	s.Position = "static"
+	s.Float = "none"
+}
+
+// Pseudo is the style of another pseudo-element (first-line,
+// first-letter, placeholder, selection), nil if no rules style it.
+func (c *Computed) Pseudo(name string) *Style {
+	if c.lazy == nil {
+		c.lazy = map[string]*Style{}
+	}
+	if s, ok := c.lazy[name]; ok {
+		return s
+	}
+	s := c.st.pseudoStyle(c.el, name, c.Style)
+	c.lazy[name] = s
+	return s
+}
+
+// winner is the value a longhand ends up with.
+type winner struct {
+	value  []css.Token
+	base   *url.URL
+	origin Origin
+	ua     *winner // the UA origin's value, for revert
+}
+
+func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *Style {
+	s := &Style{Inherited: parent.Inherited, Reset: st.initial.Reset}
+
+	// Custom properties first: other values use them.
+	var own map[string][]css.Token
+	for i := range es {
+		d := es[i].d
+		if !strings.HasPrefix(d.name, "--") {
+			continue
+		}
+		if own == nil {
+			own = map[string][]css.Token{}
+		}
+		own[d.name] = d.value
+	}
+	if own != nil {
+		s.Custom = st.customs(own, parent.Custom)
+	}
+
+	// Direction, for logical properties.
+	dir := parent.Direction
+	for i := len(es) - 1; i >= 0; i-- {
+		if d := es[i].d; d.name == "direction" {
+			if k := kw(d.value); k == "ltr" || k == "rtl" {
+				dir = k
+			}
+			break
+		}
+	}
+
+	// The winning value of each longhand.
+	win := map[string]*winner{}
+	set := func(name string, v []css.Token, e *entry) {
+		w := &winner{value: v, base: e.base, origin: e.origin}
+		if prev := win[name]; prev != nil {
+			w.ua = prev.ua
+			if prev.origin == UA {
+				w.ua = prev
+			}
+		}
+		win[name] = w
+	}
+	unset := css.Tokenize("unset")
+	for i := range es {
+		e := &es[i]
+		d := e.d
+		if strings.HasPrefix(d.name, "--") {
+			continue
+		}
+		ls := d.ltr
+		if d.pending {
+			v, ok := substitute(d.value, s.Custom, 0)
+			if !ok {
+				for _, name := range longhandsOf(d.name, dir) {
+					set(name, unset, e)
+				}
+				continue
+			}
+			c := st.scratch()
+			if ls, ok = st.check(c, d.name, v, dir); !ok {
+				for _, name := range longhandsOf(d.name, dir) {
+					set(name, unset, e)
+				}
+				continue
+			}
+		} else if d.logical && dir == "rtl" {
+			ls = expand(d.name, d.value, dir)
+		}
+		for _, l := range ls {
+			set(l.name, l.value, e)
+		}
+	}
+
+	c := &computer{s: s, parent: parent, root: root}
+	c.u = units{em: float64(parent.Font.Size), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	c.cc = colorCtx{current: parent.Color, dark: st.env.Dark}
+
+	apply := func(name string) {
+		w := win[name]
+		if w == nil {
+			return
+		}
+		p := props[name]
+		v := w.value
+		k := kw(v)
+		c.base = w.base
+		if k == "revert" || k == "revert-layer" {
+			if w.origin != UA && w.ua != nil {
+				v, c.base = w.ua.value, w.ua.base
+				k = kw(v)
+			} else {
+				k = "unset"
+			}
+		}
+		switch {
+		case k == "inherit" || k == "unset" && p.inherited:
+			if !p.inherited {
+				p.copy(s, parent)
+			}
+			// Inherited properties already are.
+		case k == "initial" || k == "unset":
+			p.apply(c, p.initial)
+		default:
+			if !p.apply(c, v) {
+				// Invalid after substitution: unset.
+				if !p.inherited {
+					p.apply(c, p.initial)
+				}
+			}
+		}
+	}
+
+	// Fonts and colour first: other units are relative to them.
+	for _, name := range []string{"direction", "writing-mode", "color-scheme", "font-family"} {
+		apply(name)
+	}
+	if win["font-size"] != nil {
+		apply("font-size")
+	} else if parent.Font.kw > 0 {
+		// A keyword size scales with the family's medium (monospace).
+		s.Font.Size = parent.Font.kw * medium(s.Font.Families)
+	}
+	if s.Font.Size < 0 {
+		s.Font.Size = 0
+	}
+	c.u.em = float64(s.Font.Size)
+	if root {
+		c.u.rem = c.u.em
+	}
+	for _, name := range []string{"font-weight", "font-style", "font-stretch", "font-variant-caps", "line-height"} {
+		apply(name)
+	}
+	c.cc.dark = usedDark(s.ColorScheme, st.env.Dark)
+	apply("color")
+	c.cc.current = s.Color
+	c.u.lh = float64(s.LineHeightPx())
+	c.u.rlh = c.u.lh
+	if !root {
+		c.u.rlh = float64(st.initial.LineHeight.Px(st.rootSize(false)))
+	}
+	ch, ex := st.metrics(&s.Font)
+	c.u.ch, c.u.ex = float64(ch), float64(ex)
+
+	// The rest, in a fixed order: display before what depends on it,
+	// background-image before its placement.
+	names := make([]string, 0, len(win))
+	for name := range win {
+		if !early[name] {
+			names = append(names, name)
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return orderOf(a) - orderOf(b) })
+	for _, name := range names {
+		apply(name)
+	}
+	// Colours whose initial value is currentcolor, left unset: the
+	// initial style's are the root's colour, not this element's.
+	for _, name := range currentColorProps {
+		if win[name] == nil {
+			props[name].apply(c, props[name].initial)
+		}
+	}
+	if s.TextAlign == "match-parent" || s.TextAlign == "-webkit-match-parent" {
+		s.TextAlign = parent.TextAlign
+	}
+	st.fixup(s, root)
+	return s
+}
+
+var early = map[string]bool{"direction": true, "writing-mode": true, "color-scheme": true, "font-family": true,
+	"font-size": true, "font-weight": true, "font-style": true, "font-stretch": true, "font-variant-caps": true,
+	"line-height": true, "color": true}
+
+var currentColorProps = []string{"border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+	"outline-color", "text-decoration-color"}
+
+var orderRank = map[string]int{"display": -5, "position": -4, "float": -3, "background-image": -2, "background-color": -1}
+
+func orderOf(name string) int {
+	if r, ok := orderRank[name]; ok {
+		return r
+	}
+	return 0
+}
+
+func (st *Styler) rootSize(root bool) float32 {
+	if root || st.rootFS == 0 {
+		return 16
+	}
+	return st.rootFS
+}
+
+func (st *Styler) metrics(f *Font) (float32, float32) {
+	if st.Metrics != nil {
+		return st.Metrics(f)
+	}
+	ch := f.Size * 0.5
+	for _, fam := range f.Families {
+		if fam == "monospace" || fam == "ui-monospace" || strings.Contains(strings.ToLower(fam), "mono") ||
+			strings.Contains(strings.ToLower(fam), "courier") || strings.Contains(strings.ToLower(fam), "consol") {
+			ch = f.Size * 0.6
+		}
+		break
+	}
+	return ch, f.Size * 0.5
+}
+
+// fixup applies the rules between properties: borders of no style have
+// no width, absolutely positioned boxes don't float, floats and the root
+// are blocks, overflow pairs make sense.
+func (st *Styler) fixup(s *Style, root bool) {
+	for i := range s.Border {
+		if s.Border[i].Style == "none" || s.Border[i].Style == "hidden" {
+			s.Border[i].Width = 0
+		}
+	}
+	if s.Outline.Style == "none" {
+		s.Outline.Width = 0
+	}
+	if s.Position == "-webkit-sticky" {
+		s.Position = "sticky"
+	}
+	if s.OutOfFlow() {
+		s.Float = "none"
+	}
+	if s.Display.Kind != DisplayNone && (s.Float != "none" || s.OutOfFlow() || root) {
+		if root && s.Display.Kind == DisplayContents {
+			s.Display.Kind = DisplayBlock
+		}
+		s.Display = s.Display.blockify()
+	}
+	// visible/clip beside scroll/auto/hidden becomes auto/hidden.
+	sc := func(o string) bool { return o == "scroll" || o == "auto" || o == "hidden" }
+	if sc(s.OverflowX) || sc(s.OverflowY) {
+		for _, o := range []*string{&s.OverflowX, &s.OverflowY} {
+			switch *o {
+			case "visible":
+				*o = "auto"
+			case "clip":
+				*o = "hidden"
+			}
+		}
+	}
+	// -webkit-center and the like also align child blocks (legacy
+	// <center> and align=center): layout reads them; -moz- names are the
+	// same thing.
+	switch s.TextAlign {
+	case "-moz-left":
+		s.TextAlign = "-webkit-left"
+	case "-moz-right":
+		s.TextAlign = "-webkit-right"
+	case "-moz-center":
+		s.TextAlign = "-webkit-center"
+	case "-internal-center":
+		s.TextAlign = "center"
+	}
+}
+
+// longhandsOf names the longhands a declaration sets.
+func longhandsOf(name, dir string) []string {
+	if a, ok := aliases[name]; ok {
+		name = a
+	}
+	if name == "all" {
+		var out []string
+		for n := range props {
+			if n != "direction" {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	if _, ok := props[name]; ok {
+		return []string{name}
+	}
+	if sh, ok := shorthands[name]; ok {
+		return sh.longhands(dir)
+	}
+	var out []string
+	for _, l := range expand(name, css.Tokenize("initial"), dir) {
+		out = append(out, l.name)
+	}
+	return out
+}
+
+// ------------------------------------------------------------ var() --
+
+// customs computes custom properties: the parent's, with the element's
+// own, var() substituted. A cycle or a missing reference without a
+// fallback makes a property invalid (absent).
+func (st *Styler) customs(own map[string][]css.Token, parent map[string][]css.Token) map[string][]css.Token {
+	out := make(map[string][]css.Token, len(parent)+len(own))
+	for k, v := range parent {
+		out[k] = v
+	}
+	// CSS-wide keywords first.
+	for k, v := range own {
+		switch kw(v) {
+		case "initial":
+			delete(out, k)
+			delete(own, k)
+		case "inherit", "unset", "revert", "revert-layer":
+			delete(own, k) // the parent's, as copied
+		}
+	}
+	state := map[string]uint8{} // 1 resolving, 2 done
+	var resolve func(name string) ([]css.Token, bool)
+	resolve = func(name string) ([]css.Token, bool) {
+		v, mine := own[name]
+		if !mine {
+			x, ok := out[name]
+			return x, ok
+		}
+		switch state[name] {
+		case 1:
+			return nil, false // a cycle
+		case 2:
+			x, ok := out[name]
+			return x, ok
+		}
+		state[name] = 1
+		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, 0)
+		state[name] = 2
+		if !ok {
+			delete(out, name)
+			return nil, false
+		}
+		out[name] = r
+		return r, true
+	}
+	for name := range own {
+		resolve(name)
+	}
+	return out
+}
+
+// substitute replaces var() and env() in v from custom.
+func substitute(v []css.Token, custom map[string][]css.Token, depth int) ([]css.Token, bool) {
+	return substituteWith(v, func(name string) ([]css.Token, bool) {
+		x, ok := custom[name]
+		return x, ok
+	}, depth)
+}
+
+func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), depth int) ([]css.Token, bool) {
+	if depth > 32 {
+		return nil, false
+	}
+	if !hasSubstDeep(v) {
+		return v, true
+	}
+	var out []css.Token
+	for i := 0; i < len(v); i++ {
+		t := v[i]
+		if t.Kind != css.Function {
+			out = append(out, t)
+			continue
+		}
+		inner, next := css.Block(v, i)
+		switch t.Value {
+		case "var", "env":
+			args := css.SplitTop(inner, css.Comma)
+			name := css.TrimWS(args[0])
+			var fallback []css.Token
+			hasFallback := len(args) > 1
+			if hasFallback {
+				// The fallback is everything after the first comma.
+				for j, x := range inner {
+					if x.Kind == css.Comma {
+						fallback = css.TrimWS(inner[j+1:])
+						break
+					}
+				}
+			}
+			if len(name) != 1 || name[0].Kind != css.Ident {
+				return nil, false
+			}
+			var val []css.Token
+			var ok bool
+			if t.Value == "var" {
+				val, ok = lookup(name[0].Value)
+			} else {
+				val, ok = envValue(name[0].Value)
+			}
+			if ok {
+				val, ok = substituteWith(val, lookup, depth+1)
+			}
+			if !ok {
+				if !hasFallback {
+					return nil, false
+				}
+				val, ok = substituteWith(fallback, lookup, depth+1)
+				if !ok {
+					return nil, false
+				}
+			}
+			out = append(out, val...)
+		default:
+			sub, ok := substituteWith(inner, lookup, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, t)
+			out = append(out, sub...)
+			out = append(out, css.Token{Kind: css.RParen})
+		}
+		i = next - 1
+	}
+	return out, true
+}
+
+func hasSubstDeep(v []css.Token) bool {
+	for _, t := range v {
+		if t.Kind == css.Function && (t.Value == "var" || t.Value == "env") {
+			return true
+		}
+	}
+	return false
+}
+
+// envValue answers env(): no safe-area insets on a desktop.
+func envValue(name string) ([]css.Token, bool) {
+	switch strings.ToLower(name) {
+	case "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left",
+		"keyboard-inset-top", "keyboard-inset-right", "keyboard-inset-bottom", "keyboard-inset-left",
+		"keyboard-inset-width", "keyboard-inset-height", "titlebar-area-x", "titlebar-area-y":
+		return css.Tokenize("0px"), true
+	}
+	return nil, false
+}
+
+// usedDark says whether a color-scheme value, with the user's
+// preference, makes system colours dark.
+func usedDark(scheme string, prefersDark bool) bool {
+	f := strings.Fields(scheme)
+	return slices.Contains(f, "dark") && (prefersDark || !slices.Contains(f, "light"))
+}

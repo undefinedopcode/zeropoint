@@ -1,0 +1,12 @@
+/* Quirks mode's additions to the UA style sheet (documents without a
+   doctype), as Chrome's. */
+
+img[align=left i] { margin-right: 3px; }
+img[align=right i] { margin-left: 3px; }
+
+/* Tables don't inherit text styles in quirks mode (font-family does). */
+table { white-space: normal; line-height: normal; font-weight: normal; font-size: medium; font-variant: normal;
+  font-style: normal; text-align: start; }
+
+input:not([type=image i]), textarea { box-sizing: border-box; }
+form { margin-bottom: 1em; }

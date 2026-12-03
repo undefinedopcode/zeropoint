@@ -1,0 +1,576 @@
+package css
+
+import (
+	"strings"
+)
+
+// Env is what media queries ask about: the viewport, in CSS pixels, and
+// the user's preferences.
+type Env struct {
+	Width, Height float64
+	// Scale is device pixels per CSS pixel.
+	Scale         float64
+	Dark          bool
+	ReducedMotion bool
+	// Print is for paged media (never, yet).
+	Print bool
+}
+
+// MediaList is a media query list; it matches if any query does. An
+// empty list matches everything.
+type MediaList struct {
+	queries [][]Token
+}
+
+// ParseMediaList parses a media query list.
+func ParseMediaList(ts []Token) MediaList {
+	ts = TrimWS(ts)
+	if len(ts) == 0 {
+		return MediaList{}
+	}
+	var m MediaList
+	for _, q := range SplitTop(ts, Comma) {
+		m.queries = append(m.queries, TrimWS(q))
+	}
+	return m
+}
+
+// String writes the list back as CSS.
+func (m MediaList) String() string {
+	var parts []string
+	for _, q := range m.queries {
+		parts = append(parts, Serialize(q))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Empty says whether the list has no queries (matches everything).
+func (m MediaList) Empty() bool { return len(m.queries) == 0 }
+
+// Matches evaluates the list in env.
+func (m MediaList) Matches(env Env) bool {
+	if len(m.queries) == 0 {
+		return true
+	}
+	for _, q := range m.queries {
+		if mediaQuery(q, env) {
+			return true
+		}
+	}
+	return false
+}
+
+// UsesViewport says whether the list asks about the viewport's size, so
+// a resize must recheck it.
+func (m MediaList) UsesViewport() bool {
+	for _, q := range m.queries {
+		for _, t := range q {
+			if t.Kind == Ident {
+				switch v := strings.ToLower(t.Value); {
+				case strings.Contains(v, "width"), strings.Contains(v, "height"),
+					strings.Contains(v, "aspect-ratio"), v == "orientation":
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func mediaQuery(q []Token, env Env) bool {
+	q = TrimWS(q)
+	if len(q) == 0 {
+		return false // an empty query in a list (a,,b) is invalid: not all
+	}
+	not := false
+	i := 0
+	if q[0].IsIdent("not") && len(q) > 1 && q[1].Kind == Whitespace {
+		not, i = true, 2
+	} else if q[0].IsIdent("only") {
+		i = 2
+	}
+	for i < len(q) && q[i].Kind == Whitespace {
+		i++
+	}
+	if i >= len(q) {
+		return false
+	}
+	ok := true
+	if q[i].Kind == Ident && !q[i].IsIdent("not") {
+		// A media type, maybe followed by "and <condition>".
+		switch strings.ToLower(q[i].Value) {
+		case "all":
+		case "screen":
+			ok = !env.Print
+		case "print":
+			ok = env.Print
+		default:
+			ok = false // speech, tv, handheld…
+		}
+		i++
+		for i < len(q) && q[i].Kind == Whitespace {
+			i++
+		}
+		if i < len(q) {
+			if !q[i].IsIdent("and") {
+				return false // invalid: not all, whatever "not" says
+			}
+			c, valid := condition(q[i+1:], env)
+			if !valid {
+				return false
+			}
+			ok = ok && c
+		}
+	} else {
+		c, valid := condition(q[i:], env)
+		if !valid {
+			return false
+		}
+		ok = c
+	}
+	return ok != not
+}
+
+// condition evaluates a media condition: features in parentheses joined
+// by and / or, maybe negated. valid is false for syntax it can't parse,
+// which makes the whole query false.
+func condition(ts []Token, env Env) (val, valid bool) {
+	ts = TrimWS(ts)
+	if len(ts) == 0 {
+		return false, false
+	}
+	if ts[0].IsIdent("not") {
+		v, ok := condition(ts[1:], env)
+		return !v, ok
+	}
+	var parts [][]Token
+	op := ""
+	start, depth := 0, 0
+	for i, t := range ts {
+		switch t.Kind {
+		case Function, LParen, LBracket:
+			depth++
+		case RParen, RBracket:
+			depth--
+		case Ident:
+			if depth == 0 && (t.IsIdent("and") || t.IsIdent("or")) {
+				o := strings.ToLower(t.Value)
+				if op != "" && op != o {
+					return false, false // and/or mixed without parentheses
+				}
+				op = o
+				parts = append(parts, ts[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, ts[start:])
+	if len(parts) > 1 {
+		v := op == "and"
+		for _, p := range parts {
+			pv, ok := condition(p, env)
+			if !ok {
+				return false, false
+			}
+			if op == "and" {
+				v = v && pv
+			} else {
+				v = v || pv
+			}
+		}
+		return v, true
+	}
+	if ts[0].Kind != LParen {
+		return false, false
+	}
+	inner, next := Block(ts, 0)
+	if len(TrimWS(ts[next:])) > 0 {
+		return false, false
+	}
+	inner = TrimWS(inner)
+	if len(inner) > 0 && (inner[0].Kind == LParen || inner[0].IsIdent("not")) {
+		return condition(inner, env)
+	}
+	return feature(inner, env)
+}
+
+// feature evaluates (name), (name: value) or a range: (name op value),
+// (value op name) or (value op name op value).
+func feature(ts []Token, env Env) (bool, bool) {
+	var toks []Token
+	for _, t := range ts {
+		if t.Kind != Whitespace {
+			toks = append(toks, t)
+		}
+	}
+	if len(toks) == 0 {
+		return false, false
+	}
+	if len(toks) == 1 && toks[0].Kind == Ident {
+		return boolFeature(strings.ToLower(toks[0].Value), env)
+	}
+	if len(toks) >= 3 && toks[0].Kind == Ident && toks[1].Kind == Colon {
+		name := strings.ToLower(toks[0].Value)
+		return plainFeature(name, toks[2:], env)
+	}
+	// Range syntax: split at comparison operators.
+	var operands [][]Token
+	var ops []string
+	cur := []Token{}
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.Is('<') || t.Is('>') || t.Is('=') {
+			o := t.Value
+			if t.Value != "=" && i+1 < len(toks) && toks[i+1].Is('=') {
+				o += "="
+				i++
+			}
+			operands = append(operands, cur)
+			ops = append(ops, o)
+			cur = []Token{}
+			continue
+		}
+		cur = append(cur, t)
+	}
+	operands = append(operands, cur)
+	switch len(ops) {
+	case 1:
+		a, b := operands[0], operands[1]
+		if len(a) == 1 && a[0].Kind == Ident {
+			return rangeCmp(strings.ToLower(a[0].Value), ops[0], b, false, env)
+		}
+		if len(b) == 1 && b[0].Kind == Ident {
+			return rangeCmp(strings.ToLower(b[0].Value), ops[0], a, true, env)
+		}
+	case 2:
+		mid := operands[1]
+		if len(mid) == 1 && mid[0].Kind == Ident {
+			name := strings.ToLower(mid[0].Value)
+			l, ok1 := rangeCmp(name, ops[0], operands[0], true, env)
+			r, ok2 := rangeCmp(name, ops[1], operands[2], false, env)
+			return l && r, ok1 && ok2
+		}
+	}
+	return false, false
+}
+
+// rangeCmp compares feature name with value: name op value, or with
+// flipped, value op name.
+func rangeCmp(name, op string, value []Token, flipped bool, env Env) (bool, bool) {
+	have, ok := featureValue(name, env)
+	if !ok {
+		return false, false
+	}
+	want, ok := mediaNumber(name, value)
+	if !ok {
+		return false, false
+	}
+	a, b := have, want
+	if flipped {
+		a, b = want, have
+	}
+	switch op {
+	case "<":
+		return a < b, true
+	case "<=":
+		return a <= b, true
+	case ">":
+		return a > b, true
+	case ">=":
+		return a >= b, true
+	case "=":
+		return a == b, true
+	}
+	return false, false
+}
+
+// featureValue is a range feature's value in env.
+func featureValue(name string, env Env) (float64, bool) {
+	switch name {
+	case "width", "device-width", "inline-size":
+		return env.Width, true
+	case "height", "device-height", "block-size":
+		return env.Height, true
+	case "aspect-ratio", "device-aspect-ratio":
+		if env.Height == 0 {
+			return 0, true
+		}
+		return env.Width / env.Height, true
+	case "resolution":
+		return scale(env) * 96, true // in dpi
+	case "-webkit-device-pixel-ratio":
+		return scale(env), true
+	case "color":
+		return 8, true
+	case "color-index", "monochrome", "grid":
+		return 0, true
+	}
+	return 0, false
+}
+
+func scale(env Env) float64 {
+	if env.Scale <= 0 {
+		return 1
+	}
+	return env.Scale
+}
+
+// mediaNumber reads a media feature's value: a length (in px), a
+// resolution (in dpi), a ratio, or a number.
+func mediaNumber(name string, ts []Token) (float64, bool) {
+	var toks []Token
+	for _, t := range ts {
+		if t.Kind != Whitespace {
+			toks = append(toks, t)
+		}
+	}
+	if strings.HasSuffix(name, "aspect-ratio") {
+		switch {
+		case len(toks) == 3 && toks[0].Kind == Number && toks[1].Is('/') && toks[2].Kind == Number && toks[2].Num != 0:
+			return toks[0].Num / toks[2].Num, true
+		case len(toks) == 1 && toks[0].Kind == Number:
+			return toks[0].Num, true
+		}
+		return 0, false
+	}
+	if len(toks) > 0 && toks[0].Kind == Function {
+		return mediaCalc(name, TrimWS(ts))
+	}
+	if len(toks) != 1 {
+		return 0, false
+	}
+	t := toks[0]
+	switch t.Kind {
+	case Number:
+		return t.Num, true
+	case Dimension:
+		switch t.Unit {
+		case "px":
+			return t.Num, true
+		case "em", "rem":
+			return t.Num * 16, true
+		case "pt":
+			return t.Num * 4 / 3, true
+		case "pc":
+			return t.Num * 16, true
+		case "in":
+			return t.Num * 96, true
+		case "cm":
+			return t.Num * 96 / 2.54, true
+		case "mm":
+			return t.Num * 96 / 25.4, true
+		case "q":
+			return t.Num * 96 / 101.6, true
+		case "dpi":
+			return t.Num, true
+		case "dpcm":
+			return t.Num * 2.54, true
+		case "dppx", "x":
+			if name == "-webkit-device-pixel-ratio" {
+				return t.Num, true
+			}
+			return t.Num * 96, true
+		}
+	}
+	return 0, false
+}
+
+func boolFeature(name string, env Env) (bool, bool) {
+	switch name {
+	case "color", "hover", "any-hover", "pointer", "any-pointer", "width", "height", "grid",
+		"monochrome", "color-index", "resolution", "orientation", "prefers-color-scheme",
+		"aspect-ratio", "update", "scripting", "display-mode", "prefers-contrast":
+		v, ok := featureValue(name, env)
+		if ok {
+			return v != 0, true
+		}
+		switch name {
+		case "hover", "any-hover", "pointer", "any-pointer", "orientation", "update", "display-mode":
+			return true, true
+		case "prefers-color-scheme":
+			return true, true
+		case "scripting", "prefers-contrast":
+			return false, true
+		}
+	case "prefers-reduced-motion":
+		return env.ReducedMotion, true
+	case "prefers-reduced-transparency", "prefers-reduced-data", "inverted-colors", "forced-colors":
+		return false, true
+	}
+	return false, false
+}
+
+func plainFeature(name string, value []Token, env Env) (bool, bool) {
+	kw := ""
+	if v := TrimWS(value); len(v) == 1 && v[0].Kind == Ident {
+		kw = strings.ToLower(v[0].Value)
+	}
+	switch name {
+	case "prefers-color-scheme":
+		return (kw == "dark") == env.Dark && (kw == "dark" || kw == "light"), kw != ""
+	case "prefers-reduced-motion":
+		return (kw == "reduce") == env.ReducedMotion, kw == "reduce" || kw == "no-preference"
+	case "prefers-contrast", "prefers-reduced-transparency", "prefers-reduced-data":
+		return kw == "no-preference", kw != ""
+	case "forced-colors", "inverted-colors":
+		return kw == "none", kw != ""
+	case "hover", "any-hover":
+		return kw == "hover", kw != ""
+	case "pointer", "any-pointer":
+		return kw == "fine", kw != ""
+	case "orientation":
+		land := env.Width >= env.Height
+		return (kw == "landscape") == land && (kw == "landscape" || kw == "portrait"), kw != ""
+	case "scripting":
+		return kw == "none", kw != ""
+	case "update":
+		return kw == "fast", kw != ""
+	case "display-mode":
+		return kw == "browser", kw != ""
+	case "color-gamut":
+		return kw == "srgb", kw != ""
+	case "dynamic-range", "video-dynamic-range":
+		return kw == "standard", kw != ""
+	case "overflow-block":
+		return kw == "scroll", kw != ""
+	case "overflow-inline":
+		return kw == "scroll", kw != ""
+	}
+	base := name
+	cmp := "="
+	if b, ok := strings.CutPrefix(name, "min-"); ok {
+		base, cmp = b, ">="
+	} else if b, ok := strings.CutPrefix(name, "max-"); ok {
+		base, cmp = b, "<="
+	} else if b, ok := strings.CutPrefix(name, "-webkit-min-"); ok {
+		base, cmp = "-webkit-"+b, ">="
+	} else if b, ok := strings.CutPrefix(name, "-webkit-max-"); ok {
+		base, cmp = "-webkit-"+b, "<="
+	}
+	return rangeCmp(base, cmp, value, false, env)
+}
+
+// mediaCalc evaluates a math function in a media feature's value: sums,
+// products and min/max/clamp of lengths (or resolutions, or numbers).
+func mediaCalc(name string, ts []Token) (float64, bool) {
+	e := &mcalc{name: name, ts: ts}
+	v, ok := e.term()
+	e.ws()
+	return v, ok && e.i == len(e.ts)
+}
+
+type mcalc struct {
+	name  string
+	ts    []Token
+	i     int
+	depth int
+}
+
+func (e *mcalc) ws() {
+	for e.i < len(e.ts) && e.ts[e.i].Kind == Whitespace {
+		e.i++
+	}
+}
+
+func (e *mcalc) sum(ts []Token) (float64, bool) {
+	sub := &mcalc{name: e.name, ts: TrimWS(ts), depth: e.depth + 1}
+	if sub.depth > 32 {
+		return 0, false
+	}
+	v, ok := sub.product()
+	for ok {
+		sub.ws()
+		if sub.i >= len(sub.ts) {
+			return v, true
+		}
+		t := sub.ts[sub.i]
+		if !t.Is('+') && !t.Is('-') {
+			return 0, false
+		}
+		sub.i++
+		r, ok2 := sub.product()
+		if !ok2 {
+			return 0, false
+		}
+		if t.Is('+') {
+			v += r
+		} else {
+			v -= r
+		}
+	}
+	return 0, false
+}
+
+func (e *mcalc) product() (float64, bool) {
+	v, ok := e.term()
+	for ok {
+		save := e.i
+		e.ws()
+		if e.i >= len(e.ts) || !(e.ts[e.i].Is('*') || e.ts[e.i].Is('/')) {
+			e.i = save
+			return v, true
+		}
+		op := e.ts[e.i]
+		e.i++
+		r, ok2 := e.term()
+		if !ok2 || op.Is('/') && r == 0 {
+			return 0, false
+		}
+		if op.Is('*') {
+			v *= r
+		} else {
+			v /= r
+		}
+	}
+	return 0, false
+}
+
+func (e *mcalc) term() (float64, bool) {
+	e.ws()
+	if e.i >= len(e.ts) {
+		return 0, false
+	}
+	t := e.ts[e.i]
+	switch t.Kind {
+	case Number, Dimension:
+		e.i++
+		if t.Kind == Number {
+			return t.Num, true
+		}
+		return mediaNumber(e.name, []Token{t})
+	case LParen:
+		inner, next := Block(e.ts, e.i)
+		e.i = next
+		return e.sum(inner)
+	case Function:
+		inner, next := Block(e.ts, e.i)
+		e.i = next
+		var vs []float64
+		for _, a := range SplitTop(inner, Comma) {
+			v, ok := e.sum(a)
+			if !ok {
+				return 0, false
+			}
+			vs = append(vs, v)
+		}
+		switch {
+		case t.Value == "calc" && len(vs) == 1:
+			return vs[0], true
+		case t.Value == "min" && len(vs) > 0:
+			m := vs[0]
+			for _, v := range vs[1:] {
+				m = min(m, v)
+			}
+			return m, true
+		case t.Value == "max" && len(vs) > 0:
+			m := vs[0]
+			for _, v := range vs[1:] {
+				m = max(m, v)
+			}
+			return m, true
+		case t.Value == "clamp" && len(vs) == 3:
+			return max(vs[0], min(vs[1], vs[2])), true
+		}
+	}
+	return 0, false
+}

@@ -1,0 +1,1591 @@
+package style
+
+import (
+	"math"
+	"net/url"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// computer computes one element's values.
+type computer struct {
+	s, parent *Style
+	u         units
+	cc        colorCtx
+	// base resolves the URLs of the declaration being applied.
+	base *url.URL
+	root bool
+}
+
+// prop is a longhand property.
+type prop struct {
+	name      string
+	inherited bool
+	initial   []css.Token
+	// apply sets the property from a value (not a CSS-wide keyword),
+	// reporting false for one it doesn't accept.
+	apply func(c *computer, v []css.Token) bool
+	// copy copies the property from src to dst (for inherit on a reset
+	// property).
+	copy func(dst, src *Style)
+}
+
+var props = map[string]*prop{}
+
+func reg(name string, inherited bool, initial string, apply func(c *computer, v []css.Token) bool, cp func(dst, src *Style)) {
+	props[name] = &prop{name: name, inherited: inherited, initial: css.Tokenize(initial), apply: apply, copy: cp}
+}
+
+func field[T any](get func(*Style) *T) func(dst, src *Style) {
+	return func(dst, src *Style) { *get(dst) = *get(src) }
+}
+
+// kw is a value's single keyword, lower case, or "".
+func kw(v []css.Token) string {
+	v = css.TrimWS(v)
+	if len(v) == 1 && v[0].Kind == css.Ident {
+		return strings.ToLower(v[0].Value)
+	}
+	return ""
+}
+
+// keywords reads one of the keywords into *dst.
+func keywords(get func(*Style) *string, allowed ...string) func(c *computer, v []css.Token) bool {
+	set := map[string]bool{}
+	for _, a := range allowed {
+		set[a] = true
+	}
+	return func(c *computer, v []css.Token) bool {
+		k := kw(v)
+		if !set[k] {
+			return false
+		}
+		*get(c.s) = k
+		return true
+	}
+}
+
+func length(get func(*Style) *Length, o lengthOpts) func(c *computer, v []css.Token) bool {
+	return func(c *computer, v []css.Token) bool {
+		l, ok := c.u.parseLength(v, o)
+		if ok {
+			*get(c.s) = l
+		}
+		return ok
+	}
+}
+
+func colorProp(get func(*Style) *Color) func(c *computer, v []css.Token) bool {
+	return func(c *computer, v []css.Token) bool {
+		col, ok := parseColor(v, c.cc)
+		if ok {
+			*get(c.s) = col
+		}
+		return ok
+	}
+}
+
+func tokens(get func(*Style) *[]css.Token, none bool) func(c *computer, v []css.Token) bool {
+	return func(c *computer, v []css.Token) bool {
+		if none && (kw(v) == "none" || kw(v) == "auto" || kw(v) == "normal") {
+			*get(c.s) = nil
+			return true
+		}
+		*get(c.s) = append([]css.Token(nil), v...)
+		return true
+	}
+}
+
+func (c *computer) resolveURL(s string) string {
+	if c.base == nil {
+		return s
+	}
+	u, err := c.base.Parse(strings.TrimSpace(s))
+	if err != nil {
+		return s
+	}
+	return u.String()
+}
+
+// image reads an image value: url(), a gradient, or none (nil, true).
+func (c *computer) image(v []css.Token) (*Image, bool) {
+	v = css.TrimWS(v)
+	if kw(v) == "none" {
+		return nil, true
+	}
+	if len(v) == 0 {
+		return nil, false
+	}
+	t := v[0]
+	switch {
+	case t.Kind == css.URL && len(v) == 1:
+		return &Image{URL: c.resolveURL(t.Value)}, true
+	case t.Kind == css.Function:
+		inner, next := css.Block(v, 0)
+		if len(css.TrimWS(v[next:])) > 0 {
+			return nil, false
+		}
+		switch {
+		case t.Value == "url" || t.Value == "src":
+			for _, a := range inner {
+				if a.Kind == css.String {
+					return &Image{URL: c.resolveURL(a.Value)}, true
+				}
+			}
+		case strings.HasSuffix(t.Value, "gradient"):
+			return &Image{Gradient: append([]css.Token(nil), v[:next]...)}, true
+		case t.Value == "image-set" || t.Value == "-webkit-image-set":
+			// The first candidate.
+			for _, part := range css.SplitTop(inner, css.Comma) {
+				part = css.TrimWS(part)
+				for _, a := range part {
+					if a.Kind == css.String {
+						return &Image{URL: c.resolveURL(a.Value)}, true
+					}
+				}
+				if im, ok := c.image(part[:1]); ok && im != nil {
+					return im, true
+				}
+				if len(part) > 0 && part[0].Kind == css.Function {
+					_, n := css.Block(part, 0)
+					if im, ok := c.image(part[:n]); ok {
+						return im, true
+					}
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
+// ----------------------------------------------------------- the table --
+
+var sideNames = [4]string{"top", "right", "bottom", "left"}
+var cornerNames = [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
+
+var borderStyles = []string{"none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"}
+
+// lineWidth reads a border width: thin, medium, thick or a length.
+func (c *computer) lineWidth(v []css.Token) (float32, bool) {
+	switch kw(v) {
+	case "thin":
+		return 1, true
+	case "medium":
+		return 3, true
+	case "thick":
+		return 5, true
+	}
+	l, ok := c.u.parseLength(v, 0)
+	if !ok || l.HasPct() {
+		return 0, false
+	}
+	w := l.Px
+	// Widths snap to device pixels, at least one if not zero.
+	if w > 0 && w < 1 {
+		w = 1
+	}
+	return float32(math.Floor(float64(w))), true
+}
+
+func init() {
+	// Inherited text properties.
+	reg("color", true, "canvastext", colorProp(func(s *Style) *Color { return &s.Color }), nil)
+	reg("text-align", true, "start", keywords(func(s *Style) *string { return &s.TextAlign },
+		"start", "end", "left", "right", "center", "justify", "match-parent", "-webkit-match-parent", "-webkit-left", "-webkit-right", "-webkit-center", "-internal-center", "-moz-left", "-moz-right", "-moz-center", "justify-all"), nil)
+	reg("text-align-last", true, "auto", keywords(func(s *Style) *string { return &s.TextAlignLast },
+		"auto", "start", "end", "left", "right", "center", "justify", "match-parent"), nil)
+	reg("text-indent", true, "0", length(func(s *Style) *Length { return &s.TextIndent }, allowPct|allowNeg), nil)
+	reg("text-transform", true, "none", keywords(func(s *Style) *string { return &s.TextTransform },
+		"none", "capitalize", "uppercase", "lowercase", "full-width", "full-size-kana"), nil)
+	reg("letter-spacing", true, "normal", func(c *computer, v []css.Token) bool {
+		if kw(v) == "normal" {
+			c.s.LetterSpacing = 0
+			return true
+		}
+		l, ok := c.u.parseLength(v, allowNeg|allowPct)
+		if ok {
+			c.s.LetterSpacing = l.Resolve(float32(c.u.em))
+		}
+		return ok
+	}, nil)
+	reg("word-spacing", true, "normal", func(c *computer, v []css.Token) bool {
+		if kw(v) == "normal" {
+			c.s.WordSpacing = 0
+			return true
+		}
+		l, ok := c.u.parseLength(v, allowNeg|allowPct)
+		if ok {
+			c.s.WordSpacing = l.Resolve(float32(c.u.em) / 4) // % of a space, roughly
+		}
+		return ok
+	}, nil)
+	reg("white-space-collapse", true, "collapse", keywords(func(s *Style) *string { return &s.WhiteSpaceCollapse },
+		"collapse", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces"), nil)
+	reg("text-wrap-mode", true, "wrap", keywords(func(s *Style) *string { return &s.TextWrap }, "wrap", "nowrap"), nil)
+	reg("text-wrap-style", true, "auto", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "auto", "stable":
+			return true
+		case "balance", "pretty":
+			if c.s.TextWrap != "nowrap" {
+				c.s.TextWrap = k
+			}
+			return true
+		}
+		return false
+	}, nil)
+	reg("word-break", true, "normal", keywords(func(s *Style) *string { return &s.WordBreak },
+		"normal", "break-all", "keep-all", "break-word", "auto-phrase"), nil)
+	reg("overflow-wrap", true, "normal", keywords(func(s *Style) *string { return &s.OverflowWrap },
+		"normal", "anywhere", "break-word"), nil)
+	reg("hyphens", true, "manual", keywords(func(s *Style) *string { return &s.Hyphens }, "none", "manual", "auto"), nil)
+	reg("tab-size", true, "8", func(c *computer, v []css.Token) bool {
+		if n, ok := c.u.parseNumber(v); ok && n >= 0 {
+			c.s.TabSize, c.s.TabSizePx = float32(n), false
+			return true
+		}
+		l, ok := c.u.parseLength(v, 0)
+		if ok {
+			c.s.TabSize, c.s.TabSizePx = l.Px, true
+		}
+		return ok
+	}, nil)
+	reg("direction", true, "ltr", keywords(func(s *Style) *string { return &s.Direction }, "ltr", "rtl"), nil)
+	reg("writing-mode", true, "horizontal-tb", keywords(func(s *Style) *string { return &s.WritingMode },
+		"horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr", "lr", "lr-tb", "rl", "tb", "tb-rl"), nil)
+	reg("text-shadow", true, "none", func(c *computer, v []css.Token) bool {
+		sh, ok := c.shadows(v, false)
+		if ok {
+			c.s.TextShadow = sh
+		}
+		return ok
+	}, nil)
+	reg("text-underline-offset", true, "auto", length(func(s *Style) *Length { return &s.TextUnderlineOffset }, allowAuto|allowNeg|allowPct), nil)
+	reg("text-underline-position", true, "auto", func(c *computer, v []css.Token) bool {
+		c.s.TextUnderlinePosition = css.Serialize(css.TrimWS(v))
+		return true
+	}, nil)
+	reg("visibility", true, "visible", keywords(func(s *Style) *string { return &s.Visibility }, "visible", "hidden", "collapse"), nil)
+	reg("cursor", true, "auto", func(c *computer, v []css.Token) bool {
+		// The last keyword, after any url() fallbacks.
+		parts := css.SplitTop(v, css.Comma)
+		k := kw(parts[len(parts)-1])
+		if k == "" {
+			return false
+		}
+		c.s.Cursor = k
+		return true
+	}, nil)
+	reg("pointer-events", true, "auto", func(c *computer, v []css.Token) bool {
+		k := kw(v)
+		if k == "" {
+			return false
+		}
+		c.s.PointerEvents = k
+		return true
+	}, nil)
+	reg("list-style-type", true, "disc", func(c *computer, v []css.Token) bool {
+		v = css.TrimWS(v)
+		if len(v) == 1 && v[0].Kind == css.String {
+			c.s.ListStyleType, c.s.ListStyleString = v[0].Value, true
+			return true
+		}
+		if len(v) == 1 && v[0].Kind == css.Ident {
+			c.s.ListStyleType, c.s.ListStyleString = strings.ToLower(v[0].Value), false
+			return true
+		}
+		return false
+	}, nil)
+	reg("list-style-position", true, "outside", keywords(func(s *Style) *string { return &s.ListStylePosition }, "inside", "outside"), nil)
+	reg("list-style-image", true, "none", func(c *computer, v []css.Token) bool {
+		im, ok := c.image(v)
+		if ok {
+			c.s.ListStyleImage = im
+		}
+		return ok
+	}, nil)
+	reg("quotes", true, "auto", func(c *computer, v []css.Token) bool {
+		switch kw(v) {
+		case "auto":
+			c.s.Quotes = nil
+			return true
+		case "none":
+			c.s.Quotes = []string{}
+			return true
+		}
+		var q []string
+		for _, t := range v {
+			switch t.Kind {
+			case css.String:
+				q = append(q, t.Value)
+			case css.Whitespace:
+			default:
+				return false
+			}
+		}
+		if len(q) == 0 || len(q)%2 != 0 {
+			return false
+		}
+		c.s.Quotes = q
+		return true
+	}, nil)
+	reg("border-collapse", true, "separate", func(c *computer, v []css.Token) bool {
+		switch kw(v) {
+		case "collapse":
+			c.s.BorderCollapse = true
+		case "separate":
+			c.s.BorderCollapse = false
+		default:
+			return false
+		}
+		return true
+	}, nil)
+	reg("border-spacing", true, "0", func(c *computer, v []css.Token) bool {
+		var ls []float32
+		for _, t := range v {
+			if t.Kind == css.Whitespace {
+				continue
+			}
+			l, ok := c.u.parseLength([]css.Token{t}, 0)
+			if !ok {
+				return false
+			}
+			ls = append(ls, l.Px)
+		}
+		switch len(ls) {
+		case 1:
+			c.s.BorderSpacing = [2]float32{ls[0], ls[0]}
+		case 2:
+			c.s.BorderSpacing = [2]float32{ls[0], ls[1]}
+		default:
+			return false
+		}
+		return true
+	}, nil)
+	reg("caption-side", true, "top", keywords(func(s *Style) *string { return &s.CaptionSide }, "top", "bottom", "block-start", "block-end"), nil)
+	reg("empty-cells", true, "show", keywords(func(s *Style) *string { return &s.EmptyCells }, "show", "hide"), nil)
+	reg("color-scheme", true, "normal", func(c *computer, v []css.Token) bool {
+		var parts []string
+		for _, t := range v {
+			if t.Kind == css.Ident {
+				parts = append(parts, strings.ToLower(t.Value))
+			}
+		}
+		if len(parts) == 0 {
+			return false
+		}
+		c.s.ColorScheme = strings.Join(parts, " ")
+		return true
+	}, nil)
+	optColor := func(get func(*Style) **Color) func(c *computer, v []css.Token) bool {
+		return func(c *computer, v []css.Token) bool {
+			if kw(v) == "auto" {
+				*get(c.s) = nil
+				return true
+			}
+			col, ok := parseColor(v, c.cc)
+			if ok {
+				*get(c.s) = &col
+			}
+			return ok
+		}
+	}
+	reg("accent-color", true, "auto", optColor(func(s *Style) **Color { return &s.AccentColor }), nil)
+	reg("caret-color", true, "auto", optColor(func(s *Style) **Color { return &s.CaretColor }), nil)
+	reg("-webkit-text-fill-color", true, "currentcolor", func(c *computer, v []css.Token) bool {
+		if kw(v) == "currentcolor" {
+			c.s.FillColor = nil
+			return true
+		}
+		col, ok := parseColor(v, c.cc)
+		if ok {
+			c.s.FillColor = &col
+		}
+		return ok
+	}, nil)
+
+	// Fonts. font-family and font-size are applied first, apart (see
+	// cascade.go); line-height after them.
+	reg("font-family", true, "serif", func(c *computer, v []css.Token) bool {
+		f, ok := parseFamilies(v)
+		if ok {
+			c.s.Font.Families = f
+		}
+		return ok
+	}, nil)
+	reg("font-size", true, "medium", func(c *computer, v []css.Token) bool { return c.fontSize(v) }, nil)
+	reg("font-weight", true, "normal", func(c *computer, v []css.Token) bool {
+		pw := c.parent.Font.Weight
+		switch kw(v) {
+		case "normal":
+			c.s.Font.Weight = 400
+		case "bold":
+			c.s.Font.Weight = 700
+		case "bolder":
+			switch {
+			case pw < 350:
+				c.s.Font.Weight = 400
+			case pw < 550:
+				c.s.Font.Weight = 700
+			default:
+				c.s.Font.Weight = max(pw, 900)
+			}
+		case "lighter":
+			switch {
+			case pw < 550:
+				c.s.Font.Weight = min(pw, 100)
+			case pw < 750:
+				c.s.Font.Weight = 400
+			default:
+				c.s.Font.Weight = 700
+			}
+		default:
+			n, ok := c.u.parseNumber(v)
+			if !ok || n < 1 || n > 1000 {
+				return false
+			}
+			c.s.Font.Weight = int(n)
+		}
+		return true
+	}, nil)
+	reg("font-style", true, "normal", func(c *computer, v []css.Token) bool {
+		v = css.TrimWS(v)
+		if len(v) == 0 || v[0].Kind != css.Ident {
+			return false
+		}
+		switch k := strings.ToLower(v[0].Value); k {
+		case "normal", "italic", "oblique":
+			c.s.Font.Style = k
+			return true
+		}
+		return false
+	}, nil)
+	reg("font-stretch", true, "normal", func(c *computer, v []css.Token) bool {
+		named := map[string]float32{"ultra-condensed": 50, "extra-condensed": 62.5, "condensed": 75, "semi-condensed": 87.5,
+			"normal": 100, "semi-expanded": 112.5, "expanded": 125, "extra-expanded": 150, "ultra-expanded": 200}
+		if p, ok := named[kw(v)]; ok {
+			c.s.Font.Stretch = p
+			return true
+		}
+		v = css.TrimWS(v)
+		if len(v) == 1 && v[0].Kind == css.Percentage && v[0].Num >= 0 {
+			c.s.Font.Stretch = float32(v[0].Num)
+			return true
+		}
+		return false
+	}, nil)
+	reg("font-variant-caps", true, "normal", func(c *computer, v []css.Token) bool {
+		switch kw(v) {
+		case "normal", "unicase", "titling-caps":
+			c.s.Font.SmallCaps = false
+		case "small-caps", "all-small-caps", "petite-caps", "all-petite-caps":
+			c.s.Font.SmallCaps = true
+		default:
+			return false
+		}
+		return true
+	}, nil)
+	reg("line-height", true, "normal", func(c *computer, v []css.Token) bool {
+		if kw(v) == "normal" {
+			c.s.LineHeight = LineHeight{}
+			return true
+		}
+		if n, ok := c.u.parseNumber(v); ok && n >= 0 {
+			c.s.LineHeight = LineHeight{Kind: LineNumber, V: float32(n)}
+			return true
+		}
+		l, ok := c.u.parseLength(v, allowPct)
+		if !ok {
+			return false
+		}
+		c.s.LineHeight = LineHeight{Kind: LinePx, V: l.Resolve(c.s.Font.Size)}
+		return true
+	}, nil)
+
+	// Box properties.
+	reg("display", false, "inline", func(c *computer, v []css.Token) bool {
+		d, ok := parseDisplay(v)
+		if ok {
+			c.s.Display = d
+		}
+		return ok
+	}, field(func(s *Style) *Display { return &s.Display }))
+	reg("position", false, "static", keywords(func(s *Style) *string { return &s.Position },
+		"static", "relative", "absolute", "fixed", "sticky", "-webkit-sticky"), field(func(s *Style) *string { return &s.Position }))
+	reg("float", false, "none", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "none", "left", "right":
+			c.s.Float = k
+		case "inline-start", "inline-end":
+			c.s.Float = logicalSide(k == "inline-start", c.s.Direction)
+		default:
+			return false
+		}
+		return true
+	}, field(func(s *Style) *string { return &s.Float }))
+	reg("clear", false, "none", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "none", "left", "right", "both":
+			c.s.Clear = k
+		case "inline-start", "inline-end":
+			c.s.Clear = logicalSide(k == "inline-start", c.s.Direction)
+		case "block-start", "block-end":
+			c.s.Clear = "none"
+		default:
+			return false
+		}
+		return true
+	}, field(func(s *Style) *string { return &s.Clear }))
+	reg("box-sizing", false, "content-box", keywords(func(s *Style) *string { return &s.BoxSizing }, "content-box", "border-box"),
+		field(func(s *Style) *string { return &s.BoxSizing }))
+	for i, side := range sideNames {
+		reg("margin-"+side, false, "0", length(func(s *Style) *Length { return &s.Margin[i] }, allowPct|allowAuto|allowNeg),
+			field(func(s *Style) *Length { return &s.Margin[i] }))
+		reg("padding-"+side, false, "0", length(func(s *Style) *Length { return &s.Padding[i] }, allowPct),
+			field(func(s *Style) *Length { return &s.Padding[i] }))
+		reg(side, false, "auto", length(func(s *Style) *Length { return &s.Inset[i] }, allowPct|allowAuto|allowNeg),
+			field(func(s *Style) *Length { return &s.Inset[i] }))
+		reg("border-"+side+"-style", false, "none", keywords(func(s *Style) *string { return &s.Border[i].Style }, borderStyles...),
+			field(func(s *Style) *string { return &s.Border[i].Style }))
+		reg("border-"+side+"-width", false, "medium", func(c *computer, v []css.Token) bool {
+			w, ok := c.lineWidth(v)
+			if ok {
+				c.s.Border[i].Width = w
+			}
+			return ok
+		}, field(func(s *Style) *float32 { return &s.Border[i].Width }))
+		reg("border-"+side+"-color", false, "currentcolor", colorProp(func(s *Style) *Color { return &s.Border[i].Color }),
+			field(func(s *Style) *Color { return &s.Border[i].Color }))
+	}
+	for i, corner := range cornerNames {
+		reg("border-"+corner+"-radius", false, "0", func(c *computer, v []css.Token) bool {
+			var ls []Length
+			for _, t := range v {
+				if t.Kind == css.Whitespace {
+					continue
+				}
+				l, ok := c.u.parseLength([]css.Token{t}, allowPct)
+				if !ok {
+					return false
+				}
+				ls = append(ls, l)
+			}
+			switch len(ls) {
+			case 1:
+				c.s.Radius[i] = [2]Length{ls[0], ls[0]}
+			case 2:
+				c.s.Radius[i] = [2]Length{ls[0], ls[1]}
+			default:
+				// calc() and other functions as a single radius.
+				l, ok := c.u.parseLength(v, allowPct)
+				if !ok {
+					return false
+				}
+				c.s.Radius[i] = [2]Length{l, l}
+			}
+			return true
+		}, field(func(s *Style) *[2]Length { return &s.Radius[i] }))
+	}
+	sizes := []struct {
+		name string
+		get  func(*Style) *Length
+		o    lengthOpts
+		init string
+	}{
+		{"width", func(s *Style) *Length { return &s.Width }, allowPct | allowAuto | allowContent, "auto"},
+		{"height", func(s *Style) *Length { return &s.Height }, allowPct | allowAuto | allowContent, "auto"},
+		{"min-width", func(s *Style) *Length { return &s.MinWidth }, allowPct | allowAuto | allowContent, "auto"},
+		{"min-height", func(s *Style) *Length { return &s.MinHeight }, allowPct | allowAuto | allowContent, "auto"},
+		{"max-width", func(s *Style) *Length { return &s.MaxWidth }, allowPct | allowNone | allowContent, "none"},
+		{"max-height", func(s *Style) *Length { return &s.MaxHeight }, allowPct | allowNone | allowContent, "none"},
+	}
+	for _, sz := range sizes {
+		reg(sz.name, false, sz.init, length(sz.get, sz.o), field(sz.get))
+	}
+	reg("aspect-ratio", false, "auto", func(c *computer, v []css.Token) bool {
+		var nums []float64
+		slash := false
+		for _, t := range v {
+			switch {
+			case t.Kind == css.Whitespace:
+			case t.IsIdent("auto"):
+			case t.Kind == css.Number:
+				nums = append(nums, t.Num)
+			case t.Is('/'):
+				slash = true
+			default:
+				return false
+			}
+		}
+		switch {
+		case len(nums) == 0 && kw(v) == "auto":
+			c.s.AspectRatio = 0
+		case len(nums) == 1 && !slash:
+			c.s.AspectRatio = float32(nums[0])
+		case len(nums) == 2 && slash && nums[1] != 0:
+			c.s.AspectRatio = float32(nums[0] / nums[1])
+		default:
+			return false
+		}
+		return true
+	}, field(func(s *Style) *float32 { return &s.AspectRatio }))
+	overflow := []string{"visible", "hidden", "clip", "scroll", "auto", "overlay", "-moz-hidden-unscrollable"}
+	ov := func(get func(*Style) *string) func(c *computer, v []css.Token) bool {
+		inner := keywords(get, overflow...)
+		return func(c *computer, v []css.Token) bool {
+			if !inner(c, v) {
+				return false
+			}
+			switch *get(c.s) {
+			case "overlay":
+				*get(c.s) = "auto"
+			case "-moz-hidden-unscrollable":
+				*get(c.s) = "hidden"
+			}
+			return true
+		}
+	}
+	reg("overflow-x", false, "visible", ov(func(s *Style) *string { return &s.OverflowX }), field(func(s *Style) *string { return &s.OverflowX }))
+	reg("overflow-y", false, "visible", ov(func(s *Style) *string { return &s.OverflowY }), field(func(s *Style) *string { return &s.OverflowY }))
+	reg("text-overflow", false, "clip", func(c *computer, v []css.Token) bool {
+		k := kw(v)
+		if k != "clip" && k != "ellipsis" {
+			// Two values, or a string: the end's.
+			parts := strings.Fields(strings.ToLower(css.Serialize(v)))
+			if len(parts) == 0 {
+				return false
+			}
+			k = parts[len(parts)-1]
+		}
+		c.s.TextOverflow = k
+		return true
+	}, field(func(s *Style) *string { return &s.TextOverflow }))
+	reg("-webkit-line-clamp", false, "none", func(c *computer, v []css.Token) bool {
+		if kw(v) == "none" {
+			c.s.LineClamp = 0
+			return true
+		}
+		n, ok := c.u.parseNumber(v)
+		if !ok || n < 1 {
+			return false
+		}
+		c.s.LineClamp = int(n)
+		return true
+	}, field(func(s *Style) *int { return &s.LineClamp }))
+	reg("z-index", false, "auto", func(c *computer, v []css.Token) bool {
+		if kw(v) == "auto" {
+			c.s.ZIndex, c.s.ZAuto = 0, true
+			return true
+		}
+		n, ok := c.u.parseNumber(v)
+		if !ok || n != math.Trunc(n) {
+			return false
+		}
+		c.s.ZIndex, c.s.ZAuto = int(n), false
+		return true
+	}, func(d, s *Style) { d.ZIndex, d.ZAuto = s.ZIndex, s.ZAuto })
+	reg("opacity", false, "1", func(c *computer, v []css.Token) bool {
+		v = css.TrimWS(v)
+		if len(v) == 1 && v[0].Kind == css.Percentage {
+			c.s.Opacity = clamp01(float32(v[0].Num / 100))
+			return true
+		}
+		n, ok := c.u.parseNumber(v)
+		if ok {
+			c.s.Opacity = clamp01(float32(n))
+		}
+		return ok
+	}, field(func(s *Style) *float32 { return &s.Opacity }))
+	reg("vertical-align", false, "baseline", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom":
+			c.s.VerticalAlign = VerticalAlign{Keyword: k}
+			return true
+		case "center":
+			c.s.VerticalAlign = VerticalAlign{Keyword: "middle"}
+			return true
+		}
+		l, ok := c.u.parseLength(v, allowPct|allowNeg)
+		if !ok {
+			return false
+		}
+		if l.HasPct() {
+			// % of the line height.
+			l = Px(l.Resolve(c.s.LineHeightPx()))
+		}
+		c.s.VerticalAlign = VerticalAlign{Length: l}
+		return true
+	}, field(func(s *Style) *VerticalAlign { return &s.VerticalAlign }))
+
+	// Backgrounds.
+	reg("background-color", false, "transparent", colorProp(func(s *Style) *Color { return &s.Background.Color }),
+		field(func(s *Style) *Color { return &s.Background.Color }))
+	reg("background-image", false, "none", func(c *computer, v []css.Token) bool {
+		parts := css.SplitTop(v, css.Comma)
+		layers := c.s.Background.layers(len(parts))
+		for i, p := range parts {
+			im, ok := c.image(p)
+			if !ok {
+				return false
+			}
+			if im == nil {
+				layers[i].Image = Image{}
+			} else {
+				layers[i].Image = *im
+			}
+		}
+		c.s.Background.Layers = trimLayers(layers)
+		return true
+	}, field(func(s *Style) *[]BgLayer { return &s.Background.Layers }))
+	bgList := func(name string, one func(c *computer, l *BgLayer, v []css.Token) bool) {
+		reg(name, false, bgInitial[name], func(c *computer, v []css.Token) bool {
+			parts := css.SplitTop(v, css.Comma)
+			if len(c.s.Background.Layers) == 0 {
+				return true // no images: nothing to place
+			}
+			// A copy: the slice may be the parent's.
+			ls := append([]BgLayer(nil), c.s.Background.Layers...)
+			for i := range ls {
+				if !one(c, &ls[i], parts[i%len(parts)]) {
+					return false
+				}
+			}
+			c.s.Background.Layers = ls
+			return true
+		}, field(func(s *Style) *[]BgLayer { return &s.Background.Layers }))
+	}
+	bgList("background-position-x", func(c *computer, l *BgLayer, v []css.Token) bool {
+		p, ok := c.position1(v, "left", "right")
+		l.PosX = p
+		return ok
+	})
+	bgList("background-position-y", func(c *computer, l *BgLayer, v []css.Token) bool {
+		p, ok := c.position1(v, "top", "bottom")
+		l.PosY = p
+		return ok
+	})
+	bgList("background-size", func(c *computer, l *BgLayer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "cover", "contain":
+			l.SizeKw = k
+			return true
+		}
+		var ls []Length
+		for _, t := range v {
+			if t.Kind == css.Whitespace {
+				continue
+			}
+			x, ok := c.u.parseLength([]css.Token{t}, allowPct|allowAuto)
+			if !ok {
+				return false
+			}
+			ls = append(ls, x)
+		}
+		switch len(ls) {
+		case 1:
+			l.SizeKw, l.SizeW, l.SizeH = "", ls[0], Length{Kind: Auto}
+		case 2:
+			l.SizeKw, l.SizeW, l.SizeH = "", ls[0], ls[1]
+		default:
+			return false
+		}
+		if ls[0].IsAuto() && l.SizeH.IsAuto() {
+			l.SizeKw = "auto"
+		}
+		return true
+	})
+	bgList("background-repeat", func(c *computer, l *BgLayer, v []css.Token) bool {
+		var ks []string
+		for _, t := range v {
+			if t.Kind == css.Ident {
+				ks = append(ks, strings.ToLower(t.Value))
+			}
+		}
+		switch {
+		case len(ks) == 1 && ks[0] == "repeat-x":
+			l.RepeatX, l.RepeatY = "repeat", "no-repeat"
+		case len(ks) == 1 && ks[0] == "repeat-y":
+			l.RepeatX, l.RepeatY = "no-repeat", "repeat"
+		case len(ks) == 1:
+			l.RepeatX, l.RepeatY = ks[0], ks[0]
+		case len(ks) == 2:
+			l.RepeatX, l.RepeatY = ks[0], ks[1]
+		default:
+			return false
+		}
+		return true
+	})
+	bgList("background-attachment", func(c *computer, l *BgLayer, v []css.Token) bool {
+		l.Attachment = kw(v)
+		return l.Attachment != ""
+	})
+	bgList("background-origin", func(c *computer, l *BgLayer, v []css.Token) bool {
+		l.Origin = kw(v)
+		return l.Origin != ""
+	})
+	reg("background-clip", false, "border-box", func(c *computer, v []css.Token) bool {
+		parts := css.SplitTop(v, css.Comma)
+		last := kw(parts[len(parts)-1])
+		if last == "" {
+			return false
+		}
+		c.s.Background.Clip = last
+		if len(c.s.Background.Layers) > 0 {
+			ls := append([]BgLayer(nil), c.s.Background.Layers...)
+			for i := range ls {
+				ls[i].Clip = kw(parts[i%len(parts)])
+			}
+			c.s.Background.Layers = ls
+		}
+		return true
+	}, field(func(s *Style) *string { return &s.Background.Clip }))
+	reg("box-shadow", false, "none", func(c *computer, v []css.Token) bool {
+		sh, ok := c.shadows(v, true)
+		if ok {
+			c.s.BoxShadow = sh
+		}
+		return ok
+	}, field(func(s *Style) *[]Shadow { return &s.BoxShadow }))
+	reg("outline-style", false, "none", func(c *computer, v []css.Token) bool {
+		k := kw(v)
+		if k == "auto" {
+			k = "solid"
+		}
+		for _, b := range borderStyles {
+			if k == b && k != "hidden" {
+				c.s.Outline.Style = k
+				return true
+			}
+		}
+		return false
+	}, field(func(s *Style) *string { return &s.Outline.Style }))
+	reg("outline-width", false, "medium", func(c *computer, v []css.Token) bool {
+		w, ok := c.lineWidth(v)
+		if ok {
+			c.s.Outline.Width = w
+		}
+		return ok
+	}, field(func(s *Style) *float32 { return &s.Outline.Width }))
+	reg("outline-color", false, "currentcolor", func(c *computer, v []css.Token) bool {
+		if kw(v) == "invert" || kw(v) == "auto" {
+			c.s.Outline.Color = c.s.Color
+			return true
+		}
+		return colorProp(func(s *Style) *Color { return &s.Outline.Color })(c, v)
+	}, field(func(s *Style) *Color { return &s.Outline.Color }))
+	reg("outline-offset", false, "0", func(c *computer, v []css.Token) bool {
+		l, ok := c.u.parseLength(v, allowNeg)
+		if ok {
+			c.s.OutlineOffset = l.Px
+		}
+		return ok
+	}, field(func(s *Style) *float32 { return &s.OutlineOffset }))
+
+	// Text decoration (not inherited: it propagates to inline content
+	// through layout).
+	reg("text-decoration-line", false, "none", func(c *computer, v []css.Token) bool {
+		var d TextDecoration
+		for _, t := range v {
+			switch {
+			case t.Kind == css.Whitespace:
+			case t.IsIdent("none"):
+			case t.IsIdent("underline"), t.IsIdent("spelling-error"), t.IsIdent("grammar-error"):
+				d.Underline = true
+			case t.IsIdent("overline"):
+				d.Overline = true
+			case t.IsIdent("line-through"):
+				d.LineThrough = true
+			case t.IsIdent("blink"):
+			default:
+				return false
+			}
+		}
+		c.s.TextDecoration.Underline, c.s.TextDecoration.Overline, c.s.TextDecoration.LineThrough = d.Underline, d.Overline, d.LineThrough
+		return true
+	}, func(d, s *Style) {
+		d.TextDecoration.Underline, d.TextDecoration.Overline, d.TextDecoration.LineThrough =
+			s.TextDecoration.Underline, s.TextDecoration.Overline, s.TextDecoration.LineThrough
+	})
+	reg("text-decoration-style", false, "solid", keywords(func(s *Style) *string { return &s.TextDecoration.Style },
+		"solid", "double", "dotted", "dashed", "wavy"), field(func(s *Style) *string { return &s.TextDecoration.Style }))
+	reg("text-decoration-color", false, "currentcolor", colorProp(func(s *Style) *Color { return &s.TextDecoration.Color }),
+		field(func(s *Style) *Color { return &s.TextDecoration.Color }))
+	reg("text-decoration-thickness", false, "auto", func(c *computer, v []css.Token) bool {
+		if kw(v) == "from-font" {
+			c.s.TextDecoration.Thickness = Length{Kind: Auto}
+			return true
+		}
+		l, ok := c.u.parseLength(v, allowAuto|allowPct)
+		if ok {
+			if l.HasPct() {
+				l = Px(l.Resolve(c.s.Font.Size))
+			}
+			c.s.TextDecoration.Thickness = l
+		}
+		return ok
+	}, field(func(s *Style) *Length { return &s.TextDecoration.Thickness }))
+
+	// Flexbox and alignment.
+	str := func(name, init string, get func(*Style) *string, allowed ...string) {
+		reg(name, false, init, keywords(get, allowed...), field(get))
+	}
+	str("flex-direction", "row", func(s *Style) *string { return &s.FlexDirection }, "row", "row-reverse", "column", "column-reverse")
+	str("flex-wrap", "nowrap", func(s *Style) *string { return &s.FlexWrap }, "nowrap", "wrap", "wrap-reverse")
+	num := func(name, init string, get func(*Style) *float32) {
+		reg(name, false, init, func(c *computer, v []css.Token) bool {
+			n, ok := c.u.parseNumber(v)
+			if ok && n >= 0 {
+				*get(c.s) = float32(n)
+			}
+			return ok && n >= 0
+		}, field(get))
+	}
+	num("flex-grow", "0", func(s *Style) *float32 { return &s.FlexGrow })
+	num("flex-shrink", "1", func(s *Style) *float32 { return &s.FlexShrink })
+	reg("flex-basis", false, "auto", func(c *computer, v []css.Token) bool {
+		if kw(v) == "content" {
+			c.s.FlexBasis = Length{Kind: MaxContent}
+			return true
+		}
+		return length(func(s *Style) *Length { return &s.FlexBasis }, allowPct|allowAuto|allowContent)(c, v)
+	}, field(func(s *Style) *Length { return &s.FlexBasis }))
+	reg("order", false, "0", func(c *computer, v []css.Token) bool {
+		n, ok := c.u.parseNumber(v)
+		if ok {
+			c.s.Order = int(n)
+		}
+		return ok
+	}, field(func(s *Style) *int { return &s.Order }))
+	align := func(name, init string, get func(*Style) *string) {
+		reg(name, false, init, func(c *computer, v []css.Token) bool {
+			// Keep the keywords, minus overflow safety and "legacy".
+			var ks []string
+			for _, t := range v {
+				switch {
+				case t.Kind == css.Whitespace:
+				case t.Kind == css.Ident:
+					k := strings.ToLower(t.Value)
+					if k == "safe" || k == "unsafe" || k == "legacy" {
+						continue
+					}
+					ks = append(ks, k)
+				default:
+					return false
+				}
+			}
+			if len(ks) == 0 {
+				if kw(v) == "legacy" {
+					*get(c.s) = "normal"
+					return true
+				}
+				return false
+			}
+			k := strings.Join(ks, " ")
+			switch k {
+			case "first baseline":
+				k = "baseline"
+			case "-webkit-box", "-webkit-center":
+				k = "center"
+			}
+			*get(c.s) = k
+			return true
+		}, field(get))
+	}
+	align("justify-content", "normal", func(s *Style) *string { return &s.JustifyContent })
+	align("justify-items", "normal", func(s *Style) *string { return &s.JustifyItems })
+	align("justify-self", "auto", func(s *Style) *string { return &s.JustifySelf })
+	align("align-content", "normal", func(s *Style) *string { return &s.AlignContent })
+	align("align-items", "normal", func(s *Style) *string { return &s.AlignItems })
+	align("align-self", "auto", func(s *Style) *string { return &s.AlignSelf })
+	reg("row-gap", false, "normal", length(func(s *Style) *Length { return &s.RowGap }, allowPct|allowNormal), field(func(s *Style) *Length { return &s.RowGap }))
+	reg("column-gap", false, "normal", length(func(s *Style) *Length { return &s.ColumnGap }, allowPct|allowNormal), field(func(s *Style) *Length { return &s.ColumnGap }))
+
+	// Grid: tokens.
+	tok := func(name, init string, get func(*Style) *[]css.Token) {
+		reg(name, false, init, tokens(get, true), field(get))
+	}
+	tok("grid-template-columns", "none", func(s *Style) *[]css.Token { return &s.GridTemplateColumns })
+	tok("grid-template-rows", "none", func(s *Style) *[]css.Token { return &s.GridTemplateRows })
+	tok("grid-template-areas", "none", func(s *Style) *[]css.Token { return &s.GridTemplateAreas })
+	tok("grid-auto-columns", "auto", func(s *Style) *[]css.Token { return &s.GridAutoColumns })
+	tok("grid-auto-rows", "auto", func(s *Style) *[]css.Token { return &s.GridAutoRows })
+	tok("grid-column-start", "auto", func(s *Style) *[]css.Token { return &s.GridColumnStart })
+	tok("grid-column-end", "auto", func(s *Style) *[]css.Token { return &s.GridColumnEnd })
+	tok("grid-row-start", "auto", func(s *Style) *[]css.Token { return &s.GridRowStart })
+	tok("grid-row-end", "auto", func(s *Style) *[]css.Token { return &s.GridRowEnd })
+	reg("grid-auto-flow", false, "row", func(c *computer, v []css.Token) bool {
+		var ks []string
+		for _, t := range v {
+			if t.Kind == css.Ident {
+				ks = append(ks, strings.ToLower(t.Value))
+			}
+		}
+		if len(ks) == 0 {
+			return false
+		}
+		c.s.GridAutoFlow = strings.Join(ks, " ")
+		return true
+	}, field(func(s *Style) *string { return &s.GridAutoFlow }))
+	reg("column-count", false, "auto", func(c *computer, v []css.Token) bool {
+		if kw(v) == "auto" {
+			c.s.ColumnCount = 0
+			return true
+		}
+		n, ok := c.u.parseNumber(v)
+		if !ok || n < 1 {
+			return false
+		}
+		c.s.ColumnCount = int(n)
+		return true
+	}, field(func(s *Style) *int { return &s.ColumnCount }))
+	reg("column-width", false, "auto", length(func(s *Style) *Length { return &s.ColumnWidth }, allowAuto),
+		field(func(s *Style) *Length { return &s.ColumnWidth }))
+	str("table-layout", "auto", func(s *Style) *string { return &s.TableLayout }, "auto", "fixed")
+
+	// Generated content.
+	reg("content", false, "normal", func(c *computer, v []css.Token) bool { return c.content(v) },
+		func(d, s *Style) { d.Content, d.ContentNone = s.Content, s.ContentNone })
+	counters := func(name string, def int, get func(*Style) *[]Counter) {
+		reg(name, false, "none", func(c *computer, v []css.Token) bool {
+			if kw(v) == "none" {
+				*get(c.s) = nil
+				return true
+			}
+			var out []Counter
+			for _, t := range v {
+				switch t.Kind {
+				case css.Whitespace:
+				case css.Ident:
+					out = append(out, Counter{Name: t.Value, Value: def})
+				case css.Number:
+					if len(out) == 0 || !t.Int {
+						return false
+					}
+					out[len(out)-1].Value = int(t.Num)
+				case css.Function:
+					// reversed(name)
+					if t.Value != "reversed" {
+						return false
+					}
+				case css.RParen:
+				default:
+					return false
+				}
+			}
+			*get(c.s) = out
+			return true
+		}, field(get))
+	}
+	counters("counter-reset", 0, func(s *Style) *[]Counter { return &s.CounterReset })
+	counters("counter-increment", 1, func(s *Style) *[]Counter { return &s.CounterIncrement })
+	counters("counter-set", 0, func(s *Style) *[]Counter { return &s.CounterSet })
+
+	str("object-fit", "fill", func(s *Style) *string { return &s.ObjectFit }, "fill", "contain", "cover", "none", "scale-down")
+	reg("object-position", false, "50% 50%", func(c *computer, v []css.Token) bool {
+		x, y, ok := c.position(v)
+		if ok {
+			c.s.ObjectPosition = [2]Length{x, y}
+		}
+		return ok
+	}, field(func(s *Style) *[2]Length { return &s.ObjectPosition }))
+
+	tok("transform", "none", func(s *Style) *[]css.Token { return &s.Transform })
+	tok("transform-origin", "50% 50%", func(s *Style) *[]css.Token { return &s.TransformOrigin })
+	tok("translate", "none", func(s *Style) *[]css.Token { return &s.Translate })
+	tok("rotate", "none", func(s *Style) *[]css.Token { return &s.Rotate })
+	tok("scale", "none", func(s *Style) *[]css.Token { return &s.Scale })
+	tok("filter", "none", func(s *Style) *[]css.Token { return &s.Filter })
+	tok("backdrop-filter", "none", func(s *Style) *[]css.Token { return &s.BackdropFilter })
+	tok("clip-path", "none", func(s *Style) *[]css.Token { return &s.ClipPath })
+	tok("transition", "none", func(s *Style) *[]css.Token { return &s.Transition })
+	tok("animation", "none", func(s *Style) *[]css.Token { return &s.Animation })
+	anyKw := func(name, init string, get func(*Style) *string) {
+		reg(name, false, init, func(c *computer, v []css.Token) bool {
+			k := kw(v)
+			if k == "" {
+				return false
+			}
+			*get(c.s) = k
+			return true
+		}, field(get))
+	}
+	anyKw("mix-blend-mode", "normal", func(s *Style) *string { return &s.MixBlendMode })
+	anyKw("isolation", "auto", func(s *Style) *string { return &s.Isolation })
+	anyKw("user-select", "auto", func(s *Style) *string { return &s.UserSelect })
+	anyKw("appearance", "none", func(s *Style) *string { return &s.Appearance })
+	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
+	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
+	anyKw("container-type", "normal", func(s *Style) *string { return &s.ContainerType })
+	anyKw("scroll-behavior", "auto", func(s *Style) *string { return &s.ScrollBehavior })
+	reg("will-change", false, "auto", func(c *computer, v []css.Token) bool {
+		c.s.WillChange = kw(v) != "auto"
+		return true
+	}, field(func(s *Style) *bool { return &s.WillChange }))
+}
+
+var bgInitial = map[string]string{
+	"background-position-x": "0%", "background-position-y": "0%", "background-size": "auto",
+	"background-repeat": "repeat", "background-attachment": "scroll", "background-origin": "padding-box",
+}
+
+// layers is the background's layers, n of them, copied so the parent's
+// (or the initial style's) aren't changed.
+func (b *Background) layers(n int) []BgLayer {
+	out := make([]BgLayer, n)
+	for i := range out {
+		out[i] = BgLayer{PosX: Pct(0), PosY: Pct(0), SizeKw: "auto", RepeatX: "repeat", RepeatY: "repeat",
+			Attachment: "scroll", Origin: "padding-box", Clip: "border-box"}
+	}
+	return out
+}
+
+// trimLayers drops a list of only "none" images.
+func trimLayers(ls []BgLayer) []BgLayer {
+	for _, l := range ls {
+		if l.Image.URL != "" || l.Image.Gradient != nil {
+			return ls
+		}
+	}
+	return nil
+}
+
+func logicalSide(start bool, dir string) string {
+	if start == (dir != "rtl") {
+		return "left"
+	}
+	return "right"
+}
+
+// parseFamilies reads font-family's list.
+func parseFamilies(v []css.Token) ([]string, bool) {
+	var out []string
+	for _, part := range css.SplitTop(v, css.Comma) {
+		part = css.TrimWS(part)
+		if len(part) == 0 {
+			return nil, false
+		}
+		if len(part) == 1 && part[0].Kind == css.String {
+			out = append(out, part[0].Value)
+			continue
+		}
+		var words []string
+		for _, t := range part {
+			switch t.Kind {
+			case css.Ident:
+				words = append(words, t.Value)
+			case css.Whitespace:
+			default:
+				return nil, false
+			}
+		}
+		name := strings.Join(words, " ")
+		if g := strings.ToLower(name); genericFamilies[g] && len(words) == 1 {
+			name = g
+		}
+		out = append(out, name)
+	}
+	return out, len(out) > 0
+}
+
+var genericFamilies = map[string]bool{
+	"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true,
+	"ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true,
+	"fangsong": true, "-apple-system": true, "blinkmacsystemfont": true,
+}
+
+var fontSizeKeywords = map[string]float32{
+	"xx-small": 9.0 / 16, "x-small": 10.0 / 16, "small": 13.0 / 16, "medium": 1, "large": 18.0 / 16,
+	"x-large": 24.0 / 16, "xx-large": 32.0 / 16, "xxx-large": 48.0 / 16,
+}
+
+// medium is the medium font size for the families: smaller for
+// monospace alone, as browsers have it.
+func medium(f []string) float32 {
+	if len(f) == 1 && f[0] == "monospace" {
+		return 13
+	}
+	return 16
+}
+
+func (c *computer) fontSize(v []css.Token) bool {
+	p := &c.parent.Font
+	f := &c.s.Font
+	if m, ok := fontSizeKeywords[kw(v)]; ok {
+		f.kw, f.Size = m, m*medium(f.Families)
+		return true
+	}
+	switch kw(v) {
+	case "larger", "smaller":
+		r := float32(1.2)
+		if kw(v) == "smaller" {
+			r = 1 / r
+		}
+		if p.kw > 0 {
+			f.kw = p.kw * r
+			f.Size = f.kw * medium(f.Families)
+		} else {
+			f.kw, f.Size = 0, p.Size*r
+		}
+		return true
+	case "math":
+		f.kw, f.Size = p.kw, p.Size
+		return true
+	}
+	t := css.TrimWS(v)
+	if len(t) == 1 && (t[0].Kind == css.Percentage || t[0].Kind == css.Dimension && t[0].Unit == "em") {
+		n := float32(t[0].Num)
+		if t[0].Kind == css.Percentage {
+			n /= 100
+		}
+		if n < 0 {
+			return false
+		}
+		if p.kw > 0 {
+			f.kw = p.kw * n
+			f.Size = f.kw * medium(f.Families)
+		} else {
+			f.kw, f.Size = 0, p.Size*n
+		}
+		return true
+	}
+	l, ok := c.u.parseLength(v, allowPct)
+	if !ok {
+		return false
+	}
+	f.kw, f.Size = 0, l.Resolve(p.Size)
+	return true
+}
+
+// display parsing.
+func parseDisplay(v []css.Token) (Display, bool) {
+	var ks []string
+	for _, t := range v {
+		switch t.Kind {
+		case css.Ident:
+			ks = append(ks, strings.ToLower(t.Value))
+		case css.Whitespace:
+		default:
+			return Display{}, false
+		}
+	}
+	k := strings.Join(ks, " ")
+	single := map[string]DisplayKind{
+		"inline": DisplayInline, "block": DisplayBlock, "none": DisplayNone, "contents": DisplayContents,
+		"flow-root": DisplayFlowRoot, "inline-block": DisplayInlineBlock, "list-item": DisplayListItem,
+		"flex": DisplayFlex, "inline-flex": DisplayInlineFlex, "grid": DisplayGrid, "inline-grid": DisplayInlineGrid,
+		"table": DisplayTable, "inline-table": DisplayInlineTable, "table-row-group": DisplayTableRowGroup,
+		"table-header-group": DisplayTableHeaderGroup, "table-footer-group": DisplayTableFooterGroup,
+		"table-row": DisplayTableRow, "table-cell": DisplayTableCell, "table-column-group": DisplayTableColumnGroup,
+		"table-column": DisplayTableColumn, "table-caption": DisplayTableCaption, "ruby": DisplayRuby,
+		"ruby-text": DisplayInline, "ruby-base": DisplayInline, "run-in": DisplayBlock,
+		"-webkit-box": DisplayFlex, "-webkit-flex": DisplayFlex, "-ms-flexbox": DisplayFlex, "-moz-box": DisplayFlex,
+		"-webkit-inline-box": DisplayInlineFlex, "-webkit-inline-flex": DisplayInlineFlex, "-ms-inline-flexbox": DisplayInlineFlex,
+		"-ms-grid": DisplayGrid, "-ms-inline-grid": DisplayInlineGrid,
+		// Two-value syntax.
+		"block flow": DisplayBlock, "inline flow": DisplayInline, "block flow-root": DisplayFlowRoot,
+		"inline flow-root": DisplayInlineBlock, "block flex": DisplayFlex, "inline flex": DisplayInlineFlex,
+		"block grid": DisplayGrid, "inline grid": DisplayInlineGrid, "block table": DisplayTable, "inline table": DisplayInlineTable,
+		"block list-item": DisplayListItem, "list-item block": DisplayListItem, "flow list-item": DisplayListItem,
+		"list-item flow": DisplayListItem, "block flow list-item": DisplayListItem, "flow-root list-item": DisplayListItem,
+		"inline ruby": DisplayRuby,
+	}
+	if d, ok := single[k]; ok {
+		return Display{Kind: d, ListItem: d == DisplayListItem}, true
+	}
+	switch k {
+	case "inline list-item", "list-item inline", "inline flow list-item":
+		return Display{Kind: DisplayInline, ListItem: true}, true
+	}
+	return Display{}, false
+}
+
+// shadows reads a box-shadow or text-shadow list.
+func (c *computer) shadows(v []css.Token, box bool) ([]Shadow, bool) {
+	if kw(v) == "none" {
+		return nil, true
+	}
+	var out []Shadow
+	for _, part := range css.SplitTop(v, css.Comma) {
+		sh := Shadow{Color: c.s.Color}
+		var ls []float32
+		colorSet := false
+		part = css.TrimWS(part)
+		for i := 0; i < len(part); i++ {
+			t := part[i]
+			switch {
+			case t.Kind == css.Whitespace:
+			case t.IsIdent("inset") && box:
+				sh.Inset = true
+			case t.Kind == css.Dimension || t.Kind == css.Number && t.Num == 0 || t.Kind == css.Function && isMathFn(t.Value):
+				end := i + 1
+				if t.Kind == css.Function {
+					_, end = css.Block(part, i)
+				}
+				l, ok := c.u.parseLength(part[i:end], allowNeg)
+				if !ok {
+					return nil, false
+				}
+				ls = append(ls, l.Px)
+				i = end - 1
+			default:
+				end := i + 1
+				if t.Kind == css.Function {
+					_, end = css.Block(part, i)
+				}
+				col, ok := parseColor(part[i:end], c.cc)
+				if !ok || colorSet {
+					return nil, false
+				}
+				sh.Color, colorSet = col, true
+				i = end - 1
+			}
+		}
+		if len(ls) < 2 || len(ls) > 4 || !box && len(ls) > 3 {
+			return nil, false
+		}
+		sh.X, sh.Y = ls[0], ls[1]
+		if len(ls) > 2 {
+			if ls[2] < 0 {
+				return nil, false
+			}
+			sh.Blur = ls[2]
+		}
+		if len(ls) > 3 {
+			sh.Spread = ls[3]
+		}
+		out = append(out, sh)
+	}
+	return out, true
+}
+
+func isMathFn(name string) bool {
+	switch name {
+	case "calc", "min", "max", "clamp", "-webkit-calc", "-moz-calc", "round", "mod", "rem", "abs", "sign":
+		return true
+	}
+	return false
+}
+
+// position1 reads one axis of a position: a length or percentage, or a
+// keyword (low, high or center) maybe with an offset.
+func (c *computer) position1(v []css.Token, low, high string) (Length, bool) {
+	var parts [][]css.Token
+	for i := 0; i < len(v); i++ {
+		if v[i].Kind == css.Whitespace {
+			continue
+		}
+		end := i + 1
+		if v[i].Kind == css.Function {
+			_, end = css.Block(v, i)
+		}
+		parts = append(parts, v[i:end])
+		i = end - 1
+	}
+	if len(parts) == 0 || len(parts) > 2 {
+		return Length{}, false
+	}
+	k := kw(parts[0])
+	var off Length
+	if len(parts) == 2 {
+		l, ok := c.u.parseLength(parts[1], allowPct|allowNeg)
+		if !ok {
+			return Length{}, false
+		}
+		off = l
+	}
+	switch k {
+	case low:
+		return off, true
+	case high:
+		// From the far edge: 100% - offset.
+		return Length{Px: -off.Px, Pct: 100 - off.Pct}, true
+	case "center":
+		return Pct(50), len(parts) == 1
+	case "":
+		if len(parts) != 1 {
+			return Length{}, false
+		}
+		return c.u.parseLength(parts[0], allowPct|allowNeg)
+	}
+	return Length{}, false
+}
+
+// position reads a two-axis position (background-position,
+// object-position).
+func (c *computer) position(v []css.Token) (Length, Length, bool) {
+	var parts [][]css.Token
+	for i := 0; i < len(v); i++ {
+		if v[i].Kind == css.Whitespace {
+			continue
+		}
+		end := i + 1
+		if v[i].Kind == css.Function {
+			_, end = css.Block(v, i)
+		}
+		parts = append(parts, v[i:end])
+		i = end - 1
+	}
+	isX := func(k string) bool { return k == "left" || k == "right" }
+	isY := func(k string) bool { return k == "top" || k == "bottom" }
+	center := Pct(50)
+	switch len(parts) {
+	case 1:
+		k := kw(parts[0])
+		switch {
+		case isX(k):
+			x, _ := c.position1(parts[0], "left", "right")
+			return x, center, true
+		case isY(k):
+			y, _ := c.position1(parts[0], "top", "bottom")
+			return center, y, true
+		case k == "center":
+			return center, center, true
+		}
+		x, ok := c.u.parseLength(parts[0], allowPct|allowNeg)
+		return x, center, ok
+	case 2:
+		a, b := kw(parts[0]), kw(parts[1])
+		if isY(a) || isX(b) {
+			parts[0], parts[1] = parts[1], parts[0]
+		}
+		x, ok1 := c.position1(parts[0], "left", "right")
+		y, ok2 := c.position1(parts[1], "top", "bottom")
+		return x, y, ok1 && ok2
+	case 3, 4:
+		// Keyword-offset pairs: "right 10px bottom 20%" or 3-value forms.
+		var x, y Length
+		xSet, ySet := false, false
+		for i := 0; i < len(parts); i++ {
+			k := kw(parts[i])
+			var group []css.Token
+			group = append(group, parts[i]...)
+			if i+1 < len(parts) && kw(parts[i+1]) == "" {
+				group = append(group, css.Token{Kind: css.Whitespace})
+				group = append(group, parts[i+1]...)
+				i++
+			}
+			switch {
+			case isX(k):
+				l, ok := c.position1(group, "left", "right")
+				if !ok {
+					return Length{}, Length{}, false
+				}
+				x, xSet = l, true
+			case isY(k):
+				l, ok := c.position1(group, "top", "bottom")
+				if !ok {
+					return Length{}, Length{}, false
+				}
+				y, ySet = l, true
+			case k == "center":
+				if !xSet {
+					x, xSet = center, true
+				} else {
+					y, ySet = center, true
+				}
+			default:
+				return Length{}, Length{}, false
+			}
+		}
+		if !xSet {
+			x = center
+		}
+		if !ySet {
+			y = center
+		}
+		return x, y, true
+	}
+	return Length{}, Length{}, false
+}
+
+// content reads the content property.
+func (c *computer) content(v []css.Token) bool {
+	switch kw(v) {
+	case "normal":
+		c.s.Content, c.s.ContentNone = nil, false
+		return true
+	case "none":
+		c.s.Content, c.s.ContentNone = nil, true
+		return true
+	}
+	// Alt text after a slash is dropped.
+	for i, t := range v {
+		if t.Is('/') {
+			v = v[:i]
+			break
+		}
+	}
+	var items []ContentItem
+	for i := 0; i < len(v); i++ {
+		t := v[i]
+		switch t.Kind {
+		case css.Whitespace:
+		case css.String:
+			items = append(items, ContentItem{Kind: "text", Text: t.Value})
+		case css.URL:
+			items = append(items, ContentItem{Kind: "image", Image: &Image{URL: c.resolveURL(t.Value)}})
+		case css.Ident:
+			switch k := strings.ToLower(t.Value); k {
+			case "open-quote", "close-quote", "no-open-quote", "no-close-quote":
+				items = append(items, ContentItem{Kind: k})
+			default:
+				return false
+			}
+		case css.Function:
+			inner, next := css.Block(v, i)
+			args := css.SplitTop(inner, css.Comma)
+			switch t.Value {
+			case "counter", "counters":
+				it := ContentItem{Kind: t.Value, Style: "decimal"}
+				n := 0
+				for _, a := range args {
+					a = css.TrimWS(a)
+					if len(a) != 1 {
+						return false
+					}
+					switch {
+					case n == 0 && a[0].Kind == css.Ident:
+						it.Name = a[0].Value
+					case n == 1 && t.Value == "counters" && a[0].Kind == css.String:
+						it.Text = a[0].Value
+					case a[0].Kind == css.Ident:
+						it.Style = strings.ToLower(a[0].Value)
+					default:
+						return false
+					}
+					n++
+				}
+				if it.Name == "" {
+					return false
+				}
+				items = append(items, it)
+			case "attr":
+				// attr(name): the element's attribute, filled in by the
+				// cascade (it knows the element).
+				if len(args) > 0 {
+					if a := css.TrimWS(args[0]); len(a) > 0 && a[0].Kind == css.Ident {
+						items = append(items, ContentItem{Kind: "attr", Name: strings.ToLower(a[0].Value)})
+					}
+				}
+			case "url":
+				for _, a := range inner {
+					if a.Kind == css.String {
+						items = append(items, ContentItem{Kind: "image", Image: &Image{URL: c.resolveURL(a.Value)}})
+					}
+				}
+			default:
+				if im, ok := c.image(v[i:next]); ok && im != nil {
+					items = append(items, ContentItem{Kind: "image", Image: im})
+				} else {
+					return false
+				}
+			}
+			i = next - 1
+		default:
+			return false
+		}
+	}
+	c.s.Content, c.s.ContentNone = items, false
+	return true
+}

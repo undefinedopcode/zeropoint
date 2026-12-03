@@ -1,0 +1,859 @@
+package style
+
+import (
+	"math"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// LengthKind is what a Length is.
+type LengthKind uint8
+
+const (
+	// Fixed is Px plus Pct percent of what it's resolved against (calc()
+	// keeps both; most lengths have one).
+	Fixed LengthKind = iota
+	Auto
+	// None is max-width: none and the like.
+	None
+	MinContent
+	MaxContent
+	FitContent
+	// Normal is gaps' and line-height's normal.
+	Normal
+)
+
+// Length is a computed length: in CSS pixels, with any percentage kept
+// for layout to resolve.
+type Length struct {
+	Kind LengthKind
+	Px   float32
+	Pct  float32
+	// pct marks a percentage that happens to be zero (0% is not 0px
+	// for flex-basis in an indefinite container).
+	pct bool
+	// expr is a min(), max() or clamp() that mixes percentages and
+	// lengths, which can't be folded until the percentage's base is known.
+	expr *expr
+}
+
+// Px is a length in pixels.
+func Px(v float32) Length { return Length{Px: v} }
+
+// Pct is a percentage.
+func Pct(v float32) Length { return Length{Pct: v, pct: true} }
+
+// IsAuto says whether l is auto.
+func (l Length) IsAuto() bool { return l.Kind == Auto }
+
+// HasPct says whether l depends on what it's a percentage of.
+func (l Length) HasPct() bool { return l.Kind == Fixed && (l.Pct != 0 || l.pct || l.expr != nil) }
+
+// Resolve is l in pixels, base being what percentages are of; auto and
+// the other keywords resolve to 0.
+func (l Length) Resolve(base float32) float32 {
+	if l.Kind != Fixed {
+		return 0
+	}
+	if l.expr != nil {
+		v, _ := l.expr.eval(base)
+		return float32(v.px)
+	}
+	return l.Px + l.Pct*base/100
+}
+
+// String writes l as CSS, for tests and debugging.
+func (l Length) String() string {
+	switch l.Kind {
+	case Auto:
+		return "auto"
+	case None:
+		return "none"
+	case MinContent:
+		return "min-content"
+	case MaxContent:
+		return "max-content"
+	case FitContent:
+		return "fit-content"
+	case Normal:
+		return "normal"
+	}
+	if l.expr != nil {
+		return "calc(" + l.expr.String() + ")"
+	}
+	switch {
+	case l.Pct == 0 && !(l.pct && l.Px == 0):
+		return fmtF(l.Px) + "px"
+	case l.Px == 0:
+		return fmtF(l.Pct) + "%"
+	}
+	op := " + "
+	px := l.Px
+	if px < 0 {
+		op, px = " - ", -px
+	}
+	return "calc(" + fmtF(l.Pct) + "%" + op + fmtF(px) + "px)"
+}
+
+func fmtF(f float32) string {
+	return css.Token{Kind: css.Number, Num: math.Round(float64(f)*1000) / 1000}.String()
+}
+
+// ----------------------------------------------------------- context --
+
+// units is what relative units are relative to while computing an
+// element's values.
+type units struct {
+	em, rem float64 // font sizes
+	vw, vh  float64 // a hundredth of the viewport
+	ch, ex  float64 // the width of "0" and the height of "x"
+	lh      float64 // line height in px
+	rlh     float64
+}
+
+func (u *units) abs(n float64, unit string) (float64, bool) {
+	switch unit {
+	case "px":
+		return n, true
+	case "em":
+		return n * u.em, true
+	case "rem":
+		return n * u.rem, true
+	case "ex":
+		return n * u.ex, true
+	case "rex":
+		return n * u.ex * u.rem / max(u.em, 1), true
+	case "ch":
+		return n * u.ch, true
+	case "rch":
+		return n * u.ch * u.rem / max(u.em, 1), true
+	case "cap":
+		return n * u.em * 0.7, true
+	case "ic", "ric":
+		return n * u.em, true
+	case "lh":
+		return n * u.lh, true
+	case "rlh":
+		return n * u.rlh, true
+	case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi":
+		return n * u.vw, true
+	case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb":
+		return n * u.vh, true
+	case "vmin", "svmin", "lvmin", "dvmin", "cqmin":
+		return n * min(u.vw, u.vh), true
+	case "vmax", "svmax", "lvmax", "dvmax", "cqmax":
+		return n * max(u.vw, u.vh), true
+	case "pt":
+		return n * 4 / 3, true
+	case "pc":
+		return n * 16, true
+	case "in":
+		return n * 96, true
+	case "cm":
+		return n * 96 / 2.54, true
+	case "mm":
+		return n * 96 / 25.4, true
+	case "q":
+		return n * 96 / 101.6, true
+	}
+	return 0, false
+}
+
+// ------------------------------------------------------------- lengths --
+
+// lengthOpts says what a property's lengths may be.
+type lengthOpts uint8
+
+const (
+	allowPct lengthOpts = 1 << iota
+	allowAuto
+	allowNone
+	allowContent // min-content, max-content, fit-content
+	allowNeg
+	allowNormal
+	// unitless allows a plain number as pixels (quirks, SVG attributes).
+	unitless
+)
+
+// parseLength reads a length from a value's tokens.
+func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
+	ts = css.TrimWS(ts)
+	if len(ts) != 1 && !(len(ts) > 1 && ts[0].Kind == css.Function) {
+		return Length{}, false
+	}
+	t := ts[0]
+	var l Length
+	switch t.Kind {
+	case css.Ident:
+		switch kw := strings.ToLower(t.Value); {
+		case kw == "auto" && o&allowAuto != 0:
+			return Length{Kind: Auto}, true
+		case kw == "none" && o&allowNone != 0:
+			return Length{Kind: None}, true
+		case kw == "normal" && o&allowNormal != 0:
+			return Length{Kind: Normal}, true
+		case o&allowContent != 0:
+			switch kw {
+			case "min-content", "-webkit-min-content", "-moz-min-content":
+				return Length{Kind: MinContent}, true
+			case "max-content", "-webkit-max-content", "-moz-max-content", "intrinsic":
+				return Length{Kind: MaxContent}, true
+			case "fit-content", "-webkit-fit-content", "-moz-fit-content", "-moz-available", "-webkit-fill-available", "stretch":
+				return Length{Kind: FitContent}, true
+			}
+		}
+		return Length{}, false
+	case css.Number:
+		if t.Num != 0 && o&unitless == 0 {
+			return Length{}, false
+		}
+		l = Px(float32(t.Num))
+	case css.Dimension:
+		v, ok := u.abs(t.Num, t.Unit)
+		if !ok {
+			return Length{}, false
+		}
+		l = Px(float32(v))
+	case css.Percentage:
+		if o&allowPct == 0 {
+			return Length{}, false
+		}
+		l = Pct(float32(t.Num))
+	case css.Function:
+		e, ok := u.parseMath(ts)
+		if !ok {
+			return Length{}, false
+		}
+		v, ok := e.fold()
+		switch {
+		case ok && v.kind == kLength:
+			l = Length{Px: float32(v.px), Pct: float32(v.pct), pct: v.pct != 0}
+		case ok && v.kind == kNumber && v.n == 0:
+			l = Length{}
+		case !ok && e.kind() == kLength && e.hasPct():
+			l = Length{expr: e}
+		default:
+			return Length{}, false
+		}
+		if l.Pct != 0 && o&allowPct == 0 {
+			return Length{}, false
+		}
+		// calc() clamps to the property's range instead of rejecting.
+		if o&allowNeg == 0 && l.expr == nil && l.Pct == 0 && l.Px < 0 {
+			l.Px = 0
+		}
+		return l, true
+	default:
+		return Length{}, false
+	}
+	if o&allowNeg == 0 && (l.Px < 0 || l.Pct < 0) {
+		return Length{}, false
+	}
+	return l, true
+}
+
+// parseNumber reads a number (or a calc() of numbers).
+func (u *units) parseNumber(ts []css.Token) (float64, bool) {
+	ts = css.TrimWS(ts)
+	if len(ts) == 1 && ts[0].Kind == css.Number {
+		return ts[0].Num, true
+	}
+	if len(ts) > 0 && ts[0].Kind == css.Function {
+		e, ok := u.parseMath(ts)
+		if !ok {
+			return 0, false
+		}
+		v, ok := e.fold()
+		if ok && v.kind == kNumber {
+			return v.n, true
+		}
+	}
+	return 0, false
+}
+
+// parseAngle reads an angle, in degrees.
+func parseAngle(t css.Token) (float64, bool) {
+	switch {
+	case t.Kind == css.Number && t.Num == 0:
+		return 0, true
+	case t.Kind != css.Dimension:
+		return 0, false
+	}
+	switch t.Unit {
+	case "deg":
+		return t.Num, true
+	case "rad":
+		return t.Num * 180 / math.Pi, true
+	case "grad":
+		return t.Num * 0.9, true
+	case "turn":
+		return t.Num * 360, true
+	}
+	return 0, false
+}
+
+// parseTime reads a time, in seconds.
+func parseTime(t css.Token) (float64, bool) {
+	switch {
+	case t.Kind == css.Number && t.Num == 0:
+		return 0, true
+	case t.Kind == css.Dimension && t.Unit == "s":
+		return t.Num, true
+	case t.Kind == css.Dimension && t.Unit == "ms":
+		return t.Num / 1000, true
+	}
+	return 0, false
+}
+
+// ---------------------------------------------------------------- calc --
+
+type valKind uint8
+
+const (
+	kNumber valKind = iota
+	kLength         // px and pct
+	kAngle          // degrees
+	kTime
+	kBad
+)
+
+// val is a folded math value.
+type val struct {
+	kind    valKind
+	n       float64 // numbers, angles, times
+	px, pct float64 // lengths
+}
+
+// expr is a parsed math function.
+type expr struct {
+	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate
+	v    val
+	args []*expr
+}
+
+// hasPct says whether e has a percentage in it.
+func (e *expr) hasPct() bool {
+	if e.op == 'v' {
+		return e.v.pct != 0
+	}
+	for _, a := range e.args {
+		if a.hasPct() {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *expr) kind() valKind {
+	switch e.op {
+	case 'v':
+		return e.v.kind
+	case '*':
+		a, b := e.args[0].kind(), e.args[1].kind()
+		if a == kNumber {
+			return b
+		}
+		if b == kNumber {
+			return a
+		}
+		return kBad
+	case '/':
+		a, b := e.args[0].kind(), e.args[1].kind()
+		if b == kNumber {
+			return a
+		}
+		return kBad
+	case 'n':
+		return e.args[0].kind()
+	}
+	k := e.args[0].kind()
+	for _, a := range e.args[1:] {
+		if a.kind() != k {
+			return kBad
+		}
+	}
+	return k
+}
+
+// fold evaluates e if it doesn't depend on a percentage's base (or is a
+// plain sum, which keeps px and pct apart).
+func (e *expr) fold() (val, bool) {
+	switch e.op {
+	case 'v':
+		return e.v, true
+	case 'n':
+		v, ok := e.args[0].fold()
+		return scale(v, -1), ok
+	case '+':
+		a, ok1 := e.args[0].fold()
+		b, ok2 := e.args[1].fold()
+		if !ok1 || !ok2 || a.kind != b.kind {
+			return val{}, false
+		}
+		return val{kind: a.kind, n: a.n + b.n, px: a.px + b.px, pct: a.pct + b.pct}, true
+	case '*':
+		a, ok1 := e.args[0].fold()
+		b, ok2 := e.args[1].fold()
+		if !ok1 || !ok2 {
+			return val{}, false
+		}
+		switch {
+		case a.kind == kNumber:
+			return scale(b, a.n), true
+		case b.kind == kNumber:
+			return scale(a, b.n), true
+		}
+		return val{}, false
+	case '/':
+		a, ok1 := e.args[0].fold()
+		b, ok2 := e.args[1].fold()
+		if !ok1 || !ok2 || b.kind != kNumber || b.n == 0 {
+			return val{}, false
+		}
+		return scale(a, 1/b.n), true
+	}
+	// min, max, clamp: foldable unless percentages are involved.
+	vs := make([]val, len(e.args))
+	for i, a := range e.args {
+		v, ok := a.fold()
+		if !ok || v.pct != 0 {
+			return val{}, false
+		}
+		vs[i] = v
+	}
+	return pick(e.op, vs), true
+}
+
+func scale(v val, f float64) val {
+	return val{kind: v.kind, n: v.n * f, px: v.px * f, pct: v.pct * f}
+}
+
+func (v val) num() float64 {
+	if v.kind == kLength {
+		return v.px
+	}
+	return v.n
+}
+
+func pick(op byte, vs []val) val {
+	switch op {
+	case 'm', 'M':
+		best := vs[0]
+		for _, v := range vs[1:] {
+			if op == 'm' && v.num() < best.num() || op == 'M' && v.num() > best.num() {
+				best = v
+			}
+		}
+		return best
+	case 'c':
+		lo, mid, hi := vs[0], vs[1], vs[2]
+		if mid.num() > hi.num() {
+			mid = hi
+		}
+		if mid.num() < lo.num() {
+			mid = lo
+		}
+		return mid
+	}
+	return vs[0]
+}
+
+// eval evaluates e with percentages of base.
+func (e *expr) eval(base float32) (val, bool) {
+	if e.op == 'v' {
+		v := e.v
+		if v.kind == kLength {
+			v.px += v.pct * float64(base) / 100
+			v.pct = 0
+		}
+		return v, true
+	}
+	vs := make([]val, len(e.args))
+	for i, a := range e.args {
+		v, ok := a.eval(base)
+		if !ok {
+			return val{}, false
+		}
+		vs[i] = v
+	}
+	switch e.op {
+	case 'n':
+		return scale(vs[0], -1), true
+	case '+':
+		return val{kind: vs[0].kind, n: vs[0].n + vs[1].n, px: vs[0].px + vs[1].px}, true
+	case '*':
+		if vs[0].kind == kNumber {
+			return scale(vs[1], vs[0].n), true
+		}
+		return scale(vs[0], vs[1].n), true
+	case '/':
+		if vs[1].n == 0 {
+			return val{}, false
+		}
+		return scale(vs[0], 1/vs[1].n), true
+	}
+	return pick(e.op, vs), true
+}
+
+func (e *expr) String() string {
+	switch e.op {
+	case 'v':
+		switch e.v.kind {
+		case kLength:
+			return Length{Px: float32(e.v.px), Pct: float32(e.v.pct)}.String()
+		}
+		return fmtF(float32(e.v.n))
+	case 'n':
+		return "-" + e.args[0].String()
+	case '+', '*', '/':
+		return e.args[0].String() + " " + string(e.op) + " " + e.args[1].String()
+	}
+	name := map[byte]string{'m': "min", 'M': "max", 'c': "clamp"}[e.op]
+	var parts []string
+	for _, a := range e.args {
+		parts = append(parts, a.String())
+	}
+	return name + "(" + strings.Join(parts, ", ") + ")"
+}
+
+// parseMath parses a math function (calc(), min(), max(), clamp() and
+// the stepped functions) into an expression.
+func (u *units) parseMath(ts []css.Token) (*expr, bool) {
+	p := &mathParser{u: u, ts: css.TrimWS(ts)}
+	e, ok := p.term()
+	p.skip()
+	if !ok || p.i != len(p.ts) {
+		return nil, false
+	}
+	return e, true
+}
+
+type mathParser struct {
+	u     *units
+	ts    []css.Token
+	i     int
+	depth int
+}
+
+func (p *mathParser) skip() {
+	for p.i < len(p.ts) && p.ts[p.i].Kind == css.Whitespace {
+		p.i++
+	}
+}
+
+// sum parses a sum of products.
+func (p *mathParser) sum(ts []css.Token) (*expr, bool) {
+	sub := &mathParser{u: p.u, ts: css.TrimWS(ts), depth: p.depth + 1}
+	if sub.depth > 32 {
+		return nil, false
+	}
+	e, ok := sub.product()
+	if !ok {
+		return nil, false
+	}
+	for {
+		sub.skip()
+		if sub.i >= len(sub.ts) {
+			return e, true
+		}
+		t := sub.ts[sub.i]
+		// + and - need whitespace around them (CSS Values 4 §10.8).
+		if !(t.Is('+') || t.Is('-')) || sub.i == 0 || sub.ts[sub.i-1].Kind != css.Whitespace {
+			return nil, false
+		}
+		sub.i++
+		if sub.i >= len(sub.ts) || sub.ts[sub.i].Kind != css.Whitespace {
+			return nil, false
+		}
+		r, ok := sub.product()
+		if !ok {
+			return nil, false
+		}
+		if t.Is('-') {
+			r = &expr{op: 'n', args: []*expr{r}}
+		}
+		e = &expr{op: '+', args: []*expr{e, r}}
+		if e.kind() == kBad {
+			return nil, false
+		}
+	}
+}
+
+func (p *mathParser) product() (*expr, bool) {
+	e, ok := p.term()
+	if !ok {
+		return nil, false
+	}
+	for {
+		save := p.i
+		p.skip()
+		if p.i >= len(p.ts) || !(p.ts[p.i].Is('*') || p.ts[p.i].Is('/')) {
+			p.i = save
+			return e, true
+		}
+		op := p.ts[p.i].Value[0]
+		p.i++
+		p.skip()
+		r, ok := p.term()
+		if !ok {
+			return nil, false
+		}
+		e = &expr{op: op, args: []*expr{e, r}}
+		if e.kind() == kBad {
+			return nil, false
+		}
+	}
+}
+
+func (p *mathParser) term() (*expr, bool) {
+	p.skip()
+	if p.i >= len(p.ts) {
+		return nil, false
+	}
+	t := p.ts[p.i]
+	switch t.Kind {
+	case css.Number:
+		p.i++
+		return &expr{op: 'v', v: val{kind: kNumber, n: t.Num}}, true
+	case css.Percentage:
+		p.i++
+		return &expr{op: 'v', v: val{kind: kLength, pct: t.Num}}, true
+	case css.Dimension:
+		p.i++
+		if v, ok := p.u.abs(t.Num, t.Unit); ok {
+			return &expr{op: 'v', v: val{kind: kLength, px: v}}, true
+		}
+		if a, ok := parseAngle(t); ok {
+			return &expr{op: 'v', v: val{kind: kAngle, n: a}}, true
+		}
+		if s, ok := parseTime(t); ok {
+			return &expr{op: 'v', v: val{kind: kTime, n: s}}, true
+		}
+		return nil, false
+	case css.Ident:
+		p.i++
+		switch strings.ToLower(t.Value) {
+		case "pi":
+			return &expr{op: 'v', v: val{kind: kNumber, n: math.Pi}}, true
+		case "e":
+			return &expr{op: 'v', v: val{kind: kNumber, n: math.E}}, true
+		case "infinity":
+			return &expr{op: 'v', v: val{kind: kNumber, n: 1e9}}, true
+		case "-infinity":
+			return &expr{op: 'v', v: val{kind: kNumber, n: -1e9}}, true
+		}
+		return nil, false
+	case css.LParen:
+		inner, next := css.Block(p.ts, p.i)
+		p.i = next
+		return p.sum(inner)
+	case css.Function:
+		inner, next := css.Block(p.ts, p.i)
+		p.i = next
+		return p.function(t.Value, inner)
+	}
+	return nil, false
+}
+
+func (p *mathParser) function(name string, inner []css.Token) (*expr, bool) {
+	args := css.SplitTop(inner, css.Comma)
+	var es []*expr
+	if name != "round" || len(args) == 0 || !isRounding(args[0]) {
+		for _, a := range args {
+			e, ok := p.sum(a)
+			if !ok {
+				return nil, false
+			}
+			es = append(es, e)
+		}
+	}
+	switch name {
+	case "calc", "-webkit-calc", "-moz-calc":
+		if len(es) != 1 {
+			return nil, false
+		}
+		return es[0], true
+	case "min", "max":
+		if len(es) == 0 {
+			return nil, false
+		}
+		op := byte('m')
+		if name == "max" {
+			op = 'M'
+		}
+		e := &expr{op: op, args: es}
+		return e, e.kind() != kBad
+	case "clamp":
+		if len(es) != 3 {
+			return nil, false
+		}
+		e := &expr{op: 'c', args: es}
+		return e, e.kind() != kBad
+	case "abs", "sign":
+		if len(es) != 1 {
+			return nil, false
+		}
+		v, ok := es[0].fold()
+		if !ok {
+			return nil, false
+		}
+		if name == "abs" {
+			if v.num() < 0 {
+				v = scale(v, -1)
+			}
+			return &expr{op: 'v', v: v}, true
+		}
+		s := 0.0
+		if n := v.num(); n > 0 {
+			s = 1
+		} else if n < 0 {
+			s = -1
+		}
+		return &expr{op: 'v', v: val{kind: kNumber, n: s}}, true
+	case "round", "mod", "rem":
+		strategy := "nearest"
+		if name == "round" && len(args) > 0 && isRounding(args[0]) {
+			strategy = strings.ToLower(css.TrimWS(args[0])[0].Value)
+			for _, a := range args[1:] {
+				e, ok := p.sum(a)
+				if !ok {
+					return nil, false
+				}
+				es = append(es, e)
+			}
+		}
+		if len(es) == 1 && name == "round" {
+			es = append(es, &expr{op: 'v', v: val{kind: es[0].kind(), n: 1, px: 1}})
+		}
+		if len(es) != 2 {
+			return nil, false
+		}
+		a, ok1 := es[0].fold()
+		b, ok2 := es[1].fold()
+		if !ok1 || !ok2 || a.kind != b.kind || a.pct != 0 || b.pct != 0 || b.num() == 0 {
+			return nil, false
+		}
+		x, step := a.num(), b.num()
+		var r float64
+		switch name {
+		case "mod":
+			r = x - step*math.Floor(x/step)
+		case "rem":
+			r = math.Mod(x, step)
+		default:
+			switch strategy {
+			case "up":
+				r = math.Ceil(x/step) * step
+			case "down":
+				r = math.Floor(x/step) * step
+			case "to-zero":
+				r = math.Trunc(x/step) * step
+			default:
+				r = math.Round(x/step) * step
+			}
+		}
+		v := a
+		if v.kind == kLength {
+			v.px = r
+		} else {
+			v.n = r
+		}
+		return &expr{op: 'v', v: v}, true
+	case "sqrt", "exp", "sin", "cos", "tan", "pow", "log", "hypot", "asin", "acos", "atan", "atan2":
+		var vs []val
+		for _, e := range es {
+			v, ok := e.fold()
+			if !ok {
+				return nil, false
+			}
+			vs = append(vs, v)
+		}
+		return mathFunc(name, vs)
+	}
+	return nil, false
+}
+
+func isRounding(ts []css.Token) bool {
+	ts = css.TrimWS(ts)
+	if len(ts) != 1 || ts[0].Kind != css.Ident {
+		return false
+	}
+	switch strings.ToLower(ts[0].Value) {
+	case "nearest", "up", "down", "to-zero":
+		return true
+	}
+	return false
+}
+
+func mathFunc(name string, vs []val) (*expr, bool) {
+	num := func(f float64) (*expr, bool) {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, false
+		}
+		return &expr{op: 'v', v: val{kind: kNumber, n: f}}, true
+	}
+	deg := func(f float64) (*expr, bool) {
+		return &expr{op: 'v', v: val{kind: kAngle, n: f * 180 / math.Pi}}, true
+	}
+	rad := func(v val) float64 {
+		if v.kind == kAngle {
+			return v.n * math.Pi / 180
+		}
+		return v.n
+	}
+	one := len(vs) == 1
+	switch name {
+	case "sqrt":
+		if one && vs[0].kind == kNumber {
+			return num(math.Sqrt(vs[0].n))
+		}
+	case "exp":
+		if one && vs[0].kind == kNumber {
+			return num(math.Exp(vs[0].n))
+		}
+	case "pow":
+		if len(vs) == 2 && vs[0].kind == kNumber && vs[1].kind == kNumber {
+			return num(math.Pow(vs[0].n, vs[1].n))
+		}
+	case "log":
+		if one && vs[0].kind == kNumber {
+			return num(math.Log(vs[0].n))
+		}
+		if len(vs) == 2 && vs[0].kind == kNumber && vs[1].kind == kNumber {
+			return num(math.Log(vs[0].n) / math.Log(vs[1].n))
+		}
+	case "sin", "cos", "tan":
+		if one && (vs[0].kind == kNumber || vs[0].kind == kAngle) {
+			f := map[string]func(float64) float64{"sin": math.Sin, "cos": math.Cos, "tan": math.Tan}[name]
+			return num(f(rad(vs[0])))
+		}
+	case "asin", "acos", "atan":
+		if one && vs[0].kind == kNumber {
+			f := map[string]func(float64) float64{"asin": math.Asin, "acos": math.Acos, "atan": math.Atan}[name]
+			return deg(f(vs[0].n))
+		}
+	case "atan2":
+		if len(vs) == 2 && vs[0].kind == vs[1].kind {
+			return deg(math.Atan2(vs[0].num(), vs[1].num()))
+		}
+	case "hypot":
+		if len(vs) > 0 {
+			s := 0.0
+			for _, v := range vs {
+				if v.kind != vs[0].kind || v.pct != 0 {
+					return nil, false
+				}
+				s += v.num() * v.num()
+			}
+			r := vs[0]
+			if r.kind == kLength {
+				r.px = math.Sqrt(s)
+			} else {
+				r.n = math.Sqrt(s)
+			}
+			return &expr{op: 'v', v: r}, true
+		}
+	}
+	return nil, false
+}

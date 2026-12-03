@@ -1,0 +1,967 @@
+package style
+
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// longhand is a longhand and its value, from expanding a declaration.
+type longhand struct {
+	name  string
+	value []css.Token
+}
+
+// words splits a value at top-level whitespace, keeping functions and
+// blocks whole.
+func words(v []css.Token) [][]css.Token {
+	var out [][]css.Token
+	for i := 0; i < len(v); i++ {
+		t := v[i]
+		if t.Kind == css.Whitespace {
+			continue
+		}
+		end := i + 1
+		switch t.Kind {
+		case css.Function, css.LParen, css.LBracket:
+			_, end = css.Block(v, i)
+		}
+		out = append(out, v[i:end])
+		i = end - 1
+	}
+	return out
+}
+
+func join(ws [][]css.Token) []css.Token {
+	var out []css.Token
+	for i, w := range ws {
+		if i > 0 {
+			out = append(out, css.Token{Kind: css.Whitespace})
+		}
+		out = append(out, w...)
+	}
+	return out
+}
+
+func initial(name string) []css.Token { return props[name].initial }
+
+// fourSides spreads 1 to 4 values over top, right, bottom, left.
+func fourSides(ws [][]css.Token) [][]css.Token {
+	switch len(ws) {
+	case 1:
+		return [][]css.Token{ws[0], ws[0], ws[0], ws[0]}
+	case 2:
+		return [][]css.Token{ws[0], ws[1], ws[0], ws[1]}
+	case 3:
+		return [][]css.Token{ws[0], ws[1], ws[2], ws[1]}
+	case 4:
+		return ws
+	}
+	return nil
+}
+
+// logical maps a logical side (inline-start…) to a physical one, for
+// horizontal writing.
+func logical(side, dir string) string {
+	switch side {
+	case "block-start":
+		return "top"
+	case "block-end":
+		return "bottom"
+	case "inline-start":
+		return logicalSide(true, dir)
+	case "inline-end":
+		return logicalSide(false, dir)
+	}
+	return side
+}
+
+// aliases are prefixed and old names for properties.
+var aliases = map[string]string{
+	"word-wrap": "overflow-wrap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap", "grid-gap": "gap",
+	"-webkit-box-shadow": "box-shadow", "-moz-box-shadow": "box-shadow", "-webkit-border-radius": "border-radius",
+	"-moz-border-radius": "border-radius", "-webkit-transform": "transform", "-ms-transform": "transform",
+	"-webkit-transform-origin": "transform-origin", "-webkit-transition": "transition", "-moz-transition": "transition",
+	"-webkit-animation": "animation", "-webkit-box-sizing": "box-sizing", "-moz-box-sizing": "box-sizing",
+	"-webkit-flex": "flex", "-ms-flex": "flex", "-webkit-flex-direction": "flex-direction", "-webkit-flex-wrap": "flex-wrap",
+	"-webkit-flex-flow": "flex-flow", "-webkit-flex-grow": "flex-grow", "-webkit-flex-shrink": "flex-shrink",
+	"-webkit-flex-basis": "flex-basis", "-webkit-justify-content": "justify-content", "-webkit-align-items": "align-items",
+	"-webkit-align-self": "align-self", "-webkit-align-content": "align-content", "-webkit-order": "order",
+	"-webkit-user-select": "user-select", "-moz-user-select": "user-select", "-ms-user-select": "user-select",
+	"-webkit-appearance": "appearance", "-moz-appearance": "appearance", "-webkit-filter": "filter",
+	"-webkit-backdrop-filter": "backdrop-filter", "-webkit-clip-path": "clip-path", "-webkit-hyphens": "hyphens",
+	"-ms-hyphens": "hyphens", "-moz-tab-size": "tab-size", "-webkit-column-count": "column-count",
+	"-moz-column-count": "column-count", "-webkit-column-gap": "column-gap", "-moz-column-gap": "column-gap",
+	"-webkit-columns": "columns", "-moz-columns": "columns", "-webkit-text-decoration": "text-decoration",
+	"-webkit-text-decoration-line": "text-decoration-line", "-webkit-text-decoration-color": "text-decoration-color",
+	"-webkit-text-decoration-style": "text-decoration-style", "-webkit-font-feature-settings": "font-feature-settings",
+	"-webkit-margin-start": "margin-inline-start", "-webkit-margin-end": "margin-inline-end",
+	"-webkit-margin-before": "margin-block-start", "-webkit-margin-after": "margin-block-end",
+	"-webkit-padding-start": "padding-inline-start", "-webkit-padding-end": "padding-inline-end",
+	"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
+	"-webkit-box-ordinal-group": "order", "-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
+	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
+	"max-inline-size": "max-width", "max-block-size": "max-height", "font-variant": "font-variant-caps",
+	"page-break-before": "", "page-break-after": "", "page-break-inside": "",
+	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
+	"-webkit-font-smoothing": "", "-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
+	"zoom": "",
+}
+
+// expand turns a declaration into longhands: itself, or a shorthand's
+// parts. It returns nil for a property it doesn't know or a value a
+// shorthand doesn't accept. CSS-wide keywords (inherit…) go to every
+// longhand.
+func expand(name string, v []css.Token, dir string) []longhand {
+	if a, ok := aliases[name]; ok {
+		if a == "" {
+			return nil
+		}
+		name = a
+	}
+	if _, ok := props[name]; ok {
+		return []longhand{{name, v}}
+	}
+	if sh, ok := shorthands[name]; ok {
+		if k := kw(v); isWide(k) {
+			var out []longhand
+			for _, l := range sh.longhands(dir) {
+				out = append(out, longhand{l, v})
+			}
+			return out
+		}
+		return sh.expand(v, dir)
+	}
+	// Logical longhands.
+	for _, base := range []string{"margin-", "padding-", "inset-", "border-"} {
+		rest, ok := strings.CutPrefix(name, base)
+		if !ok {
+			continue
+		}
+		for _, side := range []string{"inline-start", "inline-end", "block-start", "block-end"} {
+			if after, ok := strings.CutPrefix(rest, side); ok {
+				phys := logical(side, dir)
+				switch base {
+				case "inset-":
+					return []longhand{{phys, v}}
+				case "border-":
+					return expand("border-"+phys+after, v, dir)
+				}
+				return []longhand{{base + phys, v}}
+			}
+		}
+	}
+	// Logical radii.
+	logicalCorners := map[string]string{
+		"border-start-start-radius": "top-left", "border-start-end-radius": "top-right",
+		"border-end-end-radius": "bottom-right", "border-end-start-radius": "bottom-left",
+	}
+	if c, ok := logicalCorners[name]; ok {
+		if dir == "rtl" {
+			c = map[string]string{"top-left": "top-right", "top-right": "top-left", "bottom-right": "bottom-left", "bottom-left": "bottom-right"}[c]
+		}
+		return []longhand{{"border-" + c + "-radius", v}}
+	}
+	return nil
+}
+
+func isWide(k string) bool {
+	switch k {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	return false
+}
+
+type shorthand struct {
+	parts  func(dir string) []string
+	expand func(v []css.Token, dir string) []longhand
+}
+
+func (s shorthand) longhands(dir string) []string { return s.parts(dir) }
+
+func fixed(names ...string) func(string) []string { return func(string) []string { return names } }
+
+var shorthands = map[string]shorthand{}
+
+func sides(prefix, suffix string) []string {
+	out := make([]string, 4)
+	for i, s := range sideNames {
+		out[i] = prefix + s + suffix
+	}
+	return out
+}
+
+func init() {
+	box := func(prefix, suffix string) {
+		names := sides(prefix, suffix)
+		if prefix == "" {
+			names = sides("", "")
+		}
+		name := strings.TrimSuffix(prefix, "-") + suffix
+		if prefix == "" {
+			name = "inset"
+		}
+		shorthands[name] = shorthand{fixed(names...), func(v []css.Token, _ string) []longhand {
+			ws := fourSides(words(v))
+			if ws == nil {
+				return nil
+			}
+			out := make([]longhand, 4)
+			for i := range out {
+				out[i] = longhand{names[i], ws[i]}
+			}
+			return out
+		}}
+	}
+	box("margin-", "")
+	box("padding-", "")
+	box("", "")
+	box("border-", "-width")
+	box("border-", "-style")
+	box("border-", "-color")
+
+	// margin-inline, padding-block, inset-inline… : one or two values.
+	for _, base := range []string{"margin", "padding", "inset"} {
+		for _, axis := range []string{"inline", "block"} {
+			base, axis := base, axis
+			parts := func(dir string) []string {
+				a, b := logical(axis+"-start", dir), logical(axis+"-end", dir)
+				if base == "inset" {
+					return []string{a, b}
+				}
+				return []string{base + "-" + a, base + "-" + b}
+			}
+			shorthands[base+"-"+axis] = shorthand{parts, func(v []css.Token, dir string) []longhand {
+				ws := words(v)
+				if len(ws) == 0 || len(ws) > 2 {
+					return nil
+				}
+				p := parts(dir)
+				return []longhand{{p[0], ws[0]}, {p[1], ws[len(ws)-1]}}
+			}}
+		}
+	}
+
+	// border, border-top…, border-inline…
+	borderParts := func(which func(dir string) []string) shorthand {
+		parts := func(dir string) []string {
+			var out []string
+			for _, s := range which(dir) {
+				out = append(out, "border-"+s+"-width", "border-"+s+"-style", "border-"+s+"-color")
+			}
+			return out
+		}
+		return shorthand{parts, func(v []css.Token, dir string) []longhand {
+			width, style, color := initial("border-top-width"), initial("border-top-style"), initial("border-top-color")
+			seen := [3]bool{}
+			for _, w := range words(v) {
+				k := kw(w)
+				switch {
+				case !seen[1] && contains(borderStyles, k):
+					style, seen[1] = w, true
+				case !seen[0] && (k == "thin" || k == "medium" || k == "thick" || isLengthish(w)):
+					width, seen[0] = w, true
+				case !seen[2]:
+					color, seen[2] = w, true
+				default:
+					return nil
+				}
+			}
+			var out []longhand
+			for _, s := range which(dir) {
+				out = append(out, longhand{"border-" + s + "-width", width}, longhand{"border-" + s + "-style", style},
+					longhand{"border-" + s + "-color", color})
+			}
+			return out
+		}}
+	}
+	shorthands["border"] = borderParts(func(string) []string { return sideNames[:] })
+	for _, s := range sideNames {
+		s := s
+		shorthands["border-"+s] = borderParts(func(string) []string { return []string{s} })
+	}
+	for _, side := range []string{"inline-start", "inline-end", "block-start", "block-end"} {
+		side := side
+		shorthands["border-"+side] = borderParts(func(dir string) []string { return []string{logical(side, dir)} })
+	}
+	shorthands["border-inline"] = borderParts(func(dir string) []string { return []string{logical("inline-start", dir), logical("inline-end", dir)} })
+	shorthands["border-block"] = borderParts(func(string) []string { return []string{"top", "bottom"} })
+	for _, kind := range []string{"width", "style", "color"} {
+		for _, axis := range []string{"inline", "block"} {
+			kind, axis := kind, axis
+			parts := func(dir string) []string {
+				return []string{"border-" + logical(axis+"-start", dir) + "-" + kind, "border-" + logical(axis+"-end", dir) + "-" + kind}
+			}
+			shorthands["border-"+axis+"-"+kind] = shorthand{parts, func(v []css.Token, dir string) []longhand {
+				ws := words(v)
+				if len(ws) == 0 || len(ws) > 2 {
+					return nil
+				}
+				p := parts(dir)
+				return []longhand{{p[0], ws[0]}, {p[1], ws[len(ws)-1]}}
+			}}
+		}
+	}
+
+	radii := make([]string, 4)
+	for i, c := range cornerNames {
+		radii[i] = "border-" + c + "-radius"
+	}
+	shorthands["border-radius"] = shorthand{fixed(radii...), func(v []css.Token, _ string) []longhand {
+		var h, vv [][]css.Token
+		slash := false
+		for _, w := range words(v) {
+			if len(w) == 1 && w[0].Is('/') {
+				if slash {
+					return nil
+				}
+				slash = true
+				continue
+			}
+			if slash {
+				vv = append(vv, w)
+			} else {
+				h = append(h, w)
+			}
+		}
+		hs := fourSides(h)
+		vs := hs
+		if slash {
+			vs = fourSides(vv)
+		}
+		if hs == nil || vs == nil {
+			return nil
+		}
+		out := make([]longhand, 4)
+		for i := range out {
+			out[i] = longhand{radii[i], join([][]css.Token{hs[i], vs[i]})}
+		}
+		return out
+	}}
+
+	shorthands["outline"] = shorthand{fixed("outline-width", "outline-style", "outline-color"), func(v []css.Token, _ string) []longhand {
+		width, style, color := initial("outline-width"), initial("outline-style"), initial("outline-color")
+		for _, w := range words(v) {
+			k := kw(w)
+			switch {
+			case contains(borderStyles, k) || k == "auto":
+				style = w
+			case k == "thin" || k == "medium" || k == "thick" || isLengthish(w):
+				width = w
+			default:
+				color = w
+			}
+		}
+		return []longhand{{"outline-width", width}, {"outline-style", style}, {"outline-color", color}}
+	}}
+
+	shorthands["overflow"] = shorthand{fixed("overflow-x", "overflow-y"), func(v []css.Token, _ string) []longhand {
+		ws := words(v)
+		if len(ws) == 0 || len(ws) > 2 {
+			return nil
+		}
+		return []longhand{{"overflow-x", ws[0]}, {"overflow-y", ws[len(ws)-1]}}
+	}}
+
+	shorthands["white-space"] = shorthand{fixed("white-space-collapse", "text-wrap-mode"), func(v []css.Token, _ string) []longhand {
+		m := map[string][2]string{
+			"normal": {"collapse", "wrap"}, "pre": {"preserve", "nowrap"}, "nowrap": {"collapse", "nowrap"},
+			"pre-wrap": {"preserve", "wrap"}, "pre-line": {"preserve-breaks", "wrap"}, "break-spaces": {"break-spaces", "wrap"},
+			"-moz-pre-wrap": {"preserve", "wrap"},
+		}
+		p, ok := m[kw(v)]
+		if !ok {
+			// The two-value form: a collapse keyword and a wrap mode.
+			var col, wrap = "collapse", "wrap"
+			for _, w := range words(v) {
+				switch k := kw(w); k {
+				case "wrap", "nowrap":
+					wrap = k
+				case "collapse", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces":
+					col = k
+				default:
+					return nil
+				}
+			}
+			p = [2]string{col, wrap}
+		}
+		return []longhand{{"white-space-collapse", css.Tokenize(p[0])}, {"text-wrap-mode", css.Tokenize(p[1])}}
+	}}
+	shorthands["text-wrap"] = shorthand{fixed("text-wrap-mode", "text-wrap-style"), func(v []css.Token, _ string) []longhand {
+		mode, sty := css.Tokenize("wrap"), css.Tokenize("auto")
+		for _, w := range words(v) {
+			switch kw(w) {
+			case "wrap", "nowrap":
+				mode = w
+			case "auto", "balance", "pretty", "stable":
+				sty = w
+			default:
+				return nil
+			}
+		}
+		return []longhand{{"text-wrap-mode", mode}, {"text-wrap-style", sty}}
+	}}
+
+	shorthands["text-decoration"] = shorthand{fixed("text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"), func(v []css.Token, _ string) []longhand {
+		var lines [][]css.Token
+		style, color, thick := initial("text-decoration-style"), initial("text-decoration-color"), initial("text-decoration-thickness")
+		for _, w := range words(v) {
+			switch k := kw(w); {
+			case k == "none" || k == "underline" || k == "overline" || k == "line-through" || k == "blink":
+				lines = append(lines, w)
+			case k == "solid" || k == "double" || k == "dotted" || k == "dashed" || k == "wavy":
+				style = w
+			case k == "auto" || k == "from-font" || isLengthish(w):
+				thick = w
+			default:
+				color = w
+			}
+		}
+		line := initial("text-decoration-line")
+		if lines != nil {
+			line = join(lines)
+		}
+		return []longhand{{"text-decoration-line", line}, {"text-decoration-style", style}, {"text-decoration-color", color}, {"text-decoration-thickness", thick}}
+	}}
+
+	shorthands["list-style"] = shorthand{fixed("list-style-type", "list-style-position", "list-style-image"), func(v []css.Token, _ string) []longhand {
+		typ, pos, img := initial("list-style-type"), initial("list-style-position"), initial("list-style-image")
+		nones := 0
+		typeSet, imgSet := false, false
+		for _, w := range words(v) {
+			switch k := kw(w); {
+			case k == "none":
+				nones++
+			case k == "inside" || k == "outside":
+				pos = w
+			case w[0].Kind == css.URL || w[0].Kind == css.Function:
+				img, imgSet = w, true
+			default:
+				typ, typeSet = w, true
+			}
+		}
+		// none sets whichever of type and image isn't otherwise given.
+		if nones > 0 {
+			if !typeSet {
+				typ = css.Tokenize("none")
+			}
+			if !imgSet {
+				img = css.Tokenize("none")
+			}
+		}
+		return []longhand{{"list-style-type", typ}, {"list-style-position", pos}, {"list-style-image", img}}
+	}}
+
+	shorthands["flex"] = shorthand{fixed("flex-grow", "flex-shrink", "flex-basis"), func(v []css.Token, _ string) []longhand {
+		set := func(g, s, b string) []longhand {
+			return []longhand{{"flex-grow", css.Tokenize(g)}, {"flex-shrink", css.Tokenize(s)}, {"flex-basis", css.Tokenize(b)}}
+		}
+		switch kw(v) {
+		case "none":
+			return set("0", "0", "auto")
+		case "auto":
+			return set("1", "1", "auto")
+		case "initial":
+			return set("0", "1", "auto")
+		}
+		grow, shrink := "", ""
+		var basis []css.Token
+		for _, w := range words(v) {
+			if len(w) == 1 && w[0].Kind == css.Number {
+				switch {
+				case grow == "":
+					grow = w[0].String()
+				case shrink == "":
+					shrink = w[0].String()
+				default:
+					return nil
+				}
+				continue
+			}
+			if basis != nil {
+				return nil
+			}
+			basis = w
+		}
+		if grow == "" {
+			grow = "1"
+		}
+		if shrink == "" {
+			shrink = "1"
+		}
+		out := set(grow, shrink, "0%")
+		if basis != nil {
+			out[2].value = basis
+		}
+		return out
+	}}
+	shorthands["flex-flow"] = shorthand{fixed("flex-direction", "flex-wrap"), func(v []css.Token, _ string) []longhand {
+		dir, wrap := initial("flex-direction"), initial("flex-wrap")
+		for _, w := range words(v) {
+			if strings.Contains(kw(w), "wrap") {
+				wrap = w
+			} else {
+				dir = w
+			}
+		}
+		return []longhand{{"flex-direction", dir}, {"flex-wrap", wrap}}
+	}}
+	shorthands["gap"] = shorthand{fixed("row-gap", "column-gap"), func(v []css.Token, _ string) []longhand {
+		ws := words(v)
+		if len(ws) == 0 || len(ws) > 2 {
+			return nil
+		}
+		return []longhand{{"row-gap", ws[0]}, {"column-gap", ws[len(ws)-1]}}
+	}}
+	place := func(name, a, b string) {
+		shorthands[name] = shorthand{fixed(a, b), func(v []css.Token, _ string) []longhand {
+			ws := words(v)
+			if len(ws) == 0 {
+				return nil
+			}
+			// "first baseline" and the like are two words for one value.
+			if len(ws) == 1 {
+				return []longhand{{a, ws[0]}, {b, ws[0]}}
+			}
+			if len(ws) == 2 && (kw(ws[0]) == "first" || kw(ws[0]) == "last" || kw(ws[0]) == "safe" || kw(ws[0]) == "unsafe") {
+				return []longhand{{a, v}, {b, v}}
+			}
+			return []longhand{{a, ws[0]}, {b, join(ws[1:])}}
+		}}
+	}
+	place("place-content", "align-content", "justify-content")
+	place("place-items", "align-items", "justify-items")
+	place("place-self", "align-self", "justify-self")
+
+	// Grid placement: grid-row: a / b, grid-area: a / b / c / d.
+	slashParts := func(v []css.Token) [][]css.Token {
+		var out [][]css.Token
+		cur := []css.Token{}
+		for _, t := range v {
+			if t.Is('/') {
+				out = append(out, css.TrimWS(cur))
+				cur = []css.Token{}
+				continue
+			}
+			cur = append(cur, t)
+		}
+		return append(out, css.TrimWS(cur))
+	}
+	isIdent := func(v []css.Token) bool { return len(v) == 1 && v[0].Kind == css.Ident && !v[0].IsIdent("auto") }
+	auto := func() []css.Token { return css.Tokenize("auto") }
+	line := func(name, start, end string) {
+		shorthands[name] = shorthand{fixed(start, end), func(v []css.Token, _ string) []longhand {
+			p := slashParts(v)
+			if len(p) > 2 {
+				return nil
+			}
+			e := auto()
+			if len(p) == 2 {
+				e = p[1]
+			} else if isIdent(p[0]) {
+				e = p[0]
+			}
+			return []longhand{{start, p[0]}, {end, e}}
+		}}
+	}
+	line("grid-row", "grid-row-start", "grid-row-end")
+	line("grid-column", "grid-column-start", "grid-column-end")
+	shorthands["grid-area"] = shorthand{fixed("grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"), func(v []css.Token, _ string) []longhand {
+		p := slashParts(v)
+		if len(p) > 4 {
+			return nil
+		}
+		// A missing part is auto, or its start's name if that's a name.
+		get := func(i int, fallback []css.Token) []css.Token {
+			if i < len(p) {
+				return p[i]
+			}
+			if fallback != nil && isIdent(fallback) {
+				return fallback
+			}
+			return auto()
+		}
+		rs := p[0]
+		cs := get(1, rs)
+		re := get(2, rs)
+		ce := get(3, cs)
+		return []longhand{{"grid-row-start", rs}, {"grid-column-start", cs}, {"grid-row-end", re}, {"grid-column-end", ce}}
+	}}
+	gridTemplate := func(v []css.Token) []longhand {
+		none := css.Tokenize("none")
+		if kw(v) == "none" {
+			return []longhand{{"grid-template-rows", none}, {"grid-template-columns", none}, {"grid-template-areas", none}}
+		}
+		p := slashParts(v)
+		if len(p) > 2 {
+			return nil
+		}
+		cols := none
+		if len(p) == 2 {
+			cols = p[1]
+		}
+		// Rows with area strings: "a a" 100px "b b" auto → areas and rows.
+		var areas, rows []css.Token
+		hasStrings := false
+		for _, t := range p[0] {
+			if t.Kind == css.String {
+				hasStrings = true
+				areas = append(areas, t, css.Token{Kind: css.Whitespace})
+			} else {
+				rows = append(rows, t)
+			}
+		}
+		if !hasStrings {
+			return []longhand{{"grid-template-rows", p[0]}, {"grid-template-columns", cols}, {"grid-template-areas", none}}
+		}
+		rows = css.TrimWS(rows)
+		if len(rows) == 0 {
+			rows = none
+		}
+		return []longhand{{"grid-template-rows", rows}, {"grid-template-columns", cols}, {"grid-template-areas", css.TrimWS(areas)}}
+	}
+	shorthands["grid-template"] = shorthand{fixed("grid-template-rows", "grid-template-columns", "grid-template-areas"), func(v []css.Token, _ string) []longhand {
+		return gridTemplate(v)
+	}}
+	shorthands["grid"] = shorthand{fixed("grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"), func(v []css.Token, _ string) []longhand {
+		resetAuto := []longhand{{"grid-auto-flow", css.Tokenize("row")}, {"grid-auto-rows", auto()}, {"grid-auto-columns", auto()}}
+		p := slashParts(v)
+		hasAutoFlow := func(ts []css.Token) bool {
+			for _, t := range ts {
+				if t.IsIdent("auto-flow") {
+					return true
+				}
+			}
+			return false
+		}
+		if len(p) == 2 && (hasAutoFlow(p[0]) || hasAutoFlow(p[1])) {
+			none := css.Tokenize("none")
+			strip := func(ts []css.Token) ([]css.Token, bool) {
+				dense := false
+				var out []css.Token
+				for _, t := range ts {
+					switch {
+					case t.IsIdent("auto-flow"):
+					case t.IsIdent("dense"):
+						dense = true
+					default:
+						out = append(out, t)
+					}
+				}
+				return css.TrimWS(out), dense
+			}
+			if hasAutoFlow(p[0]) {
+				size, dense := strip(p[0])
+				flow := "row"
+				if dense {
+					flow += " dense"
+				}
+				if len(size) == 0 {
+					size = auto()
+				}
+				return []longhand{{"grid-template-rows", none}, {"grid-template-columns", p[1]}, {"grid-template-areas", none},
+					{"grid-auto-flow", css.Tokenize(flow)}, {"grid-auto-rows", size}, {"grid-auto-columns", auto()}}
+			}
+			size, dense := strip(p[1])
+			flow := "column"
+			if dense {
+				flow += " dense"
+			}
+			if len(size) == 0 {
+				size = auto()
+			}
+			return []longhand{{"grid-template-rows", p[0]}, {"grid-template-columns", none}, {"grid-template-areas", none},
+				{"grid-auto-flow", css.Tokenize(flow)}, {"grid-auto-rows", auto()}, {"grid-auto-columns", size}}
+		}
+		t := gridTemplate(v)
+		if t == nil {
+			return nil
+		}
+		return append(t, resetAuto...)
+	}}
+	shorthands["columns"] = shorthand{fixed("column-width", "column-count"), func(v []css.Token, _ string) []longhand {
+		width, count := css.Tokenize("auto"), css.Tokenize("auto")
+		for _, w := range words(v) {
+			if len(w) == 1 && w[0].Kind == css.Number {
+				count = w
+			} else if kw(w) != "auto" {
+				width = w
+			}
+		}
+		return []longhand{{"column-width", width}, {"column-count", count}}
+	}}
+
+	bgLong := []string{"background-color", "background-image", "background-position-x", "background-position-y",
+		"background-size", "background-repeat", "background-attachment", "background-origin", "background-clip"}
+	shorthands["background"] = shorthand{fixed(bgLong...), expandBackground}
+	shorthands["background-position"] = shorthand{fixed("background-position-x", "background-position-y"), func(v []css.Token, _ string) []longhand {
+		var xs, ys [][]css.Token
+		for _, layer := range css.SplitTop(v, css.Comma) {
+			x, y, ok := splitPosition(words(layer))
+			if !ok {
+				return nil
+			}
+			xs, ys = append(xs, x), append(ys, y)
+		}
+		return []longhand{{"background-position-x", commaJoin(xs)}, {"background-position-y", commaJoin(ys)}}
+	}}
+
+	shorthands["font"] = shorthand{fixed("font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family"), expandFont}
+
+	// -webkit-box's old flexbox properties.
+	shorthands["-webkit-box-orient"] = shorthand{fixed("flex-direction"), func(v []css.Token, _ string) []longhand {
+		switch kw(v) {
+		case "vertical", "block-axis":
+			return []longhand{{"flex-direction", css.Tokenize("column")}}
+		case "horizontal", "inline-axis":
+			return []longhand{{"flex-direction", css.Tokenize("row")}}
+		}
+		return nil
+	}}
+	shorthands["-webkit-box-flex"] = shorthand{fixed("flex-grow"), func(v []css.Token, _ string) []longhand {
+		return []longhand{{"flex-grow", v}}
+	}}
+	shorthands["-webkit-box-pack"] = shorthand{fixed("justify-content"), func(v []css.Token, _ string) []longhand {
+		m := map[string]string{"start": "flex-start", "end": "flex-end", "center": "center", "justify": "space-between"}
+		if x, ok := m[kw(v)]; ok {
+			return []longhand{{"justify-content", css.Tokenize(x)}}
+		}
+		return nil
+	}}
+	shorthands["-webkit-box-align"] = shorthand{fixed("align-items"), func(v []css.Token, _ string) []longhand {
+		m := map[string]string{"start": "flex-start", "end": "flex-end", "center": "center", "baseline": "baseline", "stretch": "stretch"}
+		if x, ok := m[kw(v)]; ok {
+			return []longhand{{"align-items", css.Tokenize(x)}}
+		}
+		return nil
+	}}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// isLengthish says whether w looks like a length (a dimension, a zero,
+// or a math function).
+func isLengthish(w []css.Token) bool {
+	if len(w) == 0 {
+		return false
+	}
+	t := w[0]
+	return t.Kind == css.Dimension || t.Kind == css.Number && t.Num == 0 || t.Kind == css.Percentage ||
+		t.Kind == css.Function && isMathFn(t.Value)
+}
+
+func commaJoin(parts [][]css.Token) []css.Token {
+	var out []css.Token
+	for i, p := range parts {
+		if i > 0 {
+			out = append(out, css.Token{Kind: css.Comma})
+		}
+		out = append(out, p...)
+	}
+	return out
+}
+
+// splitPosition splits a <position>'s words into its x and y parts.
+func splitPosition(ws [][]css.Token) (x, y []css.Token, ok bool) {
+	isX := func(k string) bool { return k == "left" || k == "right" }
+	isY := func(k string) bool { return k == "top" || k == "bottom" }
+	center := css.Tokenize("center")
+	switch len(ws) {
+	case 1:
+		k := kw(ws[0])
+		if isY(k) {
+			return center, ws[0], true
+		}
+		return ws[0], center, true
+	case 2:
+		a, b := kw(ws[0]), kw(ws[1])
+		if isY(a) || isX(b) {
+			return ws[1], ws[0], true
+		}
+		return ws[0], ws[1], true
+	case 3, 4:
+		var xs, ys [][]css.Token
+		var cur *[][]css.Token
+		for _, w := range ws {
+			k := kw(w)
+			switch {
+			case isX(k):
+				cur = &xs
+			case isY(k):
+				cur = &ys
+			case k == "center":
+				if xs == nil {
+					cur = &xs
+				} else {
+					cur = &ys
+				}
+			case cur == nil:
+				return nil, nil, false
+			}
+			*cur = append(*cur, w)
+		}
+		if xs == nil {
+			xs = [][]css.Token{center}
+		}
+		if ys == nil {
+			ys = [][]css.Token{center}
+		}
+		return join(xs), join(ys), true
+	}
+	return nil, nil, false
+}
+
+func expandBackground(v []css.Token, _ string) []longhand {
+	layers := css.SplitTop(v, css.Comma)
+	cols := map[string][][]css.Token{}
+	color := css.Tokenize("transparent")
+	for li, layer := range layers {
+		ws := words(layer)
+		var img, posx, posy, size, repeat, attach []css.Token
+		var boxes [][]css.Token
+		var pos [][]css.Token
+		for i := 0; i < len(ws); i++ {
+			w := ws[i]
+			k := kw(w)
+			switch {
+			case k == "none" || w[0].Kind == css.URL || w[0].Kind == css.Function && (w[0].Value == "url" || strings.HasSuffix(w[0].Value, "gradient") || strings.HasSuffix(w[0].Value, "image-set")):
+				img = w
+			case k == "repeat" || k == "no-repeat" || k == "repeat-x" || k == "repeat-y" || k == "space" || k == "round":
+				repeat = append(repeat, css.Token{Kind: css.Whitespace})
+				repeat = append(repeat, w...)
+			case k == "scroll" || k == "fixed" || k == "local":
+				attach = w
+			case k == "border-box" || k == "padding-box" || k == "content-box" || k == "text":
+				boxes = append(boxes, w)
+			case len(w) == 1 && w[0].Is('/'):
+				// A size follows the position.
+				var sz [][]css.Token
+				for i+1 < len(ws) && len(sz) < 2 {
+					n := ws[i+1]
+					if kw(n) == "cover" || kw(n) == "contain" || kw(n) == "auto" || isLengthish(n) {
+						sz = append(sz, n)
+						i++
+						if kw(n) == "cover" || kw(n) == "contain" {
+							break
+						}
+						continue
+					}
+					break
+				}
+				if len(sz) == 0 {
+					return nil
+				}
+				size = join(sz)
+			case k == "left" || k == "right" || k == "top" || k == "bottom" || k == "center" || isLengthish(w):
+				pos = append(pos, w)
+			default:
+				if li != len(layers)-1 {
+					return nil
+				}
+				color = w
+			}
+		}
+		if pos != nil {
+			x, y, ok := splitPosition(pos)
+			if !ok {
+				return nil
+			}
+			posx, posy = x, y
+		}
+		def := func(t []css.Token, d string) []css.Token {
+			if t == nil {
+				return css.Tokenize(d)
+			}
+			return css.TrimWS(t)
+		}
+		origin, clip := css.Tokenize("padding-box"), css.Tokenize("border-box")
+		switch len(boxes) {
+		case 1:
+			origin, clip = boxes[0], boxes[0]
+		case 2:
+			origin, clip = boxes[0], boxes[1]
+		}
+		cols["background-image"] = append(cols["background-image"], def(img, "none"))
+		cols["background-position-x"] = append(cols["background-position-x"], def(posx, "0%"))
+		cols["background-position-y"] = append(cols["background-position-y"], def(posy, "0%"))
+		cols["background-size"] = append(cols["background-size"], def(size, "auto"))
+		cols["background-repeat"] = append(cols["background-repeat"], def(repeat, "repeat"))
+		cols["background-attachment"] = append(cols["background-attachment"], def(attach, "scroll"))
+		cols["background-origin"] = append(cols["background-origin"], origin)
+		cols["background-clip"] = append(cols["background-clip"], clip)
+	}
+	// background-image first: the others size its list.
+	out := []longhand{{"background-color", color}, {"background-image", commaJoin(cols["background-image"])}}
+	for _, n := range []string{"background-position-x", "background-position-y", "background-size", "background-repeat",
+		"background-attachment", "background-origin", "background-clip"} {
+		out = append(out, longhand{n, commaJoin(cols[n])})
+	}
+	return out
+}
+
+// system fonts: font: menu and the like.
+var systemFonts = map[string]bool{"caption": true, "icon": true, "menu": true, "message-box": true,
+	"small-caption": true, "status-bar": true, "-webkit-small-control": true, "-apple-system-body": true}
+
+func expandFont(v []css.Token, _ string) []longhand {
+	set := func(style, caps, weight, stretch, size, lh, family []css.Token) []longhand {
+		return []longhand{{"font-style", style}, {"font-variant-caps", caps}, {"font-weight", weight},
+			{"font-stretch", stretch}, {"font-size", size}, {"line-height", lh}, {"font-family", family}}
+	}
+	normal := func() []css.Token { return css.Tokenize("normal") }
+	if systemFonts[kw(v)] {
+		return set(normal(), normal(), normal(), normal(), css.Tokenize("13px"), normal(), css.Tokenize("system-ui"))
+	}
+	ws := words(v)
+	style, caps, weight, stretch := normal(), normal(), normal(), normal()
+	i := 0
+	for ; i < len(ws); i++ {
+		w := ws[i]
+		k := kw(w)
+		switch {
+		case k == "normal":
+		case k == "italic" || k == "oblique":
+			style = w
+		case k == "small-caps":
+			caps = w
+		case k == "bold" || k == "bolder" || k == "lighter" || len(w) == 1 && w[0].Kind == css.Number:
+			weight = w
+		case k == "ultra-condensed" || k == "extra-condensed" || k == "condensed" || k == "semi-condensed" ||
+			k == "semi-expanded" || k == "expanded" || k == "extra-expanded" || k == "ultra-expanded":
+			stretch = w
+		default:
+			goto size
+		}
+	}
+size:
+	if i >= len(ws) {
+		return nil
+	}
+	size := ws[i]
+	i++
+	lh := normal()
+	// size/line-height, the slash its own word or not.
+	if i < len(ws) && len(ws[i]) == 1 && ws[i][0].Is('/') {
+		if i+1 >= len(ws) {
+			return nil
+		}
+		lh = ws[i+1]
+		i += 2
+	}
+	if i >= len(ws) {
+		return nil // a family is required
+	}
+	family := join(ws[i:])
+	if _, ok := parseFamilies(family); !ok {
+		return nil
+	}
+	return set(style, caps, weight, stretch, size, lh, family)
+}

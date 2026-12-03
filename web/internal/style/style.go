@@ -1,0 +1,418 @@
+// Package style is the web engine's cascade: which declarations apply to
+// each element, and the values they compute to, in CSS pixels. Layout
+// reads the computed styles; features later stages lay out or paint
+// (grid templates, transforms, gradients, animations) are kept as tokens
+// for those stages to parse.
+package style
+
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// Style is an element's (or pseudo-element's) computed style.
+type Style struct {
+	Inherited
+	Reset
+}
+
+// Inherited are the inherited properties: a child starts with its
+// parent's.
+type Inherited struct {
+	Color Color
+	Font  Font
+	// LineHeight is normal, a number (times the font size) or a length.
+	LineHeight LineHeight
+
+	TextAlign     string // start end left right center justify match-parent
+	TextAlignLast string
+	TextIndent    Length
+	TextTransform string // none capitalize uppercase lowercase full-width
+	LetterSpacing float32
+	WordSpacing   float32
+	// WhiteSpaceCollapse is collapse, preserve, preserve-breaks,
+	// preserve-spaces or break-spaces; TextWrap wrap, nowrap, balance,
+	// pretty or stable.
+	WhiteSpaceCollapse    string
+	TextWrap              string
+	WordBreak             string // normal break-all keep-all break-word
+	OverflowWrap          string // normal anywhere break-word
+	Hyphens               string
+	TabSize               float32 // in spaces (or px if TabSizePx)
+	TabSizePx             bool
+	Direction             string // ltr rtl
+	WritingMode           string
+	TextShadow            []Shadow
+	TextUnderlineOffset   Length
+	TextUnderlinePosition string
+
+	Visibility    string // visible hidden collapse
+	Cursor        string
+	PointerEvents string
+
+	ListStyleType     string // a keyword, or a quoted string's text with ListStyleString
+	ListStyleString   bool
+	ListStylePosition string
+	ListStyleImage    *Image
+	Quotes            []string // open, close pairs; nil for auto
+
+	BorderCollapse bool
+	BorderSpacing  [2]float32
+	CaptionSide    string
+	EmptyCells     string
+
+	ColorScheme string // normal, light, dark, "light dark"
+	AccentColor *Color
+	CaretColor  *Color
+	// FillColor is -webkit-text-fill-color, when set.
+	FillColor *Color
+
+	// Custom are the custom properties, var() already substituted.
+	Custom map[string][]css.Token
+}
+
+// Reset are the properties that aren't inherited: each element starts
+// from their initial values.
+type Reset struct {
+	Display  Display
+	Position string // static relative absolute fixed sticky
+	Float    string // none left right (inline-start, inline-end resolved)
+	Clear    string // none left right both
+
+	BoxSizing string // content-box border-box
+	// Margin, Padding, Border and Inset are top, right, bottom, left.
+	Margin  [4]Length
+	Padding [4]Length
+	Border  [4]BorderSide
+	Inset   [4]Length
+	// Radius are the top-left, top-right, bottom-right and bottom-left
+	// corners' horizontal and vertical radii.
+	Radius [4][2]Length
+
+	Width, Height       Length
+	MinWidth, MinHeight Length
+	MaxWidth, MaxHeight Length
+	AspectRatio         float32 // width/height; 0 for auto
+
+	OverflowX, OverflowY string // visible hidden clip scroll auto
+	TextOverflow         string
+	LineClamp            int
+	ZIndex               int
+	ZAuto                bool
+	Opacity              float32
+	VerticalAlign        VerticalAlign
+
+	Background    Background
+	BoxShadow     []Shadow
+	Outline       BorderSide
+	OutlineOffset float32
+
+	TextDecoration TextDecoration
+
+	// Flexbox and alignment.
+	FlexDirection  string
+	FlexWrap       string
+	FlexGrow       float32
+	FlexShrink     float32
+	FlexBasis      Length // auto, content (MaxContent), or a length
+	Order          int
+	JustifyContent string
+	JustifyItems   string
+	JustifySelf    string
+	AlignContent   string
+	AlignItems     string
+	AlignSelf      string
+	RowGap         Length // Normal or a length
+	ColumnGap      Length
+
+	// Grid, kept as tokens for grid layout to read.
+	GridTemplateColumns []css.Token
+	GridTemplateRows    []css.Token
+	GridTemplateAreas   []css.Token
+	GridAutoColumns     []css.Token
+	GridAutoRows        []css.Token
+	GridAutoFlow        string
+	GridColumnStart     []css.Token
+	GridColumnEnd       []css.Token
+	GridRowStart        []css.Token
+	GridRowEnd          []css.Token
+
+	// Multi-column.
+	ColumnCount int // 0 for auto
+	ColumnWidth Length
+
+	TableLayout string // auto fixed
+
+	// Content is generated content's: nil with ContentNone, or nil for
+	// normal.
+	Content          []ContentItem
+	ContentNone      bool
+	CounterReset     []Counter
+	CounterIncrement []Counter
+	CounterSet       []Counter
+
+	ObjectFit      string
+	ObjectPosition [2]Length
+
+	// Painting effects kept as tokens: later stages parse them.
+	Transform       []css.Token
+	TransformOrigin []css.Token
+	Translate       []css.Token
+	Rotate          []css.Token
+	Scale           []css.Token
+	Filter          []css.Token
+	BackdropFilter  []css.Token
+	ClipPath        []css.Token
+	MixBlendMode    string
+	Isolation       string
+
+	Transition []css.Token
+	Animation  []css.Token
+
+	UserSelect        string
+	Appearance        string
+	Resize            string
+	ContentVisibility string
+	ContainerType     string
+	ScrollBehavior    string
+	WillChange        bool
+}
+
+// Font is the font properties.
+type Font struct {
+	// Families are family names in order; generic families (serif,
+	// sans-serif, monospace, system-ui…) are lower case.
+	Families  []string
+	Size      float32 // px
+	Weight    int     // 1 to 1000
+	Style     string  // normal italic oblique
+	Stretch   float32 // percent
+	SmallCaps bool
+	// kw is the size as a multiple of the medium keyword when it came
+	// from a keyword (or em and % of one), else 0: monospace's medium is
+	// smaller, as in browsers.
+	kw float32
+}
+
+// LineHeightKind is what a LineHeight is.
+type LineHeightKind uint8
+
+const (
+	LineNormal LineHeightKind = iota
+	LineNumber
+	LinePx
+)
+
+// LineHeight is a computed line-height.
+type LineHeight struct {
+	Kind LineHeightKind
+	V    float32
+}
+
+// Px is the line height in pixels for a font size, with normal as 1.2
+// (layout uses the font's own metrics for normal).
+func (l LineHeight) Px(fontSize float32) float32 {
+	switch l.Kind {
+	case LineNumber:
+		return l.V * fontSize
+	case LinePx:
+		return l.V
+	}
+	return 1.2 * fontSize
+}
+
+// BorderSide is one side's border (or the outline).
+type BorderSide struct {
+	Style string // none hidden solid dashed dotted double groove ridge inset outset
+	Width float32
+	Color Color
+}
+
+// Visible says whether the side draws.
+func (b BorderSide) Visible() bool {
+	return b.Width > 0 && b.Style != "none" && b.Style != "hidden" && !b.Color.Invisible()
+}
+
+// Shadow is a box or text shadow.
+type Shadow struct {
+	X, Y, Blur, Spread float32
+	Color              Color
+	Inset              bool
+}
+
+// VerticalAlign is vertical-align: a keyword (baseline sub super
+// text-top text-bottom middle top bottom), or a length (Keyword "").
+type VerticalAlign struct {
+	Keyword string
+	Length  Length
+}
+
+// TextDecoration is text-decoration's parts.
+type TextDecoration struct {
+	Underline, Overline, LineThrough bool
+	Style                            string
+	Color                            Color
+	Thickness                        Length // Auto, or a length
+}
+
+// None says whether no lines are drawn.
+func (t TextDecoration) None() bool { return !t.Underline && !t.Overline && !t.LineThrough }
+
+// Image is an image value: a URL, or a gradient (its function's tokens,
+// for painting to parse).
+type Image struct {
+	URL      string
+	Gradient []css.Token
+}
+
+// Background is the background properties.
+type Background struct {
+	Color  Color
+	Layers []BgLayer // first is on top; nil for no images
+	Clip   string    // of the bottom layer, where the colour is painted
+}
+
+// BgLayer is one background image and how it's placed.
+type BgLayer struct {
+	Image      Image
+	PosX, PosY Length
+	// Size is auto, cover, contain or lengths (SizeKw "").
+	SizeKw           string
+	SizeW, SizeH     Length
+	RepeatX, RepeatY string // repeat no-repeat space round
+	Attachment       string
+	Origin           string
+	Clip             string
+}
+
+// ContentItem is one part of generated content.
+type ContentItem struct {
+	Kind  string // text image counter counters open-quote close-quote no-open-quote no-close-quote
+	Text  string // text, or counters()'s separator
+	Name  string // counter name
+	Style string // counter list style
+	Image *Image
+}
+
+// Counter is a counter name with a value.
+type Counter struct {
+	Name  string
+	Value int
+}
+
+// DisplayKind is a display value.
+type DisplayKind uint8
+
+const (
+	DisplayInline DisplayKind = iota
+	DisplayBlock
+	DisplayNone
+	DisplayContents
+	DisplayFlowRoot
+	DisplayInlineBlock
+	DisplayListItem
+	DisplayFlex
+	DisplayInlineFlex
+	DisplayGrid
+	DisplayInlineGrid
+	DisplayTable
+	DisplayInlineTable
+	DisplayTableRowGroup
+	DisplayTableHeaderGroup
+	DisplayTableFooterGroup
+	DisplayTableRow
+	DisplayTableCell
+	DisplayTableColumnGroup
+	DisplayTableColumn
+	DisplayTableCaption
+	DisplayRuby
+)
+
+// Display is a computed display.
+type Display struct {
+	Kind DisplayKind
+	// ListItem marks a list item whose box is Kind (inline list-item,
+	// flex list-item).
+	ListItem bool
+}
+
+var displayNames = map[DisplayKind]string{
+	DisplayInline: "inline", DisplayBlock: "block", DisplayNone: "none", DisplayContents: "contents",
+	DisplayFlowRoot: "flow-root", DisplayInlineBlock: "inline-block", DisplayListItem: "list-item",
+	DisplayFlex: "flex", DisplayInlineFlex: "inline-flex", DisplayGrid: "grid", DisplayInlineGrid: "inline-grid",
+	DisplayTable: "table", DisplayInlineTable: "inline-table", DisplayTableRowGroup: "table-row-group",
+	DisplayTableHeaderGroup: "table-header-group", DisplayTableFooterGroup: "table-footer-group",
+	DisplayTableRow: "table-row", DisplayTableCell: "table-cell", DisplayTableColumnGroup: "table-column-group",
+	DisplayTableColumn: "table-column", DisplayTableCaption: "table-caption", DisplayRuby: "ruby",
+}
+
+func (d Display) String() string { return displayNames[d.Kind] }
+
+// InlineLevel says whether the box sits in a line.
+func (d Display) InlineLevel() bool {
+	switch d.Kind {
+	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable, DisplayRuby:
+		return true
+	}
+	return false
+}
+
+// TableInternal says whether d is a table's part (row, cell…).
+func (d Display) TableInternal() bool {
+	return d.Kind >= DisplayTableRowGroup && d.Kind <= DisplayTableCaption
+}
+
+// blockify is d as a block-level box: for floats, absolute positioning,
+// flex and grid items, and the root.
+func (d Display) blockify() Display {
+	switch d.Kind {
+	case DisplayInline, DisplayRuby:
+		d.Kind = DisplayBlock
+	case DisplayInlineBlock:
+		// "block flow-root", which browsers report as block: a float, an
+		// absolute box or a flex item makes its own context anyway.
+		d.Kind = DisplayBlock
+	case DisplayInlineFlex:
+		d.Kind = DisplayFlex
+	case DisplayInlineGrid:
+		d.Kind = DisplayGrid
+	case DisplayInlineTable:
+		d.Kind = DisplayTable
+	case DisplayTableRowGroup, DisplayTableHeaderGroup, DisplayTableFooterGroup, DisplayTableRow,
+		DisplayTableCell, DisplayTableColumnGroup, DisplayTableColumn, DisplayTableCaption:
+		d.Kind = DisplayBlock
+	}
+	return d
+}
+
+// Hidden says whether the element's box isn't drawn (visibility).
+func (s *Style) Hidden() bool { return s.Visibility != "visible" }
+
+// Preserves says whether spaces aren't collapsed.
+func (s *Style) PreservesSpaces() bool {
+	switch s.WhiteSpaceCollapse {
+	case "preserve", "break-spaces", "preserve-spaces":
+		return true
+	}
+	return false
+}
+
+// PreservesBreaks says whether newlines break lines.
+func (s *Style) PreservesBreaks() bool {
+	switch s.WhiteSpaceCollapse {
+	case "preserve", "break-spaces", "preserve-breaks":
+		return true
+	}
+	return false
+}
+
+// Wraps says whether lines wrap.
+func (s *Style) Wraps() bool { return s.TextWrap != "nowrap" }
+
+// LineHeightPx is the line height in pixels.
+func (s *Style) LineHeightPx() float32 { return s.LineHeight.Px(s.Font.Size) }
+
+// Positioned says whether the box is positioned (not static).
+func (s *Style) Positioned() bool { return s.Position != "static" }
+
+// OutOfFlow says whether the box is absolutely positioned.
+func (s *Style) OutOfFlow() bool { return s.Position == "absolute" || s.Position == "fixed" }

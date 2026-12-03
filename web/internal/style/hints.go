@@ -1,0 +1,309 @@
+package style
+
+import (
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// hints are the declarations HTML's presentational attributes make
+// (bgcolor, width, align…): author-level, below every author rule.
+func hints(n *dom.Node) []css.Decl {
+	if n.Namespace != "" || len(n.Attrs) == 0 {
+		return nil
+	}
+	var out []css.Decl
+	add := func(name, value string) {
+		v := css.TrimWS(css.Tokenize(value))
+		if len(v) > 0 {
+			out = append(out, css.Decl{Name: name, Value: v})
+		}
+	}
+	addLength := func(name, v string, zeroOK bool) {
+		if l := htmlLength(v, zeroOK); l != "" {
+			add(name, l)
+		}
+	}
+	addColor := func(name, v string) {
+		if c := htmlColor(v); c != "" {
+			add(name, c)
+		}
+	}
+	a := n.Atom
+	for _, at := range n.Attrs {
+		v := at.Value
+		switch at.Name {
+		case "bgcolor":
+			switch a {
+			case atom.Body, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th, atom.Marquee:
+				addColor("background-color", v)
+			}
+		case "background":
+			switch a {
+			case atom.Body, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:
+				if v = strings.TrimSpace(v); v != "" {
+					add("background-image", "url("+strconv.Quote(v)+")")
+				}
+			}
+		case "text":
+			if a == atom.Body {
+				addColor("color", v)
+			}
+		case "color":
+			switch a {
+			case atom.Font, atom.Basefont:
+				addColor("color", v)
+			case atom.Hr:
+				addColor("border-color", v)
+				addColor("background-color", v)
+			}
+		case "face":
+			if a == atom.Font && strings.TrimSpace(v) != "" {
+				var parts []string
+				for _, f := range strings.Split(v, ",") {
+					if f = strings.TrimSpace(f); f != "" {
+						parts = append(parts, strconv.Quote(f))
+					}
+				}
+				add("font-family", strings.Join(parts, ", "))
+			}
+		case "size":
+			switch a {
+			case atom.Font:
+				if s := fontSizeAttr(v); s != "" {
+					add("font-size", s)
+				}
+			case atom.Hr:
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+					if n == 1 {
+						add("border-bottom-width", "0")
+					} else {
+						add("height", strconv.Itoa(n-2)+"px")
+					}
+				}
+			}
+		case "align":
+			k := strings.ToLower(strings.TrimSpace(v))
+			switch a {
+			case atom.Img, atom.Object, atom.Embed, atom.Iframe, atom.Input:
+				switch k {
+				case "left", "right":
+					add("float", k)
+				case "top", "middle", "bottom", "baseline", "texttop", "absmiddle", "absbottom":
+					m := map[string]string{"top": "top", "middle": "middle", "bottom": "baseline", "baseline": "baseline",
+						"texttop": "text-top", "absmiddle": "middle", "absbottom": "bottom"}
+					add("vertical-align", m[k])
+				}
+			case atom.Table:
+				switch k {
+				case "left", "right":
+					add("float", k)
+				case "center":
+					add("margin-inline", "auto")
+				}
+			case atom.Hr:
+				switch k {
+				case "left":
+					add("margin-left", "0")
+					add("margin-right", "auto")
+				case "right":
+					add("margin-left", "auto")
+					add("margin-right", "0")
+				}
+			case atom.Caption:
+				if k == "bottom" {
+					add("caption-side", "bottom")
+				} else if k != "" {
+					add("text-align", k)
+				}
+			case atom.Div, atom.P, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6, atom.Legend,
+				atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:
+				switch k {
+				case "left", "right", "center", "justify":
+					if k != "justify" && a != atom.P && a != atom.Legend && !strings.HasPrefix(a.String(), "h") {
+						k = "-webkit-" + k
+					}
+					add("text-align", k)
+				case "middle", "absmiddle":
+					add("text-align", "-webkit-center")
+				}
+			}
+		case "valign":
+			switch a {
+			case atom.Col, atom.Colgroup, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:
+				switch k := strings.ToLower(strings.TrimSpace(v)); k {
+				case "top", "middle", "bottom", "baseline":
+					add("vertical-align", k)
+				}
+			}
+		case "width":
+			switch a {
+			case atom.Img, atom.Video, atom.Canvas, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th,
+				atom.Col, atom.Colgroup, atom.Hr, atom.Pre, atom.Marquee:
+				addLength("width", v, a != atom.Td && a != atom.Th && a != atom.Table)
+			case atom.Input:
+				if strings.EqualFold(n.Attr("type"), "image") {
+					addLength("width", v, true)
+				}
+			}
+		case "height":
+			switch a {
+			case atom.Img, atom.Video, atom.Canvas, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th, atom.Tr, atom.Marquee:
+				addLength("height", v, a != atom.Td && a != atom.Th && a != atom.Tr && a != atom.Table)
+			case atom.Input:
+				if strings.EqualFold(n.Attr("type"), "image") {
+					addLength("height", v, true)
+				}
+			}
+		case "hspace":
+			switch a {
+			case atom.Img, atom.Object, atom.Embed, atom.Iframe:
+				addLength("margin-left", v, true)
+				addLength("margin-right", v, true)
+			}
+		case "vspace":
+			switch a {
+			case atom.Img, atom.Object, atom.Embed, atom.Iframe:
+				addLength("margin-top", v, true)
+				addLength("margin-bottom", v, true)
+			}
+		case "border":
+			switch a {
+			case atom.Img, atom.Object:
+				if l := htmlLength(v, true); l != "" && !strings.HasSuffix(l, "%") {
+					add("border-width", l)
+					add("border-style", "solid")
+				}
+			case atom.Table:
+				w := strings.TrimSpace(v)
+				if w == "" {
+					w = "1"
+				}
+				if n, err := strconv.Atoi(w); err == nil && n > 0 {
+					add("border-width", strconv.Itoa(n)+"px")
+					add("border-style", "outset")
+					add("border-color", "gray")
+				} else if err == nil {
+					add("border-width", "0")
+				}
+			}
+		case "cellspacing":
+			if a == atom.Table {
+				addLength("border-spacing", v, true)
+			}
+		case "nowrap":
+			if a == atom.Td || a == atom.Th {
+				add("white-space", "nowrap")
+			}
+		case "noshade":
+			if a == atom.Hr {
+				add("border-style", "solid")
+				add("background-color", "gray")
+			}
+		case "start":
+			if a == atom.Ol {
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+					add("counter-reset", "list-item "+strconv.Itoa(n-1))
+				}
+			}
+		case "marginwidth", "leftmargin", "rightmargin":
+			if a == atom.Body {
+				addLength("margin-left", v, true)
+				addLength("margin-right", v, true)
+			}
+		case "marginheight", "topmargin", "bottommargin":
+			if a == atom.Body {
+				addLength("margin-top", v, true)
+				addLength("margin-bottom", v, true)
+			}
+		case "dir":
+			if k := strings.ToLower(v); k == "ltr" || k == "rtl" {
+				add("direction", k)
+			}
+		}
+	}
+	// cellpadding on the table pads its cells.
+	if a == atom.Td || a == atom.Th {
+		if t := tableOf(n); t != nil {
+			if p := t.Attr("cellpadding"); p != "" {
+				addLength("padding", p, true)
+			}
+			if t.HasAttr("border") && t.Attr("border") != "0" {
+				add("border", "1px inset gray")
+			}
+		}
+	}
+	return out
+}
+
+func tableOf(cell *dom.Node) *dom.Node {
+	for p := cell.ParentElement(); p != nil; p = p.ParentElement() {
+		if p.Is(atom.Table) {
+			return p
+		}
+	}
+	return nil
+}
+
+// htmlLength reads an HTML dimension attribute (digits, maybe a
+// percentage) as CSS, or "".
+func htmlLength(v string, zeroOK bool) string {
+	v = strings.TrimSpace(v)
+	i := 0
+	for i < len(v) && (v[i] >= '0' && v[i] <= '9' || v[i] == '.') {
+		i++
+	}
+	if i == 0 {
+		return ""
+	}
+	f, err := strconv.ParseFloat(v[:i], 64)
+	if err != nil || f == 0 && !zeroOK {
+		return ""
+	}
+	num := strconv.FormatFloat(f, 'f', -1, 64)
+	if i < len(v) && v[i] == '%' {
+		return num + "%"
+	}
+	return num + "px"
+}
+
+// htmlColor reads a legacy colour attribute as CSS, or "".
+func htmlColor(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.EqualFold(v, "transparent") {
+		return ""
+	}
+	if _, ok := parseColor(css.Tokenize(v), colorCtx{}); ok {
+		return v
+	}
+	// Bare hex without the #.
+	h := strings.TrimPrefix(v, "#")
+	if len(h) == 3 || len(h) == 6 {
+		if _, err := strconv.ParseUint(h, 16, 32); err == nil {
+			return "#" + h
+		}
+	}
+	return ""
+}
+
+// fontSizeAttr maps <font size> (1 to 7, or ±n) to a size keyword.
+func fontSizeAttr(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	rel := v[0] == '+' || v[0] == '-'
+	n, err := strconv.Atoi(strings.TrimPrefix(v, "+"))
+	if err != nil {
+		return ""
+	}
+	if rel {
+		n += 3
+	}
+	n = max(1, min(7, n))
+	return [...]string{"", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"}[n]
+}

@@ -6,6 +6,8 @@
 #   scripts/webcorpus.sh refs DIR       Chrome's screenshots: DIR/chrome-js, DIR/chrome-nojs
 #   scripts/webcorpus.sh shots DIR [ENGINE]   ours (webshot): DIR/ENGINE (basic)
 #   scripts/webcorpus.sh report DIR [ENGINE]  DIR/index.html, side by side
+#   scripts/webcorpus.sh styles DIR     the engine's computed styles against
+#                                       Chrome's, per page: DIR/styles/*.txt
 #   scripts/webcorpus.sh all DIR [ENGINE]
 #
 # The self-written pages (web/testdata/corpus) are in the repository. The
@@ -133,11 +135,35 @@ print(os.path.join(d, "index.html"))
 EOF
 }
 
+styles() {
+	local c
+	c=$(chrome)
+	mkdir -p "$DIR/styles" "$DIR/chrome-profile-js"
+	(cd "$ROOT" && eval "$(bash scripts/build.sh env)" && go build -o "$DIR/webstyle" ./web/cmd/webstyle)
+	pages | while read -r name file; do
+		# The probe page sits beside the original so relative URLs (and
+		# the snapshots' <base>) still resolve.
+		probe="$(dirname "$file")/.webstyle-$name.html"
+		if [ ! -w "$(dirname "$file")" ] || [[ "$file" == "$CORPUS"/* ]]; then
+			probe="$DIR/styles/$name.probe.html"
+		fi
+		"$DIR/webstyle" -inject "$file" >"$probe"
+		timeout 60 "$c" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
+			--user-data-dir="$DIR/chrome-profile-js" --hide-scrollbars --force-device-scale-factor=1 \
+			--window-size=$W,$H --dump-dom "file://$probe" >"$DIR/styles/$name.chrome.html" 2>/dev/null ||
+			echo "$name: Chrome failed"
+		[ "$probe" = "$DIR/styles/$name.probe.html" ] || rm -f "$probe"
+		"$DIR/webstyle" -w $W -h $H -against "$DIR/styles/$name.chrome.html" "$file" >"$DIR/styles/$name.txt" 2>&1 || true
+		tail -1 "$DIR/styles/$name.txt"
+	done
+}
+
 case $cmd in
 snapshot) snapshot ;;
 refs) refs ;;
 shots) shots ;;
 report) report ;;
+styles) styles ;;
 all) snapshot; refs; shots; report ;;
-*) echo "usage: $0 snapshot|refs|shots|report|all [DIR] [ENGINE]" >&2; exit 2 ;;
+*) echo "usage: $0 snapshot|refs|shots|report|styles|all [DIR] [ENGINE]" >&2; exit 2 ;;
 esac

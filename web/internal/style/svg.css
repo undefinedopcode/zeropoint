@@ -1,0 +1,4 @@
+/* The UA style sheet's rules for SVG, after Chrome's. */
+@namespace url(http://www.w3.org/2000/svg);
+
+svg:not(:root), symbol, image, marker, pattern, foreignObject { overflow: hidden; }

@@ -1,0 +1,570 @@
+// Package dom is the web engine's document tree: elements, text and
+// comments, parsed from HTML and changed only through methods that mark
+// what a change invalidates, so styles and layout are recomputed only as
+// far as it reaches. Scripts (later) change the page through the same
+// methods.
+package dom
+
+import (
+	"io"
+	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// NodeType is what a Node is.
+type NodeType uint8
+
+const (
+	DocumentNode NodeType = iota
+	ElementNode
+	TextNode
+	CommentNode
+	DoctypeNode
+)
+
+// Attr is an attribute. Names are lower case (HTML's) and may carry a
+// namespace prefix for foreign content ("xlink:href").
+type Attr struct {
+	Name, Value string
+}
+
+// Dirty marks what a node needs recomputed.
+type Dirty uint8
+
+const (
+	// StyleDirty: the node's own computed style.
+	StyleDirty Dirty = 1 << iota
+	// ChildStyleDirty: something below has StyleDirty.
+	ChildStyleDirty
+	// LayoutDirty: the node's box needs laying out again.
+	LayoutDirty
+	// ChildLayoutDirty: something below has LayoutDirty.
+	ChildLayoutDirty
+)
+
+// Node is a node in a document.
+type Node struct {
+	Type NodeType
+	// Atom and Tag are an element's name (Atom 0 for one HTML doesn't
+	// know); Namespace is "" for HTML, "svg" or "math" for foreign
+	// content. Data is a text or comment node's text, or the doctype's
+	// name.
+	Atom      atom.Atom
+	Tag       string
+	Namespace string
+	Data      string
+	Attrs     []Attr
+
+	Parent, FirstChild, LastChild, Prev, Next *Node
+
+	doc   *Document
+	Dirty Dirty
+
+	// State is an element's interactive state, for :hover and the like.
+	State State
+
+	// Style and Box hold what the style and layout passes made of the
+	// node; dom doesn't look inside them.
+	Style any
+	Box   any
+
+	classes []string // cached split of the class attribute
+	clsSrc  string
+}
+
+// State is an element's interactive state.
+type State uint16
+
+const (
+	Hover State = 1 << iota
+	Active
+	Focus
+	FocusVisible
+	Checked
+	Visited
+	Target
+)
+
+// Document is a document: its tree, and indexes into it.
+type Document struct {
+	Root *Node // the document node
+	// Version counts changes, for caches.
+	Version uint64
+	// Quirks is set for documents without a doctype (or an old one),
+	// which browsers lay out in quirks mode.
+	Quirks bool
+
+	ids map[string]*Node
+	// Changed, if set, is called when the tree changes (after the marks
+	// are made).
+	Changed func(n *Node)
+}
+
+// Doc is the document n belongs to.
+func (n *Node) Doc() *Document { return n.doc }
+
+// ------------------------------------------------------------ parsing --
+
+// Parse reads an HTML document.
+func Parse(r io.Reader) (*Document, error) {
+	root, err := html.Parse(r)
+	if err != nil {
+		return nil, err
+	}
+	d := &Document{ids: map[string]*Node{}}
+	d.Root = d.convert(root)
+	d.Quirks = quirks(root)
+	return d, nil
+}
+
+// ParseString reads an HTML document from a string.
+func ParseString(s string) (*Document, error) { return Parse(strings.NewReader(s)) }
+
+// quirks says whether a document is in quirks mode: no doctype, or one
+// from before HTML 4.01 strict.
+func quirks(root *html.Node) bool {
+	for n := root.FirstChild; n != nil; n = n.NextSibling {
+		if n.Type == html.DoctypeNode {
+			if !strings.EqualFold(n.Data, "html") {
+				return true
+			}
+			for _, a := range n.Attr {
+				if a.Key == "public" && a.Val != "" && !strings.Contains(strings.ToLower(a.Val), "strict") &&
+					!strings.Contains(strings.ToLower(a.Val), "xhtml") {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Document) convert(h *html.Node) *Node {
+	n := &Node{doc: d, Dirty: StyleDirty | LayoutDirty}
+	switch h.Type {
+	case html.DocumentNode:
+		n.Type = DocumentNode
+	case html.ElementNode:
+		n.Type = ElementNode
+		n.Atom, n.Tag, n.Namespace = h.DataAtom, strings.ToLower(h.Data), h.Namespace
+		if n.Namespace != "" {
+			n.Tag = h.Data // SVG keeps its case: foreignObject
+		}
+		n.Attrs = make([]Attr, len(h.Attr))
+		for i, a := range h.Attr {
+			name := a.Key
+			if a.Namespace != "" {
+				name = a.Namespace + ":" + a.Key
+			}
+			n.Attrs[i] = Attr{Name: name, Value: a.Val}
+		}
+		if id := n.Attr("id"); id != "" {
+			if _, dup := d.ids[id]; !dup {
+				d.ids[id] = n
+			}
+		}
+	case html.TextNode:
+		n.Type, n.Data = TextNode, h.Data
+	case html.CommentNode:
+		n.Type, n.Data = CommentNode, h.Data
+	case html.DoctypeNode:
+		n.Type, n.Data = DoctypeNode, h.Data
+	default:
+		n.Type = CommentNode
+	}
+	for k := h.FirstChild; k != nil; k = k.NextSibling {
+		c := d.convert(k)
+		n.appendRaw(c)
+	}
+	if n.FirstChild != nil {
+		n.Dirty |= ChildStyleDirty | ChildLayoutDirty
+	}
+	return n
+}
+
+func (n *Node) appendRaw(c *Node) {
+	c.Parent = n
+	if n.LastChild == nil {
+		n.FirstChild, n.LastChild = c, c
+		return
+	}
+	c.Prev = n.LastChild
+	n.LastChild.Next = c
+	n.LastChild = c
+}
+
+// ------------------------------------------------------------ queries --
+
+// Attr is the attribute's value, or "".
+func (n *Node) Attr(name string) string {
+	for _, a := range n.Attrs {
+		if a.Name == name {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// HasAttr says whether the element has the attribute.
+func (n *Node) HasAttr(name string) bool {
+	for _, a := range n.Attrs {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// ID is the element's id attribute.
+func (n *Node) ID() string { return n.Attr("id") }
+
+// Classes are the element's classes.
+func (n *Node) Classes() []string {
+	c := n.Attr("class")
+	if c != n.clsSrc || (c != "" && n.classes == nil) {
+		n.clsSrc, n.classes = c, strings.Fields(c)
+	}
+	return n.classes
+}
+
+// HasClass says whether the element has the class.
+func (n *Node) HasClass(c string) bool {
+	for _, x := range n.Classes() {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+// IsElement says whether n is an element.
+func (n *Node) IsElement() bool { return n.Type == ElementNode }
+
+// Is says whether n is the HTML element a.
+func (n *Node) Is(a atom.Atom) bool { return n.Type == ElementNode && n.Atom == a && n.Namespace == "" }
+
+// ParentElement is the element n is in, or nil.
+func (n *Node) ParentElement() *Node {
+	if p := n.Parent; p != nil && p.Type == ElementNode {
+		return p
+	}
+	return nil
+}
+
+// PrevElement and NextElement are the element siblings before and after n.
+func (n *Node) PrevElement() *Node {
+	for s := n.Prev; s != nil; s = s.Prev {
+		if s.Type == ElementNode {
+			return s
+		}
+	}
+	return nil
+}
+
+func (n *Node) NextElement() *Node {
+	for s := n.Next; s != nil; s = s.Next {
+		if s.Type == ElementNode {
+			return s
+		}
+	}
+	return nil
+}
+
+// FirstElement is n's first child element.
+func (n *Node) FirstElement() *Node {
+	for c := n.FirstChild; c != nil; c = c.Next {
+		if c.Type == ElementNode {
+			return c
+		}
+	}
+	return nil
+}
+
+// DocumentElement is the <html> element.
+func (d *Document) DocumentElement() *Node { return d.Root.FirstElement() }
+
+// Find is the first element under n (n included) that f accepts.
+func (n *Node) Find(f func(*Node) bool) *Node {
+	var found *Node
+	n.Walk(func(x *Node) bool {
+		if found != nil {
+			return false
+		}
+		if x.Type == ElementNode && f(x) {
+			found = x
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// Walk visits n and what's under it in document order; f returning false
+// skips a node's children.
+func (n *Node) Walk(f func(*Node) bool) {
+	if !f(n) {
+		return
+	}
+	for c := n.FirstChild; c != nil; c = c.Next {
+		c.Walk(f)
+	}
+}
+
+// Body is the <body> element, or nil.
+func (d *Document) Body() *Node {
+	if h := d.DocumentElement(); h != nil {
+		for c := h.FirstChild; c != nil; c = c.Next {
+			if c.Is(atom.Body) {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// Head is the <head> element, or nil.
+func (d *Document) Head() *Node {
+	if h := d.DocumentElement(); h != nil {
+		for c := h.FirstChild; c != nil; c = c.Next {
+			if c.Is(atom.Head) {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// ByID is the element with the id, or nil.
+func (d *Document) ByID(id string) *Node {
+	if n, ok := d.ids[id]; ok && n.attached() && n.ID() == id {
+		return n
+	}
+	// The index went stale (an id changed or moved): look.
+	n := d.Root.Find(func(x *Node) bool { return x.ID() == id })
+	if n != nil {
+		d.ids[id] = n
+	}
+	return n
+}
+
+func (n *Node) attached() bool {
+	for p := n; p != nil; p = p.Parent {
+		if p.Type == DocumentNode {
+			return true
+		}
+	}
+	return false
+}
+
+// Title is the document's title.
+func (d *Document) Title() string {
+	t := d.Root.Find(func(x *Node) bool { return x.Is(atom.Title) })
+	if t == nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(t.TextContent()), " ")
+}
+
+// TextContent is the text under n.
+func (n *Node) TextContent() string {
+	if n.Type == TextNode || n.Type == CommentNode {
+		return n.Data
+	}
+	var sb strings.Builder
+	n.Walk(func(x *Node) bool {
+		if x.Type == TextNode {
+			sb.WriteString(x.Data)
+		}
+		return true
+	})
+	return sb.String()
+}
+
+// ---------------------------------------------------------- mutation --
+
+// MarkStyle marks n's style (and, with subtree, everything under it) for
+// recomputing, and its ancestors as having work below.
+func (n *Node) MarkStyle(subtree bool) {
+	n.Dirty |= StyleDirty | LayoutDirty
+	if subtree {
+		n.Walk(func(x *Node) bool {
+			x.Dirty |= StyleDirty | LayoutDirty
+			if x.FirstChild != nil {
+				x.Dirty |= ChildStyleDirty | ChildLayoutDirty
+			}
+			return true
+		})
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Dirty&ChildStyleDirty != 0 && p.Dirty&ChildLayoutDirty != 0 {
+			break
+		}
+		p.Dirty |= ChildStyleDirty | ChildLayoutDirty
+	}
+}
+
+// MarkLayout marks n's box for laying out again.
+func (n *Node) MarkLayout() {
+	n.Dirty |= LayoutDirty
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Dirty&ChildLayoutDirty != 0 {
+			break
+		}
+		p.Dirty |= ChildLayoutDirty | LayoutDirty
+	}
+}
+
+// changed records a change to the tree at n: its own style and what
+// follows it (sibling selectors), and tells the document.
+func (n *Node) changed(subtree bool) {
+	n.MarkStyle(subtree)
+	for s := n.Next; s != nil; s = s.Next {
+		if s.Type == ElementNode {
+			s.MarkStyle(true) // + and ~ may match differently
+		}
+	}
+	if d := n.doc; d != nil {
+		d.Version++
+		if d.Changed != nil {
+			d.Changed(n)
+		}
+	}
+}
+
+// SetAttr sets an attribute.
+func (n *Node) SetAttr(name, value string) {
+	name = strings.ToLower(name)
+	for i := range n.Attrs {
+		if n.Attrs[i].Name == name {
+			if n.Attrs[i].Value == value {
+				return
+			}
+			n.Attrs[i].Value = value
+			n.attrChanged(name)
+			return
+		}
+	}
+	n.Attrs = append(n.Attrs, Attr{Name: name, Value: value})
+	n.attrChanged(name)
+}
+
+// RemoveAttr removes an attribute.
+func (n *Node) RemoveAttr(name string) {
+	name = strings.ToLower(name)
+	for i := range n.Attrs {
+		if n.Attrs[i].Name == name {
+			n.Attrs = append(n.Attrs[:i], n.Attrs[i+1:]...)
+			n.attrChanged(name)
+			return
+		}
+	}
+}
+
+func (n *Node) attrChanged(name string) {
+	if name == "id" && n.doc != nil {
+		if id := n.ID(); id != "" {
+			n.doc.ids[id] = n
+		}
+	}
+	n.changed(true)
+}
+
+// SetState sets or clears interactive state (hover, focus…).
+func (n *Node) SetState(s State, on bool) {
+	old := n.State
+	if on {
+		n.State |= s
+	} else {
+		n.State &^= s
+	}
+	if n.State != old {
+		n.changed(true)
+	}
+}
+
+// SetData sets a text or comment node's text.
+func (n *Node) SetData(s string) {
+	if n.Data == s {
+		return
+	}
+	n.Data = s
+	if p := n.Parent; p != nil {
+		p.changed(false) // :empty, and its text's layout
+		p.MarkLayout()
+	}
+}
+
+// AppendChild adds c as n's last child (moving it from where it was).
+func (n *Node) AppendChild(c *Node) { n.InsertBefore(c, nil) }
+
+// InsertBefore adds c to n before ref (nil: at the end).
+func (n *Node) InsertBefore(c, ref *Node) {
+	if c.Parent != nil {
+		c.Parent.RemoveChild(c)
+	}
+	c.Parent = n
+	c.setDoc(n.doc)
+	if ref == nil {
+		c.Prev = n.LastChild
+		if n.LastChild != nil {
+			n.LastChild.Next = c
+		} else {
+			n.FirstChild = c
+		}
+		n.LastChild = c
+	} else {
+		c.Prev, c.Next = ref.Prev, ref
+		if ref.Prev != nil {
+			ref.Prev.Next = c
+		} else {
+			n.FirstChild = c
+		}
+		ref.Prev = c
+	}
+	n.changed(true) // :empty, :first-child, :nth-child… under n
+}
+
+// RemoveChild takes c out of n.
+func (n *Node) RemoveChild(c *Node) {
+	if c.Parent != n {
+		return
+	}
+	if c.Prev != nil {
+		c.Prev.Next = c.Next
+	} else {
+		n.FirstChild = c.Next
+	}
+	if c.Next != nil {
+		c.Next.Prev = c.Prev
+	} else {
+		n.LastChild = c.Prev
+	}
+	c.Parent, c.Prev, c.Next = nil, nil, nil
+	n.changed(true)
+}
+
+func (n *Node) setDoc(d *Document) {
+	n.Walk(func(x *Node) bool { x.doc = d; return true })
+}
+
+// NewElement is a new HTML element, not yet in the tree.
+func (d *Document) NewElement(tag string) *Node {
+	tag = strings.ToLower(tag)
+	return &Node{Type: ElementNode, Atom: atom.Lookup([]byte(tag)), Tag: tag, doc: d, Dirty: StyleDirty | LayoutDirty}
+}
+
+// NewText is a new text node.
+func (d *Document) NewText(s string) *Node {
+	return &Node{Type: TextNode, Data: s, doc: d, Dirty: StyleDirty | LayoutDirty}
+}
+
+// ClearDirty clears the marks under n.
+func (n *Node) ClearDirty(mask Dirty) {
+	n.Walk(func(x *Node) bool {
+		x.Dirty &^= mask
+		return true
+	})
+}
