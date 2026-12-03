@@ -340,6 +340,9 @@ type imageTex struct {
 	w, h    int
 	version uint64
 	last    int // frame it was last drawn
+	// live: made without mipmaps, so a partial upload leaves nothing
+	// stale.
+	live bool
 }
 
 // imageKeep is how many frames an image's texture outlives its last use.
@@ -362,7 +365,7 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 			r.images[src.ID] = t
 		}
 		switch {
-		case t.tex != 0 && src.Dirty != nil && t.version+1 == src.Version && t.w == src.W && t.h == src.H:
+		case t.tex != 0 && t.live && src.Live && src.Dirty != nil && t.version+1 == src.Version && t.w == src.W && t.h == src.H:
 			for _, d := range src.Dirty { // just what changed
 				x0, y0 := max(0, int(d.X)), max(0, int(d.Y))
 				x1, y1 := min(src.W, int(d.X+d.W)), min(src.H, int(d.Y+d.H))
@@ -375,7 +378,7 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 		default:
 			t.tex = C.gp_upload_image(t.tex, C.int(src.W), C.int(src.H), unsafe.Pointer(&src.Pix[0]))
 		}
-		t.w, t.h, t.version = src.W, src.H, src.Version
+		t.w, t.h, t.version, t.live = src.W, src.H, src.Version, src.Live
 	}
 	t.last = r.frame
 	sr := im.SrcRect
