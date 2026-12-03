@@ -80,6 +80,7 @@ type node struct {
 	edit    *textEdit
 	term    *termState    // Terminal
 	web     *webState     // WebView
+	webGen  uint64        // its controls' generation, as built
 	preview *previewState // TerminalPreview
 	// Popover: the attached overlay's tree.
 	pop *node
@@ -506,6 +507,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		}
 		n.edit.multiline = n.el.multiline
 		n.edit.readOnly = n.el.readOnly
+		n.edit.masked = n.el.masked
 		st, ts := n.textStyle(c), c.text
 		if co := n.el.code; co != nil {
 			n.edit.code, n.edit.indent, n.edit.tabWidth = true, co.indent, co.tabWidth
@@ -688,6 +690,22 @@ func (n *node) buildLayout(c *frameCtx, inStack bool) *layout.Node {
 	}
 	if n.el.image != nil {
 		ln.Measure = n.measureImage(scale)
+	}
+	if n.el.web != nil {
+		// A WebView's controls are laid out on their own, each at its
+		// place in the page: they aren't part of the view's size.
+		for _, k := range n.kids {
+			if p := k.el.webPlace; p != nil {
+				kl := k.buildLayout(c, false)
+				kl.Style.Size = [2]layout.Dimension{layout.Length(p[2] * scale), layout.Length(p[3] * scale)}
+				kl.Style.MinSize, kl.Style.MaxSize = [2]layout.Dimension{}, [2]layout.Dimension{}
+				kl.Style.Margin = layout.Edges{}
+				layout.Compute(kl, p[2]*scale, p[3]*scale)
+				kl.Layout.X, kl.Layout.Y = p[0]*scale, p[1]*scale
+			}
+		}
+		n.ln = ln
+		return ln
 	}
 	ln.Children = make([]*layout.Node, 0, len(n.kids))
 	for _, k := range n.kids {
@@ -962,6 +980,11 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		})
 	}
 	kx, ky := r.X, r.Y
+	if wc, ok := n.el.web.(WebControls); ok && len(n.kids) > 0 {
+		ox, oy := wc.ControlsOffset()
+		kx -= float32(math.Round(float64(ox * sc)))
+		ky -= float32(math.Round(float64(oy * sc)))
+	}
 	if n.el.role == roleScroll {
 		n.measureScroll(r, sc)
 		kx, ky = r.X-float32(math.Round(float64(n.sx.cur))), r.Y-float32(math.Round(float64(n.sy.cur)))

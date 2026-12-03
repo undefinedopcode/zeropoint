@@ -135,3 +135,111 @@ func TestWebView(t *testing.T) {
 		t.Fatalf("left it: %+v", f.pointers)
 	}
 }
+
+// fakeControls is a page with a text field and a check box of the
+// toolkit's in it.
+type fakeControls struct {
+	fakeWeb
+	gen     uint64
+	scrollY float32
+	got     []Event
+	keyIDs  []string
+	text    string
+	checked bool
+	focus   string
+}
+
+func (f *fakeControls) Controls(t *Theme) ([]WebControl, uint64) {
+	return []WebControl{
+		{El: TextInput(t, "\x00f\x00q", f.text), X: 10, Y: 50, W: 120, H: 24},
+		{El: Checkbox(t, "\x00f\x00c", "", f.checked), X: 10, Y: 400, W: 20, H: 20},
+	}, f.gen
+}
+func (f *fakeControls) ControlsGen() uint64            { return f.gen }
+func (f *fakeControls) ControlsOffset() (x, y float32) { return 0, f.scrollY }
+func (f *fakeControls) ControlEvent(e Event) {
+	f.got = append(f.got, e)
+	if t, ok := e.(Toggled); ok {
+		f.checked = t.On
+		f.gen++
+	}
+}
+func (f *fakeControls) ControlKey(id string, e WebKey) bool {
+	f.keyIDs = append(f.keyIDs, id)
+	return false
+}
+func (f *fakeControls) Update(s *WebState) {
+	f.fakeWeb.Update(s)
+	s.FocusControl, f.focus = f.focus, ""
+}
+
+func TestWebControls(t *testing.T) {
+	th := LightTheme
+	f := &fakeControls{}
+	h := newHarness(t, Col(WebView(&th, "web", f).W(Px(400)).H(Px(300))).Padding(20))
+	web, q := h.node("web"), h.node("\x00f\x00q")
+	sc := h.w.scale
+	if q.abs.X != web.abs.X+10*sc || q.abs.Y != web.abs.Y+50*sc || q.abs.W != 120*sc || q.abs.H != 24*sc {
+		t.Fatalf("field at %+v, view at %+v", q.abs, web.abs)
+	}
+	if web.abs.W != 400*sc || web.abs.H != 300*sc {
+		t.Fatalf("the controls changed the view's size: %+v", web.abs)
+	}
+	// Typing goes to the field; its events go to the page, not the app.
+	h.click(q)
+	if h.w.focus != q {
+		t.Fatal("the field didn't take the focus")
+	}
+	h.typeText("hi")
+	for _, e := range h.events() {
+		if c, ok := e.(TextChanged); ok && c.ID == "\x00f\x00q" {
+			t.Fatal("a control's event reached the app")
+		}
+	}
+	var text string
+	var focused bool
+	for _, e := range f.got {
+		switch e := e.(type) {
+		case TextChanged:
+			text = e.Text
+		case FocusMoved:
+			focused = focused || e.ID == "\x00f\x00q"
+		}
+	}
+	if text != "hi" || !focused {
+		t.Fatalf("page got %v", f.got)
+	}
+	if len(f.keyIDs) == 0 || f.keyIDs[0] != "\x00f\x00q" {
+		t.Fatalf("keys offered: %q", f.keyIDs)
+	}
+	// Scrolling the page moves them without asking for them again.
+	f.scrollY = 30
+	h.w.dirty = true
+	h.frame()
+	if q = h.node("\x00f\x00q"); q.abs.Y != web.abs.Y+20*sc {
+		t.Fatalf("scrolled: field at %v", q.abs.Y)
+	}
+	// A new generation builds them again; the page can move the focus.
+	f.scrollY = 380
+	f.focus = "\x00f\x00c"
+	h.w.dirty = true
+	h.frame()
+	c := h.node("\x00f\x00c")
+	if h.w.focus != c {
+		t.Fatal("FocusControl didn't move the focus")
+	}
+	h.key(' ', " ", 0)
+	if !f.checked {
+		t.Fatal("Space on the check box")
+	}
+	f.focus = WebFocusView
+	h.w.dirty = true
+	h.frame()
+	if h.w.focus != web {
+		t.Fatal("WebFocusView")
+	}
+	n := len(f.got)
+	if n == 0 || f.got[n-1] != (FocusMoved{}) {
+		t.Fatalf("leaving the controls: %v", f.got[max(0, n-2):])
+	}
+}

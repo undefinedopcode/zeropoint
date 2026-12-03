@@ -595,7 +595,8 @@ internal/css/           CSS syntax helpers and colours (from puddle)
 internal/layout/        flex + grid (from puddle; extended for CSS: auto margins, reversed
                         directions, fit-content, minmax, implicit tracks, end placements)
 markdown/               Markdown documents as elements (goldmark)
-webview.go              WebView: a web engine's page as an element (WebContent)
+webview.go              WebView: a web engine's page as an element (WebContent); a page's
+                        own controls over it (WebControls) and its context menu (WebMenu)
 web/                    web engines behind one interface: Engine, Fetcher, History;
                         Zero, zeropoint's own engine; Basic, its first stand-in
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
@@ -606,7 +607,9 @@ web/internal/layout/    box tree, block and inline layout (line boxes), floats, 
                         spans, collapsed borders, captions), and painting by stacking
                         context (backgrounds, gradients, every border style, shadows,
                         opacity, filters, transforms, clip-path, masks, text decoration
-                        and shadows; the app's theme for what pages leave unset)
+                        and shadows; the app's theme for what pages leave unset);
+                        paint-only restyles (Restyle), text places for selection and
+                        find, and where form controls are painted (Placed)
 web/internal/svg/       an SVG renderer for images: shapes, paths, gradients, clips,
                         use, styles (on internal/icon's canvas)
 web/cmd/webstyle/       our computed styles and boxes beside Chrome's

@@ -44,6 +44,23 @@ type Page struct {
 	// default colours, where it wouldn't be readable on what's behind it.
 	Theme *Theme
 
+	// Controls are the elements shown with the engine's own controls:
+	// painting leaves out their content (ControlContent) or their whole
+	// box (ControlBox), and notes where it would have drawn them in
+	// Placed (those in view, or near it).
+	Controls map[*dom.Node]ControlMode
+	Placed   map[*dom.Node]Placed
+
+	// Selected is the selected text, painted highlighted; Marks are what
+	// find in page found, painted marked, Current (an index into Marks,
+	// or -1) brighter.
+	Selected TextRange
+	Marks    []TextRange
+	Current  int
+
+	textList []textFrag
+	textIdx  map[*Frag]int
+
 	// What painting drew on the CPU, kept between paints.
 	cache      map[string]*cached
 	cacheBytes int
@@ -55,7 +72,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic = map[*Box][2]float32{}
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms = nil, nil // styles may have changed in place
-	p := &Page{Root: root, W: w, H: h, Height: h}
+	p := &Page{Root: root, W: w, H: h, Height: h, Current: -1}
 	if root == nil {
 		return p
 	}
@@ -664,6 +681,9 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 		return l.measure(r.Label, s), lh
 	case "select":
 		_, widest, _ := cut(r.Label, "\x00")
+		if rows := ListRows(b.Node); rows > 1 {
+			return l.measure(widest, s) + 20, float32(rows) * lh
+		}
 		return l.measure(widest, s) + 20, lh
 	case "textarea":
 		cols, rows := attrInt(b.Node, "cols", 20), attrInt(b.Node, "rows", 2)

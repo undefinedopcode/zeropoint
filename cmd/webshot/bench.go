@@ -169,3 +169,26 @@ func interact(app *zp.App, page web.Engine, click, text string) {
 		do(func() { page.Key(zp.WebKey{Key: zp.KeyEnter}) })
 	}
 }
+
+// look finds text, selects all, and moves the pointer, as asked.
+func look(app *zp.App, page web.Engine, find, hover string, all bool) {
+	do := func(f func()) {
+		done := make(chan struct{})
+		app.Post(func() { f(); close(done) })
+		<-done
+		time.Sleep(30 * time.Millisecond)
+	}
+	if z, ok := page.(*web.Zero); ok {
+		if all {
+			do(z.SelectAll)
+		}
+		if find != "" {
+			do(func() { z.ShowFind(find); fmt.Println("found:", z.Marks()) })
+		}
+	}
+	if hover != "" {
+		var x, y float32
+		fmt.Sscanf(hover, "%g,%g", &x, &y)
+		do(func() { page.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y}) })
+	}
+}

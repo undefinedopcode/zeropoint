@@ -14,7 +14,13 @@
 // pages styled by their CSS and laid out in blocks and lines, with floats
 // and positioning, flexbox, grids and tables, painted with backgrounds,
 // borders, shadows, effects and images (PNG, JPEG, GIF, WebP and SVG).
-// Basic, its earlier stand-in, shows a page's text, headings and links
+// It reacts as a browser does: :hover, :active and :focus restyle what
+// they reach (only repainting when only paint changes), links are
+// followed and shown in a status pill, text is selected, copied and
+// found (Ctrl+F opens its find bar), Tab moves through links and fields,
+// and the page has a context menu. Form fields are the toolkit's own
+// controls (zp.WebControls), and forms submit by GET or POST. Basic, its
+// earlier stand-in, shows a page's text, headings and links
 // without styles.
 package web
 

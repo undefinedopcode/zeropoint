@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	_ "image/jpeg" //
 	_ "image/png"  //
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -21,20 +23,22 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
-// Zero is zeropoint's own engine, in pure Go: pages styled by their CSS
-// and laid out in blocks and lines. It doesn't run scripts yet, and
-// floats, positioning, flexbox, grids and tables are laid out as plain
-// blocks for now.
+// Zero is zeropoint's own engine, in pure Go: pages styled by their CSS,
+// laid out (blocks and lines, floats, positioning, flexbox, grids,
+// tables) and painted, with the interaction the package doc describes.
+// It doesn't run scripts yet.
 type Zero struct {
-	fetch Fetcher
-	dark  bool
-	theme *layout.Theme
+	fetch   Fetcher
+	dark    bool
+	theme   *layout.Theme
+	uiTheme *zp.Theme // the app's, for what the engine draws itself
 	// Paints counted, and the time they took (for benchmarks).
 	paints    int64
 	paintTime time.Duration
@@ -71,6 +75,15 @@ type Zero struct {
 	px, py      float32                  // the pointer, in the view
 	hover       string
 	pressed     string
+	hoverEl     *dom.Node // under the pointer (:hover)
+	activeEl    *dom.Node // pressed (:active)
+	focusEl     *dom.Node // with the focus
+	form        *zform    // the document's form fields
+	sel         selState
+	findQ       string // what Find marks
+	finding     bool   // the find bar is open
+	menuLink    string // the link the context menu was opened on
+	menuID      string // its items' IDs' prefix
 	cursor      zp.Cursor
 	pending     string // a #fragment to scroll to once laid out
 }
@@ -191,7 +204,10 @@ func (z *Zero) notify() {
 
 // start loads u (or shows src as u) in the background: the page, then
 // its style sheets.
-func (z *Zero) start(u *url.URL, src string, given bool) {
+func (z *Zero) start(u *url.URL, src string, given bool) { z.load(u, src, given, nil) }
+
+// load is start, for a form's POST too (post, when not nil).
+func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
 	z.mu.Lock()
 	if z.cancel != nil {
 		z.cancel()
@@ -211,7 +227,7 @@ func (z *Zero) start(u *url.URL, src string, given bool) {
 		if given || u.Scheme == "about" {
 			d, err = z.parse(ctx, strings.NewReader(src), u, "text/html", "", w, h, dark)
 		} else {
-			d, err = z.get(ctx, u, w, h, dark)
+			d, err = z.get(ctx, u, post, w, h, dark)
 		}
 		z.mu.Lock()
 		defer z.mu.Unlock()
@@ -257,8 +273,14 @@ func (z *Zero) failed(u *url.URL, err error) {
 }
 
 // get fetches and parses u.
-func (z *Zero) get(ctx context.Context, u *url.URL, w, h float32, dark bool) (*zeroDoc, error) {
-	r, err := z.fetch.Fetch(ctx, &Request{URL: u})
+func (z *Zero) get(ctx context.Context, u *url.URL, post *formPost, w, h float32, dark bool) (*zeroDoc, error) {
+	req := &Request{URL: u}
+	if post != nil {
+		req.Method, req.Body = "POST", bytes.NewReader(post.body)
+		req.Header = http.Header{"Content-Type": {post.ctype}}
+		req.Referrer = post.from
+	}
+	r, err := z.fetch.Fetch(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +359,7 @@ func (z *Zero) SetTheme(t *zp.Theme) {
 		th = &layout.Theme{Canvas: styleColor(t.Window), Text: styleColor(t.Text), Link: styleColor(t.Accent)}
 	}
 	z.mu.Lock()
-	z.theme = th
+	z.theme, z.uiTheme = th, t
 	z.mu.Unlock()
 }
 
@@ -372,6 +394,9 @@ func (z *Zero) Update(s *zp.WebState) {
 	s.Loading, s.Progress = z.loading, z.prog
 	s.CanBack, s.CanForward = z.hist.CanBack(), z.hist.CanForward()
 	s.Cursor = z.cursor
+	if z.form != nil && z.form.focusReq != "" {
+		s.FocusControl, z.form.focusReq = z.form.focusReq, ""
+	}
 	s.Effects = append(s.Effects, z.effects...)
 	z.effects = z.effects[:0]
 }
@@ -385,18 +410,30 @@ func (z *Zero) Resize(w, h, scale float32) {
 // layout styles and lays out the document when it, the view's size or
 // the images it shows have changed.
 func (z *Zero) layout(p *zp.Painter) {
+	w, h := p.Size()
+	z.layoutIn(canvasx.Of(p).Text, w, h)
+}
+
+// layoutIn is layout, with a text system and the view's size.
+func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.mu.Lock()
 	d, imgGen, dark := z.doc, z.imgGen, z.dark
 	z.mu.Unlock()
-	w, h := p.Size()
 	if d == nil {
 		z.page = nil
 		return
 	}
-	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
+	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg && z.restyle(d) {
 		return
 	}
 	if d != z.cur {
+		z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
+		gen := uint64(0)
+		if z.form != nil {
+			gen = z.form.gen + 1 // the toolkit's controls go
+		}
+		z.form = parseForm(d)
+		z.form.gen = gen
 		z.scrollY = 0
 		z.scrolls = map[*dom.Node][2]float32{}
 		z.pending = d.url.Fragment
@@ -414,9 +451,15 @@ func (z *Zero) layout(p *zp.Painter) {
 		}
 		return s
 	})
-	l := &layout.Layout{Text: canvasx.Of(p).Text, Images: z.image, Quirks: d.dom.Quirks}
+	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks}
 	z.page = l.Run(root, w, h)
 	z.page.Scroll = z.scrolls
+	z.form.controlModes(z.page)
+	z.form.gen++
+	z.sel.dragging = false
+	if z.findQ != "" {
+		z.findMarks()
+	}
 	if z.pending != "" {
 		if n := d.dom.ByID(z.pending); n != nil {
 			if y, ok := z.page.Top(n); ok {
@@ -444,6 +487,9 @@ func (z *Zero) Paint(p *zp.Painter) {
 	z.mu.Unlock()
 	t0 := time.Now()
 	z.page.Paint(p, z.scrollY, zeroPaint{z})
+	if z.form != nil && z.form.moved(z.page.Placed) {
+		z.form.gen++
+	}
 	z.paints++
 	z.paintTime += time.Since(t0)
 	if z.animating {
@@ -456,6 +502,7 @@ func (z *Zero) Paint(p *zp.Painter) {
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
 		p.Box(w-6, ty+2, 4, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, 0.35), Radius: [4]float32{2, 2, 2, 2}})
 	}
+	z.paintStatus(p)
 }
 
 // linkAt is the link at (x, y) in the view, or "".
@@ -465,16 +512,21 @@ func (z *Zero) linkAt(x, y float32) string {
 	}
 	n, _ := z.page.Hit(x, y, z.scrollY)
 	for ; n != nil; n = n.ParentElement() {
-		if n.Is(atom.A) && n.HasAttr("href") {
-			href := strings.TrimSpace(n.Attr("href"))
-			if z.cur.base == nil {
-				return href
-			}
-			if u, err := z.cur.base.Parse(href); err == nil {
-				return u.String()
-			}
-			return ""
+		if (n.Is(atom.A) || n.Is(atom.Area)) && n.HasAttr("href") {
+			return z.resolve(n.Attr("href"))
 		}
+	}
+	return ""
+}
+
+// resolve is a link's address against the document's base, or "".
+func (z *Zero) resolve(href string) string {
+	href = strings.TrimSpace(href)
+	if z.cur == nil || z.cur.base == nil {
+		return href
+	}
+	if u, err := z.cur.base.Parse(href); err == nil {
+		return u.String()
 	}
 	return ""
 }
@@ -485,20 +537,45 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 	if e.Action != zp.WebLeave {
 		link = z.linkAt(e.X, e.Y)
 	}
+	z.hoverAt(e.X, e.Y, e.Action == zp.WebLeave)
 	z.mu.Lock()
 	if link != z.hover {
 		z.hover = link
 		z.effects = append(z.effects, zp.WebLinkHovered{URL: link})
 	}
-	z.cursor = zp.CursorDefault
-	if link != "" {
-		z.cursor = zp.CursorPointer
-	}
 	z.mu.Unlock()
 	switch e.Action {
+	case zp.WebMove:
+		if e.Held && e.Button == zp.ButtonLeft {
+			z.selectDrag(e.X, e.Y)
+		}
 	case zp.WebPress:
 		z.pressed = link
+		if e.Button == zp.ButtonLeft {
+			if link == "" {
+				z.selectPress(e.X, e.Y, e.Time)
+			} else {
+				z.setSelection(layout.TextRange{})
+			}
+			z.setChain(z.activeEl, z.hoverEl, dom.Active)
+			z.activeEl = z.hoverEl
+			f := focusIn(z.hoverEl)
+			z.setFocus(f, false)
+			if fl := z.fieldAt(f); fl != nil && z.page.Controls[f] != 0 {
+				z.form.focusReq = fl.id // its control takes the focus
+			}
+		}
 	case zp.WebRelease:
+		z.sel.dragging = false
+		pressed := z.activeEl
+		if pressed != nil {
+			z.setChain(z.activeEl, nil, dom.Active)
+			z.activeEl = nil
+			z.restyled()
+		}
+		if e.Button == zp.ButtonLeft && link == "" && pressed != nil && pressed == z.hoverEl {
+			z.pageClick(pressed)
+		}
 		if link != "" && link == z.pressed {
 			z.follow(link, e.Button == zp.ButtonMiddle || e.Mods&zp.ModCtrl != 0)
 		}
@@ -579,6 +656,9 @@ func (z *Zero) scrollTo(y float32) bool {
 		return false
 	}
 	z.scrollY = y
+	if z.finding && z.form != nil {
+		z.form.gen++ // the find bar stays at the top
+	}
 	z.mu.Lock()
 	wake := z.wake
 	z.mu.Unlock()
@@ -589,8 +669,58 @@ func (z *Zero) scrollTo(y float32) bool {
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {
-	if !e.Pressed || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
+	if !e.Pressed {
 		return false
+	}
+	if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == zp.ModCtrl {
+		switch e.Key {
+		case zp.Key('a'), zp.Key('A'):
+			z.SelectAll()
+			return true
+		case zp.Key('c'), zp.Key('C'):
+			return z.copySelection()
+		case zp.Key('f'), zp.Key('F'):
+			z.openFind()
+			return true
+		case zp.Key('g'), zp.Key('G'):
+			if z.finding {
+				z.FindNext(false)
+				z.form.gen++
+				return true
+			}
+		}
+		return false
+	}
+	if e.Key == zp.KeyF3 && z.finding {
+		z.FindNext(e.Mods&zp.ModShift != 0)
+		z.form.gen++
+		return true
+	}
+	if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
+		return false
+	}
+	switch e.Key {
+	case zp.KeyTab:
+		return z.tab(e.Mods&zp.ModShift != 0)
+	case zp.KeyEnter:
+		if f := z.focusEl; f != nil && (f.Is(atom.A) || f.Is(atom.Area)) && f.HasAttr("href") {
+			if link := z.resolve(f.Attr("href")); link != "" {
+				z.follow(link, false)
+				return true
+			}
+		}
+		if f := z.focusEl; f != nil && z.fieldAt(f) != nil && z.pageClick(f) {
+			return true
+		}
+	case zp.Key(' '):
+		if f := z.focusEl; f != nil && z.fieldAt(f) != nil && z.pageClick(f) {
+			return true
+		}
+	case zp.KeyEscape:
+		if z.focusEl != nil {
+			z.setFocus(nil, false)
+			return true
+		}
 	}
 	page := max(40, z.laidH-40)
 	switch e.Key {

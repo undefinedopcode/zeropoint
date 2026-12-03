@@ -1,0 +1,111 @@
+package layout
+
+import (
+	"reflect"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Restyle takes elements' new styles into the laid-out page, if they
+// change only how it's painted (colours, backgrounds, shadows,
+// decorations, opacity, transforms…): the boxes take the new styles, and
+// it reports true. If any changes the layout, it changes nothing and
+// reports false: lay the page out again.
+func (pg *Page) Restyle(changes []style.Change) bool {
+	if pg.Root == nil {
+		return false
+	}
+	swap := map[*style.Style]*style.Style{}
+	deco := false
+	for _, c := range changes {
+		if !paintOnly(c.Old.Style, c.New.Style) {
+			return false
+		}
+		swap[c.Old.Style] = c.New.Style
+		deco = deco || !reflect.DeepEqual(c.Old.TextDecoration, c.New.TextDecoration) ||
+			c.Old.Color != c.New.Color || !reflect.DeepEqual(c.Old.Font, c.New.Font)
+		for _, p := range [][2]*style.Style{{c.Old.Before, c.New.Before}, {c.Old.After, c.New.After}, {c.Old.Marker, c.New.Marker}} {
+			if (p[0] == nil) != (p[1] == nil) {
+				return false
+			}
+			if p[0] != nil {
+				if !paintOnly(p[0], p[1]) || !reflect.DeepEqual(p[0].Content, p[1].Content) {
+					return false
+				}
+				swap[p[0]] = p[1]
+			}
+		}
+	}
+	var walk func(b *Box, d []Deco, parentSwapped bool)
+	walk = func(b *Box, d []Deco, parentSwapped bool) {
+		swapped := false
+		if s, ok := swap[b.Style]; ok {
+			b.Style, swapped = s, true
+		} else if parentSwapped && b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Parent != nil && b.Style != nil {
+			// An anonymous wrapper inherits from its parent.
+			ns := *b.Style
+			ns.Inherited = b.Parent.Style.Inherited
+			b.Style, swapped = &ns, true
+		}
+		if b.Pseudo == "marker" {
+			d = nil
+		}
+		if deco {
+			if b.Kind == Text {
+				b.Deco = d
+			} else if b.Style != nil && (!b.Anonymous || b.Pseudo != "") {
+				s := b.Style
+				if b.Pseudo == "" && (b.Kind == Atomic || s.OutOfFlow() || s.Float != "none") {
+					d = nil
+				}
+				if !s.TextDecoration.None() {
+					d = append(d[:len(d):len(d)], decoOf(s.TextDecoration, s.Font.Size))
+				}
+			}
+		}
+		for _, k := range b.Children {
+			walk(k, d, swapped)
+		}
+	}
+	walk(pg.Root, nil, false)
+	return true
+}
+
+// paintOnly says whether two styles differ only in what painting reads.
+func paintOnly(a, b *style.Style) bool {
+	if a == b {
+		return true
+	}
+	x, y := *a, *b
+	for _, s := range []*style.Style{&x, &y} {
+		s.Custom = nil
+		s.Color, s.FillColor, s.TextShadow = style.Color{}, nil, nil
+		s.TextUnderlineOffset, s.TextUnderlinePosition = style.Length{}, ""
+		s.Visibility, s.Cursor, s.PointerEvents = "", "", ""
+		s.AccentColor, s.CaretColor = nil, nil
+		s.Background, s.BoxShadow, s.Outline, s.OutlineOffset = style.Background{}, nil, style.BorderSide{}, 0
+		s.TextDecoration = style.TextDecoration{}
+		s.Opacity, s.ZIndex, s.ZAuto = 0, 0, false
+		// Transforms and filters make containing blocks for what's fixed
+		// inside: having one or not counts.
+		if len(s.Transforms) > 0 || len(s.Filters) > 0 {
+			s.Custom = map[string][]css.Token{"": nil}
+		}
+		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale = nil, nil, nil, nil, nil
+		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
+		s.Filters, s.Filter, s.BackdropFilter = nil, nil, nil
+		s.ClipInset, s.ClipPath, s.Mask = nil, nil, nil
+		s.Transition, s.Animation = nil, nil
+		for i := range s.Border {
+			s.Border[i].Color = style.Color{}
+			if s.Border[i].Style != "none" && s.Border[i].Style != "hidden" {
+				s.Border[i].Style = "solid" // the width counts, not how it's drawn
+			}
+		}
+		for i := range s.Radius {
+			s.Radius[i] = [2]style.Length{}
+		}
+	}
+	return reflect.DeepEqual(x, y)
+}

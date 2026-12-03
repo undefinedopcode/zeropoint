@@ -67,7 +67,8 @@ type Window struct {
 	stateSent     bool
 	dropX, dropY  float32 // where, physical px
 	termsStale    bool
-	webOver       *node // the WebView the pointer was last over
+	webOver       *node            // the WebView the pointer was last over
+	webCtls       map[string]*node // the WebView whose controls have each ID
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
 	pendingTheme  *Theme      // SetTheme's
@@ -289,7 +290,7 @@ func (w *Window) Close() {
 }
 
 func (w *Window) emit(e Event) {
-	if w.closed {
+	if w.closed || w.webControlEvent(e) {
 		return
 	}
 	select {
@@ -647,6 +648,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	if w.treeDirty {
 		w.tree = reconcile(w.tree, w.chrome())
 		w.treeDirty, w.styleDirty, w.termsStale = false, true, true
+		w.noteWebControls()
 		w.dropOver = nil // it may have gone; the next move finds it again
 		w.fixFocus()
 		w.focusChosen()

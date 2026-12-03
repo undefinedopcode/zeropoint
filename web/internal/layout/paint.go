@@ -30,7 +30,7 @@ type painter struct {
 	outlines []func()
 
 	hit    *hitState
-	hclips []vrect // hit testing: the clips in force, in the view
+	hclips []vrect // the clips in force, in the view (for hit testing, and Placed)
 }
 
 type vrect struct{ x, y, w, h float32 }
@@ -48,6 +48,9 @@ type hitState struct {
 	x, y float32
 	node *dom.Node
 	box  *Box
+	// texts asks for the text fragments near the point, in frags.
+	texts bool
+	frags []hitFrag
 }
 
 // Canvas is the colour behind everything: the root's background, or the
@@ -98,6 +101,9 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 		pt.rootImages(r)
 	} else if b := pg.body(); b != nil && r.Style.Background.Color.A == 0 && len(b.Style.Background.Layers) > 0 {
 		pt.rootImages(b)
+	}
+	if pg.Controls != nil {
+		clear(pg.Placed)
 	}
 	pt.stacking(pg.Root)
 	pg.trimCache()
@@ -180,23 +186,21 @@ func (pt *painter) pushClip(x, y, w, h float32) { pt.pushClipR(x, y, w, h, 0) }
 // pushClipR clips what follows to a rounded rectangle in the document.
 func (pt *painter) pushClipR(x, y, w, h, rad float32) {
 	r := vrect{x + pt.dx, y + pt.dy, max(0, w), max(0, h)}
-	if pt.hit != nil {
-		if n := len(pt.hclips); n > 0 {
-			r = r.and(pt.hclips[n-1])
-		}
-		pt.hclips = append(pt.hclips, r)
-		return
-	}
 	t := pt.t
-	pt.t.List.PushClip(render.Clip{Rect: render.Rect{X: t.X + r.x*t.Scale, Y: t.Y + r.y*t.Scale, W: r.w * t.Scale, H: r.h * t.Scale}, Radius: rad * t.Scale})
+	if pt.hit == nil {
+		pt.t.List.PushClip(render.Clip{Rect: render.Rect{X: t.X + r.x*t.Scale, Y: t.Y + r.y*t.Scale, W: r.w * t.Scale, H: r.h * t.Scale}, Radius: rad * t.Scale})
+	}
+	if n := len(pt.hclips); n > 0 {
+		r = r.and(pt.hclips[n-1])
+	}
+	pt.hclips = append(pt.hclips, r)
 }
 
 func (pt *painter) popClip() {
-	if pt.hit != nil {
-		pt.hclips = pt.hclips[:len(pt.hclips)-1]
-		return
+	pt.hclips = pt.hclips[:len(pt.hclips)-1]
+	if pt.hit == nil {
+		pt.t.List.PopClip()
 	}
-	pt.t.List.PopClip()
 }
 
 // ------------------------------------------------------ stacking order --
@@ -454,6 +458,15 @@ func (pt *painter) own(b *Box) {
 	if pt.hit != nil {
 		return
 	}
+	ctl := ControlMode(0)
+	if b.Node != nil && !b.Anonymous && pt.pg.Controls != nil {
+		if ctl = pt.pg.Controls[b.Node]; ctl != 0 {
+			pt.place(b)
+			if ctl == ControlBox {
+				return
+			}
+		}
+	}
 	propagated := b == pt.pg.Root || b.Node != nil && b.Node.Tag == "body" && b.Parent == pt.pg.Root &&
 		pt.pg.Root.Style.Background.Color.A == 0
 	x, y, w, h := b.X, b.Y, b.W, b.H
@@ -485,7 +498,7 @@ func (pt *painter) own(b *Box) {
 	default:
 		pt.borders(x, y, w, h, b, true, true)
 	}
-	if b.Replaced != nil {
+	if b.Replaced != nil && ctl == 0 {
 		pt.replaced(b)
 	}
 }
@@ -602,6 +615,9 @@ func (pt *painter) lines(b *Box) {
 						}
 						y0, y1 := min(f.Y, ln.Y), max(f.Y+f.H, ln.Y+ln.H)
 						pt.record(f.X, y0, f.W, y1-y0, n, f.Box)
+						if pt.hit.texts && (len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
+							pt.hit.frags = append(pt.hit.frags, hitFrag{f, f.X + pt.dx, y0 + pt.dy, y1 + pt.dy})
+						}
 					}
 					continue
 				}
@@ -680,6 +696,7 @@ func (pt *painter) text(f *Frag) {
 			pt.textShadow(f, sh)
 		}
 	}
+	pt.highlights(f)
 	pt.decorations(f, false, nil)
 	pt.glyphs(f, c, 0, 0)
 	pt.decorations(f, true, nil)
@@ -1101,4 +1118,46 @@ func (pt *painter) alt(b *Box, x, y, w, h float32) {
 		_, th := pt.p.MeasureText(alt, st)
 		pt.p.Text(X+altIcon, Y+(h-th)/2, alt, st)
 	})
+}
+
+// Place is where an element's first box is in the document.
+type Place struct{ X, Y, W, H float32 }
+
+// Places is where each element laid out is (its first box), in one walk.
+func (pg *Page) Places() map[*dom.Node]Place {
+	out := map[*dom.Node]Place{}
+	var walk func(b *Box) bool
+	walk = func(b *Box) bool {
+		if b.Node != nil && b.Pseudo == "" && (b.Kind == Block || b.Kind == Atomic) {
+			if _, ok := out[b.Node]; !ok {
+				out[b.Node] = Place{b.X, b.Y, b.W, b.H}
+			}
+		}
+		for _, ln := range b.Lines {
+			for i := range ln.Frags {
+				f := &ln.Frags[i]
+				if n := f.Box.Node; n != nil && f.Box.Pseudo == "" {
+					if _, ok := out[n]; !ok {
+						out[n] = Place{f.X, f.Y, f.W, f.H}
+					}
+				}
+				if f.Kind == FragAtomic {
+					walk(f.Box)
+				}
+			}
+		}
+		for _, c := range b.Children {
+			if c.Kind == Block {
+				walk(c)
+			}
+			if c.Kind == Inline {
+				walkInline(c, walk)
+			}
+		}
+		return false
+	}
+	if pg.Root != nil {
+		walk(pg.Root)
+	}
+	return out
 }

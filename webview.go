@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -60,6 +61,10 @@ type WebState struct {
 	// Wake is when the page next changes by itself (an animation); zero:
 	// not until Notify's wake.
 	Wake time.Time
+	// FocusControl asks for the focus to go to the page's control with
+	// this ID (WebControls), or WebFocusView for the view; the toolkit
+	// empties it.
+	FocusControl string
 }
 
 // WebPointerAction is what a WebPointer is.
@@ -129,6 +134,15 @@ type WebOpenRequested struct {
 	NewWindow bool
 }
 
+// WebCopied reports the page copying Text (Copy, from its context menu
+// or Ctrl+C): the toolkit has put it on the clipboard.
+type WebCopied struct {
+	ID, Text string
+}
+
+func (WebCopied) isEvent()                    {}
+func (e WebCopied) withWebID(id string) Event { e.ID = id; return e }
+
 func (WebNavigated) isEvent()     {}
 func (WebTitleChanged) isEvent()  {}
 func (WebLoaded) isEvent()        {}
@@ -141,13 +155,182 @@ func (e WebLoaded) withWebID(id string) Event        { e.ID = id; return e }
 func (e WebLinkHovered) withWebID(id string) Event   { e.ID = id; return e }
 func (e WebOpenRequested) withWebID(id string) Event { e.ID = id; return e }
 
+// WebControls is a WebContent that puts the toolkit's own controls in
+// its page (a form's fields): they look and work as the app's do. The
+// toolkit places them over the page and sends their events to the
+// content instead of the app. Its methods are called on the UI thread.
+type WebControls interface {
+	WebContent
+	// Controls are the controls and where they go, in the page's
+	// coordinates (logical pixels). gen counts changes: the toolkit asks
+	// for the controls again when ControlsGen differs from the gen they
+	// came with.
+	Controls(t *Theme) (ctls []WebControl, gen uint64)
+	ControlsGen() uint64
+	// ControlsOffset is how far the page is scrolled: the controls are
+	// painted that much up and left of their places, without being asked
+	// for again.
+	ControlsOffset() (x, y float32)
+	// ControlEvent is an event from one of the controls; FocusMoved
+	// reports one taking the focus, or (ID "") the focus leaving them.
+	ControlEvent(e Event)
+	// ControlKey offers a key pressed while one of the controls (id) has
+	// the focus, before the control or the window has it; it reports
+	// whether the page used it.
+	ControlKey(id string, e WebKey) bool
+}
+
+// WebMenu is a WebControls with a context menu of its own, for a right
+// click on the page (where the pointer last was) or the Menu key: a Menu
+// whose items' Clicks go to ControlEvent. An app's own El.ContextMenu on
+// the WebView replaces it.
+type WebMenu interface {
+	WebControls
+	ContextMenu(t *Theme) *El
+}
+
+// WebControl is a control in a page, and its place: X, Y, W and H in
+// logical pixels in the page.
+type WebControl struct {
+	El         *El
+	X, Y, W, H float32
+}
+
+// WebFocusView, as WebState.FocusControl, asks for the focus to go to the
+// view itself (from one of its controls).
+const WebFocusView = "\x00view"
+
 // WebView shows content, a web page, filling the element (give it a size,
 // or Grow it). It takes the focus when clicked. Its events (WebNavigated,
 // WebTitleChanged…) carry id.
 func WebView(t *Theme, id string, content WebContent) *El {
 	e := box(false, nil).ID(id).Focusable().Clip().MinW(Px(0)).MinH(Px(0))
-	e.web = content
+	e.web, e.theme = content, t
+	if m, ok := content.(WebMenu); ok {
+		e.ContextMenu(func() *El { return m.ContextMenu(t) })
+	}
 	return e.widget("web-view")
+}
+
+// syncWebControls makes a WebView's controls its children.
+func (n *node) syncWebControls(e *El, wc WebControls) {
+	t := e.theme
+	if t == nil {
+		t = &LightTheme
+	}
+	ctls, gen := wc.Controls(t)
+	n.webGen = gen
+	kids := make([]*El, 0, len(ctls))
+	for _, c := range ctls {
+		if c.El == nil {
+			continue
+		}
+		c.El.webPlace = &[4]float32{c.X, c.Y, c.W, c.H}
+		kids = append(kids, c.El)
+	}
+	e.kids = kids
+}
+
+// noteWebControls maps the IDs in each WebView's controls to the view,
+// for routing their events.
+func (w *Window) noteWebControls() {
+	clear(w.webCtls)
+	var visit func(n *node)
+	visit = func(n *node) {
+		if _, ok := n.el.web.(WebControls); ok {
+			if w.webCtls == nil {
+				w.webCtls = map[string]*node{}
+			}
+			view := n
+			var mark func(k *node)
+			mark = func(k *node) {
+				if k.el.id != "" {
+					w.webCtls[k.el.id] = view
+				}
+				for _, kk := range k.kids {
+					mark(kk)
+				}
+				if k.pop != nil {
+					mark(k.pop)
+				}
+			}
+			for _, k := range n.kids {
+				mark(k)
+			}
+			if n.pop != nil {
+				mark(n.pop) // its context menu
+			}
+			return
+		}
+		for _, k := range n.kids {
+			visit(k)
+		}
+		if n.pop != nil {
+			visit(n.pop)
+		}
+	}
+	if w.tree != nil {
+		visit(w.tree)
+	}
+}
+
+// webControlEvent passes an event from a WebView's control to its
+// content; it reports whether it was one.
+func (w *Window) webControlEvent(e Event) bool {
+	if len(w.webCtls) == 0 {
+		return false
+	}
+	v := reflect.ValueOf(e)
+	if v.Kind() != reflect.Struct {
+		return false
+	}
+	f := v.FieldByName("ID")
+	if !f.IsValid() || f.Kind() != reflect.String {
+		return false
+	}
+	n := w.webCtls[f.String()]
+	if n == nil {
+		return false
+	}
+	if wc, ok := n.el.web.(WebControls); ok {
+		wc.ControlEvent(e)
+		w.dirty = true
+	}
+	return true
+}
+
+// webFocusLeaving tells a page whose control had the focus that it left
+// its controls (FocusMoved with no ID); the move to one of its controls
+// reaches it as the FocusMoved event.
+func (w *Window) webFocusLeaving(old, n *node) {
+	if old == nil || old.el.id == "" || len(w.webCtls) == 0 {
+		return
+	}
+	v := w.webCtls[old.el.id]
+	if v == nil || n != nil && n.el.id != "" && w.webCtls[n.el.id] == v {
+		return
+	}
+	if wc, ok := v.el.web.(WebControls); ok {
+		wc.ControlEvent(FocusMoved{})
+	}
+}
+
+// webControlKey offers a key to the page whose control has the focus.
+func (w *Window) webControlKey(k Key, text string, mods Mods, pressed, repeat bool) bool {
+	f := w.focus
+	if f == nil || f.el.id == "" || len(w.webCtls) == 0 {
+		return false
+	}
+	n := w.webCtls[f.el.id]
+	if n == nil {
+		return false
+	}
+	wc, ok := n.el.web.(WebControls)
+	if !ok || !wc.ControlKey(f.el.id, WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}) {
+		return false
+	}
+	w.dirty = true
+	return true
 }
 
 // webState is a WebView node's: its content, the size it was given, and
@@ -190,6 +373,9 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 	ws.content.Update(&ws.state)
 	if c.win != nil {
 		for _, e := range ws.state.Effects {
+			if cp, ok := e.(WebCopied); ok && c.win.app != nil {
+				c.win.app.SetClipboard(cp.Text)
+			}
 			if n.el.id != "" {
 				c.win.emit(e.withWebID(n.el.id))
 			}
@@ -202,6 +388,15 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 		}
 	}
 	ws.state.Effects = ws.state.Effects[:0]
+	if id := ws.state.FocusControl; id != "" && c.win != nil {
+		ws.state.FocusControl = ""
+		if id == WebFocusView {
+			c.win.setFocus(n)
+		} else {
+			c.win.focusTo, c.win.focusPending = id, true
+		}
+		c.wantFrame = true // to carry it out
+	}
 
 	l.PushClip(render.Clip{Rect: padBox, Radius: max(0, max(n.style.Radius[0], n.style.Radius[1])-n.style.BorderWidth) * c.scale})
 	defer l.PopClip()
@@ -212,6 +407,10 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 	ws.content.Paint(p)
 	if p.animate {
 		c.wantFrame = true
+	}
+	// Painting places the page's controls: they may have moved.
+	if wc, ok := ws.content.(WebControls); ok && wc.ControlsGen() != n.webGen && c.win != nil {
+		c.win.treeDirty, c.win.dirty = true, true
 	}
 }
 
@@ -235,6 +434,12 @@ func (w *Window) webPress(n *node, b MouseButton) {
 	}
 	ws.over = true
 	ws.content.Pointer(w.webPointer(n, WebPress, b, false))
+	if b == ButtonRight && w.openContext(n, true) {
+		// The page saw the press (and where); the menu has the release.
+		ws.content.Pointer(w.webPointer(n, WebRelease, b, false))
+		w.dirty = true
+		return
+	}
 	w.drag = dragState{kind: dragWeb, node: n, button: b}
 	w.dirty = true
 }

@@ -24,6 +24,7 @@ type textEdit struct {
 	caret, anchor int
 	multiline     bool
 	readOnly      bool
+	masked        bool // a password: shown as dots, not copied
 	// A code editor's: tabs kept, Tab indents (by indent, or as the text
 	// does), new lines keep the indent; tabWidth columns a tab.
 	code     bool
@@ -276,6 +277,13 @@ func (e *textEdit) line(k int) *text.Line {
 func (e *textEdit) dispLine(k int) string {
 	start := e.lineStartOf(k)
 	end := e.lineEnd(start)
+	if e.masked {
+		n := end - start
+		if e.caret >= start && e.caret <= end {
+			n += len(e.preedit)
+		}
+		return strings.Repeat("•", n)
+	}
 	if len(e.preedit) > 0 && e.caret >= start && e.caret <= end {
 		return string(e.text[start:e.caret]) + string(e.preedit) + string(e.text[e.caret:end])
 	}
@@ -915,9 +923,12 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 			e.selectAll()
 			return keyHandled
 		case 'c', 'C':
+			if e.masked {
+				return keyHandled
+			}
 			return keyCopy
 		case 'x', 'X':
-			if e.hasSelection() {
+			if e.hasSelection() && !e.masked {
 				return keyCut
 			}
 			return keyHandled

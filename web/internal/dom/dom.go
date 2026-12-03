@@ -485,6 +485,48 @@ func (n *Node) SetState(s State, on bool) {
 	}
 }
 
+// SetStateReach sets or clears state s as SetState does, but marks for
+// restyling only the styles the change can reach (style.StateReach): the
+// element's own (self), its descendants' (desc), its later siblings' and
+// theirs (sib), its ancestors' (up: :focus-within), or every element's
+// (all).
+func (n *Node) SetStateReach(s State, on, self, desc, sib, up, all bool) {
+	old := n.State
+	if on {
+		n.State |= s
+	} else {
+		n.State &^= s
+	}
+	if n.State == old {
+		return
+	}
+	switch {
+	case all:
+		if r := n.doc; r != nil && r.Root != nil {
+			r.Root.MarkStyle(true)
+		}
+	default:
+		if self || desc {
+			n.MarkStyle(desc)
+		}
+		if sib {
+			for x := n.Next; x != nil; x = x.Next {
+				if x.Type == ElementNode {
+					x.MarkStyle(true)
+				}
+			}
+		}
+		if up {
+			for p := n.Parent; p != nil && p.Type == ElementNode; p = p.Parent {
+				p.MarkStyle(false)
+			}
+		}
+	}
+	if d := n.doc; d != nil {
+		d.Version++
+	}
+}
+
 // SetData sets a text or comment node's text.
 func (n *Node) SetData(s string) {
 	if n.Data == s {

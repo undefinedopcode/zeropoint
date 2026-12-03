@@ -243,3 +243,17 @@ func (e *El) EdgeFade(px float32, c Color) *El {
 
 // Placeholder is shown, dimmed, while a TextInput is empty.
 func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
+
+// Masked makes a TextInput a password field: its text shows as dots, and
+// can't be copied or cut.
+func (e *El) Masked() *El { e.masked = true; return e }
+
+// Bare drops a text field's own box: no background, border, padding,
+// rounding or focus ring, for a field drawn inside a box of something
+// else's (a web page's styled input).
+func (e *El) Bare() *El {
+	e.style.Background, e.style.BorderWidth, e.style.Padding, e.style.Radius = Transparent, 0, Edges{}, [4]float32{}
+	e.style.Shadows = nil
+	e.hover, e.focus = nil, nil
+	return e
+}

@@ -854,3 +854,6 @@ func decoOf(td style.TextDecoration, size float32) Deco {
 	return Deco{Underline: td.Underline, Overline: td.Overline, LineThrough: td.LineThrough,
 		Color: td.Color, Style: td.Style, Thickness: th}
 }
+
+// FontFamily is the family list text in style s is drawn in.
+func FontFamily(s *style.Style) string { return fontStyle(s.Font).Family }

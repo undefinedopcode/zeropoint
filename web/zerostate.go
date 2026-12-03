@@ -1,0 +1,307 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/html/atom"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Interactive state: what the pointer is over (:hover), pressing
+// (:active), and what has the focus (:focus, :focus-visible). Changes
+// restyle only the elements the page's rules can reach, and when only
+// paint changes, the laid-out page takes the new styles as it is.
+
+// setState sets or clears s on n, marking what it reaches to restyle.
+func (z *Zero) setState(n *dom.Node, s dom.State, on bool) {
+	if z.cur == nil || n == nil {
+		return
+	}
+	self, desc, sib, all, up := z.cur.styler.StateReach(n, s)
+	n.SetStateReach(s, on, self, desc, sib, up, all)
+}
+
+// setChain sets s on n and its ancestors, clearing it from those of old
+// that aren't among them.
+func (z *Zero) setChain(old, n *dom.Node, s dom.State) {
+	in := map[*dom.Node]bool{}
+	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		in[x] = true
+	}
+	for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		if !in[x] {
+			z.setState(x, s, false)
+		}
+	}
+	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		z.setState(x, s, true)
+	}
+}
+
+// element is the element a hit node is (or is in).
+func element(n *dom.Node) *dom.Node {
+	for n != nil && n.Type != dom.ElementNode {
+		n = n.Parent
+	}
+	return n
+}
+
+// hoverAt moves :hover to what's at (x, y), and the cursor with it.
+func (z *Zero) hoverAt(x, y float32, leave bool) {
+	var n *dom.Node
+	var b *layout.Box
+	if !leave && z.page != nil && z.cur != nil {
+		n, b = z.page.Hit(x, y, z.scrollY)
+		n = element(n)
+	}
+	if n != z.hoverEl {
+		z.setChain(z.hoverEl, n, dom.Hover)
+		z.hoverEl = n
+		z.restyled()
+	}
+	c := zp.CursorDefault
+	if n != nil {
+		c = cursorOf(style.Of(n), b)
+	}
+	z.mu.Lock()
+	z.cursor = c
+	z.mu.Unlock()
+}
+
+// cursorOf is the cursor CSS asks for over box b.
+func cursorOf(c *style.Computed, b *layout.Box) zp.Cursor {
+	if c == nil {
+		return zp.CursorDefault
+	}
+	switch c.Cursor {
+	case "pointer":
+		return zp.CursorPointer
+	case "text", "vertical-text":
+		return zp.CursorText
+	case "move", "grab", "grabbing", "all-scroll":
+		return zp.CursorMove
+	case "col-resize", "ew-resize", "e-resize", "w-resize":
+		return zp.CursorResizeCol
+	case "row-resize", "ns-resize", "n-resize", "s-resize":
+		return zp.CursorResizeRow
+	case "nwse-resize", "nw-resize", "se-resize":
+		return zp.CursorResizeNWSE
+	case "nesw-resize", "ne-resize", "sw-resize":
+		return zp.CursorResizeNESW
+	case "", "auto":
+		if b != nil && b.Kind == layout.Text {
+			return zp.CursorText
+		}
+	}
+	return zp.CursorDefault
+}
+
+// restyled asks for a frame after a state change.
+func (z *Zero) restyled() {
+	z.mu.Lock()
+	wake := z.wake
+	z.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// focusable says whether n takes the focus, and its tabindex (whether
+// Tab reaches it: an index below 0 doesn't).
+func focusable(n *dom.Node) (ok bool, index int) {
+	if n == nil || n.Type != dom.ElementNode {
+		return false, 0
+	}
+	if n.HasAttr("tabindex") {
+		v := n.Attr("tabindex")
+		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return !n.HasAttr("disabled"), i
+		}
+	}
+	switch n.Atom {
+	case atom.A, atom.Area:
+		return n.HasAttr("href"), 0
+	case atom.Input:
+		if strings.EqualFold(n.Attr("type"), "hidden") {
+			return false, 0
+		}
+		return !n.HasAttr("disabled"), 0
+	case atom.Select, atom.Textarea, atom.Button:
+		return !n.HasAttr("disabled"), 0
+	case atom.Summary:
+		return true, 0
+	}
+	if n.HasAttr("contenteditable") && !strings.EqualFold(n.Attr("contenteditable"), "false") {
+		return true, 0
+	}
+	return false, 0
+}
+
+// focusIn is the focusable element n is (or is in), or nil.
+func focusIn(n *dom.Node) *dom.Node {
+	for x := element(n); x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		if ok, _ := focusable(x); ok {
+			return x
+		}
+	}
+	return nil
+}
+
+// setFocus moves the focus to n (nil: none); visible says the focus
+// ring shows (the keyboard moved it, or it's a text field).
+func (z *Zero) setFocus(n *dom.Node, visible bool) {
+	if n != nil && (n.Is(atom.Textarea) || (n.Is(atom.Input) && textual(n.Attr("type")))) {
+		visible = true
+	}
+	if n == z.focusEl {
+		if n != nil && visible != (n.State&dom.FocusVisible != 0) {
+			z.setState(n, dom.FocusVisible, visible)
+			z.restyled()
+		}
+		return
+	}
+	if old := z.focusEl; old != nil {
+		z.setState(old, dom.Focus, false)
+		z.setState(old, dom.FocusVisible, false)
+	}
+	z.focusEl = n
+	if n != nil {
+		z.setState(n, dom.Focus, true)
+		z.setState(n, dom.FocusVisible, visible)
+	}
+	z.restyled()
+}
+
+// textual says whether an input type is typed into.
+func textual(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "", "text", "search", "url", "tel", "email", "password", "number":
+		return true
+	}
+	return false
+}
+
+// tabOrder is the elements Tab visits, in order: positive tabindexes
+// first (in order of index, then document), then the rest in document
+// order. Only those laid out (with a box) count.
+func (z *Zero) tabOrder() []*dom.Node {
+	if z.cur == nil || z.page == nil {
+		return nil
+	}
+	type ent struct {
+		n   *dom.Node
+		idx int
+	}
+	var pos, zero []ent
+	places := z.page.Places()
+	z.cur.dom.Root.Walk(func(x *dom.Node) bool {
+		if x.Type != dom.ElementNode {
+			return true
+		}
+		if c := style.Of(x); c != nil && c.Display.Kind == style.DisplayNone {
+			return false
+		}
+		ok, i := focusable(x)
+		if !ok || i < 0 {
+			return true
+		}
+		if c := style.Of(x); c == nil || c.Visibility != "visible" && c.Visibility != "" {
+			return true
+		}
+		if _, laid := places[x]; !laid {
+			return true
+		}
+		if i > 0 {
+			pos = append(pos, ent{x, i})
+		} else {
+			zero = append(zero, ent{x, 0})
+		}
+		return true
+	})
+	// Stable by index.
+	for i := 1; i < len(pos); i++ {
+		for j := i; j > 0 && pos[j].idx < pos[j-1].idx; j-- {
+			pos[j], pos[j-1] = pos[j-1], pos[j]
+		}
+	}
+	out := make([]*dom.Node, 0, len(pos)+len(zero))
+	for _, e := range append(pos, zero...) {
+		out = append(out, e.n)
+	}
+	return out
+}
+
+// tab moves the focus to the next (or previous) element in tab order;
+// it reports false when it would leave the page (past either end).
+func (z *Zero) tab(back bool) bool {
+	order := z.tabOrder()
+	if len(order) == 0 {
+		return false
+	}
+	at := -1
+	for i, n := range order {
+		if n == z.focusEl {
+			at = i
+		}
+	}
+	switch {
+	case at < 0 && back:
+		at = len(order) - 1
+	case at < 0:
+		at = 0
+	case back:
+		at--
+	default:
+		at++
+	}
+	if at < 0 || at >= len(order) {
+		z.setFocus(nil, false)
+		return false
+	}
+	z.setFocus(order[at], true)
+	z.reveal(order[at])
+	if f := z.fieldAt(order[at]); f != nil && z.page.Controls[f.n] != 0 {
+		z.form.focusReq = f.id
+	}
+	return true
+}
+
+// reveal scrolls the page so n is in view.
+func (z *Zero) reveal(n *dom.Node) {
+	if z.page == nil {
+		return
+	}
+	p, ok := z.page.Places()[n]
+	if !ok {
+		return
+	}
+	top, h := p.Y, p.H
+	switch {
+	case top < z.scrollY:
+		z.scrollTo(top - 20)
+	case top+h > z.scrollY+z.laidH:
+		z.scrollTo(top + h - z.laidH + 20)
+	}
+}
+
+// restyle brings the laid-out page up to date with state changes: it
+// reports whether that was enough (or nothing changed), false when the
+// page needs laying out again.
+func (z *Zero) restyle(d *zeroDoc) bool {
+	if d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
+		return true
+	}
+	st := d.styler
+	st.Track, st.Changes = true, st.Changes[:0]
+	st.Compute(d.dom)
+	st.Track = false
+	ok := z.page.Restyle(st.Changes)
+	clear(st.Changes)
+	st.Changes = st.Changes[:0]
+	return ok
+}

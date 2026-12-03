@@ -1,0 +1,822 @@
+package web
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"math"
+	"mime/multipart"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"golang.org/x/net/html/atom"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Forms. A page's form controls are zeropoint's own controls (a
+// TextInput, Checkbox, Select…) placed where the page lays them out, so
+// they look and work as the app's do; one the page styled itself (its
+// own background or border) keeps the page's box, with a bare field in
+// it. What the user types and ticks is kept here, by field, and a form is
+// submitted as a browser does: GET with the fields in the query, or POST
+// as urlencoded, multipart or plain text.
+
+type fieldKind uint8
+
+const (
+	fieldText fieldKind = iota
+	fieldPassword
+	fieldTextArea
+	fieldCheck
+	fieldRadio
+	fieldSelect
+	fieldSubmit
+	fieldReset
+	fieldButton
+	fieldHidden
+	fieldRange
+	fieldColor
+	fieldFile
+)
+
+// zfield is a form control as the page has it.
+type zfield struct {
+	n    *dom.Node
+	form *dom.Node // the form it belongs to, or nil
+	kind fieldKind
+	id   string // its control's
+	name string
+	// value is the page's value (a text field's initial text, a check
+	// box's value when ticked); label a button's text.
+	value, label, placeholder string
+	checked                   bool
+	options                   []zp.Option
+	selected                  string // the value of the option selected first
+	disabled, readOnly        bool
+	multiple                  bool            // a <select> choosing any number
+	rows                      int             // a <select>'s: more than 1 for a list box
+	chosen                    map[string]bool // a multiple <select>'s options selected first
+	lo, hi, step              float64
+	image                     bool // an <input type=image>
+}
+
+// zvalue is a field's value as the user has left it.
+type zvalue struct {
+	text    string
+	checked bool
+	choice  string
+	chosen  map[string]bool // a multiple <select>'s
+	num     float64
+	color   zp.Color
+}
+
+// zform is a document's fields and their values.
+type zform struct {
+	doc    *zeroDoc
+	fields []*zfield
+	byNode map[*dom.Node]*zfield
+	byID   map[string]*zfield
+	vals   map[*zfield]*zvalue
+	// gen counts changes to the controls (values, places); built is the
+	// places they were last built at.
+	gen       uint64
+	built     map[*dom.Node]layout.Placed
+	colorOpen *zfield
+	focused   *zfield // whose control has the focus
+	focusReq  string  // a control to give the focus to (WebState.FocusControl)
+}
+
+var formInstances atomic.Uint64
+
+// parseForm finds the document's form controls, in document order.
+func parseForm(d *zeroDoc) *zform {
+	inst := formInstances.Add(1)
+	f := &zform{doc: d, byNode: map[*dom.Node]*zfield{}, byID: map[string]*zfield{}, vals: map[*zfield]*zvalue{}}
+	forms := map[string]*dom.Node{}
+	d.dom.Root.Walk(func(n *dom.Node) bool {
+		if n.Is(atom.Form) && n.ID() != "" {
+			forms[n.ID()] = n
+		}
+		return true
+	})
+	d.dom.Root.Walk(func(n *dom.Node) bool {
+		if n.Type != dom.ElementNode {
+			return true
+		}
+		var fl *zfield
+		switch n.Atom {
+		case atom.Input:
+			fl = inputField(n)
+		case atom.Button:
+			fl = &zfield{kind: fieldSubmit, value: n.Attr("value")}
+			switch strings.ToLower(n.Attr("type")) {
+			case "reset":
+				fl.kind = fieldReset
+			case "button":
+				fl.kind = fieldButton
+			}
+		case atom.Textarea:
+			fl = &zfield{kind: fieldTextArea, value: strings.TrimPrefix(n.TextContent(), "\n"), placeholder: n.Attr("placeholder")}
+		case atom.Select:
+			fl = &zfield{kind: fieldSelect, multiple: n.HasAttr("multiple"), rows: layout.ListRows(n), chosen: map[string]bool{}}
+			first := ""
+			n.Walk(func(o *dom.Node) bool {
+				if !o.Is(atom.Option) {
+					return true
+				}
+				label := strings.Join(strings.Fields(o.TextContent()), " ")
+				if l := o.Attr("label"); l != "" {
+					label = l
+				}
+				value := label
+				if o.HasAttr("value") {
+					value = o.Attr("value")
+				}
+				if len(fl.options) == 0 {
+					first = value
+				}
+				if o.HasAttr("selected") {
+					if fl.selected == "" {
+						fl.selected = value
+					}
+					fl.chosen[value] = true
+				}
+				fl.options = append(fl.options, zp.Option{Value: value, Label: label})
+				return false
+			})
+			if fl.selected == "" && fl.rows == 1 {
+				fl.selected = first // a drop-down always has one
+			}
+		default:
+			return true
+		}
+		fl.n, fl.name = n, n.Attr("name")
+		fl.disabled, fl.readOnly = n.HasAttr("disabled"), n.HasAttr("readonly")
+		for a := n.Parent; a != nil && a.Type == dom.ElementNode; a = a.Parent {
+			if a.Is(atom.Form) && fl.form == nil {
+				fl.form = a
+			}
+			if a.Is(atom.Fieldset) && a.HasAttr("disabled") {
+				fl.disabled = true
+			}
+		}
+		if id := n.Attr("form"); id != "" {
+			fl.form = forms[id]
+		}
+		fl.id = fmt.Sprintf("\x00zero-field\x00%d\x00%d", inst, len(f.fields))
+		f.byNode[n], f.byID[fl.id] = fl, fl
+		f.fields = append(f.fields, fl)
+		return n.Atom != atom.Button && n.Atom != atom.Select
+	})
+	return f
+}
+
+func inputField(n *dom.Node) *zfield {
+	f := &zfield{kind: fieldText, value: n.Attr("value"), placeholder: n.Attr("placeholder")}
+	switch t := strings.ToLower(strings.TrimSpace(n.Attr("type"))); t {
+	case "password":
+		f.kind = fieldPassword
+	case "checkbox":
+		f.kind = fieldCheck
+	case "radio":
+		f.kind = fieldRadio
+	case "submit", "image":
+		f.kind, f.label, f.image = fieldSubmit, f.value, t == "image"
+		if f.label == "" && !n.HasAttr("value") {
+			f.label = "Submit"
+		}
+	case "reset":
+		f.kind, f.label = fieldReset, f.value
+		if !n.HasAttr("value") {
+			f.label = "Reset"
+		}
+	case "button":
+		f.kind, f.label = fieldButton, f.value
+	case "file":
+		f.kind, f.label = fieldFile, "Choose File"
+	case "hidden":
+		f.kind = fieldHidden
+	case "range":
+		f.kind = fieldRange
+		f.lo, f.hi, f.step = num(n.Attr("min"), 0), num(n.Attr("max"), 100), num(n.Attr("step"), 1)
+		if f.hi < f.lo {
+			f.hi = f.lo
+		}
+	case "color":
+		f.kind = fieldColor
+		if f.value == "" {
+			f.value = "#000000"
+		}
+	}
+	if f.kind == fieldCheck || f.kind == fieldRadio {
+		f.checked = n.HasAttr("checked")
+		if !n.HasAttr("value") {
+			f.value = "on"
+		}
+	}
+	return f
+}
+
+func num(s string, def float64) float64 {
+	if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		return v
+	}
+	return def
+}
+
+// fresh is a field's value as the page sets it.
+func (f *zfield) fresh() *zvalue {
+	v := &zvalue{text: f.value, checked: f.checked, choice: f.selected}
+	if f.multiple {
+		v.chosen = maps.Clone(f.chosen)
+	}
+	switch f.kind {
+	case fieldRange:
+		def := f.lo + (f.hi-f.lo)/2 // the default is halfway
+		v.num = max(f.lo, min(f.hi, num(f.value, def)))
+	case fieldColor:
+		if c, ok := zp.ParseHex(f.value); ok {
+			v.color = c
+		}
+	}
+	return v
+}
+
+// value is field f's value.
+func (fm *zform) value(f *zfield) *zvalue {
+	v, ok := fm.vals[f]
+	if !ok {
+		v = f.fresh()
+		fm.vals[f] = v
+	}
+	return v
+}
+
+// pick picks a radio button, unpicking the others of its group.
+func (fm *zform) pick(f *zfield) {
+	for _, o := range fm.fields {
+		if o.kind == fieldRadio && o.form == f.form && o.name == f.name && (f.name != "" || o == f) {
+			fm.value(o).checked = o == f
+		}
+	}
+}
+
+// reset puts form's fields back as the page has them.
+func (fm *zform) reset(form *dom.Node) {
+	for _, f := range fm.fields {
+		if f.form == form {
+			delete(fm.vals, f)
+		}
+	}
+}
+
+// formPost is a form's POST: its body and content type, and the page it
+// came from.
+type formPost struct {
+	body  []byte
+	ctype string
+	from  *url.URL
+}
+
+// submission is where submitting f's form goes, with submitter (nil:
+// none, Enter in a field) the button that did it; post is nil for a GET.
+func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
+	form := f.form
+	if form == nil {
+		return nil, nil, false
+	}
+	if submitter == nil {
+		// Enter in a field submits as if by the form's first button.
+		for _, o := range fm.fields {
+			if o.form == form && o.kind == fieldSubmit && !o.disabled {
+				submitter = o
+				break
+			}
+		}
+	}
+	formAttr := func(name string) string {
+		if submitter != nil && submitter.n.HasAttr("form"+name) {
+			return submitter.n.Attr("form" + name)
+		}
+		return form.Attr(name)
+	}
+	var names, values []string
+	add := func(n, v string) { names, values = append(names, n), append(values, v) }
+	for _, o := range fm.fields {
+		if o.form != form || o.disabled || o.name == "" && !(o == submitter && o.image) {
+			continue
+		}
+		v := fm.value(o)
+		switch o.kind {
+		case fieldText, fieldPassword:
+			add(o.name, v.text)
+		case fieldTextArea:
+			add(o.name, strings.ReplaceAll(strings.ReplaceAll(v.text, "\r\n", "\n"), "\n", "\r\n"))
+		case fieldHidden:
+			add(o.name, o.value)
+		case fieldCheck, fieldRadio:
+			if v.checked {
+				add(o.name, o.value)
+			}
+		case fieldSelect:
+			switch {
+			case o.multiple:
+				for _, p := range o.options {
+					if v.chosen[p.Value] {
+						add(o.name, p.Value)
+					}
+				}
+			case slices.ContainsFunc(o.options, func(p zp.Option) bool { return p.Value == v.choice }):
+				add(o.name, v.choice)
+			}
+		case fieldRange:
+			add(o.name, strconv.FormatFloat(v.num, 'f', -1, 64))
+		case fieldColor:
+			add(o.name, strings.ToLower(v.color.Hex()))
+		case fieldFile:
+			add(o.name, "")
+		case fieldSubmit:
+			if o != submitter {
+				continue
+			}
+			if o.image {
+				prefix := ""
+				if o.name != "" {
+					prefix = o.name + "."
+				}
+				add(prefix+"x", "0")
+				add(prefix+"y", "0")
+			} else {
+				add(o.name, o.value)
+			}
+		}
+	}
+	base := fm.doc.base
+	if base == nil {
+		base = fm.doc.url
+	}
+	target := base
+	if action := strings.TrimSpace(formAttr("action")); action != "" {
+		u, err := base.Parse(action)
+		if err != nil {
+			return nil, nil, false
+		}
+		target = u
+	}
+	if target == nil || strings.EqualFold(target.Scheme, "javascript") {
+		return nil, nil, false
+	}
+	u := *target
+	u.Fragment = ""
+	if !strings.EqualFold(strings.TrimSpace(formAttr("method")), "post") {
+		u.RawQuery = urlEncode(names, values)
+		return &u, nil, true
+	}
+	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.url}
+	switch strings.ToLower(strings.TrimSpace(formAttr("enctype"))) {
+	case "multipart/form-data":
+		var body bytes.Buffer
+		w := multipart.NewWriter(&body)
+		for k, n := range names {
+			w.WriteField(n, values[k])
+		}
+		w.Close()
+		p.body, p.ctype = body.Bytes(), w.FormDataContentType()
+	case "text/plain":
+		var sb strings.Builder
+		for k, n := range names {
+			sb.WriteString(n + "=" + values[k] + "\r\n")
+		}
+		p.body, p.ctype = []byte(sb.String()), "text/plain"
+	default:
+		p.body = []byte(urlEncode(names, values))
+	}
+	return &u, p, true
+}
+
+// urlEncode encodes fields in order (url.Values would sort them).
+func urlEncode(names, values []string) string {
+	var sb strings.Builder
+	for k, n := range names {
+		if k > 0 {
+			sb.WriteByte('&')
+		}
+		sb.WriteString(url.QueryEscape(n) + "=" + url.QueryEscape(values[k]))
+	}
+	return sb.String()
+}
+
+// ---------------------------------------------------------- controls --
+
+// controlModes says which elements the page leaves to the controls, and
+// how much of each.
+func (fm *zform) controlModes(pg *layout.Page) {
+	pg.Controls = map[*dom.Node]layout.ControlMode{}
+	for _, f := range fm.fields {
+		c := style.Of(f.n)
+		if c == nil {
+			continue
+		}
+		styled := c.AuthorBox || c.Appearance == "none"
+		switch f.kind {
+		case fieldHidden:
+		case fieldSubmit, fieldReset, fieldButton:
+			// A <button> is the page's (it has content); an input button
+			// the page didn't style is a Button.
+			if f.n.Is(atom.Input) && !styled && !f.image {
+				pg.Controls[f.n] = layout.ControlBox
+			}
+		case fieldText, fieldPassword, fieldTextArea:
+			if styled {
+				pg.Controls[f.n] = layout.ControlContent
+			} else {
+				pg.Controls[f.n] = layout.ControlBox
+			}
+		default:
+			pg.Controls[f.n] = layout.ControlBox
+		}
+	}
+}
+
+// moved notes where painting placed the controls; it reports whether
+// they need building again.
+func (fm *zform) moved(placed map[*dom.Node]layout.Placed) bool {
+	if len(placed) != len(fm.built) {
+		return true
+	}
+	for n, p := range placed {
+		b, ok := fm.built[n]
+		if !ok || math.Abs(float64(b.X-p.X)) > 0.25 || math.Abs(float64(b.Y-p.Y)) > 0.25 ||
+			math.Abs(float64(b.W-p.W)) > 0.25 || math.Abs(float64(b.H-p.H)) > 0.25 || b.Clip != p.Clip {
+			return true
+		}
+	}
+	return false
+}
+
+// controls are the fields' controls, where painting last placed them.
+func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
+	fm.built = map[*dom.Node]layout.Placed{}
+	var out []zp.WebControl
+	for _, f := range fm.fields {
+		p, ok := pg.Placed[f.n]
+		if !ok {
+			continue
+		}
+		fm.built[f.n] = p
+		// Wholly clipped away: nothing to show.
+		if p.X >= p.Clip[0]+p.Clip[2] || p.X+p.W <= p.Clip[0] || p.Y >= p.Clip[1]+p.Clip[3] || p.Y+p.H <= p.Clip[1] {
+			if fm.focused != f {
+				continue
+			}
+		}
+		mode := pg.Controls[f.n]
+		x, y, w, h := p.X, p.Y, p.W, p.H
+		if mode == layout.ControlContent {
+			x, y, w, h = p.CX, p.CY, p.CW, p.CH
+		}
+		if el := fm.control(t, f, mode); el != nil {
+			out = append(out, zp.WebControl{El: el, X: x, Y: y, W: w, H: h})
+		}
+	}
+	return out
+}
+
+// control is a field's control.
+func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El {
+	v := fm.value(f)
+	var e *zp.El
+	switch f.kind {
+	case fieldText, fieldPassword, fieldTextArea:
+		if f.kind == fieldTextArea {
+			e = zp.TextArea(t, f.id, v.text)
+		} else {
+			e = zp.TextInput(t, f.id, v.text)
+		}
+		if f.kind == fieldPassword {
+			e.Masked()
+		}
+		if f.placeholder != "" {
+			e.Placeholder(f.placeholder)
+		}
+		e.ReadOnly(f.readOnly || f.disabled)
+		if mode == layout.ControlContent {
+			// In the page's own box, in its font.
+			e.Bare()
+			if c := style.Of(f.n); c != nil {
+				e.Fg(zp.Color(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size)
+			}
+		}
+	case fieldCheck:
+		e = centred(zp.Checkbox(t, f.id, "", v.checked))
+	case fieldRadio:
+		val := ""
+		if v.checked {
+			val = "on"
+		}
+		e = centred(zp.RadioGroup(t, f.id, []zp.Option{{Value: "on"}}, val))
+	case fieldSelect:
+		if f.rows == 1 && !f.multiple {
+			// Compact: the page sized it for a browser's.
+			e = zp.Select(t, f.id, f.options, v.choice).Padding(0, 4).Gap(2)
+			break
+		}
+		// A list box.
+		rows := make([]*zp.El, len(f.options))
+		for i, o := range f.options {
+			rows[i] = zp.Row(zp.Text(o.Label)).Key(o.Value).Padding(0, 4)
+			if f.multiple && v.chosen[o.Value] {
+				rows[i].Bg(t.Accent.WithAlpha(0.22))
+			}
+		}
+		sel := v.choice
+		if f.multiple {
+			sel = ""
+		}
+		e = zp.ListView(t, f.id, sel, rows...).Bg(t.Sunken()).Border(1, t.Border)
+	case fieldSubmit, fieldReset, fieldButton:
+		e = zp.Button(t, f.id, f.label)
+	case fieldFile:
+		e = zp.Button(t, f.id, f.label).Dim(0.5)
+	case fieldRange:
+		e = zp.Slider(t, f.id, v.num, f.lo, f.hi, f.step)
+	case fieldColor:
+		e = zp.ColorWell(t, f.id, v.color, fm.colorOpen == f)
+	default:
+		return nil
+	}
+	if f.disabled {
+		e.Dim(0.5)
+	}
+	return e
+}
+
+// centred puts a control at its own size in the middle of its place.
+func centred(e *zp.El) *zp.El {
+	return zp.Row(e).Justify(zp.Center).Align(zp.Center)
+}
+
+// event handles an event from a field's control; it reports whether the
+// controls need building again.
+func (z *Zero) fieldEvent(e zp.Event) {
+	fm := z.form
+	if fm == nil {
+		return
+	}
+	var id string
+	switch e := e.(type) {
+	case zp.FocusMoved:
+		f := fm.byID[e.ID]
+		fm.focused = f
+		if f != nil {
+			z.setFocus(f.n, true)
+		} else if z.focusEl != nil && fm.byNode[z.focusEl] != nil {
+			z.setFocus(nil, false)
+		}
+		return
+	case zp.TextChanged:
+		id = e.ID
+	case zp.Submit:
+		id = e.ID
+	case zp.Toggled:
+		id = e.ID
+	case zp.Selected:
+		id = e.ID
+	case zp.ValueChanged:
+		id = e.ID
+	case zp.Click:
+		id = e.ID
+	case zp.ColorChanged:
+		id = e.ID
+	case zp.Dismiss:
+		id = e.ID
+	}
+	f := fm.byID[id]
+	if f == nil || f.disabled {
+		return
+	}
+	v := fm.value(f)
+	switch e := e.(type) {
+	case zp.TextChanged:
+		if !f.readOnly {
+			v.text = e.Text
+		}
+		return // the field has it already
+	case zp.Submit:
+		if f.kind != fieldTextArea {
+			z.submit(f, nil)
+		}
+		return
+	case zp.Toggled:
+		v.checked = e.On
+	case zp.Selected:
+		switch {
+		case f.kind == fieldRadio:
+			fm.pick(f)
+		case f.multiple:
+			v.chosen[e.Value] = !v.chosen[e.Value]
+		default:
+			v.choice = e.Value
+		}
+	case zp.ValueChanged:
+		v.num = e.Value
+	case zp.ColorChanged:
+		v.color = e.Color
+	case zp.Dismiss:
+		fm.colorOpen = nil
+	case zp.Click:
+		switch f.kind {
+		case fieldColor:
+			if fm.colorOpen == f {
+				fm.colorOpen = nil
+			} else {
+				fm.colorOpen = f
+			}
+		case fieldSubmit:
+			z.submit(f, f)
+			return
+		case fieldReset:
+			fm.reset(f.form)
+		}
+	}
+	fm.gen++
+	z.restyled()
+}
+
+// submit submits f's form, by submitter (nil: Enter in a field).
+func (z *Zero) submit(f, submitter *zfield) {
+	u, post, ok := z.form.submission(f, submitter)
+	if !ok {
+		return
+	}
+	link := u.String()
+	z.mu.Lock()
+	if e, ok := z.hist.Current(); ok {
+		e.ScrollY = z.scrollY
+	}
+	z.hist.Push(link)
+	z.mu.Unlock()
+	z.load(u, "", false, post)
+}
+
+// pageClick handles a click on the page that a control doesn't take: a
+// <button> or a button the page styled, a <label>.
+func (z *Zero) pageClick(n *dom.Node) bool {
+	fm := z.form
+	if fm == nil {
+		return false
+	}
+	for x := element(n); x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		if f := fm.byNode[x]; f != nil && !f.disabled {
+			switch f.kind {
+			case fieldSubmit:
+				z.submit(f, f)
+				return true
+			case fieldReset:
+				fm.reset(f.form)
+				fm.gen++
+				z.restyled()
+				return true
+			}
+			return false
+		}
+		if x.Is(atom.Label) {
+			return z.labelClick(x)
+		}
+	}
+	return false
+}
+
+// labelClick acts on the control a label is for: ticks it, picks it, or
+// gives it the focus.
+func (z *Zero) labelClick(l *dom.Node) bool {
+	fm := z.form
+	var f *zfield
+	if id := l.Attr("for"); id != "" {
+		f = fm.byNode[z.cur.dom.ByID(id)]
+	} else {
+		l.Walk(func(x *dom.Node) bool {
+			if f == nil {
+				f = fm.byNode[x]
+			}
+			return f == nil
+		})
+	}
+	if f == nil || f.disabled {
+		return false
+	}
+	switch f.kind {
+	case fieldCheck:
+		v := fm.value(f)
+		v.checked = !v.checked
+	case fieldRadio:
+		fm.pick(f)
+	case fieldSubmit:
+		z.submit(f, f)
+		return true
+	default:
+		fm.focusReq = f.id
+		z.restyled()
+		return true
+	}
+	fm.gen++
+	z.restyled()
+	return true
+}
+
+// fieldOf is the field whose control has id, or nil.
+func (z *Zero) fieldOf(id string) *zfield {
+	if z.form == nil {
+		return nil
+	}
+	return z.form.byID[id]
+}
+
+// --------------------------------------------- the WebControls methods --
+
+// Controls are the page's form controls (zp.WebControls).
+func (z *Zero) Controls(t *zp.Theme) ([]zp.WebControl, uint64) {
+	if z.form == nil || z.page == nil {
+		return nil, 0
+	}
+	ctls := z.form.controls(t, z.page)
+	if bar, ok := z.findBar(t); ok {
+		ctls = append(ctls, bar)
+	}
+	return ctls, z.form.gen
+}
+
+// ControlsGen counts changes to the controls.
+func (z *Zero) ControlsGen() uint64 {
+	if z.form == nil {
+		return 0
+	}
+	return z.form.gen
+}
+
+// ControlsOffset is how far the page is scrolled.
+func (z *Zero) ControlsOffset() (x, y float32) { return 0, z.scrollY }
+
+// ControlEvent handles an event from a form control.
+func (z *Zero) ControlEvent(e zp.Event) {
+	if c, ok := e.(zp.Click); ok && z.menuChosen(c) || z.findEvent(e) {
+		return
+	}
+	z.fieldEvent(e)
+}
+
+// ControlKey takes Tab from a form control, to move on in the page's
+// tab order (links and fields together).
+func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
+	if !e.Pressed {
+		return false
+	}
+	if strings.HasPrefix(id, z.menuPrefix()) { // the find bar
+		switch {
+		case e.Key == zp.KeyEscape:
+			z.closeFind()
+			return true
+		case e.Key == zp.KeyEnter && e.Mods&zp.ModShift != 0, e.Key == zp.KeyF3 && e.Mods&zp.ModShift != 0:
+			z.FindNext(true)
+			z.form.gen++
+			return true
+		case e.Key == zp.KeyF3:
+			z.FindNext(false)
+			z.form.gen++
+			return true
+		}
+		return false
+	}
+	if e.Key != zp.KeyTab || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
+		return false
+	}
+	f := z.fieldOf(id)
+	if f == nil {
+		return false
+	}
+	if z.focusEl != f.n {
+		z.setFocus(f.n, true)
+	}
+	if !z.tab(e.Mods&zp.ModShift != 0) {
+		return false
+	}
+	if z.form.focusReq == "" {
+		z.form.focusReq = zp.WebFocusView // a link: the view has the focus
+	}
+	return true
+}
+
+// fieldAt is the field n is, or nil.
+func (z *Zero) fieldAt(n *dom.Node) *zfield {
+	if z.form == nil || n == nil {
+		return nil
+	}
+	return z.form.byNode[n]
+}

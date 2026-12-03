@@ -79,7 +79,8 @@ func (w *Window) handle(e platform.Event) {
 			w.termKey(f, Key(e.Keysym), Key(e.Unshifted), e.Code, e.Text, Mods(e.Mods), e.Pressed, e.Repeat) {
 			return
 		}
-		if w.webKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) {
+		if w.webKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) ||
+			w.webControlKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) {
 			return
 		}
 		if e.Pressed {
@@ -938,6 +939,7 @@ func (w *Window) setFocus(n *node) {
 	if w.focus == n {
 		return
 	}
+	w.webFocusLeaving(w.focus, n)
 	if old := w.focus; old != nil {
 		old.focused = false
 		if ws := old.web; ws != nil {

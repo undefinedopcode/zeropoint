@@ -1,0 +1,442 @@
+package web
+
+import (
+	"strconv"
+	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+)
+
+// Selecting text with the pointer (a drag; a double click selects a word,
+// a triple click the block), copying it, finding text in the page, and
+// the page's context menu.
+
+// selState is the selection being made, and the clicks counted.
+type selState struct {
+	anchor    layout.TextRange // what the press selected (a place, a word…)
+	dragging  bool
+	clicks    int
+	lastPress time.Time
+	lastX     float32
+	lastY     float32
+}
+
+// selectPress starts a selection at (x, y).
+func (z *Zero) selectPress(x, y float32, at time.Time) {
+	s := &z.sel
+	if at.Sub(s.lastPress) < 450*time.Millisecond && abs32(x-s.lastX) < 5 && abs32(y-s.lastY) < 5 {
+		s.clicks++
+	} else {
+		s.clicks = 1
+	}
+	s.lastPress, s.lastX, s.lastY = at, x, y
+	if z.page == nil {
+		return
+	}
+	p, ok := z.page.TextAt(x, y, z.scrollY)
+	if !ok {
+		z.setSelection(layout.TextRange{})
+		return
+	}
+	r := layout.TextRange{From: p, To: p}
+	switch {
+	case s.clicks == 2:
+		r = z.page.WordAt(p)
+	case s.clicks >= 3:
+		r = z.page.BlockAt(p)
+	}
+	s.anchor, s.dragging = r, true
+	z.setSelection(r)
+}
+
+// selectDrag extends the selection to (x, y), scrolling when it's past
+// the view's top or bottom.
+func (z *Zero) selectDrag(x, y float32) {
+	s := &z.sel
+	if !s.dragging || z.page == nil {
+		return
+	}
+	switch {
+	case y < 0:
+		z.scrollTo(z.scrollY + max(y, -40))
+	case y > z.laidH:
+		z.scrollTo(z.scrollY + min(y-z.laidH, 40))
+	}
+	p, ok := z.page.TextAt(x, max(0, min(y, z.laidH-1)), z.scrollY)
+	if !ok {
+		return
+	}
+	a := s.anchor
+	var r layout.TextRange
+	switch {
+	case p.Before(a.From):
+		r = layout.TextRange{From: p, To: a.To}
+		if s.clicks == 2 {
+			r.From = z.page.WordAt(p).From
+		}
+	default:
+		r = layout.TextRange{From: a.From, To: p}
+		if s.clicks == 2 {
+			r.To = z.page.WordAt(p).To
+		}
+	}
+	z.setSelection(r)
+}
+
+// setSelection selects r (empty: nothing).
+func (z *Zero) setSelection(r layout.TextRange) {
+	if z.page == nil || z.page.Selected == r {
+		return
+	}
+	z.page.Selected = r
+	z.restyled()
+}
+
+// SelectedText is the text selected in the page ("" for none).
+func (z *Zero) SelectedText() string {
+	if z.page == nil || z.page.Selected.Empty() {
+		return ""
+	}
+	return z.page.Text(z.page.Selected)
+}
+
+// SelectAll selects all the page's text.
+func (z *Zero) SelectAll() {
+	if z.page != nil {
+		z.setSelection(z.page.All())
+	}
+}
+
+// copySelection copies the selected text, if any.
+func (z *Zero) copySelection() bool {
+	t := z.SelectedText()
+	if t == "" {
+		return false
+	}
+	z.copyText(t)
+	return true
+}
+
+// copyText puts t on the clipboard (the toolkit does, for WebCopied).
+func (z *Zero) copyText(t string) {
+	z.mu.Lock()
+	z.effects = append(z.effects, zp.WebCopied{Text: t})
+	z.mu.Unlock()
+	z.restyled()
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// ------------------------------------------------------------- find --
+
+// Find marks where query is in the page (ignoring case) and scrolls to
+// the first match at or after what's in view; it reports how many there
+// are. An empty query clears the marks.
+func (z *Zero) Find(query string) int {
+	z.findQ = query
+	z.findMarks()
+	if z.page == nil || len(z.page.Marks) == 0 {
+		return 0
+	}
+	z.page.Current = 0
+	for i, m := range z.page.Marks {
+		if y, ok := z.page.PosTop(m.From); ok && y >= z.scrollY {
+			z.page.Current = i
+			break
+		}
+	}
+	z.revealMark()
+	return len(z.page.Marks)
+}
+
+// FindNext moves to the next match (or, back, the one before), round
+// from the end; it reports which it is (from 0) and how many there are.
+func (z *Zero) FindNext(back bool) (current, count int) {
+	if z.page == nil || len(z.page.Marks) == 0 {
+		return -1, 0
+	}
+	n := len(z.page.Marks)
+	if back {
+		z.page.Current = (z.page.Current - 1 + n) % n
+	} else {
+		z.page.Current = (z.page.Current + 1) % n
+	}
+	z.revealMark()
+	return z.page.Current, n
+}
+
+// findMarks marks the query's matches in the page laid out now.
+func (z *Zero) findMarks() {
+	if z.page == nil {
+		return
+	}
+	z.page.Marks, z.page.Current = nil, -1
+	if z.findQ != "" {
+		z.page.Marks = z.page.Find(z.findQ)
+	}
+	z.restyled()
+}
+
+// revealMark scrolls the current match into view, and selects it.
+func (z *Zero) revealMark() {
+	pg := z.page
+	if pg.Current < 0 || pg.Current >= len(pg.Marks) {
+		return
+	}
+	if y, ok := pg.PosTop(pg.Marks[pg.Current].From); ok && (y < z.scrollY || y > z.scrollY+z.laidH-40) {
+		z.scrollTo(y - z.laidH/3)
+	}
+	z.restyled()
+}
+
+// ----------------------------------------------------- context menu --
+
+// Menu item IDs (each made the page's own by the form's instance).
+const (
+	menuOpenLink    = "open-link"
+	menuOpenNew     = "open-link-new"
+	menuCopyLink    = "copy-link"
+	menuCopy        = "copy"
+	menuSelectAll   = "select-all"
+	menuBack        = "back"
+	menuForward     = "forward"
+	menuReload      = "reload"
+	menuCopyAddress = "copy-address"
+)
+
+// ContextMenu is the page's menu where the pointer last was: for a link,
+// the selection, or the page (zp.WebMenu).
+func (z *Zero) ContextMenu(t *zp.Theme) *zp.El {
+	id := func(s string) string { return z.menuPrefix() + s }
+	link := z.linkAt(z.px, z.py)
+	z.menuLink = link
+	var items []*zp.El
+	if link != "" {
+		items = append(items, zp.MenuItem(t, id(menuOpenLink), "Open Link", ""),
+			zp.MenuItem(t, id(menuOpenNew), "Open Link in New Window", ""),
+			zp.MenuItem(t, id(menuCopyLink), "Copy Link", ""))
+	}
+	if z.SelectedText() != "" {
+		if len(items) > 0 {
+			items = append(items, zp.MenuSeparator(t))
+		}
+		items = append(items, zp.MenuItem(t, id(menuCopy), "Copy", "Ctrl+C"))
+	}
+	if len(items) > 0 {
+		items = append(items, zp.MenuSeparator(t))
+	}
+	z.mu.Lock()
+	back, fwd := z.hist.CanBack(), z.hist.CanForward()
+	z.mu.Unlock()
+	if back {
+		items = append(items, zp.MenuItem(t, id(menuBack), "Back", "Alt+Left"))
+	}
+	if fwd {
+		items = append(items, zp.MenuItem(t, id(menuForward), "Forward", "Alt+Right"))
+	}
+	items = append(items, zp.MenuItem(t, id(menuReload), "Reload", ""),
+		zp.MenuItem(t, id(menuSelectAll), "Select All", "Ctrl+A"),
+		zp.MenuItem(t, id(menuCopyAddress), "Copy Page Address", ""))
+	return zp.Menu(t, items...)
+}
+
+// menuPrefix makes the menu's IDs this page's.
+func (z *Zero) menuPrefix() string {
+	if z.menuID == "" {
+		z.menuID = "\x00zero-menu\x00" + strconv.FormatUint(formInstances.Add(1), 10) + "\x00"
+	}
+	return z.menuID
+}
+
+// menuChosen acts on a context menu item; it reports whether c was one.
+func (z *Zero) menuChosen(c zp.Click) bool {
+	p := z.menuPrefix()
+	if len(c.ID) <= len(p) || c.ID[:len(p)] != p {
+		return false
+	}
+	switch c.ID[len(p):] {
+	case menuOpenLink:
+		if z.menuLink != "" {
+			z.follow(z.menuLink, false)
+		}
+	case menuOpenNew:
+		if z.menuLink != "" {
+			z.follow(z.menuLink, true)
+		}
+	case menuCopyLink:
+		if z.menuLink != "" {
+			z.copyText(z.menuLink)
+		}
+	case menuCopy:
+		z.copySelection()
+	case menuSelectAll:
+		z.SelectAll()
+	case menuBack:
+		z.Back()
+	case menuForward:
+		z.Forward()
+	case menuReload:
+		z.Reload()
+	case menuCopyAddress:
+		z.mu.Lock()
+		e, ok := z.hist.Current()
+		z.mu.Unlock()
+		if ok {
+			z.copyText(e.URL)
+		}
+	}
+	return true
+}
+
+// ------------------------------------------------------- status pill --
+
+// paintStatus shows the link under the pointer at the view's bottom
+// left, as browsers do.
+func (z *Zero) paintStatus(p *zp.Painter) {
+	z.mu.Lock()
+	link, t := z.hover, z.uiTheme
+	z.mu.Unlock()
+	if link == "" {
+		return
+	}
+	w, h := p.Size()
+	bg, fg, border := zp.RGB(246, 246, 246), zp.RGB(40, 40, 40), zp.RGB(200, 200, 200)
+	size := float32(12)
+	if t != nil {
+		bg, fg, border, size = t.Surface, t.Text, t.Border, t.FontSize-1
+	}
+	st := zp.TextStyle{Color: fg, Size: size}
+	if t != nil {
+		st.Font = t.Font
+	}
+	tw, th := p.MeasureText(link, st)
+	pw := min(tw+16, w*0.6)
+	ph := th + 6
+	y := h - ph - 2
+	x := float32(2)
+	if z.px < pw+20 && z.py > y-20 {
+		x = w - pw - 2 // out from under the pointer
+	}
+	p.Box(x, y, pw, ph, zp.BoxStyle{Fill: bg, Border: border, BorderWidth: 1, Radius: [4]float32{5, 5, 5, 5}})
+	p.Clip(x+8, y, pw-16, ph, 0, func() { p.Text(x+8, y+3, link, st) })
+}
+
+// ---------------------------------------------------------- find bar --
+
+// The engine's own find bar (Ctrl+F): a field, the count, previous and
+// next, and close, at the view's top right, made of the toolkit's
+// controls as the page's form fields are.
+
+const (
+	findField = "find"
+	findPrev  = "find-prev"
+	findNext  = "find-next"
+	findClose = "find-close"
+)
+
+// openFind shows the find bar, its field taking the focus.
+func (z *Zero) openFind() {
+	if z.form == nil {
+		return
+	}
+	z.finding = true
+	z.form.gen++
+	z.form.focusReq = z.menuPrefix() + findField
+	z.restyled()
+}
+
+// closeFind hides the find bar and its marks, the view taking the focus.
+func (z *Zero) closeFind() {
+	if !z.finding {
+		return
+	}
+	z.finding = false
+	z.Find("")
+	if z.form != nil {
+		z.form.gen++
+		z.form.focusReq = zp.WebFocusView
+	}
+	z.restyled()
+}
+
+// findBar is the find bar's control, where it goes in the page.
+func (z *Zero) findBar(t *zp.Theme) (zp.WebControl, bool) {
+	if !z.finding || z.page == nil {
+		return zp.WebControl{}, false
+	}
+	id := func(s string) string { return z.menuPrefix() + s }
+	count := ""
+	if z.findQ != "" {
+		switch n := len(z.page.Marks); {
+		case n == 0:
+			count = "No matches"
+		default:
+			count = strconv.Itoa(z.page.Current+1) + " of " + strconv.Itoa(n)
+		}
+	}
+	bar := zp.Row(
+		zp.TextInput(t, id(findField), z.findQ).Placeholder("Find in page").Grow(1).W(zp.Px(0)),
+		zp.Text(count).Fg(t.TextDim).Size(t.FontSize-1).W(zp.Px(78)).NoWrap(),
+		zp.IconButton(t, id(findPrev), zp.IconChevronUp).Tooltip("Previous"),
+		zp.IconButton(t, id(findNext), zp.IconChevronDown).Tooltip("Next"),
+		zp.IconButton(t, id(findClose), zp.IconClose).Tooltip("Close"),
+	).Gap(4).Align(zp.Center).Padding(6).Bg(t.Surface).Border(1, t.Border).Radius(8).
+		Shadow(zp.Shadow{Y: 2, Blur: 10, Color: zp.Hex("#000000").WithAlpha(0.25)})
+	w := min(400, z.laidW-16)
+	return zp.WebControl{El: bar, X: z.laidW - w - 8, Y: z.scrollY + 8, W: w, H: 44}, true
+}
+
+// findEvent handles the find bar's events; it reports whether e was one.
+func (z *Zero) findEvent(e zp.Event) bool {
+	p := z.menuPrefix()
+	switch e := e.(type) {
+	case zp.TextChanged:
+		if e.ID == p+findField {
+			z.Find(e.Text)
+			z.form.gen++
+			return true
+		}
+	case zp.Submit:
+		if e.ID == p+findField {
+			z.FindNext(false)
+			z.form.gen++
+			return true
+		}
+	case zp.Click:
+		switch e.ID {
+		case p + findPrev:
+			z.FindNext(true)
+		case p + findNext:
+			z.FindNext(false)
+		case p + findClose:
+			z.closeFind()
+		default:
+			return false
+		}
+		z.form.gen++
+		return true
+	}
+	return false
+}
+
+// ShowFind opens the find bar (as Ctrl+F does), finding query in it.
+func (z *Zero) ShowFind(query string) {
+	z.openFind()
+	if z.form != nil && query != "" {
+		z.Find(query)
+	}
+}
+
+// Marks are the matches Find found, in the page laid out now.
+func (z *Zero) Marks() int {
+	if z.page == nil {
+		return 0
+	}
+	return len(z.page.Marks)
+}

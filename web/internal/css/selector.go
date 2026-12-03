@@ -1167,3 +1167,31 @@ func namespaceName(url string) string {
 	}
 	return "\x00other"
 }
+
+// MatchesAssumingState says whether e matches the compound with its
+// interactive-state pseudo-classes (:hover, :active, :focus,
+// :focus-visible, :focus-within) taken as matching: whether a change of
+// e's state could make it match.
+func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
+	if cp.Tag != "" && !strings.EqualFold(e.Tag, cp.Tag) {
+		return false
+	}
+	if cp.NS != "" && cp.NS != elementNS(e) {
+		return false
+	}
+	for i := range cp.Simple {
+		s := &cp.Simple[i]
+		if s.Kind == SelPseudo {
+			switch s.Name {
+			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring":
+				continue
+			case "is", "where", "matches", "-webkit-any", "not", "has":
+				continue // may hold state: assume it can match
+			}
+		}
+		if !s.matches(e, nil) {
+			return false
+		}
+	}
+	return true
+}

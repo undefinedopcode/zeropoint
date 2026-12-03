@@ -75,6 +75,19 @@ type Styler struct {
 	stale bool
 	// Restyled counts elements styled, for tests of invalidation.
 	Restyled int
+	// Track keeps the elements restyled (when they had a style before) in
+	// Changes, for the engine to work out what to lay out or paint again.
+	Track   bool
+	Changes []Change
+
+	reach    *reachInfo
+	reachFor int // the rule count reach was worked out for
+}
+
+// Change is an element restyled: its computed style before and after.
+type Change struct {
+	Node     *dom.Node
+	Old, New *Computed
 }
 
 // FontFaceRule is an @font-face rule, with its sheet's address for its
@@ -315,6 +328,7 @@ type entry struct {
 	spec   css.Specificity
 	order  int
 	base   *url.URL
+	state  bool // from a rule that asks for interactive state (:hover…)
 }
 
 func (st *Styler) rank(origin Origin, important bool) int {
@@ -373,7 +387,8 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 			for i := range r.decls {
 				d := &r.decls[i]
 				out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important),
-					layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: r.order, base: r.base})
+					layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: r.order, base: r.base,
+					state: r.sel.UsesState()})
 			}
 		}
 	}
@@ -438,6 +453,9 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		c := st.computeElement(n, parent, parentEl)
 		if old == nil || !reflect.DeepEqual(old.Inherited, c.Inherited) || old.Display != c.Display {
 			changed = true
+		}
+		if st.Track && old != nil {
+			st.Changes = append(st.Changes, Change{n, old, c})
 		}
 		n.Style = c
 		old = c
@@ -625,6 +643,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 		for _, l := range ls {
 			set(l.name, l.value, e)
+			if e.origin != UA && !e.state && !s.AuthorBox && boxProp(l.name) {
+				s.AuthorBox = true
+			}
 		}
 	}
 
@@ -993,4 +1014,11 @@ func envValue(name string) ([]css.Token, bool) {
 func usedDark(scheme string, prefersDark bool) bool {
 	f := strings.Fields(scheme)
 	return slices.Contains(f, "dark") && (prefersDark || !slices.Contains(f, "light"))
+}
+
+// boxProp says whether a longhand styles a control's box (AuthorBox).
+func boxProp(name string) bool {
+	return strings.HasPrefix(name, "background") || strings.HasPrefix(name, "border-") &&
+		!strings.HasPrefix(name, "border-collapse") && !strings.HasPrefix(name, "border-spacing") ||
+		name == "appearance"
 }

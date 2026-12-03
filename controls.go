@@ -742,6 +742,9 @@ func (n *node) syncControl(e *El) {
 	if e.table != nil && e.role == roleScroll {
 		n.syncTable(e)
 	}
+	if wc, ok := e.web.(WebControls); ok {
+		n.syncWebControls(e, wc)
+	}
 	if e.hoverCard != nil || n.hcEl != nil {
 		n.syncHoverCard(e)
 	}

@@ -182,8 +182,12 @@ type Reset struct {
 	Transition []css.Token
 	Animation  []css.Token
 
-	UserSelect        string
-	Appearance        string
+	UserSelect string
+	Appearance string
+	// AuthorBox says the page styled the element's box itself: a
+	// background, border or appearance of its own (not just on :hover
+	// and the like). A form control the page styled keeps its look.
+	AuthorBox         bool
 	Resize            string
 	ContentVisibility string
 	ContainerType     string

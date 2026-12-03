@@ -57,6 +57,9 @@ func main() {
 	scrollPx := flag.Float64("scroll-px", 40, "pixels per wheel step (every 16ms) for -scroll")
 	click := flag.String("click", "", "before capturing, click at X,Y in the view (logical pixels)")
 	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
+	find := flag.String("find", "", "before capturing, find this text in the page (zero)")
+	hover := flag.String("hover", "", "before capturing, move the pointer to X,Y in the view")
+	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
 	flag.Parse()
 	darkFlag = *dark
 	if *cpuProfile != "" {
@@ -134,11 +137,15 @@ func main() {
 				}
 			case <-captureAt:
 				captureAt = nil
-				if *scroll > 0 || *click != "" || *typing != "" {
+				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll {
 					go func() {
 						if *click != "" || *typing != "" {
 							interact(app, page, *click, *typing)
 							time.Sleep(*settle * 3)
+						}
+						if *find != "" || *hover != "" || *selectAll {
+							look(app, page, *find, *hover, *selectAll)
+							time.Sleep(*settle)
 						}
 						if *scroll > 0 {
 							scrollBench(app, page, *scroll, float32(*scrollPx))
