@@ -135,3 +135,52 @@ func TestAnchorsAndLinks(t *testing.T) {
 		t.Fatalf("clicked copy: clipboard %q", got)
 	}
 }
+
+func TestSelectAcross(t *testing.T) {
+	th := DarkTheme
+	doc := Col(
+		RichText(&th, "", Span{Text: "First paragraph."}).ID("a"),
+		RichText(&th, "", Span{Text: "Second "}, Span{Text: "one", Bold: true}, Span{Text: "."}).ID("b"),
+		Button(&th, "btn", "Copy"),
+		RichText(&th, "", Span{Text: "Third."}).ID("c"),
+	).Gap(20).SelectableText()
+	h := newHarness(t, Col(doc).Padding(10).W(Px(300)))
+	a, b, c := h.node("a"), h.node("b"), h.node("c")
+	caret := func(n *node, i int) (float32, float32) {
+		l := n.rich.block.Lines[0]
+		return (n.rich.x + l.CaretX(i)) / h.w.scale, (n.rich.y + n.rich.block.LineHeight/2) / h.w.scale
+	}
+	// From "paragraph." in the first to "Second" in the second.
+	h.at(caret(a, 6))
+	h.press()
+	h.at(caret(b, 6))
+	h.release()
+	h.frame()
+	if got := h.w.selectedText(); got != "paragraph.\nSecond" {
+		t.Fatalf("dragged across: %q", got)
+	}
+	h.key(Key('c'), "c", ModCtrl)
+	if got, _ := h.w.app.sys.Clipboard(false); got != "paragraph.\nSecond" {
+		t.Fatalf("Ctrl+C: %q", got)
+	}
+	// Backwards, from the third, starting in the gap above it, to the second's middle.
+	gx, gy := caret(c, 0)
+	h.at(gx, gy-c.rich.block.LineHeight/h.w.scale)
+	h.press()
+	h.at(caret(b, 7))
+	h.release()
+	if got := h.w.selectedText(); got != "one." { // the gap is the end of the text above it
+		t.Fatalf("dragged up from the gap: %q", got)
+	}
+	// A control in it still clicks, and clears the selection.
+	h.click(h.node("btn"))
+	var clicked bool
+	for _, e := range h.events() {
+		if c, ok := e.(Click); ok && c.ID == "btn" {
+			clicked = true
+		}
+	}
+	if !clicked || h.w.selectedText() != "" {
+		t.Fatalf("clicked the button: clicked %v, selection %q", clicked, h.w.selectedText())
+	}
+}

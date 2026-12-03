@@ -329,17 +329,41 @@ func (w *Window) scrollToAnchor(name string) bool {
 	return true
 }
 
-// Selecting a RichText's text: a press and drag over it selects (from
-// rune selA to selB, either way round), Ctrl+C copies it, and it's the
-// primary selection; a press elsewhere clears it.
+// Selecting text: a press and drag over a RichText selects its text;
+// inside a SelectableText element the selection runs on through the
+// RichTexts after it (or before), in the document's order. Ctrl+C
+// copies it, it's the primary selection, and a press elsewhere clears
+// it.
+
+// SelectableText makes e a document whose RichTexts select as one text:
+// a drag that starts in one, or between them, runs on through the
+// others, and copying joins their parts with newlines. (Alone, a
+// RichText selects within itself.)
+func (e *El) SelectableText() *El { e.selScope = true; return e }
+
+// textSel is the text selection: the RichTexts it can run through, in
+// order, and where it started.
+type textSel struct {
+	nodes  []*node
+	anchor selPoint
+}
+
+// selPoint is a place in a selection's text: a node (its index in
+// nodes) and a caret index in its text.
+type selPoint struct{ k, i int }
+
+func (a selPoint) before(b selPoint) bool { return a.k < b.k || a.k == b.k && a.i < b.i }
 
 // richRuneAt is the caret index in n's text nearest the physical point
 // (x, y): before the first rune above it, after the last below.
 func (n *node) richRuneAt(x, y float32) int {
-	b := n.rich.block
-	if b == nil || len(b.Lines) == 0 {
+	if n.rich == nil || n.rich.block == nil || len(n.rich.block.Lines) == 0 {
+		if y >= n.abs.Y+n.abs.H/2 {
+			return len([]rune(n.el.text))
+		}
 		return 0
 	}
+	b := n.rich.block
 	i := int(math.Floor(float64((y - n.rich.y) / b.LineHeight)))
 	if i < 0 {
 		return 0
@@ -348,6 +372,53 @@ func (n *node) richRuneAt(x, y float32) int {
 		return len([]rune(n.el.text))
 	}
 	return b.Starts[i] + b.Lines[i].RuneAt(x-n.rich.x)
+}
+
+// point is the place in the selection's text nearest the physical point
+// (x, y): in the RichText under it, else at the end of the last one
+// above it (or the start of the first, above them all).
+func (s *textSel) point(x, y float32) selPoint {
+	for k, n := range s.nodes {
+		if r := n.abs; x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
+			return selPoint{k, n.richRuneAt(x, y)}
+		}
+	}
+	at := selPoint{0, 0}
+	for k, n := range s.nodes {
+		r := n.abs
+		if y < r.Y || y < r.Y+r.H && x < r.X {
+			break // it's before this one
+		}
+		at = selPoint{k, len([]rune(n.el.text))}
+	}
+	return at
+}
+
+// extend selects from the anchor to p, each RichText's part of it in
+// its selA and selB.
+func (w *Window) extend(p selPoint) {
+	s := w.tsel
+	lo, hi := s.anchor, p
+	if hi.before(lo) {
+		lo, hi = hi, lo
+	}
+	for k, n := range s.nodes {
+		if n.rich == nil {
+			n.rich = &richState{hover: -1}
+		}
+		a, b := 0, 0
+		if k >= lo.k && k <= hi.k {
+			b = len([]rune(n.el.text))
+			if k == lo.k {
+				a = lo.i
+			}
+			if k == hi.k {
+				b = hi.i
+			}
+		}
+		n.rich.selA, n.rich.selB = a, b
+	}
+	w.dirty = true
 }
 
 // richSelection is n's selection, in order, and whether it has one.
@@ -369,46 +440,100 @@ func (n *node) richSelected() string {
 	return string(r[min(a, len(r)):min(b, len(r))])
 }
 
-// richPress starts selecting in t, a RichText, if the press isn't on a
-// link; it reports whether it did.
-func (w *Window) richPress(t *node) bool {
-	if t.el.rich == nil || t.rich == nil || t.rich.block == nil {
-		return false
+// selectedText is the selection's text: its RichTexts' parts, a newline
+// between each.
+func (w *Window) selectedText() string {
+	if w.tsel == nil {
+		return ""
 	}
+	var parts []string
+	for _, n := range w.tsel.nodes {
+		if s := n.richSelected(); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// selectPress starts selecting text on a press: in the RichText under the
+// pointer (unless on a link), or in a SelectableText between its
+// RichTexts (unless on a control). It reports whether it did.
+func (w *Window) selectPress() bool {
 	sc := w.scale
 	px, py := w.ptrX*sc, w.ptrY*sc
-	if t.richLinkAt(px, py) >= 0 {
+	var rich, scope *node
+	for i := len(w.hoverPath) - 1; i >= 0; i-- {
+		n := w.hoverPath[i]
+		switch {
+		case n.el.rich != nil && rich == nil && scope == nil:
+			if n.richLinkAt(px, py) >= 0 {
+				return false
+			}
+			rich = n
+		case n.el.selScope:
+			scope = n
+		case rich == nil && scope == nil && interactive(n):
+			return false // a control's press
+		}
+		if scope != nil {
+			break
+		}
+	}
+	if rich == nil && scope == nil {
 		return false
 	}
 	w.clearRichSel()
-	i := t.richRuneAt(px, py)
-	t.rich.selA, t.rich.selB = i, i
-	w.richSel = t
-	w.drag = dragState{kind: dragRich, node: t}
-	w.dirty = true
+	s := &textSel{}
+	if scope != nil {
+		scope.walk(func(n *node) bool {
+			if n.el.rich != nil {
+				s.nodes = append(s.nodes, n)
+			}
+			return true
+		})
+	} else {
+		s.nodes = []*node{rich}
+	}
+	if len(s.nodes) == 0 {
+		return false
+	}
+	w.tsel = s
+	s.anchor = s.point(px, py)
+	w.extend(s.anchor)
+	w.drag = dragState{kind: dragRich, node: s.nodes[s.anchor.k]}
 	return true
 }
 
-// clearRichSel clears the RichText selection, if there is one.
-func (w *Window) clearRichSel() {
-	if n := w.richSel; n != nil && n.rich != nil {
-		n.rich.selA, n.rich.selB = 0, 0
-		w.dirty = true
+// selectDrag extends the selection to the pointer.
+func (w *Window) selectDrag(px, py float32) {
+	if w.tsel != nil {
+		w.extend(w.tsel.point(px, py))
 	}
-	w.richSel = nil
 }
 
-// richCopy copies the RichText selection on Ctrl+C; it reports whether
-// it did.
+// clearRichSel clears the text selection, if there is one.
+func (w *Window) clearRichSel() {
+	if s := w.tsel; s != nil {
+		for _, n := range s.nodes {
+			if n.rich != nil {
+				n.rich.selA, n.rich.selB = 0, 0
+			}
+		}
+		w.dirty = true
+	}
+	w.tsel = nil
+}
+
+// richCopy copies the text selection on Ctrl+C; it reports whether it
+// did.
 func (w *Window) richCopy(k Key, mods Mods) bool {
-	n := w.richSel
-	if n == nil || mods&ModCtrl == 0 || mods&ModAlt != 0 || (k != Key('c') && k != Key('C')) {
+	if w.tsel == nil || mods&ModCtrl == 0 || mods&ModAlt != 0 || (k != Key('c') && k != Key('C')) {
 		return false
 	}
 	if f := w.focus; f != nil && f.el.role == roleInput && f.edit.hasSelection() {
 		return false // the field's own
 	}
-	if s := n.richSelected(); s != "" {
+	if s := w.selectedText(); s != "" {
 		w.app.sys.SetClipboard(s, false)
 		return true
 	}

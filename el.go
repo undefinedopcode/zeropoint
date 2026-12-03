@@ -90,6 +90,7 @@ type El struct {
 	anchor         string     // Anchor's name
 	linkURL        string     // LinkURL's
 	copyText       string     // CopyOnClick's
+	selScope       bool       // SelectableText
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	hoverCard      func() *El // HoverCard
 	table          *tableSpec // a DataTable, its body, or a row

@@ -72,7 +72,7 @@ func View(t *zp.Theme, id, src string, o Options) *zp.El {
 	b := &builder{t: t, id: id, o: o, src: []byte(src), slugs: map[string]int{}}
 	col := zp.Col().Gap(14).Align(zp.Stretch).Shrink(0)
 	b.blocks(col, parse(b.src))
-	return col.ID(id).Class("markdown")
+	return col.ID(id).Class("markdown").SelectableText()
 }
 
 // builder turns a document's nodes into elements.

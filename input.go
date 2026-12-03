@@ -370,8 +370,7 @@ func (w *Window) dragMove() {
 		a.jump(max(0, min(d.startScroll+delta*sc*span/(track-length), span)))
 		w.dirty = true
 	case dragRich:
-		d.node.rich.selB = d.node.richRuneAt(px, py)
-		w.dirty = true
+		w.selectDrag(px, py)
 	case dragSelect:
 		n := d.node
 		n.edit.moveTo(n.inputIndex(px, py), true)
@@ -448,12 +447,12 @@ func (w *Window) dragEnd() bool {
 	case dragSelect:
 		return false
 	case dragRich:
-		if s := d.node.richSelected(); s != "" {
+		if s := w.selectedText(); s != "" {
 			w.primary = s
 			w.app.sys.SetClipboard(s, true)
-		} else {
-			w.richSel = nil
+			return false
 		}
+		w.clearRichSel()
 		return true // a click, if it didn't select: a link's, an ID's
 	case dragTerm:
 		w.termRelease(d)
@@ -563,16 +562,9 @@ func (w *Window) press(b uint32) {
 			}
 		}
 	}
-	if b == platform.ButtonLeft { // selecting a RichText's text, unless it's a link
-		for i := len(w.hoverPath) - 1; i >= 0; i-- {
-			if n := w.hoverPath[i]; n.el.rich != nil {
-				if w.richPress(n) {
-					w.setPressed(n)
-					return
-				}
-				break
-			}
-		}
+	if b == platform.ButtonLeft && w.selectPress() { // selecting text, unless on a link or a control
+		w.setPressed(w.drag.node)
+		return
 	}
 	t := w.target()
 	if t == nil {
