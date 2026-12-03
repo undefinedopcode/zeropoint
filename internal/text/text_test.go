@@ -426,3 +426,22 @@ func TestShapeRich(t *testing.T) {
 		t.Fatalf("two paragraphs: %d lines", len(p.Lines))
 	}
 }
+
+// Monospaced text fits the width it measures: its whole-pixel advances
+// are what the wrapper measures too (it once broke "Ctrl+Shift+Y" at its
+// own width, as a table cell sized to it).
+func TestMonospaceFitsItsWidth(t *testing.T) {
+	s := New(512, nil)
+	for _, size := range []float32{11.44, 12.32, 13, 14} {
+		st := Style{Size: size, Family: "monospace"}
+		full := s.ShapeWrap("Ctrl+Shift+Y", st, Wrap{})
+		if b := s.ShapeWrap("Ctrl+Shift+Y", st, Wrap{MaxWidth: full.Width}); len(b.Lines) != 1 {
+			t.Errorf("size %v: %d lines at its own width %v", size, len(b.Lines), full.Width)
+		}
+		runs := []Run{{End: 5, Style: st}, {End: 12, Style: Style{Size: size}}}
+		full = s.ShapeRich("Ctrl+Shift+Y", runs, Wrap{})
+		if b := s.ShapeRich("Ctrl+Shift+Y", runs, Wrap{MaxWidth: full.Width}); len(b.Lines) != 1 {
+			t.Errorf("size %v rich: %d lines at its own width %v", size, len(b.Lines), full.Width)
+		}
+	}
+}

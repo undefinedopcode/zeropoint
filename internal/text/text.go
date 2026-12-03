@@ -450,7 +450,9 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		if s.monospace(run.Face) {
 			for i, g := range out.Glyphs {
 				if g.XAdvance > 0 {
+					// Advance too: it's what the line wrapper measures.
 					out.Glyphs[i].XAdvance = max(64, (g.XAdvance+32)&^63)
+					out.Glyphs[i].Advance = out.Glyphs[i].XAdvance
 				}
 			}
 			out.RecomputeAdvance()

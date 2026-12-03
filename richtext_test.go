@@ -236,3 +236,26 @@ func TestSelectAutoscroll(t *testing.T) {
 	}
 	h.release()
 }
+
+// A table (a Grid of auto columns) narrower than its text: the long
+// cell wraps to fit, and short ones, code too, stay on one line.
+func TestGridCellsWrap(t *testing.T) {
+	th := DarkTheme
+	cell := func(id string, s Span) *El { return Row(RichText(&th, "", s).ID(id)).Padding(6, 12) }
+	long := "Shows Markdown files as their source text rather than rendered, which is handy when editing the document."
+	g := Grid([]Track{TrackAuto, TrackAuto, TrackAuto},
+		cell("key", Span{Text: "quickViewSource", Code: true}), cell("long", Span{Text: long}), cell("def", Span{Text: "false", Code: true}),
+	).ID("grid")
+	h := newHarness(t, Col(Col(g).Align(Start)).W(Px(400)))
+	for _, id := range []string{"key", "def"} {
+		if n := len(h.node(id).rich.block.Lines); n != 1 {
+			t.Errorf("%s: %d lines, want 1", id, n)
+		}
+	}
+	if n := len(h.node("long").rich.block.Lines); n < 2 {
+		t.Errorf("long: %d lines, want it wrapped", n)
+	}
+	if w := h.node("grid").abs.W / h.w.scale; w > 400 {
+		t.Errorf("grid %vpx wide in 400", w)
+	}
+}

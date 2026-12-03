@@ -456,7 +456,7 @@ func (b *builder) table(n *east.Table) *zp.El {
 		i := 0
 		for c := r.FirstChild(); c != nil; c = c.NextSibling() {
 			st := zp.Span{Bold: head}
-			cell := zp.Row(b.para(b.inlines(c, st)).NoWrap()).Padding(6, 12).Align(zp.Center)
+			cell := zp.Row(b.para(b.inlines(c, st))).Padding(6, 12).Align(zp.Center)
 			if i < cols {
 				switch n.Alignments[i] {
 				case east.AlignRight:
