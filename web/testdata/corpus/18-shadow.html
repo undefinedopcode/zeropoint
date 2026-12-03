@@ -47,16 +47,15 @@ x-hostish { border: 3px solid #f90; }
     <p class="hi">Default slot, second (highlighted).</p>
     <span slot="nowhere">Not shown: no such slot.</span>
   </x-card>
-  <x-card class="wide">
-    <template shadowrootmode="open">
+  <!-- No text before or after the template: nothing's slotted. -->
+  <x-card class="wide"><template shadowrootmode="open">
       <style>
         :host { display: block; border: 1px dashed #999; padding: 10px; }
         header { font-weight: bold; }
       </style>
       <header part="title"><slot name="title">Untitled</slot></header>
       <slot><em>Nothing slotted: the fallback.</em></slot>
-    </template>
-  </x-card>
+    </template></x-card>
   <x-card class="wide">
     <template shadowrootmode="open">
       <style>:host { display: block; padding: 10px; border: 1px solid #ccc; } div { display: flex; gap: 6px; }</style>
