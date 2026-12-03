@@ -798,7 +798,7 @@
   };
   xp._state = function (s) { this.readyState = s; this._fire("readystatechange"); };
   xp.open = function (method, url, async) {
-    if (async === false) console.warn("synchronous XMLHttpRequest is run asynchronously");
+    this._sync = async === false;
     this._method = String(method).toUpperCase();
     this._url = host.resolve(String(url));
     this._headers = new Headers();
@@ -842,6 +842,13 @@
     var b = this._method === "GET" || this._method === "HEAD" ? bodyOf(null) : bodyOf(body);
     if (b.type && !this._headers.has("content-type")) this._headers.set("content-type", b.type);
     this._fire("loadstart", true);
+    var req = { method: this._method, url: this._url, headers: this._headers._map, mode: "cors" };
+    if (this._sync) {
+      // Synchronous: the page waits for it (as in browsers).
+      var r = host.requestSync(req, b.body);
+      finish(r.error || null, r.reply, r.buf);
+      return;
+    }
     var timer = 0;
     if (this.timeout > 0) {
       timer = g.setTimeout(function () {
@@ -853,10 +860,12 @@
         self._fire("loadend", true);
       }, this.timeout);
     }
-    host.request({ method: this._method, url: this._url, headers: this._headers._map, mode: "cors" }, b.body,
-      function (err, reply, buf) {
-        if (gen !== self._gen) return;
-        if (timer) g.clearTimeout(timer);
+    host.request(req, b.body, function (err, reply, buf) {
+      if (gen !== self._gen) return;
+      if (timer) g.clearTimeout(timer);
+      finish(err, reply, buf);
+    });
+    function finish(err, reply, buf) {
         if (err) {
           self.readyState = 4;
           self._fire("readystatechange");
@@ -881,9 +890,255 @@
         self._state(4);
         self._fire("load", true);
         self._fire("loadend", true);
-      });
+    }
   };
   def(g, "XMLHttpRequest", XMLHttpRequest);
+
+  // ------------------------------------------------------------ Range --
+  // Boundaries, comparison, contents (clone, extract, delete), insertNode,
+  // surroundContents, createContextualFragment, text and rects (the
+  // rects of what it covers, approximately: elements' boxes).
+  function Range() {
+    this.startContainer = this.endContainer = document;
+    this.startOffset = this.endOffset = 0;
+  }
+  function nodeLength(n) {
+    return n.nodeType === 3 || n.nodeType === 8 || n.nodeType === 7 ? n.data.length : n.childNodes.length;
+  }
+  function indexOf(n) { var i = 0; while ((n = n.previousSibling)) i++; return i; }
+  // Where (a, ao) is against (b, bo): -1, 0, 1.
+  function comparePoints(a, ao, b, bo) {
+    if (a === b) return ao === bo ? 0 : ao < bo ? -1 : 1;
+    var pos = a.compareDocumentPosition(b);
+    if (pos & 16) { // b inside a
+      var c = b; while (c.parentNode !== a) c = c.parentNode;
+      return indexOf(c) < ao ? 1 : -1;
+    }
+    if (pos & 8) return -comparePoints(b, bo, a, ao); // a inside b
+    return pos & 4 ? -1 : 1;
+  }
+  var rp = Range.prototype;
+  Object.defineProperty(rp, "collapsed", { get: function () { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
+  Object.defineProperty(rp, "commonAncestorContainer", { get: function () {
+    var a = this.startContainer;
+    while (a && a !== this.endContainer && !(a.compareDocumentPosition(this.endContainer) & 16)) a = a.parentNode;
+    return a || document;
+  } });
+  rp.setStart = function (n, o) {
+    if (o > nodeLength(n)) throw new DOMException("offset out of range", "IndexSizeError");
+    this.startContainer = n; this.startOffset = o;
+    if (comparePoints(n, o, this.endContainer, this.endOffset) > 0 || this.endContainer === document && this.endOffset === 0) { this.endContainer = n; this.endOffset = o; }
+  };
+  rp.setEnd = function (n, o) {
+    if (o > nodeLength(n)) throw new DOMException("offset out of range", "IndexSizeError");
+    this.endContainer = n; this.endOffset = o;
+    if (comparePoints(n, o, this.startContainer, this.startOffset) < 0) { this.startContainer = n; this.startOffset = o; }
+  };
+  rp.setStartBefore = function (n) { this.setStart(n.parentNode, indexOf(n)); };
+  rp.setStartAfter = function (n) { this.setStart(n.parentNode, indexOf(n) + 1); };
+  rp.setEndBefore = function (n) { this.setEnd(n.parentNode, indexOf(n)); };
+  rp.setEndAfter = function (n) { this.setEnd(n.parentNode, indexOf(n) + 1); };
+  rp.selectNode = function (n) { var p = n.parentNode, i = indexOf(n); this.setStart(p, i); this.setEnd(p, i + 1); };
+  rp.selectNodeContents = function (n) { this.startContainer = this.endContainer = n; this.startOffset = 0; this.endOffset = nodeLength(n); };
+  rp.collapse = function (toStart) {
+    if (toStart) { this.endContainer = this.startContainer; this.endOffset = this.startOffset; }
+    else { this.startContainer = this.endContainer; this.startOffset = this.endOffset; }
+  };
+  rp.cloneRange = function () {
+    var r = new Range();
+    r.startContainer = this.startContainer; r.startOffset = this.startOffset;
+    r.endContainer = this.endContainer; r.endOffset = this.endOffset;
+    return r;
+  };
+  rp.detach = function () {};
+  rp.compareBoundaryPoints = function (how, other) {
+    // START_TO_START 0, START_TO_END 1, END_TO_END 2, END_TO_START 3
+    var a = how === 0 || how === 3 ? [this.startContainer, this.startOffset] : [this.endContainer, this.endOffset];
+    var b = how === 0 || how === 1 ? [other.startContainer, other.startOffset] : [other.endContainer, other.endOffset];
+    return comparePoints(a[0], a[1], b[0], b[1]);
+  };
+  rp.comparePoint = function (n, o) {
+    if (comparePoints(n, o, this.startContainer, this.startOffset) < 0) return -1;
+    return comparePoints(n, o, this.endContainer, this.endOffset) > 0 ? 1 : 0;
+  };
+  rp.isPointInRange = function (n, o) { return this.comparePoint(n, o) === 0; };
+  rp.intersectsNode = function (n) {
+    var p = n.parentNode; if (!p) return true;
+    var i = indexOf(n);
+    return comparePoints(p, i, this.endContainer, this.endOffset) < 0 && comparePoints(p, i + 1, this.startContainer, this.startOffset) > 0;
+  };
+  // contents does what cloneContents, extractContents and deleteContents
+  // share: the range's content as a fragment (cut, when cut), with the
+  // partly selected ends split.
+  rp._contents = function (clone, cut) {
+    var frag = document.createDocumentFragment();
+    var sc = this.startContainer, so = this.startOffset, ec = this.endContainer, eo = this.endOffset;
+    if (this.collapsed) return frag;
+    var isText = function (n) { return n.nodeType === 3 || n.nodeType === 8 || n.nodeType === 7; };
+    if (sc === ec && isText(sc)) {
+      if (clone) { var c = sc.cloneNode(false); c.data = sc.data.slice(so, eo); frag.appendChild(c); }
+      if (cut) sc.data = sc.data.slice(0, so) + sc.data.slice(eo);
+      return frag;
+    }
+    var common = this.commonAncestorContainer;
+    // The children of common the range touches, first to last.
+    var first = sc, last = ec;
+    if (sc !== common) while (first.parentNode !== common) first = first.parentNode;
+    if (ec !== common) while (last.parentNode !== common) last = last.parentNode;
+    var kids = Array.prototype.slice.call(common.childNodes);
+    var from = sc === common ? so : kids.indexOf(first), to = ec === common ? eo - 1 : kids.indexOf(last);
+    var self = this;
+    for (var i = from; i <= to; i++) {
+      var k = kids[i];
+      var partStart = sc !== common && k === first, partEnd = ec !== common && k === last;
+      if (partStart || partEnd) {
+        var sub = new Range();
+        if (partStart) sub.setStart(sc, so); else sub.setStart(k, 0);
+        if (partEnd) sub.setEnd(ec, eo); else sub.setEnd(k, nodeLength(k));
+        var inner = sub._contents(clone, cut);
+        if (clone) {
+          if (isText(k)) frag.appendChild(inner);
+          else { var shell = k.cloneNode(false); shell.appendChild(inner); frag.appendChild(shell); }
+        }
+      } else if (cut && clone) frag.appendChild(k);
+      else if (clone) frag.appendChild(k.cloneNode(true));
+      else if (cut) common.removeChild(k);
+    }
+    if (cut) {
+      // Collapse to where the start was, at common's level when the start
+      // node went.
+      if (sc === common || sc.parentNode) self.collapse(true);
+      else { self.setStart(common, from); self.collapse(true); }
+    }
+    return frag;
+  };
+  rp.cloneContents = function () { return this._contents(true, false); };
+  rp.extractContents = function () { return this._contents(true, true); };
+  rp.deleteContents = function () { this._contents(false, true); };
+  rp.insertNode = function (n) {
+    var sc = this.startContainer, so = this.startOffset, parent, before;
+    if (sc.nodeType === 3) {
+      parent = sc.parentNode;
+      var rest = document.createTextNode(sc.data.slice(so));
+      sc.data = sc.data.slice(0, so);
+      parent.insertBefore(rest, sc.nextSibling);
+      before = rest;
+    } else { parent = sc; before = sc.childNodes[so] || null; }
+    var count = n.nodeType === 11 ? n.childNodes.length : 1;
+    parent.insertBefore(n, before);
+    if (this.collapsed) this.setEnd(parent, (before ? indexOf(before) : parent.childNodes.length));
+    else if (sc !== parent) this.setEnd(this.endContainer, this.endOffset);
+    void count;
+  };
+  rp.surroundContents = function (n) {
+    var frag = this.extractContents();
+    while (n.firstChild) n.removeChild(n.firstChild);
+    this.insertNode(n);
+    n.appendChild(frag);
+    this.selectNode(n);
+  };
+  rp.createContextualFragment = function (html) {
+    var t = document.createElement("template");
+    t.innerHTML = String(html);
+    var frag = document.createDocumentFragment();
+    var c = t.content;
+    while (c.firstChild) frag.appendChild(c.firstChild);
+    // Scripts in it run when it's inserted, as they do from this.
+    return frag;
+  };
+  rp.toString = function () {
+    var sc = this.startContainer, ec = this.endContainer;
+    if (sc === ec && sc.nodeType === 3) return sc.data.slice(this.startOffset, this.endOffset);
+    var f = this.cloneContents();
+    return f.textContent || "";
+  };
+  // The boxes it covers: the elements in it, or the element its text is in.
+  rp.getClientRects = function () {
+    var out = [], sc = this.startContainer, ec = this.endContainer;
+    var el = function (n) { return n.nodeType === 1 ? n : n.parentElement; };
+    if (sc === ec && sc.nodeType === 3) { var p = el(sc); if (p) out.push(p.getBoundingClientRect()); return out; }
+    if (sc === ec && sc.nodeType === 1 && this.endOffset - this.startOffset === 1) {
+      var k = sc.childNodes[this.startOffset];
+      var e = el(k); if (e) out.push(e.getBoundingClientRect());
+      return out;
+    }
+    var c = el(this.commonAncestorContainer);
+    if (c && c.getBoundingClientRect) out.push(c.getBoundingClientRect());
+    return out;
+  };
+  rp.getBoundingClientRect = function () {
+    var rs = this.getClientRects();
+    var rect = function (x, y, w, h) { return { x: x, y: y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h }; };
+    if (!rs.length) return rect(0, 0, 0, 0);
+    var l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    rs.forEach(function (x) { l = Math.min(l, x.left); t = Math.min(t, x.top); r = Math.max(r, x.right); b = Math.max(b, x.bottom); });
+    return rect(l, t, r - l, b - t);
+  };
+  Range.START_TO_START = rp.START_TO_START = 0; Range.START_TO_END = rp.START_TO_END = 1;
+  Range.END_TO_END = rp.END_TO_END = 2; Range.END_TO_START = rp.END_TO_START = 3;
+  def(g, "Range", Range);
+  var createRange = function createRange() { return new Range(); };
+  if (g.Document && g.Document.prototype) def(g.Document.prototype, "createRange", createRange);
+  def(document, "createRange", createRange);
+
+  // -------------------------------------- messages: postMessage, channels --
+  class MessageEvent extends Event {
+    constructor(type, init) {
+      super(type, init);
+      init = init || {};
+      this.data = init.data === undefined ? null : init.data;
+      this.origin = init.origin || "";
+      this.lastEventId = init.lastEventId || "";
+      this.source = init.source || null;
+      this.ports = init.ports || [];
+    }
+  }
+  def(g, "MessageEvent", MessageEvent);
+  // A port's messages come as tasks, cloned; it delivers once started
+  // (onmessage starts it, as in browsers).
+  class MessagePort extends EventTarget {
+    constructor() { super(); this._other = null; this._queue = []; this._started = false; this._closed = false; this._onmessage = null; }
+    get onmessage() { return this._onmessage; }
+    set onmessage(f) {
+      if (this._onmessage) this.removeEventListener("message", this._onmessage);
+      this._onmessage = typeof f === "function" ? f : null;
+      if (this._onmessage) { this.addEventListener("message", this._onmessage); this.start(); }
+    }
+    postMessage(data) {
+      var to = this._other;
+      if (!to || this._closed) return;
+      var copy = structuredClone(data);
+      to._queue.push(copy);
+      to._flush();
+    }
+    start() { this._started = true; this._flush(); }
+    close() { this._closed = true; if (this._other) this._other._other = null; this._other = null; }
+    _flush() {
+      if (!this._started || this._scheduled) return;
+      var self = this;
+      this._scheduled = true;
+      g.setTimeout(function () {
+        self._scheduled = false;
+        var q = self._queue; self._queue = [];
+        q.forEach(function (d) { if (!self._closed) self.dispatchEvent(new MessageEvent("message", { data: d })); });
+      }, 0);
+    }
+  }
+  def(g, "MessagePort", MessagePort);
+  function MessageChannel() {
+    this.port1 = new MessagePort(); this.port2 = new MessagePort();
+    this.port1._other = this.port2; this.port2._other = this.port1;
+  }
+  def(g, "MessageChannel", MessageChannel);
+  // window.postMessage: to this window (there are no others), as a task.
+  def(g, "postMessage", function postMessage(data, target) {
+    var to = typeof target === "object" && target ? target.targetOrigin : target;
+    if (to !== undefined && to !== "*" && to !== "/" && to !== location.origin) return;
+    var copy = structuredClone(data);
+    g.setTimeout(function () {
+      g.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin, source: g }));
+    }, 0);
+  });
 
   // --------------------------------------------- the rest, simply stood --
   function Observer(cb) { this._cb = cb; }

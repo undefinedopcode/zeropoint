@@ -489,3 +489,56 @@ func TestScriptBuiltFormPosts(t *testing.T) {
 		t.Errorf("changed form posted %q", got)
 	}
 }
+
+// $.ajax({async: false}) and the like read the response on the next line.
+func TestScriptSyncXHR(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><script>
+			var x = new XMLHttpRequest(); var states = [];
+			x.onreadystatechange = function () { states.push(x.readyState); };
+			x.open("GET", "/data.json", false); x.send();
+			var got = x.status + ":" + JSON.parse(x.responseText).n + ":" + states.join("");
+			var y = new XMLHttpRequest(); y.open("GET", "/missing", false); y.send();
+			got += ":" + y.status;
+		</script>`,
+		"https://e.com/data.json": `{"n": 42}`,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	if got := eval(t, z, `got`); got != "200:42:1234:404" {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestScriptRangeAndMessages(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><p id=p>hello <b>big</b> world</p><div id=d></div><script>
+			var got = [];
+			var p = document.getElementById("p"), r = document.createRange();
+			r.setStart(p.firstChild, 2); r.setEnd(p.lastChild, 3);
+			got.push(r.toString(), r.collapsed, r.commonAncestorContainer === p);
+			got.push(r.cloneContents().textContent, p.textContent);
+			r.deleteContents(); got.push(p.textContent);
+			var r2 = document.createRange(); r2.selectNodeContents(document.getElementById("d"));
+			r2.insertNode(r2.createContextualFragment("<i>x</i><i>y</i>"));
+			got.push(document.getElementById("d").innerHTML, r2.getBoundingClientRect().width >= 0);
+			var mc = new MessageChannel(); var msgs = [];
+			mc.port1.onmessage = function (e) { msgs.push(e.data.n + (e.data.m instanceof Map ? "m" : "")); };
+			mc.port2.postMessage({n: 1, m: new Map()}); mc.port2.postMessage({n: 2});
+			addEventListener("message", function (e) { msgs.push("w" + e.data + (e.source === window)); });
+			postMessage("hi", "*");
+			var bare = 0; addEventListener("bare", function () { bare++; }); dispatchEvent(new Event("bare")); got.push(bare);
+			got.push(msgs.length); // nothing yet: they come as tasks
+		</script>`,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	if got := eval(t, z, `got.join("|")`); got != "llo big wo|false|true|llo big wo|hello big world|herld|<i>x</i><i>y</i>|true|1|0" {
+		t.Errorf("range: %s", got)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for eval(t, z, `msgs.slice().sort().join()`) != "1m,2,whitrue" {
+		if time.Now().After(deadline) {
+			t.Fatalf("messages: %s", eval(t, z, `msgs.join()`))
+		}
+		z.Settle(testText, 800, 600, 100*time.Millisecond)
+	}
+}

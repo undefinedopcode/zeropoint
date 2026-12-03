@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
@@ -48,6 +49,10 @@ type scriptEnv struct {
 	z  *Zero
 	d  *zeroDoc
 	vm *sobek.Runtime
+
+	// waiting is >0 while a script waits on the network (a synchronous
+	// XHR): the task's time limit waits too.
+	waiting atomic.Int32
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -246,14 +251,22 @@ func (e *scriptEnv) guard(what string, f func() error) {
 func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 	var mu sync.Mutex
 	done, fired := false, false
-	t := time.AfterFunc(limit, func() {
+	var t *time.Timer
+	mu.Lock() // t is set before the timer can read it
+	t = time.AfterFunc(limit, func() {
 		mu.Lock()
 		defer mu.Unlock()
+		if !done && e.waiting.Load() > 0 {
+			// Waiting on the network: give it the limit again after.
+			t.Reset(limit)
+			return
+		}
 		if !done { // not once f's over: that would stop what runs next
 			fired = true
 			e.vm.Interrupt("the script ran too long")
 		}
 	})
+	mu.Unlock()
 	err := f()
 	t.Stop()
 	mu.Lock()

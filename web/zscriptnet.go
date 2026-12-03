@@ -95,12 +95,10 @@ func (e *scriptEnv) setupNet() {
 	host := vm.NewObject()
 	// request(req, body, done): done(error, reply, ArrayBuffer) later, as
 	// a task.
-	host.Set("request", func(c sobek.FunctionCall) sobek.Value {
-		var req hostRequest
+	args := func(c sobek.FunctionCall) (req hostRequest, body []byte) {
 		if err := vm.ExportTo(c.Argument(0), &req); err != nil {
 			panic(vm.NewTypeError("bad request"))
 		}
-		var body []byte
 		switch b := c.Argument(1).Export().(type) {
 		case string:
 			body = []byte(b)
@@ -109,6 +107,30 @@ func (e *scriptEnv) setupNet() {
 		case []byte:
 			body = append([]byte(nil), b...)
 		}
+		return req, body
+	}
+	// requestSync(req, body): {error, reply, buf}, now. A synchronous
+	// XHR: the page waits, as it does in browsers; the task's time limit
+	// doesn't count the wait.
+	host.Set("requestSync", func(c sobek.FunctionCall) sobek.Value {
+		req, body := args(c)
+		e.waiting.Add(1)
+		start := time.Now()
+		reply, data, err := e.request(req, body)
+		took := time.Since(start)
+		e.waiting.Add(-1)
+		e.logRequest(req, reply, len(data), took, err)
+		out := vm.NewObject()
+		if err != nil {
+			out.Set("error", err.Error())
+			return out
+		}
+		out.Set("reply", reply)
+		out.Set("buf", vm.NewArrayBuffer(data))
+		return out
+	})
+	host.Set("request", func(c sobek.FunctionCall) sobek.Value {
+		req, body := args(c)
 		done := c.Argument(2)
 		go func() {
 			start := time.Now()

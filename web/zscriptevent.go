@@ -92,6 +92,11 @@ func (e *scriptEnv) targetOf(v sobek.Value) any {
 	if o, ok := v.(*sobek.Object); ok && o == e.window {
 		return windowKey{}
 	}
+	// A bare addEventListener(…) (no receiver) is the window's, as in
+	// browsers.
+	if v == nil || sobek.IsUndefined(v) || sobek.IsNull(v) {
+		return windowKey{}
+	}
 	if n := e.nodeOf(v); n != nil {
 		return n
 	}
