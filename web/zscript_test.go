@@ -256,6 +256,18 @@ fetch("/data.json", {method: "PUT", headers: {"X-Custom": "1"}}).then(r => got.p
 			strings.Contains(got, `"file":"refused"`) && strings.Contains(got, `"xhr":"200:42"`) && strings.Contains(got, `"put":200`)) {
 		t.Errorf("got %s", got)
 	}
+	// The console has them, as a browser's would.
+	con := strings.Join(z.Console(), "\n")
+	for _, want := range []string{
+		"net: GET https://e.com/data.json 200 (9 bytes,",
+		"error: GET https://other.com/closed.json failed: Failed to fetch (the server didn't allow it: CORS)",
+		"error: GET file:///etc/passwd failed:",
+		"net: PUT https://e.com/data.json 200",
+	} {
+		if !strings.Contains(con, want) {
+			t.Errorf("console lacks %q:\n%s", want, con)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.asked {

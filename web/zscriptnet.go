@@ -1,10 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -109,8 +111,11 @@ func (e *scriptEnv) setupNet() {
 		}
 		done := c.Argument(2)
 		go func() {
+			start := time.Now()
 			reply, data, err := e.request(req, body)
+			took := time.Since(start)
 			e.post(func() {
+				e.logRequest(req, reply, len(data), took, err)
 				if err != nil {
 					e.call(done, sobek.Undefined(), vm.ToValue(err.Error()), sobek.Null(), sobek.Null())
 					return
@@ -558,3 +563,22 @@ func (o *storageObject) Set(k string, v sobek.Value) bool {
 func (o *storageObject) Has(k string) bool    { _, ok := o.s.get(k); return ok }
 func (o *storageObject) Delete(k string) bool { o.s.remove(k); return true }
 func (o *storageObject) Keys() []string       { return o.s.keys() }
+
+// logRequest puts a script's request in the console, as a browser's
+// network panel and console would show it: every one as "net", and the
+// failures (refused, unreachable, 4xx and 5xx) as errors.
+func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took time.Duration, err error) {
+	method := cmp.Or(strings.ToUpper(strings.TrimSpace(req.Method)), "GET")
+	link := e.resolve(req.URL)
+	ms := took.Round(time.Millisecond)
+	switch {
+	case err != nil:
+		e.log("error", fmt.Sprintf("%s %s failed: %s (%v)", method, link, strings.TrimPrefix(err.Error(), "TypeError: "), ms))
+	case reply.Type == "opaque":
+		e.log("net", fmt.Sprintf("%s %s (no-cors: not sent)", method, link))
+	case reply.Status >= 400:
+		e.log("error", fmt.Sprintf("%s %s %d %s (%d bytes, %v)", method, link, reply.Status, reply.StatusText, n, ms))
+	default:
+		e.log("net", fmt.Sprintf("%s %s %d (%d bytes, %v)", method, link, reply.Status, n, ms))
+	}
+}
