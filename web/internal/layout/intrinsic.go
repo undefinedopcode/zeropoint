@@ -25,13 +25,38 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 		for _, lr := range it.breakLines(1e9, indent, false) {
 			mx = max(mx, it.rangeWidth(lr, indentIf(lr.from == 0, indent)))
 		}
+		// Floats in the lines sit beside them.
+		var fl float32
+		for _, in := range it.items {
+			if in.kind == itOOF && isFloat(in.box) {
+				fmn, fmx := l.contribution(in.box)
+				mn, fl = max(mn, fmn), fl+fmx
+			}
+		}
+		mx += fl
 	default:
+		// Floats sit side by side, and beside what follows them.
+		var fl float32
 		for _, c := range b.Children {
-			if c.Kind != Block || outOfFlow(c) && c.Style.Float == "none" {
+			if c.Kind != Block || outOfFlow(c) && !isFloat(c) {
 				continue
 			}
 			cmn, cmx := l.contribution(c)
-			mn, mx = max(mn, cmn), max(mx, cmx)
+			mn = max(mn, cmn)
+			switch {
+			case isFloat(c):
+				if cl := c.Style.Clear; cl != "none" && cl != "" {
+					mx, fl = max(mx, fl), 0
+				}
+				fl += cmx
+				mx = max(mx, fl)
+			default:
+				if cl := c.Style.Clear; cl != "none" && cl != "" {
+					fl = 0
+				}
+				mx = max(mx, fl+cmx)
+				fl = 0
+			}
 		}
 	}
 	mx = max(mn, mx)

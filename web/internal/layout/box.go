@@ -1,8 +1,12 @@
 // Package layout turns a styled document into boxes and lays them out in
 // CSS pixels: block formatting (normal flow, margin collapsing, sizes and
-// their limits) and inline formatting (line boxes across elements of
+// their limits), inline formatting (line boxes across elements of
 // different fonts, baselines and vertical-align, text-align, white space
-// and line breaking), with images and inline-blocks as atomic inlines.
+// and line breaking), with images and inline-blocks as atomic inlines,
+// floats (lines shorten beside them; clear; formatting contexts avoid
+// them) and positioning (relative, absolute, fixed and sticky). It paints
+// a page in CSS's order, by stacking context and z-index, with scroll
+// containers clipping and scrolling what's in them.
 package layout
 
 import (
@@ -72,9 +76,15 @@ type Box struct {
 	// margin collapsing state (block layout)
 	top, bottom  mstrut
 	selfCollapse bool
-	ifc          *ifc // inline content, kept between layouts of one tree
-	staticY      float32
-	staticLine   *Line // the line an out-of-flow box in inline content was on
+	ifc          *ifc    // inline content, kept between layouts of one tree
+	staticLine   *Line   // the line a positioned box in inline content was on
+	lineX        float32 // and where on it
+	// An absolutely positioned box's static position: relative to its
+	// parent during layout, then (sx, sy) in the document.
+	staticX, staticY float32
+	sx, sy           float32
+	forced           *[2]float32 // content width and height set by positioning (-1: not)
+	rel              [2]float32  // a relatively positioned box's offset
 	// inInline are the inline elements a block was split out of.
 	inInline []*dom.Node
 }
@@ -643,7 +653,25 @@ func normalize(b *Box) {
 	}
 	var out, run []*Box
 	flush := func() {
-		if len(run) > 0 && !collapsible(run) {
+		var inline []*Box
+		for _, c := range run {
+			if c.Kind != Block {
+				inline = append(inline, c)
+			}
+		}
+		if len(inline) == 0 || collapsible(inline) {
+			// Floats and positioned boxes between blocks, with nothing
+			// but white space round them, are children of b.
+			for _, c := range run {
+				if c.Kind == Block {
+					c.Parent = b
+					out = append(out, c)
+				}
+			}
+			run = nil
+			return
+		}
+		if len(run) > 0 {
 			a := &Box{Kind: Block, Style: style.Anonymous(b.Style, style.DisplayBlock), Anonymous: true, Parent: b}
 			a.Children = run
 			for _, c := range run {

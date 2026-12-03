@@ -442,13 +442,23 @@ type lineRange struct {
 // indented); minContent breaks wherever it may.
 func (it *ifc) breakLines(avail, indent float32, minContent bool) []lineRange {
 	var out []lineRange
-	n := len(it.units)
-	const eps = 0.01
-	for start := 0; start < n; {
-		x := float32(0)
+	for start := 0; start < len(it.units); {
+		ind := float32(0)
 		if len(out) == 0 {
-			x = indent
+			ind = indent
 		}
+		lr := it.breakLine(start, avail, ind, minContent)
+		out = append(out, lr)
+		start = lr.to
+	}
+	return out
+}
+
+// breakLine is the line starting at unit start, avail wide.
+func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) lineRange {
+	n := len(it.units)
+	{
+		x := indent
 		lastOpp, end, forced := -1, -1, false
 		var trail float32
 		content := false
@@ -510,10 +520,8 @@ func (it *ifc) breakLines(avail, indent float32, minContent bool) []lineRange {
 		if end <= start {
 			end = start + 1
 		}
-		out = append(out, lineRange{start, end, forced})
-		start = end
+		return lineRange{start, end, forced}
 	}
-	return out
 }
 
 // rangeWidth is a line's width, its hanging spaces left out.
@@ -535,14 +543,14 @@ func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
 // ---------------------------------------------------------- the lines --
 
 // inline lays out b's inline content in lines w wide and returns their
-// height.
-func (l *Layout) inline(b *Box, w, ownH float32) float32 {
+// height. fc are the floats beside it, its content box at cx, cy among
+// them.
+func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) float32 {
 	it := l.ifcOf(b, false)
-	lines := l.lines(it, w, ownH)
+	lines := l.lines(it, w, ownH, fc, cx, cy)
 	var y float32
 	for _, ln := range lines {
-		ln.Y = y
-		y += ln.H
+		y = max(y, ln.Y+ln.H)
 	}
 	b.Lines = lines
 	return y
@@ -580,33 +588,112 @@ func (l *Layout) atomics(it *ifc, w float32, minContent bool) {
 				b.Baseline = b.LastBaseline
 			}
 		} else {
-			l.block(b, w, -1, false)
+			l.block(b, w, -1, false, nil, 0, 0)
 		}
 		in.aw = b.W + b.M[1] + b.M[3]
 	}
 }
 
-// lines breaks and builds the line boxes of content w wide.
-func (l *Layout) lines(it *ifc, w, ownH float32) []*Line {
+// lines breaks and builds the line boxes of content w wide, each as
+// wide as the room the floats in fc leave it (fc nil: none), the content
+// box at cx, cy among them. A float in the content goes on the line it's
+// met on if it fits there, and below it if not.
+func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*Line {
 	l.atomics(it, w, false)
 	root := it.root
 	indent := root.Style.TextIndent.Resolve(w)
 	if it.self {
 		indent = 0
 	}
-	ranges := it.breakLines(w, indent, false)
-	out := make([]*Line, 0, len(ranges))
+	n := len(it.units)
+	out := []*Line{}
 	var stack []int // the items of the inline boxes open at the line's start
-	for i, lr := range ranges {
+	placed := map[int32]bool{}
+	bx, by := cx-root.B[3]-root.P[3], cy-root.B[0]-root.P[0]
+	floatAt := func(i int32, y float32) {
+		if fc == nil {
+			return
+		}
+		l.float(it.items[i].box, w, ownH, fc, y, cx, cx+w, bx, by)
+		placed[i] = true
+	}
+	floating := func(u int) bool {
+		un := it.units[u]
+		return un.kind == uOOF && isFloat(it.items[un.it].box) && !placed[un.it]
+	}
+	strut := l.metrics(root.Style).lineHeight(root.Style)
+	var y float32
+	for start := 0; start < n; {
 		ind := float32(0)
-		if i == 0 {
+		if len(out) == 0 {
 			ind = indent
 		}
-		ln, st := l.buildLine(it, lr, stack, w, ind, i == len(ranges)-1)
+		// Floats before anything else on the line go at its top.
+		for u := start; u < n && fc != nil; u++ {
+			un := it.units[u]
+			if floating(u) {
+				floatAt(un.it, cy+y)
+				continue
+			}
+			if un.kind == uOOF || un.kind == uOpen && it.items[un.it].edge == 0 || it.leadSpace(u) {
+				continue
+			}
+			break
+		}
+		left, right := fc.band(cy+y, strut, cx, cx+w)
+		avail := right - left
+		lr := it.breakLine(start, avail, ind, false)
+		if fc != nil && len(fc.list) > 0 {
+			narrowed := left > cx+eps || right < cx+w-eps
+			if narrowed && it.rangeWidth(lr, ind) > avail+eps {
+				if next := fc.next(cy + y); next > cy+y {
+					y = next - cy // past the float, where there's more room
+					continue
+				}
+			}
+		}
+		var later []int32
+		again := false
+		for u := lr.from; u < lr.to && fc != nil; u++ {
+			if !floating(u) {
+				continue
+			}
+			i := it.units[u].it
+			f := it.items[i].box
+			l.block(f, w, ownH, false, nil, 0, 0)
+			// It fits if there's room for it beside what's before it.
+			if f.W+f.M[1]+f.M[3] <= avail-it.rangeWidth(lineRange{from: lr.from, to: u}, ind)+eps {
+				floatAt(i, cy+y)
+				again = true // the line again, beside it
+				break
+			}
+			later = append(later, i)
+		}
+		if again {
+			continue
+		}
+		ln, st := l.buildLine(it, lr, stack, avail, ind, lr.to >= n)
 		stack = st
+		ln.X, ln.Y = left-cx, y
+		y += ln.H
 		out = append(out, ln)
+		for _, i := range later {
+			floatAt(i, cy+y)
+		}
+		start = lr.to
 	}
 	return out
+}
+
+// leadSpace says whether unit u is a collapsible space, which is dropped
+// at a line's start.
+func (it *ifc) leadSpace(u int) bool {
+	un := it.units[u]
+	if un.kind != uRune {
+		return false
+	}
+	in := &it.items[un.it]
+	return in.kind == itText && !in.pre && it.runes[un.r] == ' '
 }
 
 // lbox is an inline box (or atomic inline) on one line, for vertical
@@ -713,7 +800,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				cur = boxes[bi].parent
 			}
 		case uOOF:
-			pieces = append(pieces, piece{oof: true, item: int(un.it)})
+			pieces = append(pieces, piece{oof: true, item: int(un.it), x: x})
 		case uRune:
 			if in.kind == itAtomic {
 				boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, frag: -1})
@@ -1009,8 +1096,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 	for _, p := range pieces {
 		if p.oof {
-			it.items[p.item].box.staticY = 0 // the line's top; the block adds it
 			it.items[p.item].box.staticLine = ln
+			it.items[p.item].box.lineX = p.x + shift
 		}
 	}
 	ln.Frags = frags
@@ -1068,4 +1155,74 @@ func hasEdgesV(b *Box) bool {
 	s := b.Style
 	return sideW(s, 0) > 0 || sideW(s, 2) > 0 || s.Padding[0].Resolve(0) > 0 || s.Padding[2].Resolve(0) > 0 ||
 		sideW(s, 1) > 0 || sideW(s, 3) > 0 || s.Padding[1].Resolve(0) > 0 || s.Padding[3].Resolve(0) > 0
+}
+
+// ellipsize ends the lines that overflow a box w wide in "…", if it
+// clips them and asks for that (text-overflow: ellipsis).
+func (l *Layout) ellipsize(b *Box, w float32) {
+	s := b.Style
+	if s.TextOverflow != "ellipsis" || s.OverflowX == "visible" {
+		return
+	}
+	var dots *text.Line
+	m := l.metrics(s)
+	for _, ln := range b.Lines {
+		var right float32
+		for _, f := range ln.Frags {
+			right = max(right, f.X+f.W)
+		}
+		if ln.X+right <= w+eps {
+			continue
+		}
+		if dots == nil {
+			blk := l.Text.Shape("…", fontStyle(s.Font))
+			if len(blk.Lines) == 0 {
+				return
+			}
+			dots = blk.Lines[0]
+		}
+		limit := w - ln.X - dots.Width // where what's kept must end
+		var out []Frag
+		var end float32
+		for _, f := range ln.Frags {
+			switch {
+			case f.X+f.W <= limit+eps:
+				out = append(out, f)
+				if f.Kind != FragBox {
+					end = max(end, f.X+f.W)
+				}
+			case f.Kind == FragText && f.X < limit:
+				var gs []text.Glyph
+				var kw float32
+				first, last := -1, -1
+				for _, g := range f.Glyphs {
+					if f.X+g.X+g.Advance() > limit+eps {
+						break
+					}
+					gs = append(gs, g)
+					kw = g.X + g.Advance()
+					if first < 0 {
+						first = g.Cluster
+					}
+					last = g.Cluster
+				}
+				if len(gs) == 0 {
+					continue
+				}
+				rs := []rune(f.Text)
+				f.Text = string(rs[:min(len(rs), last-first+1)])
+				f.Glyphs, f.W = gs, kw
+				out = append(out, f)
+				end = max(end, f.X+kw)
+			case f.Kind == FragBox && f.X < limit:
+				f.W = limit - f.X
+				f.End = false
+				out = append(out, f)
+			}
+		}
+		box := &Box{Kind: Text, Style: s, Parent: b}
+		out = append(out, Frag{Kind: FragText, Box: box, X: end, W: dots.Width, Glyphs: dots.Glyphs, Text: "…",
+			Baseline: ln.Baseline, Y: ln.Baseline - m.a, H: m.a + m.d, Ascent: m.a, Metrics: m.tm})
+		ln.Frags = out
+	}
 }

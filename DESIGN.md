@@ -600,7 +600,8 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets
-web/internal/layout/    box tree, block and inline layout (line boxes), and painting
+web/internal/layout/    box tree, block and inline layout (line boxes), floats, positioning,
+                        and painting by stacking context; scroll containers
 web/cmd/webstyle/       our computed styles and boxes beside Chrome's
 internal/canvasx/       a Painter's list and text system, for the web engine
 web/testdata/corpus/    self-written test pages, one per feature area

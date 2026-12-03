@@ -36,6 +36,7 @@ UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrom
 SITES=(
 	"hn https://news.ycombinator.com/"
 	"wikipedia https://en.wikipedia.org/wiki/Browser_engine"
+	"wikipedia-infobox https://en.wikipedia.org/wiki/Gecko_(software)"
 	"mdn https://developer.mozilla.org/en-US/docs/Web/CSS/display"
 	"github-readme https://github.com/yuin/goldmark"
 	"news-ars https://arstechnica.com/"

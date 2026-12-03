@@ -58,6 +58,8 @@ type Zero struct {
 	laidH       float32
 	laidImg     int
 	scrollY     float32
+	scrolls     map[*dom.Node][2]float32 // the page's scroll containers'
+	px, py      float32                  // the pointer, in the view
 	hover       string
 	pressed     string
 	cursor      zp.Cursor
@@ -442,6 +444,7 @@ func (z *Zero) layout(p *zp.Painter) {
 	}
 	if d != z.cur {
 		z.scrollY = 0
+		z.scrolls = map[*dom.Node][2]float32{}
 		z.pending = d.url.Fragment
 	}
 	z.cur, z.laidW, z.laidH, z.laidImg = d, w, h, imgGen
@@ -459,6 +462,7 @@ func (z *Zero) layout(p *zp.Painter) {
 	})
 	l := &layout.Layout{Text: canvasx.Of(p).Text, Images: z.image, Quirks: d.dom.Quirks}
 	z.page = l.Run(root, w, h)
+	z.page.Scroll = z.scrolls
 	if z.pending != "" {
 		if n := d.dom.ByID(z.pending); n != nil {
 			if y, ok := z.page.Top(n); ok {
@@ -492,7 +496,7 @@ func (z *Zero) linkAt(x, y float32) string {
 	if z.page == nil || z.cur == nil {
 		return ""
 	}
-	n := z.page.HitTest(x, y+z.scrollY)
+	n, _ := z.page.Hit(x, y, z.scrollY)
 	for ; n != nil; n = n.ParentElement() {
 		if n.Is(atom.A) && n.HasAttr("href") {
 			href := strings.TrimSpace(n.Attr("href"))
@@ -509,6 +513,7 @@ func (z *Zero) linkAt(x, y float32) string {
 }
 
 func (z *Zero) Pointer(e zp.WebPointer) {
+	z.px, z.py = e.X, e.Y
 	link := ""
 	if e.Action != zp.WebLeave {
 		link = z.linkAt(e.X, e.Y)
@@ -587,7 +592,14 @@ func (z *Zero) scrollToID(id string) {
 	}
 }
 
+// Wheel scrolls the innermost scroll container under the pointer that
+// can scroll that way, or else the page.
 func (z *Zero) Wheel(dx, dy float32, mods zp.Mods) bool {
+	if z.page != nil {
+		if _, b := z.page.Hit(z.px, z.py, z.scrollY); b != nil && z.page.ScrollBy(b, dx, dy) {
+			return true
+		}
+	}
 	return z.scrollTo(z.scrollY + dy)
 }
 

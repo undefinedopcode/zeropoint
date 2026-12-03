@@ -13,6 +13,16 @@ h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase
 .cont { overflow: hidden; border: 1px solid #aaa; }
 .menu li { float: left; list-style: none; margin-right: 6px; padding: 4px 10px; background: #eee; }
 .menu { margin: 0; padding: 0; overflow: hidden; }
+.narrow { width: 360px; border: 1px solid #aaa; }
+.sq { float: left; width: 50px; height: 50px; background: #9bd; margin: 2px; }
+.sqr { float: right; width: 70px; height: 30px; background: #db9; }
+.wide { float: left; width: 300px; height: 20px; background: #bdb; }
+.bfc { overflow: hidden; background: #eef; }
+.flow-root { display: flow-root; background: #efe; border: 1px solid #ccc; }
+.pct { float: left; width: 30%; background: #fec; }
+img.left { float: left; margin: 0 8px 4px 0; }
+.cl { clear: left; }
+.cr { clear: right; }
 
 </style></head><body>
 <h1>Floats</h1>
@@ -28,4 +38,20 @@ h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase
 <h2>A menu of floated items</h2>
 <ul class="menu"><li>Home</li><li>News</li><li>About</li><li>Contact</li></ul>
 <p>After the menu.</p>
+<h2>Floats in a line</h2>
+<p class="narrow">Text before <span class="sqr"></span>a right float met in the middle of a line, which goes on that line because it fits there, and more text after it.</p>
+<p class="narrow">Text before a float that is <span class="wide"></span> too wide to fit beside the text on its line, so it goes below.</p>
+<p class="narrow"><img class="left" src="img/checker.png" width="64" height="48">An image floated at the start of a paragraph, with the paragraph's text wrapping round it, as articles do.</p>
+<h2>Stacking floats</h2>
+<div class="narrow"><div class="sq"></div><div class="sq"></div><div class="sq"></div><div class="sq"></div><div class="sq"></div><div class="sq"></div><div class="sq"></div>Seven squares wrap onto a second row.</div>
+<div class="narrow"><div class="sqr"></div><div class="sq" style="height: 20px"></div><div class="sq"></div><div class="wide"></div>text after</div>
+<h2>Clearing one side</h2>
+<div class="narrow"><div class="sq" style="height: 40px"></div><div class="sqr" style="height: 70px"></div><p class="cl">clear: left, beside the taller right float</p><p class="cr">clear: right</p></div>
+<h2>Formatting contexts beside floats</h2>
+<div class="narrow"><div class="sq"></div><div class="bfc">overflow: hidden narrows beside the float instead of running under it</div></div>
+<div class="narrow"><div class="sq" style="width: 200px"></div><div class="flow-root" style="width: 200px">a 200px flow-root moves below</div></div>
+<h2>Percentages and nesting</h2>
+<div class="narrow"><div class="pct">30% wide</div><div class="pct"><div class="sqr" style="width: 20px"></div>nested float</div>after</div>
+<ul class="narrow"><li><div class="sq" style="height: 20px; width: 20px"></div>a floated box in a list item</li><li>next item</li></ul>
+<div class="narrow" style="padding: 10px"><div class="sq" style="margin: -10px 0 0 -10px"></div>negative margins pull the float out</div>
 </body></html>

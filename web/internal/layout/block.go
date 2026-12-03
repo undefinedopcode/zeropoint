@@ -27,6 +27,11 @@ type Page struct {
 	// W, H are the viewport's size; Height is how tall the content is
 	// (at least the viewport).
 	W, H, Height float32
+	// Scroll are the scroll containers' offsets, by element: the
+	// engine's, kept across layouts.
+	Scroll map[*dom.Node][2]float32
+
+	ranges map[*Box][2]float32
 }
 
 // Run lays out root in a viewport w by h.
@@ -36,9 +41,10 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	if root == nil {
 		return p
 	}
-	l.block(root, w, h, true)
+	l.block(root, w, h, true, nil, 0, 0)
 	root.X, root.Y = root.M[3], root.M[0]
 	place(root, 0, 0)
+	l.positioned(p)
 	p.Height = max(h, root.Y+root.H+root.M[2], extent(root))
 	return p
 }
@@ -180,11 +186,23 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 
 // block lays out a block-level box (or an atomic inline as one) in a
 // containing block cbW wide and cbH tall (cbH < 0: unknown): its size,
-// and its content relative to its border box.
-func (l *Layout) block(b *Box, cbW, cbH float32, root bool) {
+// and its content relative to its border box. fc are the floats of the
+// formatting context it's in (nil: it starts one), with its containing
+// block's content box starting at cx and its border box's top at by.
+func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by float32) {
 	edges(b, cbW)
 	s := b.Style
 	w := l.widthOf(b, cbW)
+	if b.forced != nil && b.forced[0] >= 0 {
+		w = b.forced[0]
+	}
+	isRoot := bfcRoot(b, root)
+	var bx float32
+	if isRoot || fc == nil {
+		fc, bx, by = &floats{}, 0, 0
+	} else {
+		bx = cx + b.M[3]
+	}
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
 	b.W = w + hz
@@ -204,8 +222,10 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool) {
 	if ownH >= 0 {
 		ownH = l.clampH(b, ownH, cbH)
 	}
+	if b.forced != nil && b.forced[1] >= 0 {
+		ownH = b.forced[1]
+	}
 
-	isRoot := bfcRoot(b, root)
 	collapseTop := !isRoot && b.B[0] == 0 && b.P[0] == 0
 	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && s.Height.IsAuto()
 
@@ -216,8 +236,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool) {
 		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
 		b.selfCollapse = false
 	case l.inlineContent(b):
-		contentH = l.inline(b, w, ownH)
 		top, left := b.B[0]+b.P[0], b.B[3]+b.P[3]
+		contentH = l.inline(b, w, ownH, fc, bx+left, by+top)
+		l.ellipsize(b, w)
 		for _, ln := range b.Lines {
 			ln.X += left
 			ln.Y += top
@@ -235,7 +256,12 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool) {
 		}
 		l.outOfFlowChildren(b, w, ownH, 0)
 	default:
-		contentH = l.blocks(b, w, ownH, collapseTop, collapseBottom)
+		contentH = l.blocks(b, w, ownH, collapseTop, collapseBottom, fc, bx, by)
+	}
+	// A formatting context's root holds its floats.
+	if isRoot && b.Replaced == nil && len(fc.list) > 0 {
+		contentH = max(contentH, fc.bottom()-(b.B[0]+b.P[0]))
+		b.selfCollapse = false
 	}
 	if b.Replaced == nil {
 		if ownH >= 0 {
@@ -254,6 +280,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool) {
 		b.LastBaseline = -1
 	}
 	l.placeMarker(b)
+	b.rel[0], b.rel[1] = relOffset(s, cbW, cbH)
 }
 
 func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
@@ -297,48 +324,138 @@ func (l *Layout) inlineContent(b *Box) bool {
 
 // blocks lays out b's block-level children one below the other,
 // collapsing margins, and returns the content height. It sets b's own
-// collapsed margins (top, bottom) and whether it collapses through.
-func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom bool) float32 {
+// collapsed margins (top, bottom) and whether it collapses through. fc
+// are the floats beside it, b's border box at ox, oy among them.
+func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom bool, fc *floats, ox, oy float32) float32 {
 	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
+	cl, cr := ox+left, ox+left+w
 	topStrut := mstrut{}.add(b.M[0])
 	atTop := collapseTop
 	var cursor float32
 	pending := mstrut{}
-	var floats []*Box
+	var queued []*Box // floats waiting for where the next box goes
+	place := func(y float32) {
+		for _, f := range queued {
+			l.float(f, w, ownH, fc, y, cl, cr, ox, oy)
+		}
+		queued = queued[:0]
+	}
 	for _, c := range b.Children {
 		if outOfFlow(c) {
-			floats = append(floats, c)
-			c.Y = cursor + pending.v() // static position, for now
+			if isFloat(c) {
+				// Where the content so far ends, if that's settled; if not
+				// (only margins yet, which may collapse with what's next),
+				// wherever the next box goes.
+				queued = append(queued, c)
+				if !atTop {
+					place(oy + top + cursor + pending.v())
+				}
+				continue
+			}
+			c.staticX, c.staticY = left, top+cursor+pending.v()
+			if atTop {
+				c.staticY = top
+			}
 			continue
 		}
-		l.block(c, w, ownH, false)
-		c.X = left + c.M[3]
+		edges(c, w)
+		// Where c's border box goes, before it's laid out: its margins
+		// collapsed with what's above.
+		rel := top
+		if !atTop {
+			rel = top + cursor + pending.join(l.leadStrut(c, w)).v()
+		}
+		cleared := false
+		mark, waiting := len(fc.list), append([]*Box(nil), queued...)
+		for try := 0; ; try++ {
+			// Floats waiting for this box go where it would, before any
+			// clearance moves it below them.
+			place(oy + rel)
+			if cs := c.Style.Clear; cs != "none" && cs != "" {
+				if cy := fc.clearY(cs); cy > oy+rel+eps {
+					rel, cleared = cy-oy, true
+				}
+			}
+			avoid := bfcRoot(c, false) && len(fc.list) > 0
+			cbw, x := w, left
+			if avoid {
+				// A formatting context's root doesn't overlap floats: it
+				// narrows beside them, or moves down past them.
+				var h float32 = eps
+				for range 8 {
+					bl, br := fc.band(oy+rel, h, cl, cr)
+					if c.Style.Width.IsAuto() && c.Replaced == nil {
+						cbw = br - bl
+					}
+					l.block(c, cbw, ownH, false, fc, ox+left, oy+rel)
+					fits := c.W+c.M[1]+c.M[3] <= br-bl+eps
+					if !fits && (bl > cl+eps || br < cr-eps) {
+						if n := fc.next(oy + rel); n > 0 {
+							rel, cleared = n-oy, true
+							continue
+						}
+					}
+					if nl, nr := fc.band(oy+rel, max(eps, c.H), cl, cr); (nl != bl || nr != br) && h == eps {
+						h = max(eps, c.H)
+						continue
+					}
+					x = bl - ox
+					break
+				}
+			} else {
+				l.block(c, cbw, ownH, false, fc, ox+left, oy+rel)
+			}
+			c.X = x + c.M[3]
+			if cleared {
+				c.Y = rel
+				break
+			}
+			got := top
+			if !atTop {
+				got = top + cursor + pending.join(c.top).v()
+			}
+			c.Y = got
+			if try > 0 || abs32(got-rel) <= eps || len(fc.list) == 0 {
+				break
+			}
+			// The guess was wrong and floats are about: again, where it is.
+			fc.list = fc.list[:mark]
+			queued = append(queued[:0], waiting...)
+			rel = got
+		}
+		if cleared {
+			// Clearance: c's margins don't collapse with what's above.
+			atTop = false
+			if c.selfCollapse {
+				cursor = c.Y - top
+				pending = c.top
+			} else {
+				cursor = c.Y - top + c.H
+				pending = c.bottom
+			}
+			continue
+		}
 		if atTop {
 			topStrut = topStrut.join(c.top)
 			if c.selfCollapse {
-				c.Y = top
 				continue
 			}
 			atTop = false
-			c.Y = top
 			cursor = c.H
 			pending = c.bottom
 			continue
 		}
 		if c.selfCollapse {
 			pending = pending.join(c.top)
-			c.Y = top + cursor + pending.v()
 			continue
 		}
-		m := pending.join(c.top)
-		c.Y = top + cursor + m.v()
 		cursor = c.Y - top + c.H
 		pending = c.bottom
 	}
-	for _, f := range floats {
-		l.oof(f, w, ownH)
-		f.X = left + f.M[3]
-		f.Y += top + f.M[0]
+	if atTop {
+		place(oy + top)
+	} else {
+		place(oy + top + cursor + pending.v())
 	}
 	var h float32
 	switch {
@@ -373,34 +490,24 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	return max(0, h)
 }
 
-// oof lays out a box taken out of flow (a float or an absolutely
-// positioned box) at its static position, shrunk to fit: until floats
-// and positioning are laid out properly, it sits where it would have
-// started without taking room.
-func (l *Layout) oof(b *Box, cbW, cbH float32) {
-	l.block(b, cbW, cbH, false)
-	s := b.Style
-	if s.Float == "right" {
-		b.X = cbW - b.W - b.M[1]
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
 	}
+	return v
 }
 
-// outOfFlowChildren lays out the out-of-flow boxes among inline content.
+// outOfFlowChildren notes where the absolutely positioned boxes among
+// b's inline content would have been: on their lines.
 func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 	var walk func(p *Box)
 	walk = func(p *Box) {
 		for _, c := range p.Children {
 			switch {
-			case c.Kind == Block && outOfFlow(c):
-				l.oof(c, w, ownH)
-				if c.Style.Float != "right" {
-					c.X = b.B[3] + b.P[3] + c.M[3]
-				} else {
-					c.X += b.B[3] + b.P[3]
-				}
-				c.Y = b.B[0] + b.P[0] + c.M[0]
+			case isAbs(c):
+				c.staticX, c.staticY = b.B[3]+b.P[3], b.B[0]+b.P[0]
 				if c.staticLine != nil {
-					c.Y = c.staticLine.Y + c.M[0]
+					c.staticX, c.staticY = c.staticLine.X+c.lineX, c.staticLine.Y
 				}
 			case c.Kind == Inline:
 				walk(c)
@@ -531,7 +638,7 @@ func (l *Layout) placeMarker(b *Box) {
 		return
 	}
 	it := l.ifcOf(m, true)
-	lines := l.lines(it, 1e9, -1)
+	lines := l.lines(it, 1e9, -1, nil, 0, 0)
 	if len(lines) == 0 {
 		return
 	}
@@ -573,19 +680,27 @@ func (l *Layout) placeMarker(b *Box) {
 
 // place moves positions relative to parents into the document: b's
 // X, Y are relative to (ox, oy), and its lines' and children's to b.
+// Relatively positioned boxes move by their offsets; absolutely
+// positioned ones only note their static position (they're laid out
+// after).
 func place(b *Box, ox, oy float32) {
-	b.X += ox
-	b.Y += oy
+	b.X += ox + b.rel[0]
+	b.Y += oy + b.rel[1]
+	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
 	for _, ln := range b.Lines {
 		for i := range ln.Frags {
 			f := &ln.Frags[i]
+			var dx, dy float32
 			if f.Kind == FragAtomic {
+				dx, dy = inlineShift(f.Box.Parent, cbW)
 				f.Box.X, f.Box.Y = ln.X+f.X, ln.Y+f.Y
-				place(f.Box, b.X, b.Y)
+				place(f.Box, b.X+dx, b.Y+dy)
+			} else {
+				dx, dy = inlineShift(f.Box, cbW)
 			}
-			f.X += ln.X + b.X
-			f.Y += ln.Y + b.Y
-			f.Baseline += ln.Y + b.Y
+			f.X += ln.X + b.X + dx
+			f.Y += ln.Y + b.Y + dy
+			f.Baseline += ln.Y + b.Y + dy
 		}
 		ln.X += b.X
 		ln.Y += b.Y
@@ -605,10 +720,12 @@ func place(b *Box, ox, oy float32) {
 	var kids func(p *Box)
 	kids = func(p *Box) {
 		for _, c := range p.Children {
-			switch c.Kind {
-			case Block:
+			switch {
+			case isAbs(c):
+				c.sx, c.sy = b.X+c.staticX, b.Y+c.staticY
+			case c.Kind == Block:
 				place(c, b.X, b.Y)
-			case Inline:
+			case c.Kind == Inline:
 				kids(c)
 			}
 		}
@@ -623,7 +740,7 @@ func extent(b *Box) float32 {
 		return y
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block {
+		if c.Kind == Block && c.Style.Position != "fixed" {
 			y = max(y, extent(c))
 		}
 	}
