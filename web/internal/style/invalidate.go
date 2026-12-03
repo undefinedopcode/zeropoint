@@ -1,0 +1,572 @@
+package style
+
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// Invalidation: what a change to the tree can restyle, worked out from
+// the rules' selectors (the Styler is the document's dom.Invalidator).
+// The changed element's own style is always recomputed (hints and the
+// style attribute need that anyway); the index says what else: its
+// subtree, its siblings, or its ancestors (:has()), by which attributes,
+// classes and ids selectors read where, and which use positions.
+
+// reach is what else a change restyles.
+type reach uint8
+
+const (
+	rDesc  reach = 1 << iota // the subtree (shadow trees too)
+	rLater                   // later siblings, and their subtrees
+	rSibs                    // every sibling, and their subtrees
+	rHas                     // the :has() anchors: ancestors and earlier siblings matching anchor (the rest of the reach is theirs)
+	rAll                     // everything
+)
+
+// dep is a compound that reads what changed, and what its matching
+// differently reaches.
+type dep struct {
+	cp     *css.Compound // matched against the changed element (its type must fit)
+	anchor *css.Compound // rHas: the compound with the :has()
+	r      reach
+	sib    bool // rHas: the :has() looks at siblings (+ or ~ first), so anchors may be earlier siblings
+	child  bool // rHas: the :has() looks only at children (> and one compound): the anchor is the parent
+	// args are the compounds in the :has()'s argument, for a child
+	// coming or going: unless any (structural) does, it changes the
+	// anchor's match only if something in it may match one of them.
+	args       []*css.Compound
+	adj        bool // + in it: what's next to where the child was or is
+	pos        bool // positions in it: p's children
+	empty      bool // :empty or :blank in it: p
+	structural bool // nested :has(): anything
+}
+
+// posDep is a compound that siblings matching it differently (another
+// sibling coming or going before or after them) reaches.
+type posDep struct {
+	cp *css.Compound
+	r  reach // besides the sibling's own style
+	// limit is how many of the nearest siblings (of those counted) can
+	// change, 0 any: 1 for +, :first-child…, n+1 for :nth-child(n).
+	limit int
+	of    bool // only siblings of the same type as what came or went count (:nth-of-type()…)
+}
+
+type invIndex struct {
+	attrs   map[string][]dep // by attribute name: [attr] and the pseudo-classes reading it
+	classes map[string][]dep // by lower-cased class
+	ids     map[string][]dep // by lower-cased id
+	later   []posDep         // + and ~, :first-child, :nth-child()…: later siblings'
+	earlier []posDep         // :last-child, :nth-last-child()…: earlier siblings'
+	has     []dep            // :has() anchors (a child added or removed below or beside them)
+	empty   []dep            // :empty and :blank (only those reaching more than the element)
+}
+
+// pseudoAttrs are the attributes pseudo-classes read (css's
+// pseudoMatches), and whether a change reaches descendants (an ancestor's
+// disabled, lang or dir is theirs too).
+var pseudoAttrs = map[string]struct {
+	attrs []string
+	desc  bool
+}{
+	"checked":           {[]string{"checked", "selected", "type"}, false},
+	"default":           {[]string{"checked", "selected"}, false},
+	"disabled":          {[]string{"disabled"}, true},
+	"enabled":           {[]string{"disabled"}, true},
+	"required":          {[]string{"required"}, false},
+	"optional":          {[]string{"required"}, false},
+	"placeholder-shown": {[]string{"placeholder", "value", "type"}, false},
+	"read-write":        {[]string{"readonly", "contenteditable", "disabled", "type"}, true},
+	"read-only":         {[]string{"readonly", "contenteditable", "disabled", "type"}, true},
+	"link":              {[]string{"href"}, false},
+	"any-link":          {[]string{"href"}, false},
+	"-webkit-any-link":  {[]string{"href"}, false},
+	"-moz-any-link":     {[]string{"href"}, false},
+	"open":              {[]string{"open"}, false},
+	"closed":            {[]string{"open"}, false},
+	"lang":              {[]string{"lang"}, true},
+	"dir":               {[]string{"dir"}, true},
+}
+
+// Positional pseudo-classes: which siblings' coming and going changes
+// them.
+var forward = map[string]bool{"first-child": true, "only-child": true, "nth-child": true,
+	"first-of-type": true, "only-of-type": true, "nth-of-type": true}
+var backward = map[string]bool{"last-child": true, "only-child": true, "nth-last-child": true,
+	"last-of-type": true, "only-of-type": true, "nth-last-of-type": true}
+
+// index is the invalidation index, built again when rules are added.
+func (st *Styler) index() *invIndex {
+	if st.inv != nil && st.invFor == len(st.rules) {
+		return st.inv
+	}
+	ix := &invIndex{attrs: map[string][]dep{}, classes: map[string][]dep{}, ids: map[string][]dep{}}
+	for _, r := range st.rules {
+		ix.note(r.sel, 0, false)
+	}
+	st.inv, st.invFor = ix, len(st.rules)
+	return ix
+}
+
+// combReach is what a change to an element matching a compound before a
+// combinator reaches: its descendants (' ', >) or later siblings (+, ~).
+func combReach(comb byte) reach {
+	if comb == '+' || comb == '~' {
+		return rLater
+	}
+	return rDesc
+}
+
+// note indexes c's compounds, c's subject being reached by ctx (0: the
+// element itself); flat says the whole of c is reached by ctx (inside
+// :has() or :nth-child(of S), where its compounds' order doesn't place
+// them).
+func (ix *invIndex) note(c *css.Complex, ctx reach, flat bool) {
+	last := len(c.Compounds) - 1
+	for i := range c.Compounds {
+		cp := &c.Compounds[i]
+		r := ctx
+		switch {
+		case i == last && c.Pseudo == "part":
+			r |= rDesc // its parts are in its shadow tree
+		case i == last && c.Pseudo == "slotted":
+			r = rAll // the slot's: what's assigned to it isn't under it
+		case i < last && flat:
+			r = ctx | rAll
+		case i < last:
+			r = combReach(c.Combinators[i])
+		}
+		ix.compound(cp, r)
+		// What + and ~ join: another sibling between changes it.
+		if i < last && (c.Combinators[i] == '+' || c.Combinators[i] == '~') {
+			nr := ctx
+			if i+1 < last {
+				nr = combReach(c.Combinators[i+1])
+			}
+			lim := 0
+			if c.Combinators[i] == '+' {
+				lim = 1
+			}
+			ix.later = append(ix.later, posDep{cp: &c.Compounds[i+1], r: nr, limit: lim})
+		}
+	}
+	for _, a := range c.PseudoArgs {
+		ix.note(a, ctx, flat) // ::slotted()'s: the slotted element's own
+	}
+	if c.PartState != nil {
+		ix.compound(c.PartState, ctx|rDesc)
+	}
+}
+
+// compound indexes what cp reads, a change to which reaches r.
+func (ix *invIndex) compound(cp *css.Compound, r reach) {
+	add := func(m map[string][]dep, k string, d dep) { m[k] = append(m[k], d) }
+	for si := range cp.Simple {
+		s := &cp.Simple[si]
+		switch s.Kind {
+		case css.SelID:
+			if r != 0 {
+				add(ix.ids, strings.ToLower(s.Name), dep{cp: cp, r: r})
+			}
+		case css.SelClass:
+			if r != 0 {
+				add(ix.classes, strings.ToLower(s.Name), dep{cp: cp, r: r})
+			}
+		case css.SelAttr:
+			if r != 0 {
+				add(ix.attrs, s.Name, dep{cp: cp, r: r})
+			}
+		case css.SelPseudo:
+			switch name := s.Name; {
+			case name == "has":
+				hr := rHas | r // the anchors', and what they reach
+				sib, child := false, true
+				for _, a := range s.Args {
+					sib = sib || a.Lead == '+' || a.Lead == '~'
+					child = child && a.Lead == '>' && len(a.Compounds) == 1
+				}
+				hd := dep{anchor: cp, r: hr, sib: sib, child: child}
+				for _, a := range s.Args {
+					ix.noteHas(a, cp, hr, sib, child)
+					hd.collect(a)
+				}
+				ix.has = append(ix.has, hd)
+			case name == "host-context":
+				for _, a := range s.Args {
+					ix.note(a, r|rDesc, true) // the host or an ancestor
+				}
+			case len(s.Args) > 0 && (name == "nth-child" || name == "nth-last-child"):
+				for _, a := range s.Args {
+					ix.note(a, r|rSibs, true) // "of S": siblings count them
+				}
+			case len(s.Args) > 0:
+				// :is(), :where(), :not(), :host(): where the compound is.
+				for _, a := range s.Args {
+					ix.note(a, r, false)
+				}
+			}
+			if pa, ok := pseudoAttrs[s.Name]; ok {
+				pr := r
+				if pa.desc {
+					pr |= rDesc
+				}
+				if pr != 0 {
+					for _, a := range pa.attrs {
+						add(ix.attrs, a, dep{cp: cp, r: pr})
+					}
+				}
+			}
+			if forward[s.Name] || backward[s.Name] {
+				pd := posDep{cp: cp, r: r, of: strings.HasSuffix(s.Name, "of-type")}
+				switch {
+				case !strings.HasPrefix(s.Name, "nth-"):
+					pd.limit = 1 // first, last, only
+				case s.A == 0 && len(s.Args) == 0 && s.B >= 0:
+					pd.limit = s.B + 1
+				}
+				if forward[s.Name] {
+					ix.later = append(ix.later, pd)
+				}
+				if backward[s.Name] {
+					ix.earlier = append(ix.earlier, pd)
+				}
+			}
+			if (s.Name == "empty" || s.Name == "blank") && r != 0 {
+				ix.empty = append(ix.empty, dep{cp: cp, r: r})
+			}
+		}
+	}
+}
+
+// noteHas indexes a :has() argument: whatever in it changes reaches the
+// anchors (hr: rHas, or rAll).
+func (ix *invIndex) noteHas(c *css.Complex, anchor *css.Compound, hr reach, sib, child bool) {
+	for i := range c.Compounds {
+		cp := &c.Compounds[i]
+		ix.hasCompound(cp, anchor, hr, sib, child)
+	}
+}
+
+func (ix *invIndex) hasCompound(cp *css.Compound, anchor *css.Compound, hr reach, sib, child bool) {
+	add := func(m map[string][]dep, k string) {
+		m[k] = append(m[k], dep{cp: cp, anchor: anchor, r: hr, sib: sib, child: child})
+	}
+	for si := range cp.Simple {
+		s := &cp.Simple[si]
+		switch s.Kind {
+		case css.SelID:
+			add(ix.ids, strings.ToLower(s.Name))
+		case css.SelClass:
+			add(ix.classes, strings.ToLower(s.Name))
+		case css.SelAttr:
+			add(ix.attrs, s.Name)
+		case css.SelPseudo:
+			if pa, ok := pseudoAttrs[s.Name]; ok {
+				for _, a := range pa.attrs {
+					add(ix.attrs, a)
+				}
+			}
+			for _, a := range s.Args {
+				ix.noteHas(a, anchor, hr, sib, false) // nested: anywhere below
+			}
+		}
+	}
+}
+
+// apply marks what r reaches from e (e's own style is marked); for rHas,
+// the anchors matching anchor (earlier siblings too with sib).
+func (st *Styler) apply(e *dom.Node, r reach, anchor *css.Compound, flags ...bool) {
+	if r&rAll != 0 {
+		if d := e.Doc(); d != nil && d.Root != nil {
+			d.Root.MarkStyle(true)
+		}
+		return
+	}
+	if r&rDesc != 0 {
+		e.MarkStyle(true)
+	}
+	if r&rLater != 0 {
+		for s := e.Next; s != nil; s = s.Next {
+			if s.Type == dom.ElementNode {
+				s.MarkStyle(true)
+			}
+		}
+	}
+	if r&rSibs != 0 && e.Parent != nil {
+		for s := e.Parent.FirstChild; s != nil; s = s.Next {
+			if s.Type == dom.ElementNode && s != e {
+				s.MarkStyle(true)
+			}
+		}
+	}
+	if r&rHas != 0 {
+		st.anchors(e.Parent, e.Prev, anchor, r&^rHas, len(flags) > 0 && flags[0], len(flags) > 1 && flags[1])
+	}
+}
+
+// anchors marks the elements a :has() could be on whose argument
+// something at a place in p's children (after prev) is: p, its ancestors
+// (in its tree), and the earlier siblings of each and of that place;
+// those that may match anchor, with what else r reaches from them.
+func (st *Styler) anchors(p, prev *dom.Node, anchor *css.Compound, r reach, sib, child bool) {
+	mark := func(x *dom.Node) {
+		if x.Type == dom.ElementNode && anchor.MayMatch(x) {
+			x.MarkStyle(false)
+			if r != 0 {
+				st.apply(x, r, nil)
+			}
+		}
+	}
+	if child && !sib {
+		if p != nil {
+			mark(p)
+		}
+		return
+	}
+	if !sib {
+		for x := p; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+			mark(x)
+		}
+		return
+	}
+	for s := prev; s != nil; s = s.Prev {
+		mark(s)
+	}
+	for x := p; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		mark(x)
+		for s := x.Prev; s != nil; s = s.Prev {
+			mark(s)
+		}
+	}
+}
+
+// AttrChanged marks what n's attribute name changing can restyle.
+func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
+	ix := st.index()
+	use := func(ds []dep) {
+		for _, d := range ds {
+			if d.cp != nil && !d.cp.TagMayMatch(n) {
+				continue
+			}
+			st.apply(n, d.r, d.anchor, d.sib, d.child)
+		}
+	}
+	switch name {
+	case "class":
+		was := map[string]bool{}
+		for _, c := range strings.Fields(old) {
+			was[strings.ToLower(c)] = true
+		}
+		now := map[string]bool{}
+		for _, c := range strings.Fields(value) {
+			now[strings.ToLower(c)] = true
+		}
+		for c := range was {
+			if !now[c] {
+				use(ix.classes[c])
+			}
+		}
+		for c := range now {
+			if !was[c] {
+				use(ix.classes[c])
+			}
+		}
+	case "id":
+		use(ix.ids[strings.ToLower(old)])
+		use(ix.ids[strings.ToLower(value)])
+	}
+	use(ix.attrs[name])
+}
+
+// ChildrenChanged marks what a child of p coming or going (c), or a text
+// child's text changing (c nil), can restyle: siblings by position, p
+// by :empty, and :has() anchors.
+func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
+	ix := st.index()
+	for _, d := range ix.empty {
+		if d.cp.MayMatch(p) {
+			st.apply(p, d.r, nil)
+		}
+	}
+	if c == nil {
+		return
+	}
+	if c.Type == dom.ElementNode {
+		for _, d := range ix.has {
+			if d.touches(p, prev, next, c) {
+				st.anchors(p, prev, d.anchor, d.r&^rHas, d.sib, d.child)
+			}
+		}
+	}
+	if c.Type != dom.ElementNode {
+		return // text has no position among elements
+	}
+	// Siblings after: their positions, and what + and ~ join; before.
+	for _, dir := range []struct {
+		from *dom.Node
+		ds   []posDep
+		next func(*dom.Node) *dom.Node
+	}{
+		{next, ix.later, func(x *dom.Node) *dom.Node { return x.Next }},
+		{prev, ix.earlier, func(x *dom.Node) *dom.Node { return x.Prev }},
+	} {
+		if len(dir.ds) == 0 {
+			continue
+		}
+		// How far it's worth going: the largest limit, unless some
+		// rule has none or counts by type.
+		far := 0
+		for _, d := range dir.ds {
+			if d.limit == 0 || d.of {
+				far = -1
+				break
+			}
+			far = max(far, d.limit)
+		}
+		k, kt := 0, 0
+		for s := dir.from; s != nil; s = dir.next(s) {
+			if s.Type != dom.ElementNode || s == c {
+				continue
+			}
+			k++
+			if far >= 0 && k > far {
+				break
+			}
+			same := strings.EqualFold(s.Tag, c.Tag)
+			if same {
+				kt++
+			}
+			st.position(s, dir.ds, k, kt, same)
+		}
+	}
+}
+
+// position marks sibling s, the k-th from where a sibling came or went
+// (kt-th of its type: same), for the positional rules it may match.
+func (st *Styler) position(s *dom.Node, ds []posDep, k, kt int, same bool) {
+	for _, d := range ds {
+		n := k
+		if d.of {
+			if !same {
+				continue
+			}
+			n = kt
+		}
+		if d.limit > 0 && n > d.limit {
+			continue
+		}
+		if d.cp.MayMatch(s) {
+			s.MarkStyle(false)
+			if d.r != 0 {
+				st.apply(s, d.r, nil)
+			}
+		}
+	}
+}
+
+// collect gathers a :has() argument's compounds into d.args, noting
+// what besides an element in what's inserted or removed matching one of
+// them can change the argument's match.
+func (d *dep) collect(c *css.Complex) {
+	if c.Lead == '+' {
+		d.adj = true
+	}
+	for _, comb := range c.Combinators {
+		if comb == '+' {
+			d.adj = true
+		}
+	}
+	for i := range c.Compounds {
+		cp := &c.Compounds[i]
+		d.args = append(d.args, cp) // (MayMatch takes its pseudo-classes as matching)
+		d.flags(cp.Simple)
+	}
+}
+
+// flags notes what in a :has() argument's pseudo-classes (and what's in
+// theirs) depends on positions.
+func (d *dep) flags(ss []css.Simple) {
+	for _, sm := range ss {
+		if sm.Kind != css.SelPseudo {
+			continue
+		}
+		switch {
+		case forward[sm.Name] || backward[sm.Name]:
+			d.pos = true
+		case sm.Name == "empty" || sm.Name == "blank":
+			d.empty = true
+		case sm.Name == "has":
+			d.structural = true
+		}
+		for _, a := range sm.Args {
+			for _, comb := range a.Combinators {
+				switch comb {
+				case '+':
+					d.adj = true
+				case '~':
+					d.pos = true
+				}
+			}
+			for i := range a.Compounds {
+				d.flags(a.Compounds[i].Simple)
+			}
+		}
+	}
+}
+
+// touches says whether a child c of p coming or going (between prev and
+// next) can change the :has() argument's match: something in c may
+// match one of its compounds, or what's beside it, or (by position) p's
+// children, or (:empty) p.
+func (d *dep) touches(p, prev, next, c *dom.Node) bool {
+	if d.structural {
+		return true
+	}
+	match := func(x *dom.Node) bool {
+		if x == nil || x.Type != dom.ElementNode {
+			return false
+		}
+		for _, cp := range d.args {
+			if cp.MayMatch(x) {
+				return true
+			}
+		}
+		return false
+	}
+	found := false
+	c.Walk(func(x *dom.Node) bool {
+		found = found || match(x)
+		return !found
+	})
+	if found || d.empty && match(p) {
+		return true
+	}
+	if d.adj {
+		for s := prev; s != nil; s = s.Prev {
+			if s.Type == dom.ElementNode {
+				if match(s) {
+					return true
+				}
+				break
+			}
+		}
+		for s := next; s != nil; s = s.Next {
+			if s.Type == dom.ElementNode {
+				if match(s) {
+					return true
+				}
+				break
+			}
+		}
+	}
+	if d.pos {
+		for s := p.FirstChild; s != nil; s = s.Next {
+			if s != c && match(s) {
+				return true
+			}
+		}
+	}
+	return false
+}

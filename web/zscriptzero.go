@@ -54,6 +54,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
 	st.LoadDocument(d.dom, d.base, get)
+	d.dom.Styles = st // changes restyle what its rules say they reach
 	return st
 }
 

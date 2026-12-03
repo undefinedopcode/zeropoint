@@ -648,13 +648,22 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         styles are swapped in per frame, paint-only changes restyled in
                         place), with transitionend and animation events; reduced motion
                         makes them instant. Speed: style sharing, an ancestor Bloom
-                        filter, memoized custom properties, width-only measuring and a
+                        filter; invalidation from the rules' selectors (the Styler is
+                        the document's dom.Invalidator): a change restyles the element
+                        and, by which attributes, classes and ids selectors read where,
+                        its subtree or later siblings; children coming or going restyle
+                        their parent, the siblings whose positions or + and ~ matches
+                        change (only the nearest for :first-child, :last-child, +,
+                        :nth-child(n)), and :has() anchors only when what came or went
+                        could match the argument (a <body> attribute on GitHub: 21ms to
+                        0.03ms; an append: 0.9ms to 0.1ms); memoized custom properties, width-only measuring and a
                         two-generation shaping cache (a 2MB Wikipedia page lays out in
                         ~140ms). Limits: elements 512 deep (deeper tags dropped), CSS
                         blocks and selector functions 32 deep, tables laid out once
                         each past 16 nested; TestWebNeverPanics, TestWebLimits and
                         fuzz targets (FuzzZeroPage, css and dom FuzzParse) keep it so
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
+                        (what else a change marks: an Invalidator's say), shadow trees
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets
 web/internal/woff/      WOFF and WOFF2 (brotli, glyf/loca transform) to sfnt

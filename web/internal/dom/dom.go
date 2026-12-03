@@ -144,6 +144,8 @@ type Document struct {
 	Inserted    func(n *Node)
 	Removed     func(n, from *Node)
 	AttrChanged func(n *Node, name, old string, had bool)
+	// Styles, if set, marks what changes can restyle (see Invalidator).
+	Styles Invalidator
 }
 
 // Doc is the document n belongs to.
@@ -576,13 +578,13 @@ func (n *Node) SetAttr(name, value string) {
 			}
 			old := n.Attrs[i].Value
 			n.Attrs[i].Value = value
-			n.attrChanged(name)
+			n.attrChanged(name, old, value)
 			n.attrHook(name, old, true)
 			return
 		}
 	}
 	n.Attrs = append(n.Attrs, Attr{Name: name, Value: value})
-	n.attrChanged(name)
+	n.attrChanged(name, "", value)
 	n.attrHook(name, "", false)
 }
 
@@ -599,14 +601,14 @@ func (n *Node) RemoveAttr(name string) {
 		if n.Attrs[i].Name == name {
 			old := n.Attrs[i].Value
 			n.Attrs = append(n.Attrs[:i], n.Attrs[i+1:]...)
-			n.attrChanged(name)
+			n.attrChanged(name, old, "")
 			n.attrHook(name, old, true)
 			return
 		}
 	}
 }
 
-func (n *Node) attrChanged(name string) {
+func (n *Node) attrChanged(name, old, value string) {
 	if shapes(name) && n.doc != nil {
 		n.doc.Shape++
 	}
@@ -615,7 +617,7 @@ func (n *Node) attrChanged(name string) {
 			n.doc.ids[id] = n
 		}
 	}
-	n.changed(true)
+	n.attrStyled(name, old, value)
 }
 
 // SetState sets or clears interactive state (hover, focus…).
@@ -683,7 +685,11 @@ func (n *Node) SetData(s string) {
 		n.doc.Shape++
 	}
 	if p := n.Parent; p != nil {
-		p.changed(false) // :empty, and its text's layout
+		if p.styles() != nil {
+			p.childrenChanged(n.Prev, n.Next, nil, false) // :empty
+		} else {
+			p.changed(false) // :empty, and its text's layout
+		}
 		p.MarkLayout()
 	}
 }
@@ -725,7 +731,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	if n.doc != nil {
 		n.doc.Shape++
 	}
-	n.changed(true) // :empty, :first-child, :nth-child… under n
+	n.childrenChanged(c.Prev, c.Next, c, true)
 	if d := n.doc; d != nil && d.Inserted != nil {
 		d.Inserted(c)
 	}
@@ -736,6 +742,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if c.Parent != n {
 		return
 	}
+	prev, next := c.Prev, c.Next
 	if c.Prev != nil {
 		c.Prev.Next = c.Next
 	} else {
@@ -750,7 +757,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if n.doc != nil {
 		n.doc.Shape++
 	}
-	n.changed(true)
+	n.childrenChanged(prev, next, c, false)
 	if d := n.doc; d != nil && d.Removed != nil {
 		d.Removed(c, n)
 	}

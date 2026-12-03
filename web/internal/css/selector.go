@@ -1314,6 +1314,47 @@ func namespaceName(url string) string {
 // interactive-state pseudo-classes (:hover, :active, :focus,
 // :focus-visible, :focus-within) taken as matching: whether a change of
 // e's state could make it match.
+// MayMatch says whether e could match the compound whatever its state
+// and position: its type, ids, classes and attributes match, and its
+// pseudo-classes are taken as matching.
+func (cp *Compound) MayMatch(e *dom.Node) bool {
+	if e == nil || e.Type != dom.ElementNode {
+		return false
+	}
+	if cp.Tag != "" && cp.Tag != "*" && !strings.EqualFold(e.Tag, cp.Tag) {
+		return false
+	}
+	for i := range cp.Simple {
+		s := &cp.Simple[i]
+		if s.Kind != SelPseudo {
+			if !s.matches(e, nil) {
+				return false
+			}
+			continue
+		}
+		switch s.Name {
+		case "is", "where", "matches", "-webkit-any", "-moz-any":
+			// e is the subject of one of them.
+			ok := false
+			for _, a := range s.Args {
+				if len(a.Compounds) > 0 && a.Compounds[len(a.Compounds)-1].MayMatch(e) {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// TagMayMatch says whether e's type allows the compound to match it.
+func (cp *Compound) TagMayMatch(e *dom.Node) bool {
+	return cp.Tag == "" || cp.Tag == "*" || strings.EqualFold(e.Tag, cp.Tag)
+}
+
 // Matches says whether element e matches the compound alone.
 func (cp *Compound) Matches(e *dom.Node) bool {
 	return e != nil && e.Type == dom.ElementNode && cp.matches(e, nil, false)
