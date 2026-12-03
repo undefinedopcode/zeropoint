@@ -18,33 +18,50 @@ import (
 	"github.com/undefinedopcode/zeropoint/web"
 )
 
+// engines makes each engine by name; files built with tags add more.
+var engines = map[string]func() web.Engine{
+	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
+}
+
+// atStart and atExit run before the app starts and after it ends (an
+// engine's own setup: CEF re-runs this program as its subprocesses).
+var atStart, atExit []func()
+
+// post is the app's Post, once there's an app.
+var post = func(func()) {}
+
 func main() {
+	for _, f := range atStart {
+		f()
+	}
 	w := flag.Float64("w", 1024, "view width, logical pixels")
 	h := flag.Float64("h", 768, "view height, logical pixels")
 	out := flag.String("o", "page.png", "the PNG to write")
-	engine := flag.String("engine", "basic", "the engine: basic")
+	engine := flag.String("engine", "basic", "the engine: basic, or cef with -tags cef")
 	dark := flag.Bool("dark", false, "a dark theme (pages that follow it)")
 	wait := flag.Duration("wait", 20*time.Second, "how long to wait for the page")
 	settle := flag.Duration("settle", 400*time.Millisecond, "how long after it loads to capture")
+	scroll := flag.Duration("scroll", 0, "before capturing, scroll the page for this long and print frame rates, CPU and memory")
+	scrollPx := flag.Float64("scroll-px", 40, "pixels per wheel step (every 16ms) for -scroll")
+	click := flag.String("click", "", "before capturing, click at X,Y in the view (logical pixels)")
+	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: webshot [flags] URL-or-path")
 		os.Exit(2)
 	}
 
-	var page web.Engine
-	switch *engine {
-	case "basic":
-		page = web.NewBasic(web.BasicOptions{})
-	default:
+	mk := engines[*engine]
+	if mk == nil {
 		log.Fatalf("no engine %q", *engine)
 	}
-	defer page.Close()
+	page := mk()
 
 	app, err := zp.NewApp()
 	if err != nil {
 		log.Fatal(err)
 	}
+	post = app.Post
 	t := zp.LookZeropoint.Theme(*dark)
 	// The window is larger than the view, which is fixed at the size
 	// asked for: the window's own frame and title bar don't take from it.
@@ -54,9 +71,10 @@ func main() {
 		defer app.Post(app.Quit)
 		win.Show(zp.Col(zp.WebView(&t, "page", page).W(zp.Px(float32(*w))).H(zp.Px(float32(*h))).Shrink(0)).Grow(1))
 		page.Load(flag.Arg(0))
-		timeout := time.After(*wait)
+		timeout := time.After(*wait + *scroll + *settle*3)
 		loaded := false
 		var captureAt <-chan time.Time
+		benched := make(chan struct{})
 		for {
 			select {
 			case ev, ok := <-win.Events():
@@ -64,6 +82,10 @@ func main() {
 					return
 				}
 				switch ev := ev.(type) {
+				case zp.WebNavigated:
+					if *click != "" || *typing != "" {
+						fmt.Println("navigated:", ev.URL)
+					}
 				case zp.WebLoaded:
 					if ev.Err != "" {
 						log.Printf("%s: %s", ev.URL, ev.Err)
@@ -91,6 +113,22 @@ func main() {
 				}
 			case <-captureAt:
 				captureAt = nil
+				if *scroll > 0 || *click != "" || *typing != "" {
+					go func() {
+						if *click != "" || *typing != "" {
+							interact(app, page, *click, *typing)
+							time.Sleep(*settle * 3)
+						}
+						if *scroll > 0 {
+							scrollBench(app, page, *scroll, float32(*scrollPx))
+						}
+						close(benched)
+					}()
+				} else {
+					win.Capture("page")
+				}
+			case <-benched:
+				benched = nil
 				win.Capture("page")
 			case <-timeout:
 				log.Print("timed out")
@@ -101,6 +139,10 @@ func main() {
 	}()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
+	}
+	page.Close()
+	for _, f := range atExit {
+		f()
 	}
 	os.Exit(status)
 }

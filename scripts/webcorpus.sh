@@ -5,6 +5,8 @@
 #   scripts/webcorpus.sh snapshot DIR   save the real sites' pages into DIR/snap
 #   scripts/webcorpus.sh refs DIR       Chrome's screenshots: DIR/chrome-js, DIR/chrome-nojs
 #   scripts/webcorpus.sh shots DIR [ENGINE]   ours (webshot): DIR/ENGINE (basic)
+#     (WEBSHOT=path uses a webshot already built: scripts/cef.sh builds one
+#     for -engine cef)
 #   scripts/webcorpus.sh report DIR [ENGINE]  DIR/index.html, side by side
 #   scripts/webcorpus.sh all DIR [ENGINE]
 #
@@ -98,11 +100,15 @@ refs() {
 
 shots() {
 	mkdir -p "$DIR/$ENGINE"
-	(cd "$ROOT" && eval "$(bash scripts/build.sh env)" && go build -o "$DIR/webshot" ./cmd/webshot)
+	WEBSHOT=${WEBSHOT:-}
+	if [ -z "$WEBSHOT" ]; then
+		(cd "$ROOT" && eval "$(bash scripts/build.sh env)" && go build -o "$DIR/webshot" ./cmd/webshot)
+		WEBSHOT=$DIR/webshot
+	fi
 	pages | while read -r name file; do
 		ok=no
 		for try in 1 2 3; do
-			if timeout 40 "$DIR/webshot" -engine "$ENGINE" -w $W -h $H -o "$DIR/$ENGINE/$name.png" "$file" 2>"$DIR/$ENGINE/$name.log"; then
+			if timeout 40 "$WEBSHOT" -engine "$ENGINE" -w $W -h $H -o "$DIR/$ENGINE/$name.png" "$file" 2>"$DIR/$ENGINE/$name.log"; then
 				ok=yes
 				break
 			fi
