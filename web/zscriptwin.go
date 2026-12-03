@@ -904,6 +904,12 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	g.Set("close", func() {})
 	g.Set("stop", func() { z.Stop() })
 	g.Set("postMessage", func() {})
+	g.Set("structuredClone", func(c sobek.FunctionCall) sobek.Value {
+		if len(c.Arguments) == 0 {
+			panic(vm.NewTypeError("structuredClone: 1 argument required, but only 0 present."))
+		}
+		return e.clone(c.Argument(0))
+	})
 	g.Set("open", func(c sobek.FunctionCall) sobek.Value {
 		if u := strings.TrimSpace(c.Argument(0).String()); u != "" && !sobek.IsUndefined(c.Argument(0)) {
 			z.scriptOpen(e.resolve(u))
@@ -1106,7 +1112,7 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 	})
 	push := func(replace bool) func(c sobek.FunctionCall) sobek.Value {
 		return func(c sobek.FunctionCall) sobek.Value {
-			state = c.Argument(0)
+			state = e.clone(c.Argument(0))
 			if u := c.Argument(2); !sobek.IsUndefined(u) && !sobek.IsNull(u) {
 				to, err := url.Parse(e.resolve(u.String()))
 				if err != nil || urlPart(to, "origin") != urlPart(e.d.url, "origin") {
@@ -1136,3 +1142,42 @@ func (e *scriptEnv) navigate(s string, replace bool) {
 
 // String renders an error for logs.
 func (d *domError) String() string { return fmt.Sprint(d.name, ": ", d.msg) }
+
+// clone is the HTML structured clone of v (structuredClone, history
+// state): a DataCloneError for what it can't copy, DOM nodes among them.
+func (e *scriptEnv) clone(v sobek.Value) sobek.Value {
+	out, err := e.vm.StructuredClone(v, e.cloneHost)
+	if err != nil {
+		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone': "+err.Error()))
+	}
+	return out
+}
+
+// cloneHost clones the platform objects structured clone knows: Blobs
+// and Files (copied); nodes can't be.
+func (e *scriptEnv) cloneHost(o *sobek.Object) (sobek.Value, bool, error) {
+	if e.nodeOf(o) != nil {
+		return nil, false, &sobek.CloneError{What: "A DOM node"}
+	}
+	vm := e.vm
+	blob, _ := vm.Get("Blob").(*sobek.Object)
+	if blob == nil || !vm.InstanceOf(o, blob) {
+		return nil, false, nil
+	}
+	opts := vm.NewObject()
+	opts.Set("type", o.Get("type"))
+	parts := vm.NewArray(o)
+	if file, _ := vm.Get("File").(*sobek.Object); file != nil && vm.InstanceOf(o, file) {
+		f, err := vm.New(file, parts, o.Get("name"), opts)
+		if err != nil {
+			return nil, false, err
+		}
+		f.Set("lastModified", o.Get("lastModified"))
+		return f, true, nil
+	}
+	b, err := vm.New(blob, parts, opts)
+	if err != nil {
+		return nil, false, err
+	}
+	return b, true, nil
+}

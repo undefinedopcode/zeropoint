@@ -131,6 +131,10 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}}
 	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
+	// FinalizationRegistry callbacks come as tasks.
+	e.vm.SetFinalizationScheduler(func(job func() error) {
+		e.post(func() { e.guard("FinalizationRegistry callback", job) })
+	})
 	e.storage = z.storageFor(d.url)
 	e.session = newWebStorage("")
 	e.shape = d.dom.Shape

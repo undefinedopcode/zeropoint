@@ -173,8 +173,6 @@ var (
 		"Atomics",
 		"Atomics.waitAsync",
 		"Atomics.pause",
-		"FinalizationRegistry",
-		"WeakRef",
 		"ShadowRealm",
 		"SharedArrayBuffer",
 		"decorators",

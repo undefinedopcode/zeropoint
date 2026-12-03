@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -130,6 +131,10 @@ type global struct {
 	AsyncGeneratorPrototype         *Object
 	AsyncGeneratorFunctionPrototype *Object
 	AsyncGeneratorFunction          *Object
+	WeakRef                         *Object
+	WeakRefPrototype                *Object
+	FinalizationRegistry            *Object
+	FinalizationRegistryPrototype   *Object
 
 	Iterator                      *Object
 	IteratorPrototype             *Object
@@ -219,6 +224,11 @@ type Runtime struct {
 	evaluationState         *evaluationState
 
 	jobQueue []func()
+
+	// WeakRef targets kept until the job ends, and how
+	// FinalizationRegistry callbacks are scheduled (zeropoint).
+	keptObjects []Value
+	finSchedule atomic.Pointer[func(func() error)]
 
 	promiseRejectionTracker PromiseRejectionTracker
 	asyncContextTracker     AsyncContextTracker
@@ -3123,11 +3133,13 @@ func (r *Runtime) leave() {
 	}
 	r.jobQueue = nil
 	r.vm.stack = nil
+	r.keptObjects = nil
 }
 
 // called when the top level function returns (i.e. control is passed outside the Runtime) but it was due to an interrupt
 func (r *Runtime) leaveAbrupt() {
 	r.jobQueue = nil
+	r.keptObjects = nil
 	r.ClearInterrupt()
 }
 

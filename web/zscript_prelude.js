@@ -10,72 +10,7 @@
     Object.defineProperty(o, name, { value: v, writable: true, configurable: true, enumerable: false });
   }
 
-  // ----------------------------------------------------------- RegExp --
-  // The engine compiles "." under the i flag as a case-folded class of
-  // nearly every character, ~13ms a time; routers build such patterns per
-  // route per navigation. Outside a class "." (without s) is exactly
-  // [^\n\r\u2028\u2029], which compiles in microseconds.
-  (function () {
-    var R = g.RegExp, dot = "[^\\n\\r\\u2028\\u2029]";
-    function fast(src) {
-      var out = "", cls = false, changed = false;
-      for (var i = 0; i < src.length; i++) {
-        var c = src[i];
-        if (c === "\\") { out += c + (src[i + 1] || ""); i++; continue; }
-        if (cls) { if (c === "]") cls = false; } else if (c === "[") cls = true;
-        else if (c === ".") { out += dot; changed = true; continue; }
-        out += c;
-      }
-      return changed ? out : null;
-    }
-    // A plain function sharing R's prototype (instanceof here won't take
-    // a Proxy).
-    var P = function RegExp(p, f) {
-      var nt = new.target;
-      if (!nt) {
-        // RegExp(re) with no flags gives re itself; otherwise as new.
-        if (p instanceof R && f === undefined) return p;
-        nt = P;
-      }
-      if (nt === P) nt = R;
-      if (typeof f === "string" && f.indexOf("i") >= 0 && f.indexOf("s") < 0 && !(p instanceof R)) {
-        var src = p === undefined ? "" : String(p), r = fast(src);
-        if (r !== null) {
-          var re = Reflect.construct(R, [r, f], nt);
-          Object.defineProperty(re, "source", { value: new R(src, f.replace(/[gyi]/g, "")).source, configurable: true });
-          return re;
-        }
-      }
-      return Reflect.construct(R, arguments.length > 1 ? [p, f] : [p], nt);
-    };
-    P.prototype = R.prototype;
-    Object.defineProperty(P, Symbol.species, { get: function () { return this; }, configurable: true });
-    def(R.prototype, "constructor", P);
-    def(g, "RegExp", P);
-  })();
-
   // ---------------------------------------------- what the engine lacks --
-  // WeakRef holds on (a page lasts as long as its engine anyway), and a
-  // FinalizationRegistry's callbacks never come: both as the spec allows.
-  if (typeof g.WeakRef !== "function") {
-    def(g, "WeakRef", class WeakRef {
-      #t;
-      constructor(t) {
-        if (t === null || (typeof t !== "object" && typeof t !== "function")) throw new TypeError("WeakRef: invalid target");
-        this.#t = t;
-      }
-      deref() { return this.#t; }
-      get [Symbol.toStringTag]() { return "WeakRef"; }
-    });
-  }
-  if (typeof g.FinalizationRegistry !== "function") {
-    def(g, "FinalizationRegistry", class FinalizationRegistry {
-      constructor(f) { if (typeof f !== "function") throw new TypeError("FinalizationRegistry: callback must be a function"); }
-      register() {}
-      unregister() { return false; }
-      get [Symbol.toStringTag]() { return "FinalizationRegistry"; }
-    });
-  }
   if (typeof Array.fromAsync !== "function") {
     def(Array, "fromAsync", async function fromAsync(items, map, self) {
       var out = [], i = 0;
@@ -117,7 +52,6 @@
     Object.defineProperty(i, "shadowRoot", { get: function () { return el.shadowRoot; } });
     return i;
   });
-  def(g, "structuredClone", function (v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); });
 
   // ------------------------------------------- constructable sheets --
   // CSSStyleSheet as scripts make them, for adoptedStyleSheets: their

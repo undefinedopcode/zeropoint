@@ -407,3 +407,23 @@ func TestScriptNavigation(t *testing.T) {
 		t.Errorf("location.href: %+v", st)
 	}
 }
+
+func TestStructuredCloneScript(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><p id=p>x</p><script>
+			var st = {m: new Map([[1, 2]])}; history.replaceState(st, "");
+		</script>`,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	for _, c := range []struct{ src, want string }{
+		{`const o = {d: new Date(3), m: new Map([["k", 1]])}; o.o = o; const c = structuredClone(o); [c.d.getTime(), c.m.get("k"), c.o === c].join()`, "3,1,true"},
+		{`try { structuredClone({n: document.body}); "no" } catch (e) { e.name + ": " + (e instanceof DOMException) }`, "DataCloneError: true"},
+		{`try { structuredClone(function () {}); "no" } catch (e) { e.name }`, "DataCloneError"},
+		{`const f = new File(["hi"], "a.txt", {type: "text/plain"}); const c = structuredClone(f); [c !== f, c instanceof File, c.name, c.type, c.size].join()`, "true,true,a.txt,text/plain,2"},
+		{`(history.state !== st) + " " + (history.state.m instanceof Map) + " " + history.state.m.get(1)`, "true true 2"},
+	} {
+		if got := eval(t, z, "{"+c.src+"}"); got != c.want {
+			t.Errorf("%s\n got %q\nwant %q", c.src, got, c.want)
+		}
+	}
+}

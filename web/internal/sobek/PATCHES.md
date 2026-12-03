@@ -59,3 +59,20 @@ then `go test -run TestTC39 .`.
 6. **Unused regexp literals are checked** (compiler_expr.go): an invalid
    literal is a SyntaxError when compiled, even when its value isn't
    used (`/[(]/v;`).
+
+7. **structuredClone** (zeropoint_clone.go): `Runtime.StructuredClone`,
+   the HTML structured clone (primitives and their objects, Date,
+   RegExp, ArrayBuffer, typed arrays, DataView, Map, Set, errors,
+   arrays, plain objects; cycles and shared references kept), with a
+   hook for the host's objects. A `*CloneError` for what can't be cloned.
+
+8. **WeakRef and FinalizationRegistry** (zeropoint_weakref.go; runtime.go
+   `keptObjects`, `finSchedule`; builtin_global.go). Targets are held by
+   Go weak pointers; deref keeps its target until the job ends (`leave`).
+   Callbacks come by `runtime.AddCleanup` through the host's
+   `SetFinalizationScheduler`, or never without one. test262's WeakRef
+   and FinalizationRegistry features are no longer skipped.
+
+9. **"." under i** (regexp_fastdot.go): compiled as
+   `[^\n\r  ]` (what it is without s), as regexp2 takes ~13ms
+   to compile "." case-folded.

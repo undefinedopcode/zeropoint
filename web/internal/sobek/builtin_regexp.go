@@ -257,6 +257,9 @@ func compileRegexp(patternStr, flags string) (p *regexpPattern, err error) {
 		patternStr = converted
 		unicode = true
 	}
+	if ignoreCase && !dotAll {
+		patternStr = fastDot(patternStr)
+	}
 	if unicode {
 		patternStr = convertRegexpToUnicode(patternStr)
 	} else {

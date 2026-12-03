@@ -640,11 +640,13 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         is the user's ($LANG, or NetFetcher.Languages), as are
                         navigator.languages and Accept-Language. TestIntlChrome
                         compares 9,000 cases with Chrome's results.
-                        The prelude fills sobek's gaps (WeakRef holds on;
-                        FinalizationRegistry never calls back; Array.fromAsync;
-                        structuredClone through JSON) and has it compile "." under the
-                        i flag as a class (regexp2 takes ~13ms otherwise); still
-                        missing: async generators, regexp v and d flags, Atomics.
+                        sobek is carried in-tree (web/internal/sobek; PATCHES.md
+                        lists the changes): async generators, regexp d and v flags,
+                        WeakRef and FinalizationRegistry on Go weak pointers (callbacks
+                        come as tasks), structuredClone (also history.state) in Go,
+                        and "." under the i flag compiled as a class (regexp2 takes
+                        ~13ms otherwise). The prelude adds Array.fromAsync. Missing:
+                        Atomics and SharedArrayBuffer (no threads to share with).
                         Light scripting: apps built by script are Backend B's
                         (ScriptHeavy says which). Web fonts: @font-face (TTF, OTF,
                         WOFF, WOFF2) fetched for the families and unicode-ranges a page
