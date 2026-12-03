@@ -1,6 +1,10 @@
 package zeropoint
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestRichText(t *testing.T) {
 	th := DarkTheme
@@ -183,4 +187,52 @@ func TestSelectAcross(t *testing.T) {
 	if !clicked || h.w.selectedText() != "" {
 		t.Fatalf("clicked the button: clicked %v, selection %q", clicked, h.w.selectedText())
 	}
+}
+
+func TestSelectAutoscroll(t *testing.T) {
+	th := DarkTheme
+	var paras []*El
+	for i := range 30 {
+		paras = append(paras, RichText(&th, "", Span{Text: "Paragraph " + string(rune('A'+i%26)) + "."}))
+	}
+	h := newHarness(t, Col(Scroll(Col(paras...).Gap(10).SelectableText()).ID("sc").H(Px(150))).Padding(10))
+	sc := h.node("sc")
+	var p0 *node
+	sc.walk(func(n *node) bool {
+		if n.el.rich != nil && p0 == nil {
+			p0 = n
+		}
+		return p0 == nil
+	})
+	h.at((p0.abs.X+2)/h.w.scale, (p0.abs.Y+p0.abs.H/2)/h.w.scale)
+	h.press()
+	// Below the view, held there.
+	h.at((p0.abs.X+2)/h.w.scale, (sc.abs.Y+sc.abs.H)/h.w.scale+40)
+	for range 20 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		h.paint()
+	}
+	if sc.sy.cur <= 0 {
+		t.Fatal("held below the view: it didn't scroll")
+	}
+	before := len(strings.Split(h.w.selectedText(), "\n"))
+	for range 20 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		h.paint()
+	}
+	if after := len(strings.Split(h.w.selectedText(), "\n")); after <= before {
+		t.Fatalf("held longer: %d paragraphs selected, was %d", after, before)
+	}
+	// Back inside: it stops.
+	h.at((p0.abs.X+2)/h.w.scale, (sc.abs.Y+sc.abs.H/2)/h.w.scale)
+	h.paint()
+	y := sc.sy.cur
+	for range 5 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		h.paint()
+	}
+	if sc.sy.cur != y {
+		t.Fatal("pointer back in the view: still scrolling")
+	}
+	h.release()
 }

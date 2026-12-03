@@ -346,6 +346,8 @@ func (e *El) SelectableText() *El { e.selScope = true; return e }
 type textSel struct {
 	nodes  []*node
 	anchor selPoint
+	scroll *node     // the Scroll they're in, to scroll while dragging past its edge
+	tickAt time.Time // when it last scrolled so
 }
 
 // selPoint is a place in a selection's text: a node (its index in
@@ -497,6 +499,13 @@ func (w *Window) selectPress() bool {
 	if len(s.nodes) == 0 {
 		return false
 	}
+	path := pathTo(w.tree, s.nodes[0])
+	for i := len(path) - 2; i >= 0; i-- {
+		if n := path[i]; n.el.role == roleScroll && n.el.scrollY {
+			s.scroll = n
+			break
+		}
+	}
 	w.tsel = s
 	s.anchor = s.point(px, py)
 	w.extend(s.anchor)
@@ -538,4 +547,56 @@ func (w *Window) richCopy(k Key, mods Mods) bool {
 		return true
 	}
 	return false
+}
+
+// selectScrollMax is how fast a selecting drag past a Scroll's edge
+// scrolls at most (logical pixels a second); it's slower nearer the edge.
+const selectScrollMax = 2400
+
+// selectTick scrolls the selection's Scroll while a selecting drag is
+// past its top or bottom, the further past the faster, and extends the
+// selection to what comes into view; paintFrame calls it.
+func (w *Window) selectTick(now time.Time) {
+	s := w.tsel
+	if w.drag.kind != dragRich || s == nil || s.scroll == nil || s.scroll.contentH <= s.scroll.viewH {
+		if s != nil {
+			s.tickAt = time.Time{}
+		}
+		return
+	}
+	sc := w.scale
+	v := s.scroll
+	py := w.ptrY * sc
+	top, bottom := v.abs.Y, v.abs.Y+v.viewH
+	var over float32
+	switch {
+	case py < top:
+		over = py - top
+	case py > bottom:
+		over = py - bottom
+	default:
+		s.tickAt = time.Time{}
+		return
+	}
+	if !s.tickAt.IsZero() {
+		dt := float32(min(now.Sub(s.tickAt), 50*time.Millisecond).Seconds())
+		speed := min(selectScrollMax*sc, 120*sc+abs32(over)*12) // physical px a second
+		dy := speed * dt
+		if over < 0 {
+			dy = -dy
+		}
+		if v.scrollBy(0, dy, sc, false, now) {
+			w.dirty = true
+		}
+		w.selectDrag(w.ptrX*sc, py)
+	}
+	s.tickAt = now
+	w.wakeBy(now.Add(16 * time.Millisecond))
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
