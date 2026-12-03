@@ -285,6 +285,11 @@ func (z *Zero) activate(n *dom.Node) {
 // scriptSubmit is form.submit() (no event, no checks) and
 // requestSubmit() (as a submit button would).
 func (z *Zero) scriptSubmit(form *dom.Node, request bool) {
+	// The script may have built the form, or changed its fields, in this
+	// same task (sign-in pages post that way): find the fields again.
+	if e := z.scriptsOn(); e != nil && e.domDirty {
+		z.reform(z.cur)
+	}
 	fm := z.form
 	if fm == nil {
 		return

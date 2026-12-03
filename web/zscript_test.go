@@ -427,3 +427,53 @@ func TestStructuredCloneScript(t *testing.T) {
 		}
 	}
 }
+
+// Sign-in pages (Microsoft's, after 2FA) post by building a form in a
+// script and submitting it in the same task: its fields must go.
+func TestScriptBuiltFormPosts(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><form id=f method=post action="/b"><input type=hidden name=ctx value=OLD><input name=user value=u0></form><script>
+			var p = document.createElement("form");
+			p.method = "post"; p.action = "/resume?skip=1";
+			for (const [k, v] of [["ctx", "CTX123"], ["flowToken", "FT456"]]) {
+				var i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; p.appendChild(i);
+			}
+			document.body.appendChild(p);
+			p.submit();
+		</script>`,
+		"https://e.com/two": `<!doctype html><body><form id=f method=post action="/b"><input type=hidden name=ctx value=OLD><input name=user value=u0></form><script>
+			var f = document.getElementById("f");
+			f.querySelector("[name=ctx]").value = "NEW"; f.querySelector("[name=user]").value = "u1";
+			var x = document.createElement("input"); x.type = "hidden"; x.name = "extra"; x.value = "E"; f.appendChild(x);
+			f.requestSubmit();
+		</script>`,
+		"https://e.com/resume?skip=1": `<!doctype html><p>ok`,
+		"https://e.com/b":             `<!doctype html><p>ok`,
+	}}
+	posted := func(u string) string {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			s.mu.Lock()
+			for _, r := range s.asked {
+				if r.Method == "POST" && r.URL.String() == u {
+					b, _ := io.ReadAll(r.Body)
+					s.mu.Unlock()
+					return string(b)
+				}
+			}
+			s.mu.Unlock()
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("no POST to %s", u)
+		return ""
+	}
+	scripted(t, s, "https://e.com/")
+	if got := posted("https://e.com/resume?skip=1"); got != "ctx=CTX123&flowToken=FT456" {
+		t.Errorf("built form posted %q", got)
+	}
+	scripted(t, s, "https://e.com/two")
+	if got := posted("https://e.com/b"); got != "ctx=NEW&user=u1&extra=E" {
+		t.Errorf("changed form posted %q", got)
+	}
+}
