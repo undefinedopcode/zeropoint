@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/alecthomas/chroma/v2 v2.24.1
+	github.com/andybalholm/brotli v1.1.1
 	github.com/creack/pty v1.1.24
 	github.com/go-text/typesetting v0.3.5
 	github.com/godbus/dbus/v5 v5.2.2

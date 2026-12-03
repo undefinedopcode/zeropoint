@@ -1,0 +1,223 @@
+package web
+
+import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/andybalholm/brotli"
+)
+
+func get(t *testing.T, f Fetcher, u string) (*Response, string) {
+	t.Helper()
+	pu, _ := url.Parse(u)
+	r, err := f.Fetch(context.Background(), &Request{URL: pu})
+	if err != nil {
+		t.Fatalf("%s: %v", u, err)
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	return r, string(b)
+}
+
+func TestNetEncodings(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		switch r.URL.Path {
+		case "/gz":
+			z := gzip.NewWriter(&buf)
+			z.Write([]byte("gzipped"))
+			z.Close()
+			w.Header().Set("Content-Encoding", "gzip")
+		case "/br":
+			z := brotli.NewWriter(&buf)
+			z.Write([]byte("brotlied"))
+			z.Close()
+			w.Header().Set("Content-Encoding", "br")
+		case "/deflate":
+			z := zlib.NewWriter(&buf)
+			z.Write([]byte("deflated"))
+			z.Close()
+			w.Header().Set("Content-Encoding", "deflate")
+		case "/redirect":
+			http.Redirect(w, r, "/gz", http.StatusFound)
+			return
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+	f := &NetFetcher{}
+	for path, want := range map[string]string{"/gz": "gzipped", "/br": "brotlied", "/deflate": "deflated", "/redirect": "gzipped"} {
+		r, body := get(t, f, srv.URL+path)
+		if body != want || r.Header.Get("Content-Encoding") != "" {
+			t.Errorf("%s: %q", path, body)
+		}
+		if path == "/redirect" && r.URL.Path != "/gz" {
+			t.Errorf("redirect ended at %s", r.URL)
+		}
+	}
+	u, _ := url.Parse(srv.URL + "/loop")
+	if _, err := f.Fetch(context.Background(), &Request{URL: u}); err == nil {
+		t.Error("a redirect loop didn't stop")
+	}
+}
+
+func TestCookieJar(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cookies.json")
+	j := NewCookieJar(path)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	j.now = func() time.Time { return now }
+	u, _ := url.Parse("https://www.example.co.uk/a/b")
+	j.SetCookies(u, []*http.Cookie{
+		{Name: "host", Value: "1"},
+		{Name: "dom", Value: "2", Domain: "example.co.uk", MaxAge: 3600},
+		{Name: "suffix", Value: "x", Domain: "co.uk"},
+		{Name: "other", Value: "x", Domain: "evil.com"},
+		{Name: "deep", Value: "3", Path: "/a/b/c", Expires: now.Add(time.Hour)},
+		{Name: "sec", Value: "4", Secure: true, MaxAge: 60},
+	})
+	names := func(s string) string {
+		u, _ := url.Parse(s)
+		out := ""
+		for _, c := range j.Cookies(u) {
+			out += c.Name + " "
+		}
+		return out
+	}
+	if got := names("https://www.example.co.uk/a/b/c/d"); got != "deep host dom sec " {
+		t.Errorf("cookies for the page: %q", got)
+	}
+	if got := names("http://shop.example.co.uk/a/x"); got != "dom " {
+		t.Errorf("a subdomain over http: %q", got)
+	}
+	if got := names("https://example.com/"); got != "" {
+		t.Errorf("another site: %q", got)
+	}
+	// Expiry, and Max-Age<0 deleting.
+	j.SetCookies(u, []*http.Cookie{{Name: "sec", MaxAge: -1, Secure: true}})
+	now = now.Add(2 * time.Hour)
+	if got := names("https://www.example.co.uk/a/b/c"); got != "host " {
+		t.Errorf("after expiry: %q", got)
+	}
+	// Saved: only cookies that outlast the session, still alive.
+	now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	j.SetCookies(u, []*http.Cookie{{Name: "keep", Value: "k", MaxAge: 86400 * 365 * 10}})
+	if err := j.Save(); err != nil {
+		t.Fatal(err)
+	}
+	j2 := NewCookieJar(path)
+	if got := j2.Cookies(u); len(got) != 1 || got[0].Name != "keep" {
+		t.Errorf("loaded %v", got)
+	}
+}
+
+func TestHTTPCache(t *testing.T) {
+	var hits, revalidated atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/fresh":
+			w.Header().Set("Cache-Control", "max-age=60")
+		case "/etag":
+			w.Header().Set("ETag", `"v1"`)
+			w.Header().Set("Cache-Control", "no-cache")
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				revalidated.Add(1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		case "/nostore":
+			w.Header().Set("Cache-Control", "no-store, max-age=60")
+		}
+		w.Header().Set("Content-Type", "text/css")
+		fmt.Fprintf(w, "body %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+	for range 3 {
+		if _, body := get(t, f, srv.URL+"/fresh"); body != "body /fresh" {
+			t.Fatalf("fresh: %q", body)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Errorf("a fresh response was fetched %d times", hits.Load())
+	}
+	hits.Store(0)
+	for range 3 {
+		r, body := get(t, f, srv.URL+"/etag")
+		if body != "body /etag" || r.Status != 200 || r.ContentType != "text/css" {
+			t.Fatalf("etag: %d %q %q", r.Status, body, r.ContentType)
+		}
+	}
+	if hits.Load() != 3 || revalidated.Load() != 2 {
+		t.Errorf("etag: %d requests, %d revalidated", hits.Load(), revalidated.Load())
+	}
+	hits.Store(0)
+	get(t, f, srv.URL+"/nostore")
+	get(t, f, srv.URL+"/nostore")
+	if hits.Load() != 2 {
+		t.Errorf("no-store kept: %d requests", hits.Load())
+	}
+	// Stale entries expire.
+	f.Cache.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	hits.Store(0)
+	get(t, f, srv.URL+"/fresh")
+	if hits.Load() != 1 {
+		t.Error("a stale response was served")
+	}
+}
+
+func TestPerHostLimit(t *testing.T) {
+	var cur, most atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := cur.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		cur.Add(-1)
+		w.Write([]byte("x"))
+	}))
+	defer srv.Close()
+	f := &NetFetcher{PerHost: 2}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			get(t, f, fmt.Sprintf("%s/%d", srv.URL, i))
+		}()
+	}
+	wg.Wait()
+	if most.Load() > 2 {
+		t.Errorf("%d at once (limit 2)", most.Load())
+	}
+}
+
+func TestBrowserFetcherPaths(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(d, "data"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(d, "cache"))
+	f := NewBrowserFetcher("app")
+	if f.Cookies.path != filepath.Join(d, "data/app/web/cookies.json") || f.Cache.dir != filepath.Join(d, "cache/app/web") {
+		t.Errorf("cookies %s, cache %s", f.Cookies.path, f.Cache.dir)
+	}
+}

@@ -1,6 +1,11 @@
 package web
 
 import (
+	"bufio"
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/andybalholm/brotli"
 )
 
 // Fetcher gets what pages are made of: the pages, their stylesheets,
@@ -50,16 +58,85 @@ type Response struct {
 // MaxBody is the most of a response engines read.
 const MaxBody = 32 << 20
 
-// NetFetcher fetches http, https and file URLs.
+// NetFetcher fetches http, https and file URLs. Over HTTP it follows
+// redirects (ten at most), takes gzip, deflate and brotli, keeps cookies
+// in Cookies and responses in Cache when it has them, and asks a host for
+// at most PerHost things at once.
 type NetFetcher struct {
 	Client    *http.Client // nil: one with a 30s timeout
 	UserAgent string       // "" is DefaultUserAgent
+	Cookies   *CookieJar   // nil: no cookies
+	Cache     *HTTPCache   // nil: nothing kept
+	PerHost   int          // 0: 6
+
+	mu    sync.Mutex
+	hosts map[string]chan struct{}
+}
+
+// NewBrowserFetcher is a NetFetcher that keeps what a browser does
+// between runs: cookies in $XDG_DATA_HOME/app/web/cookies.json and
+// responses under $XDG_CACHE_HOME/app/web. Nothing is written until a
+// page is fetched.
+func NewBrowserFetcher(app string) *NetFetcher {
+	f := &NetFetcher{}
+	if d := dataHome(); d != "" {
+		f.Cookies = NewCookieJar(filepath.Join(d, app, "web", "cookies.json"))
+	} else {
+		f.Cookies = NewCookieJar("")
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		f.Cache = NewHTTPCache(filepath.Join(d, app, "web"))
+	}
+	return f
+}
+
+func dataHome() string {
+	if d := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(d) {
+		return d
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(h, ".local", "share")
+	}
+	return ""
 }
 
 // DefaultUserAgent is what NetFetcher says it is.
 const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) zeropoint-web/0"
 
-var defaultClient = &http.Client{Timeout: 30 * time.Second}
+var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect}
+
+// checkRedirect stops after ten redirects, as browsers about do.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	return nil
+}
+
+// slot waits for a turn at host; release gives it back.
+func (f *NetFetcher) slot(ctx context.Context, host string) (release func(), err error) {
+	n := f.PerHost
+	if n <= 0 {
+		n = 6
+	}
+	f.mu.Lock()
+	if f.hosts == nil {
+		f.hosts = map[string]chan struct{}{}
+	}
+	ch := f.hosts[host]
+	if ch == nil {
+		ch = make(chan struct{}, n)
+		f.hosts[host] = ch
+	}
+	f.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+		var once sync.Once
+		return func() { once.Do(func() { <-ch }) }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
@@ -91,20 +168,131 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if req.Header.Get("Accept") == "" {
 		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 	}
+	if req.Header.Get("Accept-Language") == "" {
+		req.Header.Set("Accept-Language", "en;q=0.9")
+	}
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	if r.Referrer != nil && r.Referrer.Scheme == r.URL.Scheme {
 		req.Header.Set("Referer", r.Referrer.String())
+	}
+	key := r.URL.String()
+	var cached *cacheEntry
+	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" {
+		if cached = f.Cache.get(key); cached != nil {
+			if cached.fresh(f.Cache.now()) && r.Header.Get("Cache-Control") != "no-cache" {
+				return cached.response(&Response{URL: r.URL}), nil
+			}
+			if et := cached.Header.Get("ETag"); et != "" {
+				req.Header.Set("If-None-Match", et)
+			}
+			if lm := cached.Header.Get("Last-Modified"); lm != "" {
+				req.Header.Set("If-Modified-Since", lm)
+			}
+		}
 	}
 	c := f.Client
 	if c == nil {
 		c = defaultClient
 	}
-	resp, err := c.Do(req)
+	if f.Cookies != nil {
+		cc := *c
+		cc.Jar = f.Cookies
+		if cc.CheckRedirect == nil {
+			cc.CheckRedirect = checkRedirect
+		}
+		c = &cc
+	}
+	release, err := f.slot(ctx, canonicalHost(r.URL.Host))
 	if err != nil {
 		return nil, err
 	}
-	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Body: resp.Body}
+	sent := time.Now()
+	resp, err := c.Do(req)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header}
+	if resp.StatusCode == http.StatusNotModified && cached != nil {
+		resp.Body.Close()
+		release()
+		// Still good: what came is the head to keep now.
+		for k, v := range resp.Header {
+			if k != "Content-Length" && k != "Content-Encoding" {
+				cached.Header[k] = v
+			}
+		}
+		cached.Stored, cached.Request = time.Now(), sent
+		f.Cache.put(cached)
+		return cached.response(out), nil
+	}
+	body, err := decoded(resp)
+	if err != nil {
+		resp.Body.Close()
+		release()
+		return nil, err
+	}
+	out.Header.Del("Content-Encoding")
+	out.Header.Del("Content-Length")
 	out.ContentType, out.Charset = mediaType(resp.Header.Get("Content-Type"))
+	if f.Cache != nil && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= cacheMax {
+		// Read it all (it's small), keep it, and hand over the bytes.
+		data, err := io.ReadAll(io.LimitReader(body, cacheMax+1))
+		resp.Body.Close()
+		release()
+		if err != nil {
+			return nil, err
+		}
+		if len(data) <= cacheMax && resp.Request.URL.String() == key {
+			f.Cache.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: out.Header.Clone(),
+				Stored: time.Now(), Request: sent, body: data})
+		}
+		out.Body = io.NopCloser(bytes.NewReader(data))
+		return out, nil
+	}
+	if cached != nil && method == http.MethodGet {
+		f.Cache.drop(key) // changed, and not to be kept
+	}
+	out.Body = &releaser{ReadCloser: readCloser{body, resp.Body}, release: release}
 	return out, nil
+}
+
+// decoded is a response's body with its Content-Encoding undone.
+func decoded(resp *http.Response) (io.Reader, error) {
+	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
+	case "gzip", "x-gzip":
+		return gzip.NewReader(resp.Body)
+	case "deflate":
+		// zlib, as servers mostly send it, or raw deflate.
+		br := bufio.NewReader(resp.Body)
+		if h, err := br.Peek(2); err == nil && h[0]&0x0f == 8 && (uint16(h[0])<<8|uint16(h[1]))%31 == 0 {
+			return zlib.NewReader(br)
+		}
+		return flate.NewReader(br), nil
+	case "br":
+		return brotli.NewReader(resp.Body), nil
+	}
+	return resp.Body, nil
+}
+
+// readCloser reads one thing and closes another.
+type readCloser struct {
+	io.Reader
+	c io.Closer
+}
+
+func (r readCloser) Close() error { return r.c.Close() }
+
+// releaser gives the host's turn back when the body is closed.
+type releaser struct {
+	io.ReadCloser
+	release func()
+}
+
+func (r *releaser) Close() error {
+	err := r.ReadCloser.Close()
+	r.release()
+	return err
 }
 
 func fetchFile(u *url.URL) (*Response, error) {

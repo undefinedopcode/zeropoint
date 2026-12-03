@@ -598,7 +598,16 @@ markdown/               Markdown documents as elements (goldmark)
 webview.go              WebView: a web engine's page as an element (WebContent); a page's
                         own controls over it (WebControls) and its context menu (WebMenu)
 web/                    web engines behind one interface: Engine, Fetcher, History;
-                        Zero, zeropoint's own engine; Basic, its first stand-in
+                        Zero, zeropoint's own engine; Basic, its first stand-in.
+                        NetFetcher: redirects, gzip/deflate/brotli, a cookie jar
+                        (CookieJar, public suffixes, saved under XDG), an HTTP cache
+                        (HTTPCache: max-age, Expires, ETag/Last-Modified revalidation,
+                        LRU), a limit per host; NewBrowserFetcher keeps both between
+                        runs. Zero loads progressively (what's come shows after 300ms;
+                        style sheets fetched at once, holding first paint 2.5s at most,
+                        late ones applied when they come), restores scroll positions on
+                        Back and Forward, follows <base> and meta refresh, and has a
+                        reader view (Readability-style article finding)
 web/internal/dom/       the engine's mutable document, with style and layout dirty marks
 web/internal/css/       CSS tokens, sheets (nesting, layers, @media, @supports), selectors
 web/internal/style/     the cascade and computed values in px; UA, quirks and SVG sheets

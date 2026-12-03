@@ -1,0 +1,475 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/html/atom"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// Loading, as browsers do it: the page shows as soon as some of its HTML
+// has come (then again, whole, keeping the place); style sheets are
+// fetched together and hold the first showing back until they come, for
+// sheetWait at most; any later are applied when they do. Images come in
+// after, as they arrive.
+
+// sheetWait is how long style sheets may hold a page back, and earlyShow
+// how long the HTML may take before what's come is shown (vars, for
+// tests).
+var (
+	sheetWait = 2500 * time.Millisecond
+	earlyShow = 300 * time.Millisecond
+)
+
+var errLate = errors.New("the style sheet took too long")
+
+// sheetLoader fetches a navigation's style sheets at once, each once.
+type sheetLoader struct {
+	ctx      context.Context
+	fetch    Fetcher
+	ref      *url.URL
+	deadline time.Time
+
+	mu     sync.Mutex
+	sheets map[string]*sheetFetch
+	late   bool // one was given up on: apply it when it comes
+}
+
+type sheetFetch struct {
+	done chan struct{}
+	src  string
+	err  error
+}
+
+func newSheetLoader(ctx context.Context, f Fetcher, ref *url.URL, wait time.Duration) *sheetLoader {
+	return &sheetLoader{ctx: ctx, fetch: f, ref: ref, deadline: time.Now().Add(wait), sheets: map[string]*sheetFetch{}}
+}
+
+// start begins fetching a sheet (once).
+func (l *sheetLoader) start(u string) *sheetFetch {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f, ok := l.sheets[u]; ok {
+		return f
+	}
+	f := &sheetFetch{done: make(chan struct{})}
+	l.sheets[u] = f
+	go func() {
+		defer close(f.done)
+		pu, err := url.Parse(u)
+		if err != nil {
+			f.err = err
+			return
+		}
+		r, err := l.fetch.Fetch(l.ctx, &Request{URL: pu, Referrer: l.ref, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
+		if err != nil {
+			f.err = err
+			return
+		}
+		defer r.Body.Close()
+		if r.Status >= 400 {
+			f.err = fmt.Errorf("status %d", r.Status)
+			return
+		}
+		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+		f.src, f.err = string(b), err
+	}()
+	return f
+}
+
+// get is a sheet's text, waiting until the deadline at most (a style.Fetch).
+func (l *sheetLoader) get(u string) (string, error) {
+	f := l.start(u)
+	wait := time.Until(l.deadline)
+	if wait <= 0 {
+		select {
+		case <-f.done:
+			return f.src, f.err
+		default:
+			l.mu.Lock()
+			l.late = true
+			l.mu.Unlock()
+			return "", errLate
+		}
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-f.done:
+		return f.src, f.err
+	case <-t.C:
+		l.mu.Lock()
+		l.late = true
+		l.mu.Unlock()
+		return "", errLate
+	case <-l.ctx.Done():
+		return "", l.ctx.Err()
+	}
+}
+
+// prefetch starts fetching the document's linked sheets, all at once.
+func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL) {
+	if base == nil {
+		return
+	}
+	doc.Root.Walk(func(n *dom.Node) bool {
+		if n.Is(atom.Link) {
+			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
+			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") {
+				if u, err := base.Parse(strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
+					l.start(u.String())
+				}
+			}
+		}
+		return true
+	})
+}
+
+func has(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// settled waits (until ctx ends, or limit) for every sheet started; it
+// reports whether one had been given up on.
+func (l *sheetLoader) settled(limit time.Duration) bool {
+	end := time.After(limit)
+	l.mu.Lock()
+	all := make([]*sheetFetch, 0, len(l.sheets))
+	for _, f := range l.sheets {
+		all = append(all, f)
+	}
+	late := l.late
+	l.mu.Unlock()
+	for _, f := range all {
+		select {
+		case <-f.done:
+		case <-end:
+			return late
+		case <-l.ctx.Done():
+			return false
+		}
+	}
+	return late
+}
+
+// navOpts are how a navigation goes.
+type navOpts struct {
+	post       *formPost
+	reload     bool    // ask the server again, past the cache's fresh copies
+	restore    float32 // where to scroll to, with restoreSet
+	restoreSet bool
+}
+
+// load is start, for a form's POST too (post, when not nil).
+func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
+	z.navigate(u, src, given, navOpts{post: post})
+}
+
+// navigate loads u (or shows src as u) in the background.
+func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
+	z.mu.Lock()
+	if z.cancel != nil {
+		z.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	z.gen++
+	gen := z.gen
+	z.cancel, z.loading, z.prog = cancel, true, 0.1
+	w, h, dark := z.w, z.h, z.dark
+	z.refreshTo = ""
+	z.notify()
+	z.mu.Unlock()
+
+	go func() {
+		defer cancel()
+		sheets := newSheetLoader(ctx, z.fetch, u, sheetWait)
+		// publish shows d; final marks the whole page.
+		shown := false
+		publish := func(d *zeroDoc, final bool) bool {
+			d.nav, d.restore, d.restoreSet, d.partial = gen, o.restore, o.restoreSet, !final
+			z.mu.Lock()
+			defer z.mu.Unlock()
+			if gen != z.gen {
+				return false
+			}
+			z.doc = d
+			if !shown {
+				if d.url.String() != u.String() {
+					z.hist.Replace(d.url.String())
+				}
+				z.effects = append(z.effects, zp.WebNavigated{URL: d.url.String()})
+				shown = true
+			}
+			if e, ok := z.hist.Current(); ok {
+				e.Title = d.title
+			}
+			z.effects = append(z.effects, zp.WebTitleChanged{Title: d.title})
+			if final {
+				z.loading, z.prog, z.cancel = false, 1, nil
+				z.effects = append(z.effects, zp.WebLoaded{URL: d.url.String()})
+				z.scheduleRefresh(d)
+			} else {
+				z.prog = max(z.prog, 0.6)
+			}
+			z.notify()
+			return true
+		}
+		fail := func(err error) {
+			z.mu.Lock()
+			if gen != z.gen {
+				z.mu.Unlock()
+				return
+			}
+			z.loading, z.prog, z.cancel = false, 1, nil
+			z.mu.Unlock()
+			if ctx.Err() != nil {
+				z.notify()
+				return
+			}
+			z.failed(u, err)
+		}
+		var final *zeroDoc
+		if given || u.Scheme == "about" {
+			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "", w, h, dark, sheets)
+			if err != nil {
+				fail(err)
+				return
+			}
+			final = d
+		} else {
+			d, err := z.fetchPage(ctx, u, o, sheets, w, h, dark, publish)
+			if err != nil {
+				fail(err)
+				return
+			}
+			final = d
+		}
+		if !publish(final, true) {
+			return
+		}
+		// Sheets that came too late: style the page again with them.
+		if sheets.settled(30 * time.Second) {
+			z.restyleLate(final)
+		}
+	}()
+}
+
+// fetchPage fetches u and parses it, publishing what's come of an HTML
+// page if it takes a while, and returns the whole of it.
+func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *sheetLoader, w, h float32, dark bool,
+	publish func(*zeroDoc, bool) bool) (*zeroDoc, error) {
+	req := &Request{URL: u}
+	if o.post != nil {
+		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
+		req.Header = http.Header{"Content-Type": {o.post.ctype}}
+		req.Referrer = o.post.from
+	}
+	if o.reload {
+		if req.Header == nil {
+			req.Header = http.Header{}
+		}
+		req.Header.Set("Cache-Control", "no-cache")
+	}
+	r, err := z.fetch.Fetch(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	html := r.ContentType == "" || strings.Contains(r.ContentType, "html")
+	// A server's own error page is shown, as browsers do; without one,
+	// ours.
+	if r.Status >= 400 && !strings.Contains(r.ContentType, "html") {
+		return nil, fmt.Errorf("the server said %d", r.Status)
+	}
+	z.mu.Lock()
+	z.prog = 0.3
+	z.notify()
+	z.mu.Unlock()
+
+	// Read in the background; show what's come if it's slow.
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		chunk := make([]byte, 32<<10)
+		body := io.LimitReader(r.Body, MaxBody)
+		for {
+			n, err := body.Read(chunk)
+			mu.Lock()
+			buf.Write(chunk[:n])
+			mu.Unlock()
+			if err != nil {
+				if err == io.EOF {
+					err = nil
+				}
+				done <- err
+				return
+			}
+		}
+	}()
+	early := time.NewTimer(earlyShow)
+	defer early.Stop()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				return nil, err
+			}
+			return z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets)
+		case <-early.C:
+			mu.Lock()
+			part := bytes.Clone(buf.Bytes())
+			mu.Unlock()
+			if !html || len(part) < 512 {
+				early.Reset(earlyShow)
+				continue
+			}
+			if d, err := z.parseWith(ctx, bytes.NewReader(part), r.URL, r.ContentType, r.Charset, w, h, dark, sheets); err == nil {
+				publish(d, false)
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// restyleLate marks d for styling again once its late sheets have come;
+// the UI thread does it (it owns the document).
+func (z *Zero) restyleLate(d *zeroDoc) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.doc == d {
+		d.lateSheets = true
+		z.notify()
+	}
+}
+
+// arrived is a loader with the sheets l has fetched, waiting for none.
+func (l *sheetLoader) arrived() *sheetLoader {
+	n := newSheetLoader(l.ctx, l.fetch, l.ref, 0)
+	l.mu.Lock()
+	for u, f := range l.sheets {
+		n.sheets[u] = f
+	}
+	l.mu.Unlock()
+	return n
+}
+
+// ------------------------------------------------------- meta refresh --
+
+// scheduleRefresh notes a <meta http-equiv=refresh> in d: the page to go
+// to (or this one again), and when. The engine's lock is held.
+func (z *Zero) scheduleRefresh(d *zeroDoc) {
+	m := d.dom.Root.Find(func(n *dom.Node) bool {
+		return n.Is(atom.Meta) && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "refresh")
+	})
+	if m == nil {
+		return
+	}
+	secs, target, ok := parseRefresh(m.Attr("content"))
+	if !ok {
+		return
+	}
+	to := d.url
+	if target != "" {
+		base := d.base
+		if base == nil {
+			base = d.url
+		}
+		u, err := base.Parse(target)
+		if err != nil {
+			return
+		}
+		to = u
+	}
+	if strings.EqualFold(to.Scheme, "javascript") {
+		return
+	}
+	z.refreshTo, z.refreshAt = to.String(), time.Now().Add(time.Duration(secs*float64(time.Second)))
+	z.refreshQuick = secs <= 1
+	gen := z.gen
+	time.AfterFunc(time.Until(z.refreshAt), func() {
+		z.mu.Lock()
+		if z.gen == gen {
+			z.notify() // the UI thread goes there
+		}
+		z.mu.Unlock()
+	})
+}
+
+// parseRefresh reads a refresh's content: "5", "0; url=page.html".
+func parseRefresh(s string) (secs float64, target string, ok bool) {
+	s = strings.TrimSpace(s)
+	i := 0
+	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.') {
+		i++
+	}
+	if i == 0 {
+		return 0, "", false
+	}
+	secs, err := strconv.ParseFloat(strings.TrimRight(s[:i], "."), 64)
+	if err != nil {
+		return 0, "", false
+	}
+	rest := strings.TrimLeft(s[i:], " \t;,")
+	if len(rest) >= 3 && strings.EqualFold(rest[:3], "url") {
+		rest = strings.TrimLeft(rest[3:], " \t")
+		if !strings.HasPrefix(rest, "=") {
+			return secs, "", true
+		}
+		rest = strings.TrimLeft(rest[1:], " \t")
+	}
+	rest = strings.Trim(rest, `"'`)
+	return secs, strings.TrimSpace(rest), true
+}
+
+// refreshDue goes where a meta refresh asked, once it's time (UI thread).
+func (z *Zero) refreshDue() {
+	z.mu.Lock()
+	to, at, quick := z.refreshTo, z.refreshAt, z.refreshQuick
+	due := to != "" && !time.Now().Before(at)
+	if due {
+		z.refreshTo = ""
+	}
+	cur, _ := z.hist.Current()
+	z.mu.Unlock()
+	if !due {
+		return
+	}
+	u, err := url.Parse(to)
+	if err != nil {
+		return
+	}
+	z.mu.Lock()
+	if cur != nil && cur.URL == to {
+		// A refresh of the page itself: as Reload.
+		z.mu.Unlock()
+		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true})
+		return
+	}
+	// A quick redirect replaces the page in the history.
+	if quick && cur != nil {
+		z.hist.Replace(to)
+	} else {
+		z.hist.Push(to)
+	}
+	z.mu.Unlock()
+	z.navigate(u, "", false, navOpts{})
+}

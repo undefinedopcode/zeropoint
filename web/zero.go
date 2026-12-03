@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	_ "image/jpeg" //
 	_ "image/png"  //
 	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -60,8 +58,12 @@ type Zero struct {
 	// now, since animStart.
 	paintGen  int
 	animating bool
-	now       time.Time
-	animStart time.Time
+	// A meta refresh: where to, when, and whether it's a redirect.
+	refreshTo    string
+	refreshAt    time.Time
+	refreshQuick bool
+	now          time.Time
+	animStart    time.Time
 
 	// UI thread only.
 	w, h, scale float32
@@ -71,6 +73,11 @@ type Zero struct {
 	laidH       float32
 	laidImg     int
 	scrollY     float32
+	restoreY    float32 // where Back or Forward will scroll to, once the page is long enough
+	restoreSet  bool
+	reader      bool     // the reader view is showing
+	readChecked *zeroDoc // the document readOK is for
+	readOK      bool
 	scrolls     map[*dom.Node][2]float32 // the page's scroll containers'
 	px, py      float32                  // the pointer, in the view
 	hover       string
@@ -123,6 +130,20 @@ type zeroDoc struct {
 	title  string
 	dom    *dom.Document
 	styler *style.Styler
+	sheets *sheetLoader
+	// nav is the navigation that made it: a later document of the same
+	// one (the whole page after a part of it) keeps the view's place.
+	nav int
+	// restore is where to scroll to (Back and Forward), if restoreSet.
+	restore    float32
+	restoreSet bool
+	// readerOf is the page this is the reader view of.
+	readerOf *zeroDoc
+	// partial says it's what had come of the page so far.
+	partial bool
+	// lateSheets says sheets that came too late for it have now come:
+	// style it again (the UI thread, under the engine's lock).
+	lateSheets bool
 }
 
 // ------------------------------------------------------------ loading --
@@ -150,36 +171,57 @@ func (z *Zero) LoadHTML(src, base string) {
 	z.start(u, src, true)
 }
 
-func (z *Zero) Back() {
+func (z *Zero) Back() { z.go_(-1) }
+
+func (z *Zero) Forward() { z.go_(1) }
+
+// go_ moves through the history by one, back to where that page was
+// scrolled (within one document, it just scrolls).
+func (z *Zero) go_(by int) {
 	z.mu.Lock()
-	e := z.hist.Back()
-	z.mu.Unlock()
-	if e != nil {
-		z.reload(e.URL)
+	var from string
+	if e, ok := z.hist.Current(); ok {
+		e.ScrollY, from = z.scrollY, e.URL
 	}
+	var e *HistoryEntry
+	if by < 0 {
+		e = z.hist.Back()
+	} else {
+		e = z.hist.Forward()
+	}
+	if e == nil {
+		z.mu.Unlock()
+		return
+	}
+	to, y := e.URL, e.ScrollY
+	z.effects = append(z.effects, zp.WebNavigated{URL: to})
+	z.mu.Unlock()
+	u, err := url.Parse(to)
+	if err != nil {
+		return
+	}
+	if f, _ := url.Parse(from); f != nil && sameDoc(f, u) && z.cur != nil && z.page != nil && !z.loadingNow() {
+		z.scrollTo(y)
+		return
+	}
+	z.navigate(u, "", false, navOpts{restore: y, restoreSet: true})
 }
 
-func (z *Zero) Forward() {
+func (z *Zero) loadingNow() bool {
 	z.mu.Lock()
-	e := z.hist.Forward()
-	z.mu.Unlock()
-	if e != nil {
-		z.reload(e.URL)
-	}
+	defer z.mu.Unlock()
+	return z.loading
 }
 
 func (z *Zero) Reload() {
 	z.mu.Lock()
 	e, ok := z.hist.Current()
 	z.mu.Unlock()
-	if ok {
-		z.reload(e.URL)
+	if !ok {
+		return
 	}
-}
-
-func (z *Zero) reload(s string) {
-	if u, err := url.Parse(s); err == nil {
-		z.start(u, "", false)
+	if u, err := url.Parse(e.URL); err == nil {
+		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true})
 	}
 }
 
@@ -206,58 +248,6 @@ func (z *Zero) notify() {
 // its style sheets.
 func (z *Zero) start(u *url.URL, src string, given bool) { z.load(u, src, given, nil) }
 
-// load is start, for a form's POST too (post, when not nil).
-func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
-	z.mu.Lock()
-	if z.cancel != nil {
-		z.cancel()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	z.gen++
-	gen := z.gen
-	z.cancel, z.loading, z.prog = cancel, true, 0.1
-	w, h, dark := z.w, z.h, z.dark
-	z.notify()
-	z.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		var d *zeroDoc
-		var err error
-		if given || u.Scheme == "about" {
-			d, err = z.parse(ctx, strings.NewReader(src), u, "text/html", "", w, h, dark)
-		} else {
-			d, err = z.get(ctx, u, post, w, h, dark)
-		}
-		z.mu.Lock()
-		defer z.mu.Unlock()
-		if gen != z.gen {
-			return
-		}
-		z.loading, z.prog, z.cancel = false, 1, nil
-		if err != nil {
-			if ctx.Err() != nil {
-				z.notify()
-				return
-			}
-			z.mu.Unlock()
-			z.failed(u, err)
-			z.mu.Lock()
-			return
-		}
-		z.doc = d
-		if d.url.String() != u.String() {
-			z.hist.Replace(d.url.String())
-		}
-		if e, ok := z.hist.Current(); ok {
-			e.Title = d.title
-		}
-		z.effects = append(z.effects, zp.WebNavigated{URL: d.url.String()},
-			zp.WebTitleChanged{Title: d.title}, zp.WebLoaded{URL: d.url.String()})
-		z.notify()
-	}()
-}
-
 // failed shows why a page couldn't load.
 func (z *Zero) failed(u *url.URL, err error) {
 	src := fmt.Sprintf(`<!doctype html><title>Can't load the page</title><body style="font-family:sans-serif;margin:3em">
@@ -272,32 +262,14 @@ func (z *Zero) failed(u *url.URL, err error) {
 	z.notify()
 }
 
-// get fetches and parses u.
-func (z *Zero) get(ctx context.Context, u *url.URL, post *formPost, w, h float32, dark bool) (*zeroDoc, error) {
-	req := &Request{URL: u}
-	if post != nil {
-		req.Method, req.Body = "POST", bytes.NewReader(post.body)
-		req.Header = http.Header{"Content-Type": {post.ctype}}
-		req.Referrer = post.from
-	}
-	r, err := z.fetch.Fetch(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Body.Close()
-	if r.Status >= 400 {
-		return nil, fmt.Errorf("the server said %d", r.Status)
-	}
-	z.mu.Lock()
-	z.prog = 0.4
-	z.notify()
-	z.mu.Unlock()
-	return z.parse(ctx, io.LimitReader(r.Body, MaxBody), r.URL, r.ContentType, r.Charset, w, h, dark)
-}
-
 // parse reads a document (HTML; plain text and images are shown in one)
 // and its style sheets.
 func (z *Zero) parse(ctx context.Context, body io.Reader, u *url.URL, ctype, cs string, w, h float32, dark bool) (*zeroDoc, error) {
+	return z.parseWith(ctx, body, u, ctype, cs, w, h, dark, newSheetLoader(ctx, z.fetch, u, sheetWait))
+}
+
+// parseWith is parse, getting style sheets through l.
+func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype, cs string, w, h float32, dark bool, l *sheetLoader) (*zeroDoc, error) {
 	switch {
 	case strings.HasPrefix(ctype, "image/"):
 		body = strings.NewReader(fmt.Sprintf(`<!doctype html><body style="margin:0"><img src="%s">`, html.EscapeString(u.String())))
@@ -326,24 +298,10 @@ func (z *Zero) parse(ctx context.Context, body io.Reader, u *url.URL, ctype, cs 
 	if d.title == "" {
 		d.title = pathBase(u)
 	}
+	l.prefetch(doc, d.base)
 	st := style.New(zeroEnv(w, h, dark))
-	st.LoadDocument(doc, d.base, func(s string) (string, error) {
-		su, err := url.Parse(s)
-		if err != nil {
-			return "", err
-		}
-		r, err := z.fetch.Fetch(ctx, &Request{URL: su, Referrer: u})
-		if err != nil {
-			return "", err
-		}
-		defer r.Body.Close()
-		if r.Status >= 400 {
-			return "", fmt.Errorf("status %d", r.Status)
-		}
-		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
-		return string(b), err
-	})
-	d.styler = st
+	st.LoadDocument(doc, d.base, l.get)
+	d.styler, d.sheets = st, l
 	return d, nil
 }
 
@@ -401,6 +359,24 @@ func (z *Zero) Update(s *zp.WebState) {
 	z.effects = z.effects[:0]
 }
 
+// Status is where the engine is: its page, title, loading and history
+// (for an app's toolbar; safe from any goroutine). Effects aren't in it:
+// they're the view's.
+func (z *Zero) Status() zp.WebState {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	var s zp.WebState
+	if e, ok := z.hist.Current(); ok {
+		s.URL = e.URL
+	}
+	if z.doc != nil {
+		s.Title = z.doc.title
+	}
+	s.Loading, s.Progress = z.loading, z.prog
+	s.CanBack, s.CanForward = z.hist.CanBack(), z.hist.CanForward()
+	return s
+}
+
 func (z *Zero) Resize(w, h, scale float32) {
 	z.mu.Lock()
 	z.w, z.h, z.scale = w, h, scale
@@ -416,17 +392,30 @@ func (z *Zero) layout(p *zp.Painter) {
 
 // layoutIn is layout, with a text system and the view's size.
 func (z *Zero) layoutIn(ts *text.System, w, h float32) {
+	z.refreshDue()
 	z.mu.Lock()
 	d, imgGen, dark := z.doc, z.imgGen, z.dark
+	late := d != nil && d.lateSheets
+	if late {
+		d.lateSheets = false
+	}
 	z.mu.Unlock()
 	if d == nil {
 		z.page = nil
 		return
 	}
+	if late {
+		// The sheets that came late: style it again with all of them.
+		st := style.New(zeroEnv(w, h, dark))
+		st.LoadDocument(d.dom, d.base, d.sheets.arrived().get)
+		d.styler = st
+		z.laidW = -1
+	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg && z.restyle(d) {
 		return
 	}
 	if d != z.cur {
+		z.reader = d.readerOf != nil
 		z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
 		gen := uint64(0)
 		if z.form != nil {
@@ -434,9 +423,13 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		}
 		z.form = parseForm(d)
 		z.form.gen = gen
-		z.scrollY = 0
-		z.scrolls = map[*dom.Node][2]float32{}
-		z.pending = d.url.Fragment
+		// The whole page after what had come of it keeps the place.
+		if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
+			z.scrollY = 0
+			z.scrolls = map[*dom.Node][2]float32{}
+			z.pending = d.url.Fragment
+			z.restoreY, z.restoreSet = d.restore, d.restoreSet
+		}
 	}
 	z.cur, z.laidW, z.laidH, z.laidImg = d, w, h, imgGen
 	d.styler.SetEnv(zeroEnv(w, h, dark))
@@ -460,13 +453,22 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	if z.findQ != "" {
 		z.findMarks()
 	}
-	if z.pending != "" {
+	switch {
+	case z.restoreSet:
+		if z.page.Height-h >= z.restoreY || !d.partial {
+			z.scrollY, z.restoreSet = z.restoreY, false
+		}
+		z.pending = ""
+	case z.pending != "":
 		if n := d.dom.ByID(z.pending); n != nil {
 			if y, ok := z.page.Top(n); ok {
 				z.scrollY = y
+				z.pending = ""
 			}
 		}
-		z.pending = ""
+		if !d.partial {
+			z.pending = ""
+		}
 	}
 	z.scrollY = max(0, min(z.scrollY, z.page.Height-h))
 }
@@ -682,6 +684,9 @@ func (z *Zero) Key(e zp.WebKey) bool {
 		case zp.Key('f'), zp.Key('F'):
 			z.openFind()
 			return true
+		case zp.Key('r'), zp.Key('R'):
+			z.Reload()
+			return true
 		case zp.Key('g'), zp.Key('G'):
 			if z.finding {
 				z.FindNext(false)
@@ -690,6 +695,22 @@ func (z *Zero) Key(e zp.WebKey) bool {
 			}
 		}
 		return false
+	}
+	// A browser's keys: Alt+Left and Right for Back and Forward, F5 (and
+	// Ctrl+R, above) to load the page again.
+	if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper|zp.ModShift) == zp.ModAlt {
+		switch e.Key {
+		case zp.KeyLeft:
+			z.Back()
+			return true
+		case zp.KeyRight:
+			z.Forward()
+			return true
+		}
+	}
+	if e.Key == zp.KeyF5 {
+		z.Reload()
+		return true
 	}
 	if e.Key == zp.KeyF3 && z.finding {
 		z.FindNext(e.Mods&zp.ModShift != 0)

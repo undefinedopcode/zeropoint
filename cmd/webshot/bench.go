@@ -171,7 +171,7 @@ func interact(app *zp.App, page web.Engine, click, text string) {
 }
 
 // look finds text, selects all, and moves the pointer, as asked.
-func look(app *zp.App, page web.Engine, find, hover string, all bool) {
+func look(app *zp.App, page web.Engine, find, hover string, all, reader bool) {
 	do := func(f func()) {
 		done := make(chan struct{})
 		app.Post(func() { f(); close(done) })
@@ -179,6 +179,10 @@ func look(app *zp.App, page web.Engine, find, hover string, all bool) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if z, ok := page.(*web.Zero); ok {
+		if reader {
+			do(func() { fmt.Println("readable:", z.CanRead()); z.SetReader(true) })
+			time.Sleep(200 * time.Millisecond)
+		}
 		if all {
 			do(z.SelectAll)
 		}

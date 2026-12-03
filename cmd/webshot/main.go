@@ -59,6 +59,7 @@ func main() {
 	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
 	find := flag.String("find", "", "before capturing, find this text in the page (zero)")
 	hover := flag.String("hover", "", "before capturing, move the pointer to X,Y in the view")
+	reader := flag.Bool("reader", false, "before capturing, show the page's reader view (zero)")
 	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
 	flag.Parse()
 	darkFlag = *dark
@@ -137,14 +138,14 @@ func main() {
 				}
 			case <-captureAt:
 				captureAt = nil
-				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll {
+				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll || *reader {
 					go func() {
 						if *click != "" || *typing != "" {
 							interact(app, page, *click, *typing)
 							time.Sleep(*settle * 3)
 						}
-						if *find != "" || *hover != "" || *selectAll {
-							look(app, page, *find, *hover, *selectAll)
+						if *find != "" || *hover != "" || *selectAll || *reader {
+							look(app, page, *find, *hover, *selectAll, *reader)
 							time.Sleep(*settle)
 						}
 						if *scroll > 0 {

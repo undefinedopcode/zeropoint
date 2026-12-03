@@ -53,6 +53,7 @@ const (
 	KeyDelete    Key = 0xffff
 	KeyMenu      Key = 0xff67 // the context-menu key
 	KeyF3        Key = 0xffc0
+	KeyF5        Key = 0xffc2
 	KeyF10       Key = 0xffc7
 )
 
