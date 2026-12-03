@@ -594,6 +594,12 @@ stylesheet.go           style sheets: parsing, selectors, cascade
 internal/css/           CSS syntax helpers and colours (from puddle)
 internal/layout/        flex + grid (from puddle)
 markdown/               Markdown documents as elements (goldmark)
+webview.go              WebView: a web engine's page as an element (WebContent)
+web/                    web engines behind one interface: Engine, Fetcher, History;
+                        Basic, a stand-in until zeropoint's own engine
+web/testdata/corpus/    self-written test pages, one per feature area
+cmd/webshot/            renders a page with an engine to a PNG
+scripts/webcorpus.sh    the corpus beside Chrome: snapshots, references, report
 highlight/              code colouring for editors and Markdown (chroma)
 internal/text/          shaping, rasterization, atlas
 internal/text/freetype/ FreeType + fontconfig rasterizer

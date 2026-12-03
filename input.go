@@ -79,6 +79,9 @@ func (w *Window) handle(e platform.Event) {
 			w.termKey(f, Key(e.Keysym), Key(e.Unshifted), e.Code, e.Text, Mods(e.Mods), e.Pressed, e.Repeat) {
 			return
 		}
+		if w.webKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) {
+			return
+		}
 		if e.Pressed {
 			w.key(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Repeat)
 		}
@@ -226,7 +229,7 @@ func (w *Window) parentOf(n *node) *node {
 }
 
 func (w *Window) updateCursor() {
-	if w.drag.kind == dragDivider || w.drag.kind == dragSelect || w.drag.kind == dragTerm {
+	if w.drag.kind == dragDivider || w.drag.kind == dragSelect || w.drag.kind == dragTerm || w.drag.kind == dragWeb {
 		return // keep the cursor the drag started with
 	}
 	set := w.native.SetCursor
@@ -242,6 +245,10 @@ func (w *Window) updateCursor() {
 	}
 	if w.richHover() {
 		set(platform.CursorPointer)
+		return
+	}
+	if t := w.target(); t != nil && t.web != nil {
+		set(cursors[t.web.state.Cursor])
 		return
 	}
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
@@ -318,6 +325,7 @@ const (
 	dragTermBar
 	dragSwipe // a toast, sideways
 	dragRich  // selecting a RichText's text
+	dragWeb   // a button held on a WebView
 )
 
 type dragState struct {
@@ -344,6 +352,11 @@ func (w *Window) dragMove() {
 	sc := w.scale
 	px, py := w.ptrX*sc, w.ptrY*sc
 	switch d.kind {
+	case dragWeb:
+		if ws := d.node.web; ws != nil {
+			ws.content.Pointer(w.webPointer(d.node, WebMove, d.button, true))
+			w.dirty = true
+		}
 	case dragDivider:
 		split := d.parent
 		a, b := split.kids[0], split.kids[2]
@@ -437,6 +450,12 @@ func (w *Window) dragEnd() bool {
 	d := w.drag
 	w.drag = dragState{}
 	switch d.kind {
+	case dragWeb:
+		if ws := d.node.web; ws != nil {
+			ws.content.Pointer(w.webPointer(d.node, WebRelease, d.button, false))
+			w.dirty = true
+		}
+		return false // the page's own click
 	case dragDivider:
 		w.emit(SplitChanged{ID: d.parent.el.id, Ratio: d.parent.ratio})
 		return false
@@ -496,12 +515,14 @@ func (w *Window) pointer(e platform.PointerEvent) {
 		w.updateCursor()
 		if e.Kind == platform.PointerMove && w.drag.kind == dragNone {
 			w.termHover()
+			w.webHover()
 		}
 	case platform.PointerLeave:
 		w.ptrIn = false
 		if w.drag.kind == dragNone {
 			w.setHover(nil)
 			w.setPressed(nil)
+			w.webHover() // left it
 		}
 	case platform.PointerPress:
 		w.press(e.Button)
@@ -577,6 +598,10 @@ func (w *Window) press(b uint32) {
 	}
 	if t.el.role == roleTerminal {
 		w.termPress(t, button(b))
+		return
+	}
+	if t.el.web != nil {
+		w.webPress(t, button(b))
 		return
 	}
 	if f := w.byID(t.el.comboBtn); t.el.comboBtn != "" && f != nil && b == platform.ButtonLeft {
@@ -784,6 +809,10 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			n.termWheel(dy)
 			return
 		}
+		if n.el.web != nil && n.webWheel(dx, dy, appMods(Mods(w.app.sys.Mods()))) {
+			w.dirty = true
+			return
+		}
 		if e := n.edit; n.el.role == roleInput && e.multiline && n.block != nil {
 			moved := false
 			span := n.block.Height - e.viewH
@@ -911,6 +940,9 @@ func (w *Window) setFocus(n *node) {
 	}
 	if old := w.focus; old != nil {
 		old.focused = false
+		if ws := old.web; ws != nil {
+			ws.content.Focus(false)
+		}
 		if old.comboOpen && (n == nil || old.pop == nil || !contains(old.pop, n)) {
 			w.setComboOpen(old, false) // leaving a Combobox closes its suggestions
 		}
@@ -926,6 +958,9 @@ func (w *Window) setFocus(n *node) {
 	}
 	if n != nil {
 		n.focused = true
+		if ws := n.webOf(w); ws != nil {
+			ws.content.Focus(true)
+		}
 	}
 	w.focus = n
 	w.blinkStart = time.Now()

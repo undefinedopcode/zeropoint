@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Values: variables, calc, units, media</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+:root { --accent: #c33; --gap: 12px; --pad: calc(var(--gap) / 2); }
+.v { color: var(--accent); border: 2px solid var(--accent); padding: var(--pad); margin-bottom: var(--gap); }
+.fallback { color: var(--missing, #393); }
+.calc { width: calc(100% - 80px); background: #def; }
+.em { font-size: 20px; } .em span { font-size: .75em; padding: 0 1em; background: #fed; }
+.rem { font-size: 1.25rem; } .vw { width: 30vw; background: #efd; } .ch { width: 20ch; background: #eee; font-family: monospace; }
+.pct { width: 50%; background: #fde; }
+.media-wide, .media-narrow { padding: 4px; }
+@media (min-width: 800px) { .media-wide { background: #9e9; } }
+@media (max-width: 799px) { .media-narrow { background: #e99; } }
+@media (prefers-color-scheme: dark) { .scheme::after { content: " (dark)"; } }
+@media (prefers-color-scheme: light) { .scheme::after { content: " (light)"; } }
+.important { color: blue !important; } #idsel { color: red; }
+p.spec { color: #a0a; } .spec { color: #0aa; }
+.inh { color: #960; } .inh span { border-bottom: 1px solid currentColor; }
+.before::before { content: "→ "; color: #c33; } .after::after { content: " ←"; color: #33c; }
+.colors span { display: inline-block; width: 60px; height: 24px; margin-right: 4px; }
+
+</style></head><body>
+<h1>Values: variables, calc, units, media</h1>
+
+<div class="v">Custom properties: accent colour and padding from var().</div>
+<p class="fallback">var() with a fallback (green).</p>
+<div class="calc">calc(100% - 80px)</div>
+<p class="em">20px with <span>.75em text and 1em padding</span></p>
+<p class="rem">1.25rem</p><div class="vw">30vw</div><div class="ch">20ch wide box</div><div class="pct">50%</div>
+<p class="media-wide">Green when the view is at least 800px wide.</p>
+<p class="media-narrow">Red when narrower than 800px.</p>
+<p class="scheme">Colour scheme</p>
+<p id="idsel" class="important">!important beats an ID (blue).</p>
+<p class="spec">p.spec beats .spec (purple).</p>
+<p class="inh">Inherited colour, <span>currentColor underline</span>.</p>
+<p class="before after">Generated content</p>
+<p class="colors"><span style="background:rgb(200 80 40)"></span><span style="background:hsl(210 60% 50%)"></span><span style="background:#3a7c"></span><span style="background:rebeccapurple"></span><span style="background:color-mix(in srgb, red 50%, blue)"></span></p>
+</body></html>

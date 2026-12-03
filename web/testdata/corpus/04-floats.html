@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Floats</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.fl { float: left; width: 120px; height: 80px; margin: 0 12px 6px 0; background: #cde; }
+.fr { float: right; width: 140px; margin: 0 0 6px 12px; padding: 8px; background: #fde; }
+.clear { clear: both; }
+.cont { overflow: hidden; border: 1px solid #aaa; }
+.menu li { float: left; list-style: none; margin-right: 6px; padding: 4px 10px; background: #eee; }
+.menu { margin: 0; padding: 0; overflow: hidden; }
+
+</style></head><body>
+<h1>Floats</h1>
+
+<h2>Text wraps round a float</h2>
+<div class="fl">float: left</div>
+<p>The paragraph flows to the right of the float and, once it has passed the float's bottom, back under it to the left edge. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.</p>
+<div class="fr">float: right, with its own text that wraps inside it.</div>
+<p>This paragraph has a right float beside it. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.</p>
+<p class="clear">clear: both starts below both floats.</p>
+<h2>Containing floats</h2>
+<div class="cont"><div class="fl">inside</div>overflow: hidden makes the box grow to hold its float.</div>
+<h2>A menu of floated items</h2>
+<ul class="menu"><li>Home</li><li>News</li><li>About</li><li>Contact</li></ul>
+<p>After the menu.</p>
+</body></html>

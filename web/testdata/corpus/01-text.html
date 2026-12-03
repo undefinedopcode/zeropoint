@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Text</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.serif { font-family: serif; } .mono { font-family: monospace; }
+.sizes span { margin-right: 10px; }
+.spaced { letter-spacing: 2px; word-spacing: 8px; }
+.up { text-transform: uppercase; } .cap { text-transform: capitalize; }
+.center { text-align: center; } .right { text-align: right; } .just { text-align: justify; }
+.narrow { width: 320px; }
+.ws-pre { white-space: pre; } .ws-nowrap { white-space: nowrap; } .ws-pre-wrap { white-space: pre-wrap; }
+.deco u, .deco s { margin-right: 8px; }
+.over { text-decoration: overline; } .wavy { text-decoration: underline wavy #c33; }
+.indent { text-indent: 2em; }
+.break { word-break: break-all; width: 200px; } .wrap { overflow-wrap: anywhere; width: 200px; }
+
+</style></head><body>
+<h1>Text</h1>
+
+<h2>Families and weights</h2>
+<p>Sans <b>bold</b> <i>italic</i> <b><i>both</i></b> <span style="font-weight:300">light</span> <span style="font-weight:900">black</span>.
+<span class="serif">Serif <b>bold</b> <i>italic</i>.</span> <span class="mono">Mono <b>bold</b>.</span></p>
+<h2>Sizes</h2>
+<p class="sizes"><span style="font-size:10px">10px</span><span style="font-size:13px">13px</span><span style="font-size:16px">16px</span><span style="font-size:24px">24px</span><span style="font-size:2em">2em</span><small>small</small><big>big</big> x<sup>2</sup> H<sub>2</sub>O</p>
+<h2>Alignment</h2>
+<div class="narrow box">
+<p class="center">Centred text in a narrow box.</p>
+<p class="right">Right-aligned text.</p>
+<p class="just">Justified text spreads its words so both edges line up, apart from the last line of the paragraph, which stays to the left.</p>
+<p class="indent">An indented first line, as books do, and then the rest of the paragraph wraps under it normally.</p>
+</div>
+<h2>Spacing and case</h2>
+<p class="spaced">Letter and word spacing.</p>
+<p><span class="up">uppercase</span> · <span class="cap">capitalised words here</span></p>
+<h2>White space</h2>
+<p class="ws-pre box">pre:    keeps   runs of spaces
+and line breaks</p>
+<p class="ws-nowrap box narrow">nowrap: this line keeps going past the edge of its box instead of wrapping.</p>
+<p class="ws-pre-wrap box narrow">pre-wrap:    keeps   spaces but still wraps at the box's edge when the line is long.</p>
+<h2>Decoration</h2>
+<p class="deco"><u>underline</u> <s>strike</s> <span class="over">overline</span> <span class="wavy">wavy</span> <a href="#">a link</a> <mark>mark</mark> <code>code</code> <kbd>Ctrl</kbd>+<kbd>C</kbd></p>
+<h2>Breaking long words</h2>
+<p class="break box">break-all: Supercalifragilisticexpialidocious_and_some_more_text</p>
+<p class="wrap box">anywhere: https://example.com/a/very/long/path/without/any/spaces/at/all</p>
+<h2>Scripts</h2>
+<p>Ünïcödé · Ελληνικά · Русский · 日本語のテキスト · 中文 · 한국어 · עברית ונקודה · العربية · emoji 🙂👍</p>
+<p>Entities: &amp; &lt; &gt; &copy; &mdash; &hellip; &nbsp;non&nbsp;breaking&nbsp;spaces</p>
+</body></html>

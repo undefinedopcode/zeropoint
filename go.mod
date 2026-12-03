@@ -10,7 +10,11 @@ require (
 	github.com/yuin/goldmark v1.8.7
 	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
 	golang.org/x/image v0.48.0
+	golang.org/x/net v0.55.0
 	golang.org/x/sys v0.50.0
 )
 
-require github.com/dlclark/regexp2 v1.12.0 // indirect
+require (
+	github.com/dlclark/regexp2 v1.12.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
+)

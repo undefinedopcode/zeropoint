@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Positioning</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.rel { position: relative; height: 120px; background: #eef; border: 1px solid #99c; }
+.abs { position: absolute; padding: 4px 8px; background: #fc8; }
+.tl { top: 8px; left: 8px; } .br { bottom: 8px; right: 8px; } .stretch { left: 40%; right: 20%; top: 40px; }
+.nudge { position: relative; top: 6px; left: 20px; background: #dfd; }
+.z1, .z2, .z3 { position: absolute; width: 100px; height: 60px; opacity: .9; }
+.z1 { left: 10px; top: 10px; background: #f88; z-index: 3; }
+.z2 { left: 50px; top: 30px; background: #8f8; z-index: 1; }
+.z3 { left: 90px; top: 50px; background: #88f; z-index: 2; }
+.scroll { height: 100px; overflow: auto; border: 1px solid #aaa; }
+.sticky { position: sticky; top: 0; background: #333; color: #fff; padding: 4px; }
+.clip { width: 200px; height: 40px; overflow: hidden; border: 1px solid #aaa; }
+.ell { width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid #aaa; }
+.hidden { visibility: hidden; } .none { display: none; }
+
+</style></head><body>
+<h1>Positioning</h1>
+
+<h2>Absolute in a relative box</h2>
+<div class="rel"><div class="abs tl">top left</div><div class="abs br">bottom right</div><div class="abs stretch">left 40%, right 20%</div></div>
+<h2>Relative nudge</h2>
+<p>Before <span class="nudge">nudged 20, 6</span> after.</p>
+<h2>z-index</h2>
+<div class="rel"><div class="z1">z 3</div><div class="z2">z 1</div><div class="z3">z 2</div></div>
+<h2>Overflow and sticky</h2>
+<div class="scroll"><div class="sticky">Sticky header</div><p>Line 1</p><p>Line 2</p><p>Line 3</p><p>Line 4</p><p>Line 5</p><p>Line 6</p></div>
+<div class="clip">overflow: hidden cuts this text off where the box ends, here, and here, and more.</div>
+<div class="ell">text-overflow: ellipsis shortens long single lines.</div>
+<h2>Visibility</h2>
+<p>[<span class="hidden">hidden but takes space</span>] [<span class="none">display none</span>]</p>
+</body></html>

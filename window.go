@@ -67,6 +67,7 @@ type Window struct {
 	stateSent     bool
 	dropX, dropY  float32 // where, physical px
 	termsStale    bool
+	webOver       *node // the WebView the pointer was last over
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
 	pendingTheme  *Theme      // SetTheme's

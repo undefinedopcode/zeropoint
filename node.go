@@ -79,6 +79,7 @@ type node struct {
 	// Input.
 	edit    *textEdit
 	term    *termState    // Terminal
+	web     *webState     // WebView
 	preview *previewState // TerminalPreview
 	// Popover: the attached overlay's tree.
 	pop *node
@@ -947,6 +948,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		n.paintTerminal(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.termPreview != nil:
 		n.paintPreview(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
+	case n.el.web != nil:
+		n.paintWeb(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.canvas != nil:
 		n.paintCanvas(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	}

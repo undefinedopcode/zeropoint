@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Blocks</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.m { background: #def; margin: 16px 0; } .m + .m { margin-top: 24px; }
+.pad { padding: 4px 16px 12px 40px; background: #fed; border: 3px solid #c96; }
+.bs { width: 200px; padding: 10px; border: 5px solid #69c; } .bb { box-sizing: border-box; }
+.minmax { min-height: 60px; max-width: 300px; background: #efe; }
+.auto { width: 50%; margin: 0 auto; background: #eef; text-align: center; }
+ol.roman { list-style: upper-roman; } ul.square { list-style: square; } ul.none { list-style: none; padding: 0; }
+ul.inside { list-style-position: inside; border: 1px dashed #aaa; }
+
+</style></head><body>
+<h1>Blocks</h1>
+
+<h2>Margins collapse</h2>
+<div class="m">16px margins: the gap above is the larger of the two, 24px.</div>
+<div class="m">Second</div>
+<h2>Padding and borders</h2>
+<div class="pad">Padding 4 16 12 40, a 3px border.</div>
+<h2>Box sizing</h2>
+<div class="bs">content-box: 200px wide inside</div>
+<div class="bs bb">border-box: 200px in all</div>
+<h2>Min and max, auto margins</h2>
+<div class="minmax">min-height 60px, max-width 300px.</div>
+<div class="auto">width 50%, centred with auto margins</div>
+<h2>Lists</h2>
+<ul><li>Disc</li><li>Second<ul><li>Circle, nested<ul><li>Square, deeper</li></ul></li></ul></li></ul>
+<ol><li>One</li><li>Two</li><li value="10">Ten (value)</li><li>Eleven</li></ol>
+<ol class="roman" start="3"><li>Three, roman</li><li>Four</li></ol>
+<ul class="square"><li>Square bullets</li></ul>
+<ul class="none"><li>No markers</li><li>at all</li></ul>
+<ul class="inside"><li>Markers inside the box, with a longer item that wraps to show where the second line starts.</li></ul>
+<dl><dt>Term</dt><dd>Its definition, indented.</dd><dt>Another</dt><dd>And its own.</dd></dl>
+<h2>Quotes, rules, preformatted</h2>
+<blockquote>A blockquote, indented from both sides.<blockquote>And one inside it.</blockquote></blockquote>
+<hr>
+<pre>preformatted
+    text   keeps   its spaces
+	and tabs</pre>
+<address>An address, in italics.</address>
+</body></html>

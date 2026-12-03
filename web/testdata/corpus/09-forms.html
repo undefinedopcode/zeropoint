@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Forms</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+label { display: block; margin: 6px 0 2px; } fieldset { margin-top: 12px; }
+
+</style></head><body>
+<h1>Forms</h1>
+
+<form action="/search" method="get">
+<label for="q">Text</label><input id="q" name="q" type="text" placeholder="Search…" value="">
+<label>Password</label><input type="password" value="secret">
+<label>Email, number, date, range, colour</label>
+<input type="email" value="a@b.c"> <input type="number" value="42" min="0" max="100"> <input type="date" value="2026-12-03"> <input type="range" value="30"> <input type="color" value="#3366cc">
+<label>Textarea</label><textarea rows="3" cols="40">Some text
+on two lines</textarea>
+<label>Select</label><select name="s"><option>One</option><option selected>Two</option><option>Three</option></select>
+<select multiple size="3"><option>A</option><option selected>B</option><option>C</option></select>
+<fieldset><legend>Choices</legend>
+<label><input type="checkbox" checked> Checked</label><label><input type="checkbox"> Not</label>
+<label><input type="radio" name="r" checked> Radio one</label><label><input type="radio" name="r"> Radio two</label>
+</fieldset>
+<p><input type="submit" value="Submit"> <button type="button">Button</button> <input type="reset"> <button disabled>Disabled</button></p>
+</form>
+</body></html>

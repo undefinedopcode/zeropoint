@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Painting</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.row { display: flex; flex-wrap: wrap; gap: 14px; }
+.row > div { width: 120px; height: 80px; display: flex; align-items: center; justify-content: center; font-size: 12px; text-align: center; }
+.c1 { background: #3a7; color: #fff; }
+.r { background: #fc6; border-radius: 16px; } .r2 { background: #9cf; border-radius: 50%; } .r3 { background: #c9f; border-radius: 4px 30px 4px 30px; }
+.lg { background: linear-gradient(to right, #f66, #66f); color: #fff; }
+.lg2 { background: linear-gradient(135deg, #fff 0%, #fd0 50%, #f60 100%); }
+.rg { background: radial-gradient(circle, #fff, #39f); }
+.b1 { border: 4px dashed #c33; } .b2 { border: 4px dotted #33c; } .b3 { border: 6px double #3a3; }
+.b4 { border-width: 2px 8px 14px 4px; border-style: solid; border-color: #f00 #0a0 #00f #fa0; }
+.sh { box-shadow: 0 4px 12px rgba(0,0,0,.3); background: #fff; } .sh2 { box-shadow: inset 0 0 10px #39f, 4px 4px 0 #333; background: #fff; }
+.op { background: #36c; opacity: .4; color: #fff; }
+.tr { background: #6c9; transform: rotate(-8deg) scale(.9); } .tr2 { background: #c96; transform: translate(10px, 6px) skewX(-10deg); }
+.img { background: url(img/checker.png) repeat; } .img2 { background: #eee url(img/checker.png) no-repeat center / 50px; }
+.cover { background: url(img/checker.png) center / cover; }
+.ts { font-size: 22px; font-weight: bold; text-shadow: 2px 2px 3px rgba(0,0,0,.4); color: #fd5; }
+.fi { background: #f60; filter: grayscale(1); } .fi2 { background: #36c; filter: brightness(1.6); }
+.outline { outline: 3px solid #f0a; outline-offset: 4px; background: #fff; }
+
+</style></head><body>
+<h1>Painting</h1>
+
+<div class="row">
+<div class="c1">colour</div><div class="r">radius 16</div><div class="r2">50%</div><div class="r3">mixed radii</div>
+<div class="lg">linear gradient</div><div class="lg2">135° stops</div><div class="rg">radial</div>
+<div class="b1">dashed</div><div class="b2">dotted</div><div class="b3">double</div><div class="b4">per-side</div>
+<div class="sh">box-shadow</div><div class="sh2">inset + offset</div><div class="op">opacity .4</div>
+<div class="tr">rotate, scale</div><div class="tr2">translate, skew</div>
+<div class="img">repeat</div><div class="img2">no-repeat centre</div><div class="cover">cover</div>
+<div class="fi">grayscale</div><div class="fi2">brightness</div><div class="outline">outline</div>
+</div>
+<p class="ts">Text shadow</p>
+<h2>Images</h2>
+<p><img src="img/checker.png" alt="png"> <img src="img/shapes.svg" alt="svg" width="100"> <img src="missing.png" alt="A missing image's alt text"> <img src="img/checker.png" style="width:120px;height:60px;object-fit:cover" alt=""></p>
+</body></html>

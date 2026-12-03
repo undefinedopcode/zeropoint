@@ -110,6 +110,7 @@ type El struct {
 	fit            ImageFit
 	canvas         func(*Painter)
 	term           TermEngine
+	web            WebContent // WebView
 	termPreview    TermEngine // TerminalPreview
 	previewTail    int        // PreviewTail
 	dropKinds      DropKinds

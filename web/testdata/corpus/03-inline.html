@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Inline formatting</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.big { font-size: 28px; } .small { font-size: 11px; }
+.ib { display: inline-block; width: 80px; height: 40px; background: #cde; border: 1px solid #89a; vertical-align: middle; }
+.ib2 { display: inline-block; padding: 2px 8px; border-radius: 10px; background: #fd8; }
+.va span { border: 1px solid #c88; }
+.lh1 { line-height: 1; } .lh2 { line-height: 2; }
+.bg { background: #ff8; padding: 4px 2px; border: 1px solid #cc4; }
+
+</style></head><body>
+<h1>Inline formatting</h1>
+
+<h2>Mixed sizes on one line</h2>
+<p>Normal <span class="big">big text</span> normal <span class="small">small text</span> and back, wrapping across lines so the line boxes have to grow to fit the tallest thing on each line of the paragraph.</p>
+<h2>Vertical align</h2>
+<p class="va">base <span style="vertical-align:top">top</span> <span style="vertical-align:middle">middle</span> <span style="vertical-align:bottom">bottom</span> <span style="vertical-align:super">super</span> <span style="vertical-align:sub">sub</span> <span style="vertical-align:text-top">text-top</span> <span class="big">Big</span></p>
+<h2>Inline blocks and images</h2>
+<p>Text <span class="ib"></span> with inline-blocks <span class="ib2">a pill</span> and an image <img src="img/checker.png" alt="checker" width="48" height="36"> sitting on the baseline <img src="img/checker.png" alt="" style="vertical-align:middle;width:24px"> or middle.</p>
+<h2>Line height</h2>
+<p class="lh1 box">line-height: 1. A paragraph that wraps over several lines so you can see how close together they sit with no extra leading.</p>
+<p class="lh2 box">line-height: 2. A paragraph that wraps over several lines so you can see how far apart they sit with double leading.</p>
+<h2>Inline backgrounds across lines</h2>
+<p style="width:300px">Some text with <span class="bg">a highlighted inline span that runs across a line break</span> and continues.</p>
+<h2>Line breaks</h2>
+<p>First line<br>second line<br><br>after an empty line</p>
+</body></html>

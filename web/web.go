@@ -1,0 +1,38 @@
+// Package web shows web pages in zeropoint: engines that load, lay out
+// and paint them, behind one interface, for zp.WebView.
+//
+// An Engine is a page in a view: the app makes one, shows it with
+// zp.WebView(t, id, engine), and drives it (Load, Back, Reload…); the
+// view's events (zp.WebNavigated, zp.WebTitleChanged, zp.WebLoaded,
+// zp.WebLinkHovered, zp.WebOpenRequested) report what it does. Engines
+// load through a Fetcher, which an app may replace to serve its own
+// resources.
+//
+// Two kinds of engine are planned: zeropoint's own, in pure Go, for
+// documents and app content that should look of a piece with the app;
+// and a real browser engine, for the web as it is. Basic, here for now,
+// is a stand-in for the first: it shows a page's text, headings and
+// links, without its styles, to prove the pieces fit.
+package web
+
+import (
+	zp "github.com/undefinedopcode/zeropoint"
+)
+
+// Engine is a page in a WebView: what the toolkit calls (zp.WebContent)
+// and what the app calls to navigate. Its methods are for the UI thread.
+type Engine interface {
+	zp.WebContent
+	// Load shows the page at url: an http(s) or file URL, or a path.
+	Load(url string)
+	// LoadHTML shows src, with relative URLs resolved against base.
+	LoadHTML(src, base string)
+	// Back and Forward move through the pages shown; Reload loads this
+	// one again; Stop stops loading.
+	Back()
+	Forward()
+	Reload()
+	Stop()
+	// Close stops the engine and frees what it holds.
+	Close()
+}

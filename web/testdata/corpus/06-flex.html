@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Flexbox</title>
+<style>
+body { font-family: sans-serif; margin: 24px; line-height: 1.4; color: #222; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 22px 0 8px; color: #555; text-transform: uppercase; letter-spacing: .04em; }
+.box { border: 1px solid #889; padding: 8px; }
+
+.f { display: flex; gap: 8px; border: 1px dashed #aaa; padding: 6px; margin-bottom: 10px; }
+.f > div { background: #cde; padding: 6px 10px; }
+.grow > div:nth-child(2) { flex: 1; background: #fd9; }
+.wrap { flex-wrap: wrap; width: 360px; } .wrap > div { width: 90px; }
+.center { justify-content: center; align-items: center; height: 70px; }
+.between { justify-content: space-between; } .end { justify-content: flex-end; align-items: flex-end; height: 60px; }
+.col { flex-direction: column; width: 160px; } .rev { flex-direction: row-reverse; }
+.order > div:first-child { order: 2; }
+.shrink > div { flex: 0 1 200px; } .shrink { width: 400px; }
+.base { align-items: baseline; } .base div:first-child { font-size: 26px; }
+.nav { display: flex; align-items: center; background: #234; color: #fff; padding: 8px 14px; gap: 16px; }
+.nav .sp { flex: 1; } .nav a { color: #9cf; }
+
+</style></head><body>
+<h1>Flexbox</h1>
+
+<div class="f grow"><div>fixed</div><div>flex: 1 takes the rest</div><div>fixed</div></div>
+<div class="f wrap"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div></div>
+<div class="f center"><div>centred both ways</div></div>
+<div class="f between"><div>a</div><div>space-between</div><div>c</div></div>
+<div class="f end"><div>end</div><div>end, bottom</div></div>
+<div class="f col"><div>column</div><div>second</div></div>
+<div class="f rev"><div>1</div><div>2</div><div>3 (row-reverse)</div></div>
+<div class="f order"><div>first in source, order 2</div><div>second</div></div>
+<div class="f shrink"><div>basis 200, shrinks</div><div>basis 200, shrinks</div><div>basis 200</div></div>
+<div class="f base"><div>Big</div><div>baseline-aligned</div></div>
+<div class="nav"><b>Site</b><a href="#">Docs</a><a href="#">Blog</a><span class="sp"></span><a href="#">Sign in</a></div>
+</body></html>

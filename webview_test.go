@@ -1,0 +1,137 @@
+package zeropoint
+
+import (
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+)
+
+// fakeWeb records what a WebView passes it.
+type fakeWeb struct {
+	wake     func()
+	w, h     float32
+	painted  int
+	pointers []WebPointer
+	wheel    float32
+	keys     []WebKey
+	focused  bool
+	effects  []WebEffect
+	cursor   Cursor
+	useKeys  bool
+}
+
+func (f *fakeWeb) Notify(wake func())         { f.wake = wake }
+func (f *fakeWeb) Resize(w, h, scale float32) { f.w, f.h = w, h }
+func (f *fakeWeb) Paint(p *Painter) {
+	f.painted++
+	w, h := p.Size()
+	p.Rect(0, 0, w, h, RGB(255, 255, 255))
+}
+func (f *fakeWeb) Update(s *WebState) {
+	s.Title, s.Cursor = "Fake", f.cursor
+	s.Effects = append(s.Effects, f.effects...)
+	f.effects = nil
+}
+func (f *fakeWeb) Pointer(e WebPointer) { f.pointers = append(f.pointers, e) }
+func (f *fakeWeb) Wheel(dx, dy float32, mods Mods) bool {
+	f.wheel += dy
+	return true
+}
+func (f *fakeWeb) Key(e WebKey) bool {
+	f.keys = append(f.keys, e)
+	return f.useKeys
+}
+func (f *fakeWeb) Focus(focused bool) { f.focused = focused }
+
+func TestWebView(t *testing.T) {
+	th := DarkTheme
+	f := &fakeWeb{useKeys: true}
+	h := newHarness(t, Col(
+		Button(&th, "before", "Before"),
+		WebView(&th, "web", f).W(Px(300)).H(Px(200)).Padding(10),
+	).Padding(20))
+	if f.wake == nil || f.painted == 0 || f.w != 280 || f.h != 180 {
+		t.Fatalf("shown: wake %v, painted %d, size %vx%v (want 280x180, inside its padding)", f.wake != nil, f.painted, f.w, f.h)
+	}
+	n := h.node("web")
+
+	// A press takes the focus and goes to the page, in its coordinates;
+	// so do the drag and the release, and no Click is sent.
+	h.at((n.abs.X)/h.w.scale+15, (n.abs.Y)/h.w.scale+25)
+	h.press()
+	h.at((n.abs.X)/h.w.scale+40, (n.abs.Y)/h.w.scale+25)
+	h.release()
+	if !f.focused || h.w.focus != n {
+		t.Fatal("pressed: not focused")
+	}
+	var press *WebPointer
+	for i := range f.pointers {
+		if f.pointers[i].Action == WebPress {
+			press = &f.pointers[i]
+			break
+		}
+	}
+	if press == nil || press.X != 5 || press.Y != 15 || press.Button != ButtonLeft {
+		t.Fatalf("pointer %+v", f.pointers)
+	}
+	var moved, released bool
+	for _, p := range f.pointers {
+		moved = moved || p.Action == WebMove && p.Held && p.X == 30
+		released = released || p.Action == WebRelease
+	}
+	if !moved || !released {
+		t.Fatalf("drag: moved %v, released %v (%+v)", moved, released, f.pointers)
+	}
+	for _, e := range h.events() {
+		if c, ok := e.(Click); ok && c.ID == "web" {
+			t.Fatal("a press on the page sent a Click")
+		}
+	}
+
+	// Keys go to it while focused: one it takes doesn't move the focus.
+	h.key(KeyTab, "", 0)
+	if len(f.keys) == 0 || f.keys[0].Key != KeyTab || h.w.focus != n {
+		t.Fatalf("Tab, taken: keys %v, focus moved %v", f.keys, h.w.focus != n)
+	}
+	f.useKeys = false
+	h.key(KeyTab, "", 0)
+	if h.w.focus == n || f.focused {
+		t.Fatal("Tab, not taken: the focus stayed")
+	}
+
+	// The wheel over it.
+	h.over(n)
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: 40, Source: platform.SourceWheel})
+	if f.wheel != 40 {
+		t.Fatalf("wheel %v", f.wheel)
+	}
+
+	// Its effects come as events with its ID, once.
+	f.effects = []WebEffect{WebTitleChanged{Title: "Hello"}, WebLinkHovered{URL: "https://e.com/"}}
+	f.wake()
+	h.frame()
+	var got []Event
+	for _, e := range h.events() {
+		switch e.(type) {
+		case WebTitleChanged, WebLinkHovered:
+			got = append(got, e)
+		}
+	}
+	if len(got) != 2 || got[0] != (WebTitleChanged{ID: "web", Title: "Hello"}) || got[1] != (WebLinkHovered{ID: "web", URL: "https://e.com/"}) {
+		t.Fatalf("events %v", got)
+	}
+	h.frame()
+	for _, e := range h.events() {
+		if _, ok := e.(WebTitleChanged); ok {
+			t.Fatal("an effect sent twice")
+		}
+	}
+
+	// Moving off it tells it the pointer left.
+	f.pointers = nil
+	h.over(h.node("before"))
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerMove, X: h.w.ptrX, Y: h.w.ptrY})
+	if len(f.pointers) == 0 || f.pointers[len(f.pointers)-1].Action != WebLeave {
+		t.Fatalf("left it: %+v", f.pointers)
+	}
+}
