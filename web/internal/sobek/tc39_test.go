@@ -165,7 +165,6 @@ var (
 		"resizable-arraybuffer",
 		"regexp-duplicate-named-groups",
 		"regexp-unicode-property-escapes",
-		"regexp-match-indices",
 		"regexp-modifiers",
 		"legacy-regexp",
 		"tail-call-optimization",
@@ -182,7 +181,6 @@ var (
 		"immutable-arraybuffer",
 
 		"regexp-duplicate-named-groups",
-		"regexp-v-flag",
 		"explicit-resource-management",
 		"Array.fromAsync",
 

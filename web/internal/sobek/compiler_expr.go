@@ -3011,12 +3011,12 @@ func (c *compiler) compileArrayLiteral(v *ast.ArrayLiteral) compiledExpr {
 }
 
 func (e *compiledRegexpLiteral) emitGetter(putOnStack bool) {
+	// An invalid literal is an early error even when unused (zeropoint).
+	pattern, err := compileRegexp(e.expr.Pattern, e.expr.Flags)
+	if err != nil {
+		e.c.throwSyntaxError(e.offset, err.Error())
+	}
 	if putOnStack {
-		pattern, err := compileRegexp(e.expr.Pattern, e.expr.Flags)
-		if err != nil {
-			e.c.throwSyntaxError(e.offset, err.Error())
-		}
-
 		e.c.emit(&newRegexp{pattern: pattern, src: newStringValue(e.expr.Pattern)})
 	}
 }

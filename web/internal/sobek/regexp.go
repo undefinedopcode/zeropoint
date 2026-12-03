@@ -28,6 +28,9 @@ type regexpPattern struct {
 	src string
 
 	global, ignoreCase, multiline, dotAll, sticky, unicode bool
+	// d and v (zeropoint): with v, unicode is set too (v is u with set
+	// notation, which the pattern was rewritten from).
+	hasIndices, unicodeSets bool
 
 	regexp2Wrapper *regexp2Wrapper
 }
@@ -82,6 +85,9 @@ func (p *regexpPattern) clone() *regexpPattern {
 		dotAll:     p.dotAll,
 		sticky:     p.sticky,
 		unicode:    p.unicode,
+
+		hasIndices:  p.hasIndices,
+		unicodeSets: p.unicodeSets,
 	}
 	if p.regexp2Wrapper != nil {
 		ret.regexp2Wrapper = p.regexp2Wrapper.clone()
@@ -465,7 +471,41 @@ func (r *regexpObject) execResultToArray(target String, result regexpResult) Val
 		Enumerable:   FLAG_TRUE,
 	}, false)
 
+	if r.pattern.hasIndices {
+		match.self.defineOwnPropertyStr("indices", PropertyDescriptor{
+			Value:        r.val.runtime.regexpIndices(valueArray, result),
+			Writable:     FLAG_TRUE,
+			Configurable: FLAG_TRUE,
+			Enumerable:   FLAG_TRUE,
+		}, false)
+	}
+
 	return match
+}
+
+// regexpIndices is a d-flag match's indices: each capture's [start, end],
+// or undefined, and their groups by name (zeropoint).
+func (r *Runtime) regexpIndices(valueArray []Value, result regexpResult) Value {
+	pairs := make([]Value, len(valueArray))
+	for i := range valueArray {
+		if valueArray[i] == _undefined {
+			pairs[i] = _undefined
+			continue
+		}
+		pairs[i] = r.newArrayValues([]Value{intToValue(int64(result.indexes[2*i])), intToValue(int64(result.indexes[2*i+1]))})
+	}
+	indices := r.newArrayValues(pairs)
+	var groupsVal Value = _undefined
+	if g := r.createRegexpGroupsObj(pairs, result.groups); g != nil {
+		groupsVal = g
+	}
+	indices.self.defineOwnPropertyStr("groups", PropertyDescriptor{
+		Value:        groupsVal,
+		Writable:     FLAG_TRUE,
+		Configurable: FLAG_TRUE,
+		Enumerable:   FLAG_TRUE,
+	}, false)
+	return indices
 }
 
 func (r *regexpObject) getLastIndex() int64 {

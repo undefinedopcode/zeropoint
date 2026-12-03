@@ -42,3 +42,20 @@ then `go test -run TestTC39 .`.
 4. **Methods named `__proto__`** (compiler_expr.go): only a `__proto__:
    value` property sets the prototype, so `{ __proto__: a, __proto__() {} }`
    is no longer a duplicate-`__proto__` syntax error.
+
+5. **RegExp `d` and `v` flags** (regexp.go, builtin_regexp.go,
+   regexp_v.go). `d`: exec results get `indices` (and
+   `indices.groups`); `hasIndices`. `v`: its classes, with set notation
+   (`--`, `&&`, nested classes, `\q{…}` strings), are rewritten as u-mode
+   regexp2 patterns: a class's single characters become lookaheads over
+   an expression matching one, its strings alternatives (longest first),
+   with set operations on strings done at compile time; v's reserved
+   class characters and doubled punctuators are syntax errors;
+   `unicodeSets`. `flags` reads and writes them in the spec's order.
+   Not supported: properties of strings (`\p{RGI_Emoji}`), and `\q`
+   strings ignore `i`. test262's regexp-match-indices and regexp-v-flag
+   features are no longer skipped. Tests: zeropoint_regexp_test.go.
+
+6. **Unused regexp literals are checked** (compiler_expr.go): an invalid
+   literal is a SyntaxError when compiled, even when its value isn't
+   used (`/[(]/v;`).
