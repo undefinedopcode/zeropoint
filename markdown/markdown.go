@@ -14,6 +14,7 @@
 package markdown
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -83,16 +84,81 @@ type builder struct {
 	src    []byte
 	slugs  map[string]int // headings' slugs so far, to number repeats
 	n      int            // code blocks so far, for their copy buttons' IDs
+	nd     int            // <details> so far, for their IDs
 	inCode bool           // inside inline HTML's <kbd> or <code>
 }
 
 // blocks adds n's children, as blocks, to col.
 func (b *builder) blocks(col *zp.El, n ast.Node) {
-	for k := n.FirstChild(); k != nil; k = k.NextSibling() {
+	b.seq(col, n.FirstChild(), false)
+}
+
+// seq adds blocks from k on to col, a <details>…</details> run of them
+// as one Details. Inside one (inDetails) it stops at the HTML block that
+// closes it, and returns that (nil: the end, never closed).
+func (b *builder) seq(col *zp.El, k ast.Node, inDetails bool) ast.Node {
+	for ; k != nil; k = k.NextSibling() {
+		if h, ok := k.(*ast.HTMLBlock); ok {
+			src := b.htmlSrc(h)
+			if detailsTag.MatchString(src) {
+				e, last := b.details(h, src)
+				col.Kids(e)
+				if k = last; k == nil {
+					return nil
+				}
+				continue
+			}
+			if loc := detailsEnd.FindStringIndex(src); inDetails && loc != nil {
+				if e := b.htmlText(src[:loc[0]]); e != nil {
+					col.Kids(e)
+				}
+				return k
+			}
+		}
 		if e := b.block(k); e != nil {
 			col.Kids(e)
 		}
 	}
+	return nil
+}
+
+var (
+	detailsTag = regexp.MustCompile(`(?is)^\s*<details\b([^>]*)>`)
+	detailsEnd = regexp.MustCompile(`(?is)</details\s*>`)
+	summaryTag = regexp.MustCompile(`(?is)<summary\b[^>]*>(.*?)</summary\s*>`)
+	openAttr   = regexp.MustCompile(`(?i)(^|\s)open(\s|=|$)`)
+)
+
+// details is a <details> starting at the HTML block start (its text
+// src): its <summary> the header, the blocks to its </details> the body,
+// open at first if it says open. It returns the last block it took.
+func (b *builder) details(start *ast.HTMLBlock, src string) (*zp.El, ast.Node) {
+	m := detailsTag.FindStringSubmatchIndex(src)
+	open := openAttr.MatchString(src[m[2]:m[3]])
+	rest := src[m[1]:]
+	summary := "Details"
+	if s := summaryTag.FindStringSubmatchIndex(rest); s != nil {
+		if t := strings.Join(strings.Fields(tags.ReplaceAllString(rest[s[2]:s[3]], " ")), " "); t != "" {
+			summary = t
+		}
+		rest = rest[:s[0]] + rest[s[1]:]
+	}
+	id := fmt.Sprintf("%s.details.%d", b.id, b.nd)
+	b.nd++
+	body := zp.Col().Gap(14).Align(zp.Stretch)
+	var last ast.Node = start
+	if loc := detailsEnd.FindStringIndex(rest); loc != nil { // all in one block
+		rest = rest[:loc[0]]
+		if e := b.htmlText(rest); e != nil {
+			body.Kids(e)
+		}
+	} else {
+		if e := b.htmlText(rest); e != nil {
+			body.Kids(e)
+		}
+		last = b.seq(body, start.NextSibling(), true)
+	}
+	return zp.Details(b.t, id, open, b.para([]zp.Span{{Text: summary}}), body), last
 }
 
 // headingSizes scale headings' text, h1 to h6.
@@ -492,6 +558,11 @@ var tags = regexp.MustCompile(`(?s)<!--.*?-->|<[^>]+>`)
 // html is an HTML block: its images (READMEs' centred logos) and its
 // text without the tags; comments and empty blocks show nothing.
 func (b *builder) html(n *ast.HTMLBlock) *zp.El {
+	return b.htmlText(b.htmlSrc(n))
+}
+
+// htmlSrc is an HTML block's text.
+func (b *builder) htmlSrc(n *ast.HTMLBlock) string {
 	var sb strings.Builder
 	ls := n.Lines()
 	for i := 0; i < ls.Len(); i++ {
@@ -501,7 +572,11 @@ func (b *builder) html(n *ast.HTMLBlock) *zp.El {
 	if n.HasClosure() {
 		sb.Write(n.ClosureLine.Value(b.src))
 	}
-	src := sb.String()
+	return sb.String()
+}
+
+// htmlText is HTML shown: its images, and its text without the tags.
+func (b *builder) htmlText(src string) *zp.El {
 	var parts []*zp.El
 	for _, m := range imgTag.FindAllStringSubmatch(src, -1) {
 		alt := ""

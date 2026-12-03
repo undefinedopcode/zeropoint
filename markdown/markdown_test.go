@@ -116,3 +116,38 @@ func TestKbd(t *testing.T) {
 		t.Fatalf("code spans %v; want Ctrl and C", got)
 	}
 }
+
+func TestDetails(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		n         int    // <details> made
+		after     string // the text of the block after the last one taken, "" for none
+	}{
+		{"split", "<details>\n<summary>More</summary>\n\nhidden\n\n- a list\n\n</details>\n\nAfter\n", 1, "After"},
+		{"one block", "<details><summary>More</summary>hidden</details>\n\nAfter\n", 1, "After"},
+		{"nested", "<details>\n<summary>Outer</summary>\n\nx\n\n<details>\n<summary>Inner</summary>\n\ny\n\n</details>\n\nz\n\n</details>\n\nAfter\n", 2, "After"},
+		{"unclosed", "<details>\n<summary>More</summary>\n\nhidden to the end\n", 1, ""},
+	} {
+		src := []byte(c.src)
+		b := &builder{t: &zp.DarkTheme, id: "doc", src: src, slugs: map[string]int{}}
+		doc := parse(src)
+		first := doc.FirstChild().(*ast.HTMLBlock)
+		_, last := b.details(first, b.htmlSrc(first))
+		if b.nd != c.n {
+			t.Errorf("%s: %d details, want %d", c.name, b.nd, c.n)
+		}
+		after := ""
+		if last != nil && last.NextSibling() != nil {
+			after = string(last.NextSibling().Text(src))
+		}
+		if after != c.after {
+			t.Errorf("%s: then %q, want %q", c.name, after, c.after)
+		}
+	}
+	for attrs, open := range map[string]bool{"": false, " open": true, ` open=""`: true, ` class="opened"`: false, " OPEN class=x": true} {
+		if openAttr.MatchString(attrs) != open {
+			t.Errorf("%q: open %v", attrs, !open)
+		}
+	}
+	View(&zp.DarkTheme, "doc", "<details open>\n<summary><b>Bold</b> summary</summary>\n\nbody\n</details>", Options{})
+}

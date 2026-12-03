@@ -300,7 +300,9 @@ Done:
       remove) and `TokenInput` (typed words become chips: space, comma
       or Enter; Backspace and the ×s take them off; `TokensChanged`);
       `Disclosure` and `Accordion` (folding sections, one open at a
-      time in an accordion, the rest gliding); `Breadcrumb` (links up a
+      time in an accordion, the rest gliding); `Details` (a section
+      that folds by itself, as HTML's `<details>`: it keeps whether it's
+      open, so the app needn't); `Breadcrumb` (links up a
       path, the middle under a "…" menu past a limit; `CrumbOf`), and
       `El.DropdownMenu` (a ContextMenu a click opens, below the
       element; `PullDown` is a button with one); menus the toolkit

@@ -23,6 +23,8 @@ type node struct {
 	el         *El
 	kids       []*node
 	fresh      bool // created by the last reconcile; Enter styles not yet applied
+	foldOpen   bool // a Details is open
+	foldInit   bool // foldOpen is set (from foldStart, when it was made)
 	leaving    bool // left the tree: shown, inert and out of layout, while its Exit transition runs
 
 	// A toast (toast.go): its timeout left, as of toastLast (zero while
@@ -308,6 +310,7 @@ type inherited struct {
 	bold  bool
 	group bool // in a hovered HoverGroup
 	shown bool // in an element whose focus shows (El.FocusShownIn)
+	fold  int8 // in a Details: 1 open, -1 closed
 }
 
 type frameCtx struct {
@@ -424,6 +427,9 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	if c.reduced {
 		s.Transition, s.LayoutTransition = 0, 0
 	}
+	if f := n.el.foldShow; f != 0 && in.fold != 0 && f != in.fold {
+		s.Hidden = true // a Details' part for the other state
+	}
 	n.style = s
 
 	if n.fresh && len(n.el.enter) > 0 {
@@ -516,7 +522,16 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	if n.el.kind == kindText {
 		n.block = n.shapeText(c, text.Wrap{Leading: n.style.LineHeight})
 	}
-	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group, shown: shown}
+	kin := inherited{fg: s.Foreground, font: s.Font, size: s.FontSize, bold: s.Bold, group: group, shown: shown, fold: in.fold}
+	if n.el.foldBox {
+		if !n.foldInit {
+			n.foldInit, n.foldOpen = true, n.el.foldStart
+		}
+		kin.fold = -1
+		if n.foldOpen {
+			kin.fold = 1
+		}
+	}
 	c.anc = append(c.anc, n)
 	for _, k := range n.kids {
 		k.restyle(c, kin)

@@ -136,3 +136,53 @@ func CrumbOf(id string, ev Event) (key string, ok bool) {
 	}
 	return strings.CutPrefix(c.ID, id+"\x00")
 }
+
+// Details is a section that folds by itself, as HTML's <details>: a
+// header (a chevron and summary) and body below it while open. Unlike
+// Disclosure it keeps whether it's open, starting as open says (later
+// values are ignored, so a view rebuilt doesn't undo a click); clicking
+// the header, or Space or Enter on it, folds or unfolds it, and sends
+// Toggled{ID: id, On} when id isn't "". Give it an ID or Key where it
+// may move among others, so it keeps its state.
+func Details(t *Theme, id string, open bool, summary, body *El) *El {
+	right := Icon(IconChevronRight, 13).Fg(t.TextDim)
+	down := Icon(IconChevronDown, 13).Fg(t.TextDim)
+	right.foldShow, down.foldShow = -1, 1
+	chev := Stack(right, down).W(Px(13)).H(Px(13)).Shrink(0)
+	head := Row(chev, summary.Grow(1).MinW(Px(0))).Focusable().Gap(6).Align(Center).
+		Padding(4, 6).Radius(t.ControlRadius).Cursor(CursorPointer).Transition(t.Transition).
+		Hover(func(s *Style) { s.Background = t.Hover }).
+		FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.15) }).widget("details-summary")
+	head.foldHead = true
+	box := Col(head).Gap(4).widget("details")
+	if body != nil {
+		b := Col(body).Padding(0, 0, 0, 25).widget("details-body")
+		b.foldShow = 1
+		box.Kids(b)
+	}
+	box.foldBox, box.foldStart = true, open
+	if id != "" {
+		box.ID(id)
+	}
+	return box
+}
+
+// foldClick folds or unfolds the Details whose header n is; it reports
+// whether it was one.
+func (w *Window) foldClick(n *node) bool {
+	if !n.el.foldHead {
+		return false
+	}
+	path := pathTo(w.tree, n)
+	for i := len(path) - 2; i >= 0; i-- {
+		if d := path[i]; d.el.foldBox {
+			d.foldOpen = !d.foldOpen
+			w.styleDirty, w.dirty = true, true
+			if d.el.id != "" {
+				w.emit(Toggled{ID: d.el.id, On: d.foldOpen})
+			}
+			return true
+		}
+	}
+	return false
+}

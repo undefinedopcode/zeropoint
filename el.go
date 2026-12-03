@@ -91,6 +91,10 @@ type El struct {
 	linkURL        string     // LinkURL's
 	copyText       string     // CopyOnClick's
 	selScope       bool       // SelectableText
+	foldBox        bool       // Details: it keeps whether it's open
+	foldStart      bool       // Details: open at first
+	foldHead       bool       // Details' header: a click toggles it
+	foldShow       int8       // in a Details: 1 shown only open, -1 only closed
 	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
 	hoverCard      func() *El // HoverCard
 	table          *tableSpec // a DataTable, its body, or a row

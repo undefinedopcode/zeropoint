@@ -160,3 +160,49 @@ func TestBreadcrumb(t *testing.T) {
 		t.Fatal("menu still open")
 	}
 }
+
+func TestDetails(t *testing.T) {
+	th := DarkTheme
+	view := func() *El {
+		return Col(
+			Details(&th, "d", false, Text("Summary"), Text("Hidden body").ID("body")),
+			Text("After").ID("after"),
+		).SelectableText()
+	}
+	h := newHarness(t, view())
+	d := h.node("d")
+	closedY := h.node("after").abs.Y
+	shown := func() bool { return h.node("after").abs.Y > closedY }
+	var head *node
+	d.walk(func(n *node) bool {
+		if n.el.foldHead {
+			head = n
+		}
+		return head == nil
+	})
+	// Clicking the summary opens it; what's below moves down.
+	h.click(head)
+	if !shown() {
+		t.Fatal("clicked: still closed")
+	}
+	var toggled []Toggled
+	for _, e := range h.events() {
+		if tg, ok := e.(Toggled); ok {
+			toggled = append(toggled, tg)
+		}
+	}
+	if len(toggled) != 1 || toggled[0] != (Toggled{ID: "d", On: true}) {
+		t.Fatalf("events %v", toggled)
+	}
+	// A rebuilt view (still saying closed) keeps it open.
+	h.show(view())
+	if !shown() {
+		t.Fatal("rebuilt: closed again")
+	}
+	// Space on its focused header closes it.
+	h.w.setFocus(head)
+	h.key(keySpace, " ", 0)
+	if shown() {
+		t.Fatal("Space: still open")
+	}
+}

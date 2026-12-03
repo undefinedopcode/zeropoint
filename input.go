@@ -693,7 +693,7 @@ func (w *Window) release(b uint32) {
 		w.updateCursor()
 	}
 	w.setPressed(nil)
-	if !click || p == nil || p != w.target() || p.el.id == "" && p.el.linkURL == "" && (p.el.rich == nil || !p.el.rich.links) {
+	if !click || p == nil || p != w.target() || p.el.id == "" && p.el.linkURL == "" && !p.el.foldHead && (p.el.rich == nil || !p.el.rich.links) {
 		return
 	}
 	w.click(p, button(b), true)
@@ -880,6 +880,9 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 		return
 	}
 	if b == ButtonLeft && (pointer && w.richClick(n) || w.linkClick(n)) {
+		return
+	}
+	if b == ButtonLeft && w.foldClick(n) {
 		return
 	}
 	if !n.flashing && w.startFlash(n, b, pointer) {
@@ -1157,7 +1160,7 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		w.focusNext(k == keyLeftTab || mods&ModShift != 0)
 		return
 	}
-	if f := w.focus; f != nil && f.el.role != roleInput && f.el.id != "" && mods == 0 && !repeat &&
+	if f := w.focus; f != nil && f.el.role != roleInput && (f.el.id != "" || f.el.foldHead) && mods == 0 && !repeat &&
 		(k == KeyEnter || k == keyKPEnter || k == keySpace || k == keyKPSpace) {
 		w.click(f, ButtonLeft, false)
 		return

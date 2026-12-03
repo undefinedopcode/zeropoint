@@ -467,6 +467,8 @@ func (w *Window) selectPress() bool {
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		n := w.hoverPath[i]
 		switch {
+		case n.el.foldHead && scope == nil:
+			return false // a Details' summary folds it
 		case n.el.rich != nil && rich == nil && scope == nil:
 			if n.richLinkAt(px, py) >= 0 {
 				return false
@@ -488,6 +490,9 @@ func (w *Window) selectPress() bool {
 	s := &textSel{}
 	if scope != nil {
 		scope.walk(func(n *node) bool {
+			if n.style.Hidden {
+				return false // folded away: not in the text
+			}
 			if n.el.rich != nil {
 				s.nodes = append(s.nodes, n)
 			}
