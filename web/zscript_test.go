@@ -708,3 +708,26 @@ var s = crypto.subtle;
 		}
 	}
 }
+
+// A trace (ZEROPOINT_WEB_TRACE) tells of exceptions a page catches,
+// clicks and whether anything heard them, and navigations.
+func TestScriptTrace(t *testing.T) {
+	t.Setenv("ZEROPOINT_WEB_TRACE", "1")
+	z := scripted(t, onePage(`<!doctype html><body><button id=b class="sso x">Log in with SSO</button>
+<script>
+document.getElementById("b").addEventListener("click", function () {
+  try { null.boom; } catch (e) {}
+  location.href = "https://login.example/authorize";
+});
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	b := z.cur.dom.ByID("b")
+	z.mouse(b, "click", 1, 1, 0, 0)
+	got := strings.Join(z.js.console, "\n")
+	for _, w := range []string{`trace: click on button#b.sso.x "Log in with SSO": 1 listener calls`,
+		"trace: thrown: TypeError: Cannot read property 'boom'", "trace: navigate to https://login.example/authorize"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %q in\n%s", w, got)
+		}
+	}
+}

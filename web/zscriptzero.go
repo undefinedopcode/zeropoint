@@ -285,6 +285,7 @@ func (z *Zero) activate(n *dom.Node) {
 // scriptSubmit is form.submit() (no event, no checks) and
 // requestSubmit() (as a submit button would).
 func (z *Zero) scriptSubmit(form *dom.Node, request bool) {
+	z.traceNote("submit " + describeNode(form))
 	// The script may have built the form, or changed its fields, in this
 	// same task (sign-in pages post that way): find the fields again.
 	if e := z.scriptsOn(); e != nil && e.domDirty {
@@ -324,6 +325,7 @@ func (z *Zero) scriptTitle(t string) {
 
 // scriptOpen is window.open: the app decides.
 func (z *Zero) scriptOpen(link string) {
+	z.traceNote("window.open " + link)
 	z.mu.Lock()
 	z.effects = append(z.effects, zp.WebOpenRequested{URL: link, NewWindow: true})
 	z.mu.Unlock()

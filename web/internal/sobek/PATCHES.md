@@ -76,3 +76,8 @@ then `go test -run TestTC39 .`.
 9. **"." under i** (regexp_fastdot.go): compiled as
    `[^\n\r  ]` (what it is without s), as regexp2 takes ~13ms
    to compile "." case-folded.
+
+10. **Throw hook** (zeropoint_throw.go; vm.go `handleThrow`; runtime.go
+    `throwHook`): `Runtime.SetThrowHook` is told of each exception as
+    it's thrown, caught or not (once, though rethrown through Go), for
+    tracing pages that swallow their errors.

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
@@ -244,6 +245,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 			if l.once {
 				e.removeListener(t, ev.typ, l.fn, l.capture)
 			}
+			e.calls++
 			e.call(l.fn, this, obj)
 			if ev.stopNow {
 				return
@@ -254,6 +256,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 		return
 	}
 	if h := e.handler(t, ev.typ); h != nil {
+		e.calls++
 		r := e.call(h, this, obj)
 		if b, ok := r.Export().(bool); ok && !b && ev.typ != "beforeunload" {
 			if ev.cancelable {
@@ -584,9 +587,73 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 // uiEvent fires an event the user made (a click, a key) at a node, with
 // its fields; it reports whether the default action may go ahead.
 func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable bool, init map[string]any) bool {
+	traced := e.trace && n != nil && tracedEvents[typ]
 	if n == nil || !e.wants(typ) {
+		if traced {
+			e.log("trace", typ+" on "+describeNode(n)+": nothing listens for "+typ)
+		}
 		return true
 	}
 	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, trusted: true, init: init}
-	return e.fire(n, ev)
+	c0 := e.calls
+	ok := e.fire(n, ev)
+	if traced {
+		e.log("trace", fmt.Sprintf("%s on %s: %d listener calls%s", typ, describeNode(n), e.calls-c0,
+			map[bool]string{false: ", default prevented", true: ""}[ok]))
+	}
+	return ok
+}
+
+// tracedEvents are the user's events a trace tells of.
+var tracedEvents = map[string]bool{"click": true, "mousedown": true, "mouseup": true, "pointerdown": true,
+	"pointerup": true, "submit": true, "keydown": true}
+
+// startTrace has the console told of exceptions as they're thrown,
+// caught or not.
+func (e *scriptEnv) startTrace() {
+	e.trace = true
+	e.vm.SetThrowHook(func(ex *sobek.Exception) {
+		if e.tracing {
+			return
+		}
+		e.tracing = true
+		defer func() { e.tracing = false }()
+		lines := strings.Split(strings.TrimSpace(ex.String()), "\n")
+		if len(lines) > 8 {
+			lines = append(lines[:8], "\t...")
+		}
+		e.log("trace", "thrown: "+strings.Join(lines, "\n"))
+	})
+}
+
+// traceNote tells a trace's console of something the page did.
+func (z *Zero) traceNote(msg string) {
+	if e := z.scriptsOn(); e != nil && e.trace {
+		e.log("trace", msg)
+	}
+}
+
+// describeNode is an element as a trace shows it: tag#id.class "text".
+func describeNode(n *dom.Node) string {
+	if n == nil {
+		return "nothing"
+	}
+	if n.Type != dom.ElementNode {
+		return n.Tag + "(" + fmt.Sprint(n.Type) + ")"
+	}
+	s := n.Tag
+	if id := n.ID(); id != "" {
+		s += "#" + id
+	}
+	if c := strings.Fields(n.Attr("class")); len(c) > 0 {
+		s += "." + strings.Join(c[:min(3, len(c))], ".")
+	}
+	t := strings.Join(strings.Fields(n.TextContent()), " ")
+	if r := []rune(t); len(r) > 30 {
+		t = string(r[:30]) + "…"
+	}
+	if t != "" {
+		s += fmt.Sprintf(" %q", t)
+	}
+	return s
 }

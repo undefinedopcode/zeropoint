@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -65,6 +66,12 @@ type scriptEnv struct {
 	// its latest load's number: an earlier one's end is no event.
 	imgLoads map[*dom.Node]int
 	imgSeq   int
+	// trace: ZEROPOINT_WEB_TRACE is set, and the console gets what the
+	// page does that it doesn't say (exceptions it catches, clicks and
+	// whether anything heard them, navigations); calls counts listener
+	// calls; tracing is set while a trace line is made.
+	trace, tracing bool
+	calls          int
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -152,6 +159,9 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 	e.vm.SetFinalizationScheduler(func(job func() error) {
 		e.post(func() { e.guard("FinalizationRegistry callback", job) })
 	})
+	if os.Getenv("ZEROPOINT_WEB_TRACE") != "" {
+		e.startTrace()
+	}
 	e.storage = z.storageFor(d.url)
 	e.session = newWebStorage("")
 	e.shape = d.dom.Shape

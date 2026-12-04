@@ -230,6 +230,12 @@ type Runtime struct {
 	keptObjects []Value
 	finSchedule atomic.Pointer[func(func() error)]
 
+	// throwHook is told of each exception thrown, caught or not
+	// (SetThrowHook); lastThrown keeps one rethrown through Go from
+	// being told twice.
+	throwHook  func(*Exception)
+	lastThrown *Exception
+
 	promiseRejectionTracker PromiseRejectionTracker
 	asyncContextTracker     AsyncContextTracker
 

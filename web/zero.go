@@ -644,6 +644,9 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 		}
 		z.mouse(z.hoverEl, "mouseup", e.X, e.Y, e.Button, e.Mods)
 		clicked := pressed != nil && pressed == z.hoverEl
+		if pressed != nil && !clicked {
+			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(z.hoverEl) + ": no click")
+		}
 		if clicked && e.Button == zp.ButtonLeft && !z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) {
 			z.pressed = ""
 			return // the page handled it

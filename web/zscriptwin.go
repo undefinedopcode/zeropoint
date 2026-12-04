@@ -1177,6 +1177,9 @@ func (e *scriptEnv) navigate(s string, replace bool) {
 		e.run("a javascript: URL", src)
 		return
 	}
+	if e.trace {
+		e.log("trace", "navigate to "+to)
+	}
 	e.post(func() { e.z.scriptNavigate(to, replace) })
 }
 
