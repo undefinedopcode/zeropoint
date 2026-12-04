@@ -73,6 +73,7 @@ func main() {
 	scrollPx := flag.Float64("scroll-px", 40, "pixels per wheel step (every 16ms) for -scroll")
 	click := flag.String("click", "", "before capturing, click at X,Y in the view (logical pixels)")
 	typing := flag.String("type", "", "before capturing (after -click), type this text and press Enter")
+	flag.BoolVar(&noEnter, "no-enter", false, "with -type, don't press Enter")
 	find := flag.String("find", "", "before capturing, find this text in the page (zero)")
 	hover := flag.String("hover", "", "before capturing, move the pointer to X,Y in the view")
 	js := flag.Bool("js", false, "run the page's scripts (zero)")

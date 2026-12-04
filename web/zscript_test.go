@@ -1057,3 +1057,14 @@ a.x, b { color: red; margin: 0 !important }
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// XMLSerializer (Google's search suggestions use it).
+func TestScriptXMLSerializer(t *testing.T) {
+	z := scripted(t, onePage(`<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><body><div id=d class="a&quot;b">x &lt; y<br><img src=i.png><!--c--><svg viewBox="0 0 2 2"><path d="M0 0"/></svg><p></p></div>`), "https://e.com/")
+	got := eval(t, z, `var s = new XMLSerializer();
+s.serializeToString(document.getElementById("d")) + "|" + s.serializeToString(document.createTextNode("a<b&c")) + "|" + s.serializeToString(document.doctype) + "|" + document.doctype.name`)
+	want := `<div xmlns="http://www.w3.org/1999/xhtml" id="d" class="a&quot;b">x &lt; y<br /><img src="i.png" /><!--c--><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0"/></svg><p></p></div>|a&lt;b&amp;c|<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">|html`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

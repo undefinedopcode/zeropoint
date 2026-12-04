@@ -615,7 +615,13 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)
 	e.acc(doc, "body", func(n *dom.Node) any { return of(n).Body() }, nil)
 	e.acc(doc, "doctype", func(n *dom.Node) any {
-		return of(n).Root.Find(func(x *dom.Node) bool { return x.Type == dom.DoctypeNode })
+		// The document's own child (Find matches elements only).
+		for x := of(n).Root.FirstChild; x != nil; x = x.Next {
+			if x.Type == dom.DoctypeNode {
+				return x
+			}
+		}
+		return nil
 	}, nil)
 	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(_ *dom.Node, v sobek.Value) {
 		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })

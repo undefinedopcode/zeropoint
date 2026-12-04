@@ -292,6 +292,9 @@ func (d *Document) convert(h *html.Node) *Node {
 		n.Type, n.Data = CommentNode, h.Data
 	case html.DoctypeNode:
 		n.Type, n.Data = DoctypeNode, h.Data
+		for _, a := range h.Attr { // its public and system identifiers
+			n.Attrs = append(n.Attrs, Attr{Name: a.Key, Value: a.Val})
+		}
 	default:
 		n.Type = CommentNode
 	}

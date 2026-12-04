@@ -53,6 +53,57 @@
     return i;
   });
 
+  // ------------------------------------------------- XMLSerializer --
+  // A node as XML (DOM Parsing's algorithm, without its well-formedness
+  // checks): HTML elements lowercase, in their namespace, void ones
+  // closed; a namespace declared where it changes.
+  var HTMLNS = "http://www.w3.org/1999/xhtml";
+  var voids = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|basefont|bgsound|frame|keygen|param)$/;
+  function xmlEsc(s, attr) {
+    s = String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return attr ? s.replace(/"/g, "&quot;").replace(/\t/g, "&#x9;").replace(/\n/g, "&#xA;").replace(/\r/g, "&#xD;") : s;
+  }
+  function xmlOf(n, ns, out) {
+    switch (n.nodeType) {
+      case 1: {
+        var nns = n.namespaceURI || null, html = nns === HTMLNS;
+        var tag = html ? n.localName : n.tagName;
+        out.push("<" + tag);
+        var declared = false, attrs = n.attributes || [];
+        for (var i = 0; i < attrs.length; i++) if (attrs[i].name === "xmlns") declared = true;
+        if (nns !== ns && !declared) out.push(' xmlns="' + xmlEsc(nns || "", true) + '"');
+        for (var j = 0; j < attrs.length; j++) out.push(" " + attrs[j].name + '="' + xmlEsc(attrs[j].value, true) + '"');
+        var kids = n.localName === "template" && html && n.content ? n.content.childNodes : n.childNodes;
+        if (!kids.length && (!html || voids.test(tag))) { out.push(html ? " />" : "/>"); return; }
+        out.push(">");
+        if (!(html && voids.test(tag))) for (var k = 0; k < kids.length; k++) xmlOf(kids[k], nns, out);
+        out.push("</" + tag + ">");
+        return;
+      }
+      case 3: out.push(xmlEsc(n.data)); return;
+      case 4: out.push("<![CDATA[" + n.data + "]]>"); return;
+      case 7: out.push("<?" + n.target + " " + n.data + "?>"); return;
+      case 8: out.push("<!--" + n.data + "-->"); return;
+      case 10:
+        out.push("<!DOCTYPE " + n.name + (n.publicId ? ' PUBLIC "' + n.publicId + '"' : n.systemId ? " SYSTEM" : "") +
+          (n.systemId ? ' "' + n.systemId + '"' : "") + ">");
+        return;
+      case 9: case 11:
+        for (var c = n.firstChild; c; c = c.nextSibling) xmlOf(c, ns, out);
+        return;
+    }
+  }
+  function XMLSerializer() {
+    if (!(this instanceof XMLSerializer)) throw new TypeError("Failed to construct 'XMLSerializer': Please use the 'new' operator");
+  }
+  XMLSerializer.prototype.serializeToString = function (node) {
+    if (!node || typeof node.nodeType !== "number") throw new TypeError("Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.");
+    var out = [];
+    xmlOf(node, null, out);
+    return out.join("");
+  };
+  def(g, "XMLSerializer", XMLSerializer);
+
   // ------------------------------------------- constructable sheets --
   // CSSStyleSheet as scripts make them, for adoptedStyleSheets: their
   // rules kept as text, which documents and shadow roots that adopt them

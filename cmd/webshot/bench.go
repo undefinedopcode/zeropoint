@@ -144,6 +144,9 @@ func treeMem() (rss, pss int64, procs int) {
 // interact clicks at "x,y" in the view (if click isn't ""), then types
 // text and presses Enter (if text isn't ""), as the WebView would pass
 // them on.
+// noEnter: -type types without pressing Enter.
+var noEnter bool
+
 func interact(app *zp.App, page web.Engine, click, text string) {
 	do := func(f func()) {
 		done := make(chan struct{})
@@ -176,6 +179,19 @@ func interact(app *zp.App, page web.Engine, click, text string) {
 					}
 				})
 				do(func() { z.ControlKey(field, zp.WebKey{Key: k}) })
+				time.Sleep(150 * time.Millisecond) // as a person types: the page answers in between
+				var now string
+				do(func() { now = z.FocusedField() })
+				if now != field {
+					fmt.Fprintf(os.Stderr, "webshot: after %q the field lost the focus (now %q)\n", typed, now)
+					field = now
+					if field == "" {
+						return
+					}
+				}
+			}
+			if noEnter {
+				return
 			}
 			do(func() {
 				if !z.ControlKey(field, zp.WebKey{Key: zp.KeyEnter, Pressed: true}) {
