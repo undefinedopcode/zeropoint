@@ -172,9 +172,8 @@ Left:
 
 ## 4. Missing features (real work, each its own card)
 
-- **Canvas 2D**: `getContext("2d")` is null (`docs/canvas-design.md`).
-  It brings `CanvasRenderingContext2D`, `Path2D`, `ImageData`,
-  `TextMetrics` and `DOMMatrix`.
+- **Canvas 2D**: built (`docs/canvas-design.md`), less shadows, blend
+  modes and filters. WebGL is still null.
 - **MutationObserver**: present, never reports a change.
 - **Streams**: `ReadableStream`, `WritableStream` and
   `TransformStream`. `fetch` bodies and `TextDecoderStream` depend on

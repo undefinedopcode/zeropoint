@@ -140,6 +140,9 @@ func (e *scriptEnv) setupCustomElements() {
 		if name == "src" && n.Is(atom.Img) {
 			e.imgLoad(n)
 		}
+		if (name == "width" || name == "height") && n.Is(atom.Canvas) {
+			e.canvasResized(n)
+		}
 		if name == "slot" || name == "name" && n.Tag == "slot" {
 			e.slotWatch(n.Parent)
 		}

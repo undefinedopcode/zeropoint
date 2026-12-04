@@ -151,7 +151,7 @@ func hints(n *dom.Node) []css.Decl {
 			}
 		case "width":
 			switch a {
-			case atom.Img, atom.Video, atom.Canvas, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th,
+			case atom.Img, atom.Video, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th,
 				atom.Col, atom.Colgroup, atom.Hr, atom.Pre, atom.Marquee:
 				addLength("width", v, a != atom.Td && a != atom.Th && a != atom.Table)
 			case atom.Input:
@@ -161,7 +161,7 @@ func hints(n *dom.Node) []css.Decl {
 			}
 		case "height":
 			switch a {
-			case atom.Img, atom.Video, atom.Canvas, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th, atom.Tr, atom.Marquee:
+			case atom.Img, atom.Video, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th, atom.Tr, atom.Marquee:
 				addLength("height", v, a != atom.Td && a != atom.Th && a != atom.Tr && a != atom.Table)
 			case atom.Input:
 				if strings.EqualFold(n.Attr("type"), "image") {

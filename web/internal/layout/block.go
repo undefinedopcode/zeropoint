@@ -607,7 +607,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	hSet := definite(s.Height, cbH)
 	// An image's natural size is asked for only if it matters: the
 	// engine lays the page out again when it arrives.
-	if r.URL != "" && l.Images != nil && !(wSet && hSet) {
+	if r.URL != "" && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded {
 			nw, nh, ok = float32(iw), float32(ih), true

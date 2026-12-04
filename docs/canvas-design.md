@@ -1,8 +1,30 @@
 # Canvas in the web engine: 2D and WebGL
 
-Status: design only, nothing built. This covers the 2D canvas, WebGL, and
-the parts they share. A spec-correct stub (`getContext` returns null) is
-already in `web/zscript_prelude.js` under "canvas --".
+Status: the 2D canvas is built through phase 1 and most of phase 2; WebGL
+is design only (`getContext("webgl")` returns null, as in a browser
+without it). This covers the 2D canvas, WebGL, and the parts they share.
+
+What's built:
+
+- `web/internal/canvas2d`: the bitmap (premultiplied RGBA8 with a dirty
+  rectangle), the bounded scanline rasteriser, the Porter–Duff ops and
+  `lighter`, solid, gradient (linear, two-circle radial, conic) and image
+  paints, and the context: state stack, transforms, paths, fills,
+  strokes with dashes, clips, `drawImage`, hit tests.
+- `internal/icon/polys.go`: paths flattened for filling and stroking.
+- Layout: a canvas is a replaced element whose image is `canvas:%p`
+  (`layout/canvas.go`); paint asks the engine for its pixels.
+- `web/zcanvas.go`: the element (`width`/`height`, `getContext`,
+  `toDataURL`, `toBlob` encoding off the UI thread), image sources and
+  tainting. `web/zcanvas2d.go`: `CanvasRenderingContext2D`, `Path2D`,
+  `CanvasGradient`, `CanvasPattern`, `ImageData`, `TextMetrics`; text
+  from the glyph outlines of the fonts layout uses.
+
+Not yet: shadows, the blend modes (accepted, drawn as `source-over`),
+`filter` (kept, not drawn), `letterSpacing`/`wordSpacing` (kept, not
+applied), `createImageBitmap`, `OffscreenCanvas`, and CORS-approved
+images (every cross-origin image taints). Path fills over large areas
+are slow (a few ms for a canvas-sized path).
 
 ## Why
 
@@ -292,7 +314,7 @@ but those use them a lot.
 |---|---|---|
 | 0 | shared foundation above | 2–3 days |
 | 1 | context and state; paths; the bounded rasteriser; fills and strokes with dashes; colours and linear/radial gradients; `drawImage` for `<img>` and `<canvas>`; text; get/put/createImageData; the Porter–Duff composite ops; `toDataURL`. Enough for Chart.js, carousels and signature pads. | ~2 weeks |
-| 2 | Path2D, DOMMatrix, `isPointIn*`, patterns, conic gradients, `createImageBitmap`, `document.fonts`, `roundRect`, `letterSpacing`, image smoothing quality | ~1 week |
+| 2 | Path2D, DOMMatrix, `isPointIn*`, patterns, conic gradients, `createImageBitmap`, `document.fonts`, `roundRect`, `letterSpacing`, image smoothing quality (built, except `createImageBitmap`, `document.fonts` and `letterSpacing`) | ~1 week |
 | 3 | shadows, the blend modes, `ctx.filter` (maybe), performance work from profiling real pages | ~1 week |
 
 ### 2D tests

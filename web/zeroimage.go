@@ -12,6 +12,7 @@ import (
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
 
@@ -312,6 +313,12 @@ type zeroPaint struct{ z *Zero }
 
 func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 	z := p.z
+	if layout.IsCanvasURL(u) {
+		if ce := z.canvasImage(u); ce != nil && ce.bmp.W > 0 && ce.bmp.H > 0 {
+			return float32(ce.bmp.W), float32(ce.bmp.H), true
+		}
+		return 0, 0, false // nothing drawn: nothing to show
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	im := z.images[u]
@@ -327,7 +334,15 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 	return float32(im.w), float32(im.h), im.done && im.w > 0
 }
 
-func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData { return p.z.painted(u, w, h) }
+func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {
+	if layout.IsCanvasURL(u) {
+		if ce := p.z.canvasImage(u); ce != nil {
+			return ce.pixels()
+		}
+		return nil
+	}
+	return p.z.painted(u, w, h)
+}
 
 // pageURL is the shown document's URL (the referrer for what it asks
 // for), or nil; on the UI thread.

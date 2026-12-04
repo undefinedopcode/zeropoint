@@ -460,7 +460,11 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			r.URL = b.resolve(p)
 		}
 		return r
-	case atom.Canvas, atom.Iframe, atom.Embed, atom.Object:
+	case atom.Canvas:
+		// Its bitmap, as big as its attributes say, is its natural size.
+		w, h := CanvasSize(n)
+		return &Replaced{URL: CanvasURL(n), DefaultW: float32(w), DefaultH: float32(h)}
+	case atom.Iframe, atom.Embed, atom.Object:
 		return &Replaced{DefaultW: 300, DefaultH: 150}
 	case atom.Input:
 		t := strings.ToLower(n.Attr("type"))

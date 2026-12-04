@@ -862,31 +862,9 @@
   })(g.performance);
 
   // ----------------------------------------------------------- canvas --
-  // No drawing yet: getContext gives null for every kind, as a browser
-  // does without WebGL, so libraries take their "unsupported" path
-  // rather than failing on a missing method; its size reflects its
-  // attributes, 300x150 by default.
+  // The element's size, getContext (2D only: no WebGL), toDataURL and
+  // toBlob are the engine's (zcanvas.go); what's left isn't supported.
   if (g.HTMLCanvasElement) (function (P) {
-    [["width", 300], ["height", 150]].forEach(function (d) {
-      Object.defineProperty(P, d[0], {
-        configurable: true, enumerable: true,
-        get: function () {
-          var v = this.getAttribute(d[0]);
-          var n = v === null ? NaN : parseInt(v, 10);
-          return n >= 0 && n <= 2147483647 ? n : d[1];
-        },
-        set: function (v) { this.setAttribute(d[0], String(v >>> 0)); },
-      });
-    });
-    def(P, "getContext", function getContext(type) {
-      if (arguments.length < 1) throw new TypeError("Failed to execute 'getContext' on 'HTMLCanvasElement': 1 argument required, but only 0 present.");
-      return null;
-    });
-    def(P, "toDataURL", function toDataURL() { return "data:,"; });
-    def(P, "toBlob", function toBlob(cb) {
-      if (typeof cb !== "function") throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'BlobCallback'.");
-      g.setTimeout(function () { cb(null); }, 0);
-    });
     def(P, "captureStream", function captureStream() { throw new DOMException("Canvas capture is not supported", "NotSupportedError"); });
     def(P, "transferControlToOffscreen", function transferControlToOffscreen() { throw new DOMException("OffscreenCanvas is not supported", "InvalidStateError"); });
   })(g.HTMLCanvasElement.prototype);

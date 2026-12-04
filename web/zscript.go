@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"golang.org/x/net/html/atom"
 
@@ -123,6 +124,15 @@ type scriptEnv struct {
 	milestones map[string]float64
 	// textSels are text controls' selections as scripts set them.
 	textSels map[*dom.Node]*textSel
+	// canvases are the canvases scripts have drawn on or read, by node
+	// and by the URL they're painted under; patTaint marks patterns of
+	// cross-origin images.
+	canvases   map[*dom.Node]*canvasEl
+	canvasURLs map[string]*canvasEl
+	patTaint   map[*canvas2d.Pattern]bool
+	// encoding counts toBlob's encodes in progress (off the UI thread):
+	// the page isn't settled until they've called back.
+	encoding atomic.Int32
 	// domDirty says the tree changed (lay out again); sheetsDirty that its
 	// style sheets did (style it again).
 	domDirty, sheetsDirty bool
