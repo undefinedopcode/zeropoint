@@ -304,14 +304,18 @@ func (z *Zero) reveal(n *dom.Node) {
 // reports whether that was enough (or nothing changed), false when the
 // page needs laying out again.
 func (z *Zero) restyle(d *zeroDoc) bool {
-	if d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
+	st := d.styler
+	if d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && len(st.Changes) == 0 {
 		return true
 	}
-	st := d.styler
-	st.Track, st.Changes = true, st.Changes[:0]
+	// st.Changes may hold restyling scripts asked for (scriptStyled).
+	st.Track = true
 	st.Compute(d.dom)
 	st.Track = false
 	ok := z.page.Restyle(st.Changes)
+	if len(st.Changes) > 0 {
+		z.rects = nil // boxes may have moved (a transform)
+	}
 	clear(st.Changes)
 	st.Changes = st.Changes[:0]
 	return ok

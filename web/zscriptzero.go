@@ -176,9 +176,15 @@ func (z *Zero) scriptStyled() {
 	// Styles only: a tree changed since the last frame needs no layout
 	// for them (reading styles between changes, as React does, would lay
 	// the page out each time).
+	// What's restyled is kept for the frame's restyle (restyle) to
+	// bring the laid-out page up to date with: styling here clears the
+	// marks it would go by.
 	if e := z.scriptsOn(); e != nil && !z.laying {
 		z.scriptSheets(z.cur)
-		z.cur.styler.Compute(z.cur.dom)
+		st := z.cur.styler
+		st.Track = true
+		st.Compute(z.cur.dom)
+		st.Track = false
 	}
 }
 

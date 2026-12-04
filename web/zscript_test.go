@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -812,5 +813,29 @@ var b = document.getElementById("b");
 	want := "ro:100x20/114@5,ro:150x20/164@5,pointerdown:mouse0/1,cap:true,pointerup:mouse0/0,click"
 	if got := eval(t, z, `log.join() + ",cap:" + b.hasPointerCapture(1)`); got != want+",cap:false" {
 		t.Errorf("got  %s\nwant %s", got, want+",cap:false")
+	}
+}
+
+// A style a script changes and then measures, between frames, as
+// Floating UI positions a menu (a transform, then getBoundingClientRect),
+// still reaches the page: measuring restyled it without a layout, and
+// the frame then thought nothing had changed.
+func TestScriptRestyleMeasuredReachesPage(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0"><div style="height:300px">top</div>
+<div id=w style="position:fixed;left:0;top:0;transform:translate(0px,-200%)"><div style="height:135px">Light</div></div>`), "https://e.com/")
+	w := z.cur.dom.ByID("w")
+	for _, to := range [][2]float32{{500, 45}, {300, 10}} {
+		got := eval(t, z, fmt.Sprintf(`var w = document.getElementById("w"); w.style.transform = "translate(%vpx, %vpx)";
+			var r = w.getBoundingClientRect(); r.left + "," + r.top`, to[0], to[1]))
+		if want := fmt.Sprintf("%v,%v", to[0], to[1]); got != want {
+			t.Errorf("measured %s, want %s", got, want)
+		}
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+		if r := z.page.Rects()[w]; r[0] != to[0] || r[1] != to[1] {
+			t.Errorf("laid out at %v, want %v", r, to)
+		}
+		if got := eval(t, z, `var r = document.getElementById("w").getBoundingClientRect(); r.left + "," + r.top`); got != fmt.Sprintf("%v,%v", to[0], to[1]) {
+			t.Errorf("after the frame, measured %s, want %v", got, to)
+		}
 	}
 }

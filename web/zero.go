@@ -488,6 +488,8 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	d.styler.SetEnv(z.env(w, h, dark))
 	z.motionOf(d)
 	d.styler.Compute(d.dom)
+	clear(d.styler.Changes) // restyling scripts asked for: laid out now
+	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
 	_, z.moving = z.motionTick(d)
 	root := layout.Build(d.dom, d.resolveSrc)
