@@ -1289,8 +1289,61 @@
   function MutationObserver(cb) { Observer.call(this, cb); }
   MutationObserver.prototype = Object.create(Observer.prototype);
   def(g, "MutationObserver", MutationObserver);
-  function ResizeObserver(cb) { Observer.call(this, cb); }
-  ResizeObserver.prototype = Object.create(Observer.prototype);
+  // ResizeObserver: each target's size checked after each layout (and
+  // once it's observed), its callback told of those that changed.
+  var resizeObservers = new Set();
+  function sizeEntry(el, s) {
+    var cw = s[0], ch = s[1], r = { x: s[4], y: s[5], width: cw, height: ch, top: s[5], left: s[4], right: s[4] + cw, bottom: s[5] + ch };
+    r.toJSON = function () { return r; };
+    var dpr = g.devicePixelRatio || 1;
+    return {
+      target: el, contentRect: r,
+      contentBoxSize: [{ inlineSize: cw, blockSize: ch }],
+      borderBoxSize: [{ inlineSize: s[2], blockSize: s[3] }],
+      devicePixelContentBoxSize: [{ inlineSize: Math.round(cw * dpr), blockSize: Math.round(ch * dpr) }],
+    };
+  }
+  function checkResizes() {
+    resizeObservers.forEach(function (ro) {
+      var entries = [];
+      ro._targets.forEach(function (t, el) {
+        var s = host.boxSizes(el) || [0, 0, 0, 0, 0, 0];
+        var w = t.box === "border-box" ? s[2] : s[0], h = t.box === "border-box" ? s[3] : s[1];
+        if (w === t.last[0] && h === t.last[1]) return;
+        t.last = [w, h];
+        entries.push(sizeEntry(el, s));
+      });
+      if (entries.length) {
+        try { ro._cb.call(ro, entries, ro); } catch (err) { g.setTimeout(function () { throw err; }, 0); }
+      }
+    });
+  }
+  function watchResizes() {
+    host.onLayout(resizeObservers.size ? checkResizes : null);
+    if (resizeObservers.size) g.setTimeout(checkResizes, 0);
+  }
+  function ResizeObserver(cb) {
+    if (!(this instanceof ResizeObserver)) throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator");
+    if (typeof cb !== "function") throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
+    this._cb = cb;
+    this._targets = new Map();
+  }
+  ResizeObserver.prototype.observe = function (el, opts) {
+    if (!(el instanceof Element)) throw new TypeError("Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.");
+    var box = (opts && opts.box) || "content-box";
+    this._targets.set(el, { box: box, last: [0, 0] }); // as the spec has it: a 0x0 box isn't reported at first
+    resizeObservers.add(this);
+    watchResizes();
+  };
+  ResizeObserver.prototype.unobserve = function (el) {
+    this._targets.delete(el);
+    if (!this._targets.size) { resizeObservers.delete(this); watchResizes(); }
+  };
+  ResizeObserver.prototype.disconnect = function () {
+    this._targets.clear();
+    resizeObservers.delete(this);
+    watchResizes();
+  };
   def(g, "ResizeObserver", ResizeObserver);
   function PerformanceObserver(cb) { Observer.call(this, cb); }
   PerformanceObserver.prototype = Object.create(Observer.prototype);

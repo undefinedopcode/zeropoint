@@ -73,6 +73,16 @@ type scriptEnv struct {
 	trace, tracing bool
 	calls          int
 	snapN          int // snapshots written (zscriptsnap.go)
+	// capture is the element that set pointer capture (setPointerCapture)
+	// till the button's released; mouseHeld says the page cancelled the
+	// pointerdown, so the mouse events till the pointerup are withheld.
+	capture   *dom.Node
+	mouseHeld bool
+	// onLayout is called, as a task, after the page is laid out, while
+	// ResizeObservers watch (host.onLayout); layoutQueued says it's
+	// waiting to be.
+	onLayout     sobek.Callable
+	layoutQueued bool
 
 	ctx    context.Context
 	cancel context.CancelFunc

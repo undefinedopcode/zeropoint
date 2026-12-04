@@ -495,6 +495,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil
+		e.laidOut()
 	}
 	if !d.partial {
 		z.startFonts(d)

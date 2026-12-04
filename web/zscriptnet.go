@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"io"
 	"net/http"
 	"net/url"
@@ -182,6 +183,33 @@ func (e *scriptEnv) setupNet() {
 		return sobek.Undefined()
 	})
 	e.setupCrypto(host)
+	// boxSizes(el): [content width, height, border-box width, height,
+	// padding-left, padding-top], or null with no box (ResizeObserver).
+	host.Set("boxSizes", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		if n == nil {
+			return sobek.Null()
+		}
+		r, ok := e.rect(n)
+		if !ok {
+			return sobek.Null()
+		}
+		bw, bh, cw, ch, pl, pt := r[2], r[3], r[2], r[3], float32(0), float32(0)
+		if pg := e.z.page; pg != nil {
+			if b := pg.BoxOf(n); b != nil && b.Kind != layout.Inline {
+				bw, bh = b.W, b.H
+				cw = max(0, b.W-b.P[1]-b.P[3]-b.B[1]-b.B[3])
+				ch = max(0, b.H-b.P[0]-b.P[2]-b.B[0]-b.B[2])
+				pl, pt = b.P[3], b.P[0]
+			}
+		}
+		return vm.ToValue([]float32{cw, ch, bw, bh, pl, pt})
+	})
+	// onLayout(fn): fn is called after each layout (null: no more).
+	host.Set("onLayout", func(c sobek.FunctionCall) sobek.Value {
+		e.onLayout, _ = sobek.AssertFunction(c.Argument(0))
+		return sobek.Undefined()
+	})
 	vm.GlobalObject().Set("__host", host)
 }
 
@@ -610,4 +638,21 @@ func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took ti
 	default:
 		e.log("net", fmt.Sprintf("%s %s %d (%d bytes, %v)", method, link, reply.Status, n, ms))
 	}
+}
+
+// laidOut tells the page's ResizeObservers the page was laid out.
+func (e *scriptEnv) laidOut() {
+	if e.onLayout == nil || e.layoutQueued {
+		return
+	}
+	e.layoutQueued = true
+	e.post(func() {
+		e.layoutQueued = false
+		if f := e.onLayout; f != nil {
+			e.guard("a ResizeObserver", func() error {
+				_, err := f(sobek.Undefined())
+				return err
+			})
+		}
+	})
 }

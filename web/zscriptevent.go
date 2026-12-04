@@ -551,7 +551,8 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 	for _, typ := range strings.Fields(`click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter
 		mouseleave contextmenu wheel keydown keyup keypress input change submit reset focus blur focusin
 		focusout load error scroll resize abort select toggle readystatechange hashchange popstate
-		pointerdown pointerup pointermove touchstart touchend touchmove animationend transitionend
+		pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel
+		gotpointercapture lostpointercapture touchstart touchend touchmove animationend transitionend
 		beforeunload unload pageshow pagehide message`) {
 		typ := typ
 		target.DefineAccessorProperty("on"+typ, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {

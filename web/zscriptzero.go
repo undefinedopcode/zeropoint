@@ -400,8 +400,47 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 	if typ == "click" || typ == "mousedown" || typ == "mouseup" {
 		detail = 1
 	}
-	return e.uiEvent(n, "MouseEvent", typ, bubbles, bubbles, z.mouseInit(x, y, button, mods, detail))
+	init := z.mouseInit(x, y, button, mods, detail)
+	if ptyp, ok := pointerTypes[typ]; ok {
+		// The pointer event first; a cancelled pointerdown keeps the
+		// mouse events that follow from the page, up to the pointerup
+		// (not click).
+		if typ == "mousedown" {
+			init["buttons"] = []int{1, 4, 2}[init["button"].(int)]
+		}
+		pn := n
+		if c := e.capture; c != nil && (ptyp == "pointermove" || ptyp == "pointerup") && c.Connected() {
+			pn = c
+		}
+		pinit := map[string]any{"pointerId": 1, "pointerType": "mouse", "isPrimary": true, "width": 1, "height": 1,
+			"pressure": 0.0, "tangentialPressure": 0, "tiltX": 0, "tiltY": 0, "twist": 0}
+		for k, v := range init {
+			pinit[k] = v
+		}
+		if typ == "mousedown" {
+			pinit["pressure"] = 0.5
+		}
+		cancelable := ptyp != "pointerenter" && ptyp != "pointerleave"
+		ok := e.uiEvent(pn, "PointerEvent", ptyp, bubbles, cancelable, pinit)
+		switch typ {
+		case "mousedown":
+			e.mouseHeld = !ok
+		case "mouseup":
+			e.capture = nil // released with the button
+		}
+		if e.mouseHeld && (typ == "mousedown" || typ == "mouseup" || typ == "mousemove") {
+			if typ == "mouseup" {
+				e.mouseHeld = false
+			}
+			return true // its mouse events are withheld; defaults go ahead
+		}
+	}
+	return e.uiEvent(n, "MouseEvent", typ, bubbles, bubbles, init)
 }
+
+// pointerTypes are the pointer events that go before mouse events.
+var pointerTypes = map[string]string{"mousemove": "pointermove", "mousedown": "pointerdown", "mouseup": "pointerup",
+	"mouseover": "pointerover", "mouseout": "pointerout", "mouseenter": "pointerenter", "mouseleave": "pointerleave"}
 
 // hovered dispatches mouseout and mouseover (and leave and enter) as the
 // pointer moves from one element to another.

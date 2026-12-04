@@ -776,3 +776,41 @@ func TestScriptSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// ResizeObserver tells of a target's size once observed and as it
+// changes; pointer events come before mouse events, and a cancelled
+// pointerdown withholds mousedown and mouseup but not click (Radix
+// opens its menus on pointerdown).
+func TestScriptResizeAndPointer(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0">
+<div id=box style="width:100px;height:20px;padding:5px;border:2px solid">x</div><button id=b>Toggle</button>
+<script>
+var log = [];
+var ro = new ResizeObserver(function (es) {
+  es.forEach(function (en) { log.push("ro:" + en.contentRect.width + "x" + en.contentRect.height + "/" + en.borderBoxSize[0].inlineSize + "@" + en.contentRect.x); });
+});
+ro.observe(document.getElementById("box"));
+var b = document.getElementById("b");
+["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (t) {
+  b.addEventListener(t, function (ev) {
+    log.push(t + (ev.pointerType ? ":" + ev.pointerType + ev.button + "/" + ev.buttons : ""));
+    if (t === "pointerdown") { ev.preventDefault(); b.setPointerCapture(ev.pointerId); log.push("cap:" + b.hasPointerCapture(1)); }
+  });
+});
+</script>`), "https://e.com/")
+	for i := 0; i < 20; i++ {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+	}
+	eval(t, z, `document.getElementById("box").style.width = "150px"; 0`)
+	for i := 0; i < 20; i++ {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+	}
+	b := z.cur.dom.ByID("b")
+	z.mouse(b, "mousedown", 5, 40, 0, 0)
+	z.mouse(b, "mouseup", 5, 40, 0, 0)
+	z.mouse(b, "click", 5, 40, 0, 0)
+	want := "ro:100x20/114@5,ro:150x20/164@5,pointerdown:mouse0/1,cap:true,pointerup:mouse0/0,click"
+	if got := eval(t, z, `log.join() + ",cap:" + b.hasPointerCapture(1)`); got != want+",cap:false" {
+		t.Errorf("got  %s\nwant %s", got, want+",cap:false")
+	}
+}

@@ -686,6 +686,21 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	vm := e.vm
 	e.childMethods(el)
+	// Pointer capture: the pointer's moves and release go to n.
+	e.method(el, "setPointerCapture", func(n *dom.Node, _ sobek.FunctionCall) any {
+		if !n.Connected() {
+			panic(e.domErr("InvalidStateError", "the element is not in the document"))
+		}
+		e.capture = n
+		return sobek.Undefined()
+	})
+	e.method(el, "releasePointerCapture", func(n *dom.Node, _ sobek.FunctionCall) any {
+		if e.capture == n {
+			e.capture = nil
+		}
+		return sobek.Undefined()
+	})
+	e.method(el, "hasPointerCapture", func(n *dom.Node, _ sobek.FunctionCall) any { return e.capture == n })
 	e.method(el, "remove", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if n.Parent != nil {
 			n.Parent.RemoveChild(n)
