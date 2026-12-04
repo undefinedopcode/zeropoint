@@ -48,6 +48,10 @@ func Pct(v float32) Length { return Length{Pct: v, pct: true} }
 func (l Length) IsAuto() bool { return l.Kind == Auto }
 
 // HasPct says whether l depends on what it's a percentage of.
+// Linear says whether l is a percentage plus a length (not a min(),
+// max() or clamp() of them): Pct% + Px.
+func (l Length) Linear() bool { return l.expr == nil }
+
 func (l Length) HasPct() bool { return l.Kind == Fixed && (l.Pct != 0 || l.pct || l.expr != nil) }
 
 // Resolve is l in pixels, base being what percentages are of; auto and
@@ -327,9 +331,13 @@ type val struct {
 
 // expr is a parsed math function.
 type expr struct {
-	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate
+	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate, 's' a stepped function
 	v    val
 	args []*expr
+	// step is a stepped function's name and, for round(), its strategy
+	// ("round nearest", "mod", "rem"): with a percentage it waits for the
+	// percentage's base.
+	step string
 }
 
 // hasPct says whether e has a percentage in it.
@@ -413,7 +421,7 @@ func (e *expr) fold() (val, bool) {
 		}
 		return scale(a, 1/b.n), true
 	}
-	// min, max, clamp: foldable unless percentages are involved.
+	// min, max, clamp, stepped: foldable unless percentages are involved.
 	vs := make([]val, len(e.args))
 	for i, a := range e.args {
 		v, ok := a.fold()
@@ -422,7 +430,7 @@ func (e *expr) fold() (val, bool) {
 		}
 		vs[i] = v
 	}
-	return pick(e.op, vs), true
+	return e.pick(vs)
 }
 
 func scale(v val, f float64) val {
@@ -434,6 +442,44 @@ func (v val) num() float64 {
 		return v.px
 	}
 	return v.n
+}
+
+// pick is min(), max(), clamp() or a stepped function of vs.
+func (e *expr) pick(vs []val) (val, bool) {
+	if e.op == 's' {
+		return stepped(e.step, vs[0], vs[1])
+	}
+	return pick(e.op, vs), true
+}
+
+// stepped is round(), mod() or rem() of a by step b (lengths in px).
+func stepped(how string, a, b val) (val, bool) {
+	x, step := a.num(), b.num()
+	if step == 0 {
+		return val{}, false
+	}
+	var r float64
+	switch how {
+	case "mod":
+		r = x - step*math.Floor(x/step)
+	case "rem":
+		r = math.Mod(x, step)
+	case "round up":
+		r = math.Ceil(x/step) * step
+	case "round down":
+		r = math.Floor(x/step) * step
+	case "round to-zero":
+		r = math.Trunc(x/step) * step
+	default:
+		r = math.Round(x/step) * step
+	}
+	v := a
+	if v.kind == kLength {
+		v.px = r
+	} else {
+		v.n = r
+	}
+	return v, true
 }
 
 func pick(op byte, vs []val) val {
@@ -493,7 +539,7 @@ func (e *expr) eval(base float32) (val, bool) {
 		}
 		return scale(vs[0], 1/vs[1].n), true
 	}
-	return pick(e.op, vs), true
+	return e.pick(vs)
 }
 
 func (e *expr) String() string {
@@ -510,6 +556,15 @@ func (e *expr) String() string {
 		return e.args[0].String() + " " + string(e.op) + " " + e.args[1].String()
 	}
 	name := map[byte]string{'m': "min", 'M': "max", 'c': "clamp"}[e.op]
+	if e.op == 's' {
+		name = e.step
+		if s, ok := strings.CutPrefix(name, "round "); ok {
+			name = "round"
+			if s != "nearest" {
+				return "round(" + s + ", " + e.args[0].String() + ", " + e.args[1].String() + ")"
+			}
+		}
+	}
 	var parts []string
 	for _, a := range e.args {
 		parts = append(parts, a.String())
@@ -729,37 +784,23 @@ func (p *mathParser) function(name string, inner []css.Token) (*expr, bool) {
 		if len(es) != 2 {
 			return nil, false
 		}
-		a, ok1 := es[0].fold()
-		b, ok2 := es[1].fold()
-		if !ok1 || !ok2 || a.kind != b.kind || a.pct != 0 || b.pct != 0 || b.num() == 0 {
+		how := name
+		if name == "round" {
+			how = "round " + strategy
+		}
+		e := &expr{op: 's', args: es, step: how}
+		if e.kind() == kBad {
 			return nil, false
 		}
-		x, step := a.num(), b.num()
-		var r float64
-		switch name {
-		case "mod":
-			r = x - step*math.Floor(x/step)
-		case "rem":
-			r = math.Mod(x, step)
-		default:
-			switch strategy {
-			case "up":
-				r = math.Ceil(x/step) * step
-			case "down":
-				r = math.Floor(x/step) * step
-			case "to-zero":
-				r = math.Trunc(x/step) * step
-			default:
-				r = math.Round(x/step) * step
-			}
+		if v, ok := e.fold(); ok {
+			return &expr{op: 'v', v: v}, true
 		}
-		v := a
-		if v.kind == kLength {
-			v.px = r
-		} else {
-			v.n = r
+		if !e.hasPct() {
+			return nil, false // a step of 0
 		}
-		return &expr{op: 'v', v: v}, true
+		// round(nearest, 100% + .2px, 1px): once the percentage's base
+		// is known (Google's widths).
+		return e, true
 	case "sqrt", "exp", "sin", "cos", "tan", "pow", "log", "hypot", "asin", "acos", "atan", "atan2":
 		var vs []val
 		for _, e := range es {

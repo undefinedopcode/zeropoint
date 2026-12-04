@@ -29,6 +29,23 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 	if b.Kind == Inline || b.Replaced != nil || s.OverflowX == "visible" && s.OverflowY == "visible" {
 		return 0, 0
 	}
+	x, y = Reach(b)
+	if s.OverflowX == "hidden" || s.OverflowX == "clip" || s.OverflowX == "visible" {
+		x = 0 // scrolled only by script (and clip: not at all)
+	}
+	if s.OverflowY == "hidden" || s.OverflowY == "clip" || s.OverflowY == "visible" {
+		y = 0
+	}
+	if pg.ranges == nil {
+		pg.ranges = map[*Box][2]float32{}
+	}
+	pg.ranges[b] = [2]float32{x, y}
+	return x, y
+}
+
+// Reach is how far a box's content reaches past its padding box, across
+// and down, whatever its overflow (scrollWidth and scrollHeight).
+func Reach(b *Box) (x, y float32) {
 	px, py, pw, ph := paddingBox(b)
 	right, bottom := px+pw, py+ph
 	var walk func(x *Box, top bool)
@@ -64,18 +81,7 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 		}
 	}
 	walk(b, true)
-	x, y = max(0, right-(px+pw)), max(0, bottom-(py+ph))
-	if s.OverflowX == "hidden" || s.OverflowX == "clip" || s.OverflowX == "visible" {
-		x = 0 // scrolled only by script (and clip: not at all)
-	}
-	if s.OverflowY == "hidden" || s.OverflowY == "clip" || s.OverflowY == "visible" {
-		y = 0
-	}
-	if pg.ranges == nil {
-		pg.ranges = map[*Box][2]float32{}
-	}
-	pg.ranges[b] = [2]float32{x, y}
-	return x, y
+	return max(0, right-(px+pw)), max(0, bottom-(py+ph))
 }
 
 // ScrollBy scrolls the innermost scroll container round box b that can

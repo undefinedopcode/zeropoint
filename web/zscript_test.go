@@ -1255,3 +1255,23 @@ out.join(" | ")`)
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// clientWidth and clientHeight are the padding box (borders left out),
+// clientLeft and clientTop the borders, and scrollWidth and scrollHeight
+// at least that and as far as the content reaches. Google's search box
+// (a textarea with an 8px bottom border) took its border for text that
+// didn't fit, and grew to two rows.
+func TestScriptClientAndScrollSizes(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0">
+<div id=a style="width:100px;height:50px;padding:5px;border:3px solid;border-left-width:7px;overflow:hidden"><div style="height:200px;width:300px"></div></div>
+<textarea id=q rows=1 style="line-height:22px;padding:14px 0 3px;border:0;border-bottom:8px solid;width:300px;white-space:nowrap;overflow:hidden">one</textarea>
+<textarea id=r rows=1 style="line-height:22px;padding:0;border:0;width:300px">one
+two</textarea>
+<span id=s>inline</span>`), "https://e.com/")
+	got := eval(t, z, `["a", "q", "r", "s"].map(function (i) { var e = document.getElementById(i);
+	  return [e.clientWidth, e.clientHeight, e.clientLeft, e.clientTop, e.scrollWidth, e.scrollHeight, e.offsetHeight].join(" "); }).join(", ")`)
+	want := "110 60 7 3 310 210 66, 300 39 0 0 300 39 47, 300 22 0 0 300 44 22, 0 0 0 0 0 0 17"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

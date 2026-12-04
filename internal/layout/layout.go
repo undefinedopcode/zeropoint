@@ -101,6 +101,9 @@ type Dimension struct {
 	// Add is added to a length or percentage (calc(50% + 10px), or a
 	// content-box size's padding and border).
 	Add f32
+	// Of, if set, is a percentage's size from its basis in place of
+	// Value*basis (a min() or round() of a percentage); Add is added.
+	Of func(basis f32) f32
 }
 
 type DimKind uint8
@@ -126,6 +129,9 @@ func (d Dimension) resolve(basis f32) f32 {
 		return d.Value + d.Add
 	case DimPercent:
 		if some(basis) {
+			if d.Of != nil {
+				return d.Of(basis) + d.Add
+			}
 			return d.Value*basis + d.Add
 		}
 	}

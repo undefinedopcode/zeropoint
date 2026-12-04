@@ -133,31 +133,88 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	}
 	dim(html, "offsetLeft", func(n *dom.Node, r [4]float32) float32 { return offset(n, r, 0) })
 	dim(html, "offsetTop", func(n *dom.Node, r [4]float32) float32 { return offset(n, r, 1) })
+	// The client box is the padding box (scrollbars aside); the scroll
+	// size is at least that, and as much more as the content reaches.
+	box := func(n *dom.Node) *layout.Box {
+		if z.page == nil {
+			return nil
+		}
+		if b := z.page.BoxOf(n); b != nil && b.Kind != layout.Inline {
+			return b
+		}
+		return nil
+	}
+	client := func(n *dom.Node, r [4]float32, i int) float32 {
+		b := box(n)
+		if b == nil {
+			return 0 // an inline box, or none: 0, as in browsers
+		}
+		if i == 0 {
+			return max(0, b.W-b.B[1]-b.B[3])
+		}
+		return max(0, b.H-b.B[0]-b.B[2])
+	}
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
 			return z.viewW
 		}
-		return r[2]
+		return client(n, r, 0)
 	})
 	dim(el, "clientHeight", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
 			return z.viewH
 		}
-		return r[3]
+		return client(n, r, 1)
 	})
-	dim(el, "clientLeft", func(*dom.Node, [4]float32) float32 { return 0 })
-	dim(el, "clientTop", func(*dom.Node, [4]float32) float32 { return 0 })
+	dim(el, "clientLeft", func(n *dom.Node, _ [4]float32) float32 {
+		if b := box(n); b != nil {
+			return b.B[3]
+		}
+		return 0
+	})
+	dim(el, "clientTop", func(n *dom.Node, _ [4]float32) float32 {
+		if b := box(n); b != nil {
+			return b.B[0]
+		}
+		return 0
+	})
+	scroll := func(n *dom.Node, r [4]float32, i int) float32 {
+		b := box(n)
+		if b == nil {
+			return 0
+		}
+		c := client(n, r, i)
+		if b.Replaced != nil {
+			if i == 1 && n.Is(atom.Textarea) {
+				// Its text's lines (by its line breaks: wrapping isn't
+				// measured) and its padding: Google's search box grows
+				// its rows while scrollHeight is over clientHeight.
+				lines := float32(strings.Count(e.wrap(n).(*sobek.Object).Get("value").String(), "\n") + 1)
+				lh := float32(0)
+				if cs := style.Of(n); cs != nil {
+					lh = cs.LineHeightPx()
+				}
+				return max(c, lines*lh+b.P[0]+b.P[2])
+			}
+			return c
+		}
+		x, y := layout.Reach(b)
+		if i == 0 {
+			return c + x
+		}
+		return c + y
+	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
 			return z.laidW
 		}
-		return r[2]
+		return scroll(n, r, 0)
 	})
 	dim(el, "scrollHeight", func(n *dom.Node, r [4]float32) float32 {
 		if (n.Is(atom.Html) || n.Is(atom.Body)) && z.page != nil {
 			return z.page.Height
 		}
-		return r[3]
+		return scroll(n, r, 1)
 	})
 	e.acc(el, "scrollTop", func(n *dom.Node) any {
 		if n.Is(atom.Html) || n.Is(atom.Body) {

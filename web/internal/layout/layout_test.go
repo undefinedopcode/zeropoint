@@ -525,3 +525,22 @@ func TestControlWidthKeepsHeight(t *testing.T) {
 		t.Errorf("input: %vx%v, its height went with its width", b.W, b.H)
 	}
 }
+
+// A grid item's percentage width is of its grid area, not the grid:
+// Google's side panel (width: 100%, and a round() of 100% after it) was
+// as wide as the page.
+func TestGridItemPercentWidth(t *testing.T) {
+	p, doc := lay(t, `<div style="display:grid;grid-template-columns:1fr 300px;width:1000px">
+<div id=a style="grid-column:2;width:100%">a</div></div>
+<div style="display:grid;grid-template-columns:1fr 300px;width:1000px">
+<div id=b style="grid-column:2;width:100%;width:calc(round(nearest, 100% + .2px, 1px) + .02px)">b</div></div>
+<div style="display:grid;grid-template-columns:1fr repeat(3, 100px) 1fr;width:1000px">
+<div id=c style="grid-column:span 2/-2;width:50%;max-width:min(80px, 100%)">c</div></div>`, 1024)
+	for id, want := range map[string][2]float32{"a": {700, 300}, "b": {700, 300.02}, "c": {450, 80}} {
+		b := boxOf(t, p, doc, id)
+		x := b.X - b.Parent.X // in its grid
+		if abs32(x-want[0]) > 0.01 || abs32(b.W-want[1]) > 0.01 {
+			t.Errorf("%s: at %v, %v wide; want %v, %v", id, x, b.W, want[0], want[1])
+		}
+	}
+}

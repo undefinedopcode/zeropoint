@@ -197,6 +197,21 @@ func TestLengths(t *testing.T) {
 	if l.Resolve(200) != 110 {
 		t.Errorf("calc(50%% + 10px) of 200 = %v", l.Resolve(200))
 	}
+	// So does a stepped function of a percentage (Google's widths).
+	for in, want := range map[string][2]float32{
+		"calc(round(nearest, 100% + .2px, 1px) + .02px)": {300.02, 333.02},
+		"round(down, 50%, 10px)":                         {150, 160},
+		"calc(mod(100%, 7px))":                           {6, 4},
+	} {
+		l, ok := u.parseLength(css.Tokenize(in), allowPct)
+		if !ok {
+			t.Errorf("%s: rejected", in)
+			continue
+		}
+		if a, b := l.Resolve(300), l.Resolve(333); math.Abs(float64(a-want[0])) > 0.001 || math.Abs(float64(b-want[1])) > 0.001 {
+			t.Errorf("%s of 300 and 333 = %v and %v, want %v", in, a, b, want)
+		}
+	}
 }
 
 func TestColors(t *testing.T) {

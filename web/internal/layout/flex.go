@@ -151,6 +151,25 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 			st.Size[1] = dim(s.Height, ch, av)
 		}
 	}
+	if !flex {
+		// A grid item's percentage width is of its grid area, which the
+		// engine knows once the columns are sized (Google's side panel,
+		// width: 100% in its column, was as wide as the whole grid).
+		for _, p := range []struct {
+			d *zl.Dimension
+			l style.Length
+		}{{&st.Size[0], s.Width}, {&st.MinSize[0], s.MinWidth}, {&st.MaxSize[0], s.MaxWidth}} {
+			if p.d.Kind == zl.DimAuto || p.l.Kind != style.Fixed || !p.l.HasPct() {
+				continue
+			}
+			if p.l.Linear() {
+				*p.d = zl.Dimension{Kind: zl.DimPercent, Value: p.l.Pct / 100, Add: p.l.Px + ah}
+			} else {
+				l := p.l
+				*p.d = zl.Dimension{Kind: zl.DimPercent, Of: func(b float32) float32 { return max(0, l.Resolve(b)) }, Add: ah}
+			}
+		}
+	}
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
 	st.AlignSelf = alignOf(s.AlignSelf)
 	st.JustifySelf = alignOf(s.JustifySelf)
