@@ -23,6 +23,7 @@ package layout
 
 import (
 	"encoding/base64"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -874,11 +875,30 @@ func decoOf(td style.TextDecoration, size float32) Deco {
 func FontFamily(s *style.Style) string { return fontStyle(s.Font).Family }
 
 // inlineSVG is an <svg> in the page as an image's URL (a data: URL of its
-// markup), drawn as an SVG file would be. Its color is its computed color,
-// for currentColor; what the page's style sheets say of its shapes isn't
-// carried over, only their attributes and its own <style>s.
+// markup), drawn as an SVG file would be. Each element carries what the
+// page's style sheets made of its paint properties (fill, stroke…) and
+// its color (for currentColor), in its style attribute.
 func inlineSVG(n *dom.Node, s *style.Style) string {
-	markup := n.HTML(true)
+	markup := n.XML(func(x *dom.Node) string {
+		c := style.Of(x)
+		if c == nil {
+			if x == n && s != nil {
+				return "color:" + s.Color.String()
+			}
+			return ""
+		}
+		var b strings.Builder
+		b.WriteString("color:" + c.Color.String())
+		keys := make([]string, 0, len(c.SVG))
+		for k := range c.SVG {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteString(";" + k + ":" + c.SVG[k])
+		}
+		return b.String()
+	})
 	head, rest, ok := strings.Cut(markup, ">")
 	if !ok {
 		return ""
@@ -886,10 +906,8 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 	if !strings.Contains(head, "xmlns=") {
 		head += ` xmlns="http://www.w3.org/2000/svg"`
 	}
-	if s != nil {
-		// The root's color: after its own attributes, so it wins.
-		head += ` color="` + s.Color.String() + `"`
-		head = strings.Replace(head, ` color="`, ` data-c="`, strings.Count(head, ` color="`)-1)
+	if strings.Contains(rest, "xlink:") && !strings.Contains(head, "xmlns:xlink=") {
+		head += ` xmlns:xlink="http://www.w3.org/1999/xlink"`
 	}
 	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest))
 }

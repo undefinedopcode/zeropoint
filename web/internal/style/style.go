@@ -70,6 +70,10 @@ type Inherited struct {
 
 	// Custom are the custom properties, var() already substituted.
 	Custom map[string][]css.Token
+	// SVG are SVG's paint properties (fill, stroke…) where something set
+	// them, by name, as CSS text: what an inline <svg> is drawn with. Not
+	// changed in place: a change makes a new map.
+	SVG map[string]string
 }
 
 // Reset are the properties that aren't inherited: each element starts

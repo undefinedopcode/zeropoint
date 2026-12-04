@@ -115,3 +115,44 @@ func (n *Node) Contains(c *Node) bool {
 	}
 	return false
 }
+
+var xmlTextEsc = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+var xmlAttrEsc = strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;")
+
+// XML is n's markup as XML (an inline <svg> as an SVG file), each
+// element's style attribute followed by what more(element) gives, when
+// that isn't "": declarations that win over those before them.
+func (n *Node) XML(more func(*Node) string) string {
+	var sb strings.Builder
+	serializeXML(&sb, n, more)
+	return sb.String()
+}
+
+func serializeXML(sb *strings.Builder, n *Node, more func(*Node) string) {
+	switch n.Type {
+	case TextNode:
+		sb.WriteString(xmlTextEsc.Replace(n.Data))
+	case ElementNode:
+		sb.WriteString("<" + n.Tag)
+		extra := ""
+		if more != nil {
+			extra = more(n)
+		}
+		styled := false
+		for _, a := range n.Attrs {
+			v := a.Value
+			if a.Name == "style" && extra != "" {
+				v, styled = strings.TrimRight(strings.TrimSpace(v), ";")+";"+extra, true
+			}
+			sb.WriteString(" " + a.Name + `="` + xmlAttrEsc.Replace(v) + `"`)
+		}
+		if extra != "" && !styled {
+			sb.WriteString(` style="` + xmlAttrEsc.Replace(extra) + `"`)
+		}
+		sb.WriteString(">")
+		for k := n.FirstChild; k != nil; k = k.Next {
+			serializeXML(sb, k, more)
+		}
+		sb.WriteString("</" + n.Tag + ">")
+	}
+}

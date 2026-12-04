@@ -1616,3 +1616,40 @@ func (c *computer) content(v []css.Token) bool {
 	c.s.Content, c.s.ContentNone = items, false
 	return true
 }
+
+// SVGPaintProps are SVG's inherited paint properties, which an inline
+// <svg>'s shapes take from the page's style sheets (Inherited.SVG).
+var SVGPaintProps = map[string]bool{
+	"fill": true, "fill-opacity": true, "fill-rule": true, "stroke": true, "stroke-width": true,
+	"stroke-opacity": true, "stroke-linecap": true, "stroke-linejoin": true, "stroke-miterlimit": true,
+	"stroke-dasharray": true, "stroke-dashoffset": true, "paint-order": true, "clip-rule": true,
+}
+
+func init() {
+	for name := range SVGPaintProps {
+		reg(name, true, "", func(c *computer, v []css.Token) bool {
+			m := make(map[string]string, len(c.s.SVG)+1)
+			for k, x := range c.s.SVG {
+				m[k] = x
+			}
+			if v = css.TrimWS(v); len(v) == 0 {
+				delete(m, name) // initial: unset
+			} else {
+				m[name] = css.Serialize(v)
+			}
+			c.s.SVG = m
+			return true
+		}, func(dst, src *Style) {
+			m := make(map[string]string, len(dst.SVG)+1)
+			for k, x := range dst.SVG {
+				m[k] = x
+			}
+			if x, ok := src.SVG[name]; ok {
+				m[name] = x
+			} else {
+				delete(m, name)
+			}
+			dst.SVG = m
+		})
+	}
+}

@@ -1,7 +1,9 @@
 package layout
 
 import (
+	"encoding/base64"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 	"math"
 	"os"
 	"path/filepath"
@@ -451,5 +453,46 @@ func TestHitPointerEventsNone(t *testing.T) {
 	}
 	if n := p.HitTest(210, 10); n != doc.ByID("c") {
 		t.Errorf("a box over it that takes clicks: hit %v", n)
+	}
+}
+
+// An inline <svg>'s shapes take their paint from the page's style
+// sheets (styled-components' icons: fill none, stroke currentColor),
+// over their presentation attributes, and currentColor is their color.
+func TestInlineSVGPaintFromCSS(t *testing.T) {
+	p, doc := lay(t, page+`<style>
+.ic { color: rgb(0, 0, 255) } .ic .a { fill: rgb(0, 200, 0) } .ic .b { fill: none; stroke: currentColor; stroke-width: 4 }
+.ic g { fill: currentColor }
+</style><svg id=s class=ic width=30 height=10 viewBox="0 0 30 10">
+<rect class="a" x="0" y="0" width="10" height="10" fill="red"/><rect class="b" x="12" y="2" width="6" height="6" fill="red"/>
+<g><rect x="20" y="0" width="10" height="5"/><rect x="20" y="5" width="10" height="5" fill="rgb(255,0,0)"/></g></svg>`, 400)
+	b := p.BoxOf(doc.ByID("s"))
+	if b == nil || b.Replaced == nil {
+		t.Fatal("no svg box")
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(b.Replaced.URL, "data:image/svg+xml;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := svg.Parse(data)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	px := d.Render(30, 10)
+	at := func(x, y int) [3]byte { i := (y*30 + x) * 4; return [3]byte{px[i], px[i+1], px[i+2]} }
+	for _, c := range []struct {
+		x, y int
+		want [3]byte
+		what string
+	}{
+		{5, 5, [3]byte{0, 200, 0}, "a class's fill over the attribute"},
+		{15, 5, [3]byte{0, 0, 0}, "fill none: the inside unpainted"},
+		{12, 5, [3]byte{0, 0, 255}, "stroke currentColor"},
+		{25, 2, [3]byte{0, 0, 255}, "fill inherited from a group's rule"},
+		{25, 8, [3]byte{255, 0, 0}, "an attribute over an inherited fill"},
+	} {
+		if got := at(c.x, c.y); got != c.want {
+			t.Errorf("%s: (%d,%d) is %v, want %v\n%s", c.what, c.x, c.y, got, c.want, data)
+		}
 	}
 }

@@ -13,8 +13,12 @@ import (
 // hints are the declarations HTML's presentational attributes make
 // (bgcolor, width, align…): author-level, below every author rule.
 func hints(n *dom.Node) []css.Decl {
-	if n.Namespace == "svg" && n.Tag == "svg" {
-		return svgHints(n)
+	if n.Namespace == "svg" {
+		out := svgPaintHints(n)
+		if n.Tag == "svg" {
+			out = append(out, svgHints(n)...)
+		}
+		return out
 	}
 	// (A cell takes its table's cellpadding and border with no
 	// attributes of its own.)
@@ -341,6 +345,21 @@ func svgHints(n *dom.Node) []css.Decl {
 			continue
 		}
 		out = append(out, css.Decl{Name: name, Value: ts})
+	}
+	return out
+}
+
+// svgPaintHints are an SVG element's presentation attributes for its
+// paint properties (fill="none"…): author-level, below every rule.
+func svgPaintHints(n *dom.Node) []css.Decl {
+	var out []css.Decl
+	for _, at := range n.Attrs {
+		if !SVGPaintProps[at.Name] {
+			continue
+		}
+		if v := css.TrimWS(css.Tokenize(at.Value)); len(v) > 0 {
+			out = append(out, css.Decl{Name: at.Name, Value: v})
+		}
 	}
 	return out
 }
