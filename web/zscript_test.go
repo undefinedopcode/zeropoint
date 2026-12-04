@@ -1363,3 +1363,17 @@ func TestScriptNamedAccess(t *testing.T) {
 		}
 	}
 }
+
+// A console line's source is short, however long the script's name.
+func TestConsoleShortSource(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://e.com/js/app.js": "app.js",
+		"https://e.com/ (inline)": "e.com (inline)",
+		"https://www.google.com/xjs/_/js/k=xjs.s.en_GB/m=UHlNBe,PkZyff,xrA8of,rPoQob,j4oDHb,VlsItc,O921Td,oSkQOe,DoXgpb/d=1": "d=1",
+		"https://www.google.com/xjs/m=UHlNBe,PkZyff,xrA8of,rPoQob,j4oDHb,VlsItc,O921Td,oSkQOe,DoXgpb,entflc":                 "m=UHlNBe,PkZyff,xrA8of,rPoQob,…",
+	} {
+		if got := shortSource(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}

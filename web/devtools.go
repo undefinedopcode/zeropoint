@@ -277,7 +277,8 @@ func consoleRow(t *zp.Theme, l ConsoleEntry) *zp.El {
 		zp.Text(text).Fg(fg).Mono().Wrap().Grow(1).MinW(zp.Px(0)),
 	).Gap(6).Padding(2, 8).Shrink(0)
 	if l.Source != "" {
-		src := zp.Text(l.Source).Fg(t.TextDim).Size(t.FontSize - 2).Shrink(0).NoWrap()
+		// (it gives way to the message: a name can be one long word)
+		src := zp.Text(l.Source).Fg(t.TextDim).Size(t.FontSize - 2).Ellipsis().Shrink(1).MinW(zp.Px(0)).MaxW(zp.Pct(35))
 		if l.SourceURL != "" {
 			src.Tooltip(l.SourceURL)
 		}

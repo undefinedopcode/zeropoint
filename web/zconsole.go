@@ -156,6 +156,11 @@ func shortSource(name string) string {
 	if base == "" {
 		base = u.Host
 	}
+	// Bundlers' names can be hundreds of characters (Google's
+	// "m=UHlNBe,PkZyff,…"): the start says enough.
+	if r := []rune(base); len(r) > 32 {
+		base = string(r[:30]) + "…"
+	}
 	return base + inline
 }
 
