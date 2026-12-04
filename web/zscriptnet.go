@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -149,6 +151,76 @@ func (e *scriptEnv) setupNet() {
 		}()
 		return sobek.Undefined()
 	})
+	// fetch(req, body, cb): a request whose body comes as it arrives:
+	// cb("head", reply) once the headers are in, then cb("data",
+	// ArrayBuffer) for each part, and cb("end") — or cb("error", message)
+	// at any point. It returns an id for fetchCancel.
+	host.Set("fetch", func(c sobek.FunctionCall) sobek.Value {
+		req, body := args(c)
+		cb := c.Argument(2)
+		ctx, cancel := context.WithCancel(e.ctx)
+		e.fetchSeq++
+		id := e.fetchSeq
+		if e.fetches == nil {
+			e.fetches = map[int64]context.CancelFunc{}
+		}
+		e.fetches[id] = cancel
+		say := func(args ...sobek.Value) { e.call(cb, sobek.Undefined(), args...) }
+		go func() {
+			defer cancel()
+			start := time.Now()
+			reply, rc, err := e.open(ctx, req, body)
+			if err != nil {
+				e.post(func() {
+					delete(e.fetches, id)
+					e.logRequest(req, nil, 0, time.Since(start), err)
+					say(vm.ToValue("error"), vm.ToValue(err.Error()))
+				})
+				return
+			}
+			defer rc.Close()
+			e.post(func() { say(vm.ToValue("head"), vm.ToValue(reply)) })
+			buf := make([]byte, 64<<10)
+			total := 0
+			for {
+				n, rerr := rc.Read(buf)
+				if n > 0 {
+					total += n
+					if total > scriptBodyMax {
+						err = errors.New("TypeError: Failed to fetch (the body is too big)")
+						break
+					}
+					part := append([]byte(nil), buf[:n]...)
+					e.post(func() { say(vm.ToValue("data"), vm.ToValue(vm.NewArrayBuffer(part))) })
+				}
+				if rerr == io.EOF {
+					break
+				}
+				if rerr != nil {
+					err = errors.New("TypeError: Failed to fetch (" + rerr.Error() + ")")
+					break
+				}
+			}
+			took := time.Since(start)
+			e.post(func() {
+				delete(e.fetches, id)
+				e.logRequest(req, reply, total, took, err)
+				if err != nil {
+					say(vm.ToValue("error"), vm.ToValue(err.Error()))
+				} else {
+					say(vm.ToValue("end"))
+				}
+			})
+		}()
+		return vm.ToValue(id)
+	})
+	// fetchCancel(id): the page no longer wants the rest of a fetch.
+	host.Set("fetchCancel", func(c sobek.FunctionCall) sobek.Value {
+		if cancel := e.fetches[c.Argument(0).ToInteger()]; cancel != nil {
+			cancel()
+		}
+		return sobek.Undefined()
+	})
 	host.Set("utf8", func(c sobek.FunctionCall) sobek.Value {
 		var b []byte
 		switch x := c.Argument(0).Export().(type) {
@@ -273,6 +345,22 @@ func (e *scriptEnv) setupNet() {
 
 // request makes a script's request (off the UI thread).
 func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, error) {
+	reply, rc, err := e.open(e.ctx, req, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, scriptBodyMax))
+	if err != nil {
+		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
+	}
+	return reply, data, nil
+}
+
+// open makes a script's request: the reply's status and headers, and its
+// body to read (and close).
+func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*hostReply, io.ReadCloser, error) {
+	none := io.NopCloser(strings.NewReader(""))
 	u, err := url.Parse(e.resolve(req.URL))
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (a bad URL)")
@@ -291,7 +379,7 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 			mt = mt[:i]
 		}
 		return &hostReply{Status: 200, StatusText: "OK", URL: u.String(), Type: "basic",
-			Headers: [][]string{{"content-type", mt}}}, b, nil
+			Headers: [][]string{{"content-type", mt}}}, io.NopCloser(bytes.NewReader(b)), nil
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, nil, errors.New("TypeError: Failed to fetch (scripts can only fetch http and https)")
@@ -315,7 +403,7 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 	if cross {
 		if req.Mode == "no-cors" {
 			// The page can't read it anyway: don't send it.
-			return &hostReply{Status: 0, Type: "opaque"}, nil, nil
+			return &hostReply{Status: 0, Type: "opaque"}, none, nil
 		}
 		if req.Mode == "same-origin" {
 			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in same-origin mode)")
@@ -329,17 +417,13 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, Anonymous: cross, Mode: "cors"})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, Anonymous: cross, Mode: "cors"})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
-	defer r.Body.Close()
 	if cross && !corsOK(r.Header, page) {
+		r.Body.Close()
 		return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
-	}
-	data, err := io.ReadAll(io.LimitReader(r.Body, scriptBodyMax))
-	if err != nil {
-		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
 	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic",
 		Redirected: r.URL.String() != u.String()}
@@ -375,7 +459,7 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 		}
 		reply.Headers = append(reply.Headers, []string{"content-type", ct})
 	}
-	return reply, data, nil
+	return reply, r.Body, nil
 }
 
 // preflight asks another origin whether a request that isn't simple may

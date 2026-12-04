@@ -99,8 +99,11 @@ type scriptEnv struct {
 	onLayout     sobek.Callable
 	layoutQueued bool
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx context.Context
+	// fetches are the streaming fetches under way, to cancel by id.
+	fetches  map[int64]context.CancelFunc
+	fetchSeq int64
+	cancel   context.CancelFunc
 
 	mu     sync.Mutex
 	queue  []func() // tasks, in order
