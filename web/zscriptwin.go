@@ -970,12 +970,14 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	parser := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object { return nil }).(*sobek.Object)
 	e.ifaceObject("DOMParser", parser, parserProto)
 	impl := vm.NewObject()
-	impl.Set("createHTMLDocument", func(title sobek.Value) any {
+	impl.Set("createHTMLDocument", func(c sobek.FunctionCall) sobek.Value {
+		// (Argument: a missing one is undefined, not nil)
+		title := c.Argument(0)
 		src := "<!doctype html><html><head></head><body></body></html>"
 		if !sobek.IsUndefined(title) {
 			src = "<!doctype html><html><head><title>" + html.EscapeString(title.String()) + "</title></head><body></body></html>"
 		}
-		return e.wrap(parse(src, "text/html"))
+		return vm.ToValue(e.wrap(parse(src, "text/html")))
 	})
 	impl.Set("createDocument", func() any { return e.wrap(parse("", "application/xml")) })
 	impl.Set("hasFeature", func() bool { return true })

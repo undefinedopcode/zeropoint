@@ -1423,3 +1423,14 @@ navigator.geolocation.clearWatch(id);
 		t.Errorf("got %s", got)
 	}
 }
+
+// createHTMLDocument with no title has none (it crashed the engine:
+// Google's results call it so).
+func TestCreateHTMLDocumentNoTitle(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><p>x`), "https://e.com/")
+	got := eval(t, z, `var a = document.implementation.createHTMLDocument(), b = document.implementation.createHTMLDocument("T"), c = document.implementation.createHTMLDocument("");
+[a.title, a.querySelector("title"), b.title, c.querySelector("title") !== null, a.body.nodeName].join("|")`)
+	if got != "||T|true|BODY" {
+		t.Errorf("got %s", got)
+	}
+}
