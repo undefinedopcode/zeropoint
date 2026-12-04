@@ -175,6 +175,12 @@ func (e *scriptEnv) setupNet() {
 		e.adopt(e.nodeOf(c.Argument(0)), texts)
 		return sobek.Undefined()
 	})
+	// styleSheet: a <style>'s sheet as a script changed it, made when the
+	// element's text was base.
+	host.Set("styleSheet", func(c sobek.FunctionCall) sobek.Value {
+		e.styleSheet(e.nodeOf(c.Argument(0)), c.Argument(1).String(), c.Argument(2).String())
+		return sobek.Undefined()
+	})
 	vm.GlobalObject().Set("__host", host)
 }
 

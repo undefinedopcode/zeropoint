@@ -83,6 +83,10 @@
     host.adopt(owner, list.filter(function (s) { return s && !s.disabled; }).map(sheetText));
   }
   function changed(sh) {
+    if (sh._owner) { // a <style>'s
+      host.styleSheet(sh._owner, sh._base, sh._disabled ? "" : sh.cssRules.map(function (r) { return r.cssText; }).join("\n"));
+      return;
+    }
     var os = owners.get(sh);
     if (os) os.forEach(sync);
   }
@@ -157,6 +161,98 @@
   // On Document.prototype, where feature checks look (Lit's).
   if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "adoptedStyleSheets", adoptedProp);
   else if (g.document) Object.defineProperty(g.document, "adoptedStyleSheets", adoptedProp);
+
+  // <style> and <link rel=stylesheet>'s sheets, and document.styleSheets.
+  // A <style>'s rules are its text's, until a script changes them
+  // (CSS-in-JS libraries insertRule each rule): the engine then styles
+  // with the sheet's, while the element's text stays as it was.
+  var elSheets = new WeakMap(); // element → its sheet
+  function ownSheet(el, base, rules) {
+    var sh = Object.create(CSSStyleSheet.prototype);
+    CSSStyleSheet.call(sh);
+    sh.ownerNode = el;
+    sh.media = el.getAttribute("media") || "";
+    sh.title = el.getAttribute("title");
+    sh._owner = el;
+    sh._base = base;
+    sh.cssRules = rules(sh);
+    return sh;
+  }
+  function sheetOf(el) {
+    if (!el.isConnected) return null;
+    var c = elSheets.get(el);
+    if (el.localName === "style") {
+      var text = el.textContent;
+      if (c && c._base === text) return c;
+      c = ownSheet(el, text, function (sh) {
+        return splitRules(text).map(function (r) { return new CSSRule(r, sh); });
+      });
+    } else {
+      var rel = " " + (el.getAttribute("rel") || "").toLowerCase() + " ";
+      if (rel.indexOf(" stylesheet ") < 0) return null;
+      if (c && c._href === el.href) return c;
+      c = ownSheet(el, null, function () { return []; }); // its rules aren't kept
+      c._owner = null;
+      c._href = c.href = el.href;
+    }
+    elSheets.set(el, c);
+    return c;
+  }
+  var sheetProp = { configurable: true, enumerable: true, get: function () { return sheetOf(this); } };
+  if (g.HTMLStyleElement) Object.defineProperty(g.HTMLStyleElement.prototype, "sheet", sheetProp);
+  if (g.HTMLLinkElement) Object.defineProperty(g.HTMLLinkElement.prototype, "sheet", sheetProp);
+  var styleSheetsProp = {
+    configurable: true, enumerable: true,
+    get: function () {
+      var out = [];
+      Array.prototype.forEach.call(this.querySelectorAll("style, link"), function (el) {
+        var sh = sheetOf(el);
+        if (sh) out.push(sh);
+      });
+      def(out, "item", function (i) { return out[i] || null; });
+      return out;
+    },
+  };
+  if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "styleSheets", styleSheetsProp);
+  else if (g.document) Object.defineProperty(g.document, "styleSheets", styleSheetsProp);
+  if (g.ShadowRoot && g.ShadowRoot.prototype) Object.defineProperty(g.ShadowRoot.prototype, "styleSheets", styleSheetsProp);
+
+  // ------------------------------------------ Image, Audio, Option --
+  // Named constructors that make elements.
+  function Image(width, height) {
+    var i = g.document.createElement("img");
+    if (width !== undefined) i.setAttribute("width", String(width >>> 0));
+    if (height !== undefined) i.setAttribute("height", String(height >>> 0));
+    return i;
+  }
+  function Audio(src) {
+    var a = g.document.createElement("audio");
+    a.setAttribute("preload", "auto");
+    if (src !== undefined) a.setAttribute("src", String(src));
+    return a;
+  }
+  function Option(text, value, defaultSelected, selected) {
+    var o = g.document.createElement("option");
+    if (text !== undefined) o.textContent = String(text);
+    if (value !== undefined) o.setAttribute("value", String(value));
+    if (defaultSelected) o.setAttribute("selected", "");
+    if (selected) o.selected = true;
+    return o;
+  }
+  [[Image, "HTMLImageElement"], [Audio, "HTMLAudioElement"], [Option, "HTMLOptionElement"]].forEach(function (p) {
+    if (g[p[1]]) Object.defineProperty(p[0], "prototype", { value: g[p[1]].prototype, writable: false });
+    def(g, p[0].name, p[0]);
+  });
+  // decode: once it's loaded.
+  if (g.HTMLImageElement) def(g.HTMLImageElement.prototype, "decode", function decode() {
+    var img = this;
+    return new Promise(function (resolve, reject) {
+      var fail = function () { reject(new DOMException("The source image cannot be decoded.", "EncodingError")); };
+      if (img.complete) return img.naturalWidth > 0 ? resolve() : fail();
+      img.addEventListener("load", function () { resolve(); }, { once: true });
+      img.addEventListener("error", fail, { once: true });
+    });
+  });
 
   // ---------------------------------------------------- Web Animations --
   // element.animate(): an Animation that finishes at once (as with reduced

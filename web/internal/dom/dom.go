@@ -123,6 +123,10 @@ type Document struct {
 	Root *Node // the document node
 	// Adopted are document.adoptedStyleSheets' texts, in order.
 	Adopted []string
+	// CSSOM are <style> elements' sheets as scripts changed them
+	// (insertRule…): what the element's text was then, and the sheet's.
+	// The sheet's text is used while the element's is unchanged.
+	CSSOM map[*Node][2]string
 	// Version counts changes, for caches; Shape the ones that may change
 	// the boxes the tree makes (nodes added, removed or with new text,
 	// attributes other than those styles and scripts alone read), not

@@ -32,6 +32,10 @@ type zeroImage struct {
 
 	svg   *svg.Doc
 	sized []sizedImage // the latest sizes it was drawn at
+
+	// waiters are told when it's loaded (or couldn't be): scripts'
+	// images, for their load events.
+	waiters []func(w, h int, ok bool)
 }
 
 type sizedImage struct {
@@ -60,10 +64,40 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	return im.w, im.h, im.done && im.w > 0
 }
 
+// imageThen calls f once the image at u has loaded (or couldn't be),
+// fetching it if no one has: on another goroutine, or this one if it's
+// here already.
+func (z *Zero) imageThen(u string, f func(w, h int, ok bool)) {
+	z.mu.Lock()
+	im := z.images[u]
+	if im == nil {
+		im = &zeroImage{}
+		z.images[u] = im
+		go z.fetchImage(u, im)
+	}
+	if im.done {
+		w, h := im.w, im.h
+		z.mu.Unlock()
+		f(w, h, w > 0)
+		return
+	}
+	im.waiters = append(im.waiters, f)
+	z.mu.Unlock()
+}
+
+// natural is the image at u's natural size, if it's loaded.
+func (z *Zero) natural(u string) (w, h int, ok bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if im := z.images[u]; im != nil && im.done && im.w > 0 {
+		return im.w, im.h, true
+	}
+	return 0, 0, false
+}
+
 func (z *Zero) fetchImage(s string, im *zeroImage) {
 	finish := func(set func()) {
 		z.mu.Lock()
-		defer z.mu.Unlock()
 		im.done = true
 		if set != nil {
 			set()
@@ -73,6 +107,12 @@ func (z *Zero) fetchImage(s string, im *zeroImage) {
 		}
 		z.paintGen++
 		z.notify()
+		waiters, w, h := im.waiters, im.w, im.h
+		im.waiters = nil
+		z.mu.Unlock()
+		for _, f := range waiters {
+			f(w, h, w > 0)
+		}
 	}
 	u, err := url.Parse(s)
 	if err != nil {

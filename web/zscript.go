@@ -61,6 +61,10 @@ type scriptEnv struct {
 	// box); flowOver says there were too many to keep.
 	flow     map[*dom.Node][]*dom.Node
 	flowOver bool
+	// imgLoads are the images loading for scripts (src set), each with
+	// its latest load's number: an earlier one's end is no event.
+	imgLoads map[*dom.Node]int
+	imgSeq   int
 
 	ctx    context.Context
 	cancel context.CancelFunc

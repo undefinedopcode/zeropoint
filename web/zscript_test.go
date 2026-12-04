@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/url"
@@ -594,5 +595,49 @@ ws.join(" ")`
 document.body.insertBefore(d, rel); var y1 = rel.offsetTop;
 before.textContent = "much longer text ".repeat(200); (y1 - y0) + "," + (rel.offsetTop > y1 + 20)`); got != "50,true" {
 		t.Errorf("in-flow changes: %s", got)
+	}
+}
+
+// <style>'s sheet and document.styleSheets, with rules a script inserts
+// (as CSS-in-JS libraries do) styling the page; Image and its load
+// events.
+func TestScriptCSSOMAndImages(t *testing.T) {
+	s := onePage(`<!doctype html><head><style id=s>p { color: red }</style></head>
+<body><p id=p>x</p><div id=e class=e1>y</div>`)
+	z := scripted(t, s, "https://e.com/")
+	if got := eval(t, z, `var st = document.getElementById("s");
+[document.styleSheets.length, st.sheet.cssRules.length, st.sheet.ownerNode === st, st.sheet === document.styleSheets[0],
+ st.sheet.cssRules[0].selectorText].join()`); got != "1,1,true,true,p" {
+		t.Errorf("sheets: %s", got)
+	}
+	if got := eval(t, z, `var t = document.createElement("style"); document.head.appendChild(t);
+var sh = t.sheet; sh.insertRule(".e1 { width: 123px }", sh.cssRules.length); sh.insertRule(".e1 { height: 7px }", sh.cssRules.length);
+var e = document.getElementById("e");
+[document.styleSheets.length, t.textContent === "", e.offsetWidth, getComputedStyle(e).height, t.sheet === sh].join()`); got != "2,true,123,7px,true" {
+		t.Errorf("inserted rules: %s", got)
+	}
+	if got := eval(t, z, `sh.deleteRule(0); e.offsetWidth > 123`); got != "true" {
+		t.Errorf("deleted rule: %s", got)
+	}
+
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+	s.pages["https://e.com/dot.png"] = string(png)
+	eval(t, z, `var log = []; var a = new Image(); var b = new Image(5, 6);
+a.onload = function () { log.push("a:" + a.naturalWidth + "x" + a.naturalHeight + ":" + a.complete); };
+b.addEventListener("error", function () { log.push("b:error"); });
+log.push([a instanceof HTMLImageElement, a instanceof Image, b.width, b.height].join());
+a.src = "dot.png"; b.src = "missing.png"; log.push("loading:" + a.complete);
+a.decode().then(function () { log.push("decoded"); });
+var o = new Option("One", "1", true); log.push(o.value + o.text + o.selected); 0`)
+	var got string
+	for i := 0; i < 40; i++ {
+		z.Settle(testText, 800, 600, 100*time.Millisecond)
+		got = eval(t, z, `log.slice().sort().join("|")`)
+		if strings.Count(got, "|") >= 5 {
+			break
+		}
+	}
+	if got != strings.Join([]string{"1Onetrue", "a:1x1:true", "b:error", "decoded", "loading:false", "true,true,5,6"}, "|") {
+		t.Errorf("images: %s", got)
 	}
 }

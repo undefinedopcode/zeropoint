@@ -99,13 +99,19 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			}
 			var sh *css.Sheet
 			media := mediaAttr(n)
+			text := n.TextContent()
+			if d := n.Doc(); d != nil {
+				if o, ok := d.CSSOM[n]; ok && o[0] == text {
+					text = o[1] // as a script changed it
+				}
+			}
 			switch {
 			case scope == nil:
-				sh = st.ParseSheet(n.TextContent())
+				sh = st.ParseSheet(text)
 			case media != nil:
-				sh = st.copySheet(st.parseCached(n.TextContent())) // takes the media
+				sh = st.copySheet(st.parseCached(text)) // takes the media
 			default:
-				sh = st.parseCached(n.TextContent())
+				sh = st.parseCached(text)
 			}
 			st.addWithImports(sh, base, media, "", fetch, 0, map[string]bool{}, scope)
 			return false

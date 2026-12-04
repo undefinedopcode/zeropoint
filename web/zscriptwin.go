@@ -496,8 +496,21 @@ func (e *scriptEnv) setupForms() {
 		return o
 	}, nil)
 	// Images and media: what scripts ask before drawing them.
-	e.acc(html, "complete", func(n *dom.Node) any { return true }, nil)
-	for _, k := range []string{"naturalWidth", "naturalHeight", "width", "height"} {
+	e.acc(html, "complete", func(n *dom.Node) any {
+		_, loading := e.imgLoads[n]
+		return !loading
+	}, nil)
+	for i, k := range []string{"naturalWidth", "naturalHeight"} {
+		e.acc(html, k, func(n *dom.Node) any {
+			src := strings.TrimSpace(n.Attr("src"))
+			if !n.Is(atom.Img) || src == "" {
+				return 0
+			}
+			w, h, _ := z.natural(e.resolve(src))
+			return []int{w, h}[i]
+		}, nil)
+	}
+	for _, k := range []string{"width", "height"} {
 		k := k
 		e.acc(html, k, func(n *dom.Node) any {
 			if v, ok := attrValue(n, strings.ToLower(k)); ok && (k == "width" || k == "height") {
@@ -505,8 +518,12 @@ func (e *scriptEnv) setupForms() {
 					return i
 				}
 			}
-			r, _ := e.rect(n)
-			if strings.HasSuffix(strings.ToLower(k), "width") {
+			r, ok := e.rect(n)
+			if !ok && n.Is(atom.Img) && n.Attr("src") != "" { // not shown: its own size
+				w, h, _ := z.natural(e.resolve(strings.TrimSpace(n.Attr("src"))))
+				r[2], r[3] = float32(w), float32(h)
+			}
+			if k == "width" {
 				return int(r[2])
 			}
 			return int(r[3])
@@ -1352,4 +1369,38 @@ func absElement(n *dom.Node) *dom.Node {
 		}
 	}
 	return nil
+}
+
+// imgLoad loads the image a script set an <img>'s src to, firing load or
+// error on it when that's done.
+func (e *scriptEnv) imgLoad(n *dom.Node) {
+	if e.imgLoads == nil {
+		e.imgLoads = map[*dom.Node]int{}
+	}
+	if !n.HasAttr("src") {
+		delete(e.imgLoads, n) // taken away: no load
+		return
+	}
+	e.imgSeq++
+	seq := e.imgSeq
+	e.imgLoads[n] = seq
+	end := func(ok bool) {
+		if e.imgLoads[n] != seq {
+			return // its src changed since
+		}
+		delete(e.imgLoads, n)
+		if ok {
+			e.fireOn(n, "load", false)
+		} else {
+			e.fireOn(n, "error", false)
+		}
+	}
+	src := strings.TrimSpace(n.Attr("src"))
+	if src == "" {
+		e.post(func() { end(false) })
+		return
+	}
+	e.z.imageThen(e.resolve(src), func(_, _ int, ok bool) {
+		e.post(func() { end(ok) })
+	})
 }

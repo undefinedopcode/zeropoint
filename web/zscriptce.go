@@ -137,6 +137,9 @@ func (e *scriptEnv) setupCustomElements() {
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}
+		if name == "src" && n.Is(atom.Img) {
+			e.imgLoad(n)
+		}
 		if name == "slot" || name == "name" && n.Tag == "slot" {
 			e.slotWatch(n.Parent)
 		}
@@ -553,6 +556,21 @@ func (e *scriptEnv) adopt(owner *dom.Node, texts []string) {
 		return
 	}
 	e.sheetsDirty, e.domDirty = true, true
+}
+
+// styleSheet takes in a <style>'s sheet as a script changed it, made
+// when the element's text was base.
+func (e *scriptEnv) styleSheet(n *dom.Node, base, text string) {
+	if n == nil || !n.IsElement() {
+		return
+	}
+	d := e.d.dom
+	if d.CSSOM == nil {
+		d.CSSOM = map[*dom.Node][2]string{}
+	}
+	d.CSSOM[n] = [2]string{base, text}
+	e.sheetsDirty, e.domDirty = true, true
+	e.z.restyled()
 }
 
 // slotWatch notes the slots whose assigned nodes may have changed (a
