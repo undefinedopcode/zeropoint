@@ -76,7 +76,7 @@ function watch(n, opts) {
 		}
 	}
 	for js, want := range map[string]string{
-		`var m = new MutationObserver(function () {}); [String(m), typeof MutationRecord, Object.keys(m).length, WebKitMutationObserver === MutationObserver].join()`: "[object MutationObserver],function,0,true",
+		`var m = new MutationObserver(function () {}); [String(m), typeof MutationRecord, Object.keys(m).length, WebKitMutationObserver === MutationObserver].join()`:                                                                                                                                                                                                                                                                                               "[object MutationObserver],function,0,true",
 		`var r = []; var m = new MutationObserver(function () {}); m.observe(document.body, {childList: true}); document.body.appendChild(document.createElement("i")); var x = m.takeRecords()[0]; document.body.lastChild.remove(); [x instanceof MutationRecord, x.addedNodes === x.addedNodes, x.addedNodes instanceof NodeList, x.attributeName, x.oldValue, x.attributeNamespace].join()`:                                                                     "true,true,true,,,",
 		`var m = new MutationObserver(function () {}), e = []; [undefined, {}, {attributes: false, attributeOldValue: true}, {characterData: false, characterDataOldValue: true}, {attributes: false, attributeFilter: []}].forEach(function (o) { try { m.observe(document.body, o) } catch (x) { e.push(x.name) } }); try { m.observe({}, {childList: true}) } catch (x) { e.push(x.name) } try { new MutationObserver() } catch (x) { e.push(x.name) } e.join()`: "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError",
 	} {
@@ -93,5 +93,23 @@ function watch(n, opts) {
 	}
 	if got := eval(t, z, `out.join(";")`); got != "attributes:root data-engine" {
 		t.Errorf("engine change: got %q", got)
+	}
+}
+
+// A message (MessageChannel, postMessage) or a setTimeout(0) is a task
+// queued at once: a chain of them runs within one frame's budget, as
+// React's scheduler needs (each step had waited for a frame).
+func TestScriptMessageTasksSameFrame(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	for _, c := range []struct{ name, js string }{
+		{"MessageChannel", `var ch = new MessageChannel(); ch.port1.onmessage = function () { if (++n < 20) ch.port2.postMessage(0); }; ch.port2.postMessage(0);`},
+		{"postMessage", `window.onmessage = function () { if (++n < 20) window.postMessage(0, "*"); }; window.postMessage(0, "*");`},
+		{"setTimeout", `(function f() { setTimeout(function () { if (++n < 20) f(); }, 0); })();`},
+	} {
+		eval(t, z, `var n = 0; window.onmessage = null; `+c.js)
+		z.js.pump(false)
+		if got := eval(t, z, `n`); got != "20" {
+			t.Errorf("%s: %s of 20 ran in one pump", c.name, got)
+		}
 	}
 }

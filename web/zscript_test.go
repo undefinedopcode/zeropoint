@@ -1199,3 +1199,27 @@ func TestScriptPlatformGaps(t *testing.T) {
 		}
 	}
 }
+
+// Properties that are writable in browsers are writable here too: strict
+// code assigning one threw (GitHub's React app set <meta>'s content and
+// fell to its error page). An element without one gets its own.
+func TestScriptWritableReflections(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><head><meta name=route content=a></head><body>`), "https://e.com/")
+	got := eval(t, z, `"use strict"; var out = [];
+var m = document.querySelector("meta"); m.content = "b"; out.push(m.getAttribute("content"));
+var a = document.createElement("a"); a.href = "https://x.com:8080/p?q=1#h";
+a.hash = "z"; a.search = "?k=2"; a.pathname = "n/m"; a.port = "443"; a.hostname = "y.org"; a.protocol = "http:"; out.push(a.href);
+a.port = ""; a.host = "w.net:81"; out.push(a.href);
+var d = document.createElement("div"); d.hash = "x"; d.content = 1; d.length = 3; out.push(d.hash, d.content, d.length, Object.keys(d).join("+"));
+d.contentEditable = "true"; out.push(d.getAttribute("contenteditable"), d.contentEditable); d.contentEditable = "inherit"; out.push(d.hasAttribute("contenteditable"));
+try { d.contentEditable = "bad" } catch (e) { out.push(e.name) }
+d.draggable = true; out.push(d.getAttribute("draggable"));
+var s = document.createElement("select"); s.length = 2; out.push(s.options.length); s.length = 1; out.push(s.options.length);
+var p = document.createElement("p"); document.body.appendChild(p); var b = document.createElement("b"); p.appendChild(b); b.outerText = "x\ny"; out.push(p.innerHTML);
+try { document.createElement("template").content = 1 } catch (e) { out.push(e.name) }
+out.join(" | ")`)
+	want := "b | http://y.org/n/m?k=2#z | http://w.net:81/n/m?k=2#z | x | 1 | 3 | hash+content+length | true | true | false | SyntaxError | true | 2 | 1 | x<br>y | TypeError"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -1915,11 +1915,11 @@
       if (!this[$$started] || this[$$scheduled]) return;
       var self = this;
       this[$$scheduled] = true;
-      g.setTimeout(function () {
+      host.task(function () {
         self[$$scheduled] = false;
         var q = self[$$queue]; self[$$queue] = [];
         q.forEach(function (d) { if (!self[$$closed]) self.dispatchEvent(new MessageEvent("message", { data: d })); });
-      }, 0);
+      });
     }
   }
   def(g, "MessagePort", MessagePort);
@@ -1933,9 +1933,9 @@
     var to = typeof target === "object" && target ? target.targetOrigin : target;
     if (to !== undefined && to !== "*" && to !== "/" && to !== location.origin) return;
     var copy = structuredClone(data);
-    g.setTimeout(function () {
+    host.task(function () {
       g.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin, source: g }));
-    }, 0);
+    });
   });
 
   // ----------------------------------------------- other windows --

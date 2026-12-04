@@ -471,7 +471,28 @@ func (e *scriptEnv) setupForms() {
 			return int(e.wrap(n).(*sobek.Object).Get("elements").ToObject(vm).Get("length").ToInteger())
 		}
 		return nil
-	}, nil)
+	}, func(n *dom.Node, v sobek.Value) {
+		switch {
+		case n.Is(atom.Select): // options added (empty) or taken off the end
+			want := int(uint32(v.ToInteger()))
+			if want > 100000 {
+				return
+			}
+			os := options(n)
+			for i := len(os) - 1; i >= want; i-- {
+				if p := os[i].Parent; p != nil {
+					p.RemoveChild(os[i])
+				}
+			}
+			for i := len(os); i < want; i++ {
+				n.AppendChild(n.Doc().NewElement("option"))
+			}
+		case n.Is(atom.Form):
+			panic(vm.NewTypeError("Cannot set property length of [object HTMLFormElement] which has only a getter"))
+		default:
+			e.expando(n, "length", v)
+		}
+	})
 	e.method(html, "submit", func(n *dom.Node, _ sobek.FunctionCall) any {
 		z.scriptSubmit(n, false)
 		return sobek.Undefined()
@@ -552,14 +573,41 @@ func (e *scriptEnv) setupForms() {
 		}
 		v, _ := attrValue(n, "content")
 		return v
-	}, nil)
+	}, func(n *dom.Node, v sobek.Value) {
+		switch {
+		case n.Is(atom.Meta):
+			n.SetAttr("content", v.String())
+		case n.Is(atom.Template):
+			panic(vm.NewTypeError("Cannot set property content of [object HTMLTemplateElement] which has only a getter"))
+		default:
+			e.expando(n, "content", v)
+		}
+	})
 	// <details> and <dialog>.
 	e.method(html, "showModal", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
 	e.method(html, "show", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
 	e.method(html, "close", func(n *dom.Node, _ sobek.FunctionCall) any { n.RemoveAttr("open"); return sobek.Undefined() })
-	// <a>'s URL parts.
+	// <a>'s URL parts: setting one sets href to the URL with it changed.
 	for _, part := range []string{"protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
+		var set func(n *dom.Node, v sobek.Value)
+		if part != "origin" {
+			set = func(n *dom.Node, v sobek.Value) {
+				if !n.Is(atom.A) && !n.Is(atom.Area) {
+					e.expando(n, part, v)
+					return
+				}
+				h, ok := attrValue(n, "href")
+				if !ok {
+					return
+				}
+				u, err := url.Parse(e.resolve(h))
+				if err != nil || !setURLPart(u, part, v.String()) {
+					return
+				}
+				n.SetAttr("href", u.String())
+			}
+		}
 		e.acc(html, part, func(n *dom.Node) any {
 			v, ok := attrValue(n, "href")
 			if !ok {
@@ -570,11 +618,84 @@ func (e *scriptEnv) setupForms() {
 				return ""
 			}
 			return urlPart(u, part)
-		}, nil)
+		}, set)
 	}
 }
 
 // urlPart is a part of a URL as location and <a> give it.
+// setURLPart sets one of u's parts as URL's setters do (simply: the
+// cases pages use); false if the value can't be one.
+func setURLPart(u *url.URL, part, v string) bool {
+	switch part {
+	case "protocol":
+		s := strings.ToLower(strings.TrimSuffix(strings.SplitN(v, ":", 2)[0], ":"))
+		if s == "" || !isScheme(s) {
+			return false
+		}
+		u.Scheme = s
+	case "host":
+		if v == "" {
+			return false
+		}
+		u.Host = v
+	case "hostname":
+		if v == "" || strings.ContainsAny(v, ":/?#") {
+			return false
+		}
+		if p := u.Port(); p != "" {
+			u.Host = v + ":" + p
+		} else {
+			u.Host = v
+		}
+	case "port":
+		digits := v // its leading digits
+		if i := strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 {
+			digits = v[:i]
+		}
+		if v != "" && digits == "" {
+			return false
+		}
+		if digits == "" || specialPort(u.Scheme) == digits {
+			u.Host = u.Hostname()
+		} else {
+			u.Host = u.Hostname() + ":" + digits
+		}
+	case "pathname":
+		if !strings.HasPrefix(v, "/") {
+			v = "/" + v
+		}
+		p, err := url.PathUnescape(v)
+		if err != nil {
+			p = v
+		}
+		u.Path, u.RawPath = p, ""
+	case "search":
+		u.RawQuery = strings.TrimPrefix(v, "?")
+		u.ForceQuery = false
+	case "hash":
+		f := strings.TrimPrefix(v, "#")
+		if ff, err := url.PathUnescape(f); err == nil {
+			f = ff
+		}
+		u.Fragment, u.RawFragment = f, ""
+	}
+	return true
+}
+
+func isScheme(s string) bool {
+	for i, r := range s {
+		if !(r >= 'a' && r <= 'z' || i > 0 && (r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.')) {
+			return false
+		}
+	}
+	return true
+}
+
+// specialPort is a special scheme's default port, as URLs leave out.
+func specialPort(scheme string) string {
+	return map[string]string{"http": "80", "https": "443", "ws": "80", "wss": "443", "ftp": "21"}[scheme]
+}
+
 func urlPart(u *url.URL, part string) string {
 	switch part {
 	case "protocol":

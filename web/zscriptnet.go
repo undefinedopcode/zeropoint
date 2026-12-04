@@ -251,6 +251,14 @@ func (e *scriptEnv) setupNet() {
 	host.Set("priv", func(c sobek.FunctionCall) sobek.Value {
 		return vm.ToValue(sobek.NewPrivateSymbol(c.Argument(0).String()))
 	})
+	// task(f): f as a task, queued now (a message's delivery: not by a
+	// timer, whose firing comes from another goroutine, too late for
+	// the frame it was posted in).
+	host.Set("task", func(c sobek.FunctionCall) sobek.Value {
+		f := c.Argument(0)
+		e.post(func() { e.call(f, sobek.Undefined()) })
+		return sobek.Undefined()
+	})
 	// handlerProps(proto, types): the prelude's interfaces' on<type>s.
 	host.Set("handlerProps", func(c sobek.FunctionCall) sobek.Value {
 		if p, ok := c.Argument(0).(*sobek.Object); ok {

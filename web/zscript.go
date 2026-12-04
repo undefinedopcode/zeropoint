@@ -731,6 +731,10 @@ func (e *scriptEnv) setTimer(fn sobek.Value, ms float64, args []sobek.Value, rep
 // their own; browsers run two set for the same time in the order set).
 func (e *scriptEnv) arm(id int, t *jsTimer) {
 	t.due = time.Now().Add(t.interval)
+	if t.interval <= 0 { // due now: queued now, not by a goroutine after the frame's tasks
+		e.post(func() { e.runTimer(e.nextTimer()) })
+		return
+	}
 	t.t = time.AfterFunc(t.interval, func() {
 		e.post(func() { e.runTimer(e.nextTimer()) })
 	})

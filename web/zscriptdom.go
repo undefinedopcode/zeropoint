@@ -149,6 +149,14 @@ func (e *scriptEnv) method(o *sobek.Object, name string, f func(n *dom.Node, c s
 	})
 }
 
+// expando sets a property of n's own, as assigning to one an element
+// hasn't by the spec does (a shared accessor's setter for others).
+func (e *scriptEnv) expando(n *dom.Node, name string, v sobek.Value) {
+	if o, ok := e.wrap(n).(*sobek.Object); ok {
+		o.DefineDataProperty(name, v, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}
+}
+
 // value is a Go result as JS: nodes wrapped, nil null.
 func (e *scriptEnv) value(v any) sobek.Value {
 	switch x := v.(type) {
@@ -931,8 +939,31 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, strconv.Itoa(int(v.ToInteger()))) })
 	}
 	e.acc(html, "isContentEditable", func(n *dom.Node) any { return false }, nil)
-	e.acc(html, "contentEditable", func(n *dom.Node) any { return "inherit" }, nil)
-	e.acc(html, "draggable", func(n *dom.Node) any { v, _ := attrValue(n, "draggable"); return v == "true" }, nil)
+	e.acc(html, "contentEditable", func(n *dom.Node) any {
+		v, ok := attrValue(n, "contenteditable")
+		switch v = strings.ToLower(v); {
+		case !ok:
+			return "inherit"
+		case v == "" || v == "true":
+			return "true"
+		case v == "false", v == "plaintext-only":
+			return v
+		}
+		return "inherit"
+	}, func(n *dom.Node, v sobek.Value) {
+		switch s := strings.ToLower(v.String()); s {
+		case "inherit":
+			n.RemoveAttr("contenteditable")
+		case "true", "false", "plaintext-only":
+			n.SetAttr("contenteditable", s)
+		default:
+			panic(e.domErr("SyntaxError", "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('"+
+				v.String()+"') is not one of 'true', 'false', 'plaintext-only', or 'inherit'."))
+		}
+	})
+	e.acc(html, "draggable", func(n *dom.Node) any { v, _ := attrValue(n, "draggable"); return v == "true" }, func(n *dom.Node, v sobek.Value) {
+		n.SetAttr("draggable", strconv.FormatBool(v.ToBoolean()))
+	})
 
 	// Markup.
 	e.acc(el, "innerHTML", func(n *dom.Node) any {
@@ -961,7 +992,25 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	e.acc(html, "innerText", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v sobek.Value) {
 		setText(n, v.String())
 	})
-	e.acc(html, "outerText", func(n *dom.Node) any { return n.TextContent() }, nil)
+	e.acc(html, "outerText", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v sobek.Value) {
+		p := n.Parent
+		if p == nil {
+			panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent."))
+		}
+		// Its text in its place, line breaks as <br>s.
+		f := n.Doc().NewFragment()
+		for i, line := range strings.Split(strings.ReplaceAll(v.String(), "\r\n", "\n"), "\n") {
+			if i > 0 {
+				f.AppendChild(n.Doc().NewElement("br"))
+			}
+			if line != "" {
+				f.AppendChild(n.Doc().NewText(line))
+			}
+		}
+		next := n.Next
+		p.RemoveChild(n)
+		p.InsertBefore(f, next)
+	})
 	adjacent := func(n *dom.Node, where string, add *dom.Node) {
 		switch strings.ToLower(where) {
 		case "beforebegin":
