@@ -453,6 +453,55 @@ type ClipInset struct {
 	Radius [4][2]Length
 }
 
+// clipRect is clip: rect(top, right, bottom, left) as an inset of the
+// border box: right and bottom are from its left and top edges, and auto
+// is the edge itself. "Visually hidden" text (skip links) is clipped to
+// nothing so.
+func (c *computer) clipRect(v []css.Token) *ClipInset {
+	ws := words(css.TrimWS(v))
+	if len(ws) != 1 || ws[0][0].Kind != css.Function || !strings.EqualFold(ws[0][0].Value, "rect") {
+		return nil
+	}
+	inner, _ := css.Block(ws[0], 0)
+	// Its values, by commas or (as older pages write them) spaces.
+	var parts [][]css.Token
+	for _, w := range words(css.TrimWS(inner)) {
+		var cur []css.Token
+		for _, t := range w {
+			if t.Kind == css.Comma {
+				if len(cur) > 0 {
+					parts, cur = append(parts, cur), nil
+				}
+				continue
+			}
+			cur = append(cur, t)
+		}
+		if len(cur) > 0 {
+			parts = append(parts, cur)
+		}
+	}
+	if len(parts) != 4 {
+		return nil
+	}
+	ci := &ClipInset{}
+	for i, p := range parts {
+		if p[0].IsIdent("auto") {
+			continue // the edge: no inset
+		}
+		l, ok := c.u.parseLength(p, allowNeg)
+		if !ok {
+			return nil
+		}
+		switch i {
+		case 0, 3: // top, left: an inset already
+			ci.Inset[i] = l
+		case 1, 2: // right, bottom: from the left or top edge
+			ci.Inset[i] = Length{Px: -l.Px, Pct: 100}
+		}
+	}
+	return ci
+}
+
 func (c *computer) clipInset(v []css.Token) *ClipInset {
 	ws := words(css.TrimWS(v))
 	if len(ws) == 0 || ws[0][0].Kind != css.Function {
@@ -547,6 +596,9 @@ func (c *computer) paintValues() {
 	s.ClipInset = nil
 	if len(s.ClipPath) > 0 {
 		s.ClipInset = c.clipInset(s.ClipPath)
+	}
+	if s.ClipInset == nil && len(s.Clip) > 0 && s.OutOfFlow() {
+		s.ClipInset = c.clipRect(s.Clip)
 	}
 	s.TransformOriginX, s.TransformOriginY = Pct(50), Pct(50)
 	if len(s.TransformOrigin) > 0 {

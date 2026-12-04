@@ -851,3 +851,29 @@ func TestMask(t *testing.T) {
 		t.Errorf("background made a mask: %+v %+v", c.Mask, c.Background.Layers)
 	}
 }
+
+// clip: rect() clips an absolutely positioned box, as an inset of its
+// border box (right and bottom from its left and top): skip links are
+// hidden with rect(1px,1px,1px,1px) until focused. A box in flow isn't
+// clipped.
+func TestClipRect(t *testing.T) {
+	doc, _ := styled(t, `<!doctype html><html><head><style>
+#a { position: absolute; clip: rect(1px,1px,1px,1px) }
+#b { position: absolute; clip: rect(2px 30px auto 4px) }
+#c { clip: rect(1px,1px,1px,1px) }
+#d { position: fixed; clip: rect(0, 10px, 5px, 0); clip-path: inset(3px) }
+</style></head><body><p id=a>a<p id=b>b<p id=c>c<p id=d>d`, testEnv)
+	inset := func(id string) string {
+		ci := sel(t, doc, id).ClipInset
+		if ci == nil {
+			return "none"
+		}
+		// The insets of a box 100x50.
+		return fmt.Sprintf("%g %g %g %g", ci.Inset[0].Resolve(50), ci.Inset[1].Resolve(100), ci.Inset[2].Resolve(50), ci.Inset[3].Resolve(100))
+	}
+	for id, want := range map[string]string{"#a": "1 99 49 1", "#b": "2 70 0 4", "#c": "none", "#d": "3 3 3 3"} {
+		if got := inset(id); got != want {
+			t.Errorf("%s: inset %s, want %s", id, got, want)
+		}
+	}
+}

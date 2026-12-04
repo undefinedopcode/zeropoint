@@ -1126,6 +1126,7 @@ func init() {
 	tok("filter", "none", func(s *Style) *[]css.Token { return &s.Filter })
 	tok("backdrop-filter", "none", func(s *Style) *[]css.Token { return &s.BackdropFilter })
 	tok("clip-path", "none", func(s *Style) *[]css.Token { return &s.ClipPath })
+	tok("clip", "auto", func(s *Style) *[]css.Token { return &s.Clip })
 	anyKw := func(name, init string, get func(*Style) *string) {
 		reg(name, false, init, func(c *computer, v []css.Token) bool {
 			k := kw(v)

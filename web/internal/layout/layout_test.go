@@ -508,3 +508,20 @@ func TestVideoPoster(t *testing.T) {
 		t.Errorf("no poster: %+v", b)
 	}
 }
+
+// A control given a width keeps its height: it has a natural size but no
+// natural ratio. Google's search box (a one-row textarea 700px wide) was
+// as tall as an image of its default size would be.
+func TestControlWidthKeepsHeight(t *testing.T) {
+	p, doc := lay(t, `<textarea id=a rows=1 style="line-height:22px;padding:0;border:0;width:600px"></textarea>
+<textarea id=b rows=2 style="line-height:20px;padding:0;border:0;width:50px;display:block"></textarea>
+<input id=c style="line-height:22px;height:auto;padding:0;border:0;width:700px">`, 1024)
+	for id, h := range map[string]float32{"a": 22, "b": 40} {
+		if b := boxOf(t, p, doc, id); b.H != h {
+			t.Errorf("%s: %vx%v, want height %v", id, b.W, b.H, h)
+		}
+	}
+	if b := boxOf(t, p, doc, "c"); b.H > 40 {
+		t.Errorf("input: %vx%v, its height went with its width", b.W, b.H)
+	}
+}

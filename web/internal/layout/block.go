@@ -630,7 +630,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		ratio = s.AspectRatio
 	case r.Ratio > 0:
 		ratio = r.Ratio
-	case ok && nh > 0:
+	case ok && nh > 0 && r.Control == "":
+		// A control has a natural size but no natural ratio: a textarea
+		// given a width keeps its rows' height.
 		ratio = nw / nh
 	}
 	if b.Node != nil && b.Node.Is(atom.Img) && !ok {

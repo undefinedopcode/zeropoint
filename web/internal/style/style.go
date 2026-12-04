@@ -180,6 +180,7 @@ type Reset struct {
 	Filter          []css.Token
 	BackdropFilter  []css.Token
 	ClipPath        []css.Token
+	Clip            []css.Token // clip: rect(), for absolutely positioned boxes
 	MixBlendMode    string
 	Isolation       string
 

@@ -122,7 +122,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale = nil, nil, nil, nil, nil
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.Filters, s.Filter, s.BackdropFilter = nil, nil, nil
-		s.ClipInset, s.ClipPath, s.Mask = nil, nil, nil
+		s.ClipInset, s.ClipPath, s.Clip, s.Mask = nil, nil, nil, nil
 		s.Motion = style.Motion{}
 		for i := range s.Border {
 			s.Border[i].Color = style.Color{}
