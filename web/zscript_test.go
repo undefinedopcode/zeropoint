@@ -861,3 +861,22 @@ var h = document.createElement("div"); h.setAttribute("DATA-X", "1");
 		t.Errorf("viewBox in the tree: %q", got)
 	}
 }
+
+// A canvas can't be drawn on yet: getContext says so (null), as a
+// browser without WebGL does, rather than not being there (Mapbox GL
+// crashed on it); its size reflects its attributes.
+func TestScriptCanvasStub(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><canvas id=c width=40></canvas><script>
+var c = document.getElementById("c"), log = [];
+log.push(c instanceof HTMLCanvasElement, c.width, c.height, c.getContext("webgl"), c.getContext("2d"), c.toDataURL());
+c.height = 70.9; log.push(c.getAttribute("height"), c.height);
+c.toBlob(function (b) { log.push("blob:" + b); });
+</script>`), "https://e.com/")
+	for i := 0; i < 5; i++ {
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
+	}
+	want := "true,40,150,,,data:,,70,70,blob:null"
+	if got := eval(t, z, `log.join()`); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
