@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>API surface</title>
+<!--
+  What a browser's scripts can reach: every global, every interface's
+  prototype and statics, and the members reachable on common objects,
+  plus a few values. Open it in any browser and save the JSON; compare
+  two with compare.py. (zeropoint: TestAPISurface writes ours.)
+  It only reads, and sends nothing anywhere.
+-->
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 2em; }
+  pre { white-space: pre-wrap; max-height: 60vh; overflow: auto; background: #8881; padding: 1em; }
+</style>
+</head>
+<body>
+<h1>API surface</h1>
+<p id="status">Collecting…</p>
+<p><a id="save" download="api-surface.json" href="#">Save the JSON</a></p>
+<pre id="out"></pre>
+<script>
+(function () {
+  "use strict";
+  var skipGlobals = { surface: 1 };
+  function names(o) {
+    try { return Object.getOwnPropertyNames(o).concat(Object.getOwnPropertySymbols(o).map(String)); } catch (e) { return []; }
+  }
+  // All the names reachable on o, up to (not including) Object.prototype.
+  function chainNames(o) {
+    var seen = {}, out = [];
+    for (var p = o, depth = 0; p && p !== Object.prototype && depth < 20; depth++) {
+      names(p).forEach(function (n) { if (!seen[n]) { seen[n] = 1; out.push(n); } });
+      try { p = Object.getPrototypeOf(p); } catch (e) { break; }
+    }
+    return out.sort();
+  }
+  function kind(o, n) {
+    try {
+      var d;
+      for (var p = o; p && !d; p = Object.getPrototypeOf(p)) d = Object.getOwnPropertyDescriptor(p, n);
+      if (!d) return "missing";
+      if (d.get || d.set) return "accessor";
+      return typeof d.value;
+    } catch (e) { return "error"; }
+  }
+  var out = { globals: {}, interfaces: {}, instances: {}, values: {}, natives: {} };
+
+  // Globals: the name and what kind of thing it is.
+  chainNames(window).forEach(function (n) {
+    if (skipGlobals[n] || /^\d+$/.test(n)) return;
+    out.globals[n] = kind(window, n);
+  });
+
+  // Interfaces: a global function whose name starts upper case, with a
+  // prototype: its prototype's own members and its statics.
+  Object.keys(out.globals).sort().forEach(function (n) {
+    if (!/^[A-Z]/.test(n)) return;
+    var f;
+    try { f = window[n]; } catch (e) { return; }
+    if (typeof f !== "function") {
+      if (f && typeof f === "object") out.interfaces[n] = { namespace: names(f).sort() };
+      return;
+    }
+    var proto = f.prototype;
+    var parent = Object.getPrototypeOf(f);
+    out.interfaces[n] = {
+      proto: proto ? names(proto).sort() : null,
+      statics: names(f).filter(function (s) { return ["length", "name", "prototype", "arguments", "caller"].indexOf(s) < 0; }).sort(),
+      extends: parent && parent.name ? parent.name : ""
+    };
+  });
+
+  // Instances: what a page reaches on the objects it uses most.
+  function inst(name, make) {
+    try { var o = make(); out.instances[name] = o == null ? String(o) : chainNames(o); }
+    catch (e) { out.instances[name] = "throws: " + e; }
+  }
+  inst("window", function () { return window; });
+  inst("document", function () { return document; });
+  inst("navigator", function () { return navigator; });
+  inst("screen", function () { return screen; });
+  inst("location", function () { return location; });
+  inst("history", function () { return history; });
+  inst("performance", function () { return performance; });
+  inst("html", function () { return document.documentElement; });
+  inst("body", function () { return document.body; });
+  ["div", "span", "a", "input", "textarea", "select", "button", "form", "img", "iframe", "canvas", "video", "audio",
+   "script", "style", "link", "template", "table", "svg"].forEach(function (t) {
+    inst("<" + t + ">", function () { return t === "svg" ? document.createElementNS("http://www.w3.org/2000/svg", "svg") : document.createElement(t); });
+  });
+  inst("text node", function () { return document.createTextNode("x"); });
+  inst("div.style", function () { return document.createElement("div").style; });
+  inst("getComputedStyle", function () { return getComputedStyle(document.body); });
+  inst("Event", function () { return new Event("x"); });
+  inst("MouseEvent", function () { return new MouseEvent("click"); });
+  inst("KeyboardEvent", function () { return new KeyboardEvent("keydown"); });
+  inst("Range", function () { return document.createRange(); });
+  inst("Selection", function () { return getSelection(); });
+  inst("XMLHttpRequest", function () { return new XMLHttpRequest(); });
+  inst("Response", function () { return new Response(""); });
+  inst("URL", function () { return new URL("https://example.com/"); });
+  inst("canvas 2d", function () { return document.createElement("canvas").getContext("2d"); });
+  inst("canvas webgl", function () { return document.createElement("canvas").getContext("webgl"); });
+  inst("DOMRect", function () { return document.body.getBoundingClientRect(); });
+  inst("localStorage", function () { return localStorage; });
+  inst("crypto", function () { return crypto; });
+  inst("crypto.subtle", function () { return crypto.subtle; });
+
+  // Values: what a few things say (they differ by machine; compare.py
+  // shows them side by side).
+  function val(name, f) {
+    try { var v = f(); out.values[name] = v === undefined ? "undefined" : JSON.parse(JSON.stringify(v === null ? null : v)); }
+    catch (e) { out.values[name] = "throws: " + e; }
+  }
+  val("navigator.userAgent", function () { return navigator.userAgent; });
+  val("navigator.platform", function () { return navigator.platform; });
+  val("navigator.vendor", function () { return navigator.vendor; });
+  val("navigator.languages", function () { return navigator.languages; });
+  val("navigator.webdriver", function () { return navigator.webdriver; });
+  val("navigator.plugins.length", function () { return navigator.plugins.length; });
+  val("navigator.mimeTypes.length", function () { return navigator.mimeTypes.length; });
+  val("navigator.pdfViewerEnabled", function () { return navigator.pdfViewerEnabled; });
+  val("navigator.cookieEnabled", function () { return navigator.cookieEnabled; });
+  val("navigator.doNotTrack", function () { return navigator.doNotTrack; });
+  val("navigator.maxTouchPoints", function () { return navigator.maxTouchPoints; });
+  val("navigator.deviceMemory", function () { return navigator.deviceMemory; });
+  val("navigator.onLine", function () { return navigator.onLine; });
+  val("navigator.userAgentData", function () { return navigator.userAgentData && navigator.userAgentData.toJSON(); });
+  val("screen", function () { return { w: screen.width, h: screen.height, aw: screen.availWidth, ah: screen.availHeight, depth: screen.colorDepth, pixel: screen.pixelDepth }; });
+  val("devicePixelRatio", function () { return devicePixelRatio; });
+  val("inner/outer", function () { return { iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight, sx: screenX, sy: screenY }; });
+  val("Intl timeZone", function () { return Intl.DateTimeFormat().resolvedOptions().timeZone; });
+  val("Date offset", function () { return new Date(0).getTimezoneOffset(); });
+  val("document.compatMode", function () { return document.compatMode; });
+  val("document.visibilityState", function () { return document.visibilityState; });
+  val("document.hasFocus()", function () { return document.hasFocus(); });
+  val("matchMedia", function () {
+    var q = ["(prefers-color-scheme: dark)", "(pointer: fine)", "(hover: hover)", "(any-pointer: coarse)", "(prefers-reduced-motion: reduce)", "(display-mode: browser)", "(color-gamut: srgb)", "(dynamic-range: high)"];
+    var r = {}; q.forEach(function (s) { r[s] = matchMedia(s).matches; }); return r;
+  });
+  val("performance.timeOrigin type", function () { return typeof performance.timeOrigin; });
+  val("performance.now() resolution", function () {
+    var a = performance.now(), b; do { b = performance.now(); } while (b === a); return Math.round((b - a) * 1e6) / 1e6;
+  });
+  val("navigation entry", function () { var e = performance.getEntriesByType("navigation")[0]; return e ? Object.keys(e.toJSON ? e.toJSON() : e).sort() : null; });
+  val("Error stack shape", function () { try { null.x; } catch (e) { return String(e.stack).split("\n").slice(0, 2).map(function (l) { return l.replace(/\(.*\)|https?:\S+/g, "…"); }); } });
+  val("canvas toDataURL prefix", function () { var c = document.createElement("canvas"); return c.toDataURL().slice(0, 22); });
+  val("audio canPlayType mp3", function () { return document.createElement("audio").canPlayType("audio/mpeg"); });
+  val("video canPlayType mp4", function () { return document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"'); });
+  val("CSS.supports grid", function () { return CSS.supports("display", "grid"); });
+  val("speechSynthesis voices", function () { return window.speechSynthesis ? speechSynthesis.getVoices().length : "absent"; });
+  val("Notification.permission", function () { return window.Notification ? Notification.permission : "absent"; });
+
+  // Natives: how built-ins print (Function.prototype.toString).
+  [["fetch", function () { return fetch; }], ["document.createElement", function () { return document.createElement; }],
+   ["setTimeout", function () { return setTimeout; }], ["navigator.userAgent getter", function () { return Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get; }],
+   ["Element.prototype.getAttribute", function () { return Element.prototype.getAttribute; }],
+   ["Function.prototype.toString", function () { return Function.prototype.toString; }],
+   ["Array.prototype.push", function () { return Array.prototype.push; }]].forEach(function (p) {
+    try { out.natives[p[0]] = Function.prototype.toString.call(p[1]()); } catch (e) { out.natives[p[0]] = "throws: " + e; }
+  });
+
+  var json = JSON.stringify(out, null, 1);
+  window.surface = json;
+  document.getElementById("out").textContent = json;
+  var n = 0; Object.keys(out.interfaces).forEach(function (k) { var i = out.interfaces[k]; n += (i.proto || i.namespace || []).length + (i.statics || []).length; });
+  document.getElementById("status").textContent = Object.keys(out.globals).length + " globals, " + Object.keys(out.interfaces).length + " interfaces (" + n + " members).";
+  try { document.getElementById("save").href = URL.createObjectURL(new Blob([json], { type: "application/json" })); } catch (e) {}
+})();
+</script>
+</body>
+</html>
