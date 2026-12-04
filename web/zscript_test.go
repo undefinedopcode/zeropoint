@@ -1019,3 +1019,18 @@ document.getElementById("q").addEventListener("input", function () {
 		t.Errorf("value: %q", got)
 	}
 }
+
+// A trace says when the page's script reloads it, and from where: it
+// looked like a reload from nowhere (Google's challenge page).
+func TestScriptTraceReload(t *testing.T) {
+	t.Setenv("ZEROPOINT_WEB_TRACE", "1")
+	z := scripted(t, onePage(`<!doctype html><body><script>
+function again() { location.reload(); }
+setTimeout(again, 0);
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 20*time.Millisecond)
+	got := strings.Join(z.js.console, "\n")
+	if !strings.Contains(got, "trace: reload, by the page's script\n\tat again (") {
+		t.Errorf("no reload traced:\n%s", got)
+	}
+}

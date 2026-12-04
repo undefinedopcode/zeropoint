@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"strings"
@@ -632,6 +633,22 @@ func (e *scriptEnv) startTrace() {
 }
 
 // traceNote tells a trace's console of something the page did.
+// stackNow is the scripts' call stack where they are (up to depth
+// frames), as lines to add to a trace.
+func (e *scriptEnv) stackNow(depth int) string {
+	var b, fb bytes.Buffer
+	for _, f := range e.vm.CaptureCallStack(depth+1, nil) {
+		fb.Reset()
+		f.Write(&fb)
+		if bytes.HasSuffix(fb.Bytes(), []byte("(native)")) {
+			continue // ours, not the page's
+		}
+		b.WriteString("\n\tat ")
+		b.Write(fb.Bytes())
+	}
+	return b.String()
+}
+
 func (z *Zero) traceNote(msg string) {
 	if e := z.scriptsOn(); e != nil && e.trace {
 		e.log("trace", msg)

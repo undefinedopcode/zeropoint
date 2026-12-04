@@ -774,6 +774,7 @@ func (z *Zero) Key(e zp.WebKey) bool {
 			z.openFind()
 			return true
 		case zp.Key('r'), zp.Key('R'):
+			z.traceNote("reload, from the keyboard")
 			z.Reload()
 			return true
 		case zp.Key('g'), zp.Key('G'):
@@ -798,6 +799,7 @@ func (z *Zero) Key(e zp.WebKey) bool {
 		}
 	}
 	if e.Key == zp.KeyF5 {
+		z.traceNote("reload, from the keyboard")
 		z.Reload()
 		return true
 	}

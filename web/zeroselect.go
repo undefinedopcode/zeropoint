@@ -282,6 +282,7 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 	case menuForward:
 		z.Forward()
 	case menuReload:
+		z.traceNote("reload, from the context menu")
 		z.Reload()
 	case menuCopyAddress:
 		z.mu.Lock()

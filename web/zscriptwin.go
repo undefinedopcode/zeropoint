@@ -1124,7 +1124,12 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 		e.navigate(c.Argument(0).String(), true)
 		return sobek.Undefined()
 	})
-	loc.Set("reload", func() { e.post(func() { z.Reload() }) })
+	loc.Set("reload", func() {
+		if e.trace {
+			e.log("trace", "reload, by the page's script"+e.stackNow(4))
+		}
+		e.post(func() { z.Reload() })
+	})
 	loc.Set("toString", func() string { return cur().String() })
 	g.Set("location", loc)
 
