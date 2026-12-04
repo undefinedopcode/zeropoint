@@ -1319,6 +1319,7 @@
   Blob.prototype.slice = function (a, b, t) { return new Blob([this[$$text].slice(a, b)], { type: t }); };
   slots(Blob, ["size", "type"]);
   def(g, "Blob", Blob);
+  host.blobHook(function (b) { return b[$$text]; }); // a Blob to another window
   function File(parts, name, opts) { Blob.call(this, parts, opts); this[$$slot].name = String(name); this[$$slot].lastModified = opts && opts.lastModified !== undefined ? Number(opts.lastModified) : Date.now(); this[$$slot].webkitRelativePath = ""; }
   File.prototype = Object.create(Blob.prototype);
   slots(File, ["name", "lastModified", "webkitRelativePath"]);
@@ -1907,25 +1908,70 @@
   def(document, "createRange", createRange);
 
   // -------------------------------------- messages: postMessage, channels --
-  // A port's messages come as tasks, cloned; it delivers once started
-  // (onmessage starts it, as in browsers).
+  // Ports are the engine's (web/zscriptports.go): a port can go to
+  // another window in a message's transfer list, and is a new object
+  // there (this one is then dead). A port's messages come as tasks; it
+  // delivers once started (onmessage starts it, as in browsers).
+  var $$pid = host.priv("pid"), $$dead = host.priv("dead"), $$make = {};
+  function dataCloneError(m) { return new DOMException(m, "DataCloneError"); }
+  // A transfer list, checked: the ports (and their ids) and buffers.
+  function transferList(t, self, what) {
+    var out = { objs: [], ids: [], bufs: [] };
+    if (t === undefined || t === null) return out;
+    if (typeof t !== "object" || typeof t[Symbol.iterator] !== "function")
+      throw new TypeError("Failed to execute 'postMessage' on '" + what + "': The provided value cannot be converted to a sequence.");
+    var seen = new Set(), i = 0;
+    for (var x of t) {
+      if (seen.has(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': " + (x instanceof MessagePort ? "Message port" : "ArrayBuffer") + " at index " + i + " is a duplicate of an earlier port.");
+      seen.add(x);
+      if (x instanceof MessagePort) {
+        if (x === self) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Port at index " + i + " contains the source port.");
+        if (x[$$dead]) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Port at index " + i + " is already neutered.");
+        out.objs.push(x); out.ids.push(x[$$pid]);
+      } else if (x instanceof ArrayBuffer) {
+        if (x.detached) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': ArrayBuffer at index " + i + " is already detached.");
+        out.bufs.push(x);
+      } else {
+        throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " does not have a transferable type.");
+      }
+      i++;
+    }
+    return out;
+  }
+  // After a message went: what it transferred is gone from here.
+  function transferred(tl) {
+    tl.objs.forEach(function (p) { p[$$dead] = true; p[$$queue] = []; });
+    tl.bufs.forEach(function (b) { if (!b.detached) b.transfer(); });
+  }
+  // postMessage's arguments: (data, transfer) or (data, {transfer}).
+  function transferArg(a) {
+    if (a && typeof a === "object" && typeof a[Symbol.iterator] !== "function") return a.transfer;
+    return a;
+  }
   class MessagePort extends EventTarget {
-    constructor() { super(); this[$$other] = null; this[$$queue] = []; this[$$started] = false; this[$$closed] = false; this[$$onmessage] = null; }
+    constructor(token) {
+      if (token !== $$make) throw new TypeError("Illegal constructor");
+      super();
+      this[$$pid] = 0; this[$$queue] = []; this[$$started] = false; this[$$closed] = false; this[$$dead] = false; this[$$onmessage] = null;
+    }
     get onmessage() { return this[$$onmessage]; }
     set onmessage(f) {
       if (this[$$onmessage]) this.removeEventListener("message", this[$$onmessage]);
       this[$$onmessage] = typeof f === "function" ? f : null;
       if (this[$$onmessage]) { this.addEventListener("message", this[$$onmessage]); this.start(); }
     }
-    postMessage(data) {
-      var to = this[$$other];
-      if (!to || this[$$closed]) return;
-      var copy = structuredClone(data);
-      to[$$queue].push(copy);
-      to[$$flush]();
+    postMessage(data, t) {
+      var tl = transferList(transferArg(t), this, "MessagePort");
+      if (this[$$dead]) return;
+      host.portPost(this[$$pid], data, tl.objs, tl.ids);
+      transferred(tl);
     }
-    start() { this[$$started] = true; this[$$flush](); }
-    close() { this[$$closed] = true; if (this[$$other]) this[$$other][$$other] = null; this[$$other] = null; }
+    start() { if (this[$$dead]) return; this[$$started] = true; this[$$flush](); }
+    close() {
+      if (this[$$closed] || this[$$dead]) return;
+      this[$$closed] = true;
+      host.portClose(this[$$pid]);
+    }
     [$$flush]() {
       if (!this[$$started] || this[$$scheduled]) return;
       var self = this;
@@ -1933,24 +1979,53 @@
       host.task(function () {
         self[$$scheduled] = false;
         var q = self[$$queue]; self[$$queue] = [];
-        q.forEach(function (d) { if (!self[$$closed]) self.dispatchEvent(new MessageEvent("message", { data: d })); });
+        q.forEach(function (m) {
+          if (!self[$$closed] && !self[$$dead]) self.dispatchEvent(new MessageEvent("message", { data: m[0], ports: Object.freeze(m[1] || []) }));
+        });
       });
     }
   }
+  ["onmessageerror", "onclose"].forEach(function (k) {
+    var typ = k.slice(2), $$h = host.priv(k);
+    Object.defineProperty(MessagePort.prototype, k, { configurable: true, enumerable: true,
+      get: function () { return this[$$h] || null; },
+      set: function (f) {
+        if (this[$$h]) this.removeEventListener(typ, this[$$h]);
+        this[$$h] = typeof f === "function" ? f : null;
+        if (this[$$h]) this.addEventListener(typ, this[$$h]);
+      } });
+  });
   def(g, "MessagePort", MessagePort);
+  host.portHooks(
+    function (port, data, ports) { port[$$queue].push([data, ports]); port[$$flush](); },
+    function (id, waiting) {
+      var p = new MessagePort($$make);
+      p[$$pid] = id;
+      if (Array.isArray(waiting)) p[$$queue] = waiting;
+      return p;
+    },
+    function (port) { var q = port[$$queue]; port[$$queue] = []; return q; },
+    function (port) { if (!port[$$dead]) port.dispatchEvent(new Event("close")); });
   function MessageChannel() {
-    this.port1 = new MessagePort(); this.port2 = new MessagePort();
-    this.port1[$$other] = this.port2; this.port2[$$other] = this.port1;
+    if (!new.target) throw new TypeError("Failed to construct 'MessageChannel': Please use the 'new' operator.");
+    var a = new MessagePort($$make), b = new MessagePort($$make), ids = host.portPair(a, b);
+    a[$$pid] = ids[0]; b[$$pid] = ids[1];
+    Object.defineProperty(this, "port1", { value: a, enumerable: true });
+    Object.defineProperty(this, "port2", { value: b, enumerable: true });
   }
   def(g, "MessageChannel", MessageChannel);
-  // window.postMessage: to this window (there are no others), as a task.
-  def(g, "postMessage", function postMessage(data, target) {
-    var to = typeof target === "object" && target ? target.targetOrigin : target;
-    if (to !== undefined && to !== "*" && to !== "/" && to !== location.origin) return;
-    var copy = structuredClone(data);
-    host.task(function () {
-      g.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin, source: g }));
-    });
+  // targetOrigin, from postMessage's second argument.
+  function targetOrigin(o) {
+    if (o && typeof o === "object") o = o.targetOrigin;
+    return o === undefined ? "/" : String(o);
+  }
+  var winSelf = host.winSelf();
+  // window.postMessage: to this window, through the engine as to any
+  // other (origin checked, data cloned, ports moved).
+  def(g, "postMessage", function postMessage(data, a, b) {
+    var tl = transferList(a && typeof a === "object" ? a.transfer : b, null, "Window");
+    host.winPost(winSelf, data, targetOrigin(a), tl.objs, tl.ids);
+    transferred(tl);
   });
 
   // ----------------------------------------------- other windows --
@@ -1958,11 +2033,7 @@
   // e.source === iframe.contentWindow), with what the HTML spec lets a
   // script do to another window across origins: postMessage, location
   // (to navigate), closed, length, frames by index and name, parent, top.
-  var winSelf = host.winSelf(), winProxies = new Map();
-  function targetOrigin(o) {
-    if (o && typeof o === "object") o = o.targetOrigin;
-    return o === undefined ? "/" : String(o);
-  }
+  var winProxies = new Map();
   function winProxy(h) {
     if (!h) return null;
     if (h === winSelf) return g;
@@ -1976,7 +2047,11 @@
       toString: { value: function toString() { return host.winHref(h); } }
     });
     var t = {
-      postMessage: function postMessage(data, o) { host.winPost(h, data, targetOrigin(o)); },
+      postMessage: function postMessage(data, a, b) {
+        var tl = transferList(a && typeof a === "object" ? a.transfer : b, null, "Window");
+        host.winPost(h, data, targetOrigin(a), tl.objs, tl.ids);
+        transferred(tl);
+      },
       close: function close() {}, focus: function focus() {}, blur: function blur() {}
     };
     // (configurable: a proxy's traps may then answer for them)
@@ -2027,8 +2102,8 @@
     names.forEach(function (name) { if (name) add(name, function () { return winProxy(host.winNamed(winSelf, name)); }); });
   });
   // A message from another window.
-  host.onWinMessage(function (data, origin, src) {
-    g.dispatchEvent(new MessageEvent("message", { data: data, origin: origin, source: winProxy(src) }));
+  host.onWinMessage(function (data, origin, src, ports) {
+    g.dispatchEvent(new MessageEvent("message", { data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) }));
   });
   if (g.HTMLIFrameElement) {
     Object.defineProperty(g.HTMLIFrameElement.prototype, "contentWindow", { get: function () { return winProxy(host.frameOf(this)); }, configurable: true, enumerable: true });
@@ -2247,16 +2322,16 @@
   def(g, "crypto", cryptoObj);
 
   // ------------------------------------------------ BroadcastChannel --
-  // Between the page's own channels of a name (there are no other tabs
-  // to tell).
-  var channels = {};
+  // To the others of its name in every window of this origin (the
+  // engine's, web/zscriptports.go).
   class BroadcastChannel extends EventTarget {
     constructor(name) {
       super();
-      this.name = String(name);
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
+      Object.defineProperty(this, "name", { value: String(name), enumerable: true });
       this[$$closed] = false;
       this[$$onmessage] = null;
-      (channels[this.name] = channels[this.name] || []).push(this);
+      host.bcOpen(this, this.name);
     }
     get onmessage() { return this[$$onmessage]; }
     set onmessage(f) {
@@ -2265,20 +2340,17 @@
       if (this[$$onmessage]) this.addEventListener("message", this[$$onmessage]);
     }
     postMessage(data) {
-      if (this[$$closed]) throw new DOMException("Channel is closed", "InvalidStateError");
-      var self = this, copy = structuredClone(data);
-      (channels[this.name] || []).forEach(function (c) {
-        if (c === self) return;
-        g.setTimeout(function () {
-          if (!c[$$closed]) c.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin }));
-        }, 0);
-      });
+      if (this[$$closed]) throw new DOMException("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", "InvalidStateError");
+      host.bcPost(this, this.name, data);
     }
     close() {
+      if (this[$$closed]) return;
       this[$$closed] = true;
-      var list = channels[this.name] || [], i = list.indexOf(this);
-      if (i >= 0) list.splice(i, 1);
+      host.bcClose(this);
     }
   }
+  host.bcHook(function (c, data, origin) {
+    if (!c[$$closed]) c.dispatchEvent(new MessageEvent("message", { data: data, origin: origin }));
+  });
   def(g, "BroadcastChannel", BroadcastChannel);
 })(this);

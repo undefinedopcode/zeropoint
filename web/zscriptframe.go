@@ -145,8 +145,13 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 		}
 		panic(e.domErr("SecurityError", "Blocked a frame from accessing a cross-origin frame."))
 	})
+	// winPost(handle, data, targetOrigin, transferObjs, transferPortIds)
 	host.Set("winPost", func(c sobek.FunctionCall) sobek.Value {
-		e.postTo(handle(c, 0), c.Argument(1), c.Argument(2).String())
+		e.postTo(handle(c, 0), c.Argument(1), c.Argument(2).String(), e.transferOf(c.Argument(3), c.Argument(4)))
+		return sobek.Undefined()
+	})
+	host.Set("blobHook", func(c sobek.FunctionCall) sobek.Value {
+		e.blobTextFn = c.Argument(0)
 		return sobek.Undefined()
 	})
 	host.Set("winNavigate", func(c sobek.FunctionCall) sobek.Value {
@@ -193,16 +198,12 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 // postTo sends a message to window x (postMessage): cloned into x's
 // runtime now, delivered there as a task, if x's document is still of
 // targetOrigin.
-func (e *scriptEnv) postTo(x *Zero, data sobek.Value, targetOrigin string) {
-	if x == nil {
-		return
-	}
-	xe := x.scriptsOn()
-	if xe == nil {
-		return
-	}
+func (e *scriptEnv) postTo(x *Zero, data sobek.Value, targetOrigin string, t *transfer) {
+	// The target origin is checked before anything's sent (a bad one
+	// throws even when the window's gone).
+	want := ""
 	if targetOrigin != "*" {
-		want := e.z.docOrigin() // "/": the sender's own
+		want = e.z.docOrigin() // "/": the sender's own
 		if targetOrigin != "/" {
 			u, err := url.Parse(targetOrigin)
 			if err != nil || u.Scheme == "" || u.Host == "" {
@@ -210,38 +211,71 @@ func (e *scriptEnv) postTo(x *Zero, data sobek.Value, targetOrigin string) {
 			}
 			want = origin(u)
 		}
-		if want != x.docOrigin() {
-			if e.trace {
-				e.log("trace", "a message for "+want+" not delivered to "+x.docOrigin())
-			}
-			return
-		}
 	}
-	copy, err := e.vm.StructuredCloneTo(xe.vm, data, e.crossCloneHost)
+	var xe *scriptEnv
+	if x != nil {
+		xe = x.scriptsOn()
+	}
+	if xe == nil || want != "" && want != x.docOrigin() {
+		if xe != nil && e.trace {
+			e.log("trace", "a message for "+want+" not delivered to "+x.docOrigin())
+		}
+		for _, p := range t.order { // the ports it carried are lost with it
+			e.closePort(p)
+		}
+		return
+	}
+	copy, ports, err := e.cloneFor(xe, data, t)
 	if err != nil {
 		panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'Window': "+err.Error()))
 	}
 	from, src := e.z.docOrigin(), e.z.winHandle()
 	xe.post(func() {
 		if xe.winMessageFn != nil {
-			xe.call(xe.winMessageFn, sobek.Undefined(), copy, xe.vm.ToValue(from), xe.vm.ToValue(src))
+			xe.call(xe.winMessageFn, sobek.Undefined(), copy, xe.vm.ToValue(from), xe.vm.ToValue(src), ports)
 		}
 	})
 }
 
-// crossCloneHost is cloneHost for a copy made in another runtime:
-// platform objects can't go yet.
-func (e *scriptEnv) crossCloneHost(o *sobek.Object) (sobek.Value, bool, error) {
+// crossCloneHost is cloneHost for a copy made in dst's runtime: Blobs
+// and Files are made again there; nodes can't go.
+func (e *scriptEnv) crossCloneHost(dst *scriptEnv, o *sobek.Object) (sobek.Value, bool, error) {
 	if e.nodeOf(o) != nil {
 		return nil, false, &sobek.CloneError{What: "A DOM node"}
 	}
-	if blob, _ := e.vm.Get("Blob").(*sobek.Object); blob != nil && e.vm.InstanceOf(o, blob) {
-		return nil, false, &sobek.CloneError{What: "A Blob, to another window,"}
+	blob, _ := e.vm.Get("Blob").(*sobek.Object)
+	if blob == nil || !e.vm.InstanceOf(o, blob) {
+		return nil, false, nil
 	}
-	if port, _ := e.vm.Get("MessagePort").(*sobek.Object); port != nil && e.vm.InstanceOf(o, port) {
-		return nil, false, &sobek.CloneError{What: "A MessagePort, to another window,"}
+	if e.blobTextFn == nil {
+		return nil, false, &sobek.CloneError{What: "A Blob"}
 	}
-	return nil, false, nil
+	text := e.call(e.blobTextFn, sobek.Undefined(), o)
+	dv := dst.vm
+	opts := dv.NewObject()
+	opts.Set("type", o.Get("type").String())
+	parts := dv.NewArray(text.String())
+	if file, _ := e.vm.Get("File").(*sobek.Object); file != nil && e.vm.InstanceOf(o, file) {
+		dfile, _ := dv.Get("File").(*sobek.Object)
+		if dfile == nil {
+			return nil, false, &sobek.CloneError{What: "A File"}
+		}
+		opts.Set("lastModified", o.Get("lastModified").ToInteger())
+		f, err := dv.New(dfile, parts, dv.ToValue(o.Get("name").String()), opts)
+		if err != nil {
+			return nil, false, err
+		}
+		return f, true, nil
+	}
+	dblob, _ := dv.Get("Blob").(*sobek.Object)
+	if dblob == nil {
+		return nil, false, &sobek.CloneError{What: "A Blob"}
+	}
+	b, err := dv.New(dblob, parts, opts)
+	if err != nil {
+		return nil, false, err
+	}
+	return b, true, nil
 }
 
 // mayNavigate says whether z's page may navigate window x: itself and

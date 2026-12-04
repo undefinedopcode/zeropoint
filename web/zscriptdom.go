@@ -903,6 +903,31 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	reflectBool(html, "readOnly", "readonly")
 	reflectBool(html, "noValidate", "novalidate")
 	reflectBool(html, "formNoValidate", "formnovalidate")
+	// An iframe's own (on its interface's prototype).
+	if ifr := e.protos["HTMLIFrameElement"]; ifr != nil {
+		for _, a := range []string{"srcdoc", "allow", "frameBorder", "scrolling", "marginHeight", "marginWidth"} {
+			reflect(ifr, a, strings.ToLower(a))
+		}
+		reflectBool(ifr, "allowFullscreen", "allowfullscreen")
+		e.acc(ifr, "loading", func(n *dom.Node) any {
+			if strings.EqualFold(n.Attr("loading"), "lazy") {
+				return "lazy"
+			}
+			return "eager"
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr("loading", v.String()) })
+		e.acc(ifr, "longDesc", func(n *dom.Node) any {
+			if v := n.Attr("longdesc"); v != "" {
+				return e.resolve(v)
+			}
+			return ""
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr("longdesc", v.String()) })
+		e.acc(ifr, "sandbox", func(n *dom.Node) any {
+			o := vm.CreateObject(e.protos["DOMTokenList:sandbox"])
+			o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			return o
+		}, func(n *dom.Node, v sobek.Value) { n.SetAttr("sandbox", v.String()) })
+		e.method(ifr, "getSVGDocument", func(*dom.Node, sobek.FunctionCall) any { return nil })
+	}
 	reflectBool(html, "defaultChecked", "checked")
 	reflectBool(html, "defaultSelected", "selected")
 	for _, a := range []string{"href", "src", "cite", "poster", "data", "formAction"} {
@@ -1123,7 +1148,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 func (e *scriptEnv) setupTokenList() {
 	e.tokenList(e.ctor("DOMTokenList", nil), "class")
 	// part and relList: DOMTokenLists over other attributes.
-	for _, a := range []string{"part", "rel"} {
+	for _, a := range []string{"part", "rel", "sandbox"} {
 		e.protos["DOMTokenList:"+a] = e.vm.CreateObject(e.protos["DOMTokenList"])
 		e.tokenList(e.protos["DOMTokenList:"+a], a)
 	}

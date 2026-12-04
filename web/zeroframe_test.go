@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -325,5 +326,84 @@ addEventListener("message", e => { if (e.data.n === 1) parent.frames[0].postMess
 	}
 	if got := eval(t, b, `got.join()`); got != "https://c.com:c:true" {
 		t.Errorf("b got %q", got)
+	}
+}
+
+// Messages between windows to standard: ports in transfer lists (to a
+// frame and back, with what was queued at them), buffers transferred,
+// Blobs, a targetOrigin with a path, BroadcastChannel across windows of
+// an origin, close, and the DataCloneErrors.
+func TestFramePortsAndChannels(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>
+var log = [], ch = new MessageChannel(), buf = new ArrayBuffer(8), back;
+ch.port1.postMessage("queued before the move");
+ch.port1.onmessage = function (e) {
+  if (e.ports.length) {
+    back = e.ports[0];
+    back.onmessage = function (e) { log.push("back:" + e.data); };
+    back.postMessage("ping");
+  } else if (e.data instanceof Blob) {
+    log.push("blob:" + e.data.type + ":" + e.data.size);
+    e.data.text().then(function (s) { log.push("text:" + s); });
+  } else log.push("port1:" + e.data);
+};
+var bc = new BroadcastChannel("news");
+bc.onmessage = function (e) { log.push("bc:" + e.data + ":" + e.origin); };
+var errs = [];
+try { ch.port1.postMessage(1, [ch.port1]); } catch (e) { errs.push(e.name); }
+try { new MessageChannel().port1.postMessage(new MessageChannel().port2); } catch (e) { errs.push(e.name); }
+try { new MessagePort(); } catch (e) { errs.push(e.name); }
+try { postMessage(1, "*", [{}]); } catch (e) { errs.push(e.name); }
+function go() {
+  var f = document.getElementById("b").contentWindow;
+  f.postMessage({buf: buf}, "https://b.com/any/path?q", [ch.port2, buf]);
+  log.push("detached:" + buf.detached + ":" + ch.port2.onmessage);
+}
+</script><iframe id=b src="https://b.com/" onload="go()"></iframe><iframe id=same src="/inner"></iframe>`,
+		"https://a.com/inner": `<!doctype html><script>new BroadcastChannel("news").postMessage("from inner");</script>`,
+		"https://b.com/": `<!doctype html><script>
+var got = [];
+addEventListener("message", function (e) {
+  var p = e.ports[0];
+  got.push(e.origin + ":" + e.data.buf.byteLength + ":" + e.ports.length + ":" + (e.ports[0] instanceof MessagePort));
+  p.onmessage = function (m) { got.push("p:" + m.data); };
+  var c = new MessageChannel();
+  c.port1.onmessage = function (m) { c.port1.postMessage("pong:" + m.data); };
+  p.postMessage("hi", [c.port2]);
+  p.postMessage(new Blob(["héllo"], {type: "text/plain"}));
+  p.addEventListener("close", function () { got.push("closed"); });
+});</script>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if got := eval(t, z, `errs.join()`); got != "DataCloneError,DataCloneError,TypeError,DataCloneError" {
+		t.Errorf("errors: %s", got)
+	}
+	b := z.namedFrame("", false)
+	for _, f := range z.childFrames() {
+		if f.el.ID() == "b" {
+			b = f.child
+		}
+	}
+	if b == nil {
+		t.Fatal("no frame b")
+	}
+	if got := eval(t, b, `got.join(" ")`); got != "https://a.com:8:1:true p:queued before the move" {
+		t.Errorf("b got %q", got)
+	}
+	want := map[string]bool{"detached:true:null": true, "back:pong:ping": true,
+		"blob:text/plain:6": true, "text:héllo": true, "bc:from inner:https://a.com": true}
+	got := eval(t, z, `log.join("|")`)
+	for _, l := range strings.Split(got, "|") {
+		delete(want, l)
+	}
+	if len(want) > 0 {
+		t.Errorf("a's log %q lacks %v", got, want)
+	}
+	// Closing a's end: b's hears close.
+	eval(t, z, `ch.port1.close()`)
+	z.Settle(testText, 800, 600, time.Second)
+	if got := eval(t, b, `got[got.length-1]`); got != "closed" {
+		t.Errorf("after close: %q", got)
 	}
 }

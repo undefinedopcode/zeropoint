@@ -124,6 +124,10 @@ type scriptEnv struct {
 	milestones map[string]float64
 	// textSels are text controls' selections as scripts set them.
 	textSels map[*dom.Node]*textSel
+	// The prelude's hooks for ports (a message for one, a new one, the
+	// messages waiting at one, one's other end closed), broadcast
+	// channels' messages, and a Blob's contents.
+	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobTextFn sobek.Value
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
@@ -234,6 +238,7 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 
 // close stops the scripting: timers, network, the queue.
 func (e *scriptEnv) close() {
+	e.dropMessaging()
 	e.mu.Lock()
 	e.closed = true
 	e.queue = nil

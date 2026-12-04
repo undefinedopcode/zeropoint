@@ -234,8 +234,11 @@ console evaluates in.
    Done: zeropoint `web/zscriptframe.go` (window handles, proxies,
    messages), `web/zeroframeok.go` (X-Frame-Options, `frame-ancestors`),
    frame controls in `web/zeroframe.go`, and sobek's `StructuredCloneTo`.
-   Not yet: MessagePorts and Blobs in messages to another window (they
-   throw DataCloneError); a frame's own context menu.
+   Since: MessagePorts are the engine's (`web/zscriptports.go`) and go
+   between windows in transfer lists, with the messages waiting at them;
+   ArrayBuffers in transfer lists are detached; Blobs and Files go to
+   other windows; BroadcastChannel reaches every window of its origin;
+   ports hear `close`. Not yet: a frame's own context menu.
    Test: a page and two cross-origin frames passing messages through the
    parent, as reCAPTCHA's anchor and challenge frames do
    (`TestFrameSiblings`). Then, by hand, Google's sorry page in PJ.
