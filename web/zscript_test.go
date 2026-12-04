@@ -825,8 +825,11 @@ func TestScriptRestyleMeasuredReachesPage(t *testing.T) {
 <div id=w style="position:fixed;left:0;top:0;transform:translate(0px,-200%)"><div style="height:135px">Light</div></div>`), "https://e.com/")
 	w := z.cur.dom.ByID("w")
 	for _, to := range [][2]float32{{500, 45}, {300, 10}} {
+		// Restyled twice before the frame, as Radix does (the transform,
+		// then its variables).
 		got := eval(t, z, fmt.Sprintf(`var w = document.getElementById("w"); w.style.transform = "translate(%vpx, %vpx)";
-			var r = w.getBoundingClientRect(); r.left + "," + r.top`, to[0], to[1]))
+			w.getBoundingClientRect(); w.style.setProperty("--avail", "%vpx");
+			var r = w.getBoundingClientRect(); r.left + "," + r.top`, to[0], to[1], to[0]))
 		if want := fmt.Sprintf("%v,%v", to[0], to[1]); got != want {
 			t.Errorf("measured %s, want %s", got, want)
 		}

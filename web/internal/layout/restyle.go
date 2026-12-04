@@ -42,9 +42,17 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	var walk func(b *Box, d []Deco, parentSwapped bool)
 	walk = func(b *Box, d []Deco, parentSwapped bool) {
 		swapped := false
-		if s, ok := swap[boxKey(b)]; ok {
+		// An element restyled more than once since the layout has a
+		// chain of changes: its box takes the last.
+		for k, i := boxKey(b), 0; i <= len(changes); i++ {
+			s, ok := swap[k]
+			if !ok || s == k.s {
+				break
+			}
 			b.Style, swapped = s, true
-		} else if parentSwapped && b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Parent != nil && b.Style != nil {
+			k.s = s
+		}
+		if !swapped && parentSwapped && b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Parent != nil && b.Style != nil {
 			// An anonymous wrapper inherits from its parent.
 			ns := *b.Style
 			ns.Inherited = b.Parent.Style.Inherited
