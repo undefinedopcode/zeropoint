@@ -321,10 +321,16 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			ln.X += left
 			ln.Y += top
 		}
-		if len(b.Lines) > 0 {
-			b.Baseline = b.Lines[0].Y + b.Lines[0].Baseline
-			last := b.Lines[len(b.Lines)-1]
-			b.LastBaseline = last.Y + last.Baseline
+		// The baselines are of lines with something on them: one with
+		// only floats isn't a line box (an inline-block holding only a
+		// float sits on its bottom edge, as Google's apps button does).
+		for _, ln := range b.Lines {
+			if !ln.Empty {
+				if b.Baseline < 0 {
+					b.Baseline = ln.Y + ln.Baseline
+				}
+				b.LastBaseline = ln.Y + ln.Baseline
+			}
 		}
 		empty := contentH == 0 && !anyLine(b)
 		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
@@ -352,6 +358,13 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		}
 	}
 	b.H = contentH + vt
+	// A button's content is in its middle when the button is taller
+	// (Google's search button: a 24px icon in a 50px button).
+	if b.Node != nil && b.Node.Is(atom.Button) && b.Replaced == nil && !isFlex(b) && !isGrid(b) && !isTable(b) {
+		if d := contentH - (contentBottom(b) - b.B[0] - b.P[0]); d > 0.5 {
+			shiftContent(b, d/2)
+		}
+	}
 	if b.selfCollapse && b.H > 0 {
 		b.selfCollapse = false
 		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])

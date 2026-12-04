@@ -544,3 +544,38 @@ func TestGridItemPercentWidth(t *testing.T) {
 		}
 	}
 }
+
+// A button's content is in its middle when the button is taller than it,
+// as in browsers; a div's stays at its top.
+func TestButtonCentresContent(t *testing.T) {
+	p, doc := lay(t, `<button id=b style="display:block;height:50px;width:44px;padding:0;border:0"><div id=i style="height:24px;width:24px;margin:auto"></div></button>
+<button id=t style="height:60px;padding:0;border:0;font-size:10px;line-height:20px">text</button>
+<div id=d style="height:50px"><div id=j style="height:24px"></div></div>`, 1024)
+	b, i := boxOf(t, p, doc, "b"), boxOf(t, p, doc, "i")
+	if y := i.Y - b.Y; abs32(y-13) > 0.01 {
+		t.Errorf("icon %v from the button's top, want 13", y)
+	}
+	tb := boxOf(t, p, doc, "t")
+	if len(tb.Lines) == 0 || abs32(tb.Lines[0].Y-tb.Y-20) > 0.01 {
+		t.Errorf("text line %v from the button's top, want 20", tb.Lines[0].Y-tb.Y)
+	}
+	if d, j := boxOf(t, p, doc, "d"), boxOf(t, p, doc, "j"); j.Y != d.Y {
+		t.Errorf("a div's content moved: %v", j.Y-d.Y)
+	}
+}
+
+// An inline-block holding only a float has no line box, so it sits on
+// its bottom edge: a line with only the float on it gave it a baseline
+// (Google's apps button, its link floated, sat 9px low).
+func TestInlineBlockOfAFloatSitsOnItsBottom(t *testing.T) {
+	p, doc := lay(t, `<!doctype html><div style="font:40px sans-serif;display:flex;height:0"><div><div id=d style="display:inline-block;height:48px;padding:4px;box-sizing:border-box"><a style="display:block;float:right;padding:8px"><svg viewBox="0 0 24 24" style="width:24px;height:24px"></svg></a></div></div></div>
+<div id=p style="font:14px sans-serif"><div id=e style="display:inline-block;height:48px">x</div></div>`, 1024)
+	d := boxOf(t, p, doc, "d")
+	if y := d.Y - d.Parent.Parent.Y; abs32(y) > 0.01 {
+		t.Errorf("the inline-block is %v below its line's top, want 0", y)
+	}
+	// With text it sits on the text's baseline, as before.
+	if e := boxOf(t, p, doc, "e"); e.LastBaseline < 0 || e.LastBaseline > 20 {
+		t.Errorf("an inline-block with text: baseline %v", e.LastBaseline)
+	}
+}
