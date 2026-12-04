@@ -232,6 +232,14 @@ func (e *El) ScrollAxes(x, y bool) *El {
 	return e
 }
 
+// FollowEnd keeps a Scroll at the end of its content as the content
+// grows, while it's there (a log, a console): scrolled up, it stays put
+// until scrolled back down.
+func (e *El) FollowEnd() *El {
+	e.followEnd = true
+	return e
+}
+
 // EdgeFade fades a Scroll's content out over px at each edge with more
 // content beyond it, into c (the background behind the Scroll), so the
 // cut-off reads as "more this way". The fade grows in over the first px

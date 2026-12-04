@@ -80,6 +80,9 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		z.js.fire(windowKey{}, newEvent("pagehide", false, false))
 		z.closeScripts()
 	}
+	if z.host == nil && d.url != nil {
+		z.addConsole(ConsoleEntry{Level: "nav", Text: "Navigated to " + d.url.String()})
+	}
 	if scriptable(d) {
 		// The time origin is the navigation's start, as a browser's is.
 		z.scriptStart = time.Now()

@@ -1,0 +1,299 @@
+package web
+
+// Devtools for a web view: a console that opens from the right of the
+// page (the page's view narrows to make room), with the page's lines as
+// they come (its frames' too), filters by level and text, and a prompt
+// that runs JavaScript in the page. The app keeps a DevTools, passes it
+// events, and lays the page out with View.
+
+import (
+	"regexp"
+	"strings"
+	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
+)
+
+// DevTools is a web view's devtools: open or not, and the console's
+// state. The app keeps one per view.
+type DevTools struct {
+	ID    string // its elements' IDs start with it
+	Open  bool
+	Ratio float32 // the page's share of the width while open
+	// Shown are the kinds of line shown, by DevToolsKinds' keys (all, at
+	// first).
+	Shown  map[string]bool
+	Filter zp.FilterState
+	// Copy, if the app sets it, puts text on the clipboard (the Copy
+	// button copies the lines shown).
+	Copy func(text string)
+
+	prompt   string
+	history  []string
+	histAt   int
+	focusIn  bool // the prompt has the focus
+	cleared  uint64
+	focusReq bool
+}
+
+// DevToolsKinds are the console's kinds of line, and the levels in each.
+var DevToolsKinds = []struct{ Key, Label, Levels string }{
+	{"errors", "Errors", "error"},
+	{"warnings", "Warnings", "warn"},
+	{"info", "Info", "log info debug alert confirm prompt"},
+	{"network", "Network", "net"},
+	{"trace", "Trace", "trace"},
+}
+
+// NewDevTools is a closed DevTools whose elements' IDs start with id.
+func NewDevTools(id string) *DevTools {
+	d := &DevTools{ID: id, Ratio: 0.62, Shown: map[string]bool{}}
+	d.Filter.ID = id + ".filter"
+	for _, k := range DevToolsKinds {
+		d.Shown[k.Key] = k.Key != "trace"
+	}
+	return d
+}
+
+// Toggle opens or closes it (opening puts the focus in the prompt).
+func (d *DevTools) Toggle() {
+	d.Open = !d.Open
+	d.focusReq = d.Open
+}
+
+// KeyF12 is F12, devtools' usual key (with Ctrl+Shift+I). Apps bind
+// the toggle themselves, in their own shortcuts.
+const KeyF12 = zp.Key(0xffc9)
+
+// Event updates d from an event, running the prompt in z's page; it
+// reports whether the event was devtools'. It needs the FocusMoved
+// events too (Up and Down in the prompt go through what was run).
+func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
+	id := d.ID
+	if d.Filter.Event(ev) {
+		return true
+	}
+	switch e := ev.(type) {
+	case zp.KeyPress:
+		if !d.Open || !d.focusIn || e.Mods != 0 {
+			return false
+		}
+		switch e.Key {
+		case zp.KeyUp:
+			if d.histAt > 0 {
+				d.histAt--
+				d.prompt = d.history[d.histAt]
+			}
+			return true
+		case zp.KeyDown:
+			if d.histAt < len(d.history) {
+				d.histAt++
+				d.prompt = ""
+				if d.histAt < len(d.history) {
+					d.prompt = d.history[d.histAt]
+				}
+			}
+			return true
+		case zp.KeyEscape:
+			d.Open = false
+			return true
+		}
+	case zp.FocusMoved:
+		d.focusIn = e.ID == id+".prompt"
+	case zp.TextChanged:
+		if e.ID == id+".prompt" {
+			d.prompt = e.Text
+			return true
+		}
+	case zp.Submit:
+		if e.ID != id+".prompt" {
+			return false
+		}
+		src := strings.TrimSpace(e.Text)
+		d.prompt = ""
+		if src == "" {
+			return true
+		}
+		if n := len(d.history); n == 0 || d.history[n-1] != src {
+			d.history = append(d.history, src)
+			if len(d.history) > 100 {
+				d.history = d.history[1:]
+			}
+		}
+		d.histAt = len(d.history)
+		if z != nil {
+			z.ConsoleEval(src)
+		}
+		return true
+	case zp.SplitChanged:
+		if e.ID == id+".split" {
+			d.Ratio = e.Ratio
+			return true
+		}
+	case zp.Toggled:
+		if k, ok := strings.CutPrefix(e.ID, id+".kind."); ok {
+			d.Shown[k] = e.On
+			return true
+		}
+	case zp.Click:
+		switch e.ID {
+		case id + ".clear":
+			if z != nil {
+				d.cleared = z.ConsoleSeq()
+			}
+			return true
+		case id + ".copy":
+			if d.Copy != nil && z != nil {
+				d.Copy(d.text(z))
+			}
+			return true
+		case id + ".close":
+			d.Open = false
+			return true
+		}
+	}
+	return false
+}
+
+// lines are the console's lines shown: after the last clear, of the
+// kinds shown, matching the filter.
+func (d *DevTools) lines(z *Zero) []ConsoleEntry {
+	if z == nil {
+		return nil
+	}
+	shown := map[string]bool{"nav": true, "input": true, "result": true}
+	for _, k := range DevToolsKinds {
+		if d.Shown[k.Key] {
+			for _, lv := range strings.Fields(k.Levels) {
+				shown[lv] = true
+			}
+		}
+	}
+	var out []ConsoleEntry
+	for _, l := range z.ConsoleSince(d.cleared) {
+		if !shown[l.Level] {
+			continue
+		}
+		if d.Filter.Active() && !d.Filter.Matches(l.Text, l.Source, l.Frame) {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// text is the lines shown, as plain text (for Copy).
+func (d *DevTools) text(z *Zero) string {
+	var sb strings.Builder
+	for _, l := range d.lines(z) {
+		sb.WriteString(l.Time.Format("15:04:05.000") + " " + l.Level + " " + l.Text)
+		if l.Source != "" {
+			sb.WriteString("  (" + l.Source + ")")
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// devtoolsShown is how many lines the console draws at most (the last).
+const devtoolsShown = 400
+
+// View is page with the devtools beside it, if they're open: the panel
+// on the right, resizable by the divider between them.
+func (d *DevTools) View(t *zp.Theme, z *Zero, page *zp.El) *zp.El {
+	if !d.Open {
+		return page
+	}
+	return zp.Split(t, d.ID+".split", false, d.Ratio, page, d.Panel(t, z)).Grow(1)
+}
+
+// Panel is the devtools panel alone (for apps that place it themselves).
+func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
+	id := d.ID
+	bar := zp.Row(zp.Text("Console").Bold().Shrink(0)).Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0).Wrap()
+	for _, k := range DevToolsKinds {
+		bar.Kids(zp.Chip(t, zp.ChipSpec{ID: id + ".kind." + k.Key, Label: k.Label, Toggle: true, On: d.Shown[k.Key]}).ID(id + ".kind." + k.Key))
+	}
+	bar.Kids(zp.FilterField(t, &d.Filter, "Filter"), zp.Spacer(),
+		zp.Button(t, id+".clear", "Clear").Tooltip("Clear the console"))
+	if d.Copy != nil {
+		bar.Kids(zp.IconButton(t, id+".copy", zp.IconCopy).Tooltip("Copy the lines shown"))
+	}
+	bar.Kids(zp.IconButton(t, id+".close", zp.IconClose).Tooltip("Close devtools (F12)"))
+
+	ls := d.lines(z)
+	if len(ls) > devtoolsShown {
+		ls = ls[len(ls)-devtoolsShown:]
+	}
+	rows := make([]*zp.El, 0, len(ls)+1)
+	for _, l := range ls {
+		rows = append(rows, consoleRow(t, l))
+	}
+	if len(ls) == 0 {
+		rows = append(rows, zp.Text("Nothing logged.").Fg(t.TextDim).Padding(8))
+	}
+	list := zp.Scroll(rows...).FollowEnd().Grow(1).SelectableText().ID(id + ".lines")
+
+	field := zp.TextInput(t, id+".prompt", d.prompt).Placeholder("Run JavaScript in the page").Mono().Grow(1)
+	if d.focusReq {
+		field.AutoFocus()
+		d.focusReq = false
+	}
+	prompt := zp.Row(zp.Text("›").Fg(t.Accent).Bold().Mono().Shrink(0), field).
+		Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0).Border(1, t.Border)
+	return zp.Col(bar, list, prompt).Bg(t.Window).MinW(zp.Px(0)).ID(id + ".panel")
+}
+
+// Console line colours: warnings' (the theme has no such colour).
+var (
+	devWarnFg = zp.Hex("#e0b050")
+	devWarnBg = zp.Hex("#e0b050").WithAlpha(0.10)
+)
+
+// consoleRow is one console line.
+func consoleRow(t *zp.Theme, l ConsoleEntry) *zp.El {
+	fg, bg, mark := t.Text, zp.Color{}, " "
+	switch l.Level {
+	case "error":
+		fg, bg, mark = t.Danger, t.Danger.WithAlpha(0.10), "✕"
+	case "warn":
+		fg, bg, mark = devWarnFg, devWarnBg, "⚠"
+	case "net", "debug", "trace":
+		fg = t.TextDim
+	case "input":
+		fg, mark = t.Accent, "›"
+	case "result":
+		fg, mark = t.TextDim, "←"
+	case "nav":
+		return zp.Row(zp.Text(l.Text).Fg(t.TextDim).Size(t.FontSize-2).Ellipsis()).
+			Padding(3, 8).Border(1, t.Border).Shrink(0)
+	}
+	text := tidyStack(l.Text)
+	if l.Frame != "" {
+		text = "[" + shortSource(l.Frame) + "] " + text
+	}
+	row := zp.Row(
+		zp.Text(mark).Fg(fg).Mono().Shrink(0).W(zp.Px(12)),
+		zp.Text(text).Fg(fg).Mono().Wrap().Grow(1).MinW(zp.Px(0)),
+	).Gap(6).Padding(2, 8).Shrink(0)
+	if l.Source != "" {
+		src := zp.Text(l.Source).Fg(t.TextDim).Size(t.FontSize - 2).Shrink(0).NoWrap()
+		if l.SourceURL != "" {
+			src.Tooltip(l.SourceURL)
+		}
+		row.Kids(src)
+	}
+	if bg.A > 0 {
+		row.Bg(bg)
+	}
+	return row.Tooltip(l.Time.Format(time.TimeOnly))
+}
+
+// stackPC is the program counter sobek puts after a stack frame's place.
+var stackPC = regexp.MustCompile(`(:\d+:\d+)\(\d+\)`)
+
+// tidyStack is a line's text without trailing blank lines, and its stack
+// frames without sobek's program counters ("app.js:3:9(12)").
+func tidyStack(s string) string {
+	return strings.TrimRight(stackPC.ReplaceAllString(s, "$1"), " \n\t")
+}

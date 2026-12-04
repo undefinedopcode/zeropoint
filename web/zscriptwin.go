@@ -1218,19 +1218,82 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 
 	// Console.
 	con := vm.NewObject()
+	// say logs a console call's arguments at level: the log file's line
+	// as ever (values as JSON), the console's with values summarised.
+	group := 0
+	say := func(lv string, args []sobek.Value) {
+		parts := make([]string, len(args))
+		texts := make([]string, len(args))
+		for i, a := range args {
+			parts[i] = consoleString(a)
+			if s, ok := a.Export().(string); ok {
+				texts[i] = s
+			} else {
+				texts[i] = e.inspect(a, 0, true)
+			}
+		}
+		short, full := e.callerSource()
+		text := strings.Repeat("  ", group) + strings.Join(texts, " ")
+		e.logEntry(lv, strings.Join(parts, " "), ConsoleEntry{Text: text, Source: short, SourceURL: full})
+	}
 	for _, lv := range []string{"log", "info", "warn", "error", "debug", "trace"} {
 		lv := lv
 		con.Set(lv, func(c sobek.FunctionCall) sobek.Value {
-			parts := make([]string, len(c.Arguments))
-			for i, a := range c.Arguments {
-				parts[i] = consoleString(a)
-			}
-			e.log(lv, strings.Join(parts, " "))
+			say(lv, c.Arguments)
 			return sobek.Undefined()
 		})
 	}
-	for _, k := range []string{"group", "groupCollapsed", "groupEnd", "time", "timeEnd", "count", "assert", "table", "dir"} {
-		con.Set(k, func() {})
+	con.Set("dir", func(c sobek.FunctionCall) sobek.Value {
+		say("log", c.Arguments[:min(1, len(c.Arguments))])
+		return sobek.Undefined()
+	})
+	con.Set("table", func(c sobek.FunctionCall) sobek.Value {
+		say("log", c.Arguments[:min(1, len(c.Arguments))])
+		return sobek.Undefined()
+	})
+	con.Set("assert", func(c sobek.FunctionCall) sobek.Value {
+		if !c.Argument(0).ToBoolean() {
+			say("error", append([]sobek.Value{vm.ToValue("Assertion failed:")}, rest(c, 1)...))
+		}
+		return sobek.Undefined()
+	})
+	for _, k := range []string{"group", "groupCollapsed"} {
+		con.Set(k, func(c sobek.FunctionCall) sobek.Value {
+			if len(c.Arguments) > 0 {
+				say("log", c.Arguments)
+			}
+			group = min(group+1, 8)
+			return sobek.Undefined()
+		})
+	}
+	con.Set("groupEnd", func() { group = max(group-1, 0) })
+	counts, timers := map[string]int{}, map[string]float64{}
+	label := func(c sobek.FunctionCall) string {
+		if sobek.IsUndefined(c.Argument(0)) {
+			return "default"
+		}
+		return c.Argument(0).String()
+	}
+	con.Set("count", func(c sobek.FunctionCall) sobek.Value {
+		l := label(c)
+		counts[l]++
+		say("info", []sobek.Value{vm.ToValue(l + ": " + strconv.Itoa(counts[l]))})
+		return sobek.Undefined()
+	})
+	con.Set("countReset", func(c sobek.FunctionCall) sobek.Value { delete(counts, label(c)); return sobek.Undefined() })
+	con.Set("time", func(c sobek.FunctionCall) sobek.Value { timers[label(c)] = e.now(); return sobek.Undefined() })
+	for _, k := range []string{"timeEnd", "timeLog"} {
+		end := k == "timeEnd"
+		con.Set(k, func(c sobek.FunctionCall) sobek.Value {
+			l := label(c)
+			if t0, ok := timers[l]; ok {
+				say("info", []sobek.Value{vm.ToValue(l + ": " + strconv.FormatFloat(e.now()-t0, 'f', 3, 64) + " ms")})
+				if end {
+					delete(timers, l)
+				}
+			}
+			return sobek.Undefined()
+		})
 	}
 	g.Set("console", con)
 

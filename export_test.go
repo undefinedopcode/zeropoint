@@ -70,3 +70,10 @@ func (x *Harness) KeyMods(k Key, text string, mods Mods) {
 	x.h.w.handle(platform.KeyEvent{Keysym: uint32(k)})
 	x.h.frame()
 }
+
+// Show puts root in the window in place of what it showed (an app's
+// view, built again from its state), and paints.
+func (x *Harness) Show(root *El) { x.h.show(root) }
+
+// TypeText types s, a key at a time.
+func (x *Harness) TypeText(s string) { x.h.typeText(s) }

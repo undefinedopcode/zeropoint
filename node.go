@@ -1044,9 +1044,16 @@ func (n *node) measureScroll(r render.Rect, sc float32) {
 		w = max(w, kl.X+kl.W+k.style.Margin.Right*sc)
 		h = max(h, kl.Y+kl.H+k.style.Margin.Bottom*sc)
 	}
+	oldEnd := max(0, n.contentH-n.viewH)
+	atEnd := n.sy.to >= oldEnd-1
 	n.contentW = w + (s.Padding.Right+s.BorderWidth)*sc
 	n.contentH = h + (s.Padding.Bottom+s.BorderWidth)*sc
 	n.viewW, n.viewH = r.W, r.H
+	if n.el.followEnd && n.el.scrollY && atEnd {
+		if end := max(0, n.contentH-n.viewH); end != n.sy.to {
+			n.sy.jump(end)
+		}
+	}
 	// An axis that doesn't scroll clips whatever overflows it.
 	if !n.el.scrollX {
 		n.contentW = n.viewW

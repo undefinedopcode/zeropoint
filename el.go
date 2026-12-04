@@ -143,6 +143,7 @@ type El struct {
 	submitAs       [2]string // Enter (and Shift+Enter) in a field: Click these
 	scrollX        bool      // Scroll: which ways it scrolls
 	scrollY        bool
+	followEnd      bool    // FollowEnd: kept at the end as content grows
 	reorder        bool    // Reorderable
 	color          Color   // ColorPicker's value; a swatch's
 	swatches       []Color // ColorPicker

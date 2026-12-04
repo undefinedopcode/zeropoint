@@ -33,6 +33,7 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	con     consoleBuf // the console's lines (zconsole.go)
 	fetch   Fetcher
 	dark    bool
 	theme   *layout.Theme

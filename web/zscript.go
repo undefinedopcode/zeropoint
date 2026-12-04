@@ -338,6 +338,24 @@ func (e *scriptEnv) guard(what string, f func() error) {
 // module's top level gets longer than a callback (big bundles take a
 // while, once).
 func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
+	if err := e.guardErr(limit, f); err != nil {
+		e.errors++
+		msg := err.Error()
+		en := ConsoleEntry{Source: what}
+		if ex, ok := err.(*sobek.Exception); ok {
+			msg = ex.String()
+			if short, full := frameSource(ex.Stack()); short != "" {
+				en.Source, en.SourceURL = short, full
+			}
+		}
+		en.Text = "Uncaught " + msg
+		e.logEntry("error", what+": "+msg, en)
+	}
+}
+
+// guardErr runs f with a time limit, and gives what it threw (the
+// console's own evaluation reports that itself).
+func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	var mu sync.Mutex
 	done, fired := false, false
 	var t *time.Timer
@@ -368,14 +386,7 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 	if err == nil && stopped {
 		err = fmt.Errorf("the script ran too long (stopped after %v)", limit)
 	}
-	if err != nil {
-		e.errors++
-		msg := err.Error()
-		if ex, ok := err.(*sobek.Exception); ok {
-			msg = ex.String()
-		}
-		e.log("error", what+": "+msg)
-	}
+	return err
 }
 
 // call calls a JS function (or an object's handleEvent) safely.
@@ -411,7 +422,13 @@ func (e *scriptEnv) run(name, src string) {
 }
 
 // log records console output (and what scripts throw).
-func (e *scriptEnv) log(level, msg string) {
+func (e *scriptEnv) log(level, msg string) { e.logEntry(level, msg, ConsoleEntry{Text: msg}) }
+
+// logEntry is log, with the console's own line for it (msg is the line
+// for the log file and Console).
+func (e *scriptEnv) logEntry(level, msg string, en ConsoleEntry) {
+	en.Level = level
+	e.z.addConsole(en)
 	line := level + ": " + msg
 	if len(e.console) >= 200 {
 		e.console = e.console[1:]
