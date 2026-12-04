@@ -13,6 +13,7 @@ import (
 	"math/rand"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -1542,14 +1543,7 @@ func (r *Runtime) RunProgram(p *Program) (result Value, err error) {
 			vm.callStack = vm.callStack[:len(vm.callStack)-1]
 		}
 		if x := recover(); x != nil {
-			if ex := asUncatchableException(x); ex != nil {
-				err = ex
-				if len(vm.callStack) == 0 {
-					r.leaveAbrupt()
-				}
-			} else {
-				panic(x)
-			}
+			err = r.recovered(x)
 		}
 	}()
 	if recursive {
@@ -2627,17 +2621,41 @@ func AssertConstructor(v Value) (Constructor, bool) {
 	return nil, false
 }
 
+// EnginePanic is a Go runtime error in the engine while running script
+// (zeropoint): Stack is where.
+type EnginePanic struct {
+	Err   runtime.Error
+	Stack string
+}
+
+func (e *EnginePanic) Error() string {
+	return "engine error (a bug, not the page's): " + e.Err.Error() + "\n" + e.Stack
+}
+
+// recovered is the error for a panic out of running script: an
+// uncatchable exception, or (zeropoint) a Go runtime error, a bug in the
+// engine: the script fails, not the program. The VM has unwound to where
+// the run began (its try frame), as for an uncatchable exception. Other
+// panics go on.
+func (r *Runtime) recovered(x any) error {
+	var err error
+	if ex := asUncatchableException(x); ex != nil {
+		err = ex
+	} else if re, ok := x.(runtime.Error); ok {
+		err = &EnginePanic{Err: re, Stack: string(debug.Stack())}
+	} else {
+		panic(x)
+	}
+	if len(r.vm.callStack) == 0 {
+		r.leaveAbrupt()
+	}
+	return err
+}
+
 func (r *Runtime) runWrapped(f func()) (err error) {
 	defer func() {
 		if x := recover(); x != nil {
-			if ex := asUncatchableException(x); ex != nil {
-				err = ex
-				if len(r.vm.callStack) == 0 {
-					r.leaveAbrupt()
-				}
-			} else {
-				panic(x)
-			}
+			err = r.recovered(x)
 		}
 	}()
 	ex := r.vm.try(f)

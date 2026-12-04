@@ -1034,3 +1034,26 @@ setTimeout(again, 0);
 		t.Errorf("no reload traced:\n%s", got)
 	}
 }
+
+// A sheet's rules are of CSSOM's kinds (Google's page tests them with
+// instanceof CSSStyleRule).
+func TestScriptCSSRuleKinds(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>
+a.x, b { color: red; margin: 0 !important }
+@media (min-width: 10px) { p { color: blue } }
+@font-face { font-family: F; src: url(f.woff) }
+@keyframes spin { from { opacity: 0 } to { opacity: 1 } }
+</style><body>`), "https://e.com/")
+	got := eval(t, z, `var r = document.styleSheets[0].cssRules; [
+  r.length, r[0] instanceof CSSStyleRule, r[0] instanceof CSSRule, r[0].type, r[0].selectorText,
+  r[0].style.getPropertyValue("color"), r[0].style.getPropertyPriority("margin"), r[0].style.length,
+  r[1] instanceof CSSMediaRule, r[1] instanceof CSSGroupingRule, r[1].media.mediaText, r[1].cssRules[0].selectorText, r[1].cssRules[0].parentRule === r[1],
+  r[2] instanceof CSSFontFaceRule, r[2].style.getPropertyValue("font-family"),
+  r[3] instanceof CSSKeyframesRule, r[3].name, r[3].cssRules.length, r[3].findRule("to").style.getPropertyValue("opacity"),
+  CSSRule.STYLE_RULE, r[0].parentStyleSheet === document.styleSheets[0],
+  (function () { try { new CSSStyleRule(); return "made"; } catch (e) { return e.name; } })()].join()`)
+	want := "4,true,true,1,a.x, b,red,important,2,true,true,(min-width: 10px),p,true,true,F,true,spin,2,1,1,true,TypeError"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

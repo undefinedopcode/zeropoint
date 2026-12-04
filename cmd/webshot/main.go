@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"runtime/pprof"
+	"strings"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -26,9 +27,15 @@ var engines = map[string]func() web.Engine{
 		o := web.ZeroOptions{Dark: darkFlag, Scripts: jsFlag}
 		if jsFlag {
 			o.Console = func(level, msg string) {
-				if len(msg) > 300 {
-					msg = msg[:300] + "…"
+				// Long lines (URLs) lose their middles, keeping where in
+				// a script a stack frame is.
+				lines := strings.Split(msg, "\n")
+				for i, l := range lines {
+					if len(l) > 300 {
+						lines[i] = strings.ToValidUTF8(l[:160], "") + "…" + strings.ToValidUTF8(l[len(l)-120:], "")
+					}
 				}
+				msg = strings.Join(lines, "\n")
 				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
 			}
 		}

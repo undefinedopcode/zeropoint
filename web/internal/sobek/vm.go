@@ -3502,6 +3502,43 @@ end:
 	vm.pc++
 }
 
+// stackRef is a reference to a variable on the stack, in the frame it
+// was made in (zeropoint): where that frame is is looked up as it's
+// used. A generator or async function suspended between the two (x =
+// yield y, with a with or eval about) resumes with its frame elsewhere on
+// the stack, and an absolute index would be another frame's slot, or
+// past the stack's end.
+type stackRef struct {
+	vm  *vm
+	off int // from the frame's base (vm.sb)
+	r   ref
+	at  *stashRef // r's, to point at the frame's slot
+}
+
+func newStackRef(vm *vm, typ varType, name unistring.String, off int) ref {
+	r := newStashRef(typ, name, (*[]Value)(&vm.stack), 0)
+	sr := &stackRef{vm: vm, off: off, r: r}
+	switch r := r.(type) {
+	case *stashRef:
+		sr.at = r
+	case *stashRefLex:
+		sr.at = &r.stashRef
+	case *stashRefConst:
+		sr.at = &r.stashRef
+	}
+	return sr
+}
+
+func (r *stackRef) here() ref {
+	r.at.idx = r.vm.sb + r.off
+	return r.r
+}
+
+func (r *stackRef) get() Value                { return r.here().get() }
+func (r *stackRef) set(v Value)               { r.here().set(v) }
+func (r *stackRef) init(v Value)              { r.here().init(v) }
+func (r *stackRef) refname() unistring.String { return r.r.refname() }
+
 type resolveMixedStack struct {
 	name   unistring.String
 	idx    int
@@ -3531,7 +3568,7 @@ func (r *resolveMixedStack) exec(vm *vm) {
 		idx = vm.sb - r.idx
 	}
 
-	ref = newStashRef(r.typ, r.name, (*[]Value)(&vm.stack), idx)
+	ref = newStackRef(vm, r.typ, r.name, idx-vm.sb)
 
 end:
 	vm.refStack = append(vm.refStack, ref)
@@ -3550,7 +3587,7 @@ func (r *resolveMixedStack1) exec(vm *vm) {
 		stash = stash.outer
 	}
 
-	ref = newStashRef(r.typ, r.name, (*[]Value)(&vm.stack), vm.sb+r.idx)
+	ref = newStackRef(vm, r.typ, r.name, r.idx)
 
 end:
 	vm.refStack = append(vm.refStack, ref)

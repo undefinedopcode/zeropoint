@@ -70,7 +70,81 @@
     }
     return out.filter(function (r) { return r; });
   }
-  function CSSRule(text, sheet) { this.cssText = text; this.parentStyleSheet = sheet; var m = /^([^{]*)\{/.exec(text); if (m) this.selectorText = m[1].trim(); }
+  // Rules, of the kinds CSSOM has (scripts test them with instanceof
+  // and type): kept as their text, the parts scripts read made from it.
+  function CSSRule() { throw new TypeError("Illegal constructor"); }
+  var ruleTypes = { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6,
+    KEYFRAMES_RULE: 7, KEYFRAME_RULE: 8, MARGIN_RULE: 9, NAMESPACE_RULE: 10, COUNTER_STYLE_RULE: 11, SUPPORTS_RULE: 12, FONT_FEATURE_VALUES_RULE: 14 };
+  Object.keys(ruleTypes).forEach(function (k) { def(CSSRule, k, ruleTypes[k]); def(CSSRule.prototype, k, ruleTypes[k]); });
+  CSSRule.prototype.parentRule = null;
+  function ruleKind(name, type, base) {
+    var C = function () { throw new TypeError("Illegal constructor"); };
+    Object.defineProperty(C, "name", { value: name });
+    C.prototype = Object.create((base || CSSRule).prototype, { constructor: { value: C, writable: true, configurable: true } });
+    def(C.prototype, "type", type);
+    def(g, name, C);
+    return C;
+  }
+  var CSSStyleRule = ruleKind("CSSStyleRule", 1), CSSGroupingRule = ruleKind("CSSGroupingRule", 0),
+    CSSConditionRule = ruleKind("CSSConditionRule", 0, CSSGroupingRule),
+    CSSMediaRule = ruleKind("CSSMediaRule", 4, CSSConditionRule), CSSSupportsRule = ruleKind("CSSSupportsRule", 12, CSSConditionRule),
+    CSSImportRule = ruleKind("CSSImportRule", 3), CSSFontFaceRule = ruleKind("CSSFontFaceRule", 5), CSSPageRule = ruleKind("CSSPageRule", 6),
+    CSSKeyframesRule = ruleKind("CSSKeyframesRule", 7), CSSKeyframeRule = ruleKind("CSSKeyframeRule", 8),
+    CSSNamespaceRule = ruleKind("CSSNamespaceRule", 10), CSSLayerBlockRule = ruleKind("CSSLayerBlockRule", 0, CSSGroupingRule),
+    CSSLayerStatementRule = ruleKind("CSSLayerStatementRule", 0), CSSContainerRule = ruleKind("CSSContainerRule", 0, CSSConditionRule);
+  // ruleStyle is a rule's declarations as a CSSStyleDeclaration-like
+  // object (read only: changes to it don't restyle the page).
+  function ruleStyle(body) {
+    var st = { cssText: body.trim(), length: 0 }, names = [], vals = {};
+    body.split(";").forEach(function (d) {
+      var i = d.indexOf(":");
+      if (i < 0) return;
+      var k = d.slice(0, i).trim().toLowerCase(), v = d.slice(i + 1).trim();
+      if (!k) return;
+      if (!(k in vals)) names.push(k);
+      vals[k] = v;
+    });
+    names.forEach(function (k, i) { st[i] = k; });
+    st.length = names.length;
+    st.item = function (i) { return names[i] || ""; };
+    st.getPropertyValue = function (k) { var v = vals[String(k).toLowerCase()] || ""; return v.replace(/\s*!important$/i, ""); };
+    st.getPropertyPriority = function (k) { return /!important$/i.test(vals[String(k).toLowerCase()] || "") ? "important" : ""; };
+    st.setProperty = function () {};
+    st.removeProperty = function (k) { return st.getPropertyValue(k); };
+    return st;
+  }
+  function makeRule(text, sheet, parent) {
+    var at = /^@([-\w]+)\s*/.exec(text), open = text.indexOf("{"), r;
+    var head = (open < 0 ? text : text.slice(0, open)).trim(), body = open < 0 ? "" : text.slice(open + 1, text.lastIndexOf("}"));
+    var name = at ? at[1].toLowerCase().replace(/^-\w+-(?=keyframes$)/, "") : "";
+    var prelude = at ? head.slice(at[0].length).replace(/;$/, "").trim() : head;
+    var nested = function (rule) {
+      rule.cssRules = splitRules(body).map(function (t) { return makeRule(t, sheet, rule); });
+      rule.insertRule = function (t, i) { i = i === undefined ? 0 : Number(i); rule.cssRules.splice(i, 0, makeRule(String(t).trim(), sheet, rule)); return i; };
+      rule.deleteRule = function (i) { rule.cssRules.splice(i, 1); };
+    };
+    switch (name) {
+      case "": r = Object.create(CSSStyleRule.prototype); r.selectorText = prelude; r.style = ruleStyle(body); break;
+      case "media": r = Object.create(CSSMediaRule.prototype); r.conditionText = prelude; r.media = { mediaText: prelude, length: prelude ? prelude.split(",").length : 0 }; nested(r); break;
+      case "supports": r = Object.create(CSSSupportsRule.prototype); r.conditionText = prelude; nested(r); break;
+      case "container": r = Object.create(CSSContainerRule.prototype); r.conditionText = prelude; nested(r); break;
+      case "layer": r = Object.create(open < 0 ? CSSLayerStatementRule.prototype : CSSLayerBlockRule.prototype); r.name = prelude; if (open < 0) r.nameList = prelude.split(",").map(function (s) { return s.trim(); }); else nested(r); break;
+      case "import": r = Object.create(CSSImportRule.prototype); r.href = (/^(?:url\()?\s*["']?([^"')\s]*)/.exec(prelude) || [])[1] || ""; r.media = { mediaText: "" }; r.styleSheet = null; break;
+      case "font-face": r = Object.create(CSSFontFaceRule.prototype); r.style = ruleStyle(body); break;
+      case "page": r = Object.create(CSSPageRule.prototype); r.selectorText = prelude; r.style = ruleStyle(body); break;
+      case "keyframes":
+        r = Object.create(CSSKeyframesRule.prototype); r.name = prelude;
+        r.cssRules = splitRules(body).map(function (t) { var k = Object.create(CSSKeyframeRule.prototype), o = t.indexOf("{"); k.keyText = t.slice(0, o).trim(); k.style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}"))); k.cssText = t; k.parentStyleSheet = sheet; k.parentRule = r; return k; });
+        r.findRule = function (key) { for (var i = r.cssRules.length - 1; i >= 0; i--) if (r.cssRules[i].keyText === key) return r.cssRules[i]; return null; };
+        break;
+      case "namespace": r = Object.create(CSSNamespaceRule.prototype); r.prefix = ""; r.namespaceURI = prelude.replace(/^url\(|\)$|["']/g, ""); break;
+      default: r = Object.create(CSSRule.prototype); def(r, "type", 0);
+    }
+    r.cssText = text;
+    r.parentStyleSheet = sheet;
+    r.parentRule = parent || null;
+    return r;
+  }
   var owners = new WeakMap(); // sheet → Set of owners (document, shadow roots)
   var adoptedOf = new WeakMap(); // owner → its adoptedStyleSheets (a Proxy)
   function sheetText(sh) {
@@ -105,7 +179,7 @@
   });
   CSSStyleSheet.prototype.replaceSync = function (text) {
     var self = this;
-    this.cssRules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return new CSSRule(r, self); });
+    this.cssRules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return makeRule(r, self); });
     changed(this);
   };
   CSSStyleSheet.prototype.replace = function (text) {
@@ -114,7 +188,7 @@
   CSSStyleSheet.prototype.insertRule = function (rule, index) {
     index = index === undefined ? 0 : Number(index);
     if (index < 0 || index > this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
-    this.cssRules.splice(index, 0, new CSSRule(String(rule).trim(), this));
+    this.cssRules.splice(index, 0, makeRule(String(rule).trim(), this));
     changed(this);
     return index;
   };
@@ -185,7 +259,7 @@
       var text = el.textContent;
       if (c && c._base === text) return c;
       c = ownSheet(el, text, function (sh) {
-        return splitRules(text).map(function (r) { return new CSSRule(r, sh); });
+        return splitRules(text).map(function (r) { return makeRule(r, sh); });
       });
     } else {
       var rel = " " + (el.getAttribute("rel") || "").toLowerCase() + " ";
