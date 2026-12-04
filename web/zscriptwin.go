@@ -361,7 +361,9 @@ func (e *scriptEnv) setupForms() {
 		if sobek.IsNull(val) {
 			s = ""
 		}
-		delete(e.textSels, n) // a value set moves the caret to its end
+		if old := e.wrap(n).(*sobek.Object).Get("value").String(); old != s {
+			delete(e.textSels, n) // a new value moves the caret to its end
+		}
 		fm, f := e.field(n)
 		if f == nil {
 			switch {

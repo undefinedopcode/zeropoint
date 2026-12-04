@@ -53,3 +53,20 @@ func (x *Harness) Kids(id string) []string {
 	}
 	return out
 }
+
+// Caret is where the caret and the other end of the selection are in
+// the text field id (runes).
+func (x *Harness) Caret(id string) (anchor, caret int) {
+	n := x.h.node(id)
+	if n.edit == nil {
+		return -1, -1
+	}
+	return n.edit.anchor, n.edit.caret
+}
+
+// KeyMods presses and lets go of a key with modifiers held.
+func (x *Harness) KeyMods(k Key, text string, mods Mods) {
+	x.h.key(k, text, mods)
+	x.h.w.handle(platform.KeyEvent{Keysym: uint32(k)})
+	x.h.frame()
+}

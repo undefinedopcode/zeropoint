@@ -72,3 +72,45 @@ q.addEventListener("input", function () {
 		t.Fatalf("settled: the field has %q", got)
 	}
 }
+
+// A field that upper-cases what's typed and puts the caret back where it
+// was (as input masks do): typing in the middle stays in the middle,
+// because the page reads the user's caret and its setSelectionRange
+// moves it.
+func TestWebTypingMaskKeepsCaret(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	z := web.NewZero(web.ZeroOptions{Scripts: true})
+	z.LoadHTML(`<!doctype html><body style="margin:0"><input id=q value="ABEF" style="width:300px">
+<script>
+var q = document.getElementById("q");
+q.addEventListener("input", function () {
+  var at = q.selectionStart;
+  q.value = q.value.toUpperCase();
+  q.setSelectionRange(at, at);
+});
+</script>`, "https://e.com/")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	th := zp.LightTheme
+	h := zp.NewHarness(t, zp.Col(zp.WebView(&th, "page", z).W(zp.Px(800)).H(zp.Px(600))))
+	for range 3 {
+		h.Frame()
+	}
+	id := h.Kids("page")[0]
+	h.Click(id)
+	h.KeyMods(zp.KeyEnd, "", 0)
+	h.KeyMods(zp.KeyLeft, "", 0)
+	h.KeyMods(zp.KeyLeft, "", 0)
+	for _, r := range "cd" {
+		h.Key(zp.Key(r), string(r))
+		h.Frame()
+		h.Frame()
+	}
+	if got := h.Text(id); got != "ABCDEF" {
+		t.Fatalf("the field has %q", got)
+	}
+	if a, c := h.Caret(id); a != 4 || c != 4 {
+		t.Fatalf("the caret is at %d-%d, want 4", a, c)
+	}
+}

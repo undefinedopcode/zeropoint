@@ -65,6 +65,10 @@ type WebState struct {
 	// this ID (WebControls), or WebFocusView for the view; the toolkit
 	// empties it.
 	FocusControl string
+	// SelectControl asks for the caret and selection of the page's text
+	// control with its ID to be put there (a script's setSelectionRange);
+	// the toolkit empties it.
+	SelectControl *SelectionChanged
 }
 
 // WebPointerAction is what a WebPointer is.
@@ -315,12 +319,59 @@ func (w *Window) webFocusLeaving(old, n *node) {
 	}
 }
 
+// SelectionChanged reports where the caret (Caret) and the other end of
+// the selection (Anchor; the caret's place when nothing is selected) are
+// in a page's text control, in runes. Only the page (WebControls) hears
+// it: when they move, and before the TextChanged of an edit.
+type SelectionChanged struct {
+	ID            string
+	Anchor, Caret int
+}
+
+func (SelectionChanged) isEvent() {}
+
+// webSelection tells the page where the caret is in its focused text
+// control, if that moved since it last heard.
+func (w *Window) webSelection() {
+	f := w.focus
+	if f == nil || f.el.role != roleInput || f.edit == nil || f.el.id == "" || w.webCtls[f.el.id] == nil {
+		return
+	}
+	ed := f.edit
+	seen := [3]int{ed.anchor, ed.caret, len(ed.text)}
+	if f == w.webSelNode && seen == w.webSelSeen {
+		return
+	}
+	w.webSelNode, w.webSelSeen = f, seen
+	w.webControlEvent(SelectionChanged{ID: f.el.id, Anchor: ed.anchor, Caret: ed.caret})
+}
+
+// applyWebSelect puts a page's text control's caret where its script
+// asked (after the control took the page's value).
+func (n *node) applyWebSelect(w *Window) {
+	s, ok := w.webSelReq[n.el.id]
+	if !ok || n.edit == nil {
+		return
+	}
+	delete(w.webSelReq, n.el.id)
+	ed := n.edit
+	l := len(ed.text)
+	ed.anchor, ed.caret = max(0, min(s.Anchor, l)), max(0, min(s.Caret, l))
+	ed.hasGoal = false
+	if w.focus == n {
+		w.webSelNode, w.webSelSeen = n, [3]int{ed.anchor, ed.caret, l} // the page knows
+		w.blinkStart = time.Now()
+	}
+	w.dirty = true
+}
+
 // webControlKey offers a key to the page whose control has the focus.
 func (w *Window) webControlKey(k Key, text string, mods Mods, pressed, repeat bool) bool {
 	f := w.focus
 	if f == nil || f.el.id == "" || len(w.webCtls) == 0 {
 		return false
 	}
+	w.webSelection() // the page's key handlers read where the caret is
 	n := w.webCtls[f.el.id]
 	if n == nil {
 		return false
@@ -388,6 +439,15 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 		}
 	}
 	ws.state.Effects = ws.state.Effects[:0]
+	if s := ws.state.SelectControl; s != nil && c.win != nil {
+		ws.state.SelectControl = nil
+		if c.win.webSelReq == nil {
+			c.win.webSelReq = map[string]SelectionChanged{}
+		}
+		c.win.webSelReq[s.ID] = *s
+		c.win.styleDirty = true // applied as the field takes its value
+		c.wantFrame = true
+	}
 	if id := ws.state.FocusControl; id != "" && c.win != nil {
 		ws.state.FocusControl = ""
 		if id == WebFocusView {

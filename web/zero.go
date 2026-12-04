@@ -402,6 +402,9 @@ func (z *Zero) Update(s *zp.WebState) {
 	if f := z.frameOver; f != nil {
 		s.Cursor = f.cursor
 	}
+	if z.form != nil && z.form.selReq != nil {
+		s.SelectControl, z.form.selReq = z.form.selReq, nil
+	}
 	if z.form != nil && z.form.focusReq != "" {
 		s.FocusControl, z.form.focusReq = z.form.focusReq, ""
 	} else if z.frameFocusReq != "" {

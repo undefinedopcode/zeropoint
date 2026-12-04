@@ -147,6 +147,7 @@ type fakeControls struct {
 	text    string
 	checked bool
 	focus   string
+	sel     *SelectionChanged
 }
 
 func (f *fakeControls) Controls(t *Theme) ([]WebControl, uint64) {
@@ -171,6 +172,7 @@ func (f *fakeControls) ControlKey(id string, e WebKey) bool {
 func (f *fakeControls) Update(s *WebState) {
 	f.fakeWeb.Update(s)
 	s.FocusControl, f.focus = f.focus, ""
+	s.SelectControl, f.sel = f.sel, nil
 }
 
 func TestWebControls(t *testing.T) {
@@ -241,5 +243,65 @@ func TestWebControls(t *testing.T) {
 	n := len(f.got)
 	if n == 0 || f.got[n-1] != (FocusMoved{}) {
 		t.Fatalf("leaving the controls: %v", f.got[max(0, n-2):])
+	}
+}
+
+// The page hears where the caret is in its text control: before each
+// key it's offered and each TextChanged, and when the caret moves; its
+// script can put the caret somewhere (SelectControl).
+func TestWebControlSelection(t *testing.T) {
+	th := LightTheme
+	f := &fakeControls{}
+	h := newHarness(t, Col(WebView(&th, "web", f).W(Px(400)).H(Px(300))).Padding(20))
+	q := h.node("\x00f\x00q")
+	h.click(q)
+	f.got = nil
+	h.typeText("héllo")
+	last := func() (SelectionChanged, int) {
+		for i := len(f.got) - 1; i >= 0; i-- {
+			if s, ok := f.got[i].(SelectionChanged); ok {
+				return s, i
+			}
+		}
+		return SelectionChanged{}, -1
+	}
+	// The caret after "héll" reached the page before the TextChanged of "héllo".
+	var sawBefore bool
+	for i, e := range f.got {
+		if c, ok := e.(TextChanged); ok && c.Text == "héllo" && i > 0 {
+			s, ok := f.got[i-1].(SelectionChanged)
+			sawBefore = ok && s.Caret == 5 && s.Anchor == 5
+		}
+	}
+	if !sawBefore {
+		t.Fatalf("no caret before the last edit: %v", f.got)
+	}
+	// Shift+Left twice: a backward selection of "lo".
+	h.key(KeyLeft, "", ModShift)
+	h.key(KeyLeft, "", ModShift)
+	if s, _ := last(); s != (SelectionChanged{ID: "\x00f\x00q", Anchor: 5, Caret: 3}) {
+		t.Fatalf("selection: %+v", s)
+	}
+	// Nothing moved: nothing more is said.
+	_, i := last()
+	h.w.dirty = true
+	h.frame()
+	if _, j := last(); j != i {
+		t.Fatal("the same selection was reported again")
+	}
+	// The page's script selects "él".
+	f.sel = &SelectionChanged{ID: "\x00f\x00q", Anchor: 1, Caret: 3}
+	h.w.dirty = true
+	h.frame()
+	h.frame()
+	if ed := q.edit; ed.anchor != 1 || ed.caret != 3 {
+		t.Fatalf("SelectControl: anchor %d caret %d", ed.anchor, ed.caret)
+	}
+	if _, j := last(); j != i {
+		t.Fatal("the page's own selection was echoed back")
+	}
+	h.typeText("X")
+	if string(q.edit.text) != "hXlo" {
+		t.Fatalf("typed over the page's selection: %q", string(q.edit.text))
 	}
 }

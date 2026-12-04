@@ -89,8 +89,9 @@ type zform struct {
 	gen       uint64
 	built     map[*dom.Node]layout.Placed
 	colorOpen *zfield
-	focused   *zfield // whose control has the focus
-	focusReq  string  // a control to give the focus to (WebState.FocusControl)
+	focused   *zfield              // whose control has the focus
+	focusReq  string               // a control to give the focus to (WebState.FocusControl)
+	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
 }
 
 var formInstances atomic.Uint64
@@ -568,6 +569,14 @@ func centred(e *zp.El) *zp.El {
 func (z *Zero) fieldEvent(e zp.Event) {
 	fm := z.form
 	if fm == nil {
+		return
+	}
+	if s, ok := e.(zp.SelectionChanged); ok {
+		if f := fm.byID[s.ID]; f != nil {
+			if js := z.scriptsOn(); js != nil {
+				js.userSelected(f.n, s.Anchor, s.Caret)
+			}
+		}
 		return
 	}
 	if e, ok := e.(zp.FocusMoved); ok {

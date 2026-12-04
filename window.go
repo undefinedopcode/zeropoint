@@ -107,8 +107,14 @@ type Window struct {
 	focusWanted    bool                // under mu
 	focusTo        string              // the Focus to apply after the next reconcile
 	focusPending   bool
-	revealNext     *node // to scroll into view after the next layout
-	closing        bool
+	// webSelReq are the carets pages' scripts asked for, by control ID;
+	// webSelNode and webSelSeen the focused web control's caret as its
+	// page last heard (anchor, caret, length).
+	webSelReq  map[string]SelectionChanged
+	webSelNode *node
+	webSelSeen [3]int
+	revealNext *node // to scroll into view after the next layout
+	closing    bool
 
 	// Event loop state.
 	native      platform.Window
@@ -290,6 +296,9 @@ func (w *Window) Close() {
 }
 
 func (w *Window) emit(e Event) {
+	if _, ok := e.(TextChanged); ok && !w.closed {
+		w.webSelection() // a page's input handler reads where the caret is
+	}
 	if w.closed || w.webControlEvent(e) {
 		return
 	}
@@ -656,6 +665,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	}
 	w.stepFlash(now)
 	w.applyFocus()
+	w.webSelection() // a click or a drag moved it
 	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w, reduced: w.reducedMotion,
 		focusVisible: w.focusVisible, inactive: w.inactive()}
 	w.wakeAt = time.Time{}

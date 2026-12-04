@@ -3,9 +3,10 @@ package web
 // What text controls and inputs have beyond their value: selection
 // (selectionStart and the rest, setRangeText), the numeric and date views
 // of the value, stepping, labels, validation's answers, and the
-// attributes they reflect. The selection is the script's view: where a
-// script put it, else the end of the value (the toolkit's caret doesn't
-// come back to the page yet).
+// attributes they reflect. The selection is shared with the toolkit's
+// control: where the user's caret is (SelectionChanged), or where a
+// script put it (which moves the control's caret: SelectControl), else
+// the end of the value.
 
 import (
 	"math"
@@ -14,15 +15,93 @@ import (
 	"time"
 	"unicode/utf16"
 
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"golang.org/x/net/html/atom"
 )
 
-// textSel is a control's selection, in UTF-16 units (as scripts count).
+// textSel is a control's selection, in UTF-16 units (as scripts count),
+// or in runes when the user made it (runes: the toolkit counts so, and
+// its text may reach the page after its caret does).
 type textSel struct {
 	start, end int
 	dir        string
+	runes      bool
+}
+
+// runesToU16 is where rune offset i in s is in UTF-16 units.
+func runesToU16(s string, i int) int {
+	n := 0
+	for _, r := range s {
+		if i <= 0 {
+			break
+		}
+		i--
+		n++
+		if r >= 0x10000 {
+			n++
+		}
+	}
+	return n
+}
+
+// u16ToRunes is where UTF-16 offset i in s is in runes.
+func u16ToRunes(s string, i int) int {
+	n := 0
+	for _, r := range s {
+		w := 1
+		if r >= 0x10000 {
+			w = 2
+		}
+		if i < w {
+			break
+		}
+		i -= w
+		n++
+	}
+	return n
+}
+
+// userSelected notes the user's caret and selection in a field's control
+// (runes), and tells the page as browsers do: selectionchange, and select
+// for a new selection of something.
+func (e *scriptEnv) userSelected(n *dom.Node, anchor, caret int) {
+	if e.textSels == nil {
+		e.textSels = map[*dom.Node]*textSel{}
+	}
+	start, end, dir := min(anchor, caret), max(anchor, caret), "forward"
+	if caret < anchor {
+		dir = "backward"
+	} else if caret == anchor {
+		dir = "none"
+	}
+	old := e.textSels[n]
+	if old != nil && old.runes && old.start == start && old.end == end && old.dir == dir {
+		return
+	}
+	e.textSels[n] = &textSel{start, end, dir, true}
+	e.selEvents(n, start != end && (old == nil || old.start != start || old.end != end))
+}
+
+// selEvents queues select at a text control if something new is
+// selected, and selectionchange unless one is already on its way (they
+// coalesce, as in browsers).
+func (e *scriptEnv) selEvents(n *dom.Node, selected bool) {
+	if selected {
+		e.post(func() { e.uiEvent(n, "Event", "select", true, false, nil) })
+	}
+	if e.selChanging == nil {
+		e.selChanging = map[*dom.Node]bool{}
+	}
+	if e.selChanging[n] {
+		return
+	}
+	e.selChanging[n] = true
+	e.post(func() {
+		delete(e.selChanging, n)
+		e.uiEvent(n, "Event", "selectionchange", true, false, nil)
+	})
 }
 
 // selectable says whether n has a text selection (selectionStart is null
@@ -66,24 +145,43 @@ func (e *scriptEnv) setupInput() {
 	value := func(n *dom.Node) string { return e.wrap(n).(*sobek.Object).Get("value").String() }
 	setValue := func(n *dom.Node, s string) { e.wrap(n).(*sobek.Object).Set("value", s) }
 	sel := func(n *dom.Node) *textSel {
-		l := u16len(value(n))
+		v := value(n)
+		l := u16len(v)
 		s := e.textSels[n]
 		if s == nil {
-			return &textSel{l, l, "none"}
+			return &textSel{l, l, "none", false}
 		}
-		return &textSel{min(s.start, l), min(s.end, l), s.dir}
+		if s.runes {
+			return &textSel{min(runesToU16(v, s.start), l), min(runesToU16(v, s.end), l), s.dir, false}
+		}
+		return &textSel{min(s.start, l), min(s.end, l), s.dir, false}
 	}
 	notSel := func(n *dom.Node, what string) {
 		panic(e.domErr("InvalidStateError", "Failed to "+what+" on 'HTMLInputElement': The input element's type ('"+inputType(n)+"') does not support selection."))
 	}
 	setSel := func(n *dom.Node, start, end int, dir string) {
-		l := u16len(value(n))
+		v := value(n)
+		l := u16len(v)
 		end = max(0, min(end, l))
 		start = max(0, min(start, end))
 		if dir != "forward" && dir != "backward" {
 			dir = "none"
 		}
-		e.textSels[n] = &textSel{start, end, dir}
+		old := sel(n)
+		e.textSels[n] = &textSel{start, end, dir, false}
+		if old.start == start && old.end == end && old.dir == dir {
+			return
+		}
+		e.selEvents(n, start != end)
+		// The control's caret goes there too: the end, or the start for
+		// a backward selection.
+		if f := e.z.fieldAt(n); f != nil && e.z.form != nil {
+			a, c := u16ToRunes(v, start), u16ToRunes(v, end)
+			if dir == "backward" {
+				a, c = c, a
+			}
+			e.z.form.selReq = &zp.SelectionChanged{ID: f.id, Anchor: a, Caret: c}
+		}
 	}
 	for _, p := range []*sobek.Object{in, ta} {
 		for _, k := range []string{"selectionStart", "selectionEnd", "selectionDirection"} {

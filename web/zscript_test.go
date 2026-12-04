@@ -1275,3 +1275,51 @@ two</textarea>
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A text field's selection is the user's: the control's caret reaches
+// the page (with selectionchange and select), and a script's
+// setSelectionRange goes to the control. Offsets are UTF-16 units to
+// the script, runes to the control.
+func TestScriptSelectionShared(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><input id=q value="a😀bc">
+<script>
+var log = [], q = document.getElementById("q");
+q.addEventListener("select", function () { log.push("select") });
+q.addEventListener("selectionchange", function () { log.push("change " + q.selectionStart + "-" + q.selectionEnd + " " + q.selectionDirection) });
+</script>`), "https://e.com/")
+	q := z.form.byNode[z.cur.dom.ByID("q")]
+	// The caret after the emoji (2 runes in, 3 units).
+	z.ControlEvent(zp.SelectionChanged{ID: q.id, Anchor: 2, Caret: 2})
+	if got := eval(t, z, `q.selectionStart + " " + q.selectionEnd + " " + q.selectionDirection`); got != "3 3 none" {
+		t.Errorf("caret: %s", got)
+	}
+	// Shift+Left over the emoji.
+	z.ControlEvent(zp.SelectionChanged{ID: q.id, Anchor: 2, Caret: 1})
+	if got := eval(t, z, `q.selectionStart + " " + q.selectionEnd + " " + q.selectionDirection`); got != "1 3 backward" {
+		t.Errorf("selection: %s", got)
+	}
+	// The same again says nothing.
+	z.ControlEvent(zp.SelectionChanged{ID: q.id, Anchor: 2, Caret: 1})
+	z.js.pump(true) // the events are tasks
+	if got := eval(t, z, `log.join("; ")`); got != "change 1-3 backward; select" {
+		t.Errorf("events: %s", got)
+	}
+	// Setting the value to what it is keeps the caret; a new value moves it to the end.
+	if got := eval(t, z, `q.value = q.value; q.selectionStart`); got != "1" {
+		t.Errorf("same value: %s", got)
+	}
+	// A script's selection goes to the control, in runes: "bc" is runes 2-4.
+	zupdate(z)
+	eval(t, z, `q.setSelectionRange(3, 5)`)
+	s := zupdate(z)
+	if s.SelectControl == nil || *s.SelectControl != (zp.SelectionChanged{ID: q.id, Anchor: 2, Caret: 4}) {
+		t.Errorf("SelectControl: %+v", s.SelectControl)
+	}
+	eval(t, z, `q.setSelectionRange(0, 1, "backward")`)
+	if s := zupdate(z); s.SelectControl == nil || *s.SelectControl != (zp.SelectionChanged{ID: q.id, Anchor: 1, Caret: 0}) {
+		t.Errorf("backward: %+v", s.SelectControl)
+	}
+	if got := eval(t, z, `q.value = "new"; q.selectionStart`); got != "3" {
+		t.Errorf("new value: %s", got)
+	}
+}
