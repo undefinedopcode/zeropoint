@@ -2114,6 +2114,80 @@
     Object.defineProperty(g.HTMLIFrameElement.prototype, "contentDocument", { get: function () { return host.frameDoc(this); }, configurable: true, enumerable: true });
   }
 
+  // ------------------------------------- permissions and geolocation --
+  // The engine can't tell pages where the user is, show notifications or
+  // use cameras: it says so, as a browser whose user blocked them does,
+  // so pages don't offer what can't work ("Use precise location").
+  var permissionStates = {
+    "geolocation": "denied", "notifications": "denied", "push": "denied", "camera": "denied",
+    "microphone": "denied", "midi": "denied", "background-sync": "granted", "persistent-storage": "prompt",
+    "clipboard-read": "denied", "clipboard-write": "granted", "screen-wake-lock": "denied",
+    "accelerometer": "denied", "gyroscope": "denied", "magnetometer": "denied", "local-fonts": "denied",
+    "storage-access": "granted", "window-management": "denied", "payment-handler": "denied"
+  };
+  class PermissionStatus extends EventTarget {
+    constructor(token) { if (token !== $$make) throw new TypeError("Illegal constructor"); super(); this[$$onmessage] = null; }
+    get onchange() { return this[$$onmessage]; }
+    set onchange(f) {
+      if (this[$$onmessage]) this.removeEventListener("change", this[$$onmessage]);
+      this[$$onmessage] = typeof f === "function" ? f : null;
+      if (this[$$onmessage]) this.addEventListener("change", this[$$onmessage]);
+    }
+  }
+  class Permissions {
+    constructor(token) { if (token !== $$make) throw new TypeError("Illegal constructor"); }
+    query(desc) {
+      return new Promise(function (resolve, reject) {
+        if (!desc || typeof desc !== "object" || !("name" in desc)) {
+          reject(new TypeError("Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined."));
+          return;
+        }
+        var name = String(desc.name);
+        if (!Object.prototype.hasOwnProperty.call(permissionStates, name)) {
+          reject(new TypeError("Failed to execute 'query' on 'Permissions': The provided value '" + name + "' is not a valid enum value of type PermissionName."));
+          return;
+        }
+        var st = new PermissionStatus($$make);
+        Object.defineProperty(st, "name", { value: name, enumerable: true });
+        Object.defineProperty(st, "state", { value: permissionStates[name], enumerable: true });
+        resolve(st);
+      });
+    }
+  }
+  def(g, "PermissionStatus", PermissionStatus);
+  def(g, "Permissions", Permissions);
+  class GeolocationPositionError {
+    constructor(token, code, message) {
+      if (token !== $$make) throw new TypeError("Illegal constructor");
+      Object.defineProperty(this, "code", { value: code, enumerable: true });
+      Object.defineProperty(this, "message", { value: message, enumerable: true });
+    }
+  }
+  [["PERMISSION_DENIED", 1], ["POSITION_UNAVAILABLE", 2], ["TIMEOUT", 3]].forEach(function (c) {
+    Object.defineProperty(GeolocationPositionError, c[0], { value: c[1], enumerable: true });
+    Object.defineProperty(GeolocationPositionError.prototype, c[0], { value: c[1], enumerable: true });
+  });
+  def(g, "GeolocationPositionError", GeolocationPositionError);
+  class Geolocation {
+    constructor(token) { if (token !== $$make) throw new TypeError("Illegal constructor"); this[$$gen] = 0; }
+    getCurrentPosition(success, error) {
+      if (typeof success !== "function") throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
+      if (typeof error === "function") host.task(function () { error(new GeolocationPositionError($$make, 1, "User denied Geolocation")); });
+    }
+    watchPosition(success, error) {
+      if (typeof success !== "function") throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
+      this.getCurrentPosition(success, error);
+      return ++this[$$gen];
+    }
+    clearWatch() {}
+  }
+  def(g, "Geolocation", Geolocation);
+  (function () {
+    var perms = new Permissions($$make), geo = new Geolocation($$make);
+    Object.defineProperty(g.navigator, "permissions", { get: function () { return perms; }, configurable: true, enumerable: true });
+    Object.defineProperty(g.navigator, "geolocation", { get: function () { return geo; }, configurable: true, enumerable: true });
+  })();
+
   // --------------------------------------------- the rest, simply stood --
   function Observer(cb) { this[$$cb] = cb; }
   Observer.prototype.observe = function () {};

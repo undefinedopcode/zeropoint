@@ -1403,3 +1403,23 @@ try { io.observe("x"); } catch (e) { err = e.name; }
 		t.Errorf("got %s", got)
 	}
 }
+
+// Permissions and geolocation: the engine can't share where the user is,
+// and says so as a browser whose user blocked it would.
+func TestPermissionsAndGeolocation(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><script>
+var log = [];
+navigator.permissions.query({name: "geolocation"}).then(function (s) { log.push("geo:" + s.state + ":" + s.name + ":" + (s instanceof PermissionStatus)); });
+navigator.permissions.query({name: "nope"}).catch(function (e) { log.push("nope:" + e.name); });
+navigator.geolocation.getCurrentPosition(function () { log.push("position!"); }, function (e) {
+  log.push("denied:" + e.code + ":" + (e.code === e.PERMISSION_DENIED) + ":" + (e instanceof GeolocationPositionError));
+});
+var id = navigator.geolocation.watchPosition(function () {});
+navigator.geolocation.clearWatch(id);
+</script>`), "https://e.com/")
+	zupdate(z)
+	z.js.pump(true)
+	if got := eval(t, z, `log.sort().join("|") + "|" + typeof id`); got != "denied:1:true:true|geo:denied:geolocation:true|nope:TypeError|number" {
+		t.Errorf("got %s", got)
+	}
+}
