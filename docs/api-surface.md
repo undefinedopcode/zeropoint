@@ -174,7 +174,11 @@ Left:
 
 - **Canvas 2D**: built (`docs/canvas-design.md`), less shadows, blend
   modes and filters. WebGL is still null.
-- **MutationObserver**: present, never reports a change.
+- **MutationObserver**: built (`web/zscriptmut.go`): childList,
+  attributes and characterData records with old values, filters and
+  subtrees, delivered at a microtask. One script call's changes to one
+  parent merge into one record, as browsers' do. Changes the HTML parser
+  makes while loading aren't recorded.
 - **Streams**: `ReadableStream`, `WritableStream` and
   `TransformStream`. `fetch` bodies and `TextDecoderStream` depend on
   them.

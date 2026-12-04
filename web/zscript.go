@@ -130,6 +130,16 @@ type scriptEnv struct {
 	canvases   map[*dom.Node]*canvasEl
 	canvasURLs map[string]*canvasEl
 	patTaint   map[*canvas2d.Pattern]bool
+	// MutationObserver (zscriptmut.go): observers made, registrations
+	// in place, the script call DOM changes come from (records merge
+	// within one), observers with records, and whether a delivery's
+	// asked for.
+	mutIDs, mutRegs, mutOp int
+	mutPending             []*mutObs
+	mutQueued              bool
+	microtask              sobek.Callable
+	// depth counts the guarded script calls running.
+	depth int
 	// encoding counts toBlob's encodes in progress (off the UI thread):
 	// the page isn't settled until they've called back.
 	encoding atomic.Int32
@@ -231,7 +241,7 @@ func (e *scriptEnv) close() {
 		}
 	}
 	e.d.dom.Changed = nil
-	e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged = nil, nil, nil
+	e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged, e.d.dom.Observe = nil, nil, nil, nil
 }
 
 // post queues a task, from any goroutine, and wakes the engine.
@@ -334,7 +344,9 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 		}
 	})
 	mu.Unlock()
+	e.depth++
 	err := f()
+	e.depth--
 	t.Stop()
 	mu.Lock()
 	done = true

@@ -2037,9 +2037,6 @@
     }, 0);
   };
   def(g, "IntersectionObserver", IntersectionObserver);
-  function MutationObserver(cb) { Observer.call(this, cb); }
-  MutationObserver.prototype = Object.create(Observer.prototype);
-  def(g, "MutationObserver", MutationObserver);
   // ResizeObserver: each target's size checked after each layout (and
   // once it's observed), its callback told of those that changed.
   var resizeObservers = new Set();

@@ -73,6 +73,9 @@ type Node struct {
 	// node; dom doesn't look inside them.
 	Style any
 	Box   any
+	// Observers holds scripts' MutationObserver registrations on the
+	// node; dom doesn't look inside.
+	Observers any
 
 	classes []string // cached split of the class attribute
 	clsSrc  string
@@ -148,8 +151,39 @@ type Document struct {
 	Inserted    func(n *Node)
 	Removed     func(n, from *Node)
 	AttrChanged func(n *Node, name, old string, had bool)
+	// Observe, if set, is told of each change as MutationObserver sees
+	// it, before the hooks above.
+	Observe func(m Mutation)
 	// Styles, if set, marks what changes can restyle (see Invalidator).
 	Styles Invalidator
+}
+
+// MutKind is what a Mutation changed.
+type MutKind uint8
+
+const (
+	MutChildren MutKind = iota // a child added or removed
+	MutAttr                    // an attribute set or removed
+	MutData                    // a text, comment or other character data's text
+)
+
+// Mutation is one change to the tree, as MutationObserver sees it. For
+// MutChildren, Node was added to (Added) or removed from Target, between
+// Prev and Next; for MutAttr, Target's attribute Name changed from Old
+// (Had: it was there); for MutData, Target's text changed from Old.
+type Mutation struct {
+	Kind         MutKind
+	Target, Node *Node
+	Prev, Next   *Node
+	Added        bool
+	Name, Old    string
+	Had          bool
+}
+
+func (n *Node) observe(m Mutation) {
+	if d := n.doc; d != nil && d.Observe != nil {
+		d.Observe(m)
+	}
 }
 
 // Doc is the document n belongs to.
@@ -605,6 +639,7 @@ func (n *Node) SetAttr(name, value string) {
 }
 
 func (n *Node) attrHook(name, old string, had bool) {
+	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had})
 	if d := n.doc; d != nil && d.AttrChanged != nil {
 		d.AttrChanged(n, name, old, had)
 	}
@@ -693,7 +728,9 @@ func (n *Node) SetStateReach(s State, on, self, desc, sib, up, all bool) {
 
 // SetData sets a text or comment node's text.
 func (n *Node) SetData(s string) {
-	if n.Data == s {
+	old := n.Data
+	n.observe(Mutation{Kind: MutData, Target: n, Old: old, Had: true}) // even when the same
+	if old == s {
 		return
 	}
 	n.Data = s
@@ -750,6 +787,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 		n.doc.Shape++
 	}
 	n.childrenChanged(c.Prev, c.Next, c, true)
+	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: c.Prev, Next: c.Next, Added: true})
 	if d := n.doc; d != nil && d.Inserted != nil {
 		d.Inserted(c)
 	}
@@ -776,6 +814,7 @@ func (n *Node) RemoveChild(c *Node) {
 		n.doc.Shape++
 	}
 	n.childrenChanged(prev, next, c, false)
+	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: prev, Next: next})
 	if d := n.doc; d != nil && d.Removed != nil {
 		d.Removed(c, n)
 	}

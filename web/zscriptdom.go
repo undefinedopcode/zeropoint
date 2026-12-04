@@ -129,6 +129,7 @@ func (e *scriptEnv) acc(o *sobek.Object, name string, get getter, set setter) {
 	if set != nil {
 		s = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			if n := e.nodeOf(c.This); n != nil {
+				e.mutOp++
 				set(n, c.Argument(0))
 			}
 			return sobek.Undefined()
@@ -143,6 +144,7 @@ func (e *scriptEnv) method(o *sobek.Object, name string, f func(n *dom.Node, c s
 		if n == nil {
 			panic(e.vm.NewTypeError("Illegal invocation"))
 		}
+		e.mutOp++
 		return e.value(f(n, c))
 	})
 }
@@ -449,6 +451,7 @@ func (e *scriptEnv) setup() {
 	e.handlerProps(vm.GlobalObject().Prototype(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute")
 	e.setupMediaQueryList()
 	e.setupCustomElements()
+	e.setupMutations()
 	e.setupNet()
 	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
 	e.run("prelude", scriptPrelude)
