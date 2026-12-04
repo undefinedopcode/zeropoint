@@ -69,7 +69,7 @@ type Inherited struct {
 	FillColor *Color
 
 	// Custom are the custom properties, var() already substituted.
-	Custom map[string][]css.Token
+	Custom *Customs
 	// SVG are SVG's paint properties (fill, stroke…) where something set
 	// them, by name, as CSS text: what an inline <svg> is drawn with. Not
 	// changed in place: a change makes a new map.

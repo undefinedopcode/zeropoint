@@ -30,7 +30,8 @@ func ParseMediaList(ts []Token) MediaList {
 	}
 	var m MediaList
 	for _, q := range SplitTop(ts, Comma) {
-		m.queries = append(m.queries, TrimWS(q))
+		// A copy: a slice of the sheet's tokens would keep them all.
+		m.queries = append(m.queries, append([]Token(nil), TrimWS(q)...))
 	}
 	return m
 }

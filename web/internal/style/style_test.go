@@ -892,3 +892,45 @@ func TestClipRect(t *testing.T) {
 		}
 	}
 }
+
+// Custom properties are layered: an element setting a few shares the
+// rest with its parent rather than copying them, and its own hide the
+// parent's (initial, or invalid where computed: a cycle).
+func TestCustomsShared(t *testing.T) {
+	var root strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&root, "--v%d: %dpx; ", i, i)
+	}
+	doc, _ := styled(t, `<style>:root { `+root.String()+` --c: red }
+#a { --mine: var(--v7); }
+#b { --v1: initial; --x: var(--y); --y: var(--x); --c: inherit }
+#d { --mine: 3px; }</style><div id=a><p id=b>x</p><p id=d>y</p></div>`, testEnv)
+	html, a, b, d := sel(t, doc, "html"), sel(t, doc, "#a"), sel(t, doc, "#b"), sel(t, doc, "#d")
+	if a.Custom.parent != html.Custom || len(a.Custom.own) != 1 {
+		t.Fatalf("#a's layer: %d own, over the root's: %v", len(a.Custom.own), a.Custom.parent == html.Custom)
+	}
+	get := func(c *Computed, k string) string {
+		v, ok := c.Custom.Get(k)
+		if !ok {
+			return "-"
+		}
+		return css.Serialize(v)
+	}
+	for _, c := range []struct {
+		c    *Computed
+		k, w string
+	}{
+		{a, "--mine", "7px"}, {a, "--v499", "499px"}, {b, "--v1", "-"}, {b, "--v2", "2px"},
+		{b, "--x", "-"}, {b, "--c", "red"}, {b, "--mine", "7px"}, {d, "--mine", "3px"}, {html, "--mine", "-"},
+	} {
+		if got := get(c.c, c.k); got != c.w {
+			t.Errorf("%s = %q, want %q", c.k, got, c.w)
+		}
+	}
+	if n := b.Custom.Len(); n != 500+1+1-1 {
+		t.Errorf("#b has %d", n)
+	}
+	if !customsSame(a.Custom, a.Custom.flat()) || customsSame(a.Custom, d.Custom) {
+		t.Error("customsSame")
+	}
+}

@@ -1455,7 +1455,8 @@ func (cs *computedStyle) value(prop string) string {
 		return ""
 	}
 	if strings.HasPrefix(prop, "--") {
-		return strings.TrimSpace(css.Serialize(c.Custom[prop]))
+		v, _ := c.Custom.Get(prop)
+		return strings.TrimSpace(css.Serialize(v))
 	}
 	if v, ok := style.Value(c.Style, prop); ok {
 		return v

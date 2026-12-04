@@ -285,14 +285,13 @@ func declaration(ts []Token) (Decl, bool) {
 			v = TrimWS(v[:k])
 		}
 	}
-	if !custom {
-		d.Value = v
-		if len(v) == 0 {
-			return Decl{}, false
-		}
-	} else {
-		d.Value = v // custom properties keep their tokens as written
+	if !custom && len(v) == 0 {
+		return Decl{}, false
 	}
+	// Custom properties keep their tokens as written. The value is a
+	// copy: a slice of the sheet's tokens would keep all of them (with
+	// the selectors, names and spaces between) for as long as the sheet.
+	d.Value = append([]Token(nil), v...)
 	return d, true
 }
 

@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"runtime"
 	"runtime/pprof"
 	"strings"
 	"time"
@@ -67,6 +68,7 @@ func main() {
 	engine := flag.String("engine", "basic", "the engine: basic, zero, or cef with -tags cef")
 	dark := flag.Bool("dark", false, "a dark theme (pages that follow it)")
 	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile of the run here")
+	memProfile := flag.String("memprofile", "", "write a heap profile here when the page is captured (what's live, after a GC)")
 	wait := flag.Duration("wait", 20*time.Second, "how long to wait for the page")
 	settle := flag.Duration("settle", 400*time.Millisecond, "how long after it loads to capture")
 	scroll := flag.Duration("scroll", 0, "before capturing, scroll the page for this long and print frame rates, CPU and memory")
@@ -79,6 +81,7 @@ func main() {
 	js := flag.Bool("js", false, "run the page's scripts (zero)")
 	reader := flag.Bool("reader", false, "before capturing, show the page's reader view (zero)")
 	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
+	layouts := flag.Int("layouts", 0, "before capturing, lay the page out this many times again and print how long that took (zero)")
 	evalJS := flag.String("eval", "", "before capturing, run this script in the page and print its value (zero, with -js)")
 	flag.Parse()
 	darkFlag, jsFlag = *dark, *js
@@ -157,7 +160,7 @@ func main() {
 				}
 			case <-captureAt:
 				captureAt = nil
-				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll || *reader || *evalJS != "" {
+				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll || *reader || *evalJS != "" || *layouts > 0 {
 					go func() {
 						if *click != "" || *typing != "" {
 							interact(app, page, *click, *typing)
@@ -166,6 +169,9 @@ func main() {
 						if *find != "" || *hover != "" || *selectAll || *reader || *evalJS != "" {
 							look(app, page, *find, *hover, *selectAll, *reader, *evalJS)
 							time.Sleep(*settle)
+						}
+						if *layouts > 0 {
+							timeLayout(app, page, *layouts)
 						}
 						if *scroll > 0 {
 							scrollBench(app, page, *scroll, float32(*scrollPx))
@@ -196,6 +202,15 @@ func main() {
 	}()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
+	}
+	if *memProfile != "" { // while the page is still open
+		if f, err := os.Create(*memProfile); err != nil {
+			log.Print(err)
+		} else {
+			runtime.GC()
+			pprof.WriteHeapProfile(f)
+			f.Close()
+		}
 	}
 	page.Close()
 	for _, f := range atExit {

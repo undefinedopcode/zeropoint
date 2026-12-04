@@ -132,13 +132,15 @@ func snapInfo(n *dom.Node, rects map[*dom.Node][4]float32) string {
 		}
 	}
 	if n.Tag == "html" || n.Tag == "body" {
-		keys := make([]string, 0, len(c.Custom))
-		for k := range c.Custom {
+		vals := map[string][]css.Token{}
+		c.Custom.Each(func(k string, v []css.Token) { vals[k] = v })
+		keys := make([]string, 0, len(vals))
+		for k := range vals {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			parts = append(parts, k+": "+strings.TrimSpace(css.Serialize(c.Custom[k])))
+			parts = append(parts, k+": "+strings.TrimSpace(css.Serialize(vals[k])))
 		}
 	}
 	return strings.Join(parts, "; ")

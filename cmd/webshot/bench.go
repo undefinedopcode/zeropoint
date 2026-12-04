@@ -249,3 +249,16 @@ func look(app *zp.App, page web.Engine, find, hover string, all, reader bool, ev
 		do(func() { page.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y}) })
 	}
 }
+
+// timeLayout lays the page out n times again and prints how long it took.
+func timeLayout(app *zp.App, page web.Engine, n int) {
+	z, ok := page.(*web.Zero)
+	if !ok {
+		return
+	}
+	done := make(chan web.LayoutTimes)
+	app.Post(func() { done <- z.TimeLayout(n) })
+	t := <-done
+	fmt.Printf("layout x%d: style %v, build %v, layout %v (%d boxes)\n", n, t.Style.Round(time.Microsecond),
+		t.Build.Round(time.Microsecond), t.Layout.Round(time.Microsecond), t.Boxes)
+}

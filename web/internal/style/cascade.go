@@ -692,30 +692,6 @@ func inheritedSame(a, b *Inherited) bool {
 	return reflect.DeepEqual(&ca, &cb)
 }
 
-func customsSame(a, b map[string][]css.Token) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 || reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer() {
-		return true
-	}
-	for k, va := range a {
-		vb, ok := b[k]
-		if !ok || len(va) != len(vb) {
-			return false
-		}
-		if len(va) == 0 || &va[0] == &vb[0] {
-			continue
-		}
-		for i := range va {
-			if va[i] != vb[i] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // Compute brings the document's computed styles up to date: those of
 // elements whose style is marked dirty, and of what inherits from a
 // style that changed.
@@ -744,7 +720,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		c := st.computeElement(n, parent, parentEl)
 		// Unchanged custom properties keep their map: what inherits it
 		// then sees the same one (and its memo hits).
-		if old != nil && len(c.Custom) > 0 && customsSame(old.Custom, c.Custom) {
+		if old != nil && c.Custom != nil && customsSame(old.Custom, c.Custom) {
 			c.Custom = old.Custom
 		}
 		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited) || old.Display != c.Display {
@@ -1203,14 +1179,14 @@ func longhandsOf(name, dir string) []string {
 // own, var() substituted. A cycle or a missing reference without a
 // fallback makes a property invalid (absent).
 type customEntry struct {
-	m, parent map[string][]css.Token
+	m, parent *Customs
 	keep      [][]css.Token
 }
 
 // customsOnce is customs, kept: the same declarations over the same
 // parent's give the same map, so a restyle that changes nothing leaves
 // them the same (and comparing them is quick).
-func (st *Styler) customsOnce(own map[string][]css.Token, parent map[string][]css.Token) map[string][]css.Token {
+func (st *Styler) customsOnce(own map[string][]css.Token, parent *Customs) *Customs {
 	names := make([]string, 0, len(own))
 	for k := range own {
 		names = append(names, k)
@@ -1244,19 +1220,25 @@ func (st *Styler) customsOnce(own map[string][]css.Token, parent map[string][]cs
 	return m
 }
 
-func (st *Styler) customs(own map[string][]css.Token, parent map[string][]css.Token) map[string][]css.Token {
-	out := make(map[string][]css.Token, len(parent)+len(own))
-	for k, v := range parent {
-		out[k] = v
+func (st *Styler) customs(own map[string][]css.Token, parent *Customs) *Customs {
+	out := &Customs{parent: parent, own: make(map[string][]css.Token, len(own))}
+	if parent != nil {
+		out.depth = parent.depth + 1
+	}
+	gone := func(k string) {
+		if out.gone == nil {
+			out.gone = map[string]bool{}
+		}
+		out.gone[k] = true
 	}
 	// CSS-wide keywords first.
 	for k, v := range own {
 		switch kw(v) {
 		case "initial":
-			delete(out, k)
+			gone(k)
 			delete(own, k)
 		case "inherit", "unset", "revert", "revert-layer":
-			delete(own, k) // the parent's, as copied
+			delete(own, k) // the parent's
 		}
 	}
 	state := map[string]uint8{} // 1 resolving, 2 done
@@ -1264,38 +1246,39 @@ func (st *Styler) customs(own map[string][]css.Token, parent map[string][]css.To
 	resolve = func(name string) ([]css.Token, bool) {
 		v, mine := own[name]
 		if !mine {
-			x, ok := out[name]
-			return x, ok
+			return out.Get(name)
 		}
 		switch state[name] {
 		case 1:
 			return nil, false // a cycle
 		case 2:
-			x, ok := out[name]
-			return x, ok
+			return out.Get(name)
 		}
 		state[name] = 1
 		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, 0)
 		state[name] = 2
 		if !ok {
-			delete(out, name)
+			gone(name)
 			return nil, false
 		}
-		out[name] = r
+		out.own[name] = r
 		return r, true
 	}
 	for name := range own {
 		resolve(name)
 	}
+	if len(out.own) == 0 && len(out.gone) == 0 {
+		return parent // nothing of its own
+	}
+	if out.depth >= customsFlatten {
+		return out.flat()
+	}
 	return out
 }
 
 // substitute replaces var() and env() in v from custom.
-func substitute(v []css.Token, custom map[string][]css.Token, depth int) ([]css.Token, bool) {
-	return substituteWith(v, func(name string) ([]css.Token, bool) {
-		x, ok := custom[name]
-		return x, ok
-	}, depth)
+func substitute(v []css.Token, custom *Customs, depth int) ([]css.Token, bool) {
+	return substituteWith(v, custom.Get, depth)
 }
 
 func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), depth int) ([]css.Token, bool) {

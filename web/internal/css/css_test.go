@@ -397,3 +397,23 @@ func TestNeverPanics(t *testing.T) {
 		ParseMediaList(Tokenize(in)).Matches(Env{Width: 100})
 	}
 }
+
+// Declarations' values and media queries are their own tokens, not
+// slices of the sheet's (which would keep all of it alive).
+func TestParseKeepsOnlyValues(t *testing.T) {
+	sh := Parse(`@media (min-width: 10px) { .a .b > c { color: red; margin: 1px 2px } }`, Options{})
+	if len(sh.Rules) != 1 {
+		t.Fatalf("rules: %d", len(sh.Rules))
+	}
+	r := sh.Rules[0]
+	for _, d := range r.Decls {
+		if cap(d.Value) != len(d.Value) {
+			t.Errorf("%s's value has room for %d tokens, holds %d", d.Name, cap(d.Value), len(d.Value))
+		}
+	}
+	for _, q := range r.Media[0].queries {
+		if cap(q) != len(q) {
+			t.Errorf("the query has room for %d tokens, holds %d", cap(q), len(q))
+		}
+	}
+}
