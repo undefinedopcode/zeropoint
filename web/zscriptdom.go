@@ -717,13 +717,13 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	}, nil)
 	// Attributes.
 	e.method(el, "getAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
-		if v, ok := attrValue(n, strings.ToLower(c.Argument(0).String())); ok {
+		if v, ok := attrValue(n, n.AttrName(c.Argument(0).String())); ok {
 			return v
 		}
 		return nil
 	})
 	e.method(el, "getAttributeNS", func(n *dom.Node, c sobek.FunctionCall) any {
-		if v, ok := attrValue(n, strings.ToLower(c.Argument(1).String())); ok {
+		if v, ok := attrValue(n, n.AttrName(c.Argument(1).String())); ok {
 			return v
 		}
 		return nil
@@ -744,12 +744,12 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		return sobek.Undefined()
 	})
 	e.method(el, "hasAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
-		_, ok := attrValue(n, strings.ToLower(c.Argument(0).String()))
+		_, ok := attrValue(n, n.AttrName(c.Argument(0).String()))
 		return ok
 	})
 	e.method(el, "hasAttributes", func(n *dom.Node, _ sobek.FunctionCall) any { return len(n.Attrs) > 0 })
 	e.method(el, "toggleAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
-		name := strings.ToLower(c.Argument(0).String())
+		name := n.AttrName(c.Argument(0).String())
 		_, has := attrValue(n, name)
 		on := !has
 		if len(c.Arguments) > 1 && !sobek.IsUndefined(c.Argument(1)) {
@@ -783,7 +783,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		arr := vm.NewArray(out...)
 		arr.Set("getNamedItem", func(name string) sobek.Value {
 			for i, a := range n.Attrs {
-				if a.Name == strings.ToLower(name) {
+				if a.Name == n.AttrName(name) {
 					return out[i].(*sobek.Object)
 				}
 			}

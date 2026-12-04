@@ -319,6 +319,15 @@ func (n *Node) appendRaw(c *Node) {
 // ------------------------------------------------------------ queries --
 
 // Attr is the attribute's value, or "".
+// AttrName is how an attribute name given n is stored: lowercased for
+// an HTML element, as given for SVG or MathML (viewBox).
+func (n *Node) AttrName(name string) string {
+	if n.Namespace != "" {
+		return name
+	}
+	return strings.ToLower(name)
+}
+
 func (n *Node) Attr(name string) string {
 	for _, a := range n.Attrs {
 		if a.Name == name {
@@ -573,7 +582,7 @@ func (n *Node) changed(subtree bool) {
 
 // SetAttr sets an attribute.
 func (n *Node) SetAttr(name, value string) {
-	name = strings.ToLower(name)
+	name = n.AttrName(name)
 	for i := range n.Attrs {
 		if n.Attrs[i].Name == name {
 			if n.Attrs[i].Value == value {
@@ -600,7 +609,7 @@ func (n *Node) attrHook(name, old string, had bool) {
 
 // RemoveAttr removes an attribute.
 func (n *Node) RemoveAttr(name string) {
-	name = strings.ToLower(name)
+	name = n.AttrName(name)
 	for i := range n.Attrs {
 		if n.Attrs[i].Name == name {
 			old := n.Attrs[i].Value

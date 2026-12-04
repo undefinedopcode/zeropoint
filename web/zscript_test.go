@@ -842,3 +842,22 @@ func TestScriptRestyleMeasuredReachesPage(t *testing.T) {
 		}
 	}
 }
+
+// SVG attributes a script sets keep their case (React builds icons with
+// setAttribute("viewBox", …)): lowercased, the icon wasn't scaled to its
+// box and was cut off.
+func TestScriptSVGAttributeCase(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><div id=d></div><script>
+var ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg");
+s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("width", "18");
+document.getElementById("d").appendChild(s);
+var h = document.createElement("div"); h.setAttribute("DATA-X", "1");
+</script>`), "https://e.com/")
+	want := "0 0 24 24,true,false,1,true"
+	if got := eval(t, z, `[s.getAttribute("viewBox"), s.hasAttribute("viewBox"), s.hasAttribute("viewbox"), h.getAttribute("data-x"), h.hasAttribute("Data-X")].join()`); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if got := z.cur.dom.ByID("d").FirstChild.Attr("viewBox"); got != "0 0 24 24" {
+		t.Errorf("viewBox in the tree: %q", got)
+	}
+}
