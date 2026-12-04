@@ -512,6 +512,10 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 	e.method(node, "cloneNode", func(n *dom.Node, c sobek.FunctionCall) any { return n.Clone(c.Argument(0).ToBoolean()) })
 	e.method(node, "contains", func(n *dom.Node, c sobek.FunctionCall) any { return n.Contains(e.nodeOf(c.Argument(0))) })
 	e.method(node, "isSameNode", func(n *dom.Node, c sobek.FunctionCall) any { return n == e.nodeOf(c.Argument(0)) })
+	e.method(node, "isEqualNode", func(n *dom.Node, c sobek.FunctionCall) any {
+		o := e.nodeOf(c.Argument(0))
+		return o != nil && equalNodes(n, o)
+	})
 	e.method(node, "getRootNode", func(n *dom.Node, c sobek.FunctionCall) any {
 		composed := false
 		if o, ok := c.Argument(0).(*sobek.Object); ok {
@@ -1401,4 +1405,29 @@ func offsetParent(n *dom.Node) *dom.Node {
 		}
 	}
 	return nil
+}
+
+// equalNodes is isEqualNode: the same kind of node, name, namespace,
+// attributes (in any order) and data, with equal children in order.
+func equalNodes(a, b *dom.Node) bool {
+	if a.Type != b.Type || a.Data != b.Data {
+		return false
+	}
+	if a.Type == dom.ElementNode {
+		if a.Tag != b.Tag || a.Namespace != b.Namespace || len(a.Attrs) != len(b.Attrs) {
+			return false
+		}
+		for _, x := range a.Attrs {
+			if v, ok := attrValue(b, x.Name); !ok || v != x.Value {
+				return false
+			}
+		}
+	}
+	x, y := a.FirstChild, b.FirstChild
+	for ; x != nil && y != nil; x, y = x.Next, y.Next {
+		if !equalNodes(x, y) {
+			return false
+		}
+	}
+	return x == nil && y == nil
 }

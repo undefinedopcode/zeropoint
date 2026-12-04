@@ -904,10 +904,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	perf := vm.NewObject()
 	perf.Set("now", func() float64 { return e.now() })
 	perf.Set("timeOrigin", float64(z.scriptStart.UnixMicro())/1000)
-	perf.Set("mark", func() {})
-	perf.Set("measure", func() {})
-	perf.Set("getEntriesByType", func() sobek.Value { return vm.NewArray() })
-	perf.Set("getEntriesByName", func() sobek.Value { return vm.NewArray() })
+	// User Timing (mark, measure, entries) is the prelude's.
 	g.Set("performance", perf)
 
 	// Console.

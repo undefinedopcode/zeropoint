@@ -287,6 +287,106 @@
     });
   });
 
+  // ------------------------------------------------------ User Timing --
+  // performance.mark and measure keep their entries (Next.js times its
+  // hydration so, and reads them back); getEntries* and clear* see them.
+  (function (perf) {
+    var entries = [];
+    function PerformanceEntry() { throw new TypeError("Illegal constructor"); }
+    PerformanceEntry.prototype.toJSON = function () {
+      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, detail: this.detail };
+    };
+    function entry(proto, name, type, start, dur, detail) {
+      var o = Object.create(proto);
+      Object.defineProperties(o, {
+        name: { value: String(name), enumerable: true }, entryType: { value: type, enumerable: true },
+        startTime: { value: start, enumerable: true }, duration: { value: dur, enumerable: true },
+        detail: { value: detail === undefined ? null : detail, enumerable: true },
+      });
+      return o;
+    }
+    function PerformanceMark(name, opts) {
+      if (!(this instanceof PerformanceMark)) throw new TypeError("Failed to construct 'PerformanceMark': Please use the 'new' operator");
+      var start = opts && opts.startTime !== undefined ? Number(opts.startTime) : perf.now();
+      if (start < 0) throw new TypeError("Failed to construct 'PerformanceMark': '" + start + "' cannot have a negative start time.");
+      return entry(PerformanceMark.prototype, name, "mark", start, 0, opts && opts.detail);
+    }
+    PerformanceMark.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMark } });
+    function PerformanceMeasure() { throw new TypeError("Illegal constructor"); }
+    PerformanceMeasure.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMeasure } });
+    def(g, "PerformanceEntry", PerformanceEntry);
+    def(g, "PerformanceMark", PerformanceMark);
+    def(g, "PerformanceMeasure", PerformanceMeasure);
+
+    // A time a measure is given: a mark's name (its latest) or a number.
+    function timeOf(v, what) {
+      if (typeof v === "number") {
+        if (v < 0) throw new TypeError("Failed to execute 'measure' on 'Performance': '" + what + "' cannot be negative.");
+        return v;
+      }
+      var name = String(v);
+      for (var i = entries.length - 1; i >= 0; i--) {
+        if (entries[i].entryType === "mark" && entries[i].name === name) return entries[i].startTime;
+      }
+      if (name === "navigationStart" || name === "fetchStart") return 0;
+      throw new DOMException("Failed to execute 'measure' on 'Performance': The mark '" + name + "' does not exist.", "SyntaxError");
+    }
+    def(perf, "mark", function mark(name, opts) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'mark' on 'Performance': 1 argument required, but only 0 present.");
+      var m = new PerformanceMark(name, opts);
+      entries.push(m);
+      return m;
+    });
+    def(perf, "measure", function measure(name, start, end) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'measure' on 'Performance': 1 argument required, but only 0 present.");
+      var s = 0, e = perf.now(), detail = null;
+      if (start !== null && typeof start === "object") {
+        var o = start;
+        if (end !== undefined) throw new TypeError("Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, |end_mark| must not be passed.");
+        if (o.start !== undefined && o.duration !== undefined && o.end !== undefined) throw new TypeError("Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, it must not have all of its 'start', 'duration', and 'end' properties defined");
+        detail = o.detail === undefined ? null : o.detail;
+        if (o.end !== undefined) e = timeOf(o.end, "end");
+        else if (o.start !== undefined && o.duration !== undefined) e = timeOf(o.start, "start") + Number(o.duration);
+        if (o.start !== undefined) s = timeOf(o.start, "start");
+        else if (o.duration !== undefined && o.end !== undefined) s = e - Number(o.duration);
+      } else {
+        if (start !== undefined) s = timeOf(start, "start");
+        if (end !== undefined) e = timeOf(end, "end");
+      }
+      var m = entry(PerformanceMeasure.prototype, name, "measure", s, e - s, detail);
+      entries.push(m);
+      return m;
+    });
+    function clear(type) {
+      return function (name) {
+        entries = entries.filter(function (x) { return x.entryType !== type || (name !== undefined && x.name !== String(name)); });
+      };
+    }
+    def(perf, "clearMarks", clear("mark"));
+    def(perf, "clearMeasures", clear("measure"));
+    def(perf, "clearResourceTimings", function clearResourceTimings() {});
+    def(perf, "setResourceTimingBufferSize", function setResourceTimingBufferSize() {});
+    function sorted(list) { return list.slice().sort(function (a, b) { return a.startTime - b.startTime; }); }
+    def(perf, "getEntries", function getEntries() { return sorted(entries); });
+    def(perf, "getEntriesByType", function getEntriesByType(type) {
+      return sorted(entries.filter(function (x) { return x.entryType === String(type); }));
+    });
+    def(perf, "getEntriesByName", function getEntriesByName(name, type) {
+      return sorted(entries.filter(function (x) { return x.name === String(name) && (type === undefined || x.entryType === String(type)); }));
+    });
+    // Navigation Timing, as old code reads it: everything at the start.
+    var t0 = Math.round(perf.timeOrigin), timing = {};
+    ["navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart",
+      "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart", "requestStart", "responseStart", "responseEnd",
+      "domLoading", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete",
+      "loadEventStart", "loadEventEnd"].forEach(function (k) { timing[k] = t0; });
+    timing.toJSON = function () { return timing; };
+    def(perf, "timing", timing);
+    def(perf, "navigation", { type: 0, redirectCount: 0, TYPE_NAVIGATE: 0, TYPE_RELOAD: 1, TYPE_BACK_FORWARD: 2, toJSON: function () { return { type: 0, redirectCount: 0 }; } });
+    def(perf, "eventCounts", new Map());
+    def(perf, "toJSON", function toJSON() { return { timeOrigin: perf.timeOrigin, timing: timing, navigation: perf.navigation }; });
+  })(g.performance);
+
   // ----------------------------------------------------------- canvas --
   // No drawing yet: getContext gives null for every kind, as a browser
   // does without WebGL, so libraries take their "unsupported" path

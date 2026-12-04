@@ -880,3 +880,38 @@ c.toBlob(function (b) { log.push("blob:" + b); });
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// User Timing: marks and measures are kept, found and cleared (Next.js
+// clears its hydration marks; a missing clearMarks blanked a page).
+func TestScriptUserTiming(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+var a = performance.mark("a", { startTime: 5, detail: { x: 1 } }), b = performance.mark("b", { startTime: 12 });
+var m = performance.measure("a-b", "a", "b"), o = performance.measure("o", { start: 2, duration: 3 });
+var log = [a instanceof PerformanceMark, a.entryType, a.detail.x, m.duration, m instanceof PerformanceMeasure, o.startTime, o.duration,
+  performance.getEntriesByType("mark").length, performance.getEntriesByName("a-b")[0] === m, performance.getEntries().length];
+try { performance.measure("bad", "nope"); } catch (err) { log.push(err.name); }
+performance.clearMarks("a"); log.push(performance.getEntriesByType("mark").length);
+performance.clearMarks(); performance.clearMeasures(); log.push(performance.getEntries().length, typeof performance.timing.navigationStart);
+</script>`), "https://e.com/")
+	want := "true,mark,1,7,true,2,3,2,true,4,SyntaxError,1,0,number"
+	if got := eval(t, z, `log.join()`); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// isEqualNode compares nodes as the DOM does (Next.js updates the head
+// with it).
+func TestScriptIsEqualNode(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>
+<div id=a class=x title=t><b>hi</b> there</div><div id=b title=t class=x><b>hi</b> there</div>
+<div id=c class=x title=t><b>hi</b> there!</div><script>
+function el(id) { return document.getElementById(id); }
+el("b").id = "a";
+var log = [el("a").isEqualNode(document.querySelectorAll("div")[1]), el("c").isEqualNode(document.querySelectorAll("div")[0]),
+  el("c").isEqualNode(null), document.createTextNode("x").isEqualNode(document.createTextNode("x")),
+  document.createElement("meta").isEqualNode(document.createElement("META"))];
+</script>`), "https://e.com/")
+	if got, want := eval(t, z, `log.join()`), "true,false,false,true,true"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
