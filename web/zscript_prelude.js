@@ -2062,7 +2062,10 @@
       top: { get: function () { return winProxy(host.winTopOf(h)); }, configurable: true },
       self: { get: function () { return p; }, configurable: true }, window: { get: function () { return p; }, configurable: true }, frames: { get: function () { return p; }, configurable: true },
       opener: { value: null, configurable: true, writable: true },
-      location: { get: function () { return loc; }, configurable: true }
+      location: { get: function () { return loc; }, configurable: true },
+      // same-origin only (else a SecurityError, as browsers give)
+      document: { get: function () { return host.winDoc(h); }, configurable: true },
+      frameElement: { get: function () { return host.winFrameElement(h); }, configurable: true }
     });
     p = new Proxy(t, {
       get: function (t, k) {
@@ -2084,6 +2087,7 @@
     winProxies.set(h, p);
     return p;
   }
+  host.winProxyHook(winProxy);
   Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || g; }, configurable: true, enumerable: true });
   Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || g; }, configurable: true, enumerable: true });
   Object.defineProperty(g, "length", { get: function () { return host.winFrames(winSelf).length; }, configurable: true, enumerable: true });
@@ -2107,7 +2111,7 @@
   });
   if (g.HTMLIFrameElement) {
     Object.defineProperty(g.HTMLIFrameElement.prototype, "contentWindow", { get: function () { return winProxy(host.frameOf(this)); }, configurable: true, enumerable: true });
-    Object.defineProperty(g.HTMLIFrameElement.prototype, "contentDocument", { get: function () { return null; }, configurable: true, enumerable: true });
+    Object.defineProperty(g.HTMLIFrameElement.prototype, "contentDocument", { get: function () { return host.frameDoc(this); }, configurable: true, enumerable: true });
   }
 
   // --------------------------------------------- the rest, simply stood --

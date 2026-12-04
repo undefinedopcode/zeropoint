@@ -61,6 +61,9 @@ type scriptEnv struct {
 	framesSig              string
 	z                      *Zero
 	d                      *zeroDoc
+	winProxyFn             sobek.Value                        // the prelude's proxy for a window, by handle
+	guests                 []*scriptEnv                       // other windows' runtimes listening at its nodes
+	writeBufs              map[*dom.Document]*strings.Builder // document.write's, for the documents open (other windows')
 	vm                     *sobek.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous
@@ -628,6 +631,10 @@ func (e *scriptEnv) fetchModule(s *scriptSource) {
 // telling the <link> (load or error) when it's come: loaders wait for
 // that.
 func (e *scriptEnv) inserted(n *dom.Node) {
+	if o := e.envOf(n); o != e {
+		o.inserted(n) // into another window's document: its to run
+		return
+	}
 	n.Walk(func(x *dom.Node) bool {
 		if x.Is(atom.Link) && x.Connected() && !e.ran[x] {
 			rels := strings.Fields(strings.ToLower(x.Attr("rel")))

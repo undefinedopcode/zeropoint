@@ -213,6 +213,7 @@ func (e *scriptEnv) setupNet() {
 	})
 	e.setupWindows(host)
 	e.setupPorts(host)
+	e.setupSameOrigin(host)
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
 	host.Set("cssSupports", func(c sobek.FunctionCall) sobek.Value {

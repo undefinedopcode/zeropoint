@@ -33,6 +33,8 @@ type jsEvent struct {
 	init                 map[string]any // its other fields: clientX, key, detail…
 	kind                 string         // its interface: Event, MouseEvent…
 	obj                  *sobek.Object
+	objEnv               *scriptEnv                   // obj's runtime
+	objs                 map[*scriptEnv]*sobek.Object // in other windows' runtimes
 }
 
 func newEvent(typ string, bubbles, cancelable bool) *jsEvent {
@@ -45,7 +47,12 @@ var eventSym = sobek.NewPrivateSymbol("event")
 // eventObj is ev as a JS object.
 func (e *scriptEnv) eventObj(ev *jsEvent) *sobek.Object {
 	if ev.obj != nil {
-		return ev.obj
+		if ev.objEnv == e || ev.objEnv == nil {
+			return ev.obj
+		}
+		if o := ev.objs[e]; o != nil {
+			return o
+		}
 	}
 	proto := e.protos[ev.kind]
 	if proto == nil {
@@ -65,7 +72,14 @@ func (e *scriptEnv) eventObj(ev *jsEvent) *sobek.Object {
 			}
 		}
 	}
-	ev.obj = o
+	if ev.obj == nil {
+		ev.obj, ev.objEnv = o, e
+	} else {
+		if ev.objs == nil {
+			ev.objs = map[*scriptEnv]*sobek.Object{}
+		}
+		ev.objs[e] = o
+	}
 	return o
 }
 
@@ -122,6 +136,11 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	if ev.trusted && composedTypes[ev.typ] {
 		ev.composed = true
 	}
+	if n, ok := target.(*dom.Node); ok {
+		if o := e.envOf(n); o != e {
+			return o.fire(target, ev) // at another window's node: its dispatch
+		}
+	}
 	var path []any
 	switch t := target.(type) {
 	case *dom.Node:
@@ -138,18 +157,22 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	ev.target, ev.dispatching, ev.path = target, true, path
 	ev.stop, ev.stopNow = false, false
 	obj := e.eventObj(ev)
+	at := func(t any, phase int) {
+		ev.phase = phase
+		e.invoke(t, ev, obj, phase)
+		if !ev.stopNow {
+			e.invokeGuests(t, ev, phase)
+		}
+	}
 	for i := len(path) - 1; i > 0 && !ev.stop; i-- {
-		ev.phase = 1
-		e.invoke(path[i], ev, obj, 1)
+		at(path[i], 1)
 	}
 	if !ev.stop {
-		ev.phase = 2
-		e.invoke(path[0], ev, obj, 2)
+		at(path[0], 2)
 	}
 	if ev.bubbles {
 		for i := 1; i < len(path) && !ev.stop; i++ {
-			ev.phase = 3
-			e.invoke(path[i], ev, obj, 3)
+			at(path[i], 3)
 		}
 	}
 	ev.phase, ev.current, ev.dispatching, ev.path = 0, nil, false, nil
@@ -379,6 +402,7 @@ func (e *scriptEnv) addListener(t any, typ string, fn sobek.Value, capture, once
 	}
 	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once})
 	e.types[typ]++
+	e.noteTarget(t)
 }
 
 func (e *scriptEnv) removeListener(t any, typ string, fn sobek.Value, capture bool) {
@@ -407,7 +431,7 @@ func listenerOpts(v sobek.Value) (capture, once bool) {
 // wants says whether anything might handle an event type (so the engine
 // needn't make events nobody hears, a pointer's moves say).
 func (e *scriptEnv) wants(typ string) bool {
-	if e.types[typ] > 0 {
+	if e.types[typ] > 0 || e.guestsWant(typ) {
 		return true
 	}
 	// The on<type> attributes in the page, found again when it changes.
@@ -652,6 +676,7 @@ func (e *scriptEnv) handlerProps(proto *sobek.Object, types ...string) {
 						e.types[typ]++
 					}
 					e.handlers[t][typ] = v
+					e.noteTarget(t)
 				} else {
 					e.handlers[t][typ] = sobek.Null()
 				}

@@ -311,13 +311,17 @@ func TestFrameRefusedRules(t *testing.T) {
 func TestFrameSiblings(t *testing.T) {
 	z := framed(t, map[string]string{
 		"https://a.com/": `<!doctype html><body><script>
-addEventListener("message", e => { if (e.data.to === "c") frames.c.postMessage({from: "b via a", n: e.data.n}, "https://c.com"); });
+// (c says when it listens: frames load in any order, as in browsers)
+var pend = null, cReady = false;
+function flush() { if (pend && cReady) { frames.c.postMessage({from: "b via a", n: pend.n}, "https://c.com"); pend = null; } }
+addEventListener("message", e => { if (e.data.to === "c") pend = e.data; if (e.data.ready) cReady = true; flush(); });
 </script><iframe name=b src="https://b.com/"></iframe><iframe name=c src="https://c.com/"></iframe>`,
 		"https://b.com/": `<!doctype html><script>var got = [];
 addEventListener("message", e => got.push(e.origin + ":" + e.data.from + ":" + (e.source === parent.frames.c)));
 parent.postMessage({to: "c", n: 1}, "*");</script>`,
 		"https://c.com/": `<!doctype html><script>
-addEventListener("message", e => { if (e.data.n === 1) parent.frames[0].postMessage({from: "c"}, "https://b.com"); });</script>`,
+addEventListener("message", e => { if (e.data.n === 1) parent.frames[0].postMessage({from: "c"}, "https://b.com"); });
+parent.postMessage({ready: 1}, "*");</script>`,
 	})
 	z.Settle(testText, 800, 600, 2*time.Second)
 	b := z.namedFrame("b", false)
@@ -360,7 +364,7 @@ function go() {
   f.postMessage({buf: buf}, "https://b.com/any/path?q", [ch.port2, buf]);
   log.push("detached:" + buf.detached + ":" + ch.port2.onmessage);
 }
-</script><iframe id=b src="https://b.com/" onload="go()"></iframe><iframe id=same src="/inner"></iframe>`,
+</script><iframe id=b src="https://b.com/" onload="go()"></iframe><iframe id=same src="/inner" onload="sameState = this.contentDocument.readyState + ':' + this.contentWindow.document.body.dataset.ok"></iframe>`,
 		"https://a.com/inner": `<!doctype html><script>new BroadcastChannel("news").postMessage("from inner");</script>`,
 		"https://b.com/": `<!doctype html><script>
 var got = [];
@@ -405,5 +409,79 @@ addEventListener("message", function (e) {
 	z.Settle(testText, 800, 600, time.Second)
 	if got := eval(t, b, `got[got.length-1]`); got != "closed" {
 		t.Errorf("after close: %q", got)
+	}
+}
+
+// Same-origin documents: a frame a script inserts has its document at
+// once, which the page writes into (its scripts run in the frame, and
+// reach back through parent.document); the page's listeners at the
+// frame's nodes hear the frame's events; nodes move between the
+// documents; geometry is the frame's. Cross-origin and sandboxed frames
+// stay out of reach.
+func TestFrameSameOrigin(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><p id=mine>mine</p><script>
+var log = [];
+var f = document.createElement("iframe");
+f.id = "made";
+document.body.appendChild(f);
+var doc = f.contentDocument;
+log.push("doc:" + (doc !== null) + ":" + (doc && doc.body !== null) + ":" + (f.contentWindow.document === doc) + ":" + (doc.defaultView === f.contentWindow));
+doc.open();
+doc.write("<!doctype html><html><head><style>p{width:120px;height:30px;margin:0}</style></head><body>");
+doc.write("<p id=x>hi</p><script>document.getElementById('x').addEventListener('click', function () { parent.document.body.setAttribute('data-heard', 'frame'); }); parent.document.body.setAttribute('data-ran', frameElement.id + ':' + document.getElementById('x').textContent);<\/script></body></html>");
+doc.close();
+var x = doc.getElementById("x");
+log.push("x:" + x.textContent + ":" + (x.ownerDocument === doc) + ":" + doc.compatMode);
+x.addEventListener("click", function (e) { log.push("parent heard:" + (e.target === x) + ":" + (e.currentTarget === x)); });
+x.click();
+var b = doc.createElement("b");
+log.push("created:" + (b.ownerDocument === doc));
+doc.body.appendChild(document.getElementById("mine"));
+log.push("moved:" + (doc.getElementById("mine") !== null) + ":" + (doc.getElementById("mine").ownerDocument === doc) + ":" + (document.getElementById("mine") === null));
+log.push("frameElement:" + (f.contentWindow.frameElement === f));
+</script><iframe id=same src="/inner" onload="sameState = this.contentDocument.readyState + ':' + this.contentWindow.document.body.dataset.ok"></iframe><iframe id=other src="https://b.com/"></iframe><iframe id=box sandbox="allow-scripts" srcdoc="<p>boxed"></iframe>`,
+		"https://a.com/inner": `<!doctype html><title>Inner</title><p id=deep>deep</p><script>var mineEl = frameElement && frameElement.id;
+parent.document.body.addEventListener("ping", function (e) { parent.document.body.setAttribute("data-pinged", e.type + ":" + (this === parent.document.body)); });
+addEventListener("load", function () { document.body.dataset.ok = "yes"; });</script>`,
+		"https://b.com/": `<!doctype html><script>var fe = String(frameElement), pd; try { pd = parent.document; } catch (e) { pd = e.name; }</script>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	want := "doc:true:true:true:true|x:hi:true:CSS1Compat|parent heard:true:true|created:true|moved:true:true:true|frameElement:true"
+	if got := eval(t, z, `log.join("|")`); got != want {
+		t.Errorf("log:\n got %s\nwant %s", got, want)
+	}
+	if got := eval(t, z, `document.body.dataset.ran + "|" + document.body.dataset.heard`); got != "made:hi|frame" {
+		t.Errorf("the frame's script: %s", got)
+	}
+	if got := eval(t, z, `var r = document.getElementById("made").contentDocument.getElementById("x").getBoundingClientRect(); r.width + "x" + r.height`); got != "120x30" {
+		t.Errorf("the frame's geometry: %s", got)
+	}
+	if got := eval(t, z, `var d = document.getElementById("same").contentDocument; d.title + ":" + d.getElementById("deep").textContent + ":" + d.URL + ":" + d.readyState`); got != "Inner:deep:https://a.com/inner:complete" {
+		t.Errorf("a loaded same-origin frame: %s", got)
+	}
+	if got := eval(t, z, `sameState`); got != "complete:yes" {
+		t.Errorf("the iframe's load came before its window's: %s", got)
+	}
+	if got := eval(t, z, `document.body.dispatchEvent(new Event("ping")); document.body.dataset.pinged`); got != "ping:true" {
+		t.Errorf("the frame's listener at the page's node: %s", got)
+	}
+	if got := eval(t, z, `var o = document.getElementById("other"), s; try { o.contentWindow.document; s = "reached"; } catch (e) { s = e.name; } String(o.contentDocument) + ":" + s`); got != "null:SecurityError" {
+		t.Errorf("a cross-origin frame: %s", got)
+	}
+	if got := eval(t, z, `String(document.getElementById("box").contentDocument)`); got != "null" {
+		t.Errorf("a sandboxed frame: %s", got)
+	}
+	for _, f := range z.childFrames() {
+		switch f.el.ID() {
+		case "other":
+			if got := eval(t, f.child, `fe + ":" + pd`); got != "null:SecurityError" {
+				t.Errorf("in the cross-origin frame: %s", got)
+			}
+		case "same":
+			if got := eval(t, f.child, `mineEl`); got != "same" {
+				t.Errorf("in the same-origin frame, frameElement: %s", got)
+			}
+		}
 	}
 }

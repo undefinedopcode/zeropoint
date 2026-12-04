@@ -41,6 +41,10 @@ func (e *scriptEnv) wrap(n *dom.Node) sobek.Value {
 		o = e.formProxy(o, n)
 	case n == e.d.dom.Root:
 		o = e.lastNamed(o, func(k string) sobek.Value { return e.named(e.namedIdx().doc[k], "HTMLCollection") })
+	case n.Type == dom.DocumentNode && n.Doc() != nil && n == n.Doc().Root && e.docOwner(n.Doc()) != e && e.docOwner(n.Doc()) != nil:
+		// another window's document: its named elements
+		x := e.docOwner(n.Doc())
+		o = e.lastNamed(o, func(k string) sobek.Value { return e.named(x.namedIdx().doc[k], "HTMLCollection") })
 	}
 	e.wrappers[n] = o
 	return o
@@ -549,7 +553,7 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		if n.Type == dom.DocumentNode {
 			return nil
 		}
-		return e.d.dom.Root
+		return e.docOf(n).Root
 	}, nil)
 	e.acc(node, "isConnected", func(n *dom.Node) any { return e.connected(n) }, nil)
 	e.acc(node, "textContent", func(n *dom.Node) any {
@@ -628,9 +632,12 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		case o.Contains(n):
 			return 10 // contains, preceding
 		}
+		if e.docOf(n) != e.docOf(o) || n.RootOf() != o.RootOf() {
+			return 35 // disconnected, implementation-specific, preceding
+		}
 		after := false
 		found := false
-		e.d.dom.Root.Walk(func(x *dom.Node) bool {
+		n.RootOf().Walk(func(x *dom.Node) bool {
 			if found {
 				return false
 			}
@@ -1003,7 +1010,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		}
 		return n.HTML(false)
 	}, func(n *dom.Node, v sobek.Value) {
-		f := e.d.dom.ParseFragment(n, v.String())
+		f := e.docOf(n).ParseFragment(n, v.String())
 		if n.Is(atom.Template) {
 			n = e.templateContent(n) // a template's markup is its content's
 		}
@@ -1014,7 +1021,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	})
 	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v sobek.Value) {
 		if p := n.Parent; p != nil {
-			f := e.d.dom.ParseFragment(p, v.String())
+			f := e.docOf(n).ParseFragment(p, v.String())
 			next := n.Next
 			p.RemoveChild(n)
 			p.InsertBefore(f, next)
@@ -1065,7 +1072,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		if w := strings.ToLower(c.Argument(0).String()); (w == "beforebegin" || w == "afterend") && n.Parent != nil {
 			ctx = n.Parent
 		}
-		f := e.d.dom.ParseFragment(ctx, c.Argument(1).String())
+		f := e.docOf(n).ParseFragment(ctx, c.Argument(1).String())
 		before := map[*dom.Node]bool{}
 		f.Walk(func(x *dom.Node) bool { before[x] = true; return true })
 		// Scripts from markup don't run: mark them as having run.
@@ -1084,7 +1091,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		return k
 	})
 	e.method(el, "insertAdjacentText", func(n *dom.Node, c sobek.FunctionCall) any {
-		adjacent(n, c.Argument(0).String(), e.d.dom.NewText(c.Argument(1).String()))
+		adjacent(n, c.Argument(0).String(), e.docOf(n).NewText(c.Argument(1).String()))
 		return sobek.Undefined()
 	})
 	// Selectors.
@@ -1124,15 +1131,15 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	// Where it is (laid out first, if need be).
 	e.setupGeometry(el, html)
 	// Focus and clicks.
-	e.method(html, "focus", func(n *dom.Node, _ sobek.FunctionCall) any { e.z.scriptFocus(n); return sobek.Undefined() })
+	e.method(html, "focus", func(n *dom.Node, _ sobek.FunctionCall) any { e.envOf(n).z.scriptFocus(n); return sobek.Undefined() })
 	e.method(html, "blur", func(n *dom.Node, _ sobek.FunctionCall) any {
-		if e.z.focusEl == n {
-			e.z.scriptFocus(nil)
+		if z := e.envOf(n).z; z.focusEl == n {
+			z.scriptFocus(nil)
 		}
 		return sobek.Undefined()
 	})
 	e.method(html, "click", func(n *dom.Node, _ sobek.FunctionCall) any {
-		e.z.scriptClick(n)
+		e.envOf(n).z.scriptClick(n)
 		return sobek.Undefined()
 	})
 	e.acc(html, "offsetParent", func(n *dom.Node) any {
@@ -1474,7 +1481,7 @@ type computedStyle struct {
 }
 
 func (cs *computedStyle) value(prop string) string {
-	cs.e.z.scriptStyled()
+	cs.e.envOf(cs.n).z.scriptStyled()
 	c := style.Of(cs.n)
 	if c == nil {
 		return ""

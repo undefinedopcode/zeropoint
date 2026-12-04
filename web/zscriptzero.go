@@ -259,8 +259,8 @@ func (z *Zero) scriptFocus(n *dom.Node) {
 
 // scriptClick is element.click(): the event, then what a click does.
 func (z *Zero) scriptClick(n *dom.Node) {
-	e := z.scriptsOn()
-	if e == nil || e.clicking[n] {
+	e := z.js // (a frame's first document runs before it's laid out)
+	if e == nil || e.closed || n.Doc() != e.d.dom || e.clicking[n] {
 		return
 	}
 	e.clicking[n] = true

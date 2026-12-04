@@ -156,3 +156,12 @@ func serializeXML(sb *strings.Builder, n *Node, more func(*Node) string) {
 		sb.WriteString("</" + n.Tag + ">")
 	}
 }
+
+// Adopt makes n (and its subtree) d's, taking it out of its parent
+// first (adoptNode).
+func (n *Node) Adopt(d *Document) {
+	if n.Parent != nil {
+		n.Parent.RemoveChild(n)
+	}
+	n.setDoc(d)
+}

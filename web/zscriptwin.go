@@ -44,6 +44,9 @@ func (e *scriptEnv) templateContent(n *dom.Node) *dom.Node {
 // rect is n's border box in the document (laying the page out first if a
 // script changed it).
 func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
+	if o := e.envOf(n); o != e {
+		return o.rect(n) // laid out in its own window
+	}
 	z := e.z
 	if r, ok, done := e.measured(n); done {
 		return r, ok
@@ -85,18 +88,19 @@ func (e *scriptEnv) rects(rs ...any) sobek.Value {
 }
 
 func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
-	z := e.z
-	sy := func() float32 { return z.scrollY }
+	// what the node's window has (it may be another's: a same-origin frame's)
+	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
+	sy := func(n *dom.Node) float32 { return zn(n).scrollY }
 	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, _ := e.rect(n)
-		return e.domRect(r[0], r[1]-sy(), r[2], r[3])
+		return e.domRect(r[0], r[1]-sy(n), r[2], r[3])
 	})
 	e.method(el, "getClientRects", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, ok := e.rect(n)
 		if !ok {
 			return e.rects()
 		}
-		return e.rects(e.domRect(r[0], r[1]-sy(), r[2], r[3]))
+		return e.rects(e.domRect(r[0], r[1]-sy(n), r[2], r[3]))
 	})
 	dim := func(o *sobek.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
 		e.acc(o, name, func(n *dom.Node) any {
@@ -136,10 +140,10 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	// The client box is the padding box (scrollbars aside); the scroll
 	// size is at least that, and as much more as the content reaches.
 	box := func(n *dom.Node) *layout.Box {
-		if z.page == nil {
+		if zn(n).page == nil {
 			return nil
 		}
-		if b := z.page.BoxOf(n); b != nil && b.Kind != layout.Inline {
+		if b := zn(n).page.BoxOf(n); b != nil && b.Kind != layout.Inline {
 			return b
 		}
 		return nil
@@ -156,13 +160,13 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	}
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
-			return z.viewW
+			return zn(n).viewW
 		}
 		return client(n, r, 0)
 	})
 	dim(el, "clientHeight", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
-			return z.viewH
+			return zn(n).viewH
 		}
 		return client(n, r, 1)
 	})
@@ -206,45 +210,45 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			return z.laidW
+			return zn(n).laidW
 		}
 		return scroll(n, r, 0)
 	})
 	dim(el, "scrollHeight", func(n *dom.Node, r [4]float32) float32 {
-		if (n.Is(atom.Html) || n.Is(atom.Body)) && z.page != nil {
-			return z.page.Height
+		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
+			return zn(n).page.Height
 		}
 		return scroll(n, r, 1)
 	})
 	e.acc(el, "scrollTop", func(n *dom.Node) any {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			return z.scrollY
+			return zn(n).scrollY
 		}
-		return z.scrolls[n][1]
+		return zn(n).scrolls[n][1]
 	}, func(n *dom.Node, v sobek.Value) {
 		y := float32(v.ToFloat())
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			z.scrollTo(y)
+			zn(n).scrollTo(y)
 			return
 		}
-		if z.scrolls != nil {
-			s := z.scrolls[n]
+		if zn(n).scrolls != nil {
+			s := zn(n).scrolls[n]
 			s[1] = max(0, y)
-			z.scrolls[n] = s
-			z.restyled()
+			zn(n).scrolls[n] = s
+			zn(n).restyled()
 		}
 	})
-	e.acc(el, "scrollLeft", func(n *dom.Node) any { return z.scrolls[n][0] }, func(n *dom.Node, v sobek.Value) {
-		if z.scrolls != nil {
-			s := z.scrolls[n]
+	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] }, func(n *dom.Node, v sobek.Value) {
+		if zn(n).scrolls != nil {
+			s := zn(n).scrolls[n]
 			s[0] = max(0, float32(v.ToFloat()))
-			z.scrolls[n] = s
-			z.restyled()
+			zn(n).scrolls[n] = s
+			zn(n).restyled()
 		}
 	})
 	e.method(el, "scrollIntoView", func(n *dom.Node, _ sobek.FunctionCall) any {
 		if r, ok := e.rect(n); ok {
-			z.scrollTo(r[1])
+			zn(n).scrollTo(r[1])
 		}
 		return sobek.Undefined()
 	})
@@ -254,18 +258,18 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 			x, y := scrollArgs(c)
 			if n.Is(atom.Html) || n.Is(atom.Body) {
 				if by {
-					y += z.scrollY
+					y += zn(n).scrollY
 				}
-				z.scrollTo(y)
+				zn(n).scrollTo(y)
 				return sobek.Undefined()
 			}
-			if z.scrolls != nil {
-				s := z.scrolls[n]
+			if zn(n).scrolls != nil {
+				s := zn(n).scrolls[n]
 				if by {
 					x, y = x+s[0], y+s[1]
 				}
-				z.scrolls[n] = [2]float32{max(0, x), max(0, y)}
-				z.restyled()
+				zn(n).scrolls[n] = [2]float32{max(0, x), max(0, y)}
+				zn(n).restyled()
 			}
 			return sobek.Undefined()
 		})
@@ -796,7 +800,6 @@ func urlPart(u *url.URL, part string) string {
 func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	vm := e.vm
 	d := e.d.dom
-	z := e.z
 	// of is the document a Document object is (the page's, or one
 	// DOMParser or createHTMLDocument made).
 	of := func(n *dom.Node) *dom.Document {
@@ -804,6 +807,15 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			return n.Doc()
 		}
 		return d
+	}
+	// own is the window the document is (e for one of its own making).
+	own := func(n *dom.Node) *scriptEnv {
+		if n != nil {
+			if o := e.docOwner(n.Doc()); o != nil {
+				return o
+			}
+		}
+		return e
 	}
 	e.acc(doc, "documentElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
 	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)
@@ -817,7 +829,8 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return nil
 	}, nil)
-	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(_ *dom.Node, v sobek.Value) {
+	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(n *dom.Node, v sobek.Value) {
+		d := of(n)
 		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })
 		if t == nil {
 			h := d.Head()
@@ -828,42 +841,69 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			h.AppendChild(t)
 		}
 		setText(t, v.String())
-		z.scriptTitle(d.Title())
+		if own(n).d.dom == d {
+			own(n).z.scriptTitle(d.Title())
+		}
 	})
 	for _, k := range []string{"URL", "documentURI"} {
-		e.acc(doc, k, func(*dom.Node) any { return e.d.url.String() }, nil)
+		e.acc(doc, k, func(n *dom.Node) any { return own(n).d.url.String() }, nil)
 	}
-	e.acc(doc, "domain", func(*dom.Node) any { return e.d.url.Hostname() }, nil)
+	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
 	e.acc(doc, "referrer", func(*dom.Node) any { return "" }, nil)
-	e.acc(doc, "readyState", func(*dom.Node) any { return e.ready }, nil)
+	e.acc(doc, "readyState", func(n *dom.Node) any {
+		if o := own(n); o.writeBufs[of(n)] != nil {
+			return "loading" // opened, being written
+		} else {
+			return o.ready
+		}
+	}, nil)
 	e.acc(doc, "characterSet", func(*dom.Node) any { return "UTF-8" }, nil)
 	e.acc(doc, "charset", func(*dom.Node) any { return "UTF-8" }, nil)
 	e.acc(doc, "contentType", func(*dom.Node) any { return "text/html" }, nil)
-	e.acc(doc, "compatMode", func(*dom.Node) any {
-		if d.Quirks {
+	e.acc(doc, "compatMode", func(n *dom.Node) any {
+		if of(n).Quirks {
 			return "BackCompat"
 		}
 		return "CSS1Compat"
 	}, nil)
 	e.acc(doc, "hidden", func(*dom.Node) any { return false }, nil)
 	e.acc(doc, "visibilityState", func(*dom.Node) any { return "visible" }, nil)
-	e.acc(doc, "defaultView", func(*dom.Node) any { return e.window }, nil)
-	e.acc(doc, "activeElement", func(*dom.Node) any {
-		if z.focusEl != nil {
+	e.acc(doc, "defaultView", func(n *dom.Node) any {
+		if o := own(n); o != e {
+			return e.winProxyOf(o.z)
+		}
+		return e.window
+	}, nil)
+	e.acc(doc, "activeElement", func(n *dom.Node) any {
+		if z := own(n).z; z.focusEl != nil && z.focusEl.Doc() == of(n) {
 			return retarget(z.focusEl, nil) // a host, for what's in its shadow tree
 		}
-		return d.Body()
+		return of(n).Body()
 	}, nil)
-	e.acc(doc, "currentScript", func(*dom.Node) any { return e.running }, nil)
-	e.acc(doc, "scrollingElement", func(*dom.Node) any { return d.DocumentElement() }, nil)
-	e.acc(doc, "location", func(*dom.Node) any { return e.window.Get("location") }, func(_ *dom.Node, v sobek.Value) {
+	e.acc(doc, "currentScript", func(n *dom.Node) any { return own(n).running }, nil)
+	e.acc(doc, "scrollingElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
+	e.acc(doc, "location", func(n *dom.Node) any {
+		if o := own(n); o != e {
+			if p, ok := e.winProxyOf(o.z).(*sobek.Object); ok {
+				return p.Get("location")
+			}
+			return nil
+		}
+		return e.window.Get("location")
+	}, func(n *dom.Node, v sobek.Value) {
+		if o := own(n); o != e {
+			if p, ok := e.winProxyOf(o.z).(*sobek.Object); ok {
+				p.Set("location", v)
+			}
+			return
+		}
 		e.navigate(v.String(), false)
 	})
 	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v sobek.Value) {
 		e.z.setScriptCookie(e.d.url, v.String())
 	})
 	coll := func(name string, f func(*dom.Node) bool) {
-		e.acc(doc, name, func(*dom.Node) any { return htmlColl(descendants(d.Root, f)) }, nil)
+		e.acc(doc, name, func(n *dom.Node) any { return htmlColl(descendants(of(n).Root, f)) }, nil)
 	}
 	coll("forms", func(x *dom.Node) bool { return x.Is(atom.Form) })
 	coll("images", func(x *dom.Node) bool { return x.Is(atom.Img) })
@@ -918,29 +958,33 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	impl.Set("createDocument", func() any { return e.wrap(parse("", "application/xml")) })
 	impl.Set("hasFeature", func() bool { return true })
 	e.acc(doc, "implementation", func(*dom.Node) any { return impl }, nil)
-	e.method(doc, "getElementsByName", func(_ *dom.Node, c sobek.FunctionCall) any {
+	e.method(doc, "getElementsByName", func(n *dom.Node, c sobek.FunctionCall) any {
 		nm := c.Argument(0).String()
-		return descendants(d.Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
+		return descendants(of(n).Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
 	})
-	e.method(doc, "createElement", func(_ *dom.Node, c sobek.FunctionCall) any {
+	e.method(doc, "createElement", func(n *dom.Node, c sobek.FunctionCall) any {
 		is := ""
 		if o, ok := c.Argument(1).(*sobek.Object); ok {
 			if v := o.Get("is"); v != nil && !sobek.IsUndefined(v) {
 				is = v.String()
 			}
 		}
-		return e.createElement(c.Argument(0).String(), is)
-	})
-	e.method(doc, "createElementNS", func(_ *dom.Node, c sobek.FunctionCall) any {
-		n := d.NewElement(c.Argument(1).String())
-		if strings.Contains(c.Argument(0).String(), "svg") {
-			n.Namespace, n.Tag = "svg", c.Argument(1).String()
+		x := e.createElement(c.Argument(0).String(), is)
+		if x != nil && of(n) != d {
+			x.Adopt(of(n)) // another document's
 		}
-		return n
+		return x
 	})
-	e.method(doc, "createTextNode", func(_ *dom.Node, c sobek.FunctionCall) any { return d.NewText(c.Argument(0).String()) })
-	e.method(doc, "createComment", func(_ *dom.Node, c sobek.FunctionCall) any { return d.NewComment(c.Argument(0).String()) })
-	e.method(doc, "createDocumentFragment", func(*dom.Node, sobek.FunctionCall) any { return d.NewFragment() })
+	e.method(doc, "createElementNS", func(n *dom.Node, c sobek.FunctionCall) any {
+		x := of(n).NewElement(c.Argument(1).String())
+		if strings.Contains(c.Argument(0).String(), "svg") {
+			x.Namespace, x.Tag = "svg", c.Argument(1).String()
+		}
+		return x
+	})
+	e.method(doc, "createTextNode", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewText(c.Argument(0).String()) })
+	e.method(doc, "createComment", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewComment(c.Argument(0).String()) })
+	e.method(doc, "createDocumentFragment", func(n *dom.Node, _ sobek.FunctionCall) any { return of(n).NewFragment() })
 	e.method(doc, "createEvent", func(_ *dom.Node, c sobek.FunctionCall) any {
 		kind := strings.TrimSuffix(c.Argument(0).String(), "s")
 		if e.protos[kind] == nil {
@@ -949,24 +993,34 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		x := &jsEvent{kind: kind}
 		return e.eventObj(x)
 	})
-	e.method(doc, "importNode", func(_ *dom.Node, c sobek.FunctionCall) any {
-		return e.argNode(c, 0).Clone(c.Argument(1).ToBoolean())
+	e.method(doc, "importNode", func(n *dom.Node, c sobek.FunctionCall) any {
+		x := e.argNode(c, 0).Clone(c.Argument(1).ToBoolean())
+		x.Adopt(of(n))
+		return x
 	})
-	e.method(doc, "adoptNode", func(_ *dom.Node, c sobek.FunctionCall) any { return e.argNode(c, 0) })
+	e.method(doc, "adoptNode", func(n *dom.Node, c sobek.FunctionCall) any {
+		x := e.argNode(c, 0)
+		if x.Type == dom.DocumentNode {
+			panic(e.domErr("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is a document, which may not be adopted."))
+		}
+		x.Adopt(of(n))
+		return x
+	})
 	e.method(doc, "hasFocus", func(*dom.Node, sobek.FunctionCall) any { return true })
-	e.method(doc, "elementFromPoint", func(_ *dom.Node, c sobek.FunctionCall) any {
+	e.method(doc, "elementFromPoint", func(n *dom.Node, c sobek.FunctionCall) any {
+		z := own(n).z
 		z.scriptLayout()
 		if z.page == nil {
 			return nil
 		}
-		n, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
-		if el := element(n); el != nil {
+		hit, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		if el := element(hit); el != nil {
 			return retarget(el, nil)
 		}
 		return nil
 	})
 	write := func(nl bool) func(n *dom.Node, c sobek.FunctionCall) any {
-		return func(_ *dom.Node, c sobek.FunctionCall) any {
+		return func(n *dom.Node, c sobek.FunctionCall) any {
 			var sb strings.Builder
 			for _, a := range c.Arguments {
 				sb.WriteString(a.String())
@@ -974,14 +1028,20 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			if nl {
 				sb.WriteString("\n")
 			}
-			e.write(sb.String())
+			e.docWrite(of(n), sb.String())
 			return sobek.Undefined()
 		}
 	}
 	e.method(doc, "write", write(false))
 	e.method(doc, "writeln", write(true))
-	e.method(doc, "open", func(*dom.Node, sobek.FunctionCall) any { return e.wrap(d.Root) })
-	e.method(doc, "close", func(*dom.Node, sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(doc, "open", func(n *dom.Node, _ sobek.FunctionCall) any {
+		e.docOpen(of(n))
+		return e.wrap(of(n).Root)
+	})
+	e.method(doc, "close", func(n *dom.Node, _ sobek.FunctionCall) any {
+		e.docClose(of(n))
+		return sobek.Undefined()
+	})
 	e.method(doc, "getSelection", func(*dom.Node, sobek.FunctionCall) any { return e.window.Get("getSelection").Export() })
 	e.method(doc, "execCommand", func(*dom.Node, sobek.FunctionCall) any { return false })
 	e.method(doc, "queryCommandSupported", func(*dom.Node, sobek.FunctionCall) any { return false })

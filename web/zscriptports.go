@@ -9,6 +9,7 @@ package web
 // every window of its origin.
 
 import (
+	"strconv"
 	"sync"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
@@ -200,7 +201,7 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 	})
 
 	host.Set("bcOpen", func(c sobek.FunctionCall) sobek.Value {
-		b := &bcast{key: e.z.docOrigin() + "\x00" + c.Argument(1).String(), env: e, obj: c.Argument(0).ToObject(vm)}
+		b := &bcast{key: e.bcKey(c.Argument(1).String()), env: e, obj: c.Argument(0).ToObject(vm)}
 		msgReg.Lock()
 		if msgReg.channels == nil {
 			msgReg.channels = map[string][]*bcast{}
@@ -230,7 +231,7 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 	// bcPost(obj, name, data): to the others of the name and origin.
 	host.Set("bcPost", func(c sobek.FunctionCall) sobek.Value {
 		o := c.Argument(0).ToObject(vm)
-		key := e.z.docOrigin() + "\x00" + c.Argument(1).String()
+		key := e.bcKey(c.Argument(1).String())
 		msgReg.Lock()
 		to := append([]*bcast(nil), msgReg.channels[key]...)
 		msgReg.Unlock()
@@ -311,4 +312,14 @@ func (e *scriptEnv) dropMessaging() {
 	for _, p := range mine {
 		e.closePort(p)
 	}
+}
+
+// bcKey is the channel a BroadcastChannel of this name in e is on: its
+// origin's (an opaque origin is its window's alone).
+func (e *scriptEnv) bcKey(name string) string {
+	o := e.z.docOrigin()
+	if o == "null" {
+		o = "null:" + strconv.FormatUint(e.z.winHandle(), 10)
+	}
+	return o + "\x00" + name
 }

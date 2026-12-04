@@ -246,6 +246,19 @@ console evaluates in.
    at insertion, `document.write` into it, listeners across runtimes,
    adopting nodes. `sandbox` flags.
    Test: TinyMCE's demo, and unit tests for each part.
+   Done (`web/zscriptsame.go`, `TestFrameSameOrigin`): a frame is made
+   as a script reaches its iframe, with its `about:blank` document at
+   once; `contentDocument`, a frame proxy's `document` and
+   `frameElement`, the window's `frameElement`, for the same origin only
+   (a SecurityError or null otherwise); `document.open/write/close` into
+   a frame's document, whose scripts run in the frame; a document's
+   members, node geometry, `focus` and `click` follow the node's own
+   window; nodes move between documents (`adoptNode`, `importNode`,
+   appending); listeners and `on<type>` handlers of any window at a
+   node run when the node's window dispatches. A `sandbox` without
+   `allow-same-origin` gives an opaque origin. The iframe's `load` comes
+   after its window's. Not yet: MutationObservers and custom elements
+   across windows, and the TinyMCE demo by hand.
 4. **Later.** Same-origin script access, `loading=lazy` tuning,
    devtools frame picker.
 

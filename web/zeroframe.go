@@ -23,15 +23,16 @@ const (
 
 // zframe is an iframe's browsing context.
 type zframe struct {
-	el     *dom.Node
-	child  *Zero
-	source string     // what was loaded: "srcdoc:" and the markup, or the src URL
-	w, h   float32    // the content box, as laid out
-	vx, vy float32    // where it was last painted in the view
-	cursor zp.Cursor  // the child's, while the pointer's over it
-	label  string     // for traces: the frame's URL
-	at     [3]float32 // where its controls were: in the page, and the frame's scroll
-	loaded bool       // its first load event has fired
+	el      *dom.Node
+	child   *Zero
+	source  string     // what was loaded: "srcdoc:" and the markup, or the src URL
+	w, h    float32    // the content box, as laid out
+	vx, vy  float32    // where it was last painted in the view
+	cursor  zp.Cursor  // the child's, while the pointer's over it
+	label   string     // for traces: the frame's URL
+	at      [3]float32 // where its controls were: in the page, and the frame's scroll
+	loaded  bool       // its first load event has fired
+	loadDue bool       // its document loaded; the iframe's load waits for its window's
 }
 
 // frameHost is what a child engine knows of the engine whose frame it's in.
@@ -103,6 +104,18 @@ func (z *Zero) syncFrames(ts *text.System) {
 	z.framesChanged()
 }
 
+// windowLoaded says whether z's window has had its load event (or has no
+// scripts to wait for).
+func (z *Zero) windowLoaded() bool {
+	z.mu.Lock()
+	d := z.doc
+	z.mu.Unlock()
+	if !z.scripts || d == nil || !scriptable(d) {
+		return true
+	}
+	return z.js != nil && z.js.d == d && z.js.ready == "complete"
+}
+
 // newFrame makes n's frame, showing about:blank.
 func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	f := &zframe{el: n, label: "about:blank"}
@@ -141,7 +154,10 @@ func (z *Zero) frameSource(f *zframe) {
 	} else if s := strings.TrimSpace(n.Attr("src")); s != "" {
 		src = z.resolve(s)
 	}
-	if src == f.source && f.source != "" {
+	if src == "" {
+		src = "about:blank"
+	}
+	if src == f.source {
 		return
 	}
 	f.source = src
@@ -149,9 +165,9 @@ func (z *Zero) frameSource(f *zframe) {
 	case strings.HasPrefix(src, "srcdoc:"):
 		f.label = "about:srcdoc"
 		f.child.LoadHTML(strings.TrimPrefix(src, "srcdoc:"), z.docURL())
-	case src == "" || src == "about:blank":
+	case src == "about:blank":
 		f.label = "about:blank"
-		f.child.LoadHTML("", z.docURL())
+		f.child.blankNow(z.docURL())
 	default:
 		f.label = src
 		if z.framedBy(src) {
@@ -227,12 +243,18 @@ func (z *Zero) frameState(f *zframe) {
 			if s.URL != "" {
 				f.label = s.URL
 			}
-			f.loaded = true
-			if e := z.scriptsOn(); e != nil {
-				e.fireOn(f.el, "load", false)
-			}
+			f.loadDue = true
 		case zp.WebLinkHovered, zp.WebOpenRequested, zp.WebCopied:
 			up = append(up, ef)
+		}
+	}
+	// The iframe's load comes after its window's (its scripts run, and
+	// its load event fired), as in browsers: the page's onload can talk
+	// to the frame's listeners.
+	if f.loadDue && (f.w <= 0 || f.h <= 0 || f.child.windowLoaded()) { // (an empty frame isn't run)
+		f.loadDue, f.loaded = false, true
+		if e := z.scriptsOn(); e != nil {
+			e.fireOn(f.el, "load", false)
 		}
 	}
 	if len(up) > 0 {
@@ -378,7 +400,7 @@ func (z *Zero) framesBusy() bool {
 		c.mu.Lock()
 		loading := c.loading
 		c.mu.Unlock()
-		if loading || c.framesBusy() {
+		if loading || f.loadDue || c.framesBusy() {
 			return true
 		}
 		if e := c.scriptsOn(); e != nil && (e.pending() || e.loading() || e.timersSoon(50*time.Millisecond)) {

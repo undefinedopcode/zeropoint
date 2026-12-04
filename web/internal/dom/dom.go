@@ -508,7 +508,7 @@ func (d *Document) Head() *Node {
 
 // ByID is the element with the id, or nil.
 func (d *Document) ByID(id string) *Node {
-	if n, ok := d.ids[id]; ok && n.attached() && n.ID() == id {
+	if n, ok := d.ids[id]; ok && n.doc == d && n.attached() && n.ID() == id {
 		return n
 	}
 	// The index went stale (an id changed or moved): look.

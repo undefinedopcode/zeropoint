@@ -97,8 +97,14 @@ func (z *Zero) namedFrame(name string, deep bool) *Zero {
 	return nil
 }
 
-// docOrigin is the origin of z's document.
-func (z *Zero) docOrigin() string { return origin(z.pageURL()) }
+// docOrigin is the origin of z's document: opaque ("null") for a frame
+// sandboxed without allow-same-origin.
+func (z *Zero) docOrigin() string {
+	if h := z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-same-origin") {
+		return "null"
+	}
+	return origin(z.pageURL())
+}
 
 // setupWindows gives the prelude the window graph.
 func (e *scriptEnv) setupWindows(host *sobek.Object) {
@@ -173,7 +179,7 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 	})
 	host.Set("frameOf", func(c sobek.FunctionCall) sobek.Value {
 		if n := e.nodeOf(c.Argument(0)); n != nil {
-			if f := z.frames[n]; f != nil {
+			if f := z.ensureFrame(n); f != nil {
 				return hv(f.child)
 			}
 		}

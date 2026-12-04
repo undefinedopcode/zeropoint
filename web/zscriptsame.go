@@ -1,0 +1,357 @@
+package web
+
+// Same-origin documents (docs/iframe-design.md, phase 3). A page and its
+// same-origin frames reach each other's documents: iframe.contentDocument,
+// frame.document, frameElement, parent.document. A document is the Go
+// DOM, so another window's runtime wraps its nodes with its own
+// prototypes; what a node's document decides (its URL, its layout, the
+// scripts inserted into it, the events at it) is the window's that
+// document is in, its owner. A runtime that listens at another window's
+// nodes is that window's guest: the owner's dispatch runs its listeners
+// too.
+
+import (
+	"context"
+	"net/url"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+)
+
+// docOwner is the runtime whose document d is, among the windows of e's
+// page (nil: none, as for a DOMParser's document).
+func (e *scriptEnv) docOwner(d *dom.Document) *scriptEnv {
+	if d == nil || d == e.d.dom {
+		return e
+	}
+	var find func(z *Zero) *scriptEnv
+	find = func(z *Zero) *scriptEnv {
+		if z.js != nil && !z.js.closed && z.js.d.dom == d {
+			return z.js
+		}
+		for _, f := range z.frames {
+			if x := find(f.child); x != nil {
+				return x
+			}
+		}
+		return nil
+	}
+	return find(e.z.topEngine())
+}
+
+// envOf is the runtime n's document is the owner's of: e, unless n is in
+// another window's document.
+func (e *scriptEnv) envOf(n *dom.Node) *scriptEnv {
+	if n == nil {
+		return e
+	}
+	if o := e.docOwner(n.Doc()); o != nil {
+		return o
+	}
+	return e
+}
+
+// docOf is the document n is in (e's when it has none).
+func (e *scriptEnv) docOf(n *dom.Node) *dom.Document {
+	if n != nil && n.Doc() != nil {
+		return n.Doc()
+	}
+	return e.d.dom
+}
+
+// sameOrigin says whether e's window may reach x's document.
+func (e *scriptEnv) sameOrigin(x *Zero) bool {
+	if x == nil {
+		return false
+	}
+	o := e.z.docOrigin()
+	return o != "null" && o == x.docOrigin()
+}
+
+// guest notes that e listens at a node of o's document.
+func (e *scriptEnv) guestOf(o *scriptEnv) {
+	if o == nil || o == e {
+		return
+	}
+	for _, g := range o.guests {
+		if g == e {
+			return
+		}
+	}
+	o.guests = append(o.guests, e)
+}
+
+// noteTarget makes e a guest of t's document's owner, if that's another
+// window.
+func (e *scriptEnv) noteTarget(t any) {
+	if n, ok := t.(*dom.Node); ok {
+		e.guestOf(e.envOf(n))
+	}
+}
+
+// invokeGuests runs the listeners and handlers other windows' runtimes
+// have at t (a node of e's document) for ev.
+func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, phase int) {
+	n, ok := t.(*dom.Node)
+	if !ok || len(e.guests) == 0 {
+		return
+	}
+	live := e.guests[:0]
+	for _, g := range e.guests {
+		if !g.closed {
+			live = append(live, g)
+		}
+	}
+	e.guests = live
+	for _, g := range append([]*scriptEnv(nil), live...) {
+		if ev.stopNow {
+			return
+		}
+		ls := g.listeners[t][ev.typ]
+		h, hasH := g.handlers[t][ev.typ]
+		if len(ls) == 0 && (!hasH || phase == 1) {
+			continue
+		}
+		this, obj := g.wrap(n), g.eventObj(ev)
+		for _, l := range append([]*listener(nil), ls...) {
+			if l.removed || phase == 1 && !l.capture || phase == 3 && l.capture {
+				continue
+			}
+			if l.once {
+				g.removeListener(t, ev.typ, l.fn, l.capture)
+			}
+			g.calls++
+			g.call(l.fn, this, obj)
+			if ev.stopNow {
+				return
+			}
+		}
+		if phase != 1 && hasH && h != nil && !sobek.IsNull(h) {
+			g.calls++
+			r := g.call(h, this, obj)
+			if b, ok := r.Export().(bool); ok && !b && ev.cancelable {
+				ev.prevented = true
+			}
+		}
+	}
+}
+
+// guestsWant says whether a guest listens for typ.
+func (e *scriptEnv) guestsWant(typ string) bool {
+	for _, g := range e.guests {
+		if !g.closed && g.types[typ] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// blankNow shows an about:blank document at once (a frame's first, which
+// its parent can reach into before anything loads), with base's origin.
+func (z *Zero) blankNow(base string) {
+	u, err := url.Parse(base)
+	if err != nil || base == "" {
+		u = &url.URL{Scheme: "about", Opaque: "blank"}
+	}
+	z.mu.Lock()
+	if z.cancel != nil {
+		z.cancel()
+		z.cancel = nil
+	}
+	z.gen++ // a load under way is overtaken
+	w, h, dark := z.w, z.h, z.dark
+	z.mu.Unlock()
+	d, err := z.parse(context.Background(), strings.NewReader(""), u, "text/html", "", w, h, dark)
+	if err != nil {
+		return
+	}
+	z.mu.Lock()
+	z.doc = d
+	z.loading = false
+	z.hist.Push(u.String())
+	z.mu.Unlock()
+	z.scriptsFor(d)
+}
+
+// ensureFrame is iframe n's frame, made now if n is in z's document and
+// has none yet (browsers make it as the iframe goes in, so a script can
+// reach it at once).
+func (z *Zero) ensureFrame(n *dom.Node) *zframe {
+	if f := z.frames[n]; f != nil {
+		return f
+	}
+	cur := z.cur
+	if z.js != nil && !z.js.closed {
+		cur = z.js.d // scripts run in it before it's laid out
+	}
+	if cur == nil || n.Doc() != cur.dom || !n.Connected() || z.reader {
+		return nil
+	}
+	depth := 1
+	if z.host != nil {
+		depth = z.host.depth + 1
+	}
+	if depth > maxFrameDepth || len(z.frames) >= maxFrames {
+		return nil
+	}
+	f := z.newFrame(n, depth)
+	f.child.blankNow(z.docURL()) // its first document, until src loads
+	f.source = "about:blank"
+	z.frameSource(f)
+	return f
+}
+
+// frameDocument is x's document as e's runtime sees it: wrapped, if e may
+// reach it (same origin), else null.
+func (e *scriptEnv) frameDocument(x *Zero) sobek.Value {
+	if x == nil || !e.sameOrigin(x) {
+		return sobek.Null()
+	}
+	if x.js != nil && !x.js.closed {
+		return e.wrap(x.js.d.dom.Root)
+	}
+	if x.cur != nil {
+		return e.wrap(x.cur.dom.Root)
+	}
+	return sobek.Null()
+}
+
+// setupSameOrigin gives the prelude and the window what reaches another
+// window's document.
+func (e *scriptEnv) setupSameOrigin(host *sobek.Object) {
+	vm, z := e.vm, e.z
+	host.Set("winProxyHook", func(c sobek.FunctionCall) sobek.Value {
+		e.winProxyFn = c.Argument(0)
+		return sobek.Undefined()
+	})
+	// frameDoc(iframe): contentDocument.
+	host.Set("frameDoc", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		if n == nil {
+			return sobek.Null()
+		}
+		f := z.ensureFrame(n)
+		if f == nil {
+			return sobek.Null()
+		}
+		return e.frameDocument(f.child)
+	})
+	// winDoc(handle): a window proxy's document, or a SecurityError.
+	host.Set("winDoc", func(c sobek.FunctionCall) sobek.Value {
+		x := engineOf(uint64(c.Argument(0).ToInteger()))
+		if x == nil {
+			return sobek.Null()
+		}
+		if !e.sameOrigin(x) {
+			panic(e.domErr("SecurityError", "Blocked a frame with origin \""+z.docOrigin()+"\" from accessing a cross-origin frame."))
+		}
+		return e.frameDocument(x)
+	})
+	// winFrameElement(handle): the iframe a window is in, for a window of
+	// e's origin whose parent is too.
+	host.Set("winFrameElement", func(c sobek.FunctionCall) sobek.Value {
+		x := engineOf(uint64(c.Argument(0).ToInteger()))
+		if x == nil || x.host == nil || !e.sameOrigin(x.host.parent) {
+			return sobek.Null()
+		}
+		return e.wrap(x.host.el)
+	})
+	e.window.DefineAccessorProperty("frameElement", vm.ToValue(func() sobek.Value {
+		if z.host == nil || !e.sameOrigin(z.host.parent) {
+			return sobek.Null()
+		}
+		return e.wrap(z.host.el)
+	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+}
+
+// ----------------------------------------------- document.open/write --
+
+// docOpen is document.open on d (another window's, or e's own after it
+// loaded): it empties d, and what's written goes in until close.
+func (e *scriptEnv) docOpen(d *dom.Document) {
+	o := e.docOwner(d)
+	if o == nil {
+		o = e
+	}
+	if d == e.d.dom || d == o.d.dom && (o.parsing || o.z.host == nil) {
+		// Its own document, or one being parsed, or a top page's: left
+		// alone (writes while it's parsed go in after the script).
+		return
+	}
+	for k := d.Root.FirstChild; k != nil; k = d.Root.FirstChild {
+		d.Root.RemoveChild(k)
+	}
+	if o.writeBufs == nil {
+		o.writeBufs = map[*dom.Document]*strings.Builder{}
+	}
+	o.writeBufs[d] = &strings.Builder{}
+}
+
+// docWrite is document.write: while the page's own scripts run, in after
+// the running script; into a document opened for writing (or another
+// window's, which writing opens), what it says, parsed again as it grows.
+// The page's own document after it loaded is left alone (browsers would
+// blank it).
+func (e *scriptEnv) docWrite(d *dom.Document, s string) {
+	o := e.docOwner(d)
+	if o == nil {
+		o = e
+	}
+	if o.writeBufs[d] == nil {
+		if d == e.d.dom {
+			e.write(s)
+			return
+		}
+		e.docOpen(d)
+		if o.writeBufs[d] == nil {
+			if d == o.d.dom {
+				o.write(s) // its own scripts are running as it's parsed
+			}
+			return
+		}
+	}
+	buf := o.writeBufs[d]
+	buf.WriteString(s)
+	nd, err := dom.ParseString(buf.String())
+	if err != nil {
+		return
+	}
+	for k := d.Root.FirstChild; k != nil; k = d.Root.FirstChild {
+		d.Root.RemoveChild(k)
+	}
+	for k := nd.Root.FirstChild; k != nil; k = nd.Root.FirstChild {
+		nd.Root.RemoveChild(k)
+		d.Root.AppendChild(k)
+	}
+	d.Quirks = nd.Quirks
+	if d == o.d.dom {
+		o.sheetsDirty, o.domDirty = true, true // its head is new
+		o.z.restyled()
+	}
+}
+
+// docClose is document.close: what was written is done, and its scripts
+// run (in the document's window).
+func (e *scriptEnv) docClose(d *dom.Document) {
+	o := e.docOwner(d)
+	if o == nil {
+		o = e
+	}
+	if o.writeBufs[d] == nil {
+		return
+	}
+	delete(o.writeBufs, d)
+	if o.d.dom == d {
+		o.inserted(d.Root)
+		o.z.restyled()
+	}
+}
+
+// winProxyOf is e's proxy for x's window (the prelude's, one per window).
+func (e *scriptEnv) winProxyOf(x *Zero) sobek.Value {
+	if e.winProxyFn == nil || x == nil {
+		return sobek.Null()
+	}
+	return e.call(e.winProxyFn, sobek.Undefined(), e.vm.ToValue(x.winHandle()))
+}
