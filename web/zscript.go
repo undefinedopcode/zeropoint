@@ -45,11 +45,18 @@ var (
 //go:embed zscript_prelude.js
 var scriptPrelude string
 
+//go:embed zscript_ifaces.js
+var scriptIfaces string
+
 // scriptEnv is a document's scripting: its JS runtime and event loop.
 type scriptEnv struct {
 	// The window graph's callbacks into the prelude (zscriptframe.go):
 	// a message arrived, the frames changed (and what they were).
 	winMessageFn, framesFn sobek.Value
+	isTrustedGet           sobek.Value               // every event's own isTrusted
+	storageNames           map[string]bool           // Storage's members, which items don't hide
+	attrs                  map[attrRef]*sobek.Object // Attr objects, one per element's attribute
+	rectCtor, rectList     sobek.Value               // DOMRect, and what makes a DOMRectList
 	framesSig              string
 	z                      *Zero
 	d                      *zeroDoc
@@ -150,6 +157,7 @@ type jsTimer struct {
 	t        *time.Timer
 	due      time.Time
 	gone     bool
+	id       int
 }
 
 type rafCall struct {
@@ -165,7 +173,7 @@ type windowKey struct{}
 func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &scriptEnv{z: z, d: d, vm: sobek.New(), ctx: ctx, cancel: cancel,
-		nodeSym: sobek.NewSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
+		nodeSym: sobek.NewPrivateSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]sobek.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}}
@@ -671,33 +679,55 @@ func (e *scriptEnv) setTimer(fn sobek.Value, ms float64, args []sobek.Value, rep
 	if repeat {
 		d = max(d, 4*time.Millisecond)
 	}
-	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat}
+	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id}
 	e.timers[id] = t
 	e.arm(id, t)
 	return id
 }
 
+// arm starts t's wait. Its firing queues a task that runs the timer
+// whose turn it is: of those whose time has come, the one due first, or
+// set first (timers fire from their own goroutines, in no order of
+// their own; browsers run two set for the same time in the order set).
 func (e *scriptEnv) arm(id int, t *jsTimer) {
 	t.due = time.Now().Add(t.interval)
 	t.t = time.AfterFunc(t.interval, func() {
-		e.post(func() {
-			if t.gone {
-				return
-			}
-			if !t.repeat {
-				t.gone = true
-				delete(e.timers, id)
-			}
-			if s, ok := t.fn.Export().(string); ok {
-				e.run("a timer", s)
-			} else {
-				e.call(t.fn, sobek.Undefined(), t.args...)
-			}
-			if t.repeat && !t.gone {
-				e.arm(id, t)
-			}
-		})
+		e.post(func() { e.runTimer(e.nextTimer()) })
 	})
+}
+
+// nextTimer is the timer whose turn it is (each firing runs one: every
+// timer's comes, though another's firing may run it), or nil.
+func (e *scriptEnv) nextTimer() *jsTimer {
+	var next *jsTimer
+	now := time.Now()
+	for _, t := range e.timers {
+		if t.gone || t.due.After(now) {
+			continue
+		}
+		if next == nil || t.due.Before(next.due) || t.due.Equal(next.due) && t.id < next.id {
+			next = t
+		}
+	}
+	return next
+}
+
+func (e *scriptEnv) runTimer(t *jsTimer) {
+	if t == nil || t.gone {
+		return
+	}
+	if !t.repeat {
+		t.gone = true
+		delete(e.timers, t.id)
+	}
+	if s, ok := t.fn.Export().(string); ok {
+		e.run("a timer", s)
+	} else {
+		e.call(t.fn, sobek.Undefined(), t.args...)
+	}
+	if t.repeat && !t.gone {
+		e.arm(t.id, t)
+	}
 }
 
 func (e *scriptEnv) clearTimer(id int) {

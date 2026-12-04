@@ -80,3 +80,24 @@ func TestStructuredCloneTo(t *testing.T) {
 		t.Error("a function cloned")
 	}
 }
+
+// A private symbol's property is there for the host (which holds the
+// symbol) and never among the object's keys.
+func TestPrivateSymbol(t *testing.T) {
+	r := New()
+	o := r.NewObject()
+	p := NewPrivateSymbol("slot")
+	o.DefineDataPropertySymbol(p, r.ToValue(7), FLAG_FALSE, FLAG_FALSE, FLAG_FALSE)
+	o.SetSymbol(SymToStringTag, "X")
+	r.Set("o", o)
+	got, err := r.RunString(`[Object.getOwnPropertySymbols(o).length, Reflect.ownKeys(o).length, Object.keys({...o}).length, String(o), JSON.stringify(Object.getOwnPropertyDescriptors(o))].join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "1,1,0,[object X],{}" {
+		t.Errorf("got %s", got)
+	}
+	if v := o.GetSymbol(p); v == nil || v.ToInteger() != 7 {
+		t.Errorf("the host's slot: %v", v)
+	}
+}

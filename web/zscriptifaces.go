@@ -1,0 +1,263 @@
+package web
+
+// More of the platform's interfaces, for objects the DOM hands out:
+// NamedNodeMap and Attr (element.attributes), ValidityState, and the
+// prototypes of the style declarations, dataset and media query lists.
+
+import (
+	"strconv"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"golang.org/x/net/html/atom"
+)
+
+// attrSym holds an Attr's element and name.
+var attrSym = sobek.NewPrivateSymbol("attr")
+
+type attrRef struct {
+	n    *dom.Node
+	name string
+}
+
+// attrObj is the Attr for n's attribute name (one object each, so ===
+// holds while it's there).
+func (e *scriptEnv) attrObj(n *dom.Node, name string) *sobek.Object {
+	k := attrRef{n, name}
+	if o := e.attrs[k]; o != nil {
+		return o
+	}
+	if e.attrs == nil {
+		e.attrs = map[attrRef]*sobek.Object{}
+	}
+	o := e.vm.CreateObject(e.protos["Attr"])
+	o.DefineDataPropertySymbol(attrSym, e.vm.ToValue(k), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	e.attrs[k] = o
+	return o
+}
+
+func attrOf(v sobek.Value) (attrRef, bool) {
+	o, ok := v.(*sobek.Object)
+	if !ok {
+		return attrRef{}, false
+	}
+	sv := o.GetSymbol(attrSym)
+	if sv == nil {
+		return attrRef{}, false
+	}
+	r, ok := sv.Export().(attrRef)
+	return r, ok
+}
+
+// setupAttrs makes Attr and NamedNodeMap, and element.attributes.
+func (e *scriptEnv) setupAttrs(node, el *sobek.Object) {
+	vm := e.vm
+	at := e.ctor("Attr", node)
+	this := func(c sobek.FunctionCall) attrRef {
+		r, ok := attrOf(c.This)
+		if !ok {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return r
+	}
+	get := func(name string, f func(r attrRef) any, set func(r attrRef, v sobek.Value)) {
+		var s sobek.Value
+		if set != nil {
+			s = vm.ToValue(func(c sobek.FunctionCall) sobek.Value { set(this(c), c.Argument(0)); return sobek.Undefined() })
+		}
+		at.DefineAccessorProperty(name, vm.ToValue(func(c sobek.FunctionCall) sobek.Value { return e.value(f(this(c))) }), s,
+			sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}
+	value := func(r attrRef) any { v, _ := attrValue(r.n, r.name); return v }
+	setValue := func(r attrRef, v sobek.Value) { r.n.SetAttr(r.name, v.String()) }
+	for _, k := range []string{"name", "localName", "nodeName"} {
+		get(k, func(r attrRef) any { return r.name }, nil)
+	}
+	for _, k := range []string{"value", "nodeValue", "textContent"} {
+		get(k, value, setValue)
+	}
+	get("nodeType", func(attrRef) any { return 2 }, nil)
+	get("namespaceURI", func(attrRef) any { return nil }, nil)
+	get("prefix", func(attrRef) any { return nil }, nil)
+	get("ownerElement", func(r attrRef) any {
+		if _, ok := attrValue(r.n, r.name); ok {
+			return r.n
+		}
+		return nil
+	}, nil)
+	get("specified", func(attrRef) any { return true }, nil)
+
+	nm := e.ctor("NamedNodeMap", nil)
+	mapOf := func(c sobek.FunctionCall) *dom.Node {
+		ns, ok := listNodes(c.This)
+		if !ok || len(ns) != 1 {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return ns[0]
+	}
+	nm.DefineAccessorProperty("length", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(len(mapOf(c).Attrs))
+	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	nm.Set("item", func(c sobek.FunctionCall) sobek.Value {
+		n := mapOf(c)
+		if i := c.Argument(0).ToInteger(); i >= 0 && i < int64(len(n.Attrs)) {
+			return e.attrObj(n, n.Attrs[i].Name)
+		}
+		return sobek.Null()
+	})
+	named := func(c sobek.FunctionCall) sobek.Value {
+		n := mapOf(c)
+		name := n.AttrName(c.Argument(len(c.Arguments) - 1).String())
+		if _, ok := attrValue(n, name); ok {
+			return e.attrObj(n, name)
+		}
+		return sobek.Null()
+	}
+	nm.Set("getNamedItem", named)
+	nm.Set("getNamedItemNS", named)
+	remove := func(c sobek.FunctionCall) sobek.Value {
+		n := mapOf(c)
+		name := n.AttrName(c.Argument(len(c.Arguments) - 1).String())
+		if _, ok := attrValue(n, name); !ok {
+			panic(e.domErr("NotFoundError", "No item with name '"+name+"' was found."))
+		}
+		a := e.attrObj(n, name)
+		n.RemoveAttr(name)
+		return a
+	}
+	nm.Set("removeNamedItem", remove)
+	nm.Set("removeNamedItemNS", remove)
+	set := func(c sobek.FunctionCall) sobek.Value {
+		n := mapOf(c)
+		r, ok := attrOf(c.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("Failed to execute 'setNamedItem' on 'NamedNodeMap': parameter 1 is not of type 'Attr'."))
+		}
+		v, _ := attrValue(r.n, r.name)
+		var old sobek.Value = sobek.Null()
+		if _, had := attrValue(n, r.name); had {
+			old = e.attrObj(n, r.name)
+		}
+		n.SetAttr(r.name, v)
+		return old
+	}
+	nm.Set("setNamedItem", set)
+	nm.Set("setNamedItemNS", set)
+	nm.DefineDataPropertySymbol(sobek.SymIterator, vm.Get("Array").(*sobek.Object).Get("prototype").(*sobek.Object).Get("values"),
+		sobek.FLAG_TRUE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+
+	e.acc(el, "attributes", func(n *dom.Node) any {
+		o := vm.CreateObject(nm)
+		o.DefineDataPropertySymbol(listSym, vm.ToValue(listRef{[]*dom.Node{n}}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+		for i, a := range n.Attrs {
+			o.DefineDataProperty(strconv.Itoa(i), e.attrObj(n, a.Name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		}
+		for _, a := range n.Attrs {
+			if o.Get(a.Name) == nil {
+				o.DefineDataProperty(a.Name, e.attrObj(n, a.Name), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
+		}
+		return o
+	}, nil)
+	e.method(el, "getAttributeNode", func(n *dom.Node, c sobek.FunctionCall) any {
+		name := n.AttrName(c.Argument(0).String())
+		if _, ok := attrValue(n, name); ok {
+			return e.attrObj(n, name)
+		}
+		return nil
+	})
+}
+
+// validitySym holds a ValidityState's element.
+var validitySym = sobek.NewPrivateSymbol("validity")
+
+// setupValidity makes ValidityState: a field is valid unless it's
+// required and empty (the other constraints aren't checked yet).
+func (e *scriptEnv) setupValidity(html *sobek.Object) {
+	vm := e.vm
+	p := e.ctor("ValidityState", nil)
+	missing := func(c sobek.FunctionCall) bool {
+		o, _ := c.This.(*sobek.Object)
+		var n *dom.Node
+		if o != nil {
+			if v := o.GetSymbol(validitySym); v != nil {
+				n, _ = v.Export().(*dom.Node)
+			}
+		}
+		if n == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if !n.HasAttr("required") || n.HasAttr("disabled") || !(n.Is(atom.Input) || n.Is(atom.Textarea) || n.Is(atom.Select)) {
+			return false
+		}
+		return e.wrap(n).(*sobek.Object).Get("value").String() == ""
+	}
+	for _, k := range []string{"valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow",
+		"rangeOverflow", "stepMismatch", "badInput", "customError", "valid"} {
+		k := k
+		p.DefineAccessorProperty(k, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+			m := missing(c)
+			switch k {
+			case "valueMissing":
+				return vm.ToValue(m)
+			case "valid":
+				return vm.ToValue(!m)
+			}
+			return vm.ToValue(false)
+		}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}
+	e.acc(html, "validity", func(n *dom.Node) any {
+		o := vm.CreateObject(p)
+		o.DefineDataPropertySymbol(validitySym, vm.ToValue(n), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+		return o
+	}, nil)
+}
+
+// branded is a host object (a dynamic one, or a plain one) with kind's
+// prototype.
+func (e *scriptEnv) branded(o *sobek.Object, kind string) *sobek.Object {
+	if p := e.protos[kind]; p != nil {
+		o.SetPrototype(p)
+	}
+	return o
+}
+
+// mediaSym holds a MediaQueryList's query.
+var mediaSym = sobek.NewPrivateSymbol("media")
+
+type mediaRef struct {
+	q       string
+	matches func() bool
+}
+
+// setupMediaQueryList gives MediaQueryList its members: media, matches,
+// and the legacy addListener and removeListener (its events are
+// EventTarget's; onchange is a handler property).
+func (e *scriptEnv) setupMediaQueryList() {
+	vm := e.vm
+	p := e.protos["MediaQueryList"]
+	this := func(c sobek.FunctionCall) mediaRef {
+		if o, ok := c.This.(*sobek.Object); ok {
+			if v := o.GetSymbol(mediaSym); v != nil {
+				if r, ok := v.Export().(mediaRef); ok {
+					return r
+				}
+			}
+		}
+		panic(vm.NewTypeError("Illegal invocation"))
+	}
+	p.DefineAccessorProperty("media", vm.ToValue(func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(this(c).q) }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	p.DefineAccessorProperty("matches", vm.ToValue(func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(this(c).matches()) }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	call := func(method string) func(c sobek.FunctionCall) sobek.Value {
+		return func(c sobek.FunctionCall) sobek.Value {
+			this(c)
+			if f, ok := sobek.AssertFunction(c.This.ToObject(vm).Get(method)); ok && !sobek.IsNull(c.Argument(0)) {
+				f(c.This, vm.ToValue("change"), c.Argument(0))
+			}
+			return sobek.Undefined()
+		}
+	}
+	p.Set("addListener", call("addEventListener"))
+	p.Set("removeListener", call("removeEventListener"))
+	e.handlerProps(p, "change")
+}

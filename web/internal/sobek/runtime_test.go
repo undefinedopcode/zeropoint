@@ -1209,7 +1209,7 @@ func TestGoFuncError(t *testing.T) {
 	try {
 		f();
 	} catch (e) {
-		if (!(e instanceof GoError)) {
+		if (e.constructor.name !== "GoError") { // zeropoint: no GoError global
 			throw(e);
 		}
 		if (e.value.Error() !== "Test") {

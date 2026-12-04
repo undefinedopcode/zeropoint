@@ -86,7 +86,7 @@ var htmlKinds = map[string]string{
 func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
 	switch n.Type {
 	case dom.DocumentNode:
-		return e.protos["Document"]
+		return e.protos["HTMLDocument"]
 	case dom.TextNode:
 		return e.protos["Text"]
 	case dom.CommentNode:
@@ -109,22 +109,6 @@ func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
 		return e.protos[k]
 	}
 	return e.protos["HTMLElement"]
-}
-
-// list is nodes as an array (a NodeList or HTMLCollection, not live).
-func (e *scriptEnv) list(ns []*dom.Node) *sobek.Object {
-	vals := make([]any, len(ns))
-	for i, n := range ns {
-		vals[i] = e.wrap(n)
-	}
-	a := e.vm.NewArray(vals...)
-	a.Set("item", func(i int) sobek.Value {
-		if i < 0 || i >= len(ns) {
-			return sobek.Null()
-		}
-		return e.wrap(ns[i])
-	})
-	return a
 }
 
 // ------------------------------------------------------------- helpers --
@@ -174,6 +158,10 @@ func (e *scriptEnv) value(v any) sobek.Value {
 		return e.wrap(x)
 	case []*dom.Node:
 		return e.list(x)
+	case htmlColl:
+		return e.listObj("HTMLCollection", x)
+	case listOf:
+		return e.listObj(x.kind, x.nodes)
 	}
 	return e.vm.ToValue(v)
 }
@@ -373,7 +361,7 @@ func (e *scriptEnv) ctor(name string, parent *sobek.Object) *sobek.Object {
 			}
 			return vm.CreateObject(p)
 		}
-		if strings.HasPrefix(name, "HTML") && name != "HTMLDocument" {
+		if strings.HasPrefix(name, "HTML") && strings.HasSuffix(name, "Element") {
 			return e.construct(c) // super() from a custom element's
 		}
 		panic(vm.NewTypeError("Illegal constructor"))
@@ -384,19 +372,31 @@ func (e *scriptEnv) ctor(name string, parent *sobek.Object) *sobek.Object {
 	return p
 }
 
+// constant defines an interface's constant, on its prototype and its
+// constructor, as WebIDL does (read-only, enumerable).
+func (e *scriptEnv) constant(proto *sobek.Object, name string, v int) {
+	proto.DefineDataProperty(name, e.vm.ToValue(v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	if c, ok := proto.Get("constructor").(*sobek.Object); ok {
+		c.DefineDataProperty(name, e.vm.ToValue(v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	}
+}
+
 // setup makes the global objects: window, document and the DOM's
 // interfaces, the timers, console, storage and the network.
 func (e *scriptEnv) setup() {
 	vm := e.vm
+	builtins, _ := vm.RunString(`Object.getOwnPropertyNames(globalThis)`) // the language's own
 	target := e.ctor("EventTarget", nil)
 	e.setupEvents(target)
 	node := e.ctor("Node", target)
-	for i, k := range []string{"ELEMENT_NODE", "ATTRIBUTE_NODE", "TEXT_NODE", "CDATA_SECTION_NODE", "", "", "",
-		"COMMENT_NODE", "DOCUMENT_NODE", "DOCUMENT_TYPE_NODE", "DOCUMENT_FRAGMENT_NODE"} {
-		if k != "" {
-			node.Set(k, i+1)
-			vm.GlobalObject().Get("Node").(*sobek.Object).Set(k, i+1)
-		}
+	for i, k := range []string{"ELEMENT_NODE", "ATTRIBUTE_NODE", "TEXT_NODE", "CDATA_SECTION_NODE", "ENTITY_REFERENCE_NODE",
+		"ENTITY_NODE", "PROCESSING_INSTRUCTION_NODE", "COMMENT_NODE", "DOCUMENT_NODE", "DOCUMENT_TYPE_NODE",
+		"DOCUMENT_FRAGMENT_NODE", "NOTATION_NODE"} {
+		e.constant(node, k, i+1)
+	}
+	for i, k := range []string{"DOCUMENT_POSITION_DISCONNECTED", "DOCUMENT_POSITION_PRECEDING", "DOCUMENT_POSITION_FOLLOWING",
+		"DOCUMENT_POSITION_CONTAINS", "DOCUMENT_POSITION_CONTAINED_BY", "DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC"} {
+		e.constant(node, k, 1<<i)
 	}
 	chars := e.ctor("CharacterData", node)
 	e.ctor("Text", chars)
@@ -419,6 +419,10 @@ func (e *scriptEnv) setup() {
 			e.ctor(k, html)
 		}
 	}
+	e.setupLists()
+	e.ctor("DOMStringMap", nil)
+	e.ctor("CSSStyleDeclaration", nil)
+	e.ctor("MediaQueryList", target)
 	e.setupNode(node, chars)
 	e.setupParent(el)
 	e.setupParent(doc)
@@ -428,11 +432,61 @@ func (e *scriptEnv) setup() {
 	e.setupForms()
 	e.setupDocument(doc)
 	e.setupWindow(target)
+	// on<type>: GlobalEventHandlers' on elements, documents and windows,
+	// WindowEventHandlers' on windows.
+	e.handlerProps(html, globalHandlers, elementHandlers)
+	e.handlerProps(e.protos["SVGElement"], globalHandlers, elementHandlers)
+	e.handlerProps(doc, globalHandlers, elementHandlers, "readystatechange visibilitychange fullscreenchange fullscreenerror pointerlockchange pointerlockerror freeze resume")
+	e.handlerProps(vm.GlobalObject().Prototype(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute")
+	e.setupMediaQueryList()
 	e.setupCustomElements()
 	e.setupNet()
 	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
 	e.run("prelude", scriptPrelude)
 	e.setupIntl()
+	e.finishInterfaces(builtins)
+}
+
+// finishInterfaces gives each of the platform's interfaces (the globals
+// setup added, not the language's own) what WebIDL does: its prototype
+// a Symbol.toStringTag of its name, and its constructor inheriting the
+// constructor of the interface it extends (Object.getPrototypeOf(
+// HTMLElement) === Element).
+func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
+	e.vm.MarkBuiltin("interfaces")
+	var made sobek.Value
+	e.guardFor(scriptRunLimit, "interfaces", func() error {
+		v, err := e.vm.RunScript("interfaces", scriptIfaces)
+		made = v
+		return err
+	})
+	if o, ok := made.(*sobek.Object); ok {
+		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
+	}
+	e.vm.Set("__builtins", builtins)
+	e.run("interfaces", `(function (old) {
+  var had = {};
+  old.forEach(function (n) { had[n] = true; });
+  var g = globalThis, tag = Symbol.toStringTag;
+  Object.getOwnPropertyNames(g).forEach(function (n) {
+    if (had[n] || !/^[A-Z]/.test(n)) return;
+    var f = Object.getOwnPropertyDescriptor(g, n);
+    f = f && f.value;
+    if (!f || (typeof f !== "function" && typeof f !== "object")) return;
+    if (typeof f === "object") { // a namespace (CSS)
+      if (!Object.prototype.hasOwnProperty.call(f, tag)) Object.defineProperty(f, tag, { value: n, configurable: true });
+      return;
+    }
+    var p = f.prototype;
+    if (!p || typeof p !== "object") return;
+    if (!Object.prototype.hasOwnProperty.call(p, tag)) Object.defineProperty(p, tag, { value: n, configurable: true });
+    var up = Object.getPrototypeOf(p);
+    if (up && up !== Object.prototype && Object.getPrototypeOf(f) === Function.prototype &&
+        Object.prototype.hasOwnProperty.call(up, "constructor") && typeof up.constructor === "function" && up.constructor.prototype === up) {
+      Object.setPrototypeOf(f, up.constructor);
+    }
+  });
+})(__builtins); delete globalThis.__builtins;`)
 }
 
 // setupNode is Node's and CharacterData's members.
@@ -625,7 +679,7 @@ func (e *scriptEnv) childMethods(p *sobek.Object) {
 // setupParent is ParentNode's members (elements, documents, fragments):
 // children and queries.
 func (e *scriptEnv) setupParent(p *sobek.Object) {
-	e.acc(p, "children", func(n *dom.Node) any { return elements(n) }, nil)
+	e.acc(p, "children", func(n *dom.Node) any { return htmlColl(elements(n)) }, nil)
 	e.acc(p, "childElementCount", func(n *dom.Node) any { return len(elements(n)) }, nil)
 	e.acc(p, "firstElementChild", func(n *dom.Node) any {
 		if es := elements(n); len(es) > 0 {
@@ -659,18 +713,18 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 	})
 	e.method(p, "getElementsByTagName", func(n *dom.Node, c sobek.FunctionCall) any {
 		t := strings.ToLower(c.Argument(0).String())
-		return descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) })
+		return htmlColl(descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) }))
 	})
 	e.method(p, "getElementsByClassName", func(n *dom.Node, c sobek.FunctionCall) any {
 		want := strings.Fields(c.Argument(0).String())
-		return descendants(n, func(x *dom.Node) bool {
+		return htmlColl(descendants(n, func(x *dom.Node) bool {
 			for _, w := range want {
 				if !x.HasClass(w) {
 					return false
 				}
 			}
 			return len(want) > 0
-		})
+		}))
 	})
 	e.method(p, "append", func(n *dom.Node, c sobek.FunctionCall) any {
 		e.insert(n, e.nodesArg(c), nil)
@@ -777,28 +831,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		}
 		return vm.NewArray(out...)
 	})
-	e.acc(el, "attributes", func(n *dom.Node) any {
-		out := make([]any, len(n.Attrs))
-		for i, a := range n.Attrs {
-			o := vm.NewObject()
-			o.Set("name", a.Name)
-			o.Set("localName", a.Name)
-			o.Set("value", a.Value)
-			o.Set("nodeName", a.Name)
-			o.Set("nodeValue", a.Value)
-			out[i] = o
-		}
-		arr := vm.NewArray(out...)
-		arr.Set("getNamedItem", func(name string) sobek.Value {
-			for i, a := range n.Attrs {
-				if a.Name == n.AttrName(name) {
-					return out[i].(*sobek.Object)
-				}
-			}
-			return sobek.Null()
-		})
-		return arr
-	}, nil)
+	e.setupAttrs(e.protos["Node"], el)
 	reflect := func(o *sobek.Object, prop, attr string) {
 		e.acc(o, prop, func(n *dom.Node) any { v, _ := attrValue(n, attr); return v },
 			func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
@@ -987,8 +1020,10 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 			return o
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(a.attr, v.String()) })
 	}
-	e.acc(html, "dataset", func(n *dom.Node) any { return vm.NewDynamicObject(&dataset{e, n}) }, nil)
-	e.acc(el, "style", func(n *dom.Node) any { return vm.NewDynamicObject(&inlineStyle{e: e, n: n}) },
+	e.acc(html, "dataset", func(n *dom.Node) any { return e.branded(vm.NewDynamicObject(&dataset{e, n}), "DOMStringMap") }, nil)
+	e.acc(el, "style", func(n *dom.Node) any {
+		return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, n: n}), "CSSStyleDeclaration")
+	},
 		func(n *dom.Node, v sobek.Value) { n.SetAttr("style", v.String()) })
 	// Where it is (laid out first, if need be).
 	e.setupGeometry(el, html)

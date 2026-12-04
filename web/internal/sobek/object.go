@@ -1363,6 +1363,9 @@ type objectSymbolIter struct {
 
 func (i *objectSymbolIter) next() (propIterItem, iterNextFunc) {
 	entry := i.iter.next()
+	for entry != nil && isPrivateKey(entry.key) {
+		entry = i.iter.next()
+	}
 	if entry != nil {
 		return propIterItem{
 			name:  entry.key,
@@ -1477,6 +1480,9 @@ func (o *baseObject) symbols(all bool, accum []Value) []Value {
 				if entry == nil {
 					break
 				}
+				if isPrivateKey(entry.key) {
+					continue
+				}
 				accum = append(accum, entry.key)
 			}
 		} else {
@@ -1489,6 +1495,9 @@ func (o *baseObject) symbols(all bool, accum []Value) []Value {
 					if !prop.enumerable {
 						continue
 					}
+				}
+				if isPrivateKey(entry.key) {
+					continue
 				}
 				accum = append(accum, entry.key)
 			}

@@ -60,6 +60,11 @@ func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
 }
 
 func (e *scriptEnv) domRect(x, y, w, h float32) *sobek.Object {
+	if c, ok := e.rectCtor.(*sobek.Object); ok {
+		if o, err := e.vm.New(c, e.vm.ToValue(x), e.vm.ToValue(y), e.vm.ToValue(w), e.vm.ToValue(h)); err == nil {
+			return o
+		}
+	}
 	o := e.vm.NewObject()
 	for k, v := range map[string]float32{"x": x, "y": y, "width": w, "height": h, "left": x, "top": y,
 		"right": x + w, "bottom": y + h} {
@@ -67,6 +72,16 @@ func (e *scriptEnv) domRect(x, y, w, h float32) *sobek.Object {
 	}
 	o.Set("toJSON", func() sobek.Value { return o })
 	return o
+}
+
+// rects is a DOMRectList.
+func (e *scriptEnv) rects(rs ...any) sobek.Value {
+	if f, ok := sobek.AssertFunction(e.rectList); ok {
+		if v, err := f(sobek.Undefined(), e.vm.NewArray(rs...)); err == nil {
+			return v
+		}
+	}
+	return e.vm.NewArray(rs...)
 }
 
 func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
@@ -79,9 +94,9 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	e.method(el, "getClientRects", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, ok := e.rect(n)
 		if !ok {
-			return e.vm.NewArray()
+			return e.rects()
 		}
-		return e.vm.NewArray(e.domRect(r[0], r[1]-sy(), r[2], r[3]))
+		return e.rects(e.domRect(r[0], r[1]-sy(), r[2], r[3]))
 	})
 	dim := func(o *sobek.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
 		e.acc(o, name, func(n *dom.Node) any {
@@ -379,10 +394,10 @@ func (e *scriptEnv) setupForms() {
 		}
 		return t
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("type", v.String()) })
-	e.acc(html, "options", func(n *dom.Node) any { return options(n) }, nil)
+	e.acc(html, "options", func(n *dom.Node) any { return listOf{"HTMLOptionsCollection", options(n)} }, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
 		v := e.wrap(n).(*sobek.Object).Get("value").String()
-		return descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v })
+		return htmlColl(descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v }))
 	}, nil)
 	e.acc(html, "selectedIndex", func(n *dom.Node) any {
 		v := e.wrap(n).(*sobek.Object).Get("value").String()
@@ -442,25 +457,10 @@ func (e *scriptEnv) setupForms() {
 		return nil
 	}, nil)
 	e.acc(html, "elements", func(n *dom.Node) any {
-		els := descendants(n, func(x *dom.Node) bool {
-			return x.Is(atom.Input) || x.Is(atom.Select) || x.Is(atom.Textarea) || x.Is(atom.Button) || x.Is(atom.Fieldset)
-		})
-		a := e.list(els)
-		for _, x := range els {
-			if nm := x.Attr("name"); nm != "" && a.Get(nm) == nil {
-				a.Set(nm, e.wrap(x))
-			}
-			if id := x.ID(); id != "" && a.Get(id) == nil {
-				a.Set(id, e.wrap(x))
-			}
-		}
-		a.Set("namedItem", func(name string) sobek.Value {
-			if v := a.Get(name); v != nil {
-				return v
-			}
-			return sobek.Null()
-		})
-		return a
+		return listOf{"HTMLFormControlsCollection", descendants(n, func(x *dom.Node) bool {
+			return x.Is(atom.Input) || x.Is(atom.Select) || x.Is(atom.Textarea) || x.Is(atom.Button) || x.Is(atom.Fieldset) ||
+				x.Is(atom.Output) || x.Is(atom.Object)
+		})}
 	}, nil)
 	e.acc(html, "length", func(n *dom.Node) any {
 		if n.Is(atom.Select) {
@@ -491,11 +491,7 @@ func (e *scriptEnv) setupForms() {
 	e.method(html, "checkValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return true })
 	e.method(html, "reportValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return true })
 	e.method(html, "setCustomValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
-	e.acc(html, "validity", func(n *dom.Node) any {
-		o := vm.NewObject()
-		o.Set("valid", true)
-		return o
-	}, nil)
+	e.setupValidity(html)
 	// Images and media: what scripts ask before drawing them.
 	e.acc(html, "complete", func(n *dom.Node) any {
 		_, loading := e.imgLoads[n]
@@ -670,7 +666,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		e.z.setScriptCookie(e.d.url, v.String())
 	})
 	coll := func(name string, f func(*dom.Node) bool) {
-		e.acc(doc, name, func(*dom.Node) any { return descendants(d.Root, f) }, nil)
+		e.acc(doc, name, func(*dom.Node) any { return htmlColl(descendants(d.Root, f)) }, nil)
 	}
 	coll("forms", func(x *dom.Node) bool { return x.Is(atom.Form) })
 	coll("images", func(x *dom.Node) bool { return x.Is(atom.Img) })
@@ -1020,20 +1016,14 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	}
 	g.Set("getComputedStyle", func(c sobek.FunctionCall) sobek.Value {
 		n := e.argNode(c, 0)
-		return vm.NewDynamicObject(&computedStyle{e, n})
+		return e.branded(vm.NewDynamicObject(&computedStyle{e, n}), "CSSStyleDeclaration")
 	})
 	g.Set("matchMedia", func(c sobek.FunctionCall) sobek.Value {
 		q := c.Argument(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
-		o := vm.NewObject()
-		o.Set("media", q)
-		o.DefineAccessorProperty("matches", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
-			return vm.ToValue(ml.Matches(z.env(z.viewW, z.viewH, z.dark)))
-		}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-		for _, k := range []string{"addListener", "removeListener", "addEventListener", "removeEventListener"} {
-			o.Set(k, func() {})
-		}
-		o.Set("onchange", sobek.Null())
+		o := vm.CreateObject(e.protos["MediaQueryList"])
+		o.DefineDataPropertySymbol(mediaSym, vm.ToValue(mediaRef{q, func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }}),
+			sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 		return o
 	})
 	g.Set("getSelection", func(sobek.FunctionCall) sobek.Value {
@@ -1078,8 +1068,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		}
 		return vm.ToValue(base64.StdEncoding.EncodeToString(b))
 	})
-	g.Set("localStorage", vm.NewDynamicObject(&storageObject{e, e.storage}))
-	g.Set("sessionStorage", vm.NewDynamicObject(&storageObject{e, e.session}))
+	e.setupStorage(g)
 	e.setupLocation(g)
 }
 

@@ -1,0 +1,273 @@
+package web
+
+// The event interfaces: each kind's fields, as accessors on its
+// prototype (as WebIDL makes them), reading what the engine gave the
+// event or the dictionary a script made it with, else the default.
+
+import (
+	"math"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+)
+
+// evField is an event field: its default (a value whose Go type is the
+// field's: bool, float64, string, or nil for an object), or derive for
+// one that follows from others. init: a script's dictionary may give it.
+type evField struct {
+	name   string
+	def    any
+	derive func(e *scriptEnv, x *jsEvent) any
+	init   bool
+}
+
+func ef(name string, def any) evField { return evField{name: name, def: def, init: true} }
+
+// derived is a field that follows from others (pageX from clientX…).
+func derived(name string, d func(e *scriptEnv, x *jsEvent) any) evField {
+	return evField{name: name, derive: d}
+}
+
+type evKind struct {
+	name, parent string
+	fields       []evField
+	consts       []evConst
+	methods      []string // the kind's own methods, made in setupEventKinds
+}
+
+type evConst struct {
+	name string
+	v    int
+}
+
+var modifierFields = []evField{ef("ctrlKey", false), ef("shiftKey", false), ef("altKey", false), ef("metaKey", false)}
+
+func withMods(fs ...evField) []evField { return append(fs, modifierFields...) }
+
+// evNum is an event's number field as the engine or a script gave it.
+func evNum(x *jsEvent, k string) float64 {
+	switch v := x.init[k].(type) {
+	case int:
+		return float64(v)
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case sobek.Value:
+		return v.ToFloat()
+	}
+	return 0
+}
+
+func sameAs(k string) func(*scriptEnv, *jsEvent) any {
+	return func(_ *scriptEnv, x *jsEvent) any { return evNum(x, k) }
+}
+
+// eventKinds are the event interfaces, parents first.
+var eventKinds = []evKind{
+	{name: "CustomEvent", parent: "Event", fields: []evField{ef("detail", nil)}, methods: []string{"initCustomEvent"}},
+	{name: "UIEvent", parent: "Event", fields: []evField{ef("view", nil), ef("detail", 0.0), ef("sourceCapabilities", nil),
+		derived("which", func(_ *scriptEnv, x *jsEvent) any {
+			switch x.kind {
+			case "KeyboardEvent":
+				if x.typ == "keypress" {
+					return evNum(x, "charCode")
+				}
+				return evNum(x, "keyCode")
+			case "MouseEvent", "PointerEvent", "WheelEvent", "DragEvent":
+				return evNum(x, "button") + 1
+			}
+			return 0.0
+		})}, methods: []string{"initUIEvent"}},
+	{name: "MouseEvent", parent: "UIEvent", fields: withMods(ef("screenX", 0.0), ef("screenY", 0.0), ef("clientX", 0.0), ef("clientY", 0.0),
+		ef("button", 0.0), ef("buttons", 0.0), ef("relatedTarget", nil), ef("movementX", 0.0), ef("movementY", 0.0),
+		derived("pageX", sameAs("clientX")), derived("pageY", sameAs("clientY")), derived("x", sameAs("clientX")),
+		derived("y", sameAs("clientY")), derived("offsetX", sameAs("clientX")), derived("offsetY", sameAs("clientY")),
+		derived("layerX", sameAs("clientX")), derived("layerY", sameAs("clientY")),
+		derived("fromElement", func(e *scriptEnv, x *jsEvent) any {
+			if x.typ == "mouseover" || x.typ == "mouseenter" {
+				return x.init["relatedTarget"]
+			}
+			return e.targetValue(seenTarget(x))
+		}),
+		derived("toElement", func(e *scriptEnv, x *jsEvent) any {
+			if x.typ == "mouseout" || x.typ == "mouseleave" {
+				return x.init["relatedTarget"]
+			}
+			return e.targetValue(seenTarget(x))
+		})), methods: []string{"getModifierState", "initMouseEvent"}},
+	{name: "WheelEvent", parent: "MouseEvent", fields: []evField{ef("deltaX", 0.0), ef("deltaY", 0.0), ef("deltaZ", 0.0), ef("deltaMode", 0.0),
+		derived("wheelDelta", func(_ *scriptEnv, x *jsEvent) any { return math.Trunc(-evNum(x, "deltaY")) }),
+		derived("wheelDeltaX", func(_ *scriptEnv, x *jsEvent) any { return math.Trunc(-evNum(x, "deltaX")) }),
+		derived("wheelDeltaY", func(_ *scriptEnv, x *jsEvent) any { return math.Trunc(-evNum(x, "deltaY")) })},
+		consts: []evConst{{"DOM_DELTA_PIXEL", 0}, {"DOM_DELTA_LINE", 1}, {"DOM_DELTA_PAGE", 2}}},
+	{name: "PointerEvent", parent: "MouseEvent", fields: []evField{ef("pointerId", 0.0), ef("width", 1.0), ef("height", 1.0),
+		ef("pressure", 0.0), ef("tangentialPressure", 0.0), ef("tiltX", 0.0), ef("tiltY", 0.0), ef("twist", 0.0),
+		ef("altitudeAngle", math.Pi/2), ef("azimuthAngle", 0.0), ef("pointerType", ""), ef("isPrimary", false), ef("persistentDeviceId", 0.0)},
+		methods: []string{"getCoalescedEvents", "getPredictedEvents"}},
+	{name: "DragEvent", parent: "MouseEvent", fields: []evField{ef("dataTransfer", nil)}},
+	{name: "KeyboardEvent", parent: "UIEvent", fields: withMods(ef("key", ""), ef("code", ""), ef("location", 0.0), ef("repeat", false),
+		ef("isComposing", false), ef("charCode", 0.0), ef("keyCode", 0.0)),
+		consts:  []evConst{{"DOM_KEY_LOCATION_STANDARD", 0}, {"DOM_KEY_LOCATION_LEFT", 1}, {"DOM_KEY_LOCATION_RIGHT", 2}, {"DOM_KEY_LOCATION_NUMPAD", 3}},
+		methods: []string{"getModifierState", "initKeyboardEvent"}},
+	{name: "FocusEvent", parent: "UIEvent", fields: []evField{ef("relatedTarget", nil)}},
+	{name: "InputEvent", parent: "UIEvent", fields: []evField{ef("data", nil), ef("inputType", ""), ef("isComposing", false), ef("dataTransfer", nil)},
+		methods: []string{"getTargetRanges"}},
+	{name: "CompositionEvent", parent: "UIEvent", fields: []evField{ef("data", "")}},
+	{name: "TouchEvent", parent: "UIEvent", fields: withMods(ef("touches", nil), ef("targetTouches", nil), ef("changedTouches", nil))},
+	{name: "HashChangeEvent", parent: "Event", fields: []evField{ef("oldURL", ""), ef("newURL", "")}},
+	{name: "PopStateEvent", parent: "Event", fields: []evField{ef("state", nil), ef("hasUAVisualTransition", false)}},
+	{name: "ProgressEvent", parent: "Event", fields: []evField{ef("lengthComputable", false), ef("loaded", 0.0), ef("total", 0.0)}},
+	{name: "SubmitEvent", parent: "Event", fields: []evField{ef("submitter", nil)}},
+	{name: "ErrorEvent", parent: "Event", fields: []evField{ef("message", ""), ef("filename", ""), ef("lineno", 0.0), ef("colno", 0.0), ef("error", nil)}},
+	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", "")}},
+	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", "")}},
+	{name: "PageTransitionEvent", parent: "Event", fields: []evField{ef("persisted", false)}},
+	{name: "PromiseRejectionEvent", parent: "Event", fields: []evField{ef("promise", nil), ef("reason", nil)}},
+	{name: "StorageEvent", parent: "Event", fields: []evField{ef("key", nil), ef("oldValue", nil), ef("newValue", nil), ef("url", ""), ef("storageArea", nil)}},
+	{name: "BeforeUnloadEvent", parent: "Event"},
+	{name: "CloseEvent", parent: "Event", fields: []evField{ef("wasClean", false), ef("code", 0.0), ef("reason", "")}},
+	{name: "ClipboardEvent", parent: "Event", fields: []evField{ef("clipboardData", nil)}},
+	{name: "ToggleEvent", parent: "Event", fields: []evField{ef("oldState", ""), ef("newState", ""), ef("source", nil)}},
+	{name: "FormDataEvent", parent: "Event", fields: []evField{ef("formData", nil)}},
+	{name: "MessageEvent", parent: "Event", fields: []evField{ef("data", nil), ef("origin", ""), ef("lastEventId", ""), ef("source", nil), ef("ports", nil)},
+		methods: []string{"initMessageEvent"}},
+	{name: "MediaQueryListEvent", parent: "Event", fields: []evField{ef("media", ""), ef("matches", false)}},
+}
+
+// kindFields is a kind's fields, its ancestors' with its own.
+func kindFields(kind string) map[string]evField {
+	out := map[string]evField{}
+	for kind != "" && kind != "Event" {
+		var k *evKind
+		for i := range eventKinds {
+			if eventKinds[i].name == kind {
+				k = &eventKinds[i]
+			}
+		}
+		if k == nil {
+			break
+		}
+		for _, fl := range k.fields {
+			if _, ok := out[fl.name]; !ok {
+				out[fl.name] = fl
+			}
+		}
+		kind = k.parent
+	}
+	return out
+}
+
+// coerce is a dictionary member as its field's type (WebIDL's
+// conversions: a boolean of 1 is true).
+func coerce(fl evField, v sobek.Value) any {
+	if sobek.IsUndefined(v) {
+		return fl.def
+	}
+	switch fl.def.(type) {
+	case bool:
+		return v.ToBoolean()
+	case float64:
+		return v.ToFloat()
+	case string:
+		return v.String()
+	}
+	return v
+}
+
+// fieldGetter reads field fl of the event it's called on.
+func (e *scriptEnv) fieldGetter(fl evField) sobek.Value {
+	return e.vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		x := eventOf(c.This)
+		if x == nil {
+			panic(e.vm.NewTypeError("Illegal invocation"))
+		}
+		if v, ok := x.init[fl.name]; ok {
+			return e.value(v)
+		}
+		if fl.derive != nil {
+			return e.value(fl.derive(e, x))
+		}
+		if fl.name == "ports" || fl.name == "touches" || fl.name == "targetTouches" || fl.name == "changedTouches" {
+			return e.vm.NewArray()
+		}
+		return e.value(fl.def)
+	})
+}
+
+// setupEventKinds makes the interfaces in eventKinds, with ctor making
+// each kind's constructor.
+func (e *scriptEnv) setupEventKinds(ctor func(kind string, parent *sobek.Object)) {
+	vm := e.vm
+	for _, k := range eventKinds {
+		ctor(k.name, e.protos[k.parent])
+		p := e.protos[k.name]
+		for _, fl := range k.fields {
+			p.DefineAccessorProperty(fl.name, e.fieldGetter(fl), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		}
+		ctorObj := vm.Get(k.name).(*sobek.Object)
+		for _, c := range k.consts {
+			p.DefineDataProperty(c.name, vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			ctorObj.DefineDataProperty(c.name, vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		for _, m := range k.methods {
+			p.Set(m, e.eventMethod(k.name, m))
+		}
+	}
+}
+
+// eventMethod is one of the kinds' own methods.
+func (e *scriptEnv) eventMethod(kind, name string) func(sobek.FunctionCall) sobek.Value {
+	vm := e.vm
+	this := func(c sobek.FunctionCall) *jsEvent {
+		x := eventOf(c.This)
+		if x == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if x.init == nil {
+			x.init = map[string]any{}
+		}
+		return x
+	}
+	// initXEvent(type, bubbles, cancelable, then the fields in order).
+	legacyInit := func(fields ...string) func(sobek.FunctionCall) sobek.Value {
+		return func(c sobek.FunctionCall) sobek.Value {
+			x := this(c)
+			if x.dispatching {
+				return sobek.Undefined()
+			}
+			x.typ, x.bubbles, x.cancelable = c.Argument(0).String(), c.Argument(1).ToBoolean(), c.Argument(2).ToBoolean()
+			fs := kindFields(x.kind)
+			for i, k := range fields {
+				if fl, ok := fs[k]; ok && i+3 < len(c.Arguments) {
+					x.init[k] = coerce(fl, c.Argument(i+3))
+				}
+			}
+			return sobek.Undefined()
+		}
+	}
+	switch name {
+	case "getModifierState":
+		return func(c sobek.FunctionCall) sobek.Value {
+			x := this(c)
+			k := map[string]string{"Control": "ctrlKey", "Shift": "shiftKey", "Alt": "altKey", "Meta": "metaKey"}[c.Argument(0).String()]
+			b, _ := x.init[k].(bool)
+			if v, ok := x.init[k].(sobek.Value); ok {
+				b = v.ToBoolean()
+			}
+			return vm.ToValue(b)
+		}
+	case "getCoalescedEvents", "getPredictedEvents", "getTargetRanges":
+		return func(c sobek.FunctionCall) sobek.Value { this(c); return vm.NewArray() }
+	case "initCustomEvent":
+		return legacyInit("detail")
+	case "initUIEvent":
+		return legacyInit("view", "detail")
+	case "initMouseEvent":
+		return legacyInit("view", "detail", "screenX", "screenY", "clientX", "clientY", "ctrlKey", "altKey", "shiftKey", "metaKey", "button", "relatedTarget")
+	case "initKeyboardEvent":
+		return legacyInit("view", "key", "location", "ctrlKey", "altKey", "shiftKey", "metaKey")
+	case "initMessageEvent":
+		return legacyInit("data", "origin", "lastEventId", "source", "ports")
+	}
+	panic("no event method " + kind + "." + name)
+}

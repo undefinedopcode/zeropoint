@@ -1039,12 +1039,38 @@
   }
 
   // ------------------------------------------------------ DOMException --
+  // Its name, message and code are its interface's (with the legacy
+  // codes as constants); its stack is its own, as V8 gives one.
+  var excs = new WeakMap();
+  var excCodes = { IndexSizeError: 1, DOMStringSizeError: 2, HierarchyRequestError: 3, WrongDocumentError: 4,
+    InvalidCharacterError: 5, NoDataAllowedError: 6, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9,
+    InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14,
+    InvalidAccessError: 15, ValidationError: 16, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20,
+    URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
   function DOMException(message, name) {
-    this.message = message === undefined ? "" : String(message);
-    this.name = name || "Error";
+    if (!new.target) throw new TypeError("Failed to construct 'DOMException': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    var x = { message: message === undefined ? "" : String(message), name: name === undefined ? "Error" : String(name) };
+    excs.set(this, x);
+    var st = new Error(x.message).stack;
+    if (typeof st === "string") {
+      var nl = st.indexOf("\n");
+      Object.defineProperty(this, "stack", { value: x.name + (x.message ? ": " + x.message : "") + (nl < 0 ? "" : st.slice(nl)), writable: true, configurable: true });
+    }
   }
-  DOMException.prototype = Object.create(Error.prototype);
-  DOMException.prototype.constructor = DOMException;
+  function excOf(o) { var x = excs.get(o); if (!x) throw new TypeError("Illegal invocation"); return x; }
+  DOMException.prototype = Object.create(Error.prototype, { constructor: { value: DOMException, writable: true, configurable: true } });
+  Object.defineProperty(DOMException.prototype, "name", { get: function name() { return excOf(this).name; }, enumerable: true, configurable: true });
+  Object.defineProperty(DOMException.prototype, "message", { get: function message() { return excOf(this).message; }, enumerable: true, configurable: true });
+  Object.defineProperty(DOMException.prototype, "code", { get: function code() { return excCodes[excOf(this).name] || 0; }, enumerable: true, configurable: true });
+  ["INDEX_SIZE_ERR", "DOMSTRING_SIZE_ERR", "HIERARCHY_REQUEST_ERR", "WRONG_DOCUMENT_ERR", "INVALID_CHARACTER_ERR",
+   "NO_DATA_ALLOWED_ERR", "NO_MODIFICATION_ALLOWED_ERR", "NOT_FOUND_ERR", "NOT_SUPPORTED_ERR", "INUSE_ATTRIBUTE_ERR",
+   "INVALID_STATE_ERR", "SYNTAX_ERR", "INVALID_MODIFICATION_ERR", "NAMESPACE_ERR", "INVALID_ACCESS_ERR", "VALIDATION_ERR",
+   "TYPE_MISMATCH_ERR", "SECURITY_ERR", "NETWORK_ERR", "ABORT_ERR", "URL_MISMATCH_ERR", "QUOTA_EXCEEDED_ERR",
+   "TIMEOUT_ERR", "INVALID_NODE_TYPE_ERR", "DATA_CLONE_ERR"].forEach(function (k, i) {
+    Object.defineProperty(DOMException, k, { value: i + 1, enumerable: true });
+    Object.defineProperty(DOMException.prototype, k, { value: i + 1, enumerable: true });
+  });
+  Object.setPrototypeOf(DOMException, Error);
   def(g, "DOMException", DOMException);
 
   // ---------------------------------------------------------- encoders --
@@ -1391,6 +1417,7 @@
   // ---------------------------------------------- AbortController etc. --
   function AbortSignal() { this.aborted = false; this.reason = undefined; }
   AbortSignal.prototype = Object.create(EventTarget.prototype);
+  host.handlerProps(AbortSignal.prototype, "abort");
   AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
   AbortSignal.abort = function (r) { var s = new AbortSignal(); s.aborted = true; s.reason = r === undefined ? abortError() : r; return s; };
   AbortSignal.timeout = function (ms) { var c = new AbortController(); g.setTimeout(function () { c.abort(new DOMException("timed out", "TimeoutError")); }, ms); return c.signal; };
@@ -1417,13 +1444,23 @@
     this.responseXML = null;
     this.timeout = 0;
     this.withCredentials = false;
-    this.upload = new EventTarget();
+    this.upload = Object.create(XMLHttpRequestUpload.prototype);
     this._headers = new Headers();
     this._reply = null;
     this._sent = false;
     this._gen = 0;
   }
-  XMLHttpRequest.prototype = Object.create(EventTarget.prototype);
+  // XMLHttpRequestEventTarget: what a request and its upload fire.
+  function XMLHttpRequestEventTarget() { throw new TypeError("Illegal constructor"); }
+  XMLHttpRequestEventTarget.prototype = Object.create(EventTarget.prototype, { constructor: { value: XMLHttpRequestEventTarget, writable: true, configurable: true } });
+  Object.setPrototypeOf(XMLHttpRequestEventTarget, EventTarget);
+  host.handlerProps(XMLHttpRequestEventTarget.prototype, "loadstart progress abort error load timeout loadend");
+  def(g, "XMLHttpRequestEventTarget", XMLHttpRequestEventTarget);
+  function XMLHttpRequestUpload() { throw new TypeError("Illegal constructor"); }
+  XMLHttpRequestUpload.prototype = Object.create(XMLHttpRequestEventTarget.prototype, { constructor: { value: XMLHttpRequestUpload, writable: true, configurable: true } });
+  def(g, "XMLHttpRequestUpload", XMLHttpRequestUpload);
+  XMLHttpRequest.prototype = Object.create(XMLHttpRequestEventTarget.prototype);
+  host.handlerProps(XMLHttpRequest.prototype, "readystatechange");
   XMLHttpRequest.UNSENT = 0; XMLHttpRequest.OPENED = 1; XMLHttpRequest.HEADERS_RECEIVED = 2;
   XMLHttpRequest.LOADING = 3; XMLHttpRequest.DONE = 4;
   var xp = XMLHttpRequest.prototype;
@@ -1718,18 +1755,6 @@
   def(document, "createRange", createRange);
 
   // -------------------------------------- messages: postMessage, channels --
-  class MessageEvent extends Event {
-    constructor(type, init) {
-      super(type, init);
-      init = init || {};
-      this.data = init.data === undefined ? null : init.data;
-      this.origin = init.origin || "";
-      this.lastEventId = init.lastEventId || "";
-      this.source = init.source || null;
-      this.ports = init.ports || [];
-    }
-  }
-  def(g, "MessageEvent", MessageEvent);
   // A port's messages come as tasks, cloned; it delivers once started
   // (onmessage starts it, as in browsers).
   class MessagePort extends EventTarget {

@@ -120,6 +120,7 @@ type valueUndefined struct {
 type Symbol struct {
 	desc        String
 	weakMapRefs atomic.Pointer[weakMapRefs]
+	private     bool // zeropoint: never listed as a key (NewPrivateSymbol)
 }
 
 type valueUnresolved struct {
@@ -1176,6 +1177,22 @@ func newSymbol(s String) *Symbol {
 
 func NewSymbol(s string) *Symbol {
 	return newSymbol(newStringValue(s))
+}
+
+// NewPrivateSymbol (zeropoint) is a symbol that's never among an
+// object's keys (getOwnPropertySymbols, Reflect.ownKeys, spread and the
+// like don't list it): a host's internal slot on an object, which only
+// code holding the symbol can see.
+func NewPrivateSymbol(s string) *Symbol {
+	sym := newSymbol(newStringValue(s))
+	sym.private = true
+	return sym
+}
+
+// isPrivateKey says whether k is a private symbol.
+func isPrivateKey(k Value) bool {
+	s, ok := k.(*Symbol)
+	return ok && s.private
 }
 
 func (s *Symbol) descriptiveString() String {

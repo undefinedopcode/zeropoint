@@ -39,7 +39,7 @@ func newEvent(typ string, bubbles, cancelable bool) *jsEvent {
 }
 
 // eventSym holds an Event object's Go event.
-var eventSym = sobek.NewSymbol("event")
+var eventSym = sobek.NewPrivateSymbol("event")
 
 // eventObj is ev as a JS object.
 func (e *scriptEnv) eventObj(ev *jsEvent) *sobek.Object {
@@ -52,14 +52,17 @@ func (e *scriptEnv) eventObj(ev *jsEvent) *sobek.Object {
 	}
 	o := e.vm.CreateObject(proto)
 	o.DefineDataPropertySymbol(eventSym, e.vm.ToValue(ev), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-	o.Set("type", ev.typ)
-	o.Set("bubbles", ev.bubbles)
-	o.Set("cancelable", ev.cancelable)
-	o.Set("isTrusted", ev.trusted)
-	o.Set("timeStamp", ev.ts)
-	o.Set("composed", ev.composed)
-	for k, v := range ev.init {
-		o.Set(k, v)
+	// isTrusted is the event's own ([LegacyUnforgeable]); the rest are
+	// its interfaces' accessors. What the engine gave that no interface
+	// of its kind has stays on the event itself.
+	o.DefineAccessorProperty("isTrusted", e.isTrustedGet, nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	if len(ev.init) > 0 {
+		fs := kindFields(ev.kind)
+		for k, v := range ev.init {
+			if _, ok := fs[k]; !ok {
+				o.Set(k, v)
+			}
+		}
 	}
 	ev.obj = o
 	return o
@@ -117,9 +120,6 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	}
 	if ev.trusted && composedTypes[ev.typ] {
 		ev.composed = true
-		if ev.obj != nil {
-			ev.obj.Set("composed", true)
-		}
 	}
 	var path []any
 	switch t := target.(type) {
@@ -391,6 +391,13 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 	vm := e.vm
 	ev := vm.NewObject()
 	e.protos["Event"] = ev
+	e.isTrustedGet = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		x := eventOf(c.This)
+		if x == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return vm.ToValue(x.trusted)
+	})
 	get := func(o *sobek.Object, name string, f func(*jsEvent) any) {
 		o.DefineAccessorProperty(name, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 			if x := eventOf(c.This); x != nil {
@@ -408,6 +415,20 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		return e.targetValue(x.current)
 	})
 	get(ev, "eventPhase", func(x *jsEvent) any { return x.phase })
+	get(ev, "type", func(x *jsEvent) any { return x.typ })
+	get(ev, "bubbles", func(x *jsEvent) any { return x.bubbles })
+	get(ev, "cancelable", func(x *jsEvent) any { return x.cancelable })
+	get(ev, "composed", func(x *jsEvent) any { return x.composed })
+	get(ev, "timeStamp", func(x *jsEvent) any { return x.ts })
+	ev.DefineAccessorProperty("cancelBubble", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		x := eventOf(c.This)
+		return vm.ToValue(x != nil && x.stop)
+	}), vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		if x := eventOf(c.This); x != nil && c.Argument(0).ToBoolean() {
+			x.stop = true
+		}
+		return sobek.Undefined()
+	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	get(ev, "defaultPrevented", func(x *jsEvent) any { return x.prevented })
 	ev.DefineAccessorProperty("returnValue", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 		x := eventOf(c.This)
@@ -457,18 +478,11 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		return vm.NewArray(out...)
 	})
 	method(ev, "initEvent", func(x *jsEvent, c sobek.FunctionCall) sobek.Value {
-		x.typ, x.bubbles, x.cancelable = c.Argument(0).String(), c.Argument(1).ToBoolean(), c.Argument(2).ToBoolean()
-		if x.obj != nil {
-			x.obj.Set("type", x.typ)
-			x.obj.Set("bubbles", x.bubbles)
-			x.obj.Set("cancelable", x.cancelable)
+		if !x.dispatching {
+			x.typ, x.bubbles, x.cancelable = c.Argument(0).String(), c.Argument(1).ToBoolean(), c.Argument(2).ToBoolean()
 		}
 		return sobek.Undefined()
 	})
-	ev.Set("NONE", 0)
-	ev.Set("CAPTURING_PHASE", 1)
-	ev.Set("AT_TARGET", 2)
-	ev.Set("BUBBLING_PHASE", 3)
 	// Constructors: new Event(type, {bubbles, cancelable, …}).
 	ctor := func(kind string, parent *sobek.Object) {
 		proto := ev
@@ -478,28 +492,23 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		}
 		var f *sobek.Object
 		f = vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
-			x := &jsEvent{typ: c.Argument(0).String(), kind: kind}
-			if init, ok := c.Argument(1).(*sobek.Object); ok {
-				x.init = map[string]any{}
-				for _, k := range init.Keys() {
-					switch k {
-					case "bubbles":
-						x.bubbles = init.Get(k).ToBoolean()
-					case "cancelable":
-						x.cancelable = init.Get(k).ToBoolean()
-					case "composed":
-						x.composed = init.Get(k).ToBoolean()
-					default:
-						x.init[k] = init.Get(k)
-					}
-				}
+			if len(c.Arguments) == 0 {
+				panic(vm.NewTypeError("Failed to construct '" + kind + "': 1 argument required, but only 0 present."))
 			}
-			if kind == "CustomEvent" {
-				if x.init == nil || x.init["detail"] == nil {
-					if x.init == nil {
-						x.init = map[string]any{}
+			x := &jsEvent{typ: c.Argument(0).String(), kind: kind, ts: e.now()}
+			// The dictionary's members the kind has (WebIDL reads each,
+			// inherited ones too, and ignores the rest).
+			if init, ok := c.Argument(1).(*sobek.Object); ok {
+				x.bubbles = init.Get("bubbles") != nil && init.Get("bubbles").ToBoolean()
+				x.cancelable = init.Get("cancelable") != nil && init.Get("cancelable").ToBoolean()
+				x.composed = init.Get("composed") != nil && init.Get("composed").ToBoolean()
+				for k, fl := range kindFields(kind) {
+					if v := init.Get(k); fl.init && v != nil && !sobek.IsUndefined(v) {
+						if x.init == nil {
+							x.init = map[string]any{}
+						}
+						x.init[k] = coerce(fl, v)
 					}
-					x.init["detail"] = sobek.Null()
 				}
 			}
 			o := e.eventObj(x)
@@ -516,13 +525,12 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		vm.GlobalObject().Set(kind, f)
 	}
 	ctor("Event", nil)
-	for _, k := range []string{"CustomEvent", "UIEvent", "HashChangeEvent", "PopStateEvent", "ProgressEvent", "SubmitEvent", "ErrorEvent"} {
-		ctor(k, ev)
+	for i, k := range []string{"NONE", "CAPTURING_PHASE", "AT_TARGET", "BUBBLING_PHASE"} {
+		for _, o := range []*sobek.Object{ev, vm.Get("Event").(*sobek.Object)} {
+			o.DefineDataProperty(k, vm.ToValue(i), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
 	}
-	ui := e.protos["UIEvent"]
-	for _, k := range []string{"MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent", "WheelEvent", "PointerEvent"} {
-		ctor(k, ui)
-	}
+	e.setupEventKinds(ctor)
 
 	// EventTarget's methods, on what every target's prototype inherits.
 	target.Set("addEventListener", func(c sobek.FunctionCall) sobek.Value {
@@ -548,42 +556,69 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		x.prevented, x.trusted = false, false
 		return vm.ToValue(e.fire(t, x))
 	})
-	// on<type> properties.
-	for _, typ := range strings.Fields(`click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter
-		mouseleave contextmenu wheel keydown keyup keypress input change submit reset focus blur focusin
-		focusout load error scroll resize abort select toggle readystatechange hashchange popstate
-		pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel
-		gotpointercapture lostpointercapture touchstart touchend touchmove animationend transitionend
-		beforeunload unload pageshow pagehide message`) {
-		typ := typ
-		target.DefineAccessorProperty("on"+typ, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			t := e.targetOf(c.This)
-			if h, ok := e.handlers[t][typ]; ok {
-				return h
-			}
-			if h := e.handler(t, typ); h != nil {
-				return h
-			}
-			return sobek.Null()
-		}), vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			t := e.targetOf(c.This)
-			if t == nil {
-				return sobek.Undefined()
-			}
-			if e.handlers[t] == nil {
-				e.handlers[t] = map[string]sobek.Value{}
-			}
-			v := c.Argument(0)
-			if _, ok := sobek.AssertFunction(v); ok {
-				if _, had := e.handlers[t][typ]; !had {
-					e.types[typ]++
+	// The on<type> properties are the interfaces' that have them
+	// (handlerProps).
+
+}
+
+// globalHandlers are GlobalEventHandlers' and WindowEventHandlers'
+// events: HTMLElement, SVGElement, Document and Window have on<type>
+// properties for them (Window's own and the body's too).
+const globalHandlers = `abort animationcancel animationend animationiteration animationstart auxclick beforeinput
+	beforetoggle blur cancel canplay canplaythrough change click close contextlost contextmenu contextrestored
+	cuechange dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied
+	ended error focus formdata gotpointercapture input invalid keydown keypress keyup load loadeddata
+	loadedmetadata loadstart lostpointercapture mousedown mouseenter mouseleave mousemove mouseout mouseover
+	mouseup pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout
+	pointerover pointerrawupdate pointerup progress ratechange reset resize scroll scrollend securitypolicyviolation
+	seeked seeking select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle
+	transitioncancel transitionend transitionrun transitionstart volumechange waiting webkitanimationend
+	webkitanimationiteration webkitanimationstart webkittransitionend wheel`
+
+// elementHandlers are DocumentAndElementEventHandlers' (not windows').
+const elementHandlers = "copy cut paste"
+
+// windowHandlers are WindowEventHandlers' (window's, and the body's).
+const windowHandlers = `afterprint beforeprint beforeunload hashchange languagechange message messageerror offline
+	online pagehide pagereveal pageshow pageswap popstate rejectionhandled storage unhandledrejection unload`
+
+// handlerProps gives proto on<type> properties for types (fields-
+// separated): a function set is the handler, called with the target's
+// listeners; anything else clears it.
+func (e *scriptEnv) handlerProps(proto *sobek.Object, types ...string) {
+	vm := e.vm
+	for _, list := range types {
+		for _, typ := range strings.Fields(list) {
+			typ := typ
+			proto.DefineAccessorProperty("on"+typ, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+				t := e.targetOf(c.This)
+				if h, ok := e.handlers[t][typ]; ok {
+					return h
 				}
-				e.handlers[t][typ] = v
-			} else {
-				e.handlers[t][typ] = sobek.Null()
-			}
-			return sobek.Undefined()
-		}), sobek.FLAG_TRUE, sobek.FLAG_FALSE)
+				if h := e.handler(t, typ); h != nil {
+					return h
+				}
+				return sobek.Null()
+			}), vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+				t := e.targetOf(c.This)
+				if t == nil {
+					return sobek.Undefined()
+				}
+				if e.handlers[t] == nil {
+					e.handlers[t] = map[string]sobek.Value{}
+				}
+				v := c.Argument(0)
+				if _, ok := sobek.AssertFunction(v); ok {
+					if _, had := e.handlers[t][typ]; !had {
+						e.types[typ]++
+					}
+					e.handlers[t][typ] = v
+				} else {
+					e.handlers[t][typ] = sobek.Null()
+				}
+				return sobek.Undefined()
+			}), sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		}
 	}
 }
 

@@ -25,77 +25,94 @@ repo.
 Most of the gap is APIs we shouldn't add yet, or ever. See
 [Leave alone](#leave-alone).
 
-## 1. How the interfaces are built (the largest finding)
+## 1. How the interfaces are built: done
 
-These differ from every browser in ways any script can see. They also
-break real code that patches or inspects prototypes.
+Fixed on 2026-12-04 (`TestScriptInterfaceShape`, `TestScriptEventFields`,
+`TestScriptPlatformInterfaces`). After the fix: 447 globals and 244
+interfaces.
 
-- **No inheritance between interfaces.**
-  - `HTMLDivElement`, `HTMLElement`, `Element`, `Node` and
-    `EventTarget` aren't chained. Each says it extends nothing.
-  - Neither are `Event` → `UIEvent` → `MouseEvent` → `PointerEvent`,
-    `CustomEvent`, `CharacterData` → `Text`, or `DocumentFragment` →
-    `ShadowRoot`.
-  - In Chrome, `Object.getPrototypeOf(HTMLElement) === Element`.
-- **Members live on the instance, not the prototype.**
-  - An event's `type`, `bubbles` and `timeStamp`, and the
-    `IntersectionObserver` and `MutationObserver` methods, aren't on
-    their prototypes.
-  - So `Event.prototype` lacks `type`, and `"observe" in
-    MutationObserver.prototype` is false.
-- **No `Symbol.toStringTag` on any interface.**
-  `Object.prototype.toString.call(navigator)` gives `[object Object]`,
-  not `[object Navigator]`. This is the oldest check there is.
-- **Core interface objects missing** while their instances exist:
-  - `Window`, `Navigator`, `Location`, `History`, `Screen`,
-    `Performance`, `Storage`;
-  - `NodeList`, `HTMLCollection`, `NamedNodeMap`, `Attr`, `DOMRect`,
-    `DOMRectReadOnly`, `DOMStringMap`;
-  - `Selection`, `MediaQueryList`, `CSSStyleDeclaration`,
-    `StyleSheetList`, `CSSRuleList`, `ValidityState`,
-    `DOMImplementation`.
-  - So `x instanceof NodeList` throws a ReferenceError.
-- **Constants missing:**
-  - `Node.DOCUMENT_POSITION_*` and three node types;
-  - `Event.NONE`/`CAPTURING_PHASE`/`AT_TARGET`/`BUBBLING_PHASE`;
-  - `KeyboardEvent.DOM_KEY_LOCATION_*`;
-  - `DOMException`'s 25 legacy codes, and `code` itself.
-- **Window's members are data properties, not accessors.** In Chrome,
-  `document`, `location`, `navigator`, `localStorage`, `self` and the
-  rest are getters. This is minor, and follows from `Window` missing.
+What was wrong (the first report overstated one point: the prototypes
+*were* chained; the constructors weren't):
+
+- **Constructors not chained.** `Object.getPrototypeOf(HTMLElement)`
+  wasn't `Element`. The same was true for every interface. They're
+  chained now, as their prototypes are.
+- **No `Symbol.toStringTag`.** `String(navigator)` gave
+  `[object Object]`. Every interface the platform adds is tagged now.
+  The window lost sobek's own `[object global]`, and the document is
+  an `HTMLDocument`.
+- **Event fields lived on each event.** Script-made events had no
+  `clientX`, `key` and the like. Every kind's fields are now accessors
+  on its interface: from what the engine gave, from the dictionary,
+  else the defaults. `isTrusted` is the event's own.
+  - Kinds added: `WheelEvent` constants, `DragEvent`,
+    `CompositionEvent`, `TouchEvent`, `AnimationEvent`,
+    `TransitionEvent`, `PageTransitionEvent`, `PromiseRejectionEvent`,
+    `StorageEvent`, `BeforeUnloadEvent`, `CloseEvent`,
+    `ClipboardEvent`, `ToggleEvent`, `FormDataEvent`,
+    `MediaQueryListEvent`.
+  - `MessageEvent` moved from the prelude into the same table.
+  - The legacy `init*Event` methods are back.
+- **Core interface objects were missing.** Now:
+  - `Window`, `Navigator` (with empty `PluginArray`/`MimeTypeArray`
+    and `pdfViewerEnabled: false`), `NavigatorUAData`, `Screen`,
+    `History`, `Performance`, `Location` (its members its own, as
+    they're unforgeable), `DOMImplementation`;
+  - `Storage`, with methods on its prototype and items as its own
+    properties;
+  - `NodeList`, `HTMLCollection` (named items too),
+    `HTMLFormControlsCollection`, `HTMLOptionsCollection`,
+    `RadioNodeList`. Lists are no longer Arrays;
+  - `NamedNodeMap` and `Attr`, with one `Attr` per attribute;
+  - `DOMRect`/`DOMRectReadOnly`/`DOMRectList`, `AbstractRange`/
+    `StaticRange`;
+  - `Selection`, the script's ranges, with the user's text as before;
+  - `MediaQueryList`, whose `addListener`, `onchange` and events now
+    work;
+  - `ValidityState` (`valueMissing` only, so far), and prototypes for
+    `CSSStyleDeclaration` and `DOMStringMap`.
+- **Constants were missing.** Added: all of `Node`'s,
+  `Event`'s phases on the constructor, `KeyboardEvent` and
+  `WheelEvent`'s, and `DOMException`'s 25 codes. `DOMException` now
+  has `name`, `message` and `code` on its prototype and a stack of its
+  own.
+- **Window members were data properties.** They're getters now. The
+  [Replaceable] ones take a script's value; `window.location = url`
+  navigates.
+- **Hidden internals.** sobek has private symbols, and the node, event,
+  list, attribute and media tags are private. They aren't among an
+  object's keys.
+- **Handlers.** `on*` properties are on `HTMLElement`, `SVGElement`,
+  `Document` and `Window` (GlobalEventHandlers, the full list), not on
+  `EventTarget`. So `XMLHttpRequest` (via a new
+  `XMLHttpRequestEventTarget`) and `AbortSignal` have their own, and
+  there's no `ontouchstart` on desktop.
+- **Also fixed along the way:**
+  - `GoError` is no longer global;
+  - `document.getSelection()` returned the function, not a selection;
+  - `screenX`/`screenY` exist (0: the window's place isn't known);
+  - timers due at the same time run in the order they were set. They
+    raced before, and a media test was flaky because of it.
+
+Not done here: `StyleSheetList` and `CSSRuleList` are still arrays.
 
 ## 2. Names only we have
 
-Each of these is a tell, and some leak internals:
+Left:
 
-- the global `GoError`;
 - members with underscores: `_fire`, `_state` and `_headers` on
   `XMLHttpRequest`, `_buf` on `Response`, `_query` on `URL`,
   `_contents` on `Range`, `_flush` on `MessagePort`;
-- `Symbol(node)` and `Symbol(event)` on every node and event;
-- `onclick`, `onkeydown` and the other `on*` handlers on
-  `EventTarget`, so text nodes and XHRs have `onclick`. In browsers
-  they belong to `HTMLElement`, `Document` and `Window`;
-- `onfocusin`, `onfocusout` and `ontouch*` on window (Chrome, on
-  desktop, has neither).
+- Animation's `onfinish`, `oncancel` and `onremove` are its own data
+  properties.
 
 ## 3. Wrong or broken behaviour
 
-- **`new MouseEvent("click")` and `new KeyboardEvent("keydown")` from
-  script** have no `clientX`, `button`, `key`, `code`, `ctrlKey` and so
-  on. Only events the engine makes itself carry them.
+Left:
+
 - **`CSS.supports()` always says false**, even for `display: grid`,
   which we lay out. Sites feature-detect with it and fall back to old
   layouts.
-- **`localStorage` hides its methods:** `getItem` and `setItem` aren't
-  reachable as names on it.
-- **`getSelection()` is a stub:** no `anchorNode`, `focusNode`,
-  `collapse`, `type` and more.
-- **`screenX`/`screenY`** (and `screenLeft`/`screenTop`) are missing:
-  a ReferenceError.
-- **`navigator.plugins` and `mimeTypes` are missing.** Browsers always
-  have them; with no PDF viewer they're empty, and
-  `pdfViewerEnabled` is false.
 - **`performance.getEntriesByType("navigation")` is empty.** There's
   no navigation timing entry.
 - **`performance.now()` resolves to 1µs.** Chrome coarsens it to 100µs
@@ -107,6 +124,7 @@ Each of these is a tell, and some leak internals:
 - **`HTMLInputElement` lacks** `selectionStart`/`End`/`setRangeText`,
   `min`/`max`/`step`, `valueAsNumber`, `labels`, `files` and
   `willValidate`.
+- **Elements lack** the `aria*` reflections and many legacy members.
 - **JS built-ins** (sobek):
   - the legacy `RegExp.$1`…`$9`, `lastMatch` and the rest (Annex B);
   - resizable `ArrayBuffer`;
@@ -125,11 +143,9 @@ Each of these is a tell, and some leak internals:
 - **WebSocket**.
 - **IndexedDB**.
 - **Workers**: `Worker` and `SharedWorker`.
-- **DataTransfer and ClipboardEvent** (paste, drag and drop),
-  `TouchEvent`, `DragEvent`, `PromiseRejectionEvent` and
-  `unhandledrejection`.
-- **The event handler properties Chrome has on window** (127 `on*`),
-  for the events we fire.
+- **DataTransfer** and the clipboard and drag events firing (paste,
+  drag and drop), and `unhandledrejection` firing. Their interfaces
+  are there now.
 
 ## Leave alone
 

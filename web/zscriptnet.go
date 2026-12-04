@@ -211,6 +211,13 @@ func (e *scriptEnv) setupNet() {
 		return sobek.Undefined()
 	})
 	e.setupWindows(host)
+	// handlerProps(proto, types): the prelude's interfaces' on<type>s.
+	host.Set("handlerProps", func(c sobek.FunctionCall) sobek.Value {
+		if p, ok := c.Argument(0).(*sobek.Object); ok {
+			e.handlerProps(p, c.Argument(1).String())
+		}
+		return sobek.Undefined()
+	})
 	vm.GlobalObject().Set("__host", host)
 }
 
@@ -574,45 +581,74 @@ type storageObject struct {
 	s *webStorage
 }
 
+// Get is an item, by its key; Storage.prototype's members (and
+// Object.prototype's) win over items of their names, as in browsers.
 func (o *storageObject) Get(k string) sobek.Value {
-	vm := o.e.vm
-	s := o.s
-	switch k {
-	case "getItem":
-		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			if v, ok := s.get(c.Argument(0).String()); ok {
-				return vm.ToValue(v)
-			}
-			return sobek.Null()
-		})
-	case "setItem":
-		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			if !s.set(c.Argument(0).String(), c.Argument(1).String()) {
-				panic(o.e.domErr("QuotaExceededError", "the quota has been exceeded"))
-			}
-			return sobek.Undefined()
-		})
-	case "removeItem":
-		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value { s.remove(c.Argument(0).String()); return sobek.Undefined() })
-	case "clear":
-		return vm.ToValue(func(sobek.FunctionCall) sobek.Value { s.clear(); return sobek.Undefined() })
-	case "key":
-		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			ks := s.keys()
-			if i := int(c.Argument(0).ToInteger()); i >= 0 && i < len(ks) {
-				return vm.ToValue(ks[i])
-			}
-			return sobek.Null()
-		})
-	case "length":
-		return vm.ToValue(len(s.keys()))
-	case "toString":
-		return vm.ToValue(func() string { return "[object Storage]" })
+	if o.e.storageNames[k] {
+		return nil
 	}
-	if v, ok := s.get(k); ok {
-		return vm.ToValue(v)
+	if v, ok := o.s.get(k); ok {
+		return o.e.vm.ToValue(v)
 	}
 	return nil
+}
+
+// setupStorage makes Storage and the two storages.
+func (e *scriptEnv) setupStorage(g *sobek.Object) {
+	vm := e.vm
+	p := e.ctor("Storage", nil)
+	objs := map[*sobek.Object]*webStorage{}
+	this := func(c sobek.FunctionCall) *webStorage {
+		if o, ok := c.This.(*sobek.Object); ok {
+			if s := objs[o]; s != nil {
+				return s
+			}
+		}
+		panic(vm.NewTypeError("Illegal invocation"))
+	}
+	p.Set("getItem", func(c sobek.FunctionCall) sobek.Value {
+		if v, ok := this(c).get(c.Argument(0).String()); ok {
+			return vm.ToValue(v)
+		}
+		return sobek.Null()
+	})
+	p.Set("setItem", func(c sobek.FunctionCall) sobek.Value {
+		if !this(c).set(c.Argument(0).String(), c.Argument(1).String()) {
+			panic(e.domErr("QuotaExceededError", "the quota has been exceeded"))
+		}
+		return sobek.Undefined()
+	})
+	p.Set("removeItem", func(c sobek.FunctionCall) sobek.Value {
+		this(c).remove(c.Argument(0).String())
+		return sobek.Undefined()
+	})
+	p.Set("clear", func(c sobek.FunctionCall) sobek.Value { this(c).clear(); return sobek.Undefined() })
+	p.Set("key", func(c sobek.FunctionCall) sobek.Value {
+		ks := this(c).keys()
+		if i := int(c.Argument(0).ToInteger()); i >= 0 && i < len(ks) {
+			return vm.ToValue(ks[i])
+		}
+		return sobek.Null()
+	})
+	p.DefineAccessorProperty("length", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(len(this(c).keys()))
+	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	e.storageNames = map[string]bool{"getItem": true, "setItem": true, "removeItem": true, "clear": true, "key": true,
+		"length": true, "constructor": true}
+	if v, err := vm.RunString(`Object.getOwnPropertyNames(Object.prototype)`); err == nil {
+		var names []string
+		if vm.ExportTo(v, &names) == nil {
+			for _, k := range names {
+				e.storageNames[k] = true
+			}
+		}
+	}
+	for name, s := range map[string]*webStorage{"localStorage": e.storage, "sessionStorage": e.session} {
+		o := vm.NewDynamicObject(&storageObject{e, s})
+		o.SetPrototype(p)
+		objs[o] = s
+		g.Set(name, o)
+	}
 }
 
 func (o *storageObject) Set(k string, v sobek.Value) bool {

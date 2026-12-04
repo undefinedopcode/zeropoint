@@ -1098,3 +1098,73 @@ func TestScriptBuiltinsNative(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// The interfaces are as WebIDL makes them: tagged with their names, the
+// constructors chained as the prototypes are, and nothing internal to
+// be seen on nodes and events.
+func TestScriptInterfaceShape(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><div id=d></div>`), "https://e.com/")
+	for js, want := range map[string]string{
+		`Object.prototype.toString.call(document.getElementById("d"))`: "[object HTMLDivElement]",
+		`String(document)`: "[object HTMLDocument]",
+		`Object.prototype.toString.call(new MouseEvent("click"))`: "[object MouseEvent]",
+		`Object.getPrototypeOf(HTMLDivElement) === HTMLElement && Object.getPrototypeOf(HTMLElement) === Element && Object.getPrototypeOf(Element) === Node && Object.getPrototypeOf(Node) === EventTarget`: "true",
+		`Object.getPrototypeOf(MouseEvent) === UIEvent && Object.getPrototypeOf(UIEvent) === Event`:                                                                                                         "true",
+		`Object.getPrototypeOf(EventTarget) === Function.prototype`:                                                                                                                                         "true",
+		`Object.getOwnPropertySymbols(document.body).length + Object.getOwnPropertySymbols(new Event("x")).length`:                                                                                          "0",
+		`Object.prototype.toString.call([])`: "[object Array]",
+		`String(CSS)`:                        "[object CSS]",
+	} {
+		if got := eval(t, z, js); got != want {
+			t.Errorf("%s: %s, want %s", js, got, want)
+		}
+	}
+}
+
+// Events made by scripts have their kinds' fields, from the dictionary
+// or the defaults, on the interfaces' prototypes; isTrusted is their own.
+func TestScriptEventFields(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	for js, want := range map[string]string{
+		`var m = new MouseEvent("click", {clientX: 5, ctrlKey: 1, button: 2, foo: 1}); [m.clientX, m.pageX, m.x, m.ctrlKey, m.shiftKey, m.button, m.which, m.foo, m.getModifierState("Control"), m.relatedTarget].join()`: "5,5,5,true,false,2,3,,true,",
+		`var k = new KeyboardEvent("keydown", {key: "a", keyCode: 65}); [k.key, k.code, k.keyCode, k.which, k.repeat, KeyboardEvent.DOM_KEY_LOCATION_NUMPAD].join()`:                                                      "a,,65,65,false,3",
+		`[new CustomEvent("x").detail, new CustomEvent("x", {detail: 7}).detail, new PointerEvent("pointerdown").width, new WheelEvent("wheel", {deltaY: 100}).wheelDeltaY].join()`:                                       ",7,1,-100",
+		`Object.getOwnPropertyNames(new Event("x", {bubbles: true})).join() + " " + ("type" in Event.prototype) + " " + new Event("x", {bubbles: true}).bubbles`:                                                          "isTrusted true true",
+		`["clientX" in MouseEvent.prototype, Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientX").get.name, Event.BUBBLING_PHASE].join()`:                                                                     "true,get clientX,3",
+		`try { new Event(); "made" } catch (e) { e.name }`: "TypeError",
+		`var c = new MouseEvent("x"); c.initMouseEvent("click", true, true, null, 0, 0, 0, 9, 0); [c.type, c.bubbles, c.clientX].join()`:                                      "click,true,9",
+		`[new MessageEvent("message", {data: 1, origin: "o"}).origin, new MessageEvent("message").ports.length, typeof TransitionEvent, typeof PromiseRejectionEvent].join()`: "o,0,function,function",
+		`var s = new Event("x"); s.cancelBubble = true; s.cancelBubble`:                                                                                                       "true",
+	} {
+		if got := eval(t, z, js); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", js, got, want)
+		}
+	}
+}
+
+// The objects the platform hands out are of their interfaces, with the
+// members on the prototypes and nothing extra of their own.
+func TestScriptPlatformInterfaces(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><form name=f><input id=q name=q required></form><p class=c>a</p><p class=c>b</p>`), "https://e.com/")
+	for js, want := range map[string]string{
+		`[navigator instanceof Navigator, Object.getOwnPropertyNames(navigator).length, typeof Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get, String(navigator), navigator.plugins.length, navigator.pdfViewerEnabled].join()`: "true,0,function,[object Navigator],0,false",
+		`try { Navigator.prototype.userAgent } catch (e) { e.name }`: "TypeError",
+		`try { new Navigator() } catch (e) { e.message }`:            "Illegal constructor",
+		`[screen instanceof Screen, screen instanceof EventTarget, history instanceof History, performance instanceof Performance, location instanceof Location, Object.keys(location).includes("href"), window instanceof Window, String(window)].join()`:                "true,true,true,true,true,true,true,[object Window]",
+		`var l = document.querySelectorAll("p"); [l instanceof NodeList, Array.isArray(l), l.length, l.item(1).textContent, typeof l.forEach, l.forEach === Array.prototype.forEach, [...l].length].join()`:                                                               "true,false,2,b,function,true,2",
+		`var h = document.getElementsByClassName("c"); [h instanceof HTMLCollection, h.length, typeof h.forEach, document.forms.f.tagName, document.forms.namedItem("f") === document.forms[0], document.forms[0].elements instanceof HTMLFormControlsCollection].join()`: "true,2,undefined,FORM,true,true",
+		`localStorage.setItem("k", "v"); [localStorage instanceof Storage, Object.keys(localStorage).join(), localStorage.length, localStorage.getItem("k"), "getItem" in Storage.prototype].join()`:                                                                      "true,k,1,v,true",
+		`var q = document.getElementById("q"); var a = q.attributes; [a instanceof NamedNodeMap, a.length, a[0] instanceof Attr, a.getNamedItem("name").value, a.name.ownerElement === q, q.attributes[0] === q.attributes[0], a[0].nodeType].join()`:                     "true,3,true,q,true,true,2",
+		`var q = document.getElementById("q"); [q.validity instanceof ValidityState, q.validity.valueMissing, q.validity.valid].join()`:                                                                                                                                   "true,true,false",
+		`var q = document.getElementById("q"), r = q.getBoundingClientRect(); [r instanceof DOMRect, r instanceof DOMRectReadOnly, typeof r.toJSON().width, q.getClientRects() instanceof DOMRectList, new DOMRect(1, 2, 3, 4).right].join()`:                             "true,true,number,true,4",
+		`var m = matchMedia("(min-width: 1px)"); var hits = 0; m.addListener(() => hits++); m.dispatchEvent(new Event("change")); [m instanceof MediaQueryList, m.matches, m.media, hits].join()`:                                                                         "true,true,(min-width: 1px),1",
+		`var s = getSelection(); s.selectAllChildren(document.querySelector("p")); [s instanceof Selection, s.rangeCount, s.type, String(s), s === document.getSelection()].join()`:                                                                                       "true,1,Range,a,true",
+		`var x = new DOMException("m", "NotFoundError"); [x.code, DOMException.NOT_FOUND_ERR, x.name, x.message, x instanceof Error, Object.keys(x).length, Object.prototype.toString.call(x)].join()`:                                                                    "8,8,NotFoundError,m,true,0,[object DOMException]",
+		`[typeof GoError, "onclick" in document.createTextNode("x"), "onclick" in document.body, "onclick" in window, "oncopy" in window, "ontouchstart" in window].join()`:                                                                                               "undefined,false,true,true,false,false",
+		`[typeof Object.getOwnPropertyDescriptor(window, "document").get, Node.DOCUMENT_POSITION_CONTAINED_BY, document.body.DOCUMENT_POSITION_FOLLOWING, screenX].join()`:                                                                                                "function,16,4,0",
+	} {
+		if got := eval(t, z, js); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", js, got, want)
+		}
+	}
+}
