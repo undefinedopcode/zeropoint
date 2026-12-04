@@ -118,6 +118,11 @@ type scriptEnv struct {
 	ran       map[*dom.Node]bool
 	parsing   bool // the page's own scripts are running (document.write works)
 	ready     string
+	// milestones are when the document's loading reached each point
+	// (Navigation Timing's dom* and loadEvent*), in page time.
+	milestones map[string]float64
+	// textSels are text controls' selections as scripts set them.
+	textSels map[*dom.Node]*textSel
 	// domDirty says the tree changed (lay out again); sheetsDirty that its
 	// style sheets did (style it again).
 	domDirty, sheetsDirty bool
@@ -172,7 +177,7 @@ type windowKey struct{}
 // then run in order as one task, then DOMContentLoaded and load.
 func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &scriptEnv{z: z, d: d, vm: sobek.New(), ctx: ctx, cancel: cancel,
+	e := &scriptEnv{z: z, d: d, vm: sobek.New(), ctx: ctx, cancel: cancel, milestones: map[string]float64{},
 		nodeSym: sobek.NewPrivateSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]sobek.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
@@ -281,7 +286,14 @@ func (e *scriptEnv) rejections() {
 
 // now is performance.now(): milliseconds since the page started.
 func (e *scriptEnv) now() float64 {
-	return float64(time.Since(e.z.scriptStart).Microseconds()) / 1000
+	return e.since(time.Now())
+}
+
+// since is t as a page's time: milliseconds since its time origin, to
+// 100µs (browsers coarsen it so, outside cross-origin isolation, against
+// timing attacks).
+func (e *scriptEnv) since(t time.Time) float64 {
+	return float64(t.Sub(e.z.scriptStart).Microseconds()/100) / 10
 }
 
 // guard runs f, stopping it if it runs past the task limit, and logs what
@@ -528,12 +540,18 @@ func (e *scriptEnv) startScripts() {
 			}
 			e.parsing = false
 			e.ready = "interactive"
+			e.milestones["domInteractive"] = e.now()
 			e.fireOn(e.d.dom.Root, "readystatechange", false)
+			e.milestones["domContentLoadedEventStart"] = e.now()
 			e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
+			e.milestones["domContentLoadedEventEnd"] = e.now()
 			e.post(func() {
 				e.ready = "complete"
+				e.milestones["domComplete"] = e.now()
 				e.fireOn(e.d.dom.Root, "readystatechange", false)
+				e.milestones["loadEventStart"] = e.now()
 				e.fire(windowKey{}, newEvent("load", false, false))
+				e.milestones["loadEventEnd"] = e.now()
 				e.fire(windowKey{}, newEvent("pageshow", false, false))
 			})
 		})

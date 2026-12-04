@@ -187,10 +187,7 @@ func (e *scriptEnv) setupValidity(html *sobek.Object) {
 		if n == nil {
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
-		if !n.HasAttr("required") || n.HasAttr("disabled") || !(n.Is(atom.Input) || n.Is(atom.Textarea) || n.Is(atom.Select)) {
-			return false
-		}
-		return e.wrap(n).(*sobek.Object).Get("value").String() == ""
+		return e.valueMissing(n)
 	}
 	for _, k := range []string{"valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow",
 		"rangeOverflow", "stepMismatch", "badInput", "customError", "valid"} {
@@ -211,6 +208,33 @@ func (e *scriptEnv) setupValidity(html *sobek.Object) {
 		o.DefineDataPropertySymbol(validitySym, vm.ToValue(n), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 		return o
 	}, nil)
+}
+
+// valueMissing says whether n is required and has no value (a box not
+// ticked, a radio group with none chosen).
+func (e *scriptEnv) valueMissing(n *dom.Node) bool {
+	if !n.HasAttr("required") || !willValidate(n) || !(n.Is(atom.Input) || n.Is(atom.Textarea) || n.Is(atom.Select)) {
+		return false
+	}
+	o := e.wrap(n).(*sobek.Object)
+	if n.Is(atom.Input) {
+		switch inputType(n) {
+		case "checkbox":
+			return !o.Get("checked").ToBoolean()
+		case "radio":
+			name := n.Attr("name")
+			root := n
+			for root.Parent != nil {
+				root = root.Parent
+			}
+			ticked := root.Find(func(x *dom.Node) bool {
+				return x.Is(atom.Input) && inputType(x) == "radio" && (x == n || name != "" && x.Attr("name") == name) &&
+					e.wrap(x).(*sobek.Object).Get("checked").ToBoolean()
+			})
+			return ticked == nil
+		}
+	}
+	return o.Get("value").String() == ""
 }
 
 // branded is a host object (a dynamic one, or a plain one) with kind's

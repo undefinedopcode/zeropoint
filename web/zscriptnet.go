@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 )
 
@@ -211,6 +212,45 @@ func (e *scriptEnv) setupNet() {
 		return sobek.Undefined()
 	})
 	e.setupWindows(host)
+	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
+	// by what the document's styler takes (as @supports is answered).
+	host.Set("cssSupports", func(c sobek.FunctionCall) sobek.Value {
+		if e.d == nil || e.d.styler == nil {
+			return vm.ToValue(false)
+		}
+		st := e.d.styler
+		if len(c.Arguments) >= 2 {
+			prop := strings.TrimSpace(c.Argument(0).String())
+			if !strings.HasPrefix(prop, "--") {
+				prop = strings.ToLower(prop)
+			}
+			return vm.ToValue(st.Supports(prop, css.TrimWS(css.Tokenize(c.Argument(1).String()))))
+		}
+		return vm.ToValue(css.SupportsCondition(c.Argument(0).String(), css.Options{Supports: st.Supports}))
+	})
+	// navTiming(): the document's navigation, in page time (zeros for
+	// what hasn't happened or isn't known): Navigation Timing's entry.
+	host.Set("navTiming", func() sobek.Value {
+		o := map[string]any{"type": "navigate", "responseStatus": 0, "transferSize": 0, "contentType": ""}
+		for k, v := range e.milestones {
+			o[k] = v
+		}
+		if tm := e.d.timing; tm != nil {
+			o["type"], o["responseStatus"], o["transferSize"], o["contentType"] = tm.kind, tm.status, tm.size, tm.contentType
+			if !tm.responseStart.IsZero() {
+				o["responseStart"] = e.since(tm.responseStart)
+			}
+			if !tm.responseEnd.IsZero() {
+				o["responseEnd"] = e.since(tm.responseEnd)
+			}
+		}
+		return vm.ToValue(o)
+	})
+	// priv(name): a private symbol, for the prelude's own state on its
+	// objects (never among their keys).
+	host.Set("priv", func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(sobek.NewPrivateSymbol(c.Argument(0).String()))
+	})
 	// handlerProps(proto, types): the prelude's interfaces' on<type>s.
 	host.Set("handlerProps", func(c sobek.FunctionCall) sobek.Value {
 		if p, ok := c.Argument(0).(*sobek.Object); ok {

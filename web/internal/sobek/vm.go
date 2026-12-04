@@ -2667,7 +2667,7 @@ func (g getProp) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", g))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, nullish(v)))
 		return
 	}
 	vm.stack[vm.sp-1] = nilSafe(obj.self.getStr(unistring.String(g), v))
@@ -2682,7 +2682,7 @@ func (g getPropRecv) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", g))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, nullish(v)))
 		return
 	}
 	vm.stack[vm.sp-2] = nilSafe(obj.self.getStr(unistring.String(g), recv))
@@ -2697,7 +2697,7 @@ func (g getPropRecvCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", g))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, nullish(v)))
 		return
 	}
 
@@ -2718,7 +2718,7 @@ func (g getPropCallee) exec(vm *vm) {
 	obj := v.baseObject(vm.r)
 	n := unistring.String(g)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined or null", n))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", n, nullish(v)))
 		return
 	}
 	prop := obj.self.getStr(n, v)
@@ -2738,7 +2738,7 @@ func (_getElem) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], nullish(v)))
 		return
 	}
 	propName := toPropertyKey(vm.stack[vm.sp-1])
@@ -2758,7 +2758,7 @@ func (_getElemRecv) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-2]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-2], nullish(v)))
 		return
 	}
 	propName := toPropertyKey(vm.stack[vm.sp-2])
@@ -2778,7 +2778,7 @@ func (_getKey) exec(vm *vm) {
 	obj := v.baseObject(vm.r)
 	propName := vm.stack[vm.sp-1]
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", propName.String()))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", propName.String(), nullish(v)))
 		return
 	}
 
@@ -2796,7 +2796,7 @@ func (_getElemCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], nullish(v)))
 		return
 	}
 
@@ -2819,7 +2819,7 @@ func (_getElemRecvCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], nullish(v)))
 		return
 	}
 
@@ -6422,4 +6422,13 @@ func (y *yieldMarker) String() string {
 	default:
 		return "unknown"
 	}
+}
+
+// nullish names v, a null or undefined, in a message (zeropoint: it
+// said undefined for both).
+func nullish(v Value) string {
+	if v == _null {
+		return "null"
+	}
+	return "undefined"
 }

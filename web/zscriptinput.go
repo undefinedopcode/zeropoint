@@ -1,0 +1,531 @@
+package web
+
+// What text controls and inputs have beyond their value: selection
+// (selectionStart and the rest, setRangeText), the numeric and date views
+// of the value, stepping, labels, validation's answers, and the
+// attributes they reflect. The selection is the script's view: where a
+// script put it, else the end of the value (the toolkit's caret doesn't
+// come back to the page yet).
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"golang.org/x/net/html/atom"
+)
+
+// textSel is a control's selection, in UTF-16 units (as scripts count).
+type textSel struct {
+	start, end int
+	dir        string
+}
+
+// selectable says whether n has a text selection (selectionStart is null
+// for the rest).
+func selectable(n *dom.Node) bool {
+	if n.Is(atom.Textarea) {
+		return true
+	}
+	if !n.Is(atom.Input) {
+		return false
+	}
+	switch inputType(n) {
+	case "text", "search", "url", "tel", "password":
+		return true
+	}
+	return false
+}
+
+// inputType is an <input>'s type, as its type property gives it.
+func inputType(n *dom.Node) string {
+	t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+	switch t {
+	case "hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time",
+		"datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button":
+		return t
+	}
+	return "text"
+}
+
+func u16len(s string) int { return len(utf16.Encode([]rune(s))) }
+
+func (e *scriptEnv) setupInput() {
+	vm := e.vm
+	in, ta := e.protos["HTMLInputElement"], e.protos["HTMLTextAreaElement"]
+	if in == nil || ta == nil {
+		return
+	}
+	if e.textSels == nil {
+		e.textSels = map[*dom.Node]*textSel{}
+	}
+	value := func(n *dom.Node) string { return e.wrap(n).(*sobek.Object).Get("value").String() }
+	setValue := func(n *dom.Node, s string) { e.wrap(n).(*sobek.Object).Set("value", s) }
+	sel := func(n *dom.Node) *textSel {
+		l := u16len(value(n))
+		s := e.textSels[n]
+		if s == nil {
+			return &textSel{l, l, "none"}
+		}
+		return &textSel{min(s.start, l), min(s.end, l), s.dir}
+	}
+	notSel := func(n *dom.Node, what string) {
+		panic(e.domErr("InvalidStateError", "Failed to "+what+" on 'HTMLInputElement': The input element's type ('"+inputType(n)+"') does not support selection."))
+	}
+	setSel := func(n *dom.Node, start, end int, dir string) {
+		l := u16len(value(n))
+		end = max(0, min(end, l))
+		start = max(0, min(start, end))
+		if dir != "forward" && dir != "backward" {
+			dir = "none"
+		}
+		e.textSels[n] = &textSel{start, end, dir}
+	}
+	for _, p := range []*sobek.Object{in, ta} {
+		for _, k := range []string{"selectionStart", "selectionEnd", "selectionDirection"} {
+			k := k
+			e.acc(p, k, func(n *dom.Node) any {
+				if !selectable(n) {
+					return nil
+				}
+				s := sel(n)
+				switch k {
+				case "selectionStart":
+					return s.start
+				case "selectionEnd":
+					return s.end
+				}
+				return s.dir
+			}, func(n *dom.Node, v sobek.Value) {
+				if !selectable(n) {
+					notSel(n, "set the '"+k+"' property")
+				}
+				s := sel(n)
+				switch k {
+				case "selectionStart":
+					x := int(v.ToInteger())
+					setSel(n, x, max(x, s.end), s.dir)
+				case "selectionEnd":
+					setSel(n, s.start, int(v.ToInteger()), s.dir)
+				default:
+					setSel(n, s.start, s.end, v.String())
+				}
+			})
+		}
+		e.method(p, "setSelectionRange", func(n *dom.Node, c sobek.FunctionCall) any {
+			if !selectable(n) {
+				notSel(n, "execute 'setSelectionRange'")
+			}
+			dir := "none"
+			if !sobek.IsUndefined(c.Argument(2)) {
+				dir = c.Argument(2).String()
+			}
+			setSel(n, int(c.Argument(0).ToInteger()), int(c.Argument(1).ToInteger()), dir)
+			return sobek.Undefined()
+		})
+		e.method(p, "select", func(n *dom.Node, _ sobek.FunctionCall) any {
+			if selectable(n) {
+				setSel(n, 0, u16len(value(n)), "none")
+			}
+			return sobek.Undefined()
+		})
+		e.method(p, "setRangeText", func(n *dom.Node, c sobek.FunctionCall) any {
+			if !selectable(n) {
+				notSel(n, "execute 'setRangeText'")
+			}
+			repl := utf16.Encode([]rune(c.Argument(0).String()))
+			v := utf16.Encode([]rune(value(n)))
+			s := sel(n)
+			start, end, mode := s.start, s.end, "preserve"
+			if len(c.Arguments) >= 3 {
+				start, end = int(c.Argument(1).ToInteger()), int(c.Argument(2).ToInteger())
+				if start > end {
+					panic(e.domErr("IndexSizeError", "Failed to execute 'setRangeText' on 'HTMLInputElement': The provided start value ("+
+						strconv.Itoa(start)+") is larger than the provided end value ("+strconv.Itoa(end)+")."))
+				}
+				if !sobek.IsUndefined(c.Argument(3)) {
+					mode = c.Argument(3).String()
+				}
+			}
+			start, end = min(max(start, 0), len(v)), min(max(end, 0), len(v))
+			out := append(append(append([]uint16{}, v[:start]...), repl...), v[end:]...)
+			setValue(n, string(utf16.Decode(out)))
+			newEnd := start + len(repl)
+			ss, se := s.start, s.end
+			switch mode {
+			case "select":
+				ss, se = start, newEnd
+			case "start":
+				ss, se = start, start
+			case "end":
+				ss, se = newEnd, newEnd
+			default: // preserve
+				delta := len(repl) - (end - start)
+				fix := func(x int) int {
+					switch {
+					case x > end:
+						return x + delta
+					case x > start:
+						return start
+					}
+					return x
+				}
+				ss, se = fix(ss), fix(se)
+			}
+			setSel(n, ss, se, s.dir)
+			return sobek.Undefined()
+		})
+		e.acc(p, "labels", func(n *dom.Node) any {
+			if n.Is(atom.Input) && inputType(n) == "hidden" {
+				return nil
+			}
+			return e.list(labelsOf(n))
+		}, nil)
+		e.acc(p, "willValidate", func(n *dom.Node) any { return willValidate(n) }, nil)
+		e.acc(p, "validationMessage", func(n *dom.Node) any {
+			if willValidate(n) && e.valueMissing(n) {
+				if n.Is(atom.Input) && (inputType(n) == "checkbox") {
+					return "Please check this box if you want to proceed."
+				}
+				return "Please fill out this field."
+			}
+			return ""
+		}, nil)
+	}
+	for _, k := range [][2]string{{"autocomplete", "autocomplete"}, {"dirName", "dirname"}} {
+		k := k
+		e.acc(ta, k[0], func(n *dom.Node) any { v, _ := attrValue(n, k[1]); return v },
+			func(n *dom.Node, v sobek.Value) { n.SetAttr(k[1], v.String()) })
+	}
+	e.acc(ta, "textLength", func(n *dom.Node) any { return u16len(value(n)) }, nil)
+
+	reflect := func(prop, attr string) {
+		e.acc(in, prop, func(n *dom.Node) any { v, _ := attrValue(n, attr); return v },
+			func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
+	}
+	for _, a := range []string{"min", "max", "step", "accept"} {
+		reflect(a, a)
+	}
+	reflect("dirName", "dirname")
+	for _, k := range []string{"formMethod", "formEnctype", "formTarget"} {
+		reflect(k, strings.ToLower(k))
+	}
+	for _, k := range []string{"webkitdirectory", "incremental"} {
+		k := k
+		e.acc(in, k, func(n *dom.Node) any { return n.HasAttr(k) }, func(n *dom.Node, v sobek.Value) {
+			if v.ToBoolean() {
+				n.SetAttr(k, "")
+			} else {
+				n.RemoveAttr(k)
+			}
+		})
+	}
+	// indeterminate is a state of the element's own, not an attribute.
+	indet := map[*dom.Node]bool{}
+	e.acc(in, "indeterminate", func(n *dom.Node) any { return indet[n] }, func(n *dom.Node, v sobek.Value) {
+		if v.ToBoolean() {
+			indet[n] = true
+		} else {
+			delete(indet, n)
+		}
+	})
+	e.acc(in, "list", func(n *dom.Node) any {
+		id := n.Attr("list")
+		if id == "" {
+			return nil
+		}
+		if d := e.d.dom.Root.Find(func(x *dom.Node) bool { return x.ID() == id }); d != nil && d.Is(atom.Datalist) {
+			return e.wrap(d)
+		}
+		return nil
+	}, nil)
+
+	// The value as a number or a date (number, range and the date and
+	// time types; NaN and null for the rest).
+	e.acc(in, "valueAsNumber", func(n *dom.Node) any {
+		x, _ := valueNumber(inputType(n), value(n))
+		return x
+	}, func(n *dom.Node, v sobek.Value) {
+		t := inputType(n)
+		if _, ok := numericTypes[t]; !ok {
+			panic(e.domErr("InvalidStateError", "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values."))
+		}
+		f := v.ToFloat()
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			setValue(n, "")
+			return
+		}
+		setValue(n, numberValue(t, f))
+	})
+	e.acc(in, "valueAsDate", func(n *dom.Node) any {
+		t := inputType(n)
+		if t != "date" && t != "month" && t != "week" && t != "time" {
+			return nil
+		}
+		x, ok := valueNumber(t, value(n))
+		if !ok || t == "month" {
+			if !ok {
+				return nil
+			}
+			y, m := int(x)/12+1970, int(x)%12
+			x = float64(time.Date(y, time.Month(m+1), 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+		}
+		d, err := vm.New(vm.Get("Date"), vm.ToValue(x))
+		if err != nil {
+			return nil
+		}
+		return d
+	}, func(n *dom.Node, v sobek.Value) {
+		t := inputType(n)
+		if t != "date" && t != "month" && t != "week" && t != "time" {
+			panic(e.domErr("InvalidStateError", "Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values."))
+		}
+		if sobek.IsNull(v) {
+			setValue(n, "")
+			return
+		}
+		o, ok := v.(*sobek.Object)
+		if !ok {
+			panic(vm.NewTypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date."))
+		}
+		ms := math.NaN()
+		if f, ok := sobek.AssertFunction(o.Get("getTime")); ok {
+			if r, err := f(o); err == nil {
+				ms = r.ToFloat()
+			}
+		}
+		if math.IsNaN(ms) {
+			setValue(n, "")
+			return
+		}
+		setValue(n, dateValue(t, ms))
+	})
+	step := func(dir float64) func(n *dom.Node, c sobek.FunctionCall) any {
+		return func(n *dom.Node, c sobek.FunctionCall) any {
+			t := inputType(n)
+			unit, ok := numericTypes[t]
+			if !ok {
+				panic(e.domErr("InvalidStateError", "Failed to execute 'stepUp' on 'HTMLInputElement': This form element is not steppable."))
+			}
+			by := 1.0
+			if !sobek.IsUndefined(c.Argument(0)) {
+				by = float64(c.Argument(0).ToInteger())
+			}
+			s := unit
+			if a := strings.TrimSpace(n.Attr("step")); a != "" {
+				if strings.EqualFold(a, "any") {
+					panic(e.domErr("InvalidStateError", "Failed to execute 'stepUp' on 'HTMLInputElement': This form element does not have an allowed value step."))
+				}
+				if x, err := strconv.ParseFloat(a, 64); err == nil && x > 0 {
+					s = x * stepScale[t]
+				}
+			}
+			x, ok := valueNumber(t, value(n))
+			if !ok {
+				x = 0
+			}
+			x += dir * by * s
+			if lo, ok := valueNumber(t, n.Attr("min")); ok {
+				x = max(x, lo)
+			}
+			if hi, ok := valueNumber(t, n.Attr("max")); ok {
+				x = min(x, hi)
+			}
+			setValue(n, numberValue(t, x))
+			return sobek.Undefined()
+		}
+	}
+	e.method(in, "stepUp", step(1))
+	e.method(in, "stepDown", step(-1))
+}
+
+// numericTypes are the input types with a number view, and their default
+// step in their number's units; stepScale turns a step attribute into
+// those units.
+var numericTypes = map[string]float64{"number": 1, "range": 1, "date": 86400000, "month": 1, "week": 604800000,
+	"time": 60000, "datetime-local": 60000}
+var stepScale = map[string]float64{"number": 1, "range": 1, "date": 86400000, "month": 1, "week": 604800000,
+	"time": 1000, "datetime-local": 1000}
+
+// valueNumber is an input's value as its type's number: the number, or
+// for dates milliseconds since the epoch (UTC), months since 1970 for a
+// month, milliseconds since midnight for a time.
+func valueNumber(t, v string) (float64, bool) {
+	v = strings.TrimSpace(v)
+	parse := func(layout string) (float64, bool) {
+		d, err := time.Parse(layout, v)
+		if err != nil {
+			return math.NaN(), false
+		}
+		return float64(d.UnixMilli()), true
+	}
+	switch t {
+	case "number", "range":
+		x, err := strconv.ParseFloat(v, 64)
+		if err != nil || math.IsInf(x, 0) {
+			return math.NaN(), false
+		}
+		return x, true
+	case "date":
+		return parse("2006-01-02")
+	case "datetime-local":
+		for _, l := range []string{"2006-01-02T15:04", "2006-01-02T15:04:05", "2006-01-02T15:04:05.999", "2006-01-02 15:04"} {
+			if x, ok := parse(l); ok {
+				return x, true
+			}
+		}
+		return math.NaN(), false
+	case "month":
+		d, err := time.Parse("2006-01", v)
+		if err != nil {
+			return math.NaN(), false
+		}
+		return float64((d.Year()-1970)*12 + int(d.Month()) - 1), true
+	case "week":
+		var y, w int
+		if _, err := fmtSscan(v, &y, &w); err != nil || w < 1 || w > 53 {
+			return math.NaN(), false
+		}
+		// Monday of ISO week 1 is the Monday of the week with 4 January.
+		jan4 := time.Date(y, 1, 4, 0, 0, 0, 0, time.UTC)
+		mon := jan4.AddDate(0, 0, -((int(jan4.Weekday()) + 6) % 7))
+		return float64(mon.AddDate(0, 0, 7*(w-1)).UnixMilli()), true
+	case "time":
+		for _, l := range []string{"15:04", "15:04:05", "15:04:05.999"} {
+			if d, err := time.Parse(l, v); err == nil {
+				return float64(d.Hour()*3600000 + d.Minute()*60000 + d.Second()*1000 + d.Nanosecond()/1e6), true
+			}
+		}
+	}
+	return math.NaN(), false
+}
+
+// fmtSscan reads a week value, "2026-W49".
+func fmtSscan(v string, y, w *int) (int, error) {
+	i := strings.Index(v, "-W")
+	if i != 4 {
+		return 0, strconv.ErrSyntax
+	}
+	var err error
+	if *y, err = strconv.Atoi(v[:4]); err != nil {
+		return 0, err
+	}
+	if *w, err = strconv.Atoi(v[6:]); err != nil {
+		return 1, err
+	}
+	return 2, nil
+}
+
+// numberValue is the value for x in type t's terms (valueNumber's inverse).
+func numberValue(t string, x float64) string {
+	switch t {
+	case "number", "range":
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case "month":
+		m := int(math.Floor(x))
+		return time.Date(1970+m/12, time.Month(m%12+1), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
+	}
+	return dateValue(t, x)
+}
+
+// dateValue is the value for ms (since the epoch, or midnight for a time).
+func dateValue(t string, ms float64) string {
+	d := time.UnixMilli(int64(ms)).UTC()
+	switch t {
+	case "date":
+		return d.Format("2006-01-02")
+	case "month":
+		return d.Format("2006-01")
+	case "week":
+		y, w := d.ISOWeek()
+		return strconv.Itoa(y) + "-W" + pad2(w)
+	case "time":
+		if d.Nanosecond() != 0 {
+			return d.Format("15:04:05.000")
+		}
+		if d.Second() != 0 {
+			return d.Format("15:04:05")
+		}
+		return d.Format("15:04")
+	case "datetime-local":
+		if d.Second() != 0 || d.Nanosecond() != 0 {
+			return d.Format("2006-01-02T15:04:05")
+		}
+		return d.Format("2006-01-02T15:04")
+	}
+	return ""
+}
+
+func pad2(i int) string {
+	if i < 10 {
+		return "0" + strconv.Itoa(i)
+	}
+	return strconv.Itoa(i)
+}
+
+// labelsOf are the <label>s for n: those naming its id, and the one it's
+// in (the first labelable element in it), in document order.
+func labelsOf(n *dom.Node) []*dom.Node {
+	id := n.ID()
+	var out []*dom.Node
+	root := n
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	root.Walk(func(x *dom.Node) bool {
+		if !x.Is(atom.Label) {
+			return true
+		}
+		if f, ok := attrValue(x, "for"); ok {
+			if id != "" && f == id {
+				out = append(out, x)
+			}
+			return true
+		}
+		if first := x.Find(func(c *dom.Node) bool { return c != x && labelable(c) }); first == n {
+			out = append(out, x)
+		}
+		return true
+	})
+	return out
+}
+
+func labelable(n *dom.Node) bool {
+	switch {
+	case n.Is(atom.Input):
+		return inputType(n) != "hidden"
+	case n.Is(atom.Button), n.Is(atom.Meter), n.Is(atom.Output), n.Is(atom.Progress), n.Is(atom.Select), n.Is(atom.Textarea):
+		return true
+	}
+	return false
+}
+
+// willValidate says whether n is a candidate for constraint validation.
+func willValidate(n *dom.Node) bool {
+	if n.HasAttr("disabled") || n.HasAttr("readonly") && !n.Is(atom.Select) {
+		return false
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Is(atom.Datalist) {
+			return false
+		}
+		if p.Is(atom.Fieldset) && p.HasAttr("disabled") {
+			return false
+		}
+	}
+	if n.Is(atom.Input) {
+		switch inputType(n) {
+		case "hidden", "reset", "button":
+			return false
+		}
+	}
+	if n.Is(atom.Button) {
+		t := strings.ToLower(n.Attr("type"))
+		return t != "reset" && t != "button"
+	}
+	return true
+}

@@ -79,7 +79,11 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		z.closeScripts()
 	}
 	if scriptable(d) {
+		// The time origin is the navigation's start, as a browser's is.
 		z.scriptStart = time.Now()
+		if d.timing != nil && !d.timing.start.IsZero() {
+			z.scriptStart = d.timing.start
+		}
 		z.js = newScriptEnv(z, d)
 	}
 }

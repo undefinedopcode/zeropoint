@@ -158,16 +158,25 @@
       var s = { sc: init.startContainer, so: init.startOffset >>> 0, ec: init.endContainer, eo: init.endOffset >>> 0 };
       ranges.set(this, s);
     }
-    get startContainer() { return sr(this).sc; }
-    get startOffset() { return sr(this).so; }
-    get endContainer() { return sr(this).ec; }
-    get endOffset() { return sr(this).eo; }
   }
   var ranges = new WeakMap();
   function sr(o) { var v = ranges.get(o); if (!v) throw new TypeError("Illegal invocation"); return v; }
   define("AbstractRange", AbstractRange);
   define("StaticRange", StaticRange);
   if (g.Range) { Object.setPrototypeOf(g.Range.prototype, AbstractRange.prototype); Object.setPrototypeOf(g.Range, AbstractRange); }
+  // The boundary points are AbstractRange's: a StaticRange's its own, a
+  // Range's (live) the prelude's.
+  [["startContainer", "sc"], ["startOffset", "so"], ["endContainer", "ec"], ["endOffset", "eo"]].forEach(function (b) {
+    var k = b[0], d = g.Range && Object.getOwnPropertyDescriptor(g.Range.prototype, k), live = d && d.get;
+    if (d) delete g.Range.prototype[k];
+    Object.defineProperty(AbstractRange.prototype, k, { enumerable: true, configurable: true, get: { ["get " + k]: function () {
+      var v = ranges.get(this);
+      if (v) return v[b[1]];
+      if (live) return live.call(this);
+      throw new TypeError("Illegal invocation");
+    } }["get " + k] });
+  });
+  if (g.Range) delete g.Range.prototype.collapsed;
 
   // Selection: the ranges scripts make (the user's own selection is the
   // engine's, and only its text is known here).

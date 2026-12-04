@@ -366,10 +366,19 @@ func (e *scriptEnv) ctor(name string, parent *sobek.Object) *sobek.Object {
 		}
 		panic(vm.NewTypeError("Illegal constructor"))
 	}).(*sobek.Object)
-	f.Set("prototype", p)
-	p.DefineDataProperty("constructor", f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
-	vm.GlobalObject().Set(name, f)
+	e.ifaceObject(name, f, p)
 	return p
+}
+
+// ifaceObject makes f the interface object named name, with prototype p,
+// as WebIDL defines one: its own name, a fixed prototype, and a global
+// that isn't enumerable.
+func (e *scriptEnv) ifaceObject(name string, f, p *sobek.Object) {
+	vm := e.vm
+	f.DefineDataProperty("name", vm.ToValue(name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
+	f.DefineDataProperty("prototype", p, sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	p.DefineDataProperty("constructor", f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
+	vm.GlobalObject().DefineDataProperty(name, f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
 }
 
 // constant defines an interface's constant, on its prototype and its
@@ -480,8 +489,12 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
     var p = f.prototype;
     if (!p || typeof p !== "object") return;
     if (!Object.prototype.hasOwnProperty.call(p, tag)) Object.defineProperty(p, tag, { value: n, configurable: true });
+    // A prototype given as an object literal has lost its constructor.
+    if (!Object.prototype.hasOwnProperty.call(p, "constructor")) Object.defineProperty(p, "constructor", { value: f, writable: true, configurable: true });
     var up = Object.getPrototypeOf(p);
-    if (up && up !== Object.prototype && Object.getPrototypeOf(f) === Function.prototype &&
+    // (Not to the language's own: DOMException's prototype is an
+    // Error's, its constructor isn't Error's.)
+    if (up && up !== Object.prototype && Object.getPrototypeOf(f) === Function.prototype && !had[up.constructor && up.constructor.name] &&
         Object.prototype.hasOwnProperty.call(up, "constructor") && typeof up.constructor === "function" && up.constructor.prototype === up) {
       Object.setPrototypeOf(f, up.constructor);
     }

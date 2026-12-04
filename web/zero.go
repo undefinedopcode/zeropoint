@@ -171,6 +171,9 @@ type zeroDoc struct {
 	readerOf *zeroDoc
 	// partial says it's what had come of the page so far.
 	partial bool
+	// timing is when its navigation's parts happened (nil: not fetched,
+	// as a page given as text).
+	timing *navTiming
 	// fonts are its web fonts.
 	fonts *fontSet
 	// motion is its transitions and animations.

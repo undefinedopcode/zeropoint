@@ -480,6 +480,18 @@ func (p *parser) keyframes(name string, body []Token) Keyframes {
 	return k
 }
 
+// SupportsCondition evaluates an @supports condition given as text, as
+// CSS.supports(cond) does: wrapped in parentheses if it doesn't parse
+// as it is.
+func SupportsCondition(cond string, o Options) bool {
+	p := &parser{opt: o}
+	ts := TrimWS(Tokenize(cond))
+	if len(ts) > 0 && (ts[0].Kind == LParen || ts[0].IsIdent("not") || ts[0].Kind == Function) {
+		return p.supports(ts)
+	}
+	return p.supports(append(append([]Token{{Kind: LParen}}, ts...), Token{Kind: RParen}))
+}
+
 // supports evaluates an @supports condition.
 func (p *parser) supports(ts []Token) bool {
 	return p.supportsCond(TrimWS(ts))

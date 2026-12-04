@@ -520,9 +520,7 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 			}
 			return o
 		}).(*sobek.Object)
-		f.Set("prototype", proto)
-		proto.DefineDataProperty("constructor", f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
-		vm.GlobalObject().Set(kind, f)
+		e.ifaceObject(kind, f, proto)
 	}
 	ctor("Event", nil)
 	for i, k := range []string{"NONE", "CAPTURING_PHASE", "AT_TARGET", "BUBBLING_PHASE"} {

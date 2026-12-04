@@ -5,6 +5,23 @@
   "use strict";
   var host = g.__host;
   delete g.__host;
+  // An interface's attributes, as accessors on its prototype over the
+  // object's private slot (ro read-only, rw read-write), as WebIDL makes
+  // them: nothing of the object's own among its keys.
+  var $$slot = host.priv("slot");
+  function slots(C, ro, rw) {
+    function acc(k, w) {
+      function st(o, set) { var s = o == null ? undefined : o[$$slot]; if (!s || !set && !(k in s)) throw new TypeError("Illegal invocation"); return s; }
+      var d = { get: { ["get " + k]: function () { return st(this)[k]; } }["get " + k], enumerable: true, configurable: true };
+      if (w) d.set = { ["set " + k]: function (v) { st(this, true)[k] = v; } }["set " + k];
+      Object.defineProperty(C.prototype, k, d);
+    }
+    ro.forEach(function (k) { acc(k, false); });
+    (rw || []).forEach(function (k) { acc(k, true); });
+  }
+  // The prelude's own state on its objects: private symbols, never
+  // among the objects' keys (a page would see "_list" and the like).
+  var $$apply = host.priv("apply"), $$base = host.priv("base"), $$body = host.priv("body"), $$buf = host.priv("buf"), $$cb = host.priv("cb"), $$changed = host.priv("changed"), $$closed = host.priv("closed"), $$contents = host.priv("contents"), $$disabled = host.priv("disabled"), $$fire = host.priv("fire"), $$flush = host.priv("flush"), $$frames = host.priv("frames"), $$gen = host.priv("gen"), $$h = host.priv("h"), $$headers = host.priv("headers"), $$href = host.priv("href"), $$list = host.priv("list"), $$map = host.priv("map"), $$method = host.priv("method"), $$onmessage = host.priv("onmessage"), $$other = host.priv("other"), $$owner = host.priv("owner"), $$query = host.priv("query"), $$queue = host.priv("queue"), $$rej = host.priv("rej"), $$replace = host.priv("replace"), $$reply = host.priv("reply"), $$res = host.priv("res"), $$reset = host.priv("reset"), $$resolve = host.priv("resolve"), $$scheduled = host.priv("scheduled"), $$search = host.priv("search"), $$sent = host.priv("sent"), $$special = host.priv("special"), $$started = host.priv("started"), $$state = host.priv("state"), $$sync = host.priv("sync"), $$take = host.priv("take"), $$targets = host.priv("targets"), $$text = host.priv("text"), $$timing = host.priv("timing"), $$url = host.priv("url");
 
   function def(o, name, v) {
     // A built-in's name is its property's, as for the engine's own.
@@ -210,8 +227,8 @@
     host.adopt(owner, list.filter(function (s) { return s && !s.disabled; }).map(sheetText));
   }
   function changed(sh) {
-    if (sh._owner) { // a <style>'s
-      host.styleSheet(sh._owner, sh._base, sh._disabled ? "" : sh.cssRules.map(function (r) { return r.cssText; }).join("\n"));
+    if (sh[$$owner]) { // a <style>'s
+      host.styleSheet(sh[$$owner], sh[$$base], sh[$$disabled] ? "" : sh.cssRules.map(function (r) { return r.cssText; }).join("\n"));
       return;
     }
     var os = owners.get(sh);
@@ -221,14 +238,14 @@
     if (!(this instanceof CSSStyleSheet)) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator");
     opts = opts || {};
     this.cssRules = [];
-    this._disabled = Boolean(opts.disabled);
+    this[$$disabled] = Boolean(opts.disabled);
     this.media = opts.media || "";
     this.href = null;
     this.ownerNode = null;
     this.type = "text/css";
   }
   Object.defineProperty(CSSStyleSheet.prototype, "disabled", {
-    get: function () { return this._disabled; }, set: function (v) { this._disabled = Boolean(v); changed(this); }
+    get: function () { return this[$$disabled]; }, set: function (v) { this[$$disabled] = Boolean(v); changed(this); }
   });
   CSSStyleSheet.prototype.replaceSync = function (text) {
     var self = this;
@@ -274,15 +291,15 @@
       set: function (t, k, v) { var old = t.slice(); t[k] = v; if (k !== "length" || v < old.length) track(old); return true; },
       deleteProperty: function (t, k) { var old = t.slice(); delete t[k]; track(old); return true; },
     });
-    list._replace = function (v) { var old = arr.slice(); arr.length = 0; Array.prototype.push.apply(arr, Array.prototype.slice.call(v)); track(old); };
-    Object.defineProperty(list, "_replace", { enumerable: false });
+    list[$$replace] = function (v) { var old = arr.slice(); arr.length = 0; Array.prototype.push.apply(arr, Array.prototype.slice.call(v)); track(old); };
+    Object.defineProperty(list, $$replace, { enumerable: false });
     adoptedOf.set(owner, list);
     return list;
   }
   var adoptedProp = {
     configurable: true, enumerable: true,
     get: function () { return adoptedList(this); },
-    set: function (v) { adoptedList(this)._replace(v); },
+    set: function (v) { adoptedList(this)[$$replace](v); },
   };
   if (g.ShadowRoot && g.ShadowRoot.prototype) Object.defineProperty(g.ShadowRoot.prototype, "adoptedStyleSheets", adoptedProp);
   // On Document.prototype, where feature checks look (Lit's).
@@ -300,8 +317,8 @@
     sh.ownerNode = el;
     sh.media = el.getAttribute("media") || "";
     sh.title = el.getAttribute("title");
-    sh._owner = el;
-    sh._base = base;
+    sh[$$owner] = el;
+    sh[$$base] = base;
     sh.cssRules = rules(sh);
     return sh;
   }
@@ -310,17 +327,17 @@
     var c = elSheets.get(el);
     if (el.localName === "style") {
       var text = el.textContent;
-      if (c && c._base === text) return c;
+      if (c && c[$$base] === text) return c;
       c = ownSheet(el, text, function (sh) {
         return splitRules(text).map(function (r) { return makeRule(r, sh); });
       });
     } else {
       var rel = " " + (el.getAttribute("rel") || "").toLowerCase() + " ";
       if (rel.indexOf(" stylesheet ") < 0) return null;
-      if (c && c._href === el.href) return c;
+      if (c && c[$$href] === el.href) return c;
       c = ownSheet(el, null, function () { return []; }); // its rules aren't kept
-      c._owner = null;
-      c._href = c.href = el.href;
+      c[$$owner] = null;
+      c[$$href] = c.href = el.href;
     }
     elSheets.set(el, c);
     return c;
@@ -629,10 +646,10 @@
       this.status = "unloaded";
       var res;
       this.loaded = new Promise(function (r) { res = r; });
-      this._resolve = function () { self.status = "loaded"; res(self); return self.loaded; };
-      if (typeof source !== "string") this._resolve(); // binary data: loaded at once
+      this[$$resolve] = function () { self.status = "loaded"; res(self); return self.loaded; };
+      if (typeof source !== "string") this[$$resolve](); // binary data: loaded at once
     }
-    def(FontFace.prototype, "load", function load() { return this.status === "loaded" ? this.loaded : this._resolve(); });
+    def(FontFace.prototype, "load", function load() { return this.status === "loaded" ? this.loaded : this[$$resolve](); });
     def(g, "FontFace", FontFace);
 
     var faces = new Set();
@@ -675,11 +692,7 @@
     };
     function entry(proto, name, type, start, dur, detail) {
       var o = Object.create(proto);
-      Object.defineProperties(o, {
-        name: { value: String(name), enumerable: true }, entryType: { value: type, enumerable: true },
-        startTime: { value: start, enumerable: true }, duration: { value: dur, enumerable: true },
-        detail: { value: detail === undefined ? null : detail, enumerable: true },
-      });
+      o[$$slot] = { name: String(name), entryType: type, startTime: start, duration: dur, detail: detail === undefined ? null : detail };
       return o;
     }
     function PerformanceMark(name, opts) {
@@ -691,6 +704,9 @@
     PerformanceMark.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMark } });
     function PerformanceMeasure() { throw new TypeError("Illegal constructor"); }
     PerformanceMeasure.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMeasure } });
+    slots(PerformanceEntry, ["name", "entryType", "startTime", "duration"]);
+    slots(PerformanceMark, ["detail"]);
+    slots(PerformanceMeasure, ["detail"]);
     def(g, "PerformanceEntry", PerformanceEntry);
     def(g, "PerformanceMark", PerformanceMark);
     def(g, "PerformanceMeasure", PerformanceMeasure);
@@ -751,15 +767,96 @@
     def(perf, "getEntriesByName", function getEntriesByName(name, type) {
       return sorted(entries.filter(function (x) { return x.name === String(name) && (type === undefined || x.entryType === String(type)); }));
     });
-    // Navigation Timing, as old code reads it: everything at the start.
-    var t0 = Math.round(perf.timeOrigin), timing = {};
-    ["navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart",
-      "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart", "requestStart", "responseStart", "responseEnd",
-      "domLoading", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete",
-      "loadEventStart", "loadEventEnd"].forEach(function (k) { timing[k] = t0; });
-    timing.toJSON = function () { return timing; };
+    // Navigation Timing: the document's own entry, and the legacy
+    // performance.timing and performance.navigation, all read live from
+    // when its fetch and loading happened (0 for what hasn't yet).
+    function sub(C, P, name) {
+      C.prototype = Object.create(P.prototype, { constructor: { value: C, writable: true, configurable: true } });
+      Object.setPrototypeOf(C, P);
+      def(g, name, C);
+    }
+    function PerformanceResourceTiming() { throw new TypeError("Illegal constructor"); }
+    function PerformanceNavigationTiming() { throw new TypeError("Illegal constructor"); }
+    sub(PerformanceResourceTiming, PerformanceEntry, "PerformanceResourceTiming");
+    sub(PerformanceNavigationTiming, PerformanceResourceTiming, "PerformanceNavigationTiming");
+    var resFields = ["initiatorType", "deliveryType", "nextHopProtocol", "renderBlockingStatus", "contentType", "workerStart", "redirectStart",
+      "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart",
+      "requestStart", "responseStart", "responseEnd", "transferSize", "encodedBodySize", "decodedBodySize", "responseStatus", "serverTiming"];
+    var navFields = ["unloadEventStart", "unloadEventEnd", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd",
+      "domComplete", "loadEventStart", "loadEventEnd", "type", "redirectCount", "activationStart"];
+    slots(PerformanceResourceTiming, resFields);
+    slots(PerformanceNavigationTiming, navFields);
+    PerformanceResourceTiming.prototype.toJSON = function toJSON() {
+      var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
+      delete o.detail;
+      resFields.forEach(function (k) { o[k] = self[k]; });
+      return o;
+    };
+    PerformanceNavigationTiming.prototype.toJSON = function toJSON() {
+      var o = PerformanceResourceTiming.prototype.toJSON.call(this), self = this;
+      navFields.forEach(function (k) { o[k] = self[k]; });
+      return o;
+    };
+    function nav() { return host.navTiming(); }
+    function at(k) { return nav()[k] || 0; }
+    var navSlot = {};
+    var fixed = { initiatorType: "navigation", deliveryType: "", nextHopProtocol: "", renderBlockingStatus: "non-blocking",
+      workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: 0, domainLookupStart: 0, domainLookupEnd: 0, connectStart: 0,
+      connectEnd: 0, secureConnectionStart: 0, requestStart: 0, unloadEventStart: 0, unloadEventEnd: 0, redirectCount: 0,
+      activationStart: 0, entryType: "navigation", startTime: 0 };
+    var live = {
+      name: function () { return g.document.URL; },
+      duration: function () { return at("loadEventEnd"); },
+      contentType: function () { return nav().contentType || ""; },
+      type: function () { return nav().type; },
+      transferSize: function () { return at("transferSize"); },
+      encodedBodySize: function () { return at("transferSize"); },
+      decodedBodySize: function () { return at("transferSize"); },
+      responseStatus: function () { return at("responseStatus"); },
+      serverTiming: function () { return []; },
+    };
+    resFields.concat(navFields, ["name", "entryType", "startTime", "duration"]).forEach(function (k) {
+      var f = live[k] || (k in fixed ? function () { return fixed[k]; } : function () { return at(k); });
+      Object.defineProperty(navSlot, k, { get: f, enumerable: true });
+    });
+    var navEntry = Object.create(PerformanceNavigationTiming.prototype);
+    navEntry[$$slot] = navSlot;
+    entries.push(navEntry);
+
+    function PerformanceTiming() { throw new TypeError("Illegal constructor"); }
+    function PerformanceNavigation() { throw new TypeError("Illegal constructor"); }
+    def(g, "PerformanceTiming", PerformanceTiming);
+    def(g, "PerformanceNavigation", PerformanceNavigation);
+    var legacy = { navigationStart: "", unloadEventStart: null, unloadEventEnd: null, redirectStart: null, redirectEnd: null,
+      fetchStart: "", domainLookupStart: "", domainLookupEnd: "", connectStart: "", connectEnd: "", secureConnectionStart: null,
+      requestStart: "", responseStart: "responseStart", responseEnd: "responseEnd", domLoading: "responseEnd",
+      domInteractive: "domInteractive", domContentLoadedEventStart: "domContentLoadedEventStart",
+      domContentLoadedEventEnd: "domContentLoadedEventEnd", domComplete: "domComplete", loadEventStart: "loadEventStart",
+      loadEventEnd: "loadEventEnd" };
+    Object.keys(legacy).forEach(function (k) {
+      var src = legacy[k];
+      Object.defineProperty(PerformanceTiming.prototype, k, { enumerable: true, configurable: true, get: { ["get " + k]: function () {
+        if (this !== timing) throw new TypeError("Illegal invocation");
+        if (src === null) return 0;
+        var v = src === "" ? 0 : at(src);
+        return src !== "" && !v ? 0 : Math.round(perf.timeOrigin + v);
+      } }["get " + k] });
+    });
+    PerformanceTiming.prototype.toJSON = function toJSON() { var o = {}; for (var k in legacy) o[k] = this[k]; return o; };
+    var timing = Object.create(PerformanceTiming.prototype);
+    var navTypes = { navigate: 0, reload: 1, back_forward: 2 };
+    [["TYPE_NAVIGATE", 0], ["TYPE_RELOAD", 1], ["TYPE_BACK_FORWARD", 2], ["TYPE_RESERVED", 255]].forEach(function (c) {
+      Object.defineProperty(PerformanceNavigation, c[0], { value: c[1], enumerable: true });
+      Object.defineProperty(PerformanceNavigation.prototype, c[0], { value: c[1], enumerable: true });
+    });
+    var navigation = Object.create(PerformanceNavigation.prototype);
+    Object.defineProperties(PerformanceNavigation.prototype, {
+      type: { enumerable: true, configurable: true, get: function type() { if (this !== navigation) throw new TypeError("Illegal invocation"); return navTypes[nav().type] || 0; } },
+      redirectCount: { enumerable: true, configurable: true, get: function redirectCount() { if (this !== navigation) throw new TypeError("Illegal invocation"); return 0; } },
+    });
+    PerformanceNavigation.prototype.toJSON = function toJSON() { return { type: this.type, redirectCount: 0 }; };
     def(perf, "timing", timing);
-    def(perf, "navigation", { type: 0, redirectCount: 0, TYPE_NAVIGATE: 0, TYPE_RELOAD: 1, TYPE_BACK_FORWARD: 2, toJSON: function () { return { type: 0, redirectCount: 0 }; } });
+    def(perf, "navigation", navigation);
     def(perf, "eventCounts", new Map());
     def(perf, "toJSON", function toJSON() { return { timeOrigin: perf.timeOrigin, timing: timing, navigation: perf.navigation }; });
   })(g.performance);
@@ -806,17 +903,17 @@
       this.onfinish = null; this.oncancel = null; this.onremove = null; this.pending = false;
       this.replaceState = "active";
       var self = this;
-      this._reset();
+      this[$$reset]();
       this.ready = Promise.resolve(this);
     }
-    _reset() {
+    [$$reset]() {
       var self = this;
-      this.finished = new Promise(function (res, rej) { self._res = res; self._rej = rej; });
+      this.finished = new Promise(function (res, rej) { self[$$res] = res; self[$$rej] = rej; });
       this.finished.catch(function () {});
     }
     play() {
       var self = this;
-      if (this.playState === "finished") this._reset();
+      if (this.playState === "finished") this[$$reset]();
       this.playState = "running";
       g.setTimeout(function () { if (self.playState === "running") self.finish(); }, 0);
     }
@@ -828,7 +925,7 @@
       this.playState = "finished";
       var t = this.effect && this.effect.getComputedTiming ? this.effect.getComputedTiming().endTime : 0;
       this.currentTime = t;
-      this._res(this);
+      this[$$res](this);
       var ev = new Event("finish");
       ev.currentTime = t; ev.timelineTime = null;
       if (typeof this.onfinish === "function") this.onfinish.call(this, ev);
@@ -838,37 +935,37 @@
       if (this.playState === "idle") return;
       this.playState = "idle"; this.currentTime = null;
       var err = new DOMException("The user aborted a request.", "AbortError");
-      this._rej(err);
-      this._reset();
+      this[$$rej](err);
+      this[$$reset]();
       var ev = new Event("cancel");
       if (typeof this.oncancel === "function") this.oncancel.call(this, ev);
       this.dispatchEvent(ev);
     }
-    commitStyles() { if (this.effect) this.effect._apply(); }
+    commitStyles() { if (this.effect) this.effect[$$apply](); }
     persist() { this.replaceState = "persisted"; }
   }
   class KeyframeEffect {
     constructor(target, keyframes, options) {
       this.target = target || null;
-      this._frames = Array.isArray(keyframes) ? keyframes.slice() : keyframes ? [keyframes] : [];
+      this[$$frames] = Array.isArray(keyframes) ? keyframes.slice() : keyframes ? [keyframes] : [];
       var o = typeof options === "number" ? { duration: options } : options || {};
-      this._timing = { delay: o.delay || 0, endDelay: o.endDelay || 0, duration: o.duration === undefined ? "auto" : o.duration,
+      this[$$timing] = { delay: o.delay || 0, endDelay: o.endDelay || 0, duration: o.duration === undefined ? "auto" : o.duration,
         iterations: o.iterations === undefined ? 1 : o.iterations, fill: o.fill || "auto", easing: o.easing || "linear",
         direction: o.direction || "normal" };
       this.composite = o.composite || "replace";
     }
-    getKeyframes() { return this._frames.slice(); }
-    setKeyframes(k) { this._frames = Array.isArray(k) ? k.slice() : [k]; }
-    getTiming() { return Object.assign({}, this._timing); }
-    updateTiming(t) { Object.assign(this._timing, t || {}); }
+    getKeyframes() { return this[$$frames].slice(); }
+    setKeyframes(k) { this[$$frames] = Array.isArray(k) ? k.slice() : [k]; }
+    getTiming() { return Object.assign({}, this[$$timing]); }
+    updateTiming(t) { Object.assign(this[$$timing], t || {}); }
     getComputedTiming() {
-      var d = typeof this._timing.duration === "number" ? this._timing.duration : 0;
-      var it = this._timing.iterations;
-      return Object.assign({}, this._timing, { duration: d, endTime: this._timing.delay + d * (isFinite(it) ? it : 1) + this._timing.endDelay,
+      var d = typeof this[$$timing].duration === "number" ? this[$$timing].duration : 0;
+      var it = this[$$timing].iterations;
+      return Object.assign({}, this[$$timing], { duration: d, endTime: this[$$timing].delay + d * (isFinite(it) ? it : 1) + this[$$timing].endDelay,
         activeDuration: d * (isFinite(it) ? it : 1), progress: null, currentIteration: null });
     }
-    _apply() {
-      var f = this._frames[this._frames.length - 1];
+    [$$apply]() {
+      var f = this[$$frames][this[$$frames].length - 1];
       if (!f || !this.target || !this.target.style) return;
       for (var k in f) {
         if (k === "offset" || k === "easing" || k === "composite") continue;
@@ -882,8 +979,8 @@
     def(g.Element.prototype, "animate", function (keyframes, options) {
       var eff = new KeyframeEffect(this, keyframes, options), a = new Animation(eff);
       if (options && options.id) a.id = options.id;
-      var fill = eff._timing.fill;
-      if (fill === "forwards" || fill === "both") a.finished.then(function () { eff._apply(); });
+      var fill = eff[$$timing].fill;
+      if (fill === "forwards" || fill === "both") a.finished.then(function () { eff[$$apply](); });
       a.play();
       return a;
     });
@@ -1070,7 +1167,6 @@
     Object.defineProperty(DOMException, k, { value: i + 1, enumerable: true });
     Object.defineProperty(DOMException.prototype, k, { value: i + 1, enumerable: true });
   });
-  Object.setPrototypeOf(DOMException, Error);
   def(g, "DOMException", DOMException);
 
   // ---------------------------------------------------------- encoders --
@@ -1097,14 +1193,14 @@
     try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch (e) { return s; }
   }
   function URLSearchParams(init) {
-    this._list = [];
-    this._url = null;
+    this[$$list] = [];
+    this[$$url] = null;
     if (init === undefined || init === null) return;
     if (typeof init === "object") {
       if (typeof init[Symbol.iterator] === "function") {
-        for (var p of init) this._list.push([String(p[0]), String(p[1])]);
+        for (var p of init) this[$$list].push([String(p[0]), String(p[1])]);
       } else {
-        for (var k of Object.keys(init)) this._list.push([k, String(init[k])]);
+        for (var k of Object.keys(init)) this[$$list].push([k, String(init[k])]);
       }
       return;
     }
@@ -1114,35 +1210,35 @@
     s.split("&").forEach(function (part) {
       if (!part) return;
       var i = part.indexOf("=");
-      if (i < 0) self._list.push([dec(part), ""]);
-      else self._list.push([dec(part.slice(0, i)), dec(part.slice(i + 1))]);
+      if (i < 0) self[$$list].push([dec(part), ""]);
+      else self[$$list].push([dec(part.slice(0, i)), dec(part.slice(i + 1))]);
     });
   }
   URLSearchParams.prototype = {
-    _changed: function () { if (this._url) this._url._query(this.toString()); },
-    append: function (k, v) { this._list.push([String(k), String(v)]); this._changed(); },
-    delete: function (k) { k = String(k); this._list = this._list.filter(function (p) { return p[0] !== k; }); this._changed(); },
-    get: function (k) { k = String(k); for (var p of this._list) if (p[0] === k) return p[1]; return null; },
-    getAll: function (k) { k = String(k); return this._list.filter(function (p) { return p[0] === k; }).map(function (p) { return p[1]; }); },
+    [$$changed]: function () { if (this[$$url]) this[$$url][$$query](this.toString()); },
+    append: function (k, v) { this[$$list].push([String(k), String(v)]); this[$$changed](); },
+    delete: function (k) { k = String(k); this[$$list] = this[$$list].filter(function (p) { return p[0] !== k; }); this[$$changed](); },
+    get: function (k) { k = String(k); for (var p of this[$$list]) if (p[0] === k) return p[1]; return null; },
+    getAll: function (k) { k = String(k); return this[$$list].filter(function (p) { return p[0] === k; }).map(function (p) { return p[1]; }); },
     has: function (k) { return this.get(k) !== null; },
     set: function (k, v) {
       k = String(k); v = String(v);
       var found = false, out = [];
-      for (var p of this._list) {
+      for (var p of this[$$list]) {
         if (p[0] === k) { if (!found) { out.push([k, v]); found = true; } }
         else out.push(p);
       }
       if (!found) out.push([k, v]);
-      this._list = out;
-      this._changed();
+      this[$$list] = out;
+      this[$$changed]();
     },
-    sort: function () { this._list.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }); this._changed(); },
-    forEach: function (f, t) { for (var p of this._list) f.call(t, p[1], p[0], this); },
-    keys: function () { return this._list.map(function (p) { return p[0]; })[Symbol.iterator](); },
-    values: function () { return this._list.map(function (p) { return p[1]; })[Symbol.iterator](); },
-    entries: function () { return this._list.map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); },
-    toString: function () { return this._list.map(function (p) { return enc(p[0]) + "=" + enc(p[1]); }).join("&"); },
-    get size() { return this._list.length; }
+    sort: function () { this[$$list].sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }); this[$$changed](); },
+    forEach: function (f, t) { for (var p of this[$$list]) f.call(t, p[1], p[0], this); },
+    keys: function () { return this[$$list].map(function (p) { return p[0]; })[Symbol.iterator](); },
+    values: function () { return this[$$list].map(function (p) { return p[1]; })[Symbol.iterator](); },
+    entries: function () { return this[$$list].map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); },
+    toString: function () { return this[$$list].map(function (p) { return enc(p[0]) + "=" + enc(p[1]); }).join("&"); },
+    get size() { return this[$$list].length; }
   };
   URLSearchParams.prototype[Symbol.iterator] = URLSearchParams.prototype.entries;
   def(g, "URLSearchParams", URLSearchParams);
@@ -1151,6 +1247,7 @@
   var urlRE = /^([a-zA-Z][a-zA-Z0-9+.-]*):(?:\/\/(?:([^:@\/?#]*)(?::([^@\/?#]*))?@)?([^:\/?#]*|\[[^\]]*\])(?::(\d*))?)?([^?#]*)(\?[^#]*)?(#.*)?$/;
   var defaultPorts = { "http:": "80", "https:": "443", "ws:": "80", "wss:": "443", "ftp:": "21" };
   function URL(u, base) {
+    this[$$slot] = {};
     var s = String(u);
     if (base !== undefined) s = resolveAgainst(s, String(base instanceof URL ? base.href : base));
     else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) throw new TypeError("Failed to construct 'URL': Invalid URL '" + s + "'");
@@ -1161,13 +1258,13 @@
     this.password = m[3] || "";
     this.hostname = (m[4] || "").toLowerCase();
     this.port = m[5] && m[5] !== defaultPorts[this.protocol] ? m[5] : "";
-    this._special = m[4] !== undefined;
-    this.pathname = m[6] || (this._special ? "/" : "");
+    this[$$special] = m[4] !== undefined;
+    this.pathname = m[6] || (this[$$special] ? "/" : "");
     this.hash = m[8] && m[8] !== "#" ? m[8] : "";
-    this.searchParams = new URLSearchParams(m[7] || "");
-    this.searchParams._url = this;
-    this._search = m[7] && m[7] !== "?" ? m[7] : "";
-    if (this._special && (this.protocol === "http:" || this.protocol === "https:") && !this.hostname)
+    this[$$slot].searchParams = new URLSearchParams(m[7] || "");
+    this.searchParams[$$url] = this;
+    this[$$search] = m[7] && m[7] !== "?" ? m[7] : "";
+    if (this[$$special] && (this.protocol === "http:" || this.protocol === "https:") && !this.hostname)
       throw new TypeError("Failed to construct 'URL': Invalid URL '" + s + "'");
   }
   function resolveAgainst(s, base) {
@@ -1192,14 +1289,14 @@
     return origin + out.join("/") + tail;
   }
   URL.prototype = {
-    _query: function (q) { this._search = q ? "?" + q : ""; },
-    get search() { return this._search; },
+    [$$query]: function (q) { this[$$search] = q ? "?" + q : ""; },
+    get search() { return this[$$search]; },
     set search(v) {
       v = String(v);
       if (v && v.charAt(0) !== "?") v = "?" + v;
-      this._search = v === "?" ? "" : v;
-      var p = new URLSearchParams(this._search);
-      this.searchParams._list = p._list;
+      this[$$search] = v === "?" ? "" : v;
+      var p = new URLSearchParams(this[$$search]);
+      this.searchParams[$$list] = p[$$list];
     },
     get host() { return this.hostname + (this.port ? ":" + this.port : ""); },
     set host(v) { var m = /^([^:]*)(?::(\d*))?$/.exec(String(v)); if (m) { this.hostname = m[1]; this.port = m[2] || ""; } },
@@ -1210,43 +1307,67 @@
     },
     get href() {
       var auth = this.username ? this.username + (this.password ? ":" + this.password : "") + "@" : "";
-      var s = this.protocol + (this._special ? "//" + auth + this.host : "") + this.pathname;
-      return s + this._search + this.hash;
+      var s = this.protocol + (this[$$special] ? "//" + auth + this.host : "") + this.pathname;
+      return s + this[$$search] + this.hash;
     },
-    set href(v) { var u = new URL(v); for (var k of ["protocol", "username", "password", "hostname", "port", "pathname", "hash", "_special", "_search"]) this[k] = u[k]; this.searchParams._list = u.searchParams._list; },
+    set href(v) { var u = new URL(v); for (var k of ["protocol", "username", "password", "hostname", "port", "pathname", "hash", $$special, $$search]) this[k] = u[k]; this.searchParams[$$list] = u.searchParams[$$list]; },
     toString: function () { return this.href; },
     toJSON: function () { return this.href; }
   };
   URL.createObjectURL = function () { return "blob:null/" + Math.random().toString(36).slice(2); };
   URL.revokeObjectURL = function () {};
+  URL.parse = function parse(u, b) { try { return new URL(u, b); } catch (e) { return null; } };
   URL.canParse = function (u, b) { try { new URL(u, b); return true; } catch (e) { return false; } };
+  slots(URL, ["searchParams"], ["protocol", "username", "password", "hostname", "port", "pathname", "hash"]);
   def(g, "URL", URL);
   def(g, "webkitURL", URL);
 
   // ------------------------------------------------------------- Blob --
   function Blob(parts, opts) {
+    this[$$slot] = {};
     var s = "";
     (parts || []).forEach(function (p) {
-      if (p instanceof Blob) s += p._text;
+      if (p instanceof Blob) s += p[$$text];
       else if (p instanceof ArrayBuffer) s += host.utf8(p);
       else if (ArrayBuffer.isView(p)) s += host.utf8(p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength));
       else s += String(p);
     });
-    this._text = s;
-    this.type = (opts && opts.type) || "";
-    this.size = new TextEncoder().encode(s).length;
+    this[$$text] = s;
+    this[$$slot].type = (opts && opts.type) || "";
+    this[$$slot].size = new TextEncoder().encode(s).length;
   }
-  Blob.prototype.text = function () { return Promise.resolve(this._text); };
-  Blob.prototype.arrayBuffer = function () { return Promise.resolve(new TextEncoder().encode(this._text).buffer); };
-  Blob.prototype.slice = function (a, b, t) { return new Blob([this._text.slice(a, b)], { type: t }); };
+  Blob.prototype.text = function () { return Promise.resolve(this[$$text]); };
+  Blob.prototype.arrayBuffer = function () { return Promise.resolve(new TextEncoder().encode(this[$$text]).buffer); };
+  Blob.prototype.slice = function (a, b, t) { return new Blob([this[$$text].slice(a, b)], { type: t }); };
+  slots(Blob, ["size", "type"]);
   def(g, "Blob", Blob);
-  function File(parts, name, opts) { Blob.call(this, parts, opts); this.name = String(name); this.lastModified = Date.now(); }
+  function File(parts, name, opts) { Blob.call(this, parts, opts); this[$$slot].name = String(name); this[$$slot].lastModified = opts && opts.lastModified !== undefined ? Number(opts.lastModified) : Date.now(); this[$$slot].webkitRelativePath = ""; }
   File.prototype = Object.create(Blob.prototype);
+  slots(File, ["name", "lastModified", "webkitRelativePath"]);
+  Object.defineProperty(File.prototype, "lastModifiedDate", { get: function lastModifiedDate() { return new Date(this.lastModified); }, enumerable: true, configurable: true });
   def(g, "File", File);
+  // FileList: a file input's files. The user can't choose files for a
+  // page yet, so it's always empty; other inputs have none (null).
+  function FileList() { throw new TypeError("Illegal constructor"); }
+  FileList.prototype.item = function item(i) { return null; };
+  Object.defineProperty(FileList.prototype, "length", { get: function length() { return 0; }, enumerable: true, configurable: true });
+  FileList.prototype[Symbol.iterator] = function () { return [][Symbol.iterator](); };
+  def(g, "FileList", FileList);
+  if (g.HTMLInputElement) {
+    var fileLists = new WeakMap();
+    Object.defineProperty(g.HTMLInputElement.prototype, "files", { enumerable: true, configurable: true,
+      get: function files() {
+        if (String(this.type) !== "file") return null;
+        var l = fileLists.get(this);
+        if (!l) { l = Object.create(FileList.prototype); fileLists.set(this, l); }
+        return l;
+      },
+      set: function files(v) {} });
+  }
 
   // --------------------------------------------------------- FormData --
   function FormData(form) {
-    this._list = [];
+    this[$$list] = [];
     if (form && form.elements) {
       for (var i = 0; i < form.elements.length; i++) {
         var el = form.elements[i];
@@ -1254,18 +1375,18 @@
         var t = (el.type || "").toLowerCase();
         if (t === "submit" || t === "button" || t === "reset" || t === "image" || t === "file") continue;
         if ((t === "checkbox" || t === "radio") && !el.checked) continue;
-        this._list.push([el.name, String(el.value)]);
+        this[$$list].push([el.name, String(el.value)]);
       }
     }
   }
   FormData.prototype = {
-    append: function (k, v) { this._list.push([String(k), v instanceof Blob ? v : String(v)]); },
+    append: function (k, v) { this[$$list].push([String(k), v instanceof Blob ? v : String(v)]); },
     delete: URLSearchParams.prototype.delete,
     get: URLSearchParams.prototype.get,
     getAll: URLSearchParams.prototype.getAll,
     has: URLSearchParams.prototype.has,
     set: function (k, v) { URLSearchParams.prototype.set.call(this, k, v instanceof Blob ? v : String(v)); },
-    _changed: function () {},
+    [$$changed]: function () {},
     forEach: URLSearchParams.prototype.forEach,
     keys: URLSearchParams.prototype.keys,
     values: URLSearchParams.prototype.values,
@@ -1282,16 +1403,16 @@
     if (b instanceof FormData) {
       var bd = "----zeropoint" + Math.random().toString(36).slice(2);
       var s = "";
-      b._list.forEach(function (p) {
+      b[$$list].forEach(function (p) {
         s += "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + p[0].replace(/"/g, "%22") + "\"";
         if (p[1] instanceof Blob) {
-          s += "; filename=\"" + (p[1].name || "blob") + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n" + p[1]._text + "\r\n";
+          s += "; filename=\"" + (p[1].name || "blob") + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n" + p[1][$$text] + "\r\n";
         } else s += "\r\n\r\n" + p[1] + "\r\n";
       });
       s += "--" + bd + "--\r\n";
       return { body: s, type: "multipart/form-data; boundary=" + bd };
     }
-    if (b instanceof Blob) return { body: b._text, type: b.type || null };
+    if (b instanceof Blob) return { body: b[$$text], type: b.type || null };
     if (b instanceof ArrayBuffer) return { body: b, type: null };
     if (ArrayBuffer.isView(b)) return { body: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), type: null };
     return { body: String(b), type: "text/plain;charset=UTF-8" };
@@ -1299,9 +1420,9 @@
 
   // ---------------------------------------------------------- Headers --
   function Headers(init) {
-    this._map = [];
+    this[$$map] = [];
     if (!init) return;
-    if (init instanceof Headers) init = init._map;
+    if (init instanceof Headers) init = init[$$map];
     if (Array.isArray(init) || typeof init[Symbol.iterator] === "function") {
       for (var p of init) this.append(p[0], p[1]);
     } else for (var k of Object.keys(init)) this.append(k, init[k]);
@@ -1309,82 +1430,116 @@
   Headers.prototype = {
     append: function (k, v) {
       k = String(k).toLowerCase(); v = String(v).trim();
-      for (var p of this._map) if (p[0] === k) { p[1] += ", " + v; return; }
-      this._map.push([k, v]);
+      for (var p of this[$$map]) if (p[0] === k) { p[1] += ", " + v; return; }
+      this[$$map].push([k, v]);
     },
     set: function (k, v) { this.delete(k); this.append(k, v); },
-    get: function (k) { k = String(k).toLowerCase(); for (var p of this._map) if (p[0] === k) return p[1]; return null; },
+    get: function (k) { k = String(k).toLowerCase(); for (var p of this[$$map]) if (p[0] === k) return p[1]; return null; },
     has: function (k) { return this.get(k) !== null; },
-    delete: function (k) { k = String(k).toLowerCase(); this._map = this._map.filter(function (p) { return p[0] !== k; }); },
-    forEach: function (f, t) { for (var p of this._map) f.call(t, p[1], p[0], this); },
-    keys: function () { return this._map.map(function (p) { return p[0]; })[Symbol.iterator](); },
-    values: function () { return this._map.map(function (p) { return p[1]; })[Symbol.iterator](); },
-    entries: function () { return this._map.map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); }
+    delete: function (k) { k = String(k).toLowerCase(); this[$$map] = this[$$map].filter(function (p) { return p[0] !== k; }); },
+    forEach: function (f, t) { for (var p of this[$$map]) f.call(t, p[1], p[0], this); },
+    keys: function () { return this[$$map].map(function (p) { return p[0]; })[Symbol.iterator](); },
+    values: function () { return this[$$map].map(function (p) { return p[1]; })[Symbol.iterator](); },
+    entries: function () { return this[$$map].map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); }
   };
   Headers.prototype[Symbol.iterator] = Headers.prototype.entries;
   def(g, "Headers", Headers);
 
   // -------------------------------------------------- Request, Response --
   function Request(input, init) {
+    this[$$slot] = {};
     init = init || {};
     if (input instanceof Request) {
-      this.url = input.url; this.method = input.method; this.headers = new Headers(input.headers);
-      this._body = input._body; this.mode = input.mode; this.credentials = input.credentials;
+      this[$$slot].url = input.url; this[$$slot].method = input.method; this[$$slot].headers = new Headers(input.headers);
+      this[$$body] = input[$$body]; this[$$slot].mode = input.mode; this[$$slot].credentials = input.credentials;
+      if (input.bodyUsed) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
     } else {
-      this.url = host.resolve(String(input));
-      this.method = "GET"; this.headers = new Headers(); this._body = null; this.mode = "cors"; this.credentials = "same-origin";
+      this[$$slot].url = host.resolve(String(input));
+      this[$$slot].method = "GET"; this[$$slot].headers = new Headers(); this[$$body] = null; this[$$slot].mode = "cors"; this[$$slot].credentials = "same-origin";
     }
-    if (init.method) this.method = String(init.method).toUpperCase();
-    if (init.headers) this.headers = new Headers(init.headers);
-    if (init.body !== undefined) this._body = init.body;
-    if (init.mode) this.mode = init.mode;
-    if (init.credentials) this.credentials = init.credentials;
-    this.signal = init.signal || null;
-    this.cache = init.cache || "default";
-    this.redirect = init.redirect || "follow";
-    this.referrer = "about:client";
+    if (init.method) this[$$slot].method = String(init.method).toUpperCase();
+    if (init.headers) this[$$slot].headers = new Headers(init.headers);
+    if (init.body !== undefined) this[$$body] = init.body;
+    if (init.mode) this[$$slot].mode = init.mode;
+    if (init.credentials) this[$$slot].credentials = init.credentials;
+    this[$$slot].signal = init.signal || null;
+    this[$$slot].cache = init.cache || "default";
+    this[$$slot].redirect = init.redirect || "follow";
+    this[$$slot].referrer = "about:client";
+    var m = this[$$slot].method;
+    if ((m === "GET" || m === "HEAD") && this[$$body] !== null && this[$$body] !== undefined)
+      throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
+    var b = bodyOf(this[$$body]);
+    if (b.type && !this[$$slot].headers.has("content-type")) this[$$slot].headers.set("content-type", b.type);
+    this[$$buf] = this[$$body] === null || this[$$body] === undefined ? null : typeof b.body === "string" ? host.encode(b.body) : b.body;
+    var x = input instanceof Request ? input : {};
+    this[$$slot].signal = this[$$slot].signal || new AbortSignal();
+    this[$$slot].bodyUsed = false;
+    this[$$slot].keepalive = init.keepalive !== undefined ? !!init.keepalive : !!x.keepalive;
+    this[$$slot].integrity = init.integrity !== undefined ? String(init.integrity) : x.integrity || "";
+    this[$$slot].referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : x.referrerPolicy || "";
+    this[$$slot].destination = "";
+    this[$$slot].isHistoryNavigation = false;
+    this[$$slot].duplex = "half";
+    this[$$slot].targetAddressSpace = "unknown";
+    this[$$slot].isReloadNavigation = false;
   }
-  Request.prototype.clone = function () { return new Request(this); };
+  Request.prototype.clone = function clone() {
+    if (this.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+    return new Request(this);
+  };
+  Object.defineProperty(Request.prototype, "body", { get: function body() { return null; }, enumerable: true, configurable: true });
+  slots(Request, ["url", "method", "headers", "mode", "credentials", "signal", "cache", "redirect", "referrer", "bodyUsed",
+    "keepalive", "integrity", "referrerPolicy", "destination", "isHistoryNavigation", "duplex", "targetAddressSpace", "isReloadNavigation"]);
   def(g, "Request", Request);
 
   function Response(body, init) {
+    this[$$slot] = {};
     init = init || {};
     var b = bodyOf(body);
-    this._buf = typeof b.body === "string" ? host.encode(b.body) : b.body;
-    this.status = init.status === undefined ? 200 : init.status;
-    this.statusText = init.statusText || "";
-    this.headers = new Headers(init.headers);
+    this[$$buf] = typeof b.body === "string" ? host.encode(b.body) : b.body;
+    this[$$slot].status = init.status === undefined ? 200 : init.status;
+    this[$$slot].statusText = init.statusText || "";
+    this[$$slot].headers = new Headers(init.headers);
     if (b.type && !this.headers.has("content-type")) this.headers.set("content-type", b.type);
-    this.ok = this.status >= 200 && this.status < 300;
-    this.url = "";
-    this.type = "default";
-    this.redirected = false;
-    this.bodyUsed = false;
+    this[$$slot].ok = this.status >= 200 && this.status < 300;
+    this[$$slot].url = "";
+    this[$$slot].type = "default";
+    this[$$slot].redirected = false;
+    this[$$slot].bodyUsed = false;
   }
   Response.prototype = {
-    _take: function () {
+    [$$take]: function () {
       if (this.bodyUsed) return Promise.reject(new TypeError("body stream already read"));
-      this.bodyUsed = true;
-      return Promise.resolve(this._buf || new ArrayBuffer(0));
+      this[$$slot].bodyUsed = true;
+      return Promise.resolve(this[$$buf] || new ArrayBuffer(0));
     },
-    arrayBuffer: function () { return this._take(); },
-    text: function () { return this._take().then(function (b) { return host.utf8(b); }); },
+    arrayBuffer: function () { return this[$$take](); },
+    text: function () { return this[$$take]().then(function (b) { return host.utf8(b); }); },
     json: function () { return this.text().then(JSON.parse); },
     blob: function () { var t = this.headers.get("content-type") || ""; return this.text().then(function (s) { return new Blob([s], { type: t }); }); },
     formData: function () { return this.text().then(function (s) { var f = new FormData(); new URLSearchParams(s).forEach(function (v, k) { f.append(k, v); }); return f; }); },
     clone: function () {
       if (this.bodyUsed) throw new TypeError("body already used");
       var r = Object.create(Response.prototype);
-      for (var k of Object.keys(this)) r[k] = this[k];
-      r.headers = new Headers(this.headers);
+      r[$$slot] = Object.assign({}, this[$$slot]);
+      r[$$buf] = this[$$buf];
+      r[$$slot].headers = new Headers(this.headers);
       return r;
     },
     get body() { return null; }
   };
-  Response.error = function () { var r = new Response(null, { status: 0 }); r.type = "error"; return r; };
+  Response.error = function () { var r = new Response(null, { status: 0 }); r[$$slot].type = "error"; return r; };
   Response.json = function (d, i) { i = i || {}; i.headers = i.headers || { "content-type": "application/json" }; return new Response(JSON.stringify(d), i); };
   Response.redirect = function (u, s) { return new Response(null, { status: s || 302, headers: { location: u } }); };
+  slots(Response, ["status", "statusText", "headers", "ok", "url", "type", "redirected", "bodyUsed"]);
   def(g, "Response", Response);
+  // Request reads its body as Response does (Body); both have bytes().
+  Blob.prototype.bytes = function bytes() { return this.arrayBuffer().then(function (b) { return new Uint8Array(b); }); };
+  Response.prototype.bytes = function bytes() { return this[$$take]().then(function (b) { return new Uint8Array(b); }); };
+  ["arrayBuffer", "text", "json", "blob", "formData", "bytes", $$take].forEach(function (k) {
+    Object.defineProperty(Request.prototype, k, { value: Response.prototype[k], writable: true, configurable: true, enumerable: typeof k === "string" });
+  });
 
   function abortError() { return new DOMException("The operation was aborted.", "AbortError"); }
 
@@ -1394,21 +1549,21 @@
     try { req = new Request(input, init); } catch (e) { return Promise.reject(e); }
     return new Promise(function (resolve, reject) {
       if (req.signal && req.signal.aborted) { reject(abortError()); return; }
-      var b = bodyOf(req._body);
+      var b = bodyOf(req[$$body]);
       if (b.type && !req.headers.has("content-type")) req.headers.set("content-type", b.type);
       var done = false;
       if (req.signal) req.signal.addEventListener("abort", function () { if (!done) { done = true; reject(abortError()); } });
-      host.request({ method: req.method, url: req.url, headers: req.headers._map, mode: req.mode }, b.body,
+      host.request({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode }, b.body,
         function (err, reply, buf) {
           if (done) return;
           done = true;
           if (err) { reject(new TypeError(err.replace(/^TypeError: /, ""))); return; }
           var r = new Response(null, { status: reply.status, statusText: reply.statusText, headers: reply.headers || [] });
-          r._buf = buf;
-          r.ok = reply.status >= 200 && reply.status < 300;
-          r.url = reply.url || "";
-          r.type = reply.type;
-          r.redirected = reply.redirected;
+          r[$$buf] = buf;
+          r[$$slot].ok = reply.status >= 200 && reply.status < 300;
+          r[$$slot].url = reply.url || "";
+          r[$$slot].type = reply.type;
+          r[$$slot].redirected = reply.redirected;
           resolve(r);
         });
     });
@@ -1434,21 +1589,22 @@
 
   // --------------------------------------------------- XMLHttpRequest --
   function XMLHttpRequest() {
-    this.readyState = 0;
-    this.status = 0;
-    this.statusText = "";
-    this.response = null;
-    this.responseText = "";
-    this.responseURL = "";
+    this[$$slot] = {};
+    this[$$slot].readyState = 0;
+    this[$$slot].status = 0;
+    this[$$slot].statusText = "";
+    this[$$slot].response = null;
+    this[$$slot].responseText = "";
+    this[$$slot].responseURL = "";
     this.responseType = "";
-    this.responseXML = null;
+    this[$$slot].responseXML = null;
     this.timeout = 0;
     this.withCredentials = false;
-    this.upload = Object.create(XMLHttpRequestUpload.prototype);
-    this._headers = new Headers();
-    this._reply = null;
-    this._sent = false;
-    this._gen = 0;
+    this[$$slot].upload = Object.create(XMLHttpRequestUpload.prototype);
+    this[$$headers] = new Headers();
+    this[$$reply] = null;
+    this[$$sent] = false;
+    this[$$gen] = 0;
   }
   // XMLHttpRequestEventTarget: what a request and its upload fire.
   function XMLHttpRequestEventTarget() { throw new TypeError("Illegal constructor"); }
@@ -1465,58 +1621,58 @@
   XMLHttpRequest.LOADING = 3; XMLHttpRequest.DONE = 4;
   var xp = XMLHttpRequest.prototype;
   xp.UNSENT = 0; xp.OPENED = 1; xp.HEADERS_RECEIVED = 2; xp.LOADING = 3; xp.DONE = 4;
-  xp._fire = function (type, progress) {
+  xp[$$fire] = function (type, progress) {
     var ev = progress ? new ProgressEvent(type, { lengthComputable: false, loaded: 0, total: 0 }) : new Event(type);
     this.dispatchEvent(ev); // on<type> too: EventTarget's accessors keep it
   };
-  xp._state = function (s) { this.readyState = s; this._fire("readystatechange"); };
+  xp[$$state] = function (s) { this[$$slot].readyState = s; this[$$fire]("readystatechange"); };
   xp.open = function (method, url, async) {
-    this._sync = async === false;
-    this._method = String(method).toUpperCase();
-    this._url = host.resolve(String(url));
-    this._headers = new Headers();
-    this._reply = null;
-    this._sent = false;
-    this._gen++;
-    this.status = 0; this.statusText = ""; this.response = null; this.responseText = "";
-    this._state(1);
+    this[$$sync] = async === false;
+    this[$$method] = String(method).toUpperCase();
+    this[$$url] = host.resolve(String(url));
+    this[$$headers] = new Headers();
+    this[$$reply] = null;
+    this[$$sent] = false;
+    this[$$gen]++;
+    this[$$slot].status = 0; this[$$slot].statusText = ""; this[$$slot].response = null; this[$$slot].responseText = "";
+    this[$$state](1);
   };
   xp.setRequestHeader = function (k, v) {
-    if (this.readyState !== 1 || this._sent) throw new DOMException("not open", "InvalidStateError");
-    this._headers.append(k, v);
+    if (this.readyState !== 1 || this[$$sent]) throw new DOMException("not open", "InvalidStateError");
+    this[$$headers].append(k, v);
   };
   xp.overrideMimeType = function () {};
   xp.getResponseHeader = function (k) {
-    if (!this._reply) return null;
+    if (!this[$$reply]) return null;
     k = String(k).toLowerCase();
     var out = null;
-    (this._reply.headers || []).forEach(function (p) { if (p[0] === k) out = out === null ? p[1] : out + ", " + p[1]; });
+    (this[$$reply].headers || []).forEach(function (p) { if (p[0] === k) out = out === null ? p[1] : out + ", " + p[1]; });
     return out;
   };
   xp.getAllResponseHeaders = function () {
-    if (!this._reply) return "";
-    return (this._reply.headers || []).map(function (p) { return p[0] + ": " + p[1]; }).join("\r\n") + "\r\n";
+    if (!this[$$reply]) return "";
+    return (this[$$reply].headers || []).map(function (p) { return p[0] + ": " + p[1]; }).join("\r\n") + "\r\n";
   };
   xp.abort = function () {
-    this._gen++;
-    if (this._sent && this.readyState !== 4) {
-      this._sent = false;
-      this.readyState = 4;
-      this._fire("readystatechange");
-      this._fire("abort", true);
-      this._fire("loadend", true);
+    this[$$gen]++;
+    if (this[$$sent] && this.readyState !== 4) {
+      this[$$sent] = false;
+      this[$$slot].readyState = 4;
+      this[$$fire]("readystatechange");
+      this[$$fire]("abort", true);
+      this[$$fire]("loadend", true);
     }
-    this.readyState = 0;
+    this[$$slot].readyState = 0;
   };
   xp.send = function (body) {
-    if (this.readyState !== 1 || this._sent) throw new DOMException("not open", "InvalidStateError");
-    this._sent = true;
-    var self = this, gen = this._gen;
-    var b = this._method === "GET" || this._method === "HEAD" ? bodyOf(null) : bodyOf(body);
-    if (b.type && !this._headers.has("content-type")) this._headers.set("content-type", b.type);
-    this._fire("loadstart", true);
-    var req = { method: this._method, url: this._url, headers: this._headers._map, mode: "cors" };
-    if (this._sync) {
+    if (this.readyState !== 1 || this[$$sent]) throw new DOMException("not open", "InvalidStateError");
+    this[$$sent] = true;
+    var self = this, gen = this[$$gen];
+    var b = this[$$method] === "GET" || this[$$method] === "HEAD" ? bodyOf(null) : bodyOf(body);
+    if (b.type && !this[$$headers].has("content-type")) this[$$headers].set("content-type", b.type);
+    this[$$fire]("loadstart", true);
+    var req = { method: this[$$method], url: this[$$url], headers: this[$$headers][$$map], mode: "cors" };
+    if (this[$$sync]) {
       // Synchronous: the page waits for it (as in browsers).
       var r = host.requestSync(req, b.body);
       finish(r.error || null, r.reply, r.buf);
@@ -1525,46 +1681,47 @@
     var timer = 0;
     if (this.timeout > 0) {
       timer = g.setTimeout(function () {
-        if (gen !== self._gen) return;
-        self._gen++;
-        self.readyState = 4;
-        self._fire("readystatechange");
-        self._fire("timeout", true);
-        self._fire("loadend", true);
+        if (gen !== self[$$gen]) return;
+        self[$$gen]++;
+        self[$$slot].readyState = 4;
+        self[$$fire]("readystatechange");
+        self[$$fire]("timeout", true);
+        self[$$fire]("loadend", true);
       }, this.timeout);
     }
     host.request(req, b.body, function (err, reply, buf) {
-      if (gen !== self._gen) return;
+      if (gen !== self[$$gen]) return;
       if (timer) g.clearTimeout(timer);
       finish(err, reply, buf);
     });
     function finish(err, reply, buf) {
         if (err) {
-          self.readyState = 4;
-          self._fire("readystatechange");
-          self._fire("error", true);
-          self._fire("loadend", true);
+          self[$$slot].readyState = 4;
+          self[$$fire]("readystatechange");
+          self[$$fire]("error", true);
+          self[$$fire]("loadend", true);
           return;
         }
-        self._reply = reply;
-        self.status = reply.status;
-        self.statusText = reply.statusText;
-        self.responseURL = reply.url || "";
-        self._state(2);
-        self._state(3);
+        self[$$reply] = reply;
+        self[$$slot].status = reply.status;
+        self[$$slot].statusText = reply.statusText;
+        self[$$slot].responseURL = reply.url || "";
+        self[$$state](2);
+        self[$$state](3);
         var text = host.utf8(buf);
         switch (self.responseType) {
-          case "arraybuffer": self.response = buf; break;
-          case "json": try { self.response = JSON.parse(text); } catch (e) { self.response = null; } break;
-          case "blob": self.response = new Blob([text], { type: self.getResponseHeader("content-type") || "" }); break;
-          case "document": self.response = null; break;
-          default: self.response = text; self.responseText = text;
+          case "arraybuffer": self[$$slot].response = buf; break;
+          case "json": try { self[$$slot].response = JSON.parse(text); } catch (e) { self[$$slot].response = null; } break;
+          case "blob": self[$$slot].response = new Blob([text], { type: self.getResponseHeader("content-type") || "" }); break;
+          case "document": self[$$slot].response = null; break;
+          default: self[$$slot].response = text; self[$$slot].responseText = text;
         }
-        self._state(4);
-        self._fire("load", true);
-        self._fire("loadend", true);
+        self[$$state](4);
+        self[$$fire]("load", true);
+        self[$$fire]("loadend", true);
     }
   };
+  slots(XMLHttpRequest, ["readyState", "status", "statusText", "response", "responseText", "responseURL", "responseXML", "upload"], ["responseType", "timeout", "withCredentials"]);
   def(g, "XMLHttpRequest", XMLHttpRequest);
 
   // ------------------------------------------------------------ Range --
@@ -1572,8 +1729,9 @@
   // surroundContents, createContextualFragment, text and rects (the
   // rects of what it covers, approximately: elements' boxes).
   function Range() {
-    this.startContainer = this.endContainer = document;
-    this.startOffset = this.endOffset = 0;
+    this[$$slot] = {};
+    this[$$slot].startContainer = this[$$slot].endContainer = document;
+    this[$$slot].startOffset = this[$$slot].endOffset = 0;
   }
   function nodeLength(n) {
     return n.nodeType === 3 || n.nodeType === 8 || n.nodeType === 7 ? n.data.length : n.childNodes.length;
@@ -1591,7 +1749,7 @@
     return pos & 4 ? -1 : 1;
   }
   var rp = Range.prototype;
-  Object.defineProperty(rp, "collapsed", { get: function () { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
+  Object.defineProperty(rp, "collapsed", { configurable: true, get: function () { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
   Object.defineProperty(rp, "commonAncestorContainer", { get: function () {
     var a = this.startContainer;
     while (a && a !== this.endContainer && !(a.compareDocumentPosition(this.endContainer) & 16)) a = a.parentNode;
@@ -1599,28 +1757,28 @@
   } });
   rp.setStart = function (n, o) {
     if (o > nodeLength(n)) throw new DOMException("offset out of range", "IndexSizeError");
-    this.startContainer = n; this.startOffset = o;
-    if (comparePoints(n, o, this.endContainer, this.endOffset) > 0 || this.endContainer === document && this.endOffset === 0) { this.endContainer = n; this.endOffset = o; }
+    this[$$slot].startContainer = n; this[$$slot].startOffset = o;
+    if (comparePoints(n, o, this.endContainer, this.endOffset) > 0 || this.endContainer === document && this.endOffset === 0) { this[$$slot].endContainer = n; this[$$slot].endOffset = o; }
   };
   rp.setEnd = function (n, o) {
     if (o > nodeLength(n)) throw new DOMException("offset out of range", "IndexSizeError");
-    this.endContainer = n; this.endOffset = o;
-    if (comparePoints(n, o, this.startContainer, this.startOffset) < 0) { this.startContainer = n; this.startOffset = o; }
+    this[$$slot].endContainer = n; this[$$slot].endOffset = o;
+    if (comparePoints(n, o, this.startContainer, this.startOffset) < 0) { this[$$slot].startContainer = n; this[$$slot].startOffset = o; }
   };
   rp.setStartBefore = function (n) { this.setStart(n.parentNode, indexOf(n)); };
   rp.setStartAfter = function (n) { this.setStart(n.parentNode, indexOf(n) + 1); };
   rp.setEndBefore = function (n) { this.setEnd(n.parentNode, indexOf(n)); };
   rp.setEndAfter = function (n) { this.setEnd(n.parentNode, indexOf(n) + 1); };
   rp.selectNode = function (n) { var p = n.parentNode, i = indexOf(n); this.setStart(p, i); this.setEnd(p, i + 1); };
-  rp.selectNodeContents = function (n) { this.startContainer = this.endContainer = n; this.startOffset = 0; this.endOffset = nodeLength(n); };
+  rp.selectNodeContents = function (n) { this[$$slot].startContainer = this[$$slot].endContainer = n; this[$$slot].startOffset = 0; this[$$slot].endOffset = nodeLength(n); };
   rp.collapse = function (toStart) {
-    if (toStart) { this.endContainer = this.startContainer; this.endOffset = this.startOffset; }
-    else { this.startContainer = this.endContainer; this.startOffset = this.endOffset; }
+    if (toStart) { this[$$slot].endContainer = this.startContainer; this[$$slot].endOffset = this.startOffset; }
+    else { this[$$slot].startContainer = this.endContainer; this[$$slot].startOffset = this.endOffset; }
   };
   rp.cloneRange = function () {
     var r = new Range();
-    r.startContainer = this.startContainer; r.startOffset = this.startOffset;
-    r.endContainer = this.endContainer; r.endOffset = this.endOffset;
+    r[$$slot].startContainer = this.startContainer; r[$$slot].startOffset = this.startOffset;
+    r[$$slot].endContainer = this.endContainer; r[$$slot].endOffset = this.endOffset;
     return r;
   };
   rp.detach = function () {};
@@ -1643,7 +1801,7 @@
   // contents does what cloneContents, extractContents and deleteContents
   // share: the range's content as a fragment (cut, when cut), with the
   // partly selected ends split.
-  rp._contents = function (clone, cut) {
+  rp[$$contents] = function (clone, cut) {
     var frag = document.createDocumentFragment();
     var sc = this.startContainer, so = this.startOffset, ec = this.endContainer, eo = this.endOffset;
     if (this.collapsed) return frag;
@@ -1668,7 +1826,7 @@
         var sub = new Range();
         if (partStart) sub.setStart(sc, so); else sub.setStart(k, 0);
         if (partEnd) sub.setEnd(ec, eo); else sub.setEnd(k, nodeLength(k));
-        var inner = sub._contents(clone, cut);
+        var inner = sub[$$contents](clone, cut);
         if (clone) {
           if (isText(k)) frag.appendChild(inner);
           else { var shell = k.cloneNode(false); shell.appendChild(inner); frag.appendChild(shell); }
@@ -1685,9 +1843,9 @@
     }
     return frag;
   };
-  rp.cloneContents = function () { return this._contents(true, false); };
-  rp.extractContents = function () { return this._contents(true, true); };
-  rp.deleteContents = function () { this._contents(false, true); };
+  rp.cloneContents = function () { return this[$$contents](true, false); };
+  rp.extractContents = function () { return this[$$contents](true, true); };
+  rp.deleteContents = function () { this[$$contents](false, true); };
   rp.insertNode = function (n) {
     var sc = this.startContainer, so = this.startOffset, parent, before;
     if (sc.nodeType === 3) {
@@ -1749,6 +1907,7 @@
   };
   Range.START_TO_START = rp.START_TO_START = 0; Range.START_TO_END = rp.START_TO_END = 1;
   Range.END_TO_END = rp.END_TO_END = 2; Range.END_TO_START = rp.END_TO_START = 3;
+  slots(Range, ["startContainer", "startOffset", "endContainer", "endOffset"]);
   def(g, "Range", Range);
   var createRange = function createRange() { return new Range(); };
   if (g.Document && g.Document.prototype) def(g.Document.prototype, "createRange", createRange);
@@ -1758,37 +1917,37 @@
   // A port's messages come as tasks, cloned; it delivers once started
   // (onmessage starts it, as in browsers).
   class MessagePort extends EventTarget {
-    constructor() { super(); this._other = null; this._queue = []; this._started = false; this._closed = false; this._onmessage = null; }
-    get onmessage() { return this._onmessage; }
+    constructor() { super(); this[$$other] = null; this[$$queue] = []; this[$$started] = false; this[$$closed] = false; this[$$onmessage] = null; }
+    get onmessage() { return this[$$onmessage]; }
     set onmessage(f) {
-      if (this._onmessage) this.removeEventListener("message", this._onmessage);
-      this._onmessage = typeof f === "function" ? f : null;
-      if (this._onmessage) { this.addEventListener("message", this._onmessage); this.start(); }
+      if (this[$$onmessage]) this.removeEventListener("message", this[$$onmessage]);
+      this[$$onmessage] = typeof f === "function" ? f : null;
+      if (this[$$onmessage]) { this.addEventListener("message", this[$$onmessage]); this.start(); }
     }
     postMessage(data) {
-      var to = this._other;
-      if (!to || this._closed) return;
+      var to = this[$$other];
+      if (!to || this[$$closed]) return;
       var copy = structuredClone(data);
-      to._queue.push(copy);
-      to._flush();
+      to[$$queue].push(copy);
+      to[$$flush]();
     }
-    start() { this._started = true; this._flush(); }
-    close() { this._closed = true; if (this._other) this._other._other = null; this._other = null; }
-    _flush() {
-      if (!this._started || this._scheduled) return;
+    start() { this[$$started] = true; this[$$flush](); }
+    close() { this[$$closed] = true; if (this[$$other]) this[$$other][$$other] = null; this[$$other] = null; }
+    [$$flush]() {
+      if (!this[$$started] || this[$$scheduled]) return;
       var self = this;
-      this._scheduled = true;
+      this[$$scheduled] = true;
       g.setTimeout(function () {
-        self._scheduled = false;
-        var q = self._queue; self._queue = [];
-        q.forEach(function (d) { if (!self._closed) self.dispatchEvent(new MessageEvent("message", { data: d })); });
+        self[$$scheduled] = false;
+        var q = self[$$queue]; self[$$queue] = [];
+        q.forEach(function (d) { if (!self[$$closed]) self.dispatchEvent(new MessageEvent("message", { data: d })); });
       }, 0);
     }
   }
   def(g, "MessagePort", MessagePort);
   function MessageChannel() {
     this.port1 = new MessagePort(); this.port2 = new MessagePort();
-    this.port1._other = this.port2; this.port2._other = this.port1;
+    this.port1[$$other] = this.port2; this.port2[$$other] = this.port1;
   }
   def(g, "MessageChannel", MessageChannel);
   // window.postMessage: to this window (there are no others), as a task.
@@ -1884,7 +2043,7 @@
   }
 
   // --------------------------------------------- the rest, simply stood --
-  function Observer(cb) { this._cb = cb; }
+  function Observer(cb) { this[$$cb] = cb; }
   Observer.prototype.observe = function () {};
   Observer.prototype.unobserve = function () {};
   Observer.prototype.disconnect = function () {};
@@ -1896,7 +2055,7 @@
     var self = this;
     g.setTimeout(function () {
       var r = el.getBoundingClientRect();
-      self._cb([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: performance.now() }], self);
+      self[$$cb]([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: performance.now() }], self);
     }, 0);
   };
   def(g, "IntersectionObserver", IntersectionObserver);
@@ -1920,7 +2079,7 @@
   function checkResizes() {
     resizeObservers.forEach(function (ro) {
       var entries = [];
-      ro._targets.forEach(function (t, el) {
+      ro[$$targets].forEach(function (t, el) {
         var s = host.boxSizes(el) || [0, 0, 0, 0, 0, 0];
         var w = t.box === "border-box" ? s[2] : s[0], h = t.box === "border-box" ? s[3] : s[1];
         if (w === t.last[0] && h === t.last[1]) return;
@@ -1928,7 +2087,7 @@
         entries.push(sizeEntry(el, s));
       });
       if (entries.length) {
-        try { ro._cb.call(ro, entries, ro); } catch (err) { g.setTimeout(function () { throw err; }, 0); }
+        try { ro[$$cb].call(ro, entries, ro); } catch (err) { g.setTimeout(function () { throw err; }, 0); }
       }
     });
   }
@@ -1939,22 +2098,22 @@
   function ResizeObserver(cb) {
     if (!(this instanceof ResizeObserver)) throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator");
     if (typeof cb !== "function") throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
-    this._cb = cb;
-    this._targets = new Map();
+    this[$$cb] = cb;
+    this[$$targets] = new Map();
   }
   ResizeObserver.prototype.observe = function (el, opts) {
     if (!(el instanceof Element)) throw new TypeError("Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.");
     var box = (opts && opts.box) || "content-box";
-    this._targets.set(el, { box: box, last: [0, 0] }); // as the spec has it: a 0x0 box isn't reported at first
+    this[$$targets].set(el, { box: box, last: [0, 0] }); // as the spec has it: a 0x0 box isn't reported at first
     resizeObservers.add(this);
     watchResizes();
   };
   ResizeObserver.prototype.unobserve = function (el) {
-    this._targets.delete(el);
-    if (!this._targets.size) { resizeObservers.delete(this); watchResizes(); }
+    this[$$targets].delete(el);
+    if (!this[$$targets].size) { resizeObservers.delete(this); watchResizes(); }
   };
   ResizeObserver.prototype.disconnect = function () {
-    this._targets.clear();
+    this[$$targets].clear();
     resizeObservers.delete(this);
     watchResizes();
   };
@@ -1964,7 +2123,7 @@
   PerformanceObserver.supportedEntryTypes = [];
   def(g, "PerformanceObserver", PerformanceObserver);
 
-  def(g, "CSS", { supports: function () { return false; }, escape: function (s) { return String(s).replace(/([^\w-])/g, "\\$1"); } });
+  def(g, "CSS", { supports: function supports(a, b) { return arguments.length > 1 ? host.cssSupports(String(a), String(b)) : host.cssSupports(String(a)); }, escape: function (s) { return String(s).replace(/([^\w-])/g, "\\$1"); } });
 
   // ------------------------------------------------------ Web Crypto --
   // Random values from the system's generator; SubtleCrypto over Go's
@@ -1994,7 +2153,7 @@
     for (var k in a) {
       var v = a[k];
       if (k === "hash") v = typeof v === "string" ? v : v && v.name;
-      else if (k === "public") v = v instanceof CryptoKey ? v._h : null;
+      else if (k === "public") v = v instanceof CryptoKey ? v[$$h] : null;
       else if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) v = bufOf(v);
       o[k] = v;
     }
@@ -2009,7 +2168,7 @@
     if (alg.publicExponent) alg.publicExponent = new Uint8Array(alg.publicExponent);
     usages = Array.prototype.slice.call(usages || []).map(String);
     if (pairUses[r.type]) usages = usages.filter(function (u) { return pairUses[r.type].indexOf(u) >= 0; });
-    def(k, "_h", r.h);
+    def(k, $$h, r.h);
     Object.defineProperties(k, {
       type: { value: r.type, enumerable: true },
       extractable: { value: r.type === "public" || Boolean(extractable), enumerable: true },
@@ -2022,7 +2181,7 @@
   function handle(k, use) {
     if (!(k instanceof CryptoKey)) throw new TypeError("parameter is not of type 'CryptoKey'");
     if (use && k.usages.indexOf(use) < 0) throw new DOMException("key.usages does not permit this operation", "InvalidAccessError");
-    return k._h;
+    return k[$$h];
   }
   function call() {
     var r = host.subtle.apply(null, arguments);
@@ -2053,7 +2212,7 @@
       return later(function () {
         handle(key);
         if (!key.extractable) throw new DOMException("key is not extractable", "InvalidAccessError");
-        var r = call("exportKey", String(format), key._h);
+        var r = call("exportKey", String(format), key[$$h]);
         if (format === "jwk") { r.ext = true; r.key_ops = key.usages.slice(); }
         return r;
       });
@@ -2105,28 +2264,28 @@
     constructor(name) {
       super();
       this.name = String(name);
-      this._closed = false;
-      this._onmessage = null;
+      this[$$closed] = false;
+      this[$$onmessage] = null;
       (channels[this.name] = channels[this.name] || []).push(this);
     }
-    get onmessage() { return this._onmessage; }
+    get onmessage() { return this[$$onmessage]; }
     set onmessage(f) {
-      if (this._onmessage) this.removeEventListener("message", this._onmessage);
-      this._onmessage = typeof f === "function" ? f : null;
-      if (this._onmessage) this.addEventListener("message", this._onmessage);
+      if (this[$$onmessage]) this.removeEventListener("message", this[$$onmessage]);
+      this[$$onmessage] = typeof f === "function" ? f : null;
+      if (this[$$onmessage]) this.addEventListener("message", this[$$onmessage]);
     }
     postMessage(data) {
-      if (this._closed) throw new DOMException("Channel is closed", "InvalidStateError");
+      if (this[$$closed]) throw new DOMException("Channel is closed", "InvalidStateError");
       var self = this, copy = structuredClone(data);
       (channels[this.name] || []).forEach(function (c) {
         if (c === self) return;
         g.setTimeout(function () {
-          if (!c._closed) c.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin }));
+          if (!c[$$closed]) c.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin }));
         }, 0);
       });
     }
     close() {
-      this._closed = true;
+      this[$$closed] = true;
       var list = channels[this.name] || [], i = list.indexOf(this);
       if (i >= 0) list.splice(i, 1);
     }

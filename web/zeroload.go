@@ -187,6 +187,19 @@ type navOpts struct {
 	// ancestors are the documents a frame's in, nearest first (whether
 	// the page lets them show it: X-Frame-Options, frame-ancestors).
 	ancestors []*url.URL
+	// timing is filled in as the page is fetched.
+	timing *navTiming
+}
+
+// navTiming is when a navigation's parts happened (Navigation Timing):
+// its start (the page's time origin), its response's first and last
+// bytes, and how much came.
+type navTiming struct {
+	start, responseStart, responseEnd time.Time
+	kind                              string // navigate, reload, back_forward
+	status                            int
+	size                              int
+	contentType                       string
 }
 
 // load is start, for a form's POST too (post, when not nil).
@@ -197,6 +210,13 @@ func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
 // navigate loads u (or shows src as u) in the background.
 func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	o.ancestors = nil
+	o.timing = &navTiming{start: time.Now(), kind: "navigate"}
+	switch {
+	case o.reload:
+		o.timing.kind = "reload"
+	case o.restoreSet:
+		o.timing.kind = "back_forward"
+	}
 	for e := z.parentEngine(); e != nil; e = e.parentEngine() {
 		o.ancestors = append(o.ancestors, e.pageURL())
 	}
@@ -219,7 +239,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		// publish shows d; final marks the whole page.
 		shown := false
 		publish := func(d *zeroDoc, final bool) bool {
-			d.nav, d.restore, d.restoreSet, d.partial = gen, o.restore, o.restoreSet, !final
+			d.nav, d.restore, d.restoreSet, d.partial, d.timing = gen, o.restore, o.restoreSet, !final, o.timing
 			z.mu.Lock()
 			defer z.mu.Unlock()
 			if gen != z.gen {
@@ -312,6 +332,11 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		return nil, err
 	}
 	defer r.Body.Close()
+	tm := o.timing
+	if tm == nil {
+		tm = &navTiming{}
+	}
+	tm.responseStart, tm.status, tm.contentType = time.Now(), r.Status, r.ContentType
 	if dest == "iframe" {
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
 			return nil, &frameRefusal{site: r.URL.Host, why: why}
@@ -357,6 +382,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			if err != nil {
 				return nil, err
 			}
+			tm.responseEnd, tm.size = time.Now(), buf.Len()
 			return z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets)
 		case <-early.C:
 			mu.Lock()

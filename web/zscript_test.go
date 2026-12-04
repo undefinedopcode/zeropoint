@@ -893,7 +893,7 @@ try { performance.measure("bad", "nope"); } catch (err) { log.push(err.name); }
 performance.clearMarks("a"); log.push(performance.getEntriesByType("mark").length);
 performance.clearMarks(); performance.clearMeasures(); log.push(performance.getEntries().length, typeof performance.timing.navigationStart);
 </script>`), "https://e.com/")
-	want := "true,mark,1,7,true,2,3,2,true,4,SyntaxError,1,0,number"
+	want := "true,mark,1,7,true,2,3,2,true,5,SyntaxError,1,1,number" // the navigation entry stays
 	if got := eval(t, z, `log.join()`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -1162,6 +1162,36 @@ func TestScriptPlatformInterfaces(t *testing.T) {
 		`var x = new DOMException("m", "NotFoundError"); [x.code, DOMException.NOT_FOUND_ERR, x.name, x.message, x instanceof Error, Object.keys(x).length, Object.prototype.toString.call(x)].join()`:                                                                    "8,8,NotFoundError,m,true,0,[object DOMException]",
 		`[typeof GoError, "onclick" in document.createTextNode("x"), "onclick" in document.body, "onclick" in window, "oncopy" in window, "ontouchstart" in window].join()`:                                                                                               "undefined,false,true,true,false,false",
 		`[typeof Object.getOwnPropertyDescriptor(window, "document").get, Node.DOCUMENT_POSITION_CONTAINED_BY, document.body.DOCUMENT_POSITION_FOLLOWING, screenX].join()`:                                                                                                "function,16,4,0",
+	} {
+		if got := eval(t, z, js); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", js, got, want)
+		}
+	}
+}
+
+// What the platform's script objects showed that browsers' don't (own
+// fields, underscore internals), and the members and answers they lacked.
+func TestScriptPlatformGaps(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><form><label for=i>L</label><label>M <input id=i value=hello required></label><input type=number id=n min=0 max=10 step=2 value=4><input type=date id=d value=2026-12-04><input type=file id=f><textarea id=t>abc</textarea></form>`), "https://e.com/")
+	for js, want := range map[string]string{
+		// Nothing of their own: fields are prototype accessors, internals private.
+		`var x = new XMLHttpRequest(); x.open("GET", "/"); var mc = new MessageChannel(); [x, new URL("https://a.b/?q"), new Response("r"), new Request("/q"), new Blob(["b"]), new File(["f"], "n"), document.createRange(), new Headers({a: "1"}), new FormData(), mc.port1, performance.mark("m")].map(function (o) { return Object.getOwnPropertyNames(o).length + Object.getOwnPropertySymbols(o).length; }).join("")`: "00000000000",
+		`try { Response.prototype.status } catch (e) { e.message }`:                                                                                                                                     "Illegal invocation",
+		`[Response, URL, Headers, FormData, XMLHttpRequest].every(function (C) { return C.prototype.constructor === C; })`:                                                                              "true",
+		`[CSS.supports("display", "grid"), CSS.supports("display", "nope"), CSS.supports("(display: flex) and (not (color: zzz))"), CSS.supports("gap: 1px"), CSS.supports("selector(:is(a))")].join()`: "true,false,true,true,true",
+		`try { null.x } catch (e) { e.message }`: "Cannot read property 'x' of null",
+		`[HTMLElement.name, String(Node), MouseEvent.name, Object.keys(window).filter(function (k) { return /^[A-Z]/.test(k); }).length, Object.getPrototypeOf(DOMException) === Function.prototype, Object.keys(new DOMParser()).length, typeof new DOMParser().parseFromString("<p>", "text/html")].join()`:                                                                "HTMLElement,function Node() { [native code] },MouseEvent,0,true,0,object",
+		`var r = document.createRange(); r.selectNodeContents(document.body); ["startContainer" in AbstractRange.prototype, Object.getOwnPropertyNames(Range.prototype).includes("endOffset"), r.endContainer === document.body, r.collapsed, new StaticRange({startContainer: document.body, startOffset: 0, endContainer: document.body, endOffset: 0}).collapsed].join()`: "true,false,true,false,true",
+		`[URL.parse("nope"), URL.parse("https://a.b/x").pathname, new Request("/").isReloadNavigation, new File([], "f", {lastModified: 5}).lastModified, typeof new Blob([]).bytes].join()`:                                                                                                                                                                                 ",/x,false,5,function",
+		`[performance.now() * 10 % 1, performance.getEntriesByType("navigation")[0] instanceof PerformanceNavigationTiming, performance.getEntriesByType("navigation")[0].type, performance.getEntriesByType("navigation")[0].domInteractive > 0, performance.timing.navigationStart === Math.round(performance.timeOrigin), performance.navigation.type].join()`:            "0,true,navigate,true,true,0",
+		`var q = new Request("/a", {method: "POST", body: "hi"}); [q.method, q.url, q.headers.get("content-type"), q.bodyUsed, q.signal instanceof AbortSignal, typeof q.text, q.body].join()`:                                                                                                                                                                               "POST,https://e.com/a,text/plain;charset=UTF-8,false,true,function,",
+		`try { new Request("/a", {body: "x"}) } catch (e) { e.name }`:                                         "TypeError",
+		`var b = new Blob(["héllo"], {type: "t/x"}); [b.size, b.type, new File(["ab"], "n.txt").name].join()`: "6,t/x,n.txt",
+		`var i = document.createElement("input"); i.value = "hello"; [i.selectionStart, (i.setSelectionRange(1, 3), i.selectionStart + "-" + i.selectionEnd), (i.setRangeText("XY"), i.value + ":" + i.selectionStart + "-" + i.selectionEnd), (i.select(), i.selectionEnd), (i.value = "z", i.selectionStart)].join()`: "5,1-3,hXYlo:1-1,5,1",
+		`var i = document.getElementById("i"); i.value = "v"; [i.labels.length, i.willValidate, i.validationMessage, (i.value = "", i.validationMessage), i.checkValidity()].join("|")`:                                                                                                                                 "2|true||Please fill out this field.|false",
+		`var n = document.getElementById("n"); [n.valueAsNumber, (n.stepUp(), n.value), (n.stepUp(5), n.value), n.selectionStart, (n.valueAsNumber = 3, n.value)].join()`:                                                                                                                                               "4,6,10,,3",
+		`var d = document.getElementById("d"); [d.valueAsDate.toISOString(), (d.stepUp(), d.value)].join()`:                                                                                                                                                                                                             "2026-12-04T00:00:00.000Z,2026-12-05",
+		`var f = document.getElementById("f"); [f.files instanceof FileList, f.files.length, document.getElementById("i").files, document.getElementById("t").textLength, "min" in document.body, "select" in document.body].join()`:                                                                                    "true,0,,3,false,false",
 	} {
 		if got := eval(t, z, js); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", js, got, want)

@@ -304,6 +304,7 @@ func (e *scriptEnv) setupForms() {
 		if sobek.IsNull(val) {
 			s = ""
 		}
+		delete(e.textSels, n) // a value set moves the caret to its end
 		fm, f := e.field(n)
 		if f == nil {
 			switch {
@@ -486,12 +487,30 @@ func (e *scriptEnv) setupForms() {
 		}
 		return sobek.Undefined()
 	})
-	e.method(html, "select", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
-	e.method(html, "setSelectionRange", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
-	e.method(html, "checkValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return true })
-	e.method(html, "reportValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return true })
+	// Validity: whether it's missing a required value (the other checks
+	// aren't made yet); an invalid control gets an invalid event.
+	valid := func(n *dom.Node) bool {
+		ok := true
+		check := func(x *dom.Node) {
+			if willValidate(x) && e.valueMissing(x) {
+				ok = false
+				e.fire(x, newEvent("invalid", false, true))
+			}
+		}
+		if n.Is(atom.Form) {
+			for _, x := range descendants(n, func(x *dom.Node) bool { return x.Is(atom.Input) || x.Is(atom.Textarea) || x.Is(atom.Select) }) {
+				check(x)
+			}
+		} else {
+			check(n)
+		}
+		return ok
+	}
+	e.method(html, "checkValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return valid(n) })
+	e.method(html, "reportValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return valid(n) })
 	e.method(html, "setCustomValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
 	e.setupValidity(html)
+	e.setupInput()
 	// Images and media: what scripts ask before drawing them.
 	e.acc(html, "complete", func(n *dom.Node) any {
 		_, loading := e.imgLoads[n]
@@ -704,11 +723,12 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return nd.Root
 	}
-	parser := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
-		c.This.Set("parseFromString", func(src, typ string) any { return e.wrap(parse(src, typ)) })
-		return nil
-	}).(*sobek.Object)
-	vm.GlobalObject().Set("DOMParser", parser)
+	parserProto := vm.NewObject()
+	parserProto.DefineDataProperty("parseFromString", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		return e.wrap(parse(c.Argument(0).String(), c.Argument(1).String())).(sobek.Value)
+	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	parser := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object { return nil }).(*sobek.Object)
+	e.ifaceObject("DOMParser", parser, parserProto)
 	impl := vm.NewObject()
 	impl.Set("createHTMLDocument", func(title sobek.Value) any {
 		src := "<!doctype html><html><head></head><body></body></html>"

@@ -29,7 +29,7 @@ Most of the gap is APIs we shouldn't add yet, or ever. See
 
 Fixed on 2026-12-04 (`TestScriptInterfaceShape`, `TestScriptEventFields`,
 `TestScriptPlatformInterfaces`). After the fix: 447 globals and 244
-interfaces.
+interfaces (449 and 249 after sections 2 and 3).
 
 What was wrong (the first report overstated one point: the prototypes
 *were* chained; the constructors weren't):
@@ -96,40 +96,79 @@ What was wrong (the first report overstated one point: the prototypes
 
 Not done here: `StyleSheetList` and `CSSRuleList` are still arrays.
 
-## 2. Names only we have
+## 2. Names only we have: done
 
-Left:
+Fixed on 2026-12-04 (`TestScriptPlatformGaps`):
 
-- members with underscores: `_fire`, `_state` and `_headers` on
-  `XMLHttpRequest`, `_buf` on `Response`, `_query` on `URL`,
-  `_contents` on `Range`, `_flush` on `MessagePort`;
-- Animation's `onfinish`, `oncancel` and `onremove` are its own data
-  properties.
+- The prelude's own state (`_fire`, `_state`, `_headers`, `_buf`,
+  `_query`, `_contents` and 36 more) is in private symbols.
+- The fields of `XMLHttpRequest`, `Request`, `Response`, `URL`, `Blob`,
+  `File`, `Range` and the performance entries are accessors on their
+  prototypes, over a private slot, not their own properties. No
+  platform object has keys of its own now.
+- Prototypes given as object literals (`Response`, `URL`, `Headers`,
+  `FormData`, `XMLHttpRequest`) have their `constructor` back.
+- Every interface the engine made in Go had `.name` "constructor", and
+  printed as `function constructor()`. It has its own name now. Its
+  `prototype` is fixed and its global isn't enumerable, so
+  `Object.keys(window)` lists no interfaces.
+- `DOMException` no longer inherits `Error` as a constructor (only its
+  prototype does). `DOMParser`'s method is on its prototype.
+- `Range`'s boundary points are on `AbstractRange`.
+
+Left: Animation's `onfinish`, `oncancel` and `onremove` are its own
+data properties.
 
 ## 3. Wrong or broken behaviour
 
+Fixed on 2026-12-04:
+
+- **`CSS.supports()`** answers as `@supports` does, from what the
+  styler accepts: both forms, and `selector()`.
+- **Navigation Timing.** There's a `PerformanceNavigationTiming` entry
+  with the response's times, the load milestones, the size and the
+  navigation type (navigate, reload or back_forward). The legacy
+  `performance.timing` and `performance.navigation` read the same
+  times. `timeOrigin` is now the navigation's start, as in browsers,
+  not when scripts began. DNS and connection times aren't known
+  separately, so they're the fetch's start, as a reused connection
+  reports.
+- **`performance.now()`** and event timestamps are coarsened to
+  100µs.
+- **`null.x`** says "of null".
+- **`Request`** has its body methods, `bodyUsed`, `body`, `signal`
+  (always one), `keepalive`, `integrity`, `referrerPolicy`,
+  `destination`, `duplex` and the rest. A GET with a body throws.
+  `Blob` and `Response` have `bytes()`, and there's `URL.parse`.
+- **`HTMLInputElement` and `HTMLTextAreaElement`:**
+  - selection: `selectionStart`, `selectionEnd` and
+    `selectionDirection`, `setSelectionRange`, `select`, and
+    `setRangeText` with its four modes. It's the script's selection: a
+    value set puts the caret at its end; the user's caret in the
+    toolkit's field isn't read back yet;
+  - `valueAsNumber`, `valueAsDate`, `stepUp` and `stepDown`, for
+    number, range and the date and time types;
+  - `labels`, `list`, `files` (an empty `FileList`: a page can't be
+    given files yet), `indeterminate`, `textLength`;
+  - `min`, `max`, `step`, `accept`, `dirName`, the `form*`
+    overrides;
+  - `willValidate`, `validationMessage`, and `checkValidity` that
+    fires `invalid`. Validity knows only `valueMissing` (now for check
+    boxes and radio groups too).
+
 Left:
 
-- **`CSS.supports()` always says false**, even for `display: grid`,
-  which we lay out. Sites feature-detect with it and fall back to old
-  layouts.
-- **`performance.getEntriesByType("navigation")` is empty.** There's
-  no navigation timing entry.
-- **`performance.now()` resolves to 1µs.** Chrome coarsens it to 100µs
-  outside cross-origin isolation, a Spectre defence.
-- **Error messages:** `null.x` says "of undefined".
-- **`Request` has none of its members** (`url`, `method`, `headers`,
-  `text()`, and the rest).
-- **`Blob` lacks `size` and `type`** on its prototype.
-- **`HTMLInputElement` lacks** `selectionStart`/`End`/`setRangeText`,
-  `min`/`max`/`step`, `valueAsNumber`, `labels`, `files` and
-  `willValidate`.
 - **Elements lack** the `aria*` reflections and many legacy members.
+  Many members are on `HTMLElement` where browsers have them on one
+  element's interface (`"alt" in div` is true).
+- `Node.lookupNamespaceURI`, `lookupPrefix`, `isDefaultNamespace`.
 - **JS built-ins** (sobek):
   - the legacy `RegExp.$1`…`$9`, `lastMatch` and the rest (Annex B);
   - resizable `ArrayBuffer`;
   - `Symbol.dispose`;
   - `Atomics`.
+- V8's messages differ from sobek's ("Cannot read properties of null
+  (reading 'x')"). That's the engine's own wording, left as it is.
 
 ## 4. Missing features (real work, each its own card)
 
