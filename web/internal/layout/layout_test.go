@@ -496,3 +496,15 @@ func TestInlineSVGPaintFromCSS(t *testing.T) {
 		}
 	}
 }
+
+// A <video> shows its poster (nothing plays here), which also sizes it;
+// with none it's an empty 300x150.
+func TestVideoPoster(t *testing.T) {
+	p, doc := lay(t, page+`<video id=v poster="/still.jpg"></video><video id=w></video>`, 800)
+	if b := p.BoxOf(doc.ByID("v")); b == nil || b.Replaced == nil || !strings.HasSuffix(b.Replaced.URL, "/still.jpg") {
+		t.Errorf("poster: %+v", b)
+	}
+	if b := p.BoxOf(doc.ByID("w")); b == nil || b.Replaced == nil || b.Replaced.URL != "" || b.W != 300 || b.H != 150 {
+		t.Errorf("no poster: %+v", b)
+	}
+}

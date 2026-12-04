@@ -915,3 +915,30 @@ var log = [el("a").isEqualNode(document.querySelectorAll("div")[1]), el("c").isE
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// Media elements behave as a browser's do when it can't play what
+// they're given: load() ends in error code 4 and an error event, play()
+// rejects, canPlayType says "" (JW Player failed on a missing load()).
+func TestScriptMediaElement(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><video id=v muted></video><audio id=a><source src=a.ogg></audio><script>
+var v = document.getElementById("v"), a = document.getElementById("a"), log = [];
+log.push(v instanceof HTMLMediaElement, a instanceof HTMLMediaElement, v instanceof HTMLElement, HTMLMediaElement.HAVE_NOTHING,
+  v.readyState, v.networkState, v.paused, isNaN(v.duration), v.buffered.length, v.canPlayType("video/mp4"), v.muted, v.defaultMuted,
+  v.videoWidth, v.textTracks.length);
+v.addEventListener("loadstart", function () { log.push("loadstart"); });
+v.addEventListener("error", function () { log.push("error:" + v.error.code + ":" + v.networkState); });
+a.querySelector("source").addEventListener("error", function () { log.push("source-error"); });
+v.src = "movie.mp4";
+v.play().catch(function (err) { log.push("play:" + err.name); });
+a.load();
+try { v.volume = 2; } catch (err) { log.push(err.name); }
+v.muted = false; log.push(v.muted, v.defaultMuted);
+</script>`), "https://e.com/")
+	for i := 0; i < 5; i++ {
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
+	}
+	want := "true,true,true,0,0,0,true,true,0,,true,true,0,0,IndexSizeError,false,true,play:NotSupportedError,loadstart,error:4:3,source-error"
+	if got := eval(t, z, `log.join()`); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

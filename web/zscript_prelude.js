@@ -287,6 +287,205 @@
     });
   });
 
+  // ------------------------------------------------- HTMLMediaElement --
+  // <video> and <audio> as a browser has them when it can't play what
+  // they're given: load() looks, finds nothing it supports, and says so
+  // (error code 4, an "error" event); play() rejects; canPlayType says
+  // "". Players then show their own message rather than failing on a
+  // missing method, and pages that only check for them carry on.
+  (function () {
+    var V = g.HTMLVideoElement, A = g.HTMLAudioElement;
+    if (!V || !A) return;
+    function TimeRanges() { throw new TypeError("Illegal constructor"); }
+    def(TimeRanges.prototype, "start", function start(i) { throw new DOMException("The index provided (" + i + ") is greater than or equal to the maximum bound (0).", "IndexSizeError"); });
+    def(TimeRanges.prototype, "end", function end(i) { throw new DOMException("The index provided (" + i + ") is greater than or equal to the maximum bound (0).", "IndexSizeError"); });
+    Object.defineProperty(TimeRanges.prototype, "length", { get: function () { return 0; }, configurable: true });
+    function noRanges() { return Object.create(TimeRanges.prototype); }
+    def(g, "TimeRanges", TimeRanges);
+    var mediaErrors = { MEDIA_ERR_ABORTED: 1, MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3, MEDIA_ERR_SRC_NOT_SUPPORTED: 4 };
+    function MediaError() { throw new TypeError("Illegal constructor"); }
+    Object.keys(mediaErrors).forEach(function (k) {
+      Object.defineProperty(MediaError, k, { value: mediaErrors[k], enumerable: true });
+      Object.defineProperty(MediaError.prototype, k, { value: mediaErrors[k], enumerable: true });
+    });
+    function mediaError(code, msg) {
+      var e = Object.create(MediaError.prototype);
+      Object.defineProperties(e, { code: { value: code, enumerable: true }, message: { value: msg, enumerable: true } });
+      return e;
+    }
+    def(g, "MediaError", MediaError);
+    // Track lists: always empty.
+    function trackList() {
+      var l = new EventTarget();
+      Object.defineProperty(l, "length", { value: 0 });
+      def(l, "getTrackById", function () { return null; });
+      l.onchange = l.onaddtrack = l.onremovetrack = null;
+      return l;
+    }
+
+    function HTMLMediaElement() { throw new TypeError("Illegal constructor"); }
+    HTMLMediaElement.prototype = Object.create(Object.getPrototypeOf(V.prototype), { constructor: { value: HTMLMediaElement, writable: true, configurable: true } });
+    Object.setPrototypeOf(V.prototype, HTMLMediaElement.prototype);
+    Object.setPrototypeOf(A.prototype, HTMLMediaElement.prototype);
+    def(g, "HTMLMediaElement", HTMLMediaElement);
+    var M = HTMLMediaElement.prototype;
+    var consts = { NETWORK_EMPTY: 0, NETWORK_IDLE: 1, NETWORK_LOADING: 2, NETWORK_NO_SOURCE: 3,
+      HAVE_NOTHING: 0, HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2, HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4 };
+    Object.keys(consts).forEach(function (k) {
+      Object.defineProperty(HTMLMediaElement, k, { value: consts[k], enumerable: true });
+      Object.defineProperty(M, k, { value: consts[k], enumerable: true });
+    });
+
+    // Each element's state, kept off the element.
+    var states = new WeakMap();
+    function st(el) {
+      var s = states.get(el);
+      if (!s) {
+        s = { network: 0, error: null, muted: el.hasAttribute("muted"), volume: 1, rate: 1, defaultRate: 1, time: 0,
+          srcObject: null, gen: 0, text: null, audio: null, video: null };
+        states.set(el, s);
+      }
+      return s;
+    }
+    function fire(el, type) { el.dispatchEvent(new Event(type)); }
+    function ro(name, get) { Object.defineProperty(M, name, { get: get, configurable: true, enumerable: true }); }
+    function rw(name, get, set) { Object.defineProperty(M, name, { get: get, set: set, configurable: true, enumerable: true }); }
+
+    ro("networkState", function () { return st(this).network; });
+    ro("readyState", function () { return 0; });
+    ro("error", function () { return st(this).error; });
+    ro("currentSrc", function () { return ""; });
+    ro("duration", function () { return NaN; });
+    ro("paused", function () { return true; });
+    ro("ended", function () { return false; });
+    ro("seeking", function () { return false; });
+    ro("buffered", noRanges);
+    ro("played", noRanges);
+    ro("seekable", noRanges);
+    ro("textTracks", function () { var s = st(this); return s.text || (s.text = trackList()); });
+    ro("audioTracks", function () { var s = st(this); return s.audio || (s.audio = trackList()); });
+    ro("videoTracks", function () { var s = st(this); return s.video || (s.video = trackList()); });
+    ro("sinkId", function () { return ""; });
+    rw("currentTime", function () { return st(this).time; }, function (v) { st(this).time = +v || 0; });
+    rw("volume", function () { return st(this).volume; }, function (v) {
+      v = +v;
+      if (!(v >= 0 && v <= 1)) throw new DOMException("The volume provided (" + v + ") is outside the range [0, 1].", "IndexSizeError");
+      var s = st(this);
+      if (s.volume !== v) { s.volume = v; fire(this, "volumechange"); }
+    });
+    rw("muted", function () { return st(this).muted; }, function (v) {
+      var s = st(this);
+      if (s.muted !== !!v) { s.muted = !!v; fire(this, "volumechange"); }
+    });
+    rw("defaultMuted", function () { return this.hasAttribute("muted"); }, function (v) {
+      if (v) this.setAttribute("muted", ""); else this.removeAttribute("muted");
+    });
+    rw("playbackRate", function () { return st(this).rate; }, function (v) {
+      var s = st(this);
+      if (s.rate !== +v) { s.rate = +v; fire(this, "ratechange"); }
+    });
+    rw("defaultPlaybackRate", function () { return st(this).defaultRate; }, function (v) {
+      var s = st(this);
+      if (s.defaultRate !== +v) { s.defaultRate = +v; fire(this, "ratechange"); }
+    });
+    rw("preservesPitch", function () { return true; }, function () {});
+    rw("srcObject", function () { return st(this).srcObject; }, function (v) { st(this).srcObject = v; this.load(); });
+    rw("preload", function () {
+      var v = (this.getAttribute("preload") || "").toLowerCase();
+      return v === "none" || v === "metadata" || v === "auto" ? v : v === "" && this.hasAttribute("preload") ? "auto" : "metadata";
+    }, function (v) { this.setAttribute("preload", String(v)); });
+    rw("crossOrigin", function () {
+      var v = this.getAttribute("crossorigin");
+      return v === null ? null : v.toLowerCase() === "use-credentials" ? "use-credentials" : "anonymous";
+    }, function (v) { if (v === null) this.removeAttribute("crossorigin"); else this.setAttribute("crossorigin", String(v)); });
+
+    // load: look for a source (src, srcObject or a <source> child); none
+    // can be played here, so the error comes a task later, as it would.
+    def(M, "load", function load() {
+      var el = this, s = st(el), gen = ++s.gen;
+      var had = s.network !== 0;
+      s.error = null;
+      s.time = 0;
+      if (had) { s.network = 0; fire(el, "emptied"); }
+      var sources = Array.prototype.filter.call(el.children, function (k) { return k.localName === "source"; });
+      if (!el.hasAttribute("src") && !s.srcObject && !sources.length) return;
+      s.network = 2;
+      g.setTimeout(function () {
+        if (s.gen !== gen) return;
+        fire(el, "loadstart");
+        if (s.gen !== gen) return;
+        s.error = mediaError(4, "MEDIA_ELEMENT_ERROR: Format error");
+        s.network = 3;
+        if (el.hasAttribute("src") || s.srcObject) fire(el, "error");
+        else sources.forEach(function (src) { if (src.parentNode === el) fire(src, "error"); });
+      }, 0);
+    });
+    def(M, "play", function play() {
+      var el = this, s = st(el);
+      if (s.network === 0) el.load();
+      return Promise.reject(new DOMException(s.error ? "The element has no supported sources." :
+        "Failed to load because no supported source was found.", "NotSupportedError"));
+    });
+    def(M, "pause", function pause() { if (st(this).network === 0) this.load(); });
+    def(M, "canPlayType", function canPlayType() { return ""; });
+    def(M, "fastSeek", function fastSeek(t) { this.currentTime = t; });
+    def(M, "getStartDate", function getStartDate() { return new Date(NaN); });
+    def(M, "addTextTrack", function addTextTrack(kind, label, language) {
+      var t = new EventTarget();
+      t.kind = String(kind); t.label = label === undefined ? "" : String(label);
+      t.language = language === undefined ? "" : String(language);
+      t.id = ""; t.mode = "hidden"; t.cues = null; t.activeCues = null; t.oncuechange = null;
+      def(t, "addCue", function () {}); def(t, "removeCue", function () {});
+      return t;
+    });
+    def(M, "setSinkId", function setSinkId() { return Promise.reject(new DOMException("Audio output devices are not supported", "NotSupportedError")); });
+    def(M, "setMediaKeys", function setMediaKeys() { return Promise.reject(new DOMException("Encrypted media is not supported", "NotSupportedError")); });
+    ro("mediaKeys", function () { return null; });
+    def(M, "captureStream", function captureStream() { throw new DOMException("Media capture is not supported", "NotSupportedError"); });
+    ["abort", "canplay", "canplaythrough", "durationchange", "emptied", "ended", "loadeddata", "loadedmetadata",
+      "loadstart", "pause", "play", "playing", "progress", "ratechange", "seeked", "seeking", "stalled", "suspend",
+      "timeupdate", "volumechange", "waiting", "encrypted", "waitingforkey"].forEach(function (t) {
+      var key = "on" + t, slot = "__on" + t;
+      if (key in M) return;
+      Object.defineProperty(M, key, {
+        configurable: true, enumerable: true,
+        get: function () { return this[slot] || null; },
+        set: function (f) {
+          if (this[slot]) this.removeEventListener(t, this[slot]);
+          this[slot] = typeof f === "function" ? f : null;
+          if (this[slot]) this.addEventListener(t, this[slot]);
+        },
+      });
+    });
+    // Setting src (the property or the attribute through it) loads.
+    var srcDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(M), "src");
+    for (var p = Object.getPrototypeOf(M); !srcDesc && p; p = Object.getPrototypeOf(p)) srcDesc = Object.getOwnPropertyDescriptor(p, "src");
+    if (srcDesc && srcDesc.set) {
+      Object.defineProperty(M, "src", {
+        configurable: true, enumerable: true, get: srcDesc.get,
+        set: function (v) { srcDesc.set.call(this, v); this.load(); },
+      });
+    }
+
+    var VP = V.prototype;
+    Object.defineProperty(VP, "videoWidth", { get: function () { return 0; }, configurable: true, enumerable: true });
+    Object.defineProperty(VP, "videoHeight", { get: function () { return 0; }, configurable: true, enumerable: true });
+    Object.defineProperty(VP, "playsInline", {
+      configurable: true, enumerable: true,
+      get: function () { return this.hasAttribute("playsinline"); },
+      set: function (v) { if (v) this.setAttribute("playsinline", ""); else this.removeAttribute("playsinline"); },
+    });
+    def(VP, "getVideoPlaybackQuality", function getVideoPlaybackQuality() {
+      return { creationTime: performance.now(), totalVideoFrames: 0, droppedVideoFrames: 0, corruptedVideoFrames: 0 };
+    });
+    var frameCallbacks = 0;
+    def(VP, "requestVideoFrameCallback", function requestVideoFrameCallback() { return ++frameCallbacks; }); // no frames come
+    def(VP, "cancelVideoFrameCallback", function cancelVideoFrameCallback() {});
+    def(VP, "requestPictureInPicture", function requestPictureInPicture() {
+      return Promise.reject(new DOMException("Picture-in-Picture is not supported", "NotSupportedError"));
+    });
+  })();
+
   // ------------------------------------------------------ User Timing --
   // performance.mark and measure keep their entries (Next.js times its
   // hydration so, and reads them back); getEntries* and clear* see them.

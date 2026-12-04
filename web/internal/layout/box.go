@@ -452,7 +452,15 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			r.URL = b.resolve(src)
 		}
 		return r
-	case atom.Video, atom.Canvas, atom.Iframe, atom.Embed, atom.Object:
+	case atom.Video:
+		// Nothing plays here: its poster, if it has one, is what's shown,
+		// and sizes it, as before a browser has a frame.
+		r := &Replaced{DefaultW: 300, DefaultH: 150}
+		if p := strings.TrimSpace(n.Attr("poster")); p != "" {
+			r.URL = b.resolve(p)
+		}
+		return r
+	case atom.Canvas, atom.Iframe, atom.Embed, atom.Object:
 		return &Replaced{DefaultW: 300, DefaultH: 150}
 	case atom.Input:
 		t := strings.ToLower(n.Attr("type"))
