@@ -511,6 +511,38 @@ func TestScriptSyncXHR(t *testing.T) {
 	}
 }
 
+// An XHR's readyState 3 (LOADING) has the body received: Google's
+// suggestions parse responseText then, and every one of them threw on
+// an empty one. progress says how much came.
+func TestScriptXHRLoading(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><script>
+			var seen = [], done = false;
+			var x = new XMLHttpRequest();
+			x.onreadystatechange = function () { seen.push(x.readyState + "=" + x.responseText.length); };
+			x.onprogress = function (e) { seen.push("p" + e.loaded + (e.lengthComputable ? "c" : "")); };
+			x.onloadend = function (e) { seen.push("e" + e.loaded); done = true; };
+			x.open("GET", "/s?q=d"); x.send();
+			var b = new XMLHttpRequest(), bs = [];
+			b.responseType = "arraybuffer";
+			b.onreadystatechange = function () { bs.push(b.readyState + ":" + (b.response === null ? "null" : b.response.byteLength)); };
+			b.open("GET", "/s?q=d"); b.send();
+		</script>`,
+		"https://e.com/s?q=d": ")]}'\n[\"d\",[]]",
+	}}
+	z := scripted(t, s, "https://e.com/")
+	deadline := time.Now().Add(2 * time.Second)
+	for eval(t, z, `done && bs.length === 4`) != "true" && time.Now().Before(deadline) {
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
+	}
+	if got, want := eval(t, z, `seen.join()`), "1=0,2=0,3=13,p13c,4=13,e13"; got != want {
+		t.Errorf("text: got %s, want %s", got, want)
+	}
+	if got, want := eval(t, z, `bs.join()`), "1:null,2:null,3:null,4:13"; got != want {
+		t.Errorf("arraybuffer: got %s, want %s", got, want)
+	}
+}
+
 func TestScriptRangeAndMessages(t *testing.T) {
 	s := &site{pages: map[string]string{
 		"https://e.com/": `<!doctype html><body><p id=p>hello <b>big</b> world</p><div id=d></div><script>

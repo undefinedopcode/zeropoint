@@ -1588,3 +1588,21 @@ func TestProxyOwnKeysNil(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+// instanceof a proxy of a function goes by the function's prototype,
+// through the get trap (Google's results page tests elements against a
+// proxied constructor); a proxy of a plain object still throws.
+func TestProxyInstanceof(t *testing.T) {
+	const SCRIPT = `
+	class A {}
+	const P = new Proxy(A, {});
+	assert(new A() instanceof P, "an A");
+	assert(!({} instanceof P), "not an A");
+	assert(!({} instanceof new Proxy(function () {}, {})), "a plain object");
+	const other = {};
+	const G = new Proxy(function F() {}, { get: (t, k) => k === "prototype" ? other : t[k] });
+	assert(Object.create(other) instanceof G, "by the trap's prototype");
+	assert.throws(TypeError, () => ({} instanceof new Proxy({}, {})));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

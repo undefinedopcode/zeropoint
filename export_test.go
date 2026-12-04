@@ -1,0 +1,55 @@
+package zeropoint
+
+import (
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+)
+
+// Harness is the test window, for tests outside the package (a web page
+// in a WebView, typed into as a person would).
+type Harness struct{ h *harness }
+
+func NewHarness(t *testing.T, root *El) *Harness { return &Harness{newHarness(t, root)} }
+
+// Frame paints, as a frame would.
+func (x *Harness) Frame() { x.h.frame() }
+
+// Key presses and lets go of a key, with a frame after each.
+func (x *Harness) Key(k Key, text string) {
+	x.h.key(k, text, 0)
+	x.h.w.handle(platform.KeyEvent{Keysym: uint32(k)})
+	x.h.frame()
+}
+
+// Focused is the ID of the element with the focus.
+func (x *Harness) Focused() string {
+	if f := x.h.w.focus; f != nil {
+		return f.el.id
+	}
+	return ""
+}
+
+// Text is the text in the text field id.
+func (x *Harness) Text(id string) string {
+	n := x.h.node(id)
+	if n.edit == nil {
+		return ""
+	}
+	return string(n.edit.text)
+}
+
+// Click clicks the element id.
+func (x *Harness) Click(id string) { x.h.click(x.h.node(id)) }
+
+// Events drains the window's events.
+func (x *Harness) Events() []Event { return x.h.events() }
+
+// Kids are the IDs of the element id's children.
+func (x *Harness) Kids(id string) []string {
+	var out []string
+	for _, k := range x.h.node(id).kids {
+		out = append(out, k.el.id)
+	}
+	return out
+}

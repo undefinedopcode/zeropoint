@@ -1599,8 +1599,9 @@
   XMLHttpRequest.LOADING = 3; XMLHttpRequest.DONE = 4;
   var xp = XMLHttpRequest.prototype;
   xp.UNSENT = 0; xp.OPENED = 1; xp.HEADERS_RECEIVED = 2; xp.LOADING = 3; xp.DONE = 4;
-  xp[$$fire] = function (type, progress) {
-    var ev = progress ? new ProgressEvent(type, { lengthComputable: false, loaded: 0, total: 0 }) : new Event(type);
+  xp[$$fire] = function (type, progress, loaded) {
+    loaded = loaded || 0;
+    var ev = progress ? new ProgressEvent(type, { lengthComputable: loaded > 0, loaded: loaded, total: loaded }) : new Event(type);
     this.dispatchEvent(ev); // on<type> too: EventTarget's accessors keep it
   };
   xp[$$state] = function (s) { this[$$slot].readyState = s; this[$$fire]("readystatechange"); };
@@ -1685,18 +1686,24 @@
         self[$$slot].statusText = reply.statusText;
         self[$$slot].responseURL = reply.url || "";
         self[$$state](2);
+        // LOADING with the body received (all of it, here): a streaming
+        // reader (Google's suggestions) parses responseText then.
+        var text = host.utf8(buf), n = buf ? buf.byteLength : 0;
+        var plain = self.responseType === "" || self.responseType === "text";
+        if (plain) { self[$$slot].response = text; self[$$slot].responseText = text; }
         self[$$state](3);
-        var text = host.utf8(buf);
+        if (gen !== self[$$gen]) return; // aborted, or opened again
+        self[$$fire]("progress", true, n);
+        if (gen !== self[$$gen]) return;
         switch (self.responseType) {
           case "arraybuffer": self[$$slot].response = buf; break;
           case "json": try { self[$$slot].response = JSON.parse(text); } catch (e) { self[$$slot].response = null; } break;
           case "blob": self[$$slot].response = new Blob([text], { type: self.getResponseHeader("content-type") || "" }); break;
           case "document": self[$$slot].response = null; break;
-          default: self[$$slot].response = text; self[$$slot].responseText = text;
         }
         self[$$state](4);
-        self[$$fire]("load", true);
-        self[$$fire]("loadend", true);
+        self[$$fire]("load", true, n);
+        self[$$fire]("loadend", true, n);
     }
   };
   slots(XMLHttpRequest, ["readyState", "status", "statusText", "response", "responseText", "responseURL", "responseXML", "upload"], ["responseType", "timeout", "withCredentials"]);

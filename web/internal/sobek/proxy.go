@@ -891,6 +891,16 @@ func (p *proxyObject) iterateKeys() iterNextFunc {
 	}).next
 }
 
+// hasInstance is OrdinaryHasInstance for a proxy of a function: x
+// instanceof it goes by the "prototype" its get trap gives, as for the
+// function itself.
+func (p *proxyObject) hasInstance(v Value) bool {
+	if p.call == nil {
+		return p.baseObject.hasInstance(v)
+	}
+	return hasInstance(p.val, v)
+}
+
 func (p *proxyObject) assertCallable() (call func(FunctionCall) Value, ok bool) {
 	if p.call != nil {
 		return func(call FunctionCall) Value {
