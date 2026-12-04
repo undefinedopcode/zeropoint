@@ -210,6 +210,7 @@ func (e *scriptEnv) setupNet() {
 		e.onLayout, _ = sobek.AssertFunction(c.Argument(0))
 		return sobek.Undefined()
 	})
+	e.setupWindows(host)
 	vm.GlobalObject().Set("__host", host)
 }
 

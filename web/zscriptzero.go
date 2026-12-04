@@ -273,7 +273,7 @@ func (z *Zero) activate(n *dom.Node) {
 	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
 		if (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") {
 			if link := z.resolve(x.Attr("href")); link != "" {
-				z.follow(link, false)
+				z.followTarget(link, x.Attr("target"))
 			}
 			return
 		}

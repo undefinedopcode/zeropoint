@@ -98,6 +98,9 @@ type Zero struct {
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
 	activeUntil                      time.Time // transient user activation
+	handle                           uint64    // its window's, for other windows' scripts (zscriptframe.go)
+	frameFocusReq                    string    // a frame's control to give the focus to
+	frameMoves                       uint64    // counts frames moving (their controls do)
 	frameScan                        struct {
 		doc   *zeroDoc
 		shape uint64
@@ -269,6 +272,7 @@ func (z *Zero) Stop() {
 
 func (z *Zero) Close() {
 	z.closeFrames(nil)
+	z.dropHandle()
 	z.Stop()
 	if z.cur != nil {
 		z.dropFonts(z.cur, z.viewTS)
@@ -397,7 +401,10 @@ func (z *Zero) Update(s *zp.WebState) {
 	}
 	if z.form != nil && z.form.focusReq != "" {
 		s.FocusControl, z.form.focusReq = z.form.focusReq, ""
+	} else if z.frameFocusReq != "" {
+		s.FocusControl = z.frameFocusReq
 	}
+	z.frameFocusReq = ""
 	s.Effects = append(s.Effects, z.effects...)
 	z.effects = z.effects[:0]
 }

@@ -570,9 +570,7 @@ func (z *Zero) fieldEvent(e zp.Event) {
 	if fm == nil {
 		return
 	}
-	var id string
-	switch e := e.(type) {
-	case zp.FocusMoved:
+	if e, ok := e.(zp.FocusMoved); ok {
 		f := fm.byID[e.ID]
 		fm.focused = f
 		if f != nil {
@@ -581,24 +579,8 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			z.setFocus(nil, false)
 		}
 		return
-	case zp.TextChanged:
-		id = e.ID
-	case zp.Submit:
-		id = e.ID
-	case zp.Toggled:
-		id = e.ID
-	case zp.Selected:
-		id = e.ID
-	case zp.ValueChanged:
-		id = e.ID
-	case zp.Click:
-		id = e.ID
-	case zp.ColorChanged:
-		id = e.ID
-	case zp.Dismiss:
-		id = e.ID
 	}
-	f := fm.byID[id]
+	f := fm.byID[controlID(e)]
 	if f == nil || f.disabled {
 		return
 	}
@@ -769,24 +751,33 @@ func (z *Zero) fieldOf(id string) *zfield {
 
 // --------------------------------------------- the WebControls methods --
 
-// Controls are the page's form controls (zp.WebControls).
+// Controls are the page's form controls (zp.WebControls), and its
+// frames' where the frames are.
 func (z *Zero) Controls(t *zp.Theme) ([]zp.WebControl, uint64) {
-	if z.form == nil || z.page == nil {
-		return nil, 0
+	gen := z.ControlsGen()
+	if z.page == nil {
+		return nil, gen
 	}
-	ctls := z.form.controls(t, z.page)
-	if bar, ok := z.findBar(t); ok {
-		ctls = append(ctls, bar)
+	var ctls []zp.WebControl
+	if z.form != nil {
+		ctls = z.form.controls(t, z.page)
+		if bar, ok := z.findBar(t); ok {
+			ctls = append(ctls, bar)
+		}
 	}
-	return ctls, z.form.gen
+	return append(ctls, z.frameControls(t)...), gen
 }
 
-// ControlsGen counts changes to the controls.
+// ControlsGen counts changes to the controls (the page's and its frames').
 func (z *Zero) ControlsGen() uint64 {
-	if z.form == nil {
-		return 0
+	var g uint64
+	if z.form != nil {
+		g = z.form.gen
 	}
-	return z.form.gen
+	for _, f := range z.frames {
+		g += f.child.ControlsGen()
+	}
+	return g + z.frameMoves
 }
 
 // ControlsOffset is how far the page is scrolled.
@@ -794,6 +785,9 @@ func (z *Zero) ControlsOffset() (x, y float32) { return 0, z.scrollY }
 
 // ControlEvent handles an event from a form control.
 func (z *Zero) ControlEvent(e zp.Event) {
+	if z.frameControlEvent(e) {
+		return
+	}
 	if c, ok := e.(zp.Click); ok && z.menuChosen(c) || z.findEvent(e) {
 		return
 	}
@@ -821,6 +815,10 @@ func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
 			return true
 		}
 		return false
+	}
+	if fr := z.frameFor(id); fr != nil {
+		z.frameFocus = fr
+		return fr.child.ControlKey(id, e)
 	}
 	f := z.fieldOf(id)
 	if f == nil {

@@ -49,3 +49,34 @@ func TestEnginePanicIsAnError(t *testing.T) {
 		t.Error("a call: no error")
 	}
 }
+
+// A clone made in another runtime (a message to another window) is that
+// runtime's, of every kind, with cycles kept.
+func TestStructuredCloneTo(t *testing.T) {
+	a, b := New(), New()
+	v, err := a.RunString(`var o = {s: "x", n: 1.5, d: new Date(5), bad: new Date(NaN), r: /a+/gi, m: new Map([[1, {k: 2}]]), st: new Set(["q"]),
+  u8: new Uint8Array([1, 2, 3]), e: new TypeError("t"), arr: [1, , 3], big: 10n}; o.self = o; o`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.StructuredCloneTo(b, v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Set("c", c)
+	got, err := b.RunString(`[c.s, c.n, c.d instanceof Date, c.d.getTime(), isNaN(c.bad.getTime()), c.r instanceof RegExp, c.r.flags, c.m.get(1).k,
+  c.st.has("q"), c.u8 instanceof Uint8Array, c.u8.join("-"), c.e instanceof TypeError, c.e.message, 1 in c.arr, c.arr.length, c.big === 10n,
+  c.self === c, Object.getPrototypeOf(c) === Object.prototype].join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "x,1.5,true,5,true,true,gi,2,true,true,1-2-3,true,t,false,3,true,true,true"; got.String() != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if _, err := a.RunString(`function f() {}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.StructuredCloneTo(b, a.Get("f"), nil); err == nil {
+		t.Error("a function cloned")
+	}
+}

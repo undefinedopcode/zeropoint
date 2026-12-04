@@ -1,5 +1,7 @@
 package sobek
 
+import "github.com/undefinedopcode/zeropoint/web/internal/sobek/unistring"
+
 // StructuredClone (zeropoint): the HTML spec's structured clone, as
 // structuredClone, postMessage and history.state use it.
 
@@ -18,7 +20,15 @@ func (e *CloneError) Error() string { return e.What + " could not be cloned." }
 // copy it as a plain object, or an error. Exceptions from getters
 // propagate as panics, as in any native function.
 func (r *Runtime) StructuredClone(v Value, host func(o *Object) (copy Value, ok bool, err error)) (ret Value, err error) {
-	c := &cloner{r: r, memo: map[*Object]Value{}, host: host}
+	return r.StructuredCloneTo(r, v, host)
+}
+
+// StructuredCloneTo is StructuredClone, the copy made in another
+// runtime, dst: a message to another window (each frame has its own
+// runtime). v is r's, and r must be the runtime running (dst idle). host
+// makes its copies in dst.
+func (r *Runtime) StructuredCloneTo(dst *Runtime, v Value, host func(o *Object) (copy Value, ok bool, err error)) (ret Value, err error) {
+	c := &cloner{r: dst, src: r, memo: map[*Object]Value{}, host: host}
 	defer func() {
 		if x := recover(); x != nil {
 			if ce, ok := x.(*CloneError); ok {
@@ -32,7 +42,8 @@ func (r *Runtime) StructuredClone(v Value, host func(o *Object) (copy Value, ok 
 }
 
 type cloner struct {
-	r    *Runtime
+	r    *Runtime // where the copy's made
+	src  *Runtime // whose v is
 	memo map[*Object]Value
 	host func(o *Object) (Value, bool, error)
 }
@@ -58,7 +69,11 @@ func (c *cloner) clone(v Value) Value {
 		}
 		return c.keep(o, s.pValue.ToObject(r))
 	case *dateObject:
-		return c.keep(o, r.builtin_new(r.getDate(), []Value{o}))
+		t := Value(_NaN)
+		if s.isSet() {
+			t = intToValue(s.msec)
+		}
+		return c.keep(o, r.builtin_new(r.getDate(), []Value{t}))
 	case *regexpObject:
 		return c.keep(o, r.builtin_new(r.getRegExp(), []Value{s.source, asciiString(regexpFlags(s.pattern))}))
 	case *arrayBufferObject:
@@ -70,7 +85,14 @@ func (c *cloner) clone(v Value) Value {
 		return c.keep(o, r.ToValue(r.NewArrayBuffer(data)))
 	case *typedArrayObject:
 		buf := c.clone(s.viewedArrayBuf.val)
-		ta := r.typedArrayCreate(s.defaultCtor, buf, intToValue(int64(s.offset*s.elemSize)), intToValue(int64(s.length)))
+		ctor := s.defaultCtor
+		if r != c.src { // the other runtime's constructor of the same name
+			name := nilSafe(ctor.self.getStr("name", nil)).String()
+			if o, ok := r.globalObject.self.getStr(unistring.NewFromString(name), nil).(*Object); ok {
+				ctor = o
+			}
+		}
+		ta := r.typedArrayCreate(ctor, buf, intToValue(int64(s.offset*s.elemSize)), intToValue(int64(s.length)))
 		return c.keep(o, ta.val)
 	case *dataViewObject:
 		buf := c.clone(s.viewedArrayBuf.val)
@@ -130,7 +152,7 @@ func (c *cloner) clone(v Value) Value {
 	if _, ok := o.self.assertCallable(); ok {
 		c.fail(o.String())
 	}
-	tag := c.r.objectproto_toString(FunctionCall{This: o}).String()
+	tag := c.src.objectproto_toString(FunctionCall{This: o}).String()
 	c.fail("#<" + tag[len("[object "):len(tag)-1] + ">")
 	return nil
 }

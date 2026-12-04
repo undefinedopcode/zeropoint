@@ -184,6 +184,9 @@ type navOpts struct {
 	// key started it (Sec-Fetch-User).
 	from *url.URL
 	user bool
+	// ancestors are the documents a frame's in, nearest first (whether
+	// the page lets them show it: X-Frame-Options, frame-ancestors).
+	ancestors []*url.URL
 }
 
 // load is start, for a form's POST too (post, when not nil).
@@ -193,6 +196,10 @@ func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
 
 // navigate loads u (or shows src as u) in the background.
 func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
+	o.ancestors = nil
+	for e := z.parentEngine(); e != nil; e = e.parentEngine() {
+		o.ancestors = append(o.ancestors, e.pageURL())
+	}
 	z.mu.Lock()
 	if z.cancel != nil {
 		z.cancel()
@@ -305,6 +312,11 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		return nil, err
 	}
 	defer r.Body.Close()
+	if dest == "iframe" {
+		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
+			return nil, &frameRefusal{site: r.URL.Host, why: why}
+		}
+	}
 	html := r.ContentType == "" || strings.Contains(r.ContentType, "html")
 	// A server's own error page is shown, as browsers do; without one,
 	// ours.

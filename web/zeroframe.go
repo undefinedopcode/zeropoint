@@ -25,12 +25,13 @@ const (
 type zframe struct {
 	el     *dom.Node
 	child  *Zero
-	source string    // what was loaded: "srcdoc:" and the markup, or the src URL
-	w, h   float32   // the content box, as laid out
-	vx, vy float32   // where it was last painted in the view
-	cursor zp.Cursor // the child's, while the pointer's over it
-	label  string    // for traces: the frame's URL
-	loaded bool      // its first load event has fired
+	source string     // what was loaded: "srcdoc:" and the markup, or the src URL
+	w, h   float32    // the content box, as laid out
+	vx, vy float32    // where it was last painted in the view
+	cursor zp.Cursor  // the child's, while the pointer's over it
+	label  string     // for traces: the frame's URL
+	at     [3]float32 // where its controls were: in the page, and the frame's scroll
+	loaded bool       // its first load event has fired
 }
 
 // frameHost is what a child engine knows of the engine whose frame it's in.
@@ -99,6 +100,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 		}
 		z.frameState(f)
 	}
+	z.framesChanged()
 }
 
 // newFrame makes n's frame, showing about:blank.
@@ -212,6 +214,12 @@ func (z *Zero) frameState(f *zframe) {
 	var s zp.WebState
 	f.child.Update(&s)
 	f.cursor = s.Cursor
+	if s.FocusControl != "" {
+		z.frameFocusReq = s.FocusControl
+		if s.FocusControl == zp.WebFocusView || z.frameFor(s.FocusControl) == f {
+			z.frameFocus = f
+		}
+	}
 	var up []zp.WebEffect
 	for _, ef := range s.Effects {
 		switch ef := ef.(type) {
@@ -262,6 +270,13 @@ func (p zeroPaint) PaintFrame(n *dom.Node, pt *zp.Painter, x, y float32) {
 		return
 	}
 	f.vx, f.vy = x, y
+	if at := [3]float32{x, y + p.z.scrollY, f.child.scrollY}; at != f.at {
+		f.at = at
+		if f.child.ControlsGen() != 0 {
+			p.z.frameMoves++ // its controls move with it
+			p.z.restyled()
+		}
+	}
 	f.child.Paint(pt)
 }
 
@@ -371,4 +386,93 @@ func (z *Zero) framesBusy() bool {
 		}
 	}
 	return false
+}
+
+// ownsControl says whether control id is one of z's own (not its frames').
+func (z *Zero) ownsControl(id string) bool {
+	return z.form != nil && z.form.byID[id] != nil || strings.HasPrefix(id, z.menuPrefix())
+}
+
+// frameFor is the frame of z's that control id is in (or in a frame in
+// it), or nil.
+func (z *Zero) frameFor(id string) *zframe {
+	if id == "" || id == zp.WebFocusView {
+		return nil
+	}
+	for _, f := range z.frames {
+		if f.child.ownsControl(id) || f.child.frameFor(id) != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+// frameControls are the frames' controls, placed in the page where the
+// frames are.
+func (z *Zero) frameControls(t *zp.Theme) []zp.WebControl {
+	var out []zp.WebControl
+	for _, f := range z.childFrames() {
+		cs, _ := f.child.Controls(t)
+		_, sy := f.child.ControlsOffset()
+		for _, c := range cs {
+			c.X += f.vx
+			c.Y += f.vy + z.scrollY - sy
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// frameControlEvent gives an event from a frame's control to the frame;
+// it reports whether one took it. The focus moving tells the frame it
+// left as well as the one it came to.
+func (z *Zero) frameControlEvent(e zp.Event) bool {
+	if fm, ok := e.(zp.FocusMoved); ok {
+		to := z.frameFor(fm.ID)
+		if o := z.frameFocus; o != nil && o != to && fm.ID != zp.WebFocusView {
+			o.child.ControlEvent(zp.FocusMoved{})
+		}
+		if to == nil {
+			if fm.ID != "" {
+				z.frameFocus = nil
+			}
+			return false
+		}
+		z.frameFocus = to
+		if z.focusEl != nil {
+			z.setFocus(nil, false)
+		}
+		to.child.ControlEvent(e)
+		return true
+	}
+	if f := z.frameFor(controlID(e)); f != nil {
+		f.child.ControlEvent(e)
+		return true
+	}
+	return false
+}
+
+// controlID is the ID of the control an event came from.
+func controlID(e zp.Event) string {
+	switch e := e.(type) {
+	case zp.FocusMoved:
+		return e.ID
+	case zp.TextChanged:
+		return e.ID
+	case zp.Submit:
+		return e.ID
+	case zp.Toggled:
+		return e.ID
+	case zp.Selected:
+		return e.ID
+	case zp.ValueChanged:
+		return e.ID
+	case zp.Click:
+		return e.ID
+	case zp.ColorChanged:
+		return e.ID
+	case zp.Dismiss:
+		return e.ID
+	}
+	return ""
 }

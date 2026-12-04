@@ -47,9 +47,13 @@ var scriptPrelude string
 
 // scriptEnv is a document's scripting: its JS runtime and event loop.
 type scriptEnv struct {
-	z  *Zero
-	d  *zeroDoc
-	vm *sobek.Runtime
+	// The window graph's callbacks into the prelude (zscriptframe.go):
+	// a message arrived, the frames changed (and what they were).
+	winMessageFn, framesFn sobek.Value
+	framesSig              string
+	z                      *Zero
+	d                      *zeroDoc
+	vm                     *sobek.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous
 	// XHR): the task's time limit waits too.

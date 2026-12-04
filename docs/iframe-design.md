@@ -231,9 +231,14 @@ console evaluates in.
    `MessageEvent` origin and source, ports across runtimes, `frames["name"]`,
    `contentWindow`, navigation targets (`_parent`, `_top`, named frames).
    Form controls in frames.
+   Done: zeropoint `web/zscriptframe.go` (window handles, proxies,
+   messages), `web/zeroframeok.go` (X-Frame-Options, `frame-ancestors`),
+   frame controls in `web/zeroframe.go`, and sobek's `StructuredCloneTo`.
+   Not yet: MessagePorts and Blobs in messages to another window (they
+   throw DataCloneError); a frame's own context menu.
    Test: a page and two cross-origin frames passing messages through the
-   parent, as reCAPTCHA's anchor and challenge frames do. Then, by hand,
-   Google's sorry page in PJ.
+   parent, as reCAPTCHA's anchor and challenge frames do
+   (`TestFrameSiblings`). Then, by hand, Google's sorry page in PJ.
 3. **Same-origin documents.** `contentDocument`, the `about:blank` document
    at insertion, `document.write` into it, listeners across runtimes,
    adopting nodes. `sandbox` flags.

@@ -1776,6 +1776,88 @@
     }, 0);
   });
 
+  // ----------------------------------------------- other windows --
+  // Frames and the windows they're in, by handle: one proxy each (so
+  // e.source === iframe.contentWindow), with what the HTML spec lets a
+  // script do to another window across origins: postMessage, location
+  // (to navigate), closed, length, frames by index and name, parent, top.
+  var winSelf = host.winSelf(), winProxies = new Map();
+  function targetOrigin(o) {
+    if (o && typeof o === "object") o = o.targetOrigin;
+    return o === undefined ? "/" : String(o);
+  }
+  function winProxy(h) {
+    if (!h) return null;
+    if (h === winSelf) return g;
+    var p = winProxies.get(h);
+    if (p) return p;
+    var loc = {};
+    Object.defineProperties(loc, {
+      href: { get: function () { return host.winHref(h); }, set: function (v) { host.winNavigate(h, String(v), false); } },
+      assign: { value: function assign(u) { host.winNavigate(h, String(u), false); } },
+      replace: { value: function replace(u) { host.winNavigate(h, String(u), true); } },
+      toString: { value: function toString() { return host.winHref(h); } }
+    });
+    var t = {
+      postMessage: function postMessage(data, o) { host.winPost(h, data, targetOrigin(o)); },
+      close: function close() {}, focus: function focus() {}, blur: function blur() {}
+    };
+    // (configurable: a proxy's traps may then answer for them)
+    Object.defineProperties(t, {
+      closed: { get: function () { return host.winClosed(h); }, configurable: true },
+      length: { get: function () { return host.winFrames(h).length; }, configurable: true },
+      parent: { get: function () { return winProxy(host.winParentOf(h)) || p; }, configurable: true },
+      top: { get: function () { return winProxy(host.winTopOf(h)); }, configurable: true },
+      self: { get: function () { return p; }, configurable: true }, window: { get: function () { return p; }, configurable: true }, frames: { get: function () { return p; }, configurable: true },
+      opener: { value: null, configurable: true, writable: true },
+      location: { get: function () { return loc; }, configurable: true }
+    });
+    p = new Proxy(t, {
+      get: function (t, k) {
+        if (k === Symbol.toStringTag) return "Window";
+        if (typeof k !== "string") return undefined;
+        if (/^(0|[1-9]\d*)$/.test(k)) { var hs = host.winFrames(h); return +k < hs.length ? winProxy(hs[+k]) : undefined; }
+        if (k in t) return t[k];
+        var n = host.winNamed(h, k);
+        return n ? winProxy(n) : undefined;
+      },
+      set: function (t, k, v) {
+        if (k === "location") { host.winNavigate(h, String(v), false); return true; }
+        throw new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError");
+      },
+      has: function (t, k) { return k in t; },
+      defineProperty: function () { throw new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError"); },
+      getPrototypeOf: function () { return null; }
+    });
+    winProxies.set(h, p);
+    return p;
+  }
+  Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || g; }, configurable: true, enumerable: true });
+  Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || g; }, configurable: true, enumerable: true });
+  Object.defineProperty(g, "length", { get: function () { return host.winFrames(winSelf).length; }, configurable: true, enumerable: true });
+  g.name = host.frameName();
+  // window[i] and window[name], as the frames come and go.
+  var frameProps = [];
+  host.onFrames(function (n, names) {
+    frameProps.forEach(function (k) { delete g[k]; });
+    frameProps = [];
+    function add(k, get) {
+      if (Object.prototype.hasOwnProperty.call(g, k)) return;
+      Object.defineProperty(g, k, { get: get, configurable: true });
+      frameProps.push(k);
+    }
+    for (var i = 0; i < n; i++) (function (i) { add(String(i), function () { return winProxy(host.winFrames(winSelf)[i]); }); })(i);
+    names.forEach(function (name) { if (name) add(name, function () { return winProxy(host.winNamed(winSelf, name)); }); });
+  });
+  // A message from another window.
+  host.onWinMessage(function (data, origin, src) {
+    g.dispatchEvent(new MessageEvent("message", { data: data, origin: origin, source: winProxy(src) }));
+  });
+  if (g.HTMLIFrameElement) {
+    Object.defineProperty(g.HTMLIFrameElement.prototype, "contentWindow", { get: function () { return winProxy(host.frameOf(this)); }, configurable: true, enumerable: true });
+    Object.defineProperty(g.HTMLIFrameElement.prototype, "contentDocument", { get: function () { return null; }, configurable: true, enumerable: true });
+  }
+
   // --------------------------------------------- the rest, simply stood --
   function Observer(cb) { this._cb = cb; }
   Observer.prototype.observe = function () {};
