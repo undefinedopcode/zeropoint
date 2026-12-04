@@ -1265,12 +1265,171 @@
   def(g, "PerformanceObserver", PerformanceObserver);
 
   def(g, "CSS", { supports: function () { return false; }, escape: function (s) { return String(s).replace(/([^\w-])/g, "\\$1"); } });
-  def(g, "crypto", {
-    getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a; },
-    randomUUID: function () {
-      return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, function (c) {
-        return (c ^ (Math.random() * 16) >> (c / 4)).toString(16);
+
+  // ------------------------------------------------------ Web Crypto --
+  // Random values from the system's generator; SubtleCrypto over Go's
+  // (host.subtle), with CryptoKeys holding Go's key material.
+  function getRandomValues(a) {
+    if (!ArrayBuffer.isView(a) || a instanceof Float32Array || a instanceof Float64Array || a instanceof DataView)
+      throw new DOMException("The provided ArrayBufferView is not an integer array.", "TypeMismatchError");
+    if (a.byteLength > 65536) throw new DOMException("The ArrayBufferView's byte length exceeds 65536.", "QuotaExceededError");
+    new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(new Uint8Array(host.random(a.byteLength)));
+    return a;
+  }
+  function randomUUID() {
+    var b = new Uint8Array(host.random(16));
+    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+    var h = Array.prototype.map.call(b, function (x) { return (x + 0x100).toString(16).slice(1); }).join("");
+    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
+  }
+  function bufOf(x) {
+    if (x instanceof ArrayBuffer) return x.slice(0);
+    if (ArrayBuffer.isView(x)) return x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength);
+    throw new TypeError("Failed to execute on 'SubtleCrypto': not an ArrayBuffer or ArrayBufferView");
+  }
+  function algOf(a) {
+    if (typeof a === "string") a = { name: a };
+    if (!a || typeof a !== "object") throw new TypeError("Algorithm: not an object");
+    var o = {};
+    for (var k in a) {
+      var v = a[k];
+      if (k === "hash") v = typeof v === "string" ? v : v && v.name;
+      else if (k === "public") v = v instanceof CryptoKey ? v._h : null;
+      else if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) v = bufOf(v);
+      o[k] = v;
+    }
+    o.name = String(o.name);
+    return o;
+  }
+  function CryptoKey() { throw new TypeError("Illegal constructor"); }
+  var pairUses = { public: ["verify", "encrypt", "wrapKey"], private: ["sign", "decrypt", "unwrapKey", "deriveKey", "deriveBits"] };
+  function makeKey(r, extractable, usages) {
+    var k = Object.create(CryptoKey.prototype), alg = r.algorithm;
+    if (alg.hash) alg.hash = { name: alg.hash };
+    if (alg.publicExponent) alg.publicExponent = new Uint8Array(alg.publicExponent);
+    usages = Array.prototype.slice.call(usages || []).map(String);
+    if (pairUses[r.type]) usages = usages.filter(function (u) { return pairUses[r.type].indexOf(u) >= 0; });
+    def(k, "_h", r.h);
+    Object.defineProperties(k, {
+      type: { value: r.type, enumerable: true },
+      extractable: { value: r.type === "public" || Boolean(extractable), enumerable: true },
+      algorithm: { value: alg, enumerable: true },
+      usages: { value: usages, enumerable: true },
+    });
+    return k;
+  }
+  Object.defineProperty(CryptoKey.prototype, Symbol.toStringTag, { value: "CryptoKey" });
+  function handle(k, use) {
+    if (!(k instanceof CryptoKey)) throw new TypeError("parameter is not of type 'CryptoKey'");
+    if (use && k.usages.indexOf(use) < 0) throw new DOMException("key.usages does not permit this operation", "InvalidAccessError");
+    return k._h;
+  }
+  function call() {
+    var r = host.subtle.apply(null, arguments);
+    if (r.e === "TypeError") throw new TypeError(r.m);
+    if (r.e) throw new DOMException(r.m, r.e);
+    return r.v;
+  }
+  function later(f) { return new Promise(function (resolve) { resolve(f()); }); }
+  function hmacBits(d) { return d.hash === "SHA-384" || d.hash === "SHA-512" ? 1024 : 512; }
+  function SubtleCrypto() { throw new TypeError("Illegal constructor"); }
+  var subtle = Object.create(SubtleCrypto.prototype);
+  var subtleOps = {
+    digest: function (alg, data) { return later(function () { return call("digest", algOf(alg), bufOf(data)); }); },
+    generateKey: function (alg, extractable, usages) {
+      return later(function () {
+        var r = call("generateKey", algOf(alg));
+        if (Array.isArray(r)) return { publicKey: makeKey(r[0], true, usages), privateKey: makeKey(r[1], extractable, usages) };
+        return makeKey(r, extractable, usages);
+      });
+    },
+    importKey: function (format, data, alg, extractable, usages) {
+      return later(function () {
+        var d = format === "jwk" ? Object.assign({}, data) : bufOf(data);
+        return makeKey(call("importKey", String(format), d, algOf(alg)), extractable, usages);
+      });
+    },
+    exportKey: function (format, key) {
+      return later(function () {
+        handle(key);
+        if (!key.extractable) throw new DOMException("key is not extractable", "InvalidAccessError");
+        var r = call("exportKey", String(format), key._h);
+        if (format === "jwk") { r.ext = true; r.key_ops = key.usages.slice(); }
+        return r;
+      });
+    },
+    sign: function (alg, key, data) { return later(function () { return call("sign", algOf(alg), handle(key, "sign"), bufOf(data)); }); },
+    verify: function (alg, key, sig, data) { return later(function () { return call("verify", algOf(alg), handle(key, "verify"), bufOf(sig), bufOf(data)); }); },
+    encrypt: function (alg, key, data) { return later(function () { return call("encrypt", algOf(alg), handle(key, "encrypt"), bufOf(data)); }); },
+    decrypt: function (alg, key, data) { return later(function () { return call("decrypt", algOf(alg), handle(key, "decrypt"), bufOf(data)); }); },
+    deriveBits: function (alg, key, length) {
+      return later(function () { return call("deriveBits", algOf(alg), handle(key, "deriveBits"), length == null ? null : Number(length)); });
+    },
+    deriveKey: function (alg, key, derived, extractable, usages) {
+      return later(function () {
+        var d = algOf(derived);
+        var bits = call("deriveBits", algOf(alg), handle(key, "deriveKey"), d.length || (/^HMAC$/i.test(d.name) ? hmacBits(d) : null));
+        return makeKey(call("importKey", "raw", bits, d), extractable, usages);
+      });
+    },
+    wrapKey: function (format, key, wrapping, alg) {
+      return subtle.exportKey(format, key).then(function (r) {
+        var data = format === "jwk" ? new TextEncoder().encode(JSON.stringify(r)) : r;
+        return call("encrypt", algOf(alg), handle(wrapping, "wrapKey"), bufOf(data));
+      });
+    },
+    unwrapKey: function (format, data, unwrapping, alg, keyAlg, extractable, usages) {
+      return later(function () {
+        var r = call("decrypt", algOf(alg), handle(unwrapping, "unwrapKey"), bufOf(data));
+        if (format === "jwk") r = JSON.parse(new TextDecoder().decode(r));
+        return subtle.importKey(format, r, keyAlg, extractable, usages);
+      });
+    },
+  };
+  Object.keys(subtleOps).forEach(function (k) { def(SubtleCrypto.prototype, k, subtleOps[k]); });
+  function Crypto() { throw new TypeError("Illegal constructor"); }
+  var cryptoObj = Object.create(Crypto.prototype);
+  def(Crypto.prototype, "getRandomValues", getRandomValues);
+  def(Crypto.prototype, "randomUUID", randomUUID);
+  Object.defineProperty(Crypto.prototype, "subtle", { configurable: true, enumerable: true, get: function () { return subtle; } });
+  def(g, "Crypto", Crypto);
+  def(g, "SubtleCrypto", SubtleCrypto);
+  def(g, "CryptoKey", CryptoKey);
+  def(g, "crypto", cryptoObj);
+
+  // ------------------------------------------------ BroadcastChannel --
+  // Between the page's own channels of a name (there are no other tabs
+  // to tell).
+  var channels = {};
+  class BroadcastChannel extends EventTarget {
+    constructor(name) {
+      super();
+      this.name = String(name);
+      this._closed = false;
+      this._onmessage = null;
+      (channels[this.name] = channels[this.name] || []).push(this);
+    }
+    get onmessage() { return this._onmessage; }
+    set onmessage(f) {
+      if (this._onmessage) this.removeEventListener("message", this._onmessage);
+      this._onmessage = typeof f === "function" ? f : null;
+      if (this._onmessage) this.addEventListener("message", this._onmessage);
+    }
+    postMessage(data) {
+      if (this._closed) throw new DOMException("Channel is closed", "InvalidStateError");
+      var self = this, copy = structuredClone(data);
+      (channels[this.name] || []).forEach(function (c) {
+        if (c === self) return;
+        g.setTimeout(function () {
+          if (!c._closed) c.dispatchEvent(new MessageEvent("message", { data: copy, origin: location.origin }));
+        }, 0);
       });
     }
-  });
+    close() {
+      this._closed = true;
+      var list = channels[this.name] || [], i = list.indexOf(this);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+  def(g, "BroadcastChannel", BroadcastChannel);
 })(this);

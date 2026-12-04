@@ -181,6 +181,7 @@ func (e *scriptEnv) setupNet() {
 		e.styleSheet(e.nodeOf(c.Argument(0)), c.Argument(1).String(), c.Argument(2).String())
 		return sobek.Undefined()
 	})
+	e.setupCrypto(host)
 	vm.GlobalObject().Set("__host", host)
 }
 

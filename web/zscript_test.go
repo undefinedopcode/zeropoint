@@ -641,3 +641,70 @@ var o = new Option("One", "1", true); log.push(o.value + o.text + o.selected); 0
 		t.Errorf("images: %s", got)
 	}
 }
+
+// Web Crypto: known answers, round trips, and the errors pages check
+// for; secure random values; BroadcastChannel within the page.
+func TestScriptWebCrypto(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	eval(t, z, `var out = {}; var te = new TextEncoder();
+function hex(b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return (x + 256).toString(16).slice(1); }).join(""); }
+var s = crypto.subtle;
+(async function () {
+  out.sha = hex(await s.digest("SHA-256", te.encode("abc")));
+  var hk = await s.importKey("raw", te.encode("key"), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  var mac = await s.sign("HMAC", hk, te.encode("The quick brown fox jumps over the lazy dog"));
+  out.hmac = hex(mac) + ":" + (await s.verify("HMAC", hk, mac, te.encode("The quick brown fox jumps over the lazy dog"))) + ":" + hk.algorithm.hash.name + ":" + hk.algorithm.length;
+  var pw = await s.importKey("raw", te.encode("password"), "PBKDF2", false, ["deriveBits", "deriveKey"]);
+  out.pbkdf2 = hex(await s.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: te.encode("salt"), iterations: 1 }, pw, 256));
+  var ak = await s.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: te.encode("salt"), iterations: 1 }, pw, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  var ct = await s.encrypt({ name: "AES-GCM", iv: iv }, ak, te.encode("secret"));
+  out.gcm = new TextDecoder().decode(await s.decrypt({ name: "AES-GCM", iv: iv }, ak, ct)) + ":" + ct.byteLength + ":" + hex(await s.exportKey("raw", ak)).slice(0, 8);
+  var ck = await s.generateKey({ name: "AES-CBC", length: 128 }, true, ["encrypt", "decrypt"]);
+  var civ = new Uint8Array(16);
+  out.cbc = new TextDecoder().decode(await s.decrypt({ name: "AES-CBC", iv: civ }, ck, await s.encrypt({ name: "AES-CBC", iv: civ }, ck, te.encode("sixteen bytes!!!"))));
+  var ec = await s.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  var sig = await s.sign({ name: "ECDSA", hash: "SHA-256" }, ec.privateKey, te.encode("m"));
+  var jwk = await s.exportKey("jwk", ec.publicKey);
+  var pub2 = await s.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+  out.ecdsa = sig.byteLength + ":" + (await s.verify({ name: "ECDSA", hash: "SHA-256" }, pub2, sig, te.encode("m"))) + ":" +
+    (await s.verify({ name: "ECDSA", hash: "SHA-256" }, pub2, sig, te.encode("n"))) + ":" + jwk.kty + jwk.crv + ":" + ec.privateKey.usages.join("+") + ":" + ec.publicKey.usages.join("+");
+  var rsa = await s.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  var spki = await s.exportKey("spki", rsa.publicKey);
+  var rpub = await s.importKey("spki", spki, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, true, ["verify"]);
+  out.rsa = (await s.verify("RSASSA-PKCS1-v1_5", rpub, await s.sign("RSASSA-PKCS1-v1_5", rsa.privateKey, te.encode("x")), te.encode("x"))) + ":" + rsa.publicKey.algorithm.modulusLength + ":" + rpub.algorithm.publicExponent.join("");
+  var a = await s.generateKey({ name: "ECDH", namedCurve: "P-384" }, false, ["deriveBits"]);
+  var b = await s.generateKey({ name: "ECDH", namedCurve: "P-384" }, false, ["deriveBits"]);
+  out.ecdh = hex(await s.deriveBits({ name: "ECDH", public: b.publicKey }, a.privateKey, 384)) === hex(await s.deriveBits({ name: "ECDH", public: a.publicKey }, b.privateKey, 384));
+  var ed = await s.generateKey("Ed25519", false, ["sign", "verify"]);
+  out.ed = await s.verify("Ed25519", ed.publicKey, await s.sign("Ed25519", ed.privateKey, te.encode("e")), te.encode("e"));
+  out.errs = [await s.exportKey("raw", hk).catch(function (e) { return e.name; }), await s.digest("MD5", te.encode("")).catch(function (e) { return e.name; }),
+    await s.sign("HMAC", pw, te.encode("")).catch(function (e) { return e.name; })].join();
+  out.misc = [crypto instanceof Crypto, s instanceof SubtleCrypto, hk instanceof CryptoKey, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID()),
+    crypto.getRandomValues(new Uint32Array(4)).some(function (x) { return x !== 0; })].join();
+  var c1 = new BroadcastChannel("ch"), c2 = new BroadcastChannel("ch");
+  await new Promise(function (r) { c2.onmessage = function (e) { out.bc = e.data.x; r(); }; c1.postMessage({ x: 7 }); });
+  out.done = true;
+})().catch(function (e) { out.fail = String(e) + " " + e.stack; });
+0`)
+	var got string
+	for i := 0; i < 50; i++ {
+		z.Settle(testText, 800, 600, 100*time.Millisecond)
+		got = eval(t, z, `JSON.stringify(out)`)
+		if strings.Contains(got, `"done"`) || strings.Contains(got, `"fail"`) {
+			break
+		}
+	}
+	for _, w := range []string{
+		`"sha":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"`,
+		`"hmac":"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8:true:SHA-256:24"`,
+		`"pbkdf2":"120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"`,
+		`"gcm":"secret:22:120fb6cf"`, `"cbc":"sixteen bytes!!!"`,
+		`"ecdsa":"64:true:false:ECP-256:sign:verify"`, `"rsa":"true:1024:101"`, `"ecdh":true`, `"ed":true`,
+		`"errs":"InvalidAccessError,NotSupportedError,InvalidAccessError"`, `"misc":"true,true,true,true,true"`, `"bc":7`, `"done":true`,
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %s in %s", w, got)
+		}
+	}
+}
