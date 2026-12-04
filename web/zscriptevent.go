@@ -601,6 +601,9 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 	if traced {
 		e.log("trace", fmt.Sprintf("%s on %s: %d listener calls%s", typ, describeHit(n), e.calls-c0,
 			map[bool]string{false: ", default prevented", true: ""}[ok]))
+		if typ == "click" {
+			e.snapLater("a click on " + describeNode(n))
+		}
 	}
 	return ok
 }

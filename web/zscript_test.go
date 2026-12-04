@@ -748,3 +748,31 @@ log.join()`)
 		t.Errorf("got %s", got)
 	}
 }
+
+// A trace with ZEROPOINT_WEB_SNAPSHOT writes the document, with its
+// boxes and computed styles, a while after a click.
+func TestScriptSnapshot(t *testing.T) {
+	t.Setenv("ZEROPOINT_WEB_TRACE", "1")
+	snaps := t.TempDir()
+	t.Setenv("ZEROPOINT_WEB_SNAPSHOT", snaps)
+	defer func(d time.Duration) { snapDelay = d }(snapDelay)
+	snapDelay = 10 * time.Millisecond
+	z := scripted(t, onePage(`<!doctype html><body><button id=b class="sso x">Log in with SSO</button>
+<script>document.getElementById("b").addEventListener("click", function () {});</script>`), "https://e.com/")
+	z.mouse(z.cur.dom.ByID("b"), "click", 1, 1, 0, 0)
+	var files []string
+	for i := 0; i < 100 && len(files) == 0; i++ {
+		time.Sleep(20 * time.Millisecond) // for the snapshot's timer
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+		files, _ = filepath.Glob(filepath.Join(snaps, "snapshot-*.html"))
+	}
+	if len(files) != 1 {
+		t.Fatalf("snapshots: %v", files)
+	}
+	snap, _ := os.ReadFile(files[0])
+	for _, w := range []string{`<button id="b" class="sso x" data-zp="box `, `display: inline-block`, "after a click on button#b"} {
+		if !strings.Contains(string(snap), w) {
+			t.Errorf("snapshot lacks %q:\n%s", w, snap)
+		}
+	}
+}

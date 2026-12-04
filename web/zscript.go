@@ -72,6 +72,7 @@ type scriptEnv struct {
 	// calls; tracing is set while a trace line is made.
 	trace, tracing bool
 	calls          int
+	snapN          int // snapshots written (zscriptsnap.go)
 
 	ctx    context.Context
 	cancel context.CancelFunc
