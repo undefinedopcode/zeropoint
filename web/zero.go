@@ -97,6 +97,7 @@ type Zero struct {
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
+	activeUntil                      time.Time // transient user activation
 	frameScan                        struct {
 		doc   *zeroDoc
 		shape uint64
@@ -617,6 +618,9 @@ func (z *Zero) resolve(href string) string {
 
 func (z *Zero) Pointer(e zp.WebPointer) {
 	z.px, z.py = e.X, e.Y
+	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
+		z.userActivated()
+	}
 	if z.framePointer(e) {
 		return
 	}
@@ -727,7 +731,7 @@ func (z *Zero) follow(link string, newWindow bool) {
 	}
 	z.hist.Push(link)
 	z.mu.Unlock()
-	z.start(u, "", false)
+	z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated()})
 }
 
 // scrollToID scrolls to the element with an id (or name).
@@ -784,6 +788,9 @@ func (z *Zero) scrollTo(y float32) bool {
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {
+	if e.Pressed {
+		z.userActivated()
+	}
 	if handled, ok := z.frameKey(e); ok {
 		if handled || !e.Pressed || z.host != nil {
 			return handled

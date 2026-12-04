@@ -1068,3 +1068,33 @@ s.serializeToString(document.getElementById("d")) + "|" + s.serializeToString(do
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// navigator says what the requests' headers say (Sec-CH-UA,
+// no DNT), with the system's own values.
+func TestScriptNavigatorHonest(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	got := eval(t, z, `var d = navigator.userAgentData, out = [d.brands.map(b => b.brand + "/" + b.version).join(" "), d.mobile, typeof d.platform,
+  navigator.doNotTrack, navigator.hardwareConcurrency > 0, JSON.stringify(d).indexOf("zeropoint") > 0];
+d.getHighEntropyValues(["bitness", "nonsense"]).then(v => out.push(v.bitness, "nonsense" in v));
+out.join()`)
+	if got != "Not.A/Brand/99 zeropoint/0,false,string,,true,true" {
+		t.Errorf("got %s", got)
+	}
+	z.Settle(testText, 800, 600, time.Second)
+	if got := eval(t, z, `out.slice(6).join()`); got != "64,false" && got != "32,false" {
+		t.Errorf("high entropy: %s", got)
+	}
+}
+
+// The browser's own functions are named by their properties and print
+// as native code, whether written in Go or in the prelude; a page's
+// don't.
+func TestScriptBuiltinsNative(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	got := eval(t, z, `[String(document.createElement), String(fetch), fetch.name, String(Object.getOwnPropertyDescriptor(Document.prototype, "body").get),
+  String(XMLSerializer), setTimeout.name, String(function mine() { return 1 })].join("|")`)
+	want := "function createElement() { [native code] }|function fetch() { [native code] }|fetch|function get body() { [native code] }|function XMLSerializer() { [native code] }|setTimeout|function mine() { return 1 }"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -691,7 +691,7 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	}
 	z.hist.Push(link)
 	z.mu.Unlock()
-	z.load(u, "", false, post)
+	z.navigate(u, "", false, navOpts{post: post, from: z.pageURL(), user: z.activated()})
 }
 
 // pageClick handles a click on the page that a control doesn't take: a

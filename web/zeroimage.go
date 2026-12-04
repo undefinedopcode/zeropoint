@@ -52,7 +52,7 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	if im == nil {
 		im = &zeroImage{layout: true}
 		z.images[u] = im
-		go z.fetchImage(u, im)
+		go z.fetchImage(u, im, z.pageURL())
 		return 0, 0, false
 	}
 	if !im.layout {
@@ -73,7 +73,7 @@ func (z *Zero) imageThen(u string, f func(w, h int, ok bool)) {
 	if im == nil {
 		im = &zeroImage{}
 		z.images[u] = im
-		go z.fetchImage(u, im)
+		go z.fetchImage(u, im, z.pageURL())
 	}
 	if im.done {
 		w, h := im.w, im.h
@@ -95,7 +95,7 @@ func (z *Zero) natural(u string) (w, h int, ok bool) {
 	return 0, 0, false
 }
 
-func (z *Zero) fetchImage(s string, im *zeroImage) {
+func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 	finish := func(set func()) {
 		z.mu.Lock()
 		im.done = true
@@ -130,7 +130,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var r *Response
-		r, err = z.fetch.Fetch(ctx, &Request{URL: u})
+		r, err = z.fetch.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "image"})
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
 			r.Body.Close()
@@ -259,7 +259,7 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 	if im == nil {
 		im = &zeroImage{}
 		z.images[u] = im
-		go z.fetchImage(u, im)
+		go z.fetchImage(u, im, z.pageURL())
 		return nil
 	}
 	switch {
@@ -318,7 +318,7 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 	if im == nil {
 		im = &zeroImage{}
 		z.images[u] = im
-		go z.fetchImage(u, im)
+		go z.fetchImage(u, im, z.pageURL())
 		return 0, 0, false
 	}
 	if im.done && im.w <= 0 {
@@ -328,3 +328,12 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 }
 
 func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData { return p.z.painted(u, w, h) }
+
+// pageURL is the shown document's URL (the referrer for what it asks
+// for), or nil; on the UI thread.
+func (z *Zero) pageURL() *url.URL {
+	if z.cur != nil {
+		return z.cur.url
+	}
+	return nil
+}

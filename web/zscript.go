@@ -536,7 +536,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Referrer: e.d.url, Header: http.Header{"Accept": {"*/*"}}})
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Referrer: e.d.url, Dest: "script", Header: http.Header{"Accept": {"*/*"}}})
 	if err != nil {
 		s.err = err
 		return

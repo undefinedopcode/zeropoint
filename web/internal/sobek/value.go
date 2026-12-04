@@ -863,6 +863,7 @@ func (o *Object) Symbols() []*Symbol {
 // DefineDataProperty is a Go equivalent of Object.defineProperty(o, name, {value: value, writable: writable,
 // configurable: configurable, enumerable: enumerable})
 func (o *Object) DefineDataProperty(name string, value Value, writable, configurable, enumerable Flag) error {
+	nameAnon(value, name)
 	return o.runtime.try(func() {
 		o.self.defineOwnPropertyStr(unistring.NewFromString(name), PropertyDescriptor{
 			Value:        value,
@@ -876,6 +877,8 @@ func (o *Object) DefineDataProperty(name string, value Value, writable, configur
 // DefineAccessorProperty is a Go equivalent of Object.defineProperty(o, name, {get: getter, set: setter,
 // configurable: configurable, enumerable: enumerable})
 func (o *Object) DefineAccessorProperty(name string, getter, setter Value, configurable, enumerable Flag) error {
+	nameAnon(getter, "get "+name)
+	nameAnon(setter, "set "+name)
 	return o.runtime.try(func() {
 		o.self.defineOwnPropertyStr(unistring.NewFromString(name), PropertyDescriptor{
 			Getter:       getter,
@@ -914,7 +917,9 @@ func (o *Object) DefineAccessorPropertySymbol(name *Symbol, getter, setter Value
 
 func (o *Object) Set(name string, value interface{}) error {
 	return o.runtime.try(func() {
-		o.self.setOwnStr(unistring.NewFromString(name), o.runtime.ToValue(value), true)
+		v := o.runtime.ToValue(value)
+		nameAnon(v, name)
+		o.self.setOwnStr(unistring.NewFromString(name), v, true)
 	})
 }
 

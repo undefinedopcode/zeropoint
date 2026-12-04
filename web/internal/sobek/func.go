@@ -265,6 +265,9 @@ func (f *baseFuncObject) createInstance(newTarget *Object) *Object {
 }
 
 func (f *baseJsFuncObject) source() String {
+	if f.prg != nil && f.prg.src != nil && f.val.runtime.builtins[f.prg.src.Name()] {
+		return newStringValue(fmt.Sprintf("function %s() { [native code] }", nilSafe(f.getStr("name", nil)).toString()))
+	}
 	return newStringValue(f.src)
 }
 

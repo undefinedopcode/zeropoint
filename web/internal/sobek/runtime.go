@@ -197,6 +197,7 @@ type RandSource func() float64
 type Now func() time.Time
 
 type Runtime struct {
+	builtins        map[string]bool // zeropoint: script names whose functions are built-ins (MarkBuiltin)
 	global          global
 	globalObject    *Object
 	stringSingleton *stringObject
@@ -836,7 +837,7 @@ func (r *Runtime) newWrappedFunc(value reflect.Value) *Object {
 		wrapped: value,
 	}
 	v.self = f
-	name := unistring.NewFromString(runtime.FuncForPC(value.Pointer()).Name())
+	name := goFuncName(value.Pointer())
 	f.init(name, intToValue(int64(value.Type().NumIn())))
 	if iter := r.getGoFuncIterator(value); iter != nil {
 		f._putSym(SymIterator, valueProp(r.newNativeFunc(iter, "[Symbol.iterator]", 0), true, false, true))
@@ -1933,18 +1934,18 @@ func (r *Runtime) toValue(i interface{}, origValue reflect.Value) Value {
 			return valueFalse
 		}
 	case func(FunctionCall) Value:
-		name := unistring.NewFromString(runtime.FuncForPC(reflect.ValueOf(i).Pointer()).Name())
+		name := goFuncName(reflect.ValueOf(i).Pointer())
 		return r.newNativeFunc(i, name, 0)
 	case func(FunctionCall, *Runtime) Value:
-		name := unistring.NewFromString(runtime.FuncForPC(reflect.ValueOf(i).Pointer()).Name())
+		name := goFuncName(reflect.ValueOf(i).Pointer())
 		return r.newNativeFunc(func(call FunctionCall) Value {
 			return i(call, r)
 		}, name, 0)
 	case func(ConstructorCall) *Object:
-		name := unistring.NewFromString(runtime.FuncForPC(reflect.ValueOf(i).Pointer()).Name())
+		name := goFuncName(reflect.ValueOf(i).Pointer())
 		return r.newNativeConstructor(i, name, 0)
 	case func(ConstructorCall, *Runtime) *Object:
-		name := unistring.NewFromString(runtime.FuncForPC(reflect.ValueOf(i).Pointer()).Name())
+		name := goFuncName(reflect.ValueOf(i).Pointer())
 		return r.newNativeConstructor(func(call ConstructorCall) *Object {
 			return i(call, r)
 		}, name, 0)
@@ -2522,8 +2523,9 @@ func (r *Runtime) SetGlobalObject(object *Object) {
 // because if a global lexical binding (let or const) exists, it is set instead.
 func (r *Runtime) Set(name string, value interface{}) error {
 	return r.try(func() {
-		name := unistring.NewFromString(name)
 		v := r.ToValue(value)
+		nameAnon(v, name)
+		name := unistring.NewFromString(name)
 		if ref := r.global.stash.getRefByName(name, false); ref != nil {
 			ref.set(v)
 		} else {

@@ -385,7 +385,7 @@ func fetchFontFile(ctx context.Context, f Fetcher, src string, ref *url.URL) ([]
 	if u.Scheme == "data" {
 		return dataURL(src)
 	}
-	r, err := f.Fetch(ctx, &Request{URL: u, Referrer: ref, Header: http.Header{"Accept": {"font/woff2,font/woff,*/*;q=0.5"}}})
+	r, err := f.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "font", Mode: "cors", Header: http.Header{"Accept": {"font/woff2,font/woff,*/*;q=0.5"}}})
 	if err != nil {
 		return nil, err
 	}

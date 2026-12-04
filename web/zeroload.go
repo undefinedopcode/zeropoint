@@ -77,7 +77,7 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 		// loaded, and sheets scripts add come after.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 30*time.Second)
 		defer cancel()
-		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
+		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
 		if err != nil {
 			f.err = err
 			return
@@ -179,6 +179,11 @@ type navOpts struct {
 	reload     bool    // ask the server again, past the cache's fresh copies
 	restore    float32 // where to scroll to, with restoreSet
 	restoreSet bool
+	// from is the page that started it (its referrer and Sec-Fetch-Site);
+	// nil: the user, typing an address, or the history. user: a click or
+	// key started it (Sec-Fetch-User).
+	from *url.URL
+	user bool
 }
 
 // load is start, for a form's POST too (post, when not nil).
@@ -279,7 +284,11 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 // page if it takes a while, and returns the whole of it.
 func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *sheetLoader, w, h float32, dark bool,
 	publish func(*zeroDoc, bool) bool) (*zeroDoc, error) {
-	req := &Request{URL: u}
+	dest := "document"
+	if z.host != nil {
+		dest = "iframe"
+	}
+	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
 		req.Header = http.Header{"Content-Type": {o.post.ctype}}
@@ -489,5 +498,5 @@ func (z *Zero) refreshDue() {
 		z.hist.Push(to)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{})
+	z.navigate(u, "", false, navOpts{from: z.pageURL()})
 }

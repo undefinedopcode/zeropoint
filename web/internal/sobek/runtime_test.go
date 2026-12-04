@@ -2564,7 +2564,7 @@ func TestStacktraceLocationThrowFromGo(t *testing.T) {
 	if len(stack) != 4 {
 		t.Fatalf("Unexpected stack len: %v", stack)
 	}
-	if frame := stack[0]; !strings.HasSuffix(frame.funcName.String(), "TestStacktraceLocationThrowFromGo.func1") {
+	if frame := stack[0]; frame.funcName != "f" { // zeropoint: named by its property
 		t.Fatalf("Unexpected stack frame 0: %#v", frame)
 	}
 	if frame := stack[1]; frame.funcName != "callee" || frame.pc != 2 {
@@ -2617,7 +2617,7 @@ func TestStacktraceLocationThrowNativeInTheMiddle(t *testing.T) {
 	if frame := stack[0]; frame.funcName != "f1" || frame.pc != 7 {
 		t.Fatalf("Unexpected stack frame 0: %#v", frame)
 	}
-	if frame := stack[1]; !strings.HasSuffix(frame.funcName.String(), "TestStacktraceLocationThrowNativeInTheMiddle.func1") {
+	if frame := stack[1]; frame.funcName != "f" { // zeropoint: named by its property
 		t.Fatalf("Unexpected stack frame 1: %#v", frame)
 	}
 	if frame := stack[2]; frame.funcName != "callee" || frame.pc != 2 {

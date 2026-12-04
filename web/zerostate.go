@@ -3,6 +3,7 @@ package web
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/net/html/atom"
 
@@ -320,3 +321,13 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 	st.Changes = st.Changes[:0]
 	return ok
 }
+
+// userActivated notes the user pressing something: transient activation, as
+// browsers have it (what a click lets a page do, and Sec-Fetch-User).
+func (z *Zero) userActivated() { z.activeUntil = time.Now().Add(activationSpan) }
+
+// activated says whether the user pressed something lately.
+func (z *Zero) activated() bool { return time.Now().Before(z.activeUntil) }
+
+// activationSpan is how long a press counts as the user's doing.
+const activationSpan = 5 * time.Second

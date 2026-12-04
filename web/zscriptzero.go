@@ -376,7 +376,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 		z.mu.Lock()
 		z.hist.Replace(link)
 		z.mu.Unlock()
-		z.start(u, "", false)
+		z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated()})
 		return
 	}
 	z.follow(link, false)

@@ -106,7 +106,7 @@ func TestWrappedFunc(t *testing.T) {
 	const SCRIPT = `
 	assert.sameValue(typeof f, "function");
 	const s = f.toString()
-	assert(s.endsWith("TestWrappedFunc.func1() { [native code] }"), s);
+	assert(s === "function f() { [native code] }", s); // zeropoint: named by its property
 	assert(f(1, "a"));
 	assert(!f(0, ""));
 	`

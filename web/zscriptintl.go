@@ -113,6 +113,7 @@ func (e *scriptEnv) setupIntl() {
 		return vm.ToValue(segmentUTF16(s, granularity))
 	})
 	vm.Set("__intl", native)
+	e.vm.MarkBuiltin("intl")
 	e.run("intl", scriptIntl)
 }
 

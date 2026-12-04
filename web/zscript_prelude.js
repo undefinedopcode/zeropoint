@@ -7,6 +7,8 @@
   delete g.__host;
 
   function def(o, name, v) {
+    // A built-in's name is its property's, as for the engine's own.
+    if (typeof v === "function" && !v.name && typeof name === "string") Object.defineProperty(v, "name", { value: name, configurable: true });
     Object.defineProperty(o, name, { value: v, writable: true, configurable: true, enumerable: false });
   }
 

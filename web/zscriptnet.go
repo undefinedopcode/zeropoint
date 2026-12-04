@@ -271,7 +271,7 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, Anonymous: cross})
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, Anonymous: cross, Mode: "cors"})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
@@ -334,7 +334,7 @@ func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page str
 	if len(names) > 0 {
 		ph.Set("Access-Control-Request-Headers", strings.Join(names, ","))
 	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: ph, Anonymous: true})
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: ph, Anonymous: true, Mode: "cors", Referrer: e.d.url})
 	if err != nil {
 		return false
 	}

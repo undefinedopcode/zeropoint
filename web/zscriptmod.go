@@ -287,7 +287,7 @@ func (l *modLoader) fetch(us string, o fetchOpts) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, 30*time.Second)
 	defer cancel()
-	r, err := l.e.z.fetch.Fetch(ctx, &Request{URL: u, Header: h, Referrer: l.e.d.url, Anonymous: cross && !o.credentials})
+	r, err := l.e.z.fetch.Fetch(ctx, &Request{URL: u, Header: h, Referrer: l.e.d.url, Anonymous: cross && !o.credentials, Dest: "script", Mode: "cors"})
 	if err != nil {
 		return "", err
 	}

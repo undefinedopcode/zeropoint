@@ -157,8 +157,21 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
-		f.child.Load(src)
+		f.child.loadFrom(src, z.pageURL())
 	}
+}
+
+// loadFrom loads loc in the engine as a navigation from page from.
+func (z *Zero) loadFrom(loc string, from *url.URL) {
+	u, err := ParseLocation(loc)
+	if err != nil {
+		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
+		return
+	}
+	z.mu.Lock()
+	z.hist.Push(u.String())
+	z.mu.Unlock()
+	z.navigate(u, "", false, navOpts{from: from})
 }
 
 // docURL is the shown document's URL, or "".

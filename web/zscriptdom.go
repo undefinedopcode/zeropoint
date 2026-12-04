@@ -430,6 +430,7 @@ func (e *scriptEnv) setup() {
 	e.setupWindow(target)
 	e.setupCustomElements()
 	e.setupNet()
+	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
 	e.run("prelude", scriptPrelude)
 	e.setupIntl()
 }

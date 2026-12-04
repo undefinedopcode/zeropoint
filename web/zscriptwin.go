@@ -8,6 +8,7 @@ import (
 	"html"
 	"net/url"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -864,7 +865,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("userAgent", ua)
 	nav.Set("appName", "Netscape")
 	nav.Set("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
-	nav.Set("platform", "Linux x86_64")
+	nav.Set("platform", navPlatform())
 	nav.Set("vendor", "Google Inc.") // as every Chromium browser says, with the UA
 	nav.Set("vendorSub", "")
 	nav.Set("productSub", "20030107")
@@ -874,12 +875,56 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("languages", vm.ToValue(langs))
 	nav.Set("onLine", true)
 	nav.Set("cookieEnabled", true)
-	nav.Set("doNotTrack", "1")
-	nav.Set("hardwareConcurrency", 4)
+	nav.Set("doNotTrack", sobek.Null()) // no DNT header is sent
+	nav.Set("hardwareConcurrency", runtime.NumCPU())
 	nav.Set("maxTouchPoints", 0)
 	nav.Set("webdriver", false)
 	nav.Set("javaEnabled", func() bool { return false })
 	nav.Set("sendBeacon", func() bool { return true })
+	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
+	var bl []any
+	for _, b := range brands {
+		bl = append(bl, map[string]any{"brand": b.Brand, "version": b.Version})
+	}
+	uad := vm.NewObject()
+	low := func() *sobek.Object {
+		o := vm.NewObject()
+		o.Set("brands", vm.ToValue(bl))
+		o.Set("mobile", false)
+		o.Set("platform", chPlatform())
+		return o
+	}
+	uad.Set("brands", vm.ToValue(bl))
+	uad.Set("mobile", false)
+	uad.Set("platform", chPlatform())
+	uad.Set("toJSON", func() sobek.Value { return low() })
+	uad.Set("getHighEntropyValues", func(c sobek.FunctionCall) sobek.Value {
+		arch, bits := "x86", "64"
+		switch runtime.GOARCH {
+		case "arm64":
+			arch = "arm"
+		case "arm":
+			arch, bits = "arm", "32"
+		case "386":
+			bits = "32"
+		}
+		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": "",
+			"uaFullVersion": "0", "fullVersionList": bl, "wow64": false, "formFactors": []any{"Desktop"}}
+		o := low()
+		if h, ok := c.Argument(0).Export().([]any); ok {
+			for _, k := range h {
+				if ks, ok := k.(string); ok {
+					if v, ok := known[ks]; ok {
+						o.Set(ks, vm.ToValue(v))
+					}
+				}
+			}
+		}
+		p, resolve, _ := vm.NewPromise()
+		resolve(o)
+		return vm.ToValue(p)
+	})
+	nav.Set("userAgentData", uad)
 	g.Set("navigator", nav)
 
 	// Timers and frames.
@@ -1417,4 +1462,21 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	e.z.imageThen(e.resolve(src), func(_, _ int, ok bool) {
 		e.post(func() { end(ok) })
 	})
+}
+
+// navPlatform is navigator.platform as browsers give it for this system.
+func navPlatform() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "MacIntel" // on Apple silicon too
+	case "windows":
+		return "Win32"
+	}
+	switch runtime.GOARCH {
+	case "arm64":
+		return "Linux aarch64"
+	case "386":
+		return "Linux i686"
+	}
+	return "Linux x86_64"
 }

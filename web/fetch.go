@@ -46,6 +46,19 @@ type Request struct {
 	// Anonymous sends no cookies and keeps none it's sent (a script's
 	// request to another origin).
 	Anonymous bool
+	// Dest is what it's for, as Fetch's request destination:
+	// "document", "iframe", "image", "script", "style", "font", or
+	// "empty" (a script's fetch or XHR, and ""). Mode is its mode:
+	// "navigate", "cors", "no-cors" or "same-origin"; "" is navigate for a
+	// document or iframe, else no-cors. They give its Accept and
+	// Sec-Fetch-* headers.
+	Dest, Mode string
+	// Initiator is the page that asked for it (Sec-Fetch-Site); nil is
+	// Referrer, and with neither the user did (typing an address).
+	Initiator *url.URL
+	// User says a navigation was the user's doing (a click), as
+	// Sec-Fetch-User says.
+	User bool
 }
 
 // Response is what a fetch got. Close its Body.
@@ -177,16 +190,7 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		}
 		req.Header.Set("User-Agent", ua)
 	}
-	if req.Header.Get("Accept") == "" {
-		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
-	}
-	if req.Header.Get("Accept-Language") == "" {
-		req.Header.Set("Accept-Language", acceptLanguage(f.languages()))
-	}
-	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
-	if r.Referrer != nil && r.Referrer.Scheme == r.URL.Scheme {
-		req.Header.Set("Referer", r.Referrer.String())
-	}
+	browserHeaders(req.Header, r, acceptLanguage(f.languages()))
 	key := r.URL.String()
 	var cached *cacheEntry
 	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" && !r.Anonymous {
