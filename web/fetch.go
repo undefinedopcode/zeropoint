@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -128,7 +129,16 @@ func dataHome() string {
 // now and then, or sites will warn of an old browser.
 const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 zeropoint/0"
 
-var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect}
+var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect, Transport: browserTransport()}
+
+// browserTransport is the default transport (HTTP/2, proxies from the
+// environment) with TLS sessions kept, so connections to a server
+// resume their sessions as browsers' do.
+func browserTransport() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{ClientSessionCache: tls.NewLRUClientSessionCache(512)}
+	return t
+}
 
 // checkRedirect stops after ten redirects, as browsers about do.
 func checkRedirect(req *http.Request, via []*http.Request) error {

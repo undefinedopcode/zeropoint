@@ -84,6 +84,7 @@ func browserHeaders(h http.Header, r *Request, acceptLang string) {
 	}
 	if mode == "navigate" {
 		set("Upgrade-Insecure-Requests", "1")
+		set("Priority", "u=0, i") // RFC 9218: the most urgent, shown as it arrives
 	}
 	// Fetch Metadata and client hints go to secure origins only.
 	if !trustworthy(r.URL) {

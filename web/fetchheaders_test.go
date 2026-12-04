@@ -16,7 +16,7 @@ func TestBrowserHeaders(t *testing.T) {
 	}{
 		{"typed address", Request{URL: u("https://www.google.com/"), Dest: "document", Mode: "navigate"},
 			map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "",
-				"Upgrade-Insecure-Requests": "1", "Referer": "", "Sec-CH-UA-Mobile": "?0"}},
+				"Upgrade-Insecure-Requests": "1", "Referer": "", "Sec-CH-UA-Mobile": "?0", "Priority": "u=0, i"}},
 		{"a link clicked, same origin", Request{URL: u("https://www.google.com/search?q=x"), Dest: "document", User: true,
 			Referrer: u("https://www.google.com/#frag")},
 			map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-User": "?1", "Referer": "https://www.google.com/"}},
