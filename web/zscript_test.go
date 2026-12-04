@@ -731,3 +731,20 @@ document.getElementById("b").addEventListener("click", function () {
 		}
 	}
 }
+
+// The native value setter, where React and Radix look for it: the
+// interface prototype's own property.
+func TestScriptNativeValueSetter(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><select id=s><option>a</option><option>b</option></select><input id=i>`), "https://e.com/")
+	got := eval(t, z, `var s = document.getElementById("s"), i = document.getElementById("i"), log = [];
+s.addEventListener("change", function () { log.push("change:" + s.value); });
+var set = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set;
+set.call(s, "b"); s.dispatchEvent(new Event("change", { bubbles: true }));
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "typed");
+log.push(i.value, typeof Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked").get,
+  Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "value") === undefined);
+log.join()`)
+	if got != "change:b,typed,function,true" {
+		t.Errorf("got %s", got)
+	}
+}

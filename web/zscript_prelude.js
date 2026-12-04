@@ -217,6 +217,39 @@
   else if (g.document) Object.defineProperty(g.document, "styleSheets", styleSheetsProp);
   if (g.ShadowRoot && g.ShadowRoot.prototype) Object.defineProperty(g.ShadowRoot.prototype, "styleSheets", styleSheetsProp);
 
+  // ------------------------------------- interfaces' own properties --
+  // Form and media properties are on the shared HTMLElement prototype;
+  // the interfaces that have them by the spec get them as their own too,
+  // where libraries look for the native setter (Radix and React read
+  // Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")).
+  var ownProps = {
+    HTMLInputElement: "value defaultValue checked defaultChecked indeterminate type name disabled required readOnly placeholder " +
+      "min max step multiple files form labels selectionStart selectionEnd selectionDirection valueAsNumber valueAsDate " +
+      "validity validationMessage willValidate select setSelectionRange setRangeText checkValidity reportValidity " +
+      "setCustomValidity src alt accept autocomplete maxLength minLength pattern size width height list",
+    HTMLSelectElement: "value type name disabled required multiple size length options selectedOptions selectedIndex form " +
+      "labels add remove item namedItem validity validationMessage willValidate checkValidity reportValidity setCustomValidity",
+    HTMLTextAreaElement: "value defaultValue type name disabled required readOnly placeholder rows cols wrap maxLength minLength " +
+      "form labels selectionStart selectionEnd selectionDirection select setSelectionRange setRangeText textLength validity " +
+      "validationMessage willValidate checkValidity reportValidity setCustomValidity",
+    HTMLOptionElement: "value text label selected defaultSelected disabled index form",
+    HTMLButtonElement: "value type name disabled form labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity",
+    HTMLFormElement: "elements length action method enctype target name noValidate submit requestSubmit reset checkValidity reportValidity",
+    HTMLImageElement: "src srcset sizes alt width height naturalWidth naturalHeight complete currentSrc decoding loading crossOrigin useMap isMap",
+    HTMLAnchorElement: "href target download rel hreflang type text protocol host hostname port pathname search hash origin username password",
+  };
+  Object.keys(ownProps).forEach(function (iface) {
+    var C = g[iface];
+    if (!C || !C.prototype) return;
+    ownProps[iface].split(" ").forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(C.prototype, k)) return;
+      for (var p = Object.getPrototypeOf(C.prototype); p; p = Object.getPrototypeOf(p)) {
+        var d = Object.getOwnPropertyDescriptor(p, k);
+        if (d) { Object.defineProperty(C.prototype, k, d); return; }
+      }
+    });
+  });
+
   // ------------------------------------------ Image, Audio, Option --
   // Named constructors that make elements.
   function Image(width, height) {
