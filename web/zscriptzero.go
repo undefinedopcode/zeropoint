@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -705,6 +707,27 @@ func (z *Zero) Console() []string {
 		return nil
 	}
 	return append([]string(nil), z.js.console...)
+}
+
+// EvalScript runs src in the shown page's scripts and gives its value
+// as a string, for tools that look into a page (webshot -eval). UI
+// thread.
+func (z *Zero) EvalScript(src string) (string, error) {
+	e := z.scriptsOn()
+	if e == nil {
+		return "", fmt.Errorf("the page has no scripts running")
+	}
+	var out string
+	var err error
+	e.guard("eval", func() error {
+		var v sobek.Value
+		v, err = e.vm.RunString(src)
+		if err == nil && v != nil {
+			out = v.String()
+		}
+		return nil
+	})
+	return out, err
 }
 
 // Settle runs the shown page's scripts until they're quiet (nothing

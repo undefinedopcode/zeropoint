@@ -79,6 +79,7 @@ func main() {
 	js := flag.Bool("js", false, "run the page's scripts (zero)")
 	reader := flag.Bool("reader", false, "before capturing, show the page's reader view (zero)")
 	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
+	evalJS := flag.String("eval", "", "before capturing, run this script in the page and print its value (zero, with -js)")
 	flag.Parse()
 	darkFlag, jsFlag = *dark, *js
 	if *cpuProfile != "" {
@@ -156,14 +157,14 @@ func main() {
 				}
 			case <-captureAt:
 				captureAt = nil
-				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll || *reader {
+				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll || *reader || *evalJS != "" {
 					go func() {
 						if *click != "" || *typing != "" {
 							interact(app, page, *click, *typing)
 							time.Sleep(*settle * 3)
 						}
-						if *find != "" || *hover != "" || *selectAll || *reader {
-							look(app, page, *find, *hover, *selectAll, *reader)
+						if *find != "" || *hover != "" || *selectAll || *reader || *evalJS != "" {
+							look(app, page, *find, *hover, *selectAll, *reader, *evalJS)
 							time.Sleep(*settle)
 						}
 						if *scroll > 0 {
