@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -299,12 +300,52 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) sobek.Value {
 	if !ok {
 		return nil
 	}
+	// Its names are looked up in the element, its form, then the
+	// document, before the globals (so onchange="form.submit()" and
+	// oninput="check(value)" work).
+	scopes := []sobek.Value{e.wrap(e.d.dom.Root)}
+	head := "(function($zpD"
+	body := "with($zpD)"
+	if f := formOwner(e.d.dom, n); f != nil {
+		scopes = append(scopes, e.elementScope(f))
+		head += ",$zpF"
+		body += "with($zpF)"
+	}
+	scopes = append(scopes, e.elementScope(n))
+	head += ",$zpE){"
+	body += "with($zpE)return function(event){\n" + src + "\n}})"
 	var fn sobek.Value
-	e.guard("an on"+typ+" attribute", func() (err error) {
-		fn, err = e.vm.RunString("(function(event){\n" + src + "\n})")
-		return
+	e.guard("an on"+typ+" attribute", func() error {
+		mk, err := e.vm.RunString(head + body)
+		if err != nil {
+			return err
+		}
+		call, _ := sobek.AssertFunction(mk)
+		fn, err = call(sobek.Undefined(), scopes...)
+		return err
 	})
 	return fn
+}
+
+// formOwner is the form a control belongs to: its form attribute's, or
+// the form it's in (nil for an element that isn't a form's).
+func formOwner(d *dom.Document, n *dom.Node) *dom.Node {
+	if !(n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Is(atom.Button) || n.Is(atom.Fieldset) ||
+		n.Is(atom.Output) || n.Is(atom.Object) || n.Is(atom.Img) || n.Is(atom.Label)) {
+		return nil
+	}
+	if id := n.Attr("form"); id != "" && !n.Is(atom.Img) && !n.Is(atom.Label) {
+		if f := d.ByID(id); f != nil && f.Is(atom.Form) {
+			return f
+		}
+		return nil
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Is(atom.Form) {
+			return p
+		}
+	}
+	return nil
 }
 
 func attrValue(n *dom.Node, name string) (string, bool) {

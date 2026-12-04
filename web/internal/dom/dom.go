@@ -136,6 +136,9 @@ type Document struct {
 	// classes and states, which restyling takes care of.
 	Version uint64
 	Shape   uint64
+	// Names counts changes to ids and name attributes (with Shape, for
+	// the indexes of named things).
+	Names uint64
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool
@@ -662,6 +665,9 @@ func (n *Node) RemoveAttr(name string) {
 func (n *Node) attrChanged(name, old, value string) {
 	if shapes(name) && n.doc != nil {
 		n.doc.Shape++
+	}
+	if (name == "id" || name == "name") && n.doc != nil {
+		n.doc.Names++
 	}
 	if name == "id" && n.doc != nil {
 		if id := n.ID(); id != "" {

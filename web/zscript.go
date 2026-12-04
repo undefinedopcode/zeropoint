@@ -124,6 +124,8 @@ type scriptEnv struct {
 	milestones map[string]float64
 	// textSels are text controls' selections as scripts set them.
 	textSels map[*dom.Node]*textSel
+	// namedAt is the index of the window's and document's named elements.
+	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
 	selChanging map[*dom.Node]bool
 	// canvases are the canvases scripts have drawn on or read, by node

@@ -517,17 +517,14 @@ func (e *scriptEnv) setupForms() {
 		return nil
 	}, nil)
 	e.acc(html, "elements", func(n *dom.Node) any {
-		return listOf{"HTMLFormControlsCollection", descendants(n, func(x *dom.Node) bool {
-			return x.Is(atom.Input) || x.Is(atom.Select) || x.Is(atom.Textarea) || x.Is(atom.Button) || x.Is(atom.Fieldset) ||
-				x.Is(atom.Output) || x.Is(atom.Object)
-		})}
+		return listOf{"HTMLFormControlsCollection", formControls(n)}
 	}, nil)
 	e.acc(html, "length", func(n *dom.Node) any {
 		if n.Is(atom.Select) {
 			return len(options(n))
 		}
 		if n.Is(atom.Form) {
-			return int(e.wrap(n).(*sobek.Object).Get("elements").ToObject(vm).Get("length").ToInteger())
+			return len(formControls(n))
 		}
 		return nil
 	}, func(n *dom.Node, v sobek.Value) {
@@ -1035,6 +1032,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		}
 		wproto.DefineAccessorProperty(name, gv, sv, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
+	e.setupNamed(wproto)
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
 	wacc("outerWidth", func() any { return int(z.viewW) }, nil)

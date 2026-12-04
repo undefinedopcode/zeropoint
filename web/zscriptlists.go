@@ -120,7 +120,7 @@ func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
 	for i, n := range ns {
 		o.DefineDataProperty(strconv.Itoa(i), e.wrap(n), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
-	if kind != "NodeList" {
+	if kind != "NodeList" && kind != "RadioNodeList" {
 		for _, n := range ns {
 			for _, k := range []string{n.ID(), n.Attr("name")} {
 				if k == "" || o.Get(k) != nil {
@@ -129,7 +129,19 @@ func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
 				if _, err := strconv.Atoi(k); err == nil {
 					continue
 				}
-				o.DefineDataProperty(k, e.wrap(n), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+				v := e.wrap(n)
+				if kind == "HTMLFormControlsCollection" { // several of a name: a RadioNodeList
+					var same []*dom.Node
+					for _, m := range ns {
+						if m.ID() == k || m.Attr("name") == k {
+							same = append(same, m)
+						}
+					}
+					if len(same) > 1 {
+						v = e.listObj("RadioNodeList", same)
+					}
+				}
+				o.DefineDataProperty(k, v, sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 			}
 		}
 	}

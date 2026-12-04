@@ -1344,11 +1344,19 @@
   }
 
   // --------------------------------------------------------- FormData --
+  // A form's own elements, even with a control named "elements".
+  var formElements = (function () {
+    for (var p = g.HTMLFormElement.prototype; p; p = Object.getPrototypeOf(p)) {
+      var d = Object.getOwnPropertyDescriptor(p, "elements");
+      if (d) return d.get;
+    }
+  })();
   function FormData(form) {
     this[$$list] = [];
-    if (form && form.elements) {
-      for (var i = 0; i < form.elements.length; i++) {
-        var el = form.elements[i];
+    var els = form instanceof g.HTMLFormElement ? formElements.call(form) : null;
+    if (els) {
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
         if (!el.name || el.disabled) continue;
         var t = (el.type || "").toLowerCase();
         if (t === "submit" || t === "button" || t === "reset" || t === "image" || t === "file") continue;

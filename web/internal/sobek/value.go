@@ -815,6 +815,17 @@ func (o *Object) Get(name string) Value {
 // GetIdx returns an object's property by a numeric key. This is mostly useful if the object is an Array to avoid
 // converting the index into a string.
 // This method will panic with an *Exception if a JavaScript exception is thrown in the process. Use Runtime.Try to catch these.
+// Has says whether the object or its prototypes have the property (the
+// in operator).
+func (o *Object) Has(name string) bool {
+	return o.self.hasPropertyStr(unistring.NewFromString(name))
+}
+
+// HasOwn says whether the object itself has the property.
+func (o *Object) HasOwn(name string) bool {
+	return o.self.hasOwnPropertyStr(unistring.NewFromString(name))
+}
+
 func (o *Object) GetIdx(idx int64) Value {
 	return o.self.getIdx(valueInt(idx), nil)
 }

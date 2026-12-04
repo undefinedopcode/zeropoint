@@ -1323,3 +1323,43 @@ q.addEventListener("selectionchange", function () { log.push("change " + q.selec
 		t.Errorf("new value: %s", got)
 	}
 }
+
+// Named access: a form's controls by name and id (before its own
+// members), elements as window globals (after real globals and vars),
+// the document's forms and images by name, and on<type> attributes'
+// scope of element, form and document.
+func TestScriptNamedAccess(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>
+<form id=f name=login><input name=user value=ada><input id=pw value=secret>
+<input type=radio name=r value=1><input type=radio name=r value=2 checked>
+<input name=action value=act oninput="got = value + ' ' + form.id + ' ' + user.value + ' ' + typeof submit">
+<button id=b onclick="got = typeof close + ' ' + (close === document.close) + ' ' + typeof form">x</button></form>
+<img name=pic><div id=box onclick="got = typeof form + ' ' + typeof value"></div><div id=mine></div><div id=navigator></div>
+<script>var mine = 1, got;</script>`), "https://e.com/")
+	for _, c := range [][2]string{
+		{`document.forms.login.user.value + " " + document.forms.f.pw.value + " " + document.forms[0][1].value`, "ada secret secret"},
+		{`var r = document.forms[0].r; r.length + " " + r.value + " " + (r instanceof RadioNodeList)`, "2 2 true"},
+		{`var r = document.forms[0].elements.r; r.value = "1"; r.value + " " + r[0].checked`, "1 true"},
+		{`document.forms[0].action.value + " " + ("user" in document.forms[0]) + " " + document.forms[0].length`, "act true 6"},
+		{`new FormData(document.forms[0]).get("action")`, "act"},
+		{`typeof f + " " + (window.f === document.forms[0]) + " " + box.id + " " + window.pic.tagName + " " + ("box" in window)`, "object true box IMG true"},
+		{`mine + " " + (navigator.userAgent !== undefined) + " " + typeof nothere`, "1 true undefined"},
+		{`try { nothere; "no" } catch (e) { e.name }`, "ReferenceError"},
+		{`document.login.id + " " + document.pic.tagName + " " + typeof document.box + " " + typeof document.title`, "f IMG undefined string"},
+		{`box.id = "crate"; typeof box + " " + crate.id`, "undefined crate"},
+		{`var fm = document.forms[0]; fm.expando = 5; fm.expando + " " + (fm === document.getElementById("f"))`, "5 true"},
+	} {
+		if got := eval(t, z, c[0]); got != c[1] {
+			t.Errorf("%s = %q, want %q", c[0], got, c[1])
+		}
+	}
+	for _, c := range [][2]string{
+		{`document.forms[0].action.dispatchEvent(new Event("input"))`, "act f ada function"},
+		{`document.getElementById("b").click()`, "function true object"},
+		{`crate.click()`, "undefined undefined"},
+	} {
+		if got := eval(t, z, c[0]+"; got"); got != c[1] {
+			t.Errorf("%s: %q, want %q", c[0], got, c[1])
+		}
+	}
+}

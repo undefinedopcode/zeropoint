@@ -128,24 +128,30 @@ func (h *nativeProxyHandler) hasSym(target *Object, prop *Symbol) (bool, bool) {
 	return false, false
 }
 
+// A Go Get or GetIdx trap that returns nil leaves the property to the
+// target (looked up with the receiver), as if there were no trap.
 func (h *nativeProxyHandler) getStr(target *Object, prop unistring.String, receiver Value) (Value, bool) {
 	if trap := h.handler.GetIdx; trap != nil {
 		if idx, ok := strToInt(prop); ok {
-			return trap(target, idx, receiver), true
+			v := trap(target, idx, receiver)
+			return v, v != nil
 		}
 	}
 	if trap := h.handler.Get; trap != nil {
-		return trap(target, prop.String(), receiver), true
+		v := trap(target, prop.String(), receiver)
+		return v, v != nil
 	}
 	return nil, false
 }
 
 func (h *nativeProxyHandler) getIdx(target *Object, prop valueInt, receiver Value) (Value, bool) {
 	if trap := h.handler.GetIdx; trap != nil {
-		return trap(target, toIntStrict(int64(prop)), receiver), true
+		v := trap(target, toIntStrict(int64(prop)), receiver)
+		return v, v != nil
 	}
 	if trap := h.handler.Get; trap != nil {
-		return trap(target, prop.String(), receiver), true
+		v := trap(target, prop.String(), receiver)
+		return v, v != nil
 	}
 	return nil, false
 }

@@ -36,6 +36,12 @@ func (e *scriptEnv) wrap(n *dom.Node) sobek.Value {
 	}
 	o := e.vm.CreateObject(e.protoFor(n))
 	o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	switch {
+	case n.Is(atom.Form) && n.Namespace == "":
+		o = e.formProxy(o, n)
+	case n == e.d.dom.Root:
+		o = e.lastNamed(o, func(k string) sobek.Value { return e.named(e.namedIdx().doc[k], "HTMLCollection") })
+	}
 	e.wrappers[n] = o
 	return o
 }
