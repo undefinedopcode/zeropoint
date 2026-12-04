@@ -724,7 +724,7 @@ document.getElementById("b").addEventListener("click", function () {
 	b := z.cur.dom.ByID("b")
 	z.mouse(b, "click", 1, 1, 0, 0)
 	got := strings.Join(z.js.console, "\n")
-	for _, w := range []string{`trace: click on button#b.sso.x "Log in with SSO": 1 listener calls`,
+	for _, w := range []string{`trace: click on button#b.sso.x "Log in with SSO" [position static pointer-events auto] in body < html: 1 listener calls`,
 		"trace: thrown: TypeError: Cannot read property 'boom'", "trace: navigate to https://login.example/authorize"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %q in\n%s", w, got)

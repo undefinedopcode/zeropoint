@@ -439,3 +439,17 @@ func dump(b *Box, depth int, sb *strings.Builder) {
 }
 
 var _ = dump
+
+// A box with pointer-events: none isn't hit: what's under it is.
+func TestHitPointerEventsNone(t *testing.T) {
+	src := `<body style="margin:0"><button id=b style="width:100px;height:40px">SSO</button>
+<div id=o style="position:absolute;left:0;top:0;width:300px;height:300px;pointer-events:none"><span id=s>over</span></div>
+<div id=c style="position:absolute;left:200px;top:0;width:50px;height:50px"></div>`
+	p, doc := lay(t, src, 800)
+	if n := p.HitTest(10, 30); n == nil || n.ID() != "b" && (n.Parent == nil || n.Parent.ID() != "b") {
+		t.Errorf("under the overlay: hit %v, want the button", n)
+	}
+	if n := p.HitTest(210, 10); n != doc.ByID("c") {
+		t.Errorf("a box over it that takes clicks: hit %v", n)
+	}
+}

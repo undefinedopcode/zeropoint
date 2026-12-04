@@ -158,6 +158,9 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if pt.hit == nil || n == nil {
 		return
 	}
+	if b != nil && b.Style != nil && b.Style.PointerEvents == "none" {
+		return // clicks go through it, to what's under
+	}
 	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
 	if !(vrect{x, y, w, h}).has(hx, hy) {
 		return

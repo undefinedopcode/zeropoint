@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
@@ -598,7 +599,7 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 	c0 := e.calls
 	ok := e.fire(n, ev)
 	if traced {
-		e.log("trace", fmt.Sprintf("%s on %s: %d listener calls%s", typ, describeNode(n), e.calls-c0,
+		e.log("trace", fmt.Sprintf("%s on %s: %d listener calls%s", typ, describeHit(n), e.calls-c0,
 			map[bool]string{false: ", default prevented", true: ""}[ok]))
 	}
 	return ok
@@ -631,6 +632,34 @@ func (z *Zero) traceNote(msg string) {
 	if e := z.scriptsOn(); e != nil && e.trace {
 		e.log("trace", msg)
 	}
+}
+
+// describeHit is the element a pointer event hit, with how it's placed
+// and what it's in: why it, and not what's under it.
+func describeHit(n *dom.Node) string {
+	s := describeNode(n)
+	if c := style.Of(n); c != nil {
+		s += fmt.Sprintf(" [position %s", c.Position)
+		if !c.ZAuto {
+			s += fmt.Sprintf(" z %d", c.ZIndex)
+		}
+		s += " pointer-events " + c.PointerEvents + "]"
+	}
+	var in []string
+	for p := n.Parent; p != nil && p.Type == dom.ElementNode && len(in) < 4; p = p.Parent {
+		d := p.Tag
+		if id := p.ID(); id != "" {
+			d += "#" + id
+		}
+		if cl := strings.Fields(p.Attr("class")); len(cl) > 0 {
+			d += "." + strings.Join(cl[:min(2, len(cl))], ".")
+		}
+		in = append(in, d)
+	}
+	if len(in) > 0 {
+		s += " in " + strings.Join(in, " < ")
+	}
+	return s
 }
 
 // describeNode is an element as a trace shows it: tag#id.class "text".

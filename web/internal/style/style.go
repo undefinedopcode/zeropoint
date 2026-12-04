@@ -49,7 +49,7 @@ type Inherited struct {
 
 	Visibility    string // visible hidden collapse
 	Cursor        string
-	PointerEvents string
+	PointerEvents string // auto, none (or SVG's keywords, as auto)
 
 	ListStyleType     string // a keyword, or a quoted string's text with ListStyleString
 	ListStyleString   bool
