@@ -817,6 +817,14 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return e
 	}
+	// windowless says n's document has no window: not e's, and no window
+	// of the page shows it (a DOMParser's, or a frame's first, blank one
+	// after the frame went on to its page). Its location and defaultView
+	// are null, as in browsers, not e's: a page that kept a frame's blank
+	// document and set its location sent the page itself there.
+	windowless := func(n *dom.Node) bool {
+		return n != nil && n.Doc() != nil && n.Doc() != d && e.docOwner(n.Doc()) == nil
+	}
 	e.acc(doc, "documentElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
 	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)
 	e.acc(doc, "body", func(n *dom.Node) any { return of(n).Body() }, nil)
@@ -869,6 +877,9 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	e.acc(doc, "hidden", func(*dom.Node) any { return false }, nil)
 	e.acc(doc, "visibilityState", func(*dom.Node) any { return "visible" }, nil)
 	e.acc(doc, "defaultView", func(n *dom.Node) any {
+		if windowless(n) {
+			return nil
+		}
 		if o := own(n); o != e {
 			return e.winProxyOf(o.z)
 		}
@@ -880,9 +891,17 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return of(n).Body()
 	}, nil)
-	e.acc(doc, "currentScript", func(n *dom.Node) any { return own(n).running }, nil)
+	e.acc(doc, "currentScript", func(n *dom.Node) any {
+		if windowless(n) {
+			return nil
+		}
+		return own(n).running
+	}, nil)
 	e.acc(doc, "scrollingElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
 	e.acc(doc, "location", func(n *dom.Node) any {
+		if windowless(n) {
+			return nil
+		}
 		if o := own(n); o != e {
 			if p, ok := e.winProxyOf(o.z).(*sobek.Object); ok {
 				return p.Get("location")
@@ -891,6 +910,9 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return e.window.Get("location")
 	}, func(n *dom.Node, v sobek.Value) {
+		if windowless(n) {
+			return // (browsers ignore it)
+		}
 		if o := own(n); o != e {
 			if p, ok := e.winProxyOf(o.z).(*sobek.Object); ok {
 				p.Set("location", v)

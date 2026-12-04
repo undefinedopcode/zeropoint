@@ -485,3 +485,32 @@ addEventListener("load", function () { document.body.dataset.ok = "yes"; });</sc
 		}
 	}
 }
+
+// A frame's first, blank document, kept after the frame went on to its
+// page, has no window: its location and defaultView are null, and setting
+// its location does nothing. (They were the page's: setting it sent the
+// page itself to the frame's URL, as Google's account widget did.)
+func TestFrameOldDocumentWindowless(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>
+var f = document.createElement("iframe");
+f.src = "https://b.com/";
+document.body.appendChild(f);
+var d = f.contentDocument;
+var early = d.defaultView === f.contentWindow;
+var parsed = new DOMParser().parseFromString("<p>x", "text/html");
+</script>`,
+		"https://b.com/": `<!doctype html><p>b</p>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	got := eval(t, z, `d.location = "https://b.com/"; early + ":" + d.location + ":" + d.defaultView + ":" + d.currentScript + "|" + parsed.location + ":" + parsed.defaultView`)
+	if got != "true:null:null:null|null:null" {
+		t.Errorf("got %s", got)
+	}
+	z.Settle(testText, 800, 600, time.Second)
+	var s zp.WebState
+	z.Update(&s)
+	if s.URL != "https://a.com/" {
+		t.Errorf("the page went to %s", s.URL)
+	}
+}
