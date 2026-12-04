@@ -2120,15 +2120,47 @@
   Observer.prototype.unobserve = function () {};
   Observer.prototype.disconnect = function () {};
   Observer.prototype.takeRecords = function () { return []; };
-  // IntersectionObserver says everything is in view (lazy loaders load).
-  function IntersectionObserver(cb, opts) { Observer.call(this, cb); this.root = null; this.rootMargin = "0px"; this.thresholds = [0]; }
+  // IntersectionObserver says everything is in view (lazy loaders load):
+  // each target once, as it's observed, in a task with the others
+  // observed meanwhile. What's unobserved (or disconnected) before then
+  // isn't reported: pages tear their observers down in between.
+  function IntersectionObserver(cb, opts) {
+    if (typeof cb !== "function") throw new TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.");
+    Observer.call(this, cb);
+    opts = opts || {};
+    var th = opts.threshold === undefined ? [0] : [].concat(opts.threshold).map(Number);
+    this.root = opts.root || null; this.rootMargin = opts.rootMargin || "0px"; this.thresholds = Object.freeze(th.sort());
+    this[$$targets] = new Set(); this[$$queue] = []; this[$$scheduled] = false;
+  }
   IntersectionObserver.prototype = Object.create(Observer.prototype);
+  IntersectionObserver.prototype.constructor = IntersectionObserver;
+  function intersectionEntry(el) {
+    var r = el.getBoundingClientRect();
+    return { target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: performance.now() };
+  }
   IntersectionObserver.prototype.observe = function (el) {
+    if (!(el instanceof g.Element)) throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+    if (this[$$targets].has(el)) return;
+    this[$$targets].add(el);
+    this[$$queue].push(el);
+    if (this[$$scheduled]) return;
+    this[$$scheduled] = true;
     var self = this;
-    g.setTimeout(function () {
-      var r = el.getBoundingClientRect();
-      self[$$cb]([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: performance.now() }], self);
-    }, 0);
+    host.task(function () {
+      self[$$scheduled] = false;
+      var entries = self.takeRecords();
+      if (entries.length) self[$$cb].call(self, entries, self);
+    });
+  };
+  IntersectionObserver.prototype.unobserve = function (el) {
+    this[$$targets].delete(el);
+    this[$$queue] = this[$$queue].filter(function (x) { return x !== el; });
+  };
+  IntersectionObserver.prototype.disconnect = function () { this[$$targets].clear(); this[$$queue] = []; };
+  IntersectionObserver.prototype.takeRecords = function () {
+    var q = this[$$queue], self = this;
+    this[$$queue] = [];
+    return q.filter(function (el) { return self[$$targets].has(el); }).map(intersectionEntry);
   };
   def(g, "IntersectionObserver", IntersectionObserver);
   // ResizeObserver: each target's size checked after each layout (and

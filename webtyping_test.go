@@ -1,6 +1,7 @@
 package zeropoint_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -104,8 +105,12 @@ q.addEventListener("input", function () {
 	h.KeyMods(zp.KeyLeft, "", 0)
 	for _, r := range "cd" {
 		h.Key(zp.Key(r), string(r))
-		h.Frame()
-		h.Frame()
+		// The page's input handler runs in a task: a frame or two, or
+		// more on a busy machine.
+		for i := 0; i < 50 && strings.ContainsAny(h.Text(id), "cd"); i++ {
+			h.Frame()
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 	if got := h.Text(id); got != "ABCDEF" {
 		t.Fatalf("the field has %q", got)

@@ -1377,3 +1377,29 @@ func TestConsoleShortSource(t *testing.T) {
 		}
 	}
 }
+
+// An IntersectionObserver reports what's observed, together, with
+// itself as this; what's unobserved or disconnected before the report
+// isn't (pages tear observers down in between: Google's did, and its
+// callback then threw).
+func TestIntersectionObserverDisconnect(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><p id=a>a</p><p id=b>b</p><p id=c>c</p><script>
+var log = [];
+var io = new IntersectionObserver(function (es, o) { log.push("io:" + es.map(function (e) { return e.target.id; }).join() + ":" + (this === io) + ":" + (o === io)); });
+io.observe(a); io.observe(b); io.observe(c); io.observe(a);
+io.unobserve(b);
+var gone = new IntersectionObserver(function () { log.push("gone called"); });
+gone.observe(a);
+gone.disconnect();
+var taken = new IntersectionObserver(function () { log.push("taken called"); });
+taken.observe(c);
+log.push("took:" + taken.takeRecords().length);
+var err = "";
+try { io.observe("x"); } catch (e) { err = e.name; }
+</script>`), "https://e.com/")
+	zupdate(z)
+	z.js.pump(true)
+	if got := eval(t, z, `log.join("|") + "|" + err`); got != "took:1|io:a,c:true:true|TypeError" {
+		t.Errorf("got %s", got)
+	}
+}
