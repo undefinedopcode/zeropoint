@@ -942,3 +942,80 @@ v.muted = false; log.push(v.muted, v.defaultMuted);
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// document.fonts is there, and what's asked of it ready (Google's home
+// page loads its emoji font through it).
+func TestScriptFontFaceSet(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+var log = [document.fonts.status, typeof FontFace, document.fonts.check("10px x")];
+var f = new FontFace("Mine", "url(x.woff2)", { weight: "700" });
+document.fonts.add(f);
+log.push(f.status, f.weight, document.fonts.size, document.fonts.has(f));
+document.fonts.load("10pt \"Mine\"").then(function (fs) { log.push("load:" + fs.length + ":" + f.status); });
+document.fonts.ready.then(function (s) { log.push("ready:" + (s === document.fonts)); });
+</script>`), "https://e.com/")
+	for i := 0; i < 3; i++ {
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
+	}
+	want := "loaded,function,true,unloaded,700,1,true,ready:true,load:1:loaded"
+	if got := eval(t, z, `log.join()`); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// Keys typed in a form field reach the page first (keydown, keypress,
+// keyup at the field), which may keep them from the control: Google's
+// search box is a textarea whose Enter its keydown handler takes to
+// search.
+func TestScriptFieldKeys(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><form action="/search"><textarea id=q name=q></textarea></form><script>
+var q = document.getElementById("q"), log = [];
+["keydown", "keypress", "keyup"].forEach(function (t) {
+  q.addEventListener(t, function (e) {
+    log.push(t + ":" + e.key);
+    if (t === "keydown" && e.key === "Enter") { e.preventDefault(); log.push("search:" + q.value); }
+  });
+});
+</script>`), "https://e.com/")
+	q := z.fieldAt(z.cur.dom.ByID("q"))
+	if q == nil {
+		t.Fatal("no field")
+	}
+	if z.ControlKey(q.id, zp.WebKey{Key: zp.Key('x'), Text: "x", Pressed: true}) {
+		t.Error("a key the page didn't prevent was kept from the control")
+	}
+	z.ControlEvent(zp.TextChanged{ID: q.id, Text: "x"})
+	z.ControlKey(q.id, zp.WebKey{Key: zp.Key('x')})
+	if !z.ControlKey(q.id, zp.WebKey{Key: zp.KeyEnter, Pressed: true}) {
+		t.Error("the Enter the page prevented went to the control")
+	}
+	want := "keydown:x,keypress:x,keyup:x,keydown:Enter,search:x"
+	if got := eval(t, z, `log.join()`); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A field keeps its control while the page changes around it (Google
+// opens its suggestions under the search box as the first letter is
+// typed): with a new ID, the control being typed in was another.
+func TestScriptFieldKeepsControl(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><form><textarea id=q name=q></textarea></form><script>
+document.getElementById("q").addEventListener("input", function () {
+  var ul = document.createElement("ul"); ul.innerHTML = "<li><input name=other></li>"; document.body.appendChild(ul);
+});
+</script>`), "https://e.com/")
+	q := z.fieldAt(z.cur.dom.ByID("q"))
+	id := q.id
+	z.ControlEvent(zp.TextChanged{ID: id, Text: "w"})
+	z.Settle(testText, 800, 600, 20*time.Millisecond)
+	if len(z.form.fields) != 2 {
+		t.Fatalf("the page's new field isn't there: %d fields", len(z.form.fields))
+	}
+	if now := z.fieldAt(z.cur.dom.ByID("q")); now == nil || now.id != id {
+		t.Fatalf("the field's control changed: %q, was %q", now.id, id)
+	}
+	z.ControlEvent(zp.TextChanged{ID: id, Text: "we"})
+	if got := eval(t, z, `document.getElementById("q").value`); got != "we" {
+		t.Errorf("value: %q", got)
+	}
+}

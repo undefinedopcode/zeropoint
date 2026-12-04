@@ -803,10 +803,10 @@ func (z *Zero) ControlEvent(e zp.Event) {
 // ControlKey takes Tab from a form control, to move on in the page's
 // tab order (links and fields together).
 func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
-	if !e.Pressed {
-		return false
-	}
 	if strings.HasPrefix(id, z.menuPrefix()) { // the find bar
+		if !e.Pressed {
+			return false
+		}
 		switch {
 		case e.Key == zp.KeyEscape:
 			z.closeFind()
@@ -822,15 +822,28 @@ func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
 		}
 		return false
 	}
-	if e.Key != zp.KeyTab || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
-		return false
-	}
 	f := z.fieldOf(id)
 	if f == nil {
 		return false
 	}
+	// The page hears the key first, at its field (keydown and keypress,
+	// or keyup), and may keep it from the control: a search box's Enter
+	// in a textarea, an autocomplete's arrows, Escape.
 	if z.focusEl != f.n {
 		z.setFocus(f.n, true)
+	}
+	fm := z.form
+	if !z.keyEvent(e) {
+		if z.form != nil {
+			z.form.gen++ // the control shows what the page made of it
+		}
+		return true
+	}
+	if z.form != fm {
+		return true // the page went on (it submitted, or navigated): the control's gone
+	}
+	if !e.Pressed || e.Key != zp.KeyTab || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
+		return false
 	}
 	if !z.tab(e.Mods&zp.ModShift != 0) {
 		return false
@@ -839,6 +852,19 @@ func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
 		z.form.focusReq = zp.WebFocusView // a link: the view has the focus
 	}
 	return true
+}
+
+// FocusedField is the ID of the control (ControlEvent, ControlKey) of
+// the field that has the page's focus, or "": for tools that type into a
+// page as the toolkit's controls do.
+func (z *Zero) FocusedField() string {
+	if z.form == nil || z.focusEl == nil {
+		return ""
+	}
+	if f := z.fieldAt(z.focusEl); f != nil {
+		return f.id
+	}
+	return ""
 }
 
 // fieldAt is the field n is, or nil.

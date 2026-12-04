@@ -486,6 +486,57 @@
     });
   })();
 
+  // ------------------------------------------------------- Font Loading --
+  // document.fonts: the engine loads @font-face fonts itself, so what
+  // scripts ask for is ready at once. A FontFace a script makes is kept
+  // in the set but not yet used for drawing.
+  (function () {
+    function FontFace(family, source, descriptors) {
+      if (!(this instanceof FontFace)) throw new TypeError("Failed to construct 'FontFace': Please use the 'new' operator");
+      var d = descriptors || {}, self = this;
+      this.family = String(family);
+      ["style", "weight", "stretch", "unicodeRange", "featureSettings", "variationSettings", "display", "ascentOverride",
+        "descentOverride", "lineGapOverride"].forEach(function (k) {
+        self[k] = d[k] !== undefined ? String(d[k]) : { unicodeRange: "U+0-10FFFF", display: "auto" }[k] || "normal";
+      });
+      this.status = "unloaded";
+      var res;
+      this.loaded = new Promise(function (r) { res = r; });
+      this._resolve = function () { self.status = "loaded"; res(self); return self.loaded; };
+      if (typeof source !== "string") this._resolve(); // binary data: loaded at once
+    }
+    def(FontFace.prototype, "load", function load() { return this.status === "loaded" ? this.loaded : this._resolve(); });
+    def(g, "FontFace", FontFace);
+
+    var faces = new Set();
+    var fonts = new EventTarget();
+    def(fonts, "status", "loaded");
+    def(fonts, "ready", Promise.resolve(fonts));
+    Object.defineProperty(fonts, "size", { get: function () { return faces.size; } });
+    def(fonts, "add", function add(f) { faces.add(f); return fonts; });
+    def(fonts, "delete", function (f) { return faces.delete(f); });
+    def(fonts, "has", function has(f) { return faces.has(f); });
+    def(fonts, "clear", function clear() { faces.clear(); });
+    def(fonts, "forEach", function forEach(cb, self) { faces.forEach(function (f) { cb.call(self, f, f, fonts); }); });
+    def(fonts, "values", function values() { return faces.values(); });
+    def(fonts, "keys", function keys() { return faces.values(); });
+    def(fonts, "entries", function entries() { return faces.entries(); });
+    fonts[Symbol.iterator] = function () { return faces.values(); };
+    function matching(font) {
+      var fam = String(font).replace(/^.*?\d[\w.%]*(\/[\w.%]+)?\s+/, "").split(",").map(function (x) { return x.trim().replace(/^["']|["']$/g, ""); });
+      var out = [];
+      faces.forEach(function (f) { if (fam.indexOf(f.family) >= 0) out.push(f); });
+      return out;
+    }
+    def(fonts, "load", function load(font) {
+      if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'load' on 'FontFaceSet': 1 argument required, but only 0 present."));
+      return Promise.all(matching(font).map(function (f) { return f.load(); }));
+    });
+    def(fonts, "check", function check() { return true; });
+    fonts.onloading = fonts.onloadingdone = fonts.onloadingerror = null;
+    Object.defineProperty(g.document, "fonts", { value: fonts, configurable: true, enumerable: true });
+  })();
+
   // ------------------------------------------------------ User Timing --
   // performance.mark and measure keep their entries (Next.js times its
   // hydration so, and reads them back); getEntries* and clear* see them.

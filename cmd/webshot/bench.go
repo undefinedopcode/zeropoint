@@ -159,6 +159,33 @@ func interact(app *zp.App, page web.Engine, click, text string) {
 		do(func() { page.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x, Y: y}) })
 		do(func() { page.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x, Y: y}) })
 	}
+	// A field with the focus types as the toolkit's control would: each
+	// key offered to the page first, the text as the control's, and an
+	// Enter nobody took submitting.
+	if z, ok := page.(*web.Zero); ok && text != "" {
+		var field string
+		do(func() { field = z.FocusedField() })
+		if field != "" {
+			typed := ""
+			for _, r := range text {
+				k := zp.Key(r)
+				do(func() {
+					if !z.ControlKey(field, zp.WebKey{Key: k, Text: string(r), Pressed: true}) {
+						typed += string(r)
+						z.ControlEvent(zp.TextChanged{ID: field, Text: typed})
+					}
+				})
+				do(func() { z.ControlKey(field, zp.WebKey{Key: k}) })
+			}
+			do(func() {
+				if !z.ControlKey(field, zp.WebKey{Key: zp.KeyEnter, Pressed: true}) {
+					z.ControlEvent(zp.Submit{ID: field})
+				}
+			})
+			do(func() { z.ControlKey(field, zp.WebKey{Key: zp.KeyEnter}) })
+			return
+		}
+	}
 	if text != "" {
 		for _, r := range text {
 			k := zp.Key(r)

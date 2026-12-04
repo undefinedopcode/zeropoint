@@ -859,7 +859,10 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("appName", "Netscape")
 	nav.Set("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
 	nav.Set("platform", "Linux x86_64")
-	nav.Set("vendor", "")
+	nav.Set("vendor", "Google Inc.") // as every Chromium browser says, with the UA
+	nav.Set("vendorSub", "")
+	nav.Set("productSub", "20030107")
+	nav.Set("product", "Gecko")
 	langs := navLanguages(e.languages())
 	nav.Set("language", langs[0])
 	nav.Set("languages", vm.ToValue(langs))

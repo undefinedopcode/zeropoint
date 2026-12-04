@@ -107,8 +107,13 @@ func dataHome() string {
 	return ""
 }
 
-// DefaultUserAgent is what NetFetcher says it is.
-const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) zeropoint-web/0"
+// DefaultUserAgent is what NetFetcher says it is: Chrome-compatible, as
+// other Chromium-like browsers say (Edge, Opera, Vivaldi), with our own
+// name at the end. Sites send browsers they don't recognise a stripped
+// or legacy page (Google's, whose searches it then takes for a bot's).
+// Chrome's version is as Chrome reports it (the major only); bump it
+// now and then, or sites will warn of an old browser.
+const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 zeropoint/0"
 
 var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect}
 

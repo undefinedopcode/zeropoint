@@ -142,6 +142,12 @@ func (z *Zero) reform(d *zeroDoc) {
 		nf.gen = old.gen + 1
 		for _, f := range nf.fields {
 			if of := old.byNode[f.n]; of != nil {
+				// The same element keeps its control: its ID (the
+				// toolkit's control, with the text being typed and the
+				// focus, goes on), its value and its focus.
+				delete(nf.byID, f.id)
+				f.id = of.id
+				nf.byID[f.id] = f
 				if v, ok := old.vals[of]; ok {
 					nf.vals[f] = v
 				}
