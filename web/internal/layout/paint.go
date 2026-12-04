@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"golang.org/x/net/html/atom"
 	"math"
 	"sort"
 
@@ -859,6 +860,12 @@ func (pt *painter) replaced(b *Box) {
 	if r.Failed {
 		pt.alt(b, x, y, w, h)
 		return
+	}
+	if b.Node != nil && b.Node.Is(atom.Iframe) {
+		if f, ok := pt.images.(PaintFrames); ok {
+			pt.p.Within(x+pt.dx, y+pt.dy, w, h, func(p *zp.Painter) { f.PaintFrame(b.Node, p, x+pt.dx, y+pt.dy) })
+			return
+		}
 	}
 	if r.URL != "" && pt.images != nil {
 		if nw, _, _ := pt.images.Natural(r.URL); nw < 0 {

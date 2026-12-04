@@ -714,7 +714,7 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 		if e == nil {
 			return
 		}
-		if !e.pending() && len(e.rafs) == 0 && !e.loading() {
+		if !e.pending() && len(e.rafs) == 0 && !e.loading() && !z.framesBusy() {
 			if !e.timersSoon(50 * time.Millisecond) {
 				return
 			}

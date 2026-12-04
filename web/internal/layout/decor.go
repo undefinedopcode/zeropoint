@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"math"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -26,6 +27,13 @@ type PaintImages interface {
 	// Pixels is an image's pixels for drawing at about w×h device pixels
 	// (vector images are drawn at that size), nil until they've arrived.
 	Pixels(url string, w, h int) *zp.ImageData
+}
+
+// PaintFrames is a PaintImages that also paints frames: an iframe's
+// document, into its content box (the painter's origin and size are the
+// box's; x, y are where the box is in the view).
+type PaintFrames interface {
+	PaintFrame(iframe *dom.Node, p *zp.Painter, x, y float32)
 }
 
 // cached is an image the painter drew, and when it was last used.

@@ -1,0 +1,361 @@
+package web
+
+// Frames (docs/iframe-design.md): each <iframe> is a child Zero engine
+// with its own document and scripts (its own runtime), laid out at the
+// iframe's content box, painted into it, and given the input that lands
+// on it. The parent drives it as a WebView drives an engine.
+
+import (
+	"net/url"
+	"strings"
+	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"golang.org/x/net/html/atom"
+)
+
+const (
+	maxFrameDepth = 10 // frames in frames in ...
+	maxFrames     = 64 // live frames in one document
+)
+
+// zframe is an iframe's browsing context.
+type zframe struct {
+	el     *dom.Node
+	child  *Zero
+	source string    // what was loaded: "srcdoc:" and the markup, or the src URL
+	w, h   float32   // the content box, as laid out
+	vx, vy float32   // where it was last painted in the view
+	cursor zp.Cursor // the child's, while the pointer's over it
+	label  string    // for traces: the frame's URL
+	loaded bool      // its first load event has fired
+}
+
+// frameHost is what a child engine knows of the engine whose frame it's in.
+type frameHost struct {
+	parent *Zero
+	el     *dom.Node
+	depth  int
+}
+
+// syncFrames makes frames for the shown document's iframes, loads what
+// their src and srcdoc say, closes the frames of iframes gone, and lays
+// out and runs every frame's document (one that isn't painted still runs).
+func (z *Zero) syncFrames(ts *text.System) {
+	d := z.cur
+	if d == nil || z.page == nil || z.reader {
+		z.closeFrames(nil)
+		return
+	}
+	// The document's iframes, found again only when its tree changed.
+	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
+		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Shape, z.frameScan.els[:0]
+		d.dom.Root.Walk(func(n *dom.Node) bool {
+			if n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == "" {
+				z.frameScan.els = append(z.frameScan.els, n)
+			}
+			return true
+		})
+	}
+	els := z.frameScan.els
+	if len(els) == 0 && len(z.frames) == 0 {
+		return
+	}
+	keep := map[*dom.Node]bool{}
+	for _, n := range els {
+		keep[n] = true
+	}
+	z.closeFrames(keep)
+	depth := 1
+	if z.host != nil {
+		depth = z.host.depth + 1
+	}
+	for _, n := range els {
+		f := z.frames[n]
+		if f == nil {
+			if depth > maxFrameDepth || len(z.frames) >= maxFrames {
+				z.traceNote("a frame not made: " + map[bool]string{true: "frames nest too deep", false: "too many frames"}[depth > maxFrameDepth])
+				continue
+			}
+			f = z.newFrame(n, depth)
+		}
+		w, h := float32(300), float32(150)
+		if b := z.page.BoxOf(n); b != nil {
+			var x, y float32
+			x, y, w, h = b.ContentBox()
+			if f.vx == 0 && f.vy == 0 {
+				f.vx, f.vy = x, y-z.scrollY // until it's painted (painting knows scrolled boxes)
+			}
+		}
+		if w != f.w || h != f.h {
+			f.w, f.h = w, h
+			f.child.Resize(w, h, max(1, z.scale))
+		}
+		z.frameSource(f)
+		if w > 0 && h > 0 {
+			f.child.layoutIn(ts, w, h)
+		}
+		z.frameState(f)
+	}
+}
+
+// newFrame makes n's frame, showing about:blank.
+func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
+	f := &zframe{el: n, label: "about:blank"}
+	o := ZeroOptions{Fetcher: z.fetch, Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
+		Scripts: z.scripts, StorageDir: z.storageDir}
+	if n.HasAttr("sandbox") && !hasToken(n.Attr("sandbox"), "allow-scripts") {
+		o.Scripts = false
+	}
+	if c := z.consoleFn; c != nil {
+		o.Console = func(level, msg string) { c(level, "[frame "+f.label+"] "+msg) }
+	}
+	f.child = NewZero(o)
+	f.child.host = &frameHost{parent: z, el: n, depth: depth}
+	f.child.Notify(func() {
+		z.mu.Lock()
+		w := z.wake
+		z.mu.Unlock()
+		if w != nil {
+			w()
+		}
+	})
+	if z.frames == nil {
+		z.frames = map[*dom.Node]*zframe{}
+	}
+	z.frames[n] = f
+	return f
+}
+
+// frameSource loads what f's iframe says to, if that changed: srcdoc,
+// else src, else about:blank.
+func (z *Zero) frameSource(f *zframe) {
+	n := f.el
+	src := ""
+	if n.HasAttr("srcdoc") {
+		src = "srcdoc:" + n.Attr("srcdoc")
+	} else if s := strings.TrimSpace(n.Attr("src")); s != "" {
+		src = z.resolve(s)
+	}
+	if src == f.source && f.source != "" {
+		return
+	}
+	f.source = src
+	switch {
+	case strings.HasPrefix(src, "srcdoc:"):
+		f.label = "about:srcdoc"
+		f.child.LoadHTML(strings.TrimPrefix(src, "srcdoc:"), z.docURL())
+	case src == "" || src == "about:blank":
+		f.label = "about:blank"
+		f.child.LoadHTML("", z.docURL())
+	default:
+		f.label = src
+		if z.framedBy(src) {
+			z.traceNote("a frame not loaded: " + src + " is already loaded by a frame it's in")
+			f.child.LoadHTML("", z.docURL())
+			return
+		}
+		f.child.Load(src)
+	}
+}
+
+// docURL is the shown document's URL, or "".
+func (z *Zero) docURL() string {
+	if z.cur != nil && z.cur.url != nil {
+		return z.cur.url.String()
+	}
+	return ""
+}
+
+// framedBy says whether src is the document of this engine or one it's
+// a frame of (loading it would loop).
+func (z *Zero) framedBy(src string) bool {
+	u, err := url.Parse(src)
+	if err != nil {
+		return false
+	}
+	u.Fragment = ""
+	for e := z; e != nil; {
+		if e.cur != nil && e.cur.url != nil {
+			c := *e.cur.url
+			c.Fragment = ""
+			if c.String() == u.String() {
+				return true
+			}
+		}
+		if e.host == nil {
+			break
+		}
+		e = e.host.parent
+	}
+	return false
+}
+
+// frameState takes in what f's engine says of itself: the cursor, the
+// effects the app should see, and its load (the iframe's load event).
+func (z *Zero) frameState(f *zframe) {
+	var s zp.WebState
+	f.child.Update(&s)
+	f.cursor = s.Cursor
+	var up []zp.WebEffect
+	for _, ef := range s.Effects {
+		switch ef := ef.(type) {
+		case zp.WebLoaded:
+			if s.URL != "" {
+				f.label = s.URL
+			}
+			f.loaded = true
+			if e := z.scriptsOn(); e != nil {
+				e.fireOn(f.el, "load", false)
+			}
+		case zp.WebLinkHovered, zp.WebOpenRequested, zp.WebCopied:
+			up = append(up, ef)
+		}
+	}
+	if len(up) > 0 {
+		z.mu.Lock()
+		z.effects = append(z.effects, up...)
+		z.mu.Unlock()
+	}
+}
+
+// closeFrames closes the frames whose iframes aren't in keep.
+func (z *Zero) closeFrames(keep map[*dom.Node]bool) {
+	for n, f := range z.frames {
+		if keep[n] {
+			continue
+		}
+		if z.frameOver == f {
+			z.frameOver = nil
+		}
+		if z.frameHeld == f {
+			z.frameHeld = nil
+		}
+		if z.frameFocus == f {
+			z.frameFocus = nil
+		}
+		f.child.closeFrames(nil)
+		f.child.Close()
+		delete(z.frames, n)
+	}
+}
+
+// PaintFrame paints an iframe's frame (layout.PaintFrames).
+func (p zeroPaint) PaintFrame(n *dom.Node, pt *zp.Painter, x, y float32) {
+	f := p.z.frames[n]
+	if f == nil {
+		return
+	}
+	f.vx, f.vy = x, y
+	f.child.Paint(pt)
+}
+
+// frameAt is the frame whose iframe is at (x, y) in the view, nothing
+// covering it, or nil.
+func (z *Zero) frameAt(x, y float32) *zframe {
+	if len(z.frames) == 0 || z.page == nil {
+		return nil
+	}
+	n, _ := z.page.Hit(x, y, z.scrollY)
+	if n == nil {
+		return nil
+	}
+	return z.frames[n]
+}
+
+// framePointer gives a pointer event to the frame it's over (or that has
+// the pointer while a button's held there); it reports whether one took
+// it.
+func (z *Zero) framePointer(e zp.WebPointer) bool {
+	f := z.frameHeld
+	if f == nil && e.Action != zp.WebLeave {
+		f = z.frameAt(e.X, e.Y)
+	}
+	if o := z.frameOver; o != nil && o != f {
+		o.child.Pointer(zp.WebPointer{Action: zp.WebLeave, Time: e.Time})
+		z.frameOver = nil
+	}
+	if f == nil {
+		if e.Action == zp.WebPress {
+			z.frameFocus = nil // a press in the page takes the focus out of a frame
+		}
+		return false
+	}
+	if z.frameOver == nil {
+		z.hoverAt(e.X, e.Y, true) // the page's hover leaves, as for leaving the view
+	}
+	z.frameOver = f
+	switch e.Action {
+	case zp.WebPress:
+		z.frameHeld = f
+		if z.frameFocus != f {
+			z.frameFocus = f
+			if z.focusEl != nil {
+				z.setFocus(nil, false)
+			}
+		}
+	case zp.WebRelease:
+		z.frameHeld = nil
+	}
+	ce := e
+	ce.X, ce.Y = e.X-f.vx, e.Y-f.vy
+	f.child.Pointer(ce)
+	return true
+}
+
+// frameWheel gives the wheel to the frame under the pointer; it reports
+// whether it scrolled.
+func (z *Zero) frameWheel(dx, dy float32, mods zp.Mods) bool {
+	if f := z.frameAt(z.px, z.py); f != nil {
+		return f.child.Wheel(dx, dy, mods)
+	}
+	return false
+}
+
+// frameKey gives a key to the frame with the focus. handled: it used
+// it; ok: a frame has the focus (the page itself doesn't hear the key).
+func (z *Zero) frameKey(e zp.WebKey) (handled, ok bool) {
+	f := z.frameFocus
+	if f == nil {
+		return false, false
+	}
+	if f.child.Key(e) {
+		return true, true
+	}
+	if e.Pressed && e.Key == zp.KeyTab && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 {
+		// Tab out of the frame's last focusable: on from the iframe.
+		z.frameFocus = nil
+		z.focusEl = f.el
+		return z.tab(e.Mods&zp.ModShift != 0), true
+	}
+	return false, true
+}
+
+func hasToken(list, tok string) bool {
+	for _, t := range strings.Fields(strings.ToLower(list)) {
+		if t == tok {
+			return true
+		}
+	}
+	return false
+}
+
+// framesBusy says whether a frame (or a frame in one) is loading or has
+// script work waiting.
+func (z *Zero) framesBusy() bool {
+	for _, f := range z.frames {
+		c := f.child
+		c.mu.Lock()
+		loading := c.loading
+		c.mu.Unlock()
+		if loading || c.framesBusy() {
+			return true
+		}
+		if e := c.scriptsOn(); e != nil && (e.pending() || e.loading() || e.timersSoon(50*time.Millisecond)) {
+			return true
+		}
+	}
+	return false
+}

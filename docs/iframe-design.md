@@ -194,6 +194,10 @@ proxy's list give `undefined`, and the trace says so.
   gives an opaque origin. `sandbox` without `allow-scripts` runs no
   scripts. Other sandbox flags (forms, popups, top navigation) are
   honoured where the engine has the feature.
+- A page that forbids being framed isn't shown in a frame: a response
+  with `X-Frame-Options: DENY`, or `SAMEORIGIN` from another origin than
+  the top page, or a CSP `frame-ancestors` its ancestors don't match. The
+  frame shows an empty document instead, and the trace says why.
 - Cross-origin frames can't reach each other's documents (no proxy gives
   one), and `document.domain` setting is ignored.
 - A frame can navigate `top` only with user activation or
@@ -217,13 +221,13 @@ console evaluates in.
 1. **Frames that show.** Child engines with `about:blank`, `srcdoc` and
    `src`. Layout as the viewport, `Painter.Within`, pointer, wheel, focus
    and keys into the frame. The `load` event, removal, limits, and frame
-   tagging in traces. Scripts run in frames, each in its own runtime,
-   with `window.parent`/`top`/`frames` as proxies that can do nothing yet
-   but compare and `postMessage` to `*`.
+   tagging in traces. Scripts run in frames, each in its own runtime
+   (`window.parent` and `top` are still the frame's own window).
+   Done: zeropoint `web/zeroframe.go`.
    Test: local test servers on two ports (two origins). A page with a
    cross-origin frame that draws, scrolls, takes clicks and keys, and
    runs a script.
-2. **Messages.** Clone across runtimes, `postMessage` with origin checks,
+2. **Messages.** Window proxies (`parent`, `top`, `frames`), clone across runtimes, `postMessage` with origin checks,
    `MessageEvent` origin and source, ports across runtimes, `frames["name"]`,
    `contentWindow`, navigation targets (`_parent`, `_top`, named frames).
    Form controls in frames.

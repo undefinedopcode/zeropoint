@@ -186,6 +186,19 @@ func (p *Painter) Clip(x, y, w, h, r float32, f func()) {
 	f()
 }
 
+// Within runs f with the painter's origin moved to (x, y) and its size
+// w×h, clipped to that rectangle: to paint something sized on its own
+// (a page's frame) inside the canvas, as if it were a canvas itself.
+func (p *Painter) Within(x, y, w, h float32, f func(p *Painter)) {
+	ox, oy, pw, ph := p.ox, p.oy, p.w, p.h
+	p.Clip(x, y, w, h, 0, func() {
+		p.ox, p.oy = ox+x*p.sc, oy+y*p.sc
+		p.w, p.h = w, h
+		defer func() { p.ox, p.oy, p.w, p.h = ox, oy, pw, ph }()
+		f(p)
+	})
+}
+
 // GLTarget describes where a Custom draw function draws, in physical
 // pixels of the bound framebuffer, with GL's bottom-left origin.
 type GLTarget struct {

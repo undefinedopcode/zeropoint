@@ -91,14 +91,25 @@ type Zero struct {
 	hoverEl     *dom.Node // under the pointer (:hover)
 	activeEl    *dom.Node // pressed (:active)
 	focusEl     *dom.Node // with the focus
-	form        *zform    // the document's form fields
-	sel         selState
-	findQ       string // what Find marks
-	finding     bool   // the find bar is open
-	menuLink    string // the link the context menu was opened on
-	menuID      string // its items' IDs' prefix
-	cursor      zp.Cursor
-	pending     string // a #fragment to scroll to once laid out
+	// frames are the document's iframes' (zeroframe.go): the one the
+	// pointer's over, the one a button was pressed in, the one with the
+	// keyboard. host is the engine this one is a frame of, or nil.
+	frames                           map[*dom.Node]*zframe
+	frameOver, frameHeld, frameFocus *zframe
+	host                             *frameHost
+	frameScan                        struct {
+		doc   *zeroDoc
+		shape uint64
+		els   []*dom.Node
+	}
+	form     *zform // the document's form fields
+	sel      selState
+	findQ    string // what Find marks
+	finding  bool   // the find bar is open
+	menuLink string // the link the context menu was opened on
+	menuID   string // its items' IDs' prefix
+	cursor   zp.Cursor
+	pending  string // a #fragment to scroll to once laid out
 	zscript
 }
 
@@ -256,6 +267,7 @@ func (z *Zero) Stop() {
 }
 
 func (z *Zero) Close() {
+	z.closeFrames(nil)
 	z.Stop()
 	if z.cur != nil {
 		z.dropFonts(z.cur, z.viewTS)
@@ -278,7 +290,10 @@ func (z *Zero) failed(u *url.URL, err error) {
 	src := fmt.Sprintf(`<!doctype html><title>Can't load the page</title><body style="font-family:sans-serif;margin:3em">
 <h1 style="font-size:1.4em">Can't load the page</h1><p style="color:#555">%s</p><p>%s</p>`,
 		html.EscapeString(u.String()), html.EscapeString(err.Error()))
-	d, _ := z.parse(context.Background(), strings.NewReader(src), u, "text/html", "", z.w, z.h, z.dark)
+	z.mu.Lock()
+	w, h, dark := z.w, z.h, z.dark // Resize can run meanwhile
+	z.mu.Unlock()
+	d, _ := z.parse(context.Background(), strings.NewReader(src), u, "text/html", "", w, h, dark)
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	z.doc = d
@@ -376,6 +391,9 @@ func (z *Zero) Update(s *zp.WebState) {
 	s.Loading, s.Progress = z.loading, z.prog
 	s.CanBack, s.CanForward = z.hist.CanBack(), z.hist.CanForward()
 	s.Cursor = z.cursor
+	if f := z.frameOver; f != nil {
+		s.Cursor = f.cursor
+	}
 	if z.form != nil && z.form.focusReq != "" {
 		s.FocusControl, z.form.focusReq = z.form.focusReq, ""
 	}
@@ -438,6 +456,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.scriptsFor(d)
 	z.layoutDoc(d, ts, w, h, imgGen)
 	z.pumpScripts(d, ts, w, h, imgGen)
+	z.syncFrames(ts)
 }
 
 // layoutDoc styles and lays out d if it, the view or the images changed
@@ -565,7 +584,9 @@ func (z *Zero) Paint(p *zp.Painter) {
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
 		p.Box(w-6, ty+2, 4, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, 0.35), Radius: [4]float32{2, 2, 2, 2}})
 	}
-	z.paintStatus(p)
+	if z.host == nil {
+		z.paintStatus(p)
+	}
 }
 
 // linkAt is the link at (x, y) in the view, or "".
@@ -596,6 +617,9 @@ func (z *Zero) resolve(href string) string {
 
 func (z *Zero) Pointer(e zp.WebPointer) {
 	z.px, z.py = e.X, e.Y
+	if z.framePointer(e) {
+		return
+	}
 	link := ""
 	if e.Action != zp.WebLeave {
 		link = z.linkAt(e.X, e.Y)
@@ -726,6 +750,9 @@ func (z *Zero) scrollToID(id string) {
 // Wheel scrolls the innermost scroll container under the pointer that
 // can scroll that way, or else the page.
 func (z *Zero) Wheel(dx, dy float32, mods zp.Mods) bool {
+	if z.frameWheel(dx, dy, mods) {
+		return true
+	}
 	if z.page != nil {
 		if _, b := z.page.Hit(z.px, z.py, z.scrollY); b != nil && z.page.ScrollBy(b, dx, dy) {
 			return true
@@ -757,11 +784,22 @@ func (z *Zero) scrollTo(y float32) bool {
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {
-	if !z.keyEvent(e) {
+	if handled, ok := z.frameKey(e); ok {
+		if handled || !e.Pressed || z.host != nil {
+			return handled
+		}
+		// The browser's keys still work with a frame focused.
+		if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 && e.Key != zp.KeyF5 {
+			return false
+		}
+	} else if !z.keyEvent(e) {
 		return true // the page took it
 	}
 	if !e.Pressed {
 		return false
+	}
+	if z.host != nil && (e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 || e.Key == zp.KeyF5 || e.Key == zp.KeyF3) {
+		return false // the browser's keys are the top page's
 	}
 	if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == zp.ModCtrl {
 		switch e.Key {
