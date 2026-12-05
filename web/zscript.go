@@ -495,13 +495,51 @@ func (e *scriptEnv) changed(n *dom.Node) {
 	}
 	e.shape = e.d.dom.Shape
 	e.domDirty = true
-	for x := n; x != nil; x = x.Parent {
-		if x.Is(atom.Style) || x.Is(atom.Link) || x.Is(atom.Head) {
+	// A style element's text or attributes, or a link's: the sheets.
+	// (Elements put in or taken out are inserted's and removed's to
+	// say: here n is their parent, and a <head> taking a script, as
+	// pages load theirs, isn't a change of sheets.)
+	// (Not one out of the document: a script making it before putting it
+	// in.)
+	if e.connected(n) {
+		if n.Is(atom.Link) {
 			e.sheetsDirty = true
-			break
+		}
+		for x := n; x != nil && !e.sheetsDirty; x = x.Parent {
+			if x.Is(atom.Style) {
+				e.sheetsDirty = true
+			}
 		}
 	}
 	e.z.restyled()
+}
+
+// sheetsMoved notes n put in or taken out: if it is or holds what the
+// style sheets are made from, they're to be made again.
+func (e *scriptEnv) sheetsMoved(n *dom.Node) {
+	if e.sheetsDirty || n.Type != dom.ElementNode {
+		return
+	}
+	if n.Find(sheetish) != nil {
+		e.sheetsDirty = true
+	}
+}
+
+// sheetish says whether n is what styles come from: a style element, a
+// style sheet's link, a <base> (the sheets' URLs) or a <meta> (a color
+// scheme).
+func sheetish(n *dom.Node) bool {
+	switch {
+	case n.Is(atom.Style), n.Is(atom.Base), n.Is(atom.Meta):
+		return true
+	case n.Is(atom.Link):
+		for _, r := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
+			if r == "stylesheet" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ------------------------------------------------------------ scripts --

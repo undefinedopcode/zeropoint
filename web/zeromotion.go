@@ -67,9 +67,11 @@ type anim struct {
 	// started and ended: its events were sent.
 	started, ended bool
 	// tracks are each property's keyframes, and kf their styles (nil
-	// until wanted; dropped when the element is styled again).
-	tracks map[string][]kfPoint
-	kf     []*style.Style
+	// until wanted; dropped when the element's style, or its parent's,
+	// is no longer what they were made over: kfBase and kfParent).
+	tracks           map[string][]kfPoint
+	kf               []*style.Style
+	kfBase, kfParent *style.Style
 }
 
 // kfPoint is a property's keyframe: at off, frame (-1: the element's own
@@ -94,7 +96,7 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 		m.st, m.frames, m.quiet = d.styler, map[string]*style.Frames{}, m.st != nil
 		for _, em := range m.els {
 			for _, a := range em.anims {
-				a.frames, a.tracks, a.kf = nil, nil, nil
+				a.frames, a.tracks, a.kf, a.kfBase, a.kfParent = nil, nil, nil, nil, nil
 			}
 		}
 		d.styler.OnStyle = m.styled
@@ -149,6 +151,7 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 		}
 		base := c.New.Style
 		em.base = base
+		parent := parentStyle(n)
 		// Transitions.
 		if oldBase != nil && !m.quiet && !z.reduced {
 			want := map[string]style.Transition{}
@@ -205,7 +208,16 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 				have.paused = time.Time{}
 			}
 			have.a = a
-			have.kf = nil // the element's style changed: so may its keyframes'
+			// The element was styled again: its keyframes' styles stand
+			// if its style and its parent's are as they were (a page's
+			// scripts restyle much that doesn't change, and making them
+			// again each time is a cascade per keyframe).
+			if have.kf != nil && !(style.SameStyle(have.kfBase, base) && style.SameStyle(have.kfParent, parent)) {
+				have.kf = nil
+			}
+			if have.kf == nil {
+				have.kfBase, have.kfParent = base, parent
+			}
 			anims = append(anims, have)
 		}
 		em.anims, em.held = anims, nil
@@ -462,4 +474,15 @@ func (m *motion) event(n *dom.Node, typ, name string, elapsed float64) {
 	if len(m.events) < 1000 {
 		m.events = append(m.events, motionEvent{n, typ, name, elapsed})
 	}
+}
+
+// parentStyle is the style of n's parent element (in the flat tree), nil
+// for none.
+func parentStyle(n *dom.Node) *style.Style {
+	if fp := dom.FlatParentElement(n); fp != nil {
+		if c, ok := fp.Style.(*style.Computed); ok {
+			return c.Style
+		}
+	}
+	return nil
 }

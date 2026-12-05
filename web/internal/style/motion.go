@@ -793,6 +793,15 @@ func Same(a, b *Style, p string) bool {
 	return true
 }
 
+// SameStyle says whether two styles are the same in every property (nil
+// only as nil).
+func SameStyle(a, b *Style) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a == b || reflect.DeepEqual(*a, *b)
+}
+
 // Interpolable says whether p blends, rather than switching halfway (a
 // transition of one that doesn't isn't run).
 func Interpolable(p string) bool { _, ok := blenders[p]; return ok }

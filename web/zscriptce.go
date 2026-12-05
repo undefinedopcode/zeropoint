@@ -113,6 +113,7 @@ func (e *scriptEnv) setupCustomElements() {
 
 	d := e.d.dom
 	d.Inserted = func(n *dom.Node) {
+		e.sheetsMoved(n)
 		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
 		if len(r.defs) > 0 && e.connected(n) {
@@ -120,6 +121,7 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.Removed = func(n, from *dom.Node) {
+		e.sheetsMoved(n)
 		e.flowNote(from, n)
 		e.slotWatch(from)
 		if len(r.defs) > 0 && e.connected(from) {

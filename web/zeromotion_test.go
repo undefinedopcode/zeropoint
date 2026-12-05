@@ -108,6 +108,46 @@ func TestAnimations(t *testing.T) {
 	}
 }
 
+// An animated element styled again with nothing changed keeps its
+// keyframes' styles (made again they're a cascade each: a page's scripts
+// restyling as they go made them each frame); changed, it doesn't.
+func TestKeyframesKept(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	z := moving(t, `<!doctype html><style>
+@keyframes pulse { from { opacity: 0.2 } to { opacity: 1 } }
+#p { animation: pulse 1s linear infinite; width: 10px }
+#p.wide { width: 20px }
+</style><p id=p>p</p>`, t0)
+	at(z, t0.Add(100*time.Millisecond))
+	p := z.cur.dom.ByID("p")
+	kf := func() []*style.Style {
+		em := z.cur.motion.els[p]
+		if em == nil || len(em.anims) == 0 {
+			t.Fatal("no animation")
+		}
+		return em.anims[0].kf
+	}
+	k0 := kf()
+	if len(k0) == 0 || k0[0] == nil {
+		t.Fatal("no keyframe styles made")
+	}
+	p.SetAttr("data-x", "1") // restyled, the same
+	at(z, t0.Add(200*time.Millisecond))
+	if k1 := kf(); len(k1) == 0 || k1[0] != k0[0] {
+		t.Error("the keyframes' styles were made again for a restyle that changed nothing")
+	}
+	near(t, "still pulsing", float64(styleOf(z, "p").Opacity), 0.36)
+	p.SetAttr("class", "wide")
+	at(z, t0.Add(300*time.Millisecond))
+	if k2 := kf(); len(k2) > 0 && k2[0] == k0[0] {
+		t.Error("the keyframes' styles were kept when the element's style changed")
+	}
+	if w := styleOf(z, "p").Width.Px; w != 20 {
+		t.Errorf("width %v", w)
+	}
+	near(t, "pulsing on", float64(styleOf(z, "p").Opacity), 0.44)
+}
+
 func TestReducedMotion(t *testing.T) {
 	t0 := time.Unix(1000, 0)
 	z := NewZero(ZeroOptions{Fetcher: pages(map[string]string{"file:///d/a.html": `<!doctype html><style>
