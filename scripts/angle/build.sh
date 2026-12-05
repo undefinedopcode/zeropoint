@@ -5,7 +5,8 @@
 #
 #   scripts/angle/build.sh WORKDIR [CPU]
 #
-# On Linux it builds for x64 (over Vulkan and GLES); on macOS for CPU
+# On Linux it builds for x64 (over Vulkan, through the system's Vulkan
+# loader, and GLES); on macOS for CPU
 # (arm64, the default, or x64; over Metal and desktop GL). WORKDIR holds
 # the checkout (about 17 GB with the toolchain it pins; not /tmp). The
 # libraries end up in WORKDIR/angle/out/CPU. Fetching needs the network;
@@ -19,6 +20,7 @@ Linux)
 	host=linux64 cpu=${2:-x64} ext=so
 	platform='
   angle_enable_vulkan=true
+  angle_use_custom_libvulkan=false
   angle_use_x11=false
   angle_use_wayland=false'
 	;;

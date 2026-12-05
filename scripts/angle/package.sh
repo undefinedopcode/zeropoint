@@ -19,7 +19,7 @@ cp "$src/LICENSE" "$stage/LICENSE.angle"
 find "$stage" -name '*.TOC' -delete
 cd "$stage"
 # Fixed times and owners, files in order: the same build packs the same.
-touch -t 200001010000 ./*
+TZ=UTC touch -t 200001010000 ./*
 files=$(ls | LC_ALL=C sort)
 if tar --version 2>/dev/null | grep -q GNU; then
 	tar --owner=0 --group=0 --numeric-owner -cf - $files | gzip -9n > "$out"
