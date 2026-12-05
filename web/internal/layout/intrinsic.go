@@ -9,6 +9,25 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 	if v, ok := l.intrinsic[b]; ok {
 		return v[0], v[1]
 	}
+	if l.signed {
+		if v, ok := l.Memo.width(b.sig); ok {
+			if l.Memo.Check {
+				if mn, mx := l.measurePreferred(b); abs32(mn-v[0]) > 0.01 || abs32(mx-v[1]) > 0.01 {
+					mismatch("widths", b, v, [2]float32{mn, mx})
+				}
+			}
+			l.intrinsic[b] = v
+			return v[0], v[1]
+		}
+		mn, mx = l.measurePreferred(b)
+		l.Memo.widths[b.sig] = [2]float32{mn, mx}
+		return mn, mx
+	}
+	return l.measurePreferred(b)
+}
+
+// measurePreferred is preferred's measuring.
+func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
 	switch {
 	case b.Replaced != nil:
 		edges(b, 0)

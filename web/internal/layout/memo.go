@@ -1,0 +1,260 @@
+package layout
+
+import (
+	"fmt"
+	"hash/maphash"
+	"math"
+	"os"
+	"reflect"
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// A Memo keeps what laying a document out measured (flex and grid items'
+// heights at a width, boxes' preferred widths), for its next layouts: a
+// page whose scripts change a little lays out again in full each time,
+// and measuring is most of it (each box laid out ten times over in
+// nested flex and grid containers).
+//
+// What's kept is by the box's signature: a hash of what laying it out
+// reads (its kind, element, style, text, replaced content and the
+// attributes layout looks at), and its children's. A box whose subtree
+// changed in any of these has another signature, and is measured again.
+// What the signatures can't see (the fonts, the viewport) is the
+// engine's to say: Reset.
+//
+// Entries are kept for a layout after the one that last used them; the
+// trees of those layouts are kept too, so the styles and nodes the
+// signatures hash the addresses of aren't freed and their addresses
+// reused.
+type Memo struct {
+	heights, oldHeights map[memoKey]float32
+	widths, oldWidths   map[uint64][2]float32
+	styles, oldStyles   map[*style.Style]uint64 // styles' hashes
+	tree, oldTree       *Box
+	vw, vh              float32 // the viewport they were measured in
+	hits                int     // measures found (for tests)
+	// Check measures again whatever it finds, and says where that
+	// differs (ZEROPOINT_LAYOUT_CHECK=1 sets it).
+	Check bool
+}
+
+type memoKey struct {
+	sig         uint64
+	w, cbW, cbH float32
+}
+
+// NewMemo is an empty Memo.
+func NewMemo() *Memo { return &Memo{Check: os.Getenv("ZEROPOINT_LAYOUT_CHECK") != ""} }
+
+// Reset forgets everything: the fonts or the viewport changed.
+func (m *Memo) Reset() {
+	if m != nil {
+		m.heights, m.oldHeights, m.widths, m.oldWidths, m.tree, m.oldTree = nil, nil, nil, nil, nil, nil
+		m.styles, m.oldStyles = nil, nil
+	}
+}
+
+// turn starts a layout of tree in a viewport vw by vh: what the last
+// didn't use goes (and all of it, if the viewport changed: its units).
+func (m *Memo) turn(tree *Box, vw, vh float32) {
+	if vw != m.vw || vh != m.vh {
+		m.Reset()
+		m.vw, m.vh = vw, vh
+	}
+	m.oldHeights, m.heights = m.heights, map[memoKey]float32{}
+	m.oldWidths, m.widths = m.widths, map[uint64][2]float32{}
+	m.oldTree, m.tree = m.tree, tree
+	m.oldStyles, m.styles = m.styles, map[*style.Style]uint64{}
+}
+
+// styleHash is a hash of s's values, but for its custom properties
+// (layout reads none: what's made of them is in the others). A
+// restyle of the whole page (a custom property set on the root) gives
+// each element a new style, mostly the same as the last.
+func (m *Memo) styleHash(s *style.Style) uint64 {
+	if s == nil {
+		return 0
+	}
+	if h, ok := m.styles[s]; ok {
+		return h
+	}
+	h, ok := m.oldStyles[s]
+	if !ok {
+		h = hashValue(0x5717e, reflect.ValueOf(s).Elem())
+	}
+	m.styles[s] = h
+	return h
+}
+
+var customsType = reflect.TypeFor[*style.Customs]()
+
+// hashValue mixes v's value into h: what it points to, not where.
+func hashValue(h uint64, v reflect.Value) uint64 {
+	switch v.Kind() {
+	case reflect.Bool:
+		return mixB(h, v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return mix(h, uint64(v.Int()))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return mix(h, v.Uint())
+	case reflect.Float32, reflect.Float64:
+		return mix(h, math.Float64bits(v.Float()))
+	case reflect.String:
+		return mixStr(h, v.String())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			h = hashValue(h, v.Field(i))
+		}
+		return h
+	case reflect.Array:
+		for i := range v.Len() {
+			h = hashValue(h, v.Index(i))
+		}
+		return h
+	case reflect.Slice:
+		h = mix(h, uint64(v.Len())+1)
+		for i := range v.Len() {
+			h = hashValue(h, v.Index(i))
+		}
+		return h
+	case reflect.Map:
+		// In no order: the entries' hashes summed.
+		var sum uint64
+		it := v.MapRange()
+		for it.Next() {
+			sum += hashValue(hashValue(1, it.Key()), it.Value())
+		}
+		return mix(mix(h, uint64(v.Len())+2), sum)
+	case reflect.Pointer:
+		if v.Type() == customsType {
+			return h
+		}
+		if v.IsNil() {
+			return mix(h, 3)
+		}
+		return hashValue(mix(h, 4), v.Elem())
+	case reflect.Interface:
+		if v.IsNil() {
+			return mix(h, 5)
+		}
+		return hashValue(mixStr(h, v.Elem().Type().String()), v.Elem())
+	}
+	// Funcs and channels: by where they are.
+	if v.IsNil() {
+		return mix(h, 6)
+	}
+	return mix(h, uint64(v.Pointer()))
+}
+
+func (m *Memo) height(k memoKey) (float32, bool) {
+	if h, ok := m.heights[k]; ok {
+		m.hits++
+		return h, true
+	}
+	if h, ok := m.oldHeights[k]; ok {
+		m.heights[k] = h
+		m.hits++
+		return h, true
+	}
+	return 0, false
+}
+
+func (m *Memo) width(sig uint64) ([2]float32, bool) {
+	if v, ok := m.widths[sig]; ok {
+		return v, true
+	}
+	if v, ok := m.oldWidths[sig]; ok {
+		m.widths[sig] = v
+		return v, true
+	}
+	return [2]float32{}, false
+}
+
+// mismatch reports a remembered measure that measuring again gave
+// otherwise (Check).
+func mismatch(what string, b *Box, kept, now any) {
+	name := "anonymous"
+	if b.Node != nil {
+		name = b.Node.Data
+		if id := b.Node.Attr("id"); id != "" {
+			name += "#" + id
+		}
+		if c := b.Node.Attr("class"); c != "" {
+			name += "." + c
+		}
+	}
+	fmt.Fprintf(os.Stderr, "layout memo: %s of %s %s: kept %v, measured %v\n", what, name, b.Pseudo, kept, now)
+}
+
+var memoSeed = maphash.MakeSeed()
+
+func mix(h, x uint64) uint64 {
+	h ^= x + 0x9e3779b97f4a7c15 + h<<6 + h>>2
+	h ^= h >> 31
+	h *= 0xbf58476d1ce4e5b9
+	return h ^ h>>29
+}
+
+func mixPtr[T any](h uint64, p *T) uint64 { return mix(h, uint64(uintptr(unsafe.Pointer(p)))) }
+
+func mixStr(h uint64, s string) uint64 { return mix(h, maphash.String(memoSeed, s)) }
+
+func mixF(h uint64, f float32) uint64 { return mix(h, uint64(*(*uint32)(unsafe.Pointer(&f)))) }
+
+func mixB(h uint64, b bool) uint64 {
+	if b {
+		return mix(h, 1)
+	}
+	return mix(h, 2)
+}
+
+// layoutAttrs are the attributes layout reads from elements (the rest it
+// takes from styles, or the tree took when it was built).
+var layoutAttrs = map[string]bool{"alt": true, "cols": true, "rows": true, "size": true, "multiple": true,
+	"colspan": true, "rowspan": true, "span": true}
+
+// sign gives b and what's in it their signatures. styleID is b's
+// parent's style's: an anonymous wrapper's style is made afresh each
+// time the tree is, from its parent's.
+func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
+	var st uint64
+	if b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Style != nil {
+		st = mix(mix(parentStyle, 0xa), uint64(b.Style.Display.Kind)+1)
+	} else {
+		st = l.Memo.styleHash(b.Style)
+	}
+	h := mix(uint64(b.Kind)+1, st)
+	h = mixPtr(h, b.Node)
+	h = mixStr(h, b.Pseudo)
+	h = mixStr(h, b.Text)
+	h = mixB(mixB(mixB(h, b.Anonymous), b.NoStart), b.NoEnd)
+	if r := b.Replaced; r != nil {
+		h = mixStr(h, r.URL)
+		h = mixF(mixF(mixF(mixF(mixF(h, r.W), r.H), r.DefaultW), r.DefaultH), r.Ratio)
+		h = mixB(mixB(mixB(h, r.Loaded), r.Placeholder), r.Failed)
+		h = mixStr(mixStr(h, r.Control), r.Label)
+		if r.URL != "" && l.Images != nil && !IsCanvasURL(r.URL) {
+			iw, ih, ok := l.Images(r.URL)
+			h = mixB(mix(mix(h, uint64(int64(iw))), uint64(int64(ih))), ok)
+		}
+	}
+	if n := b.Node; n != nil && n.Type == dom.ElementNode {
+		for _, a := range n.Attrs {
+			if layoutAttrs[a.Name] {
+				h = mixStr(mixStr(h, a.Name), a.Value)
+			}
+		}
+	}
+	if b.Marker != nil {
+		h = mix(h, l.sign(b.Marker, st))
+	}
+	for _, c := range b.Children {
+		h = mix(h, l.sign(c, st))
+	}
+	h = mix(h, uint64(len(b.Children)))
+	b.sig = h
+	return h
+}

@@ -162,6 +162,7 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	memo   *layout.Memo // what its layouts measured, for the next
 	url    *url.URL
 	base   *url.URL
 	title  string
@@ -518,6 +519,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	if d == z.cur && z.addFonts(d, ts) {
 		z.laidW = -1 // a font came: lay the text out again
+		d.memo.Reset()
 	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
 		defer z.tl.span("restyle", "", time.Now())
@@ -536,6 +538,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 			z.dropFonts(z.cur, ts)
 		}
 		z.addFonts(d, ts) // those it had, shown again
+		d.memo.Reset()
 		z.reader = d.readerOf != nil
 		z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
 		gen := uint64(0)
@@ -1033,7 +1036,10 @@ func (d *zeroDoc) resolveSrc(s string) string {
 
 // newLayout is a layout of d's boxes with ts.
 func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
-	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks}
+	if d.memo == nil {
+		d.memo = layout.NewMemo()
+	}
+	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks, Memo: d.memo}
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}

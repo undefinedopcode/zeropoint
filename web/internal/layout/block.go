@@ -21,6 +21,11 @@ type Layout struct {
 	// WebFont, if set, is the text system's family for a CSS family the
 	// page has fonts of (web fonts), or "".
 	WebFont func(family string) string
+	// Memo, if set, keeps measures from layout to layout of the
+	// document.
+	Memo *Memo
+
+	signed bool // the tree's boxes have their signatures
 
 	intrinsic map[*Box][2]float32
 	heights   map[hkey]float32
@@ -89,6 +94,31 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	p := &Page{Root: root, W: w, H: h, Height: h, Current: -1}
 	if root == nil {
 		return p
+	}
+	if live := l.Images; live != nil {
+		// One answer for an image the whole layout through: one loading
+		// meanwhile (on another goroutine) is laid out at the next, and
+		// the signatures (Memo) are of what's laid out.
+		seen := map[string][3]int{}
+		l.Images = func(u string) (int, int, bool) {
+			a, ok := seen[u]
+			if !ok {
+				w, h, loaded := live(u)
+				a = [3]int{w, h, 0}
+				if loaded {
+					a[2] = 1
+				}
+				seen[u] = a
+			}
+			return a[0], a[1], a[2] == 1
+		}
+		defer func() { l.Images = live }()
+	}
+	if l.Memo != nil {
+		l.Memo.turn(root, w, h)
+		l.sign(root, 0)
+		l.signed = true
+		defer func() { l.signed = false }()
 	}
 	l.block(root, w, h, true, nil, 0, 0)
 	root.X, root.Y = root.M[3], root.M[0]

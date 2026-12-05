@@ -118,6 +118,8 @@ type Box struct {
 	// tg is a table's grid; coll a cell's collapsed borders.
 	tg   *tgrid
 	coll *[4]style.BorderSide
+	// sig is the box's signature (Memo), as the tree is laid out.
+	sig uint64
 }
 
 // Deco is a text decoration a box gives its text.

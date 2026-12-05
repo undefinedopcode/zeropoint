@@ -344,6 +344,26 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	if h, ok := l.heights[k]; ok {
 		return h
 	}
+	if !l.signed {
+		return l.measureHeight(c, w, cw, ch, k)
+	}
+	mk := memoKey{c.sig, w, cw, ch}
+	if h, ok := l.Memo.height(mk); ok {
+		if l.Memo.Check {
+			if now := l.measureHeight(c, w, cw, ch, k); abs32(now-h) > 0.01 {
+				mismatch("height", c, h, now)
+			}
+		}
+		l.heights[k] = h
+		return h
+	}
+	h := l.measureHeight(c, w, cw, ch, k)
+	l.Memo.heights[mk] = h
+	return h
+}
+
+// measureHeight is heightAt's laying out: c's content height at w.
+func (l *Layout) measureHeight(c *Box, w, cw, ch float32, k hkey) float32 {
 	c.forced = &[2]float32{w, -1}
 	// A big item is laid out in full: its container will most likely
 	// put it at this width, and then needn't lay it out again.
