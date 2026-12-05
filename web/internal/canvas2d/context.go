@@ -40,6 +40,7 @@ type State struct {
 	ShadowY     float64
 	ShadowBlur  float64
 	ShadowColor Style
+	Filters     []Filter // the filter, parsed (none: nil)
 	// Text and other state the bindings keep (font, alignment,
 	// baseline, direction, spacing, kerning…).
 	Text map[string]string
@@ -395,10 +396,6 @@ func (c *Context) paint(s Style) Paint {
 			RepeatX: s.Pat.RepeatX, RepeatY: s.Pat.RepeatY}
 	}
 	return Solid(s.Color)
-}
-
-func (c *Context) draw(polys [][]icon.Point, evenOdd bool, p Paint) {
-	c.B.Fill(Draw{Polys: polys, EvenOdd: evenOdd, Paint: p, Alpha: c.S.Alpha, Op: c.S.Op, Clip: c.S.Clip})
 }
 
 func (c *Context) strokeStyle() icon.StrokeStyle {

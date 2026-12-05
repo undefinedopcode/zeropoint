@@ -183,11 +183,6 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 			ce.ctx.S.Op, ce.ctx.S.OpName = op, s
 			return
 		}
-		switch s { // blend modes: taken, drawn source-over for now
-		case "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
-			"soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity":
-			ce.ctx.S.Op, ce.ctx.S.OpName = canvas2d.SourceOver, s
-		}
 	})
 	styleAcc := func(name string, get func(s *canvas2d.State) *canvas2d.Style) {
 		cacc(name, func(ce *canvasEl) sobek.Value {
@@ -262,7 +257,7 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		return vm.NewArray(out...)
 	})
 
-	// Shadows: kept, not drawn yet.
+	// Shadows.
 	finiteNum("shadowOffsetX", false, func(s *canvas2d.State) *float64 { return &s.ShadowX })
 	finiteNum("shadowOffsetY", false, func(s *canvas2d.State) *float64 { return &s.ShadowY })
 	cacc("shadowBlur", func(ce *canvasEl) sobek.Value { return vm.ToValue(ce.ctx.S.ShadowBlur) }, func(ce *canvasEl, v sobek.Value) {
@@ -285,7 +280,19 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		}
 	})
 	cacc("filter", func(ce *canvasEl) sobek.Value { return vm.ToValue(textState(ce, "filter", "none")) }, func(ce *canvasEl, v sobek.Value) {
-		ce.ctx.S.Text["filter"] = v.String() // kept; filters aren't drawn yet
+		if e.d == nil || e.d.styler == nil {
+			return
+		}
+		size := float32(10)
+		if cs := style.Of(ce.n); cs != nil {
+			size = cs.Font.Size
+		}
+		fs, ok := e.d.styler.CanvasFilter(v.String(), size)
+		if !ok {
+			return
+		}
+		ce.ctx.S.Filters = canvasFilters(fs)
+		ce.ctx.S.Text["filter"] = v.String()
 	})
 
 	// Text state.
@@ -779,12 +786,14 @@ func (e *scriptEnv) radii(v sobek.Value, iface string) [4][2]float64 {
 }
 
 // rangeError throws a RangeError.
-func (e *scriptEnv) rangeError(msg string) {
+func (e *scriptEnv) rangeError(msg string) { panic(e.rangeErr(msg)) }
+
+func (e *scriptEnv) rangeErr(msg string) *sobek.Object {
 	o, err := e.vm.New(e.vm.Get("RangeError"), e.vm.ToValue(msg))
 	if err != nil {
-		panic(e.vm.NewTypeError(msg))
+		return e.vm.NewTypeError(msg)
 	}
-	panic(o)
+	return o
 }
 
 // setupImageData makes ImageData: constructible, over a Uint8ClampedArray.
@@ -890,9 +899,21 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 	r.ascent, r.descent = float64(met.Ascent), float64(met.Descent)
 	b := ts.Shape(s, st)
 	r.left, r.right, r.top, r.bottom = math.Inf(1), math.Inf(-1), math.Inf(-1), math.Inf(1)
+	// letterSpacing after each character, wordSpacing after each space:
+	// what comes before a character moves it on.
+	ls, ws := spacingPx(ce.ctx.S.Text["letterSpacing"]), spacingPx(ce.ctx.S.Text["wordSpacing"])
+	rs := []rune(s)
+	before := make([]float64, len(rs)+1)
+	for i, c := range rs {
+		a := ls
+		if c == ' ' || c == '\u00a0' {
+			a += ws
+		}
+		before[i+1] = before[i] + a
+	}
 	if len(b.Lines) > 0 {
 		ln := b.Lines[0]
-		r.width = float64(ln.Width)
+		r.width = float64(ln.Width) + before[len(rs)]
 		for _, g := range ln.Glyphs {
 			out, ok := g.Face.GlyphData(g.ID).(font.GlyphOutline)
 			if !ok {
@@ -900,6 +921,9 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 			}
 			scale := float64(st.Size) / float64(g.Face.Upem())
 			gx, gy := float64(g.X), float64(g.Y)
+			if g.Cluster >= 0 && g.Cluster < len(before) {
+				gx += before[g.Cluster]
+			}
 			pt := func(p font.SegmentPoint) icon.Point {
 				x, y := gx+float64(p.X)*scale, gy-float64(p.Y)*scale
 				r.left, r.right = math.Min(r.left, x), math.Max(r.right, x)
@@ -1008,4 +1032,26 @@ func (e *scriptEnv) textMetrics(r textRun) sobek.Value {
 	o := e.vm.CreateObject(e.protos["TextMetrics"])
 	o.DefineDataPropertySymbol(tmSym, e.vm.ToValue(m), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 	return o
+}
+
+// canvasFilters are a filter's functions as the canvas draws them.
+func canvasFilters(fs []style.FilterFn) []canvas2d.Filter {
+	out := make([]canvas2d.Filter, len(fs))
+	for i, f := range fs {
+		out[i] = canvas2d.Filter{Name: f.Name, Amount: f.Amount}
+		if f.Name == "drop-shadow" {
+			sh := f.Shadow
+			out[i].Shadow = canvas2d.Shadow{X: float64(sh.X), Y: float64(sh.Y), Sigma: float64(sh.Blur) / 2, Color: premul(sh.Color)}
+		}
+	}
+	return out
+}
+
+// spacingPx is a letterSpacing or wordSpacing as kept ("1.5px"), in px.
+func spacingPx(v string) float64 {
+	f, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+	if err != nil {
+		return 0
+	}
+	return f
 }

@@ -1,0 +1,126 @@
+shadow-hard 10,10 255,0,0,255
+shadow-hard 20,20 0,0,255,255
+shadow-hard 17,7 0,0,0,0
+shadow-hard 30,30 0,0,0,0
+shadow-blur 22,20 0,0,255,113
+shadow-blur 25,20 0,0,255,86
+shadow-blur 27,20 0,0,255,56
+shadow-blur 30,20 0,0,255,18
+shadow-blur 33,20 0,0,255,2
+shadow-blur 10,20 255,0,0,255
+shadow-stroke 10,10 0,255,0,255
+shadow-stroke 20,20 0,0,0,0
+shadow-stroke 15,15 0,0,0,25
+shadow-stroke 5,20 0,0,0,32
+shadow-alpha 20,5 0,128,0,128
+shadow-alpha 20,25 255,0,0,128
+op multiply = multiply
+blend-multiply 5,5 72,67,50,255
+blend-multiply 15,5 30,126,232,229
+blend-multiply 25,5 50,150,250,204
+op screen = screen
+blend-screen 5,5 209,173,211,255
+blend-screen 15,5 63,180,248,230
+blend-screen 25,5 50,150,250,204
+op overlay = overlay
+blend-overlay 5,5 173,114,89,255
+blend-overlay 15,5 34,162,247,230
+blend-overlay 25,5 50,150,250,204
+op darken = darken
+blend-darken 5,5 80,100,50,255
+blend-darken 15,5 44,151,233,230
+blend-darken 25,5 50,150,250,204
+op lighten = lighten
+blend-lighten 5,5 200,140,210,255
+blend-lighten 15,5 49,155,246,230
+blend-lighten 25,5 50,150,250,204
+op color-dodge = color-dodge
+blend-color-dodge 5,5 239,214,214,255
+blend-color-dodge 15,5 49,197,248,230
+blend-color-dodge 25,5 50,150,250,204
+op color-burn = color-burn
+blend-color-burn 5,5 40,20,47,255
+blend-color-burn 15,5 27,125,232,230
+blend-color-burn 25,5 50,150,250,204
+op hard-light = hard-light
+blend-hard-light 5,5 103,122,207,255
+blend-hard-light 15,5 34,162,247,230
+blend-hard-light 25,5 50,150,250,204
+op soft-light = soft-light
+blend-soft-light 5,5 179,108,99,255
+blend-soft-light 15,5 35,159,239,230
+blend-soft-light 25,5 50,150,250,204
+op difference = difference
+blend-difference 5,5 160,60,170,255
+blend-difference 15,5 31,89,149,230
+blend-difference 25,5 50,150,250,204
+op exclusion = exclusion
+blend-exclusion 5,5 176,126,170,255
+blend-exclusion 15,5 58,137,153,230
+blend-exclusion 25,5 50,150,250,204
+op hue = hue
+blend-hue 5,5 91,131,181,255
+blend-hue 15,5 52,150,241,230
+blend-hue 25,5 50,150,250,204
+op saturation = saturation
+blend-saturation 5,5 220,93,30,255
+blend-saturation 15,5 40,156,237,230
+blend-saturation 25,5 50,150,250,204
+op color = color
+blend-color 5,5 75,135,205,255
+blend-color 15,5 49,151,246,230
+blend-color 25,5 50,150,250,204
+op luminosity = luminosity
+blend-luminosity 5,5 205,105,55,255
+blend-luminosity 15,5 44,155,233,230
+blend-luminosity 25,5 50,150,250,204
+filter grayscale = grayscale(1)
+filter-grayscale 5,5 131,131,131,255
+filter sepia = sepia(0.5)
+filter-sepia 5,5 189,139,82,255
+filter invert = invert(70%)
+filter-invert 5,5 98,130,162,255
+filter brightness = brightness(1.5)
+filter-brightness 5,5 255,180,60,255
+filter contrast = contrast(0.5)
+filter-contrast 5,5 163,123,83,255
+filter saturate = saturate(3)
+filter-saturate 5,5 255,97,0,255
+filter hue = hue-rotate(90deg)
+filter-hue 5,5 40,165,63,255
+filter opacity = opacity(0.5)
+filter-opacity 5,5 201,120,40,127
+filter chain = sepia(1) hue-rotate(180deg) saturate(2)
+filter-chain 5,5 125,164,234,255
+filter-blur 20,20 0,0,0,255
+filter-blur 10,20 0,0,0,143
+filter-blur 8,20 0,0,0,83
+filter-blur 5,20 0,0,0,20
+filter-blur 12,20 0,0,0,198
+filter-blur 30,20 0,0,0,112
+filter-drop 10,10 255,0,0,255
+filter-drop 17,17 0,128,0,255
+filter-drop 12,17 0,128,0,255
+filter bad = none
+filter none = none
+filter-image 15,15 255,255,0,255
+spacing 3px 10px 15 20
+construct TypeError
+bitmap 20x10 true
+bitmap-plain 5,2 255,0,0,255
+bitmap-plain 15,2 0,0,255,255
+bitmap-plain 5,7 0,255,0,255
+bitmap closed 0x0
+closed InvalidStateError
+bitmap crop 20x20
+bitmap-crop 5,5 0,255,0,255
+bitmap-crop 5,15 0,0,255,255
+bitmap imagedata 2x1
+bitmap-id 0,0 255,0,0,128
+bitmap-id 1,0 0,255,0,255
+zero crop RangeError
+empty img InvalidStateError
+bad blob InvalidStateError
+bitmap blob 20x10
+bitmap-blob 5,2 255,0,0,255
+bitmap-blob 15,7 0,255,0,255

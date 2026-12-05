@@ -73,3 +73,21 @@ func generic(n string) bool {
 	}
 	return false
 }
+
+// CanvasFilter parses a 2D canvas's filter: CSS filter functions (none
+// gives none). Relative lengths are against fontSize. ok is false for a
+// value that isn't one, which the canvas ignores.
+func (st *Styler) CanvasFilter(v string, fontSize float32) (fs []FilterFn, ok bool) {
+	ts := css.TrimWS(css.Tokenize(v))
+	if len(ts) == 0 || hasSubst(ts) {
+		return nil, false
+	}
+	if kw(ts) == "none" {
+		return nil, true
+	}
+	s := *st.initial
+	em := float64(fontSize)
+	c := &computer{s: &s, parent: st.initial, u: units{em: em, rem: 16, vw: 8, vh: 6, ch: em / 2, ex: em / 2, lh: em * 1.2, rlh: 19.2}}
+	fs = c.filters(ts)
+	return fs, fs != nil
+}

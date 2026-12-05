@@ -172,8 +172,9 @@ Left:
 
 ## 4. Missing features (real work, each its own card)
 
-- **Canvas 2D**: built (`docs/canvas-design.md`), less shadows, blend
-  modes and filters. WebGL is still null.
+- **Canvas 2D**: built (`docs/canvas-design.md`), with shadows, blend
+  modes, filters and `createImageBitmap`; not `OffscreenCanvas`. WebGL
+  is still null.
 - **MutationObserver**: built (`web/zscriptmut.go`): childList,
   attributes and characterData records with old values, filters and
   subtrees, delivered at a microtask. One script call's changes to one

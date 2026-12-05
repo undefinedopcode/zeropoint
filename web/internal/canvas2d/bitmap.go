@@ -65,6 +65,22 @@ const (
 	Lighter
 	Copy
 	Xor
+	// Blend modes: the colours mixed, then drawn source-over.
+	Multiply
+	Screen
+	Overlay
+	Darken
+	Lighten
+	ColorDodge
+	ColorBurn
+	HardLight
+	SoftLight
+	Difference
+	Exclusion
+	Hue
+	Saturation
+	ColorMode
+	Luminosity
 )
 
 // Ops are the operations by name.
@@ -72,6 +88,10 @@ var Ops = map[string]Op{
 	"source-over": SourceOver, "source-in": SourceIn, "source-out": SourceOut, "source-atop": SourceAtop,
 	"destination-over": DestinationOver, "destination-in": DestinationIn, "destination-out": DestinationOut,
 	"destination-atop": DestinationAtop, "lighter": Lighter, "copy": Copy, "xor": Xor,
+	"multiply": Multiply, "screen": Screen, "overlay": Overlay, "darken": Darken, "lighten": Lighten,
+	"color-dodge": ColorDodge, "color-burn": ColorBurn, "hard-light": HardLight, "soft-light": SoftLight,
+	"difference": Difference, "exclusion": Exclusion, "hue": Hue, "saturation": Saturation,
+	"color": ColorMode, "luminosity": Luminosity,
 }
 
 // unbounded says whether op changes the destination where the source is
@@ -318,8 +338,23 @@ func (b *Bitmap) blend(i int, s Color, op Op, clip float32) {
 	}
 	const k = 1.0 / 255
 	dr, dg, db, da := float32(px[0])*k, float32(px[1])*k, float32(px[2])*k, float32(px[3])*k
-	fa, fb := op.factors(s.A, da)
-	r, g, bl, a := s.R*fa+dr*fb, s.G*fa+dg*fb, s.B*fa+db*fb, s.A*fa+da*fb
+	var r, g, bl, a float32
+	if op >= Multiply {
+		// Compositing and Blending: (1-da)·s + (1-sa)·d + sa·da·B(Cb, Cs).
+		mr, mg, mb := 0.0, 0.0, 0.0
+		if s.A > 0 && da > 0 {
+			mr, mg, mb = blendColor(op, float64(dr/da), float64(dg/da), float64(db/da),
+				float64(s.R/s.A), float64(s.G/s.A), float64(s.B/s.A))
+		}
+		k := s.A * da
+		r = (1-da)*s.R + (1-s.A)*dr + k*float32(mr)
+		g = (1-da)*s.G + (1-s.A)*dg + k*float32(mg)
+		bl = (1-da)*s.B + (1-s.A)*db + k*float32(mb)
+		a = s.A + da*(1-s.A)
+	} else {
+		fa, fb := op.factors(s.A, da)
+		r, g, bl, a = s.R*fa+dr*fb, s.G*fa+dg*fb, s.B*fa+db*fb, s.A*fa+da*fb
+	}
 	if clip < 1 {
 		r, g, bl, a = dr+(r-dr)*clip, dg+(g-dg)*clip, db+(bl-db)*clip, da+(a-da)*clip
 	}

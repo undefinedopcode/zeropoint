@@ -20,11 +20,18 @@ What's built:
   `CanvasGradient`, `CanvasPattern`, `ImageData`, `TextMetrics`; text
   from the glyph outlines of the fonts layout uses.
 
-Not yet: shadows, the blend modes (accepted, drawn as `source-over`),
-`filter` (kept, not drawn), `letterSpacing`/`wordSpacing` (kept, not
-applied), `createImageBitmap`, `OffscreenCanvas`, and CORS-approved
-images (every cross-origin image taints). Path fills over large areas
-are slow (a few ms for a canvas-sized path).
+Phase 3 is built too (`web/internal/canvas2d/effects.go` and
+`blend.go`, `web/zimagebitmap.go`): shadows, `filter` and the blend
+modes; `letterSpacing`/`wordSpacing` (px only); `createImageBitmap`
+and `ImageBitmap` (from images, canvases, `ImageData`, Blobs and other
+bitmaps, with crop, resize and `flipY`); and `<img crossorigin>`
+images, which a CORS request checks and which don't taint a canvas
+when the server allows the page. `testdata/canvasfx` compares them
+with Chrome.
+
+Not yet: `OffscreenCanvas`, `createImageBitmap` in workers, `url()`
+filters, and `letterSpacing` in units other than px. Path fills over
+large areas are slow (a few ms for a canvas-sized path).
 
 ## Why
 
@@ -314,8 +321,8 @@ but those use them a lot.
 |---|---|---|
 | 0 | shared foundation above | 2–3 days |
 | 1 | context and state; paths; the bounded rasteriser; fills and strokes with dashes; colours and linear/radial gradients; `drawImage` for `<img>` and `<canvas>`; text; get/put/createImageData; the Porter–Duff composite ops; `toDataURL`. Enough for Chart.js, carousels and signature pads. | ~2 weeks |
-| 2 | Path2D, DOMMatrix, `isPointIn*`, patterns, conic gradients, `createImageBitmap`, `document.fonts`, `roundRect`, `letterSpacing`, image smoothing quality (built, except `createImageBitmap`, `document.fonts` and `letterSpacing`) | ~1 week |
-| 3 | shadows, the blend modes, `ctx.filter` (maybe), performance work from profiling real pages | ~1 week |
+| 2 | Path2D, DOMMatrix, `isPointIn*`, patterns, conic gradients, `createImageBitmap`, `document.fonts`, `roundRect`, `letterSpacing`, image smoothing quality (built) | ~1 week |
+| 3 | shadows, the blend modes, `ctx.filter`, CORS-approved images (built); performance work from profiling real pages | ~1 week |
 
 ### 2D tests
 

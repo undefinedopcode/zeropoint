@@ -1817,8 +1817,23 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 		e.post(func() { end(false) })
 		return
 	}
-	e.z.imageThen(e.resolve(src), func(_, _ int, ok bool) {
-		e.post(func() { end(ok) })
+	u := e.resolve(src)
+	cred, asks := imgCORS(n)
+	if !asks || !e.crossOrigin(u) {
+		e.z.imageThen(u, func(_, _ int, ok bool) {
+			e.post(func() { end(ok) })
+		})
+		return
+	}
+	// With crossorigin, it loads only if the server lets the page have it.
+	e.corsImage(u, cred, func(allowed bool) {
+		if !allowed {
+			end(false)
+			return
+		}
+		e.z.imageThen(u, func(_, _ int, ok bool) {
+			e.post(func() { end(ok) })
+		})
 	})
 }
 

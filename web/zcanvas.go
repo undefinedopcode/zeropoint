@@ -7,14 +7,18 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/icon"
@@ -245,6 +249,7 @@ func (e *scriptEnv) setupCanvas() {
 	})
 
 	e.setupContext2D(fname, argErr)
+	e.setupImageBitmap()
 }
 
 // blobOf is a Blob of data.
@@ -298,6 +303,12 @@ func encodeBitmap(b *canvas2d.Bitmap, typ string, quality float64) (string, []by
 // ok false: draw nothing; err: throw it.
 func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image, foreign, ok bool) {
 	n := e.nodeOf(v)
+	if b := bitmapOf(v); n == nil && b != nil {
+		if b.closed {
+			panic(e.domErr("InvalidStateError", "Failed to execute '"+what+"' on 'CanvasRenderingContext2D': The image source is detached."))
+		}
+		return b.img, b.foreign, true
+	}
 	if n == nil {
 		if o, isObj := v.(*sobek.Object); isObj {
 			if id := imageDataOf(o); id != nil {
@@ -342,7 +353,13 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 			return img, false, false
 		}
 		pw, ph, pix := d.Pixels()
-		return canvas2d.Image{W: pw, H: ph, Pix: pix}, e.foreign(u), true
+		foreign := e.foreign(u)
+		if cred, asks := imgCORS(n); foreign && asks {
+			if c := e.corsImgs[corsKey(u, cred)]; c != nil && c.done && c.ok {
+				foreign = false
+			}
+		}
+		return canvas2d.Image{W: pw, H: ph, Pix: pix}, foreign, true
 	}
 	// <video> has no frames here; the rest aren't sources.
 	if n.Is(atom.Video) {
@@ -352,8 +369,12 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 }
 
 // foreign says whether an image at u would taint a canvas: from another
-// origin (no CORS approval is tracked for images yet).
-func (e *scriptEnv) foreign(u string) bool {
+// origin, unless the server let the page have it (imageSource checks).
+func (e *scriptEnv) foreign(u string) bool { return e.crossOrigin(u) }
+
+// crossOrigin says whether u is another origin's (data: and blob: URLs
+// are the page's own).
+func (e *scriptEnv) crossOrigin(u string) bool {
 	x, err := url.Parse(u)
 	if err != nil {
 		return true
@@ -363,6 +384,78 @@ func (e *scriptEnv) foreign(u string) bool {
 	}
 	pu := e.z.pageURL()
 	return pu == nil || origin(x) != origin(pu)
+}
+
+// imgCORS is an <img>'s crossorigin: whether it asks for CORS, and with
+// credentials (use-credentials; anything else is anonymous).
+func imgCORS(n *dom.Node) (cred, asks bool) {
+	if !n.HasAttr("crossorigin") {
+		return false, false
+	}
+	return strings.EqualFold(strings.TrimSpace(n.Attr("crossorigin")), "use-credentials"), true
+}
+
+// corsImage is a CORS check of an image: a request in cors mode, as
+// Chrome makes for <img crossorigin>.
+type corsImage struct {
+	done, ok bool
+	waiters  []func(bool)
+}
+
+func corsKey(u string, cred bool) string {
+	if cred {
+		return "c " + u
+	}
+	return "a " + u
+}
+
+// corsImage calls then (on the script's goroutine) with whether the
+// server at u lets the page read the image there.
+func (e *scriptEnv) corsImage(u string, cred bool, then func(bool)) {
+	if e.corsImgs == nil {
+		e.corsImgs = map[string]*corsImage{}
+	}
+	k := corsKey(u, cred)
+	c := e.corsImgs[k]
+	if c != nil {
+		if c.done {
+			ok := c.ok
+			e.post(func() { then(ok) })
+		} else {
+			c.waiters = append(c.waiters, then)
+		}
+		return
+	}
+	c = &corsImage{waiters: []func(bool){then}}
+	e.corsImgs[k] = c
+	pu := e.z.pageURL()
+	go func() {
+		ok := false
+		if x, err := url.Parse(u); err == nil && pu != nil {
+			page := origin(pu)
+			ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+			defer cancel()
+			h := http.Header{"Origin": {page}}
+			r, err := fetchVia(ctx, e.z.fetch, &Request{URL: x, Header: h, Referrer: pu, Anonymous: !cred, Dest: "image", Mode: "cors"})
+			if err == nil {
+				io.Copy(io.Discard, io.LimitReader(r.Body, MaxBody))
+				r.Body.Close()
+				ok = r.Status >= 200 && r.Status < 300 && corsOK(r.Header, page)
+				if ok && cred {
+					ok = strings.TrimSpace(r.Header.Get("Access-Control-Allow-Origin")) == page &&
+						strings.TrimSpace(r.Header.Get("Access-Control-Allow-Credentials")) == "true"
+				}
+			}
+		}
+		e.post(func() {
+			c.done, c.ok = true, ok
+			ws := c.waiters
+			c.waiters = nil
+			for _, f := range ws {
+				f(ok)
+			}
+		})
+	}()
 }
 
 // ---------------------------------------------------------------- ImageData

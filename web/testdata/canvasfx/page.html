@@ -1,0 +1,160 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>canvas effects</title>
+<pre id="out"></pre>
+<script>
+// Each probe draws on its own canvas and records pixels (straight RGBA):
+// "name x,y r,g,b,a". Run by the test, and recorded from Chrome in
+// chrome.txt.
+var lines = [], pending = 0;
+function cv(w, h) { var c = document.createElement("canvas"); c.width = w || 40; c.height = h || 40; return c; }
+function px(name, x2d, pts) {
+  pts.forEach(function (p) {
+    var d = x2d.getImageData(p[0], p[1], 1, 1).data;
+    lines.push(name + " " + p[0] + "," + p[1] + " " + d[0] + "," + d[1] + "," + d[2] + "," + d[3]);
+  });
+}
+function line(s) { lines.push(s); }
+function finish() {
+  if (--pending > 0) return;
+  document.getElementById("out").textContent = lines.join("\n");
+  document.title = "done";
+}
+pending++;
+
+// Shadows.
+(function () {
+  var x = cv().getContext("2d");
+  x.shadowColor = "blue"; x.shadowOffsetX = 10; x.shadowOffsetY = 10;
+  x.fillStyle = "red"; x.fillRect(5, 5, 10, 10);
+  px("shadow-hard", x, [[10, 10], [20, 20], [17, 7], [30, 30]]);
+
+  x = cv().getContext("2d");
+  x.shadowColor = "rgba(0,0,255,0.5)"; x.shadowBlur = 6; x.shadowOffsetX = 12;
+  x.fillStyle = "red"; x.fillRect(5, 10, 10, 20);
+  px("shadow-blur", x, [[22, 20], [25, 20], [27, 20], [30, 20], [33, 20], [10, 20]]);
+
+  x = cv().getContext("2d");
+  x.shadowColor = "black"; x.shadowBlur = 4;
+  x.strokeStyle = "lime"; x.lineWidth = 4; x.strokeRect(10, 10, 20, 20);
+  px("shadow-stroke", x, [[10, 10], [20, 20], [15, 15], [5, 20]]);
+
+  x = cv().getContext("2d");
+  x.shadowColor = "red"; x.shadowOffsetY = 20; x.globalAlpha = 0.5;
+  x.fillStyle = "green"; x.fillRect(0, 0, 40, 10);
+  px("shadow-alpha", x, [[20, 5], [20, 25]]);
+})();
+
+// Blend modes over an opaque backdrop, half-transparent backdrop and none.
+["multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
+ "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"].forEach(function (m) {
+  var x = cv(30, 10).getContext("2d");
+  x.fillStyle = "rgb(200,100,50)"; x.fillRect(0, 0, 10, 10);
+  x.fillStyle = "rgba(40,160,220,0.5)"; x.fillRect(10, 0, 10, 10);
+  x.globalCompositeOperation = m;
+  x.fillStyle = "rgba(50,150,250,0.8)"; x.fillRect(0, 0, 30, 10);
+  line("op " + m + " = " + x.globalCompositeOperation);
+  px("blend-" + m, x, [[5, 5], [15, 5], [25, 5]]);
+});
+
+// Filters.
+[["grayscale", "grayscale(1)"], ["sepia", "sepia(0.5)"], ["invert", "invert(70%)"], ["brightness", "brightness(1.5)"],
+ ["contrast", "contrast(0.5)"], ["saturate", "saturate(3)"], ["hue", "hue-rotate(90deg)"], ["opacity", "opacity(0.5)"],
+ ["chain", "sepia(1) hue-rotate(180deg) saturate(2)"]].forEach(function (f) {
+  var x = cv(10, 10).getContext("2d");
+  x.filter = f[1];
+  x.fillStyle = "rgb(200,120,40)"; x.fillRect(0, 0, 10, 10);
+  line("filter " + f[0] + " = " + x.filter);
+  px("filter-" + f[0], x, [[5, 5]]);
+});
+(function () {
+  var x = cv().getContext("2d");
+  x.filter = "blur(3px)"; x.fillStyle = "black"; x.fillRect(10, 10, 20, 20);
+  px("filter-blur", x, [[20, 20], [10, 20], [8, 20], [5, 20], [12, 20], [30, 20]]);
+
+  x = cv().getContext("2d");
+  x.filter = "drop-shadow(5px 5px 0 green)"; x.fillStyle = "red"; x.fillRect(5, 5, 10, 10);
+  px("filter-drop", x, [[10, 10], [17, 17], [12, 17]]);
+
+  x = cv().getContext("2d");
+  x.filter = "nonsense(3)";
+  line("filter bad = " + x.filter);
+  x.filter = "none";
+  line("filter none = " + x.filter);
+
+  // On drawImage too.
+  var s = cv(10, 10).getContext("2d");
+  s.fillStyle = "rgb(0,0,255)"; s.fillRect(0, 0, 10, 10);
+  x = cv().getContext("2d");
+  x.filter = "invert(1)"; x.drawImage(s.canvas, 10, 10);
+  px("filter-image", x, [[15, 15]]);
+})();
+
+// letterSpacing and wordSpacing.
+(function () {
+  var x = cv().getContext("2d");
+  x.font = "20px sans-serif";
+  var a = x.measureText("a b c").width;
+  x.letterSpacing = "3px";
+  var b = x.measureText("a b c").width;
+  x.wordSpacing = "10px";
+  var c = x.measureText("a b c").width;
+  line("spacing " + x.letterSpacing + " " + x.wordSpacing + " " + Math.round(b - a) + " " + Math.round(c - b));
+})();
+
+// createImageBitmap.
+(function () {
+  var s = cv(20, 10).getContext("2d");
+  s.fillStyle = "red"; s.fillRect(0, 0, 10, 5);
+  s.fillStyle = "blue"; s.fillRect(10, 0, 10, 5);
+  s.fillStyle = "lime"; s.fillRect(0, 5, 20, 5);
+  pending++;
+  createImageBitmap(s.canvas).then(function (b) {
+    var x = cv().getContext("2d");
+    x.drawImage(b, 0, 0);
+    line("bitmap " + b.width + "x" + b.height + " " + (b instanceof ImageBitmap));
+    px("bitmap-plain", x, [[5, 2], [15, 2], [5, 7]]);
+    b.close();
+    line("bitmap closed " + b.width + "x" + b.height);
+    try { x.drawImage(b, 0, 0); line("closed drawn"); } catch (e) { line("closed " + e.name); }
+    finish();
+  });
+  pending++;
+  createImageBitmap(s.canvas, 10, 0, 10, 10, {resizeWidth: 20, resizeHeight: 20, imageOrientation: "flipY", resizeQuality: "pixelated"}).then(function (b) {
+    var x = cv().getContext("2d");
+    x.drawImage(b, 0, 0);
+    line("bitmap crop " + b.width + "x" + b.height);
+    px("bitmap-crop", x, [[5, 5], [5, 15]]);
+    finish();
+  });
+  pending++;
+  createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 128, 0, 255, 0, 255]), 2)).then(function (b) {
+    var x = cv().getContext("2d");
+    x.drawImage(b, 0, 0);
+    line("bitmap imagedata " + b.width + "x" + b.height);
+    px("bitmap-id", x, [[0, 0], [1, 0]]);
+    finish();
+  });
+  pending++;
+  s.canvas.toBlob(function (blob) {
+    createImageBitmap(blob).then(function (b) {
+      var x = cv().getContext("2d");
+      x.drawImage(b, 0, 0);
+      line("bitmap blob " + b.width + "x" + b.height);
+      px("bitmap-blob", x, [[5, 2], [15, 7]]);
+      finish();
+    });
+  });
+  pending++;
+  createImageBitmap(new Blob(["not an image"])).then(function () { line("bad blob resolved"); finish(); },
+    function (e) { line("bad blob " + e.name); finish(); });
+  pending++;
+  createImageBitmap(s.canvas, 0, 0, 0, 10).then(function () { line("zero crop resolved"); finish(); },
+    function (e) { line("zero crop " + e.name); finish(); });
+  pending++;
+  createImageBitmap(new Image()).then(function () { line("empty img resolved"); finish(); },
+    function (e) { line("empty img " + e.name); finish(); });
+  try { new ImageBitmap(); } catch (e) { line("construct " + e.name); }
+})();
+finish();
+</script>

@@ -81,6 +81,9 @@ type scriptEnv struct {
 	// its latest load's number: an earlier one's end is no event.
 	imgLoads map[*dom.Node]int
 	imgSeq   int
+	// corsImgs are whether servers let the page read images that
+	// <img crossorigin> asked for, by credentials mode and URL.
+	corsImgs map[string]*corsImage
 	// trace: ZEROPOINT_WEB_TRACE is set, and the console gets what the
 	// page does that it doesn't say (exceptions it catches, clicks and
 	// whether anything heard them, navigations); calls counts listener
