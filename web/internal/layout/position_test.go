@@ -54,6 +54,29 @@ func TestStaticPosition(t *testing.T) {
 	}
 }
 
+// A block-level absolute box after inline content starts a line of its
+// own, below it, as a block would (Chrome's): a typeahead's results after
+// its full-width input go under it, not beside it. One that was inline
+// stays on its line.
+func TestStaticPositionBlockAfterInline(t *testing.T) {
+	p, doc := lay(t, page+`<form style="position:relative;width:400px;margin:0"><input id=i style="display:inline-block;width:100%;height:40px;border:0;padding:0;box-sizing:border-box"><div id=r style="position:absolute;width:100%">results</div></form>
+<div style="position:relative;width:400px;margin-top:100px"><div id=b style="position:absolute">x</div>text <span id=s style="position:absolute">y</span><span id=k style="position:absolute;display:block">z</span></div>`, 800)
+	i, r := rect(t, p, doc, "i"), rect(t, p, doc, "r")
+	if !near(r[0], i[0]) || !near(r[1], i[1]+40) {
+		t.Errorf("results at %v, input at %v: want under it", r, i)
+	}
+	b, s, k := rect(t, p, doc, "b"), rect(t, p, doc, "s"), rect(t, p, doc, "k")
+	if !near(b[1], 140) || !near(b[0], 0) {
+		t.Errorf("a block at the line's start: %v, want 0,140", b)
+	}
+	if !near(s[1], 140) || s[0] < 20 {
+		t.Errorf("an inline one after text stays on the line: %v", s)
+	}
+	if !near(k[0], 0) || !near(k[1], 140+b[3]) {
+		t.Errorf("a block after text: %v, want 0,%v", k, 140+b[3])
+	}
+}
+
 func TestRelative(t *testing.T) {
 	p, doc := lay(t, page+`<div id="d" style="position:relative;left:10px;top:5px;height:20px"><p id="kid" style="margin:0">kid</p></div>
 <div id="n" style="height:20px"></div>

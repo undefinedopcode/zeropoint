@@ -1117,6 +1117,7 @@ func (st *Styler) fixup(s *Style, root bool) {
 		if root && s.Display.Kind == DisplayContents {
 			s.Display.Kind = DisplayBlock
 		}
+		s.WasInline = s.OutOfFlow() && s.Display.InlineLevel()
 		s.Display = s.Display.blockify()
 	}
 	// visible/clip beside scroll/auto/hidden becomes auto/hidden.

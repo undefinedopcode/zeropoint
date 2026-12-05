@@ -1168,8 +1168,12 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 	for _, p := range pieces {
 		if p.oof {
-			it.items[p.item].box.staticLine = ln
-			it.items[p.item].box.lineX = p.x + shift
+			b := it.items[p.item].box
+			b.staticLine, b.lineX, b.staticBelow = ln, p.x+shift, false
+			if !b.Style.WasInline && p.x > 0 {
+				// A block: after what's on the line, it starts the next.
+				b.lineX, b.staticBelow = 0, true
+			}
 		}
 	}
 	ln.Frags = frags

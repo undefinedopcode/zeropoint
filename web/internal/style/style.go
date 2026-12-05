@@ -79,10 +79,14 @@ type Inherited struct {
 // Reset are the properties that aren't inherited: each element starts
 // from their initial values.
 type Reset struct {
-	Display  Display
-	Position string // static relative absolute fixed sticky
-	Float    string // none left right (inline-start, inline-end resolved)
-	Clear    string // none left right both
+	Display Display
+	// WasInline: an out-of-flow box's display was inline-level before
+	// it was made a block, so its static position is on its line (a
+	// block's starts a line of its own).
+	WasInline bool
+	Position  string // static relative absolute fixed sticky
+	Float     string // none left right (inline-start, inline-end resolved)
+	Clear     string // none left right both
 
 	BoxSizing string // content-box border-box
 	// Margin, Padding, Border and Inset are top, right, bottom, left.

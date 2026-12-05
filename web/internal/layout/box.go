@@ -96,6 +96,7 @@ type Box struct {
 	ifc          *ifc    // inline content, kept between layouts of one tree
 	staticLine   *Line   // the line a positioned box in inline content was on
 	lineX        float32 // and where on it
+	staticBelow  bool    // or below it (a block after inline content)
 	// An absolutely positioned box's static position: relative to its
 	// parent during layout, then (sx, sy) in the document.
 	staticX, staticY float32

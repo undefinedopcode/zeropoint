@@ -605,6 +605,9 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 				c.staticX, c.staticY = b.B[3]+b.P[3], b.B[0]+b.P[0]
 				if c.staticLine != nil {
 					c.staticX, c.staticY = c.staticLine.X+c.lineX, c.staticLine.Y
+					if c.staticBelow {
+						c.staticY += c.staticLine.H
+					}
 				}
 			case c.Kind == Inline:
 				walk(c)
