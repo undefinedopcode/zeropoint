@@ -1,8 +1,7 @@
 # Canvas in the web engine: 2D and WebGL
 
-Status: the 2D canvas is built through phase 1 and most of phase 2; WebGL
-is design only (`getContext("webgl")` returns null, as in a browser
-without it). This covers the 2D canvas, WebGL, and the parts they share.
+Status: the 2D canvas is built through phase 3; WebGL through phase 4a,
+on Linux. This covers the 2D canvas, WebGL, and the parts they share.
 
 What's built:
 
@@ -32,6 +31,36 @@ with Chrome.
 Not yet: `OffscreenCanvas`, `createImageBitmap` in workers, `url()`
 filters, and `letterSpacing` in units other than px. Path fills over
 large areas are slow (a few ms for a canvas-sized path).
+
+WebGL phase 4a is built (Linux only; elsewhere `getContext("webgl")`
+is null, as in a browser without it):
+
+- `web/internal/angle`: ANGLE loaded at run time (`ZEROPOINT_ANGLE_DIR`,
+  or beside the executable, or `../lib/zeropoint`), its GL ES entry
+  points generated (`gen/`), and a context per canvas, all on one locked
+  GL thread. Calls that answer wait (`Sync`); the rest queue (`Do`).
+- `web/internal/webgl`: Khronos's IDL, from which `gen/` writes
+  `web/zwebgl_gen.go` (each mixin's constants and methods with their
+  lengths). A test checks every method has an implementation.
+- `web/zwebgl*.go`: `WebGLRenderingContext` and
+  `WebGL2RenderingContext` (WebGL 1 is a GLES 2 webgl-compatibility
+  context; WebGL 2, GLES 3), their objects, `getParameter` and the other
+  typed queries, uploads from views, pixel unpack buffers and
+  `TexImageSource`s (images, canvases, `ImageBitmap`, `ImageData`) with
+  `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL`, and the
+  extensions that are only constants and capabilities (`OES_texture_float`,
+  `EXT_color_buffer_float`, `EXT_texture_filter_anisotropic`,
+  `WEBGL_debug_renderer_info` and others). Client memory goes through
+  ANGLE's robust entry points, with the sizes of the views.
+- Frames: a draw marks the canvas changed; painting, `drawImage`,
+  `toDataURL` and `toBlob` read the drawing buffer back (`readPixels`)
+  into the canvas's bitmap.
+
+Not yet (4b): zero-copy frames (dmabuf), the extensions with methods
+(`ANGLE_instanced_arrays`, `OES_vertex_array_object`,
+`WEBGL_draw_buffers`, `WEBGL_lose_context`…), context loss and its
+events, `preserveDrawingBuffer: false` clearing after a frame is shown,
+and video as a texture source. PJ doesn't ship ANGLE yet.
 
 ## Why
 
@@ -147,7 +176,7 @@ resets only repaint.
 **Element API.**
 - `getContext(kind, options)`:
   - `"2d"` gives the 2D context (phase 1).
-  - `"webgl"` and `"experimental-webgl"` give WebGL 1 (phase 4), and `"webgl2"` gives WebGL 2 (phase 5).
+  - `"webgl"` and `"experimental-webgl"` give WebGL 1, and `"webgl2"` gives WebGL 2 (phase 4a), or null where ANGLE isn't found.
   - Any other kind gives null.
 - `toDataURL(type, quality)`: PNG with `image/png` (the default), JPEG with
   `image/jpeg`. WebP isn't encodable with the stdlib, so it falls back to

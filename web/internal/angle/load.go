@@ -81,3 +81,8 @@ func loadLib() error {
 	})
 	return loadErr
 }
+
+// ANGLE's enums beyond GLES 3.0's.
+const (
+	REQUESTABLE_EXTENSIONS_ANGLE = 0x93A8 // glGetString: what glRequestExtensionANGLE can turn on
+)

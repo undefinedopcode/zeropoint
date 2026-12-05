@@ -616,6 +616,7 @@ func (e *scriptEnv) setupForms() {
 	e.setupValidity(html)
 	e.setupInput()
 	e.setupCanvas()
+	e.setupWebGL()
 	// Images and media: what scripts ask before drawing them.
 	e.acc(html, "complete", func(n *dom.Node) any {
 		_, loading := e.imgLoads[n]

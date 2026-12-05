@@ -894,3 +894,23 @@ func RequestExtensionANGLE(name unsafe.Pointer) { C.zgl_RequestExtensionANGLE((*
 func EGLImageTargetTexture2DOES(target uint32, image unsafe.Pointer) {
 	C.zgl_EGLImageTargetTexture2DOES(C.GLenum(target), (unsafe.Pointer)(image))
 }
+
+func ReadPixelsRobustANGLE(x int32, y int32, width int32, height int32, format uint32, type_ uint32, bufSize int32, length unsafe.Pointer, columns unsafe.Pointer, rows unsafe.Pointer, pixels unsafe.Pointer) {
+	C.zgl_ReadPixelsRobustANGLE(C.GLint(x), C.GLint(y), C.GLsizei(width), C.GLsizei(height), C.GLenum(format), C.GLenum(type_), C.GLsizei(bufSize), (*C.GLsizei)(length), (*C.GLsizei)(columns), (*C.GLsizei)(rows), (unsafe.Pointer)(pixels))
+}
+
+func TexImage2DRobustANGLE(target uint32, level int32, internalformat int32, width int32, height int32, border int32, format uint32, type_ uint32, bufSize int32, pixels unsafe.Pointer) {
+	C.zgl_TexImage2DRobustANGLE(C.GLenum(target), C.GLint(level), C.GLint(internalformat), C.GLsizei(width), C.GLsizei(height), C.GLint(border), C.GLenum(format), C.GLenum(type_), C.GLsizei(bufSize), (unsafe.Pointer)(pixels))
+}
+
+func TexSubImage2DRobustANGLE(target uint32, level int32, xoffset int32, yoffset int32, width int32, height int32, format uint32, type_ uint32, bufSize int32, pixels unsafe.Pointer) {
+	C.zgl_TexSubImage2DRobustANGLE(C.GLenum(target), C.GLint(level), C.GLint(xoffset), C.GLint(yoffset), C.GLsizei(width), C.GLsizei(height), C.GLenum(format), C.GLenum(type_), C.GLsizei(bufSize), (unsafe.Pointer)(pixels))
+}
+
+func TexImage3DRobustANGLE(target uint32, level int32, internalformat int32, width int32, height int32, depth int32, border int32, format uint32, type_ uint32, bufSize int32, pixels unsafe.Pointer) {
+	C.zgl_TexImage3DRobustANGLE(C.GLenum(target), C.GLint(level), C.GLint(internalformat), C.GLsizei(width), C.GLsizei(height), C.GLsizei(depth), C.GLint(border), C.GLenum(format), C.GLenum(type_), C.GLsizei(bufSize), (unsafe.Pointer)(pixels))
+}
+
+func TexSubImage3DRobustANGLE(target uint32, level int32, xoffset int32, yoffset int32, zoffset int32, width int32, height int32, depth int32, format uint32, type_ uint32, bufSize int32, pixels unsafe.Pointer) {
+	C.zgl_TexSubImage3DRobustANGLE(C.GLenum(target), C.GLint(level), C.GLint(xoffset), C.GLint(yoffset), C.GLint(zoffset), C.GLsizei(width), C.GLsizei(height), C.GLsizei(depth), C.GLenum(format), C.GLenum(type_), C.GLsizei(bufSize), (unsafe.Pointer)(pixels))
+}

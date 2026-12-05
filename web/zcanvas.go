@@ -42,7 +42,8 @@ type canvasEl struct {
 	tainted  bool
 	opaque   bool // getContext's {alpha: false}
 	willRead bool
-	asked    bool // a frame's been asked for since it was last shown
+	asked    bool      // a frame's been asked for since it was last shown
+	gl       *webglCtx // its WebGL context (nil: none)
 }
 
 var (
@@ -83,6 +84,9 @@ func (e *scriptEnv) canvasResized(n *dom.Node) {
 		ce.ctx.B = ce.bmp
 		ce.ctx.Reset()
 	}
+	if ce.gl != nil {
+		ce.gl.resized()
+	}
 	e.canvasDrawn(ce)
 }
 
@@ -110,6 +114,7 @@ func (e *scriptEnv) canvasDrawn(ce *canvasEl) {
 // last time uploaded.
 func (ce *canvasEl) pixels() *zp.ImageData {
 	ce.asked = false
+	ce.gl.frame()
 	b := ce.bmp
 	if b.W == 0 || b.H == 0 {
 		return nil
@@ -173,10 +178,19 @@ func (e *scriptEnv) setupCanvas() {
 		if len(c.Arguments) < 1 {
 			argErr("HTMLCanvasElement", "getContext", 1, 0)
 		}
-		if c.Argument(0).String() != "2d" {
-			return nil // no WebGL, bitmaprenderer or WebGPU: as without them
+		switch c.Argument(0).String() {
+		case "webgl", "experimental-webgl":
+			return e.webglContext(e.canvas(n, true), 1, c.Argument(1))
+		case "webgl2":
+			return e.webglContext(e.canvas(n, true), 2, c.Argument(1))
+		case "2d":
+		default:
+			return nil // no bitmaprenderer or WebGPU: as without them
 		}
 		ce := e.canvas(n, true)
+		if ce.gl != nil {
+			return nil
+		}
 		if ce.obj == nil {
 			if o, ok := c.Argument(1).(*sobek.Object); ok {
 				if v := o.Get("alpha"); v != nil && !sobek.IsUndefined(v) {
@@ -206,6 +220,7 @@ func (e *scriptEnv) setupCanvas() {
 		if a := c.Argument(1); !sobek.IsUndefined(a) {
 			q = a.ToFloat()
 		}
+		ce.gl.frame()
 		typ, data := encodeBitmap(ce.bmp, ts, q)
 		if data == nil {
 			return "data:,"
@@ -222,6 +237,7 @@ func (e *scriptEnv) setupCanvas() {
 			panic(e.domErr("SecurityError", "Failed to execute 'toBlob' on 'HTMLCanvasElement': Tainted canvases may not be exported."))
 		}
 		// A copy now; encoded off the UI thread; the callback a task.
+		ce.gl.frame()
 		snap := &canvas2d.Bitmap{W: ce.bmp.W, H: ce.bmp.H, Pix: append([]byte(nil), ce.bmp.Pix...)}
 		t, q := c.Argument(1), c.Argument(2)
 		ts, qs := "", math.NaN()
@@ -320,6 +336,7 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 	switch {
 	case n.Is(atom.Canvas):
 		ce := e.canvas(n, true)
+		ce.gl.frame()
 		if ce.bmp.W == 0 || ce.bmp.H == 0 {
 			panic(e.domErr("InvalidStateError", "Failed to execute '"+what+"' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0."))
 		}

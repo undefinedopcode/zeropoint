@@ -250,6 +250,11 @@ static void (*zp_glTexStorage3D)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsi
 static void (*zp_glGetInternalformativ)(GLenum, GLenum, GLenum, GLsizei, GLint *);
 static void (*zp_glRequestExtensionANGLE)(const GLchar *);
 static void (*zp_glEGLImageTargetTexture2DOES)(GLenum, void *);
+static void (*zp_glReadPixelsRobustANGLE)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, GLsizei, GLsizei *, GLsizei *, GLsizei *, void *);
+static void (*zp_glTexImage2DRobustANGLE)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, GLsizei, const void *);
+static void (*zp_glTexSubImage2DRobustANGLE)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, GLsizei, const void *);
+static void (*zp_glTexImage3DRobustANGLE)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, GLsizei, const void *);
+static void (*zp_glTexSubImage3DRobustANGLE)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, GLsizei, const void *);
 
 // zgl_load fills the table; it gives the first name it couldn't find,
 // or NULL.
@@ -502,6 +507,11 @@ static const char *zgl_load(void *(*gpa)(const char *)) {
 	if (!(zp_glGetInternalformativ = gpa("glGetInternalformativ"))) return "glGetInternalformativ";
 	if (!(zp_glRequestExtensionANGLE = gpa("glRequestExtensionANGLE"))) return "glRequestExtensionANGLE";
 	if (!(zp_glEGLImageTargetTexture2DOES = gpa("glEGLImageTargetTexture2DOES"))) return "glEGLImageTargetTexture2DOES";
+	if (!(zp_glReadPixelsRobustANGLE = gpa("glReadPixelsRobustANGLE"))) return "glReadPixelsRobustANGLE";
+	if (!(zp_glTexImage2DRobustANGLE = gpa("glTexImage2DRobustANGLE"))) return "glTexImage2DRobustANGLE";
+	if (!(zp_glTexSubImage2DRobustANGLE = gpa("glTexSubImage2DRobustANGLE"))) return "glTexSubImage2DRobustANGLE";
+	if (!(zp_glTexImage3DRobustANGLE = gpa("glTexImage3DRobustANGLE"))) return "glTexImage3DRobustANGLE";
+	if (!(zp_glTexSubImage3DRobustANGLE = gpa("glTexSubImage3DRobustANGLE"))) return "glTexSubImage3DRobustANGLE";
 	return 0;
 }
 
@@ -753,3 +763,8 @@ static inline void zgl_TexStorage3D(GLenum target, GLsizei levels, GLenum intern
 static inline void zgl_GetInternalformativ(GLenum target, GLenum internalformat, GLenum pname, GLsizei count, GLint * params) { zp_glGetInternalformativ(target, internalformat, pname, count, params); }
 static inline void zgl_RequestExtensionANGLE(const GLchar * name) { zp_glRequestExtensionANGLE(name); }
 static inline void zgl_EGLImageTargetTexture2DOES(GLenum target, void * image) { zp_glEGLImageTargetTexture2DOES(target, image); }
+static inline void zgl_ReadPixelsRobustANGLE(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLsizei bufSize, GLsizei * length, GLsizei * columns, GLsizei * rows, void * pixels) { zp_glReadPixelsRobustANGLE(x, y, width, height, format, type, bufSize, length, columns, rows, pixels); }
+static inline void zgl_TexImage2DRobustANGLE(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, GLsizei bufSize, const void * pixels) { zp_glTexImage2DRobustANGLE(target, level, internalformat, width, height, border, format, type, bufSize, pixels); }
+static inline void zgl_TexSubImage2DRobustANGLE(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, GLsizei bufSize, const void * pixels) { zp_glTexSubImage2DRobustANGLE(target, level, xoffset, yoffset, width, height, format, type, bufSize, pixels); }
+static inline void zgl_TexImage3DRobustANGLE(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, GLsizei bufSize, const void * pixels) { zp_glTexImage3DRobustANGLE(target, level, internalformat, width, height, depth, border, format, type, bufSize, pixels); }
+static inline void zgl_TexSubImage3DRobustANGLE(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, GLsizei bufSize, const void * pixels) { zp_glTexSubImage3DRobustANGLE(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, bufSize, pixels); }
