@@ -33,6 +33,10 @@ type zeroImage struct {
 
 	svg   *svg.Doc
 	sized []sizedImage // the latest sizes it was drawn at
+	// sizeless: it has no size of its own (an SVG with at most a view
+	// box), and w×h is the default; ratio is its ratio, if any.
+	sizeless bool
+	ratio    float32
 
 	// waiters are told when it's loaded (or couldn't be): scripts'
 	// images, for their load events.
@@ -157,6 +161,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 				if r := doc.Ratio(); r > 0 {
 					h = w / r
 				}
+				im.sizeless, im.ratio = true, float32(doc.Ratio())
 			}
 			im.w, im.h = max(1, int(w+0.5)), max(1, int(h+0.5))
 		})
@@ -332,6 +337,15 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 		return -1, 0, false
 	}
 	return float32(im.w), float32(im.h), im.done && im.w > 0
+}
+
+func (p zeroPaint) Sizeless(u string) (ratio float32, sizeless bool) {
+	p.z.mu.Lock()
+	defer p.z.mu.Unlock()
+	if im := p.z.images[u]; im != nil && im.done && im.sizeless {
+		return im.ratio, true
+	}
+	return 0, false
 }
 
 func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {

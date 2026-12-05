@@ -216,10 +216,13 @@ func TestZeroSVGAndAnimatedImages(t *testing.T) {
 			return &Response{URL: r.URL, Status: 200, ContentType: "image/gif", Body: io.NopCloser(bytes.NewReader(gb.Bytes()))}, nil
 		case "/s.svg":
 			return &Response{URL: r.URL, Status: 200, ContentType: "image/svg+xml", Body: io.NopCloser(strings.NewReader(svgSrc))}, nil
+		case "/v.svg": // a view box alone: no size, a ratio
+			return &Response{URL: r.URL, Status: 200, ContentType: "image/svg+xml", Body: io.NopCloser(strings.NewReader(
+				`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29"/></svg>`))}, nil
 		}
 		return &Response{URL: r.URL, Status: 200, ContentType: "image/png", Body: io.NopCloser(strings.NewReader("not a png"))}, nil
 	})})
-	for _, u := range []string{"https://e.com/a.gif", "https://e.com/s.svg", "https://e.com/bad.png"} {
+	for _, u := range []string{"https://e.com/a.gif", "https://e.com/s.svg", "https://e.com/v.svg", "https://e.com/bad.png"} {
 		z.image(u)
 	}
 	for end := time.Now().Add(2 * time.Second); z.ImagesPending() > 0 && time.Now().Before(end); {
@@ -227,6 +230,12 @@ func TestZeroSVGAndAnimatedImages(t *testing.T) {
 	}
 	if w, h, ok := z.image("https://e.com/s.svg"); !ok || w != 20 || h != 10 {
 		t.Errorf("svg size %v %v %v", w, h, ok)
+	}
+	if r, sizeless := (zeroPaint{z}).Sizeless("https://e.com/v.svg"); !sizeless || r != 1 {
+		t.Errorf("a view box alone: sizeless %v, ratio %v", sizeless, r)
+	}
+	if _, sizeless := (zeroPaint{z}).Sizeless("https://e.com/s.svg"); sizeless {
+		t.Error("an SVG with a width and height has a size")
 	}
 	if d := z.painted("https://e.com/s.svg", 40, 20); d == nil || func() bool { w, _ := d.Size(); return w != 40 }() {
 		t.Error("an SVG is drawn at the size it's shown")

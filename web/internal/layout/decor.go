@@ -29,6 +29,14 @@ type PaintImages interface {
 	Pixels(url string, w, h int) *zp.ImageData
 }
 
+// SizelessImages, where painting's images have it, says when an image
+// has no natural size of its own (an SVG with at most a view box), and
+// its ratio if it has one: Natural gives the default object size, which
+// an image element is drawn at, but a background is sized from the box.
+type SizelessImages interface {
+	Sizeless(url string) (ratio float32, sizeless bool)
+}
+
 // PaintFrames is a PaintImages that also paints frames: an iframe's
 // document, into its content box (the painter's origin and size are the
 // box's; x, y are where the box is in the view).
@@ -417,7 +425,7 @@ func (pt *painter) bgLayerArea(l *style.BgLayer, b *Box, x, y, w, h float32, c c
 // a clip box (in the document): where its first tile is, and how big.
 func (pt *painter) bgImage(l *style.BgLayer, ox, oy, ow, oh, cx, cy, cw, ch float32) (im render.Image, px, py, tw, th float32, ok bool) {
 	// Its natural size, if any.
-	var nw, nh float32
+	var nw, nh, ratio float32
 	hasSize := false
 	if l.Image.URL != "" {
 		var ok bool
@@ -426,8 +434,13 @@ func (pt *painter) bgImage(l *style.BgLayer, ox, oy, ow, oh, cx, cy, cw, ch floa
 			return im, 0, 0, 0, 0, false
 		}
 		hasSize = nw > 0 && nh > 0
+		if si, ok := pt.images.(SizelessImages); ok {
+			if r, sizeless := si.Sizeless(l.Image.URL); sizeless {
+				hasSize, ratio = false, r
+			}
+		}
 	}
-	tw, th = bgSize(l, ow, oh, nw, nh, hasSize)
+	tw, th = bgSize(l, ow, oh, nw, nh, hasSize, ratio)
 	if tw <= 0 || th <= 0 {
 		return im, 0, 0, 0, 0, false
 	}
@@ -512,8 +525,28 @@ func spaced(repeat string, p, t, o, ol, c, cl float32) (at []float32, ok bool) {
 }
 
 // bgSize is a background image's size in an origin box ow×oh, from its
-// natural size (if it has one).
-func bgSize(l *style.BgLayer, ow, oh, nw, nh float32, hasSize bool) (float32, float32) {
+// natural size (if it has one) or else its ratio (if it has one: it's
+// then as big as fits, as for contain).
+func bgSize(l *style.BgLayer, ow, oh, nw, nh float32, hasSize bool, ratio float32) (float32, float32) {
+	if !hasSize && ratio > 0 {
+		switch {
+		case l.SizeKw == "cover" || l.SizeKw == "contain":
+		case l.SizeW.IsAuto() && l.SizeH.IsAuto():
+		case l.SizeW.IsAuto():
+			h := l.SizeH.Resolve(oh)
+			return h * ratio, h
+		case l.SizeH.IsAuto():
+			w := l.SizeW.Resolve(ow)
+			return w, w / ratio
+		default:
+			return l.SizeW.Resolve(ow), l.SizeH.Resolve(oh)
+		}
+		nw, nh, hasSize = ratio, 1, true
+		if l.SizeKw != "cover" {
+			k := min(ow/nw, oh/nh)
+			return nw * k, nh * k
+		}
+	}
 	switch l.SizeKw {
 	case "cover", "contain":
 		if !hasSize {
