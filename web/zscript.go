@@ -338,7 +338,7 @@ func (e *scriptEnv) pump(frame bool) {
 		t := time.Now()
 		f()
 		e.rejections()
-		e.z.tl.span("task", "", t)
+		e.z.tl.span("task", e.z.frameName(), t)
 	}
 	if e.pending() {
 		e.z.tl.overBudget()
@@ -353,7 +353,7 @@ func (e *scriptEnv) pump(frame bool) {
 				e.call(c.fn, sobek.Undefined(), now)
 			}
 		}
-		e.z.tl.span("animation frame", "", t)
+		e.z.tl.span("animation frame", e.z.frameName(), t)
 	}
 	if e.pending() {
 		e.z.restyled() // the rest next frame

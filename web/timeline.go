@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 )
 
 // A Timeline records how a page loads, for tools (webshot -timing): the
@@ -270,6 +272,37 @@ func (t *Timeline) Report(w io.Writer) {
 		}
 		fmt.Fprintln(w)
 	}
+	// What the longest tasks spent their time on: the forced layouts (a
+	// script reading where something is) in them, and the rest, scripts.
+	if a := kinds["task"]; a != nil {
+		fmt.Fprintln(w, "  the longest tasks held:")
+		for i, task := range a.spans {
+			if i == 3 || task.Dur < 50*time.Millisecond {
+				break
+			}
+			end := task.Start.Add(task.Dur)
+			in := map[string][2]int64{}
+			var inside time.Duration
+			for _, s := range t.spans {
+				if s.Kind == "task" || s.Kind == "run" || s.Kind == "compile" || notOwn[s.Kind] != "" ||
+					s.Start.Before(task.Start) || s.Start.After(end) {
+					continue
+				}
+				v := in[s.Kind]
+				in[s.Kind] = [2]int64{v[0] + 1, v[1] + int64(s.Dur)}
+				inside += s.Dur
+			}
+			fmt.Fprintf(w, "    %s at %s", ms(task.Dur), at(task.Start))
+			if task.Name != "" {
+				fmt.Fprintf(w, " (%s)", shortURL(task.Name))
+			}
+			fmt.Fprint(w, ":")
+			for _, k := range sortedKeys(in, func(a, b [2]int64) bool { return a[1] > b[1] }) {
+				fmt.Fprintf(w, " %s %d× %s;", k, in[k][0], ms(time.Duration(in[k][1])))
+			}
+			fmt.Fprintf(w, " scripts' own %s\n", ms(task.Dur-inside))
+		}
+	}
 }
 
 // notOwn are the kinds of span that aren't more of the UI thread's time:
@@ -321,3 +354,11 @@ func shortURL(u string) string {
 	}
 	return u
 }
+
+// StartJSProfile samples what pages' scripts run (every 10ms, in pprof's
+// form: their functions, with file and line), until StopJSProfile, which
+// writes it to w.
+func StartJSProfile(w io.Writer) error { return sobek.StartProfile(w) }
+
+// StopJSProfile ends StartJSProfile's sampling and writes the profile.
+func StopJSProfile() { sobek.StopProfile() }

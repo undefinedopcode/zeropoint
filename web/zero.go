@@ -481,6 +481,24 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.syncFrames(ts)
 }
 
+// forced is kind, or for a layout a script asked for (reading where
+// something is), "forced " kind: the timeline tells them apart.
+func (z *Zero) forced(kind string) string {
+	if z.laying {
+		return "forced " + kind
+	}
+	return kind
+}
+
+// frameName is, for the timeline, the frame's page ("" for the page's
+// own engine).
+func (z *Zero) frameName() string {
+	if z.host == nil || z.tl == nil {
+		return ""
+	}
+	return "frame " + z.pageURL().String()
+}
+
 // mark records a milestone of the page's load (the page's own, not its
 // frames').
 func (z *Zero) mark(name string) {
@@ -543,11 +561,11 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
 	_, z.moving = z.motionTick(d)
-	z.tl.span("style", "", t)
+	z.tl.span(z.forced("style"), "", t)
 	t = time.Now()
 	root := layout.Build(d.dom, d.resolveSrc)
 	z.page = z.newLayout(d, ts).Run(root, w, h)
-	z.tl.span("layout", "", t)
+	z.tl.span(z.forced("layout"), "", t)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil

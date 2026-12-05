@@ -76,6 +76,7 @@ func main() {
 	engine := flag.String("engine", "basic", "the engine: basic, zero, or cef with -tags cef")
 	dark := flag.Bool("dark", false, "a dark theme (pages that follow it)")
 	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile of the run here")
+	jsProfile := flag.String("jsprofile", "", "write a profile of what the page's scripts ran here (pprof's form; zero, with -js)")
 	memProfile := flag.String("memprofile", "", "write a heap profile here when the page is captured (what's live, after a GC)")
 	wait := flag.Duration("wait", 20*time.Second, "how long to wait for the page")
 	settle := flag.Duration("settle", 400*time.Millisecond, "how long after it loads to capture")
@@ -105,6 +106,16 @@ func main() {
 		}
 		pprof.StartCPUProfile(f)
 		atExit = append(atExit, pprof.StopCPUProfile)
+	}
+	if *jsProfile != "" {
+		f, err := os.Create(*jsProfile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := web.StartJSProfile(f); err != nil {
+			log.Fatal(err)
+		}
+		atExit = append(atExit, func() { web.StopJSProfile(); f.Close() })
 	}
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: webshot [flags] URL-or-path")
