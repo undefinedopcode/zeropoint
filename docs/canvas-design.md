@@ -402,10 +402,14 @@ How it fits:
   WebGL. Calls run immediately, so synchronous answers work exactly as in
   the shared-context design.
 - **Getting frames to our renderer:**
-  - On Linux, ANGLE's EGL/GLES backend over Mesa exports the canvas
-    texture as a dmabuf (`EGL_MESA_image_dma_buf_export`). The renderer
-    imports it as an EGLImage, the same import path `web/cef/accel.go`
-    already uses for CEF's frames.
+  - On Linux, the other way round from what this first said: ANGLE
+    can't export a dmabuf, but it imports them
+    (`EGL_EXT_image_dma_buf_import`, with modifiers). So the renderer
+    allocates the canvas's texture, exports it with Mesa's
+    `EGL_MESA_image_dma_buf_export`, and ANGLE draws into it as a
+    framebuffer. ANGLE hands back a native fence fd
+    (`EGL_ANDROID_native_fence_sync`) that the renderer waits on, on the
+    GPU. The spike did this round trip over both backends.
   - On macOS, ANGLE renders into an IOSurface, which our GL context binds
     with `CGLTexImageIOSurface2D`.
   - Either way it's shown by the texture-image primitive described below.
@@ -581,10 +585,35 @@ Without ANGLE (the fallback):
    calls map onto it almost one to one. Phases 4 and 5 could even be done
    as WebGL 2 first, with WebGL 1 as the subset, rather than the other way
    round.
-2. **Proposed: ANGLE, as a whole, in WebGL compatibility mode** (see
-   "Recommended route"). To confirm before phase 4a: that ANGLE builds
-   reproducibly here, how big the shipped libraries are, and that dmabuf
-   export works with Mesa on the target GPUs.
+2. **Confirmed by a spike (5 Dec 2026): ANGLE, as a whole, in WebGL
+   compatibility mode** (see "Recommended route").
+   - **Build:** `scripts/angle/build.sh` builds `libEGL_angle.so` and
+     `libGLESv2_angle.so` at a pinned revision with the toolchain the
+     checkout pins. Two builds from clean gave the same bytes. The
+     checkout is about 17 GB; the build takes under 2 minutes on 16 cores.
+   - **Size:** 0.4 MB and 10.5 MB (3 MB together with zstd), with the
+     GLES and Vulkan backends; they need only glibc.
+   - **Loading:** `angle_libs_suffix="_angle"` names them apart from the
+     system's, and libEGL finds its libGLESv2 by that name. Loaded with
+     `dlopen(RTLD_LOCAL)` into a process linking the system's libEGL,
+     both work, before and after each other.
+   - **Display:** over GLES it needs Mesa's surfaceless platform
+     (`eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, …)` with
+     `EGL_PLATFORM_ANGLE_TYPE_ANGLE`). Over Vulkan, ANGLE's own platform.
+     Note `eglGetPlatformDisplayEXT` takes `EGLint`s, not `EGLAttrib`s.
+   - **WebGL:** a WebGL 2 compatibility context with robust resource
+     initialisation. New textures read as zero. Out-of-bounds
+     `drawArrays`/`drawElements` and client-side arrays give
+     `INVALID_OPERATION`. WebGL-invalid shaders are refused. Characters
+     outside GLSL ES's set are the bindings' to refuse, as in Chrome:
+     WebGL allows them in comments, so ANGLE takes them.
+   - **Frames:** zero-copy works on an AMD Radeon 780M (radeonsi and
+     RADV), in the direction given under "Getting frames". An implicit
+     modifier (`DRM_FORMAT_MOD_INVALID`) is passed to ANGLE as no
+     modifier attributes at all; given as a value, it's refused.
+   - **Still to see:** other GPUs (Intel, NVIDIA's proprietary driver),
+     and how ANGLE's GLES backend shares the thread's Mesa context with
+     the renderer's under load. The spike switched between them freely.
 3. **CI GPU:** can the CI image run Mesa llvmpipe with EGL surfaceless
    contexts for WebGL tests?
 4. **Memory:** limits per page for canvas bitmaps (a 4096×4096 canvas is
