@@ -1202,6 +1202,35 @@ func TestScriptPlatformInterfaces(t *testing.T) {
 	}
 }
 
+// DOMPoint and DOMMatrix: made from nothing, 6 or 16 values, a CSS
+// transform or an init; the operations, in the order WebIDL gives; the
+// read-only kinds' copies; and a canvas's transform as one.
+func TestScriptGeometry(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	for js, want := range map[string]string{
+		`var m = new DOMMatrix(); [m.is2D, m.isIdentity, String(m), m instanceof DOMMatrixReadOnly, WebKitCSSMatrix === DOMMatrix].join()`:                   "true,true,matrix(1, 0, 0, 1, 0, 0),true,true",
+		`var m = new DOMMatrix([1, 2, 3, 4, 5, 6]), p = m.transformPoint({x: 1, y: 1}); [m.a, m.d, m.m41, m.f, p.x, p.y, p.w, p instanceof DOMPoint].join()`: "1,4,5,6,9,12,1,true",
+		`String(new DOMMatrix().translate(10, 20).scale(2))`:                         "matrix(2, 0, 0, 2, 10, 20)",
+		`String(new DOMMatrix().scale(2).multiply(new DOMMatrix().translate(5, 0)))`: "matrix(2, 0, 0, 2, 10, 0)",
+		`String(new DOMMatrix([1, 2, 3, 4, 5, 6]).flipX())`:                          "matrix(-1, -2, 3, 4, 5, 6)",
+		`var m = new DOMMatrix().rotate(90); [m.a, m.b, m.c, m.d].map(v => Math.round(v * 1e6) / 1e6 + 0).join(" ") + "," + m.is2D + "," + new DOMMatrix().rotate(10, 0, 0).is2D`: "0 1 -1 0,true,false",
+		`String(new DOMMatrix([2, 0, 0, 4, 6, 8]).inverse())`: "matrix(0.5, 0, 0, 0.25, -3, -2)",
+		`var n = new DOMMatrix([0, 0, 0, 0, 0, 0]).inverse(); [isNaN(n.a), n.is2D, (() => { try { String(n) } catch (e) { return e.name } })()].join()`:                                                                                                                                                               "true,false,InvalidStateError",
+		`var m = new DOMMatrix([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1]).inverse(); [m.m41, m.m42, m.m43, m.is2D].join()`:                                                                                                                                                                                     "-2,-3,-4,false",
+		`[String(new DOMMatrix("translate(10px, 5px) scale(2)")), new DOMMatrix("rotateX(0deg)").is2D, new DOMMatrix("none").isIdentity, (() => { try { new DOMMatrix("translate(1em)") } catch (e) { return e.name } })()].join()`:                                                                                   "matrix(2, 0, 0, 2, 10, 5),false,true,SyntaxError",
+		`var m = new DOMMatrix().translate(0, 0, 5); [m.is2D, m.m43, String(m).slice(0, 9)].join()`:                                                                                                                                                                                                                   "false,5,matrix3d(",
+		`[DOMMatrix.fromMatrix({a: 2, m11: 2}).a, (() => { try { DOMMatrix.fromMatrix({a: 1, m11: 2}) } catch (e) { return e.name } })(), DOMMatrixReadOnly.fromMatrix({}) instanceof DOMMatrix, DOMMatrix.fromFloat32Array(new Float32Array([1, 0, 0, 1, 3, 4])).e, new DOMMatrix().toFloat64Array().length].join()`: "2,TypeError,false,3,16",
+		`var r = new DOMMatrixReadOnly([1, 0, 0, 1, 0, 0]), t = r.translate(1, 2); [t instanceof DOMMatrix, r.e, t.e, typeof r.translateSelf, "a" in r].join()`:                                                                                                                                                       "true,0,1,undefined,true",
+		`var m = new DOMMatrix(); m.e = 7; m.m33 = 2; [m.e, m.m41, m.is2D, new DOMMatrix(m).m33].join()`:                                                                                                                                                                                                              "7,7,false,2",
+		`var p = new DOMPoint(1, 2), q = new DOMPointReadOnly(1, 2, 3); p.x = 5; [p.x, p.w, JSON.stringify(q), q.matrixTransform(new DOMMatrix().scale(3)).y, DOMPoint.fromPoint({y: 4}).y].join()`:                                                                                                                   `5,1,{"x":1,"y":2,"z":3,"w":1},6,4`,
+		`var x = document.createElement("canvas").getContext("2d"); x.setTransform(new DOMMatrix().translate(3, 4)); var t = x.getTransform(); [t instanceof DOMMatrix, t.e, t.f].join()`:                                                                                                                             "true,3,4",
+	} {
+		if got := eval(t, z, js); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", js, got, want)
+		}
+	}
+}
+
 // What the platform's script objects showed that browsers' don't (own
 // fields, underscore internals), and the members and answers they lacked.
 func TestScriptPlatformGaps(t *testing.T) {
