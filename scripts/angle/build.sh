@@ -35,17 +35,39 @@ Darwin)
 esac
 mkdir -p "$1"
 cd "$1"
+# gclient, from the depot_tools pinned, not updating itself.
+if [ ! -d depot_tools ]; then
+	git clone -q https://chromium.googlesource.com/chromium/tools/depot_tools
+fi
+git -C depot_tools checkout -q "$depot_tools" 2>/dev/null || {
+	git -C depot_tools fetch -q origin
+	git -C depot_tools checkout -q "$depot_tools"
+}
+export PATH="$PWD/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_METRICS=0
 if [ ! -d angle ]; then
-	git clone https://chromium.googlesource.com/angle/angle
+	git clone -q https://chromium.googlesource.com/angle/angle
 fi
 cd angle
-if [ "$(git rev-parse HEAD)" != "$revision" ] || [ ! -d third_party/depot_tools ]; then
-	git fetch origin
-	git checkout -q "$revision"
-	python3 scripts/bootstrap.py
-	# gclient comes with the checkout once bootstrapped.
-	PATH="$PWD/third_party/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_METRICS=0 \
-		gclient sync --no-history --shallow -j 8
+# Synced at the pin already (a stamp, as a fresh clone's submodule
+# directories are there but empty)?
+if [ "$(cat .zeropoint-synced 2>/dev/null)" != "$revision" ]; then
+	git checkout -q "$revision" 2>/dev/null || {
+		git fetch -q origin
+		git checkout -q "$revision"
+	}
+	# What scripts/bootstrap.py writes, less the Android checkout it adds
+	# on Linux (gigabytes this build doesn't use).
+	cat > .gclient <<'GCLIENT'
+solutions = [{
+  "name": ".",
+  "url": "https://chromium.googlesource.com/angle/angle.git",
+  "deps_file": "DEPS",
+  "managed": False,
+  "custom_deps": {},
+}]
+GCLIENT
+	gclient sync --no-history --shallow -j 8
+	echo "$revision" > .zeropoint-synced
 fi
 # The gn, ninja and clang the checkout pins (not depot_tools' wrappers).
 buildtools/$host/gn gen "out/$cpu" --args="
