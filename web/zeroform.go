@@ -676,6 +676,35 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		return
 	}
 	link := u.String()
+	target := f.form.Attr("target")
+	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
+		target = submitter.n.Attr("formtarget")
+	}
+	if e := z.scriptsOn(); e != nil && e.trace {
+		how := "GET"
+		if post != nil {
+			how = "POST"
+		}
+		e.log("trace", "form "+how+" to "+link+" (target "+strconv.Quote(target)+")"+e.stackNow(8))
+	}
+	// A target: the window it names gets the submission (a hidden frame,
+	// as trackers post into, not the page).
+	switch t := strings.ToLower(strings.TrimSpace(target)); t {
+	case "", "_self":
+	case "_blank":
+		z.follow(link, true) // a new window (asked of the app, without the body)
+		return
+	default:
+		x := z.targetEngine(target)
+		if x == nil {
+			z.follow(link, true) // no window of that name: a new one
+			return
+		}
+		if x != z {
+			x.submitFrom(u, post, z.pageURL(), z.activated())
+			return
+		}
+	}
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
@@ -683,6 +712,18 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	z.hist.Push(link)
 	z.mu.Unlock()
 	z.navigate(u, "", false, navOpts{post: post, from: z.pageURL(), user: z.activated()})
+}
+
+// submitFrom takes another window's form submission (its target is this
+// frame).
+func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool) {
+	z.mu.Lock()
+	if e, ok := z.hist.Current(); ok {
+		e.ScrollY = z.scrollY
+	}
+	z.hist.Push(u.String())
+	z.mu.Unlock()
+	z.navigate(u, "", false, navOpts{post: post, from: from, user: user})
 }
 
 // pageClick handles a click on the page that a control doesn't take: a

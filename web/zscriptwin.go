@@ -1593,7 +1593,7 @@ func (e *scriptEnv) navigate(s string, replace bool) {
 		return
 	}
 	if e.trace {
-		e.log("trace", "navigate to "+to)
+		e.log("trace", "navigate to "+to+e.stackNow(8))
 	}
 	e.post(func() { e.z.scriptNavigate(to, replace) })
 }

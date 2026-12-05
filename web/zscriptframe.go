@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 )
 
@@ -278,6 +281,58 @@ func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	z.navigate(u, "", false, navOpts{from: from, user: user})
 }
 
+// targetEngine is the engine of the window a target names (not "",
+// _self or _blank): _parent, _top, or a frame by its name; nil if no
+// window has that name.
+func (z *Zero) targetEngine(target string) *Zero {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "_parent":
+		if x := z.parentEngine(); x != nil {
+			return x
+		}
+		return z
+	case "_top":
+		return z.topEngine()
+	}
+	if x := z.frameNamed(target); x != nil {
+		return x
+	}
+	t := z.topEngine()
+	if t != z {
+		if x := t.frameNamed(target); x != nil {
+			return x
+		}
+	}
+	return t.namedFrame(target, true)
+}
+
+// frameNamed is the frame of the iframe named name in z's document as
+// scripts have it, made now if need be: a script may have just put it in
+// (and posts a form into it at once), before the frames were synced.
+func (z *Zero) frameNamed(name string) *Zero {
+	cur := z.cur
+	if z.js != nil && !z.js.closed {
+		cur = z.js.d
+	}
+	if cur == nil || name == "" {
+		return nil
+	}
+	var found *dom.Node
+	cur.dom.Root.Walk(func(n *dom.Node) bool {
+		if found == nil && n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == "" && n.Attr("name") == name {
+			found = n
+		}
+		return found == nil
+	})
+	if found == nil {
+		return nil
+	}
+	if f := z.ensureFrame(found); f != nil {
+		return f.child
+	}
+	return nil
+}
+
 // followTarget follows a link with a target: the window it names.
 func (z *Zero) followTarget(link, target string) {
 	switch t := strings.ToLower(strings.TrimSpace(target)); {
@@ -288,18 +343,7 @@ func (z *Zero) followTarget(link, target string) {
 		z.follow(link, true)
 		return
 	}
-	var x *Zero
-	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "_parent":
-		x = z.parentEngine()
-		if x == nil {
-			x = z
-		}
-	case "_top":
-		x = z.topEngine()
-	default:
-		x = z.topEngine().namedFrame(target, true)
-	}
+	x := z.targetEngine(target)
 	if x == nil {
 		z.follow(link, true) // no window of that name: a new one
 		return

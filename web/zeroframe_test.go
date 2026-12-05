@@ -514,3 +514,47 @@ var parsed = new DOMParser().parseFromString("<p>x", "text/html");
 		t.Errorf("the page went to %s", s.URL)
 	}
 }
+
+// A form whose target names a frame posts into that frame, not the page
+// (a tracker's hidden frame and form.submit() sent the whole page to its
+// endpoint). A submit button's formtarget wins over the form's.
+func TestFrameFormTarget(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><div style="display:none"><iframe name=hid></iframe></div>
+<form id=f method=post action="https://b.com/hit" target=hid><input name=v value=1></form>
+<script>document.getElementById("f").submit();</script>`,
+		"https://b.com/hit": `<!doctype html><p>got it</p>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	var s zp.WebState
+	z.Update(&s)
+	if s.URL != "https://a.com/" {
+		t.Errorf("the page went to %s", s.URL)
+	}
+	if got := onlyFrame(t, z).child.pageURL(); got == nil || got.String() != "https://b.com/hit" {
+		t.Errorf("the frame is at %v, want the form's action", got)
+	}
+
+	// As Dotmetrics does it: the frame and form made by script, and
+	// posted at once.
+	z = framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>
+var d = document.createElement("div"); d.style.display = "none";
+var f = document.createElement("iframe"); f.setAttribute("name", "dm0"); f.id = "dm0";
+var form = document.createElement("form"); form.setAttribute("action", "https://b.com/hit"); form.setAttribute("method", "post");
+var i = document.createElement("input"); i.name = "v"; i.value = "x";
+document.body.appendChild(d); d.appendChild(f); d.appendChild(form); form.appendChild(i);
+form.target = "dm0";
+form.submit();
+</script>`,
+		"https://b.com/hit": `<!doctype html><p>got it</p>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	z.Update(&s)
+	if s.URL != "https://a.com/" {
+		t.Errorf("a script's form: the page went to %s", s.URL)
+	}
+	if got := onlyFrame(t, z).child.pageURL(); got == nil || got.String() != "https://b.com/hit" {
+		t.Errorf("a script's form: the frame is at %v", got)
+	}
+}
