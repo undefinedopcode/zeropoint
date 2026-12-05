@@ -839,12 +839,34 @@ var b = document.getElementById("b");
 		z.Settle(testText, 800, 600, 50*time.Millisecond)
 	}
 	b := z.cur.dom.ByID("b")
+	z.held = 1 // as Pointer has it
 	z.mouse(b, "mousedown", 5, 40, 0, 0)
+	z.held = 0
 	z.mouse(b, "mouseup", 5, 40, 0, 0)
 	z.mouse(b, "click", 5, 40, 0, 0)
 	want := "ro:100x20/114@5,ro:150x20/164@5,pointerdown:mouse0/1,cap:true,pointerup:mouse0/0,click"
 	if got := eval(t, z, `log.join() + ",cap:" + b.hasPointerCapture(1)`); got != want+",cap:false" {
 		t.Errorf("got  %s\nwant %s", got, want+",cap:false")
+	}
+}
+
+// A drag's moves say the button's held (MouseEvent.buttons), as map
+// libraries need to pan: they let go when it's not.
+func TestScriptDragButtons(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0"><div style="height:300px">x</div><script>
+var log = [];
+["mousedown", "mousemove", "mouseup", "pointermove"].forEach(function (t) {
+  document.addEventListener(t, function (ev) { log.push(t + ":" + ev.button + "/" + ev.buttons); }, true);
+});
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 50*time.Millisecond)
+	z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonRight, X: 10, Y: 10})
+	z.Pointer(zp.WebPointer{Action: zp.WebMove, Held: true, Button: zp.ButtonRight, X: 20, Y: 10})
+	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonRight, X: 20, Y: 10})
+	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: 30, Y: 10})
+	want := "mousedown:2/2,pointermove:0/2,mousemove:0/2,mouseup:2/0,pointermove:0/0,mousemove:0/0"
+	if got := eval(t, z, `log.join()`); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 

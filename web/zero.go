@@ -87,6 +87,7 @@ type Zero struct {
 	readOK      bool
 	scrolls     map[*dom.Node][2]float32 // the page's scroll containers'
 	px, py      float32                  // the pointer, in the view
+	held        int                      // the buttons held down, as MouseEvent.buttons has them
 	bar         *barHold                 // the scrollbar the pointer holds
 	barHot      barHot                   // the one it's on
 	hover       string
@@ -664,12 +665,13 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 	switch e.Action {
 	case zp.WebMove:
 		if js := z.scriptsOn(); js != nil && js.wants("mousemove") {
-			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, e.Button, e.Mods)
+			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
 		}
 		if e.Held && e.Button == zp.ButtonLeft {
 			z.selectDrag(e.X, e.Y)
 		}
 	case zp.WebPress:
+		z.held |= buttonBit(e.Button)
 		z.pressed = link
 		if !z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods) {
 			// The page took it: no selecting or focusing.
@@ -692,6 +694,7 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 			}
 		}
 	case zp.WebRelease:
+		z.held &^= buttonBit(e.Button)
 		z.sel.dragging = false
 		pressed := z.activeEl
 		if pressed != nil {

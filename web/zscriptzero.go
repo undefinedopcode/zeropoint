@@ -411,10 +411,21 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 		b = 2
 	}
 	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x, "pageY": y + z.scrollY,
-		"screenX": x, "screenY": y, "offsetX": x, "offsetY": y, "button": b, "buttons": 0, "which": b + 1, "detail": detail,
+		"screenX": x, "screenY": y, "offsetX": x, "offsetY": y, "button": b, "buttons": z.held, "which": b + 1, "detail": detail,
 		"ctrlKey": mods&zp.ModCtrl != 0, "shiftKey": mods&zp.ModShift != 0, "altKey": mods&zp.ModAlt != 0,
 		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nil}
 	return m
+}
+
+// buttonBit is a button's bit in MouseEvent.buttons.
+func buttonBit(b zp.MouseButton) int {
+	switch b {
+	case zp.ButtonMiddle:
+		return 4
+	case zp.ButtonRight:
+		return 2
+	}
+	return 1
 }
 
 // mouse dispatches a mouse event at n; it reports whether the default
@@ -434,9 +445,6 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		// The pointer event first; a cancelled pointerdown keeps the
 		// mouse events that follow from the page, up to the pointerup
 		// (not click).
-		if typ == "mousedown" {
-			init["buttons"] = []int{1, 4, 2}[init["button"].(int)]
-		}
 		pn := n
 		if c := e.capture; c != nil && (ptyp == "pointermove" || ptyp == "pointerup") && c.Connected() {
 			pn = c
