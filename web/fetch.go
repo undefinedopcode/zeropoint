@@ -90,6 +90,7 @@ type NetFetcher struct {
 	Cookies   *CookieJar   // nil: no cookies
 	Cache     *HTTPCache   // nil: nothing kept
 	PerHost   int          // 0: 6
+	Timeline  *Timeline    // nil: no timings kept
 	// Languages are the user's, most preferred first (BCP 47: "en-CA"),
 	// for Accept-Language, navigator.languages and Intl's default
 	// locale; nil: from the environment (DefaultLanguages).
@@ -210,10 +211,23 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		return f.upgrade(req, r)
 	}
 	key := r.URL.String()
+	tl := f.Timeline
+	var rt *RequestTiming
+	if tl != nil {
+		rt = &RequestTiming{URL: key, Dest: r.Dest, Start: time.Now()}
+		tl.request(rt)
+	}
+	failed := func(err error) error {
+		tl.update(func() { rt.Err, rt.End = err.Error(), time.Now() })
+		return err
+	}
 	var cached *cacheEntry
 	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" && !r.Anonymous {
 		if cached = f.Cache.get(key); cached != nil {
 			if cached.fresh(f.Cache.now()) && r.Header.Get("Cache-Control") != "no-cache" {
+				tl.update(func() {
+					rt.Cached, rt.Status, rt.Bytes, rt.End = true, cached.Status, int64(len(cached.body)), time.Now()
+				})
 				return cached.response(&Response{URL: r.URL}), nil
 			}
 			if et := cached.Header.Get("ETag"); et != "" {
@@ -238,14 +252,27 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	}
 	release, err := f.slot(ctx, canonicalHost(r.URL.Host))
 	if err != nil {
-		return nil, err
+		return nil, failed(err)
 	}
 	sent := time.Now()
+	if tl != nil {
+		tl.update(func() { rt.Slot = sent })
+		inner := release
+		release = func() {
+			inner()
+			tl.update(func() {
+				if rt.End.IsZero() {
+					rt.End = time.Now()
+				}
+			})
+		}
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		release()
-		return nil, err
+		return nil, failed(err)
 	}
+	tl.update(func() { rt.Head, rt.Proto, rt.Status = time.Now(), resp.Proto, resp.StatusCode })
 	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header}
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		resp.Body.Close()
@@ -264,7 +291,10 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if err != nil {
 		resp.Body.Close()
 		release()
-		return nil, err
+		return nil, failed(err)
+	}
+	if tl != nil {
+		body = &countingReader{r: body, add: func(n int) { tl.update(func() { rt.Bytes += int64(n) }) }}
 	}
 	out.Header.Del("Content-Encoding")
 	out.Header.Del("Content-Length")
@@ -341,6 +371,20 @@ func (r readCloser) Close() error { return r.c.Close() }
 type releaser struct {
 	io.ReadCloser
 	release func()
+}
+
+// countingReader tells add how much it read.
+type countingReader struct {
+	r   io.Reader
+	add func(int)
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.add(n)
+	}
+	return n, err
 }
 
 func (r *releaser) Close() error {

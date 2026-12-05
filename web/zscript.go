@@ -335,10 +335,16 @@ func (e *scriptEnv) pump(frame bool) {
 		f := e.queue[0]
 		e.queue = e.queue[1:]
 		e.mu.Unlock()
+		t := time.Now()
 		f()
 		e.rejections()
+		e.z.tl.span("task", "", t)
+	}
+	if e.pending() {
+		e.z.tl.overBudget()
 	}
 	if frame && len(e.rafs) > 0 {
+		t := time.Now()
 		calls := e.rafs
 		e.rafs = nil
 		now := e.vm.ToValue(e.now())
@@ -347,6 +353,7 @@ func (e *scriptEnv) pump(frame bool) {
 				e.call(c.fn, sobek.Undefined(), now)
 			}
 		}
+		e.z.tl.span("animation frame", "", t)
 	}
 	if e.pending() {
 		e.z.restyled() // the rest next frame
@@ -469,7 +476,15 @@ func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) 
 // run runs a script's source.
 func (e *scriptEnv) run(name, src string) {
 	e.guardFor(e.runLimit, name, func() error {
-		_, err := e.vm.RunScript(name, src)
+		t := time.Now()
+		p, err := e.vm.CompileScript(name, src)
+		e.z.tl.span("compile", name, t)
+		if err != nil {
+			return err
+		}
+		t = time.Now()
+		_, err = e.vm.RunProgram(p)
+		e.z.tl.span("run", name, t)
 		return err
 	})
 }
@@ -638,7 +653,12 @@ func (e *scriptEnv) startScripts() {
 	})
 	// The parser's scripts, then deferred ones and modules, each in order.
 	sort.SliceStable(list, func(i, j int) bool { return !list[i].later && list[j].later })
+	waitFrom := time.Now()
 	go func() {
+		defer func() {
+			e.z.tl.span("scripts wait", "", waitFrom)
+			e.z.mark("scripts all arrived")
+		}()
 		for _, s := range list {
 			if s.done != nil {
 				select {
@@ -682,6 +702,7 @@ func (e *scriptEnv) startScripts() {
 			}
 			e.parsing = false
 			e.ready = "interactive"
+			e.z.mark("DOMContentLoaded")
 			e.milestones["domInteractive"] = e.now()
 			e.fireOn(e.d.dom.Root, "readystatechange", false)
 			e.milestones["domContentLoadedEventStart"] = e.now()
@@ -693,6 +714,7 @@ func (e *scriptEnv) startScripts() {
 				e.fireOn(e.d.dom.Root, "readystatechange", false)
 				e.milestones["loadEventStart"] = e.now()
 				e.fire(windowKey{}, newEvent("load", false, false))
+				e.z.mark("load event")
 				e.milestones["loadEventEnd"] = e.now()
 				e.fire(windowKey{}, newEvent("pageshow", false, false))
 			})

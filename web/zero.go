@@ -87,6 +87,7 @@ type Zero struct {
 	readOK      bool
 	scrolls     map[*dom.Node][2]float32 // the page's scroll containers'
 	px, py      float32                  // the pointer, in the view
+	tl          *Timeline                // nil: no timings kept
 	held        int                      // the buttons held down, as MouseEvent.buttons has them
 	bar         *barHold                 // the scrollbar the pointer holds
 	barHot      barHot                   // the one it's on
@@ -142,6 +143,8 @@ type ZeroOptions struct {
 	// StorageDir is where pages' localStorage is kept, by origin; "" keeps
 	// it for the engine's life only.
 	StorageDir string
+	// Timeline, if not nil, records how pages load (its frames' too).
+	Timeline *Timeline
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -151,7 +154,7 @@ func NewZero(o ZeroOptions) *Zero {
 		f = &NetFetcher{}
 	}
 	z := &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
-		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir}
+		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline}
 	z.SetTheme(o.Theme)
 	return z
 }
@@ -322,6 +325,7 @@ func (z *Zero) parse(ctx context.Context, body io.Reader, u *url.URL, ctype, cs 
 
 // parseWith is parse, getting style sheets through l.
 func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype, cs string, w, h float32, dark bool, l *sheetLoader) (*zeroDoc, error) {
+	defer z.tl.span("parse", u.String(), time.Now())
 	switch {
 	case strings.HasPrefix(ctype, "image/"):
 		body = strings.NewReader(fmt.Sprintf(`<!doctype html><body style="margin:0"><img src="%s">`, html.EscapeString(u.String())))
@@ -477,6 +481,14 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.syncFrames(ts)
 }
 
+// mark records a milestone of the page's load (the page's own, not its
+// frames').
+func (z *Zero) mark(name string) {
+	if z.host == nil {
+		z.tl.mark(name)
+	}
+}
+
 // layoutDoc styles and lays out d if it, the view or the images changed
 // (or a script changed the tree).
 func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
@@ -490,6 +502,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.laidW = -1 // a font came: lay the text out again
 	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
+		defer z.tl.span("restyle", "", time.Now())
 		ok := z.restyle(d)
 		z.motionStyled(d)
 		if ok {
@@ -522,6 +535,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		}
 	}
 	z.cur, z.laidW, z.laidH, z.laidImg = d, w, h, imgGen
+	t := time.Now()
 	d.styler.SetEnv(z.env(w, h, dark))
 	z.motionOf(d)
 	d.styler.Compute(d.dom)
@@ -529,8 +543,11 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
 	_, z.moving = z.motionTick(d)
+	z.tl.span("style", "", t)
+	t = time.Now()
 	root := layout.Build(d.dom, d.resolveSrc)
 	z.page = z.newLayout(d, ts).Run(root, w, h)
+	z.tl.span("layout", "", t)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil
@@ -589,7 +606,10 @@ func (z *Zero) Paint(p *zp.Painter) {
 	z.page.Theme = z.theme
 	z.mu.Unlock()
 	t0 := time.Now()
+	pt := time.Now()
 	z.page.Paint(p, z.scrollY, zeroPaint{z})
+	z.tl.span("paint", "", pt)
+	z.mark("first paint")
 	if z.form != nil && z.form.moved(z.page.Placed) {
 		z.form.gen++
 	}

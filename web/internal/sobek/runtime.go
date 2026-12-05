@@ -1500,6 +1500,12 @@ func (r *Runtime) RunString(str string) (Value, error) {
 	return r.RunScript("", str)
 }
 
+// CompileScript compiles src as RunScript does (its errors as RunScript
+// gives them), to run with RunProgram.
+func (r *Runtime) CompileScript(name, src string) (*Program, error) {
+	return r.compile(name, src, false, true, nil)
+}
+
 // RunScript executes the given string in the global context.
 func (r *Runtime) RunScript(name, src string) (Value, error) {
 	p, err := r.compile(name, src, false, true, nil)

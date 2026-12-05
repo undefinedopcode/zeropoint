@@ -167,6 +167,7 @@ func (l *modLoader) cors(n *dom.Node) fetchOpts {
 // graph fetches the module at u and all it imports (from any goroutine),
 // and says whether any failed.
 func (l *modLoader) graph(u string, o fetchOpts) error {
+	defer l.e.z.tl.span("modules", u, time.Now())
 	seen := map[string]bool{}
 	var walk func(u string) error
 	walk = func(u string) error {

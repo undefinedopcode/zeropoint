@@ -209,6 +209,7 @@ func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
 
 // navigate loads u (or shows src as u) in the background.
 func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
+	z.mark("navigate")
 	o.ancestors = nil
 	o.timing = &navTiming{start: time.Now(), kind: "navigate"}
 	switch {
@@ -246,6 +247,11 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				return false
 			}
 			z.doc = d
+			if final {
+				z.mark("page whole")
+			} else {
+				z.mark("page partly shown")
+			}
 			if !shown {
 				if d.url.String() != u.String() {
 					z.hist.Replace(d.url.String())
@@ -337,6 +343,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		tm = &navTiming{}
 	}
 	tm.responseStart, tm.status, tm.contentType = time.Now(), r.Status, r.ContentType
+	z.mark("response")
 	if dest == "iframe" {
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
 			return nil, &frameRefusal{site: r.URL.Host, why: why}
@@ -383,6 +390,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 				return nil, err
 			}
 			tm.responseEnd, tm.size = time.Now(), buf.Len()
+			z.mark(fmt.Sprintf("HTML in (%d KB)", buf.Len()>>10))
 			return z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets)
 		case <-early.C:
 			mu.Lock()
