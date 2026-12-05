@@ -540,7 +540,8 @@ func TestFrameFormTarget(t *testing.T) {
 	z = framed(t, map[string]string{
 		"https://a.com/": `<!doctype html><body><script>
 var d = document.createElement("div"); d.style.display = "none";
-var f = document.createElement("iframe"); f.setAttribute("name", "dm0"); f.id = "dm0";
+var f; try { f = document.createElement('<iframe name="dm0" style:"display:none;">'); } catch (e) { f = document.createElement("iframe"); f.setAttribute("name", "dm0"); }
+f.id = "dm0";
 var form = document.createElement("form"); form.setAttribute("action", "https://b.com/hit"); form.setAttribute("method", "post");
 var i = document.createElement("input"); i.name = "v"; i.value = "x";
 document.body.appendChild(d); d.appendChild(f); d.appendChild(form); form.appendChild(i);

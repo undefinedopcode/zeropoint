@@ -1224,6 +1224,21 @@ func TestScriptPlatformInterfaces(t *testing.T) {
 	}
 }
 
+// createElement and setAttribute throw for names that aren't names, as
+// pages' old IE paths count on (createElement('<iframe name="x">') is
+// meant to throw, and the page then makes the iframe and names it).
+func TestScriptInvalidNames(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	js := `function err(f) { try { f(); return "ok"; } catch (e) { return e.name; } }
+[err(() => document.createElement('<iframe name="x">')), err(() => document.createElement("1a")), err(() => document.createElement("")),
+ err(() => document.createElement("my-el")), err(() => document.createElement("a:b")), err(() => document.createElementNS("http://www.w3.org/2000/svg", "svg:rect")),
+ err(() => document.body.setAttribute("a b", "")), err(() => document.body.setAttribute("x=", "")), err(() => document.body.toggleAttribute("")),
+ err(() => document.body.setAttribute("data-x", "1")), err(() => document.body.setAttribute("@click", "1"))].join()`
+	if got, want := eval(t, z, js), "InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,ok,ok,ok,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,ok,ok"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 // DOMPoint and DOMMatrix: made from nothing, 6 or 16 values, a CSS
 // transform or an init; the operations, in the order WebIDL gives; the
 // read-only kinds' copies; and a canvas's transform as one.

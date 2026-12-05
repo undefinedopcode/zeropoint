@@ -1017,14 +1017,26 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 				is = v.String()
 			}
 		}
-		x := e.createElement(c.Argument(0).String(), is)
+		name := c.Argument(0).String()
+		if !validElementName(name) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The tag name provided ('"+name+"') is not a valid name."))
+		}
+		x := e.createElement(name, is)
 		if x != nil && of(n) != d {
 			x.Adopt(of(n)) // another document's
 		}
 		return x
 	})
 	e.method(doc, "createElementNS", func(n *dom.Node, c sobek.FunctionCall) any {
-		x := of(n).NewElement(c.Argument(1).String())
+		q := c.Argument(1).String()
+		local := q
+		if i := strings.IndexByte(q, ':'); i >= 0 {
+			local = q[i+1:]
+		}
+		if !validElementName(local) || strings.Count(q, ":") > 1 || strings.HasPrefix(q, ":") {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElementNS' on 'Document': The qualified name provided ('"+q+"') contains the invalid name-start character '"+q[:min(1, len(q))]+"'."))
+		}
+		x := of(n).NewElement(q)
 		if strings.Contains(c.Argument(0).String(), "svg") {
 			x.Namespace, x.Tag = "svg", c.Argument(1).String()
 		}

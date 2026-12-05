@@ -833,6 +833,9 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		return nil
 	})
 	e.method(el, "setAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
+		if name := c.Argument(0).String(); !validAttrName(name) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'setAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
+		}
 		if strings.HasPrefix(strings.ToLower(c.Argument(0).String()), "on") {
 			e.onGen++
 		}
@@ -853,6 +856,9 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	})
 	e.method(el, "hasAttributes", func(n *dom.Node, _ sobek.FunctionCall) any { return len(n.Attrs) > 0 })
 	e.method(el, "toggleAttribute", func(n *dom.Node, c sobek.FunctionCall) any {
+		if name := c.Argument(0).String(); !validAttrName(name) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'toggleAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
+		}
 		name := n.AttrName(c.Argument(0).String())
 		_, has := attrValue(n, name)
 		on := !has
@@ -1695,4 +1701,35 @@ func equalNodes(a, b *dom.Node) bool {
 		}
 	}
 	return x == nil && y == nil
+}
+
+// validElementName is the DOM's "valid element local name": one that
+// starts with an ASCII letter has no whitespace, NUL, / or >; any other
+// starts with :, _ or a non-ASCII character and goes on with ASCII
+// letters and digits, -, ., :, _ or non-ASCII. (createElement throws for
+// others: a page's old IE path, createElement('<iframe name="x">'),
+// is meant to throw and take its fallback.)
+func validElementName(s string) bool {
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	if c|0x20 >= 'a' && c|0x20 <= 'z' {
+		return !strings.ContainsAny(s, "\t\n\f\r /\x00>")
+	}
+	for i, r := range s {
+		switch {
+		case r >= 0x80, r == ':', r == '_':
+		case i > 0 && (r|0x20 >= 'a' && r|0x20 <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validAttrName is the DOM's "valid attribute local name": not empty, and
+// no whitespace, NUL, /, = or >.
+func validAttrName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "\t\n\f\r /\x00=>")
 }
