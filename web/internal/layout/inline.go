@@ -588,8 +588,8 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 }
 
 // atomics lays out (or, w < 0, sizes for min or max content) the atomic
-// inlines.
-func (l *Layout) atomics(it *ifc, w float32, minContent bool) {
+// inlines (cbH: the height of their containing block, if definite, else -1).
+func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 	for i := range it.items {
 		in := &it.items[i]
 		if in.kind != itAtomic {
@@ -621,6 +621,9 @@ func (l *Layout) atomics(it *ifc, w float32, minContent bool) {
 		} else {
 			l.block(b, w, -1, false, nil, 0, 0)
 		}
+		// Relatively positioned, it moves by percentages of its
+		// containing block's height too, when that's definite.
+		b.rel[0], b.rel[1] = relOffset(b.Style, w, cbH)
 		in.aw = b.W + b.M[1] + b.M[3]
 	}
 }
@@ -630,7 +633,7 @@ func (l *Layout) atomics(it *ifc, w float32, minContent bool) {
 // box at cx, cy among them. A float in the content goes on the line it's
 // met on if it fits there, and below it if not.
 func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*Line {
-	l.atomics(it, w, false)
+	l.atomics(it, w, ownH, false)
 	root := it.root
 	indent := root.Style.TextIndent.Resolve(w)
 	if it.self {

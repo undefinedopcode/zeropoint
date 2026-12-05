@@ -21,11 +21,11 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 	case l.inlineContent(b):
 		it := l.ifcOf(b, false)
 		indent := b.Style.TextIndent.Resolve(0)
-		l.atomics(it, -1, true)
+		l.atomics(it, -1, -1, true)
 		for _, lr := range it.breakLines(0, indent, true) {
 			mn = max(mn, it.rangeWidth(lr, indentIf(lr.from == 0, indent)))
 		}
-		l.atomics(it, -1, false)
+		l.atomics(it, -1, -1, false)
 		for _, lr := range it.breakLines(1e9, indent, false) {
 			mx = max(mx, it.rangeWidth(lr, indentIf(lr.from == 0, indent)))
 		}

@@ -79,6 +79,31 @@ func TestRelative(t *testing.T) {
 	}
 }
 
+// Relatively positioned atomic inlines move too, percentages of their
+// containing block's height included: reCAPTCHA's image grid shows each
+// tile's part of one picture so (an <img> 300% the size of a clipping
+// box, top and left -100% per step).
+func TestRelativeAtomic(t *testing.T) {
+	p, doc := lay(t, page+`<style>.w{width:100px;height:100px;overflow:hidden;position:relative}.w img{position:relative;width:300%;height:300%}</style>
+<div class=w id=w1><img id=img src="g.png" style="top:-100%;left:-200%"></div>
+<div class=w id=w2><span id=ib style="display:inline-block;width:10px;height:10px;position:relative;top:50%;left:10%"></span></div>
+<div style="width:100px"><img id=auto src="g.png" style="width:10px;position:relative;top:50%;left:5px"></div>`, 400, map[string][2]int{"g.png": {300, 300}})
+	w1, img := rect(t, p, doc, "w1"), rect(t, p, doc, "img")
+	if !near(img[0]-w1[0], -200) || !near(img[1]-w1[1], -100) || !near(img[2], 300) {
+		t.Errorf("the image at %v in its box at %v: want -200,-100 from it, 300 wide", img, w1)
+	}
+	w2, ib := rect(t, p, doc, "w2"), rect(t, p, doc, "ib")
+	if !near(ib[0]-w2[0], 10) || ib[1]-w2[1] < 50 {
+		t.Errorf("the inline-block at %v in its box at %v: want 10 right, 50 down", ib, w2)
+	}
+	// An auto-height containing block: a percentage top is none.
+	a := rect(t, p, doc, "auto")
+	p2, doc2 := lay(t, page+`<div style="height:200px"></div><div style="width:100px"><img id=auto src="g.png" style="width:10px"></div>`, 400, map[string][2]int{"g.png": {300, 300}})
+	if a2 := rect(t, p2, doc2, "auto"); !near(a[0], a2[0]+5) || !near(a[1], a2[1]) {
+		t.Errorf("relative image at %v, unmoved %v", a, a2)
+	}
+}
+
 func TestFixed(t *testing.T) {
 	p, doc := lay(t, page+`<div style="height:2000px"></div><div id="f" style="position:fixed;top:0;left:0;width:50px;height:20px"><a id="a">fixed</a></div>`, 400)
 	if f := rect(t, p, doc, "f"); f[1] != 0 {
