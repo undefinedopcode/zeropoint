@@ -250,3 +250,35 @@ func TestWeakMapWellKnownSymbolKeyConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// A map drops the keys it noted once they've died (it keeps no more than
+// the live ones, and twice what it had at its last pruning).
+func TestWeakMapPrunesDeadKeys(t *testing.T) {
+	vm := New()
+	wm := &weakMap{}
+	v := vm.ToValue(1)
+	for range 1000 {
+		wm.set(vm.NewObject().getWeakMapRefs(true), v)
+	}
+	live := vm.NewObject()
+	for range 5 {
+		runtime.GC()
+		runtime.GC()
+		wm.state.Lock()
+		wm.state.pruneAt = 0 // the next key prunes
+		wm.state.Unlock()
+		wm.set(live.getWeakMapRefs(true), v)
+		wm.state.Lock()
+		n := len(wm.state.keys)
+		wm.state.Unlock()
+		if n < 100 {
+			if !wm.has(live.getWeakMapRefs(false)) || wm.get(live.getWeakMapRefs(false)) != v {
+				t.Error("the live key's entry is gone")
+			}
+			return
+		}
+		wm.remove(live.getWeakMapRefs(false))
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("dead keys are kept")
+}

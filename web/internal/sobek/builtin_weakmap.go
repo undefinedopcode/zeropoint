@@ -6,11 +6,15 @@ import (
 	"weak"
 )
 
+// A weakMap's entries live in their keys' weakMapRefs, keyed by a weak
+// pointer to the map: a key that dies takes its entries with it. A map
+// that dies takes its entries out of its keys that live on, by one
+// cleanup, which goes through the keys it noted (weakly) when it set
+// them. (A cleanup for each entry, on the map, as it was, made each
+// stopped one a walk of all the others: a map holding thousands, as
+// DOMRect's private fields do on a page that measures, took seconds.)
 type weakMapRefsValue struct {
 	value Value
-
-	// Keep these so that they can be stopped after an entry is removed from the weakMap to prevent memory leaks
-	keyCleanup, wmCleanup runtime.Cleanup
 }
 
 type weakMapRefs struct {
@@ -26,46 +30,79 @@ func newWeakMapRefs() *weakMapRefs {
 
 type weakMap struct {
 	// Make sure it's not zero-sized and is not tiny-allocated so that runtime.Cleanup runs on it
-	_ [16]byte
+	_     [16]byte
+	once  sync.Once
+	state *weakMapState
+}
+
+// weakMapState is what a weakMap's cleanup needs: which keys may hold its
+// entries. It mustn't point at the map.
+type weakMapState struct {
+	sync.Mutex
+	self    weak.Pointer[weakMap]
+	keys    map[weak.Pointer[weakMapRefs]]struct{}
+	pruneAt int // keys' size at which those that died are dropped
+}
+
+// noteKey notes that refs holds an entry of wm.
+func (wm *weakMap) noteKey(refs *weakMapRefs) {
+	wm.once.Do(func() {
+		st := &weakMapState{self: weak.Make(wm), keys: map[weak.Pointer[weakMapRefs]]struct{}{}, pruneAt: 64}
+		wm.state = st
+		runtime.AddCleanup(wm, (*weakMapState).release, st)
+	})
+	st := wm.state
+	st.Lock()
+	st.keys[weak.Make(refs)] = struct{}{}
+	if len(st.keys) >= st.pruneAt {
+		for k := range st.keys {
+			if k.Value() == nil {
+				delete(st.keys, k)
+			}
+		}
+		st.pruneAt = max(64, 2*len(st.keys))
+	}
+	st.Unlock()
+}
+
+// forgetKey notes that refs no longer holds an entry of wm.
+func (wm *weakMap) forgetKey(refs *weakMapRefs) {
+	if st := wm.state; st != nil {
+		st.Lock()
+		delete(st.keys, weak.Make(refs))
+		st.Unlock()
+	}
+}
+
+// release takes a dead map's entries out of its keys, so they don't keep
+// its values.
+func (st *weakMapState) release() {
+	st.Lock()
+	keys := st.keys
+	st.keys = nil
+	st.Unlock()
+	for k := range keys {
+		if refs := k.Value(); refs != nil {
+			refs.Lock()
+			delete(refs.m, st.self)
+			refs.Unlock()
+		}
+	}
 }
 
 func (wm *weakMap) set(refs *weakMapRefs, value Value) {
-	type wmCleanupArg struct {
-		refPtr weak.Pointer[weakMapRefs]
-		wmPtr  weak.Pointer[weakMap]
-	}
-
 	p := weak.Make(wm)
 	refs.Lock()
-	if v, exists := refs.m[p]; !exists {
-		// This is to ensure keys do not keep values alive after weakMap becomes unreachable
-		wmCleanup := runtime.AddCleanup(wm, func(arg wmCleanupArg) {
-			refs := arg.refPtr.Value()
-			if refs == nil {
-				return
-			}
-			refs.Lock()
-			if v, exists := refs.m[arg.wmPtr]; exists {
-				v.keyCleanup.Stop()
-				delete(refs.m, arg.wmPtr)
-			}
-			refs.Unlock()
-		}, wmCleanupArg{weak.Make(refs), p})
-
-		// This is to prevent wmCleanup from taking memory after key becomes unreachable (which makes wmCleanup a no-op)
-		keyCleanup := runtime.AddCleanup(refs, func(c runtime.Cleanup) {
-			c.Stop()
-		}, wmCleanup)
-
-		refs.m[p] = &weakMapRefsValue{
-			value:      value,
-			keyCleanup: keyCleanup,
-			wmCleanup:  wmCleanup,
-		}
-	} else {
+	v, exists := refs.m[p]
+	if exists {
 		v.value = value
+	} else {
+		refs.m[p] = &weakMapRefsValue{value: value}
 	}
 	refs.Unlock()
+	if !exists {
+		wm.noteKey(refs)
+	}
 }
 
 func (wm *weakMap) get(refs *weakMapRefs) (res Value) {
@@ -84,13 +121,14 @@ func (wm *weakMap) remove(refs *weakMapRefs) (removed bool) {
 	if refs != nil {
 		p := weak.Make(wm)
 		refs.Lock()
-		if v, exists := refs.m[p]; exists {
+		if _, exists := refs.m[p]; exists {
 			delete(refs.m, p)
-			v.wmCleanup.Stop()
-			v.keyCleanup.Stop()
 			removed = true
 		}
 		refs.Unlock()
+		if removed {
+			wm.forgetKey(refs)
+		}
 	}
 	return
 }
