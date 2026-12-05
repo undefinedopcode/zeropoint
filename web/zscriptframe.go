@@ -231,57 +231,21 @@ func (e *scriptEnv) postTo(x *Zero, data sobek.Value, targetOrigin string, t *tr
 		}
 		return
 	}
-	copy, ports, err := e.cloneFor(xe, data, t)
+	pk, err := e.pack(xe, data, t)
 	if err != nil {
 		panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'Window': "+err.Error()))
 	}
 	from, src := e.z.docOrigin(), e.z.winHandle()
 	xe.post(func() {
+		copy, ports, err := xe.unpack(pk)
+		if err != nil {
+			xe.log("error", "a message couldn't be read: "+err.Error())
+			return
+		}
 		if xe.winMessageFn != nil {
 			xe.call(xe.winMessageFn, sobek.Undefined(), copy, xe.vm.ToValue(from), xe.vm.ToValue(src), ports)
 		}
 	})
-}
-
-// crossCloneHost is cloneHost for a copy made in dst's runtime: Blobs
-// and Files are made again there; nodes can't go.
-func (e *scriptEnv) crossCloneHost(dst *scriptEnv, o *sobek.Object) (sobek.Value, bool, error) {
-	if e.nodeOf(o) != nil {
-		return nil, false, &sobek.CloneError{What: "A DOM node"}
-	}
-	blob, _ := e.vm.Get("Blob").(*sobek.Object)
-	if blob == nil || !e.vm.InstanceOf(o, blob) {
-		return nil, false, nil
-	}
-	if e.blobTextFn == nil {
-		return nil, false, &sobek.CloneError{What: "A Blob"}
-	}
-	text := e.call(e.blobTextFn, sobek.Undefined(), o)
-	dv := dst.vm
-	opts := dv.NewObject()
-	opts.Set("type", o.Get("type").String())
-	parts := dv.NewArray(text.String())
-	if file, _ := e.vm.Get("File").(*sobek.Object); file != nil && e.vm.InstanceOf(o, file) {
-		dfile, _ := dv.Get("File").(*sobek.Object)
-		if dfile == nil {
-			return nil, false, &sobek.CloneError{What: "A File"}
-		}
-		opts.Set("lastModified", o.Get("lastModified").ToInteger())
-		f, err := dv.New(dfile, parts, dv.ToValue(o.Get("name").String()), opts)
-		if err != nil {
-			return nil, false, err
-		}
-		return f, true, nil
-	}
-	dblob, _ := dv.Get("Blob").(*sobek.Object)
-	if dblob == nil {
-		return nil, false, &sobek.CloneError{What: "A Blob"}
-	}
-	b, err := dv.New(dblob, parts, opts)
-	if err != nil {
-		return nil, false, err
-	}
-	return b, true, nil
 }
 
 // mayNavigate says whether z's page may navigate window x: itself and

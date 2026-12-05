@@ -22,6 +22,9 @@ type msgPort struct {
 	env    *scriptEnv
 	obj    *sobek.Object
 	closed bool
+	// held are messages for it that came with it, or while it was on its
+	// way to env (in a message not yet arrived), till its object's made.
+	held []*packet
 }
 
 // bcast is a BroadcastChannel object, in env.
@@ -86,72 +89,231 @@ func (e *scriptEnv) transferOf(objs, ids sobek.Value) *transfer {
 	return t
 }
 
-// cloneFor clones data from e's runtime into dst's, carrying the ports
-// t transfers: each becomes a new port object in dst (with the messages
-// waiting at it), wherever it is in the data, and the list of them is
-// the event's ports. A port not in the list can't be cloned.
-func (e *scriptEnv) cloneFor(dst *scriptEnv, data sobek.Value, t *transfer) (sobek.Value, sobek.Value, error) {
-	made := map[*msgPort]sobek.Value{}
-	move := func(p *msgPort) sobek.Value {
-		if v, ok := made[p]; ok {
-			return v
+// A packet is a message on its way to another runtime, which may be on
+// another thread (a worker's): its data serialized in the sender's
+// runtime, to be made in the receiver's, there. Ports it transfers are
+// the receiver's from when it's sent, and made as objects there when it
+// arrives.
+type packet struct {
+	data  *sobek.Serialized
+	ports []*msgPort // the transfer list's, in order (the event's ports)
+}
+
+// portRef and blobRef stand for a port and a Blob in a packet's data.
+type portRef struct{ p *msgPort }
+
+type blobRef struct {
+	text, ctype, name string
+	file              bool
+	lastModified      int64
+}
+
+// pack serializes data for dst, moving the ports t transfers there (with
+// the messages waiting at them): wherever a port is in the data, it's the
+// new one there. A port not in the list can't be sent; nor can a node.
+// e's thread.
+func (e *scriptEnv) pack(dst *scriptEnv, data sobek.Value, t *transfer) (*packet, error) {
+	moved := map[*msgPort]bool{}
+	movedObj := map[*sobek.Object]*msgPort{} // their objects here, by which the data has them
+	var host func(o *sobek.Object) (any, bool, error)
+	var move func(p *msgPort)
+	move = func(p *msgPort) {
+		if moved[p] {
+			return
 		}
-		var waiting sobek.Value = sobek.Undefined()
-		if e.portTakeFn != nil {
-			if q := e.call(e.portTakeFn, sobek.Undefined(), p.obj); q != nil {
-				if c, err := e.vm.StructuredCloneTo(dst.vm, q, func(o *sobek.Object) (sobek.Value, bool, error) {
-					if dst == e {
-						return e.cloneHost(o)
+		moved[p] = true
+		// The messages waiting at it (not yet dispatched here) go with it,
+		// ports and all.
+		var held []*packet
+		if e.portTakeFn != nil && p.obj != nil {
+			if q, _ := e.call(e.portTakeFn, sobek.Undefined(), p.obj).(*sobek.Object); q != nil {
+				n := int(q.Get("length").ToInteger())
+				for i := range n {
+					m, _ := q.Get(itoa(i)).(*sobek.Object)
+					if m == nil {
+						continue
 					}
-					return e.crossCloneHost(dst, o)
-				}); err == nil {
-					waiting = c
+					pk := &packet{}
+					if ps, _ := m.Get("1").(*sobek.Object); ps != nil {
+						for j := range int(ps.Get("length").ToInteger()) {
+							if po, _ := ps.Get(itoa(j)).(*sobek.Object); po != nil {
+								if x := e.portOf(po); x != nil {
+									move(x) // its ports go too
+									pk.ports = append(pk.ports, x)
+								}
+							}
+						}
+					}
+					if s, err := e.vm.StructuredSerialize(m.Get("0"), host); err == nil {
+						pk.data = s
+					}
+					held = append(held, pk)
 				}
 			}
 		}
-		var obj sobek.Value = sobek.Undefined()
-		if dst.portMakeFn != nil {
-			obj = dst.call(dst.portMakeFn, sobek.Undefined(), dst.vm.ToValue(p.id), waiting)
+		if p.obj != nil {
+			movedObj[p.obj] = p
 		}
 		msgReg.Lock()
-		p.env = dst
-		p.obj, _ = obj.(*sobek.Object)
+		p.held = append(held, p.held...)
+		p.env, p.obj = dst, nil // made there when the message arrives
 		msgReg.Unlock()
-		made[p] = obj
-		return obj
 	}
-	host := func(o *sobek.Object) (sobek.Value, bool, error) {
+	host = func(o *sobek.Object) (any, bool, error) {
 		if p := t.ports[o]; p != nil {
-			return move(p), true, nil
+			return portRef{p}, true, nil
 		}
 		if port, _ := e.vm.Get("MessagePort").(*sobek.Object); port != nil && e.vm.InstanceOf(o, port) {
+			if p := movedObj[o]; p != nil {
+				return portRef{p}, true, nil // a waiting message's, moving with it
+			}
 			return nil, false, &sobek.CloneError{What: "A MessagePort not in the transfer list"}
 		}
-		if dst == e {
-			return e.cloneHost(o)
-		}
-		return e.crossCloneHost(dst, o)
+		return e.blobOut(o)
 	}
-	copy, err := e.vm.StructuredCloneTo(dst.vm, data, host)
+	s, err := e.vm.StructuredSerialize(data, host)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var ports []any
+	pk := &packet{data: s, ports: t.order}
 	for _, p := range t.order {
-		ports = append(ports, move(p))
+		move(p)
 	}
-	return copy, dst.vm.NewArray(ports...), nil
+	return pk, nil
 }
 
-// portDeliver queues data at port p, in p's runtime, as a task.
-func portDeliver(p *msgPort, data, ports sobek.Value) {
+// portOf is the port whose object in e's runtime o is.
+func (e *scriptEnv) portOf(o *sobek.Object) *msgPort {
+	msgReg.Lock()
+	defer msgReg.Unlock()
+	for _, p := range msgReg.ports {
+		if p.obj == o && p.env == e {
+			return p
+		}
+	}
+	return nil
+}
+
+// blobOut is a Blob or File in a message, as a packet holds it; nodes
+// can't go.
+func (e *scriptEnv) blobOut(o *sobek.Object) (any, bool, error) {
+	if e.nodeOf(o) != nil {
+		return nil, false, &sobek.CloneError{What: "A DOM node"}
+	}
+	blob, _ := e.vm.Get("Blob").(*sobek.Object)
+	if blob == nil || !e.vm.InstanceOf(o, blob) {
+		return nil, false, nil
+	}
+	if e.blobTextFn == nil {
+		return nil, false, &sobek.CloneError{What: "A Blob"}
+	}
+	r := blobRef{text: e.call(e.blobTextFn, sobek.Undefined(), o).String(), ctype: o.Get("type").String()}
+	if file, _ := e.vm.Get("File").(*sobek.Object); file != nil && e.vm.InstanceOf(o, file) {
+		r.file, r.name, r.lastModified = true, o.Get("name").String(), o.Get("lastModified").ToInteger()
+	}
+	return r, true, nil
+}
+
+// unpack makes a packet's data in e's runtime (its thread), and the
+// event's ports: each transferred port's object here, made now.
+func (e *scriptEnv) unpack(pk *packet) (sobek.Value, sobek.Value, error) {
+	vm := e.vm
+	host := func(x any) (sobek.Value, error) {
+		switch r := x.(type) {
+		case portRef:
+			return e.portHere(r.p), nil
+		case blobRef:
+			opts := vm.NewObject()
+			opts.Set("type", r.ctype)
+			parts := vm.NewArray(r.text)
+			if r.file {
+				f, _ := vm.Get("File").(*sobek.Object)
+				if f == nil {
+					return nil, &sobek.CloneError{What: "A File"}
+				}
+				opts.Set("lastModified", r.lastModified)
+				return vm.New(f, parts, vm.ToValue(r.name), opts)
+			}
+			b, _ := vm.Get("Blob").(*sobek.Object)
+			if b == nil {
+				return nil, &sobek.CloneError{What: "A Blob"}
+			}
+			return vm.New(b, parts, opts)
+		}
+		return nil, &sobek.CloneError{What: "A platform object"}
+	}
+	var data sobek.Value = sobek.Undefined()
+	if pk.data != nil {
+		v, err := vm.StructuredDeserialize(pk.data, host)
+		if err != nil {
+			return nil, nil, err
+		}
+		data = v
+	}
+	var ports []any
+	for _, p := range pk.ports {
+		ports = append(ports, e.portHere(p))
+	}
+	return data, vm.NewArray(ports...), nil
+}
+
+// portHere is p's object in e's runtime, made if it's just arrived (with
+// the messages that came with it, or while it was on its way).
+func (e *scriptEnv) portHere(p *msgPort) sobek.Value {
+	msgReg.Lock()
+	obj, held := p.obj, p.held
+	if obj == nil && p.env == e {
+		p.held = nil
+	}
+	msgReg.Unlock()
+	if obj != nil || e.portMakeFn == nil {
+		if obj == nil {
+			return sobek.Undefined()
+		}
+		return obj
+	}
+	var waiting []any
+	for _, pk := range held {
+		if d, ps, err := e.unpack(pk); err == nil {
+			waiting = append(waiting, e.vm.NewArray(d, ps))
+		}
+	}
+	v := e.call(e.portMakeFn, sobek.Undefined(), e.vm.ToValue(p.id), e.vm.NewArray(waiting...))
+	o, _ := v.(*sobek.Object)
+	msgReg.Lock()
+	if p.env == e {
+		p.obj = o
+	}
+	msgReg.Unlock()
+	return v
+}
+
+// portDeliver queues a message at port p, in p's runtime, as a task
+// (sent on, if the port's moved on since).
+func portDeliver(p *msgPort, pk *packet) {
+	msgReg.Lock()
 	pe := p.env
+	msgReg.Unlock()
+	if pe == nil {
+		return
+	}
 	pe.post(func() {
 		msgReg.Lock()
-		here := p.env == pe && !p.closed
-		obj := p.obj
+		env, closed, obj := p.env, p.closed, p.obj
+		if env == pe && !closed && obj == nil {
+			p.held = append(p.held, pk) // it's on its way here: with it when it comes
+		}
 		msgReg.Unlock()
-		if here && obj != nil && pe.portMsgFn != nil {
+		switch {
+		case env != pe:
+			portDeliver(p, pk)
+		case closed || obj == nil:
+		case pe.portMsgFn != nil:
+			data, ports, err := pe.unpack(pk)
+			if err != nil {
+				pe.log("error", "a message couldn't be read: "+err.Error())
+				return
+			}
 			pe.call(pe.portMsgFn, sobek.Undefined(), obj, data, ports)
 		}
 	})
@@ -186,11 +348,11 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 			}
 			return sobek.Undefined()
 		}
-		data, ports, err := e.cloneFor(to.env, c.Argument(1), t)
+		pk, err := e.pack(to.env, c.Argument(1), t)
 		if err != nil {
 			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'MessagePort': "+err.Error()))
 		}
-		portDeliver(to, data, ports)
+		portDeliver(to, pk)
 		return sobek.Undefined()
 	})
 	host.Set("portClose", func(c sobek.FunctionCall) sobek.Value {
@@ -236,24 +398,24 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 		to := append([]*bcast(nil), msgReg.channels[key]...)
 		msgReg.Unlock()
 		from := e.z.docOrigin()
+		pk, err := e.pack(nil, c.Argument(2), &transfer{})
+		if err != nil {
+			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'BroadcastChannel': "+err.Error()))
+		}
 		for _, b := range to {
 			if b.obj == o && b.env == e {
 				continue
 			}
-			data, err := e.vm.StructuredCloneTo(b.env.vm, c.Argument(2), func(x *sobek.Object) (sobek.Value, bool, error) {
-				if b.env == e {
-					return e.cloneHost(x)
-				}
-				return e.crossCloneHost(b.env, x)
-			})
-			if err != nil {
-				panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'BroadcastChannel': "+err.Error()))
-			}
-			b := b
 			b.env.post(func() {
-				if b.env.bcMsgFn != nil {
-					b.env.call(b.env.bcMsgFn, sobek.Undefined(), b.obj, data, b.env.vm.ToValue(from))
+				if b.env.bcMsgFn == nil {
+					return
 				}
+				data, _, err := b.env.unpack(pk)
+				if err != nil {
+					b.env.log("error", "a message couldn't be read: "+err.Error())
+					return
+				}
+				b.env.call(b.env.bcMsgFn, sobek.Undefined(), b.obj, data, b.env.vm.ToValue(from))
 			})
 		}
 		return sobek.Undefined()
@@ -276,12 +438,19 @@ func (e *scriptEnv) closePort(p *msgPort) {
 	}
 	msgReg.Unlock()
 	if o != nil && !o.closed {
+		msgReg.Lock()
 		oe := o.env
-		oe.post(func() {
-			if oe.portCloseFn != nil && o.obj != nil && o.env == oe {
-				oe.call(oe.portCloseFn, sobek.Undefined(), o.obj)
-			}
-		})
+		msgReg.Unlock()
+		if oe != nil {
+			oe.post(func() {
+				msgReg.Lock()
+				obj, here := o.obj, o.env == oe
+				msgReg.Unlock()
+				if oe.portCloseFn != nil && obj != nil && here {
+					oe.call(oe.portCloseFn, sobek.Undefined(), obj)
+				}
+			})
+		}
 	}
 }
 

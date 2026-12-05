@@ -238,7 +238,10 @@ console evaluates in.
    between windows in transfer lists, with the messages waiting at them;
    ArrayBuffers in transfer lists are detached; Blobs and Files go to
    other windows; BroadcastChannel reaches every window of its origin;
-   ports hear `close`. Not yet: a frame's own context menu.
+   ports hear `close`. Messages now go as packets (`pack`, `unpack`):
+   serialized in the sender's runtime and made in the receiver's, as a
+   task there, so they can cross to a worker's thread too.
+   Not yet: a frame's own context menu.
    Test: a page and two cross-origin frames passing messages through the
    parent, as reCAPTCHA's anchor and challenge frames do
    (`TestFrameSiblings`). Then, by hand, Google's sorry page in PJ.

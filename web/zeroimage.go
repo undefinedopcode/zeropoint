@@ -131,7 +131,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var r *Response
-		r, err = z.fetch.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "image"})
+		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image"})
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
 			r.Body.Close()

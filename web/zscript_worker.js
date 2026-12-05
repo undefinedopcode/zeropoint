@@ -1,0 +1,98 @@
+// A dedicated worker's global scope, made from a window's: run in the
+// worker's runtime after the prelude. What workers don't have (the DOM,
+// the window and what's the page's) goes; the global becomes a
+// DedicatedWorkerGlobalScope, with self, location, name, postMessage,
+// close and importScripts.
+(function (g) {
+  "use strict";
+  var host = g.__host, info = g.__worker;
+  delete g.__host;
+  delete g.__worker;
+
+  // What a worker has of a window's: the language's own globals, and
+  // these.
+  var keep = new Set(info.lang.concat([
+    "AbortController", "AbortSignal", "Blob", "BroadcastChannel", "ByteLengthQueuingStrategy", "CloseEvent",
+    "CountQueuingStrategy", "Crypto", "CryptoKey", "CustomEvent", "DOMException", "DOMRect", "DOMRectReadOnly",
+    "ErrorEvent", "Event", "EventTarget", "File", "FileList", "FormData", "Headers", "ImageData", "Intl",
+    "MessageChannel", "MessageEvent", "MessagePort", "Performance", "PerformanceEntry", "PerformanceMark",
+    "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming", "PermissionStatus", "Permissions",
+    "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
+    "ReadableStreamBYOBReader", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "Request",
+    "Response", "SubtleCrypto", "TextDecoder", "TextDecoderStream", "TextEncoder", "TextEncoderStream",
+    "TransformStream", "TransformStreamDefaultController", "URL", "URLSearchParams", "Worker", "WritableStream",
+    "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
+    "XMLHttpRequestUpload",
+    "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
+    "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
+  ]));
+  var Navigator = g.Navigator;
+  var winProto = Object.getPrototypeOf(g);
+  function handler(k) { return Object.getOwnPropertyDescriptor(winProto, k); }
+  Object.getOwnPropertyNames(g).forEach(function (k) {
+    if (!keep.has(k)) { try { delete g[k]; } catch (e) { host.workerStuck(k); } }
+  });
+
+  function def(o, name, v) {
+    if (typeof v === "function" && !v.name) Object.defineProperty(v, "name", { value: name, configurable: true });
+    Object.defineProperty(o, name, { value: v, writable: true, configurable: true, enumerable: false });
+  }
+  function iface(name, parent) {
+    var C = { [name]: function () { throw new TypeError("Illegal constructor"); } }[name];
+    C.prototype = Object.create(parent.prototype, { constructor: { value: C, writable: true, configurable: true } });
+    Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
+    Object.setPrototypeOf(C, parent);
+    def(g, name, C);
+    return C;
+  }
+
+  // ------------------------------------------- the global's interfaces --
+  var WGS = iface("WorkerGlobalScope", g.EventTarget);
+  var DWGS = iface("DedicatedWorkerGlobalScope", WGS);
+  ["onerror", "onlanguagechange", "onoffline", "ononline", "onrejectionhandled", "onunhandledrejection"].forEach(function (k) {
+    var d = handler(k);
+    if (d) Object.defineProperty(WGS.prototype, k, d);
+  });
+  ["onmessage", "onmessageerror"].forEach(function (k) {
+    var d = handler(k);
+    if (d) Object.defineProperty(DWGS.prototype, k, d);
+  });
+  Object.setPrototypeOf(g, DWGS.prototype);
+
+  Object.defineProperty(g, "self", { get: function self() { return g; }, set: function (v) { Object.defineProperty(g, "self", { value: v, writable: true, configurable: true, enumerable: true }); }, configurable: true, enumerable: true });
+  Object.defineProperty(g, "name", { value: info.name, writable: true, configurable: true, enumerable: true });
+  Object.defineProperty(g, "origin", { value: info.origin, writable: true, configurable: true, enumerable: true });
+
+  // ---------------------------------------------------------- location --
+  var WorkerLocation = { WorkerLocation: function () { throw new TypeError("Illegal constructor"); } }.WorkerLocation;
+  var here = new URL(info.href);
+  ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash"].forEach(function (k) {
+    Object.defineProperty(WorkerLocation.prototype, k, { get: { [k]: function () { return here[k]; } }[k], enumerable: true, configurable: true });
+  });
+  def(WorkerLocation.prototype, "toString", function toString() { return here.href; });
+  Object.defineProperty(WorkerLocation.prototype, Symbol.toStringTag, { value: "WorkerLocation", configurable: true });
+  def(g, "WorkerLocation", WorkerLocation);
+  var loc = Object.create(WorkerLocation.prototype);
+  Object.defineProperty(g, "location", { get: function location() { return loc; }, configurable: true, enumerable: true });
+  if (Navigator) def(g, "WorkerNavigator", Navigator);
+
+  // ---------------------------------------------------------- messages --
+  var m = host.messaging;
+  def(g, "postMessage", function postMessage(data, t) {
+    var tl = m.transferList(m.transferArg(t), null, "DedicatedWorkerGlobalScope");
+    host.selfPost(data, tl.objs, tl.ids);
+    m.transferred(tl);
+  });
+  def(g, "close", function close() { host.selfClose(); });
+  def(g, "importScripts", function importScripts() {
+    if (info.module) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
+    for (var i = 0; i < arguments.length; i++) host.importScript(String(arguments[i]));
+  });
+  host.selfHooks(
+    function (data, ports) { g.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) })); },
+    function (message, filename, lineno, colno, error) {
+      var ev = new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true });
+      g.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+})(globalThis);

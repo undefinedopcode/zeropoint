@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,9 @@ const scriptBodyMax = 16 << 20
 
 // origin is a URL's origin, as a string ("null" for files and the like).
 func origin(u *url.URL) string {
+	if u != nil && u.Scheme == "blob" {
+		return blobOrigin(u) // its page's
+	}
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return "null"
 	}
@@ -340,6 +344,9 @@ func (e *scriptEnv) setupNet() {
 		}
 		return sobek.Undefined()
 	})
+	e.setupWorkers(host)
+	e.setupBlobs(host)
+	e.hostObj = host
 	vm.GlobalObject().Set("__host", host)
 }
 
@@ -380,6 +387,14 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		}
 		return &hostReply{Status: 200, StatusText: "OK", URL: u.String(), Type: "basic",
 			Headers: [][]string{{"content-type", mt}}}, io.NopCloser(bytes.NewReader(b)), nil
+	}
+	if u.Scheme == "blob" {
+		b, ok := blobAt(u)
+		if !ok || method != http.MethodGet {
+			return nil, nil, errors.New("TypeError: Failed to fetch")
+		}
+		return &hostReply{Status: 200, StatusText: "OK", URL: u.String(), Type: "basic",
+			Headers: [][]string{{"content-type", b.ctype}, {"content-length", strconv.Itoa(len(b.data))}}}, io.NopCloser(bytes.NewReader(b.data)), nil
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, nil, errors.New("TypeError: Failed to fetch (scripts can only fetch http and https)")

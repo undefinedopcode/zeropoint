@@ -1339,8 +1339,13 @@
     toString: function () { return this.href; },
     toJSON: function () { return this.href; }
   };
-  URL.createObjectURL = function () { return "blob:null/" + Math.random().toString(36).slice(2); };
-  URL.revokeObjectURL = function () {};
+  // A Blob's URL: its contents, which fetch, scripts and workers load
+  // (the engine's, for the page's life or until revoked).
+  URL.createObjectURL = function createObjectURL(b) {
+    if (!(b instanceof g.Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+    return host.blobURL(b[$$text], b.type);
+  };
+  URL.revokeObjectURL = function revokeObjectURL(u) { host.blobRevoke(String(u)); };
   URL.parse = function parse(u, b) { try { return new URL(u, b); } catch (e) { return null; } };
   URL.canParse = function (u, b) { try { new URL(u, b); return true; } catch (e) { return false; } };
   slots(URL, ["searchParams"], ["protocol", "username", "password", "hostname", "port", "pathname", "hash"]);
@@ -2825,6 +2830,39 @@
     Object.defineProperty(this, "port2", { value: b, enumerable: true });
   }
   def(g, "MessageChannel", MessageChannel);
+  // What a worker's global scope's postMessage needs (zscript_worker.js).
+  host.messaging = { transferList: transferList, transferArg: transferArg, transferred: transferred };
+
+  // ----------------------------------------------------------- Worker --
+  // A dedicated worker (web/zscriptworker.go): its own runtime, on its
+  // own thread; messages to it and from it are cloned across.
+  var $$wid = host.priv("wid");
+  class Worker extends EventTarget {
+    constructor(url, opts) {
+      super();
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
+      if (opts !== undefined && opts !== null && typeof opts !== "object") throw new TypeError("Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.");
+      var type = opts && opts.type !== undefined ? String(opts.type) : "classic";
+      if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'Worker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
+      this[$$wid] = host.workerNew(this, String(url), type, opts && opts.name !== undefined ? String(opts.name) : "");
+    }
+    postMessage(data, t) {
+      var tl = transferList(transferArg(t), null, "Worker");
+      host.workerPostTo(this[$$wid], data, tl.objs, tl.ids);
+      transferred(tl);
+    }
+    terminate() { host.workerTerminate(this[$$wid]); }
+  }
+  host.handlerProps(Worker.prototype, "message messageerror error");
+  def(g, "Worker", Worker);
+  host.workerHooks(
+    function (w, data, ports) { w.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) })); },
+    function (w, message, filename, lineno, colno) {
+      // message null: its script didn't load (a plain error event).
+      var ev = message === null ? new Event("error") :
+        new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, cancelable: true });
+      w.dispatchEvent(ev);
+    });
   // targetOrigin, from postMessage's second argument.
   function targetOrigin(o) {
     if (o && typeof o === "object") o = o.targetOrigin;

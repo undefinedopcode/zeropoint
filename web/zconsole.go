@@ -43,6 +43,13 @@ type consoleBuf struct {
 // addConsole records a line in z's console: a frame's goes to its top
 // page's, marked as the frame's.
 func (z *Zero) addConsole(en ConsoleEntry) {
+	if z.workerOf != nil {
+		if en.Frame == "" {
+			en.Frame = z.workerSrc
+		}
+		z.workerOf.addConsole(en)
+		return
+	}
 	if z.host != nil {
 		if en.Frame == "" {
 			if u := z.pageURL(); u != nil {
@@ -147,6 +154,18 @@ func shortSource(name string) string {
 	inline := ""
 	if s, ok := strings.CutSuffix(name, " (inline)"); ok {
 		name, inline = s, " (inline)"
+	}
+	if id, ok := strings.CutPrefix(name, "blob:"); ok {
+		// A blob's URL is its page's origin and a UUID: the UUID's start
+		// tells them apart.
+		id = id[strings.LastIndexByte(id, '/')+1:]
+		if len(id) > 8 {
+			id = id[:8] + "…"
+		}
+		return "blob:" + id + inline
+	}
+	if strings.HasPrefix(name, "data:") && len(name) > 32 {
+		return name[:30] + "…" + inline
 	}
 	u, err := url.Parse(name)
 	if err != nil || u.Host == "" {

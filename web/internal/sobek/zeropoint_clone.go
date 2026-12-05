@@ -68,6 +68,8 @@ func (c *cloner) clone(v Value) Value {
 			c.fail("Symbol object")
 		}
 		return c.keep(o, s.pValue.ToObject(r))
+	case *stringObject:
+		return c.keep(o, s.value.ToObject(r))
 	case *dateObject:
 		t := Value(_NaN)
 		if s.isSet() {

@@ -179,12 +179,19 @@ Left:
   subtrees, delivered at a microtask. One script call's changes to one
   parent merge into one record, as browsers' do. Changes the HTML parser
   makes while loading aren't recorded.
-- **Streams**: `ReadableStream`, `WritableStream` and
-  `TransformStream`. `fetch` bodies and `TextDecoderStream` depend on
-  them.
+- **Streams**: built (in the prelude): `ReadableStream` (byte streams
+  and BYOB readers too), `WritableStream`, `TransformStream`, the text
+  codecs' streams, and `fetch` bodies that stream as they arrive.
 - **WebSocket**.
 - **IndexedDB**.
-- **Workers**: `Worker` and `SharedWorker`.
+- **Workers**: dedicated workers built (`web/zscriptworker.go`): each a
+  runtime of its own on a goroutine of its own, classic or module, from
+  same-origin, `blob:` or `data:` URLs, with `importScripts`, messages
+  (ports and buffers transferred), errors, `close` and `terminate`.
+  Messages cross threads serialized (sobek's `StructuredSerialize`).
+  `blob:` URLs are real (`web/zblob.go`). Not yet: `SharedWorker`,
+  service workers, and Blobs holding binary data whole (a Blob keeps
+  text, so bytes that aren't UTF-8 don't survive it).
 - **DataTransfer** and the clipboard and drag events firing (paste,
   drag and drop), and `unhandledrejection` firing. Their interfaces
   are there now.

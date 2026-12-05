@@ -89,7 +89,9 @@
   // The window's attributes are accessors, as WebIDL makes them: the
   // [Replaceable] ones become a script's own value when set; location
   // navigates; name is the window's name.
-  var unforgeable = { window: 1, document: 1, location: 1, top: 1 };
+  // (A worker's are configurable: its scope takes them away.)
+  var unforgeable = g.__forWorker ? {} : { window: 1, document: 1, location: 1, top: 1 };
+  delete g.__forWorker;
   var replaceable = { self: 1, frames: 1, screen: 1, performance: 1, clientInformation: 1, opener: 1, parent: 1, length: 1, origin: 1 };
   ["window", "self", "document", "location", "frames", "navigator", "clientInformation", "screen", "history", "performance",
    "localStorage", "sessionStorage", "crypto", "customElements", "closed", "frameElement", "opener", "origin",

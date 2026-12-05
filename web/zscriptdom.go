@@ -415,6 +415,7 @@ func (e *scriptEnv) constant(proto *sobek.Object, name string, v int) {
 func (e *scriptEnv) setup() {
 	vm := e.vm
 	builtins, _ := vm.RunString(`Object.getOwnPropertyNames(globalThis)`) // the language's own
+	_ = vm.ExportTo(builtins, &e.langGlobals)
 	target := e.ctor("EventTarget", nil)
 	e.setupEvents(target)
 	node := e.ctor("Node", target)
@@ -484,6 +485,9 @@ func (e *scriptEnv) setup() {
 // HTMLElement) === Element).
 func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 	e.vm.MarkBuiltin("interfaces")
+	if e.worker != nil {
+		e.vm.GlobalObject().Set("__forWorker", true)
+	}
 	var made sobek.Value
 	e.guardFor(scriptRunLimit, "interfaces", func() error {
 		v, err := e.vm.RunScript("interfaces", scriptIfaces)

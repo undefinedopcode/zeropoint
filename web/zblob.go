@@ -1,0 +1,137 @@
+package web
+
+// blob: URLs (URL.createObjectURL): a Blob's contents under a URL of its
+// page's origin, which fetch, XHR, scripts, modules, images and workers
+// can load (new Worker(URL.createObjectURL(blob)) is how bundles start
+// theirs). The registry is the process's, as a worker's runtime and the
+// page that made the URL are on different threads; a URL lasts until it's
+// revoked or the runtime that made it is gone.
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+)
+
+type blobEntry struct {
+	data  []byte
+	ctype string
+	env   *scriptEnv // the runtime that made it
+}
+
+var blobURLs struct {
+	sync.Mutex
+	m map[string]*blobEntry
+}
+
+// newBlobURL registers data under a new blob: URL of e's origin.
+func (e *scriptEnv) newBlobURL(data []byte, ctype string) string {
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	o := e.z.docOrigin()
+	u := fmt.Sprintf("blob:%s/%x-%x-%x-%x-%x", o, id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+	blobURLs.Lock()
+	if blobURLs.m == nil {
+		blobURLs.m = map[string]*blobEntry{}
+	}
+	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e}
+	blobURLs.Unlock()
+	return u
+}
+
+// revokeBlobURL forgets u.
+func revokeBlobURL(u string) {
+	blobURLs.Lock()
+	delete(blobURLs.m, u)
+	blobURLs.Unlock()
+}
+
+// dropBlobURLs forgets the URLs e made (its document's gone).
+func (e *scriptEnv) dropBlobURLs() {
+	blobURLs.Lock()
+	for k, b := range blobURLs.m {
+		if b.env == e {
+			delete(blobURLs.m, k)
+		}
+	}
+	blobURLs.Unlock()
+}
+
+// blobAt is what blob: URL u holds (its fragment aside).
+func blobAt(u *url.URL) (*blobEntry, bool) {
+	k := *u
+	k.Fragment, k.RawFragment = "", ""
+	blobURLs.Lock()
+	defer blobURLs.Unlock()
+	b, ok := blobURLs.m[k.String()]
+	return b, ok
+}
+
+// blobOrigin is the origin a blob: URL is of ("null" for an opaque one).
+func blobOrigin(u *url.URL) string {
+	in, err := url.Parse(u.Opaque)
+	if err != nil || in.Host == "" {
+		return "null"
+	}
+	return origin(in)
+}
+
+// fetchVia is f.Fetch, with blob: URLs answered from the registry.
+func fetchVia(ctx context.Context, f Fetcher, r *Request) (*Response, error) {
+	if r.URL != nil && r.URL.Scheme == "blob" {
+		return blobResponse(r)
+	}
+	return f.Fetch(ctx, r)
+}
+
+// blobResponse is a request for a blob: URL's answer: its contents, or a
+// network error (it's been revoked, or never was).
+func blobResponse(r *Request) (*Response, error) {
+	b, ok := blobAt(r.URL)
+	if !ok || r.Method != "" && r.Method != http.MethodGet {
+		return nil, fmt.Errorf("%s: no such blob", r.URL)
+	}
+	h := http.Header{}
+	h.Set("Content-Type", b.ctype)
+	h.Set("Content-Length", strconv.Itoa(len(b.data)))
+	return &Response{URL: r.URL, Status: 200, ContentType: b.ctype, Header: h,
+		Body: io.NopCloser(bytes.NewReader(b.data))}, nil
+}
+
+// setupBlobs gives the prelude blob: URLs: blobURL(text, type) and
+// blobRevoke(url).
+func (e *scriptEnv) setupBlobs(host *sobek.Object) {
+	vm := e.vm
+	host.Set("blobURL", func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(e.newBlobURL([]byte(c.Argument(0).String()), c.Argument(1).String()))
+	})
+	host.Set("blobRevoke", func(c sobek.FunctionCall) sobek.Value {
+		u := c.Argument(0).String()
+		blobURLs.Lock()
+		b := blobURLs.m[u]
+		blobURLs.Unlock()
+		if b != nil && origin(mustParse(u)) == e.z.docOrigin() {
+			revokeBlobURL(u)
+		}
+		return sobek.Undefined()
+	})
+}
+
+// mustParse is s parsed (nil if it isn't a URL).
+func mustParse(s string) *url.URL {
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil
+	}
+	return u
+}

@@ -287,7 +287,7 @@ func (l *modLoader) fetch(us string, o fetchOpts) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, 30*time.Second)
 	defer cancel()
-	r, err := l.e.z.fetch.Fetch(ctx, &Request{URL: u, Header: h, Referrer: l.e.d.url, Anonymous: cross && !o.credentials, Dest: "script", Mode: "cors"})
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: l.e.d.url, Anonymous: cross && !o.credentials, Dest: "script", Mode: "cors"})
 	if err != nil {
 		return "", err
 	}
@@ -337,7 +337,7 @@ func (l *modLoader) run(u string) error {
 		return fmt.Errorf("module %s wasn't loaded", u)
 	}
 	var out error
-	l.e.guardFor(scriptRunLimit, u, func() error {
+	l.e.guardFor(l.e.runLimit, u, func() error {
 		if err := rec.Link(); err != nil { // compiled already (graph): quick
 			out = err
 			return err

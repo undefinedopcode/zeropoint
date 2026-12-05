@@ -179,6 +179,21 @@ type scriptEnv struct {
 	session   *webStorage
 	console   []string
 	errors    int
+	// Workers (zscriptworker.go): worker is the one this runtime is
+	// (nil: a window's); workers are those it made, by id; the hooks
+	// deliver messages and errors to Worker objects (workerMsgFn,
+	// workerErrFn) and, in a worker, to its global scope (selfMsgFn,
+	// selfErrFn). langGlobals are the language's own globals (a worker
+	// keeps them). hostObj is the prelude's host functions.
+	worker                                         *worker
+	workers                                        map[uint64]*worker
+	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn sobek.Value
+	inUncaught                                     bool
+	langGlobals                                    []string
+	hostObj                                        *sobek.Object
+	// taskLimit and runLimit are how long a task, and a script's top
+	// level, may run (a worker's are longer: it holds nothing up).
+	taskLimit, runLimit time.Duration
 }
 
 type listener struct {
@@ -210,12 +225,30 @@ type windowKey struct{}
 // newScriptEnv makes d's scripting and starts it: its scripts are fetched,
 // then run in order as one task, then DOMContentLoaded and load.
 func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
+	e := envShell(z)
+	e.begin(d)
+	e.setup()
+	e.startScripts()
+	return e
+}
+
+// envShell is a runtime's scripting before it has a runtime: tasks can
+// be posted to it (a worker's, made on the page's thread and started on
+// its own), to run once it's begun.
+func envShell(z *Zero) *scriptEnv {
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &scriptEnv{z: z, d: d, vm: sobek.New(), ctx: ctx, cancel: cancel, milestones: map[string]float64{},
+	return &scriptEnv{z: z, ctx: ctx, cancel: cancel, milestones: map[string]float64{},
 		nodeSym: sobek.NewPrivateSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]sobek.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
-		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}}
+		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}, workers: map[uint64]*worker{},
+		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit}
+}
+
+// begin gives e its runtime, for d (on the thread it runs on).
+func (e *scriptEnv) begin(d *zeroDoc) {
+	z := e.z
+	e.d, e.vm = d, sobek.New()
 	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
 	// FinalizationRegistry callbacks come as tasks.
 	e.vm.SetFinalizationScheduler(func(job func() error) {
@@ -237,14 +270,15 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 			delete(e.unhandled, p)
 		}
 	})
-	e.setup()
-	e.startScripts()
-	return e
 }
 
-// close stops the scripting: timers, network, the queue.
+// close stops the scripting: timers, network, the queue, its workers.
 func (e *scriptEnv) close() {
 	e.dropMessaging()
+	e.dropBlobURLs()
+	for _, w := range e.workers {
+		w.terminate()
+	}
 	e.mu.Lock()
 	e.closed = true
 	e.queue = nil
@@ -255,8 +289,10 @@ func (e *scriptEnv) close() {
 			t.t.Stop()
 		}
 	}
-	e.d.dom.Changed = nil
-	e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged, e.d.dom.Observe = nil, nil, nil, nil
+	if e.d != nil {
+		e.d.dom.Changed = nil
+		e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged, e.d.dom.Observe = nil, nil, nil, nil
+	}
 }
 
 // post queues a task, from any goroutine, and wakes the engine.
@@ -334,7 +370,7 @@ func (e *scriptEnv) since(t time.Time) float64 {
 // guard runs f, stopping it if it runs past the task limit, and logs what
 // it throws (or that it was stopped).
 func (e *scriptEnv) guard(what string, f func() error) {
-	e.guardFor(scriptTaskLimit, what, f)
+	e.guardFor(e.taskLimit, what, f)
 }
 
 // guardFor is guard with a limit of its own: running a script or a
@@ -342,6 +378,9 @@ func (e *scriptEnv) guard(what string, f func() error) {
 // while, once).
 func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 	if err := e.guardErr(limit, f); err != nil {
+		if e.worker != nil && e.worker.isGone() {
+			return // stopped by terminate(), not by the script
+		}
 		e.errors++
 		msg := err.Error()
 		en := ConsoleEntry{Source: what}
@@ -353,6 +392,9 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 		}
 		en.Text = "Uncaught " + msg
 		e.logEntry("error", what+": "+msg, en)
+		if e.worker != nil {
+			e.workerUncaught(err)
+		}
 	}
 }
 
@@ -418,7 +460,7 @@ func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) 
 
 // run runs a script's source.
 func (e *scriptEnv) run(name, src string) {
-	e.guardFor(scriptRunLimit, name, func() error {
+	e.guardFor(e.runLimit, name, func() error {
 		_, err := e.vm.RunScript(name, src)
 		return err
 	})
@@ -620,7 +662,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Referrer: e.d.url, Dest: "script", Header: http.Header{"Accept": {"*/*"}}})
+	r, err := fetchVia(e.ctx, e.z.fetch, &Request{URL: u, Referrer: e.d.url, Dest: "script", Header: http.Header{"Accept": {"*/*"}}})
 	if err != nil {
 		s.err = err
 		return

@@ -1371,6 +1371,8 @@ func TestConsoleShortSource(t *testing.T) {
 		"https://e.com/ (inline)": "e.com (inline)",
 		"https://www.google.com/xjs/_/js/k=xjs.s.en_GB/m=UHlNBe,PkZyff,xrA8of,rPoQob,j4oDHb,VlsItc,O921Td,oSkQOe,DoXgpb/d=1": "d=1",
 		"https://www.google.com/xjs/m=UHlNBe,PkZyff,xrA8of,rPoQob,j4oDHb,VlsItc,O921Td,oSkQOe,DoXgpb,entflc":                 "m=UHlNBe,PkZyff,xrA8of,rPoQob,…",
+		"blob:https://e.com/5142d3e2-6ee5-47d5-9b2e-8b8d64658994":                                                            "blob:5142d3e2…",
+		"data:text/javascript,postMessage('data says ' + self.origin)":                                                       "data:text/javascript,postMessa…",
 	} {
 		if got := shortSource(in); got != want {
 			t.Errorf("%s: %q, want %q", in, got, want)

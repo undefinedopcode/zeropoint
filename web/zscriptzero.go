@@ -44,6 +44,10 @@ type zscript struct {
 	laying       bool
 	// lastImg is the image generation laid out (for a script's layout).
 	lastImg int
+	// workerOf is the engine a worker's own one (its runtime's, never
+	// shown) puts its console lines in, marked as workerSrc's.
+	workerOf  *Zero
+	workerSrc string
 }
 
 var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript { display: none !important; }", css.Options{}) })
