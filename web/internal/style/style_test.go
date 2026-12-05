@@ -3,10 +3,12 @@ package style
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -932,5 +934,51 @@ func TestCustomsShared(t *testing.T) {
 	}
 	if !customsSame(a.Custom, a.Custom.flat()) || customsSame(a.Custom, d.Custom) {
 		t.Error("customsSame")
+	}
+}
+
+// customsDiff goes by layers: a value changed on the root differs below
+// it, but not where a layer sets that name itself; one taken away
+// (gone) is a difference too, and the answers match flattening's.
+func TestCustomsDiffLayers(t *testing.T) {
+	v := css.Tokenize
+	layer := func(p *Customs, own map[string]string, gone ...string) *Customs {
+		c := &Customs{parent: p, own: map[string][]css.Token{}}
+		for k, s := range own {
+			c.own[k] = v(s)
+		}
+		for _, k := range gone {
+			if c.gone == nil {
+				c.gone = map[string]bool{}
+			}
+			c.gone[k] = true
+		}
+		return c
+	}
+	rootA := layer(nil, map[string]string{"--x": "1", "--y": "2", "--w": "4"})
+	rootB := layer(nil, map[string]string{"--x": "1", "--y": "9", "--w": "4"})
+	keys := func(d map[string]bool) string { return strings.Join(slices.Sorted(maps.Keys(d)), ",") }
+	memo := customDiffs{}
+	for _, c := range []struct {
+		name string
+		a, b *Customs
+		want string
+	}{
+		{"root", rootA, rootB, "--y"},
+		{"child under", layer(rootA, map[string]string{"--z": "3"}), layer(rootB, map[string]string{"--z": "3"}), "--y"},
+		{"child sets it", layer(rootA, map[string]string{"--y": "5"}), layer(rootB, map[string]string{"--y": "5"}), ""},
+		{"child takes it away", layer(rootA, nil, "--y"), layer(rootB, nil, "--y"), ""},
+		{"grandchild", layer(layer(rootA, map[string]string{"--z": "3"}), map[string]string{"--q": "1"}),
+			layer(layer(rootB, map[string]string{"--z": "3"}), map[string]string{"--q": "1"}), "--y"},
+		{"one parent", layer(rootA, map[string]string{"--z": "3"}), layer(rootA, map[string]string{"--z": "4", "--w": "4"}), "--z"},
+		{"one parent, gone", layer(rootA, nil, "--x"), layer(rootA, map[string]string{"--k": "1"}), "--k,--x"},
+		{"layers differ", layer(rootA, map[string]string{"--z": "3"}), layer(rootB, map[string]string{"--z": "4"}), "--y,--z"},
+		{"nil", nil, rootA, "--w,--x,--y"},
+	} {
+		got := keys(customsDiff(c.a, c.b, memo))
+		flat := keys(customsDiff(c.a.flat(), c.b.flat(), nil))
+		if got != c.want || flat != c.want {
+			t.Errorf("%s: differ in %q (flattened %q), want %q", c.name, got, flat, c.want)
+		}
 	}
 }

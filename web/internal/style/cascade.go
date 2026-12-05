@@ -92,6 +92,7 @@ type Styler struct {
 	Track      bool
 	Changes    []Change
 	customMemo map[string]customEntry
+	customDiff customDiffs // Compute's customsDiff answers
 	filter     ancFilter
 	shared     map[shareKey][]shareItem
 	ebuf       []entry
@@ -681,8 +682,8 @@ func exported(host *dom.Node, names []string) []string {
 // inheritedSame says whether two elements' inherited values are the same
 // (what their children inherit). Custom properties are mostly the
 // parent's map, passed down: the same map is the same.
-func inheritedSame(a, b *Inherited) bool {
-	if !customsSame(a.Custom, b.Custom) {
+func inheritedSame(a, b *Inherited, memo customDiffs) bool {
+	if len(customsDiff(a.Custom, b.Custom, memo)) != 0 {
 		return false
 	}
 	// The rest by reflection, without the maps (pages with thousands of
@@ -704,6 +705,8 @@ func (st *Styler) Compute(doc *dom.Document) {
 	}
 	st.filter = ancFilter{on: true}
 	clear(st.shared)
+	st.customDiff = customDiffs{}
+	defer func() { st.customDiff = nil }()
 	st.walk(root, st.initial, nil, force)
 	st.filter.on = false
 	doc.Root.Dirty &^= dom.ChildStyleDirty
@@ -720,10 +723,10 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		c := st.computeElement(n, parent, parentEl)
 		// Unchanged custom properties keep their map: what inherits it
 		// then sees the same one (and its memo hits).
-		if old != nil && c.Custom != nil && customsSame(old.Custom, c.Custom) {
+		if old != nil && c.Custom != nil && len(customsDiff(old.Custom, c.Custom, st.customDiff)) == 0 {
 			c.Custom = old.Custom
 		}
-		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited) || old.Display != c.Display {
+		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited, st.customDiff) || old.Display != c.Display {
 			changed = true
 		}
 		if st.Track && old != nil {
