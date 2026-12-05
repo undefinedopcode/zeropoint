@@ -608,6 +608,16 @@ func gridLayout(n *Node, in input) output {
 		overflow.Right += pad.Right
 		overflow.Bottom += pad.Bottom
 	}
+	if in.run == performLayout {
+		for i, ts := range [2][]gridTrack{columns, rows} {
+			n.Tracks[i] = n.Tracks[i][:0]
+			for _, t := range ts {
+				if !t.gutter {
+					n.Tracks[i] = append(n.Tracks[i], float32(t.base))
+				}
+			}
+		}
+	}
 	return output{size: box, overflow: overflow}
 }
 

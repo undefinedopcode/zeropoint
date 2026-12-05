@@ -380,6 +380,9 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		hAvail = zl.Definite(ownH)
 	}
 	zl.ComputeExact(root, zl.Definite(w), hAvail)
+	if l.measuring == 0 && !isFlex(b) {
+		b.Tracks = root.Tracks
+	}
 	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
 	pctH := pct
 	col := isFlex(b) && strings.HasPrefix(b.Style.FlexDirection, "column")

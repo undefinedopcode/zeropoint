@@ -62,6 +62,29 @@ func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
 	return r, ok
 }
 
+// size is n's border box as laid out, its transforms left out (offsetWidth,
+// and what transform's percentages are of).
+func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
+	if o := e.envOf(n); o != e {
+		return o.size(n)
+	}
+	r, ok := e.rect(n)
+	if !ok {
+		return 0, 0, false
+	}
+	z := e.z
+	if c := style.Of(n); z.page == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline {
+		return r[2], r[3], true // measured without a layout, nothing, or round an inline's fragments
+	}
+	if z.places == nil || z.placesOf != z.page {
+		z.places, z.placesOf = z.page.Places(), z.page
+	}
+	if p, ok := z.places[n]; ok {
+		return p.W, p.H, true
+	}
+	return r[2], r[3], true
+}
+
 func (e *scriptEnv) domRect(x, y, w, h float32) *sobek.Object {
 	if c, ok := e.rectCtor.(*sobek.Object); ok {
 		if o, err := e.vm.New(c, e.vm.ToValue(x), e.vm.ToValue(y), e.vm.ToValue(w), e.vm.ToValue(h)); err == nil {
@@ -116,8 +139,8 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 			return int(f(n, r) + 0.5)
 		}, nil)
 	}
-	dim(html, "offsetWidth", func(_ *dom.Node, r [4]float32) float32 { return r[2] })
-	dim(html, "offsetHeight", func(_ *dom.Node, r [4]float32) float32 { return r[3] })
+	dim(html, "offsetWidth", func(n *dom.Node, _ [4]float32) float32 { w, _, _ := e.size(n); return w })
+	dim(html, "offsetHeight", func(n *dom.Node, _ [4]float32) float32 { _, h, _ := e.size(n); return h })
 	// offsetLeft and offsetTop are from the offsetParent's padding edge
 	// (the page's, when that's body or there's none).
 	offset := func(n *dom.Node, r [4]float32, i int) float32 {

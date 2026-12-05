@@ -568,8 +568,9 @@ func Serialize(ts []Token) string {
 }
 
 func needsSpace(a, b Token) bool {
+	// (A function's name ends with its bracket: nothing runs into it.)
 	wordy := func(k Kind) bool {
-		return k == Ident || k == Number || k == Dimension || k == Percentage || k == Function
+		return k == Ident || k == Number || k == Dimension || k == Percentage
 	}
 	return wordy(a.Kind) && (b.Kind == Ident || b.Kind == Number || b.Kind == Dimension || b.Kind == Function || b.Kind == Percentage)
 }

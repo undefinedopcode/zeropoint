@@ -54,6 +54,9 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// Tracks are a grid container's column and row sizes as laid out.
+	Tracks [2][]float32
+
 	Kind     Kind
 	Node     *dom.Node // the element or text node; nil for anonymous boxes
 	Style    *style.Style

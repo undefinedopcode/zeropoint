@@ -364,6 +364,9 @@ type Node struct {
 	unrounded Layout
 	// Layout is the result of the last Compute, rounded to whole cells.
 	Layout Layout
+	// Tracks are a grid container's column and row sizes, from the last
+	// time it was laid out (not just measured).
+	Tracks [2][]float32
 
 	measures map[cacheKey]output
 	perform  *cacheEntry

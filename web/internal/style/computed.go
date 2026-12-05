@@ -7,7 +7,12 @@ import (
 
 // Value is a property's computed value as getComputedStyle gives it (in
 // Chrome's form); false for a property it doesn't give.
-func Value(s *Style, p string) (string, bool) {
+func Value(s *Style, p string) (string, bool) { return ValueIn(s, p, 0, 0, false) }
+
+// ValueIn is Value for an element laid out with a border box w by h
+// (sized): what's relative to it (transform, transform-origin) is then
+// in px.
+func ValueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	side := func(name string) int {
 		for i, n := range []string{"top", "right", "bottom", "left"} {
 			if strings.Contains(name, n) {
@@ -102,14 +107,20 @@ func Value(s *Style, p string) (string, bool) {
 		return strconv.FormatFloat(float64(s.Opacity), 'f', -1, 32), true
 	case "border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
 		return px(s.Border[side(p)].Width), true
-	case "border-top-style", "border-left-style":
-		return s.Border[side(p)].Style, true
-	case "border-top-color", "border-left-color":
+	case "border-top-style", "border-right-style", "border-bottom-style", "border-left-style":
+		return orInitial(s.Border[side(p)].Style, p), true
+	case "border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
 		return s.Border[side(p)].Color.String(), true
 	case "margin-top", "margin-right", "margin-bottom", "margin-left":
-		return fixed(s.Margin[side(p)])
+		if v, ok := fixed(s.Margin[side(p)]); ok {
+			return v, true
+		}
+		return s.Margin[side(p)].String(), true
 	case "padding-top", "padding-right", "padding-bottom", "padding-left":
-		return fixed(s.Padding[side(p)])
+		if v, ok := fixed(s.Padding[side(p)]); ok {
+			return v, true
+		}
+		return s.Padding[side(p)].String(), true
 	case "flex-direction":
 		return s.FlexDirection, true
 	case "flex-grow":
@@ -140,7 +151,7 @@ func Value(s *Style, p string) (string, bool) {
 	case "cursor":
 		return s.Cursor, true
 	}
-	return "", false
+	return more(s, p, w, h, sized)
 }
 
 func px(f float32) string { return strconv.FormatFloat(float64(f), 'f', -1, 32) + "px" }

@@ -1495,9 +1495,6 @@ func (cs *computedStyle) value(prop string) string {
 		v, _ := c.Custom.Get(prop)
 		return strings.TrimSpace(css.Serialize(v))
 	}
-	if v, ok := style.Value(c.Style, prop); ok {
-		return v
-	}
 	switch prop {
 	case "width", "height":
 		if r, ok := cs.e.rect(cs.n); ok {
@@ -1507,11 +1504,108 @@ func (cs *computedStyle) value(prop string) string {
 			return px32(r[3])
 		}
 		return "auto"
-	case "border-right-style", "border-bottom-style":
-		v, _ := style.Value(c.Style, "border-top-style")
+	case "transform", "transform-origin":
+		// Percentages are of the border box.
+		w, h, ok := cs.e.size(cs.n)
+		v, _ := style.ValueIn(c.Style, prop, w, h, ok)
 		return v
+	case "grid-template-columns", "grid-template-rows":
+		// A grid's are its tracks as laid out, in px.
+		if c.Display.Kind == style.DisplayGrid || c.Display.Kind == style.DisplayInlineGrid {
+			cs.e.rect(cs.n) // laid out
+			if z := cs.e.envOf(cs.n).z; z.page != nil {
+				if b := z.page.BoxOf(cs.n); b != nil {
+					ts := b.Tracks[0]
+					if prop == "grid-template-rows" {
+						ts = b.Tracks[1]
+					}
+					if len(ts) > 0 {
+						out := make([]string, len(ts))
+						for i, t := range ts {
+							out[i] = px32(t)
+						}
+						return strings.Join(out, " ")
+					}
+				}
+			}
+		}
+	case "min-width", "min-height":
+		// auto is 0 but for flex and grid items.
+		if v, _ := style.Value(c.Style, prop); v != "auto" || flexOrGridItem(cs.n) {
+			return v
+		}
+		return "0px"
+	case "margin-top", "margin-right", "margin-bottom", "margin-left",
+		"padding-top", "padding-right", "padding-bottom", "padding-left":
+		// A percentage is of the containing block's width: in px.
+		v, _ := style.Value(c.Style, prop)
+		if strings.HasSuffix(v, "%") || strings.HasPrefix(v, "calc(") {
+			if cw, ok := cs.cbWidth(); ok {
+				l := c.Margin
+				if strings.HasPrefix(prop, "padding") {
+					l = c.Padding
+				}
+				i := map[byte]int{'t': 0, 'r': 1, 'b': 2, 'l': 3}[prop[strings.IndexByte(prop, '-')+1]]
+				return px32(l[i].Resolve(cw))
+			}
+		}
+		return v
+	case "margin", "padding":
+		var vs [4]string
+		for i, side := range [4]string{"top", "right", "bottom", "left"} {
+			vs[i] = cs.value(prop + "-" + side)
+		}
+		return sides4(vs[0], vs[1], vs[2], vs[3])
 	}
-	return ""
+	v, _ := style.Value(c.Style, prop)
+	return v
+}
+
+// sides4 is four sides' values as a shorthand gives them.
+func sides4(t, r, b, l string) string {
+	switch {
+	case l != r:
+		return t + " " + r + " " + b + " " + l
+	case b != t:
+		return t + " " + r + " " + b
+	case r != t:
+		return t + " " + r
+	}
+	return t
+}
+
+// flexOrGridItem says whether n's box is a flex or grid container's item.
+func flexOrGridItem(n *dom.Node) bool {
+	p := dom.FlatParentElement(n)
+	if p == nil {
+		return false
+	}
+	c := style.Of(p)
+	if c == nil {
+		return false
+	}
+	switch c.Display.Kind {
+	case style.DisplayFlex, style.DisplayInlineFlex, style.DisplayGrid, style.DisplayInlineGrid:
+		return true
+	}
+	return false
+}
+
+// cbWidth is the width of the box n's percentages of width are of: its
+// parent's content box (its containing block, for what's in flow).
+func (cs *computedStyle) cbWidth() (float32, bool) {
+	p := dom.FlatParentElement(cs.n)
+	if p == nil {
+		return 0, false
+	}
+	w, _, ok := cs.e.size(p)
+	c := style.Of(p)
+	if !ok || c == nil {
+		return 0, false
+	}
+	b := c.Border[1].Width + c.Border[3].Width
+	pad := c.Padding[1].Resolve(0) + c.Padding[3].Resolve(0)
+	return max(0, w-b-pad), true
 }
 
 func px32(f float32) string { return strconv.FormatFloat(float64(f), 'f', -1, 32) + "px" }
@@ -1522,16 +1616,39 @@ func (cs *computedStyle) Get(k string) sobek.Value {
 	case "getPropertyValue":
 		return vm.ToValue(func(p string) string { return cs.value(cssName(p)) })
 	case "length":
-		return vm.ToValue(0)
+		return vm.ToValue(len(style.ComputedNames()))
+	case "item":
+		return vm.ToValue(func(i int) string {
+			if ns := style.ComputedNames(); i >= 0 && i < len(ns) {
+				return ns[i]
+			}
+			return ""
+		})
+	case "getPropertyPriority":
+		return vm.ToValue(func(string) string { return "" })
 	case "cssText":
 		return vm.ToValue("")
+	}
+	if i, err := strconv.Atoi(k); err == nil {
+		if ns := style.ComputedNames(); i >= 0 && i < len(ns) {
+			return vm.ToValue(ns[i])
+		}
+		return sobek.Undefined()
 	}
 	return vm.ToValue(cs.value(propName(k)))
 }
 func (cs *computedStyle) Set(string, sobek.Value) bool { return false }
 func (cs *computedStyle) Has(string) bool              { return true }
 func (cs *computedStyle) Delete(string) bool           { return false }
-func (cs *computedStyle) Keys() []string               { return nil }
+
+// Keys are its indices, as a CSSStyleDeclaration's own properties are.
+func (cs *computedStyle) Keys() []string {
+	ks := make([]string, len(style.ComputedNames()))
+	for i := range ks {
+		ks[i] = strconv.Itoa(i)
+	}
+	return ks
+}
 
 // offsetParent is n's offsetParent: the nearest positioned ancestor, or
 // table cell or table when n's not positioned, or body; nil for a fixed

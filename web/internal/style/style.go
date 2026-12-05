@@ -195,8 +195,13 @@ type Reset struct {
 	Resize            string
 	ContentVisibility string
 	ContainerType     string
+	Contain           string
 	ScrollBehavior    string
 	WillChange        bool
+	WillChangeText    string // what it says, for getComputedStyle
+	// TransformOwn is how many of Transforms are transform's own (the
+	// last ones: translate, rotate and scale's come first).
+	TransformOwn int
 }
 
 // Font is the font properties.

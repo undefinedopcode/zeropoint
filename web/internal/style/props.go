@@ -1144,11 +1144,22 @@ func init() {
 	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
 	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
 	anyKw("container-type", "normal", func(s *Style) *string { return &s.ContainerType })
+	// contain: kept as said (getComputedStyle); nothing goes by it yet.
+	reg("contain", false, "none", func(c *computer, v []css.Token) bool {
+		for _, w := range words(css.TrimWS(v)) {
+			if len(w) != 1 || w[0].Kind != css.Ident {
+				return false
+			}
+		}
+		c.s.Contain = strings.ToLower(strings.TrimSpace(css.Serialize(css.TrimWS(v))))
+		return true
+	}, field(func(s *Style) *string { return &s.Contain }))
 	anyKw("scroll-behavior", "auto", func(s *Style) *string { return &s.ScrollBehavior })
 	reg("will-change", false, "auto", func(c *computer, v []css.Token) bool {
 		c.s.WillChange = kw(v) != "auto"
+		c.s.WillChangeText = strings.ToLower(css.Serialize(css.TrimWS(v)))
 		return true
-	}, field(func(s *Style) *bool { return &s.WillChange }))
+	}, func(dst, src *Style) { dst.WillChange, dst.WillChangeText = src.WillChange, src.WillChangeText })
 }
 
 var bgInitial = map[string]string{

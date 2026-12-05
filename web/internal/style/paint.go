@@ -575,22 +575,22 @@ func (c *computer) clipInset(v []css.Token) *ClipInset {
 // paintValues parses the painting effects kept as tokens.
 func (c *computer) paintValues() {
 	s := c.s
-	s.Transforms = c.transforms(s.Transform)
-	// translate, rotate and scale come before transform.
+	own := c.transforms(s.Transform)
+	s.TransformOwn = len(own)
+	// translate, rotate and scale come before transform, in that order.
+	var pre []TransformFn
 	if len(s.Translate) > 0 && kw(s.Translate) != "none" {
-		if f := c.transforms(append(css.Tokenize("translate("), append(commas(s.Translate), css.Token{Kind: css.RParen})...)); f != nil {
-			s.Transforms = append(f, s.Transforms...)
-		}
+		pre = append(pre, c.transforms(append(css.Tokenize("translate("), append(commas(s.Translate), css.Token{Kind: css.RParen})...))...)
 	}
 	if len(s.Rotate) > 0 && kw(s.Rotate) != "none" {
-		if f := c.transforms(append(css.Tokenize("rotate("), append(s.Rotate, css.Token{Kind: css.RParen})...)); f != nil {
-			s.Transforms = append(f, s.Transforms...)
-		}
+		pre = append(pre, c.transforms(append(css.Tokenize("rotate("), append(s.Rotate, css.Token{Kind: css.RParen})...))...)
 	}
 	if len(s.Scale) > 0 && kw(s.Scale) != "none" {
-		if f := c.transforms(append(css.Tokenize("scale("), append(commas(s.Scale), css.Token{Kind: css.RParen})...)); f != nil {
-			s.Transforms = append(f, s.Transforms...)
-		}
+		pre = append(pre, c.transforms(append(css.Tokenize("scale("), append(commas(s.Scale), css.Token{Kind: css.RParen})...))...)
+	}
+	s.Transforms = own
+	if pre != nil {
+		s.Transforms = append(pre, own...)
 	}
 	s.Filters = c.filters(s.Filter)
 	s.ClipInset = nil
