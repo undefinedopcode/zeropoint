@@ -350,6 +350,13 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	full := l.measuring == 0 && l.big(c)
 	if !full {
 		l.measuring++
+		// Laid out to measure, its lines are without their text: what it,
+		// and what it's in, were laid out in full at is gone (kept, they'd
+		// be shown so: an outer grid sizing its columns measures what's
+		// deep in an item laid out in full already).
+		for a := c; a != nil; a = a.Parent {
+			a.fullAt = nil
+		}
 	}
 	l.block(c, cw, ch, true, nil, 0, 0)
 	if !full {
