@@ -347,6 +347,7 @@ func (e *scriptEnv) setupNet() {
 	e.setupWorkers(host)
 	e.setupRealms(host)
 	e.setupBlobs(host)
+	e.setupSockets(host)
 	e.hostObj = host
 	vm.GlobalObject().Set("__host", host)
 }

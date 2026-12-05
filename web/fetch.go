@@ -60,6 +60,11 @@ type Request struct {
 	// User says a navigation was the user's doing (a click), as
 	// Sec-Fetch-User says.
 	User bool
+	// Upgrade asks for the connection itself (a WebSocket's handshake):
+	// over HTTP/1.1, not redirected, cached or decoded, outside the
+	// per-host limit, and with no time limit once it's open. A 101
+	// answer's Body is the connection, an io.ReadWriteCloser.
+	Upgrade bool
 }
 
 // Response is what a fetch got. Close its Body.
@@ -201,6 +206,9 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		req.Header.Set("User-Agent", ua)
 	}
 	browserHeaders(req.Header, r, acceptLanguage(f.languages()))
+	if r.Upgrade {
+		return f.upgrade(req, r)
+	}
 	key := r.URL.String()
 	var cached *cacheEntry
 	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" && !r.Anonymous {
@@ -281,6 +289,26 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	}
 	out.Body = &releaser{ReadCloser: readCloser{body, resp.Body}, release: release}
 	return out, nil
+}
+
+// upgrade sends a request for the connection (Request.Upgrade).
+func (f *NetFetcher) upgrade(req *http.Request, r *Request) (*Response, error) {
+	c := f.Client
+	if c == nil {
+		c = defaultClient
+	}
+	cc := *c
+	cc.Timeout = 0 // the socket lives as long as it's wanted
+	cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if f.Cookies != nil && !r.Anonymous {
+		cc.Jar = f.Cookies
+	}
+	req.Header.Del("Accept-Encoding") // a handshake has no body to encode
+	resp, err := cc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	return &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil
 }
 
 // decoded is a response's body with its Content-Encoding undone.

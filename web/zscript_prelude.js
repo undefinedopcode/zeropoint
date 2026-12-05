@@ -2855,6 +2855,92 @@
   }
   host.handlerProps(Worker.prototype, "message messageerror error");
   def(g, "Worker", Worker);
+
+  // -------------------------------------------------------- WebSocket --
+  // A WebSocket (web/zscriptsocket.go): the connection's the host's; what
+  // happens on it comes back as tasks.
+  var $$ws = host.priv("ws");
+  function utf8Length(s) { return new TextEncoder().encode(s).length; }
+  class WebSocket extends EventTarget {
+    constructor(url, protocols) {
+      super();
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'WebSocket': 1 argument required, but only 0 present.");
+      var ps = protocols === undefined ? [] : typeof protocols === "string" ? [protocols] :
+        typeof protocols === "object" && protocols !== null && typeof protocols[Symbol.iterator] === "function" ? Array.from(protocols, String) : [String(protocols)];
+      var st = { url: "", origin: "", readyState: 0, buffered: 0, protocol: "", extensions: "", binaryType: "blob", id: 0 };
+      this[$$ws] = st;
+      var self = this;
+      var r = host.wsOpen(String(url), ps, function (kind, a, b, c) {
+        switch (kind) {
+          case "open":
+            if (st.readyState !== 0) return;
+            st.readyState = 1; st.protocol = a; st.extensions = b;
+            self.dispatchEvent(new Event("open"));
+            return;
+          case "message":
+            if (st.readyState !== 1) return; // closing: what comes is dropped
+            var data = a;
+            if (typeof a !== "string" && st.binaryType === "blob") data = new g.Blob([a]);
+            self.dispatchEvent(new MessageEvent("message", { data: data, origin: st.origin }));
+            return;
+          case "sent":
+            st.buffered = Math.max(0, st.buffered - a);
+            return;
+          case "error":
+            self.dispatchEvent(new Event("error"));
+            return;
+          case "close":
+            st.readyState = 3;
+            self.dispatchEvent(new CloseEvent("close", { wasClean: !!c, code: a, reason: b }));
+            return;
+        }
+      });
+      if (r[0] !== "ok") throw new DOMException(r[1], r[0]);
+      st.url = r[1]; st.origin = r[2]; st.id = r[3];
+    }
+    get url() { return this[$$ws].url; }
+    get readyState() { return this[$$ws].readyState; }
+    get bufferedAmount() { return this[$$ws].buffered; }
+    get protocol() { return this[$$ws].protocol; }
+    get extensions() { return this[$$ws].extensions; }
+    get binaryType() { return this[$$ws].binaryType; }
+    set binaryType(v) {
+      v = String(v);
+      if (v === "blob" || v === "arraybuffer") this[$$ws].binaryType = v; // others ignored, as in Chrome
+    }
+    send(data) {
+      var st = this[$$ws];
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
+      if (st.readyState === 0) throw new DOMException("Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", "InvalidStateError");
+      var payload, n;
+      if (data instanceof ArrayBuffer) { payload = data.slice(0); n = data.byteLength; }
+      else if (ArrayBuffer.isView(data)) { payload = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength); n = data.byteLength; }
+      else if (data instanceof g.Blob) { payload = new TextEncoder().encode(data[$$text]).buffer; n = payload.byteLength; }
+      else { payload = String(data); n = utf8Length(payload); }
+      st.buffered += n; // counted even once closing (and never sent then)
+      if (st.readyState !== 1) return;
+      host.wsSend(st.id, payload);
+    }
+    close(code, reason) {
+      var st = this[$$ws];
+      if (code !== undefined) {
+        code = Number(code);
+        code = isNaN(code) ? 0 : Math.max(0, Math.min(65535, Math.round(code)));
+        if (code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException("Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. " + code + " is neither.", "InvalidAccessError");
+      }
+      reason = reason === undefined ? "" : String(reason);
+      if (utf8Length(reason) > 123) throw new DOMException("Failed to execute 'close' on 'WebSocket': The message must not be greater than 123 bytes.", "SyntaxError");
+      if (st.readyState >= 2) return;
+      st.readyState = 2;
+      host.wsClose(st.id, code === undefined ? (reason ? 1000 : 0) : code, reason);
+    }
+  }
+  ["CONNECTING", "OPEN", "CLOSING", "CLOSED"].forEach(function (k, i) {
+    Object.defineProperty(WebSocket, k, { value: i, enumerable: true });
+    Object.defineProperty(WebSocket.prototype, k, { value: i, enumerable: true });
+  });
+  host.handlerProps(WebSocket.prototype, "open message error close");
+  def(g, "WebSocket", WebSocket);
   host.workerHooks(
     function (w, data, ports) { w.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) })); },
     function (w, message, filename, lineno, colno) {

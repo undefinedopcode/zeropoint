@@ -20,7 +20,7 @@
     "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
     "ReadableStreamBYOBReader", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "Request",
     "Response", "SubtleCrypto", "TextDecoder", "TextDecoderStream", "TextEncoder", "TextEncoderStream",
-    "TransformStream", "TransformStreamDefaultController", "URL", "URLSearchParams", "Worker", "WritableStream",
+    "TransformStream", "TransformStreamDefaultController", "URL", "URLSearchParams", "WebSocket", "Worker", "WritableStream",
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",

@@ -103,7 +103,10 @@ type scriptEnv struct {
 	// fetches are the streaming fetches under way, to cancel by id.
 	fetches  map[int64]context.CancelFunc
 	fetchSeq int64
-	cancel   context.CancelFunc
+	// sockets are the WebSockets open or opening, by id.
+	sockets map[int64]*wsSocket
+	wsSeq   int64
+	cancel  context.CancelFunc
 
 	mu     sync.Mutex
 	queue  []func() // tasks, in order
