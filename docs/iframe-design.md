@@ -260,8 +260,14 @@ console evaluates in.
    appending); listeners and `on<type>` handlers of any window at a
    node run when the node's window dispatches. A `sandbox` without
    `allow-same-origin` gives an opaque origin. The iframe's `load` comes
-   after its window's. Not yet: MutationObservers and custom elements
-   across windows, and the TinyMCE demo by hand.
+   after its window's. Since (`web/zscriptrealm.go`,
+   `TestSameOriginWindowObjects`): a same-origin window's own globals
+   and objects through its window proxy (`frame.contentWindow.JSON`,
+   its functions called, its variables set), each object of another
+   runtime a Proxy here whose traps act in its own runtime, values
+   carried across each way, identity kept, the origin checked on each
+   access. Not yet: MutationObservers and custom elements across
+   windows, and the TinyMCE demo by hand.
 4. **Later.** Same-origin script access, `loading=lazy` tuning,
    devtools frame picker.
 

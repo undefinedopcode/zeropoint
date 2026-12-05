@@ -191,6 +191,8 @@ type scriptEnv struct {
 	inUncaught                                     bool
 	langGlobals                                    []string
 	hostObj                                        *sobek.Object
+	// links are its proxies of other windows' objects (zscriptrealm.go).
+	links realmLinks
 	// taskLimit and runLimit are how long a task, and a script's top
 	// level, may run (a worker's are longer: it holds nothing up).
 	taskLimit, runLimit time.Duration

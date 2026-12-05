@@ -345,6 +345,7 @@ func (e *scriptEnv) setupNet() {
 		return sobek.Undefined()
 	})
 	e.setupWorkers(host)
+	e.setupRealms(host)
 	e.setupBlobs(host)
 	e.hostObj = host
 	vm.GlobalObject().Set("__host", host)

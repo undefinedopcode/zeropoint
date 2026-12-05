@@ -2916,24 +2916,31 @@
       document: { get: function () { return host.winDoc(h); }, configurable: true },
       frameElement: { get: function () { return host.winFrameElement(h); }, configurable: true }
     });
+    // A same-origin window's own globals are reached through it too
+    // (host.winGet and the rest: the engine carries what goes across).
+    function blocked() { return new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError"); }
     p = new Proxy(t, {
       get: function (t, k) {
+        if (typeof k === "string" && /^(0|[1-9]\d*)$/.test(k)) { var hs = host.winFrames(h); return +k < hs.length ? winProxy(hs[+k]) : undefined; }
+        if (k in t) return t[k];
+        if (host.winHas(h, k)) return host.winGet(h, k);
         if (k === Symbol.toStringTag) return "Window";
         if (typeof k !== "string") return undefined;
-        if (/^(0|[1-9]\d*)$/.test(k)) { var hs = host.winFrames(h); return +k < hs.length ? winProxy(hs[+k]) : undefined; }
-        if (k in t) return t[k];
         var n = host.winNamed(h, k);
         return n ? winProxy(n) : undefined;
       },
       set: function (t, k, v) {
         if (k === "location") { host.winNavigate(h, String(v), false); return true; }
-        throw new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError");
+        if (host.winSet(h, k, v)) return true;
+        throw blocked();
       },
-      has: function (t, k) { return k in t; },
-      defineProperty: function () { throw new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError"); },
+      has: function (t, k) { return k in t || host.winHas(h, k); },
+      defineProperty: function (t, k, d) { if (host.winDefine(h, k, d)) return true; throw blocked(); },
+      deleteProperty: function (t, k) { return host.winDelete(h, k); },
       getPrototypeOf: function () { return null; }
     });
     winProxies.set(h, p);
+    host.winProxyMade(p, h);
     return p;
   }
   host.winProxyHook(winProxy);

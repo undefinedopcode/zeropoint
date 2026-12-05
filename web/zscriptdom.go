@@ -414,6 +414,7 @@ func (e *scriptEnv) constant(proto *sobek.Object, name string, v int) {
 // interfaces, the timers, console, storage and the network.
 func (e *scriptEnv) setup() {
 	vm := e.vm
+	e.captureReflect()
 	builtins, _ := vm.RunString(`Object.getOwnPropertyNames(globalThis)`) // the language's own
 	_ = vm.ExportTo(builtins, &e.langGlobals)
 	target := e.ctor("EventTarget", nil)
