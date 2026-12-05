@@ -666,10 +666,12 @@ func leafLayout(n *Node, in input) output {
 		a = a.set(in.known[i]).set(size[i])
 		avail[i] = a.mapDefinite(func(v f32) f32 { return mClamp(v, minSize[i], maxSize[i]) - inset[i] })
 	}
-	known := [2]f32{none, none}
-	if in.run == computeSize {
-		known = in.known
-	}
+	// What's known is told the measure when laying out as when sizing: a
+	// leaf whose width is set (a grid item stretched across its area) and
+	// whose height isn't (aligned to its start) is measured at that width,
+	// not at its preferred one (nothing, for content that's all percentage
+	// padding: an image's aspect-ratio box).
+	known := in.known
 	var measured [2]f32
 	switch {
 	case in.need == 1 && n.MeasureWidth != nil && in.run == computeSize:

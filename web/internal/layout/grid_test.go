@@ -33,3 +33,20 @@ func TestGridAutoFlowAndAlignment(t *testing.T) {
 <div id="a" style="width:10px;height:10px"></div><div id="b" style="grid-column:span 3;width:10px;height:10px"></div><div id="c" style="width:10px;height:10px"></div></div>`, 800,
 		[]box{{"a", 45, 10, 10, 10}, {"b", 145, 30, 10, 10}, {"c", 45, 50, 10, 10}})
 }
+
+// A grid item aligned to its start (not stretched down its area) whose
+// height is all percentage padding (an image's aspect-ratio box) is as
+// tall as that padding at its width, as Chrome has it: it was measured
+// at its preferred width, nothing, and so had no height (a news site's
+// thumbnails showed their top pixel).
+func TestGridStartItemPercentPadding(t *testing.T) {
+	p, doc := lay(t, page+`<div style="display:grid;width:320px"><div id=a style="align-self:flex-start;overflow:hidden"><div style="height:0;padding-bottom:75%"></div></div></div>
+<div style="display:grid;width:320px"><div id=b style="align-self:start"><div style="min-height:1px"><div style="height:0;padding-bottom:75%"></div></div></div></div>
+<div style="display:grid;width:320px"><div id=c style="align-self:start"><div style="padding-top:10%"></div></div></div>
+<div style="display:grid;grid-template-areas:'image' 'hat';width:320px"><div id=d style="grid-area:image;align-self:flex-start;overflow:hidden;margin-bottom:16px"><a href=#><div style="position:relative;overflow:hidden"><div style="height:0;padding-bottom:75%"></div></div></a></div><div style="grid-area:hat;height:10px"></div></div>`, 800)
+	for id, want := range map[string]float32{"a": 240, "b": 240, "c": 32, "d": 240} {
+		if r := rect(t, p, doc, id); !near(r[3], want) || !near(r[2], 320) {
+			t.Errorf("#%s is %vx%v, want 320x%v", id, r[2], r[3], want)
+		}
+	}
+}
