@@ -75,7 +75,7 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		z.hovered(old, n)
 	}
 	c := zp.CursorDefault
-	if n != nil {
+	if n != nil && !z.barHot.on { // a scrollbar's the arrow
 		c = cursorOf(style.Of(n), b)
 	}
 	z.mu.Lock()

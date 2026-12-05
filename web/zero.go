@@ -87,6 +87,8 @@ type Zero struct {
 	readOK      bool
 	scrolls     map[*dom.Node][2]float32 // the page's scroll containers'
 	px, py      float32                  // the pointer, in the view
+	bar         *barHold                 // the scrollbar the pointer holds
+	barHot      barHot                   // the one it's on
 	hover       string
 	pressed     string
 	hoverEl     *dom.Node // under the pointer (:hover)
@@ -537,6 +539,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.startFonts(d)
 	}
 	z.page.Scroll = z.scrolls
+	if z.barHot.on {
+		z.page.HotBar = z.barHot.node
+	}
 	z.form.controlModes(z.page)
 	z.form.gen++
 	z.sel.dragging = false
@@ -597,7 +602,11 @@ func (z *Zero) Paint(p *zp.Painter) {
 		w := z.laidW
 		th := max(24, h*h/z.page.Height)
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
-		p.Box(w-6, ty+2, 4, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, 0.35), Radius: [4]float32{2, 2, 2, 2}})
+		bw, a := float32(4), float32(0.35)
+		if z.barHot.on && z.barHot.node == nil {
+			bw, a = 8, 0.5 // the pointer's on it
+		}
+		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, a), Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
 	if z.host == nil {
 		z.paintStatus(p)
@@ -634,6 +643,9 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 	z.px, z.py = e.X, e.Y
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
+	}
+	if z.barPointer(e) {
+		return
 	}
 	if z.framePointer(e) {
 		return

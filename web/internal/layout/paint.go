@@ -52,6 +52,10 @@ type hitState struct {
 	// texts asks for the text fragments near the point, in frags.
 	texts bool
 	frags []hitFrag
+	// bars asks for the scrollbar at the point, in bar (none, if what's
+	// painted after it is there).
+	bars bool
+	bar  *Bar
 }
 
 // Canvas is the colour behind everything: the root's background, or the
@@ -143,6 +147,32 @@ func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
 	return pt.hit.node, pt.hit.box
 }
 
+// BarGrab is how far in from a scrolled view's right edge a press takes
+// its scrollbar.
+const BarGrab = 10
+
+// Bar is a scrolled box's scrollbar (down), where it is in the view.
+type Bar struct {
+	Node           *dom.Node
+	Y, H           float32 // the track
+	ThumbY, ThumbH float32
+	Range, Offset  float32 // how far it scrolls, and has
+}
+
+// BarAt is the scrollbar of a scrolled box at (x, y) in the view, with
+// the page scrolled down by sy, if there's one there on top.
+func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
+	if pg.Root == nil {
+		return Bar{}, false
+	}
+	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, bars: true}}
+	pt.stacking(pg.Root)
+	if pt.hit.bar == nil {
+		return Bar{}, false
+	}
+	return *pt.hit.bar, true
+}
+
 func zc(c style.Color) zp.Color { return zp.Color(c) }
 
 // visible says whether a rectangle in the document is in the view.
@@ -170,6 +200,7 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 		return
 	}
 	pt.hit.node, pt.hit.box = n, b
+	pt.hit.bar = nil
 }
 
 // clipTo clips what follows to b's padding box (its corners rounded as
@@ -507,9 +538,10 @@ func (pt *painter) own(b *Box) {
 	}
 }
 
-// scrollbar shows where a scrolled box's view is in what's in it.
+// scrollbar shows where a scrolled box's view is in what's in it; in a
+// hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
-	if pt.hit != nil || !pt.clips(b) || b.Style.Hidden() {
+	if pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.clips(b) || b.Style.Hidden() {
 		return
 	}
 	s := b.Style
@@ -524,7 +556,21 @@ func (pt *painter) scrollbar(b *Box) {
 	_, oy := pt.pg.scrollOf(b)
 	th := max(16, h*h/(h+my))
 	ty := (h - th) * oy / my
-	pt.p.Box(x+w-6+pt.dx, y+ty+2+pt.dy, 4, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, 0.35), Radius: [4]float32{2, 2, 2, 2}})
+	if pt.hit != nil {
+		r := vrect{x + w - BarGrab + pt.dx, y + pt.dy, BarGrab, h}
+		if n := len(pt.hclips); n > 0 {
+			r = r.and(pt.hclips[n-1])
+		}
+		if r.has(pt.hit.x, pt.hit.y) {
+			pt.hit.bar = &Bar{Node: b.Node, Y: y + pt.dy, H: h, ThumbY: y + pt.dy + ty, ThumbH: th, Range: my, Offset: oy}
+		}
+		return
+	}
+	bw, a := float32(4), float32(0.35)
+	if b.Node == pt.pg.HotBar {
+		bw, a = 8, 0.5
+	}
+	pt.p.Box(x+w-2-bw+pt.dx, y+ty+2+pt.dy, bw, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, a), Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 }
 
 // sticky is how far a stuck box is moved now: kept inside its

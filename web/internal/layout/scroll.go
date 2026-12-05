@@ -109,3 +109,19 @@ func (pg *Page) ScrollBy(b *Box, dx, dy float32) bool {
 	}
 	return false
 }
+
+// SetScrollY scrolls an element's box down to y (0 at least; its range
+// keeps it from going further when it's used), and reports whether it
+// moved.
+func (pg *Page) SetScrollY(n *dom.Node, y float32) bool {
+	if pg.Scroll == nil {
+		pg.Scroll = map[*dom.Node][2]float32{}
+	}
+	o := pg.Scroll[n]
+	y = max(0, y)
+	if y == o[1] {
+		return false
+	}
+	pg.Scroll[n] = [2]float32{o[0], y}
+	return true
+}

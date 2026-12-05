@@ -46,6 +46,9 @@ type Page struct {
 	// Scroll are the scroll containers' offsets, by element: the
 	// engine's, kept across layouts.
 	Scroll map[*dom.Node][2]float32
+	// HotBar is the element whose scrollbar the pointer's on, or holds:
+	// it's painted wider.
+	HotBar *dom.Node
 
 	ranges map[*Box][2]float32
 	boxes  map[*dom.Node]*Box // by element (BoxOf)

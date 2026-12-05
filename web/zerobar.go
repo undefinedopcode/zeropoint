@@ -1,0 +1,150 @@
+package web
+
+import (
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+)
+
+// Scrollbars: the page's own and scrolled boxes' can be dragged by their
+// thumbs, and a press on a track pages toward it; the one the pointer's
+// on (or holds) is drawn wider. A press on one is the scrollbar's: the
+// page sees nothing of it, as with a browser's own scrollbars.
+
+const barPage = 0.875 // how much of the view a press on a track pages by
+
+// barHold is a scrollbar the pointer holds, by its thumb or its track.
+type barHold struct {
+	node   *dom.Node // nil: the page's own
+	grab   float32   // where on the thumb it was taken, from its top
+	top    float32   // the track's top, in the view
+	span   float32   // how far the thumb moves along it
+	rng    float32   // how far it scrolls
+	paging bool      // pressed on the track: dragging doesn't move it
+}
+
+// barHot is the scrollbar the pointer's on (or holds), drawn wider.
+type barHot struct {
+	on   bool
+	node *dom.Node // nil: the page's own
+}
+
+// pageBar is the page's own scrollbar, if it has one, in the view.
+func (z *Zero) pageBar() (layout.Bar, bool) {
+	h := z.laidH
+	if z.page == nil || h <= 0 || z.page.Height <= h {
+		return layout.Bar{}, false
+	}
+	th := max(24, h*h/z.page.Height)
+	rng := z.page.Height - h
+	return layout.Bar{H: h, ThumbY: (h - th) * z.scrollY / rng, ThumbH: th, Range: rng, Offset: z.scrollY}, true
+}
+
+// barAt is the scrollbar at (x, y) in the view, if there's one there:
+// the page's, or a scrolled box's.
+func (z *Zero) barAt(x, y float32) (layout.Bar, bool) {
+	if z.page == nil {
+		return layout.Bar{}, false
+	}
+	if b, ok := z.pageBar(); ok && x >= z.laidW-layout.BarGrab && x <= z.laidW && y >= 0 && y <= b.H {
+		return b, true
+	}
+	return z.page.BarAt(x, y, z.scrollY)
+}
+
+// barPointer gives the pointer to a scrollbar if it's on one (or holds
+// one), and reports whether it took it.
+func (z *Zero) barPointer(e zp.WebPointer) bool {
+	if h := z.bar; h != nil {
+		switch e.Action {
+		case zp.WebMove:
+			if !h.paging && h.span > 0 {
+				ty := max(0, min(e.Y-h.grab-h.top, h.span))
+				z.barScroll(h.node, ty/h.span*h.rng, h.rng)
+			}
+		case zp.WebRelease:
+			z.bar = nil
+			z.barHover(e.X, e.Y)
+		}
+		return true // a held scrollbar has the pointer
+	}
+	switch e.Action {
+	case zp.WebMove:
+		if !e.Held {
+			z.barHover(e.X, e.Y)
+		}
+	case zp.WebLeave:
+		z.setBarHot(barHot{})
+	case zp.WebPress:
+		if e.Button != zp.ButtonLeft {
+			return false
+		}
+		b, ok := z.barAt(e.X, e.Y)
+		if !ok {
+			return false
+		}
+		h := &barHold{node: b.Node, top: b.Y, span: b.H - b.ThumbH, rng: b.Range}
+		switch {
+		case e.Y < b.ThumbY:
+			h.paging = true
+			z.barScroll(b.Node, b.Offset-b.H*barPage, b.Range)
+		case e.Y > b.ThumbY+b.ThumbH:
+			h.paging = true
+			z.barScroll(b.Node, b.Offset+b.H*barPage, b.Range)
+		default:
+			h.grab = e.Y - b.ThumbY
+		}
+		z.bar = h
+		z.setBarHot(barHot{on: true, node: b.Node})
+		return true
+	}
+	return false
+}
+
+// barHover notes the scrollbar the pointer's on, if any.
+func (z *Zero) barHover(x, y float32) {
+	b, ok := z.barAt(x, y)
+	z.setBarHot(barHot{on: ok, node: b.Node})
+}
+
+func (z *Zero) setBarHot(h barHot) {
+	if h == z.barHot {
+		return
+	}
+	z.barHot = h
+	if z.page != nil {
+		z.page.HotBar = nil
+		if h.on {
+			z.page.HotBar = h.node
+		}
+	}
+	if h.on {
+		z.mu.Lock()
+		z.cursor = zp.CursorDefault
+		z.mu.Unlock()
+	}
+	z.redraw()
+}
+
+// barScroll scrolls the page (node nil) or a scrolled box to y, kept in
+// its range.
+func (z *Zero) barScroll(node *dom.Node, y, rng float32) {
+	y = max(0, min(y, rng))
+	if node == nil {
+		z.scrollTo(y)
+		return
+	}
+	if z.page != nil && z.page.SetScrollY(node, y) {
+		z.redraw()
+	}
+}
+
+// redraw asks for a frame.
+func (z *Zero) redraw() {
+	z.mu.Lock()
+	wake := z.wake
+	z.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
