@@ -157,7 +157,7 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 		return sobek.Undefined()
 	})
 	host.Set("blobHook", func(c sobek.FunctionCall) sobek.Value {
-		e.blobTextFn = c.Argument(0)
+		e.blobBytesFn = c.Argument(0)
 		return sobek.Undefined()
 	})
 	host.Set("winNavigate", func(c sobek.FunctionCall) sobek.Value {

@@ -1343,7 +1343,7 @@
   // (the engine's, for the page's life or until revoked).
   URL.createObjectURL = function createObjectURL(b) {
     if (!(b instanceof g.Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
-    return host.blobURL(b[$$text], b.type);
+    return host.blobURL(blobBuffer(b), b.type);
   };
   URL.revokeObjectURL = function revokeObjectURL(u) { host.blobRevoke(String(u)); };
   URL.parse = function parse(u, b) { try { return new URL(u, b); } catch (e) { return null; } };
@@ -1353,30 +1353,151 @@
   def(g, "webkitURL", URL);
 
   // ------------------------------------------------------------- Blob --
+  // A Blob holds bytes (a Uint8Array no one else has).
+  var $$bytes = host.priv("bytes");
   function Blob(parts, opts) {
+    if (!(this instanceof Blob)) throw new TypeError("Failed to construct 'Blob': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    if (parts !== undefined && parts !== null && (typeof parts !== "object" || typeof parts[Symbol.iterator] !== "function"))
+      throw new TypeError("Failed to construct 'Blob': The provided value cannot be converted to a sequence.");
     this[$$slot] = {};
-    var s = "";
-    (parts || []).forEach(function (p) {
-      if (p instanceof Blob) s += p[$$text];
-      else if (p instanceof ArrayBuffer) s += host.utf8(p);
-      else if (ArrayBuffer.isView(p)) s += host.utf8(p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength));
-      else s += String(p);
-    });
-    this[$$text] = s;
-    this[$$slot].type = (opts && opts.type) || "";
-    this[$$slot].size = new TextEncoder().encode(s).length;
+    var chunks = [], n = 0;
+    for (var p of (parts || [])) {
+      var c;
+      if (p instanceof Blob) c = p[$$bytes];
+      else if (p instanceof ArrayBuffer) c = new Uint8Array(p);
+      else if (ArrayBuffer.isView(p)) c = new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+      else c = new Uint8Array(host.encode(String(p)));
+      chunks.push(c);
+      n += c.length;
+    }
+    var all = new Uint8Array(n), at = 0;
+    chunks.forEach(function (c) { all.set(c, at); at += c.length; });
+    this[$$bytes] = all;
+    var t = opts && opts.type !== undefined ? String(opts.type) : "";
+    this[$$slot].type = /^[\x20-\x7e]*$/.test(t) ? t.toLowerCase() : "";
+    this[$$slot].size = n;
   }
-  Blob.prototype.text = function () { return Promise.resolve(this[$$text]); };
-  Blob.prototype.arrayBuffer = function () { return Promise.resolve(new TextEncoder().encode(this[$$text]).buffer); };
-  Blob.prototype.slice = function (a, b, t) { return new Blob([this[$$text].slice(a, b)], { type: t }); };
+  // blobBuffer is a copy of a Blob's bytes, as an ArrayBuffer.
+  function blobBuffer(b) { return b[$$bytes].slice().buffer; }
+  Blob.prototype.text = function text() { return Promise.resolve(new TextDecoder().decode(this[$$bytes])); };
+  Blob.prototype.arrayBuffer = function arrayBuffer() { return Promise.resolve(blobBuffer(this)); };
+  // slice is by bytes; negative positions are from the end.
+  Blob.prototype.slice = function slice(start, end, type) {
+    var n = this[$$bytes].length;
+    function at(v, d) {
+      if (v === undefined) return d;
+      v = Math.trunc(Number(v)) || 0;
+      return v < 0 ? Math.max(n + v, 0) : Math.min(v, n);
+    }
+    var a = at(start, 0), z = at(end, n);
+    var out = new Blob([], { type: type === undefined ? "" : type });
+    out[$$bytes] = this[$$bytes].slice(a, Math.max(a, z));
+    out[$$slot].size = out[$$bytes].length;
+    return out;
+  };
   slots(Blob, ["size", "type"]);
   def(g, "Blob", Blob);
-  host.blobHook(function (b) { return b[$$text]; }); // a Blob to another window
+  host.blobHook(function (b) { return blobBuffer(b); }); // a Blob to another runtime
   function File(parts, name, opts) { Blob.call(this, parts, opts); this[$$slot].name = String(name); this[$$slot].lastModified = opts && opts.lastModified !== undefined ? Number(opts.lastModified) : Date.now(); this[$$slot].webkitRelativePath = ""; }
   File.prototype = Object.create(Blob.prototype);
   slots(File, ["name", "lastModified", "webkitRelativePath"]);
   Object.defineProperty(File.prototype, "lastModifiedDate", { get: function lastModifiedDate() { return new Date(this.lastModified); }, enumerable: true, configurable: true });
   def(g, "File", File);
+
+  // ------------------------------------------------------- FileReader --
+  // readBlob is a Blob read as FileReader reads it: an ArrayBuffer, a
+  // binary string, text (decoded as said, UTF-8 by default and by a BOM)
+  // or a data: URL.
+  function readBlob(b, kind, enc) {
+    var u = b[$$bytes];
+    function binary() {
+      var out = "";
+      for (var i = 0; i < u.length; i += 8192) out += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+      return out;
+    }
+    switch (kind) {
+      case "ArrayBuffer": return blobBuffer(b);
+      case "BinaryString": return binary();
+      case "DataURL": return "data:" + (b.type || "application/octet-stream") + ";base64," + btoa(binary());
+    }
+    var label = enc === undefined ? "utf-8" : String(enc).trim().toLowerCase();
+    var bom16 = u.length >= 2 && (u[0] === 0xff && u[1] === 0xfe || u[0] === 0xfe && u[1] === 0xff);
+    if (u.length >= 3 && u[0] === 0xef && u[1] === 0xbb && u[2] === 0xbf) label = "utf-8";
+    else if (bom16) label = u[0] === 0xff ? "utf-16le" : "utf-16be";
+    if (label === "utf-16le" || label === "utf-16be" || label === "utf-16") {
+      var le = label !== "utf-16be", s = "", i = bom16 ? 2 : 0;
+      for (; i + 1 < u.length; i += 2) s += String.fromCharCode(le ? u[i] | u[i + 1] << 8 : u[i] << 8 | u[i + 1]);
+      return s;
+    }
+    if (/^(iso-8859-1|latin1|l1|windows-1252|cp1252|ascii|us-ascii|iso_8859-1)$/.test(label)) return binary();
+    return new TextDecoder().decode(u);
+  }
+  function blobArg(b, what, iface) {
+    if (!(b instanceof Blob)) throw new TypeError("Failed to execute '" + what + "' on '" + iface + "': parameter 1 is not of type 'Blob'.");
+  }
+  var $$fr = host.priv("fr"), $$progress = host.priv("progress");
+  class FileReader extends EventTarget {
+    constructor() { super(); this[$$fr] = { readyState: 0, result: null, error: null, gen: 0 }; }
+    get readyState() { return this[$$fr].readyState; }
+    get result() { return this[$$fr].result; }
+    get error() { return this[$$fr].error; }
+    readAsArrayBuffer(b) { this[$$fire]("readAsArrayBuffer", b, "ArrayBuffer"); }
+    readAsBinaryString(b) { this[$$fire]("readAsBinaryString", b, "BinaryString"); }
+    readAsText(b, enc) { this[$$fire]("readAsText", b, "Text", enc); }
+    readAsDataURL(b) { this[$$fire]("readAsDataURL", b, "DataURL"); }
+    abort() {
+      var st = this[$$fr];
+      if (st.readyState !== 1) { st.result = null; return; }
+      st.readyState = 2; st.result = null; st.gen++;
+      this[$$progress]("abort", 0, 0);
+      if (st.readyState !== 1) this[$$progress]("loadend", 0, 0);
+    }
+    // fire: a read, its events each a task (loadstart, progress, load,
+    // loadend), as browsers fire them.
+    [$$fire](what, b, kind, enc) {
+      blobArg(b, what, "FileReader");
+      var st = this[$$fr], self = this;
+      if (st.readyState === 1) throw new DOMException("Failed to execute '" + what + "' on 'FileReader': The object is already busy reading Blobs.", "InvalidStateError");
+      st.readyState = 1; st.result = null; st.error = null;
+      var gen = ++st.gen, n = b.size;
+      host.task(function () {
+        if (gen !== st.gen) return;
+        self[$$progress]("loadstart", 0, n);
+        host.task(function () {
+          if (gen !== st.gen) return;
+          var r;
+          try { r = readBlob(b, kind, enc); } catch (e) {
+            st.readyState = 2; st.error = new DOMException("A requested file or directory could not be found at the time an operation was processed.", "NotReadableError");
+            self[$$progress]("error", 0, n);
+            if (st.readyState !== 1) self[$$progress]("loadend", 0, n);
+            return;
+          }
+          self[$$progress]("progress", n, n);
+          if (gen !== st.gen) return;
+          st.readyState = 2; st.result = r;
+          self[$$progress]("load", n, n);
+          if (st.readyState !== 1) self[$$progress]("loadend", n, n);
+        });
+      });
+    }
+    [$$progress](type, loaded, total) {
+      this.dispatchEvent(new ProgressEvent(type, { lengthComputable: true, loaded: loaded, total: total }));
+    }
+  }
+  ["EMPTY", "LOADING", "DONE"].forEach(function (k, i) {
+    Object.defineProperty(FileReader, k, { value: i, enumerable: true });
+    Object.defineProperty(FileReader.prototype, k, { value: i, enumerable: true });
+  });
+  host.handlerProps(FileReader.prototype, "loadstart progress load abort error loadend");
+  def(g, "FileReader", FileReader);
+  // FileReaderSync is a worker's (zscript_worker.js puts it there).
+  class FileReaderSync {
+    readAsArrayBuffer(b) { blobArg(b, "readAsArrayBuffer", "FileReaderSync"); return readBlob(b, "ArrayBuffer"); }
+    readAsBinaryString(b) { blobArg(b, "readAsBinaryString", "FileReaderSync"); return readBlob(b, "BinaryString"); }
+    readAsText(b, enc) { blobArg(b, "readAsText", "FileReaderSync"); return readBlob(b, "Text", enc); }
+    readAsDataURL(b) { blobArg(b, "readAsDataURL", "FileReaderSync"); return readBlob(b, "DataURL"); }
+  }
+  host.FileReaderSync = FileReaderSync;
   // FileList: a file input's files. The user can't choose files for a
   // page yet, so it's always empty; other inputs have none (null).
   function FileList() { throw new TypeError("Illegal constructor"); }
@@ -1419,12 +1540,12 @@
     }
   }
   FormData.prototype = {
-    append: function (k, v) { this[$$list].push([String(k), v instanceof Blob ? v : String(v)]); },
+    append: function (k, v, name) { this[$$list].push([String(k), formValue(v, name)]); },
     delete: URLSearchParams.prototype.delete,
     get: URLSearchParams.prototype.get,
     getAll: URLSearchParams.prototype.getAll,
     has: URLSearchParams.prototype.has,
-    set: function (k, v) { URLSearchParams.prototype.set.call(this, k, v instanceof Blob ? v : String(v)); },
+    set: function (k, v, name) { URLSearchParams.prototype.set.call(this, k, formValue(v, name)); },
     [$$changed]: function () {},
     forEach: URLSearchParams.prototype.forEach,
     keys: URLSearchParams.prototype.keys,
@@ -1432,6 +1553,13 @@
     entries: URLSearchParams.prototype.entries
   };
   FormData.prototype[Symbol.iterator] = FormData.prototype.entries;
+  // formValue is an entry's value: a string, or a File (a Blob that isn't
+  // one becomes one, named "blob" or as given).
+  function formValue(v, name) {
+    if (!(v instanceof Blob)) return String(v);
+    if (v instanceof File && name === undefined) return v;
+    return new File([v], name === undefined ? (v instanceof File ? v.name : "blob") : String(name), { type: v.type, lastModified: v instanceof File ? v.lastModified : undefined });
+  }
   def(g, "FormData", FormData);
 
   // A body as the host takes it, and the content type it implies.
@@ -1440,18 +1568,20 @@
     if (typeof b === "string") return { body: b, type: "text/plain;charset=UTF-8" };
     if (b instanceof URLSearchParams) return { body: b.toString(), type: "application/x-www-form-urlencoded;charset=UTF-8" };
     if (b instanceof FormData) {
+      // multipart/form-data, files' bytes as they are.
       var bd = "----zeropoint" + Math.random().toString(36).slice(2);
-      var s = "";
+      var esc = function (x) { return String(x).replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A"); };
+      var parts = [];
       b[$$list].forEach(function (p) {
-        s += "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + p[0].replace(/"/g, "%22") + "\"";
+        var head = "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + esc(p[0]) + "\"";
         if (p[1] instanceof Blob) {
-          s += "; filename=\"" + (p[1].name || "blob") + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n" + p[1][$$text] + "\r\n";
-        } else s += "\r\n\r\n" + p[1] + "\r\n";
+          parts.push(head + "; filename=\"" + esc(p[1].name || "blob") + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n", p[1], "\r\n");
+        } else parts.push(head + "\r\n\r\n" + String(p[1]).replace(/\r?\n|\r/g, "\r\n") + "\r\n");
       });
-      s += "--" + bd + "--\r\n";
-      return { body: s, type: "multipart/form-data; boundary=" + bd };
+      parts.push("--" + bd + "--\r\n");
+      return { body: blobBuffer(new Blob(parts)), type: "multipart/form-data; boundary=" + bd };
     }
-    if (b instanceof Blob) return { body: b[$$text], type: b.type || null };
+    if (b instanceof Blob) return { body: blobBuffer(b), type: b.type || null };
     if (b instanceof ArrayBuffer) return { body: b, type: null };
     if (ArrayBuffer.isView(b)) return { body: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), type: null };
     return { body: String(b), type: "text/plain;charset=UTF-8" };
@@ -2175,7 +2305,7 @@
     Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
     def(g, C.name, C);
   });
-  Blob.prototype.stream = function stream() { return bytesStream(new TextEncoder().encode(this[$$text]).buffer); };
+  Blob.prototype.stream = function stream() { return bytesStream(blobBuffer(this)); };
 
   // -------------------------------------------------- Request, Response --
   function Request(input, init) {
@@ -2271,7 +2401,7 @@
     arrayBuffer: function () { return this[$$take](); },
     text: function () { return this[$$take]().then(function (b) { return host.utf8(b); }); },
     json: function () { return this.text().then(JSON.parse); },
-    blob: function () { var t = this.headers.get("content-type") || ""; return this.text().then(function (s) { return new Blob([s], { type: t }); }); },
+    blob: function () { var t = this.headers.get("content-type") || ""; return this[$$take]().then(function (b) { return new Blob([b], { type: t }); }); },
     formData: function () { return this.text().then(function (s) { var f = new FormData(); new URLSearchParams(s).forEach(function (v, k) { f.append(k, v); }); return f; }); },
     clone: function () {
       if (this.bodyUsed || this[$$stream] && this[$$stream].locked) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
@@ -2323,11 +2453,11 @@
     var req;
     try { req = new Request(input, init); } catch (e) { return Promise.reject(e); }
     // The body to send: what it is, or all its stream gives.
-    var sending = req[$$stream] ? readAll(req[$$stream]) : Promise.resolve(bodyOf(req[$$body]).body);
+    // (The Request made it, and its content type, once: a form's boundary
+    // is in both.)
+    var sending = req[$$stream] ? readAll(req[$$stream]) : Promise.resolve(req[$$buf] || "");
     return sending.then(function (body) { return new Promise(function (resolve, reject) {
       if (req.signal && req.signal.aborted) { reject(req.signal.reason === undefined ? abortError() : req.signal.reason); return; }
-      var b = bodyOf(req[$$body]);
-      if (b.type && !req.headers.has("content-type")) req.headers.set("content-type", b.type);
       // It resolves with the headers; the body's stream fills as the
       // network gives it.
       var state = "waiting", ctrl = null, id;
@@ -2523,7 +2653,7 @@
         switch (self.responseType) {
           case "arraybuffer": self[$$slot].response = buf; break;
           case "json": try { self[$$slot].response = JSON.parse(text); } catch (e) { self[$$slot].response = null; } break;
-          case "blob": self[$$slot].response = new Blob([text], { type: self.getResponseHeader("content-type") || "" }); break;
+          case "blob": self[$$slot].response = new Blob([buf || new ArrayBuffer(0)], { type: self.getResponseHeader("content-type") || "" }); break;
           case "document": self[$$slot].response = null; break;
         }
         self[$$state](4);
@@ -2915,7 +3045,7 @@
       var payload, n;
       if (data instanceof ArrayBuffer) { payload = data.slice(0); n = data.byteLength; }
       else if (ArrayBuffer.isView(data)) { payload = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength); n = data.byteLength; }
-      else if (data instanceof g.Blob) { payload = new TextEncoder().encode(data[$$text]).buffer; n = payload.byteLength; }
+      else if (data instanceof g.Blob) { payload = blobBuffer(data); n = payload.byteLength; }
       else { payload = String(data); n = utf8Length(payload); }
       st.buffered += n; // counted even once closing (and never sent then)
       if (st.readyState !== 1) return;

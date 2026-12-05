@@ -14,7 +14,7 @@
   var keep = new Set(info.lang.concat([
     "AbortController", "AbortSignal", "Blob", "BroadcastChannel", "ByteLengthQueuingStrategy", "CloseEvent",
     "CountQueuingStrategy", "Crypto", "CryptoKey", "CustomEvent", "DOMException", "DOMRect", "DOMRectReadOnly",
-    "ErrorEvent", "Event", "EventTarget", "File", "FileList", "FormData", "Headers", "ImageData", "Intl",
+    "ErrorEvent", "Event", "EventTarget", "File", "FileList", "FileReader", "FormData", "Headers", "ImageData", "Intl",
     "MessageChannel", "MessageEvent", "MessagePort", "Performance", "PerformanceEntry", "PerformanceMark",
     "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming", "PermissionStatus", "Permissions",
     "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
@@ -62,6 +62,8 @@
   Object.defineProperty(g, "self", { get: function self() { return g; }, set: function (v) { Object.defineProperty(g, "self", { value: v, writable: true, configurable: true, enumerable: true }); }, configurable: true, enumerable: true });
   Object.defineProperty(g, "name", { value: info.name, writable: true, configurable: true, enumerable: true });
   Object.defineProperty(g, "origin", { value: info.origin, writable: true, configurable: true, enumerable: true });
+
+  def(g, "FileReaderSync", host.FileReaderSync);
 
   // ---------------------------------------------------------- location --
   var WorkerLocation = { WorkerLocation: function () { throw new TypeError("Illegal constructor"); } }.WorkerLocation;

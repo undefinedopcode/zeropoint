@@ -108,12 +108,12 @@ func blobResponse(r *Request) (*Response, error) {
 		Body: io.NopCloser(bytes.NewReader(b.data))}, nil
 }
 
-// setupBlobs gives the prelude blob: URLs: blobURL(text, type) and
-// blobRevoke(url).
+// setupBlobs gives the prelude blob: URLs: blobURL(bytes, type) (an
+// ArrayBuffer) and blobRevoke(url).
 func (e *scriptEnv) setupBlobs(host *sobek.Object) {
 	vm := e.vm
 	host.Set("blobURL", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(e.newBlobURL([]byte(c.Argument(0).String()), c.Argument(1).String()))
+		return vm.ToValue(e.newBlobURL(bufferBytes(c.Argument(0)), c.Argument(1).String()))
 	})
 	host.Set("blobRevoke", func(c sobek.FunctionCall) sobek.Value {
 		u := c.Argument(0).String()
@@ -134,4 +134,15 @@ func mustParse(s string) *url.URL {
 		return nil
 	}
 	return u
+}
+
+// bufferBytes is a copy of an ArrayBuffer's bytes (a string's, as UTF-8).
+func bufferBytes(v sobek.Value) []byte {
+	switch x := v.Export().(type) {
+	case sobek.ArrayBuffer:
+		return append([]byte(nil), x.Bytes()...)
+	case []byte:
+		return append([]byte(nil), x...)
+	}
+	return []byte(v.String())
 }

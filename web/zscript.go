@@ -136,7 +136,7 @@ type scriptEnv struct {
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
-	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobTextFn sobek.Value
+	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn sobek.Value
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.

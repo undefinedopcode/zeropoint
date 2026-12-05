@@ -103,9 +103,10 @@ type packet struct {
 type portRef struct{ p *msgPort }
 
 type blobRef struct {
-	text, ctype, name string
-	file              bool
-	lastModified      int64
+	data         []byte
+	ctype, name  string
+	file         bool
+	lastModified int64
 }
 
 // pack serializes data for dst, moving the ports t transfers there (with
@@ -204,10 +205,10 @@ func (e *scriptEnv) blobOut(o *sobek.Object) (any, bool, error) {
 	if blob == nil || !e.vm.InstanceOf(o, blob) {
 		return nil, false, nil
 	}
-	if e.blobTextFn == nil {
+	if e.blobBytesFn == nil {
 		return nil, false, &sobek.CloneError{What: "A Blob"}
 	}
-	r := blobRef{text: e.call(e.blobTextFn, sobek.Undefined(), o).String(), ctype: o.Get("type").String()}
+	r := blobRef{data: bufferBytes(e.call(e.blobBytesFn, sobek.Undefined(), o)), ctype: o.Get("type").String()}
 	if file, _ := e.vm.Get("File").(*sobek.Object); file != nil && e.vm.InstanceOf(o, file) {
 		r.file, r.name, r.lastModified = true, o.Get("name").String(), o.Get("lastModified").ToInteger()
 	}
@@ -225,7 +226,7 @@ func (e *scriptEnv) unpack(pk *packet) (sobek.Value, sobek.Value, error) {
 		case blobRef:
 			opts := vm.NewObject()
 			opts.Set("type", r.ctype)
-			parts := vm.NewArray(r.text)
+			parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)))
 			if r.file {
 				f, _ := vm.Get("File").(*sobek.Object)
 				if f == nil {
