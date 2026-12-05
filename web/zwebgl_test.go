@@ -31,7 +31,7 @@ func TestWebGLMethodsAllThere(t *testing.T) {
 // the errors and objects WebGL gives.
 func TestWebGL(t *testing.T) {
 	if !angle.Available() {
-		t.Skip("no ANGLE (set ZEROPOINT_ANGLE_DIR)")
+		t.Skip("no ANGLE (scripts/angle/fetch.sh, or set ZEROPOINT_ANGLE_DIR)")
 	}
 	z := scripted(t, onePage(`<!doctype html><body><script>
 function ctx(v) { var c = document.createElement("canvas"); c.width = 40; c.height = 30; return c.getContext(v); }

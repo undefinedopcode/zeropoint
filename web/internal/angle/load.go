@@ -38,8 +38,10 @@ var (
 )
 
 // Dirs are where the libraries are looked for, in order:
-// $ZEROPOINT_ANGLE_DIR, the executable's directory, and ../lib/zeropoint
-// and ../lib from it.
+// $ZEROPOINT_ANGLE_DIR, the executable's directory, ../lib/zeropoint and
+// ../lib from it (where packages put them), and the user's cache
+// directory's zeropoint/angle/REVISION (where scripts/angle/fetch.sh
+// puts them).
 func Dirs() []string {
 	var ds []string
 	if d := os.Getenv("ZEROPOINT_ANGLE_DIR"); d != "" {
@@ -50,6 +52,9 @@ func Dirs() []string {
 			d := filepath.Dir(exe)
 			ds = append(ds, d, filepath.Join(d, "..", "lib", "zeropoint"), filepath.Join(d, "..", "lib"))
 		}
+	}
+	if c, err := os.UserCacheDir(); err == nil {
+		ds = append(ds, filepath.Join(c, "zeropoint", "angle", Revision))
 	}
 	return ds
 }

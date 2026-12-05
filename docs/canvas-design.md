@@ -36,7 +36,8 @@ WebGL phase 4a is built (Linux only; elsewhere `getContext("webgl")`
 is null, as in a browser without it):
 
 - `web/internal/angle`: ANGLE loaded at run time (`ZEROPOINT_ANGLE_DIR`,
-  or beside the executable, or `../lib/zeropoint`), its GL ES entry
+  beside the executable, `../lib/zeropoint`, or the cache directory
+  `scripts/angle/fetch.sh` fills), its GL ES entry
   points generated (`gen/`), and a context per canvas, all on one locked
   GL thread. Calls that answer wait (`Sync`); the rest queue (`Do`).
 - `web/internal/webgl`: Khronos's IDL, from which `gen/` writes
@@ -60,7 +61,16 @@ Not yet (4b): zero-copy frames (dmabuf), the extensions with methods
 (`ANGLE_instanced_arrays`, `OES_vertex_array_object`,
 `WEBGL_draw_buffers`, `WEBGL_lose_context`…), context loss and its
 events, `preserveDrawingBuffer: false` clearing after a frame is shown,
-and video as a texture source. PJ doesn't ship ANGLE yet.
+and video as a texture source.
+
+The libraries are built once per pinned revision, not with each build:
+`scripts/angle/pin` names the revision and a release of this repository
+whose assets are the builds (`angle-linux-amd64.tar.gz`,
+`angle-darwin-arm64.tar.gz`, `angle-darwin-amd64.tar.gz`) with their
+SHA-256s. The ANGLE workflow (`.github/workflows/angle.yml`) builds them
+with `build.sh` and `package.sh` and makes the release; `fetch.sh`
+downloads and checks the one for this system. Packages put them in
+`lib/zeropoint` beside the binary's `bin`.
 
 ## Why
 

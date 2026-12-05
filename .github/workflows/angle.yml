@@ -1,0 +1,106 @@
+# ANGLE for WebGL (docs/canvas-design.md), built by scripts/angle/build.sh
+# at the revision scripts/angle/pin pins, for each platform we ship, and
+# packed by package.sh as angle-OS-ARCH.tar.gz. Run it by hand when the
+# pin moves: Actions > ANGLE > Run workflow. With "release", it makes
+# the pin's release (or replaces its assets) from main; then put the
+# printed SHA-256s in pin, which fetch.sh checks.
+name: ANGLE
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Make the pinned release with these builds (from main only); otherwise just build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: angle
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The checkout and its toolchain take about 17 GB.
+      - name: Disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h "$RUNNER_TEMP"
+
+      - name: Build
+        run: scripts/angle/build.sh "$RUNNER_TEMP/angle" x64
+
+      - name: Package
+        run: scripts/angle/package.sh "$RUNNER_TEMP/angle" x64 linux-amd64 dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: angle-linux-amd64
+          path: dist/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15   # Apple silicon; x64 is cross-compiled
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: arm64, asset: darwin-arm64 }
+          - { cpu: x64, asset: darwin-amd64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Disk
+        run: df -h "$RUNNER_TEMP"
+
+      - name: Build
+        run: scripts/angle/build.sh "$RUNNER_TEMP/angle" ${{ matrix.cpu }}
+
+      - name: Package
+        run: |
+          scripts/angle/package.sh "$RUNNER_TEMP/angle" ${{ matrix.cpu }} ${{ matrix.asset }} dist
+          tar -tzvf dist/*.tar.gz
+          file "$RUNNER_TEMP"/angle/angle/out/${{ matrix.cpu }}/libGLESv2_angle.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: angle-${{ matrix.asset }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: [linux, macos]
+    if: inputs.release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/angle
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: angle-*
+          path: dist
+          merge-multiple: true
+
+      - name: Release
+        run: |
+          . scripts/angle/pin
+          cd dist
+          sha256sum *.tar.gz
+          if gh release view "$release" >/dev/null 2>&1; then
+            gh release upload "$release" *.tar.gz --clobber
+          else
+            gh release create "$release" *.tar.gz --target "$GITHUB_SHA" --title "ANGLE $(echo "$revision" | cut -c1-8)" \
+              --notes "ANGLE at $revision (https://chromium.googlesource.com/angle/angle/+/$revision), built by scripts/angle/build.sh for WebGL: libEGL_angle and libGLESv2_angle with ANGLE's licence. scripts/angle/fetch.sh fetches them; scripts/angle/pin has their SHA-256s."
+          fi

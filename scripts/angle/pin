@@ -1,0 +1,10 @@
+# The ANGLE that WebGL uses (docs/canvas-design.md): the revision
+# build.sh builds, and the release of this repository whose assets are
+# those builds (angle-OS-ARCH.tar.gz), with their SHA-256s, which
+# fetch.sh checks. web/internal/angle's Revision must match (a test
+# says so). Sourced by the scripts here, and read by PJ's packaging.
+revision=63ca6dbc76b6aa53f74bec8d8b522dcdc966f7c8
+release=angle-63ca6dbc
+sha256_linux_amd64=
+sha256_darwin_arm64=
+sha256_darwin_amd64=

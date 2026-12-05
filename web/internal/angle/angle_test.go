@@ -3,12 +3,14 @@
 package angle
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"unsafe"
 )
 
-// Set ZEROPOINT_ANGLE_DIR to the directory of a build (scripts/angle) to
-// run these; without ANGLE they're skipped.
+// To run these, fetch a build (scripts/angle/fetch.sh) or set
+// ZEROPOINT_ANGLE_DIR to one's directory; without ANGLE they're skipped.
 func need(t *testing.T) {
 	t.Helper()
 	if !Available() {
@@ -130,5 +132,16 @@ func TestTwoContexts(t *testing.T) {
 	}
 	if p := pixel(fb, 4, 1, 1); p != [4]byte{0, 255, 0, 255} {
 		t.Errorf("b (no alpha: opaque): %v", p)
+	}
+}
+
+// Revision is the one scripts/angle/pin builds and fetches.
+func TestRevisionPinned(t *testing.T) {
+	b, err := os.ReadFile("../../../scripts/angle/pin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nrevision="+Revision+"\n") {
+		t.Errorf("scripts/angle/pin doesn't pin revision %s", Revision)
 	}
 }
