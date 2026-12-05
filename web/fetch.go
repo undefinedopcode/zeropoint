@@ -13,6 +13,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -89,7 +90,7 @@ type NetFetcher struct {
 	UserAgent string       // "" is DefaultUserAgent
 	Cookies   *CookieJar   // nil: no cookies
 	Cache     *HTTPCache   // nil: nothing kept
-	PerHost   int          // 0: 6
+	PerHost   int          // 0: 6 (over HTTP/1; a host that speaks HTTP/2 gets h2PerHost)
 	Timeline  *Timeline    // nil: no timings kept
 	// Languages are the user's, most preferred first (BCP 47: "en-CA"),
 	// for Accept-Language, navigator.languages and Intl's default
@@ -97,7 +98,7 @@ type NetFetcher struct {
 	Languages []string
 
 	mu    sync.Mutex
-	hosts map[string]chan struct{}
+	hosts map[string]*hostGate
 }
 
 // NewBrowserFetcher is a NetFetcher that keeps what a browser does
@@ -154,28 +155,80 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// h2PerHost is how many requests go to a host at once once it's
+// answered over HTTP/2, which takes them all on one connection (Chrome
+// sends as many as the server allows, mostly 100; Go's transport keeps to
+// the server's limit, opening another connection past it).
+const h2PerHost = 128
+
+// hostGate is a host's turns: how many requests are out, and whether it
+// speaks HTTP/2. wake is closed (and made again) when a turn comes free
+// or the limit rises, so those waiting look again.
+type hostGate struct {
+	busy int
+	h2   bool
+	wake chan struct{}
+}
+
+// gate is host's (f.mu held).
+func (f *NetFetcher) gate(host string) *hostGate {
+	if f.hosts == nil {
+		f.hosts = map[string]*hostGate{}
+	}
+	g := f.hosts[host]
+	if g == nil {
+		g = &hostGate{wake: make(chan struct{})}
+		f.hosts[host] = g
+	}
+	return g
+}
+
 // slot waits for a turn at host; release gives it back.
 func (f *NetFetcher) slot(ctx context.Context, host string) (release func(), err error) {
 	n := f.PerHost
 	if n <= 0 {
 		n = 6
 	}
+	for {
+		f.mu.Lock()
+		g := f.gate(host)
+		limit := n
+		if g.h2 {
+			limit = max(n, h2PerHost)
+		}
+		if g.busy < limit {
+			g.busy++
+			f.mu.Unlock()
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					f.mu.Lock()
+					g.busy--
+					close(g.wake)
+					g.wake = make(chan struct{})
+					f.mu.Unlock()
+				})
+			}, nil
+		}
+		wake := g.wake
+		f.mu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// spokeH2 notes that host answered over HTTP/2: more requests may go to
+// it at once, those waiting too.
+func (f *NetFetcher) spokeH2(host string) {
 	f.mu.Lock()
-	if f.hosts == nil {
-		f.hosts = map[string]chan struct{}{}
-	}
-	ch := f.hosts[host]
-	if ch == nil {
-		ch = make(chan struct{}, n)
-		f.hosts[host] = ch
-	}
-	f.mu.Unlock()
-	select {
-	case ch <- struct{}{}:
-		var once sync.Once
-		return func() { once.Do(func() { <-ch }) }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	defer f.mu.Unlock()
+	if g := f.gate(host); !g.h2 {
+		g.h2 = true
+		close(g.wake)
+		g.wake = make(chan struct{})
 	}
 }
 
@@ -250,10 +303,26 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		}
 		c = &cc
 	}
-	release, err := f.slot(ctx, canonicalHost(r.URL.Host))
+	host := canonicalHost(r.URL.Host)
+	release, err := f.slot(ctx, host)
 	if err != nil {
 		return nil, failed(err)
 	}
+	// The TLS handshake says whether the host speaks HTTP/2 (ALPN), before
+	// its first answer: those waiting for a turn may go then. (The first
+	// connection only: a redirect's is another host's.)
+	first := true
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			if !first {
+				return
+			}
+			first = false
+			if tc, ok := info.Conn.(*tls.Conn); ok && tc.ConnectionState().NegotiatedProtocol == "h2" {
+				f.spokeH2(host)
+			}
+		},
+	}))
 	sent := time.Now()
 	if tl != nil {
 		tl.update(func() { rt.Slot = sent })
@@ -273,6 +342,9 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		return nil, failed(err)
 	}
 	tl.update(func() { rt.Head, rt.Proto, rt.Status = time.Now(), resp.Proto, resp.StatusCode })
+	if resp.ProtoMajor == 2 && canonicalHost(resp.Request.URL.Host) == host {
+		f.spokeH2(host)
+	}
 	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header}
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		resp.Body.Close()

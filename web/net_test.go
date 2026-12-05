@@ -212,6 +212,45 @@ func TestPerHostLimit(t *testing.T) {
 	}
 }
 
+// A host that answers over HTTP/2 takes many requests at once, as
+// browsers send them, not HTTP/1's six: those asked for together, before
+// it first answered, go as soon as it has (a page's images, all from one
+// host, waited their turn for a second and more).
+func TestPerHostLimitH2(t *testing.T) {
+	var cur, most atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := cur.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+		cur.Add(-1)
+		w.Write([]byte(r.Proto))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	f := &NetFetcher{Client: srv.Client()}
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, got := get(t, f, fmt.Sprintf("%s/%d", srv.URL, i)); got != "HTTP/2.0" {
+				t.Errorf("over %s", got)
+			}
+		}()
+	}
+	wg.Wait()
+	t.Logf("most at once: %d", most.Load())
+	if most.Load() <= 6 {
+		t.Errorf("at most %d at once over HTTP/2", most.Load())
+	}
+}
+
 func TestBrowserFetcherPaths(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(d, "data"))
