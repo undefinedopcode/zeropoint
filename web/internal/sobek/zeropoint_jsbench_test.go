@@ -68,6 +68,26 @@ for (var r = 0; r < 30; r++) {
 	m.clear();
 }
 hits`},
+	{"charts", `
+function linear(d0, d1, r0, r1) { var k = (r1 - r0) / (d1 - d0); var f = function (x) { return r0 + (x - d0) * k }; f.invert = function (y) { return d0 + (y - r0) / k }; return f }
+function line(points, x, y) {
+	var p = "";
+	for (var i = 0; i < points.length; i++) { var q = points[i]; p += (i ? "L" : "M") + x(q.t).toFixed(2) + "," + y(q.v).toFixed(2) }
+	return p
+}
+var series = [];
+for (var s = 0; s < 6; s++) { var pts = []; for (var i = 0; i < 2000; i++) pts.push({t: i, v: Math.sin(i / 50 + s) * 100 + s * 10}); series.push(pts) }
+var total = 0;
+for (var r = 0; r < 5; r++) {
+	series.forEach(function (pts) {
+		var lo = Infinity, hi = -Infinity;
+		for (var i = 0; i < pts.length; i++) { lo = Math.min(lo, pts[i].v); hi = Math.max(hi, pts[i].v) }
+		var x = linear(0, pts.length - 1, 0, 800), y = linear(lo, hi, 400, 0);
+		var ticks = []; for (var t = Math.ceil(lo / 20) * 20; t <= hi; t += 20) ticks.push({value: t, y: y(t), label: t.toLocaleString()});
+		total += line(pts, x, y).length + ticks.length;
+	});
+}
+total`},
 	{"strings", `
 var parts = [], json = 0;
 for (var i = 0; i < 40000; i++) {
