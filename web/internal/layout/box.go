@@ -32,6 +32,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -939,6 +940,10 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 			if c.WordSpacing != 0 {
 				fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing)
 			}
+		}
+		if x != n && len(c.Filter) > 0 {
+			// (The <svg>'s own is the page's to draw, as an element's.)
+			b.WriteString(";filter:" + css.Serialize(c.Filter))
 		}
 		keys := make([]string, 0, len(c.SVG))
 		for k := range c.SVG {

@@ -169,11 +169,16 @@ var canvases sync.Pool
 
 // measurer is told what a renderer would paint (renderer.measure).
 type measurer struct {
-	w, h  int
-	base  uint64   // the document's rules' hash
-	stack []string // the clips and groups being drawn in
-	items []paintItem
-	keys  map[*node]string
+	// boxing: it measures only the bounding box of what's drawn, in the
+	// space inv takes the device's to.
+	boxing bool
+	inv    icon.Affine
+	box    [4]float64
+	w, h   int
+	base   uint64   // the document's rules' hash
+	stack  []string // the clips and groups being drawn in
+	items  []paintItem
+	keys   map[*node]string
 }
 
 func (ms *measurer) push(s string) { ms.stack = append(ms.stack, s) }
@@ -231,6 +236,23 @@ func (ms *measurer) paintKey(r *renderer, p paint, st state) string {
 
 // shape is told of a shape that would be painted.
 func (ms *measurer) shape(r *renderer, segs []icon.Seg, name string, m icon.Affine, st state) {
+	if ms.boxing {
+		t := ms.inv.Mul(m)
+		for _, s := range segs {
+			n := 1
+			switch s.Op {
+			case icon.CubeTo:
+				n = 3
+			case icon.Close:
+				n = 0
+			}
+			for _, p := range s.P[:n] {
+				q := t.Apply(p)
+				ms.box = union(ms.box, [4]float64{q.X, q.Y, q.X, q.Y})
+			}
+		}
+		return
+	}
 	filled := !st.fill.none && name != "line"
 	stroked := !st.stroke.none && st.strokeW > 0
 	if !filled && !stroked {
@@ -279,4 +301,18 @@ func (ms *measurer) shape(r *renderer, segs []icon.Seg, name string, m icon.Affi
 		box = [4]float64{0, 0, float64(ms.w), float64(ms.h)}
 	}
 	ms.items = append(ms.items, paintItem{key: hs.Sum64(), box: box})
+}
+
+// collapse makes the items painted since the first from one: a filter's
+// (key), all in its region (box), which what it filters changes all of.
+func (ms *measurer) collapse(from int, key string, box [4]float64) {
+	if from >= len(ms.items) {
+		return
+	}
+	hs := fnv.New64a()
+	fmt.Fprint(hs, ms.base, key, ms.stack)
+	for _, it := range ms.items[from:] {
+		fmt.Fprint(hs, it.key)
+	}
+	ms.items = append(ms.items[:from], paintItem{key: hs.Sum64(), box: box})
 }

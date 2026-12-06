@@ -132,6 +132,12 @@ func (c *Canvas) SetWindow(x0, y0, x1, y1 int) {
 	c.winSet = true
 }
 
+// Window is the part drawn in: [x0, x1) × [y0, y1).
+func (c *Canvas) Window() (x0, y0, x1, y1 int) {
+	w := c.window()
+	return w.x0, w.y0, w.x1, w.y1
+}
+
 func (c *Canvas) window() rect {
 	if !c.winSet {
 		return rect{0, 0, c.W, c.H}

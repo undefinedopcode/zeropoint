@@ -253,6 +253,9 @@ type renderer struct {
 	// ctx is the shape whose marker's being drawn: context-fill and
 	// context-stroke are its.
 	ctx *state
+	// self, measuring its bounding box, is drawn without its mask and
+	// filter.
+	self *node
 }
 
 // props is a node's properties: presentation attributes, then the style
@@ -419,6 +422,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	if p["display"] == "none" {
 		return
 	}
+	pm, pst := m, st // (its parent's)
 	st = r.inherit(st, p)
 	if t, ok := p["transform"]; ok {
 		m = m.Mul(parseTransform(t))
@@ -431,11 +435,36 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		return
 	}
 	clip := r.clipOf(p["clip-path"])
-	group := op < 1 && (len(n.kids) > 0 || n.name == "use")
+	var mask *node
+	var filter *filterSpec
+	if n != r.self {
+		mask = r.refNode(p["mask"], "mask")
+		filter = r.filterOf(p["filter"])
+	}
+	// Its bounding box (in its user space), for masks' and filters'
+	// regions: drawn in a renderer that only measures.
+	var box *[4]float64
+	bbox := func() ([4]float64, bool) {
+		if box == nil {
+			b, _ := r.bboxOf(n, pm, pst, m)
+			box = &b
+		}
+		return *box, box[2] > box[0] || box[3] > box[1]
+	}
+	// A layer: drawn in apart, then filtered, clipped, masked and made
+	// translucent as one.
+	group := op < 1 && (len(n.kids) > 0 || n.name == "use") || mask != nil || filter != nil
 	target := r.c
+	from := 0
+	var region [4]float64 // a filter's, in device pixels
 	if group {
 		if r.measure != nil {
 			r.measure.push(fmt.Sprint("group ", op))
+			if mask != nil {
+				b, _ := bbox()
+				r.measure.push(fmt.Sprint("mask ", r.measure.nodeKey(r, mask), m, b))
+			}
+			from = len(r.measure.items)
 		} else {
 			r.c = target.Layer()
 		}
@@ -443,10 +472,13 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		st.fillOp *= op
 		st.strokeOp *= op
 	}
+	if filter != nil {
+		region = r.filterRegion(filter, m, bbox)
+	}
 	if clip != nil {
 		if r.measure != nil {
 			r.measure.push(fmt.Sprint("clip ", r.measure.nodeKey(r, clip), m, st.clipEvenOdd))
-		} else {
+		} else if !group {
 			r.pushClip(clip, m, st)
 		}
 	}
@@ -502,17 +534,38 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	if clip != nil {
 		if r.measure != nil {
 			r.measure.pop()
-		} else {
+		} else if !group {
 			r.c.PopClip()
 		}
 	}
 	if group {
 		if r.measure != nil {
+			if filter != nil {
+				r.measure.collapse(from, filter.key, region)
+			}
+			if mask != nil {
+				r.measure.pop()
+			}
 			r.measure.pop()
 		} else {
 			g := r.c
 			r.c = target
+			if filter != nil {
+				r.applyFilter(g, filter, m, region, st)
+			}
+			if clip != nil {
+				r.pushClip(clip, m, st)
+			}
+			if mask != nil {
+				r.pushMask(mask, m, bbox)
+			}
 			r.c.Draw(g, float32(op))
+			if mask != nil {
+				r.c.PopClip()
+			}
+			if clip != nil {
+				r.c.PopClip()
+			}
 		}
 	}
 }
