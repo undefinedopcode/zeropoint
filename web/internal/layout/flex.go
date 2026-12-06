@@ -340,14 +340,15 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	if !finite(w) {
 		_, w = l.preferred(c) // laid out as wide as it would be
 	}
-	k := hkey{c, w, cw, ch, 0}
+	kcw, kch := cbUsed(c, cw, ch)
+	k := hkey{c, w, kcw, kch, 0}
 	if h, ok := l.heights[k]; ok {
 		return h
 	}
 	if !l.signed {
 		return l.measureHeight(c, w, cw, ch, k)
 	}
-	mk := memoKey{c.sig, w, cw, ch}
+	mk := memoKey{c.sig, w, kcw, kch}
 	if h, ok := l.Memo.height(mk); ok {
 		if l.Memo.Check {
 			if now := l.measureHeight(c, w, cw, ch, k); abs32(now-h) > 0.01 {
@@ -360,6 +361,30 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	h := l.measureHeight(c, w, cw, ch, k)
 	l.Memo.heights[mk] = h
 	return h
+}
+
+// cbUsed is what of a containing block cw by ch an item laid out w wide
+// has its height depend on (for keying what it measured): the width if
+// its padding is a percentage of it, the height if its height, min or max
+// is. What's in it is in its own content box, w wide; its margins don't
+// bear on its height. (Not knowing, an item measured at one width was
+// measured again for each container size it was asked about at.)
+func cbUsed(c *Box, cw, ch float32) (float32, float32) {
+	if c.Replaced != nil {
+		return cw, ch
+	}
+	s := c.Style
+	kcw, kch := float32(-2), float32(-2)
+	for _, p := range s.Padding {
+		if p.HasPct() {
+			kcw = cw
+			break
+		}
+	}
+	if s.Height.HasPct() || s.MinHeight.HasPct() || s.MaxHeight.HasPct() {
+		kch = ch
+	}
+	return kcw, kch
 }
 
 // measureHeight is heightAt's laying out: c's content height at w.
@@ -565,7 +590,8 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 		if g != nil {
 			g.place(c, &st)
 		}
-		root.Children = append(root.Children, &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct)})
+		root.Children = append(root.Children, &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct),
+			WidthFree: c.Replaced == nil}) // (a replaced item's width can come of its height: its ratio)
 	}
 	return root, kids
 }

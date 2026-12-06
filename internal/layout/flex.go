@@ -90,6 +90,8 @@ type flexConsts struct {
 	crossAvailDefinite bool
 	container          [2]f32
 	innerContainer     [2]f32
+	// widthOnly: only the container's width is wanted.
+	widthOnly bool
 }
 
 func btoi(b bool) int {
@@ -125,8 +127,8 @@ func flexLayout(n *Node, in input) output {
 		}
 		known[i] = or(in.known[i], mMax(or(minMax, clamped[i]), pb[i]))
 	}
-	if in.run == computeSize && some(known[0]) && some(known[1]) {
-		return output{size: known}
+	if in.run == computeSize && some(known[0]) && (some(known[1]) || in.need == 1) {
+		return output{size: known} // (only the width wanted, and it's known)
 	}
 	in.knownDef = [2]bool{in.knownDef[0] || !some(in.known[0]), in.knownDef[1] || !some(in.known[1])}
 	in.known = known
@@ -174,6 +176,22 @@ func flexPreliminary(n *Node, in input) output {
 	}
 	items := flexItems(n, &c)
 	avail := flexAvailable(in.known, in.avail, &c)
+	widthOnly := in.run == computeSize && in.need == 1
+	c.widthOnly = widthOnly
+	if widthOnly && !c.isRow && !c.isWrap && widthFree(items) {
+		// A column's width is its widest item's, and the items' widths
+		// don't depend on their heights: they needn't be laid out for
+		// them (nested columns, each measuring its items at each width
+		// it's asked about, made it many times over).
+		for _, it := range items {
+			it.target[c.main] = none
+		}
+		lines := []*flexLine{{items: items}}
+		hypotheticalCrossSize(lines[0], &c, in.known, avail)
+		flexLineCrossSizes(lines, in.known, &c)
+		flexContainerCrossSize(lines, in.known, &c)
+		return output{size: c.container}
+	}
 	flexBaseSizes(&c, avail, items)
 	lines := flexLines(&c, avail, items)
 
@@ -185,6 +203,11 @@ func flexPreliminary(n *Node, in input) output {
 		c.nodeInner[c.main] = c.innerContainer[c.main]
 		c.nodeOuter[c.main] = c.container[c.main]
 		c.gap[c.main] = n.Style.Gap[c.main]
+	}
+	if widthOnly && c.isRow {
+		// A row's width is its main size: its items' heights needn't be
+		// found.
+		return output{size: c.container}
 	}
 
 	for _, l := range lines {
@@ -680,9 +703,13 @@ func hypotheticalCrossSize(l *flexLine, c *flexConsts, nodeSize [2]f32, avail [2
 			known[main], known[cross] = it.target[main], childCross
 			var childAvail [2]AvailableSpace
 			childAvail[main], childAvail[cross] = availMain, availCross
+			var need uint8
+			if c.widthOnly && cross == 0 {
+				need = 1 // a column's width wanted: the items' heights aren't
+			}
 			out := computeChild(it.node, input{
 				known: known, knownDef: itemDefiniteness(c, it), parent: c.nodeInner,
-				avail: childAvail, sizing: contentSize, run: computeSize,
+				avail: childAvail, sizing: contentSize, run: computeSize, need: need,
 			})
 			inner = fmax(mClamp(out.size[cross], it.minSize[cross], it.maxSize[cross]), pbCross)
 		}
@@ -960,4 +987,15 @@ func overflowContribution(loc, size [2]f32, r Rect, ov [2]Overflow, parentScroll
 		return Rect{}
 	}
 	return out
+}
+
+// widthFree says whether all the items are leaves whose widths don't
+// depend on their heights.
+func widthFree(items []*flexItem) bool {
+	for _, it := range items {
+		if !it.node.WidthFree || len(it.node.Children) > 0 {
+			return false
+		}
+	}
+	return true
 }

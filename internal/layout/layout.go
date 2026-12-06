@@ -360,6 +360,10 @@ type Node struct {
 	// is wanted (sizing columns): a leaf whose height takes laying out its
 	// content needn't, then.
 	MeasureWidth func(known [2]float32, avail [2]AvailableSpace) float32
+	// WidthFree says the leaf's width doesn't depend on its height: a
+	// column flex container of such items is as wide as they are, found
+	// without laying them out for their heights.
+	WidthFree bool
 
 	unrounded Layout
 	// Layout is the result of the last Compute, rounded to whole cells.
