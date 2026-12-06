@@ -230,6 +230,7 @@ type paint struct {
 	current  bool // currentColor
 	fallback *style.Color
 	img      *imagePaint // an <image>'s
+	pat      *node       // a <pattern>
 }
 
 func defaultState() state {
@@ -256,6 +257,8 @@ type renderer struct {
 	// self, measuring its bounding box, is drawn without its mask and
 	// filter.
 	self *node
+	// tiles are patterns' tiles drawn, by what they're drawn for.
+	tiles map[string][]float32
 }
 
 // props is a node's properties: presentation attributes, then the style
@@ -388,10 +391,12 @@ func (r *renderer) paintOf(v string, cur paint) paint {
 		p := paint{none: true}
 		if g := r.d.ids[id]; g != nil && (g.name == "linearGradient" || g.name == "radialGradient") {
 			p = paint{grad: g}
+		} else if g != nil && g.name == "pattern" {
+			p = paint{pat: g}
 		}
 		if rest := strings.TrimSpace(v[end+1:]); rest != "" {
 			if c, ok := style.ParseColor(rest); ok {
-				if p.grad == nil {
+				if p.grad == nil && p.pat == nil {
 					return paint{color: c}
 				}
 				p.fallback = &c
@@ -658,6 +663,14 @@ func (r *renderer) paintFor(p paint, st state, op float64, segs []icon.Seg, m ic
 		return icon.Paint{Color: premul(st.color, op)}, true
 	case p.img != nil:
 		return icon.Paint{At: p.img.at(m, op)}, true
+	case p.pat != nil:
+		if t := r.patternTile(p.pat, segs, m); t != nil {
+			return icon.Paint{At: t.at(m, op)}, true
+		}
+		if p.fallback != nil {
+			return icon.Paint{Color: premul(*p.fallback, op)}, true
+		}
+		return icon.Paint{}, false
 	case p.grad != nil:
 		if g := r.gradient(p.grad, segs, m, op); g != nil {
 			return icon.Paint{At: g}, true
