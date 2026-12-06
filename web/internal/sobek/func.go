@@ -60,6 +60,50 @@ type baseFuncObject struct {
 	baseObject
 
 	lenProp valueProperty
+
+	// instSize is how many properties the objects it last constructed
+	// had when made (zeropoint): those it makes next start with room
+	// for as many.
+	instSize int
+}
+
+// instSizeOf is the instSize of newTarget, a constructor, if it keeps
+// one (zeropoint).
+func instSizeOf(newTarget *Object) *int {
+	switch f := newTarget.self.(type) {
+	case *funcObject:
+		return &f.instSize
+	case *classFuncObject:
+		return &f.instSize
+	}
+	return nil
+}
+
+// newInstance is a new ordinary object with proto, for newTarget to
+// construct (zeropoint): with room for as many properties as the last.
+func (r *Runtime) newInstance(proto, newTarget *Object) *Object {
+	n := 0
+	if p := instSizeOf(newTarget); p != nil {
+		n = *p
+	}
+	v := &Object{runtime: r}
+	o := &baseObject{class: classObject, val: v, extensible: true, prototype: proto}
+	v.self = o
+	if n > 0 {
+		o.values = make(map[unistring.String]Value, n)
+		o.propNames = make([]unistring.String, 0, n)
+	} else {
+		o.values = make(map[unistring.String]Value)
+	}
+	return v
+}
+
+// constructed notes how many properties obj, constructed by f (its
+// newTarget), was made with (zeropoint).
+func (f *baseFuncObject) constructed(obj *Object) {
+	if b, ok := obj.self.(*baseObject); ok && len(b.values) > f.instSize && len(b.values) <= 256 {
+		f.instSize = len(b.values)
+	}
 }
 
 type baseJsFuncObject struct {
@@ -261,7 +305,7 @@ func (f *baseFuncObject) createInstance(newTarget *Object) *Object {
 	}
 	proto := r.getPrototypeFromCtor(newTarget, nil, r.global.ObjectPrototype)
 
-	return f.val.runtime.newBaseObject(proto, classObject).val
+	return r.newInstance(proto, newTarget)
 }
 
 func (f *baseJsFuncObject) source() String {
@@ -278,7 +322,7 @@ func (f *baseJsFuncObject) construct(args []Value, newTarget *Object) *Object {
 	r := f.val.runtime
 	proto := r.getPrototypeFromCtor(newTarget, nil, r.global.ObjectPrototype)
 
-	obj := r.newBaseObject(proto, classObject).val
+	obj := r.newInstance(proto, newTarget)
 	ret := f.call(FunctionCall{
 		This:      obj,
 		Arguments: args,
@@ -286,6 +330,9 @@ func (f *baseJsFuncObject) construct(args []Value, newTarget *Object) *Object {
 
 	if ret, ok := ret.(*Object); ok {
 		return ret
+	}
+	if newTarget == f.val {
+		f.constructed(obj)
 	}
 	return obj
 }
@@ -368,6 +415,9 @@ func (f *classFuncObject) construct(args []Value, newTarget *Object) *Object {
 	if f.prg == nil {
 		instance := f.createInstance(args, newTarget)
 		f._initFields(instance)
+		if newTarget == f.val {
+			f.constructed(instance)
+		}
 		return instance
 	} else {
 		var instance *Object
@@ -392,6 +442,9 @@ func (f *classFuncObject) construct(args []Value, newTarget *Object) *Object {
 			} else {
 				panic(r.newError(r.getReferenceError(), "Must call super constructor in derived class before returning from derived constructor"))
 			}
+		}
+		if newTarget == f.val {
+			f.constructed(instance)
 		}
 		return instance
 	}
