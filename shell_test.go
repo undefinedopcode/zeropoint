@@ -233,3 +233,28 @@ func TestShellSidebarBody(t *testing.T) {
 		t.Fatal("closed: content doesn't take the room")
 	}
 }
+
+// TestShellToolbarSpacer: a toolbar that doesn't grow still fills the bar,
+// so a Spacer in it puts what follows by the window buttons; short of
+// room, it's cut off, not squeezed.
+func TestShellToolbarSpacer(t *testing.T) {
+	th := &DarkTheme
+	s := &SidebarState{ID: "shell", Open: false, Width: 220}
+	bar := Row(IconButton(th, "first", IconPlus), Spacer(), IconButton(th, "inbox", IconMore), IconButton(th, "settings", IconSidebar)).ID("bar")
+	o := ShellOpts{State: s, Toolbar: bar, Layout: ShellFullHeight}
+	h := newHarness(t, Col())
+	h.show(Shell(th, Nav{ID: "nav"}, o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+	set, cl := h.node("settings"), h.node("zeropoint:minimize")
+	if gap := cl.abs.X - (set.abs.X + set.abs.W); gap < 0 || gap > 20*h.w.scale {
+		t.Fatalf("settings ends at %v, the window buttons start at %v", set.abs.X+set.abs.W, cl.abs.X)
+	}
+	if first := h.node("first"); first.abs.X > set.abs.X-200*h.w.scale {
+		t.Fatal("the first button went right too")
+	}
+	if bar.style.Grow != 0 {
+		t.Fatal("the app's toolbar El written to")
+	}
+	if w := h.node("settings").abs.W; w != 28*h.w.scale {
+		t.Fatalf("a button squeezed to %v", w)
+	}
+}

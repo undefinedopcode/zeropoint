@@ -174,10 +174,11 @@ type ShellOpts struct {
 	// and on a narrow window it's a drawer.
 	TabsWhenClosed bool
 	Title          string // in the toolbar
-	// Toolbar is the toolbar's content, after the title. Room short, it's
-	// cut off at its end; one that grows (an OverflowToolbar, or the
-	// app's own row given Grow, its items shrinking and collapsing) fills
-	// the room instead.
+	// Toolbar is the toolbar's content, after the title, filling the room
+	// to the window buttons: a Spacer in it puts what follows at the end
+	// (settings, notifications). Room short, it's cut off at its end; one
+	// that grows (an OverflowToolbar, or the app's own row given Grow, its
+	// items shrinking and collapsing) fits the room instead.
 	Toolbar       *El
 	NoToggle      bool   // the app has its own SidebarToggle (in Toolbar, say)
 	ToggleTooltip string // the toggle's, for the app's own shortcut (default Ctrl+\'s)
@@ -280,8 +281,13 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			// It fills the room, and moves what doesn't fit into its menu.
 			r.Kids(Row(o.Toolbar).Grow(1).Shrink(1).Basis(Px(0)).MinW(Px(0)))
 		case o.Toolbar != nil:
-			// Room short, it's cut off at the end rather than squeezed.
-			r.Kids(Row(o.Toolbar.Shrink(0)).Grow(1).Shrink(1).MinW(Px(0)).Clip())
+			// Room short, it's cut off at the end rather than squeezed;
+			// with room, it fills it, so a Spacer in it puts what follows
+			// at the end (before trailing window buttons). (A copy: the
+			// app's El is left alone.)
+			tb := *o.Toolbar
+			tb.style.Shrink, tb.style.Grow = 0, 1
+			r.Kids(Row(&tb).Grow(1).Shrink(1).MinW(Px(0)).Clip())
 		default:
 			r.Kids(Spacer())
 		}
