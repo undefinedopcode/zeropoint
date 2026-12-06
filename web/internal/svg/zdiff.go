@@ -217,6 +217,8 @@ func (ms *measurer) paintKey(r *renderer, p paint, st state) string {
 		return "none"
 	case p.current:
 		return fmt.Sprint("current ", st.color)
+	case p.img != nil:
+		return fmt.Sprint("img ", p.img.key, p.img.m, p.img.nearest)
 	case p.grad != nil:
 		k := "grad " + ms.nodeKey(r, p.grad)
 		if p.fallback != nil {

@@ -7,7 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"bytes"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
+	"image"
+	pngenc "image/png"
+	"time"
 )
 
 // hoverChart is a chart's SVG, hovered over at point at (or not, -1).
@@ -134,5 +138,61 @@ func TestInlineSVGText(t *testing.T) {
 	}
 	if !ink(10, 40, 30, 52) || !ink(50, 90, 30, 52) {
 		t.Error("the bold text and its italic tspan aren't drawn")
+	}
+}
+
+// An <svg>'s <image> is fetched (relative to the page) and drawn once
+// it's here, the SVG drawn without it until then; markers set by the
+// page's CSS are drawn.
+func TestInlineSVGImageAndMarkers(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+		if i%4 == 0 || i%4 == 2 {
+			img.Pix[i] = 0 // green
+		}
+	}
+	var png bytes.Buffer
+	if err := pngenc.Encode(&png, img); err != nil {
+		t.Fatal(err)
+	}
+	z := NewZero(ZeroOptions{Fetcher: pages(map[string]string{
+		"file:///d/a.html": `<style>.l { marker-end: url(#m) }</style>
+<svg width="100" height="60"><defs><marker id="m" refX="5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse"><rect width="10" height="10" fill="red"/></marker></defs>
+<line class="l" x1="5" y1="30" x2="30" y2="30"/><image href="img/p.png" x="60" y="10" width="40" height="40"/></svg>`,
+		"file:///d/img/p.png": png.String(),
+	})})
+	z.Load("file:///d/a.html")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	z.layoutIn(testText, 800, 600)
+	z.mu.Lock()
+	var u string
+	for k := range z.images {
+		if isDataSVG(k) {
+			u = k
+		}
+	}
+	z.mu.Unlock()
+	at := func(x, y int) [4]byte {
+		d := z.painted(u, 100, 60)
+		if d == nil {
+			t.Fatal("not drawn")
+		}
+		_, _, pix := d.Pixels()
+		i := 4 * (y*100 + x)
+		return [4]byte{pix[i], pix[i+1], pix[i+2], pix[i+3]}
+	}
+	if p := at(30, 30); p != [4]byte{255, 0, 0, 255} {
+		t.Errorf("marker %v, want red", p)
+	}
+	at(80, 30) // (asks for the image)
+	deadline := time.Now().Add(2 * time.Second)
+	for z.ImagesPending() > 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if p := at(80, 30); p != [4]byte{0, 255, 0, 255} {
+		t.Errorf("image %v, want green", p)
 	}
 }

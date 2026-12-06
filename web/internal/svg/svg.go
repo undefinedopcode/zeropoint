@@ -41,6 +41,9 @@ type Doc struct {
 	// Shape, if not nil, shapes text: <text> is drawn as its glyphs'
 	// outlines (zsvgtext.go). Without it, text isn't drawn.
 	Shape func(s string, f Font) TextRun
+	// Image, if not nil, is the picture an <image>'s href names, or nil
+	// (none, or not yet). Without it, images aren't drawn.
+	Image func(href string) *Picture
 }
 
 type rule struct {
@@ -181,14 +184,13 @@ func (d *Doc) Render(w, h int) []byte {
 // render draws (or measures) the document at w×h with r.
 func (d *Doc) render(r *renderer, w, h int) {
 	// The root's own size is the image's: its view box fits into it.
-	st := defaultState()
 	vw, vh := float64(w), float64(h)
 	m := d.viewBoxXform(d.root, 0, 0, vw, vh)
 	r.vp = [2]float64{vw, vh}
 	if d.ViewBox[2] > 0 {
 		r.vp = [2]float64{d.ViewBox[2], d.ViewBox[3]}
 	}
-	r.children(d.root, m, st)
+	r.children(d.root, m, r.inherit(defaultState(), r.props(d.root)))
 }
 
 // viewBoxXform maps an svg (or symbol) element's view box into the
@@ -198,39 +200,7 @@ func (d *Doc) viewBoxXform(n *node, x, y, w, h float64) icon.Affine {
 	if len(vb) != 4 || vb[2] <= 0 || vb[3] <= 0 {
 		return icon.Affine{1, 0, 0, 1, x, y}
 	}
-	sx, sy := w/vb[2], h/vb[3]
-	par := strings.Fields(n.attr["preserveAspectRatio"])
-	align, slice := "xMidYMid", false
-	if len(par) > 0 {
-		align = par[0]
-		if len(par) > 1 && par[1] == "slice" {
-			slice = true
-		}
-	}
-	if align != "none" {
-		k := math.Min(sx, sy)
-		if slice {
-			k = math.Max(sx, sy)
-		}
-		sx, sy = k, k
-	}
-	tx, ty := x-vb[0]*sx, y-vb[1]*sy
-	if align != "none" {
-		ex, ey := w-vb[2]*sx, h-vb[3]*sy
-		switch {
-		case strings.Contains(align, "xMid"):
-			tx += ex / 2
-		case strings.Contains(align, "xMax"):
-			tx += ex
-		}
-		switch {
-		case strings.Contains(align, "YMid"):
-			ty += ey / 2
-		case strings.Contains(align, "YMax"):
-			ty += ey
-		}
-	}
-	return icon.Affine{sx, 0, 0, sy, tx, ty}
+	return aspectXform(n.attr["preserveAspectRatio"], [4]float64(vb), x, y, w, h)
 }
 
 // state is the inherited presentation properties.
@@ -249,6 +219,7 @@ type state struct {
 	font                 Font
 	anchor, baseline     string
 	letterSp, wordSp     float64
+	markers              [3]string // marker-start, -mid, -end (url(#id))
 }
 
 // paint is a fill or stroke: none, a colour, or a gradient's node.
@@ -258,6 +229,7 @@ type paint struct {
 	grad     *node
 	current  bool // currentColor
 	fallback *style.Color
+	img      *imagePaint // an <image>'s
 }
 
 func defaultState() state {
@@ -278,6 +250,9 @@ type renderer struct {
 	// measure, if not nil, is told what would be painted, and nothing is
 	// (zdiff.go).
 	measure *measurer
+	// ctx is the shape whose marker's being drawn: context-fill and
+	// context-stroke are its.
+	ctx *state
 }
 
 // props is a node's properties: presentation attributes, then the style
@@ -368,6 +343,14 @@ func (r *renderer) inherit(st state, p map[string]string) state {
 	if v, ok := p["visibility"]; ok {
 		st.visible = v == "visible"
 	}
+	if v, ok := p["marker"]; ok {
+		st.markers = [3]string{v, v, v}
+	}
+	for i, k := range [3]string{"marker-start", "marker-mid", "marker-end"} {
+		if v, ok := p[k]; ok {
+			st.markers[i] = v
+		}
+	}
 	return r.inheritText(st, p)
 }
 
@@ -380,6 +363,18 @@ func (r *renderer) paintOf(v string, cur paint) paint {
 		return cur
 	case strings.EqualFold(v, "currentColor"):
 		return paint{current: true}
+	case v == "context-fill" || v == "context-stroke":
+		if r.ctx == nil {
+			return paint{none: true}
+		}
+		c := r.ctx.fill
+		if v == "context-stroke" {
+			c = r.ctx.stroke
+		}
+		if c.current {
+			c = paint{color: r.ctx.color}
+		}
+		return c
 	case strings.HasPrefix(v, "url("):
 		end := strings.Index(v, ")")
 		if end < 0 {
@@ -417,7 +412,7 @@ func (r *renderer) children(n *node, m icon.Affine, st state) {
 func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	switch n.name {
 	case "defs", "symbol", "linearGradient", "radialGradient", "clipPath", "mask", "pattern",
-		"marker", "style", "title", "desc", "metadata", "script", "filter", "image", "foreignObject", "#text", "tspan", "textPath":
+		"marker", "style", "title", "desc", "metadata", "script", "filter", "foreignObject", "#text", "tspan", "textPath":
 		return
 	}
 	p := r.props(n)
@@ -460,6 +455,8 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		r.children(n, m, st)
 	case "text":
 		r.text(n, m, st)
+	case "image":
+		r.image(p, m, st)
 	case "svg":
 		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
 		w, h := r.lengthOr(p["width"], r.vp[0], r.vp[0]), r.lengthOr(p["height"], r.vp[1], r.vp[1])
@@ -497,6 +494,9 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	default:
 		if segs := r.shape(n.name, p); segs != nil && st.visible {
 			r.paintShape(segs, n.name, m, st)
+			if markable(n.name) {
+				r.markers(segs, m, st)
+			}
 		}
 	}
 	if clip != nil {
@@ -603,6 +603,8 @@ func (r *renderer) paintFor(p paint, st state, op float64, segs []icon.Seg, m ic
 	switch {
 	case p.current:
 		return icon.Paint{Color: premul(st.color, op)}, true
+	case p.img != nil:
+		return icon.Paint{At: p.img.at(m, op)}, true
 	case p.grad != nil:
 		if g := r.gradient(p.grad, segs, m, op); g != nil {
 			return icon.Paint{At: g}, true

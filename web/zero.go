@@ -73,6 +73,7 @@ type Zero struct {
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
+	imagesDone      uint64 // images loaded (or not), counted
 	svgDrawn        []svgDrawn
 	svgParts        int // SVGs drawn in parts (for tests)
 	imgGen          int // counts images arriving: they change the layout

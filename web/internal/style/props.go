@@ -1636,6 +1636,7 @@ var SVGPaintProps = map[string]bool{
 	"stroke-opacity": true, "stroke-linecap": true, "stroke-linejoin": true, "stroke-miterlimit": true,
 	"stroke-dasharray": true, "stroke-dashoffset": true, "paint-order": true, "clip-rule": true,
 	"text-anchor": true, "dominant-baseline": true,
+	"marker": true, "marker-start": true, "marker-mid": true, "marker-end": true,
 }
 
 func init() {

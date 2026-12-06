@@ -1,6 +1,8 @@
 package web
 
 import (
+	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
@@ -35,14 +37,15 @@ func (z *Zero) newImage(u string) *zeroImage {
 		return im
 	}
 	if doc, err := svg.Parse(data); err == nil {
-		im.setSVG(doc, z.svgShape)
+		im.setSVG(doc, z.svgShape, z.svgPictures(im, true))
 	}
 	return im
 }
 
-// setSVG makes im the SVG document doc, its text shaped by shape.
-func (im *zeroImage) setSVG(doc *svg.Doc, shape func(string, svg.Font) svg.TextRun) {
-	doc.Shape = shape
+// setSVG makes im the SVG document doc, its text shaped by shape, its
+// images' pictures pics'.
+func (im *zeroImage) setSVG(doc *svg.Doc, shape func(string, svg.Font) svg.TextRun, pics func(string) *svg.Picture) {
+	doc.Shape, doc.Image = shape, pics
 	im.svg = doc
 	w, h, ok := doc.Size()
 	if !ok {
@@ -110,4 +113,45 @@ func (z *Zero) renderSVG(doc *svg.Doc, w, h int) []byte {
 		z.svgDrawn = z.svgDrawn[:svgsKept]
 	}
 	return pix
+}
+
+// svgPictures gives an SVG's <image>s their pictures (z.mu held, as SVGs
+// are drawn): images of the page's, fetched the first time (relative to
+// the page), and while one's on its way, the SVG drawn without it is
+// drawn again once it's here. A fetched SVG file (fetch false) has only
+// those in data: URLs, as in browsers (an SVG as an image loads nothing).
+func (z *Zero) svgPictures(im *zeroImage, fetch bool) func(string) *svg.Picture {
+	return func(href string) *svg.Picture {
+		if href == "" || !fetch && !strings.HasPrefix(href, "data:") {
+			return nil
+		}
+		u := href
+		if !strings.HasPrefix(href, "data:") {
+			ref, err := url.Parse(href)
+			if err != nil {
+				return nil
+			}
+			if base := z.pageURL(); base != nil {
+				ref = base.ResolveReference(ref)
+			}
+			u = ref.String()
+		}
+		pic := z.images[u]
+		if pic == nil {
+			pic = z.newImage(u)
+		}
+		pic.used = z.frames0
+		if !pic.done {
+			im.waiting = true
+			return nil
+		}
+		if pic.svg != nil && pic != im {
+			return &svg.Picture{Doc: pic.svg, Key: fmt.Sprintf("%p", pic.svg)}
+		}
+		if pic.data == nil {
+			return nil
+		}
+		w, h, pix := pic.data.Pixels()
+		return &svg.Picture{W: w, H: h, Pix: pix, Key: fmt.Sprintf("%p", pic.data)}
+	}
 }

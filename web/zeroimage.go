@@ -43,6 +43,10 @@ type zeroImage struct {
 	waiters []func(w, h int, ok bool)
 	// used is the frame (z.frames0) it was last asked for in.
 	used uint64
+	// waiting: an SVG's drawn without an image of its that hadn't
+	// arrived, when z.imagesDone was waitedAt; drawn again once more have.
+	waiting  bool
+	waitedAt uint64
 }
 
 type sizedImage struct {
@@ -103,6 +107,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 	finish := func(set func()) {
 		z.mu.Lock()
 		im.done = true
+		z.imagesDone++
 		if set != nil {
 			set()
 		}
@@ -151,7 +156,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			finish(nil)
 			return
 		}
-		finish(func() { im.setSVG(doc, z.svgShape) })
+		finish(func() { im.setSVG(doc, z.svgShape, z.svgPictures(im, false)) })
 		return
 	}
 	if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil && len(g.Image) > 1 {
@@ -258,6 +263,9 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 	switch {
 	case im.svg != nil:
 		w, h = max(1, min(w, 4096)), max(1, min(h, 4096))
+		if im.waiting && im.waitedAt != z.imagesDone {
+			im.sized, im.waiting = nil, false
+		}
 		for i, s := range im.sized {
 			if s.w == w && s.h == h {
 				if i > 0 { // most recent first
@@ -267,7 +275,9 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 				return s.data
 			}
 		}
+		im.waiting = false // (until it's drawn without one)
 		d := zp.NewImageRGBA(w, h, z.renderSVG(im.svg, w, h))
+		im.waitedAt = z.imagesDone
 		im.sized = append([]sizedImage{{w, h, d}}, im.sized...)
 		if len(im.sized) > 4 {
 			im.sized = im.sized[:4]
