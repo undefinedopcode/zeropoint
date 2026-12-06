@@ -103,6 +103,9 @@ func switchTrack(t *Theme, on, small bool) *El {
 	}
 	pad := (h - knob) / 2
 	track, x := t.Border.Mix(Hex("#000000"), 0.1), float32(0)
+	if sp.halo {
+		track = t.Text.WithAlpha(0.14)
+	}
 	if on {
 		track, x = t.Accent, w-knob-2*pad
 	}
@@ -159,8 +162,12 @@ func RadioGroup(t *Theme, id string, options []Option, value string) *El {
 			col.Kids(opt)
 			continue
 		}
-		mark := Row(Col().W(Px(8)).H(Px(8)).Radius(4).Bg(t.OnAccent()).Scale(dot).Opacity(dot).Transition(t.Transition)).
-			W(Px(16)).H(Px(16)).Shrink(0).Radius(8).Justify(Center).Align(Center).
+		size, pip := float32(16), float32(8)
+		if t.spec().halo {
+			size, pip = 18, 7
+		}
+		mark := Row(Col().W(Px(pip)).H(Px(pip)).Radius(pip/2).Bg(t.OnAccent()).Scale(dot).Opacity(dot).Transition(t.Transition)).
+			W(Px(size)).H(Px(size)).Shrink(0).Radius(size/2).Justify(Center).Align(Center).
 			Bg(t.Sunken()).Border(1, ring).Transition(t.Transition).
 			widget("radio-mark")
 		if on {
@@ -208,6 +215,9 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 	if sp.filled {
 		row.Bg(t.fill(0.1)).Border(1, Transparent).Hover(func(s *Style) { s.Background = t.fill(0.15) })
 	}
+	if sp.halo {
+		haloFace(t, row)
+	}
 	if icon != nil {
 		row.Kids(Icon(icon, 16).Fg(t.TextDim))
 	}
@@ -240,7 +250,11 @@ func selectMenu(e *El) *El {
 			row.kids[0] = macTick(o.Value == e.optValue)
 			macMenuItem(t, row).Gap(3).Padding(0, 9, 0, 6)
 		} else {
-			row.Focusable().Gap(6).Align(Center).Padding(5, 10, 5, 6).Radius(5).
+			pv, r := float32(5), float32(5)
+			if t.spec().halo {
+				pv, r = 7, 8
+			}
+			row.Focusable().Gap(6).Align(Center).Padding(pv, 10, pv, 6).Radius(r).
 				Cursor(CursorPointer).Transition(t.Transition / 2).
 				Hover(func(s *Style) { s.Background = t.Hover }).
 				Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) })
@@ -283,15 +297,20 @@ func VSlider(t *Theme, id string, value, lo, hi, step float64) *El {
 }
 
 func slider(t *Theme, id string, value, lo, hi, step float64, vertical bool) *El {
-	const knob = 16
 	f := float32(0)
 	if hi > lo {
 		f = float32(max(0, min((value-lo)/(hi-lo), 1)))
 	}
-	mac := t.spec().mac
-	rest := t.Border
-	k := Col().W(Px(knob)).H(Px(knob)).Shrink(0).Radius(knob/2).Bg(Hex("#ffffff")).
+	mac, halo := t.spec().mac, t.spec().halo
+	rest, track := t.Border, float32(4)
+	k := Col().W(Px(16)).H(Px(16)).Shrink(0).Radius(8).Bg(Hex("#ffffff")).
 		Border(3, t.Accent).Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).widget("slider-knob")
+	if halo { // a white knob on a tinted track
+		rest, track = haloTrack(t), 6
+		k = Col().W(Px(20)).H(Px(20)).Shrink(0).Radius(10).Bg(white).Border(0.5, black.WithAlpha(0.08)).
+			Shadow(Shadow{Y: 1, Blur: 4, Color: black.WithAlpha(0.25)}).
+			Active(func(s *Style) { s.Scale = 1.12 }).Transition(t.Transition).widget("slider-knob")
+	}
 	if mac {
 		m := macM(t)
 		kw, kh := m.knobW, m.knobH
@@ -305,14 +324,14 @@ func slider(t *Theme, id string, value, lo, hi, step float64, vertical bool) *El
 	if vertical {
 		// Filled from the bottom: the free part first.
 		inset = k.style.Height.v / 2
-		fill := Col(Col().Grow(1-f).Bg(rest).Radius(2), Col().Grow(f).Bg(t.Accent).Radius(2)).
-			W(Px(4)).Margin(inset, 0).widget("slider-track")
+		fill := Col(Col().Grow(1-f).Bg(rest).Radius(track/2), Col().Grow(f).Bg(t.Accent).Radius(track/2)).
+			W(Px(track)).Margin(inset, 0).widget("slider-track")
 		thumb := Col(Col().Grow(1-f).Basis(Px(0)), k, Col().Grow(f).Basis(Px(0))).Align(Center)
 		s = Col(Stack(Row(fill).Justify(Center), thumb).Grow(1)).H(Px(200)).MinH(Px(48)).MaxH(Pct(100)).W(Px(22))
 	} else {
 		inset = k.style.Width.v / 2
-		fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(rest).Radius(2)).
-			H(Px(4)).Margin(0, inset).widget("slider-track")
+		fill := Row(Col().Grow(f).Bg(t.Accent).Radius(track/2), Col().Grow(1-f).Bg(rest).Radius(track/2)).
+			H(Px(track)).Margin(0, inset).widget("slider-track")
 		thumb := Row(Col().Grow(f).Basis(Px(0)), k, Col().Grow(1-f).Basis(Px(0))).Align(Center)
 		s = Row(Stack(Col(fill).Justify(Center), thumb).Grow(1)).W(Px(200)).MinW(Px(48)).MaxW(Pct(100)).H(Px(22))
 	}
@@ -430,9 +449,17 @@ func ProgressBar(t *Theme, frac float64) *El {
 		if t.spec().mac {
 			return indeterminate(t, macMid(t), t.Accent, 6)
 		}
+		if t.spec().halo {
+			return indeterminate(t, haloTrack(t), t.Accent, 6)
+		}
 		return indeterminate(t, t.Border, t.Accent, 4)
 	}
 	f := float32(max(0, min(frac, 1)))
+	if t.spec().halo { // 6px on a tinted track
+		return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(3).Transition(t.Transition),
+			Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
+			H(Px(6)).Bg(haloTrack(t)).Radius(3).Clip().widget("progress")
+	}
 	if t.spec().mac { // 6px, a fainter track
 		return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(3).Transition(t.Transition),
 			Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).

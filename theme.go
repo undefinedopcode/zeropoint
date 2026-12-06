@@ -27,10 +27,56 @@ type Theme struct {
 	// Look is the controls' and chrome's shapes (see WithLook, which sets
 	// the radii to match).
 	Look Look
+	// Tabs is how TabStrip and NavTabs draw their tabs: TabsDefault is
+	// the look's own (underlined in Halo, buttons in the others).
+	Tabs TabStyle
 }
 
-// DarkTheme is the default: a muted slate with a pink accent.
+// DarkTheme is the default: Halo's dark colors, near-black blue-greys
+// with an indigo accent.
 var DarkTheme = Theme{
+	Window:        Hex("#0e0f13"),
+	Surface:       Hex("#17181d"),
+	Titlebar:      Hex("#17181d"),
+	Border:        Hex("#2b2c31"),
+	Text:          Hex("#f0f1f3"),
+	TextDim:       Hex("#a3a8b2"),
+	Accent:        Hex("#5b5bf7"),
+	Hover:         Hex("#ffffff").WithAlpha(0.09),
+	Pressed:       Hex("#ffffff").WithAlpha(0.15),
+	Danger:        Hex("#ff6268"),
+	Shadow:        Hex("#000000").WithAlpha(0.6),
+	Radius:        16,
+	ControlRadius: 10,
+	Font:          "sans-serif",
+	FontSize:      13,
+	Transition:    150 * time.Millisecond,
+}
+
+// LightTheme is DarkTheme's light counterpart: white surfaces on a cool
+// grey.
+var LightTheme = Theme{
+	Window:        Hex("#f2f3f6"),
+	Surface:       Hex("#ffffff"),
+	Titlebar:      Hex("#ffffff"),
+	Border:        Hex("#d5d6da"),
+	Text:          Hex("#14161b"),
+	TextDim:       Hex("#575d69"),
+	Accent:        Hex("#5b5bf7"),
+	Hover:         Hex("#14161b").WithAlpha(0.08),
+	Pressed:       Hex("#14161b").WithAlpha(0.13),
+	Danger:        Hex("#d02f35"),
+	Shadow:        Hex("#14161b").WithAlpha(0.24),
+	Radius:        16,
+	ControlRadius: 10,
+	Font:          "sans-serif",
+	FontSize:      13,
+	Transition:    150 * time.Millisecond,
+}
+
+// ClassicDarkTheme is zeropoint's earlier default, in LookClassic: a
+// muted slate with a pink accent.
+var ClassicDarkTheme = Theme{
 	Window:        Hex("#262a33"),
 	Surface:       Hex("#2e333d"),
 	Titlebar:      Hex("#22262e"),
@@ -47,10 +93,11 @@ var DarkTheme = Theme{
 	Font:          "sans-serif",
 	FontSize:      13,
 	Transition:    120 * time.Millisecond,
+	Look:          LookClassic,
 }
 
-// LightTheme is DarkTheme's light counterpart.
-var LightTheme = Theme{
+// ClassicLightTheme is ClassicDarkTheme's light counterpart.
+var ClassicLightTheme = Theme{
 	Window:        Hex("#eef0f3"),
 	Surface:       Hex("#ffffff"),
 	Titlebar:      Hex("#e4e7ec"),
@@ -67,6 +114,7 @@ var LightTheme = Theme{
 	Font:          "sans-serif",
 	FontSize:      13,
 	Transition:    120 * time.Millisecond,
+	Look:          LookClassic,
 }
 
 // IsLight reports whether t is a light theme (dark text on a light

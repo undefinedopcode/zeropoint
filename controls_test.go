@@ -902,3 +902,30 @@ func TestChordShiftIcon(t *testing.T) {
 		}
 	}
 }
+
+// TestTabStyles: Halo underlines its tabs; the classic look, and any
+// theme asking for them, draws them as buttons; pills sit on a track.
+func TestTabStyles(t *testing.T) {
+	tabs := []Tab{{Key: "a", Title: "A"}, {Key: "b", Title: "B"}}
+	active := func(th *Theme) *El {
+		return TabStrip(th, "ts", tabs, "a", th.Window).kids[0].kids[0].kids[0].kids[0]
+	}
+	if a := active(&DarkTheme); len(a.style.Shadows) != 1 || !a.style.Shadows[0].Inset || a.style.Background.A != 0 {
+		t.Fatalf("halo's tab isn't underlined: %+v", a.style)
+	}
+	if a := active(&ClassicDarkTheme); a.style.Background != ClassicDarkTheme.Surface {
+		t.Fatalf("classic's tab isn't a button: %+v", a.style)
+	}
+	b := DarkTheme
+	b.Tabs = TabsButtons
+	if a := active(&b); a.style.Background != haloRaised(&b) || a.style.Shadows[0].Inset {
+		t.Fatalf("halo's button tab: %+v", a.style)
+	}
+	b.Tabs = TabsPills
+	if a := active(&b); a.style.Background != haloRaised(&b) {
+		t.Fatalf("halo's pill: %+v", a.style)
+	}
+	if sc := TabStrip(&b, "ts", tabs, "a", b.Window).kids[0]; sc.style.Background != haloTrack(&b) {
+		t.Fatalf("pills' track: %+v", sc.style)
+	}
+}

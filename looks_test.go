@@ -42,8 +42,19 @@ func TestWithLook(t *testing.T) {
 	if b := Button(&g, "b", "OK"); b.style.BorderColor != Transparent || b.style.Padding != edges([]float32{8, 16}) {
 		t.Fatalf("gnome button: %+v", b.style)
 	}
-	if b := Button(&DarkTheme, "b", "OK"); b.style.BorderColor != DarkTheme.Border || b.style.Padding != edges([]float32{5, 12}) {
-		t.Fatalf("zeropoint button: %+v", b.style)
+	if b := Button(&ClassicDarkTheme, "b", "OK"); b.style.BorderColor != ClassicDarkTheme.Border || b.style.Padding != edges([]float32{5, 12}) {
+		t.Fatalf("classic button: %+v", b.style)
+	}
+	// Halo's: a raised face on a hairline, lifted.
+	if b := Button(&DarkTheme, "b", "OK"); b.style.Background != haloRaised(&DarkTheme) || b.style.BorderColor != haloEdge(&DarkTheme) ||
+		len(b.style.Shadows) != 1 || b.style.Padding != edges([]float32{8, 14}) {
+		t.Fatalf("halo button: %+v", b.style)
+	}
+	if c := ClassicLightTheme.WithLook(LookClassic); c != ClassicLightTheme || LookClassic.Theme(true) != ClassicDarkTheme {
+		t.Fatal("classic's theme isn't ClassicLightTheme")
+	}
+	if l, ok := ParseLook("Halo"); !ok || l != LookZeropoint {
+		t.Fatal("halo isn't zeropoint's look")
 	}
 }
 

@@ -97,6 +97,11 @@ func Menu(t *Theme, items ...*El) *El {
 	if t.spec().mac {
 		return macMenu(t, Col(items...)).widget("menu")
 	}
+	if t.spec().halo {
+		return Col(items...).Padding(5).Gap(1).MinW(Px(180)).
+			Bg(t.Surface).Border(1, haloEdge(t)).Radius(12).Shadow(haloPop(t)).
+			widget("menu")
+	}
 	return Col(items...).Padding(4).Gap(1).MinW(Px(180)).
 		Bg(t.Surface).Border(1, t.Border).Radius(8).
 		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)}).
@@ -116,7 +121,11 @@ func MenuItem(t *Theme, id, label, shortcut string) *El {
 	if shortcut != "" {
 		row.Kids(chordText(ChordLabel(shortcut), t.FontSize-1, t.TextDim).Margin(0, 0, 0, 24))
 	}
-	return row.ID(id).Focusable().Align(Center).Padding(5, 10).Radius(5).
+	pv, r := float32(5), float32(5)
+	if t.spec().halo {
+		pv, r = 7, 8
+	}
+	return row.ID(id).Focusable().Align(Center).Padding(pv, 10).Radius(r).
 		Cursor(CursorPointer).Transition(t.Transition / 2).
 		Hover(func(s *Style) { s.Background = t.Hover }).
 		Focused(func(s *Style) { s.Background = t.Accent.WithAlpha(0.25) }).

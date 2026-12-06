@@ -20,6 +20,36 @@ type Tab struct {
 	Dot Color
 }
 
+// TabStyle is how a TabStrip's (and NavTabs') tabs are drawn: Theme.Tabs.
+type TabStyle uint8
+
+const (
+	// TabsDefault is the look's own style: TabsUnderline in Halo,
+	// TabsButtons in the others.
+	TabsDefault TabStyle = iota
+	// TabsUnderline: plain words, the active tab's darker and underlined
+	// in the accent, over a hairline across the strip.
+	TabsUnderline
+	// TabsButtons: the active tab raised like a button (TabLook), the
+	// others plain until hovered. For a window's tabs of documents or
+	// terminals.
+	TabsButtons
+	// TabsPills: the tabs on a tinted track, the active one raised on it
+	// (as a Segmented control's choice).
+	TabsPills
+)
+
+// tabStyle is the style t's tabs are drawn in.
+func (t *Theme) tabStyle() TabStyle {
+	if t.Tabs != TabsDefault {
+		return t.Tabs
+	}
+	if t.spec().halo {
+		return TabsUnderline
+	}
+	return TabsButtons
+}
+
 const (
 	tabMaxW = 200
 	tabMinW = 110
@@ -44,6 +74,7 @@ func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 	}
 	sc := Scroll(row).ScrollAxes(true, false).EdgeFade(28, bg).Grow(1).Basis(Px(0)).MinW(Px(0))
 	sc.kids[0].W(Pct(100)).MinW(Px(float32(len(tabs))*(tabMinW+tabGap)-tabGap)).Justify(Center).Padding(4, 0)
+	tabTrack(t, sc, row)
 	all := Select(t, id+".all", opts, active).MinW(Px(0)).Padding(0).bare().
 		W(Px(28)).H(Px(26)).Justify(Center).
 		Hover(func(s *Style) { s.Background = t.Hover })
@@ -54,10 +85,34 @@ func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 	return strip.widget("tab-strip")
 }
 
+// tabTrack styles a strip of tabs, sc scrolling row, for t's tab style:
+// a hairline under underlined tabs, a tinted track under pills.
+func tabTrack(t *Theme, sc, row *El) {
+	switch t.tabStyle() {
+	case TabsUnderline: // the underline on the strip's hairline
+		row.style.Padding.Bottom = 0
+		sc.kids[0].style.Padding.Bottom = 0
+		sc.Shadow(Shadow{Y: -1, Color: haloEdge(t), Inset: true})
+	case TabsPills: // (the track's padding added to the tabs' least width)
+		row.Padding(3)
+		if row.style.MinW.v > 0 {
+			row.style.MinW.v += 6
+		}
+		sc.Bg(haloTrack(t)).Radius(t.ControlRadius + 2)
+	}
+}
+
 // TabLook styles e as a tab is: the active one raised (the surface, a
 // border, a shadow), the others plain until hovered. For an app's own
-// tab-like items (cards in a sidebar) to look like TabStrip's.
+// tab-like items (cards in a sidebar) to look like TabStrip's buttons
+// (TabsButtons).
 func TabLook(t *Theme, e *El, active bool) *El {
+	if t.spec().halo {
+		if active {
+			return e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+		}
+		return e.Bg(Transparent).Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
+	}
 	if active {
 		return e.Bg(t.Surface).Border(1, t.Border).Shadow(Shadow{Y: 1, Blur: 4, Color: Hex("#000000").WithAlpha(0.25)})
 	}
@@ -72,7 +127,25 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 	if active {
 		fg = t.Text
 	}
-	TabLook(t, e, active)
+	switch t.tabStyle() {
+	case TabsUnderline: // words, the active one's underlined; no faces
+		e.Radius(0).Border(1, Transparent)
+		if active {
+			e.Shadow(Shadow{Y: -2, Color: t.Accent, Inset: true})
+		}
+	case TabsPills:
+		e.H(Px(26)).Radius(t.ControlRadius - 1)
+		if active {
+			e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+		} else {
+			e.Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
+		}
+	default:
+		TabLook(t, e, active)
+		if t.spec().halo {
+			e.Radius(t.ControlRadius - 1)
+		}
+	}
 	if tb.Icon != nil {
 		e.Kids(Icon(tb.Icon, 14).Fg(fg))
 	}

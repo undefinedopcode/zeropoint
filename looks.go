@@ -12,8 +12,10 @@ import "strings"
 type Look uint8
 
 const (
-	// LookZeropoint is zeropoint's own: rounded, bordered controls; square
-	// window buttons.
+	// LookZeropoint is zeropoint's own, Halo: soft, rounded controls
+	// raised on hairline edges and light shadows, a glow round the
+	// focused one, tinted selections, round window buttons and underlined
+	// tabs.
 	LookZeropoint Look = iota
 	// LookMac is macOS-like: rounder controls, a glow round the focused
 	// one, a slim title bar with the title centered and the traffic
@@ -33,17 +35,21 @@ const (
 	// capsule buttons, larger corners, flat accents, plain pop-up
 	// chevrons.
 	LookTahoe
+	// LookClassic is zeropoint's earlier look: rounded, bordered controls;
+	// square window buttons; tabs as buttons.
+	LookClassic
 )
 
 // Looks are the stock looks, in order.
-var Looks = []Look{LookZeropoint, LookMac, LookTahoe, LookWindows, LookGnome, LookBreeze}
+var Looks = []Look{LookZeropoint, LookClassic, LookMac, LookTahoe, LookWindows, LookGnome, LookBreeze}
 
-var lookNames = [...]string{"zeropoint", "mac", "windows", "gnome", "breeze", "tahoe"}
+var lookNames = [...]string{"zeropoint", "mac", "windows", "gnome", "breeze", "tahoe", "classic"}
 
-var lookLabels = [...]string{"Zeropoint", "macOS-like (Sequoia)", "Windows-like", "GNOME-like", "Breeze-like", "macOS-like (Tahoe)"}
+var lookLabels = [...]string{"Halo", "macOS-like (Sequoia)", "Windows-like", "GNOME-like", "Breeze-like", "macOS-like (Tahoe)", "Zeropoint classic"}
 
-// String is the look's name: "zeropoint", "mac", "tahoe", "windows",
-// "gnome", "breeze" (for settings files and flags; see ParseLook).
+// String is the look's name: "zeropoint" (Halo), "classic", "mac",
+// "tahoe", "windows", "gnome", "breeze" (for settings files and flags;
+// see ParseLook).
 func (l Look) String() string {
 	if int(l) < len(lookNames) {
 		return lookNames[l]
@@ -59,9 +65,12 @@ func (l Look) Label() string {
 	return lookLabels[0]
 }
 
-// ParseLook is the look named name (as String writes it, any case); ok
-// is false for none.
+// ParseLook is the look named name (as String writes it, or "halo"; any
+// case); ok is false for none.
 func ParseLook(name string) (Look, bool) {
+	if strings.EqualFold(name, "halo") {
+		return LookZeropoint, true
+	}
 	for i, n := range lookNames {
 		if strings.EqualFold(name, n) {
 			return Look(i), true
@@ -79,6 +88,7 @@ const (
 	winCaption                 // wide flat buttons filling the bar's height, at its edge
 	winCircle                  // grey discs
 	winBreeze                  // symbols that fill to discs under the pointer
+	winRound                   // round icon buttons; close red under the pointer
 )
 
 // lookSpec is a look's metrics.
@@ -109,13 +119,16 @@ type lookSpec struct {
 	// hover, hairline edges and soft shadows, the accent's default button.
 	// tahoe: macOS 26's (macMetrics).
 	mac, tahoe bool
+	// halo: Halo's controls (halo.go): raised faces on hairline edges,
+	// tinted tracks, a glow round the focused control.
+	halo bool
 }
 
 var lookSpecs = [...]lookSpec{
 	LookZeropoint: {
-		radius: 10, controlRadius: 6, titleH: 38, win: winIcons, winGap: 2,
-		buttonPad: [2]float32{5, 12}, fieldPad: [2]float32{6, 9},
-		check: 16, checkRadius: 4, switchW: 32, switchH: 18, knob: 14,
+		radius: 16, controlRadius: 10, titleH: 44, titleCenter: true, titleBold: true, win: winRound, winGap: 4,
+		buttonPad: [2]float32{8, 14}, fieldPad: [2]float32{9, 12}, ring: true, halo: true,
+		check: 18, checkRadius: 6, switchW: 38, switchH: 22, knob: 18,
 	},
 	LookMac: {
 		radius: 10, controlRadius: 6, titleH: 32, titleCenter: true, win: winTraffic, winGap: 8,
@@ -144,6 +157,11 @@ var lookSpecs = [...]lookSpec{
 		buttons:   &ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}},
 		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{4, 7}, ring: true, mac: true, tahoe: true,
 		check: 14, checkRadius: 4, switchW: 38, switchH: 22, knob: 20,
+	},
+	LookClassic: {
+		radius: 10, controlRadius: 6, titleH: 38, win: winIcons, winGap: 2,
+		buttonPad: [2]float32{5, 12}, fieldPad: [2]float32{6, 9},
+		check: 16, checkRadius: 4, switchW: 32, switchH: 18, knob: 14,
 	},
 }
 
@@ -174,7 +192,13 @@ func (t *Theme) TitleHeight() float32 { return t.spec().titleH }
 // a glow round it. (Filled looks' controls are see-through, so a glow
 // behind them would tint them: an accent border there.)
 func (t *Theme) focusRing(s *Style) {
-	if sp := t.spec(); !sp.ring || sp.filled {
+	sp := t.spec()
+	if sp.halo { // an accent edge, and a glow round it
+		s.BorderColor = t.Accent
+		s.Shadows = append(s.Shadows[:len(s.Shadows):len(s.Shadows)], haloGlow(t))
+		return
+	}
+	if !sp.ring || sp.filled {
 		s.BorderColor = t.Accent
 		return
 	}
@@ -225,8 +249,15 @@ var lookPalettes = [...][2]lookColors{ // [light, dark]
 
 // Theme is the look in its platform's own colors, light or dark: macOS's,
 // Windows 11's, libadwaita's, Breeze's (zeropoint's: DarkTheme and
-// LightTheme). Fonts and the rest are DarkTheme's.
+// LightTheme; classic's, ClassicDarkTheme and ClassicLightTheme). Fonts
+// and the rest are DarkTheme's.
 func (l Look) Theme(dark bool) Theme {
+	if l == LookClassic {
+		if dark {
+			return ClassicDarkTheme
+		}
+		return ClassicLightTheme
+	}
 	if l == LookZeropoint || int(l) >= len(lookPalettes) {
 		if dark {
 			return DarkTheme

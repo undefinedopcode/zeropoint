@@ -221,6 +221,14 @@ func (w *Window) windowButton(t *Theme, b WindowButton) *El {
 			Bg(t.fill(0.1)).Fg(t.Text).Cursor(CursorPointer).Transition(t.Transition).
 			Hover(func(s *Style) { s.Background = t.fill(0.15) }).
 			Active(func(s *Style) { s.Background = t.fill(0.3) })
+	case winRound:
+		e = Row(Icon(icon, 16)).ID(id).W(Px(28)).H(Px(28)).Radius(14).Justify(Center).Align(Center).
+			Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
+			Active(func(s *Style) { s.Background = t.Pressed })
+		if b == ButtonClose {
+			e.Hover(func(s *Style) { s.Background, s.Foreground = Hex("#d02f35"), white })
+		}
 	case winBreeze:
 		if b != ButtonClose {
 			icon = IconChevronDown

@@ -234,6 +234,9 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 		if selected {
 			e.Bg(macMid(t))
 		}
+	case selected && t.spec().halo: // tinted, the words in the accent
+		fg = haloOnTint(t)
+		e.Bg(haloTint(t))
 	case selected:
 		fg = t.Text
 		e.Bg(t.Accent.WithAlpha(0.22))
@@ -246,7 +249,9 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 		e.Kids(Icon(it.Icon, 15).Fg(fg).Shrink(0))
 	}
 	label := Text(it.Label).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0))
-	if selected {
+	if selected && t.spec().halo {
+		label.Bold()
+	} else if selected {
 		label.Fg(t.Text)
 	}
 	e.Kids(label)
@@ -328,6 +333,7 @@ func NavTabs(t *Theme, n Nav, o NavTabsOpts) *El {
 		bg = t.Titlebar
 	}
 	sc := Scroll(row.Padding(4, 0)).ScrollAxes(true, false).EdgeFade(28, bg).Grow(1).Basis(Px(0)).MinW(Px(0))
+	tabTrack(t, sc, row)
 	strip := Row().Gap(6).Align(Center).MinW(Px(0))
 	if o.Leading != nil {
 		strip.Kids(o.Leading.Shrink(0))

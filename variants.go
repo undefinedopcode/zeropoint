@@ -57,6 +57,9 @@ func (e *El) sized(h, smaller, pad float32) *El {
 	case has("button") || has("select") || has("pull-down"):
 		size(e)
 		e.H(Px(h)).MinH(Px(h))
+		if smaller > 0 && e.style.Radius[0] > 7 { // (Halo's 10 would make a pill of it)
+			e.Radius(7)
+		}
 		e.style.Padding.Top, e.style.Padding.Bottom = 0, 0
 		if has("button") {
 			e.style.Padding.Left, e.style.Padding.Right = pad, pad
@@ -98,11 +101,17 @@ func SegmentedToggles(t *Theme, id string, options []Option, on []string) *El {
 		m := macM(t)
 		h, r = m.btnH, m.btnR
 		row.Bg(macFill(t)).Border(0.5, macFill(t))
+	} else if t.spec().halo {
+		row.Bg(haloTrack(t)).Padding(3).Gap(2)
+		h, r = 34, t.ControlRadius-1
 	} else {
 		row.Bg(t.Sunken()).Border(1, t.Border).Padding(2).Gap(2)
 		r = t.ControlRadius - 1
 	}
 	row.H(Px(h)).Radius(r)
+	if t.spec().halo {
+		row.Radius(t.ControlRadius + 2)
+	}
 	for _, o := range options {
 		isOn := slices.Contains(on, o.Value)
 		seg := Row().ID(id+"."+o.Value).Key(o.Value).Focusable().Gap(6).Align(Center).Justify(Center).
@@ -121,6 +130,8 @@ func SegmentedToggles(t *Theme, id string, options []Option, on []string) *El {
 			macAccentFace(t, seg).Fg(white)
 		case mac:
 			seg.Active(func(s *Style) { s.Background = macFill(t) })
+		case isOn && t.spec().halo: // raised, as Segmented's choice
+			seg.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
 		case isOn:
 			seg.Bg(t.Accent).Fg(t.OnAccent())
 		default:

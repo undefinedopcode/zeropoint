@@ -98,7 +98,7 @@ func TestStyleSheetCascade(t *testing.T) {
 	h.w.setSheet(nil)
 	h.at(0, 0)
 	h.frame()
-	if a.bg.to != th.Surface {
+	if a.bg.to != haloRaised(th) {
 		t.Fatalf("without a sheet: %+v", a.bg.to)
 	}
 }

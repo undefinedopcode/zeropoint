@@ -222,7 +222,7 @@ func toolbarItems(s *state, toggle bool) *zeropoint.El {
 		zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"),
 		zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"),
 		zeropoint.Button(t, "theme", "Theme: "+themeName).Tooltip("zeropoint's dark or light, the look's own dark or light, or the desktop's colours and fonts"),
-		zeropoint.Button(t, "look", "Look: "+look.Label()).Tooltip("The controls' and window's shapes: zeropoint's, macOS-, Windows-, GNOME- or Breeze-like"),
+		zeropoint.Button(t, "look", "Look: "+look.Label()).Tooltip("The controls' and window's shapes: Halo (zeropoint's), classic, macOS-, Windows-, GNOME- or Breeze-like"),
 		zeropoint.Button(t, "layout", "Layout: "+layouts[s.layout].name).Tooltip("The demo's own layout, or zeropoint's Shell's"),
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
 		zeropoint.Text(s.size).Fg(t.TextDim).Size(12),
@@ -425,7 +425,7 @@ func main() {
 	size := flag.Float64("font-size", 0, "UI font size in pixels (11pt is 14.67px at 96 DPI)")
 	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see zeropoint.StyleSheet)")
 	theme := flag.String("theme", "dark", `"dark", "light", "style-dark" or "style-light" (the look's own colours), or "desktop" (its colours and fonts)`)
-	lookFlag := flag.String("look", "zeropoint", `the controls' and chrome's shapes: "zeropoint", "mac", "windows", "gnome" or "breeze" (the Look button cycles them)`)
+	lookFlag := flag.String("look", "zeropoint", `the controls' and chrome's shapes: "zeropoint" (Halo), "classic", "mac", "tahoe", "windows", "gnome" or "breeze" (the Look button cycles them)`)
 	layout := flag.Int("layout", 0, "the window layout to start in: 0 the demo's own, 1-4 the Shell's (the Layout button cycles them)")
 	flag.Parse()
 	fontFlag, sizeFlag = *font, float32(*size)

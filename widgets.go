@@ -19,10 +19,13 @@ func Button(t *Theme, id, label string) *El {
 		Hover(func(s *Style) { s.Background = t.Raise(t.Surface, 0.08) }).
 		Active(func(s *Style) { s.Background = t.Raise(t.Surface, 0.16) }).
 		FocusVisible(t.focusRing)
-	if sp.filled {
+	switch {
+	case sp.filled:
 		b.Bg(t.fill(0.1)).Border(1, Transparent).
 			Hover(func(s *Style) { s.Background = t.fill(0.15) }).
 			Active(func(s *Style) { s.Background = t.fill(0.3) })
+	case sp.halo:
+		haloFace(t, b)
 	}
 	return b.widget("button")
 }
@@ -31,6 +34,12 @@ func Button(t *Theme, id, label string) *El {
 func PrimaryButton(t *Theme, id, label string) *El {
 	if t.spec().mac {
 		return macDefault(t, Button(t, id, label)).widget("primary")
+	}
+	if t.spec().halo { // the accent, deeper under the pointer
+		return Button(t, id, label).Bg(t.Accent).Border(1, t.Accent).Fg(t.OnAccent()).
+			Hover(func(s *Style) { s.Background = t.Accent.Mix(black, 0.12) }).
+			Active(func(s *Style) { s.Background = t.Accent.Mix(black, 0.2) }).
+			widget("primary")
 	}
 	return Button(t, id, label).Bg(t.Accent).Border(1, t.Accent.Mix(Hex("#ffffff"), 0.15)).
 		Fg(t.OnAccent()).
@@ -49,6 +58,13 @@ func PrimaryButton(t *Theme, id, label string) *El {
 func DangerButton(t *Theme, id, label string) *El {
 	if t.spec().mac { // macOS: red words on a plain button
 		return Button(t, id, label).Fg(t.Danger).widget("danger")
+	}
+	if t.spec().halo {
+		red := Hex("#d02f35")
+		return Button(t, id, label).Bg(red).Border(1, red).Fg(white).
+			Hover(func(s *Style) { s.Background = red.Mix(black, 0.12) }).
+			Active(func(s *Style) { s.Background = red.Mix(black, 0.2) }).
+			widget("danger")
 	}
 	return Button(t, id, label).Bg(t.Danger).Border(1, t.Danger.Mix(Hex("#ffffff"), 0.15)).
 		Fg(Hex("#ffffff")).
@@ -102,8 +118,12 @@ func SymbolButton(t *Theme, id, symbol string) *El {
 }
 
 func toolButton(t *Theme, id string, content *El) *El {
+	h, r := float32(24), t.ControlRadius
+	if t.spec().halo {
+		h, r = 28, 8
+	}
 	return Row(content).ID(id).
-		W(Px(28)).H(Px(24)).Radius(t.ControlRadius).Justify(Center).Align(Center).
+		W(Px(28)).H(Px(h)).Radius(r).Justify(Center).Align(Center).
 		Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
 		Active(func(s *Style) { s.Background = t.Pressed }).
@@ -175,8 +195,13 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 	if !open {
 		ty, op, k = 8, 0, 0.96
 	}
-	box := Col(dialog).Bg(t.Surface).Border(1, t.Border).Radius(12).Padding(20).Gap(12).
-		Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)}).
+	box := Col(dialog).Bg(t.Surface).Border(1, t.Border).Radius(12).Padding(20).Gap(12)
+	if t.spec().halo {
+		box.Border(1, haloEdge(t)).Radius(16).Shadow(haloPop(t))
+	} else {
+		box.Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)})
+	}
+	box.
 		BlockClicks().TrapFocus(open).Translate(0, ty).Scale(k).Transition(d).
 		Enter(func(s *Style) { s.TranslateY, s.Scale = 8, 0.96 }).
 		widget("modal")

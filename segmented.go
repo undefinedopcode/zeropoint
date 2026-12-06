@@ -61,14 +61,18 @@ func Segmented(t *Theme, id string, options []Option, value string) *El {
 	if mac {
 		return macSegmented(t, id, segs, n, at, slot, glide)
 	}
-	hi := Row(
-		Col().Key("before").W(Pct(slot*float32(max(at, 0)))).Shrink(0),
-		Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(t.ControlRadius-1).
-			Bg(t.Raise(t.Surface, 0.1)).Border(1, t.Border).
-			Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.25)}).
-			Opacity(map[bool]float32{true: 1, false: 0}[at >= 0]).
-			LayoutTransition(glide).Transition(t.Transition),
-	).Key("track")
-	return Stack(hi, segs).Key(id).Padding(2).Radius(t.ControlRadius+1).
+	face := Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(t.ControlRadius-1).
+		Bg(t.Raise(t.Surface, 0.1)).Border(1, t.Border).
+		Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.25)}).
+		Opacity(map[bool]float32{true: 1, false: 0}[at >= 0]).
+		LayoutTransition(glide).Transition(t.Transition)
+	hi := Row(Col().Key("before").W(Pct(slot*float32(max(at, 0)))).Shrink(0), face).Key("track")
+	box := Stack(hi, segs).Key(id).Padding(2).Radius(t.ControlRadius+1).
 		Bg(t.Sunken()).Border(1, t.Border).Shrink(0).Self(Start).widget("segmented")
+	if t.spec().halo { // a raised face on a tinted track
+		face.Bg(haloRaised(t)).Border(1, haloEdge(t))
+		face.style.Shadows = []Shadow{haloLift(t)}
+		box.Padding(3).Radius(t.ControlRadius+2).Bg(haloTrack(t)).Border(0, Transparent)
+	}
+	return box
 }

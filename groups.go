@@ -17,7 +17,14 @@ func GroupBox(t *Theme, kids ...*El) *El {
 // TabView is pages under a Segmented control, which sits across the top
 // edge of a GroupBox holding the chosen page: choosing a tab sends
 // Selected{ID: id}, and the app passes the page for the new value.
+//
+// In Halo the tabs are words over a hairline, the chosen one underlined
+// in the accent, and the page sits under them.
 func TabView(t *Theme, id string, tabs []Option, value string, page *El) *El {
+	if t.spec().halo {
+		return Col(underlineTabs(t, id, tabs, value), page.Grow(max(page.style.Grow, 1))).
+			Gap(14).Grow(1).widget("tab-view")
+	}
 	box := GroupBox(t, page).Margin(11, 0, 0, 0).Padding(26, 14, 14, 14).Grow(1)
 	seg := Col(Segmented(t, id, tabs, value).Self(Center))
 	return Stack(box, seg).widget("tab-view")
@@ -120,4 +127,33 @@ func GroupedRows(t *Theme, rows ...*El) *El {
 		box.Kids(r.MinH(Px(38)).Padding(7, 10).Align(Center))
 	}
 	return box
+}
+
+// underlineTabs is Halo's TabView's row of tabs: options, the chosen one
+// (value) underlined in the accent. Clicking one, or the arrow keys,
+// sends Selected{ID: id}.
+func underlineTabs(t *Theme, id string, options []Option, value string) *El {
+	row := Row().ID(id).Gap(20).Align(Stretch).Shadow(Shadow{Y: -1, Color: haloEdge(t), Inset: true})
+	for _, o := range options {
+		on := o.Value == value
+		tab := Row().ID(id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(6).Align(Center).
+			Padding(8, 0, 10, 0).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Foreground = t.Text }).
+			FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.12) })
+		if on {
+			tab.Fg(t.Text).Shadow(Shadow{Y: -2, Color: t.Accent, Inset: true})
+		}
+		if o.Icon != nil {
+			tab.Kids(Icon(o.Icon, 15))
+		}
+		if o.Label != "" {
+			tab.Kids(Text(o.Label).NoWrap())
+		}
+		if o.Detail != "" {
+			tab.Tooltip(o.Detail)
+		}
+		tab.role, tab.optOf, tab.optValue, tab.on = roleOption, id, o.Value, on
+		row.Kids(tab)
+	}
+	return row.widget("tabs")
 }

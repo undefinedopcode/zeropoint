@@ -905,8 +905,27 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		}
 		// The hole the shadow's cast around: the box moved and shrunk.
 		sp, br := sh.Spread*sc, max(radii[0], radii[1])
+		hole := render.Rect{X: r.X + sh.X*sc + sp, Y: r.Y + sh.Y*sc + sp, W: max(r.W-2*sp, 0), H: max(r.H-2*sp, 0)}
+		if sh.Blur == 0 {
+			// Sharp: no shade where the hole reaches the box's edge (an
+			// underline's sides), as the drawn edge's half-pixel softening
+			// would leave a faint line there.
+			const out = 4
+			if hole.X <= r.X {
+				hole.X, hole.W = hole.X-out, hole.W+out
+			}
+			if hole.Y <= r.Y {
+				hole.Y, hole.H = hole.Y-out, hole.H+out
+			}
+			if hole.X+hole.W >= r.X+r.W {
+				hole.W += out
+			}
+			if hole.Y+hole.H >= r.Y+r.H {
+				hole.H += out
+			}
+		}
 		l.AddShadow(render.Shadow{
-			Rect:   render.Rect{X: r.X + sh.X*sc + sp, Y: r.Y + sh.Y*sc + sp, W: max(r.W-2*sp, 0), H: max(r.H-2*sp, 0)},
+			Rect:   hole,
 			Radius: max(br-sp, 0), Color: sh.Color.r(), Sigma: max(sh.Blur*sc/2, 0.5), Opacity: op,
 			Inset: true, Box: r, BoxRadius: br,
 		})
