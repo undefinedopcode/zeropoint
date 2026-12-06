@@ -445,3 +445,23 @@ func TestMonospaceFitsItsWidth(t *testing.T) {
 		}
 	}
 }
+
+// Paragraphs in one script after another shape as they do on their own:
+// a font map whose script is set again to what it was keeps the fonts it
+// found for it, and one set to another finds that script's.
+func TestScriptsInTurn(t *testing.T) {
+	paras := []string{"plain latin", "ab שלום cd", "مرحبا بالعالم", "Ελληνικά and latin", "नमस्ते दुनिया", "Кириллица", "สวัสดีชาวโลก", "漢字とかな", "한국어 텍스트", "latin again", "שלום", "more latin"}
+	shared := New(1024, nil)
+	for i, p := range paras {
+		got := shared.Shape(p, Style{Size: 14}).Lines[0].Glyphs
+		want := New(1024, nil).Shape(p, Style{Size: 14}).Lines[0].Glyphs
+		if len(got) != len(want) {
+			t.Fatalf("paragraph %d: %d glyphs, alone %d", i, len(got), len(want))
+		}
+		for j := range got {
+			if got[j].ID != want[j].ID || got[j].X != want[j].X {
+				t.Fatalf("paragraph %d glyph %d: %v at %v, alone %v at %v", i, j, got[j].ID, got[j].X, want[j].ID, want[j].X)
+			}
+		}
+	}
+}

@@ -71,6 +71,11 @@ type emojiFontmap struct {
 	text, emoji *fontscan.FontMap
 	asEmoji     map[rune]bool // runes followed by VS16 in this paragraph
 	color       map[*font.Font]bool
+	// scripts are the scripts the text maps were last set to: setting
+	// one (as the segmenter does for each run) makes the map find its
+	// fonts afresh when next it hasn't a rune cached, from the system's
+	// fonts, whether or not the script changed.
+	scripts map[*fontscan.FontMap]language.Script
 }
 
 func (m *emojiFontmap) ResolveFace(r rune) *font.Face {
@@ -84,7 +89,16 @@ func (m *emojiFontmap) ResolveFace(r rune) *font.Face {
 	return m.text.ResolveFace(r)
 }
 
-func (m *emojiFontmap) SetScript(s language.Script) { m.text.SetScript(s) }
+func (m *emojiFontmap) SetScript(s language.Script) {
+	if last, ok := m.scripts[m.text]; ok && last == s {
+		return
+	}
+	if m.scripts == nil {
+		m.scripts = map[*fontscan.FontMap]language.Script{}
+	}
+	m.scripts[m.text] = s
+	m.text.SetScript(s)
+}
 
 func (m *emojiFontmap) FontLocation(f *font.Font) fontscan.Location {
 	if loc := m.text.FontLocation(f); loc.File != "" {

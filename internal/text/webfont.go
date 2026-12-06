@@ -135,6 +135,7 @@ func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
 	for k := range s.maps {
 		for _, fam := range strings.Split(k.family, ",") {
 			if font.NormalizeFamily(fam) == name {
+				delete(s.fonts.scripts, s.maps[k])
 				delete(s.maps, k)
 				break
 			}
@@ -166,6 +167,7 @@ func (s *System) RemoveFont(family string) {
 	for k := range s.maps {
 		for _, fam := range strings.Split(k.family, ",") {
 			if font.NormalizeFamily(fam) == name {
+				delete(s.fonts.scripts, s.maps[k])
 				delete(s.maps, k)
 				break
 			}
