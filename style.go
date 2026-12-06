@@ -182,6 +182,7 @@ type Style struct {
 	ColSpan   int
 	RowSpan   int
 	Hidden    bool
+	Collapse  int  // the order it goes in when its row hasn't room (El.Collapse)
 	Invisible bool // laid out but not drawn, and inert (see El.Invisible)
 	Clip      bool // clip children to the (rounded) padding box
 	Inert     bool // no hit testing or focus for the element and its children
@@ -315,6 +316,7 @@ func (s *Style) layout(scale float32) layout.Style {
 	if s.Hidden {
 		l.Display = layout.None
 	}
+	l.Collapse = s.Collapse
 	l.Wrap = s.Wrap
 	l.Gap = [2]float32{s.Gap * scale, s.Gap * scale}
 	l.AlignItems = align(s.Align)

@@ -267,7 +267,22 @@ func selectMenu(e *El) *El {
 // Slider picks a value between lo and hi in steps of step (0: any): drag
 // the knob or click the track, or use the arrow keys (Page Up and Down
 // for ten steps, Home and End for the ends). It sends ValueChanged.
+//
+// It's 200px wide if there's room, and shrinks to fit what it's in (to
+// 48px at the least): set W for another width.
 func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
+	return slider(t, id, value, lo, hi, step, false)
+}
+
+// VSlider is a Slider standing up, lo at the bottom: a mixer's or an
+// equalizer's fader. It's 200px tall if there's room, and shrinks to fit
+// what it's in (to 48px at the least): set H for another height. Up and
+// Right raise it, Down and Left lower it.
+func VSlider(t *Theme, id string, value, lo, hi, step float64) *El {
+	return slider(t, id, value, lo, hi, step, true)
+}
+
+func slider(t *Theme, id string, value, lo, hi, step float64, vertical bool) *El {
 	const knob = 16
 	f := float32(0)
 	if hi > lo {
@@ -279,20 +294,35 @@ func Slider(t *Theme, id string, value, lo, hi, step float64) *El {
 		Border(3, t.Accent).Shadow(Shadow{Y: 1, Blur: 3, Color: Hex("#000000").WithAlpha(0.35)}).widget("slider-knob")
 	if mac {
 		m := macM(t)
-		rest, k = macStrong(t), macKnob(t, m.knobW, m.knobH).FocusShownIn(t.focusRing).widget("slider-knob")
+		kw, kh := m.knobW, m.knobH
+		if vertical {
+			kw, kh = kh, kw
+		}
+		rest, k = macStrong(t), macKnob(t, kw, kh).FocusShownIn(t.focusRing).widget("slider-knob")
 	}
-	kw := k.style.Width.v
-	fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(rest).Radius(2)).
-		H(Px(4)).Margin(0, kw/2).widget("slider-track")
-	thumb := Row(Col().Grow(f).Basis(Px(0)), k, Col().Grow(1-f).Basis(Px(0))).Align(Center)
-	s := Row(Stack(Col(fill).Justify(Center), thumb).Grow(1)).ID(id).Focusable().W(Px(200)).H(Px(22)).Shrink(0).Cursor(CursorPointer).
-		Radius(t.ControlRadius).
+	var s *El
+	var inset float32
+	if vertical {
+		// Filled from the bottom: the free part first.
+		inset = k.style.Height.v / 2
+		fill := Col(Col().Grow(1-f).Bg(rest).Radius(2), Col().Grow(f).Bg(t.Accent).Radius(2)).
+			W(Px(4)).Margin(inset, 0).widget("slider-track")
+		thumb := Col(Col().Grow(1-f).Basis(Px(0)), k, Col().Grow(f).Basis(Px(0))).Align(Center)
+		s = Col(Stack(Row(fill).Justify(Center), thumb).Grow(1)).H(Px(200)).MinH(Px(48)).MaxH(Pct(100)).W(Px(22))
+	} else {
+		inset = k.style.Width.v / 2
+		fill := Row(Col().Grow(f).Bg(t.Accent).Radius(2), Col().Grow(1-f).Bg(rest).Radius(2)).
+			H(Px(4)).Margin(0, inset).widget("slider-track")
+		thumb := Row(Col().Grow(f).Basis(Px(0)), k, Col().Grow(1-f).Basis(Px(0))).Align(Center)
+		s = Row(Stack(Col(fill).Justify(Center), thumb).Grow(1)).W(Px(200)).MinW(Px(48)).MaxW(Pct(100)).H(Px(22))
+	}
+	s.ID(id).Focusable().Cursor(CursorPointer).Radius(t.ControlRadius).
 		FocusVisible(func(s *Style) { s.Background = t.Accent.WithAlpha(0.12) })
 	if mac {
 		s.Cursor(CursorDefault).focusVis = nil // the knob rings
 	}
 	s.role = roleSlider
-	s.num = &numSpec{value: value, lo: lo, hi: hi, step: step, inset: kw / 2}
+	s.num = &numSpec{value: value, lo: lo, hi: hi, step: step, inset: inset, vertical: vertical}
 	return s.widget("slider")
 }
 
@@ -356,6 +386,7 @@ type numSpec struct {
 	value, lo, hi, step float64
 	special             string
 	inset               float32 // Slider: track inset, logical px
+	vertical            bool    // a VSlider
 }
 
 func (s *numSpec) clamp(v float64) float64 {
@@ -711,6 +742,9 @@ func (w *Window) sliderAt(n *node, final bool) {
 	s := n.el.num
 	inset := s.inset * w.scale
 	f := float64((w.ptrX*w.scale - n.abs.X - inset) / max(1, n.abs.W-2*inset))
+	if s.vertical { // lo at the bottom
+		f = 1 - float64((w.ptrY*w.scale-n.abs.Y-inset)/max(1, n.abs.H-2*inset))
+	}
 	w.setNum(n, s.clamp(s.lo+max(0, min(f, 1))*(s.hi-s.lo)), final)
 }
 

@@ -293,7 +293,7 @@ func galleryPage(s *state) *zeropoint.El {
 		loadLabel = "Unload"
 	}
 	return zeropoint.Scroll(zeropoint.Col(
-		gallerySection("Controls", "The basics, in the look the Look button picks: buttons, fields, check boxes, switches, radio buttons, a select and a slider.",
+		gallerySection("Controls", "The basics, in the look the Look button picks: buttons, fields, check boxes, switches, radio buttons, a select and sliders, across and up.",
 			zeropoint.Row(zeropoint.Button(t, "gal.c.cancel", "Cancel"), zeropoint.PrimaryButton(t, "gal.c.ok", "Save"),
 				zeropoint.DangerButton(t, "gal.c.del", "Delete"), zeropoint.IconButton(t, "gal.c.add", zeropoint.IconPlus).Tooltip("Add"),
 				zeropoint.TextInput(t, "gal.c.text", g.ctlText).Placeholder("Name"),
@@ -306,6 +306,7 @@ func galleryPage(s *state) *zeropoint.El {
 					zeropoint.Switch(t, "gal.c.dim", "Dim when inactive", g.ctl["dim"])).Gap(6),
 				zeropoint.RadioGroup(t, "gal.c.pick", []zeropoint.Option{{Value: "block", Label: "Block"}, {Value: "bar", Label: "Bar"}}, g.ctlPick),
 				zeropoint.Slider(t, "gal.c.vol", g.ctlVol, 0, 100, 1),
+				zeropoint.VSlider(t, "gal.c.vvol", g.ctlVol, 0, 100, 1).H(zeropoint.Px(72)),
 			).Gap(28).Align(zeropoint.Center).Wrap(),
 		),
 		gallerySection("Segmented control", "Equal-width choices; the highlight glides. Arrows move it when focused.",
@@ -503,7 +504,7 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 		}
 		return true
 	case zeropoint.ValueChanged:
-		if e.ID == "gal.c.vol" {
+		if e.ID == "gal.c.vol" || e.ID == "gal.c.vvol" {
 			g.ctlVol = e.Value
 			return true
 		}

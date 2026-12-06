@@ -83,7 +83,8 @@ func SliderTicks(t *Theme, id string, value, lo, hi, step float64) *El {
 	for range n {
 		ticks.Kids(Col().W(Px(1)).H(Px(5)).Bg(tick))
 	}
-	return Col(s, ticks).W(Px(200)).Shrink(0).widget("slider-ticks")
+	s.W(Pct(100))
+	return Col(s, ticks).W(Px(200)).MinW(Px(48)).MaxW(Pct(100)).widget("slider-ticks")
 }
 
 // SegmentedToggles is a segmented control whose segments are toggles,

@@ -818,7 +818,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	sc := c.scale
 	r := render.Rect{X: ox + lay.X + n.tx.cur*sc + n.rdx.cur + n.fx.cur, Y: oy + lay.Y + n.ty.cur*sc + n.rdy.cur + n.fy.cur, W: lay.W, H: lay.H}
 	n.abs, n.rdxP, n.rdyP = r, n.rdx.cur, n.rdy.cur
-	if n.style.Hidden {
+	if n.gone() {
 		return
 	}
 	if m := n.el.toast; m != nil && m.root && !n.leaving && !c.ghost {
@@ -1037,7 +1037,7 @@ func (n *node) measureScroll(r render.Rect, sc float32) {
 	s := &n.style
 	var w, h float32
 	for _, k := range n.kids {
-		if k.style.Hidden {
+		if k.gone() {
 			continue
 		}
 		kl := k.ln.Layout
@@ -1360,10 +1360,18 @@ func (n *node) contains(x, y float32) bool {
 	return x >= a.X && y >= a.Y && x < a.X+a.W && y < a.Y+a.H
 }
 
+// gone is whether the node is out of sight: hidden, or collapsed for
+// want of room (El.Collapse).
+func (n *node) gone() bool { return n.style.Hidden || n.collapsed() }
+
+// collapsed is whether the last layout left the node out for want of
+// room.
+func (n *node) collapsed() bool { return n.ln != nil && n.ln.Layout.Collapsed }
+
 // hitPath is the chain of nodes from n down to the topmost one under
 // (x, y), in physical pixels.
 func (n *node) hitPath(x, y float32, path []*node) []*node {
-	if n.style.Hidden || n.style.Inert || n.leaving || !n.contains(x, y) {
+	if n.gone() || n.style.Inert || n.leaving || !n.contains(x, y) {
 		return path
 	}
 	path = append(path, n)

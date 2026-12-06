@@ -178,7 +178,7 @@ func flexPreliminary(n *Node, in input) output {
 	avail := flexAvailable(in.known, in.avail, &c)
 	widthOnly := in.run == computeSize && in.need == 1
 	c.widthOnly = widthOnly
-	if widthOnly && !c.isRow && !c.isWrap && widthFree(items) {
+	if widthOnly && !c.isRow && !c.isWrap && widthFree(items) && !collapsible(items) {
 		// A column's width is its widest item's, and the items' widths
 		// don't depend on their heights: they needn't be laid out for
 		// them (nested columns, each measuring its items at each width
@@ -193,6 +193,7 @@ func flexPreliminary(n *Node, in input) output {
 		return output{size: c.container}
 	}
 	flexBaseSizes(&c, avail, items)
+	items, dropped := flexCollapse(&c, avail, items)
 	lines := flexLines(&c, avail, items)
 
 	if some(c.nodeInner[c.main]) {
@@ -232,7 +233,89 @@ func flexPreliminary(n *Node, in input) output {
 			hide(child)
 		}
 	}
+	for _, it := range dropped {
+		hide(it.node)
+		it.node.unrounded.Collapsed = true
+	}
 	return output{size: c.container, overflow: overflow}
+}
+
+func collapsible(items []*flexItem) bool {
+	for _, it := range items {
+		if it.node.Style.Collapse > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// flexCollapse leaves out the items that may go (Style.Collapse), in
+// their order, until the rest fit the line at their smallest: their
+// minimum sizes, or their hypothetical sizes if they won't shrink. Not
+// CSS, which has the items overflow instead; a toolbar wants its least
+// needed controls gone, and the rest whole. With no room to speak of (a
+// min-content size) they all go; with all the room wanted (max-content)
+// none does. A wrapping line has room for them on the next line.
+func flexCollapse(c *flexConsts, avail [2]AvailableSpace, items []*flexItem) (kept, dropped []*flexItem) {
+	if c.isWrap || !collapsible(items) {
+		return items, nil
+	}
+	main := c.main
+	room := c.nodeInner[main]
+	if !some(room) {
+		switch a := avail[main]; a.kind {
+		case definite:
+			room = a.v
+		case minContent:
+			room = 0
+		default:
+			return items, nil
+		}
+		if some(c.maxSize[main]) {
+			room = fmin(room, c.maxSize[main]-c.inset.axisSum(main))
+		}
+	}
+	smallest := make([]f32, len(items))
+	for i, it := range items {
+		m := it.hypoInner[main]
+		if it.shrink > 0 {
+			m = fmax(fmax(or(it.resolvedMinMain, 0), or(it.minSize[main], 0)), it.padding.axisSum(main))
+		}
+		smallest[i] = m + it.margin.axisSum(main)
+	}
+	gone := make([]bool, len(items))
+	for {
+		need, n := f32(0), 0
+		for i := range items {
+			if !gone[i] {
+				need += smallest[i]
+				n++
+			}
+		}
+		if need+sumGaps(c.gap[main], n) <= room {
+			break
+		}
+		next := -1
+		for i, it := range items {
+			k := it.node.Style.Collapse
+			if !gone[i] && k > 0 && (next < 0 || k <= items[next].node.Style.Collapse) {
+				next = i
+			}
+		}
+		if next < 0 {
+			break
+		}
+		gone[next] = true
+	}
+	kept = items[:0:0]
+	for i, it := range items {
+		if gone[i] {
+			dropped = append(dropped, it)
+		} else {
+			kept = append(kept, it)
+		}
+	}
+	return kept, dropped
 }
 
 func flexEmpty(in input, c *flexConsts) output {

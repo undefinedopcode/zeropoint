@@ -420,6 +420,15 @@ func (e *El) Rows(tracks ...Track) *El { e.style.Rows = tracks; return e }
 func (e *El) Span(cols, rows int) *El  { e.style.ColSpan, e.style.RowSpan = cols, rows; return e }
 func (e *El) Hidden(h bool) *El        { e.style.Hidden = h; return e }
 
+// Collapse lets the element go when its row (or column) hasn't room for
+// everything in it at their smallest: those with the lowest order go
+// first, the later of equals first, until the rest fit. It's then laid
+// out, drawn and focused as if Hidden, and comes back when there's room.
+// Order 0, the default, never goes. Give a toolbar's least needed
+// controls the lowest orders; a row that wraps never leaves anything
+// out.
+func (e *El) Collapse(order int) *El { e.style.Collapse = max(order, 0); return e }
+
 // Invisible keeps the element in the layout, taking its space, but
 // doesn't draw it, and makes it inert (no hit testing or focus). Unlike
 // Hidden, terminals inside it keep the size they'd have if shown, so a

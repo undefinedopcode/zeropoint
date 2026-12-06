@@ -292,6 +292,11 @@ type Style struct {
 	// MarginAuto says which margins (left, right, top, bottom) are auto:
 	// they take the free space a flex item leaves.
 	MarginAuto [4]bool
+	// Collapse lets a flex item be left out when a line without wrapping
+	// hasn't room for its items at their smallest: those with the
+	// lowest Collapse go first (the later of equals first), until the
+	// rest fit. 0 never goes. Not CSS (see flexCollapse).
+	Collapse int
 }
 
 func NewStyle() Style { return Style{Shrink: 1} }
@@ -393,6 +398,9 @@ type Layout struct {
 	// Overflow is the extent of the node's content (which may exceed the
 	// node itself), relative to its origin.
 	Overflow Rect
+	// Collapsed says the node was left out for want of room
+	// (Style.Collapse): it has no size, and nor has anything in it.
+	Collapsed bool
 }
 
 // Rect is a box by its edges.

@@ -978,7 +978,7 @@ func (w *Window) setFocus(n *node) {
 func (w *Window) focusScope() *node {
 	scope := w.tree
 	w.tree.walk(func(n *node) bool {
-		if n.style.Hidden || n.el.style.Inert {
+		if n.gone() || n.el.style.Inert {
 			return false
 		}
 		if n.el.trap {
@@ -992,7 +992,7 @@ func (w *Window) focusScope() *node {
 func (w *Window) focusables(scope *node) []*node {
 	var out []*node
 	scope.walk(func(n *node) bool {
-		if n.el.style.Hidden || n.el.style.Inert || n.leaving {
+		if n.el.style.Hidden || n.collapsed() || n.el.style.Inert || n.leaving {
 			return false
 		}
 		if n.el.focusable {
@@ -1055,7 +1055,7 @@ func (w *Window) fixFocus() {
 	// A new element marked AutoFocus takes focus, once it's shown.
 	var auto *node
 	scope.walk(func(n *node) bool {
-		if n.el.style.Hidden || n.el.style.Inert || n.leaving {
+		if n.el.style.Hidden || n.collapsed() || n.el.style.Inert || n.leaving {
 			return false
 		}
 		if n.el.autofocus && !n.autoDone {
@@ -1077,7 +1077,7 @@ func (w *Window) fixFocus() {
 	// so keys don't go to it.
 	found := false
 	scope.walk(func(n *node) bool {
-		if n.el.style.Hidden || n.el.style.Inert || n.leaving {
+		if n.el.style.Hidden || n.collapsed() || n.el.style.Inert || n.leaving {
 			return false
 		}
 		if n == w.focus {

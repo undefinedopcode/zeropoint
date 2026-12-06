@@ -569,6 +569,11 @@ func (w *Window) titlebar(t *Theme, title string, buttons ButtonLayout, active b
 		label.Margin(0, 12)
 		bar.kids = append(bar.kids, Row(label).Grow(1).MinW(Px(0)).Justify(Center).Align(Center))
 	} else {
+		if w.content.titlebar != nil {
+			// Beside the app's title bar content, the title gives way to
+			// it: cut short, then left out.
+			label.Ellipsis().MinW(Px(48)).Collapse(1)
+		}
 		bar.kids = append(bar.kids, label, middle)
 	}
 	if len(buttons.Trailing) > 0 {
