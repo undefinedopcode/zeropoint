@@ -393,6 +393,160 @@ func initTracks(counts trackCounts, template, auto []Track, gap f32) []gridTrack
 	return tracks
 }
 
+// subTracks are the tracks of its parent a subgrid spans in an axis,
+// less its margins, borders and padding at the ends: its own.
+type subTracks struct{ sizes, gutters []f32 }
+
+func (a *subTracks) equal(b *subTracks) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return slicesEqual(a.sizes, b.sizes) && slicesEqual(a.gutters, b.gutters)
+}
+
+func slicesEqual(a, b []f32) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// setSub gives subgrid n its tracks in axis; what it measured with others
+// goes.
+func setSub(n *Node, axis int, t *subTracks) {
+	if n.sub[axis].equal(t) {
+		return
+	}
+	n.sub[axis] = t
+	n.measures, n.perform = nil, nil
+}
+
+// isSubgrid says whether n is a subgrid in axis (with items to size its
+// parent's tracks).
+func isSubgrid(n *Node, axis int) bool {
+	return n.Style.Display == Grid && n.Style.Subgrid[axis] && len(n.Children) > 0
+}
+
+// startEnd is e's start and end in axis.
+func startEnd(e Edges, axis int) (f32, f32) {
+	if axis == 0 {
+		return e.Left, e.Right
+	}
+	return e.Top, e.Bottom
+}
+
+func addStartEnd(e *Edges, axis int, start, end f32) {
+	if axis == 0 {
+		e.Left += start
+		e.Right += end
+	} else {
+		e.Top += start
+		e.Bottom += end
+	}
+}
+
+// subTracksOf are the tracks between track vector indexes idx.
+func subTracksOf(tracks []gridTrack, idx [2]int) *subTracks {
+	t := &subTracks{}
+	for i := idx[0] + 1; i < idx[1]; i += 2 {
+		t.sizes = append(t.sizes, tracks[i].base)
+		if i+2 < idx[1] {
+			t.gutters = append(t.gutters, tracks[i+1].base)
+		}
+	}
+	return t
+}
+
+// estimateCounts estimates a grid's tracks from its items' definite
+// placements: explicit ones, and those before and after.
+func estimateCounts(places [][2]ozLine, explicit [2]int) [2]trackCounts {
+	var est [2]trackCounts
+	for axis := range 2 {
+		lo, hi, span := 0, 0, 0
+		for _, p := range places {
+			l, h, sp := p[axis].minMaxSpan()
+			lo, hi, span = min(lo, max(l, minOZ)), max(hi, min(h, maxOZ)), max(span, sp)
+		}
+		c := trackCounts{neg: max(-lo, 0), explicit: explicit[axis], pos: max(hi-explicit[axis], 0)}
+		if c.len() < span {
+			c.pos = span - c.explicit - c.neg
+		}
+		est[axis] = c
+	}
+	return est
+}
+
+// newGridItem is c, the i'th child, as an item of a grid aligning its
+// items so.
+func newGridItem(c *Node, i int, alignItems, justifyItems Align) *gridItem {
+	cs := c.Style
+	align, justify := cs.AlignSelf, cs.JustifySelf
+	if align == AlignNormal {
+		align = alignItems
+	}
+	if justify == AlignNormal {
+		justify = justifyItems
+	}
+	return &gridItem{
+		node: c, order: i, overflow: cs.Overflow, size: cs.Size, minSize: cs.MinSize, maxSize: cs.MaxSize,
+		padding: cs.Padding, margin: cs.Margin, alignSelf: align, justifySelf: justify,
+		minContent: [2]f32{none, none}, minimum: [2]f32{none, none}, maxContent: [2]f32{none, none},
+	}
+}
+
+// subgridItems are subgrid item it's items, as its parent's in axis
+// (for sizing its tracks there): placed in it, on the lines of the
+// parent it spans; across, over all of it. Those at its ends have its
+// margin and padding at that end as well as theirs.
+func subgridItems(it *gridItem, axis int) []*gridItem {
+	sub := it.node
+	ss := sub.Style
+	area := [2][2]int{it.col, it.row}
+	span := [2]int{area[0][1] - area[0][0], area[1][1] - area[1][0]}
+	explicit := [2]int{len(ss.Columns), len(ss.Rows)}
+	for a := range 2 {
+		if ss.Subgrid[a] {
+			explicit[a] = span[a]
+		}
+	}
+	var kids []*gridItem
+	var places [][2]ozLine
+	for i, c := range sub.Children {
+		if c.Style.Display == None {
+			continue
+		}
+		places = append(places, [2]ozLine{lineOf(c.Style.Column), lineOf(c.Style.Row)})
+		kids = append(kids, newGridItem(c, i, ss.AlignItems, ss.JustifyItems))
+	}
+	est := estimateCounts(places, explicit)
+	placeItems(newOccupancy(est[0], est[1]), kids, places)
+	start, end := startEnd(ss.Margin, axis)
+	ps, pe := startEnd(ss.Padding, axis)
+	for _, k := range kids {
+		lines := [2]*[2]int{&k.col, &k.row}
+		l := lines[axis]
+		s := min(max(l[0], 0), span[axis]-1)
+		e := min(max(l[1], s+1), span[axis])
+		addS, addE := f32(0), f32(0)
+		if s == 0 {
+			addS = start + ps
+		}
+		if e == span[axis] {
+			addE = end + pe
+		}
+		addStartEnd(&k.margin, axis, addS, addE)
+		k.virtual = true
+		*l = [2]int{area[axis][0] + s, area[axis][0] + e}
+		*lines[1-axis] = area[1-axis] // across: the whole subgrid
+	}
+	return kids
+}
+
 func gridLayout(n *Node, in input) output {
 	s := n.Style
 	pad := s.Padding
@@ -435,50 +589,85 @@ func gridLayout(n *Node, in input) output {
 		return output{size: outer}
 	}
 
-	explicit := [2]int{len(s.Columns), len(s.Rows)}
+	// A subgrid's tracks in an axis are those its parent gave it (none,
+	// not in a grid).
+	templates := [2][]Track{s.Columns, s.Rows}
+	autos := [2][]Track{s.AutoColumns, s.AutoRows}
+	for axis := range 2 {
+		if t := n.sub[axis]; s.Subgrid[axis] && t != nil {
+			templates[axis], autos[axis] = nil, nil
+			for _, v := range t.sizes {
+				templates[axis] = append(templates[axis], Track{Kind: TrackLength, Value: v})
+			}
+		}
+	}
+	explicit := [2]int{len(templates[0]), len(templates[1])}
 	var items []*gridItem
 	var places [][2]ozLine
 	for i, c := range n.Children {
-		cs := c.Style
-		if cs.Display == None {
+		if c.Style.Display == None {
 			continue
 		}
-		places = append(places, [2]ozLine{lineOf(cs.Column), lineOf(cs.Row)})
-		align, justify := cs.AlignSelf, cs.JustifySelf
-		if align == AlignNormal {
-			align = alignItems
-		}
-		if justify == AlignNormal {
-			justify = justifyItems
-		}
-		items = append(items, &gridItem{
-			node: c, order: i, overflow: cs.Overflow, size: cs.Size, minSize: cs.MinSize, maxSize: cs.MaxSize,
-			padding: cs.Padding, margin: cs.Margin, alignSelf: align, justifySelf: justify,
-			minContent: [2]f32{none, none}, minimum: [2]f32{none, none}, maxContent: [2]f32{none, none},
-		})
+		places = append(places, [2]ozLine{lineOf(c.Style.Column), lineOf(c.Style.Row)})
+		items = append(items, newGridItem(c, i, alignItems, justifyItems))
 	}
 
 	// Estimate the grid's size from the definitely placed items.
-	var est [2]trackCounts
-	for axis := range 2 {
-		lo, hi, span := 0, 0, 0
-		for _, p := range places {
-			l, h, sp := p[axis].minMaxSpan()
-			lo, hi, span = min(lo, max(l, minOZ)), max(hi, min(h, maxOZ)), max(span, sp)
-		}
-		c := trackCounts{neg: max(-lo, 0), explicit: explicit[axis], pos: max(hi-explicit[axis], 0)}
-		if c.len() < span {
-			c.pos = span - c.explicit - c.neg
-		}
-		est[axis] = c
-	}
+	est := estimateCounts(places, explicit)
 	occ := newOccupancy(est[0], est[1])
 	placeItems(occ, items, places)
 	counts := occ.counts
-	columns := initTracks(counts[0], s.Columns, s.AutoColumns, s.Gap[0])
-	rows := initTracks(counts[1], s.Rows, s.AutoRows, s.Gap[1])
+	for axis := range 2 {
+		if n.sub[axis] == nil || !s.Subgrid[axis] || explicit[axis] == 0 {
+			continue
+		}
+		// A subgrid has no tracks of its own: what's placed past its
+		// parent's goes in the last.
+		for _, it := range items {
+			l := &it.col
+			if axis == 1 {
+				l = &it.row
+			}
+			st := min(max(l[0], 0), explicit[axis]-1)
+			*l = [2]int{st, min(max(l[1], st+1), explicit[axis])}
+		}
+		counts[axis] = trackCounts{explicit: explicit[axis]}
+	}
+	columns := initTracks(counts[0], templates[0], autos[0], s.Gap[0])
+	rows := initTracks(counts[1], templates[1], autos[1], s.Gap[1])
+	for axis, tracks := range [2][]gridTrack{columns, rows} {
+		if t := n.sub[axis]; s.Subgrid[axis] && t != nil {
+			for k, g := range t.gutters {
+				if 2*k+2 < len(tracks)-1 {
+					tracks[2*k+2] = gutterTrack(g)
+				}
+			}
+		}
+	}
 
+	// The items sizing each axis's tracks: a subgrid's, in its place, in
+	// an axis it's a subgrid in.
+	axisItems := [2][]*gridItem{items, items}
+	var subgrids []*gridItem
 	for _, it := range items {
+		if isSubgrid(it.node, 0) || isSubgrid(it.node, 1) {
+			subgrids = append(subgrids, it)
+		}
+	}
+	for axis := range 2 {
+		var list []*gridItem
+		for _, it := range items {
+			if !isSubgrid(it.node, axis) {
+				list = append(list, it)
+				continue
+			}
+			list = append(list, subgridItems(it, axis)...)
+		}
+		if len(subgrids) > 0 {
+			axisItems[axis] = list
+		}
+	}
+	index := func(it *gridItem) {
 		it.colIdx = [2]int{2 * counts[0].toTrack(it.col[0]), 2 * counts[0].toTrack(it.col[1])}
 		it.rowIdx = [2]int{2 * counts[1].toTrack(it.row[0]), 2 * counts[1].toTrack(it.row[1])}
 		for axis, tracks := range [2][]gridTrack{columns, rows} {
@@ -488,11 +677,44 @@ func gridLayout(n *Node, in input) output {
 			}
 		}
 	}
+	for _, it := range items {
+		index(it)
+	}
+	if len(subgrids) > 0 {
+		for axis := range 2 {
+			for _, it := range axisItems[axis] {
+				if it.virtual {
+					index(it)
+				}
+			}
+		}
+	}
+	// giveTracks gives the subgrids their tracks in axis, sized.
+	giveTracks := func(axis int) {
+		for _, it := range subgrids {
+			if !isSubgrid(it.node, axis) {
+				continue
+			}
+			idx, tracks := it.colIdx, columns
+			if axis == 1 {
+				idx, tracks = it.rowIdx, rows
+			}
+			t := subTracksOf(tracks, idx)
+			if k := len(t.sizes); k > 0 {
+				ms, me := startEnd(it.node.Style.Margin, axis)
+				ps, pe := startEnd(it.node.Style.Padding, axis)
+				t.sizes[0] = fmax(0, t.sizes[0]-ms-ps)
+				t.sizes[k-1] = fmax(0, t.sizes[k-1]-me-pe)
+			}
+			setSub(it.node, axis, t)
+		}
+	}
 
 	maxDefinite := func(t *gridTrack, parent f32) f32 { return t.maxFn.definite(parent) }
 	baseSize := func(t *gridTrack, _ f32) f32 { return t.base }
 	trackSizing(0, innerMin[0], innerMax[0], justifyContent, alignContent, availGrid, inner,
-		columns, rows, items, maxDefinite)
+		columns, rows, axisItems[0], maxDefinite)
+	giveTracks(0)
 	colSum := sumBase(columns)
 	if in.run == computeSize && in.need == 1 {
 		// Only the width is wanted: the rows needn't be sized (nor the
@@ -501,11 +723,14 @@ func gridLayout(n *Node, in input) output {
 		return output{size: [2]f32{w, 0}}
 	}
 	inner[0] = or(inner[0], colSum)
-	for _, it := range items {
-		it.areaCached = false
+	for _, list := range axisItems {
+		for _, it := range list {
+			it.areaCached = false
+		}
 	}
 	trackSizing(1, innerMin[1], innerMax[1], alignContent, justifyContent, availGrid, inner,
-		rows, columns, items, baseSize)
+		rows, columns, axisItems[1], baseSize)
+	giveTracks(1)
 	rowSum := sumBase(rows)
 
 	styleSize := [2]f32{or(in.known[0], preferred[0]), or(in.known[1], preferred[1])}
@@ -529,7 +754,7 @@ func gridLayout(n *Node, in input) output {
 	rerunCols := !some(outer[0]) && hasPctCol
 	colChanged := false
 	if !rerunCols {
-		for _, it := range items {
+		for _, it := range axisItems[0] {
 			if !it.crossesIntrinsic[0] {
 				continue
 			}
@@ -543,7 +768,7 @@ func gridLayout(n *Node, in input) output {
 		}
 		rerunCols = colChanged
 	} else {
-		for _, it := range items {
+		for _, it := range axisItems[0] {
 			it.areaCached = false
 			it.minContent[0], it.maxContent[0], it.minimum[0] = none, none, none
 		}
@@ -551,16 +776,17 @@ func gridLayout(n *Node, in input) output {
 	rerunRows := !some(outer[1]) && hasPctRow
 	rowChanged := false
 	if rerunRows {
-		for _, it := range items {
+		for _, it := range axisItems[1] {
 			it.areaCached = false
 			it.minContent[1], it.maxContent[1], it.minimum[1] = none, none, none
 		}
 	}
 	if rerunCols {
 		trackSizing(0, innerMin[0], innerMax[0], justifyContent, alignContent, availGrid, inner,
-			columns, rows, items, baseSize)
+			columns, rows, axisItems[0], baseSize)
+		giveTracks(0)
 		if !rerunRows {
-			for _, it := range items {
+			for _, it := range axisItems[1] {
 				if !it.crossesIntrinsic[1] {
 					continue
 				}
@@ -577,7 +803,8 @@ func gridLayout(n *Node, in input) output {
 	}
 	if rerunRows {
 		trackSizing(1, innerMin[1], innerMax[1], alignContent, justifyContent, availGrid, inner,
-			rows, columns, items, baseSize)
+			rows, columns, axisItems[1], baseSize)
+		giveTracks(1)
 	}
 	if colChanged && !hasPctCol {
 		box[0] = borderBox(0, sumBase(columns))
@@ -610,10 +837,12 @@ func gridLayout(n *Node, in input) output {
 	}
 	if in.run == performLayout {
 		for i, ts := range [2][]gridTrack{columns, rows} {
-			n.Tracks[i] = n.Tracks[i][:0]
-			for _, t := range ts {
+			n.Tracks[i], n.Gutters[i] = n.Tracks[i][:0], n.Gutters[i][:0]
+			for j, t := range ts {
 				if !t.gutter {
 					n.Tracks[i] = append(n.Tracks[i], float32(t.base))
+				} else if j > 0 && j < len(ts)-1 {
+					n.Gutters[i] = append(n.Gutters[i], float32(t.base))
 				}
 			}
 		}

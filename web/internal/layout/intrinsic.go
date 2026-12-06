@@ -9,7 +9,7 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 	if v, ok := l.intrinsic[b]; ok {
 		return v[0], v[1]
 	}
-	if l.signed {
+	if l.signed && !isSubgrid(b) {
 		if v, ok := l.Memo.width(b.sig); ok {
 			if l.Memo.Check {
 				if mn, mx := l.measurePreferred(b); abs32(mn-v[0]) > 0.01 || abs32(mx-v[1]) > 0.01 {

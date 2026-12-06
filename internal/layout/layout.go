@@ -284,6 +284,11 @@ type Style struct {
 	// have (repeating; none: auto).
 	AutoColumns, AutoRows []Track
 	JustifyItems          Align
+	// Subgrid says, for a grid item that's a grid itself, that its
+	// columns (0) or rows (1) are its parent's (grid-template-columns:
+	// subgrid): its items, Children, size the parent's tracks it spans,
+	// and are laid out on them. Not in a grid, it has none in that axis.
+	Subgrid [2]bool
 	// MarginAuto says which margins (left, right, top, bottom) are auto:
 	// they take the free space a flex item leaves.
 	MarginAuto [4]bool
@@ -369,8 +374,11 @@ type Node struct {
 	// Layout is the result of the last Compute, rounded to whole cells.
 	Layout Layout
 	// Tracks are a grid container's column and row sizes, from the last
-	// time it was laid out (not just measured).
-	Tracks [2][]float32
+	// time it was laid out (not just measured), and Gutters the spaces
+	// between them.
+	Tracks, Gutters [2][]float32
+	// sub are a subgrid's tracks, from its parent (Style.Subgrid).
+	sub [2]*subTracks
 
 	measures map[cacheKey]output
 	perform  *cacheEntry

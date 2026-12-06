@@ -162,6 +162,8 @@ type gridItem struct {
 
 	crossesFlex      [2]bool
 	crossesIntrinsic [2]bool
+	// virtual: a subgrid's item, sizing its parent's tracks.
+	virtual bool
 
 	areaCached bool
 	areaCache  [2]f32

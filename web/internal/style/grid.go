@@ -45,6 +45,9 @@ type TrackList struct {
 	AutoFit   bool
 	Auto      []TrackSize
 	AutoNames [][]string // len(Auto)+1
+	// Subgrid: the tracks are the parent grid's (subgrid; its line
+	// names aren't kept).
+	Subgrid bool
 }
 
 // GridLine is one end of an item's placement: auto, a line (by number
@@ -241,6 +244,9 @@ func (c *computer) trackSize(comp []css.Token) (TrackSize, bool) {
 func (c *computer) trackList(ts []css.Token) TrackList {
 	tl := TrackList{AutoAt: -1, Names: [][]string{nil}}
 	comps := components(ts)
+	if len(comps) > 0 && len(comps[0]) == 1 && comps[0][0].IsIdent("subgrid") {
+		return TrackList{AutoAt: -1, Subgrid: true}
+	}
 	if len(comps) == 0 || len(comps) == 1 && len(comps[0]) == 1 && comps[0][0].Kind == css.Ident {
 		return TrackList{AutoAt: -1}
 	}

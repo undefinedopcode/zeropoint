@@ -149,6 +149,21 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 	for _, t := range g.AutoRows {
 		gs.autoRows = append(gs.autoRows, gridTrack(t, h))
 	}
+	// A subgrid's tracks, given it, are as they are: no others.
+	for a, on := range subgrid(b) {
+		t := b.sub[a]
+		if !on || t == nil {
+			continue
+		}
+		tracks, names, auto := &gs.cols, &gs.colNames, &gs.autoCols
+		if a == 1 {
+			tracks, names, auto = &gs.rows, &gs.rowNames, &gs.autoRows
+		}
+		*tracks, *names, *auto = nil, make([][]string, len(t.sizes)+1), nil
+		for _, v := range t.sizes {
+			*tracks = append(*tracks, zl.Track{Kind: zl.TrackLength, Value: v})
+		}
+	}
 	// Areas make the explicit grid at least as big as they are, and name
 	// their lines.
 	auto := func(a []zl.Track) zl.Track {

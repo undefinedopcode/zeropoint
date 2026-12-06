@@ -25,6 +25,27 @@ func isGrid(b *Box) bool {
 	return b.Replaced == nil && (k == style.DisplayGrid || k == style.DisplayInlineGrid)
 }
 
+// subgrid says, of a grid, whether its columns and rows are its parent
+// grid's (grid-template-columns: subgrid).
+func subgrid(b *Box) [2]bool {
+	if g := b.Style.Grid; g != nil && isGrid(b) {
+		return [2]bool{g.Columns.Subgrid, g.Rows.Subgrid}
+	}
+	return [2]bool{}
+}
+
+// isSubgrid says whether b's tracks in either axis come of its parent's:
+// what it measures depends on more than its own content (not kept in
+// the memo).
+func isSubgrid(b *Box) bool {
+	s := subgrid(b)
+	return s[0] || s[1]
+}
+
+// subgridTracks are a subgrid's tracks in an axis, its parent's less its
+// own margins, borders and padding at the ends, and the gaps between.
+type subgridTracks struct{ sizes, gutters []float32 }
+
 // isTable says whether b lays its children out as a table.
 func isTable(b *Box) bool {
 	k := b.Style.Display.Kind
@@ -345,7 +366,7 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	if h, ok := l.heights[k]; ok {
 		return h
 	}
-	if !l.signed {
+	if !l.signed || isSubgrid(c) {
 		return l.measureHeight(c, w, cw, ch, k)
 	}
 	mk := memoKey{c.sig, w, kcw, kch}
@@ -441,6 +462,14 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		// Its height is definite if it says, or the container's is and
 		// the item fills it (stretched, or flexed down a column).
 		c.indefH = !definite(c.Style.Height, pctH) && !(pctH >= 0 && (col || stretched(b, c)))
+		if rn := root.Children[i]; len(rn.Children) > 0 {
+			// A subgrid: laid out on the tracks the grid gave it.
+			for a, on := range rn.Style.Subgrid {
+				if on {
+					c.sub[a] = &subgridTracks{slices.Clone(rn.Tracks[a]), slices.Clone(rn.Gutters[a])}
+				}
+			}
+		}
 		if f := c.fullAt; f == nil || !c.indefH || f[0] != c.forced[0] || f[1] != w || f[2] != pctH || abs32(f[3]-c.forced[1]) > 0.01 {
 			l.block(c, w, pctH, true, nil, 0, 0)
 		} // else laid out at this size already, measuring it
@@ -584,16 +613,48 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 	if !flex {
 		g = newGridSetup(b, w, ownH)
 		g.apply(&root.Style)
+		for a, on := range subgrid(b) {
+			if t := b.sub[a]; on && t != nil {
+				root.Style.Gap[a] = 0 // its parent's gaps
+				if len(t.gutters) > 0 {
+					root.Style.Gap[a] = t.gutters[0]
+				}
+			}
+		}
 	}
 	for _, c := range kids {
 		st := itemStyle(c, w, pct, flex)
 		if g != nil {
 			g.place(c, &st)
 		}
-		root.Children = append(root.Children, &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct),
-			WidthFree: c.Replaced == nil}) // (a replaced item's width can come of its height: its ratio)
+		n := &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct),
+			WidthFree: c.Replaced == nil} // (a replaced item's width can come of its height: its ratio)
+		if g != nil && isSubgrid(c) {
+			l.subgridNode(c, n, w, pct)
+		}
+		root.Children = append(root.Children, n)
 	}
 	return root, kids
+}
+
+// subgridNode makes n, subgrid c's node in its parent's tree, a grid of
+// c's items, for the parent to size its tracks with them (and lay c out
+// on them). Their containing block is taken to be the parent's, w by
+// pct.
+func (l *Layout) subgridNode(c *Box, n *zl.Node, w, pct float32) {
+	cs := containerStyle(c, -1, -1, -1)
+	st := &n.Style
+	st.Display, st.Gap = zl.Grid, cs.Gap
+	st.AlignItems, st.JustifyItems, st.AlignContent, st.JustifyContent = cs.AlignItems, cs.JustifyItems, cs.AlignContent, cs.JustifyContent
+	cg := newGridSetup(c, -1, -1)
+	cg.apply(st)
+	st.Subgrid = subgrid(c)
+	for _, cc := range items(c) {
+		cst := itemStyle(cc, w, pct, false)
+		cg.place(cc, &cst)
+		n.Children = append(n.Children, &zl.Node{Style: cst, Measure: l.measureItem(cc, w, pct), MeasureWidth: l.measureWidth(cc, w, pct),
+			WidthFree: cc.Replaced == nil})
+	}
 }
 
 // flexGridPreferred is a flex or grid container's min- and max-content

@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestGridTracks(t *testing.T) {
 	// 100px, then 1fr and 2fr share what's left of 400 after the gaps.
@@ -49,4 +52,20 @@ func TestGridStartItemPercentPadding(t *testing.T) {
 			t.Errorf("#%s is %vx%v, want 320x%v", id, r[2], r[3], want)
 		}
 	}
+}
+
+func TestSubgrid(t *testing.T) {
+	// Rows of a max-content 1fr grid, spanning it as subgrids of its
+	// columns: the widest label (60) sizes the first column for all of
+	// them (a results chart's party codes). Not in a grid, a subgrid has
+	// no columns of its own: one, its items down it.
+	label := func(id string, w int) string {
+		return fmt.Sprintf(`<div id="%s"><div style="width:%dpx;height:20px"></div></div>`, id, w)
+	}
+	row := `<div style="display:grid;grid-template-columns:subgrid;grid-column:1/-1">%s<div id="%s" style="height:20px"></div></div>`
+	checkBoxes(t, `<div style="display:grid;grid-template-columns:max-content 1fr;row-gap:4px;width:500px">`+
+		fmt.Sprintf(row, label("l1", 40), "b1")+fmt.Sprintf(row, label("l2", 60), "b2")+`</div>
+<div style="display:grid;grid-template-columns:subgrid;width:100px"><div id="x" style="height:5px"></div><div id="y" style="height:5px"></div></div>`, 800,
+		[]box{{"l1", 0, 0, 60, 20}, {"b1", 60, 0, 440, 20}, {"l2", 0, 24, 60, 20}, {"b2", 60, 24, 440, 20},
+			{"x", 0, 44, 100, 5}, {"y", 0, 49, 100, 5}})
 }

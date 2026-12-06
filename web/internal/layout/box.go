@@ -56,6 +56,9 @@ const (
 type Box struct {
 	// Tracks are a grid container's column and row sizes as laid out.
 	Tracks [2][]float32
+	// sub are a subgrid's tracks, columns and rows, from its parent
+	// grid's layout (nil: none given; see subgrid).
+	sub [2]*subgridTracks
 
 	Kind     Kind
 	Node     *dom.Node // the element or text node; nil for anonymous boxes
