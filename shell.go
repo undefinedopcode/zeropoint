@@ -174,11 +174,19 @@ type ShellOpts struct {
 	// and on a narrow window it's a drawer.
 	TabsWhenClosed bool
 	Title          string // in the toolbar
-	Toolbar        *El    // the toolbar's content, after the title
-	NoToggle       bool   // the app has its own SidebarToggle (in Toolbar, say)
-	ToggleTooltip  string // the toggle's, for the app's own shortcut (default Ctrl+\'s)
+	// Toolbar is the toolbar's content, after the title. Room short, it's
+	// cut off at its end; one that grows (an OverflowToolbar, or the
+	// app's own row given Grow, its items shrinking and collapsing) fills
+	// the room instead.
+	Toolbar       *El
+	NoToggle      bool   // the app has its own SidebarToggle (in Toolbar, say)
+	ToggleTooltip string // the toggle's, for the app's own shortcut (default Ctrl+\'s)
 	// Sidebar is the sidebar's header, footer and spacing.
-	Sidebar      SidebarOpts
+	Sidebar SidebarOpts
+	// SidebarBody is the app's own sidebar (a list or tree of its own, a
+	// file browser), filling it in place of the Nav's items (and a Rail's:
+	// leave RailBreakpoint unset).
+	SidebarBody  *El
 	TabsLeading  *El // before the tabs
 	TabsTrailing *El // after them
 	// SidebarTheme draws the sidebar's items and the tabs (default the
@@ -268,7 +276,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		}
 		r.Kids(title())
 		switch {
-		case o.Toolbar != nil && slices.Contains(o.Toolbar.classes, "overflow-toolbar"):
+		case o.Toolbar != nil && (slices.Contains(o.Toolbar.classes, "overflow-toolbar") || o.Toolbar.style.Grow > 0):
 			// It fills the room, and moves what doesn't fit into its menu.
 			r.Kids(Row(o.Toolbar).Grow(1).Shrink(1).Basis(Px(0)).MinW(Px(0)))
 		case o.Toolbar != nil:
@@ -286,6 +294,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		return r
 	}
 	items := func() *El {
+		if o.SidebarBody != nil {
+			return Col(o.SidebarBody.Grow(1).MinH(Px(0)).MinW(Px(0))).Grow(1).MinH(Px(0))
+		}
 		return Sidebar(st, n, o.Sidebar)
 	}
 	// column is the sidebar beside the content: at its width, a rail, or

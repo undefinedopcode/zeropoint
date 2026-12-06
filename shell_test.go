@@ -204,3 +204,32 @@ func TestShellLayouts(t *testing.T) {
 		t.Fatal("no drawer")
 	}
 }
+
+// TestShellSidebarBody: the app's own sidebar fills the sidebar in place
+// of the Nav's items, and a toolbar that grows fills the toolbar's room.
+func TestShellSidebarBody(t *testing.T) {
+	th := &DarkTheme
+	s := &SidebarState{ID: "shell", Open: true, Width: 220}
+	body := Col(TextInput(th, "filter", ""), Col().ID("list").Grow(1)).ID("files")
+	bar := Row(Button(th, "go", "Go"), Spacer(), Button(th, "last", "Last")).ID("bar").Grow(1)
+	o := ShellOpts{State: s, Toolbar: bar, SidebarBody: body}
+	h := newHarness(t, Col())
+	h.show(Shell(th, Nav{ID: "nav"}, o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+	files, list := h.node("files"), h.node("list")
+	if files.abs.X > (shadowMargin+10)*h.w.scale || files.abs.W < 200*h.w.scale || files.abs.W > 230*h.w.scale {
+		t.Fatalf("sidebar body at %v, %v wide", files.abs.X, files.abs.W)
+	}
+	if list.abs.Y+list.abs.H < h.node("content").abs.Y+h.node("content").abs.H-20*h.w.scale {
+		t.Fatal("sidebar body doesn't fill the sidebar's height")
+	}
+	// The growing toolbar reaches the window's buttons.
+	if last, cl := h.node("last"), h.node("zeropoint:close"); cl.abs.X-(last.abs.X+last.abs.W) > 120*h.w.scale {
+		t.Fatalf("toolbar didn't grow: its end %v, the buttons at %v", last.abs.X+last.abs.W, cl.abs.X)
+	}
+	// Closed, the body's out of the way.
+	s.Open = false
+	h.show(Shell(th, Nav{ID: "nav"}, o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+	if h.node("content").abs.X > (shadowMargin+40)*h.w.scale {
+		t.Fatal("closed: content doesn't take the room")
+	}
+}
