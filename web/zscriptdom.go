@@ -461,6 +461,7 @@ func (e *scriptEnv) setup() {
 	e.setupElement(el, html)
 	e.setupShadow(el)
 	e.setupForms()
+	e.setupTables()
 	e.setupDocument(doc)
 	e.setupWindow(target)
 	// on<type>: GlobalEventHandlers' on elements, documents and windows,
@@ -973,7 +974,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		}
 		return -1
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("tabindex", strconv.Itoa(int(v.ToInteger()))) })
-	for _, a := range []string{"colSpan", "rowSpan", "span", "start", "size", "cols", "rows", "maxLength", "minLength"} {
+	for _, a := range []string{"colSpan", "rowSpan", "span", "start", "size", "cols", "maxLength", "minLength"} {
 		attr := strings.ToLower(a)
 		e.acc(html, a, func(n *dom.Node) any {
 			v, _ := attrValue(n, attr)

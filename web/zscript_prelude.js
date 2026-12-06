@@ -381,6 +381,10 @@
     HTMLFormElement: "elements length action method enctype target name noValidate submit requestSubmit reset checkValidity reportValidity",
     HTMLImageElement: "src srcset sizes alt width height naturalWidth naturalHeight complete currentSrc decoding loading crossOrigin useMap isMap",
     HTMLAnchorElement: "href target download rel hreflang type text protocol host hostname port pathname search hash origin username password",
+    HTMLTableElement: "rows tBodies tHead tFoot caption",
+    HTMLTableSectionElement: "rows",
+    HTMLTableRowElement: "cells rowIndex sectionRowIndex",
+    HTMLTableCellElement: "cellIndex colSpan rowSpan",
   };
   Object.keys(ownProps).forEach(function (iface) {
     var C = g[iface];
@@ -393,6 +397,91 @@
       }
     });
   });
+
+  // ---------------------------------------------------------- tables --
+  // Adding and taking away rows, cells and sections (the collections
+  // themselves are the engine's: zscripttable.go).
+  (function () {
+    function outOfRange(i) {
+      return new DOMException("The index provided (" + i + ") is outside the range.", "IndexSizeError");
+    }
+    function index(i) { return i === undefined ? -1 : Math.trunc(Number(i)) || 0; }
+    function insertRow(i) {
+      i = index(i);
+      var rows = this.rows, n = rows.length;
+      if (i < -1 || i > n) throw outOfRange(i);
+      var tr = this.ownerDocument.createElement("tr");
+      if (this.localName !== "table") {
+        this.insertBefore(tr, i === -1 || i === n ? null : rows[i]);
+      } else if (n === 0) {
+        var bodies = this.tBodies;
+        (bodies.length ? bodies[bodies.length - 1] : this.appendChild(this.ownerDocument.createElement("tbody"))).appendChild(tr);
+      } else if (i === -1 || i === n) {
+        rows[n - 1].parentNode.appendChild(tr);
+      } else {
+        rows[i].parentNode.insertBefore(tr, rows[i]);
+      }
+      return tr;
+    }
+    function deleteRow(i) {
+      i = index(i);
+      var rows = this.rows, n = rows.length;
+      if (i === -1) { if (n) rows[n - 1].remove(); return; }
+      if (i < 0 || i >= n) throw outOfRange(i);
+      rows[i].remove();
+    }
+    var T = g.HTMLTableElement && g.HTMLTableElement.prototype;
+    var S = g.HTMLTableSectionElement && g.HTMLTableSectionElement.prototype;
+    var R = g.HTMLTableRowElement && g.HTMLTableRowElement.prototype;
+    if (T) {
+      def(T, "insertRow", insertRow);
+      def(T, "deleteRow", deleteRow);
+      def(T, "createTBody", function createTBody() {
+        var b = this.ownerDocument.createElement("tbody"), bodies = this.tBodies, last = bodies[bodies.length - 1];
+        this.insertBefore(b, last ? last.nextSibling : null);
+        return b;
+      });
+      [["tHead", "thead", "createTHead", "deleteTHead"], ["tFoot", "tfoot", "createTFoot", "deleteTFoot"],
+        ["caption", "caption", "createCaption", "deleteCaption"]].forEach(function (s) {
+        def(T, s[2], function () {
+          var x = this[s[0]];
+          if (x) return x;
+          x = this.ownerDocument.createElement(s[1]);
+          // A caption first, a thead after any caption and colgroups, a
+          // tfoot last.
+          var before = null;
+          if (s[1] === "caption") before = this.firstChild;
+          else if (s[1] === "thead") {
+            for (before = this.firstElementChild; before && (before.localName === "caption" || before.localName === "colgroup");) before = before.nextElementSibling;
+          }
+          this.insertBefore(x, before);
+          return x;
+        });
+        def(T, s[3], function () { var x = this[s[0]]; if (x) x.remove(); });
+      });
+    }
+    if (S) {
+      def(S, "insertRow", insertRow);
+      def(S, "deleteRow", deleteRow);
+    }
+    if (R) {
+      def(R, "insertCell", function insertCell(i) {
+        i = index(i);
+        var cells = this.cells, n = cells.length;
+        if (i < -1 || i > n) throw outOfRange(i);
+        var td = this.ownerDocument.createElement("td");
+        this.insertBefore(td, i === -1 || i === n ? null : cells[i]);
+        return td;
+      });
+      def(R, "deleteCell", function deleteCell(i) {
+        i = index(i);
+        var cells = this.cells, n = cells.length;
+        if (i === -1) { if (n) cells[n - 1].remove(); return; }
+        if (i < 0 || i >= n) throw outOfRange(i);
+        cells[i].remove();
+      });
+    }
+  })();
 
   // ------------------------------------------ Image, Audio, Option --
   // Named constructors that make elements.
