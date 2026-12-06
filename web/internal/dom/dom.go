@@ -99,6 +99,10 @@ const (
 	Target
 	// Custom marks a custom element that's been upgraded (defined).
 	Custom
+	// CheckedSet says the engine has the element's checkedness (a
+	// checkbox or radio a form has), and Checked is it: it's no longer
+	// its checked attribute.
+	CheckedSet
 )
 
 // CustomName says whether a tag is a valid custom element name: a

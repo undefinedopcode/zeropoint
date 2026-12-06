@@ -440,6 +440,13 @@ func (fm *zform) controlModes(pg *layout.Page) {
 			} else {
 				pg.Controls[f.n] = layout.ControlBox
 			}
+		case fieldCheck, fieldRadio:
+			// With appearance: none the page draws it (a CSS toggle
+			// switch: its box, ::before and :checked); clicks and keys
+			// reach it as the page's (pageClick).
+			if c.Appearance != "none" {
+				pg.Controls[f.n] = layout.ControlBox
+			}
 		default:
 			pg.Controls[f.n] = layout.ControlBox
 		}
@@ -460,6 +467,24 @@ func (fm *zform) moved(placed map[*dom.Node]layout.Placed) bool {
 		}
 	}
 	return false
+}
+
+// checkedStates gives d's checkboxes and radios that have been asked
+// their checkedness (shown, ticked, set by a script) :checked as it is:
+// the field's, not the checked attribute's.
+func (z *Zero) checkedStates(d *zeroDoc) {
+	fm := z.form
+	if fm == nil {
+		return
+	}
+	for _, f := range fm.fields {
+		if f.kind != fieldCheck && f.kind != fieldRadio || f.n.Doc() != d.dom {
+			continue
+		}
+		if v, ok := fm.vals[f]; ok {
+			z.setChecked(f.n, v.checked)
+		}
+	}
 }
 
 // controls are the fields' controls, where painting last placed them.
@@ -736,6 +761,20 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
 		if f := fm.byNode[x]; f != nil && !f.disabled {
 			switch f.kind {
+			case fieldCheck, fieldRadio:
+				if z.page != nil && z.page.Controls[f.n] != 0 {
+					return false // its control has the click
+				}
+				if f.kind == fieldCheck {
+					v := fm.value(f)
+					v.checked = !v.checked
+				} else {
+					fm.pick(f)
+				}
+				z.fieldChanged(f)
+				fm.gen++
+				z.restyled()
+				return true
 			case fieldSubmit:
 				z.submit(f, f)
 				return true

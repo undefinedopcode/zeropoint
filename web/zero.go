@@ -521,6 +521,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.laidW = -1 // a font came: lay the text out again
 		d.memo.Reset()
 	}
+	if d == z.cur {
+		z.checkedStates(d)
+	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
 		defer z.tl.span("restyle", "", time.Now())
 		ok := z.restyle(d)
@@ -559,6 +562,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	t := time.Now()
 	d.styler.SetEnv(z.env(w, h, dark))
 	z.motionOf(d)
+	z.checkedStates(d)
 	d.styler.Compute(d.dom)
 	clear(d.styler.Changes) // restyling scripts asked for: laid out now
 	d.styler.Changes = d.styler.Changes[:0]

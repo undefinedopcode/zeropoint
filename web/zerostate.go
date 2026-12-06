@@ -27,6 +27,17 @@ func (z *Zero) setState(n *dom.Node, s dom.State, on bool) {
 	n.SetStateReach(s, on, self, desc, sib, up, all)
 }
 
+// setChecked gives n's :checked from its field (not its attribute, from
+// now on).
+func (z *Zero) setChecked(n *dom.Node, on bool) {
+	if z.cur == nil {
+		return
+	}
+	self, desc, sib, all, up := z.cur.styler.StateReach(n, dom.Checked)
+	n.SetStateReach(dom.CheckedSet, true, self, desc, sib, up, all)
+	n.SetStateReach(dom.Checked, on, self, desc, sib, up, all)
+}
+
 // setChain sets s on n and its ancestors, clearing it from those of old
 // that aren't among them.
 func (z *Zero) setChain(old, n *dom.Node, s dom.State) {

@@ -254,6 +254,11 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 	case n.Is(atom.Br):
 		box.Kind = Break
 		return []*Box{box}
+	case n.Is(atom.Input) && s.Display.InlineLevel():
+		// A checkbox or radio the page draws (appearance: none) is a box
+		// of its own, sized as the page says, with its ::before and
+		// ::after: an inline-block, as a control is.
+		box.Kind = Atomic
 	case s.Display.Kind == style.DisplayInline:
 		box.Kind = Inline
 	case s.Display.InlineLevel():
@@ -478,6 +483,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		case "hidden":
 			return nil
 		case "checkbox", "radio":
+			if s.Appearance == "none" {
+				return nil // the page draws it
+			}
 			return &Replaced{Control: t, DefaultW: 13, DefaultH: 13}
 		case "submit", "button", "reset":
 			l := n.Attr("value")

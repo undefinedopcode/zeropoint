@@ -52,7 +52,7 @@ func (st *Styler) StateReach(n *dom.Node, s dom.State) (self, desc, sib, all, up
 }
 
 var stateNames = map[string]dom.State{"hover": dom.Hover, "active": dom.Active, "focus": dom.Focus,
-	"-moz-focusring": dom.Focus, "focus-visible": dom.FocusVisible}
+	"-moz-focusring": dom.Focus, "focus-visible": dom.FocusVisible, "checked": dom.Checked}
 
 // note adds what a selector's state pseudo-classes reach.
 func (ri *reachInfo) note(c *css.Complex) {

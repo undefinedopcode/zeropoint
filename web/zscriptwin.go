@@ -462,6 +462,9 @@ func (e *scriptEnv) setupForms() {
 		} else {
 			fm.value(f).checked = v.ToBoolean()
 		}
+		if fm == z.form && z.cur != nil {
+			z.checkedStates(z.cur) // :checked at once (matches(), querySelector)
+		}
 		changed(fm)
 	})
 	e.acc(html, "type", func(n *dom.Node) any {

@@ -1502,3 +1502,16 @@ func TestCreateHTMLDocumentNoTitle(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// :checked is the box's checkedness as a script set it, at once: not its
+// checked attribute.
+func TestScriptCheckedMatches(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><input type=checkbox id=a checked><input type=radio name=r id=r1 checked><input type=radio name=r id=r2>`), "https://e.com/")
+	js := `var a = document.getElementById("a"), r2 = document.getElementById("r2");
+var before = a.matches(":checked");
+a.checked = false; r2.checked = true;
+[before, a.matches(":checked"), a.hasAttribute("checked"), [...document.querySelectorAll(":checked")].map(e => e.id).join("+")].join()`
+	if got, want := eval(t, z, js), "true,false,true,r2"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

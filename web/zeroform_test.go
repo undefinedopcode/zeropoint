@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 func formDoc(t *testing.T, src string) (*Zero, *zform) {
@@ -148,5 +151,85 @@ func TestFormEvents(t *testing.T) {
 	// Disabled fields aren't sent, and the stray one outside isn't either.
 	if q.Has("stray") {
 		t.Error("a field outside the form was sent")
+	}
+}
+
+// A checkbox with appearance: none is the page's to draw (a CSS toggle
+// switch: its track, its ::before knob, both by :checked); a click on it,
+// on its label, or Space on it ticks the field, and :checked follows the
+// field (not the checked attribute). A plain checkbox is the toolkit's.
+func TestFormToggleSwitch(t *testing.T) {
+	z := laidOut(t, `<!doctype html><style>
+.toggle input { appearance: none; position: relative; width: 40px; height: 24px; background: rgb(196, 196, 196) }
+.toggle input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; background: white }
+.toggle input:checked { background: rgb(47, 125, 50) }
+.toggle input:checked::before { left: 18px }
+.toggle input:focus-visible { outline: 2px solid blue }
+#plain:checked { color: red }
+</style><form action="/f"><label class="toggle" id="l"><input type="checkbox" id="t" name="sub" value="yes"> Subscribe</label>
+<input type="checkbox" id="plain" name="p" checked></form>`)
+	tg, plain := z.cur.dom.ByID("t"), z.cur.dom.ByID("plain")
+	if _, ok := z.page.Controls[tg]; ok {
+		t.Error("the toggle has the toolkit's control")
+	}
+	if z.page.Controls[plain] != layout.ControlBox {
+		t.Error("a plain checkbox isn't the toolkit's control")
+	}
+	track := func() string { return style.Of(tg).Background.Color.String() }
+	knob := func() float32 {
+		b := z.page.BoxOf(tg)
+		for _, c := range b.Children {
+			if c.Pseudo == "before" {
+				return c.X - b.X
+			}
+		}
+		t.Fatal("no ::before box")
+		return 0
+	}
+	sub := func() string {
+		u, _, _ := z.form.submission(z.form.byNode[tg], nil)
+		return u.RawQuery
+	}
+	check := func(when string, on bool) {
+		t.Helper()
+		z.relayout()
+		wantTrack, wantKnob, wantQ := "rgb(196, 196, 196)", float32(2), "p=on"
+		if on {
+			wantTrack, wantKnob, wantQ = "rgb(47, 125, 50)", 18, "sub=yes&p=on"
+		}
+		if got := track(); got != wantTrack {
+			t.Errorf("%s: track %s, want %s", when, got, wantTrack)
+		}
+		if got := knob(); got != wantKnob {
+			t.Errorf("%s: knob at %v, want %v", when, got, wantKnob)
+		}
+		if got := sub(); got != wantQ {
+			t.Errorf("%s: submits %q, want %q", when, got, wantQ)
+		}
+	}
+	check("at first", false)
+	click := func(x, y float32) {
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y})
+		z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x, Y: y})
+		z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x, Y: y})
+	}
+	x, y := centre(t, z, "t")
+	click(x, y)
+	check("clicked", true)
+	lp := z.page.Places()[z.cur.dom.ByID("l")]
+	click(lp.X+lp.W-5, y) // the label's text
+	check("its label clicked", false)
+	z.setFocus(tg, true)
+	z.Key(zp.WebKey{Key: zp.Key(' '), Pressed: true})
+	check("Space", true)
+	if tg.State&dom.FocusVisible == 0 || style.Of(tg).Outline.Width != 2 {
+		t.Error("no :focus-visible from the keyboard")
+	}
+	// The plain checkbox, unticked by its control, isn't :checked though
+	// it has the attribute.
+	z.form.value(z.form.byNode[plain]).checked = false
+	z.relayout()
+	if style.Of(plain).Color.String() == "rgb(255, 0, 0)" {
+		t.Error("an unticked checkbox with the checked attribute matches :checked")
 	}
 }

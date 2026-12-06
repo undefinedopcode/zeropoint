@@ -1013,8 +1013,8 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		})
 		return found
 	case "checked":
-		if e.State&dom.Checked != 0 {
-			return true
+		if e.State&dom.CheckedSet != 0 {
+			return e.State&dom.Checked != 0
 		}
 		switch {
 		case e.Is(atom.Input):
@@ -1371,7 +1371,7 @@ func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 		s := &cp.Simple[i]
 		if s.Kind == SelPseudo {
 			switch s.Name {
-			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring":
+			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked":
 				continue
 			case "is", "where", "matches", "-webkit-any", "not", "has", "host", "host-context":
 				continue // may hold state: assume it can match
