@@ -186,41 +186,149 @@ type crossing struct {
 	dir int
 }
 
+// An edge of a polygon being filled.
+type edge struct {
+	a, b   Point
+	lo, hi float64 // its ys: it crosses a sample y with lo <= y < hi
+	dir    int
+	x      float64 // where it crosses this sample row (+Inf: nowhere)
+	none   bool    // it doesn't (a NaN or infinite x)
+}
+
+// cross sets where e crosses sample row y.
+func (e *edge) cross(y float64) {
+	a, b := e.a, e.b
+	e.x = a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X)
+	if e.none = math.IsNaN(e.x) || math.IsInf(e.x, 0); e.none {
+		e.x = math.Inf(1)
+	}
+}
+
 // fill adds the polygons' coverage to cov (w×h), by the nonzero or
 // even-odd rule.
+//
+// Each sample row's crossings are those of the edges spanning it: edges
+// sorted by their tops, an active list of those begun and not yet ended
+// (a stroked chart line is thousands of polygons, most rows crossing a
+// few of them), kept in order of where they cross: from one sample row to
+// the next that hardly changes, so sorting them again is about a pass.)
 func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
+	var edges []edge
+	for _, p := range polys {
+		for i := range p {
+			a, b := p[i], p[(i+1)%len(p)]
+			if a.Y == b.Y || math.IsNaN(a.Y) || math.IsNaN(b.Y) {
+				continue // never crosses one (or never with a number for x)
+			}
+			e := edge{a: a, b: b, lo: a.Y, hi: b.Y, dir: 1}
+			if b.Y < a.Y {
+				e.lo, e.hi, e.dir = b.Y, a.Y, -1
+			}
+			if e.hi <= 0 || e.lo >= float64(h) {
+				continue
+			}
+			edges = append(edges, e)
+		}
+	}
+	if len(edges) == 0 {
+		return
+	}
+	// Each edge in the bucket of the first sample row it crosses (a
+	// counting sort): rows are r = py*subRows + sr.
+	rows := h * subRows
+	sampleY := func(r int) float64 { return float64(r/subRows) + (float64(r%subRows)+0.5)/subRows }
+	first := make([]int32, len(edges))
+	starts := make([]int32, rows+2)
+	for i := range edges {
+		e := &edges[i]
+		r := rows
+		if e.lo < float64(h) {
+			r = max(0, int(math.Ceil(max(e.lo, -1)*subRows-0.5)))
+			for r < rows && sampleY(r) < e.lo {
+				r++
+			}
+			for r > 0 && sampleY(r-1) >= e.lo {
+				r--
+			}
+			if r < rows && e.hi <= sampleY(r) {
+				r = rows // crosses none
+			}
+		}
+		first[i] = int32(r)
+		starts[r+1]++
+	}
+	for r := 1; r < len(starts); r++ {
+		starts[r] += starts[r-1]
+	}
+	order := make([]int32, len(edges))
+	at := slices.Clone(starts[:rows+1])
+	for i, r := range first {
+		order[at[r]] = int32(i)
+		at[r]++
+	}
 	var xs []crossing
+	var active, merged []int32
 	const weight = 1.0 / subRows
 	for py := range h {
+		if len(active) == 0 && starts[py*subRows] == starts[rows] {
+			break // none to come
+		}
 		for sr := range subRows {
+			r := py*subRows + sr
 			y := float64(py) + (float64(sr)+0.5)/subRows
+			// Those going on, where they cross now (still about in order),
+			k := 0
+			for _, i := range active {
+				e := &edges[i]
+				if e.hi <= y {
+					continue // ended
+				}
+				active[k] = i
+				k++
+				e.cross(y)
+			}
+			active = active[:k]
+			for i := 1; i < len(active); i++ { // (insertion: nearly in order)
+				j, v := i, active[i]
+				for x := edges[v].x; j > 0 && edges[active[j-1]].x > x; j-- {
+					active[j] = active[j-1]
+				}
+				active[j] = v
+			}
+			// and those beginning, sorted, merged in.
+			if add := order[starts[r]:starts[r+1]]; len(add) > 0 {
+				for _, i := range add {
+					edges[i].cross(y)
+				}
+				slices.SortFunc(add, func(i, j int32) int {
+					if xi, xj := edges[i].x, edges[j].x; xi < xj {
+						return -1
+					} else if xi > xj {
+						return 1
+					}
+					return 0
+				})
+				merged = merged[:0]
+				a := 0
+				for _, i := range add {
+					for a < len(active) && edges[active[a]].x <= edges[i].x {
+						merged = append(merged, active[a])
+						a++
+					}
+					merged = append(merged, i)
+				}
+				merged = append(merged, active[a:]...)
+				active, merged = merged, active
+			}
 			xs = xs[:0]
-			for _, p := range polys {
-				for i := range p {
-					a, b := p[i], p[(i+1)%len(p)]
-					if (a.Y <= y) == (b.Y <= y) {
-						continue
-					}
-					dir := 1
-					if b.Y < a.Y {
-						dir = -1
-					}
-					x := a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X)
-					if math.IsNaN(x) || math.IsInf(x, 0) {
-						continue
-					}
-					xs = append(xs, crossing{x, dir})
+			for _, i := range active {
+				if e := &edges[i]; !e.none {
+					xs = append(xs, crossing{e.x, e.dir})
 				}
 			}
-			slices.SortFunc(xs, func(a, b crossing) int {
-				switch {
-				case a.x < b.x:
-					return -1
-				case a.x > b.x:
-					return 1
-				}
-				return 0
-			})
+			if len(xs) < 2 {
+				continue
+			}
 			wind := 0
 			for i := 0; i+1 < len(xs); i++ {
 				wind += xs[i].dir
