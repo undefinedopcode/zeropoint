@@ -662,10 +662,12 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 		}
 	case roleList:
 		return w.treeKey(f, k, text) || w.listKey(f, k)
-	case roleSlider:
+	case roleSlider, roleStepper:
 		s := e.num
 		step := s.step
-		if step <= 0 {
+		if step <= 0 && e.role == roleStepper {
+			step = 1
+		} else if step <= 0 {
 			step = (s.hi - s.lo) / 100
 		}
 		v := f.numValue()

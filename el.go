@@ -185,6 +185,7 @@ const (
 	roleSelect
 	roleSlider
 	roleStep // a NumberInput's step button
+	roleStepper
 	roleList
 	roleListItem
 	roleTabs

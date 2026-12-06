@@ -1,6 +1,9 @@
 package zeropoint
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // Widgets are functions returning styled elements. Most are plain
 // compositions app code could write itself; Split, Scroll, Stack and
@@ -104,6 +107,75 @@ func SplitButton(t *Theme, id string, content *El, open bool, menu *El) *El {
 		arrow.Bg(t.Pressed).Fg(t.Text)
 	}
 	return Row(main, arrow).Gap(1).Align(Center).widget("split-button")
+}
+
+// SplitPushButton is a push button joined to a ⌄ that opens a menu of
+// variants ("Export" and its formats): the label sends Click{ID: id}; the
+// ⌄ sends Click{ID: id + ".menu"}, and menu is its popover while open
+// (Dismiss carries id + ".menu"). SplitButton is the toolbar's kind.
+func SplitPushButton(t *Theme, id, label string, open bool, menu *El) *El {
+	sp := t.spec()
+	r := t.ControlRadius
+	face := t.Surface
+	if sp.halo {
+		face = haloRaised(t)
+	}
+	part := func(e *El, tl, bl, tr, br float32) *El {
+		return e.Justify(Center).Align(Center).Radii(tl, tr, br, bl).Focusable().
+			Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background = face.Mix(t.Text, 0.05) }).
+			Active(func(s *Style) { s.Background = face.Mix(t.Text, 0.1) }).
+			FocusVisible(t.focusRing)
+	}
+	main := part(Row(Text(label)).ID(id).Padding(sp.buttonPad[0], sp.buttonPad[1]-2, sp.buttonPad[0], sp.buttonPad[1]), r, r, 0, 0)
+	arrow := part(Row(Icon(IconChevronDown, 14)).ID(id+".menu").W(Px(30)), 0, 0, r, r)
+	if menu != nil {
+		arrow.Popover(open, menu)
+	}
+	if open {
+		arrow.Bg(t.Pressed)
+	}
+	line := t.Border
+	if sp.halo {
+		line = haloEdge(t)
+	}
+	div := Col().W(Px(1)).Bg(line).Margin(7, 0).Shrink(0)
+	e := Row(main, div, arrow).Align(Stretch).Shrink(0).Radius(r).Bg(face).Border(1, t.Border)
+	if sp.halo {
+		e.Border(1, haloEdge(t)).Shadow(haloLift(t))
+	} else if sp.filled {
+		e.Bg(t.fill(0.1)).Border(1, Transparent)
+	}
+	return e.widget("split-push-button")
+}
+
+// Stepper is a value between lo and hi with − and + buttons either side,
+// on a tinted track: the arrow keys step it too. It sends ValueChanged
+// (Final); step 0 is 1.
+func Stepper(t *Theme, id string, value, lo, hi, step float64) *El {
+	spec := &numSpec{value: value, lo: lo, hi: hi, step: step}
+	btn := func(dir int, ic *IconImage, on bool) *El {
+		b := Row(Icon(ic, 14)).ID(id + "\x00" + strconv.Itoa(dir)).W(Px(26)).H(Px(26)).Radius(t.ControlRadius - 2).
+			Justify(Center).Align(Center).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
+			Active(func(s *Style) { s.Background = t.Pressed }).widget("stepper-button")
+		if !on {
+			b.Opacity(0.35).Inert(true)
+		}
+		b.role, b.optOf, b.stepDir = roleStep, id, dir
+		return b
+	}
+	num := Text(spec.format(value)).Bold().TextCenter().MinW(Px(28)).Padding(0, 2)
+	e := Row(btn(-1, IconMinus, value > lo), num, btn(1, IconPlus, value < hi)).ID(id).Focusable().
+		Gap(2).Align(Center).Padding(3).Radius(t.ControlRadius + 1).Shrink(0).Self(Start).
+		Transition(t.Transition).FocusVisible(t.focusRing)
+	if t.spec().halo {
+		e.Bg(haloTrack(t)).Border(1, Transparent)
+	} else {
+		e.Bg(t.Sunken()).Border(1, t.Border)
+	}
+	e.role, e.num = roleStepper, spec
+	return e.widget("stepper")
 }
 
 // IconButton is a small square button showing an icon.

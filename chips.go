@@ -28,20 +28,48 @@ func Chip(t *Theme, c ChipSpec) *El {
 	if c.On {
 		fg, bg, border = t.Text, t.Accent.WithAlpha(0.22), t.Accent.WithAlpha(0.7)
 	}
+	halo := t.spec().halo
+	if halo { // faint, edged; on, tinted with the accent and in its words
+		fg, bg, border = t.TextDim, t.Text.WithAlpha(0.045), haloEdge(t)
+		if c.On {
+			fg, bg, border = haloOnTint(t), haloTint(t), t.Accent.WithAlpha(0.35)
+		}
+	}
 	e := Row().Gap(5).Align(Center).H(Px(24)).Padding(0, 10).Radius(12).Shrink(0).
 		Fg(fg).Bg(bg).Border(1, border).Transition(t.Transition).widget("chip")
+	if halo {
+		e.Gap(6).H(Px(28)).Padding(0, 12).Radius(14)
+	}
 	if c.On && c.Toggle {
-		e.Kids(Icon(IconCheck, 12).Fg(t.Accent))
+		tick := t.Accent
+		if halo {
+			tick = fg
+		}
+		e.Kids(Icon(IconCheck, 12).Fg(tick))
 	}
 	if c.Icon != nil {
-		e.Kids(Icon(c.Icon, 13).Fg(t.TextDim))
+		ic := t.TextDim
+		if halo {
+			ic = fg
+		}
+		e.Kids(Icon(c.Icon, 13).Fg(ic))
 	}
 	e.Kids(Text(c.Label).Size(t.FontSize - 1).NoWrap())
 	if c.Removable {
 		x := IconButton(t, c.ID+".remove", IconClose).Size(10).W(Px(16)).H(Px(16)).Radius(8).Tooltip("Remove")
 		e.Kids(x).Padding(0, 4, 0, 10)
+		if halo {
+			x.W(Px(20)).H(Px(20)).Radius(10)
+			e.Padding(0, 4, 0, 12)
+		}
 	}
-	if c.Toggle {
+	if c.Toggle && halo {
+		e.ID(c.ID).Focusable().Cursor(CursorPointer).FocusVisible(t.focusRing)
+		if !c.On {
+			e.Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text })
+		}
+		e.role, e.on = roleToggle, c.On
+	} else if c.Toggle {
 		e.ID(c.ID).Focusable().Cursor(CursorPointer).
 			Hover(func(s *Style) { s.BorderColor = t.Accent.WithAlpha(0.6) }).
 			Focused(func(s *Style) { s.BorderColor = t.Accent })

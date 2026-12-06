@@ -48,6 +48,11 @@ type Toast struct {
 	Timeout time.Duration
 	// Progress shows a bar from 0 to 1; NoProgress (or less) for none.
 	Progress float64
+	// Snack makes it a snackbar: one line in a pill of the text's colour
+	// (dark on a light theme, light on a dark one), its icon in the
+	// kind's colour, its buttons small pills ("Project saved · Undo").
+	// Its Body, Media and Progress aren't shown.
+	Snack bool
 }
 
 // NoProgress is a Toast without a progress bar.
@@ -173,6 +178,9 @@ func toastEl(t *Theme, id string, ts Toast, seq int, edge float32, top bool) *El
 	base := id + "/" + ts.Key
 	accent := map[ToastKind]Color{ToastInfo: t.Accent, ToastSuccess: Hex("#3fb950"), ToastWarning: Hex("#d29922"),
 		ToastError: t.Danger}[ts.Kind]
+	if ts.Snack {
+		return toastMotions(snackEl(t, base, id, ts, accent, edge), id, ts, seq, edge, top)
+	}
 	var lead *El
 	switch {
 	case ts.Media != nil:
@@ -212,9 +220,65 @@ func toastEl(t *Theme, id string, ts Toast, seq int, edge float32, top bool) *El
 	stripe := Col().W(Px(3)).Radius(2).Bg(accent).Shrink(0)
 	el := Row(stripe, content).Key(ts.Key).ID(base).Gap(10).Padding(12, 12, 12, 10).
 		Bg(t.Surface).Radius(10).Border(1, t.Border).
-		Shadow(Shadow{Y: 6, Blur: 22, Color: Hex("#000000").WithAlpha(0.4)}).
 		Cursor(CursorPointer).Transition(toastMotion).
 		Hover(func(s *Style) { s.Background = t.Surface.Mix(t.Text, 0.04) })
+	if t.spec().halo {
+		el.Radius(16).Padding(14, 14, 14, 12).Border(1, haloEdge(t)).Shadow(haloPop(t))
+	} else {
+		el.Shadow(Shadow{Y: 6, Blur: 22, Color: Hex("#000000").WithAlpha(0.4)})
+	}
+	return toastMotions(el, id, ts, seq, edge, top)
+}
+
+// snackEl is a Snack toast: a pill in the text's colour.
+func snackEl(t *Theme, base, id string, ts Toast, accent Color, edge float32) *El {
+	bg, fg := t.Text, t.Window
+	el := Row().Key(ts.Key).ID(base).Gap(10).Align(Center).H(Px(40)).Padding(0, 6, 0, 14).Radius(20).
+		Bg(bg).Fg(fg).Cursor(CursorPointer).Transition(toastMotion).Shrink(0).MaxW(Pct(100))
+	if t.spec().halo {
+		el.Shadow(haloPop(t))
+	} else {
+		el.Shadow(Shadow{Y: 6, Blur: 22, Color: Hex("#000000").WithAlpha(0.4)})
+	}
+	switch {
+	case edge > 0:
+		el.Self(End)
+	case edge < 0:
+		el.Self(Start)
+	default:
+		el.Self(Center)
+	}
+	if ts.Kind == ToastSuccess { // a green that reads on the pill
+		accent = Hex("#1f9d55")
+		if t.IsLight() {
+			accent = Hex("#3ccf7a")
+		}
+	}
+	if ts.Icon != nil {
+		el.Kids(Icon(ts.Icon, 16).Fg(accent).Shrink(0))
+	}
+	el.Kids(Text(ts.Title).Bold().Ellipsis().Shrink(1).MinW(Px(0)))
+	for _, b := range ts.Buttons {
+		btn := Row(Text(b.Label).Size(t.FontSize-1).Bold()).ID(base+"/a/"+b.ID).H(Px(28)).Padding(0, 12).Radius(14).
+			Align(Center).Bg(fg.WithAlpha(0.16)).Fg(fg).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background = fg.WithAlpha(0.26) }).
+			Active(func(s *Style) { s.Background = fg.WithAlpha(0.34) }).
+			FocusVisible(func(s *Style) { s.Shadows = []Shadow{{Spread: 2, Color: t.Accent}} }).
+			Focusable().Shrink(0).widget("button")
+		btn.toast = &toastMark{toaster: id, key: ts.Key, action: b.ID, primary: b.Primary}
+		el.Kids(btn)
+	}
+	closeBtn := Row(Icon(IconClose, 11)).ID(base + "/close").W(Px(28)).H(Px(28)).Radius(14).
+		Justify(Center).Align(Center).Fg(fg.WithAlpha(0.7)).Cursor(CursorPointer).Transition(t.Transition).
+		Hover(func(s *Style) { s.Background, s.Foreground = fg.WithAlpha(0.16), fg }).
+		Tooltip("Dismiss").Shrink(0).widget("icon-button")
+	closeBtn.toast = &toastMark{toaster: id, key: ts.Key, close: true}
+	return el.Kids(closeBtn)
+}
+
+// toastMotions gives a toast el its entrance and exit, and marks it as
+// the toast's root.
+func toastMotions(el *El, id string, ts Toast, seq int, edge float32, top bool) *El {
 	// In from the corner's edge, and out the same way.
 	from := func(s *Style) {
 		s.Opacity = 0
