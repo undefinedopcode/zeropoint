@@ -107,6 +107,19 @@ func TestFillSameAsEveryEdge(t *testing.T) {
 			polys = append(polys, p)
 		}
 		check("random", polys, n%2 == 0)
+		// And in a window: the same there, nothing elsewhere.
+		x0, y0 := rng.IntN(w), rng.IntN(h)
+		win := rect{x0, y0, x0 + rng.IntN(w-x0+1), y0 + rng.IntN(h-y0+1)}
+		got, want := make([]float32, w*h), make([]float32, w*h)
+		fillIn(got, w, h, polys, n%2 == 0, win)
+		fillEvery(want, w, h, polys, n%2 == 0)
+		for i := range got {
+			x, y := i%w, i/w
+			in := x >= win.x0 && x < win.x1 && y >= win.y0 && y < win.y1
+			if (in && math.Abs(float64(got[i]-want[i])) > 1e-5) || (!in && got[i] != 0) {
+				t.Fatalf("window %v: pixel %d,%d: %v, want %v (in it: %v)", win, x, y, got[i], want[i], in)
+			}
+		}
 	}
 	lines, _ := chartPaths(3, 30, w, h)
 	for _, l := range lines {

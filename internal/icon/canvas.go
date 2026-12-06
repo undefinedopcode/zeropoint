@@ -76,6 +76,155 @@ type Canvas struct {
 	Pix   []float32 // 4 per pixel
 	clips [][]float32
 	cov   []float32 // scratch
+	// win is the part drawn in (SetWindow): nothing outside it is (its
+	// pixels, and clips' and scratch coverage there, are left as they are).
+	win    rect
+	winSet bool
+	masks  [][]float32 // made and done with (Mask, Release)
+}
+
+// Mask is a W×H coverage mask, 0 in the window (and anything outside it),
+// to give PushMask or Release.
+func (c *Canvas) Mask() []float32 {
+	if n := len(c.masks); n > 0 {
+		m := c.masks[n-1]
+		c.masks = c.masks[:n-1]
+		win := c.window()
+		for y := win.y0; y < win.y1; y++ {
+			clear(m[y*c.W+win.x0 : y*c.W+win.x1])
+		}
+		return m
+	}
+	return make([]float32, c.W*c.H)
+}
+
+// Release is done with a mask from Mask.
+func (c *Canvas) Release(m []float32) {
+	if len(m) == c.W*c.H {
+		c.masks = append(c.masks, m)
+	}
+}
+
+// CoverageInto adds a path's coverage (as Coverage's) to cov, in the
+// window.
+func (c *Canvas) CoverageInto(cov []float32, segs []Seg, m Affine, evenOdd bool) {
+	if !c.misses(segs, m, 1) {
+		c.fillInto(cov, segs, m, evenOdd)
+	}
+}
+
+// UnionInto makes dst the union of its coverage and src's (as of shapes
+// both cover parts of), in the window.
+func (c *Canvas) UnionInto(dst, src []float32) {
+	win := c.window()
+	for y := win.y0; y < win.y1; y++ {
+		for i := y*c.W + win.x0; i < y*c.W+win.x1; i++ {
+			dst[i] += src[i] * (1 - dst[i])
+		}
+	}
+}
+
+// SetWindow draws only in [x0, x1) × [y0, y1) from now on: shapes
+// elsewhere are passed over, and pixels outside it left as they are.
+func (c *Canvas) SetWindow(x0, y0, x1, y1 int) {
+	c.win = rect{max(0, x0), max(0, y0), min(c.W, x1), min(c.H, y1)}
+	c.win.x1, c.win.y1 = max(c.win.x0, c.win.x1), max(c.win.y0, c.win.y1)
+	c.winSet = true
+}
+
+func (c *Canvas) window() rect {
+	if !c.winSet {
+		return rect{0, 0, c.W, c.H}
+	}
+	return c.win
+}
+
+// ClearWindow makes the window's pixels transparent again (and ends
+// any clips), to draw in it anew.
+func (c *Canvas) ClearWindow() {
+	for len(c.clips) > 0 {
+		c.PopClip()
+	}
+	win := c.window()
+	for y := win.y0; y < win.y1; y++ {
+		clear(c.Pix[4*(y*c.W+win.x0) : 4*(y*c.W+win.x1)])
+	}
+}
+
+// Layer is a transparent canvas of c's size and window, to draw a group
+// in and Draw over c.
+func (c *Canvas) Layer() *Canvas {
+	l := NewCanvas(c.W, c.H)
+	l.win, l.winSet = c.win, c.winSet
+	return l
+}
+
+// each calls f with the index of each pixel in c's window.
+func (c *Canvas) each(f func(i int)) {
+	win := c.window()
+	for y := win.y0; y < win.y1; y++ {
+		for i := y*c.W + win.x0; i < y*c.W+win.x1; i++ {
+			f(i)
+		}
+	}
+}
+
+// atMost1 makes coverage over 1 (shapes overlapping) 1, in the window.
+func (c *Canvas) atMost1(cov []float32) {
+	win := c.window()
+	for y := win.y0; y < win.y1; y++ {
+		row := cov[y*c.W+win.x0 : y*c.W+win.x1]
+		for i, v := range row {
+			row[i] = min(v, 1)
+		}
+	}
+}
+
+// BytesInto puts the window's pixels, as Bytes has them, in out (W×H×4
+// bytes).
+func (c *Canvas) BytesInto(out []byte) {
+	win := c.window()
+	for y := win.y0; y < win.y1; y++ {
+		for i := 4 * (y*c.W + win.x0); i < 4*(y*c.W+win.x1); i++ {
+			out[i] = uint8(math.Min(1, math.Max(0, float64(c.Pix[i])))*255 + 0.5)
+		}
+	}
+}
+
+// near is the window and margin pixels about it, or nil if it's all
+// the canvas (for flattenNear).
+func (c *Canvas) near(margin float64) *[4]float64 {
+	if !c.winSet {
+		return nil
+	}
+	w := c.win
+	return &[4]float64{float64(w.x0) - margin, float64(w.y0) - margin, float64(w.x1) + margin, float64(w.y1) + margin}
+}
+
+// misses says whether a path transformed by m, and margin pixels about
+// it, is all outside the window (its control points' box is).
+func (c *Canvas) misses(segs []Seg, m Affine, margin float64) bool {
+	if !c.winSet {
+		return false
+	}
+	x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, s := range segs {
+		n := 1
+		if s.Op == CubeTo {
+			n = 3
+		} else if s.Op == Close {
+			n = 0
+		}
+		for _, p := range s.P[:n] {
+			q := m.Apply(p)
+			if math.IsNaN(q.X) || math.IsNaN(q.Y) {
+				return false
+			}
+			x0, y0, x1, y1 = math.Min(x0, q.X), math.Min(y0, q.Y), math.Max(x1, q.X), math.Max(y1, q.Y)
+		}
+	}
+	w := c.win
+	return x1+margin < float64(w.x0) || x0-margin > float64(w.x1) || y1+margin < float64(w.y0) || y0-margin > float64(w.y1)
 }
 
 // NewCanvas makes a transparent w×h canvas.
@@ -95,8 +244,12 @@ func (c *Canvas) Bytes() []byte {
 func (c *Canvas) scratch() []float32 {
 	if len(c.cov) != c.W*c.H {
 		c.cov = make([]float32, c.W*c.H)
+		return c.cov
 	}
-	clear(c.cov)
+	win := c.window() // (only it's drawn in)
+	for y := win.y0; y < win.y1; y++ {
+		clear(c.cov[y*c.W+win.x0 : y*c.W+win.x1])
+	}
 	return c.cov
 }
 
@@ -104,28 +257,29 @@ func (c *Canvas) scratch() []float32 {
 // m.
 func (c *Canvas) Coverage(segs []Seg, m Affine, evenOdd bool) []float32 {
 	cov := make([]float32, c.W*c.H)
-	c.fillInto(cov, segs, m, evenOdd)
+	if !c.misses(segs, m, 1) {
+		c.fillInto(cov, segs, m, evenOdd)
+	}
 	return cov
 }
 
 func (c *Canvas) fillInto(cov []float32, segs []Seg, m Affine, evenOdd bool) {
-	subs := flatten(segs, m.Apply)
+	subs := flattenNear(segs, m.Apply, c.near(1))
 	polys := make([]polygon, 0, len(subs))
 	for _, s := range subs {
 		if len(s.pts) > 2 {
 			polys = append(polys, s.pts)
 		}
 	}
-	fill(cov, c.W, c.H, polys, evenOdd)
-	for i := range cov {
-		cov[i] = min(cov[i], 1)
-	}
+	fillIn(cov, c.W, c.H, polys, evenOdd, c.window())
+	c.atMost1(cov)
 }
 
 // PushClip narrows drawing to a path (filled, transformed by m), until
 // PopClip.
 func (c *Canvas) PushClip(segs []Seg, m Affine, evenOdd bool) {
-	cov := c.Coverage(segs, m, evenOdd)
+	cov := c.Mask()
+	c.CoverageInto(cov, segs, m, evenOdd)
 	c.PushMask(cov)
 }
 
@@ -133,18 +287,23 @@ func (c *Canvas) PushClip(segs []Seg, m Affine, evenOdd bool) {
 func (c *Canvas) PushMask(cov []float32) {
 	if n := len(c.clips); n > 0 {
 		prev := c.clips[n-1]
-		for i := range cov {
-			cov[i] *= prev[i]
-		}
+		c.each(func(i int) { cov[i] *= prev[i] })
 	}
 	c.clips = append(c.clips, cov)
 }
 
-// PopClip ends the innermost clip.
-func (c *Canvas) PopClip() { c.clips = c.clips[:len(c.clips)-1] }
+// PopClip ends the innermost clip (its mask is done with).
+func (c *Canvas) PopClip() {
+	n := len(c.clips) - 1
+	c.Release(c.clips[n])
+	c.clips = c.clips[:n]
+}
 
 // Fill fills a path, transformed by m.
 func (c *Canvas) Fill(segs []Seg, m Affine, evenOdd bool, p Paint) {
+	if c.misses(segs, m, 1) {
+		return
+	}
 	cov := c.scratch()
 	c.fillInto(cov, segs, m, evenOdd)
 	c.composite(cov, p)
@@ -157,15 +316,22 @@ func (c *Canvas) Stroke(segs []Seg, m Affine, st StrokeStyle, p Paint) {
 		return
 	}
 	k := m.Scale()
-	subs := flatten(segs, m.Apply)
+	reach := 1.5 // past the line, in half widths: a square cap's corner
+	if st.Join == JoinMiter {
+		reach = max(reach, st.MiterLimit, 4)
+	}
+	if c.misses(segs, m, st.Width*k/2*reach+1) {
+		return
+	}
+	var subs []subpath
 	if len(st.Dashes) > 0 {
-		subs = dash(subs, st.Dashes, st.DashOffset, k)
+		subs = dash(flatten(segs, m.Apply), st.Dashes, st.DashOffset, k)
+	} else {
+		subs = flattenNear(segs, m.Apply, c.near(st.Width*k/2*reach+1))
 	}
 	cov := c.scratch()
-	fill(cov, c.W, c.H, outline(subs, st.Width*k/2, st), false)
-	for i := range cov {
-		cov[i] = min(cov[i], 1)
-	}
+	fillIn(cov, c.W, c.H, outline(subs, st.Width*k/2, st), false, c.window())
+	c.atMost1(cov)
 	c.composite(cov, p)
 }
 
@@ -175,21 +341,25 @@ func (c *Canvas) composite(cov []float32, p Paint) {
 	if n := len(c.clips); n > 0 {
 		clip = c.clips[n-1]
 	}
-	for i, a := range cov {
-		if a <= 0 {
-			continue
-		}
-		if clip != nil {
-			a *= clip[i]
+	win := c.window()
+	for y := win.y0; y < win.y1; y++ {
+		for i := y*c.W + win.x0; i < y*c.W+win.x1; i++ {
+			a := cov[i]
 			if a <= 0 {
 				continue
 			}
+			if clip != nil {
+				a *= clip[i]
+				if a <= 0 {
+					continue
+				}
+			}
+			col := p.Color
+			if p.At != nil {
+				col = p.At(float64(i%c.W)+0.5, float64(i/c.W)+0.5)
+			}
+			c.blend(i, col, a)
 		}
-		col := p.Color
-		if p.At != nil {
-			col = p.At(float64(i%c.W)+0.5, float64(i/c.W)+0.5)
-		}
-		c.blend(i, col, a)
 	}
 }
 
@@ -210,21 +380,21 @@ func (c *Canvas) Draw(o *Canvas, opacity float32) {
 	if n := len(c.clips); n > 0 {
 		clip = c.clips[n-1]
 	}
-	for i := 0; i < c.W*c.H; i++ {
+	c.each(func(i int) {
 		a := opacity
 		if clip != nil {
 			a *= clip[i]
 		}
 		s := o.Pix[4*i : 4*i+4]
 		if a <= 0 || s[3] <= 0 {
-			continue
+			return
 		}
 		px := c.Pix[4*i : 4*i+4]
 		k := 1 - s[3]*a
 		for j := range 4 {
 			px[j] = s[j]*a + px[j]*k
 		}
-	}
+	})
 }
 
 // dash splits polylines into dashes (lengths in path units; k converts

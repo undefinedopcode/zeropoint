@@ -10,6 +10,7 @@ package svg
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strconv"
@@ -159,7 +160,12 @@ func (d *Doc) Ratio() float64 {
 // Render draws the document at w×h pixels: premultiplied RGBA bytes.
 func (d *Doc) Render(w, h int) []byte {
 	c := icon.NewCanvas(w, h)
-	r := &renderer{d: d, c: c, used: map[*node]bool{}}
+	d.render(&renderer{d: d, c: c, used: map[*node]bool{}}, w, h)
+	return c.Bytes()
+}
+
+// render draws (or measures) the document at w×h with r.
+func (d *Doc) render(r *renderer, w, h int) {
 	// The root's own size is the image's: its view box fits into it.
 	st := defaultState()
 	vw, vh := float64(w), float64(h)
@@ -169,7 +175,6 @@ func (d *Doc) Render(w, h int) []byte {
 		r.vp = [2]float64{d.ViewBox[2], d.ViewBox[3]}
 	}
 	r.children(d.root, m, st)
-	return c.Bytes()
 }
 
 // viewBoxXform maps an svg (or symbol) element's view box into the
@@ -252,6 +257,9 @@ type renderer struct {
 	c    *icon.Canvas
 	vp   [2]float64 // the nearest viewport's size, for percentages
 	used map[*node]bool
+	// measure, if not nil, is told what would be painted, and nothing is
+	// (zdiff.go).
+	measure *measurer
 }
 
 // props is a node's properties: presentation attributes, then the style
@@ -413,13 +421,21 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	group := op < 1 && (len(n.kids) > 0 || n.name == "use")
 	target := r.c
 	if group {
-		r.c = icon.NewCanvas(target.W, target.H)
+		if r.measure != nil {
+			r.measure.push(fmt.Sprint("group ", op))
+		} else {
+			r.c = target.Layer()
+		}
 	} else if op < 1 {
 		st.fillOp *= op
 		st.strokeOp *= op
 	}
 	if clip != nil {
-		r.pushClip(clip, m, st)
+		if r.measure != nil {
+			r.measure.push(fmt.Sprint("clip ", r.measure.nodeKey(r, clip), m, st.clipEvenOdd))
+		} else {
+			r.pushClip(clip, m, st)
+		}
 	}
 	switch n.name {
 	case "g", "a", "switch":
@@ -464,12 +480,20 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		}
 	}
 	if clip != nil {
-		r.c.PopClip()
+		if r.measure != nil {
+			r.measure.pop()
+		} else {
+			r.c.PopClip()
+		}
 	}
 	if group {
-		g := r.c
-		r.c = target
-		r.c.Draw(g, float32(op))
+		if r.measure != nil {
+			r.measure.pop()
+		} else {
+			g := r.c
+			r.c = target
+			r.c.Draw(g, float32(op))
+		}
 	}
 }
 
@@ -495,7 +519,7 @@ func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
 	if t, ok := cp.attr["transform"]; ok {
 		cm = cm.Mul(parseTransform(t))
 	}
-	cov := make([]float32, r.c.W*r.c.H)
+	cov := r.c.Mask()
 	for _, k := range cp.kids {
 		p := r.props(k)
 		if p["display"] == "none" {
@@ -520,15 +544,19 @@ func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
 		if v, ok := p["clip-rule"]; ok {
 			even = v == "evenodd"
 		}
-		c := r.c.Coverage(segs, km, even)
-		for i := range cov {
-			cov[i] += c[i] * (1 - cov[i])
-		}
+		c := r.c.Mask()
+		r.c.CoverageInto(c, segs, km, even)
+		r.c.UnionInto(cov, c)
+		r.c.Release(c)
 	}
 	r.c.PushMask(cov)
 }
 
 func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st state) {
+	if r.measure != nil {
+		r.measure.shape(r, segs, name, m, st)
+		return
+	}
 	open := name == "line" || name == "polyline"
 	if !st.fill.none && !(name == "line") {
 		if pt, ok := r.paintFor(st.fill, st, st.fillOp, segs, m); ok {

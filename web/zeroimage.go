@@ -41,6 +41,8 @@ type zeroImage struct {
 	// waiters are told when it's loaded (or couldn't be): scripts'
 	// images, for their load events.
 	waiters []func(w, h int, ok bool)
+	// used is the frame (z.frames0) it was last asked for in.
+	used uint64
 }
 
 type sizedImage struct {
@@ -55,11 +57,10 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	defer z.mu.Unlock()
 	im := z.images[u]
 	if im == nil {
-		im = &zeroImage{layout: true}
-		z.images[u] = im
-		go z.fetchImage(u, im, z.pageURL())
-		return 0, 0, false
+		im = z.newImage(u)
+		im.layout = true
 	}
+	im.used = z.frames0
 	if !im.layout {
 		im.layout = true
 	}
@@ -76,9 +77,7 @@ func (z *Zero) imageThen(u string, f func(w, h int, ok bool)) {
 	z.mu.Lock()
 	im := z.images[u]
 	if im == nil {
-		im = &zeroImage{}
-		z.images[u] = im
-		go z.fetchImage(u, im, z.pageURL())
+		im = z.newImage(u)
 	}
 	if im.done {
 		w, h := im.w, im.h
@@ -152,19 +151,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			finish(nil)
 			return
 		}
-		finish(func() {
-			im.svg = doc
-			w, h, ok := doc.Size()
-			if !ok {
-				// No size, maybe a ratio: the default object size's width.
-				w, h = 300, 150
-				if r := doc.Ratio(); r > 0 {
-					h = w / r
-				}
-				im.sizeless, im.ratio = true, float32(doc.Ratio())
-			}
-			im.w, im.h = max(1, int(w+0.5)), max(1, int(h+0.5))
-		})
+		finish(func() { im.setSVG(doc) })
 		return
 	}
 	if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil && len(g.Image) > 1 {
@@ -263,11 +250,11 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 	defer z.mu.Unlock()
 	im := z.images[u]
 	if im == nil {
-		im = &zeroImage{}
-		z.images[u] = im
-		go z.fetchImage(u, im, z.pageURL())
-		return nil
+		if im = z.newImage(u); !im.done {
+			return nil
+		}
 	}
+	im.used = z.frames0
 	switch {
 	case im.svg != nil:
 		w, h = max(1, min(w, 4096)), max(1, min(h, 4096))
@@ -280,7 +267,7 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 				return s.data
 			}
 		}
-		d := zp.NewImageRGBA(w, h, im.svg.Render(w, h))
+		d := zp.NewImageRGBA(w, h, z.renderSVG(im.svg, w, h))
 		im.sized = append([]sizedImage{{w, h, d}}, im.sized...)
 		if len(im.sized) > 4 {
 			im.sized = im.sized[:4]
@@ -328,11 +315,11 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 	defer z.mu.Unlock()
 	im := z.images[u]
 	if im == nil {
-		im = &zeroImage{}
-		z.images[u] = im
-		go z.fetchImage(u, im, z.pageURL())
-		return 0, 0, false
+		if im = z.newImage(u); !im.done {
+			return 0, 0, false
+		}
 	}
+	im.used = z.frames0
 	if im.done && im.w <= 0 {
 		return -1, 0, false
 	}

@@ -57,9 +57,49 @@ type subpath struct {
 
 // flatten turns a path into polylines, transformed by tx.
 func flatten(segs []Seg, tx func(Point) Point) []subpath {
+	return flattenNear(segs, tx, nil)
+}
+
+// flattenNear is flatten, but for the area near (x0, y0, x1, y1), if
+// not nil: where the path stays beyond one of its sides, it's made a line
+// from point to point, curves not followed and points between passed
+// over. Filled, that's the same within it: the line and the path it's in
+// place of make loops all beyond the side, which wind round no point in
+// it. Stroked, too, if near reaches past it as far as the stroke can
+// (its joins there are beyond it), and it isn't dashed (dashes are
+// measured along the path).
+func flattenNear(segs []Seg, tx func(Point) Point, near *[4]float64) []subpath {
+	side := func(p Point) uint8 { // the sides of near p's beyond
+		if near == nil {
+			return 0
+		}
+		var b uint8
+		if p.X < near[0] {
+			b |= 1
+		}
+		if p.Y < near[1] {
+			b |= 2
+		}
+		if p.X > near[2] {
+			b |= 4
+		}
+		if p.Y > near[3] {
+			b |= 8
+		}
+		return b
+	}
 	var out []subpath
 	var cur subpath
 	var pen, start Point
+	// add adds a point (in place of the last, if it and the one before
+	// and this are all beyond a side).
+	add := func(p Point) {
+		if n := len(cur.pts); near != nil && n >= 2 && side(cur.pts[n-2])&side(cur.pts[n-1])&side(p) != 0 {
+			cur.pts[n-1] = p
+			return
+		}
+		cur.pts = append(cur.pts, p)
+	}
 	flush := func() {
 		if len(cur.pts) > 0 {
 			out = append(out, cur)
@@ -78,12 +118,17 @@ func flatten(segs []Seg, tx func(Point) Point) []subpath {
 				cur.pts = polygon{pen}
 			}
 			pen = tx(s.P[0])
-			cur.pts = append(cur.pts, pen)
+			add(pen)
 		case CubeTo:
 			if len(cur.pts) == 0 {
 				cur.pts = polygon{pen}
 			}
 			c1, c2, end := tx(s.P[0]), tx(s.P[1]), tx(s.P[2])
+			if side(pen)&side(c1)&side(c2)&side(end) != 0 {
+				add(end) // (all of it beyond a side)
+				pen = end
+				continue
+			}
 			l := c1.sub(pen).len() + c2.sub(c1).len() + end.sub(c2).len()
 			n := int(math.Min(64, math.Max(2, math.Ceil(l))))
 			for i := 1; i <= n; i++ {
@@ -213,11 +258,42 @@ func (e *edge) cross(y float64) {
 // few of them), kept in order of where they cross: from one sample row to
 // the next that hardly changes, so sorting them again is about a pass.)
 func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
+	fillIn(cov, w, h, polys, evenOdd, rect{0, 0, w, h})
+}
+
+// rect is a part of a canvas, [x0, x1) × [y0, y1).
+type rect struct{ x0, y0, x1, y1 int }
+
+// fillIn is fill in win only: the rows and columns of cov outside it
+// aren't touched.
+func fillIn(cov []float32, w, h int, polys []polygon, evenOdd bool, win rect) {
 	total := 0
 	for _, p := range polys {
 		total += len(p)
 	}
-	edges := make([]edge, 0, total)
+	// Rows are sample rows, r = py*subRows + sr; firstRow(y) is the
+	// first at or below y.
+	rows := h * subRows
+	sampleY := func(r int) float64 { return float64(r/subRows) + (float64(r%subRows)+0.5)/subRows }
+	firstRow := func(y float64) int {
+		if !(y < float64(h)) {
+			return rows
+		}
+		r := max(0, int(math.Ceil(max(y, -1)*subRows-0.5)))
+		for r < rows && sampleY(r) < y {
+			r++
+		}
+		for r > 0 && sampleY(r-1) >= y {
+			r--
+		}
+		return r
+	}
+	// Edges all left of the window count only as winding (leftWind, by
+	// row: its changes, then summed), and those all right of it only as
+	// there being something more on the row (rightN); those reaching into
+	// it are crossed.
+	var leftWind, rightN []int32
+	edges := make([]edge, 0, min(total, 1024)) // (in a window, few may be)
 	for _, p := range polys {
 		for i := range p {
 			a, b := p[i], p[(i+1)%len(p)]
@@ -228,35 +304,50 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 			if b.Y < a.Y {
 				e.lo, e.hi, e.dir = b.Y, a.Y, -1
 			}
-			if e.hi <= 0 || e.lo >= float64(h) {
+			if e.hi <= float64(win.y0) || e.lo >= float64(win.y1) {
+				continue
+			}
+			// (Where an end's infinite, a crossing's x can be NaN, not
+			// crossed: those stay, to be passed over.)
+			finite := !math.IsInf(a.X, 0) && !math.IsInf(b.X, 0) && !math.IsInf(a.Y, 0) && !math.IsInf(b.Y, 0)
+			left := finite && max(a.X, b.X) < float64(win.x0)-1e-6
+			right := finite && min(a.X, b.X) > float64(win.x1)+1e-6
+			if left || right {
+				r0, r1 := firstRow(e.lo), firstRow(e.hi)
+				if r0 >= r1 {
+					continue
+				}
+				if leftWind == nil {
+					leftWind, rightN = make([]int32, rows+1), make([]int32, rows+1)
+				}
+				if left {
+					leftWind[r0] += int32(e.dir)
+					leftWind[r1] -= int32(e.dir)
+				} else {
+					rightN[r0]++
+					rightN[r1]--
+				}
 				continue
 			}
 			edges = append(edges, e)
 		}
 	}
-	if len(edges) == 0 {
+	if len(edges) == 0 && leftWind == nil {
 		return
 	}
+	for r := 1; r < len(leftWind); r++ {
+		leftWind[r] += leftWind[r-1]
+		rightN[r] += rightN[r-1]
+	}
 	// Each edge in the bucket of the first sample row it crosses (a
-	// counting sort): rows are r = py*subRows + sr.
-	rows := h * subRows
-	sampleY := func(r int) float64 { return float64(r/subRows) + (float64(r%subRows)+0.5)/subRows }
+	// counting sort).
 	first := make([]int32, len(edges))
 	starts := make([]int32, rows+2)
 	for i := range edges {
 		e := &edges[i]
-		r := rows
-		if e.lo < float64(h) {
-			r = max(0, int(math.Ceil(max(e.lo, -1)*subRows-0.5)))
-			for r < rows && sampleY(r) < e.lo {
-				r++
-			}
-			for r > 0 && sampleY(r-1) >= e.lo {
-				r--
-			}
-			if r < rows && e.hi <= sampleY(r) {
-				r = rows // crosses none
-			}
+		r := firstRow(e.lo)
+		if r < rows && e.hi <= sampleY(r) {
+			r = rows // crosses none
 		}
 		first[i] = int32(r)
 		starts[r+1]++
@@ -289,12 +380,14 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 			lo, hi = w, 0
 		}
 	}
-	defer func() { flush(h - 1) }() // (the last row's, if not done)
-	for py := range h {
-		if py > 0 {
+	last := win.y0
+	defer func() { flush(last) }() // (the last row's, if not done)
+	for py := win.y0; py < win.y1; py++ {
+		if py > win.y0 {
 			flush(py - 1)
 		}
-		if len(active) == 0 && starts[py*subRows] == starts[rows] {
+		last = py
+		if py > win.y0 && len(active) == 0 && starts[py*subRows] == starts[rows] && leftWind == nil {
 			break // none to come
 		}
 		for sr := range subRows {
@@ -320,7 +413,20 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 				active[j] = v
 			}
 			// and those beginning, sorted, merged in.
-			if add := order[starts[r]:starts[r+1]]; len(add) > 0 {
+			add := order[starts[r]:starts[r+1]]
+			if r == win.y0*subRows {
+				// The window's first: those begun above it too, if not ended.
+				add = order[:starts[r+1]]
+				k := 0
+				for _, i := range add {
+					if edges[i].hi > y {
+						add[k] = i
+						k++
+					}
+				}
+				add = add[:k]
+			}
+			if len(add) > 0 {
 				for _, i := range add {
 					edges[i].cross(y)
 				}
@@ -350,20 +456,36 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 					xs = append(xs, crossing{e.x, e.dir})
 				}
 			}
-			if len(xs) < 2 {
+			// Spans between crossings (from the window's left edge, wound as
+			// the edges left of it have it; to its right, if there's more).
+			wind, more := 0, false
+			if leftWind != nil {
+				wind, more = int(leftWind[r]), rightN[r] > 0
+			}
+			if len(xs) == 0 && wind == 0 {
 				continue
 			}
-			wind := 0
-			for i := 0; i+1 < len(xs); i++ {
-				wind += xs[i].dir
+			from := float64(win.x0)
+			for i := 0; i <= len(xs); i++ {
+				to := float64(win.x1)
+				if i < len(xs) {
+					to = xs[i].x
+				} else if !more {
+					break
+				}
 				inside := wind != 0
 				if evenOdd {
 					inside = wind%2 != 0
 				}
 				if inside {
-					if a, b := span(cov[py*w:(py+1)*w], diff, xs[i].x, xs[i+1].x, weight); a < b {
+					x0, x1 := max(from, float64(win.x0)), min(to, float64(win.x1))
+					if a, b := span(cov[py*w:(py+1)*w], diff, x0, x1, weight); a < b {
 						lo, hi = min(lo, a), max(hi, b)
 					}
+				}
+				if i < len(xs) {
+					wind += xs[i].dir
+					from = to
 				}
 			}
 		}

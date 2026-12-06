@@ -70,7 +70,12 @@ type Zero struct {
 	doc                 *zeroDoc
 	effects             []zp.WebEffect
 	images              map[string]*zeroImage
-	imgGen              int // counts images arriving: they change the layout
+	// frames0 counts frames painted, forgot is the one SVGs were last
+	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
+	frames0, forgot uint64
+	svgDrawn        []svgDrawn
+	svgParts        int // SVGs drawn in parts (for tests)
+	imgGen          int // counts images arriving: they change the layout
 	// paintGen counts what changes the picture but not the layout
 	// (images arriving); animating says an animated image was painted, at
 	// now, since animStart.
@@ -632,6 +637,9 @@ func (z *Zero) Paint(p *zp.Painter) {
 		z.reduced, z.laidW = r, -1 // prefers-reduced-motion changed
 	}
 	z.frameNow = p.Now()
+	z.mu.Lock()
+	z.frames0++
+	z.mu.Unlock()
 	z.layout(p)
 	z.frameNow = time.Time{}
 	if z.page == nil {
