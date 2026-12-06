@@ -1077,7 +1077,7 @@ func (r *Runtime) checkObjectCoercible(v Value) {
 }
 
 func toInt8(v Value) int8 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return int8(i)
 	}
@@ -1092,7 +1092,7 @@ func toInt8(v Value) int8 {
 }
 
 func toUint8(v Value) uint8 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return uint8(i)
 	}
@@ -1107,7 +1107,7 @@ func toUint8(v Value) uint8 {
 }
 
 func toUint8Clamp(v Value) uint8 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		if i < 0 {
 			return 0
@@ -1146,7 +1146,7 @@ func toUint8Clamp(v Value) uint8 {
 }
 
 func toInt16(v Value) int16 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return int16(i)
 	}
@@ -1182,7 +1182,7 @@ func floatToUint32(f float64) uint32 {
 }
 
 func toUint16(v Value) uint16 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return uint16(i)
 	}
@@ -1193,8 +1193,18 @@ func toUint16(v Value) uint16 {
 	return 0
 }
 
+// numberOf is v as a number: v itself if it's one (zeropoint: ToNumber
+// would make a new interface value of it).
+func numberOf(v Value) Value {
+	switch v.(type) {
+	case valueInt, valueFloat:
+		return v
+	}
+	return v.ToNumber()
+}
+
 func toInt32(v Value) int32 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return int32(i)
 	}
@@ -1206,7 +1216,7 @@ func toInt32(v Value) int32 {
 }
 
 func toUint32(v Value) uint32 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return uint32(i)
 	}
@@ -1218,7 +1228,7 @@ func toUint32(v Value) uint32 {
 }
 
 func toInt64(v Value) int64 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return int64(i)
 	}
@@ -1233,7 +1243,7 @@ func toInt64(v Value) int64 {
 }
 
 func toUint64(v Value) uint64 {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return uint64(i)
 	}
@@ -1248,7 +1258,7 @@ func toUint64(v Value) uint64 {
 }
 
 func toInt(v Value) int {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return int(i)
 	}
@@ -1263,7 +1273,7 @@ func toInt(v Value) int {
 }
 
 func toUint(v Value) uint {
-	v = v.ToNumber()
+	v = numberOf(v)
 	if i, ok := v.(valueInt); ok {
 		return uint(i)
 	}

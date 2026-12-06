@@ -145,3 +145,19 @@ bad`)
 		t.Errorf("%d lookups wrong", v.ToInteger())
 	}
 }
+
+// Objects starting with many different names (a page's thousands of
+// kinds of object) are still in shape mode, and cached.
+func TestShapesManyFirstNames(t *testing.T) {
+	r := New()
+	if _, err := r.RunString(`for (var i = 0; i < 500; i++) { var o = {}; o["first" + i] = i }`); err != nil {
+		t.Fatal(err)
+	}
+	v, err := r.RunString(`({x: 1, y: 2})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := v.(*Object).self.(*baseObject); b.values.dict != nil {
+		t.Error("in dictionary mode")
+	}
+}

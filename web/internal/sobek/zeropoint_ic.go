@@ -67,15 +67,15 @@ type icEntries struct {
 	e [icWays]propIC
 }
 
-// store adds e to c's entries, in place of one for the same shape and
-// kind of object (or the oldest).
+// store adds e to c's entries, in place of one for the same shape, kind
+// of object and (but for an own entry) prototype (or the oldest).
 func (c *propCache) store(e *propIC) {
 	old := c.e.Load()
 	es := &icEntries{n: 1}
 	es.e[0] = *e
 	if old != nil {
 		for i := 0; i < old.n; i++ {
-			if o := &old.e[i]; o.shape != e.shape || o.recv != e.recv {
+			if o := &old.e[i]; !o.matches(e.shape, e.recv, e.proto) {
 				if es.n == icWays {
 					c.misses.Add(1) // forgotten
 					break
@@ -88,14 +88,23 @@ func (c *propCache) store(e *propIC) {
 	c.e.Store(es)
 }
 
-// find is c's entry for objects of shape s and kind recv, or nil.
-func (c *propCache) find(s *shape, recv uint8) *propIC {
+// matches says whether e is for objects of shape s, kind recv and (but
+// for an own entry) prototype proto: objects of a shape can have
+// different prototypes (a class's and its subclasses', given the same
+// fields).
+func (e *propIC) matches(s *shape, recv uint8, proto *Object) bool {
+	return e.shape == s && e.recv == recv && (e.kind == icOwn || e.proto == proto)
+}
+
+// find is c's entry for objects of shape s, kind recv and prototype
+// proto, or nil.
+func (c *propCache) find(s *shape, recv uint8, proto *Object) *propIC {
 	es := c.e.Load()
 	if es == nil {
 		return nil
 	}
 	for i := 0; i < es.n; i++ {
-		if e := &es.e[i]; e.shape == s && e.recv == recv {
+		if e := &es.e[i]; e.matches(s, recv, proto) {
 			return e
 		}
 	}
@@ -147,7 +156,7 @@ func (c *propCache) get(r *Runtime, obj *Object, name unistring.String, receiver
 	if b == nil || b.values.dict != nil {
 		return nil, false
 	}
-	e := c.find(b.values.shape, recv)
+	e := c.find(b.values.shape, recv, b.prototype)
 	if e == nil {
 		return nil, false
 	}
@@ -246,7 +255,7 @@ func (c *propCache) set(r *Runtime, obj *Object, name unistring.String, v Value)
 	if !ok || b.values.dict != nil {
 		return false
 	}
-	e := c.find(b.values.shape, icRecvPlain)
+	e := c.find(b.values.shape, icRecvPlain, b.prototype)
 	if e == nil {
 		return false
 	}

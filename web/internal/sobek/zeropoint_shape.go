@@ -22,10 +22,11 @@ const (
 	// mode.
 	shapeMaxKeys = 64
 	// shapeMaxNext: a shape steps to at most this many others; an object
-	// adding another name goes to dictionary mode.
-	shapeMaxNext = 64
+	// adding another name goes to dictionary mode. (Many: the first shape
+	// steps to one for every name any object starts with.)
+	shapeMaxNext = 4096
 	// shapeMax: a runtime makes at most this many shapes.
-	shapeMax = 1 << 16
+	shapeMax = 1 << 18
 )
 
 type shape struct {

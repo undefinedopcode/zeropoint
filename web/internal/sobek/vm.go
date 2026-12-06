@@ -453,8 +453,12 @@ func intToValue(i int64) Value {
 }
 
 func floatToInt(f float64) (result int64, ok bool) {
-	if (f != 0 || !math.Signbit(f)) && !math.IsInf(f, 0) && f == math.Trunc(f) && f >= -maxInt && f <= maxInt {
-		return int64(f), true
+	// (NaN and the infinities fail the range check; zeropoint: a
+	// conversion and back rather than math.Trunc and IsInf.)
+	if f >= -maxInt && f <= maxInt {
+		if i := int64(f); float64(i) == f && (i != 0 || !math.Signbit(f)) {
+			return i, true
+		}
 	}
 	return 0, false
 }
@@ -481,7 +485,12 @@ func toNumeric(value Value) Value {
 	case valueInt, *valueBigInt:
 		return v
 	case valueFloat:
-		return floatToValue(float64(v))
+		// An integral one as an int (zeropoint: any other as it is, not
+		// made again).
+		if i, ok := floatToInt(float64(v)); ok {
+			return intToValue(i)
+		}
+		return v
 	case *Object:
 		primValue := v.toPrimitiveNumber()
 		if bigint, ok := primValue.(*valueBigInt); ok {
