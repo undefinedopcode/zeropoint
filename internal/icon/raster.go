@@ -32,7 +32,7 @@ func Rasterize(ic *Icon, w, h int) []byte {
 		}
 		if sh.Stroke > 0 {
 			clear(cov)
-			fill(cov, w, h, stroke(subs, sh.Stroke*k/2, sh.Cap), false)
+			fill(cov, w, h, outline(subs, sh.Stroke*k/2, StrokeStyle{Join: JoinRound, Cap: sh.Cap}), false)
 			over(acc, cov)
 		}
 	}
@@ -213,7 +213,11 @@ func (e *edge) cross(y float64) {
 // few of them), kept in order of where they cross: from one sample row to
 // the next that hardly changes, so sorting them again is about a pass.)
 func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
-	var edges []edge
+	total := 0
+	for _, p := range polys {
+		total += len(p)
+	}
+	edges := make([]edge, 0, total)
 	for _, p := range polys {
 		for i := range p {
 			a, b := p[i], p[(i+1)%len(p)]
@@ -269,7 +273,27 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 	var xs []crossing
 	var active, merged []int32
 	const weight = 1.0 / subRows
+	// A pixel row's spans' whole pixels go in diff (+weight where a run of
+	// them starts, -weight where it ends), added up once the row's sample
+	// rows are done: a span's a few additions, however long.
+	diff := make([]float32, w+1)
+	lo, hi := w, 0          // diff's used part
+	flush := func(py int) { // diff into pixel row py
+		if lo < hi {
+			row, run := cov[py*w:(py+1)*w], float32(0)
+			for x := lo; x < hi; x++ {
+				run += diff[x]
+				row[x] += run
+			}
+			clear(diff[lo : hi+1])
+			lo, hi = w, 0
+		}
+	}
+	defer func() { flush(h - 1) }() // (the last row's, if not done)
 	for py := range h {
+		if py > 0 {
+			flush(py - 1)
+		}
 		if len(active) == 0 && starts[py*subRows] == starts[rows] {
 			break // none to come
 		}
@@ -337,29 +361,36 @@ func fill(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 					inside = wind%2 != 0
 				}
 				if inside {
-					span(cov[py*w:(py+1)*w], xs[i].x, xs[i+1].x, weight)
+					if a, b := span(cov[py*w:(py+1)*w], diff, xs[i].x, xs[i+1].x, weight); a < b {
+						lo, hi = min(lo, a), max(hi, b)
+					}
 				}
 			}
 		}
 	}
 }
 
-// span adds weight × the covered fraction of each pixel in [x0, x1).
-func span(row []float32, x0, x1 float64, weight float32) {
+// span adds weight × the covered fraction of each pixel in [x0, x1): its
+// part-covered end pixels' to row, its whole ones' to diff (from, to:
+// diff[a] += weight, diff[b] -= weight, a < b if any).
+func span(row, diff []float32, x0, x1 float64, weight float32) (a, b int) {
 	x0, x1 = math.Max(0, x0), math.Min(float64(len(row)), x1)
 	if x1 <= x0 {
-		return
+		return 0, 0
 	}
 	i0, i1 := int(x0), int(x1)
 	if i0 == i1 {
 		row[i0] += weight * float32(x1-x0)
-		return
+		return 0, 0
 	}
 	row[i0] += weight * float32(float64(i0+1)-x0)
-	for i := i0 + 1; i < i1; i++ {
-		row[i] += weight
-	}
 	if i1 < len(row) {
 		row[i1] += weight * float32(x1-float64(i1))
 	}
+	if i0+1 < i1 {
+		diff[i0+1] += weight
+		diff[i1] -= weight
+		return i0 + 1, i1
+	}
+	return 0, 0
 }

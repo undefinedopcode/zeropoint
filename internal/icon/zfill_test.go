@@ -49,7 +49,7 @@ func fillEvery(cov []float32, w, h int, polys []polygon, evenOdd bool) {
 					inside = wind%2 != 0
 				}
 				if inside {
-					span(cov[py*w:(py+1)*w], xs[i].x, xs[i+1].x, weight)
+					spanEvery(cov[py*w:(py+1)*w], xs[i].x, xs[i+1].x, weight)
 				}
 			}
 		}
@@ -113,5 +113,25 @@ func TestFillSameAsEveryEdge(t *testing.T) {
 		for _, join := range []Join{JoinMiter, JoinRound} {
 			check("chart", strokeJoined(flatten(l, Identity.Apply), 0.75, StrokeStyle{Width: 1.5, Join: join}), false)
 		}
+	}
+}
+
+// spanEvery is span as it was: each whole pixel added to.
+func spanEvery(row []float32, x0, x1 float64, weight float32) {
+	x0, x1 = math.Max(0, x0), math.Min(float64(len(row)), x1)
+	if x1 <= x0 {
+		return
+	}
+	i0, i1 := int(x0), int(x1)
+	if i0 == i1 {
+		row[i0] += weight * float32(x1-x0)
+		return
+	}
+	row[i0] += weight * float32(float64(i0+1)-x0)
+	for i := i0 + 1; i < i1; i++ {
+		row[i] += weight
+	}
+	if i1 < len(row) {
+		row[i1] += weight * float32(x1-float64(i1))
 	}
 }

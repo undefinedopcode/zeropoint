@@ -162,7 +162,7 @@ func (c *Canvas) Stroke(segs []Seg, m Affine, st StrokeStyle, p Paint) {
 		subs = dash(subs, st.Dashes, st.DashOffset, k)
 	}
 	cov := c.scratch()
-	fill(cov, c.W, c.H, strokeJoined(subs, st.Width*k/2, st), false)
+	fill(cov, c.W, c.H, outline(subs, st.Width*k/2, st), false)
 	for i := range cov {
 		cov[i] = min(cov[i], 1)
 	}
