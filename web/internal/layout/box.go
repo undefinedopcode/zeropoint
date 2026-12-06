@@ -56,6 +56,8 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// foreign: a <foreignObject>'s box, the <svg>'s it's in (foreign.go).
+	foreign *Box
 	// Tracks are a grid container's column and row sizes as laid out.
 	Tracks [2][]float32
 	// sub are a subgrid's tracks, columns and rows, from its parent
@@ -281,6 +283,9 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 		deco = append(deco[:len(deco):len(deco)], decoOf(td, s.Font.Size))
 	}
 	if rep != nil {
+		if n.Namespace == "svg" && n.Tag == "svg" {
+			box.Children = b.foreignObjects(n, box)
+		}
 		return []*Box{box}
 	}
 	var kids []*Box
@@ -324,7 +329,7 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			if ch.Namespace != "" && n.Namespace == "" && ch.Tag != "svg" && ch.Tag != "math" {
 				return
 			}
-			if n.Namespace == "svg" {
+			if n.Namespace == "svg" && n.Tag != "foreignObject" {
 				return // SVG content is painted as the <svg>'s picture
 			}
 			out = append(out, b.element(ch, deco)...)
@@ -699,7 +704,13 @@ func alpha(v int, first rune, n int) string {
 // block-level and inline-level boxes wraps runs of the inline ones in
 // anonymous blocks.
 func normalize(b *Box) {
-	if b.Kind == Text || b.Kind == Break || b.Replaced != nil {
+	if b.Replaced != nil {
+		for _, c := range b.Children {
+			normalize(c) // (an <svg>'s foreignObjects)
+		}
+		return
+	}
+	if b.Kind == Text || b.Kind == Break {
 		return
 	}
 	if b.Kind != Inline {

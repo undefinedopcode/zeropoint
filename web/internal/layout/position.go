@@ -59,6 +59,9 @@ func inlineShift(x *Box, cbW float32) (dx, dy float32) {
 // containingBlock is the box an absolutely positioned box is placed in:
 // the nearest positioned ancestor (nil: the viewport).
 func containingBlock(b *Box) *Box {
+	if b.foreign != nil {
+		return b.foreign
+	}
 	if b.Style.Position == "fixed" {
 		return nil
 	}
@@ -133,6 +136,9 @@ func (l *Layout) positioned(p *Page) {
 	}
 	walk(p.Root)
 	for _, b := range abs {
+		if b.foreign != nil {
+			placeForeign(b)
+		}
 		cx, cy, cw, ch := float32(0), float32(0), p.W, p.H
 		if cb := containingBlock(b); cb != nil {
 			cx, cy, cw, ch = paddingBox(cb)

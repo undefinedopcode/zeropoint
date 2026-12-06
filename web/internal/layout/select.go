@@ -62,7 +62,8 @@ func (pg *Page) texts() []textFrag {
 			}
 		}
 		for _, c := range b.Children {
-			if c.Kind != Inline && c.Kind != Text {
+			// (An atomic inline's walked where it is in its line.)
+			if c.Kind != Inline && c.Kind != Text && c.Kind != Atomic {
 				walk(c)
 			}
 		}

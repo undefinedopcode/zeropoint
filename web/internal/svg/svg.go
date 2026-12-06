@@ -423,6 +423,9 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		"marker", "style", "title", "desc", "metadata", "script", "filter", "foreignObject", "#text", "tspan", "textPath":
 		return
 	}
+	if !n.passes() {
+		return
+	}
 	p := r.props(n)
 	if p["display"] == "none" {
 		return
@@ -488,8 +491,12 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		}
 	}
 	switch n.name {
-	case "g", "a", "switch":
+	case "g", "a":
 		r.children(n, m, st)
+	case "switch":
+		if k := n.chosen(); k != nil {
+			r.draw(k, m, st)
+		}
 	case "text":
 		r.text(n, m, st)
 	case "image":
