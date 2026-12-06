@@ -248,6 +248,7 @@ type state struct {
 	visible              bool
 	font                 Font
 	anchor, baseline     string
+	letterSp, wordSp     float64
 }
 
 // paint is a fill or stroke: none, a colour, or a gradient's node.

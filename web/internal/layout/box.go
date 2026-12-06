@@ -933,6 +933,12 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 			}
 			fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%d;font-style:%s",
 				strings.Join(fams, ","), c.Font.Size, c.Font.Weight, style)
+			if c.LetterSpacing != 0 {
+				fmt.Fprintf(&b, ";letter-spacing:%gpx", c.LetterSpacing)
+			}
+			if c.WordSpacing != 0 {
+				fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing)
+			}
 		}
 		keys := make([]string, 0, len(c.SVG))
 		for k := range c.SVG {

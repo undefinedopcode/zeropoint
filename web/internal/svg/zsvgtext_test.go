@@ -15,9 +15,11 @@ func boxes(got *[]string) func(string, Font) TextRun {
 		w := f.Size / 2
 		var r TextRun
 		for i, c := range []rune(s) {
+			g := Glyph{X: float64(i) * w, Advance: w, Cluster: i}
 			if c != ' ' {
-				r.Segs = append(r.Segs, icon.RectPath(float64(i)*w, -0.8*f.Size, w, 0.8*f.Size, 0, 0)...)
+				g.Segs = icon.RectPath(0, -0.8*f.Size, w, 0.8*f.Size, 0, 0)
 			}
+			r.Glyphs = append(r.Glyphs, g)
 		}
 		r.Advance, r.Ascent, r.Descent = float64(len([]rune(s)))*w, 0.8*f.Size, 0.2*f.Size
 		return r
@@ -54,6 +56,17 @@ func TestText(t *testing.T) {
 		{"a tspan's own x anchors apart", `<text x="100" y="30" font-size="20" text-anchor="end">ab<tspan x="100" y="80">abcd</tspan></text>`, 60, 14, 100, 80, "ab|abcd"},
 		{"white space", "<text x=\"10\" y=\"50\" font-size=\"20\">\n   a \t b\n  <tspan> c </tspan>  </text>", 10, 34, 60, 50, "a b |c"},
 		{"inherited, transformed", `<g font-size="10" transform="translate(5 5) scale(2)"><text x="10" y="20">ab</text></g>`, 25, 29, 45, 45, "ab"},
+		{"x for each character", `<text x="10 50 100" y="50" font-size="20">abcd</text>`, 10, 34, 120, 50, "a|b|cd"},
+		{"a tspan's list over its text's", `<text x="10 20 30 40" y="50" font-size="20">a<tspan x="100">bc</tspan>d</text>`, 10, 34, 110, 50, "a|b|c|d"},
+		{"dx and dy lists", `<text x="10" y="50" dx="0 10" dy="0 -20" font-size="20">abc</text>`, 10, 14, 50, 50, "a|bc"},
+		{"rotated a half turn", `<text x="10" y="50" rotate="180" font-size="20">ab</text>`, 0, 50, 20, 66, "ab"},
+		{"letter-spacing", `<text x="10" y="50" font-size="20" letter-spacing="10">abc</text>`, 10, 34, 60, 50, "abc"},
+		{"textLength, spacing", `<text x="10" y="50" font-size="20" textLength="100">abc</text>`, 10, 34, 110, 50, "abc"},
+		{"textLength, glyphs too", `<text x="10" y="50" font-size="20" textLength="60" lengthAdjust="spacingAndGlyphs">abc</text>`, 10, 34, 70, 50, "abc"},
+		{"on a path", `<path id="p" d="M10 50 H190" fill="none"/><text font-size="20"><textPath href="#p">abc</textPath></text>`, 10, 34, 40, 50, "abc"},
+		{"along it, anchored", `<path id="p" d="M10 50 H190" fill="none"/><text font-size="20" text-anchor="middle"><textPath href="#p" startOffset="50%">ab</textPath></text>`, 90, 34, 110, 50, "ab"},
+		{"turned with it", `<defs><path id="p" d="M100 0 V100" transform="translate(-50 0)"/></defs><text font-size="20"><textPath xlink:href="#p">ab</textPath></text>`, 50, 0, 66, 20, "ab"},
+		{"off its end", `<path id="p" d="M10 50 H33" fill="none"/><text font-size="20"><textPath href="#p">abc</textPath></text>`, 10, 34, 30, 50, "abc"},
 		{"none shown", `<text x="10" y="50" display="none">a</text><text x="10" y="50" visibility="hidden">b</text>`, 200, 100, -1, -1, "b"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -36,9 +36,11 @@ func (z *Zero) svgShape(s string, f svg.Font) svg.TextRun {
 	}
 	ln := b.Lines[0]
 	r.Advance = float64(ln.Width)
-	for _, g := range ln.Glyphs {
+	r.Glyphs = make([]svg.Glyph, len(ln.Glyphs))
+	for i, g := range ln.Glyphs {
+		r.Glyphs[i] = svg.Glyph{X: float64(g.X), Y: float64(g.Y), Advance: float64(g.Advance()), Cluster: g.Cluster}
 		if out, ok := g.Face.GlyphData(g.ID).(font.GlyphOutline); ok {
-			r.Segs = appendGlyph(r.Segs, out, float64(st.Size)/float64(g.Face.Upem()), float64(g.X), float64(g.Y), nil)
+			r.Glyphs[i].Segs = appendGlyph(nil, out, float64(st.Size)/float64(g.Face.Upem()), 0, 0, nil)
 		}
 	}
 	return r

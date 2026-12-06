@@ -1,17 +1,21 @@
 package svg
 
 import (
+	"math"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 )
 
-// SVG text (zeropoint): <text> and its <tspan>s, laid out on a line from
-// their x, y, dx and dy (their first values) and anchored, each run of
-// characters shaped by Doc.Shape into its glyphs' outlines, which are
-// filled and stroked as a path is. (Not yet: per-character positions
-// and rotations, <textPath>, vertical text.)
+// SVG text (zeropoint): <text> and its <tspan>s and <textPath>s, each
+// character placed by its x, y, dx, dy and rotate (lists, a character
+// a value), letter- and word-spacing and textLength, in chunks anchored
+// by text-anchor, on a line or along a path; each run of characters
+// shaped by Doc.Shape into its glyphs' outlines, which are filled and
+// stroked as a path is. (Not: vertical text, bidi reordering across
+// runs, textPath's side and method.)
 
 // Font is text's font, as SVG's properties have it.
 type Font struct {
@@ -21,13 +25,23 @@ type Font struct {
 	Italic   bool
 }
 
-// TextRun is text shaped: its glyphs' outlines (from its start on its
-// alphabetic baseline, y down), how far it advances, and its font's
-// ascent and descent (both up from the baseline as positive numbers,
-// the descent below it).
+// TextRun is text shaped: its glyphs, how far it advances, and its
+// font's ascent and descent (both up from the baseline as positive
+// numbers, the descent below it).
 type TextRun struct {
-	Segs                     []icon.Seg
+	Glyphs                   []Glyph
 	Advance, Ascent, Descent float64
+}
+
+// Glyph is a shaped glyph: its outline (from its origin on the
+// alphabetic baseline, y down), where its origin is in its run, how far
+// it moves the pen, and the index of the first character (rune) of the
+// run's it draws.
+type Glyph struct {
+	Segs    []icon.Seg
+	X, Y    float64
+	Advance float64
+	Cluster int
 }
 
 // inheritText is inherit for text's properties.
@@ -48,6 +62,12 @@ func (r *renderer) inheritText(st state, p map[string]string) state {
 	}
 	if v, ok := p["text-anchor"]; ok {
 		st.anchor = strings.TrimSpace(v)
+	}
+	if v, ok := p["letter-spacing"]; ok {
+		st.letterSp = spacing(v, st.font.Size)
+	}
+	if v, ok := p["word-spacing"]; ok {
+		st.wordSp = spacing(v, st.font.Size)
 	}
 	for _, k := range []string{"dominant-baseline", "alignment-baseline"} {
 		if v, ok := p[k]; ok {
@@ -114,6 +134,14 @@ func emLength(v string, size, base float64) float64 {
 	return unitLength(v, base)
 }
 
+// spacing is a letter- or word-spacing's length (normal: 0).
+func spacing(v string, size float64) float64 {
+	if v = strings.TrimSpace(v); v == "normal" {
+		return 0
+	}
+	return emLength(v, size, 0)
+}
+
 func fontWeight(v string, parent int) int {
 	switch v = strings.TrimSpace(strings.ToLower(v)); v {
 	case "normal":
@@ -131,12 +159,35 @@ func fontWeight(v string, parent int) int {
 	return parent
 }
 
-// textPiece is a run of a <text>'s characters, shaped, where it goes.
-type textPiece struct {
-	run   TextRun
-	x, y  float64
-	st    state
-	chunk int // a text chunk's (anchored together): from each new x or y
+// tchar is one of a <text>'s characters (white space collapsed).
+type tchar struct {
+	c    rune
+	from *node // its character data
+	st   state // its element's
+	path *onPath
+	// Its own position, as its element's (or an ancestor's) x, y, dx,
+	// dy and rotate lists give it.
+	x, y, dx, dy, rot float64
+	hasX, hasY        bool
+	natural, adv, k   float64 // its glyphs' advance, with spacing, and their horizontal scale
+	ascent, descent   float64
+	px, py            float64 // where it goes (on a path: how far along, and how far off)
+	chunk             int
+	glyphs            []tglyph
+}
+
+// tglyph is a glyph of a character's, its origin from the character's.
+type tglyph struct {
+	segs []icon.Seg
+	x, y float64
+}
+
+// tspanOf is an element of a <text>'s (itself too) and the characters
+// in it.
+type tspanOf struct {
+	p          map[string]string
+	st         state
+	start, end int
 }
 
 // text draws a <text> element (its own properties in st).
@@ -145,88 +196,318 @@ func (r *renderer) text(n *node, m icon.Affine, st state) {
 		return
 	}
 	strs := collapsed(n)
-	var pieces []textPiece
-	var x, y float64
-	chunk := 0
-	var walk func(e *node, st state)
-	walk = func(e *node, st state) {
-		p := r.props(e)
-		if e != n {
-			if p["display"] == "none" {
+	var chars []tchar
+	var spans []tspanOf
+	var walk func(e *node, p map[string]string, st state, path *onPath)
+	walk = func(e *node, p map[string]string, st state, path *onPath) {
+		if e.name == "textPath" {
+			if path = r.textPath(e, p, st); path == nil {
 				return
 			}
-			st = r.inherit(st, p)
 		}
-		xs, ys := strings.Fields(strings.ReplaceAll(p["x"], ",", " ")), strings.Fields(strings.ReplaceAll(p["y"], ",", " "))
-		if len(xs) > 0 || len(ys) > 0 {
-			chunk++
-		}
-		if len(xs) > 0 {
-			x = emLength(xs[0], st.font.Size, r.vp[0])
-		}
-		if len(ys) > 0 {
-			y = emLength(ys[0], st.font.Size, r.vp[1])
-		}
-		if d := strings.Fields(strings.ReplaceAll(p["dx"], ",", " ")); len(d) > 0 {
-			x += emLength(d[0], st.font.Size, r.vp[0])
-		}
-		if d := strings.Fields(strings.ReplaceAll(p["dy"], ",", " ")); len(d) > 0 {
-			y += emLength(d[0], st.font.Size, r.vp[1])
-		}
+		i := len(spans)
+		spans = append(spans, tspanOf{p: p, st: st, start: len(chars)})
 		for _, k := range e.kids {
 			switch k.name {
 			case "#text":
-				if s := strs[k]; s != "" {
-					run := r.d.Shape(s, st.font)
-					pieces = append(pieces, textPiece{run: run, x: x, y: y, st: st, chunk: chunk})
-					x += run.Advance
+				for _, c := range strs[k] {
+					chars = append(chars, tchar{c: c, from: k, st: st, path: path, k: 1})
 				}
-			case "tspan", "a":
-				walk(k, st)
+			case "tspan", "a", "textPath":
+				if k.name == "textPath" && path != nil {
+					continue // (not in another)
+				}
+				kp := r.props(k)
+				if kp["display"] == "none" {
+					continue
+				}
+				walk(k, kp, r.inherit(st, kp), path)
+			}
+		}
+		spans[i].end = len(chars)
+	}
+	walk(n, r.props(n), st, nil)
+	if len(chars) == 0 {
+		return
+	}
+	// Positions: each element's lists for its characters, an inner one's
+	// over an outer's; its last rotation for those past its list's end.
+	for _, sp := range spans {
+		list := func(k string) []string { return strings.Fields(strings.ReplaceAll(sp.p[k], ",", " ")) }
+		fs := sp.st.font.Size
+		for j, v := range list("x") {
+			if i := sp.start + j; i < sp.end {
+				chars[i].x, chars[i].hasX = emLength(v, fs, r.vp[0]), true
+			}
+		}
+		for j, v := range list("y") {
+			if i := sp.start + j; i < sp.end {
+				chars[i].y, chars[i].hasY = emLength(v, fs, r.vp[1]), true
+			}
+		}
+		for j, v := range list("dx") {
+			if i := sp.start + j; i < sp.end {
+				chars[i].dx = emLength(v, fs, r.vp[0])
+			}
+		}
+		for j, v := range list("dy") {
+			if i := sp.start + j; i < sp.end {
+				chars[i].dy = emLength(v, fs, r.vp[1])
+			}
+		}
+		if rot := list("rotate"); len(rot) > 0 {
+			for i := sp.start; i < sp.end; i++ {
+				chars[i].rot = num(rot[min(i-sp.start, len(rot)-1)]) * math.Pi / 180
 			}
 		}
 	}
-	walk(n, st)
-	// Each chunk anchored by its first piece's text-anchor.
-	for i := 0; i < len(pieces); {
-		j, lo, hi := i, pieces[i].x, pieces[i].x
-		for ; j < len(pieces) && pieces[j].chunk == pieces[i].chunk; j++ {
-			lo, hi = min(lo, pieces[j].x), max(hi, pieces[j].x+pieces[j].run.Advance)
+	// Shaped in runs: a character data's, broken where a character has a
+	// position of its own.
+	for i := 0; i < len(chars); {
+		j := i + 1
+		for j < len(chars) && chars[j].from == chars[i].from && !chars[j].hasX && !chars[j].hasY && chars[j].dx == 0 && chars[j].dy == 0 {
+			j++
+		}
+		r.shapeRun(chars[i:j])
+		i = j
+	}
+	// Spacing, then each textLength (inner elements' first).
+	for i := range chars {
+		c := &chars[i]
+		c.adv = c.natural + c.st.letterSp
+		if c.c == ' ' || c.c == '\u00a0' {
+			c.adv += c.st.wordSp
+		}
+	}
+	for s := len(spans) - 1; s >= 0; s-- {
+		sp := spans[s]
+		l, ok := sp.p["textLength"]
+		if !ok || sp.end <= sp.start {
+			continue
+		}
+		want := emLength(l, sp.st.font.Size, r.vp[0])
+		if want <= 0 {
+			continue
+		}
+		have := 0.0
+		for i := sp.start; i < sp.end; i++ {
+			have += chars[i].adv
+		}
+		if sp.p["lengthAdjust"] == "spacingAndGlyphs" {
+			if have > 0 {
+				for i := sp.start; i < sp.end; i++ {
+					chars[i].adv *= want / have
+					chars[i].k *= want / have
+				}
+			}
+		} else if n := sp.end - sp.start; n > 1 {
+			for i := sp.start; i < sp.end-1; i++ {
+				chars[i].adv += (want - have) / float64(n-1)
+			}
+		}
+	}
+	// Laid out on a line (or along a path), in chunks: from each new x or
+	// y, and each path.
+	var x, y float64
+	chunk := 0
+	var path *onPath
+	for i := range chars {
+		c := &chars[i]
+		if c.path != path {
+			if path = c.path; path != nil {
+				x, y = path.start, 0
+			}
+			chunk++
+		}
+		if c.hasX || c.hasY {
+			chunk++
+		}
+		if c.hasX {
+			x = c.x
+		}
+		if c.hasY && path == nil {
+			y = c.y
+		}
+		x, y = x+c.dx, y+c.dy
+		c.px, c.py, c.chunk = x, y, chunk
+		x += c.adv
+	}
+	// Each chunk anchored by its first character's text-anchor.
+	for i := 0; i < len(chars); {
+		j, lo, hi := i, math.Inf(1), math.Inf(-1)
+		for ; j < len(chars) && chars[j].chunk == chars[i].chunk; j++ {
+			lo, hi = min(lo, chars[j].px), max(hi, chars[j].px+chars[j].adv)
 		}
 		shift := 0.0
-		switch pieces[i].st.anchor {
+		switch chars[i].st.anchor {
 		case "middle":
 			shift = -(hi - lo) / 2
 		case "end":
 			shift = -(hi - lo)
 		}
 		for k := i; k < j; k++ {
-			pieces[k].x += shift
+			chars[k].px += shift
 		}
 		i = j
 	}
-	for _, pc := range pieces {
-		if !pc.st.visible || len(pc.run.Segs) == 0 {
-			continue
+	// Drawn: each character data's glyphs together, in place.
+	for i := 0; i < len(chars); {
+		j := i + 1
+		for j < len(chars) && chars[j].from == chars[i].from {
+			j++
 		}
-		asc, desc := pc.run.Ascent, pc.run.Descent
-		dy := 0.0
-		switch pc.st.baseline {
-		case "central", "middle":
-			dy = (asc - desc) / 2
-		case "hanging":
-			dy = asc * 0.8
-		case "text-before-edge", "text-top":
-			dy = asc
-		case "text-after-edge", "text-bottom", "ideographic":
-			dy = -desc
-		case "mathematical":
-			dy = asc / 2
+		st := chars[i].st
+		var segs []icon.Seg
+		for k := i; k < j; k++ {
+			c := &chars[k]
+			if len(c.glyphs) == 0 {
+				continue
+			}
+			g, ok := c.place()
+			if !ok {
+				continue
+			}
+			for _, gl := range c.glyphs {
+				t := g.Mul(icon.Affine{1, 0, 0, 1, gl.x, gl.y})
+				for _, s := range gl.segs {
+					s.P[0], s.P[1], s.P[2] = t.Apply(s.P[0]), t.Apply(s.P[1]), t.Apply(s.P[2])
+					segs = append(segs, s)
+				}
+			}
 		}
-		st := pc.st
-		st.evenOdd = false // (glyphs are nonzero)
-		r.paintShape(pc.run.Segs, "text", m.Mul(icon.Affine{1, 0, 0, 1, pc.x, pc.y + dy}), st)
+		if st.visible && len(segs) > 0 {
+			st.evenOdd = false // (glyphs are nonzero)
+			r.paintShape(segs, "text", m, st)
+		}
+		i = j
 	}
+}
+
+// shapeRun shapes characters of a character data's: their glyphs and
+// their advances.
+func (r *renderer) shapeRun(cs []tchar) {
+	rs := make([]rune, len(cs))
+	for i := range cs {
+		rs[i] = cs[i].c
+	}
+	run := r.d.Shape(string(rs), cs[0].st.font)
+	of := func(g Glyph) int { return min(max(g.Cluster, 0), len(cs)-1) }
+	for _, g := range run.Glyphs {
+		cs[of(g)].natural += g.Advance
+	}
+	starts := make([]float64, len(cs))
+	x := 0.0
+	for i := range cs {
+		starts[i], x = x, x+cs[i].natural
+		cs[i].ascent, cs[i].descent = run.Ascent, run.Descent
+	}
+	for _, g := range run.Glyphs {
+		i := of(g)
+		cs[i].glyphs = append(cs[i].glyphs, tglyph{segs: g.Segs, x: g.X - starts[i], y: g.Y})
+	}
+}
+
+// onPath is a <textPath>'s path, flattened: its points, how far along it
+// each is, and whether each starts a subpath (no line to it); and where
+// along it its text starts.
+type onPath struct {
+	pts          []icon.Point
+	along        []float64
+	jump         []bool
+	start, total float64
+}
+
+// textPath is a <textPath>'s path (its path, or the element its href
+// names, in its own transform), or nil.
+func (r *renderer) textPath(e *node, p map[string]string, st state) *onPath {
+	var segs []icon.Seg
+	m := icon.Identity
+	if d, ok := p["path"]; ok {
+		segs, _ = icon.ParsePath(d)
+	} else if ref := r.d.ids[strings.TrimPrefix(strings.TrimSpace(p["href"]), "#")]; ref != nil && ref.name != "text" {
+		rp := r.props(ref)
+		segs = r.shape(ref.name, rp)
+		if t, ok := rp["transform"]; ok {
+			m = parseTransform(t)
+		}
+	}
+	if len(segs) == 0 {
+		return nil
+	}
+	subs, closed := icon.Polylines(segs, m)
+	o := &onPath{}
+	for s, pts := range subs {
+		if closed[s] && len(pts) > 1 {
+			pts = append(pts[:len(pts):len(pts)], pts[0])
+		}
+		for i, q := range pts {
+			if i > 0 {
+				o.total += math.Hypot(q.X-pts[i-1].X, q.Y-pts[i-1].Y)
+			}
+			o.pts, o.along, o.jump = append(o.pts, q), append(o.along, o.total), append(o.jump, i == 0)
+		}
+	}
+	if len(o.pts) < 2 {
+		return nil
+	}
+	o.start = emLength(p["startOffset"], st.font.Size, o.total)
+	return o
+}
+
+// at is the point d along the path and its direction there, and whether
+// d is on it.
+func (o *onPath) at(d float64) (icon.Point, float64, bool) {
+	if d < 0 || d > o.total {
+		return icon.Point{}, 0, false
+	}
+	i := max(1, sort.SearchFloat64s(o.along, d))
+	for i < len(o.pts)-1 && o.jump[i] {
+		i++
+	}
+	if o.jump[i] {
+		return icon.Point{}, 0, false
+	}
+	a, b := o.pts[i-1], o.pts[i]
+	t := 0.0
+	if l := o.along[i] - o.along[i-1]; l > 0 {
+		t = min(1, max(0, (d-o.along[i-1])/l))
+	}
+	return icon.Point{X: a.X + t*(b.X-a.X), Y: a.Y + t*(b.Y-a.Y)}, math.Atan2(b.Y-a.Y, b.X-a.X), true
+}
+
+// place is the transform from a character's glyphs' space (their
+// origin its, y down) to the text's, and whether it's drawn (on a path:
+// whether its middle is on it).
+func (c *tchar) place() (icon.Affine, bool) {
+	dy := 0.0
+	switch c.st.baseline {
+	case "central", "middle":
+		dy = (c.ascent - c.descent) / 2
+	case "hanging":
+		dy = c.ascent * 0.8
+	case "text-before-edge", "text-top":
+		dy = c.ascent
+	case "text-after-edge", "text-bottom", "ideographic":
+		dy = -c.descent
+	case "mathematical":
+		dy = c.ascent / 2
+	}
+	scale := icon.Affine{c.k, 0, 0, 1, 0, 0}
+	if c.path != nil {
+		half := c.natural * c.k / 2
+		p, angle, ok := c.path.at(c.px + half)
+		if !ok {
+			return icon.Affine{}, false
+		}
+		sin, cos := math.Sincos(angle + c.rot)
+		return icon.Affine{cos, sin, -sin, cos, p.X, p.Y}.Mul(icon.Affine{1, 0, 0, 1, -half, c.py + dy}).Mul(scale), true
+	}
+	t := icon.Affine{1, 0, 0, 1, c.px, c.py + dy}
+	if c.rot != 0 {
+		sin, cos := math.Sincos(c.rot)
+		t = t.Mul(icon.Affine{cos, sin, -sin, cos, 0, 0})
+	}
+	return t.Mul(scale), true
 }
 
 // collapsed is a <text>'s character data, white space as SVG has it: line
@@ -239,7 +520,7 @@ func collapsed(n *node) map[*node]string {
 		for _, k := range e.kids {
 			if k.name == "#text" {
 				texts = append(texts, k)
-			} else if k.name == "tspan" || k.name == "a" {
+			} else if k.name == "tspan" || k.name == "a" || k.name == "textPath" {
 				each(k)
 			}
 		}

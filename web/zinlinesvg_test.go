@@ -89,7 +89,7 @@ func TestInlineSVGChanges(t *testing.T) {
 // An <svg>'s text takes its font from the page's style sheets and its
 // attributes (and text-anchor from either), and is drawn.
 func TestInlineSVGText(t *testing.T) {
-	z := laidOut(t, `<style>body { font-family: sans-serif } .tick { font-size: 12px; text-anchor: end }</style>
+	z := laidOut(t, `<style>body { font-family: sans-serif } .tick { font-size: 12px; text-anchor: end; letter-spacing: 1px }</style>
 <svg width="200" height="60"><text class="tick" x="100" y="20">1,000</text><text x="10" y="50" font-size="20" font-weight="bold">Big<tspan font-style="italic">ger</tspan></text></svg>`)
 	z.mu.Lock()
 	var u string
@@ -107,7 +107,7 @@ func TestInlineSVGText(t *testing.T) {
 		t.Fatal(err)
 	}
 	markup := string(data)
-	for _, want := range []string{"font-size:12px;", "text-anchor:end", "font-size:20px;font-weight:700", "font-style:italic", `font-family:&quot;sans-serif&quot;`} {
+	for _, want := range []string{"font-size:12px;", "text-anchor:end", "font-size:20px;font-weight:700", "font-style:italic", "letter-spacing:1px", `font-family:&quot;sans-serif&quot;`} {
 		if !strings.Contains(markup, want) {
 			t.Errorf("no %q in %s", want, markup)
 		}

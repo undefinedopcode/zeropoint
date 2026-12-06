@@ -16,6 +16,17 @@ func FillPolygons(segs []Seg, m Affine) [][]Point {
 	return out
 }
 
+// Polylines is the path transformed by m and flattened: its subpaths'
+// points, and whether each is closed (its last point joined to its first).
+func Polylines(segs []Seg, m Affine) ([][]Point, []bool) {
+	subs := flatten(segs, m.Apply)
+	pts, closed := make([][]Point, len(subs)), make([]bool, len(subs))
+	for i, s := range subs {
+		pts[i], closed[i] = s.pts, s.closed
+	}
+	return pts, closed
+}
+
 // StrokePolygons is the outline of the path stroked with st in its own
 // units, transformed by m, as polygons to fill by the nonzero rule. The
 // stroke is made in the path's space (scaled to device resolution, so
