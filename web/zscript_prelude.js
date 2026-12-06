@@ -2918,16 +2918,18 @@
       this[$$closed] = true;
       host.portClose(this[$$pid]);
     }
+    // Each message is a task of its own (a scheduler posting itself a
+    // message to yield gives the page its frame in between), queued in
+    // turn: one task waits at a time.
     [$$flush]() {
-      if (!this[$$started] || this[$$scheduled]) return;
+      if (!this[$$started] || this[$$scheduled] || !this[$$queue].length) return;
       var self = this;
       this[$$scheduled] = true;
       host.task(function () {
         self[$$scheduled] = false;
-        var q = self[$$queue]; self[$$queue] = [];
-        q.forEach(function (m) {
-          if (!self[$$closed] && !self[$$dead]) self.dispatchEvent(new MessageEvent("message", { data: m[0], ports: Object.freeze(m[1] || []) }));
-        });
+        var m = self[$$queue].shift();
+        if (m && !self[$$closed] && !self[$$dead]) self.dispatchEvent(new MessageEvent("message", { data: m[0], ports: Object.freeze(m[1] || []) }));
+        self[$$flush]();
       });
     }
   }

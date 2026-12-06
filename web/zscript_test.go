@@ -1515,3 +1515,28 @@ a.checked = false; r2.checked = true;
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Each message a port gets is a task of its own: what the first one's
+// handler queues as a microtask runs before the second arrives (React's
+// scheduler yields by posting itself a message, the page drawn between).
+func TestScriptPortMessageTasks(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+		var order = [];
+		var mc = new MessageChannel();
+		mc.port1.onmessage = function (e) {
+			order.push("m" + e.data);
+			Promise.resolve().then(function () { order.push("p" + e.data); });
+		};
+		mc.port2.postMessage(1); mc.port2.postMessage(2); mc.port2.postMessage(3);
+	</script>`), "https://e.com/")
+	deadline := time.Now().Add(2 * time.Second)
+	for eval(t, z, `order.length`) != "6" {
+		if time.Now().After(deadline) {
+			break
+		}
+		z.Settle(testText, 800, 600, 100*time.Millisecond)
+	}
+	if got := eval(t, z, `order.join()`); got != "m1,p1,m2,p2,m3,p3" {
+		t.Errorf("order %s", got)
+	}
+}
