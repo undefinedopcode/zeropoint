@@ -52,3 +52,28 @@ func ListRows(n *dom.Node) int {
 	}
 	return max(rows, 1)
 }
+
+// Unseen says whether the page has made n's box invisible though it's
+// there to click: it, or a box it's in, has opacity 0, or is clipped to
+// nothing (clip: rect(0 0 0 0), clip-path: inset(50%)). A checkbox so
+// hidden under a label the page draws as a switch is the page's: the
+// engine's own control mustn't show in its place.
+func (pg *Page) Unseen(n *dom.Node) bool {
+	for b := pg.BoxOf(n); b != nil; b = b.Parent {
+		s := b.Style
+		if s == nil {
+			continue
+		}
+		if s.Opacity <= 0 {
+			return true
+		}
+		if c := s.ClipInset; c != nil {
+			w := b.W - c.Inset[1].Resolve(b.W) - c.Inset[3].Resolve(b.W)
+			h := b.H - c.Inset[0].Resolve(b.H) - c.Inset[2].Resolve(b.H)
+			if w <= 0 || h <= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -233,3 +233,42 @@ func TestFormToggleSwitch(t *testing.T) {
 		t.Error("an unticked checkbox with the checked attribute matches :checked")
 	}
 }
+
+// A checkbox the page hides (clipped to nothing beside a label drawn as a
+// switch; opacity 0 over a button that opens a menu by :checked ~) has no
+// control of its own showing: clicking the label, or where the hidden box
+// is, ticks it, and what :checked styles follows.
+func TestFormHiddenCheckbox(t *testing.T) {
+	z := laidOut(t, `<!doctype html><style>
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); margin: -1px }
+#menu { position: relative; width: 32px; height: 32px }
+#menu input { opacity: 0; position: absolute; inset: 0; width: 32px; height: 32px; margin: 0 }
+#menu .content { display: none }
+#menu input:checked ~ .content { display: block }
+</style><div><input type="checkbox" class="sr" id="s"><label for="s" id="l">Search only here</label></div>
+<div id="menu"><input type="checkbox" id="m"><span>☰</span><div class="content" id="c">items</div></div>`)
+	s, m := z.cur.dom.ByID("s"), z.cur.dom.ByID("m")
+	for _, n := range []*dom.Node{s, m} {
+		if _, ok := z.page.Controls[n]; ok {
+			t.Errorf("hidden %s has a control", n.Attr("id"))
+		}
+	}
+	click := func(x, y float32) {
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y})
+		z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x, Y: y})
+		z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x, Y: y})
+		z.relayout()
+	}
+	click(centre(t, z, "l"))
+	if !z.form.value(z.form.byNode[s]).checked {
+		t.Error("its label didn't tick the clipped checkbox")
+	}
+	click(centre(t, z, "m"))
+	if _, ok := z.page.Places()[z.cur.dom.ByID("c")]; !ok {
+		t.Error("clicking the transparent checkbox didn't open its menu")
+	}
+	click(centre(t, z, "m"))
+	if _, ok := z.page.Places()[z.cur.dom.ByID("c")]; ok {
+		t.Error("clicking it again didn't close its menu")
+	}
+}

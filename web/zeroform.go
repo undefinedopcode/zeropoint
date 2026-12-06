@@ -442,9 +442,11 @@ func (fm *zform) controlModes(pg *layout.Page) {
 			}
 		case fieldCheck, fieldRadio:
 			// With appearance: none the page draws it (a CSS toggle
-			// switch: its box, ::before and :checked); clicks and keys
-			// reach it as the page's (pageClick).
-			if c.Appearance != "none" {
+			// switch: its box, ::before and :checked); hidden (opacity 0,
+			// clipped away) under a switch the page draws beside or over
+			// it, nothing shows. Clicks and keys reach it as the page's
+			// (pageClick).
+			if c.Appearance != "none" && !pg.Unseen(f.n) {
 				pg.Controls[f.n] = layout.ControlBox
 			}
 		default:
