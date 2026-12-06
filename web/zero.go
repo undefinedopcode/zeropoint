@@ -51,15 +51,26 @@ type Zero struct {
 	// moving says transitions or animations want the next frame.
 	frameNow time.Time
 	moving   bool
-	hist     *History
-	gen      int
-	cancel   context.CancelFunc
-	loading  bool
-	prog     float32
-	doc      *zeroDoc
-	effects  []zp.WebEffect
-	images   map[string]*zeroImage
-	imgGen   int // counts images arriving: they change the layout
+	// Scripts' work (zerowork.go): the toolkit runs it (Work), with
+	// yieldFn while it does; yielding in its turn; later, input that
+	// came in one; the turns counted, and their time.
+	hostWorks, yielding bool
+	yieldFn             func()
+	later               []func()
+	scrollQueued        bool
+	yields              int
+	yieldTime           time.Duration
+	paintLog            []time.Time // (LogPaints; under mu)
+	logPaints           bool
+	hist                *History
+	gen                 int
+	cancel              context.CancelFunc
+	loading             bool
+	prog                float32
+	doc                 *zeroDoc
+	effects             []zp.WebEffect
+	images              map[string]*zeroImage
+	imgGen              int // counts images arriving: they change the layout
 	// paintGen counts what changes the picture but not the layout
 	// (images arriving); animating says an animated image was painted, at
 	// now, since animStart.
@@ -457,6 +468,9 @@ func (z *Zero) layout(p *zp.Painter) {
 
 // layoutIn is layout, with a text system and the view's size.
 func (z *Zero) layoutIn(ts *text.System, w, h float32) {
+	if z.inYield() {
+		return // painted as it is till the task's done
+	}
 	z.refreshDue()
 	z.mu.Lock()
 	d, imgGen, dark := z.doc, z.imgGen, z.dark
@@ -478,7 +492,9 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.viewW, z.viewH, z.viewTS, z.lastImg = w, h, ts, imgGen
 	z.scriptsFor(d)
 	z.layoutDoc(d, ts, w, h, imgGen)
-	z.pumpScripts(d, ts, w, h, imgGen)
+	if !z.worksOutside() {
+		z.pumpScripts(d, ts, w, h, imgGen)
+	}
 	z.syncFrames(ts)
 }
 
@@ -640,6 +656,11 @@ func (z *Zero) Paint(p *zp.Painter) {
 	}
 	z.paints++
 	z.paintTime += time.Since(t0)
+	z.mu.Lock()
+	if z.logPaints {
+		z.paintLog = append(z.paintLog, t0)
+	}
+	z.mu.Unlock()
 	if z.animating || z.moving {
 		p.Animate()
 	}
@@ -686,6 +707,10 @@ func (z *Zero) resolve(href string) string {
 }
 
 func (z *Zero) Pointer(e zp.WebPointer) {
+	if z.inYield() {
+		z.afterYield(func() { z.Pointer(e) })
+		return
+	}
 	z.px, z.py = e.X, e.Y
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
@@ -862,6 +887,10 @@ func (z *Zero) scrollTo(y float32) bool {
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {
+	if z.inYield() {
+		z.afterYield(func() { z.Key(e) })
+		return true
+	}
 	if e.Pressed {
 		z.userActivated()
 	}

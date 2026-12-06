@@ -1617,6 +1617,23 @@ func (r *Runtime) Interrupt(v interface{}) {
 	r.vm.Interrupt(v)
 }
 
+// SetYield sets f to be called, on the goroutine running JavaScript,
+// between two of its instructions after RequestYield (zeropoint): an
+// embedder's turn, in the middle of a long script, to do what can't wait
+// for it (its UI). f must not run JavaScript on r, nor change what the
+// script sees but as a task of its own would. nil: none.
+func (r *Runtime) SetYield(f func()) {
+	r.vm.yieldFn = f
+}
+
+// RequestYield asks for the yield function (SetYield) to be called at
+// the running script's next instruction; it may be called from any
+// goroutine. Native functions aren't interrupted: it's called when one
+// returns. With no script running, it's called when one next starts.
+func (r *Runtime) RequestYield() {
+	atomic.OrUint32(&r.vm.interrupted, yieldBit)
+}
+
 // ClearInterrupt resets the interrupt flag. Typically this needs to be called before the runtime
 // is made available for re-use if there is a chance it could have been interrupted with Interrupt().
 // Otherwise if Interrupt() was called when runtime was not running (e.g. if it had already finished)

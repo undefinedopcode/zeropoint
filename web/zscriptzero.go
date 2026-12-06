@@ -669,9 +669,22 @@ func (z *Zero) submitting(form *dom.Node, submitter *zfield) bool {
 
 // scrolled fires scroll at the document.
 func (z *Zero) scrolled() {
-	if e := z.scriptsOn(); e != nil && e.wants("scroll") {
-		e.fire(e.d.dom.Root, &jsEvent{typ: "scroll", kind: "Event", bubbles: true, trusted: true})
+	e := z.scriptsOn()
+	if e == nil || !e.wants("scroll") {
+		return
 	}
+	if z.inYield() {
+		// Scrolled in a task's yield: the event's a task of its own.
+		if !z.scrollQueued {
+			z.scrollQueued = true
+			e.post(func() {
+				z.scrollQueued = false
+				e.fire(e.d.dom.Root, &jsEvent{typ: "scroll", kind: "Event", bubbles: true, trusted: true})
+			})
+		}
+		return
+	}
+	e.fire(e.d.dom.Root, &jsEvent{typ: "scroll", kind: "Event", bubbles: true, trusted: true})
 }
 
 // jsLink runs a javascript: link; it reports whether it was one.

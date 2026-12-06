@@ -58,10 +58,17 @@ type App struct {
 
 	mu        sync.Mutex
 	posted    []func()
+	injected  []injectedEvent // (Window.InjectScroll)
 	newWins   []*Window
 	quit      bool
 	windows   []*Window
 	hadWindow bool
+
+	// A WebWorker's yield: in one, what's held for after it, and whether
+	// it scrolled anything.
+	yielding bool
+	held     []platform.Delivery
+	scrolled bool
 }
 
 // system is what windows need from the display connection.
@@ -175,6 +182,7 @@ func (a *App) Run() error {
 
 		for _, w := range a.windows {
 			if w.wantsFrame() {
+				w.work()
 				if err := w.render(); err != nil {
 					return err
 				}
@@ -182,6 +190,12 @@ func (a *App) Run() error {
 		}
 
 		timeout := time.Duration(-1)
+		a.mu.Lock()
+		injected := len(a.injected) > 0
+		a.mu.Unlock()
+		if len(a.held) > 0 || injected {
+			timeout = 0 // what came during a yield, now
+		}
 		for _, w := range a.windows {
 			for _, at := range []time.Time{w.wakeAt, w.frameDeadline()} {
 				if at.IsZero() {
@@ -192,9 +206,13 @@ func (a *App) Run() error {
 				}
 			}
 		}
-		ds, err := a.disp.Wait(timeout)
+		ds, err := a.waitEvents(timeout)
 		if err != nil {
 			return err
+		}
+		if len(a.held) > 0 {
+			ds = append(a.held, ds...)
+			a.held = nil
 		}
 		now := time.Now()
 		for _, w := range a.windows {
@@ -218,6 +236,105 @@ func (a *App) deliver(ds []platform.Delivery) {
 	for _, w := range a.windows {
 		w.flushFocus()
 	}
+}
+
+// yield is a WebWorker's: a turn of the loop in the middle of its Work.
+// The wheel scrolls, and windows it scrolled are drawn; the other events
+// are held for the loop after Work (in order: those that came before and
+// after them), and posted functions and new trees wait.
+func (a *App) yield() {
+	if a.yielding || a.disp == nil {
+		return
+	}
+	a.yielding = true
+	defer func() { a.yielding = false }()
+	ds, err := a.waitEvents(0)
+	if err != nil {
+		return // (the loop's next Wait has it)
+	}
+	for _, d := range ds {
+		if !yieldEvent(d.Event) {
+			a.held = append(a.held, d)
+			continue
+		}
+		if isScroll(d.Event) {
+			a.scrolled = true
+		}
+		a.deliver([]platform.Delivery{d})
+	}
+	if !a.scrolled {
+		return
+	}
+	drawn := false
+	for _, w := range a.windows {
+		if !w.closed && w.wantsFrame() {
+			if err := w.render(); err != nil {
+				log.Printf("zeropoint: %v", err)
+			}
+			drawn = true
+		}
+	}
+	if drawn {
+		a.scrolled = false
+	}
+}
+
+// waitEvents is the display's Wait, with the events injected meanwhile
+// after its own.
+func (a *App) waitEvents(timeout time.Duration) ([]platform.Delivery, error) {
+	ds, err := a.disp.Wait(timeout)
+	a.mu.Lock()
+	in := a.injected
+	a.injected = nil
+	a.mu.Unlock()
+	for _, e := range in {
+		if e.w.native != nil {
+			ds = append(ds, platform.Delivery{Window: e.w.native, Event: e.e})
+		}
+	}
+	return ds, err
+}
+
+type injectedEvent struct {
+	w *Window
+	e platform.Event
+}
+
+// inject queues e for w as if it came from the display.
+func (a *App) inject(w *Window, es ...platform.Event) {
+	a.mu.Lock()
+	for _, e := range es {
+		a.injected = append(a.injected, injectedEvent{w, e})
+	}
+	a.mu.Unlock()
+	a.sys.Wake()
+}
+
+// InjectPointer moves the pointer to (x, y), logical pixels in the
+// window, as the mouse would: for automating the app (a benchmark, a
+// demo). Safe from any goroutine; it's ignored till the window's open.
+func (w *Window) InjectPointer(x, y float32) {
+	w.app.inject(w, platform.PointerEvent{Kind: platform.PointerEnter, X: x, Y: y},
+		platform.PointerEvent{Kind: platform.PointerMove, X: x, Y: y})
+}
+
+// InjectScroll turns the wheel, by dx and dy logical pixels, where the
+// pointer is (InjectPointer), as the mouse would. Safe from any
+// goroutine.
+func (w *Window) InjectScroll(dx, dy float32) {
+	w.app.inject(w, platform.PointerEvent{Kind: platform.PointerScroll, ScrollX: dx, ScrollY: dy, Source: platform.SourceWheel})
+}
+
+// yieldEvent says whether a yield passes e on: a scroll, or a frame
+// callback (to draw the next).
+func yieldEvent(e platform.Event) bool {
+	_, frame := e.(platform.FrameEvent)
+	return frame || isScroll(e)
+}
+
+func isScroll(e platform.Event) bool {
+	p, ok := e.(platform.PointerEvent)
+	return ok && p.Kind == platform.PointerScroll
 }
 
 // live runs inside the platform's own modal loop (macOS's live resize):

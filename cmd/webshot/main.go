@@ -198,7 +198,7 @@ func main() {
 							timeLayout(app, page, *layouts)
 						}
 						if *scroll > 0 {
-							scrollBench(app, page, *scroll, float32(*scrollPx))
+							scrollBench(app, win, float32(*w)/2, float32(*h)/2, page, *scroll, float32(*scrollPx))
 						}
 						close(benched)
 					}()

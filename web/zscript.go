@@ -69,6 +69,8 @@ type scriptEnv struct {
 	// waiting is >0 while a script waits on the network (a synchronous
 	// XHR): the task's time limit waits too.
 	waiting atomic.Int32
+	// yielding is the time its tasks have yielded for, in all (ns).
+	yielding atomic.Int64
 	// measure is what geometry queries worked out without a layout, for
 	// the tree's current version (measured).
 	measure *measurement
@@ -257,6 +259,9 @@ func envShell(z *Zero) *scriptEnv {
 func (e *scriptEnv) begin(d *zeroDoc) {
 	z := e.z
 	e.d, e.vm = d, sobek.New()
+	if e.worker == nil { // (a worker's goroutine isn't the UI's)
+		e.vm.SetYield(e.yielded)
+	}
 	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
 	// FinalizationRegistry callbacks come as tasks.
 	e.vm.SetFinalizationScheduler(func(job func() error) {
@@ -325,6 +330,7 @@ func (e *scriptEnv) pending() bool {
 // pump runs queued tasks until the queue's empty or the frame's budget is
 // spent (UI thread); then the animation frame callbacks, when frame.
 func (e *scriptEnv) pump(frame bool) {
+	defer e.yieldTicks()()
 	start := time.Now()
 	for time.Since(start) < scriptFrameBudget {
 		e.mu.Lock()
@@ -419,13 +425,19 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	var mu sync.Mutex
 	done, fired := false, false
 	var t *time.Timer
-	mu.Lock() // t is set before the timer can read it
+	yielded := e.yielding.Load() // the window's turns (zerowork.go) aren't the script's
+	mu.Lock()                    // t is set before the timer can read it
 	t = time.AfterFunc(limit, func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if !done && e.waiting.Load() > 0 {
 			// Waiting on the network: give it the limit again after.
 			t.Reset(limit)
+			return
+		}
+		if y := e.yielding.Load(); !done && y > yielded {
+			t.Reset(time.Duration(y - yielded))
+			yielded = y
 			return
 		}
 		if !done { // not once f's over: that would stop what runs next

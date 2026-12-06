@@ -428,9 +428,10 @@ type vm struct {
 
 	stashAllocs int
 
-	interrupted   uint32
+	interrupted   uint32 // interruptBit, yieldBit
 	interruptVal  interface{}
 	interruptLock sync.Mutex
+	yieldFn       func() // (zeropoint)
 
 	curAsyncRunner *asyncRunner
 
@@ -698,8 +699,12 @@ func (vm *vm) run() {
 		} else {
 			count--
 		}
-		if interrupted = atomic.LoadUint32(&vm.interrupted) != 0; interrupted {
-			break
+		if f := atomic.LoadUint32(&vm.interrupted); f != 0 {
+			if interrupted = f&interruptBit != 0; interrupted {
+				break
+			}
+			vm.yield()
+			continue
 		}
 		pc := vm.pc
 		if pc < 0 || pc >= len(vm.prg.code) {
@@ -731,8 +736,12 @@ func (vm *vm) runWithProfiler() bool {
 	}
 	interrupted := false
 	for {
-		if interrupted = atomic.LoadUint32(&vm.interrupted) != 0; interrupted {
-			return true
+		if f := atomic.LoadUint32(&vm.interrupted); f != 0 {
+			if interrupted = f&interruptBit != 0; interrupted {
+				return true
+			}
+			vm.yield()
+			continue
 		}
 		pc := vm.pc
 		if pc < 0 || pc >= len(vm.prg.code) {
@@ -758,12 +767,28 @@ func (vm *vm) runWithProfiler() bool {
 func (vm *vm) Interrupt(v interface{}) {
 	vm.interruptLock.Lock()
 	vm.interruptVal = v
-	atomic.StoreUint32(&vm.interrupted, 1)
+	atomic.OrUint32(&vm.interrupted, interruptBit)
 	vm.interruptLock.Unlock()
 }
 
 func (vm *vm) ClearInterrupt() {
-	atomic.StoreUint32(&vm.interrupted, 0)
+	atomic.AndUint32(&vm.interrupted, ^uint32(interruptBit))
+}
+
+// The interrupt word's bits: an Interrupt, and a yield asked for
+// (zeropoint).
+const (
+	interruptBit = 1 << iota
+	yieldBit
+)
+
+// yield runs the yield function, the request it answers cleared first
+// (one made meanwhile is another).
+func (vm *vm) yield() {
+	atomic.AndUint32(&vm.interrupted, ^uint32(yieldBit))
+	if f := vm.yieldFn; f != nil {
+		f()
+	}
 }
 
 func getFuncName(stack []Value, sb int) unistring.String {

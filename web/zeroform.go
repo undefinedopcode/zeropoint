@@ -876,6 +876,10 @@ func (z *Zero) ControlsOffset() (x, y float32) { return 0, z.scrollY }
 
 // ControlEvent handles an event from a form control.
 func (z *Zero) ControlEvent(e zp.Event) {
+	if z.inYield() {
+		z.afterYield(func() { z.ControlEvent(e) })
+		return
+	}
 	if z.frameControlEvent(e) {
 		return
 	}

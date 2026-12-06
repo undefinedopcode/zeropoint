@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"testing"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 )
@@ -303,5 +304,65 @@ func TestWebControlSelection(t *testing.T) {
 	h.typeText("X")
 	if string(q.edit.text) != "hXlo" {
 		t.Fatalf("typed over the page's selection: %q", string(q.edit.text))
+	}
+}
+
+// fakeWorker is a page whose Work yields once, recording what it had
+// been given by then.
+type fakeWorker struct {
+	fakeWeb
+	works       int
+	wheelInWork float32
+	keysInWork  int
+}
+
+func (f *fakeWorker) Work(yield func()) {
+	f.works++
+	yield()
+	f.wheelInWork, f.keysInWork = f.wheel, len(f.keys)
+}
+
+// yieldDisplay gives its events to the first Wait.
+type yieldDisplay struct {
+	platform.Display
+	ds []platform.Delivery
+}
+
+func (d *yieldDisplay) Wait(time.Duration) ([]platform.Delivery, error) {
+	ds := d.ds
+	d.ds = nil
+	return ds, nil
+}
+
+// A WebWorker's Work is called before the window paints; in its yield
+// the wheel (the mouse's, and an injected one) reaches the page, and
+// the rest of the input is held, in order, for the loop after.
+func TestWebWorkerYield(t *testing.T) {
+	th := DarkTheme
+	f := &fakeWorker{fakeWeb: fakeWeb{useKeys: true}}
+	h := newHarness(t, Col(WebView(&th, "web", f).W(Px(300)).H(Px(200))))
+	n := h.node("web")
+	h.at(n.abs.X/h.w.scale+50, n.abs.Y/h.w.scale+50)
+	a := h.w.app
+	a.windows = []*Window{h.w}
+	key := platform.KeyEvent{Keysym: 'a', Text: "a", Pressed: true}
+	move := platform.PointerEvent{Kind: platform.PointerMove, X: 60, Y: 60}
+	d := &yieldDisplay{ds: []platform.Delivery{
+		{Window: h.w.native, Event: key},
+		{Window: h.w.native, Event: platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: 40, Source: platform.SourceWheel}},
+		{Window: h.w.native, Event: move},
+	}}
+	a.disp = d
+	h.w.InjectScroll(0, 25)
+	h.w.frameWait, h.w.needRender, h.w.frameAt = true, false, time.Now() // (no GPU: nothing drawn)
+	h.w.work()
+	if f.works != 1 || f.wheelInWork != 65 || f.keysInWork != 0 {
+		t.Errorf("in Work: %d works, wheel %v, %d keys", f.works, f.wheelInWork, f.keysInWork)
+	}
+	if len(a.held) != 2 || a.held[0].Event != key || a.held[1].Event != move {
+		t.Errorf("held %v", a.held)
+	}
+	if !a.scrolled {
+		t.Error("the scroll's frame not wanted")
 	}
 }

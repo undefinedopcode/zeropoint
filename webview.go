@@ -44,6 +44,18 @@ type WebContent interface {
 	Focus(focused bool)
 }
 
+// WebWorker is a WebContent with work of its own on the UI thread, a
+// page's scripts say: the toolkit calls Work before painting a frame of
+// the window it's in, not while painting, so a long piece of work can
+// call yield now and then to let the window go on. A yield draws the
+// window's frames, if it has been scrolled, and passes it the wheel; the
+// rest of the input, functions posted (App.Post) and the app's new trees
+// wait for Work to return. While Work runs, the content's Paint and Wheel
+// may be called (from yield), but not Work again.
+type WebWorker interface {
+	Work(yield func())
+}
+
 // WebState is what a page shows, for the app's address bar and the
 // toolkit's cursor.
 type WebState struct {
@@ -523,6 +535,25 @@ func (w *Window) webHover() {
 		w.webOver = t
 		ws.content.Pointer(w.webPointer(t, WebMove, ButtonLeft, false))
 		w.dirty = true
+	}
+}
+
+// work runs the window's WebWorkers' Work, before a frame.
+func (w *Window) work() {
+	var visit func(n *node)
+	visit = func(n *node) {
+		if n.web != nil {
+			if wk, ok := n.web.content.(WebWorker); ok {
+				wk.Work(w.app.yield)
+			}
+			return
+		}
+		for _, k := range n.kids {
+			visit(k)
+		}
+	}
+	if w.tree != nil {
+		visit(w.tree)
 	}
 }
 
