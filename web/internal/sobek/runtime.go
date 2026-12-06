@@ -3529,6 +3529,15 @@ func strToIntNum(s unistring.String) (int, bool) {
 		}
 		return int(n), true
 	}
+	// A canonical numeric string starts with a digit, "-", "I"nfinity or
+	// "N"aN (zeropoint: a name like "length" isn't parsed as a number,
+	// an error made, each time it's looked up).
+	if len(s) == 0 {
+		return -1, false
+	}
+	if c := s[0]; (c < '0' || c > '9') && c != '-' && c != 'I' && c != 'N' {
+		return -1, false
+	}
 	str := stringValueFromRaw(s)
 	if str.ToNumber().toString().SameAs(str) {
 		return 0, false

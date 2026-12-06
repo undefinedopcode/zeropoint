@@ -105,6 +105,22 @@ function call(o) { return o.f() }
 function mk(i) { var o = {}; o.a = i; o.b = i * 2; o.c = i * 3; return o }
 var s = []; for (var i = 0; i < 4; i++) { var o = mk(i); s.push(Object.keys(o).join("") + o.a + o.b + o.c) }
 s.join()`, "abc000,abc123,abc246,abc369"},
+		{"arguments", `
+function f(a) { var out = [arguments.length, arguments[0]]; a = "changed"; out.push(arguments[0], arguments.callee === f); return out.join() }
+function g() { "use strict"; return arguments.length + ":" + [...arguments].join("") }
+[f(1), f(2, 3), g(), g(4, 5), g(6)].join("|")`, "1,1,changed,true|2,2,changed,true|0:|2:45|1:6"},
+		{"arguments' symbols", `
+function f() { return [typeof arguments[Symbol.iterator], Object.getOwnPropertySymbols(arguments).length, Array.from(arguments).join(""), Reflect.ownKeys(arguments).length].join() }
+function g() { delete arguments[Symbol.iterator]; return typeof arguments[Symbol.iterator] }
+function h() { "use strict"; return Object.getOwnPropertySymbols(arguments).length + typeof arguments[Symbol.iterator] }
+[f(1, 2), g(), h()].join("|")`, "function,1,12,5|undefined|1function"},
+		{"typed arrays", `
+function len(a) { return a.length }
+var a = new Float64Array(3), b = new Uint8Array(5), out = [len(a), len(b), len(a)];
+Object.defineProperty(Float64Array.prototype, "length", {get: function () { return "mine" }, configurable: true});
+out.push(len(a), len(b)); delete Float64Array.prototype.length; out.push(len(a));
+a.Infinity = 1; out.push(a.Infinity, a.NaN, a["-0"]);
+out.join()`, "3,5,3,mine,5,3,,,"},
 		{"__proto__ set", `
 function set(o, v) { o.__proto__ = v }
 var p = {q: 1}, a = {}, b = {}; set(a, p); set(b, p);

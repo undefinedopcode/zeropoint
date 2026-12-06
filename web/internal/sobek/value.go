@@ -188,7 +188,27 @@ func (i valueInt) toString() String {
 }
 
 func (i valueInt) string() unistring.String {
+	if i >= 0 && i < valueInt(len(idxNames)) {
+		return idxNames[i] // (zeropoint: not made again)
+	}
 	return unistring.String(i.String())
+}
+
+// idxNames are the names of the first indexes (zeropoint): an array-like
+// object's properties, looked up by number.
+var idxNames = func() (n [1024]unistring.String) {
+	for i := range n {
+		n[i] = unistring.String(strconv.Itoa(i))
+	}
+	return
+}()
+
+// idxName is i's name as a property.
+func idxName(i int) unistring.String {
+	if i >= 0 && i < len(idxNames) {
+		return idxNames[i]
+	}
+	return unistring.String(strconv.Itoa(i))
 }
 
 func (i valueInt) ToString() Value {

@@ -166,6 +166,11 @@ type nativeFuncObject struct {
 
 	f         func(FunctionCall) Value
 	construct func(args []Value, newTarget *Object) *Object
+
+	// callApply: it's Function.prototype.call or apply, done without a
+	// run of the interpreter of its own when the interpreter calls it
+	// (zeropoint_callapply.go).
+	callApply uint8
 }
 
 // iteratorNextFunction contains a special shortcut which can be used to get the next iterator result without
@@ -630,6 +635,9 @@ func (f *nativeFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
 }
 
 func (f *nativeFuncObject) vmCall(vm *vm, n int) {
+	if f.callApply != 0 && vm.callApply(f.callApply, n) {
+		return
+	}
 	if f.f != nil {
 		vm.pushCtx()
 		vm.prg = nil

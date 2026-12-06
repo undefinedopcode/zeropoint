@@ -5,6 +5,83 @@ import "github.com/undefinedopcode/zeropoint/web/internal/sobek/unistring"
 type argumentsObject struct {
 	baseObject
 	length int
+	// lazyIter: its @@iterator (Array.prototype.values) is to be put
+	// there when any of its symbol-keyed properties is asked for
+	// (zeropoint: most never are, and an object's symbols are a map).
+	lazyIter bool
+}
+
+// syms puts a's @@iterator there, if it's still to be.
+func (a *argumentsObject) syms() {
+	if a.lazyIter {
+		a.lazyIter = false
+		a.baseObject._putSym(SymIterator, valueProp(a.val.runtime.getArrayValues(), true, false, true))
+	}
+}
+
+func (a *argumentsObject) getSym(s *Symbol, receiver Value) Value {
+	a.syms()
+	return a.baseObject.getSym(s, receiver)
+}
+
+func (a *argumentsObject) getOwnPropSym(s *Symbol) Value {
+	a.syms()
+	return a.baseObject.getOwnPropSym(s)
+}
+
+func (a *argumentsObject) setOwnSym(s *Symbol, v Value, throw bool) bool {
+	a.syms()
+	return a.baseObject.setOwnSym(s, v, throw)
+}
+
+func (a *argumentsObject) setForeignSym(s *Symbol, v, receiver Value, throw bool) (bool, bool) {
+	a.syms()
+	return a.baseObject.setForeignSym(s, v, receiver, throw)
+}
+
+func (a *argumentsObject) hasPropertySym(s *Symbol) bool {
+	a.syms()
+	return a.baseObject.hasPropertySym(s)
+}
+
+func (a *argumentsObject) hasOwnPropertySym(s *Symbol) bool {
+	a.syms()
+	return a.baseObject.hasOwnPropertySym(s)
+}
+
+func (a *argumentsObject) defineOwnPropertySym(s *Symbol, desc PropertyDescriptor, throw bool) bool {
+	a.syms()
+	return a.baseObject.defineOwnPropertySym(s, desc, throw)
+}
+
+func (a *argumentsObject) deleteSym(s *Symbol, throw bool) bool {
+	a.syms()
+	return a.baseObject.deleteSym(s, throw)
+}
+
+func (a *argumentsObject) iterateSymbols() iterNextFunc {
+	a.syms()
+	return a.baseObject.iterateSymbols()
+}
+
+func (a *argumentsObject) symbols(all bool, accum []Value) []Value {
+	a.syms()
+	return a.baseObject.symbols(all, accum)
+}
+
+func (a *argumentsObject) iterateKeys() iterNextFunc {
+	a.syms()
+	return a.baseObject.iterateKeys()
+}
+
+func (a *argumentsObject) keys(all bool, accum []Value) []Value {
+	a.syms()
+	return a.baseObject.keys(all, accum)
+}
+
+func (a *argumentsObject) _putSym(s *Symbol, prop Value) {
+	a.syms()
+	a.baseObject._putSym(s, prop)
 }
 
 type mappedProperty struct {

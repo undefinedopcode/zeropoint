@@ -69,9 +69,19 @@ func (s *shapes) empty() *shape {
 func (s *shape) find(name unistring.String) int {
 	keys := s.keys
 	b := len(keys) &^ (shapeChunk - 1)
-	for i := len(keys) - 1; i >= b; i-- {
-		if keys[i] == name {
-			return i
+	if len(name) == 0 {
+		for i := len(keys) - 1; i >= b; i-- {
+			if keys[i] == "" {
+				return i
+			}
+		}
+	} else {
+		// (Lengths and first bytes before the names: names of a length are
+		// most often different from their first.)
+		for i := len(keys) - 1; i >= b; i-- {
+			if k := keys[i]; len(k) == len(name) && k[0] == name[0] && k == name {
+				return i
+			}
 		}
 	}
 	if b == 0 {

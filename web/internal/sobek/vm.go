@@ -7,7 +7,6 @@ import (
 	"math/bits"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -5387,13 +5386,14 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 	args.val = v
 	args.length = vm.args
 	args.init()
+	args.lazyIter = true
 	i := 0
 	c := int(formalArgs)
 	if vm.args < c {
 		c = vm.args
 	}
 	for ; i < c; i++ {
-		args._put(unistring.String(strconv.Itoa(i)), &mappedProperty{
+		args._put(idxName(i), &mappedProperty{
 			valueProperty: valueProperty{
 				writable:     true,
 				configurable: true,
@@ -5404,12 +5404,11 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 	}
 
 	for _, v := range vm.stash.extraArgs {
-		args._put(unistring.String(strconv.Itoa(i)), v)
+		args._put(idxName(i), v)
 		i++
 	}
 
 	args._putProp("callee", vm.stack[vm.sb-1], true, false, true)
-	args._putSym(SymIterator, valueProp(vm.r.getArrayValues(), true, false, true))
 	vm.push(v)
 	vm.pc++
 }
@@ -5417,26 +5416,36 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 type createArgsUnmapped uint32
 
 func (formalArgs createArgsUnmapped) exec(vm *vm) {
-	args := vm.r.newBaseObject(vm.r.global.ObjectPrototype, "Arguments")
+	// (zeropoint: an argumentsObject, its @@iterator made when it's
+	// asked for, with no mapped properties: as an ordinary object.)
+	v := &Object{runtime: vm.r}
+	args := &argumentsObject{}
+	args.extensible = true
+	args.prototype = vm.r.global.ObjectPrototype
+	args.class = "Arguments"
+	v.self = args
+	args.val = v
+	args.length = vm.args
+	args.values.reset(vm.args + 2)
+	args.lazyIter = true
 	i := 0
 	c := int(formalArgs)
 	if vm.args < c {
 		c = vm.args
 	}
 	for _, v := range vm.stash.values[:c] {
-		args._put(unistring.String(strconv.Itoa(i)), v)
+		args._put(idxName(i), v)
 		i++
 	}
 
 	for _, v := range vm.stash.extraArgs {
-		args._put(unistring.String(strconv.Itoa(i)), v)
+		args._put(idxName(i), v)
 		i++
 	}
 
 	args._putProp("length", intToValue(int64(vm.args)), true, false, true)
 	args._put("callee", vm.r.newThrowerProperty(false))
-	args._putSym(SymIterator, valueProp(vm.r.getArrayValues(), true, false, true))
-	vm.push(args.val)
+	vm.push(v)
 	vm.pc++
 }
 

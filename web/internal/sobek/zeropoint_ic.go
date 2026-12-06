@@ -54,6 +54,8 @@ const (
 	icRecvPlain = iota
 	icRecvArray
 	icRecvTemplated // own entries only
+	icRecvArguments
+	icRecvTyped
 )
 
 type propCache struct {
@@ -111,23 +113,36 @@ func (c *propCache) find(s *shape, recv uint8, proto *Object) *propIC {
 	return nil
 }
 
-// icCacheable says whether name can be cached: not an array's length or
-// index (an array's own, not in its propMap).
+// icCacheable says whether name can be cached: not an index, or a name a
+// typed array takes for one (a canonical numeric string), which aren't
+// in an array's propMap.
 func icCacheable(name unistring.String) bool {
-	return name != "length" && strToArrayIdx(name) == math.MaxUint32
+	if len(name) == 0 || strToArrayIdx(name) != math.MaxUint32 {
+		return false
+	}
+	c := name[0]
+	return (c < '0' || c > '9') && c != '-' && name != "Infinity" && name != "NaN"
 }
 
-// icSelf is o's propMap's object, and o's kind, or nil.
-func icSelf(o objectImpl) (*baseObject, uint8) {
+// icSelf is o's propMap's object, and o's kind, or nil: for name, its
+// own properties not those of the propMap (an array's length).
+func icSelf(o objectImpl, name unistring.String) (*baseObject, uint8) {
 	switch s := o.(type) {
 	case *baseObject:
 		return s, icRecvPlain
 	case *arrayObject:
+		if name == "length" {
+			return nil, 0
+		}
 		return &s.baseObject, icRecvArray
 	case *templatedObject:
 		return &s.baseObject, icRecvTemplated
 	case *templatedFuncObject:
 		return &s.baseObject, icRecvTemplated
+	case *argumentsObject:
+		return &s.baseObject, icRecvArguments
+	case *typedArrayObject:
+		return &s.baseObject, icRecvTyped
 	}
 	return nil, 0
 }
@@ -152,7 +167,7 @@ func icChain(o objectImpl) (*baseObject, *objectTemplate) {
 // and whether the cache had it. The value's nil if no object of the chain
 // has it.
 func (c *propCache) get(r *Runtime, obj *Object, name unistring.String, receiver Value) (Value, bool) {
-	b, recv := icSelf(obj.self)
+	b, recv := icSelf(obj.self, name)
 	if b == nil || b.values.dict != nil {
 		return nil, false
 	}
@@ -163,7 +178,7 @@ func (c *propCache) get(r *Runtime, obj *Object, name unistring.String, receiver
 	switch e.kind {
 	case icOwn:
 		switch v := b.values.vals[e.idx].(type) {
-		case nil:
+		case nil, *mappedProperty:
 			return nil, false
 		case *valueProperty:
 			return v.get(receiver), true
@@ -194,13 +209,13 @@ func (c *propCache) fillGet(r *Runtime, obj *Object, name unistring.String) {
 	if c.misses.Load() > icMaxMisses {
 		return
 	}
-	b, recv := icSelf(obj.self)
+	b, recv := icSelf(obj.self, name)
 	if b == nil || b.values.dict != nil {
 		return
 	}
 	if s := b.values.shape; s != nil {
 		if i := s.find(name); i >= 0 {
-			if b.values.vals[i] != nil {
+			if _, mapped := b.values.vals[i].(*mappedProperty); b.values.vals[i] != nil && !mapped {
 				c.store(&propIC{shape: s, idx: int32(i), kind: icOwn, recv: recv})
 			}
 			return
