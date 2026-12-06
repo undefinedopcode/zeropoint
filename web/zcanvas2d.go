@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/go-text/typesetting/font"
-	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -924,36 +923,10 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 			if g.Cluster >= 0 && g.Cluster < len(before) {
 				gx += before[g.Cluster]
 			}
-			pt := func(p font.SegmentPoint) icon.Point {
-				x, y := gx+float64(p.X)*scale, gy-float64(p.Y)*scale
-				r.left, r.right = math.Min(r.left, x), math.Max(r.right, x)
-				r.top, r.bottom = math.Max(r.top, -y), math.Min(r.bottom, -y)
-				return icon.Point{X: x, Y: y}
-			}
-			var pen icon.Point
-			for _, sg := range out.Segments {
-				switch sg.Op {
-				case ot.SegmentOpMoveTo:
-					pen = pt(sg.Args[0])
-					r.segs = append(r.segs, icon.Seg{Op: icon.MoveTo, P: [3]icon.Point{pen}})
-				case ot.SegmentOpLineTo:
-					pen = pt(sg.Args[0])
-					r.segs = append(r.segs, icon.Seg{Op: icon.LineTo, P: [3]icon.Point{pen}})
-				case ot.SegmentOpQuadTo:
-					q, p := pt(sg.Args[0]), pt(sg.Args[1])
-					r.segs = append(r.segs, icon.Seg{Op: icon.CubeTo, P: [3]icon.Point{
-						{X: pen.X + 2.0/3*(q.X-pen.X), Y: pen.Y + 2.0/3*(q.Y-pen.Y)},
-						{X: p.X + 2.0/3*(q.X-p.X), Y: p.Y + 2.0/3*(q.Y-p.Y)}, p}})
-					pen = p
-				case ot.SegmentOpCubeTo:
-					a, bb, p := pt(sg.Args[0]), pt(sg.Args[1]), pt(sg.Args[2])
-					r.segs = append(r.segs, icon.Seg{Op: icon.CubeTo, P: [3]icon.Point{a, bb, p}})
-					pen = p
-				}
-			}
-			if len(out.Segments) > 0 {
-				r.segs = append(r.segs, icon.Seg{Op: icon.Close})
-			}
+			r.segs = appendGlyph(r.segs, out, scale, gx, gy, func(p icon.Point) {
+				r.left, r.right = math.Min(r.left, p.X), math.Max(r.right, p.X)
+				r.top, r.bottom = math.Max(r.top, -p.Y), math.Min(r.bottom, -p.Y)
+			})
 		}
 	}
 	if math.IsInf(r.left, 0) {

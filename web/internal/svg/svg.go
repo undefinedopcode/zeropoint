@@ -26,6 +26,7 @@ type node struct {
 	attr   map[string]string
 	kids   []*node
 	parent *node
+	text   string // a "#text" node's (in a <text>)
 }
 
 // Doc is a parsed SVG document.
@@ -37,6 +38,9 @@ type Doc struct {
 	W, H    float64
 	ViewBox [4]float64 // zero: none
 	rules   []rule
+	// Shape, if not nil, shapes text: <text> is drawn as its glyphs'
+	// outlines (zsvgtext.go). Without it, text isn't drawn.
+	Shape func(s string, f Font) TextRun
 }
 
 type rule struct {
@@ -59,7 +63,7 @@ func Parse(src []byte) (*Doc, error) {
 	d := &Doc{ids: map[string]*node{}}
 	var stack []*node
 	var styleText strings.Builder
-	inStyle := 0
+	inStyle, inText := 0, 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -96,16 +100,26 @@ func Parse(src []byte) (*Doc, error) {
 			if n.name == "style" {
 				inStyle++
 			}
+			if n.name == "text" {
+				inText++
+			}
 		case xml.EndElement:
 			if len(stack) > 0 {
 				if stack[len(stack)-1].name == "style" {
 					inStyle--
+				}
+				if stack[len(stack)-1].name == "text" {
+					inText--
 				}
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
 			if inStyle > 0 {
 				styleText.Write(t)
+			}
+			if inText > 0 && len(stack) > 0 {
+				p := stack[len(stack)-1]
+				p.kids = append(p.kids, &node{name: "#text", text: string(t), parent: p, attr: map[string]string{}})
 			}
 		}
 	}
@@ -232,6 +246,8 @@ type state struct {
 	evenOdd, clipEvenOdd bool
 	color                style.Color
 	visible              bool
+	font                 Font
+	anchor, baseline     string
 }
 
 // paint is a fill or stroke: none, a colour, or a gradient's node.
@@ -249,6 +265,7 @@ func defaultState() state {
 		fill: paint{color: black}, stroke: paint{none: true},
 		fillOp: 1, strokeOp: 1, strokeW: 1, cap: icon.CapButt, join: icon.JoinMiter, miter: 4,
 		color: black, visible: true,
+		font: Font{Families: []string{"sans-serif"}, Size: 16, Weight: 400},
 	}
 }
 
@@ -350,7 +367,7 @@ func (r *renderer) inherit(st state, p map[string]string) state {
 	if v, ok := p["visibility"]; ok {
 		st.visible = v == "visible"
 	}
-	return st
+	return r.inheritText(st, p)
 }
 
 func (r *renderer) paintOf(v string, cur paint) paint {
@@ -399,7 +416,7 @@ func (r *renderer) children(n *node, m icon.Affine, st state) {
 func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	switch n.name {
 	case "defs", "symbol", "linearGradient", "radialGradient", "clipPath", "mask", "pattern",
-		"marker", "style", "title", "desc", "metadata", "script", "filter", "text", "image", "foreignObject":
+		"marker", "style", "title", "desc", "metadata", "script", "filter", "image", "foreignObject", "#text", "tspan", "textPath":
 		return
 	}
 	p := r.props(n)
@@ -440,6 +457,8 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	switch n.name {
 	case "g", "a", "switch":
 		r.children(n, m, st)
+	case "text":
+		r.text(n, m, st)
 	case "svg":
 		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
 		w, h := r.lengthOr(p["width"], r.vp[0], r.vp[0]), r.lengthOr(p["height"], r.vp[1], r.vp[1])

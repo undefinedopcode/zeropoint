@@ -151,7 +151,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			finish(nil)
 			return
 		}
-		finish(func() { im.setSVG(doc) })
+		finish(func() { im.setSVG(doc, z.svgShape) })
 		return
 	}
 	if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil && len(g.Image) > 1 {

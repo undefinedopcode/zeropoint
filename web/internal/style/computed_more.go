@@ -387,7 +387,7 @@ var svgInitial = map[string]string{
 	"fill": "rgb(0, 0, 0)", "fill-opacity": "1", "fill-rule": "nonzero", "clip-rule": "nonzero",
 	"stroke": "none", "stroke-width": "1px", "stroke-opacity": "1", "stroke-dasharray": "none",
 	"stroke-dashoffset": "0px", "stroke-linecap": "butt", "stroke-linejoin": "miter", "stroke-miterlimit": "4",
-	"paint-order": "normal",
+	"paint-order": "normal", "text-anchor": "start", "dominant-baseline": "auto",
 }
 
 // strField is the Style's field for a keyword property kept as a string.

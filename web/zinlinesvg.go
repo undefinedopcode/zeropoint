@@ -35,13 +35,14 @@ func (z *Zero) newImage(u string) *zeroImage {
 		return im
 	}
 	if doc, err := svg.Parse(data); err == nil {
-		im.setSVG(doc)
+		im.setSVG(doc, z.svgShape)
 	}
 	return im
 }
 
-// setSVG makes im the SVG document doc.
-func (im *zeroImage) setSVG(doc *svg.Doc) {
+// setSVG makes im the SVG document doc, its text shaped by shape.
+func (im *zeroImage) setSVG(doc *svg.Doc, shape func(string, svg.Font) svg.TextRun) {
+	doc.Shape = shape
 	im.svg = doc
 	w, h, ok := doc.Size()
 	if !ok {

@@ -23,6 +23,7 @@ package layout
 
 import (
 	"encoding/base64"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -918,6 +919,21 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 		}
 		var b strings.Builder
 		b.WriteString("color:" + c.Color.String())
+		switch x.Tag {
+		case "text", "tspan", "textPath":
+			// Its font, as the page's style sheets and its attributes make
+			// it (drawn as SVG text: its glyphs' outlines).
+			fams := make([]string, len(c.Font.Families))
+			for i, f := range c.Font.Families {
+				fams[i] = strconv.Quote(f)
+			}
+			style := "normal"
+			if c.Font.Style == "italic" || c.Font.Style == "oblique" {
+				style = "italic"
+			}
+			fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%d;font-style:%s",
+				strings.Join(fams, ","), c.Font.Size, c.Font.Weight, style)
+		}
 		keys := make([]string, 0, len(c.SVG))
 		for k := range c.SVG {
 			keys = append(keys, k)

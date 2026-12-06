@@ -350,12 +350,24 @@ func svgHints(n *dom.Node) []css.Decl {
 }
 
 // svgPaintHints are an SVG element's presentation attributes for its
-// paint properties (fill="none"…): author-level, below every rule.
+// paint and font properties (fill="none", font-size="12"…): author-level,
+// below every rule.
 func svgPaintHints(n *dom.Node) []css.Decl {
 	var out []css.Decl
 	for _, at := range n.Attrs {
-		if !SVGPaintProps[at.Name] {
-			continue
+		switch at.Name {
+		case "font-family", "font-weight", "font-style":
+		case "font-size":
+			// (A bare number is in user units: px.)
+			v := strings.TrimSpace(at.Value)
+			if _, err := strconv.ParseFloat(v, 64); err == nil {
+				out = append(out, css.Decl{Name: at.Name, Value: css.Tokenize(v + "px")})
+				continue
+			}
+		default:
+			if !SVGPaintProps[at.Name] {
+				continue
+			}
 		}
 		if v := css.TrimWS(css.Tokenize(at.Value)); len(v) > 0 {
 			out = append(out, css.Decl{Name: at.Name, Value: v})

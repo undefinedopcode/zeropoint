@@ -85,3 +85,54 @@ func TestInlineSVGChanges(t *testing.T) {
 		t.Errorf("%d versions kept (the first: %v), want only the last", n, firstKept)
 	}
 }
+
+// An <svg>'s text takes its font from the page's style sheets and its
+// attributes (and text-anchor from either), and is drawn.
+func TestInlineSVGText(t *testing.T) {
+	z := laidOut(t, `<style>body { font-family: sans-serif } .tick { font-size: 12px; text-anchor: end }</style>
+<svg width="200" height="60"><text class="tick" x="100" y="20">1,000</text><text x="10" y="50" font-size="20" font-weight="bold">Big<tspan font-style="italic">ger</tspan></text></svg>`)
+	z.mu.Lock()
+	var u string
+	for k := range z.images {
+		if isDataSVG(k) {
+			u = k
+		}
+	}
+	z.mu.Unlock()
+	if u == "" {
+		t.Fatal("no SVG")
+	}
+	data, err := dataURL(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markup := string(data)
+	for _, want := range []string{"font-size:12px;", "text-anchor:end", "font-size:20px;font-weight:700", "font-style:italic", `font-family:&quot;sans-serif&quot;`} {
+		if !strings.Contains(markup, want) {
+			t.Errorf("no %q in %s", want, markup)
+		}
+	}
+	d := z.painted(u, 200, 60)
+	if d == nil {
+		t.Fatal("not drawn")
+	}
+	_, _, pix := d.Pixels()
+	// The tick's label ends at its x (anchored at its end), the other's
+	// two runs are drawn from 10.
+	ink := func(x0, x1, y0, y1 int) bool {
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if pix[4*(y*200+x)+3] > 127 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !ink(70, 100, 8, 22) || ink(101, 200, 0, 30) {
+		t.Error("the tick's label isn't anchored at its end")
+	}
+	if !ink(10, 40, 30, 52) || !ink(50, 90, 30, 52) {
+		t.Error("the bold text and its italic tspan aren't drawn")
+	}
+}
