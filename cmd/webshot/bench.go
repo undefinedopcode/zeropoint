@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,8 @@ func scrollBench(app *zp.App, page web.Engine, d time.Duration, px float32) {
 		v := <-done
 		return v[0], v[1]
 	}
+	type step struct{ at, wait, took time.Duration }
+	steps := make(chan step, 4096)
 	f0, p0 := frames()
 	cpu0 := treeCPU()
 	start := time.Now()
@@ -46,9 +49,39 @@ func scrollBench(app *zp.App, page web.Engine, d time.Duration, px float32) {
 		if px == 0 {
 			continue // idle
 		}
-		app.Post(func() { page.Wheel(0, dy, 0) })
+		posted := time.Now()
+		app.Post(func() {
+			t := time.Now()
+			page.Wheel(0, dy, 0)
+			steps <- step{at: posted.Sub(start), wait: t.Sub(posted), took: time.Since(t)}
+		})
 	}
 	tick.Stop()
+	time.Sleep(100 * time.Millisecond) // the last steps run
+	close(steps)
+	var all []step
+	for s := range steps {
+		all = append(all, s)
+	}
+	// How long each wheel step waited for the UI thread (busy with a
+	// frame, a script, a layout), by half seconds: a stutter is a wait.
+	fmt.Println("wheel steps: when, how many, waited (median, worst), the step itself (worst)")
+	for w := time.Duration(0); w < d; w += d / 8 {
+		var waits []time.Duration
+		var took time.Duration
+		for _, s := range all {
+			if s.at >= w && s.at < w+d/8 {
+				waits = append(waits, s.wait)
+				took = max(took, s.took)
+			}
+		}
+		if len(waits) == 0 {
+			continue
+		}
+		slices.Sort(waits)
+		fmt.Printf("  %5.2fs  %3d  %8v %8v  %8v\n", w.Seconds(), len(waits), waits[len(waits)/2].Round(100*time.Microsecond),
+			waits[len(waits)-1].Round(100*time.Microsecond), took.Round(100*time.Microsecond))
+	}
 	el := time.Since(start).Seconds()
 	f1, p1 := frames()
 	cpu1 := treeCPU()

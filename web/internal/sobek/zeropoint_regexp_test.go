@@ -1,6 +1,10 @@
 package sobek
 
-import "testing"
+import (
+	"fmt"
+	"sync"
+	"testing"
+)
 
 func TestRegexpDVFlags(t *testing.T) {
 	for _, c := range []struct{ src, want string }{
@@ -33,4 +37,39 @@ func TestRegexpDVFlags(t *testing.T) {
 			t.Errorf("%s\n got %q\nwant %q", c.src, got, c.want)
 		}
 	}
+}
+
+// Regular expressions are parsed when their script is (an invalid literal
+// is an early error, though it never runs), made into matchers when
+// first used, and shared, by pattern and flags, between scripts and
+// runtimes (zeropoint): the same literal in runtimes on two goroutines
+// matches in each, and its flags keep it apart from the same pattern's.
+func TestRegexpSharedLazy(t *testing.T) {
+	if _, err := Compile("x.js", "function never() { return /(/.test('a') }", false); err == nil {
+		t.Error("an invalid literal, never run, compiled")
+	}
+	src := `var out = []; for (var i = 0; i < 200; i++) { out.push(/b(\d+)/.exec("ab" + i)[1], /B/i.test("b"), /B/.test("b")) } out.join()`
+	want := ""
+	for i := range 200 {
+		if i > 0 {
+			want += ","
+		}
+		want += fmt.Sprint(i) + ",true,false"
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := New().RunString(src)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if v.String() != want {
+				t.Errorf("got %.60s…", v.String())
+			}
+		}()
+	}
+	wg.Wait()
 }

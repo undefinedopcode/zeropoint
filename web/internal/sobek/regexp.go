@@ -2,8 +2,11 @@ package sobek
 
 import (
 	"fmt"
+	"github.com/dlclark/regexp2/v2/syntax"
 	"io"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"unicode/utf16"
 
 	"github.com/dlclark/regexp2/v2"
@@ -19,8 +22,50 @@ type regexp2MatchCache struct {
 
 // Not goroutine-safe. Use regexp2Wrapper.clone()
 type regexp2Wrapper struct {
-	rx    *regexp2.Regexp
+	lazy  *lazyRegexp2
 	cache *regexp2MatchCache
+}
+
+// lazyRegexp2 is a pattern checked but not yet made into a matcher: that's
+// done when it's first used (zeropoint). A page's scripts hold thousands
+// of regular expression literals, each compiled when the script is (to
+// throw an early error), most never run: making them all into matchers
+// was a second of a news site's load, and their code 100MB it kept.
+// Shared by a pattern's clones; safe for concurrent use.
+type lazyRegexp2 struct {
+	once sync.Once
+	src  string
+	opts regexp2.RegexOptions
+	rx   *regexp2.Regexp
+}
+
+func (l *lazyRegexp2) get() *regexp2.Regexp {
+	l.once.Do(func() {
+		rx, err := regexp2.Compile(l.src, l.opts)
+		if err != nil {
+			// Parsed already, so not reached: a pattern that never
+			// matches rather than a panic.
+			rx = regexp2.MustCompile(`[^\s\S]`, regexp2.ECMAScript)
+		}
+		l.rx = rx
+	})
+	return l.rx
+}
+
+func (r *regexp2Wrapper) rx() *regexp2.Regexp { return r.lazy.get() }
+
+// regexpCache holds the patterns parsed so far, by source and options, up
+// to regexpCacheMax of them (zeropoint).
+var (
+	regexpCache  sync.Map // regexpKey: *lazyRegexp2
+	regexpCached atomic.Int64
+)
+
+const regexpCacheMax = 50000
+
+type regexpKey struct {
+	src  string
+	opts regexp2.RegexOptions
 }
 
 // Not goroutine-safe. Use regexpPattern.clone()
@@ -59,12 +104,22 @@ func compileRegexp2(src string, multiline, dotAll, ignoreCase, unicode bool) (*r
 	if unicode {
 		opts |= regexp2.Unicode
 	}
-	regexp2Pattern, err1 := regexp2.Compile(src, opts)
-	if err1 != nil {
+	// Parsed now, for its errors; made into a matcher when it's used. A
+	// pattern seen before (the same script in each frame, a function
+	// compiled again) is the one made then.
+	k := regexpKey{src, opts}
+	if l, ok := regexpCache.Load(k); ok {
+		return &regexp2Wrapper{lazy: l.(*lazyRegexp2)}, nil
+	}
+	if _, err1 := syntax.Parse(src, syntax.ParseOptions{RegexOptions: syntax.RegexOptions(opts)}); err1 != nil {
 		return nil, fmt.Errorf("Invalid regular expression (regexp2): %s (%v)", src, err1)
 	}
-
-	return &regexp2Wrapper{rx: regexp2Pattern}, nil
+	if regexpCached.Add(1) > regexpCacheMax {
+		regexpCache.Clear() // (a page making patterns without end)
+		regexpCached.Store(0)
+	}
+	l, _ := regexpCache.LoadOrStore(k, &lazyRegexp2{src: src, opts: opts})
+	return &regexp2Wrapper{lazy: l.(*lazyRegexp2)}, nil
 }
 
 func (p *regexpPattern) findSubmatchIndex(s String, start int) regexpResult {
@@ -122,7 +177,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 	// Using FindRunesMatches with a one-shot callback instead of
 	// FindRunesMatchStartingAt keeps the match state inside regexp2's runner
 	// pool, avoiding the per-call Match and match text allocations.
-	err := r.rx.FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
+	err := r.rx().FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
 		matched = true
 		groupCount := match.GroupCount()
 		result = regexpResult{
@@ -133,7 +188,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 			// GroupRange avoids materialising Group objects; note that on a
 			// match owned by the runner (see FindRunesMatches) Groups() would
 			// not even report group 0 as captured.
-			name := r.rx.GroupNameFromNumber(i)
+			name := r.rx().GroupNameFromNumber(i)
 			if startPos, length, ok := match.GroupRange(i); ok {
 				result.appendIndexesAndGroup(startPos, startPos+length, name)
 			} else {
@@ -182,7 +237,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 	// Using FindRunesMatches with a one-shot callback instead of
 	// FindRunesMatchStartingAt keeps the match state inside regexp2's runner
 	// pool, avoiding the per-call Match and match text allocations.
-	err := r.rx.FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
+	err := r.rx().FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
 		matched = true
 		groupCount := match.GroupCount()
 		result = regexpResult{
@@ -193,7 +248,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 			// GroupRange avoids materialising Group objects; note that on a
 			// match owned by the runner (see FindRunesMatches) Groups() would
 			// not even report group 0 as captured.
-			name := r.rx.GroupNameFromNumber(i)
+			name := r.rx().GroupNameFromNumber(i)
 			if startPos, length, ok := match.GroupRange(i); ok {
 				result.appendIndexesAndGroup(posMap[startPos], posMap[startPos+length], name)
 			} else {
@@ -228,13 +283,13 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(s String, start, limit int, s
 	var results []regexpResult
 	var names []string
 	var flat []int
-	err := r.rx.FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
+	err := r.rx().FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
 		var result regexpResult
 		if groupCount := match.GroupCount(); groupCount > 1 {
 			if names == nil {
 				names = make([]string, groupCount)
 				for i := 1; i < groupCount; i++ {
-					names[i] = r.rx.GroupNameFromNumber(i)
+					names[i] = r.rx().GroupNameFromNumber(i)
 				}
 			}
 			base := len(flat)
@@ -339,13 +394,13 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(s unicodeString, start, lim
 	var results []regexpResult
 	var names []string
 	var flat []int
-	err := r.rx.FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
+	err := r.rx().FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
 		var result regexpResult
 		if groupCount := match.GroupCount(); groupCount > 1 {
 			if names == nil {
 				names = make([]string, groupCount)
 				for i := 1; i < groupCount; i++ {
-					names[i] = r.rx.GroupNameFromNumber(i)
+					names[i] = r.rx().GroupNameFromNumber(i)
 				}
 			}
 			base := len(flat)
@@ -399,7 +454,7 @@ func (r *regexp2Wrapper) findAllSubmatchIndex(s String, start, limit int, sticky
 
 func (r *regexp2Wrapper) clone() *regexp2Wrapper {
 	return &regexp2Wrapper{
-		rx: r.rx,
+		lazy: r.lazy,
 	}
 }
 
