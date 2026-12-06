@@ -18,12 +18,12 @@ func (r *Runtime) copyOwnProps(dst, src *Object, set bool) bool {
 	var buf [24]unistring.String
 	names := append(buf[:0], s.propNames...)
 	d, plain := dst.self.(*baseObject)
-	if plain && !set && len(d.values) == 0 && len(names) > 8 {
-		d.values = make(map[unistring.String]Value, len(names))
+	if plain && !set && d.values.len() == 0 && len(names) > 8 {
+		d.values.reset(len(names))
 		d.propNames = make([]unistring.String, 0, len(names))
 	}
 	for _, name := range names {
-		v := s.values[name]
+		v := s.values.get(name)
 		if v == nil {
 			continue
 		}
@@ -38,11 +38,11 @@ func (r *Runtime) copyOwnProps(dst, src *Object, set bool) bool {
 			continue
 		}
 		if plain && d.extensible {
-			if old, has := d.values[name]; !has {
+			if old, has := d.values.lookup(name); !has {
 				d._put(name, v)
 				continue
 			} else if _, ok := old.(*valueProperty); !ok {
-				d.values[name] = v
+				d.values.set(d.val.runtime, name, v)
 				continue
 			}
 		}

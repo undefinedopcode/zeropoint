@@ -197,6 +197,10 @@ type RandSource func() float64
 type Now func() time.Time
 
 type Runtime struct {
+	shapes shapes // (zeropoint)
+	// protoEpoch is changed when an object an inline cache relies on
+	// changes (zeropoint_ic.go).
+	protoEpoch      uint64
 	builtins        map[string]bool // zeropoint: script names whose functions are built-ins (MarkBuiltin)
 	global          global
 	globalObject    *Object

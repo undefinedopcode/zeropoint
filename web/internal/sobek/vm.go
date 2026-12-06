@@ -2385,33 +2385,80 @@ func (p getPropRefRecvStrict) exec(vm *vm) {
 	vm.pc++
 }
 
-type setProp unistring.String
+// namedProp is an instruction's property name, and its inline cache
+// (zeropoint_ic.go).
+type namedProp struct {
+	name      unistring.String
+	cacheable bool
+	c         propCache
+}
 
-func (p setProp) exec(vm *vm) {
+func newNamedProp(name unistring.String) namedProp {
+	return namedProp{name: name, cacheable: icCacheable(name)}
+}
+
+func (p *namedProp) String() string { return p.name.String() }
+
+// setOn sets o's property to val (setOwnStr), by the cache if it can.
+func (p *namedProp) setOn(vm *vm, o *Object, val Value, throw bool) {
+	if p.cacheable {
+		if p.c.set(vm.r, o, p.name, val) {
+			return
+		}
+		p.c.fillSet(vm.r, o, p.name)
+	}
+	o.self.setOwnStr(p.name, val, throw)
+}
+
+// getOf is o's property (getStr, receiver the getter's this), by the
+// cache if it can.
+func (p *namedProp) getOf(vm *vm, o *Object, receiver Value) Value {
+	if p.cacheable {
+		if v, ok := p.c.get(vm.r, o, p.name, receiver); ok {
+			return v
+		}
+		v := o.self.getStr(p.name, receiver)
+		p.c.fillGet(vm.r, o, p.name)
+		return v
+	}
+	return o.self.getStr(p.name, receiver)
+}
+
+type setProp struct{ namedProp }
+
+func newSetProp(name unistring.String) *setProp { return &setProp{newNamedProp(name)} }
+
+func (p *setProp) exec(vm *vm) {
 	val := vm.stack[vm.sp-1]
-	vm.stack[vm.sp-2].ToObject(vm.r).self.setOwnStr(unistring.String(p), val, false)
+	p.setOn(vm, vm.stack[vm.sp-2].ToObject(vm.r), val, false)
 	vm.stack[vm.sp-2] = val
 	vm.sp--
 	vm.pc++
 }
 
-type setPropP unistring.String
+type setPropP struct{ namedProp }
 
-func (p setPropP) exec(vm *vm) {
+func newSetPropP(name unistring.String) *setPropP { return &setPropP{newNamedProp(name)} }
+
+func (p *setPropP) exec(vm *vm) {
 	val := vm.stack[vm.sp-1]
-	vm.stack[vm.sp-2].ToObject(vm.r).self.setOwnStr(unistring.String(p), val, false)
+	p.setOn(vm, vm.stack[vm.sp-2].ToObject(vm.r), val, false)
 	vm.sp -= 2
 	vm.pc++
 }
 
-type setPropStrict unistring.String
+type setPropStrict struct{ namedProp }
 
-func (p setPropStrict) exec(vm *vm) {
+func newSetPropStrict(name unistring.String) *setPropStrict {
+	return &setPropStrict{newNamedProp(name)}
+}
+
+func (p *setPropStrict) exec(vm *vm) {
 	receiver := vm.stack[vm.sp-2]
 	val := vm.stack[vm.sp-1]
-	propName := unistring.String(p)
+	propName := p.name
 	if receiverObj, ok := receiver.(*Object); ok {
-		receiverObj.self.setOwnStr(propName, val, true)
+		p.setOn(vm, receiverObj, val, true)
 	} else {
 		base := receiver.ToObject(vm.r)
 		base.setStr(propName, val, receiver, true)
@@ -2496,14 +2543,18 @@ func (p setPropRecvStrictP) exec(vm *vm) {
 	vm.pc++
 }
 
-type setPropStrictP unistring.String
+type setPropStrictP struct{ namedProp }
 
-func (p setPropStrictP) exec(vm *vm) {
+func newSetPropStrictP(name unistring.String) *setPropStrictP {
+	return &setPropStrictP{newNamedProp(name)}
+}
+
+func (p *setPropStrictP) exec(vm *vm) {
 	receiver := vm.stack[vm.sp-2]
 	val := vm.stack[vm.sp-1]
-	propName := unistring.String(p)
+	propName := p.name
 	if receiverObj, ok := receiver.(*Object); ok {
-		receiverObj.self.setOwnStr(propName, val, true)
+		p.setOn(vm, receiverObj, val, true)
 	} else {
 		base := receiver.ToObject(vm.r)
 		base.setStr(propName, val, receiver, true)
@@ -2686,16 +2737,18 @@ func (s *defineSetter) exec(vm *vm) {
 	vm.pc++
 }
 
-type getProp unistring.String
+type getProp struct{ namedProp }
 
-func (g getProp) exec(vm *vm) {
+func newGetProp(name unistring.String) *getProp { return &getProp{newNamedProp(name)} }
+
+func (g *getProp) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := v.baseObject(vm.r)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, nullish(v)))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g.name, nullish(v)))
 		return
 	}
-	vm.stack[vm.sp-1] = nilSafe(obj.self.getStr(unistring.String(g), v))
+	vm.stack[vm.sp-1] = nilSafe(g.getOf(vm, obj, v))
 
 	vm.pc++
 }
@@ -2736,17 +2789,21 @@ func (g getPropRecvCallee) exec(vm *vm) {
 	vm.pc++
 }
 
-type getPropCallee unistring.String
+type getPropCallee struct{ namedProp }
 
-func (g getPropCallee) exec(vm *vm) {
+func newGetPropCallee(name unistring.String) *getPropCallee {
+	return &getPropCallee{newNamedProp(name)}
+}
+
+func (g *getPropCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := v.baseObject(vm.r)
-	n := unistring.String(g)
+	n := g.name
 	if obj == nil {
 		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", n, nullish(v)))
 		return
 	}
-	prop := obj.self.getStr(n, v)
+	prop := g.getOf(vm, obj, v)
 	if prop == nil {
 		prop = memberUnresolved{valueUnresolved{r: vm.r, ref: n}}
 	}

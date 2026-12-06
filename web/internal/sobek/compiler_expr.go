@@ -916,7 +916,7 @@ func (c *compiler) compileBracketExpression(v *ast.BracketExpression) compiledEx
 func (e *compiledDotExpr) emitGetter(putOnStack bool) {
 	e.left.emitGetter(true)
 	e.addSrcMap()
-	e.c.emit(getProp(e.name))
+	e.c.emit(newGetProp(e.name))
 	if !putOnStack {
 		e.c.emit(pop)
 	}
@@ -937,15 +937,15 @@ func (e *compiledDotExpr) emitSetter(valueExpr compiledExpr, putOnStack bool) {
 	e.addSrcMap()
 	if e.c.scope.strict {
 		if putOnStack {
-			e.c.emit(setPropStrict(e.name))
+			e.c.emit(newSetPropStrict(e.name))
 		} else {
-			e.c.emit(setPropStrictP(e.name))
+			e.c.emit(newSetPropStrictP(e.name))
 		}
 	} else {
 		if putOnStack {
-			e.c.emit(setProp(e.name))
+			e.c.emit(newSetProp(e.name))
 		} else {
-			e.c.emit(setPropP(e.name))
+			e.c.emit(newSetPropP(e.name))
 		}
 	}
 }
@@ -954,34 +954,34 @@ func (e *compiledDotExpr) emitUnary(prepare, body func(), postfix, putOnStack bo
 	if !putOnStack {
 		e.left.emitGetter(true)
 		e.c.emit(dup)
-		e.c.emit(getProp(e.name))
+		e.c.emit(newGetProp(e.name))
 		body()
 		e.addSrcMap()
 		if e.c.scope.strict {
-			e.c.emit(setPropStrictP(e.name))
+			e.c.emit(newSetPropStrictP(e.name))
 		} else {
-			e.c.emit(setPropP(e.name))
+			e.c.emit(newSetPropP(e.name))
 		}
 	} else {
 		if !postfix {
 			e.left.emitGetter(true)
 			e.c.emit(dup)
-			e.c.emit(getProp(e.name))
+			e.c.emit(newGetProp(e.name))
 			if prepare != nil {
 				prepare()
 			}
 			body()
 			e.addSrcMap()
 			if e.c.scope.strict {
-				e.c.emit(setPropStrict(e.name))
+				e.c.emit(newSetPropStrict(e.name))
 			} else {
-				e.c.emit(setProp(e.name))
+				e.c.emit(newSetProp(e.name))
 			}
 		} else {
 			e.c.emit(loadUndef)
 			e.left.emitGetter(true)
 			e.c.emit(dup)
-			e.c.emit(getProp(e.name))
+			e.c.emit(newGetProp(e.name))
 			if prepare != nil {
 				prepare()
 			}
@@ -989,9 +989,9 @@ func (e *compiledDotExpr) emitUnary(prepare, body func(), postfix, putOnStack bo
 			body()
 			e.addSrcMap()
 			if e.c.scope.strict {
-				e.c.emit(setPropStrictP(e.name))
+				e.c.emit(newSetPropStrictP(e.name))
 			} else {
-				e.c.emit(setPropP(e.name))
+				e.c.emit(newSetPropP(e.name))
 			}
 		}
 	}
@@ -3033,7 +3033,7 @@ func (c *compiler) emitCallee(callee compiledExpr) (calleeName unistring.String)
 	switch callee := callee.(type) {
 	case *compiledDotExpr:
 		callee.left.emitGetter(true)
-		c.emit(getPropCallee(callee.name))
+		c.emit(newGetPropCallee(callee.name))
 	case *compiledPrivateDotExpr:
 		callee.left.emitGetter(true)
 		rn, id := c.resolvePrivateName(callee.name, callee.offset)
@@ -3402,7 +3402,7 @@ func (c *compiler) emitObjectPattern(pattern *ast.ObjectPattern, emitAssign func
 		case *ast.PropertyShort:
 			c.emit(dup)
 			emitAssign(c.compileIdentifierExpression(&prop.Name), c.compilePatternInitExpr(func() {
-				c.emit(getProp(prop.Name.Name))
+				c.emit(newGetProp(prop.Name.Name))
 			}, prop.Initializer, prop.Idx0()))
 		case *ast.PropertyKeyed:
 			c.emit(dup)

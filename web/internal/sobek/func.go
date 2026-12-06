@@ -90,10 +90,8 @@ func (r *Runtime) newInstance(proto, newTarget *Object) *Object {
 	o := &baseObject{class: classObject, val: v, extensible: true, prototype: proto}
 	v.self = o
 	if n > 0 {
-		o.values = make(map[unistring.String]Value, n)
+		o.values.reset(n)
 		o.propNames = make([]unistring.String, 0, n)
-	} else {
-		o.values = make(map[unistring.String]Value)
 	}
 	return v
 }
@@ -101,8 +99,8 @@ func (r *Runtime) newInstance(proto, newTarget *Object) *Object {
 // constructed notes how many properties obj, constructed by f (its
 // newTarget), was made with (zeropoint).
 func (f *baseFuncObject) constructed(obj *Object) {
-	if b, ok := obj.self.(*baseObject); ok && len(b.values) > f.instSize && len(b.values) <= 256 {
-		f.instSize = len(b.values)
+	if b, ok := obj.self.(*baseObject); ok && b.values.len() > f.instSize && b.values.len() <= 256 {
+		f.instSize = b.values.len()
 	}
 }
 
@@ -223,7 +221,7 @@ func (f *wrappedFuncObject) export(*objectExportCtx) interface{} {
 
 func (f *funcObject) _addProto(n unistring.String) Value {
 	if n == "prototype" {
-		if _, exists := f.values[n]; !exists {
+		if _, exists := f.values.lookup(n); !exists {
 			return f.addPrototype()
 		}
 	}
@@ -284,7 +282,7 @@ func (f *funcObject) hasOwnPropertyStr(name unistring.String) bool {
 
 func (f *funcObject) stringKeys(all bool, accum []Value) []Value {
 	if all {
-		if _, exists := f.values["prototype"]; !exists {
+		if _, exists := f.values.lookup("prototype"); !exists {
 			accum = append(accum, asciiString("prototype"))
 		}
 	}
@@ -292,7 +290,7 @@ func (f *funcObject) stringKeys(all bool, accum []Value) []Value {
 }
 
 func (f *funcObject) iterateStringKeys() iterNextFunc {
-	if _, exists := f.values["prototype"]; !exists {
+	if _, exists := f.values.lookup("prototype"); !exists {
 		f.addPrototype()
 	}
 	return f.baseFuncObject.iterateStringKeys()
