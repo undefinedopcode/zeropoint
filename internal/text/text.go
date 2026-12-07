@@ -221,7 +221,7 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	}
 	s.addFaces(fm, fams)
 	fm.SetQuery(fontscan.Query{
-		Families: append(fams, fontscan.SansSerif),
+		Families: append(append(fams, fontscan.SansSerif), systemFallbacks...),
 		Aspect:   font.Aspect{Style: style, Weight: weight},
 	})
 	s.maps[k] = fm
