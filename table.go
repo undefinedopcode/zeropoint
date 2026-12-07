@@ -100,6 +100,12 @@ const tableOverscan = 12 // rows built either side of the view
 // picking, Space then adding the row), Ctrl+A picks every row, and Enter
 // activates. Every change is a TableEvent; Apply it.
 func DataTable(t *Theme, tb *Table) *El {
+	// (the rows are built later, as the window paints, on its goroutine,
+	// maybe after the app's changed tb for its next frame: they're built
+	// from the table as it is now)
+	snap := *tb
+	snap.Selected, snap.Widths = cloneMap(tb.Selected), cloneMap(tb.Widths)
+	tb = &snap
 	mac := t.spec().mac
 	rh := tb.RowH
 	if rh <= 0 {
@@ -311,6 +317,18 @@ func (w *Window) tableSelect(sp *tableSpec, i int, mods Mods, keyboard bool) {
 	}
 	w.emit(TableEvent{ID: sp.id, Kind: TableSelect, Cursor: k, Anchor: anchor, Selected: inOrder(sp.keys, sel)})
 	sp.cursor, sp.anchor, sp.selected = k, anchor, sel // till the app's answer
+}
+
+// cloneMap is m copied (nil stays nil).
+func cloneMap[V any](m map[string]V) map[string]V {
+	if m == nil {
+		return nil
+	}
+	c := make(map[string]V, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
 }
 
 func maps(dst, src map[string]bool) {
