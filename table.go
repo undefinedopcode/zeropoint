@@ -39,7 +39,12 @@ type Table struct {
 	Widths   map[string]float32     // columns resized
 	Multi    bool                   // Ctrl and Shift pick several
 	RowH     float32                // a row's height (28 if 0)
-	resize   struct {
+	// Menu is a row's context menu (right click, or the Menu key on the
+	// cursor's row), for the rows it's for: the ones picked, if the row
+	// is one of them, or the row alone (which a right click picks:
+	// Event says so). Nil: none.
+	Menu   func(keys []string) *El
+	resize struct {
 		col  string
 		from float32
 	}
@@ -186,6 +191,9 @@ func DataTable(t *Theme, tb *Table) *El {
 			if k == tb.Cursor {
 				r.Border(1, t.Accent.WithAlpha(0.55))
 			}
+		}
+		if tb.Menu != nil {
+			r.ContextMenu(func() *El { return tb.Menu(tb.menuKeys(k)) })
 		}
 		for j, c := range tb.Columns {
 			var e *El
@@ -443,6 +451,12 @@ func (tb *Table) Event(ev Event) (TableEvent, bool) {
 	switch e := ev.(type) {
 	case TableEvent:
 		return e, e.ID == tb.ID
+	case ContextMenuOpened: // (on a row not picked: it alone is)
+		k, ok := strings.CutPrefix(e.ID, tb.ID+"\x00row\x00")
+		if !ok || tb.Selected[k] {
+			return TableEvent{}, false
+		}
+		return TableEvent{ID: tb.ID, Kind: TableSelect, Cursor: k, Anchor: k, Selected: []string{k}}, true
 	case Drag:
 		col, ok := strings.CutPrefix(e.ID, tb.ID+"\x00resize\x00")
 		if !ok {
@@ -462,6 +476,21 @@ func (tb *Table) Event(ev Event) (TableEvent, bool) {
 		return TableEvent{ID: tb.ID, Kind: TableResize, Column: col, Width: max(40, tb.resize.from+e.DX)}, true
 	}
 	return TableEvent{}, false
+}
+
+// menuKeys are the rows row k's menu is for: the ones picked, in row
+// order, if k is one of them; otherwise k.
+func (tb *Table) menuKeys(k string) []string {
+	if !tb.Selected[k] {
+		return []string{k}
+	}
+	var ks []string
+	for _, r := range tb.Keys {
+		if tb.Selected[r] {
+			ks = append(ks, r)
+		}
+	}
+	return ks
 }
 
 // Apply updates tb as e says (all but the sort's effect on Keys, which is

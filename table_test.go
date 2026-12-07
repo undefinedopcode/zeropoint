@@ -196,3 +196,37 @@ func TestDataTableSortResize(t *testing.T) {
 		t.Fatalf("header %v, cells %v wide", hdr.abs.W, cell.abs.W)
 	}
 }
+
+// TestDataTableMenu: a row's menu is for the rows picked, if it's one of
+// them; a right click on another picks it alone, and the menu's for it.
+func TestDataTableMenu(t *testing.T) {
+	h, tb, feed := tableHarness(t, 20, true)
+	var got []string
+	tb.Menu = func(keys []string) *El {
+		got = keys
+		return Menu(&DarkTheme, MenuItem(&DarkTheme, "m.play", "Play", ""))
+	}
+	feed()
+	row := func(i int) *node { return h.node("procs\x00row\x00" + tb.Keys[i]) }
+	h.click(row(2))
+	feed()
+	h.w.mods = ModCtrl
+	h.click(row(4))
+	feed()
+	h.w.mods = 0
+	rightClick(h, row(4))
+	feed()
+	if !slices.Equal(got, []string{tb.Keys[2], tb.Keys[4]}) || !h.has("m.play") {
+		t.Fatalf("on a picked row: %v", got)
+	}
+	h.key(KeyEscape, "", 0)
+	feed()
+	rightClick(h, row(7))
+	feed()
+	if !slices.Equal(inOrder(tb.Keys, tb.Selected), []string{tb.Keys[7]}) || tb.Cursor != tb.Keys[7] {
+		t.Fatalf("picked %v", tb.Selected)
+	}
+	if !slices.Equal(got, []string{tb.Keys[7]}) {
+		t.Fatalf("on another: %v", got)
+	}
+}
