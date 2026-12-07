@@ -1,5 +1,6 @@
 // Package desktop talks to the Linux desktop over D-Bus: its appearance
-// (dark or light, the accent color), notifications, and file dialogs.
+// (dark or light, the accent color), notifications, file dialogs, and
+// the media keys and player controls (MediaPlayer, MPRIS).
 // They're separate from the toolkit so an app that doesn't need them
 // doesn't connect to D-Bus.
 //
