@@ -125,6 +125,7 @@ type El struct {
 	termBoldBright bool
 	termTyping     bool // ReportTyping
 	captureKeys    bool // CaptureKeys
+	playKeys       bool // PlayKeys
 	termNoItalic   bool // Italic(false)
 	reportSize     bool // ReportSize
 	termShape      TermCursorStyle

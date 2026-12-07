@@ -100,6 +100,7 @@ type Window struct {
 	shortcuts      []Shortcut          // under mu
 	swallowed      uint32              // the key code a shortcut took, until released
 	captured       map[uint32]keyState // keys a capturing terminal sent the app: forwarded back, or not yet
+	held           map[uint32]heldKey  // keys a PlayKeys element has pressed (by code), for their releases
 	recordFor      string              // RecordKey's id (under mu)
 	recorded       uint32              // the key code RecordKey took, until released
 	capturing      []string            // to read back after the next frame

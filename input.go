@@ -50,6 +50,7 @@ func (w *Window) handle(e platform.Event) {
 		w.mainFocused, w.focusSeen = e.Focused, true
 		if !e.Focused {
 			w.mods = 0 // their releases go elsewhere
+			w.releaseHeld()
 		}
 		w.focusChanged()
 	case platform.PopupEvent:
@@ -59,7 +60,7 @@ func (w *Window) handle(e platform.Event) {
 		if w.recordKey(e) {
 			return
 		}
-		if w.captureKey(e) {
+		if w.captureKey(e) || w.playKey(e) {
 			return
 		}
 		if e.Pressed && w.shortcut(Key(e.Keysym), appMods(Mods(e.Mods))) {
@@ -942,6 +943,9 @@ func (w *Window) setFocus(n *node) {
 	w.webFocusLeaving(w.focus, n)
 	if old := w.focus; old != nil {
 		old.focused = false
+		if old.el.playKeys {
+			w.releaseHeld()
+		}
 		if ws := old.web; ws != nil {
 			ws.content.Focus(false)
 		}
