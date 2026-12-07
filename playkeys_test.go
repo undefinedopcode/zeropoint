@@ -55,3 +55,22 @@ func TestPlayKeys(t *testing.T) {
 		t.Fatalf("released twice: %+v", r)
 	}
 }
+
+// TestClickMods: a click says which modifiers were held.
+func TestClickMods(t *testing.T) {
+	h := newHarness(t, Col(Row(Text("ch")).ID("ch").W(Px(100)).H(Px(40))))
+	h.click(h.node("ch"))
+	if c := only[Click](h.events()); len(c) != 1 || c[0].Mods != 0 {
+		t.Fatalf("plain %+v", c)
+	}
+	h.w.handle(platform.KeyEvent{Keysym: uint32(keyShiftL), Pressed: true})
+	h.click(h.node("ch"))
+	if c := only[Click](h.events()); len(c) != 1 || c[0].Mods != ModShift {
+		t.Fatalf("shift %+v", c)
+	}
+	h.w.handle(platform.KeyEvent{Keysym: uint32(keyShiftL), Mods: uint32(appMods(ModShift))})
+	h.click(h.node("ch"))
+	if c := only[Click](h.events()); len(c) != 1 || c[0].Mods != 0 {
+		t.Fatalf("after %+v", c)
+	}
+}

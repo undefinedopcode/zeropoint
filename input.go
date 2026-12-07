@@ -931,7 +931,7 @@ func (w *Window) click(n *node, b MouseButton, pointer bool) {
 	if n.el.clickAs != "" {
 		id = n.el.clickAs
 	}
-	w.emit(Click{ID: id, Button: b, Count: w.countClick(id), X: x, Y: y})
+	w.emit(Click{ID: id, Button: b, Count: w.countClick(id), X: x, Y: y, Mods: w.mods})
 }
 
 // ---------------------------------------------------------------- focus --

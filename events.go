@@ -22,6 +22,9 @@ type Click struct {
 	// X, Y is where, in logical pixels from the element's top left (its
 	// centre for a click from the keyboard).
 	X, Y float32
+	// Mods are the modifiers held (Shift-click to solo, Ctrl-click to add
+	// to a choice).
+	Mods Mods
 }
 
 // Mods are keyboard modifiers.
