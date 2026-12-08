@@ -992,6 +992,8 @@ void cp_window_destroy(cp_window *w) {
 void cp_window_set_title(cp_window *w, const char *title) {
 	@autoreleasepool {
 		w->win.title = [NSString stringWithUTF8String:title];
+		// which lays the title bar out again, putting the buttons back
+		place_controls(w);
 	}
 }
 
