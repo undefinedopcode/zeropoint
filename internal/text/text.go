@@ -230,29 +230,12 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	return fm, nil
 }
 
-// monospace reports (and caches) whether a face is fixed-pitch, judged as
-// terminals do: by whether narrow and wide Latin glyphs share an advance.
-// (font.IsMonospace requires every glyph to, which fonts like Noto Sans
-// Mono fail because of a few double-width or zero-width glyphs.)
+// monospace reports (and caches) whether a face is fixed-pitch
+// (fixedPitch).
 func (s *System) monospace(f *font.Face) bool {
 	m, ok := s.mono[f.Font]
 	if !ok {
-		m = true
-		var first float32
-		for _, r := range "iMW. 0" {
-			gid, found := f.NominalGlyph(r)
-			if !found {
-				m = false
-				break
-			}
-			adv := f.HorizontalAdvance(gid)
-			if first == 0 {
-				first = adv
-			} else if adv != first {
-				m = false
-				break
-			}
-		}
+		m = fixedPitch(f)
 		s.mono[f.Font] = m
 	}
 	return m
