@@ -92,6 +92,8 @@ int gp_wait(gp_display *d, int timeout_ms); // dispatches; returns -1 on a lost 
 int gp_next_event(gp_display *d, gp_event *ev);
 void gp_wake(gp_display *d); // safe from any thread
 int gp_has_fractional_scale(gp_display *d);
+// gp_is_kwin: the compositor offers KWin's own globals (it's KWin).
+int gp_is_kwin(gp_display *d);
 int gp_has_decorations(gp_display *d);
 
 // Clipboard (the regular selection). gp_get_clipboard returns a malloc'd

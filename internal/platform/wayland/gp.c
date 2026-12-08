@@ -85,6 +85,7 @@ struct gp_display {
 	struct org_kde_kwin_appmenu_manager *appmenu_manager; // KDE: where a window's menu is
 	struct ext_background_effect_manager_v1 *bg_manager;   // behind-window blur
 	uint32_t bg_caps;                                     // its capabilities (blur: 1)
+	int kwin;                                             // the compositor offers KWin's own globals
 	struct wp_cursor_shape_device_v1 *cursor_device;
 	struct wl_data_device_manager *data_manager;
 	struct wl_data_device *data_device;
@@ -960,6 +961,7 @@ static const struct ext_background_effect_manager_v1_listener bg_listener = {bg_
 
 static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
 	gp_display *d = data;
+	if (strncmp(iface, "org_kde_kwin_", 13) == 0 || strcmp(iface, "kde_output_device_v2") == 0) d->kwin = 1;
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
 		d->compositor_version = MIN(version, 6);
 		d->compositor = wl_registry_bind(r, name, &wl_compositor_interface, d->compositor_version);
@@ -1117,6 +1119,7 @@ void gp_close(gp_display *d) {
 
 int gp_has_fractional_scale(gp_display *d) { return d->fractional_manager && d->viewporter; }
 int gp_has_decorations(gp_display *d) { return d->deco_manager != NULL; }
+int gp_is_kwin(gp_display *d) { return d->kwin; }
 
 void gp_wake(gp_display *d) {
 	uint64_t one = 1;
