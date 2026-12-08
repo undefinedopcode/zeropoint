@@ -92,6 +92,29 @@ type addedFace struct {
 // styled with family uses them first, then the families after it, then the
 // system's fonts. Shaped text and font maps cached for family are dropped.
 func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
+	if err := s.addFont(family, sfnt, faces); err != nil {
+		return err
+	}
+	name := font.NormalizeFamily(family)
+	// What used the family before it was added goes.
+	for k := range s.maps {
+		for _, fam := range strings.Split(k.family, ",") {
+			if font.NormalizeFamily(fam) == name {
+				delete(s.fonts.scripts, s.maps[k])
+				delete(s.maps, k)
+				break
+			}
+		}
+	}
+	clear(s.blocks)
+	clear(s.blocksOld)
+	clear(s.rich)
+	clear(s.metrics)
+	return nil
+}
+
+// addFont adds faces of a font as family, leaving the caches be.
+func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
 	ft, err := font.ParseTTF(bytes.NewReader(sfnt))
 	if err != nil {
 		return err
@@ -100,16 +123,18 @@ func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
 	if s.added == nil {
 		s.added = map[string][]addedFace{}
 	}
+	parsed := *ft.Font
 	if len(faces) > 0 {
 		limit(ft, faces[0].Ranges)
 	}
 	for _, f := range faces {
 		fc := ft
 		if len(f.Axes) > 0 && len(f.AxisOrder) == len(f.Defaults) {
-			// An instance of its own: shapers cache by font, not face.
-			if fc, err = font.ParseTTF(bytes.NewReader(sfnt)); err != nil {
-				return err
-			}
+			// An instance of its own: shapers cache by font, not face. A
+			// copy of the parsed font is one (its tables shared, as
+			// nothing changes them), without parsing it again.
+			cp := parsed
+			fc = font.NewFace(&cp)
 			limit(fc, f.Ranges)
 			coords := append([]float32(nil), f.Defaults...)
 			for i, tag := range f.AxisOrder {
@@ -131,20 +156,6 @@ func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
 		s.added[name] = append(s.added[name], addedFace{face: fc, loc: fontscan.Location{Index: uint16(s.addedN)},
 			desc: font.Description{Family: family, Aspect: font.Aspect{Style: st, Weight: font.Weight(f.Weight), Stretch: stretch}}})
 	}
-	// What used the family before it was added goes.
-	for k := range s.maps {
-		for _, fam := range strings.Split(k.family, ",") {
-			if font.NormalizeFamily(fam) == name {
-				delete(s.fonts.scripts, s.maps[k])
-				delete(s.maps, k)
-				break
-			}
-		}
-	}
-	clear(s.blocks)
-	clear(s.blocksOld)
-	clear(s.rich)
-	clear(s.metrics)
 	return nil
 }
 

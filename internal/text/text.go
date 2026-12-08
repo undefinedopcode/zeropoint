@@ -168,6 +168,7 @@ type System struct {
 
 	added  map[string][]addedFace // AddFont's, by normalized family
 	addedN int
+	sysUI  int8 // the system UI font (macOS): 0 not yet loaded, 1 loaded, -1 none
 
 	emojiFM *fontscan.FontMap
 	noEmoji bool
@@ -219,6 +220,7 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	if strings.Contains(family, ",") {
 		fams = strings.Split(family, ",")
 	}
+	fams = s.systemFamilies(fams)
 	s.addFaces(fm, fams)
 	fm.SetQuery(fontscan.Query{
 		Families: append(append(fams, fontscan.SansSerif), systemFallbacks...),
