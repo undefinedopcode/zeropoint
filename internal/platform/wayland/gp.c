@@ -25,6 +25,7 @@
 #include "proto_xdg-decoration-unstable-v1.h"
 #include "proto_xdg-activation-v1.h"
 #include "proto_appmenu.h"
+#include "proto_ext-background-effect-v1.h"
 #include "proto_xdg-shell.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -36,6 +37,10 @@ struct gp_window {
 	struct xdg_surface *xdg_surface;
 	struct xdg_toplevel *toplevel;
 	struct zxdg_toplevel_decoration_v1 *decoration;
+	// Spike (ZP_GLASS=width): the compositor blurs what's behind the
+	// window's leading width points.
+	struct ext_background_effect_surface_v1 *bg_effect;
+	int glass_w, bx, by, bw, bh;
 	struct org_kde_kwin_appmenu *appmenu;
 	struct wp_viewport *viewport;
 	struct wp_fractional_scale_v1 *fractional;
@@ -79,6 +84,8 @@ struct gp_display {
 	struct wp_cursor_shape_manager_v1 *cursor_manager;
 	struct xdg_activation_v1 *activation;
 	struct org_kde_kwin_appmenu_manager *appmenu_manager; // KDE: where a window's menu is
+	struct ext_background_effect_manager_v1 *bg_manager;   // behind-window blur
+	uint32_t bg_caps;                                     // its capabilities (blur: 1)
 	struct wp_cursor_shape_device_v1 *cursor_device;
 	struct wl_data_device_manager *data_manager;
 	struct wl_data_device *data_device;
@@ -946,6 +953,13 @@ int gp_has_text_input(gp_display *d) { return d->text_input != NULL; }
 
 // -------------------------------------------------------------- registry --
 
+static void bg_capabilities(void *data, struct ext_background_effect_manager_v1 *m, uint32_t flags) {
+	gp_display *d = data;
+	d->bg_caps = flags;
+	if (getenv("ZP_GLASS")) fprintf(stderr, "zeropoint: background effect capabilities: %#x (blur %s)\n", flags, flags & EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR ? "on" : "off");
+}
+static const struct ext_background_effect_manager_v1_listener bg_listener = {bg_capabilities};
+
 static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
 	gp_display *d = data;
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
@@ -975,6 +989,9 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->cursor_manager = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
 	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
 		d->activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+	} else if (strcmp(iface, ext_background_effect_manager_v1_interface.name) == 0) {
+		d->bg_manager = wl_registry_bind(r, name, &ext_background_effect_manager_v1_interface, 1);
+		ext_background_effect_manager_v1_add_listener(d->bg_manager, &bg_listener, d);
 	} else if (strcmp(iface, org_kde_kwin_appmenu_manager_interface.name) == 0) {
 		d->appmenu_manager = wl_registry_bind(r, name, &org_kde_kwin_appmenu_manager_interface, 1);
 	}
@@ -1081,6 +1098,7 @@ void gp_close(gp_display *d) {
 	if (d->cursor_manager) wp_cursor_shape_manager_v1_destroy(d->cursor_manager);
 	if (d->activation) xdg_activation_v1_destroy(d->activation);
 	if (d->appmenu_manager) org_kde_kwin_appmenu_manager_destroy(d->appmenu_manager);
+	if (d->bg_manager) ext_background_effect_manager_v1_destroy(d->bg_manager);
 	if (d->fractional_manager) wp_fractional_scale_manager_v1_destroy(d->fractional_manager);
 	if (d->viewporter) wp_viewporter_destroy(d->viewporter);
 	if (d->deco_manager) zxdg_decoration_manager_v1_destroy(d->deco_manager);
@@ -1169,6 +1187,11 @@ gp_window *gp_window_create(gp_display *d, uintptr_t id, int width, int height, 
 		zxdg_toplevel_decoration_v1_add_listener(w->decoration, &deco_listener, w);
 		w->deco_mode = GP_DECO_CLIENT;
 	}
+	const char *glass = getenv("ZP_GLASS");
+	if (glass && d->bg_manager) {
+		w->glass_w = atoi(glass);
+		w->bg_effect = ext_background_effect_manager_v1_get_background_effect(d->bg_manager, w->surface);
+	}
 	if (gp_has_fractional_scale(d)) {
 		w->viewport = wp_viewporter_get_viewport(d->viewporter, w->surface);
 		w->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(d->fractional_manager, w->surface);
@@ -1210,6 +1233,7 @@ void gp_window_destroy(gp_window *w) {
 	if (w->frame_cb) wl_callback_destroy(w->frame_cb);
 	if (w->fractional) wp_fractional_scale_v1_destroy(w->fractional);
 	if (w->viewport) wp_viewport_destroy(w->viewport);
+	if (w->bg_effect) ext_background_effect_surface_v1_destroy(w->bg_effect);
 	if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
 	if (w->appmenu) org_kde_kwin_appmenu_release(w->appmenu);
 	if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
@@ -1348,6 +1372,17 @@ void gp_window_prepare(gp_window *w, uint32_t ack_serial, int surf_w, int surf_h
 		wl_surface_set_input_region(w->surface, r);
 		wl_region_destroy(r);
 		w->ix = ix, w->iy = iy, w->iw = iw, w->ih = ih;
+	}
+	if (w->bg_effect && (gx != w->bx || gy != w->by || gw != w->bw || gh != w->bh)) {
+		// The leading glass_w points of the window (not its shadow).
+		struct wl_region *r = wl_compositor_create_region(w->d->compositor);
+		// (ZP_GLASS_FROM_FRAME: from the window geometry's corner, not the
+		// surface's, as a compositor might take it)
+		int ox = getenv("ZP_GLASS_FROM_FRAME") ? 0 : gx, oy = getenv("ZP_GLASS_FROM_FRAME") ? 0 : gy;
+		wl_region_add(r, ox, oy, MIN(w->glass_w, gw), gh);
+		ext_background_effect_surface_v1_set_blur_region(w->bg_effect, r);
+		wl_region_destroy(r);
+		w->bx = gx, w->by = gy, w->bw = gw, w->bh = gh;
 	}
 	if (w->viewport) {
 		if (surf_w != w->surf_w || surf_h != w->surf_h) {
