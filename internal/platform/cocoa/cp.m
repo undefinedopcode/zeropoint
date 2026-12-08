@@ -172,6 +172,7 @@ struct cp_window {
 	int ctl_x, ctl_y, ctl_show, ctl_set; // where the system's buttons go (own 2)
 	int ctl_moved; NSRect ctl_box, ctl_btn[3]; // AppKit's layout, before they were moved
 	int deco_known; // asked for: until then, no configure
+	int glass;      // spike (ZP_GLASS=width): the system blurs what's behind the leading width points
 };
 
 static NSMenu *app_bar; // the menu bar of windows without one: the app menu
@@ -251,7 +252,7 @@ static int dismiss_popups(NSWindow *win) {
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
-- (BOOL)isOpaque { return w->parent == NULL; }
+- (BOOL)isOpaque { return w->parent == NULL && !w->glass; }
 // zeropoint decides what moves the window (its title bar, StartMove),
 // not the window server.
 - (BOOL)mouseDownCanMoveWindow { return NO; }
@@ -911,6 +912,27 @@ static cp_window *new_window(uintptr_t id, NSRect r, NSWindowStyleMask style, cp
 	w->view = v;
 	w->win.contentView = v;
 	if (!parent) [v registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeString ]];
+	const char *glass = getenv("ZP_GLASS");
+	if (!parent && glass && atoi(glass) > 0) {
+		// Spike: a sidebar material under the GL view along the leading
+		// edge, both in a plain view that's the window's content.
+		w->glass = atoi(glass);
+		w->win.opaque = NO;
+		w->win.backgroundColor = NSColor.clearColor;
+		NSView *box = [[NSView alloc] initWithFrame:v.frame];
+		NSVisualEffectView *fx = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, w->glass, r.size.height)];
+		fx.material = NSVisualEffectMaterialSidebar;
+		fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+		fx.state = NSVisualEffectStateFollowsWindowActiveState;
+		fx.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
+		v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+		w->win.contentView = box;
+		[box addSubview:fx];
+		[box addSubview:v];
+		[w->win makeFirstResponder:v];
+		[fx release];
+		[box release];
+	}
 	w->win.delegate = v;
 	[windows addObject:v];
 	return w;
@@ -1048,7 +1070,7 @@ int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h
 		[gl update];
 		w->buf_w = buf_w, w->buf_h = buf_h;
 	}
-	GLint opaque = w->parent == NULL, swap = w->parent == NULL;
+	GLint opaque = w->parent == NULL && !w->glass, swap = w->parent == NULL;
 	[gl setValues:&opaque forParameter:NSOpenGLContextParameterSurfaceOpacity];
 	// Only the window waits for the display: a popup drawn after it in the
 	// same frame mustn't wait again.
