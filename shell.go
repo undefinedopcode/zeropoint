@@ -194,6 +194,10 @@ type ShellOpts struct {
 	// Shell's), on SidebarBg (default the theme's Titlebar).
 	SidebarTheme *Theme
 	SidebarBg    Color
+	// SidebarGlass makes the sidebar (or its drawer) glass of this
+	// material (El.Glass), tinted by SidebarBg: give that some
+	// transparency.
+	SidebarGlass Material
 	NoDivider    bool // no line between the sidebar and the content
 	// Crossfade is the fade between arrangements (sidebar and tabs, one
 	// layout and another): default 180ms, negative none.
@@ -323,10 +327,10 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			c.Kids(items())
 			w = 0
 		}
-		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Inert(!open && !rail).Key("sidebar")
+		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Glass(o.SidebarGlass).Inert(!open && !rail).Key("sidebar")
 		if t.spec().tahoe && w > 0 { // macOS 26: a panel floating inside the window
-			c.Bg(Transparent).Padding(7, 0, 7, 7)
-			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Radius(max(t.Radius-6, 4)).
+			c.Bg(Transparent).Glass(GlassNone).Padding(7, 0, 7, 7)
+			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Glass(o.SidebarGlass).Radius(max(t.Radius-6, 4)).
 				Border(0.5, macSeparator(t)).Shadow(Shadow{Y: 4, Blur: 16, Color: black.WithAlpha(0.08)})
 			c.kids = []*El{panel}
 		}
@@ -379,7 +383,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		if !drawer {
 			return body
 		}
-		return drawerOver(body, Col(items()).W(Px(s.W())).Bg(sbBg), s.ID, false, s.Drawer)
+		return drawerOver(body, Col(items()).W(Px(s.W())).Bg(sbBg).Glass(o.SidebarGlass), s.ID, false, s.Drawer)
 	}
 	// area is the content with the toaster over it, and the inspector
 	// beside it (or its drawer over it).

@@ -109,3 +109,22 @@ func TestGlassCSS(t *testing.T) {
 		t.Error("an unknown material parsed")
 	}
 }
+
+// A Shell's SidebarGlass makes its sidebar glass, tinted by SidebarBg.
+func TestShellSidebarGlass(t *testing.T) {
+	th := &DarkTheme
+	s := &SidebarState{ID: "shell", Open: true, Width: 220}
+	o := ShellOpts{State: s, SidebarBody: Col().ID("files").Grow(1), SidebarGlass: GlassSidebar, SidebarBg: th.Window.WithAlpha(0.5)}
+	h := glassHarness(t, true, Shell(th, Nav{ID: "nav"}, o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+	p := punches(&h.w.list)
+	files := h.node("files")
+	if len(p) != 1 || p[0].Material != uint8(GlassSidebar) || p[0].Rect.X > files.abs.X || p[0].Rect.X+p[0].Rect.W < files.abs.X+files.abs.W {
+		t.Fatalf("punches %+v, the sidebar's body at %+v", p, files.abs)
+	}
+	// Closed, nothing's glass.
+	s.Open = false
+	h.show(Shell(th, Nav{ID: "nav"}, o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+	if f := h.w.paintFrame(h.now); len(f.Glass) != 0 {
+		t.Fatalf("closed: glass %+v", f.Glass)
+	}
+}
