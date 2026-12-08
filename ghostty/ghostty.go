@@ -131,6 +131,7 @@ type Terminal struct {
 	cursor     *gt.CursorStyle // the last SetCursorShape's, likewise
 	find       findState       // search.go
 	effects    []zp.TermEffect // effects.go: queued for Update
+	syncSince  time.Time       // when synchronized output began (zero: it's off)
 }
 
 var _ zp.TermEngine = (*Terminal)(nil)
@@ -394,6 +395,24 @@ func rgb(c zp.Color) *gt.ColorRGB {
 	return &gt.ColorRGB{R: b(c.R), G: b(c.G), B: b(c.B)}
 }
 
+// syncMax is how long a frame drawn with synchronized output (mode 2026)
+// is waited for before the screen is shown as it is.
+const syncMax = time.Second
+
+// syncHold says whether the screen should stay as last shown, the program
+// being mid-frame, and until when at most.
+func (t *Terminal) syncHold() (until time.Time, held bool) {
+	if on, err := t.vt.Mode(gt.ModeSynchronizedOutput); err != nil || !on {
+		t.syncSince = time.Time{}
+		return time.Time{}, false
+	}
+	if t.syncSince.IsZero() {
+		t.syncSince = time.Now()
+	}
+	until = t.syncSince.Add(syncMax)
+	return until, time.Now().Before(until)
+}
+
 // Update implements zeropoint.TermEngine: it copies the rows Ghostty
 // marks dirty.
 func (t *Terminal) Update(s *zp.TermScreen) {
@@ -407,6 +426,14 @@ func (t *Terminal) Update(s *zp.TermScreen) {
 	clear(t.effects)
 	t.effects = t.effects[:0]
 	s.Wake = t.advanceAnimations()
+	if until, held := t.syncHold(); held {
+		// The program is drawing a frame (synchronized output): the
+		// last one stays until it's done.
+		if s.Wake.IsZero() || until.Before(s.Wake) {
+			s.Wake = until
+		}
+		return
+	}
 	if err := t.rs.Update(t.vt); err != nil {
 		return
 	}
@@ -749,7 +776,7 @@ func (t *Terminal) Scroll(lines int) {
 		ev.SetAction(gt.MouseActionPress)
 		ev.SetButton(b)
 		ev.SetMods(0)
-		ev.SetPosition(gt.MousePosition{X: t.mouseX, Y: t.mouseY})
+		ev.SetPosition(t.gridPos(t.mouseX, t.mouseY))
 		for range lines {
 			t.encodeMouse(false)
 		}
@@ -791,12 +818,28 @@ func (t *Terminal) tracking() bool {
 	return false
 }
 
+// gridCell is the cell size the program is told (whole pixels, as
+// Resize gives it): what its pixel positions (SGR-Pixels) count in.
+func (t *Terminal) gridCell() (w, h float32) {
+	return float32(uint32(max(1, t.cellW))), float32(uint32(max(1, t.cellH)))
+}
+
+// gridPos is a position in the grid's pixels (x, y from its top left) as
+// the program counts them: scaled to its whole-pixel cells, so pixel
+// reports and the cells found from them agree with the screen when
+// cells are fractional (x at column 100 of 8.4px cells is 800, not 840).
+func (t *Terminal) gridPos(x, y float32) gt.MousePosition {
+	w, h := t.gridCell()
+	return gt.MousePosition{X: x * w / max(1, t.cellW), Y: y * h / max(1, t.cellH)}
+}
+
 // encodeMouse sends t.mev to the program, as its modes ask.
 func (t *Terminal) encodeMouse(held bool) {
 	t.mice.SetFromTerminal(t.vt)
+	w, h := t.gridCell()
 	t.mice.SetSize(gt.MouseEncoderSize{
-		ScreenWidth: uint32(float32(t.cols) * t.cellW), ScreenHeight: uint32(float32(t.rows) * t.cellH),
-		CellWidth: uint32(max(1, t.cellW)), CellHeight: uint32(max(1, t.cellH)),
+		ScreenWidth: uint32(float32(t.cols) * w), ScreenHeight: uint32(float32(t.rows) * h),
+		CellWidth: uint32(w), CellHeight: uint32(h),
 	})
 	t.mice.SetAnyButtonPressed(held)
 	if data, err := t.mice.Encode(t.mev); err == nil && len(data) > 0 {
@@ -911,7 +954,7 @@ func (t *Terminal) report(m zp.TermMouse) {
 		}
 	}
 	ev.SetMods(ghosttyMods(m.Mods))
-	ev.SetPosition(gt.MousePosition{X: m.X, Y: m.Y})
+	ev.SetPosition(t.gridPos(m.X, m.Y))
 	t.encodeMouse(held)
 }
 

@@ -277,6 +277,33 @@ func TestMouseReporting(t *testing.T) {
 	}
 }
 
+// With fractional cells, reports count in the whole-pixel cells the
+// program was told: cells (1006) and pixels (1016) both match the screen.
+func TestMouseFractionalCells(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `stty -echo; printf '\033[?1003;1006h'; read a; printf '\033[?1016h'; printf %s "$a" | cat -v; cat -v`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(120, 5, 8.4, 16.5)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "mouse mode", func() bool { return term.trackingNow() })
+	at := func(col, row int, fx, fy float32) zp.TermMouse { // fx, fy: how far into the cell
+		return zp.TermMouse{Action: zp.TermMouseMove, X: (float32(col) + fx) * 8.4, Y: (float32(row) + fy) * 16.5, Col: col, Row: row, Time: time.Now()}
+	}
+	term.Mouse(at(100, 2, 0.5, 0.5))
+	term.Key(zp.TermKey{Key: zp.KeyEnter, Code: 28, Text: "\r"}) // on to pixels
+	waitFor(t, term, &s, "pixel mode", func() bool { return term.pixelsNow() })
+	term.Mouse(at(100, 2, 0.25, 0.75))
+	term.Key(zp.TermKey{Key: zp.KeyEnter, Code: 28, Text: "\r"})
+	waitFor(t, term, &s, "reports", func() bool { return strings.Count(rowText(&s, 0), "M") == 2 })
+	// Cells: column 101, row 3 (from 1). Pixels: 100.25 cells of 8 is
+	// 802, 2.75 of 16 is 44.
+	if got, want := rowText(&s, 0), "^[[<35;101;3M^[[<35;802;44M"; got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
 // trackingNow is tracking, locked.
 func (t *Terminal) trackingNow() bool {
 	t.mu.Lock()
@@ -818,4 +845,35 @@ func TestSnapshot(t *testing.T) {
 	// One that won't decode ends the stream.
 	src.ch <- &Snapshot{R: strings.NewReader("GHOSTSNP garbage")}
 	waitFor(t, term, &s, "the stream ending", func() bool { _, done := term.ExitCode(); return done })
+}
+
+// pixelsNow is whether the program asked for SGR-Pixels, locked.
+func (t *Terminal) pixelsNow() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	on, _ := t.vt.Mode(1016)
+	return on
+}
+
+// While a program draws a frame with synchronized output (mode 2026), the
+// last frame stays; the new one shows when it ends, or after syncMax.
+func TestSynchronizedOutputHolds(t *testing.T) {
+	term, err := Start(Options{Command: []string{"/bin/sh", "-c", `printf 'one'; sleep 0.2; printf '\033[?2026h\rtwo'; sleep 0.4; printf '\033[?2026l'; sleep 0.2; printf '\033[?2026h\rtre'; sleep 5`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(20, 3, 8, 16)
+	var s zp.TermScreen
+	waitFor(t, term, &s, "one", func() bool { return rowText(&s, 0) == "one" })
+	start := time.Now()
+	waitFor(t, term, &s, "two", func() bool { return rowText(&s, 0) == "two" })
+	if d := time.Since(start); d < 450*time.Millisecond {
+		t.Fatalf("showed the frame mid-way, after %v", d)
+	}
+	start = time.Now()
+	waitFor(t, term, &s, "tre", func() bool { return rowText(&s, 0) == "tre" })
+	if d := time.Since(start); d < syncMax {
+		t.Fatalf("a frame never ended, but showed after %v", d)
+	}
 }

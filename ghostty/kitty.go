@@ -205,7 +205,14 @@ func (t *Terminal) image(kg *gt.KittyGraphics, key imageKey, gen uint64) *kittyI
 		k = &kittyImage{data: zp.NewImageRGBA(w, h, rgba)}
 		t.images[key] = k
 	} else {
-		k.data.SetRGBA(w, h, rgba)
+		// Sent again: a program redrawing it (atlui's tiles, an
+		// animation's frames). Updated in place: without mipmaps, and
+		// into the same texture while its size holds.
+		var all []image.Rectangle
+		if ow, oh := k.data.Size(); ow == w && oh == h {
+			all = []image.Rectangle{image.Rect(0, 0, w, h)}
+		}
+		k.data.UpdateRGBA(w, h, rgba, all)
 	}
 	k.gen = gen
 	return k
