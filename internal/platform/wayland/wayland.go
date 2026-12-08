@@ -307,7 +307,7 @@ type Window struct {
 func (w *Window) GlassSupported() bool { return C.gp_glass_supported(w.w) != 0 }
 
 // glassFromFrame: the compositor takes a blur region from the window
-// geometry's corner, not the surface's, as KWin before 6.8.4 does (its
+// geometry's corner, not the surface's, as KWin before 6.8.5 does (its
 // bug 529559); ZP_GLASS_FROM_FRAME=1 moves the region to suit.
 var glassFromFrame = os.Getenv("ZP_GLASS_FROM_FRAME") == "1"
 
