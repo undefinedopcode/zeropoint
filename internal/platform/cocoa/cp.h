@@ -99,6 +99,12 @@ void cp_window_place_controls(cp_window *w, int x, int y, int show);
 // whether the last change came from the input method.
 void cp_window_set_text_input(cp_window *w, int enabled, const char *text, int cursor, int anchor,
                               int cx, int cy, int cw, int ch, int from_ime);
+// Glass: whether the system blurs behind windows (not with Reduce
+// Transparency on), and the n regions it blurs behind the window, each
+// 9 floats: x, y, w, h in view points, corner radii tl tr br bl, and
+// zeropoint's Material.
+int cp_glass_supported(void);
+void cp_window_set_glass(cp_window *w, const float *g, int n);
 int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h, int geo_x, int geo_y);
 void cp_window_present(cp_window *w);
 // Where a window's geometry is (top left, in global coordinates that grow

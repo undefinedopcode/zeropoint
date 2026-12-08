@@ -129,6 +129,20 @@ static void gp_blend_mask(int on) {
 	else glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+// gp_blend_punch makes what's drawn clear what's there by its alpha
+// (gp_blend_mask(0) blends normally again).
+static void gp_blend_punch(void) { glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA); }
+
+// gp_white fills fbo's 1 x 1 texture with opaque white.
+static void gp_white(GLuint fbo) {
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glViewport(0, 0, 1, 1);
+	glClearColor(1, 1, 1, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glClearColor(0, 0, 0, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 static void gp_bind(GLuint fbo, int w, int h, int clear) {
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 	glViewport(0, 0, w, h);
@@ -342,6 +356,8 @@ type Renderer struct {
 	// noBlur: a software rasterizer, too slow to blur backdrops at a
 	// frame's pace; the elements' own translucent backgrounds still dim.
 	noBlur bool
+	// white is a 1 x 1 opaque white texture: what punches draw.
+	white *rtarget
 }
 
 // softwareGL reports whether a GL_RENDERER string names a rasterizer
@@ -548,6 +564,7 @@ type target struct {
 	ox, oy float32 // top left in window coordinates
 	rt     *rtarget
 	skip   bool // an empty layer: draw nothing until its end
+	xf     bool // a layer composited through a transform
 }
 
 // get returns a free target at least w x h. Sizes are rounded up to
@@ -695,6 +712,38 @@ func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma)
 	C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
 	r.drawImage(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity)
+}
+
+// punch clears b's rounded rectangle in the target being drawn into and
+// those under it on the stack (the layers it's composited into, then the
+// window), so what's behind the window shows through all of them. A
+// layer composited through a transform maps the rectangle elsewhere in
+// its parent: the punch stops there.
+func (r *Renderer) punch(stack []target, b render.Backdrop) {
+	if r.white == nil {
+		t := &rtarget{w: 1, h: 1}
+		if C.gp_target(1, 1, &t.fbo, &t.tex) == 0 {
+			C.gp_delete_target(t.fbo, t.tex)
+			return
+		}
+		C.gp_white(t.fbo)
+		r.white = t
+	}
+	C.gp_blend_punch()
+	for i := len(stack) - 1; i >= 0; i-- {
+		t := stack[i]
+		if t.skip {
+			break
+		}
+		C.gp_bind(t.fbo, C.int(t.w), C.int(t.h), 0)
+		r.drawImage(t, r.white, b.Rect, b.Rect, [2]float32{1, 1}, b.Radii, b.Clip, 1)
+		if t.xf {
+			break
+		}
+	}
+	C.gp_blend_mask(0)
+	cur := stack[len(stack)-1]
+	C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
 }
 
 // blurLayer blurs the layer being drawn into (cur) into another target,
@@ -847,7 +896,8 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 				// atlas's unit: glyphs would sample it.
 				C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
 			}
-			stack = append(stack, target{fbo: t.fbo, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, rt: t})
+			stack = append(stack, target{fbo: t.fbo, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, rt: t,
+				xf: ly.Transform != [6]float32{}})
 			continue
 		case render.KindLayerEnd:
 			stack = stack[:len(stack)-1]
@@ -905,8 +955,15 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 			}
 			continue
 		case render.KindBackdrop:
-			if !cur.skip && !r.noBlur {
-				r.backdrop(cur, l.Backdrops[b.Start])
+			switch bd := l.Backdrops[b.Start]; {
+			case cur.skip:
+			case bd.Punch:
+				r.punch(stack, bd)
+				if r.atlasTex != 0 {
+					C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
+				}
+			case !r.noBlur:
+				r.backdrop(cur, bd)
 			}
 			continue
 		case render.KindImage:

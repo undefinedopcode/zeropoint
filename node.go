@@ -339,6 +339,10 @@ type frameCtx struct {
 	// isn't the active one (WindowInactive).
 	focusVisible, inactive bool
 	win                    *Window // nil in some tests
+	// glass: the window's system blurs behind El.Glass elements, painted
+	// into glassList (the window's own list, not a popup's).
+	glass     bool
+	glassList *render.List
 
 	sheet   *compiledSheet // the window's style sheet, if any
 	anc     []*node        // ancestors of the node being restyled, root first
@@ -849,6 +853,14 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if b := n.style.BackdropBlur; b > 0 {
 		l.AddBackdrop(render.Backdrop{Rect: r, Radii: scaled(n.style.Radius, sc), Sigma: b * sc, Opacity: op})
 	}
+	s := &n.style
+	radii := render.Radii{n.radius[0].cur * sc, n.radius[1].cur * sc, n.radius[2].cur * sc, n.radius[3].cur * sc}
+	if !n.radius[0].init {
+		radii = scaled(s.Radius, sc)
+	}
+	// Glass clears what's behind it, so it comes before the element's
+	// layer too.
+	n.paintGlass(l, c, r, radii)
 	// A translucent element with children fades as a group: drawn into a
 	// layer at full opacity, composited at op. (Like CSS, a group is the
 	// limit of its members' backdrop blurs.)
@@ -859,11 +871,6 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		layer = l.BeginLayer(render.Rect{})
 		layerMark = l.Mark()
 		op = 1
-	}
-	s := &n.style
-	radii := render.Radii{n.radius[0].cur * sc, n.radius[1].cur * sc, n.radius[2].cur * sc, n.radius[3].cur * sc}
-	if !n.radius[0].init {
-		radii = scaled(s.Radius, sc)
 	}
 	n.paintEffects(l, c, r, op, fxUnder)
 	for _, sh := range n.shadows.cur {

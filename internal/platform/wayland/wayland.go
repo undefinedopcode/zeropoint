@@ -21,6 +21,8 @@ import "C"
 
 import (
 	"errors"
+	"os"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -297,6 +299,38 @@ type Window struct {
 	w     *C.gp_window
 	id    uintptr
 	owner *Window // for popups: the toplevel whose events carry ours
+	glass []int32 // the blur region set last (platform.GlassRects)
+	gbuf  []int32
+}
+
+// GlassSupported reports whether the compositor blurs behind windows now.
+func (w *Window) GlassSupported() bool { return C.gp_glass_supported(w.w) != 0 }
+
+// glassFromFrame: the compositor takes a blur region from the window
+// geometry's corner, not the surface's, as KWin before 6.8.4 does (its
+// bug 529559); ZP_GLASS_FROM_FRAME=1 moves the region to suit.
+var glassFromFrame = os.Getenv("ZP_GLASS_FROM_FRAME") == "1"
+
+// setGlass sets the blur region to the frame's glass, if it changed.
+func (w *Window) setGlass(f platform.Frame) {
+	gs := f.Glass
+	if glassFromFrame && len(gs) > 0 {
+		gs = slices.Clone(gs)
+		for i := range gs {
+			gs[i].X -= float32(f.Geometry[0])
+			gs[i].Y -= float32(f.Geometry[1])
+		}
+	}
+	w.gbuf = platform.GlassRects(gs, 2, w.gbuf)
+	if slices.Equal(w.gbuf, w.glass) {
+		return
+	}
+	w.glass = append(w.glass[:0], w.gbuf...)
+	var p *C.int
+	if len(w.glass) > 0 {
+		p = (*C.int)(unsafe.Pointer(&w.glass[0]))
+	}
+	C.gp_window_set_glass(w.w, p, C.int(len(w.glass)/4))
 }
 
 var (
@@ -435,6 +469,7 @@ func (w *Window) Prepare(f platform.Frame) error {
 		C.int(f.SurfaceW), C.int(f.SurfaceH), C.int(f.BufferW), C.int(f.BufferH), C.int(f.IntScale),
 		C.int(g[0]), C.int(g[1]), C.int(g[2]), C.int(g[3]),
 		C.int(in[0]), C.int(in[1]), C.int(in[2]), C.int(in[3]))
+	w.setGlass(f)
 	return nil
 }
 

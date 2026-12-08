@@ -119,6 +119,7 @@ type Window struct {
 
 	// Event loop state.
 	native      platform.Window
+	glass       []platform.GlassRegion // the last frame's (Frame.Glass)
 	content     *El
 	tree        *node
 	configured  bool
@@ -673,7 +674,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.applyFocus()
 	w.webSelection() // a click or a drag moved it
 	ctx := &frameCtx{text: a.text, theme: w.theme, scale: scale, now: now, sheet: w.sheet, win: w, reduced: w.reducedMotion,
-		focusVisible: w.focusVisible, inactive: w.inactive()}
+		focusVisible: w.focusVisible, inactive: w.inactive(), glass: w.GlassSupported(), glassList: &w.list}
 	w.wakeAt = time.Time{}
 	if f := w.focus; f != nil && f.el.role == roleInput && w.windowFocused {
 		const blink = 530 * time.Millisecond
@@ -716,6 +717,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	clear(w.popupWant)
 	w.paintOverlays(&w.list, ctx, now)
 	w.paintDrop(&w.list, ctx)
+	w.glass = glassRegions(&w.list, scale, w.glass)
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame
 
@@ -744,6 +746,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		IntScale: intScale,
 		Geometry: [4]int{m, m, w.width, w.height},
 		Input:    in,
+		Glass:    w.glass,
 	}
 }
 

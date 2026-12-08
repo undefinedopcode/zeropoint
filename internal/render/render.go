@@ -138,7 +138,8 @@ const (
 	// nest.
 	KindLayerBegin
 	KindLayerEnd
-	// KindBackdrop blurs what's been drawn behind Backdrops[Start].
+	// KindBackdrop blurs what's been drawn behind Backdrops[Start] (or
+	// punches it out).
 	KindBackdrop
 	// KindCustom runs Customs[Start]'s draw function.
 	KindCustom
@@ -260,6 +261,14 @@ type Backdrop struct {
 	Sigma   float32 // blur standard deviation in pixels
 	Opacity float32
 	Clip    Clip
+	// Punch clears the rectangle to transparent instead, in the target
+	// and every one it's drawn into (the layers it's in, the window), so
+	// what's behind the window shows: for glass the windowing system
+	// blurs. Sigma and Opacity are ignored.
+	Punch bool
+	// Material is the glass a punch is for (zeropoint.Material), for
+	// the windowing system.
+	Material uint8
 }
 
 // Batch is a run of consecutive primitives of one kind.

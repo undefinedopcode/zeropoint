@@ -177,6 +177,25 @@ type Frame struct {
 	// Geometry is the visible window within the surface (excluding
 	// shadows); Input the part of the surface that takes pointer input.
 	Geometry, Input [4]int
+	// Glass is where the windowing system should blur what's behind the
+	// window (where the toolkit left it transparent), in logical surface
+	// coordinates; a GlassWindow applies it with the frame.
+	Glass []GlassRegion
+}
+
+// GlassRegion is a rounded rectangle of glass, and its material
+// (zeropoint.Material: 1 sidebar, 2 window, 3 title bar, 4 header,
+// 5 menu, 6 popover, 7 HUD).
+type GlassRegion struct {
+	X, Y, W, H float32
+	Radii      [4]float32 // top left, top right, bottom right, bottom left
+	Material   int
+}
+
+// GlassWindow is a window whose windowing system can blur what's behind
+// it (Frame.Glass): GlassSupported reports whether it does now.
+type GlassWindow interface {
+	GlassSupported() bool
 }
 
 // Display is a connection to the windowing system: it makes windows,

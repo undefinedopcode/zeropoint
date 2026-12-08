@@ -384,6 +384,19 @@ func (e *El) Inert(on bool) *El { e.style.Inert = on; return e }
 // background to see through it.
 func (e *El) BackdropBlur(px float32) *El { e.style.BackdropBlur = px; return e }
 
+// Glass has the windowing system show what's behind the window, blurred,
+// under the element's rounded box: a sidebar of frosted glass, say. It
+// clears what the element's ancestors drew there (the window's own
+// background too); the element's background is drawn over the blur as
+// its tint, so give it a translucent one (Theme.Window at 0.5, say).
+//
+// Where the system can't (Window.GlassSupported: a compositor without
+// ext-background-effect-v1 or with blur off, macOS with Reduce
+// Transparency on), nothing is cleared, and that translucent background
+// is drawn over the ancestors' as usual. BackdropBlur is the other kind:
+// it blurs what the window itself drew behind the element.
+func (e *El) Glass(m Material) *El { e.style.Glass = m; return e }
+
 // Scale draws the element (and its children) scaled about its centre,
 // without changing its layout. Hit testing uses the unscaled boxes, so
 // it's for transitions (a dialog growing in), not for resting states.

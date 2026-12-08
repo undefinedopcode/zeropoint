@@ -224,6 +224,9 @@ type Style struct {
 	// BackdropBlur blurs what's behind the element (by this standard
 	// deviation, logical pixels), for frosted translucent surfaces.
 	BackdropBlur float32
+	// Glass has the windowing system blur what's behind the window under
+	// the element (El.Glass).
+	Glass Material
 	// Fade fades the background (not the border or content) out linearly
 	// to transparent at a side: 0 for none, else the Side plus one.
 	Fade uint8

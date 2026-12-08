@@ -172,7 +172,12 @@ struct cp_window {
 	int ctl_x, ctl_y, ctl_show, ctl_set; // where the system's buttons go (own 2)
 	int ctl_moved; NSRect ctl_box, ctl_btn[3]; // AppKit's layout, before they were moved
 	int deco_known; // asked for: until then, no configure
-	int glass;      // spike (ZP_GLASS=width): the system blurs what's behind the leading width points
+	// Glass (cp_window_set_glass): the system blurs what's behind the
+	// window under effect views (fx), below the GL view; both are in
+	// glass_box, the window's content from the first glass on.
+	int glass;
+	NSView *glass_box;
+	NSMutableArray<NSVisualEffectView *> *fx;
 };
 
 static NSMenu *app_bar; // the menu bar of windows without one: the app menu
@@ -912,27 +917,6 @@ static cp_window *new_window(uintptr_t id, NSRect r, NSWindowStyleMask style, cp
 	w->view = v;
 	w->win.contentView = v;
 	if (!parent) [v registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeString ]];
-	const char *glass = getenv("ZP_GLASS");
-	if (!parent && glass && atoi(glass) > 0) {
-		// Spike: a sidebar material under the GL view along the leading
-		// edge, both in a plain view that's the window's content.
-		w->glass = atoi(glass);
-		w->win.opaque = NO;
-		w->win.backgroundColor = NSColor.clearColor;
-		NSView *box = [[NSView alloc] initWithFrame:v.frame];
-		NSVisualEffectView *fx = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, w->glass, r.size.height)];
-		fx.material = NSVisualEffectMaterialSidebar;
-		fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-		fx.state = NSVisualEffectStateFollowsWindowActiveState;
-		fx.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
-		v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-		w->win.contentView = box;
-		[box addSubview:fx];
-		[box addSubview:v];
-		[w->win makeFirstResponder:v];
-		[fx release];
-		[box release];
-	}
 	w->win.delegate = v;
 	[windows addObject:v];
 	return w;
@@ -1005,6 +989,8 @@ void cp_window_destroy(cp_window *w) {
 		[w->cursor release];
 		[w->text release];
 		[w->marked release];
+		[w->fx release];
+		[w->glass_box release];
 		if (w->bar && NSApp.mainMenu == w->bar) NSApp.mainMenu = app_bar;
 		[w->bar release];
 		free(w);
@@ -1046,6 +1032,97 @@ void cp_window_set_cursor(cp_window *w, int cursor) {
 // cp_window_prepare readies the shared context to draw w: a surface of
 // surf logical pixels into a buffer of buf pixels; for a popup, its
 // geometry at (geo_x, geo_y) in the surface goes where it was placed.
+// ------------------------------------------------------------- glass --
+
+// CPGlassBox holds a window's effect views and, over them, its GL view,
+// in the GL view's (flipped) coordinates.
+@interface CPGlassBox : NSView
+@end
+@implementation CPGlassBox
+- (BOOL)isFlipped { return YES; }
+@end
+
+int cp_glass_supported(void) {
+	return !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+}
+
+// glass_material is zeropoint's Material as the system's.
+static NSVisualEffectMaterial glass_material(int m) {
+	switch (m) {
+	case 2: return NSVisualEffectMaterialUnderWindowBackground;
+	case 3: return NSVisualEffectMaterialTitlebar;
+	case 4: return NSVisualEffectMaterialHeaderView;
+	case 5: return NSVisualEffectMaterialMenu;
+	case 6: return NSVisualEffectMaterialPopover;
+	case 7: return NSVisualEffectMaterialHUDWindow;
+	default: return NSVisualEffectMaterialSidebar;
+	}
+}
+
+// glass_mask is a w x h rounded rectangle, corners tl tr br bl, for an
+// effect view's maskImage (nil: square).
+static NSImage *glass_mask(CGFloat w, CGFloat h, const float *r) {
+	if (r[0] <= 0 && r[1] <= 0 && r[2] <= 0 && r[3] <= 0) return nil;
+	CGFloat tl = r[0], tr = r[1], br = r[2], bl = r[3];
+	return [NSImage imageWithSize:NSMakeSize(w, h) flipped:YES drawingHandler:^BOOL(NSRect b) {
+		NSBezierPath *p = [NSBezierPath bezierPath];
+		[p moveToPoint:NSMakePoint(tl, 0)];
+		[p appendBezierPathWithArcFromPoint:NSMakePoint(w, 0) toPoint:NSMakePoint(w, h) radius:tr];
+		[p appendBezierPathWithArcFromPoint:NSMakePoint(w, h) toPoint:NSMakePoint(0, h) radius:br];
+		[p appendBezierPathWithArcFromPoint:NSMakePoint(0, h) toPoint:NSMakePoint(0, 0) radius:bl];
+		[p appendBezierPathWithArcFromPoint:NSMakePoint(0, 0) toPoint:NSMakePoint(w, 0) radius:tl];
+		[p closePath];
+		[NSColor.blackColor set];
+		[p fill];
+		return YES;
+	}];
+}
+
+void cp_window_set_glass(cp_window *w, const float *g, int n) {
+	@autoreleasepool {
+		if (w->parent) return;
+		if (n > 0 && !w->glass_box) {
+			// The GL view moves into a box that's the window's content,
+			// keeping the keyboard if it had it.
+			NSView *v = w->view;
+			int first = w->win.firstResponder == v;
+			CPGlassBox *box = [[CPGlassBox alloc] initWithFrame:v.frame];
+			v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+			w->win.contentView = box;
+			[box addSubview:v];
+			if (first) [w->win makeFirstResponder:v];
+			w->glass_box = box;
+			w->fx = [NSMutableArray new];
+		}
+		if (!w->glass_box) return;
+		w->glass = n > 0;
+		w->win.opaque = !w->glass;
+		w->win.backgroundColor = w->glass ? NSColor.clearColor : NSColor.windowBackgroundColor;
+		for (int i = 0; i < n; i++, g += 9) {
+			NSVisualEffectView *fx;
+			if (i < (int)w->fx.count) {
+				fx = w->fx[i];
+			} else {
+				fx = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
+				fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+				[w->fx addObject:fx];
+				[fx release];
+			}
+			if (!fx.superview) [w->glass_box addSubview:fx positioned:NSWindowBelow relativeTo:w->view];
+			NSVisualEffectMaterial m = glass_material((int)g[8]);
+			fx.material = m;
+			// Menus and popovers look active whatever the window is.
+			fx.state = m == NSVisualEffectMaterialMenu || m == NSVisualEffectMaterialPopover || m == NSVisualEffectMaterialHUDWindow
+			               ? NSVisualEffectStateActive
+			               : NSVisualEffectStateFollowsWindowActiveState;
+			fx.frame = NSMakeRect(g[0], g[1], g[2], g[3]);
+			fx.maskImage = glass_mask(g[2], g[3], g + 4);
+		}
+		for (int i = n; i < (int)w->fx.count; i++) [w->fx[i] removeFromSuperview];
+		[w->win invalidateShadow];
+	}
+}
+
 int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h, int geo_x, int geo_y) {
 	if (w->parent) {
 		NSRect f = NSMakeRect(w->gx - geo_x, primary_h() - (w->gy - geo_y + surf_h), surf_w, surf_h);

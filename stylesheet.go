@@ -868,6 +868,11 @@ func property(prop, v string, t *Theme) (func(*Style), error) {
 				f(s)
 			}
 		}, nil
+	case "-zp-glass":
+		if m, ok := materialNames[lv]; ok {
+			return func(s *Style) { s.Glass = m }, nil
+		}
+		return nil, fmt.Errorf("unknown material %q", lv)
 	case "backdrop-filter":
 		if lv == "none" {
 			return func(s *Style) { s.BackdropBlur = 0 }, nil

@@ -146,6 +146,13 @@ void gp_window_prepare(gp_window *w, uint32_t ack_serial, int surf_w, int surf_h
                        int int_scale, int gx, int gy, int gw, int gh, int ix, int iy, int iw, int ih);
 int gp_window_swap(gp_window *w);
 
+// Glass: whether the compositor blurs behind surfaces now
+// (ext-background-effect-v1, its blur capability), and the region it
+// blurs behind the window, n rectangles of x, y, w, h in surface
+// coordinates (none: no blur), applied at the next commit.
+int gp_glass_supported(gp_window *w);
+void gp_window_set_glass(gp_window *w, const int *rects, int n);
+
 // Popups (xdg_popup): a surface placed by the compositor beside anchor (a
 // rectangle relative to the parent's window geometry), width x height in
 // geometry size, on side (GP_SIDE_*) at gap pixels, flipping or sliding

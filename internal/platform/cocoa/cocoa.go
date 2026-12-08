@@ -36,6 +36,7 @@ import "C"
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -317,7 +318,31 @@ type Window struct {
 	owner   *Window
 	parent  *Window
 	serial  uint32
-	menuIDs []string // its menu bar's items' IDs, by tag
+	menuIDs []string               // its menu bar's items' IDs, by tag
+	glass   []platform.GlassRegion // as set last
+	gbuf    []float32
+}
+
+// GlassSupported reports whether the system blurs behind windows now
+// (not with Reduce Transparency on).
+func (w *Window) GlassSupported() bool { return C.cp_glass_supported() != 0 }
+
+// setGlass sets the effect views to the frame's glass, if it changed.
+func (w *Window) setGlass(gs []platform.GlassRegion) {
+	if w.parent != nil || slices.Equal(gs, w.glass) {
+		return
+	}
+	w.glass = append(w.glass[:0], gs...)
+	b := w.gbuf[:0]
+	for _, g := range gs {
+		b = append(b, g.X, g.Y, g.W, g.H, g.Radii[0], g.Radii[1], g.Radii[2], g.Radii[3], float32(g.Material))
+	}
+	w.gbuf = b
+	var p *C.float
+	if len(b) > 0 {
+		p = (*C.float)(unsafe.Pointer(&b[0]))
+	}
+	C.cp_window_set_glass(w.w, p, C.int(len(gs)))
 }
 
 var _ platform.MenuBar = (*Window)(nil)
@@ -511,6 +536,7 @@ func (w *Window) place(p platform.PopupPlacement) {
 // Prepare makes the display's context draw into w for a frame of f's
 // buffer size (the view's size at the window's backing scale).
 func (w *Window) Prepare(f platform.Frame) error {
+	w.setGlass(f.Glass) // (first: whether the GL surface is opaque follows it)
 	if C.cp_window_prepare(w.w, C.int(f.BufferW), C.int(f.BufferH),
 		C.int(f.SurfaceW), C.int(f.SurfaceH), C.int(f.Geometry[0]), C.int(f.Geometry[1])) == 0 {
 		return errors.New("cocoa: no drawable")
