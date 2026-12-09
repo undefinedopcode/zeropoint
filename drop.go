@@ -32,6 +32,59 @@ type Dropped struct {
 
 func (Dropped) isEvent() {}
 
+// DragData is what a DragOut element offers when it's dragged out:
+// files (local paths: also offered as text, a path a line), or text.
+type DragData struct {
+	Files []string
+	Text  string
+}
+
+// DraggedOut reports a DragOut drag's end: Done, it was dropped where
+// it was taken (another app, or this one's Droppable); otherwise it was
+// let go where nothing took it, or cancelled.
+type DraggedOut struct {
+	ID   string
+	Done bool
+}
+
+func (DraggedOut) isEvent() {}
+
+// DragOut lets an element (with an ID) be dragged to other apps, or to a
+// Droppable here: past the drag threshold, the system's drag starts with
+// what f says (asked then), in place of Drag events and a Click; its end
+// is a DraggedOut. Where the windowing system can't, or f offers
+// nothing, it's an ordinary press.
+func (e *El) DragOut(f func() DragData) *El {
+	e.dragOut = f
+	return e
+}
+
+// startDragOut hands a DragOut drag to the windowing system; the press
+// is its from then on (its release goes to where it's dropped).
+func (w *Window) startDragOut(n *node) {
+	ds, ok := w.native.(platform.DragSource)
+	w.drag = dragState{}
+	if !ok {
+		return
+	}
+	d := n.el.dragOut()
+	if len(d.Files) == 0 && d.Text == "" || !ds.StartDragOut(platform.DragOut{Files: d.Files, Text: d.Text}) {
+		return
+	}
+	w.setPressed(nil)
+	w.dragOutID = n.el.id
+	w.dirty = true
+}
+
+// draggedOut reports a drag out's end.
+func (w *Window) draggedOut(e platform.DragOutEvent) {
+	id := w.dragOutID
+	w.dragOutID = ""
+	if id != "" {
+		w.emit(DraggedOut{ID: id, Done: e.Done})
+	}
+}
+
 // Droppable makes an element take files or text dropped on it from
 // other apps, reported as Dropped.
 func (e *El) Droppable(kinds DropKinds) *El {

@@ -94,6 +94,12 @@ struct gp_display {
 	gp_window *dnd_window; // the window a drag is over
 	int dnd_kind;          // GP_DND_FILES or GP_DND_TEXT: what it offers that we take
 	struct wl_data_source *source; // the clipboard, when we own it
+	// A drag out of a window (gp_start_drag): what it offers, as a URI
+	// list (files) and as text.
+	struct wl_data_source *drag_source;
+	gp_window *drag_window;
+	char *drag_uris, *drag_text;
+	int drag_uris_len, drag_text_len;
 	// The primary selection (middle-click paste), when the compositor has it.
 	struct zwp_primary_selection_device_manager_v1 *primary_manager;
 	struct zwp_primary_selection_device_v1 *primary_device;
@@ -671,6 +677,75 @@ static const struct wl_data_source_listener source_listener = {
     .target = source_target, .send = source_send, .cancelled = source_cancelled,
     .dnd_drop_performed = source_dnd_drop, .dnd_finished = source_dnd_finished, .action = source_action};
 
+// A drag out: the files as a URI list, and as text (or the text); its
+// end is a GP_EV_DRAGOUT (i0: dropped, and taken).
+static void clear_drag(gp_display *d) {
+	if (d->drag_source) wl_data_source_destroy(d->drag_source);
+	d->drag_source = NULL;
+	d->drag_window = NULL;
+	free(d->drag_uris);
+	free(d->drag_text);
+	d->drag_uris = d->drag_text = NULL;
+	d->drag_uris_len = d->drag_text_len = 0;
+}
+static void drag_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
+	gp_display *d = data;
+	if (s != d->drag_source) {
+		close(fd);
+	} else if (strcmp(mime, "text/uri-list") == 0) {
+		write_all(fd, d->drag_uris, d->drag_uris_len);
+	} else {
+		write_all(fd, d->drag_text, d->drag_text_len);
+	}
+}
+static void drag_over(gp_display *d, struct wl_data_source *s, int done) {
+	if (s != d->drag_source) {
+		wl_data_source_destroy(s);
+		return;
+	}
+	if (d->drag_window) {
+		gp_event *ev = push(d, GP_EV_DRAGOUT, d->drag_window);
+		ev->i0 = done;
+	}
+	clear_drag(d);
+}
+static void drag_target(void *data, struct wl_data_source *s, const char *mime) {}
+static void drag_cancelled(void *data, struct wl_data_source *s) { drag_over(data, s, 0); }
+static void drag_dropped(void *data, struct wl_data_source *s) {}
+static void drag_finished(void *data, struct wl_data_source *s) { drag_over(data, s, 1); }
+static void drag_action(void *data, struct wl_data_source *s, uint32_t a) {}
+static const struct wl_data_source_listener drag_listener = {
+    .target = drag_target, .send = drag_send, .cancelled = drag_cancelled,
+    .dnd_drop_performed = drag_dropped, .dnd_finished = drag_finished, .action = drag_action};
+
+int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, int tlen) {
+	gp_display *d = w->d;
+	if (!d->data_device || !d->input_serial) return 0;
+	clear_drag(d);
+	d->drag_source = wl_data_device_manager_create_data_source(d->data_manager);
+	wl_data_source_add_listener(d->drag_source, &drag_listener, d);
+	if (ulen > 0) {
+		d->drag_uris = malloc(ulen);
+		memcpy(d->drag_uris, uris, ulen);
+		d->drag_uris_len = ulen;
+		wl_data_source_offer(d->drag_source, "text/uri-list");
+	}
+	d->drag_text = malloc(tlen > 0 ? tlen : 1);
+	memcpy(d->drag_text, text, tlen);
+	d->drag_text_len = tlen;
+	for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
+		wl_data_source_offer(d->drag_source, text_mimes[i]);
+	}
+	if (wl_data_source_get_version(d->drag_source) >= 3) {
+		wl_data_source_set_actions(d->drag_source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+	}
+	d->drag_window = w;
+	// From the press held now; no icon (the pointer's shown).
+	wl_data_device_start_drag(d->data_device, d->drag_source, w->surface, NULL, d->input_serial);
+	wl_display_flush(d->display);
+	return 1;
+}
+
 static void setup_data_device(gp_display *d) {
 	if (d->data_manager && d->seat && !d->data_device) {
 		d->data_device = wl_data_device_manager_get_data_device(d->data_manager, d->seat);
@@ -1219,6 +1294,7 @@ void gp_window_destroy(gp_window *w) {
 	if (d->pointer_focus == w) d->pointer_focus = NULL;
 	if (d->keyboard_focus == w) d->keyboard_focus = NULL;
 	if (d->dnd_window == w) d->dnd_window = NULL;
+	if (d->drag_window == w) d->drag_window = NULL;
 	if (w->egl_surface) {
 		if (eglGetCurrentSurface(EGL_DRAW) == w->egl_surface) {
 			eglMakeCurrent(d->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

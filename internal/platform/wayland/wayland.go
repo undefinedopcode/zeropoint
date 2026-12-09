@@ -21,7 +21,9 @@ import "C"
 
 import (
 	"errors"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -231,6 +233,8 @@ func (d *Display) translate(ev *C.gp_event) {
 			C.free(unsafe.Pointer(ev.s0))
 		}
 		d.deliver(id, e)
+	case C.GP_EV_DRAGOUT:
+		d.deliver(id, platform.DragOutEvent{Done: ev.i0 != 0})
 	case C.GP_EV_IME:
 		e := platform.IMEEvent{
 			DeleteBefore: int(ev.u0), DeleteAfter: int(ev.u1),
@@ -400,6 +404,34 @@ func (w *Window) StartResize(edges int)   { C.gp_window_resize(w.w, C.int(edges)
 func (w *Window) Minimize()               { C.gp_window_set_minimized(w.w) }
 func (w *Window) ShowWindowMenu(x, y int) { C.gp_window_show_menu(w.w, C.int(x), C.int(y)) }
 func (w *Window) RequestAttention()       { C.gp_window_request_attention(w.w) }
+
+// StartDragOut drags files (as a URI list, and their paths as text) or
+// text out of the window, from the press held now.
+func (w *Window) StartDragOut(o platform.DragOut) bool {
+	uris, text := fileURIs(o.Files), o.Text
+	if len(o.Files) > 0 {
+		text = strings.Join(o.Files, "\n")
+	}
+	var cu, ct *C.char
+	if uris != "" {
+		cu = C.CString(uris)
+		defer C.free(unsafe.Pointer(cu))
+	}
+	ct = C.CString(text)
+	defer C.free(unsafe.Pointer(ct))
+	return C.gp_start_drag(w.w, cu, C.int(len(uris)), ct, C.int(len(text))) != 0
+}
+
+// fileURIs is paths as a text/uri-list: file URIs, CRLF after each.
+func fileURIs(paths []string) string {
+	var b strings.Builder
+	for _, p := range paths {
+		u := url.URL{Scheme: "file", Path: p}
+		b.WriteString(u.String())
+		b.WriteString("\r\n")
+	}
+	return b.String()
+}
 
 func (w *Window) ActivateToken(token string) {
 	ct := C.CString(token)

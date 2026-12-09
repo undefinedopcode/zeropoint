@@ -120,6 +120,7 @@ type Window struct {
 
 	// Event loop state.
 	native      platform.Window
+	dragOutID   string                 // the element a drag out (DragOut) is from, until it ends
 	glass       []platform.GlassRegion // the last frame's (Frame.Glass)
 	content     *El
 	tree        *node

@@ -67,18 +67,19 @@ type El struct {
 	code           *codeOpts // CodeEditor
 	focusable      bool
 	draggable      bool
-	block          bool         // clicks inside don't reach ancestors
-	trap           bool         // keyboard focus stays inside
-	autofocus      bool         // focused when its focus trap opens
-	cancel         string       // a focus trap: Escape inside sends Click with this ID
-	clickAs        string       // clicks report this ID in place of the element's
-	listFor        string       // a Palette's field: its list; the list: its field
-	titlebar       *El          // on a window's root: content for the title bar
-	ownTitlebar    bool         // on a window's root: the app draws its title bar (chrome.go)
-	dragsWindow    bool         // its empty space moves the window
-	winctl         *winControls // WindowControls: the window's buttons go in it
-	frameTheme     *Theme       // on a window's root: the frame's colors (FrameTheme)
-	popover        *El          // floats beside this element (see Popover)
+	dragOut        func() DragData // DragOut: dragged to other apps
+	block          bool            // clicks inside don't reach ancestors
+	trap           bool            // keyboard focus stays inside
+	autofocus      bool            // focused when its focus trap opens
+	cancel         string          // a focus trap: Escape inside sends Click with this ID
+	clickAs        string          // clicks report this ID in place of the element's
+	listFor        string          // a Palette's field: its list; the list: its field
+	titlebar       *El             // on a window's root: content for the title bar
+	ownTitlebar    bool            // on a window's root: the app draws its title bar (chrome.go)
+	dragsWindow    bool            // its empty space moves the window
+	winctl         *winControls    // WindowControls: the window's buttons go in it
+	frameTheme     *Theme          // on a window's root: the frame's colors (FrameTheme)
+	popover        *El             // floats beside this element (see Popover)
 	popOpen        bool
 	popSide        Side
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element

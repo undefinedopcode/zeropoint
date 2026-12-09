@@ -226,7 +226,7 @@ static NSCursor *cursor_of(int c) {
 
 static int dismiss_popups(NSWindow *win);
 
-@interface CPView : NSView <NSWindowDelegate, NSTextInputClient> {
+@interface CPView : NSView <NSWindowDelegate, NSTextInputClient, NSDraggingSource> {
 @public
 	cp_window *w;
 	NSTrackingArea *tracking;
@@ -609,6 +609,16 @@ extern void cpLive(void);
 	push(CP_EV_FOCUS, w->id)->i0 = 0;
 	push(CP_EV_TEXT_INPUT, w->id)->i0 = 0;
 }
+// A drag out (cp_window_start_drag): a copy, to other apps or this one;
+// its end is CP_EV_DRAGOUT.
+- (NSDragOperation)draggingSession:(NSDraggingSession *)s
+    sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
+	return NSDragOperationCopy;
+}
+- (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+	push(CP_EV_DRAGOUT, w->id)->i0 = op != NSDragOperationNone;
+}
+
 - (void)windowDidEnterFullScreen:(NSNotification *)n { configure(w); }
 - (void)windowDidExitFullScreen:(NSNotification *)n { configure(w); place_controls(w); }
 - (void)windowDidChangeBackingProperties:(NSNotification *)n {
@@ -1006,6 +1016,52 @@ void cp_window_set_title(cp_window *w, const char *title) {
 }
 
 void cp_window_set_min_size(cp_window *w, int width, int height) { w->win.contentMinSize = NSMakeSize(width, height); }
+
+// textImage is text drawn as a drag shows it: a line, cut short.
+static NSImage *textImage(NSString *text) {
+	NSString *line = [[text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] firstObject];
+	if (line.length > 60) line = [[line substringToIndex:60] stringByAppendingString:@"…"];
+	NSDictionary *attrs = @{
+		NSFontAttributeName : [NSFont systemFontOfSize:13],
+		NSForegroundColorAttributeName : NSColor.labelColor
+	};
+	NSSize size = [line sizeWithAttributes:attrs];
+	size.width = ceil(size.width) + 12, size.height = ceil(size.height) + 6;
+	return [NSImage imageWithSize:size
+	                      flipped:NO
+	               drawingHandler:^BOOL(NSRect r) {
+		               [[NSColor.windowBackgroundColor colorWithAlphaComponent:0.85] setFill];
+		               [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6] fill];
+		               [line drawAtPoint:NSMakePoint(6, 3) withAttributes:attrs];
+		               return YES;
+	               }];
+}
+
+int cp_window_start_drag(cp_window *w, int n, const char **paths, const char *text) {
+	CPView *v = w->view;
+	NSEvent *e = v->lastDown;
+	if (!e) return 0;
+	NSPoint at = [v convertPoint:e.locationInWindow fromView:nil];
+	NSMutableArray *items = [NSMutableArray array];
+	for (int i = 0; i < n; i++) { // each file as Finder shows it: its icon
+		NSURL *u = [NSURL fileURLWithPath:@(paths[i])];
+		NSDraggingItem *it = [[[NSDraggingItem alloc] initWithPasteboardWriter:u] autorelease];
+		NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:u.path];
+		[it setDraggingFrame:NSMakeRect(at.x - 24 + 6 * i, at.y - 24 + 6 * i, 48, 48) contents:icon];
+		[items addObject:it];
+	}
+	if (n == 0) {
+		NSString *str = @(text);
+		NSDraggingItem *it = [[[NSDraggingItem alloc] initWithPasteboardWriter:str] autorelease];
+		NSImage *img = textImage(str);
+		[it setDraggingFrame:NSMakeRect(at.x - 8, at.y - img.size.height / 2, img.size.width, img.size.height)
+		            contents:img];
+		[items addObject:it];
+	}
+	NSDraggingSession *s = [v beginDraggingSessionWithItems:items event:e source:v];
+	s.animatesToStartingPositionsOnCancelOrFail = YES;
+	return 1;
+}
 
 void cp_window_start_move(cp_window *w) {
 	CPView *v = w->view;

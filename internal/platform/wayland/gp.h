@@ -36,6 +36,7 @@ enum {
 	GP_EV_DND,            // u0 = GP_DND_*; i0 = GP_DND_FILES/TEXT (0: nothing we take);
 	                      // d0,d1 = position; s0 = the dropped data on GP_DND_DROP
 	                      // (malloc'd, or NULL; the receiver frees it)
+	GP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
 };
 
 enum { GP_DND_ENTER = 1, GP_DND_MOTION, GP_DND_LEAVE, GP_DND_DROP };
@@ -102,6 +103,7 @@ int gp_has_decorations(gp_display *d);
 // primary selects the primary selection (middle-click paste) instead.
 void gp_set_clipboard(gp_display *d, int primary, const char *text, int len);
 char *gp_get_clipboard(gp_display *d, int primary, int *len);
+int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, int tlen);
 void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len);
 int gp_has_primary_selection(gp_display *d);
 

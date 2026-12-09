@@ -99,6 +99,8 @@ func (w *Window) handle(e platform.Event) {
 		w.emit(MenuChosen{ID: e.ID})
 	case platform.DropEvent:
 		w.drop(e)
+	case platform.DragOutEvent:
+		w.draggedOut(e)
 	}
 }
 
@@ -417,6 +419,10 @@ func (w *Window) dragMove() {
 			if math.Hypot(float64(dx), float64(dy)) < dragThreshold {
 				return
 			}
+			if d.node.el.dragOut != nil { // the system's drag, to other apps
+				w.startDragOut(d.node)
+				return
+			}
 			d.started = true
 			w.emitDrag(d, DragStart)
 		}
@@ -686,7 +692,7 @@ func (w *Window) press(b uint32) {
 		w.setFocus(nil)
 	}
 	w.setPressed(t)
-	if t.el.draggable && t.el.id != "" {
+	if (t.el.draggable || t.el.dragOut != nil) && t.el.id != "" {
 		w.drag = dragState{kind: dragUser, node: t, startX: w.ptrX, startY: w.ptrY}
 	}
 	w.maybeReorder()

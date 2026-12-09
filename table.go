@@ -43,8 +43,12 @@ type Table struct {
 	// cursor's row), for the rows it's for: the ones picked, if the row
 	// is one of them, or the row alone (which a right click picks:
 	// Event says so). Nil: none.
-	Menu   func(keys []string) *El
-	resize struct {
+	Menu func(keys []string) *El
+	// DragOut is what rows dragged out to other apps offer (El.DragOut):
+	// the ones picked, if the row's one of them, or the row alone. Nil,
+	// or nothing offered: rows aren't dragged out.
+	DragOut func(keys []string) DragData
+	resize  struct {
 		col  string
 		from float32
 	}
@@ -189,6 +193,9 @@ func DataTable(t *Theme, tb *Table) *El {
 					s.Background = t.Hover
 				}
 			}).widget("table-row")
+		if tb.DragOut != nil {
+			r.DragOut(func() DragData { return tb.DragOut(tb.menuKeys(k)) })
+		}
 		switch {
 		case mac:
 			macTableRow(t, r, i, tb.Selected[k])

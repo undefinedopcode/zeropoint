@@ -230,6 +230,8 @@ func (d *Display) translate(ev *C.cp_event) {
 			C.free(unsafe.Pointer(ev.s0))
 		}
 		d.deliver(id, e)
+	case C.CP_EV_DRAGOUT:
+		d.deliver(id, platform.DragOutEvent{Done: ev.i0 != 0})
 	case C.CP_EV_MENU:
 		if w := d.windows[id]; w != nil && int(ev.u0) < len(w.menuIDs) {
 			d.deliver(id, platform.MenuEvent{ID: w.menuIDs[ev.u0]})
@@ -370,6 +372,22 @@ func (w *Window) Minimize()            { C.cp_window_minimize(w.w) }
 func (w *Window) ShowWindowMenu(x, y int) {}
 
 func (w *Window) RequestAttention() { C.cp_window_request_attention(w.w) }
+
+// StartDragOut drags files (their icons) or text out of the window, from
+// the press held now.
+func (w *Window) StartDragOut(o platform.DragOut) bool {
+	n := len(o.Files)
+	paths := (**C.char)(C.malloc(C.size_t(max(n, 1)) * C.size_t(unsafe.Sizeof(uintptr(0)))))
+	defer C.free(unsafe.Pointer(paths))
+	ps := unsafe.Slice(paths, max(n, 1))
+	for i, f := range o.Files {
+		ps[i] = C.CString(f)
+		defer C.free(unsafe.Pointer(ps[i]))
+	}
+	text := C.CString(o.Text)
+	defer C.free(unsafe.Pointer(text))
+	return C.cp_window_start_drag(w.w, C.int(n), paths, text) != 0
+}
 
 // ActivateToken: launchers on macOS activate the app themselves.
 func (w *Window) ActivateToken(token string) {}

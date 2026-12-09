@@ -347,7 +347,27 @@ type DropEvent struct {
 	Data  string
 }
 
-func (DropEvent) isEvent()           {}
+func (DropEvent) isEvent() {}
+
+// DragSource is a window that can start a drag to other apps (or
+// itself), from the button press held now: StartDragOut reports whether
+// it did. Its end comes as a DragOutEvent.
+type DragSource interface {
+	StartDragOut(d DragOut) bool
+}
+
+// DragOut is what a drag out offers: files (local paths; also offered
+// as text, a path a line) or text.
+type DragOut struct {
+	Files []string
+	Text  string
+}
+
+// DragOutEvent is a drag out's end: Done, it was dropped where it was
+// taken.
+type DragOutEvent struct{ Done bool }
+
+func (DragOutEvent) isEvent()        {}
 func (TextInputFocusEvent) isEvent() {}
 func (IMEEvent) isEvent()            {}
 

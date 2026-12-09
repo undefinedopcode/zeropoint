@@ -32,6 +32,7 @@ enum {
 	                      // s0 = on the drop, the text, or the files as a text/uri-list (malloc'd)
 	CP_EV_IME,            // s0 = preedit (i0 = its cursor, bytes), s1 = commit; u0,u1 = bytes to
 	                      // delete before/after the caret. s0 and s1 are malloc'd: the reader frees them.
+	CP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
 };
 
 // State flags, as platform's.
@@ -82,6 +83,9 @@ void cp_window_start_move(cp_window *w);
 void cp_window_set_maximized(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
+// cp_window_start_drag drags files (n paths) or, with none, text out of
+// the window, from the last press; it reports whether it started.
+int cp_window_start_drag(cp_window *w, int n, const char **paths, const char *text);
 void cp_window_set_cursor(cp_window *w, int cursor);
 // Whether zeropoint draws the title bar (its content under a hidden,
 // transparent one; the system still drawing the border, shadow and
