@@ -186,3 +186,16 @@ func TestSettingsSearchKeepsFocus(t *testing.T) {
 		t.Fatalf("query %q", st.Query)
 	}
 }
+
+// A wide setting's control goes under its label, the row's width.
+func TestSettingsWide(t *testing.T) {
+	list := Setting{ID: "fonts", Label: "Fonts", Control: func() *El { return Col().ID("fonts.list") }, Wide: true}
+	row := settingRow(&DarkTheme, list, nil)
+	if !row.style.Column || len(row.kids) != 2 || row.kids[1].style.Width != Pct(100) {
+		t.Fatalf("wide row %+v", row.style)
+	}
+	list.Wide = false
+	if row := settingRow(&DarkTheme, list, nil); row.style.Column {
+		t.Fatal("a narrow row's a column")
+	}
+}

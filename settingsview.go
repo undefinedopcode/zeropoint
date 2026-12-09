@@ -55,6 +55,9 @@ type Setting struct {
 	// it back to its default (none: no reset).
 	Control func() *El
 	Reset   []Event
+	// Wide puts the control under the label and description, as wide as
+	// the row: for a list or a table.
+	Wide bool
 }
 
 // modified reports whether s is away from its default.
@@ -123,7 +126,9 @@ func (s Setting) control(t *Theme) *El {
 	if s.Control != nil {
 		c = s.Control()
 	}
-	if s.Width > 0 {
+	if s.Wide {
+		c.W(Pct(100))
+	} else if s.Width > 0 {
 		c.W(Px(s.Width))
 	}
 	if s.Disabled {
@@ -381,6 +386,9 @@ func settingRow(t *Theme, s Setting, ws []string) *El {
 	reset := Col().W(Px(26)).Shrink(0)
 	if s.modified() {
 		reset = IconButton(t, s.ID+".reset", IconReset).Size(13).W(Px(26)).Shrink(0).Tooltip("Reset to the default")
+	}
+	if s.Wide {
+		return Col(Row(text, reset).Align(Start).Gap(12), s.control(t)).Key(s.ID).Gap(8).Padding(6, 0).widget("setting")
 	}
 	return Row(text, s.control(t).Shrink(0), reset).Key(s.ID).Align(Center).Gap(12).Padding(6, 0).widget("setting")
 }
