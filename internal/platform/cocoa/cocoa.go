@@ -411,6 +411,10 @@ func (w *Window) PlaceControls(x, y int, show bool) {
 	C.cp_window_place_controls(w.w, C.int(x), C.int(y), cbool(show))
 }
 
+// SetToolbar gives the window an empty toolbar (on), or none: for its
+// corners, which macOS 26 rounds more on a window with a toolbar.
+func (w *Window) SetToolbar(on bool) { C.cp_window_set_toolbar(w.w, cbool(on)) }
+
 // SetAppMenu: no DBus menus on macOS (SetMenuBar instead).
 func (w *Window) SetAppMenu(service, path string) bool { return false }
 

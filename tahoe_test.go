@@ -60,3 +60,47 @@ func TestHelpButton(t *testing.T) {
 		}
 	}
 }
+
+// Tahoe's toolbars are 52px, their items on glass: an icon button a 36px
+// circle, a push button a 36px capsule; a sidebar toggle in the sidebar
+// stays a plain icon.
+func TestTahoeToolbar(t *testing.T) {
+	th := LookTahoe.Theme(false)
+	tt := &th
+	if h := tt.ToolbarHeight(); h != 52 {
+		t.Errorf("Tahoe's toolbar is %v tall", h)
+	}
+	if sq := LookMac.Theme(false); sq.ToolbarHeight() != sq.TitleHeight() {
+		t.Errorf("Sequoia's toolbar isn't its title bar's height")
+	}
+	icon, btn := IconButton(tt, "i", IconPlus), Button(tt, "b", "Inbox")
+	bar := ContentToolbar(tt, Row(icon, btn))
+	if bar.style.Height.v != 52 {
+		t.Errorf("the toolbar is %v tall", bar.style.Height.v)
+	}
+	if icon.style.Background != macGlass(tt) || icon.style.Width.v != 36 || icon.style.Radius[0] != 18 {
+		t.Errorf("the icon button isn't a glass circle: %+v", icon.style)
+	}
+	if btn.style.Background != macGlass(tt) || btn.style.Height.v != 36 {
+		t.Errorf("the push button isn't a glass capsule")
+	}
+	if tog := SidebarToggle(tt, "sb", true); tog.style.Background == tt.Pressed {
+		t.Errorf("Tahoe's sidebar toggle shows a pressed background")
+	}
+}
+
+// A Shell in Tahoe shows its subtitle under the title.
+func TestTahoeSubtitle(t *testing.T) {
+	th := LookTahoe.Theme(false)
+	h := newHarness(t, Shell(&th, Nav{ID: "nav"}, ShellOpts{Title: "Music", Subtitle: "14 songs"}, Col()).W(Px(900)).H(Px(500)))
+	found := false
+	h.w.tree.walk(func(n *node) bool {
+		if n.el.text == "14 songs" && n.abs.W > 0 {
+			found = true
+		}
+		return !found
+	})
+	if !found {
+		t.Error("no subtitle")
+	}
+}

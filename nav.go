@@ -231,7 +231,12 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 	case mac: // macOS: words at full strength, icons in the accent, a grey selection, no hover
 		fg = t.Text
 		e.H(Px(28)).Gap(7).Radius(6).Cursor(CursorDefault)
-		if selected {
+		if m := macM(t); m.flatFace { // Tahoe's: 24px, a fainter pill, the words in the accent
+			e.H(Px(24)).Radius(7)
+			if selected {
+				e.Bg(t.Text.WithAlpha(map[bool]float32{true: 0.06, false: 0.08}[t.IsLight()]))
+			}
+		} else if selected {
 			e.Bg(macMid(t))
 		}
 	case selected && t.spec().halo: // tinted, the words in the accent
@@ -251,6 +256,8 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 	label := Text(it.Label).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0))
 	if selected && t.spec().halo {
 		label.Bold()
+	} else if selected && mac && macM(t).flatFace {
+		label.Fg(t.Accent).WindowInactive(func(s *Style) { s.Foreground = t.Text })
 	} else if selected {
 		label.Fg(t.Text)
 	}
@@ -359,7 +366,7 @@ func NavTabs(t *Theme, n Nav, o NavTabsOpts) *El {
 // ShortcutPressed with that ID: SidebarShortcut). open draws it checked.
 func SidebarToggle(t *Theme, id string, open bool) *El {
 	b := IconButton(t, id+".toggle", IconSidebar).Tooltip("Show or hide the sidebar (Ctrl+\\)")
-	if open {
+	if open && !t.spec().tahoe { // (Tahoe's is a plain icon in the sidebar, glass in the toolbar)
 		b.Bg(t.Pressed).Fg(t.Text)
 	}
 	return b
@@ -375,6 +382,47 @@ func SidebarShortcut(id string) Shortcut {
 // whole window): a row as tall as the title bar whose empty space moves
 // the window.
 func ContentToolbar(t *Theme, kids ...*El) *El {
-	return Row(kids...).H(Px(t.TitleHeight())).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).
+	e := Row(kids...).H(Px(t.ToolbarHeight())).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).
 		DragsWindow().widget("content-toolbar")
+	if t.spec().tahoe {
+		e.Padding(0, 8).Gap(8)
+		tahoeToolbarItems(t, e)
+	}
+	return e
+}
+
+// tahoeToolbarItems puts toolbar's items on glass, as macOS 26 has them:
+// an icon button a 36px circle, a push button a capsule, a ToolbarGroup
+// one capsule round its buttons. It looks inside plain rows and columns
+// (an app's own row of items), not inside other widgets.
+func tahoeToolbarItems(t *Theme, toolbar *El) {
+	has := func(e *El, c string) bool { return slices.Contains(e.classes, c) }
+	for _, k := range toolbar.kids {
+		switch {
+		case k == nil || k.style.Background == macGlass(t): // done already
+		case has(k, "toolbar-group"):
+			k.H(Px(36))
+			for _, b := range k.kids {
+				if b != nil && has(b, "icon-button") {
+					b.W(Px(34)).H(Px(32)).Radius(16)
+				}
+			}
+		case has(k, "icon-button"):
+			glassItem(t, k).W(Px(36)).H(Px(36)).Radius(18)
+		case has(k, "button") && !has(k, "primary"):
+			glassItem(t, k).H(Px(36)).MinH(Px(36)).Radius(18).Padding(0, 14)
+		case len(k.classes) == 0 || has(k, "overflow-toolbar"):
+			tahoeToolbarItems(t, k)
+		}
+	}
+}
+
+// glassItem makes e a toolbar item on glass: no hover (macOS's toolbar
+// items have none), darker pressed.
+func glassItem(t *Theme, e *El) *El {
+	e.hover, e.baseHover = nil, 0
+	e.active, e.baseActive = nil, 0
+	return e.Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).Fg(t.Text).Cursor(CursorDefault).
+		Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)}).
+		Active(func(s *Style) { s.Background = macGlass(t).Mix(t.Text, 0.12) })
 }

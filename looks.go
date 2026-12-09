@@ -95,10 +95,13 @@ const (
 type lookSpec struct {
 	radius, controlRadius float32
 	titleH                float32
-	titleCenter           bool
-	titleBold             bool
-	win                   winStyle
-	winGap                float32
+	// toolbarH is a toolbar's height, standing in for the title bar
+	// (0: titleH): Tahoe's toolbars are taller than its title bars.
+	toolbarH    float32
+	titleCenter bool
+	titleBold   bool
+	win         winStyle
+	winGap      float32
 	// buttons is the look's own window button order, nil to keep the
 	// desktop's.
 	buttons *ButtonLayout
@@ -153,7 +156,7 @@ var lookSpecs = [...]lookSpec{
 		check: 16, checkRadius: 3, switchW: 36, switchH: 18, knob: 18,
 	},
 	LookTahoe: {
-		radius: 16, controlRadius: 8, titleH: 32, titleCenter: true, win: winTraffic, winGap: 8,
+		radius: 16, controlRadius: 8, titleH: 32, toolbarH: 52, titleCenter: true, win: winTraffic, winGap: 8,
 		buttons:   &ButtonLayout{Leading: []WindowButton{ButtonClose, ButtonMinimize, ButtonMaximize}},
 		buttonPad: [2]float32{4, 14}, fieldPad: [2]float32{4, 7}, ring: true, mac: true, tahoe: true,
 		check: 14, checkRadius: 4, switchW: 38, switchH: 22, knob: 20,
@@ -187,6 +190,16 @@ func (t *Theme) spec() *lookSpec {
 // TitleHeight is the title bar's height in t's look: for an app's own
 // title bar or a toolbar standing in for one.
 func (t *Theme) TitleHeight() float32 { return t.spec().titleH }
+
+// ToolbarHeight is a toolbar's height in t's look, where it stands in for
+// the title bar (ContentToolbar, a Shell's): Tahoe's are 52, its items
+// glass; elsewhere the title bar's.
+func (t *Theme) ToolbarHeight() float32 {
+	if sp := t.spec(); sp.toolbarH > 0 {
+		return sp.toolbarH
+	}
+	return t.spec().titleH
+}
 
 // focusRing styles a focused control in t's look: an accent border, or
 // a glow round it. (Filled looks' controls are see-through, so a glow

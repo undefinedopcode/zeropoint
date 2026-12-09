@@ -245,6 +245,23 @@ func macSelect(t *Theme, e *El, icon *IconImage, label string) *El {
 		FocusVisible(t.focusRing)
 }
 
+// macGlass is Tahoe's toolbar glass: white, or a dark grey, see-through.
+func macGlass(t *Theme) Color {
+	if t.IsLight() {
+		return white.WithAlpha(0.62)
+	}
+	return Hex("#46464a").WithAlpha(0.55)
+}
+
+// macSidebarFill is Tahoe's floating sidebar's: a little darker than the
+// window, or (dark) than the content.
+func macSidebarFill(t *Theme) Color {
+	if t.IsLight() {
+		return Hex("#f3f3f5")
+	}
+	return Hex("#19191b")
+}
+
 // macControlFill is Tahoe's controls' fill (secondarySystemFill): a push
 // button's, a pop-up's, a segmented control's track.
 func macControlFill(t *Theme) Color {

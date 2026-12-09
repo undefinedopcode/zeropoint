@@ -377,7 +377,7 @@ func view(s *state) *zeropoint.El {
 		content := zeropoint.Col(infoBar(s), main, status)
 		shell := zeropoint.Shell(t, nav(s), zeropoint.ShellOpts{
 			Layout: l.shell, State: &s.sb, TabsWhenClosed: l.tabs,
-			Title: "zeropoint demo", Toolbar: shellToolbar(s),
+			Title: "zeropoint demo", Subtitle: fmt.Sprintf("%d sessions", len(s.sessions)), Toolbar: shellToolbar(s),
 			Inspector: inspector(s), InspectorState: &s.sh.ins,
 			Toaster: toasts, Palette: palette(s),
 			Sidebar: zeropoint.SidebarOpts{

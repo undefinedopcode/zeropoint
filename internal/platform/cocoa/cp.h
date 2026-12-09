@@ -93,6 +93,7 @@ void cp_window_set_titlebar(cp_window *w, int own); // own: as CP_EV_CONFIGURE's
 // or hidden.
 void cp_window_controls_size(cp_window *w, int *width, int *height);
 void cp_window_place_controls(cp_window *w, int x, int y, int show);
+void cp_window_set_toolbar(cp_window *w, int on);
 // The focused text field, for the input method (enabled 0: none): text
 // around the caret, the caret and anchor as byte offsets into it, the
 // caret's rectangle (logical, the view's top-left coordinates), and

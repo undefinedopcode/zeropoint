@@ -231,6 +231,13 @@ type NativeControls interface {
 	PlaceControls(x, y int, show bool)
 }
 
+// ToolbarWindow is a window whose frame is drawn differently with a
+// toolbar (macOS 26 rounds its corners more): the toolkit says whether
+// its own title bar is a toolbar.
+type ToolbarWindow interface {
+	SetToolbar(on bool)
+}
+
 // LiveDisplay is a display whose windowing system can hold the event
 // loop in a modal loop of its own, as macOS's does while a window is
 // resized: from within Wait it calls live with the events so far, for

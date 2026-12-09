@@ -1279,6 +1279,28 @@ void cp_window_controls_size(cp_window *w, int *width, int *height) {
 	}
 }
 
+// cp_window_set_toolbar gives the window an empty toolbar, or takes it
+// away: macOS 26 rounds a window with a toolbar's corners more, so one
+// whose toolbar zeropoint draws has them too. The buttons are put again
+// where zeropoint has them, AppKit having laid the title bar out anew.
+void cp_window_set_toolbar(cp_window *w, int on) {
+	@autoreleasepool {
+		NSWindow *win = w->win;
+		if (w->parent || on == (win.toolbar != nil)) return;
+		unplace_controls(w);
+		if (on) {
+			NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier:@"zeropoint"];
+			tb.allowsUserCustomization = NO;
+			win.toolbar = tb;
+			[tb release];
+			win.toolbarStyle = NSWindowToolbarStyleUnified;
+		} else {
+			win.toolbar = nil;
+		}
+		place_controls(w);
+	}
+}
+
 void cp_window_place_controls(cp_window *w, int x, int y, int show) {
 	w->ctl_x = x; w->ctl_y = y; w->ctl_show = show; w->ctl_set = 1;
 	@autoreleasepool { place_controls(w); }

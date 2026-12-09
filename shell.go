@@ -174,6 +174,9 @@ type ShellOpts struct {
 	// and on a narrow window it's a drawer.
 	TabsWhenClosed bool
 	Title          string // in the toolbar
+	// Subtitle is under the title, smaller (macOS's: a folder's count of
+	// items, a document's state); the Tahoe look shows it.
+	Subtitle string
 	// Toolbar is the toolbar's content, after the title, filling the room
 	// to the window buttons: a Spacer in it puts what follows at the end
 	// (settings, notifications). Room short, it's cut off at its end; one
@@ -243,6 +246,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 	sbBg := o.SidebarBg
 	if sbBg.A == 0 {
 		sbBg = t.Titlebar
+		if t.spec().tahoe {
+			sbBg = macSidebarFill(t)
+		}
 	}
 	narrow := s.Narrow()
 	rail := !narrow && (s.Open && s.Rail() || o.RailWhenClosed && !s.Open)
@@ -267,7 +273,17 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		}
 		// Short of room, the title gives way first (to an ellipsis), then
 		// the toolbar is cut off at its end.
-		return Text(o.Title).Bold().Ellipsis().Shrink(100).MinW(Px(0)).MaxW(Px(420)).Margin(0, 8, 0, 4)
+		tt := Text(o.Title).Bold().Ellipsis().Shrink(100).MinW(Px(0)).MaxW(Px(420)).Margin(0, 8, 0, 4)
+		if !t.spec().tahoe {
+			return tt
+		}
+		// macOS 26's: larger, its subtitle under it.
+		tt.Size(t.FontSize + 2).Margin(0)
+		c := Col(tt).Shrink(100).MinW(Px(0)).MaxW(Px(420)).Margin(0, 8, 0, 4).Justify(Center)
+		if o.Subtitle != "" {
+			c.Kids(Text(o.Subtitle).Size(t.FontSize - 2).Fg(t.TextDim).Ellipsis().MinW(Px(0)))
+		}
+		return c
 	}
 	// bar is a toolbar row: the leading buttons (if lead), the toggle (if
 	// tog), the title and toolbar, the trailing buttons (if trail).
@@ -301,6 +317,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		if trail {
 			r.Kids(WindowControls(t, Trailing))
 		}
+		if t.spec().tahoe {
+			tahoeToolbarItems(t, r)
+		}
 		return r
 	}
 	items := func() *El {
@@ -328,9 +347,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			w = 0
 		}
 		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Glass(o.SidebarGlass).Inert(!open && !rail).Key("sidebar")
-		if t.spec().tahoe && w > 0 { // macOS 26: a panel floating inside the window
-			c.Bg(Transparent).Glass(GlassNone).Padding(7, 0, 7, 7)
-			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Glass(o.SidebarGlass).Radius(max(t.Radius-6, 4)).
+		if t.spec().tahoe && w > 0 { // macOS 26: a panel floating inside the window, 8px in
+			c.Bg(Transparent).Glass(GlassNone).Padding(8, 0, 8, 8)
+			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Glass(o.SidebarGlass).Radius(18).
 				Border(0.5, macSeparator(t)).Shadow(Shadow{Y: 4, Blur: 16, Color: black.WithAlpha(0.08)})
 			c.kids = []*El{panel}
 		}
@@ -441,7 +460,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		var header *El
 		if open {
 			header = Row(WindowControls(t, Leading), Spacer(), toggle(true)).
-				H(Px(t.TitleHeight())).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
+				H(Px(t.ToolbarHeight()-16)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
 		}
 		main := Col(bar(!open, !open, true), withDrawer(area())).Grow(1).MinW(Px(0))
 		kids := []*El{column(header)}

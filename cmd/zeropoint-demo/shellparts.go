@@ -236,6 +236,9 @@ func shellEvent(s *state, ev zeropoint.Event) (zeropoint.Event, bool) {
 		case "inbox":
 			sh.inbox = !sh.inbox
 			return nil, true
+		case "gallery":
+			sh.gallery = !sh.gallery
+			return nil, true
 		case "inbox.back":
 			sh.message = ""
 			return nil, true

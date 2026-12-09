@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -325,5 +326,29 @@ func (w *Window) syncControls() {
 	if want != w.ctlPlaced {
 		w.ctlPlaced = want
 		nc.PlaceControls(want[0], want[1], want[2] == 1)
+	}
+	w.syncToolbar()
+}
+
+// syncToolbar gives the native window a toolbar while a Tahoe window shows
+// one of its own (a ContentToolbar at its top), for the corners macOS 26
+// gives windows with toolbars.
+func (w *Window) syncToolbar() {
+	tw, ok := w.native.(platform.ToolbarWindow)
+	if !ok || w.tree == nil {
+		return
+	}
+	want := 1
+	if w.theme != nil && w.theme.spec().tahoe {
+		w.tree.walk(func(n *node) bool {
+			if n.abs.Y < 1 && n.abs.H > 0 && slices.Contains(n.el.classes, "content-toolbar") {
+				want = 2
+			}
+			return want == 1
+		})
+	}
+	if want != w.toolbarSet {
+		w.toolbarSet = want
+		tw.SetToolbar(want == 2)
 	}
 }

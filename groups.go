@@ -75,11 +75,7 @@ func AddRemoveButtons(t *Theme, id string, canRemove bool) *El {
 func ToolbarGroup(t *Theme, kids ...*El) *El {
 	e := Row(kids...).Gap(2).Align(Center).Shrink(0).widget("toolbar-group")
 	if t.spec().tahoe {
-		glass := white.WithAlpha(0.62)
-		if !t.IsLight() {
-			glass = Hex("#46464a").WithAlpha(0.55)
-		}
-		e.Padding(2).Radius(99).Bg(glass).BackdropBlur(8).Border(0.5, macSeparator(t)).
+		e.Padding(2).Radius(99).Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).
 			Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)})
 		for _, k := range kids {
 			k.Radius(99)

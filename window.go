@@ -90,6 +90,7 @@ type Window struct {
 	nativeControls bool
 	ctlSize        [2]int       // the system buttons' size (logical)
 	ctlPlaced      [3]int       // where they were last put: x, y, shown
+	toolbarSet     int          // the native window's toolbar: 0 unknown, 1 none, 2 one
 	buttons        ButtonLayout // SetButtonLayout (under mu); buttonsSet: it was called
 	buttonsSet     bool
 	buttonsDirty   bool
