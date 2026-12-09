@@ -203,8 +203,9 @@ type ShellOpts struct {
 	SidebarGlass Material
 	// NoTint keeps a Tahoe Shell's window and sidebar their solid colors.
 	// On macOS they're otherwise the system's materials, tinted by the
-	// wallpaper behind the window as native windows are (unless the app
-	// gives SidebarBg or SidebarGlass); with Reduce Transparency, solid.
+	// wallpaper behind the window as native windows are (the sidebar
+	// only when the app gives no SidebarBg or SidebarGlass); with Reduce
+	// Transparency, solid.
 	NoTint    bool
 	NoDivider bool // no line between the sidebar and the content
 	// Crossfade is the fade between arrangements (sidebar and tabs, one
@@ -249,8 +250,10 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		st = t
 	}
 	sbBg := o.SidebarBg
-	// tint: the window's and sidebar's materials, the wallpaper's tint.
-	tint := t.spec().tahoe && wallpaperTint && !o.NoTint && sbBg.A == 0 && o.SidebarGlass == GlassNone
+	// tint: the window's material, the wallpaper's tint; sideTint, the
+	// sidebar's too (unless the app has its own).
+	tint := t.spec().tahoe && wallpaperTint && !o.NoTint
+	sideTint := tint && sbBg.A == 0 && o.SidebarGlass == GlassNone
 	sbFill := Transparent // where there's no glass: solid
 	if sbBg.A == 0 {
 		sbBg = t.Titlebar
@@ -258,7 +261,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			sbBg = macSidebarFill(t)
 		}
 	}
-	if tint {
+	if sideTint {
 		sbFill, sbBg = sbBg, sbBg.WithAlpha(0)
 		o.SidebarGlass = GlassSidebar
 	}

@@ -175,6 +175,10 @@ func TestShellTint(t *testing.T) {
 	if m := mats(glassHarness(t, true, shell(ShellOpts{}))); !m[uint8(GlassWindowBackground)] || !m[uint8(GlassSidebar)] {
 		t.Errorf("tinted: materials %v", m)
 	}
+	// The app's own sidebar: only the window's tinted.
+	if m := mats(glassHarness(t, true, shell(ShellOpts{SidebarBg: Hex("#202020")}))); !m[uint8(GlassWindowBackground)] || m[uint8(GlassSidebar)] {
+		t.Errorf("own sidebar: materials %v", m)
+	}
 	if m := mats(glassHarness(t, true, shell(ShellOpts{NoTint: true}))); len(m) != 0 {
 		t.Errorf("NoTint: materials %v", m)
 	}
