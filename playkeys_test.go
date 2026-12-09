@@ -18,7 +18,7 @@ func TestPlayKeys(t *testing.T) {
 	h.click(h.node("piano"))
 	h.events()
 	press := func(sym, code uint32, mods Mods, repeat bool) {
-		h.w.handle(platform.KeyEvent{Keysym: sym, Unshifted: sym, Code: code, Pressed: true, Mods: uint32(mods), Repeat: repeat})
+		h.w.handle(platform.KeyEvent{Keysym: sym, Unshifted: sym, Code: code, Pressed: true, Mods: uint32(appMods(mods)), Repeat: repeat}) // as the keyboard has them (⌘ on a Mac)
 	}
 	release := func(sym, code uint32) { h.w.handle(platform.KeyEvent{Keysym: sym, Unshifted: sym, Code: code}) }
 

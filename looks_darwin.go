@@ -4,7 +4,7 @@ import "golang.org/x/sys/unix"
 
 // wallpaperTint: the system tints windows by the wallpaper behind them
 // (GlassWindowBackground), as macOS does.
-const wallpaperTint = true
+var wallpaperTint = true
 
 // PlatformLook is the stock look nearest the system's: on macOS 26 and
 // later LookTahoe, before it LookMac.
