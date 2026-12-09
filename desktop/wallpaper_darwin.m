@@ -1,5 +1,5 @@
 // The Mac's wallpaper, for its color. NSWorkspace says which image it
-// is, but for an aerial (a video) it says the stock DefaultDesktop.heic;
+// is (the space showing's), but for an aerial (a video) it says the stock DefaultDesktop.heic;
 // the wallpaper's settings say which aerial, and it keeps a still of
 // each. (Those aren't documented: where they can't be read, NSWorkspace's
 // answer stands.) No screen's captured: that would need permission.
@@ -16,8 +16,8 @@ static NSDictionary *choiceFor(NSString *displayUUID) {
 	NSString *index = [wallpaperDir() stringByAppendingPathComponent:@"Store/Index.plist"];
 	NSDictionary *store = [NSDictionary dictionaryWithContentsOfFile:index];
 	if (![store isKindOfClass:NSDictionary.class]) return nil;
-	// TODO: a space's own wallpaper (store[@"Spaces"]): which space is
-	// showing isn't public.
+	// TODO: a space's own aerial (store[@"Spaces"]): which space is
+	// showing isn't public. (A space's own picture is NSWorkspace's.)
 	NSDictionary *entry = nil;
 	NSDictionary *displays = store[@"Displays"];
 	if (displayUUID && [displays isKindOfClass:NSDictionary.class]) entry = displays[displayUUID];
@@ -45,6 +45,9 @@ static NSString *aerialStill(NSDictionary *choice) {
 	return [NSFileManager.defaultManager fileExistsAtPath:p] ? p : nil;
 }
 
+// What NSWorkspace says for an aerial.
+static NSString *const stockPicture = @"/System/Library/CoreServices/DefaultDesktop.heic";
+
 int zp_mac_wallpaper_path(char *buf, int n) {
 	@autoreleasepool {
 		NSScreen *screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
@@ -58,8 +61,13 @@ int zp_mac_wallpaper_path(char *buf, int n) {
 				CFRelease(u);
 			}
 		}
-		NSString *p = aerialStill(choiceFor(uuid));
-		if (!p) p = [NSWorkspace.sharedWorkspace desktopImageURLForScreen:screen].path;
+		// NSWorkspace's is the space showing's own; only for an aerial
+		// does it say the stock picture, and the settings say which.
+		NSString *p = [NSWorkspace.sharedWorkspace desktopImageURLForScreen:screen].path;
+		if (!p || [p isEqual:stockPicture]) {
+			NSString *still = aerialStill(choiceFor(uuid));
+			if (still) p = still;
+		}
 		if (!p || ![p getFileSystemRepresentation:buf maxLength:n]) return 0;
 		return 1;
 	}
@@ -108,8 +116,15 @@ void zp_mac_wallpaper_watch(void) {
 		CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), (const void *)poked, poked,
 		                                CFSTR("AppleInterfaceThemeChangedNotification"), NULL,
 		                                CFNotificationSuspensionBehaviorDeliverImmediately);
+		// Now, and again a moment later: on a switch of space the new
+		// wallpaper isn't always set yet (an unchanged one is dropped by
+		// the path and time it's known by).
 		void (^poke)(NSNotification *) = ^(NSNotification *n) {
 			zpMacWallpaperPoke();
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+			               dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+				zpMacWallpaperPoke();
+			});
 		};
 		[[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
 		                                                             object:nil
