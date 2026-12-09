@@ -15,9 +15,10 @@ import (
 	"github.com/godbus/dbus/v5/introspect"
 )
 
-// A MediaPlayer is an app's player as the desktop sees it (MPRIS): the
-// media keys, the panel's and lock screen's player controls, and
-// playerctl drive it, and they show what it's playing. The app says what
+// A MediaPlayer is an app's player as the desktop sees it (MPRIS; on a
+// Mac, its Now Playing): the media keys, the panel's and lock screen's
+// player controls, and playerctl drive it, and they show what it's
+// playing. The app says what
 // it's doing with Set, and hears what the desktop asks for through the
 // func it was made with.
 
@@ -135,11 +136,12 @@ type MediaPlayerOptions struct {
 	URISchemes, MIMETypes []string
 }
 
-// MediaPlayer is a player on the session bus.
+// MediaPlayer is a player on the session bus, or the Mac's Now Playing.
 type MediaPlayer struct {
-	conn *dbus.Conn
-	name string
-	opts MediaPlayerOptions
+	conn   *dbus.Conn
+	name   string
+	opts   MediaPlayerOptions
+	native nativePlayer // the system's own (the Mac's): no bus
 
 	mu    sync.Mutex
 	state MediaState
@@ -153,9 +155,20 @@ const (
 	propsIface  = "org.freedesktop.DBus.Properties"
 )
 
-// NewMediaPlayer puts a player on the session bus. It's stopped, with no
-// track, until Set says otherwise.
+// nativePlayer is a system's own player controls (the Mac's).
+type nativePlayer interface {
+	set(MediaState, time.Duration)
+	seeked(time.Duration)
+	close()
+}
+
+// NewMediaPlayer puts a player on the session bus (on a Mac, makes it the
+// app's Now Playing). It's stopped, with no track, until Set says
+// otherwise.
 func NewMediaPlayer(o MediaPlayerOptions) (*MediaPlayer, error) {
+	if n := newNativePlayer(o); n != nil {
+		return &MediaPlayer{opts: o, native: n}, nil
+	}
 	conn, err := dbus.SessionBusPrivate()
 	if err != nil {
 		return nil, err
@@ -228,6 +241,10 @@ func (m *MediaPlayer) BusName() string { return m.name }
 
 // Close takes the player off the bus.
 func (m *MediaPlayer) Close() error {
+	if m.native != nil {
+		m.native.close()
+		return nil
+	}
 	m.conn.ReleaseName(m.name)
 	return m.conn.Close()
 }
@@ -240,6 +257,15 @@ func (m *MediaPlayer) Set(s MediaState) {
 		return
 	}
 	m.state = s
+	if m.native != nil {
+		m.mu.Unlock()
+		var pos time.Duration
+		if m.opts.Position != nil {
+			pos = m.opts.Position()
+		}
+		m.native.set(s, pos)
+		return
+	}
 	old, now := m.props, m.properties(s)
 	m.props = now
 	m.mu.Unlock()
@@ -259,6 +285,10 @@ func (m *MediaPlayer) Set(s MediaState) {
 // Seeked tells the desktop the position jumped (a seek, or the track
 // started again), so it doesn't go on from where it was.
 func (m *MediaPlayer) Seeked(pos time.Duration) {
+	if m.native != nil {
+		m.native.seeked(pos)
+		return
+	}
 	m.conn.Emit(mprisPath, mprisPlayer+".Seeked", pos.Microseconds())
 }
 
