@@ -187,24 +187,25 @@ func dominant(px []lab, k int) lab {
 }
 
 // TintTheme is t with its surfaces (the window, raised panels, title bar
-// and borders) in bg's hue and colourfulness, each keeping its own
-// lightness: dialogs, menus and settings in a tint (a wallpaper's, as
-// Tint.Background) while reading as the look's, their text as legible.
-// The text, accent and hover overlays are t's.
+// and borders) in bg's tint (InTint): dialogs, menus and settings in a
+// tint (a wallpaper's, as Tint.Background) while reading as the look's,
+// their text as legible. The text, accent and hover overlays are t's.
 func TintTheme(t zp.Theme, bg zp.Color) zp.Theme {
-	c := toLab(bg.WithAlpha(1))
-	C, h := c.chroma(), c.hue()
+	t.Window, t.Surface, t.Titlebar, t.Border = InTint(t.Window, bg), InTint(t.Surface, bg), InTint(t.Titlebar, bg), InTint(t.Border, bg)
+	return t
+}
+
+// InTint is c in bg's hue and colourfulness, keeping its own lightness
+// (and alpha): less colourful toward white and black, which take none.
+func InTint(c, bg zp.Color) zp.Color {
+	if c.A == 0 {
+		return c
+	}
+	b := toLab(bg.WithAlpha(1))
+	C, h := b.chroma(), b.hue()
 	if C < 1e-4 {
 		C = 0
 	}
-	in := func(x zp.Color) zp.Color {
-		if x.A == 0 {
-			return x
-		}
-		L := toLab(x.WithAlpha(1)).L
-		// Less toward white and black, which take none.
-		return lch(L, C*max(0, min(1, (1-L)/0.1, L/0.1)), h).WithAlpha(x.A)
-	}
-	t.Window, t.Surface, t.Titlebar, t.Border = in(t.Window), in(t.Surface), in(t.Titlebar), in(t.Border)
-	return t
+	L := toLab(c.WithAlpha(1)).L
+	return lch(L, C*max(0, min(1, (1-L)/0.1, L/0.1)), h).WithAlpha(c.A)
 }
