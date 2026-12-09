@@ -1,0 +1,397 @@
+//go:build darwin
+
+package metal
+
+// The GL renderer's shaders (internal/gpu/gles/shaders.go) in Metal's
+// language, line for line where they can be: every primitive an instance
+// of a 4-vertex strip, signed-distance antialiasing in physical pixels,
+// premultiplied output. Unlike GL's, every texture here is top-down, so
+// there's nothing to flip.
+const shaderSource = `
+#include <metal_stdlib>
+using namespace metal;
+
+// The target's size, and its top left in window coordinates: (0, 0) for
+// the window, the layer's corner when drawing into an offscreen layer.
+struct U { float2 viewport; float2 origin; };
+
+static float4 toClip(float2 p, constant U &u) {
+	p -= u.origin;
+	return float4(p.x / u.viewport.x * 2.0 - 1.0, 1.0 - p.y / u.viewport.y * 2.0, 0.0, 1.0);
+}
+
+static float2 corner(uint vid) { return float2(float(vid & 1), float((vid >> 1) & 1)); }
+
+// Signed distance from p to a rounded box of half-size b and radius r
+// centered on the origin.
+static float sdRoundBox(float2 p, float2 b, float r) {
+	r = min(r, min(b.x, b.y));
+	float2 q = abs(p) - b + r;
+	return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+// clipAlpha is the coverage of the pixel at p by the clip (x, y, w, h)
+// rounded by r.
+static float clipAlpha(float2 p, float4 clip, float r) {
+	float2 h = clip.zw * 0.5;
+	return clamp(0.5 - sdRoundBox(p - clip.xy - h, h, r), 0.0, 1.0);
+}
+
+// GLSL's mod: toward negative infinity.
+static float modf_(float x, float y) { return x - y * floor(x / y); }
+
+// ---------------------------------------------------------------- quad --
+
+struct Quad {
+	float4 rect, radii, fill, border;
+	float4 params; // border width, clip radius, segment, fade
+	float4 clip, border2, border3;
+	float4 grad; // stops, angle, conic, fill gradient
+	float4 fill2;
+};
+
+struct QuadV {
+	float4 position [[position]];
+	float2 pos;
+	float4 rect [[flat]];
+	float4 radii [[flat]];
+	float4 fill [[flat]];
+	float4 border [[flat]];
+	float4 params [[flat]];
+	float4 clip [[flat]];
+	float4 border2 [[flat]];
+	float4 border3 [[flat]];
+	float4 grad [[flat]];
+	float4 fill2 [[flat]];
+};
+
+vertex QuadV quad_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device Quad *in [[buffer(0)]],
+                     constant U &u [[buffer(1)]]) {
+	Quad q = in[iid];
+	float2 p = q.rect.xy + corner(vid) * q.rect.zw;
+	QuadV o;
+	o.pos = p;
+	o.rect = q.rect; o.radii = q.radii; o.fill = q.fill; o.border = q.border; o.params = q.params; o.clip = q.clip;
+	o.border2 = q.border2; o.border3 = q.border3; o.grad = q.grad; o.fill2 = q.fill2;
+	o.position = toClip(p, u);
+	return o;
+}
+
+// borderAt is the border's color at p (from the centre): its one color,
+// or where p falls in its gradient.
+static float4 borderAt(QuadV v, float2 p, float2 half_) {
+	if (v.grad.x < 1.5) return v.border;
+	float t;
+	if (v.grad.z > 0.5) {
+		// Round the centre, clockwise (y down) from the angle.
+		t = fract((atan2(p.y, p.x) - v.grad.y) / 6.2831853);
+	} else {
+		float2 dir = float2(cos(v.grad.y), sin(v.grad.y));
+		float reach = abs(dir.x) * half_.x + abs(dir.y) * half_.y;
+		t = clamp(0.5 + 0.5 * dot(p, dir) / max(reach, 1.0), 0.0, 1.0);
+	}
+	if (v.grad.x < 2.5) return mix(v.border, v.border2, t);
+	return t < 0.5 ? mix(v.border, v.border2, t * 2.0) : mix(v.border2, v.border3, t * 2.0 - 1.0);
+}
+
+fragment float4 quad_fs(QuadV v [[stage_in]]) {
+	if (v.params.z > 0.5) {
+		// A line from radii.xy to radii.zw, params.x wide. Lines thinner
+		// than a pixel are drawn a pixel wide and fainter.
+		float2 a = v.radii.xy, ba = v.radii.zw - a, pa = v.pos - a;
+		float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+		float w = max(v.params.x, 1.0);
+		float d = length(pa - ba * h) - w * 0.5;
+		float cov = clamp(0.5 - d, 0.0, 1.0) * min(v.params.x, 1.0);
+		return v.fill * cov * clipAlpha(v.pos, v.clip, v.params.y);
+	}
+	float2 half_ = v.rect.zw * 0.5;
+	float2 p = v.pos - v.rect.xy - half_;
+	// Radii are top left, top right, bottom right, bottom left (y down).
+	float r = p.x < 0.0 ? (p.y < 0.0 ? v.radii.x : v.radii.w) : (p.y < 0.0 ? v.radii.y : v.radii.z);
+	float d = sdRoundBox(p, half_, r);
+	float outer = clamp(0.5 - d, 0.0, 1.0);
+	float4 fill = v.fill;
+	if (v.grad.w > 0.5) // top to bottom, fill to fill2
+		fill = mix(v.fill, v.fill2, clamp((v.pos.y - v.rect.y) / max(v.rect.w, 1.0), 0.0, 1.0));
+	float4 color = fill;
+	float bw = v.params.x;
+	if (bw > 0.0) {
+		// Offsetting the outer shape inward by bw gives the inner edge
+		// with radius r - bw, which is what CSS draws.
+		float inner = clamp(0.5 - (d + bw), 0.0, 1.0);
+		color = mix(borderAt(v, p, half_), fill, inner);
+	}
+	if (v.params.w > 0.5) {
+		// Fading out toward a side (right, left, down, up): eased and
+		// solid for the last fifth so nothing shows at the far edge, or
+		// (4 more) linear.
+		float2 t = clamp((v.pos - v.rect.xy) / max(v.rect.zw, float2(1.0)), 0.0, 1.0);
+		float f = v.params.w;
+		bool linear = f > 4.5;
+		if (linear) f -= 4.0;
+		float a = f < 1.5 ? 1.0 - t.x : f < 2.5 ? t.x : f < 3.5 ? 1.0 - t.y : t.y;
+		color *= linear ? a : smoothstep(0.0, 0.8, a);
+	}
+	return color * outer * clipAlpha(v.pos, v.clip, v.params.y);
+}
+
+// -------------------------------------------------------------- shadow --
+
+struct Shadow {
+	float4 rect, color;
+	float4 params; // radius, sigma, clip radius, ±(box radius + 1): inset +, outer -
+	float4 clip;
+	float4 box; // inset: the box it's inside
+};
+
+struct ShadowV {
+	float4 position [[position]];
+	float2 pos;
+	float4 rect [[flat]];
+	float4 color [[flat]];
+	float4 params [[flat]];
+	float4 clip [[flat]];
+	float4 box [[flat]];
+};
+
+vertex ShadowV shadow_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device Shadow *in [[buffer(0)]],
+                         constant U &u [[buffer(1)]]) {
+	Shadow s = in[iid];
+	float margin = 3.0 * s.params.y;
+	float2 p = s.rect.xy - margin + corner(vid) * (s.rect.zw + 2.0 * margin);
+	if (s.params.w > 0.5) p = s.box.xy + corner(vid) * s.box.zw; // inset: only the box
+	ShadowV o;
+	o.pos = p;
+	o.rect = s.rect; o.color = s.color; o.params = s.params; o.clip = s.clip; o.box = s.box;
+	o.position = toClip(p, u);
+	return o;
+}
+
+// The blur is Evan Wallace's closed-form approximation of a gaussian
+// convolved with a rounded rectangle: exact along x via erf, integrated
+// numerically along y.
+static float gaussian(float x, float sigma) {
+	return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
+}
+
+static float2 erf2(float2 x) {
+	float2 s = sign(x), a = abs(x);
+	x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+	x *= x;
+	return s - s / (x * x);
+}
+
+static float shadowX(float x, float y, float sigma, float r, float2 half_) {
+	float delta = min(half_.y - r - abs(y), 0.0);
+	float curved = half_.x - r + sqrt(max(0.0, r * r - delta * delta));
+	float2 integral = 0.5 + 0.5 * erf2((x + float2(-curved, curved)) * (sqrt(0.5) / sigma));
+	return integral.y - integral.x;
+}
+
+fragment float4 shadow_fs(ShadowV v [[stage_in]]) {
+	float sigma = max(v.params.y, 0.5);
+	float2 half_ = v.rect.zw * 0.5;
+	float r = min(v.params.x, min(half_.x, half_.y));
+	float2 p = v.pos - v.rect.xy - half_;
+	float low = p.y - half_.y, high = p.y + half_.y;
+	float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
+	float step_ = (end - start) / 4.0;
+	float y = start + step_ * 0.5;
+	float s = 0.0;
+	for (int i = 0; i < 4; i++) {
+		s += shadowX(p.x, p.y - y, sigma, r, half_) * gaussian(y, sigma) * step_;
+		y += step_;
+	}
+	if (abs(v.params.w) > 0.5) {
+		float2 bh = v.box.zw * 0.5;
+		float bd = sdRoundBox(v.pos - v.box.xy - bh, bh, min(abs(v.params.w) - 1.0, min(bh.x, bh.y)));
+		float inBox = clamp(0.5 - bd, 0.0, 1.0);
+		// Inset: the box where the hole (rect, blurred) isn't; outer:
+		// only outside the box.
+		s = v.params.w > 0.0 ? (1.0 - s) * inBox : s * (1.0 - inBox);
+	}
+	return v.color * s * clipAlpha(v.pos, v.clip, v.params.z);
+}
+
+// --------------------------------------------------------------- glyph --
+
+struct Glyph {
+	float4 rect, uv, color, clip;
+	float4 params; // clip radius, colored
+};
+
+struct GlyphV {
+	float4 position [[position]];
+	float2 pos;
+	float2 uv;
+	float4 color [[flat]];
+	float4 clip [[flat]];
+	float4 params [[flat]];
+	float4 cell [[flat]];
+};
+
+vertex GlyphV glyph_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device Glyph *in [[buffer(0)]],
+                       constant U &u [[buffer(1)]]) {
+	Glyph g = in[iid];
+	float2 c = corner(vid);
+	float2 p = g.rect.xy + c * g.rect.zw;
+	GlyphV o;
+	o.pos = p;
+	o.uv = g.uv.xy + c * g.uv.zw;
+	o.cell = float4(g.uv.xy, g.uv.xy + g.uv.zw - 1.0);
+	o.color = g.color; o.clip = g.clip; o.params = g.params;
+	o.position = toClip(p, u);
+	return o;
+}
+
+// texel reads the glyph's own atlas cell, clamped so neighbours don't
+// bleed in.
+static float4 texel(texture2d<float> atlas, float4 cell, float2 t) {
+	return atlas.read(uint2(clamp(t, cell.xy, cell.zw)));
+}
+
+// sampleGlyph filters bilinearly. Glyphs are normally placed on whole
+// pixels, where each fragment centre is a texel centre and this is that
+// texel exactly; scaled glyphs (a transform mid-transition) come out
+// smooth.
+static float4 sampleGlyph(texture2d<float> atlas, float4 cell, float2 uv) {
+	float2 t = uv - 0.5;
+	float2 f = fract(t), i = floor(t);
+	if (all(abs(f) < float2(1e-3)) || all(f > float2(1.0 - 1e-3))) {
+		return texel(atlas, cell, floor(uv)); // on a texel centre: skip the filtering
+	}
+	return mix(mix(texel(atlas, cell, i), texel(atlas, cell, i + float2(1, 0)), f.x),
+	           mix(texel(atlas, cell, i + float2(0, 1)), texel(atlas, cell, i + float2(1, 1)), f.x), f.y);
+}
+
+// Blending coverage in sRGB space (as the framebuffer does) makes light
+// text on dark backgrounds look thin and grey; raising coverage to a
+// power below 1 for light text counters that (see the GL shader).
+constant float lightTextGamma = 0.6;
+
+// channel: -1 grayscale glyphs, one pass using A; 0-2 one pass per color
+// channel for subpixel glyphs (writes masked to it); 3 the alpha's pass.
+fragment float4 glyph_fs(GlyphV v [[stage_in]], texture2d<float> atlas [[texture(0)]], constant int &channel [[buffer(0)]]) {
+	float clip = clipAlpha(v.pos, v.clip, v.params.x);
+	if (v.params.y > 0.5) {
+		// A colour glyph: premultiplied colour of its own, faded by the
+		// opacity (color is white × opacity).
+		return sampleGlyph(atlas, v.cell, v.uv) * v.color.a * clip;
+	}
+	float4 cov4 = sampleGlyph(atlas, v.cell, v.uv);
+	float3 straight = v.color.rgb / max(v.color.a, 1e-4);
+	float luma = dot(straight, float3(0.2126, 0.7152, 0.0722));
+	cov4 = pow(cov4, float4(mix(1.0, lightTextGamma, luma)));
+	float cov = channel < 0 || channel == 3 ? cov4.a : cov4[channel];
+	return v.color * cov * clip;
+}
+
+// --------------------------------------------------------------- image --
+
+// image draws a texture (an upload, a layer, a blurred backdrop) masked
+// by a rounded rectangle and the clip. Textures may be smaller than the
+// region they cover (downsampled blurs): params.zw is their used size.
+struct Img {
+	float4 rect; // where to draw
+	float4 radii;
+	float4 clip;
+	float4 params; // opacity, clip radius, used w, used h
+	float4 src;    // the window region the texture holds
+};
+
+struct ImgV {
+	float4 position [[position]];
+	float2 pos;
+	float2 win;
+	float4 rect [[flat]];
+	float4 radii [[flat]];
+	float4 clip [[flat]];
+	float4 params [[flat]];
+	float4 src [[flat]];
+};
+
+// Xf maps where it's drawn to the window: rows (a, c, e), (b, d, f).
+struct Xf { float4 x; float4 y; };
+
+vertex ImgV image_vs(uint vid [[vertex_id]], constant Img *in [[buffer(0)]], constant U &u [[buffer(1)]],
+                     constant Xf &xf [[buffer(2)]]) {
+	Img m = in[0];
+	float2 p = m.rect.xy + corner(vid) * m.rect.zw;
+	ImgV o;
+	o.pos = p;
+	o.win = float2(dot(xf.x.xyz, float3(p, 1.0)), dot(xf.y.xyz, float3(p, 1.0)));
+	o.rect = m.rect; o.radii = m.radii; o.clip = m.clip; o.params = m.params; o.src = m.src;
+	o.position = toClip(o.win, u);
+	return o;
+}
+
+struct ImgU {
+	float2 texSize;
+	float2 texOrigin; // where the used region starts, in texels
+	float2 color;     // saturation, brightness (1, 1: as it is)
+	float2 repeat;    // repeat the source rectangle across x, y
+};
+
+fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]], constant ImgU &u [[buffer(0)]]) {
+	constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+	float2 local = v.pos - v.src.xy;
+	// The unrepeated coordinate's derivatives pick the mipmap level, so
+	// there's no seam where a repeat wraps.
+	float2 scale = v.params.zw / v.src.zw / u.texSize;
+	float2 gx = dfdx(local) * scale, gy = dfdy(local) * scale;
+	if (u.repeat.x > 0.5) local.x = modf_(local.x, v.src.z);
+	if (u.repeat.y > 0.5) local.y = modf_(local.y, v.src.w);
+	float2 t = local * v.params.zw / v.src.zw + u.texOrigin;
+	float4 c = img.sample(s, t / u.texSize, gradient2d(gx, gy));
+	if (any(u.color != float2(1.0))) {
+		// Linear in the color, so it works on premultiplied pixels.
+		float luma = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
+		c.rgb = min(mix(float3(luma), c.rgb, u.color.x) * u.color.y, float3(c.a));
+		c.rgb = max(c.rgb, float3(0.0));
+	}
+	float2 half_ = v.rect.zw * 0.5;
+	float2 p = v.pos - v.rect.xy - half_;
+	float r = p.x < 0.0 ? (p.y < 0.0 ? v.radii.x : v.radii.w) : (p.y < 0.0 ? v.radii.y : v.radii.z);
+	float mask = clamp(0.5 - sdRoundBox(p, half_, r), 0.0, 1.0);
+	return c * v.params.x * mask * clipAlpha(v.win, v.clip, v.params.y);
+}
+
+// ------------------------------------------------------- blur and copy --
+
+struct FullV { float4 position [[position]]; };
+
+vertex FullV full_vs(uint vid [[vertex_id]]) {
+	FullV o;
+	o.position = float4(corner(vid) * 2.0 - 1.0, 0.0, 1.0);
+	return o;
+}
+
+// blur is one direction of a separable Gaussian over the used part
+// (0..max) of a texture, drawn into another of the same size.
+struct BlurU { int2 dir; int2 maxp; float sigma; };
+
+fragment float4 blur_fs(FullV v [[stage_in]], texture2d<float> img [[texture(0)]], constant BlurU &u [[buffer(0)]]) {
+	int2 p = int2(v.position.xy);
+	int n = int(ceil(3.0 * u.sigma));
+	float k = -0.5 / (u.sigma * u.sigma);
+	float4 sum = float4(0.0);
+	float wsum = 0.0;
+	for (int i = -n; i <= n; i++) {
+		float w = exp(float(i * i) * k);
+		sum += w * img.read(uint2(clamp(p + u.dir * i, int2(0), u.maxp)));
+		wsum += w;
+	}
+	return sum / wsum;
+}
+
+// copy is a blit: the source rectangle (src: x, y, w, h) scaled to the
+// target's (dst: w, h, then the source texture's w, h), filtered.
+struct CopyU { float4 src; float4 dst; };
+
+fragment float4 copy_fs(FullV v [[stage_in]], texture2d<float> img [[texture(0)]], constant CopyU &u [[buffer(0)]]) {
+	constexpr sampler s(filter::linear, address::clamp_to_edge);
+	float2 p = u.src.xy + v.position.xy / u.dst.xy * u.src.zw;
+	return img.sample(s, p / u.dst.zw);
+}
+`

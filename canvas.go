@@ -217,7 +217,8 @@ type GLTarget struct {
 // restores what it uses), and it must draw only through the framebuffer
 // and viewport it is given, with premultiplied alpha, which is what the
 // rest of the frame blends with. Rounded clips clip it to their bounding
-// rectangle.
+// rectangle. Where the window's drawn with Metal (macOS, unless
+// ZP_RENDERER=gl), there's no GL context: draw isn't called.
 func (p *Painter) Custom(x, y, w, h float32, draw func(GLTarget)) {
 	sc := p.sc
 	p.l.AddCustom(p.rect(x, y, w, h), func(t render.CustomTarget) {

@@ -1,4 +1,4 @@
-// cp.h: a small C shim over AppKit and NSOpenGLContext, for zeropoint's
+// cp.h: a small C shim over AppKit and NSOpenGLContext (or Metal's layers), for zeropoint's
 // Cocoa backend.
 //
 // AppKit calls back into the shim's views and delegates while Go is in
@@ -135,5 +135,10 @@ void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n);
 // Popups: placed (their geometry's top left, globally) by the caller.
 cp_window *cp_popup_create(cp_window *parent, uintptr_t id);
 void cp_popup_place(cp_window *w, int gx, int gy);
+
+// cp_metal: windows draw with Metal (cp_window_layer), not GL.
+int cp_metal(void);
+// cp_window_layer is w's CAMetalLayer (NULL drawing with GL).
+void *cp_window_layer(cp_window *w);
 
 #endif

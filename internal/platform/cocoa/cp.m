@@ -5,6 +5,8 @@
 #endif
 #import <Cocoa/Cocoa.h>
 #import <OpenGL/gl3.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 #include <stdlib.h>
 #include <string.h>
 #include "cp.h"
@@ -187,6 +189,11 @@ static NSMenu *app_bar; // the menu bar of windows without one: the app menu
 // contexts don't share) in one.
 static NSOpenGLContext *gl;
 static id gl_view;
+// use_metal: windows draw with Metal, into their views' CAMetalLayers,
+// not with the GL context (ZP_RENDERER=gl, or no Metal device: GL).
+static int use_metal;
+
+int cp_metal(void) { return use_metal; }
 
 // primary_h is the primary screen's height: Cocoa's screen coordinates
 // grow upward from its bottom; zeropoint's grow downward from its top.
@@ -255,6 +262,22 @@ static int dismiss_popups(NSWindow *win) {
 @implementation CPView
 
 - (BOOL)isFlipped { return YES; }
+- (CALayer *)makeBackingLayer {
+	if (!use_metal) return [super makeBackingLayer];
+	CAMetalLayer *l = [CAMetalLayer layer];
+	l.pixelFormat = MTLPixelFormatBGRA8Unorm;
+	l.framebufferOnly = NO;
+	l.maximumDrawableCount = 2;
+	// The colors zeropoint draws are sRGB's: matched to the display.
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	l.colorspace = cs;
+	CGColorSpaceRelease(cs);
+	l.opaque = w == NULL || (w->parent == NULL && !w->glass);
+	l.needsDisplayOnBoundsChange = NO;
+	return l;
+}
+- (BOOL)wantsUpdateLayer { return use_metal; }
+- (void)updateLayer {} // drawn by the renderer, not AppKit
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (BOOL)isOpaque { return w->parent == NULL && !w->glass; }
@@ -821,6 +844,12 @@ int cp_open(char *err, int errlen) {
 			snprintf(err, errlen, "AppKit must run on the main thread");
 			return 0;
 		}
+		const char *want = getenv("ZP_RENDERER");
+		if (!want || strcmp(want, "gl") != 0) {
+			id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+			use_metal = dev != nil;
+			[dev release];
+		}
 		NSOpenGLPixelFormatAttribute attrs[] = {
 			NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core,
 			NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
@@ -831,9 +860,9 @@ int cp_open(char *err, int errlen) {
 			snprintf(err, errlen, "no OpenGL 4.1 core pixel format");
 			return 0;
 		}
-		gl = [[NSOpenGLContext alloc] initWithFormat:pf shareContext:nil];
+		gl = use_metal ? nil : [[NSOpenGLContext alloc] initWithFormat:pf shareContext:nil];
 		[pf release];
-		if (!gl) {
+		if (!gl && !use_metal) {
 			snprintf(err, errlen, "no OpenGL context");
 			return 0;
 		}
@@ -923,7 +952,12 @@ static cp_window *new_window(uintptr_t id, NSRect r, NSWindowStyleMask style, cp
 	w->win.tabbingMode = NSWindowTabbingModeDisallowed;
 	CPView *v = [[CPView alloc] initWithFrame:NSMakeRect(0, 0, r.size.width, r.size.height)];
 	v->w = w;
-	v.wantsBestResolutionOpenGLSurface = YES;
+	if (use_metal) {
+		v.wantsLayer = YES;
+		v.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+	} else {
+		v.wantsBestResolutionOpenGLSurface = YES;
+	}
 	w->view = v;
 	w->win.contentView = v;
 	if (!parent) [v registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeString ]];
@@ -1195,6 +1229,18 @@ int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h
 		w->shown = 1;
 		[w->win makeKeyAndOrderFront:nil];
 	}
+	if (use_metal) {
+		CAMetalLayer *l = (CAMetalLayer *)((NSView *)w->view).layer;
+		CGFloat scale = surf_w > 0 ? (CGFloat)buf_w / surf_w : 1;
+		if (l.contentsScale != scale) l.contentsScale = scale;
+		BOOL opaque = w->parent == NULL && !w->glass;
+		if (l.opaque != opaque) l.opaque = opaque;
+		// Only the window waits for the display (as GL's swap interval).
+		l.displaySyncEnabled = w->parent == NULL;
+		// A live resize's frames show with the window's new size.
+		l.presentsWithTransaction = w->win.inLiveResize;
+		return 1;
+	}
 	if (gl_view != w->view) {
 		gl.view = w->view;
 		gl_view = w->view;
@@ -1213,8 +1259,10 @@ int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h
 	return 1;
 }
 
+void *cp_window_layer(cp_window *w) { return use_metal ? (void *)((NSView *)w->view).layer : NULL; }
+
 void cp_window_present(cp_window *w) {
-	[gl flushBuffer];
+	if (!use_metal) [gl flushBuffer];
 	if (!w->parent) push(CP_EV_FRAME, w->id);
 }
 

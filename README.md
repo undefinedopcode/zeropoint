@@ -39,9 +39,10 @@ Building needs the development files for libwayland-client, wayland-egl, EGL,
 GLESv2 and xkbcommon. The first run indexes system fonts, which takes a few
 seconds; later runs use a cache.
 
-On macOS (12 or later) zeropoint uses AppKit and OpenGL, and needs nothing but
+On macOS (12 or later) zeropoint uses AppKit and Metal, and needs nothing but
 the Xcode command line tools (and Zig, for terminals): it links only the
-system's frameworks. There `scripts/build.sh` also writes
+system's frameworks. Where there's no Metal device (a VM without a GPU), or
+with `ZP_RENDERER=gl`, it draws with OpenGL instead. There `scripts/build.sh` also writes
 `bin/Zeropoint Demo.app`. To bundle your own app:
 
 ```sh

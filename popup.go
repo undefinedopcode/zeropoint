@@ -193,7 +193,10 @@ func (w *Window) renderPopups(scale float32, intScale int) error {
 		if err := ps.native.Prepare(f); err != nil {
 			return err
 		}
-		a.renderer.Draw(&ps.list, &a.text.Atlas, f.BufferW, f.BufferH)
+		if err := a.draw(ps.native, &ps.list, f.BufferW, f.BufferH); err != nil {
+			return err
+		}
+		a.present()
 		if err := ps.native.Present(); err != nil {
 			return err
 		}

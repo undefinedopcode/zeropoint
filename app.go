@@ -40,7 +40,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 )
@@ -54,7 +53,7 @@ type App struct {
 	disp     platform.Display
 	sys      system // disp, or a fake in tests
 	text     *text.System
-	renderer *gles.Renderer
+	renderer gpuRenderer
 
 	mu        sync.Mutex
 	posted    []func()

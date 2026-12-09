@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/undefinedopcode/zeropoint/internal/gpu/gles"
 	"github.com/undefinedopcode/zeropoint/internal/layout"
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -767,18 +766,15 @@ func (w *Window) render() error {
 	if err := w.native.Prepare(f); err != nil {
 		return err
 	}
-	if a.renderer == nil {
-		var err error
-		if a.renderer, err = gles.New(); err != nil {
-			return err
-		}
+	if err := a.draw(w.native, &w.list, f.BufferW, f.BufferH); err != nil {
+		return err
 	}
-	a.renderer.Draw(&w.list, &a.text.Atlas, f.BufferW, f.BufferH)
 	if frameTiming {
 		a.renderer.Finish()
 		w.timing.add(time.Since(t0))
 	}
 	w.capture(f.BufferW, f.BufferH, scaleOf(f), a.renderer.ReadPixels)
+	a.present()
 	if err := w.native.Present(); err != nil {
 		return err
 	}

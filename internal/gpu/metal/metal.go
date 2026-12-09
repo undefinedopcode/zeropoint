@@ -1,0 +1,599 @@
+//go:build darwin
+
+// Package metal draws render.Lists with Metal, into a CAMetalLayer: the
+// GL renderer's (internal/gpu/gles) drawing, batch for batch, with
+// Metal's encoders in place of GL's framebuffers. Its frames are
+// presented by the renderer (Present), not the platform.
+//
+// One frame is in flight at a time: Draw waits for the last one's GPU
+// work first, so textures it uploads to can't change under it.
+package metal
+
+/*
+#cgo CFLAGS: -x objective-c -fno-objc-arc
+#cgo LDFLAGS: -framework Metal -framework QuartzCore -framework Foundation
+#include <stdlib.h>
+#include "mr.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"math"
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/internal/render"
+)
+
+// Instances' sizes, in vec4s (as gles's).
+const (
+	quadStride   = 10
+	shadowStride = 5
+	glyphStride  = 5
+)
+
+// Renderer draws render.Lists into a CAMetalLayer (SetSurface).
+type Renderer struct {
+	r       *C.mr
+	layer   unsafe.Pointer
+	drawing bool // a frame's begun (Draw got a drawable)
+	inst    []float32
+	targets []*rtarget
+	kept    map[uint64]keptTex
+	frame   int
+	atlas   unsafe.Pointer
+	atlasW  int
+	atlasH  int
+	images  map[uint64]*imageTex
+	white   unsafe.Pointer // 1 x 1 opaque white: what punches draw
+	img     [20]float32
+}
+
+// New compiles the shaders for the system's Metal device.
+func New() (*Renderer, error) {
+	src := C.CString(shaderSource)
+	defer C.free(unsafe.Pointer(src))
+	const n = 4096
+	msg := (*C.char)(C.calloc(n, 1))
+	defer C.free(unsafe.Pointer(msg))
+	r := C.mr_new(src, msg, n)
+	if r == nil {
+		return nil, errors.New(C.GoString(msg))
+	}
+	return &Renderer{r: r}, nil
+}
+
+// SetSurface is the CAMetalLayer the next Draw draws into.
+func (r *Renderer) SetSurface(layer unsafe.Pointer) { r.layer = layer }
+
+// newLayer is a CAMetalLayer of its own, on no view: for drawing
+// offscreen (tests).
+func newLayer() unsafe.Pointer { return C.mr_layer() }
+
+// imageTex is an ImageSource's texture.
+type imageTex struct {
+	tex     unsafe.Pointer
+	w, h    int
+	version uint64
+	last    int
+	live    bool // no mipmaps: a partial upload leaves nothing stale
+}
+
+// imageKeep is how many frames an image's texture outlives its last use.
+const imageKeep = 120
+
+// rtarget is a pooled offscreen texture.
+type rtarget struct {
+	tex    unsafe.Pointer
+	w, h   int // texture size (a bucket: drawing uses its top left)
+	busy   bool
+	kept   bool
+	last   int
+	uw, uh int // a blur's used size
+}
+
+// keptTex is a layer's texture kept between frames, and the area it
+// covered.
+type keptTex struct {
+	rt   *rtarget
+	rect render.Rect
+}
+
+// target is where batches are drawn: the window (rt nil) or a layer.
+type target struct {
+	rt     *rtarget
+	w, h   int
+	ox, oy float32
+	skip   bool
+	xf     bool
+}
+
+func (t target) tex() unsafe.Pointer {
+	if t.rt == nil {
+		return nil
+	}
+	return t.rt.tex
+}
+
+func (r *Renderer) bind(t target, clear bool) {
+	C.mr_bind(r.r, t.tex(), C.int(t.w), C.int(t.h), cbool(clear))
+}
+
+func cbool(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// get returns a free target at least w x h, its size rounded up to a
+// bucket so layers whose bounds change during an animation reuse one.
+func (r *Renderer) get(w, h int) *rtarget {
+	const bucket = 128
+	bw, bh := (w+bucket-1)/bucket*bucket, (h+bucket-1)/bucket*bucket
+	for _, t := range r.targets {
+		if !t.busy && !t.kept && t.w == bw && t.h == bh {
+			t.busy, t.last = true, r.frame
+			return t
+		}
+	}
+	tex := C.mr_target(r.r, C.int(bw), C.int(bh))
+	if tex == nil {
+		return nil
+	}
+	t := &rtarget{tex: tex, w: bw, h: bh, busy: true, last: r.frame}
+	r.targets = append(r.targets, t)
+	return t
+}
+
+func (r *Renderer) keep(id uint64, t *rtarget, rect render.Rect) {
+	if r.kept == nil {
+		r.kept = map[uint64]keptTex{}
+	}
+	if old, ok := r.kept[id]; ok && old.rt != t {
+		old.rt.kept = false
+	}
+	t.kept, t.busy = true, false
+	r.kept[id] = keptTex{t, rect}
+}
+
+func (r *Renderer) drop(ids []uint64) {
+	for _, id := range ids {
+		if k, ok := r.kept[id]; ok {
+			k.rt.kept = false
+			delete(r.kept, id)
+		}
+	}
+}
+
+// trim frees targets unused for a while.
+func (r *Renderer) trim() {
+	keep := r.targets[:0]
+	for _, t := range r.targets {
+		t.busy = false
+		if t.kept {
+			t.last = r.frame
+			keep = append(keep, t)
+			continue
+		}
+		if r.frame-t.last > 120 {
+			C.mr_release(t.tex)
+			continue
+		}
+		keep = append(keep, t)
+	}
+	clear(r.targets[len(keep):])
+	r.targets = keep
+}
+
+func (r *Renderer) dropImages() {
+	for id, t := range r.images {
+		if r.frame-t.last > imageKeep {
+			C.mr_release(t.tex)
+			delete(r.images, id)
+		}
+	}
+}
+
+func (r *Renderer) syncAtlas(a *render.Atlas) {
+	if a == nil || len(a.Pix) == 0 {
+		return
+	}
+	if r.atlas == nil || r.atlasW != a.W || r.atlasH != a.H {
+		if r.atlas != nil {
+			C.mr_release(r.atlas)
+		}
+		r.atlas = C.mr_texture(r.r, C.int(a.W), C.int(a.H), 0)
+		r.atlasW, r.atlasH = a.W, a.H
+		a.Dirty = render.Rect{W: float32(a.W), H: float32(a.H)}
+		C.mr_set_atlas(r.r, r.atlas)
+	}
+	if !a.Dirty.Empty() {
+		d := a.Dirty
+		C.mr_replace(r.atlas, C.int(a.W), (*C.uchar)(unsafe.Pointer(&a.Pix[0])), C.int(d.X), C.int(d.Y), C.int(d.W), C.int(d.H))
+		a.Dirty = render.Rect{}
+	}
+}
+
+// image draws tex (tw x th), its used region from (tox, toy), with the
+// instance in r.img, by pipeline pipe (blended normally, as a mask, or
+// punching).
+func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, tox, toy, sat, bright float32, rx, ry bool, xf *[6]float32) {
+	var x *C.float
+	if xf != nil {
+		x = (*C.float)(unsafe.Pointer(&xf[0]))
+	}
+	C.mr_image(r.r, pipe, tex, C.int(tw), C.int(th), C.float(tox), C.float(toy), C.float(sat), C.float(bright), cbool(rx), cbool(ry),
+		x, (*C.float)(unsafe.Pointer(&r.img[0])), C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy))
+}
+
+// drawSource draws im from its source's texture, uploading it first if
+// it's new or changed.
+func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
+	src := im.Src
+	if len(src.Pix) < src.W*src.H*4 || src.W <= 0 || src.H <= 0 {
+		return
+	}
+	if r.images == nil {
+		r.images = map[uint64]*imageTex{}
+	}
+	t := r.images[src.ID]
+	if t == nil || t.version != src.Version || t.w != src.W || t.h != src.H {
+		if t == nil {
+			t = &imageTex{}
+			r.images[src.ID] = t
+		}
+		pix := (*C.uchar)(unsafe.Pointer(&src.Pix[0]))
+		switch {
+		case t.tex != nil && t.live && src.Live && src.Dirty != nil && t.version+1 == src.Version && t.w == src.W && t.h == src.H:
+			for _, d := range src.Dirty { // just what changed
+				x0, y0 := max(0, int(d.X)), max(0, int(d.Y))
+				x1, y1 := min(src.W, int(d.X+d.W)), min(src.H, int(d.Y+d.H))
+				if x1 > x0 && y1 > y0 {
+					C.mr_replace(t.tex, C.int(src.W), pix, C.int(x0), C.int(y0), C.int(x1-x0), C.int(y1-y0))
+				}
+			}
+		default:
+			if t.tex == nil || t.w != src.W || t.h != src.H || t.live != src.Live {
+				if t.tex != nil {
+					C.mr_release(t.tex)
+				}
+				t.tex = C.mr_texture(r.r, C.int(src.W), C.int(src.H), cbool(!src.Live))
+			}
+			C.mr_replace(t.tex, C.int(src.W), pix, 0, 0, C.int(src.W), C.int(src.H))
+			if !src.Live {
+				C.mr_mipmaps(r.r, t.tex)
+			}
+		}
+		t.w, t.h, t.version, t.live = src.W, src.H, src.Version, src.Live
+	}
+	t.last = r.frame
+	sr := im.SrcRect
+	if sr.Empty() {
+		sr = render.Rect{W: float32(src.W), H: float32(src.H)}
+	}
+	dst, clip := im.Rect, im.Clip
+	at := dst
+	tiled := !im.Tile.Empty()
+	if tiled {
+		at = im.Tile
+	}
+	r.img = [20]float32{
+		dst.X, dst.Y, dst.W, dst.H,
+		im.Radii[0], im.Radii[1], im.Radii[2], im.Radii[3],
+		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
+		im.Opacity, clip.Radius, sr.W, sr.H,
+		at.X, at.Y, at.W, at.H,
+	}
+	r.image(cur, pipe, t.tex, t.w, t.h, sr.X, sr.Y, 1, 1, tiled && im.RepeatX, tiled && im.RepeatY, nil)
+}
+
+// drawImage draws target t, which holds the window region src (scaled
+// to used), into dst masked by radii and clip; through a color matrix
+// (saturation, brightness) and an affine transform (nil: none).
+func (r *Renderer) drawImage(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, dst, src render.Rect, used [2]float32,
+	radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[6]float32) {
+	r.img = [20]float32{
+		dst.X, dst.Y, dst.W, dst.H,
+		radii[0], radii[1], radii[2], radii[3],
+		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
+		opacity, clip.Radius, used[0], used[1],
+		src.X, src.Y, src.W, src.H,
+	}
+	r.image(cur, pipe, tex, tw, th, 0, 0, sat, bright, false, false, xf)
+}
+
+// blurred blurs w x h of t (scaled down by ds) into a pooled target,
+// whose used size it sets; nil if it can't.
+func (r *Renderer) blurred(src unsafe.Pointer, sx, sy, sw, sh int, sigma float32, ds int) *rtarget {
+	dw, dh := (sw+ds-1)/ds, (sh+ds-1)/ds
+	a, c := r.get(dw, dh), r.get(dw, dh)
+	if a == nil || c == nil {
+		if a != nil {
+			a.busy = false
+		}
+		if c != nil {
+			c.busy = false
+		}
+		return nil
+	}
+	C.mr_copy(r.r, src, C.int(sx), C.int(sy), C.int(sw), C.int(sh), a.tex, C.int(dw), C.int(dh))
+	s := C.float(sigma / float32(ds))
+	C.mr_blur(r.r, a.tex, c.tex, C.int(dw), C.int(dh), 1, 0, s)
+	C.mr_blur(r.r, c.tex, a.tex, C.int(dw), C.int(dh), 0, 1, s)
+	c.busy = false
+	a.uw, a.uh = dw, dh
+	return a
+}
+
+// downsample is how much a blur of sigma shrinks what it blurs first: the
+// result is smooth anyway, and it keeps the kernel short.
+func downsample(sigma float32) int {
+	ds := 1
+	for sigma/float32(ds) > 6 && ds < 8 {
+		ds *= 2
+	}
+	return ds
+}
+
+// backdrop blurs what cur holds under b and draws it back, masked.
+func (r *Renderer) backdrop(cur target, b render.Backdrop) {
+	if b.Sigma <= 0 || b.Opacity <= 0 {
+		return
+	}
+	e := float32(math.Ceil(float64(3 * b.Sigma)))
+	x0 := max(float32(math.Floor(float64(b.Rect.X-e))), cur.ox)
+	y0 := max(float32(math.Floor(float64(b.Rect.Y-e))), cur.oy)
+	x1 := min(float32(math.Ceil(float64(b.Rect.X+b.Rect.W+e))), cur.ox+float32(cur.w))
+	y1 := min(float32(math.Ceil(float64(b.Rect.Y+b.Rect.H+e))), cur.oy+float32(cur.h))
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	region := render.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	a := r.blurred(cur.tex(), int(region.X-cur.ox), int(region.Y-cur.oy), int(region.W), int(region.H), b.Sigma, downsample(b.Sigma))
+	if a == nil {
+		return
+	}
+	defer func() { a.busy = false }()
+	r.bind(cur, false)
+	r.drawImage(cur, C.MR_IMAGE, a.tex, a.w, a.h, b.Rect, region, [2]float32{float32(a.uw), float32(a.uh)}, b.Radii, b.Clip, b.Opacity, 1, 1, nil)
+}
+
+// punch clears b's rounded rectangle in the target being drawn into and
+// those under it on the stack, so what's behind the window shows through
+// all of them; a layer composited through a transform stops it.
+func (r *Renderer) punch(stack []target, b render.Backdrop) {
+	if r.white == nil {
+		r.white = C.mr_texture(r.r, 1, 1, 0)
+		px := [4]C.uchar{255, 255, 255, 255}
+		C.mr_replace(r.white, 1, &px[0], 0, 0, 1, 1)
+	}
+	for i := len(stack) - 1; i >= 0; i-- {
+		t := stack[i]
+		if t.skip {
+			break
+		}
+		r.bind(t, false)
+		r.drawImage(t, C.MR_IMAGE_PUNCH, r.white, 1, 1, b.Rect, b.Rect, [2]float32{1, 1}, b.Radii, b.Clip, 1, 1, 1, nil)
+		if t.xf {
+			break
+		}
+	}
+	r.bind(stack[len(stack)-1], false)
+}
+
+// Finish waits for the GPU to finish drawing (for timing frames).
+func (r *Renderer) Finish() {
+	if r.drawing {
+		C.mr_finish(r.r)
+	}
+}
+
+// Present shows the frame Draw drew.
+func (r *Renderer) Present() {
+	if r.drawing {
+		C.mr_present(r.r)
+		r.drawing = false
+	}
+}
+
+// Draw clears the w x h surface to transparent and draws l.
+func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
+	r.frame++
+	defer r.trim()
+	defer r.dropImages()
+	defer r.drop(l.Drop)
+	r.drawing = C.mr_begin(r.r, r.layer, C.int(w), C.int(h)) != 0
+	if !r.drawing {
+		return
+	}
+	r.syncAtlas(atlas)
+	l.Merge()
+
+	q := r.inst[:0] // quads, then shadows, then glyphs
+	for _, p := range l.Quads {
+		f, b := p.Fill.Premul(p.Opacity), p.Border.Premul(p.Opacity)
+		q = append(q, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
+		q = append(q, p.Radii[0], p.Radii[1], p.Radii[2], p.Radii[3])
+		q = append(q, f[:]...)
+		q = append(q, b[:]...)
+		seg := float32(0)
+		if p.Segment {
+			seg = 1
+		}
+		q = append(q, p.BorderWidth, p.Clip.Radius, seg, float32(p.Fade))
+		q = append(q, p.Clip.Rect.X, p.Clip.Rect.Y, p.Clip.Rect.W, p.Clip.Rect.H)
+		b2, b3 := p.Border2.Premul(p.Opacity), p.Border3.Premul(p.Opacity)
+		q = append(q, b2[:]...)
+		q = append(q, b3[:]...)
+		conic, fillGrad := float32(0), float32(0)
+		if p.BorderConic {
+			conic = 1
+		}
+		if p.FillGrad {
+			fillGrad = 1
+		}
+		f2 := p.Fill2.Premul(p.Opacity)
+		q = append(q, float32(p.BorderStops), p.BorderAngle, conic, fillGrad)
+		q = append(q, f2[:]...)
+	}
+	shadows := len(q) * 4
+	for _, p := range l.Shadows {
+		c := p.Color.Premul(p.Opacity)
+		q = append(q, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
+		q = append(q, c[:]...)
+		inset := float32(0) // the box's radius plus one: inside it if inset, else outside
+		switch {
+		case p.Inset:
+			inset = p.BoxRadius + 1
+		case !p.Box.Empty():
+			inset = -(p.BoxRadius + 1)
+		}
+		q = append(q, p.Radius, p.Sigma, p.Clip.Radius, inset)
+		q = append(q, p.Clip.Rect.X, p.Clip.Rect.Y, p.Clip.Rect.W, p.Clip.Rect.H)
+		q = append(q, p.Box.X, p.Box.Y, p.Box.W, p.Box.H)
+	}
+	glyphs := len(q) * 4
+	for _, p := range l.Glyphs {
+		c := p.Color.Premul(p.Opacity)
+		q = append(q, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
+		q = append(q, p.UV[:]...)
+		q = append(q, c[:]...)
+		q = append(q, p.Clip.Rect.X, p.Clip.Rect.Y, p.Clip.Rect.W, p.Clip.Rect.H)
+		colored := float32(0)
+		if p.Colored {
+			colored = 1
+		}
+		q = append(q, p.Clip.Radius, colored, 0, 0)
+	}
+	r.inst = q
+	if len(q) > 0 {
+		C.mr_upload(r.r, unsafe.Pointer(&q[0]), C.long(len(q)*4))
+	}
+
+	subpixel := atlas != nil && atlas.Subpixel
+	stack := []target{{w: w, h: h}}
+	for _, b := range l.Batches {
+		cur := stack[len(stack)-1]
+		switch b.Kind {
+		case render.KindLayerBegin:
+			ly := l.Layers[b.Start]
+			lw, lh := int(ly.Rect.W), int(ly.Rect.H)
+			var t *rtarget
+			if !cur.skip && lw > 0 && lh > 0 && ly.Opacity > 0 {
+				t = r.get(lw, lh)
+			}
+			if t == nil {
+				stack = append(stack, target{skip: true})
+				continue
+			}
+			nt := target{rt: t, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, xf: ly.Transform != [6]float32{}}
+			r.bind(nt, true)
+			stack = append(stack, nt)
+			continue
+		case render.KindLayerEnd:
+			stack = stack[:len(stack)-1]
+			if cur.skip {
+				continue
+			}
+			parent := stack[len(stack)-1]
+			ly := l.Layers[b.Start]
+			if len(ly.Mask) > 0 {
+				r.bind(cur, false)
+				for _, m := range ly.Mask {
+					r.drawSource(cur, m, C.MR_IMAGE_MASK)
+				}
+			}
+			src, used := cur.rt, [2]float32{ly.Rect.W, ly.Rect.H}
+			var tmp *rtarget
+			if ly.Blur > 0 {
+				if tmp = r.blurred(cur.tex(), 0, 0, cur.w, cur.h, ly.Blur, downsample(ly.Blur)); tmp != nil {
+					src = tmp
+					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
+				}
+			}
+			r.bind(parent, false)
+			clip, xf := render.NoClip, (*[6]float32)(nil)
+			if ly.Transform != [6]float32{} {
+				xf = &ly.Transform
+				if !ly.Clip.Rect.Empty() {
+					clip = ly.Clip
+				}
+			}
+			r.drawImage(parent, C.MR_IMAGE, src.tex, src.w, src.h, ly.Rect, ly.Rect, used, render.Radii{}, clip,
+				ly.Opacity, ly.Saturation, ly.Brightness, xf)
+			if tmp != nil {
+				tmp.busy = false
+			}
+			if ly.Keep != 0 {
+				r.keep(ly.Keep, cur.rt, ly.Rect)
+			} else {
+				cur.rt.busy = false
+			}
+			continue
+		case render.KindKept:
+			if k, ok := r.kept[l.Kepts[b.Start].ID]; ok && !cur.skip {
+				d := l.Kepts[b.Start]
+				r.drawImage(cur, C.MR_IMAGE, k.rt.tex, k.rt.w, k.rt.h, d.Rect, d.Rect, [2]float32{k.rect.W, k.rect.H},
+					render.Radii{}, d.Clip, d.Opacity, 1, 1, nil)
+			}
+			continue
+		case render.KindBackdrop:
+			switch bd := l.Backdrops[b.Start]; {
+			case cur.skip:
+			case bd.Punch:
+				r.punch(stack, bd)
+			default:
+				r.backdrop(cur, bd)
+			}
+			continue
+		case render.KindImage:
+			if !cur.skip {
+				r.drawSource(cur, l.Images[b.Start], C.MR_IMAGE)
+			}
+			continue
+		case render.KindCustom:
+			// App GL (Painter.Custom) has no GL context to draw with here.
+			continue
+		}
+		if cur.skip {
+			continue
+		}
+		var pipe C.int
+		var base, stride int
+		switch b.Kind {
+		case render.KindQuad:
+			pipe, base, stride = C.MR_QUAD, 0, quadStride
+		case render.KindShadow:
+			pipe, base, stride = C.MR_SHADOW, shadows, shadowStride
+		case render.KindGlyph:
+			pipe, base, stride = C.MR_GLYPH, glyphs, glyphStride
+		default:
+			continue
+		}
+		off := C.long(base + b.Start*stride*16)
+		n := C.int(b.End - b.Start)
+		if b.Kind != render.KindGlyph || !subpixel {
+			C.mr_draw(r.r, pipe, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), off, n)
+			continue
+		}
+		// Subpixel glyphs: a pass per color channel, with that channel's
+		// coverage as alpha, then one for the alpha (as gles).
+		for ch := C.int(0); ch < 4; ch++ {
+			C.mr_draw(r.r, C.MR_GLYPH_R+ch, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), off, n)
+		}
+	}
+}
+
+// ReadPixels reads back a rectangle of the window's surface (top-left
+// origin) after Draw, as premultiplied RGBA rows top to bottom. (bufH,
+// the surface's height, is for GL's bottom-up rows; Metal's are top
+// down.)
+func (r *Renderer) ReadPixels(x, y, w, h, bufH int) []byte {
+	if w <= 0 || h <= 0 || !r.drawing {
+		return nil
+	}
+	buf := make([]byte, w*h*4)
+	C.mr_read(r.r, C.int(x), C.int(y), C.int(w), C.int(h), (*C.uchar)(unsafe.Pointer(&buf[0])))
+	return buf
+}

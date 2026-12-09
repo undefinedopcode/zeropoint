@@ -7,7 +7,10 @@
 // the ratio of buffer (physical) pixels to logical ones.
 package platform
 
-import "time"
+import (
+	"time"
+	"unsafe"
+)
 
 // Event is one of the *Event types below.
 type Event interface{ isEvent() }
@@ -348,6 +351,13 @@ type DropEvent struct {
 }
 
 func (DropEvent) isEvent() {}
+
+// GPUSurface is a window or popup drawn by a renderer of its own surface's
+// kind (on macOS, Metal's, into a CAMetalLayer), not through a GL context
+// the platform makes current: Surface is it (nil: drawn with GL).
+type GPUSurface interface {
+	Surface() unsafe.Pointer
+}
 
 // DragSource is a window that can start a drag to other apps (or
 // itself), from the button press held now: StartDragOut reports whether

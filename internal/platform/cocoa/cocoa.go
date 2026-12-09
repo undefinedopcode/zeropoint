@@ -28,7 +28,7 @@ package cocoa
 
 /*
 #cgo CFLAGS: -DGL_SILENCE_DEPRECATION -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework OpenGL
+#cgo LDFLAGS: -framework Cocoa -framework OpenGL -framework Metal -framework QuartzCore
 #include <stdlib.h>
 #include "cp.h"
 */
@@ -565,6 +565,10 @@ func (w *Window) Prepare(f platform.Frame) error {
 	}
 	return nil
 }
+
+// Surface is the window's CAMetalLayer, when it's drawn with Metal
+// (platform.GPUSurface).
+func (w *Window) Surface() unsafe.Pointer { return C.cp_window_layer(w.w) }
 
 // Present shows the frame; a FrameEvent follows, as the swap (with
 // vsync) paces it.

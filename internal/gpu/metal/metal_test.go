@@ -1,0 +1,66 @@
+//go:build darwin
+
+package metal
+
+import (
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/render"
+)
+
+// A list draws: a quad, a layer composited at half opacity, a blurred
+// backdrop; and reads back top down, as RGBA.
+func TestDraw(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err) // no Metal device (a VM without a GPU)
+	}
+	r.SetSurface(newLayer())
+	var l render.List
+	l.AddQuad(render.Quad{Rect: render.Rect{X: 0, Y: 0, W: 20, H: 20}, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+	ly := l.BeginLayer(render.Rect{X: 20, W: 20, H: 20})
+	l.AddQuad(render.Quad{Rect: render.Rect{X: 20, Y: 0, W: 20, H: 20}, Fill: render.Color{B: 1, A: 1}, Opacity: 1})
+	l.EndLayer(ly, 0.5)
+	l.AddQuad(render.Quad{Rect: render.Rect{X: 0, Y: 30, W: 40, H: 10}, Fill: render.Color{G: 1, A: 1}, Opacity: 1})
+	l.AddBackdrop(render.Backdrop{Rect: render.Rect{X: 0, Y: 20, W: 40, H: 20}, Sigma: 3, Opacity: 1, Clip: render.NoClip})
+	r.Draw(&l, nil, 40, 40)
+	px := r.ReadPixels(0, 0, 40, 40, 40)
+	r.Present()
+	if px == nil {
+		t.Fatal("nothing drawn")
+	}
+	at := func(x, y int) [4]byte {
+		i := (y*40 + x) * 4
+		return [4]byte{px[i], px[i+1], px[i+2], px[i+3]}
+	}
+	near := func(a, b [4]byte) bool {
+		for i := range a {
+			if d := int(a[i]) - int(b[i]); d < -3 || d > 3 {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range []struct {
+		x, y int
+		want [4]byte
+	}{
+		{10, 10, [4]byte{255, 0, 0, 255}}, // the quad
+		{30, 10, [4]byte{0, 0, 128, 128}}, // the layer, at half: premultiplied
+		{39, 39, [4]byte{0, 255, 0, 255}}, // under the blur, inside the green
+	} {
+		if got := at(c.x, c.y); !near(got, c.want) {
+			t.Errorf("(%d, %d) = %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+	// The blur reaches the clear rows above the green: soft, not hard.
+	if g := at(10, 28); g[1] == 0 || g[1] == 255 {
+		t.Errorf("(10, 28) = %v: not blurred", g)
+	}
+	// A second frame draws too (the first one's waited for).
+	r.Draw(&l, nil, 40, 40)
+	if r.ReadPixels(10, 10, 1, 1, 40) == nil {
+		t.Error("no second frame")
+	}
+	r.Present()
+}
