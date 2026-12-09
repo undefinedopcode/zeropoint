@@ -128,3 +128,19 @@ func TestMacTheme(t *testing.T) {
 		t.Errorf("base's font %q, radius %v", light.Font, light.Radius)
 	}
 }
+
+func TestMacExts(t *testing.T) {
+	for _, c := range []struct {
+		fs   []FileFilter
+		want string
+	}{
+		{[]FileFilter{{Patterns: []string{"*.png", "*.jpg"}}, {Patterns: []string{"*.colorscheme"}}}, "png\njpg\ncolorscheme"},
+		{[]FileFilter{{Patterns: []string{"*"}}, {Patterns: []string{"*.colorscheme"}}}, ""},
+		{[]FileFilter{{Patterns: []string{"image/png"}, Mime: true}}, ""},
+		{nil, ""},
+	} {
+		if got := macExts(c.fs); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.fs, got, c.want)
+		}
+	}
+}

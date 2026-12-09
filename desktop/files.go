@@ -37,10 +37,13 @@ type FileFilter struct {
 var ErrCancelled = errors.New("cancelled")
 
 // OpenFiles shows a file chooser for opening and returns the paths chosen
-// (one unless Multiple). It blocks until the user chooses, cancels
+// (one unless Multiple): the portal's, or on macOS NSOpenPanel. It blocks until the user chooses, cancels
 // (ErrCancelled) or ctx ends: call it from a goroutine, not the event
 // loop.
 func OpenFiles(ctx context.Context, d FileDialog) ([]string, error) {
+	if paths, err, ok := nativeChoose(ctx, false, d); ok {
+		return paths, err
+	}
 	opts := d.options()
 	if d.Multiple {
 		opts["multiple"] = dbus.MakeVariant(true)
@@ -51,8 +54,18 @@ func OpenFiles(ctx context.Context, d FileDialog) ([]string, error) {
 	return chooser(ctx, "OpenFile", d, opts)
 }
 
-// SaveFile shows a file chooser for saving and returns the path chosen.
+// SaveFile shows a file chooser for saving and returns the path chosen:
+// the portal's, or on macOS NSSavePanel.
 func SaveFile(ctx context.Context, d FileDialog) (string, error) {
+	if paths, err, ok := nativeChoose(ctx, true, d); ok {
+		if err == nil && len(paths) == 0 {
+			err = ErrCancelled
+		}
+		if err != nil {
+			return "", err
+		}
+		return paths[0], nil
+	}
 	opts := d.options()
 	if d.Name != "" {
 		opts["current_name"] = dbus.MakeVariant(d.Name)
@@ -173,4 +186,21 @@ func chooser(ctx context.Context, method string, d FileDialog, opts map[string]d
 		}
 		return paths, nil
 	}
+}
+
+// macExts are the extensions the filters allow, newline-separated, or
+// "" for any file: when any filter takes more than "*.ext" patterns (a
+// MIME type, "*"), as a panel has no choice of filter to fall back on.
+func macExts(fs []FileFilter) string {
+	var exts []string
+	for _, f := range fs {
+		for _, p := range f.Patterns {
+			e, ok := strings.CutPrefix(p, "*.")
+			if f.Mime || !ok || e == "" || strings.ContainsAny(e, "*?[") {
+				return ""
+			}
+			exts = append(exts, e)
+		}
+	}
+	return strings.Join(exts, "\n")
 }
