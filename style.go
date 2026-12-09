@@ -227,6 +227,8 @@ type Style struct {
 	// Glass has the windowing system blur what's behind the window under
 	// the element (El.Glass).
 	Glass Material
+	// GlassFallback is drawn as the background where there's no glass.
+	GlassFallback Color
 	// Fade fades the background (not the border or content) out linearly
 	// to transparent at a side: 0 for none, else the Side plus one.
 	Fade uint8

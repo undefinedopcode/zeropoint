@@ -1055,6 +1055,7 @@ static NSVisualEffectMaterial glass_material(int m) {
 	case 5: return NSVisualEffectMaterialMenu;
 	case 6: return NSVisualEffectMaterialPopover;
 	case 7: return NSVisualEffectMaterialHUDWindow;
+	case 8: return NSVisualEffectMaterialWindowBackground;
 	default: return NSVisualEffectMaterialSidebar;
 	}
 }

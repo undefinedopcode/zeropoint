@@ -399,6 +399,11 @@ func (e *El) BackdropBlur(px float32) *El { e.style.BackdropBlur = px; return e 
 // it blurs what the window itself drew behind the element.
 func (e *El) Glass(m Material) *El { e.style.Glass = m; return e }
 
+// GlassFallback is the background a Glass element draws instead of its
+// own where there's no glass (see Glass): a solid one, for an element
+// whose glass tint is clear (a window's background, say).
+func (e *El) GlassFallback(c Color) *El { e.style.GlassFallback = c; return e }
+
 // Scale draws the element (and its children) scaled about its centre,
 // without changing its layout. Hit testing uses the unscaled boxes, so
 // it's for transitions (a dialog growing in), not for resting states.

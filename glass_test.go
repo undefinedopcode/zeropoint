@@ -128,3 +128,69 @@ func TestShellSidebarGlass(t *testing.T) {
 		t.Fatalf("closed: glass %+v", f.Glass)
 	}
 }
+
+// A glass element's fallback is its background where there's no glass;
+// with glass, its own (clear) background tints it.
+func TestGlassFallback(t *testing.T) {
+	red := Hex("#ff0000")
+	root := func() *El {
+		return Col(Col().ID("bg").Grow(1).Bg(Transparent).Glass(GlassWindowBackground).GlassFallback(red)).W(Px(300)).H(Px(200))
+	}
+	fills := func(h *harness) (solid, punched bool) {
+		n := h.node("bg")
+		for _, q := range h.w.list.Quads {
+			if q.Rect == n.abs && q.Fill == red.r() {
+				solid = true
+			}
+		}
+		return solid, len(punches(&h.w.list)) == 1
+	}
+	if r, p := fills(glassHarness(t, false, root())); !r || p {
+		t.Errorf("no glass: solid %v, punched %v", r, p)
+	}
+	if r, p := fills(glassHarness(t, true, root())); r || !p {
+		t.Errorf("glass: solid %v, punched %v", r, p)
+	}
+}
+
+// A Tahoe Shell on macOS: its window background and sidebar are the
+// system's materials, solid where there's no glass; NoTint, or another
+// look, keeps them solid.
+func TestShellTint(t *testing.T) {
+	old := wallpaperTint
+	wallpaperTint = true
+	defer func() { wallpaperTint = old }()
+	th := LookTahoe.Theme(true)
+	shell := func(o ShellOpts) *El {
+		o.Layout, o.Title = ShellFullHeight, "T"
+		return Shell(&th, Nav{ID: "nav"}, o, Col()).W(Px(900)).H(Px(500))
+	}
+	mats := func(h *harness) map[uint8]bool {
+		m := map[uint8]bool{}
+		for _, p := range punches(&h.w.list) {
+			m[p.Material] = true
+		}
+		return m
+	}
+	if m := mats(glassHarness(t, true, shell(ShellOpts{}))); !m[uint8(GlassWindowBackground)] || !m[uint8(GlassSidebar)] {
+		t.Errorf("tinted: materials %v", m)
+	}
+	if m := mats(glassHarness(t, true, shell(ShellOpts{NoTint: true}))); len(m) != 0 {
+		t.Errorf("NoTint: materials %v", m)
+	}
+	sq := LookMac.Theme(true)
+	if m := mats(glassHarness(t, true, Shell(&sq, Nav{ID: "nav"}, ShellOpts{}, Col()).W(Px(900)).H(Px(500)))); len(m) != 0 {
+		t.Errorf("Sequoia: materials %v", m)
+	}
+	// No glass (Reduce Transparency): the sidebar's solid.
+	h := glassHarness(t, false, shell(ShellOpts{}))
+	solid := false
+	for _, q := range h.w.list.Quads {
+		if q.Fill == macSidebarFill(&th).r() {
+			solid = true
+		}
+	}
+	if !solid {
+		t.Error("without glass the sidebar isn't its solid fill")
+	}
+}

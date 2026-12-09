@@ -896,9 +896,13 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	if n.bw.init {
 		dbw = n.bw.cur * sc
 	}
-	if n.bg.cur.A > 0 || s.BgGradient || (dbw > 0 && n.border.cur.A > 0) {
+	if n.bg.cur.A > 0 || s.BgGradient || (dbw > 0 && n.border.cur.A > 0) || (s.Glass != GlassNone && s.GlassFallback.A > 0) {
+		fill := n.bg.cur
+		if s.Glass != GlassNone && s.GlassFallback.A > 0 && !(c.glass && l == c.glassList && !c.ghost) {
+			fill = s.GlassFallback // (no glass: solid)
+		}
 		q := render.Quad{
-			Rect: r, Radii: radii, Fill: n.bg.cur.r(),
+			Rect: r, Radii: radii, Fill: fill.r(),
 			Border: n.border.cur.r(), BorderWidth: dbw, Opacity: op, Fade: fadeOf(s.Fade),
 		}
 		if s.BorderStopN >= 2 {

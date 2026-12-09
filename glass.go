@@ -20,11 +20,17 @@ const (
 	GlassMenu              // a menu
 	GlassPopover           // a popover
 	GlassHUD               // a dark heads-up panel
+	// GlassWindowBackground is a window's own background as the system
+	// draws it: on macOS, its window color tinted by the wallpaper
+	// behind (as native windows' are), grey while the window's inactive;
+	// elsewhere, as GlassWindow.
+	GlassWindowBackground
 )
 
 var materialNames = map[string]Material{
 	"none": GlassNone, "sidebar": GlassSidebar, "window": GlassWindow, "titlebar": GlassTitlebar,
 	"header": GlassHeader, "menu": GlassMenu, "popover": GlassPopover, "hud": GlassHUD,
+	"window-background": GlassWindowBackground,
 }
 
 // GlassSupported reports whether the windowing system blurs what's behind

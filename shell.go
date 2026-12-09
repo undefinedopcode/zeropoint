@@ -201,6 +201,11 @@ type ShellOpts struct {
 	// material (El.Glass), tinted by SidebarBg: give that some
 	// transparency.
 	SidebarGlass Material
+	// NoTint keeps a Tahoe Shell's window and sidebar their solid colors.
+	// On macOS they're otherwise the system's materials, tinted by the
+	// wallpaper behind the window as native windows are (unless the app
+	// gives SidebarBg or SidebarGlass); with Reduce Transparency, solid.
+	NoTint bool
 	NoDivider    bool // no line between the sidebar and the content
 	// Crossfade is the fade between arrangements (sidebar and tabs, one
 	// layout and another): default 180ms, negative none.
@@ -244,11 +249,29 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		st = t
 	}
 	sbBg := o.SidebarBg
+	// tint: the window's and sidebar's materials, the wallpaper's tint.
+	tint := t.spec().tahoe && wallpaperTint && !o.NoTint && sbBg.A == 0 && o.SidebarGlass == GlassNone
+	sbFill := Transparent // where there's no glass: solid
 	if sbBg.A == 0 {
 		sbBg = t.Titlebar
 		if t.spec().tahoe {
 			sbBg = macSidebarFill(t)
 		}
+	}
+	if tint {
+		sbFill, sbBg = sbBg, sbBg.WithAlpha(0)
+		o.SidebarGlass = GlassSidebar
+	}
+	barBg := t.Titlebar // (Tahoe's is the window's: tinted, the window's material shows)
+	if tint {
+		barBg = Transparent
+	}
+	// windowBg makes e the window's background: tinted, or solid c.
+	windowBg := func(e *El, c Color) *El {
+		if tint {
+			return e.Bg(Transparent).Glass(GlassWindowBackground).GlassFallback(c)
+		}
+		return e.Bg(c)
 	}
 	narrow := s.Narrow()
 	rail := !narrow && (s.Open && s.Rail() || o.RailWhenClosed && !s.Open)
@@ -346,10 +369,10 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			c.Kids(items())
 			w = 0
 		}
-		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Glass(o.SidebarGlass).Inert(!open && !rail).Key("sidebar")
+		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Glass(o.SidebarGlass).GlassFallback(sbFill).Inert(!open && !rail).Key("sidebar")
 		if t.spec().tahoe && w > 0 { // macOS 26: a panel floating inside the window, 8px in
 			c.Bg(Transparent).Glass(GlassNone).Padding(8, 0, 8, 8)
-			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Glass(o.SidebarGlass).Radius(18).
+			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Glass(o.SidebarGlass).GlassFallback(sbFill).Radius(18).
 				Border(0.5, macSeparator(t)).Shadow(Shadow{Y: 4, Blur: 16, Color: black.WithAlpha(0.08)})
 			c.kids = []*El{panel}
 		}
@@ -402,7 +425,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		if !drawer {
 			return body
 		}
-		return drawerOver(body, Col(items()).W(Px(s.W())).Bg(sbBg).Glass(o.SidebarGlass), s.ID, false, s.Drawer)
+		return drawerOver(body, Col(items()).W(Px(s.W())).Bg(sbBg).Glass(o.SidebarGlass).GlassFallback(sbFill), s.ID, false, s.Drawer)
 	}
 	// area is the content with the toaster over it, and the inspector
 	// beside it (or its drawer over it).
@@ -469,18 +492,26 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		}
 		body = Row(append(kids, main)...)
 		if t.spec().tahoe && open { // the content's color behind the floating sidebar and the toolbar
-			body.Bg(t.Surface)
+			windowBg(body, t.Surface)
+		} else if tint {
+			windowBg(body, t.Window)
 		}
 	case tabs: // inset
 		key = "inset-tabs"
-		body = Col(bar(true, true, true).Bg(t.Titlebar), tabRow(false, false, false), area())
+		body = Col(bar(true, true, true).Bg(barBg), tabRow(false, false, false), area())
+		if tint {
+			windowBg(body, t.Window)
+		}
 	default: // inset
 		key = "inset"
 		kids := []*El{column(nil)}
 		if open {
 			kids = append(kids, edge())
 		}
-		body = Col(bar(true, true, true).Bg(t.Titlebar), withDrawer(Row(append(kids, area())...).Grow(1).MinH(Px(0))))
+		body = Col(bar(true, true, true).Bg(barBg), withDrawer(Row(append(kids, area())...).Grow(1).MinH(Px(0))))
+		if tint {
+			windowBg(body, t.Window)
+		}
 	}
 	d := o.Crossfade
 	if d == 0 {
