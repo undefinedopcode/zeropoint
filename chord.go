@@ -48,8 +48,21 @@ func macChord(chord string) string {
 			b.WriteString(m.s)
 		}
 	}
+	for i, k := range keys {
+		if g, ok := macKeyGlyphs[strings.ToLower(k)]; ok {
+			keys[i] = g
+		}
+	}
 	b.WriteString(strings.Join(keys, "+"))
 	return b.String()
+}
+
+// macKeyGlyphs are the symbols the Mac's menus show for keys with no
+// character of their own.
+var macKeyGlyphs = map[string]string{
+	"backspace": "⌫", "delete": "⌦", "del": "⌦", "enter": "↩", "return": "↩", "escape": "⎋", "esc": "⎋",
+	"tab": "⇥", "up": "↑", "down": "↓", "left": "←", "right": "→",
+	"pageup": "⇞", "pgup": "⇞", "pagedown": "⇟", "pgdn": "⇟", "home": "↖", "end": "↘",
 }
 
 // chordText is a chord's label (as ChordLabel wrote it) as an element:

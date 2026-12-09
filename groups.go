@@ -62,7 +62,12 @@ func AddRemoveButtons(t *Theme, id string, canRemove bool) *El {
 	if t.spec().mac {
 		sep.Bg(macSeparator(t))
 	}
-	return Row(btn("add", IconPlus, true), sep, btn("remove", IconMinus, canRemove)).Shrink(0).widget("add-remove")
+	e := Row(btn("add", IconPlus, true), sep, btn("remove", IconMinus, canRemove)).Shrink(0)
+	if t.spec().mac && macM(t).flatFace { // Tahoe's: in a box of the controls' fill
+		m := macM(t)
+		e.H(Px(m.btnH)).Align(Center).Padding(0, 1).Radius(m.btnR).Bg(macControlFill(t)).Self(Start)
+	}
+	return e.widget("add-remove")
 }
 
 // ToolbarGroup joins toolbar buttons (IconButtons) that go together:

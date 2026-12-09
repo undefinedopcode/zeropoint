@@ -26,6 +26,9 @@ func Segmented(t *Theme, id string, options []Option, value string) *El {
 		if on || mac {
 			fg = t.Text
 		}
+		if on && mac && macM(t).flatFace { // on Tahoe's accent
+			fg = white
+		}
 		seg := Row().ID(id+"\x00"+o.Value).Key(o.Value).Focusable().Gap(6).Align(Center).Justify(Center).
 			Padding(4, 12).Radius(t.ControlRadius-1).Fg(fg).Border(1, Transparent).
 			Cursor(CursorPointer).Transition(t.Transition).

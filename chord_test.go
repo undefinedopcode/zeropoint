@@ -8,13 +8,18 @@ import (
 
 func TestMacChord(t *testing.T) {
 	for in, want := range map[string]string{
-		"Ctrl+Shift+T": "⇧⌘T",
-		"Ctrl+K":       "⌘K",
-		"Alt+Ctrl+F":   "⌥⌘F",
-		"Super+Space":  "⌃Space",
-		"Ctrl++":       "⌘+",
-		"Ctrl+Click":   "⌘Click",
-		"F11":          "F11",
+		"Ctrl+Shift+T":   "⇧⌘T",
+		"Ctrl+K":         "⌘K",
+		"Alt+Ctrl+F":     "⌥⌘F",
+		"Super+Space":    "⌃Space",
+		"Ctrl++":         "⌘+",
+		"Ctrl+Click":     "⌘Click",
+		"F11":            "F11",
+		"Ctrl+Backspace": "⌘⌫",
+		"Shift+Tab":      "⇧⇥",
+		"Alt+Up":         "⌥↑",
+		"Escape":         "⎋",
+		"Ctrl+Enter":     "⌘↩",
 	} {
 		if got := macChord(in); got != want {
 			t.Errorf("macChord(%q) = %q, want %q", in, got, want)

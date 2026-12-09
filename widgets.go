@@ -166,6 +166,14 @@ func Stepper(t *Theme, id string, value, lo, hi, step float64) *El {
 		return b
 	}
 	num := Text(spec.format(value)).Bold().TextCenter().MinW(Px(28)).Padding(0, 2)
+	if t.spec().mac { // the value, and beside it macOS's stepper
+		up, down := btn(1, IconChevronUp, value < hi), btn(-1, IconChevronDown, value > lo)
+		num.style.Bold = false
+		e := Row(num, macStepper(t, up, down)).ID(id).Focusable().Gap(4).Align(Center).Shrink(0).Self(Start).
+			FocusVisible(t.focusRing).Radius(macM(t).btnR)
+		e.role, e.num = roleStepper, spec
+		return e.widget("stepper")
+	}
 	e := Row(btn(-1, IconMinus, value > lo), num, btn(1, IconPlus, value < hi)).ID(id).Focusable().
 		Gap(2).Align(Center).Padding(3).Radius(t.ControlRadius + 1).Shrink(0).Self(Start).
 		Transition(t.Transition).FocusVisible(t.focusRing)
@@ -176,6 +184,17 @@ func Stepper(t *Theme, id string, value, lo, hi, step float64) *El {
 	}
 	e.role, e.num = roleStepper, spec
 	return e.widget("stepper")
+}
+
+// HelpButton is the round "?" button that opens help for what's around
+// it (a settings pane, a dialog): clicking it sends Click{ID: id}.
+func HelpButton(t *Theme, id string) *El {
+	h := float32(28)
+	if t.spec().mac {
+		h = macM(t).btnH
+	}
+	b := Button(t, id, "?").W(Px(h)).H(Px(h)).MinH(Px(h)).Padding(0).Radius(h / 2).Tooltip("Help")
+	return b.widget("help-button")
 }
 
 // IconButton is a small square button showing an icon.

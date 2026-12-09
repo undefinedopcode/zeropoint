@@ -92,10 +92,15 @@ func SmallSwitch(t *Theme, id, label string, on bool) *El {
 func switchTrack(t *Theme, on, small bool) *El {
 	sp := t.spec()
 	if sp.mac {
-		if small {
-			return macSwitch(t, on, 26, 15, 13)
+		switch {
+		case sp.tahoe && small: // Tahoe's mini
+			return macSwitch(t, on, 36, 16, 21, 14)
+		case sp.tahoe:
+			return macSwitch(t, on, 54, 24, 32, 20)
+		case small:
+			return macSwitch(t, on, 26, 15, 13, 13)
 		}
-		return macSwitch(t, on, 38, 22, 20)
+		return macSwitch(t, on, 38, 22, 20, 20)
 	}
 	w, h, knob := sp.switchW, sp.switchH, sp.knob
 	if small {
@@ -318,6 +323,9 @@ func slider(t *Theme, id string, value, lo, hi, step float64, vertical bool) *El
 			kw, kh = kh, kw
 		}
 		rest, k = macStrong(t), macKnob(t, kw, kh).FocusShownIn(t.focusRing).widget("slider-knob")
+		if m.flatFace {
+			track = 6
+		}
 	}
 	var s *El
 	var inset float32

@@ -230,6 +230,13 @@ var lookPaletteMac = [2]lookColors{
 	{window: "#262626", surface: "#323232", titlebar: "#303030", text: "#e5e5e5", dim: "#8e8e93", accent: "#0a84ff", danger: "#ff453a", border: 0.14},
 }
 
+// lookPaletteTahoe is macOS 26's: a white window (#1e1e1e in the dark),
+// labels black or white at 85% and 50–55%, separators at 10%.
+var lookPaletteTahoe = [2]lookColors{
+	{window: "#ffffff", surface: "#ffffff", titlebar: "#ffffff", text: "#262626", dim: "#808080", accent: "#007aff", danger: "#ff383c", border: 0.1},
+	{window: "#1e1e1e", surface: "#282828", titlebar: "#1e1e1e", text: "#dddddd", dim: "#9a9a9a", accent: "#007aff", danger: "#ff4245", border: 0.12},
+}
+
 var lookPalettes = [...][2]lookColors{ // [light, dark]
 	LookMac: lookPaletteMac,
 	LookWindows: {
@@ -244,7 +251,7 @@ var lookPalettes = [...][2]lookColors{ // [light, dark]
 		{window: "#eff0f1", surface: "#fcfcfc", titlebar: "#dee0e2", text: "#232629", dim: "#707d8a", accent: "#3daee9", danger: "#da4453", border: 0.2},
 		{window: "#202326", surface: "#292c30", titlebar: "#272c31", text: "#fcfcfc", dim: "#a1a9b1", accent: "#3daee9", danger: "#da4453", border: 0.2},
 	},
-	LookTahoe: lookPaletteMac,
+	LookTahoe: lookPaletteTahoe,
 }
 
 // Theme is the look in its platform's own colors, light or dark: macOS's,

@@ -21,14 +21,20 @@ type macMetrics struct {
 	flat         bool    // accents without the light from above
 	plainPopup   bool    // pop-ups' chevrons without the accent square
 	pillSearch   bool    // search fields are capsules
+	// flatFace: push buttons', pop-ups' and check boxes' faces are a fill
+	// with no edge or shadow, a chosen segment is the accent (Tahoe).
+	flatFace bool
+	itemH    float32 // a menu item's height
+	check    float32 // a check box's and radio button's size
 }
 
 func macM(t *Theme) macMetrics {
 	if t.spec().tahoe {
-		return macMetrics{btnH: 24, btnR: 12, fieldR: 8, menuR: 12, itemR: 7, groupR: 12, knobW: 30, knobH: 20,
-			flat: true, plainPopup: true, pillSearch: true}
+		// (Regular controls are rounded rectangles; only Large ones capsules.)
+		return macMetrics{btnH: 24, btnR: 6, fieldR: 8, menuR: 12, itemR: 7, groupR: 12, knobW: 20, knobH: 16,
+			flat: true, plainPopup: true, pillSearch: true, flatFace: true, itemH: 24, check: 16}
 	}
-	return macMetrics{btnH: 22, btnR: 6, fieldR: 5, menuR: 7, itemR: 4, groupR: 8, knobW: 20, knobH: 20}
+	return macMetrics{btnH: 22, btnR: 6, fieldR: 5, menuR: 7, itemR: 4, groupR: 8, knobW: 20, knobH: 20, itemH: 22, check: 14}
 }
 
 // macLit is the accent lit from above, or (Tahoe) flat.
@@ -41,9 +47,11 @@ func macLit(t *Theme, e *El, a Color) *El {
 
 // macFace is a macOS push button's face (and a pop-up's, a check box's):
 // white with a hairline and a soft shadow; in the dark, translucent white
-// with a faint top highlight.
+// with a faint top highlight. Tahoe's is a fill alone.
 func macFace(t *Theme, s *Style) {
-	if t.IsLight() {
+	if macM(t).flatFace {
+		s.Background, s.BorderColor, s.Shadows = macControlFill(t), Transparent, nil
+	} else if t.IsLight() {
 		s.Background, s.BorderColor = white, black.WithAlpha(0.17)
 		s.Shadows = []Shadow{{Y: 0.5, Blur: 1.5, Color: black.WithAlpha(0.16)}}
 	} else {
@@ -55,6 +63,9 @@ func macFace(t *Theme, s *Style) {
 
 // macPressed is a face's background while pressed.
 func macPressed(t *Theme) Color {
+	if macM(t).flatFace {
+		return t.Text.WithAlpha(0.16)
+	}
 	if t.IsLight() {
 		return Hex("#e4e4e4")
 	}
@@ -67,6 +78,7 @@ func macPressed(t *Theme) Color {
 func macButton(t *Theme, e *El) *El {
 	macFace(t, &e.style)
 	m := macM(t)
+	e.theme = t // (for Large)
 	return e.Focusable().MinH(Px(m.btnH)).Padding(0, 12).Radius(m.btnR).
 		Justify(Center).Align(Center).Gap(5).Cursor(CursorDefault).Shrink(0).
 		Active(func(s *Style) { s.Background = macPressed(t) }).
@@ -80,6 +92,9 @@ func macDefault(t *Theme, e *El) *El {
 	a := t.Accent
 	macLit(t, e, a).Border(0.5, a.Mix(black, 0.35)).Fg(white)
 	e.style.Shadows = []Shadow{{Y: 0.5, Blur: 1.5, Color: black.WithAlpha(0.2)}, {Y: 0.5, Color: white.WithAlpha(0.16), Inset: true}}
+	if macM(t).flatFace {
+		e.style.BorderColor, e.style.Shadows = Transparent, nil
+	}
 	return e.
 		Active(func(s *Style) { s.Background, s.BackgroundTo = a.Mix(black, 0.06), a.Mix(black, 0.12) }).
 		WindowInactive(func(s *Style) {
@@ -94,44 +109,64 @@ func macAccentFace(t *Theme, e *El) *El {
 	a := t.Accent
 	macLit(t, e, a).Border(0.5, a.Mix(black, 0.35))
 	e.style.Shadows = []Shadow{{Y: 0.5, Blur: 1, Color: black.WithAlpha(0.15)}}
+	if macM(t).flatFace {
+		e.style.BorderColor, e.style.Shadows = Transparent, nil
+	}
 	return e
 }
 
 // macCheckBox is macOS's check box: 14px, white with a hairline, or the
-// accent with a white check.
+// accent with a white check (Tahoe's 16px, a fill).
 func macCheckBox(t *Theme, checked bool) *El {
-	mark := Icon(IconCheck, 11).Fg(white).Opacity(0)
-	box := Row(mark).W(Px(14)).H(Px(14)).Shrink(0).Radius(3.5).Justify(Center).Align(Center).widget("checkbox-box")
+	c := macM(t).check
+	mark := Icon(IconCheck, c-3).Fg(white).Opacity(0)
+	box := macBox(t, c).Kids(mark).widget("checkbox-box")
 	if checked {
 		mark.Opacity(1)
 		return macAccentFace(t, box)
 	}
-	macFace(t, &box.style)
+	macOff(t, box)
 	return box
 }
 
+// macBox is a check box's square, c on a side.
+func macBox(t *Theme, c float32) *El {
+	return Row().W(Px(c)).H(Px(c)).Shrink(0).Radius(c / 4).Justify(Center).Align(Center)
+}
+
+// macOff is an unchecked box's or radio's face: a push button's, or
+// Tahoe's stronger fill.
+func macOff(t *Theme, e *El) {
+	macFace(t, &e.style)
+	if macM(t).flatFace {
+		e.style.Background = t.Text.WithAlpha(0.1)
+	}
+}
+
 // macRadio is macOS's radio button: a 14px circle, white with a hairline,
-// or the accent with a white dot.
+// or the accent with a white dot (Tahoe's 16px, a fill).
 func macRadio(t *Theme, on bool) *El {
-	dot := Col().W(Px(5.5)).H(Px(5.5)).Radius(2.75).Bg(white)
-	mark := Row(dot).W(Px(14)).H(Px(14)).Shrink(0).Radius(7).Justify(Center).Align(Center).widget("radio-mark")
+	c := macM(t).check
+	d := c * 0.4
+	dot := Col().W(Px(d)).H(Px(d)).Radius(d / 2).Bg(white)
+	mark := Row(dot).W(Px(c)).H(Px(c)).Shrink(0).Radius(c / 2).Justify(Center).Align(Center).widget("radio-mark")
 	if on {
 		return macAccentFace(t, mark)
 	}
 	dot.Opacity(0)
-	macFace(t, &mark.style)
+	macOff(t, mark)
 	return mark
 }
 
-// macSwitch is macOS's switch: a 38×22 track, faint grey off and the
-// accent on, a white knob that slides.
-func macSwitch(t *Theme, on bool, w, h, knob float32) *El {
-	const pad = 1
+// macSwitch is macOS's switch: a w×h track, faint grey off and the
+// accent on, a white kw×kh knob that slides (round, or Tahoe's pill).
+func macSwitch(t *Theme, on bool, w, h, kw, kh float32) *El {
+	pad := (h - kh) / 2
 	track, x := macMid(t), float32(0)
 	if on {
-		track, x = t.Accent, w-knob-2*pad
+		track, x = t.Accent, w-kw-2*pad
 	}
-	k := macKnob(t, knob, knob).Translate(x, 0).Transition(200 * time.Millisecond).widget("switch-knob")
+	k := macKnob(t, kw, kh).Translate(x, 0).Transition(200 * time.Millisecond).widget("switch-knob")
 	return Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding(pad).Align(Center).
 		Bg(track).Transition(200 * time.Millisecond).widget("switch-track")
 }
@@ -190,7 +225,11 @@ func macSelect(t *Theme, e *El, icon *IconImage, label string) *El {
 		e.Kids(Icon(icon, 14).Fg(t.TextDim))
 	}
 	m := macM(t)
-	ind := Row(Icon(IconUpDown, 14).Fg(t.TextDim)).W(Px(16)).H(Px(16)).Shrink(0).Justify(Center).Align(Center)
+	chev := t.TextDim
+	if m.flatFace {
+		chev = t.Text
+	}
+	ind := Row(Icon(IconUpDown, 14).Fg(chev)).W(Px(16)).H(Px(16)).Shrink(0).Justify(Center).Align(Center)
 	if !m.plainPopup {
 		a := t.Accent
 		ind.Radius(4).BgGradient(a.Mix(white, 0.14), a).kids[0].Fg(white)
@@ -198,11 +237,42 @@ func macSelect(t *Theme, e *El, icon *IconImage, label string) *El {
 			s.BgGradient, s.Background = false, t.TextDim.WithAlpha(0.6)
 		})
 	}
+	e.theme = t // (for Large)
 	return e.Kids(Text(label).Ellipsis().Grow(1).Shrink(1), ind).
 		Focusable().Gap(6).Align(Center).MinW(Px(110)).H(Px(m.btnH)).Shrink(0).Padding(0, 3+(m.btnR-6)/2, 0, 9+(m.btnR-6)/2).
 		Radius(m.btnR).Cursor(CursorDefault).
 		Active(func(s *Style) { s.Background = macPressed(t) }).
 		FocusVisible(t.focusRing)
+}
+
+// macControlFill is Tahoe's controls' fill (secondarySystemFill): a push
+// button's, a pop-up's, a segmented control's track.
+func macControlFill(t *Theme) Color {
+	if t.IsLight() {
+		return black.WithAlpha(0.08)
+	}
+	return white.WithAlpha(0.08)
+}
+
+// macTrack is a segmented control's track: the faint fill, or Tahoe's
+// controls' fill.
+func macTrack(t *Theme) Color {
+	if macM(t).flatFace {
+		return macControlFill(t)
+	}
+	return macFill(t)
+}
+
+// macSelection is a selected row's background: the accent, or as Tahoe
+// has it (selectedContentBackgroundColor) a little deeper.
+func macSelection(t *Theme) Color {
+	switch {
+	case !macM(t).flatFace:
+		return t.Accent
+	case t.IsLight():
+		return t.Accent.Mix(black, 0.12)
+	}
+	return t.Accent.Mix(black, 0.18)
 }
 
 // macFill is macOS's faint fill: a search field's, a segmented control's
@@ -223,14 +293,17 @@ func macSeparator(t *Theme) Color {
 }
 
 // macSegmented is macOS's segmented control: a faint track, the chosen
-// segment a raised button face (gliding when the choice changes), thin
-// lines between the others.
+// segment a raised button face (Tahoe's, the accent), gliding when the
+// choice changes, thin lines between the others.
 func macSegmented(t *Theme, id string, segs *El, n, at int, slot float32, glide time.Duration) *El {
 	m := macM(t)
 	face := Col().Key("hi").W(Pct(slot)).Shrink(0).Radius(m.btnR).
 		Opacity(map[bool]float32{true: 1, false: 0}[at >= 0]).
 		LayoutTransition(glide).Transition(t.Transition)
 	macFace(t, &face.style)
+	if m.flatFace {
+		face.Bg(t.Accent)
+	}
 	hi := Row(Col().Key("before").W(Pct(slot*float32(max(at, 0)))).Shrink(0), face).Key("track")
 	lines := Row().Key("lines")
 	for i := range n {
@@ -245,7 +318,7 @@ func macSegmented(t *Theme, id string, segs *El, n, at int, slot float32, glide 
 		seg.Radius(m.btnR)
 	}
 	return Stack(lines, hi, segs).Key(id).Radius(m.btnR).
-		Bg(macFill(t)).Border(0.5, macFill(t)).Shrink(0).Self(Start).widget("segmented")
+		Bg(macTrack(t)).Border(0.5, macTrack(t)).Shrink(0).Self(Start).widget("segmented")
 }
 
 // macMid and macStrong are macOS's stronger fills: a progress bar's track,
@@ -303,7 +376,7 @@ func macMenu(t *Theme, e *El) *El {
 // the keyboard's focus).
 func macMenuItem(t *Theme, row *El) *El {
 	hi := func(s *Style) { s.Background, s.Foreground = t.Accent, white }
-	return row.Focusable().HoverGroup().Align(Center).H(Px(22)).Padding(0, 9, 0, 22).Radius(macM(t).itemR).
+	return row.Focusable().HoverGroup().Align(Center).H(Px(macM(t).itemH)).Padding(0, 9, 0, 22).Radius(macM(t).itemR).
 		Cursor(CursorDefault).Hover(hi).FocusVisible(hi)
 }
 
@@ -340,16 +413,20 @@ func macGroupEdge(t *Theme) Color {
 }
 
 // macStepper is macOS's stepper: a narrow capsule with a push button's
-// face, up over down, each pressed darker.
+// face, up over down, each pressed darker (Tahoe's, 20×26, a rounded
+// rectangle).
 func macStepper(t *Theme, up, down *El) *El {
-	h := macM(t).btnH
+	h, w, r := macM(t).btnH, float32(13), float32(6.5)
+	if macM(t).flatFace {
+		h, w, r = 26, 20, 6
+	}
 	for i, b := range []*El{up, down} {
-		b.style.Width = Px(13)
+		b.style.Width = Px(w)
 		b.hover, b.active, b.baseHover, b.baseActive = nil, nil, 0, 0
 		b.Cursor(CursorDefault).Fg(t.Text).Active(func(s *Style) { s.Background = macMid(t) })
 		b.kids[0] = Icon([]*IconImage{IconChevronUp, IconChevronDown}[i], 9)
 	}
-	e := Col(up, Col().H(Px(0.5)).Bg(macSeparator(t)), down).W(Px(13)).H(Px(h)).Shrink(0).Radius(6.5).Clip()
+	e := Col(up, Col().H(Px(0.5)).Bg(macSeparator(t)), down).W(Px(w)).H(Px(h)).Shrink(0).Radius(r).Clip()
 	macFace(t, &e.style)
 	return e.widget("stepper")
 }
@@ -368,7 +445,7 @@ func macTableRow(t *Theme, r *El, i int, selected bool) {
 		r.Bg(alt)
 	}
 	if selected {
-		r.Bg(t.Accent).Fg(white).WindowInactive(func(s *Style) {
+		r.Bg(macSelection(t)).Fg(white).WindowInactive(func(s *Style) {
 			s.Background, s.Foreground = macStrong(t), t.Text
 		})
 	}

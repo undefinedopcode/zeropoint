@@ -15,8 +15,8 @@ import (
 // Toggled{On: true}.
 func MixedCheckbox(t *Theme, id, label string) *El {
 	if t.spec().mac {
-		box := Row(Col().W(Px(8)).H(Px(2)).Radius(1).Bg(white)).W(Px(14)).H(Px(14)).Shrink(0).Radius(3.5).
-			Justify(Center).Align(Center).widget("checkbox-box")
+		c := macM(t).check
+		box := macBox(t, c).Kids(Col().W(Px(c - 6)).H(Px(2)).Radius(1).Bg(white)).widget("checkbox-box")
 		return toggleRow(t, id, label, false, macAccentFace(t, box)).widget("checkbox", "mixed")
 	}
 	sp := t.spec()
@@ -57,6 +57,9 @@ func (e *El) sized(h, smaller, pad float32) *El {
 	case has("button") || has("select") || has("pull-down"):
 		size(e)
 		e.H(Px(h)).MinH(Px(h))
+		if smaller == 0 && e.theme != nil && macM(e.theme).flatFace { // Tahoe's large ones are capsules
+			e.Radius(h / 2)
+		}
 		if smaller > 0 && e.style.Radius[0] > 7 { // (Halo's 10 would make a pill of it)
 			e.Radius(7)
 		}
@@ -69,11 +72,13 @@ func (e *El) sized(h, smaller, pad float32) *El {
 }
 
 // SliderTicks is a Slider with a tick at each step under its track (which
-// isn't filled, as macOS draws it): for a few stepped values.
+// isn't filled, as macOS drew it before Tahoe): for a few stepped values.
 func SliderTicks(t *Theme, id string, value, lo, hi, step float64) *El {
 	s := Slider(t, id, value, lo, hi, step)
-	fill := s.kids[0].kids[0].kids[0] // the stack's track row
-	fill.kids[0].Bg(fill.kids[1].style.Background)
+	if !t.spec().mac || !macM(t).flatFace {
+		fill := s.kids[0].kids[0].kids[0] // the stack's track row
+		fill.kids[0].Bg(fill.kids[1].style.Background)
+	}
 	n := 2
 	if step > 0 && hi > lo {
 		n = min(int(math.Round((hi-lo)/step))+1, 41)
@@ -100,7 +105,7 @@ func SegmentedToggles(t *Theme, id string, options []Option, on []string) *El {
 	if mac {
 		m := macM(t)
 		h, r = m.btnH, m.btnR
-		row.Bg(macFill(t)).Border(0.5, macFill(t))
+		row.Bg(macTrack(t)).Border(0.5, macTrack(t))
 	} else if t.spec().halo {
 		row.Bg(haloTrack(t)).Padding(3).Gap(2)
 		h, r = 34, t.ControlRadius-1

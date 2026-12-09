@@ -37,6 +37,8 @@ func Combobox(t *Theme, id, text string, items []Option, strict bool) *El {
 		Margin(0, -20, 0, 0).Self(Center).Fg(t.TextDim).Cursor(CursorDefault).widget("combobox-button")
 	if t.spec().mac && !macM(t).plainPopup {
 		macLit(t, btn.Radius(4), t.Accent).Fg(white)
+	} else if t.spec().mac && macM(t).flatFace { // in a box of the controls' fill
+		btn.Radius(4).Bg(macControlFill(t)).Fg(t.Text)
 	}
 	btn.comboBtn = id
 	e.style.Padding.Right += 20
