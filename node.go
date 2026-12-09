@@ -96,10 +96,14 @@ type node struct {
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time
-	comboOpen         bool    // a Combobox's suggestions are showing
-	tblTop, tblView   float32 // a DataTable's body: scrolled to, and its height (logical), as painted
-	tblFrom, tblTo    int     // and the rows built
-	hcOpen            bool    // HoverCard: showing; hcEl built, kept to fade out
+	comboOpen         bool       // a Combobox's suggestions are showing
+	tblTop, tblView   float32    // a DataTable's body: scrolled to, and its height (logical), as painted
+	tblFrom, tblTo    int        // and the rows built
+	tblWide           float32    // an IconView's body: its width (logical), as painted
+	tblCols           int        // and the items a row of it held, as built
+	band              [4]float32 // an IconView's body: the rubber band being dragged (content, logical: x0 y0 x1 y1)
+	bandOn            bool
+	hcOpen            bool // HoverCard: showing; hcEl built, kept to fade out
 	hcEl              *El
 	hcClosed          time.Time
 	typed             string // Select: typeahead so far
@@ -1036,6 +1040,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	if n.el.role == roleScroll {
 		n.paintEdgeFades(l, c, r, op)
+		n.paintBand(l, c, r, op)
 		n.paintScrollbar(l, c, r, op)
 	}
 	if d := n.dim.cur; d > 0 {

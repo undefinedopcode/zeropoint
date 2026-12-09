@@ -328,6 +328,7 @@ const (
 	dragSwipe // a toast, sideways
 	dragRich  // selecting a RichText's text
 	dragWeb   // a button held on a WebView
+	dragBand  // a rubber band over an IconView's empty space
 )
 
 type dragState struct {
@@ -339,6 +340,11 @@ type dragState struct {
 	started      bool // dragUser, dragReorder: moved past the threshold
 	to           int  // dragReorder: the index the item would take
 	horizontal   bool // dragThumb: the horizontal scrollbar
+
+	// dragBand: where it started (the body's content, logical), and what
+	// was picked before
+	bandX, bandY float32
+	bandBase     map[string]bool
 
 	// dragTerm
 	button     MouseButton
@@ -403,6 +409,8 @@ func (w *Window) dragMove() {
 		w.swipeMove(d)
 	case dragPick:
 		w.pickAt(d.node, false)
+	case dragBand:
+		w.bandMove(d)
 	case dragUser:
 		dx, dy := w.ptrX-d.startX, w.ptrY-d.startY
 		if !d.started {
@@ -491,6 +499,10 @@ func (w *Window) dragEnd() bool {
 		return w.swipeEnd(d)
 	case dragPick:
 		w.pickAt(d.node, true)
+		return false
+	case dragBand:
+		d.node.bandOn = false
+		w.dirty = true
 		return false
 	case dragUser:
 		if d.started {
@@ -620,6 +632,9 @@ func (w *Window) press(b uint32) {
 	}
 	if b != platform.ButtonLeft {
 		w.setPressed(t)
+		return
+	}
+	if w.bandPress(t) {
 		return
 	}
 	switch t.el.role {

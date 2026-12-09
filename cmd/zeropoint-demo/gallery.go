@@ -42,6 +42,7 @@ type galleryState struct {
 	tour    int    // the coachmark tour's step, or -1
 	procs   []demoProc
 	table   *zeropoint.Table
+	icons   *zeropoint.IconGrid
 	tableOn string // what the table last said
 	cal     *zeropoint.Calendar
 	due     *zeropoint.Calendar
@@ -102,6 +103,25 @@ func sortProcs(g *galleryState) {
 	for _, p := range g.procs {
 		tb.Keys = append(tb.Keys, strconv.Itoa(p.pid))
 	}
+}
+
+// galleryIcons is the icon view: a folder's things.
+func galleryIcons(s *state) *zeropoint.El {
+	g := &s.gal
+	names := []string{"Applications", "Desktop", "Documents", "Downloads", "Music", "Pictures",
+		"zeropoint.go", "notes.txt", "a rather long file name indeed.txt", "build.sh", "Public", "Movies",
+		"go.mod", "README.md", "Library", "screenshot.png"}
+	if g.icons == nil {
+		g.icons = &zeropoint.IconGrid{ID: "gal.icons", Keys: names, Multi: true}
+	}
+	g.icons.Item = func(i int) (*zeropoint.El, string) {
+		icon := zeropoint.IconFolder
+		if strings.Contains(names[i], ".") {
+			icon = zeropoint.IconFile
+		}
+		return zeropoint.Icon(icon, 44).Fg(t.Accent), names[i]
+	}
+	return zeropoint.IconView(t, g.icons).H(zeropoint.Px(230)).Radius(t.ControlRadius).Border(1, t.Border).Clip()
 }
 
 // galleryTable is the process table.
@@ -369,6 +389,9 @@ func galleryPage(s *state) *zeropoint.El {
 		gallerySection("Data table", "Sort, resize, pick with Ctrl and Shift; only the rows in view are built.",
 			galleryTable(s),
 		),
+		gallerySection("Icon view", "Finder's: click, arrows, Shift and Ctrl to pick; drag over empty space for a band; double-click opens.",
+			galleryIcons(s),
+		),
 		gallerySection("Date and time", "A month, a field that opens one (only days from today), and a time: arrows, typing or the wheel.",
 			zeropoint.Row(
 				zeropoint.CalendarView(t, g.cal),
@@ -441,6 +464,12 @@ func galleryFiles(s *state) *zeropoint.El {
 // galleryEvent handles the gallery's events.
 func galleryEvent(s *state, ev zeropoint.Event) bool {
 	g := &s.gal
+	if g.icons != nil {
+		if e, ok := g.icons.Event(ev); ok {
+			g.icons.Apply(e)
+			return true
+		}
+	}
 	if g.table != nil {
 		if e, ok := g.table.Event(ev); ok {
 			g.table.Apply(e)

@@ -87,6 +87,11 @@ type tableSpec struct {
 	multi    bool
 	rowH     float32
 	row      func(i int) *El // builds row i
+	// An IconView's: its items in rows (rowH tall), as many as fit, each
+	// at least cellW wide.
+	grid  bool
+	cellW float32
+	cell  func(i int) *El // builds item i
 }
 
 const tableOverscan = 12 // rows built either side of the view
@@ -236,7 +241,12 @@ func DataTable(t *Theme, tb *Table) *El {
 func (n *node) syncTable(e *El) {
 	sp := e.table
 	inner := e.kids[0]
-	total := len(sp.keys)
+	cols := 1
+	if sp.grid {
+		cols = sp.gridCols(n.tblWide)
+		n.tblCols = cols
+	}
+	total := sp.lines(cols)
 	view := n.tblView
 	if view <= 0 {
 		view = 600 // not laid out yet
@@ -249,7 +259,11 @@ func (n *node) syncTable(e *El) {
 	n.tblFrom, n.tblTo = first, last
 	kids := []*El{Row().Key("\x00above").H(Px(float32(first) * sp.rowH)).Shrink(0)}
 	for i := first; i < last; i++ {
-		kids = append(kids, sp.row(i))
+		if sp.grid {
+			kids = append(kids, sp.gridRow(i, cols))
+		} else {
+			kids = append(kids, sp.row(i))
+		}
 	}
 	kids = append(kids, Row().Key("\x00below").H(Px(float32(total-last)*sp.rowH)).Shrink(0))
 	inner.kids = kids
@@ -261,10 +275,15 @@ func (n *node) checkTable(c *frameCtx) {
 	sp := n.el.table
 	sc := c.scale
 	top, view := n.sy.cur/sc, n.viewH/sc
-	n.tblTop, n.tblView = top, view
+	n.tblTop, n.tblView, n.tblWide = top, view, n.viewW/sc
 	from, to := float32(n.tblFrom)*sp.rowH, float32(n.tblTo)*sp.rowH
 	margin := float32(tableOverscan/3) * sp.rowH
-	need := (n.tblFrom > 0 && top < from+margin) || (n.tblTo < len(sp.keys) && top+view > to-margin)
+	cols := 1
+	if sp.grid {
+		cols = sp.gridCols(n.tblWide)
+	}
+	need := (n.tblFrom > 0 && top < from+margin) || (n.tblTo < sp.lines(cols) && top+view > to-margin) ||
+		(sp.grid && cols != n.tblCols) // (resized: the rows hold more or fewer)
 	if need && c.win != nil {
 		c.win.treeDirty, c.win.dirty = true, true
 	}
@@ -390,15 +409,37 @@ func (w *Window) tableKey(tbl *node, k Key, mods Mods) bool {
 	n := len(sp.keys)
 	cur := slices.Index(sp.keys, sp.cursor)
 	page := 10
-	if b := tableBody(tbl); b != nil && b.tblView > 0 {
+	b := tableBody(tbl)
+	if b != nil && b.tblView > 0 {
 		page = max(1, int(b.tblView/sp.rowH)-1)
+	}
+	step := 1 // ↑↓: a row's items
+	if sp.grid {
+		if b != nil {
+			step = max(1, b.tblCols)
+		}
+		page *= step
 	}
 	to := cur
 	switch k {
 	case KeyDown:
-		to = cur + 1
+		to = cur + step
+		if cur < 0 {
+			to = 0
+		}
 	case KeyUp:
-		to = cur - 1
+		to = cur - step
+		if cur < 0 {
+			to = 0
+		}
+	case KeyRight, KeyLeft:
+		if !sp.grid {
+			return false
+		}
+		to = cur + 1
+		if k == KeyLeft {
+			to = cur - 1
+		}
 		if cur < 0 {
 			to = 0
 		}
@@ -449,7 +490,11 @@ func (w *Window) tableReveal(tbl *node, i int) {
 		return
 	}
 	sc := w.scale
-	rh := b.el.table.rowH * sc
+	sp := b.el.table
+	rh := sp.rowH * sc
+	if sp.grid {
+		i /= max(1, b.tblCols)
+	}
 	y0, y1 := float32(i)*rh, float32(i+1)*rh
 	var dy float32
 	switch {
