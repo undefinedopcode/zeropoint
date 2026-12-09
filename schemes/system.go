@@ -12,8 +12,13 @@ import (
 // to read well on that background, the one nearest the accent's hue
 // leaning toward it, and black and white tinted with the background's
 // hue. As PuddleJumper's "System" scheme.
-func System(t *zp.Theme) zp.ColorScheme {
-	bg := t.TermBg().WithAlpha(1) // a terminal's own background
+func System(t *zp.Theme) zp.ColorScheme { return SystemOn(t, t.TermBg()) }
+
+// SystemOn is System on another background: a wallpaper's tint
+// (WallpaperTint), say. Its text and colors read on it as System's do on
+// the theme's.
+func SystemOn(t *zp.Theme, bg zp.Color) zp.ColorScheme {
+	bg = bg.WithAlpha(1)
 	fg := t.Text.WithAlpha(1)
 	back, front, acc := toLab(bg), toLab(fg), toLab(t.Accent)
 	dark := back.L < front.L
