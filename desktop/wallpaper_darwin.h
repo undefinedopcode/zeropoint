@@ -5,7 +5,7 @@ int zp_mac_wallpaper_path(char *buf, int n);
 // zp_mac_image_rgba decodes an image (any ImageIO reads: HEIC too), at
 // most maxpx a side, as sRGB RGBA bytes (premultiplied), malloc'd: free
 // them. NULL if it can't.
-unsigned char *zp_mac_image_rgba(const char *path, int maxpx, int *w, int *h);
+unsigned char *zp_mac_image_rgba(const char *path, int maxpx, int dark, int *w, int *h);
 // zp_mac_wallpaper_watch has zpMacWallpaperPoke called (from the main
 // thread's run loop) when the wallpaper may have changed: a space
 // switched to, screens changed, light or dark.

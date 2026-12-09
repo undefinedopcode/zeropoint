@@ -54,6 +54,9 @@ func WatchWallpaper(f func(*image.RGBA)) (stop func(), err error) {
 		for {
 			p := wallpaperPath()
 			key := p
+			if wallpaperDark() { // a dynamic wallpaper's dark image
+				key += "\x00dark"
+			}
 			if st, err := os.Stat(p); err == nil {
 				key += "\x00" + st.ModTime().String()
 			}

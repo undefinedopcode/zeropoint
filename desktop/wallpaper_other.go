@@ -15,3 +15,5 @@ func decodeWallpaper(string, int) (*image.RGBA, error) {
 }
 
 func watchWallpaperNative() {}
+
+func wallpaperDark() bool { return false }

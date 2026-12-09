@@ -10,6 +10,7 @@
 #import <ImageIO/ImageIO.h>
 #include <dlfcn.h>
 #include "wallpaper_darwin.h"
+#include "appearance_darwin.h"
 
 static NSString *wallpaperDir(void) {
 	return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/com.apple.wallpaper"];
@@ -161,8 +162,7 @@ int zp_mac_wallpaper_path(char *buf, int n) {
 		NSString *p = [NSWorkspace.sharedWorkspace desktopImageURLForScreen:screen].path;
 		if (!p || [p isEqual:stockPicture]) {
 			NSDictionary *choice = choiceFor(uuid, spaceShowing(uuid));
-			BOOL dark = [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqual:@"Dark"];
-			NSString *still = aerialStill(choice) ?: extensionStill(choice, dark);
+			NSString *still = aerialStill(choice) ?: extensionStill(choice, zp_mac_dark());
 			if (still) p = still;
 		}
 		if (!p || ![p getFileSystemRepresentation:buf maxLength:n]) return 0;
@@ -170,19 +170,50 @@ int zp_mac_wallpaper_path(char *buf, int n) {
 	}
 }
 
-unsigned char *zp_mac_image_rgba(const char *path, int maxpx, int *w, int *h) {
+// appearanceIndex is which of a dynamic wallpaper's images is its light
+// or dark one: its metadata's apple_desktop:apr (light and dark), or
+// solar's or h24's "ap" (by the sun, or the hour: their light and dark
+// ones). Others, or none said: the first.
+static size_t appearanceIndex(CGImageSourceRef src, BOOL dark) {
+	size_t n = CGImageSourceGetCount(src);
+	if (n < 2) return 0;
+	CGImageMetadataRef meta = CGImageSourceCopyMetadataAtIndex(src, 0, NULL);
+	if (!meta) return 0;
+	__block NSDictionary *ap = nil;
+	CGImageMetadataEnumerateTagsUsingBlock(meta, NULL, NULL, ^bool(CFStringRef path, CGImageMetadataTagRef tag) {
+		NSString *prefix = [(NSString *)CGImageMetadataTagCopyPrefix(tag) autorelease];
+		NSString *name = [(NSString *)CGImageMetadataTagCopyName(tag) autorelease];
+		if (![prefix isEqual:@"apple_desktop"]) return true;
+		if (![name isEqual:@"apr"] && ![name isEqual:@"solar"] && ![name isEqual:@"h24"]) return true;
+		id v = [(id)CGImageMetadataTagCopyValue(tag) autorelease];
+		if (![v isKindOfClass:NSString.class]) return true;
+		NSData *data = [[[NSData alloc] initWithBase64EncodedString:v options:NSDataBase64DecodingIgnoreUnknownCharacters]
+		    autorelease];
+		NSDictionary *pl = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
+		if (![pl isKindOfClass:NSDictionary.class]) return true;
+		NSDictionary *d = [name isEqual:@"apr"] ? pl : pl[@"ap"];
+		if ([d isKindOfClass:NSDictionary.class]) {
+			ap = [d retain];
+			return false;
+		}
+		return true;
+	});
+	CFRelease(meta);
+	NSNumber *i = [ap autorelease][dark ? @"d" : @"l"];
+	return [i isKindOfClass:NSNumber.class] && i.unsignedIntegerValue < n ? i.unsignedIntegerValue : 0;
+}
+
+unsigned char *zp_mac_image_rgba(const char *path, int maxpx, int dark, int *w, int *h) {
 	@autoreleasepool {
 		NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
 		CGImageSourceRef src = CGImageSourceCreateWithURL((CFURLRef)url, NULL);
 		if (!src) return NULL;
-		// TODO: a dynamic wallpaper's (several images) light or dark one,
-		// as the appearance is; its first, for now.
 		NSDictionary *opts = @{
 			(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
 			(id)kCGImageSourceThumbnailMaxPixelSize: @(maxpx),
 			(id)kCGImageSourceCreateThumbnailWithTransform: @YES,
 		};
-		CGImageRef img = CGImageSourceCreateThumbnailAtIndex(src, 0, (CFDictionaryRef)opts);
+		CGImageRef img = CGImageSourceCreateThumbnailAtIndex(src, appearanceIndex(src, dark), (CFDictionaryRef)opts);
 		CFRelease(src);
 		if (!img) return NULL;
 		size_t iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
