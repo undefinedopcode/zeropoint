@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	zp "github.com/undefinedopcode/zeropoint"
 )
 
 func TestApply(t *testing.T) {
@@ -105,5 +107,24 @@ func TestNotify(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no NotificationClosed")
+	}
+}
+
+// On macOS the theme is the Mac look's colours, light or dark as the
+// system is, in its accent; the base's fonts and metrics stay.
+func TestMacTheme(t *testing.T) {
+	base := zp.DarkTheme
+	base.Font, base.Radius = "Base Sans", 7
+	pink := zp.Hex("#F74F9E")
+	light := Appearance{Desktop: "macOS", Scheme: Light, Accent: pink}.Theme(&base)
+	dark := Appearance{Desktop: "macOS", Scheme: Dark, Accent: pink}.Theme(&base)
+	if !light.IsLight() || dark.IsLight() {
+		t.Errorf("light %v, dark %v", light.IsLight(), dark.IsLight())
+	}
+	if light.Accent != pink || dark.Accent != pink {
+		t.Errorf("accents %v %v", light.Accent, dark.Accent)
+	}
+	if light.Font != "Base Sans" || light.Radius != 7 {
+		t.Errorf("base's font %q, radius %v", light.Font, light.Radius)
 	}
 }

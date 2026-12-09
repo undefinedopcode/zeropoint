@@ -20,7 +20,9 @@ const (
 	Light
 )
 
-// Appearance is how the desktop looks, from the settings portal.
+// Appearance is how the desktop looks: from the settings portal, or on
+// macOS the system's own settings (light or dark, the accent, contrast
+// and motion).
 type Appearance struct {
 	Scheme Scheme
 	// Accent is the desktop's accent color; zero alpha if it has none.
@@ -71,6 +73,9 @@ const appearanceNS = "org.freedesktop.appearance"
 // ReadAppearance reads the desktop's appearance. Settings the portal
 // doesn't have are left at their zero values.
 func ReadAppearance() (Appearance, error) {
+	if a, ok, err := nativeAppearance(); ok {
+		return a, err
+	}
 	conn, err := session()
 	if err != nil {
 		return Appearance{}, err
@@ -186,6 +191,9 @@ func (a *Appearance) apply(key string, v dbus.Variant) bool {
 // the colors that change with it, so on that, or Plasma's "palette
 // changed", the palette's read afresh.
 func WatchAppearance(f func(Appearance)) (stop func(), err error) {
+	if stop, ok, err := watchNative(f); ok {
+		return stop, err
+	}
 	a, err := ReadAppearance()
 	if err != nil {
 		return nil, err
@@ -261,6 +269,7 @@ func paletteChanged(s *dbus.Signal) bool {
 
 // Theme is base in the desktop's colors and fonts, where it has them:
 // Plasma's color scheme; on GNOME, Adwaita's colors in its light or dark;
+// on macOS, the Mac look's (its version's) in its light or dark;
 // elsewhere base's colors with the desktop's accent. The fonts are the
 // desktop's UI and monospace ones (Theme.Font and Theme.Mono, with their
 // sizes); radii, metrics and transitions stay base's.
@@ -271,6 +280,8 @@ func (a Appearance) Theme(base *zp.Theme) zp.Theme {
 		t = themeFrom(base, a.Palette, a.Accent)
 	case strings.EqualFold(a.Desktop, "GNOME"):
 		t = themeFrom(base, adwaita(a.Scheme == Dark), a.Accent)
+	case a.Desktop == "macOS":
+		t = macTheme(base, a.Scheme == Dark, a.Accent)
 	default:
 		t = *base
 		if a.Accent.A > 0 {

@@ -321,3 +321,18 @@ func first(cs ...zp.Color) zp.Color {
 	}
 	return zp.Color{}
 }
+
+// macTheme is base in the colours of the Mac's look (zp.PlatformLook:
+// Tahoe's from macOS 26), light or dark, in the system's accent.
+func macTheme(base *zp.Theme, dark bool, accent zp.Color) zp.Theme {
+	l := zp.PlatformLook().Theme(dark)
+	t := *base
+	t.Window, t.Surface, t.Titlebar = l.Window, l.Surface, l.Titlebar
+	t.Text, t.TextDim, t.Border, t.Danger = l.Text, l.TextDim, l.Border, l.Danger
+	t.Accent = l.Accent
+	if accent.A > 0 {
+		t.Accent = accent
+	}
+	t.Overlays()
+	return t
+}
