@@ -388,7 +388,7 @@ func settingRow(t *Theme, s Setting, ws []string) *El {
 		reset = IconButton(t, s.ID+".reset", IconReset).Size(13).W(Px(26)).Shrink(0).Tooltip("Reset to the default")
 	}
 	if s.Wide {
-		return Col(Row(text, reset).Align(Start).Gap(12), s.control(t)).Key(s.ID).Gap(8).Padding(6, 0).widget("setting")
+		return Col(Row(text, reset).W(Pct(100)).Align(Start).Gap(12), s.control(t)).Key(s.ID).Gap(8).Padding(6, 0).widget("setting")
 	}
 	return Row(text, s.control(t).Shrink(0), reset).Key(s.ID).Align(Center).Gap(12).Padding(6, 0).widget("setting")
 }

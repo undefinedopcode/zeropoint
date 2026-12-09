@@ -199,3 +199,38 @@ func TestSettingsWide(t *testing.T) {
 		t.Fatal("a narrow row's a column")
 	}
 }
+
+// A wide setting's label and description are the page's width: its
+// description wraps there.
+func TestSettingsWideWraps(t *testing.T) {
+	long := "A description long enough that it can't be on one line in a settings window five hundred pixels wide, so it has to wrap."
+	for _, look := range []Look{LookZeropoint, LookTahoe} {
+		thv := DarkTheme.WithLook(look)
+		th := &thv
+		pages := []SettingsPage{{Key: "p", Label: "Page"}}
+		set := []Setting{
+			{ID: "n", Page: "p", Section: "S", Label: "Narrow", Value: true, Default: true},
+			{ID: "fonts", Page: "p", Section: "S", Label: "Fonts", Description: long, Wide: true,
+				Control: func() *El {
+					return Col(ListView(th, "fonts.lv", "", Row(Text("a.sf2").Ellipsis()).Key("a")).H(Px(40))).ID("fonts.list")
+				}},
+		}
+		st := &SettingsState{ID: "set", Page: "p", Query: "fonts"}
+		h := newHarness(t, Col(SettingsView(th, st, pages, set)).W(Px(700)).H(Px(400)))
+		list := h.node("fonts.list")
+		var row *node
+		h.w.tree.walk(func(n *node) bool {
+			if n.el.key == "fonts" {
+				row = n
+			}
+			return row == nil
+		})
+		if row == nil {
+			t.Fatal("no row")
+		}
+		head := row.kids[0]
+		if head.abs.X < row.abs.X-0.5 || head.abs.X+head.abs.W > row.abs.X+row.abs.W+0.5 || head.abs.H < 30 || list.abs.W < head.abs.W-1 {
+			t.Fatalf("%v: the label's row %+v, the list %+v, in %+v", look, head.abs, list.abs, row.abs)
+		}
+	}
+}
