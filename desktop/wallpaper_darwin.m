@@ -1,27 +1,68 @@
 // The Mac's wallpaper, for its color. NSWorkspace says which image it
-// is (the space showing's), but for an aerial (a video) it says the stock DefaultDesktop.heic;
-// the wallpaper's settings say which aerial, and it keeps a still of
-// each. (Those aren't documented: where they can't be read, NSWorkspace's
-// answer stands.) No screen's captured: that would need permission.
+// is (the space showing's), but for an aerial (a video) or one drawn
+// live (Sequoia's) it says the stock DefaultDesktop.heic. Then the
+// wallpaper's settings say which, for the space showing, and there's a
+// still of it: the aerial's, or the extension drawing it's thumbnail.
+// (None of that is documented, and which space is showing is a private
+// call: where they fail, NSWorkspace's answer stands.) No screen's
+// captured: that would need permission.
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
+#include <dlfcn.h>
 #include "wallpaper_darwin.h"
 
 static NSString *wallpaperDir(void) {
 	return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/com.apple.wallpaper"];
 }
 
-// The choice of wallpaper for a display (its UUID), or for them all.
-static NSDictionary *choiceFor(NSString *displayUUID) {
-	NSString *index = [wallpaperDir() stringByAppendingPathComponent:@"Store/Index.plist"];
-	NSDictionary *store = [NSDictionary dictionaryWithContentsOfFile:index];
-	if (![store isKindOfClass:NSDictionary.class]) return nil;
-	// TODO: a space's own aerial (store[@"Spaces"]): which space is
-	// showing isn't public. (A space's own picture is NSWorkspace's.)
-	NSDictionary *entry = nil;
-	NSDictionary *displays = store[@"Displays"];
-	if (displayUUID && [displays isKindOfClass:NSDictionary.class]) entry = displays[displayUUID];
-	if (![entry isKindOfClass:NSDictionary.class]) entry = store[@"AllSpacesAndDisplays"];
+// The space showing on a display (its UUID, or nil for the main one),
+// as the wallpaper's settings know it: a UUID ("" the first space), nil
+// where it can't be told. Which space is showing isn't public: SkyLight's
+// CGSManagedDisplayGetCurrentSpace / CGSGetActiveSpace say its number,
+// looked up at run time (so their going away only loses spaces), and
+// com.apple.spaces.plist lists each number's UUID. (Its "Current Space"
+// is written late, so isn't used.)
+typedef int (*cgsConnFn)(void);
+typedef uint64_t (*cgsActiveFn)(int);
+typedef uint64_t (*cgsDisplaySpaceFn)(int, CFStringRef);
+
+static NSString *spaceShowing(NSString *displayUUID) {
+	static cgsConnFn conn;
+	static cgsActiveFn active;
+	static cgsDisplaySpaceFn onDisplay;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		conn = (cgsConnFn)dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+		active = (cgsActiveFn)dlsym(RTLD_DEFAULT, "CGSGetActiveSpace");
+		onDisplay = (cgsDisplaySpaceFn)dlsym(RTLD_DEFAULT, "CGSManagedDisplayGetCurrentSpace");
+	});
+	if (!conn) return nil;
+	int cid = conn();
+	uint64_t id = 0;
+	if (onDisplay && displayUUID) id = onDisplay(cid, (CFStringRef)displayUUID);
+	if (!id && active) id = active(cid);
+	if (!id) return nil;
+	NSString *prefs = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences/com.apple.spaces.plist"];
+	NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:prefs];
+	NSArray *monitors = d[@"SpacesDisplayConfiguration"][@"Management Data"][@"Monitors"];
+	if (![monitors isKindOfClass:NSArray.class]) return nil;
+	for (NSDictionary *m in monitors) {
+		if (![m isKindOfClass:NSDictionary.class]) continue;
+		NSArray *spaces = m[@"Spaces"];
+		if (![spaces isKindOfClass:NSArray.class]) continue;
+		for (NSDictionary *sp in spaces) {
+			if (![sp isKindOfClass:NSDictionary.class]) continue;
+			NSNumber *n = sp[@"ManagedSpaceID"];
+			NSString *u = sp[@"uuid"];
+			if ([n isKindOfClass:NSNumber.class] && n.unsignedLongLongValue == id && [u isKindOfClass:NSString.class])
+				return u;
+		}
+	}
+	return nil;
+}
+
+// A store entry's first choice (its Linked side, or Desktop's).
+static NSDictionary *firstChoice(NSDictionary *entry) {
 	if (![entry isKindOfClass:NSDictionary.class]) return nil;
 	NSDictionary *side = entry[@"Linked"];
 	if (![side isKindOfClass:NSDictionary.class]) side = entry[@"Desktop"];
@@ -30,6 +71,27 @@ static NSDictionary *choiceFor(NSString *displayUUID) {
 	if (![choices isKindOfClass:NSArray.class] || choices.count == 0) return nil;
 	NSDictionary *c = choices[0];
 	return [c isKindOfClass:NSDictionary.class] ? c : nil;
+}
+
+// The choice of wallpaper for a display (its UUID) on a space (its UUID):
+// the space's own for the display, or for its displays; then the
+// display's; then all's.
+static NSDictionary *choiceFor(NSString *displayUUID, NSString *spaceUUID) {
+	NSString *index = [wallpaperDir() stringByAppendingPathComponent:@"Store/Index.plist"];
+	NSDictionary *store = [NSDictionary dictionaryWithContentsOfFile:index];
+	if (![store isKindOfClass:NSDictionary.class]) return nil;
+	NSDictionary *c = nil;
+	NSDictionary *spaces = store[@"Spaces"];
+	NSDictionary *space = spaceUUID && [spaces isKindOfClass:NSDictionary.class] ? spaces[spaceUUID] : nil;
+	if ([space isKindOfClass:NSDictionary.class]) {
+		NSDictionary *displays = space[@"Displays"];
+		if (displayUUID && [displays isKindOfClass:NSDictionary.class]) c = firstChoice(displays[displayUUID]);
+		if (!c) c = firstChoice(space[@"Default"]);
+	}
+	NSDictionary *displays = store[@"Displays"];
+	if (!c && displayUUID && [displays isKindOfClass:NSDictionary.class]) c = firstChoice(displays[displayUUID]);
+	if (!c) c = firstChoice(store[@"AllSpacesAndDisplays"]);
+	return c;
 }
 
 // An aerial's still, if the choice is an aerial and there is one.
@@ -43,6 +105,39 @@ static NSString *aerialStill(NSDictionary *choice) {
 	NSString *p = [wallpaperDir() stringByAppendingPathComponent:
 	                                  [NSString stringWithFormat:@"aerials/thumbnails/%@.png", asset]];
 	return [NSFileManager.defaultManager fileExistsAtPath:p] ? p : nil;
+}
+
+// A wallpaper drawn live by a system extension (Sequoia's, say:
+// com.apple.wallpaper.choice.X, drawn by com.apple.wallpaper.extension.X)
+// has its thumbnail: light or dark, as the desktop is, or its one.
+static NSString *extensionStill(NSDictionary *choice, BOOL dark) {
+	NSString *prov = choice[@"Provider"];
+	NSString *const prefix = @"com.apple.wallpaper.choice.";
+	if (![prov isKindOfClass:NSString.class] || ![prov hasPrefix:prefix]) return nil;
+	NSString *want = [@"com.apple.wallpaper.extension." stringByAppendingString:[prov substringFromIndex:prefix.length]];
+	static NSMutableDictionary *found; // extension ID → its Resources
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		found = [NSMutableDictionary new];
+		NSString *dir = @"/System/Library/ExtensionKit/Extensions";
+		for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:NULL]) {
+			if (![name hasSuffix:@".appex"]) continue;
+			NSString *contents = [[dir stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"Contents"];
+			NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[contents stringByAppendingPathComponent:@"Info.plist"]];
+			NSString *id = info[@"CFBundleIdentifier"];
+			if ([id isKindOfClass:NSString.class]) found[id] = [contents stringByAppendingPathComponent:@"Resources"];
+		}
+	});
+	NSString *res;
+	@synchronized(found) {
+		res = found[want];
+	}
+	if (!res) return nil;
+	for (NSString *name in @[ dark ? @"thumbnail dark.heic" : @"thumbnail light.heic", @"thumbnail.heic" ]) {
+		NSString *p = [res stringByAppendingPathComponent:name];
+		if ([NSFileManager.defaultManager fileExistsAtPath:p]) return p;
+	}
+	return nil;
 }
 
 // What NSWorkspace says for an aerial.
@@ -65,7 +160,9 @@ int zp_mac_wallpaper_path(char *buf, int n) {
 		// does it say the stock picture, and the settings say which.
 		NSString *p = [NSWorkspace.sharedWorkspace desktopImageURLForScreen:screen].path;
 		if (!p || [p isEqual:stockPicture]) {
-			NSString *still = aerialStill(choiceFor(uuid));
+			NSDictionary *choice = choiceFor(uuid, spaceShowing(uuid));
+			BOOL dark = [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqual:@"Dark"];
+			NSString *still = aerialStill(choice) ?: extensionStill(choice, dark);
 			if (still) p = still;
 		}
 		if (!p || ![p getFileSystemRepresentation:buf maxLength:n]) return 0;
