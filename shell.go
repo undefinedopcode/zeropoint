@@ -485,8 +485,15 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		key = "full"
 		var header *El
 		if open {
+			// Level with the bar: the title bar's height; in Tahoe's
+			// sidebar, floating 8px in, the toolbar's less those 8px
+			// above and below.
+			h := t.TitleHeight()
+			if t.spec().tahoe {
+				h = t.ToolbarHeight() - 16
+			}
 			header = Row(WindowControls(t, Leading), Spacer(), toggle(true)).
-				H(Px(t.ToolbarHeight()-16)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
+				H(Px(h)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
 		}
 		main := Col(bar(!open, !open, true), withDrawer(area())).Grow(1).MinW(Px(0))
 		kids := []*El{column(header)}

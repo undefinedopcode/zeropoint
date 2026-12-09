@@ -258,3 +258,20 @@ func TestShellToolbarSpacer(t *testing.T) {
 		t.Fatalf("a button squeezed to %v", w)
 	}
 }
+
+// In every look, the full-height sidebar's toggle is level with the
+// window buttons in the content's toolbar (Tahoe's floating sidebar's
+// header too: 8px in, the toolbar's height less those 8px each side).
+func TestShellToggleLevel(t *testing.T) {
+	for _, look := range Looks {
+		th := look.Theme(true)
+		s := &SidebarState{ID: "shell", Open: true, Width: 220}
+		o := ShellOpts{State: s, Title: "Mail"}
+		h := newHarness(t, Col())
+		h.show(Shell(&th, testNav(false), o, Col(Text("content")).ID("content")).OwnTitlebar(true))
+		mid := func(id string) float32 { nd := h.node(id); return (nd.abs.Y + nd.abs.H/2) / h.w.scale }
+		if d := mid("shell.toggle") - mid("zeropoint:close"); d > 1 || d < -1 {
+			t.Errorf("%v: the toggle's %.1fpx from level with the buttons", look, d)
+		}
+	}
+}
