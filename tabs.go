@@ -109,10 +109,15 @@ func tabTrack(t *Theme, sc, row *El) {
 		}
 		sc.Bg(haloTrack(t)).Radius(t.ControlRadius + 2)
 	case TabsCapsules: // tabs edge to edge on a capsule, split by hairlines
-		row.Gap(0).Padding(2)
-		if row.style.MinW.v > 0 {
-			row.style.MinW.v += 4
+		// The tabs share the track's width evenly, down to their least
+		// widths; then it scrolls.
+		row.Gap(0).Padding(2).W(Pct(100))
+		var least float32 = 4
+		for _, tab := range row.kids {
+			tab.Grow(1).Shrink(1).Basis(Px(0))
+			least += tab.style.MinW.v
 		}
+		row.MinW(Px(least))
 		sc.Bg(haloTrack(t)).Radius(capsuleH/2 + 2)
 		capsuleDividers(row)
 	}

@@ -945,3 +945,27 @@ func TestTabStyles(t *testing.T) {
 		}
 	}
 }
+
+// Capsule tabs share their track's width evenly, whatever widths they
+// were given (an app's NavTab), and scroll once at their least.
+func TestCapsulesFill(t *testing.T) {
+	th := DarkTheme.WithLook(LookTahoe)
+	nav := func(n int) Nav {
+		v := Nav{ID: "nav", Selected: "t0"}
+		for i := range n {
+			id := fmt.Sprint("t", i)
+			v.Items = append(v.Items, NavItem{ID: id, Label: id, Closable: true,
+				Tab: NavTab(&th, "nav", NavItem{ID: id, Label: id, Closable: true}, i == 0).ID(id).W(Px(150))})
+		}
+		return v
+	}
+	h := newHarness(t, Col(NavTabs(&th, nav(3), NavTabsOpts{})).W(Px(800)))
+	a, c := h.node("t0"), h.node("t2")
+	if a.abs.W < 200 || a.abs.W != c.abs.W || c.abs.X+c.abs.W < 790 {
+		t.Fatalf("three tabs in 800: %+v %+v", a.abs, c.abs)
+	}
+	h.show(Col(NavTabs(&th, nav(20), NavTabsOpts{})).W(Px(800)))
+	if a := h.node("t0"); a.abs.W < tabMinW {
+		t.Fatalf("twenty tabs: %+v", a.abs)
+	}
+}
