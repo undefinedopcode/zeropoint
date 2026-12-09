@@ -3,6 +3,7 @@ package schemes
 import (
 	"image"
 	"image/color"
+	"math"
 	"math/rand"
 	"testing"
 
@@ -107,5 +108,33 @@ func TestTintMix(t *testing.T) {
 	}
 	if m := a.Mix(b, 1); m.Background.Contrast(b.Background) > 1.01 {
 		t.Error("Mix 1 isn't b")
+	}
+}
+
+// A theme in a tint: its surfaces take the tint's hue, keeping their
+// lightness (text reads on them as before); the rest is the theme's.
+func TestTintTheme(t *testing.T) {
+	for _, base := range []zp.Theme{zp.DarkTheme, zp.LightTheme} {
+		bg := zp.Hex("#121c25")
+		if base.Window == zp.LightTheme.Window {
+			bg = zp.Hex("#e6eaf2")
+		}
+		got := TintTheme(base, bg)
+		for _, p := range [][2]zp.Color{{base.Window, got.Window}, {base.Surface, got.Surface}, {base.Titlebar, got.Titlebar}, {base.Border, got.Border}} {
+			a, b := toLab(p[0]), toLab(p[1])
+			want := toLab(bg).chroma() * max(0, min(1, (1-a.L)/0.1))
+			if math.Abs(a.L-b.L) > 0.01 || math.Abs(b.chroma()-want) > 0.005 || (want > 0.005 && hueDist(b.hue(), toLab(bg).hue()) > 3) {
+				t.Errorf("%v → %v: L %.3f→%.3f, hue %.0f (want %.0f)", p[0].Hex(), p[1].Hex(), a.L, b.L, b.hue(), toLab(bg).hue())
+			}
+		}
+		if r := base.Text.Contrast(got.Window) / base.Text.Contrast(base.Window); r < 0.95 || r > 1.05 {
+			t.Errorf("text's contrast changed by %.2f", r)
+		}
+		if got.Text != base.Text || got.Accent != base.Accent || got.Hover != base.Hover {
+			t.Error("text, accent or hover changed")
+		}
+		if grey := TintTheme(base, zp.Hex("#808080")); toLab(grey.Window).chroma() > 0.002 {
+			t.Errorf("a grey tint coloured the window: %v", grey.Window.Hex())
+		}
 	}
 }

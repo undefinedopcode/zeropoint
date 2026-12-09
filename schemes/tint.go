@@ -185,3 +185,26 @@ func dominant(px []lab, k int) lab {
 	}
 	return centers[best]
 }
+
+// TintTheme is t with its surfaces (the window, raised panels, title bar
+// and borders) in bg's hue and colourfulness, each keeping its own
+// lightness: dialogs, menus and settings in a tint (a wallpaper's, as
+// Tint.Background) while reading as the look's, their text as legible.
+// The text, accent and hover overlays are t's.
+func TintTheme(t zp.Theme, bg zp.Color) zp.Theme {
+	c := toLab(bg.WithAlpha(1))
+	C, h := c.chroma(), c.hue()
+	if C < 1e-4 {
+		C = 0
+	}
+	in := func(x zp.Color) zp.Color {
+		if x.A == 0 {
+			return x
+		}
+		L := toLab(x.WithAlpha(1)).L
+		// Less toward white and black, which take none.
+		return lch(L, C*max(0, min(1, (1-L)/0.1, L/0.1)), h).WithAlpha(x.A)
+	}
+	t.Window, t.Surface, t.Titlebar, t.Border = in(t.Window), in(t.Surface), in(t.Titlebar), in(t.Border)
+	return t
+}
