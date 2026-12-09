@@ -26,15 +26,35 @@ func MixedCheckbox(t *Theme, id, label string) *El {
 	return toggleRow(t, id, label, false, box).widget("checkbox", "mixed")
 }
 
+// The control sizes, as macOS has them (mini 16, small 20, regular 24,
+// large 28, extra large 36 in Tahoe).
+
+// Mini makes a push button, Select or PullDown, or a Segmented control
+// the smallest: for inspectors' and palettes' densest rows. Elsewhere it
+// does nothing.
+func (e *El) Mini() *El { return e.sized(16, 4, 7) }
+
 // Small makes a push button (Button, PrimaryButton, DangerButton), a
 // Select or PullDown, or a Segmented control smaller: for dense panels
 // and toolbars. Elsewhere it does nothing.
-func (e *El) Small() *El { return e.sized(19, 2, 9) }
+func (e *El) Small() *El {
+	if e.theme != nil && e.theme.spec().mac && macM(e.theme).flatFace {
+		return e.sized(20, 2, 9)
+	}
+	return e.sized(19, 2, 9)
+}
 
 // Large makes a push button, Select or PullDown larger: a dialog's main
 // actions. Elsewhere it does nothing.
 func (e *El) Large() *El { return e.sized(28, 0, 16) }
 
+// ExtraLarge makes a push button, Select or PullDown larger still: a
+// window's one main action (a welcome's Continue). Elsewhere it does
+// nothing.
+func (e *El) ExtraLarge() *El { return e.sized(36, 0, 20) }
+
+// sized sets a control's height h, its font smaller by smaller points,
+// a button's sides padded by pad.
 func (e *El) sized(h, smaller, pad float32) *El {
 	has := func(c string) bool { return slices.Contains(e.classes, c) }
 	size := func(el *El) {
@@ -44,7 +64,7 @@ func (e *El) sized(h, smaller, pad float32) *El {
 	}
 	switch {
 	case has("segmented"):
-		if smaller == 0 {
+		if smaller <= 0 {
 			return e
 		}
 		size(e)
@@ -57,13 +77,19 @@ func (e *El) sized(h, smaller, pad float32) *El {
 	case has("button") || has("select") || has("pull-down"):
 		size(e)
 		e.H(Px(h)).MinH(Px(h))
-		if smaller == 0 && e.theme != nil && macM(e.theme).flatFace { // Tahoe's large ones are capsules
+		if smaller <= 0 && e.theme != nil && e.theme.spec().mac && macM(e.theme).flatFace { // Tahoe's large ones are capsules
 			e.Radius(h / 2)
 		}
 		if smaller > 0 && e.style.Radius[0] > 7 { // (Halo's 10 would make a pill of it)
 			e.Radius(7)
 		}
+		if smaller > 2 && e.style.Radius[0] > 5 { // (a mini one's corners are smaller still)
+			e.Radius(5)
+		}
 		e.style.Padding.Top, e.style.Padding.Bottom = 0, 0
+		if has("select") && e.theme != nil && e.theme.spec().mac { // (AppKit's pop-ups widen with their size)
+			e.MinW(Px(map[float32]float32{16: 80, 19: 90, 20: 90, 28: 120, 36: 130}[h]))
+		}
 		if has("button") {
 			e.style.Padding.Left, e.style.Padding.Right = pad, pad
 		}

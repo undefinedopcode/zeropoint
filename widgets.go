@@ -287,9 +287,21 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 		ty, op, k = 8, 0, 0.96
 	}
 	box := Col(dialog).Bg(t.Surface).Border(1, t.Border).Radius(12).Padding(20).Gap(12)
-	if t.spec().halo {
+	veil, blur := Hex("#000000").WithAlpha(0.45), float32(4)
+	switch {
+	case t.spec().tahoe: // macOS 26's sheet: a rounded panel over a light veil
+		fill, edge := t.Window.Mix(black, 0.066), black.WithAlpha(0.3)
+		veil = black.WithAlpha(0.2)
+		if !t.IsLight() {
+			fill, edge = t.Window.Mix(white, 0.01), black.WithAlpha(0.9)
+			veil = black.WithAlpha(0.3)
+		}
+		blur = 0
+		box.Bg(fill).Border(1, edge).Radius(22).Padding(20, 16, 16, 16).
+			Shadow(Shadow{Y: 10, Blur: 36, Color: black.WithAlpha(0.25)})
+	case t.spec().halo:
 		box.Border(1, haloEdge(t)).Radius(16).Shadow(haloPop(t))
-	} else {
+	default:
 		box.Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)})
 	}
 	box.
@@ -298,9 +310,28 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 		widget("modal")
 	box.cancel = id
 	return Col(box).ID(id).Justify(Center).Align(Center).
-		Bg(Hex("#000000").WithAlpha(0.45)).BackdropBlur(4).Opacity(op).Inert(!open).Transition(d).
+		Bg(veil).BackdropBlur(blur).Opacity(op).Inert(!open).Transition(d).
 		Enter(func(s *Style) { s.Opacity = 0 }).
 		widget("modal-backdrop")
+}
+
+// Alert is a Modal's contents asking a question: a title, a message
+// (or none), and the buttons (the default, a PrimaryButton, last). In
+// the Tahoe look, as macOS 26's alerts: left-aligned words over large
+// capsule buttons sharing the width; elsewhere the buttons at the right.
+func Alert(t *Theme, title, message string, buttons ...*El) *El {
+	words := Col(Text(title).Bold().Wrap()).Gap(6)
+	if message != "" {
+		words.Kids(Text(message).Wrap())
+	}
+	row := Row(buttons...).Gap(8)
+	if t.spec().tahoe {
+		for _, b := range buttons {
+			b.Large().Grow(1).Basis(Px(0))
+		}
+		return Col(words, row).Gap(16).W(Px(228)).widget("alert")
+	}
+	return Col(words, row.Justify(End)).Gap(16).MaxW(Px(420)).widget("alert")
 }
 
 // TextInput is a single-line text field. As the user edits, the toolkit

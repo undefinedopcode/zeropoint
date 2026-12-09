@@ -198,6 +198,7 @@ const (
 	roleHueBar
 	roleSwatch
 	roleSubmenu // a SubMenu's item
+	roleStar    // a Rating's star
 )
 
 func box(column bool, kids []*El) *El {

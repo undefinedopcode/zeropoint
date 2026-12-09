@@ -30,6 +30,7 @@ type galleryState struct {
 	host    string // the comboboxes' text
 	lang    string
 	combo   string // what they last chose
+	rating  int    // the rating's stars
 	filters map[string]bool
 	tags    []string
 	tagText string
@@ -319,6 +320,20 @@ func galleryPage(s *state) *zeropoint.El {
 				{Value: "split", Icon: zeropoint.IconSidebar, Detail: "Split"},
 			}, g.view),
 		),
+		gallerySection("Levels and rating", "How full: green, yellow past a warning level, red past a critical one; in cells, as a meter. The volume slider above drives them. Click a star to rate.",
+			zeropoint.Row(
+				zeropoint.LevelIndicator(t, g.ctlVol, 100, 70, 90, false).W(zeropoint.Px(180)),
+				zeropoint.LevelIndicator(t, g.ctlVol, 100, 70, 90, true).W(zeropoint.Px(180)),
+				zeropoint.Rating(t, "gal.rating", g.rating, 5),
+			).Gap(20).Align(zeropoint.Center).Wrap(),
+		),
+		gallerySection("Sizes", "Mini, small, regular, large and extra large, as macOS has them.",
+			zeropoint.Row(
+				zeropoint.Button(t, "gal.sz.mini", "Mini").Mini(), zeropoint.Button(t, "gal.sz.small", "Small").Small(),
+				zeropoint.Button(t, "gal.sz.reg", "Regular"), zeropoint.Button(t, "gal.sz.large", "Large").Large(),
+				zeropoint.PrimaryButton(t, "gal.sz.xl", "Extra Large").ExtraLarge(),
+			).Gap(10).Align(zeropoint.Center).Wrap(),
+		),
 		gallerySection("Spinner", "Working, length unknown. With reduced motion it breathes instead of turning.",
 			zeropoint.Row(zeropoint.Spinner(t, 14, ""), zeropoint.Spinner(t, 20, ""), zeropoint.Spinner(t, 32, ""),
 				zeropoint.Spinner(t, 16, "Connecting to pallid-owl…")).Gap(20).Align(zeropoint.Center),
@@ -506,6 +521,10 @@ func galleryEvent(s *state, ev zeropoint.Event) bool {
 	case zeropoint.ValueChanged:
 		if e.ID == "gal.c.vol" || e.ID == "gal.c.vvol" {
 			g.ctlVol = e.Value
+			return true
+		}
+		if e.ID == "gal.rating" {
+			g.rating = int(e.Value)
 			return true
 		}
 	case zeropoint.TokensChanged:

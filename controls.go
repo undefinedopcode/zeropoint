@@ -522,6 +522,9 @@ func (w *Window) controlClick(n *node) bool {
 		}
 	case roleTokenRemove:
 		w.tokenRemove(n)
+	case roleStar:
+		v, _ := strconv.Atoi(e.optValue)
+		w.emit(ValueChanged{ID: e.optOf, Value: float64(v), Final: true})
 	case roleTableHeader, roleTableRow:
 		w.tableClick(n)
 	case roleCalDay:
