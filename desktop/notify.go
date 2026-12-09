@@ -67,6 +67,9 @@ const (
 // Notify shows a notification and returns its ID (for Replaces and
 // CloseNotification, and to match NotificationEvents).
 func Notify(n Notification) (uint32, error) {
+	if id, err, ok := nativeNotify(n); ok {
+		return id, err
+	}
 	conn, err := session()
 	if err != nil {
 		return 0, err
@@ -87,6 +90,9 @@ func Notify(n Notification) (uint32, error) {
 
 // CloseNotification closes a notification this app showed.
 func CloseNotification(id uint32) error {
+	if err, ok := nativeCloseNotification(id); ok {
+		return err
+	}
 	conn, err := session()
 	if err != nil {
 		return err
@@ -98,6 +104,9 @@ func CloseNotification(id uint32) error {
 // app's and others': match the IDs Notify returned), on its own
 // goroutine, until stop is called.
 func WatchNotifications(f func(NotificationEvent)) (stop func(), err error) {
+	if stop, err, ok := nativeWatchNotifications(f); ok {
+		return stop, err
+	}
 	return signals([]dbus.MatchOption{
 		dbus.WithMatchInterface(notifyName),
 		dbus.WithMatchObjectPath(notifyPath),
