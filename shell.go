@@ -205,8 +205,8 @@ type ShellOpts struct {
 	// On macOS they're otherwise the system's materials, tinted by the
 	// wallpaper behind the window as native windows are (unless the app
 	// gives SidebarBg or SidebarGlass); with Reduce Transparency, solid.
-	NoTint bool
-	NoDivider    bool // no line between the sidebar and the content
+	NoTint    bool
+	NoDivider bool // no line between the sidebar and the content
 	// Crossfade is the fade between arrangements (sidebar and tabs, one
 	// layout and another): default 180ms, negative none.
 	Crossfade time.Duration
