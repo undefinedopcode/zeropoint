@@ -901,6 +901,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		if s.Glass != GlassNone && s.GlassFallback.A > 0 && !(c.glass && l == c.glassList && !c.ghost) {
 			fill = s.GlassFallback // (no glass: solid)
 		}
+		if n.term != nil && n.el.termOpacitySet {
+			fill.A = 0 // the terminal draws its default background itself, at its opacity (BgOpacity)
+		}
 		q := render.Quad{
 			Rect: r, Radii: radii, Fill: fill.r(),
 			Border: n.border.cur.r(), BorderWidth: dbw, Opacity: op, Fade: fadeOf(s.Fade),

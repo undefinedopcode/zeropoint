@@ -1410,3 +1410,16 @@ func TestTerminalMarginOpaque(t *testing.T) {
 		}
 	}
 }
+
+// With BgOpacity, the element's background (the default color) isn't
+// also drawn solid under the terminal's own.
+func TestTerminalBgOpacityClear(t *testing.T) {
+	h := newHarness(t, Col(Terminal(&DarkTheme, "term", &fakeTerm{}).BgOpacity(0).W(Px(400)).H(Px(200))).Align(Start))
+	h.frame()
+	n := h.node("term")
+	for _, q := range h.w.list.Quads {
+		if q.Rect == n.abs && q.Fill.A > 0 {
+			t.Fatalf("a solid background under the terminal: %+v", q.Fill)
+		}
+	}
+}
