@@ -302,7 +302,13 @@ type NavTabsOpts struct {
 // selected or not.
 func NavTab(t *Theme, navID string, it NavItem, selected bool) *El {
 	tab := tabEl(t, navID, Tab{Key: it.ID, Title: it.Label, Icon: it.Icon, Dot: it.Dot}, selected)
-	if !it.Closable {
+	if !it.Closable && t.tabStyle() == TabsCapsules { // (its place kept, for the title's centre)
+		for _, k := range tab.kids {
+			if k.role == roleTabClose {
+				k.kids, k.role, k.hover, k.groupHover = nil, 0, nil, nil
+			}
+		}
+	} else if !it.Closable {
 		tab.kids = slices.DeleteFunc(tab.kids, func(k *El) bool { return k.role == roleTabClose })
 		tab.Padding(0, 10, 0, 10)
 	}

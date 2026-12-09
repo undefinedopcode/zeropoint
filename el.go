@@ -192,6 +192,7 @@ const (
 	roleTabs
 	roleTab
 	roleTabClose
+	roleTabDivider // a capsule tab's hairline (TabsCapsules)
 	rolePicker
 	roleColorArea
 	roleHueBar

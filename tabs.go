@@ -37,6 +37,10 @@ const (
 	// TabsPills: the tabs on a tinted track, the active one raised on it
 	// (as a Segmented control's choice).
 	TabsPills
+	// TabsCapsules: as Safari's on macOS 26: the tabs share a rounded
+	// track, split by hairlines, the active one a raised capsule; titles
+	// centred, a tab's close button at its left while it's hovered.
+	TabsCapsules
 )
 
 // tabStyle is the style t's tabs are drawn in.
@@ -47,8 +51,13 @@ func (t *Theme) tabStyle() TabStyle {
 	if t.spec().halo {
 		return TabsUnderline
 	}
+	if t.spec().tahoe {
+		return TabsCapsules
+	}
 	return TabsButtons
 }
+
+const capsuleH = 26 // a capsule tab's height; its track's is 4 more
 
 const (
 	tabMaxW = 200
@@ -99,6 +108,31 @@ func tabTrack(t *Theme, sc, row *El) {
 			row.style.MinW.v += 6
 		}
 		sc.Bg(haloTrack(t)).Radius(t.ControlRadius + 2)
+	case TabsCapsules: // tabs edge to edge on a capsule, split by hairlines
+		row.Gap(0).Padding(2)
+		if row.style.MinW.v > 0 {
+			row.style.MinW.v += 4
+		}
+		sc.Bg(haloTrack(t)).Radius(capsuleH/2 + 2)
+		capsuleDividers(row)
+	}
+}
+
+// capsuleDividers hides the hairlines that would touch the active tab
+// (its own and the next's), and the first's.
+func capsuleDividers(row *El) {
+	prevActive := true // the first tab's: nothing before it
+	for _, tab := range row.kids {
+		active := false
+		for _, k := range tab.kids {
+			if k.role == roleTabDivider {
+				active = k.optValue == "active"
+				if prevActive || active {
+					k.Opacity(0)
+				}
+			}
+		}
+		prevActive = active
 	}
 }
 
@@ -133,6 +167,8 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 		if active {
 			e.Shadow(Shadow{Y: -2, Color: t.Accent, Inset: true})
 		}
+	case TabsCapsules:
+		return capsuleTab(t, strip, tb, active, e, fg)
 	case TabsPills:
 		e.H(Px(26)).Radius(t.ControlRadius - 1)
 		if active {
@@ -165,6 +201,46 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 	}
 	x.role, x.optOf, x.optValue = roleTabClose, strip, tb.Key
 	e.Kids(x)
+	e.role, e.optOf, e.optValue = roleTab, strip, tb.Key
+	return e.widget("tab")
+}
+
+// capsuleTab is tb drawn as a capsule (TabsCapsules), e the tab begun:
+// a hairline at its left (capsuleDividers hides the ones by the active
+// tab), its close button next, then its icon and title centred, and its
+// dot.
+func capsuleTab(t *Theme, strip string, tb Tab, active bool, e *El, fg Color) *El {
+	e.H(Px(capsuleH)).Radius(capsuleH/2).Gap(0).Padding(0, 6, 0, 0).Border(1, Transparent).HoverGroup()
+	div := Col().W(Px(1)).H(Px(14)).Shrink(0).Bg(haloEdge(t)).Margin(0, 5, 0, 0).Transition(t.Transition).
+		GroupHover(func(s *Style) { s.Opacity = 0 })
+	div.role = roleTabDivider
+	if active {
+		div.optValue = "active"
+		e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+	} else {
+		e.Hover(func(s *Style) { s.Background = t.Hover })
+	}
+	x := Row(Icon(IconClose, 11)).ID(tb.Key + "\x00close").W(Px(18)).H(Px(18)).Shrink(0).Radius(9).
+		Justify(Center).Align(Center).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
+		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
+		widget("tab-close")
+	if !active {
+		x.Opacity(0).GroupHover(func(s *Style) { s.Opacity = 1 })
+	}
+	x.role, x.optOf, x.optValue = roleTabClose, strip, tb.Key
+	mid := Row().Gap(6).Align(Center).Justify(Center).Grow(1).Shrink(1).MinW(Px(0)).Padding(0, 4)
+	if tb.Icon != nil {
+		mid.Kids(Icon(tb.Icon, 14).Fg(fg).Shrink(0))
+	}
+	mid.Kids(Text(tb.Title).Fg(fg).Ellipsis().Shrink(1).MinW(Px(0)))
+	end := Row().W(Px(18)).Shrink(0).Justify(Center).Align(Center) // the dot's, or as wide as the close
+	switch {
+	case tb.Dot.A > 0:
+		end.Kids(Dot(tb.Dot, 6))
+	case tb.Activity && !active:
+		end.Kids(Dot(t.Accent, 6))
+	}
+	e.Kids(div, x, mid, end)
 	e.role, e.optOf, e.optValue = roleTab, strip, tb.Key
 	return e.widget("tab")
 }

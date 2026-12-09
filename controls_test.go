@@ -928,4 +928,20 @@ func TestTabStyles(t *testing.T) {
 	if sc := TabStrip(&b, "ts", tabs, "a", b.Window).kids[0]; sc.style.Background != haloTrack(&b) {
 		t.Fatalf("pills' track: %+v", sc.style)
 	}
+	// Capsules, Tahoe's own: the active one raised, its hairline and the
+	// next tab's hidden.
+	tahoe := DarkTheme.WithLook(LookTahoe)
+	if tahoe.tabStyle() != TabsCapsules {
+		t.Fatal("tahoe's tabs aren't capsules")
+	}
+	three := append(tabs, Tab{Key: "c", Title: "C"})
+	row := TabStrip(&tahoe, "ts", three, "a", tahoe.Window).kids[0].kids[0].kids[0]
+	if a := row.kids[0]; a.style.Background != haloRaised(&tahoe) || a.style.Radius[0] != capsuleH/2 {
+		t.Fatalf("tahoe's capsule: %+v", a.style)
+	}
+	for i, want := range []bool{false, false, true} {
+		if div := row.kids[i].kids[0]; div.role != roleTabDivider || (div.style.Opacity != 0) != want {
+			t.Errorf("tab %d's hairline shown %v, want %v", i, !want, want)
+		}
+	}
 }
