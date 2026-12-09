@@ -50,6 +50,13 @@ type Appearance struct {
 	HasButtonLayout bool
 
 	kdeFont, kdeMono bool // Font and Mono are Plasma's (GNOME's are mirrors)
+	mac              macColors
+}
+
+// macColors are the Mac's system colors as AppKit resolves them, opaque
+// (over the window): zero where unknown.
+type macColors struct {
+	window, label, secondary, separator, accent, red, selection zp.Color
 }
 
 // Buttons is the desktop's window button layout, or zeropoint's default
@@ -281,7 +288,7 @@ func (a Appearance) Theme(base *zp.Theme) zp.Theme {
 	case strings.EqualFold(a.Desktop, "GNOME"):
 		t = themeFrom(base, adwaita(a.Scheme == Dark), a.Accent)
 	case a.Desktop == "macOS":
-		t = macTheme(base, a.Scheme == Dark, a.Accent)
+		t = macTheme(base, a.Scheme == Dark, a.Accent, a.mac)
 	default:
 		t = *base
 		if a.Accent.A > 0 {

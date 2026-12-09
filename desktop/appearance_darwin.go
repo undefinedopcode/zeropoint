@@ -32,7 +32,36 @@ func nativeAppearance() (Appearance, bool, error) {
 	a.Accent = acc
 	a.HighContrast = C.zp_mac_contrast() != 0
 	a.ReducedMotion = C.zp_mac_reduce_motion() != 0
+	a.mac = macSystemColors(a.Scheme == Dark)
+	if a.mac.accent.A > 0 {
+		a.Accent = a.mac.accent
+	}
 	return a, true, nil
+}
+
+// macSystemColors are the system's colors in the light or dark
+// appearance, each over the window (some are see-through: labels,
+// separators).
+func macSystemColors(dark bool) macColors {
+	var v [C.ZP_MAC_COLORS * 4]C.double
+	C.zp_mac_colors(cbool(dark), &v[0])
+	at := func(i int) zp.Color {
+		return zp.Color{R: float32(v[4*i]), G: float32(v[4*i+1]), B: float32(v[4*i+2]), A: float32(v[4*i+3])}
+	}
+	win := at(0)
+	if win.A == 0 {
+		return macColors{}
+	}
+	win.A = 1
+	over := func(i int) zp.Color {
+		c := at(i)
+		if c.A == 0 {
+			return c
+		}
+		return win.Mix(zp.Color{R: c.R, G: c.G, B: c.B, A: 1}, c.A)
+	}
+	return macColors{window: win, label: over(1), secondary: over(2), separator: over(3),
+		accent: over(4), red: over(5), selection: over(6)}
 }
 
 var (
@@ -58,7 +87,7 @@ func watchNative(f func(Appearance)) (func(), bool, error) {
 		C.zp_mac_watch()
 		go func() {
 			// (the fields the Mac's says)
-			key := func(a Appearance) [4]any { return [4]any{a.Scheme, a.Accent, a.HighContrast, a.ReducedMotion} }
+			key := func(a Appearance) [5]any { return [5]any{a.Scheme, a.Accent, a.HighContrast, a.ReducedMotion, a.mac} }
 			last, _, _ := nativeAppearance()
 			for range macChanged {
 				a, _, _ := nativeAppearance()

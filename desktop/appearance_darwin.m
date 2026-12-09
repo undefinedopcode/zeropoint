@@ -21,6 +21,25 @@ int zp_mac_accent(void) {
 	return ok ? (int)v : ZP_MAC_ACCENT_NONE;
 }
 
+void zp_mac_colors(int dark, double *rgba) {
+	@autoreleasepool {
+		NSAppearance *ap = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+		// (A drawing appearance is the current thread's own: safe here.)
+		[ap performAsCurrentDrawingAppearance:^{
+			NSColor *cs[ZP_MAC_COLORS] = {
+				NSColor.windowBackgroundColor, NSColor.labelColor, NSColor.secondaryLabelColor, NSColor.separatorColor,
+				NSColor.controlAccentColor, NSColor.systemRedColor, NSColor.selectedContentBackgroundColor,
+			};
+			for (int i = 0; i < ZP_MAC_COLORS; i++) {
+				NSColor *c = [cs[i] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+				double *o = rgba + 4 * i;
+				if (c) o[0] = c.redComponent, o[1] = c.greenComponent, o[2] = c.blueComponent, o[3] = c.alphaComponent;
+				else o[0] = o[1] = o[2] = o[3] = 0;
+			}
+		}];
+	}
+}
+
 int zp_mac_contrast(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast; }
 int zp_mac_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
 

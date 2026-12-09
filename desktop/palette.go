@@ -324,7 +324,7 @@ func first(cs ...zp.Color) zp.Color {
 
 // macTheme is base in the colours of the Mac's look (zp.PlatformLook:
 // Tahoe's from macOS 26), light or dark, in the system's accent.
-func macTheme(base *zp.Theme, dark bool, accent zp.Color) zp.Theme {
+func macTheme(base *zp.Theme, dark bool, accent zp.Color, sys macColors) zp.Theme {
 	l := zp.PlatformLook().Theme(dark)
 	t := *base
 	t.Window, t.Surface, t.Titlebar = l.Window, l.Surface, l.Titlebar
@@ -333,6 +333,16 @@ func macTheme(base *zp.Theme, dark bool, accent zp.Color) zp.Theme {
 	if accent.A > 0 {
 		t.Accent = accent
 	}
+	// The system's own, as AppKit has them now, where it said.
+	set := func(to *zp.Color, c zp.Color) {
+		if c.A > 0 {
+			*to = c
+		}
+	}
+	set(&t.Text, sys.label)
+	set(&t.TextDim, sys.secondary)
+	set(&t.Border, sys.separator)
+	set(&t.Danger, sys.red)
 	t.Overlays()
 	return t
 }
