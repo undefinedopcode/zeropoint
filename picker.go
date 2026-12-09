@@ -30,7 +30,9 @@ func ColorPicker(t *Theme, id string, c Color, swatches ...Color) *El {
 
 // ColorWell is a swatch showing c that opens a ColorPicker while open:
 // clicking it sends Click{ID: id}, and pressing outside the picker sends
-// Dismiss{ID: id}; picking sends ColorChanged{ID: id}.
+// Dismiss{ID: id}; picking sends ColorChanged{ID: id}. On a Mac, an app
+// may open the system's color panel instead (desktop.ColorPanel), leaving
+// open false.
 func ColorWell(t *Theme, id string, c Color, open bool, swatches ...Color) *El {
 	panel := Col(ColorPicker(t, id, c, swatches...)).Padding(12).Bg(t.Surface).Border(1, t.Border).Radius(10).
 		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)})
