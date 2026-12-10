@@ -140,7 +140,9 @@ func (e *scriptEnv) setupNet() {
 	host.Set("request", func(c sobek.FunctionCall) sobek.Value {
 		req, body := args(c)
 		done := c.Argument(2)
+		e.netBusy.Add(1)
 		go func() {
+			defer e.netBusy.Add(-1) // (after its answer's queued)
 			start := time.Now()
 			reply, data, err := e.request(req, body)
 			took := time.Since(start)
@@ -170,7 +172,9 @@ func (e *scriptEnv) setupNet() {
 		}
 		e.fetches[id] = cancel
 		say := func(args ...sobek.Value) { e.call(cb, sobek.Undefined(), args...) }
+		e.netBusy.Add(1)
 		go func() {
+			defer e.netBusy.Add(-1) // (after its last part's queued)
 			defer cancel()
 			start := time.Now()
 			reply, rc, err := e.open(ctx, req, body)

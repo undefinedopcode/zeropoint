@@ -165,6 +165,9 @@ type scriptEnv struct {
 	// encoding counts toBlob's encodes in progress (off the UI thread):
 	// the page isn't settled until they've called back.
 	encoding atomic.Int32
+	// requests a script made that haven't answered yet (their answers not
+	// yet queued): Settle waits for them
+	netBusy atomic.Int32
 	// domDirty says the tree changed (lay out again); sheetsDirty that its
 	// style sheets did (style it again).
 	domDirty, sheetsDirty bool
