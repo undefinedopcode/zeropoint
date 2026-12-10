@@ -44,7 +44,9 @@ func (w *Window) menuPress(t *node, right bool) bool {
 		}
 		w.setFocus(t)
 		w.setSelectOpen(t, true)
-	case t.el.ctxOnClick && t.el.ctxMenu != nil:
+	case t.el.ctxOnClick && t.el.ctxMenu != nil && !t.el.draggable:
+		// (A Draggable's press may be a drag: its menu opens on a
+		// click, a release in place.)
 		if t.ctxOpen {
 			w.dismissSelect(t)
 			w.menuDrag = &menuDrag{anchor: t, closed: true}

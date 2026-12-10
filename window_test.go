@@ -463,6 +463,37 @@ func TestDragEvents(t *testing.T) {
 	}
 }
 
+// A Draggable with a DropdownMenu drags when it's dragged, and opens its
+// menu when it's clicked.
+func TestDraggableDropdown(t *testing.T) {
+	menu := func() *El { return Menu(&DarkTheme, MenuItem(&DarkTheme, "m1", "One", "")) }
+	h := newHarness(t, Col(Col().ID("block").Draggable().DropdownMenu(menu).W(Px(80)).H(Px(50))).Padding(40))
+	n := h.node("block")
+	h.events()
+	h.over(n)
+	h.press()
+	if n.ctxOpen {
+		t.Fatal("the press opened the menu")
+	}
+	h.at(h.w.ptrX, h.w.ptrY+30)
+	h.release()
+	var drags int
+	for _, e := range h.events() {
+		if _, ok := e.(Drag); ok {
+			drags++
+		}
+	}
+	if drags != 3 || n.ctxOpen {
+		t.Fatalf("%d drag events, menu open %v", drags, n.ctxOpen)
+	}
+	h.over(n)
+	h.press()
+	h.release()
+	if !h.node("block").ctxOpen {
+		t.Fatal("a click didn't open the menu")
+	}
+}
+
 func TestTitlebarContent(t *testing.T) {
 	h := newHarness(t, Col().Titlebar(Row(IconButton(&DarkTheme, "tb-add", IconPlus))))
 	n := h.node("tb-add")

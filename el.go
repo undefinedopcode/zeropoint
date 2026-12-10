@@ -355,7 +355,8 @@ func (e *El) AnimateLayout(d time.Duration) *El { e.animateLayout = d; return e 
 func (e *El) Focusable() *El { e.focusable = true; return e }
 
 // Draggable reports pointer drags that start on the element as Drag
-// events (instead of a Click). The element needs an ID.
+// events (instead of a Click). The element needs an ID. With a
+// DropdownMenu, a click (a press let go in place) opens the menu.
 func (e *El) Draggable() *El { e.draggable = true; return e }
 
 // BlockClicks stops clicks inside the element from reaching its
