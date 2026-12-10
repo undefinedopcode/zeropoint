@@ -2,8 +2,6 @@ package zeropoint
 
 // codeOpts are a code editor's settings (CodeEditor).
 type codeOpts struct {
-	syntax      Syntax
-	colors      *SyntaxColors
 	lineNumbers bool
 	tabWidth    int
 	indent      string // "" works it out from the text
@@ -36,13 +34,14 @@ func (e *El) codeOpts() *codeOpts {
 	return e.code
 }
 
-// Syntax highlights a code editor's text (nil: plain).
-func (e *El) Syntax(s Syntax) *El { e.codeOpts().syntax = s; return e }
+// Syntax colours a code editor's or a text area's text as the user types
+// (nil: plain). A text area stays prose (wrapping, if it wraps), with its
+// syntax in colour: package highlight's markdown, say, for notes.
+func (e *El) Syntax(s Syntax) *El { e.syntax = s; return e }
 
-// SyntaxColors sets the colours a code editor's Syntax uses (by default
-// the theme's: Theme.Syntax). SchemeSyntax makes them from a terminal
-// colour scheme.
-func (e *El) SyntaxColors(c SyntaxColors) *El { e.codeOpts().colors = &c; return e }
+// SyntaxColors sets the colours a Syntax uses (by default the theme's:
+// Theme.Syntax). SchemeSyntax makes them from a terminal colour scheme.
+func (e *El) SyntaxColors(c SyntaxColors) *El { e.syntaxColors = &c; return e }
 
 // LineNumbers shows or hides a code editor's line numbers.
 func (e *El) LineNumbers(on bool) *El { e.codeOpts().lineNumbers = on; return e }

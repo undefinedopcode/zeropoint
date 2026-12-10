@@ -83,3 +83,26 @@ func TestTextAreaTabs(t *testing.T) {
 		t.Errorf("a tab is %v wide, a space %v", tab, sp)
 	}
 }
+
+// A text area with a Syntax stays prose, wrapping, with its text in the
+// syntax's colours: each row's own, however far into its line it is.
+func TestTextAreaSyntax(t *testing.T) {
+	long := strings.Repeat("word ", 25) + "func " + strings.Repeat("word ", 25) + "func 7"
+	asked := 0
+	h := newHarness(t, Col(TextArea(&DarkTheme, "notes", long+"\nfunc").Wrap().Syntax(wordSyntax{&asked}).W(Px(200)).H(Px(600))).Padding(20))
+	in := h.node("notes")
+	ed := in.edit
+	if ed.code || ed.lineCount() < 6 {
+		t.Fatalf("code %v, %d rows", ed.code, ed.lineCount())
+	}
+	cols := glyphColors(h)
+	if k, n := cols[DarkSyntax[SyntaxKeyword]], cols[DarkSyntax[SyntaxNumber]]; k != 12 || n != 1 {
+		t.Fatalf("%d keyword glyphs (want 12), %d numbers (want 1)", k, n)
+	}
+	// Which glyphs: the keyword ones are all f, u, n or c.
+	for _, g := range h.w.list.Glyphs {
+		if Color(g.Color) == DarkSyntax[SyntaxKeyword] && g.Rect.Y < in.textY+in.block.LineHeight {
+			t.Fatalf("a keyword glyph on the first row, which has none")
+		}
+	}
+}

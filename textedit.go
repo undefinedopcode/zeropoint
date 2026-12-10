@@ -77,6 +77,7 @@ type textEdit struct {
 	version  int
 	starts   []int
 	soft     []bool // per line: it starts where the one before wrapped, not after a newline
+	para     []int  // per line: which of the text's lines (between newlines) it's part of
 	startsAt int
 	startsW  float32          // the wrap width starts were found at
 	breaks   map[string][]int // a line's rows' lengths, by its text (at breaksW)
@@ -473,8 +474,8 @@ func (e *textEdit) wrapAt() float32 {
 func (e *textEdit) lineStarts() []int {
 	w := e.wrapAt()
 	if e.starts == nil || e.startsAt != e.version || e.startsW != w {
-		e.starts, e.soft = append(e.starts[:0], 0), append(e.soft[:0], false)
-		from := 0
+		e.starts, e.soft, e.para = append(e.starts[:0], 0), append(e.soft[:0], false), append(e.para[:0], 0)
+		from, para := 0, 0
 		for i := 0; i <= len(e.text); i++ {
 			if i < len(e.text) && e.text[i] != '\n' {
 				continue
@@ -482,11 +483,12 @@ func (e *textEdit) lineStarts() []int {
 			if w > 0 && i > from {
 				for _, n := range e.rows(from, i, w) {
 					from += n
-					e.starts, e.soft = append(e.starts, from), append(e.soft, true)
+					e.starts, e.soft, e.para = append(e.starts, from), append(e.soft, true), append(e.para, para)
 				}
 			}
 			if i < len(e.text) {
-				e.starts, e.soft = append(e.starts, i+1), append(e.soft, false)
+				para++
+				e.starts, e.soft, e.para = append(e.starts, i+1), append(e.soft, false), append(e.para, para)
 			}
 			from = i + 1
 		}

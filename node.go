@@ -1308,6 +1308,10 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	if e.wrap {
 		e.wrapW = max(1, content.W-2*c.scale) // (room for the caret at a row's end)
 	}
+	e.syntax = n.el.syntax
+	if e.masked {
+		e.syntax = nil
+	}
 	b := e.summary()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
@@ -1379,9 +1383,7 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		ph := c.text.Shape(n.el.placeholder, n.textStyle(c))
 		c.text.Draw(l, ph, content.X, ty, c.theme.TextDim.r(), op)
 	} else {
-		for k := first; k <= last; k++ {
-			c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, nil, n.fg.cur.r(), op)
-		}
+		n.drawProse(l, c, first, last, ty, op)
 	}
 	if line, x0, x1, ok := e.preeditSpan(); ok && n.focused {
 		// The composition is underlined, as input methods expect.

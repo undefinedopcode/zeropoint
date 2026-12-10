@@ -87,12 +87,12 @@ func (e *textEdit) kinds(k int) []SyntaxKind {
 	return e.lineKinds[k]
 }
 
-// codeColors are the colours a code editor draws its syntax in: its own,
+// codeColors are the colours an editor draws its syntax in: its own,
 // its scheme's, or the theme's.
 func (n *node) codeColors(c *frameCtx) SyntaxColors {
 	switch {
-	case n.el.code.colors != nil:
-		return *n.el.code.colors
+	case n.el.syntaxColors != nil:
+		return *n.el.syntaxColors
 	case n.el.termScheme != nil:
 		return SchemeSyntax(*n.el.termScheme)
 	}
@@ -105,7 +105,7 @@ func (n *node) codeColors(c *frameCtx) SyntaxColors {
 // changes; otherwise it stays where it was scrolled.
 func (n *node) paintCode(l *render.List, c *frameCtx, content render.Rect, op float32) {
 	e := n.edit
-	e.syntax = n.el.code.syntax
+	e.syntax = n.el.syntax
 	b := e.summary()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
@@ -279,4 +279,59 @@ func sameSyntax(a, b Syntax) (same bool) {
 		}
 	}()
 	return a == b
+}
+
+// drawProse draws a text area's lines first..last (rows, if it wraps),
+// in its syntax's colours if it has one.
+func (n *node) drawProse(l *render.List, c *frameCtx, first, last int, ty, op float32) {
+	e := n.edit
+	plain := n.fg.cur.r()
+	lh := e.lineH()
+	if e.syntax == nil || len(e.text) == 0 {
+		for k := first; k <= last; k++ {
+			c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, nil, plain, op)
+		}
+		return
+	}
+	colors := n.codeColors(c)
+	st := e.lineStarts()
+	ready, more := e.lexTo(e.para[last])
+	if more {
+		c.wantFrame = true
+	}
+	caretRow, rowStart := e.lineOf(e.caret)
+	pc, pn := e.caret-rowStart, len(e.preedit)
+	para := e.para[first]
+	paraStart := first // the row its text line starts on
+	for paraStart > 0 && e.soft[paraStart] {
+		paraStart--
+	}
+	for k := first; k <= last; k++ {
+		if e.para[k] != para {
+			para, paraStart = e.para[k], k
+		}
+		var color func(int) render.Color
+		if para < ready {
+			if kinds := e.kinds(para); kinds != nil {
+				off := st[k] - st[paraStart] // the row's first rune in its line
+				color = func(i int) render.Color {
+					if pn > 0 && k == caretRow {
+						switch {
+						case i >= pc+pn:
+							i -= pn
+						case i >= pc:
+							return plain
+						}
+					}
+					if i += off; i < len(kinds) {
+						if col := colors[kinds[i]]; col.A > 0 {
+							return col.r()
+						}
+					}
+					return plain
+				}
+			}
+		}
+		c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, color, plain, op)
+	}
 }

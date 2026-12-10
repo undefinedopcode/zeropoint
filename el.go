@@ -63,8 +63,10 @@ type El struct {
 	value          string  // TextInput
 	placeholder    string  // TextInput
 	multiline      bool
-	readOnly       bool      // an input that can't be edited
-	code           *codeOpts // CodeEditor
+	readOnly       bool          // an input that can't be edited
+	code           *codeOpts     // CodeEditor
+	syntax         Syntax        // CodeEditor, TextArea
+	syntaxColors   *SyntaxColors // with syntax
 	focusable      bool
 	draggable      bool
 	dragOut        func() DragData // DragOut: dragged to other apps
