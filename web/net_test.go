@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -255,8 +256,13 @@ func TestBrowserFetcherPaths(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(d, "data"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(d, "cache"))
+	t.Setenv("HOME", d)
+	cache, err := os.UserCacheDir() // (on macOS, ~/Library/Caches, whatever XDG says)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := NewBrowserFetcher("app")
-	if f.Cookies.path != filepath.Join(d, "data/app/web/cookies.json") || f.Cache.dir != filepath.Join(d, "cache/app/web") {
+	if f.Cookies.path != filepath.Join(d, "data/app/web/cookies.json") || f.Cache.dir != filepath.Join(cache, "app/web") {
 		t.Errorf("cookies %s, cache %s", f.Cookies.path, f.Cache.dir)
 	}
 }
