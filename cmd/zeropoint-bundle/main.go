@@ -7,7 +7,8 @@
 //	go run github.com/undefinedopcode/zeropoint/cmd/zeropoint-bundle \
 //		-name "My App" -id com.example.myapp -icon icon.png bin/myapp
 //
-// The icon is a square PNG, best 1024 pixels; it's scaled to the sizes
+// Privacy usage descriptions (and other strings) go in Info.plist with
+// -plist Key=Value. The icon is a square PNG, best 1024 pixels; it's scaled to the sizes
 // macOS wants. On a Mac the bundle is signed ad hoc (or with -sign's
 // identity), which Apple silicon requires to run it; notarizing for
 // distribution is left to you.
@@ -39,6 +40,21 @@ import (
 type app struct {
 	Name, ID, Version, MinOS string
 	Binary, Icon, Out        string
+	Extra                    [][2]string // more Info.plist strings, in order
+}
+
+// plistFlag collects -plist Key=Value.
+type plistFlag struct{ a *app }
+
+func (f plistFlag) String() string { return "" }
+
+func (f plistFlag) Set(v string) error {
+	k, val, ok := strings.Cut(v, "=")
+	if !ok || k == "" {
+		return errors.New("want Key=Value")
+	}
+	f.a.Extra = append(f.a.Extra, [2]string{k, val})
+	return nil
 }
 
 func main() {
@@ -49,6 +65,7 @@ func main() {
 	flag.StringVar(&a.Version, "version", "1.0", "version")
 	flag.StringVar(&a.MinOS, "min-macos", "12.0", "the oldest macOS it runs on")
 	flag.StringVar(&a.Icon, "icon", "", "a square PNG for the icon")
+	flag.Var(plistFlag{&a}, "plist", "Key=Value: a string to add to Info.plist, as a usage description\n(NSCalendarsFullAccessUsageDescription=…); repeatable")
 	flag.StringVar(&a.Out, "o", "", "the bundle to write (default: <name>.app beside the binary)")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "usage: zeropoint-bundle [flags] binary")
@@ -172,6 +189,9 @@ func (a app) infoPlist(exe, icon string) string {
 	}
 	kv("LSMinimumSystemVersion", a.MinOS)
 	kv("NSPrincipalClass", "NSApplication")
+	for _, e := range a.Extra {
+		kv(e[0], e[1])
+	}
 	b.WriteString("\t<key>NSHighResolutionCapable</key>\n\t<true/>\n")
 	b.WriteString("</dict>\n</plist>\n")
 	return b.String()

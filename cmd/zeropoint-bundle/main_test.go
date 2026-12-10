@@ -26,6 +26,12 @@ func TestBundle(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "icon.png"), p.Bytes(), 0o644)
 
 	a := app{Name: "My <App> & Co", Version: "2.1", MinOS: "12.0", Binary: bin, Icon: filepath.Join(dir, "icon.png")}
+	if err := (plistFlag{&a}).Set("NSCalendarsFullAccessUsageDescription=To show your <meetings>"); err != nil {
+		t.Fatal(err)
+	}
+	if (plistFlag{&a}).Set("no-equals") == nil {
+		t.Fatal("took a flag without =")
+	}
 	out, err := a.write()
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +51,7 @@ func TestBundle(t *testing.T) {
 		"<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>",
 		"<key>CFBundleShortVersionString</key>\n\t<string>2.1</string>",
 		"<key>NSHighResolutionCapable</key>\n\t<true/>",
+		"<key>NSCalendarsFullAccessUsageDescription</key>\n\t<string>To show your &lt;meetings&gt;</string>",
 	} {
 		if !strings.Contains(string(plist), want) {
 			t.Errorf("Info.plist lacks %q:\n%s", want, plist)
