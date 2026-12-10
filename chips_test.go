@@ -206,3 +206,22 @@ func TestDetails(t *testing.T) {
 		t.Fatal("Space: still open")
 	}
 }
+
+// On a Mac a TokenInput is a text field's height, chips and all, so it
+// lines up with the fields beside it.
+func TestTokenInputMacHeight(t *testing.T) {
+	for _, look := range []Look{LookMac, LookTahoe} {
+		th := look.Theme(true)
+		h := newHarness(t, Col(
+			TextInput(&th, "name", "x"),
+			TokenInput(&th, "empty", nil, "", "Add a tag"),
+			TokenInput(&th, "tags", []string{"work", "home"}, "", ""),
+		).W(Px(300)).Gap(8))
+		want := h.node("name").abs.H / h.w.scale
+		for _, id := range []string{"empty", "tags"} {
+			if got := h.node(id).abs.H / h.w.scale; got != want {
+				t.Errorf("%v %s: %vpx high; the text field is %v", look, id, got, want)
+			}
+		}
+	}
+}

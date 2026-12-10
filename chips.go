@@ -119,7 +119,15 @@ func TokenInput(t *Theme, id string, tokens []string, text, placeholder string) 
 	field.tokens = spec
 	box.Kids(field)
 	if t.spec().mac {
+		// A field's height, as the text fields beside it, with its chips
+		// fitting inside it.
 		macFieldBox(t, box)
+		box.MinH(Px(0)).Padding(0, 2)
+		field.Padding(t.spec().fieldPad[0], 4)
+		h := macM(t).btnH - 4
+		for _, c := range box.kids[:len(tokens)] {
+			c.H(Px(h)).Radius(h / 2)
+		}
 	}
 	return box.widget("token-input")
 }
