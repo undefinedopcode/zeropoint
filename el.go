@@ -81,6 +81,8 @@ type El struct {
 	frameTheme     *Theme          // on a window's root: the frame's colors (FrameTheme)
 	popover        *El             // floats beside this element (see Popover)
 	popOpen        bool
+	menuLabel      string // a MenuItem's label and shortcut, for a native menu
+	menuKeys       string
 	popSide        Side
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element
 	popX, popY     float32

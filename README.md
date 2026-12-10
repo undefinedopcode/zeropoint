@@ -41,7 +41,9 @@ seconds; later runs use a cache.
 
 On macOS (12 or later) zeropoint uses AppKit and Metal, and needs nothing but
 the Xcode command line tools (and Zig, for terminals): it links only the
-system's frameworks. Where there's no Metal device (a VM without a GPU), or
+system's frameworks. Menus there are the system's: context
+menus, dropdown menus, a `Select`'s options and popovers that hold only a
+`Menu` open as NSMenus (`ZP_NATIVE_MENUS=0` draws them instead). Where there's no Metal device (a VM without a GPU), or
 with `ZP_RENDERER=gl`, it draws with OpenGL instead. There `scripts/build.sh` also writes
 `bin/Zeropoint Demo.app`. To bundle your own app:
 

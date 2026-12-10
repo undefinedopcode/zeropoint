@@ -87,6 +87,7 @@ type node struct {
 	// Controls: a Select's menu; the value a slider or number input shows
 	// ahead of the app's (numFrom: the app's when it was set).
 	selOpen, selFocus bool
+	nativeMenu        bool // its popover's shown as the platform's menu (nativemenu.go), till it closes
 	// ContextMenu: open, where (logical, in the element), focus its first
 	// item once shown (opened from the keyboard), and the menu last built
 	// (kept to fade out).

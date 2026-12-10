@@ -112,6 +112,7 @@ func Menu(t *Theme, items ...*El) *El {
 // is shown dimmed on the right ("" for none).
 func MenuItem(t *Theme, id, label, shortcut string) *El {
 	row := Row(Text(label), Spacer())
+	row.menuLabel, row.menuKeys = label, shortcut // (for a native menu)
 	if t.spec().mac {
 		if shortcut != "" {
 			row.Kids(macShortcut(t, chordText(ChordLabel(shortcut), t.FontSize, macLabel3(t)).Margin(0, 0, 0, 24)))
@@ -250,6 +251,9 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 	w.overlays = w.overlays[:0]
 	for i := 0; i < len(c.anchors); i++ {
 		a := c.anchors[i]
+		if w.nativePopup(a) {
+			continue // the platform shows it
+		}
 		p := a.pop
 		if !w.noPopups {
 			// Popovers go in popup surfaces; a closing one just goes.

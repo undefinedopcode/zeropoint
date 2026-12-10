@@ -780,6 +780,28 @@ static NSEventModifierFlags ns_mods(uint32_t m) {
 	return f;
 }
 
+// mask_image is an alpha mask (n pixels square) as a 16-point template
+// image: the menu tints it as its text.
+static NSImage *mask_image(const unsigned char *a, int n) {
+	NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+	                                                                 pixelsWide:n
+	                                                                 pixelsHigh:n
+	                                                              bitsPerSample:8
+	                                                            samplesPerPixel:4
+	                                                                   hasAlpha:YES
+	                                                                   isPlanar:NO
+	                                                             colorSpaceName:NSDeviceRGBColorSpace
+	                                                                bytesPerRow:n * 4
+	                                                               bitsPerPixel:32] autorelease];
+	unsigned char *p = rep.bitmapData;
+	for (int i = 0; i < n * n; i++) p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = 0, p[i * 4 + 3] = a[i];
+	rep.size = NSMakeSize(16, 16);
+	NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(16, 16)] autorelease];
+	[img addRepresentation:rep];
+	img.template = YES;
+	return img;
+}
+
 // add_items adds n items from items[*i] on (each with its children) to m.
 // The items with roles found while adding a bar's: for its app menu.
 static NSMenuItem *role_about, *role_settings;
@@ -794,6 +816,20 @@ static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int 
 		NSString *title = [NSString stringWithUTF8String:it->label];
 		NSMenuItem *mi = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
 		mi.enabled = !(it->flags & CP_MENU_DISABLED);
+		if (it->detail && it->detail[0]) { // the label, then the detail dimmed
+			NSFont *f = [NSFont menuFontOfSize:0];
+			NSMutableAttributedString *a = [[[NSMutableAttributedString alloc]
+			    initWithString:title
+			        attributes:@{NSFontAttributeName : f}] autorelease];
+			[a appendAttributedString:[[[NSAttributedString alloc]
+			                              initWithString:[@"  " stringByAppendingString:@(it->detail)]
+			                                  attributes:@{
+				                                  NSFontAttributeName : f,
+				                                  NSForegroundColorAttributeName : NSColor.secondaryLabelColor
+			                                  }] autorelease]];
+			mi.attributedTitle = a;
+		}
+		if (it->icon && it->icon_size > 0) mi.image = mask_image(it->icon, it->icon_size);
 		if (it->children) {
 			NSMenu *sub = [[[NSMenu alloc] initWithTitle:title] autorelease];
 			sub.autoenablesItems = NO;
@@ -859,6 +895,68 @@ void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n) {
 		w->bar = bar;
 		if (w->win.isKeyWindow) NSApp.mainMenu = bar ? bar : app_bar;
 		[old release];
+	}
+}
+
+// ------------------------------------------------------- pop-up menus --
+
+// A pop-up menu's choice, and the app drawing while it's open: AppKit
+// tracks the menu in a loop of its own, where a timer calls cpLive, as a
+// live resize does.
+static NSInteger popup_chosen;
+@interface CPPopTarget : NSObject
+@end
+@implementation CPPopTarget
+- (void)chosen:(NSMenuItem *)it { popup_chosen = it.tag; }
+- (void)tick:(NSTimer *)t { cpLive(); }
+@end
+static CPPopTarget *pop_target;
+
+static void retarget(NSMenu *m) {
+	for (NSMenuItem *mi in m.itemArray) {
+		if (mi.submenu) retarget(mi.submenu);
+		else if (mi.action == @selector(chosen:)) mi.target = pop_target;
+	}
+}
+
+void cp_window_popup_menu(cp_window *w, cp_menu_item *items, int n, double x, double y, double aw, double ah,
+                          int below, int sel_tag) {
+	@autoreleasepool {
+		if (!menu_target) menu_target = [[CPMenuTarget alloc] init];
+		if (!pop_target) pop_target = [[CPPopTarget alloc] init];
+		NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+		m.autoenablesItems = NO;
+		int i = 0;
+		add_items(m, w, items, &i, n);
+		tidy(m);
+		retarget(m);
+		NSMenuItem *pos = nil;
+		NSPoint at = NSMakePoint(x, y);
+		if (sel_tag >= 0) { // over the control, the chosen item's title on its own
+			for (NSMenuItem *mi in m.itemArray)
+				if (!mi.isSeparatorItem && mi.tag == sel_tag) pos = mi;
+			m.minimumWidth = aw;
+			at = NSMakePoint(x - 9, y + (ah - 22) / 2);
+		} else if (below) {
+			at = NSMakePoint(x, y + ah + 4);
+		}
+		NSView *v = [w->view retain];
+		uintptr_t id = w->id;
+		// From the run loop, not the main queue: AppKit dispatch_syncs to
+		// the main queue while the menu's up (dismissing it, for one), so
+		// a block on that queue running the menu would deadlock.
+		CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+			popup_chosen = -1;
+			NSTimer *t = [NSTimer timerWithTimeInterval:1 / 60.0 target:pop_target selector:@selector(tick:)
+			                                   userInfo:nil repeats:YES];
+			[[NSRunLoop currentRunLoop] addTimer:t forMode:NSEventTrackingRunLoopMode];
+			if (v.window) [m popUpMenuPositioningItem:pos atLocation:at inView:v];
+			[t invalidate];
+			push(CP_EV_POPMENU, id)->i0 = (int)popup_chosen;
+			[m release];
+			[v release];
+		});
+		CFRunLoopWakeUp(CFRunLoopGetMain());
 	}
 }
 

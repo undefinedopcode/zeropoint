@@ -27,6 +27,12 @@ type MenuItem struct {
 	Separator bool
 	Items     []MenuItem
 	Role      int // MenuRole*: macOS shows it in the app menu
+	// For pop-up menus: Detail is shown dimmed after the label; Icon is
+	// an alpha mask IconSize pixels square (2x for 16 points), tinted
+	// as the menu's text.
+	Detail   string
+	Icon     []byte
+	IconSize int
 }
 
 // Menu item roles (MenuItem.Role).
@@ -40,6 +46,30 @@ const (
 type MenuEvent struct{ ID string }
 
 func (MenuEvent) isEvent() {}
+
+// PopupMenuer is a window that shows pop-up menus itself (macOS's
+// NSMenu), rather than have the toolkit draw them. The menu opens once
+// the call has returned; its end is a PopupMenuEvent.
+type PopupMenuer interface {
+	PopupMenu(m PopupMenu)
+}
+
+// PopupMenu is a pop-up menu to show: its items, and where, in logical
+// window coordinates: at the point (X, Y), below the rectangle X, Y, W,
+// H (Below), or over it with the item Selected level with it (a Select's
+// menu, as NSPopUpButton shows one), at least W wide.
+type PopupMenu struct {
+	Items      []MenuItem
+	X, Y, W, H float32
+	Below      bool
+	Selected   string // an item's ID: the menu's placed with it over the rectangle
+}
+
+// PopupMenuEvent is a pop-up menu's end: the item chosen (its ID), or ""
+// if it was closed without one.
+type PopupMenuEvent struct{ ID string }
+
+func (PopupMenuEvent) isEvent() {}
 
 // PlainLabel is a menu label without its mnemonic marks: "&File" is
 // "File", "Save && Quit" "Save & Quit".

@@ -274,6 +274,15 @@ func (d *Display) translate(ev *C.cp_event) {
 		C.free(unsafe.Pointer(ev.s0))
 	case C.CP_EV_DRAGOUT:
 		d.deliver(id, platform.DragOutEvent{Done: ev.i0 != 0})
+	case C.CP_EV_POPMENU:
+		if w := d.windows[id]; w != nil {
+			chosen := ""
+			if k := int(ev.i0); k >= 0 && k < len(w.popupIDs) {
+				chosen = w.popupIDs[k]
+			}
+			w.popupIDs = nil
+			d.deliver(id, platform.PopupMenuEvent{ID: chosen})
+		}
 	case C.CP_EV_MENU:
 		if w := d.windows[id]; w != nil && int(ev.u0) < len(w.menuIDs) {
 			d.deliver(id, platform.MenuEvent{ID: w.menuIDs[ev.u0]})
@@ -356,15 +365,16 @@ func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 // toplevel, or a popup (with an owner, the toplevel its events go to,
 // and a parent, the window or popup it's placed against).
 type Window struct {
-	d       *Display
-	w       *C.cp_window
-	id      uintptr
-	owner   *Window
-	parent  *Window
-	serial  uint32
-	menuIDs []string               // its menu bar's items' IDs, by tag
-	glass   []platform.GlassRegion // as set last
-	gbuf    []float32
+	d        *Display
+	w        *C.cp_window
+	id       uintptr
+	owner    *Window
+	parent   *Window
+	serial   uint32
+	menuIDs  []string               // its menu bar's items' IDs, by tag
+	popupIDs []string               // its pop-up menu's, by tag
+	glass    []platform.GlassRegion // as set last
+	gbuf     []float32
 }
 
 // GlassSupported reports whether the system blurs behind windows now
@@ -478,17 +488,15 @@ func (w *Window) SetToolbar(on bool) { C.cp_window_set_toolbar(w.w, cbool(on)) }
 // SetAppMenu: no DBus menus on macOS (SetMenuBar instead).
 func (w *Window) SetAppMenu(service, path string) bool { return false }
 
-// SetMenuBar sets the menus the menu bar shows while w is the key window,
-// after the app menu.
-func (w *Window) SetMenuBar(menus []platform.MenuItem) {
-	var items []C.cp_menu_item
-	var strs []*C.char
+// cMenu is menus as the shim takes them (in preorder, each followed by
+// its children), the IDs by tag; free frees what it allocated.
+func cMenu(menus []platform.MenuItem) (items []C.cp_menu_item, ids []string, free func()) {
+	var ptrs []unsafe.Pointer
 	cstr := func(s string) *C.char {
 		c := C.CString(s)
-		strs = append(strs, c)
+		ptrs = append(ptrs, unsafe.Pointer(c))
 		return c
 	}
-	w.menuIDs = w.menuIDs[:0]
 	var add func(its []platform.MenuItem)
 	add = func(its []platform.MenuItem) {
 		for _, it := range its {
@@ -511,29 +519,86 @@ func (w *Window) SetMenuBar(menus []platform.MenuItem) {
 			case platform.MenuRoleSettings:
 				flags |= C.CP_MENU_SETTINGS
 			}
-			items = append(items, C.cp_menu_item{
+			ci := C.cp_menu_item{
 				label: cstr(platform.PlainLabel(it.Label)), key: cstr(key), mods: C.uint32_t(mods),
-				tag: C.int(len(w.menuIDs)), flags: flags, children: C.int(len(it.Items)),
-			})
-			w.menuIDs = append(w.menuIDs, it.ID)
+				tag: C.int(len(ids)), flags: flags, children: C.int(len(it.Items)),
+			}
+			if it.Detail != "" {
+				ci.detail = cstr(it.Detail)
+			}
+			if n := it.IconSize; n > 0 && len(it.Icon) >= n*n {
+				p := C.CBytes(it.Icon[:n*n])
+				ptrs = append(ptrs, p)
+				ci.icon, ci.icon_size = (*C.uchar)(p), C.int(n)
+			}
+			items = append(items, ci)
+			ids = append(ids, it.ID)
 			add(it.Items)
 		}
 	}
 	add(menus)
-	defer func() {
-		for _, s := range strs {
-			C.free(unsafe.Pointer(s))
+	return items, ids, func() {
+		for _, p := range ptrs {
+			C.free(p)
 		}
-	}()
+	}
+}
+
+// cItems copies items to C memory, for the shim (nil for none).
+func cItems(items []C.cp_menu_item) (*C.cp_menu_item, func()) {
 	if len(items) == 0 {
+		return nil, func() {}
+	}
+	arr := (*C.cp_menu_item)(C.malloc(C.size_t(len(items)) * C.size_t(unsafe.Sizeof(items[0]))))
+	copy(unsafe.Slice(arr, len(items)), items)
+	return arr, func() { C.free(unsafe.Pointer(arr)) }
+}
+
+// SetMenuBar sets the menus the menu bar shows while w is the key window,
+// after the app menu.
+func (w *Window) SetMenuBar(menus []platform.MenuItem) {
+	items, ids, free := cMenu(menus)
+	defer free()
+	w.menuIDs = ids
+	arr, freeArr := cItems(items)
+	defer freeArr()
+	if arr == nil {
 		C.cp_window_set_menu(w.w, nil, 0)
 		return
 	}
-	arr := (*C.cp_menu_item)(C.malloc(C.size_t(len(items)) * C.size_t(unsafe.Sizeof(items[0]))))
-	defer C.free(unsafe.Pointer(arr))
-	copy(unsafe.Slice(arr, len(items)), items)
 	C.cp_window_set_menu(w.w, arr, C.int(len(menus)))
 }
+
+// PopupMenu shows m as an NSMenu (platform.PopupMenuer); its end is a
+// PopupMenuEvent.
+func (w *Window) PopupMenu(m platform.PopupMenu) {
+	items, ids, free := cMenu(m.Items)
+	defer free()
+	arr, freeArr := cItems(items)
+	defer freeArr()
+	if arr == nil {
+		w.popupIDs = nil
+		w.d.deliver(w.id, platform.PopupMenuEvent{})
+		return
+	}
+	w.popupIDs = ids
+	sel := -1
+	if m.Selected != "" {
+		for i, id := range ids {
+			if id == m.Selected {
+				sel = i
+			}
+		}
+	}
+	below := 0
+	if m.Below {
+		below = 1
+	}
+	C.cp_window_popup_menu(w.w, arr, C.int(len(m.Items)), C.double(m.X), C.double(m.Y), C.double(m.W), C.double(m.H),
+		C.int(below), C.int(sel))
+}
+
+var _ platform.PopupMenuer = (*Window)(nil)
 
 func (w *Window) SetCursor(c platform.Cursor) { C.cp_window_set_cursor(w.w, C.int(c)) }
 

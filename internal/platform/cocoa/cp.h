@@ -36,6 +36,7 @@ enum {
 	CP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
 	CP_EV_A11Y,           // an accessibility client's request (ax.h): u0 = the element's ID, i0 = the action
 	                      // (AX_A_*); d0 = a number, s0 = text (malloc'd) to set
+	CP_EV_POPMENU,        // a pop-up menu (cp_window_popup_menu) closed: i0 = the chosen item's tag, or -1
 };
 
 // State flags, as platform's.
@@ -132,8 +133,18 @@ typedef struct {
 	const char *label, *key; // key: the key equivalent's character ("" for none)
 	uint32_t mods;           // CP_MOD_* (CTRL is Command)
 	int tag, flags, children;
+	const char *detail;        // pop-up menus: shown dimmed after the label (NULL: none)
+	const unsigned char *icon; // pop-up menus: an alpha mask icon_size square, 16 points (NULL: none)
+	int icon_size;
 } cp_menu_item;
 void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n);
+// A pop-up menu of n items (as a menu bar's menu's), shown once the call
+// has returned (the app draws meanwhile, from cpLive): at x, y in the
+// view, or below the rectangle x, y, aw, ah (below), or over it with the
+// item tagged sel_tag level with it (sel_tag >= 0), at least aw wide.
+// Its end is CP_EV_POPMENU.
+void cp_window_popup_menu(cp_window *w, cp_menu_item *items, int n, double x, double y, double aw, double ah,
+                          int below, int sel_tag);
 
 // Popups: placed (their geometry's top left, globally) by the caller.
 cp_window *cp_popup_create(cp_window *parent, uintptr_t id);

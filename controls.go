@@ -835,6 +835,12 @@ func (n *node) syncControl(e *El) {
 // once the menu is open. The window calls it after a reconcile.
 func (w *Window) focusChosen() {
 	w.tree.walk(func(n *node) bool {
+		if (n.ctxFocus || n.selFocus) && w.nativeMenus() && n.el.popover != nil {
+			if _, ok := popupItems(n.el); ok {
+				n.ctxFocus, n.selFocus = false, false // the platform's menu has the keyboard
+				return true
+			}
+		}
 		if n.ctxFocus {
 			w.focusContext(n)
 		}

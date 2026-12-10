@@ -105,6 +105,7 @@ type Window struct {
 	recorded       uint32              // the key code RecordKey took, until released
 	capturing      []string            // to read back after the next frame
 	dragImage      *dragImage          // a drag out's picture, to read back after the next frame
+	nativeOpen     *nativeMenu         // the platform's menu open (nativemenu.go)
 	focusWant      string              // Focus: the element wanted (under mu)
 	focusWanted    bool                // under mu
 	focusTo        string              // the Focus to apply after the next reconcile
