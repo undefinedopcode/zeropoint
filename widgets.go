@@ -388,6 +388,15 @@ func (e *El) FollowEnd() *El {
 	return e
 }
 
+// ScrollStart puts a Scroll at y (logical pixels down its content) the
+// first time it's laid out with this key, and again whenever the key
+// changes: a timeline opening at the current hour, a page at its anchor.
+// Scrolling after that is the user's.
+func (e *El) ScrollStart(key string, y float32) *El {
+	e.scrollKey, e.scrollStart = key, y
+	return e
+}
+
 // EdgeFade fades a Scroll's content out over px at each edge with more
 // content beyond it, into c (the background behind the Scroll), so the
 // cut-off reads as "more this way". The fade grows in over the first px

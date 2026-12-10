@@ -151,6 +151,8 @@ type El struct {
 	scrollX        bool      // Scroll: which ways it scrolls
 	scrollY        bool
 	followEnd      bool    // FollowEnd: kept at the end as content grows
+	scrollKey      string  // ScrollStart: the key it last jumped for
+	scrollStart    float32 // and where to (logical pixels down)
 	reorder        bool    // Reorderable
 	color          Color   // ColorPicker's value; a swatch's
 	swatches       []Color // ColorPicker

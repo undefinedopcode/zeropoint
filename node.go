@@ -20,6 +20,7 @@ type node struct {
 	flashing   bool       // a menu item whose flash is done: its click goes through
 	termHidden bool       // a terminal that's hidden, or under a hidden element (syncTerms)
 	sized      [2]float32 // the size last in Sized (ReportSize)
+	scrolledTo string     // the ScrollStart key this scroll last jumped for
 	el         *El
 	kids       []*node
 	fresh      bool // created by the last reconcile; Enter styles not yet applied
@@ -1108,6 +1109,10 @@ func (n *node) measureScroll(r render.Rect, sc float32) {
 	}
 	if !n.el.scrollY {
 		n.contentH = n.viewH
+	}
+	if k := n.el.scrollKey; k != "" && k != n.scrolledTo && n.el.scrollY && n.viewH > 0 {
+		n.scrolledTo = k
+		n.sy.jump(max(0, min(n.el.scrollStart*sc, n.contentH-n.viewH)))
 	}
 	clampAnim(&n.sx, max(0, n.contentW-n.viewW))
 	clampAnim(&n.sy, max(0, n.contentH-n.viewH))
