@@ -404,7 +404,8 @@ func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 	return win, nil
 }
 
-// NewPopup makes an xdg_popup beside w.
+// NewPopup makes an xdg_popup beside w (a toplevel, or a popup: a
+// submenu's beside its menu).
 func (w *Window) NewPopup(p platform.PopupPlacement) (platform.Popup, error) {
 	d := w.d
 	d.nextID++
@@ -416,7 +417,11 @@ func (w *Window) NewPopup(p platform.PopupPlacement) (platform.Popup, error) {
 	if cw == nil {
 		return nil, errors.New("wayland: " + C.GoString(buf))
 	}
-	pw := &Window{d: d, w: cw, id: d.nextID, owner: w}
+	top := w // a popup's events go with its toplevel's, a submenu's too
+	if w.owner != nil {
+		top = w.owner
+	}
+	pw := &Window{d: d, w: cw, id: d.nextID, owner: top}
 	d.windows[pw.id] = pw
 	return pw, nil
 }

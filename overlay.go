@@ -352,12 +352,15 @@ func (w *Window) within(a *node, path []*node) bool {
 
 // overlayContaining is the overlay whose tree holds n, or nil.
 func (w *Window) overlayContaining(n *node) *overlay {
+	// The innermost: a menu's tree holds its submenus' too, and in popups
+	// a menu's overlay comes before its submenu's.
+	var in *overlay
 	for i := range w.overlays {
-		if o := &w.overlays[i]; !o.tip && contains(o.root, n) {
-			return o
+		if o := &w.overlays[i]; !o.tip && contains(o.root, n) && (in == nil || contains(in.root, o.root)) {
+			in = o
 		}
 	}
-	return nil
+	return in
 }
 
 // dismissOutside sends Dismiss for each open popover the press at the

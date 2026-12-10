@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -175,5 +176,34 @@ func TestSubMenu(t *testing.T) {
 	}
 	if !got || b.ctxOpen || share.subOpen {
 		t.Fatalf("chose Messages: click %v, menu open %v, submenu open %v", got, b.ctxOpen, share.subOpen)
+	}
+}
+
+// A submenu's item is in the submenu's overlay, not its menu's, however
+// the overlays are listed (popups list a menu's before its submenu's):
+// resting on it keeps the submenu open.
+func TestSubMenuOverlayOrder(t *testing.T) {
+	th := DarkTheme
+	h := newHarness(t, Col(Button(&th, "b", "B").ContextMenu(func() *El {
+		return Menu(&th, MenuItem(&th, "open", "Open", ""),
+			SubMenu(&th, "share", "Share", MenuItem(&th, "mail", "Mail", "")))
+	})).Padding(20).Align(Start))
+	h.click(h.node("b"))
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonRight})
+	h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonRight})
+	h.frame()
+	share := h.w.byID("share")
+	h.over(share)
+	h.frame()
+	mail := h.w.byID("mail")
+	if !share.subOpen || mail == nil || len(h.w.overlays) < 2 {
+		t.Fatal("Share's submenu isn't open")
+	}
+	for _, order := range []string{"as painted", "reversed"} {
+		o := h.w.overlayContaining(mail)
+		if o == nil || o.anchor != share {
+			t.Fatalf("%s: Mail's overlay is %v's", order, o)
+		}
+		slices.Reverse(h.w.overlays)
 	}
 }
