@@ -385,7 +385,7 @@ func settingRow(t *Theme, s Setting, ws []string) *El {
 	}
 	reset := Col().W(Px(26)).Shrink(0)
 	if s.modified() {
-		reset = IconButton(t, s.ID+".reset", IconReset).Size(13).W(Px(26)).Shrink(0).Tooltip("Reset to the default")
+		reset = IconButton(t, s.ID+".reset", IconReset).Size(13).W(Px(26)).Shrink(0).Tooltip("Reset to the default").Label("Reset " + s.Label)
 	}
 	if s.Wide {
 		return Col(Row(text, reset).W(Pct(100)).Align(Start).Gap(12), s.control(t)).Key(s.ID).Gap(8).Padding(6, 0).widget("setting")
@@ -421,5 +421,5 @@ func marked(t *Theme, label string, ws []string) *El {
 		row.Kids(part)
 		i = j
 	}
-	return row.Wrap()
+	return row.Wrap().Label(label) // read whole, not in its pieces
 }

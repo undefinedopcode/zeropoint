@@ -118,10 +118,11 @@ type Window struct {
 	closing    bool
 	// Accessibility (a11y.go): the last IDs given out, the elements by
 	// ID as last described, and the description last sent.
-	a11yNext  uint32
-	a11yByID  map[uint32]*node
-	a11yLast  []platform.A11yNode
-	a11yFocus uint32
+	a11yNext    uint32
+	a11yByID    map[uint32]*node
+	a11yLast    []platform.A11yNode
+	a11yAudited map[string]bool
+	a11yFocus   uint32
 
 	// Event loop state.
 	native      platform.Window

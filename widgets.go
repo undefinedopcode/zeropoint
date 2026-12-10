@@ -102,7 +102,7 @@ func SplitButton(t *Theme, id string, content *El, open bool, menu *El) *El {
 		Radius(t.ControlRadius).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
 		Active(func(s *Style) { s.Background = t.Pressed }).
-		Popover(open, menu)
+		Popover(open, menu).Label("Options")
 	if open {
 		arrow.Bg(t.Pressed).Fg(t.Text)
 	}
@@ -163,7 +163,7 @@ func Stepper(t *Theme, id string, value, lo, hi, step float64) *El {
 			b.Opacity(0.35).Inert(true)
 		}
 		b.role, b.optOf, b.stepDir = roleStep, id, dir
-		return b
+		return b.Label(map[int]string{1: "Increase", -1: "Decrease"}[dir])
 	}
 	num := Text(spec.format(value)).Bold().TextCenter().MinW(Px(28)).Padding(0, 2)
 	if t.spec().mac { // the value, and beside it macOS's stepper

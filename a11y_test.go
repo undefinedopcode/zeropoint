@@ -185,3 +185,52 @@ func hasEvent(evs []Event, want Event) bool {
 	}
 	return false
 }
+
+// A control with no name of its own takes the text before it in its row.
+func TestA11yRowLabels(t *testing.T) {
+	th := &DarkTheme
+	field := func(label, help string, c *El) *El {
+		return Row(Col(Text(label), Text(help)).Grow(1), c).Gap(8)
+	}
+	h := newHarness(t, Col(
+		field("Font size", "Points, for new windows", Select(th, "size", Opts("12", "14"), "14")),
+		field("Volume", "", Slider(th, "vol", 0.5, 0, 1, 0.1)),
+		Row(Text("Wrap"), Button(th, "b", "Go"), Slider(th, "v2", 0.5, 0, 1, 0.1)), // the button's between
+		SettingsView(th, &SettingsState{}, []SettingsPage{{Key: "p", Label: "P"}},
+			[]Setting{{ID: "s.on", Page: "p", Label: "Bell", Description: "Ring it", Value: true}}),
+	))
+	nodes, _ := h.w.buildA11y()
+	if s := a11yFind(t, nodes, platform.A11yPopUpButton, "Font size"); s.Desc != "Points, for new windows" {
+		t.Errorf("select's description %q", s.Desc)
+	}
+	a11yFind(t, nodes, platform.A11ySlider, "Volume")
+	for _, n := range nodes {
+		if n.Role == platform.A11ySlider && n.Label == "Wrap" {
+			t.Errorf("a slider took a label across a button")
+		}
+	}
+	if s := a11yFind(t, nodes, platform.A11ySwitch, "Bell"); s.Desc != "Ring it" {
+		t.Errorf("setting's description %q", s.Desc)
+	}
+}
+
+func TestTipShortcut(t *testing.T) {
+	for _, c := range [][3]string{
+		{"Close tab (Ctrl+Shift+W)", "Close tab", "Ctrl+Shift+W"},
+		{"Settings (⌘,)", "Settings", "⌘,"},
+		{"Help (F1)", "Help", "F1"},
+		{"Reset (to the default)", "Reset (to the default)", ""},
+		{"Add", "Add", ""},
+	} {
+		if n, k := tipShortcut(c[0]); n != c[1] || k != c[2] {
+			t.Errorf("%q: %q %q", c[0], n, k)
+		}
+	}
+}
+
+func TestA11yDialogName(t *testing.T) {
+	th := &DarkTheme
+	h := newHarness(t, Col(Text("behind"), Modal(th, "m", true, Col(Text("Rename"), TextInput(th, "f", "x"), Button(th, "ok", "OK")))))
+	nodes, _ := h.w.buildA11y()
+	a11yFind(t, nodes, platform.A11yDialog, "Rename")
+}

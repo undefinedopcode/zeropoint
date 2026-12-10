@@ -1,6 +1,9 @@
 package zeropoint
 
 import (
+	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -128,6 +131,89 @@ var leafRoles = [platform.A11yRoles]bool{
 }
 
 // textLabelled are the roles whose label is the text inside them.
+// tipShortcut splits a tooltip that ends in its shortcut, "Close tab
+// (Ctrl+Shift+W)", into the name and the shortcut, which is read after it.
+func tipShortcut(tip string) (string, string) {
+	i := strings.LastIndex(tip, " (")
+	if i <= 0 || !strings.HasSuffix(tip, ")") {
+		return tip, ""
+	}
+	keys := tip[i+2 : len(tip)-1]
+	if keys == "" || !strings.ContainsAny(keys, "+⌘⌥⌃⇧") && !(len(keys) <= 3 && keys[0] == 'F') {
+		return tip, ""
+	}
+	return tip[:i], keys
+}
+
+// formRoles are the controls a row's text names, when they've no name of
+// their own: "Font size [14 ▾]".
+var formRoles = [platform.A11yRoles]bool{
+	platform.A11yTextField: true, platform.A11yTextArea: true, platform.A11ySlider: true,
+	platform.A11ySwitch: true, platform.A11yCheckbox: true, platform.A11yPopUpButton: true,
+	platform.A11yComboBox: true, platform.A11yStepper: true, platform.A11yRadioGroup: true,
+	platform.A11yProgress: true, platform.A11yLevel: true,
+}
+
+// rowLabel finds the text that names n: the nearest text before it, among
+// its siblings or (a few levels up) its ancestors'. Its first line is the
+// name; lines under it (help) are the description, if there's none yet.
+func (b *a11yBuild) rowLabel(n *node, desc string) (string, string) {
+	child := n
+	for i := len(b.path) - 1; i >= 0 && i >= len(b.path)-3; i-- {
+		p := b.path[i]
+		at := slices.Index(p.kids, child)
+		for j := at - 1; j >= 0; j-- {
+			sib := p.kids[j]
+			if sib.a11yGone() || sib.interactive() {
+				break // another control's row
+			}
+			var lines []string
+			sib.texts(&lines)
+			if len(lines) > 0 {
+				if desc == "" {
+					desc = strings.Join(lines[1:], " ")
+				}
+				return lines[0], desc
+			}
+		}
+		child = p
+	}
+	return "", desc
+}
+
+// interactive reports whether n or anything in it takes input.
+func (n *node) interactive() bool {
+	if n.el.focusable || n.el.id != "" && n.clickable() {
+		return true
+	}
+	for _, k := range n.kids {
+		if k.interactive() {
+			return true
+		}
+	}
+	return false
+}
+
+// texts gathers the text shown in n, a line for each Text.
+func (n *node) texts(out *[]string) {
+	if n.a11yGone() || n.el.a11y != nil && n.el.a11y.role == RoleHidden {
+		return
+	}
+	if n.el.kind == kindText {
+		if t := strings.TrimSpace(n.el.text); t != "" {
+			*out = append(*out, t)
+		}
+		return
+	}
+	if a := n.el.a11y; a != nil && a.label != "" {
+		*out = append(*out, a.label)
+		return
+	}
+	for _, k := range n.kids {
+		k.texts(out)
+	}
+}
+
 var textLabelled = [platform.A11yRoles]bool{
 	platform.A11yButton: true, platform.A11yLink: true, platform.A11yCheckbox: true,
 	platform.A11ySwitch: true, platform.A11yRadio: true, platform.A11yMenuItem: true,
@@ -403,7 +489,17 @@ func (b *a11yBuild) describe(n *node, r platform.A11yRole, parent int) platform.
 			an.Label = labelOf(n)
 		}
 		if an.Label == "" && e.tooltip != "" {
-			an.Label, an.Desc = e.tooltip, ""
+			an.Label, an.Desc = tipShortcut(e.tooltip)
+		}
+		if an.Label == "" && (r == platform.A11yDialog || r == platform.A11yAlert) {
+			var lines []string // its title: the first thing in it
+			n.texts(&lines)
+			if len(lines) > 0 && len([]rune(lines[0])) <= 60 {
+				an.Label = lines[0]
+			}
+		}
+		if an.Label == "" && formRoles[r] {
+			an.Label, an.Desc = b.rowLabel(n, an.Desc)
 		}
 		if an.Label == "" && e.placeholder != "" {
 			an.Label = e.placeholder
@@ -668,9 +764,16 @@ func labelOf(n *node) string {
 func (w *Window) syncA11y() {
 	aw, ok := w.native.(platform.AccessibleWindow)
 	if !ok || !aw.A11yWanted() {
+		if a11yAudit {
+			nodes, _ := w.buildA11y()
+			w.auditA11y(nodes)
+		}
 		return
 	}
 	nodes, focus := w.buildA11y()
+	if a11yAudit {
+		w.auditA11y(nodes)
+	}
 	if focus == w.a11yFocus && slicesEqual(nodes, w.a11yLast) {
 		return
 	}
@@ -729,6 +832,42 @@ func (w *Window) a11yAction(e platform.A11yActionEvent) {
 			n.edit.set(e.Value)
 			w.emit(TextChanged{ID: n.el.id, Text: n.edit.changed()})
 			w.styleDirty = true
+		}
+	}
+}
+
+// a11yAudit (ZEROPOINT_A11Y_AUDIT=1) logs the controls that have no name,
+// as they're first shown: what a screen reader would call just "button".
+var a11yAudit = os.Getenv("ZEROPOINT_A11Y_AUDIT") == "1"
+
+var a11yRoleNames = [platform.A11yRoles]string{
+	platform.A11yButton: "button", platform.A11yLink: "link", platform.A11yCheckbox: "checkbox",
+	platform.A11ySwitch: "switch", platform.A11yRadio: "radio", platform.A11yTextField: "text field",
+	platform.A11yTextArea: "text area", platform.A11ySlider: "slider", platform.A11yPopUpButton: "pop-up button",
+	platform.A11yComboBox: "combo box", platform.A11yTab: "tab", platform.A11yMenuItem: "menu item",
+	platform.A11yStepper: "stepper", platform.A11yDisclosure: "disclosure", platform.A11yImage: "image",
+	platform.A11yListItem: "list item", platform.A11yTreeItem: "tree item", platform.A11yProgress: "progress",
+	platform.A11yLevel: "level",
+}
+
+func (w *Window) auditA11y(nodes []platform.A11yNode) {
+	for _, an := range nodes {
+		name := a11yRoleNames[an.Role]
+		if name == "" || an.Label != "" {
+			continue
+		}
+		n := w.a11yByID[an.ID]
+		id := ""
+		if n != nil {
+			id = n.el.id
+		}
+		k := fmt.Sprintf("%s %s %.0fx%.0f", name, id, an.W, an.H)
+		if w.a11yAudited == nil {
+			w.a11yAudited = map[string]bool{}
+		}
+		if !w.a11yAudited[k] {
+			w.a11yAudited[k] = true
+			fmt.Fprintf(os.Stderr, "zeropoint a11y: unnamed %s %q at %.0f,%.0f %.0fx%.0f\n", name, id, an.X, an.Y, an.W, an.H)
 		}
 	}
 }

@@ -57,4 +57,5 @@ buttons, fields, lists and the rest, with their labels, values and states;
 pressing, focusing and setting values go through as the keyboard would. An
 app's own controls built from boxes can say what they are with
 `Role`, `Label` and `Description`, and `Heading` marks headings.
-`NO_AT_BRIDGE=1` keeps an app off the accessibility bus, as with GTK.
+`NO_AT_BRIDGE=1` keeps an app off the accessibility bus, as with GTK, and
+`ZEROPOINT_A11Y_AUDIT=1` logs each control shown without a name.

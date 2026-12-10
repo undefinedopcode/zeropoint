@@ -371,7 +371,7 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 			Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).
 			Active(func(s *Style) { s.Background = t.Pressed }).widget("number-step")
 		b.role, b.optOf, b.stepDir = roleStep, id, dir
-		return b
+		return b.Label(map[int]string{1: "Increase", -1: "Decrease"}[dir])
 	}
 	if t.spec().mac { // the field, and beside it macOS's stepper
 		box := Row(in.Padding(3, 6, 3, 6)).Align(Center).Grow(1).Clip().widget("number-box")
