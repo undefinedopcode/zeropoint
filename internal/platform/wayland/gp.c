@@ -620,7 +620,15 @@ static void device_drop(void *data, struct wl_data_device *dev) {
 	int fds[2];
 	char *text = NULL;
 	int len = 0;
-	if (pipe2(fds, O_CLOEXEC) == 0) {
+	if (d->drag_source) {
+		// Our own drag (a seat has one at a time), dropped on us: its
+		// data is here. Asking for it would wait on ourselves to send it.
+		const char *src = d->dnd_kind == GP_DND_FILES ? d->drag_uris : d->drag_text;
+		len = d->dnd_kind == GP_DND_FILES ? d->drag_uris_len : d->drag_text_len;
+		text = malloc(len + 1);
+		if (len > 0) memcpy(text, src, len);
+		text[len] = 0;
+	} else if (pipe2(fds, O_CLOEXEC) == 0) {
 		wl_data_offer_receive(o, dnd_mime(d->dnd_kind, info), fds[1]);
 		close(fds[1]);
 		text = read_all(d, fds[0], &len);
