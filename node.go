@@ -73,6 +73,8 @@ type node struct {
 	// Kinetic scrolling: velocity in physical pixels per second, decaying.
 	kvx, kvy float32
 	klast    time.Time
+	ox, oy   stretch   // elastic overscroll (elastic.go)
+	slast    time.Time // the springs' last step
 	barAlpha floatAnim
 	barHeld  bool
 	autoDone bool // an AutoFocus element has taken focus
@@ -600,6 +602,7 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 	running = n.fy.step(now) || running
 	if n.el.role == roleScroll {
 		running = n.kinetic(now) || running
+		running = n.springs(now) || running
 		running = n.sx.step(now) || running
 		running = n.sy.step(now) || running
 		running = n.barAlpha.step(now) || running
@@ -1029,7 +1032,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	if n.el.role == roleScroll {
 		n.measureScroll(r, sc)
-		kx, ky = r.X-float32(math.Round(float64(n.sx.cur))), r.Y-float32(math.Round(float64(n.sy.cur)))
+		kx, ky = r.X-float32(math.Round(float64(n.sx.cur+n.ox.off))), r.Y-float32(math.Round(float64(n.sy.cur+n.oy.off)))
 	}
 	kidsLayer, kidsMark, kidsOp := n.xf.begin(l, c, r, kx, ky, op)
 	var lifted *node
@@ -1147,6 +1150,7 @@ func (n *node) paintScrollbar(l *render.List, c *frameCtx, r render.Rect, op flo
 		track := trackV
 		length := max(thumbMin*sc, track*n.viewH/n.contentH)
 		pos := (n.sy.cur / (n.contentH - n.viewH)) * (track - length)
+		length, pos = squash(length, pos, track, n.oy.off, n.viewH, sc)
 		n.thumb = render.Rect{
 			X: r.X + r.W - (scrollbarWidth+scrollbarInset)*sc, Y: r.Y + scrollbarInset*sc + pos,
 			W: scrollbarWidth * sc, H: length,
@@ -1156,6 +1160,7 @@ func (n *node) paintScrollbar(l *render.List, c *frameCtx, r render.Rect, op flo
 		track := trackH
 		length := max(thumbMin*sc, track*n.viewW/n.contentW)
 		pos := (n.sx.cur / (n.contentW - n.viewW)) * (track - length)
+		length, pos = squash(length, pos, track, n.ox.off, n.viewW, sc)
 		n.thumbX = render.Rect{
 			X: r.X + scrollbarInset*sc + pos, Y: r.Y + r.H - (scrollbarWidth+scrollbarInset)*sc,
 			W: length, H: scrollbarWidth * sc,
@@ -1201,8 +1206,9 @@ func (n *node) tracks(sc float32) (float32, float32) {
 }
 
 const (
-	kineticTau = 0.325 // seconds for the velocity to fall to 1/e
-	kineticMin = 20    // logical pixels per second: below this, stop
+	kineticTau    = 0.325 // seconds for the velocity to fall to 1/e
+	kineticTauMac = 0.5   // macOS's (0.998 a millisecond)
+	kineticMin    = 20    // logical pixels per second: below this, stop
 )
 
 // fling starts kinetic scrolling at (vx, vy) physical pixels per second.
@@ -1226,17 +1232,26 @@ func (n *node) kinetic(now time.Time) bool {
 	if dt <= 0 {
 		return true
 	}
-	decay := float32(math.Exp(float64(-dt / kineticTau)))
+	tau := float32(kineticTau)
+	if elasticScroll { // macOS's longer glide
+		tau = kineticTauMac
+	}
+	decay := float32(math.Exp(float64(-dt / tau)))
 	for _, ax := range []struct {
-		a    *floatAnim
-		v    *float32
-		span float32
-	}{{&n.sx, &n.kvx, n.contentW - n.viewW}, {&n.sy, &n.kvy, n.contentH - n.viewH}} {
+		a         *floatAnim
+		v         *float32
+		span, dim float32
+		s         *stretch
+	}{{&n.sx, &n.kvx, n.contentW - n.viewW, n.viewW, &n.ox}, {&n.sy, &n.kvy, n.contentH - n.viewH, n.viewH, &n.oy}} {
 		if *ax.v == 0 {
 			continue
 		}
-		to := ax.a.cur + *ax.v*kineticTau*(1-decay)
+		to := ax.a.cur + *ax.v*tau*(1-decay)
 		if to <= 0 || to >= ax.span {
+			if elasticScroll && ax.span > 0 { // it reaches the end at its speed then
+				ax.s.bounce(*ax.v*decay, ax.dim)
+				n.slast = now
+			}
 			to, *ax.v = max(0, min(to, ax.span)), 0
 		}
 		ax.a.jump(to)

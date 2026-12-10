@@ -791,6 +791,8 @@ func (h *harness) swipe(dy float32, n int, rest uint32) {
 }
 
 func TestKineticScroll(t *testing.T) {
+	defer func(e bool) { elasticScroll = e }(elasticScroll)
+	elasticScroll = false // (TestElasticScroll has macOS's)
 	h := newHarness(t, scrollView())
 	sc := h.node("scroll")
 	h.over(sc)

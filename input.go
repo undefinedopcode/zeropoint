@@ -809,7 +809,11 @@ func (w *Window) scroll(e platform.PointerEvent) {
 		dx, dy = dy, 0 // Shift+wheel scrolls sideways
 	}
 	if f := &w.fling; e.ScrollStop && f.node != nil {
-		if e.Source == platform.SourceFinger || e.Source == platform.SourceUnknown {
+		if n := f.node; n.stretched() { // let go stretched: it springs back
+			n.ox.release()
+			n.oy.release()
+			n.slast, w.dirty = time.Time{}, true // (from the next frame)
+		} else if e.Source == platform.SourceFinger || e.Source == platform.SourceUnknown {
 			vx, vy := f.velocity(e.Time)
 			sc := w.scale
 			if math.Hypot(float64(vx), float64(vy)) > 3*kineticMin {
@@ -830,6 +834,19 @@ func (w *Window) scroll(e platform.PointerEvent) {
 		w.flung = nil
 	}
 	sc := w.scale
+	elastic := elasticScroll && e.Source == platform.SourceFinger
+	if n := w.fling.node; elastic && n != nil && !n.leaving && n.el.role == roleScroll {
+		// The gesture stays with what it started scrolling, as macOS's:
+		// at the end, that stretches rather than its container scrolling.
+		w.elasticDrag(n, e, dx, dy)
+		return
+	}
+	var stretchy *node // the innermost that can stretch, if none can scroll
+	defer func() {
+		if stretchy != nil {
+			w.elasticDrag(stretchy, e, dx, dy)
+		}
+	}()
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		n := w.hoverPath[i]
 		if n.el.role == roleTerminal {
@@ -857,6 +874,16 @@ func (w *Window) scroll(e platform.PointerEvent) {
 				return
 			}
 		}
+		if elastic && n.el.role == roleScroll {
+			if n.canScroll(dx, dy) || n.stretched() {
+				stretchy = n
+				return
+			}
+			if stretchy == nil && n.canStretch(dx, dy) {
+				stretchy = n
+			}
+			continue
+		}
 		if n.el.role == roleScroll && n.canScroll(dx, dy) {
 			n.stopKinetic()
 			if e.Source == platform.SourceFinger {
@@ -868,6 +895,16 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			}
 			return
 		}
+	}
+}
+
+// elasticDrag scrolls n by a touchpad's (dx, dy) logical pixels,
+// stretching past its ends.
+func (w *Window) elasticDrag(n *node, e platform.PointerEvent, dx, dy float32) {
+	n.stopKinetic()
+	w.fling.add(n, scrollSample{e.Time, dx, dy})
+	if n.scrollDrag(dx*w.scale, dy*w.scale) {
+		w.dirty = true
 	}
 }
 
