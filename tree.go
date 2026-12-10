@@ -34,6 +34,10 @@ type Tree struct {
 	Items    []TreeItem
 	Selected string
 	Open     map[string]bool
+	// Menu is an item's context menu (a right click on its row, or the
+	// Menu key on the selected one), built while it's open; nil, none.
+	// Its opening is a TreeMenu event; its items send their Clicks.
+	Menu func(item string) *El
 }
 
 // TreeEventKind is what a TreeEvent says.
@@ -44,6 +48,7 @@ const (
 	TreeActivate                      // Item was chosen: Enter or a double click
 	TreeOpen                          // Item was opened: load its children if they aren't
 	TreeClose                         // Item was closed
+	TreeMenu                          // Item's context menu (Tree.Menu) opened
 )
 
 // TreeEvent is a tree's event, from Tree.Event.
@@ -72,7 +77,12 @@ func TreeView(t *Theme, tr Tree) *El {
 		for i := range items {
 			it := &items[i]
 			open := tr.Open[it.ID] && it.openable()
-			rows = append(rows, treeRow(t, tr.ID, it, depth, open, parent))
+			row := treeRow(t, tr.ID, it, depth, open, parent)
+			if tr.Menu != nil {
+				item, menu := it.ID, tr.Menu
+				row.ID(tr.ID + "\x00" + item).ContextMenu(func() *El { return menu(item) })
+			}
+			rows = append(rows, row)
 			if !open {
 				continue
 			}
@@ -213,6 +223,10 @@ func (tr Tree) Event(ev Event) (TreeEvent, bool) {
 	case Activated:
 		if e.ID == tr.ID {
 			return TreeEvent{Kind: TreeActivate, Item: e.Value}, true
+		}
+	case ContextMenuOpened:
+		if item, ok := strings.CutPrefix(e.ID, tr.ID+"\x00"); ok {
+			return TreeEvent{Kind: TreeMenu, Item: item}, true
 		}
 	case Toggled:
 		if item, ok := strings.CutPrefix(e.ID, tr.ID+"\x00open\x00"); ok {

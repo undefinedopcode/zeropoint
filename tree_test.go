@@ -88,3 +88,35 @@ func TestTreeView(t *testing.T) {
 		t.Fatalf("enter: %+v", ev)
 	}
 }
+
+// An item's context menu: a right click on its row opens Tree.Menu's for
+// it (TreeMenu), and its items send their Clicks.
+func TestTreeMenu(t *testing.T) {
+	th := &DarkTheme
+	tr := testTree()
+	var asked []string
+	tr.Menu = func(item string) *El {
+		asked = append(asked, item)
+		return Menu(th, MenuItem(th, "rename", "Rename "+item, ""))
+	}
+	view := func() *El { return Col(TreeView(th, tr).H(Px(400))).W(Px(300)) }
+	h := newHarness(t, view())
+	rightClick(h, h.w.byID("files\x00main.go"))
+	var got []TreeEvent
+	for _, ev := range h.events() {
+		if e, ok := tr.Event(ev); ok {
+			got = append(got, e)
+		}
+	}
+	if len(got) != 1 || got[0] != (TreeEvent{TreeMenu, "main.go"}) {
+		t.Fatalf("events %+v", got)
+	}
+	h.show(view())
+	if len(asked) == 0 || asked[len(asked)-1] != "main.go" || !h.has("rename") {
+		t.Fatalf("menu built for %v", asked)
+	}
+	h.click(h.node("rename"))
+	if c := only[Click](h.events()); len(c) != 1 || c[0].ID != "rename" {
+		t.Fatalf("clicks %+v", c)
+	}
+}
