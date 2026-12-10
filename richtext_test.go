@@ -259,3 +259,11 @@ func TestGridCellsWrap(t *testing.T) {
 		t.Errorf("grid %vpx wide in 400", w)
 	}
 }
+
+// A RichText with no spans (an empty heading, "#" in markdown) draws
+// nothing, rather than panic.
+func TestRichTextEmpty(t *testing.T) {
+	th := DarkTheme
+	h := newHarness(t, Col(RichText(&th, "p"), RichText(&th, "q", Span{Text: ""})).W(Px(160)).Padding(10))
+	h.frame()
+}

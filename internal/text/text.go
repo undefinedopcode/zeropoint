@@ -76,7 +76,7 @@ type Block struct {
 	LineHeight    float32
 	Ascent        float32 // of the first line, for baselines
 	// Starts are where each line starts, in runes of the text (newlines
-	// counted): ShapeRich's.
+	// counted).
 	Starts []int
 	// Lead is the space above each line's text within LineHeight (Wrap's
 	// Leading).
@@ -276,6 +276,7 @@ func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
 	}
 	b := &Block{}
 	paras := strings.Split(str, "\n")
+	start := 0 // the paragraph's first rune in str
 	for i, para := range paras {
 		left := 0
 		if w.MaxLines > 0 {
@@ -284,8 +285,12 @@ func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
 				break
 			}
 		}
-		lines := s.shapeParagraph(para, st, w, left, i < len(paras)-1)
-		b.Lines = append(b.Lines, lines...)
+		at := start
+		for _, l := range s.shapeParagraph(para, st, w, left, i < len(paras)-1) {
+			b.Lines, b.Starts = append(b.Lines, l), append(b.Starts, at)
+			at += l.Runes
+		}
+		start += utf8.RuneCountInString(para) + 1
 	}
 	for _, l := range b.Lines {
 		b.Width = max(b.Width, l.Width)
