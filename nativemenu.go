@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -108,9 +109,15 @@ func menuItemsOf(menu *El) ([]platform.MenuItem, bool) {
 			case k.hasClass("menu-item"):
 				items = append(items, platform.MenuItem{ID: k.id, Label: k.menuLabel, Shortcut: k.menuKeys,
 					Disabled: k.disabled(), Checkable: k.hasClass("menu-check"), Checked: k.on})
+			case k.id != "" && k.focusable:
+				it, ok := menuRowItem(k)
+				if !ok {
+					return false
+				}
+				items = append(items, it)
 			case k.kind == kindText: // a heading
 				if t := strings.TrimSpace(k.text); t != "" {
-					items = append(items, platform.MenuItem{Label: t, Disabled: true})
+					items = append(items, platform.MenuItem{Label: t, Disabled: true, Header: true})
 				}
 			case k.focusable || k.id != "" && (k.ctxMenu != nil || len(k.active) > 0 || k.role != roleNone):
 				return false // a control a native menu can't show
@@ -164,4 +171,66 @@ func (w *Window) nativeMenuDone(id string) {
 		}
 		w.emit(Dismiss{ID: a.el.id})
 	}
+}
+
+// menuRowItem is a row an app built as a menu item (focusable, with an ID,
+// clicked to choose it) as a platform menu's, if it holds only text,
+// icons and dots: its label the text, its icon the first icon or dot.
+func menuRowItem(row *El) (platform.MenuItem, bool) {
+	if row.role != roleNone || row.ctxMenu != nil || row.popover != nil {
+		return platform.MenuItem{}, false
+	}
+	it := platform.MenuItem{ID: row.id, Disabled: row.disabled()}
+	var label []string
+	ok := true
+	var visit func(e *El, top bool)
+	visit = func(e *El, top bool) {
+		switch {
+		case !ok:
+		case !top && (e.focusable || e.id != "" || e.role != roleNone):
+			ok = false // a control in it
+		case e.kind == kindText:
+			if t := strings.TrimSpace(e.text); t != "" {
+				label = append(label, t)
+			}
+		case e.icon != nil:
+			if it.Icon == nil && e.icon.ic != nil {
+				it.Icon, it.IconSize = icon.Rasterize(e.icon.ic, 32, 32), 32
+			}
+		case !top && len(e.kids) == 0 && (e.style.Background.A > 0 || e.style.BorderWidth > 0): // a dot, or a ring
+			if it.Icon == nil {
+				bg := e.style.Background
+				it.Icon, it.IconSize = dotMask(32, bg.A == 0), 32
+				if bg.A > 0 {
+					it.IconColor = [4]float32{bg.R, bg.G, bg.B, bg.A}
+				}
+			}
+		default:
+			for _, k := range e.kids {
+				if k != nil {
+					visit(k, false)
+				}
+			}
+		}
+	}
+	visit(row, true)
+	it.Label = strings.Join(label, " ")
+	return it, ok && it.Label != ""
+}
+
+// dotMask is a dot (or a ring) half an n-pixel square icon across.
+func dotMask(n int, ring bool) []byte {
+	out := make([]byte, n*n)
+	c, r := float64(n)/2, float64(n)/4
+	for y := range n {
+		for x := range n {
+			d := math.Hypot(float64(x)+0.5-c, float64(y)+0.5-c)
+			a := math.Max(0, math.Min(1, r+0.5-d))
+			if ring {
+				a -= math.Max(0, math.Min(1, r-3+0.5-d))
+			}
+			out[y*n+x] = uint8(a*255 + 0.5)
+		}
+	}
+	return out
 }

@@ -128,7 +128,8 @@ void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height);
 // their keys.
 enum { CP_MENU_DISABLED = 1, CP_MENU_CHECKABLE = 2, CP_MENU_CHECKED = 4, CP_MENU_RADIO = 8, CP_MENU_SEPARATOR = 16,
        // Shown in the app menu, not where they are: About, Settings.
-       CP_MENU_ABOUT = 32, CP_MENU_SETTINGS = 64 };
+       CP_MENU_ABOUT = 32, CP_MENU_SETTINGS = 64,
+       CP_MENU_HEADER = 128 }; // a section's title (pop-up menus)
 typedef struct {
 	const char *label, *key; // key: the key equivalent's character ("" for none)
 	uint32_t mods;           // CP_MOD_* (CTRL is Command)
@@ -136,6 +137,7 @@ typedef struct {
 	const char *detail;        // pop-up menus: shown dimmed after the label (NULL: none)
 	const unsigned char *icon; // pop-up menus: an alpha mask icon_size square, 16 points (NULL: none)
 	int icon_size;
+	float icon_rgba[4];        // the icon's colour (alpha 0: the text's)
 } cp_menu_item;
 void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n);
 // A pop-up menu of n items (as a menu bar's menu's), shown once the call

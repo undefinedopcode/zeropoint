@@ -29,10 +29,13 @@ type MenuItem struct {
 	Role      int // MenuRole*: macOS shows it in the app menu
 	// For pop-up menus: Detail is shown dimmed after the label; Icon is
 	// an alpha mask IconSize pixels square (2x for 16 points), tinted
-	// as the menu's text.
-	Detail   string
-	Icon     []byte
-	IconSize int
+	// as the menu's text, or IconColor (if its alpha's nonzero). A
+	// Header is a section's title.
+	Detail    string
+	Icon      []byte
+	IconSize  int
+	IconColor [4]float32
+	Header    bool
 }
 
 // Menu item roles (MenuItem.Role).

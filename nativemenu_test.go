@@ -133,3 +133,41 @@ func TestNativeMenuKeepsFocus(t *testing.T) {
 		t.Fatalf("shown %d, focus %v", len(nat.shown), h.w.focus.el.id)
 	}
 }
+
+// Rows an app builds as menu items (text, an icon or a dot) and headings
+// go native too: a row with a control in it doesn't.
+func TestNativeMenuRows(t *testing.T) {
+	th := &DarkTheme
+	row := func(id string, kids ...*El) *El { return Row(kids...).ID(id).Focusable().Gap(6) }
+	menu := Menu(th,
+		MenuItem(th, "rename", "Rename…", ""),
+		MenuSeparator(th),
+		Text("Move to Workspace").Fg(th.TextDim),
+		row("move.a", Dot(RGB(200, 40, 40), 8), Text("Alpha")),
+		row("move.b", Col().W(Px(8)).H(Px(8)).Radius(4).Border(1.5, th.TextDim), Text("Beta")).Inert(true),
+		row("move.new", Icon(IconPlus, 12), Text("New Workspace…")),
+		Text("Other Session…").ID("other").Focusable(),
+	)
+	items, ok := menuItemsOf(menu)
+	if !ok || len(items) != 7 {
+		t.Fatalf("ok %v, %d items: %+v", ok, len(items), items)
+	}
+	if h := items[2]; !h.Header || h.Label != "Move to Workspace" {
+		t.Errorf("heading %+v", h)
+	}
+	if a := items[3]; a.ID != "move.a" || a.Label != "Alpha" || a.IconSize != 32 || a.IconColor[3] != 1 || a.IconColor[0] < 0.7 {
+		t.Errorf("dot row %+v", a)
+	}
+	if b := items[4]; b.Label != "Beta" || !b.Disabled || b.IconColor[3] != 0 || b.Icon[16*32+16] != 0 || b.Icon[16*32+8+1] == 0 {
+		t.Errorf("ring row %+v", b)
+	}
+	if n := items[5]; n.Label != "New Workspace…" || len(n.Icon) != 32*32 {
+		t.Errorf("icon row %+v", n)
+	}
+	if o := items[6]; o.ID != "other" || o.Label != "Other Session…" {
+		t.Errorf("text row %+v", o)
+	}
+	if _, ok := menuItemsOf(Menu(th, row("x", Text("Volume"), Slider(th, "vol", 0.5, 0, 1, 0.1)))); ok {
+		t.Error("a row with a slider in it went native")
+	}
+}

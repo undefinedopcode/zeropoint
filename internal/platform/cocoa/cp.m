@@ -780,9 +780,9 @@ static NSEventModifierFlags ns_mods(uint32_t m) {
 	return f;
 }
 
-// mask_image is an alpha mask (n pixels square) as a 16-point template
-// image: the menu tints it as its text.
-static NSImage *mask_image(const unsigned char *a, int n) {
+// mask_image is an alpha mask (n pixels square) as a 16-point image: in
+// rgba, or (with alpha 0) a template the menu tints as its text.
+static NSImage *mask_image(const unsigned char *a, int n, const float *rgba) {
 	NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
 	                                                                 pixelsWide:n
 	                                                                 pixelsHigh:n
@@ -794,11 +794,16 @@ static NSImage *mask_image(const unsigned char *a, int n) {
 	                                                                bytesPerRow:n * 4
 	                                                               bitsPerPixel:32] autorelease];
 	unsigned char *p = rep.bitmapData;
-	for (int i = 0; i < n * n; i++) p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = 0, p[i * 4 + 3] = a[i];
+	int tmpl = rgba[3] <= 0;
+	for (int i = 0; i < n * n; i++) { // premultiplied
+		float al = tmpl ? a[i] : a[i] * rgba[3];
+		for (int c = 0; c < 3; c++) p[i * 4 + c] = tmpl ? 0 : (unsigned char)(rgba[c] * al + 0.5f);
+		p[i * 4 + 3] = (unsigned char)(al + 0.5f);
+	}
 	rep.size = NSMakeSize(16, 16);
 	NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(16, 16)] autorelease];
 	[img addRepresentation:rep];
-	img.template = YES;
+	img.template = tmpl;
 	return img;
 }
 
@@ -814,6 +819,14 @@ static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int 
 			continue;
 		}
 		NSString *title = [NSString stringWithUTF8String:it->label];
+		if (it->flags & CP_MENU_HEADER) {
+			if (@available(macOS 14, *)) {
+				NSMenuItem *h = [NSMenuItem sectionHeaderWithTitle:title];
+				h.tag = -1; // (never a chosen item's)
+				[m addItem:h];
+				continue;
+			}
+		}
 		NSMenuItem *mi = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
 		mi.enabled = !(it->flags & CP_MENU_DISABLED);
 		if (it->detail && it->detail[0]) { // the label, then the detail dimmed
@@ -829,7 +842,7 @@ static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int 
 			                                  }] autorelease]];
 			mi.attributedTitle = a;
 		}
-		if (it->icon && it->icon_size > 0) mi.image = mask_image(it->icon, it->icon_size);
+		if (it->icon && it->icon_size > 0) mi.image = mask_image(it->icon, it->icon_size, it->icon_rgba);
 		if (it->children) {
 			NSMenu *sub = [[[NSMenu alloc] initWithTitle:title] autorelease];
 			sub.autoenablesItems = NO;

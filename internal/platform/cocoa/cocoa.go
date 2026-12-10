@@ -508,6 +508,7 @@ func cMenu(menus []platform.MenuItem) (items []C.cp_menu_item, ids []string, fre
 			}{
 				{it.Disabled, C.CP_MENU_DISABLED}, {it.Checkable, C.CP_MENU_CHECKABLE},
 				{it.Checked, C.CP_MENU_CHECKED}, {it.Radio, C.CP_MENU_RADIO}, {it.Separator, C.CP_MENU_SEPARATOR},
+				{it.Header, C.CP_MENU_HEADER},
 			} {
 				if f.on {
 					flags |= f.flag
@@ -530,6 +531,9 @@ func cMenu(menus []platform.MenuItem) (items []C.cp_menu_item, ids []string, fre
 				p := C.CBytes(it.Icon[:n*n])
 				ptrs = append(ptrs, p)
 				ci.icon, ci.icon_size = (*C.uchar)(p), C.int(n)
+				for k, v := range it.IconColor {
+					ci.icon_rgba[k] = C.float(v)
+				}
 			}
 			items = append(items, ci)
 			ids = append(ids, it.ID)
