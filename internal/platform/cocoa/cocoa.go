@@ -49,7 +49,45 @@ var (
 	_ platform.Window      = (*Window)(nil)
 	_ platform.Popup       = (*Window)(nil)
 	_ platform.Display     = (*Display)(nil)
+
+	_ platform.AccessibleWindow = (*Window)(nil)
 )
+
+// A11yWanted reports whether an accessibility client (VoiceOver) has
+// asked about the window's elements.
+func (w *Window) A11yWanted() bool { return C.cp_window_ax_wanted(w.w) != 0 }
+
+// SetA11y describes the window's elements to accessibility clients.
+func (w *Window) SetA11y(nodes []platform.A11yNode, focus uint32) {
+	n := len(nodes)
+	buf := C.calloc(C.size_t(max(n, 1)), C.size_t(unsafe.Sizeof(C.cp_ax_node{})))
+	defer C.free(buf)
+	cs := unsafe.Slice((*C.cp_ax_node)(buf), n)
+	var strs []*C.char
+	cstr := func(s string) *C.char {
+		if s == "" {
+			return nil
+		}
+		p := C.CString(s)
+		strs = append(strs, p)
+		return p
+	}
+	for i, a := range nodes {
+		cs[i] = C.cp_ax_node{
+			id: C.uint32_t(a.ID), parent: C.int32_t(a.Parent), role: C.int32_t(a.Role),
+			state: C.uint32_t(a.State), actions: C.uint32_t(a.Actions),
+			x: C.float(a.X), y: C.float(a.Y), w: C.float(a.W), h: C.float(a.H),
+			label: cstr(a.Label), desc: cstr(a.Desc), value: cstr(a.Value),
+			num: C.double(a.Num), min: C.double(a.Min), max: C.double(a.Max),
+			has_num: C.int32_t(cbool(a.HasNum)), sel_start: C.int32_t(a.SelStart), sel_len: C.int32_t(a.SelLen),
+			level: C.int32_t(a.Level),
+		}
+	}
+	C.cp_window_set_ax(w.w, (*C.cp_ax_node)(buf), C.int(n), C.uint32_t(focus))
+	for _, s := range strs {
+		C.free(unsafe.Pointer(s))
+	}
+}
 
 // Display is the app's connection to AppKit. There's one per process.
 type Display struct {
@@ -230,6 +268,10 @@ func (d *Display) translate(ev *C.cp_event) {
 			C.free(unsafe.Pointer(ev.s0))
 		}
 		d.deliver(id, e)
+	case C.CP_EV_A11Y:
+		d.deliver(id, platform.A11yActionEvent{ID: uint32(ev.u0), Action: platform.A11yAction(ev.i0),
+			Num: float64(ev.d0), Value: C.GoString(ev.s0)})
+		C.free(unsafe.Pointer(ev.s0))
 	case C.CP_EV_DRAGOUT:
 		d.deliver(id, platform.DragOutEvent{Done: ev.i0 != 0})
 	case C.CP_EV_MENU:

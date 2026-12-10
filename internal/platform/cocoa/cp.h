@@ -9,6 +9,7 @@
 #define ZEROPOINT_CP_H
 
 #include <stdint.h>
+#include "ax.h"
 
 enum {
 	CP_EV_CONFIGURE = 1,  // i0,i1 = content size (logical); u0 = serial; u1 = state flags;
@@ -33,6 +34,8 @@ enum {
 	CP_EV_IME,            // s0 = preedit (i0 = its cursor, bytes), s1 = commit; u0,u1 = bytes to
 	                      // delete before/after the caret. s0 and s1 are malloc'd: the reader frees them.
 	CP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
+	CP_EV_A11Y,           // an accessibility client's request (ax.h): u0 = the element's ID, i0 = the action
+	                      // (AX_A_*); d0 = a number, s0 = text (malloc'd) to set
 };
 
 // State flags, as platform's.
@@ -135,6 +138,11 @@ void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n);
 // Popups: placed (their geometry's top left, globally) by the caller.
 cp_window *cp_popup_create(cp_window *parent, uintptr_t id);
 void cp_popup_place(cp_window *w, int gx, int gy);
+
+// Accessibility (ax.m): whether a client has asked about w's elements,
+// and their description, n of them (focus: the focused one's ID, or 0).
+int cp_window_ax_wanted(cp_window *w);
+void cp_window_set_ax(cp_window *w, const cp_ax_node *nodes, int n, uint32_t focus);
 
 // cp_metal: windows draw with Metal (cp_window_layer), not GL.
 int cp_metal(void);

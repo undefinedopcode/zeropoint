@@ -129,6 +129,7 @@ type node struct {
 	settleOrder         []string
 	textX               float32 // physical x of the text origin (before scrolling)
 	textY               float32 // and y of its first line's top
+	a11yID              uint32  // to assistive technology (a11y.go)
 }
 
 // ----------------------------------------------------------- reconcile --

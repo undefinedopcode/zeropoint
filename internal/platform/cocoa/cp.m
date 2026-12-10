@@ -36,6 +36,8 @@ static cp_event *push(int type, uintptr_t window) {
 	return ev;
 }
 
+cp_event *cp_push(int type, uintptr_t window) { return push(type, window); }
+
 int cp_next_event(cp_event *ev) {
 	if (queue_head == queue_len) {
 		queue_head = queue_len = 0;
@@ -180,7 +182,16 @@ struct cp_window {
 	int glass;
 	NSView *glass_box;
 	NSMutableArray<NSVisualEffectView *> *fx;
+	void *ax; // its elements, for accessibility clients (ax.m); a window's, not a popup's
 };
+
+void *ax_new(void *view, uintptr_t win);
+void ax_free(void *r);
+int ax_wanted(void *r);
+void ax_set(void *r, const cp_ax_node *ns, int n, uint32_t focus);
+NSArray *ax_children(void *r);
+id ax_hit(void *r, NSPoint p);
+id ax_focused(void *r);
 
 static NSMenu *app_bar; // the menu bar of windows without one: the app menu
 
@@ -260,6 +271,19 @@ static int dismiss_popups(NSWindow *win) {
 
 
 @implementation CPView
+
+// Accessibility: the view is a group of zeropoint's elements (ax.m).
+- (BOOL)isAccessibilityElement { return w && w->ax; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityGroupRole; }
+- (NSArray *)accessibilityChildren { return w && w->ax ? ax_children(w->ax) : [super accessibilityChildren]; }
+- (id)accessibilityHitTest:(NSPoint)p {
+	id e = w && w->ax ? ax_hit(w->ax, p) : nil;
+	return e ?: [super accessibilityHitTest:p];
+}
+- (id)accessibilityFocusedUIElement {
+	id e = w && w->ax ? ax_focused(w->ax) : nil;
+	return e ?: [super accessibilityFocusedUIElement];
+}
 
 - (BOOL)isFlipped { return YES; }
 - (CALayer *)makeBackingLayer {
@@ -961,6 +985,7 @@ static cp_window *new_window(uintptr_t id, NSRect r, NSWindowStyleMask style, cp
 	w->view = v;
 	w->win.contentView = v;
 	if (!parent) [v registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeString ]];
+	if (!parent) w->ax = ax_new(v, id);
 	w->win.delegate = v;
 	[windows addObject:v];
 	return w;
@@ -989,6 +1014,8 @@ cp_window *cp_popup_create(cp_window *parent, uintptr_t id) {
 		w->win.backgroundColor = NSColor.clearColor;
 		w->win.hasShadow = NO;
 		w->win.level = NSPopUpMenuWindowLevel;
+		// What it shows is its window's to describe (ax.m), as a menu.
+		w->win.accessibilityElement = NO;
 		return w;
 	}
 }
@@ -1026,6 +1053,8 @@ void cp_window_destroy(cp_window *w) {
 		}
 		if (w->parent && w->parent->win) [w->parent->win removeChildWindow:w->win];
 		w->win.delegate = nil;
+		ax_free(w->ax); // its elements go dead: clients may still hold them
+		w->ax = NULL;
 		[w->win close];
 		[w->win release];
 		[windows removeObject:w->view];
@@ -1257,6 +1286,12 @@ int cp_window_prepare(cp_window *w, int buf_w, int buf_h, int surf_w, int surf_h
 	[gl setValues:&swap forParameter:NSOpenGLContextParameterSwapInterval];
 	[gl makeCurrentContext];
 	return 1;
+}
+
+int cp_window_ax_wanted(cp_window *w) { return ax_wanted(w->ax); }
+
+void cp_window_set_ax(cp_window *w, const cp_ax_node *nodes, int n, uint32_t focus) {
+	if (w->ax) ax_set(w->ax, nodes, n, focus);
 }
 
 void *cp_window_layer(cp_window *w) { return use_metal ? (void *)((NSView *)w->view).layer : NULL; }

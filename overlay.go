@@ -139,6 +139,7 @@ func MenuCheck(t *Theme, id, label, shortcut string, checked bool) *El {
 	if t.spec().mac { // the tick in the items' left margin, in the label's color
 		e := MenuItem(t, id, label, shortcut)
 		e.kids = append([]*El{macTick(checked)}, e.kids...)
+		e.on = checked
 		return e.Gap(3).Padding(0, 9, 0, 6).widget("menu-check")
 	}
 	tick := Icon(IconCheck, 14).Fg(t.Accent)
@@ -147,6 +148,7 @@ func MenuCheck(t *Theme, id, label, shortcut string, checked bool) *El {
 	}
 	e := MenuItem(t, id, label, shortcut)
 	e.kids = append([]*El{tick}, e.kids...)
+	e.on = checked
 	return e.Gap(6).Padding(5, 10, 5, 6).widget("menu-check")
 }
 

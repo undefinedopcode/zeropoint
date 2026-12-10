@@ -154,14 +154,15 @@ type El struct {
 	fadePx         float32 // Scroll: edge fades this wide (logical px)
 	fadeColor      Color
 	// Controls (controls.go).
-	on       bool     // Checkbox, Switch, a chosen radio option
-	options  []Option // Select
-	optOf    string   // an option's (or step button's) control
-	optValue string   // an option's value; a Select's chosen one
-	theme    *Theme   // Select (for its menu), NumberInput
-	num      *numSpec // Slider, NumberInput's field
-	numField *El      // NumberInput: its field
-	stepDir  int      // a NumberInput's step button
+	on       bool      // Checkbox, Switch, a chosen radio option
+	options  []Option  // Select
+	optOf    string    // an option's (or step button's) control
+	optValue string    // an option's value; a Select's chosen one
+	theme    *Theme    // Select (for its menu), NumberInput
+	num      *numSpec  // Slider, NumberInput's field
+	numField *El       // NumberInput: its field
+	stepDir  int       // a NumberInput's step button
+	a11y     *a11ySpec // Role, Label, Description (a11y.go)
 }
 
 // role marks elements with behavior implemented by the toolkit.

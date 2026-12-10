@@ -116,6 +116,12 @@ type Window struct {
 	webSelSeen [3]int
 	revealNext *node // to scroll into view after the next layout
 	closing    bool
+	// Accessibility (a11y.go): the last IDs given out, the elements by
+	// ID as last described, and the description last sent.
+	a11yNext  uint32
+	a11yByID  map[uint32]*node
+	a11yLast  []platform.A11yNode
+	a11yFocus uint32
 
 	// Event loop state.
 	native      platform.Window
@@ -782,6 +788,7 @@ func (w *Window) render() error {
 		return err
 	}
 	w.syncPopups()
+	w.syncA11y()
 	w.syncTextInput()
 	w.syncControls()
 	w.serial, w.needRender, w.frameWait, w.frameAt = 0, false, true, time.Now()

@@ -49,3 +49,12 @@ with `ZP_RENDERER=gl`, it draws with OpenGL instead. There `scripts/build.sh` al
 go run github.com/undefinedopcode/zeropoint/cmd/zeropoint-bundle \
 	-name "My App" -id com.example.myapp -icon icon.png bin/myapp
 ```
+
+Screen readers and voice control see zeropoint's widgets: VoiceOver and
+Voice Control through NSAccessibility on macOS, Orca and the other AT-SPI
+clients over D-Bus on Linux. They're described once something asks, as
+buttons, fields, lists and the rest, with their labels, values and states;
+pressing, focusing and setting values go through as the keyboard would. An
+app's own controls built from boxes can say what they are with
+`Role`, `Label` and `Description`, and `Heading` marks headings.
+`NO_AT_BRIDGE=1` keeps an app off the accessibility bus, as with GTK.

@@ -22,6 +22,8 @@ import "C"
 import (
 	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ import (
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
+	"github.com/undefinedopcode/zeropoint/internal/platform/atspi"
 )
 
 // Display is a connection to the compositor.
@@ -42,6 +45,13 @@ type Display struct {
 	windows map[uintptr]*Window
 	nextID  uintptr
 	mods    uint32
+
+	// Accessibility (AT-SPI): the bridge, made with the first window, and
+	// clients' requests, from its goroutines, for the next Wait.
+	a11y      *atspi.Bridge
+	a11yMu    sync.Mutex
+	a11yQueue []Delivery
+	a11yWins  []*Window // the windows with frames (under a11yMu)
 
 	// Key repeat, synthesized here since Wayland leaves it to clients.
 	repeatRate, repeatDelay int // keys/s, ms
@@ -82,6 +92,9 @@ func (d *Display) Close() {
 	if d.d != nil {
 		C.gp_close(d.d)
 		d.d = nil
+	}
+	if d.a11y != nil {
+		d.a11y.Close()
 	}
 }
 
@@ -166,7 +179,23 @@ func (d *Display) Wait(timeout time.Duration) ([]Delivery, error) {
 		d.translate(&ev)
 	}
 	d.repeatTick()
+	d.a11yMu.Lock()
+	d.pending = append(d.pending, d.a11yQueue...)
+	d.a11yQueue = d.a11yQueue[:0]
+	d.a11yMu.Unlock()
 	return d.pending, nil
+}
+
+// a11yAct queues an accessibility client's request (on a bus goroutine).
+func (d *Display) a11yAct(aw *atspi.Win, e platform.A11yActionEvent) {
+	d.a11yMu.Lock()
+	for _, w := range d.a11yWins {
+		if w.a11y == aw {
+			d.a11yQueue = append(d.a11yQueue, Delivery{Window: w, Event: e})
+		}
+	}
+	d.a11yMu.Unlock()
+	d.Wake()
 }
 
 func (d *Display) deliver(id uintptr, e platform.Event) {
@@ -185,6 +214,9 @@ func (d *Display) translate(ev *C.gp_event) {
 	pos := func() (float32, float32) { return float32(ev.d0), float32(ev.d1) }
 	switch ev._type {
 	case C.GP_EV_CONFIGURE:
+		if w := d.windows[id]; w != nil && w.a11y != nil {
+			w.a11y.SetActive(uint32(ev.u1)&platform.StateActivated != 0)
+		}
 		d.deliver(id, platform.ConfigureEvent{
 			W: int(ev.i0), H: int(ev.i1), Serial: uint32(ev.u0),
 			State: uint32(ev.u1), Decoration: int(ev.u2),
@@ -303,8 +335,9 @@ type Window struct {
 	d     *Display
 	w     *C.gp_window
 	id    uintptr
-	owner *Window // for popups: the toplevel whose events carry ours
-	glass []int32 // the blur region set last (platform.GlassRects)
+	a11y  *atspi.Win // its frame, for accessibility clients (not a popup's)
+	owner *Window    // for popups: the toplevel whose events carry ours
+	glass []int32    // the blur region set last (platform.GlassRects)
 	gbuf  []int32
 }
 
@@ -350,6 +383,19 @@ func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 	}
 	win := &Window{d: d, w: cw, id: d.nextID}
 	d.windows[win.id] = win
+	if os.Getenv("NO_AT_BRIDGE") != "1" { // as GTK's
+		if d.a11y == nil {
+			name := appID
+			if name == "" {
+				name = filepath.Base(os.Args[0])
+			}
+			d.a11y = atspi.Open(name, d.a11yAct)
+		}
+		win.a11y = d.a11y.NewWindow(appID) // till it has a title
+		d.a11yMu.Lock()
+		d.a11yWins = append(d.a11yWins, win)
+		d.a11yMu.Unlock()
+	}
 	if appID != "" {
 		cs := C.CString(appID)
 		C.gp_window_set_app_id(cw, cs)
@@ -391,6 +437,9 @@ func (w *Window) Reposition(p platform.PopupPlacement) bool {
 func (w *Window) RequestDecorations(mode int) { C.gp_window_request_decoration(w.w, C.int(mode)) }
 
 func (w *Window) SetTitle(title string) {
+	if w.a11y != nil {
+		w.a11y.SetTitle(title)
+	}
 	cs := C.CString(title)
 	C.gp_window_set_title(w.w, cs)
 	C.free(unsafe.Pointer(cs))
@@ -515,4 +564,22 @@ func (w *Window) Destroy() {
 	delete(w.d.windows, w.id)
 	C.gp_window_destroy(w.w)
 	w.w = nil
+	if w.a11y != nil {
+		w.a11y.Close()
+		d := w.d
+		d.a11yMu.Lock()
+		d.a11yWins = slices.DeleteFunc(d.a11yWins, func(o *Window) bool { return o == w })
+		d.a11yMu.Unlock()
+	}
+}
+
+// A11yWanted reports whether an accessibility client (Orca) wants the
+// window's elements.
+func (w *Window) A11yWanted() bool { return w.a11y != nil && w.a11y.Wanted() }
+
+// SetA11y describes the window's elements to accessibility clients.
+func (w *Window) SetA11y(nodes []platform.A11yNode, focus uint32) {
+	if w.a11y != nil {
+		w.a11y.Set(nodes, focus)
+	}
 }

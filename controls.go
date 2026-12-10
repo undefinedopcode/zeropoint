@@ -466,16 +466,16 @@ func ProgressBar(t *Theme, frac float64) *El {
 	if t.spec().halo { // 6px on a tinted track
 		return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(3).Transition(t.Transition),
 			Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
-			H(Px(6)).Bg(haloTrack(t)).Radius(3).Clip().widget("progress")
+			H(Px(6)).Bg(haloTrack(t)).Radius(3).Clip().widget("progress").a11yValue(float64(f), 0, 1)
 	}
 	if t.spec().mac { // 6px, a fainter track
 		return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(3).Transition(t.Transition),
 			Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
-			H(Px(6)).Bg(macMid(t)).Radius(3).Clip().widget("progress")
+			H(Px(6)).Bg(macMid(t)).Radius(3).Clip().widget("progress").a11yValue(float64(f), 0, 1)
 	}
 	return Row(Col().Grow(f).Basis(Px(0)).Bg(t.Accent).Radius(2).Transition(t.Transition),
 		Col().Grow(1-f).Basis(Px(0)).Transition(t.Transition)).
-		H(Px(4)).Bg(t.Border).Radius(2).Clip().widget("progress")
+		H(Px(4)).Bg(t.Border).Radius(2).Clip().widget("progress").a11yValue(float64(f), 0, 1)
 }
 
 // Badge is a small rounded label in c: a host, a status, a count.

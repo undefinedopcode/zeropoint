@@ -97,6 +97,8 @@ func (w *Window) handle(e platform.Event) {
 		w.ime(e)
 	case platform.MenuEvent:
 		w.emit(MenuChosen{ID: e.ID})
+	case platform.A11yActionEvent:
+		w.a11yAction(e)
 	case platform.DropEvent:
 		w.drop(e)
 	case platform.DragOutEvent:
