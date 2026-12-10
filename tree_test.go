@@ -42,49 +42,49 @@ func TestTreeView(t *testing.T) {
 	}
 	// The chevron opens; the row selects.
 	h.click(h.node(treeToggle("files", "ui")))
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeOpen, "ui"}) || row("ui/tree.go") == nil {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeOpen, Item: "ui"}) || row("ui/tree.go") == nil {
 		t.Fatalf("open: %+v", ev)
 	}
 	h.click(row("main.go"))
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeSelect, "main.go"}) {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeSelect, Item: "main.go"}) {
 		t.Fatalf("select: %+v", ev)
 	}
 	// The keys: down to ui, → into it, ← back to ui, ← closes it.
 	h.key(KeyDown, "", 0)
 	feed()
 	h.key(KeyRight, "", 0) // ui's open: to its first child
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeSelect, "ui/tree.go"}) {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeSelect, Item: "ui/tree.go"}) {
 		t.Fatalf("→ into: %+v", ev)
 	}
 	h.key(KeyLeft, "", 0)
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeSelect, "ui"}) {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeSelect, Item: "ui"}) {
 		t.Fatalf("← to the parent: %+v", ev)
 	}
 	h.key(KeyLeft, "", 0)
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeClose, "ui"}) || row("ui/tree.go") != nil {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeClose, Item: "ui"}) || row("ui/tree.go") != nil {
 		t.Fatalf("← closes: %+v", ev)
 	}
 	h.key(KeyRight, "", 0)
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeOpen, "ui"}) {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeOpen, Item: "ui"}) {
 		t.Fatalf("→ opens: %+v", ev)
 	}
 	// A lazy item: opens to a loading row (not an item).
 	tr.Selected = "util"
 	h.show(view())
 	h.key(KeyRight, "", 0)
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeOpen, "util"}) || len(listItems(h.node("files"))) != 8 {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeOpen, Item: "util"}) || len(listItems(h.node("files"))) != 8 {
 		t.Fatalf("lazy: %+v, %d items", ev, len(listItems(h.node("files"))))
 	}
 	// Typeahead: "r" to README.md; "g" to go.sum; "d" wraps round to docs.
 	for _, c := range []struct{ key, want string }{{"r", "readme"}, {"g", "sum"}, {"d", "docs"}} {
 		h.node("files").typed = ""
 		h.key(Key(c.key[0]), c.key, 0)
-		if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeSelect, c.want}) {
+		if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeSelect, Item: c.want}) {
 			t.Fatalf("typed %q: %+v", c.key, ev)
 		}
 	}
 	h.key(KeyEnter, "", 0)
-	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{TreeActivate, "docs"}) {
+	if ev := feed(); len(ev) != 1 || ev[0] != (TreeEvent{Kind: TreeActivate, Item: "docs"}) {
 		t.Fatalf("enter: %+v", ev)
 	}
 }
@@ -108,7 +108,7 @@ func TestTreeMenu(t *testing.T) {
 			got = append(got, e)
 		}
 	}
-	if len(got) != 1 || got[0] != (TreeEvent{TreeMenu, "main.go"}) {
+	if len(got) != 1 || got[0] != (TreeEvent{Kind: TreeMenu, Item: "main.go"}) {
 		t.Fatalf("events %+v", got)
 	}
 	h.show(view())
@@ -118,5 +118,67 @@ func TestTreeMenu(t *testing.T) {
 	h.click(h.node("rename"))
 	if c := only[Click](h.events()); len(c) != 1 || c[0].ID != "rename" {
 		t.Fatalf("clicks %+v", c)
+	}
+}
+
+// With Move, an item dragged onto another, or below the rows, is a
+// TreeMove there, if Move allows it; a place it mayn't go takes nothing.
+func TestTreeMove(t *testing.T) {
+	th := &DarkTheme
+	tr := testTree()
+	folders := map[string]bool{"": true, "src": true, "ui": true, "docs": true}
+	tr.Move = func(item, onto string) bool { return folders[onto] }
+	view := func() *El { return Col(TreeView(th, tr).H(Px(400))).W(Px(300)) }
+	h := newHarness(t, view())
+	drag := func(item string, to func()) []TreeEvent {
+		h.events()
+		h.over(h.node("files\x00" + item))
+		h.press()
+		to()
+		h.frame()
+		h.release()
+		h.frame()
+		var out []TreeEvent
+		for _, ev := range h.events() {
+			if e, ok := tr.Event(ev); ok && e.Kind != TreeSelect {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	onto := func(id string) func() {
+		return func() {
+			n := h.node("files\x00" + id)
+			h.at((n.abs.X+10)/h.w.scale, (n.abs.Y+4)/h.w.scale) // a step on the way
+			h.over(n)
+			if !h.w.drag.started || h.w.drag.treeOnto != id {
+				t.Fatalf("over %s: %+v", id, h.w.drag)
+			}
+		}
+	}
+	if got := drag("main.go", onto("docs")); len(got) != 1 || got[0] != (TreeEvent{Kind: TreeMove, Item: "main.go", Onto: "docs"}) {
+		t.Fatalf("onto docs: %+v", got)
+	}
+	if got := drag("main.go", onto("readme")); len(got) != 0 {
+		t.Fatalf("onto a file: %+v", got)
+	}
+	below := func() {
+		tn := h.node("files")
+		h.at((tn.abs.X+20)/h.w.scale, (tn.abs.Y+tn.abs.H-10)/h.w.scale)
+	}
+	if got := drag("ui", below); len(got) != 1 || got[0] != (TreeEvent{Kind: TreeMove, Item: "ui"}) {
+		t.Fatalf("below: %+v", got)
+	}
+	// A click is still a click.
+	h.events()
+	h.click(h.node("files\x00readme"))
+	var sel []TreeEvent
+	for _, ev := range h.events() {
+		if e, ok := tr.Event(ev); ok {
+			sel = append(sel, e)
+		}
+	}
+	if len(sel) != 1 || sel[0] != (TreeEvent{Kind: TreeSelect, Item: "readme"}) {
+		t.Fatalf("click: %+v", sel)
 	}
 }

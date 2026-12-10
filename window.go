@@ -727,6 +727,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	clear(w.popupWant)
 	w.paintOverlays(&w.list, ctx, now)
 	w.paintDrop(&w.list, ctx)
+	w.paintTreeMove(&w.list, ctx)
 	w.glass = glassRegions(&w.list, scale, w.glass)
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame

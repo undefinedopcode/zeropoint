@@ -38,6 +38,12 @@ type Tree struct {
 	// Menu key on the selected one), built while it's open; nil, none.
 	// Its opening is a TreeMenu event; its items send their Clicks.
 	Menu func(item string) *El
+	// Move lets items be dragged onto others: it says whether item may be
+	// dropped on onto (another item, or "" for below the rows: the top
+	// level). While one's dragged, a place it may go is ringed; dropped
+	// there, it's a TreeMove event, for the app to move it (and give the
+	// tree its new Items). nil: items stay put.
+	Move func(item, onto string) bool
 }
 
 // TreeEventKind is what a TreeEvent says.
@@ -49,12 +55,14 @@ const (
 	TreeOpen                          // Item was opened: load its children if they aren't
 	TreeClose                         // Item was closed
 	TreeMenu                          // Item's context menu (Tree.Menu) opened
+	TreeMove                          // Item was dropped on Onto (Tree.Move)
 )
 
 // TreeEvent is a tree's event, from Tree.Event.
 type TreeEvent struct {
 	Kind TreeEventKind
 	Item string
+	Onto string // TreeMove: the item it was dropped on ("": the top level)
 }
 
 // treeIndent is how far each level is indented.
@@ -95,7 +103,9 @@ func TreeView(t *Theme, tr Tree) *El {
 		}
 	}
 	add(tr.Items, 0, "")
-	return ListView(t, tr.ID, tr.Selected, rows...).widget("tree")
+	list := ListView(t, tr.ID, tr.Selected, rows...).widget("tree")
+	list.treeMove = tr.Move
+	return list
 }
 
 // treeGuides are depth columns, each with a faint line down its middle.
@@ -223,6 +233,10 @@ func (tr Tree) Event(ev Event) (TreeEvent, bool) {
 	case Activated:
 		if e.ID == tr.ID {
 			return TreeEvent{Kind: TreeActivate, Item: e.Value}, true
+		}
+	case TreeMoved:
+		if e.ID == tr.ID {
+			return TreeEvent{Kind: TreeMove, Item: e.Item, Onto: e.Onto}, true
 		}
 	case ContextMenuOpened:
 		if item, ok := strings.CutPrefix(e.ID, tr.ID+"\x00"); ok {

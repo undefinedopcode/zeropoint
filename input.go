@@ -331,10 +331,11 @@ const (
 	dragPick // a ColorPicker's square or hue bar
 	dragTerm // a button held on a terminal
 	dragTermBar
-	dragSwipe // a toast, sideways
-	dragRich  // selecting a RichText's text
-	dragWeb   // a button held on a WebView
-	dragBand  // a rubber band over an IconView's empty space
+	dragSwipe    // a toast, sideways
+	dragRich     // selecting a RichText's text
+	dragWeb      // a button held on a WebView
+	dragBand     // a rubber band over an IconView's empty space
+	dragTreeMove // a tree's item dragged onto another (Tree.Move)
 )
 
 type dragState struct {
@@ -357,6 +358,10 @@ type dragState struct {
 	reported   bool      // the program has the mouse
 	autoscroll int       // selecting past an edge: -1 up, 1 down
 	tickAt     time.Time // the next autoscroll tick
+
+	// dragTreeMove: the item, where it would go, and whether it may
+	treeItem, treeOnto string
+	treeOK             bool
 }
 
 const dragThreshold = 4 // logical pixels before a press becomes a drag
@@ -417,6 +422,8 @@ func (w *Window) dragMove() {
 		w.pickAt(d.node, false)
 	case dragBand:
 		w.bandMove(d)
+	case dragTreeMove:
+		w.treeMoveDrag(d)
 	case dragUser:
 		dx, dy := w.ptrX-d.startX, w.ptrY-d.startY
 		if !d.started {
@@ -505,6 +512,8 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragReorder:
 		return w.reorderEnd(d)
+	case dragTreeMove:
+		return w.treeMoveEnd(d)
 	case dragSwipe:
 		return w.swipeEnd(d)
 	case dragPick:
@@ -660,6 +669,7 @@ func (w *Window) press(b uint32) {
 		}
 		w.setPressed(t)
 		w.maybeReorder()
+		w.maybeTreeMove()
 		w.maybeSwipe()
 		return
 	case roleColorArea, roleHueBar:

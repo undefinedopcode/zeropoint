@@ -88,27 +88,28 @@ type El struct {
 	popSide        Side
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element
 	popX, popY     float32
-	ctxMenu        func() *El // ContextMenu, or DropdownMenu
-	ctxOnClick     bool       // DropdownMenu: a click opens it, below
-	subMenu        *El        // a SubMenu's menu
-	rich           *richSpec  // RichText's spans
-	anchor         string     // Anchor's name
-	linkURL        string     // LinkURL's
-	copyText       string     // CopyOnClick's
-	selScope       bool       // SelectableText
-	foldBox        bool       // Details: it keeps whether it's open
-	foldStart      bool       // Details: open at first
-	foldHead       bool       // Details' header: a click toggles it
-	foldShow       int8       // in a Details: 1 shown only open, -1 only closed
-	tokens         *tokenSpec // a TokenInput's field, or a token's remove button
-	hoverCard      func() *El // HoverCard
-	table          *tableSpec // a DataTable, its body, or a row
-	cal            *calSpec   // a calendar's days
-	clock          *timeSpec  // a TimeInput's part
-	tree           *treeInfo  // a TreeView's row
-	combo          *comboSpec // a Combobox's suggestions
-	comboOf        string     // a Combobox's suggestions' list: its field
-	comboBtn       string     // a Combobox's ▾: its field
+	ctxMenu        func() *El                   // ContextMenu, or DropdownMenu
+	ctxOnClick     bool                         // DropdownMenu: a click opens it, below
+	subMenu        *El                          // a SubMenu's menu
+	rich           *richSpec                    // RichText's spans
+	anchor         string                       // Anchor's name
+	linkURL        string                       // LinkURL's
+	copyText       string                       // CopyOnClick's
+	selScope       bool                         // SelectableText
+	foldBox        bool                         // Details: it keeps whether it's open
+	foldStart      bool                         // Details: open at first
+	foldHead       bool                         // Details' header: a click toggles it
+	foldShow       int8                         // in a Details: 1 shown only open, -1 only closed
+	tokens         *tokenSpec                   // a TokenInput's field, or a token's remove button
+	hoverCard      func() *El                   // HoverCard
+	table          *tableSpec                   // a DataTable, its body, or a row
+	cal            *calSpec                     // a calendar's days
+	clock          *timeSpec                    // a TimeInput's part
+	tree           *treeInfo                    // a TreeView's row
+	treeMove       func(item, onto string) bool // a TreeView's Tree.Move
+	combo          *comboSpec                   // a Combobox's suggestions
+	comboOf        string                       // a Combobox's suggestions' list: its field
+	comboBtn       string                       // a Combobox's ▾: its field
 	tooltip        string
 	icon           *IconImage
 	image          *ImageData
