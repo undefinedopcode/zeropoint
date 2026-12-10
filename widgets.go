@@ -363,10 +363,11 @@ func TextInput(t *Theme, id, value string) *El {
 }
 
 // TextArea is a multi-line text field: Enter starts a new line and
-// Ctrl+Enter sends Submit. It scrolls when the text outgrows it. Values
-// work as in TextInput.
+// Ctrl+Enter sends Submit. Its lines wrap at its width (the arrow keys,
+// Home and End going by the rows they wrap to), and it scrolls when the
+// text outgrows it. Values work as in TextInput.
 func TextArea(t *Theme, id, value string) *El {
-	e := TextInput(t, id, value).W(Px(320)).H(Px(120))
+	e := TextInput(t, id, value).W(Px(320)).H(Px(120)).Wrap()
 	e.multiline = true
 	return e.widget("textarea")
 }

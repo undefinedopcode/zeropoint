@@ -527,7 +527,12 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		} else {
 			n.edit.code = false
 		}
+		if n.el.multiline && n.el.code == nil {
+			st.Tab = 4 // (rather than a tab shown as a space)
+		}
 		n.edit.shape = func(s string) *text.Block { return ts.Shape(s, st) }
+		n.edit.wrap = n.el.multiline && n.el.code == nil && n.el.style.Wrap
+		n.edit.shapeWrap = func(s string, w float32) *text.Block { return ts.ShapeWrap(s, st, text.Wrap{MaxWidth: w}) }
 		n.edit.adopt(n.el.value)
 		if c.win != nil && c.win.webSelReq != nil {
 			n.applyWebSelect(c.win)
@@ -1300,6 +1305,9 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		n.paintCode(l, c, content, op)
 		return
 	}
+	if e.wrap {
+		e.wrapW = max(1, content.W-2*c.scale) // (room for the caret at a row's end)
+	}
 	b := e.summary()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
@@ -1364,10 +1372,7 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 					})
 				}
 			}
-			start = end + 1
-			if len(e.preedit) > 0 && k == e.caretLine() {
-				start -= len(e.preedit)
-			}
+			start = e.lineStartOf(k + 1)
 		}
 	}
 	if len(e.text) == 0 && n.el.placeholder != "" {

@@ -54,9 +54,14 @@ type textEdit struct {
 	// what it shapes, so lines are shaped once, as they're shown); goalX
 	// is the x the caret keeps when moving up and down through shorter
 	// lines.
-	shape   func(string) *text.Block
-	goalX   float32
-	hasGoal bool
+	shape func(string) *text.Block
+	// Soft wrapping (a TextArea's): lines break into rows wrapW wide,
+	// shaped by shapeWrap; the editor's "lines" are then its rows.
+	wrap      bool
+	wrapW     float32 // physical pixels, as last painted (0: not yet known)
+	shapeWrap func(s string, width float32) *text.Block
+	goalX     float32
+	hasGoal   bool
 
 	// The El's value when last adopted, and values recently reported in
 	// TextChanged events (as hashes: a long text's copies would add up):
@@ -71,7 +76,11 @@ type textEdit struct {
 	// offsets in the line, including 0 and its length), by its text.
 	version  int
 	starts   []int
+	soft     []bool // per line: it starts where the one before wrapped, not after a newline
 	startsAt int
+	startsW  float32          // the wrap width starts were found at
+	breaks   map[string][]int // a line's rows' lengths, by its text (at breaksW)
+	breaksW  float32
 	widest   float32
 	widestAt int
 	bounds   map[string][]int
@@ -302,6 +311,9 @@ func (e *textEdit) lineH() float32 { return e.shape(" ").LineHeight }
 // width is the widest line's width, found by shaping the line longest
 // in columns (exact in a monospaced font) and the caret's.
 func (e *textEdit) width() float32 {
+	if w := e.wrapAt(); w > 0 {
+		return w // (it doesn't scroll sideways)
+	}
 	if e.widestAt != e.version || e.widest == 0 {
 		long, cols := 0, -1
 		k, c, tabs := 0, 0, e.tabs()
@@ -449,18 +461,59 @@ func (e *textEdit) surrounding() (string, int, int) {
 // pos is the line and x (from the line's start) of the caret before rune
 // i of the text.
 
-// lineStarts are the lines' first runes.
+// wrapAt is the width lines wrap at (0: they don't).
+func (e *textEdit) wrapAt() float32 {
+	if !e.wrap || e.code || !e.multiline || e.shapeWrap == nil {
+		return 0
+	}
+	return e.wrapW
+}
+
+// lineStarts are the lines' first runes: wrapping, its rows'.
 func (e *textEdit) lineStarts() []int {
-	if e.starts == nil || e.startsAt != e.version {
-		e.starts = append(e.starts[:0], 0)
-		for i, r := range e.text {
-			if r == '\n' {
-				e.starts = append(e.starts, i+1)
+	w := e.wrapAt()
+	if e.starts == nil || e.startsAt != e.version || e.startsW != w {
+		e.starts, e.soft = append(e.starts[:0], 0), append(e.soft[:0], false)
+		from := 0
+		for i := 0; i <= len(e.text); i++ {
+			if i < len(e.text) && e.text[i] != '\n' {
+				continue
 			}
+			if w > 0 && i > from {
+				for _, n := range e.rows(from, i, w) {
+					from += n
+					e.starts, e.soft = append(e.starts, from), append(e.soft, true)
+				}
+			}
+			if i < len(e.text) {
+				e.starts, e.soft = append(e.starts, i+1), append(e.soft, false)
+			}
+			from = i + 1
 		}
-		e.startsAt = e.version
+		e.startsAt, e.startsW = e.version, w
 	}
 	return e.starts
+}
+
+// rows are the lengths of the rows the text from..to (a line, without
+// its newline) wraps to at width w, but the last.
+func (e *textEdit) rows(from, to int, w float32) []int {
+	s := string(e.text[from:to])
+	if e.breaksW != w || e.breaks == nil || len(e.breaks) > 4096 {
+		e.breaks, e.breaksW = map[string][]int{}, w
+	}
+	if r, ok := e.breaks[s]; ok {
+		return r
+	}
+	var r []int
+	b := e.shapeWrap(s, w)
+	for i, l := range b.Lines {
+		if i < len(b.Lines)-1 && l.Runes > 0 {
+			r = append(r, l.Runes)
+		}
+	}
+	e.breaks[s] = r
+	return r
 }
 
 // lineOf is the line holding rune offset i, and that line's first rune.
@@ -471,11 +524,20 @@ func (e *textEdit) lineOf(i int) (line, start int) {
 	return k, st[k]
 }
 
-// lineEnd is the offset of the end of the line starting at start.
+// lineEnd is the offset of the end of the line starting at start. A row
+// that wrapped ends before the space it broke at (so End, and a click
+// past its end, put the caret on it rather than at the next row's start).
 func (e *textEdit) lineEnd(start int) int {
 	st := e.lineStarts()
 	k := sort.SearchInts(st, start+1) // the next line's
 	if k < len(st) {
+		if e.soft[k] {
+			end := st[k]
+			if end > start && unicode.IsSpace(e.text[end-1]) {
+				end--
+			}
+			return end
+		}
 		return st[k] - 1
 	}
 	return len(e.text)
