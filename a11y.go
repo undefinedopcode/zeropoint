@@ -570,7 +570,10 @@ func (b *a11yBuild) describe(n *node, r platform.A11yRole, parent int) platform.
 		}
 	case platform.A11yTextField, platform.A11yTextArea, platform.A11yComboBox:
 		b.text(n, &an)
-	case platform.A11ySlider, platform.A11yStepper:
+	case platform.A11ySlider, platform.A11yStepper, platform.A11yLevel:
+		if r == platform.A11yLevel && (e.num == nil || e.id == "") {
+			break // it only shows
+		}
 		if s := e.num; s != nil {
 			an.Num, an.Min, an.Max, an.HasNum = n.numValue(), s.lo, s.hi, true
 			if s.vertical {

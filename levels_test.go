@@ -1,6 +1,10 @@
 package zeropoint
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/internal/platform"
+)
 
 // A level indicator is green under its warning level, yellow from it,
 // red from its critical one; in cells, a cell lights when it's full.
@@ -88,5 +92,27 @@ func TestAlert(t *testing.T) {
 	a, b := h.node("ok"), h.node("cancel")
 	if a.abs.H != 28 || a.abs.W != b.abs.W {
 		t.Errorf("the buttons are %v×%v and %v wide", a.abs.W, a.abs.H, b.abs.W)
+	}
+}
+
+// A rating takes the keyboard, and is a level to assistive technology.
+func TestRatingKeysAndA11y(t *testing.T) {
+	th := LookTahoe.Theme(false)
+	h := newHarness(t, Col(Rating(&th, "stars", 3, 5).Label("Rating"), LevelIndicator(&th, 7, 10, 8, 9, false).Label("Disk")).W(Px(200)).H(Px(60)))
+	nodes, _ := h.w.buildA11y()
+	r := a11yFind(t, nodes, platform.A11yLevel, "Rating")
+	if !r.HasNum || r.Num != 3 || r.Max != 5 || r.Actions&(1<<platform.A11yIncrement) == 0 {
+		t.Errorf("rating: %+v", r)
+	}
+	if d := a11yFind(t, nodes, platform.A11yLevel, "Disk"); !d.HasNum || d.Num != 7 || d.Max != 10 || d.Actions&(1<<platform.A11ySetValue) != 0 {
+		t.Errorf("level: %+v", d)
+	}
+	h.w.setFocus(h.node("stars"))
+	h.key(KeyRight, "", 0)
+	h.key(KeyHome, "", 0)
+	h.key(KeyEnd, "", 0)
+	evs := only[ValueChanged](h.events())
+	if len(evs) != 3 || evs[0].Value != 4 || evs[1].Value != 0 || evs[2].Value != 5 || !evs[2].Final {
+		t.Errorf("keys: %+v", evs)
 	}
 }

@@ -82,7 +82,7 @@ func LevelIndicator(t *Theme, value, max, warning, critical float64, discrete bo
 		if !mac {
 			gap = 2
 		}
-		return Row(kids...).H(Px(h)).Gap(gap).widget("level-indicator", "discrete")
+		return Row(kids...).H(Px(h)).Gap(gap).widget("level-indicator", "discrete").a11yValue(value, 0, max)
 	}
 	f := float32(frac)
 	bar := Row(Col().Grow(f).Basis(Px(0)).Radius(r).Bg(c), Col().Grow(1-f).Basis(Px(0))).
@@ -93,13 +93,27 @@ func LevelIndicator(t *Theme, value, max, warning, critical float64, discrete bo
 			bar.kids[0].Border(1, edge(c)).Margin(-1)
 		}
 	}
-	return bar.widget("level-indicator")
+	return bar.widget("level-indicator").a11yValue(value, 0, max)
+}
+
+// colorDist is how far apart two colors are (their channels' largest
+// difference).
+func colorDist(a, b Color) float32 {
+	d := func(x, y float32) float32 {
+		if x > y {
+			return x - y
+		}
+		return y - x
+	}
+	return max(d(a.R, b.R), d(a.G, b.G), d(a.B, b.B), 1e-3)
 }
 
 // Rating is value stars of max lit: a song's or photo's rating. With an
 // id, clicking a star sends ValueChanged{ID: id, Value: n, Final: true},
-// n the star's (its first 1), or 0 clicking the last lit one; without
-// one, it only shows.
+// n the star's (its first 1), or 0 clicking the last lit one; it takes
+// the keyboard too (the arrows a star at a time, Home none, End all).
+// Without one, it only shows. Its stars are its Fg, the unlit faded:
+// Fg(Color{}) has them take the color around it (a selected row's).
 func Rating(t *Theme, id string, value, max int) *El {
 	on, off := t.TextDim, t.Window.Mix(t.Text, 0.12)
 	if t.spec().mac {
@@ -109,13 +123,19 @@ func Rating(t *Theme, id string, value, max int) *El {
 			on, off = Hex("#9E9EA1"), t.Window.Mix(white, 0.1)
 		}
 	}
-	row := Row().Align(Center).widget("rating")
+	// The lit stars are the row's color, the others it faded (as off is
+	// on over the window): a caller's Fg (a selected row's) colors both.
+	fade := float32(0.2)
+	if on.A > 0 && off != on {
+		fade = float32(math.Max(0.1, math.Min(0.5, float64(colorDist(off, t.Window)/colorDist(on, t.Window)))))
+	}
+	row := Row().Align(Center).Fg(on).widget("rating")
 	for n := 1; n <= max; n++ {
-		c := off
-		if n <= value {
-			c = on
+		ic := Icon(iconStar, 13)
+		if n > value {
+			ic.Opacity(fade)
 		}
-		star := Row(Icon(iconStar, 13).Fg(c)).W(Px(12)).H(Px(14)).Justify(Center).Align(Center)
+		star := Row(ic).W(Px(12)).H(Px(14)).Justify(Center).Align(Center)
 		if id != "" {
 			set := n
 			if n == value {
@@ -126,5 +146,10 @@ func Rating(t *Theme, id string, value, max int) *El {
 		}
 		row.Kids(star)
 	}
-	return row.ID(id)
+	if id == "" {
+		return row.Role(RoleLevel).a11yValue(float64(value), 0, float64(max))
+	}
+	row.ID(id).Focusable().Radius(3).FocusVisible(t.focusRing).Role(RoleLevel)
+	row.role, row.num = roleStepper, &numSpec{value: float64(value), lo: 0, hi: float64(max), step: 1}
+	return row
 }
