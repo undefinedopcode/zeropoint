@@ -373,6 +373,13 @@ type DragOut struct {
 	Text  string
 }
 
+// DragImager is a window whose drags out can show a picture, given once
+// it's drawn: pix is RGBA, premultiplied, top row first, w×h physical
+// pixels at scale, the pointer at hx, hy in it.
+type DragImager interface {
+	SetDragImage(pix []byte, w, h, hx, hy int, scale float32)
+}
+
 // DragOutEvent is a drag out's end: Done, it was dropped where it was
 // taken.
 type DragOutEvent struct{ Done bool }

@@ -104,6 +104,7 @@ int gp_has_decorations(gp_display *d);
 void gp_set_clipboard(gp_display *d, int primary, const char *text, int len);
 char *gp_get_clipboard(gp_display *d, int primary, int *len);
 int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, int tlen);
+int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int hx, int hy, double scale);
 void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len);
 int gp_has_primary_selection(gp_display *d);
 

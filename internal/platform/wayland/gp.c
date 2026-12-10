@@ -98,6 +98,12 @@ struct gp_display {
 	// list (files) and as text.
 	struct wl_data_source *drag_source;
 	gp_window *drag_window;
+	struct wl_shm *shm;
+	// The drag's picture (gp_set_drag_icon): its surface, given at the
+	// start, and the buffer shown on it once it's drawn.
+	struct wl_surface *drag_icon;
+	struct wp_viewport *drag_icon_vp;
+	struct wl_buffer *drag_icon_buf;
 	char *drag_uris, *drag_text;
 	int drag_uris_len, drag_text_len;
 	// The primary selection (middle-click paste), when the compositor has it.
@@ -680,6 +686,10 @@ static const struct wl_data_source_listener source_listener = {
 // A drag out: the files as a URI list, and as text (or the text); its
 // end is a GP_EV_DRAGOUT (i0: dropped, and taken).
 static void clear_drag(gp_display *d) {
+	if (d->drag_icon_vp) wp_viewport_destroy(d->drag_icon_vp);
+	if (d->drag_icon) wl_surface_destroy(d->drag_icon);
+	if (d->drag_icon_buf) wl_buffer_destroy(d->drag_icon_buf);
+	d->drag_icon_vp = NULL, d->drag_icon = NULL, d->drag_icon_buf = NULL;
 	if (d->drag_source) wl_data_source_destroy(d->drag_source);
 	d->drag_source = NULL;
 	d->drag_window = NULL;
@@ -740,8 +750,60 @@ int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, in
 		wl_data_source_set_actions(d->drag_source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
 	}
 	d->drag_window = w;
-	// From the press held now; no icon (the pointer's shown).
-	wl_data_device_start_drag(d->data_device, d->drag_source, w->surface, NULL, d->input_serial);
+	// From the press held now, with a surface for its picture: drawn by
+	// the next frame (gp_set_drag_icon); till then, the pointer alone.
+	if (d->shm) d->drag_icon = wl_compositor_create_surface(d->compositor);
+	wl_data_device_start_drag(d->data_device, d->drag_source, w->surface, d->drag_icon, d->input_serial);
+	wl_display_flush(d->display);
+	return 1;
+}
+
+// gp_set_drag_icon shows pix (RGBA, premultiplied, top row first), w×h
+// physical pixels at scale, as the drag's picture, the pointer at hx, hy
+// in it.
+int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int hx, int hy, double scale) {
+	if (!d->drag_icon || d->drag_icon_buf || w <= 0 || h <= 0) return 0;
+	int stride = w * 4, size = stride * h;
+	int fd = memfd_create("zeropoint-drag", MFD_CLOEXEC);
+	if (fd < 0) return 0;
+	if (ftruncate(fd, size) < 0) {
+		close(fd);
+		return 0;
+	}
+	unsigned char *m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (m == MAP_FAILED) {
+		close(fd);
+		return 0;
+	}
+	for (int i = 0; i < w * h; i++) { // ARGB8888, as bytes B, G, R, A
+		m[i * 4 + 0] = pix[i * 4 + 2];
+		m[i * 4 + 1] = pix[i * 4 + 1];
+		m[i * 4 + 2] = pix[i * 4 + 0];
+		m[i * 4 + 3] = pix[i * 4 + 3];
+	}
+	munmap(m, size);
+	struct wl_shm_pool *pool = wl_shm_create_pool(d->shm, fd, size);
+	d->drag_icon_buf = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	if (scale < 1) scale = 1;
+	int lw = (int)(w / scale + 0.5), lh = (int)(h / scale + 0.5);
+	int lx = (int)(hx / scale + 0.5), ly = (int)(hy / scale + 0.5);
+	struct wl_surface *s = d->drag_icon;
+	if (d->viewporter) {
+		d->drag_icon_vp = wp_viewporter_get_viewport(d->viewporter, s);
+		wp_viewport_set_destination(d->drag_icon_vp, lw, lh);
+	} else {
+		wl_surface_set_buffer_scale(s, (int)scale);
+	}
+	if (wl_surface_get_version(s) >= 5) {
+		wl_surface_offset(s, -lx, -ly);
+		wl_surface_attach(s, d->drag_icon_buf, 0, 0);
+	} else {
+		wl_surface_attach(s, d->drag_icon_buf, -lx, -ly);
+	}
+	wl_surface_damage(s, 0, 0, lw, lh);
+	wl_surface_commit(s);
 	wl_display_flush(d->display);
 	return 1;
 }
@@ -1050,6 +1112,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		wl_seat_add_listener(d->seat, &seat_listener, d);
 	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
 		d->deco_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
+		d->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
 	} else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
 		d->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
 	} else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
@@ -1176,6 +1240,7 @@ void gp_close(gp_display *d) {
 	if (d->bg_manager) ext_background_effect_manager_v1_destroy(d->bg_manager);
 	if (d->fractional_manager) wp_fractional_scale_manager_v1_destroy(d->fractional_manager);
 	if (d->viewporter) wp_viewporter_destroy(d->viewporter);
+	if (d->shm) wl_shm_destroy(d->shm);
 	if (d->deco_manager) zxdg_decoration_manager_v1_destroy(d->deco_manager);
 	if (d->pointer) wl_pointer_release(d->pointer);
 	if (d->keyboard) wl_keyboard_release(d->keyboard);

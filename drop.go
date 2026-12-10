@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"math"
 	"net/url"
 	"strings"
 
@@ -73,7 +74,46 @@ func (w *Window) startDragOut(n *node) {
 	}
 	w.setPressed(nil)
 	w.dragOutID = n.el.id
+	if _, ok := ds.(platform.DragImager); ok {
+		w.dragImage = &dragImage{n: n, x: w.ptrX, y: w.ptrY}
+	}
 	w.dirty = true
+}
+
+// dragImage is a drag out's picture, to draw: the element dragged, as
+// the next frame shows it, faded, the pointer where it took it.
+type dragImage struct {
+	n    *node
+	x, y float32 // the pointer (logical)
+}
+
+// The most of an element a drag shows, around the pointer (logical).
+const dragImageW, dragImageH = 360, 120
+
+// sendDragImage reads the dragged element back from the frame just
+// drawn, and gives it to the drag.
+func (w *Window) sendDragImage(bufW, bufH int, scale float32, read func(x, y, w, h, bufH int) []byte) {
+	di := w.dragImage
+	w.dragImage = nil
+	di2, ok := w.native.(platform.DragImager)
+	if !ok || di.n.gone() || w.dragOutID == "" {
+		return
+	}
+	r := di.n.abs
+	px, py := di.x*scale, di.y*scale
+	hw, hh := dragImageW*scale/2, dragImageH*scale/2
+	x0 := int(math.Floor(float64(max(r.X, px-hw, 0))))
+	y0 := int(math.Floor(float64(max(r.Y, py-hh, 0))))
+	x1 := int(math.Ceil(float64(min(r.X+r.W, px+hw, float32(bufW)))))
+	y1 := int(math.Ceil(float64(min(r.Y+r.H, py+hh, float32(bufH)))))
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	pix := read(x0, y0, x1-x0, y1-y0, bufH)
+	for i := range pix { // faded, as a drag shows what it carries
+		pix[i] = byte(uint16(pix[i]) * 200 / 255)
+	}
+	di2.SetDragImage(pix, x1-x0, y1-y0, int(px)-x0, int(py)-y0, scale)
 }
 
 // draggedOut reports a drag out's end.

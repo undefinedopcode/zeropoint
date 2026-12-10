@@ -471,6 +471,16 @@ func (w *Window) StartDragOut(o platform.DragOut) bool {
 	return C.gp_start_drag(w.w, cu, C.int(len(uris)), ct, C.int(len(text))) != 0
 }
 
+// SetDragImage shows the drag's picture (platform.DragImager).
+func (w *Window) SetDragImage(pix []byte, width, height, hx, hy int, scale float32) {
+	if len(pix) < width*height*4 {
+		return
+	}
+	C.gp_set_drag_icon(w.d.d, (*C.uchar)(unsafe.Pointer(&pix[0])), C.int(width), C.int(height), C.int(hx), C.int(hy), C.double(scale))
+}
+
+var _ platform.DragImager = (*Window)(nil)
+
 // fileURIs is paths as a text/uri-list: file URIs, CRLF after each.
 func fileURIs(paths []string) string {
 	var b strings.Builder

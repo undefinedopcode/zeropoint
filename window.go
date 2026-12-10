@@ -104,6 +104,7 @@ type Window struct {
 	recordFor      string              // RecordKey's id (under mu)
 	recorded       uint32              // the key code RecordKey took, until released
 	capturing      []string            // to read back after the next frame
+	dragImage      *dragImage          // a drag out's picture, to read back after the next frame
 	focusWant      string              // Focus: the element wanted (under mu)
 	focusWanted    bool                // under mu
 	focusTo        string              // the Focus to apply after the next reconcile
@@ -781,6 +782,9 @@ func (w *Window) render() error {
 		w.timing.add(time.Since(t0))
 	}
 	w.capture(f.BufferW, f.BufferH, scaleOf(f), a.renderer.ReadPixels)
+	if w.dragImage != nil {
+		w.sendDragImage(f.BufferW, f.BufferH, scaleOf(f), a.renderer.ReadPixels)
+	}
 	a.present()
 	if err := w.native.Present(); err != nil {
 		return err
