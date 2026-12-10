@@ -148,53 +148,41 @@ func TestTahoeToolbarRuns(t *testing.T) {
 	}
 }
 
-// Short of room, a shared capsule leaves its buttons out by their
-// Collapse, and goes when they all have.
+// A shared capsule keeps its size, and goes as one when the last of its
+// buttons would (it never does if one of them never goes).
 func TestTahoeToolbarRunCollapse(t *testing.T) {
 	th := LookTahoe.Theme(true)
 	tt := &th
 	view := func(w float32) *El {
-		btns := []*El{IconButton(tt, "a", IconPlus).Collapse(2), IconButton(tt, "b", IconPlus).Collapse(3), IconButton(tt, "c", IconPlus).Collapse(2)}
-		return Col(ContentToolbar(tt, Row(Text("Title").Shrink(0), btns[0], btns[1], btns[2]).Grow(1))).W(Px(w))
+		return Col(ContentToolbar(tt, Row(Text("Title").Shrink(0),
+			IconButton(tt, "a", IconPlus).Collapse(2), IconButton(tt, "b", IconPlus).Collapse(3), IconButton(tt, "c", IconPlus).Collapse(2),
+		).Grow(1))).W(Px(w))
 	}
 	h := newHarness(t, view(600))
 	var platter *node
-	shown := func() (out []string) {
-		if platter != nil && platter.gone() {
-			return nil
-		}
-		for _, id := range []string{"a", "b", "c"} {
-			if n := h.node(id); n != nil && !n.gone() && n.abs.W > 0 {
-				out = append(out, id)
-			}
-		}
-		return out
-	}
-	if got := shown(); len(got) != 3 {
-		t.Fatalf("wide: %v", got)
-	}
 	h.w.tree.walk(func(n *node) bool {
 		if slices.Contains(n.el.classes, "toolbar-platter") {
 			platter = n
 		}
 		return platter == nil
 	})
-	if platter == nil || platter.abs.H != 36 {
-		t.Fatal("no 36px capsule")
+	if platter == nil || platter.abs.H != 36 || platter.el.style.Collapse != 3 || platter.gone() {
+		t.Fatalf("the capsule: %+v", platter)
 	}
-	full := platter.abs.W
-	h.show(view(140))
+	for _, id := range []string{"a", "b", "c"} {
+		if n := h.node(id); n.gone() || n.abs.W != 28 {
+			t.Errorf("%s: %v wide", id, n.abs.W)
+		}
+	}
+	h.show(view(80))
 	h.frame()
-	got := shown()
-	if len(got) == 0 || len(got) == 3 || got[0] != "b" && len(got) == 1 {
-		t.Fatalf("narrow: %v (capsule %v of %v)", got, platter.abs.W, full)
+	if !platter.gone() {
+		t.Errorf("narrow: the capsule's %v wide", platter.abs.W)
 	}
-	if len(got) == 1 && got[0] != "b" {
-		t.Errorf("the higher Collapse went first: %v", got)
-	}
-	h.show(view(60))
-	h.frame()
-	if got := shown(); len(got) != 0 || !platter.gone() {
-		t.Errorf("very narrow: %v, capsule %v wide", got, platter.abs.W)
+	// One that never goes keeps it.
+	row := Row(IconButton(tt, "x", IconPlus).Collapse(2), IconButton(tt, "y", IconPlus))
+	ContentToolbar(tt, row)
+	if row.kids[0].style.Collapse != 0 {
+		t.Errorf("with a button that stays, the capsule's Collapse is %d", row.kids[0].style.Collapse)
 	}
 }

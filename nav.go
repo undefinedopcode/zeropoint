@@ -400,9 +400,8 @@ func ContentToolbar(t *Theme, kids ...*El) *El {
 func tahoeToolbarItems(t *Theme, toolbar *El) {
 	has := func(e *El, c string) bool { return slices.Contains(e.classes, c) }
 	button := func(e *El) bool { return e != nil && has(e, "icon-button") && e.style.Background != macGlass(t) }
-	// Icon buttons side by side: two or more share a platter, which gives
-	// way as they would (Collapse: it leaves out its own, and goes when
-	// they all have).
+	// Icon buttons side by side: two or more share a platter, which goes
+	// as one (Collapse) when the last of them would.
 	var kids []*El
 	for i := 0; i < len(toolbar.kids); i++ {
 		j := i
@@ -413,22 +412,18 @@ func tahoeToolbarItems(t *Theme, toolbar *El) {
 			kids = append(kids, toolbar.kids[i])
 			continue
 		}
-		p := tahoePlatter(t).Shrink(1).Clip().widget("toolbar-platter")
-		keep, last := 0, 0 // the buttons that never go; the last to go's order
-		for _, b := range toolbar.kids[i:j] {
+		p := tahoePlatter(t).Shrink(0).widget("toolbar-platter")
+		last := 0 // the order its buttons' last to go has (0: one never goes)
+		for k, b := range toolbar.kids[i:j] {
 			p.Kids(platterButton(t, b))
-			if o := b.style.Collapse; o == 0 {
-				keep++
-			} else {
+			if o := b.style.Collapse; k == 0 || last > 0 && o > 0 {
 				last = max(last, o)
+			} else {
+				last = 0
 			}
+			b.style.Collapse = 0 // (the capsule goes as one)
 		}
-		// It's as small as the buttons that stay (one, if they may all
-		// go): then, if they may, it goes too.
-		p.MinW(Px(36 * float32(max(keep, 1))))
-		if keep == 0 {
-			p.Collapse(last)
-		}
+		p.Collapse(last)
 		kids = append(kids, p)
 		i = j - 1
 	}
