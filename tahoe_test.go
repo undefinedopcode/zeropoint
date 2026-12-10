@@ -1,6 +1,9 @@
 package zeropoint
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // Tahoe's controls are as macOS 26 draws them (measured in its AppKit):
 // its own palette, faces a fill alone, regular controls rounded
@@ -111,5 +114,87 @@ func TestTahoeSubtitle(t *testing.T) {
 	})
 	if !found {
 		t.Error("no subtitle")
+	}
+}
+
+// In Tahoe's toolbar, icon buttons side by side share one capsule, as
+// AppKit's do; a ToolbarSpace parts them, and one alone is its own. A
+// button's own colour (a toggle's accent) stays.
+func TestTahoeToolbarRuns(t *testing.T) {
+	th := LookTahoe.Theme(true)
+	tt := &th
+	a, b := IconButton(tt, "a", IconPlus), IconButton(tt, "b", IconMinus).Fg(tt.Accent)
+	c, d := IconButton(tt, "c", IconPlus), IconButton(tt, "d", IconPlus)
+	row := Row(a, b, ToolbarSpace(tt), c, Text("x"), d)
+	ContentToolbar(tt, row)
+	if len(row.kids) != 5 || !slices.Contains(row.kids[0].classes, "toolbar-platter") || len(row.kids[0].kids) != 2 {
+		t.Fatalf("kids %d, first %v", len(row.kids), row.kids[0].classes)
+	}
+	if row.style.Gap != 8 {
+		t.Errorf("gap %v", row.style.Gap)
+	}
+	if a.style.Background == macGlass(tt) || a.style.Foreground != tt.Text || b.style.Foreground != tt.Accent {
+		t.Errorf("in the capsule: a's fill %v, a's fg %v, b's fg %v", a.style.Background, a.style.Foreground, b.style.Foreground)
+	}
+	for _, k := range []*El{c, d} {
+		if k.style.Background != macGlass(tt) || k.style.Width.v != 37 {
+			t.Errorf("a lone button isn't its own capsule: %v", k.style.Width.v)
+		}
+	}
+	// Done twice (an El shown again), it's the same.
+	ContentToolbar(tt, row)
+	if len(row.kids) != 5 || len(row.kids[0].kids) != 2 {
+		t.Fatalf("again: %d kids", len(row.kids))
+	}
+}
+
+// Short of room, a shared capsule leaves its buttons out by their
+// Collapse, and goes when they all have.
+func TestTahoeToolbarRunCollapse(t *testing.T) {
+	th := LookTahoe.Theme(true)
+	tt := &th
+	view := func(w float32) *El {
+		btns := []*El{IconButton(tt, "a", IconPlus).Collapse(2), IconButton(tt, "b", IconPlus).Collapse(3), IconButton(tt, "c", IconPlus).Collapse(2)}
+		return Col(ContentToolbar(tt, Row(Text("Title").Shrink(0), btns[0], btns[1], btns[2]).Grow(1))).W(Px(w))
+	}
+	h := newHarness(t, view(600))
+	var platter *node
+	shown := func() (out []string) {
+		if platter != nil && platter.gone() {
+			return nil
+		}
+		for _, id := range []string{"a", "b", "c"} {
+			if n := h.node(id); n != nil && !n.gone() && n.abs.W > 0 {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	if got := shown(); len(got) != 3 {
+		t.Fatalf("wide: %v", got)
+	}
+	h.w.tree.walk(func(n *node) bool {
+		if slices.Contains(n.el.classes, "toolbar-platter") {
+			platter = n
+		}
+		return platter == nil
+	})
+	if platter == nil || platter.abs.H != 36 {
+		t.Fatal("no 36px capsule")
+	}
+	full := platter.abs.W
+	h.show(view(140))
+	h.frame()
+	got := shown()
+	if len(got) == 0 || len(got) == 3 || got[0] != "b" && len(got) == 1 {
+		t.Fatalf("narrow: %v (capsule %v of %v)", got, platter.abs.W, full)
+	}
+	if len(got) == 1 && got[0] != "b" {
+		t.Errorf("the higher Collapse went first: %v", got)
+	}
+	h.show(view(60))
+	h.frame()
+	if got := shown(); len(got) != 0 || !platter.gone() {
+		t.Errorf("very narrow: %v, capsule %v wide", got, platter.abs.W)
 	}
 }

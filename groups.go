@@ -81,13 +81,11 @@ func ToolbarGroup(t *Theme, kids ...*El) *El {
 	if !t.spec().tahoe {
 		return Row(kids...).Gap(2).Align(Center).Shrink(0).widget("toolbar-group")
 	}
-	sep, press := black.WithAlpha(0.05), black.WithAlpha(0.1)
+	sep := black.WithAlpha(0.05)
 	if !t.IsLight() {
-		sep, press = white.WithAlpha(0.09), white.WithAlpha(0.14)
+		sep = white.WithAlpha(0.09)
 	}
-	e := Row().Align(Center).Shrink(0).H(Px(36)).Padding(0, 1).Radius(18).
-		Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).
-		Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)}).widget("toolbar-group")
+	e := tahoePlatter(t).Shrink(0).Padding(0, 1).widget("toolbar-group")
 	for i, k := range kids {
 		if k == nil {
 			continue
@@ -96,15 +94,48 @@ func ToolbarGroup(t *Theme, kids ...*El) *El {
 			e.Kids(Col().W(Px(1)).H(Px(20)).Shrink(0).Bg(sep))
 		}
 		if slices.Contains(k.classes, "icon-button") {
-			// Each a 36px slot; pressed, a 28px circle in it.
-			k.hover, k.baseHover = nil, 0
-			k.active, k.baseActive = nil, 0
-			k.W(Px(28)).H(Px(28)).Radius(14).Margin(0, 4).Fg(t.Text).Cursor(CursorDefault).
-				Active(func(s *Style) { s.Background = press })
+			platterButton(t, k)
 		}
 		e.Kids(k)
 	}
 	return e
+}
+
+// tahoePlatter is a toolbar's glass capsule, 36 tall, for items to share.
+func tahoePlatter(t *Theme) *El {
+	return Row().Align(Center).H(Px(36)).Radius(18).
+		Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).
+		Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)})
+}
+
+// platterButton makes an icon button one of a platter's: a 36px slot,
+// pressed a 28px circle in it.
+func platterButton(t *Theme, k *El) *El {
+	press := black.WithAlpha(0.1)
+	if !t.IsLight() {
+		press = white.WithAlpha(0.14)
+	}
+	k.hover, k.baseHover = nil, 0
+	k.active, k.baseActive = nil, 0
+	return glassFg(t, k).W(Px(28)).H(Px(28)).Shrink(0).Radius(14).Margin(0, 4).Cursor(CursorDefault).
+		Active(func(s *Style) { s.Background = press })
+}
+
+// glassFg gives a toolbar item on glass the text's colour, as AppKit's
+// are, unless the app gave it its own (an accent for a toggle that's on).
+func glassFg(t *Theme, k *El) *El {
+	if k.style.Foreground == t.TextDim || k.style.Foreground.A == 0 {
+		k.Fg(t.Text)
+	}
+	return k
+}
+
+// ToolbarSpace parts a toolbar's items: in the Tahoe look, icon buttons
+// side by side share a glass capsule, as AppKit's do, and a ToolbarSpace
+// between them starts another (a ToolbarGroup is its own already).
+// Elsewhere it's a little room.
+func ToolbarSpace(t *Theme) *El {
+	return Col().W(Px(2)).Shrink(0).widget("toolbar-space")
 }
 
 // PullDown is a button with a ⌄ that opens a menu of actions (unlike a

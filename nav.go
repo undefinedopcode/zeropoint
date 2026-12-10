@@ -392,12 +392,53 @@ func ContentToolbar(t *Theme, kids ...*El) *El {
 }
 
 // tahoeToolbarItems puts toolbar's items on glass, as macOS 26 has them
-// (AppKit's measures, 26.7): every item 36 tall, an icon button a 37 by
-// 36 capsule, a push button a capsule (a ToolbarGroup is one already).
-// It looks inside plain rows and columns (an app's own row of items),
-// not inside other widgets.
+// (AppKit's measures, 26.7): every item 36 tall and 8 apart; icon buttons
+// side by side share a capsule (a ToolbarSpace parts them), one alone a
+// 37 by 36 capsule; a push button a capsule (a ToolbarGroup is one
+// already). It looks inside plain rows and columns (an app's own row of
+// items), not inside other widgets.
 func tahoeToolbarItems(t *Theme, toolbar *El) {
 	has := func(e *El, c string) bool { return slices.Contains(e.classes, c) }
+	button := func(e *El) bool { return e != nil && has(e, "icon-button") && e.style.Background != macGlass(t) }
+	// Icon buttons side by side: two or more share a platter, which gives
+	// way as they would (Collapse: it leaves out its own, and goes when
+	// they all have).
+	var kids []*El
+	for i := 0; i < len(toolbar.kids); i++ {
+		j := i
+		for j < len(toolbar.kids) && button(toolbar.kids[j]) {
+			j++
+		}
+		if j-i < 2 {
+			kids = append(kids, toolbar.kids[i])
+			continue
+		}
+		p := tahoePlatter(t).Shrink(1).Clip().widget("toolbar-platter")
+		keep, last := 0, 0 // the buttons that never go; the last to go's order
+		for _, b := range toolbar.kids[i:j] {
+			p.Kids(platterButton(t, b))
+			if o := b.style.Collapse; o == 0 {
+				keep++
+			} else {
+				last = max(last, o)
+			}
+		}
+		// It's as small as the buttons that stay (one, if they may all
+		// go): then, if they may, it goes too.
+		p.MinW(Px(36 * float32(max(keep, 1))))
+		if keep == 0 {
+			p.Collapse(last)
+		}
+		kids = append(kids, p)
+		i = j - 1
+	}
+	toolbar.kids = kids
+	for _, k := range kids {
+		if k != nil && (has(k, "icon-button") || has(k, "toolbar-group") || has(k, "toolbar-platter") || has(k, "button")) {
+			toolbar.style.Gap = max(toolbar.style.Gap, 8) // (glass items are 8 apart)
+			break
+		}
+	}
 	for _, k := range toolbar.kids {
 		switch {
 		case k == nil || k.style.Background == macGlass(t) || has(k, "toolbar-group"): // done already
@@ -416,7 +457,7 @@ func tahoeToolbarItems(t *Theme, toolbar *El) {
 func glassItem(t *Theme, e *El) *El {
 	e.hover, e.baseHover = nil, 0
 	e.active, e.baseActive = nil, 0
-	return e.Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).Fg(t.Text).Cursor(CursorDefault).
+	return glassFg(t, e).Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).Cursor(CursorDefault).
 		Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)}).
 		Active(func(s *Style) { s.Background = macGlass(t).Mix(t.Text, 0.12) })
 }
