@@ -225,7 +225,10 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "UIEvent", trusted: true})
 	}
 	e.pump(true)
-	if m := d.motion; m != nil && len(m.events) > 0 {
+	// While the page is still parsing, its animations' and transitions'
+	// events wait: a frame can lay it out (and start them) before its
+	// inline scripts have run to listen for them.
+	if m := d.motion; m != nil && len(m.events) > 0 && e.ready != "loading" {
 		evs := m.events
 		m.events = nil
 		for _, ev := range evs {
