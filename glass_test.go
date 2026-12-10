@@ -198,3 +198,44 @@ func TestShellTint(t *testing.T) {
 		t.Error("without glass the sidebar isn't its solid fill")
 	}
 }
+
+// A picture of glass (Window.Capture) has the element's fallback behind
+// it, where the window lets the system's blur show through: not a hole.
+func TestCaptureGlass(t *testing.T) {
+	fb := RGB(40, 80, 120)
+	h := glassHarness(t, true, Col(
+		Col().ID("panel").W(Px(100)).H(Px(60)).Glass(GlassSidebar).GlassFallback(fb).Radius(20),
+	).Padding(10).Align(Start).ID("all"))
+	h.w.Capture("all")
+	h.w.sync()
+	h.frame()
+	h.w.capture(800, 600, 1, func(x, y, w, hh, bufH int) []byte {
+		pix := make([]byte, w*hh*4)
+		for i := 0; i < len(pix); i += 4 { // a quarter-white wash, half there
+			pix[i], pix[i+1], pix[i+2], pix[i+3] = 64, 64, 64, 128
+		}
+		return pix
+	})
+	c := only[Captured](h.events())
+	if len(c) != 1 || c[0].Image == nil {
+		t.Fatalf("captured %+v", c)
+	}
+	img := c[0].Image
+	p := h.node("panel").abs
+	a := h.node("all").abs
+	at := func(x, y float32) [4]byte {
+		i := img.PixOffset(int(x-a.X), int(y-a.Y))
+		return [4]byte(img.Pix[i : i+4])
+	}
+	// The middle: the wash over the fallback, opaque.
+	want := [4]byte{64 + 20, 64 + 40, 64 + 60, 255}
+	if got := at(p.X+50, p.Y+30); got != want {
+		t.Errorf("middle %v, want %v", got, want)
+	}
+	// Outside the panel, and in its rounded corner: as read.
+	for _, q := range [][2]float32{{a.X + 2, a.Y + 2}, {p.X + 1, p.Y + 1}} {
+		if got := at(q[0], q[1]); got != [4]byte{64, 64, 64, 128} {
+			t.Errorf("at %v: %v", q, got)
+		}
+	}
+}

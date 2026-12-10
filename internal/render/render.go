@@ -269,6 +269,10 @@ type Backdrop struct {
 	// Material is the glass a punch is for (zeropoint.Material), for
 	// the windowing system.
 	Material uint8
+	// Fallback is what a punch's element draws where there's no glass:
+	// for a picture of the window (which hasn't the system's blur), what
+	// to put behind it.
+	Fallback Color
 }
 
 // Batch is a run of consecutive primitives of one kind.

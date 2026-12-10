@@ -49,7 +49,7 @@ func (n *node) paintGlass(l *render.List, c *frameCtx, r render.Rect, radii rend
 	if n.style.Glass == GlassNone || !c.glass || l != c.glassList || c.ghost {
 		return
 	}
-	l.AddBackdrop(render.Backdrop{Rect: r, Radii: radii, Punch: true, Material: uint8(n.style.Glass)})
+	l.AddBackdrop(render.Backdrop{Rect: r, Radii: radii, Punch: true, Material: uint8(n.style.Glass), Fallback: n.style.GlassFallback.r()})
 }
 
 // glassRegions are the regions a frame's list punched out (as painted:
