@@ -391,26 +391,20 @@ func ContentToolbar(t *Theme, kids ...*El) *El {
 	return e
 }
 
-// tahoeToolbarItems puts toolbar's items on glass, as macOS 26 has them:
-// an icon button a 36px circle, a push button a capsule, a ToolbarGroup
-// one capsule round its buttons. It looks inside plain rows and columns
-// (an app's own row of items), not inside other widgets.
+// tahoeToolbarItems puts toolbar's items on glass, as macOS 26 has them
+// (AppKit's measures, 26.7): every item 36 tall, an icon button a 37 by
+// 36 capsule, a push button a capsule (a ToolbarGroup is one already).
+// It looks inside plain rows and columns (an app's own row of items),
+// not inside other widgets.
 func tahoeToolbarItems(t *Theme, toolbar *El) {
 	has := func(e *El, c string) bool { return slices.Contains(e.classes, c) }
 	for _, k := range toolbar.kids {
 		switch {
-		case k == nil || k.style.Background == macGlass(t): // done already
-		case has(k, "toolbar-group"):
-			k.H(Px(36))
-			for _, b := range k.kids {
-				if b != nil && has(b, "icon-button") {
-					b.W(Px(34)).H(Px(32)).Radius(16)
-				}
-			}
+		case k == nil || k.style.Background == macGlass(t) || has(k, "toolbar-group"): // done already
 		case has(k, "icon-button"):
-			glassItem(t, k).W(Px(36)).H(Px(36)).Radius(18)
+			glassItem(t, k).W(Px(37)).H(Px(36)).Radius(18)
 		case has(k, "button") && !has(k, "primary"):
-			glassItem(t, k).H(Px(36)).MinH(Px(36)).Radius(18).Padding(0, 14)
+			glassItem(t, k).H(Px(36)).MinH(Px(36)).Radius(18).Padding(0, 9) // ("Export": 56 wide)
 		case len(k.classes) == 0 || has(k, "overflow-toolbar"):
 			tahoeToolbarItems(t, k)
 		}

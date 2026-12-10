@@ -5,6 +5,8 @@ package zeropoint
 // section headings. Each has its look's version (macctl.go's for the
 // macOS looks).
 
+import "slices"
+
 // GroupBox is a softly filled, rounded panel holding related controls.
 func GroupBox(t *Theme, kids ...*El) *El {
 	e := Col(kids...).Gap(8).Padding(14).widget("group-box")
@@ -71,15 +73,36 @@ func AddRemoveButtons(t *Theme, id string, canRemove bool) *El {
 }
 
 // ToolbarGroup joins toolbar buttons (IconButtons) that go together:
-// back and forward, say. In the Tahoe look it's a glass capsule.
+// back and forward, say. In the Tahoe look it's one glass capsule as tall
+// as a lone item's (36), as AppKit's NSToolbarItemGroup is: its buttons
+// side by side with a short line between each, a pressed one a circle
+// within it.
 func ToolbarGroup(t *Theme, kids ...*El) *El {
-	e := Row(kids...).Gap(2).Align(Center).Shrink(0).widget("toolbar-group")
-	if t.spec().tahoe {
-		e.Padding(2).Radius(99).Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).
-			Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)})
-		for _, k := range kids {
-			k.Radius(99)
+	if !t.spec().tahoe {
+		return Row(kids...).Gap(2).Align(Center).Shrink(0).widget("toolbar-group")
+	}
+	sep, press := black.WithAlpha(0.05), black.WithAlpha(0.1)
+	if !t.IsLight() {
+		sep, press = white.WithAlpha(0.09), white.WithAlpha(0.14)
+	}
+	e := Row().Align(Center).Shrink(0).H(Px(36)).Padding(0, 1).Radius(18).
+		Bg(macGlass(t)).BackdropBlur(8).Border(0.5, macSeparator(t)).
+		Shadow(Shadow{Y: 2, Blur: 8, Color: black.WithAlpha(0.08)}).widget("toolbar-group")
+	for i, k := range kids {
+		if k == nil {
+			continue
 		}
+		if i > 0 {
+			e.Kids(Col().W(Px(1)).H(Px(20)).Shrink(0).Bg(sep))
+		}
+		if slices.Contains(k.classes, "icon-button") {
+			// Each a 36px slot; pressed, a 28px circle in it.
+			k.hover, k.baseHover = nil, 0
+			k.active, k.baseActive = nil, 0
+			k.W(Px(28)).H(Px(28)).Radius(14).Margin(0, 4).Fg(t.Text).Cursor(CursorDefault).
+				Active(func(s *Style) { s.Background = press })
+		}
+		e.Kids(k)
 	}
 	return e
 }

@@ -61,9 +61,10 @@ func TestHelpButton(t *testing.T) {
 	}
 }
 
-// Tahoe's toolbars are 52px, their items on glass: an icon button a 36px
-// circle, a push button a 36px capsule; a sidebar toggle in the sidebar
-// stays a plain icon.
+// Tahoe's toolbars are 52px, their items on glass and 36 tall, as
+// AppKit's (26.7): an icon button a 37 by 36 capsule, a push button a
+// capsule, a group one capsule of 36px slots with lines between; a
+// sidebar toggle in the sidebar stays a plain icon.
 func TestTahoeToolbar(t *testing.T) {
 	th := LookTahoe.Theme(false)
 	tt := &th
@@ -74,12 +75,20 @@ func TestTahoeToolbar(t *testing.T) {
 		t.Errorf("Sequoia's toolbar isn't its title bar's height")
 	}
 	icon, btn := IconButton(tt, "i", IconPlus), Button(tt, "b", "Inbox")
-	bar := ContentToolbar(tt, Row(icon, btn))
+	g1, g2 := IconButton(tt, "g1", IconPlus), IconButton(tt, "g2", IconMinus)
+	group := ToolbarGroup(tt, g1, g2)
+	bar := ContentToolbar(tt, Row(group, icon, btn))
 	if bar.style.Height.v != 52 {
 		t.Errorf("the toolbar is %v tall", bar.style.Height.v)
 	}
-	if icon.style.Background != macGlass(tt) || icon.style.Width.v != 36 || icon.style.Radius[0] != 18 {
-		t.Errorf("the icon button isn't a glass circle: %+v", icon.style)
+	if icon.style.Background != macGlass(tt) || icon.style.Width.v != 37 || icon.style.Height.v != 36 || icon.style.Radius[0] != 18 {
+		t.Errorf("the icon button isn't a glass capsule: %v×%v r %v", icon.style.Width.v, icon.style.Height.v, icon.style.Radius[0])
+	}
+	if group.style.Background != macGlass(tt) || group.style.Height.v != 36 || len(group.kids) != 3 {
+		t.Errorf("the group: %v tall, %d kids", group.style.Height.v, len(group.kids))
+	}
+	if g1.style.Background == macGlass(tt) || g1.style.Width.v+g1.style.Margin.Left+g1.style.Margin.Right != 36 || g1.style.Height.v != 28 {
+		t.Errorf("a group's button: %v×%v, margins %v", g1.style.Width.v, g1.style.Height.v, g1.style.Margin)
 	}
 	if btn.style.Background != macGlass(tt) || btn.style.Height.v != 36 {
 		t.Errorf("the push button isn't a glass capsule")
