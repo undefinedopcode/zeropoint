@@ -58,8 +58,6 @@ var (
 	reflectTypeError    = reflect.TypeOf((*error)(nil)).Elem()
 )
 
-var intCache [256]Value
-
 // Value represents an ECMAScript value.
 //
 // Export returns a "plain" Go value which type depends on the type of the Value.
@@ -1263,10 +1261,4 @@ func typeErrorResult(throw bool, args ...interface{}) {
 		panic(newTypeError(args...))
 	}
 
-}
-
-func init() {
-	for i := 0; i < 256; i++ {
-		intCache[i] = valueInt(i - 256)
-	}
 }
