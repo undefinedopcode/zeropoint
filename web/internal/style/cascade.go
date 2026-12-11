@@ -47,9 +47,6 @@ type rule struct {
 	container []css.MediaList
 	base      *url.URL
 	active    bool
-	// scope is the shadow root whose sheet the rule is from (nil: the
-	// document's).
-	scope *dom.Node
 	// anc are hashes of what its selector's ancestors must have (the
 	// ancestor filter's).
 	anc []uint32
@@ -64,12 +61,14 @@ type Styler struct {
 	pseudo map[string]map[string][]*rule
 	// scopes are shadow trees' rules (and the document's ::part() and
 	// ::slotted() ones, under nil).
-	scopes     map[*dom.Node]*scopeRules
-	parsed     map[string]*css.Sheet // shadow trees' sheets by text
-	preparedOf map[*css.StyleRule][]decl
-	layers     []string
-	layerIdx   map[string]int
-	order      int
+	scopes map[*dom.Node]*scopeRules
+	parsed map[string]*css.Sheet // shadow trees' sheets by text
+	// sheetSets are shadow trees' sheets' rules, made once and shared by
+	// the trees that use them (a page's components use the same few).
+	sheetSets map[sheetKey]*ruleSet
+	layers    []string
+	layerIdx  map[string]int
+	order     int
 
 	// Keyframes and FontFaces are the sheets' at-rules, for animation
 	// and font loading.
@@ -202,15 +201,39 @@ func (st *Styler) layer(name string) int {
 	return len(st.layers) - 1
 }
 
-// scopeRules are a tree's rules beyond the document's index: a shadow
-// tree's own, those for its host (:host), for what's in its slots
+// ruleSet is rules indexed for matching: by key, by pseudo-element,
+// and those for a shadow tree's host (:host), for what's in its slots
 // (::slotted()), and for parts of shadow trees in it (::part()).
-type scopeRules struct {
+type ruleSet struct {
 	byKey   map[string][]*rule
 	pseudo  map[string]map[string][]*rule
 	host    []*rule
 	slotted []*rule
 	parts   []*rule
+	n       int // (a sheet's: its rules, orders 0 to n-1)
+}
+
+func newRuleSet() *ruleSet {
+	return &ruleSet{byKey: map[string][]*rule{}, pseudo: map[string]map[string][]*rule{}}
+}
+
+// scopeRules are a tree's rules beyond the document's index: a shadow
+// tree's sheets' (and, under nil, the document's ::part() rules).
+type scopeRules struct {
+	ruleSet
+	sheets []scopedSheet
+}
+
+// scopedSheet is a sheet's shared rules in one tree: their orders there
+// are base and on.
+type scopedSheet struct {
+	set  *ruleSet
+	base int
+}
+
+type sheetKey struct {
+	sh   *css.Sheet
+	base string
 }
 
 func (st *Styler) scopeOf(scope *dom.Node) *scopeRules {
@@ -219,13 +242,22 @@ func (st *Styler) scopeOf(scope *dom.Node) *scopeRules {
 	}
 	sr := st.scopes[scope]
 	if sr == nil {
-		sr = &scopeRules{byKey: map[string][]*rule{}, pseudo: map[string]map[string][]*rule{}}
+		sr = &scopeRules{ruleSet: *newRuleSet()}
 		if scope == nil {
 			sr.byKey, sr.pseudo = st.byKey, st.pseudo
 		}
 		st.scopes[scope] = sr
 	}
 	return sr
+}
+
+// each calls fn with the tree's rule sets: its own, base 0 (their
+// orders are the Styler's), and its sheets'.
+func (sc *scopeRules) each(fn func(set *ruleSet, base int)) {
+	fn(&sc.ruleSet, 0)
+	for _, ss := range sc.sheets {
+		fn(ss.set, ss.base)
+	}
 }
 
 // forHost says whether c's subject is a featureless :host (its last
@@ -258,6 +290,41 @@ func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 }
 
 func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer string, scope *dom.Node) {
+	if scope == nil {
+		set := &ruleSet{byKey: st.byKey, pseudo: st.pseudo}
+		st.build(sh, origin, base, layer, false, set, func() int { st.order++; return st.order })
+		if len(set.parts) > 0 {
+			sc := st.scopeOf(nil)
+			sc.parts = append(sc.parts, set.parts...)
+		}
+		st.stale = true
+		return
+	}
+	// A shadow tree's: the sheet's rules made once, for every tree that
+	// uses it, each tree's orders for them a block of its own.
+	k := sheetKey{sh: sh}
+	if base != nil {
+		k.base = base.String()
+	}
+	set := st.sheetSets[k]
+	if set == nil {
+		set = newRuleSet()
+		st.build(sh, origin, base, layer, true, set, func() int { set.n++; return set.n - 1 })
+		if st.sheetSets == nil {
+			st.sheetSets = map[sheetKey]*ruleSet{}
+		}
+		st.sheetSets[k] = set
+	}
+	sc := st.scopeOf(scope)
+	sc.sheets = append(sc.sheets, scopedSheet{set: set, base: st.order + 1})
+	st.order += set.n
+	st.stale = true
+}
+
+// build adds sh's rules to st.rules and indexes them in set, each's
+// order from next. (A shadow tree's sheet is scoped: its ::slotted()
+// and :host rules are kept apart.)
+func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer string, scoped bool, set *ruleSet, next func() int) {
 	return2 := func(name string) string {
 		if layer == "" {
 			return name
@@ -274,20 +341,7 @@ func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 		st.layer(return2(l))
 	}
 	for _, sr := range sh.Rules {
-		var decls []decl
-		if scope != nil {
-			// Shadow trees' sheets are mostly the same few, many times.
-			var ok bool
-			if decls, ok = st.preparedOf[sr]; !ok {
-				decls = st.prepare(sr.Decls)
-				if st.preparedOf == nil {
-					st.preparedOf = map[*css.StyleRule][]decl{}
-				}
-				st.preparedOf[sr] = decls
-			}
-		} else {
-			decls = st.prepare(sr.Decls)
-		}
+		decls := st.prepare(sr.Decls)
 		if len(decls) == 0 {
 			continue
 		}
@@ -298,42 +352,34 @@ func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 			li = st.layer(layer)
 		}
 		for _, sel := range sr.Selectors {
-			st.order++
-			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: st.order, media: sr.Media,
-				container: sr.Container, base: base, scope: scope}
+			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: next(), media: sr.Media,
+				container: sr.Container, base: base}
 			r.active = st.mediaMatch(r)
 			r.anc = ancestors(sel)
 			st.rules = append(st.rules, r)
-			byKey, pseudo := st.byKey, st.pseudo
 			switch {
 			case sel.Pseudo == "slotted":
-				if scope != nil {
-					sc := st.scopeOf(scope)
-					sc.slotted = append(sc.slotted, r)
+				if scoped {
+					set.slotted = append(set.slotted, r)
 				}
 				continue
 			case sel.Pseudo == "part":
-				sc := st.scopeOf(scope)
-				sc.parts = append(sc.parts, r)
+				set.parts = append(set.parts, r)
 				continue
-			case scope != nil && forHost(sel):
-				sc := st.scopeOf(scope)
-				sc.host = append(sc.host, r)
+			case scoped && forHost(sel):
+				set.host = append(set.host, r)
 				continue
-			case scope != nil:
-				sc := st.scopeOf(scope)
-				byKey, pseudo = sc.byKey, sc.pseudo
 			}
 			key := sel.Key()
 			if sel.Pseudo != "" {
-				m := pseudo[sel.Pseudo]
+				m := set.pseudo[sel.Pseudo]
 				if m == nil {
 					m = map[string][]*rule{}
-					pseudo[sel.Pseudo] = m
+					set.pseudo[sel.Pseudo] = m
 				}
 				m[key] = append(m[key], r)
 			} else {
-				byKey[key] = append(byKey[key], r)
+				set.byKey[key] = append(set.byKey[key], r)
 			}
 		}
 	}
@@ -343,7 +389,6 @@ func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 	for _, f := range sh.FontFaces {
 		st.FontFaces = append(st.FontFaces, FontFaceRule{f, base})
 	}
-	st.stale = true
 }
 
 // scratch is a computer for checking values: what it computes is thrown
@@ -500,7 +545,7 @@ func less(a, b *entry) bool {
 func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	out := st.ebuf[:0]
 	defer func() { st.ebuf = out[:0] }()
-	emit := func(r *rule, ctx int) {
+	emit := func(r *rule, ctx, base int) {
 		for i := range r.decls {
 			d := &r.decls[i]
 			c := ctx
@@ -508,16 +553,16 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 				c = 2 - ctx
 			}
 			out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important), ctx: c,
-				layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: r.order, base: r.base,
+				layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: base + r.order, base: r.base,
 				state: r.sel.UsesState()})
 		}
 	}
-	add := func(rs []*rule) {
+	add := func(rs []*rule, base int) {
 		for _, r := range rs {
 			if !r.active || !r.mayMatch(&st.filter) || !r.sel.Matches(n) {
 				continue
 			}
-			emit(r, 1)
+			emit(r, 1, base)
 		}
 	}
 	// The UA's and user's rules apply in every tree.
@@ -526,47 +571,47 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 			if r.origin == Author || !r.active || !r.sel.Matches(n) {
 				continue
 			}
-			emit(r, 1)
+			emit(r, 1, 0)
 		}
 	}
 	// Shadow trees: rules from n's own tree, then those that reach into
 	// or out of it.
-	index := st.byKey
-	pindex := st.pseudo
 	own := dom.ShadowRootOf(n)
 	if own != nil || len(st.scopes) > 0 {
-		if own != nil {
-			index, pindex = nil, nil
-			if sc := st.scopes[own]; sc != nil {
-				index, pindex = sc.byKey, sc.pseudo
-			}
-		}
 		st.crossScope(n, pseudo, own, emit)
 	}
-	if pseudo != "" {
-		index = pindex[pseudo] // nil maps read as empty
+	id, classes := n.ID(), n.Classes()
+	addIndex := func(byKey map[string][]*rule, pindex map[string]map[string][]*rule, base int) {
+		if pseudo != "" {
+			byKey = pindex[pseudo] // nil maps read as empty
+		}
+		add(byKey[""], base)
+		add(byKey[n.Tag], base)
+		if id != "" {
+			add(byKey["#"+id], base)
+		}
+		for _, c := range classes {
+			add(byKey["."+c], base)
+		}
 	}
-	if own != nil {
+	if own == nil {
+		addIndex(st.byKey, st.pseudo, 0)
+	} else {
 		ua := st.byKey
 		if pseudo != "" {
 			ua = st.pseudo[pseudo]
 		}
 		addUA(ua[""])
 		addUA(ua[n.Tag])
-		if id := n.ID(); id != "" {
+		if id != "" {
 			addUA(ua["#"+id])
 		}
-		for _, c := range n.Classes() {
+		for _, c := range classes {
 			addUA(ua["."+c])
 		}
-	}
-	add(index[""])
-	add(index[n.Tag])
-	if id := n.ID(); id != "" {
-		add(index["#"+id])
-	}
-	for _, c := range n.Classes() {
-		add(index["."+c])
+		if sc := st.scopes[own]; sc != nil {
+			sc.each(func(set *ruleSet, base int) { addIndex(set.byKey, set.pseudo, base) })
+		}
 	}
 	if pseudo == "" {
 		for _, d := range hints(n) {
@@ -590,14 +635,16 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 // crossScope adds the rules from other trees than n's own that match n:
 // its shadow tree's :host rules, ::slotted() from the slots it's in, and
 // ::part() from the trees its parts are exported to.
-func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit func(*rule, int)) {
+func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit func(r *rule, ctx, base int)) {
 	if r := n.Shadow(); r != nil {
 		if sc := st.scopes[r]; sc != nil {
-			for _, ru := range sc.host {
-				if ru.active && ru.sel.Pseudo == pseudo && ru.sel.MatchesHost(n) {
-					emit(ru, 0)
+			sc.each(func(set *ruleSet, base int) {
+				for _, ru := range set.host {
+					if ru.active && ru.sel.Pseudo == pseudo && ru.sel.MatchesHost(n) {
+						emit(ru, 0, base)
+					}
 				}
-			}
+			})
 		}
 	}
 	if pseudo != "" {
@@ -611,11 +658,13 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 			break
 		}
 		if sc := st.scopes[dom.ShadowRootOf(slot)]; sc != nil {
-			for _, ru := range sc.slotted {
-				if ru.active && ru.sel.Matches(slot) && css.MatchesAny(ru.sel.PseudoArgs, n) {
-					emit(ru, 0)
+			sc.each(func(set *ruleSet, base int) {
+				for _, ru := range set.slotted {
+					if ru.active && ru.sel.Matches(slot) && css.MatchesAny(ru.sel.PseudoArgs, n) {
+						emit(ru, 0, base)
+					}
 				}
-			}
+			})
 		}
 		x = slot
 	}
@@ -627,11 +676,13 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 		host := r.Host()
 		outer := dom.ShadowRootOf(host)
 		if sc := st.scopes[outer]; sc != nil {
-			for _, ru := range sc.parts {
-				if ru.active && hasAll(names, ru.sel.Parts) && ru.sel.Matches(host) && (ru.sel.PartState == nil || ru.sel.PartState.Matches(n)) {
-					emit(ru, 2)
+			sc.each(func(set *ruleSet, base int) {
+				for _, ru := range set.parts {
+					if ru.active && hasAll(names, ru.sel.Parts) && ru.sel.Matches(host) && (ru.sel.PartState == nil || ru.sel.PartState.Matches(n)) {
+						emit(ru, 2, base)
+					}
 				}
-			}
+			})
 		}
 		names = exported(host, names)
 		r = outer

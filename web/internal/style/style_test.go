@@ -982,3 +982,47 @@ func TestCustomsDiffLayers(t *testing.T) {
 		}
 	}
 }
+
+// Shadow trees that use the same sheets share their rules (a page's
+// components are many instances of a few), and each tree's sheets still
+// cascade in its own order.
+func TestSharedShadowSheets(t *testing.T) {
+	src := `<div id=a><template shadowrootmode=open><p>x</p></template></div>` +
+		`<div id=b><template shadowrootmode=open><p>x</p></template></div>` +
+		`<div id=c><template shadowrootmode=open><style>p { font-style: italic }</style><p>x</p></template></div>` +
+		`<div id=d><template shadowrootmode=open><style>p { font-style: italic }</style><p>x</p></template></div>`
+	doc, err := dom.ParseString(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := func(id string) *dom.Node { return doc.Root.Find(func(n *dom.Node) bool { return n.ID() == id }) }
+	red, blue := `p { color: rgb(255, 0, 0) }`, `p { color: rgb(0, 0, 255) }`
+	host("a").Shadow().ShadowInfo().Adopted = []string{red, blue}
+	host("b").Shadow().ShadowInfo().Adopted = []string{blue, red}
+	st := New(testEnv)
+	st.LoadDocument(doc, nil, nil)
+	st.Compute(doc)
+	p := func(id string) *Computed {
+		return Of(host(id).Shadow().Find(func(n *dom.Node) bool { return n.Tag == "p" }))
+	}
+	if got := p("a").Color; got != RGB8(0, 0, 255) {
+		t.Errorf("a: color %v, want blue (its last sheet)", got)
+	}
+	if got := p("b").Color; got != RGB8(255, 0, 0) {
+		t.Errorf("b: color %v, want red (its last sheet)", got)
+	}
+	for _, id := range []string{"c", "d"} {
+		if p(id).Font.Style != "italic" {
+			t.Errorf("%s: not italic", id)
+		}
+	}
+	author := 0
+	for _, r := range st.rules {
+		if r.origin == Author {
+			author++
+		}
+	}
+	if author != 3 {
+		t.Errorf("%d author rules, want 3 (each sheet's once)", author)
+	}
+}
