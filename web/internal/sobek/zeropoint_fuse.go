@@ -57,6 +57,7 @@ func (p *Program) fuse() {
 			}
 		}
 	}
+	fuseNumLoops(code) // (last: of the numExprs and incStacks)
 }
 
 func isNumber(v Value) bool {

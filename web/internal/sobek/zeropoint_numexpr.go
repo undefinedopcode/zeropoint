@@ -83,6 +83,14 @@ type numExpr struct {
 	// (Programs can be run by more than one runtime, on other goroutines.)
 	misses atomic.Int32
 	off    atomic.Bool
+	tree   *numTree // (its expression, for a numLoop: zeropoint_numloop.go)
+}
+
+// numTree is an expression's tree, kept for a numLoop to compile again.
+type numTree struct {
+	nodes  []numNode
+	leaves []numLeaf
+	roots  [2]int
 }
 
 const numExprMaxMisses = 64
@@ -459,6 +467,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 				x := &numExpr{first: code[i], top: top, store: st, store1: st1, skip: j + 1 - i}
 				if num {
 					x.fn = compileNum(nodes, leaves, root)
+					x.tree = &numTree{nodes: nodes, leaves: leaves, roots: [2]int{root}}
 				} else {
 					x.val = compileObj(nodes, leaves, root)
 				}
@@ -514,7 +523,8 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 				if op, ok := numCmpOp(ins); ok {
 					c := &numCond{first: code[i], op: op,
 						l: compileNum(nodes, leaves, stack[0]), r: compileNum(nodes, leaves, stack[1]),
-						t: j + 2 - i, f: j + 1 - i + int(jn)}
+						t: j + 2 - i, f: j + 1 - i + int(jn),
+						tree: &numTree{nodes: nodes, leaves: leaves, roots: [2]int{stack[0], stack[1]}}}
 					return c, j + 2 - i
 				}
 			}
@@ -662,8 +672,14 @@ func toU32(f float64) uint32 {
 	if f > -1<<62 && f < 1<<62 {
 		return uint32(int64(f)) // (truncated, then mod 2^32)
 	}
-	return floatToUint32(f)
+	return toU32Big(f)
 }
+
+// toU32Big is toU32 of the rest (NaN, infinities, huge): out of line,
+// for toU32 to be inlined.
+//
+//go:noinline
+func toU32Big(f float64) uint32 { return floatToUint32(f) }
 
 func compileNum(nodes []numNode, leaves []numLeaf, n int) numFn {
 	nd := &nodes[n]
@@ -984,6 +1000,7 @@ type numCond struct {
 	t, f   int
 	misses atomic.Int32
 	off    atomic.Bool
+	tree   *numTree
 }
 
 const (
