@@ -117,6 +117,7 @@ type baseJsFuncObject struct {
 
 type funcObject struct {
 	baseJsFuncObject
+	zp funcInline // (zeropoint: newFuncInline's)
 }
 
 type generatorFuncObject struct {
@@ -155,6 +156,7 @@ type arrowFuncObject struct {
 	baseJsFuncObject
 	funcObj   *Object
 	newTarget Value
+	zp        funcInline // (zeropoint: newArrowFuncInline's)
 }
 
 type asyncArrowFuncObject struct {

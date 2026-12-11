@@ -17,6 +17,14 @@ package sobek
 // fuse fuses p's code's sequences in place.
 func (p *Program) fuse() {
 	code := p.code
+	for _, ins := range code {
+		switch f := ins.(type) {
+		case *newFunc:
+			f.nameV = stringValueFromRaw(f.name)
+		case *newArrowFunc:
+			f.nameV = stringValueFromRaw(f.name)
+		}
+	}
 	fuseNumExprs(code) // (first: whole expressions, zeropoint_numexpr.go)
 	for i := 0; i+1 < len(code); i++ {
 		switch a := code[i].(type) {

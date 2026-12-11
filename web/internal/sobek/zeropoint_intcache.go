@@ -12,10 +12,13 @@ const (
 	intCacheMax = 1 << 16 // exclusive
 )
 
-var (
-	intBox    [intCacheMax - intCacheMin]valueInt
-	intValues [intCacheMax - intCacheMin]Value
-)
+// intBox holds them: ints, which the GC needn't look through. (A table
+// of the Values themselves would be a megabyte of pointers for it to
+// scan at every collection.)
+var intBox [intCacheMax - intCacheMin]valueInt
+
+// intTab is valueInt's Value itab.
+var intTab unsafe.Pointer
 
 // iface is a non-empty interface's layout.
 type iface struct {
@@ -25,9 +28,14 @@ type iface struct {
 
 func init() {
 	var v Value = valueInt(0)
-	tab := (*iface)(unsafe.Pointer(&v)).tab
+	intTab = (*iface)(unsafe.Pointer(&v)).tab
 	for i := range intBox {
 		intBox[i] = valueInt(i + intCacheMin)
-		*(*iface)(unsafe.Pointer(&intValues[i])) = iface{tab, unsafe.Pointer(&intBox[i])}
 	}
+}
+
+// intValue is the cached Value of intBox[idx].
+func intValue(idx uint64) (v Value) {
+	*(*iface)(unsafe.Pointer(&v)) = iface{intTab, unsafe.Pointer(&intBox[idx])}
+	return v
 }

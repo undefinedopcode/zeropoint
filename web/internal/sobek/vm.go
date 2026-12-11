@@ -442,8 +442,8 @@ type instruction interface {
 }
 
 func intToValue(i int64) Value {
-	if idx := uint64(i - intCacheMin); idx < uint64(len(intValues)) {
-		return intValues[idx]
+	if idx := uint64(i - intCacheMin); idx < uint64(len(intBox)) {
+		return intValue(idx)
 	}
 	if i >= -maxInt && i <= maxInt {
 		return valueInt(i)
@@ -4375,6 +4375,7 @@ type newFuncInstruction interface {
 type newFunc struct {
 	prg    *Program
 	name   unistring.String
+	nameV  Value // (zeropoint: name, as a value, once fuse's made it)
 	source string
 
 	length int
@@ -4382,7 +4383,7 @@ type newFunc struct {
 }
 
 func (n *newFunc) exec(vm *vm) {
-	obj := vm.r.newFunc(n.name, n.length, n.strict)
+	obj := vm.r.newFuncInline(n)
 	obj.prg = n.prg
 	obj.stash = vm.stash
 	obj.privEnv = vm.privEnv
@@ -4557,7 +4558,7 @@ func (a runtimeSyntaxError) exec(vm *vm) {
 }
 
 func (n *newArrowFunc) exec(vm *vm) {
-	n._exec(vm, vm.r.newArrowFunc(n.name, n.length, n.strict))
+	n._exec(vm, vm.r.newArrowFuncInline(&n.newFunc))
 }
 
 func (n *newAsyncArrowFunc) exec(vm *vm) {
