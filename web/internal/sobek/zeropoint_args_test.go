@@ -83,3 +83,29 @@ out.join(" ");
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// An arrow reads its function's arguments (from its stash): upstream,
+// the first read of one from an arrow left it on the stack, and the
+// arrow read its own frame there.
+func TestArrowArguments(t *testing.T) {
+	v, err := New().RunString(`
+var r = [];
+function w1() { var f = () => arguments.length; return f(); } r.push(w1(1, 2, 3));
+function w2() { var f = () => arguments[0]; return f(); } r.push(w2(7));
+function w3(x) { var f = () => arguments.length + x; return f(); } r.push(w3(1, 2, 3));
+function w4() { "use strict"; var f = () => arguments.length; return f(); } r.push(w4(1, 2));
+function w5(a) { var f = () => { a = 9; return arguments[0]; }; return f(); } r.push(w5(1));
+function w6(a) { var f = () => () => arguments[1]; return f()(); } r.push(w6(1, 5));
+function w7() { return [1, 2].map(x => x + arguments[0]).join(); } r.push(w7(10));
+function w8() { var g = () => arguments; return g() === arguments; } r.push(w8());
+function w9() { var t = 0; var f = () => { for (var i = 0; i < arguments.length; i++) t += arguments[i]; }; f(); return t; } r.push(w9(1, 2, 3));
+var o = { m() { return (() => arguments.length)(); } }; r.push(o.m(1, 2, 3, 4));
+r.join(" ");
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.String(), "3 7 4 2 9 5 11,12 true 6 4"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
