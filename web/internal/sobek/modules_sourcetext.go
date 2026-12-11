@@ -582,6 +582,7 @@ func (module *SourceTextModuleRecord) InitializeEnvironment() (err error) {
 
 		c.compileModule(module)
 		module.p = c.p
+		module.body = nil // (compiled: its syntax tree isn't needed; zeropoint)
 		c.fusable = append(c.fusable, c.p)
 		c.fuseAll() // (zeropoint)
 	})
