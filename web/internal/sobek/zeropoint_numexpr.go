@@ -275,6 +275,12 @@ func peekNum(r *Runtime, p *namedProp, v Value) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
+	switch n := x.(type) {
+	case valueInt:
+		return float64(n), true
+	case valueFloat:
+		return float64(n), true
+	}
 	if this != nil {
 		if g, ok := x.(*valueProperty); ok && g.accessor && g.getterFunc != nil {
 			if nf, ok := g.getterFunc.self.(*nativeFuncObject); ok && nf.num1 != nil {
@@ -295,12 +301,23 @@ func peekSlot(r *Runtime, p *namedProp, v Value) (x Value, this *Object, ok bool
 	if !ok || !p.cacheable {
 		return nil, nil, false
 	}
-	if p.name == "length" {
-		if a, ok := o.self.(*arrayObject); ok {
+	var b *baseObject
+	var recv uint8
+	if pb, ok := o.self.(*baseObject); ok {
+		b, recv = pb, icRecvPlain // (the commonest, first)
+		// (And the commonest of those, a field of its own the cache's
+		// first entry has: n-body's a.x.)
+		if es := p.c.e.Load(); es != nil && es.n > 0 && b.values.dict == nil {
+			if e := &es.e[0]; e.shape == b.values.shape && e.shape != nil && e.kind == icOwn && e.recv == icRecvPlain {
+				return b.values.vals[e.idx], o, true
+			}
+		}
+	} else {
+		if a, ok := o.self.(*arrayObject); ok && p.name == "length" {
 			return intToValue(int64(a.length)), nil, true
 		}
+		b, recv = icSelf(o.self, p.name)
 	}
-	b, recv := icSelf(o.self, p.name)
 	if b == nil || b.values.dict != nil {
 		return nil, nil, false
 	}
@@ -333,34 +350,6 @@ func peekSlot(r *Runtime, p *namedProp, v Value) (x Value, this *Object, ok bool
 		}
 	}
 	return nil, nil, false
-}
-
-// ownNum is v's field p, if it's a plain object's own number where the
-// cache's first entry says (n-body's a.x): peekField's commonest, sooner.
-func ownNum(p *namedProp, v Value) (float64, bool) {
-	o, ok := v.(*Object)
-	if !ok {
-		return 0, false
-	}
-	b, ok := o.self.(*baseObject)
-	if !ok || b.values.dict != nil || !p.cacheable {
-		return 0, false
-	}
-	es := p.c.e.Load()
-	if es == nil || es.n == 0 {
-		return 0, false
-	}
-	e := &es.e[0]
-	if e.shape != b.values.shape || e.shape == nil || e.kind != icOwn || e.recv != icRecvPlain {
-		return 0, false
-	}
-	switch x := b.values.vals[e.idx].(type) {
-	case valueInt:
-		return float64(x), true
-	case valueFloat:
-		return float64(x), true
-	}
-	return 0, false
 }
 
 // propOf is a property's value, for this: a data property's, or a getter's
@@ -760,9 +749,6 @@ func compileNum(nodes []numNode, leaves []numLeaf, n int) numFn {
 			v := o(vm)
 			if v == nil {
 				return 0, false
-			}
-			if f, ok := ownNum(p, v); ok {
-				return f, true
 			}
 			return peekNum(vm.r, p, v)
 		}
