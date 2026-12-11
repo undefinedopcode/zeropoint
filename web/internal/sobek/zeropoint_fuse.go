@@ -25,6 +25,7 @@ func (p *Program) fuse() {
 			f.nameV = stringValueFromRaw(f.name)
 		}
 	}
+	fuseArgs(code)     // (first: what the others see as a variable's load)
 	fuseNumExprs(code) // (first: whole expressions, zeropoint_numexpr.go)
 	for i := 0; i+1 < len(code); i++ {
 		switch a := code[i].(type) {

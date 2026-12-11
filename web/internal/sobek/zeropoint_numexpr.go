@@ -224,6 +224,8 @@ func (l *numLeaf) read(vm *vm) Value {
 		return stashAt(vm, uint32(ld))
 	case loadDynamic:
 		return globalAt(vm, ld.name)
+	case argsLen, *argsElem:
+		return argsRead(vm, ld)
 	}
 	return nil
 }
@@ -394,10 +396,21 @@ func numLoad(ins instruction) bool {
 		return ld > 0
 	case loadStack1:
 		return ld > 0
-	case loadStackLex, loadStack1Lex, loadStash, loadStashLex, loadDynamic:
+	case loadStackLex, loadStack1Lex, loadStash, loadStashLex, loadDynamic, argsLen, *argsElem:
 		return true
 	}
 	return false
+}
+
+// numLoadLen is how many instructions a load numLoad takes is.
+func numLoadLen(ins instruction) int {
+	switch ins.(type) {
+	case argsLen:
+		return 2
+	case *argsElem:
+		return 3
+	}
+	return 1
 }
 
 // A numExpr's expression, as it's found: a tree.
@@ -556,6 +569,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		if numLoad(ins) {
 			leaves = append(leaves, numLeaf{load: ins})
 			add(numNode{k: nLeaf, leaf: int32(len(leaves) - 1)})
+			j += numLoadLen(ins) - 1
 			continue
 		}
 		d := len(stack)
