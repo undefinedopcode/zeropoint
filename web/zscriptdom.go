@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -56,6 +57,26 @@ func (e *scriptEnv) wrap(n *dom.Node) sobek.Value {
 	}
 	e.wrappers[n] = o
 	return o
+}
+
+// same is n's object for name ([SameObject]: its classList, style…),
+// made by mk the first time.
+func (e *scriptEnv) same(n *dom.Node, name string, mk func() *sobek.Object) *sobek.Object {
+	k := sameKey{n, name}
+	if o := e.sameObjs[k]; o != nil {
+		return o
+	}
+	if e.sameObjs == nil {
+		e.sameObjs = map[sameKey]*sobek.Object{}
+	}
+	o := mk()
+	e.sameObjs[k] = o
+	return o
+}
+
+type sameKey struct {
+	n    *dom.Node
+	name string
 }
 
 // bindNode makes o n's: nodeOf(o) is n. (Its host value; or, for an
@@ -1233,21 +1254,30 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	})
 	// classList, dataset, style.
 	e.setupTokenList()
+	// (Each the same object, every time it's asked for.)
 	e.acc(el, "classList", func(n *dom.Node) any {
-		o := vm.CreateObject(e.protos["DOMTokenList"])
-		e.bindNode(o, n)
-		return o
+		return e.same(n, "classList", func() *sobek.Object {
+			o := vm.CreateObject(e.protos["DOMTokenList"])
+			e.bindNode(o, n)
+			return o
+		})
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("class", v.String()) })
 	for _, a := range []struct{ prop, attr string }{{"part", "part"}, {"relList", "rel"}} {
 		e.acc(el, a.prop, func(n *dom.Node) any {
-			o := vm.CreateObject(e.protos["DOMTokenList:"+a.attr])
-			e.bindNode(o, n)
-			return o
+			return e.same(n, a.prop, func() *sobek.Object {
+				o := vm.CreateObject(e.protos["DOMTokenList:"+a.attr])
+				e.bindNode(o, n)
+				return o
+			})
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(a.attr, v.String()) })
 	}
-	e.acc(html, "dataset", func(n *dom.Node) any { return e.branded(vm.NewDynamicObject(&dataset{e, n}), "DOMStringMap") }, nil)
+	e.acc(html, "dataset", func(n *dom.Node) any {
+		return e.same(n, "dataset", func() *sobek.Object { return e.branded(vm.NewDynamicObject(&dataset{e, n}), "DOMStringMap") })
+	}, nil)
 	e.acc(el, "style", func(n *dom.Node) any {
-		return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, n: n}), "CSSStyleDeclaration")
+		return e.same(n, "style", func() *sobek.Object {
+			return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, n: n}), "CSSStyleDeclaration")
+		})
 	},
 		func(n *dom.Node, v sobek.Value) { n.SetAttr("style", v.String()) })
 	// Where it is (laid out first, if need be).
@@ -1399,6 +1429,11 @@ func (d *dataset) Keys() []string {
 type inlineStyle struct {
 	e *scriptEnv
 	n *dom.Node
+	// attr is the style attribute last parsed, into ds (ok: there's one).
+	attr string
+	ds   []decl
+	ok   bool
+	fns  map[string]sobek.Value // its methods, made once
 }
 
 type decl struct{ prop, value, prio string }
@@ -1440,7 +1475,14 @@ func decls(s string) []decl {
 	return out
 }
 
-func (st *inlineStyle) decls() []decl { return decls(st.n.Attr("style")) }
+// decls are the element's style attribute's declarations (shared: not
+// to be changed).
+func (st *inlineStyle) decls() []decl {
+	if a := st.n.Attr("style"); !st.ok || a != st.attr {
+		st.attr, st.ds, st.ok = a, decls(a), true
+	}
+	return st.ds
+}
 
 func (st *inlineStyle) write(ds []decl) {
 	var parts []string
@@ -1468,7 +1510,7 @@ func (st *inlineStyle) get(prop string) string {
 }
 
 func (st *inlineStyle) set(prop, value, prio string) {
-	ds := st.decls()
+	ds := slices.Clone(st.decls())
 	value = strings.TrimSpace(value)
 	for i, d := range ds {
 		if d.prop == prop {
@@ -1518,6 +1560,27 @@ func (st *inlineStyle) Get(k string) sobek.Value {
 		return vm.ToValue(st.n.Attr("style"))
 	case "length":
 		return vm.ToValue(len(st.decls()))
+	case "getPropertyValue", "getPropertyPriority", "setProperty", "removeProperty", "item", "toString":
+		f := st.fns[k]
+		if f == nil {
+			if st.fns == nil {
+				st.fns = map[string]sobek.Value{}
+			}
+			f = st.method(k)
+			st.fns[k] = f
+		}
+		return f
+	}
+	if k == "" || unicode.IsDigit(rune(k[0])) {
+		return nil
+	}
+	return vm.ToValue(st.get(propName(k)))
+}
+
+// method makes the style's method k.
+func (st *inlineStyle) method(k string) sobek.Value {
+	vm := st.e.vm
+	switch k {
 	case "getPropertyValue":
 		return vm.ToValue(func(p string) string { return st.get(cssName(p)) })
 	case "getPropertyPriority":
@@ -1556,13 +1619,8 @@ func (st *inlineStyle) Get(k string) sobek.Value {
 			}
 			return ds[i].prop
 		})
-	case "toString":
-		return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" })
 	}
-	if k == "" || unicode.IsDigit(rune(k[0])) {
-		return nil
-	}
-	return vm.ToValue(st.get(propName(k)))
+	return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" }) // toString
 }
 
 func (st *inlineStyle) Set(k string, v sobek.Value) bool {

@@ -19,3 +19,15 @@ out.join(" ")`
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// classList, style and dataset are each the same object every time
+// ([SameObject]), and follow the element.
+func TestScriptSameObjects(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><div id=d class=a data-x=1 style="color: red"></div>`), "https://e.com/")
+	js := `var d = document.getElementById("d"), c = d.classList, s = d.style, ds = d.dataset;
+d.className = "b c"; d.setAttribute("style", "width: 5px"); d.dataset.y = "2";
+[c === d.classList, s === d.style, ds === d.dataset, c.length, c.contains("b"), s.width, s.color === "", ds.x, d.getAttribute("data-y")].join()`
+	if got, want := eval(t, z, js), "true,true,true,2,true,5px,true,1,2"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

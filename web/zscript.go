@@ -178,11 +178,12 @@ type scriptEnv struct {
 	attrAt                [2]uint64       // the Shape and onGen they're for
 	onGen                 uint64          // counts on<type> attributes set by scripts
 	selCache              map[string][]*css.Complex
-	queries               map[queryKey][]*dom.Node // answers kept (queried)
-	queryDoc              *dom.Document            // the document they're for…
-	queryAt               uint64                   // …at its Version then
-	clicking              map[*dom.Node]bool       // click() running (no loops)
-	edited                map[*dom.Node]bool       // text fields typed in since focused (change on blur)
+	sameObjs              map[sameKey]*sobek.Object // same's
+	queries               map[queryKey][]*dom.Node  // answers kept (queried)
+	queryDoc              *dom.Document             // the document they're for…
+	queryAt               uint64                    // …at its Version then
+	clicking              map[*dom.Node]bool        // click() running (no loops)
+	edited                map[*dom.Node]bool        // text fields typed in since focused (change on blur)
 	mods                  *modLoader
 	ce                    *ceRegistry
 	unhandled             map[*sobek.Promise]bool // rejected, with nothing to catch it yet
