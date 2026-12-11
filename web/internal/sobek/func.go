@@ -170,6 +170,10 @@ type nativeFuncObject struct {
 	// math1 (zeropoint): f, for a number, if it's one of Math's that is
 	// only a function of it (Math.sqrt's math.Sqrt), for numExprs.
 	math1 func(float64) float64
+	// get1 (zeropoint): f, as a getter of this, if it's one that can't
+	// do anything (a typed array's length), for numExprs; nil: it can't
+	// say (the getter's to be called).
+	get1 func(this *Object) Value
 
 	// callApply: it's Function.prototype.call or apply, done without a
 	// run of the interpreter of its own when the interpreter calls it

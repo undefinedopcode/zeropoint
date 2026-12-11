@@ -33,6 +33,15 @@ func (p *Program) fuse() {
 					code[i] = incStack{v: int(a), d: -1}
 				}
 			}
+		case loadStackLex:
+			if a > 0 && i+2 < len(code) && code[i+2] == storeStackLexP(a) {
+				switch code[i+1].(type) {
+				case _inc:
+					code[i] = incStack{v: int(a), d: 1, lex: true}
+				case _dec:
+					code[i] = incStack{v: int(a), d: -1, lex: true}
+				}
+			}
 		case _op_lt, _op_lte, _op_gt, _op_gte:
 			if j, ok := code[i+1].(jneP); ok {
 				code[i] = cmpJump{op: cmpOpOf(a), cmp: a, off: int(j)}
@@ -159,13 +168,22 @@ func numOp(op int, l, r Value) Value {
 
 // incStack is loadStack(v), _inc (d 1) or _dec (-1), storeStackP(v): a
 // variable on the stack plus d.
-type incStack struct{ v, d int }
+type incStack struct {
+	v, d int
+	lex  bool // (loadStackLex and storeStackLexP: a let's)
+}
 
 func (s incStack) exec(vm *vm) {
 	p := &vm.stack[vm.sb+vm.args+s.v]
 	if n, ok := (*p).(valueInt); ok {
 		*p = intToValue(int64(n) + int64(s.d))
 		vm.pc += 3
+		return
+	}
+	if s.lex {
+		// (Its load, and the instructions after it: it throws before
+		// the let's set, and a catch here goes on from there.)
+		loadStackLex(s.v).exec(vm)
 		return
 	}
 	loadStack(s.v).exec(vm)

@@ -1976,7 +1976,7 @@ func createTypedArrayProtoTemplate() *objectTemplate {
 		return &valueProperty{
 			accessor:     true,
 			configurable: true,
-			getterFunc:   r.newNativeFunc(r.typedArrayProto_getLength, "get length", 0),
+			getterFunc:   r.pureGetter(r.newNativeFunc(r.typedArrayProto_getLength, "get length", 0), typedArrayLength),
 		}
 	})
 	t.putStr("map", func(r *Runtime) Value { return r.methodProp(r.typedArrayProto_map, "map", 1) })
@@ -2330,4 +2330,16 @@ func fromHexInto(s String, maxLength int, dst []byte) (written int, err error) {
 		s = s.Substring(0, maxLength*2)
 	}
 	return stdhex.Decode(dst, []byte(s.String()))
+}
+
+// typedArrayLength is typedArrayProto_getLength's, for a typed array (or
+// nil).
+func typedArrayLength(o *Object) Value {
+	if ta, ok := o.self.(*typedArrayObject); ok {
+		if ta.viewedArrayBuf.data == nil {
+			return _positiveZero
+		}
+		return intToValue(int64(ta.length))
+	}
+	return nil
 }

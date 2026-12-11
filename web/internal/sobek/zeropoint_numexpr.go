@@ -241,32 +241,69 @@ func stashAt(vm *vm, g uint32) Value {
 	return s.values[g&0x00FFFFFF]
 }
 
-// peekField is o's own data property p, by p's inline cache, if it has
-// one there for o's shape (or nil, false: it'd take a lookup, or a getter).
+// peekField is v's property p, if its inline cache says where it is
+// for v's shape (or its own shape does) and it's a value (or a getter
+// that can't do anything: a typed array's length), or an array's
+// length; or nil, false.
 func peekField(r *Runtime, p *namedProp, v Value) (Value, bool) {
 	o, ok := v.(*Object)
 	if !ok || !p.cacheable {
 		return nil, false
 	}
+	if p.name == "length" {
+		if a, ok := o.self.(*arrayObject); ok {
+			return intToValue(int64(a.length)), true
+		}
+	}
 	b, recv := icSelf(o.self, p.name)
 	if b == nil || b.values.dict != nil {
 		return nil, false
 	}
-	var i int
-	if e := p.c.find(b.values.shape, recv, b.prototype); e != nil && e.kind == icOwn {
-		i = int(e.idx)
-	} else if s := b.values.shape; s != nil {
+	e := p.c.find(b.values.shape, recv, b.prototype)
+	if e == nil {
 		// (Not one the cache has: an object of another shape, or the
-		// getProp's never been done, only this. Found in the shape, which
-		// is as harmless, and the cache told, for next time.)
-		if i = s.find(p.name); i < 0 {
-			return nil, false
-		}
+		// getProp's never been done, only this. Its own found in the
+		// shape, which is as harmless; and the cache told, for next
+		// time.)
 		p.c.fillGet(r, o, p.name)
-	} else {
+		if s := b.values.shape; s != nil {
+			if i := s.find(p.name); i >= 0 {
+				return propOf(b.values.vals[i], o)
+			}
+		}
 		return nil, false
 	}
-	return dataOf(b.values.vals[i])
+	switch e.kind {
+	case icOwn:
+		return propOf(b.values.vals[e.idx], o)
+	case icProto:
+		if b.prototype != e.proto || r.protoEpoch != e.epoch {
+			return nil, false
+		}
+		if e.holder == nil {
+			return _undefined, true // (nowhere)
+		}
+		if hb := e.hb; hb != nil && hb.values.shape == e.hshape && hb.values.dict == nil {
+			return propOf(hb.values.vals[e.hidx], o)
+		}
+	}
+	return nil, false
+}
+
+// propOf is a property's value, for this: a data property's, or a getter's
+// that can't do anything.
+func propOf(v Value, this *Object) (Value, bool) {
+	if x, ok := v.(*valueProperty); ok && x.accessor {
+		if g := x.getterFunc; g != nil {
+			if nf, ok := g.self.(*nativeFuncObject); ok && nf.get1 != nil {
+				if v := nf.get1(this); v != nil {
+					return v, true
+				}
+			}
+		}
+		return nil, false
+	}
+	return dataOf(v)
 }
 
 // dataOf is a property's value, if it's a data property's (not a getter's).

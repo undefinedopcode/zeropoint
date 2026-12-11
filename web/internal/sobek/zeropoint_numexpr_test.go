@@ -150,6 +150,26 @@ function mm(n) { for (var i = 0; i < 2; i++) for (var j = 0; j < 2; j++) { ct[i 
 mm(2); mm(2);
 fs.push(Array.from(ct).join(","), cb.join(","));
 got.push(fs.join(" "));
+// Lengths, prototypes' fields, and let loops.
+var ls = [];
+function lens(a) { var s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 1; return s + a.length * 1 }
+var t8 = new Uint8Array([1, 2, 3]), t8b = new Uint8Array([4, 5]);
+ls.push(lens([1, 2, 3]), lens(t8));
+var TA = Object.getPrototypeOf(Uint8Array.prototype), lenDesc = Object.getOwnPropertyDescriptor(TA, "length");
+Object.defineProperty(TA, "length", {get() { n++; return 1 }, configurable: true});
+ls.push(lens(t8), n);
+Object.defineProperty(TA, "length", lenDesc);
+Object.defineProperty(t8b, "length", {value: 1});
+ls.push(lens(t8b), lens(t8));
+function P() {} P.prototype.k = 10; Object.defineProperty(P.prototype, "g", {get() { n++; return 3 }});
+function pf(o) { var r = o.k * 2 + 1; if (o.missing) r = 0; return r + o.g * 1 }
+var po = new P();
+ls.push(pf(po), pf(po), n);
+P.prototype.k = 20;
+ls.push(pf(po));
+function tdz() { var r = []; for (let i = 0; i < 3; i++) r.push(i); try { q++; } catch (e) { r.push(e.name) } let q = 1; for (let j = 5; j > 3; j--) r.push(j); return r.join("") }
+ls.push(tdz());
+got.push(ls.join(" "));
 var result = out.length ? out.slice(0, 10).join(" ") : got.join(" ");
 let gl = 1;
 result`)
@@ -161,7 +181,8 @@ result`)
 		"2.6 400 2 [2.6,400,400,null,null,2,2] 2.6 400 2 [2.6,400,400,null,null,2,2] 1 2  [1,2,3] 2.6 400 2 [] "+
 		"2.6 9 2 [2.6,9,9,null,null,2,2] 2.5999999046325684 400  [2.5999999046325684,400,400] 2 144  [2,144,144] "+
 		"TypeError TypeError 2.6/400 735 5 -15 5 6 5 1 7 7 ReferenceError ReferenceError "+
-		"set 8 -3 5 TypeError at updStrict (<eval>:134:58(16)) 4,10,2,12 1,0,1,0"; got != want {
+		"set 8 -3 5 TypeError at updStrict (<eval>:134:58(16)) 4,10,2,12 1,0,1,0 "+
+		"9 9 2 9 5 9 24 24 11 44 012ReferenceError54"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	// They're made.

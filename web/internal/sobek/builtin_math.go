@@ -552,3 +552,9 @@ func (r *Runtime) mathProp(f func(FunctionCall) Value, name unistring.String, m 
 }
 
 func fround(f float64) float64 { return float64(float32(f)) }
+
+// pureGetter marks f, a getter, as g too, for numExprs (zeropoint).
+func (r *Runtime) pureGetter(f *Object, g func(*Object) Value) *Object {
+	f.self.(*nativeFuncObject).get1 = g
+	return f
+}
