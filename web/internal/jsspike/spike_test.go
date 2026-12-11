@@ -110,7 +110,7 @@ func TestSpikeVsFork(t *testing.T) {
 	if _, err := r.RunString(string(src)); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Printf("%-22s %9s %9s %6s %10s %10s\n", "kernel", "fork ms", "spike ms", "ratio", "fork alloc", "spike alloc")
+	fmt.Printf("%-22s %9s %9s %6s %10s %10s %9s %9s\n", "kernel", "fork ms", "spike ms", "ratio", "fork alloc", "spike alloc", "fork MB", "spike MB")
 	var lf, ls float64
 	var n int
 	for _, name := range names {
@@ -138,7 +138,7 @@ func TestSpikeVsFork(t *testing.T) {
 		}
 		ffn, _ := sobek.AssertFunction(fv)
 		var forkRes float64
-		forkT, forkA := measure(runs, func() {
+		forkT, forkA, forkB := measureB(runs, func() {
 			x, err := ffn(sobek.Undefined(), r.ToValue(arg))
 			if err != nil {
 				t.Fatal(err)
@@ -159,7 +159,7 @@ func TestSpikeVsFork(t *testing.T) {
 		}
 		var spikeRes float64
 		var spikeErr error
-		spikeT, spikeA := measure(runs, func() {
+		spikeT, spikeA, spikeB := measureB(runs, func() {
 			x, err := srt.CallErr(sv.Object(), Undefined, Int(int32(arg)))
 			if err != nil {
 				spikeErr = err
@@ -173,7 +173,7 @@ func TestSpikeVsFork(t *testing.T) {
 		if spikeRes != forkRes {
 			t.Errorf("%s: spike %v, fork %v", name, spikeRes, forkRes)
 		}
-		fmt.Printf("%-22s %9.2f %9.2f %5.2fx %10.0f %10.0f\n", name, forkT, spikeT, forkT/spikeT, forkA, spikeA)
+		fmt.Printf("%-22s %9.2f %9.2f %5.2fx %10.0f %10.0f %9.1f %9.1f\n", name, forkT, spikeT, forkT/spikeT, forkA, spikeA, forkB/1e6, spikeB/1e6)
 		lf += math.Log(forkT)
 		ls += math.Log(spikeT)
 		n++
@@ -185,11 +185,17 @@ func TestSpikeVsFork(t *testing.T) {
 
 // measure is fn's best time (ms) of runs, and its allocations per run.
 func measure(runs int, fn func()) (float64, float64) {
+	t, a, _ := measureB(runs, fn)
+	return t, a
+}
+
+// measureB is measure, and the bytes allocated per run.
+func measureB(runs int, fn func()) (float64, float64, float64) {
 	fn() // (warm)
 	var best time.Duration
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	m0 := ms.Mallocs
+	m0, b0 := ms.Mallocs, ms.TotalAlloc
 	for i := 0; i < runs; i++ {
 		st := time.Now()
 		fn()
@@ -198,7 +204,7 @@ func measure(runs int, fn func()) (float64, float64) {
 		}
 	}
 	runtime.ReadMemStats(&ms)
-	return float64(best.Microseconds()) / 1000, float64(ms.Mallocs-m0) / float64(runs)
+	return float64(best.Microseconds()) / 1000, float64(ms.Mallocs-m0) / float64(runs), float64(ms.TotalAlloc-b0) / float64(runs)
 }
 
 // extraKernels are kernels of this test's own, in the page's form.
