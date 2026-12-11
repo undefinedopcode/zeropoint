@@ -20,8 +20,29 @@ function fast(x, y, o) {
 	return [t, u, w, x + y * x - y, (x - y) / (y + x), x % y + -x, (x << y) ^ (x >>> 3) | ~y, (x & y) + (x | 1) * (y >> 2),
 		o.a * o.b + o.a, -o.a % (o.b - 1), +x * 2 + 0.5, x * y * y * x / 3, (x ^ y) >>> 0];
 }
+// Conditions (fused, as an if's) and the same as values (not).
+function conds(x, y) {
+	var r = 0;
+	if (x < y) r |= 1;
+	if (x <= y) r |= 2;
+	if (x > y + 0) r |= 4;
+	if (x * 1 >= y) r |= 8;
+	if (x == y) r |= 16;
+	if (x != y) r |= 32;
+	if (x === y) r |= 64;
+	if (x !== y) r |= 128;
+	return r;
+}
+function condVals(x, y) {
+	var c = [x < y, x <= y, x > y + 0, x * 1 >= y, x == y, x != y, x === y, x !== y], r = 0;
+	for (var k = 0; k < c.length; k++) if (c[k] === true) r |= 1 << k;
+	return r;
+}
 var out = [];
 for (var x of vals) for (var y of vals) {
+	if (conds(x, y) !== condVals(x, y)) out.push("cond " + x + "," + y + ": " + conds(x, y) + "/" + condVals(x, y));
+	var X0 = {valueOf() { return x }};
+	if ((conds(X0, y) & 15) !== (condVals(x, y) & 15)) out.push("cond valueOf " + x + "," + y);
 	var f = fast(x, y, {a: x, b: y});
 	// The same with operands that aren't numbers (each a valueOf): the
 	// instructions one by one.

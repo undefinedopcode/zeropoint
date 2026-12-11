@@ -329,7 +329,7 @@ func numArith(k uint8) bool { return k >= nAdd }
 
 // numExprAt is the longest number expression starting at code[i], or
 // nil.
-func numExprAt(code []instruction, i int) *numExpr {
+func numExprAt(code []instruction, i int) (instruction, int) {
 	var nodes []numNode
 	var leaves []numLeaf
 	var stack []int
@@ -375,6 +375,17 @@ func numExprAt(code []instruction, i int) *numExpr {
 			break
 		}
 		ins := code[j]
+		// A comparison, and its jump: a condition.
+		if len(stack) == 2 && !top && j+1 < len(code) {
+			if jn, ok := code[j+1].(jneP); ok {
+				if op, ok := numCmpOp(ins); ok {
+					c := &numCond{first: code[i], op: op,
+						l: compileNum(nodes, leaves, stack[0]), r: compileNum(nodes, leaves, stack[1]),
+						t: j + 2 - i, f: j + 1 - i + int(jn)}
+					return c, j + 2 - i
+				}
+			}
+		}
 		if numLoad(ins) {
 			leaves = append(leaves, numLeaf{load: ins})
 			add(numNode{k: nLeaf, leaf: int32(len(leaves) - 1)})
@@ -417,7 +428,10 @@ func numExprAt(code []instruction, i int) *numExpr {
 		}
 		break
 	}
-	return best
+	if best == nil {
+		return nil, 0
+	}
+	return best, best.skip
 }
 
 // emitNumExpr compiles the expression at root (a number).
@@ -711,11 +725,85 @@ func binConstFn(k uint8, l numFn, c float64) numFn {
 // fuseNumExprs puts number expressions in code.
 func fuseNumExprs(code []instruction) {
 	for i := 0; i < len(code); {
-		if x := numExprAt(code, i); x != nil {
+		if x, n := numExprAt(code, i); x != nil {
 			code[i] = x
-			i += x.skip
+			i += n
 			continue
 		}
 		i++
+	}
+}
+
+// numCond is a comparison of two number expressions and the jump after
+// it (jneP): on (t) if it's true, else to the jump's (f).
+type numCond struct {
+	first  instruction
+	l, r   numFn
+	op     uint8
+	t, f   int
+	misses atomic.Int32
+	off    atomic.Bool
+}
+
+const (
+	cLt = iota
+	cLte
+	cGt
+	cGte
+	cEq
+	cNe
+)
+
+func numCmpOp(ins instruction) (uint8, bool) {
+	switch ins.(type) {
+	case _op_lt:
+		return cLt, true
+	case _op_lte:
+		return cLte, true
+	case _op_gt:
+		return cGt, true
+	case _op_gte:
+		return cGte, true
+	case _op_eq, _op_strict_eq:
+		return cEq, true
+	case _op_neq, _op_strict_neq:
+		return cNe, true
+	}
+	return 0, false
+}
+
+func (c *numCond) exec(vm *vm) {
+	if c.off.Load() {
+		c.first.exec(vm)
+		return
+	}
+	a, ok := c.l(vm)
+	b, ok2 := c.r(vm)
+	if !ok || !ok2 {
+		if c.misses.Add(1) > numExprMaxMisses {
+			c.off.Store(true)
+		}
+		c.first.exec(vm)
+		return
+	}
+	var t bool // (NaN: false, but for !=)
+	switch c.op {
+	case cLt:
+		t = a < b
+	case cLte:
+		t = a <= b
+	case cGt:
+		t = a > b
+	case cGte:
+		t = a >= b
+	case cEq:
+		t = a == b
+	default:
+		t = a != b
+	}
+	if t {
+		vm.pc += c.t
+	} else {
+		vm.pc += c.f
 	}
 }
