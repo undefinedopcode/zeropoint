@@ -17,52 +17,52 @@ type instr struct {
 // constant (-1-k: consts[k]).
 
 const (
-	opMov    = iota // a = b
-	opAdd           // a = b + c
-	opSub           // a = b - c
-	opMul           // a = b * c
-	opDiv           // a = b / c
-	opMod           // a = b % c
-	opAnd           // a = b & c
-	opOr            // a = b | c
-	opXor           // a = b ^ c
-	opShl           // a = b << c
-	opSar           // a = b >> c
-	opShr           // a = b >>> c
-	opLt            // a = b < c
-	opLe            // a = b <= c
-	opGt            // a = b > c
-	opGe            // a = b >= c
-	opSeq           // a = b === c
-	opSne           // a = b !== c
-	opNot           // a = !b
-	opNeg           // a = -b
-	opBnot          // a = ~b
-	opJmp           // pc = a
-	opLoop          // pc = a (a loop's back edge: the interrupt's looked at)
-	opJf            // if !b: pc = a
-	opJt            // if b: pc = a
-	opJnlt          // if !(b < c): pc = a
-	opJnle          // if !(b <= c): pc = a
-	opJngt          // if !(b > c): pc = a
-	opJnge          // if !(b >= c): pc = a
-	opJnseq         // if !(b === c): pc = a
-	opJnsne         // if !(b !== c): pc = a
-	opGetCtx        // a = the context d up's slot c
-	opSetCtx        // the context d up's slot c = b
-	opGetG          // a = global names[c]
-	opSetG          // global names[c] = b
-	opGetP          // a = b.names[c] (ics[d])
-	opSetP          // b.names[c] = a (ics[d])
-	opGetE          // a = b[c]
-	opSetE          // b[c] = a
-	opCall          // a = b(this: c-1, args c..c+d)
-	opNew           // a = new b(args c..c+d)
-	opRet           // return b
-	opClosure       // a = a closure of inner[b]
-	opObjLit        // a = {objSites[b]: c..}
-	opArrLit        // a = [c..c+d]
-	opThis          // a = this
+	opMov     = iota // a = b
+	opAdd            // a = b + c
+	opSub            // a = b - c
+	opMul            // a = b * c
+	opDiv            // a = b / c
+	opMod            // a = b % c
+	opAnd            // a = b & c
+	opOr             // a = b | c
+	opXor            // a = b ^ c
+	opShl            // a = b << c
+	opSar            // a = b >> c
+	opShr            // a = b >>> c
+	opLt             // a = b < c
+	opLe             // a = b <= c
+	opGt             // a = b > c
+	opGe             // a = b >= c
+	opSeq            // a = b === c
+	opSne            // a = b !== c
+	opNot            // a = !b
+	opNeg            // a = -b
+	opBnot           // a = ~b
+	opJmp            // pc = a
+	opLoop           // pc = a (a loop's back edge: the interrupt's looked at)
+	opJf             // if !b: pc = a
+	opJt             // if b: pc = a
+	opJnlt           // if !(b < c): pc = a
+	opJnle           // if !(b <= c): pc = a
+	opJngt           // if !(b > c): pc = a
+	opJnge           // if !(b >= c): pc = a
+	opJnseq          // if !(b === c): pc = a
+	opJnsne          // if !(b !== c): pc = a
+	opGetCtx         // a = the context d up's slot c
+	opSetCtx         // the context d up's slot c = b
+	opGetG           // a = global names[c]
+	opSetG           // global names[c] = b
+	opGetP           // a = b.names[c] (ics[d])
+	opSetP           // b.names[c] = a (ics[d])
+	opGetE           // a = b[c]
+	opSetE           // b[c] = a
+	opCall           // a = b(this: c-1, args c..c+d)
+	opNew            // a = new b(args c..c+d)
+	opRet            // return b
+	opClosure        // a = a closure of inner[b]
+	opObjLit         // a = {objSites[b]: c..}
+	opArrLit         // a = [c..c+d]
+	opThis           // a = this
 )
 
 // Func is a compiled function.
