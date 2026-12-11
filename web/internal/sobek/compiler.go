@@ -81,9 +81,9 @@ type compiler struct {
 	// fusable are the programs compiled, to fuse once they're done
 	// (zeropoint: their bindings' instructions can change till then).
 	fusable []*Program
-	p     *Program
-	scope *scope
-	block *block
+	p       *Program
+	scope   *scope
+	block   *block
 
 	hostResolveImportedModule HostResolveImportedModuleFunc
 	module                    *SourceTextModuleRecord
