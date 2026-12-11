@@ -87,6 +87,7 @@ void cp_window_start_move(cp_window *w);
 void cp_window_set_maximized(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
+void cp_window_activate(cp_window *w);
 // cp_window_start_drag drags files (n paths) or, with none, text out of
 // the window, from the last press; it reports whether it started.
 int cp_window_start_drag(cp_window *w, int n, const char **paths, const char *text);
@@ -140,6 +141,12 @@ typedef struct {
 	float icon_rgba[4];        // the icon's colour (alpha 0: the text's)
 } cp_menu_item;
 void cp_window_set_menu(cp_window *w, cp_menu_item *items, int n);
+
+// Status items (by the app's number for each).
+void cp_status_text(int sid, const char *text, const char *tip);
+void cp_status_icon(int sid, const unsigned char *mask, int n);
+void cp_status_menu(int sid, cp_menu_item *items, int n, int activatable);
+void cp_status_remove(int sid);
 // A pop-up menu of n items (as a menu bar's menu's), shown once the call
 // has returned (the app draws meanwhile, from cpLive): at x, y in the
 // view, or below the rectangle x, y, aw, ah (below), or over it with the

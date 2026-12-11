@@ -79,6 +79,10 @@ var (
 	busErr  error
 )
 
+// Session is the session bus, connected once, shared by the menu bars
+// (and status items, whose menus they export).
+func Session() (*dbus.Conn, error) { return session() }
+
 // session is the session bus, connected once, shared by the menu bars.
 func session() (*dbus.Conn, error) {
 	busOnce.Do(func() {

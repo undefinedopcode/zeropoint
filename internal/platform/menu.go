@@ -188,3 +188,25 @@ func KeyEquivalent(chord string) (key string, mods uint32) {
 	}
 	return string(r), mods
 }
+
+// StatusItems is a display that shows apps' status items itself (macOS's
+// menu bar), rather than have them exported to the desktop's tray.
+// Its calls come from the event loop's goroutine; Chosen and Activated
+// are called on goroutines of their own.
+type StatusItems interface {
+	SetStatusItem(id int, s StatusItem)
+	RemoveStatusItem(id int)
+}
+
+// StatusItem is a status item as a display shows it: Text beside an
+// icon (an alpha mask IconSize pixels square, for 18 points, drawn as
+// the menu bar's text is), its tooltip, and its menu. A click opens the
+// menu, or (with none) calls Activated.
+type StatusItem struct {
+	Text, Tooltip string
+	Icon          []byte
+	IconSize      int
+	Menu          []MenuItem
+	Chosen        func(id string)
+	Activated     func()
+}

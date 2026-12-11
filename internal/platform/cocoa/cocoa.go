@@ -441,8 +441,9 @@ func (w *Window) StartDragOut(o platform.DragOut) bool {
 	return C.cp_window_start_drag(w.w, C.int(n), paths, text) != 0
 }
 
-// ActivateToken: launchers on macOS activate the app themselves.
-func (w *Window) ActivateToken(token string) {}
+// ActivateToken brings the app and the window forward (macOS needs no
+// token: its launchers activate the app themselves).
+func (w *Window) ActivateToken(token string) { C.cp_window_activate(w.w) }
 
 // RequestDecorations: zeropoint's title bar (DecorationClient), drawn in
 // the window under the system's border and shadow, or the system's.

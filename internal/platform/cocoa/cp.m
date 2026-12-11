@@ -782,7 +782,10 @@ static NSEventModifierFlags ns_mods(uint32_t m) {
 
 // mask_image is an alpha mask (n pixels square) as a 16-point image: in
 // rgba, or (with alpha 0) a template the menu tints as its text.
-static NSImage *mask_image(const unsigned char *a, int n, const float *rgba) {
+static NSImage *mask_image_pt(const unsigned char *a, int n, const float *rgba, double pt);
+static NSImage *mask_image(const unsigned char *a, int n, const float *rgba) { return mask_image_pt(a, n, rgba, 16); }
+
+static NSImage *mask_image_pt(const unsigned char *a, int n, const float *rgba, double pt) {
 	NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
 	                                                                 pixelsWide:n
 	                                                                 pixelsHigh:n
@@ -800,8 +803,8 @@ static NSImage *mask_image(const unsigned char *a, int n, const float *rgba) {
 		for (int c = 0; c < 3; c++) p[i * 4 + c] = tmpl ? 0 : (unsigned char)(rgba[c] * al + 0.5f);
 		p[i * 4 + 3] = (unsigned char)(al + 0.5f);
 	}
-	rep.size = NSMakeSize(16, 16);
-	NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(16, 16)] autorelease];
+	rep.size = NSMakeSize(pt, pt);
+	NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(pt, pt)] autorelease];
 	[img addRepresentation:rep];
 	img.template = tmpl;
 	return img;
@@ -853,7 +856,7 @@ static void add_items(NSMenu *m, cp_window *w, cp_menu_item *items, int *i, int 
 			mi.target = menu_target;
 			mi.action = @selector(chosen:);
 			mi.tag = it->tag;
-			mi.representedObject = @((unsigned long long)w->id);
+			mi.representedObject = @((unsigned long long)(w ? w->id : 0));
 			if (it->key[0]) {
 				mi.keyEquivalent = [NSString stringWithUTF8String:it->key];
 				mi.keyEquivalentModifierMask = ns_mods(it->mods);
@@ -1250,6 +1253,14 @@ void cp_window_minimize(cp_window *w) { [w->win miniaturize:nil]; }
 
 void cp_window_request_attention(cp_window *w) { [NSApp requestUserAttention:NSInformationalRequest]; }
 
+void cp_window_activate(cp_window *w) {
+	// (macOS 14's activate is cooperative: from a status item's menu,
+	// another app's frontmost and doesn't yield, so it does nothing.)
+	[NSApp activateIgnoringOtherApps:YES];
+	if (w->win.miniaturized) [w->win deminiaturize:nil];
+	[w->win makeKeyAndOrderFront:nil];
+}
+
 void cp_window_set_cursor(cp_window *w, int cursor) {
 	NSCursor *c = cursor_of(cursor);
 	if (c == w->cursor) return;
@@ -1555,4 +1566,100 @@ void cp_window_set_toolbar(cp_window *w, int on) {
 void cp_window_place_controls(cp_window *w, int x, int y, int show) {
 	w->ctl_x = x; w->ctl_y = y; w->ctl_show = show; w->ctl_set = 1;
 	@autoreleasepool { place_controls(w); }
+}
+
+// ------------------------------------------------------- status items --
+
+// An app's items in the menu bar's right side: text beside an icon, a
+// tooltip, and a menu (or, with none, a click is an activation).
+extern void cpStatusChosen(int sid, int tag);
+extern void cpStatusActivated(int sid);
+
+@interface CPStatusTarget : NSObject
+@end
+@implementation CPStatusTarget
+- (void)chosen:(NSMenuItem *)it {
+	cpStatusChosen([it.representedObject intValue], (int)it.tag);
+}
+- (void)clicked:(NSStatusBarButton *)b {
+	cpStatusActivated((int)b.tag);
+}
+@end
+static CPStatusTarget *status_target;
+static NSMutableDictionary<NSNumber *, NSStatusItem *> *status_items;
+
+static NSStatusItem *status_item(int sid) {
+	if (!status_target) status_target = [[CPStatusTarget alloc] init];
+	if (!status_items) status_items = [[NSMutableDictionary alloc] init];
+	NSStatusItem *si = status_items[@(sid)];
+	if (!si) {
+		si = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+		si.button.tag = sid;
+		si.button.imagePosition = NSImageLeft;
+		status_items[@(sid)] = si;
+	}
+	return si;
+}
+
+static void status_retarget(NSMenu *m, int sid) {
+	for (NSMenuItem *mi in m.itemArray) {
+		if (mi.submenu) {
+			status_retarget(mi.submenu, sid);
+		} else if (mi.action == @selector(chosen:)) {
+			mi.target = status_target;
+			mi.representedObject = @(sid);
+		}
+	}
+}
+
+void cp_status_text(int sid, const char *text, const char *tip) {
+	@autoreleasepool {
+		NSStatusItem *si = status_item(sid);
+		NSString *t = @(text);
+		// Digits of one width, so a timer's text doesn't jiggle.
+		NSFont *f = [NSFont monospacedDigitSystemFontOfSize:0 weight:NSFontWeightRegular];
+		si.button.attributedTitle = [[[NSAttributedString alloc] initWithString:t
+		                                                             attributes:@{NSFontAttributeName : f}] autorelease];
+		si.button.imagePosition = t.length ? NSImageLeft : NSImageOnly;
+		si.button.toolTip = tip[0] ? @(tip) : nil;
+	}
+}
+
+void cp_status_icon(int sid, const unsigned char *mask, int n) {
+	@autoreleasepool {
+		NSStatusItem *si = status_item(sid);
+		float tmpl[4] = {0, 0, 0, 0};
+		si.button.image = mask && n > 0 ? mask_image_pt(mask, n, tmpl, 18) : nil;
+	}
+}
+
+void cp_status_menu(int sid, cp_menu_item *items, int n, int activatable) {
+	@autoreleasepool {
+		if (!menu_target) menu_target = [[CPMenuTarget alloc] init];
+		NSStatusItem *si = status_item(sid);
+		if (n > 0) {
+			NSMenu *m = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+			m.autoenablesItems = NO;
+			int i = 0;
+			add_items(m, NULL, items, &i, n);
+			tidy(m);
+			status_retarget(m, sid);
+			si.menu = m;
+			si.button.target = nil;
+			si.button.action = NULL;
+		} else {
+			si.menu = nil;
+			si.button.target = activatable ? status_target : nil;
+			si.button.action = activatable ? @selector(clicked:) : NULL;
+		}
+	}
+}
+
+void cp_status_remove(int sid) {
+	@autoreleasepool {
+		NSStatusItem *si = status_items[@(sid)];
+		if (!si) return;
+		[NSStatusBar.systemStatusBar removeStatusItem:si];
+		[status_items removeObjectForKey:@(sid)];
+	}
 }
