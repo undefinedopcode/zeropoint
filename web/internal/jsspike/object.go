@@ -1,12 +1,15 @@
 package jsspike
 
-// Shape is an object's layout: its property names in slot order, and
-// its prototype (each prototype has its own root shape, so a shape
-// check also checks the prototype).
+import "unsafe"
+
+// Shape is an object's layout: its property names in slot order, which
+// of them are accessors, and its prototype (each prototype has its own
+// root shape, so a shape check also checks the prototype).
 type Shape struct {
 	proto  *Object
 	parent *Shape
 	keys   []string
+	acc    []bool         // (keys[i] is an accessor: its slot an *Accessor)
 	index  map[string]int // built once a shape has many keys
 	trans  map[string]*Shape
 	last   string // (one transition, before trans is needed)
@@ -28,17 +31,29 @@ func (s *Shape) lookup(k string) int {
 	return -1
 }
 
-func (s *Shape) with(k string) *Shape {
-	if s.lastTo != nil && s.last == k {
+func (s *Shape) with(k string) *Shape { return s.withKind(k, false) }
+
+func (s *Shape) withKind(k string, acc bool) *Shape {
+	tk := k
+	if acc {
+		tk = "\x01" + k
+	}
+	if s.lastTo != nil && s.last == tk {
 		return s.lastTo
 	}
-	if t := s.trans[k]; t != nil {
+	if t := s.trans[tk]; t != nil {
 		return t
 	}
-	keys := make([]string, len(s.keys)+1)
+	n := len(s.keys)
+	keys := make([]string, n+1)
 	copy(keys, s.keys)
-	keys[len(s.keys)] = k
+	keys[n] = k
 	t := &Shape{proto: s.proto, parent: s, keys: keys}
+	if acc || s.acc != nil {
+		t.acc = make([]bool, n+1)
+		copy(t.acc, s.acc)
+		t.acc[n] = acc
+	}
 	if len(keys) > 8 {
 		t.index = make(map[string]int, len(keys))
 		for i, k := range keys {
@@ -46,17 +61,35 @@ func (s *Shape) with(k string) *Shape {
 		}
 	}
 	if s.lastTo == nil {
-		s.last, s.lastTo = k, t
+		s.last, s.lastTo = tk, t
 	} else {
 		if s.trans == nil {
 			s.trans = map[string]*Shape{}
 		}
-		s.trans[k] = t
+		s.trans[tk] = t
 	}
 	return t
 }
 
-type nativeFn func(rt *Runtime, this Value, args []Value) Value
+func (s *Shape) isAcc(i int) bool { return s.acc != nil && s.acc[i] }
+
+// Accessor is an accessor property's getter and setter, in its slot.
+type Accessor struct {
+	kind     uint8
+	get, set *Object
+}
+
+func (a *Accessor) value() Value { return Value{ref: unsafe.Pointer(a)} }
+
+func accessorOf(v Value) *Accessor { return (*Accessor)(v.ref) }
+
+// Throw is a JS exception on its way up: what natives and Call return
+// instead of panicking.
+type Throw struct {
+	Value Value
+}
+
+type nativeFn func(rt *Runtime, this Value, args []Value) (Value, *Throw)
 
 // Object is every JS object: ordinary, array or function. The first
 // four slots are inline, so a small object is one allocation.
@@ -97,17 +130,34 @@ func (rt *Runtime) rootFor(p *Object) *Shape {
 	return p.root
 }
 
-// get is o's property k, the slow way (the inline caches' miss).
-func (rt *Runtime) get(o *Object, k string) Value {
+// find is where k is: the object holding it and its slot (nil if
+// nowhere on o's chain).
+func (rt *Runtime) find(o *Object, k string) (*Object, int) {
 	for p := o; p != nil; p = p.shape.proto {
 		if i := p.shape.lookup(k); i >= 0 {
-			return p.slots[i]
+			return p, i
 		}
 		if p.isFn && k == "prototype" && p.fn != nil {
-			return ObjectValue(rt.fnPrototype(p))
+			rt.fnPrototype(p)
+			return p, p.shape.lookup(k)
 		}
 	}
-	return Undefined
+	return nil, -1
+}
+
+// get is o's property k, the slow way (getters called).
+func (rt *Runtime) get(o *Object, k string) (Value, *Throw) {
+	p, i := rt.find(o, k)
+	if p == nil {
+		return Undefined, nil
+	}
+	if p.shape.isAcc(i) {
+		if g := accessorOf(p.slots[i]).get; g != nil {
+			return rt.Call(g, ObjectValue(o))
+		}
+		return Undefined, nil
+	}
+	return p.slots[i], nil
 }
 
 // fnPrototype makes f's prototype object, the first time it's asked
@@ -117,34 +167,40 @@ func (rt *Runtime) fnPrototype(f *Object) *Object {
 		return f.slots[i].Object()
 	}
 	p := rt.newObject(rt.objRoot)
-	rt.set(p, "constructor", ObjectValue(f))
-	rt.set(f, "prototype", ObjectValue(p))
+	rt.define(p, "constructor", ObjectValue(f))
+	rt.define(f, "prototype", ObjectValue(p))
 	return p
 }
 
-func (rt *Runtime) set(o *Object, k string, v Value) {
-	if i := o.shape.lookup(k); i >= 0 {
+// define sets o's own data property k, whatever its chain has.
+func (rt *Runtime) define(o *Object, k string, v Value) {
+	if i := o.shape.lookup(k); i >= 0 && !o.shape.isAcc(i) {
 		o.slots[i] = v
 		return
 	}
-	if o.isFn && k == "prototype" {
-		// (as if it had been there: made now, then set)
-		if o.shape.lookup(k) < 0 {
-			o.shape = o.shape.with(k)
-			o.addSlot(v)
-			rt.epoch++
-			return
-		}
-	}
 	o.shape = o.shape.with(k)
 	o.addSlot(v)
-	if o.proto {
+	if o.proto || o.isFn {
 		rt.epoch++
 	}
 }
 
+// set is o.k = v, the slow way (setters called).
+func (rt *Runtime) set(o *Object, k string, v Value) *Throw {
+	if p, i := rt.find(o, k); p != nil && p.shape.isAcc(i) {
+		if s := accessorOf(p.slots[i]).set; s != nil {
+			_, th := rt.Call(s, ObjectValue(o), v)
+			return th
+		}
+		return nil
+	}
+	rt.define(o, k, v)
+	return nil
+}
+
 // propIC is a property site's inline cache: up to four shapes. An entry
-// with a holder found the property on a prototype, valid while the
+// that relies on o's prototypes (a property found on one, an accessor
+// there, or one added that no setter there takes) is valid while the
 // epoch is unchanged.
 type propIC struct {
 	e [4]icEntry
@@ -155,7 +211,8 @@ type icEntry struct {
 	shape  *Shape
 	to     *Shape // (a set that adds the property: the shape after)
 	idx    int32
-	holder *Object
+	acc    bool    // (the slot's an accessor: call it)
+	holder *Object // (where the property is, if not on o)
 	epoch  uint32
 }
 

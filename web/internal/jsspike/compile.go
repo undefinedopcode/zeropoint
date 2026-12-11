@@ -17,52 +17,54 @@ type instr struct {
 // constant (-1-k: consts[k]).
 
 const (
-	opMov     = iota // a = b
-	opAdd            // a = b + c
-	opSub            // a = b - c
-	opMul            // a = b * c
-	opDiv            // a = b / c
-	opMod            // a = b % c
-	opAnd            // a = b & c
-	opOr             // a = b | c
-	opXor            // a = b ^ c
-	opShl            // a = b << c
-	opSar            // a = b >> c
-	opShr            // a = b >>> c
-	opLt             // a = b < c
-	opLe             // a = b <= c
-	opGt             // a = b > c
-	opGe             // a = b >= c
-	opSeq            // a = b === c
-	opSne            // a = b !== c
-	opNot            // a = !b
-	opNeg            // a = -b
-	opBnot           // a = ~b
-	opJmp            // pc = a
-	opLoop           // pc = a (a loop's back edge: the interrupt's looked at)
-	opJf             // if !b: pc = a
-	opJt             // if b: pc = a
-	opJnlt           // if !(b < c): pc = a
-	opJnle           // if !(b <= c): pc = a
-	opJngt           // if !(b > c): pc = a
-	opJnge           // if !(b >= c): pc = a
-	opJnseq          // if !(b === c): pc = a
-	opJnsne          // if !(b !== c): pc = a
-	opGetCtx         // a = the context d up's slot c
-	opSetCtx         // the context d up's slot c = b
-	opGetG           // a = global names[c]
-	opSetG           // global names[c] = b
-	opGetP           // a = b.names[c] (ics[d])
-	opSetP           // b.names[c] = a (ics[d])
-	opGetE           // a = b[c]
-	opSetE           // b[c] = a
-	opCall           // a = b(this: c-1, args c..c+d)
-	opNew            // a = new b(args c..c+d)
-	opRet            // return b
-	opClosure        // a = a closure of inner[b]
-	opObjLit         // a = {objSites[b]: c..}
-	opArrLit         // a = [c..c+d]
-	opThis           // a = this
+	opMov        = iota // a = b
+	opAdd               // a = b + c
+	opSub               // a = b - c
+	opMul               // a = b * c
+	opDiv               // a = b / c
+	opMod               // a = b % c
+	opAnd               // a = b & c
+	opOr                // a = b | c
+	opXor               // a = b ^ c
+	opShl               // a = b << c
+	opSar               // a = b >> c
+	opShr               // a = b >>> c
+	opLt                // a = b < c
+	opLe                // a = b <= c
+	opGt                // a = b > c
+	opGe                // a = b >= c
+	opSeq               // a = b === c
+	opSne               // a = b !== c
+	opNot               // a = !b
+	opNeg               // a = -b
+	opBnot              // a = ~b
+	opJmp               // pc = a
+	opLoop              // pc = a (a loop's back edge: the interrupt's looked at)
+	opJf                // if !b: pc = a
+	opJt                // if b: pc = a
+	opJnlt              // if !(b < c): pc = a
+	opJnle              // if !(b <= c): pc = a
+	opJngt              // if !(b > c): pc = a
+	opJnge              // if !(b >= c): pc = a
+	opJnseq             // if !(b === c): pc = a
+	opJnsne             // if !(b !== c): pc = a
+	opGetCtx            // a = the context d up's slot c
+	opSetCtx            // the context d up's slot c = b
+	opGetG              // a = global names[c]
+	opSetG              // global names[c] = b
+	opGetP              // a = b.names[c] (ics[d])
+	opSetP              // b.names[c] = a (ics[d])
+	opGetE              // a = b[c]
+	opSetE              // b[c] = a
+	opCall              // a = b(this: c-1, args c..c+d)
+	opNew               // a = new b(args c..c+d)
+	opRet               // return b
+	opClosure           // a = a closure of inner[b]
+	opObjLit            // a = {objSites[b]: c..}
+	opArrLit            // a = [c..c+d]
+	opThis              // a = this
+	opThrow             // throw b
+	opInstanceOf        // a = b instanceof c
 )
 
 // Func is a compiled function.
@@ -78,11 +80,20 @@ type Func struct {
 	ics       []propIC
 	objSites  []objSite
 	inner     []*Func
+	handlers  []handler
+}
+
+// handler is a try's: a throw from code[start:end] stores the
+// exception in reg and goes on at target. Innermost first.
+type handler struct {
+	start, end, target, reg int32
 }
 
 type objSite struct {
 	keys  []string
+	kinds []uint8 // (0 a value, 1 a getter, 2 a setter)
 	shape *Shape
+	slot  []int // each property's slot (a getter and a setter share one)
 }
 
 // ---- scope analysis
@@ -156,6 +167,18 @@ func hoist(s *scope, st ast.Statement) {
 		hoist(s, st.Body)
 	case *ast.DoWhileStatement:
 		hoist(s, st.Body)
+	case *ast.TryStatement:
+		hoist(s, st.Body)
+		if st.Catch != nil {
+			// (the catch's parameter, as the function's: enough here)
+			if id, ok := st.Catch.Parameter.(*ast.Identifier); ok {
+				s.declare(id.Name.String(), -1)
+			}
+			hoist(s, st.Catch.Body)
+		}
+		if st.Finally != nil {
+			hoist(s, st.Finally)
+		}
 	}
 }
 
@@ -242,6 +265,21 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		a.stmt(s, st.Body)
 	case *ast.ReturnStatement:
 		a.expr(s, st.Argument)
+	case *ast.ThrowStatement:
+		a.expr(s, st.Argument)
+	case *ast.TryStatement:
+		a.stmt(s, st.Body)
+		if st.Catch != nil {
+			if id, ok := st.Catch.Parameter.(*ast.Identifier); ok {
+				a.ref(s, id.Name.String())
+			} else if st.Catch.Parameter != nil {
+				panic(unsupported("catch pattern"))
+			}
+			a.stmt(s, st.Catch.Body)
+		}
+		if st.Finally != nil {
+			a.stmt(s, st.Finally)
+		}
 	case *ast.EmptyStatement, *ast.BranchStatement:
 	default:
 		panic(unsupported(fmt.Sprintf("%T", st)))
@@ -320,10 +358,12 @@ type fc struct {
 	consts map[any]int32
 	names  map[string]int32
 	loops  []*loopLabels
+	fin    int // how many try-finally bodies it's in
 }
 
 type loopLabels struct {
 	breaks, conts []int
+	fin           int
 }
 
 // Compile compiles src, a program whose last statement is an
@@ -552,6 +592,7 @@ var binOps = map[token.Token]uint8{
 	token.LESS: opLt, token.LESS_OR_EQUAL: opLe, token.GREATER: opGt, token.GREATER_OR_EQUAL: opGe,
 	token.STRICT_EQUAL: opSeq, token.STRICT_NOT_EQUAL: opSne,
 	token.EQUAL: opSeq, token.NOT_EQUAL: opSne, // (enough for the kernels)
+	token.INSTANCEOF: opInstanceOf,
 }
 
 var assignOps = map[token.Token]token.Token{
@@ -703,8 +744,16 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 			t := int32(c.temp())
 			switch p := p.(type) {
 			case *ast.PropertyKeyed:
-				if p.Computed || p.Kind != ast.PropertyKindValue {
+				if p.Computed {
 					panic(unsupported("object literal property"))
+				}
+				switch p.Kind {
+				case ast.PropertyKindValue, ast.PropertyKindMethod:
+					site.kinds = append(site.kinds, 0)
+				case ast.PropertyKindGet:
+					site.kinds = append(site.kinds, 1)
+				case ast.PropertyKindSet:
+					site.kinds = append(site.kinds, 2)
 				}
 				switch k := p.Key.(type) {
 				case *ast.StringLiteral:
@@ -717,10 +766,26 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 				c.expr(p.Value, t)
 			case *ast.PropertyShort:
 				site.keys = append(site.keys, p.Name.Name.String())
+				site.kinds = append(site.kinds, 0)
 				c.expr(&p.Name, t)
 			default:
 				panic(unsupported("object literal property"))
 			}
+		}
+		// Each property's slot: a key's first, a getter and setter of one
+		// key sharing theirs. (A value and an accessor of the same key
+		// isn't done here.)
+		seen := map[string]int{}
+		for i, k := range site.keys {
+			if j, ok := seen[k]; ok {
+				if site.kinds[i] == 0 || site.kinds[j] == 0 {
+					panic(unsupported("a key twice"))
+				}
+				site.slot = append(site.slot, site.slot[j])
+				continue
+			}
+			seen[k] = i
+			site.slot = append(site.slot, len(seen)-1)
 		}
 		c.f.objSites = append(c.f.objSites, site)
 		c.emit(opObjLit, need(), int32(len(c.f.objSites)-1), base, int32(len(site.keys)))
@@ -899,6 +964,9 @@ func (c *fc) stmt(st ast.Statement) {
 			c.stmt(x)
 		}
 	case *ast.ReturnStatement:
+		if c.fin > 0 {
+			panic(unsupported("return through a finally"))
+		}
 		if st.Argument == nil {
 			c.emit(opRet, 0, c.konst(Undefined), 0, 0)
 		} else {
@@ -929,7 +997,7 @@ func (c *fc) stmt(st ast.Statement) {
 		if st.Test != nil {
 			exit = c.condJump(st.Test)
 		}
-		ll := &loopLabels{}
+		ll := &loopLabels{fin: c.fin}
 		c.loops = append(c.loops, ll)
 		c.stmt(st.Body)
 		c.loops = c.loops[:len(c.loops)-1]
@@ -949,7 +1017,7 @@ func (c *fc) stmt(st ast.Statement) {
 	case *ast.WhileStatement:
 		top := c.here()
 		exit := c.condJump(st.Test)
-		ll := &loopLabels{}
+		ll := &loopLabels{fin: c.fin}
 		c.loops = append(c.loops, ll)
 		c.stmt(st.Body)
 		c.loops = c.loops[:len(c.loops)-1]
@@ -966,15 +1034,63 @@ func (c *fc) stmt(st ast.Statement) {
 			panic(unsupported("labelled break"))
 		}
 		ll := c.loops[len(c.loops)-1]
+		if ll.fin != c.fin {
+			panic(unsupported("break through a finally"))
+		}
 		j := c.emit(opJmp, 0, 0, 0, 0)
 		if st.Token == token.BREAK {
 			ll.breaks = append(ll.breaks, j)
 		} else {
 			ll.conts = append(ll.conts, j)
 		}
+	case *ast.ThrowStatement:
+		c.emit(opThrow, 0, c.operand(st.Argument), 0, 0)
+	case *ast.TryStatement:
+		c.try(st)
 	default:
 		panic(unsupported(fmt.Sprintf("%T", st)))
 	}
+}
+
+// try is
+//
+//	start: body
+//	       jmp normal
+//	catch: (a throw in body: exc in a register) catch body
+//	normal: finally; jmp done
+//	thrown: (a throw in body or catch) finally; throw exc
+//	done:
+//
+// with no handler or finally code where there's no catch or finally.
+// (A return, break or continue out through a finally isn't done here.)
+func (c *fc) try(st *ast.TryStatement) {
+	exc := int32(c.temp())
+	if st.Finally != nil {
+		c.fin++
+	}
+	start := c.here()
+	c.stmt(st.Body)
+	bodyEnd := c.here()
+	toNormal := c.emit(opJmp, 0, 0, 0, 0)
+	if st.Catch != nil {
+		c.f.handlers = append(c.f.handlers, handler{start: start, end: bodyEnd, target: c.here(), reg: exc})
+		if id, ok := st.Catch.Parameter.(*ast.Identifier); ok {
+			c.store(id.Name.String(), exc)
+		}
+		c.stmt(st.Catch.Body)
+	}
+	catchEnd := c.here()
+	c.patch(toNormal)
+	if st.Finally == nil {
+		return
+	}
+	c.fin--
+	c.stmt(st.Finally)
+	toDone := c.emit(opJmp, 0, 0, 0, 0)
+	c.f.handlers = append(c.f.handlers, handler{start: start, end: catchEnd, target: c.here(), reg: exc})
+	c.stmt(st.Finally)
+	c.emit(opThrow, 0, exc, 0, 0)
+	c.patch(toDone)
 }
 
 func (c *fc) bindings(list []*ast.Binding) {

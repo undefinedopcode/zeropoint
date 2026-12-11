@@ -27,6 +27,23 @@ func TestBasics(t *testing.T) {
 		{"(function () { var x = 2147483647; x = x + 1; return x; })()", 2147483648},
 		{"(function () { var c = 0; function inc() { c++; } inc(); inc(); return c; })()", 2},
 		{"(function () { var s = 0; for (var i = 0; i < 10; i++) { if (i === 5) break; if (i & 1) continue; s += i; } return s; })()", 6},
+		// Exceptions.
+		{"(function () { try { throw 3; } catch (e) { return e + 1; } })()", 4},
+		{"(function () { var s = 0; try { s += 1; } finally { s += 10; } return s; })()", 11},
+		{"(function () { var s = 0; try { try { throw 2; } finally { s += 10; } } catch (e) { s += e; } return s; })()", 12},
+		{"(function () { var s = 0; try { throw 1; } catch (e) { s += e; } finally { s += 10; } return s; })()", 11},
+		{"(function () { function f() { throw new Error('x'); } try { f(); } catch (e) { return e instanceof Error ? 1 : 2; } })()", 1},
+		{"(function () { function f(n) { if (n === 0) throw 7; return f(n - 1); } try { return f(50); } catch (e) { return e; } })()", 7},
+		{"(function () { try { var u; u.x = 1; } catch (e) { return e instanceof Error ? 5 : 6; } })()", 5},
+		{"(function () { function f() { return f(); } try { f(); } catch (e) { return 9; } })()", 9},
+		{"(function () { var s = 0; for (var i = 0; i < 5; i++) { try { if (i & 1) throw i; s += 1; } catch (e) { s += 100; } } return s; })()", 203},
+		// Accessors.
+		{"(function () { var o = { a: 2, get b() { return this.a * 10; } }; return o.b + o.b; })()", 40},
+		{"(function () { var o = { _v: 0, set v(x) { this._v = x + 1; }, get v() { return this._v; } }; o.v = 4; o.v = 5; return o.v; })()", 6},
+		{"(function () { var p = { get g() { return this.k; } }; var a = Object.create(p); a.k = 3; var b = Object.create(p); b.k = 4; var s = 0; for (var i = 0; i < 6; i++) s += (i & 1 ? a : b).g; return s; })()", 21},
+		{"(function () { var log = 0; var p = { set x(v) { log += v; } }; var o = Object.create(p); o.x = 5; o.x = 6; return log + (o.x === undefined ? 100 : 0); })()", 111},
+		{"(function () { var p = {}; var o = Object.create(p); var s = 0; for (var i = 0; i < 3; i++) { var q = Object.create(p); q.y = i; s += q.y; } return s; })()", 3},
+		{"(function () { var o = { get t() { throw 8; } }; try { return o.t; } catch (e) { return e; } })()", 8},
 	} {
 		f, err := Compile(c.src)
 		if err != nil {
@@ -52,7 +69,7 @@ func TestSpikeVsFork(t *testing.T) {
 	}
 	runs := 7
 	fmt.Sscan(os.Getenv("ZZ_RUNS"), &runs)
-	names := []string{"closures", "object-alloc", "fib-recursive", "proto-dispatch", "property-polymorphic", "arith-int", "arith-float", "sieve"}
+	names := []string{"closures", "object-alloc", "fib-recursive", "proto-dispatch", "property-polymorphic", "try-catch", "accessors", "arith-int", "sieve"}
 	if o := os.Getenv("ZZ_ONLY"); o != "" {
 		names = strings.Split(o, ",")
 	}
@@ -64,16 +81,22 @@ func TestSpikeVsFork(t *testing.T) {
 	var lf, ls float64
 	var n int
 	for _, name := range names {
-		r.Set("__name", name)
-		v, err := r.RunString(`BENCH[__name].f.toString()`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fsrc := v.String()
-		bn, _ := r.RunString(`BENCH[__name].n`)
-		arg := int64(math.Max(1, math.Round(float64(bn.ToInteger())*0.1)))
-		if name == "fib-recursive" {
-			arg = bn.ToInteger() - 5
+		var fsrc string
+		var arg int64
+		if x, ok := extraKernels[name]; ok {
+			fsrc, arg = x.src, x.n
+		} else {
+			r.Set("__name", name)
+			v, err := r.RunString(`BENCH[__name].f.toString()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fsrc = v.String()
+			bn, _ := r.RunString(`BENCH[__name].n`)
+			arg = int64(math.Max(1, math.Round(float64(bn.ToInteger())*0.1)))
+			if name == "fib-recursive" {
+				arg = bn.ToInteger() - 5
+			}
 		}
 		// The fork.
 		fv, err := r.RunString("(" + fsrc + ")")
@@ -143,4 +166,25 @@ func measure(runs int, fn func()) (float64, float64) {
 	}
 	runtime.ReadMemStats(&ms)
 	return float64(best.Microseconds()) / 1000, float64(ms.Mallocs-m0) / float64(runs)
+}
+
+// extraKernels are kernels of this test's own, in the page's form (the
+// page's accessor kernel, es6-class, needs classes).
+var extraKernels = map[string]struct {
+	src string
+	n   int64
+}{
+	"accessors": {`function (n) {
+  var proto = { get total() { return this.legs + this.extra; } };
+  var objs = [];
+  for (var i = 0; i < 4; i++) { var o = Object.create(proto); o.legs = i; o.extra = 1; objs[i] = o; }
+  var box = { _v: 0, set v(x) { this._v = x * 2; }, get v() { return this._v; } };
+  var s = 0;
+  for (var i = 0; i < n; i++) {
+    s = (s + objs[i & 3].total) | 0;
+    box.v = i & 7;
+    s = (s + box.v) | 0;
+  }
+  return s;
+}`, 200000},
 }

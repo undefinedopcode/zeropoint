@@ -31,9 +31,12 @@ type frame struct {
 	base      int
 	this      Value
 	ctx       *Context
-	ret       int32 // the caller's register for the result
+	ret       int32 // the caller's register for the result (-1: none)
 	construct bool
 }
+
+// maxFrames is how deep JS calls go before a RangeError.
+const maxFrames = 10000
 
 type Runtime struct {
 	stack       []Value
@@ -42,10 +45,10 @@ type Runtime struct {
 	interrupted uint32
 	backEdges   uint32
 
-	nullRoot, objRoot, fnRoot, arrRoot *Shape
-	objProto, fnProto, arrProto        *Object
-	callFn                             *Object
-	globals                            map[string]Value
+	nullRoot, objRoot, fnRoot, arrRoot, errRoot *Shape
+	objProto, fnProto, arrProto, errProto       *Object
+	callFn                                      *Object
+	globals                                     map[string]Value
 }
 
 func New() *Runtime {
@@ -58,11 +61,13 @@ func New() *Runtime {
 	rt.fnRoot = rt.rootFor(rt.fnProto)
 	rt.arrProto = rt.newObject(rt.objRoot)
 	rt.arrRoot = rt.rootFor(rt.arrProto)
+	rt.errProto = rt.newObject(rt.objRoot)
+	rt.errRoot = rt.rootFor(rt.errProto)
 
-	rt.callFn = rt.native(func(rt *Runtime, this Value, args []Value) Value {
+	rt.callFn = rt.native(func(rt *Runtime, this Value, args []Value) (Value, *Throw) {
 		f := this.Object()
-		if f == nil {
-			panic(fmt.Errorf("call of a non-function"))
+		if f == nil || !f.isFn {
+			return Undefined, rt.typeError("call of a non-function")
 		}
 		t := Undefined
 		if len(args) > 0 {
@@ -70,19 +75,36 @@ func New() *Runtime {
 		}
 		return rt.Call(f, t, args...)
 	})
-	rt.set(rt.fnProto, "call", ObjectValue(rt.callFn))
+	rt.define(rt.fnProto, "call", ObjectValue(rt.callFn))
 
 	object := rt.native(nil)
-	rt.set(object, "create", ObjectValue(rt.native(func(rt *Runtime, this Value, args []Value) Value {
-		return ObjectValue(rt.newObject(rt.rootFor(args[0].Object())))
+	rt.define(object, "create", ObjectValue(rt.native(func(rt *Runtime, this Value, args []Value) (Value, *Throw) {
+		var p *Object
+		if len(args) > 0 {
+			p = args[0].Object()
+		}
+		return ObjectValue(rt.newObject(rt.rootFor(p))), nil
 	})))
 	rt.globals["Object"] = ObjectValue(object)
-	rt.globals["Array"] = ObjectValue(rt.native(func(rt *Runtime, this Value, args []Value) Value {
+	rt.globals["Array"] = ObjectValue(rt.native(func(rt *Runtime, this Value, args []Value) (Value, *Throw) {
 		if len(args) == 1 && args[0].isInt() {
-			return ObjectValue(rt.newArray(make([]Value, args[0].int())))
+			if args[0].int() < 0 {
+				return Undefined, rt.newError(rt.errProto, "Invalid array length")
+			}
+			return ObjectValue(rt.newArray(make([]Value, args[0].int()))), nil
 		}
-		return ObjectValue(rt.newArray(append([]Value(nil), args...)))
+		return ObjectValue(rt.newArray(append([]Value(nil), args...))), nil
 	}))
+	errCtor := rt.native(func(rt *Runtime, this Value, args []Value) (Value, *Throw) {
+		msg := ""
+		if len(args) > 0 {
+			msg = toKey(args[0])
+		}
+		return rt.newError(rt.errProto, msg).Value, nil
+	})
+	rt.define(errCtor, "prototype", ObjectValue(rt.errProto))
+	rt.define(rt.errProto, "constructor", ObjectValue(errCtor))
+	rt.globals["Error"] = ObjectValue(errCtor)
 	return rt
 }
 
@@ -98,6 +120,16 @@ func (rt *Runtime) newArray(elems []Value) *Object {
 	return o
 }
 
+// newError is a thrown error object (TypeError and the rest are all
+// Errors here) with message msg.
+func (rt *Runtime) newError(proto *Object, msg string) *Throw {
+	e := rt.newObject(rt.rootFor(proto))
+	rt.define(e, "message", StringValue(msg))
+	return &Throw{Value: ObjectValue(e)}
+}
+
+func (rt *Runtime) typeError(msg string) *Throw { return rt.newError(rt.errProto, "TypeError: "+msg) }
+
 // Run runs a compiled program.
 func (rt *Runtime) Run(f *Func) (Value, error) {
 	o := rt.newObject(rt.fnRoot)
@@ -105,7 +137,8 @@ func (rt *Runtime) Run(f *Func) (Value, error) {
 	return rt.CallErr(o, Undefined)
 }
 
-// CallErr is Call with its panics (unsupported things) returned.
+// CallErr is Call with an uncaught exception, or a panic (something not
+// done here), as an error.
 func (rt *Runtime) CallErr(f *Object, this Value, args ...Value) (v Value, err error) {
 	n := len(rt.frames)
 	defer func() {
@@ -114,17 +147,27 @@ func (rt *Runtime) CallErr(f *Object, this Value, args ...Value) (v Value, err e
 			err = fmt.Errorf("%v", r)
 		}
 	}()
-	return rt.Call(f, this, args...), nil
+	v, th := rt.Call(f, this, args...)
+	if th != nil {
+		msg := "uncaught exception"
+		if o := th.Value.Object(); o != nil {
+			if m, _ := rt.get(o, "message"); !m.IsUndefined() {
+				msg += ": " + toKey(m)
+			}
+		}
+		return Undefined, fmt.Errorf("%s", msg)
+	}
+	return v, nil
 }
 
 // Call calls f: a JS function runs in the interpreter's loop till it
-// returns.
-func (rt *Runtime) Call(f *Object, this Value, args ...Value) Value {
+// returns or throws.
+func (rt *Runtime) Call(f *Object, this Value, args ...Value) (Value, *Throw) {
 	if f.native != nil {
 		return f.native(rt, this, args)
 	}
 	if f.fn == nil {
-		panic(fmt.Errorf("not a function"))
+		return Undefined, rt.typeError("not a function")
 	}
 	entry := len(rt.frames)
 	base := 0
@@ -132,12 +175,17 @@ func (rt *Runtime) Call(f *Object, this Value, args ...Value) Value {
 		top := &rt.frames[entry-1]
 		base = top.base + top.f.nregs
 	}
-	rt.enter(f, this, args, base, -1, false)
+	if th := rt.enter(f, this, args, base, -1, false); th != nil {
+		return Undefined, th
+	}
 	return rt.run(entry)
 }
 
 // enter pushes a frame for f, its registers at base.
-func (rt *Runtime) enter(fo *Object, this Value, args []Value, base int, ret int32, construct bool) {
+func (rt *Runtime) enter(fo *Object, this Value, args []Value, base int, ret int32, construct bool) *Throw {
+	if len(rt.frames) >= maxFrames {
+		return rt.newError(rt.errProto, "RangeError: Maximum call stack size exceeded")
+	}
 	f := fo.fn
 	need := base + f.nregs
 	if need > len(rt.stack) {
@@ -156,11 +204,32 @@ func (rt *Runtime) enter(fo *Object, this Value, args []Value, base int, ret int
 		}
 	}
 	rt.frames = append(rt.frames, frame{fn: fo, f: f, base: base, this: this, ctx: ctx, ret: ret, construct: construct})
+	return nil
 }
 
 func (rt *Runtime) Interrupt() { atomic.StoreUint32(&rt.interrupted, 1) }
 
-func (rt *Runtime) run(entry int) Value {
+// unwind finds the handler for a throw from the top frame (at its pc-1),
+// popping frames that have none, down to entry. It's false if none
+// had one: the frames above entry are gone.
+func (rt *Runtime) unwind(v Value, entry int) bool {
+	for len(rt.frames) > entry {
+		fr := &rt.frames[len(rt.frames)-1]
+		at := int32(fr.pc - 1)
+		for _, h := range fr.f.handlers {
+			if at >= h.start && at < h.end {
+				rt.stack[fr.base+int(h.reg)] = v
+				fr.pc = int(h.target)
+				return true
+			}
+		}
+		rt.frames = rt.frames[:len(rt.frames)-1]
+	}
+	return false
+}
+
+func (rt *Runtime) run(entry int) (Value, *Throw) {
+	var th *Throw
 outer:
 	for {
 		fr := &rt.frames[len(rt.frames)-1]
@@ -315,7 +384,8 @@ outer:
 			case opGetG:
 				v, ok := rt.globals[f.names[in.c]]
 				if !ok {
-					panic(fmt.Errorf("%s is not defined", f.names[in.c]))
+					th = rt.newError(rt.errProto, "ReferenceError: "+f.names[in.c]+" is not defined")
+					goto throw
 				}
 				regs[in.a] = v
 			case opSetG:
@@ -323,46 +393,115 @@ outer:
 			case opGetP:
 				o := ld(in.b).Object()
 				if o == nil {
-					panic(fmt.Errorf("property %s of a non-object", f.names[in.c]))
+					th = rt.typeError("cannot read " + f.names[in.c] + " of a non-object")
+					goto throw
 				}
 				ic := &f.ics[in.d]
 				s := o.shape
 				for i := range ic.e {
 					e := &ic.e[i]
-					if e.shape == s {
-						if e.holder == nil {
-							regs[in.a] = o.slots[e.idx]
-							goto next
-						}
-						if e.epoch == rt.epoch {
-							regs[in.a] = e.holder.slots[e.idx]
-							goto next
-						}
+					if e.shape != s {
+						continue
+					}
+					if e.holder == nil && !e.acc {
+						regs[in.a] = o.slots[e.idx]
+						goto next
+					}
+					if e.holder != nil && e.epoch != rt.epoch {
 						break
 					}
+					h := o
+					if e.holder != nil {
+						h = e.holder
+					}
+					if !e.acc {
+						regs[in.a] = h.slots[e.idx]
+						goto next
+					}
+					// A getter: called here, its frame's result to a.
+					g := accessorOf(h.slots[e.idx]).get
+					if g == nil {
+						regs[in.a] = Undefined
+						goto next
+					}
+					fr.pc = pc
+					if g.fn == nil {
+						v, t := g.native(rt, ObjectValue(o), nil)
+						if t != nil {
+							th = t
+							goto throw
+						}
+						rt.stack[base+int(in.a)] = v
+					} else if t := rt.enter(g, ObjectValue(o), nil, base+f.nregs, in.a, false); t != nil {
+						th = t
+						goto throw
+					}
+					continue outer
 				}
-				regs[in.a] = rt.getMiss(o, f.names[in.c], ic)
+				if v, redo := rt.getMiss(o, f.names[in.c], ic); redo {
+					pc-- // (an accessor, cached: again, to call it)
+				} else {
+					regs[in.a] = v
+				}
 			case opSetP:
 				o := ld(in.b).Object()
 				if o == nil {
-					panic(fmt.Errorf("property %s of a non-object", f.names[in.c]))
+					th = rt.typeError("cannot set " + f.names[in.c] + " of a non-object")
+					goto throw
 				}
 				v := ld(in.a)
 				ic := &f.ics[in.d]
 				s := o.shape
 				for i := range ic.e {
 					e := &ic.e[i]
-					if e.shape == s {
-						if e.to == nil {
-							o.slots[e.idx] = v
-						} else {
-							o.shape = e.to
-							o.slots = append(o.slots, v)
-						}
+					if e.shape != s {
+						continue
+					}
+					if e.to == nil && e.holder == nil && !e.acc {
+						o.slots[e.idx] = v
 						goto next
 					}
+					if e.epoch != rt.epoch && (e.to != nil || e.holder != nil) {
+						break // (a setter may have come on its chain)
+					}
+					if e.to != nil {
+						o.shape = e.to
+						o.slots = append(o.slots, v)
+						goto next
+					}
+					h := o
+					if e.holder != nil {
+						h = e.holder
+					}
+					sf := accessorOf(h.slots[e.idx]).set
+					if sf == nil {
+						goto next
+					}
+					fr.pc = pc
+					if sf.fn == nil {
+						if _, t := sf.native(rt, ObjectValue(o), []Value{v}); t != nil {
+							th = t
+							goto throw
+						}
+					} else if t := rt.enter(sf, ObjectValue(o), []Value{v}, base+f.nregs, -1, false); t != nil {
+						th = t
+						goto throw
+					}
+					continue outer
 				}
-				rt.setMiss(o, f.names[in.c], v, ic)
+				switch rt.setMiss(o, f.names[in.c], v, ic) {
+				case missDone:
+					continue
+				case missRedo:
+					pc--
+					continue
+				}
+				fr.pc = pc
+				if t := rt.set(o, f.names[in.c], v); t != nil {
+					th = t
+					goto throw
+				}
+				continue outer
 			case opGetE:
 				o := ld(in.b).Object()
 				k := ld(in.c)
@@ -374,7 +513,14 @@ outer:
 					}
 					continue
 				}
-				regs[in.a] = rt.getElem(o, k)
+				fr.pc = pc
+				v, t := rt.getElem(o, k)
+				if t != nil {
+					th = t
+					goto throw
+				}
+				rt.stack[base+int(in.a)] = v
+				continue outer
 			case opSetE:
 				o := ld(in.b).Object()
 				k := ld(in.c)
@@ -385,18 +531,29 @@ outer:
 						continue
 					}
 				}
-				rt.setElem(o, k, v)
+				fr.pc = pc
+				if t := rt.setElem(o, k, v); t != nil {
+					th = t
+					goto throw
+				}
+				continue outer
 			case opCall, opNew:
 				callee := regs[in.b].Object()
-				if callee == nil {
-					panic(fmt.Errorf("not a function"))
+				if callee == nil || !callee.isFn {
+					th = rt.typeError("not a function")
+					goto throw
 				}
 				args := regs[in.c : in.c+in.d]
 				this := regs[in.c-1]
 				if in.op == opNew {
 					if callee.fn == nil {
 						fr.pc = pc
-						rt.stack[base+int(in.a)] = callee.native(rt, Undefined, args)
+						v, t := callee.native(rt, Undefined, args)
+						if t != nil {
+							th = t
+							goto throw
+						}
+						rt.stack[base+int(in.a)] = v
 						continue outer
 					}
 					this = ObjectValue(rt.newObject(rt.rootFor(rt.fnPrototype(callee))))
@@ -411,9 +568,17 @@ outer:
 				}
 				fr.pc = pc
 				if callee.fn != nil {
-					rt.enter(callee, this, args, base+f.nregs, in.a, in.op == opNew)
+					if t := rt.enter(callee, this, args, base+f.nregs, in.a, in.op == opNew); t != nil {
+						th = t
+						goto throw
+					}
 				} else {
-					rt.stack[base+int(in.a)] = callee.native(rt, this, args)
+					v, t := callee.native(rt, this, args)
+					if t != nil {
+						th = t
+						goto throw
+					}
+					rt.stack[base+int(in.a)] = v
 				}
 				continue outer
 			case opRet:
@@ -424,32 +589,29 @@ outer:
 				ret := fr.ret
 				rt.frames = rt.frames[:len(rt.frames)-1]
 				if len(rt.frames) == entry {
-					return v
+					return v, nil
 				}
-				c := &rt.frames[len(rt.frames)-1]
-				rt.stack[c.base+int(ret)] = v
+				if ret >= 0 {
+					c := &rt.frames[len(rt.frames)-1]
+					rt.stack[c.base+int(ret)] = v
+				}
 				continue outer
+			case opThrow:
+				th = &Throw{Value: ld(in.b)}
+				goto throw
+			case opInstanceOf:
+				r, t := rt.instanceOf(ld(in.b), ld(in.c))
+				if t != nil {
+					th = t
+					goto throw
+				}
+				regs[in.a] = Bool(r)
 			case opClosure:
 				o := rt.newObject(rt.fnRoot)
 				o.isFn, o.fn, o.ctx = true, f.inner[in.b], ctx
 				regs[in.a] = ObjectValue(o)
 			case opObjLit:
-				site := &f.objSites[in.b]
-				if site.shape == nil {
-					s := rt.objRoot
-					for _, k := range site.keys {
-						s = s.with(k)
-					}
-					site.shape = s
-				}
-				var o *Object
-				if n := len(site.keys); n <= 4 {
-					o = rt.newObject(site.shape)
-				} else {
-					o = &Object{kind: hObject, shape: site.shape, slots: make([]Value, n)}
-				}
-				copy(o.slots, regs[in.c:in.c+in.d])
-				regs[in.a] = ObjectValue(o)
+				regs[in.a] = ObjectValue(rt.objLit(&f.objSites[in.b], regs[in.c:in.c+in.d]))
 			case opArrLit:
 				regs[in.a] = ObjectValue(rt.newArray(append([]Value(nil), regs[in.c:in.c+in.d]...)))
 			case opThis:
@@ -459,60 +621,149 @@ outer:
 			}
 		next:
 		}
-	}
-}
-
-func (rt *Runtime) getMiss(o *Object, k string, ic *propIC) Value {
-	if o.isFn && k == "prototype" && o.fn != nil {
-		rt.fnPrototype(o)
-	}
-	for p := o; p != nil; p = p.shape.proto {
-		if i := p.shape.lookup(k); i >= 0 {
-			e := icEntry{shape: o.shape, idx: int32(i)}
-			if p != o {
-				e.holder, e.epoch = p, rt.epoch
-			}
-			ic.add(e)
-			return p.slots[i]
+	throw:
+		// th thrown at pc-1: to its handler, or out of run.
+		fr.pc = pc
+		if !rt.unwind(th.Value, entry) {
+			return Undefined, th
 		}
 	}
-	return Undefined
 }
 
-func (rt *Runtime) setMiss(o *Object, k string, v Value, ic *propIC) {
+func (rt *Runtime) objLit(site *objSite, vals []Value) *Object {
+	if site.shape == nil {
+		s := rt.objRoot
+		for i, k := range site.keys {
+			if site.slot[i] == len(s.keys) {
+				s = s.withKind(k, site.kinds[i] != 0)
+			}
+		}
+		site.shape = s
+	}
+	var o *Object
+	if n := len(site.shape.keys); n <= 4 {
+		o = rt.newObject(site.shape)
+	} else {
+		o = &Object{kind: hObject, shape: site.shape, slots: make([]Value, n)}
+	}
+	if site.shape.acc == nil {
+		copy(o.slots, vals)
+		return o
+	}
+	for i, v := range vals {
+		j := site.slot[i]
+		switch site.kinds[i] {
+		case 0:
+			o.slots[j] = v
+		default:
+			var acc *Accessor
+			if o.slots[j].ref == nil {
+				acc = &Accessor{kind: hAccessor}
+				o.slots[j] = acc.value()
+			} else {
+				acc = accessorOf(o.slots[j])
+			}
+			if site.kinds[i] == 1 {
+				acc.get = v.Object()
+			} else {
+				acc.set = v.Object()
+			}
+		}
+	}
+	return o
+}
+
+// getMiss caches where o's k is, if it's anywhere, and is its value (a
+// data property's; redo: an accessor's, for the cache to call).
+func (rt *Runtime) getMiss(o *Object, k string, ic *propIC) (v Value, redo bool) {
+	p, i := rt.find(o, k)
+	if p == nil {
+		return Undefined, false
+	}
+	e := icEntry{shape: o.shape, idx: int32(i), acc: p.shape.isAcc(i)}
+	if p != o {
+		e.holder, e.epoch = p, rt.epoch
+	}
+	ic.add(e)
+	if e.acc {
+		return Undefined, true
+	}
+	return p.slots[i], false
+}
+
+const (
+	missSlow = iota // not cached: the slow way
+	missDone        // cached and done
+	missRedo        // cached (a setter): again, for the cache to call it
+)
+
+// setMiss caches how o.k = v is done: a slot of o's, a setter, or the
+// slot added (no setter on o's chain); and does it, but for a setter.
+func (rt *Runtime) setMiss(o *Object, k string, v Value, ic *propIC) int {
 	s := o.shape
-	if i := s.lookup(k); i >= 0 {
+	if o.proto || o.isFn {
+		return missSlow // (a prototype's adds bump the epoch: not cached)
+	}
+	p, i := rt.find(o, k)
+	switch {
+	case p == o && !s.isAcc(i):
 		ic.add(icEntry{shape: s, idx: int32(i)})
 		o.slots[i] = v
-		return
-	}
-	if o.proto || o.isFn {
-		rt.set(o, k, v)
-		return
+		return missDone
+	case p != nil && p.shape.isAcc(i):
+		e := icEntry{shape: s, idx: int32(i), acc: true}
+		if p != o {
+			e.holder, e.epoch = p, rt.epoch
+		}
+		ic.add(e)
+		return missRedo
 	}
 	t := s.with(k)
-	ic.add(icEntry{shape: s, to: t, idx: int32(len(s.keys))})
+	ic.add(icEntry{shape: s, to: t, idx: int32(len(s.keys)), epoch: rt.epoch})
 	o.shape = t
 	o.addSlot(v)
+	return missDone
 }
 
-func (rt *Runtime) getElem(o *Object, k Value) Value {
+func (rt *Runtime) instanceOf(v, c Value) (bool, *Throw) {
+	f := c.Object()
+	if f == nil || !f.isFn {
+		return false, rt.typeError("right side of instanceof is not callable")
+	}
+	pv, th := rt.get(f, "prototype")
+	if th != nil {
+		return false, th
+	}
+	p := pv.Object()
+	o := v.Object()
 	if o == nil {
-		panic(fmt.Errorf("element of a non-object"))
+		return false, nil
+	}
+	for q := o.shape.proto; q != nil; q = q.shape.proto {
+		if q == p {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (rt *Runtime) getElem(o *Object, k Value) (Value, *Throw) {
+	if o == nil {
+		return Undefined, rt.typeError("element of a non-object")
 	}
 	if o.array && (k.ref == pInt || k.ref == pFloat) {
 		f := k.ToFloat()
 		if i := int(f); float64(i) == f && i >= 0 && i < len(o.elems) {
-			return o.elems[i]
+			return o.elems[i], nil
 		}
-		return Undefined
+		return Undefined, nil
 	}
 	return rt.get(o, toKey(k))
 }
 
-func (rt *Runtime) setElem(o *Object, k Value, v Value) {
+func (rt *Runtime) setElem(o *Object, k Value, v Value) *Throw {
 	if o == nil {
-		panic(fmt.Errorf("element of a non-object"))
+		return rt.typeError("element of a non-object")
 	}
 	if o.array && (k.ref == pInt || k.ref == pFloat) {
 		f := k.ToFloat()
@@ -521,23 +772,32 @@ func (rt *Runtime) setElem(o *Object, k Value, v Value) {
 				o.elems = append(o.elems, make([]Value, i+1-len(o.elems))...)
 			}
 			o.elems[i] = v
-			return
+			return nil
 		}
 	}
-	rt.set(o, toKey(k), v)
+	return rt.set(o, toKey(k), v)
 }
 
 func toKey(k Value) string {
 	switch k.ref {
+	case nil:
+		return "undefined"
+	case pNull:
+		return "null"
+	case pBool:
+		if k.bits != 0 {
+			return "true"
+		}
+		return "false"
 	case pInt:
 		return strconv.Itoa(int(k.int()))
 	case pFloat:
 		return strconv.FormatFloat(k.float(), 'g', -1, 64)
 	}
-	if k.isHeap() && *(*uint8)(k.ref) == hString {
-		return (*String)(k.ref).s
+	if s, ok := k.str(); ok {
+		return s
 	}
-	panic(unsupported("property key"))
+	return "[object Object]"
 }
 
 func (rt *Runtime) add(a, b Value) Value {

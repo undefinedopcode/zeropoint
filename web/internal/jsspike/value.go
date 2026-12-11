@@ -32,6 +32,7 @@ var (
 const (
 	hObject uint8 = iota + 1
 	hString
+	hAccessor
 )
 
 type String struct {
