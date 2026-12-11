@@ -264,6 +264,9 @@ func envShell(z *Zero) *scriptEnv {
 		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit}
 }
 
+// scriptCallDepth is how deep pages' JS calls go.
+const scriptCallDepth = 10000
+
 // begin gives e its runtime, for d (on the thread it runs on).
 func (e *scriptEnv) begin(d *zeroDoc) {
 	z := e.z
@@ -272,6 +275,9 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 		e.vm.SetYield(e.yielded)
 	}
 	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
+	// Calls as deep as a browser's (about Chrome's), past which a
+	// RangeError: some scripts end a recursion by catching it.
+	e.vm.SetCallDepthLimit(scriptCallDepth)
 	// FinalizationRegistry callbacks come as tasks.
 	e.vm.SetFinalizationScheduler(func(job func() error) {
 		e.post(func() { e.guard("FinalizationRegistry callback", job) })

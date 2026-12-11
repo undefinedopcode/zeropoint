@@ -424,6 +424,7 @@ type vm struct {
 	result    Value
 
 	maxCallStackSize int
+	depthRangeError  bool // (past it: a RangeError, as browsers throw)
 
 	stashAllocs int
 
@@ -1069,6 +1070,7 @@ func (vm *vm) saveCtx(ctx *context) {
 
 func (vm *vm) pushCtx() {
 	if len(vm.callStack) > vm.maxCallStackSize {
+		vm.callDepthExceeded()
 		ex := &StackOverflowError{}
 		ex.stack = vm.captureStack(nil, 0)
 		panic(ex)

@@ -3202,7 +3202,7 @@ func (r *Runtime) leave() {
 		}
 	}
 	r.jobQueue = nil
-	r.vm.stack = nil
+	r.vm.stack.release()
 	r.keptObjects = nil
 }
 
