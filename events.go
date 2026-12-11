@@ -94,8 +94,10 @@ type WindowState struct {
 type Focus struct{ Focused bool }
 
 // CloseRequest asks the app to close the window (its close button, or
-// the compositor). The window stays open until Window.Close.
-type CloseRequest struct{}
+// the compositor). The window stays open until Window.Close. Quitting:
+// the user quit the app (macOS's Quit), rather than closing the window,
+// for an app that otherwise keeps running in a status item.
+type CloseRequest struct{ Quitting bool }
 
 // DragPhase is where a Drag is in its gesture.
 type DragPhase uint8

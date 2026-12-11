@@ -57,7 +57,7 @@ type ConfigureEvent struct {
 	Serial     uint32
 }
 
-type CloseEvent struct{}
+type CloseEvent struct{ Quitting bool } // Quitting: the app's quit, not the window's close
 
 // FrameEvent says the compositor is ready for a new frame.
 type FrameEvent struct{}

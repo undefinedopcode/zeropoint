@@ -38,6 +38,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -62,6 +63,9 @@ type App struct {
 	quit      bool
 	windows   []*Window
 	hadWindow bool
+	// keepRunning: Run carries on with no windows (SetKeepRunning).
+	keepRunning atomic.Bool
+	reopen      func() // OnReopen's (under mu)
 
 	// A WebWorker's yield: in one, what's held for after it, and whether
 	// it scrolled anything.
@@ -133,6 +137,42 @@ func (a *App) Post(f func()) {
 	a.sys.Wake()
 }
 
+// SetKeepRunning has Run carry on when the last window closes (on), for
+// an app that lives on in a status item and opens a window again from
+// it; Quit ends it. Off (the default), closing the last window ends Run.
+func (a *App) SetKeepRunning(on bool) {
+	a.keepRunning.Store(on)
+	a.hooks()
+	a.sys.Wake()
+}
+
+// OnReopen sets what clicking the app's Dock icon does while it has no
+// window showing (macOS): open one, say. f is called on a goroutine of
+// its own. Elsewhere it's never called.
+func (a *App) OnReopen(f func()) {
+	a.mu.Lock()
+	a.reopen = f
+	a.mu.Unlock()
+	a.hooks()
+}
+
+// hooks tells the display what its app-wide requests do: quitting with
+// no windows ends Run.
+func (a *App) hooks() {
+	h, ok := a.sys.(platform.AppHooks)
+	if !ok {
+		return
+	}
+	h.SetAppHooks(func() {
+		a.mu.Lock()
+		f := a.reopen
+		a.mu.Unlock()
+		if f != nil {
+			go f()
+		}
+	}, a.Quit)
+}
+
 // Quit makes Run return after the current iteration.
 func (a *App) Quit() {
 	a.mu.Lock()
@@ -175,7 +215,7 @@ func (a *App) Run() error {
 		}
 		clear(a.windows[len(live):])
 		a.windows = live
-		if a.hadWindow && len(a.windows) == 0 {
+		if a.hadWindow && len(a.windows) == 0 && !a.keepRunning.Load() {
 			return nil
 		}
 

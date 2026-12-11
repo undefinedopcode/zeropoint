@@ -46,6 +46,9 @@ type Display struct {
 	nextID  uintptr
 	mods    uint32
 
+	idle     map[uint32]func(bool) // idle watches, by id
+	idleNext uint32
+
 	// Accessibility (AT-SPI): the bridge, made with the first window, and
 	// clients' requests, from its goroutines, for the next Wait.
 	a11y      *atspi.Bridge
@@ -140,6 +143,28 @@ func cbool(b bool) C.int {
 // Mods are the keyboard modifiers currently held.
 func (d *Display) Mods() uint32 { return d.mods }
 
+var _ platform.IdleWatcher = (*Display)(nil)
+
+// WatchIdle says when the user's been idle for after, and when they're
+// back (platform.IdleWatcher).
+func (d *Display) WatchIdle(after time.Duration, f func(idle bool)) (stop func(), ok bool) {
+	d.idleNext++
+	id := d.idleNext
+	if C.gp_idle_watch(d.d, C.uint32_t(id), C.uint32_t(after.Milliseconds())) == 0 {
+		return func() {}, false
+	}
+	if d.idle == nil {
+		d.idle = map[uint32]func(bool){}
+	}
+	d.idle[id] = f
+	return func() {
+		if d.idle[id] != nil {
+			delete(d.idle, id)
+			C.gp_idle_unwatch(d.d, C.uint32_t(id))
+		}
+	}, true
+}
+
 // FractionalScaling reports whether the compositor supports fractional
 // scales (otherwise scales are whole numbers).
 func (d *Display) FractionalScaling() bool { return C.gp_has_fractional_scale(d.d) != 0 }
@@ -213,6 +238,10 @@ func (d *Display) translate(ev *C.gp_event) {
 	id := uintptr(ev.window)
 	pos := func() (float32, float32) { return float32(ev.d0), float32(ev.d1) }
 	switch ev._type {
+	case C.GP_EV_IDLE:
+		if f := d.idle[uint32(ev.u0)]; f != nil {
+			f(ev.i0 != 0)
+		}
 	case C.GP_EV_CONFIGURE:
 		if w := d.windows[id]; w != nil && w.a11y != nil {
 			w.a11y.SetActive(uint32(ev.u1)&platform.StateActivated != 0)

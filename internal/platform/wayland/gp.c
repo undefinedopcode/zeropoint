@@ -26,6 +26,7 @@
 #include "proto_xdg-activation-v1.h"
 #include "proto_appmenu.h"
 #include "proto_ext-background-effect-v1.h"
+#include "proto_ext-idle-notify-v1.h"
 #include "proto_xdg-shell.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -82,6 +83,9 @@ struct gp_display {
 	struct wp_fractional_scale_manager_v1 *fractional_manager;
 	struct wp_cursor_shape_manager_v1 *cursor_manager;
 	struct xdg_activation_v1 *activation;
+	struct ext_idle_notifier_v1 *idle_notifier;
+	uint32_t idle_version;
+	struct idle_watch *idle; // the watches, a list
 	struct org_kde_kwin_appmenu_manager *appmenu_manager; // KDE: where a window's menu is
 	struct ext_background_effect_manager_v1 *bg_manager;   // behind-window blur
 	uint32_t bg_caps;                                     // its capabilities (blur: 1)
@@ -1139,6 +1143,9 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 	} else if (strcmp(iface, ext_background_effect_manager_v1_interface.name) == 0) {
 		d->bg_manager = wl_registry_bind(r, name, &ext_background_effect_manager_v1_interface, 1);
 		ext_background_effect_manager_v1_add_listener(d->bg_manager, &bg_listener, d);
+	} else if (strcmp(iface, ext_idle_notifier_v1_interface.name) == 0) {
+		d->idle_version = MIN(version, 2);
+		d->idle_notifier = wl_registry_bind(r, name, &ext_idle_notifier_v1_interface, d->idle_version);
 	} else if (strcmp(iface, org_kde_kwin_appmenu_manager_interface.name) == 0) {
 		d->appmenu_manager = wl_registry_bind(r, name, &org_kde_kwin_appmenu_manager_interface, 1);
 	}
@@ -1441,6 +1448,55 @@ int gp_window_set_appmenu(gp_window *w, const char *service, const char *path) {
 	}
 	wl_display_flush(d->display);
 	return 1;
+}
+
+// ------------------------------------------------------------ idle --
+
+struct idle_watch {
+	gp_display *d;
+	uint32_t id;
+	struct ext_idle_notification_v1 *n;
+	struct idle_watch *next;
+};
+
+static void idle_idled(void *data, struct ext_idle_notification_v1 *n) {
+	struct idle_watch *iw = data;
+	gp_event *ev = push(iw->d, GP_EV_IDLE, NULL);
+	ev->u0 = iw->id, ev->i0 = 1;
+}
+static void idle_resumed(void *data, struct ext_idle_notification_v1 *n) {
+	struct idle_watch *iw = data;
+	gp_event *ev = push(iw->d, GP_EV_IDLE, NULL);
+	ev->u0 = iw->id, ev->i0 = 0;
+}
+static const struct ext_idle_notification_v1_listener idle_listener = {.idled = idle_idled, .resumed = idle_resumed};
+
+int gp_idle_watch(gp_display *d, uint32_t id, uint32_t timeout_ms) {
+	if (!d->idle_notifier || !d->seat) return 0;
+	struct idle_watch *iw = calloc(1, sizeof(*iw));
+	iw->d = d, iw->id = id;
+	// Version 2's input idle: the keyboard and pointer alone, not a video
+	// playing (which inhibits idle) keeping the user "here".
+	iw->n = d->idle_version >= 2
+	            ? ext_idle_notifier_v1_get_input_idle_notification(d->idle_notifier, timeout_ms, d->seat)
+	            : ext_idle_notifier_v1_get_idle_notification(d->idle_notifier, timeout_ms, d->seat);
+	ext_idle_notification_v1_add_listener(iw->n, &idle_listener, iw);
+	iw->next = d->idle;
+	d->idle = iw;
+	wl_display_flush(d->display);
+	return 1;
+}
+
+void gp_idle_unwatch(gp_display *d, uint32_t id) {
+	for (struct idle_watch **p = &d->idle; *p; p = &(*p)->next) {
+		if ((*p)->id != id) continue;
+		struct idle_watch *iw = *p;
+		*p = iw->next;
+		ext_idle_notification_v1_destroy(iw->n);
+		free(iw);
+		wl_display_flush(d->display);
+		return;
+	}
 }
 
 void gp_window_activate_token(gp_window *w, const char *token) {

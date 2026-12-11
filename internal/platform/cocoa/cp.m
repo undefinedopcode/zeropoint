@@ -687,13 +687,23 @@ extern void cpLive(void);
 
 static NSMutableArray *windows; // the CPViews, to ask each to close on Quit
 
+extern void cpQuitWindowless(void);
+extern void cpReopen(void);
+
 @implementation CPDelegate
 // Quit asks every window to close, as their close buttons do: the app
 // decides.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+	int any = 0;
 	for (CPView *v in windows)
-		if (!v->w->parent) push(CP_EV_CLOSE, v->w->id);
+		if (!v->w->parent) push(CP_EV_CLOSE, v->w->id)->i0 = 1, any = 1;
+	if (!any) cpQuitWindowless(); // (an app kept running in its status item)
 	return NSTerminateCancel;
+}
+// The Dock icon clicked with no window showing.
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+	if (!visible) cpReopen();
+	return YES;
 }
 // Another app came forward: popups are dismissed, as on Wayland.
 - (void)applicationDidResignActive:(NSNotification *)n {

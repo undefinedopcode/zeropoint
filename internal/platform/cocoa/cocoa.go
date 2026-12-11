@@ -217,7 +217,7 @@ func (d *Display) translate(ev *C.cp_event) {
 			State: uint32(ev.u1), Decoration: decoration(int(ev.u2)),
 		})
 	case C.CP_EV_CLOSE:
-		d.deliver(id, platform.CloseEvent{})
+		d.deliver(id, platform.CloseEvent{Quitting: ev.i0 != 0})
 	case C.CP_EV_FRAME:
 		d.deliver(id, platform.FrameEvent{})
 	case C.CP_EV_SCALE:

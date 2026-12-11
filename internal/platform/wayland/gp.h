@@ -37,6 +37,7 @@ enum {
 	                      // d0,d1 = position; s0 = the dropped data on GP_DND_DROP
 	                      // (malloc'd, or NULL; the receiver frees it)
 	GP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
+	GP_EV_IDLE,           // an idle watch (gp_idle_watch): u0 = its id; i0 = 1 idle, 0 back
 };
 
 enum { GP_DND_ENTER = 1, GP_DND_MOTION, GP_DND_LEAVE, GP_DND_DROP };
@@ -138,6 +139,12 @@ void gp_window_show_menu(gp_window *w, int x, int y);
 // xdg-activation.
 void gp_window_request_attention(gp_window *w);
 void gp_window_activate_token(gp_window *w, const char *token);
+
+// Idle watches (ext-idle-notify-v1): GP_EV_IDLE when the user's left the
+// keyboard and pointer alone for timeout_ms, and when they're back.
+// gp_idle_watch returns 0 where the compositor hasn't the protocol.
+int gp_idle_watch(gp_display *d, uint32_t id, uint32_t timeout_ms);
+void gp_idle_unwatch(gp_display *d, uint32_t id);
 // gp_window_set_appmenu tells a KDE compositor where the window's menu
 // is on DBus (an empty service: it has none); it returns 0 when the
 // compositor has no use for it.

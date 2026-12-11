@@ -45,7 +45,7 @@ func (w *Window) handle(e platform.Event) {
 	case platform.FrameEvent:
 		w.frameWait = false
 	case platform.CloseEvent:
-		w.emit(CloseRequest{})
+		w.emit(CloseRequest{Quitting: e.Quitting})
 	case platform.FocusEvent:
 		w.mainFocused, w.focusSeen = e.Focused, true
 		if !e.Focused {

@@ -3,6 +3,7 @@ package platform
 import (
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -221,4 +222,22 @@ type HotKeys interface {
 	// not another app's).
 	RegisterHotKey(id int, keys string, pressed func()) bool
 	UnregisterHotKey(id int)
+}
+
+// IdleWatcher is a display that says when the user's left the keyboard
+// and pointer alone (Wayland's ext-idle-notify, macOS's HID idle time).
+// WatchIdle calls f (on any goroutine, in order) with true once they've
+// been idle for after, and false when they're back; ok is false where
+// it can't tell. Its calls (and stop's) come from the event loop's
+// goroutine.
+type IdleWatcher interface {
+	WatchIdle(after time.Duration, f func(idle bool)) (stop func(), ok bool)
+}
+
+// AppHooks is a display with app-wide requests (macOS's): reopen when
+// the Dock icon's clicked with no window showing, and quitWindowless
+// when the user quits an app with no windows. Either may be called on
+// the event loop's goroutine, from within Wait: they mustn't block.
+type AppHooks interface {
+	SetAppHooks(reopen, quitWindowless func())
 }

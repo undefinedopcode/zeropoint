@@ -15,7 +15,7 @@ enum {
 	CP_EV_CONFIGURE = 1,  // i0,i1 = content size (logical); u0 = serial; u1 = state flags;
 	                      // u2 = the title bar: 0 the system's, 1 zeropoint's, 2 zeropoint's
 	                      // with the system's buttons in it (cp_window_set_titlebar)
-	CP_EV_CLOSE,
+	CP_EV_CLOSE,          // i0 = 1: the app is quitting
 	CP_EV_FRAME,
 	CP_EV_SCALE,          // d0 = scale
 	CP_EV_POINTER_ENTER,  // d0,d1 = position
