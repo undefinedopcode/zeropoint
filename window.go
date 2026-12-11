@@ -47,6 +47,11 @@ const (
 // Window is a toplevel window. Its methods may be called from any
 // goroutine.
 type Window struct {
+	// Activate called before the window opened: done once it has (on
+	// the event loop).
+	activateOnOpen bool
+	activateToken  string
+
 	effects       EffectsLevel // SetEffects
 	timing        frameTimes   // $ZEROPOINT_FRAMETIME
 	reducedMotion bool         // SetReducedMotion
@@ -351,6 +356,10 @@ func (w *Window) open() error {
 	if tok := os.Getenv("XDG_ACTIVATION_TOKEN"); tok != "" {
 		nw.ActivateToken(tok)
 		os.Unsetenv("XDG_ACTIVATION_TOKEN")
+	}
+	if w.activateOnOpen {
+		w.activateOnOpen = false
+		w.activate(w.activateToken)
 	}
 	return nil
 }

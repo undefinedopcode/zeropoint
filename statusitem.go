@@ -232,13 +232,19 @@ func (c *pixCache) pixmaps(ic *IconImage, col Color) []sni.Pixmap {
 // without which the compositor only marks it as wanting attention.
 func (w *Window) Activate(token string) {
 	w.app.Post(func() {
-		if w.native == nil {
+		if w.native == nil { // not open yet: once it is
+			w.activateOnOpen, w.activateToken = true, token
 			return
 		}
-		if token == "" && runtime.GOOS != "darwin" { // (macOS's apps bring themselves forward)
-			w.native.RequestAttention()
-			return
-		}
-		w.native.ActivateToken(token)
+		w.activate(token)
 	})
+}
+
+// activate is Activate, on the event loop with the window open.
+func (w *Window) activate(token string) {
+	if token == "" && runtime.GOOS != "darwin" { // (macOS's apps bring themselves forward)
+		w.native.RequestAttention()
+		return
+	}
+	w.native.ActivateToken(token)
 }
