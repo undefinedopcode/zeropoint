@@ -469,12 +469,43 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 				}
 			}
 		}
-		// An element stored: a[i] = v.
+		// A field stored: o.f = v (o.f -= v…).
+		if len(stack) == 2 && !top && j-i >= 3 && numOperand(nodes[stack[0]].k) && numOperand(nodes[stack[1]].k) && !numArith(nodes[stack[0]].k) {
+			var p *namedProp
+			strict := false
+			switch ins := ins.(type) {
+			case *setPropP:
+				p = &ins.namedProp
+			case *setPropStrictP:
+				p, strict = &ins.namedProp, true
+			}
+			if p != nil {
+				x := &fieldStore{first: code[i], skip: j + 1 - i, p: p, strict: strict,
+					obj: compileObj(nodes, leaves, stack[0])}
+				if numArith(nodes[stack[1]].k) {
+					x.fn = compileNum(nodes, leaves, stack[1])
+				} else {
+					x.val = compileObj(nodes, leaves, stack[1])
+				}
+				return x, x.skip
+			}
+		}
+		// An element stored: a[i] = v (a statement: _setElemP, or
+		// _setElem and _pop).
 		if len(stack) == 3 && !top && j-i >= 3 && numOperand(nodes[stack[0]].k) && numOperand(nodes[stack[1]].k) && numOperand(nodes[stack[2]].k) {
+			n := 1
 			switch ins.(type) {
-			case _setElemP, _setElemStrictP:
-				if !numArith(nodes[stack[0]].k) {
-					x := &elemStore{first: code[i], skip: j + 1 - i,
+			case _setElem, _setElemStrict:
+				if j+1 < len(code) && code[j+1] == pop {
+					n = 2
+				} else {
+					n = 0
+				}
+			}
+			switch ins.(type) {
+			case _setElemP, _setElemStrictP, _setElem, _setElemStrict:
+				if !numArith(nodes[stack[0]].k) && n > 0 {
+					x := &elemStore{first: code[i], skip: j + n - i,
 						obj: compileObj(nodes, leaves, stack[0]), idx: compileNum(nodes, leaves, stack[1])}
 					if numArith(nodes[stack[2]].k) {
 						x.fn = compileNum(nodes, leaves, stack[2])
@@ -492,6 +523,18 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		}
 		d := len(stack)
 		switch ins := ins.(type) {
+		case _dup:
+			if d < 1 || !numOperand(nodes[stack[d-1]].k) {
+				break
+			}
+			stack = append(stack, stack[d-1])
+			continue
+		case dupLast:
+			if ins != 2 || d < 2 || !numOperand(nodes[stack[d-1]].k) || !numOperand(nodes[stack[d-2]].k) {
+				break
+			}
+			stack = append(stack, stack[d-2], stack[d-1])
+			continue
 		case *getProp:
 			if d < 1 || numArith(nodes[stack[d-1]].k) || !numOperand(nodes[stack[d-1]].k) {
 				break
@@ -1074,4 +1117,45 @@ func (x *elemStore) try(vm *vm) bool {
 		}
 	}
 	return false
+}
+
+// fieldStore is o.f = v as a statement (setPropP, or setPropStrictP):
+// v worked out, then set as they'd set it.
+type fieldStore struct {
+	first  instruction
+	obj    objFn
+	fn     numFn
+	val    objFn
+	p      *namedProp
+	strict bool
+	skip   int
+	misses atomic.Int32
+	off    atomic.Bool
+}
+
+func (x *fieldStore) exec(vm *vm) {
+	if !x.off.Load() {
+		if o, ok := x.obj(vm).(*Object); ok {
+			var v Value
+			if x.fn != nil {
+				if f, ok := x.fn(vm); ok {
+					v = floatToValue(f)
+				}
+			} else {
+				v = x.val(vm)
+			}
+			if v != nil {
+				// (At the set's instruction: what it throws, and a
+				// setter's caller, are where they were.)
+				vm.pc += x.skip - 1
+				x.p.setOn(vm, o, v, x.strict)
+				vm.pc++
+				return
+			}
+		}
+		if x.misses.Add(1) > numExprMaxMisses {
+			x.off.Store(true)
+		}
+	}
+	x.first.exec(vm)
 }

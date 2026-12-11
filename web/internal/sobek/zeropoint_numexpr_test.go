@@ -137,6 +137,19 @@ ms.push(useG(2));
 try { (function () { return gl * 2 + 1 })() } catch (e) { ms.push(e.name) }
 try { (function () { return notThere * 2 + 1 })() } catch (e) { ms.push(e.name) }
 got.push(ms.join(" "));
+// Fields stored: plain, setters, read-only (and strict), += on
+// elements of typed arrays, and where an error's thrown.
+var fs = [], so = {x: 1, get y() { return 2 }, set y(v) { fs.push("set " + v) }};
+Object.defineProperty(so, "ro", {value: 5, writable: false});
+function upd(o, k) { o.x -= k * 2; o.y += k * 3; o.ro *= k + 1; return o.x }
+fs.push(upd(so, 2), so.ro);
+function updStrict(o, k) { "use strict"; o.x += k * 1; o.ro *= k + 1 }
+try { updStrict(so, 1) } catch (e) { fs.push(e.name, e.stack.split("\n")[1].trim()) }
+var ct = new Float64Array(4), cb = [1, 2, 3, 4];
+function mm(n) { for (var i = 0; i < 2; i++) for (var j = 0; j < 2; j++) { ct[i * n + j] += cb[j * n + i] * 2; cb[i * n + j] -= i + j; } }
+mm(2); mm(2);
+fs.push(Array.from(ct).join(","), cb.join(","));
+got.push(fs.join(" "));
 var result = out.length ? out.slice(0, 10).join(" ") : got.join(" ");
 let gl = 1;
 result`)
@@ -147,7 +160,8 @@ result`)
 		"2,2,2,13,2,5,2,2,5,5,TypeError,TypeError,TypeError,2,2 "+
 		"2.6 400 2 [2.6,400,400,null,null,2,2] 2.6 400 2 [2.6,400,400,null,null,2,2] 1 2  [1,2,3] 2.6 400 2 [] "+
 		"2.6 9 2 [2.6,9,9,null,null,2,2] 2.5999999046325684 400  [2.5999999046325684,400,400] 2 144  [2,144,144] "+
-		"TypeError TypeError 2.6/400 735 5 -15 5 6 5 1 7 7 ReferenceError ReferenceError"; got != want {
+		"TypeError TypeError 2.6/400 735 5 -15 5 6 5 1 7 7 ReferenceError ReferenceError "+
+		"set 8 -3 5 TypeError at updStrict (<eval>:134:58(16)) 4,10,2,12 1,0,1,0"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	// They're made.
