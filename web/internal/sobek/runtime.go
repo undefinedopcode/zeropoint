@@ -200,7 +200,11 @@ type Runtime struct {
 	shapes shapes // (zeropoint)
 	// protoEpoch is changed when an object an inline cache relies on
 	// changes (zeropoint_ic.go).
-	protoEpoch      uint64
+	protoEpoch uint64
+	// noIndexes' answer, for idxFreeProto at idxFreeEpoch (zeropoint).
+	idxFreeProto    *Object
+	idxFreeEpoch    uint64
+	idxFree         bool
 	builtins        map[string]bool // zeropoint: script names whose functions are built-ins (MarkBuiltin)
 	global          global
 	globalObject    *Object

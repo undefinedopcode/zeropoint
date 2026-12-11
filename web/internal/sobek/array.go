@@ -229,7 +229,8 @@ func (a *arrayObject) _setOwnIdx(idx uint32, val Value, throw bool) bool {
 	}
 
 	if prop == nil {
-		if proto := a.prototype; proto != nil {
+		// (zeropoint: not if no object of the chain has an indexed property)
+		if proto := a.prototype; proto != nil && !a.val.runtime.noIndexes(proto) {
 			// we know it's foreign because prototype loops are not allowed
 			if res, ok := proto.self.setForeignIdx(valueInt(idx), val, a.val, throw); ok {
 				return res

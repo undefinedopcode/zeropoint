@@ -74,3 +74,28 @@ func TestHost(t *testing.T) {
 		t.Error("inherited")
 	}
 }
+
+// An array's new elements go to a setter of the prototype chain's for
+// their index, once there is one (and not before).
+func TestArrayProtoIndexes(t *testing.T) {
+	r := New()
+	v, err := r.RunString(`
+var a = [], got = [];
+a[0] = 1; a.push(2);
+Object.defineProperty(Array.prototype, "2", {set(v) { got.push("A" + v) }, configurable: true});
+a[2] = 3; a.push(4);
+delete Array.prototype[2];
+a[2] = 5;
+Object.defineProperty(Object.prototype, "7", {set(v) { got.push("O" + v) }, configurable: true});
+a[7] = 6;
+var p = Object.create(Array.prototype); var b = []; Object.setPrototypeOf(b, p); Object.defineProperty(p, "0", {set(v) { got.push("P" + v) }});
+b[0] = 7; b[1] = 8;
+delete Object.prototype[7];
+[got.join(), a.length, a[2], b.length].join(" ")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.String(), "A3,A4,O6,P7 3 5 2"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
