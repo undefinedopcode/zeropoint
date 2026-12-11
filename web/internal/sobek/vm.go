@@ -479,6 +479,37 @@ func floatToValue(f float64) (result Value) {
 	return valueFloat(f)
 }
 
+// intPair (zeropoint) is two ints, if they are: a bitwise operation on
+// them is ToInt32's wrapping of each, and needn't look at them again.
+func intPair(l, r Value) (a, b int64, ok bool) {
+	if x, ok := l.(valueInt); ok {
+		if y, ok := r.(valueInt); ok {
+			return int64(x), int64(y), true
+		}
+	}
+	return 0, 0, false
+}
+
+// floatPair (zeropoint) is two numbers as floats, when either is a
+// float and both are numbers (ints or floats): arithmetic on them needn't
+// look at them again (toNumeric's making an integral float an int).
+func floatPair(l, r Value) (a, b float64, ok bool) {
+	switch x := l.(type) {
+	case valueFloat:
+		switch y := r.(type) {
+		case valueFloat:
+			return float64(x), float64(y), true
+		case valueInt:
+			return float64(x), float64(y), true
+		}
+	case valueInt:
+		if y, ok := r.(valueFloat); ok {
+			return float64(x), float64(y), true
+		}
+	}
+	return 0, 0, false
+}
+
 func toNumeric(value Value) Value {
 	switch v := value.(type) {
 	case valueInt, *valueBigInt:
@@ -1423,6 +1454,12 @@ type _add struct{}
 var add _add
 
 func (_add) exec(vm *vm) {
+	if a, b, ok := floatPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.sp--
+		vm.stack[vm.sp-1] = floatToValue(a + b)
+		vm.pc++
+		return
+	}
 	right := vm.stack[vm.sp-1]
 	left := vm.stack[vm.sp-2]
 
@@ -1482,6 +1519,12 @@ type _sub struct{}
 var sub _sub
 
 func (_sub) exec(vm *vm) {
+	if a, b, ok := floatPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.sp--
+		vm.stack[vm.sp-1] = floatToValue(a - b)
+		vm.pc++
+		return
+	}
 	right := vm.stack[vm.sp-1]
 	left := vm.stack[vm.sp-2]
 
@@ -1523,6 +1566,12 @@ type _mul struct{}
 var mul _mul
 
 func (_mul) exec(vm *vm) {
+	if a, b, ok := floatPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.sp--
+		vm.stack[vm.sp-1] = floatToValue(a * b)
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 
@@ -1606,6 +1655,12 @@ type _div struct{}
 var div _div
 
 func (_div) exec(vm *vm) {
+	if a, b, ok := floatPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.sp--
+		vm.stack[vm.sp-1] = floatToValue(a / b)
+		vm.pc++
+		return
+	}
 	leftValue := toNumeric(vm.stack[vm.sp-2])
 	rightValue := toNumeric(vm.stack[vm.sp-1])
 
@@ -1822,6 +1877,12 @@ type _and struct{}
 var and _and
 
 func (_and) exec(vm *vm) {
+	if a, b, ok := intPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.stack[vm.sp-2] = intToValue(int64(int32(a) & int32(b)))
+		vm.sp--
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 	var result Value
@@ -1848,6 +1909,12 @@ type _or struct{}
 var or _or
 
 func (_or) exec(vm *vm) {
+	if a, b, ok := intPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.stack[vm.sp-2] = intToValue(int64(int32(a) | int32(b)))
+		vm.sp--
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 	var result Value
@@ -1874,6 +1941,12 @@ type _xor struct{}
 var xor _xor
 
 func (_xor) exec(vm *vm) {
+	if a, b, ok := intPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.stack[vm.sp-2] = intToValue(int64(int32(a) ^ int32(b)))
+		vm.sp--
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 	var result Value
@@ -1933,6 +2006,12 @@ type _sal struct{}
 var sal _sal
 
 func (_sal) exec(vm *vm) {
+	if a, b, ok := intPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.stack[vm.sp-2] = intToValue(int64(int32(a) << (uint32(b) & 0x1F)))
+		vm.sp--
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 	var result Value
@@ -1959,6 +2038,12 @@ type _sar struct{}
 var sar _sar
 
 func (_sar) exec(vm *vm) {
+	if a, b, ok := intPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.stack[vm.sp-2] = intToValue(int64(int32(a) >> (uint32(b) & 0x1F)))
+		vm.sp--
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 	var result Value
@@ -1985,6 +2070,12 @@ type _shr struct{}
 var shr _shr
 
 func (_shr) exec(vm *vm) {
+	if a, b, ok := intPair(vm.stack[vm.sp-2], vm.stack[vm.sp-1]); ok {
+		vm.stack[vm.sp-2] = intToValue(int64(uint32(a) >> (uint32(b) & 0x1F)))
+		vm.sp--
+		vm.pc++
+		return
+	}
 	left := toNumeric(vm.stack[vm.sp-2])
 	right := toNumeric(vm.stack[vm.sp-1])
 
@@ -4861,6 +4952,24 @@ func toPrimitive(v Value) Value {
 
 func cmp(px, py Value) Value {
 	var ret bool
+	// (zeropoint: numbers first.)
+	if x, ok := px.(valueInt); ok {
+		if y, ok := py.(valueInt); ok {
+			if x < y {
+				return valueTrue
+			}
+			return valueFalse
+		}
+	}
+	if a, b, ok := floatPair(px, py); ok {
+		switch {
+		case a != a || b != b:
+			return _undefined
+		case a < b:
+			return valueTrue
+		}
+		return valueFalse
+	}
 	xs, isPxString := px.(String)
 	ys, isPyString := py.(String)
 

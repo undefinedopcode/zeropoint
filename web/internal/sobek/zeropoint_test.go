@@ -29,3 +29,24 @@ func TestExtraArgsNotInVars(t *testing.T) {
 		}
 	}
 }
+
+// Arithmetic's and bitwise operations' fast paths agree with the slow.
+func TestNumberFastPaths(t *testing.T) {
+	r := New()
+	v, err := r.RunString(`
+var vals = [0, -0, 1, -1, 2.5, -2.5, 255, 256, -257, 2147483647, 2147483648, -2147483649, 4294967296, 9007199254740991, -9007199254740992, 1e300, -1e-300, NaN, Infinity, -Infinity, 0.1];
+var out = [];
+for (var x of vals) for (var y of vals) {
+	var o = {valueOf() { return x }}; // the slow path's answer
+	out.push(Object.is(x + y, o + y), Object.is(x - y, o - y), Object.is(x * y, o * y), Object.is(x / y, o / y),
+		(x << y) === (o << y), (x >> y) === (o >> y), (x >>> y) === (o >>> y), (x & y) === (o & y), (x | y) === (o | y), (x ^ y) === (o ^ y),
+		(x < y) === (o < y), (x <= y) === (o <= y), (x > y) === (o > y), (x >= y) === (o >= y));
+}
+out.indexOf(false) + " " + (0x7fffffff << 1) + " " + (-1 >>> 0) + " " + (4294967297 | 0) + " " + (1/(-0 * 1)) + " " + (1/(0 / -5))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.String(), "-1 -2 4294967295 1 -Infinity -Infinity"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
