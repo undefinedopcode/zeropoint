@@ -115,11 +115,10 @@ func (e *scriptEnv) list(ns []*dom.Node) *sobek.Object { return e.listObj("NodeL
 // named by its elements' ids and names, as browsers' are.
 func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
 	vm := e.vm
-	o := vm.CreateObject(e.protos[kind])
+	// Its items are wrapped when they're first read (a selector's
+	// thousand matches, of which a page reads the length).
+	o := vm.NewIndexed(e.protos[kind], len(ns), func(i int) sobek.Value { return e.wrap(ns[i]) })
 	o.DefineDataPropertySymbol(listSym, vm.ToValue(listRef{ns}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-	for i, n := range ns {
-		o.DefineDataProperty(strconv.Itoa(i), e.wrap(n), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-	}
 	if kind != "NodeList" && kind != "RadioNodeList" {
 		for _, n := range ns {
 			for _, k := range []string{n.ID(), n.Attr("name")} {

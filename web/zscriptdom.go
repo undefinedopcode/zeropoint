@@ -225,13 +225,71 @@ func descendants(n *dom.Node, f func(*dom.Node) bool) []*dom.Node {
 	return out
 }
 
-// selectors parses a selector list, or throws SyntaxError.
+// selectors parses a selector list, or throws SyntaxError. Lists are
+// kept, parsed, for the next time (a page asks for the same ones).
 func (e *scriptEnv) selectors(s string) []*css.Complex {
+	if cs, ok := e.selCache[s]; ok {
+		return cs
+	}
 	cs, err := css.ParseSelectorString(s)
 	if err != nil || len(cs) == 0 {
 		panic(e.domErr("SyntaxError", "'"+s+"' is not a valid selector"))
 	}
+	if e.selCache == nil || len(e.selCache) >= 512 {
+		e.selCache = map[string][]*css.Complex{}
+	}
+	e.selCache[s] = cs
 	return cs
+}
+
+// A query's answer is kept until the document next changes (its
+// Version): a page asks the same again, a loop's every turn.
+type queryKey struct {
+	n    *dom.Node
+	kind byte // 'a' querySelectorAll, 'q' querySelector, 't' by tag, 'c' by class
+	arg  string
+}
+
+// queried is the answer kept for k, if the document's unchanged since.
+func (e *scriptEnv) queried(k queryKey) ([]*dom.Node, bool) {
+	d := k.n.Doc()
+	if d == nil || d != e.queryDoc || d.Version != e.queryAt {
+		return nil, false
+	}
+	ns, ok := e.queries[k]
+	return ns, ok
+}
+
+// keep keeps ns as k's answer (a selector's, if it's one whose matches
+// only the tree and attributes decide: no pseudo-classes, which can
+// follow what Version doesn't count).
+func (e *scriptEnv) keep(k queryKey, cs []*css.Complex, ns []*dom.Node) {
+	d := k.n.Doc()
+	if d == nil || (cs != nil && !plainSelectors(cs)) {
+		return
+	}
+	if d != e.queryDoc || d.Version != e.queryAt || len(e.queries) >= 256 {
+		e.queries, e.queryDoc, e.queryAt = map[queryKey][]*dom.Node{}, d, d.Version
+	}
+	e.queries[k] = ns
+}
+
+// plainSelectors says whether cs have only types, ids, classes and
+// attributes, and no pseudo-elements.
+func plainSelectors(cs []*css.Complex) bool {
+	for _, c := range cs {
+		if c.Pseudo != "" || c.Lead != 0 {
+			return false
+		}
+		for _, cp := range c.Compounds {
+			for _, s := range cp.Simple {
+				if s.Kind == css.SelPseudo || len(s.Args) > 0 {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 type domError struct{ name, msg string }
@@ -737,7 +795,15 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 		return nil
 	}, nil)
 	e.method(p, "querySelector", func(n *dom.Node, c sobek.FunctionCall) any {
-		cs := e.selectors(c.Argument(0).String())
+		arg := c.Argument(0).String()
+		cs := e.selectors(arg)
+		k := queryKey{n, 'q', arg}
+		if ns, ok := e.queried(k); ok {
+			if len(ns) == 0 {
+				return (*dom.Node)(nil)
+			}
+			return ns[0]
+		}
 		var found *dom.Node
 		n.Walk(func(x *dom.Node) bool {
 			if found != nil {
@@ -748,26 +814,51 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 			}
 			return found == nil
 		})
+		if found != nil {
+			e.keep(k, cs, []*dom.Node{found})
+		} else {
+			e.keep(k, cs, []*dom.Node{})
+		}
 		return found
 	})
 	e.method(p, "querySelectorAll", func(n *dom.Node, c sobek.FunctionCall) any {
-		cs := e.selectors(c.Argument(0).String())
-		return descendants(n, func(x *dom.Node) bool { return css.MatchesAny(cs, x) })
+		arg := c.Argument(0).String()
+		cs := e.selectors(arg)
+		k := queryKey{n, 'a', arg}
+		if ns, ok := e.queried(k); ok {
+			return ns
+		}
+		ns := descendants(n, func(x *dom.Node) bool { return css.MatchesAny(cs, x) })
+		e.keep(k, cs, ns)
+		return ns
 	})
 	e.method(p, "getElementsByTagName", func(n *dom.Node, c sobek.FunctionCall) any {
 		t := strings.ToLower(c.Argument(0).String())
-		return htmlColl(descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) }))
+		k := queryKey{n, 't', t}
+		if ns, ok := e.queried(k); ok {
+			return htmlColl(ns)
+		}
+		ns := descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) })
+		e.keep(k, nil, ns)
+		return htmlColl(ns)
 	})
 	e.method(p, "getElementsByClassName", func(n *dom.Node, c sobek.FunctionCall) any {
-		want := strings.Fields(c.Argument(0).String())
-		return htmlColl(descendants(n, func(x *dom.Node) bool {
+		arg := c.Argument(0).String()
+		k := queryKey{n, 'c', arg}
+		if ns, ok := e.queried(k); ok {
+			return htmlColl(ns)
+		}
+		want := strings.Fields(arg)
+		ns := descendants(n, func(x *dom.Node) bool {
 			for _, w := range want {
 				if !x.HasClass(w) {
 					return false
 				}
 			}
 			return len(want) > 0
-		}))
+		})
+		e.keep(k, nil, ns)
+		return htmlColl(ns)
 	})
 	e.method(p, "append", func(n *dom.Node, c sobek.FunctionCall) any {
 		e.insert(n, e.nodesArg(c), nil)

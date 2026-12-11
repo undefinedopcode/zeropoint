@@ -56,6 +56,7 @@ const (
 	icRecvTemplated // own entries only
 	icRecvArguments
 	icRecvTyped
+	icRecvIndexed // NewIndexed's: named properties only (icName)
 )
 
 type propCache struct {
@@ -143,6 +144,8 @@ func icSelf(o objectImpl, name unistring.String) (*baseObject, uint8) {
 		return &s.baseObject, icRecvArguments
 	case *typedArrayObject:
 		return &s.baseObject, icRecvTyped
+	case *indexedObject:
+		return &s.baseObject, icRecvIndexed
 	}
 	return nil, 0
 }

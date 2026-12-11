@@ -583,14 +583,16 @@ func (e *scriptEnv) styleSheet(n *dom.Node, base, text string) {
 // changed, or slots came or went); slotchange is fired for those that
 // did, after the task.
 func (e *scriptEnv) slotWatch(parent *dom.Node) {
-	if parent == nil || !e.wants("slotchange") {
+	if parent == nil {
 		return
 	}
 	root := parent.Shadow() // a host's child
 	if root == nil {
 		root = dom.ShadowRootOf(parent) // slots, in a shadow tree
 	}
-	if root == nil {
+	// (Only then whether anyone listens: that can mean looking through the
+	// page for on<type> attributes, every time its shape changes.)
+	if root == nil || !e.wants("slotchange") {
 		return
 	}
 	if e.slotRoots == nil {
