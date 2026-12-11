@@ -176,6 +176,8 @@ type nativeFuncObject struct {
 	// do anything (a typed array's length), for numExprs; nil: it can't
 	// say (the getter's to be called).
 	get1 func(this *Object) Value
+	// num1 (zeropoint): …and its value as a number, if it's one.
+	num1 func(this *Object) (float64, bool)
 
 	// callApply: it's Function.prototype.call or apply, done without a
 	// run of the interpreter of its own when the interpreter calls it

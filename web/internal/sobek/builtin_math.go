@@ -558,3 +558,9 @@ func (r *Runtime) pureGetter(f *Object, g func(*Object) Value) *Object {
 	f.self.(*nativeFuncObject).get1 = g
 	return f
 }
+
+// numGetter marks f, a pureGetter, as n too: its value as a number.
+func (r *Runtime) numGetter(f *Object, n func(*Object) (float64, bool)) *Object {
+	f.self.(*nativeFuncObject).num1 = n
+	return f
+}

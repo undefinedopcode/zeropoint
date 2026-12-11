@@ -72,6 +72,8 @@ func fuseNumLoops(code []instruction) {
 		}
 		if l := numLoopOf(code, h, j, c); l != nil {
 			code[h] = l
+		} else if l := fieldLoopOf(code, h, j, c); l != nil {
+			code[h] = l
 		}
 	}
 }
@@ -104,6 +106,11 @@ func numLoopOf(code []instruction, h, j int, c *numCond) *numLoop {
 			return nil
 		}
 		switch x := code[pc].(type) {
+		case jump:
+			if x != 1 {
+				return nil
+			}
+			pc++
 		case *numExpr:
 			if x.tree == nil || x.fn == nil || x.top || x.store1 || x.store <= 0 {
 				return nil
@@ -326,7 +333,10 @@ func (l *numLoop) exec(vm *vm) {
 			regs[k] = float64(v)
 		case valueFloat:
 			regs[k] = float64(v)
-		default: // (nil: a let before it's set)
+		case nil: // (a let of its body's, not set till it's been round)
+			l.first.exec(vm)
+			return
+		default:
 			l.miss(vm)
 			return
 		}

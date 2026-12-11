@@ -427,7 +427,10 @@ type vm struct {
 
 	stashAllocs int
 
-	interrupted   uint32 // interruptBit, yieldBit
+	interrupted   uint32    // interruptBit, yieldBit
+	zpRegs        []float64 // a numLoop's variables, while it runs (zeropoint_numloop.go)
+	zpPool        []float64 // (registers for them: takeRegs)
+	zpTop         int
 	interruptVal  interface{}
 	interruptLock sync.Mutex
 	yieldFn       func() // (zeropoint)

@@ -77,7 +77,8 @@ type numExpr struct {
 	store int   // the variable it's stored in (storeStackP), if > 0
 	// store1: …the args are in a stash (storeStack1P): stack[sb+store].
 	store1 bool
-	skip   int // how many instructions it is
+	lex    bool // …a let's (storeStackLexP): not before it's set
+	skip   int  // how many instructions it is
 	// misses counts its operands that weren't numbers; past
 	// numExprMaxMisses it gives up (off), and does the instructions.
 	// (Programs can be run by more than one runtime, on other goroutines.)
@@ -90,7 +91,7 @@ type numExpr struct {
 type numTree struct {
 	nodes  []numNode
 	leaves []numLeaf
-	roots  [2]int
+	roots  [3]int
 }
 
 const numExprMaxMisses = 64
@@ -116,8 +117,11 @@ func (x *numExpr) exec(vm *vm) {
 	case x.store > 0:
 		if x.store1 {
 			vm.stack[vm.sb+x.store] = v
+		} else if p := &vm.stack[vm.sb+vm.args+x.store]; x.lex && *p == nil {
+			x.miss(vm) // (its store throws)
+			return
 		} else {
-			vm.stack[vm.sb+vm.args+x.store] = v
+			*p = v
 		}
 		if x.top {
 			vm.sp--
@@ -256,18 +260,49 @@ func stashAt(vm *vm, g uint32) Value {
 // that can't do anything: a typed array's length), or an array's
 // length; or nil, false.
 func peekField(r *Runtime, p *namedProp, v Value) (Value, bool) {
+	x, this, ok := peekSlot(r, p, v)
+	if !ok || this == nil {
+		return x, ok
+	}
+	return propOf(x, this)
+}
+
+// peekNum is peekField's value as a number (false: not one, or can't),
+// a getter's that can say it as a number (a typed array's length)
+// without a Value.
+func peekNum(r *Runtime, p *namedProp, v Value) (float64, bool) {
+	x, this, ok := peekSlot(r, p, v)
+	if !ok {
+		return 0, false
+	}
+	if this != nil {
+		if g, ok := x.(*valueProperty); ok && g.accessor && g.getterFunc != nil {
+			if nf, ok := g.getterFunc.self.(*nativeFuncObject); ok && nf.num1 != nil {
+				return nf.num1(this)
+			}
+		}
+		if x, ok = propOf(x, this); !ok {
+			return 0, false
+		}
+	}
+	return toFloat(x)
+}
+
+// peekSlot is what peekField finds: a property's slot's value, and the
+// object it's of (nil: x is the value itself).
+func peekSlot(r *Runtime, p *namedProp, v Value) (x Value, this *Object, ok bool) {
 	o, ok := v.(*Object)
 	if !ok || !p.cacheable {
-		return nil, false
+		return nil, nil, false
 	}
 	if p.name == "length" {
 		if a, ok := o.self.(*arrayObject); ok {
-			return intToValue(int64(a.length)), true
+			return intToValue(int64(a.length)), nil, true
 		}
 	}
 	b, recv := icSelf(o.self, p.name)
 	if b == nil || b.values.dict != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	e := p.c.find(b.values.shape, recv, b.prototype)
 	if e == nil {
@@ -278,26 +313,54 @@ func peekField(r *Runtime, p *namedProp, v Value) (Value, bool) {
 		p.c.fillGet(r, o, p.name)
 		if s := b.values.shape; s != nil {
 			if i := s.find(p.name); i >= 0 {
-				return propOf(b.values.vals[i], o)
+				return b.values.vals[i], o, true
 			}
 		}
-		return nil, false
+		return nil, nil, false
 	}
 	switch e.kind {
 	case icOwn:
-		return propOf(b.values.vals[e.idx], o)
+		return b.values.vals[e.idx], o, true
 	case icProto:
 		if b.prototype != e.proto || r.protoEpoch != e.epoch {
-			return nil, false
+			return nil, nil, false
 		}
 		if e.holder == nil {
-			return _undefined, true // (nowhere)
+			return _undefined, nil, true // (nowhere)
 		}
 		if hb := e.hb; hb != nil && hb.values.shape == e.hshape && hb.values.dict == nil {
-			return propOf(hb.values.vals[e.hidx], o)
+			return hb.values.vals[e.hidx], o, true
 		}
 	}
-	return nil, false
+	return nil, nil, false
+}
+
+// ownNum is v's field p, if it's a plain object's own number where the
+// cache's first entry says (n-body's a.x): peekField's commonest, sooner.
+func ownNum(p *namedProp, v Value) (float64, bool) {
+	o, ok := v.(*Object)
+	if !ok {
+		return 0, false
+	}
+	b, ok := o.self.(*baseObject)
+	if !ok || b.values.dict != nil || !p.cacheable {
+		return 0, false
+	}
+	es := p.c.e.Load()
+	if es == nil || es.n == 0 {
+		return 0, false
+	}
+	e := &es.e[0]
+	if e.shape != b.values.shape || e.shape == nil || e.kind != icOwn || e.recv != icRecvPlain {
+		return 0, false
+	}
+	switch x := b.values.vals[e.idx].(type) {
+	case valueInt:
+		return float64(x), true
+	case valueFloat:
+		return float64(x), true
+	}
+	return 0, false
 }
 
 // propOf is a property's value, for this: a data property's, or a getter's
@@ -463,11 +526,11 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 			root := stack[0]
 			num := numArith(nodes[root].k)
 			// Stored in a variable: there, at once.
-			if st, st1 := numStoreOf(next); st > 0 && (ops > 0 || fields > 0) {
-				x := &numExpr{first: code[i], top: top, store: st, store1: st1, skip: j + 1 - i}
+			if st, st1, lex := numStoreOf(next); st > 0 && (ops > 0 || fields > 0) {
+				x := &numExpr{first: code[i], top: top, store: st, store1: st1, lex: lex, skip: j + 1 - i,
+					tree: &numTree{nodes: nodes, leaves: leaves, roots: [3]int{root}}}
 				if num {
 					x.fn = compileNum(nodes, leaves, root)
-					x.tree = &numTree{nodes: nodes, leaves: leaves, roots: [2]int{root}}
 				} else {
 					x.val = compileObj(nodes, leaves, root)
 				}
@@ -524,7 +587,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 					c := &numCond{first: code[i], op: op,
 						l: compileNum(nodes, leaves, stack[0]), r: compileNum(nodes, leaves, stack[1]),
 						t: j + 2 - i, f: j + 1 - i + int(jn),
-						tree: &numTree{nodes: nodes, leaves: leaves, roots: [2]int{stack[0], stack[1]}}}
+						tree: &numTree{nodes: nodes, leaves: leaves, roots: [3]int{stack[0], stack[1]}}}
 					return c, j + 2 - i
 				}
 			}
@@ -541,7 +604,8 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 			}
 			if p != nil {
 				x := &fieldStore{first: code[i], skip: j + 1 - i, p: p, strict: strict,
-					obj: compileObj(nodes, leaves, stack[0])}
+					obj:  compileObj(nodes, leaves, stack[0]),
+					tree: &numTree{nodes: nodes, leaves: leaves, roots: [3]int{stack[0], stack[1]}}}
 				if numArith(nodes[stack[1]].k) {
 					x.fn = compileNum(nodes, leaves, stack[1])
 				} else {
@@ -566,7 +630,8 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 			case _setElemP, _setElemStrictP, _setElem, _setElemStrict:
 				if !numArith(nodes[stack[0]].k) && n > 0 {
 					x := &elemStore{first: code[i], skip: j + n - i,
-						obj: compileObj(nodes, leaves, stack[0]), idx: compileNum(nodes, leaves, stack[1])}
+						obj: compileObj(nodes, leaves, stack[0]), idx: compileNum(nodes, leaves, stack[1]),
+						tree: &numTree{nodes: nodes, leaves: leaves, roots: [3]int{stack[0], stack[1], stack[2]}}}
 					if numArith(nodes[stack[2]].k) {
 						x.fn = compileNum(nodes, leaves, stack[2])
 					} else {
@@ -652,19 +717,22 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 }
 
 // numStoreOf is the variable ins stores the stack's top in, and pops
-// (0: none), and whether the args are in a stash (stack[sb+n]).
-func numStoreOf(ins instruction) (int, bool) {
+// (0: none), whether the args are in a stash (stack[sb+n]), and whether
+// it's a let's (it throws if it's not set).
+func numStoreOf(ins instruction) (int, bool, bool) {
 	switch st := ins.(type) {
 	case storeStackP:
-		return int(st), false
+		return int(st), false, false
 	case initStackP:
-		return int(st), false
+		return int(st), false, false
 	case storeStack1P:
-		return int(st), true
+		return int(st), true, false
 	case initStack1P:
-		return int(st), true
+		return int(st), true, false
+	case storeStackLexP:
+		return int(st), false, true
 	}
-	return 0, false
+	return 0, false, false
 }
 
 // toU32 is ToUint32(f).
@@ -693,10 +761,10 @@ func compileNum(nodes []numNode, leaves []numLeaf, n int) numFn {
 			if v == nil {
 				return 0, false
 			}
-			if v, ok := peekField(vm.r, p, v); ok {
-				return toFloat(v)
+			if f, ok := ownNum(p, v); ok {
+				return f, true
 			}
-			return 0, false
+			return peekNum(vm.r, p, v)
 		}
 	case nElem:
 		o, i := compileObj(nodes, leaves, nd.a), compileNum(nodes, leaves, nd.b)
@@ -708,6 +776,9 @@ func compileNum(nodes []numNode, leaves []numLeaf, n int) numFn {
 			f, ok := i(vm)
 			if !ok {
 				return 0, false
+			}
+			if n, ok := typedAt(v, f); ok {
+				return n, true
 			}
 			if v := peekElem(v, f); v != nil {
 				return toFloat(v)
@@ -794,6 +865,9 @@ func compileObj(nodes []numNode, leaves []numLeaf, n int) objFn {
 }
 
 func numLeafFn(l *numLeaf) numFn {
+	if k, ok := l.load.(loadReg); ok {
+		return func(vm *vm) (float64, bool) { return vm.zpRegs[k], true }
+	}
 	if ld, ok := l.load.(loadVal); ok && !l.top {
 		f, _ := toFloat(ld.v)
 		return func(*vm) (float64, bool) { return f, true }
@@ -818,6 +892,9 @@ func numLeafFn(l *numLeaf) numFn {
 
 // objLeafFn is l.read, for its kind of load.
 func objLeafFn(l *numLeaf) objFn {
+	if k, ok := l.load.(loadReg); ok {
+		return func(vm *vm) Value { return floatToValue(vm.zpRegs[k]) }
+	}
 	if l.top {
 		return func(vm *vm) Value { return vm.stack[vm.sp-1] }
 	}
@@ -1125,6 +1202,7 @@ type elemStore struct {
 	skip   int
 	misses atomic.Int32
 	off    atomic.Bool
+	tree   *numTree
 }
 
 func (x *elemStore) exec(vm *vm) {
@@ -1156,6 +1234,9 @@ func (x *elemStore) try(vm *vm) bool {
 		n, ok := x.fn(vm)
 		if !ok {
 			return false
+		}
+		if a, ok := o.self.(*typedArrayObject); ok && setTypedNum(a, i, n) {
+			return true
 		}
 		v = floatToValue(n)
 	} else if v = x.val(vm); v == nil {
@@ -1199,6 +1280,7 @@ type fieldStore struct {
 	skip   int
 	misses atomic.Int32
 	off    atomic.Bool
+	tree   *numTree
 }
 
 func (x *fieldStore) exec(vm *vm) {
