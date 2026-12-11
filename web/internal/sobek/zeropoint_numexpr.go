@@ -22,11 +22,19 @@ import (
 // integral), and the bitwise operators' ToInt32 is taken of each
 // operand as they'd take it.
 
-const numExprMaxDepth = 16
+const (
+	numExprMaxDepth = 16 // numbers on its stack at once
+	numExprMaxObjs  = 4  // objects
+)
 
 // A numExpr's program, in postfix.
 const (
-	nLeaf = iota
+	nLeaf    = iota // a number: leaves[leaf]
+	nLeafObj        // an object (or anything): leaves[leaf]
+	nProp           // the object's field prop, a number
+	nPropObj        // …an object
+	nElem           // the object's element (the number), a number
+	nElemObj        // …an object
 	nAdd
 	nSub
 	nMul
@@ -43,25 +51,28 @@ const (
 	nBnot
 )
 
-type numStep struct {
-	k    uint8
-	leaf int32 // nLeaf: x.leaves'
+// numLeaf is an operand: a variable or constant (load), or the stack's
+// top (top).
+type numLeaf struct {
+	load instruction
+	top  bool
 }
 
-// numLeaf is an operand: a variable or constant (load), or the stack's
-// top (top), and then its fields (props), if any.
-type numLeaf struct {
-	load  instruction
-	top   bool
-	props []*getProp
-}
+// numFn is a compiled expression's number (false: it can't, here), and
+// objFn its object (or other operand; nil: it can't).
+type (
+	numFn func(vm *vm) (float64, bool)
+	objFn func(vm *vm) Value
+)
 
 type numExpr struct {
-	first  instruction // the instruction it replaced: the way back
-	prog   []numStep
-	leaves []numLeaf
-	top    bool // it starts by replacing the stack's top (an object's field)
-	skip   int  // how many instructions it is
+	first instruction // the instruction it replaced: the way back
+	fn    numFn
+	top   bool // it starts by replacing the stack's top (an object's field)
+	store int  // the variable it's stored in (storeStackP), if > 0
+	// store1: …the args are in a stash (storeStack1P): stack[sb+store].
+	store1 bool
+	skip   int // how many instructions it is
 	// misses counts its operands that weren't numbers; past
 	// numExprMaxMisses it gives up (off), and does the instructions.
 	// (Programs can be run by more than one runtime, on other goroutines.)
@@ -76,64 +87,76 @@ func (x *numExpr) exec(vm *vm) {
 		x.first.exec(vm)
 		return
 	}
-	var st [numExprMaxDepth]float64
-	sp := 0
-	for _, op := range x.prog {
-		switch op.k {
-		case nLeaf:
-			f, ok := x.leaves[op.leaf].read(vm)
-			if !ok {
-				if x.misses.Add(1) > numExprMaxMisses {
-					x.off.Store(true)
-				}
-				x.first.exec(vm)
-				return
-			}
-			st[sp] = f
-			sp++
-		case nNeg:
-			st[sp-1] = -st[sp-1]
-		case nPlus:
-		case nBnot:
-			st[sp-1] = float64(^int32(floatToUint32(st[sp-1])))
-		default:
-			sp--
-			a, b := st[sp-1], st[sp]
-			var r float64
-			switch op.k {
-			case nAdd:
-				r = a + b
-			case nSub:
-				r = a - b
-			case nMul:
-				r = a * b
-			case nDiv:
-				r = a / b
-			case nMod:
-				r = jsMod(a, b)
-			case nSal:
-				r = float64(int32(floatToUint32(a)) << (floatToUint32(b) & 31))
-			case nSar:
-				r = float64(int32(floatToUint32(a)) >> (floatToUint32(b) & 31))
-			case nShr:
-				r = float64(floatToUint32(a) >> (floatToUint32(b) & 31))
-			case nAnd:
-				r = float64(int32(floatToUint32(a)) & int32(floatToUint32(b)))
-			case nOr:
-				r = float64(int32(floatToUint32(a)) | int32(floatToUint32(b)))
-			case nXor:
-				r = float64(int32(floatToUint32(a)) ^ int32(floatToUint32(b)))
-			}
-			st[sp-1] = r
-		}
+	f, ok := x.fn(vm)
+	if !ok {
+		x.miss(vm)
+		return
 	}
-	v := floatToValue(st[0])
-	if x.top {
+	v := floatToValue(f)
+	switch {
+	case x.store > 0:
+		if x.store1 {
+			vm.stack[vm.sb+x.store] = v
+		} else {
+			vm.stack[vm.sb+vm.args+x.store] = v
+		}
+		if x.top {
+			vm.sp--
+		}
+	case x.top:
 		vm.stack[vm.sp-1] = v
-	} else {
+	default:
 		vm.push(v)
 	}
 	vm.pc += x.skip
+}
+
+// miss does the instructions, as they were: an operand wasn't what it
+// can do.
+func (x *numExpr) miss(vm *vm) {
+	if x.misses.Add(1) > numExprMaxMisses {
+		x.off.Store(true)
+	}
+	x.first.exec(vm)
+}
+
+func toFloat(v Value) (float64, bool) {
+	switch n := v.(type) {
+	case valueInt:
+		return float64(n), true
+	case valueFloat:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// peekElem is o's element i, if it's an array's (or a typed array's)
+// own, there (or nil).
+func peekElem(o Value, f float64) Value {
+	obj, ok := o.(*Object)
+	if !ok || !(f >= 0 && f < 1<<31) {
+		return nil
+	}
+	i := int(f)
+	if float64(i) != f {
+		return nil
+	}
+	switch a := obj.self.(type) {
+	case *arrayObject:
+		if i < len(a.values) {
+			switch v := a.values[i].(type) {
+			case nil, *valueProperty:
+				return nil // (a hole: the prototype's; a getter)
+			default:
+				return v
+			}
+		}
+	case *typedArrayObject:
+		if i < a.length && !a.viewedArrayBuf.detached && a.viewedArrayBuf.data != nil {
+			return a.typedArray.get(i + a.offset)
+		}
+	}
+	return nil
 }
 
 // jsMod is a % b, as JS's (the dividend's sign; NaN for b 0 or a
@@ -161,52 +184,35 @@ func jsMod(a, b float64) float64 {
 	return math.Mod(a, b)
 }
 
-// read is the leaf's value, if it's a number and reading it can't do
-// anything.
-func (l *numLeaf) read(vm *vm) (float64, bool) {
-	var v Value
+// read is the leaf's value (nil: it's not set, or it'd do something to
+// read it).
+func (l *numLeaf) read(vm *vm) Value {
 	if l.top {
-		v = vm.stack[vm.sp-1]
-	} else {
-		switch ld := l.load.(type) {
-		case loadVal:
-			v = ld.v
-		case loadStack:
-			v = vm.stack[vm.sb+vm.args+int(ld)]
-		case loadStack1:
-			v = vm.stack[vm.sb+int(ld)]
-		case loadStackLex:
-			if ld <= 0 {
-				if int(-ld) > vm.args {
-					return 0, false
-				}
-				v = vm.stack[vm.sb+int(-ld)]
-			} else {
-				v = vm.stack[vm.sb+vm.args+int(ld)]
+		return vm.stack[vm.sp-1]
+	}
+	switch ld := l.load.(type) {
+	case loadVal:
+		return ld.v
+	case loadStack:
+		return vm.stack[vm.sb+vm.args+int(ld)]
+	case loadStack1:
+		return vm.stack[vm.sb+int(ld)]
+	case loadStackLex:
+		if ld <= 0 {
+			if int(-ld) > vm.args {
+				return nil
 			}
-		case loadStack1Lex:
-			v = vm.stack[vm.sb+int(ld)]
-		case loadStash:
-			v = stashAt(vm, uint32(ld))
-		case loadStashLex:
-			v = stashAt(vm, uint32(ld))
-		default:
-			return 0, false
+			return vm.stack[vm.sb+int(-ld)]
 		}
+		return vm.stack[vm.sb+vm.args+int(ld)]
+	case loadStack1Lex:
+		return vm.stack[vm.sb+int(ld)]
+	case loadStash:
+		return stashAt(vm, uint32(ld))
+	case loadStashLex:
+		return stashAt(vm, uint32(ld))
 	}
-	for _, p := range l.props {
-		var ok bool
-		if v, ok = peekField(vm.r, &p.namedProp, v); !ok {
-			return 0, false
-		}
-	}
-	switch n := v.(type) {
-	case valueInt:
-		return float64(n), true
-	case valueFloat:
-		return float64(n), true
-	}
-	return 0, false
+	return nil
 }
 
 // stashAt is a loadStash's variable (nil, before it's set).
@@ -311,69 +317,395 @@ func numLoad(ins instruction) bool {
 	return false
 }
 
+// A numExpr's expression, as it's found: a tree.
+type numNode struct {
+	k    uint8 // nLeaf, nProp, nElem, or an operator
+	a, b int   // operands (nodes): a's the object, for nProp and nElem
+	leaf int32
+	prop *getProp
+}
+
+func numArith(k uint8) bool { return k >= nAdd }
+
 // numExprAt is the longest number expression starting at code[i], or
 // nil.
 func numExprAt(code []instruction, i int) *numExpr {
-	x := &numExpr{}
-	d, j := 0, i
-	props := func(l *numLeaf) {
-		for j < len(code) {
-			g, ok := code[j].(*getProp)
-			if !ok {
-				return
-			}
-			l.props = append(l.props, g)
-			j++
-		}
+	var nodes []numNode
+	var leaves []numLeaf
+	var stack []int
+	add := func(n numNode) {
+		nodes = append(nodes, n)
+		stack = append(stack, len(nodes)-1)
 	}
+	top := false
 	if _, ok := code[i].(*getProp); ok {
-		l := numLeaf{top: true}
-		props(&l)
-		x.top = true
-		x.leaves = append(x.leaves, l)
-		x.prog = append(x.prog, numStep{k: nLeaf})
-		d = 1
+		leaves = append(leaves, numLeaf{top: true})
+		add(numNode{k: nLeaf})
+		top = true
 	}
 	var best *numExpr
-	ops, fields := 0, x.top
-	for {
-		// (One operator is worth it only with a field to read: x + 1 is
-		// better done by fuse's binConst.)
-		if d == 1 && (ops > 1 || ops == 1 && fields) {
-			best = &numExpr{first: code[i], prog: x.prog[:len(x.prog):len(x.prog)], leaves: x.leaves[:len(x.leaves):len(x.leaves)], top: x.top, skip: j - i}
+	ops, fields := 0, 0
+	for j := i; ; j++ {
+		// (One operator is worth it only with a field or element to
+		// read: x + 1 is better done by fuse's binConst.)
+		if len(stack) == 1 && (ops > 1 || ops == 1 && fields > 0) && j-i >= 3 {
+			x := emitNumExpr(nodes, leaves, stack[0])
+			x.first, x.top, x.skip = code[i], top, j-i
+			// (Stored in a variable: there, at once.)
+			if j < len(code) {
+				switch st := code[j].(type) {
+				case storeStackP:
+					x.store = int(st)
+				case initStackP:
+					x.store = int(st)
+				case storeStack1P:
+					x.store, x.store1 = int(st), true
+				case initStack1P:
+					x.store, x.store1 = int(st), true
+				}
+				if x.store > 0 {
+					x.skip++
+				} else {
+					x.store, x.store1 = 0, false
+				}
+			}
+			best = x
 		}
-		if j >= len(code) {
+		if j >= len(code) || len(stack) > numExprMaxDepth {
 			break
 		}
 		ins := code[j]
 		if numLoad(ins) {
-			if d >= numExprMaxDepth {
+			leaves = append(leaves, numLeaf{load: ins})
+			add(numNode{k: nLeaf, leaf: int32(len(leaves) - 1)})
+			continue
+		}
+		d := len(stack)
+		switch ins := ins.(type) {
+		case *getProp:
+			if d < 1 || numArith(nodes[stack[d-1]].k) {
 				break
 			}
-			l := numLeaf{load: ins}
-			j++
-			props(&l)
-			fields = fields || len(l.props) > 0
-			x.prog = append(x.prog, numStep{k: nLeaf, leaf: int32(len(x.leaves))})
-			x.leaves = append(x.leaves, l)
-			d++
-		} else if k := numBinOp(ins); k != 0 && d >= 2 {
-			x.prog = append(x.prog, numStep{k: k})
-			d--
-			ops++
-			j++
-		} else if k := numUnOp(ins); k != 0 && d >= 1 {
-			x.prog = append(x.prog, numStep{k: k})
-			ops++
-			j++
-		} else {
-			break
+			a := stack[d-1]
+			stack = stack[:d-1]
+			fields++
+			add(numNode{k: nProp, a: a, prop: ins})
+			continue
+		case _getElem:
+			if d < 2 || numArith(nodes[stack[d-2]].k) {
+				break
+			}
+			a, b := stack[d-2], stack[d-1]
+			stack = stack[:d-2]
+			fields++
+			add(numNode{k: nElem, a: a, b: b})
+			continue
 		}
-	}
-	if best == nil || best.skip < 3 {
-		return nil
+		if k := numBinOp(ins); k != 0 && d >= 2 {
+			a, b := stack[d-2], stack[d-1]
+			stack = stack[:d-2]
+			ops++
+			add(numNode{k: k, a: a, b: b})
+			continue
+		}
+		if k := numUnOp(ins); k != 0 && d >= 1 {
+			a := stack[d-1]
+			stack = stack[:d-1]
+			ops++
+			add(numNode{k: k, a: a})
+			continue
+		}
+		break
 	}
 	return best
+}
+
+// emitNumExpr compiles the expression at root (a number).
+func emitNumExpr(nodes []numNode, leaves []numLeaf, root int) *numExpr {
+	return &numExpr{fn: compileNum(nodes, leaves, root)}
+}
+
+// toU32 is ToUint32(f).
+func toU32(f float64) uint32 {
+	if f > -1<<62 && f < 1<<62 {
+		return uint32(int64(f)) // (truncated, then mod 2^32)
+	}
+	return floatToUint32(f)
+}
+
+func compileNum(nodes []numNode, leaves []numLeaf, n int) numFn {
+	nd := &nodes[n]
+	switch nd.k {
+	case nLeaf:
+		return numLeafFn(&leaves[nd.leaf])
+	case nProp:
+		o, p := compileObj(nodes, leaves, nd.a), &nd.prop.namedProp
+		return func(vm *vm) (float64, bool) {
+			v := o(vm)
+			if v == nil {
+				return 0, false
+			}
+			if v, ok := peekField(vm.r, p, v); ok {
+				return toFloat(v)
+			}
+			return 0, false
+		}
+	case nElem:
+		o, i := compileObj(nodes, leaves, nd.a), compileNum(nodes, leaves, nd.b)
+		return func(vm *vm) (float64, bool) {
+			v := o(vm)
+			if v == nil {
+				return 0, false
+			}
+			f, ok := i(vm)
+			if !ok {
+				return 0, false
+			}
+			if v := peekElem(v, f); v != nil {
+				return toFloat(v)
+			}
+			return 0, false
+		}
+	case nNeg, nPlus, nBnot:
+		a := compileNum(nodes, leaves, nd.a)
+		switch nd.k {
+		case nNeg:
+			return func(vm *vm) (float64, bool) { f, ok := a(vm); return -f, ok }
+		case nBnot:
+			return func(vm *vm) (float64, bool) { f, ok := a(vm); return float64(^int32(toU32(f))), ok }
+		}
+		return a
+	}
+	l := compileNum(nodes, leaves, nd.a)
+	if c, ok := numConst(nodes, leaves, nd.b); ok {
+		return binConstFn(nd.k, l, c)
+	}
+	return binFn(nd.k, l, compileNum(nodes, leaves, nd.b))
+}
+
+// numConst is node n's value, if it's a constant.
+func numConst(nodes []numNode, leaves []numLeaf, n int) (float64, bool) {
+	if nd := &nodes[n]; nd.k == nLeaf {
+		if ld, ok := leaves[nd.leaf].load.(loadVal); ok {
+			return toFloat(ld.v)
+		}
+	}
+	return 0, false
+}
+
+func compileObj(nodes []numNode, leaves []numLeaf, n int) objFn {
+	nd := &nodes[n]
+	switch nd.k {
+	case nLeaf:
+		return objLeafFn(&leaves[nd.leaf])
+	case nProp:
+		o, p := compileObj(nodes, leaves, nd.a), &nd.prop.namedProp
+		return func(vm *vm) Value {
+			if v := o(vm); v != nil {
+				if v, ok := peekField(vm.r, p, v); ok {
+					return v
+				}
+			}
+			return nil
+		}
+	case nElem:
+		o, i := compileObj(nodes, leaves, nd.a), compileNum(nodes, leaves, nd.b)
+		return func(vm *vm) Value {
+			if v := o(vm); v != nil {
+				if f, ok := i(vm); ok {
+					return peekElem(v, f)
+				}
+			}
+			return nil
+		}
+	}
+	panic("numExpr: an operator's result as an object")
+}
+
+func numLeafFn(l *numLeaf) numFn {
+	if ld, ok := l.load.(loadVal); ok && !l.top {
+		f, _ := toFloat(ld.v)
+		return func(*vm) (float64, bool) { return f, true }
+	}
+	if !l.top {
+		switch ld := l.load.(type) {
+		case loadStack:
+			n := int(ld)
+			return func(vm *vm) (float64, bool) { return toFloat(vm.stack[vm.sb+vm.args+n]) }
+		case loadStack1:
+			n := int(ld)
+			return func(vm *vm) (float64, bool) { return toFloat(vm.stack[vm.sb+n]) }
+		case loadStackLex:
+			if n := int(ld); n > 0 {
+				return func(vm *vm) (float64, bool) { return toFloat(vm.stack[vm.sb+vm.args+n]) }
+			}
+		}
+	}
+	o := objLeafFn(l)
+	return func(vm *vm) (float64, bool) { return toFloat(o(vm)) }
+}
+
+// objLeafFn is l.read, for its kind of load.
+func objLeafFn(l *numLeaf) objFn {
+	if l.top {
+		return func(vm *vm) Value { return vm.stack[vm.sp-1] }
+	}
+	switch ld := l.load.(type) {
+	case loadVal:
+		v := ld.v
+		return func(*vm) Value { return v }
+	case loadStack:
+		n := int(ld)
+		return func(vm *vm) Value { return vm.stack[vm.sb+vm.args+n] }
+	case loadStack1:
+		n := int(ld)
+		return func(vm *vm) Value { return vm.stack[vm.sb+n] }
+	case loadStack1Lex:
+		n := int(ld)
+		return func(vm *vm) Value { return vm.stack[vm.sb+n] }
+	case loadStackLex:
+		n := int(ld)
+		if n > 0 {
+			return func(vm *vm) Value { return vm.stack[vm.sb+vm.args+n] }
+		}
+		return func(vm *vm) Value {
+			if -n > vm.args {
+				return nil
+			}
+			return vm.stack[vm.sb-n]
+		}
+	case loadStash:
+		return stashFn(uint32(ld))
+	case loadStashLex:
+		return stashFn(uint32(ld))
+	}
+	return l.read
+}
+
+// stashFn is stashAt(g), for its level.
+func stashFn(g uint32) objFn {
+	idx := g & 0x00FFFFFF
+	switch g >> 24 {
+	case 0:
+		return func(vm *vm) Value {
+			if s := vm.stash; s.obj == nil {
+				return s.values[idx]
+			}
+			return nil
+		}
+	case 1:
+		return func(vm *vm) Value {
+			if s := vm.stash.outer; s.obj == nil {
+				return s.values[idx]
+			}
+			return nil
+		}
+	}
+	return func(vm *vm) Value { return stashAt(vm, g) }
+}
+
+func binFn(k uint8, l, r numFn) numFn {
+	switch k {
+	case nAdd:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return a + b, ok && ok2
+		}
+	case nSub:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return a - b, ok && ok2
+		}
+	case nMul:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return a * b, ok && ok2
+		}
+	case nDiv:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return a / b, ok && ok2
+		}
+	case nMod:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return jsMod(a, b), ok && ok2
+		}
+	case nSal:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return float64(int32(toU32(a)) << (toU32(b) & 31)), ok && ok2
+		}
+	case nSar:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return float64(int32(toU32(a)) >> (toU32(b) & 31)), ok && ok2
+		}
+	case nShr:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return float64(toU32(a) >> (toU32(b) & 31)), ok && ok2
+		}
+	case nAnd:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return float64(int32(toU32(a) & toU32(b))), ok && ok2
+		}
+	case nOr:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return float64(int32(toU32(a) | toU32(b))), ok && ok2
+		}
+	case nXor:
+		return func(vm *vm) (float64, bool) {
+			a, ok := l(vm)
+			b, ok2 := r(vm)
+			return float64(int32(toU32(a) ^ toU32(b))), ok && ok2
+		}
+	}
+	panic("numExpr: not an operator")
+}
+
+// binConstFn is l k c.
+func binConstFn(k uint8, l numFn, c float64) numFn {
+	u := toU32(c)
+	switch k {
+	case nAdd:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return a + c, ok }
+	case nSub:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return a - c, ok }
+	case nMul:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return a * c, ok }
+	case nDiv:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return a / c, ok }
+	case nSal:
+		u &= 31
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return float64(int32(toU32(a)) << u), ok }
+	case nSar:
+		u &= 31
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return float64(int32(toU32(a)) >> u), ok }
+	case nShr:
+		u &= 31
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return float64(toU32(a) >> u), ok }
+	case nAnd:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return float64(int32(toU32(a) & u)), ok }
+	case nOr:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return float64(int32(toU32(a) | u)), ok }
+	case nXor:
+		return func(vm *vm) (float64, bool) { a, ok := l(vm); return float64(int32(toU32(a) ^ u)), ok }
+	}
+	r := func(*vm) (float64, bool) { return c, true }
+	return binFn(k, l, r)
 }
 
 // fuseNumExprs puts number expressions in code.

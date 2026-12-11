@@ -13,7 +13,11 @@ func TestNumExprs(t *testing.T) {
 	v, err := r.RunString(`
 var vals = [0, -0, 1, -1, 2.5, -2.5, 255, 65536, 2147483647, 2147483648, -2147483649, 4294967297, 9007199254740991, 1e300, -1e-300, NaN, Infinity, -Infinity, 0.1, 3];
 function fast(x, y, o) {
-	return [x + y * x - y, (x - y) / (y + x), x % y + -x, (x << y) ^ (x >>> 3) | ~y, (x & y) + (x | 1) * (y >> 2),
+	var t = x * y + 1;
+	t = t * 2 - x;
+	let u = (t & 7) + (x >> 1);
+	var w = (function () { return x * u - y % 3 })();
+	return [t, u, w, x + y * x - y, (x - y) / (y + x), x % y + -x, (x << y) ^ (x >>> 3) | ~y, (x & y) + (x | 1) * (y >> 2),
 		o.a * o.b + o.a, -o.a % (o.b - 1), +x * 2 + 0.5, x * y * y * x / 3, (x ^ y) >>> 0];
 }
 var out = [];
@@ -36,11 +40,22 @@ function outer(k) { var m = 4; return function (z) { return k * m + k * 2 + (z |
 got.push(outer(5)(), outer(5)(7));
 // TDZ.
 try { (function () { var r = q * 2 + 1; let q = 3; return r })() } catch (e) { got.push(e.name) }
+// Elements: arrays (holes, getters, the prototype's), typed arrays,
+// indexes out of range or not ints, and objects in arrays.
+function el(a, i, j) { return a[i] * 2 + a[j] - a[i + j] }
+var arr = [1, 2, 3, 4], holes = [1, , 3], ta = new Float64Array([0.5, 1.5, 2.5]), ia = new Int32Array([7, -8, 9]);
+Object.defineProperty(holes, 3, {get() { n++; return 10 }});
+Array.prototype[1] = 100;
+got.push(el(arr, 1, 2), el(holes, 1, 2), el(holes, 0, 3), n, el(ta, 0, 2), el(ia, 1, 1), el(arr, 0.5, 1), el(arr, -1, 1), el(ta, 2, 1));
+delete Array.prototype[1];
+var bs = [{x: 1, m: 2}, {x: 5, m: 3}];
+function d(i, j) { return (bs[i].x - bs[j].x) * bs[j].m }
+got.push(d(0, 1), d(1, 0));
 out.length ? out.slice(0, 10).join(" ") : got.join(" ")`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "8 2 15 61 30 37 ReferenceError"; got != want {
+	if got, want := v.String(), "8 2 15 61 30 37 ReferenceError 3 193 2 5 1 -33 NaN NaN NaN -12 8"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	// They're made.
