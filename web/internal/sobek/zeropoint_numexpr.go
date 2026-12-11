@@ -238,6 +238,8 @@ func (l *numLeaf) read(vm *vm) Value {
 		return globalAt(vm, ld.name)
 	case argsLen, *argsElem:
 		return argsRead(vm, ld)
+	case loadReg:
+		return floatToValue(vm.zpRegs[ld])
 	}
 	return nil
 }

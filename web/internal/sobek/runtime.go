@@ -233,7 +233,7 @@ type Runtime struct {
 	importModuleDynamically ImportModuleDynamicallyCallback
 	evaluationState         *evaluationState
 
-	jobQueue []func()
+	jobQueue []promiseJob
 
 	// WeakRef targets kept until the job ends, and how
 	// FinalizationRegistry callbacks are scheduled (zeropoint).
@@ -3193,11 +3193,12 @@ func (r *Runtime) getHash() *maphash.Hash {
 
 // called when the top level function returns normally (i.e. control is passed outside the Runtime).
 func (r *Runtime) leave() {
-	var jobs []func()
+	var jobs []promiseJob
 	for len(r.jobQueue) > 0 {
 		jobs, r.jobQueue = r.jobQueue, jobs[:0]
-		for _, job := range jobs {
-			job()
+		for i := range jobs {
+			jobs[i].run(r)
+			jobs[i] = promiseJob{} // (not kept alive by the queue's array)
 		}
 	}
 	r.jobQueue = nil

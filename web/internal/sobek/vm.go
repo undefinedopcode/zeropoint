@@ -1008,6 +1008,23 @@ func (vm *vm) try(f func()) (ex *Exception) {
 	return
 }
 
+// tryCall1 is f(arg) (this undefined), as try would call it (zeropoint:
+// without a closure made for it).
+func (vm *vm) tryCall1(f func(FunctionCall) Value, arg Value) (res Value, ex *Exception) {
+	vm.pushTryFrame(tryPanicMarker, -1)
+	defer vm.popTryFrame()
+
+	defer func() {
+		if x := recover(); x != nil {
+			ex = vm.handleThrow(x)
+		}
+	}()
+
+	args := [1]Value{arg}
+	res = f(FunctionCall{This: _undefined, Arguments: args[:]})
+	return
+}
+
 func (vm *vm) runTry() (ex *Exception) {
 	vm.pushTryFrame(tryPanicMarker, -1)
 	defer vm.popTryFrame()

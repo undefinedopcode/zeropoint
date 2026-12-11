@@ -36,26 +36,30 @@ type jobCallback struct {
 type promiseCapability struct {
 	promise               *Object
 	resolveObj, rejectObj *Object
-	// res and rej (zeropoint): %Promise%'s capability's resolving
-	// functions, in Go; their objects (resolveObj, rejectObj) are made
-	// only if they're asked for (resolveFunc, rejectFunc).
-	res, rej func(Value) Value
+	// p (zeropoint): %Promise%'s capability's promise, resolved by
+	// resolve and reject in Go (resolved: they've been called); their
+	// objects (resolveObj, rejectObj) are made only if they're asked for
+	// (resolveFunc, rejectFunc).
+	p        *Promise
+	resolved bool
 }
 
 // resolveFunc is the capability's resolve function.
 func (pcap *promiseCapability) resolveFunc() *Object {
-	if pcap.resolveObj == nil && pcap.res != nil {
-		res := pcap.res
-		pcap.resolveObj = pcap.promise.runtime.newNativeFunc(func(call FunctionCall) Value { return res(call.Argument(0)) }, "", 1)
+	if pcap.resolveObj == nil && pcap.p != nil {
+		pcap.resolveObj = pcap.promise.runtime.newNativeFunc(func(call FunctionCall) Value {
+			return pcap.p.resolveOnce(&pcap.resolved, call.Argument(0))
+		}, "", 1)
 	}
 	return pcap.resolveObj
 }
 
 // rejectFunc is the capability's reject function.
 func (pcap *promiseCapability) rejectFunc() *Object {
-	if pcap.rejectObj == nil && pcap.rej != nil {
-		rej := pcap.rej
-		pcap.rejectObj = pcap.promise.runtime.newNativeFunc(func(call FunctionCall) Value { return rej(call.Argument(0)) }, "", 1)
+	if pcap.rejectObj == nil && pcap.p != nil {
+		pcap.rejectObj = pcap.promise.runtime.newNativeFunc(func(call FunctionCall) Value {
+			return pcap.p.rejectOnce(&pcap.resolved, call.Argument(0))
+		}, "", 1)
 	}
 	return pcap.rejectObj
 }
@@ -83,6 +87,9 @@ type Promise struct {
 	fulfillReactions []*promiseReaction
 	rejectReactions  []*promiseReaction
 	handled          bool
+	// reacts (zeropoint): the first then's reactions' room, the
+	// commonest's whole.
+	reacts [2]*promiseReaction
 }
 
 func (p *Promise) State() PromiseState {
@@ -114,38 +121,46 @@ func (p *Promise) createResolvingFunctions() (resolve, reject *Object) {
 // resolvingFuncs are p's resolving functions, in Go (zeropoint: made
 // objects only when they're wanted).
 func (p *Promise) resolvingFuncs() (resolve, reject func(Value) Value) {
+	alreadyResolved := new(bool)
+	return func(resolution Value) Value { return p.resolveOnce(alreadyResolved, resolution) },
+		func(reason Value) Value { return p.rejectOnce(alreadyResolved, reason) }
+}
+
+// resolveOnce is p's resolve function, *done says whether it or its
+// reject function's been called.
+func (p *Promise) resolveOnce(done *bool, resolution Value) Value {
+	if *done {
+		return _undefined
+	}
+	*done = true
 	r := p.val.runtime
-	alreadyResolved := false
-	return func(resolution Value) Value {
-			if alreadyResolved {
-				return _undefined
-			}
-			alreadyResolved = true
-			if resolution.SameAs(p.val) {
-				return p.reject(r.NewTypeError("Promise self-resolution"))
-			}
-			if obj, ok := resolution.(*Object); ok {
-				var thenAction Value
-				ex := r.vm.try(func() {
-					thenAction = obj.self.getStr("then", nil)
-				})
-				if ex != nil {
-					return p.reject(ex.val)
-				}
-				if call, ok := assertCallable(thenAction); ok {
-					job := r.newPromiseResolveThenableJob(p, resolution, &jobCallback{callback: call})
-					r.enqueuePromiseJob(job)
-					return _undefined
-				}
-			}
-			return p.fulfill(resolution)
-		}, func(reason Value) Value {
-			if alreadyResolved {
-				return _undefined
-			}
-			alreadyResolved = true
-			return p.reject(reason)
+	if resolution.SameAs(p.val) {
+		return p.reject(r.NewTypeError("Promise self-resolution"))
+	}
+	if obj, ok := resolution.(*Object); ok {
+		var thenAction Value
+		ex := r.vm.try(func() {
+			thenAction = obj.self.getStr("then", nil)
+		})
+		if ex != nil {
+			return p.reject(ex.val)
 		}
+		if call, ok := assertCallable(thenAction); ok {
+			job := r.newPromiseResolveThenableJob(p, resolution, &jobCallback{callback: call})
+			r.enqueuePromiseJob(job)
+			return _undefined
+		}
+	}
+	return p.fulfill(resolution)
+}
+
+// rejectOnce is p's reject function (as resolveOnce).
+func (p *Promise) rejectOnce(done *bool, reason Value) Value {
+	if *done {
+		return _undefined
+	}
+	*done = true
+	return p.reject(reason)
 }
 
 func (p *Promise) reject(reason Value) Value {
@@ -158,6 +173,7 @@ func (p *Promise) reject(reason Value) Value {
 		r.trackPromiseRejection(p, PromiseRejectionReject)
 	}
 	r.triggerPromiseReactions(reactions, reason)
+	p.reacts = [2]*promiseReaction{} // (after: reactions may be its)
 	return _undefined
 }
 
@@ -167,6 +183,7 @@ func (p *Promise) fulfill(value Value) Value {
 	p.fulfillReactions, p.rejectReactions = nil, nil
 	p.state = PromiseStateFulfilled
 	p.val.runtime.triggerPromiseReactions(reactions, value)
+	p.reacts = [2]*promiseReaction{} // (after: reactions may be its)
 	return _undefined
 }
 
@@ -187,16 +204,21 @@ func (p *Promise) addReactions(fulfillReaction *promiseReaction, rejectReaction 
 	}
 	switch p.state {
 	case PromiseStatePending:
+		if p.fulfillReactions == nil && p.rejectReactions == nil {
+			p.reacts = [2]*promiseReaction{fulfillReaction, rejectReaction}
+			p.fulfillReactions, p.rejectReactions = p.reacts[0:1:1], p.reacts[1:2:2]
+			break
+		}
 		p.fulfillReactions = append(p.fulfillReactions, fulfillReaction)
 		p.rejectReactions = append(p.rejectReactions, rejectReaction)
 	case PromiseStateFulfilled:
-		r.enqueuePromiseJob(r.newPromiseReactionJob(fulfillReaction, p.result))
+		r.enqueueReaction(fulfillReaction, p.result)
 	default:
 		reason := p.result
 		if !p.handled {
 			r.trackPromiseRejection(p, PromiseRejectionHandle)
 		}
-		r.enqueuePromiseJob(r.newPromiseReactionJob(rejectReaction, reason))
+		r.enqueueReaction(rejectReaction, reason)
 	}
 	p.handled = true
 }
@@ -216,53 +238,80 @@ func (r *Runtime) newPromiseResolveThenableJob(p *Promise, thenable Value, then 
 }
 
 func (r *Runtime) enqueuePromiseJob(job func()) {
-	r.jobQueue = append(r.jobQueue, job)
+	r.jobQueue = append(r.jobQueue, promiseJob{fn: job})
+}
+
+// promiseJob is a job: fn, or (zeropoint) a reaction to run with arg,
+// as newPromiseReactionJob's would, without a closure made for it.
+type promiseJob struct {
+	fn       func()
+	reaction *promiseReaction
+	arg      Value
+}
+
+func (j *promiseJob) run(r *Runtime) {
+	if j.fn != nil {
+		j.fn()
+		return
+	}
+	r.runReaction(j.reaction, j.arg)
+}
+
+func (r *Runtime) enqueueReaction(reaction *promiseReaction, argument Value) {
+	r.jobQueue = append(r.jobQueue, promiseJob{reaction: reaction, arg: argument})
 }
 
 func (r *Runtime) triggerPromiseReactions(reactions []*promiseReaction, argument Value) {
 	for _, reaction := range reactions {
-		r.enqueuePromiseJob(r.newPromiseReactionJob(reaction, argument))
+		r.enqueueReaction(reaction, argument)
 	}
 }
 
 func (r *Runtime) newPromiseReactionJob(reaction *promiseReaction, argument Value) func() {
-	return func() {
-		var handlerResult Value
-		fulfill := false
-		if reaction.handler == nil {
-			handlerResult = argument
-			if reaction.typ == promiseReactionFulfill {
-				fulfill = true
-			}
-		} else {
-			if tracker := r.asyncContextTracker; tracker != nil {
-				tracker.Resumed(reaction.asyncCtx)
-			}
-			ex := r.vm.try(func() {
-				handlerResult = r.callJobCallback(reaction.handler, _undefined, argument)
-				fulfill = true
-			})
-			if ex != nil {
-				handlerResult = ex.val
-			}
-			if tracker := r.asyncContextTracker; tracker != nil {
-				tracker.Exited()
-			}
+	return func() { r.runReaction(reaction, argument) }
+}
+
+// runReaction is a reaction job's work.
+func (r *Runtime) runReaction(reaction *promiseReaction, argument Value) {
+	var handlerResult Value
+	fulfill := false
+	if reaction.handler == nil {
+		handlerResult = argument
+		if reaction.typ == promiseReactionFulfill {
+			fulfill = true
 		}
-		if reaction.capability != nil {
-			if fulfill {
-				reaction.capability.resolve(handlerResult)
-			} else {
-				reaction.capability.reject(handlerResult)
-			}
+	} else {
+		if tracker := r.asyncContextTracker; tracker != nil {
+			tracker.Resumed(reaction.asyncCtx)
+		}
+		var ex *Exception
+		if handlerResult, ex = r.vm.tryCall1(reaction.handler.callback, argument); ex != nil {
+			handlerResult = ex.val
+		} else {
+			fulfill = true
+		}
+		if tracker := r.asyncContextTracker; tracker != nil {
+			tracker.Exited()
+		}
+	}
+	if reaction.capability != nil {
+		if fulfill {
+			reaction.capability.resolve(handlerResult)
+		} else {
+			reaction.capability.reject(handlerResult)
 		}
 	}
 }
 
-func (r *Runtime) newPromise(proto *Object) *Promise {
-	o := &Object{runtime: r}
+// promiseInline is a promise and its object, made at once (zeropoint).
+type promiseInline struct {
+	o Object
+	p Promise
+}
 
-	po := &Promise{}
+func (r *Runtime) newPromise(proto *Object) *Promise {
+	in := &promiseInline{o: Object{runtime: r}}
+	o, po := &in.o, &in.p
 	po.class = classObject
 	po.val = o
 	po.extensible = true
@@ -301,6 +350,9 @@ func (r *Runtime) promiseProto_then(call FunctionCall) Value {
 	thisObj := r.toObject(call.This)
 	if p, ok := thisObj.self.(*Promise); ok {
 		c := r.speciesConstructorObj(thisObj, r.getPromise())
+		if c == r.getPromise() {
+			return r.promiseThen(p, call.Argument(0), call.Argument(1))
+		}
 		resultCapability := r.newPromiseCapability(c)
 		return r.performPromiseThen(p, call.Argument(0), call.Argument(1), resultCapability)
 	}
@@ -311,8 +363,7 @@ func (r *Runtime) newPromiseCapability(c *Object) *promiseCapability {
 	pcap := new(promiseCapability)
 	if c == r.getPromise() {
 		p := r.newPromise(r.getPromisePrototype())
-		pcap.res, pcap.rej = p.resolvingFuncs()
-		pcap.promise = p.val
+		pcap.p, pcap.promise = p, p.val
 	} else {
 		var resolve, reject Value
 		executor := r.newNativeFunc(func(call FunctionCall) Value {
@@ -362,6 +413,33 @@ func (r *Runtime) performPromiseThen(p *Promise, onFulfilled, onRejected Value, 
 		return _undefined
 	}
 	return resultCapability.promise
+}
+
+// thenRecord is what a then of %Promise%'s makes, at once (zeropoint):
+// the new promise's capability, the reactions, and their handlers.
+type thenRecord struct {
+	cap      promiseCapability
+	ful, rej promiseReaction
+	fh, rh   jobCallback
+}
+
+// promiseThen is performPromiseThen, its result a new %Promise%.
+func (r *Runtime) promiseThen(p *Promise, onFulfilled, onRejected Value) Value {
+	t := &thenRecord{}
+	np := r.newPromise(r.getPromisePrototype())
+	t.cap.p, t.cap.promise = np, np.val
+	t.ful = promiseReaction{capability: &t.cap, typ: promiseReactionFulfill}
+	t.rej = promiseReaction{capability: &t.cap, typ: promiseReactionReject}
+	if f, ok := assertCallable(onFulfilled); ok {
+		t.fh.callback = f
+		t.ful.handler = &t.fh
+	}
+	if f, ok := assertCallable(onRejected); ok {
+		t.rh.callback = f
+		t.rej.handler = &t.rh
+	}
+	p.addReactions(&t.ful, &t.rej)
+	return np.val
 }
 
 func (r *Runtime) promiseProto_catch(call FunctionCall) Value {
@@ -414,16 +492,16 @@ func (r *Runtime) promiseProto_finally(call FunctionCall) Value {
 }
 
 func (pcap *promiseCapability) resolve(result Value) {
-	if pcap.res != nil {
-		pcap.res(result)
+	if pcap.p != nil {
+		pcap.p.resolveOnce(&pcap.resolved, result)
 		return
 	}
 	pcap.promise.runtime.toCallable(pcap.resolveObj)(FunctionCall{This: _undefined, Arguments: []Value{result}})
 }
 
 func (pcap *promiseCapability) reject(reason Value) {
-	if pcap.rej != nil {
-		pcap.rej(reason)
+	if pcap.p != nil {
+		pcap.p.rejectOnce(&pcap.resolved, reason)
 		return
 	}
 	pcap.promise.runtime.toCallable(pcap.rejectObj)(FunctionCall{This: _undefined, Arguments: []Value{reason}})

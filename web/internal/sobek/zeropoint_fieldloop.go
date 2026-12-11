@@ -183,6 +183,14 @@ func regTree(t *numTree, regOf map[int]int) *numTree {
 			n = int(ld)
 		case loadStackLex:
 			n = int(ld)
+		case *argsElem:
+			// (arguments[i]: its i, a register's.)
+			if j, ok := regOfLoad(ld.idx, regOf); ok {
+				a := *ld
+				a.idx = loadReg(j)
+				leaves[i].load = &a
+			}
+			continue
 		default:
 			continue
 		}
@@ -191,6 +199,21 @@ func regTree(t *numTree, regOf map[int]int) *numTree {
 		}
 	}
 	return &numTree{nodes: t.nodes, leaves: leaves, roots: t.roots}
+}
+
+// regOfLoad is the register a load of a variable loads, if it's one's.
+func regOfLoad(ins instruction, regOf map[int]int) (int, bool) {
+	var n int
+	switch ld := ins.(type) {
+	case loadStack:
+		n = int(ld)
+	case loadStackLex:
+		n = int(ld)
+	default:
+		return 0, false
+	}
+	k, ok := regOf[n]
+	return k, ok && n > 0
 }
 
 func cmpTrue(op uint8, a, b float64) bool {
