@@ -3,6 +3,8 @@ package sobek
 import (
 	"math"
 	"sync/atomic"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek/unistring"
 )
 
 // Number expressions (zeropoint): a run of the compiler's instructions
@@ -49,6 +51,8 @@ const (
 	nNeg
 	nPlus
 	nBnot
+	nCallee // a method (a): call(1)'s, next
+	nCall   // Math's function (a, an nCallee) of b
 )
 
 // numLeaf is an operand: a variable or constant (load), or the stack's
@@ -218,6 +222,8 @@ func (l *numLeaf) read(vm *vm) Value {
 		return stashAt(vm, uint32(ld))
 	case loadStashLex:
 		return stashAt(vm, uint32(ld))
+	case loadDynamic:
+		return globalAt(vm, ld.name)
 	}
 	return nil
 }
@@ -260,12 +266,45 @@ func peekField(r *Runtime, p *namedProp, v Value) (Value, bool) {
 	} else {
 		return nil, false
 	}
-	switch x := b.values.vals[i].(type) {
-	case nil, *valueProperty, *mappedProperty:
+	return dataOf(b.values.vals[i])
+}
+
+// dataOf is a property's value, if it's a data property's (not a getter's).
+func dataOf(v Value) (Value, bool) {
+	switch x := v.(type) {
+	case nil, *mappedProperty:
 		return nil, false
+	case *valueProperty:
+		if x.accessor {
+			return nil, false
+		}
+		return x.value, x.value != nil
 	default:
 		return x, true
 	}
+}
+
+// globalAt is loadDynamic's variable, if it's a variable's or the global
+// object's data property, there (nil: not, or it'd take a lookup that
+// could do something: a with's object's, a getter).
+func globalAt(vm *vm, name unistring.String) Value {
+	for s := vm.stash; s != nil; s = s.outer {
+		if s.obj != nil {
+			return nil
+		}
+		if idx, ok := s.names[name]; ok {
+			if idx&maskIndirect != 0 {
+				return nil
+			}
+			return s.values[idx&^maskTyp] // (nil: not yet set)
+		}
+	}
+	b, _ := icSelf(vm.r.globalObject.self, name)
+	if b == nil {
+		return nil
+	}
+	v, _ := dataOf(b.values.get(name))
+	return v
 }
 
 // numBinOp is ins's numExpr op, for a binary operator.
@@ -318,7 +357,7 @@ func numLoad(ins instruction) bool {
 		return ld > 0
 	case loadStack1:
 		return ld > 0
-	case loadStackLex, loadStack1Lex, loadStash, loadStashLex:
+	case loadStackLex, loadStack1Lex, loadStash, loadStashLex, loadDynamic:
 		return true
 	}
 	return false
@@ -332,7 +371,11 @@ type numNode struct {
 	prop *getProp
 }
 
-func numArith(k uint8) bool { return k >= nAdd }
+func numArith(k uint8) bool { return k >= nAdd && k != nCallee }
+
+// numOperand says whether node k can be an operand (of an operator, or
+// an object): not a callee, only call's.
+func numOperand(k uint8) bool { return k != nCallee }
 
 // numExprAt is the longest expression starting at code[i] that's
 // worth doing at once, and how many instructions it is, or nil.
@@ -358,7 +401,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		if j < len(code) {
 			next = code[j]
 		}
-		if len(stack) == 1 {
+		if len(stack) == 1 && numOperand(nodes[stack[0]].k) {
 			root := stack[0]
 			num := numArith(nodes[root].k)
 			// Stored in a variable: there, at once.
@@ -416,7 +459,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		}
 		ins := next
 		// A comparison, and its jump: a condition.
-		if len(stack) == 2 && !top && j+1 < len(code) {
+		if len(stack) == 2 && !top && j+1 < len(code) && numOperand(nodes[stack[0]].k) && numOperand(nodes[stack[1]].k) {
 			if jn, ok := code[j+1].(jneP); ok {
 				if op, ok := numCmpOp(ins); ok {
 					c := &numCond{first: code[i], op: op,
@@ -427,7 +470,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 			}
 		}
 		// An element stored: a[i] = v.
-		if len(stack) == 3 && !top && j-i >= 3 {
+		if len(stack) == 3 && !top && j-i >= 3 && numOperand(nodes[stack[0]].k) && numOperand(nodes[stack[1]].k) && numOperand(nodes[stack[2]].k) {
 			switch ins.(type) {
 			case _setElemP, _setElemStrictP:
 				if !numArith(nodes[stack[0]].k) {
@@ -450,7 +493,7 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		d := len(stack)
 		switch ins := ins.(type) {
 		case *getProp:
-			if d < 1 || numArith(nodes[stack[d-1]].k) {
+			if d < 1 || numArith(nodes[stack[d-1]].k) || !numOperand(nodes[stack[d-1]].k) {
 				break
 			}
 			a := stack[d-1]
@@ -458,8 +501,25 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 			fields++
 			add(numNode{k: nProp, a: a, prop: ins})
 			continue
+		case *getPropCallee:
+			if d < 1 || numArith(nodes[stack[d-1]].k) || !numOperand(nodes[stack[d-1]].k) {
+				break
+			}
+			a := stack[d-1]
+			stack = stack[:d-1]
+			add(numNode{k: nCallee, a: a, prop: (*getProp)(ins)})
+			continue
+		case call:
+			if ins != 1 || d < 2 || nodes[stack[d-2]].k != nCallee || !numOperand(nodes[stack[d-1]].k) {
+				break
+			}
+			a, b := stack[d-2], stack[d-1]
+			stack = stack[:d-2]
+			ops++
+			add(numNode{k: nCall, a: a, b: b})
+			continue
 		case _getElem:
-			if d < 2 || numArith(nodes[stack[d-2]].k) {
+			if d < 2 || numArith(nodes[stack[d-2]].k) || !numOperand(nodes[stack[d-2]].k) || !numOperand(nodes[stack[d-1]].k) {
 				break
 			}
 			a, b := stack[d-2], stack[d-1]
@@ -468,14 +528,14 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 			add(numNode{k: nElem, a: a, b: b})
 			continue
 		}
-		if k := numBinOp(ins); k != 0 && d >= 2 {
+		if k := numBinOp(ins); k != 0 && d >= 2 && numOperand(nodes[stack[d-2]].k) && numOperand(nodes[stack[d-1]].k) {
 			a, b := stack[d-2], stack[d-1]
 			stack = stack[:d-2]
 			ops++
 			add(numNode{k: k, a: a, b: b})
 			continue
 		}
-		if k := numUnOp(ins); k != 0 && d >= 1 {
+		if k := numUnOp(ins); k != 0 && d >= 1 && numOperand(nodes[stack[d-1]].k) {
 			a := stack[d-1]
 			stack = stack[:d-1]
 			ops++
@@ -543,6 +603,29 @@ func compileNum(nodes []numNode, leaves []numLeaf, n int) numFn {
 				return toFloat(v)
 			}
 			return 0, false
+		}
+	case nCall:
+		c := &nodes[nd.a]
+		o, p, arg := compileObj(nodes, leaves, c.a), &c.prop.namedProp, compileNum(nodes, leaves, nd.b)
+		return func(vm *vm) (float64, bool) {
+			v := o(vm)
+			if v == nil {
+				return 0, false
+			}
+			fn, ok := peekField(vm.r, p, v)
+			if !ok {
+				return 0, false
+			}
+			f, ok := fn.(*Object)
+			if !ok {
+				return 0, false
+			}
+			nf, ok := f.self.(*nativeFuncObject)
+			if !ok || nf.math1 == nil {
+				return 0, false
+			}
+			x, ok := arg(vm)
+			return nf.math1(x), ok
 		}
 	case nNeg, nPlus, nBnot:
 		a := compileNum(nodes, leaves, nd.a)

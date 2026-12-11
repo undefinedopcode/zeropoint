@@ -167,6 +167,10 @@ type nativeFuncObject struct {
 	f         func(FunctionCall) Value
 	construct func(args []Value, newTarget *Object) *Object
 
+	// math1 (zeropoint): f, for a number, if it's one of Math's that is
+	// only a function of it (Math.sqrt's math.Sqrt), for numExprs.
+	math1 func(float64) float64
+
 	// callApply: it's Function.prototype.call or apply, done without a
 	// run of the interpreter of its own when the interpreter calls it
 	// (zeropoint_callapply.go).

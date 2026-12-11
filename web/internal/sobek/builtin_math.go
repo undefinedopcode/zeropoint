@@ -4,6 +4,8 @@ import (
 	"math"
 	"math/bits"
 	"sync"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek/unistring"
 )
 
 func (r *Runtime) math_abs(call FunctionCall) Value {
@@ -480,43 +482,43 @@ func createMathTemplate() *objectTemplate {
 
 	t.putSym(SymToStringTag, func(r *Runtime) Value { return valueProp(asciiString(classMath), false, false, true) })
 
-	t.putStr("abs", func(r *Runtime) Value { return r.methodProp(r.math_abs, "abs", 1) })
-	t.putStr("acos", func(r *Runtime) Value { return r.methodProp(r.math_acos, "acos", 1) })
-	t.putStr("acosh", func(r *Runtime) Value { return r.methodProp(r.math_acosh, "acosh", 1) })
-	t.putStr("asin", func(r *Runtime) Value { return r.methodProp(r.math_asin, "asin", 1) })
-	t.putStr("asinh", func(r *Runtime) Value { return r.methodProp(r.math_asinh, "asinh", 1) })
-	t.putStr("atan", func(r *Runtime) Value { return r.methodProp(r.math_atan, "atan", 1) })
-	t.putStr("atanh", func(r *Runtime) Value { return r.methodProp(r.math_atanh, "atanh", 1) })
+	t.putStr("abs", func(r *Runtime) Value { return r.mathProp(r.math_abs, "abs", math.Abs) })
+	t.putStr("acos", func(r *Runtime) Value { return r.mathProp(r.math_acos, "acos", math.Acos) })
+	t.putStr("acosh", func(r *Runtime) Value { return r.mathProp(r.math_acosh, "acosh", math.Acosh) })
+	t.putStr("asin", func(r *Runtime) Value { return r.mathProp(r.math_asin, "asin", math.Asin) })
+	t.putStr("asinh", func(r *Runtime) Value { return r.mathProp(r.math_asinh, "asinh", math.Asinh) })
+	t.putStr("atan", func(r *Runtime) Value { return r.mathProp(r.math_atan, "atan", math.Atan) })
+	t.putStr("atanh", func(r *Runtime) Value { return r.mathProp(r.math_atanh, "atanh", math.Atanh) })
 	t.putStr("atan2", func(r *Runtime) Value { return r.methodProp(r.math_atan2, "atan2", 2) })
-	t.putStr("cbrt", func(r *Runtime) Value { return r.methodProp(r.math_cbrt, "cbrt", 1) })
-	t.putStr("ceil", func(r *Runtime) Value { return r.methodProp(r.math_ceil, "ceil", 1) })
+	t.putStr("cbrt", func(r *Runtime) Value { return r.mathProp(r.math_cbrt, "cbrt", math.Cbrt) })
+	t.putStr("ceil", func(r *Runtime) Value { return r.mathProp(r.math_ceil, "ceil", math.Ceil) })
 	t.putStr("clz32", func(r *Runtime) Value { return r.methodProp(r.math_clz32, "clz32", 1) })
-	t.putStr("cos", func(r *Runtime) Value { return r.methodProp(r.math_cos, "cos", 1) })
-	t.putStr("cosh", func(r *Runtime) Value { return r.methodProp(r.math_cosh, "cosh", 1) })
-	t.putStr("exp", func(r *Runtime) Value { return r.methodProp(r.math_exp, "exp", 1) })
-	t.putStr("expm1", func(r *Runtime) Value { return r.methodProp(r.math_expm1, "expm1", 1) })
-	t.putStr("floor", func(r *Runtime) Value { return r.methodProp(r.math_floor, "floor", 1) })
+	t.putStr("cos", func(r *Runtime) Value { return r.mathProp(r.math_cos, "cos", math.Cos) })
+	t.putStr("cosh", func(r *Runtime) Value { return r.mathProp(r.math_cosh, "cosh", math.Cosh) })
+	t.putStr("exp", func(r *Runtime) Value { return r.mathProp(r.math_exp, "exp", math.Exp) })
+	t.putStr("expm1", func(r *Runtime) Value { return r.mathProp(r.math_expm1, "expm1", math.Expm1) })
+	t.putStr("floor", func(r *Runtime) Value { return r.mathProp(r.math_floor, "floor", math.Floor) })
 	t.putStr("f16round", func(r *Runtime) Value { return r.methodProp(r.math_f16round, "f16round", 1) })
-	t.putStr("fround", func(r *Runtime) Value { return r.methodProp(r.math_fround, "fround", 1) })
+	t.putStr("fround", func(r *Runtime) Value { return r.mathProp(r.math_fround, "fround", fround) })
 	t.putStr("hypot", func(r *Runtime) Value { return r.methodProp(r.math_hypot, "hypot", 2) })
 	t.putStr("imul", func(r *Runtime) Value { return r.methodProp(r.math_imul, "imul", 2) })
-	t.putStr("log", func(r *Runtime) Value { return r.methodProp(r.math_log, "log", 1) })
-	t.putStr("log1p", func(r *Runtime) Value { return r.methodProp(r.math_log1p, "log1p", 1) })
-	t.putStr("log10", func(r *Runtime) Value { return r.methodProp(r.math_log10, "log10", 1) })
-	t.putStr("log2", func(r *Runtime) Value { return r.methodProp(r.math_log2, "log2", 1) })
+	t.putStr("log", func(r *Runtime) Value { return r.mathProp(r.math_log, "log", math.Log) })
+	t.putStr("log1p", func(r *Runtime) Value { return r.mathProp(r.math_log1p, "log1p", math.Log1p) })
+	t.putStr("log10", func(r *Runtime) Value { return r.mathProp(r.math_log10, "log10", math.Log10) })
+	t.putStr("log2", func(r *Runtime) Value { return r.mathProp(r.math_log2, "log2", math.Log2) })
 	t.putStr("max", func(r *Runtime) Value { return r.methodProp(r.math_max, "max", 2) })
 	t.putStr("min", func(r *Runtime) Value { return r.methodProp(r.math_min, "min", 2) })
 	t.putStr("pow", func(r *Runtime) Value { return r.methodProp(r.math_pow, "pow", 2) })
 	t.putStr("random", func(r *Runtime) Value { return r.methodProp(r.math_random, "random", 0) })
 	t.putStr("round", func(r *Runtime) Value { return r.methodProp(r.math_round, "round", 1) })
 	t.putStr("sign", func(r *Runtime) Value { return r.methodProp(r.math_sign, "sign", 1) })
-	t.putStr("sin", func(r *Runtime) Value { return r.methodProp(r.math_sin, "sin", 1) })
-	t.putStr("sinh", func(r *Runtime) Value { return r.methodProp(r.math_sinh, "sinh", 1) })
-	t.putStr("sqrt", func(r *Runtime) Value { return r.methodProp(r.math_sqrt, "sqrt", 1) })
+	t.putStr("sin", func(r *Runtime) Value { return r.mathProp(r.math_sin, "sin", math.Sin) })
+	t.putStr("sinh", func(r *Runtime) Value { return r.mathProp(r.math_sinh, "sinh", math.Sinh) })
+	t.putStr("sqrt", func(r *Runtime) Value { return r.mathProp(r.math_sqrt, "sqrt", math.Sqrt) })
 	t.putStr("sumPrecise", func(r *Runtime) Value { return r.methodProp(r.math_sumPrecise, "sumPrecise", 1) })
-	t.putStr("tan", func(r *Runtime) Value { return r.methodProp(r.math_tan, "tan", 1) })
-	t.putStr("tanh", func(r *Runtime) Value { return r.methodProp(r.math_tanh, "tanh", 1) })
-	t.putStr("trunc", func(r *Runtime) Value { return r.methodProp(r.math_trunc, "trunc", 1) })
+	t.putStr("tan", func(r *Runtime) Value { return r.mathProp(r.math_tan, "tan", math.Tan) })
+	t.putStr("tanh", func(r *Runtime) Value { return r.mathProp(r.math_tanh, "tanh", math.Tanh) })
+	t.putStr("trunc", func(r *Runtime) Value { return r.mathProp(r.math_trunc, "trunc", math.Trunc) })
 
 	return t
 }
@@ -540,3 +542,13 @@ func (r *Runtime) getMath() *Object {
 	}
 	return ret
 }
+
+// mathProp is methodProp for one of Math's functions of one number, m
+// (zeropoint: what a numExpr calls, rather than f).
+func (r *Runtime) mathProp(f func(FunctionCall) Value, name unistring.String, m func(float64) float64) Value {
+	v := r.newNativeFunc(f, name, 1)
+	v.self.(*nativeFuncObject).math1 = m
+	return valueProp(v, true, false, true)
+}
+
+func fround(f float64) float64 { return float64(float32(f)) }

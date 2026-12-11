@@ -109,15 +109,45 @@ got.push(stores.join(" "));
 var sum = 0;
 for (var j = 0; j < 100; j += 7) sum += j;
 got.push(sum);
-out.length ? out.slice(0, 10).join(" ") : got.join(" ")`)
+// Math's functions (fused: Math.f(x) * 1), and as values (not).
+var mfs = ["abs", "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "cos", "cosh", "exp", "expm1", "floor", "fround", "log", "log1p", "log10", "log2", "sin", "sinh", "sqrt", "tan", "tanh", "trunc", "round", "sign"];
+var fused = new Function("x", "return [" + mfs.map(function (f) { return "Math." + f + "(x) * 1" }).join(", ") + "]");
+for (var x of vals) {
+	var r = fused(x);
+	for (var k = 0; k < mfs.length; k++) {
+		var g = Math[mfs[k]], w = g(x);
+		if (!Object.is(r[k], w)) out.push("Math." + mfs[k] + "(" + x + "): " + r[k] + "/" + w);
+	}
+}
+// Math changed, a getter, shadowed, with; a global's variables (and one
+// not yet set, or not there).
+function sq(x) { return Math.sqrt(x) + 1 }
+var ms = [sq(16)];
+var realSqrt = Math.sqrt;
+Math.sqrt = function (x) { return -x };
+ms.push(sq(16));
+Object.defineProperty(Math, "sqrt", {get() { n++; return realSqrt }, configurable: true});
+ms.push(sq(16), n);
+Object.defineProperty(Math, "sqrt", {value: realSqrt, writable: true, configurable: true});
+ms.push(sq(16), (function () { var Math = {sqrt: function () { return 0 }}; return Math.sqrt(4) + 1 })());
+with ({Math: {sqrt: function () { return 7 }}}) ms.push(Math.sqrt(4) * 1);
+var gv = 3;
+function useG(x) { return gv * x + 1 }
+ms.push(useG(2));
+try { (function () { return gl * 2 + 1 })() } catch (e) { ms.push(e.name) }
+try { (function () { return notThere * 2 + 1 })() } catch (e) { ms.push(e.name) }
+got.push(ms.join(" "));
+var result = out.length ? out.slice(0, 10).join(" ") : got.join(" ");
+let gl = 1;
+result`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "8 2 15 61 30 37 ReferenceError 3 193 2 5 1 -33 NaN NaN NaN -12 8 " +
-		"2,2,2,13,2,5,2,2,5,5,TypeError,TypeError,TypeError,2,2 " +
-		"2.6 400 2 [2.6,400,400,null,null,2,2] 2.6 400 2 [2.6,400,400,null,null,2,2] 1 2  [1,2,3] 2.6 400 2 [] " +
-		"2.6 9 2 [2.6,9,9,null,null,2,2] 2.5999999046325684 400  [2.5999999046325684,400,400] 2 144  [2,144,144] " +
-		"TypeError TypeError 2.6/400 735"; got != want {
+	if got, want := v.String(), "8 2 15 61 30 37 ReferenceError 3 193 2 5 1 -33 NaN NaN NaN -12 8 "+
+		"2,2,2,13,2,5,2,2,5,5,TypeError,TypeError,TypeError,2,2 "+
+		"2.6 400 2 [2.6,400,400,null,null,2,2] 2.6 400 2 [2.6,400,400,null,null,2,2] 1 2  [1,2,3] 2.6 400 2 [] "+
+		"2.6 9 2 [2.6,9,9,null,null,2,2] 2.5999999046325684 400  [2.5999999046325684,400,400] 2 144  [2,144,144] "+
+		"TypeError TypeError 2.6/400 735 5 -15 5 6 5 1 7 7 ReferenceError ReferenceError"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	// They're made.
