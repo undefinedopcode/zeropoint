@@ -34,6 +34,8 @@ type WindowOptions struct {
 	// Maximized opens the window maximized (Width and Height are then the
 	// size it restores to): with WindowState, to open it as it was.
 	Maximized bool
+	// Fullscreen opens it filling the screen (SetFullscreen).
+	Fullscreen bool
 }
 
 const (
@@ -296,6 +298,20 @@ func decoMode(server, native bool) int {
 	return platform.DecorationClient
 }
 
+// SetFullscreen has the window fill the screen (on), or not; a
+// WindowState event says when it has. Safe from any goroutine.
+func (w *Window) SetFullscreen(on bool) {
+	w.app.Post(func() {
+		if w.native == nil {
+			w.opts.Fullscreen = on
+			return
+		}
+		if f, ok := w.native.(platform.Fullscreener); ok {
+			f.SetFullscreen(on)
+		}
+	})
+}
+
 // SetTitle changes the window's title.
 func (w *Window) SetTitle(title string) {
 	w.mu.Lock()
@@ -350,6 +366,9 @@ func (w *Window) open() error {
 	}
 	if w.opts.Maximized {
 		nw.SetMaximized(true)
+	}
+	if f, ok := nw.(platform.Fullscreener); ok && w.opts.Fullscreen {
+		f.SetFullscreen(true)
 	}
 	// Launched from a launcher or another app: its token focuses us. Not
 	// passed on to programs we start.

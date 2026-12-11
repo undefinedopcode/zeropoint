@@ -85,6 +85,7 @@ void cp_window_set_title(cp_window *w, const char *title);
 void cp_window_set_min_size(cp_window *w, int width, int height);
 void cp_window_start_move(cp_window *w);
 void cp_window_set_maximized(cp_window *w, int on);
+void cp_window_set_fullscreen(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
 void cp_window_activate(cp_window *w);

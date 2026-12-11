@@ -175,6 +175,10 @@ struct cp_window {
 	int own_titlebar; // as CP_EV_CONFIGURE's u2
 	int ctl_x, ctl_y, ctl_show, ctl_set; // where the system's buttons go (own 2)
 	int ctl_moved; NSRect ctl_box, ctl_btn[3]; // AppKit's layout, before they were moved
+	// In a full-screen transition, changing the toolbar throws (AppKit
+	// counts its toolbar's transitions): the change waits for its end.
+	int fs_moving;
+	int toolbar_later; // 0 none, else on + 1
 	int deco_known; // asked for: until then, no configure
 	// Glass (cp_window_set_glass): the system blurs what's behind the
 	// window under effect views (fx), below the GL view; both are in
@@ -184,6 +188,8 @@ struct cp_window {
 	NSMutableArray<NSVisualEffectView *> *fx;
 	void *ax; // its elements, for accessibility clients (ax.m); a window's, not a popup's
 };
+
+static void fs_moved(cp_window *w);
 
 void *ax_new(void *view, uintptr_t win);
 void ax_free(void *r);
@@ -666,8 +672,12 @@ extern void cpLive(void);
 	push(CP_EV_DRAGOUT, w->id)->i0 = op != NSDragOperationNone;
 }
 
-- (void)windowDidEnterFullScreen:(NSNotification *)n { configure(w); }
-- (void)windowDidExitFullScreen:(NSNotification *)n { configure(w); place_controls(w); }
+- (void)windowWillEnterFullScreen:(NSNotification *)n { w->fs_moving = 1; }
+- (void)windowWillExitFullScreen:(NSNotification *)n { w->fs_moving = 1; }
+- (void)windowDidEnterFullScreen:(NSNotification *)n { fs_moved(w); configure(w); }
+- (void)windowDidExitFullScreen:(NSNotification *)n { fs_moved(w); configure(w); place_controls(w); }
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)win { fs_moved(w); }
+- (void)windowDidFailToExitFullScreen:(NSWindow *)win { fs_moved(w); }
 - (void)windowDidChangeBackingProperties:(NSNotification *)n {
 	push(CP_EV_SCALE, w->id)->d0 = w->win.backingScaleFactor;
 }
@@ -1259,6 +1269,10 @@ void cp_window_set_maximized(cp_window *w, int on) {
 	if (!w->win.isZoomed != !on) [w->win zoom:nil];
 }
 
+void cp_window_set_fullscreen(cp_window *w, int on) {
+	if (!(w->win.styleMask & NSWindowStyleMaskFullScreen) != !on) [w->win toggleFullScreen:nil];
+}
+
 void cp_window_minimize(cp_window *w) { [w->win miniaturize:nil]; }
 
 void cp_window_request_attention(cp_window *w) { [NSApp requestUserAttention:NSInformationalRequest]; }
@@ -1558,6 +1572,11 @@ void cp_window_controls_size(cp_window *w, int *width, int *height) {
 void cp_window_set_toolbar(cp_window *w, int on) {
 	@autoreleasepool {
 		NSWindow *win = w->win;
+		if (w->fs_moving) {
+			w->toolbar_later = on + 1;
+			return;
+		}
+		w->toolbar_later = 0;
 		if (w->parent || on == (win.toolbar != nil)) return;
 		unplace_controls(w);
 		if (on) {
@@ -1571,6 +1590,13 @@ void cp_window_set_toolbar(cp_window *w, int on) {
 		}
 		place_controls(w);
 	}
+}
+
+// fs_moved ends a full-screen transition: a toolbar change that waited
+// for it is made.
+static void fs_moved(cp_window *w) {
+	w->fs_moving = 0;
+	if (w->toolbar_later) cp_window_set_toolbar(w, w->toolbar_later - 1);
 }
 
 void cp_window_place_controls(cp_window *w, int x, int y, int show) {

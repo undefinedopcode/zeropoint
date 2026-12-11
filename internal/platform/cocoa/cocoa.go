@@ -420,6 +420,8 @@ func (w *Window) StartResize(edges int) {}
 func (w *Window) SetMaximized(on bool) { C.cp_window_set_maximized(w.w, cbool(on)) }
 func (w *Window) Minimize()            { C.cp_window_minimize(w.w) }
 
+func (w *Window) SetFullscreen(on bool) { C.cp_window_set_fullscreen(w.w, cbool(on)) }
+
 // ShowWindowMenu: macOS has no window menu.
 func (w *Window) ShowWindowMenu(x, y int) {}
 

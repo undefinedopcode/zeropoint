@@ -256,6 +256,11 @@ type Delivery struct {
 	Event  Event
 }
 
+// Fullscreener is a Window that can fill the screen.
+type Fullscreener interface {
+	SetFullscreen(on bool)
+}
+
 // Window is a native toplevel window with a GL context.
 type Window interface {
 	SetTitle(string)

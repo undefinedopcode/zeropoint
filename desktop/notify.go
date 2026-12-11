@@ -1,6 +1,10 @@
 package desktop
 
 import (
+	"errors"
+	"runtime"
+	"sync"
+
 	"github.com/godbus/dbus/v5"
 )
 
@@ -126,4 +130,29 @@ func WatchNotifications(f func(NotificationEvent)) (stop func(), err error) {
 			}
 		}
 	})
+}
+
+// InhibitNotifications asks the desktop to hold back notifications (Do
+// Not Disturb) until release is called: while the user's focusing, say.
+// The app's own critical ones still come. desktopEntry and reason are
+// what the desktop shows of why ("zerotask", "Focusing on the report").
+// KDE Plasma has it; elsewhere it's an error. The desktop ends it if the
+// app quits.
+func InhibitNotifications(desktopEntry, reason string) (release func(), err error) {
+	if runtime.GOOS == "darwin" {
+		return nil, errors.New("desktop: macOS has no notification inhibit for apps")
+	}
+	conn, err := session()
+	if err != nil {
+		return nil, err
+	}
+	obj := conn.Object(notifyName, notifyPath)
+	var cookie uint32
+	if err := obj.Call(notifyName+".Inhibit", 0, desktopEntry, reason, map[string]dbus.Variant{}).Store(&cookie); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() { obj.Call(notifyName+".UnInhibit", 0, cookie) })
+	}, nil
 }

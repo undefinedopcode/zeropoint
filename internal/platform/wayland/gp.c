@@ -1530,6 +1530,13 @@ void gp_window_set_maximized(gp_window *w, int on) {
 		xdg_toplevel_unset_maximized(w->toplevel);
 	}
 }
+void gp_window_set_fullscreen(gp_window *w, int on) {
+	if (on) {
+		xdg_toplevel_set_fullscreen(w->toplevel, NULL);
+	} else {
+		xdg_toplevel_unset_fullscreen(w->toplevel);
+	}
+}
 void gp_window_set_minimized(gp_window *w) { xdg_toplevel_set_minimized(w->toplevel); }
 void gp_window_show_menu(gp_window *w, int x, int y) {
 	if (w->d->seat) xdg_toplevel_show_window_menu(w->toplevel, w->d->seat, w->d->input_serial, x, y);

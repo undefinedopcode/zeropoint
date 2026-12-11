@@ -547,6 +547,14 @@ func (w *Window) SetMaximized(on bool) {
 	C.gp_window_set_maximized(w.w, C.int(v))
 }
 
+func (w *Window) SetFullscreen(on bool) {
+	v := 0
+	if on {
+		v = 1
+	}
+	C.gp_window_set_fullscreen(w.w, C.int(v))
+}
+
 var cursorShapes = [...]C.int{
 	platform.CursorDefault:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
 	platform.CursorPointer:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,

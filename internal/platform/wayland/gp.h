@@ -130,6 +130,7 @@ void gp_window_request_decoration(gp_window *w, int mode);
 void gp_window_move(gp_window *w);
 void gp_window_resize(gp_window *w, int edges); // xdg_toplevel resize_edge values
 void gp_window_set_maximized(gp_window *w, int on);
+void gp_window_set_fullscreen(gp_window *w, int on);
 void gp_window_set_minimized(gp_window *w);
 void gp_window_set_cursor(gp_window *w, int shape); // wp_cursor_shape_device_v1 shape values
 void gp_window_show_menu(gp_window *w, int x, int y);
