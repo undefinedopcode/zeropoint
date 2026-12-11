@@ -35,19 +35,35 @@ func (e *scriptEnv) wrap(n *dom.Node) sobek.Value {
 		return o
 	}
 	o := e.vm.CreateObject(e.protoFor(n))
-	o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	e.bindNode(o, n)
+	// (A proxy has no host value of its own: its target's found by the
+	// symbol, through it.)
+	proxied := func() {
+		o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	}
 	switch {
 	case n.Is(atom.Form) && n.Namespace == "":
+		proxied()
 		o = e.formProxy(o, n)
 	case n == e.d.dom.Root:
+		proxied()
 		o = e.lastNamed(o, func(k string) sobek.Value { return e.named(e.namedIdx().doc[k], "HTMLCollection") })
 	case n.Type == dom.DocumentNode && n.Doc() != nil && n == n.Doc().Root && e.docOwner(n.Doc()) != e && e.docOwner(n.Doc()) != nil:
 		// another window's document: its named elements
 		x := e.docOwner(n.Doc())
+		proxied()
 		o = e.lastNamed(o, func(k string) sobek.Value { return e.named(x.namedIdx().doc[k], "HTMLCollection") })
 	}
 	e.wrappers[n] = o
 	return o
+}
+
+// bindNode makes o n's: nodeOf(o) is n. (Its host value; or, for an
+// object of a kind that can't have one, a symbol's.)
+func (e *scriptEnv) bindNode(o *sobek.Object, n *dom.Node) {
+	if !o.SetHost(n) {
+		o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	}
 }
 
 // nodeOf is the node a wrapper is for (nil: not a node).
@@ -55,6 +71,9 @@ func (e *scriptEnv) nodeOf(v sobek.Value) *dom.Node {
 	o, ok := v.(*sobek.Object)
 	if !ok || o == nil {
 		return nil
+	}
+	if n, ok := o.Host().(*dom.Node); ok {
+		return n
 	}
 	sv := o.GetSymbol(e.nodeSym)
 	if sv == nil {
@@ -1033,7 +1052,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr("longdesc", v.String()) })
 		e.acc(ifr, "sandbox", func(n *dom.Node) any {
 			o := vm.CreateObject(e.protos["DOMTokenList:sandbox"])
-			o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			e.bindNode(o, n)
 			return o
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr("sandbox", v.String()) })
 		e.method(ifr, "getSVGDocument", func(*dom.Node, sobek.FunctionCall) any { return nil })
@@ -1216,13 +1235,13 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	e.setupTokenList()
 	e.acc(el, "classList", func(n *dom.Node) any {
 		o := vm.CreateObject(e.protos["DOMTokenList"])
-		o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+		e.bindNode(o, n)
 		return o
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("class", v.String()) })
 	for _, a := range []struct{ prop, attr string }{{"part", "part"}, {"relList", "rel"}} {
 		e.acc(el, a.prop, func(n *dom.Node) any {
 			o := vm.CreateObject(e.protos["DOMTokenList:"+a.attr])
-			o.DefineDataPropertySymbol(e.nodeSym, vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			e.bindNode(o, n)
 			return o
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(a.attr, v.String()) })
 	}

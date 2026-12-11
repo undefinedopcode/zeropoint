@@ -33,6 +33,9 @@ func listNodes(v sobek.Value) ([]*dom.Node, bool) {
 	if !ok {
 		return nil, false
 	}
+	if r, ok := o.Host().(listRef); ok {
+		return r.nodes, true
+	}
 	sv := o.GetSymbol(listSym)
 	if sv == nil {
 		return nil, false
@@ -118,7 +121,7 @@ func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
 	// Its items are wrapped when they're first read (a selector's
 	// thousand matches, of which a page reads the length).
 	o := vm.NewIndexed(e.protos[kind], len(ns), func(i int) sobek.Value { return e.wrap(ns[i]) })
-	o.DefineDataPropertySymbol(listSym, vm.ToValue(listRef{ns}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	o.SetHost(listRef{ns})
 	if kind != "NodeList" && kind != "RadioNodeList" {
 		for _, n := range ns {
 			for _, k := range []string{n.ID(), n.Attr("name")} {

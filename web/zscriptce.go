@@ -364,7 +364,7 @@ func (e *scriptEnv) construct(c sobek.ConstructorCall) *sobek.Object {
 		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: def.name})
 	}
 	o := c.This
-	o.DefineDataPropertySymbol(e.nodeSym, e.vm.ToValue(nodeRef{n}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	e.bindNode(o, n)
 	e.wrappers[n] = o
 	n.SetState(dom.Custom, true)
 	return o

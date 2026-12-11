@@ -239,6 +239,9 @@ type baseObject struct {
 	symValues *orderedMap
 
 	privateElements map[*privateEnvType]*privateElements
+
+	// host is the embedder's (zeropoint): SetHost, Host.
+	host any
 }
 
 type guardedObject struct {

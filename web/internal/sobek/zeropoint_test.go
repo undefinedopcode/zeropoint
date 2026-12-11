@@ -50,3 +50,27 @@ out.indexOf(false) + " " + (0x7fffffff << 1) + " " + (-1 >>> 0) + " " + (4294967
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// Host values: an object's own, a proxy's its target's, never seen by
+// scripts.
+func TestHost(t *testing.T) {
+	r := New()
+	o := r.NewObject()
+	if !o.SetHost(42) || o.Host() != 42 {
+		t.Fatal("not kept")
+	}
+	p := r.NewProxy(o, &ProxyTrapConfig{})
+	pp := r.NewProxy(r.ToValue(p).(*Object), &ProxyTrapConfig{})
+	if r.ToValue(p).(*Object).Host() != 42 || r.ToValue(pp).(*Object).Host() != 42 {
+		t.Error("a proxy's isn't its target's")
+	}
+	r.Set("o", o)
+	v, _ := r.RunString(`Object.getOwnPropertyNames(o).length + Object.getOwnPropertySymbols(o).length + " " + (Object.create(o) === null)`)
+	if v.String() != "0 false" {
+		t.Errorf("seen: %s", v)
+	}
+	c, _ := r.RunString(`Object.create(o)`)
+	if c.(*Object).Host() != nil {
+		t.Error("inherited")
+	}
+}
