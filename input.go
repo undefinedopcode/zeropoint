@@ -359,6 +359,17 @@ type dragState struct {
 	autoscroll int       // selecting past an edge: -1 up, 1 down
 	tickAt     time.Time // the next autoscroll tick
 
+	// dragUser: the source's Scroll and where it was at the start (its
+	// content's movement counts), where the pointer held the element
+	// (physical, from its top left), and a DragItem's target
+	scroll           *node
+	scrollX, scrollY float32
+	grabX, grabY     float32
+	over             *node
+	overX, overY     float32
+	told             bool
+	scrolled         bool // autoscrolled this frame
+
 	// dragTreeMove: the item, where it would go, and whether it may
 	treeItem, treeOnto string
 	treeOK             bool
@@ -430,24 +441,41 @@ func (w *Window) dragMove() {
 			if math.Hypot(float64(dx), float64(dy)) < dragThreshold {
 				return
 			}
-			if d.node.el.dragOut != nil { // the system's drag, to other apps
+			if d.node.el.dragOut != nil && d.node.el.dragItem == nil { // the system's drag, to other apps
 				w.startDragOut(d.node)
 				return
 			}
 			d.started = true
+			w.startUserDrag(d)
 			w.emitDrag(d, DragStart)
 		}
 		w.emitDrag(d, DragMove)
+		if d.node.el.dragItem != nil {
+			w.itemOver(d)
+			w.dirty = true // its picture follows the pointer
+		}
 	}
 }
 
 func (w *Window) emitDrag(d *dragState, phase DragPhase) {
+	w.emit(w.dragEvent(d, phase))
+}
+
+func (w *Window) dragEvent(d *dragState, phase DragPhase) Drag {
 	sc := w.scale
-	w.emit(Drag{
+	dx, dy := w.dragDelta(d)
+	return Drag{
 		ID: d.node.el.id, Phase: phase,
 		X: (w.ptrX*sc - d.node.abs.X) / sc, Y: (w.ptrY*sc - d.node.abs.Y) / sc,
-		DX: w.ptrX - d.startX, DY: w.ptrY - d.startY, Mods: w.mods,
-	})
+		DX: dx, DY: dy, Mods: w.mods,
+	}
+}
+
+// emitDragEnd ends a user drag: where it was dropped, or cancelled.
+func (w *Window) emitDragEnd(d *dragState, target string, cancelled bool) {
+	e := w.dragEvent(d, DragEnd)
+	e.Target, e.Cancelled = target, cancelled
+	w.emit(e)
 }
 
 // modsFrom keeps the modifiers held up to date from a key event: its
@@ -525,7 +553,7 @@ func (w *Window) dragEnd() bool {
 		return false
 	case dragUser:
 		if d.started {
-			w.emitDrag(&d, DragEnd)
+			w.emitDragEnd(&d, w.itemEnd(&d, false), false)
 			return false
 		}
 	}
@@ -706,7 +734,7 @@ func (w *Window) press(b uint32) {
 		w.setFocus(nil)
 	}
 	w.setPressed(t)
-	if (t.el.draggable || t.el.dragOut != nil) && t.el.id != "" {
+	if (t.el.draggable || t.el.dragOut != nil || t.el.dragItem != nil) && t.el.id != "" {
 		w.drag = dragState{kind: dragUser, node: t, startX: w.ptrX, startY: w.ptrY}
 	}
 	w.maybeReorder()
@@ -1178,6 +1206,9 @@ func (w *Window) fixFocus() {
 
 func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 	w.hideTooltip()
+	if k == KeyEscape && w.cancelDrag() {
+		return
+	}
 	if !isModifier(k) && mods&(ModCtrl|ModSuper) == 0 {
 		w.showFocus(true) // typing or moving with keys: shortcuts don't
 	}

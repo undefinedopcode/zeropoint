@@ -108,15 +108,24 @@ const (
 	DragEnd
 )
 
-// Drag reports a pointer drag that started on a Draggable element.
-// Positions are logical pixels relative to the element's top left; DX and
-// DY are the distance from where the drag started.
+// Drag reports a pointer drag that started on a Draggable element (or a
+// DragItem). X, Y is the pointer, in logical pixels from the element's
+// top left.
+//
+// DX and DY are how far it has gone over the content: the pointer's
+// movement plus whatever the element's Scroll has scrolled since (a
+// drag near a Scroll's edge scrolls it), in DragStep's steps if it has
+// them. Escape cancels a drag: DragEnd with Cancelled, to put it back.
 type Drag struct {
 	ID     string
 	Phase  DragPhase
 	X, Y   float32
 	DX, DY float32
 	Mods   Mods // held now (a change mid-drag sends a DragMove)
+	// DragEnd only: Cancelled (Escape); for a DragItem, the DropTarget it
+	// was dropped on ("" none).
+	Cancelled bool
+	Target    string
 }
 
 // TextChanged reports a TextInput's new text after an edit.

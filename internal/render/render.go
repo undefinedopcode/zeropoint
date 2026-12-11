@@ -507,9 +507,12 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 }
 
 // Translate moves everything in the list by (dx, dy).
-func (l *List) Translate(dx, dy float32) {
+func (l *List) Translate(dx, dy float32) { l.TranslateSince(Mark{}, dx, dy) }
+
+// TranslateSince moves everything added after m by (dx, dy).
+func (l *List) TranslateSince(m Mark, dx, dy float32) {
 	mv := func(r *Rect) { r.X, r.Y = r.X+dx, r.Y+dy }
-	for i := range l.Quads {
+	for i := m.quads; i < len(l.Quads); i++ {
 		q := &l.Quads[i]
 		mv(&q.Rect)
 		mv(&q.Clip.Rect)
@@ -517,20 +520,20 @@ func (l *List) Translate(dx, dy float32) {
 			q.Radii[0], q.Radii[1], q.Radii[2], q.Radii[3] = q.Radii[0]+dx, q.Radii[1]+dy, q.Radii[2]+dx, q.Radii[3]+dy
 		}
 	}
-	for i := range l.Customs {
+	for i := m.customs; i < len(l.Customs); i++ {
 		mv(&l.Customs[i].Rect)
 		mv(&l.Customs[i].Clip.Rect)
 	}
-	for i := range l.Shadows {
+	for i := m.shadows; i < len(l.Shadows); i++ {
 		mv(&l.Shadows[i].Rect)
 		mv(&l.Shadows[i].Box)
 		mv(&l.Shadows[i].Clip.Rect)
 	}
-	for i := range l.Glyphs {
+	for i := m.glyphs; i < len(l.Glyphs); i++ {
 		mv(&l.Glyphs[i].Rect)
 		mv(&l.Glyphs[i].Clip.Rect)
 	}
-	for i := range l.Layers {
+	for i := m.layers; i < len(l.Layers); i++ {
 		ly := &l.Layers[i]
 		mv(&ly.Rect)
 		for j := range ly.Mask {
@@ -546,16 +549,16 @@ func (l *List) Translate(dx, dy float32) {
 			mv(&ly.Clip.Rect)
 		}
 	}
-	for i := range l.Backdrops {
+	for i := m.backdrops; i < len(l.Backdrops); i++ {
 		mv(&l.Backdrops[i].Rect)
 		mv(&l.Backdrops[i].Clip.Rect)
 	}
-	for i := range l.Images {
+	for i := m.images; i < len(l.Images); i++ {
 		mv(&l.Images[i].Rect)
 		mv(&l.Images[i].Clip.Rect)
 		mv(&l.Images[i].Tile)
 	}
-	for i := range l.Kepts {
+	for i := m.kepts; i < len(l.Kepts); i++ {
 		mv(&l.Kepts[i].Rect)
 		mv(&l.Kepts[i].Clip.Rect)
 	}

@@ -70,6 +70,9 @@ type El struct {
 	focusable      bool
 	draggable      bool
 	dragOut        func() DragData // DragOut: dragged to other apps
+	dragItem       *dragItem       // DragItem: carried to a DropTarget here
+	dropItems      []string        // DropTarget: the item kinds it takes
+	dragStep       [2]float32      // DragStep
 	block          bool            // clicks inside don't reach ancestors
 	trap           bool            // keyboard focus stays inside
 	autofocus      bool            // focused when its focus trap opens

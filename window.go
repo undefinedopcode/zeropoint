@@ -722,6 +722,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	}
 	w.termTick(now)
 	w.selectTick(now)
+	w.dragTick(now)
 	uiFont := w.theme.Font
 	if uiFont == "" {
 		uiFont = "sans-serif"
@@ -756,6 +757,8 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.paintOverlays(&w.list, ctx, now)
 	w.paintDrop(&w.list, ctx)
 	w.paintTreeMove(&w.list, ctx)
+	w.dragScrolled()
+	w.paintDragItem(&w.list, ctx)
 	w.glass = glassRegions(&w.list, scale, w.glass)
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame
