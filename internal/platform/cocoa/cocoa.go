@@ -28,7 +28,7 @@ package cocoa
 
 /*
 #cgo CFLAGS: -DGL_SILENCE_DEPRECATION -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework OpenGL -framework Metal -framework QuartzCore
+#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework OpenGL -framework Metal -framework QuartzCore
 #include <stdlib.h>
 #include "cp.h"
 */

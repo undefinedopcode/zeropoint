@@ -210,3 +210,15 @@ type StatusItem struct {
 	Chosen        func(id string)
 	Activated     func()
 }
+
+// HotKeys is a display that binds global shortcuts itself (macOS's hot
+// keys), rather than through the desktop's portal. Its calls come from
+// the event loop's goroutine; pressed is called on a goroutine of its
+// own.
+type HotKeys interface {
+	// RegisterHotKey binds keys ("Ctrl+Alt+Space": Ctrl is Command) as
+	// hot key id; it reports whether it could (the keys are known, and
+	// not another app's).
+	RegisterHotKey(id int, keys string, pressed func()) bool
+	UnregisterHotKey(id int)
+}

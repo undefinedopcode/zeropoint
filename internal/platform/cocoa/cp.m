@@ -1663,3 +1663,49 @@ void cp_status_remove(int sid) {
 		[status_items removeObjectForKey:@(sid)];
 	}
 }
+
+// ---------------------------------------------------------- hot keys --
+
+// Global shortcuts: Carbon's hot keys, which need no accessibility
+// permission (an event monitor would).
+#include <Carbon/Carbon.h>
+extern void cpHotKey(int id);
+static EventHandlerRef hotkey_handler;
+static NSMutableDictionary<NSNumber *, NSValue *> *hotkeys;
+
+static OSStatus hotkey_event(EventHandlerCallRef next, EventRef e, void *data) {
+	EventHotKeyID hk;
+	if (GetEventParameter(e, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof hk, NULL, &hk) == noErr &&
+	    hk.signature == 'zpgs')
+		cpHotKey((int)hk.id);
+	return noErr;
+}
+
+int cp_hotkey_register(int id, int keycode, uint32_t mods) {
+	@autoreleasepool {
+		if (!hotkey_handler) {
+			EventTypeSpec t = {kEventClassKeyboard, kEventHotKeyPressed};
+			InstallApplicationEventHandler(&hotkey_event, 1, &t, NULL, &hotkey_handler);
+			hotkeys = [[NSMutableDictionary alloc] init];
+		}
+		UInt32 m = 0;
+		if (mods & CP_MOD_CTRL) m |= cmdKey;
+		if (mods & CP_MOD_SUPER) m |= controlKey;
+		if (mods & CP_MOD_ALT) m |= optionKey;
+		if (mods & CP_MOD_SHIFT) m |= shiftKey;
+		EventHotKeyID hid = {'zpgs', (UInt32)id};
+		EventHotKeyRef ref = NULL;
+		if (RegisterEventHotKey((UInt32)keycode, m, hid, GetApplicationEventTarget(), 0, &ref) != noErr) return 0;
+		hotkeys[@(id)] = [NSValue valueWithPointer:ref];
+		return 1;
+	}
+}
+
+void cp_hotkey_unregister(int id) {
+	@autoreleasepool {
+		NSValue *v = hotkeys[@(id)];
+		if (!v) return;
+		UnregisterEventHotKey((EventHotKeyRef)v.pointerValue);
+		[hotkeys removeObjectForKey:@(id)];
+	}
+}

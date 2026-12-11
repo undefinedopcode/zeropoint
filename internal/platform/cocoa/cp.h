@@ -147,6 +147,10 @@ void cp_status_text(int sid, const char *text, const char *tip);
 void cp_status_icon(int sid, const unsigned char *mask, int n);
 void cp_status_menu(int sid, cp_menu_item *items, int n, int activatable);
 void cp_status_remove(int sid);
+
+// Hot keys: keycode a virtual key (kVK_*), mods CP_MOD_*; 0 if taken.
+int cp_hotkey_register(int id, int keycode, uint32_t mods);
+void cp_hotkey_unregister(int id);
 // A pop-up menu of n items (as a menu bar's menu's), shown once the call
 // has returned (the app draws meanwhile, from cpLive): at x, y in the
 // view, or below the rectangle x, y, aw, ah (below), or over it with the
