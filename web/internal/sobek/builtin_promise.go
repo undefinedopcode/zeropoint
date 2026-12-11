@@ -36,6 +36,28 @@ type jobCallback struct {
 type promiseCapability struct {
 	promise               *Object
 	resolveObj, rejectObj *Object
+	// res and rej (zeropoint): %Promise%'s capability's resolving
+	// functions, in Go; their objects (resolveObj, rejectObj) are made
+	// only if they're asked for (resolveFunc, rejectFunc).
+	res, rej func(Value) Value
+}
+
+// resolveFunc is the capability's resolve function.
+func (pcap *promiseCapability) resolveFunc() *Object {
+	if pcap.resolveObj == nil && pcap.res != nil {
+		res := pcap.res
+		pcap.resolveObj = pcap.promise.runtime.newNativeFunc(func(call FunctionCall) Value { return res(call.Argument(0)) }, "", 1)
+	}
+	return pcap.resolveObj
+}
+
+// rejectFunc is the capability's reject function.
+func (pcap *promiseCapability) rejectFunc() *Object {
+	if pcap.rejectObj == nil && pcap.rej != nil {
+		rej := pcap.rej
+		pcap.rejectObj = pcap.promise.runtime.newNativeFunc(func(call FunctionCall) Value { return rej(call.Argument(0)) }, "", 1)
+	}
+	return pcap.rejectObj
 }
 
 type promiseReaction struct {
@@ -83,14 +105,22 @@ func (p *Promise) toValue(r *Runtime) Value {
 }
 
 func (p *Promise) createResolvingFunctions() (resolve, reject *Object) {
+	res, rej := p.resolvingFuncs()
+	r := p.val.runtime
+	return r.newNativeFunc(func(call FunctionCall) Value { return res(call.Argument(0)) }, "", 1),
+		r.newNativeFunc(func(call FunctionCall) Value { return rej(call.Argument(0)) }, "", 1)
+}
+
+// resolvingFuncs are p's resolving functions, in Go (zeropoint: made
+// objects only when they're wanted).
+func (p *Promise) resolvingFuncs() (resolve, reject func(Value) Value) {
 	r := p.val.runtime
 	alreadyResolved := false
-	return p.val.runtime.newNativeFunc(func(call FunctionCall) Value {
+	return func(resolution Value) Value {
 			if alreadyResolved {
 				return _undefined
 			}
 			alreadyResolved = true
-			resolution := call.Argument(0)
 			if resolution.SameAs(p.val) {
 				return p.reject(r.NewTypeError("Promise self-resolution"))
 			}
@@ -109,15 +139,13 @@ func (p *Promise) createResolvingFunctions() (resolve, reject *Object) {
 				}
 			}
 			return p.fulfill(resolution)
-		}, "", 1),
-		p.val.runtime.newNativeFunc(func(call FunctionCall) Value {
+		}, func(reason Value) Value {
 			if alreadyResolved {
 				return _undefined
 			}
 			alreadyResolved = true
-			reason := call.Argument(0)
 			return p.reject(reason)
-		}, "", 1)
+		}
 }
 
 func (p *Promise) reject(reason Value) Value {
@@ -283,7 +311,7 @@ func (r *Runtime) newPromiseCapability(c *Object) *promiseCapability {
 	pcap := new(promiseCapability)
 	if c == r.getPromise() {
 		p := r.newPromise(r.getPromisePrototype())
-		pcap.resolveObj, pcap.rejectObj = p.createResolvingFunctions()
+		pcap.res, pcap.rej = p.resolvingFuncs()
 		pcap.promise = p.val
 	} else {
 		var resolve, reject Value
@@ -386,10 +414,18 @@ func (r *Runtime) promiseProto_finally(call FunctionCall) Value {
 }
 
 func (pcap *promiseCapability) resolve(result Value) {
+	if pcap.res != nil {
+		pcap.res(result)
+		return
+	}
 	pcap.promise.runtime.toCallable(pcap.resolveObj)(FunctionCall{This: _undefined, Arguments: []Value{result}})
 }
 
 func (pcap *promiseCapability) reject(reason Value) {
+	if pcap.rej != nil {
+		pcap.rej(reason)
+		return
+	}
 	pcap.promise.runtime.toCallable(pcap.rejectObj)(FunctionCall{This: _undefined, Arguments: []Value{reason}})
 }
 
@@ -429,7 +465,7 @@ func (r *Runtime) promise_all(call FunctionCall) Value {
 				return _undefined
 			}, "", 1)
 			remainingElementsCount++
-			r.invoke(nextPromise, "then", onFulfilled, pcap.rejectObj)
+			r.invoke(nextPromise, "then", onFulfilled, pcap.rejectFunc())
 		})
 		remainingElementsCount--
 		if remainingElementsCount == 0 {
@@ -511,7 +547,7 @@ func (r *Runtime) promise_any(call FunctionCall) Value {
 			}, "", 1)
 
 			remainingElementsCount++
-			r.invoke(nextPromise, "then", pcap.resolveObj, onRejected)
+			r.invoke(nextPromise, "then", pcap.resolveFunc(), onRejected)
 		})
 		remainingElementsCount--
 		if remainingElementsCount == 0 {
@@ -530,7 +566,7 @@ func (r *Runtime) promise_race(call FunctionCall) Value {
 		iter := r.getIterator(call.Argument(0), nil)
 		iter.iterate(func(nextValue Value) {
 			nextPromise := promiseResolve(FunctionCall{This: c, Arguments: []Value{nextValue}})
-			r.invoke(nextPromise, "then", pcap.resolveObj, pcap.rejectObj)
+			r.invoke(nextPromise, "then", pcap.resolveFunc(), pcap.rejectFunc())
 		})
 	})
 	return pcap.promise
@@ -567,8 +603,8 @@ func (r *Runtime) promise_withResolvers(call FunctionCall) Value {
 	pcap := r.newPromiseCapability(r.toObject(call.This))
 	obj := r.NewObject()
 	obj.self._putProp("promise", pcap.promise, true, true, true)
-	obj.self._putProp("resolve", pcap.resolveObj, true, true, true)
-	obj.self._putProp("reject", pcap.rejectObj, true, true, true)
+	obj.self._putProp("resolve", pcap.resolveFunc(), true, true, true)
+	obj.self._putProp("reject", pcap.rejectFunc(), true, true, true)
 	return obj
 }
 
