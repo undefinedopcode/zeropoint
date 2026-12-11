@@ -70,6 +70,15 @@ const (
 	opSuperCall         // a = super(args c..c+d): the parent constructor on this
 	opExtend            // class a extends b: a's prototype chains and b's
 	opMethod            // closure a a method of b: b.names[c], kind d (0 value, 1 get, 2 set)
+	opPushCtx           // a block's context, of a slots
+	opPopCtx            // back to the context before it
+	opCopyCtx           // the context a copy of itself (a loop's next iteration)
+	opArgs              // a = the arguments object
+	opArgsLen           // a = arguments.length
+	opArgsGet           // a = arguments[b]
+	opDelP              // a = delete b.names[c]
+	opDelE              // a = delete b[c]
+	opForInKeys         // a = an array of b's for-in keys
 )
 
 // Func is a compiled function.
@@ -86,12 +95,14 @@ type Func struct {
 	objSites  []objSite
 	inner     []*Func
 	handlers  []handler
+	usesArgs  bool // (its frames keep their arguments)
 }
 
 // handler is a try's: a throw from code[start:end] stores the
 // exception in reg and goes on at target. Innermost first.
 type handler struct {
 	start, end, target, reg int32
+	depth                   int32 // its block contexts (fewer: popped)
 }
 
 type objSite struct {
@@ -105,16 +116,28 @@ type objSite struct {
 
 type varInfo struct {
 	captured bool
-	param    int // its index, or -1
+	implicit bool // (a function's own arguments)
+	param    int  // its index, or -1
 	reg      int
 	slot     int
 }
 
+// scope is a function's, or a block's that declares lets, consts,
+// classes or functions. A scope with captured variables has a context
+// at run time (a block's made each time it's entered).
 type scope struct {
 	parent *scope
+	fn     *scope // the function's scope it's in (itself, for one)
 	vars   map[string]*varInfo
 	order  []string
 	hasCtx bool
+	ncap   int // (its context's slots)
+
+	// A function's: its blocks' scopes, and its arguments: read only as
+	// arguments.length and arguments[i] (from the frame), or otherwise
+	// (an object, made when it's called).
+	blocks              []*scope
+	argsUse, argsEscape bool
 }
 
 func (s *scope) declare(name string, param int) {
@@ -142,63 +165,90 @@ type classInfo struct {
 }
 
 func newScope(parent *scope) *scope {
-	return &scope{parent: parent, vars: map[string]*varInfo{}}
+	s := &scope{parent: parent, vars: map[string]*varInfo{}}
+	s.fn = s
+	return s
 }
 
-// hoist declares body's vars, lets, consts and functions in s (not
-// those of functions inside it).
-func hoist(s *scope, st ast.Statement) {
+func newBlock(parent *scope) *scope {
+	b := &scope{parent: parent, fn: parent.fn, vars: map[string]*varInfo{}}
+	parent.fn.blocks = append(parent.fn.blocks, b)
+	return b
+}
+
+// hoistVars declares st's vars in s, its function's scope (and catch
+// parameters: enough here).
+func hoistVars(s *scope, st ast.Statement) {
 	switch st := st.(type) {
 	case *ast.VariableStatement:
 		for _, b := range st.List {
 			s.declare(bindingName(b), -1)
 		}
-	case *ast.LexicalDeclaration:
-		for _, b := range st.List {
-			s.declare(bindingName(b), -1)
-		}
-	case *ast.FunctionDeclaration:
-		s.declare(st.Function.Name.Name.String(), -1)
-	case *ast.ClassDeclaration:
-		s.declare(st.Class.Name.Name.String(), -1)
 	case *ast.BlockStatement:
 		for _, x := range st.List {
-			hoist(s, x)
+			hoistVars(s, x)
 		}
 	case *ast.IfStatement:
-		hoist(s, st.Consequent)
+		hoistVars(s, st.Consequent)
 		if st.Alternate != nil {
-			hoist(s, st.Alternate)
+			hoistVars(s, st.Alternate)
 		}
 	case *ast.ForStatement:
-		switch in := st.Initializer.(type) {
-		case *ast.ForLoopInitializerVarDeclList:
+		if in, ok := st.Initializer.(*ast.ForLoopInitializerVarDeclList); ok {
 			for _, b := range in.List {
 				s.declare(bindingName(b), -1)
 			}
-		case *ast.ForLoopInitializerLexicalDecl:
-			for _, b := range in.LexicalDeclaration.List {
-				s.declare(bindingName(b), -1)
-			}
 		}
-		hoist(s, st.Body)
+		hoistVars(s, st.Body)
+	case *ast.ForInStatement:
+		if in, ok := st.Into.(*ast.ForIntoVar); ok {
+			s.declare(bindingName(in.Binding), -1)
+		}
+		hoistVars(s, st.Body)
 	case *ast.WhileStatement:
-		hoist(s, st.Body)
+		hoistVars(s, st.Body)
 	case *ast.DoWhileStatement:
-		hoist(s, st.Body)
+		hoistVars(s, st.Body)
 	case *ast.TryStatement:
-		hoist(s, st.Body)
+		hoistVars(s, st.Body)
 		if st.Catch != nil {
-			// (the catch's parameter, as the function's: enough here)
 			if id, ok := st.Catch.Parameter.(*ast.Identifier); ok {
 				s.declare(id.Name.String(), -1)
 			}
-			hoist(s, st.Catch.Body)
+			hoistVars(s, st.Catch.Body)
 		}
 		if st.Finally != nil {
-			hoist(s, st.Finally)
+			hoistVars(s, st.Finally)
 		}
 	}
+}
+
+// lexical declares list's lets, consts, classes and functions in s
+// (functions are block-scoped, as in strict code); false if it has none.
+func lexical(s *scope, list []ast.Statement) bool {
+	any := false
+	for _, st := range list {
+		switch st := st.(type) {
+		case *ast.LexicalDeclaration:
+			for _, b := range st.List {
+				if s != nil {
+					s.declare(bindingName(b), -1)
+				}
+			}
+		case *ast.ClassDeclaration:
+			if s != nil {
+				s.declare(st.Class.Name.Name.String(), -1)
+			}
+		case *ast.FunctionDeclaration:
+			if s != nil {
+				s.declare(st.Function.Name.Name.String(), -1)
+			}
+		default:
+			continue
+		}
+		any = true
+	}
+	return any
 }
 
 func bindingName(b *ast.Binding) string {
@@ -216,8 +266,9 @@ func (a *analyzer) function(fn *ast.FunctionLiteral, parent *scope) {
 		s.declare(bindingName(p), i)
 	}
 	for _, st := range fn.Body.List {
-		hoist(s, st)
+		hoistVars(s, st)
 	}
+	lexical(s, fn.Body.List)
 	if ci := a.ctors[fn]; ci != nil {
 		// (its fields' initializers are compiled into it)
 		for _, fd := range ci.fields {
@@ -274,8 +325,9 @@ func (a *analyzer) class(s *scope, cls *ast.ClassLiteral) {
 	}
 }
 
-// keyName is a class element's or property's key: a private name's
-// with its # (private names are properties here, not brand-checked).
+// keyName is a class element's or property's key (a private name's
+// with privatePrefix: private names are properties here, not
+// brand-checked).
 func keyName(e ast.Expression) string {
 	switch k := e.(type) {
 	case *ast.StringLiteral:
@@ -283,7 +335,7 @@ func keyName(e ast.Expression) string {
 	case *ast.Identifier:
 		return k.Name.String()
 	case *ast.PrivateIdentifier:
-		return "#" + k.Name.String()
+		return privatePrefix + k.Name.String()
 	}
 	panic(unsupported(fmt.Sprintf("key %T", e)))
 }
@@ -294,7 +346,7 @@ func member(e ast.Expression) (ast.Expression, string, bool) {
 	case *ast.DotExpression:
 		return e.Left, e.Identifier.Name.String(), true
 	case *ast.PrivateDotExpression:
-		return e.Left, "#" + e.Identifier.Name.String(), true
+		return e.Left, privatePrefix + e.Identifier.Name.String(), true
 	case *ast.BracketExpression:
 		if s, ok := e.Member.(*ast.StringLiteral); ok {
 			return e.Left, s.Value.String(), true
@@ -303,15 +355,68 @@ func member(e ast.Expression) (ast.Expression, string, bool) {
 	return nil, "", false
 }
 
+func isArgsName(e ast.Expression) bool {
+	id, ok := e.(*ast.Identifier)
+	return ok && id.Name == "arguments"
+}
+
+// implicitArgs is whether arguments in s is its function's own (no
+// variable of that name declared between).
+func implicitArgs(s *scope) bool {
+	for t := s; ; t = t.parent {
+		if v := t.vars["arguments"]; v != nil {
+			return v.implicit
+		}
+		if t == t.fn {
+			return true
+		}
+	}
+}
+
 func (a *analyzer) ref(s *scope, name string) {
+	if name == "arguments" && implicitArgs(s) {
+		// (an inner function's arguments is its own: never captured)
+		fs := s.fn
+		if fs.vars[name] == nil {
+			fs.declare(name, -1)
+			fs.vars[name].implicit = true
+		}
+		fs.argsUse, fs.argsEscape = true, true
+		return
+	}
 	for t := s; t != nil; t = t.parent {
 		if v := t.vars[name]; v != nil {
-			if t != s {
+			if t.fn != s.fn {
 				v.captured = true
 				t.hasCtx = true
 			}
 			return
 		}
+	}
+}
+
+// target is an assignment's or delete's operand: arguments[i] = x needs
+// the arguments object.
+func (a *analyzer) target(s *scope, e ast.Expression) {
+	switch e := e.(type) {
+	case *ast.Identifier:
+		if e.Name == "arguments" && implicitArgs(s) {
+			panic(unsupported("assignment to arguments"))
+		}
+		a.ref(s, e.Name.String())
+	case *ast.DotExpression, *ast.PrivateDotExpression, *ast.BracketExpression:
+		l, _, _ := member(e)
+		if b, ok := e.(*ast.BracketExpression); ok {
+			l = b.Left
+			a.expr(s, b.Member)
+		}
+		if isArgsName(l) {
+			a.ref(s, "arguments")
+		} else {
+			a.expr(s, l)
+		}
+	default:
+		a.expr(s, e)
 	}
 }
 
@@ -336,8 +441,14 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 	case *ast.ExpressionStatement:
 		a.expr(s, st.Expression)
 	case *ast.BlockStatement:
+		bs := s
+		if lexical(nil, st.List) {
+			bs = newBlock(s)
+			lexical(bs, st.List)
+			a.scopes[st] = bs
+		}
 		for _, x := range st.List {
-			a.stmt(s, x)
+			a.stmt(bs, x)
 		}
 	case *ast.IfStatement:
 		a.expr(s, st.Test)
@@ -350,6 +461,14 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 				a.expr(s, b.Initializer)
 			}
 		case *ast.ForLoopInitializerLexicalDecl:
+			// The loop's own scope (its variables copied each iteration
+			// if they're captured).
+			hs := newBlock(s)
+			for _, b := range in.LexicalDeclaration.List {
+				hs.declare(bindingName(b), -1)
+			}
+			a.scopes[st] = hs
+			s = hs
 			for _, b := range in.LexicalDeclaration.List {
 				a.expr(s, b.Initializer)
 			}
@@ -358,6 +477,28 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		}
 		a.expr(s, st.Test)
 		a.expr(s, st.Update)
+		a.stmt(s, st.Body)
+	case *ast.ForInStatement:
+		a.expr(s, st.Source)
+		switch in := st.Into.(type) {
+		case *ast.ForIntoVar:
+			a.ref(s, bindingName(in.Binding))
+		case *ast.ForDeclaration:
+			id, ok := in.Target.(*ast.Identifier)
+			if !ok {
+				panic(unsupported("destructuring"))
+			}
+			// A scope each iteration.
+			hs := newBlock(s)
+			hs.declare(id.Name.String(), -1)
+			a.scopes[st] = hs
+			s = hs
+		case *ast.ForIntoExpression:
+			if _, ok := in.Expression.(*ast.Identifier); !ok {
+				panic(unsupported("for-in target"))
+			}
+			a.target(s, in.Expression)
+		}
 		a.stmt(s, st.Body)
 	case *ast.WhileStatement:
 		a.expr(s, st.Test)
@@ -402,16 +543,20 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.expr(s, e.Left)
 		a.expr(s, e.Right)
 	case *ast.AssignExpression:
-		a.expr(s, e.Left)
+		a.target(s, e.Left)
 		a.expr(s, e.Right)
 	case *ast.UnaryExpression:
+		if e.Operator == token.DELETE || e.Operator == token.INCREMENT || e.Operator == token.DECREMENT {
+			a.target(s, e.Operand)
+			return
+		}
 		a.expr(s, e.Operand)
 	case *ast.ConditionalExpression:
 		a.expr(s, e.Test)
 		a.expr(s, e.Consequent)
 		a.expr(s, e.Alternate)
 	case *ast.CallExpression:
-		a.expr(s, e.Callee)
+		a.target(s, e.Callee) // (arguments[0](): the object, as its this)
 		for _, x := range e.ArgumentList {
 			a.expr(s, x)
 		}
@@ -421,10 +566,18 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 			a.expr(s, x)
 		}
 	case *ast.DotExpression:
+		if isArgsName(e.Left) && e.Identifier.Name == "length" && implicitArgs(s) {
+			s.fn.argsUse = true
+			return
+		}
 		a.expr(s, e.Left)
 	case *ast.BracketExpression:
-		a.expr(s, e.Left)
 		a.expr(s, e.Member)
+		if isArgsName(e.Left) && implicitArgs(s) {
+			s.fn.argsUse = true
+			return
+		}
+		a.expr(s, e.Left)
 	case *ast.ObjectLiteral:
 		for _, p := range e.Value {
 			switch p := p.(type) {
@@ -466,11 +619,14 @@ type fc struct {
 	loops  []*loopLabels
 	fin    int        // how many try-finally bodies it's in
 	cls    *classInfo // (a class's constructor: its class)
+	depth  int        // block contexts pushed, here
 }
 
 type loopLabels struct {
 	breaks, conts []int
 	fin           int
+	depth         int // (break pops to it)
+	contDepth     int // (continue pops to it)
 }
 
 // Compile compiles src, a program whose last statement is an
@@ -515,45 +671,43 @@ func compileFunc(a *analyzer, fn *ast.FunctionLiteral) *Func {
 		f.name = fn.Name.Name.String()
 	}
 	c := &fc{a: a, s: s, f: f, consts: map[any]int32{}, names: map[string]int32{}, cls: a.ctors[fn]}
-	// Registers: the parameters, then the other variables not captured.
-	// Captured ones get a context slot (a captured parameter both).
+	f.usesArgs = s.argsUse || s.argsEscape
+	// Registers: the parameters, then the other variables not captured,
+	// the function's and its blocks'. Captured ones get a slot in their
+	// scope's context (a captured parameter both).
 	reg := f.nparams
-	for _, name := range s.order {
-		v := s.vars[name]
-		if v.param >= 0 {
-			v.reg = v.param
-		}
-		if v.captured {
-			v.slot = f.ncap
-			f.ncap++
+	alloc := func(sc *scope) {
+		for _, name := range sc.order {
+			v := sc.vars[name]
 			if v.param >= 0 {
-				f.capParams = append(f.capParams, [2]int32{int32(v.param), int32(v.slot)})
+				v.reg = v.param
 			}
-		} else if v.param < 0 {
-			v.reg = reg
-			reg++
+			if v.captured {
+				v.slot = sc.ncap
+				sc.ncap++
+				if v.param >= 0 {
+					f.capParams = append(f.capParams, [2]int32{int32(v.param), int32(v.slot)})
+				}
+			} else if v.param < 0 {
+				v.reg = reg
+				reg++
+			}
 		}
+	}
+	alloc(s)
+	f.ncap = s.ncap
+	for _, b := range s.blocks {
+		alloc(b)
 	}
 	c.nlocal, c.top = reg, reg
 	f.nregs = reg
-	// Function declarations first (hoisted).
-	var decls func(ast.Statement)
-	decls = func(st ast.Statement) {
-		switch st := st.(type) {
-		case *ast.FunctionDeclaration:
-			t := c.temp()
-			c.emit(opClosure, int32(t), c.inner(st.Function), 0, 0)
-			c.store(st.Function.Name.Name.String(), int32(t))
-			c.top--
-		case *ast.BlockStatement:
-			for _, x := range st.List {
-				decls(x)
-			}
-		}
+	if s.argsEscape {
+		t := c.temp()
+		c.emit(opArgs, int32(t), 0, 0, 0)
+		c.store("arguments", int32(t))
+		c.top--
 	}
-	for _, st := range fn.Body.List {
-		decls(st)
-	}
+	c.funcDecls(fn.Body.List)
 	if c.cls != nil && !c.cls.derived {
 		c.initFields()
 	}
@@ -562,6 +716,47 @@ func compileFunc(a *analyzer, fn *ast.FunctionLiteral) *Func {
 	}
 	c.emit(opRet, 0, c.konst(Undefined), 0, 0)
 	return f
+}
+
+// funcDecls makes a scope's functions, when it starts.
+func (c *fc) funcDecls(list []ast.Statement) {
+	for _, st := range list {
+		if fd, ok := st.(*ast.FunctionDeclaration); ok {
+			t := c.temp()
+			c.emit(opClosure, int32(t), c.inner(fd.Function), 0, 0)
+			c.store(fd.Function.Name.Name.String(), int32(t))
+			c.top--
+		}
+	}
+}
+
+// enterScope starts block scope b: its context if it has one.
+func (c *fc) enterScope(b *scope) {
+	c.s = b
+	if b.hasCtx {
+		c.emit(opPushCtx, int32(b.ncap), 0, 0, 0)
+		c.depth++
+	}
+}
+
+func (c *fc) leaveScope(b *scope) {
+	if b.hasCtx {
+		c.emit(opPopCtx, 0, 0, 0, 0)
+		c.depth--
+	}
+	c.s = b.parent
+}
+
+// popTo pops block contexts down to depth d (a jump out of blocks).
+func (c *fc) popTo(d int) {
+	for i := c.depth; i > d; i-- {
+		c.emit(opPopCtx, 0, 0, 0, 0)
+	}
+}
+
+// isArgs is whether e is the function's arguments, read from its frame.
+func (c *fc) isArgs(e ast.Expression) bool {
+	return isArgsName(e) && implicitArgs(c.s) && !c.s.fn.argsEscape
 }
 
 func (c *fc) inner(fn *ast.FunctionLiteral) int32 {
@@ -818,6 +1013,16 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 			c.emit(opNot, need(), c.operand(e.Operand), 0, 0)
 		case token.BITWISE_NOT:
 			c.emit(opBnot, need(), c.operand(e.Operand), 0, 0)
+		case token.DELETE:
+			if l, k, ok := member(e.Operand); ok {
+				c.emit(opDelP, need(), c.object(l), c.name(k), 0)
+			} else if b, ok := e.Operand.(*ast.BracketExpression); ok {
+				o := c.operand(b.Left)
+				k := c.operand(b.Member)
+				c.emit(opDelE, need(), o, k, 0)
+			} else {
+				panic(unsupported("delete of a variable"))
+			}
 		default:
 			panic(unsupported("unary " + e.Operator.String()))
 		}
@@ -837,9 +1042,18 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 		c.call(e.Callee, e.ArgumentList, dst, true)
 	case *ast.DotExpression, *ast.PrivateDotExpression:
 		l, k, _ := member(e)
+		if k == "length" && c.isArgs(l) {
+			c.emit(opArgsLen, need(), 0, 0, 0)
+			return
+		}
 		o := c.object(l)
 		c.emit(opGetP, need(), o, c.name(k), c.ic())
 	case *ast.BracketExpression:
+		if c.isArgs(e.Left) {
+			k := c.operand(e.Member)
+			c.emit(opArgsGet, need(), k, 0, 0)
+			return
+		}
 		if l, k, ok := member(e); ok {
 			o := c.object(l)
 			c.emit(opGetP, need(), o, c.name(k), c.ic())
@@ -1155,14 +1369,22 @@ func (c *fc) stmt(st ast.Statement) {
 		c.class(st.Class, t)
 		c.store(st.Class.Name.Name.String(), t)
 	case *ast.VariableStatement:
-		c.bindings(st.List)
+		c.bindings(st.List, false)
 	case *ast.LexicalDeclaration:
-		c.bindings(st.List)
+		c.bindings(st.List, true)
 	case *ast.ExpressionStatement:
 		c.expr(st.Expression, -1)
 	case *ast.BlockStatement:
+		bs := c.a.scopes[st]
+		if bs != nil {
+			c.enterScope(bs)
+			c.funcDecls(st.List)
+		}
 		for _, x := range st.List {
 			c.stmt(x)
+		}
+		if bs != nil {
+			c.leaveScope(bs)
 		}
 	case *ast.ReturnStatement:
 		if c.fin > 0 {
@@ -1185,25 +1407,38 @@ func (c *fc) stmt(st ast.Statement) {
 			c.patch(j)
 		}
 	case *ast.ForStatement:
+		// A let's captured: the loop's context copied each iteration,
+		// before the update (closures of the one before keep theirs).
+		hs := c.a.scopes[st]
+		if hs != nil {
+			c.enterScope(hs)
+		}
+		perIter := hs != nil && hs.hasCtx
 		switch in := st.Initializer.(type) {
 		case *ast.ForLoopInitializerVarDeclList:
-			c.bindings(in.List)
+			c.bindings(in.List, false)
 		case *ast.ForLoopInitializerLexicalDecl:
-			c.bindings(in.LexicalDeclaration.List)
+			c.bindings(in.LexicalDeclaration.List, true)
 		case *ast.ForLoopInitializerExpression:
 			c.expr(in.Expression, -1)
+		}
+		if perIter {
+			c.emit(opCopyCtx, 0, 0, 0, 0)
 		}
 		top := c.here()
 		exit := -1
 		if st.Test != nil {
 			exit = c.condJump(st.Test)
 		}
-		ll := &loopLabels{fin: c.fin}
+		ll := &loopLabels{fin: c.fin, depth: c.depth, contDepth: c.depth}
 		c.loops = append(c.loops, ll)
 		c.stmt(st.Body)
 		c.loops = c.loops[:len(c.loops)-1]
 		for _, j := range ll.conts {
 			c.patch(j)
+		}
+		if perIter {
+			c.emit(opCopyCtx, 0, 0, 0, 0)
 		}
 		if st.Update != nil {
 			c.expr(st.Update, -1)
@@ -1215,10 +1450,15 @@ func (c *fc) stmt(st ast.Statement) {
 		for _, j := range ll.breaks {
 			c.patch(j)
 		}
+		if hs != nil {
+			c.leaveScope(hs)
+		}
+	case *ast.ForInStatement:
+		c.forIn(st)
 	case *ast.WhileStatement:
 		top := c.here()
 		exit := c.condJump(st.Test)
-		ll := &loopLabels{fin: c.fin}
+		ll := &loopLabels{fin: c.fin, depth: c.depth, contDepth: c.depth}
 		c.loops = append(c.loops, ll)
 		c.stmt(st.Body)
 		c.loops = c.loops[:len(c.loops)-1]
@@ -1238,11 +1478,12 @@ func (c *fc) stmt(st ast.Statement) {
 		if ll.fin != c.fin {
 			panic(unsupported("break through a finally"))
 		}
-		j := c.emit(opJmp, 0, 0, 0, 0)
 		if st.Token == token.BREAK {
-			ll.breaks = append(ll.breaks, j)
+			c.popTo(ll.depth)
+			ll.breaks = append(ll.breaks, c.emit(opJmp, 0, 0, 0, 0))
 		} else {
-			ll.conts = append(ll.conts, j)
+			c.popTo(ll.contDepth)
+			ll.conts = append(ll.conts, c.emit(opJmp, 0, 0, 0, 0))
 		}
 	case *ast.ThrowStatement:
 		c.emit(opThrow, 0, c.operand(st.Argument), 0, 0)
@@ -1274,7 +1515,7 @@ func (c *fc) try(st *ast.TryStatement) {
 	bodyEnd := c.here()
 	toNormal := c.emit(opJmp, 0, 0, 0, 0)
 	if st.Catch != nil {
-		c.f.handlers = append(c.f.handlers, handler{start: start, end: bodyEnd, target: c.here(), reg: exc})
+		c.f.handlers = append(c.f.handlers, handler{start: start, end: bodyEnd, target: c.here(), reg: exc, depth: int32(c.depth)})
 		if id, ok := st.Catch.Parameter.(*ast.Identifier); ok {
 			c.store(id.Name.String(), exc)
 		}
@@ -1288,25 +1529,82 @@ func (c *fc) try(st *ast.TryStatement) {
 	c.fin--
 	c.stmt(st.Finally)
 	toDone := c.emit(opJmp, 0, 0, 0, 0)
-	c.f.handlers = append(c.f.handlers, handler{start: start, end: catchEnd, target: c.here(), reg: exc})
+	c.f.handlers = append(c.f.handlers, handler{start: start, end: catchEnd, target: c.here(), reg: exc, depth: int32(c.depth)})
 	c.stmt(st.Finally)
 	c.emit(opThrow, 0, exc, 0, 0)
 	c.patch(toDone)
 }
 
-func (c *fc) bindings(list []*ast.Binding) {
+// bindings are a var's or (lexical) a let's or const's: let x; is
+// undefined each time it's run.
+func (c *fc) bindings(list []*ast.Binding, lexical bool) {
 	for _, b := range list {
-		if b.Initializer == nil {
-			continue
+		init := b.Initializer
+		if init == nil {
+			if !lexical {
+				continue
+			}
+			init = &ast.Identifier{Name: "undefined"}
 		}
 		name := bindingName(b)
 		if kind, reg, _, _ := c.resolve(name); kind == 0 {
-			c.expr(b.Initializer, int32(reg))
+			c.expr(init, int32(reg))
 			continue
 		}
 		t := int32(c.temp())
-		c.expr(b.Initializer, t)
+		c.expr(init, t)
 		c.store(name, t)
 		c.top--
+	}
+}
+
+// forIn is
+//
+//	keys = b's for-in keys; i = 0; n = keys.length
+//	top: if !(i < n) goto done
+//	     [a let's scope] x = keys[i]; body
+//	     [its end]; i++; goto top
+//	done:
+//
+// (keys deleted on the way are still visited: not done here.)
+func (c *fc) forIn(st *ast.ForInStatement) {
+	keys := int32(c.temp())
+	c.emit(opForInKeys, keys, c.operand(st.Source), 0, 0)
+	i := int32(c.temp())
+	n := int32(c.temp())
+	c.emit(opMov, i, c.konst(Int(0)), 0, 0)
+	c.emit(opGetP, n, keys, c.name("length"), c.ic())
+	top := c.here()
+	exit := c.emit(opJnlt, 0, i, n, 0)
+	depth := c.depth
+	hs := c.a.scopes[st]
+	if hs != nil {
+		c.enterScope(hs)
+	}
+	k := int32(c.temp())
+	c.emit(opGetE, k, keys, i, 0)
+	switch in := st.Into.(type) {
+	case *ast.ForIntoVar:
+		c.store(bindingName(in.Binding), k)
+	case *ast.ForDeclaration:
+		c.store(in.Target.(*ast.Identifier).Name.String(), k)
+	case *ast.ForIntoExpression:
+		c.store(in.Expression.(*ast.Identifier).Name.String(), k)
+	}
+	ll := &loopLabels{fin: c.fin, depth: depth, contDepth: c.depth}
+	c.loops = append(c.loops, ll)
+	c.stmt(st.Body)
+	c.loops = c.loops[:len(c.loops)-1]
+	for _, j := range ll.conts {
+		c.patch(j)
+	}
+	if hs != nil {
+		c.leaveScope(hs)
+	}
+	c.emit(opAdd, i, i, c.konst(Int(1)), 0)
+	c.emit(opLoop, top, 0, 0, 0)
+	c.patch(exit)
+	for _, j := range ll.breaks {
+		c.patch(j)
 	}
 }

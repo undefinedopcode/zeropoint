@@ -53,6 +53,30 @@ func TestBasics(t *testing.T) {
 		{"(function () { class A { static s() { return 4; } } class B extends A {} return B.s(); })()", 4},
 		{"(function () { class A { set v(x) { this._v = x * 3; } get v() { return this._v; } } var a = new A(); a.v = 2; return a.v; })()", 6},
 		{"(function () { var C = class { m() { return 7; } }; return new C().m(); })()", 7},
+		// arguments.
+		{"(function () { function f() { var t = 0; for (var i = 0; i < arguments.length; i++) t += arguments[i]; return t; } return f(1, 2, 3) + f(); })()", 6},
+		{"(function () { function f(a) { var x = arguments; return x.length * 10 + x[1]; } return f(1, 7); })()", 27},
+		{"(function () { function f(a, b) { return a * b + arguments.length; } return f.apply(null, [3, 4]); })()", 14},
+		{"(function () { function f() { function g() { return arguments.length; } return g(1, 2, 3) * 10 + arguments.length; } return f(9); })()", 31},
+		{"(function () { var o = { k: 2, f: function (a, b) { return this.k * a + b; } }; var b = o.f.bind(o, 3); return b(4) + Math.max.apply(Math, [1, 9, 4]); })()", 19},
+		// delete, dictionaries, for-in.
+		{"(function () { var o = { a: 1, b: 2, c: 3 }; delete o.b; var s = 0; for (var k in o) s += o[k]; return s + (o.b === undefined ? 10 : 0); })()", 14},
+		{"(function () { var s = 0; for (var i = 0; i < 5; i++) { var o = { a: 1 }; o.b = 2; delete o.b; o.c = 3; s += o.a + o.c + (o.b === undefined ? 100 : 0); } return s; })()", 520},
+		{"(function () { function P() {} P.prototype.v = 4; var o = new P(); var s = 0; for (var i = 0; i < 4; i++) { if (i === 2) delete P.prototype.v; s += o.v === undefined ? 100 : o.v; } return s; })()", 208},
+		{"(function () { var d = {}; for (var i = 0; i < 200; i++) d['k' + i] = i; delete d.k5; var s = 0; for (var k in d) s += d[k]; return s + Object.keys(d).length; })()", 20094},
+		{"(function () { var d = {}; for (var i = 0; i < 100; i++) d['k' + i] = i; var s = 0; for (var j = 0; j < 3; j++) { d.k7 = d.k7 + 1; s += d.k7; } return s; })()", 27},
+		{"(function () { var o = { a: 1 }; return (o.hasOwnProperty('a') ? 1 : 0) + (o.hasOwnProperty('toString') ? 10 : 0); })()", 1},
+		{"(function () { class A { m() {} } var a = new A(); a.x = 1; var n = 0; for (var k in a) n++; return n; })()", 1},
+		// let: a binding each iteration, and block scopes.
+		{"(function () { var fs = []; for (let i = 0; i < 3; i++) fs.push(function () { return i; }); return fs[0]() * 100 + fs[1]() * 10 + fs[2](); })()", 12},
+		{"(function () { var fs = []; for (var i = 0; i < 3; i++) fs.push(function () { return i; }); return fs[0]() * 100 + fs[1]() * 10 + fs[2](); })()", 333},
+		{"(function () { var fs = []; for (var i = 0; i < 3; i++) { let j = i * 2; fs.push(function () { return j; }); } return fs[0]() + fs[1]() * 10 + fs[2]() * 100; })()", 420},
+		{"(function () { let s = 0; for (let i = 0; i < 3; i++) { (function () { i += 0; s += i; })(); } return s; })()", 3},
+		{"(function () { var fs = []; for (let i = 0; i < 10; i++) { let k = i; fs.push(function () { return k; }); if (i === 1) continue; if (i === 3) break; } return fs.length * 100 + fs[3](); })()", 403},
+		{"(function () { var r = 0; for (let i = 0; i < 3; i++) { try { let y = i; var f = function () { return y + i; }; if (i === 1) throw f; } catch (e) { r += e() * 10; } r += f(); } return r; })()", 26},
+		{"(function () { var o = { a: 1, b: 2 }; var fs = []; for (let k in o) fs.push(function () { return o[k]; }); return fs[0]() * 10 + fs[1](); })()", 12},
+		{"(function () { var s = 0; { function f() { return 3; } s = f(); } return s; })()", 3},
+		{"(function () { var s = 0; for (var i = 0; i < 3; i++) { let x; if (i === 0) x = 5; s += x === undefined ? 1 : x; } return s; })()", 7},
 	} {
 		f, err := Compile(c.src)
 		if err != nil {
@@ -78,7 +102,7 @@ func TestSpikeVsFork(t *testing.T) {
 	}
 	runs := 7
 	fmt.Sscan(os.Getenv("ZZ_RUNS"), &runs)
-	names := []string{"closures", "object-alloc", "fib-recursive", "proto-dispatch", "property-polymorphic", "try-catch", "accessors", "es6-class", "arith-int", "sieve"}
+	names := []string{"closures", "object-alloc", "fib-recursive", "proto-dispatch", "property-polymorphic", "try-catch", "accessors", "es6-class", "arguments-apply", "dictionary", "arith-int", "sieve"}
 	if o := os.Getenv("ZZ_ONLY"); o != "" {
 		names = strings.Split(o, ",")
 	}
