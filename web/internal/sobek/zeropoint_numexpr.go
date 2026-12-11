@@ -68,8 +68,9 @@ type (
 type numExpr struct {
 	first instruction // the instruction it replaced: the way back
 	fn    numFn
-	top   bool // it starts by replacing the stack's top (an object's field)
-	store int  // the variable it's stored in (storeStackP), if > 0
+	val   objFn // (or this, an operand that needn't be a number: a[i])
+	top   bool  // it starts by replacing the stack's top (an object's field)
+	store int   // the variable it's stored in (storeStackP), if > 0
 	// store1: …the args are in a stash (storeStack1P): stack[sb+store].
 	store1 bool
 	skip   int // how many instructions it is
@@ -87,12 +88,18 @@ func (x *numExpr) exec(vm *vm) {
 		x.first.exec(vm)
 		return
 	}
-	f, ok := x.fn(vm)
-	if !ok {
+	var v Value
+	if x.fn != nil {
+		f, ok := x.fn(vm)
+		if !ok {
+			x.miss(vm)
+			return
+		}
+		v = floatToValue(f)
+	} else if v = x.val(vm); v == nil {
 		x.miss(vm)
 		return
 	}
-	v := floatToValue(f)
 	switch {
 	case x.store > 0:
 		if x.store1 {
@@ -327,8 +334,8 @@ type numNode struct {
 
 func numArith(k uint8) bool { return k >= nAdd }
 
-// numExprAt is the longest number expression starting at code[i], or
-// nil.
+// numExprAt is the longest expression starting at code[i] that's
+// worth doing at once, and how many instructions it is, or nil.
 func numExprAt(code []instruction, i int) (instruction, int) {
 	var nodes []numNode
 	var leaves []numLeaf
@@ -343,38 +350,71 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		add(numNode{k: nLeaf})
 		top = true
 	}
-	var best *numExpr
+	var best instruction
+	var bestN int
 	ops, fields := 0, 0
 	for j := i; ; j++ {
-		// (One operator is worth it only with a field or element to
-		// read: x + 1 is better done by fuse's binConst.)
-		if len(stack) == 1 && (ops > 1 || ops == 1 && fields > 0) && j-i >= 3 {
-			x := emitNumExpr(nodes, leaves, stack[0])
-			x.first, x.top, x.skip = code[i], top, j-i
-			// (Stored in a variable: there, at once.)
-			if j < len(code) {
-				switch st := code[j].(type) {
-				case storeStackP:
-					x.store = int(st)
-				case initStackP:
-					x.store = int(st)
-				case storeStack1P:
-					x.store, x.store1 = int(st), true
-				case initStack1P:
-					x.store, x.store1 = int(st), true
-				}
-				if x.store > 0 {
-					x.skip++
+		var next instruction
+		if j < len(code) {
+			next = code[j]
+		}
+		if len(stack) == 1 {
+			root := stack[0]
+			num := numArith(nodes[root].k)
+			// Stored in a variable: there, at once.
+			if st, st1 := numStoreOf(next); st > 0 && (ops > 0 || fields > 0) {
+				x := &numExpr{first: code[i], top: top, store: st, store1: st1, skip: j + 1 - i}
+				if num {
+					x.fn = compileNum(nodes, leaves, root)
 				} else {
-					x.store, x.store1 = 0, false
+					x.val = compileObj(nodes, leaves, root)
+				}
+				return x, x.skip
+			}
+			// A condition, true or false (if (flags[i]), while (n & 1)).
+			if !top && (ops > 0 || fields > 0) && j+1 < len(code) {
+				not := false
+				k := j
+				if _, ok := code[k].(_not); ok {
+					not, k = true, k+1
+				}
+				if k < len(code) {
+					jf, ok := code[k].(jneP) // (jumps if false)
+					jt, ok2 := code[k].(jeqP)
+					if ok || ok2 {
+						c := &truthCond{first: code[i], t: k + 1 - i}
+						if num {
+							c.fn = compileNum(nodes, leaves, root)
+						} else {
+							c.val = compileObj(nodes, leaves, root)
+						}
+						// The jump's taken when it's false (jneP), or true.
+						c.jumpIf = ok2 != not
+						if ok {
+							c.f = k - i + int(jf)
+						} else {
+							c.f = k - i + int(jt)
+						}
+						return c, k + 1 - i
+					}
 				}
 			}
-			best = x
+			// (One operator is worth it only with a field or element to
+			// read: x + 1 is better done by fuse's binConst.)
+			if (ops > 1 || ops >= 1 && fields > 0 || ops == 0 && fields > 0 && !num) && j-i >= 3 {
+				x := &numExpr{first: code[i], top: top, skip: j - i}
+				if num || ops > 0 {
+					x.fn = compileNum(nodes, leaves, root)
+				} else {
+					x.val = compileObj(nodes, leaves, root)
+				}
+				best, bestN = x, x.skip
+			}
 		}
-		if j >= len(code) || len(stack) > numExprMaxDepth {
+		if next == nil || len(stack) > numExprMaxDepth {
 			break
 		}
-		ins := code[j]
+		ins := next
 		// A comparison, and its jump: a condition.
 		if len(stack) == 2 && !top && j+1 < len(code) {
 			if jn, ok := code[j+1].(jneP); ok {
@@ -383,6 +423,22 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 						l: compileNum(nodes, leaves, stack[0]), r: compileNum(nodes, leaves, stack[1]),
 						t: j + 2 - i, f: j + 1 - i + int(jn)}
 					return c, j + 2 - i
+				}
+			}
+		}
+		// An element stored: a[i] = v.
+		if len(stack) == 3 && !top && j-i >= 3 {
+			switch ins.(type) {
+			case _setElemP, _setElemStrictP:
+				if !numArith(nodes[stack[0]].k) {
+					x := &elemStore{first: code[i], skip: j + 1 - i,
+						obj: compileObj(nodes, leaves, stack[0]), idx: compileNum(nodes, leaves, stack[1])}
+					if numArith(nodes[stack[2]].k) {
+						x.fn = compileNum(nodes, leaves, stack[2])
+					} else {
+						x.val = compileObj(nodes, leaves, stack[2])
+					}
+					return x, x.skip
 				}
 			}
 		}
@@ -428,15 +484,23 @@ func numExprAt(code []instruction, i int) (instruction, int) {
 		}
 		break
 	}
-	if best == nil {
-		return nil, 0
-	}
-	return best, best.skip
+	return best, bestN
 }
 
-// emitNumExpr compiles the expression at root (a number).
-func emitNumExpr(nodes []numNode, leaves []numLeaf, root int) *numExpr {
-	return &numExpr{fn: compileNum(nodes, leaves, root)}
+// numStoreOf is the variable ins stores the stack's top in, and pops
+// (0: none), and whether the args are in a stash (stack[sb+n]).
+func numStoreOf(ins instruction) (int, bool) {
+	switch st := ins.(type) {
+	case storeStackP:
+		return int(st), false
+	case initStackP:
+		return int(st), false
+	case storeStack1P:
+		return int(st), true
+	case initStack1P:
+		return int(st), true
+	}
+	return 0, false
 }
 
 // toU32 is ToUint32(f).
@@ -806,4 +870,125 @@ func (c *numCond) exec(vm *vm) {
 	} else {
 		vm.pc += c.f
 	}
+}
+
+// truthCond is a value's truth and the jump after it (jneP, jumping if
+// it's false, or jeqP; after a _not, the other way): on (t), or to the
+// jump's (f) if it's jumpIf.
+type truthCond struct {
+	first  instruction
+	fn     numFn
+	val    objFn
+	jumpIf bool
+	t, f   int
+	misses atomic.Int32
+	off    atomic.Bool
+}
+
+func (c *truthCond) exec(vm *vm) {
+	if c.off.Load() {
+		c.first.exec(vm)
+		return
+	}
+	var t bool
+	if c.fn != nil {
+		f, ok := c.fn(vm)
+		if !ok {
+			c.miss(vm)
+			return
+		}
+		t = f != 0 && f == f
+	} else {
+		v := c.val(vm)
+		if v == nil {
+			c.miss(vm)
+			return
+		}
+		t = v.ToBoolean()
+	}
+	if t == c.jumpIf {
+		vm.pc += c.f
+	} else {
+		vm.pc += c.t
+	}
+}
+
+func (c *truthCond) miss(vm *vm) {
+	if c.misses.Add(1) > numExprMaxMisses {
+		c.off.Store(true)
+	}
+	c.first.exec(vm)
+}
+
+// elemStore is a[i] = v as a statement (_setElemP): an array's element
+// that's there (and not a getter's or read-only), or a typed array's.
+type elemStore struct {
+	first  instruction
+	obj    objFn
+	idx    numFn
+	fn     numFn
+	val    objFn
+	skip   int
+	misses atomic.Int32
+	off    atomic.Bool
+}
+
+func (x *elemStore) exec(vm *vm) {
+	if !x.off.Load() && x.try(vm) {
+		vm.pc += x.skip
+		return
+	}
+	if !x.off.Load() && x.misses.Add(1) > numExprMaxMisses {
+		x.off.Store(true)
+	}
+	x.first.exec(vm)
+}
+
+func (x *elemStore) try(vm *vm) bool {
+	o, _ := x.obj(vm).(*Object)
+	if o == nil {
+		return false
+	}
+	f, ok := x.idx(vm)
+	if !ok || !(f >= 0 && f < 1<<31) {
+		return false
+	}
+	i := int(f)
+	if float64(i) != f {
+		return false
+	}
+	var v Value
+	if x.fn != nil {
+		n, ok := x.fn(vm)
+		if !ok {
+			return false
+		}
+		v = floatToValue(n)
+	} else if v = x.val(vm); v == nil {
+		return false
+	}
+	switch a := o.self.(type) {
+	case *arrayObject:
+		if i < len(a.values) {
+			switch a.values[i].(type) {
+			case nil, *valueProperty:
+				return false
+			}
+			a.values[i] = v
+			return true
+		}
+	case *typedArrayObject:
+		switch a.typedArray.(type) {
+		case *bigInt64Array, *bigUint64Array:
+			return false
+		}
+		if !isNumber(v) {
+			return false
+		}
+		if i < a.length && !a.viewedArrayBuf.detached && a.viewedArrayBuf.data != nil {
+			a.typedArray.set(i+a.offset, v)
+			return true
+		}
+	}
+	return false
 }

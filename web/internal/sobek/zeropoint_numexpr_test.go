@@ -72,11 +72,52 @@ delete Array.prototype[1];
 var bs = [{x: 1, m: 2}, {x: 5, m: 3}];
 function d(i, j) { return (bs[i].x - bs[j].x) * bs[j].m }
 got.push(d(0, 1), d(1, 0));
+// Truth: of elements, fields and arithmetic, each way.
+var things = [0, -0, NaN, 1, "", "a", null, undefined, {}, [], 0n, 2n, Symbol()], truths = [];
+function truth(a, o, i) {
+	var r = 0;
+	if (a[i]) r |= 1;
+	if (!a[i]) r |= 2;
+	if (o.v) r |= 4;
+	while (a[i] & 1) { r |= 8; break; }
+	if (!(i * 2 - 1)) r |= 16;
+	return r;
+}
+for (var k = 0; k < things.length; k++) {
+	try { truths.push(truth(things, {v: things[k]}, k)) } catch (e) { truths.push(e.name) }
+}
+truths.push(truth([1, , 3], {}, 1), truth([5], {}, 7));
+got.push(truths.join(","));
+// Element stores: arrays (there, holes, past the end, frozen, setters),
+// typed arrays (and BigInt ones), and a value that's read.
+function st(a, i, v) { a[i] = v * 2; a[i + 1] = a[i]; var t = a[i]; return t; }
+var stores = [];
+var plain = [1, 2, 3], holey = [1, , 3], frozen = Object.freeze([1, 2, 3]), sparse = [];
+sparse[1000000] = 1;
+var setter = [1, 2, 3], log = [];
+Object.defineProperty(setter, 1, {set(v) { log.push(v) }, get() { return 9 }});
+var f32 = new Float32Array(3), u8 = new Uint8Array(3), big = new BigInt64Array(3);
+for (var a of [plain, holey, frozen, sparse, setter, f32, u8]) {
+	try { stores.push(st(a, 0, 1.3), st(a, 1, 200), st(a, 5, 1)) } catch (e) { stores.push(e.name) }
+	stores.push(JSON.stringify(Array.from(a.length > 10 ? [] : a)));
+}
+try { big[0] = 5 } catch (e) { stores.push(e.name) }
+(function () { "use strict"; try { frozen[0] = 7 } catch (e) { stores.push(e.name) } })();
+stores.push(log.join("/"));
+got.push(stores.join(" "));
+// j += i, as the sieve's.
+var sum = 0;
+for (var j = 0; j < 100; j += 7) sum += j;
+got.push(sum);
 out.length ? out.slice(0, 10).join(" ") : got.join(" ")`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "8 2 15 61 30 37 ReferenceError 3 193 2 5 1 -33 NaN NaN NaN -12 8"; got != want {
+	if got, want := v.String(), "8 2 15 61 30 37 ReferenceError 3 193 2 5 1 -33 NaN NaN NaN -12 8 " +
+		"2,2,2,13,2,5,2,2,5,5,TypeError,TypeError,TypeError,2,2 " +
+		"2.6 400 2 [2.6,400,400,null,null,2,2] 2.6 400 2 [2.6,400,400,null,null,2,2] 1 2  [1,2,3] 2.6 400 2 [] " +
+		"2.6 9 2 [2.6,9,9,null,null,2,2] 2.5999999046325684 400  [2.5999999046325684,400,400] 2 144  [2,144,144] " +
+		"TypeError TypeError 2.6/400 735"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	// They're made.
