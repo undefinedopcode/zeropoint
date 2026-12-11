@@ -1700,7 +1700,7 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 	code[delta] = enter
 	e.c.p.srcMap[0].pc = delta
 	s.trimCode(delta)
-	e.c.p.fuse() // (zeropoint)
+	e.c.fusable = append(e.c.fusable, e.c.p) // (zeropoint: fused when all is compiled)
 
 	strict = s.strict
 	prg = e.c.p

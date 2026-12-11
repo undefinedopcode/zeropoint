@@ -17,6 +17,7 @@ package sobek
 // fuse fuses p's code's sequences in place.
 func (p *Program) fuse() {
 	code := p.code
+	fuseNumExprs(code) // (first: whole expressions, zeropoint_numexpr.go)
 	for i := 0; i+1 < len(code); i++ {
 		switch a := code[i].(type) {
 		case loadVal:

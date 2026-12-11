@@ -78,6 +78,9 @@ type Program struct {
 }
 
 type compiler struct {
+	// fusable are the programs compiled, to fuse once they're done
+	// (zeropoint: their bindings' instructions can change till then).
+	fusable []*Program
 	p     *Program
 	scope *scope
 	block *block
@@ -1777,4 +1780,13 @@ func (c *compiler) resolvePrivateName(name unistring.String, offset int) (*resol
 	}
 	c.throwSyntaxErrorf(offset, "Private field '#%s' must be declared in an enclosing class", name)
 	panic("unreachable")
+}
+
+// fuseAll fuses the programs compiled (zeropoint), once compiling's
+// done.
+func (c *compiler) fuseAll() {
+	for _, p := range c.fusable {
+		p.fuse()
+	}
+	c.fusable = nil
 }
