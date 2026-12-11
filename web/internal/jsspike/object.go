@@ -1,6 +1,9 @@
 package jsspike
 
-import "unsafe"
+import (
+	"fmt"
+	"unsafe"
+)
 
 // Shape is an object's layout: its property names in slot order, which
 // of them are accessors, and its prototype (each prototype has its own
@@ -105,7 +108,8 @@ type Object struct {
 	fn     *Func    // a JS function's code
 	ctx    *Context // its captured variables
 	native nativeFn
-	root   *Shape // (as a prototype: its objects' root shape)
+	root   *Shape  // (as a prototype: its objects' root shape)
+	home   *Object // (a method: the object it's on, for super)
 }
 
 func (rt *Runtime) newObject(s *Shape) *Object {
@@ -182,6 +186,27 @@ func (rt *Runtime) define(o *Object, k string, v Value) {
 	o.addSlot(v)
 	if o.proto || o.isFn {
 		rt.epoch++
+	}
+}
+
+// defineAccessor sets o's own accessor k's getter (kind 1) or setter.
+func (rt *Runtime) defineAccessor(o *Object, k string, fn *Object, kind int32) {
+	i := o.shape.lookup(k)
+	if i < 0 || !o.shape.isAcc(i) {
+		if i >= 0 {
+			panic(fmt.Errorf("jsspike: a value and an accessor of one key"))
+		}
+		o.shape = o.shape.withKind(k, true)
+		o.addSlot((&Accessor{kind: hAccessor}).value())
+		i = len(o.slots) - 1
+		if o.proto || o.isFn {
+			rt.epoch++
+		}
+	}
+	if kind == 1 {
+		accessorOf(o.slots[i]).get = fn
+	} else {
+		accessorOf(o.slots[i]).set = fn
 	}
 }
 

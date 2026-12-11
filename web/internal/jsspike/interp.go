@@ -86,6 +86,14 @@ func New() *Runtime {
 		return ObjectValue(rt.newObject(rt.rootFor(p))), nil
 	})))
 	rt.globals["Object"] = ObjectValue(object)
+	rt.define(rt.arrProto, "push", ObjectValue(rt.native(func(rt *Runtime, this Value, args []Value) (Value, *Throw) {
+		a := this.Object()
+		if a == nil || !a.array {
+			return Undefined, rt.typeError("push of a non-array")
+		}
+		a.elems = append(a.elems, args...)
+		return Int(int32(len(a.elems))), nil
+	})))
 	rt.globals["Array"] = ObjectValue(rt.native(func(rt *Runtime, this Value, args []Value) (Value, *Throw) {
 		if len(args) == 1 && args[0].isInt() {
 			if args[0].int() < 0 {
@@ -617,7 +625,16 @@ outer:
 			case opThis:
 				regs[in.a] = fr.this
 			default:
-				panic(fmt.Errorf("bad op %d", in.op))
+				// (the rare ones: out of this loop's function, to keep it lean)
+				fr.pc = pc
+				t, reenter := rt.classOp(fr, in, regs)
+				if t != nil {
+					th = t
+					goto throw
+				}
+				if reenter {
+					continue outer
+				}
 			}
 		next:
 		}
@@ -628,6 +645,63 @@ outer:
 			return Undefined, th
 		}
 	}
+}
+
+// classOp does a class's instructions. reenter: a frame was pushed.
+func (rt *Runtime) classOp(fr *frame, in *instr, regs []Value) (th *Throw, reenter bool) {
+	f := fr.f
+	switch in.op {
+	case opSuper:
+		if fr.fn.home == nil {
+			panic(fmt.Errorf("super outside a method"))
+		}
+		if p := fr.fn.home.shape.proto; p != nil {
+			regs[in.a] = ObjectValue(p)
+		} else {
+			regs[in.a] = Null
+		}
+	case opSuperCall:
+		// The parent constructor, on this (made by new with the new
+		// target's prototype already: the parent doesn't make it).
+		parent := fr.fn.shape.proto
+		if parent == nil || parent.fn == nil {
+			return rt.typeError("super constructor is not a JS class"), false
+		}
+		regs[in.a] = fr.this
+		return rt.enter(parent, fr.this, regs[in.c:in.c+in.d], fr.base+f.nregs, -1, false), true
+	case opExtend:
+		k := regs[in.a].Object()
+		var p *Object
+		if in.b >= 0 {
+			p = regs[in.b].Object()
+		} else {
+			p = f.consts[-1-in.b].Object()
+		}
+		if p == nil || !p.isFn {
+			return rt.typeError("class extends a non-constructor"), false
+		}
+		// k's [[Prototype]] is p (statics inherited), and k.prototype's
+		// is p.prototype.
+		if len(k.shape.keys) != 0 {
+			panic(fmt.Errorf("extend of a function with properties"))
+		}
+		k.shape = rt.rootFor(p)
+		kp := rt.newObject(rt.rootFor(rt.fnPrototype(p)))
+		rt.define(kp, "constructor", ObjectValue(k))
+		rt.define(k, "prototype", ObjectValue(kp))
+	case opMethod:
+		m := regs[in.a].Object()
+		h := regs[in.b].Object()
+		m.home = h
+		if in.d == 0 {
+			rt.define(h, f.names[in.c], ObjectValue(m))
+		} else {
+			rt.defineAccessor(h, f.names[in.c], m, in.d)
+		}
+	default:
+		panic(fmt.Errorf("bad op %d", in.op))
+	}
+	return nil, false
 }
 
 func (rt *Runtime) objLit(site *objSite, vals []Value) *Object {

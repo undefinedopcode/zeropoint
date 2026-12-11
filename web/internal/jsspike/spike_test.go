@@ -44,6 +44,15 @@ func TestBasics(t *testing.T) {
 		{"(function () { var log = 0; var p = { set x(v) { log += v; } }; var o = Object.create(p); o.x = 5; o.x = 6; return log + (o.x === undefined ? 100 : 0); })()", 111},
 		{"(function () { var p = {}; var o = Object.create(p); var s = 0; for (var i = 0; i < 3; i++) { var q = Object.create(p); q.y = i; s += q.y; } return s; })()", 3},
 		{"(function () { var o = { get t() { throw 8; } }; try { return o.t; } catch (e) { return e; } })()", 8},
+		// Classes.
+		{"(function () { class A { constructor(x) { this.x = x; } get2() { return this.x * 2; } } return new A(4).get2(); })()", 8},
+		{"(function () { class A { constructor(x) { this.x = x; } f() { return 1; } } class B extends A { constructor() { super(5); this.y = 2; } f() { return super.f() + this.x + this.y; } } return new B().f(); })()", 8},
+		{"(function () { class A { get t() { return this.v + 1; } static mk(v) { var a = new A(); a.v = v; return a; } } return A.mk(9).t; })()", 10},
+		{"(function () { class A { #n = 3; n() { return this.#n; } inc() { this.#n += 2; } } var a = new A(); a.inc(); return a.n(); })()", 5},
+		{"(function () { class A { constructor(a, b) { this.s = a + b; } } class B extends A { k = 1; } var b = new B(2, 3); return b.s + b.k + (b instanceof A ? 10 : 0); })()", 16},
+		{"(function () { class A { static s() { return 4; } } class B extends A {} return B.s(); })()", 4},
+		{"(function () { class A { set v(x) { this._v = x * 3; } get v() { return this._v; } } var a = new A(); a.v = 2; return a.v; })()", 6},
+		{"(function () { var C = class { m() { return 7; } }; return new C().m(); })()", 7},
 	} {
 		f, err := Compile(c.src)
 		if err != nil {
@@ -69,7 +78,7 @@ func TestSpikeVsFork(t *testing.T) {
 	}
 	runs := 7
 	fmt.Sscan(os.Getenv("ZZ_RUNS"), &runs)
-	names := []string{"closures", "object-alloc", "fib-recursive", "proto-dispatch", "property-polymorphic", "try-catch", "accessors", "arith-int", "sieve"}
+	names := []string{"closures", "object-alloc", "fib-recursive", "proto-dispatch", "property-polymorphic", "try-catch", "accessors", "es6-class", "arith-int", "sieve"}
 	if o := os.Getenv("ZZ_ONLY"); o != "" {
 		names = strings.Split(o, ",")
 	}
@@ -168,8 +177,7 @@ func measure(runs int, fn func()) (float64, float64) {
 	return float64(best.Microseconds()) / 1000, float64(ms.Mallocs-m0) / float64(runs)
 }
 
-// extraKernels are kernels of this test's own, in the page's form (the
-// page's accessor kernel, es6-class, needs classes).
+// extraKernels are kernels of this test's own, in the page's form.
 var extraKernels = map[string]struct {
 	src string
 	n   int64

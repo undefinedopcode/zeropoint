@@ -6,6 +6,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek/parser"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek/token"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek/unistring"
 )
 
 type instr struct {
@@ -65,6 +66,10 @@ const (
 	opThis              // a = this
 	opThrow             // throw b
 	opInstanceOf        // a = b instanceof c
+	opSuper             // a = the home object's prototype (super.x's base)
+	opSuperCall         // a = super(args c..c+d): the parent constructor on this
+	opExtend            // class a extends b: a's prototype chains and b's
+	opMethod            // closure a a method of b: b.names[c], kind d (0 value, 1 get, 2 set)
 )
 
 // Func is a compiled function.
@@ -121,7 +126,19 @@ func (s *scope) declare(name string, param int) {
 }
 
 type analyzer struct {
-	scopes map[ast.Node]*scope
+	scopes  map[ast.Node]*scope
+	classes map[*ast.ClassLiteral]*classInfo
+	ctors   map[*ast.FunctionLiteral]*classInfo
+}
+
+// classInfo is a class's constructor (the one written, or a default),
+// its instance fields (initialized when the constructor starts, or in a
+// derived class's after super() returns) and its methods.
+type classInfo struct {
+	ctor    *ast.FunctionLiteral
+	fields  []*ast.FieldDefinition
+	methods []*ast.MethodDefinition
+	derived bool
 }
 
 func newScope(parent *scope) *scope {
@@ -142,6 +159,8 @@ func hoist(s *scope, st ast.Statement) {
 		}
 	case *ast.FunctionDeclaration:
 		s.declare(st.Function.Name.Name.String(), -1)
+	case *ast.ClassDeclaration:
+		s.declare(st.Class.Name.Name.String(), -1)
 	case *ast.BlockStatement:
 		for _, x := range st.List {
 			hoist(s, x)
@@ -199,9 +218,89 @@ func (a *analyzer) function(fn *ast.FunctionLiteral, parent *scope) {
 	for _, st := range fn.Body.List {
 		hoist(s, st)
 	}
+	if ci := a.ctors[fn]; ci != nil {
+		// (its fields' initializers are compiled into it)
+		for _, fd := range ci.fields {
+			a.expr(s, fd.Initializer)
+		}
+	}
 	for _, st := range fn.Body.List {
 		a.stmt(s, st)
 	}
+}
+
+func (a *analyzer) class(s *scope, cls *ast.ClassLiteral) {
+	ci := &classInfo{derived: cls.SuperClass != nil}
+	a.expr(s, cls.SuperClass)
+	for _, el := range cls.Body {
+		switch el := el.(type) {
+		case *ast.MethodDefinition:
+			if el.Computed {
+				panic(unsupported("computed method name"))
+			}
+			if !el.Static && el.Kind == ast.PropertyKindMethod && keyName(el.Key) == "constructor" {
+				ci.ctor = el.Body
+				continue
+			}
+			ci.methods = append(ci.methods, el)
+		case *ast.FieldDefinition:
+			if el.Static || el.Computed {
+				panic(unsupported("static or computed field"))
+			}
+			ci.fields = append(ci.fields, el)
+		default:
+			panic(unsupported(fmt.Sprintf("%T", el)))
+		}
+	}
+	if ci.ctor == nil {
+		// constructor() {}, or a derived class's constructor(...a) {
+		// super(...a) } (here four parameters passed on: no spread).
+		ci.ctor = &ast.FunctionLiteral{ParameterList: &ast.ParameterList{}, Body: &ast.BlockStatement{}}
+		if ci.derived {
+			var args []ast.Expression
+			for _, n := range []string{"a", "b", "c", "d"} {
+				id := &ast.Identifier{Name: unistring.String(n)}
+				ci.ctor.ParameterList.List = append(ci.ctor.ParameterList.List, &ast.Binding{Target: id})
+				args = append(args, id)
+			}
+			ci.ctor.Body.List = []ast.Statement{&ast.ExpressionStatement{Expression: &ast.CallExpression{Callee: &ast.SuperExpression{}, ArgumentList: args}}}
+		}
+	}
+	a.classes[cls] = ci
+	a.ctors[ci.ctor] = ci
+	a.function(ci.ctor, s)
+	for _, m := range ci.methods {
+		a.function(m.Body, s)
+	}
+}
+
+// keyName is a class element's or property's key: a private name's
+// with its # (private names are properties here, not brand-checked).
+func keyName(e ast.Expression) string {
+	switch k := e.(type) {
+	case *ast.StringLiteral:
+		return k.Value.String()
+	case *ast.Identifier:
+		return k.Name.String()
+	case *ast.PrivateIdentifier:
+		return "#" + k.Name.String()
+	}
+	panic(unsupported(fmt.Sprintf("key %T", e)))
+}
+
+// member is e's object and property name if e is a.b, a.#b or a["b"].
+func member(e ast.Expression) (ast.Expression, string, bool) {
+	switch e := e.(type) {
+	case *ast.DotExpression:
+		return e.Left, e.Identifier.Name.String(), true
+	case *ast.PrivateDotExpression:
+		return e.Left, "#" + e.Identifier.Name.String(), true
+	case *ast.BracketExpression:
+		if s, ok := e.Member.(*ast.StringLiteral); ok {
+			return e.Left, s.Value.String(), true
+		}
+	}
+	return nil, "", false
 }
 
 func (a *analyzer) ref(s *scope, name string) {
@@ -231,6 +330,9 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		}
 	case *ast.FunctionDeclaration:
 		a.function(st.Function, s)
+	case *ast.ClassDeclaration:
+		a.ref(s, st.Class.Name.Name.String())
+		a.class(s, st.Class)
 	case *ast.ExpressionStatement:
 		a.expr(s, st.Expression)
 	case *ast.BlockStatement:
@@ -291,7 +393,11 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 	case nil:
 	case *ast.Identifier:
 		a.ref(s, e.Name.String())
-	case *ast.NumberLiteral, *ast.StringLiteral, *ast.NullLiteral, *ast.BooleanLiteral, *ast.ThisExpression:
+	case *ast.NumberLiteral, *ast.StringLiteral, *ast.NullLiteral, *ast.BooleanLiteral, *ast.ThisExpression, *ast.SuperExpression:
+	case *ast.ClassLiteral:
+		a.class(s, e)
+	case *ast.PrivateDotExpression:
+		a.expr(s, e.Left)
 	case *ast.BinaryExpression:
 		a.expr(s, e.Left)
 		a.expr(s, e.Right)
@@ -358,7 +464,8 @@ type fc struct {
 	consts map[any]int32
 	names  map[string]int32
 	loops  []*loopLabels
-	fin    int // how many try-finally bodies it's in
+	fin    int        // how many try-finally bodies it's in
+	cls    *classInfo // (a class's constructor: its class)
 }
 
 type loopLabels struct {
@@ -393,7 +500,7 @@ func Compile(src string) (*Func, error) {
 				panic(r)
 			}
 		}()
-		a := &analyzer{scopes: map[ast.Node]*scope{}}
+		a := &analyzer{scopes: map[ast.Node]*scope{}, classes: map[*ast.ClassLiteral]*classInfo{}, ctors: map[*ast.FunctionLiteral]*classInfo{}}
 		a.function(fn, nil)
 		out = compileFunc(a, fn)
 		return nil
@@ -407,7 +514,7 @@ func compileFunc(a *analyzer, fn *ast.FunctionLiteral) *Func {
 	if fn.Name != nil {
 		f.name = fn.Name.Name.String()
 	}
-	c := &fc{a: a, s: s, f: f, consts: map[any]int32{}, names: map[string]int32{}}
+	c := &fc{a: a, s: s, f: f, consts: map[any]int32{}, names: map[string]int32{}, cls: a.ctors[fn]}
 	// Registers: the parameters, then the other variables not captured.
 	// Captured ones get a context slot (a captured parameter both).
 	reg := f.nparams
@@ -446,6 +553,9 @@ func compileFunc(a *analyzer, fn *ast.FunctionLiteral) *Func {
 	}
 	for _, st := range fn.Body.List {
 		decls(st)
+	}
+	if c.cls != nil && !c.cls.derived {
+		c.initFields()
 	}
 	for _, st := range fn.Body.List {
 		c.stmt(st)
@@ -725,13 +835,14 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 		c.call(e.Callee, e.ArgumentList, dst, false)
 	case *ast.NewExpression:
 		c.call(e.Callee, e.ArgumentList, dst, true)
-	case *ast.DotExpression:
-		o := c.operand(e.Left)
-		c.emit(opGetP, need(), o, c.name(e.Identifier.Name.String()), c.ic())
+	case *ast.DotExpression, *ast.PrivateDotExpression:
+		l, k, _ := member(e)
+		o := c.object(l)
+		c.emit(opGetP, need(), o, c.name(k), c.ic())
 	case *ast.BracketExpression:
-		if s, ok := e.Member.(*ast.StringLiteral); ok {
-			o := c.operand(e.Left)
-			c.emit(opGetP, need(), o, c.name(s.Value.String()), c.ic())
+		if l, k, ok := member(e); ok {
+			o := c.object(l)
+			c.emit(opGetP, need(), o, c.name(k), c.ic())
 			return
 		}
 		o := c.operand(e.Left)
@@ -805,8 +916,73 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 		}
 	case *ast.FunctionLiteral:
 		c.emit(opClosure, need(), c.inner(e), 0, 0)
+	case *ast.ClassLiteral:
+		c.class(e, need())
 	default:
 		panic(unsupported(fmt.Sprintf("%T", e)))
+	}
+}
+
+// object is a property access's object operand: super's is the home
+// object's prototype. (A getter found by super.x is called with that,
+// not this, as its this: not done right here.)
+func (c *fc) object(e ast.Expression) int32 {
+	if _, ok := e.(*ast.SuperExpression); ok {
+		t := int32(c.temp())
+		c.emit(opSuper, t, 0, 0, 0)
+		return t
+	}
+	return c.operand(e)
+}
+
+// class is
+//
+//	k = the constructor's closure; [extends p]
+//	proto = k.prototype
+//	each method: m = its closure; m a method of proto (or k)
+func (c *fc) class(cls *ast.ClassLiteral, dst int32) {
+	ci := c.a.classes[cls]
+	k := int32(c.temp())
+	c.emit(opClosure, k, c.inner(ci.ctor), 0, 0)
+	if cls.SuperClass != nil {
+		c.emit(opExtend, k, c.operand(cls.SuperClass), 0, 0)
+	}
+	proto := int32(c.temp())
+	c.emit(opGetP, proto, k, c.name("prototype"), c.ic())
+	m := int32(c.temp())
+	for _, md := range ci.methods {
+		home := proto
+		if md.Static {
+			home = k
+		}
+		kind := int32(0)
+		switch md.Kind {
+		case ast.PropertyKindGet:
+			kind = 1
+		case ast.PropertyKindSet:
+			kind = 2
+		}
+		c.emit(opClosure, m, c.inner(md.Body), 0, 0)
+		c.emit(opMethod, m, home, c.name(keyName(md.Key)), kind)
+	}
+	c.emit(opMov, dst, k, 0, 0)
+}
+
+// initFields initializes this's fields, in a constructor. (As sets, not
+// defines: a setter on the chain would be called.)
+func (c *fc) initFields() {
+	save := c.top
+	defer func() { c.top = save }()
+	this := int32(c.temp())
+	v := int32(c.temp())
+	c.emit(opThis, this, 0, 0, 0)
+	for _, fd := range c.cls.fields {
+		if fd.Initializer == nil {
+			c.emit(opMov, v, c.konst(Undefined), 0, 0)
+		} else {
+			c.expr(fd.Initializer, v)
+		}
+		c.emit(opSetP, v, this, c.name(keyName(fd.Key)), c.ic())
 	}
 }
 
@@ -815,9 +991,29 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
 	fr := int32(c.temp())
 	this := int32(c.temp())
-	if d, ok := callee.(*ast.DotExpression); ok && !isNew {
-		c.expr(d.Left, this)
-		c.emit(opGetP, fr, this, c.name(d.Identifier.Name.String()), c.ic())
+	if _, ok := callee.(*ast.SuperExpression); ok {
+		// super(args), then the class's fields.
+		if c.cls == nil {
+			panic(unsupported("super() outside a constructor"))
+		}
+		for _, x := range args {
+			c.expr(x, int32(c.temp()))
+		}
+		if dst < 0 {
+			dst = fr
+		}
+		c.emit(opSuperCall, dst, 0, this+1, int32(len(args)))
+		c.initFields()
+		return
+	}
+	if l, k, ok := member(callee); ok && !isNew {
+		if _, sup := l.(*ast.SuperExpression); sup {
+			c.emit(opThis, this, 0, 0, 0)
+			c.emit(opGetP, fr, c.object(l), c.name(k), c.ic())
+		} else {
+			c.expr(l, this)
+			c.emit(opGetP, fr, this, c.name(k), c.ic())
+		}
 	} else {
 		c.expr(callee, fr)
 		if !isNew {
@@ -911,9 +1107,10 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		if dst >= 0 && dst != v {
 			c.emit(opMov, dst, v, 0, 0)
 		}
-	case *ast.DotExpression:
-		o := c.operand(l.Left)
-		key := c.name(l.Identifier.Name.String())
+	case *ast.DotExpression, *ast.PrivateDotExpression:
+		ll, k, _ := member(l)
+		o := c.object(ll)
+		key := c.name(k)
 		var v int32
 		if compound {
 			v = int32(c.temp())
@@ -953,6 +1150,10 @@ func (c *fc) stmt(st ast.Statement) {
 	defer func() { c.top = save }()
 	switch st := st.(type) {
 	case nil, *ast.EmptyStatement, *ast.FunctionDeclaration:
+	case *ast.ClassDeclaration:
+		t := int32(c.temp())
+		c.class(st.Class, t)
+		c.store(st.Class.Name.Name.String(), t)
 	case *ast.VariableStatement:
 		c.bindings(st.List)
 	case *ast.LexicalDeclaration:
