@@ -45,6 +45,11 @@ type propIC struct {
 	next   *shape  // add: the shape it steps to
 	epoch  uint64  // proto, add: the runtime's when made
 	idx    int32   // own: the slot
+	// proto: the holder's propMap, and its shape and the slot there when
+	// the entry was made (hb nil: look it up each time).
+	hb     *baseObject
+	hshape *shape
+	hidx   int32
 	kind   uint8
 	recv   uint8 // icRecv*: the kind of object
 }
@@ -195,7 +200,13 @@ func (c *propCache) get(r *Runtime, obj *Object, name unistring.String, receiver
 		if e.holder == nil {
 			return nil, true
 		}
-		switch v := e.holder.self.getOwnPropStr(name).(type) {
+		var p Value
+		if hb := e.hb; hb != nil && hb.values.shape == e.hshape && hb.values.dict == nil {
+			p = hb.values.vals[e.hidx]
+		} else {
+			p = e.holder.self.getOwnPropStr(name)
+		}
+		switch v := p.(type) {
 		case nil:
 			return nil, false
 		case *valueProperty:
@@ -234,6 +245,13 @@ func (c *propCache) fillGet(r *Runtime, obj *Object, name unistring.String) {
 	e := &propIC{shape: b.values.shape, proto: b.prototype, kind: icProto, recv: recv, epoch: r.protoEpoch}
 	if holder != b.val {
 		e.holder = holder
+		if hb, _ := icChain(holder.self); hb != nil && hb.values.dict == nil && hb.values.shape != nil {
+			if i := hb.values.shape.find(name); i >= 0 {
+				if _, mapped := hb.values.vals[i].(*mappedProperty); hb.values.vals[i] != nil && !mapped {
+					e.hb, e.hshape, e.hidx = hb, hb.values.shape, int32(i)
+				}
+			}
+		}
 	}
 	c.store(e)
 }
