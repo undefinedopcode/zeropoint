@@ -303,3 +303,22 @@ func (m *propMap) reset(n int) {
 		m.vals = make([]Value, 0, min(n, shapeMaxKeys))
 	}
 }
+
+// putFresh adds a property o hasn't (zeropoint): an object being made,
+// its names known to be new, without looking for them first.
+func (o *baseObject) putFresh(name unistring.String, v Value) {
+	o.propNames = append(o.propNames, name)
+	r := o.val.runtime
+	m := &o.values
+	if m.dict == nil && !m.watched {
+		s := m.shape
+		if s == nil {
+			s = r.shapes.empty()
+		}
+		if c := s.step(&r.shapes, name); c != nil {
+			m.add(c, v)
+			return
+		}
+	}
+	m.set(r, name, v)
+}

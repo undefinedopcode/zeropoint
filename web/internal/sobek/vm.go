@@ -5494,7 +5494,9 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 	v.self = args
 	args.val = v
 	args.length = vm.args
-	args.init()
+	args.values.reset(vm.args + 2)
+	args.propNames = make([]unistring.String, 0, vm.args+2) // (zeropoint)
+	args.putFresh("length", valueProp(intToValue(int64(vm.args)), true, false, true))
 	args.lazyIter = true
 	i := 0
 	c := int(formalArgs)
@@ -5502,7 +5504,7 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 		c = vm.args
 	}
 	for ; i < c; i++ {
-		args._put(idxName(i), &mappedProperty{
+		args.putFresh(idxName(i), &mappedProperty{
 			valueProperty: valueProperty{
 				writable:     true,
 				configurable: true,
@@ -5513,11 +5515,11 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 	}
 
 	for _, v := range vm.stash.extraArgs {
-		args._put(idxName(i), v)
+		args.putFresh(idxName(i), v)
 		i++
 	}
 
-	args._putProp("callee", vm.stack[vm.sb-1], true, false, true)
+	args.putFresh("callee", valueProp(vm.stack[vm.sb-1], true, false, true))
 	vm.push(v)
 	vm.pc++
 }
@@ -5536,6 +5538,7 @@ func (formalArgs createArgsUnmapped) exec(vm *vm) {
 	args.val = v
 	args.length = vm.args
 	args.values.reset(vm.args + 2)
+	args.propNames = make([]unistring.String, 0, vm.args+2)
 	args.lazyIter = true
 	i := 0
 	c := int(formalArgs)
@@ -5543,17 +5546,17 @@ func (formalArgs createArgsUnmapped) exec(vm *vm) {
 		c = vm.args
 	}
 	for _, v := range vm.stash.values[:c] {
-		args._put(idxName(i), v)
+		args.putFresh(idxName(i), v)
 		i++
 	}
 
 	for _, v := range vm.stash.extraArgs {
-		args._put(idxName(i), v)
+		args.putFresh(idxName(i), v)
 		i++
 	}
 
-	args._putProp("length", intToValue(int64(vm.args)), true, false, true)
-	args._put("callee", vm.r.newThrowerProperty(false))
+	args.putFresh("length", valueProp(intToValue(int64(vm.args)), true, false, true))
+	args.putFresh("callee", vm.r.newThrowerProperty(false))
 	vm.push(v)
 	vm.pc++
 }

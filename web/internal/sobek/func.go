@@ -580,12 +580,15 @@ func (f *arrowFuncObject) export(*objectExportCtx) interface{} {
 
 func (f *baseFuncObject) init(name unistring.String, length Value) {
 	f.baseObject.init()
+	// (zeropoint: names known to be new, and room for a third, its
+	// prototype.)
+	f.propNames = make([]unistring.String, 0, 3)
 
 	f.lenProp.configurable = true
 	f.lenProp.value = length
-	f._put("length", &f.lenProp)
+	f.putFresh("length", &f.lenProp)
 
-	f._putProp("name", stringValueFromRaw(name), false, false, true)
+	f.putFresh("name", valueProp(stringValueFromRaw(name), false, false, true))
 }
 
 func hasInstance(val *Object, v Value) bool {
