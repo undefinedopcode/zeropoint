@@ -491,10 +491,19 @@ func (z *Zero) checkedStates(d *zeroDoc) {
 
 // controls are the fields' controls, where painting last placed them.
 func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
+	last := fm.built
 	fm.built = map[*dom.Node]layout.Placed{}
 	var out []zp.WebControl
 	for _, f := range fm.fields {
 		p, ok := pg.Placed[f.n]
+		if !ok && pg.Placed == nil {
+			// A page laid out but not painted yet (a layout a script
+			// asked for, between frames) hasn't placed its controls:
+			// they stay where they were painted last. (Left out, the
+			// toolkit would drop them, and the focus of the one typed
+			// into: the key after went nowhere.)
+			p, ok = last[f.n]
+		}
 		if !ok {
 			continue
 		}

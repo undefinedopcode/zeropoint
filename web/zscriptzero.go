@@ -160,6 +160,7 @@ func (z *Zero) reform(d *zeroDoc) {
 	nf := parseForm(d)
 	if old != nil {
 		nf.gen = old.gen + 1
+		nf.built = old.built // where the controls were painted, till painted again
 		for _, f := range nf.fields {
 			if of := old.byNode[f.n]; of != nil {
 				// The same element keeps its control: its ID (the

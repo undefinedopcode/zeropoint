@@ -272,3 +272,32 @@ func TestFormHiddenCheckbox(t *testing.T) {
 		t.Error("clicking it again didn't close its menu")
 	}
 }
+
+// A layout a script asks for (reading a box), between frames, leaves the
+// page's controls where they were painted till it's painted: left out,
+// the toolkit dropped the one typed into, and its focus (the next key
+// went nowhere).
+func TestControlsKeptOverScriptLayout(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0"><textarea id=q name=q style="display:block;width:200px;height:20px;border:0"></textarea><p id=m>m</p><script>
+window.measure = function () {
+  document.getElementById("m").appendChild(document.createElement("i"));
+  return document.getElementById("m").getBoundingClientRect().width;
+};
+</script>`), "https://e.com/")
+	z.relayout()
+	q := z.cur.dom.ByID("q")
+	painted := layout.Placed{X: 0, Y: 0, W: 200, H: 20, CX: 0, CY: 0, CW: 200, CH: 20, Clip: [4]float32{0, 0, 800, 600}}
+	z.page.Placed = map[*dom.Node]layout.Placed{q: painted} // (tests have no painter)
+	if ctls, _ := z.Controls(&zp.LightTheme); len(ctls) != 1 {
+		t.Fatalf("%d controls", len(ctls))
+	}
+	pg := z.page
+	eval(t, z, `measure()`)
+	if z.page == pg {
+		t.Fatal("no layout for the script")
+	}
+	ctls, _ := z.Controls(&zp.LightTheme)
+	if len(ctls) != 1 || ctls[0].W != 200 {
+		t.Errorf("controls after a script's layout, before a paint: %+v", ctls)
+	}
+}
