@@ -106,6 +106,8 @@ func (e *scriptEnv) setupSockets(host *js.Object) {
 		case string:
 			b := []byte(strings.ToValidUTF8(d, "�"))
 			s.send(wsFrame{op: wsText, data: b, n: len(b)})
+		case []byte:
+			b := append([]byte(nil), d...)
 			s.send(wsFrame{op: wsBinary, data: b, n: len(b)})
 		}
 		return js.Undefined

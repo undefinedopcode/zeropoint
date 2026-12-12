@@ -329,7 +329,7 @@ func (e *scriptEnv) setupNet() {
 	// priv(name): a private symbol, for the prelude's own state on its
 	// objects (never among their keys).
 	host.SetOperation("priv", 0, func(c js.Call) js.Value {
-		return vm.ToValue(js.NewSlotKey(c.Arg(0).String()))
+		return vm.NewPrivateSymbol(c.Arg(0).String()).Value()
 	})
 	// task(f): f as a task, queued now (a message's delivery: not by a
 	// timer, whose firing comes from another goroutine, too late for

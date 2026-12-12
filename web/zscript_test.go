@@ -758,7 +758,7 @@ document.getElementById("b").addEventListener("click", function () {
 	z.mouse(b, "click", 1, 1, 0, 0)
 	got := strings.Join(z.js.console, "\n")
 	for _, w := range []string{`trace: click on button#b.sso.x "Log in with SSO" [position static pointer-events auto] in body < html: 1 listener calls`,
-		"trace: thrown: TypeError: Cannot read property 'boom'", "trace: navigate to https://login.example/authorize"} {
+		"trace: thrown: TypeError: Cannot read propert", "'boom'", "trace: navigate to https://login.example/authorize"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %q in\n%s", w, got)
 		}
@@ -1278,7 +1278,8 @@ func TestScriptPlatformGaps(t *testing.T) {
 		`try { Response.prototype.status } catch (e) { e.message }`:                                                                                                                                     "Illegal invocation",
 		`[Response, URL, Headers, FormData, XMLHttpRequest].every(function (C) { return C.prototype.constructor === C; })`:                                                                              "true",
 		`[CSS.supports("display", "grid"), CSS.supports("display", "nope"), CSS.supports("(display: flex) and (not (color: zzz))"), CSS.supports("gap: 1px"), CSS.supports("selector(:is(a))")].join()`: "true,false,true,true,true",
-		`try { null.x } catch (e) { e.message }`: "Cannot read property 'x' of null",
+		// (sobek's wording, or Chrome's)
+		`try { null.x } catch (e) { /^Cannot read propert(y 'x' of null|ies of null \(reading 'x'\))$/.test(e.message) }`: "true",
 		`[HTMLElement.name, String(Node), MouseEvent.name, Object.keys(window).filter(function (k) { return /^[A-Z]/.test(k); }).length, Object.getPrototypeOf(DOMException) === Function.prototype, Object.keys(new DOMParser()).length, typeof new DOMParser().parseFromString("<p>", "text/html")].join()`:                                                                "HTMLElement,function Node() { [native code] },MouseEvent,0,true,0,object",
 		`var r = document.createRange(); r.selectNodeContents(document.body); ["startContainer" in AbstractRange.prototype, Object.getOwnPropertyNames(Range.prototype).includes("endOffset"), r.endContainer === document.body, r.collapsed, new StaticRange({startContainer: document.body, startOffset: 0, endContainer: document.body, endOffset: 0}).collapsed].join()`: "true,false,true,false,true",
 		`[URL.parse("nope"), URL.parse("https://a.b/x").pathname, new Request("/").isReloadNavigation, new File([], "f", {lastModified: 5}).lastModified, typeof new Blob([]).bytes].join()`:                                                                                                                                                                                 ",/x,false,5,function",

@@ -189,8 +189,8 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	styleAcc := func(name string, get func(s *canvas2d.State) *canvas2d.Style) {
 		cacc(name, func(ce *canvasEl) js.Value {
 			st := get(&ce.ctx.S)
-			if o, ok := st.Obj.(js.Value); ok && !o.IsUndefined() {
-				return o
+			if o, ok := st.Obj.(*js.Object); ok && o != nil {
+				return o.Value()
 			}
 			return vm.ToValue(st.Text)
 		}, func(ce *canvasEl, v js.Value) {

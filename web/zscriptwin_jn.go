@@ -1648,11 +1648,11 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 	opts.Set("type", o.Get("type"))
 	parts := vm.NewArray(o.Value())
 	if file := vm.Global().Get("File").Object(); file != nil && vm.InstanceOf(o.Value(), file) {
+		opts.Set("lastModified", o.Get("lastModified"))
 		f, err := vm.Construct(file.Value(), parts.Value(), o.Get("name"), opts.Value())
 		if err != nil {
 			return js.Undefined, false, err
 		}
-		f.Set("lastModified", o.Get("lastModified"))
 		return f.Value(), true, nil
 	}
 	b, err := vm.Construct(blob.Value(), parts.Value(), opts.Value())

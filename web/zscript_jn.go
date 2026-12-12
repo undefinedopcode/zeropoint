@@ -474,7 +474,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	e.vm.ClearInterrupt()
 	stopped := fired
 	mu.Unlock()
-	if err == nil && stopped {
+	if ex, ok := err.(*js.Exception); stopped && (err == nil || ok && ex.Interrupted()) {
 		err = fmt.Errorf("the script ran too long (stopped after %v)", limit)
 	}
 	return err

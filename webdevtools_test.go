@@ -54,24 +54,29 @@ setTimeout(function () { null.x; }, 0);
 	for _, l := range z.ConsoleSince(0) {
 		got = append(got, l.Level+"|"+l.Text+"|"+l.Source)
 	}
-	want := []string{
-		"nav|Navigated to https://e.com/page.html|",
+	// Each line as either engine has it: a call where its ( is (sobek's)
+	// or its method's name (V8's, the js package's).
+	want := [][]string{
+		{"nav|Navigated to https://e.com/page.html|"},
 		// (an inline script's lines are counted from its start)
-		`log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html (inline):2:12`,
-		"warn|careful|page.html (inline):3:13",
-		"info|default: 1|page.html (inline):4:14",
-		"info|default: 2|page.html (inline):4:31",
-		"input|document.title + 1|",
-		`result|"Ducks1"|`,
+		{`log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html (inline):2:12`, `log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html (inline):2:9`},
+		{"warn|careful|page.html (inline):3:13", "warn|careful|page.html (inline):3:9"},
+		{"info|default: 1|page.html (inline):4:14", "info|default: 1|page.html (inline):4:9"},
+		{"info|default: 2|page.html (inline):4:31", "info|default: 2|page.html (inline):4:26"},
+		{"input|document.title + 1|"},
+		{`result|"Ducks1"|`},
+		{"error|Uncaught TypeError: Cannot read property 'x' of null", "error|Uncaught TypeError: Cannot read properties of null (reading 'x')"},
+		{"|page.html (inline):5:31"},
 	}
 	all := strings.Join(got, "\n")
-	for _, w := range want {
-		if !strings.Contains(all, w) {
-			t.Errorf("the console lacks %q; it has:\n%s", w, all)
+	for _, ws := range want {
+		found := false
+		for _, w := range ws {
+			found = found || strings.Contains(all, w)
 		}
-	}
-	if !strings.Contains(all, "error|Uncaught TypeError: Cannot read property 'x' of null") || !strings.Contains(all, "|page.html (inline):5:31") {
-		t.Errorf("no uncaught error:\n%s", all)
+		if !found {
+			t.Errorf("the console lacks %q; it has:\n%s", ws[0], all)
+		}
 	}
 	if h.Text("dev.prompt") != "" {
 		t.Errorf("the prompt kept %q", h.Text("dev.prompt"))
