@@ -70,6 +70,7 @@ func (rt *Runtime) setup() {
 		}
 		return value.Undefined, rt.typeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them")
 	})
+	setIntegrity(&rt.thrower.Object, true) // (%ThrowTypeError% is frozen)
 	rt.thrower.PreventExtensions()
 
 	rt.setupSymbols()
@@ -654,6 +655,9 @@ func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (boo
 			return rt.taDefine(o, idx, d)
 		}
 	}
+	if o.IsArray() && key == rt.atoms.length {
+		return rt.defineArrayLength(o, d) // (ArraySetLength: it converts first)
+	}
 	cur, exists := o.GetOwnProperty(key)
 	fail := func() (bool, *Throw) { return false, nil }
 	if !exists {
@@ -716,9 +720,6 @@ func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (boo
 				return fail()
 			}
 		}
-	}
-	if o.IsArray() && key == rt.atoms.length {
-		return rt.defineArrayLength(o, d)
 	}
 	if !o.DefineOwnProperty(key, nw) {
 		return fail()
@@ -1307,7 +1308,11 @@ func (rt *Runtime) setupMath() {
 		if x < 0 && x >= -0.5 {
 			return math.Copysign(0, -1)
 		}
-		return math.Floor(x + 0.5)
+		r := math.Floor(x) // (not Floor(x+0.5): that rounds 0.49999999999999994 up)
+		if x-r >= 0.5 {
+			r++
+		}
+		return r
 	})
 	two := func(name string, fn func(x, y float64) float64) {
 		rt.method(m, name, 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {

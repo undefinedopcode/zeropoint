@@ -465,6 +465,9 @@ func (rt *Runtime) setupArray() {
 					return value.Undefined, th
 				}
 			}
+			if !lh && !hh {
+				continue
+			}
 			for _, x := range []struct {
 				i   int
 				has bool

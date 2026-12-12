@@ -106,7 +106,7 @@ func (rt *Runtime) uriDecode(s *atom.String, reserved string) (value.Value, *Thr
 			octets = append(octets, byte(b))
 		}
 		r, size := utf8.DecodeRune(octets)
-		if r == utf8.RuneError || size != n {
+		if r == utf8.RuneError && size == 1 || size != n { // (a valid U+FFFD has size 3)
 			return malformed()
 		}
 		if r >= 0x10000 {

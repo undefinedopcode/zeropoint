@@ -74,8 +74,8 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		return o.Get(key)
 	}
 	for h := o; h != nil; h = h.shape.proto {
-		if h.flags&classed != 0 {
-			return o.Get(key)
+		if h.flags&classed != 0 || h.shape.array && key == h.shape.realm.Length {
+			return o.Get(key) // (an inherited array length isn't in a shape)
 		}
 		if _, ok := h.isIndex(key); ok {
 			return o.Get(key)
@@ -132,7 +132,7 @@ func (c *IC) setMiss(o *Object, key atom.Atom, v value.Value) (SetResult, *Acces
 	}
 	// Adding: cacheable only when no prototype has the key or a hook.
 	for h := before.proto; h != nil; h = h.shape.proto {
-		if h.flags&classed != 0 {
+		if h.flags&classed != 0 || h.shape.array && key == h.shape.realm.Length {
 			return o.Set(key, v)
 		}
 		if _, ok := h.shape.lookup(key); ok {

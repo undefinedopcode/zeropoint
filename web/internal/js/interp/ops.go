@@ -672,8 +672,12 @@ func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.At
 	return nil
 }
 
-// toArrayLength converts v to an array length, or throws a RangeError.
+// toArrayLength converts v to an array length, or throws a RangeError:
+// ArraySetLength's ToUint32 and ToNumber, two conversions.
 func (rt *Runtime) toArrayLength(v value.Value) (uint32, *Throw) {
+	if _, th := rt.ToNumber(v); th != nil {
+		return 0, th
+	}
 	n, th := rt.ToNumber(v)
 	if th != nil {
 		return 0, th
