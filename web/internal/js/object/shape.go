@@ -45,7 +45,7 @@ type Realm struct {
 	Atoms  *atom.Table
 	Length atom.Atom // "length", which arrays answer themselves
 
-	epoch         uint32
+	epoch uint32
 	// indexedProtos is set once some prototype has elements or is a
 	// Proxy: adding an element then has to look along the chain.
 	indexedProtos bool
