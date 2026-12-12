@@ -92,6 +92,12 @@ func (rt *Runtime) ToPrimitive(v value.Value, hint string) (value.Value, *Throw)
 			return r, nil
 		}
 	}
+	return rt.ordinaryToPrimitive(v, hint)
+}
+
+// ordinaryToPrimitive is OrdinaryToPrimitive(v, hint).
+func (rt *Runtime) ordinaryToPrimitive(v value.Value, hint string) (value.Value, *Throw) {
+	o := object.Of(v)
 	first, second := rt.atoms.valueOf, rt.atoms.toString
 	if hint == "string" {
 		first, second = second, first

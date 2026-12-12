@@ -747,3 +747,33 @@ func TestStringUnicode(t *testing.T) {
 		}
 	}
 }
+
+func TestDate(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`new Date(0).toISOString()`, "1970-01-01T00:00:00.000Z"},
+		{`new Date(Date.UTC(2020, 1, 29, 12, 30, 15, 250)).toISOString()`, "2020-02-29T12:30:15.250Z"},
+		{`Date.UTC(2020, 12, 1) === Date.UTC(2021, 0, 1)`, "true"},
+		{`new Date(Date.UTC(-1, 0, 1)).toISOString() + " " + new Date(8.64e15).toISOString()`, "-000001-01-01T00:00:00.000Z +275760-09-13T00:00:00.000Z"},
+		{`new Date(8.64e15 + 1).getTime()`, "NaN"},
+		{`Date.parse("2001-02-03T04:05:06.789Z")`, "981173106789"},
+		{`Date.parse("2001-02-03T04:05:06+01:00") === Date.UTC(2001, 1, 3, 3, 5, 6)`, "true"},
+		{`Date.parse("Sat, 03 Feb 2001 04:05:06 GMT") === Date.UTC(2001, 1, 3, 4, 5, 6)`, "true"},
+		{`isNaN(Date.parse("nope"))`, "true"},
+		{`new Date(Date.UTC(2001, 1, 3, 4, 5, 6)).toUTCString()`, "Sat, 03 Feb 2001 04:05:06 GMT"},
+		{`var d = new Date(2001, 1, 3, 4, 5, 6); [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getDay()].join()`, "2001,1,3,4,5,6,6"},
+		{`var d = new Date(2001, 0, 31); d.setMonth(1); d.getMonth() + "/" + d.getDate()`, "2/3"},
+		{`var d = new Date(NaN); [d.setDate(1), d.setFullYear(2000) === new Date(2000, 0, 1).getTime()].join()`, "NaN,true"},
+		{`var d = new Date(0); d.setUTCHours(25); d.toISOString()`, "1970-01-02T01:00:00.000Z"},
+		{`String(new Date(NaN)) + " " + JSON.stringify({d: new Date(0), n: new Date(NaN)})`, `Invalid Date {"d":"1970-01-01T00:00:00.000Z","n":null}`},
+		{`typeof (new Date(0) + 1) + " " + typeof (new Date(0) - 1) + " " + (new Date(5) - new Date(2))`, "string number 3"},
+		{`Object.prototype.toString.call(new Date) + typeof Date() + (Date.now() > 1.6e12)`, "[object Date]stringtrue"},
+		{`new Date(new Date(7)).getTime() + new Date(99, 0).getFullYear()`, "2006"},
+		{`try { new Date(NaN).toISOString() } catch (e) { e.name }`, "RangeError"},
+		{`try { Date.prototype.getTime.call({}) } catch (e) { e.name }`, "TypeError"},
+		{`/^\w{3} \w{3} \d\d \d{4} \d\d:\d\d:\d\d GMT[+-]\d{4}/.test(String(new Date(0)))`, "true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

@@ -159,6 +159,7 @@ type Runtime struct {
 	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
 	RegExpProto        *object.Object
+	DateProto          *object.Object
 	regexpCtor, execFn *Function
 	collator           *collate.Collator // localeCompare's (made when first used)
 	errorProtos        map[string]*object.Object
