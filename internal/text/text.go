@@ -83,10 +83,14 @@ type Block struct {
 	Lead float32
 }
 
-type mapKey struct {
-	family string
-	weight font.Weight
-	italic bool
+// familyMap is a font map for a list of families, at whichever weight
+// and style it was last asked for: one per list, not per weight and
+// style too, since each has its own copy of the system's font index and
+// of the fonts it has loaded (a fallback font, loaded for each).
+type familyMap struct {
+	fm     *fontscan.FontMap
+	fams   []string // its query's families
+	aspect font.Aspect
 }
 
 type blockKey struct {
@@ -146,7 +150,7 @@ const subpixelSteps = 4
 type System struct {
 	Atlas render.Atlas
 
-	maps      map[mapKey]*fontscan.FontMap
+	maps      map[string]*familyMap // by family list
 	shaper    shaping.HarfbuzzShaper
 	segmenter shaping.Segmenter
 	wrapper   shaping.LineWrapper
@@ -186,7 +190,7 @@ func New(size int, r Rasterizer) *System {
 		r = fallback
 	}
 	s := &System{
-		maps:       map[mapKey]*fontscan.FontMap{},
+		maps:       map[string]*familyMap{},
 		blocks:     map[blockKey]*Block{},
 		rich:       map[string]*Block{},
 		glyphs:     map[glyphKey]glyphSlot{},
@@ -203,15 +207,20 @@ func New(size int, r Rasterizer) *System {
 }
 
 func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fontscan.FontMap, error) {
-	k := mapKey{family, weight, italic}
-	if fm := s.maps[k]; fm != nil {
-		return fm, nil
-	}
 	style := font.StyleNormal
 	if italic {
 		style = font.StyleItalic
 	}
+	aspect := font.Aspect{Style: style, Weight: weight}
+	if m := s.maps[family]; m != nil {
+		if m.aspect != aspect { // (its answers for each aspect are cached)
+			m.aspect = aspect
+			m.fm.SetQuery(fontscan.Query{Families: m.fams, Aspect: aspect})
+		}
+		return m.fm, nil
+	}
 	fm := fontscan.NewFontMap(quietLogger{})
+	fm.SetRuneCacheSize(16384) // (for each of the aspects it's asked for)
 	// The first call scans the system's fonts (cached on disk after that).
 	if err := fm.UseSystemFonts(""); err != nil {
 		return nil, err
@@ -222,11 +231,9 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	}
 	fams = s.systemFamilies(fams)
 	s.addFaces(fm, fams)
-	fm.SetQuery(fontscan.Query{
-		Families: append(append(fams, fontscan.SansSerif), systemFallbacks...),
-		Aspect:   font.Aspect{Style: style, Weight: weight},
-	})
-	s.maps[k] = fm
+	m := &familyMap{fm: fm, fams: append(append(fams, fontscan.SansSerif), systemFallbacks...), aspect: aspect}
+	fm.SetQuery(fontscan.Query{Families: m.fams, Aspect: aspect})
+	s.maps[family] = m
 	return fm, nil
 }
 

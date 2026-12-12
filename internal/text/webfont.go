@@ -97,10 +97,10 @@ func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
 	}
 	name := font.NormalizeFamily(family)
 	// What used the family before it was added goes.
-	for k := range s.maps {
-		for _, fam := range strings.Split(k.family, ",") {
+	for k, m := range s.maps {
+		for _, fam := range strings.Split(k, ",") {
 			if font.NormalizeFamily(fam) == name {
-				delete(s.fonts.scripts, s.maps[k])
+				delete(s.fonts.scripts, m.fm)
 				delete(s.maps, k)
 				break
 			}
@@ -175,10 +175,10 @@ func (s *System) RemoveFont(family string) {
 		return
 	}
 	delete(s.added, name)
-	for k := range s.maps {
-		for _, fam := range strings.Split(k.family, ",") {
+	for k, m := range s.maps {
+		for _, fam := range strings.Split(k, ",") {
 			if font.NormalizeFamily(fam) == name {
-				delete(s.fonts.scripts, s.maps[k])
+				delete(s.fonts.scripts, m.fm)
 				delete(s.maps, k)
 				break
 			}

@@ -465,3 +465,30 @@ func TestScriptsInTurn(t *testing.T) {
 		}
 	}
 }
+
+// A family's weights and styles share a font map (each map has its own
+// copy of the system's font index and of the fonts it loads), and each
+// still gets its own face, asked for in any order.
+func TestFontMapPerFamily(t *testing.T) {
+	s := New(256, nil)
+	face := func(w font.Weight, italic bool) *font.Face {
+		fm, err := s.fontMap("sans-serif", w, italic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fm.ResolveFace('a')
+	}
+	regular, bold, italic := face(font.WeightNormal, false), face(font.WeightBold, false), face(font.WeightNormal, true)
+	if len(s.maps) != 1 {
+		t.Errorf("%d font maps for one family, want 1", len(s.maps))
+	}
+	if again := face(font.WeightNormal, false); again != regular {
+		t.Error("regular resolved differently after bold and italic")
+	}
+	if face(font.WeightBold, false) != bold || face(font.WeightNormal, true) != italic {
+		t.Error("bold or italic resolved differently the second time")
+	}
+	if bold == regular && italic == regular {
+		t.Skip("no bold or italic face here")
+	}
+}
