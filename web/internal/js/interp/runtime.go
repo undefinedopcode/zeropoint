@@ -89,7 +89,7 @@ func fnOfValue(v value.Value) *Function { return fnOf(object.Of(v)) }
 func (f *Function) IsConstructor() bool {
 	switch {
 	case f.code != nil:
-		return !f.code.Arrow && !f.code.Method
+		return !f.code.Arrow && !f.code.Method && !f.code.Generator
 	case f.boundFn() != nil:
 		return f.alt.bound.target.IsConstructor()
 	}
@@ -160,6 +160,9 @@ type Runtime struct {
 	thrower                                   *Function // %ThrowTypeError%
 	evalFn                                    *Function // %eval%
 	sym                                       wellKnown
+	generatorProto, genFnProto                *object.Object
+	functionCtor                              *Function
+	genFnShape                                *object.Shape
 	iterResultShape                           *object.Shape
 	arrayIterProto                            *object.Object
 	arrayIterNext, arrayValues                *Function
@@ -504,7 +507,11 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 	if name == nil {
 		name = atom.Empty
 	}
-	if f.Arrow || f.Method || f.Script {
+	if f.Generator {
+		// (its prototype: the prototype of its generators)
+		proto := object.New(rt.Realm, rt.generatorProto)
+		fn.InitWithShape(rt.genFnShape, []value.Value{value.Int(int32(f.Length)), name.Value(), proto.Value()})
+	} else if f.Arrow || f.Method || f.Script {
 		fn.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(f.Length)), name.Value()})
 	} else {
 		// (fn.Value is only its address: fine before it's made)

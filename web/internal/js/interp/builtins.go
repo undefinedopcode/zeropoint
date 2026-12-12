@@ -63,7 +63,7 @@ func (rt *Runtime) setup() {
 	rt.constant(g, "Infinity", value.Float(math.Inf(1)))
 
 	rt.thrower = rt.NewNative("", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		if f := fnOfValue(this); f != nil && f.code != nil && !f.code.Strict && !f.code.Arrow && !f.code.Method {
+		if f := fnOfValue(this); f != nil && f.code != nil && !f.code.Strict && !f.code.Arrow && !f.code.Method && !f.code.Generator {
 			// (Function.prototype's caller and arguments, on a sloppy
 			// function: not kept, so undefined)
 			return value.Undefined, nil
@@ -79,6 +79,7 @@ func (rt *Runtime) setup() {
 	rt.setupString()
 	rt.setupSymbol()
 	rt.setupIterators()
+	rt.setupGenerators()
 	rt.setupNumber()
 	rt.setupBoolean()
 	rt.setupErrors()
@@ -644,10 +645,10 @@ func (rt *Runtime) defineProperties(o *object.Object, props value.Value) *Throw 
 
 func (rt *Runtime) setupFunction() {
 	fp := rt.FunctionProto
-	rt.ctorGlobal("Function", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
-		return rt.newFunction(args)
-	}, func(rt *Runtime, args []value.Value, _ *object.Object) (value.Value, *Throw) {
-		return rt.newFunction(args)
+	rt.functionCtor = rt.ctorGlobal("Function", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		return rt.newFunction(args, false, nil)
+	}, func(rt *Runtime, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
+		return rt.newFunction(args, false, newTarget)
 	}, fp)
 	rt.method(fp, "call", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if fnOfValue(this) == nil {
@@ -733,8 +734,9 @@ func hasOwn(o *object.Object, k atom.Atom) bool {
 	return ok
 }
 
-// newFunction is Function(p1, ..., body).
-func (rt *Runtime) newFunction(args []value.Value) (value.Value, *Throw) {
+// newFunction is Function(p1, ..., body) (gen: GeneratorFunction's),
+// its prototype from newTarget's.
+func (rt *Runtime) newFunction(args []value.Value, gen bool, newTarget *object.Object) (value.Value, *Throw) {
 	var params []string
 	body := ""
 	for i, a := range args {
@@ -748,12 +750,27 @@ func (rt *Runtime) newFunction(args []value.Value) (value.Value, *Throw) {
 			params = append(params, s.String())
 		}
 	}
-	src := "(function anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
+	kw, def := "function", rt.FunctionProto
+	if gen {
+		kw, def = "function*", rt.genFnProto
+	}
+	src := "(" + kw + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
 	f, err := rt.Compile("Function", src)
 	if err != nil {
 		return value.Undefined, rt.compileError(err)
 	}
-	return rt.callFn(rt.newClosure(f, nil), rt.Global.Value(), nil)
+	v, th := rt.callFn(rt.newClosure(f, nil), rt.Global.Value(), nil)
+	if th != nil || newTarget == nil {
+		return v, th
+	}
+	p, th := rt.protoFromConstructor(newTarget, def)
+	if th != nil {
+		return value.Undefined, th
+	}
+	if fo := object.Of(v); fo.Proto() != p {
+		fo.SetProto(p)
+	}
+	return v, nil
 }
 
 // listFromArrayLike is CreateListFromArrayLike (null and undefined: an

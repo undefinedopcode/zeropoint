@@ -70,22 +70,23 @@ type scope struct {
 
 // funcInfo is what analysis finds about a function (or a script).
 type funcInfo struct {
-	parent   *funcInfo
-	scope    *scope
-	blocks   []*scope
-	strict   bool
-	arrow    bool
-	method   bool
-	script   bool
-	usesArgs bool     // it has an arguments object (mapped to its parameters if it's sloppy)
-	simple   bool     // its parameters are only names (no defaults, patterns or rest)
-	rest     bool     // it has a rest parameter (its frames keep their arguments)
-	body     *scope   // (not simple) its body's declarations' scope, inside its parameters'
-	this     *binding // its this, when an arrow function in it uses it
-	eval     bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
-	start    file.Idx // where it starts: it's made when that's reached
-	hoisted  bool     // a function declaration: made when its scope is entered
-	class    uint8    // a class constructor: 1 a base class's, 2 a derived class's (its this made by super())
+	parent    *funcInfo
+	scope     *scope
+	blocks    []*scope
+	strict    bool
+	arrow     bool
+	method    bool
+	script    bool
+	usesArgs  bool // it has an arguments object (mapped to its parameters if it's sloppy)
+	simple    bool // its parameters are only names (no defaults, patterns or rest)
+	rest      bool // it has a rest parameter (its frames keep their arguments)
+	generator bool
+	body      *scope   // (not simple) its body's declarations' scope, inside its parameters'
+	this      *binding // its this, when an arrow function in it uses it
+	eval      bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
+	start     file.Idx // where it starts: it's made when that's reached
+	hoisted   bool     // a function declaration: made when its scope is entered
+	class     uint8    // a class constructor: 1 a base class's, 2 a derived class's (its this made by super())
 }
 
 func (s *scope) lookupLocal(name string) *binding { return s.vars[name] }
@@ -141,6 +142,7 @@ type analyzer struct {
 	// constructor (1 a base class's, 2 a derived one's).
 	classDepth int
 	nextClass  uint8
+	nextGen    bool // the next function is a generator
 }
 
 func newAnalyzer() *analyzer {
@@ -157,6 +159,7 @@ func (a *analyzer) newFunc(node ast.Node, parent *scope) *funcInfo {
 		fi.strict = true
 	}
 	fi.class, a.nextClass = a.nextClass, 0
+	fi.generator, a.nextGen = a.nextGen, false
 	fi.scope = &scope{parent: parent, fn: fi, kind: skFunc}
 	a.funcs[node] = fi
 	a.scopes[node] = fi.scope
@@ -553,9 +556,10 @@ func checkStrictName(id *ast.Identifier) {
 
 // funcLit analyzes a function expression or declaration.
 func (a *analyzer) funcLit(fn *ast.FunctionLiteral, s *scope, expr, method bool) {
-	if fn.Async || fn.Generator {
-		unsupported("async functions and generators")
+	if fn.Async {
+		unsupported("async functions")
 	}
+	a.nextGen = fn.Generator
 	a.function(fn, fn.Name, fn.ParameterList, fn.Body.List, s, false, method, expr)
 }
 
@@ -608,8 +612,8 @@ func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
 		if m.Computed {
 			a.expr(cs, m.Key)
 		}
-		if m.Body.Async || m.Body.Generator {
-			unsupported("async functions and generators")
+		if m.Body.Async {
+			unsupported("async functions")
 		}
 		if IsClassCtor(m) {
 			a.nextClass = 1
@@ -1140,6 +1144,8 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		}
 	case *ast.SpreadElement:
 		a.expr(s, e.Expression)
+	case *ast.YieldExpression:
+		a.expr(s, e.Argument)
 	case *ast.SequenceExpression:
 		a.exprs(s, e.Sequence)
 	case *ast.FunctionLiteral:

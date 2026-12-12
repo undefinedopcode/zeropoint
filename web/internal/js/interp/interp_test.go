@@ -397,3 +397,38 @@ func TestDestructuring(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerators(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`function* g() { yield 1; yield 2; return 3 } var it = g(); [it.next().value, it.next().value, JSON.stringify(it.next()), JSON.stringify(it.next())].join()`, `1,2,{"value":3,"done":true},{"done":true}`},
+		{`function* g() { var x = yield 1; var y = yield x * 2; return x + y } var it = g(); it.next(); it.next(5).value + "," + it.next(7).value`, "10,12"},
+		{`function* g(n) { for (let i = 0; i < n; i++) yield i } [...g(4)].join()`, "0,1,2,3"},
+		{`function* g() { yield* [1, 2]; var r = yield* h(); yield r } function* h() { yield 3; return 4 } [...g()].join()`, "1,2,3,4"},
+		{`var log = []; function* g() { try { yield 1; yield 2 } finally { log.push("f") } } for (const x of g()) { log.push(x); break } log.join()`, "1,f"},
+		{`function* g() { try { yield 1 } catch (e) { yield "caught " + e } } var it = g(); it.next(); it.throw("x").value`, "caught x"},
+		{`function* g() { try { yield 1 } finally { yield "fin" } } var it = g(); it.next(); var r = it.return(9); r.value + "," + JSON.stringify(it.next())`, `fin,{"value":9,"done":true}`},
+		{`function* g() { yield 1 } var it = g(); JSON.stringify(it.return(5)) + JSON.stringify(it.next())`, `{"value":5,"done":true}{"done":true}`},
+		{`function* g() { yield 1 } var it = g(); try { it.throw(new Error("e")) } catch (e) { e.message + JSON.stringify(it.next()) }`, `e{"done":true}`},
+		{`function* g() { it.next() } var it = g(); try { it.next() } catch (e) { e.name }`, "TypeError"},
+		{`function* g() {} var it = g(); it[Symbol.iterator]() === it && Object.prototype.toString.call(it)`, "[object Generator]"},
+		{`function* g() {} Object.getPrototypeOf(g()) === g.prototype && Object.getPrototypeOf(g.prototype) === Object.getPrototypeOf(function*(){}).prototype`, "true"},
+		{`function* g() {} try { new g } catch (e) { e.name }`, "TypeError"},
+		{`function* g(a = 1, ...r) { yield a; yield r.length; yield arguments.length } [...g(undefined, 2, 3)].join()`, "1,2,3"},
+		{`var o = {*m() { yield this.k }, k: 4}; [...o.m()].join()`, "4"},
+		{`class C { *[Symbol.iterator]() { yield 1; yield 2 } } [...new C].join()`, "1,2"},
+		{`function* g() { var f = () => 5; yield f() } g().next().value`, "5"},
+		{`function* fib() { let [a, b] = [0, 1]; for (;;) { yield a; [a, b] = [b, a + b] } } var r = []; for (const x of fib()) { if (x > 50) break; r.push(x) } r.join()`, "0,1,1,2,3,5,8,13,21,34"},
+		{`function* g() { var x = 0; while (true) { x += yield x } } var it = g(); it.next(); it.next(2); it.next(3).value`, "5"},
+		{`var log = []; function* inner() { try { yield 1; yield 2 } finally { log.push("inner") } } function* outer() { yield* inner() } var it = outer(); it.next(); it.return(7); log.join()`, "inner"},
+		{`function* inner() { try { yield 1 } catch (e) { yield "in:" + e } } function* outer() { yield* inner() } var it = outer(); it.next(); it.throw("z").value`, "in:z"},
+		{`function* g() { yield 1 } var it = g(); it.next(); it.next(); it.next().done`, "true"},
+		{`function* g() { throw new Error("boom") } var it = g(); try { it.next() } catch (e) { e.message + it.next().done }`, "boomtrue"},
+		{`function* g(x) { yield x } var a = g(1), b = g(2); b.next().value + a.next().value`, "3"},
+		{`function* g() { yield yield 1 } var it = g(); it.next(); it.next(8).value`, "8"},
+		{`function* g() { const fns = []; for (let i = 0; i < 2; i++) { fns.push(() => i); yield } yield fns[0]() + fns[1]() } var r; for (r of g()); r`, "1"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

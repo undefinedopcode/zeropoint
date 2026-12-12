@@ -146,6 +146,10 @@ const (
 	OpSuperCallA // A = this = super(...array B)
 	OpCopyData   // copy B's own enumerable properties to A (an object literal's ...B)
 	OpSetName    // name function A for key B (C: 1 a getter, 2 a setter)
+	OpGenInit    // A (the generator register) = a new generator, suspended here (after the OpRet A next)
+	OpYield      // suspend the generator in C, yielding A (B=1: A is an iterator result already), to resume after the OpRet next
+	OpResume     // A = the value the generator in C was resumed with, B its mode (0 next, 1 throw, 2 return)
+	OpDelegate   // yield*: A = the result of the iterator in B (next in B+1) for mode C and value D; done: A = its value, goto E
 	OpDerivedRet // A = what a derived class's constructor returning B gives (its this for undefined); an error is thrown at the new
 	opCount
 )
@@ -175,7 +179,7 @@ var opLen = [opCount]uint8{
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
 	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2,
-	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3,
+	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGenInit: 1, OpYield: 3, OpResume: 3, OpDelegate: 5,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -193,7 +197,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "derivedret",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "geninit", "yield", "resume", "delegate", "derivedret",
 }
 
 func (op Op) String() string {
@@ -226,8 +230,9 @@ type Func struct {
 	ArgMap    []int32    // a sloppy function's: each parameter's context slot, for a mapped arguments object (-1: a repeated name's earlier one)
 
 	Strict      bool
-	Arrow       bool  // an arrow function: this, arguments and new.target are its enclosing function's
-	Method      bool  // a method, getter or setter: not a constructor
+	Arrow       bool // an arrow function: this, arguments and new.target are its enclosing function's
+	Method      bool // a method, getter or setter: not a constructor
+	Generator   bool
 	Class       uint8 // a class's constructor (not callable): 1 a base class's, 2 a derived class's
 	UsesArgs    bool  // its frames keep their arguments (for an arguments object)
 	Script      bool  // a script's top level

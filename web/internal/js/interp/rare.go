@@ -294,6 +294,17 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return none, -1, nil
 	case compiler.OpSuperCall:
 		return rt.superCall(fr, regs[ops[0]:ops[0]+ops[1]])
+	case compiler.OpGenInit:
+		return rt.genInit(fr, a), -1, nil
+	case compiler.OpYield:
+		rt.genSuspend(fr, regs[ops[1]], ops[0] == 1)
+		return none, -1, nil
+	case compiler.OpResume:
+		g := genOf(regs[ops[1]])
+		rt.setReg(ops[0], value.Int(g.mode))
+		return g.sent, -1, nil
+	case compiler.OpDelegate:
+		return rt.delegate(regs[ops[0]], regs[ops[0]+1], regs[ops[1]].AsInt(), ld(ops[2]), int32(ops[3]))
 	case compiler.OpDerivedRet:
 		return rt.derivedRet(fr, ld(ops[0]))
 	case compiler.OpThisD:

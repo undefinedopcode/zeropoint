@@ -101,6 +101,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 
 // fc compiles one function.
 type fc struct {
+	genReg     int32         // a generator's register for its generator object (-1: not one)
 	saved      map[int]int32 // parameters' arguments, kept while they're in their TDZ
 	a          *analyzer
 	fi         *funcInfo
@@ -298,7 +299,7 @@ func (c *fc) ctxDepth(to *scope) int {
 }
 
 func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
-	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Source: src}
+	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, Source: src}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
 		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
 	f.UsesArgs = fi.usesArgs || fi.rest
@@ -362,6 +363,11 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 		if bs.kind == skWith {
 			bs.env, bs.ncap = 0, 1
 		}
+	}
+	c.genReg = -1
+	if fi.generator {
+		c.genReg = int32(reg) // (the generator object)
+		reg++
 	}
 	c.nlocal, c.top = reg, reg
 	f.NRegs = reg
@@ -524,6 +530,49 @@ func (c *fc) arrayOf(list []ast.Expression, dst int32) {
 	}
 }
 
+// resume is where a generator resumes after a yield: dst = the value
+// sent; throw() throws it there, return() returns it (through finally
+// blocks).
+func (c *fc) resume(dst int32) {
+	mode := int32(c.temp())
+	c.emitOp(OpResume, dst, mode, c.genReg)
+	j := c.emitOp(OpJnseq, 0, mode, c.konst(value.Int(1)))
+	c.emitOp(OpThrow, dst)
+	c.patch(j)
+	j = c.emitOp(OpJnseq, 0, mode, c.konst(value.Int(2)))
+	c.jumpOut(nil, false, dst)
+	c.patch(j)
+	c.top--
+}
+
+// yieldStar is yield* arg into dst:
+//
+//	it = arg's iterator; mode = next; v = undefined
+//	loop: r = it's result for mode and v, or (done) its value: goto done
+//	      yield r (as it is); v, mode = what it's resumed with; goto loop
+//	done: a return(): return r; else dst = r
+func (c *fc) yieldStar(arg ast.Expression, dst int32) {
+	save := c.top
+	defer func() { c.top = save }()
+	it := int32(c.temp())
+	c.temp()
+	c.emitOp(OpGetIter, it, c.operand(arg))
+	mode, v, r := int32(c.temp()), int32(c.temp()), int32(c.temp())
+	c.emitOp(OpMov, mode, c.konst(value.Int(0)))
+	c.emitOp(OpMov, v, c.konst(value.Undefined))
+	loop := c.here()
+	j := c.emitOp(OpDelegate, r, it, mode, v, 0)
+	c.emitOp(OpYield, r, 1, c.genReg)
+	c.emitOp(OpRet, r)
+	c.emitOp(OpResume, v, mode, c.genReg)
+	c.emitOp(OpLoop, int32(loop))
+	c.f.Code[j+4] = uint32(c.here())
+	k := c.emitOp(OpJnseq, 0, mode, c.konst(value.Int(2)))
+	c.jumpOut(nil, false, r)
+	c.patch(k)
+	c.emitOp(OpMov, dst, r)
+}
+
 // params sets a function's parameters that aren't simple names, in
 // order: defaults, patterns, the rest. (Each one's register holds its
 // argument.)
@@ -559,6 +608,11 @@ func (c *fc) params(params *ast.ParameterList) {
 func (c *fc) body(list []ast.Statement) {
 	if !c.fi.script {
 		c.funcDecls(list)
+	}
+	if c.genReg >= 0 {
+		// (a generator's call ends here, returning it; next() starts it)
+		c.emitOp(OpGenInit, c.genReg)
+		c.emitOp(OpRet, c.genReg)
 	}
 	for _, st := range list {
 		c.stmt(st)
@@ -1314,6 +1368,21 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.call(e.Callee, e.ArgumentList, dst, true)
 	case *ast.ClassLiteral:
 		c.classLit(e, need(), nameHint)
+	case *ast.YieldExpression:
+		d := need()
+		if e.Delegate {
+			c.yieldStar(e.Argument, d)
+			return
+		}
+		v := int32(c.temp())
+		if e.Argument != nil {
+			c.expr(e.Argument, v)
+		} else {
+			c.emitOp(OpMov, v, c.konst(value.Undefined))
+		}
+		c.emitOp(OpYield, v, 0, c.genReg)
+		c.emitOp(OpRet, v)
+		c.resume(d)
 	case *ast.SuperExpression:
 		unsupported("super here")
 	case *ast.DotExpression:
