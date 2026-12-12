@@ -53,6 +53,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 		}
 	}()
 	a := newAnalyzer()
+	a.file = prg.File
 	fi := a.newFunc(prg, nil)
 	fi.script = true
 	fi.strict = strict || directiveStrict(prg.Body)
@@ -210,6 +211,7 @@ func CompileEval(tab *atom.Table, g Globals, src string, site *EvalSite) (f *Fun
 		}
 	}()
 	a := newAnalyzer()
+	a.file = prg.File
 	var parent *scope
 	if site != nil {
 		parent = site.scope
@@ -354,7 +356,7 @@ func (c *fc) ctxDepth(to *scope) int {
 }
 
 func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
-	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, Async: fi.async, SuperHome: fi.superHome && fi.eval, Source: src}
+	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, Async: fi.async, SuperHome: fi.superHome && fi.eval, Source: src, File: a.file}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
 		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
 	f.UsesArgs = fi.usesArgs || fi.rest
@@ -873,6 +875,22 @@ func (c *fc) emitOp(op Op, a int32, rest ...int32) int {
 }
 
 func (c *fc) here() int32 { return int32(len(c.f.Code)) }
+
+// at says the code emitted next came from source position idx.
+func (c *fc) at(idx file.Idx) {
+	if idx <= 0 {
+		return
+	}
+	off, pc := int32(idx)-1, int32(len(c.f.Code))
+	p := c.f.Pos
+	switch {
+	case len(p) > 0 && p[len(p)-1].Off == off:
+	case len(p) > 0 && p[len(p)-1].PC == pc:
+		p[len(p)-1].Off = off
+	default:
+		c.f.Pos = append(p, PosEntry{pc, off})
+	}
+}
 
 // patch makes the jump at at go to here.
 func (c *fc) patch(at int) { c.patchTo(at, c.here()) }
@@ -2228,6 +2246,7 @@ func (c *fc) keyName(e ast.Expression) string {
 // call is callee(args) (or new callee(args)) into dst: the callee, this
 // and the arguments in consecutive registers.
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
+	c.at(callee.Idx0())
 	tail := c.tailNext
 	c.tailNext = false // (not the calls in the callee or the arguments)
 	fr := int32(c.temp())
@@ -2373,6 +2392,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		// callee(...array)
 		arr := int32(c.temp())
 		c.arrayOf(args, arr)
+		c.at(callee.Idx0()) // (the call's, after its arguments')
 		if dst < 0 {
 			dst = fr
 		}
@@ -2395,6 +2415,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	for _, x := range args {
 		c.expr(x, int32(c.temp()))
 	}
+	c.at(callee.Idx0()) // (the call's, after its arguments')
 	if dst < 0 {
 		dst = fr
 	}
@@ -2702,6 +2723,9 @@ func isConstOperand(x int32) bool { return x < 0 }
 // ---- statements
 
 func (c *fc) stmt(st ast.Statement) {
+	if st != nil {
+		c.at(st.Idx0())
+	}
 	save := c.top
 	defer func() { c.top = save }()
 	labels := c.labels

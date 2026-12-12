@@ -237,6 +237,7 @@ func CompileModule(tab *atom.Table, g Globals, name, src string) (f *Func, err e
 	prg.Body = body
 
 	a := newAnalyzer()
+	a.file = prg.File
 	fi := a.newFunc(prg, nil)
 	fi.module, fi.strict, fi.async = true, true, prg.HasTLA
 	s := fi.scope

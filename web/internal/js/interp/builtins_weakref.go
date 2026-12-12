@@ -30,12 +30,34 @@ type finRegistry struct {
 	cells   []*finCell
 }
 
+// SetFinalizationScheduler sets how FinalizationRegistry callbacks run:
+// schedule is called on another goroutine with a job to run on the
+// runtime's goroutine, as a task of the embedder's; the job returns
+// what the callback threw. nil: they run as jobs, when the queue drains.
+func (rt *Runtime) SetFinalizationScheduler(schedule func(job func() error)) {
+	rt.finScheduler = schedule
+}
+
 // keep is AddToKeptObjects.
 func (rt *Runtime) keep(v value.Value) { rt.kept = append(rt.kept, v) }
 
 // finalized notes cells whose targets were collected (called on the
 // cleanup goroutine).
 func (rt *Runtime) finalized(c *finCell) {
+	if s := rt.finScheduler; s != nil {
+		s(func() error {
+			if c.gone {
+				return nil
+			}
+			c.gone = true
+			_, th := rt.Call(c.reg.cleanup, value.Undefined, []value.Value{c.held})
+			if th != nil {
+				return rt.errorOf(th)
+			}
+			return rt.RunJobs()
+		})
+		return
+	}
 	rt.finMu.Lock()
 	rt.finDue = append(rt.finDue, c)
 	rt.finMu.Unlock()

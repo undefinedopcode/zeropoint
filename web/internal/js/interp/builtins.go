@@ -520,7 +520,7 @@ func (rt *Runtime) classOf(v value.Value) string {
 		}
 	case argumentsTag, *mappedArgs:
 		return "Arguments"
-	case errorTag:
+	case *errorTag:
 		return "Error"
 	case *regexpData:
 		return "RegExp"
@@ -876,7 +876,7 @@ func (rt *Runtime) setupFunction() {
 		if f == nil {
 			return value.Undefined, rt.typeError("Function.prototype.toString requires that 'this' be a Function")
 		}
-		if c := f.code; c != nil && c.Source != nil && c.SourceEnd > c.SourceStart {
+		if c := f.code; c != nil && c.Source != nil && c.SourceEnd > c.SourceStart && (c.File == nil || !rt.builtinFiles[c.File.Name()]) {
 			return atom.New((*c.Source)[c.SourceStart:c.SourceEnd]).Value(), nil
 		}
 		name := ""
@@ -1170,10 +1170,8 @@ func (rt *Runtime) setupBoolean() {
 
 // ---- errors
 
-// errorTag marks an error object (for its class name).
-type errorTag struct{}
-
 func (rt *Runtime) setupErrors() {
+	rt.setupStack()
 	ep := object.New(rt.Realm, rt.ObjectProto)
 	rt.ErrorProto = ep
 	mk := func(name string, proto, parentCtor *object.Object) *Function {
@@ -1183,7 +1181,7 @@ func (rt *Runtime) setupErrors() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			o.SetHost(errorTag{})
+			rt.newErrorTag(o)
 			if m := arg(args, 0); !m.IsUndefined() {
 				s, th := rt.ToString(m)
 				if th != nil {
@@ -1246,7 +1244,7 @@ func (rt *Runtime) setupErrors() {
 	rt.method(&errCtor.Object, "isError", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		if o := object.Of(arg(args, 0)); o != nil {
 			switch o.Host().(type) {
-			case errorTag:
+			case *errorTag:
 				return value.Bool(true), nil
 			}
 		}

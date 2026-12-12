@@ -15,6 +15,7 @@ import (
 func (rt *Runtime) newError(kind, msg string) *object.Object {
 	proto := rt.errorProtos[kind]
 	e := object.New(rt.Realm, proto)
+	rt.newErrorTag(e)
 	e.DefineOwnProperty(rt.atoms.message, object.Property{Value: atom.New(msg).Value(), Flags: object.Writable | object.Configurable})
 	return e
 }

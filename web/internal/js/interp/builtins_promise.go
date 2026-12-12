@@ -17,8 +17,26 @@ const (
 // promise is a promise object's state.
 type promise struct {
 	state     uint8
+	handled   bool // [[PromiseIsHandled]]
 	result    value.Value
 	reactions []reaction // (pending)
+	obj       *object.Object
+}
+
+// RejectionOp is what a rejection tracker is told: a promise was
+// rejected with no handler, or one was added to a promise rejected
+// without one.
+type RejectionOp uint8
+
+const (
+	RejectionReject RejectionOp = iota
+	RejectionHandle
+)
+
+// SetRejectionTracker sets HostPromiseRejectionTracker: f is told of
+// promises rejected with no handlers, and of handlers added later.
+func (rt *Runtime) SetRejectionTracker(f func(p value.Value, op RejectionOp)) {
+	rt.rejectionTracker = f
 }
 
 // reaction is what's done when a promise settles: a then's handlers
@@ -91,7 +109,7 @@ func (rt *Runtime) jobThrow(th *Throw) {
 
 func (rt *Runtime) newPromise(proto *object.Object) (*object.Object, *promise) {
 	o := object.New(rt.Realm, proto)
-	p := &promise{}
+	p := &promise{obj: o}
 	o.SetHost(p)
 	return o, p
 }
@@ -156,6 +174,9 @@ func (rt *Runtime) settle(p *promise, state uint8, v value.Value) {
 		return
 	}
 	p.state, p.result = state, v
+	if state == pRejected && !p.handled && rt.rejectionTracker != nil {
+		rt.rejectionTracker(p.obj.Value(), RejectionReject)
+	}
 	rs := p.reactions
 	p.reactions = nil
 	for _, r := range rs {
@@ -205,6 +226,10 @@ func (rt *Runtime) performThen(o *object.Object, p *promise, onF, onR value.Valu
 		onR = value.Undefined
 	}
 	r := reaction{cap: cap, onF: onF, onR: onR, native: native}
+	if p.state == pRejected && !p.handled && rt.rejectionTracker != nil {
+		rt.rejectionTracker(p.obj.Value(), RejectionHandle)
+	}
+	p.handled = true
 	switch p.state {
 	case pPending:
 		p.reactions = append(p.reactions, r)
@@ -632,7 +657,7 @@ func (rt *Runtime) setupAggregateError(errCtor *Function) {
 		if th != nil {
 			return value.Undefined, th
 		}
-		o.SetHost(errorTag{})
+		rt.newErrorTag(o)
 		if m := arg(args, 1); !m.IsUndefined() {
 			s, th := rt.ToString(m)
 			if th != nil {

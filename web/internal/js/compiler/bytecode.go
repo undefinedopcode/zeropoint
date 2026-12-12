@@ -15,6 +15,7 @@ package compiler
 
 import (
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -275,6 +276,32 @@ type Func struct {
 	SourceEnd   int
 	Source      *string
 	Mod         *ModuleInfo // a module's code's: its module
+	// File is its source file (name and line table), and Pos where its
+	// code came from: each entry's source offset holds from its pc to
+	// the next entry's.
+	File *file.File
+	Pos  []PosEntry
+}
+
+// PosEntry is a pc and the source offset its code came from.
+type PosEntry struct{ PC, Off int32 }
+
+// Position is the source position of the code at pc (line and column
+// from 1; 0 if not known).
+func (f *Func) Position(pc int) file.Position {
+	if f.File == nil || len(f.Pos) == 0 {
+		return file.Position{}
+	}
+	lo, hi := 0, len(f.Pos)
+	for lo+1 < hi {
+		m := (lo + hi) / 2
+		if int(f.Pos[m].PC) <= pc {
+			lo = m
+		} else {
+			hi = m
+		}
+	}
+	return f.File.Position(int(f.Pos[lo].Off))
 }
 
 // ObjSite is an object literal's static part: the shape its

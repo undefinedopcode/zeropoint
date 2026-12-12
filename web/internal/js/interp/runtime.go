@@ -24,6 +24,7 @@ import (
 type Throw struct {
 	Value       value.Value
 	uncatchable bool // an interrupt: no handler catches it
+	told        bool // the throw hook has been told of it
 }
 
 // Native is a function written in Go. args are the caller's: a native
@@ -168,7 +169,7 @@ type Runtime struct {
 	atoms struct {
 		length, name, prototype, constructor, message, toString, valueOf,
 		callee, caller, arguments atom.Atom
-		lastIndex atom.Atom
+		lastIndex, stack atom.Atom
 	}
 
 	collator *collate.Collator // localeCompare's (made when first used)
@@ -183,6 +184,13 @@ type Runtime struct {
 	modImporter DynamicImporter
 	modMeta     func(*Module, *object.Object)
 	asyncOrder  int // the modules evaluated asynchronously so far
+
+	stackGet, stackSet *Function // errors' stack accessors
+	yieldFn            func()
+	throwHook          func(value.Value)
+	rejectionTracker   func(value.Value, RejectionOp)
+	finScheduler       func(job func() error)
+	builtinFiles       map[string]bool // MarkBuiltin's
 }
 
 // realmState is a realm: its global object and environment, and its
@@ -239,7 +247,7 @@ func New() *Runtime {
 	rt.initRealmState()
 	a := &rt.atoms
 	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
-	a.lastIndex = tab.InternString("lastIndex")
+	a.lastIndex, a.stack = tab.InternString("lastIndex"), tab.InternString("stack")
 	a.message, a.toString, a.valueOf = tab.InternString("message"), tab.InternString("toString"), tab.InternString("valueOf")
 	a.callee, a.caller, a.arguments = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments")
 	rt.setup()
@@ -249,10 +257,39 @@ func New() *Runtime {
 // Interrupt stops the running script at its next loop back edge or
 // call, with an uncatchable error. It's safe to call from any
 // goroutine.
-func (rt *Runtime) Interrupt() { atomic.StoreUint32(&rt.interrupted, 1) }
+func (rt *Runtime) Interrupt() { atomic.OrUint32(&rt.interrupted, 1) }
+
+// yieldBit in the interrupt flags asks for the yield function.
+const yieldBit = 2
+
+// SetYield sets f to be called, on the goroutine running JavaScript,
+// between two of its instructions after RequestYield: an embedder's
+// turn, in the middle of a long script, to do what can't wait for it
+// (its UI). f must not run JavaScript on rt. nil: none.
+func (rt *Runtime) SetYield(f func()) { rt.yieldFn = f }
+
+// RequestYield asks for the yield function to be called soon in the
+// running script (at a function call or a loop's back edge; natives
+// aren't interrupted). It may be called from any goroutine. With no
+// script running, it's called when one next runs.
+func (rt *Runtime) RequestYield() { atomic.OrUint32(&rt.interrupted, yieldBit) }
+
+// MarkBuiltin says the functions of scripts compiled with this name
+// are the host's built-ins: Function.prototype.toString gives them as
+// native code, as for a browser's own functions written in JS.
+func (rt *Runtime) MarkBuiltin(name string) {
+	if rt.builtinFiles == nil {
+		rt.builtinFiles = map[string]bool{}
+	}
+	rt.builtinFiles[name] = true
+}
+
+// SetThrowHook has f told of every exception thrown, caught or not, as
+// it's thrown (for tracing). f must not call into rt. nil stops it.
+func (rt *Runtime) SetThrowHook(f func(v value.Value)) { rt.throwHook = f }
 
 // ClearInterrupt lets scripts run again after an interrupt.
-func (rt *Runtime) ClearInterrupt() { atomic.StoreUint32(&rt.interrupted, 0) }
+func (rt *Runtime) ClearInterrupt() { atomic.AndUint32(&rt.interrupted, yieldBit) }
 
 // ---- the global lexical environment (compiler.Globals)
 
@@ -508,7 +545,7 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 	if len(rt.frames) >= maxFrames {
 		return rt.rangeError("Maximum call stack size exceeded")
 	}
-	if atomic.LoadUint32(&rt.interrupted) != 0 {
+	if atomic.LoadUint32(&rt.interrupted) != 0 && rt.interruptNow() {
 		return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
 	}
 	f := fn.code
@@ -605,6 +642,10 @@ func (rt *Runtime) sloppyThis(this value.Value) value.Value {
 // pc-1), popping frames that have none, down to entry. It's false if
 // none has one: the frames above entry are gone.
 func (rt *Runtime) unwind(th *Throw, entry int) bool {
+	if rt.throwHook != nil && !th.told && !th.uncatchable {
+		th.told = true
+		rt.throwHook(th.Value)
+	}
 	for len(rt.frames) > entry {
 		fr := &rt.frames[len(rt.frames)-1]
 		at := fr.pc - 1

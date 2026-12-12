@@ -803,5 +803,18 @@ func numCompare(op compiler.Op, x, y value.Value) bool {
 // was called, resetting the back-edge count.
 func (rt *Runtime) checkInterrupt(edges *int) bool {
 	*edges = 1024
-	return atomic.LoadUint32(&rt.interrupted) != 0
+	return atomic.LoadUint32(&rt.interrupted) != 0 && rt.interruptNow()
+}
+
+// interruptNow is, when the interrupt flags are set, whether the script
+// is to stop: a yield's asked for, it runs the embedder's yield function
+// first.
+func (rt *Runtime) interruptNow() bool {
+	if atomic.LoadUint32(&rt.interrupted)&yieldBit != 0 {
+		atomic.AndUint32(&rt.interrupted, ^uint32(yieldBit))
+		if rt.yieldFn != nil {
+			rt.yieldFn()
+		}
+	}
+	return atomic.LoadUint32(&rt.interrupted)&^uint32(yieldBit) != 0
 }

@@ -142,6 +142,7 @@ func syntaxError(at file.Idx, format string, args ...any) {
 }
 
 type analyzer struct {
+	file    *file.File // the source's
 	classes map[*ast.ClassLiteral]*classInfo
 	// (the next function: a constructor of a class with instance
 	// elements, or a class's initializer)
