@@ -580,8 +580,17 @@ func (c *fc) resume(dst int32) {
 	c.top--
 }
 
+// keyOnce converts a super reference's key once, for both the get and
+// the set of a compound assignment or update.
+func (c *fc) keyOnce(k int32) {
+	if !isConstOperand(k) {
+		c.emitOp(OpToKey, k, k)
+	}
+}
+
 // superRef evaluates a super.x or super[x] target's this and key (in
-// that order), if e is one.
+// that order), if e is one. A computed key isn't converted yet (a plain
+// assignment converts it after the right side).
 func (c *fc) superRef(e ast.Expression) (key, this int32, ok bool) {
 	switch t := e.(type) {
 	case *ast.DotExpression:
@@ -594,7 +603,6 @@ func (c *fc) superRef(e ast.Expression) (key, this int32, ok bool) {
 			this = c.this(-1)
 			k := int32(c.temp())
 			c.expr(t.Member, k)
-			c.emitOp(OpToKey, k, k)
 			return k, this, true
 		}
 	}
@@ -2332,6 +2340,7 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 		}
 	}
 	if k, this, ok := c.superRef(e.Operand); ok {
+		c.keyOnce(k)
 		old := int32(c.temp())
 		c.emitOp(OpSuperGetA, old, k, this)
 		nw := apply(old)
@@ -2403,6 +2412,10 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 	if _, ok := binOps[bop]; compound && !ok && !logical {
 		unsupported("assignment " + e.Operator.String())
 	}
+	hint := ""
+	if id, ok := e.Left.(*ast.Identifier); ok && !e.ParenthesizedLeft {
+		hint = id.Name.String()
+	}
 	// combine computes v = v op right, or (a logical assignment) jumps
 	// past the store, returning the jump to patch (-1: none).
 	combine := func(v int32) int {
@@ -2416,21 +2429,18 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 			default:
 				j = c.emitOp(OpJnotNullish, 0, v)
 			}
-			c.expr(e.Right, v)
+			c.namedExpr(e.Right, v, hint) // (named as a plain assignment's is)
 			return j
 		}
 		r := c.operand(e.Right)
 		c.emitOp(binOps[bop], v, v, r)
 		return -1
 	}
-	hint := ""
-	if id, ok := e.Left.(*ast.Identifier); ok && !e.ParenthesizedLeft {
-		hint = id.Name.String()
-	}
 	if k, this, ok := c.superRef(e.Left); ok {
 		var v int32
 		j := -1
 		if compound {
+			c.keyOnce(k)
 			v = int32(c.temp())
 			c.emitOp(OpSuperGetA, v, k, this)
 			j = combine(v)

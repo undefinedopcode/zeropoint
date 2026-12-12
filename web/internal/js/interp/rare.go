@@ -379,15 +379,20 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpSuperCallArrow:
 		return rt.superCallArrow(fnOfValue(ld(ops[1])), object.Of(ld(ops[2])), rt.denseValues(object.Of(ld(ops[0]))))
 	case compiler.OpSuperSet:
-		k, th := rt.ToPropertyKey(ld(ops[0]))
-		if th != nil {
-			return none, -1, th
-		}
 		home := rt.homeOf(fr)
 		if home == nil {
 			return none, -1, rt.typeError("'super' keyword unexpected here")
 		}
-		return none, -1, rt.setWithReceiver(home.Proto(), k, ld(uint32(a)), ld(ops[1]), f.Strict)
+		// (PutValue: ToObject of the base, then the key)
+		proto := home.Proto()
+		if proto == nil {
+			return none, -1, rt.typeError("Cannot set properties of null")
+		}
+		k, th := rt.ToPropertyKey(ld(ops[0]))
+		if th != nil {
+			return none, -1, th
+		}
+		return none, -1, rt.setWithReceiver(proto, k, ld(uint32(a)), ld(ops[1]), f.Strict)
 	case compiler.OpRegExp:
 		return rt.newRegExpLiteral(f.RegExps[ops[0]]), -1, nil
 	case compiler.OpTemplate:
