@@ -135,6 +135,7 @@ type fc struct {
 	consts     map[constKey]int32
 	names      map[atom.Atom]int32
 	targets    []*jumpTarget
+	finComps   []finComp // the finally blocks being compiled, with their own completion values
 	fins       []*finInfo
 	depth      int   // block contexts pushed
 	completion int32 // a script's completion value's register (-1: none)
@@ -2838,6 +2839,13 @@ func (c *fc) patchBreaks(t *jumpTarget) {
 	t.breaks = nil
 }
 
+// finComp is a finally block's completion register (inner) and the
+// one it's kept from (outer), for the jump targets past ntargets.
+type finComp struct {
+	inner, outer int32
+	ntargets     int
+}
+
 func (c *fc) branch(st *ast.BranchStatement) {
 	cont := st.Token == token.CONTINUE
 	var t *jumpTarget
@@ -2867,6 +2875,19 @@ func (c *fc) branch(st *ast.BranchStatement) {
 			syntaxError(st.Idx, "Undefined label '%s'", st.Label.Name)
 		}
 		syntaxError(st.Idx, "Illegal %s statement", st.Token)
+	}
+	// (a break or continue out of a finally block makes its value the
+	// statement's: UpdateEmpty(F, undefined))
+	ti := 0
+	for i, x := range c.targets {
+		if x == t {
+			ti = i
+		}
+	}
+	for i := len(c.finComps) - 1; i >= 0; i-- {
+		if f := c.finComps[i]; ti < f.ntargets {
+			c.emitOp(OpMov, f.outer, f.inner)
+		}
 	}
 	c.jumpOut(t, cont, 0)
 }
@@ -3269,8 +3290,13 @@ func (c *fc) try(st *ast.TryStatement) {
 	saveCompletion := c.completion
 	if c.completion >= 0 {
 		c.completion = int32(c.temp())
+		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+		c.finComps = append(c.finComps, finComp{inner: c.completion, outer: saveCompletion, ntargets: len(c.targets)})
 	}
 	c.stmt(st.Finally)
+	if saveCompletion >= 0 {
+		c.finComps = c.finComps[:len(c.finComps)-1]
+	}
 	c.completion = saveCompletion
 	j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(1)))
 	c.emitOp(OpThrow, fin.val)
