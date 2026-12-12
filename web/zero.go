@@ -136,6 +136,10 @@ type Zero struct {
 	menuID   string // its items' IDs' prefix
 	cursor   zp.Cursor
 	pending  string // a #fragment to scroll to once laid out
+	// recs are the page's pictures recorded (zrecord.go), recN counts
+	// them: one's recorded while the other may still be shown.
+	recs [2]*pageFrame
+	recN int
 	zscript
 }
 
@@ -642,6 +646,18 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 }
 
 func (z *Zero) Paint(p *zp.Painter) {
+	t := canvasx.Of(p)
+	w, h := p.Size()
+	f := z.record(t.Text, w, h, t.Scale, p.Now(), p.ReducedMotion())
+	f.put(t)
+	if f.animate {
+		p.Animate()
+	}
+}
+
+// paint is what Paint did before it recorded: the page laid out (if it
+// must be) and drawn into p.
+func (z *Zero) paint(p *zp.Painter) {
 	if r := p.ReducedMotion(); r != z.reduced {
 		z.reduced, z.laidW = r, -1 // prefers-reduced-motion changed
 	}

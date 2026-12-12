@@ -247,6 +247,10 @@ func init() {
 		pp := p.(*Painter)
 		return canvasx.Target{List: pp.l, Text: pp.c.text, X: pp.ox, Y: pp.oy, Scale: pp.sc, Opacity: pp.op}
 	}
+	canvasx.NewPainter = func(l *render.List, ts *text.System, w, h, scale float32, now time.Time, reduced bool) any {
+		return &Painter{l: l, c: &frameCtx{text: ts, scale: scale, now: now, reduced: reduced}, sc: scale, op: 1, w: w, h: h, fg: RGB(0, 0, 0)}
+	}
+	canvasx.Animated = func(p any) bool { return p.(*Painter).animate }
 	canvasx.Source = func(img any) *render.ImageSource {
 		if d, ok := img.(*ImageData); ok && d != nil {
 			return d.src.Load()

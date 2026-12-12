@@ -4,6 +4,8 @@
 package canvasx
 
 import (
+	"time"
+
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 )
@@ -23,3 +25,14 @@ var Of func(p any) Target
 
 // Source is a *zp.ImageData's pixels (nil if it has none yet).
 var Source func(img any) *render.ImageSource
+
+// NewPainter is a *zp.Painter drawing into l, w by h logical pixels at
+// scale physical ones each, with its origin at l's (0, 0): for drawing
+// apart from a window's frame (a web page recorded on its own thread),
+// and putting the list in later (render.List.Append). Set by package
+// zeropoint.
+var NewPainter func(l *render.List, ts *text.System, w, h, scale float32, now time.Time, reduced bool) any
+
+// Animated says whether a painter from NewPainter was asked for another
+// frame (Painter.Animate).
+var Animated func(p any) bool
