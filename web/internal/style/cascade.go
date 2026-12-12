@@ -110,6 +110,10 @@ type Styler struct {
 type Change struct {
 	Node     *dom.Node
 	Old, New *Computed
+	// Props, if set, are the only (longhand) properties Old and New may
+	// differ in, their pseudo-elements' styles being the same (an
+	// animation's step): what's to be done is worked out from them.
+	Props []string
 }
 
 // FontFaceRule is an @font-face rule, with its sheet's address for its
@@ -781,7 +785,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 			changed = true
 		}
 		if st.Track && old != nil {
-			st.Changes = append(st.Changes, Change{n, old, c})
+			st.Changes = append(st.Changes, Change{Node: n, Old: old, New: c})
 		}
 		if st.OnStyle != nil {
 			st.OnStyle(n, old, c)

@@ -288,3 +288,48 @@ func TestKeyframesKeptAnimatedParent(t *testing.T) {
 		t.Error("a new inherited color kept the keyframes' styles")
 	}
 }
+
+// What's inside a display: none element doesn't animate (there's nothing
+// to draw), and doesn't keep frames coming; shown, it does.
+func TestHiddenNotAnimated(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	z := moving(t, `<!doctype html><style>
+@keyframes pulse { from { opacity: 0.2 } to { opacity: 1 } }
+#w { display: none } #w.on { display: block }
+#p { animation: pulse 1s linear infinite }
+</style><div id=w><p id=p>p</p></div>`, t0)
+	at(z, t0.Add(100*time.Millisecond))
+	at(z, t0.Add(300*time.Millisecond))
+	if z.moving {
+		t.Error("a hidden animation keeps frames coming")
+	}
+	z.cur.dom.ByID("w").SetAttr("class", "on")
+	at(z, t0.Add(400*time.Millisecond))
+	near(t, "shown, pulsing", float64(styleOf(z, "p").Opacity), 0.52)
+	if !z.moving {
+		t.Error("shown, the animation doesn't run")
+	}
+}
+
+// An animation's steps reach the laid-out boxes: those painted only
+// without a layout, those of sizes with one.
+func TestAnimationStepsBoxes(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	z := moving(t, `<!doctype html><style>
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes grow { from { width: 0px } to { width: 100px } }
+#f { animation: fade 1s linear infinite }
+#g { animation: grow 1s linear infinite; height: 5px }
+</style><div id=f>f</div><div id=g></div>`, t0)
+	for _, ms := range []int{100, 250, 600} {
+		at(z, t0.Add(time.Duration(ms)*time.Millisecond))
+		f, g := z.cur.dom.ByID("f"), z.cur.dom.ByID("g")
+		if b := z.page.BoxOf(f); b == nil || b.Style != styleOf(z, "f") {
+			t.Errorf("%dms: fade's box hasn't its step", ms)
+		}
+		near(t, "fade", float64(styleOf(z, "f").Opacity), float64(ms)/1000)
+		if b := z.page.BoxOf(g); b == nil || math.Abs(float64(b.W)-float64(ms)/10) > 0.5 {
+			t.Errorf("%dms: grow's box %v", ms, b)
+		}
+	}
+}

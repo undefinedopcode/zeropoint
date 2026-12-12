@@ -419,3 +419,26 @@ func TestInterruptFrames(t *testing.T) {
 		t.Errorf("frames %+v", fs)
 	}
 }
+
+// A script stopped while in a native (a long layout) stops when it
+// returns, with where it was, though no loop follows.
+func TestInterruptInNative(t *testing.T) {
+	r := New()
+	r.Global().Set("slow", r.NewFunction("slow", 0, func(c Call) Value {
+		r.Interrupt()
+		time.Sleep(10 * time.Millisecond)
+		return Undefined
+	}).Value())
+	_, err := r.RunScript("n.js", "var after = 0;\nfunction f() {\n  slow();\n  after = 1;\n}\nf()")
+	var e *Exception
+	if !errors.As(err, &e) || !e.Interrupted() {
+		t.Fatalf("err %v", err)
+	}
+	if fs := e.Frames(); len(fs) == 0 || fs[0].Func != "f" || fs[0].Line != 3 {
+		t.Errorf("frames %+v", fs)
+	}
+	r.ClearInterrupt()
+	if v, _ := r.RunScript("", "after"); v.String() != "0" {
+		t.Errorf("after the stop: %s", v.String())
+	}
+}

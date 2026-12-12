@@ -2,6 +2,7 @@ package layout
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -20,6 +21,16 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	swap := map[swapKey]*style.Style{}
 	deco := false
 	for _, c := range changes {
+		if c.Props != nil {
+			// What changed is known: no comparing whole styles.
+			d, ok := paintProps(c.Props, c.Old.Style, c.New.Style)
+			if !ok {
+				return false
+			}
+			swap[swapKey{c.Node, c.Old.Style}] = c.New.Style
+			deco = deco || d
+			continue
+		}
 		if !paintOnly(c.Old.Style, c.New.Style) {
 			return false
 		}
@@ -138,4 +149,39 @@ func paintOnly(a, b *style.Style) bool {
 		}
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// paintProps says whether styles a and b, differing only in props, differ
+// only in what painting reads (as paintOnly), and whether in a text
+// decoration's look.
+func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
+	for _, p := range props {
+		switch {
+		case paintProp[p]:
+		case strings.HasPrefix(p, "background-"), strings.HasPrefix(p, "mask"), strings.HasPrefix(p, "outline-"):
+		case strings.HasPrefix(p, "border-") && (strings.HasSuffix(p, "-color") || strings.HasSuffix(p, "-radius")):
+		case strings.HasPrefix(p, "text-decoration"):
+			deco = true
+		default:
+			return false, false
+		}
+		if p == "color" {
+			deco = true
+		}
+	}
+	// Having a transform or a filter or not counts (paintOnly).
+	if (len(a.Transforms) > 0 || len(a.Filters) > 0) != (len(b.Transforms) > 0 || len(b.Filters) > 0) {
+		return false, false
+	}
+	return deco, true
+}
+
+// paintProp are the properties (besides those paintProps takes by
+// prefix) paintOnly leaves out.
+var paintProp = map[string]bool{
+	"color": true, "fill": true, "text-shadow": true, "text-underline-offset": true, "text-underline-position": true,
+	"visibility": true, "cursor": true, "pointer-events": true, "accent-color": true, "caret-color": true,
+	"box-shadow": true, "outline-offset": true, "opacity": true, "z-index": true,
+	"transform": true, "translate": true, "rotate": true, "scale": true, "transform-origin": true,
+	"filter": true, "backdrop-filter": true, "clip-path": true, "clip": true,
 }

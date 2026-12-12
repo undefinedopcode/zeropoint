@@ -607,6 +607,12 @@ outer:
 					rt.nativeDepth++
 					res, th = callee.alt.native(rt, regs[argBase-1], args)
 					rt.nativeDepth--
+					if th == nil && atomic.LoadUint32(&rt.interrupted)&1 != 0 {
+						// Stopped while in the native (a long layout, say):
+						// here, not at a loop the script may never reach.
+						th = rt.interruptThrow()
+						goto throw
+					}
 					if th == nil && &rt.stack[0] == stack0 && &rt.frames[0] == frames0 {
 						regs[a] = res
 						continue

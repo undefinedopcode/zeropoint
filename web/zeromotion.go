@@ -51,6 +51,8 @@ type elMotion struct {
 	// held is its style while nothing runs but animations fill (kept,
 	// not made each frame).
 	held *style.Style
+	// last is the style its last step showed.
+	last *style.Style
 }
 
 type transition struct {
@@ -265,11 +267,24 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			delete(m.els, n) // gone from the tree
 			continue
 		}
+		if hiddenAbove(n) {
+			// Inside what isn't shown: nothing to step (as browsers,
+			// which don't run those). Shown again, the layout that
+			// takes it in steps it.
+			continue
+		}
 		s := *em.base
 		applied, running := false, false
+		var props []string // what's stepped: all s may differ in from shown
 		for _, a := range em.anims {
 			ap, run := z.animate(m, n, a, &s, now)
 			applied, running = applied || ap, running || run
+			for p := range a.tracks {
+				props = append(props, p)
+			}
+		}
+		for p := range em.trans {
+			props = append(props, p)
 		}
 		for p, tr := range em.trans {
 			el := now.Sub(tr.start).Seconds() - tr.t.Delay
@@ -307,8 +322,15 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			continue
 		}
 		c.Style = next
-		changes = append(changes, style.Change{Node: n, Old: &style.Computed{Style: shown, Before: c.Before, After: c.After, Marker: c.Marker},
-			New: &style.Computed{Style: next, Before: c.Before, After: c.After, Marker: c.Marker}})
+		ch := style.Change{Node: n, Old: &style.Computed{Style: shown, Before: c.Before, After: c.After, Marker: c.Marker},
+			New: &style.Computed{Style: next, Before: c.Before, After: c.After, Marker: c.Marker}}
+		if (running || applied) && em.steppedOver(shown) {
+			// From the last step (or the base it was made over), only
+			// what's stepped changed.
+			ch.Props = props
+		}
+		em.last = next
+		changes = append(changes, ch)
 		inh := false
 		for p := range inheritedMotion {
 			if !style.Same(shown, next, p) {
@@ -496,6 +518,23 @@ func sameParent(a *anim, p *style.Style) bool {
 		return style.SameStyle(a.kfParent, p)
 	}
 	return a.frames.SameParent(a.kfParent, p)
+}
+
+// hiddenAbove says whether an element of n's flat tree's ancestors isn't
+// shown (display: none).
+func hiddenAbove(n *dom.Node) bool {
+	for p := dom.FlatParentElement(n); p != nil; p = dom.FlatParentElement(p) {
+		if c, ok := p.Style.(*style.Computed); ok && c.Display.Kind == style.DisplayNone {
+			return true
+		}
+	}
+	return false
+}
+
+// steppedOver says whether shown is em's last step, or the base its
+// steps are made over: what's stepped is then all that changes from it.
+func (em *elMotion) steppedOver(shown *style.Style) bool {
+	return shown != nil && (shown == em.last || shown == em.base)
 }
 
 func parentStyle(n *dom.Node) *style.Style {
