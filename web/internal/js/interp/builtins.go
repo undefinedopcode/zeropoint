@@ -83,6 +83,7 @@ func (rt *Runtime) setup() {
 	rt.setupGenerators()
 	rt.setupAnnexBAccessors()
 	rt.setupMapSet()
+	rt.setupIteratorHelpers()
 	rt.setupReflect()
 	rt.setupProxy()
 	rt.setupRegExp()

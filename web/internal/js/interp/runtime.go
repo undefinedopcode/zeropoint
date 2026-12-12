@@ -199,6 +199,7 @@ type Runtime struct {
 	objectCtor         *object.Object    // %Object%
 	arrayCtor          *Function         // %Array%
 	speciesGetter      *Function         // Array[Symbol.species]'s getter
+	iterHelperProto    *object.Object    // %IteratorHelperPrototype%
 }
 
 // New makes a runtime with the standard global objects.

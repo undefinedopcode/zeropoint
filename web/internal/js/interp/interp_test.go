@@ -833,3 +833,23 @@ func TestArrayMore(t *testing.T) {
 		}
 	}
 }
+
+func TestIteratorHelpers(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`function* g() { yield 1; yield 2; yield 3; yield 4 } g().map(x => x * 2).filter(x => x > 2).toArray().join()`, "4,6,8"},
+		{`function* g() { let i = 0; while (true) yield i++ } g().drop(2).take(3).toArray().join()`, "2,3,4"},
+		{`[[1, 2], [3]].values().flatMap(x => x).toArray().join() + "|" + [1, 2, 3].values().reduce((a, b) => a + b)`, "1,2,3|6"},
+		{`var it = [1, 2, 3].values(); [it.some(x => x == 2), it.next().value].join()`, "true,3"},
+		{`Iterator.from({ next() { return { done: this.n > 2, value: this.n++ } }, n: 0 }).toArray().join()`, "0,1,2"},
+		{`Iterator.concat([1], new Set([2, 3])).toArray().join()`, "1,2,3"},
+		{`[typeof Iterator, Object.prototype.toString.call([].values()), Object.prototype.toString.call([].values().map(x => x))].join()`, "function,[object Array Iterator],[object Iterator Helper]"},
+		{`try { new Iterator() } catch (e) { e.name }`, "TypeError"},
+		{`class I extends Iterator {} new I() instanceof Iterator`, "true"},
+		{`var closed = 0; var it = { next() { return { value: 1, done: false } }, return() { closed++; return {} }, __proto__: Iterator.prototype }; var m = it.map(x => x); m.next(); m.return(); closed`, "1"},
+		{`try { [].values().take(-1) } catch (e) { e.name }`, "RangeError"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
