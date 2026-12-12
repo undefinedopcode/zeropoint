@@ -59,3 +59,29 @@ func TestExec(t *testing.T) {
 		t.Errorf("names %q %v", names, has)
 	}
 }
+
+func TestStringProperties(t *testing.T) {
+	flag := atom.FromUTF16(utf16.Encode([]rune("x🇯🇵y")))
+	family := atom.FromUTF16(utf16.Encode([]rune("👨‍👩‍👧")))
+	for _, c := range []struct {
+		src  string
+		s    *atom.String
+		want string
+	}{
+		{`\p{RGI_Emoji_Flag_Sequence}`, flag, "[1 5]"},
+		{`^\p{RGI_Emoji}+$`, family, "[0 8]"},
+		{`[\p{RGI_Emoji}--\p{RGI_Emoji_ZWJ_Sequence}]`, family, "[0 2]"},
+		{`^[\p{Emoji_Keycap_Sequence}a]$`, atom.FromUTF16(utf16.Encode([]rune("#️⃣"))), "[0 3]"},
+		{`\P{RGI_Emoji}`, family, "error"},
+		{`[^\p{RGI_Emoji}]`, family, "error"},
+	} {
+		got := run(t, c.src, "v", c.s, 0)
+		if c.want == "error" {
+			if len(got) < 5 || got[:5] != "error" {
+				t.Errorf("/%s/v: got %s, want an error", c.src, got)
+			}
+		} else if got != c.want {
+			t.Errorf("/%s/v: got %s, want %s", c.src, got, c.want)
+		}
+	}
+}

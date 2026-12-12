@@ -222,13 +222,7 @@ func (rt *Runtime) execResult(p *regexp.Pattern, s *atom.String, m []int) value.
 	names, named := p.GroupNames()
 	groups := value.Undefined
 	if named {
-		g := object.New(rt.Realm, nil)
-		for i, name := range names {
-			if name != "" && i < n {
-				g.DefineOwnProperty(rt.key(name), object.Property{Value: vals[i], Flags: object.Default})
-			}
-		}
-		groups = g.Value()
+		groups = rt.groupsObject(names, vals)
 	}
 	def("groups", groups)
 	if p.HasIndices {
@@ -243,18 +237,30 @@ func (rt *Runtime) execResult(p *regexp.Pattern, s *atom.String, m []int) value.
 		ind := rt.NewArray(pairs)
 		ig := value.Undefined
 		if named {
-			g := object.New(rt.Realm, nil)
-			for i, name := range names {
-				if name != "" && i < n {
-					g.DefineOwnProperty(rt.key(name), object.Property{Value: pairs[i], Flags: object.Default})
-				}
-			}
-			ig = g.Value()
+			ig = rt.groupsObject(names, pairs)
 		}
 		ind.DefineOwnProperty(rt.key("groups"), object.Property{Value: ig, Flags: object.Default})
 		def("indices", ind.Value())
 	}
 	return a.Value()
+}
+
+// groupsObject is a match's groups (or indices.groups) object: each
+// name's value, from whichever of its groups (duplicates are in
+// different alternatives) took part.
+func (rt *Runtime) groupsObject(names []string, vals []value.Value) value.Value {
+	g := object.New(rt.Realm, nil)
+	for i, name := range names {
+		if name == "" || i >= len(vals) {
+			continue
+		}
+		k := rt.key(name)
+		if _, ok := g.GetOwnProperty(k); ok && vals[i].IsUndefined() {
+			continue
+		}
+		g.DefineOwnProperty(k, object.Property{Value: vals[i], Flags: object.Default})
+	}
+	return g.Value()
 }
 
 // regexpExec is RegExpExec(r, s): r's exec method if it has one.

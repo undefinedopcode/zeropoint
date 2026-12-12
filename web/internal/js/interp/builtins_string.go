@@ -3,9 +3,11 @@ package interp
 import (
 	"math"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"golang.org/x/text/cases"
+	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 
@@ -574,7 +576,10 @@ func (rt *Runtime) setupString() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		return value.Int(int32(atom.Compare(s, t))), nil
+		if rt.collator == nil {
+			rt.collator = collate.New(language.Und)
+		}
+		return value.Int(int32(rt.collator.CompareString(norm.NFD.String(s.String()), norm.NFD.String(t.String())))), nil
 	})
 	m("replace", 2, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
 		pat, th := rt.ToString(arg(args, 0))
@@ -732,9 +737,61 @@ func caseMap(s *atom.String, upper bool) *atom.String {
 		}
 		return atom.New(strings.ToLower(l))
 	}
-	c := cases.Lower(language.Und)
 	if upper {
-		c = cases.Upper(language.Und)
+		return mapWellFormed(s, cases.Upper(language.Und).String)
 	}
-	return mapWellFormed(s, c.String)
+	return mapWellFormed(s, lowerCase)
+}
+
+// lowerCase is s in lower case, Σ by the spec's Final_Sigma rule: ς
+// after a cased letter (skipping case-ignorables) and not before one.
+func lowerCase(s string) string {
+	lower := cases.Lower(language.Und)
+	if !strings.ContainsRune(s, 'Σ') {
+		return lower.String(s)
+	}
+	rs := []rune(s)
+	var b strings.Builder
+	start := 0
+	for i, r := range rs {
+		if r != 'Σ' {
+			continue
+		}
+		b.WriteString(lower.String(string(rs[start:i])))
+		start = i + 1
+		before, after := false, false
+		for j := i - 1; j >= 0; j-- {
+			if !caseIgnorable(rs[j]) {
+				before = cased(rs[j])
+				break
+			}
+		}
+		for j := i + 1; j < len(rs); j++ {
+			if !caseIgnorable(rs[j]) {
+				after = cased(rs[j])
+				break
+			}
+		}
+		if before && !after {
+			b.WriteRune('ς')
+		} else {
+			b.WriteRune('σ')
+		}
+	}
+	b.WriteString(lower.String(string(rs[start:])))
+	return b.String()
+}
+
+func cased(r rune) bool {
+	return unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt, unicode.Other_Lowercase, unicode.Other_Uppercase)
+}
+
+// caseIgnorable is Unicode's Case_Ignorable: Mn, Me, Cf, Lm, Sk, and
+// Word_Break's MidLetter, MidNumLet and Single_Quote.
+func caseIgnorable(r rune) bool {
+	switch r {
+	case '\'', '.', ':', '^', '`', 0xB7, 0x387, 0x55F, 0x5F4, 0x2018, 0x2019, 0x2024, 0x2027, 0xFE13, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A:
+		return true
+	}
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
 }

@@ -7,6 +7,7 @@ package regexp
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,9 +140,10 @@ func Compile(source, flags string) (*Pattern, error) {
 		}
 		src, full = s, true
 	}
-	if f.IgnoreCase && !f.DotAll {
+	if f.IgnoreCase && !f.DotAll && !modifiesDotAll(src) {
 		src = fastDot(src)
 	}
+	src = clampQuantifiers(src)
 	if full {
 		src = toUnicode(src)
 	} else {
@@ -327,6 +329,58 @@ func SourceText(s *atom.String) string {
 }
 
 // ---- pattern rewrites (from the sobek fork)
+
+// modifiesDotAll reports whether src may have a (?s:...) modifier group,
+// whose "." fastDot would get wrong.
+func modifiesDotAll(src string) bool {
+	for i := 0; ; {
+		j := strings.Index(src[i:], "(?")
+		if j < 0 {
+			return false
+		}
+		i += j + 2
+		k := i
+		for k < len(src) && strings.IndexByte("ims-", src[k]) >= 0 {
+			k++
+		}
+		if k < len(src) && src[k] == ':' && strings.IndexByte(src[i:k], 's') >= 0 {
+			return true
+		}
+	}
+}
+
+// clampQuantifiers caps quantifier counts at regexp2's limit (2^31-1):
+// no subject is that long, so the pattern matches the same.
+func clampQuantifiers(src string) string {
+	if !strings.Contains(src, "{") {
+		return src
+	}
+	var b strings.Builder
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		b.WriteByte(c)
+		if c == '\\' && i+1 < len(src) {
+			i++
+			b.WriteByte(src[i])
+			continue
+		}
+		if c != '{' && c != ',' {
+			continue
+		}
+		j := i + 1
+		for j < len(src) && src[j] >= '0' && src[j] <= '9' {
+			j++
+		}
+		if d := src[i+1 : j]; len(d) >= 10 && j < len(src) && (src[j] == '}' || src[j] == ',') {
+			if n, err := strconv.ParseUint(d, 10, 64); err != nil || n > math.MaxInt32 {
+				d = strconv.Itoa(math.MaxInt32)
+			}
+			b.WriteString(d)
+			i = j - 1
+		}
+	}
+	return b.String()
+}
 
 // fastDot rewrites "." outside classes as [^\n\r  ], which it
 // is exactly without the s flag. Under i, regexp2 compiles "." as a

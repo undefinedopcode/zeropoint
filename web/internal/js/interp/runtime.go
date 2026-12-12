@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"golang.org/x/text/collate"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -158,6 +160,7 @@ type Runtime struct {
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
 	RegExpProto        *object.Object
 	regexpCtor, execFn *Function
+	collator           *collate.Collator // localeCompare's (made when first used)
 	errorProtos        map[string]*object.Object
 
 	thrower                                      *Function // %ThrowTypeError%

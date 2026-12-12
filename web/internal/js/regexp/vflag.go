@@ -13,8 +13,8 @@ package regexp
 //
 // v mode's escaped punctuators (\&, \!, …) are plain characters, and
 // its reserved characters and doubled punctuators are syntax errors.
-// Outside classes v is u. Properties of strings (\p{RGI_Emoji}) are not
-// supported, and strings compare case-sensitively under i.
+// Outside classes v is u. Properties of strings (\p{RGI_Emoji}) are
+// sets of strings, as \q{...}; strings compare case-sensitively under i.
 
 import (
 	"errors"
@@ -91,6 +91,12 @@ func convertRegexpSets(src string) (string, error) {
 		case '\\':
 			if c.pos+1 >= len(c.s) {
 				return "", errors.New("\\ at end of pattern")
+			}
+			if o, ok, err := c.stringProperty(); err != nil {
+				return "", err
+			} else if ok {
+				out.WriteString(o.asExpr())
+				continue
 			}
 			_, n := utf8.DecodeRuneInString(c.s[c.pos+1:])
 			out.WriteString(c.s[c.pos : c.pos+1+n])
@@ -295,6 +301,9 @@ func (c *vConv) operand() (*vSet, error) {
 		}
 		return o, nil
 	}
+	if o, ok, err := c.stringProperty(); ok || err != nil {
+		return o, err
+	}
 	ch, err := c.char()
 	if err != nil {
 		return nil, err
@@ -414,4 +423,24 @@ func (c *vConv) char() (vChar, error) {
 		return vChar{body: escapeIn(e, classSyntax), r: e}, nil
 	}
 	return vChar{body: c.s[start:c.pos], r: cr}, nil
+}
+
+// stringProperty reads \p{name} if name is a property of strings.
+func (c *vConv) stringProperty() (*vSet, bool, error) {
+	if !c.peek(`\p{`) && !c.peek(`\P{`) {
+		return nil, false, nil
+	}
+	end := strings.IndexByte(c.s[c.pos:], '}')
+	if end < 0 {
+		return nil, false, nil
+	}
+	o, ok := stringProperty(c.s[c.pos+3 : c.pos+end])
+	if !ok {
+		return nil, false, nil
+	}
+	if c.s[c.pos+1] == 'P' {
+		return nil, false, errors.New("negated property of strings")
+	}
+	c.pos += end + 1
+	return o, true, nil
 }

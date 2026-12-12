@@ -37,6 +37,8 @@ func validate(src string, full bool) error {
 			}
 		case c == '[':
 			class = true
+		case full && c == ']':
+			return errors.New("lone ]")
 		case c == '(' && strings.HasPrefix(src[i+1:], "?"):
 			if err := checkGroup(src[i+2:]); err != nil {
 				return err
@@ -118,7 +120,7 @@ func checkGroup(s string) error {
 func checkEscape(src string, i int, class bool) error {
 	c := src[i]
 	if strings.IndexByte(`^$\.*+?()[]{}|/`, c) >= 0 || c == '-' && class ||
-		strings.IndexByte("dDwWsSbBfnrtvcxupPk0123456789", c) >= 0 {
+		strings.IndexByte("dDwWsSbBfnrtvcxupPk0123456789", c) >= 0 && !(class && (c == 'B' || c == 'k')) && !(c == 'k' && !strings.HasPrefix(src[i+1:], "<")) {
 		return nil
 	}
 	return errors.New("invalid escape")

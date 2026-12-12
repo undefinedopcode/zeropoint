@@ -725,3 +725,25 @@ func TestRegExp(t *testing.T) {
 		}
 	}
 }
+
+func TestStringUnicode(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`["a", "B", "c"].sort((x, y) => x.localeCompare(y)).join()`, "a,B,c"},
+		{`"ö".localeCompare("ö")`, "0"},
+		{`"ͅΣ".toLowerCase() === "ͅσ"`, "true"},
+		{`"ᾼΣ".toLowerCase() === "ᾳς"`, "true"},
+		{`"AΣB".toLowerCase() === "aσb"`, "true"},
+		{`"ß".toUpperCase() + "İ".toLowerCase().length`, "SS2"},
+		{`String(Math)`, "[object Math]"},
+		{`String.fromCodePoint(0x1F600).length + String.raw` + "`a\\n${1}b`", `2a\n1b`},
+		{`"abc".at(-1) + "é".normalize() + "\ud800".isWellFormed()`, "cé" + "false"},
+		{`/(?<x>a)|(?<x>b)/.exec("b").groups.x`, "b"},
+		{`/(?i:a)(?s:.)/i.test("A\n")`, "true"},
+		{`/b{9007199254740991}/u.test("b")`, "false"},
+		{`/\p{RGI_Emoji}/v.test("👍🏽")`, "true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

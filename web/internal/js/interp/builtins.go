@@ -1232,6 +1232,7 @@ func (rt *Runtime) setupErrors() {
 
 func (rt *Runtime) setupMath() {
 	m := rt.NewObject()
+	rt.tag(m, "Math")
 	rt.hidden(rt.Global, "Math", m.Value())
 	for name, v := range map[string]float64{"PI": math.Pi, "E": math.E, "LN2": math.Ln2, "LN10": math.Ln10,
 		"LOG2E": math.Log2E, "LOG10E": math.Log10E, "SQRT2": math.Sqrt2, "SQRT1_2": math.Sqrt2 / 2} {
