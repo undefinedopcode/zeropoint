@@ -55,6 +55,10 @@ outer:
 						continue
 					}
 				}
+				if x.IsFloat() && y.IsFloat() {
+					regs[a] = value.Float(x.AsFloat() + y.AsFloat())
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Add(x, y)
 					continue
@@ -72,6 +76,10 @@ outer:
 						continue
 					}
 				}
+				if x.IsFloat() && y.IsFloat() {
+					regs[a] = value.Float(x.AsFloat() - y.AsFloat())
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Sub(x, y)
 					continue
@@ -88,6 +96,10 @@ outer:
 						regs[a] = value.Int(int32(r))
 						continue
 					}
+				}
+				if x.IsFloat() && y.IsFloat() {
+					regs[a] = value.Float(x.AsFloat() * y.AsFloat())
+					continue
 				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Mul(x, y)
@@ -443,6 +455,11 @@ outer:
 				pc += 2
 			case compiler.OpGetG:
 				ic := &f.ICs[code[pc+2]]
+				if v, ok := ic.OwnHit(rt.Global); ok {
+					regs[a] = v
+					pc += 3
+					continue
+				}
 				if v, ok := ic.Get(rt.Global, f.Names[code[pc+1]]); ok && v.HeapKind() != value.KindAccessor {
 					regs[a] = v
 					pc += 3
@@ -490,6 +507,10 @@ outer:
 				ic := &f.ICs[code[pc+3]]
 				pc += 4
 				if o := object.Of(ov); o != nil {
+					if v, ok := ic.OwnHit(o); ok {
+						regs[a] = v
+						continue
+					}
 					v, ok := ic.Get(o, key)
 					if !ok || v.HeapKind() != value.KindAccessor {
 						if v.IsHole() { // (never stored; but be safe)

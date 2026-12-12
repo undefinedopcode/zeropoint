@@ -198,3 +198,20 @@ func TestMappedArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestTDZClosures(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`function f() { let g = () => c; let c = 1; return g() } f()`, "1"},
+		{`function f() { let g = () => c; try { g() } catch (e) { return e.name } let c = 1 } f()`, "ReferenceError"},
+		{`function f() { try { h() } catch (e) { return e.name } function h() { return c } let c = 1 } f()`, "ReferenceError"},
+		{`function f() { let c = 2; let g = () => c; return g() } f()`, "2"},
+		{`function f() { let r; for (let i = 0; i < 2; i++) { if (r) return r(); const k = i; r = () => k } } f()`, "0"},
+		{`function f() { switch (1) { case 0: let c = 1; case 1: try { return (() => c)() } catch (e) { return e.name } } } f()`, "ReferenceError"},
+		{`function f() { const g = () => () => c; const c = 5; return g()() } f()`, "5"},
+		{`function f() { const g = () => () => c; try { g()() } catch (e) { return e.name } const c = 5 } f()`, "ReferenceError"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

@@ -95,7 +95,7 @@ func (e *Elements) get(i uint32) (value.Value, Flags, bool) {
 
 // GetIndex is o's own element i (an *Accessor's value for an accessor).
 func (o *Object) GetIndex(i uint32) (value.Value, bool) {
-	if o.class == nil {
+	if o.flags&classed == 0 {
 		v, _, ok := o.elems.get(i)
 		return v, ok
 	}
@@ -108,7 +108,7 @@ func (o *Object) GetIndex(i uint32) (value.Value, bool) {
 // object), for the caller to use Set.
 func (o *Object) SetIndex(i uint32, v value.Value) bool {
 	e := o.elems
-	if o.class != nil || e == nil && o.shape.nonExt {
+	if o.flags&classed != 0 || e == nil && o.shape.nonExt {
 		return false
 	}
 	if e != nil && e.kind < Sparse && i < e.Len() && (e.kind != Holey || !e.vals[i].IsHole()) {

@@ -1063,6 +1063,9 @@ func (rt *Runtime) setupMath() {
 	}
 	one := func(name string, fn func(float64) float64) {
 		rt.method(m, name, 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+			if len(args) > 0 && args[0].IsNumber() {
+				return value.Number(fn(args[0].Float64())), nil
+			}
 			x, th := rt.toFloat(arg(args, 0))
 			if th != nil {
 				return value.Undefined, th

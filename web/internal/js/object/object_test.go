@@ -640,3 +640,31 @@ func TestInitWithShape(t *testing.T) {
 		t.Error("shapes differ")
 	}
 }
+
+// TestOwnHit checks the cache's inlined own-property check never hands
+// out an accessor, and misses once the property is redefined as one.
+func TestOwnHit(t *testing.T) {
+	e := newEnv()
+	o := New(e.r, nil)
+	e.set(t, o, "a", value.Int(1))
+	e.set(t, o, "x", value.Int(2))
+	var ic IC
+	if _, ok := ic.OwnHit(o); ok {
+		t.Fatal("hit on an empty cache")
+	}
+	if v, ok := ic.Get(o, e.k("x")); !ok || v.AsInt() != 2 {
+		t.Fatalf("get: %v %v", v, ok)
+	}
+	if v, ok := ic.OwnHit(o); !ok || v.AsInt() != 2 {
+		t.Fatalf("own hit: %v %v", v, ok)
+	}
+	o.DefineOwnProperty(e.k("x"), Property{Getter: value.Undefined, Setter: value.Undefined, Flags: IsAccessor | Configurable})
+	if _, ok := ic.OwnHit(o); ok {
+		t.Fatal("own hit after x became an accessor")
+	}
+	var ic2 IC
+	ic2.Get(o, e.k("x"))
+	if _, ok := ic2.OwnHit(o); ok {
+		t.Fatal("own hit on an accessor")
+	}
+}

@@ -401,8 +401,14 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 		base += len(args)
 	}
 	regs := rt.stack[base:need:need]
-	n := copy(regs[:f.NParams], args)
-	clear(regs[n:])
+	// (loops, not copy and clear: few values, and no bulk write barriers)
+	n := min(len(args), f.NParams)
+	for i := 0; i < n; i++ {
+		regs[i] = args[i]
+	}
+	for i := n; i < len(regs); i++ {
+		regs[i] = value.Undefined
+	}
 	if !f.Strict && !f.Arrow && !isObject(this) {
 		this = rt.sloppyThis(this)
 	}
@@ -416,7 +422,15 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 			ctx.vals[f.CapThis] = this
 		}
 	}
-	rt.frames = append(rt.frames, frame{fn: fn, f: f, base: int32(base), this: this, ctx: ctx, nargs: nargs, ret: ret, flags: flags})
+	i := len(rt.frames)
+	if i == cap(rt.frames) {
+		rt.frames = append(rt.frames, frame{})
+	} else {
+		rt.frames = rt.frames[:i+1]
+	}
+	fr := &rt.frames[i]
+	fr.fn, fr.f, fr.this, fr.ctx = fn, f, this, ctx
+	fr.pc, fr.base, fr.nargs, fr.ret, fr.depth, fr.flags = 0, int32(base), nargs, ret, 0, flags
 	return nil
 }
 

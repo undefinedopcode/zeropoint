@@ -78,6 +78,8 @@ type funcInfo struct {
 	usesArgs bool     // it has an arguments object (mapped to its parameters if it's sloppy)
 	this     *binding // its this, when an arrow function in it uses it
 	eval     bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
+	start    file.Idx // where it starts: it's made when that's reached
+	hoisted  bool     // a function declaration: made when its scope is entered
 }
 
 func (s *scope) lookupLocal(name string) *binding { return s.vars[name] }
@@ -318,6 +320,7 @@ func (a *analyzer) lexical(s *scope, list []ast.Statement) bool {
 func (a *analyzer) function(node ast.Node, name *ast.Identifier, params *ast.ParameterList, body []ast.Statement, parent *scope, arrow, method, ownName bool) *funcInfo {
 	fi := a.newFunc(node, parent)
 	fi.arrow, fi.method = arrow, method
+	fi.start, fi.hoisted = node.Idx0(), !arrow && !ownName
 	if directiveStrict(body) {
 		fi.strict = true
 	}
@@ -432,7 +435,7 @@ func (a *analyzer) ref(s *scope, name string, at file.Idx) {
 				b.captured = true
 				t.hasCtx = true
 			}
-			if b.kind.lexical() && (t.fn != s.fn || at < b.declEnd || t.kind == skSwitch) {
+			if b.kind.lexical() && (at < b.declEnd || t.kind == skSwitch || t.fn != s.fn && madeEarly(s.fn, t.fn, b)) {
 				b.tdz = true
 			}
 			return
@@ -895,4 +898,16 @@ func mapArgs(fs *scope) {
 			fs.hasCtx = true
 		}
 	}
+}
+
+// madeEarly reports whether fi (a function inside outer) may run before
+// b, outer's, is initialized: whether the function in outer that holds
+// it is made before b's declaration ends, or when its scope is entered.
+// (One made after can't run earlier: control has passed the
+// declaration, and a scope entered again is a new one.)
+func madeEarly(fi, outer *funcInfo, b *binding) bool {
+	for fi.parent != outer {
+		fi = fi.parent
+	}
+	return fi.hoisted || fi.eval || fi.start < b.declEnd
 }

@@ -122,11 +122,12 @@ func (r *Realm) rootFor(p *Object) *Shape {
 	if p == nil {
 		return r.nullRoot
 	}
-	if p.childRoot == nil {
-		p.childRoot = &Shape{realm: r, proto: p}
-		p.flags |= isProto
+	if p.ext != nil && p.ext.childRoot != nil {
+		return p.ext.childRoot
 	}
-	return p.childRoot
+	p.extra().childRoot = &Shape{realm: r, proto: p}
+	p.flags |= isProto
+	return p.ext.childRoot
 }
 
 // arrayRootFor is the root shape of arrays whose prototype is p (arrays
@@ -136,11 +137,12 @@ func (r *Realm) arrayRootFor(p *Object) *Shape {
 	if p == nil {
 		return r.nullArrayRoot
 	}
-	if p.childArrayRoot == nil {
-		p.childArrayRoot = &Shape{realm: r, proto: p, array: true}
-		p.flags |= isProto
+	if p.ext != nil && p.ext.childArrayRoot != nil {
+		return p.ext.childArrayRoot
 	}
-	return p.childArrayRoot
+	p.extra().childArrayRoot = &Shape{realm: r, proto: p, array: true}
+	p.flags |= isProto
+	return p.ext.childArrayRoot
 }
 
 func (r *Realm) rootOf(p *Object, array bool) *Shape {

@@ -32,9 +32,17 @@ func (o *Object) InitWithShape(s *Shape, vals []value.Value) {
 	if int(s.n) != len(vals) || s.dict != nil || s.array {
 		panic("object: InitWithShape with the wrong values")
 	}
-	*o = Object{Header: value.Header{Kind: value.KindObject}, shape: s}
-	n := copy(o.inline[:], vals)
-	if n < len(vals) {
-		o.slots = append([]value.Value(nil), vals[n:]...)
+	// (field by field and a loop: no bulk copy with its write barriers)
+	o.Header = value.Header{Kind: value.KindObject}
+	o.flags, o.shape, o.ext, o.slots, o.elems = 0, s, nil, nil, nil
+	for i := range o.inline {
+		if i < len(vals) {
+			o.inline[i] = vals[i]
+		} else {
+			o.inline[i] = value.Undefined
+		}
+	}
+	if len(vals) > len(o.inline) {
+		o.slots = append([]value.Value(nil), vals[len(o.inline):]...)
 	}
 }

@@ -18,6 +18,10 @@ type IC struct {
 	e    [4]icEntry
 	n    uint8
 	next uint8 // the entry to replace when full
+	// own and ownSlot repeat the latest entry for a get of an own
+	// property (own nil: none), for Get's inlined check.
+	own     *Shape
+	ownSlot int32
 }
 
 type icEntry struct {
@@ -26,10 +30,21 @@ type icEntry struct {
 	slot   int32
 	epoch  uint32
 	added  *Shape // for a set that adds the property: the shape after
+	data   bool   // a get's own data property: OwnHit's
 }
 
 // Get is o.key, through the cache: the value, or an accessor's
 // *Accessor (see AccessorOf) for the caller to call.
+// OwnHit is o's property from the cache's latest own data property
+// entry, if o's shape is that entry's: an inlinable first check before
+// Get (a hit is never an accessor).
+func (c *IC) OwnHit(o *Object) (value.Value, bool) {
+	if c.own == o.shape { // (never nil)
+		return o.slot(c.ownSlot), true
+	}
+	return value.Undefined, false
+}
+
 func (c *IC) Get(o *Object, key atom.Atom) (value.Value, bool) {
 	s := o.shape
 	for i := uint8(0); i < c.n; i++ {
@@ -51,7 +66,7 @@ func (c *IC) Get(o *Object, key atom.Atom) (value.Value, bool) {
 }
 
 func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
-	if o.shape.array && key == o.shape.realm.Length && o.class == nil {
+	if o.shape.array && key == o.shape.realm.Length && o.flags&classed == 0 {
 		c.put(icEntry{shape: o.shape, slot: -1})
 		return value.Number(float64(o.elems.length)), true
 	}
@@ -59,7 +74,7 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		return o.Get(key)
 	}
 	for h := o; h != nil; h = h.shape.proto {
-		if h.class != nil {
+		if h.flags&classed != 0 {
 			return o.Get(key)
 		}
 		if _, ok := h.isIndex(key); ok {
@@ -72,6 +87,8 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		e := icEntry{shape: o.shape, slot: p.slot, epoch: o.shape.realm.epoch}
 		if h != o {
 			e.holder = h
+		} else {
+			e.data = p.flags&IsAccessor == 0
 		}
 		c.put(e)
 		return h.slot(p.slot), true
@@ -115,7 +132,7 @@ func (c *IC) setMiss(o *Object, key atom.Atom, v value.Value) (SetResult, *Acces
 	}
 	// Adding: cacheable only when no prototype has the key or a hook.
 	for h := before.proto; h != nil; h = h.shape.proto {
-		if h.class != nil {
+		if h.flags&classed != 0 {
 			return o.Set(key, v)
 		}
 		if _, ok := h.shape.lookup(key); ok {
@@ -134,7 +151,7 @@ func (c *IC) setMiss(o *Object, key atom.Atom, v value.Value) (SetResult, *Acces
 }
 
 func cacheable(o *Object, key atom.Atom) bool {
-	if o.class != nil || o.shape.dict != nil || o.shape.array && key == o.shape.realm.Length {
+	if o.flags&classed != 0 || o.shape.dict != nil || o.shape.array && key == o.shape.realm.Length {
 		return false
 	}
 	_, idx := o.isIndex(key)
@@ -142,6 +159,11 @@ func cacheable(o *Object, key atom.Atom) bool {
 }
 
 func (c *IC) put(e icEntry) {
+	if e.data {
+		c.own, c.ownSlot = e.shape, e.slot
+	} else if c.n == uint8(len(c.e)) && c.e[c.next].shape == c.own {
+		c.own = nil // (its entry is being replaced)
+	}
 	if c.n < uint8(len(c.e)) {
 		c.e[c.n] = e
 		c.n++

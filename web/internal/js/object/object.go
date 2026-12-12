@@ -13,14 +13,26 @@ type Object struct {
 	value.Header
 	flags  objFlags
 	shape  *Shape
-	class  *Class
 	inline [4]value.Value // the first slots, in the object itself
 	slots  []value.Value  // slots past the inline ones
 	elems  *Elements      // indexed properties (nil: none yet)
-	host   any            // the embedder's value (a DOM node, ...)
+	ext    *objExt        // what few objects have (nil: none of it)
+}
 
+// objExt is the part of an Object most don't need.
+type objExt struct {
+	class          *Class
+	host           any    // the embedder's value (a DOM node, ...)
 	childRoot      *Shape // the root shape of objects with this prototype
 	childArrayRoot *Shape // and of arrays
+}
+
+// extra is o's objExt, made if it has none.
+func (o *Object) extra() *objExt {
+	if o.ext == nil {
+		o.ext = &objExt{}
+	}
+	return o.ext
 }
 
 type objFlags uint8
@@ -28,6 +40,7 @@ type objFlags uint8
 const (
 	isProto  objFlags = 1 << iota // some shape's prototype: changes bump the epoch
 	callable                      // the runtime's function object, embedding this one
+	classed                       // ext.class is set
 )
 
 // Accessor is a getter/setter pair, held in an accessor property's slot.
@@ -77,12 +90,19 @@ func (o *Object) SetCallable() { o.flags |= callable }
 func (o *Object) IsCallable() bool { return o.flags&callable != 0 }
 
 // SetClass gives o class hooks (nil: none).
-func (o *Object) SetClass(c *Class) { o.class = c }
+func (o *Object) SetClass(c *Class) {
+	o.extra().class = c
+	if c != nil {
+		o.flags |= classed
+	} else {
+		o.flags &^= classed
+	}
+}
 
 // NewWithClass makes an object whose class hooks make it exotic.
 func NewWithClass(r *Realm, proto *Object, c *Class) *Object {
 	o := New(r, proto)
-	o.class = c
+	o.SetClass(c)
 	return o
 }
 
@@ -104,16 +124,26 @@ func (o *Object) Realm() *Realm { return o.shape.realm }
 func (o *Object) Shape() *Shape { return o.shape }
 
 // Class is o's class (nil: ordinary).
-func (o *Object) Class() *Class { return o.class }
+func (o *Object) Class() *Class {
+	if o.flags&classed == 0 {
+		return nil
+	}
+	return o.ext.class
+}
 
 // Proto is o's prototype.
 func (o *Object) Proto() *Object { return o.shape.proto }
 
 // Host is the embedder's value set with SetHost.
-func (o *Object) Host() any { return o.host }
+func (o *Object) Host() any {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.host
+}
 
 // SetHost attaches an embedder's value to o.
-func (o *Object) SetHost(v any) { o.host = v }
+func (o *Object) SetHost(v any) { o.extra().host = v }
 
 // Extensible reports whether properties can be added to o.
 func (o *Object) Extensible() bool { return !o.shape.nonExt }
@@ -164,8 +194,8 @@ func (o *Object) isIndex(key atom.Atom) (uint32, bool) {
 
 // GetOwnProperty is o's own property key.
 func (o *Object) GetOwnProperty(key atom.Atom) (Property, bool) {
-	if o.class != nil && o.class.GetOwnProperty != nil {
-		return o.class.GetOwnProperty(o, key)
+	if o.flags&classed != 0 && o.ext.class.GetOwnProperty != nil {
+		return o.ext.class.GetOwnProperty(o, key)
 	}
 	return o.OrdinaryGetOwnProperty(key)
 }
@@ -199,8 +229,8 @@ func toProperty(v value.Value, f Flags) Property {
 
 // getOwn is o's own property key's value, or its *Accessor's value.
 func (o *Object) getOwn(key atom.Atom) (value.Value, bool) {
-	if o.class != nil && o.class.GetOwnProperty != nil {
-		p, ok := o.class.GetOwnProperty(o, key)
+	if o.flags&classed != 0 && o.ext.class.GetOwnProperty != nil {
+		p, ok := o.ext.class.GetOwnProperty(o, key)
 		if !ok {
 			return value.Undefined, false
 		}
@@ -247,7 +277,7 @@ const (
 // Set is o.key = v by the ordinary [[Set]], with o as the receiver.
 // When an accessor is found it returns SetCallSetter and the accessor.
 func (o *Object) Set(key atom.Atom, v value.Value) (SetResult, *Accessor) {
-	if o.shape.array && key == o.shape.realm.Length && o.class == nil {
+	if o.shape.array && key == o.shape.realm.Length && o.flags&classed == 0 {
 		if !o.setLengthValue(v) {
 			return SetFailed, nil
 		}
@@ -256,7 +286,7 @@ func (o *Object) Set(key atom.Atom, v value.Value) (SetResult, *Accessor) {
 	if i, ok := o.isIndex(key); ok {
 		return o.setIndexKey(i, v)
 	}
-	if o.class == nil && o.shape.dict == nil {
+	if o.flags&classed == 0 && o.shape.dict == nil {
 		if p, ok := o.shape.lookup(key); ok {
 			return o.setFound(p, v)
 		}
@@ -304,7 +334,7 @@ func (o *Object) setSlow(key atom.Atom, v value.Value) (SetResult, *Accessor) {
 }
 
 func (o *Object) setIndexKey(i uint32, v value.Value) (SetResult, *Accessor) {
-	if o.class == nil {
+	if o.flags&classed == 0 {
 		if _, f, ok := o.elems.get(i); ok {
 			if f&IsAccessor != 0 {
 				v, _, _ := o.elems.get(i)
@@ -326,8 +356,8 @@ func (o *Object) setIndexKey(i uint32, v value.Value) (SetResult, *Accessor) {
 // ValidateAndApplyPropertyDescriptor); it fails only when adding to a
 // non-extensible object, or for a class hook's reasons.
 func (o *Object) DefineOwnProperty(key atom.Atom, p Property) bool {
-	if o.class != nil && o.class.DefineOwnProperty != nil {
-		return o.class.DefineOwnProperty(o, key, p)
+	if o.flags&classed != 0 && o.ext.class.DefineOwnProperty != nil {
+		return o.ext.class.DefineOwnProperty(o, key, p)
 	}
 	return o.OrdinaryDefineOwnProperty(key, p)
 }
@@ -380,8 +410,8 @@ func (o *Object) OrdinaryDefineOwnProperty(key atom.Atom, p Property) bool {
 // Delete removes o's own property key, failing when it isn't
 // configurable.
 func (o *Object) Delete(key atom.Atom) bool {
-	if o.class != nil && o.class.Delete != nil {
-		return o.class.Delete(o, key)
+	if o.flags&classed != 0 && o.ext.class.Delete != nil {
+		return o.ext.class.Delete(o, key)
 	}
 	return o.OrdinaryDelete(key)
 }
@@ -460,8 +490,8 @@ func (o *Object) PreventExtensions() {
 // OwnKeys is o's own keys in the spec's order: array indexes ascending,
 // then strings and then symbols, each in the order they were added.
 func (o *Object) OwnKeys() []atom.Atom {
-	if o.class != nil && o.class.OwnKeys != nil {
-		return o.class.OwnKeys(o)
+	if o.flags&classed != 0 && o.ext.class.OwnKeys != nil {
+		return o.ext.class.OwnKeys(o)
 	}
 	return o.OrdinaryOwnKeys()
 }
