@@ -48,7 +48,11 @@ func (rt *Runtime) defineField(ov, key, v value.Value) *Throw {
 	if th != nil {
 		return th
 	}
-	if !createDataProperty(object.Of(ov), k, v) {
+	ok, th := rt.defineOwn(object.Of(ov), k, dataDescriptor(v)) // (this may be a Proxy)
+	if th != nil {
+		return th
+	}
+	if !ok {
 		return rt.typeError("Cannot redefine property: %s", rt.keyString(k))
 	}
 	return nil

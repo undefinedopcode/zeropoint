@@ -389,7 +389,7 @@ func (a *analyzer) hoistVarsIn(fs *scope, st ast.Statement, top bool, outer map[
 			}
 		}
 	case *ast.FunctionDeclaration:
-		if !top && !fs.fn.strict {
+		if !top && !fs.fn.strict && !st.Function.Async && !st.Function.Generator {
 			// (Annex B: a block's function is also a var of its function,
 			// if that doesn't clash with a lexical declaration.)
 			name := st.Function.Name.Name.String()

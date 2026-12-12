@@ -90,7 +90,14 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpThrowConst:
 		return none, -1, rt.typeError("Assignment to constant variable.")
 	case compiler.OpThrowRef:
-		return none, -1, rt.referenceError("Invalid left-hand side in assignment")
+		switch n := rt.Atoms.Name(f.Names[a]).String(); n {
+		case "assignment target":
+			return none, -1, rt.referenceError("Invalid left-hand side in assignment")
+		case "super":
+			return none, -1, rt.referenceError("Unsupported reference to 'super'")
+		default:
+			return none, -1, rt.referenceError("%s is not defined", n)
+		}
 	case compiler.OpDefine:
 		o := object.Of(ld(ops[0]))
 		v := ld(uint32(a))

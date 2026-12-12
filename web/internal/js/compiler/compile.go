@@ -1794,6 +1794,14 @@ func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32, static 
 			}
 			return
 		}
+		if _, _, ok := c.superRef(e.Operand); ok {
+			// (evaluated, unconverted, then always a ReferenceError)
+			c.emitOp(OpThrowRef, c.name("super"))
+			if d := need(); d >= 0 {
+				c.emitOp(OpMov, d, c.konst(value.Bool(true)))
+			}
+			return
+		}
 		switch o := e.Operand.(type) {
 		case *ast.DotExpression:
 			obj := c.operand(o.Left)
@@ -3274,6 +3282,16 @@ func (c *fc) bindings(list []*ast.Binding, lexical bool) {
 			c.store(name, t, true)
 			c.top--
 			continue
+		}
+		if !lexical {
+			if w := c.dynLookup(name, -1); w >= 0 {
+				// (ResolveBinding comes before the initializer)
+				t := int32(c.temp())
+				c.namedExpr(init, t, name)
+				c.storeVia(name, w, t)
+				c.top -= 2
+				continue
+			}
 		}
 		t := int32(c.temp())
 		c.namedExpr(init, t, name)
