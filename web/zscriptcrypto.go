@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // Web Crypto's SubtleCrypto, done in Go: zscript_prelude.js wraps

@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // Profiles, for working out why a page is slow: with

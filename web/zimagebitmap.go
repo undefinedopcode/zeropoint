@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // ImageBitmap and createImageBitmap: an image's pixels, decoded and

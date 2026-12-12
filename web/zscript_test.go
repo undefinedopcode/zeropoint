@@ -75,11 +75,11 @@ func onePage(src string) *site {
 // eval runs JS in the page and gives its result as a string.
 func eval(t *testing.T, z *Zero, src string) string {
 	t.Helper()
-	v, err := z.js.vm.RunString(src)
+	v, err := z.js.evalString(src)
 	if err != nil {
 		t.Fatalf("%s: %v", src, err)
 	}
-	return v.String()
+	return v
 }
 
 func TestScriptDOM(t *testing.T) {

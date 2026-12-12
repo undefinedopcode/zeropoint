@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // CanvasRenderingContext2D's members, and CanvasGradient, CanvasPattern,

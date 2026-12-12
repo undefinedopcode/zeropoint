@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // What text controls and inputs have beyond their value: selection

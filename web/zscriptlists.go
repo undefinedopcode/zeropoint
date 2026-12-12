@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // NodeList and HTMLCollection (and the form and select collections that

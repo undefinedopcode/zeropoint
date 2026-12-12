@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // <canvas> and its 2D context (docs/canvas-design.md, phases 0 and 1):

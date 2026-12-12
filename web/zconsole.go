@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // The console as devtools show it: each tab's lines (its frames' too)

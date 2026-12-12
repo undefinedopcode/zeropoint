@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 import (
@@ -970,4 +972,14 @@ func (e *scriptEnv) timersSoon(d time.Duration) bool {
 		}
 	}
 	return false
+}
+
+// evalString runs src in the page's runtime and gives its result as a
+// string (tests').
+func (e *scriptEnv) evalString(src string) (string, error) {
+	v, err := e.vm.RunString(src)
+	if err != nil {
+		return "", err
+	}
+	return v.String(), nil
 }

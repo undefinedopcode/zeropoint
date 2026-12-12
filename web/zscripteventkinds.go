@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // The event interfaces: each kind's fields, as accessors on its

@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 import (

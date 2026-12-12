@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // MessagePorts and BroadcastChannels across runtimes (each window has

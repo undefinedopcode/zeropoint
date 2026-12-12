@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // Named access, the DOM's oldest shortcuts:

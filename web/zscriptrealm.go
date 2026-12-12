@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // Same-origin windows' objects, across runtimes. Each window has its own

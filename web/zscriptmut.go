@@ -1,3 +1,5 @@
+//go:build !jsnew
+
 package web
 
 // MutationObserver, as the DOM spec has it: registrations on nodes (kept
