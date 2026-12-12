@@ -101,6 +101,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 
 // fc compiles one function.
 type fc struct {
+	saved      map[int]int32 // parameters' arguments, kept while they're in their TDZ
 	a          *analyzer
 	fi         *funcInfo
 	s          *scope
@@ -300,7 +301,7 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Source: src}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
 		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
-	f.UsesArgs = fi.usesArgs
+	f.UsesArgs = fi.usesArgs || fi.rest
 	// Registers: the parameters, then the function's other variables
 	// and its blocks' that aren't captured. Captured ones get a slot in
 	// their scope's context (a captured parameter has both).
@@ -339,7 +340,7 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 		fi.scope.env = fi.scope.ncap // (eval's var object, made when it's first needed)
 		fi.scope.ncap++
 	}
-	if fi.usesArgs && !fi.strict {
+	if fi.usesArgs && !fi.strict && fi.simple {
 		f.ArgMap = make([]int32, f.NParams)
 		for i := range f.ArgMap {
 			f.ArgMap[i] = -1
@@ -399,10 +400,35 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 	}
 	f.Name = atom.New(nameHint)
 	f.Length = len(params.List)
+	for i, p := range params.List {
+		if p.Initializer != nil {
+			f.Length = i
+			break
+		}
+	}
 	n.prologue(node)
+	if !fi.simple {
+		n.params(params)
+	}
 	if exprBody != nil {
 		n.emitOp(OpRet, n.operand(exprBody))
 	} else {
+		if bs := fi.body; bs != nil {
+			// (the body's scope: its vars named as parameters start with
+			// their values)
+			var shared []*binding
+			var vals []int32
+			for _, b := range bs.order {
+				if b.kind == vkVar && fi.scope.vars[b.name] != nil {
+					shared = append(shared, b)
+					vals = append(vals, n.load(b.name, -1, 0))
+				}
+			}
+			n.enterScope(bs)
+			for i, b := range shared {
+				n.storeBinding(b, bs, vals[i], true)
+			}
+		}
 		n.body(body)
 		n.ret(n.konst(value.Undefined))
 	}
@@ -425,7 +451,107 @@ func (c *fc) prologue(node ast.Node) {
 		c.storeBinding(b, c.fi.scope, t, true)
 		c.top--
 	}
+	// (parameters in their TDZ: their arguments kept, for params)
+	for _, b := range c.fi.scope.order {
+		if b.kind == vkParam && b.tdz {
+			if c.saved == nil {
+				c.saved = map[int]int32{}
+			}
+			t := int32(c.temp())
+			c.emitOp(OpMov, t, int32(b.param))
+			c.saved[b.param] = t
+		}
+	}
 	c.initTDZ(c.fi.scope)
+}
+
+// isAnonFn reports whether e is an anonymous function or class
+// definition (named by what it's assigned to).
+func isAnonFn(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.FunctionLiteral:
+		return e.Name == nil
+	case *ast.ArrowFunctionLiteral:
+		return true
+	case *ast.ClassLiteral:
+		return e.Name == nil
+	}
+	return false
+}
+
+func hasSpread(list []ast.Expression) bool {
+	for _, x := range list {
+		if _, ok := x.(*ast.SpreadElement); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// arrayOf makes an array of list's values (spread ones' elements, holes
+// for nil) in dst: the values before the first spread at once.
+func (c *fc) arrayOf(list []ast.Expression, dst int32) {
+	save := c.top
+	defer func() { c.top = save }()
+	n := 0
+	for n < len(list) {
+		if _, ok := list[n].(*ast.SpreadElement); ok {
+			break
+		}
+		n++
+	}
+	base := int32(c.top)
+	for _, x := range list[:n] {
+		t := int32(c.temp())
+		if x == nil {
+			c.emitOp(OpMov, t, c.konst(value.Hole))
+		} else {
+			c.expr(x, t)
+		}
+	}
+	c.emitOp(OpArrLit, dst, base, int32(n))
+	c.top = int(base)
+	for _, x := range list[n:] {
+		switch x := x.(type) {
+		case nil:
+			c.emitOp(OpArrAppend, dst, c.konst(value.Undefined), 1)
+		case *ast.SpreadElement:
+			c.emitOp(OpArrAppend, dst, c.operand(x.Expression), 2)
+		default:
+			c.emitOp(OpArrAppend, dst, c.operand(x), 0)
+		}
+		c.top = int(base)
+	}
+}
+
+// params sets a function's parameters that aren't simple names, in
+// order: defaults, patterns, the rest. (Each one's register holds its
+// argument.)
+func (c *fc) params(params *ast.ParameterList) {
+	for i, p := range params.List {
+		src, saved := c.saved[i]
+		if !saved {
+			src = int32(i)
+		}
+		if _, ok := p.Target.(*ast.Identifier); ok && p.Initializer == nil && !saved {
+			continue
+		}
+		t := int32(c.temp())
+		c.emitOp(OpMov, t, src)
+		c.withDefault(t, p.Initializer, p.Target)
+		if id, ok := p.Target.(*ast.Identifier); ok {
+			c.store(id.Name.String(), t, true)
+		} else {
+			c.bindTarget(p.Target, t, false)
+		}
+		c.top--
+	}
+	if params.Rest != nil {
+		t := int32(c.temp())
+		c.emitOp(OpRestArgs, t, int32(len(params.List)))
+		c.bindTarget(params.Rest, t, false)
+		c.top--
+	}
 }
 
 // body compiles a function's (or script's) statements, after its
@@ -964,11 +1090,22 @@ func assigns(e ast.Node, name string) bool {
 				case *ast.PropertyKeyed:
 					walk(p.Key)
 					walk(p.Value)
+				case *ast.SpreadElement:
+					walk(p.Expression)
 				}
 			}
 		case *ast.TemplateLiteral:
 			for _, x := range n.Expressions {
 				walk(x)
+			}
+		case *ast.SpreadElement:
+			walk(n.Expression)
+		case *ast.ArrayPattern, *ast.ObjectPattern:
+			for _, id := range boundNames(n.(ast.Expression)) {
+				if id.Name.String() == name {
+					found = true
+					return
+				}
 			}
 		}
 	}
@@ -1207,6 +1344,12 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 	case *ast.ObjectLiteral:
 		c.objectLit(e, need())
 	case *ast.ArrayLiteral:
+		if hasSpread(e.Value) {
+			t := int32(c.temp())
+			c.arrayOf(e.Value, t)
+			c.emitOp(OpMov, need(), t)
+			return
+		}
 		base := int32(c.top)
 		for _, x := range e.Value {
 			t := int32(c.temp())
@@ -1387,7 +1530,7 @@ func (c *fc) objectLit(e *ast.ObjectLiteral, dst int32) {
 					break
 				}
 				v := int32(c.temp())
-				c.namedExpr(p.Value, v, name)
+				c.namedExpr(p.Value, v, [...]string{"", "get ", "set "}[kind]+name)
 				if kind == 0 {
 					c.emitOp(OpDefine, v, dst, c.name(name))
 				} else {
@@ -1400,11 +1543,16 @@ func (c *fc) objectLit(e *ast.ObjectLiteral, dst int32) {
 			c.emitOp(OpToKey, k, k)
 			v := int32(c.temp())
 			c.expr(p.Value, v)
+			if kind != 0 || isAnonFn(p.Value) {
+				c.emitOp(OpSetName, v, k, kind)
+			}
 			if kind == 0 {
 				c.emitOp(OpDefineE, v, dst, k)
 			} else {
 				c.emitOp(OpAccessorE, v, dst, k, kind)
 			}
+		case *ast.SpreadElement:
+			c.emitOp(OpCopyData, dst, c.operand(p.Expression))
 		default:
 			unsupported(fmt.Sprintf("object literal %T", p))
 		}
@@ -1535,16 +1683,19 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	case *ast.SuperExpression:
 		// super(args): this made by the parent class's constructor
 		base := this + 1
-		for _, x := range args {
-			if _, ok := x.(*ast.SpreadElement); ok {
-				unsupported("spread arguments")
-			}
-			c.expr(x, int32(c.temp()))
-		}
 		if dst < 0 {
 			dst = fr
 		}
-		c.emitOp(OpSuperCall, dst, base, int32(len(args)))
+		if hasSpread(args) {
+			arr := int32(c.temp())
+			c.arrayOf(args, arr)
+			c.emitOp(OpSuperCallA, dst, arr)
+		} else {
+			for _, x := range args {
+				c.expr(x, int32(c.temp()))
+			}
+			c.emitOp(OpSuperCall, dst, base, int32(len(args)))
+		}
 		if tf := c.fi; tf.this != nil {
 			c.emitOp(OpSetCtx, dst, int32(tf.this.slot), int32(c.depthOf(c.s, tf.this)))
 		}
@@ -1602,10 +1753,21 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		}
 	}
 	base := this + 1
-	for _, x := range args {
-		if _, ok := x.(*ast.SpreadElement); ok {
-			unsupported("spread arguments")
+	if hasSpread(args) {
+		// callee(...array)
+		arr := int32(c.temp())
+		c.arrayOf(args, arr)
+		if dst < 0 {
+			dst = fr
 		}
+		n := int32(0)
+		if isNew {
+			n = 1
+		}
+		c.emitOp(OpCallArr, dst, fr, arr, n)
+		return
+	}
+	for _, x := range args {
 		c.expr(x, int32(c.temp()))
 	}
 	if dst < 0 {
@@ -1734,6 +1896,14 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		hint = id.Name.String()
 	}
 	switch l := e.Left.(type) {
+	case *ast.ArrayPattern, *ast.ObjectPattern:
+		// (the value is the right side's)
+		v := int32(c.temp())
+		c.expr(e.Right, v)
+		c.bindTarget(l, v, false)
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, v)
+		}
 	case *ast.Identifier:
 		name := l.Name.String()
 		var v int32
@@ -1849,7 +2019,7 @@ func (c *fc) stmt(st ast.Statement) {
 		// (made when its scope starts; in sloppy code a block's is
 		// also its function's var from here)
 		if b, _ := c.lookup(c.s, st.Function.Name.Name.String()); b != nil && b.kind == vkLet && !c.fi.strict {
-			if fb := c.fi.scope.vars[b.name]; fb != nil && fb != b && fb.kind == vkVar {
+			if fb := varScope(c.fi).vars[b.name]; fb != nil && fb != b && fb.kind == vkVar {
 				t := c.load(b.name, -1, 0)
 				c.storeBinding(fb, c.s, t, true)
 			} else if c.fi.script && fb == nil {
@@ -2187,11 +2357,11 @@ func (c *fc) forIn(st *ast.ForInStatement, labels []string) {
 	}
 	switch in := st.Into.(type) {
 	case *ast.ForIntoVar:
-		c.store(identName(in.Binding.Target), k, false)
+		c.bindTarget(in.Binding.Target, k, false)
 	case *ast.ForDeclaration:
-		c.store(identName(in.Target), k, true)
+		c.bindTarget(in.Target, k, true)
 	case *ast.ForIntoExpression:
-		c.assignTo(in.Expression, k)
+		c.bindTarget(in.Expression, k, false)
 	}
 	t := c.pushTarget(labels, true)
 	t.depth = depth
@@ -2240,11 +2410,11 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 	}
 	switch in := st.Into.(type) {
 	case *ast.ForIntoVar:
-		c.store(identName(in.Binding.Target), v, false)
+		c.bindTarget(in.Binding.Target, v, false)
 	case *ast.ForDeclaration:
-		c.store(identName(in.Target), v, true)
+		c.bindTarget(in.Target, v, true)
 	case *ast.ForIntoExpression:
-		c.assignTo(in.Expression, v)
+		c.bindTarget(in.Expression, v, false)
 	}
 	c.stmt(st.Body)
 	if hs != nil {
@@ -2311,6 +2481,8 @@ func (c *fc) assignTo(target ast.Expression, v int32) {
 		o := c.operand(l.Left, l.Member)
 		k := c.operand(l.Member)
 		c.emitOp(OpSetE, v, o, k)
+	case *ast.ArrayPattern, *ast.ObjectPattern:
+		c.bindTarget(l, v, false)
 	default:
 		unsupported("assignment target")
 	}
@@ -2406,7 +2578,7 @@ func (c *fc) try(st *ast.TryStatement) {
 		cs := c.a.scopes[cl]
 		if cs != nil {
 			c.enterScope(cs)
-			c.store(cl.Parameter.(*ast.Identifier).Name.String(), exc, true)
+			c.bindTarget(cl.Parameter, exc, true)
 		}
 		c.stmt(cl.Body)
 		if cs != nil {
@@ -2450,6 +2622,13 @@ func (c *fc) try(st *ast.TryStatement) {
 func (c *fc) bindings(list []*ast.Binding, lexical bool) {
 	for _, b := range list {
 		init := b.Initializer
+		if _, ok := b.Target.(*ast.Identifier); !ok {
+			t := int32(c.temp())
+			c.expr(init, t)
+			c.bindTarget(b.Target, t, lexical)
+			c.top--
+			continue
+		}
 		name := identName(b.Target)
 		if init == nil {
 			if !lexical {

@@ -78,6 +78,9 @@ type funcInfo struct {
 	method   bool
 	script   bool
 	usesArgs bool     // it has an arguments object (mapped to its parameters if it's sloppy)
+	simple   bool     // its parameters are only names (no defaults, patterns or rest)
+	rest     bool     // it has a rest parameter (its frames keep their arguments)
+	body     *scope   // (not simple) its body's declarations' scope, inside its parameters'
 	this     *binding // its this, when an arrow function in it uses it
 	eval     bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
 	start    file.Idx // where it starts: it's made when that's reached
@@ -185,6 +188,88 @@ func directiveStrict(list []ast.Statement) bool {
 	return false
 }
 
+// boundNames are the identifiers a binding target (a name or a
+// pattern) declares.
+func boundNames(t ast.Expression) []*ast.Identifier {
+	var out []*ast.Identifier
+	var walk func(e ast.Expression)
+	walk = func(e ast.Expression) {
+		switch e := e.(type) {
+		case *ast.Identifier:
+			out = append(out, e)
+		case *ast.AssignExpression:
+			walk(e.Left)
+		case *ast.ArrayPattern:
+			for _, x := range e.Elements {
+				walk(x)
+			}
+			walk(e.Rest)
+		case *ast.ObjectPattern:
+			for _, p := range e.Properties {
+				switch p := p.(type) {
+				case *ast.PropertyShort:
+					out = append(out, &p.Name)
+				case *ast.PropertyKeyed:
+					walk(p.Value)
+				}
+			}
+			walk(e.Rest)
+		}
+	}
+	walk(t)
+	return out
+}
+
+// How a pattern's names are bound: assigned (a var's too), or
+// declared (a let's or const's, initialized).
+const (
+	patAssign = iota
+	patLexical
+)
+
+// pattern analyzes a destructuring pattern's defaults and computed
+// keys, and its targets.
+func (a *analyzer) pattern(s *scope, e ast.Expression, mode int) {
+	switch e := e.(type) {
+	case nil:
+	case *ast.AssignExpression:
+		a.pattern(s, e.Left, mode)
+		a.expr(s, e.Right)
+	case *ast.ArrayPattern:
+		for _, x := range e.Elements {
+			a.pattern(s, x, mode)
+		}
+		a.pattern(s, e.Rest, mode)
+	case *ast.ObjectPattern:
+		for _, p := range e.Properties {
+			switch p := p.(type) {
+			case *ast.PropertyShort:
+				a.pattern(s, &p.Name, mode)
+				a.expr(s, p.Initializer)
+			case *ast.PropertyKeyed:
+				if p.Computed {
+					a.expr(s, p.Key)
+				}
+				a.pattern(s, p.Value, mode)
+			default:
+				unsupported(fmt.Sprintf("pattern %T", p))
+			}
+		}
+		a.pattern(s, e.Rest, mode)
+	case *ast.Identifier:
+		if mode == patLexical {
+			a.declTarget(s, e)
+		} else {
+			a.target(s, e)
+		}
+	default:
+		if mode == patLexical {
+			syntaxError(e.Idx0(), "Invalid destructuring assignment target")
+		}
+		a.target(s, e)
+	}
+}
+
 func identName(t ast.BindingTarget) string {
 	id, ok := t.(*ast.Identifier)
 	if !ok {
@@ -199,8 +284,10 @@ func (a *analyzer) hoistVars(fs *scope, st ast.Statement, top bool) {
 	switch st := st.(type) {
 	case *ast.VariableStatement:
 		for _, b := range st.List {
-			a.checkVarConflict(fs, b.Target)
-			fs.declare(identName(b.Target), vkVar, 0)
+			for _, id := range boundNames(b.Target) {
+				a.checkVarConflict(fs, id)
+				fs.declare(id.Name.String(), vkVar, 0)
+			}
 		}
 	case *ast.FunctionDeclaration:
 		if !top && !fs.fn.strict {
@@ -223,18 +310,24 @@ func (a *analyzer) hoistVars(fs *scope, st ast.Statement, top bool) {
 	case *ast.ForStatement:
 		if in, ok := st.Initializer.(*ast.ForLoopInitializerVarDeclList); ok {
 			for _, b := range in.List {
-				fs.declare(identName(b.Target), vkVar, 0)
+				for _, id := range boundNames(b.Target) {
+					fs.declare(id.Name.String(), vkVar, 0)
+				}
 			}
 		}
 		a.hoistVars(fs, st.Body, false)
 	case *ast.ForInStatement:
 		if in, ok := st.Into.(*ast.ForIntoVar); ok {
-			fs.declare(identName(in.Binding.Target), vkVar, 0)
+			for _, id := range boundNames(in.Binding.Target) {
+				fs.declare(id.Name.String(), vkVar, 0)
+			}
 		}
 		a.hoistVars(fs, st.Body, false)
 	case *ast.ForOfStatement:
 		if in, ok := st.Into.(*ast.ForIntoVar); ok {
-			fs.declare(identName(in.Binding.Target), vkVar, 0)
+			for _, id := range boundNames(in.Binding.Target) {
+				fs.declare(id.Name.String(), vkVar, 0)
+			}
 		}
 		a.hoistVars(fs, st.Body, false)
 	case *ast.WhileStatement:
@@ -289,12 +382,14 @@ func (a *analyzer) lexical(s *scope, list []ast.Statement) bool {
 				kind = vkConst
 			}
 			for _, b := range st.List {
-				name := identName(b.Target)
-				if s != nil {
-					if old := s.vars[name]; old != nil {
-						syntaxError(st.Idx, "Identifier '%s' has already been declared", name)
+				for _, id := range boundNames(b.Target) {
+					name := id.Name.String()
+					if s != nil {
+						if old := s.vars[name]; old != nil {
+							syntaxError(st.Idx, "Identifier '%s' has already been declared", name)
+						}
+						s.declare(name, kind, bindingEnd(b))
 					}
-					s.declare(name, kind, bindingEnd(b))
 				}
 			}
 		case *ast.ClassDeclaration:
@@ -337,32 +432,95 @@ func (a *analyzer) function(node ast.Node, name *ast.Identifier, params *ast.Par
 		fi.strict = true
 	}
 	s := fi.scope
-	if params.Rest != nil {
-		unsupported("rest parameters")
+	// Simple parameters are names. Others (defaults, patterns, a rest)
+	// are set by the function's code first: a pattern's parameter is a
+	// hidden name, its names vars; there's no mapped arguments object.
+	fi.simple, fi.rest = params.Rest == nil, params.Rest != nil
+	for _, p := range params.List {
+		if _, ok := p.Target.(*ast.Identifier); !ok || p.Initializer != nil {
+			fi.simple = false
+		}
 	}
+	if !fi.simple && directiveStrict(body) {
+		syntaxError(params.Opening, "Illegal 'use strict' directive in function with non-simple parameter list")
+	}
+	var names []*ast.Identifier
 	for i, p := range params.List {
-		if p.Initializer != nil {
-			unsupported("default parameters")
+		if id, ok := p.Target.(*ast.Identifier); ok {
+			pname := id.Name.String()
+			if b := s.vars[pname]; b != nil && (fi.strict || arrow || method || !fi.simple) {
+				syntaxError(p.Target.Idx0(), "Duplicate parameter name not allowed in this context")
+			}
+			b := s.declare(pname, vkParam, 0)
+			b.param = i // (a repeated name: the last one's)
+			names = append(names, id)
+			continue
 		}
-		pname := identName(p.Target)
-		if b := s.vars[pname]; b != nil && (fi.strict || arrow || method) {
-			syntaxError(p.Target.Idx0(), "Duplicate parameter name not allowed in this context")
+		b := s.declare(fmt.Sprintf("%%param%d", i), vkParam, 0)
+		b.param = i
+		for _, id := range boundNames(p.Target) {
+			if s.vars[id.Name.String()] != nil {
+				syntaxError(id.Idx, "Duplicate parameter name not allowed in this context")
+			}
+			s.declare(id.Name.String(), vkVar, 0)
+			names = append(names, id)
 		}
-		b := s.declare(pname, vkParam, 0)
-		b.param = i // (a repeated name: the last one's)
+	}
+	if params.Rest != nil {
+		for _, id := range boundNames(params.Rest) {
+			if s.vars[id.Name.String()] != nil {
+				syntaxError(id.Idx, "Duplicate parameter name not allowed in this context")
+			}
+			s.declare(id.Name.String(), vkVar, 0)
+			names = append(names, id)
+		}
 	}
 	if fi.strict {
-		for _, p := range params.List {
-			checkStrictName(p.Target.(*ast.Identifier))
+		for _, id := range names {
+			checkStrictName(id)
 		}
 		if name != nil {
 			checkStrictName(name)
 		}
 	}
-	for _, st := range body {
-		a.hoistVars(s, st, true)
+	// With parameter expressions, the body's declarations are in a scope
+	// of their own (closures in the defaults don't see them); a var
+	// named as a parameter starts with its value.
+	bs := s
+	if !fi.simple {
+		bs = newBlock(s, skFunc)
+		fi.body = bs
 	}
-	a.lexical(s, body)
+	for _, st := range body {
+		a.hoistVars(bs, st, true)
+	}
+	a.lexical(bs, body)
+	if bs != s {
+		for _, b := range bs.order {
+			if b.kind.lexical() && s.vars[b.name] != nil {
+				syntaxError(0, "Identifier '%s' has already been declared", b.name)
+			}
+		}
+	}
+	if !fi.simple {
+		// (a parameter is in its TDZ till it's set, in order)
+		for _, p := range params.List {
+			if id, ok := p.Target.(*ast.Identifier); ok {
+				end := p.Target.Idx1()
+				if p.Initializer != nil {
+					end = p.Initializer.Idx1()
+				}
+				s.vars[id.Name.String()].declEnd = end
+			}
+		}
+		for _, p := range params.List {
+			if _, ok := p.Target.(*ast.Identifier); !ok {
+				a.pattern(s, p.Target, patAssign)
+			}
+			a.expr(s, p.Initializer)
+		}
+		a.pattern(s, params.Rest, patAssign)
+	}
 	if ownName && name != nil {
 		// A named function expression's own name, unless something in
 		// it declares that name.
@@ -371,9 +529,17 @@ func (a *analyzer) function(node ast.Node, name *ast.Identifier, params *ast.Par
 		}
 	}
 	for _, st := range body {
-		a.stmt(s, st)
+		a.stmt(bs, st)
 	}
 	return fi
+}
+
+// varScope is the scope of fi's vars: its body's.
+func varScope(fi *funcInfo) *scope {
+	if fi.body != nil {
+		return fi.body
+	}
+	return fi.scope
 }
 
 func checkStrictName(id *ast.Identifier) {
@@ -511,7 +677,7 @@ func (a *analyzer) ref(s *scope, name string, at file.Idx) {
 				b.captured = true
 				t.hasCtx = true
 			}
-			if b.kind.lexical() && (at < b.declEnd || t.kind == skSwitch || t.fn != s.fn && madeEarly(s.fn, t.fn, b)) {
+			if (b.kind.lexical() || b.kind == vkParam && b.declEnd > 0) && (at < b.declEnd || t.kind == skSwitch || t.fn != s.fn && madeEarly(s.fn, t.fn, b)) {
 				b.tdz = true
 			}
 			return
@@ -525,7 +691,7 @@ func (a *analyzer) ref(s *scope, name string, at file.Idx) {
 func (a *analyzer) argsBinding(s *scope) *binding {
 	for t := s; t != nil; t = t.parent {
 		if b := t.vars["arguments"]; b != nil {
-			if b.kind == vkVar && t.kind == skFunc && !t.fn.arrow && !t.fn.eval && !t.fn.script {
+			if b.kind == vkVar && t == t.fn.scope && !t.fn.arrow && !t.fn.eval && !t.fn.script {
 				// (var arguments doesn't hide the arguments object: it's
 				// that binding, assignable)
 				b.kind = vkArgs
@@ -540,7 +706,7 @@ func (a *analyzer) argsBinding(s *scope) *binding {
 			}
 			return nil
 		}
-		if t.kind == skFunc && !t.fn.arrow && !t.fn.eval {
+		if t == t.fn.scope && !t.fn.arrow && !t.fn.eval {
 			if t.fn.script {
 				return nil
 			}
@@ -579,12 +745,15 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 	case *ast.BranchStatement:
 	case *ast.VariableStatement:
 		for _, b := range st.List {
+			checkInit(b, false)
 			// (a var can't share a name with a let, const or class of a
 			// block it's in)
-			name := identName(b.Target)
-			for t := s; t != nil && t.fn == s.fn && t.kind != skFunc; t = t.parent {
-				if v := t.vars[name]; v != nil && v.kind.lexical() && !v.catch {
-					syntaxError(b.Target.Idx0(), "Identifier '%s' has already been declared", name)
+			for _, id := range boundNames(b.Target) {
+				name := id.Name.String()
+				for t := s; t != nil && t.fn == s.fn && t.kind != skFunc; t = t.parent {
+					if v := t.vars[name]; v != nil && v.kind.lexical() && !v.catch {
+						syntaxError(id.Idx, "Identifier '%s' has already been declared", name)
+					}
 				}
 			}
 			a.target(s, b.Target)
@@ -592,6 +761,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		}
 	case *ast.LexicalDeclaration:
 		for _, b := range st.List {
+			checkInit(b, st.Token == token.CONST)
 			a.expr(s, b.Initializer)
 			a.declTarget(s, b.Target)
 		}
@@ -599,7 +769,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		a.funcLit(st.Function, s, false, false)
 		if !s.fn.strict && s.kind != skFunc {
 			a.ref(s, st.Function.Name.Name.String(), st.Function.Function)
-			a.ref(s.fn.scope, st.Function.Name.Name.String(), st.Function.Function)
+			a.ref(varScope(s.fn), st.Function.Name.Name.String(), st.Function.Function)
 		}
 	case *ast.ClassDeclaration:
 		a.class(s, st.Class)
@@ -635,15 +805,18 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 				kind = vkConst
 			}
 			for _, b := range in.LexicalDeclaration.List {
-				name := identName(b.Target)
-				if hs.vars[name] != nil {
-					syntaxError(b.Target.Idx0(), "Identifier '%s' has already been declared", name)
+				for _, id := range boundNames(b.Target) {
+					name := id.Name.String()
+					if hs.vars[name] != nil {
+						syntaxError(id.Idx, "Identifier '%s' has already been declared", name)
+					}
+					hs.declare(name, kind, bindingEnd(b))
 				}
-				hs.declare(name, kind, bindingEnd(b))
 			}
 			a.scopes[st] = hs
 			s = hs
 			for _, b := range in.LexicalDeclaration.List {
+				checkInit(b, in.LexicalDeclaration.Token == token.CONST)
 				a.expr(s, b.Initializer)
 				a.declTarget(s, b.Target)
 			}
@@ -691,24 +864,31 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 			cs := s
 			if c.Parameter != nil {
 				cs = newBlock(s, skBlock)
-				id, ok := c.Parameter.(*ast.Identifier)
-				if !ok {
-					unsupported("catch patterns")
+				_, simple := c.Parameter.(*ast.Identifier)
+				for _, id := range boundNames(c.Parameter) {
+					if s.fn.strict {
+						checkStrictName(id)
+					}
+					if cs.vars[id.Name.String()] != nil {
+						syntaxError(id.Idx, "Identifier '%s' has already been declared", id.Name)
+					}
+					// (a var in the block may share a simple parameter's name)
+					cs.declare(id.Name.String(), vkLet, 0).catch = simple
 				}
-				if s.fn.strict {
-					checkStrictName(id)
-				}
-				cs.declare(id.Name.String(), vkLet, 0).catch = true
 				a.scopes[c] = cs
+				if !simple {
+					a.declTarget(cs, c.Parameter)
+				}
 			}
 			// (a lexical declaration in the body can't share the
-			// parameter's name)
+			// parameter's names)
 			if c.Parameter != nil {
-				pname := c.Parameter.(*ast.Identifier).Name.String()
 				tmp := &scope{fn: s.fn}
 				a.lexical(tmp, c.Body.List)
-				if b := tmp.vars[pname]; b != nil {
-					syntaxError(c.Body.LeftBrace, "Identifier '%s' has already been declared", pname)
+				for _, id := range boundNames(c.Parameter) {
+					if b := tmp.vars[id.Name.String()]; b != nil {
+						syntaxError(c.Body.LeftBrace, "Identifier '%s' has already been declared", id.Name)
+					}
 				}
 			}
 			a.stmt(cs, c.Body)
@@ -747,11 +927,14 @@ func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Ex
 	case *ast.ForDeclaration:
 		// The source in a scope of its own, where the names are in their
 		// TDZ; then a scope each iteration.
-		if identName(in.Target) == "let" {
-			syntaxError(in.Target.Idx0(), "let is disallowed as a lexically bound name")
-		}
+		names := boundNames(in.Target)
 		ts := newBlock(s, skBlock)
-		ts.declare(identName(in.Target), vkLet, file.Idx(math.MaxInt32))
+		for _, id := range names {
+			if id.Name == "let" {
+				syntaxError(id.Idx, "let is disallowed as a lexically bound name")
+			}
+			ts.declare(id.Name.String(), vkLet, file.Idx(math.MaxInt32))
+		}
 		a.scopes[src] = ts
 		a.expr(ts, src)
 		hs := newBlock(s, skBlock)
@@ -759,16 +942,35 @@ func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Ex
 		if in.IsConst {
 			kind = vkConst
 		}
-		name := identName(in.Target)
-		hs.declare(name, kind, in.Target.Idx1())
+		for _, id := range names {
+			if hs.vars[id.Name.String()] != nil {
+				syntaxError(id.Idx, "Identifier '%s' has already been declared", id.Name)
+			}
+			hs.declare(id.Name.String(), kind, 0).declEnd = 0
+		}
 		a.scopes[node] = hs
-		hs.vars[name].declEnd = 0
 		s = hs
+		if _, ok := in.Target.(*ast.Identifier); !ok {
+			a.declTarget(s, in.Target)
+		}
 	case *ast.ForIntoExpression:
 		a.expr(s, src)
 		a.target(s, in.Expression)
 	}
 	a.stmt(s, body)
+}
+
+// checkInit checks that a const, or a pattern, has an initializer.
+func checkInit(b *ast.Binding, isConst bool) {
+	if b.Initializer != nil {
+		return
+	}
+	if isConst {
+		syntaxError(b.Target.Idx0(), "Missing initializer in const declaration")
+	}
+	if _, ok := b.Target.(*ast.Identifier); !ok {
+		syntaxError(b.Target.Idx0(), "Missing initializer in destructuring declaration")
+	}
 }
 
 // loopBody checks a loop's body: not a declaration, nor a labelled
@@ -809,7 +1011,8 @@ func bindingEnd(b *ast.Binding) file.Idx {
 func (a *analyzer) declTarget(s *scope, t ast.BindingTarget) {
 	id, ok := t.(*ast.Identifier)
 	if !ok {
-		unsupported("destructuring")
+		a.pattern(s, t, patLexical)
+		return
 	}
 	if s.fn.strict {
 		checkStrictName(id)
@@ -829,7 +1032,7 @@ func (a *analyzer) target(s *scope, e ast.Expression) {
 		}
 		a.ref(s, e.Name.String(), e.Idx)
 	case *ast.ObjectPattern, *ast.ArrayPattern:
-		unsupported("destructuring")
+		a.pattern(s, e, patAssign)
 	default:
 		a.expr(s, e)
 	}
@@ -925,17 +1128,18 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 					syntaxError(p.Name.Idx, "Invalid shorthand property initializer")
 				}
 				a.ref(s, p.Name.Name.String(), p.Name.Idx)
+			case *ast.SpreadElement:
+				a.expr(s, p.Expression)
 			default:
 				unsupported(fmt.Sprintf("object literal %T", p))
 			}
 		}
 	case *ast.ArrayLiteral:
 		for _, x := range e.Value {
-			if _, ok := x.(*ast.SpreadElement); ok {
-				unsupported("spread")
-			}
 			a.expr(s, x)
 		}
+	case *ast.SpreadElement:
+		a.expr(s, e.Expression)
 	case *ast.SequenceExpression:
 		a.exprs(s, e.Sequence)
 	case *ast.FunctionLiteral:
@@ -1029,7 +1233,7 @@ func octalEscape(lit string) bool {
 // mapArgs keeps a sloppy function's parameters in its context, for its
 // arguments object to be their aliases.
 func mapArgs(fs *scope) {
-	if fs.fn.strict {
+	if fs.fn.strict || !fs.fn.simple {
 		return
 	}
 	for _, b := range fs.order {

@@ -341,3 +341,59 @@ func TestClassEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestDestructuring(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var [a, b] = [1, 2]; a + b`, "3"},
+		{`let [a, , b = 5, ...r] = [1, 2, undefined, 4, 5]; a + "," + b + "," + r.join("|")`, "1,5,4|5"},
+		{`const {x, y: {z = 3} = {}, ...rest} = {x: 1, w: 2, q: 4}; x + "," + z + "," + JSON.stringify(rest)`, `1,3,{"w":2,"q":4}`},
+		{`var a = 1, b = 2; [a, b] = [b, a]; a + "," + b`, "2,1"},
+		{`var o = {}; ({p: o.x, q: o["y"]} = {p: 1, q: 2}); o.x + o.y`, "3"},
+		{`var r = ([a, b] = [7, 8]); Array.isArray(r) && a + b`, "15"},
+		{`var k = "dyn"; var {[k]: v} = {dyn: 9}; v`, "9"},
+		{`var {length} = "abc"; length`, "3"},
+		{`try { var {a} = null } catch (e) { e.name }`, "TypeError"},
+		{`try { var [a] = {} } catch (e) { e.name }`, "TypeError"},
+		{`var [f = function () {}] = []; f.name`, "f"},
+		{`var s = 0; for (const [k, v] of [[1, 2], [3, 4]]) s += k * v; s`, "14"},
+		{`var s = ""; for (const {a, b} of [{a: 1, b: 2}]) s += a + b; s`, "3"},
+		{`var s = ""; for (var [c] of ["xy", "z"]) s += c; s`, "xz"},
+		{`try { throw {m: "hi"} } catch ({m}) { m }`, "hi"},
+		{`var log = []; var it = {[Symbol.iterator]() { var i = 0; return {next() { return {value: i++, done: false} }, return() { log.push("ret"); return {} }} }};
+		  var [a, b] = it; a + b + log.join()`, "1ret"},
+		{`var log = []; var it = {[Symbol.iterator]() { var i = 0; return {next() { return {value: i++, done: i > 2} }, return() { log.push("ret"); return {} }} }};
+		  var [a, ...r] = it; a + r.join() + log.join()`, "01"},
+		{`var fs = []; for (let [i] of [[1], [2]]) fs.push(() => i); fs[0]() + fs[1]()`, "3"},
+		{`function f(a, b = a + 1, [c, d] = [b, 4], {e} = {e: 5}, ...r) { return [a, b, c, d, e, r.length].join() } f(1) + ";" + f(1, 2, [3], {e: 6}, 7, 8)`, "1,2,2,4,5,0;1,2,3,,6,2"},
+		{`function f(a, b = 1, c) {} function g(...r) {} f.length + "," + g.length`, "1,0"},
+		{`function f(a = 1) { arguments[0] = 9; return a } f(2)`, "2"},
+		{`function f(...[a, b]) { return a + b } f(3, 4)`, "7"},
+		{`var f = ({x}, [y]) => x + y; f({x: 1}, [2])`, "3"},
+		{`var f = (a = 2, ...r) => a + r.length; f() + f(1, 2, 3)`, "5"},
+		{`function f(a = b, b) { return a } try { f() } catch (e) { e.name }`, "ReferenceError"},
+		{`function f(a, b = a) { return b } f(3)`, "3"},
+		{`var o = {__proto__: {m() { return "P" }}, m() { return "O" + super.m() }}; o.m()`, "OP"},
+		{`var k = "z"; var o = {[k]: () => 1, get [k + 1]() { return 2 }}; o.z.name + "," + Object.getOwnPropertyDescriptor(o, "z1").get.name`, "z,get z1"},
+		{`var o = {a: 1, b: 2, [Symbol.unscopables]: {a: true}}; var a = "outer"; with (o) { a + b }`, "outer2"},
+		{`var o = {}; [o.a, o["b"]] = [1, 2]; o.a + o.b`, "3"},
+		{`try { eval("function f(a = 1) { 'use strict' }") } catch (e) { e.name }`, "SyntaxError"},
+		{`try { eval("function f(a, [a]) {}") } catch (e) { e.name }`, "SyntaxError"},
+		{`[...[1, 2], 3, ...new Set ? [] : []].join()`, "throw: ReferenceError: Set is not defined"},
+		{`[...[1, 2], 3, ..."ab"].join()`, "1,2,3,a,b"},
+		{`[0, ...[1], , 2].length`, "4"},
+		{`Math.max(...[1, 5, 3])`, "5"},
+		{`function f() { return arguments.length + ":" + [].join.call(arguments) } f(...[1, 2], 3, ...[])`, "3:1,2,3"},
+		{`var o = {m(...a) { return this.k + a.length }, k: 10}; o.m(...[1, 2])`, "12"},
+		{`function P(a, b) { this.s = a + b } new P(...[1, 2]).s`, "3"},
+		{`class A { constructor(a, b) { this.s = a * b } } class B extends A { constructor(...a) { super(...a) } } new B(3, 4).s`, "12"},
+		{`JSON.stringify({a: 1, ...{b: 2, a: 3}, ...null, c: 4})`, `{"a":3,"b":2,"c":4}`},
+		{`var x = [1]; x = [...x, 2]; x.join()`, "1,2"},
+		{`var {a: {b: [c]}} = {a: {b: [42]}}; c`, "42"},
+		{`let [x = 1, y = x] = []; x + y`, "2"},
+		{`try { let [x = y, y] = []; } catch (e) { e.name }`, "ReferenceError"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

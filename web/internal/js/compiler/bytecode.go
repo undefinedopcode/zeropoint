@@ -138,6 +138,14 @@ const (
 	OpThisD      // A = this in a derived class's constructor (ReferenceError before super())
 	OpSuperGet   // A = super.name B
 	OpSuperGetE  // A = super[B]
+	OpIterRest   // A = an array of the rest of the iterator in B (then it's done)
+	OpObjRest    // A = a copy of B's own enumerable properties but the D keys in C..C+D
+	OpRestArgs   // A = an array of the arguments from B on
+	OpArrAppend  // append B to array A (C: 0 the value, 1 a hole, 2 B's elements, spread)
+	OpCallArr    // A = B(...array C) with this in B+1 (D=1: new B(...C))
+	OpSuperCallA // A = this = super(...array B)
+	OpCopyData   // copy B's own enumerable properties to A (an object literal's ...B)
+	OpSetName    // name function A for key B (C: 1 a getter, 2 a setter)
 	OpDerivedRet // A = what a derived class's constructor returning B gives (its this for undefined); an error is thrown at the new
 	opCount
 )
@@ -167,6 +175,7 @@ var opLen = [opCount]uint8{
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
 	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2,
+	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -184,7 +193,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "derivedret",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "derivedret",
 }
 
 func (op Op) String() string {

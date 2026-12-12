@@ -89,7 +89,16 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return none, -1, rt.referenceError("Invalid left-hand side in assignment")
 	case compiler.OpDefine:
 		o := object.Of(ld(ops[0]))
-		o.DefineOwnProperty(f.Names[ops[1]], object.Property{Value: ld(uint32(a)), Flags: object.Default})
+		v := ld(uint32(a))
+		setHome(v, o)
+		o.DefineOwnProperty(f.Names[ops[1]], object.Property{Value: v, Flags: object.Default})
+		return none, -1, nil
+	case compiler.OpSetName:
+		key, th := rt.ToPropertyKey(ld(ops[0]))
+		if th != nil {
+			return none, -1, th
+		}
+		rt.setFnName(fnOfValue(ld(uint32(a))), key, ops[1])
 		return none, -1, nil
 	case compiler.OpDefineE:
 		o := object.Of(ld(ops[0]))
@@ -97,7 +106,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		if th != nil {
 			return none, -1, th
 		}
-		o.DefineOwnProperty(key, object.Property{Value: ld(uint32(a)), Flags: object.Default})
+		v := ld(uint32(a))
+		setHome(v, o)
+		o.DefineOwnProperty(key, object.Property{Value: v, Flags: object.Default})
 		return none, -1, nil
 	case compiler.OpAccessor, compiler.OpAccessorE:
 		o := object.Of(ld(ops[0]))
@@ -111,6 +122,7 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			}
 			key = k
 		}
+		setHome(ld(uint32(a)), o)
 		defineAccessorHalf(o, key, ld(uint32(a)), ops[2] == 1)
 		return none, -1, nil
 	case compiler.OpToKey:
@@ -158,7 +170,24 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		for d := uint32(0); d < ops[1]; d++ {
 			c = c.parent
 		}
-		if o := object.Of(c.vals[ops[2]]); o != nil && hasProperty(o, f.Names[ops[0]]) {
+		key := f.Names[ops[0]]
+		if o := object.Of(c.vals[ops[2]]); o != nil && hasProperty(o, key) {
+			if _, ok := o.Host().(varEnvTag); !ok {
+				// (a with's object: not names its Symbol.unscopables blocks)
+				u, th := rt.Get(o.Value(), rt.sym.unscopables.Atom())
+				if th != nil {
+					return none, -1, th
+				}
+				if isObject(u) {
+					b, th := rt.Get(u, key)
+					if th != nil {
+						return none, -1, th
+					}
+					if truthy(b) {
+						return value.Undefined, -1, nil
+					}
+				}
+			}
 			return o.Value(), -1, nil
 		}
 		return value.Undefined, -1, nil
@@ -205,16 +234,31 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		rt.stack[int(c.base)+int(a)+1] = next
 		return it, -1, nil
 	case compiler.OpIterNext:
-		v, done, th := rt.iterStep(regs[ops[0]], regs[ops[0]+1])
-		if th != nil {
-			return none, -1, th
-		}
-		if done {
-			return none, int32(ops[1]), nil
-		}
-		return v, -1, nil
+		return rt.iterNextOp(regs[ops[0]], regs[ops[0]+1], ops[0], int32(ops[1]))
 	case compiler.OpIterClose:
-		return none, -1, rt.iterClose(ld(uint32(a)), ops[0] == 1)
+		if it := ld(uint32(a)); !it.IsUndefined() {
+			return none, -1, rt.iterClose(it, ops[0] == 1)
+		}
+		return none, -1, nil
+	case compiler.OpIterRest:
+		return rt.iterRest(regs[ops[0]], regs[ops[0]+1], ops[0])
+	case compiler.OpObjRest:
+		return rt.objRest(ld(ops[0]), regs[ops[1]:ops[1]+ops[2]])
+	case compiler.OpRestArgs:
+		args := rt.stack[fr.base-fr.nargs : fr.base]
+		var vals []value.Value
+		if int(ops[0]) < len(args) {
+			vals = append(vals, args[ops[0]:]...)
+		}
+		return rt.NewArray(vals).Value(), -1, nil
+	case compiler.OpArrAppend:
+		return none, -1, rt.arrAppend(object.Of(regs[a]), ld(ops[0]), ops[1])
+	case compiler.OpCallArr:
+		return rt.callArr(ld(ops[0]), ld(ops[0]+1), object.Of(ld(ops[1])), ops[2] == 1)
+	case compiler.OpSuperCallA:
+		return rt.superCall(fr, rt.denseValues(object.Of(ld(ops[0]))))
+	case compiler.OpCopyData:
+		return none, -1, rt.copyData(object.Of(regs[a]), ld(ops[0]), nil)
 	case compiler.OpClass:
 		return rt.makeClass(fr, a, ops, ld)
 	case compiler.OpMethod, compiler.OpMethodE:
@@ -237,20 +281,7 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		fn.alt.home = o
 		kind := ops[2] & 3
 		if ops[2]&4 != 0 {
-			name := rt.keyString(key)
-			if s := rt.Atoms.Symbol(key); s != nil {
-				name = atom.Empty
-				if s.Description != nil {
-					name = atom.Concat(atom.Concat(atom.New("["), s.Description), atom.New("]"))
-				}
-			}
-			switch kind {
-			case 1:
-				name = atom.Concat(atom.New("get "), name)
-			case 2:
-				name = atom.Concat(atom.New("set "), name)
-			}
-			fn.DefineOwnProperty(rt.atoms.name, object.Property{Value: name.Value(), Flags: object.Configurable})
+			rt.setFnName(fn, key, kind)
 		}
 		if old, ok := o.GetOwnProperty(key); ok && old.Flags&object.Configurable == 0 {
 			return none, -1, rt.typeError("Cannot redefine property: %s", rt.keyString(key))
@@ -354,7 +385,7 @@ func (rt *Runtime) newArguments(fr *frame) *object.Object {
 		o.SetIndex(uint32(i), v)
 	}
 	o.DefineOwnProperty(rt.atoms.length, object.Property{Value: value.Int(int32(len(args))), Flags: object.Writable | object.Configurable})
-	if fr.f.Strict {
+	if fr.f.Strict || fr.f.ArgMap == nil {
 		o.DefineOwnProperty(rt.atoms.callee, object.Property{Getter: rt.thrower.Value(), Setter: rt.thrower.Value(), Flags: object.IsAccessor})
 	} else {
 		o.DefineOwnProperty(rt.atoms.callee, object.Property{Value: fr.fn.Value(), Flags: object.Writable | object.Configurable})
@@ -500,4 +531,38 @@ func (rt *Runtime) compileError(err error) *Throw {
 		return rt.syntaxError("%s", se.Msg)
 	}
 	return rt.syntaxError("%s", strings.TrimPrefix(err.Error(), "SyntaxError: "))
+}
+
+// setHome makes o the home object of v if it's a method (for super).
+func setHome(v value.Value, o *object.Object) {
+	fn := fnOfValue(v)
+	if fn == nil || fn.code == nil || !fn.code.Method || fn.code.Arrow {
+		return
+	}
+	if fn.alt == nil {
+		fn.alt = &fnAlt{}
+	}
+	fn.alt.home = o
+}
+
+// setFnName is SetFunctionName: fn's name from a property key (kind 1:
+// a getter's, 2: a setter's).
+func (rt *Runtime) setFnName(fn *Function, key atom.Atom, kind uint32) {
+	if fn == nil {
+		return
+	}
+	name := rt.keyString(key)
+	if s := rt.Atoms.Symbol(key); s != nil {
+		name = atom.Empty
+		if s.Description != nil {
+			name = atom.Concat(atom.Concat(atom.New("["), s.Description), atom.New("]"))
+		}
+	}
+	switch kind {
+	case 1:
+		name = atom.Concat(atom.New("get "), name)
+	case 2:
+		name = atom.Concat(atom.New("set "), name)
+	}
+	fn.DefineOwnProperty(rt.atoms.name, object.Property{Value: name.Value(), Flags: object.Configurable})
 }
