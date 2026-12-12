@@ -1415,6 +1415,55 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 	}
 }
 
+// inParams reports whether s is in its function's parameters (not its
+// body), where a sloppy eval can't declare arguments.
+func inParams(s *scope) bool {
+	f := s.fn
+	if f.body == nil || f.script {
+		return false
+	}
+	for t := s; t != nil && t.fn == f; t = t.parent {
+		if t == f.body {
+			return false
+		}
+	}
+	return true
+}
+
+// paramBound reports whether name is bound in s's function's parameter
+// scope (or a scope inside it, out from s).
+func paramBound(s *scope, name string) bool {
+	f := s.fn
+	if name == "arguments" && !f.arrow {
+		return true
+	}
+	for t := s; t != nil && t.fn == f; t = t.parent {
+		if _, ok := t.vars[name]; ok {
+			return true
+		}
+		if t == f.scope {
+			break
+		}
+	}
+	return false
+}
+
+// lexicalConflict reports whether a lexical declaration of name (not a
+// simple catch parameter) is in s or a scope out from it to its
+// function's var scope.
+func lexicalConflict(s *scope, name string) bool {
+	f := s.fn
+	for t := s; t != nil && t.fn == f; t = t.parent {
+		if v := t.vars[name]; v != nil && v.kind.lexical() && !v.catch {
+			return true
+		}
+		if t == f.body || t == f.scope {
+			break
+		}
+	}
+	return false
+}
+
 // directEval notes a call eval(...) in s, which is a direct eval if eval
 // is the built-in one when it runs. The eval code can name anything in
 // scope there, so every variable from s out lives in a context (and is

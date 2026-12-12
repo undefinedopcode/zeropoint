@@ -460,8 +460,17 @@ func (rt *Runtime) declareGlobal(key atom.Atom, v value.Value, isFunc, deletable
 	if deletable {
 		flags |= object.Configurable
 	}
+	if deletable {
+		if _, ok := rt.glexNames[key]; ok {
+			// (an eval's var or function and a global let)
+			return rt.syntaxError("Identifier '%s' has already been declared", rt.Atoms.Name(key))
+		}
+	}
 	if !isFunc {
-		if !exists && g.Extensible() {
+		if !exists {
+			if !g.Extensible() {
+				return rt.typeError("Cannot declare global variable %s", rt.Atoms.Name(key))
+			}
 			g.DefineOwnProperty(key, object.Property{Value: value.Undefined, Flags: flags})
 		}
 		return nil

@@ -203,6 +203,19 @@ func CompileEval(tab *atom.Table, g Globals, src string, site *EvalSite) (f *Fun
 		fn   *ast.FunctionLiteral
 	}
 	var decls []decl
+	if !fi.strict && site != nil {
+		// EvalDeclarationInstantiation: a var can't share a name with a
+		// lexical declaration out to its var scope, nor, in parameters,
+		// with a binding of theirs (a function always has arguments)
+		for _, b := range s.order {
+			if b.kind != vkVar && b.kind != vkFunc {
+				continue
+			}
+			if site.params && paramBound(site.scope, b.name) || !site.params && lexicalConflict(site.scope, b.name) {
+				syntaxError(0, "Identifier '%s' has already been declared", b.name)
+			}
+		}
+	}
 	if !fi.strict {
 		fns := map[string]*ast.FunctionLiteral{}
 		for _, st := range prg.Body {
@@ -2255,7 +2268,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	if id, ok := callee.(*ast.Identifier); ok && !isNew && c.a.evalSites[id] != nil {
 		// A direct eval, if eval is eval when it runs: else a call.
 		t := c.this(-1)
-		c.f.EvalSites = append(c.f.EvalSites, &EvalSite{scope: c.a.evalSites[id], strict: c.fi.strict})
+		c.f.EvalSites = append(c.f.EvalSites, &EvalSite{scope: c.a.evalSites[id], strict: c.fi.strict, params: inParams(c.a.evalSites[id])})
 		j := c.emitOp(OpEval, dst, fr, base, int32(len(args)), t, int32(len(c.f.EvalSites)-1), 0)
 		c.emitOp(op, dst, fr, base, int32(len(args)))
 		c.patchAt(j, 6, c.here())

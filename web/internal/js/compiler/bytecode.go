@@ -294,6 +294,7 @@ type Template struct {
 type EvalSite struct {
 	scope  *scope
 	strict bool
+	params bool // in its function's parameters (their initializers)
 }
 
 // Strict reports whether the eval code is strict before its own
