@@ -757,18 +757,63 @@ func (rt *Runtime) getGlobal(key atom.Atom) (value.Value, *Throw) {
 			return d.Value, nil
 		}
 	}
+	if c, ok := rt.glexNames[key]; ok {
+		return rt.getLexCell(c, key)
+	}
 	return value.Undefined, rt.referenceError("%s is not defined", rt.Atoms.Name(key))
 }
 
 func (rt *Runtime) setGlobal(key atom.Atom, v value.Value, ic *object.IC, strict bool) *Throw {
 	if strict && !hasProperty(rt.Global, key) {
+		if c, ok := rt.glexNames[key]; ok {
+			return rt.setLexCell(c, key, v)
+		}
 		return rt.referenceError("%s is not defined", rt.Atoms.Name(key))
 	}
+	before := rt.Global.Shape()
 	r, acc := ic.Set(rt.Global, key, v)
 	if r == object.SetDone {
+		if rt.Global.Shape() != before {
+			// (it added key: code compiled before a later script
+			// declared key a global lexical sets that instead)
+			if c, ok := rt.glexNames[key]; ok {
+				if p, ok := rt.Global.GetOwnProperty(key); ok && p.Flags == object.Default {
+					rt.Global.Delete(key)
+					return rt.setLexCell(c, key, v)
+				}
+			}
+		}
 		return nil
 	}
+	if r == object.SetFailed {
+		if _, own := rt.Global.GetOwnProperty(key); !own {
+			if c, ok := rt.glexNames[key]; ok {
+				return rt.setLexCell(c, key, v)
+			}
+		}
+	}
 	return rt.setFailed(rt.Global, rt.Global.Value(), key, v, r, acc, strict)
+}
+
+// getLexCell and setLexCell are a global lexical's get and set, for code
+// compiled before a later script declared it (which looks it up by name).
+func (rt *Runtime) getLexCell(c int, key atom.Atom) (value.Value, *Throw) {
+	v := rt.glex[c]
+	if v.IsHole() {
+		return value.Undefined, rt.referenceError("Cannot access '%s' before initialization", rt.Atoms.Name(key))
+	}
+	return v, nil
+}
+
+func (rt *Runtime) setLexCell(c int, key atom.Atom, v value.Value) *Throw {
+	switch {
+	case rt.glex[c].IsHole():
+		return rt.referenceError("Cannot access '%s' before initialization", rt.Atoms.Name(key))
+	case rt.glexConst[c]:
+		return rt.typeError("Assignment to constant variable.")
+	}
+	rt.glex[c] = v
+	return nil
 }
 
 // Delete is delete o[key].

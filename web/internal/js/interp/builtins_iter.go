@@ -15,6 +15,9 @@ type wellKnown struct {
 // setupSymbols makes the well-known symbols (before anything that uses
 // them as keys).
 func (rt *Runtime) setupSymbols() {
+	if rt.sym.iterator != nil {
+		return // (the well-known symbols are all the realms')
+	}
 	mk := func(name string) *atom.Symbol { return rt.Atoms.NewSymbol(atom.New("Symbol." + name)) }
 	rt.sym = wellKnown{
 		iterator: mk("iterator"), asyncIterator: mk("asyncIterator"), hasInstance: mk("hasInstance"),
@@ -46,7 +49,9 @@ func (rt *Runtime) tag(o *object.Object, s string) {
 func (rt *Runtime) setupSymbol() {
 	sp := rt.NewObject()
 	rt.SymbolProto = sp
-	rt.symRegistry = map[string]*atom.Symbol{}
+	if rt.symRegistry == nil {
+		rt.symRegistry = map[string]*atom.Symbol{} // (all the realms')
+	}
 	registry := rt.symRegistry
 	sym := rt.ctorGlobal("Symbol", 0, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		var desc *atom.String

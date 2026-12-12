@@ -68,7 +68,7 @@ func (rt *Runtime) proxyCreate(target, handler value.Value) (*object.Object, *Th
 	d := &proxyData{target: t, handler: h}
 	var o *object.Object
 	if tf := fnOf(t); tf != nil {
-		f := &Function{alt: &fnAlt{native: func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		f := &Function{alt: &fnAlt{realm: anyRealm, native: func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 			return rt.proxyCall(d, this, args)
 		}}}
 		if tf.IsConstructor() {

@@ -66,17 +66,24 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 	// checks them all first: a clash is the script's SyntaxError when it
 	// runs.)
 	for _, b := range s.order {
-		if b.kind.lexical() {
-			if err := g.CanDeclareLexical(tab.InternString(b.name)); err != nil {
-				c := newFC(a, fi, tab, g, &src)
-				c.f.Script = true
-				c.f.SourceEnd = len(src)
-				c.nlocal = c.top
-				c.emitOp(OpTypeError, c.konst(atom.New(err.Error()).Value()), 1)
-				c.emitOp(OpRet, c.konst(value.Undefined))
-				c.finish()
-				return c.f, nil
+		var err error
+		switch {
+		case b.kind.lexical():
+			err = g.CanDeclareLexical(tab.InternString(b.name))
+		case b.kind == vkVar || b.kind == vkFunc:
+			if _, ok := g.Lexical(tab.InternString(b.name)); ok {
+				err = fmt.Errorf("Identifier '%s' has already been declared", b.name)
 			}
+		}
+		if err != nil {
+			c := newFC(a, fi, tab, g, &src)
+			c.f.Script = true
+			c.f.SourceEnd = len(src)
+			c.nlocal = c.top
+			c.emitOp(OpTypeError, c.konst(atom.New(err.Error()).Value()), 1)
+			c.emitOp(OpRet, c.konst(value.Undefined))
+			c.finish()
+			return c.f, nil
 		}
 	}
 	for _, b := range s.order {

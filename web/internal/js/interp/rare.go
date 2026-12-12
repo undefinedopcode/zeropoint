@@ -30,7 +30,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpTypeofG:
 		key := f.Names[ops[0]]
 		if !hasProperty(rt.Global, key) {
-			return strUndefined.Value(), -1, nil
+			if _, ok := rt.glexNames[key]; !ok {
+				return strUndefined.Value(), -1, nil
+			}
 		}
 		v, th := rt.getGlobal(key)
 		if th != nil {
@@ -139,7 +141,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpTailCall:
 		return rt.tailCall(fr, a, regs[ops[0]], regs[ops[1]-1], regs[ops[1]:ops[1]+ops[2]])
 	case compiler.OpCheckG:
-		return value.Bool(hasProperty(rt.Global, f.Names[ops[0]])), -1, nil
+		key := f.Names[ops[0]]
+		_, lex := rt.glexNames[key]
+		return value.Bool(lex || hasProperty(rt.Global, key)), -1, nil
 	case compiler.OpImport:
 		return rt.dynamicImport(ld(ops[0]), ld(ops[1])), -1, nil
 	case compiler.OpToKeyOf:
@@ -703,6 +707,9 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 		return src, nil
 	}
 	f, err := compiler.CompileEval(rt.Atoms, rt, s.String(), site)
+	if err == nil {
+		rt.tagRealm(f)
+	}
 	if err != nil {
 		return value.Undefined, rt.compileError(err)
 	}

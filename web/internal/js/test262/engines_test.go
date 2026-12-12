@@ -95,16 +95,42 @@ func (n *newInst) SetPrint(p func(string)) {
 		return value.Undefined, nil
 	})
 	n.rt.Global.DefineOwnProperty(n.rt.Atoms.InternString("print"), object.Property{Value: f.Value(), Flags: object.Writable | object.Configurable})
-	// $262.detachArrayBuffer, which typed array tests need
-	h := n.rt.NewObject()
-	d := n.rt.NewNative("detachArrayBuffer", 1, func(rt *interp.Runtime, _ value.Value, args []value.Value) (value.Value, *interp.Throw) {
+	newHost(n.rt)
+}
+
+// newHost defines $262 in rt's current realm (detachArrayBuffer,
+// evalScript, global, createRealm), returning it.
+func newHost(rt *interp.Runtime) *object.Object {
+	h := rt.NewObject()
+	def := func(name string, length int, fn interp.Native) {
+		f := rt.NewNative(name, length, fn)
+		h.DefineOwnProperty(rt.Atoms.InternString(name), object.Property{Value: f.Value(), Flags: object.Writable | object.Configurable})
+	}
+	def("detachArrayBuffer", 1, func(rt *interp.Runtime, _ value.Value, args []value.Value) (value.Value, *interp.Throw) {
 		if len(args) == 0 || !rt.DetachArrayBuffer(args[0]) {
 			return value.Undefined, rt.TypeError("detachArrayBuffer() is called with incompatible argument")
 		}
 		return value.Undefined, nil
 	})
-	h.DefineOwnProperty(n.rt.Atoms.InternString("detachArrayBuffer"), object.Property{Value: d.Value(), Flags: object.Writable | object.Configurable})
-	n.rt.Global.DefineOwnProperty(n.rt.Atoms.InternString("$262"), object.Property{Value: h.Value(), Flags: object.Writable | object.Configurable})
+	def("evalScript", 1, func(rt *interp.Runtime, _ value.Value, args []value.Value) (value.Value, *interp.Throw) {
+		var src string
+		if len(args) > 0 {
+			if s := atom.StringOf(args[0]); s != nil {
+				src = s.String()
+			}
+		}
+		return rt.EvalScript("evalScript", src)
+	})
+	def("createRealm", 0, func(rt *interp.Runtime, _ value.Value, _ []value.Value) (value.Value, *interp.Throw) {
+		var h *object.Object
+		rt.WithRealm(rt.NewRealm(), func() {
+			h = newHost(rt)
+		})
+		return h.Value(), nil
+	})
+	h.DefineOwnProperty(rt.Atoms.InternString("global"), object.Property{Value: rt.Global.Value(), Flags: object.Writable | object.Configurable})
+	rt.Global.DefineOwnProperty(rt.Atoms.InternString("$262"), object.Property{Value: h.Value(), Flags: object.Writable | object.Configurable})
+	return h
 }
 
 func (n *newInst) Run(name, src string) error {

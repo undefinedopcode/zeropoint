@@ -132,7 +132,15 @@ func (rt *Runtime) runGen(g *generator, mode int32, v value.Value) (value.Value,
 	rt.frames = append(rt.frames, frame{fn: g.fn, f: f, this: g.this, ctx: g.ctx, pc: g.pc,
 		base: int32(base) + g.nargs, nargs: g.nargs, ret: -1, depth: g.depth})
 	g.sent, g.mode, g.state = v, mode, genRunning
-	r, th := rt.run(entry)
+	var r value.Value
+	var th *Throw
+	if f.Realm != rt.realmID {
+		prev := rt.switchRealm(f.Realm)
+		r, th = rt.run(entry)
+		rt.switchRealm(prev)
+	} else {
+		r, th = rt.run(entry)
+	}
 	if th != nil {
 		g.state, g.saved = genDone, nil
 		return value.Undefined, false, th

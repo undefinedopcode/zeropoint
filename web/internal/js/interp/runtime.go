@@ -50,6 +50,7 @@ type fnAlt struct {
 	bound  *bound
 	home   *object.Object // a method's home object
 	fields *Function      // a class constructor's initializer of its instances' fields
+	realm  uint16         // a native's realm's id
 }
 
 func (f *Function) nativeFn() Native {
@@ -141,17 +142,47 @@ const (
 // maxFrames is how deep calls go before a RangeError.
 const maxFrames = 10000
 
-// Runtime is a realm and the interpreter that runs code in it.
+// Runtime is an agent: the interpreter, its stack and job queue, and its
+// realms, one of them current (realmState).
 type Runtime struct {
 	Atoms *atom.Table
-	Realm *object.Realm
+	Realm *object.Realm // (the shapes, shared by all the realms)
 
 	stack       []value.Value
 	frames      []frame
 	interrupted uint32
 	backEdges   uint32
-	nativeDepth int
+	nativeDepth int32
+	realmID     uint16 // the current realm's id
 
+	realmState // the current realm's
+
+	sym          wellKnown
+	jobs         []func() // the job queue (promise reactions)
+	jobHead      int
+	pendingThrow *Throw                  // an interrupt that came in a job
+	newTarget    *object.Object          // the next [[Construct]]'s new.target (nil: the callee)
+	symRegistry  map[string]*atom.Symbol // Symbol.for's
+	joining      map[*object.Object]bool // arrays being joined (a cycle joins as "")
+
+	atoms struct {
+		length, name, prototype, constructor, message, toString, valueOf,
+		callee, caller, arguments atom.Atom
+		lastIndex atom.Atom
+	}
+
+	collator *collate.Collator // localeCompare's (made when first used)
+	taClass  *object.Class     // typed arrays' exotic methods
+	kept     []value.Value     // AddToKeptObjects's
+	finMu    sync.Mutex
+	finDue   []*finCell    // cells whose targets were collected
+	tailBuf  []value.Value // a tail call's this and arguments, off the frame it replaces
+	realms   []*realmState // each realm's, by id (the current one's is stale)
+}
+
+// realmState is a realm: its global object and environment, and its
+// intrinsics.
+type realmState struct {
 	Global    *object.Object
 	glex      []value.Value // the global lexical cells
 	glexConst []bool
@@ -163,7 +194,6 @@ type Runtime struct {
 
 	thrower                                      *Function // %ThrowTypeError%
 	evalFn                                       *Function // %eval%
-	sym                                          wellKnown
 	generatorProto, genFnProto                   *object.Object
 	functionCtor                                 *Function
 	promiseCtor                                  *Function
@@ -171,54 +201,37 @@ type Runtime struct {
 	asyncGenProto, agFnProto, asyncFromSyncProto *object.Object
 	agFnShape                                    *object.Shape
 	asyncFnShape                                 *object.Shape
-	jobs                                         []func() // the job queue (promise reactions)
-	jobHead                                      int
-	pendingThrow                                 *Throw                                // an interrupt that came in a job
-	newTarget                                    *object.Object                        // the next [[Construct]]\'s new.target (nil: the callee)
 	templates                                    map[*compiler.Template]*object.Object // tagged templates' strings arrays, by site
-	symRegistry                                  map[string]*atom.Symbol               // Symbol.for's
 	genFnShape                                   *object.Shape
 	iterResultShape                              *object.Shape
 	arrayIterProto                               *object.Object
 	arrayIterNext, arrayValues                   *Function
-	joining                                      map[*object.Object]bool // arrays being joined (a cycle joins as "")
 	fnShape, ctorShape, protoShape, argsShape    *object.Shape
 	objRoot                                      *object.Shape
 
-	atoms struct {
-		length, name, prototype, constructor, message, toString, valueOf,
-		callee, caller, arguments atom.Atom
-		lastIndex atom.Atom
-	}
-
-	// (later additions, kept after the hot fields)
 	RegExpProto        *object.Object
 	DateProto          *object.Object
 	regexpCtor, execFn *Function
-	collator           *collate.Collator // localeCompare's (made when first used)
-	hasInstanceFn      *Function         // Function.prototype[Symbol.hasInstance]
-	objectCtor         *object.Object    // %Object%
-	arrayCtor          *Function         // %Array%
-	speciesGetter      *Function         // Array[Symbol.species]'s getter
-	iterHelperProto    *object.Object    // %IteratorHelperPrototype%
-	taClass            *object.Class     // typed arrays' exotic methods
+	hasInstanceFn      *Function      // Function.prototype[Symbol.hasInstance]
+	objectCtor         *object.Object // %Object%
+	arrayCtor          *Function      // %Array%
+	speciesGetter      *Function      // Array[Symbol.species]'s getter
+	iterHelperProto    *object.Object // %IteratorHelperPrototype%
 	typedArrayProto    *object.Object
 	taProtos           [taKinds]*object.Object
 	taCtors            [taKinds]*Function
 	arrayBufferProto   *object.Object
 	arrayBufferCtor    *Function
 	BigIntProto        *object.Object
-	kept               []value.Value // AddToKeptObjects's
-	finMu              sync.Mutex
-	finDue             []*finCell    // cells whose targets were collected
-	tailBuf            []value.Value // a tail call's this and arguments, off the frame it replaces
+	ctorProtos         []*object.Object // the native constructors' prototypes, in the order made (the same in every realm)
 }
 
 // New makes a runtime with the standard global objects.
 func New() *Runtime {
 	tab := atom.NewTable()
 	rt := &Runtime{Atoms: tab, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
-		glexNames: map[atom.Atom]int{}, joining: map[*object.Object]bool{}, errorProtos: map[string]*object.Object{}}
+		joining: map[*object.Object]bool{}, realms: []*realmState{new(realmState)}}
+	rt.initRealmState()
 	a := &rt.atoms
 	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
 	a.lastIndex = tab.InternString("lastIndex")
@@ -322,7 +335,11 @@ func (rt *Runtime) describe(v value.Value) string {
 
 // Compile compiles a script for this runtime.
 func (rt *Runtime) Compile(name, src string) (*compiler.Func, error) {
-	return compiler.CompileScript(rt.Atoms, rt, name, src, false)
+	f, err := compiler.CompileScript(rt.Atoms, rt, name, src, false)
+	if err == nil {
+		rt.tagRealm(f)
+	}
+	return f, err
 }
 
 // RunScript compiles and runs a script, returning its completion value.
@@ -368,12 +385,18 @@ func (rt *Runtime) CallErr(f, this value.Value, args ...value.Value) (value.Valu
 func (rt *Runtime) callFn(fn *Function, this value.Value, args []value.Value) (value.Value, *Throw) {
 	switch {
 	case fn.code != nil:
+		if fn.code.Realm != rt.realmID {
+			return rt.callIn(fn.code.Realm, fn, this, args)
+		}
 		entry := len(rt.frames)
 		if th := rt.enter(fn, this, args, rt.stackTop(), -1, 0); th != nil {
 			return value.Undefined, th
 		}
 		return rt.run(entry)
 	case fn.nativeFn() != nil:
+		if fn.alt.realm != rt.realmID && fn.alt.realm != anyRealm {
+			return rt.callIn(fn.alt.realm, fn, this, args)
+		}
 		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
@@ -403,6 +426,9 @@ func (rt *Runtime) Construct(f value.Value, args []value.Value, newTarget *objec
 func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
 	switch {
 	case fn.code != nil:
+		if fn.code.Realm != rt.realmID {
+			return rt.constructIn(fn.code.Realm, fn, args, newTarget)
+		}
 		this := newTarget.Value()
 		if fn.code.Class != 2 {
 			o, th := rt.ordinaryCreateFromConstructor(newTarget, rt.ObjectProto)
@@ -418,6 +444,9 @@ func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object
 		}
 		return rt.run(entry)
 	case fn.ctorFn() != nil:
+		if fn.alt.realm != rt.realmID && fn.alt.realm != anyRealm {
+			return rt.constructIn(fn.alt.realm, fn, args, newTarget)
+		}
 		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
@@ -453,15 +482,11 @@ func (rt *Runtime) protoFromConstructor(newTarget *object.Object, def *object.Ob
 	if p := object.Of(pv); p != nil {
 		return p, nil
 	}
-	// (GetFunctionRealm, which throws for a revoked proxy)
-	for o := newTarget; o != nil && o.IsProxy(); {
-		pd := proxyOf(o)
-		if pd == nil || pd.handler == nil {
-			return nil, rt.typeError("Cannot perform 'construct' on a proxy that has been revoked")
-		}
-		o = pd.target
+	r, th := rt.functionRealm(newTarget)
+	if th != nil {
+		return nil, th
 	}
-	return def, nil
+	return rt.intrinsicIn(def, r), nil
 }
 
 // stackTop is where a new frame's registers go: above the top frame's.
@@ -482,6 +507,9 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 		return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
 	}
 	f := fn.code
+	if f.Realm != rt.realmID {
+		return rt.enterRealm(fn, this, args, base, ret, flags)
+	}
 	if f.Class != 0 {
 		if flags&frConstruct == 0 {
 			return rt.typeError("Class constructor %s cannot be invoked without 'new'", f.Name)
@@ -622,7 +650,7 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 
 // NewNative makes a native function object.
 func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
-	f := &Function{alt: &fnAlt{native: fn}}
+	f := &Function{alt: &fnAlt{native: fn, realm: rt.realmID}}
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	return f
@@ -631,10 +659,11 @@ func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
 // NewNativeCtor makes a native constructor, with its prototype
 // property proto.
 func (rt *Runtime) NewNativeCtor(name string, length int, call Native, ctor NativeCtor, proto *object.Object) *Function {
-	f := &Function{alt: &fnAlt{native: call, ctor: ctor}}
+	f := &Function{alt: &fnAlt{native: call, ctor: ctor, realm: rt.realmID}}
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	if proto != nil {
+		rt.ctorProtos = append(rt.ctorProtos, proto)
 		f.DefineOwnProperty(rt.atoms.prototype, object.Property{Value: proto.Value()})
 		proto.DefineOwnProperty(rt.atoms.constructor, object.Property{Value: f.Value(), Flags: object.Writable | object.Configurable})
 	}

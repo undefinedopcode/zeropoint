@@ -46,7 +46,7 @@ func (rt *Runtime) setup() {
 	rt.ObjectProto = object.New(r, nil)
 
 	// Function.prototype is itself a function (that does nothing).
-	fp := &Function{alt: &fnAlt{native: func(*Runtime, value.Value, []value.Value) (value.Value, *Throw) { return value.Undefined, nil }}}
+	fp := &Function{alt: &fnAlt{realm: rt.realmID, native: func(*Runtime, value.Value, []value.Value) (value.Value, *Throw) { return value.Undefined, nil }}}
 	s := r.RootShape(rt.ObjectProto).WithProperty(a.length, object.Configurable).WithProperty(a.name, object.Configurable)
 	fp.InitWithShape(s, []value.Value{value.Int(0), atom.Empty.Value()})
 	fp.SetCallable()

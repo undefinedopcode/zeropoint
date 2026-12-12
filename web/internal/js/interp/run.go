@@ -600,7 +600,7 @@ outer:
 					}
 					continue outer
 				}
-				if callee.alt != nil && callee.alt.native != nil && !isNew && rt.nativeDepth < maxFrames {
+				if callee.alt != nil && callee.alt.native != nil && !isNew && rt.nativeDepth < maxFrames && callee.alt.realm == rt.realmID {
 					// A native: when it ran no JS that moved the stack or the
 					// frames, its result goes straight in and this loop goes on.
 					stack0, frames0 := &rt.stack[0], &rt.frames[0]

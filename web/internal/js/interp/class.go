@@ -40,7 +40,7 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 		length = code.Length
 	} else {
 		F = &Function{}
-		F.alt = &fnAlt{native: func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
+		F.alt = &fnAlt{realm: rt.realmID, native: func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
 			return value.Undefined, rt.typeError("Class constructor %s cannot be invoked without 'new'", atom.StringOf(name))
 		}}
 		if derived {

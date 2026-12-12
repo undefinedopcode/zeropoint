@@ -367,6 +367,9 @@ func (rt *Runtime) numericKey(key atom.Atom) (float64, bool) {
 
 // setupTAClass makes the typed arrays' exotic internal methods.
 func (rt *Runtime) setupTAClass() {
+	if rt.taClass != nil {
+		return // (all the realms')
+	}
 	ta := func(o *object.Object) *typedArray { return o.Host().(*typedArray) }
 	const all = object.Writable | object.Enumerable | object.Configurable
 	rt.taClass = &object.Class{

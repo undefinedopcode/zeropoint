@@ -66,6 +66,14 @@ func (rt *Runtime) arraySpeciesCreate(orig *object.Object, n int) (outArray, *Th
 	if th != nil {
 		return outArray{}, th
 	}
+	if f := fnOfValue(c); f != nil && f.IsConstructor() {
+		// (another realm's %Array% makes this realm's arrays)
+		if r, th := rt.functionRealm(&f.Object); th != nil {
+			return outArray{}, th
+		} else if r != rt.realmID && f == rt.realms[r].arrayCtor {
+			c = value.Undefined
+		}
+	}
 	if co := object.Of(c); co != nil {
 		if s, th := rt.Get(c, rt.sym.species.Atom()); th != nil {
 			return outArray{}, th

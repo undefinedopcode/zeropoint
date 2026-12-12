@@ -6,7 +6,8 @@ import "github.com/undefinedopcode/zeropoint/web/internal/js/value"
 // position. A function with code replaces fr (its frame goes where fr's
 // was, its result to fr's caller), so tail calls don't grow the frames.
 // Otherwise it's an ordinary call, into fr's register dst (the OpRet
-// next returns it): a native, a class constructor's TypeError, or fr a
+// next returns it): a native, a class constructor's TypeError, a function
+// of another realm, or fr a
 // [[Construct]] (whose result is checked when it returns).
 func (rt *Runtime) tailCall(fr *frame, dst int32, calleeV, this value.Value, args []value.Value) (value.Value, int32, *Throw) {
 	none := value.Hole
@@ -14,7 +15,7 @@ func (rt *Runtime) tailCall(fr *frame, dst int32, calleeV, this value.Value, arg
 	if callee == nil {
 		return none, -1, rt.typeError("%s is not a function", rt.typeName(calleeV))
 	}
-	if callee.code == nil || callee.code.Class != 0 {
+	if callee.code == nil || callee.code.Class != 0 || callee.code.Realm != rt.realmID {
 		res, th := rt.callFn(callee, this, args)
 		return res, -1, th
 	}
