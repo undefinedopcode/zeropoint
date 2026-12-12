@@ -136,6 +136,8 @@ type fc struct {
 	names      map[atom.Atom]int32
 	targets    []*jumpTarget
 	finComps   []finComp // the finally blocks being compiled, with their own completion values
+	tryBodies  int       // try blocks being compiled (a return in one isn't a tail call)
+	tailNext   bool      // the next call compiled is a tail call (OpTailCall)
 	fins       []*finInfo
 	depth      int   // block contexts pushed
 	completion int32 // a script's completion value's register (-1: none)
@@ -2185,6 +2187,8 @@ func (c *fc) keyName(e ast.Expression) string {
 // call is callee(args) (or new callee(args)) into dst: the callee, this
 // and the arguments in consecutive registers.
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
+	tail := c.tailNext
+	c.tailNext = false // (not the calls in the callee or the arguments)
 	fr := int32(c.temp())
 	this := int32(c.temp())
 	// (o?.m(): the callee's evaluated as usual, with its this, then the
@@ -2362,9 +2366,15 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		t := c.this(-1)
 		c.f.EvalSites = append(c.f.EvalSites, &EvalSite{scope: c.a.evalSites[id], strict: c.fi.strict, params: inParams(c.a.evalSites[id])})
 		j := c.emitOp(OpEval, dst, fr, base, int32(len(args)), t, int32(len(c.f.EvalSites)-1), 0)
+		if tail {
+			op = OpTailCall
+		}
 		c.emitOp(op, dst, fr, base, int32(len(args)))
 		c.patchAt(j, 6, c.here())
 		return
+	}
+	if tail && !isNew {
+		op = OpTailCall
 	}
 	c.emitOp(op, dst, fr, base, int32(len(args)))
 }
@@ -2732,6 +2742,9 @@ func (c *fc) stmt(st ast.Statement) {
 			v = int32(c.temp())
 			c.expr(st.Argument, v)
 			c.await(v, v)
+		case c.tailOK():
+			c.tailReturn(st.Argument)
+			return
 		default:
 			v = c.operand(st.Argument)
 		}
@@ -2947,6 +2960,91 @@ func (c *fc) jumpOut(t *jumpTarget, cont bool, v int32) {
 
 // ret returns v: a derived class's constructor checks it first (and
 // its this).
+// tailOK reports whether a return here can make a tail call: in a
+// strict function that's not a generator, an async function or a class
+// constructor, and with nothing to do on the way out (a finally, an
+// iterator to close, a try's handler).
+func (c *fc) tailOK() bool {
+	fi := c.fi
+	return fi.strict && !fi.script && !fi.eval && !fi.async && !fi.generator && fi.class == 0 && !fi.fieldInit &&
+		len(c.fins) == 0 && c.tryBodies == 0
+}
+
+// tailReturn returns e, its calls in tail position made as tail calls
+// (PrepareForTailCall): a call, either branch of a conditional, the right
+// of && || ??, the last of a comma expression.
+func (c *fc) tailReturn(e ast.Expression) {
+	save := c.top
+	defer func() { c.top = save }()
+	switch x := e.(type) {
+	case *ast.CallExpression:
+		// (a direct eval isn't a tail call, but a call of something else
+		// named eval is)
+		if tailCallable(x) {
+			d := int32(c.temp())
+			c.tailNext = true
+			c.call(x.Callee, x.ArgumentList, d, false)
+			c.tailNext = false
+			c.ret(d)
+			return
+		}
+	case *ast.TemplateLiteral:
+		if x.Tag != nil {
+			d := int32(c.temp())
+			c.tailNext = true
+			c.expr(x, d)
+			c.tailNext = false
+			c.ret(d)
+			return
+		}
+	case *ast.ConditionalExpression:
+		j := c.condJump(x.Test)
+		c.tailReturn(x.Consequent)
+		c.patch(j)
+		c.tailReturn(x.Alternate)
+		return
+	case *ast.BinaryExpression:
+		var op Op
+		switch x.Operator {
+		case token.LOGICAL_AND:
+			op = OpJt
+		case token.LOGICAL_OR:
+			op = OpJf
+		case token.COALESCE:
+			op = OpJnullish
+		default:
+			goto plain
+		}
+		v := int32(c.temp())
+		c.expr(x.Left, v)
+		j := c.emitOp(op, 0, v) // (to the right: the left isn't the value)
+		c.ret(v)
+		c.patch(j)
+		c.top = save
+		c.tailReturn(x.Right)
+		return
+	case *ast.SequenceExpression:
+		for _, y := range x.Sequence[:len(x.Sequence)-1] {
+			c.expr(y, -1)
+		}
+		c.top = save
+		c.tailReturn(x.Sequence[len(x.Sequence)-1])
+		return
+	}
+plain:
+	c.ret(c.operand(e))
+}
+
+// tailCallable is a call that can be a tail call: not super(), import(),
+// an optional call or one with a spread.
+func tailCallable(x *ast.CallExpression) bool {
+	switch x.Callee.(type) {
+	case *ast.SuperExpression, *ast.DynamicImportExpression, *ast.Optional, *ast.OptionalChain:
+		return false
+	}
+	return !hasSpread(x.ArgumentList)
+}
+
 func (c *fc) ret(v int32) {
 	if c.fi.class != 2 {
 		c.emitOp(OpRet, v)
@@ -3269,7 +3367,9 @@ func (c *fc) try(st *ast.TryStatement) {
 	}
 	exc := int32(c.temp())
 	start := c.here()
+	c.tryBodies++
 	c.stmt(st.Body)
+	c.tryBodies--
 	bodyEnd := c.here()
 	toNormal := c.emitOp(OpJmp, 0)
 	if cl := st.Catch; cl != nil {

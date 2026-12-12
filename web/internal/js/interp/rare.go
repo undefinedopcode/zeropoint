@@ -136,6 +136,8 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		setHome(ld(uint32(a)), o)
 		defineAccessorHalf(o, key, ld(uint32(a)), ops[2] == 1)
 		return none, -1, nil
+	case compiler.OpTailCall:
+		return rt.tailCall(fr, a, regs[ops[0]], regs[ops[1]-1], regs[ops[1]:ops[1]+ops[2]])
 	case compiler.OpImport:
 		return rt.dynamicImport(ld(ops[0]), ld(ops[1])), -1, nil
 	case compiler.OpToKeyOf:

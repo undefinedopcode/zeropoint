@@ -210,7 +210,8 @@ type Runtime struct {
 	BigIntProto        *object.Object
 	kept               []value.Value // AddToKeptObjects's
 	finMu              sync.Mutex
-	finDue             []*finCell // cells whose targets were collected
+	finDue             []*finCell    // cells whose targets were collected
+	tailBuf            []value.Value // a tail call's this and arguments, off the frame it replaces
 }
 
 // New makes a runtime with the standard global objects.
