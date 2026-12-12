@@ -2449,7 +2449,7 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		var v int32
 		j := -1
 		if compound {
-				v = int32(c.temp())
+			v = int32(c.temp())
 			c.emitOp(OpSuperGetA, v, k, this)
 			j = combine(v)
 		} else {
