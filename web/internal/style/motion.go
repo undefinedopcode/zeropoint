@@ -838,6 +838,21 @@ type Frames struct {
 	decls   [][]decl
 	// Props are the longhands each frame sets.
 	Props [][]string
+	// inherits: a frame sets a property to inherit (its parent's
+	// whole style, not only what's inherited, goes into it).
+	inherits bool
+}
+
+// SameParent says whether f's keyframes' styles, made over a parent
+// styled a, stand over one styled b: they take of it only what's
+// inherited, its display (a flex or grid item's is blockified) and what
+// they inherit explicitly. (An animated parent is styled anew each
+// frame, mostly in what isn't inherited: transforms, opacity.)
+func (f *Frames) SameParent(a, b *Style) bool {
+	if a == nil || b == nil || f.inherits {
+		return SameStyle(a, b)
+	}
+	return a == b || a.Display == b.Display && inheritedSame(&a.Inherited, &b.Inherited, nil)
 }
 
 // Frames checks a @keyframes rule's declarations (those of animation,
@@ -853,6 +868,11 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 				continue
 			}
 			ds = append(ds, d)
+			for _, t := range d.Value {
+				if t.IsIdent("inherit") {
+					f.inherits = true
+				}
+			}
 			for _, l := range Longhands(n) {
 				if !strings.HasPrefix(l, "--") {
 					ps = append(ps, l)

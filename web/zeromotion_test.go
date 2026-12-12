@@ -191,3 +191,100 @@ requestAnimationFrame(() => document.getElementById('o').className = 'on');
 		t.Errorf("events: %s", got)
 	}
 }
+
+// A sheet a script adds keeps the keyframes' styles of the animations it
+// doesn't change (pages add sheets as they go: each made them again, a
+// cascade per keyframe, on each layout a script asked for); one that
+// changes their @keyframes, or the element's style, doesn't.
+func TestKeyframesKeptNewSheet(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>
+@keyframes pulse { from { opacity: 0.2 } to { opacity: 1 } }
+#p { animation: pulse 1s linear infinite; width: 10px }
+</style><p id=p>p</p><script>
+window.add = function (css) {
+  var s = document.createElement("style");
+  s.textContent = css;
+  document.head.appendChild(s);
+  return document.getElementById("p").getBoundingClientRect().width;
+};
+</script>`), "https://e.com/")
+	p := z.cur.dom.ByID("p")
+	em := z.cur.motion.els[p]
+	if em == nil || len(em.anims) == 0 {
+		t.Fatal("no animation")
+	}
+	t0 := em.anims[0].start
+	at(z, t0.Add(100*time.Millisecond))
+	kf := func() *style.Style {
+		em := z.cur.motion.els[p]
+		if em == nil || len(em.anims) == 0 || len(em.anims[0].kf) == 0 {
+			t.Fatal("no animation")
+		}
+		return em.anims[0].kf[0]
+	}
+	k0 := kf()
+	if k0 == nil {
+		t.Fatal("no keyframe styles made")
+	}
+	st := z.cur.styler
+	eval(t, z, `add(".other { color: red }")`)
+	at(z, t0.Add(200*time.Millisecond))
+	if z.cur.styler == st {
+		t.Fatal("no new styler for the sheet")
+	}
+	if kf() != k0 {
+		t.Error("a sheet that changed nothing of the animation's made its keyframes again")
+	}
+	near(t, "still pulsing", float64(styleOf(z, "p").Opacity), 0.36)
+	eval(t, z, `add("@keyframes pulse { from { opacity: 0.6 } to { opacity: 1 } }")`)
+	at(z, t0.Add(300*time.Millisecond))
+	if kf() == k0 {
+		t.Error("new @keyframes kept the old ones' styles")
+	}
+	near(t, "the new keyframes", float64(styleOf(z, "p").Opacity), 0.72)
+	k1 := kf()
+	eval(t, z, `add("#p { width: 30px }")`)
+	at(z, t0.Add(400*time.Millisecond))
+	if kf() == k1 {
+		t.Error("the element's new style kept the keyframes' styles made over its old one")
+	}
+}
+
+// An animated element inside one that's animated too keeps its
+// keyframes' styles when restyled: its parent's style changes each frame,
+// but not in what it takes of it (what's inherited).
+func TestKeyframesKeptAnimatedParent(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	z := moving(t, `<!doctype html><style>
+@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+@keyframes pulse { from { opacity: 0.2 } to { opacity: 1 } }
+#w { animation: spin 1s linear infinite }
+#p { animation: pulse 1s linear infinite }
+#w.red { color: red }
+</style><div id=w><p id=p>p</p></div>`, t0)
+	at(z, t0.Add(100*time.Millisecond))
+	p := z.cur.dom.ByID("p")
+	kf := func() *style.Style {
+		em := z.cur.motion.els[p]
+		if em == nil || len(em.anims) == 0 || len(em.anims[0].kf) == 0 {
+			t.Fatal("no animation")
+		}
+		return em.anims[0].kf[0]
+	}
+	k0 := kf()
+	if k0 == nil {
+		t.Fatal("no keyframe styles made")
+	}
+	at(z, t0.Add(200*time.Millisecond))
+	p.SetAttr("data-x", "1")
+	at(z, t0.Add(300*time.Millisecond))
+	if kf() != k0 {
+		t.Error("the parent's spinning made the keyframes' styles again")
+	}
+	near(t, "still pulsing", float64(styleOf(z, "p").Opacity), 0.44)
+	z.cur.dom.ByID("w").SetAttr("class", "red")
+	at(z, t0.Add(400*time.Millisecond))
+	if kf() == k0 {
+		t.Error("a new inherited color kept the keyframes' styles")
+	}
+}

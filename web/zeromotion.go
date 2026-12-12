@@ -2,6 +2,7 @@ package web
 
 import (
 	"math"
+	"reflect"
 	"sort"
 	"time"
 
@@ -92,11 +93,21 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 		d.motion = m
 	}
 	if m.st != d.styler {
-		// A new styler (sheets came late): its keyframes, and quiet.
+		// A new styler (sheets came late, or a script changed them): its
+		// keyframes, and quiet. Keyframes' styles made over the old one
+		// stand where their @keyframes rule is as it was (pages add
+		// sheets all the time, and making them again is a cascade per
+		// keyframe): the element's own restyle, as the new styler styles
+		// everything again, drops them if its style changed.
+		old := m.st
 		m.st, m.frames, m.quiet = d.styler, map[string]*style.Frames{}, m.st != nil
 		for _, em := range m.els {
 			for _, a := range em.anims {
-				a.frames, a.tracks, a.kf, a.kfBase, a.kfParent = nil, nil, nil, nil, nil
+				name := a.a.Name
+				a.frames, a.tracks = nil, nil
+				if old == nil || !reflect.DeepEqual(old.Keyframes[name], d.styler.Keyframes[name]) {
+					a.kf, a.kfBase, a.kfParent = nil, nil, nil
+				}
 			}
 		}
 		d.styler.OnStyle = m.styled
@@ -212,7 +223,7 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			// if its style and its parent's are as they were (a page's
 			// scripts restyle much that doesn't change, and making them
 			// again each time is a cascade per keyframe).
-			if have.kf != nil && !(style.SameStyle(have.kfBase, base) && style.SameStyle(have.kfParent, parent)) {
+			if have.kf != nil && !(style.SameStyle(have.kfBase, base) && sameParent(have, parent)) {
 				have.kf = nil
 			}
 			if have.kf == nil {
@@ -407,7 +418,7 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	if rev {
 		p = 1 - p
 	}
-	if a.kf == nil {
+	if len(a.kf) != len(a.frames.Offsets) {
 		a.kf = make([]*style.Style, len(a.frames.Offsets))
 	}
 	frame := func(i int) *style.Style {
@@ -478,6 +489,15 @@ func (m *motion) event(n *dom.Node, typ, name string, elapsed float64) {
 
 // parentStyle is the style of n's parent element (in the flat tree), nil
 // for none.
+// sameParent says whether a's keyframes' styles, made over a parent
+// styled a.kfParent, stand over one styled p.
+func sameParent(a *anim, p *style.Style) bool {
+	if a.frames == nil {
+		return style.SameStyle(a.kfParent, p)
+	}
+	return a.frames.SameParent(a.kfParent, p)
+}
+
 func parentStyle(n *dom.Node) *style.Style {
 	if fp := dom.FlatParentElement(n); fp != nil {
 		if c, ok := fp.Style.(*style.Computed); ok {
