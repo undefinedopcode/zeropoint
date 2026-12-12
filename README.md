@@ -26,6 +26,14 @@ place. See [DESIGN.md](DESIGN.md) for the architecture and roadmap.
 go run ./cmd/zeropoint-demo
 ```
 
+To try web pages on zeropoint's own engine, `zpbrowse` is a small browser
+(address bar, back and forward, devtools on F12). With `-tags jsnew`, pages'
+scripts run on the new JavaScript engine instead of sobek:
+
+```sh
+go run -tags jsnew ./cmd/zpbrowse https://example.com
+```
+
 For terminal panes (the `ghostty` package, on libghostty-vt), build with
 `scripts/build.sh`, which builds libghostty-vt with Zig 0.17 the first time
 and writes `bin/zeropoint-demo`, whose top pane is then a real shell.
