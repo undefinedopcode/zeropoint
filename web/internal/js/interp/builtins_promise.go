@@ -60,19 +60,26 @@ func (rt *Runtime) RunJobs() error {
 }
 
 func (rt *Runtime) runJobs() *Throw {
-	for rt.jobHead < len(rt.jobs) {
-		j := rt.jobs[rt.jobHead]
-		rt.jobs[rt.jobHead] = nil
-		rt.jobHead++
-		j()
-		if th := rt.pendingThrow; th != nil {
-			rt.pendingThrow = nil
-			rt.jobs, rt.jobHead = nil, 0
-			return th
+	for {
+		for rt.jobHead < len(rt.jobs) {
+			j := rt.jobs[rt.jobHead]
+			rt.jobs[rt.jobHead] = nil
+			rt.jobHead++
+			j()
+			if th := rt.pendingThrow; th != nil {
+				rt.pendingThrow = nil
+				rt.jobs, rt.jobHead = nil, 0
+				return th
+			}
+		}
+		rt.jobs, rt.jobHead = rt.jobs[:0], 0
+		// ClearKeptObjects, then any FinalizationRegistry cleanups due
+		clear(rt.kept)
+		rt.kept = rt.kept[:0]
+		if !rt.queueCleanups() {
+			return nil
 		}
 	}
-	rt.jobs, rt.jobHead = rt.jobs[:0], 0
-	return nil
 }
 
 // jobThrow notes a throw out of a job: only an interrupt matters.

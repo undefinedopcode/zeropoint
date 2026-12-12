@@ -85,6 +85,7 @@ func (rt *Runtime) setup() {
 	rt.setupMapSet()
 	rt.setupIteratorHelpers()
 	rt.setupBigInt()
+	rt.setupWeakRefs()
 	rt.setupTypedArrays()
 	rt.setupReflect()
 	rt.setupProxy()

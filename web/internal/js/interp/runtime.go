@@ -8,6 +8,7 @@ package interp
 
 import (
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -207,6 +208,9 @@ type Runtime struct {
 	arrayBufferProto   *object.Object
 	arrayBufferCtor    *Function
 	BigIntProto        *object.Object
+	kept               []value.Value // AddToKeptObjects's
+	finMu              sync.Mutex
+	finDue             []*finCell // cells whose targets were collected
 }
 
 // New makes a runtime with the standard global objects.
