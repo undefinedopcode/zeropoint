@@ -26,6 +26,11 @@ type motion struct {
 	els     map[*dom.Node]*elMotion
 	pending []style.Change // styled since the last frame (Old nil: the first time)
 	frames  map[string]*style.Frames
+	// shared are keyframes' styles made, for elements alike: those
+	// sharing a style (the styler shares one only between elements with
+	// the same rules and the same parent style) and a parent's get the
+	// same (a page's placeholders, all shimmering, made one each).
+	shared map[kfKey]*style.Style
 	// events are transitionend and animation events for scripts, fired
 	// at the next pump (not in the middle of laying out).
 	events []motionEvent
@@ -110,6 +115,7 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 		// everything again, drops them if its style changed.
 		old := m.st
 		m.st, m.frames, m.quiet = d.styler, map[string]*style.Frames{}, m.st != nil
+		m.shared = nil
 		for _, em := range m.els {
 			for _, a := range em.anims {
 				name := a.a.Name
@@ -472,7 +478,7 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	}
 	frame := func(i int) *style.Style {
 		if a.kf[i] == nil {
-			a.kf[i] = m.st.Keyframe(n, a.frames, i)
+			a.kf[i] = m.keyframe(n, a, i)
 		}
 		return a.kf[i]
 	}
@@ -502,6 +508,32 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 		style.Interpolate(s, fx, fy, prop, t)
 	}
 	return true, running
+}
+
+// kfKey is what a keyframe's style is made of: the frame, and the
+// element's style and its parent's.
+type kfKey struct {
+	f            *style.Frames
+	i            int
+	base, parent *style.Style
+}
+
+// keyframe is frame i of a's keyframes on n: made, or one made for an
+// element alike.
+func (m *motion) keyframe(n *dom.Node, a *anim, i int) *style.Style {
+	if a.kfBase == nil {
+		return m.st.Keyframe(n, a.frames, i)
+	}
+	k := kfKey{a.frames, i, a.kfBase, parentStyle(n)}
+	if s := m.shared[k]; s != nil {
+		return s
+	}
+	s := m.st.Keyframe(n, a.frames, i)
+	if m.shared == nil || len(m.shared) > 4096 {
+		m.shared = map[kfKey]*style.Style{} // (an animated parent's style is new each frame)
+	}
+	m.shared[k] = s
+	return s
 }
 
 // tracks are each animated property's keyframes, in order, with the

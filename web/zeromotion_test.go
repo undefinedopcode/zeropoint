@@ -361,3 +361,34 @@ func TestForcedLayoutNoStep(t *testing.T) {
 	near(t, "the next frame's step", float64(styleOf(z, "p").Opacity), 0.8)
 	near(t, "held on", float64(styleOf(z, "h").Opacity), 0.5)
 }
+
+// Elements alike (the same rules, under the same parent), animated alike,
+// share their keyframes' styles: a page's placeholders, all shimmering,
+// cost one cascade a keyframe, not one each. Those not alike don't.
+func TestKeyframesShared(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	z := moving(t, `<!doctype html><style>
+@keyframes shimmer { from { opacity: 0.2 } to { opacity: 1 } }
+.ln { animation: shimmer 1s linear infinite; height: 10px }
+.wide { width: 50px }
+</style><div><div class=ln id=a></div><div class=ln id=b></div><div class="ln wide" id=c></div></div>`, t0)
+	at(z, t0.Add(100*time.Millisecond))
+	kf := func(id string) *style.Style {
+		em := z.cur.motion.els[z.cur.dom.ByID(id)]
+		if em == nil || len(em.anims) == 0 || len(em.anims[0].kf) == 0 || em.anims[0].kf[0] == nil {
+			t.Fatalf("%s: no keyframes made", id)
+		}
+		return em.anims[0].kf[0]
+	}
+	if kf("a") != kf("b") {
+		t.Error("alike elements made their keyframes each")
+	}
+	if kf("a") == kf("c") {
+		t.Error("an element styled otherwise shares keyframes made for others")
+	}
+	if kf("c").Width.Px != 50 {
+		t.Errorf("c's keyframe width %v", kf("c").Width)
+	}
+	near(t, "a pulsing", float64(styleOf(z, "a").Opacity), 0.28)
+	near(t, "c pulsing", float64(styleOf(z, "c").Opacity), 0.28)
+}
