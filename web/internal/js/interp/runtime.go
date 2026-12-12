@@ -197,6 +197,8 @@ type Runtime struct {
 	collator           *collate.Collator // localeCompare's (made when first used)
 	hasInstanceFn      *Function         // Function.prototype[Symbol.hasInstance]
 	objectCtor         *object.Object    // %Object%
+	arrayCtor          *Function         // %Array%
+	speciesGetter      *Function         // Array[Symbol.species]'s getter
 }
 
 // New makes a runtime with the standard global objects.

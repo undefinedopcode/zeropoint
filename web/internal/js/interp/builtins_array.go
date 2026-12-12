@@ -2,7 +2,6 @@ package interp
 
 import (
 	"math"
-	"sort"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -121,9 +120,24 @@ func (rt *Runtime) setupArray() {
 	rt.method(c, "from", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		return rt.arrayFrom(this, ctor, args)
 	})
-	rt.method(c, "of", 0, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
-		return rt.NewArray(append([]value.Value(nil), args...)).Value(), nil
+	rt.method(c, "of", 0, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		f := fnOfValue(this)
+		if f == nil || f == ctor || !f.IsConstructor() {
+			return rt.NewArray(append([]value.Value(nil), args...)).Value(), nil
+		}
+		v, th := rt.Construct(this, []value.Value{value.Number(float64(len(args)))}, nil)
+		if th != nil {
+			return value.Undefined, th
+		}
+		out := outArray{rt, object.Of(v), false}
+		for i, x := range args {
+			if th := out.put(i, x); th != nil {
+				return value.Undefined, th
+			}
+		}
+		return v, out.setLength(len(args))
 	})
+	rt.setupArrayMore(ctor)
 
 	rt.method(ap, "push", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if o := object.Of(this); o != nil && o.IsArray() {
@@ -131,7 +145,7 @@ func (rt *Runtime) setupArray() {
 			i := 0
 			for ; i < len(args) && n+uint32(i) < math.MaxUint32 && o.PutIndex(n+uint32(i), args[i]); i++ {
 			}
-			if i == len(args) {
+			if i == len(args) && (i > 0 || o.LengthWritable()) {
 				return value.Number(float64(o.Length())), nil
 			}
 		}
@@ -220,10 +234,10 @@ func (rt *Runtime) setupArray() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		if end-start > math.MaxUint32 {
-			return value.Undefined, rt.rangeError("Invalid array length")
+		out, th := rt.arraySpeciesCreate(a.o, max(end-start, 0))
+		if th != nil {
+			return value.Undefined, th
 		}
-		out := object.NewArray(rt.Realm, rt.ArrayProto)
 		j := 0
 		for i := start; i < end; i, j = i+1, j+1 {
 			if h, th := a.has(i); th != nil {
@@ -235,10 +249,11 @@ func (rt *Runtime) setupArray() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			out.SetIndex(uint32(j), v)
+			if th := out.put(j, v); th != nil {
+				return value.Undefined, th
+			}
 		}
-		out.SetLength(uint32(max(j, 0)))
-		return out.Value(), nil
+		return out.o.Value(), out.setLength(max(j, 0))
 	})
 	rt.method(ap, "splice", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		a, n, th := rt.arrayThis(this)
@@ -267,10 +282,10 @@ func (rt *Runtime) setupArray() {
 		if n+len(items)-del > 1<<53-1 {
 			return value.Undefined, rt.typeError("Splicing would make an array-like's length exceed 2^53-1")
 		}
-		if del > math.MaxUint32 {
-			return value.Undefined, rt.rangeError("Invalid array length")
+		removed, th := rt.arraySpeciesCreate(a.o, del)
+		if th != nil {
+			return value.Undefined, th
 		}
-		removed := object.NewArray(rt.Realm, rt.ArrayProto)
 		for i := 0; i < del; i++ {
 			if h, th := a.has(start + i); th != nil {
 				return value.Undefined, th
@@ -279,10 +294,14 @@ func (rt *Runtime) setupArray() {
 				if th != nil {
 					return value.Undefined, th
 				}
-				removed.SetIndex(uint32(i), v)
+				if th := removed.put(i, v); th != nil {
+					return value.Undefined, th
+				}
 			}
 		}
-		removed.SetLength(uint32(del))
+		if th := removed.setLength(del); th != nil {
+			return value.Undefined, th
+		}
 		if len(items) != del {
 			if th := rt.moveElems(a, start+del, start+len(items), n-start-del); th != nil {
 				return value.Undefined, th
@@ -298,24 +317,42 @@ func (rt *Runtime) setupArray() {
 				return value.Undefined, th
 			}
 		}
-		return removed.Value(), a.setLength(n - del + len(items))
+		return removed.o.Value(), a.setLength(n - del + len(items))
 	})
 	rt.method(ap, "concat", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		o, th := rt.ToObject(this)
 		if th != nil {
 			return value.Undefined, th
 		}
-		out := object.NewArray(rt.Realm, rt.ArrayProto)
+		out, th := rt.arraySpeciesCreate(o, 0)
+		if th != nil {
+			return value.Undefined, th
+		}
 		n := 0
 		for _, x := range append([]value.Value{o.Value()}, args...) {
-			xo := object.Of(x)
-			if xo == nil || !xo.IsArray() {
-				out.SetIndex(uint32(n), x)
+			spread, th := rt.isConcatSpreadable(x)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if !spread {
+				if n >= 1<<53-1 {
+					return value.Undefined, rt.typeError("Array too long")
+				}
+				if th := out.put(n, x); th != nil {
+					return value.Undefined, th
+				}
 				n++
 				continue
 			}
+			xo := object.Of(x)
+			l, th := rt.lengthOf(x, xo)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if n+l > 1<<53-1 {
+				return value.Undefined, rt.typeError("Array too long")
+			}
 			xa := arrayLike{rt, x, xo}
-			l := int(xo.Length())
 			for i := 0; i < l; i++ {
 				if h, th := xa.has(i); th != nil {
 					return value.Undefined, th
@@ -324,13 +361,14 @@ func (rt *Runtime) setupArray() {
 					if th != nil {
 						return value.Undefined, th
 					}
-					out.SetIndex(uint32(n+i), v)
+					if th := out.put(n+i, v); th != nil {
+						return value.Undefined, th
+					}
 				}
 			}
 			n += l
 		}
-		out.SetLength(uint32(n))
-		return out.Value(), nil
+		return out.o.Value(), out.setLength(n)
 	})
 	join := func(rt *Runtime, this value.Value, sepv value.Value) (value.Value, *Throw) {
 		a, n, th := rt.arrayThis(this)
@@ -408,21 +446,24 @@ func (rt *Runtime) setupArray() {
 			return value.Undefined, th
 		}
 		for lo, hi := 0, n-1; lo < hi; lo, hi = lo+1, hi-1 {
+			var lv, hv value.Value
 			lh, th := a.has(lo)
 			if th != nil {
 				return value.Undefined, th
+			}
+			if lh {
+				if lv, th = a.get(lo); th != nil {
+					return value.Undefined, th
+				}
 			}
 			hh, th := a.has(hi)
 			if th != nil {
 				return value.Undefined, th
 			}
-			lv, th := a.get(lo)
-			if th != nil {
-				return value.Undefined, th
-			}
-			hv, th := a.get(hi)
-			if th != nil {
-				return value.Undefined, th
+			if hh {
+				if hv, th = a.get(hi); th != nil {
+					return value.Undefined, th
+				}
 			}
 			for _, x := range []struct {
 				i   int
@@ -525,16 +566,16 @@ func (rt *Runtime) setupArray() {
 				return value.Undefined, th
 			}
 			thisArg := arg(args, 1)
-			var out *object.Object
+			var out outArray
 			switch kind {
 			case itMap:
-				if n > math.MaxUint32 {
-					return value.Undefined, rt.rangeError("Invalid array length")
+				if out, th = rt.arraySpeciesCreate(a.o, n); th != nil {
+					return value.Undefined, th
 				}
-				out = object.NewArray(rt.Realm, rt.ArrayProto)
-				out.SetLength(uint32(n))
 			case itFilter:
-				out = object.NewArray(rt.Realm, rt.ArrayProto)
+				if out, th = rt.arraySpeciesCreate(a.o, 0); th != nil {
+					return value.Undefined, th
+				}
 			}
 			outN := 0
 			var cargs [3]value.Value
@@ -557,10 +598,14 @@ func (rt *Runtime) setupArray() {
 				}
 				switch kind {
 				case itMap:
-					out.SetIndex(uint32(i), r)
+					if th := out.put(i, r); th != nil {
+						return value.Undefined, th
+					}
 				case itFilter:
 					if truthy(r) {
-						out.SetIndex(uint32(outN), v)
+						if th := out.put(outN, v); th != nil {
+							return value.Undefined, th
+						}
 						outN++
 					}
 				case itSome:
@@ -583,7 +628,7 @@ func (rt *Runtime) setupArray() {
 			}
 			switch kind {
 			case itMap, itFilter:
-				return out.Value(), nil
+				return out.o.Value(), nil
 			case itSome:
 				return value.False, nil
 			case itEvery:
@@ -685,7 +730,6 @@ func (rt *Runtime) setupArray() {
 			return value.Undefined, th
 		}
 		var vals []value.Value
-		undefs := 0
 		for i := 0; i < n; i++ {
 			if h, th := a.has(i); th != nil {
 				return value.Undefined, th
@@ -696,54 +740,15 @@ func (rt *Runtime) setupArray() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			if v.IsUndefined() {
-				undefs++
-				continue
-			}
 			vals = append(vals, v)
 		}
-		var err *Throw
-		less := func(x, y value.Value) bool {
-			if err != nil {
-				return false
-			}
-			if !cmp.IsUndefined() {
-				r, th := rt.Call(cmp, value.Undefined, []value.Value{x, y})
-				if th != nil {
-					err = th
-					return false
-				}
-				f, th := rt.toFloat(r)
-				if th != nil {
-					err = th
-				}
-				return f < 0
-			}
-			sx, th := rt.ToString(x)
-			if th != nil {
-				err = th
-				return false
-			}
-			sy, th := rt.ToString(y)
-			if th != nil {
-				err = th
-				return false
-			}
-			return atom.Compare(sx, sy) < 0
-		}
-		sort.SliceStable(vals, func(i, j int) bool { return less(vals[i], vals[j]) })
-		if err != nil {
-			return value.Undefined, err
+		vals, th = rt.sortValues(vals, cmp)
+		if th != nil {
+			return value.Undefined, th
 		}
 		i := 0
 		for _, v := range vals {
 			if th := a.set(i, v); th != nil {
-				return value.Undefined, th
-			}
-			i++
-		}
-		for ; undefs > 0; undefs-- {
-			if th := a.set(i, value.Undefined); th != nil {
 				return value.Undefined, th
 			}
 			i++

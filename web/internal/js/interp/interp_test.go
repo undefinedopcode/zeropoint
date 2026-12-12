@@ -814,3 +814,22 @@ func TestBuiltinGaps(t *testing.T) {
 		}
 	}
 }
+
+func TestArrayMore(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`[1, 2, 3].at(-1) + "," + [1, [2, [3, [4]]]].flat(Infinity).join("") + "," + [1, 2].flatMap(x => [x, x * 2]).join("")`, "3,1234,1224"},
+		{`[1, 2, 3, 4, 5].copyWithin(0, 3).join("") + "," + [1, 2, 3].findLast(x => x < 3) + [1, 2, 3].findLastIndex(x => x > 5)`, "45345,2-1"},
+		{`var a = [3, 1, 2]; [a.toSorted().join(""), a.toReversed().join(""), a.toSpliced(1, 1, 9, 9).join(""), a.with(-1, 0).join(""), a.join("")].join()`, "123,213,3992,310,312"},
+		{`class A extends Array {} var a = new A(1, 2, 3); [a.map(x => x) instanceof A, a.filter(Boolean) instanceof A, a.slice() instanceof A, a.concat() instanceof A, [].map.call(a, x => x).constructor === A].join()`, "true,true,true,true,true"},
+		{`var a = [1]; a.constructor = { [Symbol.species]: function (n) { return { length: 0, n } } }; JSON.stringify(a.map(x => x * 2))`, `{"0":2,"length":0,"n":1}`},
+		{`var s = { length: 2, 0: "a", 1: "b", [Symbol.isConcatSpreadable]: true }; [].concat(s, [1], 2).join("")`, "ab12"},
+		{`try { Object.defineProperty([], "length", { value: -1 }) } catch (e) { e.name }`, "RangeError"},
+		{`try { Object.freeze([]).push() } catch (e) { e.name }`, "TypeError"},
+		{`Array.prototype[Symbol.unscopables].flat + "," + Object.getPrototypeOf(Array.prototype[Symbol.unscopables])`, "true,null"},
+		{`class B extends Array {} B.of(1, 2) instanceof B`, "true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

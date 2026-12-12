@@ -718,17 +718,25 @@ func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (boo
 }
 
 func (rt *Runtime) defineArrayLength(o *object.Object, d descriptor) (bool, *Throw) {
-	cur, _ := o.GetOwnProperty(rt.atoms.length)
-	if d.has&(hasGet|hasSet) != 0 || d.Flags&(object.Configurable|object.Enumerable) != 0 {
-		return false, nil
-	}
 	n := o.Length()
 	if d.has&hasValue != 0 {
-		l, th := rt.toArrayLength(d.Value)
+		// (ToUint32 and ToNumber: two conversions, as the spec has it)
+		f, th := rt.toFloat(d.Value)
 		if th != nil {
 			return false, th
 		}
+		l := value.ToUint32(f)
+		if f, th = rt.toFloat(d.Value); th != nil {
+			return false, th
+		}
+		if float64(l) != f {
+			return false, rt.rangeError("Invalid array length")
+		}
 		n = l
+	}
+	cur, _ := o.GetOwnProperty(rt.atoms.length)
+	if d.has&(hasGet|hasSet) != 0 || d.Flags&(object.Configurable|object.Enumerable) != 0 {
+		return false, nil
 	}
 	if cur.Flags&object.Writable == 0 && (n != o.Length() || d.has&hasWritable != 0 && d.Flags&object.Writable != 0) {
 		return false, nil

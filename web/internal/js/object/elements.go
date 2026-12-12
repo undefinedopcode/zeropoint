@@ -345,3 +345,6 @@ func (e *Elements) indexes() []uint32 {
 	}
 	return is
 }
+
+// LengthWritable reports whether an array's length is writable.
+func (o *Object) LengthWritable() bool { return o.elems == nil || !o.elems.lengthRO }

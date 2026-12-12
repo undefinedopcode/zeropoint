@@ -1,0 +1,539 @@
+package interp
+
+import (
+	"math"
+	"sort"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// outArray is a method's result: a plain array the method made (filled
+// by SetIndex), or whatever a species constructor made (filled by
+// CreateDataPropertyOrThrow).
+type outArray struct {
+	rt    *Runtime
+	o     *object.Object
+	plain bool
+}
+
+func (a outArray) put(i int, v value.Value) *Throw {
+	if a.plain && i < math.MaxUint32 && a.o.SetIndex(uint32(i), v) {
+		return nil
+	}
+	k := arrayLike{a.rt, a.o.Value(), a.o}.key(i)
+	ok, th := a.rt.defineOwn(a.o, k, dataDescriptor(v))
+	if th == nil && !ok {
+		th = a.rt.typeError("Cannot define property %d on %s", i, a.rt.describe(a.o.Value()))
+	}
+	return th
+}
+
+func (a outArray) setLength(n int) *Throw {
+	if a.plain {
+		a.o.SetLength(uint32(n))
+		return nil
+	}
+	return a.rt.Set(a.o.Value(), a.rt.atoms.length, value.Number(float64(n)), true)
+}
+
+// arrayCreate is ArrayCreate(n).
+func (rt *Runtime) arrayCreate(n int) (outArray, *Throw) {
+	if n > math.MaxUint32 {
+		return outArray{}, rt.rangeError("Invalid array length")
+	}
+	o := object.NewArray(rt.Realm, rt.ArrayProto)
+	if n > 0 {
+		o.SetLength(uint32(n))
+	}
+	return outArray{rt, o, true}, nil
+}
+
+// arraySpeciesCreate is ArraySpeciesCreate(orig, n).
+func (rt *Runtime) arraySpeciesCreate(orig *object.Object, n int) (outArray, *Throw) {
+	if orig.IsArray() && orig.Proto() == rt.ArrayProto && rt.arraySpeciesIntact(orig) {
+		return rt.arrayCreate(n)
+	}
+	isArr, th := rt.isArray(orig.Value())
+	if th != nil {
+		return outArray{}, th
+	}
+	if !isArr {
+		return rt.arrayCreate(n)
+	}
+	c, th := rt.Get(orig.Value(), rt.atoms.constructor)
+	if th != nil {
+		return outArray{}, th
+	}
+	if co := object.Of(c); co != nil {
+		if s, th := rt.Get(c, rt.sym.species.Atom()); th != nil {
+			return outArray{}, th
+		} else if s.IsNull() {
+			c = value.Undefined
+		} else {
+			c = s
+		}
+	}
+	if c.IsUndefined() || fnOfValue(c) == rt.arrayCtor {
+		return rt.arrayCreate(n)
+	}
+	if f := fnOfValue(c); f == nil || !f.IsConstructor() {
+		return outArray{}, rt.typeError("object.constructor[Symbol.species] is not a constructor")
+	}
+	v, th := rt.Construct(c, []value.Value{value.Number(float64(n))}, nil)
+	if th != nil {
+		return outArray{}, th
+	}
+	return outArray{rt, object.Of(v), false}, nil
+}
+
+// arraySpeciesIntact reports whether a plain array's species is Array:
+// no own constructor, Array.prototype.constructor and Array[@@species]
+// as built.
+func (rt *Runtime) arraySpeciesIntact(o *object.Object) bool {
+	if _, ok := o.GetOwnProperty(rt.atoms.constructor); ok {
+		return false
+	}
+	p, ok := rt.ArrayProto.GetOwnProperty(rt.atoms.constructor)
+	if !ok || p.IsAccessor() || fnOfValue(p.Value) != rt.arrayCtor {
+		return false
+	}
+	s, ok := rt.arrayCtor.GetOwnProperty(rt.sym.species.Atom())
+	return ok && s.IsAccessor() && fnOfValue(s.Getter) == rt.speciesGetter
+}
+
+// isConcatSpreadable is IsConcatSpreadable(v).
+func (rt *Runtime) isConcatSpreadable(v value.Value) (bool, *Throw) {
+	o := object.Of(v)
+	if o == nil {
+		return false, nil
+	}
+	s, th := rt.getProp(v, o, rt.sym.isConcatSpreadable.Atom())
+	if th != nil {
+		return false, th
+	}
+	if !s.IsUndefined() {
+		return truthy(s), nil
+	}
+	return rt.isArray(v)
+}
+
+// sortValues sorts vals by cmp (undefined: by string), undefineds last,
+// stably.
+func (rt *Runtime) sortValues(vals []value.Value, cmp value.Value) ([]value.Value, *Throw) {
+	var defined []value.Value
+	undefs := 0
+	for _, v := range vals {
+		if v.IsUndefined() {
+			undefs++
+		} else {
+			defined = append(defined, v)
+		}
+	}
+	var err *Throw
+	less := func(x, y value.Value) bool {
+		if err != nil {
+			return false
+		}
+		if !cmp.IsUndefined() {
+			r, th := rt.Call(cmp, value.Undefined, []value.Value{x, y})
+			if th != nil {
+				err = th
+				return false
+			}
+			f, th := rt.toFloat(r)
+			if th != nil {
+				err = th
+			}
+			return f < 0
+		}
+		sx, th := rt.ToString(x)
+		if th != nil {
+			err = th
+			return false
+		}
+		sy, th := rt.ToString(y)
+		if th != nil {
+			err = th
+			return false
+		}
+		return atom.Compare(sx, sy) < 0
+	}
+	sort.SliceStable(defined, func(i, j int) bool { return less(defined[i], defined[j]) })
+	if err != nil {
+		return nil, err
+	}
+	for ; undefs > 0; undefs-- {
+		defined = append(defined, value.Undefined)
+	}
+	return defined, nil
+}
+
+// flatten is FlattenIntoArray: it returns the next target index.
+func (rt *Runtime) flatten(target outArray, src arrayLike, n, start int, depth float64, mapper, thisArg value.Value) (int, *Throw) {
+	ti := start
+	for i := 0; i < n; i++ {
+		if h, th := src.has(i); th != nil {
+			return 0, th
+		} else if !h {
+			continue
+		}
+		v, th := src.get(i)
+		if th != nil {
+			return 0, th
+		}
+		if !mapper.IsUndefined() {
+			if v, th = rt.Call(mapper, thisArg, []value.Value{v, value.Number(float64(i)), src.v}); th != nil {
+				return 0, th
+			}
+		}
+		if depth > 0 {
+			isArr, th := rt.isArray(v)
+			if th != nil {
+				return 0, th
+			}
+			if isArr {
+				vo := object.Of(v)
+				vn, th := rt.lengthOf(v, vo)
+				if th != nil {
+					return 0, th
+				}
+				if ti, th = rt.flatten(target, arrayLike{rt, v, vo}, vn, ti, depth-1, value.Undefined, value.Undefined); th != nil {
+					return 0, th
+				}
+				continue
+			}
+		}
+		if ti >= 1<<53-1 {
+			return 0, rt.typeError("Array too long")
+		}
+		if th := target.put(ti, v); th != nil {
+			return 0, th
+		}
+		ti++
+	}
+	return ti, nil
+}
+
+// setupArrayMore adds Array's newer methods and Array[@@species].
+func (rt *Runtime) setupArrayMore(ctor *Function) {
+	ap := rt.ArrayProto
+	rt.arrayCtor = ctor
+	rt.getter(&ctor.Object, rt.sym.species.Atom(), "[Symbol.species]", func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+		return this, nil
+	})
+	if s, ok := ctor.GetOwnProperty(rt.sym.species.Atom()); ok {
+		rt.speciesGetter = fnOfValue(s.Getter)
+	}
+
+	rt.method(ap, "at", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		f, th := rt.toIntegerOrInfinity(arg(args, 0))
+		if th != nil {
+			return value.Undefined, th
+		}
+		if f < 0 {
+			f += float64(n)
+		}
+		if f < 0 || f >= float64(n) {
+			return value.Undefined, nil
+		}
+		return a.get(int(f))
+	})
+	rt.method(ap, "copyWithin", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		to, th := rt.relIndex(arg(args, 0), n, 0)
+		if th != nil {
+			return value.Undefined, th
+		}
+		from, th := rt.relIndex(arg(args, 1), n, 0)
+		if th != nil {
+			return value.Undefined, th
+		}
+		end, th := rt.relIndex(arg(args, 2), n, n)
+		if th != nil {
+			return value.Undefined, th
+		}
+		count := min(end-from, n-to)
+		if count <= 0 {
+			return a.v, nil
+		}
+		dir := 1
+		if from < to && to < from+count {
+			dir, from, to = -1, from+count-1, to+count-1
+		}
+		for ; count > 0; count-- {
+			if h, th := a.has(from); th != nil {
+				return value.Undefined, th
+			} else if h {
+				v, th := a.get(from)
+				if th != nil {
+					return value.Undefined, th
+				}
+				if th := a.set(to, v); th != nil {
+					return value.Undefined, th
+				}
+			} else if th := a.del(to); th != nil {
+				return value.Undefined, th
+			}
+			from, to = from+dir, to+dir
+		}
+		return a.v, nil
+	})
+	findLast := func(name string, index bool) {
+		rt.method(ap, name, 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+			a, n, th := rt.arrayThis(this)
+			if th != nil {
+				return value.Undefined, th
+			}
+			fn, th := rt.callback(arg(args, 0), name)
+			if th != nil {
+				return value.Undefined, th
+			}
+			for i := n - 1; i >= 0; i-- {
+				v, th := a.get(i)
+				if th != nil {
+					return value.Undefined, th
+				}
+				r, th := rt.Call(fn, arg(args, 1), []value.Value{v, value.Number(float64(i)), a.v})
+				if th != nil {
+					return value.Undefined, th
+				}
+				if truthy(r) {
+					if index {
+						return value.Number(float64(i)), nil
+					}
+					return v, nil
+				}
+			}
+			if index {
+				return value.Int(-1), nil
+			}
+			return value.Undefined, nil
+		})
+	}
+	findLast("findLast", false)
+	findLast("findLastIndex", true)
+	rt.method(ap, "flat", 0, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		depth := 1.0
+		if d := arg(args, 0); !d.IsUndefined() {
+			if depth, th = rt.toIntegerOrInfinity(d); th != nil {
+				return value.Undefined, th
+			}
+			depth = math.Max(depth, 0)
+		}
+		out, th := rt.arraySpeciesCreate(a.o, 0)
+		if th != nil {
+			return value.Undefined, th
+		}
+		_, th = rt.flatten(out, a, n, 0, depth, value.Undefined, value.Undefined)
+		return out.o.Value(), th
+	})
+	rt.method(ap, "flatMap", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		fn, th := rt.callback(arg(args, 0), "flatMap")
+		if th != nil {
+			return value.Undefined, th
+		}
+		out, th := rt.arraySpeciesCreate(a.o, 0)
+		if th != nil {
+			return value.Undefined, th
+		}
+		_, th = rt.flatten(out, a, n, 0, 1, fn, arg(args, 1))
+		return out.o.Value(), th
+	})
+	rt.method(ap, "toReversed", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		out, th := rt.arrayCreate(n)
+		if th != nil {
+			return value.Undefined, th
+		}
+		for i := 0; i < n; i++ {
+			v, th := a.get(n - 1 - i)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if th := out.put(i, v); th != nil {
+				return value.Undefined, th
+			}
+		}
+		return out.o.Value(), nil
+	})
+	rt.method(ap, "toSorted", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		cmp := arg(args, 0)
+		if !cmp.IsUndefined() && fnOfValue(cmp) == nil {
+			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined")
+		}
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		out, th := rt.arrayCreate(n)
+		if th != nil {
+			return value.Undefined, th
+		}
+		vals := make([]value.Value, n)
+		for i := range vals {
+			if vals[i], th = a.get(i); th != nil {
+				return value.Undefined, th
+			}
+		}
+		if vals, th = rt.sortValues(vals, cmp); th != nil {
+			return value.Undefined, th
+		}
+		for i, v := range vals {
+			if th := out.put(i, v); th != nil {
+				return value.Undefined, th
+			}
+		}
+		return out.o.Value(), nil
+	})
+	rt.method(ap, "toSpliced", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		start, th := rt.relIndex(arg(args, 0), n, 0)
+		if th != nil {
+			return value.Undefined, th
+		}
+		skip := 0
+		switch {
+		case len(args) == 1:
+			skip = n - start
+		case len(args) > 1:
+			d, th := rt.toIntegerOrInfinity(args[1])
+			if th != nil {
+				return value.Undefined, th
+			}
+			skip = int(math.Min(math.Max(d, 0), float64(n-start)))
+		}
+		var items []value.Value
+		if len(args) > 2 {
+			items = args[2:]
+		}
+		newLen := n + len(items) - skip
+		if newLen > 1<<53-1 {
+			return value.Undefined, rt.typeError("Invalid array length")
+		}
+		out, th := rt.arrayCreate(newLen)
+		if th != nil {
+			return value.Undefined, th
+		}
+		i := 0
+		for ; i < start; i++ {
+			v, th := a.get(i)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if th := out.put(i, v); th != nil {
+				return value.Undefined, th
+			}
+		}
+		for _, v := range items {
+			if th := out.put(i, v); th != nil {
+				return value.Undefined, th
+			}
+			i++
+		}
+		for r := start + skip; i < newLen; i, r = i+1, r+1 {
+			v, th := a.get(r)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if th := out.put(i, v); th != nil {
+				return value.Undefined, th
+			}
+		}
+		return out.o.Value(), nil
+	})
+	rt.method(ap, "with", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		rel, th := rt.toIntegerOrInfinity(arg(args, 0))
+		if th != nil {
+			return value.Undefined, th
+		}
+		at := rel
+		if rel < 0 {
+			at = float64(n) + rel
+		}
+		if at >= float64(n) || at < 0 {
+			return value.Undefined, rt.rangeError("Invalid index : %v", rel)
+		}
+		out, th := rt.arrayCreate(n)
+		if th != nil {
+			return value.Undefined, th
+		}
+		for i := 0; i < n; i++ {
+			v := arg(args, 1)
+			if i != int(at) {
+				if v, th = a.get(i); th != nil {
+					return value.Undefined, th
+				}
+			}
+			if th := out.put(i, v); th != nil {
+				return value.Undefined, th
+			}
+		}
+		return out.o.Value(), nil
+	})
+	rt.method(ap, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+		a, n, th := rt.arrayThis(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		if rt.joining[a.o] {
+			return atom.Empty.Value(), nil
+		}
+		rt.joining[a.o] = true
+		defer delete(rt.joining, a.o)
+		var out []uint16
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				out = append(out, ',')
+			}
+			v, th := a.get(i)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if v.IsNullish() {
+				continue
+			}
+			r, th := rt.invoke(v, "toLocaleString")
+			if th != nil {
+				return value.Undefined, th
+			}
+			s, th := rt.ToString(r)
+			if th != nil {
+				return value.Undefined, th
+			}
+			out = append(out, s.UTF16()...)
+		}
+		return atom.FromUTF16(out).Value(), nil
+	})
+	un := object.New(rt.Realm, nil)
+	for _, name := range []string{"at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"} {
+		un.DefineOwnProperty(rt.key(name), object.Property{Value: value.Bool(true), Flags: object.Default})
+	}
+	ap.DefineOwnProperty(rt.sym.unscopables.Atom(), object.Property{Value: un.Value(), Flags: object.Configurable})
+}
