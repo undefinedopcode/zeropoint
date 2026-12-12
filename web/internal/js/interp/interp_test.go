@@ -238,7 +238,7 @@ func TestForOf(t *testing.T) {
 		{`var a = [1, 2, 3]; var r = []; for (const x of a) { r.push(x); if (x == 1) a.push(4) } r.join()`, "1,2,3,4"},
 		{`var r = []; for (const e of ["a", "b"].entries()) r.push(e[0] + e[1]); r.join()`, "0a,1b"},
 		{`var r = []; for (const k of ["a", "b"].keys()) r.push(k); r.join()`, "0,1"},
-		{`Array.from === undefined && typeof Symbol.iterator`, "symbol"},
+		{`typeof Array.from + typeof Symbol.iterator`, "functionsymbol"},
 		{`Symbol("x").toString() + Symbol.for("k").description + (Symbol.for("k") === Symbol.for("k"))`, "Symbol(x)ktrue"},
 		{`Object.prototype.toString.call([][Symbol.iterator]())`, "[object Array Iterator]"},
 	} {
@@ -378,7 +378,7 @@ func TestDestructuring(t *testing.T) {
 		{`var o = {}; [o.a, o["b"]] = [1, 2]; o.a + o.b`, "3"},
 		{`try { eval("function f(a = 1) { 'use strict' }") } catch (e) { e.name }`, "SyntaxError"},
 		{`try { eval("function f(a, [a]) {}") } catch (e) { e.name }`, "SyntaxError"},
-		{`[...[1, 2], 3, ...new Set ? [] : []].join()`, "throw: ReferenceError: Set is not defined"},
+		{`[...[1, 2], 3, ...new Set ? [] : []].join()`, "1,2,3"},
 		{`[...[1, 2], 3, ..."ab"].join()`, "1,2,3,a,b"},
 		{`[0, ...[1], , 2].length`, "4"},
 		{`Math.max(...[1, 5, 3])`, "5"},
@@ -615,6 +615,41 @@ func TestSuperSetAndMore(t *testing.T) {
 		{`try { eval("class C { #x; m() { const {#x: x} = this } }") } catch (e) { e.name }`, "SyntaxError"},
 		{`var x = "outer"; class C { static { var x = "first" } static { this.v = x } } C.v`, "outer"},
 		{`class C { static { this.a = 1 } static b = this.a + 1 } C.b`, "2"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestMapSetReflect(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var m = new Map([[1, "a"], ["1", "b"]]); m.set(NaN, "n").set(-0, "z"); [m.get(1), m.get("1"), m.get(NaN), m.get(0), m.size, m.has(+0)].join()`, "a,b,n,z,4,true"},
+		{`var m = new Map([[1, 1], [2, 2], [3, 3]]); m.delete(2); [...m.keys()].join() + "|" + [...m].join(";")`, "1,3|1,1;3,3"},
+		{`var s = new Set([1, 2, 2, "2", 1.0]); [s.size, [...s].join()].join()`, "3,1,2,2"},
+		{`var s = new Set([1, 2, 3]), out = []; for (var x of s) { out.push(x); if (x === 1) { s.delete(2); s.add(4) } } out.join()`, "1,3,4"},
+		{`var m = new Map(); for (var i = 0; i < 1000; i++) m.set(i, i); for (var i = 0; i < 990; i++) m.delete(i); var it = m.keys(); it.next(); for (var i = 0; i < 2000; i++) { m.set("k" + i, 1); m.delete("k" + i) } [it.next().value, m.size].join()`, "991,10"},
+		{`var s = new Set([1, 2]), it = s.values(); it.next(); s.clear(); s.add(5); it.next().value`, "5"},
+		{`var out = []; new Map([["a", 1]]).forEach(function (v, k, m) { out.push(k, v, m instanceof Map, this.x) }, {x: 9}); out.join()`, "a,1,true,9"},
+		{`Object.prototype.toString.call(new Map().entries()) + Object.prototype.toString.call(new Set)`, "[object Map Iterator][object Set]"},
+		{`class M extends Map { constructor(e) { super(e); this.k = 1 } } var m = new M([[1, 2]]); [m.get(1), m.k, m instanceof Map].join()`, "2,1,true"},
+		{`try { Map() } catch (e) { e.name }`, "TypeError"},
+		{`try { Map.prototype.get.call(new Set, 1) } catch (e) { e.name }`, "TypeError"},
+		{`var g = Map.groupBy([1, 2, 3, 4], x => x % 2); [g.get(1).join(), g.get(0).join()].join("|")`, "1,3|2,4"},
+		{`var k = {}, w = new WeakMap([[k, 1]]); [w.get(k), w.has({}), w.delete(k), w.has(k)].join()`, "1,false,true,false"},
+		{`try { new WeakMap().set(1, 1) } catch (e) { e.name }`, "TypeError"},
+		{`var ws = new WeakSet, o = {}; ws.add(o); [ws.has(o), ws.has(Symbol()), new WeakSet().add(Symbol("x")) instanceof WeakSet].join()`, "true,false,true"},
+		{`try { new WeakSet().add(Symbol.for("r")) } catch (e) { e.name }`, "TypeError"},
+		{`var o = {}; [Reflect.defineProperty(o, "x", {value: 1}), Reflect.defineProperty(o, "x", {value: 2}), o.x].join()`, "true,false,1"},
+		{`var o = Object.freeze({a: 1}); [Reflect.set(o, "a", 2), Reflect.deleteProperty(o, "a"), Reflect.set({}, "b", 3)].join()`, "false,false,true"},
+		{`var o = { get x() { return this.y } }; Reflect.get(o, "x", {y: 7})`, "7"},
+		{`var r = {}; Reflect.set({ set x(v) { this.v = v } }, "x", 4, r); r.v`, "4"},
+		{`var s = Symbol("s"); Reflect.ownKeys({b: 1, 1: 0, [s]: 2, a: 3}).map(String).join()`, "1,b,a,Symbol(s)"},
+		{`class A { constructor() { this.nt = new.target } } class B {} var o = Reflect.construct(A, [], B); [o instanceof B, o.nt === B].join()`, "true,true"},
+		{`Reflect.apply(Math.max, null, [1, 5, 3]) + Reflect.has({a: 1}, "a") + Reflect.has([], "length")`, "7"},
+		{`try { Reflect.get(1, "x") } catch (e) { e.name }`, "TypeError"},
+		{`var a = [1, 2, 3]; [Reflect.set(a, "length", 1), a.length, Reflect.getPrototypeOf(a) === Array.prototype, Reflect.isExtensible(a), Reflect.preventExtensions(a), Reflect.isExtensible(a)].join()`, "true,1,true,true,true,false"},
+		{`Object.prototype.toString.call(Reflect)`, "[object Reflect]"},
 	} {
 		if got := eval(t, c.src); got != c.want {
 			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)

@@ -116,6 +116,9 @@ func (rt *Runtime) setupArray() {
 		o := object.Of(arg(args, 0))
 		return value.Bool(o != nil && o.IsArray()), nil
 	})
+	rt.method(c, "from", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		return rt.arrayFrom(this, ctor, args)
+	})
 	rt.method(c, "of", 0, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		return rt.NewArray(append([]value.Value(nil), args...)).Value(), nil
 	})
@@ -734,4 +737,106 @@ func (rt *Runtime) moveElems(a arrayLike, from, to, count int) *Throw {
 		}
 	}
 	return nil
+}
+
+// arrayFrom is Array.from(items, mapfn, thisArg) called on c.
+func (rt *Runtime) arrayFrom(c value.Value, array *Function, args []value.Value) (value.Value, *Throw) {
+	items, mapfn, thisArg := arg(args, 0), arg(args, 1), arg(args, 2)
+	if !mapfn.IsUndefined() && fnOfValue(mapfn) == nil {
+		return value.Undefined, rt.typeError("%s is not a function", rt.describe(mapfn))
+	}
+	cf := fnOfValue(c)
+	custom := cf != nil && cf != array && cf.IsConstructor()
+	create := func(n []value.Value) (*object.Object, *Throw) {
+		if !custom {
+			return rt.NewArray(nil), nil
+		}
+		v, th := rt.construct(cf, n, &cf.Object)
+		if th != nil {
+			return nil, th
+		}
+		return object.Of(v), nil
+	}
+	put := func(a *object.Object, i int, v value.Value) *Throw {
+		if !mapfn.IsUndefined() {
+			var th *Throw
+			if v, th = rt.Call(mapfn, thisArg, []value.Value{v, value.Number(float64(i))}); th != nil {
+				return th
+			}
+		}
+		if !custom && a.IsArray() && a.SetIndex(uint32(i), v) {
+			return nil
+		}
+		key := rt.Atoms.IndexAtom(uint32(i))
+		if i > math.MaxUint32-2 {
+			key = rt.key(value.NumberToString(float64(i)))
+		}
+		ok, th := rt.defineOwn(a, key, descriptor{Property: object.Property{Value: v, Flags: object.Default}, has: hasValue | hasWritable | hasEnumerable | hasConfigurable})
+		if th == nil && !ok {
+			th = rt.typeError("Cannot add property %d, object is not extensible", i)
+		}
+		return th
+	}
+	setLength := func(a *object.Object, n int) *Throw {
+		return rt.setWithReceiver(a, rt.atoms.length, value.Number(float64(n)), a.Value(), true)
+	}
+	m, th := rt.Get(items, rt.sym.iterator.Atom())
+	if th != nil {
+		return value.Undefined, th
+	}
+	if !m.IsNullish() {
+		if fnOfValue(m) == nil {
+			return value.Undefined, rt.typeError("%s is not a function", rt.describe(m))
+		}
+		a, th := create(nil)
+		if th != nil {
+			return value.Undefined, th
+		}
+		it, th := rt.Call(m, items, nil)
+		if th != nil {
+			return value.Undefined, th
+		}
+		if !isObject(it) {
+			return value.Undefined, rt.typeError("Result of the Symbol.iterator method is not an object")
+		}
+		next, th := rt.Get(it, rt.key("next"))
+		if th != nil {
+			return value.Undefined, th
+		}
+		for i := 0; ; i++ {
+			v, done, th := rt.iterStep(it, next)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if done {
+				return a.Value(), setLength(a, i)
+			}
+			if th := put(a, i, v); th != nil {
+				rt.iterClose(it, true)
+				return value.Undefined, th
+			}
+		}
+	}
+	src, th := rt.ToObject(items)
+	if th != nil {
+		return value.Undefined, th
+	}
+	n, th := rt.lengthOf(src.Value(), src)
+	if th != nil {
+		return value.Undefined, th
+	}
+	a, th := create([]value.Value{value.Number(float64(n))})
+	if th != nil {
+		return value.Undefined, th
+	}
+	for i := 0; i < n; i++ {
+		v, th := rt.Get(src.Value(), rt.Atoms.IndexAtom(uint32(i)))
+		if th != nil {
+			return value.Undefined, th
+		}
+		if th := put(a, i, v); th != nil {
+			return value.Undefined, th
+		}
+	}
+	return a.Value(), setLength(a, n)
 }

@@ -81,6 +81,8 @@ func (rt *Runtime) setup() {
 	rt.setupIterators()
 	rt.setupGenerators()
 	rt.setupAnnexBAccessors()
+	rt.setupMapSet()
+	rt.setupReflect()
 	rt.setupPromise()
 	rt.setupAsyncGenerators()
 	rt.setupNumber()
@@ -511,13 +513,27 @@ func (rt *Runtime) fromPropertyDescriptor(p object.Property) *object.Object {
 // definePropertyOrThrow is ValidateAndApplyPropertyDescriptor for
 // ordinary objects (and arrays' length), then the define.
 func (rt *Runtime) definePropertyOrThrow(o *object.Object, key atom.Atom, d descriptor) *Throw {
-	cur, exists := o.GetOwnProperty(key)
-	fail := func() *Throw {
-		return rt.typeError("Cannot redefine property: %s", rt.Atoms.Name(key))
+	_, exists := o.GetOwnProperty(key)
+	ok, th := rt.defineOwn(o, key, d)
+	switch {
+	case th != nil:
+		return th
+	case ok:
+		return nil
+	case !exists && !o.Extensible():
+		return rt.typeError("Cannot define property %s, object is not extensible", rt.Atoms.Name(key))
 	}
+	return rt.typeError("Cannot redefine property: %s", rt.Atoms.Name(key))
+}
+
+// defineOwn is [[DefineOwnProperty]] for ordinary objects (and arrays'
+// length): false if it isn't allowed.
+func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (bool, *Throw) {
+	cur, exists := o.GetOwnProperty(key)
+	fail := func() (bool, *Throw) { return false, nil }
 	if !exists {
 		if !o.Extensible() {
-			return rt.typeError("Cannot define property %s, object is not extensible", rt.Atoms.Name(key))
+			return fail()
 		}
 		p := d.Property
 		if !p.IsAccessor() && d.has&hasValue == 0 {
@@ -529,7 +545,7 @@ func (rt *Runtime) definePropertyOrThrow(o *object.Object, key atom.Atom, d desc
 		if !o.DefineOwnProperty(key, p) {
 			return fail()
 		}
-		return nil
+		return true, nil
 	}
 	// Merge d into cur, checking what a non-configurable property allows.
 	nw := cur
@@ -582,33 +598,33 @@ func (rt *Runtime) definePropertyOrThrow(o *object.Object, key atom.Atom, d desc
 	if !o.DefineOwnProperty(key, nw) {
 		return fail()
 	}
-	return nil
+	return true, nil
 }
 
-func (rt *Runtime) defineArrayLength(o *object.Object, d descriptor) *Throw {
+func (rt *Runtime) defineArrayLength(o *object.Object, d descriptor) (bool, *Throw) {
 	cur, _ := o.GetOwnProperty(rt.atoms.length)
 	if d.has&(hasGet|hasSet) != 0 || d.Flags&(object.Configurable|object.Enumerable) != 0 {
-		return rt.typeError("Cannot redefine property: length")
+		return false, nil
 	}
 	n := o.Length()
 	if d.has&hasValue != 0 {
 		l, th := rt.toArrayLength(d.Value)
 		if th != nil {
-			return th
+			return false, th
 		}
 		n = l
 	}
 	if cur.Flags&object.Writable == 0 && (n != o.Length() || d.has&hasWritable != 0 && d.Flags&object.Writable != 0) {
-		return rt.typeError("Cannot redefine property: length")
+		return false, nil
 	}
 	p := object.Property{Value: value.Number(float64(n)), Flags: cur.Flags & object.Writable}
 	if d.has&hasWritable != 0 {
 		p.Flags = d.Flags & object.Writable
 	}
 	if !o.DefineOwnProperty(rt.atoms.length, p) {
-		return rt.typeError("Cannot redefine property: length")
+		return false, nil
 	}
-	return nil
+	return true, nil
 }
 
 func (rt *Runtime) defineProperties(o *object.Object, props value.Value) *Throw {

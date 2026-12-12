@@ -173,6 +173,7 @@ type Runtime struct {
 	pendingThrow                                 *Throw                                // an interrupt that came in a job
 	newTarget                                    *object.Object                        // the next [[Construct]]\'s new.target (nil: the callee)
 	templates                                    map[*compiler.Template]*object.Object // tagged templates' strings arrays, by site
+	symRegistry                                  map[string]*atom.Symbol               // Symbol.for's
 	genFnShape                                   *object.Shape
 	iterResultShape                              *object.Shape
 	arrayIterProto                               *object.Object

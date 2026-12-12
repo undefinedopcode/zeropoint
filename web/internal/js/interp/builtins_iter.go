@@ -46,7 +46,8 @@ func (rt *Runtime) tag(o *object.Object, s string) {
 func (rt *Runtime) setupSymbol() {
 	sp := rt.NewObject()
 	rt.SymbolProto = sp
-	registry := map[string]*atom.Symbol{}
+	rt.symRegistry = map[string]*atom.Symbol{}
+	registry := rt.symRegistry
 	sym := rt.ctorGlobal("Symbol", 0, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		var desc *atom.String
 		if d := arg(args, 0); !d.IsUndefined() {
@@ -377,4 +378,14 @@ func (rt *Runtime) iterClose(it value.Value, quiet bool) *Throw {
 		return rt.typeError("Iterator result %s is not an object", rt.describe(r))
 	}
 	return nil
+}
+
+// symRegistered reports whether s is in the global symbol registry
+// (made by Symbol.for).
+func (rt *Runtime) symRegistered(s *atom.Symbol) bool {
+	if s.Description == nil {
+		return false
+	}
+	r, ok := rt.symRegistry[s.Description.String()]
+	return ok && r == s
 }

@@ -125,14 +125,19 @@ func (rt *Runtime) superCallArrow(ctor *Function, nt *object.Object, args []valu
 }
 
 // setWithReceiver is OrdinarySet: o[key] = v with receiver as setters'
-// this and as the object a data property is set on (o nil: none).
+// this and as the object a data property is set on; a failure throws
+// in strict code.
 func (rt *Runtime) setWithReceiver(o *object.Object, key atom.Atom, v, receiver value.Value, strict bool) *Throw {
-	fail := func() *Throw {
-		if strict {
-			return rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
-		}
-		return nil
+	ok, th := rt.ordinarySet(o, key, v, receiver)
+	if th == nil && !ok && strict {
+		return rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
 	}
+	return th
+}
+
+// ordinarySet is OrdinarySet (o nil: no prototype): false if it isn't
+// allowed.
+func (rt *Runtime) ordinarySet(o *object.Object, key atom.Atom, v, receiver value.Value) (bool, *Throw) {
 	for p := o; p != nil; p = p.Proto() {
 		prop, ok := p.GetOwnProperty(key)
 		if !ok {
@@ -140,32 +145,30 @@ func (rt *Runtime) setWithReceiver(o *object.Object, key atom.Atom, v, receiver 
 		}
 		if prop.IsAccessor() {
 			if prop.Setter.IsUndefined() {
-				return fail()
+				return false, nil
 			}
 			_, th := rt.Call(prop.Setter, receiver, []value.Value{v})
-			return th
+			return th == nil, th
 		}
 		if prop.Flags&object.Writable == 0 {
-			return fail()
+			return false, nil
 		}
 		break
 	}
 	ro := object.Of(receiver)
 	if ro == nil {
-		return fail()
+		return false, nil
 	}
 	if prop, ok := ro.GetOwnProperty(key); ok {
 		if prop.IsAccessor() || prop.Flags&object.Writable == 0 {
-			return fail()
+			return false, nil
 		}
-		prop.Value = v
-		ro.DefineOwnProperty(key, prop)
-		return nil
+		return rt.defineOwn(ro, key, descriptor{Property: object.Property{Value: v}, has: hasValue})
 	}
-	if !ro.Extensible() || !createDataProperty(ro, key, v) {
-		return fail()
+	if !ro.Extensible() {
+		return false, nil
 	}
-	return nil
+	return createDataProperty(ro, key, v), nil
 }
 
 // derivedRet is OpDerivedRet: what a derived class's constructor
