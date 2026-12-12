@@ -102,6 +102,20 @@ func (o *Object) GetIndex(i uint32) (value.Value, bool) {
 	return o.getOwn(o.shape.realm.Atoms.IndexAtom(i))
 }
 
+// PutIndex is SetIndex for an assignment (o[i] = v by [[Set]]): it
+// also reports false when adding the element would need a look along
+// the prototype chain (some prototype has elements or is a Proxy).
+// SetIndex, which doesn't look, is for defining elements on objects
+// being built.
+func (o *Object) PutIndex(i uint32, v value.Value) bool {
+	if o.shape.realm.indexedProtos {
+		if _, _, ok := o.elems.get(i); !ok {
+			return false
+		}
+	}
+	return o.SetIndex(i, v)
+}
+
 // SetIndex is o[i] = v for an own element or a new one: the fast path
 // of Set with an index key. It reports false when it can't do it here
 // (a class hook, an accessor or read-only element, a non-extensible
@@ -124,6 +138,9 @@ func (o *Object) SetIndex(i uint32, v value.Value) bool {
 	}
 	if o.shape.nonExt || o.shape.array && i >= e.length && e.lengthRO {
 		return false
+	}
+	if o.flags&isProto != 0 {
+		o.shape.realm.indexedProtos = true
 	}
 	if o.elems == nil {
 		o.elems = &Elements{}
@@ -283,6 +300,9 @@ func (o *Object) defineIndex(i uint32, v value.Value, f Flags) bool {
 	if e == nil {
 		e = &Elements{}
 		o.elems = e
+	}
+	if o.flags&isProto != 0 {
+		o.shape.realm.indexedProtos = true
 	}
 	if o.shape.array && i >= e.length {
 		e.length = i + 1

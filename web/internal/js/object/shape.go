@@ -46,6 +46,9 @@ type Realm struct {
 	Length atom.Atom // "length", which arrays answer themselves
 
 	epoch         uint32
+	// indexedProtos is set once some prototype has elements or is a
+	// Proxy: adding an element then has to look along the chain.
+	indexedProtos bool
 	nullRoot      *Shape
 	nullArrayRoot *Shape
 }
@@ -126,7 +129,7 @@ func (r *Realm) rootFor(p *Object) *Shape {
 		return p.ext.childRoot
 	}
 	p.extra().childRoot = &Shape{realm: r, proto: p}
-	p.flags |= isProto
+	r.markProto(p)
 	return p.ext.childRoot
 }
 
@@ -141,8 +144,16 @@ func (r *Realm) arrayRootFor(p *Object) *Shape {
 		return p.ext.childArrayRoot
 	}
 	p.extra().childArrayRoot = &Shape{realm: r, proto: p, array: true}
-	p.flags |= isProto
+	r.markProto(p)
 	return p.ext.childArrayRoot
+}
+
+// markProto marks p as a prototype.
+func (r *Realm) markProto(p *Object) {
+	p.flags |= isProto
+	if p.flags&proxied != 0 || p.elems != nil && p.elems.Len() > 0 {
+		r.indexedProtos = true
+	}
 }
 
 func (r *Realm) rootOf(p *Object, array bool) *Shape {

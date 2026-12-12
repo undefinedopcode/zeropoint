@@ -656,3 +656,35 @@ func TestMapSetReflect(t *testing.T) {
 		}
 	}
 }
+
+func TestProxy(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var log = []; var p = new Proxy({a: 1}, { get(t, k, r) { log.push(String(k)); return k in t ? t[k] * 10 : "none" } }); [p.a, p.b, p["a"]].join() + "|" + log.join()`, "10,none,10|a,b,a"},
+		{`var p = new Proxy({}, { set(t, k, v) { t[k] = v * 2; return true } }); p.x = 3; p.x`, "6"},
+		{`"use strict"; var p = new Proxy({}, { set() { return false } }); try { p.x = 1; "no" } catch (e) { e.name }`, "TypeError"},
+		{`var p = new Proxy({}, { set() { return false } }); p.x = 1; p.x`, "undefined"},
+		{`var p = new Proxy({}, { has(t, k) { return k === "magic" } }); ["magic" in p, "other" in p].join()`, "true,false"},
+		{`var p = new Proxy({a: 1, b: 2}, { deleteProperty(t, k) { return k !== "a" && delete t[k] } }); [delete p.a, delete p.b, Object.keys(p).join()].join()`, "false,true,a"},
+		{`var p = new Proxy({}, { ownKeys() { return ["z", "y"] }, getOwnPropertyDescriptor(t, k) { return {value: k, enumerable: true, configurable: true} } }); Object.keys(p).join() + JSON.stringify(Object.assign({}, p))`, `z,y{}`},
+		{`var proto = new Proxy({}, { get(t, k, r) { return "inherited " + String(k) } }); var o = Object.create(proto); o.own = 1; [o.own, o.foo].join()`, "1,inherited foo"},
+		{`var r; var proto = new Proxy({}, { set(t, k, v, recv) { r = recv; return true } }); var o = Object.create(proto); o.x = 1; [r === o, o.hasOwnProperty("x")].join()`, "true,false"},
+		{`var f = new Proxy(function (a, b) { return a + b }, { apply(t, th, args) { return t(...args) * 10 } }); [f(1, 2), typeof f].join()`, "30,function"},
+		{`class A { constructor(x) { this.x = x } } var P = new Proxy(A, { construct(t, args, nt) { return new t(args[0] + 1) } }); new P(1).x`, "2"},
+		{`var P = new Proxy(class { constructor() { this.v = new.target.name } }, {}); class B extends P {} new B().v`, "B"},
+		{`var {proxy, revoke} = Proxy.revocable({a: 1}, {}); var a = proxy.a; revoke(); try { proxy.a } catch (e) { a + e.name }`, "1TypeError"},
+		{`var p = new Proxy([1, 2], {}); [Array.isArray(p), Object.prototype.toString.call(p), JSON.stringify(p), p.length].join()`, "true,[object Array],[1,2],2"},
+		{`var t = {}; Object.defineProperty(t, "c", {value: 1}); var p = new Proxy(t, { get() { return 2 } }); try { p.c } catch (e) { e.name }`, "TypeError"},
+		{`var p = new Proxy({}, { getPrototypeOf() { return Array.prototype } }); [p instanceof Array, Object.getPrototypeOf(p) === Array.prototype].join()`, "true,true"},
+		{`var keys = []; for (var k in new Proxy({a: 1, b: 2}, { ownKeys(t) { return ["b", "a"] } })) keys.push(k); keys.join()`, "b,a"},
+		{`var p = new Proxy({}, { defineProperty(t, k, d) { t[k] = "via " + d.value; return true } }); Object.defineProperty(p, "x", {value: 1}); p.x`, "via 1"},
+		{`var p = new Proxy({}, {}); p.a = 1; Object.freeze(p); [Object.isFrozen(p), Reflect.set(p, "a", 2), p.a].join()`, "true,false,1"},
+		{`try { Proxy({}, {}) } catch (e) { e.name }`, "TypeError"},
+		{`[Proxy.prototype, Proxy.length, typeof Proxy.revocable].join()`, ",2,function"},
+		{`var o = {}; o.__proto__ = Array.prototype; [o instanceof Array, ({}).__proto__ === Object.prototype].join()`, "true,true"},
+		{`[Object.entries({a: 1, b: 2}).join(";"), Object.values({x: 3}).join(), Object.fromEntries([["k", 5]]).k, Object.hasOwn({q: 1}, "q")].join("|")`, "a,1;b,2|3|5|true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

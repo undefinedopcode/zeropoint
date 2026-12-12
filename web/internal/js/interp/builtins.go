@@ -83,6 +83,7 @@ func (rt *Runtime) setup() {
 	rt.setupAnnexBAccessors()
 	rt.setupMapSet()
 	rt.setupReflect()
+	rt.setupProxy()
 	rt.setupPromise()
 	rt.setupAsyncGenerators()
 	rt.setupNumber()
@@ -133,8 +134,8 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		_, ok := o.GetOwnProperty(key)
-		return value.Bool(ok), nil
+		_, ok, th := rt.getOwnProperty(o, key)
+		return value.Bool(ok), th
 	})
 	rt.method(op, "isPrototypeOf", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		v := object.Of(arg(args, 0))
@@ -145,12 +146,14 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		for p := v.Proto(); p != nil; p = p.Proto() {
+		for p := v; ; {
+			if p, th = rt.getPrototypeOf(p); th != nil || p == nil {
+				return value.False, th
+			}
 			if p == o {
 				return value.True, nil
 			}
 		}
-		return value.False, nil
 	})
 	rt.method(op, "propertyIsEnumerable", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		key, th := rt.ToPropertyKey(arg(args, 0))
@@ -161,8 +164,8 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		p, ok := o.GetOwnProperty(key)
-		return value.Bool(ok && p.Flags&object.Enumerable != 0), nil
+		p, ok, th := rt.getOwnProperty(o, key)
+		return value.Bool(ok && p.Flags&object.Enumerable != 0), th
 	})
 	rt.method(op, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		return rt.objectToString(this)
@@ -187,10 +190,11 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		if p := o.Proto(); p != nil {
-			return p.Value(), nil
+		p, th := rt.getPrototypeOf(o)
+		if th != nil || p == nil {
+			return value.Null, th
 		}
-		return value.Null, nil
+		return p.Value(), nil
 	})
 	rt.method(c, "setPrototypeOf", 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		v, pv := arg(args, 0), arg(args, 1)
@@ -205,10 +209,11 @@ func (rt *Runtime) setupObject() {
 		if o == nil {
 			return v, nil
 		}
-		if !rt.setProto(o, p) {
-			return value.Undefined, rt.typeError("Cannot set the prototype")
+		ok, th := rt.setPrototypeOf(o, p)
+		if th == nil && !ok {
+			th = rt.typeError("Cannot set the prototype of %s", rt.describe(v))
 		}
-		return v, nil
+		return v, th
 	})
 	rt.method(c, "create", 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		pv := arg(args, 0)
@@ -258,9 +263,9 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		p, ok := o.GetOwnProperty(key)
-		if !ok {
-			return value.Undefined, nil
+		p, ok, th := rt.getOwnProperty(o, key)
+		if th != nil || !ok {
+			return value.Undefined, th
 		}
 		return rt.fromPropertyDescriptor(p).Value(), nil
 	})
@@ -269,8 +274,12 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
+		own, th := rt.ownKeys(o)
+		if th != nil {
+			return value.Undefined, th
+		}
 		var keys []value.Value
-		for _, k := range o.OwnKeys() {
+		for _, k := range own {
 			if !rt.Atoms.IsSymbol(k) {
 				keys = append(keys, rt.keyValue(k))
 			}
@@ -282,14 +291,26 @@ func (rt *Runtime) setupObject() {
 		if th != nil {
 			return value.Undefined, th
 		}
+		own, th := rt.ownKeys(o)
+		if th != nil {
+			return value.Undefined, th
+		}
 		var keys []value.Value
-		for _, k := range o.OwnKeys() {
-			if p, ok := o.GetOwnProperty(k); ok && p.Flags&object.Enumerable != 0 && !rt.Atoms.IsSymbol(k) {
+		for _, k := range own {
+			if rt.Atoms.IsSymbol(k) {
+				continue
+			}
+			p, ok, th := rt.getOwnProperty(o, k)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if ok && p.Flags&object.Enumerable != 0 {
 				keys = append(keys, rt.keyValue(k))
 			}
 		}
 		return rt.NewArray(keys).Value(), nil
 	})
+	rt.setupObjectMore(c)
 	integrity := func(name string, frozen, test bool) {
 		rt.method(c, name, 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 			o := object.Of(arg(args, 0))
@@ -297,13 +318,17 @@ func (rt *Runtime) setupObject() {
 				if o == nil {
 					return value.True, nil
 				}
-				return value.Bool(testIntegrity(o, frozen)), nil
+				ok, th := rt.testIntegrityLevel(o, frozen)
+				return value.Bool(ok), th
 			}
 			if o == nil {
 				return arg(args, 0), nil
 			}
-			setIntegrity(o, frozen)
-			return o.Value(), nil
+			ok, th := rt.setIntegrityLevel(o, frozen)
+			if th == nil && !ok {
+				th = rt.typeError("Cannot %s", name)
+			}
+			return o.Value(), th
 		})
 	}
 	integrity("freeze", true, false)
@@ -312,19 +337,89 @@ func (rt *Runtime) setupObject() {
 	integrity("isSealed", false, true)
 	rt.method(c, "preventExtensions", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		if o := object.Of(arg(args, 0)); o != nil {
-			o.PreventExtensions()
+			ok, th := rt.preventExtensions(o)
+			if th == nil && !ok {
+				th = rt.typeError("Cannot prevent extensions")
+			}
+			if th != nil {
+				return value.Undefined, th
+			}
 		}
 		return arg(args, 0), nil
 	})
 	rt.method(c, "isExtensible", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		o := object.Of(arg(args, 0))
-		return value.Bool(o != nil && o.Extensible()), nil
+		if o == nil {
+			return value.False, nil
+		}
+		ok, th := rt.isExtensible(o)
+		return value.Bool(ok), th
 	})
+}
+
+// setIntegrityLevel is SetIntegrityLevel(o, sealed or frozen).
+func (rt *Runtime) setIntegrityLevel(o *object.Object, frozen bool) (bool, *Throw) {
+	if !o.IsProxy() {
+		setIntegrity(o, frozen)
+		return true, nil
+	}
+	ok, th := rt.preventExtensions(o)
+	if th != nil || !ok {
+		return false, th
+	}
+	keys, th := rt.ownKeys(o)
+	if th != nil {
+		return false, th
+	}
+	for _, k := range keys {
+		d := descriptor{has: hasConfigurable}
+		if frozen {
+			p, ok, th := rt.getOwnProperty(o, k)
+			if th != nil {
+				return false, th
+			}
+			if !ok {
+				continue
+			}
+			if !p.IsAccessor() {
+				d.has |= hasWritable
+			}
+		}
+		if th := rt.definePropertyOrThrow(o, k, d); th != nil {
+			return false, th
+		}
+	}
+	return true, nil
+}
+
+// testIntegrityLevel is TestIntegrityLevel(o, sealed or frozen).
+func (rt *Runtime) testIntegrityLevel(o *object.Object, frozen bool) (bool, *Throw) {
+	ext, th := rt.isExtensible(o)
+	if th != nil || ext {
+		return false, th
+	}
+	keys, th := rt.ownKeys(o)
+	if th != nil {
+		return false, th
+	}
+	for _, k := range keys {
+		p, ok, th := rt.getOwnProperty(o, k)
+		if th != nil {
+			return false, th
+		}
+		if ok && (p.Flags&object.Configurable != 0 || frozen && !p.IsAccessor() && p.Flags&object.Writable != 0) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // setProto is o.[[SetPrototypeOf]](p), refusing a cycle.
 func (rt *Runtime) setProto(o, p *object.Object) bool {
-	for q := p; q != nil; q = q.Proto() {
+	if o == rt.ObjectProto {
+		return o.Proto() == p // (an immutable prototype)
+	}
+	for q := p; q != nil && !q.IsProxy(); q = q.Proto() {
 		if q == o {
 			return false
 		}
@@ -366,7 +461,14 @@ func testIntegrity(o *object.Object, frozen bool) bool {
 // objectToString is Object.prototype.toString: [object Tag], Tag from
 // Symbol.toStringTag if it's a string, else from what v is.
 func (rt *Runtime) objectToString(v value.Value) (value.Value, *Throw) {
+	isArr, th := rt.isArray(v)
+	if th != nil {
+		return value.Undefined, th
+	}
 	tag := rt.classOf(v)
+	if isArr {
+		tag = "Array"
+	}
 	if !v.IsNullish() {
 		t, th := rt.Get(v, rt.sym.toStringTag.Atom())
 		if th != nil {
@@ -437,8 +539,8 @@ func (rt *Runtime) toPropertyDescriptor(v value.Value) (descriptor, *Throw) {
 	d.Getter, d.Setter = value.Undefined, value.Undefined
 	field := func(name string, bit uint8) (value.Value, bool, *Throw) {
 		k := rt.key(name)
-		if !hasProperty(o, k) {
-			return value.Undefined, false, nil
+		if has, th := rt.hasProperty(o, k); th != nil || !has {
+			return value.Undefined, false, th
 		}
 		x, th := rt.getProp(v, o, k)
 		if th != nil {
@@ -529,6 +631,9 @@ func (rt *Runtime) definePropertyOrThrow(o *object.Object, key atom.Atom, d desc
 // defineOwn is [[DefineOwnProperty]] for ordinary objects (and arrays'
 // length): false if it isn't allowed.
 func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (bool, *Throw) {
+	if pd := proxyOf(o); pd != nil {
+		return rt.proxyDefine(pd, key, d)
+	}
 	cur, exists := o.GetOwnProperty(key)
 	fail := func() (bool, *Throw) { return false, nil }
 	if !exists {
@@ -637,8 +742,15 @@ func (rt *Runtime) defineProperties(o *object.Object, props value.Value) *Throw 
 		d descriptor
 	}
 	var list []kd
-	for _, k := range po.OwnKeys() {
-		p, ok := po.GetOwnProperty(k)
+	keys, th := rt.ownKeys(po)
+	if th != nil {
+		return th
+	}
+	for _, k := range keys {
+		p, ok, th := rt.getOwnProperty(po, k)
+		if th != nil {
+			return th
+		}
 		if !ok || p.Flags&object.Enumerable == 0 {
 			continue
 		}
@@ -1380,11 +1492,13 @@ func (rt *Runtime) setupAnnexBAccessors() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			if old, ok := o.GetOwnProperty(key); ok && old.Flags&object.Configurable == 0 || !ok && !o.Extensible() {
-				return value.Undefined, rt.typeError("Cannot redefine property: %s", rt.keyString(key))
+			d := descriptor{Property: object.Property{Getter: value.Undefined, Setter: value.Undefined, Flags: object.IsAccessor | object.Enumerable | object.Configurable}, has: hasEnumerable | hasConfigurable}
+			if getter {
+				d.Getter, d.has = fn, d.has|hasGet
+			} else {
+				d.Setter, d.has = fn, d.has|hasSet
 			}
-			defineAccessorHalfFlags(o, key, fn, getter, object.Enumerable|object.Configurable)
-			return value.Undefined, nil
+			return value.Undefined, rt.definePropertyOrThrow(o, key, d)
 		})
 		rt.method(op, "__lookup"+kind+"__", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 			o, th := rt.ToObject(this)

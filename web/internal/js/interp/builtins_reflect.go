@@ -87,7 +87,8 @@ func (rt *Runtime) setupReflect() {
 		return value.Bool(ok), th
 	})
 	withKey("deleteProperty", 2, func(rt *Runtime, o *object.Object, k atom.Atom, _ []value.Value) (value.Value, *Throw) {
-		return value.Bool(o.Delete(k)), nil
+		ok, th := rt.deleteProperty(o, k)
+		return value.Bool(ok), th
 	})
 	withKey("get", 2, func(rt *Runtime, o *object.Object, k atom.Atom, args []value.Value) (value.Value, *Throw) {
 		receiver := o.Value()
@@ -97,25 +98,32 @@ func (rt *Runtime) setupReflect() {
 		return rt.getProp(receiver, o, k)
 	})
 	withKey("getOwnPropertyDescriptor", 2, func(rt *Runtime, o *object.Object, k atom.Atom, _ []value.Value) (value.Value, *Throw) {
-		if p, ok := o.GetOwnProperty(k); ok {
-			return rt.fromPropertyDescriptor(p).Value(), nil
+		p, ok, th := rt.getOwnProperty(o, k)
+		if th != nil || !ok {
+			return value.Undefined, th
 		}
-		return value.Undefined, nil
+		return rt.fromPropertyDescriptor(p).Value(), nil
 	})
 	withTarget("getPrototypeOf", 1, func(rt *Runtime, o *object.Object, _ []value.Value) (value.Value, *Throw) {
-		if p := o.Proto(); p != nil {
-			return p.Value(), nil
+		p, th := rt.getPrototypeOf(o)
+		if th != nil || p == nil {
+			return value.Null, th
 		}
-		return value.Null, nil
+		return p.Value(), nil
 	})
 	withKey("has", 2, func(rt *Runtime, o *object.Object, k atom.Atom, _ []value.Value) (value.Value, *Throw) {
-		return value.Bool(hasProperty(o, k)), nil
+		ok, th := rt.hasProperty(o, k)
+		return value.Bool(ok), th
 	})
 	withTarget("isExtensible", 1, func(rt *Runtime, o *object.Object, _ []value.Value) (value.Value, *Throw) {
-		return value.Bool(o.Extensible()), nil
+		ok, th := rt.isExtensible(o)
+		return value.Bool(ok), th
 	})
 	withTarget("ownKeys", 1, func(rt *Runtime, o *object.Object, _ []value.Value) (value.Value, *Throw) {
-		keys := o.OwnKeys()
+		keys, th := rt.ownKeys(o)
+		if th != nil {
+			return value.Undefined, th
+		}
 		vals := make([]value.Value, len(keys))
 		for i, k := range keys {
 			vals[i] = rt.keyValue(k)
@@ -123,15 +131,15 @@ func (rt *Runtime) setupReflect() {
 		return rt.NewArray(vals).Value(), nil
 	})
 	withTarget("preventExtensions", 1, func(rt *Runtime, o *object.Object, _ []value.Value) (value.Value, *Throw) {
-		o.PreventExtensions()
-		return value.True, nil
+		ok, th := rt.preventExtensions(o)
+		return value.Bool(ok), th
 	})
 	withKey("set", 3, func(rt *Runtime, o *object.Object, k atom.Atom, args []value.Value) (value.Value, *Throw) {
 		receiver := o.Value()
 		if len(args) > 3 {
 			receiver = args[3]
 		}
-		ok, th := rt.ordinarySet(o, k, arg(args, 2), receiver)
+		ok, th := rt.setProp(o, k, arg(args, 2), receiver)
 		return value.Bool(ok), th
 	})
 	withTarget("setPrototypeOf", 2, func(rt *Runtime, o *object.Object, args []value.Value) (value.Value, *Throw) {
@@ -140,6 +148,7 @@ func (rt *Runtime) setupReflect() {
 		if p == nil && !pv.IsNull() {
 			return value.Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.describe(pv))
 		}
-		return value.Bool(rt.setProto(o, p)), nil
+		ok, th := rt.setPrototypeOf(o, p)
+		return value.Bool(ok), th
 	})
 }

@@ -44,17 +44,19 @@ func (a arrayLike) get(i int) (value.Value, *Throw) {
 	return a.rt.getProp(a.v, a.o, a.key(i))
 }
 
-func (a arrayLike) has(i int) bool { return hasProperty(a.o, a.key(i)) }
+func (a arrayLike) has(i int) (bool, *Throw) { return a.rt.hasProperty(a.o, a.key(i)) }
 
 func (a arrayLike) set(i int, v value.Value) *Throw {
-	if i < math.MaxUint32 && a.o.SetIndex(uint32(i), v) {
+	if i < math.MaxUint32 && a.o.PutIndex(uint32(i), v) {
 		return nil
 	}
 	return a.rt.Set(a.v, a.key(i), v, true)
 }
 
 func (a arrayLike) del(i int) *Throw {
-	if !a.o.Delete(a.key(i)) {
+	if ok, th := a.rt.deleteProperty(a.o, a.key(i)); th != nil {
+		return th
+	} else if !ok {
 		return a.rt.typeError("Cannot delete property '%d' of %s", i, a.rt.typeName(a.v))
 	}
 	return nil
@@ -113,8 +115,8 @@ func (rt *Runtime) setupArray() {
 	}, ap)
 	c := &ctor.Object
 	rt.method(c, "isArray", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
-		o := object.Of(arg(args, 0))
-		return value.Bool(o != nil && o.IsArray()), nil
+		ok, th := rt.isArray(arg(args, 0))
+		return value.Bool(ok), th
 	})
 	rt.method(c, "from", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		return rt.arrayFrom(this, ctor, args)
@@ -127,7 +129,7 @@ func (rt *Runtime) setupArray() {
 		if o := object.Of(this); o != nil && o.IsArray() {
 			n := o.Length()
 			i := 0
-			for ; i < len(args) && n+uint32(i) < math.MaxUint32 && o.SetIndex(n+uint32(i), args[i]); i++ {
+			for ; i < len(args) && n+uint32(i) < math.MaxUint32 && o.PutIndex(n+uint32(i), args[i]); i++ {
 			}
 			if i == len(args) {
 				return value.Number(float64(o.Length())), nil
@@ -191,6 +193,9 @@ func (rt *Runtime) setupArray() {
 			return value.Undefined, th
 		}
 		if k := len(args); k > 0 {
+			if n+k > 1<<53-1 {
+				return value.Undefined, rt.typeError("Unshifting %d elements on an array-like of length %d is disallowed", k, n)
+			}
 			if th := rt.moveElems(a, 0, k, n); th != nil {
 				return value.Undefined, th
 			}
@@ -215,10 +220,15 @@ func (rt *Runtime) setupArray() {
 		if th != nil {
 			return value.Undefined, th
 		}
+		if end-start > math.MaxUint32 {
+			return value.Undefined, rt.rangeError("Invalid array length")
+		}
 		out := object.NewArray(rt.Realm, rt.ArrayProto)
 		j := 0
 		for i := start; i < end; i, j = i+1, j+1 {
-			if !a.has(i) {
+			if h, th := a.has(i); th != nil {
+				return value.Undefined, th
+			} else if !h {
 				continue
 			}
 			v, th := a.get(i)
@@ -254,9 +264,17 @@ func (rt *Runtime) setupArray() {
 		if len(args) > 2 {
 			items = args[2:]
 		}
+		if n+len(items)-del > 1<<53-1 {
+			return value.Undefined, rt.typeError("Splicing would make an array-like's length exceed 2^53-1")
+		}
+		if del > math.MaxUint32 {
+			return value.Undefined, rt.rangeError("Invalid array length")
+		}
 		removed := object.NewArray(rt.Realm, rt.ArrayProto)
 		for i := 0; i < del; i++ {
-			if a.has(start + i) {
+			if h, th := a.has(start + i); th != nil {
+				return value.Undefined, th
+			} else if h {
 				v, th := a.get(start + i)
 				if th != nil {
 					return value.Undefined, th
@@ -299,7 +317,9 @@ func (rt *Runtime) setupArray() {
 			xa := arrayLike{rt, x, xo}
 			l := int(xo.Length())
 			for i := 0; i < l; i++ {
-				if xa.has(i) {
+				if h, th := xa.has(i); th != nil {
+					return value.Undefined, th
+				} else if h {
 					v, th := xa.get(i)
 					if th != nil {
 						return value.Undefined, th
@@ -388,7 +408,14 @@ func (rt *Runtime) setupArray() {
 			return value.Undefined, th
 		}
 		for lo, hi := 0, n-1; lo < hi; lo, hi = lo+1, hi-1 {
-			lh, hh := a.has(lo), a.has(hi)
+			lh, th := a.has(lo)
+			if th != nil {
+				return value.Undefined, th
+			}
+			hh, th := a.has(hi)
+			if th != nil {
+				return value.Undefined, th
+			}
 			lv, th := a.get(lo)
 			if th != nil {
 				return value.Undefined, th
@@ -450,8 +477,12 @@ func (rt *Runtime) setupArray() {
 				from = f
 			}
 			for i := from; i != stop && i >= 0 && i < n; i += step {
-				if !includes && !a.has(i) {
-					continue
+				if !includes {
+					if h, th := a.has(i); th != nil {
+						return value.Undefined, th
+					} else if !h {
+						continue
+					}
 				}
 				v, th := a.get(i)
 				if th != nil {
@@ -497,6 +528,9 @@ func (rt *Runtime) setupArray() {
 			var out *object.Object
 			switch kind {
 			case itMap:
+				if n > math.MaxUint32 {
+					return value.Undefined, rt.rangeError("Invalid array length")
+				}
 				out = object.NewArray(rt.Realm, rt.ArrayProto)
 				out.SetLength(uint32(n))
 			case itFilter:
@@ -505,8 +539,12 @@ func (rt *Runtime) setupArray() {
 			outN := 0
 			var cargs [3]value.Value
 			for i := 0; i < n; i++ {
-				if kind != itFind && kind != itFindIndex && !a.has(i) {
-					continue
+				if kind != itFind && kind != itFindIndex {
+					if h, th := a.has(i); th != nil {
+						return value.Undefined, th
+					} else if !h {
+						continue
+					}
 				}
 				v, th := a.get(i)
 				if th != nil {
@@ -581,7 +619,12 @@ func (rt *Runtime) setupArray() {
 			if len(args) > 1 {
 				acc = args[1]
 			} else {
-				for ; i >= 0 && i < n && !a.has(i); i += step {
+				for ; i >= 0 && i < n; i += step {
+					if h, th := a.has(i); th != nil {
+						return value.Undefined, th
+					} else if h {
+						break
+					}
 				}
 				if i < 0 || i >= n {
 					return value.Undefined, rt.typeError("Reduce of empty array with no initial value")
@@ -593,7 +636,9 @@ func (rt *Runtime) setupArray() {
 			}
 			var cargs [4]value.Value
 			for ; i >= 0 && i < n; i += step {
-				if !a.has(i) {
+				if h, th := a.has(i); th != nil {
+					return value.Undefined, th
+				} else if !h {
 					continue
 				}
 				v, th := a.get(i)
@@ -642,7 +687,9 @@ func (rt *Runtime) setupArray() {
 		var vals []value.Value
 		undefs := 0
 		for i := 0; i < n; i++ {
-			if !a.has(i) {
+			if h, th := a.has(i); th != nil {
+				return value.Undefined, th
+			} else if !h {
 				continue
 			}
 			v, th := a.get(i)
@@ -714,7 +761,9 @@ func (rt *Runtime) setupArray() {
 // order that doesn't overwrite any before it's moved), holes included.
 func (rt *Runtime) moveElems(a arrayLike, from, to, count int) *Throw {
 	step := func(i int) *Throw {
-		if a.has(from + i) {
+		if h, th := a.has(from + i); th != nil {
+			return th
+		} else if h {
 			v, th := a.get(from + i)
 			if th != nil {
 				return th

@@ -569,7 +569,7 @@ outer:
 				v := ld(uint32(a))
 				ov, k := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
-				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 && o.SetIndex(uint32(k.AsInt()), v) {
+				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 && o.PutIndex(uint32(k.AsInt()), v) {
 					continue
 				}
 				fr.pc = int32(pc)

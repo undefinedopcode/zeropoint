@@ -449,12 +449,20 @@ func (rt *Runtime) keyString(k atom.Atom) *atom.String {
 
 // enumerableOwnKeys are o's own enumerable string keys, in order.
 func (rt *Runtime) enumerableOwnKeys(o *object.Object) ([]atom.Atom, *Throw) {
+	keys, th := rt.ownKeys(o)
+	if th != nil {
+		return nil, th
+	}
 	var out []atom.Atom
-	for _, k := range o.OwnKeys() {
+	for _, k := range keys {
 		if rt.Atoms.IsSymbol(k) {
 			continue
 		}
-		if p, ok := o.GetOwnProperty(k); ok && p.Flags&object.Enumerable != 0 {
+		p, ok, th := rt.getOwnProperty(o, k)
+		if th != nil {
+			return nil, th
+		}
+		if ok && p.Flags&object.Enumerable != 0 {
 			out = append(out, k)
 		}
 	}
@@ -893,11 +901,8 @@ func (js *jsonStringifier) array(o *object.Object) *Throw {
 	return nil
 }
 
-// isArrayV is IsArray(v) (no proxies yet: an array object).
-func (rt *Runtime) isArrayV(v value.Value) (bool, *Throw) {
-	o := object.Of(v)
-	return o != nil && o.IsArray(), nil
-}
+// isArrayV is IsArray(v).
+func (rt *Runtime) isArrayV(v value.Value) (bool, *Throw) { return rt.isArray(v) }
 
 // rawJSONTag marks JSON.rawJSON's objects.
 type rawJSONTag struct{}

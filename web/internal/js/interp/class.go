@@ -139,6 +139,9 @@ func (rt *Runtime) setWithReceiver(o *object.Object, key atom.Atom, v, receiver 
 // allowed.
 func (rt *Runtime) ordinarySet(o *object.Object, key atom.Atom, v, receiver value.Value) (bool, *Throw) {
 	for p := o; p != nil; p = p.Proto() {
+		if p.IsProxy() {
+			return rt.proxySet(p, key, v, receiver)
+		}
 		prop, ok := p.GetOwnProperty(key)
 		if !ok {
 			continue
@@ -159,11 +162,18 @@ func (rt *Runtime) ordinarySet(o *object.Object, key atom.Atom, v, receiver valu
 	if ro == nil {
 		return false, nil
 	}
-	if prop, ok := ro.GetOwnProperty(key); ok {
+	prop, ok, th := rt.getOwnProperty(ro, key)
+	if th != nil {
+		return false, th
+	}
+	if ok {
 		if prop.IsAccessor() || prop.Flags&object.Writable == 0 {
 			return false, nil
 		}
 		return rt.defineOwn(ro, key, descriptor{Property: object.Property{Value: v}, has: hasValue})
+	}
+	if ro.IsProxy() {
+		return rt.defineOwn(ro, key, descriptor{Property: object.Property{Value: v, Flags: object.Default}, has: hasValue | hasWritable | hasEnumerable | hasConfigurable})
 	}
 	if !ro.Extensible() {
 		return false, nil

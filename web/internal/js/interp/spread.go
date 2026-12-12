@@ -77,14 +77,21 @@ func (rt *Runtime) copyData(o *object.Object, src value.Value, skip []atom.Atom)
 	if th != nil {
 		return th
 	}
+	keys, th := rt.ownKeys(so)
+	if th != nil {
+		return th
+	}
 next:
-	for _, k := range so.OwnKeys() {
+	for _, k := range keys {
 		for _, s := range skip {
 			if s == k {
 				continue next
 			}
 		}
-		p, ok := so.GetOwnProperty(k)
+		p, ok, th := rt.getOwnProperty(so, k)
+		if th != nil {
+			return th
+		}
 		if !ok || p.Flags&object.Enumerable == 0 {
 			continue
 		}

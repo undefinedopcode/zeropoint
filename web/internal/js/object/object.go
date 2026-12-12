@@ -76,12 +76,29 @@ const (
 	isProto  objFlags = 1 << iota // some shape's prototype: changes bump the epoch
 	callable                      // the runtime's function object, embedding this one
 	classed                       // ext.class is set
+	proxied                       // a Proxy: (classed too) Get and Set stop at it
 )
+
+// SetProxy marks o (which has class hooks) as a Proxy: a Get or Set
+// that reaches it, on it or as a prototype, gives the caller a proxy
+// marker (see Accessor) to run its traps with.
+func (o *Object) SetProxy() { o.flags |= proxied }
+
+// IsProxy reports whether SetProxy marked o.
+func (o *Object) IsProxy() bool { return o.flags&proxied != 0 }
 
 // Accessor is a getter/setter pair, held in an accessor property's slot.
 type Accessor struct {
 	value.Header
 	Get, Set value.Value // undefined when absent
+	// Proxy (not nil) makes this a proxy marker: Get or Set reached a
+	// Proxy, which the caller asks for Key (with its own receiver).
+	Proxy *Object
+	Key   atom.Atom
+}
+
+func proxyMarker(p *Object, key atom.Atom) *Accessor {
+	return &Accessor{Header: value.Header{Kind: value.KindAccessor}, Get: value.Undefined, Set: value.Undefined, Proxy: p, Key: key}
 }
 
 // AccessorOf is v's accessor, or nil.
@@ -263,8 +280,12 @@ func toProperty(v value.Value, f Flags) Property {
 }
 
 // getOwn is o's own property key's value, or its *Accessor's value.
+// (A Proxy answers with a proxy marker, an accessor, for every key.)
 func (o *Object) getOwn(key atom.Atom) (value.Value, bool) {
 	if o.flags&classed != 0 && o.ext.class.GetOwnProperty != nil {
+		if o.flags&proxied != 0 {
+			return value.FromHeap(unsafe.Pointer(proxyMarker(o, key))), true
+		}
 		p, ok := o.ext.class.GetOwnProperty(o, key)
 		if !ok {
 			return value.Undefined, false
@@ -343,6 +364,9 @@ func (o *Object) setFound(p prop, v value.Value) (SetResult, *Accessor) {
 // setSlow finds where key is (own, inherited or nowhere) and sets it.
 func (o *Object) setSlow(key atom.Atom, v value.Value) (SetResult, *Accessor) {
 	for h := o; h != nil; h = h.shape.proto {
+		if h.flags&proxied != 0 {
+			return SetCallSetter, proxyMarker(h, key)
+		}
 		p, ok := h.GetOwnProperty(key)
 		if !ok {
 			continue
@@ -494,7 +518,7 @@ func (o *Object) SetProto(p *Object) bool {
 	if s.nonExt {
 		return false
 	}
-	for q := p; q != nil; q = q.shape.proto {
+	for q := p; q != nil && q.flags&proxied == 0; q = q.shape.proto {
 		if q == o {
 			return false
 		}

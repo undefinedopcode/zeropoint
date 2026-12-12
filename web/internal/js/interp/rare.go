@@ -75,10 +75,14 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpArgs:
 		return rt.newArguments(fr).Value(), -1, nil
 	case compiler.OpForIn:
-		return rt.newForIn(ld(ops[0])), -1, nil
+		v, th := rt.newForIn(ld(ops[0]))
+		return v, -1, th
 	case compiler.OpForInNext:
 		it := object.Of(ld(ops[0])).Host().(*forIn)
-		k, ok := it.next(rt)
+		k, ok, th := it.next(rt)
+		if th != nil {
+			return none, -1, th
+		}
 		if !ok {
 			return none, int32(ops[1]), nil
 		}
@@ -171,7 +175,15 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			c = c.parent
 		}
 		key := f.Names[ops[0]]
-		if o := object.Of(c.vals[ops[2]]); o != nil && hasProperty(o, key) {
+		o := object.Of(c.vals[ops[2]])
+		has := false
+		if o != nil {
+			var th *Throw
+			if has, th = rt.hasProperty(o, key); th != nil {
+				return none, -1, th
+			}
+		}
+		if has {
 			if _, ok := o.Host().(varEnvTag); !ok {
 				// (a with's object: not names its Symbol.unscopables blocks)
 				u, th := rt.Get(o.Value(), rt.sym.unscopables.Atom())
@@ -560,39 +572,54 @@ type forIn struct {
 	i    int
 }
 
-func (rt *Runtime) newForIn(v value.Value) value.Value {
+func (rt *Runtime) newForIn(v value.Value) (value.Value, *Throw) {
 	it := &forIn{}
 	holder := object.New(rt.Realm, nil)
 	holder.SetHost(it)
 	if v.IsNullish() {
-		return holder.Value()
+		return holder.Value(), nil
 	}
 	o, _ := rt.ToObject(v)
 	it.o = o
 	seen := map[atom.Atom]bool{}
-	for p := o; p != nil; p = p.Proto() {
-		for _, k := range p.OwnKeys() {
+	for p := o; p != nil; {
+		keys, th := rt.ownKeys(p)
+		if th != nil {
+			return value.Undefined, th
+		}
+		for _, k := range keys {
 			if rt.Atoms.IsSymbol(k) || seen[k] {
 				continue
 			}
 			seen[k] = true
-			if d, ok := p.GetOwnProperty(k); ok && d.Flags&object.Enumerable != 0 {
+			d, ok, th := rt.getOwnProperty(p, k)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if ok && d.Flags&object.Enumerable != 0 {
 				it.keys = append(it.keys, k)
 			}
 		}
+		if p, th = rt.getPrototypeOf(p); th != nil {
+			return value.Undefined, th
+		}
 	}
-	return holder.Value()
+	return holder.Value(), nil
 }
 
-func (it *forIn) next(rt *Runtime) (value.Value, bool) {
+func (it *forIn) next(rt *Runtime) (value.Value, bool, *Throw) {
 	for it.i < len(it.keys) {
 		k := it.keys[it.i]
 		it.i++
-		if hasProperty(it.o, k) {
-			return rt.keyValue(k), true
+		has, th := rt.hasProperty(it.o, k)
+		if th != nil {
+			return value.Undefined, false, th
+		}
+		if has {
+			return rt.keyValue(k), true, nil
 		}
 	}
-	return value.Undefined, false
+	return value.Undefined, false, nil
 }
 
 // varEnvTag marks a function's object for the vars a sloppy eval in it

@@ -444,12 +444,14 @@ func (rt *Runtime) ordinaryHasInstance(f *Function, v value.Value) (bool, *Throw
 	if p == nil {
 		return false, rt.typeError("Function has non-object prototype in instanceof check")
 	}
-	for q := o.Proto(); q != nil; q = q.Proto() {
+	for q := o; ; {
+		if q, th = rt.getPrototypeOf(q); th != nil || q == nil {
+			return false, th
+		}
 		if q == p {
 			return true, nil
 		}
 	}
-	return false, nil
 }
 
 // In is k in o.
@@ -462,7 +464,7 @@ func (rt *Runtime) In(k, ov value.Value) (bool, *Throw) {
 	if th != nil {
 		return false, th
 	}
-	return hasProperty(o, key), nil
+	return rt.hasProperty(o, key)
 }
 
 func hasProperty(o *object.Object, key atom.Atom) bool {
@@ -486,7 +488,11 @@ func (rt *Runtime) getProp(receiver value.Value, o *object.Object, key atom.Atom
 }
 
 func (rt *Runtime) callGetter(acc value.Value, receiver value.Value) (value.Value, *Throw) {
-	g := object.AccessorOf(acc).Get
+	a := object.AccessorOf(acc)
+	if a.Proxy != nil {
+		return rt.proxyGet(a.Proxy, a.Key, receiver)
+	}
+	g := a.Get
 	if g.IsUndefined() {
 		return value.Undefined, nil
 	}
@@ -538,6 +544,13 @@ func (rt *Runtime) getPrimitive(v value.Value, key atom.Atom) (value.Value, *Thr
 // do: a setter to call, an array's length to convert, or a failure.
 func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.Atom, v value.Value, r object.SetResult, acc *object.Accessor, strict bool) *Throw {
 	if r == object.SetCallSetter {
+		if acc.Proxy != nil {
+			ok, th := rt.proxySet(acc.Proxy, acc.Key, v, receiver)
+			if th == nil && !ok && strict {
+				th = rt.typeError("'set' on proxy: trap returned falsish for property '%s'", rt.Atoms.Name(key))
+			}
+			return th
+		}
 		if acc.Set.IsUndefined() {
 			if strict {
 				return rt.typeError("Cannot set property %s of %s which has only a getter", rt.Atoms.Name(key), rt.typeName(receiver))
@@ -676,8 +689,9 @@ func (rt *Runtime) Delete(v value.Value, key atom.Atom, strict bool) (bool, *Thr
 	if th != nil {
 		return false, th
 	}
-	if o.Delete(key) {
-		return true, nil
+	ok, th := rt.deleteProperty(o, key)
+	if th != nil || ok {
+		return ok, th
 	}
 	if strict {
 		return false, rt.typeError("Cannot delete property '%s' of %s", rt.Atoms.Name(key), rt.typeName(v))
