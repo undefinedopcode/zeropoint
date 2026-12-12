@@ -195,6 +195,7 @@ type Exception struct {
 	val         value.Value
 	stack       string
 	interrupted bool
+	at          []StackFrame // an interrupt's frames
 	r           *Runtime
 }
 
@@ -237,8 +238,12 @@ func indexNL(s string) int {
 }
 
 // Frames are the script frames the thrown error was made in, the
-// innermost first (nil if it isn't an error).
+// innermost first (nil if it isn't an error); an interrupt's are where
+// the script was when it was stopped.
 func (e *Exception) Frames() []StackFrame {
+	if e.interrupted {
+		return e.at
+	}
 	if e.r == nil {
 		return nil
 	}
@@ -258,13 +263,13 @@ func (e *Exception) Stack() string {
 func (r *Runtime) exception(err error) error {
 	var ie *interp.Error
 	if errors.As(err, &ie) {
-		return &Exception{val: ie.Value, interrupted: ie.Interrupted(), r: r}
+		return &Exception{val: ie.Value, interrupted: ie.Interrupted(), at: ie.At(), r: r}
 	}
 	return err
 }
 
 func (r *Runtime) exceptionOf(th *interp.Throw) *Exception {
-	return &Exception{val: th.Value, interrupted: th.Uncatchable(), r: r}
+	return &Exception{val: th.Value, interrupted: th.Uncatchable(), at: th.At(), r: r}
 }
 
 // Throw throws v (from a native function: it panics).

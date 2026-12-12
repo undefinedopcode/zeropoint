@@ -419,9 +419,17 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 		if e.worker != nil && e.worker.isGone() {
 			return // stopped by terminate(), not by the script
 		}
+		if ex, ok := err.(*js.Exception); ok && ex.Interrupted() {
+			return // an outer guard's stop: that guard reports it
+		}
 		e.errors++
 		msg := err.Error()
 		en := ConsoleEntry{Source: what}
+		if tl, ok := err.(*tooLong); ok {
+			if short, full := frameSource(tl.at); short != "" {
+				en.Source, en.SourceURL = short, full
+			}
+		}
 		if ex, ok := err.(*js.Exception); ok {
 			if s := ex.Stack(); s != "" {
 				msg = s
@@ -471,13 +479,38 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	t.Stop()
 	mu.Lock()
 	done = true
-	e.vm.ClearInterrupt()
 	stopped := fired
+	if stopped || e.depth == 0 {
+		// (not an outer guard's interrupt, which must go on stopping
+		// the script that guard runs)
+		e.vm.ClearInterrupt()
+	}
 	mu.Unlock()
 	if ex, ok := err.(*js.Exception); stopped && (err == nil || ok && ex.Interrupted()) {
-		err = fmt.Errorf("the script ran too long (stopped after %v)", limit)
+		tl := &tooLong{limit: limit}
+		if ok {
+			tl.at = ex.Frames()
+		}
+		err = tl
 	}
 	return err
+}
+
+// tooLong is a script stopped for running past its time limit, and
+// where it was.
+type tooLong struct {
+	limit time.Duration
+	at    []js.StackFrame
+}
+
+func (t *tooLong) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "the script ran too long (stopped after %v)", t.limit)
+	for _, f := range t.at {
+		b.WriteString("\n    at ")
+		b.WriteString(f.String())
+	}
+	return b.String()
 }
 
 // call calls a JS function (or an object's handleEvent) safely.

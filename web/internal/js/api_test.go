@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/pprof/profile"
 )
@@ -398,5 +399,23 @@ func TestNameAnon(t *testing.T) {
 	v, err := r.RunScript("", `[String(o.foo), Object.getOwnPropertyDescriptor(o, "bar").get.name, o.named.name].join("|")`)
 	if want := "function foo() { [native code] }|get bar|own"; err != nil || v.String() != want {
 		t.Errorf("got %v %v, want %s", v, err, want)
+	}
+}
+
+// An interrupted script's exception says where it was stopped.
+func TestInterruptFrames(t *testing.T) {
+	r := New()
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		r.Interrupt()
+	}()
+	_, err := r.RunScript("spin.js", "function spin() {\n  for (;;) {}\n}\nspin()")
+	var e *Exception
+	if !errors.As(err, &e) || !e.Interrupted() {
+		t.Fatalf("err %v", err)
+	}
+	fs := e.Frames()
+	if len(fs) != 2 || fs[0].Func != "spin" || fs[0].File != "spin.js" || fs[0].Line != 2 || fs[1].Line != 4 {
+		t.Errorf("frames %+v", fs)
 	}
 }

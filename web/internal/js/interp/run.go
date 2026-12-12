@@ -319,7 +319,7 @@ outer:
 				pc = int(a)
 				if edges--; edges == 0 && rt.checkInterrupt(&edges) {
 					fr.pc = int32(pc) + 1
-					th = &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
+					th = rt.interruptThrow()
 					goto throw
 				}
 			case compiler.OpJf:
@@ -404,7 +404,7 @@ outer:
 				pc = int(a)
 				if edges--; edges == 0 && rt.checkInterrupt(&edges) {
 					fr.pc = int32(pc) + 1
-					th = &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
+					th = rt.interruptThrow()
 					goto throw
 				}
 			case compiler.OpJnseq:

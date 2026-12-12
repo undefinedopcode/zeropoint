@@ -23,8 +23,17 @@ import (
 // Throw is a thrown JS value on its way out.
 type Throw struct {
 	Value       value.Value
-	uncatchable bool // an interrupt: no handler catches it
-	told        bool // the throw hook has been told of it
+	uncatchable bool         // an interrupt: no handler catches it
+	told        bool         // the throw hook has been told of it
+	at          []StackFrame // an interrupt's: where the script was
+}
+
+// interruptThrow is the uncatchable throw that stops a script Interrupt
+// stopped, with where it was (out of the run loop: it's rare).
+//
+//go:noinline
+func (rt *Runtime) interruptThrow() *Throw {
+	return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true, at: rt.CaptureStack(16)}
 }
 
 // Native is a function written in Go. args are the caller's: a native
@@ -328,17 +337,21 @@ type Error struct {
 	Value       value.Value
 	msg         string
 	uncatchable bool // an interrupt
+	at          []StackFrame
 }
 
 // Interrupted reports whether the script was stopped by Interrupt.
 func (e *Error) Interrupted() bool { return e.uncatchable }
+
+// At is where an interrupted script was (nil for other errors).
+func (e *Error) At() []StackFrame { return e.at }
 
 func (e *Error) Error() string { return e.msg }
 
 // errorOf is th as a Go error.
 func (rt *Runtime) errorOf(th *Throw) error {
 	if th.uncatchable {
-		return &Error{Value: th.Value, msg: "interrupted", uncatchable: true}
+		return &Error{Value: th.Value, msg: "interrupted", uncatchable: true, at: th.at}
 	}
 	return &Error{Value: th.Value, msg: rt.uncaughtText(th.Value)}
 }

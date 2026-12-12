@@ -167,6 +167,9 @@ func ThrowOf(err error) *Throw {
 // it).
 func (th *Throw) Uncatchable() bool { return th.uncatchable }
 
+// At is where an interrupted script was (nil for other throws).
+func (th *Throw) At() []StackFrame { return th.at }
+
 // Uncatchable is an interrupt's throw, for a native to pass on.
 func Uncatchable() *Throw { return &Throw{uncatchable: true} }
 
