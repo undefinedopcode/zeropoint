@@ -6,6 +6,48 @@ The fork is `web/internal/sobek` with zeropoint's patches (its
 PATCHES.md), including the fused number and field loops and unboxed
 typed-array elements.
 
+## Go benchmarks: web/internal/js/bench
+
+Eight kernels in `web/internal/js/bench/kernels`, run through any engine
+behind the package's `Engine` interface (the fork is `bench.Fork`). Each
+iteration is one call of the kernel's `run(n)`. `TestKernels` checks every
+engine's result against the fork's (the results also agree with node).
+
+```sh
+go test -run '^$' -bench . -benchtime 50x -count 5 ./web/internal/js/bench
+```
+
+Medians of 5 × 50 iterations on the fork; times varied by under 5%
+(scheduler 9%):
+
+| Kernel | What it does | ms/op | B/op | allocs/op |
+| --- | --- | ---: | ---: | ---: |
+| numeric | integer, float and bit arithmetic in a loop | 10.75 | 131 | 6 |
+| objects | small objects made, read and written; two shapes at one site | 12.61 | 9,271,344 | 188,847 |
+| arrays | push, then map, filter and reduce | 6.47 | 4,841,183 | 91,989 |
+| strings | concatenation, templates, join, charCodeAt | 5.84 | 3,043,554 | 145,141 |
+| closures | closures made in a loop, called through helpers | 19.09 | 22,867,000 | 178,357 |
+| json | JSON round trip of a small object graph | 8.00 | 7,033,777 | 187,914 |
+| scheduler | Richards-style task scheduler: classes, virtual calls, linked packets | 1.41 | 14,315 | 219 |
+| dom | walk a host object tree, read and write attributes (bound as zeropoint binds DOM nodes) | 8.88 | 2,245,536 | 140,045 |
+
+## test262
+
+`docs/jsengine/test262/dirs.txt` holds the fork's pass, fail and skip
+counts for each test262 directory, and `failures.txt` its failing files,
+written by the fork's runner:
+
+```sh
+cd web/internal/sobek   # with test262 checked out in testdata/test262
+ZP_TC39_BASELINE=../../../docs/jsengine/test262 go test -run TestTC39 .
+```
+
+At test262 3af36bec: 38,289 files pass, none fail and 8,920 are skipped
+(the fork's skip list and blacklisted features), across 1,437
+directories. A file counts once, though most run both sloppy and
+strict. A directory where the new engine passes fewer files blocks its
+phase.
+
 ## jsbench page
 
 jsbench is a 36-test page of JS and DOM benchmarks (not in this repo). It
