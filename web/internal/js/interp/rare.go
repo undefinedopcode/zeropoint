@@ -357,6 +357,20 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return rt.delegateAsync(regs[ops[0]], regs[ops[0]+1], regs[ops[1]].AsInt(), ld(ops[2]), int32(ops[3]), int32(ops[4]))
 	case compiler.OpTypeError:
 		return none, -1, rt.typeError("%s", atom.StringOf(ld(uint32(a))).String())
+	case compiler.OpSuperCallArrow:
+		return rt.superCallArrow(fnOfValue(ld(ops[1])), object.Of(ld(ops[2])), rt.denseValues(object.Of(ld(ops[0]))))
+	case compiler.OpSuperSet:
+		k, th := rt.ToPropertyKey(ld(ops[0]))
+		if th != nil {
+			return none, -1, th
+		}
+		home := rt.homeOf(fr)
+		if home == nil {
+			return none, -1, rt.typeError("'super' keyword unexpected here")
+		}
+		return none, -1, rt.setWithReceiver(home.Proto(), k, ld(uint32(a)), ld(ops[1]), f.Strict)
+	case compiler.OpTemplate:
+		return rt.templateObject(f.Templates[ops[0]]), -1, nil
 	case compiler.OpAsyncInit:
 		return rt.asyncInit(fr, a), -1, nil
 	case compiler.OpGenInit:

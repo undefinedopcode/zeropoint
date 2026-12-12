@@ -36,6 +36,7 @@ type binding struct {
 	captured bool // an inner function uses it: it lives in its scope's context
 	tdz      bool // some use may come before it's initialized
 	catch    bool // a catch parameter (a var in its block may share its name)
+	plainFn  bool // a block's plain (not async, not generator) function: sloppy code may declare it twice
 	param    int  // its index, if a parameter
 	declEnd  file.Idx
 	reg      int // its register (if not captured)
@@ -83,6 +84,7 @@ type funcInfo struct {
 	generator bool
 	async     bool
 	newTarget bool     // it has a binding for its new.target
+	ctorRef   bool     // (a derived class's constructor) a binding (%ctor) for itself, for super() in its arrows
 	fields    bool     // a constructor whose class has instance fields or private methods
 	fieldInit bool     // a class's initializer of its fields (arguments is an error in it)
 	superHome bool     // an arrow or eval code with super in it: its closure gets its maker's home object
@@ -318,10 +320,6 @@ func (a *analyzer) hoistVars(fs *scope, st ast.Statement, top bool) {
 		for _, x := range st.List {
 			a.hoistVars(fs, x, false)
 		}
-	case *ast.ClassInit:
-		if st.Block != nil {
-			a.hoistVars(fs, st.Block.Block, false)
-		}
 	case *ast.IfStatement:
 		a.hoistVars(fs, st.Consequent, false)
 		if st.Alternate != nil {
@@ -424,15 +422,17 @@ func (a *analyzer) lexical(s *scope, list []ast.Statement) bool {
 			if s != nil {
 				name := st.Function.Name.Name.String()
 				kind := vkFunc
+				plain := !st.Function.Async && !st.Function.Generator
 				if s.kind != skFunc {
 					kind = vkLet // (a block's: block-scoped, but made when the block's entered)
-					if old := s.vars[name]; old != nil && (old.kind != vkLet || old.declEnd != 0 || s.fn.strict) {
+					if old := s.vars[name]; old != nil && (old.kind != vkLet || old.declEnd != 0 || s.fn.strict || !old.plainFn || !plain) {
 						syntaxError(st.Function.Function, "Identifier '%s' has already been declared", name)
 					}
 				}
 				b := s.declare(name, kind, 0)
 				if kind == vkLet {
 					b.declEnd = 0 // (initialized when the block's entered)
+					b.plainFn = plain
 				}
 			}
 		default:
@@ -739,7 +739,9 @@ func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
 				inst = append(inst, init)
 			}
 		case *ast.ClassStaticBlock:
-			stat = append(stat, &ast.ClassInit{At: m.Static, Block: m})
+			// (a function of its own, called with the class as this)
+			fn := &ast.FunctionLiteral{Function: m.Static, ParameterList: &ast.ParameterList{Opening: m.Static, Closing: m.Static}, Body: m.Block}
+			stat = append(stat, &ast.ClassInit{At: m.Static, Block: m, BlockFn: fn})
 		default:
 			unsupported(fmt.Sprintf("class %T", el))
 		}
@@ -982,7 +984,8 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 			}
 			a.expr(s, st.Field.Initializer)
 		case st.Block != nil:
-			a.stmt(s, st.Block.Block)
+			a.nextFieldInit = true
+			a.funcLit(st.BlockFn, s, true, true)
 		default:
 			for _, m := range st.Methods {
 				a.privRef(s, m.Key.(*ast.PrivateIdentifier))
@@ -1306,7 +1309,16 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 			switch {
 			case s.fn.class == 2:
 			case s.fn.arrow && thisFunc(s).class == 2:
-				unsupported("super() in an arrow function")
+				// (it needs the constructor, its new.target and its this)
+				f := thisFunc(s)
+				a.useThis(s)
+				declareNewTarget(f)
+				a.ref(s, "new.target", e.Callee.Idx0())
+				if f.scope.vars["%ctor"] == nil {
+					f.scope.declare("%ctor", vkVar, 0)
+					f.ctorRef = true
+				}
+				a.ref(s, "%ctor", e.Callee.Idx0())
 			default:
 				syntaxError(e.Callee.Idx0(), "'super' keyword unexpected here")
 			}
@@ -1336,9 +1348,15 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 	case *ast.SuperExpression:
 		unsupported("super here")
 	case *ast.ObjectLiteral:
+		protos := 0
 		for _, p := range e.Value {
 			switch p := p.(type) {
 			case *ast.PropertyKeyed:
+				if !p.Computed && p.Kind == ast.PropertyKindValue && keyString(p.Key) == "__proto__" {
+					if protos++; protos > 1 {
+						syntaxError(p.Key.Idx0(), "Duplicate __proto__ fields are not allowed in object literals")
+					}
+				}
 				if p.Computed {
 					a.expr(s, p.Key)
 				}
@@ -1375,9 +1393,7 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 	case *ast.ArrowFunctionLiteral:
 		a.arrow(e, s)
 	case *ast.TemplateLiteral:
-		if e.Tag != nil {
-			unsupported("tagged templates")
-		}
+		a.expr(s, e.Tag)
 		a.exprs(s, e.Expressions)
 	case *ast.MetaProperty:
 		if e.Meta.Name != "new" || e.Property.Name != "target" {

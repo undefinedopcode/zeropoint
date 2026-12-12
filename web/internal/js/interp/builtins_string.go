@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
@@ -507,4 +509,22 @@ func indexOfLatin(s *atom.String, c uint16) int {
 		}
 	}
 	return -1
+}
+
+// templateObject is a tagged template's strings array: frozen, its raw
+// strings (frozen too) its raw property; one per site.
+func (rt *Runtime) templateObject(t *compiler.Template) value.Value {
+	if o := rt.templates[t]; o != nil {
+		return o.Value()
+	}
+	raw := rt.NewArray(append([]value.Value(nil), t.Raw...))
+	setIntegrity(raw, true)
+	o := rt.NewArray(append([]value.Value(nil), t.Cooked...))
+	o.DefineOwnProperty(rt.key("raw"), object.Property{Value: raw.Value()})
+	setIntegrity(o, true)
+	if rt.templates == nil {
+		rt.templates = map[*compiler.Template]*object.Object{}
+	}
+	rt.templates[t] = o
+	return o.Value()
 }

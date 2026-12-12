@@ -93,82 +93,85 @@ const (
 
 	// The rare ones, run outside the interpreter's main switch.
 	opRare
-	OpTypeof       // A = typeof B
-	OpTypeofG      // A = typeof global name B (no ReferenceError)
-	OpInstanceOf   // A = B instanceof C
-	OpIn           // A = B in C
-	OpDelP         // A = delete B.name C
-	OpDelE         // A = delete B[C]
-	OpDelG         // A = delete global name B (sloppy)
-	OpPushCtx      // a block's context, of A slots
-	OpPopCtx       // back to the context before it
-	OpCopyCtx      // the context a copy of itself (a loop's next iteration)
-	OpArgs         // A = the arguments object
-	OpForIn        // A = a for-in iterator over B
-	OpForInNext    // A = B's next key; goto C when done
-	OpThrowConst   // TypeError: assignment to const name A
-	OpThrowRef     // ReferenceError: name A is not defined
-	OpDefine       // define B.name C = A (an own data property, as a literal does)
-	OpDefineE      // define B[C] = A
-	OpAccessor     // B.name C's getter (D=1) or setter (D=2) = A
-	OpAccessorE    // B[C]'s getter (D=1) or setter (D=2) = A
-	OpToKey        // A = ToPropertyKey(B)
-	OpToNumeric    // A = ToNumeric(B)
-	OpToObject     // A = ToObject(B) (TypeError for null and undefined)
-	OpToString     // A = ToString(B)
-	OpConcat       // A = B + C, both strings already
-	OpNewTarget    // A = new.target
-	OpDebugger     // debugger
-	OpCallee       // A = the function running (a named function expression's own name)
-	OpInitGL       // global lexical cell B = A (its declaration: no checks)
-	OpDeclareG     // a script's var or function (B&1, value A) name C on the global object; B&2: an eval's (deletable)
-	OpSetProto     // B's prototype = A, if A is an object or null (an object literal's __proto__)
-	OpPushWith     // a with's context, its object A in slot 0
-	OpDynHas       // A = the object in slot D of the context C up, if it has name B; else undefined
-	OpWithBase     // A = undefined if it's a function's eval var object (a call's this)
-	OpEval         // a direct eval, if B (the callee) is eval: A = it of args C..C+D, this E, site F, then go to G
-	OpDeclareDyn   // a sloppy eval's var B (D: a function, A) in the var object in slot E of the context C up
-	OpGetIter      // A = B's iterator, A+1 its next method
-	OpIterNext     // A = the next value of the iterator in B (next in B+1); goto C when done
-	OpIterClose    // close the iterator in A (B = 1: a throw's, its errors ignored)
-	OpClass        // A = a class (its constructor Inner[B], -1 for none; D=1: it extends C; named E), A+1 its prototype
-	OpMethod       // B.name C = method A (D: 0 a method, 1 a getter, 2 a setter), its home object B
-	OpMethodE      // B[C] = method A (D as for OpMethod)
-	OpSuperCall    // A = this = super(regs B..B+C)
-	OpThisD        // A = this in a derived class's constructor (ReferenceError before super())
-	OpSuperGet     // A = super.name B
-	OpSuperGetE    // A = super[B]
-	OpIterRest     // A = an array of the rest of the iterator in B (then it's done)
-	OpObjRest      // A = a copy of B's own enumerable properties but the D keys in C..C+D
-	OpRestArgs     // A = an array of the arguments from B on
-	OpArrAppend    // append B to array A (C: 0 the value, 1 a hole, 2 B's elements, spread)
-	OpCallArr      // A = B(...array C) with this in B+1 (D=1: new B(...C))
-	OpSuperCallA   // A = this = super(...array B)
-	OpCopyData     // copy B's own enumerable properties to A (an object literal's ...B)
-	OpSetName      // name function A for key B (C: 1 a getter, 2 a setter)
-	OpSuperGetA    // A = super[B] with this C (in an arrow or eval code)
-	OpInheritHome  // the closure A gets this frame's function's home object
-	OpPrivName     // A = a new private name, described by B
-	OpPrivGet      // A = B.#C (C: a private name)
-	OpPrivSet      // B.#C = A
-	OpPrivIn       // A = #C in B
-	OpPrivAdd      // add to A private element B: E 0 a field C, 1 a method C, 2 an accessor (getter C, setter D)
-	OpDefField     // A[B] = C, as a field (CreateDataPropertyOrThrow)
-	OpClassInit    // the class A's initializer B, its home object C: D 0 its instances', 1 its own (called now)
-	OpInitFields   // initialize this with this frame's class's instance elements
-	OpGetAsyncIter // A = B's async iterator (A+1: its next method)
-	OpAsyncNext    // A = the result of calling the iterator B's next (B+1)
-	OpIterResult   // A = the value of iterator result A (a TypeError if it's not an object); done: B = undefined, goto C (D=1: A = its value)
-	OpAsyncClose   // A = the result of calling the async iterator B's return (C=1: quietly); none (or quietly an error): goto D
-	OpCheckObj     // a TypeError if A isn't an object (an iterator result)
-	OpDelegateA    // async yield*: A = the inner iterator B's raw result for mode C and value D; no return method: A = D, goto E; no throw method: A = its return()'s, goto F
-	OpTypeError    // throw a TypeError, message A
-	OpAsyncInit    // A = an async function's promise, its code run to its first await (it resumes after the OpRet A next)
-	OpGenInit      // A (the generator register) = a new generator, suspended here (after the OpRet A next)
-	OpYield        // suspend the generator in C, yielding A (B=1: A is an iterator result already), to resume after the OpRet next
-	OpResume       // A = the value the generator in C was resumed with, B its mode (0 next, 1 throw, 2 return)
-	OpDelegate     // yield*: A = the result of the iterator in B (next in B+1) for mode C and value D; done: A = its value, goto E
-	OpDerivedRet   // A = what a derived class's constructor returning B gives (its this for undefined); an error is thrown at the new
+	OpTypeof         // A = typeof B
+	OpTypeofG        // A = typeof global name B (no ReferenceError)
+	OpInstanceOf     // A = B instanceof C
+	OpIn             // A = B in C
+	OpDelP           // A = delete B.name C
+	OpDelE           // A = delete B[C]
+	OpDelG           // A = delete global name B (sloppy)
+	OpPushCtx        // a block's context, of A slots
+	OpPopCtx         // back to the context before it
+	OpCopyCtx        // the context a copy of itself (a loop's next iteration)
+	OpArgs           // A = the arguments object
+	OpForIn          // A = a for-in iterator over B
+	OpForInNext      // A = B's next key; goto C when done
+	OpThrowConst     // TypeError: assignment to const name A
+	OpThrowRef       // ReferenceError: name A is not defined
+	OpDefine         // define B.name C = A (an own data property, as a literal does)
+	OpDefineE        // define B[C] = A
+	OpAccessor       // B.name C's getter (D=1) or setter (D=2) = A
+	OpAccessorE      // B[C]'s getter (D=1) or setter (D=2) = A
+	OpToKey          // A = ToPropertyKey(B)
+	OpToNumeric      // A = ToNumeric(B)
+	OpToObject       // A = ToObject(B) (TypeError for null and undefined)
+	OpToString       // A = ToString(B)
+	OpConcat         // A = B + C, both strings already
+	OpNewTarget      // A = new.target
+	OpDebugger       // debugger
+	OpCallee         // A = the function running (a named function expression's own name)
+	OpInitGL         // global lexical cell B = A (its declaration: no checks)
+	OpDeclareG       // a script's var or function (B&1, value A) name C on the global object; B&2: an eval's (deletable)
+	OpSetProto       // B's prototype = A, if A is an object or null (an object literal's __proto__)
+	OpPushWith       // a with's context, its object A in slot 0
+	OpDynHas         // A = the object in slot D of the context C up, if it has name B; else undefined
+	OpWithBase       // A = undefined if it's a function's eval var object (a call's this)
+	OpEval           // a direct eval, if B (the callee) is eval: A = it of args C..C+D, this E, site F, then go to G
+	OpDeclareDyn     // a sloppy eval's var B (D: a function, A) in the var object in slot E of the context C up
+	OpGetIter        // A = B's iterator, A+1 its next method
+	OpIterNext       // A = the next value of the iterator in B (next in B+1); goto C when done
+	OpIterClose      // close the iterator in A (B = 1: a throw's, its errors ignored)
+	OpClass          // A = a class (its constructor Inner[B], -1 for none; D=1: it extends C; named E), A+1 its prototype
+	OpMethod         // B.name C = method A (D: 0 a method, 1 a getter, 2 a setter), its home object B
+	OpMethodE        // B[C] = method A (D as for OpMethod)
+	OpSuperCall      // A = this = super(regs B..B+C)
+	OpThisD          // A = this in a derived class's constructor (ReferenceError before super())
+	OpSuperGet       // A = super.name B
+	OpSuperGetE      // A = super[B]
+	OpIterRest       // A = an array of the rest of the iterator in B (then it's done)
+	OpObjRest        // A = a copy of B's own enumerable properties but the D keys in C..C+D
+	OpRestArgs       // A = an array of the arguments from B on
+	OpArrAppend      // append B to array A (C: 0 the value, 1 a hole, 2 B's elements, spread)
+	OpCallArr        // A = B(...array C) with this in B+1 (D=1: new B(...C))
+	OpSuperCallA     // A = this = super(...array B)
+	OpCopyData       // copy B's own enumerable properties to A (an object literal's ...B)
+	OpSetName        // name function A for key B (C: 1 a getter, 2 a setter)
+	OpSuperGetA      // A = super[B] with this C (in an arrow or eval code)
+	OpInheritHome    // the closure A gets this frame's function's home object
+	OpPrivName       // A = a new private name, described by B
+	OpPrivGet        // A = B.#C (C: a private name)
+	OpPrivSet        // B.#C = A
+	OpPrivIn         // A = #C in B
+	OpPrivAdd        // add to A private element B: E 0 a field C, 1 a method C, 2 an accessor (getter C, setter D)
+	OpDefField       // A[B] = C, as a field (CreateDataPropertyOrThrow)
+	OpClassInit      // the class A's initializer B, its home object C: D 0 its instances', 1 its own (called now)
+	OpInitFields     // initialize this with this frame's class's instance elements
+	OpGetAsyncIter   // A = B's async iterator (A+1: its next method)
+	OpAsyncNext      // A = the result of calling the iterator B's next (B+1)
+	OpIterResult     // A = the value of iterator result A (a TypeError if it's not an object); done: B = undefined, goto C (D=1: A = its value)
+	OpAsyncClose     // A = the result of calling the async iterator B's return (C=1: quietly); none (or quietly an error): goto D
+	OpCheckObj       // a TypeError if A isn't an object (an iterator result)
+	OpDelegateA      // async yield*: A = the inner iterator B's raw result for mode C and value D; no return method: A = D, goto E; no throw method: A = its return()'s, goto F
+	OpTypeError      // throw a TypeError, message A
+	OpTemplate       // A = the template object of tagged template B (the same one each time)
+	OpSuperCallArrow // A = super(...array B) in an arrow in the constructor C, its new.target D: binds C's this
+	OpSuperSet       // super[B] = A, this C
+	OpAsyncInit      // A = an async function's promise, its code run to its first await (it resumes after the OpRet A next)
+	OpGenInit        // A (the generator register) = a new generator, suspended here (after the OpRet A next)
+	OpYield          // suspend the generator in C, yielding A (B=1: A is an iterator result already), to resume after the OpRet next
+	OpResume         // A = the value the generator in C was resumed with, B its mode (0 next, 1 throw, 2 return)
+	OpDelegate       // yield*: A = the result of the iterator in B (next in B+1) for mode C and value D; done: A = its value, goto E
+	OpDerivedRet     // A = what a derived class's constructor returning B gives (its this for undefined); an error is thrown at the new
 	opCount
 )
 
@@ -197,7 +200,7 @@ var opLen = [opCount]uint8{
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
 	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2,
-	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 1, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
+	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 1, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -215,7 +218,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "template", "supercallarrow", "superset", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret",
 }
 
 func (op Op) String() string {
@@ -237,6 +240,7 @@ type Func struct {
 	ICs       []object.IC
 	ObjSites  []ObjSite
 	EvalSites []*EvalSite
+	Templates []*Template
 	Inner     []*Func
 	Handlers  []Handler
 	NParams   int        // its parameters' registers: 0..NParams-1
@@ -270,6 +274,12 @@ type ObjSite struct {
 }
 
 // EvalSite is a direct eval call's place: the scopes its code sees.
+// Template is a tagged template's strings: cooked (undefined where an
+// escape is invalid) and raw.
+type Template struct {
+	Cooked, Raw []value.Value
+}
+
 type EvalSite struct {
 	scope  *scope
 	strict bool

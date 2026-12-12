@@ -30,6 +30,7 @@ type ref struct {
 	o, k   int32 // (k < 0 and name: o.name)
 	name   string
 	priv   *ast.PrivateIdentifier // (o.#priv)
+	super  bool                   // (super[k], o its this)
 }
 
 // targetOf is a pattern element's target (without its default).
@@ -44,6 +45,10 @@ func targetOf(e ast.Expression) ast.Expression {
 func (c *fc) preRef(e ast.Expression) ref {
 	switch t := e.(type) {
 	case *ast.DotExpression:
+		if _, ok := t.Left.(*ast.SuperExpression); ok {
+			k, this, _ := c.superRef(t)
+			return ref{member: true, o: this, k: k, super: true}
+		}
 		o := int32(c.temp())
 		c.expr(t.Left, o)
 		return ref{member: true, o: o, k: -1, name: t.Identifier.Name.String()}
@@ -52,6 +57,10 @@ func (c *fc) preRef(e ast.Expression) ref {
 		c.expr(t.Left, o)
 		return ref{member: true, o: o, k: -1, priv: &t.Identifier}
 	case *ast.BracketExpression:
+		if _, ok := t.Left.(*ast.SuperExpression); ok {
+			k, this, _ := c.superRef(t)
+			return ref{member: true, o: this, k: k, super: true}
+		}
 		o := int32(c.temp())
 		c.expr(t.Left, o)
 		k := int32(c.temp())
@@ -77,6 +86,8 @@ func (c *fc) bindRef(e ast.Expression, v int32, lexical bool, r ref) {
 		c.bindTarget(e, v, lexical)
 	case r.priv != nil:
 		c.emitOp(OpPrivSet, v, r.o, c.privName(r.priv))
+	case r.super:
+		c.emitOp(OpSuperSet, v, r.k, r.o)
 	case r.k < 0:
 		c.emitOp(OpSetP, v, r.o, c.name(r.name), c.ic())
 	default:

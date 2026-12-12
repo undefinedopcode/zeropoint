@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -456,6 +457,12 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 // prologue starts a function: its arguments object, its own name, the
 // TDZ of its lexical variables, and its function declarations.
 func (c *fc) prologue(node ast.Node) {
+	if c.fi.ctorRef {
+		t := int32(c.temp())
+		c.emitOp(OpCallee, t)
+		c.storeBinding(c.fi.scope.vars["%ctor"], c.fi.scope, t, true)
+		c.top--
+	}
 	if c.fi.newTarget {
 		c.storeBinding(c.fi.scope.vars["new.target"], c.fi.scope, c.f.NewTarget-1, true)
 	}
@@ -560,6 +567,27 @@ func (c *fc) resume(dst int32) {
 	c.jumpOut(nil, false, dst)
 	c.patch(j)
 	c.top--
+}
+
+// superRef evaluates a super.x or super[x] target's this and key (in
+// that order), if e is one.
+func (c *fc) superRef(e ast.Expression) (key, this int32, ok bool) {
+	switch t := e.(type) {
+	case *ast.DotExpression:
+		if _, ok := t.Left.(*ast.SuperExpression); ok {
+			this = c.this(-1)
+			return c.konst(atom.New(t.Identifier.Name.String()).Value()), this, true
+		}
+	case *ast.BracketExpression:
+		if _, ok := t.Left.(*ast.SuperExpression); ok {
+			this = c.this(-1)
+			k := int32(c.temp())
+			c.expr(t.Member, k)
+			c.emitOp(OpToKey, k, k)
+			return k, this, true
+		}
+	}
+	return 0, 0, false
 }
 
 // optChain compiles an optional chain into d: where the chain ends
@@ -1272,6 +1300,9 @@ func assigns(e ast.Node, name string) bool {
 				}
 			}
 		case *ast.TemplateLiteral:
+			if n.Tag != nil {
+				walk(n.Tag)
+			}
 			for _, x := range n.Expressions {
 				walk(x)
 			}
@@ -1493,6 +1524,19 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.classLit(e, need(), nameHint)
 	case *ast.MetaProperty:
 		c.load("new.target", need(), e.Idx)
+	case *ast.TemplateObject:
+		t := &Template{}
+		for _, el := range e.Template.Elements {
+			cooked := value.Undefined
+			if el.Valid {
+				cooked = uniString(el.Parsed).Value()
+			}
+			raw := strings.ReplaceAll(strings.ReplaceAll(el.Literal, "\r\n", "\n"), "\r", "\n")
+			t.Cooked = append(t.Cooked, cooked)
+			t.Raw = append(t.Raw, atom.New(raw).Value())
+		}
+		c.f.Templates = append(c.f.Templates, t)
+		c.emitOp(OpTemplate, need(), int32(len(c.f.Templates)-1))
 	case *ast.OptionalChain:
 		d := need()
 		c.optChain(d, func() { c.expr(e.Expression, d) })
@@ -1603,6 +1647,12 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			c.emitOp(OpInheritHome, d)
 		}
 	case *ast.TemplateLiteral:
+		if e.Tag != nil {
+			// (tag(strings, ...values), a member tag's object its this)
+			args := append([]ast.Expression{&ast.TemplateObject{Template: e}}, e.Expressions...)
+			c.call(e.Tag, args, need(), false)
+			return
+		}
 		d := need()
 		c.emitOp(OpMov, d, c.konst(uniString(e.Elements[0].Parsed).Value()))
 		for i, x := range e.Expressions {
@@ -1939,11 +1989,13 @@ func (c *fc) privName(id *ast.PrivateIdentifier) int32 {
 
 // classInit is a step of a class's initializer (see analyzer.class).
 func (c *fc) classInit(st *ast.ClassInit) {
+	this := c.this(-1)
 	if st.Block != nil {
-		c.stmt(st.Block.Block)
+		t := int32(c.temp())
+		c.emitOp(OpClosure, t, c.inner(st.BlockFn, ""))
+		c.emitOp(OpClassInit, this, t, this, 1)
 		return
 	}
-	this := c.this(-1)
 	if f := st.Field; f != nil {
 		v := int32(c.temp())
 		var k int32 = -1
@@ -2012,6 +2064,9 @@ func (c *fc) keyName(e ast.Expression) string {
 		v := numValue(k)
 		return value.NumberToString(v.Float64())
 	}
+	if p, ok := e.(*ast.PrivateIdentifier); ok {
+		syntaxError(p.Idx, "Unexpected private field")
+	}
 	unsupported(fmt.Sprintf("key %T", e))
 	return ""
 }
@@ -2043,6 +2098,17 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		base := this + 1
 		if dst < 0 {
 			dst = fr
+		}
+		if c.fi.arrow {
+			// (in an arrow: the constructor's frame and this bound)
+			arr := int32(c.temp())
+			c.arrayOf(args, arr)
+			at := callee.Idx0()
+			ctor, nt := c.load("%ctor", -1, at), c.load("new.target", -1, at)
+			c.emitOp(OpSuperCallArrow, dst, arr, ctor, nt)
+			tf := thisFunc(c.s)
+			c.emitOp(OpSetCtx, dst, int32(tf.this.slot), int32(c.depthOf(c.s, tf.this)))
+			return
 		}
 		if hasSpread(args) {
 			arr := int32(c.temp())
@@ -2209,6 +2275,14 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 			c.emitOp(OpMov, dst, nw)
 		}
 	}
+	if k, this, ok := c.superRef(e.Operand); ok {
+		old := int32(c.temp())
+		c.emitOp(OpSuperGetA, old, k, this)
+		nw := apply(old)
+		c.emitOp(OpSuperSet, nw, k, this)
+		result(old, nw)
+		return
+	}
 	switch t := e.Operand.(type) {
 	case *ast.Identifier:
 		name := t.Name.String()
@@ -2296,6 +2370,25 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 	hint := ""
 	if id, ok := e.Left.(*ast.Identifier); ok && !e.ParenthesizedLeft {
 		hint = id.Name.String()
+	}
+	if k, this, ok := c.superRef(e.Left); ok {
+		var v int32
+		j := -1
+		if compound {
+			v = int32(c.temp())
+			c.emitOp(OpSuperGetA, v, k, this)
+			j = combine(v)
+		} else {
+			v = c.operand(e.Right)
+		}
+		c.emitOp(OpSuperSet, v, k, this)
+		if j >= 0 {
+			c.patch(j)
+		}
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, v)
+		}
+		return
 	}
 	switch l := e.Left.(type) {
 	case *ast.ArrayPattern, *ast.ObjectPattern:
@@ -2911,6 +3004,10 @@ func (c *fc) headSource(src ast.Expression) int32 {
 func (c *fc) assignTo(target ast.Expression, v int32) {
 	save := c.top
 	defer func() { c.top = save }()
+	if k, this, ok := c.superRef(target); ok {
+		c.emitOp(OpSuperSet, v, k, this)
+		return
+	}
 	switch l := target.(type) {
 	case *ast.Identifier:
 		c.store(l.Name.String(), v, false)

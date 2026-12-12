@@ -80,6 +80,7 @@ func (rt *Runtime) setup() {
 	rt.setupSymbol()
 	rt.setupIterators()
 	rt.setupGenerators()
+	rt.setupAnnexBAccessors()
 	rt.setupPromise()
 	rt.setupAsyncGenerators()
 	rt.setupNumber()
@@ -1341,4 +1342,55 @@ func parseIntJS(s string, radix int32) float64 {
 		return -r
 	}
 	return r
+}
+
+// setupAnnexBAccessors adds Object.prototype's __defineGetter__,
+// __defineSetter__, __lookupGetter__ and __lookupSetter__.
+func (rt *Runtime) setupAnnexBAccessors() {
+	op := rt.ObjectProto
+	for _, getter := range []bool{true, false} {
+		getter := getter
+		kind := map[bool]string{true: "Getter", false: "Setter"}[getter]
+		rt.method(op, "__define"+kind+"__", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+			o, th := rt.ToObject(this)
+			if th != nil {
+				return value.Undefined, th
+			}
+			fn := arg(args, 1)
+			if fnOfValue(fn) == nil {
+				return value.Undefined, rt.typeError("Object.prototype.__define%s__: Expecting function", kind)
+			}
+			key, th := rt.ToPropertyKey(arg(args, 0))
+			if th != nil {
+				return value.Undefined, th
+			}
+			if old, ok := o.GetOwnProperty(key); ok && old.Flags&object.Configurable == 0 || !ok && !o.Extensible() {
+				return value.Undefined, rt.typeError("Cannot redefine property: %s", rt.keyString(key))
+			}
+			defineAccessorHalfFlags(o, key, fn, getter, object.Enumerable|object.Configurable)
+			return value.Undefined, nil
+		})
+		rt.method(op, "__lookup"+kind+"__", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+			o, th := rt.ToObject(this)
+			if th != nil {
+				return value.Undefined, th
+			}
+			key, th := rt.ToPropertyKey(arg(args, 0))
+			if th != nil {
+				return value.Undefined, th
+			}
+			for ; o != nil; o = o.Proto() {
+				if p, ok := o.GetOwnProperty(key); ok {
+					switch {
+					case !p.IsAccessor():
+						return value.Undefined, nil
+					case getter:
+						return p.Getter, nil
+					}
+					return p.Setter, nil
+				}
+			}
+			return value.Undefined, nil
+		})
+	}
 }

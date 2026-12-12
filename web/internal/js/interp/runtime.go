@@ -170,8 +170,9 @@ type Runtime struct {
 	asyncFnShape                                 *object.Shape
 	jobs                                         []func() // the job queue (promise reactions)
 	jobHead                                      int
-	pendingThrow                                 *Throw         // an interrupt that came in a job
-	newTarget                                    *object.Object // the next [[Construct]]\'s new.target (nil: the callee)
+	pendingThrow                                 *Throw                                // an interrupt that came in a job
+	newTarget                                    *object.Object                        // the next [[Construct]]\'s new.target (nil: the callee)
+	templates                                    map[*compiler.Template]*object.Object // tagged templates' strings arrays, by site
 	genFnShape                                   *object.Shape
 	iterResultShape                              *object.Shape
 	arrayIterProto                               *object.Object

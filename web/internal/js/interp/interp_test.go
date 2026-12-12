@@ -573,3 +573,51 @@ func TestNewTargetAndOptionalChains(t *testing.T) {
 		}
 	}
 }
+
+func TestTaggedTemplatesAndArrowSuper(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{"function tag(s, ...v) { return s.join('|') + ':' + v.join() } tag`a${1}b${2}c`", "a|b|c:1,2"},
+		{"function tag(s) { return s.raw[0] + '/' + s[0] } tag`x\\ny`", "x\\ny/x\ny"},
+		{"function tag(s) { return s[0] === undefined && s.raw[0] === '\\\\u{' } tag`\\u{`", "true"},
+		{"function tag(s) { return s } function f() { return tag`x` } var a = f(), b = f(); [a === b, Object.isFrozen(a), Object.isFrozen(a.raw), Array.isArray(a)].join()", "true,true,true,true"},
+		{"var o = { k: 3, t(s, v) { return this.k + v } }; o.t`${4}`", "7"},
+		{"function tag(s) { return s.length } tag``", "1"},
+		{"var t = s => s[0]; t`a``b`", "throw: TypeError: t(...) is not a function"},
+		{`class A { constructor(x) { this.x = x } } class B extends A { constructor() { var f = () => super(5); f() } } new B().x`, "5"},
+		{`class A {} class B extends A { constructor() { var f = () => super(); f(); try { f() } catch (e) { this.e = e.name } } } new B().e`, "ReferenceError"},
+		{`class A { constructor() { this.nt = new.target.name } } class B extends A { constructor() { (() => super())() } } new B().nt`, "B"},
+		{`class A {} class B extends A { y = 2; constructor() { (() => super())(); this.z = this.y + 1 } } new B().z`, "3"},
+		{`class A { constructor(...a) { this.n = a.length } } class B extends A { constructor() { (() => super(...[1, 2]))() } } new B().n`, "2"},
+	} {
+		got := eval(t, c.src)
+		if strings.HasPrefix(c.want, "throw:") {
+			if !strings.HasPrefix(got, "throw: TypeError") {
+				t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestSuperSetAndMore(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`class A {} class B extends A { m() { super.x = 1; return [this.x, A.prototype.x].join() } } new B().m()`, "1,"},
+		{`class A { set x(v) { this.y = v * 2 } } class B extends A { m() { super.x = 3; return this.y } } new B().m()`, "6"},
+		{`var o = { m() { super.k = 4; super["j"] += "s"; return this.k + this.j } }; o.j = "o"; o.m()`, "4undefineds"},
+		{`class A { get v() { return 1 } } class B extends A { v2 = 0; m() { super.v2++; return this.v2 } } new B().m()`, "NaN"},
+		{`class C { f = () => { super.p = "t" } } var c = new C; c.f(); c.p`, "t"},
+		{`class A { m() { [super.a, super.b] = [1, 2]; return this.a + this.b } } new A().m()`, "3"},
+		{`try { eval("({__proto__: 1, __proto__: 2})") } catch (e) { e.name }`, "SyntaxError"},
+		{`var r; ({__proto__: r, __proto__: r} = {}); "ok"`, "ok"},
+		{`try { eval("class C { #x; m() { const {#x: x} = this } }") } catch (e) { e.name }`, "SyntaxError"},
+		{`var x = "outer"; class C { static { var x = "first" } static { this.v = x } } C.v`, "outer"},
+		{`class C { static { this.a = 1 } static b = this.a + 1 } C.b`, "2"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

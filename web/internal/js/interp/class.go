@@ -97,6 +97,77 @@ func (rt *Runtime) superCall(fr *frame, args []value.Value) (value.Value, int32,
 	return this, -1, nil
 }
 
+// superCallArrow is super(args) in an arrow in derived constructor
+// ctor, whose new.target is nt: its frame's this is bound.
+func (rt *Runtime) superCallArrow(ctor *Function, nt *object.Object, args []value.Value) (value.Value, int32, *Throw) {
+	pf := fnOf(ctor.Proto())
+	if pf == nil || !pf.IsConstructor() {
+		return value.Hole, -1, rt.typeError("Super constructor %s of anonymous class is not a constructor", rt.describe(ctor.Proto().Value()))
+	}
+	this, th := rt.construct(pf, args, nt)
+	if th != nil {
+		return value.Hole, -1, th
+	}
+	for i := len(rt.frames) - 1; i >= 0; i-- {
+		if fr := &rt.frames[i]; fr.fn == ctor && fr.flags&frDerived != 0 {
+			if fr.flags&frThisBound != 0 {
+				break
+			}
+			fr.this = this
+			fr.flags |= frThisBound
+			if th := rt.initFields(ctor, this); th != nil {
+				return value.Hole, -1, th
+			}
+			return this, -1, nil
+		}
+	}
+	return value.Hole, -1, rt.referenceError("Super constructor may only be called once")
+}
+
+// setWithReceiver is OrdinarySet: o[key] = v with receiver as setters'
+// this and as the object a data property is set on (o nil: none).
+func (rt *Runtime) setWithReceiver(o *object.Object, key atom.Atom, v, receiver value.Value, strict bool) *Throw {
+	fail := func() *Throw {
+		if strict {
+			return rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
+		}
+		return nil
+	}
+	for p := o; p != nil; p = p.Proto() {
+		prop, ok := p.GetOwnProperty(key)
+		if !ok {
+			continue
+		}
+		if prop.IsAccessor() {
+			if prop.Setter.IsUndefined() {
+				return fail()
+			}
+			_, th := rt.Call(prop.Setter, receiver, []value.Value{v})
+			return th
+		}
+		if prop.Flags&object.Writable == 0 {
+			return fail()
+		}
+		break
+	}
+	ro := object.Of(receiver)
+	if ro == nil {
+		return fail()
+	}
+	if prop, ok := ro.GetOwnProperty(key); ok {
+		if prop.IsAccessor() || prop.Flags&object.Writable == 0 {
+			return fail()
+		}
+		prop.Value = v
+		ro.DefineOwnProperty(key, prop)
+		return nil
+	}
+	if !ro.Extensible() || !createDataProperty(ro, key, v) {
+		return fail()
+	}
+	return nil
+}
+
 // derivedRet is OpDerivedRet: what a derived class's constructor
 // returning v gives. An error pops the frame: it's thrown in the
 // caller, at its new.

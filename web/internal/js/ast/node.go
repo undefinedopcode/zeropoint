@@ -304,6 +304,12 @@ type (
 		Expressions []Expression
 	}
 
+	// TemplateObject is a tagged template's strings array, its tag's
+	// first argument (made by the compiler, not parsed).
+	TemplateObject struct {
+		Template *TemplateLiteral
+	}
+
 	ThisExpression struct {
 		Idx file.Idx
 	}
@@ -354,6 +360,7 @@ func (*RegExpLiteral) _expressionNode()         {}
 func (*SequenceExpression) _expressionNode()    {}
 func (*StringLiteral) _expressionNode()         {}
 func (*TemplateLiteral) _expressionNode()       {}
+func (*TemplateObject) _expressionNode()        {}
 func (*ThisExpression) _expressionNode()        {}
 func (*SuperExpression) _expressionNode()       {}
 func (*UnaryExpression) _expressionNode()       {}
@@ -660,6 +667,7 @@ type (
 		At      file.Idx
 		Field   *FieldDefinition
 		Block   *ClassStaticBlock
+		BlockFn *FunctionLiteral // (a static block's function)
 		Methods []*MethodDefinition
 		Key     string
 	}
@@ -781,6 +789,7 @@ func (self *SequenceExpression) Idx0() file.Idx    { return self.Sequence[0].Idx
 func (self *StringLiteral) Idx0() file.Idx         { return self.Idx }
 func (self *TemplateElement) Idx0() file.Idx       { return self.Idx }
 func (self *TemplateLiteral) Idx0() file.Idx       { return self.OpenQuote }
+func (self *TemplateObject) Idx0() file.Idx        { return self.Template.OpenQuote }
 func (self *ThisExpression) Idx0() file.Idx        { return self.Idx }
 func (self *SuperExpression) Idx0() file.Idx       { return self.Idx }
 func (self *UnaryExpression) Idx0() file.Idx {
@@ -878,6 +887,7 @@ func (self *SequenceExpression) Idx1() file.Idx { return self.Sequence[len(self.
 func (self *StringLiteral) Idx1() file.Idx      { return file.Idx(int(self.Idx) + len(self.Literal)) }
 func (self *TemplateElement) Idx1() file.Idx    { return file.Idx(int(self.Idx) + len(self.Literal)) }
 func (self *TemplateLiteral) Idx1() file.Idx    { return self.CloseQuote + 1 }
+func (self *TemplateObject) Idx1() file.Idx     { return self.Template.CloseQuote + 1 }
 func (self *ThisExpression) Idx1() file.Idx     { return self.Idx + 4 }
 func (self *SuperExpression) Idx1() file.Idx    { return self.Idx + 5 }
 func (self *UnaryExpression) Idx1() file.Idx {
