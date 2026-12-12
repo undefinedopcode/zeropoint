@@ -132,6 +132,11 @@ func TestWith(t *testing.T) {
 		{`function f() { var r = []; with ({a: 1}) { for (var i = 0; i < 3; i++) { if (i == 1) continue; r.push(a + i) } } return r.join() } f()`, "1,3"},
 		{`with (null) {}`, "throw: TypeError: Cannot convert undefined or null to object"},
 		{`var o = {x: 1}; with (o) { o.x = 2; x }`, "2"},
+		{`var a = {x: 0}, b = {x: 1}; with (a) { with (b) { x = (delete b.x, 2) } } b.x + "," + a.x`, "2,0"},
+		{`var a = {x: 0}, b = {}; with (a) { with (b) { x = 3 } } a.x + "," + b.x`, "3,undefined"},
+		{`var a = {x: 0}; with (a) { x++ } a.x`, "1"},
+		{`1 / (-0 % 5)`, "-Infinity"},
+		{`var big = 100000 * 100000; big % 7`, "4"},
 	} {
 		if got := eval(t, c.src); got != c.want {
 			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)

@@ -63,6 +63,10 @@ const (
 	OpJnle                  // if !(B <= C) goto A
 	OpJngt                  // if !(B > C) goto A
 	OpJnge                  // if !(B >= C) goto A
+	OpLoopLt                // if B < C goto A: a loop's back edge (as OpLoop)
+	OpLoopLe                // if B <= C goto A: a back edge
+	OpLoopGt                // if B > C goto A: a back edge
+	OpLoopGe                // if B >= C goto A: a back edge
 	OpJnseq                 // if B !== C goto A
 	OpJseq                  // if B === C goto A
 	OpJnullish              // if B is null or undefined goto A
@@ -119,11 +123,11 @@ const (
 	OpInitGL     // global lexical cell B = A (its declaration: no checks)
 	OpDeclareG   // a script's var or function (B&1, value A) name C on the global object; B&2: an eval's (deletable)
 	OpSetProto   // B's prototype = A, if A is an object or null (an object literal's __proto__)
-	OpPushWith   // a with's context, its object A
-	OpDynHas     // A = the object of the context C up, if it has name B; else undefined
+	OpPushWith   // a with's context, its object A in slot 0
+	OpDynHas     // A = the object in slot D of the context C up, if it has name B; else undefined
 	OpWithBase   // A = undefined if it's a function's eval var object (a call's this)
 	OpEval       // a direct eval, if B (the callee) is eval: A = it of args C..C+D, this E, site F, then go to G
-	OpDeclareDyn // a sloppy eval's var B (D: a function, A) in the var object of the context C up
+	OpDeclareDyn // a sloppy eval's var B (D: a function, A) in the var object in slot E of the context C up
 	opCount
 )
 
@@ -134,7 +138,7 @@ var opLen = [opCount]uint8{
 	OpLt: 3, OpLe: 3, OpGt: 3, OpGe: 3, OpEq: 3, OpNe: 3, OpSeq: 3, OpSne: 3,
 	OpNot: 2, OpNeg: 2, OpPlus: 2, OpBitNot: 2, OpInc: 2, OpDec: 2,
 	OpJmp: 1, OpLoop: 1, OpJf: 2, OpJt: 2,
-	OpJnlt: 3, OpJnle: 3, OpJngt: 3, OpJnge: 3, OpJnseq: 3, OpJseq: 3,
+	OpJnlt: 3, OpJnle: 3, OpJngt: 3, OpJnge: 3, OpLoopLt: 3, OpLoopLe: 3, OpLoopGt: 3, OpLoopGe: 3, OpJnseq: 3, OpJseq: 3,
 	OpJnullish: 2, OpJnotNullish: 2,
 	OpGetCtx: 3, OpSetCtx: 3, OpCheck: 2,
 	OpGetG: 3, OpSetG: 3, OpGetGL: 3, OpSetGL: 3,
@@ -150,7 +154,7 @@ var opLen = [opCount]uint8{
 	OpDefine: 3, OpDefineE: 3, OpAccessor: 4, OpAccessorE: 4,
 	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
-	OpPushWith: 1, OpDynHas: 3, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 4,
+	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -162,7 +166,7 @@ func (op Op) Len() int { return int(opLen[op]) }
 var opNames = [opCount]string{
 	"mov", "add", "sub", "mul", "div", "mod", "exp", "bitand", "bitor", "bitxor", "shl", "sar", "shr",
 	"lt", "le", "gt", "ge", "eq", "ne", "seq", "sne", "not", "neg", "plus", "bitnot", "inc", "dec",
-	"jmp", "loop", "jf", "jt", "jnlt", "jnle", "jngt", "jnge", "jnseq", "jseq", "jnullish", "jnotnullish",
+	"jmp", "loop", "jf", "jt", "jnlt", "jnle", "jngt", "jnge", "looplt", "loople", "loopgt", "loopge", "jnseq", "jseq", "jnullish", "jnotnullish",
 	"getctx", "setctx", "check", "getg", "setg", "getgl", "setgl", "getp", "setp", "gete", "sete",
 	"call", "new", "ret", "closure", "objlit", "arrlit", "this", "throw", "",
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",

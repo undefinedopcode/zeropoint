@@ -1,6 +1,7 @@
 package interp
 
 import (
+	"math"
 	"sync/atomic"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -21,6 +22,7 @@ func (rt *Runtime) run(entry int) (value.Value, *Throw) {
 		res value.Value
 		dst int32
 	)
+	edges := 1024 // back edges until the next interrupt check
 outer:
 	for {
 		fr := &rt.frames[len(rt.frames)-1]
@@ -47,6 +49,12 @@ outer:
 			case compiler.OpAdd:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					if r := int64(x.AsInt()) + int64(y.AsInt()); r == int64(int32(r)) {
+						regs[a] = value.Int(int32(r))
+						continue
+					}
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Add(x, y)
 					continue
@@ -58,6 +66,12 @@ outer:
 			case compiler.OpSub:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					if r := int64(x.AsInt()) - int64(y.AsInt()); r == int64(int32(r)) {
+						regs[a] = value.Int(int32(r))
+						continue
+					}
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Sub(x, y)
 					continue
@@ -69,6 +83,12 @@ outer:
 			case compiler.OpMul:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					if r := int64(x.AsInt()) * int64(y.AsInt()); r == int64(int32(r)) && (r != 0 || x.AsInt()|y.AsInt() >= 0) {
+						regs[a] = value.Int(int32(r))
+						continue
+					}
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Mul(x, y)
 					continue
@@ -91,6 +111,18 @@ outer:
 			case compiler.OpMod:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() && x.AsInt() >= 0 && y.AsInt() > 0 {
+					regs[a] = value.Int(x.AsInt() % y.AsInt())
+					continue
+				}
+				if y.IsInt() && y.AsInt() > 0 && x.IsFloat() {
+					// (a whole, non-negative float: an integer product
+					// that overflowed int32)
+					if xf := x.AsFloat(); xf > 0 && xf < 1<<53 && float64(int64(xf)) == xf {
+						regs[a] = value.Int(int32(int64(xf) % int64(y.AsInt())))
+						continue
+					}
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Mod(x, y)
 					continue
@@ -113,6 +145,10 @@ outer:
 			case compiler.OpBitAnd:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					regs[a] = value.Int(x.AsInt() & y.AsInt())
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.And(x, y)
 					continue
@@ -124,6 +160,10 @@ outer:
 			case compiler.OpBitOr:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					regs[a] = value.Int(x.AsInt() | y.AsInt())
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Or(x, y)
 					continue
@@ -135,6 +175,10 @@ outer:
 			case compiler.OpBitXor:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					regs[a] = value.Int(x.AsInt() ^ y.AsInt())
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Xor(x, y)
 					continue
@@ -146,6 +190,10 @@ outer:
 			case compiler.OpShl:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					regs[a] = value.Int(x.AsInt() << (uint32(y.AsInt()) & 31))
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Shl(x, y)
 					continue
@@ -157,6 +205,10 @@ outer:
 			case compiler.OpSar:
 				x, y := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
+				if x.IsInt() && y.IsInt() {
+					regs[a] = value.Int(x.AsInt() >> (uint32(y.AsInt()) & 31))
+					continue
+				}
 				if x.IsNumber() && y.IsNumber() {
 					regs[a] = value.Shr(x, y)
 					continue
@@ -207,7 +259,37 @@ outer:
 			case compiler.OpNot:
 				regs[a] = value.Bool(!truthy(ld(code[pc+1])))
 				pc += 2
-			case compiler.OpNeg, compiler.OpPlus, compiler.OpBitNot, compiler.OpInc, compiler.OpDec:
+			case compiler.OpInc:
+				x := ld(code[pc+1])
+				pc += 2
+				if x.IsInt() && x.AsInt() != math.MaxInt32 {
+					regs[a] = value.Int(x.AsInt() + 1)
+					continue
+				}
+				if x.IsNumber() {
+					regs[a] = unary(compiler.OpInc, x)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.unarySlow(compiler.OpInc, x)
+				dst = a
+				goto store
+			case compiler.OpDec:
+				x := ld(code[pc+1])
+				pc += 2
+				if x.IsInt() && x.AsInt() != math.MinInt32 {
+					regs[a] = value.Int(x.AsInt() - 1)
+					continue
+				}
+				if x.IsNumber() {
+					regs[a] = unary(compiler.OpDec, x)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.unarySlow(compiler.OpDec, x)
+				dst = a
+				goto store
+			case compiler.OpNeg, compiler.OpPlus, compiler.OpBitNot:
 				op := compiler.Op(w)
 				x := ld(code[pc+1])
 				pc += 2
@@ -223,7 +305,7 @@ outer:
 				pc = int(a)
 			case compiler.OpLoop:
 				pc = int(a)
-				if rt.backEdges++; rt.backEdges&1023 == 0 && atomic.LoadUint32(&rt.interrupted) != 0 {
+				if edges--; edges == 0 && rt.checkInterrupt(&edges) {
 					fr.pc = int32(pc) + 1
 					th = &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
 					goto throw
@@ -275,6 +357,44 @@ outer:
 					continue
 				}
 				pc += 3
+			case compiler.OpLoopLt, compiler.OpLoopLe, compiler.OpLoopGt, compiler.OpLoopGe:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				var t bool
+				if x.IsInt() && y.IsInt() {
+					i, j := x.AsInt(), y.AsInt()
+					switch compiler.Op(w) {
+					case compiler.OpLoopLt:
+						t = i < j
+					case compiler.OpLoopLe:
+						t = i <= j
+					case compiler.OpLoopGt:
+						t = i > j
+					default:
+						t = i >= j
+					}
+				} else if x.IsNumber() && y.IsNumber() {
+					t = numCompare(compiler.Op(w)-compiler.OpLoopLt+compiler.OpLt, x, y)
+				} else {
+					fr.pc = int32(pc + 3)
+					t, th = rt.compare(compiler.Op(w)-compiler.OpLoopLt+compiler.OpLt, x, y)
+					if th != nil {
+						goto throw
+					}
+					if t {
+						rt.frames[len(rt.frames)-1].pc = a
+					}
+					continue outer
+				}
+				if !t {
+					pc += 3
+					continue
+				}
+				pc = int(a)
+				if edges--; edges == 0 && rt.checkInterrupt(&edges) {
+					fr.pc = int32(pc) + 1
+					th = &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
+					goto throw
+				}
 			case compiler.OpJnseq:
 				if !atom.StrictEquals(ld(code[pc+1]), ld(code[pc+2])) {
 					pc = int(a)
@@ -459,6 +579,20 @@ outer:
 					}
 					continue outer
 				}
+				if callee.alt != nil && callee.alt.native != nil && !isNew && rt.nativeDepth < maxFrames {
+					// A native: when it ran no JS that moved the stack or the
+					// frames, its result goes straight in and this loop goes on.
+					stack0, frames0 := &rt.stack[0], &rt.frames[0]
+					rt.nativeDepth++
+					res, th = callee.alt.native(rt, regs[argBase-1], args)
+					rt.nativeDepth--
+					if th == nil && &rt.stack[0] == stack0 && &rt.frames[0] == frames0 {
+						regs[a] = res
+						continue
+					}
+					dst = a
+					goto store
+				}
 				if isNew {
 					if !callee.IsConstructor() {
 						th = rt.typeError("%s is not a constructor", rt.typeName(calleeV))
@@ -471,8 +605,8 @@ outer:
 							goto throw
 						}
 						// (the getter of prototype may have grown the stack)
-						regs = rt.stack[base : base+f.NRegs : base+f.NRegs]
-						if th = rt.enter(callee, this.Value(), regs[argBase:argBase+argc], base+f.NRegs, a, frConstruct); th != nil {
+						args := rt.stack[base+int(argBase) : base+int(argBase+argc)]
+						if th = rt.enter(callee, this.Value(), args, base+f.NRegs, a, frConstruct); th != nil {
 							goto throw
 						}
 						continue outer
@@ -643,4 +777,11 @@ func numCompare(op compiler.Op, x, y value.Value) bool {
 		return c > 0
 	}
 	return c >= 0
+}
+
+// checkInterrupt is the run loop's periodic check: whether Interrupt
+// was called, resetting the back-edge count.
+func (rt *Runtime) checkInterrupt(edges *int) bool {
+	*edges = 1024
+	return atomic.LoadUint32(&rt.interrupted) != 0
 }

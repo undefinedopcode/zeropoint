@@ -34,12 +34,39 @@ type NativeCtor func(rt *Runtime, args []value.Value, newTarget *object.Object) 
 // Function is a function object: the object, then how to call it.
 type Function struct {
 	object.Object
-	code   *compiler.Func // a JS function's (nil: a native one)
-	ctx    *Context       // the context it closes over
+	code *compiler.Func // a JS function's (nil: a native one)
+	ctx  *Context       // the context it closes over
+	alt  *fnAlt         // a native or bound function's parts (nil: neither)
+}
+
+// fnAlt is what a native or bound function has besides an Object (kept
+// out of Function so closures are smaller).
+type fnAlt struct {
 	native Native
 	ctor   NativeCtor // a native constructor's (nil: not one)
 	bound  *bound
 	home   *object.Object // a method's home object
+}
+
+func (f *Function) nativeFn() Native {
+	if f.alt == nil {
+		return nil
+	}
+	return f.alt.native
+}
+
+func (f *Function) ctorFn() NativeCtor {
+	if f.alt == nil {
+		return nil
+	}
+	return f.alt.ctor
+}
+
+func (f *Function) boundFn() *bound {
+	if f.alt == nil {
+		return nil
+	}
+	return f.alt.bound
 }
 
 type bound struct {
@@ -63,19 +90,19 @@ func (f *Function) IsConstructor() bool {
 	switch {
 	case f.code != nil:
 		return !f.code.Arrow && !f.code.Method
-	case f.bound != nil:
-		return f.bound.target.IsConstructor()
+	case f.boundFn() != nil:
+		return f.alt.bound.target.IsConstructor()
 	}
-	return f.ctor != nil
+	return f.ctorFn() != nil
 }
 
-// Context holds a scope's captured variables, or (obj set) is an
-// object environment: a with's object, whose properties are names.
+// Context holds a scope's captured variables. A with's context, or a
+// function's whose sloppy eval adds vars, has an object in a slot whose
+// properties are names too.
 type Context struct {
 	parent *Context
 	vals   []value.Value
 	inl    [2]value.Value
-	obj    *object.Object
 }
 
 func newContext(parent *Context, n int) *Context {
@@ -264,16 +291,16 @@ func (rt *Runtime) callFn(fn *Function, this value.Value, args []value.Value) (v
 			return value.Undefined, th
 		}
 		return rt.run(entry)
-	case fn.native != nil:
+	case fn.nativeFn() != nil:
 		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
 		}
-		v, th := fn.native(rt, this, args)
+		v, th := fn.alt.native(rt, this, args)
 		rt.nativeDepth--
 		return v, th
-	case fn.bound != nil:
-		b := fn.bound
+	case fn.boundFn() != nil:
+		b := fn.alt.bound
 		return rt.callFn(b.target, b.this, append(b.args[:len(b.args):len(b.args)], args...))
 	}
 	return value.Undefined, rt.typeError("not a function")
@@ -303,16 +330,16 @@ func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object
 			return value.Undefined, th
 		}
 		return rt.run(entry)
-	case fn.ctor != nil:
+	case fn.ctorFn() != nil:
 		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
 		}
-		v, th := fn.ctor(rt, args, newTarget)
+		v, th := fn.alt.ctor(rt, args, newTarget)
 		rt.nativeDepth--
 		return v, th
-	case fn.bound != nil:
-		b := fn.bound
+	case fn.boundFn() != nil:
+		b := fn.alt.bound
 		if newTarget == &fn.Object {
 			newTarget = &b.target.Object
 		}
@@ -456,7 +483,7 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 
 // NewNative makes a native function object.
 func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
-	f := &Function{native: fn}
+	f := &Function{alt: &fnAlt{native: fn}}
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	return f
@@ -465,7 +492,7 @@ func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
 // NewNativeCtor makes a native constructor, with its prototype
 // property proto.
 func (rt *Runtime) NewNativeCtor(name string, length int, call Native, ctor NativeCtor, proto *object.Object) *Function {
-	f := &Function{native: call, ctor: ctor}
+	f := &Function{alt: &fnAlt{native: call, ctor: ctor}}
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	if proto != nil {

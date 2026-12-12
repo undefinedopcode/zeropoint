@@ -254,7 +254,7 @@ func CompileEval(tab *atom.Table, g Globals, src string, site *EvalSite) (f *Fun
 				}
 				break
 			}
-			c.emitOp(OpDeclareDyn, v, c.name(d.name), int32(c.ctxDepth(vf.scope)), flag)
+			c.emitOp(OpDeclareDyn, v, c.name(d.name), int32(c.ctxDepth(vf.scope)), flag, int32(vf.scope.env))
 		}
 		if d.fn != nil {
 			c.top--
@@ -335,6 +335,10 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 		}
 	}
 	alloc(fi.scope)
+	if fi.scope.dyn {
+		fi.scope.env = fi.scope.ncap // (eval's var object, made when it's first needed)
+		fi.scope.ncap++
+	}
 	if fi.usesArgs && !fi.strict {
 		f.ArgMap = make([]int32, f.NParams)
 		for i := range f.ArgMap {
@@ -354,6 +358,9 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 	}
 	for _, bs := range fi.blocks {
 		alloc(bs)
+		if bs.kind == skWith {
+			bs.env, bs.ncap = 0, 1
+		}
 	}
 	c.nlocal, c.top = reg, reg
 	f.NRegs = reg
@@ -636,14 +643,33 @@ func (c *fc) dynDepth(name string) int {
 // register t (-1: a new temporary): the object that has it, or
 // undefined. It's -1 when there are none.
 func (c *fc) dynLookup(name string, t int32) int32 {
-	d := c.dynDepth(name)
-	if d < 0 {
+	if c.dynDepth(name) < 0 {
 		return -1
 	}
 	if t < 0 {
 		t = int32(c.temp())
 	}
-	c.emitOp(OpDynHas, t, c.name(name), int32(d))
+	// Each object environment, innermost first, until one has it.
+	var found []int
+	depth, first := 0, true
+	for s := c.s; s != nil; s = s.parent {
+		if s.vars[name] != nil {
+			break
+		}
+		if s.dyn {
+			if !first {
+				found = append(found, c.emitOp(OpJnotNullish, 0, t))
+			}
+			first = false
+			c.emitOp(OpDynHas, t, c.name(name), int32(depth), int32(s.env))
+		}
+		if s.hasCtx {
+			depth++
+		}
+	}
+	for _, j := range found {
+		c.patch(j)
+	}
 	return t
 }
 
@@ -996,6 +1022,32 @@ var assignOps = map[token.Token]token.Token{
 }
 
 var jumpNot = map[Op]Op{OpLt: OpJnlt, OpLe: OpJnle, OpGt: OpJngt, OpGe: OpJnge, OpSeq: OpJnseq}
+
+var loopIf = map[Op]Op{OpLt: OpLoopLt, OpLe: OpLoopLe, OpGt: OpLoopGt, OpGe: OpLoopGe}
+
+// loopWhile is a loop's bottom: back to top while e is true. A compare
+// is one instruction; anything else is a jump out and a back edge.
+func (c *fc) loopWhile(e ast.Expression, top int32) {
+	if e == nil {
+		c.emitOp(OpLoop, top)
+		return
+	}
+	save := c.top
+	defer func() { c.top = save }()
+	if b, ok := e.(*ast.BinaryExpression); ok {
+		if op, ok := binOps[b.Operator]; ok {
+			if j, ok := loopIf[op]; ok {
+				l := c.operand(b.Left, b.Right)
+				r := c.operand(b.Right)
+				c.emitOp(j, top, l, r)
+				return
+			}
+		}
+	}
+	exit := c.condJump(e)
+	c.emitOp(OpLoop, top)
+	c.patch(exit)
+}
 
 // condJump jumps (to be patched) if e is false, returning the jump.
 func (c *fc) condJump(e ast.Expression) int {
@@ -1744,12 +1796,15 @@ func (c *fc) stmt(st ast.Statement) {
 		if c.completion >= 0 {
 			c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
 		}
-		top := c.here()
 		exit := c.condJump(st.Test)
+		top := c.here()
 		t := c.pushTarget(labels, true)
 		c.stmt(st.Body)
-		c.popTarget(t, top)
-		c.emitOp(OpLoop, top)
+		c.popTarget(t, -1)
+		for _, j := range t.conts {
+			c.patch(j)
+		}
+		c.loopWhile(st.Test, top)
 		c.patch(exit)
 		c.patchBreaks(t)
 	case *ast.DoWhileStatement:
@@ -1929,11 +1984,12 @@ func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
 	if perIter {
 		c.emitOp(OpCopyCtx, 0)
 	}
-	top := c.here()
+	// (the test at the top once, then at the bottom)
 	exit := -1
 	if st.Test != nil {
 		exit = c.condJump(st.Test)
 	}
+	top := c.here()
 	t := c.pushTarget(labels, true)
 	c.stmt(st.Body)
 	c.popTarget(t, -1)
@@ -1946,7 +2002,7 @@ func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
 	if st.Update != nil {
 		c.expr(st.Update, -1)
 	}
-	c.emitOp(OpLoop, top)
+	c.loopWhile(st.Test, top)
 	if exit >= 0 {
 		c.patch(exit)
 	}

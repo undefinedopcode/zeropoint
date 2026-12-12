@@ -63,6 +63,7 @@ type scope struct {
 	hasCtx bool
 	ncap   int
 	dyn    bool // an object environment (with's object), or a function's that eval can add vars to: its names aren't all known
+	env    int  // a dyn scope's context slot holding that object
 }
 
 // funcInfo is what analysis finds about a function (or a script).

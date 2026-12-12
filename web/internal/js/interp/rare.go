@@ -149,21 +149,17 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpDeclareG:
 		return none, -1, rt.declareGlobal(f.Names[ops[1]], ld(uint32(a)), ops[0]&1 != 0, ops[0]&2 != 0)
 	case compiler.OpPushWith:
-		fr.ctx = &Context{parent: fr.ctx, obj: object.Of(ld(uint32(a)))}
+		fr.ctx = newContext(fr.ctx, 1)
+		fr.ctx.vals[0] = ld(uint32(a))
 		fr.depth++
 		return none, -1, nil
 	case compiler.OpDynHas:
-		key := f.Names[ops[0]]
 		c := fr.ctx
-		for d := uint32(0); d <= ops[1]; d++ {
-			if c.obj != nil {
-				// (HasProperty may run a getter-free proxy trap one day:
-				// nothing that touches fr after it)
-				if hasProperty(c.obj, key) {
-					return c.obj.Value(), -1, nil
-				}
-			}
+		for d := uint32(0); d < ops[1]; d++ {
 			c = c.parent
+		}
+		if o := object.Of(c.vals[ops[2]]); o != nil && hasProperty(o, f.Names[ops[0]]) {
+			return o.Value(), -1, nil
 		}
 		return value.Undefined, -1, nil
 	case compiler.OpWithBase:
@@ -188,13 +184,15 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		for d := uint32(0); d < ops[1]; d++ {
 			c = c.parent
 		}
-		if c.obj == nil {
-			c.obj = object.New(rt.Realm, nil)
-			c.obj.SetHost(varEnvTag{})
+		o := object.Of(c.vals[ops[3]])
+		if o == nil {
+			o = object.New(rt.Realm, nil)
+			o.SetHost(varEnvTag{})
+			c.vals[ops[3]] = o.Value()
 		}
 		key := f.Names[ops[0]]
-		if _, has := c.obj.GetOwnProperty(key); ops[2] == 1 || !has {
-			c.obj.DefineOwnProperty(key, object.Property{Value: ld(uint32(a)), Flags: object.Default})
+		if _, has := o.GetOwnProperty(key); ops[2] == 1 || !has {
+			o.DefineOwnProperty(key, object.Property{Value: ld(uint32(a)), Flags: object.Default})
 		}
 		return none, -1, nil
 	case compiler.OpSetProto:

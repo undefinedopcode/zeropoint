@@ -406,8 +406,8 @@ func (rt *Runtime) InstanceOf(v, c value.Value) (bool, *Throw) {
 }
 
 func (rt *Runtime) ordinaryHasInstance(f *Function, v value.Value) (bool, *Throw) {
-	if f.bound != nil {
-		return rt.InstanceOf(v, f.bound.target.Value())
+	if b := f.boundFn(); b != nil {
+		return rt.InstanceOf(v, b.target.Value())
 	}
 	o := object.Of(v)
 	if o == nil {
