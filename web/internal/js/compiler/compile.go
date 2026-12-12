@@ -1157,7 +1157,6 @@ func (c *fc) storeVia(name string, t, src int32) {
 	c.patch(k)
 }
 
-
 func (c *fc) storeStatic(name string, src int32, init bool) {
 	b, _ := c.lookup(c.s, name)
 	if b == nil {
