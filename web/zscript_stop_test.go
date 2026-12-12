@@ -3,6 +3,7 @@
 package web
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,5 +43,27 @@ setTimeout(function () {
 	}
 	if got := eval(t, z, `String(window.after)`); got != "undefined" {
 		t.Errorf("the outer script went on after its stop: %s", got)
+	}
+}
+
+// A script stopped for running too long says what it had the page do:
+// the layouts it asked for, with their time.
+func TestScriptStoppedCost(t *testing.T) {
+	old := scriptTaskLimit
+	scriptTaskLimit = 100 * time.Millisecond
+	defer func() { scriptTaskLimit = old }()
+	z := scripted(t, onePage(`<!doctype html><body><p id=m>m</p><script>
+setTimeout(function measure() {
+  var m = document.getElementById("m");
+  for (;;) {
+    m.appendChild(document.createElement("i"));
+    m.getBoundingClientRect();
+  }
+}, 0);
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	all := strings.Join(z.Console(), "\n")
+	if !strings.Contains(all, "too long") || !regexp.MustCompile(`it had the page do \d+ layouts \(\d`).MatchString(all) {
+		t.Errorf("no layouts told in:\n%s", all)
 	}
 }

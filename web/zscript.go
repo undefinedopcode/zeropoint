@@ -74,6 +74,9 @@ type scriptEnv struct {
 	waiting atomic.Int32
 	// yielding is the time its tasks have yielded for, in all (ns).
 	yielding atomic.Int64
+	// cost is what the running task had the page do for it, for a task
+	// stopped for running too long to say.
+	cost taskCost
 	// measure is what geometry queries worked out without a layout, for
 	// the tree's current version (measured).
 	measure *measurement
@@ -473,6 +476,9 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		}
 	})
 	mu.Unlock()
+	if e.depth == 0 {
+		e.cost = taskCost{}
+	}
 	e.depth++
 	err := f()
 	e.depth--
@@ -487,7 +493,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	}
 	mu.Unlock()
 	if ex, ok := err.(*js.Exception); stopped && (err == nil || ok && ex.Interrupted()) {
-		tl := &tooLong{limit: limit}
+		tl := &tooLong{limit: limit, cost: e.cost}
 		if ok {
 			tl.at = ex.Frames()
 		}
@@ -501,11 +507,42 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 type tooLong struct {
 	limit time.Duration
 	at    []js.StackFrame
+	cost  taskCost
+}
+
+// taskCost is what a task had the page do: layouts and styling it asked
+// for (reading boxes and computed styles) and sheets made again for it.
+type taskCost struct {
+	layouts, styles, sheets spent
+}
+
+// spent is how many times something was done, and how long it took.
+type spent struct {
+	n int
+	d time.Duration
+}
+
+func (s *spent) since(t time.Time) { s.n++; s.d += time.Since(t) }
+
+func (c taskCost) String() string {
+	var parts []string
+	for _, x := range []struct {
+		what string
+		s    spent
+	}{{"layouts", c.layouts}, {"stylings", c.styles}, {"style sheet rebuilds", c.sheets}} {
+		if x.s.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s (%v)", x.s.n, x.what, x.s.d.Round(time.Millisecond)))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (t *tooLong) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "the script ran too long (stopped after %v)", t.limit)
+	if c := t.cost.String(); c != "" {
+		b.WriteString("; it had the page do " + c)
+	}
 	for _, f := range t.at {
 		b.WriteString("\n    at ")
 		b.WriteString(f.String())

@@ -142,6 +142,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 		return
 	}
 	e.sheetsDirty = false
+	defer e.cost.sheets.since(time.Now())
 	d.sheets.prefetch(d.dom, d.base)
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
 	if d.sheets.pending() {
@@ -192,6 +193,7 @@ func (z *Zero) scriptLayout() {
 	}
 	z.laying = true
 	defer func() { z.laying = false }()
+	defer e.cost.layouts.since(time.Now())
 	z.layoutDoc(d, z.viewTS, z.viewW, z.viewH, z.lastImg)
 }
 
@@ -205,6 +207,7 @@ func (z *Zero) scriptStyled() {
 	// bring the laid-out page up to date with: styling here clears the
 	// marks it would go by.
 	if e := z.scriptsOn(); e != nil && !z.laying {
+		defer e.cost.styles.since(time.Now())
 		z.scriptSheets(z.cur)
 		st := z.cur.styler
 		st.Track = true
