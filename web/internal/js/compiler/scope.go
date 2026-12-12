@@ -6,6 +6,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/regexp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/token"
 )
 
@@ -1274,7 +1275,9 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		}
 	case *ast.NullLiteral, *ast.BooleanLiteral:
 	case *ast.RegExpLiteral:
-		unsupported("regular expressions")
+		if _, err := regexp.Compile(e.Pattern, e.Flags); err != nil {
+			syntaxError(e.Idx, "%s", err.Error())
+		}
 	case *ast.ThisExpression:
 		a.useThis(s)
 	case *ast.BinaryExpression:

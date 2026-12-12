@@ -1,0 +1,61 @@
+package regexp
+
+import (
+	"fmt"
+	"testing"
+	"unicode/utf16"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+)
+
+func run(t *testing.T, src, flags string, s *atom.String, start int) string {
+	t.Helper()
+	p, err := Compile(src, flags)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	m, err := NewMatcher(p).Exec(s, start, p.Sticky)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return fmt.Sprint(m)
+}
+
+func TestExec(t *testing.T) {
+	wide := atom.FromUTF16(utf16.Encode([]rune("a😀b")))
+	for _, c := range []struct {
+		src, flags string
+		s          *atom.String
+		start      int
+		want       string
+	}{
+		{`b(c)?`, "", atom.New("abd"), 0, "[1 2 -1 -1]"},
+		{`(?<x>a)(b)(?<y>c)`, "", atom.New("abc"), 0, "[0 3 0 1 1 2 2 3]"},
+		{`.b`, "", wide, 0, "[2 4]"},
+		{`.b`, "u", wide, 0, "[1 4]"},
+		{`b`, "y", atom.New("ab"), 0, "[]"},
+		{`b`, "y", atom.New("ab"), 1, "[1 2]"},
+		{`ABC`, "i", atom.New("xabc"), 0, "[1 4]"},
+		{`^b`, "m", atom.New("a\nb"), 0, "[2 3]"},
+		{`a.b`, "s", atom.New("a\nb"), 0, "[0 3]"},
+		{`[\q{ab}]`, "v", atom.New("xab"), 0, "[1 3]"},
+		{`(`, "", atom.New(""), 0, "error"},
+		{`a`, "gg", atom.New(""), 0, "error"},
+	} {
+		got := run(t, c.src, c.flags, c.s, c.start)
+		if len(c.want) > 0 && c.want == "error" {
+			if len(got) < 5 || got[:5] != "error" {
+				t.Errorf("/%s/%s: got %s, want an error", c.src, c.flags, got)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("/%s/%s on %q at %d: got %s, want %s", c.src, c.flags, c.s.String(), c.start, got, c.want)
+		}
+	}
+	p, _ := Compile(`(?<x>a)(b)(?<y>c)`, "")
+	names, has := p.GroupNames()
+	if fmt.Sprintf("%q %v", names, has) != `["" "x" "" "y"] true` {
+		t.Errorf("names %q %v", names, has)
+	}
+}

@@ -5,6 +5,10 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -130,6 +134,63 @@ func (rt *Runtime) setupString() {
 		}
 		return atom.FromUTF16(u).Value(), nil
 	})
+	rt.method(c, "fromCodePoint", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		var u []uint16
+		for _, a := range args {
+			f, th := rt.toFloat(a)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if f != math.Trunc(f) || f < 0 || f > 0x10FFFF {
+				return value.Undefined, rt.rangeError("Invalid code point %s", rt.describe(a))
+			}
+			if f < 0x10000 {
+				u = append(u, uint16(f))
+			} else {
+				hi, lo := utf16.EncodeRune(rune(f))
+				u = append(u, uint16(hi), uint16(lo))
+			}
+		}
+		return atom.FromUTF16(u).Value(), nil
+	})
+	rt.method(c, "raw", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		cooked, th := rt.ToObject(arg(args, 0))
+		if th != nil {
+			return value.Undefined, th
+		}
+		rawv, th := rt.Get(cooked.Value(), rt.key("raw"))
+		if th != nil {
+			return value.Undefined, th
+		}
+		raw, th := rt.ToObject(rawv)
+		if th != nil {
+			return value.Undefined, th
+		}
+		n, th := rt.lengthOf(raw.Value(), raw)
+		if th != nil {
+			return value.Undefined, th
+		}
+		var out []uint16
+		for i := 0; i < n; i++ {
+			v, th := rt.Get(raw.Value(), rt.Atoms.IndexAtom(uint32(i)))
+			if th != nil {
+				return value.Undefined, th
+			}
+			seg, th := rt.ToString(v)
+			if th != nil {
+				return value.Undefined, th
+			}
+			out = append(out, seg.UTF16()...)
+			if i+1 < n && i+1 < len(args) {
+				sub, th := rt.ToString(args[i+1])
+				if th != nil {
+					return value.Undefined, th
+				}
+				out = append(out, sub.UTF16()...)
+			}
+		}
+		return atom.FromUTF16(out).Value(), nil
+	})
 
 	thisStr := func(rt *Runtime, this value.Value) (value.Value, *Throw) {
 		if this.HeapKind() == value.KindString {
@@ -228,6 +289,12 @@ func (rt *Runtime) setupString() {
 		return value.Int(-1), nil
 	})
 	m("includes", 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
+		if isRE, th := rt.isRegExp(arg(args, 0)); th != nil || isRE {
+			if th == nil {
+				th = rt.typeError("First argument to String.prototype.includes must not be a regular expression")
+			}
+			return value.Undefined, th
+		}
 		sub, th := rt.ToString(arg(args, 0))
 		if th != nil {
 			return value.Undefined, th
@@ -239,6 +306,12 @@ func (rt *Runtime) setupString() {
 		return value.Bool(indexOf(s, sub, int(math.Min(math.Max(p, 0), float64(s.Len())))) >= 0), nil
 	})
 	m("startsWith", 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
+		if isRE, th := rt.isRegExp(arg(args, 0)); th != nil || isRE {
+			if th == nil {
+				th = rt.typeError("First argument to String.prototype.startsWith must not be a regular expression")
+			}
+			return value.Undefined, th
+		}
 		sub, th := rt.ToString(arg(args, 0))
 		if th != nil {
 			return value.Undefined, th
@@ -251,6 +324,12 @@ func (rt *Runtime) setupString() {
 		return value.Bool(i+sub.Len() <= s.Len() && atom.Equal(s.Slice(i, i+sub.Len()), sub)), nil
 	})
 	m("endsWith", 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
+		if isRE, th := rt.isRegExp(arg(args, 0)); th != nil || isRE {
+			if th == nil {
+				th = rt.typeError("First argument to String.prototype.endsWith must not be a regular expression")
+			}
+			return value.Undefined, th
+		}
 		sub, th := rt.ToString(arg(args, 0))
 		if th != nil {
 			return value.Undefined, th
@@ -316,11 +395,69 @@ func (rt *Runtime) setupString() {
 		}
 		return s.Slice(start, end).Value(), nil
 	})
-	m("toUpperCase", 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
-		return atom.New(strings.ToUpper(s.String())).Value(), nil
+	for _, c := range []struct {
+		name  string
+		upper bool
+	}{{"toUpperCase", true}, {"toLowerCase", false}, {"toLocaleUpperCase", true}, {"toLocaleLowerCase", false}} {
+		m(c.name, 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
+			return caseMap(s, c.upper).Value(), nil
+		})
+	}
+	m("at", 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
+		f, th := rt.toIntegerOrInfinity(arg(args, 0))
+		if th != nil {
+			return value.Undefined, th
+		}
+		if f < 0 {
+			f += float64(s.Len())
+		}
+		if f < 0 || f >= float64(s.Len()) {
+			return value.Undefined, nil
+		}
+		return s.Slice(int(f), int(f)+1).Value(), nil
 	})
-	m("toLowerCase", 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
-		return atom.New(strings.ToLower(s.String())).Value(), nil
+	m("normalize", 0, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
+		form := norm.NFC
+		if f := arg(args, 0); !f.IsUndefined() {
+			fs, th := rt.ToString(f)
+			if th != nil {
+				return value.Undefined, th
+			}
+			switch fs.String() {
+			case "NFC":
+			case "NFD":
+				form = norm.NFD
+			case "NFKC":
+				form = norm.NFKC
+			case "NFKD":
+				form = norm.NFKD
+			default:
+				return value.Undefined, rt.rangeError("The normalization form should be one of NFC, NFD, NFKC, NFKD.")
+			}
+		}
+		if s.IsLatin1() && isASCII(s.Latin1()) {
+			return s.Value(), nil
+		}
+		return mapWellFormed(s, form.String).Value(), nil
+	})
+	m("isWellFormed", 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
+		return value.Bool(loneSurrogate(s) < 0), nil
+	})
+	m("toWellFormed", 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
+		if loneSurrogate(s) < 0 {
+			return s.Value(), nil
+		}
+		u := append([]uint16(nil), s.UTF16()...)
+		for i := 0; i < len(u); i++ {
+			if c := u[i]; c >= 0xD800 && c < 0xE000 {
+				if c < 0xDC00 && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] < 0xE000 {
+					i++
+					continue
+				}
+				u[i] = 0xFFFD
+			}
+		}
+		return atom.FromUTF16(u).Value(), nil
 	})
 	m("trim", 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
 		return atom.New(value.TrimJSSpace(s.String())).Value(), nil
@@ -527,4 +664,77 @@ func (rt *Runtime) templateObject(t *compiler.Template) value.Value {
 	}
 	rt.templates[t] = o
 	return o.Value()
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// loneSurrogate is the index of s's first lone surrogate, or -1.
+func loneSurrogate(s *atom.String) int {
+	if s.IsLatin1() {
+		return -1
+	}
+	u := s.UTF16()
+	for i := 0; i < len(u); i++ {
+		if c := u[i]; c >= 0xD800 && c < 0xE000 {
+			if c < 0xDC00 && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] < 0xE000 {
+				i++
+				continue
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+// mapWellFormed applies f to each run of s between lone surrogates
+// (which it keeps as they are).
+func mapWellFormed(s *atom.String, f func(string) string) *atom.String {
+	if loneSurrogate(s) < 0 {
+		return atom.New(f(s.String()))
+	}
+	u := s.UTF16()
+	var out []uint16
+	start := 0
+	flush := func(end int) {
+		if end > start {
+			out = append(out, utf16.Encode([]rune(f(string(utf16.Decode(u[start:end])))))...)
+		}
+	}
+	for i := 0; i < len(u); i++ {
+		if c := u[i]; c >= 0xD800 && c < 0xE000 {
+			if c < 0xDC00 && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] < 0xE000 {
+				i++
+				continue
+			}
+			flush(i)
+			out = append(out, c)
+			start = i + 1
+		}
+	}
+	flush(len(u))
+	return atom.FromUTF16(out)
+}
+
+// caseMap is toUpperCase/toLowerCase: Unicode's full mappings (ß to
+// SS, final sigma), ASCII on a fast path.
+func caseMap(s *atom.String, upper bool) *atom.String {
+	if s.IsLatin1() && isASCII(s.Latin1()) {
+		l := s.Latin1()
+		if upper {
+			return atom.New(strings.ToUpper(l))
+		}
+		return atom.New(strings.ToLower(l))
+	}
+	c := cases.Lower(language.Und)
+	if upper {
+		c = cases.Upper(language.Und)
+	}
+	return mapWellFormed(s, c.String)
 }

@@ -84,6 +84,7 @@ func (rt *Runtime) setup() {
 	rt.setupMapSet()
 	rt.setupReflect()
 	rt.setupProxy()
+	rt.setupRegExp()
 	rt.setupPromise()
 	rt.setupAsyncGenerators()
 	rt.setupNumber()
@@ -510,6 +511,8 @@ func (rt *Runtime) classOf(v value.Value) string {
 		return "Arguments"
 	case errorTag:
 		return "Error"
+	case *regexpData:
+		return "RegExp"
 	}
 	return "Object"
 }

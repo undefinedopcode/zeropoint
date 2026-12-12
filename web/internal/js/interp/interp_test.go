@@ -688,3 +688,40 @@ func TestProxy(t *testing.T) {
 		}
 	}
 }
+
+func TestRegExp(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`/b(c)/.exec("abcd").join() + "|" + /b(c)/.exec("abcd").index`, "bc,c|1"},
+		{`var r = /a/g; [r.test("aa"), r.lastIndex, r.test("aa"), r.lastIndex, r.test("aa"), r.lastIndex].join()`, "true,1,true,2,false,0"},
+		{`"a1b22c333".match(/\d+/g).join()`, "1,22,333"},
+		{`"a-b-c".replace(/-/g, "+")`, "a+b+c"},
+		{`"john smith".replace(/(\w+)\s(\w+)/, "$2, $1")`, "smith, john"},
+		{`"2020-01-02".replace(/(?<y>\d+)-(?<m>\d+)-(?<d>\d+)/, "$<d>/$<m>/$<y>")`, "02/01/2020"},
+		{`"abc".replace(/b/, (m, i, s) => "[" + m + i + s + "]")`, "a[b1abc]c"},
+		{`"a,b;c".split(/[,;]/).join("|")`, "a|b|c"},
+		{`"a1b2c".split(/(\d)/).join("|")`, "a|1|b|2|c"},
+		{`"abc".split(/(?:)/).join()`, "a,b,c"},
+		{`"xAbx".search(/ab/i)`, "1"},
+		{`[..."a1b2".matchAll(/\d/g)].map(m => m[0] + m.index).join()`, "11,23"},
+		{`String(/a\/b/g) + " " + new RegExp("a/b", "gi").source + " " + new RegExp("").source`, `/a\/b/g a\/b (?:)`},
+		{`/x/dgimsy.flags + " " + new RegExp("x", "uv".slice(0, 1)).flags`, "dgimsy u"},
+		{`var m = /(?<w>o)/d.exec("foo"); m.indices[0].join() + "|" + m.indices.groups.w.join() + "|" + m.groups.w`, "1,2|1,2|o"},
+		{`try { new RegExp("(") } catch (e) { e.name }`, "SyntaxError"},
+		{`try { eval("/(/") } catch (e) { e.name }`, "SyntaxError"},
+		{`try { new RegExp("a", "gg") } catch (e) { e.name }`, "SyntaxError"},
+		{`var r = /a/; [RegExp(r) === r, new RegExp(r) === r, new RegExp(r, "g").flags].join()`, "true,false,g"},
+		{`function f() { return /x/ } f() === f()`, "false"},
+		{`var r = /a/y; [r.test("ba"), r.lastIndex = 1, r.test("ba")].join()`, "false,1,true"},
+		{`"😀x".match(/./u)[0].length + "," + "😀x".match(/./)[0].length`, "2,1"},
+		{`"aaa".replaceAll("a", "$&$&") + "," + "a.b.c".replaceAll(".", "") + "," + "xax".replaceAll(/a/g, "b")`, "aaaaaa,abc,xbx"},
+		{`try { "a".replaceAll(/a/, "") } catch (e) { e.name }`, "TypeError"},
+		{`class R extends RegExp { exec(s) { return null } } [new R("a").test("a"), "a".replace(new R("a"), "b")].join()`, "false,a"},
+		{`var o = { [Symbol.replace](s, r) { return "custom " + s + r } }; "x".replace(o, "!")`, "custom x!"},
+		{`"$1".replace("$1", "[$1]") + "|" + "abc".replace("b", "$'$` + "`" + `")`, "[$1]|acac"},
+		{`Object.prototype.toString.call(/a/) + RegExp.prototype.global + RegExp.prototype.source`, "[object RegExp]undefined(?:)"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

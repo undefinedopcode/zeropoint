@@ -10,6 +10,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/parser"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/regexp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/token"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/unistring"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
@@ -1524,6 +1525,10 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.classLit(e, need(), nameHint)
 	case *ast.MetaProperty:
 		c.load("new.target", need(), e.Idx)
+	case *ast.RegExpLiteral:
+		p, _ := regexp.Compile(e.Pattern, e.Flags) // (checked by the analyzer)
+		c.f.RegExps = append(c.f.RegExps, &RegExpSite{Pattern: p, Source: atom.New(e.Pattern), Flags: e.Flags})
+		c.emitOp(OpRegExp, need(), int32(len(c.f.RegExps)-1))
 	case *ast.TemplateObject:
 		t := &Template{}
 		for _, el := range e.Template.Elements {

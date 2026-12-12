@@ -381,6 +381,8 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			return none, -1, rt.typeError("'super' keyword unexpected here")
 		}
 		return none, -1, rt.setWithReceiver(home.Proto(), k, ld(uint32(a)), ld(ops[1]), f.Strict)
+	case compiler.OpRegExp:
+		return rt.newRegExpLiteral(f.RegExps[ops[0]]), -1, nil
 	case compiler.OpTemplate:
 		return rt.templateObject(f.Templates[ops[0]]), -1, nil
 	case compiler.OpAsyncInit:

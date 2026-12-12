@@ -156,7 +156,9 @@ type Runtime struct {
 
 	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
-	errorProtos map[string]*object.Object
+	RegExpProto        *object.Object
+	regexpCtor, execFn *Function
+	errorProtos        map[string]*object.Object
 
 	thrower                                      *Function // %ThrowTypeError%
 	evalFn                                       *Function // %eval%
@@ -183,6 +185,7 @@ type Runtime struct {
 	objRoot                                      *object.Shape
 
 	atoms struct {
+		lastIndex,
 		length, name, prototype, constructor, message, toString, valueOf,
 		callee, caller, arguments atom.Atom
 	}
@@ -195,6 +198,7 @@ func New() *Runtime {
 		glexNames: map[atom.Atom]int{}, joining: map[*object.Object]bool{}, errorProtos: map[string]*object.Object{}}
 	a := &rt.atoms
 	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
+	a.lastIndex = tab.InternString("lastIndex")
 	a.message, a.toString, a.valueOf = tab.InternString("message"), tab.InternString("toString"), tab.InternString("valueOf")
 	a.callee, a.caller, a.arguments = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments")
 	rt.setup()

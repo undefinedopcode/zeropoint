@@ -1,0 +1,427 @@
+// Package regexp is the engine's regular expressions: a JS pattern and
+// flags compiled with regexp2 (in its ECMAScript mode), matched against
+// atom strings by UTF-16 code unit, or by code point with the u or v
+// flag. The pattern rewrites (v's set notation, a fast ".", astral
+// characters) come from the sobek fork.
+package regexp
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/dlclark/regexp2/v2"
+	"github.com/dlclark/regexp2/v2/syntax"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+)
+
+// Flags are a regexp's flags.
+type Flags struct {
+	Global, IgnoreCase, Multiline, DotAll, Sticky, Unicode, UnicodeSets, HasIndices bool
+}
+
+// ParseFlags parses a flags string: false if a flag is unknown or
+// repeated (or both u and v).
+func ParseFlags(s string) (Flags, bool) {
+	var f Flags
+	for _, c := range s {
+		var p *bool
+		switch c {
+		case 'd':
+			p = &f.HasIndices
+		case 'g':
+			p = &f.Global
+		case 'i':
+			p = &f.IgnoreCase
+		case 'm':
+			p = &f.Multiline
+		case 's':
+			p = &f.DotAll
+		case 'u':
+			p = &f.Unicode
+		case 'v':
+			p = &f.UnicodeSets
+		case 'y':
+			p = &f.Sticky
+		default:
+			return f, false
+		}
+		if *p {
+			return f, false
+		}
+		*p = true
+	}
+	return f, !(f.Unicode && f.UnicodeSets)
+}
+
+// String is the flags in their canonical order ("dgimsuvy").
+func (f Flags) String() string {
+	var b []byte
+	for _, x := range []struct {
+		on bool
+		c  byte
+	}{{f.HasIndices, 'd'}, {f.Global, 'g'}, {f.IgnoreCase, 'i'}, {f.Multiline, 'm'}, {f.DotAll, 's'}, {f.Unicode, 'u'}, {f.UnicodeSets, 'v'}, {f.Sticky, 'y'}} {
+		if x.on {
+			b = append(b, x.c)
+		}
+	}
+	return string(b)
+}
+
+// Pattern is a compiled pattern. It's safe for concurrent use; a
+// Matcher (one per RegExp object) is not.
+type Pattern struct {
+	Flags
+	full bool // match by code point (u or v)
+	lazy *lazyRx
+
+	namesOnce sync.Once
+	names     []string // by group number ("" for an unnamed group)
+	hasNames  bool
+}
+
+// lazyRx is a pattern checked but not yet made into a matcher: that's
+// done when it's first used, since a page's scripts hold thousands of
+// patterns most of which never run.
+type lazyRx struct {
+	once sync.Once
+	src  string
+	opts regexp2.RegexOptions
+	rx   *regexp2.Regexp
+}
+
+func (l *lazyRx) get() *regexp2.Regexp {
+	l.once.Do(func() {
+		rx, err := regexp2.Compile(l.src, l.opts)
+		if err != nil {
+			// (checked already: a pattern that never matches, not a panic)
+			rx = regexp2.MustCompile(`[^\s\S]`, regexp2.ECMAScript)
+		}
+		l.rx = rx
+	})
+	return l.rx
+}
+
+type cacheKey struct {
+	src  string
+	opts regexp2.RegexOptions
+}
+
+// cache holds the patterns checked so far, up to cacheMax of them.
+var (
+	cache    sync.Map // cacheKey: *lazyRx
+	cached   atomic.Int64
+	cacheMax = int64(50000)
+)
+
+// Compile compiles source (as SourceText makes it from a pattern
+// string) with flags.
+func Compile(source, flags string) (*Pattern, error) {
+	f, ok := ParseFlags(flags)
+	if !ok {
+		return nil, fmt.Errorf("Invalid flags supplied to RegExp constructor '%s'", flags)
+	}
+	src := source
+	full := f.Unicode
+	if err := validate(src, f.Unicode); err != nil {
+		return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %v", source, flags, err)
+	}
+	if f.UnicodeSets {
+		s, err := convertRegexpSets(src)
+		if err != nil {
+			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %v", source, flags, err)
+		}
+		src, full = s, true
+	}
+	if f.IgnoreCase && !f.DotAll {
+		src = fastDot(src)
+	}
+	if full {
+		src = toUnicode(src)
+	} else {
+		src = toUTF16(src)
+	}
+	opts := regexp2.ECMAScript
+	if f.Multiline {
+		opts |= regexp2.Multiline
+	}
+	if f.DotAll {
+		opts |= regexp2.Singleline
+	}
+	if f.IgnoreCase {
+		opts |= regexp2.IgnoreCase
+	}
+	if full {
+		opts |= regexp2.Unicode
+	}
+	k := cacheKey{src, opts}
+	l, ok := cache.Load(k)
+	if !ok {
+		if _, err := syntax.Parse(src, syntax.ParseOptions{RegexOptions: syntax.RegexOptions(opts)}); err != nil {
+			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %v", source, flags, err)
+		}
+		if cached.Add(1) > cacheMax {
+			cache.Clear() // (a page making patterns without end)
+			cached.Store(0)
+		}
+		l, _ = cache.LoadOrStore(k, &lazyRx{src: src, opts: opts})
+	}
+	return &Pattern{Flags: f, full: full, lazy: l.(*lazyRx)}, nil
+}
+
+// GroupNames is the pattern's capture groups' names, by number (group 0
+// the whole match; "" for an unnamed group), and whether any is named.
+func (p *Pattern) GroupNames() ([]string, bool) {
+	p.namesOnce.Do(func() {
+		rx := p.lazy.get()
+		nums := rx.GetGroupNumbers()
+		n := 0
+		for _, g := range nums {
+			n = max(n, g+1)
+		}
+		p.names = make([]string, n)
+		for _, g := range nums {
+			if name := rx.GroupNameFromNumber(g); g > 0 && name != "" && name != strconv.Itoa(g) {
+				p.names[g] = name
+				p.hasNames = true
+			}
+		}
+	})
+	return p.names, p.hasNames
+}
+
+// Matcher matches a pattern, keeping the last subject's conversion for
+// the next match on it (a global regexp's loop).
+type Matcher struct {
+	P      *Pattern
+	last   *atom.String
+	runes  []rune
+	posMap []int // (by code point) each rune's code unit index, and the length
+}
+
+// NewMatcher makes a matcher for p.
+func NewMatcher(p *Pattern) *Matcher { return &Matcher{P: p} }
+
+// Exec matches from code unit start: each group's start and end (-1, -1
+// where a group didn't take part), or nil for no match. With sticky
+// the match must begin at start.
+func (m *Matcher) Exec(s *atom.String, start int, sticky bool) ([]int, error) {
+	if start > s.Len() {
+		return nil, nil
+	}
+	if m.last != s {
+		m.last = s
+		m.runes, m.posMap = subjectRunes(s, m.P.full)
+	}
+	runes, posMap := m.runes, m.posMap
+	from := start
+	if posMap != nil {
+		from = sort.SearchInts(posMap, start)
+		if from < len(posMap) && posMap[from] != start {
+			// (start is inside a surrogate pair: there, the low half)
+			from--
+			_, lo := utf16.EncodeRune(runes[from])
+			saved := runes[from]
+			runes[from] = lo
+			defer func() { runes[from] = saved }()
+		}
+	}
+	rx := m.P.lazy.get()
+	var out []int
+	err := rx.FindRunesMatches(runes, from, func(match regexp2.MatchView) bool {
+		n := match.GroupCount()
+		out = make([]int, 2*n)
+		for i := range n {
+			if st, l, ok := match.GroupRange(i); ok {
+				if posMap != nil {
+					out[2*i], out[2*i+1] = posMap[st], posMap[st+l]
+				} else {
+					out[2*i], out[2*i+1] = st, st+l
+				}
+			} else {
+				out[2*i], out[2*i+1] = -1, -1
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out != nil && sticky && out[0] != start {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// subjectRunes is s as regexp2's input: its code units, or (full) its
+// code points (lone surrogates as themselves) with each one's code unit
+// index.
+func subjectRunes(s *atom.String, full bool) ([]rune, []int) {
+	n := s.Len()
+	runes := make([]rune, 0, n)
+	if s.IsLatin1() {
+		for _, c := range []byte(s.Latin1()) {
+			runes = append(runes, rune(c))
+		}
+		if !full {
+			return runes, nil
+		}
+		pos := make([]int, n+1)
+		for i := range pos {
+			pos[i] = i
+		}
+		return runes, pos
+	}
+	u := s.UTF16()
+	if !full {
+		for _, c := range u {
+			runes = append(runes, rune(c))
+		}
+		return runes, nil
+	}
+	pos := make([]int, 0, n+1)
+	for i := 0; i < len(u); i++ {
+		pos = append(pos, i)
+		c := rune(u[i])
+		if utf16.IsSurrogate(c) && c < 0xDC00 && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] < 0xE000 {
+			c = utf16.DecodeRune(c, rune(u[i+1]))
+			i++
+		}
+		runes = append(runes, c)
+	}
+	pos = append(pos, len(u))
+	return runes, pos
+}
+
+// SourceText is a pattern string as Compile takes it: Go text, with lone
+// surrogates written as \uXXXX escapes.
+func SourceText(s *atom.String) string {
+	if s.IsLatin1() {
+		return s.String()
+	}
+	u := s.UTF16()
+	var b strings.Builder
+	for i := 0; i < len(u); i++ {
+		c := rune(u[i])
+		if utf16.IsSurrogate(c) {
+			if c < 0xDC00 && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] < 0xE000 {
+				b.WriteRune(utf16.DecodeRune(c, rune(u[i+1])))
+				i++
+				continue
+			}
+			if i > 0 && u[i-1] == '\\' {
+				b.WriteByte('\\')
+			}
+			fmt.Fprintf(&b, `\u%04X`, c)
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+// ---- pattern rewrites (from the sobek fork)
+
+// fastDot rewrites "." outside classes as [^\n\r  ], which it
+// is exactly without the s flag. Under i, regexp2 compiles "." as a
+// case-folded class of nearly every character, ~13ms a time (routers
+// build such patterns per route); the class takes microseconds.
+func fastDot(src string) string {
+	if !strings.Contains(src, ".") {
+		return src
+	}
+	var b strings.Builder
+	cls := false
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch {
+		case c == '\\':
+			b.WriteByte(c)
+			if i+1 < len(src) {
+				i++
+				b.WriteByte(src[i])
+			}
+			continue
+		case cls:
+			if c == ']' {
+				cls = false
+			}
+		case c == '[':
+			cls = true
+		case c == '.':
+			b.WriteString(`[^\n\r  ]`)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func decodeHex(s string) (int, bool) {
+	n, err := strconv.ParseUint(s, 16, 32)
+	return int(n), err == nil
+}
+
+// toUnicode turns \uXXXX\uXXXX surrogate pairs into the characters.
+func toUnicode(p string) string {
+	var sb strings.Builder
+	pos := 0
+	for i := 0; i < len(p)-11; {
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if r == '\\' {
+			i++
+			if p[i] == 'u' && p[i+5] == '\\' && p[i+6] == 'u' {
+				if first, ok := decodeHex(p[i+1 : i+5]); ok && first >= 0xD800 && first < 0xDC00 {
+					if second, ok := decodeHex(p[i+7 : i+11]); ok && second >= 0xDC00 && second < 0xE000 {
+						sb.WriteString(p[pos : i-1])
+						sb.WriteRune(utf16.DecodeRune(rune(first), rune(second)))
+						i += 11
+						pos = i
+						continue
+					}
+				}
+			}
+			i++
+		} else {
+			i += size
+		}
+	}
+	if pos > 0 {
+		sb.WriteString(p[pos:])
+		return sb.String()
+	}
+	return p
+}
+
+// toUTF16 turns astral characters into \uXXXX\uXXXX pairs (matched by
+// code unit).
+func toUTF16(p string) string {
+	var sb strings.Builder
+	pos := 0
+	var prev rune
+	for i := 0; i < len(p); {
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if r > 0xFFFF {
+			sb.WriteString(p[pos:i])
+			if prev == '\\' {
+				sb.WriteRune('\\')
+			}
+			first, second := utf16.EncodeRune(r)
+			fmt.Fprintf(&sb, `\u%04X\u%04X`, first, second)
+			pos = i + size
+		}
+		i += size
+		prev = r
+	}
+	if pos > 0 {
+		sb.WriteString(p[pos:])
+		return sb.String()
+	}
+	return p
+}

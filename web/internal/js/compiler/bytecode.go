@@ -19,6 +19,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/regexp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
@@ -166,6 +167,7 @@ const (
 	OpTemplate       // A = the template object of tagged template B (the same one each time)
 	OpSuperCallArrow // A = super(...array B) in an arrow in the constructor C, its new.target D: binds C's this
 	OpSuperSet       // super[B] = A, this C
+	OpRegExp         // A = a new RegExp for the regexp literal B
 	OpAsyncInit      // A = an async function's promise, its code run to its first await (it resumes after the OpRet A next)
 	OpGenInit        // A (the generator register) = a new generator, suspended here (after the OpRet A next)
 	OpYield          // suspend the generator in C, yielding A (B=1: A is an iterator result already), to resume after the OpRet next
@@ -200,7 +202,7 @@ var opLen = [opCount]uint8{
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
 	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2,
-	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 1, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
+	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 1, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpRegExp: 2, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -218,7 +220,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "template", "supercallarrow", "superset", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "template", "supercallarrow", "superset", "regexp", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret",
 }
 
 func (op Op) String() string {
@@ -241,6 +243,7 @@ type Func struct {
 	ObjSites  []ObjSite
 	EvalSites []*EvalSite
 	Templates []*Template
+	RegExps   []*RegExpSite
 	Inner     []*Func
 	Handlers  []Handler
 	NParams   int        // its parameters' registers: 0..NParams-1
@@ -274,6 +277,14 @@ type ObjSite struct {
 }
 
 // EvalSite is a direct eval call's place: the scopes its code sees.
+// RegExpSite is a regexp literal: its pattern (compiled), source text
+// and flags.
+type RegExpSite struct {
+	Pattern *regexp.Pattern
+	Source  *atom.String
+	Flags   string
+}
+
 // Template is a tagged template's strings: cooked (undefined where an
 // escape is invalid) and raw.
 type Template struct {
