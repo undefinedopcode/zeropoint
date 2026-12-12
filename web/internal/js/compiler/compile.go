@@ -2578,12 +2578,20 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 				c.load(name, v, l.Idx)
 				j = combine(v)
 			} else {
+				h := int32(-1)
 				if c.fi.strict && !sideEffectFree(e.Right) && c.undeclaredGlobal(name) {
 					// (the reference is resolved before the right side
-					// runs, which might create it)
-					c.emitOp(OpCheckG, c.name(name))
+					// runs, which might create it; PutValue throws after)
+					h = int32(c.temp())
+					c.emitOp(OpCheckG, h, c.name(name))
 				}
 				c.namedExpr(e.Right, v, hint)
+				if h >= 0 {
+					ok := c.emitOp(OpJt, 0, h)
+					c.emitOp(OpThrowRef, c.name(name))
+					c.patch(ok)
+					c.top--
+				}
 			}
 			c.store(name, v, false)
 		}

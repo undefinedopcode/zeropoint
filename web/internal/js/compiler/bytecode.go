@@ -177,7 +177,7 @@ const (
 	OpToKeyOf        // A = ToPropertyKey(B), a key of C (a TypeError first if C is null or undefined)
 	OpImport         // A = import(B, options C): a promise
 	OpTailCall       // OpCall in tail position: B's frame replaces this one's if it can (then the OpRet A next isn't reached)
-	OpCheckG         // a ReferenceError if global name A doesn't exist (strict assignment resolves it before the right side)
+	OpCheckG         // A = whether global name B exists (strict assignment resolves it before the right side, and throws after it)
 	opCount
 )
 
@@ -205,7 +205,7 @@ var opLen = [opCount]uint8{
 	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
-	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 1,
+	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 2,
 	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 2, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpRegExp: 2, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
 }
 
