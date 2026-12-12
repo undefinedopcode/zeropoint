@@ -1102,6 +1102,9 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 	if !ok {
 		return
 	}
+	if r := b.Replaced; r != nil && r.Density > 0 && nw > 0 {
+		nw, nh = nw/r.Density, nh/r.Density // (in CSS px)
+	}
 	s := b.Style
 	dx, dy, dw, dh := x, y, w, h
 	if nw > 0 && nh > 0 {

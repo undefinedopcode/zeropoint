@@ -627,14 +627,20 @@ func (e *scriptEnv) setupForms() {
 	}, nil)
 	for i, k := range []string{"naturalWidth", "naturalHeight"} {
 		e.acc(html, k, func(n *dom.Node) any {
-			src := strings.TrimSpace(n.Attr("src"))
-			if !n.Is(atom.Img) || src == "" {
+			if !n.Is(atom.Img) {
 				return 0
 			}
-			w, h, _ := z.natural(e.resolve(src))
+			w, h := e.imgNatural(n)
 			return []int{w, h}[i]
 		}, nil)
 	}
+	e.acc(html, "currentSrc", func(n *dom.Node) any {
+		if !n.Is(atom.Img) {
+			return sobek.Undefined()
+		}
+		u, _ := e.imgSource(n)
+		return u
+	}, nil)
 	for _, k := range []string{"width", "height"} {
 		k := k
 		e.acc(html, k, func(n *dom.Node) any {
@@ -644,8 +650,8 @@ func (e *scriptEnv) setupForms() {
 				}
 			}
 			r, ok := e.rect(n)
-			if !ok && n.Is(atom.Img) && n.Attr("src") != "" { // not shown: its own size
-				w, h, _ := z.natural(e.resolve(strings.TrimSpace(n.Attr("src"))))
+			if !ok && n.Is(atom.Img) { // not shown: its own size
+				w, h := e.imgNatural(n)
 				r[2], r[3] = float32(w), float32(h)
 			}
 			if k == "width" {
@@ -1810,7 +1816,7 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	if e.imgLoads == nil {
 		e.imgLoads = map[*dom.Node]int{}
 	}
-	if !n.HasAttr("src") {
+	if !n.HasAttr("src") && !n.HasAttr("srcset") {
 		delete(e.imgLoads, n) // taken away: no load
 		return
 	}
@@ -1828,12 +1834,11 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 			e.fireOn(n, "error", false)
 		}
 	}
-	src := strings.TrimSpace(n.Attr("src"))
-	if src == "" {
+	u, _ := e.imgSource(n)
+	if u == "" {
 		e.post(func() { end(false) })
 		return
 	}
-	u := e.resolve(src)
 	cred, asks := imgCORS(n)
 	if !asks || !e.crossOrigin(u) {
 		e.z.imageThen(u, func(_, _ int, ok bool) {
@@ -1851,6 +1856,29 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 			e.post(func() { end(ok) })
 		})
 	})
+}
+
+// imgSource is the image an <img> shows (as its srcset picks it), made
+// absolute ("" if none), and that image's pixels per CSS pixel.
+func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {
+	src, density := layout.ImageSource(n, e.z.imageEnv(e.d))
+	if src == "" {
+		return "", 1
+	}
+	return e.resolve(src), density
+}
+
+// imgNatural is an <img>'s natural size, in CSS px (0×0 until loaded).
+func (e *scriptEnv) imgNatural(n *dom.Node) (w, h int) {
+	u, density := e.imgSource(n)
+	if u == "" {
+		return 0, 0
+	}
+	w, h, _ = e.z.natural(u)
+	if density > 0 && density != 1 {
+		w, h = int(float64(w)/density), int(float64(h)/density)
+	}
+	return w, h
 }
 
 // navPlatform is navigator.platform as browsers give it for this system.

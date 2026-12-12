@@ -139,7 +139,7 @@ func (e *scriptEnv) setupCustomElements() {
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}
-		if name == "src" && n.Is(atom.Img) {
+		if (name == "src" || name == "srcset" || name == "sizes") && n.Is(atom.Img) {
 			e.imgLoad(n)
 		}
 		if (name == "width" || name == "height") && n.Is(atom.Canvas) {

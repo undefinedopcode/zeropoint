@@ -382,6 +382,14 @@ func (z *Zero) env(w, h float32, dark bool) css.Env {
 	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), Scale: 1, Dark: dark, ReducedMotion: z.reduced}
 }
 
+// imageEnv is what d's images choose their sources (srcset) for: its
+// viewport, and the device's pixels per CSS pixel.
+func (z *Zero) imageEnv(d *zeroDoc) css.Env {
+	env := d.styler.Env()
+	env.Scale = float64(max(z.scale, 1))
+	return env
+}
+
 // SetTheme sets the theme pages' unset colours come from (nil: the
 // browser's, white and black).
 func (z *Zero) SetTheme(t *zp.Theme) {
@@ -592,7 +600,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	_, z.moving = z.motionTick(d)
 	z.tl.span(z.forced("style"), "", t)
 	t = time.Now()
-	root := layout.Build(d.dom, d.resolveSrc)
+	root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
 	z.page = z.newLayout(d, ts).Run(root, w, h)
 	z.tl.span(z.forced("layout"), "", t)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new

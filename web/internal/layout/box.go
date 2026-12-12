@@ -154,6 +154,9 @@ type Replaced struct {
 	// Failed: the image couldn't be loaded; its alt text is shown
 	// instead.
 	Failed bool
+	// Density is the image's pixels per CSS pixel, as its srcset says
+	// (0: 1).
+	Density float32
 }
 
 // BlockLevel says whether the box stacks in block flow.
@@ -193,6 +196,7 @@ type builder struct {
 	quotes   int // open-quote depth
 	resolve  func(string) string
 	depth    int
+	env      css.Env // (for <img>s' srcset)
 }
 
 type counter struct {
@@ -203,6 +207,12 @@ type counter struct {
 // Build makes the box tree of a styled document: the root element's box,
 // or nil if it has none. resolve makes an image's src absolute.
 func Build(doc *dom.Document, resolve func(string) string) *Box {
+	return BuildIn(doc, resolve, css.Env{})
+}
+
+// BuildIn is Build for a viewport and device as env says, which images'
+// srcsets choose from.
+func BuildIn(doc *dom.Document, resolve func(string) string, env css.Env) *Box {
 	root := doc.DocumentElement()
 	if root == nil {
 		return nil
@@ -210,7 +220,7 @@ func Build(doc *dom.Document, resolve func(string) string) *Box {
 	if resolve == nil {
 		resolve = func(s string) string { return s }
 	}
-	b := &builder{counters: map[string][]counter{}, resolve: resolve}
+	b := &builder{counters: map[string][]counter{}, resolve: resolve, env: env}
 	boxes := b.element(root, nil)
 	if len(boxes) == 0 {
 		return nil
@@ -464,13 +474,13 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	}
 	switch n.Atom {
 	case atom.Img:
-		src := strings.TrimSpace(n.Attr("src"))
-		if src == "" {
-			src = firstSrcset(n.Attr("srcset"))
-		}
+		src, density := ImageSource(n, b.env)
 		r := &Replaced{}
 		if src != "" {
 			r.URL = b.resolve(src)
+			if density != 1 {
+				r.Density = float32(density)
+			}
 		}
 		return r
 	case atom.Video:
@@ -550,14 +560,6 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		return r
 	}
 	return nil
-}
-
-func firstSrcset(s string) string {
-	f := strings.Fields(strings.Split(s, ",")[0])
-	if len(f) == 0 {
-		return ""
-	}
-	return f[0]
 }
 
 // ------------------------------------------------------------ counters --

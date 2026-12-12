@@ -575,3 +575,37 @@ func (e *mcalc) term() (float64, bool) {
 	}
 	return 0, false
 }
+
+// SourceSize evaluates a source size (one of an <img>'s sizes) in env:
+// a length, in CSS px, which may be in viewport units or a calc().
+func SourceSize(ts []Token, env Env) (float64, bool) {
+	ts = append([]Token(nil), TrimWS(ts)...)
+	for i, t := range ts {
+		if t.Kind != Dimension {
+			continue
+		}
+		u := strings.ToLower(t.Unit)
+		if len(u) == 3 && (u[0] == 's' || u[0] == 'l' || u[0] == 'd') {
+			u = u[1:] // svw, lvw, dvw…: the viewport doesn't change here
+		}
+		var v float64
+		switch u {
+		case "vw":
+			v = env.Width
+		case "vh":
+			v = env.Height
+		case "vmin":
+			v = min(env.Width, env.Height)
+		case "vmax":
+			v = max(env.Width, env.Height)
+		default:
+			continue
+		}
+		ts[i].Num, ts[i].Unit = t.Num*v/100, "px"
+	}
+	if len(ts) == 1 && ts[0].Kind == Number && ts[0].Num != 0 {
+		return 0, false // a length needs a unit (only 0 doesn't)
+	}
+	v, ok := mediaNumber("width", ts)
+	return v, ok && v >= 0
+}

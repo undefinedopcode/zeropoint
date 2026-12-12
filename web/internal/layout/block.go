@@ -660,6 +660,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded {
 			nw, nh, ok = float32(iw), float32(ih), true
+			if r.Density > 0 {
+				nw, nh = nw/r.Density, nh/r.Density
+			}
 			r.Loaded = true
 		}
 		r.Failed = !loaded && iw < 0
