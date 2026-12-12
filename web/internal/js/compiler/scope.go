@@ -406,7 +406,7 @@ func (a *analyzer) hoistVarsIn(fs *scope, st ast.Statement, top bool, outer map[
 		// (Annex B.3.4: a function as an if's branch is in a block of
 		// its own)
 		for _, x := range []*ast.Statement{&st.Consequent, &st.Alternate} {
-			if fd, ok := (*x).(*ast.FunctionDeclaration); ok && !fs.fn.strict {
+			if fd, ok := (*x).(*ast.FunctionDeclaration); ok && !fs.fn.strict && !fd.Function.Async && !fd.Function.Generator {
 				*x = &ast.BlockStatement{LeftBrace: fd.Function.Idx0(), List: []ast.Statement{fd}, RightBrace: fd.Function.Idx1() - 1}
 			}
 		}
@@ -1106,11 +1106,19 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 			}
 		}
 	case *ast.IfStatement:
-		if s.fn.strict {
-			for _, x := range []ast.Statement{st.Consequent, st.Alternate} {
-				if f, ok := x.(*ast.FunctionDeclaration); ok {
-					syntaxError(f.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+		// (sloppy code's plain functions here are already in blocks of
+		// their own: Annex B.3.4)
+		for _, x := range []ast.Statement{st.Consequent, st.Alternate} {
+			labelled := false
+			for {
+				l, ok := x.(*ast.LabelledStatement)
+				if !ok {
+					break
 				}
+				x, labelled = l.Statement, true
+			}
+			if f, ok := x.(*ast.FunctionDeclaration); ok && (labelled || s.fn.strict || f.Function.Async || f.Function.Generator) {
+				syntaxError(f.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
 			}
 		}
 		a.expr(s, st.Test)
@@ -1167,6 +1175,12 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		a.stmt(s, st.Body)
 		a.expr(s, st.Test)
 	case *ast.LabelledStatement:
+		if s.fn.strict {
+			checkStrictName(st.Label)
+		}
+		if f, ok := st.Statement.(*ast.FunctionDeclaration); ok && (s.fn.strict || f.Function.Async || f.Function.Generator) {
+			syntaxError(f.Function.Function, "Unexpected function declaration after a label")
+		}
 		a.stmt(s, st.Statement)
 	case *ast.ReturnStatement:
 		if s.fn.fieldInit {
