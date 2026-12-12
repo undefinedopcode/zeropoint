@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/google/pprof/profile"
 )
 
 // run runs src on r, failing the test on an error, and returns its
@@ -261,5 +263,65 @@ func TestNativeCallAllocs(t *testing.T) {
 	}
 	if n := testing.AllocsPerRun(10, func() { r.RunProgram(p) }); n > 2 {
 		t.Errorf("%v allocations a run", n)
+	}
+}
+
+func TestStructuredClone(t *testing.T) {
+	r := New()
+	v, err := r.RunScript("x.js", `
+		const o = {a: 1, d: new Date(5), re: /x/gi, m: new Map([[1, {k: 2}]]), s: new Set(['q']),
+			ta: new Uint8Array([1, 2, 3]).subarray(1), e: new RangeError('bad', {cause: 7}), arr: [1, , 3], big: 10n};
+		o.self = o; o.arr2 = o.arr; o`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := New()
+	c, err := r.StructuredCloneTo(r2, v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Global().Define("c", c, Method)
+	got := run(t, r2, `[c.a, +c.d, c.re.flags, c.m.get(1).k, c.s.has('q'), c.ta.join(), c.ta.byteOffset, c.e instanceof RangeError,
+		c.e.message, c.e.cause, 1 in c.arr, c.arr.length, c.self === c, c.arr2 === c.arr, typeof c.big].join()`)
+	if got != "1,5,gi,2,true,2,3,1,true,bad,7,false,3,true,true,bigint" {
+		t.Errorf("clone: %s", got)
+	}
+	for _, src := range []string{"(() => {})", "Symbol()", "new Proxy({}, {})", "new WeakMap"} {
+		v, _ := r.RunScript("x.js", src)
+		if _, err := r.StructuredClone(v, nil); err == nil {
+			t.Errorf("%s cloned", src)
+		} else if _, ok := err.(*CloneError); !ok {
+			t.Errorf("%s: %T %v", src, err, err)
+		}
+	}
+	v, _ = r.RunScript("x.js", "({get x() { throw new Error('getter') }})")
+	if _, err := r.StructuredClone(v, nil); err == nil || err.Error() != "Error: getter" {
+		t.Errorf("getter: %v", err)
+	}
+}
+
+func TestProfile(t *testing.T) {
+	r := New()
+	var buf strings.Builder
+	if err := StartProfile(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RunScript("hot.js", "function spin() { const end = Date.now() + 60; let n = 0; while (Date.now() < end) n++; return n }\nspin()"); err != nil {
+		t.Fatal(err)
+	}
+	StopProfile()
+	if buf.Len() == 0 {
+		t.Fatal("no profile")
+	}
+	p, err := profile.Parse(strings.NewReader(buf.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spin := false
+	for _, f := range p.Function {
+		spin = spin || f.Name == "spin" && f.Filename == "hot.js"
+	}
+	if len(p.Sample) == 0 || !spin {
+		t.Errorf("profile: %d samples, functions %v", len(p.Sample), p.Function)
 	}
 }

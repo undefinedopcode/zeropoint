@@ -810,11 +810,15 @@ func (rt *Runtime) checkInterrupt(edges *int) bool {
 // is to stop: a yield's asked for, it runs the embedder's yield function
 // first.
 func (rt *Runtime) interruptNow() bool {
+	if atomic.LoadUint32(&rt.interrupted)&profBit != 0 {
+		atomic.AndUint32(&rt.interrupted, ^uint32(profBit))
+		rt.sample()
+	}
 	if atomic.LoadUint32(&rt.interrupted)&yieldBit != 0 {
 		atomic.AndUint32(&rt.interrupted, ^uint32(yieldBit))
 		if rt.yieldFn != nil {
 			rt.yieldFn()
 		}
 	}
-	return atomic.LoadUint32(&rt.interrupted)&^uint32(yieldBit) != 0
+	return atomic.LoadUint32(&rt.interrupted)&^uint32(yieldBit|profBit) != 0
 }

@@ -282,6 +282,11 @@ func (rt *Runtime) setupCollection(set bool) {
 		name, adder = "Set", "add"
 	}
 	proto := object.New(rt.Realm, rt.ObjectProto)
+	if set {
+		rt.cloneProtosOf().set = proto
+	} else {
+		rt.cloneProtosOf().m = proto
+	}
 	ctor := rt.ctorGlobal(name, 0, func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
 		return value.Undefined, rt.typeError("Constructor %s requires 'new'", name)
 	}, func(rt *Runtime, args []value.Value, nt *object.Object) (value.Value, *Throw) {

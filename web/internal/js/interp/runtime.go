@@ -191,6 +191,8 @@ type Runtime struct {
 	rejectionTracker   func(value.Value, RejectionOp)
 	finScheduler       func(job func() error)
 	builtinFiles       map[string]bool // MarkBuiltin's
+	cloneProtos        map[uint16]*cloneProtos
+	profiler           atomic.Pointer[profiler] // the profile a sample is due for
 }
 
 // realmState is a realm: its global object and environment, and its
@@ -244,6 +246,7 @@ func New() *Runtime {
 	tab := atom.NewTable()
 	rt := &Runtime{Atoms: tab, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
 		joining: map[*object.Object]bool{}, realms: []*realmState{new(realmState)}}
+	rt.register()
 	rt.initRealmState()
 	a := &rt.atoms
 	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
@@ -289,7 +292,7 @@ func (rt *Runtime) MarkBuiltin(name string) {
 func (rt *Runtime) SetThrowHook(f func(v value.Value)) { rt.throwHook = f }
 
 // ClearInterrupt lets scripts run again after an interrupt.
-func (rt *Runtime) ClearInterrupt() { atomic.AndUint32(&rt.interrupted, yieldBit) }
+func (rt *Runtime) ClearInterrupt() { atomic.AndUint32(&rt.interrupted, yieldBit|profBit) }
 
 // ---- the global lexical environment (compiler.Globals)
 

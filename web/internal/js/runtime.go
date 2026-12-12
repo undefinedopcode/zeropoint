@@ -3,6 +3,7 @@ package js
 import (
 	"errors"
 	"fmt"
+	"io"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -409,3 +410,11 @@ func (r *Runtime) Construct(fn Value, args ...Value) (*Object, error) {
 	}
 	return (*Object)(object.Of(v)), nil
 }
+
+// StartProfile starts profiling JS code in every runtime (a sample
+// every 10ms of each one running), writing pprof's format to w when
+// StopProfile is called; an error if a profile is being taken.
+func StartProfile(w io.Writer) error { return interp.StartProfile(w) }
+
+// StopProfile stops the profile and writes it.
+func StopProfile() { interp.StopProfile() }

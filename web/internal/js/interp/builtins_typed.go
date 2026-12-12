@@ -1678,6 +1678,7 @@ func (d *dataView) length() (int, bool) {
 
 func (rt *Runtime) setupDataView() {
 	dvp := rt.NewObject()
+	rt.cloneProtosOf().dataView = dvp
 	rt.tag(dvp, "DataView")
 	rt.ctorGlobal("DataView", 1, func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
 		return value.Undefined, rt.typeError("Constructor DataView requires 'new'")
