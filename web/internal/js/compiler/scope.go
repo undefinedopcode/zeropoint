@@ -149,6 +149,7 @@ type analyzer struct {
 	callee map[ast.Node]*binding
 	// evalSites are the scopes of direct eval calls, by their callee.
 	evalSites map[*ast.Identifier]*scope
+	annexB    map[*ast.FunctionLiteral]bool // block functions also made vars (Annex B.3.3)
 	// classDepth is how many class bodies the analysis is in (their code
 	// is strict); nextClass marks the next function as a class's
 	// constructor (1 a base class's, 2 a derived one's).
@@ -159,7 +160,7 @@ type analyzer struct {
 }
 
 func newAnalyzer() *analyzer {
-	return &analyzer{scopes: map[ast.Node]*scope{}, funcs: map[ast.Node]*funcInfo{}, callee: map[ast.Node]*binding{}, evalSites: map[*ast.Identifier]*scope{}}
+	return &analyzer{scopes: map[ast.Node]*scope{}, funcs: map[ast.Node]*funcInfo{}, callee: map[ast.Node]*binding{}, evalSites: map[*ast.Identifier]*scope{}, annexB: map[*ast.FunctionLiteral]bool{}}
 }
 
 func (a *analyzer) newFunc(node ast.Node, parent *scope) *funcInfo {
@@ -297,9 +298,88 @@ func identName(t ast.BindingTarget) string {
 	return id.Name.String()
 }
 
-// hoistVars declares st's vars in fs, their function's scope (and, in
-// sloppy code, the vars of functions declared in blocks).
-func (a *analyzer) hoistVars(fs *scope, st ast.Statement, top bool) {
+// hoistList hoists the vars of a function's (or script's) body, whose
+// lexical declarations its blocks' functions mustn't clash with.
+func (a *analyzer) hoistList(fs *scope, body []ast.Statement) {
+	outer := with(nil, lexNames(body, false))
+	for _, st := range body {
+		a.hoistVarsIn(fs, st, true, outer)
+	}
+}
+
+// with is outer and names, as a new set (outer itself if names is
+// empty).
+func with(outer map[string]bool, names []string) map[string]bool {
+	if len(names) == 0 {
+		return outer
+	}
+	m := make(map[string]bool, len(outer)+len(names))
+	for k := range outer {
+		m[k] = true
+	}
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
+// lexNames are the names list declares lexically: let, const and class
+// (and, if fns, function declarations).
+func lexNames(list []ast.Statement, fns bool) []string {
+	var names []string
+	for _, st := range list {
+		for {
+			l, ok := st.(*ast.LabelledStatement)
+			if !ok {
+				break
+			}
+			st = l.Statement
+		}
+		switch st := st.(type) {
+		case *ast.LexicalDeclaration:
+			for _, b := range st.List {
+				for _, id := range boundNames(b.Target) {
+					names = append(names, id.Name.String())
+				}
+			}
+		case *ast.ClassDeclaration:
+			if st.Class.Name != nil {
+				names = append(names, st.Class.Name.Name.String())
+			}
+		case *ast.FunctionDeclaration:
+			if fns {
+				names = append(names, st.Function.Name.Name.String())
+			}
+		}
+	}
+	return names
+}
+
+// hoistVarsIn declares st's vars in fs, their function's scope (and, in
+// sloppy code, the vars of functions declared in blocks), inside blocks
+// that declare outer's names lexically: a block's function isn't hoisted (Annex B.3.3) where a var
+// of its name would clash with one of them.
+func (a *analyzer) hoistVarsIn(fs *scope, st ast.Statement, top bool, outer map[string]bool) {
+	// list hoists a block's statements: its own functions see its other
+	// lexical names, and everything nested sees its functions' too.
+	list := func(l []ast.Statement) {
+		own, all := with(outer, lexNames(l, false)), with(outer, lexNames(l, true))
+		for _, x := range l {
+			y := x
+			for {
+				lb, ok := y.(*ast.LabelledStatement)
+				if !ok {
+					break
+				}
+				y = lb.Statement
+			}
+			if _, ok := y.(*ast.FunctionDeclaration); ok {
+				a.hoistVarsIn(fs, x, false, own)
+			} else {
+				a.hoistVarsIn(fs, x, false, all)
+			}
+		}
+	}
 	switch st := st.(type) {
 	case *ast.VariableStatement:
 		for _, b := range st.List {
@@ -313,65 +393,99 @@ func (a *analyzer) hoistVars(fs *scope, st ast.Statement, top bool) {
 			// (Annex B: a block's function is also a var of its function,
 			// if that doesn't clash with a lexical declaration.)
 			name := st.Function.Name.Name.String()
-			if b := fs.vars[name]; b == nil || !b.kind.lexical() {
+			p := fs.fn.scope.vars[name]
+			args := name == "arguments" && !fs.fn.arrow && !fs.fn.script && !fs.fn.eval
+			if b := fs.vars[name]; !outer[name] && !args && (b == nil || !b.kind.lexical()) && (p == nil || p.kind != vkParam) {
 				fs.declare(name, vkVar, 0)
+				a.annexB[st.Function] = true
 			}
 		}
 	case *ast.BlockStatement:
-		for _, x := range st.List {
-			a.hoistVars(fs, x, false)
-		}
+		list(st.List)
 	case *ast.IfStatement:
-		a.hoistVars(fs, st.Consequent, false)
+		// (Annex B.3.4: a function as an if's branch is in a block of
+		// its own)
+		for _, x := range []*ast.Statement{&st.Consequent, &st.Alternate} {
+			if fd, ok := (*x).(*ast.FunctionDeclaration); ok && !fs.fn.strict {
+				*x = &ast.BlockStatement{LeftBrace: fd.Function.Idx0(), List: []ast.Statement{fd}, RightBrace: fd.Function.Idx1() - 1}
+			}
+		}
+		a.hoistVarsIn(fs, st.Consequent, false, outer)
 		if st.Alternate != nil {
-			a.hoistVars(fs, st.Alternate, false)
+			a.hoistVarsIn(fs, st.Alternate, false, outer)
 		}
 	case *ast.ForStatement:
-		if in, ok := st.Initializer.(*ast.ForLoopInitializerVarDeclList); ok {
+		body := outer
+		switch in := st.Initializer.(type) {
+		case *ast.ForLoopInitializerVarDeclList:
 			for _, b := range in.List {
 				for _, id := range boundNames(b.Target) {
 					fs.declare(id.Name.String(), vkVar, 0)
 				}
 			}
+		case *ast.ForLoopInitializerLexicalDecl:
+			var names []string
+			for _, b := range in.LexicalDeclaration.List {
+				for _, id := range boundNames(b.Target) {
+					names = append(names, id.Name.String())
+				}
+			}
+			body = with(outer, names)
 		}
-		a.hoistVars(fs, st.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, body)
 	case *ast.ForInStatement:
-		if in, ok := st.Into.(*ast.ForIntoVar); ok {
-			for _, id := range boundNames(in.Binding.Target) {
-				fs.declare(id.Name.String(), vkVar, 0)
-			}
-		}
-		a.hoistVars(fs, st.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, a.forInto(fs, st.Into, outer))
 	case *ast.ForOfStatement:
-		if in, ok := st.Into.(*ast.ForIntoVar); ok {
-			for _, id := range boundNames(in.Binding.Target) {
-				fs.declare(id.Name.String(), vkVar, 0)
-			}
-		}
-		a.hoistVars(fs, st.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, a.forInto(fs, st.Into, outer))
 	case *ast.WhileStatement:
-		a.hoistVars(fs, st.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, outer)
 	case *ast.DoWhileStatement:
-		a.hoistVars(fs, st.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, outer)
 	case *ast.LabelledStatement:
-		a.hoistVars(fs, st.Statement, top)
+		a.hoistVarsIn(fs, st.Statement, top, outer)
 	case *ast.WithStatement:
-		a.hoistVars(fs, st.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, outer)
 	case *ast.SwitchStatement:
+		var l []ast.Statement
 		for _, c := range st.Body {
-			for _, x := range c.Consequent {
-				a.hoistVars(fs, x, false)
-			}
+			l = append(l, c.Consequent...)
 		}
+		list(l)
 	case *ast.TryStatement:
-		a.hoistVars(fs, st.Body, false)
-		if st.Catch != nil {
-			a.hoistVars(fs, st.Catch.Body, false)
+		a.hoistVarsIn(fs, st.Body, false, outer)
+		if c := st.Catch; c != nil {
+			in := outer
+			if _, simple := c.Parameter.(*ast.Identifier); !simple && c.Parameter != nil {
+				var names []string
+				for _, id := range boundNames(c.Parameter) {
+					names = append(names, id.Name.String())
+				}
+				in = with(outer, names) // (a simple catch parameter may be redeclared: B.3.4)
+			}
+			a.hoistVarsIn(fs, c.Body, false, in)
 		}
 		if st.Finally != nil {
-			a.hoistVars(fs, st.Finally, false)
+			a.hoistVarsIn(fs, st.Finally, false, outer)
 		}
 	}
+}
+
+// forInto declares a for-in or for-of head's vars, and is outer with
+// its let or const names.
+func (a *analyzer) forInto(fs *scope, into ast.ForInto, outer map[string]bool) map[string]bool {
+	switch in := into.(type) {
+	case *ast.ForIntoVar:
+		for _, id := range boundNames(in.Binding.Target) {
+			fs.declare(id.Name.String(), vkVar, 0)
+		}
+	case *ast.ForDeclaration:
+		var names []string
+		for _, id := range boundNames(in.Target) {
+			names = append(names, id.Name.String())
+		}
+		return with(outer, names)
+	}
+	return outer
 }
 
 func (a *analyzer) checkVarConflict(fs *scope, t ast.BindingTarget) {
@@ -512,9 +626,7 @@ func (a *analyzer) function(node ast.Node, name *ast.Identifier, params *ast.Par
 		bs = newBlock(s, skFunc)
 		fi.body = bs
 	}
-	for _, st := range body {
-		a.hoistVars(bs, st, true)
-	}
+	a.hoistList(bs, body)
 	a.lexical(bs, body)
 	if bs != s {
 		for _, b := range bs.order {

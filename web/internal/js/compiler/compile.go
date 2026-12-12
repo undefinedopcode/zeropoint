@@ -55,9 +55,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 	fi.script = true
 	fi.strict = strict || directiveStrict(prg.Body)
 	s := fi.scope
-	for _, st := range prg.Body {
-		a.hoistVars(s, st, true)
-	}
+	a.hoistList(s, prg.Body)
 	a.lexical(s, prg.Body)
 	a.stmts(s, prg.Body)
 
@@ -192,9 +190,7 @@ func CompileEval(tab *atom.Table, g Globals, src string, site *EvalSite) (f *Fun
 	fi.eval = true
 	fi.strict = site != nil && site.strict || directiveStrict(prg.Body)
 	s := fi.scope
-	for _, st := range prg.Body {
-		a.hoistVars(s, st, true)
-	}
+	a.hoistList(s, prg.Body)
 	a.lexical(s, prg.Body)
 	// A sloppy eval's vars and functions are its caller's function's
 	// (or global): out of its own scope.
@@ -2562,13 +2558,32 @@ func (c *fc) stmt(st ast.Statement) {
 	case *ast.FunctionDeclaration:
 		// (made when its scope starts; in sloppy code a block's is
 		// also its function's var from here)
-		if b, _ := c.lookup(c.s, st.Function.Name.Name.String()); b != nil && b.kind == vkLet && !c.fi.strict {
-			if fb := varScope(c.fi).vars[b.name]; fb != nil && fb != b && fb.kind == vkVar {
+		if b, _ := c.lookup(c.s, st.Function.Name.Name.String()); b != nil && b.kind == vkLet && !c.fi.strict && c.a.annexB[st.Function] {
+			if fb := varScope(c.fi).vars[b.name]; fb != nil && fb != b && (fb.kind == vkVar || fb.kind == vkFunc) {
 				t := c.load(b.name, -1, 0)
 				c.storeBinding(fb, c.s, t, true)
 			} else if c.fi.script && fb == nil {
 				t := c.load(b.name, -1, 0)
 				c.emitOp(OpSetG, t, c.name(b.name), c.ic())
+			} else if c.fi.eval && fb == nil {
+				// (the var is the caller's, or global: stored as a name
+				// is, past the blocks' own bindings of it)
+				t := c.load(b.name, -1, 0)
+				type hid struct {
+					s *scope
+					b *binding
+				}
+				var hidden []hid
+				for x := c.s; x != nil && x != c.fi.scope; x = x.parent {
+					if xb := x.vars[b.name]; xb != nil {
+						hidden = append(hidden, hid{x, xb})
+						delete(x.vars, b.name)
+					}
+				}
+				c.store(b.name, t, false)
+				for _, h := range hidden {
+					h.s.vars[b.name] = h.b
+				}
 			}
 		}
 	case *ast.VariableStatement:
