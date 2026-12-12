@@ -15,4 +15,12 @@ type Class struct {
 	DefineOwnProperty func(o *Object, key atom.Atom, p Property) bool
 	Delete            func(o *Object, key atom.Atom) bool
 	OwnKeys           func(o *Object) []atom.Atom
+
+	// OwnsKey reports that o alone answers for key: [[Get]], [[Set]]
+	// and [[HasProperty]] don't look along the prototype chain for it
+	// (a typed array's numeric keys). Get finds undefined for such a
+	// key that GetOwnProperty doesn't have; Set returns SetCallSetter
+	// with a marker accessor naming o (Accessor.Proxy, not a Proxy)
+	// for the runtime to do the set.
+	OwnsKey func(o *Object, key atom.Atom) bool
 }

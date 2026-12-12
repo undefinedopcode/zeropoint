@@ -312,6 +312,9 @@ func (rt *Runtime) proxyIsExtensible(o *object.Object) (bool, *Throw) {
 func (rt *Runtime) preventExtensions(o *object.Object) (bool, *Throw) {
 	d := proxyOf(o)
 	if d == nil {
+		if t := rt.taOf(o.Value()); t != nil && (t.fixed < 0 || t.buf.max >= 0) {
+			return false, nil // (its length can change)
+		}
 		o.PreventExtensions()
 		return true, nil
 	}
@@ -518,6 +521,9 @@ func (rt *Runtime) hasProperty(o *object.Object, key atom.Atom) (bool, *Throw) {
 		if d == nil {
 			if _, ok := p.GetOwnProperty(key); ok {
 				return true, nil
+			}
+			if c := p.Class(); c != nil && c.OwnsKey != nil && c.OwnsKey(p, key) {
+				return false, nil
 			}
 			continue
 		}

@@ -573,6 +573,13 @@ func (rt *Runtime) getPrimitive(v value.Value, key atom.Atom) (value.Value, *Thr
 // do: a setter to call, an array's length to convert, or a failure.
 func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.Atom, v value.Value, r object.SetResult, acc *object.Accessor, strict bool) *Throw {
 	if r == object.SetCallSetter {
+		if acc.Proxy != nil && !acc.Proxy.IsProxy() {
+			ok, th := rt.taSet(acc.Proxy, acc.Key, v, receiver)
+			if th == nil && !ok && strict {
+				th = rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
+			}
+			return th
+		}
 		if acc.Proxy != nil {
 			ok, th := rt.proxySet(acc.Proxy, acc.Key, v, receiver)
 			if th == nil && !ok && strict {

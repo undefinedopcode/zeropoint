@@ -84,6 +84,7 @@ func (rt *Runtime) setup() {
 	rt.setupAnnexBAccessors()
 	rt.setupMapSet()
 	rt.setupIteratorHelpers()
+	rt.setupTypedArrays()
 	rt.setupReflect()
 	rt.setupProxy()
 	rt.setupRegExp()
@@ -367,7 +368,7 @@ func (rt *Runtime) setupObject() {
 
 // setIntegrityLevel is SetIntegrityLevel(o, sealed or frozen).
 func (rt *Runtime) setIntegrityLevel(o *object.Object, frozen bool) (bool, *Throw) {
-	if !o.IsProxy() {
+	if !o.IsProxy() && o.Class() != rt.taClass {
 		setIntegrity(o, frozen)
 		return true, nil
 	}
@@ -645,6 +646,11 @@ func (rt *Runtime) definePropertyOrThrow(o *object.Object, key atom.Atom, d desc
 func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (bool, *Throw) {
 	if pd := proxyOf(o); pd != nil {
 		return rt.proxyDefine(pd, key, d)
+	}
+	if o.Class() == rt.taClass {
+		if idx, ok := rt.numericKey(key); ok {
+			return rt.taDefine(o, idx, d)
+		}
 	}
 	cur, exists := o.GetOwnProperty(key)
 	fail := func() (bool, *Throw) { return false, nil }

@@ -28,6 +28,16 @@ func (f *forkInst) SetPrint(p func(string)) {
 		p(c.Argument(0).String())
 		return sobek.Undefined()
 	})
+	// $262.detachArrayBuffer, which typed array tests need
+	h := f.vm.NewObject()
+	h.Set("detachArrayBuffer", func(c sobek.FunctionCall) sobek.Value {
+		if b, ok := c.Argument(0).Export().(sobek.ArrayBuffer); ok {
+			b.Detach()
+			return sobek.Undefined()
+		}
+		panic(f.vm.NewTypeError("detachArrayBuffer() is called with incompatible argument"))
+	})
+	f.vm.Set("$262", h)
 }
 
 func (f *forkInst) Run(name, src string) error {
@@ -85,6 +95,16 @@ func (n *newInst) SetPrint(p func(string)) {
 		return value.Undefined, nil
 	})
 	n.rt.Global.DefineOwnProperty(n.rt.Atoms.InternString("print"), object.Property{Value: f.Value(), Flags: object.Writable | object.Configurable})
+	// $262.detachArrayBuffer, which typed array tests need
+	h := n.rt.NewObject()
+	d := n.rt.NewNative("detachArrayBuffer", 1, func(rt *interp.Runtime, _ value.Value, args []value.Value) (value.Value, *interp.Throw) {
+		if len(args) == 0 || !rt.DetachArrayBuffer(args[0]) {
+			return value.Undefined, rt.TypeError("detachArrayBuffer() is called with incompatible argument")
+		}
+		return value.Undefined, nil
+	})
+	h.DefineOwnProperty(n.rt.Atoms.InternString("detachArrayBuffer"), object.Property{Value: d.Value(), Flags: object.Writable | object.Configurable})
+	n.rt.Global.DefineOwnProperty(n.rt.Atoms.InternString("$262"), object.Property{Value: h.Value(), Flags: object.Writable | object.Configurable})
 }
 
 func (n *newInst) Run(name, src string) error {

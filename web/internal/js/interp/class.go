@@ -142,6 +142,11 @@ func (rt *Runtime) ordinarySet(o *object.Object, key atom.Atom, v, receiver valu
 		if p.IsProxy() {
 			return rt.proxySet(p, key, v, receiver)
 		}
+		if p.Class() == rt.taClass {
+			if _, ok := rt.numericKey(key); ok {
+				return rt.taSet(p, key, v, receiver)
+			}
+		}
 		prop, ok := p.GetOwnProperty(key)
 		if !ok {
 			continue
@@ -158,6 +163,12 @@ func (rt *Runtime) ordinarySet(o *object.Object, key atom.Atom, v, receiver valu
 		}
 		break
 	}
+	return rt.setOnReceiver(key, v, receiver)
+}
+
+// setOnReceiver is the end of OrdinarySet once a writable data property
+// (or none) is found: receiver[key] = v as a data property.
+func (rt *Runtime) setOnReceiver(key atom.Atom, v, receiver value.Value) (bool, *Throw) {
 	ro := object.Of(receiver)
 	if ro == nil {
 		return false, nil

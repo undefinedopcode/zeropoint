@@ -200,6 +200,12 @@ type Runtime struct {
 	arrayCtor          *Function         // %Array%
 	speciesGetter      *Function         // Array[Symbol.species]'s getter
 	iterHelperProto    *object.Object    // %IteratorHelperPrototype%
+	taClass            *object.Class     // typed arrays' exotic methods
+	typedArrayProto    *object.Object
+	taProtos           [taKinds]*object.Object
+	taCtors            [taKinds]*Function
+	arrayBufferProto   *object.Object
+	arrayBufferCtor    *Function
 }
 
 // New makes a runtime with the standard global objects.

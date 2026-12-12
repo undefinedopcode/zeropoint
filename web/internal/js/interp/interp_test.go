@@ -853,3 +853,23 @@ func TestIteratorHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestTypedArrays(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var a = new Uint8Array([1, 2, 300]); a[1] = -1; [a.length, a.join(), a[5], 5 in a, a.byteLength].join("|")`, "3|1,255,44||false|3"},
+		{`var b = new ArrayBuffer(8); var f = new Float64Array(b); f[0] = 1.5; var d = new DataView(b); [d.getUint8(6), d.getFloat64(0, true)].join()`, "248,1.5"},
+		{`var a = new Int16Array([5, -3, 10]); a.sort(); a.join() + "|" + a.map(x => x * 2).join() + "|" + Object.prototype.toString.call(a)`, "-3,5,10|-6,10,20|[object Int16Array]"},
+		{`var a = new Float32Array(4); a.set([1, 2], 1); [...a.subarray(1, 3)].join() + "|" + Array.from(a.entries()).length`, "1,2|4"},
+		{`var a = new Uint8ClampedArray([1.5, 2.5, 300, -5]); a.join()`, "2,2,255,0"},
+		{`var a = new Float16Array([1/3, 65520, 1e-8]); a.join()`, "0.333251953125,Infinity,0"},
+		{`var b = new ArrayBuffer(4, { maxByteLength: 16 }); var a = new Uint8Array(b); b.resize(8); a.length + "," + b.resizable`, "8,true"},
+		{`var b = new ArrayBuffer(4); var c = b.transfer(8); [b.detached, b.byteLength, c.byteLength].join()`, "true,0,8"},
+		{`var a = new Int8Array(2); a["-0"] = 5; a[1.5] = 6; Object.keys(a).join() + "|" + a["-0"] + "|" + Reflect.ownKeys(a).length`, "0,1|undefined|2"},
+		{`try { Object.freeze(new Uint8Array(1)) } catch (e) { e.name }`, "TypeError"},
+		{`class M extends Uint8Array {} var m = new M(2); [m instanceof Uint8Array, m.map(x => x) instanceof M, Uint8Array.BYTES_PER_ELEMENT].join()`, "true,true,1"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

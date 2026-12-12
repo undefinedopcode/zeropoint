@@ -268,6 +268,12 @@ func (rt *Runtime) arrayIterStep(it *arrayIter) (value.Value, bool, *Throw) {
 	var n int64
 	if o.IsArray() {
 		n = int64(o.Length())
+	} else if t := rt.taOf(o.Value()); t != nil {
+		l, oob := t.length()
+		if oob {
+			return value.Undefined, false, rt.typeError("Cannot iterate a detached or out-of-bounds typed array")
+		}
+		n = int64(l)
 	} else {
 		l, th := rt.lengthOf(o.Value(), o)
 		if th != nil {

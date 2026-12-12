@@ -151,7 +151,7 @@ func (r *Realm) arrayRootFor(p *Object) *Shape {
 // markProto marks p as a prototype.
 func (r *Realm) markProto(p *Object) {
 	p.flags |= isProto
-	if p.flags&proxied != 0 || p.elems != nil && p.elems.Len() > 0 {
+	if p.flags&proxied != 0 || p.flags&classed != 0 && p.ext.class.OwnsKey != nil || p.elems != nil && p.elems.Len() > 0 {
 		r.indexedProtos = true
 	}
 }

@@ -288,7 +288,7 @@ func (o *Object) getOwn(key atom.Atom) (value.Value, bool) {
 		}
 		p, ok := o.ext.class.GetOwnProperty(o, key)
 		if !ok {
-			return value.Undefined, false
+			return value.Undefined, o.ext.class.OwnsKey != nil && o.ext.class.OwnsKey(o, key)
 		}
 		if p.IsAccessor() {
 			return newAccessor(p.Getter, p.Setter), true
@@ -364,7 +364,7 @@ func (o *Object) setFound(p prop, v value.Value) (SetResult, *Accessor) {
 // setSlow finds where key is (own, inherited or nowhere) and sets it.
 func (o *Object) setSlow(key atom.Atom, v value.Value) (SetResult, *Accessor) {
 	for h := o; h != nil; h = h.shape.proto {
-		if h.flags&proxied != 0 {
+		if h.flags&proxied != 0 || h.flags&classed != 0 && h.ext.class.OwnsKey != nil && h.ext.class.OwnsKey(h, key) {
 			return SetCallSetter, proxyMarker(h, key)
 		}
 		p, ok := h.GetOwnProperty(key)
