@@ -62,10 +62,12 @@ func TestReachIndex(t *testing.T) {
 		{"class only its own rules read", func(d *dom.Document) { d.ByID("s1").SetAttr("class", "sub") }, "s1", "s1"},
 		{"class nothing reads", func(d *dom.Document) { d.ByID("far").SetAttr("class", "nothing") }, "far", "far"},
 		{"class a descendant rule reads", func(d *dom.Document) { d.ByID("other").SetAttr("class", "a") }, "other x2", "other x2"},
+		{"class on a container restyles only what it styles", func(d *dom.Document) { d.ByID("outer").SetAttr("class", "a") }, "outer x1", "x1"},
+		{"class on a container styling nothing in it", func(d *dom.Document) { d.ByID("bp").SetAttr("class", "a") }, "bp", "bp"},
 		{"class a child rule reads", func(d *dom.Document) { d.ByID("bp").SetAttr("class", "b") }, "bp y1 yi y2", "y1"},
 		{"class + reads", func(d *dom.Document) { d.ByID("c1").SetAttr("class", "c") }, "c1 z1 w1 w2", "c1 z1"},
 		{"class ~ reads", func(d *dom.Document) { d.ByID("c1").SetAttr("class", "d") }, "c1 z1 w1 w2", "w1 w2"},
-		{"attribute a descendant rule reads", func(d *dom.Document) { d.ByID("d").SetAttr("data-on", "") }, "d d1 d2 d3", "d1 d3"},
+		{"attribute a descendant rule reads", func(d *dom.Document) { d.ByID("d").SetAttr("data-on", "") }, "d d1 d3", "d1 d3"},
 		{"attribute nothing reads", func(d *dom.Document) { d.ByID("d").SetAttr("data-off", "") }, "d", "d"},
 		{"disabled fieldset", func(d *dom.Document) { d.ByID("fs").SetAttr("disabled", "") }, "fs in1 in2", "in1 in2"},
 		{"class in :has()", func(d *dom.Document) { d.ByID("deep").SetAttr("class", "q") }, "deep p r rr", "deep p rr"},
@@ -92,6 +94,11 @@ func TestReachIndex(t *testing.T) {
 		{"remove from a :has() anchor", func(d *dom.Document) { d.ByID("p2").RemoveChild(d.ByID("q0")) }, "p2", "p2"},
 		{"fill an :empty", func(d *dom.Document) { d.ByID("e").AppendChild(d.NewText("now")) }, "e", "e"},
 		{"text", func(d *dom.Document) { d.ByID("t").FirstChild.SetData("new") }, "t", ""},
+		{"insert among ~ siblings, matching no ~'s left", func(d *dom.Document) {
+			c := d.NewElement("style")
+			c.SetAttr("id", "ins")
+			d.ByID("sibs").InsertBefore(c, d.ByID("w1"))
+		}, "sibs ins", "ins"},
 		{"insert between + siblings", func(d *dom.Document) {
 			c := d.NewElement("b")
 			c.SetAttr("id", "between")

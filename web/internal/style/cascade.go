@@ -62,7 +62,10 @@ type Styler struct {
 	// scopes are shadow trees' rules (and the document's ::part() and
 	// ::slotted() ones, under nil).
 	scopes map[*dom.Node]*scopeRules
-	parsed map[string]*css.Sheet // shadow trees' sheets by text
+	parsed map[string]*css.Sheet // sheets by text (Reuse keeps them)
+	// loaded are the document's sheets LoadDocument took in, in order
+	// (Restyles compares them).
+	loaded []loadedSheet
 	// sheetSets are shadow trees' sheets' rules, made once and shared by
 	// the trees that use them (a page's components use the same few).
 	sheetSets map[sheetKey]*ruleSet

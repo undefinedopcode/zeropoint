@@ -68,8 +68,15 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
+	old := d.styler
+	if old != nil && d.dom.Styles == old {
+		st.Reuse(old) // (the same document's, its sheets changed)
+	} else {
+		old = nil
+	}
 	st.LoadDocument(d.dom, d.base, get)
-	d.dom.Styles = st // changes restyle what its rules say they reach
+	st.Restyles(old, d.dom) // only what the sheets that changed reach
+	d.dom.Styles = st       // changes restyle what its rules say they reach
 	return st
 }
 

@@ -61,7 +61,9 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 	}
 	st.loadTree(doc.Root, base, fetch, nil)
 	for _, src := range doc.Adopted {
-		st.AddSheet(st.parseCached(src), Author, base, "")
+		sh := st.parseCached(src)
+		st.loaded = append(st.loaded, loadedSheet{sheetText{"adopted", "", "", src}, sh})
+		st.AddSheet(sh, Author, base, "")
 	}
 	for _, r := range doc.Root.ShadowRoots() {
 		st.loadTree(r, base, fetch, r)
@@ -106,8 +108,12 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 				}
 			}
 			switch {
+			case scope == nil && media == nil:
+				sh = st.parseCached(text)
+				st.loaded = append(st.loaded, loadedSheet{sheetText{"style", "", "", text}, sh})
 			case scope == nil:
-				sh = st.ParseSheet(text)
+				sh = st.copySheet(st.parseCached(text)) // takes the media
+				st.loaded = append(st.loaded, loadedSheet{sheetText{"style", "", n.Attr("media"), text}, sh})
 			case media != nil:
 				sh = st.copySheet(st.parseCached(text)) // takes the media
 			default:
@@ -135,7 +141,11 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			if err != nil {
 				return false
 			}
-			st.addWithImports(st.ParseSheet(src), u, mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true}, scope)
+			sh := st.ParseSheet(src)
+			if scope == nil {
+				st.loaded = append(st.loaded, loadedSheet{sheetText{"link", u.String(), n.Attr("media"), src}, sh})
+			}
+			st.addWithImports(sh, u, mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true}, scope)
 			return false
 		case n.Is(atom.Template), n.Is(atom.Noscript):
 			return false

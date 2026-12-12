@@ -55,3 +55,30 @@ func TestComputedStyleEnumerates(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// Sheets a script adds and takes away restyle what they reach (and only
+// that, though that's not to be seen here): a rule added, a :root
+// variable used everywhere, a sheet gone again.
+func TestScriptSheetsRestyle(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>p { color: blue }</style>
+<p id=a class=x>a</p><p id=b>b</p><div id=c><span id=d style="color: var(--v, black)">d</span></div>`), "https://e.com/")
+	got := func() string {
+		z.relayout()
+		return eval(t, z, `["a","b","d"].map(function (id) { return getComputedStyle(document.getElementById(id)).color }).join(" ")`)
+	}
+	if s := got(); s != "rgb(0, 0, 255) rgb(0, 0, 255) rgb(0, 0, 0)" {
+		t.Fatalf("at first: %s", s)
+	}
+	eval(t, z, `var s1 = document.createElement("style"); s1.textContent = ".x { color: red }"; document.head.appendChild(s1); ""`)
+	if s := got(); s != "rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 0, 0)" {
+		t.Errorf("a class rule added: %s", s)
+	}
+	eval(t, z, `var s2 = document.createElement("style"); s2.textContent = ":root { --v: green }"; document.head.appendChild(s2); ""`)
+	if s := got(); s != "rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 128, 0)" {
+		t.Errorf("a variable added: %s", s)
+	}
+	eval(t, z, `s1.remove(); s2.remove(); ""`)
+	if s := got(); s != "rgb(0, 0, 255) rgb(0, 0, 255) rgb(0, 0, 0)" {
+		t.Errorf("the sheets gone: %s", s)
+	}
+}

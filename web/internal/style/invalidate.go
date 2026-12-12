@@ -29,6 +29,7 @@ const (
 // differently reaches.
 type dep struct {
 	cp     *css.Compound // matched against the changed element (its type must fit)
+	subj   *css.Compound // the rule's subject: of what r reaches, only what may match it (nil: all)
 	anchor *css.Compound // rHas: the compound with the :has()
 	r      reach
 	sib    bool // rHas: the :has() looks at siblings (+ or ~ first), so anchors may be earlier siblings
@@ -46,12 +47,17 @@ type dep struct {
 // posDep is a compound that siblings matching it differently (another
 // sibling coming or going before or after them) reaches.
 type posDep struct {
-	cp *css.Compound
-	r  reach // besides the sibling's own style
+	cp   *css.Compound
+	r    reach         // besides the sibling's own style
+	subj *css.Compound // as dep's
 	// limit is how many of the nearest siblings (of those counted) can
 	// change, 0 any: 1 for +, :first-child…, n+1 for :nth-child(n).
 	limit int
 	of    bool // only siblings of the same type as what came or went count (:nth-of-type()…)
+	// left is ~'s left compound: only a sibling that may match it, come
+	// or gone, changes what ~ joins (a page's <style>s and <script>s
+	// coming and going among its content don't).
+	left *css.Compound
 }
 
 type invIndex struct {
@@ -62,6 +68,7 @@ type invIndex struct {
 	earlier []posDep         // :last-child, :nth-last-child()…: earlier siblings'
 	has     []dep            // :has() anchors (a child added or removed below or beside them)
 	empty   []dep            // :empty and :blank (only those reaching more than the element)
+	subj    *css.Compound    // (the subject of the rule being indexed)
 }
 
 // pseudoAttrs are the attributes pseudo-classes read (css's
@@ -104,10 +111,29 @@ func (st *Styler) index() *invIndex {
 	}
 	ix := &invIndex{attrs: map[string][]dep{}, classes: map[string][]dep{}, ids: map[string][]dep{}}
 	for _, r := range st.rules {
+		ix.subj = subjectOf(r.sel)
 		ix.note(r.sel, 0, false)
 	}
 	st.inv, st.invFor = ix, len(st.rules)
 	return ix
+}
+
+// subjectOf is the compound of c that what a change to an element
+// matching c's other compounds can restyle must match: its subject's
+// (whatever the change, only an element matching that can match c
+// differently). Nil where what c styles is in another tree: ::part()'s
+// and ::slotted()'s, and :host's.
+func subjectOf(c *css.Complex) *css.Compound {
+	if c.Pseudo == "part" || c.Pseudo == "slotted" || len(c.Compounds) == 0 {
+		return nil
+	}
+	cp := &c.Compounds[len(c.Compounds)-1]
+	for _, s := range cp.Simple {
+		if s.Kind == css.SelPseudo && strings.HasPrefix(s.Name, "host") {
+			return nil
+		}
+	}
+	return cp
 }
 
 // combReach is what a change to an element matching a compound before a
@@ -145,11 +171,13 @@ func (ix *invIndex) note(c *css.Complex, ctx reach, flat bool) {
 			if i+1 < last {
 				nr = combReach(c.Combinators[i+1])
 			}
-			lim := 0
+			pd := posDep{cp: &c.Compounds[i+1], r: nr, subj: ix.subj}
 			if c.Combinators[i] == '+' {
-				lim = 1
+				pd.limit = 1 // (any sibling between parts them)
+			} else {
+				pd.left = cp
 			}
-			ix.later = append(ix.later, posDep{cp: &c.Compounds[i+1], r: nr, limit: lim})
+			ix.later = append(ix.later, pd)
 		}
 	}
 	for _, a := range c.PseudoArgs {
@@ -168,15 +196,15 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 		switch s.Kind {
 		case css.SelID:
 			if r != 0 {
-				add(ix.ids, strings.ToLower(s.Name), dep{cp: cp, r: r})
+				add(ix.ids, strings.ToLower(s.Name), dep{cp: cp, subj: ix.subj, r: r})
 			}
 		case css.SelClass:
 			if r != 0 {
-				add(ix.classes, strings.ToLower(s.Name), dep{cp: cp, r: r})
+				add(ix.classes, strings.ToLower(s.Name), dep{cp: cp, subj: ix.subj, r: r})
 			}
 		case css.SelAttr:
 			if r != 0 {
-				add(ix.attrs, s.Name, dep{cp: cp, r: r})
+				add(ix.attrs, s.Name, dep{cp: cp, subj: ix.subj, r: r})
 			}
 		case css.SelPseudo:
 			switch name := s.Name; {
@@ -187,7 +215,7 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 					sib = sib || a.Lead == '+' || a.Lead == '~'
 					child = child && a.Lead == '>' && len(a.Compounds) == 1
 				}
-				hd := dep{anchor: cp, r: hr, sib: sib, child: child}
+				hd := dep{anchor: cp, subj: ix.subj, r: hr, sib: sib, child: child}
 				for _, a := range s.Args {
 					ix.noteHas(a, cp, hr, sib, child)
 					hd.collect(a)
@@ -214,12 +242,12 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 				}
 				if pr != 0 {
 					for _, a := range pa.attrs {
-						add(ix.attrs, a, dep{cp: cp, r: pr})
+						add(ix.attrs, a, dep{cp: cp, subj: ix.subj, r: pr})
 					}
 				}
 			}
 			if forward[s.Name] || backward[s.Name] {
-				pd := posDep{cp: cp, r: r, of: strings.HasSuffix(s.Name, "of-type")}
+				pd := posDep{cp: cp, r: r, subj: ix.subj, of: strings.HasSuffix(s.Name, "of-type")}
 				switch {
 				case !strings.HasPrefix(s.Name, "nth-"):
 					pd.limit = 1 // first, last, only
@@ -234,7 +262,7 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 				}
 			}
 			if (s.Name == "empty" || s.Name == "blank") && r != 0 {
-				ix.empty = append(ix.empty, dep{cp: cp, r: r})
+				ix.empty = append(ix.empty, dep{cp: cp, subj: ix.subj, r: r})
 			}
 		}
 	}
@@ -251,7 +279,7 @@ func (ix *invIndex) noteHas(c *css.Complex, anchor *css.Compound, hr reach, sib,
 
 func (ix *invIndex) hasCompound(cp *css.Compound, anchor *css.Compound, hr reach, sib, child bool) {
 	add := func(m map[string][]dep, k string) {
-		m[k] = append(m[k], dep{cp: cp, anchor: anchor, r: hr, sib: sib, child: child})
+		m[k] = append(m[k], dep{cp: cp, subj: ix.subj, anchor: anchor, r: hr, sib: sib, child: child})
 	}
 	for si := range cp.Simple {
 		s := &cp.Simple[si]
@@ -277,32 +305,55 @@ func (ix *invIndex) hasCompound(cp *css.Compound, anchor *css.Compound, hr reach
 
 // apply marks what r reaches from e (e's own style is marked); for rHas,
 // the anchors matching anchor (earlier siblings too with sib).
-func (st *Styler) apply(e *dom.Node, r reach, anchor *css.Compound, flags ...bool) {
+func (st *Styler) apply(e *dom.Node, r reach, subj, anchor *css.Compound, flags ...bool) {
+	// What's reached: all of a subtree, or (a rule's subject known) only
+	// what in it may match that: a class on a page's container doesn't
+	// restyle all that's in it, only what its rules style.
+	mark := func(x *dom.Node) {
+		if subj == nil {
+			x.MarkStyle(true)
+			return
+		}
+		x.WalkShadow(func(y *dom.Node) bool {
+			if y.Type == dom.ElementNode && subj.MayMatch(y) {
+				y.MarkStyle(false)
+			}
+			return true
+		})
+	}
 	if r&rAll != 0 {
 		if d := e.Doc(); d != nil && d.Root != nil {
-			d.Root.MarkStyle(true)
+			mark(d.Root)
 		}
 		return
 	}
 	if r&rDesc != 0 {
-		e.MarkStyle(true)
+		e.MarkStyle(false)
+		for k := e.FirstChild; k != nil; k = k.Next {
+			mark(k)
+		}
+		if subj == nil {
+			e.MarkStyle(true) // (shadow trees and slots too)
+		} else if sr := e.Shadow(); sr != nil {
+			mark(sr)
+		}
 	}
 	if r&rLater != 0 {
 		for s := e.Next; s != nil; s = s.Next {
 			if s.Type == dom.ElementNode {
-				s.MarkStyle(true)
+				mark(s)
 			}
 		}
 	}
 	if r&rSibs != 0 && e.Parent != nil {
 		for s := e.Parent.FirstChild; s != nil; s = s.Next {
 			if s.Type == dom.ElementNode && s != e {
-				s.MarkStyle(true)
+				mark(s)
 			}
 		}
 	}
 	if r&rHas != 0 {
-		st.anchors(e.Parent, e.Prev, anchor, r&^rHas, len(flags) > 0 && flags[0], len(flags) > 1 && flags[1])
+		st.anchors(e.Parent, e.Prev, anchor, r&^rHas, subj, len(flags) > 0 && flags[0], len(flags) > 1 && flags[1])
 	}
 }
 
@@ -310,12 +361,12 @@ func (st *Styler) apply(e *dom.Node, r reach, anchor *css.Compound, flags ...boo
 // something at a place in p's children (after prev) is: p, its ancestors
 // (in its tree), and the earlier siblings of each and of that place;
 // those that may match anchor, with what else r reaches from them.
-func (st *Styler) anchors(p, prev *dom.Node, anchor *css.Compound, r reach, sib, child bool) {
+func (st *Styler) anchors(p, prev *dom.Node, anchor *css.Compound, r reach, subj *css.Compound, sib, child bool) {
 	mark := func(x *dom.Node) {
 		if x.Type == dom.ElementNode && anchor.MayMatch(x) {
 			x.MarkStyle(false)
 			if r != 0 {
-				st.apply(x, r, nil)
+				st.apply(x, r, subj, nil)
 			}
 		}
 	}
@@ -350,7 +401,7 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 			if d.cp != nil && !d.cp.TagMayMatch(n) {
 				continue
 			}
-			st.apply(n, d.r, d.anchor, d.sib, d.child)
+			st.apply(n, d.r, d.subj, d.anchor, d.sib, d.child)
 		}
 	}
 	switch name {
@@ -387,7 +438,7 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	ix := st.index()
 	for _, d := range ix.empty {
 		if d.cp.MayMatch(p) {
-			st.apply(p, d.r, nil)
+			st.apply(p, d.r, d.subj, nil)
 		}
 	}
 	if c == nil {
@@ -396,7 +447,7 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	if c.Type == dom.ElementNode {
 		for _, d := range ix.has {
 			if d.touches(p, prev, next, c) {
-				st.anchors(p, prev, d.anchor, d.r&^rHas, d.sib, d.child)
+				st.anchors(p, prev, d.anchor, d.r&^rHas, d.subj, d.sib, d.child)
 			}
 		}
 	}
@@ -412,13 +463,19 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 		{next, ix.later, func(x *dom.Node) *dom.Node { return x.Next }},
 		{prev, ix.earlier, func(x *dom.Node) *dom.Node { return x.Prev }},
 	} {
-		if len(dir.ds) == 0 {
+		ds := dir.ds[:0:0]
+		for _, d := range dir.ds {
+			if d.left == nil || d.left.MayMatch(c) {
+				ds = append(ds, d)
+			}
+		}
+		if len(ds) == 0 {
 			continue
 		}
 		// How far it's worth going: the largest limit, unless some
 		// rule has none or counts by type.
 		far := 0
-		for _, d := range dir.ds {
+		for _, d := range ds {
 			if d.limit == 0 || d.of {
 				far = -1
 				break
@@ -438,7 +495,7 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 			if same {
 				kt++
 			}
-			st.position(s, dir.ds, k, kt, same)
+			st.position(s, ds, k, kt, same)
 		}
 	}
 }
@@ -460,7 +517,7 @@ func (st *Styler) position(s *dom.Node, ds []posDep, k, kt int, same bool) {
 		if d.cp.MayMatch(s) {
 			s.MarkStyle(false)
 			if d.r != 0 {
-				st.apply(s, d.r, nil)
+				st.apply(s, d.r, d.subj, nil)
 			}
 		}
 	}
