@@ -1537,6 +1537,8 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.ref(s, "new.target", e.Idx)
 	case *ast.BadExpression:
 		syntaxError(e.From, "bad expression")
+	case *ast.DynamicImportExpression:
+		// (import(...)'s callee: compiled as OpImport)
 	default:
 		unsupported(fmt.Sprintf("%T", e))
 	}

@@ -1597,6 +1597,19 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.expr(e.Alternate, d)
 		c.patch(k)
 	case *ast.CallExpression:
+		if _, ok := e.Callee.(*ast.DynamicImportExpression); ok {
+			// import(specifier, options): a promise
+			d := need()
+			s := int32(c.temp())
+			c.expr(e.ArgumentList[0], s)
+			o := c.konst(value.Undefined)
+			if len(e.ArgumentList) > 1 {
+				o = int32(c.temp())
+				c.expr(e.ArgumentList[1], o)
+			}
+			c.emitOp(OpImport, d, s, o)
+			return
+		}
 		c.call(e.Callee, e.ArgumentList, dst, false)
 	case *ast.NewExpression:
 		c.call(e.Callee, e.ArgumentList, dst, true)
