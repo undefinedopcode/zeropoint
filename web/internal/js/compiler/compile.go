@@ -27,6 +27,8 @@ type Globals interface {
 	// fails (a SyntaxError) if name is declared already, lexically or
 	// as a global var.
 	DeclareLexical(name atom.Atom, isConst bool) (cell int, err error)
+	// CanDeclareLexical is DeclareLexical's check alone.
+	CanDeclareLexical(name atom.Atom) error
 }
 
 // CompileScript compiles a script. Its top-level vars and functions are
@@ -60,7 +62,23 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 	a.stmts(s, prg.Body)
 
 	// Top-level declarations: global object properties (vars and
-	// functions) or global lexical cells.
+	// functions) or global lexical cells. (GlobalDeclarationInstantiation
+	// checks them all first: a clash is the script's SyntaxError when it
+	// runs.)
+	for _, b := range s.order {
+		if b.kind.lexical() {
+			if err := g.CanDeclareLexical(tab.InternString(b.name)); err != nil {
+				c := newFC(a, fi, tab, g, &src)
+				c.f.Script = true
+				c.f.SourceEnd = len(src)
+				c.nlocal = c.top
+				c.emitOp(OpTypeError, c.konst(atom.New(err.Error()).Value()), 1)
+				c.emitOp(OpRet, c.konst(value.Undefined))
+				c.finish()
+				return c.f, nil
+			}
+		}
+	}
 	for _, b := range s.order {
 		switch b.kind {
 		case vkVar, vkFunc:
@@ -249,6 +267,20 @@ func CompileEval(tab *atom.Table, g Globals, src string, site *EvalSite) (f *Fun
 	c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
 	c.prologue(prg)
 	vf := varFunc(fi)
+	if vf == nil || vf.script {
+		// (all are checked before any is declared: functions, then vars)
+		for _, fns := range []bool{true, false} {
+			for _, d := range decls {
+				if (d.fn != nil) == fns {
+					flag := int32(4 | 2)
+					if fns {
+						flag |= 1
+					}
+					c.emitOp(OpDeclareG, c.konst(value.Undefined), flag, c.name(d.name))
+				}
+			}
+		}
+	}
 	for _, d := range decls {
 		v := c.konst(value.Undefined)
 		if d.fn != nil {

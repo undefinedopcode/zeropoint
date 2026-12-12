@@ -122,7 +122,7 @@ const (
 	OpDebugger       // debugger
 	OpCallee         // A = the function running (a named function expression's own name)
 	OpInitGL         // global lexical cell B = A (its declaration: no checks)
-	OpDeclareG       // a script's var or function (B&1, value A) name C on the global object; B&2: an eval's (deletable)
+	OpDeclareG       // a script's var or function (B&1, value A) name C on the global object; B&2: an eval's (deletable); B&4: only checked (CanDeclareGlobalFunction/Var)
 	OpSetProto       // B's prototype = A, if A is an object or null (an object literal's __proto__)
 	OpPushWith       // a with's context, its object A in slot 0
 	OpDynHas         // A = the object in slot D of the context C up, if it has name B; else undefined
@@ -163,7 +163,7 @@ const (
 	OpAsyncClose     // A = the result of calling the async iterator B's return (C=1: quietly); none (or quietly an error): goto D
 	OpCheckObj       // a TypeError if A isn't an object (an iterator result)
 	OpDelegateA      // async yield*: A = the inner iterator B's raw result for mode C and value D; no return method: A = D, goto E; no throw method: A = its return()'s, goto F
-	OpTypeError      // throw a TypeError, message A
+	OpTypeError      // throw a TypeError (B=1: a SyntaxError), message A
 	OpTemplate       // A = the template object of tagged template B (the same one each time)
 	OpSuperCallArrow // A = super(...array B) in an arrow in the constructor C, its new.target D: binds C's this
 	OpSuperSet       // super[B] = A, this C
@@ -203,7 +203,7 @@ var opLen = [opCount]uint8{
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
 	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3,
-	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 1, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpRegExp: 2, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
+	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 2, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpRegExp: 2, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
 }
 
 // IsRare reports whether op runs outside the main switch.

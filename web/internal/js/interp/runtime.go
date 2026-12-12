@@ -242,12 +242,19 @@ func (rt *Runtime) Lexical(name atom.Atom) (int, bool) {
 	return c, ok
 }
 
-func (rt *Runtime) DeclareLexical(name atom.Atom, isConst bool) (int, error) {
+func (rt *Runtime) CanDeclareLexical(name atom.Atom) error {
 	if _, ok := rt.glexNames[name]; ok {
-		return 0, fmt.Errorf("Identifier '%s' has already been declared", rt.Atoms.Name(name))
+		return fmt.Errorf("Identifier '%s' has already been declared", rt.Atoms.Name(name))
 	}
 	if p, ok := rt.Global.GetOwnProperty(name); ok && p.Flags&object.Configurable == 0 {
-		return 0, fmt.Errorf("Identifier '%s' has already been declared", rt.Atoms.Name(name))
+		return fmt.Errorf("Identifier '%s' has already been declared", rt.Atoms.Name(name))
+	}
+	return nil
+}
+
+func (rt *Runtime) DeclareLexical(name atom.Atom, isConst bool) (int, error) {
+	if err := rt.CanDeclareLexical(name); err != nil {
+		return 0, err
 	}
 	rt.glex = append(rt.glex, value.Hole)
 	rt.glexConst = append(rt.glexConst, isConst)

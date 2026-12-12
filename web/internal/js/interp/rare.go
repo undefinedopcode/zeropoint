@@ -177,6 +177,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		rt.glex[ops[0]] = ld(uint32(a))
 		return none, -1, nil
 	case compiler.OpDeclareG:
+		if ops[0]&4 != 0 {
+			return none, -1, rt.canDeclareGlobal(f.Names[ops[1]], ops[0]&1 != 0, ops[0]&2 != 0)
+		}
 		return none, -1, rt.declareGlobal(f.Names[ops[1]], ld(uint32(a)), ops[0]&1 != 0, ops[0]&2 != 0)
 	case compiler.OpPushWith:
 		fr.ctx = newContext(fr.ctx, 1)
@@ -388,6 +391,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpDelegateA:
 		return rt.delegateAsync(regs[ops[0]], regs[ops[0]+1], regs[ops[1]].AsInt(), ld(ops[2]), int32(ops[3]), int32(ops[4]))
 	case compiler.OpTypeError:
+		if ops[0] == 1 {
+			return none, -1, rt.syntaxError("%s", atom.StringOf(ld(uint32(a))).String())
+		}
 		return none, -1, rt.typeError("%s", atom.StringOf(ld(uint32(a))).String())
 	case compiler.OpSuperCallArrow:
 		return rt.superCallArrow(fnOfValue(ld(ops[1])), object.Of(ld(ops[2])), rt.denseValues(object.Of(ld(ops[0]))))
@@ -475,6 +481,29 @@ func defineAccessorHalfFlags(o *object.Object, key atom.Atom, fn value.Value, ge
 
 // declareGlobal makes a script's var (or, isFunc, function) binding on
 // the global object.
+// canDeclareGlobal is declareGlobal's checks alone: CanDeclareGlobalVar
+// or CanDeclareGlobalFunction, and (an eval's) no global let.
+func (rt *Runtime) canDeclareGlobal(key atom.Atom, isFunc, deletable bool) *Throw {
+	g := rt.Global
+	if deletable {
+		if _, ok := rt.glexNames[key]; ok {
+			return rt.syntaxError("Identifier '%s' has already been declared", rt.Atoms.Name(key))
+		}
+	}
+	old, exists := g.GetOwnProperty(key)
+	switch {
+	case !exists && !g.Extensible():
+		if isFunc {
+			return rt.typeError("Cannot define global function %s", rt.Atoms.Name(key))
+		}
+		return rt.typeError("Cannot declare global variable %s", rt.Atoms.Name(key))
+	case isFunc && exists && old.Flags&object.Configurable == 0 &&
+		(old.IsAccessor() || old.Flags&(object.Writable|object.Enumerable) != object.Writable|object.Enumerable):
+		return rt.typeError("Cannot redefine global function %s", rt.Atoms.Name(key))
+	}
+	return nil
+}
+
 func (rt *Runtime) declareGlobal(key atom.Atom, v value.Value, isFunc, deletable bool) *Throw {
 	g := rt.Global
 	old, exists := g.GetOwnProperty(key)
