@@ -16,6 +16,7 @@ package js
 
 import (
 	"math"
+	"math/big"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -184,3 +185,99 @@ func (s *Symbol) Desc() string {
 // Key is a property key, interned (Runtime.Key): faster to look up than
 // a string, which is interned each time.
 type Key atom.Atom
+
+// ---- conversions without a runtime (an object's is found through it)
+
+// String is ToString(v), except that a symbol is "Symbol(desc)" rather
+// than a TypeError. An object's toString can run script code: it panics
+// with what that throws.
+func (v Value) String() string {
+	switch v.raw().Kind() {
+	case value.KindString:
+		return atom.StringOf(v.raw()).String()
+	case value.KindSymbol:
+		return "Symbol(" + v.AsSymbol().Desc() + ")"
+	case value.KindBigInt:
+		return value.BigIntOf(v.raw()).String()
+	}
+	if o := v.Object(); o != nil {
+		return o.Runtime().ToString(v)
+	}
+	if v.IsNumber() {
+		return value.NumberToString(v.raw().Float64())
+	}
+	return primitiveString(v)
+}
+
+func primitiveString(v Value) string {
+	switch {
+	case v.IsUndefined():
+		return "undefined"
+	case v.IsNull():
+		return "null"
+	case v.raw().Kind() == value.KindBool:
+		if v.Truthy() {
+			return "true"
+		}
+		return "false"
+	}
+	return ""
+}
+
+// ToNumber is ToNumber(v), except that a symbol is NaN and a BigInt its
+// nearest number rather than a TypeError.
+func (v Value) ToNumber() float64 {
+	switch v.raw().Kind() {
+	case value.KindString:
+		return atom.StringOf(v.raw()).ToNumber().Float64()
+	case value.KindSymbol:
+		return math.NaN()
+	case value.KindBigInt:
+		f, _ := new(big.Float).SetInt(value.BigIntOf(v.raw())).Float64()
+		return f
+	}
+	if o := v.Object(); o != nil {
+		return o.Runtime().ToNumber(v)
+	}
+	return v.raw().ToNumber().Float64()
+}
+
+// ToInteger is ToIntegerOrInfinity(v) as an int64 (NaN: 0; saturating),
+// with ToNumber's exceptions.
+func (v Value) ToInteger() int64 {
+	if v.raw().IsInt() {
+		return int64(v.raw().AsInt())
+	}
+	f := v.ToNumber()
+	switch {
+	case math.IsNaN(f):
+		return 0
+	case f >= 9223372036854775807:
+		return math.MaxInt64
+	case f <= -9223372036854775808:
+		return math.MinInt64
+	}
+	return int64(f)
+}
+
+// Export is v as a Go value (Runtime.Export's; a primitive needs no
+// runtime).
+func (v Value) Export() any {
+	if o := v.Object(); o != nil {
+		return o.Runtime().Export(v)
+	}
+	switch v.raw().Kind() {
+	case value.KindString:
+		return v.String()
+	case value.KindBool:
+		return v.Truthy()
+	case value.KindSymbol:
+		return v.AsSymbol()
+	case value.KindBigInt:
+		return value.BigIntOf(v.raw())
+	}
+	if v.IsNumber() {
+		return v.raw().Float64()
+	}
+	return nil
+}

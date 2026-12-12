@@ -2,6 +2,7 @@ package js
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -323,5 +324,42 @@ func TestProfile(t *testing.T) {
 	}
 	if len(p.Sample) == 0 || !spin {
 		t.Errorf("profile: %d samples, functions %v", len(p.Sample), p.Function)
+	}
+}
+
+func TestPrivateSymbolsAndSlots(t *testing.T) {
+	r := New()
+	s := r.NewPrivateSymbol("hidden")
+	o := r.NewObject()
+	o.DefineKey(s.Key(), Str("x"), Default)
+	o.Set("a", Int(1))
+	r.Global().Set("o", o.Value())
+	r.Global().Set("s", s.Value())
+	v, err := r.RunScript("t.js", `[Reflect.ownKeys(o).length, Object.getOwnPropertySymbols(o).length, o[s], {...o}[s], new Proxy(o, {})[s]].join()`)
+	if err != nil || r.ToString(v) != "1,0,x,,x" {
+		t.Errorf("%v %v", r.ToString(v), err)
+	}
+	k := NewSlotKey("thing")
+	o.SetSlot(k, 42)
+	p := r.NewProxy(o, r.NewObject())
+	if o.Slot(k) != 42 || p.Slot(k) != 42 || r.NewObject().Slot(k) != nil {
+		t.Errorf("slots %v %v", o.Slot(k), p.Slot(k))
+	}
+	f := o.SetOperation("op", 0, func(c Call) Value { return Undefined })
+	if !f.IsFunction() || o.Keys()[1] != "op" {
+		t.Errorf("keys %v", o.Keys())
+	}
+}
+
+func TestGoFuncs(t *testing.T) {
+	r := New()
+	g := r.Global()
+	g.Set("add", r.ToValue(func(a, b int) int { return a + b }))
+	g.Set("join", r.ToValue(func(sep string, s ...string) string { return strings.Join(s, sep) }))
+	g.Set("fail", r.ToValue(func(s string) (string, error) { return "", fmt.Errorf("bad %s", s) }))
+	g.Set("two", r.ToValue(func() (int, string) { return 1, "x" }))
+	v, err := r.RunScript("t.js", `var e; try { fail("q") } catch (x) { e = x.message } [add(2, 3), join("-", "a", 1), e, two(), add.length].join("|")`)
+	if err != nil || r.ToString(v) != "5|a-1|bad q|1,x|2" {
+		t.Errorf("%v %v", r.ToString(v), err)
 	}
 }

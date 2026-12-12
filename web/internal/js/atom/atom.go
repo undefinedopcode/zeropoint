@@ -41,6 +41,9 @@ type Symbol struct {
 	value.Header
 	atom        Atom
 	Description *String // nil: none
+	// Private says it's an embedder's private symbol: never among an
+	// object's own keys (Reflect.ownKeys, getOwnPropertySymbols...).
+	Private bool
 }
 
 // Value is the symbol as a value.

@@ -2,6 +2,7 @@ package interp
 
 import (
 	"errors"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"slices"
 	"sort"
 	"strings"
@@ -88,7 +89,17 @@ func (rt *Runtime) SetImportMeta(f func(m *Module, meta *object.Object)) { rt.mo
 
 // CompileModule compiles src as a module of the current realm.
 func (rt *Runtime) CompileModule(name, src string) (*Module, error) {
-	f, err := compiler.CompileModule(rt.Atoms, rt, name, src)
+	prg, err := compiler.ParseModule(name, src)
+	if err != nil {
+		return nil, err
+	}
+	return rt.CompileParsedModule(name, prg)
+}
+
+// CompileParsedModule compiles a module compiler.ParseModule parsed, as a
+// module of the current realm.
+func (rt *Runtime) CompileParsedModule(name string, prg *ast.Program) (*Module, error) {
+	f, err := compiler.CompileModuleProgram(rt.Atoms, rt, name, prg)
 	if err != nil {
 		return nil, err
 	}

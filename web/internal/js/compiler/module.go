@@ -66,10 +66,50 @@ const defaultName = "*default*"
 // CompileModule compiles src as a module. The compiled function is its
 // body; its Mod says what it imports and exports.
 func CompileModule(tab *atom.Table, g Globals, name, src string) (f *Func, err error) {
-	prg, err := parser.ParseFile(nil, name, src, 0, parser.WithDisableSourceMaps, parser.IsModule)
+	prg, err := ParseModule(name, src)
 	if err != nil {
 		return nil, err
 	}
+	return CompileModuleProgram(tab, g, name, prg)
+}
+
+// ParseModule parses src as a module (on any goroutine: it needs no
+// runtime).
+func ParseModule(name, src string) (*ast.Program, error) {
+	return parser.ParseFile(nil, name, src, 0, parser.WithDisableSourceMaps, parser.IsModule)
+}
+
+// ModuleRequests are the specifiers a parsed module imports from, in
+// source order, each once.
+func ModuleRequests(prg *ast.Program) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s unistring.String) {
+		if x := s.String(); !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	for _, st := range prg.Body {
+		switch st := st.(type) {
+		case *ast.ImportDeclaration:
+			if st.FromClause != nil {
+				add(st.FromClause.ModuleSpecifier)
+			} else {
+				add(st.ModuleSpecifier)
+			}
+		case *ast.ExportDeclaration:
+			if st.FromClause != nil && (st.ExportFromClause != nil || st.NamedExports != nil) {
+				add(st.FromClause.ModuleSpecifier)
+			}
+		}
+	}
+	return out
+}
+
+// CompileModuleProgram compiles a parsed module (ParseModule's).
+func CompileModuleProgram(tab *atom.Table, g Globals, name string, prg *ast.Program) (f *Func, err error) {
+	src := prg.File.Source()
 	defer func() {
 		if r := recover(); r != nil {
 			switch e := r.(type) {

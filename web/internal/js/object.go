@@ -53,6 +53,28 @@ func (o *Object) GetKey(k Key) Value {
 	return Value(v)
 }
 
+// GetProperty is o[k], k any value (a string or symbol; others are
+// converted to keys), with receiver as getters' this (a proxy's get
+// trap passing a lookup on to its target).
+func (o *Object) GetProperty(k, receiver Value) Value {
+	r := o.Runtime()
+	key, th := r.rt.ToPropertyKey(k.raw())
+	r.must(th)
+	v, th := r.rt.GetWithReceiver(o.raw(), key, receiver.raw())
+	r.must(th)
+	return Value(v)
+}
+
+// HasProperty is k in o, k any value.
+func (o *Object) HasProperty(k Value) bool {
+	r := o.Runtime()
+	key, th := r.rt.ToPropertyKey(k.raw())
+	r.must(th)
+	ok, th := r.rt.HasProperty(o.raw(), key)
+	r.must(th)
+	return ok
+}
+
 // GetIndex is o[i].
 func (o *Object) GetIndex(i int) Value {
 	r := o.Runtime()
@@ -159,6 +181,40 @@ func (o *Object) SetMethod(name string, length int, f Func) *Object {
 	return fn
 }
 
+// SetOperation defines a WebIDL operation written in Go (writable,
+// enumerable, configurable), and returns its function.
+func (o *Object) SetOperation(name string, length int, f Func) *Object {
+	fn := o.Runtime().NewFunction(name, length, f)
+	o.Define(name, fn.Value(), Default)
+	return fn
+}
+
+// SlotKey is a key for the embedder's hidden values on objects (Slot):
+// they're Go values, invisible to scripts. Keys are made once, as
+// package variables, and serve every runtime.
+type SlotKey struct{ name string }
+
+// NewSlotKey makes a slot key (name is for debugging).
+func NewSlotKey(name string) *SlotKey { return &SlotKey{name} }
+
+// Slot is o's value for k (nil: none). A proxy's is its target's,
+// unless it has its own.
+func (o *Object) Slot(k *SlotKey) any {
+	for x := o.raw(); x != nil; x = interp.ProxyTarget(x) {
+		if v := x.SlotValue(k); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+// ProxyTarget is proxy o's target (nil: o isn't a proxy, or it's been
+// revoked).
+func (o *Object) ProxyTarget() *Object { return (*Object)(interp.ProxyTarget(o.raw())) }
+
+// SetSlot sets o's value for k.
+func (o *Object) SetSlot(k *SlotKey, v any) { o.raw().SetSlot(k, v) }
+
 // SetAccessor defines an accessor written in Go (set nil: read-only),
 // with flags f (WebIDL attributes are Enumerable|Configurable).
 func (o *Object) SetAccessor(name string, get, set Func, f Flags) {
@@ -218,6 +274,9 @@ func (o *Object) Embed(v any) { o.raw().Embed(v) }
 
 // IsFunction reports whether o is callable.
 func (o *Object) IsFunction() bool { return o.raw().IsCallable() }
+
+// IsConstructor reports whether o is a constructor.
+func (o *Object) IsConstructor() bool { return interp.IsConstructor(o.raw().Value()) }
 
 // IsArray reports whether o is an array (or a proxy for one).
 func (o *Object) IsArray() bool {

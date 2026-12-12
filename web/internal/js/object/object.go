@@ -27,6 +27,38 @@ type objExt struct {
 	childRoot      *Shape // the root shape of objects with this prototype
 	childArrayRoot *Shape // and of arrays
 	private        []PrivateElement
+	slots          []Slot
+}
+
+// Slot is an embedder's hidden value on an object, by its key.
+type Slot struct {
+	Key   any
+	Value any
+}
+
+// SlotValue is o's value for key k (nil: none).
+func (o *Object) SlotValue(k any) any {
+	if o.ext == nil {
+		return nil
+	}
+	for _, s := range o.ext.slots {
+		if s.Key == k {
+			return s.Value
+		}
+	}
+	return nil
+}
+
+// SetSlot sets o's value for key k.
+func (o *Object) SetSlot(k, v any) {
+	x := o.extra()
+	for i := range x.slots {
+		if x.slots[i].Key == k {
+			x.slots[i].Value = v
+			return
+		}
+	}
+	x.slots = append(x.slots, Slot{k, v})
 }
 
 // A PrivateElement is a class's private field, method or accessor on an
@@ -589,7 +621,9 @@ func (o *Object) OrdinaryOwnKeys() []atom.Atom {
 		switch {
 		case p.key == 0:
 		case t.IsSymbol(p.key):
-			syms = append(syms, p.key)
+			if !t.Symbol(p.key).Private {
+				syms = append(syms, p.key)
+			}
 		default:
 			keys = append(keys, p.key)
 		}

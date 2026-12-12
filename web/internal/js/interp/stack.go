@@ -169,6 +169,24 @@ func (rt *Runtime) errorHeader(o *object.Object) string {
 	return name + ": " + msg
 }
 
+// ErrorFrames are the frames an error was made in, the innermost first
+// (nil if v isn't an error this runtime made).
+func (rt *Runtime) ErrorFrames(v value.Value) []StackFrame {
+	o := object.Of(v)
+	if o == nil {
+		return nil
+	}
+	t, ok := o.Host().(*errorTag)
+	if !ok {
+		return nil
+	}
+	out := make([]StackFrame, len(t.at))
+	for i, p := range t.at {
+		out[i] = p.frame()
+	}
+	return out
+}
+
 // Stack is an error's stack text ("" if v isn't an error this runtime
 // made, or its stack was set to something else).
 func (rt *Runtime) Stack(v value.Value) string {
@@ -182,7 +200,6 @@ func (rt *Runtime) Stack(v value.Value) string {
 	}
 	if !t.made {
 		t.text, t.made = atom.New(rt.stackText(o, t.at)).Value(), true
-		t.at = nil
 	}
 	if s := atom.StringOf(t.text); s != nil {
 		return s.String()

@@ -348,6 +348,12 @@ func (r *Runtime) ValueIterable(proto *Object) {
 	proto.raw().DefineOwnProperty(it, object.Property{Value: ap.Get("values").raw(), Flags: object.Writable | object.Configurable})
 }
 
+// WellKnownSymbol is the well-known symbol Symbol[name] ("iterator",
+// "toStringTag"...).
+func (r *Runtime) WellKnownSymbol(name string) *Symbol {
+	return (*Symbol)(r.rt.Atoms.Symbol(r.symbol(name)))
+}
+
 // symbol is the well-known symbol Symbol[name]'s key.
 func (r *Runtime) symbol(name string) atom.Atom {
 	v, _ := r.rt.Global.Get(r.rt.Atoms.InternString("Symbol"))

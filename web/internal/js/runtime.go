@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -44,6 +45,16 @@ func (r *Runtime) Key(name string) Key { return Key(r.rt.Atoms.InternString(name
 // NewSymbol is a new symbol with description desc.
 func (r *Runtime) NewSymbol(desc string) *Symbol {
 	return (*Symbol)(r.rt.Atoms.NewSymbol(atom.New(desc)))
+}
+
+// NewPrivateSymbol is a new symbol that's never among an object's own
+// keys (Reflect.ownKeys, Object.getOwnPropertySymbols, spreading and
+// assigning don't see properties keyed by it); proxies pass it to their
+// traps like any other.
+func (r *Runtime) NewPrivateSymbol(desc string) *Symbol {
+	s := r.rt.Atoms.NewSymbol(atom.New(desc))
+	s.Private = true
+	return (*Symbol)(s)
 }
 
 // ---- running scripts
@@ -200,6 +211,15 @@ func indexNL(s string) int {
 	return -1
 }
 
+// Frames are the script frames the thrown error was made in, the
+// innermost first (nil if it isn't an error).
+func (e *Exception) Frames() []StackFrame {
+	if e.r == nil {
+		return nil
+	}
+	return e.r.rt.ErrorFrames(e.val)
+}
+
 // Stack is the thrown error's stack ("" if it isn't an error).
 func (e *Exception) Stack() string {
 	if e.stack == "" && e.r != nil {
@@ -276,8 +296,10 @@ func (r *Runtime) must(th *interp.Throw) {
 // ---- native functions
 
 // Func is a function written in Go. A throw is a panic with an
-// *Exception (Runtime.Throw, TypeError...); what it returns is the
-// call's result (for a constructor, its object).
+// *Exception (Runtime.Throw, TypeError...), or the *Object or Value to
+// throw; a Go error (not a runtime error, which stays a panic) throws an
+// Error with its message. What it returns is the call's result (for a
+// constructor, its object).
 type Func func(c Call) Value
 
 // Call is a native function's call.
@@ -319,6 +341,15 @@ func (r *Runtime) caught(x any) *interp.Throw {
 			return interp.Uncatchable()
 		}
 		return &interp.Throw{Value: e.val}
+	}
+	switch v := x.(type) {
+	case *Object:
+		return &interp.Throw{Value: v.raw().Value()}
+	case Value:
+		return &interp.Throw{Value: v.raw()}
+	case runtime.Error:
+	case error:
+		return &interp.Throw{Value: r.NewError("Error", v.Error()).raw().Value()}
 	}
 	panic(x)
 }

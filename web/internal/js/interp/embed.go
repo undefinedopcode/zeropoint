@@ -263,3 +263,17 @@ func (rt *Runtime) Iterate(v value.Value, f func(value.Value) bool) (th *Throw) 
 		}
 	}
 }
+
+// ProxyTarget is proxy o's target (nil: o isn't a proxy, or it's been
+// revoked).
+func ProxyTarget(o *object.Object) *object.Object {
+	if d := proxyOf(o); d != nil {
+		return d.target
+	}
+	return nil
+}
+
+// GetWithReceiver is o's [[Get]] of key with receiver as getters' this.
+func (rt *Runtime) GetWithReceiver(o *object.Object, key atom.Atom, receiver value.Value) (value.Value, *Throw) {
+	return rt.getProp(receiver, o, key)
+}

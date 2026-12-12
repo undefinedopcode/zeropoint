@@ -108,8 +108,75 @@ func (r *Runtime) reflectValue(rv reflect.Value) Value {
 			}
 		}
 		return o.Value()
+	case reflect.Func:
+		if rv.IsNil() {
+			return Null
+		}
+		return r.goFunc(rv).Value()
 	}
 	panic(r.TypeError("can't convert a Go %s to a JS value", rv.Type()))
+}
+
+var errorType = reflect.TypeOf((*error)(nil)).Elem()
+
+// goFunc is a Go function of any signature as a JS function: its
+// arguments are exported to the parameters' types (missing ones are
+// undefined's), its results converted (none: undefined; several: an
+// array); a last result of type error that isn't nil is thrown, as an
+// *Exception's value or an Error.
+func (r *Runtime) goFunc(fv reflect.Value) *Object {
+	t := fv.Type()
+	nin := t.NumIn()
+	return r.NewFunction("", nin, func(c Call) Value {
+		in := make([]reflect.Value, nin)
+		for i := range nin {
+			pt := t.In(i)
+			if t.IsVariadic() && i == nin-1 {
+				et := pt.Elem()
+				rest := reflect.MakeSlice(pt, 0, max(c.Len()-i, 0))
+				for k := i; k < c.Len(); k++ {
+					x := reflect.New(et).Elem()
+					if err := r.exportTo(c.Arg(k), x); err != nil {
+						panic(r.TypeError("%s", err.Error()))
+					}
+					rest = reflect.Append(rest, x)
+				}
+				in[i] = rest
+				break
+			}
+			x := reflect.New(pt).Elem()
+			if err := r.exportTo(c.Arg(i), x); err != nil {
+				panic(r.TypeError("%s", err.Error()))
+			}
+			in[i] = x
+		}
+		var out []reflect.Value
+		if t.IsVariadic() {
+			out = fv.CallSlice(in)
+		} else {
+			out = fv.Call(in)
+		}
+		if n := len(out); n > 0 && t.Out(n-1) == errorType {
+			if err, _ := out[n-1].Interface().(error); err != nil {
+				if ex, ok := err.(*Exception); ok {
+					panic(ex)
+				}
+				panic(&Exception{val: r.NewError("Error", err.Error()).raw().Value(), r: r})
+			}
+			out = out[:n-1]
+		}
+		switch len(out) {
+		case 0:
+			return Undefined
+		case 1:
+			return r.ToValue(out[0].Interface())
+		}
+		vals := make([]Value, len(out))
+		for i, x := range out {
+			vals[i] = r.ToValue(x.Interface())
+		}
+		return r.NewArray(vals...).Value()
+	})
 }
 
 // fieldName is a struct field's JS name: its json tag's, or its own;
@@ -129,9 +196,10 @@ func fieldName(f reflect.StructField) (string, bool) {
 }
 
 // Export is v as a Go value: nil for undefined and null; bool, float64
-// and string; []any for an array; map[string]any for another object
-// (its own enumerable string keys) but a function, which is its
-// *Object. It runs getters (and panics with what they throw).
+// and string; the bytes of an ArrayBuffer or a view of one (shared, not
+// copied); []any for an array; map[string]any for another object (its
+// own enumerable string keys) but a function, which is its *Object. It
+// runs getters (and panics with what they throw).
 func (r *Runtime) Export(v Value) any {
 	return r.export(v, 0)
 }
@@ -156,6 +224,9 @@ func (r *Runtime) export(v Value, depth int) any {
 			return o
 		}
 		return r.Describe(v)
+	}
+	if b, ok := o.BufferSource(); ok {
+		return b // (an ArrayBuffer's or a view's bytes, shared)
 	}
 	if o.IsArray() {
 		n := o.Len()

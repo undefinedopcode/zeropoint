@@ -716,7 +716,7 @@ func (g *gen) iface(i *Interface) {
 		case MemberAttribute:
 			g.attribute(i, m, target(m.Static), this)
 			if m.Stringifier {
-				g.p("ii.Proto.SetMethod(\"toString\", 0, func(c js.Call) js.Value {\nreturn %s\n})\n", g.outExpr(m.Type, "h."+m.prefix+export(m.Name)+"(this"+i.Name+"(r, c.This))"))
+				g.p("ii.Proto.SetOperation(\"toString\", 0, func(c js.Call) js.Value {\nreturn %s\n})\n", g.outExpr(m.Type, "h."+m.prefix+export(m.Name)+"(this"+i.Name+"(r, c.This))"))
 			}
 		case MemberOperation:
 			if m.Special == SpecialGetter && len(m.Args) == 1 && intTypes[g.resolve(m.Args[0].Type).Name].bits > 0 {
@@ -966,7 +966,7 @@ func (g *gen) operation(i *Interface, m member, target, this string, overloaded 
 		thisArg = ""
 	}
 	length := required(m.Args)
-	g.p("%s.SetMethod(%q, %d, func(c js.Call) js.Value {\n", target, m.Name, length)
+	g.p("%s.SetOperation(%q, %d, func(c js.Call) js.Value {\n", target, m.Name, length)
 	if overloaded {
 		sep := ""
 		if thisArg != "" {

@@ -180,10 +180,10 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 	ii.Proto.SetAccessor("label", func(c js.Call) js.Value {
 		return js.Str(h.ThingLabel(thisThing(r, c.This)))
 	}, nil, js.Enumerable|js.Configurable)
-	ii.Proto.SetMethod("toString", 0, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("toString", 0, func(c js.Call) js.Value {
 		return js.Str(h.ThingLabel(thisThing(r, c.This)))
 	})
-	ii.Proto.SetMethod("add", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("add", 1, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'add' on 'Thing'", 1, c.Len()))
@@ -210,7 +210,7 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 		}
 		return h.wrap(h.ThingAdd(this, a0, a1, a2))
 	})
-	ii.Proto.SetMethod("children", 0, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("children", 0, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		return func() js.Value {
 			t16 := h.ThingChildren(this)
@@ -221,7 +221,7 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 			return r.NewArray(t17...).Value()
 		}()
 	})
-	ii.Proto.SetMethod("visit", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("visit", 1, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'visit' on 'Thing'", 1, c.Len()))
@@ -231,11 +231,11 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 		h.ThingVisit(this, a0)
 		return js.Undefined
 	})
-	ii.Proto.SetMethod("options", 0, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("options", 0, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		return h.ThingOptions(this).ToJS(r)
 	})
-	ii.Proto.SetMethod("big", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("big", 1, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'big' on 'Thing'", 1, c.Len()))
@@ -244,7 +244,7 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 		a0 = uint64(r.IDLInt(c.Arg(0), 64, false, js.IntWrap))
 		return js.Float(float64(h.ThingBig(this, a0)))
 	})
-	ii.Proto.SetMethod("ratio", 2, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("ratio", 2, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		if c.Len() < 2 {
 			panic(r.NotEnoughArgs("'ratio' on 'Thing'", 2, c.Len()))
@@ -255,7 +255,7 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 		a1 = r.IDLDouble(c.Arg(1), false)
 		return js.Float(float64(h.ThingRatio(this, a0, a1)))
 	})
-	ii.Proto.SetMethod("join", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("join", 1, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'join' on 'Thing'", 1, c.Len()))
@@ -270,10 +270,10 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 		}
 		return js.Str(h.ThingJoin(this, a0, a1...))
 	})
-	ii.Proto.SetMethod("pick", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("pick", 1, func(c js.Call) js.Value {
 		return h.ThingPick(thisThing(r, c.This), c)
 	})
-	ii.Ctor.SetMethod("make", 0, func(c js.Call) js.Value {
+	ii.Ctor.SetOperation("make", 0, func(c js.Call) js.Value {
 		var a0 string
 		if c.Arg(0).IsUndefined() {
 			a0 = "made"
@@ -282,7 +282,7 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 		}
 		return h.wrap(h.ThingMake(a0))
 	})
-	ii.Proto.SetMethod("counts", 0, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("counts", 0, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		return func() js.Value {
 			t26 := h.ThingCounts(this)
@@ -293,7 +293,7 @@ func InstallThing(r *js.Runtime, parent *js.Interface, h ThingImpl) *js.Interfac
 			return t27.Value()
 		}()
 	})
-	ii.Proto.SetMethod("clampIt", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("clampIt", 1, func(c js.Call) js.Value {
 		this := thisThing(r, c.This)
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'clampIt' on 'Thing'", 1, c.Len()))
@@ -325,7 +325,7 @@ func thisThingList(r *js.Runtime, v js.Value) *thing {
 // InstallThingList makes ThingList's interface object and prototype (parent: the interface it inherits from).
 func InstallThingList(r *js.Runtime, parent *js.Interface, h ThingListImpl) *js.Interface {
 	ii := r.NewInterface("ThingList", 0, parent, nil)
-	ii.Proto.SetMethod("item", 1, func(c js.Call) js.Value {
+	ii.Proto.SetOperation("item", 1, func(c js.Call) js.Value {
 		this := thisThingList(r, c.This)
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'item' on 'ThingList'", 1, c.Len()))
@@ -367,7 +367,7 @@ func thisTools(r *js.Runtime, v js.Value) *js.Object {
 func InstallTools(r *js.Runtime, h ToolsImpl) *js.Object {
 	ns := r.NewObject()
 	ns.Define("ANSWER", js.Float(42), js.Enumerable)
-	ns.SetMethod("twice", 1, func(c js.Call) js.Value {
+	ns.SetOperation("twice", 1, func(c js.Call) js.Value {
 		if c.Len() < 1 {
 			panic(r.NotEnoughArgs("'twice' on 'Tools'", 1, c.Len()))
 		}

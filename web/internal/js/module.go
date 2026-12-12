@@ -1,6 +1,8 @@
 package js
 
 import (
+	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
@@ -21,6 +23,38 @@ type DynamicImporter = interp.DynamicImporter
 // CompileModule compiles a module (a syntax error is an *Exception).
 func (r *Runtime) CompileModule(name, src string) (*Module, error) {
 	m, err := r.rt.CompileModule(name, src)
+	if err != nil {
+		return nil, r.compileError(err)
+	}
+	return m, nil
+}
+
+// ParsedModule is a module's source, parsed (on any goroutine) and not
+// yet compiled.
+type ParsedModule struct {
+	name string
+	prg  *ast.Program
+}
+
+// ParseModule parses a module, on any goroutine: it needs no runtime.
+// A syntax error is an error (not an *Exception: there's no runtime to
+// make the SyntaxError in).
+func ParseModule(name, src string) (*ParsedModule, error) {
+	prg, err := compiler.ParseModule(name, src)
+	if err != nil {
+		return nil, err
+	}
+	return &ParsedModule{name, prg}, nil
+}
+
+// Requests are the specifiers the module imports from, in source order,
+// each once.
+func (p *ParsedModule) Requests() []string { return compiler.ModuleRequests(p.prg) }
+
+// CompileParsed compiles a parsed module in r (a syntax error the parser
+// let through is an *Exception).
+func (r *Runtime) CompileParsed(p *ParsedModule) (*Module, error) {
+	m, err := r.rt.CompileParsedModule(p.name, p.prg)
 	if err != nil {
 		return nil, r.compileError(err)
 	}
