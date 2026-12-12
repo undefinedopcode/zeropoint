@@ -1,0 +1,916 @@
+package interp
+
+import (
+	"math"
+	"strconv"
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+func (rt *Runtime) setupJSON() {
+	j := rt.NewObject()
+	rt.hidden(rt.Global, "JSON", j.Value())
+	rt.tag(j, "JSON")
+	rt.method(j, "parse", 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		s, th := rt.ToString(arg(args, 0))
+		if th != nil {
+			return value.Undefined, th
+		}
+		var v value.Value
+		if s.IsLatin1() {
+			l := s.Latin1()
+			v, th = jsonParse(rt, unsafe.Slice(unsafe.StringData(l), len(l)))
+		} else {
+			v, th = jsonParse(rt, s.UTF16())
+		}
+		if th != nil {
+			return value.Undefined, th
+		}
+		if r := arg(args, 1); fnOfValue(r) != nil {
+			root := rt.NewObject()
+			root.DefineOwnProperty(rt.Atoms.Intern(atom.Empty), object.Property{Value: v, Flags: object.Default})
+			return rt.jsonRevive(root, rt.Atoms.Intern(atom.Empty), r)
+		}
+		return v, nil
+	})
+	rt.method(j, "rawJSON", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		s, th := rt.ToString(arg(args, 0))
+		if th != nil {
+			return value.Undefined, th
+		}
+		bad := func(c uint16) bool { return c == '\t' || c == '\n' || c == '\r' || c == ' ' }
+		if s.Len() == 0 || bad(s.At(0)) || bad(s.At(s.Len()-1)) {
+			return value.Undefined, rt.syntaxError("Invalid value for JSON.rawJSON")
+		}
+		if c := s.At(0); c == '[' || c == '{' {
+			return value.Undefined, rt.syntaxError("Invalid value for JSON.rawJSON")
+		}
+		if s.IsLatin1() {
+			l := s.Latin1()
+			_, th = jsonParse(rt, unsafe.Slice(unsafe.StringData(l), len(l)))
+		} else {
+			_, th = jsonParse(rt, s.UTF16())
+		}
+		if th != nil {
+			return value.Undefined, th
+		}
+		o := object.New(rt.Realm, nil)
+		o.DefineOwnProperty(rt.key("rawJSON"), object.Property{Value: s.Value(), Flags: object.Enumerable})
+		o.SetHost(rawJSONTag{})
+		o.PreventExtensions()
+		return o.Value(), nil
+	})
+	rt.method(j, "isRawJSON", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		o := object.Of(arg(args, 0))
+		if o == nil {
+			return value.False, nil
+		}
+		_, ok := o.Host().(rawJSONTag)
+		return value.Bool(ok), nil
+	})
+	rt.method(j, "stringify", 3, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		return rt.jsonStringify(arg(args, 0), arg(args, 1), arg(args, 2))
+	})
+}
+
+// ---- parse
+
+type jsonParser[T byte | uint16] struct {
+	rt  *Runtime
+	s   []T
+	i   int
+	buf []uint16
+}
+
+func jsonParse[T byte | uint16](rt *Runtime, s []T) (value.Value, *Throw) {
+	p := &jsonParser[T]{rt: rt, s: s}
+	p.ws()
+	v, th := p.value()
+	if th != nil {
+		return value.Undefined, th
+	}
+	p.ws()
+	if p.i < len(p.s) {
+		return value.Undefined, p.unexpected()
+	}
+	return v, nil
+}
+
+func (p *jsonParser[T]) ws() {
+	for p.i < len(p.s) {
+		switch p.s[p.i] {
+		case ' ', '\t', '\n', '\r':
+			p.i++
+		default:
+			return
+		}
+	}
+}
+
+func (p *jsonParser[T]) unexpected() *Throw {
+	if p.i >= len(p.s) {
+		return p.rt.syntaxError("Unexpected end of JSON input")
+	}
+	c := rune(p.s[p.i])
+	if c >= 0xd800 && c < 0xe000 {
+		c = 0xfffd
+	}
+	return p.rt.syntaxError("Unexpected token '%c', at position %d is not valid JSON", c, p.i)
+}
+
+func (p *jsonParser[T]) lit(w string, v value.Value) (value.Value, *Throw) {
+	for k := 0; k < len(w); k++ {
+		if p.i >= len(p.s) || p.s[p.i] != T(w[k]) {
+			return value.Undefined, p.unexpected()
+		}
+		p.i++
+	}
+	return v, nil
+}
+
+func (p *jsonParser[T]) value() (value.Value, *Throw) {
+	if p.i >= len(p.s) {
+		return value.Undefined, p.unexpected()
+	}
+	switch c := p.s[p.i]; {
+	case c == '{':
+		return p.object()
+	case c == '[':
+		return p.array()
+	case c == '"':
+		s, th := p.str()
+		if th != nil {
+			return value.Undefined, th
+		}
+		return s.Value(), nil
+	case c == 't':
+		return p.lit("true", value.True)
+	case c == 'f':
+		return p.lit("false", value.False)
+	case c == 'n':
+		return p.lit("null", value.Null)
+	case c == '-' || c >= '0' && c <= '9':
+		return p.number()
+	}
+	return value.Undefined, p.unexpected()
+}
+
+func (p *jsonParser[T]) digits() int {
+	n := 0
+	for p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
+		p.i++
+		n++
+	}
+	return n
+}
+
+func (p *jsonParser[T]) number() (value.Value, *Throw) {
+	start := p.i
+	neg := p.s[p.i] == '-'
+	if neg {
+		p.i++
+	}
+	if p.i < len(p.s) && p.s[p.i] == '0' {
+		p.i++
+	} else if p.digits() == 0 {
+		return value.Undefined, p.unexpected()
+	}
+	intEnd := p.i
+	if p.i < len(p.s) && p.s[p.i] == '.' {
+		p.i++
+		if p.digits() == 0 {
+			return value.Undefined, p.unexpected()
+		}
+	}
+	if p.i < len(p.s) && (p.s[p.i] == 'e' || p.s[p.i] == 'E') {
+		p.i++
+		if p.i < len(p.s) && (p.s[p.i] == '+' || p.s[p.i] == '-') {
+			p.i++
+		}
+		if p.digits() == 0 {
+			return value.Undefined, p.unexpected()
+		}
+	}
+	if p.i == intEnd && intEnd-start <= 10 {
+		// (an integer: no float parse)
+		var n int64
+		for k := start; k < intEnd; k++ {
+			if c := p.s[k]; c != '-' {
+				n = n*10 + int64(c-'0')
+			}
+		}
+		if neg {
+			if n == 0 {
+				return value.Float(math.Copysign(0, -1)), nil
+			}
+			n = -n
+		}
+		return value.Number(float64(n)), nil
+	}
+	b := make([]byte, p.i-start)
+	for k := range b {
+		b[k] = byte(p.s[start+k])
+	}
+	f, _ := strconv.ParseFloat(string(b), 64)
+	return value.Number(f), nil
+}
+
+func hexVal(c uint16) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
+}
+
+// str is a string literal (at its opening quote).
+func (p *jsonParser[T]) str() (*atom.String, *Throw) {
+	p.i++
+	start := p.i
+	// (the common case: no escapes)
+	for p.i < len(p.s) {
+		c := p.s[p.i]
+		if c == '"' {
+			s := p.s[start:p.i]
+			p.i++
+			return p.mk(s), nil
+		}
+		if c == '\\' || c < 0x20 {
+			break
+		}
+		p.i++
+	}
+	u := p.buf[:0]
+	for k := start; k < p.i; k++ {
+		u = append(u, uint16(p.s[k]))
+	}
+	for {
+		if p.i >= len(p.s) {
+			return nil, p.rt.syntaxError("Unterminated string in JSON at position %d", p.i)
+		}
+		c := uint16(p.s[p.i])
+		switch {
+		case c == '"':
+			p.i++
+			p.buf = u
+			return atom.FromUTF16(append([]uint16(nil), u...)), nil
+		case c < 0x20:
+			return nil, p.rt.syntaxError("Bad control character in string literal in JSON at position %d", p.i)
+		case c != '\\':
+			u = append(u, c)
+			p.i++
+			continue
+		}
+		p.i++
+		if p.i >= len(p.s) {
+			return nil, p.unexpected()
+		}
+		e := uint16(p.s[p.i])
+		p.i++
+		switch e {
+		case '"', '\\', '/':
+			u = append(u, e)
+		case 'b':
+			u = append(u, '\b')
+		case 'f':
+			u = append(u, '\f')
+		case 'n':
+			u = append(u, '\n')
+		case 'r':
+			u = append(u, '\r')
+		case 't':
+			u = append(u, '\t')
+		case 'u':
+			if p.i+4 > len(p.s) {
+				return nil, p.rt.syntaxError("Bad Unicode escape in JSON at position %d", p.i)
+			}
+			r := 0
+			for k := 0; k < 4; k++ {
+				h := hexVal(uint16(p.s[p.i+k]))
+				if h < 0 {
+					return nil, p.rt.syntaxError("Bad Unicode escape in JSON at position %d", p.i)
+				}
+				r = r<<4 | h
+			}
+			p.i += 4
+			u = append(u, uint16(r))
+		default:
+			p.i--
+			return nil, p.rt.syntaxError("Bad escaped character in JSON at position %d", p.i)
+		}
+	}
+}
+
+func (p *jsonParser[T]) mk(s []T) *atom.String {
+	if len(s) == 0 {
+		return atom.Empty
+	}
+	switch s := any(s).(type) {
+	case []byte:
+		return atom.FromLatin1(string(s))
+	case []uint16:
+		return atom.FromUTF16(append([]uint16(nil), s...))
+	}
+	panic("unreachable")
+}
+
+func (p *jsonParser[T]) array() (value.Value, *Throw) {
+	p.i++
+	var vals []value.Value
+	p.ws()
+	if p.i < len(p.s) && p.s[p.i] == ']' {
+		p.i++
+		return object.NewArray(p.rt.Realm, p.rt.ArrayProto).Value(), nil
+	}
+	for {
+		p.ws()
+		v, th := p.value()
+		if th != nil {
+			return value.Undefined, th
+		}
+		vals = append(vals, v)
+		p.ws()
+		if p.i >= len(p.s) {
+			return value.Undefined, p.unexpected()
+		}
+		switch p.s[p.i] {
+		case ',':
+			p.i++
+		case ']':
+			p.i++
+			return object.NewArrayOf(p.rt.Realm, p.rt.ArrayProto, vals).Value(), nil
+		default:
+			return value.Undefined, p.unexpected()
+		}
+	}
+}
+
+func (p *jsonParser[T]) object() (value.Value, *Throw) {
+	p.i++
+	o := p.rt.NewObject()
+	p.ws()
+	if p.i < len(p.s) && p.s[p.i] == '}' {
+		p.i++
+		return o.Value(), nil
+	}
+	for {
+		p.ws()
+		if p.i >= len(p.s) || p.s[p.i] != '"' {
+			return value.Undefined, p.unexpected()
+		}
+		k, th := p.str()
+		if th != nil {
+			return value.Undefined, th
+		}
+		p.ws()
+		if p.i >= len(p.s) || p.s[p.i] != ':' {
+			return value.Undefined, p.unexpected()
+		}
+		p.i++
+		p.ws()
+		v, th := p.value()
+		if th != nil {
+			return value.Undefined, th
+		}
+		o.DefineOwnProperty(p.rt.Atoms.Intern(k), object.Property{Value: v, Flags: object.Default})
+		p.ws()
+		if p.i >= len(p.s) {
+			return value.Undefined, p.unexpected()
+		}
+		switch p.s[p.i] {
+		case ',':
+			p.i++
+		case '}':
+			p.i++
+			return o.Value(), nil
+		default:
+			return value.Undefined, p.unexpected()
+		}
+	}
+}
+
+// jsonRevive is InternalizeJSONProperty.
+func (rt *Runtime) jsonRevive(holder *object.Object, key atom.Atom, reviver value.Value) (value.Value, *Throw) {
+	v, th := rt.Get(holder.Value(), key)
+	if th != nil {
+		return value.Undefined, th
+	}
+	if o := object.Of(v); o != nil {
+		isArr, th := rt.isArrayV(v)
+		if th != nil {
+			return value.Undefined, th
+		}
+		var keys []atom.Atom
+		if isArr {
+			n, th := rt.lengthOf(v, o)
+			if th != nil {
+				return value.Undefined, th
+			}
+			for i := 0; i < int(n); i++ {
+				keys = append(keys, rt.Atoms.IndexAtom(uint32(i)))
+			}
+		} else {
+			keys, th = rt.enumerableOwnKeys(o)
+			if th != nil {
+				return value.Undefined, th
+			}
+		}
+		for _, k := range keys {
+			nv, th := rt.jsonRevive(o, k, reviver)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if nv.IsUndefined() {
+				if _, th := rt.Delete(o.Value(), k, false); th != nil {
+					return value.Undefined, th
+				}
+			} else {
+				createDataProperty(o, k, nv)
+			}
+		}
+	}
+	return rt.Call(reviver, holder.Value(), []value.Value{rt.keyString(key).Value(), v})
+}
+
+// keyString is a string or index key as a string.
+func (rt *Runtime) keyString(k atom.Atom) *atom.String {
+	if s := rt.Atoms.Name(k); s != nil {
+		return s
+	}
+	return atom.Empty
+}
+
+// enumerableOwnKeys are o's own enumerable string keys, in order.
+func (rt *Runtime) enumerableOwnKeys(o *object.Object) ([]atom.Atom, *Throw) {
+	var out []atom.Atom
+	for _, k := range o.OwnKeys() {
+		if rt.Atoms.IsSymbol(k) {
+			continue
+		}
+		if p, ok := o.GetOwnProperty(k); ok && p.Flags&object.Enumerable != 0 {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+// ---- stringify
+
+// jsonOut builds the text: bytes while it's all Latin-1.
+type jsonOut struct {
+	b    []byte
+	u    []uint16
+	wide bool
+}
+
+func (w *jsonOut) byte(c byte) {
+	if w.wide {
+		w.u = append(w.u, uint16(c))
+	} else {
+		w.b = append(w.b, c)
+	}
+}
+
+func (w *jsonOut) str(s string) {
+	if w.wide {
+		for i := 0; i < len(s); i++ {
+			w.u = append(w.u, uint16(s[i]))
+		}
+	} else {
+		w.b = append(w.b, s...)
+	}
+}
+
+func (w *jsonOut) widen() {
+	if w.wide {
+		return
+	}
+	w.wide = true
+	w.u = make([]uint16, len(w.b), 2*len(w.b)+16)
+	for i, c := range w.b {
+		w.u[i] = uint16(c)
+	}
+	w.b = nil
+}
+
+const hexDigits = "0123456789abcdef"
+
+func (w *jsonOut) quote(s *atom.String) {
+	w.byte('"')
+	if s.IsLatin1() {
+		l := s.Latin1()
+		start := 0
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if c >= 0x20 && c != '"' && c != '\\' {
+				continue
+			}
+			w.str(l[start:i])
+			w.escape(uint16(c))
+			start = i + 1
+		}
+		w.str(l[start:])
+	} else {
+		w.widen()
+		u := s.UTF16()
+		for i := 0; i < len(u); i++ {
+			c := u[i]
+			switch {
+			case c < 0x20 || c == '"' || c == '\\':
+				w.escape(c)
+			case c >= 0xd800 && c < 0xdc00 && i+1 < len(u) && u[i+1] >= 0xdc00 && u[i+1] < 0xe000:
+				w.u = append(w.u, c, u[i+1])
+				i++
+			case c >= 0xd800 && c < 0xe000:
+				w.escape(c) // (a lone surrogate)
+			default:
+				w.u = append(w.u, c)
+			}
+		}
+	}
+	w.byte('"')
+}
+
+func (w *jsonOut) escape(c uint16) {
+	switch c {
+	case '"':
+		w.str(`\"`)
+	case '\\':
+		w.str(`\\`)
+	case '\b':
+		w.str(`\b`)
+	case '\f':
+		w.str(`\f`)
+	case '\n':
+		w.str(`\n`)
+	case '\r':
+		w.str(`\r`)
+	case '\t':
+		w.str(`\t`)
+	default:
+		w.str(`\u`)
+		w.byte(hexDigits[c>>12])
+		w.byte(hexDigits[c>>8&15])
+		w.byte(hexDigits[c>>4&15])
+		w.byte(hexDigits[c&15])
+	}
+}
+
+func (w *jsonOut) result() *atom.String {
+	if w.wide {
+		return atom.FromUTF16(w.u)
+	}
+	return atom.FromLatin1(string(w.b))
+}
+
+type jsonStringifier struct {
+	rt       *Runtime
+	replacer value.Value // a function, or undefined
+	props    []atom.Atom // a replacer array's keys (nil: none)
+	hasProps bool
+	gap      string
+	indent   string
+	stack    []*object.Object
+	out      jsonOut
+	toJSON   atom.Atom
+}
+
+func (rt *Runtime) jsonStringify(v, replacer, space value.Value) (value.Value, *Throw) {
+	js := &jsonStringifier{rt: rt, replacer: value.Undefined, toJSON: rt.key("toJSON")}
+	if fnOfValue(replacer) != nil {
+		js.replacer = replacer
+	} else if isArr, th := rt.isArrayV(replacer); th != nil {
+		return value.Undefined, th
+	} else if isArr {
+		ro := object.Of(replacer)
+		n, th := rt.lengthOf(replacer, ro)
+		if th != nil {
+			return value.Undefined, th
+		}
+		js.hasProps = true
+		seen := map[atom.Atom]bool{}
+		for i := 0; i < int(n); i++ {
+			e, th := rt.Get(replacer, rt.Atoms.IndexAtom(uint32(i)))
+			if th != nil {
+				return value.Undefined, th
+			}
+			var item value.Value
+			switch {
+			case (e.HeapKind() == value.KindString):
+				item = e
+			case e.IsNumber():
+				item = e
+			default:
+				if o := object.Of(e); o != nil {
+					if b, ok := o.Host().(*primitiveBox); ok && ((b.v.HeapKind() == value.KindString) || b.v.IsNumber()) {
+						item = e
+					}
+				}
+			}
+			if item == (value.Value{}) || item.IsUndefined() {
+				continue
+			}
+			s, th := rt.ToString(item)
+			if th != nil {
+				return value.Undefined, th
+			}
+			k := rt.Atoms.Intern(s)
+			if !seen[k] {
+				seen[k] = true
+				js.props = append(js.props, k)
+			}
+		}
+	}
+	if o := object.Of(space); o != nil {
+		if b, ok := o.Host().(*primitiveBox); ok {
+			var th *Throw
+			switch {
+			case b.v.IsNumber():
+				space, th = rt.ToNumber(space)
+			case (b.v.HeapKind() == value.KindString):
+				var s *atom.String
+				s, th = rt.ToString(space)
+				if s != nil {
+					space = s.Value()
+				}
+			}
+			if th != nil {
+				return value.Undefined, th
+			}
+		}
+	}
+	switch {
+	case space.IsNumber():
+		n, _ := rt.toIntegerOrInfinity(space)
+		n = min(n, 10)
+		for i := 0; i < int(n); i++ {
+			js.gap += " "
+		}
+	case (space.HeapKind() == value.KindString):
+		s := atom.StringOf(space)
+		if s.Len() > 10 {
+			s = s.Slice(0, 10)
+		}
+		js.gap = s.String()
+	}
+	var holder value.Value
+	if !js.replacer.IsUndefined() {
+		h := rt.NewObject()
+		h.DefineOwnProperty(rt.Atoms.Intern(atom.Empty), object.Property{Value: v, Flags: object.Default})
+		holder = h.Value()
+	}
+	ok, th := js.property(holder, rt.Atoms.Intern(atom.Empty), v)
+	if th != nil {
+		return value.Undefined, th
+	}
+	if !ok {
+		return value.Undefined, nil
+	}
+	return js.out.result().Value(), nil
+}
+
+// property is SerializeJSONProperty: false when v is left out
+// (undefined, a function, a symbol).
+func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.Value) (bool, *Throw) {
+	rt := js.rt
+	if isObject(v) {
+		f, th := rt.Get(v, js.toJSON)
+		if th != nil {
+			return false, th
+		}
+		if fnOfValue(f) != nil {
+			if v, th = rt.Call(f, v, []value.Value{rt.keyString(key).Value()}); th != nil {
+				return false, th
+			}
+		}
+	}
+	if !js.replacer.IsUndefined() {
+		var th *Throw
+		if v, th = rt.Call(js.replacer, holder, []value.Value{rt.keyString(key).Value(), v}); th != nil {
+			return false, th
+		}
+	}
+	if o := object.Of(v); o != nil {
+		if b, ok := o.Host().(*primitiveBox); ok {
+			var th *Throw
+			switch {
+			case b.v.IsNumber():
+				v, th = rt.ToNumber(v)
+			case (b.v.HeapKind() == value.KindString):
+				var s *atom.String
+				if s, th = rt.ToString(v); s != nil {
+					v = s.Value()
+				}
+			case b.v.IsBool():
+				v = b.v
+			}
+			if th != nil {
+				return false, th
+			}
+		}
+	}
+	if o := object.Of(v); o != nil {
+		if _, ok := o.Host().(rawJSONTag); ok {
+			r, _ := o.Get(rt.key("rawJSON"))
+			if s := atom.StringOf(r); s != nil {
+				if !s.IsLatin1() {
+					js.out.widen()
+					js.out.u = append(js.out.u, s.UTF16()...)
+				} else {
+					js.out.str(s.Latin1())
+				}
+				return true, nil
+			}
+		}
+	}
+	switch {
+	case v.IsNull():
+		js.out.str("null")
+	case v.IsBool():
+		if v.AsBool() {
+			js.out.str("true")
+		} else {
+			js.out.str("false")
+		}
+	case v.IsInt():
+		js.out.b = strconv.AppendInt(js.out.b, int64(v.AsInt()), 10)
+		if js.out.wide {
+			js.out.str(string(js.out.b))
+			js.out.b = js.out.b[:0]
+		}
+	case v.IsNumber():
+		f := v.Float64()
+		if math.IsInf(f, 0) || math.IsNaN(f) {
+			js.out.str("null")
+		} else {
+			js.out.str(value.NumberToString(f))
+		}
+	case (v.HeapKind() == value.KindString):
+		js.out.quote(atom.StringOf(v))
+	case isObject(v) && fnOfValue(v) == nil:
+		isArr, th := rt.isArrayV(v)
+		if th != nil {
+			return false, th
+		}
+		if isArr {
+			return true, js.array(object.Of(v))
+		}
+		return true, js.object(object.Of(v))
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func (js *jsonStringifier) enter(o *object.Object) *Throw {
+	for _, x := range js.stack {
+		if x == o {
+			return js.rt.typeError("Converting circular structure to JSON")
+		}
+	}
+	if len(js.stack) > maxFrames {
+		return js.rt.rangeError("Maximum call stack size exceeded")
+	}
+	js.stack = append(js.stack, o)
+	return nil
+}
+
+func (js *jsonStringifier) newline() {
+	js.out.byte('\n')
+	js.out.str(js.indent)
+}
+
+func (js *jsonStringifier) object(o *object.Object) *Throw {
+	rt := js.rt
+	if th := js.enter(o); th != nil {
+		return th
+	}
+	stepback := js.indent
+	js.indent += js.gap
+	keys := js.props
+	if !js.hasProps {
+		var th *Throw
+		if keys, th = rt.enumerableOwnKeys(o); th != nil {
+			return th
+		}
+	}
+	js.out.byte('{')
+	any := false
+	for _, k := range keys {
+		v, th := rt.Get(o.Value(), k)
+		if th != nil {
+			return th
+		}
+		// (written, then taken back if it's left out)
+		mark, markU := len(js.out.b), len(js.out.u)
+		wasWide := js.out.wide
+		if any {
+			js.out.byte(',')
+		}
+		if js.gap != "" {
+			js.newline()
+		}
+		js.out.quote(rt.keyString(k))
+		js.out.byte(':')
+		if js.gap != "" {
+			js.out.byte(' ')
+		}
+		ok, th := js.property(o.Value(), k, v)
+		if th != nil {
+			return th
+		}
+		if !ok {
+			if js.out.wide && !wasWide {
+				// (widened by this key: the bytes it had are the first ones)
+				js.out.u = js.out.u[:mark]
+			} else if js.out.wide {
+				js.out.u = js.out.u[:markU]
+			} else {
+				js.out.b = js.out.b[:mark]
+			}
+			continue
+		}
+		any = true
+	}
+	if any && js.gap != "" {
+		js.indent = stepback
+		js.newline()
+	}
+	js.out.byte('}')
+	js.indent = stepback
+	js.stack = js.stack[:len(js.stack)-1]
+	return nil
+}
+
+func (js *jsonStringifier) array(o *object.Object) *Throw {
+	rt := js.rt
+	if th := js.enter(o); th != nil {
+		return th
+	}
+	stepback := js.indent
+	js.indent += js.gap
+	n, th := rt.lengthOf(o.Value(), o)
+	if th != nil {
+		return th
+	}
+	js.out.byte('[')
+	for i := 0; i < int(n); i++ {
+		if i > 0 {
+			js.out.byte(',')
+		}
+		if js.gap != "" {
+			js.newline()
+		}
+		k := rt.Atoms.IndexAtom(uint32(i))
+		v, ok := o.GetIndex(uint32(i))
+		if !ok || v.IsHole() || object.AccessorOf(v) != nil {
+			if v, th = rt.Get(o.Value(), k); th != nil {
+				return th
+			}
+		}
+		ok, th := js.property(o.Value(), k, v)
+		if th != nil {
+			return th
+		}
+		if !ok {
+			js.out.str("null")
+		}
+	}
+	if n > 0 && js.gap != "" {
+		js.indent = stepback
+		js.newline()
+	}
+	js.out.byte(']')
+	js.indent = stepback
+	js.stack = js.stack[:len(js.stack)-1]
+	return nil
+}
+
+// isArrayV is IsArray(v) (no proxies yet: an array object).
+func (rt *Runtime) isArrayV(v value.Value) (bool, *Throw) {
+	o := object.Of(v)
+	return o != nil && o.IsArray(), nil
+}
+
+// rawJSONTag marks JSON.rawJSON's objects.
+type rawJSONTag struct{}
+
+// createDataProperty is CreateDataProperty: false (nothing done) if o
+// has key and it isn't configurable, or o can't grow.
+func createDataProperty(o *object.Object, key atom.Atom, v value.Value) bool {
+	if old, ok := o.GetOwnProperty(key); ok {
+		if old.Flags&object.Configurable == 0 {
+			return false
+		}
+	} else if !o.Extensible() {
+		return false
+	}
+	return o.DefineOwnProperty(key, object.Property{Value: v, Flags: object.Default})
+}

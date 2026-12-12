@@ -195,6 +195,93 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			o.DefineOwnProperty(key, object.Property{Value: ld(uint32(a)), Flags: object.Default})
 		}
 		return none, -1, nil
+	case compiler.OpGetIter:
+		it, next, th := rt.getIterator(ld(ops[0]))
+		if th != nil {
+			return none, -1, th
+		}
+		// (JS may have run: the frame afresh, not fr or regs)
+		c := &rt.frames[len(rt.frames)-1]
+		rt.stack[int(c.base)+int(a)+1] = next
+		return it, -1, nil
+	case compiler.OpIterNext:
+		v, done, th := rt.iterStep(regs[ops[0]], regs[ops[0]+1])
+		if th != nil {
+			return none, -1, th
+		}
+		if done {
+			return none, int32(ops[1]), nil
+		}
+		return v, -1, nil
+	case compiler.OpIterClose:
+		return none, -1, rt.iterClose(ld(uint32(a)), ops[0] == 1)
+	case compiler.OpClass:
+		return rt.makeClass(fr, a, ops, ld)
+	case compiler.OpMethod, compiler.OpMethodE:
+		o := object.Of(ld(ops[0]))
+		var key atom.Atom
+		if op == compiler.OpMethod {
+			key = f.Names[ops[1]]
+		} else {
+			k, th := rt.ToPropertyKey(ld(ops[1]))
+			if th != nil {
+				return none, -1, th
+			}
+			key = k
+		}
+		m := ld(uint32(a))
+		fn := fnOfValue(m)
+		if fn.alt == nil {
+			fn.alt = &fnAlt{}
+		}
+		fn.alt.home = o
+		kind := ops[2] & 3
+		if ops[2]&4 != 0 {
+			name := rt.keyString(key)
+			if s := rt.Atoms.Symbol(key); s != nil {
+				name = atom.Empty
+				if s.Description != nil {
+					name = atom.Concat(atom.Concat(atom.New("["), s.Description), atom.New("]"))
+				}
+			}
+			switch kind {
+			case 1:
+				name = atom.Concat(atom.New("get "), name)
+			case 2:
+				name = atom.Concat(atom.New("set "), name)
+			}
+			fn.DefineOwnProperty(rt.atoms.name, object.Property{Value: name.Value(), Flags: object.Configurable})
+		}
+		if old, ok := o.GetOwnProperty(key); ok && old.Flags&object.Configurable == 0 {
+			return none, -1, rt.typeError("Cannot redefine property: %s", rt.keyString(key))
+		}
+		if kind == 0 {
+			o.DefineOwnProperty(key, object.Property{Value: m, Flags: object.Writable | object.Configurable})
+		} else {
+			defineAccessorHalfFlags(o, key, m, kind == 1, object.Configurable)
+		}
+		return none, -1, nil
+	case compiler.OpSuperCall:
+		return rt.superCall(fr, regs[ops[0]:ops[0]+ops[1]])
+	case compiler.OpDerivedRet:
+		return rt.derivedRet(fr, ld(ops[0]))
+	case compiler.OpThisD:
+		if fr.flags&frThisBound == 0 {
+			return none, -1, rt.referenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor")
+		}
+		return fr.this, -1, nil
+	case compiler.OpSuperGet, compiler.OpSuperGetE:
+		var key atom.Atom
+		if op == compiler.OpSuperGet {
+			key = f.Names[ops[0]]
+		} else {
+			k, th := rt.ToPropertyKey(ld(ops[0]))
+			if th != nil {
+				return none, -1, th
+			}
+			key = k
+		}
+		return rt.superGet(fr, key)
 	case compiler.OpSetProto:
 		o := object.Of(ld(ops[0]))
 		v := ld(uint32(a))
@@ -213,7 +300,11 @@ func rtNum(v value.Value, th *Throw) (value.Value, int32, *Throw) { return v, -1
 // defineAccessorHalf makes fn o.key's getter (or setter), keeping the
 // other half if it's an accessor already.
 func defineAccessorHalf(o *object.Object, key atom.Atom, fn value.Value, getter bool) {
-	p := object.Property{Flags: object.Enumerable | object.Configurable | object.IsAccessor, Getter: value.Undefined, Setter: value.Undefined}
+	defineAccessorHalfFlags(o, key, fn, getter, object.Enumerable|object.Configurable)
+}
+
+func defineAccessorHalfFlags(o *object.Object, key atom.Atom, fn value.Value, getter bool, flags object.Flags) {
+	p := object.Property{Flags: flags | object.IsAccessor, Getter: value.Undefined, Setter: value.Undefined}
 	if old, ok := o.GetOwnProperty(key); ok && old.IsAccessor() {
 		p.Getter, p.Setter = old.Getter, old.Setter
 	}
@@ -268,6 +359,7 @@ func (rt *Runtime) newArguments(fr *frame) *object.Object {
 	} else {
 		o.DefineOwnProperty(rt.atoms.callee, object.Property{Value: fr.fn.Value(), Flags: object.Writable | object.Configurable})
 	}
+	o.DefineOwnProperty(rt.sym.iterator.Atom(), object.Property{Value: rt.arrayValues.Value(), Flags: object.Writable | object.Configurable})
 	o.SetHost(argumentsTag{})
 	if fr.f.ArgMap != nil {
 		m := &mappedArgs{ctx: fr.ctx, slots: make([]int32, min(len(args), len(fr.f.ArgMap)))}

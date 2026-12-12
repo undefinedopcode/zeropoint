@@ -2,12 +2,9 @@ package bench
 
 import "testing"
 
-// engines are the engines whose kernels are all checked.
-var engines = []Engine{Fork{}}
-
-// benchEngines are the engines benchmarked (the new one fails the
-// kernels it can't run yet).
-var benchEngines = []Engine{Fork{}, New{}}
+// engines are the engines whose kernels are all checked, and
+// benchmarked.
+var engines = []Engine{Fork{}, New{}}
 
 func TestKernels(t *testing.T) {
 	for _, e := range engines {
@@ -18,7 +15,7 @@ func TestKernels(t *testing.T) {
 }
 
 func Benchmark(b *testing.B) {
-	for _, e := range benchEngines {
+	for _, e := range engines {
 		for _, k := range Kernels {
 			b.Run(e.Name()+"/"+k.Name, func(b *testing.B) {
 				src, err := Source(k)

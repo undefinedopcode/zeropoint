@@ -375,7 +375,7 @@ func (rt *Runtime) setupArray() {
 			return value.Undefined, th
 		}
 		if fnOfValue(f) == nil {
-			return atom.New("[object " + rt.classOf(o.Value()) + "]").Value(), nil
+			return rt.objectToString(o.Value())
 		}
 		return rt.Call(f, o.Value(), nil)
 	})

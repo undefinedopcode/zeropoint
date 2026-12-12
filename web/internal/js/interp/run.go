@@ -620,14 +620,13 @@ outer:
 						goto throw
 					}
 					if callee.code != nil {
-						var this *object.Object
-						this, th = rt.ordinaryCreateFromConstructor(&callee.Object, rt.ObjectProto)
-						if th != nil {
+						var this value.Value
+						if this, th = rt.newThis(callee); th != nil {
 							goto throw
 						}
 						// (the getter of prototype may have grown the stack)
 						args := rt.stack[base+int(argBase) : base+int(argBase+argc)]
-						if th = rt.enter(callee, this.Value(), args, base+f.NRegs, a, frConstruct); th != nil {
+						if th = rt.enter(callee, this, args, base+f.NRegs, a, frConstruct); th != nil {
 							goto throw
 						}
 						continue outer
@@ -640,7 +639,7 @@ outer:
 				goto store
 			case compiler.OpRet:
 				v := ld(uint32(a))
-				if fr.flags&frConstruct != 0 && !isObject(v) {
+				if fr.flags&frConstruct != 0 && !isObject(v) { // (a derived class's constructor's checked already)
 					v = fr.this
 				}
 				ret := fr.ret

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
@@ -34,6 +35,7 @@ type binding struct {
 	kind     varKind
 	captured bool // an inner function uses it: it lives in its scope's context
 	tdz      bool // some use may come before it's initialized
+	catch    bool // a catch parameter (a var in its block may share its name)
 	param    int  // its index, if a parameter
 	declEnd  file.Idx
 	reg      int // its register (if not captured)
@@ -80,6 +82,7 @@ type funcInfo struct {
 	eval     bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
 	start    file.Idx // where it starts: it's made when that's reached
 	hoisted  bool     // a function declaration: made when its scope is entered
+	class    uint8    // a class constructor: 1 a base class's, 2 a derived class's (its this made by super())
 }
 
 func (s *scope) lookupLocal(name string) *binding { return s.vars[name] }
@@ -130,6 +133,11 @@ type analyzer struct {
 	callee map[ast.Node]*binding
 	// evalSites are the scopes of direct eval calls, by their callee.
 	evalSites map[*ast.Identifier]*scope
+	// classDepth is how many class bodies the analysis is in (their code
+	// is strict); nextClass marks the next function as a class's
+	// constructor (1 a base class's, 2 a derived one's).
+	classDepth int
+	nextClass  uint8
 }
 
 func newAnalyzer() *analyzer {
@@ -142,6 +150,10 @@ func (a *analyzer) newFunc(node ast.Node, parent *scope) *funcInfo {
 		fi.parent = parent.fn
 		fi.strict = parent.fn.strict
 	}
+	if a.classDepth > 0 {
+		fi.strict = true
+	}
+	fi.class, a.nextClass = a.nextClass, 0
 	fi.scope = &scope{parent: parent, fn: fi, kind: skFunc}
 	a.funcs[node] = fi
 	a.scopes[node] = fi.scope
@@ -299,7 +311,7 @@ func (a *analyzer) lexical(s *scope, list []ast.Statement) bool {
 				kind := vkFunc
 				if s.kind != skFunc {
 					kind = vkLet // (a block's: block-scoped, but made when the block's entered)
-					if old := s.vars[name]; old != nil && (old.kind != vkLet || s.fn.strict) {
+					if old := s.vars[name]; old != nil && (old.kind != vkLet || old.declEnd != 0 || s.fn.strict) {
 						syntaxError(st.Function.Function, "Identifier '%s' has already been declared", name)
 					}
 				}
@@ -393,6 +405,70 @@ func (a *analyzer) arrow(fn *ast.ArrowFunctionLiteral, s *scope) {
 		body = []ast.Statement{&ast.ReturnStatement{Argument: b.Expression}}
 	}
 	a.function(fn, nil, fn.ParameterList, body, s, true, false, false)
+}
+
+// superBase analyzes a member expression's object, which may be super
+// (in a method or a class's constructor).
+func (a *analyzer) superBase(s *scope, left ast.Expression) {
+	if _, ok := left.(*ast.SuperExpression); !ok {
+		a.expr(s, left)
+		return
+	}
+	switch {
+	case s.fn.arrow:
+		unsupported("super in an arrow function")
+	case !s.fn.method && s.fn.class == 0:
+		syntaxError(left.Idx0(), "'super' keyword unexpected here")
+	}
+}
+
+// class analyzes a class: its name a const inside it, its code strict.
+func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
+	cs := s
+	if cl.Name != nil {
+		checkStrictName(cl.Name)
+		cs = newBlock(s, skBlock)
+		cs.declare(cl.Name.Name.String(), vkConst, cl.RightBrace)
+		a.scopes[cl] = cs
+	}
+	a.classDepth++
+	defer func() { a.classDepth-- }()
+	a.expr(cs, cl.SuperClass)
+	for _, el := range cl.Body {
+		m, ok := el.(*ast.MethodDefinition)
+		if !ok {
+			unsupported(fmt.Sprintf("class %T", el))
+		}
+		if m.Computed {
+			a.expr(cs, m.Key)
+		}
+		if m.Body.Async || m.Body.Generator {
+			unsupported("async functions and generators")
+		}
+		if IsClassCtor(m) {
+			a.nextClass = 1
+			if cl.SuperClass != nil {
+				a.nextClass = 2
+			}
+			a.funcLit(m.Body, cs, true, false)
+		} else {
+			a.funcLit(m.Body, cs, true, true)
+		}
+	}
+}
+
+// IsClassCtor reports whether m is its class's constructor.
+func IsClassCtor(m *ast.MethodDefinition) bool {
+	if m.Static || m.Computed || m.Kind != ast.PropertyKindMethod {
+		return false
+	}
+	switch k := m.Key.(type) {
+	case *ast.Identifier:
+		return k.Name == "constructor"
+	case *ast.StringLiteral:
+		return k.Value == "constructor"
+	}
+	return false
 }
 
 // thisFunc is the function whose this (and arguments) s's code sees:
@@ -503,6 +579,14 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 	case *ast.BranchStatement:
 	case *ast.VariableStatement:
 		for _, b := range st.List {
+			// (a var can't share a name with a let, const or class of a
+			// block it's in)
+			name := identName(b.Target)
+			for t := s; t != nil && t.fn == s.fn && t.kind != skFunc; t = t.parent {
+				if v := t.vars[name]; v != nil && v.kind.lexical() && !v.catch {
+					syntaxError(b.Target.Idx0(), "Identifier '%s' has already been declared", name)
+				}
+			}
 			a.target(s, b.Target)
 			a.expr(s, b.Initializer)
 		}
@@ -518,16 +602,24 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 			a.ref(s.fn.scope, st.Function.Name.Name.String(), st.Function.Function)
 		}
 	case *ast.ClassDeclaration:
-		unsupported("classes")
+		a.class(s, st.Class)
 	case *ast.ExpressionStatement:
 		a.expr(s, st.Expression)
 	case *ast.BlockStatement:
 		a.stmts(a.block(s, st, st.List, skBlock), st.List)
 	case *ast.IfStatement:
+		if s.fn.strict {
+			for _, x := range []ast.Statement{st.Consequent, st.Alternate} {
+				if f, ok := x.(*ast.FunctionDeclaration); ok {
+					syntaxError(f.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+				}
+			}
+		}
 		a.expr(s, st.Test)
 		a.stmt(s, st.Consequent)
 		a.stmt(s, st.Alternate)
 	case *ast.ForStatement:
+		loopBody(st.Body)
 		switch in := st.Initializer.(type) {
 		case *ast.ForLoopInitializerVarDeclList:
 			for _, b := range in.List {
@@ -564,11 +656,16 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 	case *ast.ForInStatement:
 		a.forInOf(s, st, st.Into, st.Source, st.Body)
 	case *ast.ForOfStatement:
-		unsupported("for-of")
+		if st.Await {
+			unsupported("for await")
+		}
+		a.forInOf(s, st, st.Into, st.Source, st.Body)
 	case *ast.WhileStatement:
+		loopBody(st.Body)
 		a.expr(s, st.Test)
 		a.stmt(s, st.Body)
 	case *ast.DoWhileStatement:
+		loopBody(st.Body)
 		a.stmt(s, st.Body)
 		a.expr(s, st.Test)
 	case *ast.LabelledStatement:
@@ -601,7 +698,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 				if s.fn.strict {
 					checkStrictName(id)
 				}
-				cs.declare(id.Name.String(), vkLet, 0)
+				cs.declare(id.Name.String(), vkLet, 0).catch = true
 				a.scopes[c] = cs
 			}
 			// (a lexical declaration in the body can't share the
@@ -636,6 +733,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 }
 
 func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Expression, body ast.Statement) {
+	loopBody(body)
 	switch in := into.(type) {
 	case *ast.ForIntoVar:
 		if in.Binding.Initializer != nil {
@@ -647,10 +745,15 @@ func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Ex
 		a.expr(s, src)
 		a.target(s, in.Binding.Target)
 	case *ast.ForDeclaration:
-		// A scope each iteration. (The source expression is the
-		// enclosing scope's here: in the spec it's one where the names
-		// are in their TDZ.)
-		a.expr(s, src)
+		// The source in a scope of its own, where the names are in their
+		// TDZ; then a scope each iteration.
+		if identName(in.Target) == "let" {
+			syntaxError(in.Target.Idx0(), "let is disallowed as a lexically bound name")
+		}
+		ts := newBlock(s, skBlock)
+		ts.declare(identName(in.Target), vkLet, file.Idx(math.MaxInt32))
+		a.scopes[src] = ts
+		a.expr(ts, src)
 		hs := newBlock(s, skBlock)
 		kind := vkLet
 		if in.IsConst {
@@ -666,6 +769,29 @@ func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Ex
 		a.target(s, in.Expression)
 	}
 	a.stmt(s, body)
+}
+
+// loopBody checks a loop's body: not a declaration, nor a labelled
+// function.
+func loopBody(body ast.Statement) {
+	switch st := body.(type) {
+	case *ast.FunctionDeclaration:
+		syntaxError(st.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+	case *ast.ClassDeclaration:
+		syntaxError(st.Class.Class, "Unexpected token 'class'")
+	case *ast.LexicalDeclaration:
+		syntaxError(st.Idx, "Lexical declaration cannot appear in a single-statement context")
+	}
+	for {
+		l, ok := body.(*ast.LabelledStatement)
+		if !ok {
+			return
+		}
+		if f, ok := l.Statement.(*ast.FunctionDeclaration); ok {
+			syntaxError(f.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+		}
+		body = l.Statement
+	}
 }
 
 // bindingEnd is where a let's or const's TDZ ends: after its
@@ -758,16 +884,30 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		if id, ok := e.Callee.(*ast.Identifier); ok && id.Name == "eval" {
 			a.directEval(s, id)
 		}
-		a.expr(s, e.Callee)
+		if _, ok := e.Callee.(*ast.SuperExpression); ok {
+			switch {
+			case s.fn.class == 2:
+			case s.fn.arrow && thisFunc(s).class == 2:
+				unsupported("super() in an arrow function")
+			default:
+				syntaxError(e.Callee.Idx0(), "'super' keyword unexpected here")
+			}
+		} else {
+			a.expr(s, e.Callee)
+		}
 		a.exprs(s, e.ArgumentList)
 	case *ast.NewExpression:
 		a.expr(s, e.Callee)
 		a.exprs(s, e.ArgumentList)
 	case *ast.DotExpression:
-		a.expr(s, e.Left)
+		a.superBase(s, e.Left)
 	case *ast.BracketExpression:
-		a.expr(s, e.Left)
+		a.superBase(s, e.Left)
 		a.expr(s, e.Member)
+	case *ast.ClassLiteral:
+		a.class(s, e)
+	case *ast.SuperExpression:
+		unsupported("super here")
 	case *ast.ObjectLiteral:
 		for _, p := range e.Value {
 			switch p := p.(type) {

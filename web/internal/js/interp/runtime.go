@@ -130,6 +130,8 @@ type frame struct {
 
 const (
 	frConstruct uint8 = 1 << iota // a [[Construct]]: a non-object result is this
+	frDerived                     // a derived class's constructor: this is new.target until super() binds it
+	frThisBound                   // (frDerived) super() has run
 )
 
 // maxFrames is how deep calls go before a RangeError.
@@ -155,8 +157,12 @@ type Runtime struct {
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
 	errorProtos map[string]*object.Object
 
-	thrower                                   *Function               // %ThrowTypeError%
-	evalFn                                    *Function               // %eval%
+	thrower                                   *Function // %ThrowTypeError%
+	evalFn                                    *Function // %eval%
+	sym                                       wellKnown
+	iterResultShape                           *object.Shape
+	arrayIterProto                            *object.Object
+	arrayIterNext, arrayValues                *Function
 	joining                                   map[*object.Object]bool // arrays being joined (a cycle joins as "")
 	fnShape, ctorShape, protoShape, argsShape *object.Shape
 	objRoot                                   *object.Shape
@@ -321,12 +327,16 @@ func (rt *Runtime) Construct(f value.Value, args []value.Value, newTarget *objec
 func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
 	switch {
 	case fn.code != nil:
-		this, th := rt.ordinaryCreateFromConstructor(newTarget, rt.ObjectProto)
-		if th != nil {
-			return value.Undefined, th
+		this := newTarget.Value()
+		if fn.code.Class != 2 {
+			o, th := rt.ordinaryCreateFromConstructor(newTarget, rt.ObjectProto)
+			if th != nil {
+				return value.Undefined, th
+			}
+			this = o.Value()
 		}
 		entry := len(rt.frames)
-		if th := rt.enter(fn, this.Value(), args, rt.stackTop(), -1, frConstruct); th != nil {
+		if th := rt.enter(fn, this, args, rt.stackTop(), -1, frConstruct); th != nil {
 			return value.Undefined, th
 		}
 		return rt.run(entry)
@@ -387,6 +397,14 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 		return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
 	}
 	f := fn.code
+	if f.Class != 0 {
+		if flags&frConstruct == 0 {
+			return rt.typeError("Class constructor %s cannot be invoked without 'new'", f.Name)
+		}
+		if f.Class == 2 {
+			flags |= frDerived
+		}
+	}
 	need := base + f.NRegs
 	var nargs int32
 	if f.UsesArgs {
@@ -420,6 +438,9 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 		}
 		if f.CapThis >= 0 {
 			ctx.vals[f.CapThis] = this
+			if flags&frDerived != 0 {
+				ctx.vals[f.CapThis] = value.Hole // (till super())
+			}
 		}
 	}
 	i := len(rt.frames)

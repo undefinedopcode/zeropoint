@@ -297,7 +297,7 @@ func (c *fc) ctxDepth(to *scope) int {
 }
 
 func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
-	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Source: src}
+	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Source: src}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
 		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
 	f.UsesArgs = fi.usesArgs
@@ -404,7 +404,7 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 		n.emitOp(OpRet, n.operand(exprBody))
 	} else {
 		n.body(body)
-		n.emitOp(OpRet, n.konst(value.Undefined))
+		n.ret(n.konst(value.Undefined))
 	}
 	n.finish()
 	return f
@@ -870,7 +870,11 @@ func (c *fc) this(dst int32) int32 {
 		dst = int32(c.temp())
 	}
 	if !c.fi.arrow {
-		c.emitOp(OpThis, dst)
+		if c.fi.class == 2 {
+			c.emitOp(OpThisD, dst)
+		} else {
+			c.emitOp(OpThis, dst)
+		}
 		return dst
 	}
 	tf := thisFunc(c.s)
@@ -878,6 +882,9 @@ func (c *fc) this(dst int32) int32 {
 		panic("compiler: an arrow's this not captured")
 	}
 	c.emitOp(OpGetCtx, dst, int32(tf.this.slot), int32(c.depthOf(c.s, tf.this)))
+	if tf.class == 2 {
+		c.emitOp(OpCheck, dst, c.name("this")) // (before super())
+	}
 	return dst
 }
 
@@ -1168,10 +1175,25 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.call(e.Callee, e.ArgumentList, dst, false)
 	case *ast.NewExpression:
 		c.call(e.Callee, e.ArgumentList, dst, true)
+	case *ast.ClassLiteral:
+		c.classLit(e, need(), nameHint)
+	case *ast.SuperExpression:
+		unsupported("super here")
 	case *ast.DotExpression:
+		if _, ok := e.Left.(*ast.SuperExpression); ok {
+			c.emitOp(OpSuperGet, need(), c.name(e.Identifier.Name.String()))
+			return
+		}
 		o := c.operand(e.Left)
 		c.emitOp(OpGetP, need(), o, c.name(e.Identifier.Name.String()), c.ic())
 	case *ast.BracketExpression:
+		if _, ok := e.Left.(*ast.SuperExpression); ok {
+			if c.fi.class == 2 {
+				c.this(-1) // (this checked before the key's evaluated)
+			}
+			c.emitOp(OpSuperGetE, need(), c.operand(e.Member))
+			return
+		}
 		if k, ok := e.Member.(*ast.StringLiteral); ok {
 			if _, isIdx := c.tab.ArrayIndex(c.tab.Intern(uniString(k.Value))); !isIdx {
 				o := c.operand(e.Left)
@@ -1415,6 +1437,80 @@ func (c *fc) plainKey(p ast.Property) (atom.Atom, bool) {
 	return k, true
 }
 
+// classLit is a class into dst:
+//
+//	F, P = class (constructor, its parent, its name)
+//	m = closure; P.key = m (non-enumerable, its home object P) ... (static ones on F)
+//	[a named class's own binding = F]
+func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
+	save := c.top
+	defer func() { c.top = save }()
+	if cl.Name != nil {
+		nameHint = cl.Name.Name.String()
+	}
+	cs := c.a.scopes[cl]
+	if cs != nil {
+		c.enterScope(cs)
+	}
+	F := int32(c.temp())
+	P := int32(c.temp())
+	h, hasH := c.konst(value.Undefined), int32(0)
+	if cl.SuperClass != nil {
+		h, hasH = c.operand(cl.SuperClass), 1
+	}
+	ctor := int32(-1)
+	for _, el := range cl.Body {
+		if m := el.(*ast.MethodDefinition); IsClassCtor(m) {
+			if ctor >= 0 {
+				syntaxError(m.Idx, "A class may only have one constructor")
+			}
+			ctor = c.inner(m.Body, nameHint)
+		}
+	}
+	c.emitOp(OpClass, F, ctor, h, hasH, c.konst(atom.New(nameHint).Value()))
+	for _, el := range cl.Body {
+		m := el.(*ast.MethodDefinition)
+		if IsClassCtor(m) {
+			continue
+		}
+		home := P
+		if m.Static {
+			home = F
+		}
+		kind := int32(0)
+		prefix := ""
+		switch m.Kind {
+		case ast.PropertyKindGet:
+			kind, prefix = 1, "get "
+		case ast.PropertyKindSet:
+			kind, prefix = 2, "set "
+		}
+		mark := c.top
+		if !m.Computed {
+			name := c.keyName(m.Key)
+			if m.Static && name == "prototype" {
+				syntaxError(m.Idx, "Classes may not have a static property named 'prototype'")
+			}
+			v := int32(c.temp())
+			c.emitOp(OpClosure, v, c.inner(m.Body, prefix+name))
+			c.emitOp(OpMethod, v, home, c.name(name), kind)
+		} else {
+			k := int32(c.temp())
+			c.expr(m.Key, k)
+			c.emitOp(OpToKey, k, k)
+			v := int32(c.temp())
+			c.emitOp(OpClosure, v, c.inner(m.Body, ""))
+			c.emitOp(OpMethodE, v, home, k, kind|4) // (4: named by its key)
+		}
+		c.top = mark
+	}
+	if cs != nil {
+		c.store(cl.Name.Name.String(), F, true)
+		c.leaveScope(cs)
+	}
+	c.emitOp(OpMov, dst, F)
+}
+
 // keyName is a property key in a literal or class, as a string.
 func (c *fc) keyName(e ast.Expression) string {
 	switch k := e.(type) {
@@ -1436,9 +1532,31 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	fr := int32(c.temp())
 	this := int32(c.temp())
 	switch m := callee.(type) {
+	case *ast.SuperExpression:
+		// super(args): this made by the parent class's constructor
+		base := this + 1
+		for _, x := range args {
+			if _, ok := x.(*ast.SpreadElement); ok {
+				unsupported("spread arguments")
+			}
+			c.expr(x, int32(c.temp()))
+		}
+		if dst < 0 {
+			dst = fr
+		}
+		c.emitOp(OpSuperCall, dst, base, int32(len(args)))
+		if tf := c.fi; tf.this != nil {
+			c.emitOp(OpSetCtx, dst, int32(tf.this.slot), int32(c.depthOf(c.s, tf.this)))
+		}
+		return
 	case *ast.DotExpression:
 		if isNew {
 			c.expr(callee, fr)
+			break
+		}
+		if _, ok := m.Left.(*ast.SuperExpression); ok {
+			c.this(this)
+			c.emitOp(OpSuperGet, fr, c.name(m.Identifier.Name.String()))
 			break
 		}
 		c.expr(m.Left, this)
@@ -1446,6 +1564,13 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	case *ast.BracketExpression:
 		if isNew {
 			c.expr(callee, fr)
+			break
+		}
+		if _, ok := m.Left.(*ast.SuperExpression); ok {
+			c.this(this)
+			k := c.operand(m.Member)
+			c.emitOp(OpSuperGetE, fr, k)
+			c.top = int(this) + 1
 			break
 		}
 		c.expr(m.Left, this)
@@ -1714,6 +1839,12 @@ func (c *fc) stmt(st ast.Statement) {
 	case nil, *ast.EmptyStatement:
 	case *ast.DebuggerStatement:
 		c.emitOp(OpDebugger, 0)
+	case *ast.ClassDeclaration:
+		name := st.Class.Name.Name.String()
+		t := int32(c.temp())
+		c.classLit(st.Class, t, name)
+		c.store(name, t, true)
+		c.top--
 	case *ast.FunctionDeclaration:
 		// (made when its scope starts; in sloppy code a block's is
 		// also its function's var from here)
@@ -1755,7 +1886,7 @@ func (c *fc) stmt(st ast.Statement) {
 	case *ast.LabelledStatement:
 		c.labels = append(labels, st.Label.Name.String())
 		switch st.Statement.(type) {
-		case *ast.ForStatement, *ast.ForInStatement, *ast.WhileStatement, *ast.DoWhileStatement, *ast.BlockStatement, *ast.LabelledStatement:
+		case *ast.ForStatement, *ast.ForInStatement, *ast.ForOfStatement, *ast.WhileStatement, *ast.DoWhileStatement, *ast.BlockStatement, *ast.LabelledStatement:
 			c.stmt(st.Statement)
 		default:
 			t := c.pushTarget(c.labels, false)
@@ -1790,6 +1921,8 @@ func (c *fc) stmt(st ast.Statement) {
 		}
 	case *ast.ForStatement:
 		c.forStmt(st, labels)
+	case *ast.ForOfStatement:
+		c.forOf(st, labels)
 	case *ast.ForInStatement:
 		c.forIn(st, labels)
 	case *ast.WhileStatement:
@@ -1949,7 +2082,7 @@ func (c *fc) jumpOut(t *jumpTarget, cont bool, v int32) {
 		return
 	}
 	if t == nil {
-		c.emitOp(OpRet, v)
+		c.ret(v)
 		return
 	}
 	if cont {
@@ -1959,6 +2092,19 @@ func (c *fc) jumpOut(t *jumpTarget, cont bool, v int32) {
 		c.popTo(t.depth)
 		t.breaks = append(t.breaks, c.emitOp(OpJmp, 0))
 	}
+}
+
+// ret returns v: a derived class's constructor checks it first (and
+// its this).
+func (c *fc) ret(v int32) {
+	if c.fi.class != 2 {
+		c.emitOp(OpRet, v)
+		return
+	}
+	t := int32(c.temp())
+	c.emitOp(OpDerivedRet, t, v)
+	c.emitOp(OpRet, t)
+	c.top--
 }
 
 func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
@@ -2030,7 +2176,7 @@ func (c *fc) forIn(st *ast.ForInStatement, labels []string) {
 		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
 	}
 	it := int32(c.temp())
-	c.emitOp(OpForIn, it, c.operand(st.Source))
+	c.emitOp(OpForIn, it, c.headSource(st.Source))
 	k := int32(c.temp())
 	top := c.here()
 	exit := c.emitOp(OpForInNext, k, it, 0)
@@ -2060,6 +2206,95 @@ func (c *fc) forIn(st *ast.ForInStatement, labels []string) {
 	c.emitOp(OpLoop, top)
 	c.f.Code[exit+2] = uint32(c.here())
 	c.patchBreaks(t)
+}
+
+// forOf is
+//
+//	it, next = source's iterator
+//	top: v = it's next value, or goto done
+//	     [a let's scope] x = v; body          (a throw: close it quietly, rethrow)
+//	     [its end]; goto top
+//	exits: a continue of this loop goes to top; any other (break,
+//	return, a jump further out) closes it first
+//	done:
+func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
+	if c.completion >= 0 {
+		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	}
+	it := int32(c.temp())
+	c.temp() // (it+1: its next method)
+	c.emitOp(OpGetIter, it, c.headSource(st.Source))
+	v := int32(c.temp())
+	depth := c.depth
+	// (the loop's target is outside the finally, so even its own
+	// continues come through it)
+	t := c.pushTarget(labels, true)
+	fin := &finInfo{kind: int32(c.temp()), val: int32(c.temp()), depth: depth}
+	c.fins = append(c.fins, fin)
+	top := c.here()
+	exit := c.emitOp(OpIterNext, v, it, 0)
+	start := c.here()
+	hs := c.a.scopes[st]
+	if hs != nil {
+		c.enterScope(hs)
+	}
+	switch in := st.Into.(type) {
+	case *ast.ForIntoVar:
+		c.store(identName(in.Binding.Target), v, false)
+	case *ast.ForDeclaration:
+		c.store(identName(in.Target), v, true)
+	case *ast.ForIntoExpression:
+		c.assignTo(in.Expression, v)
+	}
+	c.stmt(st.Body)
+	if hs != nil {
+		c.leaveScope(hs)
+	}
+	end := c.here()
+	c.emitOp(OpLoop, top)
+	c.fins = c.fins[:len(c.fins)-1]
+	c.popTarget(t, -1)
+
+	c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: end, Target: c.here(), Reg: fin.val, Depth: int32(depth)})
+	c.emitOp(OpIterClose, it, 1)
+	c.emitOp(OpThrow, fin.val)
+	for _, j := range fin.entries {
+		c.patch(j)
+	}
+	for i, x := range fin.exits {
+		if x.target == t && x.cont {
+			j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(int32(2+i))))
+			c.emitOp(OpLoop, top)
+			c.patch(j)
+		}
+	}
+	if len(fin.exits) > 0 {
+		c.emitOp(OpIterClose, it, 0)
+	}
+	for i, x := range fin.exits {
+		if x.target == t && x.cont {
+			continue
+		}
+		j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(int32(2+i))))
+		c.jumpOut(x.target, x.cont, fin.val)
+		c.patch(j)
+	}
+	c.f.Code[exit+2] = uint32(c.here())
+	c.patchBreaks(t)
+}
+
+// headSource is a for-in or for-of loop's source, evaluated (for a let
+// or const loop) in a scope where its names are in their TDZ.
+func (c *fc) headSource(src ast.Expression) int32 {
+	ts := c.a.scopes[src]
+	if ts == nil {
+		return c.operand(src)
+	}
+	t := int32(c.temp())
+	c.enterScope(ts)
+	c.expr(src, t)
+	c.leaveScope(ts)
+	return t
 }
 
 // assignTo stores v in an assignment target expression.

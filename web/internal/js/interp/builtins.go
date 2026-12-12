@@ -72,14 +72,18 @@ func (rt *Runtime) setup() {
 	})
 	rt.thrower.PreventExtensions()
 
+	rt.setupSymbols()
 	rt.setupObject()
 	rt.setupFunction()
 	rt.setupArray()
 	rt.setupString()
+	rt.setupSymbol()
+	rt.setupIterators()
 	rt.setupNumber()
 	rt.setupBoolean()
 	rt.setupErrors()
 	rt.setupMath()
+	rt.setupJSON()
 	rt.setupGlobals()
 }
 
@@ -155,7 +159,7 @@ func (rt *Runtime) setupObject() {
 		return value.Bool(ok && p.Flags&object.Enumerable != 0), nil
 	})
 	rt.method(op, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		return atom.New("[object " + rt.classOf(this) + "]").Value(), nil
+		return rt.objectToString(this)
 	})
 	rt.method(op, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		m, th := rt.Get(this, rt.atoms.toString)
@@ -353,7 +357,23 @@ func testIntegrity(o *object.Object, frozen bool) bool {
 	return true
 }
 
-// classOf is the tag Object.prototype.toString shows for v.
+// objectToString is Object.prototype.toString: [object Tag], Tag from
+// Symbol.toStringTag if it's a string, else from what v is.
+func (rt *Runtime) objectToString(v value.Value) (value.Value, *Throw) {
+	tag := rt.classOf(v)
+	if !v.IsNullish() {
+		t, th := rt.Get(v, rt.sym.toStringTag.Atom())
+		if th != nil {
+			return value.Undefined, th
+		}
+		if s := atom.StringOf(t); s != nil {
+			return atom.Concat(atom.Concat(atom.New("[object "), s), atom.New("]")).Value(), nil
+		}
+	}
+	return atom.New("[object " + tag + "]").Value(), nil
+}
+
+// classOf is the builtin tag Object.prototype.toString shows for v.
 func (rt *Runtime) classOf(v value.Value) string {
 	switch v.Kind() {
 	case value.KindUndefined:

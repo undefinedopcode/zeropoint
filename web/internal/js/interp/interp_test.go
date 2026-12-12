@@ -215,3 +215,129 @@ func TestTDZClosures(t *testing.T) {
 		}
 	}
 }
+
+func TestForOf(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var s = 0; for (const x of [1, 2, 3]) s += x; s`, "6"},
+		{`var r = []; for (let c of "a\u{1F600}b") r.push(c.length); r.join()`, "1,2,1"},
+		{`var r = []; for (var k of [[1], [2]].map(a => a[0])) r.push(k); r.join()`, "1,2"},
+		{`var fs = []; for (let x of [1, 2]) fs.push(() => x); fs[0]() + fs[1]()`, "3"},
+		{`var log = []; var it = {[Symbol.iterator]() { var i = 0; return {next() { return {value: i++, done: i > 3} }, return() { log.push("ret"); return {} }} }};
+		  for (const x of it) { log.push(x); if (x == 1) break } log.join()`, "0,1,ret"},
+		{`var log = []; var it = {[Symbol.iterator]() { var i = 0; return {next() { return {value: i++, done: i > 3} }, return() { log.push("ret"); return {} }} }};
+		  for (const x of it) { log.push(x) } log.join()`, "0,1,2"},
+		{`var log = []; var it = {[Symbol.iterator]() { return {next() { return {value: 1, done: false} }, return() { log.push("ret"); throw new Error("r") }} }};
+		  try { for (const x of it) throw new TypeError("t") } catch (e) { log.push(e.name) } log.join()`, "ret,TypeError"},
+		{`var log = []; var it = {[Symbol.iterator]() { var i = 0; return {next() { return {value: i++, done: i > 3} }, return() { log.push("ret"); return {} }} }};
+		  function f() { for (const x of it) { if (x == 1) return x } } f() + "," + log.join()`, "1,ret"},
+		{`var log = []; var it = {[Symbol.iterator]() { var i = 0; return {next() { return {value: i++, done: i > 4} }, return() { log.push("ret"); return {} }} }};
+		  for (const x of it) { if (x % 2) continue; log.push(x) } log.join()`, "0,2"},
+		{`var log = []; outer: for (const a of [1, 2]) { for (const b of [1, 2]) { if (b == 2) continue outer; log.push(a + "" + b) } } log.join()`, "11,21"},
+		{`try { for (const x of 5) {} } catch (e) { e.name }`, "TypeError"},
+		{`function f() { var s = 0; for (const x of arguments) s += x; return s } f(1, 2, 3)`, "6"},
+		{`var a = [1, 2, 3]; var r = []; for (const x of a) { r.push(x); if (x == 1) a.push(4) } r.join()`, "1,2,3,4"},
+		{`var r = []; for (const e of ["a", "b"].entries()) r.push(e[0] + e[1]); r.join()`, "0a,1b"},
+		{`var r = []; for (const k of ["a", "b"].keys()) r.push(k); r.join()`, "0,1"},
+		{`Array.from === undefined && typeof Symbol.iterator`, "symbol"},
+		{`Symbol("x").toString() + Symbol.for("k").description + (Symbol.for("k") === Symbol.for("k"))`, "Symbol(x)ktrue"},
+		{`Object.prototype.toString.call([][Symbol.iterator]())`, "[object Array Iterator]"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestClasses(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`class A { constructor(x) { this.x = x } get() { return this.x } } new A(3).get()`, "3"},
+		{`class A {} typeof A + (new A instanceof A) + A.name`, "functiontrueA"},
+		{`class A {} try { A() } catch (e) { e.name }`, "TypeError"},
+		{`class A { constructor() {} } try { A() } catch (e) { e.name }`, "TypeError"},
+		{`class A { m() {} } Object.keys(A.prototype).length + "," + A.prototype.propertyIsEnumerable("m")`, "0,false"},
+		{`class A { constructor(a, b) { this.s = a + b } } class B extends A {} var b = new B(1, 2); b.s + "," + (b instanceof A) + (b instanceof B)`, "3,truetrue"},
+		{`class A { constructor(x) { this.x = x } m() { return "A" + this.x } }
+		  class B extends A { constructor(x) { super(x * 2); this.y = 1 } m() { return "B" + super.m() } }
+		  new B(2).m()`, "BA4"},
+		{`class A {} class B extends A { constructor() { this.x = 1; super() } } try { new B } catch (e) { e.name }`, "ReferenceError"},
+		{`class A {} class B extends A { constructor() { } } try { new B } catch (e) { e.name }`, "ReferenceError"},
+		{`class A {} class B extends A { constructor() { super(); super() } } try { new B } catch (e) { e.name }`, "ReferenceError"},
+		{`class A {} class B extends A { constructor() { return {z: 1} } } new B().z`, "1"},
+		{`class A { static f() { return "s" + this.name } } class B extends A { static g() { return super.f() } } B.g() + B.f()`, "sBsB"},
+		{`class A { get v() { return 7 } set v(x) { this._v = x } } var a = new A; a.v = 3; a.v + a._v`, "10"},
+		{`var k = "dyn"; class A { [k + 1]() { return 5 } } new A().dyn1()`, "5"},
+		{`var C = class Named { who() { return Named.name } }; new C().who() + C.name`, "NamedNamed"},
+		{`var C = class {}; C.name`, "C"},
+		{`class A { constructor() { this.f = () => this } } var a = new A; a.f() === a`, "true"},
+		{`class A {} class B extends A { constructor() { super(); this.f = () => this } } var b = new B; b.f() === b`, "true"},
+		{`class B extends null {} Object.getPrototypeOf(B.prototype)`, "null"},
+		{`try { class B extends 5 {} } catch (e) { e.name }`, "TypeError"},
+		{`class A { m() { return typeof this } } A.prototype.m.call(undefined)`, "undefined"},
+		{`class A {} Object.getOwnPropertyDescriptor(A, "prototype").writable`, "false"},
+		{`class A { constructor() { this.t = new.target === A } } 1`, "throw: unsupported: new.target"},
+		{`class A {}; class B extends A {}; Object.getPrototypeOf(B) === A && Object.getPrototypeOf(B.prototype) === A.prototype`, "true"},
+		{`function F() { this.a = 1 } F.prototype.g = function () { return this.a + 1 }; class B extends F { h() { return super.g() } } new B().h()`, "2"},
+		{`class A { constructor() { this.n = new.target } } 1`, "throw: unsupported: new.target"},
+		{`{ let x = class A {}; typeof A }`, "undefined"},
+		{`try { X; class X {} } catch (e) { e.name }`, "ReferenceError"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestJSON(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`JSON.stringify({a: 1, b: [true, null, "x"], c: {d: 1.5}})`, `{"a":1,"b":[true,null,"x"],"c":{"d":1.5}}`},
+		{`JSON.stringify({u: undefined, f() {}, s: Symbol()}) + JSON.stringify([undefined, function () {}])`, `{}[null,null]`},
+		{`JSON.stringify("a\"b\\\n\u0001é ")`, `"a\"b\\\n\u0001é` + " " + `"`},
+		{`JSON.stringify("\ud800x😀")`, `"\ud800x😀"`},
+		{`JSON.stringify([NaN, Infinity, -0, 1e21, 0.1])`, `[null,null,0,1e+21,0.1]`},
+		{`JSON.stringify(undefined) === undefined && JSON.stringify(() => 1) === undefined`, "true"},
+		{`JSON.stringify({a: [1, {b: 2}]}, null, 2)`, "{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ]\n}"},
+		{`JSON.stringify({a: 1, b: 2, c: 3}, ["c", "a"])`, `{"c":3,"a":1}`},
+		{`JSON.stringify({a: 1, b: "x"}, (k, v) => typeof v === "number" ? v * 10 : v)`, `{"a":10,"b":"x"}`},
+		{`JSON.stringify({toJSON(k) { return "k=" + k }})`, `"k="`},
+		{`JSON.stringify({d: {toJSON(k) { return k }}})`, `{"d":"d"}`},
+		{`var o = {}; o.o = o; try { JSON.stringify(o) } catch (e) { e.name }`, "TypeError"},
+		{`JSON.stringify([new Number(3), new String("s"), new Boolean(false)])`, `[3,"s",false]`},
+		{`JSON.stringify({a: []}, null, "--") + JSON.stringify({}, null, 2)`, "{\n--\"a\": []\n}{}"},
+		{`JSON.stringify({1: "a", b: "c", 0: "z"})`, `{"0":"z","1":"a","b":"c"}`},
+		{`var o = JSON.parse('{"a": [1, 2.5, -3e2, "x\\u0041\\n", true, false, null], "b": {}}'); o.a.join("|") + typeof o.b`, "1|2.5|-300|xA\n|true|false|object"},
+		{`1 / JSON.parse("-0")`, "-Infinity"},
+		{`JSON.parse('"é\\ud83d\\ude00"')`, "é😀"},
+		{`JSON.parse('{"a":1,"a":2}').a`, "2"},
+		{`JSON.parse(' [1 , 2 ] ').length`, "2"},
+		{`JSON.parse('{"a": {"b": [1, 2]}}', (k, v) => Array.isArray(v) ? v.length : v).a.b`, "2"},
+		{`JSON.parse('{"a": 1, "b": 2}', (k, v) => k === "a" ? undefined : v).hasOwnProperty("a")`, "false"},
+		{`var r = []; for (const s of ['{', '[1,]', '01', '"\t"', 'tru', '{"a" 1}', '1 2', '', '"\\x"', '-', '1.', '.5']) { try { JSON.parse(s); r.push("ok:" + s) } catch (e) { if (e.name !== "SyntaxError") r.push(e.name) } } r.join()`, ""},
+		{`JSON.parse("12345678901234567890")`, "12345678901234567000"},
+		{`JSON.parse("1e400")`, "Infinity"},
+		{`Object.prototype.toString.call(JSON)`, "[object JSON]"},
+		{`var t = JSON.stringify({rows: [{id: 1, name: "r", tags: ["a"], nested: {ok: true, v: [1, 2]}}]}); JSON.stringify(JSON.parse(t)) === t`, "true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestClassEdges(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`try { for (let x of x) {} } catch (e) { e.name }`, "ReferenceError"},
+		{`try { for (const x in x) {} } catch (e) { e.name }`, "ReferenceError"},
+		{`var x = [1]; var r = 0; for (let y of x) r += y; r`, "1"},
+		{`class A {} class B extends A { constructor() { var f = () => this; try { f() } catch (e) { this.e = e.name } } } try { new B } catch (e) { e.name }`, "ReferenceError"},
+		{`class B extends Object { constructor() { try { return 1 } catch (e) { } } } try { new B; "none" } catch (e) { e.name }`, "TypeError"},
+		{`var n = 0; class A { constructor() { n++ } } class B extends A { constructor() { super(); try { super() } catch (e) { this.e = e.name } } } var b = new B; n + b.e`, "2ReferenceError"},
+		{`var s = Symbol("q"); class A { [s]() {} get ["g"]() {} } A.prototype[s].name + "," + Object.getOwnPropertyDescriptor(A.prototype, "g").get.name`, "[q],get g"},
+		{`try { class A { static ["prototype"]() {} } } catch (e) { e.name }`, "TypeError"},
+		{`class S extends Symbol {} try { new S } catch (e) { e.name }`, "TypeError"},
+		{`try { eval("class let {}") } catch (e) { e.name }`, "SyntaxError"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

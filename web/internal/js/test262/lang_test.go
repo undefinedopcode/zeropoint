@@ -16,24 +16,36 @@ const root = "../../sobek/testdata/test262"
 // TestES5Language runs the ES5-era tests of test/language (those with
 // an es5id) on the fork and the new engine, and compares them by
 // directory. Set ZP_TEST262=1 to run it; ZP_TEST262_OUT=dir writes the
-// comparison and the new engine's failures there.
+// comparison and the new engine's failures there. ZP_TEST262_DIRS=a,b
+// runs every test in those directories (relative to the test262 root)
+// instead, ES5-era or not.
 func TestES5Language(t *testing.T) {
 	if os.Getenv("ZP_TEST262") == "" {
 		t.Skip("set ZP_TEST262=1 to run")
 	}
 	r := &Runner{Root: root, Timeout: 10 * time.Second}
-	all, err := r.Tests("test/language")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var tests []string
-	for _, p := range all {
-		b, err := os.ReadFile(filepath.Join(root, p))
+	if dirs := os.Getenv("ZP_TEST262_DIRS"); dirs != "" {
+		for _, d := range strings.Split(dirs, ",") {
+			ts, err := r.Tests(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tests = append(tests, ts...)
+		}
+	} else {
+		all, err := r.Tests("test/language")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m, err := ReadMeta(string(b)); err == nil && m.ES5ID != "" {
-			tests = append(tests, p)
+		for _, p := range all {
+			b, err := os.ReadFile(filepath.Join(root, p))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, err := ReadMeta(string(b)); err == nil && m.ES5ID != "" {
+				tests = append(tests, p)
+			}
 		}
 	}
 	if f := os.Getenv("ZP_TEST262_FILTER"); f != "" {

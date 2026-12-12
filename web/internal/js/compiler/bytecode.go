@@ -128,6 +128,17 @@ const (
 	OpWithBase   // A = undefined if it's a function's eval var object (a call's this)
 	OpEval       // a direct eval, if B (the callee) is eval: A = it of args C..C+D, this E, site F, then go to G
 	OpDeclareDyn // a sloppy eval's var B (D: a function, A) in the var object in slot E of the context C up
+	OpGetIter    // A = B's iterator, A+1 its next method
+	OpIterNext   // A = the next value of the iterator in B (next in B+1); goto C when done
+	OpIterClose  // close the iterator in A (B = 1: a throw's, its errors ignored)
+	OpClass      // A = a class (its constructor Inner[B], -1 for none; D=1: it extends C; named E), A+1 its prototype
+	OpMethod     // B.name C = method A (D: 0 a method, 1 a getter, 2 a setter), its home object B
+	OpMethodE    // B[C] = method A (D as for OpMethod)
+	OpSuperCall  // A = this = super(regs B..B+C)
+	OpThisD      // A = this in a derived class's constructor (ReferenceError before super())
+	OpSuperGet   // A = super.name B
+	OpSuperGetE  // A = super[B]
+	OpDerivedRet // A = what a derived class's constructor returning B gives (its this for undefined); an error is thrown at the new
 	opCount
 )
 
@@ -154,7 +165,8 @@ var opLen = [opCount]uint8{
 	OpDefine: 3, OpDefineE: 3, OpAccessor: 4, OpAccessorE: 4,
 	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
-	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5,
+	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
+	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -172,7 +184,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "derivedret",
 }
 
 func (op Op) String() string {
@@ -205,11 +217,12 @@ type Func struct {
 	ArgMap    []int32    // a sloppy function's: each parameter's context slot, for a mapped arguments object (-1: a repeated name's earlier one)
 
 	Strict      bool
-	Arrow       bool // an arrow function: this, arguments and new.target are its enclosing function's
-	Method      bool // a method, getter or setter: not a constructor
-	UsesArgs    bool // its frames keep their arguments (for an arguments object)
-	Script      bool // a script's top level
-	SourceStart int  // its source's offsets, for Function.prototype.toString
+	Arrow       bool  // an arrow function: this, arguments and new.target are its enclosing function's
+	Method      bool  // a method, getter or setter: not a constructor
+	Class       uint8 // a class's constructor (not callable): 1 a base class's, 2 a derived class's
+	UsesArgs    bool  // its frames keep their arguments (for an arguments object)
+	Script      bool  // a script's top level
+	SourceStart int   // its source's offsets, for Function.prototype.toString
 	SourceEnd   int
 	Source      *string
 }
