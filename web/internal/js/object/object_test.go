@@ -610,3 +610,33 @@ func TestArrays(t *testing.T) {
 		t.Error("NewArrayOf")
 	}
 }
+
+func TestInitWithShape(t *testing.T) {
+	e := newEnv()
+	proto := New(e.r, nil)
+	s := e.r.RootShape(proto)
+	var keys []atom.Atom
+	var vals []value.Value
+	for i, k := range []string{"a", "b", "c", "d", "e", "f"} {
+		a := e.tab.InternString(k)
+		keys = append(keys, a)
+		s = s.WithProperty(a, Default)
+		vals = append(vals, value.Int(int32(i)))
+	}
+	var o Object
+	o.InitWithShape(s, vals)
+	vals[5] = value.Int(99) // (o has its own copy)
+	for i, k := range keys {
+		if v, ok := o.Get(k); !ok || v.AsInt() != int32(i) {
+			t.Errorf("%d: %v", i, v)
+		}
+	}
+	// Made by assignment, the same layout gives the same shape.
+	p := New(e.r, proto)
+	for i, k := range keys {
+		p.Set(k, value.Int(int32(i)))
+	}
+	if p.Shape() != o.Shape() || o.Proto() != proto {
+		t.Error("shapes differ")
+	}
+}

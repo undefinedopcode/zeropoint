@@ -1,0 +1,646 @@
+package interp
+
+import (
+	"sync/atomic"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// run runs the top frame till the frame at entry returns or throws.
+//
+// The loop keeps the top frame's state in locals. Anything that can run
+// JS (a getter, valueOf, a call) can grow the stack or the frames, so
+// after one the loop stores the result through rt.stack and reloads
+// ("store"), never through regs or fr.
+func (rt *Runtime) run(entry int) (value.Value, *Throw) {
+	var (
+		th  *Throw
+		res value.Value
+		dst int32
+	)
+outer:
+	for {
+		fr := &rt.frames[len(rt.frames)-1]
+		f := fr.f
+		code := f.Code
+		consts := f.Consts
+		base := int(fr.base)
+		regs := rt.stack[base : base+f.NRegs : base+f.NRegs]
+		ctx := fr.ctx
+		pc := int(fr.pc)
+		ld := func(x uint32) value.Value {
+			if i := int32(x); i >= 0 {
+				return regs[i]
+			}
+			return consts[-1-int32(x)]
+		}
+		for {
+			w := code[pc]
+			a := int32(w) >> 8
+			switch compiler.Op(w) {
+			case compiler.OpMov:
+				regs[a] = ld(code[pc+1])
+				pc += 2
+			case compiler.OpAdd:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Add(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.Add(x, y)
+				dst = a
+				goto store
+			case compiler.OpSub:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Sub(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpSub, x, y)
+				dst = a
+				goto store
+			case compiler.OpMul:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Mul(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpMul, x, y)
+				dst = a
+				goto store
+			case compiler.OpDiv:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Div(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpDiv, x, y)
+				dst = a
+				goto store
+			case compiler.OpMod:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Mod(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpMod, x, y)
+				dst = a
+				goto store
+			case compiler.OpExp:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Exp(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpExp, x, y)
+				dst = a
+				goto store
+			case compiler.OpBitAnd:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.And(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpBitAnd, x, y)
+				dst = a
+				goto store
+			case compiler.OpBitOr:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Or(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpBitOr, x, y)
+				dst = a
+				goto store
+			case compiler.OpBitXor:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Xor(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpBitXor, x, y)
+				dst = a
+				goto store
+			case compiler.OpShl:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Shl(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpShl, x, y)
+				dst = a
+				goto store
+			case compiler.OpSar:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Shr(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpSar, x, y)
+				dst = a
+				goto store
+			case compiler.OpShr:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.UShr(x, y)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.arithSlow(compiler.OpShr, x, y)
+				dst = a
+				goto store
+			case compiler.OpLt, compiler.OpLe, compiler.OpGt, compiler.OpGe:
+				op := compiler.Op(w)
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if x.IsNumber() && y.IsNumber() {
+					regs[a] = value.Bool(numCompare(op, x, y))
+					continue
+				}
+				fr.pc = int32(pc)
+				var r bool
+				r, th = rt.compare(op, x, y)
+				res, dst = value.Bool(r), a
+				goto store
+			case compiler.OpSeq:
+				regs[a] = value.Bool(atom.StrictEquals(ld(code[pc+1]), ld(code[pc+2])))
+				pc += 3
+			case compiler.OpSne:
+				regs[a] = value.Bool(!atom.StrictEquals(ld(code[pc+1]), ld(code[pc+2])))
+				pc += 3
+			case compiler.OpEq, compiler.OpNe:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				ne := compiler.Op(w) == compiler.OpNe
+				pc += 3
+				fr.pc = int32(pc)
+				var r bool
+				r, th = rt.LooseEquals(x, y)
+				res, dst = value.Bool(r != ne), a
+				goto store
+			case compiler.OpNot:
+				regs[a] = value.Bool(!truthy(ld(code[pc+1])))
+				pc += 2
+			case compiler.OpNeg, compiler.OpPlus, compiler.OpBitNot, compiler.OpInc, compiler.OpDec:
+				op := compiler.Op(w)
+				x := ld(code[pc+1])
+				pc += 2
+				if x.IsNumber() {
+					regs[a] = unary(op, x)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.unarySlow(op, x)
+				dst = a
+				goto store
+			case compiler.OpJmp:
+				pc = int(a)
+			case compiler.OpLoop:
+				pc = int(a)
+				if rt.backEdges++; rt.backEdges&1023 == 0 && atomic.LoadUint32(&rt.interrupted) != 0 {
+					fr.pc = int32(pc) + 1
+					th = &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
+					goto throw
+				}
+			case compiler.OpJf:
+				if !truthy(ld(code[pc+1])) {
+					pc = int(a)
+					continue
+				}
+				pc += 2
+			case compiler.OpJt:
+				if truthy(ld(code[pc+1])) {
+					pc = int(a)
+					continue
+				}
+				pc += 2
+			case compiler.OpJnlt, compiler.OpJnle, compiler.OpJngt, compiler.OpJnge:
+				x, y := ld(code[pc+1]), ld(code[pc+2])
+				var t bool
+				if x.IsInt() && y.IsInt() {
+					i, j := x.AsInt(), y.AsInt()
+					switch compiler.Op(w) {
+					case compiler.OpJnlt:
+						t = i < j
+					case compiler.OpJnle:
+						t = i <= j
+					case compiler.OpJngt:
+						t = i > j
+					default:
+						t = i >= j
+					}
+				} else if x.IsNumber() && y.IsNumber() {
+					t = numCompare(compiler.Op(w)-compiler.OpJnlt+compiler.OpLt, x, y)
+				} else {
+					fr.pc = int32(pc + 3)
+					t, th = rt.compare(compiler.Op(w)-compiler.OpJnlt+compiler.OpLt, x, y)
+					if th != nil {
+						goto throw
+					}
+					if !t {
+						rt.frames[len(rt.frames)-1].pc = a
+					} else {
+						rt.frames[len(rt.frames)-1].pc = int32(pc + 3)
+					}
+					continue outer
+				}
+				if !t {
+					pc = int(a)
+					continue
+				}
+				pc += 3
+			case compiler.OpJnseq:
+				if !atom.StrictEquals(ld(code[pc+1]), ld(code[pc+2])) {
+					pc = int(a)
+					continue
+				}
+				pc += 3
+			case compiler.OpJseq:
+				if atom.StrictEquals(ld(code[pc+1]), ld(code[pc+2])) {
+					pc = int(a)
+					continue
+				}
+				pc += 3
+			case compiler.OpJnullish:
+				if ld(code[pc+1]).IsNullish() {
+					pc = int(a)
+					continue
+				}
+				pc += 2
+			case compiler.OpJnotNullish:
+				if !ld(code[pc+1]).IsNullish() {
+					pc = int(a)
+					continue
+				}
+				pc += 2
+			case compiler.OpGetCtx:
+				c := ctx
+				for d := code[pc+2]; d > 0; d-- {
+					c = c.parent
+				}
+				regs[a] = c.vals[code[pc+1]]
+				pc += 3
+			case compiler.OpSetCtx:
+				c := ctx
+				for d := code[pc+2]; d > 0; d-- {
+					c = c.parent
+				}
+				c.vals[code[pc+1]] = ld(uint32(a))
+				pc += 3
+			case compiler.OpCheck:
+				if regs[a].IsHole() {
+					pc += 2
+					fr.pc = int32(pc)
+					th = rt.referenceError("Cannot access '%s' before initialization", rt.Atoms.Name(f.Names[code[pc-1]]))
+					goto throw
+				}
+				pc += 2
+			case compiler.OpGetG:
+				ic := &f.ICs[code[pc+2]]
+				if v, ok := ic.Get(rt.Global, f.Names[code[pc+1]]); ok && v.HeapKind() != value.KindAccessor {
+					regs[a] = v
+					pc += 3
+					continue
+				}
+				pc += 3
+				fr.pc = int32(pc)
+				res, th = rt.getGlobal(f.Names[code[pc-2]])
+				dst = a
+				goto store
+			case compiler.OpSetG:
+				pc += 3
+				fr.pc = int32(pc)
+				th = rt.setGlobal(f.Names[code[pc-2]], ld(uint32(a)), &f.ICs[code[pc-1]], f.Strict)
+				if th != nil {
+					goto throw
+				}
+				continue outer
+			case compiler.OpGetGL:
+				v := rt.glex[code[pc+1]]
+				pc += 3
+				if v.IsHole() {
+					fr.pc = int32(pc)
+					th = rt.referenceError("Cannot access '%s' before initialization", rt.Atoms.Name(f.Names[code[pc-1]]))
+					goto throw
+				}
+				regs[a] = v
+			case compiler.OpSetGL:
+				cell := code[pc+1]
+				pc += 3
+				if rt.glex[cell].IsHole() {
+					fr.pc = int32(pc)
+					th = rt.referenceError("Cannot access '%s' before initialization", rt.Atoms.Name(f.Names[code[pc-1]]))
+					goto throw
+				}
+				if rt.glexConst[cell] {
+					fr.pc = int32(pc)
+					th = rt.typeError("Assignment to constant variable.")
+					goto throw
+				}
+				rt.glex[cell] = ld(uint32(a))
+			case compiler.OpGetP:
+				ov := ld(code[pc+1])
+				key := f.Names[code[pc+2]]
+				ic := &f.ICs[code[pc+3]]
+				pc += 4
+				if o := object.Of(ov); o != nil {
+					v, ok := ic.Get(o, key)
+					if !ok || v.HeapKind() != value.KindAccessor {
+						if v.IsHole() { // (never stored; but be safe)
+							v = value.Undefined
+						}
+						regs[a] = v
+						continue
+					}
+					fr.pc = int32(pc)
+					res, th = rt.callGetter(v, ov)
+					dst = a
+					goto store
+				}
+				fr.pc = int32(pc)
+				res, th = rt.getPrimitive(ov, key)
+				dst = a
+				goto store
+			case compiler.OpSetP:
+				v := ld(uint32(a))
+				ov := ld(code[pc+1])
+				key := f.Names[code[pc+2]]
+				ic := &f.ICs[code[pc+3]]
+				pc += 4
+				if o := object.Of(ov); o != nil {
+					r, acc := ic.Set(o, key, v)
+					if r == object.SetDone {
+						continue
+					}
+					fr.pc = int32(pc)
+					th = rt.setFailed(o, ov, key, v, r, acc, f.Strict)
+					if th != nil {
+						goto throw
+					}
+					continue outer
+				}
+				fr.pc = int32(pc)
+				th = rt.setPrimitive(ov, key, v, f.Strict)
+				if th != nil {
+					goto throw
+				}
+				continue outer
+			case compiler.OpGetE:
+				ov, k := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 {
+					if v, ok := o.GetIndex(uint32(k.AsInt())); ok && v.HeapKind() != value.KindAccessor {
+						regs[a] = v
+						continue
+					}
+				}
+				fr.pc = int32(pc)
+				res, th = rt.GetElem(ov, k)
+				dst = a
+				goto store
+			case compiler.OpSetE:
+				v := ld(uint32(a))
+				ov, k := ld(code[pc+1]), ld(code[pc+2])
+				pc += 3
+				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 && o.SetIndex(uint32(k.AsInt()), v) {
+					continue
+				}
+				fr.pc = int32(pc)
+				th = rt.SetElem(ov, k, v, f.Strict)
+				if th != nil {
+					goto throw
+				}
+				continue outer
+			case compiler.OpCall, compiler.OpNew:
+				calleeV := regs[code[pc+1]]
+				argBase, argc := code[pc+2], code[pc+3]
+				isNew := compiler.Op(w) == compiler.OpNew
+				pc += 4
+				fr.pc = int32(pc)
+				callee := fnOfValue(calleeV)
+				if callee == nil {
+					if isNew {
+						th = rt.typeError("%s is not a constructor", rt.typeName(calleeV))
+					} else {
+						th = rt.typeError("%s is not a function", rt.typeName(calleeV))
+					}
+					goto throw
+				}
+				args := regs[argBase : argBase+argc]
+				if callee.code != nil && !isNew {
+					if th = rt.enter(callee, regs[argBase-1], args, base+f.NRegs, a, 0); th != nil {
+						goto throw
+					}
+					continue outer
+				}
+				if isNew {
+					if !callee.IsConstructor() {
+						th = rt.typeError("%s is not a constructor", rt.typeName(calleeV))
+						goto throw
+					}
+					if callee.code != nil {
+						var this *object.Object
+						this, th = rt.ordinaryCreateFromConstructor(&callee.Object, rt.ObjectProto)
+						if th != nil {
+							goto throw
+						}
+						// (the getter of prototype may have grown the stack)
+						regs = rt.stack[base : base+f.NRegs : base+f.NRegs]
+						if th = rt.enter(callee, this.Value(), regs[argBase:argBase+argc], base+f.NRegs, a, frConstruct); th != nil {
+							goto throw
+						}
+						continue outer
+					}
+					res, th = rt.construct(callee, args, &callee.Object)
+				} else {
+					res, th = rt.callFn(callee, regs[argBase-1], args)
+				}
+				dst = a
+				goto store
+			case compiler.OpRet:
+				v := ld(uint32(a))
+				if fr.flags&frConstruct != 0 && !isObject(v) {
+					v = fr.this
+				}
+				ret := fr.ret
+				rt.frames = rt.frames[:len(rt.frames)-1]
+				if len(rt.frames) == entry {
+					return v, nil
+				}
+				if ret >= 0 {
+					c := &rt.frames[len(rt.frames)-1]
+					rt.stack[int(c.base)+int(ret)] = v
+				}
+				continue outer
+			case compiler.OpClosure:
+				regs[a] = rt.newClosure(f.Inner[code[pc+1]], ctx).Value()
+				pc += 2
+			case compiler.OpObjLit:
+				site := &f.ObjSites[code[pc+1]]
+				vbase := code[pc+2]
+				regs[a] = rt.objLit(site, regs[vbase:int(vbase)+len(site.Keys)]).Value()
+				pc += 3
+			case compiler.OpArrLit:
+				ab, n := code[pc+1], code[pc+2]
+				regs[a] = rt.arrayLit(regs[ab : ab+n]).Value()
+				pc += 3
+			case compiler.OpThis:
+				regs[a] = fr.this
+				pc++
+			case compiler.OpThrow:
+				pc++
+				fr.pc = int32(pc)
+				th = &Throw{Value: ld(uint32(a))}
+				goto throw
+			default:
+				// the rare ones: outside this function, to keep it lean
+				fr.pc = int32(pc + compiler.Op(w).Len())
+				var jump int32
+				res, jump, th = rt.rareOp(fr, compiler.Op(w), a, code[pc+1:pc+compiler.Op(w).Len()], regs)
+				if th != nil {
+					goto throw
+				}
+				if jump >= 0 {
+					rt.frames[len(rt.frames)-1].pc = jump
+				}
+				if res.IsHole() { // (no result)
+					continue outer
+				}
+				dst = a
+				goto store
+			}
+		}
+	store:
+		// res (or th) from something that may have run JS: into dst, by
+		// the stack, and the frame's state reloaded.
+		if th != nil {
+			goto throw
+		}
+		{
+			c := &rt.frames[len(rt.frames)-1]
+			rt.stack[int(c.base)+int(dst)] = res
+		}
+		continue outer
+	throw:
+		// th thrown in the top frame, at its pc-1: to its handler, or out
+		// of run.
+		if !rt.unwind(th, entry) {
+			return value.Undefined, th
+		}
+		th = nil
+	}
+}
+
+// truthy is ToBoolean.
+func truthy(v value.Value) bool {
+	switch v.HeapKind() {
+	case value.KindString:
+		return atom.StringOf(v).Len() > 0
+	case value.KindObject, value.KindSymbol:
+		return true
+	case value.KindBigInt:
+		return true // (no BigInts yet)
+	}
+	return v.ToBoolean()
+}
+
+// arith is a binary operator on two numbers.
+func arith(op compiler.Op, x, y value.Value) value.Value {
+	switch op {
+	case compiler.OpAdd:
+		return value.Add(x, y)
+	case compiler.OpSub:
+		return value.Sub(x, y)
+	case compiler.OpMul:
+		return value.Mul(x, y)
+	case compiler.OpDiv:
+		return value.Div(x, y)
+	case compiler.OpMod:
+		return value.Mod(x, y)
+	case compiler.OpExp:
+		return value.Exp(x, y)
+	case compiler.OpBitAnd:
+		return value.And(x, y)
+	case compiler.OpBitOr:
+		return value.Or(x, y)
+	case compiler.OpBitXor:
+		return value.Xor(x, y)
+	case compiler.OpShl:
+		return value.Shl(x, y)
+	case compiler.OpSar:
+		return value.Shr(x, y)
+	case compiler.OpShr:
+		return value.UShr(x, y)
+	}
+	panic("interp: arith of " + op.String())
+}
+
+func unary(op compiler.Op, x value.Value) value.Value {
+	switch op {
+	case compiler.OpNeg:
+		return value.Neg(x)
+	case compiler.OpPlus:
+		return x
+	case compiler.OpBitNot:
+		return value.Not(x)
+	case compiler.OpInc:
+		return value.Inc(x)
+	case compiler.OpDec:
+		return value.Dec(x)
+	}
+	panic("interp: unary " + op.String())
+}
+
+func numCompare(op compiler.Op, x, y value.Value) bool {
+	if x.IsInt() && y.IsInt() {
+		i, j := x.AsInt(), y.AsInt()
+		switch op {
+		case compiler.OpLt:
+			return i < j
+		case compiler.OpLe:
+			return i <= j
+		case compiler.OpGt:
+			return i > j
+		}
+		return i >= j
+	}
+	c, ok := value.Cmp(x, y)
+	if !ok {
+		return false
+	}
+	switch op {
+	case compiler.OpLt:
+		return c < 0
+	case compiler.OpLe:
+		return c <= 0
+	case compiler.OpGt:
+		return c > 0
+	}
+	return c >= 0
+}

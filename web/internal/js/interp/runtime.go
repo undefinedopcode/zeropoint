@@ -1,0 +1,476 @@
+// Package interp is the new engine's runtime and tier-0 interpreter:
+// it runs the register bytecode web/internal/js/compiler makes, on the
+// values and objects of js/value, js/atom and js/object.
+//
+// A Runtime belongs to one goroutine at a time. JS exceptions are
+// *Throw results, never panics.
+package interp
+
+import (
+	"fmt"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// Throw is a thrown JS value on its way out.
+type Throw struct {
+	Value       value.Value
+	uncatchable bool // an interrupt: no handler catches it
+}
+
+// Native is a function written in Go. args are the caller's: a native
+// must not keep or change them.
+type Native func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw)
+
+// NativeCtor is a native function's [[Construct]]: newTarget is the
+// constructor new was applied to (a subclass's, for super()).
+type NativeCtor func(rt *Runtime, args []value.Value, newTarget *object.Object) (value.Value, *Throw)
+
+// Function is a function object: the object, then how to call it.
+type Function struct {
+	object.Object
+	code   *compiler.Func // a JS function's (nil: a native one)
+	ctx    *Context       // the context it closes over
+	native Native
+	ctor   NativeCtor // a native constructor's (nil: not one)
+	bound  *bound
+	home   *object.Object // a method's home object
+}
+
+type bound struct {
+	target *Function
+	this   value.Value
+	args   []value.Value
+}
+
+// fnOf is o's Function, if o is one.
+func fnOf(o *object.Object) *Function {
+	if o != nil && o.IsCallable() {
+		return (*Function)(unsafe.Pointer(o))
+	}
+	return nil
+}
+
+func fnOfValue(v value.Value) *Function { return fnOf(object.Of(v)) }
+
+// IsConstructor reports whether new can be applied to f.
+func (f *Function) IsConstructor() bool {
+	switch {
+	case f.code != nil:
+		return !f.code.Arrow && !f.code.Method
+	case f.bound != nil:
+		return f.bound.target.IsConstructor()
+	}
+	return f.ctor != nil
+}
+
+// Context holds a scope's captured variables.
+type Context struct {
+	parent *Context
+	vals   []value.Value
+	inl    [2]value.Value
+}
+
+func newContext(parent *Context, n int) *Context {
+	c := &Context{parent: parent}
+	if n <= len(c.inl) {
+		c.vals = c.inl[:n]
+	} else {
+		c.vals = make([]value.Value, n)
+	}
+	return c
+}
+
+type frame struct {
+	fn    *Function
+	f     *compiler.Func
+	this  value.Value
+	ctx   *Context
+	pc    int32
+	base  int32
+	nargs int32 // a function's that keeps its arguments: them, below its registers
+	ret   int32 // the caller's register for the result (-1: none)
+	depth int16 // block contexts pushed
+	flags uint8
+}
+
+const (
+	frConstruct uint8 = 1 << iota // a [[Construct]]: a non-object result is this
+)
+
+// maxFrames is how deep calls go before a RangeError.
+const maxFrames = 10000
+
+// Runtime is a realm and the interpreter that runs code in it.
+type Runtime struct {
+	Atoms *atom.Table
+	Realm *object.Realm
+
+	stack       []value.Value
+	frames      []frame
+	interrupted uint32
+	backEdges   uint32
+	nativeDepth int
+
+	Global    *object.Object
+	glex      []value.Value // the global lexical cells
+	glexConst []bool
+	glexNames map[atom.Atom]int
+
+	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
+	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
+	errorProtos map[string]*object.Object
+
+	thrower                                   *Function               // %ThrowTypeError%
+	joining                                   map[*object.Object]bool // arrays being joined (a cycle joins as "")
+	fnShape, ctorShape, protoShape, argsShape *object.Shape
+	objRoot                                   *object.Shape
+
+	atoms struct {
+		length, name, prototype, constructor, message, toString, valueOf,
+		callee, caller, arguments atom.Atom
+	}
+}
+
+// New makes a runtime with the standard global objects.
+func New() *Runtime {
+	tab := atom.NewTable()
+	rt := &Runtime{Atoms: tab, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
+		glexNames: map[atom.Atom]int{}, joining: map[*object.Object]bool{}, errorProtos: map[string]*object.Object{}}
+	a := &rt.atoms
+	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
+	a.message, a.toString, a.valueOf = tab.InternString("message"), tab.InternString("toString"), tab.InternString("valueOf")
+	a.callee, a.caller, a.arguments = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments")
+	rt.setup()
+	return rt
+}
+
+// Interrupt stops the running script at its next loop back edge or
+// call, with an uncatchable error. It's safe to call from any
+// goroutine.
+func (rt *Runtime) Interrupt() { atomic.StoreUint32(&rt.interrupted, 1) }
+
+// ClearInterrupt lets scripts run again after an interrupt.
+func (rt *Runtime) ClearInterrupt() { atomic.StoreUint32(&rt.interrupted, 0) }
+
+// ---- the global lexical environment (compiler.Globals)
+
+func (rt *Runtime) Lexical(name atom.Atom) (int, bool) {
+	c, ok := rt.glexNames[name]
+	return c, ok
+}
+
+func (rt *Runtime) DeclareLexical(name atom.Atom, isConst bool) (int, error) {
+	if _, ok := rt.glexNames[name]; ok {
+		return 0, fmt.Errorf("Identifier '%s' has already been declared", rt.Atoms.Name(name))
+	}
+	if p, ok := rt.Global.GetOwnProperty(name); ok && p.Flags&object.Configurable == 0 {
+		return 0, fmt.Errorf("Identifier '%s' has already been declared", rt.Atoms.Name(name))
+	}
+	rt.glex = append(rt.glex, value.Hole)
+	rt.glexConst = append(rt.glexConst, isConst)
+	rt.glexNames[name] = len(rt.glex) - 1
+	return len(rt.glex) - 1, nil
+}
+
+// ---- running code
+
+// Error is an uncaught JS exception, as a Go error.
+type Error struct {
+	Value value.Value
+	msg   string
+}
+
+func (e *Error) Error() string { return e.msg }
+
+// errorOf is th as a Go error.
+func (rt *Runtime) errorOf(th *Throw) error {
+	if th.uncatchable {
+		return &Error{Value: th.Value, msg: "interrupted"}
+	}
+	return &Error{Value: th.Value, msg: rt.describe(th.Value)}
+}
+
+// describe is v as an uncaught exception's message: an error's
+// "Name: message", or v as a string.
+func (rt *Runtime) describe(v value.Value) string {
+	if o := object.Of(v); o != nil {
+		if s, th := rt.ToString(v); th == nil {
+			return s.String()
+		}
+		return "[object]"
+	}
+	if s, th := rt.ToString(v); th == nil {
+		return s.String()
+	}
+	return "?"
+}
+
+// Compile compiles a script for this runtime.
+func (rt *Runtime) Compile(name, src string) (*compiler.Func, error) {
+	return compiler.CompileScript(rt.Atoms, rt, name, src, false)
+}
+
+// RunScript compiles and runs a script, returning its completion value.
+func (rt *Runtime) RunScript(name, src string) (value.Value, error) {
+	f, err := rt.Compile(name, src)
+	if err != nil {
+		return value.Undefined, err
+	}
+	return rt.Run(f)
+}
+
+// Run runs a compiled script.
+func (rt *Runtime) Run(f *compiler.Func) (value.Value, error) {
+	fn := rt.newClosure(f, nil)
+	v, th := rt.Call(fn.Value(), rt.Global.Value(), nil)
+	if th != nil {
+		return value.Undefined, rt.errorOf(th)
+	}
+	return v, nil
+}
+
+// Call calls f with this and args.
+func (rt *Runtime) Call(f, this value.Value, args []value.Value) (value.Value, *Throw) {
+	fn := fnOfValue(f)
+	if fn == nil {
+		return value.Undefined, rt.typeError("%s is not a function", rt.typeName(f))
+	}
+	return rt.callFn(fn, this, args)
+}
+
+// CallErr is Call with a thrown exception as an error.
+func (rt *Runtime) CallErr(f, this value.Value, args ...value.Value) (value.Value, error) {
+	v, th := rt.Call(f, this, args)
+	if th != nil {
+		return value.Undefined, rt.errorOf(th)
+	}
+	return v, nil
+}
+
+func (rt *Runtime) callFn(fn *Function, this value.Value, args []value.Value) (value.Value, *Throw) {
+	switch {
+	case fn.code != nil:
+		entry := len(rt.frames)
+		if th := rt.enter(fn, this, args, rt.stackTop(), -1, 0); th != nil {
+			return value.Undefined, th
+		}
+		return rt.run(entry)
+	case fn.native != nil:
+		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
+			rt.nativeDepth--
+			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
+		}
+		v, th := fn.native(rt, this, args)
+		rt.nativeDepth--
+		return v, th
+	case fn.bound != nil:
+		b := fn.bound
+		return rt.callFn(b.target, b.this, append(b.args[:len(b.args):len(b.args)], args...))
+	}
+	return value.Undefined, rt.typeError("not a function")
+}
+
+// Construct is new f(...args), with newTarget (nil: f).
+func (rt *Runtime) Construct(f value.Value, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
+	fn := fnOfValue(f)
+	if fn == nil || !fn.IsConstructor() {
+		return value.Undefined, rt.typeError("%s is not a constructor", rt.typeName(f))
+	}
+	if newTarget == nil {
+		newTarget = &fn.Object
+	}
+	return rt.construct(fn, args, newTarget)
+}
+
+func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
+	switch {
+	case fn.code != nil:
+		this, th := rt.ordinaryCreateFromConstructor(newTarget, rt.ObjectProto)
+		if th != nil {
+			return value.Undefined, th
+		}
+		entry := len(rt.frames)
+		if th := rt.enter(fn, this.Value(), args, rt.stackTop(), -1, frConstruct); th != nil {
+			return value.Undefined, th
+		}
+		return rt.run(entry)
+	case fn.ctor != nil:
+		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
+			rt.nativeDepth--
+			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
+		}
+		v, th := fn.ctor(rt, args, newTarget)
+		rt.nativeDepth--
+		return v, th
+	case fn.bound != nil:
+		b := fn.bound
+		if newTarget == &fn.Object {
+			newTarget = &b.target.Object
+		}
+		return rt.construct(b.target, append(b.args[:len(b.args):len(b.args)], args...), newTarget)
+	}
+	return value.Undefined, rt.typeError("not a constructor")
+}
+
+// ordinaryCreateFromConstructor is a new object whose prototype is
+// newTarget.prototype (or def's, if that isn't an object).
+func (rt *Runtime) ordinaryCreateFromConstructor(newTarget *object.Object, def *object.Object) (*object.Object, *Throw) {
+	p, th := rt.protoFromConstructor(newTarget, def)
+	if th != nil {
+		return nil, th
+	}
+	return object.New(rt.Realm, p), nil
+}
+
+func (rt *Runtime) protoFromConstructor(newTarget *object.Object, def *object.Object) (*object.Object, *Throw) {
+	pv, th := rt.getProp(newTarget.Value(), newTarget, rt.atoms.prototype)
+	if th != nil {
+		return nil, th
+	}
+	if p := object.Of(pv); p != nil {
+		return p, nil
+	}
+	return def, nil
+}
+
+// stackTop is where a new frame's registers go: above the top frame's.
+func (rt *Runtime) stackTop() int {
+	if n := len(rt.frames); n > 0 {
+		top := &rt.frames[n-1]
+		return int(top.base) + top.f.NRegs
+	}
+	return 0
+}
+
+// enter pushes a frame for fn, its registers at base.
+func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, base int, ret int32, flags uint8) *Throw {
+	if len(rt.frames) >= maxFrames {
+		return rt.rangeError("Maximum call stack size exceeded")
+	}
+	if atomic.LoadUint32(&rt.interrupted) != 0 {
+		return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
+	}
+	f := fn.code
+	need := base + f.NRegs
+	var nargs int32
+	if f.UsesArgs {
+		nargs = int32(len(args))
+		need += len(args)
+	}
+	if need > len(rt.stack) {
+		rt.growStack(need)
+	}
+	if nargs > 0 {
+		copy(rt.stack[base:], args)
+		base += len(args)
+	}
+	regs := rt.stack[base:need:need]
+	n := copy(regs[:f.NParams], args)
+	clear(regs[n:])
+	if !f.Strict && !f.Arrow && !isObject(this) {
+		this = rt.sloppyThis(this)
+	}
+	ctx := fn.ctx
+	if f.NCap > 0 {
+		ctx = newContext(ctx, f.NCap)
+		for _, cp := range f.CapParams {
+			ctx.vals[cp[1]] = regs[cp[0]]
+		}
+		if f.CapThis >= 0 {
+			ctx.vals[f.CapThis] = this
+		}
+	}
+	rt.frames = append(rt.frames, frame{fn: fn, f: f, base: int32(base), this: this, ctx: ctx, nargs: nargs, ret: ret, flags: flags})
+	return nil
+}
+
+func (rt *Runtime) growStack(need int) {
+	s := make([]value.Value, max(2*len(rt.stack), need+need/2))
+	copy(s, rt.stack)
+	rt.stack = s
+}
+
+func isObject(v value.Value) bool { return v.HeapKind() == value.KindObject }
+
+// sloppyThis is a sloppy-mode function's this for this: the global
+// object for null and undefined, an object for a primitive.
+func (rt *Runtime) sloppyThis(this value.Value) value.Value {
+	if this.IsNullish() {
+		return rt.Global.Value()
+	}
+	o, _ := rt.ToObject(this)
+	return o.Value()
+}
+
+// unwind finds the handler for a throw from the top frame (at its
+// pc-1), popping frames that have none, down to entry. It's false if
+// none has one: the frames above entry are gone.
+func (rt *Runtime) unwind(th *Throw, entry int) bool {
+	for len(rt.frames) > entry {
+		fr := &rt.frames[len(rt.frames)-1]
+		at := fr.pc - 1
+		if !th.uncatchable {
+			for _, h := range fr.f.Handlers {
+				if at >= h.Start && at < h.End {
+					rt.stack[int(fr.base)+int(h.Reg)] = th.Value
+					fr.pc = h.Target
+					for ; int32(fr.depth) > h.Depth; fr.depth-- {
+						fr.ctx = fr.ctx.parent
+					}
+					return true
+				}
+			}
+		}
+		rt.frames = rt.frames[:len(rt.frames)-1]
+	}
+	return false
+}
+
+// newClosure makes a function object for f closing over ctx.
+func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
+	fn := &Function{code: f, ctx: ctx}
+	name := f.Name
+	if name == nil {
+		name = atom.Empty
+	}
+	if f.Arrow || f.Method || f.Script {
+		fn.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(f.Length)), name.Value()})
+	} else {
+		// (fn.Value is only its address: fine before it's made)
+		proto := &object.Object{}
+		proto.InitWithShape(rt.protoShape, []value.Value{fn.Value()})
+		fn.InitWithShape(rt.ctorShape, []value.Value{value.Int(int32(f.Length)), name.Value(), proto.Value()})
+	}
+	fn.SetCallable()
+	return fn
+}
+
+// NewNative makes a native function object.
+func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
+	f := &Function{native: fn}
+	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
+	f.SetCallable()
+	return f
+}
+
+// NewNativeCtor makes a native constructor, with its prototype
+// property proto.
+func (rt *Runtime) NewNativeCtor(name string, length int, call Native, ctor NativeCtor, proto *object.Object) *Function {
+	f := &Function{native: call, ctor: ctor}
+	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
+	f.SetCallable()
+	if proto != nil {
+		f.DefineOwnProperty(rt.atoms.prototype, object.Property{Value: proto.Value()})
+		proto.DefineOwnProperty(rt.atoms.constructor, object.Property{Value: f.Value(), Flags: object.Writable | object.Configurable})
+	}
+	return f
+}
+
+// TypeError is a TypeError to throw, for natives.
+func (rt *Runtime) TypeError(format string, args ...any) *Throw { return rt.typeError(format, args...) }

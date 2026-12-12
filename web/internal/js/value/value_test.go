@@ -184,3 +184,12 @@ func TestArithmeticAllocs(t *testing.T) {
 	}
 	_ = sink
 }
+
+func TestModWhole(t *testing.T) {
+	for _, c := range [][3]float64{{2147395600, 1000003, 2147395600 - 2147*1000003}, {-7, 3, -1}, {7, -3, 1}, {-6, 3, math.Copysign(0, -1)}, {1 << 52, 7, float64((1 << 52) % 7)}, {5.5, 2, 1.5}, {9e15, 7, math.Mod(9e15, 7)}} {
+		got := Mod(Number(c[0]), Number(c[1])).Float64()
+		if got != c[2] || math.Signbit(got) != math.Signbit(c[2]) {
+			t.Errorf("%v %% %v = %v, want %v", c[0], c[1], got, c[2])
+		}
+	}
+}

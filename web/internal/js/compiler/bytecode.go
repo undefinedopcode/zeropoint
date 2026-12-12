@@ -1,0 +1,233 @@
+// Package compiler compiles the parser's AST to the new engine's
+// register bytecode, which web/internal/js/interp runs.
+//
+// Code is a []uint32 stream. An instruction's first word is its opcode
+// (low 8 bits) and its A operand (the high 24, signed); the words after
+// it are its other operands, a fixed number per opcode (see opLen).
+// A is a destination register, a source, or a jump target (an absolute
+// position in the stream). The other operands are registers (>= 0) or
+// constants (-1-k: Consts[k]) unless the opcode says otherwise.
+//
+// Every variable not captured by an inner function lives in a register
+// of its function's frame; captured ones live in a Context, one per
+// scope that has any, chained to the enclosing scope's.
+package compiler
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// Op is an opcode.
+type Op uint8
+
+// The opcodes. "A, B, C" are the operands in order; "name" operands
+// index Names, "ic" ones ICs, and the rest are plain numbers.
+const (
+	OpMov         Op = iota // A = B
+	OpAdd                   // A = B + C
+	OpSub                   // A = B - C
+	OpMul                   // A = B * C
+	OpDiv                   // A = B / C
+	OpMod                   // A = B % C
+	OpExp                   // A = B ** C
+	OpBitAnd                // A = B & C
+	OpBitOr                 // A = B | C
+	OpBitXor                // A = B ^ C
+	OpShl                   // A = B << C
+	OpSar                   // A = B >> C
+	OpShr                   // A = B >>> C
+	OpLt                    // A = B < C
+	OpLe                    // A = B <= C
+	OpGt                    // A = B > C
+	OpGe                    // A = B >= C
+	OpEq                    // A = B == C
+	OpNe                    // A = B != C
+	OpSeq                   // A = B === C
+	OpSne                   // A = B !== C
+	OpNot                   // A = !B
+	OpNeg                   // A = -B
+	OpPlus                  // A = +B (ToNumber)
+	OpBitNot                // A = ~B
+	OpInc                   // A = B + 1 (ToNumeric first)
+	OpDec                   // A = B - 1
+	OpJmp                   // goto A
+	OpLoop                  // goto A: a loop's back edge, where interrupts are seen
+	OpJf                    // if !B goto A
+	OpJt                    // if B goto A
+	OpJnlt                  // if !(B < C) goto A
+	OpJnle                  // if !(B <= C) goto A
+	OpJngt                  // if !(B > C) goto A
+	OpJnge                  // if !(B >= C) goto A
+	OpJnseq                 // if B !== C goto A
+	OpJseq                  // if B === C goto A
+	OpJnullish              // if B is null or undefined goto A
+	OpJnotNullish           // if B is neither goto A
+	OpGetCtx                // A = the context C up's slot B
+	OpSetCtx                // the context C up's slot B = A
+	OpCheck                 // if A is the hole: ReferenceError (name B, not initialized)
+	OpGetG                  // A = global name B (ic C); ReferenceError if absent
+	OpSetG                  // global name B = A (ic C)
+	OpGetGL                 // A = global lexical cell B (TDZ checked: name C)
+	OpSetGL                 // global lexical cell B = A (TDZ checked: name C)
+	OpGetP                  // A = B.name C (ic D)
+	OpSetP                  // B.name C = A (ic D)
+	OpGetE                  // A = B[C]
+	OpSetE                  // B[C] = A
+	OpCall                  // A = B(this: reg C-1, args: regs C..C+D)
+	OpNew                   // A = new B(args: regs C..C+D)
+	OpRet                   // return A
+	OpClosure               // A = a closure of Inner[B]
+	OpObjLit                // A = an object of ObjSites[B], values regs C..
+	OpArrLit                // A = [regs B..B+C] (holes for value.Hole)
+	OpThis                  // A = this
+	OpThrow                 // throw A
+
+	// The rare ones, run outside the interpreter's main switch.
+	opRare
+	OpTypeof     // A = typeof B
+	OpTypeofG    // A = typeof global name B (no ReferenceError)
+	OpInstanceOf // A = B instanceof C
+	OpIn         // A = B in C
+	OpDelP       // A = delete B.name C
+	OpDelE       // A = delete B[C]
+	OpDelG       // A = delete global name B (sloppy)
+	OpPushCtx    // a block's context, of A slots
+	OpPopCtx     // back to the context before it
+	OpCopyCtx    // the context a copy of itself (a loop's next iteration)
+	OpArgs       // A = the arguments object
+	OpForIn      // A = a for-in iterator over B
+	OpForInNext  // A = B's next key; goto C when done
+	OpThrowConst // TypeError: assignment to const name A
+	OpThrowRef   // ReferenceError: name A is not defined
+	OpDefine     // define B.name C = A (an own data property, as a literal does)
+	OpDefineE    // define B[C] = A
+	OpAccessor   // B.name C's getter (D=1) or setter (D=2) = A
+	OpAccessorE  // B[C]'s getter (D=1) or setter (D=2) = A
+	OpToKey      // A = ToPropertyKey(B)
+	OpToNumeric  // A = ToNumeric(B)
+	OpToObject   // A = ToObject(B) (TypeError for null and undefined)
+	OpToString   // A = ToString(B)
+	OpConcat     // A = B + C, both strings already
+	OpNewTarget  // A = new.target
+	OpDebugger   // debugger
+	OpCallee     // A = the function running (a named function expression's own name)
+	OpInitGL     // global lexical cell B = A (its declaration: no checks)
+	OpDeclareG   // a script's var (B = 0) or function (B = 1, value A) name C, on the global object
+	OpSetProto   // B's prototype = A, if A is an object or null (an object literal's __proto__)
+	opCount
+)
+
+// opLen is each opcode's length in words.
+var opLen = [opCount]uint8{
+	OpMov: 2, OpAdd: 3, OpSub: 3, OpMul: 3, OpDiv: 3, OpMod: 3, OpExp: 3,
+	OpBitAnd: 3, OpBitOr: 3, OpBitXor: 3, OpShl: 3, OpSar: 3, OpShr: 3,
+	OpLt: 3, OpLe: 3, OpGt: 3, OpGe: 3, OpEq: 3, OpNe: 3, OpSeq: 3, OpSne: 3,
+	OpNot: 2, OpNeg: 2, OpPlus: 2, OpBitNot: 2, OpInc: 2, OpDec: 2,
+	OpJmp: 1, OpLoop: 1, OpJf: 2, OpJt: 2,
+	OpJnlt: 3, OpJnle: 3, OpJngt: 3, OpJnge: 3, OpJnseq: 3, OpJseq: 3,
+	OpJnullish: 2, OpJnotNullish: 2,
+	OpGetCtx: 3, OpSetCtx: 3, OpCheck: 2,
+	OpGetG: 3, OpSetG: 3, OpGetGL: 3, OpSetGL: 3,
+	OpGetP: 4, OpSetP: 4, OpGetE: 3, OpSetE: 3,
+	OpCall: 4, OpNew: 4, OpRet: 1, OpClosure: 2, OpObjLit: 3, OpArrLit: 3,
+	OpThis: 1, OpThrow: 1,
+
+	OpTypeof: 2, OpTypeofG: 2, OpInstanceOf: 3, OpIn: 3,
+	OpDelP: 3, OpDelE: 3, OpDelG: 2,
+	OpPushCtx: 1, OpPopCtx: 1, OpCopyCtx: 1, OpArgs: 1,
+	OpForIn: 2, OpForInNext: 3,
+	OpThrowConst: 1, OpThrowRef: 1,
+	OpDefine: 3, OpDefineE: 3, OpAccessor: 4, OpAccessorE: 4,
+	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
+	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
+}
+
+// IsRare reports whether op runs outside the main switch.
+func (op Op) IsRare() bool { return op > opRare }
+
+// Len is op's length in words.
+func (op Op) Len() int { return int(opLen[op]) }
+
+var opNames = [opCount]string{
+	"mov", "add", "sub", "mul", "div", "mod", "exp", "bitand", "bitor", "bitxor", "shl", "sar", "shr",
+	"lt", "le", "gt", "ge", "eq", "ne", "seq", "sne", "not", "neg", "plus", "bitnot", "inc", "dec",
+	"jmp", "loop", "jf", "jt", "jnlt", "jnle", "jngt", "jnge", "jnseq", "jseq", "jnullish", "jnotnullish",
+	"getctx", "setctx", "check", "getg", "setg", "getgl", "setgl", "getp", "setp", "gete", "sete",
+	"call", "new", "ret", "closure", "objlit", "arrlit", "this", "throw", "",
+	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
+	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
+	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
+	"callee", "initgl", "declareg", "setproto",
+}
+
+func (op Op) String() string {
+	if int(op) < len(opNames) && opNames[op] != "" {
+		return opNames[op]
+	}
+	return fmt.Sprintf("op%d", op)
+}
+
+// Decode splits the instruction at code[pc] into its opcode and A.
+func Decode(w uint32) (Op, int32) { return Op(w), int32(w) >> 8 }
+
+// Func is a compiled function (or script).
+type Func struct {
+	Name      *atom.String
+	Code      []uint32
+	Consts    []value.Value
+	Names     []atom.Atom
+	ICs       []object.IC
+	ObjSites  []ObjSite
+	Inner     []*Func
+	Handlers  []Handler
+	NParams   int        // its parameters' registers: 0..NParams-1
+	Length    int        // its length property
+	NRegs     int        // registers in its frame
+	NCap      int        // its context's slots (0: it makes none)
+	CapParams [][2]int32 // parameters kept in its context: {register, slot}
+	CapThis   int32      // its this kept in its context's slot (-1: not)
+
+	Strict      bool
+	Arrow       bool // an arrow function: this, arguments and new.target are its enclosing function's
+	Method      bool // a method, getter or setter: not a constructor
+	UsesArgs    bool // its frames keep their arguments (for an arguments object)
+	Script      bool // a script's top level
+	SourceStart int  // its source's offsets, for Function.prototype.toString
+	SourceEnd   int
+	Source      *string
+}
+
+// ObjSite is an object literal's static part: the shape its
+// properties make, built on first use.
+type ObjSite struct {
+	Keys  []atom.Atom
+	Shape *object.Shape // the runtime's, made on first use
+}
+
+// Handler is a try's: a throw from Code[Start:End] stores the
+// exception in register Reg and goes on at Target, with the block
+// contexts pushed past Depth popped.
+type Handler struct {
+	Start, End, Target, Reg int32
+	Depth                   int32
+}
+
+// Disassemble is f's code, an instruction a line.
+func (f *Func) Disassemble() string {
+	var b strings.Builder
+	for pc := 0; pc < len(f.Code); {
+		op, a := Decode(f.Code[pc])
+		fmt.Fprintf(&b, "%4d %-10s %d", pc, op, a)
+		for i := 1; i < op.Len(); i++ {
+			fmt.Fprintf(&b, " %d", int32(f.Code[pc+i]))
+		}
+		b.WriteByte('\n')
+		pc += op.Len()
+	}
+	return b.String()
+}

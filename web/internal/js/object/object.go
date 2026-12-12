@@ -26,7 +26,8 @@ type Object struct {
 type objFlags uint8
 
 const (
-	isProto objFlags = 1 << iota // some shape's prototype: changes bump the epoch
+	isProto  objFlags = 1 << iota // some shape's prototype: changes bump the epoch
+	callable                      // the runtime's function object, embedding this one
 )
 
 // Accessor is a getter/setter pair, held in an accessor property's slot.
@@ -61,6 +62,22 @@ func (p Property) IsAccessor() bool { return p.Flags&IsAccessor != 0 }
 func New(r *Realm, proto *Object) *Object {
 	return &Object{Header: value.Header{Kind: value.KindObject}, shape: r.rootFor(proto)}
 }
+
+// Init makes *o an empty ordinary object with prototype proto, for an
+// Object embedded in another type (as the first field, so the runtime
+// can get from one to the other).
+func (o *Object) Init(r *Realm, proto *Object) {
+	*o = Object{Header: value.Header{Kind: value.KindObject}, shape: r.rootFor(proto)}
+}
+
+// SetCallable marks o as the runtime's function object.
+func (o *Object) SetCallable() { o.flags |= callable }
+
+// IsCallable reports whether SetCallable marked o.
+func (o *Object) IsCallable() bool { return o.flags&callable != 0 }
+
+// SetClass gives o class hooks (nil: none).
+func (o *Object) SetClass(c *Class) { o.class = c }
 
 // NewWithClass makes an object whose class hooks make it exotic.
 func NewWithClass(r *Realm, proto *Object, c *Class) *Object {

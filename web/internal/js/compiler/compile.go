@@ -1,0 +1,1829 @@
+package compiler
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/parser"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/token"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/unistring"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// Globals is the runtime's global lexical environment, as a script's
+// compilation sees it: its let, const and class names, each held in a
+// cell the compiled code reads by number.
+type Globals interface {
+	// Lexical is name's cell, if a script has declared it.
+	Lexical(name atom.Atom) (cell int, ok bool)
+	// DeclareLexical makes name's cell for a script's declaration. It
+	// fails (a SyntaxError) if name is declared already, lexically or
+	// as a global var.
+	DeclareLexical(name atom.Atom, isConst bool) (cell int, err error)
+}
+
+// CompileScript compiles a script. Its top-level vars and functions are
+// global object properties; its lets, consts and classes go in g. The
+// compiled function returns the script's completion value.
+func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f *Func, err error) {
+	prg, err := parser.ParseFile(nil, name, src, 0, parser.WithDisableSourceMaps)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			switch e := r.(type) {
+			case *SyntaxError:
+				err = e
+			case *Unsupported:
+				err = e
+			default:
+				panic(r)
+			}
+			f = nil
+		}
+	}()
+	a := newAnalyzer()
+	fi := a.newFunc(prg, nil)
+	fi.script = true
+	fi.strict = strict || directiveStrict(prg.Body)
+	s := fi.scope
+	for _, st := range prg.Body {
+		a.hoistVars(s, st, true)
+	}
+	a.lexical(s, prg.Body)
+	a.stmts(s, prg.Body)
+
+	// Top-level declarations: global object properties (vars and
+	// functions) or global lexical cells.
+	for _, b := range s.order {
+		switch b.kind {
+		case vkVar, vkFunc:
+			b.global = true
+		case vkLet, vkConst, vkClass:
+			cell, err := g.DeclareLexical(tab.InternString(b.name), b.kind == vkConst)
+			if err != nil {
+				return nil, &SyntaxError{Msg: err.Error()}
+			}
+			b.glex = cell
+			b.tdz = true
+		}
+	}
+	c := newFC(a, fi, tab, g, &src)
+	f = c.f
+	f.Script = true
+	f.SourceEnd = len(src)
+	c.completion = int32(c.temp())
+	c.nlocal = c.top
+	c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	for _, b := range s.order {
+		if b.kind == vkVar {
+			c.emitOp(OpDeclareG, c.konst(value.Undefined), 0, c.name(b.name))
+		}
+	}
+	for _, st := range prg.Body {
+		if fd, ok := st.(*ast.FunctionDeclaration); ok {
+			t := int32(c.temp())
+			c.emitOp(OpClosure, t, c.inner(fd.Function, ""))
+			c.emitOp(OpDeclareG, t, 1, c.name(fd.Function.Name.Name.String()))
+			c.top--
+		}
+	}
+	c.body(prg.Body)
+	c.emitOp(OpRet, c.completion)
+	c.finish()
+	return f, nil
+}
+
+// fc compiles one function.
+type fc struct {
+	a          *analyzer
+	fi         *funcInfo
+	s          *scope
+	f          *Func
+	tab        *atom.Table
+	g          Globals
+	src        *string
+	nlocal     int // registers held by variables: temporaries are above
+	top        int // the next free register
+	consts     map[constKey]int32
+	names      map[atom.Atom]int32
+	targets    []*jumpTarget
+	fins       []*finInfo
+	depth      int   // block contexts pushed
+	completion int32 // a script's completion value's register (-1: none)
+	labels     []string
+}
+
+type constKey struct {
+	kind value.Kind
+	bits uint64
+	s    string
+}
+
+// jumpTarget is a statement break (and, for a loop, continue) can go
+// to.
+type jumpTarget struct {
+	labels    []string
+	loop      bool
+	label     bool // a labelled statement that isn't a loop: only a labelled break
+	breaks    []int
+	conts     []int
+	depth     int // block contexts at its start (break pops to it)
+	contDepth int // and at its continue point
+	nfin      int // finally blocks around it
+}
+
+// finInfo is a try's finally block that's being compiled: jumps out of
+// its try (break, continue, return) go through it, recording where to
+// go on to.
+type finInfo struct {
+	kind, val int32 // registers: how the finally was entered, and the value (a throw's, a return's)
+	entries   []int // jumps to the finally's start, to patch
+	exits     []exit
+	depth     int
+}
+
+// exit is a jump that goes through a finally block: kind 2+i for
+// exits[i] (0 is a normal completion, 1 a throw).
+type exit struct {
+	target *jumpTarget // nil: a return
+	cont   bool
+}
+
+func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
+	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Source: src}
+	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
+		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
+	f.UsesArgs = fi.usesArgs
+	// Registers: the parameters, then the function's other variables
+	// and its blocks' that aren't captured. Captured ones get a slot in
+	// their scope's context (a captured parameter has both).
+	reg := 0
+	for _, b := range fi.scope.order {
+		if b.kind == vkParam && !b.global && b.param+1 > reg {
+			reg = b.param + 1
+		}
+	}
+	f.NParams = reg
+	alloc := func(sc *scope) {
+		for _, b := range sc.order {
+			if b.global || b.glex >= 0 {
+				continue
+			}
+			if b.kind == vkParam {
+				b.reg = b.param
+			}
+			if b.captured {
+				b.slot = sc.ncap
+				sc.ncap++
+				switch {
+				case b.kind == vkParam:
+					f.CapParams = append(f.CapParams, [2]int32{int32(b.param), int32(b.slot)})
+				case b.kind == vkThis:
+					f.CapThis = int32(b.slot)
+				}
+			} else if b.kind != vkParam {
+				b.reg = reg
+				reg++
+			}
+		}
+	}
+	alloc(fi.scope)
+	f.NCap = fi.scope.ncap
+	if !fi.scope.hasCtx {
+		f.NCap = 0
+	}
+	for _, bs := range fi.blocks {
+		alloc(bs)
+	}
+	c.nlocal, c.top = reg, reg
+	f.NRegs = reg
+	return c
+}
+
+// finish is the last of compiling f.
+func (c *fc) finish() {
+	c.f.NRegs = max(c.f.NRegs, c.top)
+}
+
+// compileFunc compiles a function literal or arrow function.
+func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
+	fi := c.a.funcs[node]
+	n := newFC(c.a, fi, c.tab, c.g, c.src)
+	f := n.f
+	var params *ast.ParameterList
+	var body []ast.Statement
+	var exprBody ast.Expression
+	switch fn := node.(type) {
+	case *ast.FunctionLiteral:
+		params, body = fn.ParameterList, fn.Body.List
+		if fn.Name != nil {
+			nameHint = fn.Name.Name.String()
+		}
+		f.SourceStart, f.SourceEnd = int(fn.Idx0())-1, int(fn.Idx1())-1
+	case *ast.ArrowFunctionLiteral:
+		params = fn.ParameterList
+		switch b := fn.Body.(type) {
+		case *ast.BlockStatement:
+			body = b.List
+		case *ast.ExpressionBody:
+			exprBody = b.Expression
+		}
+		f.SourceStart, f.SourceEnd = int(fn.Idx0())-1, int(fn.Idx1())-1
+	}
+	f.Name = atom.New(nameHint)
+	f.Length = len(params.List)
+	n.prologue(node)
+	if exprBody != nil {
+		n.emitOp(OpRet, n.operand(exprBody))
+	} else {
+		n.body(body)
+		n.emitOp(OpRet, n.konst(value.Undefined))
+	}
+	n.finish()
+	return f
+}
+
+// prologue starts a function: its arguments object, its own name, the
+// TDZ of its lexical variables, and its function declarations.
+func (c *fc) prologue(node ast.Node) {
+	if b := c.fi.scope.vars["arguments"]; b != nil && b.kind == vkArgs {
+		t := int32(c.temp())
+		c.emitOp(OpArgs, t)
+		c.storeBinding(b, c.fi.scope, t, true)
+		c.top--
+	}
+	if b := c.a.callee[node]; b != nil {
+		t := int32(c.temp())
+		c.emitOp(OpCallee, t)
+		c.storeBinding(b, c.fi.scope, t, true)
+		c.top--
+	}
+	c.initTDZ(c.fi.scope)
+}
+
+// body compiles a function's (or script's) statements, after its
+// function declarations.
+func (c *fc) body(list []ast.Statement) {
+	if !c.fi.script {
+		c.funcDecls(list)
+	}
+	for _, st := range list {
+		c.stmt(st)
+	}
+}
+
+// initTDZ puts the hole in sc's variables that are checked for use
+// before their declaration.
+func (c *fc) initTDZ(sc *scope) {
+	for _, b := range sc.order {
+		if b.tdz && b.glex < 0 {
+			c.storeBinding(b, sc, c.konst(value.Hole), true)
+		}
+	}
+}
+
+// funcDecls makes a scope's function declarations, when it starts.
+func (c *fc) funcDecls(list []ast.Statement) {
+	for _, st := range list {
+		for {
+			ls, ok := st.(*ast.LabelledStatement)
+			if !ok {
+				break
+			}
+			st = ls.Statement
+		}
+		if fd, ok := st.(*ast.FunctionDeclaration); ok {
+			t := int32(c.temp())
+			c.emitOp(OpClosure, t, c.inner(fd.Function, ""))
+			c.store(fd.Function.Name.Name.String(), t, true)
+			c.top--
+		}
+	}
+}
+
+func (c *fc) inner(node ast.Node, nameHint string) int32 {
+	c.f.Inner = append(c.f.Inner, c.compileFunc(node, nameHint))
+	return int32(len(c.f.Inner) - 1)
+}
+
+// ---- emitting
+
+func (c *fc) emitOp(op Op, a int32, rest ...int32) int {
+	if a < -1<<23 || a >= 1<<23 {
+		unsupported("a function this large")
+	}
+	at := len(c.f.Code)
+	c.f.Code = append(c.f.Code, uint32(op)|uint32(a)<<8)
+	for _, x := range rest {
+		c.f.Code = append(c.f.Code, uint32(x))
+	}
+	for i := len(rest) + 1; i < op.Len(); i++ {
+		c.f.Code = append(c.f.Code, 0)
+	}
+	if len(rest)+1 > op.Len() {
+		panic(fmt.Sprintf("compiler: %v with %d operands", op, len(rest)+1))
+	}
+	return at
+}
+
+func (c *fc) here() int32 { return int32(len(c.f.Code)) }
+
+// patch makes the jump at at go to here.
+func (c *fc) patch(at int) { c.patchTo(at, c.here()) }
+
+func (c *fc) patchTo(at int, target int32) {
+	c.f.Code[at] = c.f.Code[at]&0xff | uint32(target)<<8
+}
+
+func (c *fc) temp() int {
+	t := c.top
+	c.top++
+	if c.top > c.f.NRegs {
+		c.f.NRegs = c.top
+	}
+	return t
+}
+
+func (c *fc) konst(v value.Value) int32 {
+	k := constKey{kind: v.Kind()}
+	switch {
+	case v.IsInt():
+		k.bits = uint64(uint32(v.AsInt()))
+	case v.IsFloat():
+		k.bits = math.Float64bits(v.AsFloat())
+	case v.IsBool():
+		if v.AsBool() {
+			k.bits = 1
+		}
+	case v.HeapKind() == value.KindString:
+		k.s = atom.StringOf(v).String()
+	}
+	if i, ok := c.consts[k]; ok {
+		return -1 - i
+	}
+	c.f.Consts = append(c.f.Consts, v)
+	i := int32(len(c.f.Consts) - 1)
+	c.consts[k] = i
+	return -1 - i
+}
+
+func (c *fc) strConst(s string) int32 { return c.konst(atom.New(s).Value()) }
+
+func (c *fc) name(n string) int32 { return c.nameAtom(c.tab.InternString(n)) }
+
+func (c *fc) nameAtom(a atom.Atom) int32 {
+	if i, ok := c.names[a]; ok {
+		return i
+	}
+	c.f.Names = append(c.f.Names, a)
+	i := int32(len(c.f.Names) - 1)
+	c.names[a] = i
+	return i
+}
+
+func (c *fc) ic() int32 {
+	c.f.ICs = append(c.f.ICs, object.IC{})
+	return int32(len(c.f.ICs) - 1)
+}
+
+func uniString(u unistring.String) *atom.String {
+	if w := u.AsUtf16(); w != nil {
+		return atom.FromUTF16(w[1:]) // (unistring's wide strings start with a BOM)
+	}
+	return atom.FromLatin1(string(u))
+}
+
+// ---- scopes and variables
+
+func (c *fc) enterScope(b *scope) {
+	c.s = b
+	if b.hasCtx {
+		c.emitOp(OpPushCtx, int32(b.ncap))
+		c.depth++
+	}
+	c.initTDZ(b)
+}
+
+func (c *fc) leaveScope(b *scope) {
+	if b.hasCtx {
+		c.emitOp(OpPopCtx, 0)
+		c.depth--
+	}
+	c.s = b.parent
+}
+
+// popTo pops block contexts down to depth d (a jump out of blocks).
+func (c *fc) popTo(d int) {
+	for i := c.depth; i > d; i-- {
+		c.emitOp(OpPopCtx, 0)
+	}
+}
+
+// lookup finds name from scope s: its binding and how many contexts up
+// that is from s's (nil: a global that isn't a script's binding).
+func (c *fc) lookup(s *scope, name string) (*binding, int) {
+	depth := 0
+	for t := s; t != nil; t = t.parent {
+		if b := t.vars[name]; b != nil {
+			return b, depth
+		}
+		if t.hasCtx {
+			depth++
+		}
+	}
+	return nil, 0
+}
+
+// load computes the variable name into dst (-1: a new temporary) and
+// returns the register it's in.
+func (c *fc) load(name string, dst int32, at file.Idx) int32 {
+	b, depth := c.lookup(c.s, name)
+	need := func() int32 {
+		if dst < 0 {
+			dst = int32(c.temp())
+		}
+		return dst
+	}
+	switch {
+	case b == nil || b.global:
+		if b == nil {
+			if cell, ok := c.g.Lexical(c.tab.InternString(name)); ok {
+				c.emitOp(OpGetGL, need(), int32(cell), c.name(name))
+				return dst
+			}
+		}
+		c.emitOp(OpGetG, need(), c.name(name), c.ic())
+	case b.glex >= 0:
+		c.emitOp(OpGetGL, need(), int32(b.glex), c.name(name))
+	case b.captured:
+		c.emitOp(OpGetCtx, need(), int32(b.slot), int32(depth))
+		if b.tdz {
+			c.emitOp(OpCheck, dst, c.name(name))
+		}
+	default:
+		if b.tdz {
+			c.emitOp(OpCheck, int32(b.reg), c.name(name))
+		}
+		if dst >= 0 && dst != int32(b.reg) {
+			c.emitOp(OpMov, dst, int32(b.reg))
+		}
+		return int32(b.reg)
+	}
+	return dst
+}
+
+// localReg is name's register if it's a variable in one that needs no
+// check to read.
+func (c *fc) localReg(name string) (int32, bool) {
+	b, _ := c.lookup(c.s, name)
+	if b == nil || b.global || b.glex >= 0 || b.captured || b.tdz {
+		return 0, false
+	}
+	return int32(b.reg), true
+}
+
+// writableReg is name's register if assigning to it is a plain write
+// (not a const's or a function expression's own name).
+func (c *fc) writableReg(name string) (int32, bool) {
+	b, _ := c.lookup(c.s, name)
+	if b == nil || b.kind == vkConst || b.kind == vkCallee {
+		return 0, false
+	}
+	return c.localReg(name)
+}
+
+// store assigns src to name (init: its declaration's initialization,
+// which neither checks its TDZ nor refuses a const).
+func (c *fc) store(name string, src int32, init bool) {
+	b, _ := c.lookup(c.s, name)
+	if b == nil {
+		if cell, ok := c.g.Lexical(c.tab.InternString(name)); ok {
+			c.emitOp(OpSetGL, src, int32(cell), c.name(name))
+			return
+		}
+		c.emitOp(OpSetG, src, c.name(name), c.ic())
+		return
+	}
+	c.storeBinding(b, c.s, src, init)
+}
+
+func (c *fc) storeBinding(b *binding, from *scope, src int32, init bool) {
+	depth := 0
+	if b.captured {
+		depth = c.depthOf(from, b)
+	}
+	if !init {
+		switch b.kind {
+		case vkConst:
+			if b.tdz {
+				c.load(b.name, -1, 0)
+			}
+			c.emitOp(OpThrowConst, c.name(b.name))
+			return
+		case vkCallee:
+			if c.fi.strict {
+				c.emitOp(OpThrowConst, c.name(b.name))
+			}
+			return
+		}
+	}
+	switch {
+	case b.global:
+		c.emitOp(OpSetG, src, c.name(b.name), c.ic())
+	case b.glex >= 0:
+		if init {
+			c.emitOp(OpInitGL, src, int32(b.glex))
+		} else {
+			c.emitOp(OpSetGL, src, int32(b.glex), c.name(b.name))
+		}
+	case b.captured:
+		if b.tdz && !init {
+			t := int32(c.temp())
+			c.emitOp(OpGetCtx, t, int32(b.slot), int32(depth))
+			c.emitOp(OpCheck, t, c.name(b.name))
+			c.top--
+		}
+		c.emitOp(OpSetCtx, src, int32(b.slot), int32(depth))
+	default:
+		if b.tdz && !init {
+			c.emitOp(OpCheck, int32(b.reg), c.name(b.name))
+		}
+		if src != int32(b.reg) {
+			c.emitOp(OpMov, int32(b.reg), src)
+		}
+	}
+}
+
+// depthOf is how many contexts up from scope s b's is (b being a
+// function's this or arguments).
+func (c *fc) depthOf(s *scope, b *binding) int {
+	depth := 0
+	for t := s; t != nil; t = t.parent {
+		for _, x := range t.order {
+			if x == b {
+				return depth
+			}
+		}
+		if t.hasCtx {
+			depth++
+		}
+	}
+	panic("compiler: binding not in scope")
+}
+
+// this computes this into dst (-1: a new temporary).
+func (c *fc) this(dst int32) int32 {
+	if dst < 0 {
+		dst = int32(c.temp())
+	}
+	if !c.fi.arrow {
+		c.emitOp(OpThis, dst)
+		return dst
+	}
+	tf := thisFunc(c.s)
+	if tf.this == nil {
+		panic("compiler: an arrow's this not captured")
+	}
+	c.emitOp(OpGetCtx, dst, int32(tf.this.slot), int32(c.depthOf(c.s, tf.this)))
+	return dst
+}
+
+// ---- expressions
+
+func numValue(e *ast.NumberLiteral) value.Value {
+	switch v := e.Value.(type) {
+	case int64:
+		if int64(int32(v)) == v {
+			return value.Int(int32(v))
+		}
+		return value.Float(float64(v))
+	case float64:
+		return value.Number(v)
+	}
+	unsupported("BigInt literals")
+	return value.Undefined
+}
+
+// assigns reports whether e (outside any function in it) assigns to
+// the variable name: a register read before e is evaluated must be
+// copied first.
+func assigns(e ast.Node, name string) bool {
+	found := false
+	var walk func(n ast.Node)
+	walk = func(n ast.Node) {
+		if found || n == nil {
+			return
+		}
+		switch n := n.(type) {
+		case *ast.AssignExpression:
+			if id, ok := n.Left.(*ast.Identifier); ok && id.Name.String() == name {
+				found = true
+				return
+			}
+			walk(n.Left)
+			walk(n.Right)
+		case *ast.UnaryExpression:
+			if id, ok := n.Operand.(*ast.Identifier); ok && id.Name.String() == name && (n.Operator == token.INCREMENT || n.Operator == token.DECREMENT) {
+				found = true
+				return
+			}
+			walk(n.Operand)
+		case *ast.BinaryExpression:
+			walk(n.Left)
+			walk(n.Right)
+		case *ast.ConditionalExpression:
+			walk(n.Test)
+			walk(n.Consequent)
+			walk(n.Alternate)
+		case *ast.CallExpression:
+			walk(n.Callee)
+			for _, x := range n.ArgumentList {
+				walk(x)
+			}
+		case *ast.NewExpression:
+			walk(n.Callee)
+			for _, x := range n.ArgumentList {
+				walk(x)
+			}
+		case *ast.DotExpression:
+			walk(n.Left)
+		case *ast.BracketExpression:
+			walk(n.Left)
+			walk(n.Member)
+		case *ast.SequenceExpression:
+			for _, x := range n.Sequence {
+				walk(x)
+			}
+		case *ast.ArrayLiteral:
+			for _, x := range n.Value {
+				walk(x)
+			}
+		case *ast.ObjectLiteral:
+			for _, p := range n.Value {
+				switch p := p.(type) {
+				case *ast.PropertyKeyed:
+					walk(p.Key)
+					walk(p.Value)
+				}
+			}
+		case *ast.TemplateLiteral:
+			for _, x := range n.Expressions {
+				walk(x)
+			}
+		}
+	}
+	walk(e)
+	return found
+}
+
+// operand is e as an operand: a constant, its register if it's a
+// variable in one, or a temporary it's computed into. later are the
+// expressions evaluated after it: if they assign to its variable, it's
+// copied.
+func (c *fc) operand(e ast.Expression, later ...ast.Expression) int32 {
+	switch e := e.(type) {
+	case *ast.NumberLiteral:
+		return c.konst(numValue(e))
+	case *ast.NullLiteral:
+		return c.konst(value.Null)
+	case *ast.BooleanLiteral:
+		return c.konst(value.Bool(e.Value))
+	case *ast.StringLiteral:
+		return c.konst(uniString(e.Value).Value())
+	case *ast.Identifier:
+		if r, ok := c.localReg(e.Name.String()); ok {
+			copyIt := false
+			for _, l := range later {
+				if assigns(l, e.Name.String()) {
+					copyIt = true
+				}
+			}
+			if !copyIt {
+				return r
+			}
+		}
+	}
+	t := int32(c.temp())
+	c.expr(e, t)
+	return t
+}
+
+var binOps = map[token.Token]Op{
+	token.PLUS: OpAdd, token.MINUS: OpSub, token.MULTIPLY: OpMul, token.SLASH: OpDiv,
+	token.REMAINDER: OpMod, token.EXPONENT: OpExp, token.AND: OpBitAnd, token.OR: OpBitOr,
+	token.EXCLUSIVE_OR: OpBitXor, token.SHIFT_LEFT: OpShl, token.SHIFT_RIGHT: OpSar,
+	token.UNSIGNED_SHIFT_RIGHT: OpShr,
+	token.LESS:                 OpLt, token.LESS_OR_EQUAL: OpLe, token.GREATER: OpGt, token.GREATER_OR_EQUAL: OpGe,
+	token.EQUAL: OpEq, token.NOT_EQUAL: OpNe, token.STRICT_EQUAL: OpSeq, token.STRICT_NOT_EQUAL: OpSne,
+	token.INSTANCEOF: OpInstanceOf, token.IN: OpIn,
+}
+
+var assignOps = map[token.Token]token.Token{
+	token.ADD_ASSIGN: token.PLUS, token.SUBTRACT_ASSIGN: token.MINUS, token.MULTIPLY_ASSIGN: token.MULTIPLY,
+	token.EXPONENT_ASSIGN: token.EXPONENT, token.QUOTIENT_ASSIGN: token.SLASH, token.REMAINDER_ASSIGN: token.REMAINDER,
+	token.AND_ASSIGN: token.AND, token.OR_ASSIGN: token.OR, token.EXCLUSIVE_OR_ASSIGN: token.EXCLUSIVE_OR,
+	token.SHIFT_LEFT_ASSIGN: token.SHIFT_LEFT, token.SHIFT_RIGHT_ASSIGN: token.SHIFT_RIGHT,
+	token.UNSIGNED_SHIFT_RIGHT_ASSIGN: token.UNSIGNED_SHIFT_RIGHT,
+	token.LOGICAL_AND_ASSIGN:          token.LOGICAL_AND, token.LOGICAL_OR_ASSIGN: token.LOGICAL_OR,
+	token.COALESCE_ASSIGN: token.COALESCE,
+}
+
+var jumpNot = map[Op]Op{OpLt: OpJnlt, OpLe: OpJnle, OpGt: OpJngt, OpGe: OpJnge, OpSeq: OpJnseq}
+
+// condJump jumps (to be patched) if e is false, returning the jump.
+func (c *fc) condJump(e ast.Expression) int {
+	save := c.top
+	defer func() { c.top = save }()
+	if b, ok := e.(*ast.BinaryExpression); ok {
+		if op, ok := binOps[b.Operator]; ok {
+			if j, ok := jumpNot[op]; ok {
+				l := c.operand(b.Left, b.Right)
+				r := c.operand(b.Right)
+				return c.emitOp(j, 0, l, r)
+			}
+			if op == OpSne {
+				l := c.operand(b.Left, b.Right)
+				r := c.operand(b.Right)
+				return c.emitOp(OpJseq, 0, l, r)
+			}
+		}
+	}
+	if u, ok := e.(*ast.UnaryExpression); ok && u.Operator == token.NOT {
+		return c.emitOp(OpJt, 0, c.operand(u.Operand))
+	}
+	return c.emitOp(OpJf, 0, c.operand(e))
+}
+
+// writesEarly reports whether compiling e into a register writes it
+// before e's value is whole (so a variable's register can't be the
+// destination: e may read it after).
+func writesEarly(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.ConditionalExpression, *ast.ObjectLiteral, *ast.ArrayLiteral, *ast.TemplateLiteral:
+		return true
+	case *ast.BinaryExpression:
+		return e.Operator == token.LOGICAL_AND || e.Operator == token.LOGICAL_OR || e.Operator == token.COALESCE
+	case *ast.CallExpression, *ast.NewExpression:
+		return true
+	case *ast.SequenceExpression:
+		return true
+	case *ast.AssignExpression:
+		return true
+	}
+	return false
+}
+
+// expr computes e into dst (a register; -1: the value isn't kept).
+func (c *fc) expr(e ast.Expression, dst int32) {
+	c.namedExpr(e, dst, "")
+}
+
+// namedExpr is expr, with the name an anonymous function in e gets.
+func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
+	save := c.top
+	defer func() { c.top = save }()
+	if dst >= 0 && int(dst) < c.nlocal && writesEarly(e) {
+		t := int32(c.temp())
+		c.namedExpr(e, t, nameHint)
+		c.emitOp(OpMov, dst, t)
+		return
+	}
+	need := func() int32 {
+		if dst < 0 {
+			dst = int32(c.temp())
+		}
+		return dst
+	}
+	switch e := e.(type) {
+	case *ast.NumberLiteral, *ast.NullLiteral, *ast.BooleanLiteral, *ast.StringLiteral:
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, c.operand(e))
+		}
+	case *ast.Identifier:
+		c.load(e.Name.String(), dst, e.Idx)
+	case *ast.ThisExpression:
+		c.this(need())
+	case *ast.BinaryExpression:
+		switch e.Operator {
+		case token.LOGICAL_OR, token.LOGICAL_AND, token.COALESCE:
+			d := need()
+			c.expr(e.Left, d)
+			var j int
+			switch e.Operator {
+			case token.LOGICAL_AND:
+				j = c.emitOp(OpJf, 0, d)
+			case token.LOGICAL_OR:
+				j = c.emitOp(OpJt, 0, d)
+			default:
+				j = c.emitOp(OpJnotNullish, 0, d)
+			}
+			c.expr(e.Right, d)
+			c.patch(j)
+			return
+		}
+		op, ok := binOps[e.Operator]
+		if !ok {
+			unsupported("operator " + e.Operator.String())
+		}
+		l := c.operand(e.Left, e.Right)
+		r := c.operand(e.Right)
+		if op == OpIn {
+			if _, ok := e.Left.(*ast.PrivateIdentifier); ok {
+				unsupported("#x in o")
+			}
+		}
+		c.emitOp(op, need(), l, r)
+	case *ast.UnaryExpression:
+		c.unary(e, dst, need)
+	case *ast.AssignExpression:
+		c.assign(e, dst)
+	case *ast.ConditionalExpression:
+		d := need()
+		j := c.condJump(e.Test)
+		c.expr(e.Consequent, d)
+		k := c.emitOp(OpJmp, 0)
+		c.patch(j)
+		c.expr(e.Alternate, d)
+		c.patch(k)
+	case *ast.CallExpression:
+		c.call(e.Callee, e.ArgumentList, dst, false)
+	case *ast.NewExpression:
+		c.call(e.Callee, e.ArgumentList, dst, true)
+	case *ast.DotExpression:
+		o := c.operand(e.Left)
+		c.emitOp(OpGetP, need(), o, c.name(e.Identifier.Name.String()), c.ic())
+	case *ast.BracketExpression:
+		if k, ok := e.Member.(*ast.StringLiteral); ok {
+			if _, isIdx := c.tab.ArrayIndex(c.tab.Intern(uniString(k.Value))); !isIdx {
+				o := c.operand(e.Left)
+				c.emitOp(OpGetP, need(), o, c.nameAtom(c.tab.Intern(uniString(k.Value))), c.ic())
+				return
+			}
+		}
+		o := c.operand(e.Left, e.Member)
+		k := c.operand(e.Member)
+		c.emitOp(OpGetE, need(), o, k)
+	case *ast.ObjectLiteral:
+		c.objectLit(e, need())
+	case *ast.ArrayLiteral:
+		base := int32(c.top)
+		for _, x := range e.Value {
+			t := int32(c.temp())
+			if x == nil {
+				c.emitOp(OpMov, t, c.konst(value.Hole))
+			} else {
+				c.expr(x, t)
+			}
+		}
+		c.emitOp(OpArrLit, need(), base, int32(len(e.Value)))
+	case *ast.SequenceExpression:
+		for i, x := range e.Sequence {
+			if i == len(e.Sequence)-1 {
+				c.namedExpr(x, dst, "")
+			} else {
+				c.expr(x, -1)
+			}
+		}
+	case *ast.FunctionLiteral:
+		c.emitOp(OpClosure, need(), c.inner(e, nameHint))
+	case *ast.ArrowFunctionLiteral:
+		c.emitOp(OpClosure, need(), c.inner(e, nameHint))
+	case *ast.TemplateLiteral:
+		d := need()
+		c.emitOp(OpMov, d, c.konst(uniString(e.Elements[0].Parsed).Value()))
+		for i, x := range e.Expressions {
+			t := int32(c.temp())
+			c.expr(x, t)
+			c.emitOp(OpToString, t, t)
+			c.emitOp(OpConcat, d, d, t)
+			if s := e.Elements[i+1].Parsed; s != "" {
+				c.emitOp(OpConcat, d, d, c.konst(uniString(s).Value()))
+			}
+			c.top--
+		}
+	default:
+		unsupported(fmt.Sprintf("%T", e))
+	}
+}
+
+func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32) {
+	switch e.Operator {
+	case token.INCREMENT, token.DECREMENT:
+		c.update(e, dst)
+	case token.MINUS:
+		c.emitOp(OpNeg, need(), c.operand(e.Operand))
+	case token.PLUS:
+		c.emitOp(OpPlus, need(), c.operand(e.Operand))
+	case token.NOT:
+		c.emitOp(OpNot, need(), c.operand(e.Operand))
+	case token.BITWISE_NOT:
+		c.emitOp(OpBitNot, need(), c.operand(e.Operand))
+	case token.VOID:
+		c.expr(e.Operand, -1)
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, c.konst(value.Undefined))
+		}
+	case token.TYPEOF:
+		if id, ok := e.Operand.(*ast.Identifier); ok {
+			if b, _ := c.lookup(c.s, id.Name.String()); b == nil || b.global {
+				if _, lex := c.g.Lexical(c.tab.InternString(id.Name.String())); !lex {
+					c.emitOp(OpTypeofG, need(), c.name(id.Name.String()))
+					return
+				}
+			}
+		}
+		c.emitOp(OpTypeof, need(), c.operand(e.Operand))
+	case token.DELETE:
+		switch o := e.Operand.(type) {
+		case *ast.DotExpression:
+			obj := c.operand(o.Left)
+			c.emitOp(OpDelP, need(), obj, c.name(o.Identifier.Name.String()))
+		case *ast.BracketExpression:
+			obj := c.operand(o.Left, o.Member)
+			k := c.operand(o.Member)
+			c.emitOp(OpDelE, need(), obj, k)
+		case *ast.Identifier:
+			if b, _ := c.lookup(c.s, o.Name.String()); b != nil && !b.global {
+				c.emitOp(OpMov, need(), c.konst(value.False))
+				return
+			}
+			if _, lex := c.g.Lexical(c.tab.InternString(o.Name.String())); lex {
+				c.emitOp(OpMov, need(), c.konst(value.False))
+				return
+			}
+			c.emitOp(OpDelG, need(), c.name(o.Name.String()))
+		default:
+			c.expr(e.Operand, -1)
+			if dst >= 0 {
+				c.emitOp(OpMov, dst, c.konst(value.True))
+			}
+		}
+	default:
+		unsupported("unary " + e.Operator.String())
+	}
+}
+
+// objectLit is an object literal: the leading run of plain properties
+// with distinct names made at once from the site's shape, the rest
+// defined one by one.
+func (c *fc) objectLit(e *ast.ObjectLiteral, dst int32) {
+	site := ObjSite{}
+	seen := map[atom.Atom]bool{}
+	n := 0
+	for _, p := range e.Value {
+		k, ok := c.plainKey(p)
+		if !ok || seen[k] {
+			break
+		}
+		seen[k] = true
+		site.Keys = append(site.Keys, k)
+		n++
+	}
+	base := int32(c.top)
+	for _, p := range e.Value[:n] {
+		t := int32(c.temp())
+		switch p := p.(type) {
+		case *ast.PropertyKeyed:
+			c.namedExpr(p.Value, t, c.tab.Name(site.Keys[t-base]).String())
+		case *ast.PropertyShort:
+			c.load(p.Name.Name.String(), t, p.Name.Idx)
+		}
+	}
+	c.f.ObjSites = append(c.f.ObjSites, site)
+	c.emitOp(OpObjLit, dst, int32(len(c.f.ObjSites)-1), base)
+	c.top = int(base)
+	for _, p := range e.Value[n:] {
+		save := c.top
+		switch p := p.(type) {
+		case *ast.PropertyShort:
+			t := c.load(p.Name.Name.String(), -1, p.Name.Idx)
+			c.emitOp(OpDefine, t, dst, c.name(p.Name.Name.String()))
+		case *ast.PropertyKeyed:
+			kind := int32(0)
+			switch p.Kind {
+			case ast.PropertyKindGet:
+				kind = 1
+			case ast.PropertyKindSet:
+				kind = 2
+			}
+			if !p.Computed {
+				name := c.keyName(p.Key)
+				if name == "__proto__" && p.Kind == ast.PropertyKindValue {
+					c.emitOp(OpSetProto, c.operand(p.Value), dst)
+					break
+				}
+				v := int32(c.temp())
+				c.namedExpr(p.Value, v, name)
+				if kind == 0 {
+					c.emitOp(OpDefine, v, dst, c.name(name))
+				} else {
+					c.emitOp(OpAccessor, v, dst, c.name(name), kind)
+				}
+				break
+			}
+			k := int32(c.temp())
+			c.expr(p.Key, k)
+			c.emitOp(OpToKey, k, k)
+			v := int32(c.temp())
+			c.expr(p.Value, v)
+			if kind == 0 {
+				c.emitOp(OpDefineE, v, dst, k)
+			} else {
+				c.emitOp(OpAccessorE, v, dst, k, kind)
+			}
+		default:
+			unsupported(fmt.Sprintf("object literal %T", p))
+		}
+		c.top = save
+	}
+}
+
+// plainKey is p's key, if p is a plain, non-computed value property
+// (not __proto__, not an index).
+func (c *fc) plainKey(p ast.Property) (atom.Atom, bool) {
+	var name string
+	switch p := p.(type) {
+	case *ast.PropertyShort:
+		name = p.Name.Name.String()
+	case *ast.PropertyKeyed:
+		if p.Computed || p.Kind != ast.PropertyKindValue {
+			return 0, false
+		}
+		name = c.keyName(p.Key)
+		if name == "__proto__" {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	k := c.tab.InternString(name)
+	if _, idx := c.tab.ArrayIndex(k); idx {
+		return 0, false
+	}
+	return k, true
+}
+
+// keyName is a property key in a literal or class, as a string.
+func (c *fc) keyName(e ast.Expression) string {
+	switch k := e.(type) {
+	case *ast.StringLiteral:
+		return uniString(k.Value).String()
+	case *ast.Identifier:
+		return k.Name.String()
+	case *ast.NumberLiteral:
+		v := numValue(k)
+		return value.NumberToString(v.Float64())
+	}
+	unsupported(fmt.Sprintf("key %T", e))
+	return ""
+}
+
+// call is callee(args) (or new callee(args)) into dst: the callee, this
+// and the arguments in consecutive registers.
+func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
+	fr := int32(c.temp())
+	this := int32(c.temp())
+	switch m := callee.(type) {
+	case *ast.DotExpression:
+		if isNew {
+			c.expr(callee, fr)
+			break
+		}
+		c.expr(m.Left, this)
+		c.emitOp(OpGetP, fr, this, c.name(m.Identifier.Name.String()), c.ic())
+	case *ast.BracketExpression:
+		if isNew {
+			c.expr(callee, fr)
+			break
+		}
+		c.expr(m.Left, this)
+		k := c.operand(m.Member)
+		c.emitOp(OpGetE, fr, this, k)
+		c.top = int(this) + 1
+	default:
+		c.expr(callee, fr)
+		if !isNew {
+			c.emitOp(OpMov, this, c.konst(value.Undefined))
+		}
+	}
+	base := this + 1
+	for _, x := range args {
+		if _, ok := x.(*ast.SpreadElement); ok {
+			unsupported("spread arguments")
+		}
+		c.expr(x, int32(c.temp()))
+	}
+	if dst < 0 {
+		dst = fr
+	}
+	op := OpCall
+	if isNew {
+		op = OpNew
+	}
+	c.emitOp(op, dst, fr, base, int32(len(args)))
+}
+
+// update is ++ or -- of a variable or a property.
+func (c *fc) update(e *ast.UnaryExpression, dst int32) {
+	op := OpInc
+	if e.Operator == token.DECREMENT {
+		op = OpDec
+	}
+	// old is the target's value (as a number, for a postfix's result),
+	// nw the new one.
+	apply := func(old int32) int32 {
+		if e.Postfix && dst >= 0 {
+			c.emitOp(OpToNumeric, old, old)
+		}
+		nw := int32(c.temp())
+		c.emitOp(op, nw, old)
+		return nw
+	}
+	result := func(old, nw int32) {
+		if dst < 0 {
+			return
+		}
+		if e.Postfix {
+			c.emitOp(OpMov, dst, old)
+		} else {
+			c.emitOp(OpMov, dst, nw)
+		}
+	}
+	switch t := e.Operand.(type) {
+	case *ast.Identifier:
+		name := t.Name.String()
+		if r, ok := c.writableReg(name); ok && !(e.Postfix && dst >= 0) {
+			c.emitOp(op, r, r)
+			if dst >= 0 && dst != r {
+				c.emitOp(OpMov, dst, r)
+			}
+			return
+		}
+		old := int32(c.temp())
+		c.load(name, old, t.Idx)
+		nw := apply(old)
+		c.store(name, nw, false)
+		result(old, nw)
+	case *ast.DotExpression:
+		o := c.operand(t.Left)
+		k := c.name(t.Identifier.Name.String())
+		old := int32(c.temp())
+		c.emitOp(OpGetP, old, o, k, c.ic())
+		nw := apply(old)
+		c.emitOp(OpSetP, nw, o, k, c.ic())
+		result(old, nw)
+	case *ast.BracketExpression:
+		o := c.operand(t.Left, t.Member)
+		k := int32(c.temp())
+		c.expr(t.Member, k)
+		c.emitOp(OpToKey, k, k)
+		old := int32(c.temp())
+		c.emitOp(OpGetE, old, o, k)
+		nw := apply(old)
+		c.emitOp(OpSetE, nw, o, k)
+		result(old, nw)
+	default:
+		syntaxError(e.Idx, "Invalid left-hand side expression in %s operation", e.Operator)
+	}
+}
+
+func (c *fc) assign(e *ast.AssignExpression, dst int32) {
+	bop, compound := e.Operator, e.Operator != token.ASSIGN
+	if t, ok := assignOps[bop]; ok {
+		bop = t
+	}
+	logical := bop == token.LOGICAL_AND || bop == token.LOGICAL_OR || bop == token.COALESCE
+	if _, ok := binOps[bop]; compound && !ok && !logical {
+		unsupported("assignment " + e.Operator.String())
+	}
+	// combine computes v = v op right, or (a logical assignment) jumps
+	// past the store, returning the jump to patch (-1: none).
+	combine := func(v int32) int {
+		if logical {
+			var j int
+			switch bop {
+			case token.LOGICAL_AND:
+				j = c.emitOp(OpJf, 0, v)
+			case token.LOGICAL_OR:
+				j = c.emitOp(OpJt, 0, v)
+			default:
+				j = c.emitOp(OpJnotNullish, 0, v)
+			}
+			c.expr(e.Right, v)
+			return j
+		}
+		r := c.operand(e.Right)
+		c.emitOp(binOps[bop], v, v, r)
+		return -1
+	}
+	hint := ""
+	if id, ok := e.Left.(*ast.Identifier); ok && !e.ParenthesizedLeft {
+		hint = id.Name.String()
+	}
+	switch l := e.Left.(type) {
+	case *ast.Identifier:
+		name := l.Name.String()
+		var v int32
+		j := -1
+		if r, ok := c.writableReg(name); ok && !(compound && assigns(e.Right, name)) {
+			v = r
+			if compound {
+				j = combine(v)
+			} else {
+				c.namedExpr(e.Right, v, hint)
+			}
+		} else {
+			v = int32(c.temp())
+			if compound {
+				c.load(name, v, l.Idx)
+				j = combine(v)
+			} else {
+				c.namedExpr(e.Right, v, hint)
+			}
+			c.store(name, v, false)
+		}
+		if j >= 0 {
+			c.patch(j)
+		}
+		if dst >= 0 && dst != v {
+			c.emitOp(OpMov, dst, v)
+		}
+	case *ast.DotExpression:
+		o := c.operand(l.Left, e.Right)
+		key := c.name(l.Identifier.Name.String())
+		var v int32
+		j := -1
+		if compound {
+			v = int32(c.temp())
+			c.emitOp(OpGetP, v, o, key, c.ic())
+			j = combine(v)
+		} else {
+			v = c.operand(e.Right)
+		}
+		c.emitOp(OpSetP, v, o, key, c.ic())
+		if j >= 0 {
+			c.patch(j)
+		}
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, v)
+		}
+	case *ast.BracketExpression:
+		o := c.operand(l.Left, l.Member, e.Right)
+		k := c.operand(l.Member, e.Right)
+		if compound && !isConstOperand(k) {
+			// (the key's converted once, for both the get and the set)
+			t := int32(c.temp())
+			c.emitOp(OpToKey, t, k)
+			k = t
+		}
+		var v int32
+		j := -1
+		if compound {
+			v = int32(c.temp())
+			c.emitOp(OpGetE, v, o, k)
+			j = combine(v)
+		} else {
+			v = c.operand(e.Right)
+		}
+		c.emitOp(OpSetE, v, o, k)
+		if j >= 0 {
+			c.patch(j)
+		}
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, v)
+		}
+	default:
+		if _, ok := e.Left.(*ast.CallExpression); ok && !c.fi.strict {
+			// (a call as a target: a ReferenceError when run, in sloppy code)
+			c.expr(e.Left, -1)
+			c.emitOp(OpThrowRef, c.name("assignment target"))
+			return
+		}
+		unsupported("assignment target")
+	}
+}
+
+func isConstOperand(x int32) bool { return x < 0 }
+
+// ---- statements
+
+func (c *fc) stmt(st ast.Statement) {
+	save := c.top
+	defer func() { c.top = save }()
+	labels := c.labels
+	c.labels = nil
+	switch st := st.(type) {
+	case nil, *ast.EmptyStatement:
+	case *ast.DebuggerStatement:
+		c.emitOp(OpDebugger, 0)
+	case *ast.FunctionDeclaration:
+		// (made when its scope starts; in sloppy code a block's is
+		// also its function's var from here)
+		if b, _ := c.lookup(c.s, st.Function.Name.Name.String()); b != nil && b.kind == vkLet && !c.fi.strict {
+			if fb := c.fi.scope.vars[b.name]; fb != nil && fb != b && fb.kind == vkVar {
+				t := c.load(b.name, -1, 0)
+				c.storeBinding(fb, c.s, t, true)
+			} else if c.fi.script && fb == nil {
+				t := c.load(b.name, -1, 0)
+				c.emitOp(OpSetG, t, c.name(b.name), c.ic())
+			}
+		}
+	case *ast.VariableStatement:
+		c.bindings(st.List, false)
+	case *ast.LexicalDeclaration:
+		c.bindings(st.List, true)
+	case *ast.ExpressionStatement:
+		if c.completion >= 0 {
+			c.expr(st.Expression, c.completion)
+		} else {
+			c.expr(st.Expression, -1)
+		}
+	case *ast.BlockStatement:
+		bs := c.a.scopes[st]
+		if bs != nil {
+			c.enterScope(bs)
+			c.funcDecls(st.List)
+		}
+		if len(labels) > 0 {
+			t := c.pushTarget(labels, false)
+			c.stmtList(st.List)
+			c.popTarget(t, -1)
+		} else {
+			c.stmtList(st.List)
+		}
+		if bs != nil {
+			c.leaveScope(bs)
+		}
+	case *ast.LabelledStatement:
+		c.labels = append(labels, st.Label.Name.String())
+		switch st.Statement.(type) {
+		case *ast.ForStatement, *ast.ForInStatement, *ast.WhileStatement, *ast.DoWhileStatement, *ast.BlockStatement, *ast.LabelledStatement:
+			c.stmt(st.Statement)
+		default:
+			t := c.pushTarget(c.labels, false)
+			c.labels = nil
+			c.stmt(st.Statement)
+			c.popTarget(t, -1)
+		}
+	case *ast.ReturnStatement:
+		if c.fi.script {
+			syntaxError(st.Return, "Illegal return statement")
+		}
+		var v int32
+		if st.Argument == nil {
+			v = c.konst(value.Undefined)
+		} else {
+			v = c.operand(st.Argument)
+		}
+		c.jumpOut(nil, false, v)
+	case *ast.IfStatement:
+		if c.completion >= 0 {
+			c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+		}
+		j := c.condJump(st.Test)
+		c.stmt(st.Consequent)
+		if st.Alternate != nil {
+			k := c.emitOp(OpJmp, 0)
+			c.patch(j)
+			c.stmt(st.Alternate)
+			c.patch(k)
+		} else {
+			c.patch(j)
+		}
+	case *ast.ForStatement:
+		c.forStmt(st, labels)
+	case *ast.ForInStatement:
+		c.forIn(st, labels)
+	case *ast.WhileStatement:
+		if c.completion >= 0 {
+			c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+		}
+		top := c.here()
+		exit := c.condJump(st.Test)
+		t := c.pushTarget(labels, true)
+		c.stmt(st.Body)
+		c.popTarget(t, top)
+		c.emitOp(OpLoop, top)
+		c.patch(exit)
+		c.patchBreaks(t)
+	case *ast.DoWhileStatement:
+		if c.completion >= 0 {
+			c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+		}
+		top := c.here()
+		t := c.pushTarget(labels, true)
+		c.stmt(st.Body)
+		c.popTarget(t, -1)
+		for _, j := range t.conts {
+			c.patch(j)
+		}
+		exit := c.condJump(st.Test)
+		c.emitOp(OpLoop, top)
+		c.patch(exit)
+		c.patchBreaks(t)
+	case *ast.BranchStatement:
+		c.branch(st)
+	case *ast.ThrowStatement:
+		c.emitOp(OpThrow, c.operand(st.Argument))
+	case *ast.TryStatement:
+		c.try(st)
+	case *ast.SwitchStatement:
+		c.switchStmt(st, labels)
+	default:
+		unsupported(fmt.Sprintf("%T", st))
+	}
+}
+
+func (c *fc) stmtList(list []ast.Statement) {
+	for _, st := range list {
+		c.stmt(st)
+	}
+}
+
+func (c *fc) pushTarget(labels []string, loop bool) *jumpTarget {
+	t := &jumpTarget{labels: labels, loop: loop, label: !loop, depth: c.depth, contDepth: c.depth, nfin: len(c.fins)}
+	c.targets = append(c.targets, t)
+	return t
+}
+
+// popTarget ends t's body: its continues go to cont (-1: patched by the
+// caller).
+func (c *fc) popTarget(t *jumpTarget, cont int32) {
+	c.targets = c.targets[:len(c.targets)-1]
+	if cont >= 0 {
+		for _, j := range t.conts {
+			c.patchTo(j, cont)
+		}
+		t.conts = nil
+	}
+	if t.label {
+		c.patchBreaks(t)
+	}
+}
+
+func (c *fc) patchBreaks(t *jumpTarget) {
+	for _, j := range t.breaks {
+		c.patch(j)
+	}
+	t.breaks = nil
+}
+
+func (c *fc) branch(st *ast.BranchStatement) {
+	cont := st.Token == token.CONTINUE
+	var t *jumpTarget
+	for i := len(c.targets) - 1; i >= 0; i-- {
+		x := c.targets[i]
+		if st.Label == nil {
+			if x.loop || (!cont && !x.label) {
+				t = x
+				break
+			}
+			continue
+		}
+		for _, l := range x.labels {
+			if l == st.Label.Name.String() {
+				t = x
+			}
+		}
+		if t != nil {
+			if cont && !t.loop {
+				syntaxError(st.Idx, "Illegal continue statement: '%s' does not denote an iteration statement", st.Label.Name)
+			}
+			break
+		}
+	}
+	if t == nil {
+		if st.Label != nil {
+			syntaxError(st.Idx, "Undefined label '%s'", st.Label.Name)
+		}
+		syntaxError(st.Idx, "Illegal %s statement", st.Token)
+	}
+	c.jumpOut(t, cont, 0)
+}
+
+// jumpOut is a break or continue to t, or (t nil) a return of v,
+// through the finally blocks on the way.
+func (c *fc) jumpOut(t *jumpTarget, cont bool, v int32) {
+	nfin := 0
+	if t != nil {
+		nfin = t.nfin
+	}
+	if len(c.fins) > nfin {
+		fin := c.fins[len(c.fins)-1]
+		k := -1
+		for i, x := range fin.exits {
+			if x.target == t && x.cont == cont {
+				k = i
+			}
+		}
+		if k < 0 {
+			fin.exits = append(fin.exits, exit{target: t, cont: cont})
+			k = len(fin.exits) - 1
+		}
+		if t == nil {
+			c.emitOp(OpMov, fin.val, v)
+		}
+		c.emitOp(OpMov, fin.kind, c.konst(value.Int(int32(2+k))))
+		c.popTo(fin.depth)
+		fin.entries = append(fin.entries, c.emitOp(OpJmp, 0))
+		return
+	}
+	if t == nil {
+		c.emitOp(OpRet, v)
+		return
+	}
+	if cont {
+		c.popTo(t.contDepth)
+		t.conts = append(t.conts, c.emitOp(OpJmp, 0))
+	} else {
+		c.popTo(t.depth)
+		t.breaks = append(t.breaks, c.emitOp(OpJmp, 0))
+	}
+}
+
+func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
+	// A let captured by a closure: the loop's context copied each
+	// iteration, before the update (closures of the one before keep
+	// theirs).
+	hs := c.a.scopes[st]
+	if hs != nil {
+		c.enterScope(hs)
+	}
+	perIter := hs != nil && hs.hasCtx
+	switch in := st.Initializer.(type) {
+	case *ast.ForLoopInitializerVarDeclList:
+		c.bindings(in.List, false)
+	case *ast.ForLoopInitializerLexicalDecl:
+		c.bindings(in.LexicalDeclaration.List, true)
+	case *ast.ForLoopInitializerExpression:
+		c.expr(in.Expression, -1)
+	}
+	if c.completion >= 0 {
+		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	}
+	if perIter {
+		c.emitOp(OpCopyCtx, 0)
+	}
+	top := c.here()
+	exit := -1
+	if st.Test != nil {
+		exit = c.condJump(st.Test)
+	}
+	t := c.pushTarget(labels, true)
+	c.stmt(st.Body)
+	c.popTarget(t, -1)
+	for _, j := range t.conts {
+		c.patch(j)
+	}
+	if perIter {
+		c.emitOp(OpCopyCtx, 0)
+	}
+	if st.Update != nil {
+		c.expr(st.Update, -1)
+	}
+	c.emitOp(OpLoop, top)
+	if exit >= 0 {
+		c.patch(exit)
+	}
+	c.patchBreaks(t)
+	if hs != nil {
+		c.leaveScope(hs)
+	}
+}
+
+// forIn is
+//
+//	it = a for-in iterator over source
+//	top: k = it's next key, or goto done
+//	     [a let's scope] x = k; body
+//	     [its end]; goto top
+//	done:
+func (c *fc) forIn(st *ast.ForInStatement, labels []string) {
+	if v, ok := st.Into.(*ast.ForIntoVar); ok && v.Binding.Initializer != nil {
+		t := int32(c.temp())
+		c.namedExpr(v.Binding.Initializer, t, identName(v.Binding.Target))
+		c.store(identName(v.Binding.Target), t, false)
+		c.top--
+	}
+	if c.completion >= 0 {
+		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	}
+	it := int32(c.temp())
+	c.emitOp(OpForIn, it, c.operand(st.Source))
+	k := int32(c.temp())
+	top := c.here()
+	exit := c.emitOp(OpForInNext, k, it, 0)
+	depth := c.depth
+	hs := c.a.scopes[st]
+	if hs != nil {
+		c.enterScope(hs)
+	}
+	switch in := st.Into.(type) {
+	case *ast.ForIntoVar:
+		c.store(identName(in.Binding.Target), k, false)
+	case *ast.ForDeclaration:
+		c.store(identName(in.Target), k, true)
+	case *ast.ForIntoExpression:
+		c.assignTo(in.Expression, k)
+	}
+	t := c.pushTarget(labels, true)
+	t.depth = depth
+	c.stmt(st.Body)
+	c.popTarget(t, -1)
+	for _, j := range t.conts {
+		c.patch(j)
+	}
+	if hs != nil {
+		c.leaveScope(hs)
+	}
+	c.emitOp(OpLoop, top)
+	c.f.Code[exit+2] = uint32(c.here())
+	c.patchBreaks(t)
+}
+
+// assignTo stores v in an assignment target expression.
+func (c *fc) assignTo(target ast.Expression, v int32) {
+	save := c.top
+	defer func() { c.top = save }()
+	switch l := target.(type) {
+	case *ast.Identifier:
+		c.store(l.Name.String(), v, false)
+	case *ast.DotExpression:
+		o := c.operand(l.Left)
+		c.emitOp(OpSetP, v, o, c.name(l.Identifier.Name.String()), c.ic())
+	case *ast.BracketExpression:
+		o := c.operand(l.Left, l.Member)
+		k := c.operand(l.Member)
+		c.emitOp(OpSetE, v, o, k)
+	default:
+		unsupported("assignment target")
+	}
+}
+
+// switchStmt is
+//
+//	d = discriminant
+//	if d === test0 goto case0; ...
+//	goto default (or done)
+//	case0: ...
+func (c *fc) switchStmt(st *ast.SwitchStatement, labels []string) {
+	d := c.operand(st.Discriminant)
+	if d >= 0 && int(d) < c.nlocal {
+		t := int32(c.temp())
+		c.emitOp(OpMov, t, d)
+		d = t
+	}
+	if c.completion >= 0 {
+		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	}
+	depth := c.depth
+	cs := c.a.scopes[st]
+	if cs != nil {
+		c.enterScope(cs)
+		var all []ast.Statement
+		for _, cl := range st.Body {
+			all = append(all, cl.Consequent...)
+		}
+		c.funcDecls(all)
+	}
+	jumps := make([]int, len(st.Body))
+	for i, cl := range st.Body {
+		if cl.Test == nil {
+			continue
+		}
+		save := c.top
+		jumps[i] = c.emitOp(OpJseq, 0, d, c.operand(cl.Test))
+		c.top = save
+	}
+	toDefault := c.emitOp(OpJmp, 0)
+	t := c.pushTarget(labels, false)
+	t.label, t.depth = false, depth
+	hasDefault := false
+	for i, cl := range st.Body {
+		if cl.Test == nil {
+			c.patch(toDefault)
+			hasDefault = true
+		} else {
+			c.patch(jumps[i])
+		}
+		c.stmtList(cl.Consequent)
+	}
+	c.targets = c.targets[:len(c.targets)-1]
+	if !hasDefault {
+		c.patch(toDefault)
+	}
+	if cs != nil {
+		c.leaveScope(cs)
+	}
+	// (breaks pop the switch's context themselves: they land after
+	// its PopCtx)
+	c.patchBreaks(t)
+}
+
+// try is
+//
+//	start: body
+//	       goto normal
+//	catch: (a throw in body: the exception in exc) catch body
+//	normal: kind = 0; goto fin
+//	thrown: (a throw in body or catch) val = exception; kind = 1
+//	fin:    finally body
+//	        by kind: on (0), rethrow val (1), or a jump out (2+)
+//
+// with no catch or finally code where there's none.
+func (c *fc) try(st *ast.TryStatement) {
+	if c.completion >= 0 {
+		c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	}
+	var fin *finInfo
+	if st.Finally != nil {
+		fin = &finInfo{kind: int32(c.temp()), val: int32(c.temp()), depth: c.depth}
+		c.fins = append(c.fins, fin)
+	}
+	exc := int32(c.temp())
+	start := c.here()
+	c.stmt(st.Body)
+	bodyEnd := c.here()
+	toNormal := c.emitOp(OpJmp, 0)
+	if cl := st.Catch; cl != nil {
+		c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: bodyEnd, Target: c.here(), Reg: exc, Depth: int32(c.depth)})
+		cs := c.a.scopes[cl]
+		if cs != nil {
+			c.enterScope(cs)
+			c.store(cl.Parameter.(*ast.Identifier).Name.String(), exc, true)
+		}
+		c.stmt(cl.Body)
+		if cs != nil {
+			c.leaveScope(cs)
+		}
+	}
+	catchEnd := c.here()
+	if fin == nil {
+		c.patch(toNormal)
+		return
+	}
+	c.fins = c.fins[:len(c.fins)-1]
+	c.patch(toNormal)
+	c.emitOp(OpMov, fin.kind, c.konst(value.Int(0)))
+	toFin := c.emitOp(OpJmp, 0)
+	c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: catchEnd, Target: c.here(), Reg: fin.val, Depth: int32(c.depth)})
+	c.emitOp(OpMov, fin.kind, c.konst(value.Int(1)))
+	c.patch(toFin)
+	for _, j := range fin.entries {
+		c.patch(j)
+	}
+	// (the finally's own completion value doesn't count)
+	saveCompletion := c.completion
+	if c.completion >= 0 {
+		c.completion = int32(c.temp())
+	}
+	c.stmt(st.Finally)
+	c.completion = saveCompletion
+	j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(1)))
+	c.emitOp(OpThrow, fin.val)
+	c.patch(j)
+	for i, x := range fin.exits {
+		j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(int32(2+i))))
+		c.jumpOut(x.target, x.cont, fin.val)
+		c.patch(j)
+	}
+}
+
+// bindings are a var's or (lexical) a let's or const's: let x; is
+// undefined each time it's run.
+func (c *fc) bindings(list []*ast.Binding, lexical bool) {
+	for _, b := range list {
+		init := b.Initializer
+		name := identName(b.Target)
+		if init == nil {
+			if !lexical {
+				continue
+			}
+			c.store(name, c.konst(value.Undefined), true)
+			continue
+		}
+		if r, ok := c.localReg(name); ok {
+			c.namedExpr(init, r, name)
+			continue
+		}
+		if bd, _ := c.lookup(c.s, name); bd != nil && !bd.captured && !bd.global && bd.glex < 0 && lexical {
+			// (a let checked for its TDZ: its register is written by its
+			// initialization, the expression first)
+			t := int32(c.temp())
+			c.namedExpr(init, t, name)
+			c.store(name, t, true)
+			c.top--
+			continue
+		}
+		t := int32(c.temp())
+		c.namedExpr(init, t, name)
+		c.store(name, t, lexical)
+		c.top--
+	}
+}

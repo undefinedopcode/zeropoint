@@ -63,11 +63,25 @@ func Mod(a, b Value) Value {
 			return Float(math.Copysign(0, -1))
 		}
 	}
-	return Float(mod(a.Float64(), b.Float64()))
+	return Number(mod(a.Float64(), b.Float64()))
 }
 
-// mod is JS's % on floats: the sign of the dividend, as math.Mod.
-func mod(x, y float64) float64 { return math.Mod(x, y) }
+// mod is JS's % on floats: the sign of the dividend, as math.Mod. Whole
+// numbers below 2^53 (an int32 product that overflowed, say) take an
+// integer remainder, much faster than math.Mod and exactly the same.
+func mod(x, y float64) float64 {
+	const lim = 1 << 53
+	if x > -lim && x < lim && y > -lim && y < lim && y != 0 {
+		if i, j := int64(x), int64(y); float64(i) == x && float64(j) == y {
+			r := i % j
+			if r == 0 && (x < 0 || x == 0 && math.Signbit(x)) {
+				return math.Copysign(0, -1)
+			}
+			return float64(r)
+		}
+	}
+	return math.Mod(x, y)
+}
 
 // Neg is -a.
 func Neg(a Value) Value {
