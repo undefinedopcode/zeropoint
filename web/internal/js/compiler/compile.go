@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
@@ -865,6 +866,8 @@ func (c *fc) konst(v value.Value) int32 {
 		}
 	case v.HeapKind() == value.KindString:
 		k.s = codeUnitKey(atom.StringOf(v))
+	case v.HeapKind() == value.KindBigInt:
+		k.s = value.BigIntOf(v).String()
 	}
 	if i, ok := c.consts[k]; ok {
 		return -1 - i
@@ -1225,9 +1228,10 @@ func numValue(e *ast.NumberLiteral) value.Value {
 		return value.Float(float64(v))
 	case float64:
 		return value.Number(v)
+	case *big.Int:
+		return value.NewBigInt(v)
 	}
-	unsupported("BigInt literals")
-	return value.Undefined
+	panic(fmt.Sprintf("compiler: number literal %T", e.Value))
 }
 
 // assigns reports whether e (outside any function in it) assigns to
@@ -2070,6 +2074,9 @@ func (c *fc) keyName(e ast.Expression) string {
 		return k.Name.String()
 	case *ast.NumberLiteral:
 		v := numValue(k)
+		if b := value.BigIntOf(v); b != nil {
+			return b.String()
+		}
 		return value.NumberToString(v.Float64())
 	}
 	if p, ok := e.(*ast.PrivateIdentifier); ok {

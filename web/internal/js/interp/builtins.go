@@ -84,6 +84,7 @@ func (rt *Runtime) setup() {
 	rt.setupAnnexBAccessors()
 	rt.setupMapSet()
 	rt.setupIteratorHelpers()
+	rt.setupBigInt()
 	rt.setupTypedArrays()
 	rt.setupReflect()
 	rt.setupProxy()
@@ -996,7 +997,11 @@ func (rt *Runtime) setupNumber() {
 		if len(args) == 0 {
 			return value.Int(0), nil
 		}
-		return rt.ToNumber(args[0])
+		n, th := rt.ToNumeric(args[0])
+		if b := value.BigIntOf(n); b != nil {
+			return value.Number(bigToFloat(b)), nil
+		}
+		return n, th
 	}
 	ctor := rt.ctorGlobal("Number", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		return toNum(rt, args)

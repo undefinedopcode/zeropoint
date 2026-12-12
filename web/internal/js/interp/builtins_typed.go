@@ -3,6 +3,7 @@ package interp
 import (
 	"encoding/binary"
 	"math"
+	"math/big"
 	"sort"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -99,12 +100,14 @@ const (
 	taFloat16
 	taFloat32
 	taFloat64
+	taBigInt64
+	taBigUint64
 	taKinds
 )
 
 var (
-	taNames = [taKinds]string{"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array"}
-	taSizes = [taKinds]int{1, 1, 1, 2, 2, 4, 4, 2, 4, 8}
+	taNames = [taKinds]string{"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"}
+	taSizes = [taKinds]int{1, 1, 1, 2, 2, 4, 4, 2, 4, 8, 8, 8}
 )
 
 // typedArray is a typed array's state.
@@ -155,7 +158,13 @@ func (t *typedArray) load(i int) float64 {
 	return loadNum(t.kind, p, true)
 }
 
+// big reports whether k's elements are BigInts.
+func (k taKind) big() bool { return k >= taBigInt64 }
+
 func (t *typedArray) get(i int) value.Value {
+	if t.kind.big() {
+		return loadBig(t.kind, t.buf.data[t.offset+i*8:], true)
+	}
 	f := t.load(i)
 	if t.kind <= taInt32 {
 		return value.Int(int32(f))
@@ -165,6 +174,49 @@ func (t *typedArray) get(i int) value.Value {
 
 func (t *typedArray) store(i int, f float64) {
 	storeNum(t.kind, t.buf.data[t.offset+i*t.size():], f, true)
+}
+
+// put stores v, a number or a BigInt as the kind needs, at element i.
+func (t *typedArray) put(i int, v value.Value) {
+	if t.kind.big() {
+		storeBig(t.buf.data[t.offset+i*8:], value.BigIntOf(v), true)
+		return
+	}
+	t.store(i, v.Float64())
+}
+
+var bigMod64 = new(big.Int).Lsh(bigOne, 64)
+
+func loadBig(k taKind, p []byte, little bool) value.Value {
+	u := order(little).Uint64(p)
+	if k == taBigInt64 {
+		return value.NewBigInt(big.NewInt(int64(u)))
+	}
+	return value.NewBigInt(new(big.Int).SetUint64(u))
+}
+
+func storeBig(p []byte, b *big.Int, little bool) {
+	var u uint64
+	if b.IsInt64() {
+		u = uint64(b.Int64())
+	} else {
+		u = new(big.Int).Mod(b, bigMod64).Uint64()
+	}
+	order(little).PutUint64(p, u)
+}
+
+// taConvert is a value converted for a typed array of kind k: ToBigInt
+// or ToNumber.
+func (rt *Runtime) taConvert(k taKind, v value.Value) (value.Value, *Throw) {
+	if k.big() {
+		b, th := rt.ToBigInt(v)
+		if th != nil {
+			return value.Undefined, th
+		}
+		return value.NewBigInt(b), nil
+	}
+	f, th := rt.toFloat(v)
+	return value.Number(f), th
 }
 
 func order(little bool) binary.ByteOrder {
@@ -337,10 +389,10 @@ func (rt *Runtime) setupTAClass() {
 			if idx, ok := rt.numericKey(key); ok {
 				t := ta(o)
 				i, ok := t.index(idx)
-				if !ok || p.IsAccessor() || p.Flags&all != all || !p.Value.IsNumber() {
+				if !ok || p.IsAccessor() || p.Flags&all != all || t.kind.big() != (p.Value.HeapKind() == value.KindBigInt) || !t.kind.big() && !p.Value.IsNumber() {
 					return false
 				}
-				t.store(i, p.Value.Float64())
+				t.put(i, p.Value)
 				return true
 			}
 			return o.OrdinaryDefineOwnProperty(key, p)
@@ -383,12 +435,12 @@ func (rt *Runtime) taDefine(o *object.Object, idx float64, d descriptor) (bool, 
 
 // taSetElement is TypedArraySetElement.
 func (rt *Runtime) taSetElement(t *typedArray, idx float64, v value.Value) *Throw {
-	f, th := rt.toFloat(v)
+	cv, th := rt.taConvert(t.kind, v)
 	if th != nil {
 		return th
 	}
 	if i, ok := t.index(idx); ok {
-		t.store(i, f)
+		t.put(i, cv)
 	}
 	return nil
 }
@@ -457,7 +509,11 @@ func (rt *Runtime) taSpeciesCreate(o value.Value, t *typedArray, args []value.Va
 	if th != nil {
 		return value.Undefined, nil, th
 	}
-	return rt.taCreate(c, args)
+	r, rt2, th := rt.taCreate(c, args)
+	if th == nil && rt2.kind.big() != t.kind.big() {
+		return value.Undefined, nil, rt.typeError("Content type of the species-created typed array does not match")
+	}
+	return r, rt2, th
 }
 
 // taSameType is TypedArrayCreateSameType(t, n).
@@ -508,7 +564,11 @@ func (rt *Runtime) taSorted(t *typedArray, n int, cmp value.Value) ([]value.Valu
 		vals[i] = taGet(t, i)
 	}
 	if cmp.IsUndefined() {
-		sort.SliceStable(vals, func(i, j int) bool { return taLess(vals[i].Float64(), vals[j].Float64()) })
+		if t.kind.big() {
+			sort.SliceStable(vals, func(i, j int) bool { return value.BigIntOf(vals[i]).Cmp(value.BigIntOf(vals[j])) < 0 })
+		} else {
+			sort.SliceStable(vals, func(i, j int) bool { return taLess(vals[i].Float64(), vals[j].Float64()) })
+		}
 		return vals, nil
 	}
 	return rt.sortValues(vals, cmp)
@@ -663,6 +723,9 @@ func (rt *Runtime) constructTA(k taKind, args []value.Value, nt *object.Object) 
 		if oob {
 			return value.Undefined, rt.typeError("Cannot construct a typed array from a detached or out-of-bounds one")
 		}
+		if src.kind.big() != k.big() {
+			return value.Undefined, rt.typeError("Content type of the source typed array does not match")
+		}
 		o, t, th := rt.newTA(k, proto, n)
 		if th != nil {
 			return value.Undefined, th
@@ -671,7 +734,7 @@ func (rt *Runtime) constructTA(k taKind, args []value.Value, nt *object.Object) 
 			copy(t.buf.data, src.buf.data[src.offset:src.offset+n*size])
 		} else {
 			for i := 0; i < n; i++ {
-				t.store(i, src.load(i))
+				t.put(i, src.get(i))
 			}
 		}
 		return o.Value(), nil
@@ -935,7 +998,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		if th != nil {
 			return value.Undefined, th
 		}
-		f, th := rt.toFloat(arg(args, 0))
+		fv, th := rt.taConvert(t.kind, arg(args, 0))
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -951,7 +1014,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			return value.Undefined, th
 		}
 		for i := start; i < min(end, n); i++ {
-			t.store(i, f)
+			t.put(i, fv)
 		}
 		return this, nil
 	})
@@ -1059,7 +1122,9 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			if i > 0 {
 				b = append(b, sep...)
 			}
-			if v := taGet(t, i); !v.IsUndefined() {
+			if v := taGet(t, i); v.HeapKind() == value.KindBigInt {
+				b = value.BigIntOf(v).Append(b, 10)
+			} else if !v.IsUndefined() {
 				b = value.AppendNumber(b, v)
 			}
 		}
@@ -1124,9 +1189,9 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			return value.Undefined, th
 		}
 		for i, j := 0, n-1; i < j; i, j = i+1, j-1 {
-			a, b := t.load(i), t.load(j)
-			t.store(i, b)
-			t.store(j, a)
+			a, b := t.get(i), t.get(j)
+			t.put(i, b)
+			t.put(j, a)
 		}
 		return this, nil
 	})
@@ -1152,6 +1217,9 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			if oob {
 				return value.Undefined, rt.typeError("Cannot set from a detached or out-of-bounds typed array")
 			}
+			if s.kind.big() != t.kind.big() {
+				return value.Undefined, rt.typeError("Content type of the source typed array does not match")
+			}
 			if math.IsInf(off, 1) || float64(sn)+off > float64(n) {
 				return value.Undefined, rt.rangeError("offset is out of bounds")
 			}
@@ -1160,12 +1228,12 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 				copy(t.buf.data[t.offset+o*t.size():], s.buf.data[s.offset:s.offset+sn*s.size()])
 				return value.Undefined, nil
 			}
-			vals := make([]float64, sn)
+			vals := make([]value.Value, sn)
 			for i := range vals {
-				vals[i] = s.load(i)
+				vals[i] = s.get(i)
 			}
-			for i, f := range vals {
-				t.store(o+i, f)
+			for i, v := range vals {
+				t.put(o+i, v)
 			}
 			return value.Undefined, nil
 		}
@@ -1253,7 +1321,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		}
 		for i, v := range vals {
 			if j, ok := t.index(float64(i)); ok {
-				t.store(j, v.Float64())
+				t.put(j, v)
 			}
 		}
 		return this, nil
@@ -1320,7 +1388,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			return value.Undefined, th
 		}
 		for i := 0; i < n; i++ {
-			at.store(i, t.load(n-1-i))
+			at.put(i, t.get(n-1-i))
 		}
 		return a.Value(), nil
 	})
@@ -1342,7 +1410,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			return value.Undefined, th
 		}
 		for i, v := range vals {
-			at.store(i, v.Float64())
+			at.put(i, v)
 		}
 		return a.Value(), nil
 	})
@@ -1358,7 +1426,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		if r < 0 {
 			r += float64(n)
 		}
-		f, th := rt.toFloat(arg(args, 1))
+		fv, th := rt.taConvert(t.kind, arg(args, 1))
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -1370,12 +1438,12 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			return value.Undefined, th
 		}
 		for i := 0; i < n; i++ {
-			if i == int(r) {
-				at.store(i, f)
-			} else if v := taGet(t, i); !v.IsUndefined() {
-				at.store(i, v.Float64())
-			} else {
-				at.store(i, math.NaN())
+			v := fv
+			if i != int(r) {
+				v = taGet(t, i)
+			}
+			if th := rt.taSetElement(at, float64(i), v); th != nil {
+				return value.Undefined, th
 			}
 		}
 		return a.Value(), nil
@@ -1686,7 +1754,7 @@ func (rt *Runtime) setupDataView() {
 		}
 		return value.Number(float64(d.offset)), nil
 	})
-	for _, k := range []taKind{taInt8, taUint8, taInt16, taUint16, taInt32, taUint32, taFloat16, taFloat32, taFloat64} {
+	for _, k := range []taKind{taInt8, taUint8, taInt16, taUint16, taInt32, taUint32, taFloat16, taFloat32, taFloat64, taBigInt64, taBigUint64} {
 		k := k
 		name := taNames[k][:len(taNames[k])-len("Array")]
 		size := taSizes[k]
@@ -1716,6 +1784,9 @@ func (rt *Runtime) setupDataView() {
 			if th != nil {
 				return value.Undefined, th
 			}
+			if k.big() {
+				return loadBig(k, p, little), nil
+			}
 			return value.Number(loadNum(k, p, little)), nil
 		})
 		rt.method(dvp, "set"+name, 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
@@ -1727,7 +1798,7 @@ func (rt *Runtime) setupDataView() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			f, th := rt.toFloat(arg(args, 1))
+			v, th := rt.taConvert(k, arg(args, 1))
 			if th != nil {
 				return value.Undefined, th
 			}
@@ -1736,7 +1807,11 @@ func (rt *Runtime) setupDataView() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			storeNum(k, p, f, little)
+			if k.big() {
+				storeBig(p, value.BigIntOf(v), little)
+			} else {
+				storeNum(k, p, v.Float64(), little)
+			}
 			return value.Undefined, nil
 		})
 	}

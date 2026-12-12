@@ -688,7 +688,7 @@ func (rt *Runtime) jsonStringify(v, replacer, space value.Value) (value.Value, *
 // (undefined, a function, a symbol).
 func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.Value) (bool, *Throw) {
 	rt := js.rt
-	if isObject(v) {
+	if isObject(v) || v.HeapKind() == value.KindBigInt {
 		f, th := rt.Get(v, js.toJSON)
 		if th != nil {
 			return false, th
@@ -716,7 +716,7 @@ func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.V
 				if s, th = rt.ToString(v); s != nil {
 					v = s.Value()
 				}
-			case b.v.IsBool():
+			case b.v.IsBool(), b.v.HeapKind() == value.KindBigInt:
 				v = b.v
 			}
 			if th != nil {
@@ -762,6 +762,8 @@ func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.V
 		}
 	case (v.HeapKind() == value.KindString):
 		js.out.quote(atom.StringOf(v))
+	case v.HeapKind() == value.KindBigInt:
+		return false, rt.typeError("Do not know how to serialize a BigInt")
 	case isObject(v) && fnOfValue(v) == nil:
 		isArr, th := rt.isArrayV(v)
 		if th != nil {

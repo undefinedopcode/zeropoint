@@ -206,6 +206,7 @@ type Runtime struct {
 	taCtors            [taKinds]*Function
 	arrayBufferProto   *object.Object
 	arrayBufferCtor    *Function
+	BigIntProto        *object.Object
 }
 
 // New makes a runtime with the standard global objects.

@@ -139,8 +139,20 @@ func (rt *Runtime) ToNumber(v value.Value) (value.Value, *Throw) {
 	return v.ToNumber(), nil
 }
 
-// ToNumeric converts v to a number (BigInts aren't done yet).
-func (rt *Runtime) ToNumeric(v value.Value) (value.Value, *Throw) { return rt.ToNumber(v) }
+// ToNumeric converts v to a number or a BigInt.
+func (rt *Runtime) ToNumeric(v value.Value) (value.Value, *Throw) {
+	if isObject(v) {
+		p, th := rt.ToPrimitive(v, "number")
+		if th != nil {
+			return value.Undefined, th
+		}
+		v = p
+	}
+	if v.HeapKind() == value.KindBigInt {
+		return v, nil
+	}
+	return rt.ToNumber(v)
+}
 
 func (rt *Runtime) toFloat(v value.Value) (float64, *Throw) {
 	if v.IsNumber() {
@@ -173,6 +185,8 @@ func (rt *Runtime) ToString(v value.Value) (*atom.String, *Throw) {
 		return atom.FromLatin1(value.NumberToString(v.AsFloat())), nil
 	case value.KindSymbol:
 		return nil, rt.typeError("Cannot convert a Symbol value to a string")
+	case value.KindBigInt:
+		return atom.FromLatin1(value.BigIntOf(v).String()), nil
 	case value.KindObject:
 		p, th := rt.ToPrimitive(v, "string")
 		if th != nil {
@@ -214,6 +228,8 @@ func (rt *Runtime) ToObject(v value.Value) (*object.Object, *Throw) {
 		return rt.newPrimitiveObject(rt.BooleanProto, v), nil
 	case value.KindSymbol:
 		return rt.newPrimitiveObject(rt.SymbolProto, v), nil
+	case value.KindBigInt:
+		return rt.newPrimitiveObject(rt.BigIntProto, v), nil
 	}
 	return nil, rt.typeError("Cannot convert value to object")
 }
@@ -297,6 +313,9 @@ func (rt *Runtime) Add(x, y value.Value) (value.Value, *Throw) {
 	if th != nil {
 		return value.Undefined, th
 	}
+	if nx.HeapKind() == value.KindBigInt || ny.HeapKind() == value.KindBigInt {
+		return rt.bigArith(compiler.OpAdd, nx, ny)
+	}
 	return value.Add(nx, ny), nil
 }
 
@@ -309,13 +328,22 @@ func (rt *Runtime) arithSlow(op compiler.Op, x, y value.Value) (value.Value, *Th
 	if th != nil {
 		return value.Undefined, th
 	}
+	if nx.HeapKind() == value.KindBigInt || ny.HeapKind() == value.KindBigInt {
+		return rt.bigArith(op, nx, ny)
+	}
 	return arith(op, nx, ny), nil
 }
 
 func (rt *Runtime) unarySlow(op compiler.Op, x value.Value) (value.Value, *Throw) {
+	if op == compiler.OpPlus {
+		return rt.ToNumber(x)
+	}
 	n, th := rt.ToNumeric(x)
 	if th != nil {
 		return value.Undefined, th
+	}
+	if b := value.BigIntOf(n); b != nil {
+		return rt.bigUnary(op, b)
 	}
 	return unary(op, n), nil
 }
@@ -342,6 +370,20 @@ func (rt *Runtime) compare(op compiler.Op, x, y value.Value) (bool, *Throw) {
 		}
 		return c >= 0, nil
 	}
+	// a BigInt and a string: the string as a BigInt
+	if px.HeapKind() == value.KindBigInt && py.HeapKind() == value.KindString {
+		b := stringToBigInt(atom.StringOf(py))
+		if b == nil {
+			return false, nil
+		}
+		py = value.NewBigInt(b)
+	} else if px.HeapKind() == value.KindString && py.HeapKind() == value.KindBigInt {
+		b := stringToBigInt(atom.StringOf(px))
+		if b == nil {
+			return false, nil
+		}
+		px = value.NewBigInt(b)
+	}
 	nx, th := rt.ToNumeric(px)
 	if th != nil {
 		return false, th
@@ -349,6 +391,9 @@ func (rt *Runtime) compare(op compiler.Op, x, y value.Value) (bool, *Throw) {
 	ny, th := rt.ToNumeric(py)
 	if th != nil {
 		return false, th
+	}
+	if nx.HeapKind() == value.KindBigInt || ny.HeapKind() == value.KindBigInt {
+		return bigCompare(op, nx, ny), nil
 	}
 	return numCompare(op, nx, ny), nil
 }
@@ -369,6 +414,18 @@ func (rt *Runtime) LooseEquals(x, y value.Value) (bool, *Throw) {
 			return value.NumEquals(x, atom.StringOf(y).ToNumber()), nil
 		case kx == value.KindString && numy:
 			return value.NumEquals(atom.StringOf(x).ToNumber(), y), nil
+		case kx == value.KindBigInt && numy:
+			c, ok := bigCmpNum(value.BigIntOf(x), y.Float64())
+			return ok && c == 0, nil
+		case numx && ky == value.KindBigInt:
+			c, ok := bigCmpNum(value.BigIntOf(y), x.Float64())
+			return ok && c == 0, nil
+		case kx == value.KindBigInt && ky == value.KindString:
+			b := stringToBigInt(atom.StringOf(y))
+			return b != nil && b.Cmp(value.BigIntOf(x)) == 0, nil
+		case kx == value.KindString && ky == value.KindBigInt:
+			b := stringToBigInt(atom.StringOf(x))
+			return b != nil && b.Cmp(value.BigIntOf(y)) == 0, nil
 		case kx == value.KindBool:
 			x = x.ToNumber()
 		case ky == value.KindBool:
@@ -547,6 +604,8 @@ func (rt *Runtime) protoOf(v value.Value) *object.Object {
 		return rt.BooleanProto
 	case value.KindSymbol:
 		return rt.SymbolProto
+	case value.KindBigInt:
+		return rt.BigIntProto
 	}
 	return nil
 }

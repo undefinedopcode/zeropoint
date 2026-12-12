@@ -166,6 +166,9 @@ func (v Value) ToBoolean() bool {
 		f := v.AsFloat()
 		return f != 0 && !math.IsNaN(f)
 	}
+	if (*Header)(v.ref).Kind == KindBigInt {
+		return (*BigInt)(v.ref).V.Sign() != 0
+	}
 	return true
 }
 

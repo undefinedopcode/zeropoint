@@ -873,3 +873,17 @@ func TestTypedArrays(t *testing.T) {
 		}
 	}
 }
+
+func TestBigInt(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`[2n ** 64n, -7n / 2n, -7n % 2n, 1n << 70n, -9n >> 1n, 5n & -2n, ~0n, -(3n)].join()`, "18446744073709551616,-3,-1,1180591620717411303424,-5,4,-1,-3"},
+		{`[typeof 1n, 1n == 1, 1n === 1, 2n > 1, 1n < "2", 0n ? 1 : 0, 10n == "10", String(255n)].join()`, "bigint,true,false,true,true,0,true,255"},
+		{`[BigInt("0x10"), BigInt(" 12 "), BigInt(true), BigInt(1e21), (255n).toString(16), BigInt.asIntN(8, 255n), BigInt.asUintN(8, -1n)].join()`, "16,12,1,1000000000000000000000,ff,-1,255"},
+		{`var r = []; for (var x of [() => 1n + 1, () => +1n, () => BigInt(1.5), () => JSON.stringify(1n), () => 1n >>> 0n, () => 1n / 0n]) try { x() } catch (e) { r.push(e.name) } r.join()`, "TypeError,TypeError,RangeError,TypeError,TypeError,RangeError"},
+		{`var x = 5n; x++; x += 2n; [x, Number(x), new Map([[1n, "a"]]).get(1n), [1n, 2n].includes(2n), Object(3n) + 1n, {1n: 2}[1]].join()`, "8,8,a,true,4,2"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

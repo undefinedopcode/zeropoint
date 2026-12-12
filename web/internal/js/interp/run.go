@@ -719,7 +719,7 @@ func truthy(v value.Value) bool {
 	case value.KindObject, value.KindSymbol:
 		return true
 	case value.KindBigInt:
-		return true // (no BigInts yet)
+		return value.BigIntOf(v).Sign() != 0
 	}
 	return v.ToBoolean()
 }

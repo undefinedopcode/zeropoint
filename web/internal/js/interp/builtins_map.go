@@ -59,6 +59,9 @@ func hashKey(v value.Value) uint32 {
 	if s := atom.StringOf(v); s != nil {
 		return s.Hash()
 	}
+	if b := value.BigIntOf(v); b != nil {
+		return atom.FromLatin1(b.Text(36)).Hash() ^ 0x9e3779b9
+	}
 	var x uint64
 	switch v.Kind() {
 	case value.KindInt:
