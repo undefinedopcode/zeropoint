@@ -334,12 +334,35 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return none, -1, rt.classInit(ld(uint32(a)), ld(ops[0]), ld(ops[1]), ops[2])
 	case compiler.OpInitFields:
 		return none, -1, rt.initFields(fr.fn, fr.this)
+	case compiler.OpGetAsyncIter:
+		it, next, th := rt.getAsyncIterator(ld(ops[0]))
+		if th != nil {
+			return none, -1, th
+		}
+		rt.setReg(uint32(a)+1, next)
+		return it, -1, nil
+	case compiler.OpAsyncNext:
+		v, th := rt.Call(regs[ops[0]+1], regs[ops[0]], nil)
+		return v, -1, th
+	case compiler.OpIterResult:
+		return rt.iterResultOp(ld(uint32(a)), ops[0], int32(ops[1]), ops[2] == 1)
+	case compiler.OpAsyncClose:
+		return rt.asyncCloseOp(ld(ops[0]), ops[1] == 1, int32(ops[2]))
+	case compiler.OpCheckObj:
+		if v := ld(uint32(a)); !isObject(v) {
+			return none, -1, rt.typeError("Iterator result %s is not an object", rt.describe(v))
+		}
+		return none, -1, nil
+	case compiler.OpDelegateA:
+		return rt.delegateAsync(regs[ops[0]], regs[ops[0]+1], regs[ops[1]].AsInt(), ld(ops[2]), int32(ops[3]), int32(ops[4]))
+	case compiler.OpTypeError:
+		return none, -1, rt.typeError("%s", atom.StringOf(ld(uint32(a))).String())
 	case compiler.OpAsyncInit:
 		return rt.asyncInit(fr, a), -1, nil
 	case compiler.OpGenInit:
 		return rt.genInit(fr, a), -1, nil
 	case compiler.OpYield:
-		rt.genSuspend(fr, regs[ops[1]], ops[0] == 1)
+		rt.genSuspend(fr, regs[ops[1]], uint8(ops[0]))
 		return none, -1, nil
 	case compiler.OpResume:
 		g := genOf(regs[ops[1]])

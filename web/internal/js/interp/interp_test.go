@@ -524,7 +524,19 @@ func TestPromisesAndAsync(t *testing.T) {
 		{`var { promise, resolve } = Promise.withResolvers(); promise.then(v => log.push(v)); resolve(9)`, "9"},
 		{`var p = new Promise(r => r()); var q = p.then(() => q); q.catch(e => log.push(e.name))`, "TypeError"},
 		{`async function f() { var r = []; for (const p of [Promise.resolve(1), 2]) r.push(await p); return r } f().then(r => log.push(r.join("")))`, "12"},
-		{`async function* g() {}`, "throw: unsupported: async generators"},
+		{`async function* g() { yield 1; yield await Promise.resolve(2); return 3 } (async () => { for await (const x of g()) log.push(x) })()`, "1,2"},
+		{`async function* g() { yield 1; return 3 } var it = g(); it.next().then(r => log.push(r.value, r.done)); it.next().then(r => log.push(r.value, r.done)); it.next().then(r => log.push(r.value, r.done))`, "1,false,3,true,,true"},
+		{`async function* g() { yield Promise.resolve("p") } g().next().then(r => log.push(r.value))`, "p"},
+		{`(async () => { for await (const x of [Promise.resolve(1), 2]) log.push(x) })()`, "1,2"},
+		{`async function* g() { try { yield 1; yield 2 } finally { log.push("fin") } } (async () => { for await (const x of g()) { log.push(x); break } log.push("after") })()`, "1,fin,after"},
+		{`async function* inner() { yield 1; yield 2; return "r" } async function* outer() { var r = yield* inner(); yield r } (async () => { for await (const x of outer()) log.push(x) })()`, "1,2,r"},
+		{`async function* g() { yield* [1, Promise.resolve(2)] } (async () => { for await (const x of g()) log.push(x) })()`, "1,2"},
+		{`async function* g() { try { yield 1 } catch (e) { yield "c" + e } } var it = g(); it.next(); it.throw("x").then(r => log.push(r.value))`, "cx"},
+		{`async function* g() { yield 1 } var it = g(); it.return(Promise.resolve(7)).then(r => log.push(r.value, r.done))`, "7,true"},
+		{`async function* g() { throw new Error("e") } g().next().catch(e => log.push(e.message))`, "e"},
+		{`async function* g() {} var p = Object.getPrototypeOf(g); log.push(Object.prototype.toString.call(g()), typeof g()[Symbol.asyncIterator], Object.getPrototypeOf(g.prototype) === p.prototype)`, "[object AsyncGenerator],function,true"},
+		{`var o = { async *[Symbol.asyncIterator]() { yield "o" } }; (async () => { for await (const x of o) log.push(x) })()`, "o"},
+		{`(async () => { try { for await (const x of { [Symbol.asyncIterator]() { return { next() { return Promise.reject("bad") } } } }) ; } catch (e) { log.push(e) } })()`, "bad"},
 	} {
 		got := evalLog(t, c.src)
 		if strings.HasPrefix(c.want, "throw:") {

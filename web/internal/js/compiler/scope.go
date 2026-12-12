@@ -572,9 +572,6 @@ func checkStrictName(id *ast.Identifier) {
 
 // funcLit analyzes a function expression or declaration.
 func (a *analyzer) funcLit(fn *ast.FunctionLiteral, s *scope, expr, method bool) {
-	if fn.Async && fn.Generator {
-		unsupported("async generators")
-	}
 	a.nextGen, a.nextAsync = fn.Generator, fn.Async
 	a.function(fn, fn.Name, fn.ParameterList, fn.Body.List, s, false, method, expr)
 }
@@ -1023,9 +1020,6 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 	case *ast.ForInStatement:
 		a.forInOf(s, st, st.Into, st.Source, st.Body)
 	case *ast.ForOfStatement:
-		if st.Await {
-			unsupported("for await")
-		}
 		a.forInOf(s, st, st.Into, st.Source, st.Body)
 	case *ast.WhileStatement:
 		loopBody(st.Body)

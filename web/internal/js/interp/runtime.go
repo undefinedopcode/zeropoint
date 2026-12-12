@@ -158,24 +158,26 @@ type Runtime struct {
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
 	errorProtos map[string]*object.Object
 
-	thrower                                   *Function // %ThrowTypeError%
-	evalFn                                    *Function // %eval%
-	sym                                       wellKnown
-	generatorProto, genFnProto                *object.Object
-	functionCtor                              *Function
-	promiseCtor                               *Function
-	promiseProto, asyncFnProto                *object.Object
-	asyncFnShape                              *object.Shape
-	jobs                                      []func() // the job queue (promise reactions)
-	jobHead                                   int
-	pendingThrow                              *Throw // an interrupt that came in a job
-	genFnShape                                *object.Shape
-	iterResultShape                           *object.Shape
-	arrayIterProto                            *object.Object
-	arrayIterNext, arrayValues                *Function
-	joining                                   map[*object.Object]bool // arrays being joined (a cycle joins as "")
-	fnShape, ctorShape, protoShape, argsShape *object.Shape
-	objRoot                                   *object.Shape
+	thrower                                      *Function // %ThrowTypeError%
+	evalFn                                       *Function // %eval%
+	sym                                          wellKnown
+	generatorProto, genFnProto                   *object.Object
+	functionCtor                                 *Function
+	promiseCtor                                  *Function
+	promiseProto, asyncFnProto                   *object.Object
+	asyncGenProto, agFnProto, asyncFromSyncProto *object.Object
+	agFnShape                                    *object.Shape
+	asyncFnShape                                 *object.Shape
+	jobs                                         []func() // the job queue (promise reactions)
+	jobHead                                      int
+	pendingThrow                                 *Throw // an interrupt that came in a job
+	genFnShape                                   *object.Shape
+	iterResultShape                              *object.Shape
+	arrayIterProto                               *object.Object
+	arrayIterNext, arrayValues                   *Function
+	joining                                      map[*object.Object]bool // arrays being joined (a cycle joins as "")
+	fnShape, ctorShape, protoShape, argsShape    *object.Shape
+	objRoot                                      *object.Shape
 
 	atoms struct {
 		length, name, prototype, constructor, message, toString, valueOf,
@@ -517,7 +519,10 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 	if name == nil {
 		name = atom.Empty
 	}
-	if f.Async {
+	if f.Async && f.Generator {
+		proto := object.New(rt.Realm, rt.asyncGenProto)
+		fn.InitWithShape(rt.agFnShape, []value.Value{value.Int(int32(f.Length)), name.Value(), proto.Value()})
+	} else if f.Async {
 		fn.InitWithShape(rt.asyncFnShape, []value.Value{value.Int(int32(f.Length)), name.Value()})
 	} else if f.Generator {
 		// (its prototype: the prototype of its generators)

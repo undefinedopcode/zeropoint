@@ -413,7 +413,7 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 		}
 	}
 	n.prologue(node)
-	if fi.async {
+	if fi.async && !fi.generator {
 		// (its call returns its promise, its code run till it awaits:
 		// an error setting its parameters rejects it)
 		n.emitOp(OpAsyncInit, n.genReg)
@@ -552,6 +552,82 @@ func (c *fc) resume(dst int32) {
 	c.jumpOut(nil, false, dst)
 	c.patch(j)
 	c.top--
+}
+
+// await is await v into dst: the function suspends till v settles.
+func (c *fc) await(v, dst int32) {
+	c.emitOp(OpYield, v, 2, c.genReg)
+	c.emitOp(OpRet, v)
+	c.resume(dst)
+}
+
+// iterClose closes iterator it (quiet: on a throw), awaiting its
+// return()'s result if it's async.
+func (c *fc) iterClose(it int32, quiet, async bool) {
+	q := int32(0)
+	if quiet {
+		q = 1
+	}
+	if !async {
+		c.emitOp(OpIterClose, it, q)
+		return
+	}
+	save := c.top
+	defer func() { c.top = save }()
+	r := int32(c.temp())
+	j := c.emitOp(OpAsyncClose, r, it, q, 0)
+	if quiet {
+		// (what the await throws is ignored)
+		start := c.here()
+		c.await(r, r)
+		c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: c.here(), Target: c.here(), Reg: int32(c.temp()), Depth: int32(c.depth)})
+	} else {
+		c.await(r, r)
+		c.emitOp(OpCheckObj, r)
+	}
+	c.f.Code[j+3] = uint32(c.here())
+}
+
+// yieldStarAsync is yield* arg into dst in an async generator: like
+// yieldStar, the inner iterator async, its results awaited.
+//
+//	it = arg's async iterator; mode = next; v = undefined
+//	loop: r = await (it's result for mode and v); r's done: r = its value, goto done
+//	      yield r's value; v, mode = what it's resumed with; goto loop
+//	noReturn: await v; return it
+//	noThrow: await it's return(); throw a TypeError
+//	done: a return(): return r; else dst = r
+func (c *fc) yieldStarAsync(arg ast.Expression, dst int32) {
+	save := c.top
+	defer func() { c.top = save }()
+	it := int32(c.temp())
+	c.temp()
+	c.emitOp(OpGetAsyncIter, it, c.operand(arg))
+	mode, v, r := int32(c.temp()), int32(c.temp()), int32(c.temp())
+	c.emitOp(OpMov, mode, c.konst(value.Int(0)))
+	c.emitOp(OpMov, v, c.konst(value.Undefined))
+	loop := c.here()
+	j := c.emitOp(OpDelegateA, r, it, mode, v, 0, 0)
+	c.await(r, r)
+	k := c.emitOp(OpIterResult, r, it, 0, 1)
+	c.emitOp(OpYield, r, 0, c.genReg)
+	c.emitOp(OpRet, r)
+	c.emitOp(OpResume, v, mode, c.genReg)
+	c.emitOp(OpLoop, int32(loop))
+	// noReturn
+	c.f.Code[j+4] = uint32(c.here())
+	c.await(r, r)
+	c.jumpOut(nil, false, r)
+	// noThrow
+	c.f.Code[j+5] = uint32(c.here())
+	c.await(r, r)
+	c.emitOp(OpTypeError, c.konst(atom.New("The iterator does not provide a 'throw' method").Value()))
+	// done
+	c.f.Code[k+2] = uint32(c.here())
+	n := c.emitOp(OpJnseq, 0, mode, c.konst(value.Int(2)))
+	c.jumpOut(nil, false, r)
+	c.patch(n)
+	c.emitOp(OpMov, dst, r)
 }
 
 // yieldStar is yield* arg into dst:
@@ -1383,13 +1459,15 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		d := need()
 		v := int32(c.temp())
 		c.expr(e.Argument, v)
-		c.emitOp(OpYield, v, 0, c.genReg)
-		c.emitOp(OpRet, v)
-		c.resume(d)
+		c.await(v, d)
 	case *ast.YieldExpression:
 		d := need()
 		if e.Delegate {
-			c.yieldStar(e.Argument, d)
+			if c.fi.async {
+				c.yieldStarAsync(e.Argument, d)
+			} else {
+				c.yieldStar(e.Argument, d)
+			}
 			return
 		}
 		v := int32(c.temp())
@@ -1397,6 +1475,9 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			c.expr(e.Argument, v)
 		} else {
 			c.emitOp(OpMov, v, c.konst(value.Undefined))
+		}
+		if c.fi.async {
+			c.await(v, v) // (an async generator yields what its operand settles to)
 		}
 		c.emitOp(OpYield, v, 0, c.genReg)
 		c.emitOp(OpRet, v)
@@ -2318,9 +2399,15 @@ func (c *fc) stmt(st ast.Statement) {
 			syntaxError(st.Return, "Illegal return statement")
 		}
 		var v int32
-		if st.Argument == nil {
+		switch {
+		case st.Argument == nil:
 			v = c.konst(value.Undefined)
-		} else {
+		case c.fi.async && c.fi.generator:
+			// (an async generator returns what its operand settles to)
+			v = int32(c.temp())
+			c.expr(st.Argument, v)
+			c.await(v, v)
+		default:
 			v = c.operand(st.Argument)
 		}
 		c.jumpOut(nil, false, v)
@@ -2642,7 +2729,11 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 	}
 	it := int32(c.temp())
 	c.temp() // (it+1: its next method)
-	c.emitOp(OpGetIter, it, c.headSource(st.Source))
+	if st.Await {
+		c.emitOp(OpGetAsyncIter, it, c.headSource(st.Source))
+	} else {
+		c.emitOp(OpGetIter, it, c.headSource(st.Source))
+	}
 	v := int32(c.temp())
 	depth := c.depth
 	// (the loop's target is outside the finally, so even its own
@@ -2651,7 +2742,14 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 	fin := &finInfo{kind: int32(c.temp()), val: int32(c.temp()), depth: depth}
 	c.fins = append(c.fins, fin)
 	top := c.here()
-	exit := c.emitOp(OpIterNext, v, it, 0)
+	var exit int
+	if st.Await {
+		c.emitOp(OpAsyncNext, v, it)
+		c.await(v, v)
+		exit = c.emitOp(OpIterResult, v, it, 0, 0)
+	} else {
+		exit = c.emitOp(OpIterNext, v, it, 0)
+	}
 	start := c.here()
 	hs := c.a.scopes[st]
 	if hs != nil {
@@ -2675,7 +2773,7 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 	c.popTarget(t, -1)
 
 	c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: end, Target: c.here(), Reg: fin.val, Depth: int32(depth)})
-	c.emitOp(OpIterClose, it, 1)
+	c.iterClose(it, true, st.Await)
 	c.emitOp(OpThrow, fin.val)
 	for _, j := range fin.entries {
 		c.patch(j)
@@ -2688,7 +2786,7 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 		}
 	}
 	if len(fin.exits) > 0 {
-		c.emitOp(OpIterClose, it, 0)
+		c.iterClose(it, false, st.Await)
 	}
 	for i, x := range fin.exits {
 		if x.target == t && x.cont {

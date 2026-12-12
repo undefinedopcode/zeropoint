@@ -29,6 +29,9 @@ type generator struct {
 	sent    value.Value // what it's resumed with
 	mode    int32       // how: 0 next, 1 throw, 2 return
 	promise *capability // an async function's
+	kind    uint8       // how it last suspended: 0 a yield, 1 a raw yield (yield*), 2 an await
+	async   bool        // an async generator
+	queue   []agRequest // (an async generator's) its next, throw and return calls, in order
 }
 
 func genOf(v value.Value) *generator {
@@ -56,11 +59,14 @@ func (rt *Runtime) save(g *generator, fr *frame, pc int32) {
 // the OpRet that returns it), in register r.
 func (rt *Runtime) genInit(fr *frame, r int32) value.Value {
 	proto := rt.generatorProto
+	if fr.f.Async {
+		proto = rt.asyncGenProto
+	}
 	if p, ok := fr.fn.Get(rt.atoms.prototype); ok && isObject(p) && object.AccessorOf(p) == nil {
 		proto = object.Of(p)
 	}
 	o := object.New(rt.Realm, proto)
-	g := &generator{fn: fr.fn, state: genStart}
+	g := &generator{fn: fr.fn, state: genStart, async: fr.f.Async}
 	o.SetHost(g)
 	rt.stack[int(fr.base)+int(r)] = o.Value()
 	rt.save(g, fr, fr.pc+int32(compiler.OpRet.Len()))
@@ -69,9 +75,9 @@ func (rt *Runtime) genInit(fr *frame, r int32) value.Value {
 
 // genSuspend is OpYield: the frame saved, to resume after the OpRet
 // that yields.
-func (rt *Runtime) genSuspend(fr *frame, gv value.Value, raw bool) {
+func (rt *Runtime) genSuspend(fr *frame, gv value.Value, kind uint8) {
 	g := genOf(gv)
-	g.state, g.raw = genYield, raw
+	g.state, g.raw, g.kind = genYield, kind == 1, kind
 	rt.save(g, fr, fr.pc+int32(compiler.OpRet.Len()))
 }
 

@@ -81,6 +81,7 @@ func (rt *Runtime) setup() {
 	rt.setupIterators()
 	rt.setupGenerators()
 	rt.setupPromise()
+	rt.setupAsyncGenerators()
 	rt.setupNumber()
 	rt.setupBoolean()
 	rt.setupErrors()
@@ -757,6 +758,8 @@ func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.O
 		kw, def = "function*", rt.genFnProto
 	case 2:
 		kw, def = "async function", rt.asyncFnProto
+	case 3:
+		kw, def = "async function*", rt.agFnProto
 	}
 	src := "(" + kw + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
 	f, err := rt.Compile("Function", src)
