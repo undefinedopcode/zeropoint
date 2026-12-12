@@ -470,6 +470,32 @@ func (rt *Runtime) setupString() {
 	m("trimEnd", 0, func(rt *Runtime, s *atom.String, _ []value.Value) (value.Value, *Throw) {
 		return atom.New(strings.TrimRightFunc(s.String(), value.IsJSSpace)).Value(), nil
 	})
+	// (Annex B: trimLeft and trimRight are trimStart and trimEnd)
+	for _, al := range [][2]string{{"trimLeft", "trimStart"}, {"trimRight", "trimEnd"}} {
+		p, _ := sp.GetOwnProperty(rt.key(al[1]))
+		sp.DefineOwnProperty(rt.key(al[0]), p)
+	}
+	// Annex B's HTML methods (CreateHTML)
+	for _, h := range [][3]string{{"anchor", "a", "name"}, {"big", "big", ""}, {"blink", "blink", ""}, {"bold", "b", ""},
+		{"fixed", "tt", ""}, {"fontcolor", "font", "color"}, {"fontsize", "font", "size"}, {"italics", "i", ""},
+		{"link", "a", "href"}, {"small", "small", ""}, {"strike", "strike", ""}, {"sub", "sub", ""}, {"sup", "sup", ""}} {
+		tag, attr := h[1], h[2]
+		n := 0
+		if attr != "" {
+			n = 1
+		}
+		m(h[0], n, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
+			open := "<" + tag
+			if attr != "" {
+				v, th := rt.ToString(arg(args, 0))
+				if th != nil {
+					return value.Undefined, th
+				}
+				open += " " + attr + "=\"" + strings.ReplaceAll(v.String(), "\"", "&quot;") + "\""
+			}
+			return atom.Concat(atom.Concat(atom.New(open+">"), s), atom.New("</"+tag+">")).Value(), nil
+		})
+	}
 	m("concat", 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
 		for _, a := range args {
 			t, th := rt.ToString(a)
