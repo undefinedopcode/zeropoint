@@ -14,6 +14,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -123,12 +124,16 @@ type Wrap struct {
 // MinContent lays out str as narrow as it goes without breaking words:
 // its width is that of the longest word.
 func (s *System) MinContent(str string, st Style) *Block {
-	return s.ShapeWrap(str, st, Wrap{MaxWidth: 0.01, minContent: true})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shapeWrap(str, st, Wrap{MaxWidth: 0.01, minContent: true})
 }
 
 // MinContentRich is MinContent for rich text (ShapeRich).
 func (s *System) MinContentRich(str string, runs []Run) *Block {
-	return s.ShapeRich(str, runs, Wrap{MaxWidth: 0.01, minContent: true})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shapeRich(str, runs, Wrap{MaxWidth: 0.01, minContent: true})
 }
 
 type glyphKey struct {
@@ -149,6 +154,11 @@ const subpixelSteps = 4
 // System caches font maps, shaped blocks and rasterized glyphs.
 type System struct {
 	Atlas render.Atlas
+
+	// mu is held by each of the methods: a web page lays out and draws
+	// on its own thread, with the window's text system. The renderer
+	// holds it (Lock) while it reads the atlas.
+	mu sync.Mutex
 
 	maps      map[string]*familyMap // by family list
 	shaper    shaping.HarfbuzzShaper
@@ -253,6 +263,8 @@ func (s *System) monospace(f *font.Face) bool {
 
 // Warm loads the font maps for the given families ahead of first use.
 func (s *System) Warm(families ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, f := range families {
 		if _, err := s.fontMap(f, font.WeightNormal, false); err != nil {
 			return err
@@ -263,10 +275,20 @@ func (s *System) Warm(families ...string) error {
 
 // Shape lays out str with each paragraph on one line (cached until the
 // cache fills).
-func (s *System) Shape(str string, st Style) *Block { return s.ShapeWrap(str, st, Wrap{}) }
+func (s *System) Shape(str string, st Style) *Block {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shapeWrap(str, st, Wrap{})
+}
 
 // ShapeWrap lays out str with line wrapping and truncation.
 func (s *System) ShapeWrap(str string, st Style, w Wrap) *Block {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shapeWrap(str, st, w)
+}
+
+func (s *System) shapeWrap(str string, st Style, w Wrap) *Block {
 	if st.Weight == 0 {
 		st.Weight = font.WeightNormal
 	}
@@ -331,8 +353,14 @@ type Run struct {
 // starts a paragraph). Glyph clusters count runes of str, the newlines
 // left out as in ShapeWrap.
 func (s *System) ShapeRich(str string, runs []Run, w Wrap) *Block {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shapeRich(str, runs, w)
+}
+
+func (s *System) shapeRich(str string, runs []Run, w Wrap) *Block {
 	if len(runs) == 0 {
-		return s.ShapeWrap(str, Style{}, w)
+		return s.shapeWrap(str, Style{}, w)
 	}
 	var key strings.Builder
 	key.WriteString(str)
@@ -874,6 +902,8 @@ func (l *Line) RuneAt(x float32) int {
 // filled up during the last frame, it is cleared here and repacked as
 // glyphs are drawn.
 func (s *System) BeginFrame() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.full {
 		return
 	}
@@ -889,12 +919,18 @@ func (s *System) BeginFrame() {
 // Overflowed reports whether glyphs were dropped this frame because the
 // atlas filled; the caller should draw another frame (after BeginFrame
 // repacks the atlas).
-func (s *System) Overflowed() bool { return s.full }
+func (s *System) Overflowed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.full
+}
 
 // Draw adds b's glyphs to l with the top left of the block at (x, y).
 func (s *System) Draw(l *render.List, b *Block, x, y float32, c render.Color, opacity float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i, line := range b.Lines {
-		s.DrawLine(l, line, x, y+b.Lead+float32(i)*b.LineHeight, nil, c, opacity)
+		s.drawLine(l, line, x, y+b.Lead+float32(i)*b.LineHeight, nil, c, opacity)
 	}
 }
 
@@ -902,6 +938,12 @@ func (s *System) Draw(l *render.List, b *Block, x, y float32, c render.Color, op
 // color(its cluster: the rune it starts at) if color isn't nil, else in c.
 // An ellipsis (cluster -1) is in c.
 func (s *System) DrawLine(l *render.List, line *Line, x, y float32, color func(cluster int) render.Color, c render.Color, opacity float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drawLine(l, line, x, y, color, c, opacity)
+}
+
+func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(cluster int) render.Color, c render.Color, opacity float32) {
 	baseline := float32(math.Round(float64(y + line.Ascent)))
 	row := render.Rect{X: x, Y: baseline - line.Ascent, W: line.Width, H: line.Ascent + line.Descent}
 	if l.Clipped(row) {
@@ -944,6 +986,8 @@ func (s *System) DrawLine(l *render.List, line *Line, x, y float32, color func(c
 // drawn at, with X moved as the caller likes) to l, each at x+X*scale on
 // the baseline y, in c.
 func (s *System) DrawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, c render.Color, opacity float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	baseline := float32(math.Round(float64(y)))
 	for _, g := range gs {
 		px := x + g.X*scale
@@ -992,6 +1036,8 @@ type Metrics struct {
 // Metrics measures st's primary face: the first of its families that has
 // a Latin "x" (or what sans-serif gives).
 func (s *System) Metrics(st Style) Metrics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	st.Weight = cmp.Or(st.Weight, font.WeightNormal)
 	st.Family = cmp.Or(st.Family, fontscan.SansSerif)
 	st.Tab = 0
@@ -1055,6 +1101,8 @@ type maskKey struct {
 // cached in the atlas under (id, w, h); draw makes it (one byte per pixel)
 // the first time.
 func (s *System) DrawMask(l *render.List, id any, x, y float32, w, h int, draw func() []byte, c render.Color, opacity float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if w <= 0 || h <= 0 || l.Clipped(render.Rect{X: x, Y: y, W: float32(w), H: float32(h)}) {
 		return
 	}
@@ -1162,4 +1210,19 @@ func (p *shelfPacker) alloc(w, h int) (int, int, bool) {
 	p.shelves = append(p.shelves, shelf{y: p.nextY, h: h, x: w})
 	p.nextY += h
 	return 0, p.nextY - h, true
+}
+
+// Lock holds off the other goroutines using s (a web page's, laying out
+// on its own thread) while the atlas is read: a renderer uploading it.
+func (s *System) Lock() { s.mu.Lock() }
+
+// Unlock lets them go on.
+func (s *System) Unlock() { s.mu.Unlock() }
+
+// AtlasGeneration is the atlas's Generation, read safely from any
+// goroutine: when it changes, glyphs placed before are gone.
+func (s *System) AtlasGeneration() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Atlas.Generation
 }

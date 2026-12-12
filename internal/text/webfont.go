@@ -92,6 +92,8 @@ type addedFace struct {
 // styled with family uses them first, then the families after it, then the
 // system's fonts. Shaped text and font maps cached for family are dropped.
 func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.addFont(family, sfnt, faces); err != nil {
 		return err
 	}
@@ -170,6 +172,8 @@ func (s *System) addFaces(fm *fontscan.FontMap, fams []string) {
 
 // RemoveFont takes away a family AddFont added.
 func (s *System) RemoveFont(family string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	name := font.NormalizeFamily(family)
 	if _, ok := s.added[name]; !ok {
 		return

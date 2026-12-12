@@ -36,7 +36,7 @@ func (z *Zero) record(ts *text.System, w, h, scale float32, now time.Time, reduc
 	z.recN++
 	f.list.Reset()
 	p := canvasx.NewPainter(&f.list, ts, w, h, scale, now, reduced).(*zp.Painter)
-	f.atlas = ts.Atlas.Generation
+	f.atlas = ts.AtlasGeneration()
 	z.paint(p)
 	f.animate = canvasx.Animated(p)
 	return f

@@ -41,7 +41,9 @@ func (a *App) draw(native any, l *render.List, w, h int) error {
 		}
 		sr.SetSurface(s)
 	}
+	a.text.Lock() // (a web page's thread may be drawing glyphs into it)
 	a.renderer.Draw(l, &a.text.Atlas, w, h)
+	a.text.Unlock()
 	return nil
 }
 
