@@ -1,0 +1,467 @@
+package object
+
+import (
+	"slices"
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// Object is a JS object.
+type Object struct {
+	value.Header
+	flags  objFlags
+	shape  *Shape
+	class  *Class
+	inline [4]value.Value // the first slots, in the object itself
+	slots  []value.Value  // slots past the inline ones
+	elems  *Elements      // indexed properties (nil: none yet)
+	host   any            // the embedder's value (a DOM node, ...)
+
+	childRoot *Shape // the root shape of objects with this prototype
+}
+
+type objFlags uint8
+
+const (
+	isProto objFlags = 1 << iota // some shape's prototype: changes bump the epoch
+)
+
+// Accessor is a getter/setter pair, held in an accessor property's slot.
+type Accessor struct {
+	value.Header
+	Get, Set value.Value // undefined when absent
+}
+
+// AccessorOf is v's accessor, or nil.
+func AccessorOf(v value.Value) *Accessor {
+	if v.HeapKind() == value.KindAccessor {
+		return (*Accessor)(v.Pointer())
+	}
+	return nil
+}
+
+func newAccessor(get, set value.Value) value.Value {
+	return value.FromHeap(unsafe.Pointer(&Accessor{Header: value.Header{Kind: value.KindAccessor}, Get: get, Set: set}))
+}
+
+// Property is a property's value and attributes, as a descriptor.
+type Property struct {
+	Value          value.Value // a data property's value
+	Getter, Setter value.Value // an accessor property's functions (undefined: none)
+	Flags          Flags
+}
+
+// IsAccessor reports whether p is an accessor property.
+func (p Property) IsAccessor() bool { return p.Flags&IsAccessor != 0 }
+
+// New makes an ordinary object with prototype proto (nil: none).
+func New(r *Realm, proto *Object) *Object {
+	return &Object{Header: value.Header{Kind: value.KindObject}, shape: r.rootFor(proto)}
+}
+
+// NewWithClass makes an object whose class hooks make it exotic.
+func NewWithClass(r *Realm, proto *Object, c *Class) *Object {
+	o := New(r, proto)
+	o.class = c
+	return o
+}
+
+// Value is o as a value.
+func (o *Object) Value() value.Value { return value.FromHeap(unsafe.Pointer(o)) }
+
+// Of is v's object, or nil when v isn't one.
+func Of(v value.Value) *Object {
+	if v.HeapKind() == value.KindObject {
+		return (*Object)(v.Pointer())
+	}
+	return nil
+}
+
+// Realm is o's realm.
+func (o *Object) Realm() *Realm { return o.shape.realm }
+
+// Shape is o's current shape.
+func (o *Object) Shape() *Shape { return o.shape }
+
+// Class is o's class (nil: ordinary).
+func (o *Object) Class() *Class { return o.class }
+
+// Proto is o's prototype.
+func (o *Object) Proto() *Object { return o.shape.proto }
+
+// Host is the embedder's value set with SetHost.
+func (o *Object) Host() any { return o.host }
+
+// SetHost attaches an embedder's value to o.
+func (o *Object) SetHost(v any) { o.host = v }
+
+// Extensible reports whether properties can be added to o.
+func (o *Object) Extensible() bool { return !o.shape.nonExt }
+
+func (o *Object) slot(i int32) value.Value {
+	if i < int32(len(o.inline)) {
+		return o.inline[i]
+	}
+	return o.slots[i-int32(len(o.inline))]
+}
+
+func (o *Object) setSlot(i int32, v value.Value) {
+	if i < int32(len(o.inline)) {
+		o.inline[i] = v
+		return
+	}
+	o.slots[i-int32(len(o.inline))] = v
+}
+
+// putSlot stores into slot i, growing the slots if it is the next one.
+func (o *Object) putSlot(i int32, v value.Value) {
+	if i < int32(len(o.inline)) {
+		o.inline[i] = v
+		return
+	}
+	j := int(i) - len(o.inline)
+	if j == len(o.slots) {
+		o.slots = append(o.slots, v)
+		return
+	}
+	o.slots[j] = v
+}
+
+// changed notes a structural change to o, which matters to caches when
+// o is a prototype.
+func (o *Object) changed() {
+	if o.flags&isProto != 0 {
+		o.shape.realm.epoch++
+	}
+}
+
+func (o *Object) isIndex(key atom.Atom) (uint32, bool) {
+	if i, ok := key.TaggedIndex(); ok {
+		return i, true
+	}
+	return o.shape.realm.Atoms.ArrayIndex(key)
+}
+
+// GetOwnProperty is o's own property key.
+func (o *Object) GetOwnProperty(key atom.Atom) (Property, bool) {
+	if o.class != nil && o.class.GetOwnProperty != nil {
+		return o.class.GetOwnProperty(o, key)
+	}
+	return o.OrdinaryGetOwnProperty(key)
+}
+
+// OrdinaryGetOwnProperty is GetOwnProperty without class hooks.
+func (o *Object) OrdinaryGetOwnProperty(key atom.Atom) (Property, bool) {
+	if i, ok := o.isIndex(key); ok {
+		v, f, ok := o.elems.get(i)
+		if !ok {
+			return Property{}, false
+		}
+		return toProperty(v, f), true
+	}
+	p, ok := o.shape.lookup(key)
+	if !ok {
+		return Property{}, false
+	}
+	return toProperty(o.slot(p.slot), p.flags), true
+}
+
+func toProperty(v value.Value, f Flags) Property {
+	if f&IsAccessor != 0 {
+		a := AccessorOf(v)
+		return Property{Getter: a.Get, Setter: a.Set, Flags: f}
+	}
+	return Property{Value: v, Flags: f}
+}
+
+// getOwn is o's own property key's value, or its *Accessor's value.
+func (o *Object) getOwn(key atom.Atom) (value.Value, bool) {
+	if o.class != nil && o.class.GetOwnProperty != nil {
+		p, ok := o.class.GetOwnProperty(o, key)
+		if !ok {
+			return value.Undefined, false
+		}
+		if p.IsAccessor() {
+			return newAccessor(p.Getter, p.Setter), true
+		}
+		return p.Value, true
+	}
+	if i, ok := o.isIndex(key); ok {
+		v, _, ok := o.elems.get(i)
+		return v, ok
+	}
+	p, ok := o.shape.lookup(key)
+	if !ok {
+		return value.Undefined, false
+	}
+	return o.slot(p.slot), true
+}
+
+// Get looks key up on o and its prototype chain. The value found is an
+// accessor's *Accessor (see AccessorOf) when the property is an
+// accessor, for the caller to call its getter.
+func (o *Object) Get(key atom.Atom) (value.Value, bool) {
+	for p := o; p != nil; p = p.shape.proto {
+		if v, ok := p.getOwn(key); ok {
+			return v, true
+		}
+	}
+	return value.Undefined, false
+}
+
+// SetResult is the outcome of Set.
+type SetResult uint8
+
+const (
+	SetDone       SetResult = iota // stored
+	SetFailed                      // read-only, or not extensible
+	SetCallSetter                  // an accessor: the caller calls its setter
+)
+
+// Set is o.key = v by the ordinary [[Set]], with o as the receiver.
+// When an accessor is found it returns SetCallSetter and the accessor.
+func (o *Object) Set(key atom.Atom, v value.Value) (SetResult, *Accessor) {
+	if i, ok := o.isIndex(key); ok {
+		return o.setIndexKey(i, v)
+	}
+	if o.class == nil && o.shape.dict == nil {
+		if p, ok := o.shape.lookup(key); ok {
+			return o.setFound(p, v)
+		}
+	}
+	return o.setSlow(key, v)
+}
+
+func (o *Object) setFound(p prop, v value.Value) (SetResult, *Accessor) {
+	switch {
+	case p.flags&IsAccessor != 0:
+		return SetCallSetter, AccessorOf(o.slot(p.slot))
+	case p.flags&Writable == 0:
+		return SetFailed, nil
+	}
+	o.setSlot(p.slot, v)
+	return SetDone, nil
+}
+
+// setSlow finds where key is (own, inherited or nowhere) and sets it.
+func (o *Object) setSlow(key atom.Atom, v value.Value) (SetResult, *Accessor) {
+	for h := o; h != nil; h = h.shape.proto {
+		p, ok := h.GetOwnProperty(key)
+		if !ok {
+			continue
+		}
+		if p.IsAccessor() {
+			return SetCallSetter, &Accessor{Header: value.Header{Kind: value.KindAccessor}, Get: p.Getter, Set: p.Setter}
+		}
+		if p.Flags&Writable == 0 {
+			return SetFailed, nil
+		}
+		if h == o {
+			p.Value = v
+			if !o.DefineOwnProperty(key, p) {
+				return SetFailed, nil
+			}
+			return SetDone, nil
+		}
+		break
+	}
+	if !o.DefineOwnProperty(key, Property{Value: v, Flags: Default}) {
+		return SetFailed, nil
+	}
+	return SetDone, nil
+}
+
+func (o *Object) setIndexKey(i uint32, v value.Value) (SetResult, *Accessor) {
+	if o.class == nil {
+		if _, f, ok := o.elems.get(i); ok {
+			if f&IsAccessor != 0 {
+				v, _, _ := o.elems.get(i)
+				return SetCallSetter, AccessorOf(v)
+			}
+			if f&Writable == 0 {
+				return SetFailed, nil
+			}
+			o.elems.set(i, v)
+			return SetDone, nil
+		}
+	}
+	return o.setSlow(o.shape.realm.Atoms.IndexAtom(i), v)
+}
+
+// DefineOwnProperty makes or replaces o's own property key with p's
+// value and attributes, as a whole. It does not check the descriptor
+// against the property it replaces (that is the runtime's
+// ValidateAndApplyPropertyDescriptor); it fails only when adding to a
+// non-extensible object, or for a class hook's reasons.
+func (o *Object) DefineOwnProperty(key atom.Atom, p Property) bool {
+	if o.class != nil && o.class.DefineOwnProperty != nil {
+		return o.class.DefineOwnProperty(o, key, p)
+	}
+	return o.OrdinaryDefineOwnProperty(key, p)
+}
+
+// OrdinaryDefineOwnProperty is DefineOwnProperty without class hooks.
+func (o *Object) OrdinaryDefineOwnProperty(key atom.Atom, p Property) bool {
+	v := p.Value
+	if p.IsAccessor() {
+		v = newAccessor(p.Getter, p.Setter)
+		p.Flags &^= Writable
+	}
+	if i, ok := o.isIndex(key); ok {
+		return o.defineIndex(i, v, p.Flags)
+	}
+	s := o.shape
+	old, exists := s.lookup(key)
+	switch {
+	case exists && old.flags == p.Flags:
+		o.setSlot(old.slot, v)
+		return true
+	case exists && s.dict != nil:
+		s.dict.props[s.dict.index[key]].flags = p.Flags
+		o.setSlot(old.slot, v)
+	case exists:
+		o.shape = s.rebuild(s.proto, func(q prop) prop {
+			if q.key == key {
+				q.flags = p.Flags
+			}
+			return q
+		})
+		o.setSlot(old.slot, v)
+	case s.nonExt:
+		return false
+	case s.dict != nil:
+		o.putSlot(s.dict.add(s, key, p.Flags), v)
+	case s.n >= maxFastProps:
+		o.shape = s.toDict()
+		o.putSlot(o.shape.dict.add(o.shape, key, p.Flags), v)
+	default:
+		o.shape = s.child(key, p.Flags)
+		o.putSlot(o.shape.n-1, v)
+	}
+	o.changed()
+	return true
+}
+
+// Delete removes o's own property key, failing when it isn't
+// configurable.
+func (o *Object) Delete(key atom.Atom) bool {
+	if o.class != nil && o.class.Delete != nil {
+		return o.class.Delete(o, key)
+	}
+	return o.OrdinaryDelete(key)
+}
+
+// OrdinaryDelete is Delete without class hooks.
+func (o *Object) OrdinaryDelete(key atom.Atom) bool {
+	if i, ok := o.isIndex(key); ok {
+		return o.elems.delete(i)
+	}
+	s := o.shape
+	p, ok := s.lookup(key)
+	if !ok {
+		return true
+	}
+	if p.flags&Configurable == 0 {
+		return false
+	}
+	switch {
+	case s.dict != nil:
+		o.setSlot(s.dict.remove(key), value.Undefined)
+	case s.key == key: // the last added: back to the shape before it
+		o.shape = s.parent
+		o.setSlot(p.slot, value.Undefined)
+		if p.slot >= int32(len(o.inline)) {
+			o.slots = o.slots[:len(o.slots)-1]
+		}
+	default:
+		o.shape = s.toDict()
+		o.setSlot(o.shape.dict.remove(key), value.Undefined)
+	}
+	o.changed()
+	return true
+}
+
+// SetProto sets o's prototype, failing when o isn't extensible (and p
+// is a change) or p would make a cycle.
+func (o *Object) SetProto(p *Object) bool {
+	s := o.shape
+	if s.proto == p {
+		return true
+	}
+	if s.nonExt {
+		return false
+	}
+	for q := p; q != nil; q = q.shape.proto {
+		if q == o {
+			return false
+		}
+	}
+	if s.dict != nil {
+		s.proto = p
+		o.shape.realm.rootFor(p) // (marks p as a prototype)
+	} else {
+		o.shape = s.rebuild(p, nil)
+	}
+	o.changed()
+	return true
+}
+
+// PreventExtensions makes o non-extensible.
+func (o *Object) PreventExtensions() {
+	if o.shape.nonExt {
+		return
+	}
+	if o.shape.dict != nil {
+		o.shape.nonExt = true
+	} else {
+		o.shape = o.shape.nonExtensible()
+	}
+	o.changed()
+}
+
+// OwnKeys is o's own keys in the spec's order: array indexes ascending,
+// then strings and then symbols, each in the order they were added.
+func (o *Object) OwnKeys() []atom.Atom {
+	if o.class != nil && o.class.OwnKeys != nil {
+		return o.class.OwnKeys(o)
+	}
+	return o.OrdinaryOwnKeys()
+}
+
+// OrdinaryOwnKeys is OwnKeys without class hooks.
+func (o *Object) OrdinaryOwnKeys() []atom.Atom {
+	t := o.shape.realm.Atoms
+	var keys []atom.Atom
+	for _, i := range o.elems.indexes() {
+		keys = append(keys, t.IndexAtom(i))
+	}
+	var ps []prop
+	if d := o.shape.dict; d != nil {
+		ps = d.props
+	} else {
+		ps = o.shape.props()
+	}
+	var syms []atom.Atom
+	for _, p := range ps {
+		switch {
+		case p.key == 0:
+		case t.IsSymbol(p.key):
+			syms = append(syms, p.key)
+		default:
+			keys = append(keys, p.key)
+		}
+	}
+	return append(keys, syms...)
+}
+
+// sortedIndexes sorts a dictionary's indexes.
+func sortedIndexes(m map[uint32]elemProp) []uint32 {
+	is := make([]uint32, 0, len(m))
+	for i := range m {
+		is = append(is, i)
+	}
+	slices.Sort(is)
+	return is
+}

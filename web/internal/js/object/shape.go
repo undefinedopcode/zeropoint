@@ -1,0 +1,278 @@
+// Package object is the new engine's objects: shapes, dictionary mode,
+// indexed elements with kinds, class hooks for exotic objects, and
+// inline caches.
+//
+// An object's prototype is held by its shape: each prototype has a root
+// shape for the objects that inherit from it, and adding a property
+// moves an object along a shared transition tree from that root. So one
+// pointer compare of shapes checks both an object's own layout and its
+// prototype, and an inline cache needs nothing more for own properties.
+// Caches of properties found on a prototype also check the realm's
+// epoch, which every structural change to a prototype object bumps.
+//
+// An object whose properties are deleted (other than the last added),
+// or that gets too many, moves to a dictionary shape of its own, which
+// caches never hold.
+//
+// Nothing here is safe for concurrent use: a realm and its objects
+// belong to one goroutine at a time.
+package object
+
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+)
+
+// Flags are a property's attributes.
+type Flags uint8
+
+const (
+	Writable Flags = 1 << iota
+	Enumerable
+	Configurable
+	IsAccessor // the slot holds an *Accessor; Writable is meaningless
+
+	// Default is a property made by assignment.
+	Default = Writable | Enumerable | Configurable
+)
+
+// maxFastProps is the most properties a shared shape holds; an object
+// given more moves to a dictionary shape.
+const maxFastProps = 128
+
+// Realm is the context a runtime's objects share: its atom table, the
+// root shape of objects with no prototype, and the prototype epoch.
+type Realm struct {
+	Atoms    *atom.Table
+	epoch    uint32
+	nullRoot *Shape
+}
+
+// NewRealm makes a realm whose keys are interned in t.
+func NewRealm(t *atom.Table) *Realm {
+	r := &Realm{Atoms: t}
+	r.nullRoot = &Shape{realm: r}
+	return r
+}
+
+// Epoch is the prototype epoch: it changes whenever an object used as a
+// prototype changes its properties' layout or its own prototype.
+func (r *Realm) Epoch() uint32 { return r.epoch }
+
+// Shape is the layout of an object's named properties and its
+// prototype.
+type Shape struct {
+	realm  *Realm
+	proto  *Object
+	parent *Shape
+	key    atom.Atom // the property this shape added (0 for a root or the non-extensible marker)
+	flags  Flags     // its flags
+	n      int32     // the properties (slots) in the shape
+	nonExt bool      // objects of this shape are not extensible
+
+	trans map[transKey]*Shape
+	table *propTable // the properties, made when first looked up
+	dict  *dict      // non-nil: a dictionary shape, one object's own
+}
+
+type transKey struct {
+	key   atom.Atom
+	flags Flags
+}
+
+type prop struct {
+	key   atom.Atom // 0: deleted (in a dictionary)
+	flags Flags
+	slot  int32
+}
+
+type propTable struct {
+	props []prop
+	index map[atom.Atom]int32 // made past a few properties
+}
+
+// dict is a dictionary shape's properties, in insertion order.
+type dict struct {
+	props []prop
+	index map[atom.Atom]int32 // key → position in props
+	free  []int32             // slots freed by deletes
+	dead  int                 // deleted entries in props
+}
+
+// Proto is the prototype of objects of this shape.
+func (s *Shape) Proto() *Object { return s.proto }
+
+// IsDictionary reports whether s is a dictionary shape.
+func (s *Shape) IsDictionary() bool { return s.dict != nil }
+
+// Count is the number of named properties in s.
+func (s *Shape) Count() int {
+	if s.dict != nil {
+		return len(s.dict.props) - s.dict.dead
+	}
+	return len(s.props())
+}
+
+// rootFor is the root shape of objects whose prototype is p.
+func (r *Realm) rootFor(p *Object) *Shape {
+	if p == nil {
+		return r.nullRoot
+	}
+	if p.childRoot == nil {
+		p.childRoot = &Shape{realm: r, proto: p}
+		p.flags |= isProto
+	}
+	return p.childRoot
+}
+
+// child is the shape after adding key with flags.
+func (s *Shape) child(key atom.Atom, f Flags) *Shape {
+	tk := transKey{key, f}
+	if c := s.trans[tk]; c != nil {
+		return c
+	}
+	c := &Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt}
+	if s.trans == nil {
+		s.trans = map[transKey]*Shape{}
+	}
+	s.trans[tk] = c
+	return c
+}
+
+// nonExtensible is the shape after preventExtensions.
+func (s *Shape) nonExtensible() *Shape {
+	if s.nonExt {
+		return s
+	}
+	tk := transKey{0, 0}
+	if c := s.trans[tk]; c != nil {
+		return c
+	}
+	c := &Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true}
+	if s.trans == nil {
+		s.trans = map[transKey]*Shape{}
+	}
+	s.trans[tk] = c
+	return c
+}
+
+// props is a shared shape's properties in the order they were added.
+func (s *Shape) props() []prop {
+	if s.table == nil {
+		var ps []prop
+		for x := s; x != nil; x = x.parent {
+			if x.key != 0 {
+				ps = append(ps, prop{key: x.key, flags: x.flags, slot: x.n - 1})
+			}
+		}
+		for i, j := 0, len(ps)-1; i < j; i, j = i+1, j-1 {
+			ps[i], ps[j] = ps[j], ps[i]
+		}
+		t := &propTable{props: ps}
+		if len(ps) > 8 {
+			t.index = make(map[atom.Atom]int32, len(ps))
+			for i, p := range ps {
+				t.index[p.key] = int32(i)
+			}
+		}
+		s.table = t
+	}
+	return s.table.props
+}
+
+// lookup finds key's property in s.
+func (s *Shape) lookup(key atom.Atom) (prop, bool) {
+	if d := s.dict; d != nil {
+		if i, ok := d.index[key]; ok {
+			return d.props[i], true
+		}
+		return prop{}, false
+	}
+	if s.n == 0 {
+		return prop{}, false
+	}
+	if s.key == key { // (the last added: a common case)
+		return prop{key: key, flags: s.flags, slot: s.n - 1}, true
+	}
+	ps := s.props()
+	if s.table.index != nil {
+		if i, ok := s.table.index[key]; ok {
+			return ps[i], true
+		}
+		return prop{}, false
+	}
+	for _, p := range ps {
+		if p.key == key {
+			return p, true
+		}
+	}
+	return prop{}, false
+}
+
+// rebuild is the shared shape with s's properties (as changed by edit)
+// on proto's root; slots stay where they are.
+func (s *Shape) rebuild(proto *Object, edit func(p prop) prop) *Shape {
+	n := s.realm.rootFor(proto)
+	for _, p := range s.props() {
+		if edit != nil {
+			p = edit(p)
+		}
+		n = n.child(p.key, p.flags)
+	}
+	if s.nonExt {
+		n = n.nonExtensible()
+	}
+	return n
+}
+
+// toDict is a new dictionary shape holding s's properties.
+func (s *Shape) toDict() *Shape {
+	ps := s.props()
+	d := &dict{props: make([]prop, len(ps), len(ps)+4), index: make(map[atom.Atom]int32, len(ps)+4)}
+	copy(d.props, ps)
+	for i, p := range ps {
+		d.index[p.key] = int32(i)
+	}
+	return &Shape{realm: s.realm, proto: s.proto, n: s.n, nonExt: s.nonExt, dict: d}
+}
+
+// add puts a property in a dictionary shape, returning its slot.
+func (d *dict) add(s *Shape, key atom.Atom, f Flags) int32 {
+	var slot int32
+	if n := len(d.free); n > 0 {
+		slot = d.free[n-1]
+		d.free = d.free[:n-1]
+	} else {
+		slot = s.n
+		s.n++
+	}
+	d.index[key] = int32(len(d.props))
+	d.props = append(d.props, prop{key: key, flags: f, slot: slot})
+	return slot
+}
+
+// remove takes key out of a dictionary shape, returning its freed slot.
+func (d *dict) remove(key atom.Atom) int32 {
+	i := d.index[key]
+	slot := d.props[i].slot
+	delete(d.index, key)
+	d.props[i] = prop{}
+	d.dead++
+	d.free = append(d.free, slot)
+	if d.dead > 16 && d.dead > len(d.props)/2 {
+		d.compact()
+	}
+	return slot
+}
+
+func (d *dict) compact() {
+	ps := d.props[:0]
+	for _, p := range d.props {
+		if p.key != 0 {
+			d.index[p.key] = int32(len(ps))
+			ps = append(ps, p)
+		}
+	}
+	clear(d.props[len(ps):])
+	d.props = ps
+	d.dead = 0
+}

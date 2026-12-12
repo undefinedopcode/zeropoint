@@ -1,0 +1,145 @@
+package object
+
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// IC is an inline cache for one property access site: up to four
+// shapes, each with where the property is. A site uses its cache for
+// gets or for sets, not both. The zero IC is empty.
+//
+// A hit is a shape compare and a load or store: own properties need no
+// more, since a shape fixes both an object's layout and its prototype.
+// Hits on a prototype's property, and cached additions (whose check that
+// no prototype has a setter or a read-only property of that name
+// depends on the chain), also check the realm's epoch.
+type IC struct {
+	e    [4]icEntry
+	n    uint8
+	next uint8 // the entry to replace when full
+}
+
+type icEntry struct {
+	shape  *Shape
+	holder *Object // the prototype the property is on (nil: own)
+	slot   int32
+	epoch  uint32
+	added  *Shape // for a set that adds the property: the shape after
+}
+
+// Get is o.key, through the cache: the value, or an accessor's
+// *Accessor (see AccessorOf) for the caller to call.
+func (c *IC) Get(o *Object, key atom.Atom) (value.Value, bool) {
+	s := o.shape
+	for i := uint8(0); i < c.n; i++ {
+		e := &c.e[i]
+		if e.shape != s {
+			continue
+		}
+		if e.holder == nil {
+			return o.slot(e.slot), true
+		}
+		if e.epoch == s.realm.epoch {
+			return e.holder.slot(e.slot), true
+		}
+	}
+	return c.getMiss(o, key)
+}
+
+func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
+	if !cacheable(o, key) {
+		return o.Get(key)
+	}
+	for h := o; h != nil; h = h.shape.proto {
+		if h.class != nil {
+			return o.Get(key)
+		}
+		if _, ok := h.isIndex(key); ok {
+			return o.Get(key)
+		}
+		p, ok := h.shape.lookup(key)
+		if !ok {
+			continue
+		}
+		e := icEntry{shape: o.shape, slot: p.slot, epoch: o.shape.realm.epoch}
+		if h != o {
+			e.holder = h
+		}
+		c.put(e)
+		return h.slot(p.slot), true
+	}
+	return value.Undefined, false
+}
+
+// Set is o.key = v, through the cache (see Object.Set).
+func (c *IC) Set(o *Object, key atom.Atom, v value.Value) (SetResult, *Accessor) {
+	s := o.shape
+	for i := uint8(0); i < c.n; i++ {
+		e := &c.e[i]
+		if e.shape != s {
+			continue
+		}
+		if e.added == nil {
+			o.setSlot(e.slot, v)
+			return SetDone, nil
+		}
+		if e.epoch == s.realm.epoch {
+			o.shape = e.added
+			o.putSlot(e.slot, v)
+			o.changed()
+			return SetDone, nil
+		}
+	}
+	return c.setMiss(o, key, v)
+}
+
+func (c *IC) setMiss(o *Object, key atom.Atom, v value.Value) (SetResult, *Accessor) {
+	if !cacheable(o, key) {
+		return o.Set(key, v)
+	}
+	before := o.shape
+	if p, ok := before.lookup(key); ok {
+		r, a := o.setFound(p, v)
+		if r == SetDone {
+			c.put(icEntry{shape: before, slot: p.slot})
+		}
+		return r, a
+	}
+	// Adding: cacheable only when no prototype has the key or a hook.
+	for h := before.proto; h != nil; h = h.shape.proto {
+		if h.class != nil {
+			return o.Set(key, v)
+		}
+		if _, ok := h.shape.lookup(key); ok {
+			return o.Set(key, v)
+		}
+	}
+	epoch := before.realm.epoch
+	r, a := o.Set(key, v)
+	if r == SetDone && o.shape.dict == nil && o.shape.parent == before && o.shape.key == key {
+		if o.flags&isProto != 0 {
+			epoch = before.realm.epoch // (adding to a prototype bumped it)
+		}
+		c.put(icEntry{shape: before, slot: o.shape.n - 1, epoch: epoch, added: o.shape})
+	}
+	return r, a
+}
+
+func cacheable(o *Object, key atom.Atom) bool {
+	if o.class != nil || o.shape.dict != nil {
+		return false
+	}
+	_, idx := o.isIndex(key)
+	return !idx
+}
+
+func (c *IC) put(e icEntry) {
+	if c.n < uint8(len(c.e)) {
+		c.e[c.n] = e
+		c.n++
+		return
+	}
+	c.e[c.next] = e
+	c.next = (c.next + 1) % uint8(len(c.e))
+}
