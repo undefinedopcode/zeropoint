@@ -171,6 +171,42 @@ func (r *Runtime) dynamicClass() *object.Class {
 type indexed struct {
 	items []value.Value // made so far (Hole: not yet)
 	item  func(i int) Value
+	// live collections: their length and items asked for each time
+	length func() int
+}
+
+// len is how many items x has.
+func (x *indexed) len() int {
+	if x.length != nil {
+		return x.length()
+	}
+	return len(x.items)
+}
+
+// get is item i (i < len()).
+func (x *indexed) get(i int) value.Value {
+	if x.length != nil {
+		return x.item(i).raw()
+	}
+	if x.items[i] == value.Hole {
+		x.items[i] = x.item(i).raw()
+	}
+	return x.items[i]
+}
+
+// NewLiveIndexed is an object of prototype proto embedding v, with
+// length() read-only, enumerable, configurable indexed properties (a
+// live NodeList, an HTMLCollection), asked for each time they're read.
+func (r *Runtime) NewLiveIndexed(proto *Object, v any, length func() int, item func(i int) Value) *Object {
+	if r.indexed == nil {
+		r.indexed = r.indexedClass()
+	}
+	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.indexed)
+	o.SetHost(&indexed{item: item, length: length})
+	if v != nil {
+		o.Embed(v)
+	}
+	return (*Object)(o)
 }
 
 // NewIndexed is an object of prototype proto with n read-only,
@@ -194,7 +230,7 @@ func (r *Runtime) indexedClass() *object.Class {
 	idx := func(o *object.Object, k atom.Atom) (*indexed, int, bool) {
 		x := o.Host().(*indexed)
 		i, ok := tab.ArrayIndex(k)
-		if !ok || int(i) >= len(x.items) {
+		if !ok || int(i) >= x.len() {
 			return x, 0, false
 		}
 		return x, int(i), true
@@ -206,10 +242,7 @@ func (r *Runtime) indexedClass() *object.Class {
 			if !ok {
 				return o.OrdinaryGetOwnProperty(k)
 			}
-			if x.items[i] == value.Hole {
-				x.items[i] = x.item(i).raw()
-			}
-			return object.Property{Value: x.items[i], Flags: object.Enumerable | object.Configurable}, true
+			return object.Property{Value: x.get(i), Flags: object.Enumerable | object.Configurable}, true
 		},
 		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) bool {
 			if _, _, ok := idx(o, k); ok {
@@ -225,8 +258,9 @@ func (r *Runtime) indexedClass() *object.Class {
 		},
 		OwnKeys: func(o *object.Object) []atom.Atom {
 			x := o.Host().(*indexed)
-			ks := make([]atom.Atom, 0, len(x.items))
-			for i := range x.items {
+			n := x.len()
+			ks := make([]atom.Atom, 0, n)
+			for i := range n {
 				ks = append(ks, tab.IndexAtom(uint32(i)))
 			}
 			return append(ks, o.OrdinaryOwnKeys()...)
@@ -298,4 +332,108 @@ func (o *Object) BufferSource() ([]byte, bool) {
 	}
 	b, _, ok := o.ViewData()
 	return b, ok
+}
+
+// ---- iterables (WebIDL's iterable declarations)
+
+// ValueIterable makes proto's objects value iterables (iterable<V>, with
+// an indexed getter and a length): their @@iterator, entries, keys,
+// values and forEach are Array.prototype's.
+func (r *Runtime) ValueIterable(proto *Object) {
+	ap := (*Object)(r.rt.ArrayProto)
+	for _, n := range []string{"entries", "keys", "values", "forEach"} {
+		proto.Define(n, ap.Get(n), Method)
+	}
+	it := r.symbol("iterator")
+	proto.raw().DefineOwnProperty(it, object.Property{Value: ap.Get("values").raw(), Flags: object.Writable | object.Configurable})
+}
+
+// symbol is the well-known symbol Symbol[name]'s key.
+func (r *Runtime) symbol(name string) atom.Atom {
+	v, _ := r.rt.Global.Get(r.rt.Atoms.InternString("Symbol"))
+	if so := object.Of(v); so != nil {
+		if s, _ := so.Get(r.rt.Atoms.InternString(name)); atom.SymbolOf(s) != nil {
+			return atom.SymbolOf(s).Atom()
+		}
+	}
+	panic("js: no Symbol." + name)
+}
+
+// PairIterable makes proto's objects pair iterables (iterable<K, V>)
+// named name: entries, keys, values, forEach and @@iterator iterate the
+// pairs pairs gives for an object (asked again at each step, so the
+// iteration sees changes, as the spec's does).
+func (r *Runtime) PairIterable(proto *Object, name string, pairs func(this Value) []Entry[Value]) {
+	ip := r.NewObjectWithProto((*Object)(r.rt.IteratorProto))
+	r.tag(ip, name+" Iterator")
+	type iter struct {
+		this Value
+		kind int // 0 entries, 1 keys, 2 values
+		i    int
+	}
+	key := r.NewPrivateKey("iteration")
+	ip.SetMethod("next", 0, func(c Call) Value {
+		o := c.This.Object()
+		var it *iter
+		if o != nil {
+			if v, ok := o.GetPrivate(key); ok {
+				it, _ = v.Object().Embedded().(*iter)
+			}
+		}
+		if it == nil {
+			panic(r.TypeError("next method called on an incompatible receiver"))
+		}
+		res := r.NewObject()
+		ps := pairs(it.this)
+		if it.i >= len(ps) {
+			it.i = len(ps)
+			res.Define("value", Undefined, Default)
+			res.Define("done", True, Default)
+			return res.Value()
+		}
+		p := ps[it.i]
+		it.i++
+		var v Value
+		switch it.kind {
+		case 0:
+			v = r.NewArray(Str(p.Key), p.Value).Value()
+		case 1:
+			v = Str(p.Key)
+		default:
+			v = p.Value
+		}
+		res.Define("value", v, Default)
+		res.Define("done", False, Default)
+		return res.Value()
+	})
+	mk := func(kind int) Func {
+		return func(c Call) Value {
+			pairs(c.This) // (its brand check)
+			o := r.NewObjectWithProto(ip)
+			box := r.NewObject()
+			box.Embed(&iter{this: c.This, kind: kind})
+			o.SetPrivate(key, box.Value())
+			return o.Value()
+		}
+	}
+	entries := proto.SetMethod("entries", 0, mk(0))
+	proto.SetMethod("keys", 0, mk(1))
+	proto.SetMethod("values", 0, mk(2))
+	proto.raw().DefineOwnProperty(r.symbol("iterator"), object.Property{Value: entries.raw().Value(), Flags: object.Writable | object.Configurable})
+	proto.SetMethod("forEach", 1, func(c Call) Value {
+		f := c.Arg(0)
+		if !f.IsFunction() {
+			panic(r.TypeError("The callback provided as parameter 1 is not a function."))
+		}
+		for i := 0; ; i++ {
+			ps := pairs(c.This)
+			if i >= len(ps) {
+				break
+			}
+			if _, err := r.rt.Call(f.raw(), c.Arg(1).raw(), raws([]Value{ps[i].Value, Str(ps[i].Key), c.This})); err != nil {
+				panic(r.exceptionOf(err))
+			}
+		}
+		return Undefined
+	})
 }

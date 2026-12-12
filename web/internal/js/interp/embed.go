@@ -227,3 +227,39 @@ func (rt *Runtime) Describe(v value.Value) string { return rt.describe(v) }
 // Running reports whether script code (or a native it called) is
 // running.
 func (rt *Runtime) Running() bool { return len(rt.frames) > 0 || rt.nativeDepth > 0 }
+
+// ArrayIterationPristine reports whether iterating array o gives its
+// elements in order (its @@iterator and %ArrayIteratorPrototype%.next
+// are the built-ins).
+func (rt *Runtime) ArrayIterationPristine(o *object.Object) bool { return rt.plainArrayIter(o) }
+
+// Iterate calls f with each value v's iterator gives, till f returns
+// false or the iterator is done; stopping early, or f panicking, closes
+// the iterator.
+func (rt *Runtime) Iterate(v value.Value, f func(value.Value) bool) (th *Throw) {
+	it, next, th := rt.getIterator(v)
+	if th != nil {
+		return th
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			rt.iterClose(it, true)
+		}
+	}()
+	for {
+		x, done, th := rt.iterStep(it, next)
+		if th != nil {
+			ok = true // (a throw from the iterator itself: no close)
+			return th
+		}
+		if done {
+			ok = true
+			return nil
+		}
+		if !f(x) {
+			ok = true
+			return rt.iterClose(it, false)
+		}
+	}
+}

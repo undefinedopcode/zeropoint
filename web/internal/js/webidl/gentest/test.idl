@@ -1,0 +1,67 @@
+// A sample of the IDL the generator handles, for its tests.
+
+enum Shade { "light", "dark" };
+
+dictionary BaseOptions {
+  boolean bubbles = false;
+};
+
+dictionary ThingOptions : BaseOptions {
+  required DOMString label;
+  long count;
+  sequence<DOMString> tags = [];
+  Shade shade = "light";
+  double? weight = null;
+};
+
+callback Visitor = boolean (Thing thing, unsigned long index);
+
+typedef [EnforceRange] unsigned long Count;
+
+[Exposed=Window]
+interface Thing {
+  constructor(DOMString name, optional ThingOptions options = {});
+  const unsigned short RED = 1;
+  const unsigned short GREEN = 0x2;
+  readonly attribute DOMString name;
+  attribute long size;
+  attribute Shade shade;
+  attribute Thing? parent;
+  attribute DOMString? note;
+  [LegacyLenientThis] readonly attribute boolean lenient;
+  stringifier readonly attribute DOMString label;
+  Thing add(Thing child, optional boolean deep = false, optional Count times);
+  sequence<Thing> children();
+  undefined visit(Visitor visitor);
+  ThingOptions options();
+  unsigned long long big(unsigned long long x);
+  double ratio(double x, unrestricted double y);
+  DOMString join(DOMString sep, DOMString... parts);
+  any pick(long n);
+  any pick(long n, long m);
+  static Thing make(optional DOMString name = "made");
+  record<DOMString, long> counts();
+  octet clampIt([Clamp] octet x);
+};
+
+[Exposed=Window]
+interface Special : Thing {
+  readonly attribute boolean special;
+};
+
+[Exposed=Window]
+interface ThingList {
+  getter Thing? item(unsigned long index);
+  readonly attribute unsigned long length;
+  iterable<Thing>;
+};
+
+[Exposed=Window]
+interface Bag {
+  iterable<DOMString, long>;
+};
+
+namespace Tools {
+  const long ANSWER = 42;
+  double twice(double x);
+};

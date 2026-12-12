@@ -1,0 +1,9 @@
+{
+  "Package": "gentest",
+  "Host": "host",
+  "Types": {
+    "Thing": {"Go": "*thing", "Wrap": "h.wrap(%s)"},
+    "Special": {"Go": "*thing", "Wrap": "h.wrap(%s)", "Check": "%s.special"},
+    "ThingList": {"Go": "*thing", "Wrap": "h.wrap(%s)"}
+  }
+}
