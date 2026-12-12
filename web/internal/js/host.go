@@ -1,0 +1,301 @@
+package js
+
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// ---- interfaces (WebIDL's: a constructor and its prototype)
+
+// Interface is a WebIDL interface's constructor and prototype object.
+type Interface struct {
+	Ctor, Proto *Object
+}
+
+// NewInterface makes an interface: its prototype inherits from parent's
+// (Object.prototype's if parent is nil) and its constructor from
+// parent's constructor. ctor is what new Name(...) does (This is the
+// new object, NewTarget set); nil: it throws "Illegal constructor".
+// Called without new, the constructor throws.
+func (r *Runtime) NewInterface(name string, length int, parent *Interface, ctor Func) *Interface {
+	pp := r.rt.ObjectProto
+	if parent != nil {
+		pp = parent.Proto.raw()
+	}
+	proto := (*Object)(object.New(r.rt.Realm, pp))
+	f := ctor
+	if f == nil {
+		f = func(c Call) Value { panic(r.TypeError("Illegal constructor")) }
+	}
+	c := r.NewConstructor(name, length, func(c Call) Value {
+		if c.NewTarget == nil {
+			panic(r.TypeError("Failed to construct '%s': Please use the 'new' operator, this DOM object constructor cannot be called as a function.", name))
+		}
+		return f(c)
+	}, proto)
+	if parent != nil {
+		c.raw().SetProto(parent.Ctor.raw())
+	}
+	// (a WebIDL interface's prototype property isn't writable)
+	c.raw().DefineOwnProperty(r.rt.Atoms.InternString("prototype"), object.Property{Value: proto.raw().Value()})
+	r.tag(proto, name)
+	return &Interface{Ctor: c, Proto: proto}
+}
+
+// tag sets o's Symbol.toStringTag.
+func (r *Runtime) tag(o *Object, s string) {
+	v, _ := r.rt.Global.Get(r.rt.Atoms.InternString("Symbol"))
+	if so := object.Of(v); so != nil {
+		if t, _ := so.Get(r.rt.Atoms.InternString("toStringTag")); atom.SymbolOf(t) != nil {
+			o.raw().DefineOwnProperty(atom.SymbolOf(t).Atom(), object.Property{Value: atom.New(s).Value(), Flags: object.Configurable})
+		}
+	}
+}
+
+// New makes an object of the interface (as its constructor would, but
+// without calling it), with v embedded.
+func (i *Interface) New(v any) *Object {
+	o := object.New(i.Proto.raw().Realm(), i.Proto.raw())
+	if v != nil {
+		o.Embed(v)
+	}
+	return (*Object)(o)
+}
+
+// ---- private keys
+
+// PrivateKey is a key for values on objects that scripts can't see or
+// reach (not by reflection, not through proxies): a class's private
+// name, made by the host.
+type PrivateKey struct{ sym *atom.Symbol }
+
+// NewPrivateKey is a new private key.
+func (r *Runtime) NewPrivateKey(name string) PrivateKey {
+	return PrivateKey{r.rt.Atoms.NewSymbol(atom.New("#" + name))}
+}
+
+// GetPrivate is o's value for k (false: none).
+func (o *Object) GetPrivate(k PrivateKey) (Value, bool) {
+	if e := o.raw().Private(k.sym); e != nil {
+		return Value(e.Value), true
+	}
+	return Undefined, false
+}
+
+// SetPrivate sets o's value for k.
+func (o *Object) SetPrivate(k PrivateKey, v Value) {
+	if e := o.raw().Private(k.sym); e != nil {
+		e.Value = v.raw()
+		return
+	}
+	o.raw().AddPrivate(object.PrivateElement{Name: k.sym, Kind: object.PrivateField, Value: v.raw()})
+}
+
+// ---- dynamic objects
+
+// DynamicObject is the host's own string-keyed properties (a dataset, a
+// Storage): each is writable, enumerable and configurable. Symbol keys
+// are ordinary properties.
+type DynamicObject interface {
+	Get(key string) (Value, bool)
+	Set(key string, v Value) bool
+	Has(key string) bool
+	Delete(key string) bool
+	Keys() []string
+}
+
+// NewDynamicObject is an object whose string-keyed properties are d's,
+// with prototype proto (Object.prototype if nil).
+func (r *Runtime) NewDynamicObject(d DynamicObject, proto *Object) *Object {
+	if r.dynamic == nil {
+		r.dynamic = r.dynamicClass()
+	}
+	p := (*object.Object)(proto)
+	if p == nil {
+		p = r.rt.ObjectProto
+	}
+	o := object.NewWithClass(r.rt.Realm, p, r.dynamic)
+	o.SetHost(d)
+	return (*Object)(o)
+}
+
+func (r *Runtime) dynamicClass() *object.Class {
+	tab := r.rt.Atoms
+	dyn := func(o *object.Object) DynamicObject { return o.Host().(DynamicObject) }
+	return &object.Class{
+		Name: "Object",
+		GetOwnProperty: func(o *object.Object, k atom.Atom) (object.Property, bool) {
+			if tab.IsSymbol(k) {
+				return o.OrdinaryGetOwnProperty(k)
+			}
+			v, ok := dyn(o).Get(tab.Name(k).String())
+			if !ok {
+				return object.Property{}, false
+			}
+			return object.Property{Value: v.raw(), Flags: object.Writable | object.Enumerable | object.Configurable}, true
+		},
+		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) bool {
+			if tab.IsSymbol(k) {
+				return o.OrdinaryDefineOwnProperty(k, p)
+			}
+			if p.IsAccessor() {
+				return false
+			}
+			return dyn(o).Set(tab.Name(k).String(), Value(p.Value))
+		},
+		Delete: func(o *object.Object, k atom.Atom) bool {
+			if tab.IsSymbol(k) {
+				return o.OrdinaryDelete(k)
+			}
+			return dyn(o).Delete(tab.Name(k).String())
+		},
+		OwnKeys: func(o *object.Object) []atom.Atom {
+			var ks []atom.Atom
+			for _, s := range dyn(o).Keys() {
+				ks = append(ks, tab.InternString(s))
+			}
+			for _, k := range o.OrdinaryOwnKeys() {
+				if tab.IsSymbol(k) {
+					ks = append(ks, k)
+				}
+			}
+			return ks
+		},
+	}
+}
+
+// ---- indexed objects
+
+type indexed struct {
+	items []value.Value // made so far (Hole: not yet)
+	item  func(i int) Value
+}
+
+// NewIndexed is an object of prototype proto with n read-only,
+// enumerable, configurable indexed properties (a NodeList), item(i)
+// called once, when the i'th is first needed.
+func (r *Runtime) NewIndexed(proto *Object, n int, item func(i int) Value) *Object {
+	if r.indexed == nil {
+		r.indexed = r.indexedClass()
+	}
+	items := make([]value.Value, n)
+	for i := range items {
+		items[i] = value.Hole
+	}
+	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.indexed)
+	o.SetHost(&indexed{items: items, item: item})
+	return (*Object)(o)
+}
+
+func (r *Runtime) indexedClass() *object.Class {
+	tab := r.rt.Atoms
+	idx := func(o *object.Object, k atom.Atom) (*indexed, int, bool) {
+		x := o.Host().(*indexed)
+		i, ok := tab.ArrayIndex(k)
+		if !ok || int(i) >= len(x.items) {
+			return x, 0, false
+		}
+		return x, int(i), true
+	}
+	return &object.Class{
+		Name: "Object",
+		GetOwnProperty: func(o *object.Object, k atom.Atom) (object.Property, bool) {
+			x, i, ok := idx(o, k)
+			if !ok {
+				return o.OrdinaryGetOwnProperty(k)
+			}
+			if x.items[i] == value.Hole {
+				x.items[i] = x.item(i).raw()
+			}
+			return object.Property{Value: x.items[i], Flags: object.Enumerable | object.Configurable}, true
+		},
+		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) bool {
+			if _, _, ok := idx(o, k); ok {
+				return false
+			}
+			return o.OrdinaryDefineOwnProperty(k, p)
+		},
+		Delete: func(o *object.Object, k atom.Atom) bool {
+			if _, _, ok := idx(o, k); ok {
+				return false
+			}
+			return o.OrdinaryDelete(k)
+		},
+		OwnKeys: func(o *object.Object) []atom.Atom {
+			x := o.Host().(*indexed)
+			ks := make([]atom.Atom, 0, len(x.items))
+			for i := range x.items {
+				ks = append(ks, tab.IndexAtom(uint32(i)))
+			}
+			return append(ks, o.OrdinaryOwnKeys()...)
+		},
+	}
+}
+
+// ---- promises
+
+// NewPromise is a pending promise and the functions that settle it.
+func (r *Runtime) NewPromise() (p *Object, resolve, reject func(Value)) {
+	o, res, rej := r.rt.NewPromise()
+	return (*Object)(o), func(v Value) { res(v.raw()) }, func(v Value) { rej(v.raw()) }
+}
+
+// PromiseState is a promise's state: "pending", "fulfilled" or
+// "rejected" ("" if p isn't a promise), and its result.
+func (r *Runtime) PromiseState(p *Object) (string, Value) {
+	s, v := r.rt.PromiseState(p.raw().Value())
+	return s, Value(v)
+}
+
+// ---- array buffers
+
+// TypedArrayKind is a typed array's element type (or DataView).
+type TypedArrayKind = interp.TypedArrayKind
+
+const (
+	Int8Array         = interp.Int8Array
+	Uint8Array        = interp.Uint8Array
+	Uint8ClampedArray = interp.Uint8ClampedArray
+	Int16Array        = interp.Int16Array
+	Uint16Array       = interp.Uint16Array
+	Int32Array        = interp.Int32Array
+	Uint32Array       = interp.Uint32Array
+	Float16Array      = interp.Float16Array
+	Float32Array      = interp.Float32Array
+	Float64Array      = interp.Float64Array
+	BigInt64Array     = interp.BigInt64Array
+	BigUint64Array    = interp.BigUint64Array
+	DataView          = interp.DataView
+)
+
+// NewArrayBuffer is an ArrayBuffer holding data (not copied: scripts
+// see and change it).
+func (r *Runtime) NewArrayBuffer(data []byte) *Object { return (*Object)(r.rt.NewArrayBuffer(data)) }
+
+// NewTypedArray is a typed array of kind over a new buffer holding data.
+func (r *Runtime) NewTypedArray(kind TypedArrayKind, data []byte) *Object {
+	return (*Object)(r.rt.NewTypedArray(kind, data))
+}
+
+// ArrayBufferData is o's bytes if it's an ArrayBuffer (nil if detached).
+func (o *Object) ArrayBufferData() ([]byte, bool) {
+	return o.Runtime().rt.ArrayBufferData(o.raw().Value())
+}
+
+// ViewData is the bytes o sees if it's a typed array or DataView, and
+// its kind.
+func (o *Object) ViewData() ([]byte, TypedArrayKind, bool) {
+	return o.Runtime().rt.ViewData(o.raw().Value())
+}
+
+// BufferSource is the bytes of an ArrayBuffer or a view of one (WebIDL's
+// BufferSource).
+func (o *Object) BufferSource() ([]byte, bool) {
+	if b, ok := o.ArrayBufferData(); ok {
+		return b, true
+	}
+	b, _, ok := o.ViewData()
+	return b, ok
+}

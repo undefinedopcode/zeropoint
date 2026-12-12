@@ -22,7 +22,8 @@ type Object struct {
 // objExt is the part of an Object most don't need.
 type objExt struct {
 	class          *Class
-	host           any    // the embedder's value (a DOM node, ...)
+	host           any    // the engine's value for an exotic or built-in object (a promise's state, ...)
+	embed          any    // the embedder's value (a DOM node, ...)
 	childRoot      *Shape // the root shape of objects with this prototype
 	childArrayRoot *Shape // and of arrays
 	private        []PrivateElement
@@ -186,7 +187,7 @@ func (o *Object) Class() *Class {
 // Proto is o's prototype.
 func (o *Object) Proto() *Object { return o.shape.proto }
 
-// Host is the embedder's value set with SetHost.
+// Host is the engine's value set with SetHost.
 func (o *Object) Host() any {
 	if o.ext == nil {
 		return nil
@@ -194,8 +195,20 @@ func (o *Object) Host() any {
 	return o.ext.host
 }
 
-// SetHost attaches an embedder's value to o.
+// SetHost attaches the engine's value to o.
 func (o *Object) SetHost(v any) { o.extra().host = v }
+
+// Embedded is the embedder's value set with Embed.
+func (o *Object) Embedded() any {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.embed
+}
+
+// Embed attaches an embedder's value to o (a DOM node to its wrapper):
+// the engine never looks at it.
+func (o *Object) Embed(v any) { o.extra().embed = v }
 
 // Extensible reports whether properties can be added to o.
 func (o *Object) Extensible() bool { return !o.shape.nonExt }

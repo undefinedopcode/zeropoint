@@ -1,0 +1,411 @@
+package js
+
+import (
+	"errors"
+	"fmt"
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
+
+// Runtime is a JS runtime: a global object and the code running in it.
+// It isn't safe for concurrent use, except for Interrupt and
+// RequestYield.
+type Runtime struct {
+	rt      *interp.Runtime
+	dynamic *object.Class // NewDynamicObject's
+	indexed *object.Class // NewIndexed's
+}
+
+// New makes a runtime.
+func New() *Runtime {
+	r := &Runtime{rt: interp.New()}
+	r.rt.Realm.Owner = r
+	return r
+}
+
+// Engine is the runtime underneath, for what this API doesn't cover.
+func (r *Runtime) Engine() *interp.Runtime { return r.rt }
+
+// runtimeOf is o's runtime.
+func runtimeOf(o *object.Object) *Runtime { return o.Realm().Owner.(*Runtime) }
+
+// Global is the global object.
+func (r *Runtime) Global() *Object { return (*Object)(r.rt.Global) }
+
+// Key is name as a property key.
+func (r *Runtime) Key(name string) Key { return Key(r.rt.Atoms.InternString(name)) }
+
+// NewSymbol is a new symbol with description desc.
+func (r *Runtime) NewSymbol(desc string) *Symbol {
+	return (*Symbol)(r.rt.Atoms.NewSymbol(atom.New(desc)))
+}
+
+// ---- running scripts
+
+// Program is a compiled script.
+type Program struct{ f *compiler.Func }
+
+// Compile compiles a script; a syntax error is an *Exception holding a
+// SyntaxError.
+func (r *Runtime) Compile(name, src string) (*Program, error) {
+	f, err := r.rt.Compile(name, src)
+	if err != nil {
+		return nil, r.compileError(err)
+	}
+	return &Program{f}, nil
+}
+
+func (r *Runtime) compileError(err error) *Exception {
+	return &Exception{val: r.rt.NewError("SyntaxError", err.Error()).Value(), r: r}
+}
+
+// RunProgram runs a compiled script, and then the jobs it queued.
+func (r *Runtime) RunProgram(p *Program) (Value, error) {
+	v, err := r.rt.Run(p.f)
+	if err != nil {
+		return Undefined, r.exception(err)
+	}
+	return Value(v), nil
+}
+
+// RunScript compiles and runs a script, and then the jobs it queued.
+func (r *Runtime) RunScript(name, src string) (Value, error) {
+	p, err := r.Compile(name, src)
+	if err != nil {
+		return Undefined, err
+	}
+	return r.RunProgram(p)
+}
+
+// RunJobs runs the queued jobs (promise reactions) till there are none.
+func (r *Runtime) RunJobs() error {
+	if err := r.rt.RunJobs(); err != nil {
+		return r.exception(err)
+	}
+	return nil
+}
+
+// Interrupt stops the running script (an uncatchable exception: the
+// error its run returns says Interrupted). It may be called from any
+// goroutine; the flag stays set till ClearInterrupt.
+func (r *Runtime) Interrupt() { r.rt.Interrupt() }
+
+// ClearInterrupt clears Interrupt's flag.
+func (r *Runtime) ClearInterrupt() { r.rt.ClearInterrupt() }
+
+// SetYield sets f to be called between instructions after RequestYield.
+func (r *Runtime) SetYield(f func()) { r.rt.SetYield(f) }
+
+// RequestYield asks for the yield function soon; any goroutine may.
+func (r *Runtime) RequestYield() { r.rt.RequestYield() }
+
+// SetThrowHook has f told of every exception as it's thrown, caught or
+// not. f must not call into r.
+func (r *Runtime) SetThrowHook(f func(v Value)) {
+	if f == nil {
+		r.rt.SetThrowHook(nil)
+		return
+	}
+	r.rt.SetThrowHook(func(v value.Value) { f(Value(v)) })
+}
+
+// RejectionOp is what a rejection tracker is told.
+type RejectionOp = interp.RejectionOp
+
+const (
+	RejectionReject = interp.RejectionReject // rejected with no handler
+	RejectionHandle = interp.RejectionHandle // a handler was added after
+)
+
+// SetRejectionTracker sets HostPromiseRejectionTracker.
+func (r *Runtime) SetRejectionTracker(f func(p *Object, op RejectionOp)) {
+	r.rt.SetRejectionTracker(func(p value.Value, op interp.RejectionOp) { f((*Object)(object.Of(p)), op) })
+}
+
+// SetFinalizationScheduler sets how FinalizationRegistry callbacks run:
+// schedule is called on another goroutine with a job to run on r's.
+func (r *Runtime) SetFinalizationScheduler(schedule func(job func() error)) {
+	r.rt.SetFinalizationScheduler(func(job func() error) {
+		schedule(func() error {
+			if err := job(); err != nil {
+				return r.exception(err)
+			}
+			return nil
+		})
+	})
+}
+
+// MarkBuiltin says the functions of scripts compiled with this name
+// print as native code.
+func (r *Runtime) MarkBuiltin(name string) { r.rt.MarkBuiltin(name) }
+
+// StackFrame is a script frame on the call stack.
+type StackFrame = interp.StackFrame
+
+// CaptureStack is the script frames on the call stack, the innermost
+// first (at most max; all if max <= 0).
+func (r *Runtime) CaptureStack(max int) []StackFrame { return r.rt.CaptureStack(max) }
+
+// ---- exceptions
+
+// Exception is a thrown JS value, as a Go error.
+type Exception struct {
+	val         value.Value
+	stack       string
+	interrupted bool
+	r           *Runtime
+}
+
+// Value is what was thrown.
+func (e *Exception) Value() Value { return Value(e.val) }
+
+// Interrupted reports whether it's Interrupt's.
+func (e *Exception) Interrupted() bool { return e.interrupted }
+
+// Error is the exception as an uncaught one's message ("TypeError: x is
+// not a function").
+func (e *Exception) Error() string {
+	if e.interrupted {
+		return "interrupted"
+	}
+	if o := object.Of(e.val); o != nil && e.r != nil && e.r.rt.IsError(e.val) {
+		if s := e.r.rt.Stack(e.val); s != "" {
+			if i := indexNL(s); i >= 0 {
+				return s[:i]
+			}
+			return s
+		}
+	}
+	if e.r != nil {
+		return e.r.rt.Describe(e.val)
+	}
+	if s := atom.StringOf(e.val); s != nil {
+		return s.String()
+	}
+	return "exception"
+}
+
+func indexNL(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			return i
+		}
+	}
+	return -1
+}
+
+// Stack is the thrown error's stack ("" if it isn't an error).
+func (e *Exception) Stack() string {
+	if e.stack == "" && e.r != nil {
+		e.stack = e.r.rt.Stack(e.val)
+	}
+	return e.stack
+}
+
+// exception is an error from the engine as an *Exception (others as
+// they are).
+func (r *Runtime) exception(err error) error {
+	var ie *interp.Error
+	if errors.As(err, &ie) {
+		return &Exception{val: ie.Value, interrupted: ie.Interrupted(), r: r}
+	}
+	return err
+}
+
+func (r *Runtime) exceptionOf(th *interp.Throw) *Exception {
+	return &Exception{val: th.Value, interrupted: th.Uncatchable(), r: r}
+}
+
+// Throw throws v (from a native function: it panics).
+func (r *Runtime) Throw(v Value) { panic(&Exception{val: v.raw(), r: r}) }
+
+// NewError is a new error of a built-in kind ("Error", "TypeError",
+// "RangeError"...) with a message.
+func (r *Runtime) NewError(kind, msg string) *Object {
+	return (*Object)(r.rt.NewError(kind, msg))
+}
+
+// Error is an exception holding a new error of kind, for a native
+// function to panic with.
+func (r *Runtime) Error(kind, format string, args ...any) *Exception {
+	if len(args) > 0 {
+		format = fmt.Sprintf(format, args...)
+	}
+	return &Exception{val: r.rt.NewError(kind, format).Value(), r: r}
+}
+
+// TypeError is an exception holding a new TypeError, to panic with.
+func (r *Runtime) TypeError(format string, args ...any) *Exception {
+	return r.Error("TypeError", format, args...)
+}
+
+// RangeError is an exception holding a new RangeError, to panic with.
+func (r *Runtime) RangeError(format string, args ...any) *Exception {
+	return r.Error("RangeError", format, args...)
+}
+
+// Try runs f, catching the exception it throws (as a native function
+// would see it: an *Exception panic).
+func (r *Runtime) Try(f func()) (err *Exception) {
+	defer func() {
+		if x := recover(); x != nil {
+			if e, ok := x.(*Exception); ok {
+				err = e
+				return
+			}
+			panic(x)
+		}
+	}()
+	f()
+	return nil
+}
+
+// must panics with th's exception if there is one.
+func (r *Runtime) must(th *interp.Throw) {
+	if th != nil {
+		panic(r.exceptionOf(th))
+	}
+}
+
+// ---- native functions
+
+// Func is a function written in Go. A throw is a panic with an
+// *Exception (Runtime.Throw, TypeError...); what it returns is the
+// call's result (for a constructor, its object).
+type Func func(c Call) Value
+
+// Call is a native function's call.
+type Call struct {
+	r    *Runtime
+	This Value
+	Args []Value
+	// NewTarget is new.target in a constructor's call (nil: called
+	// without new).
+	NewTarget *Object
+}
+
+// Runtime is the call's runtime.
+func (c Call) Runtime() *Runtime { return c.r }
+
+// Arg is the i'th argument (undefined if there are fewer).
+func (c Call) Arg(i int) Value {
+	if i < len(c.Args) {
+		return c.Args[i]
+	}
+	return Undefined
+}
+
+// Len is how many arguments there are.
+func (c Call) Len() int { return len(c.Args) }
+
+func values(args []value.Value) []Value {
+	return unsafe.Slice((*Value)(unsafe.Pointer(unsafe.SliceData(args))), len(args))
+}
+
+func raws(args []Value) []value.Value {
+	return unsafe.Slice((*value.Value)(unsafe.Pointer(unsafe.SliceData(args))), len(args))
+}
+
+// caught turns a native function's panic into a throw.
+func (r *Runtime) caught(x any) *interp.Throw {
+	if e, ok := x.(*Exception); ok {
+		if e.interrupted {
+			return interp.Uncatchable()
+		}
+		return &interp.Throw{Value: e.val}
+	}
+	panic(x)
+}
+
+func (r *Runtime) native(f Func) interp.Native {
+	return func(_ *interp.Runtime, this value.Value, args []value.Value) (ret value.Value, th *interp.Throw) {
+		defer func() {
+			if x := recover(); x != nil {
+				ret, th = value.Undefined, r.caught(x)
+			}
+		}()
+		return f(Call{r: r, This: Value(this), Args: values(args)}).raw(), nil
+	}
+}
+
+// NewFunction is a function written in Go (not a constructor).
+func (r *Runtime) NewFunction(name string, length int, f Func) *Object {
+	return (*Object)(&r.rt.NewNative(name, length, r.native(f)).Object)
+}
+
+// NewConstructor is a constructor written in Go: f is called with
+// NewTarget set and This a new object whose prototype is NewTarget's
+// prototype property (proto by default), and returns the object made.
+// Called without new, f is called with NewTarget nil (call may then
+// throw). proto, when set, becomes its prototype property.
+func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object) *Object {
+	ctor := func(_ *interp.Runtime, args []value.Value, nt *object.Object) (ret value.Value, th *interp.Throw) {
+		defer func() {
+			if x := recover(); x != nil {
+				ret, th = value.Undefined, r.caught(x)
+			}
+		}()
+		def := (*object.Object)(proto)
+		if def == nil {
+			def = r.rt.ObjectProto
+		}
+		o, th := r.rt.OrdinaryCreate(nt, def)
+		if th != nil {
+			return value.Undefined, th
+		}
+		v := f(Call{r: r, This: Value(o.Value()), Args: values(args), NewTarget: (*Object)(nt)})
+		if !v.IsObject() {
+			v = Value(o.Value())
+		}
+		return v.raw(), nil
+	}
+	return (*Object)(&r.rt.NewNativeCtor(name, length, r.native(f), ctor, (*object.Object)(proto)).Object)
+}
+
+// Call calls fn (a function) with this and args, and runs the jobs it
+// queued if no other script is running.
+func (r *Runtime) Call(fn Value, this Value, args ...Value) (Value, error) {
+	if !fn.IsFunction() {
+		return Undefined, r.TypeError("%s is not a function", r.rt.Describe(fn.raw()))
+	}
+	outer := !r.rt.Running()
+	v, th := r.rt.Call(fn.raw(), this.raw(), raws(args))
+	if th != nil {
+		if outer {
+			r.rt.RunJobs()
+		}
+		return Undefined, r.exceptionOf(th)
+	}
+	if outer {
+		if err := r.RunJobs(); err != nil {
+			return Value(v), err
+		}
+	}
+	return Value(v), nil
+}
+
+// Construct is new fn(...args).
+func (r *Runtime) Construct(fn Value, args ...Value) (*Object, error) {
+	if !interp.IsConstructor(fn.raw()) {
+		return nil, r.TypeError("%s is not a constructor", r.rt.Describe(fn.raw()))
+	}
+	outer := !r.rt.Running()
+	v, th := r.rt.Construct(fn.raw(), raws(args), nil)
+	if th != nil {
+		if outer {
+			r.rt.RunJobs()
+		}
+		return nil, r.exceptionOf(th)
+	}
+	if outer {
+		if err := r.RunJobs(); err != nil {
+			return (*Object)(object.Of(v)), err
+		}
+	}
+	return (*Object)(object.Of(v)), nil
+}

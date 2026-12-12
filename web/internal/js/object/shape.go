@@ -44,6 +44,9 @@ const maxFastProps = 128
 type Realm struct {
 	Atoms  *atom.Table
 	Length atom.Atom // "length", which arrays answer themselves
+	// Owner is the embedding's own record of the runtime the realm is
+	// (web/internal/js's Runtime).
+	Owner any
 
 	epoch uint32
 	// indexedProtos is set once some prototype has elements or is a

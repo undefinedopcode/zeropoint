@@ -322,16 +322,20 @@ func (rt *Runtime) DeclareLexical(name atom.Atom, isConst bool) (int, error) {
 
 // Error is an uncaught JS exception, as a Go error.
 type Error struct {
-	Value value.Value
-	msg   string
+	Value       value.Value
+	msg         string
+	uncatchable bool // an interrupt
 }
+
+// Interrupted reports whether the script was stopped by Interrupt.
+func (e *Error) Interrupted() bool { return e.uncatchable }
 
 func (e *Error) Error() string { return e.msg }
 
 // errorOf is th as a Go error.
 func (rt *Runtime) errorOf(th *Throw) error {
 	if th.uncatchable {
-		return &Error{Value: th.Value, msg: "interrupted"}
+		return &Error{Value: th.Value, msg: "interrupted", uncatchable: true}
 	}
 	return &Error{Value: th.Value, msg: rt.uncaughtText(th.Value)}
 }
