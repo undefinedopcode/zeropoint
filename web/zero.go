@@ -140,6 +140,8 @@ type Zero struct {
 	// them: one's recorded while the other may still be shown.
 	recs [2]*pageFrame
 	recN int
+	// th is the page's own goroutine, if it has one (zthread.go).
+	th *pageThread
 	zscript
 }
 
@@ -166,6 +168,10 @@ type ZeroOptions struct {
 	StorageDir string
 	// Timeline, if not nil, records how pages load (its frames' too).
 	Timeline *Timeline
+	// Thread runs the page on a goroutine of its own, the window
+	// painting the last picture it recorded (a prototype:
+	// docs/page-thread-design.md).
+	Thread bool
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -177,6 +183,9 @@ func NewZero(o ZeroOptions) *Zero {
 	z := &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline}
 	z.SetTheme(o.Theme)
+	if o.Thread {
+		z.startThread()
+	}
 	return z
 }
 
@@ -214,7 +223,7 @@ type zeroDoc struct {
 
 // ------------------------------------------------------------ loading --
 
-func (z *Zero) Load(loc string) {
+func (z *Zero) doLoad(loc string) {
 	u, err := ParseLocation(loc)
 	if err != nil {
 		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
@@ -226,7 +235,7 @@ func (z *Zero) Load(loc string) {
 	z.start(u, "", false)
 }
 
-func (z *Zero) LoadHTML(src, base string) {
+func (z *Zero) doLoadHTML(src, base string) {
 	u, err := url.Parse(base)
 	if err != nil || base == "" {
 		u = &url.URL{Scheme: "about", Opaque: "blank"}
@@ -237,9 +246,9 @@ func (z *Zero) LoadHTML(src, base string) {
 	z.start(u, src, true)
 }
 
-func (z *Zero) Back() { z.go_(-1) }
+func (z *Zero) doBack() { z.go_(-1) }
 
-func (z *Zero) Forward() { z.go_(1) }
+func (z *Zero) doForward() { z.go_(1) }
 
 // go_ moves through the history by one, back to where that page was
 // scrolled (within one document, it just scrolls).
@@ -279,7 +288,7 @@ func (z *Zero) loadingNow() bool {
 	return z.loading
 }
 
-func (z *Zero) Reload() {
+func (z *Zero) doReload() {
 	z.mu.Lock()
 	e, ok := z.hist.Current()
 	z.mu.Unlock()
@@ -292,6 +301,9 @@ func (z *Zero) Reload() {
 }
 
 func (z *Zero) Stop() {
+	if z.th != nil {
+		z.interruptScripts() // (the page's stopped: so is what it's running)
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if z.cancel != nil {
@@ -302,7 +314,7 @@ func (z *Zero) Stop() {
 	z.notify()
 }
 
-func (z *Zero) Close() {
+func (z *Zero) doClose() {
 	z.closeFrames(nil)
 	z.dropHandle()
 	z.Stop()
@@ -409,7 +421,7 @@ func (z *Zero) SetTheme(t *zp.Theme) {
 func styleColor(c zp.Color) style.Color { return style.Color{R: c.R, G: c.G, B: c.B, A: c.A} }
 
 // SetDark tells pages whether the app is dark.
-func (z *Zero) SetDark(dark bool) {
+func (z *Zero) doSetDark(dark bool) {
 	z.mu.Lock()
 	z.dark = dark
 	z.mu.Unlock()
@@ -419,12 +431,22 @@ func (z *Zero) SetDark(dark bool) {
 // ------------------------------------------------- zp.WebContent ------
 
 func (z *Zero) Notify(wake func()) {
+	if th := z.th; th != nil {
+		th.mu.Lock()
+		th.uiWake = wake
+		th.mu.Unlock()
+		return
+	}
 	z.mu.Lock()
 	z.wake = wake
 	z.mu.Unlock()
 }
 
 func (z *Zero) Update(s *zp.WebState) {
+	if z.th != nil {
+		z.threadUpdate(s)
+		return
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if e, ok := z.hist.Current(); ok {
@@ -473,8 +495,12 @@ func (z *Zero) Status() zp.WebState {
 
 func (z *Zero) Resize(w, h, scale float32) {
 	z.mu.Lock()
+	changed := z.w != w || z.h != h || z.scale != scale
 	z.w, z.h, z.scale = w, h, scale
 	z.mu.Unlock()
+	if th := z.th; th != nil && changed {
+		th.kick(true)
+	}
 }
 
 // layout styles and lays out the document when it, the view's size or
@@ -646,6 +672,10 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 }
 
 func (z *Zero) Paint(p *zp.Painter) {
+	if z.th != nil {
+		z.threadPaint(p)
+		return
+	}
 	t := canvasx.Of(p)
 	w, h := p.Size()
 	f := z.record(t.Text, w, h, t.Scale, p.Now(), p.ReducedMotion())
@@ -739,7 +769,7 @@ func (z *Zero) resolve(href string) string {
 	return ""
 }
 
-func (z *Zero) Pointer(e zp.WebPointer) {
+func (z *Zero) doPointer(e zp.WebPointer) {
 	if z.inYield() {
 		z.afterYield(func() { z.Pointer(e) })
 		return
@@ -885,7 +915,7 @@ func (z *Zero) scrollToID(id string) {
 
 // Wheel scrolls the innermost scroll container under the pointer that
 // can scroll that way, or else the page.
-func (z *Zero) Wheel(dx, dy float32, mods zp.Mods) bool {
+func (z *Zero) doWheel(dx, dy float32, mods zp.Mods) bool {
 	if z.frameWheel(dx, dy, mods) {
 		return true
 	}
@@ -919,7 +949,7 @@ func (z *Zero) scrollTo(y float32) bool {
 	return true
 }
 
-func (z *Zero) Key(e zp.WebKey) bool {
+func (z *Zero) doKey(e zp.WebKey) bool {
 	if z.inYield() {
 		z.afterYield(func() { z.Key(e) })
 		return true

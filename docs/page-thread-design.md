@@ -1,6 +1,25 @@
 # The page on its own thread
 
-Status: design.
+Status: steps 1 and 2 done; a prototype of 3 to 6 in `web/zthread.go`,
+behind `ZeroOptions.Thread` (zpbrowse: `ZP_PAGE_THREAD=1`). The
+prototype differs from the design below in these ways:
+
+- The page records only the view, as it was painted before. The window
+  doesn't scroll by itself. The wheel goes to the page, and runs in a
+  long task's yields (on the page's thread), with the page recorded
+  again as it was last laid out. So scrolling during a task works as it
+  did unthreaded.
+- Keys on the page are always "used" (Tab doesn't leave the page yet).
+  A key in a form field goes to the control at once, and to the page
+  after, except Tab. A `keydown`'s `preventDefault` can't stop the
+  key, so Enter in a textarea that submits still types a newline.
+- There are no sequence numbers on controls yet. A script that rewrites
+  a field while someone types can lose keys.
+- The context menu waits up to 150ms for the page; if the page is busy,
+  there's no menu.
+- `Zero` keeps its API: the window's calls post to the page or read the
+  last frame. There's no separate `View` type yet.
+- Hover and the cursor lag the page.
 
 ## Why
 

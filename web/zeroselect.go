@@ -212,7 +212,7 @@ const (
 
 // ContextMenu is the page's menu where the pointer last was: for a link,
 // the selection, or the page (zp.WebMenu).
-func (z *Zero) ContextMenu(t *zp.Theme) *zp.El {
+func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
 	id := func(s string) string { return z.menuPrefix() + s }
 	link := z.linkAt(z.px, z.py)
 	z.menuLink = link

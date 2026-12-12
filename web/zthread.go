@@ -1,0 +1,481 @@
+package web
+
+import (
+	"sync"
+	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/canvasx"
+	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/internal/text"
+)
+
+// The page on its own thread (docs/page-thread-design.md; a prototype,
+// with ZeroOptions.Thread). A goroutine of the page's own runs its
+// scripts, styles, lays out and records its picture; the window paints
+// the last picture it recorded, and what the window and the app ask of
+// the page is posted to it, so neither waits while the page is busy.
+//
+// Without a thread (the default, and in tests) the same calls run at
+// once, on the caller's goroutine, as they always have.
+
+// pageThread is a page's goroutine and what passes between it and the
+// window.
+type pageThread struct {
+	kickc chan struct{} // (buffered: one kick's enough)
+	done  chan struct{} // closed when the goroutine's ended
+
+	mu       sync.Mutex
+	queue    []threadPost
+	dirty    bool // something happened: record the page again
+	painted  bool // the window has painted the last frame committed
+	closed   bool
+	uiWake   func()
+	ts       *text.System
+	theme    *zp.Theme
+	reduced  bool
+	frameReq bool // the window asks for a frame (an animation)
+	moved    bool // the wheel moved the page in a yield, not yet recorded
+	// What the window is told (Update), handed over at each commit.
+	state threadState
+
+	// frameMu is held by the window while it puts the latest frame into
+	// its own, and by the page while it commits a new one.
+	frameMu sync.Mutex
+	latest  *threadFrame
+}
+
+// threadFrame is a frame the page committed: its picture, and what the
+// window reads of it without asking the page.
+type threadFrame struct {
+	*pageFrame
+	ctls    []zp.WebControl
+	ctlGen  uint64
+	scrollY float32
+}
+
+// threadPost is something posted to the page; inTask: it may run in a
+// long task's yields (the wheel).
+type threadPost struct {
+	f      func()
+	inTask bool
+}
+
+// threadState is what Update hands the window.
+type threadState struct {
+	cursor    zp.Cursor
+	selReq    *zp.SelectionChanged
+	focusReq  string
+	committed bool
+}
+
+// startThread gives z a goroutine of its own.
+func (z *Zero) startThread() {
+	th := &pageThread{kickc: make(chan struct{}, 1), done: make(chan struct{}), painted: true}
+	z.th = th
+	z.wake = func() { th.kick(true) }
+	z.hostWorks = true // scripts run in the loop, not in Paint
+	z.yieldFn = z.threadYield
+	go z.threadLoop()
+}
+
+// kick wakes the page's goroutine; dirty: something happened that may
+// change the picture.
+func (th *pageThread) kick(dirty bool) {
+	if dirty {
+		th.mu.Lock()
+		th.dirty = true
+		th.mu.Unlock()
+	}
+	select {
+	case th.kickc <- struct{}{}:
+	default:
+	}
+}
+
+// post runs f on the page's goroutine, after what's been posted before.
+// Without a thread it runs now.
+func (z *Zero) post(f func()) { z.postAs(f, false) }
+
+// postAs is post; inTask: f may run in a long task's yield, before the
+// task's done (threadYield).
+func (z *Zero) postAs(f func(), inTask bool) {
+	th := z.th
+	if th == nil {
+		f()
+		return
+	}
+	th.mu.Lock()
+	if th.closed {
+		th.mu.Unlock()
+		return
+	}
+	th.queue = append(th.queue, threadPost{f, inTask})
+	th.dirty = true
+	th.mu.Unlock()
+	th.kick(false)
+}
+
+// call runs f on the page's goroutine and waits for it, at most d: false
+// if the page was too busy (f may still run later).
+func (z *Zero) call(d time.Duration, f func()) bool {
+	if z.th == nil {
+		f()
+		return true
+	}
+	done := make(chan struct{})
+	z.post(func() { f(); close(done) })
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// threadLoop is the page's goroutine: it runs what's posted, the page's
+// scripts, and records a frame when something's changed and the window
+// has painted the last one.
+func (z *Zero) threadLoop() {
+	th := z.th
+	defer close(th.done)
+	for range th.kickc {
+		th.mu.Lock()
+		q := th.queue
+		th.queue = nil
+		th.mu.Unlock()
+		for _, p := range q {
+			p.f()
+		}
+		th.mu.Lock()
+		closed := th.closed
+		th.mu.Unlock()
+		if closed {
+			return
+		}
+		z.work()
+		later := z.later
+		z.later = nil
+		for _, f := range later {
+			f()
+		}
+		th.mu.Lock()
+		ts, ready := th.ts, th.painted && (th.dirty || th.frameReq)
+		if ready && ts != nil {
+			th.dirty, th.frameReq, th.painted = false, false, false
+		}
+		th.mu.Unlock()
+		if ready && ts != nil {
+			z.threadFrame(ts)
+		}
+	}
+}
+
+// threadYield is a long task's yield, on the page's goroutine: what may
+// run before the task's done does (the wheel), and if it moved the
+// page, it's recorded again as it was last laid out (as the window
+// paints it in a yield, unthreaded: zerowork.go).
+func (z *Zero) threadYield() {
+	th := z.th
+	th.mu.Lock()
+	var now []threadPost
+	rest := th.queue[:0:0]
+	for _, p := range th.queue {
+		if p.inTask {
+			now = append(now, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	th.queue = rest
+	th.mu.Unlock()
+	for _, p := range now {
+		p.f()
+	}
+	th.mu.Lock()
+	th.moved = th.moved || len(now) > 0
+	ts, ready := th.ts, th.painted && th.moved
+	if ready && ts != nil {
+		th.painted, th.moved = false, false
+	}
+	th.mu.Unlock()
+	if ready && ts != nil {
+		z.threadFrame(ts)
+	}
+}
+
+// threadFrame records the page and commits it, and wakes the window.
+func (z *Zero) threadFrame(ts *text.System) {
+	th := z.th
+	z.mu.Lock()
+	w, h, scale := z.w, z.h, z.scale
+	z.mu.Unlock()
+	th.mu.Lock()
+	reduced, theme := th.reduced, th.theme
+	th.mu.Unlock()
+	if w <= 0 || h <= 0 {
+		th.mu.Lock()
+		th.painted = true
+		th.mu.Unlock()
+		return
+	}
+	f := z.record(ts, w, h, max(scale, 1), time.Now(), reduced)
+	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY}
+	tf.ctlGen = z.controlsGenHere()
+	if theme != nil {
+		if old := th.latest; old != nil && old.ctlGen == tf.ctlGen {
+			tf.ctls = old.ctls
+		} else {
+			tf.ctls, _ = z.controlsHere(theme)
+		}
+	}
+	// What the window's told.
+	cursor := z.cursor
+	if fo := z.frameOver; fo != nil {
+		cursor = fo.cursor
+	}
+	var sel *zp.SelectionChanged
+	focus := ""
+	if z.form != nil && z.form.selReq != nil {
+		sel, z.form.selReq = z.form.selReq, nil
+	}
+	if z.form != nil && z.form.focusReq != "" {
+		focus, z.form.focusReq = z.form.focusReq, ""
+	} else if z.frameFocusReq != "" {
+		focus = z.frameFocusReq
+	}
+	z.frameFocusReq = ""
+	th.frameMu.Lock()
+	th.latest = tf
+	th.frameMu.Unlock()
+	th.mu.Lock()
+	th.state.cursor, th.state.committed = cursor, true
+	if sel != nil {
+		th.state.selReq = sel
+	}
+	if focus != "" {
+		th.state.focusReq = focus
+	}
+	wake := th.uiWake
+	th.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// ----------------------------------------- the window's side, threaded --
+
+// threadPaint puts the last frame the page committed into the window's,
+// and asks for the next.
+func (z *Zero) threadPaint(p *zp.Painter) {
+	th := z.th
+	t := canvasx.Of(p)
+	th.mu.Lock()
+	th.ts, th.reduced = t.Text, p.ReducedMotion()
+	th.mu.Unlock()
+	th.frameMu.Lock()
+	f := th.latest
+	animate := false
+	stale := false
+	if f != nil {
+		stale = f.atlas != t.Text.AtlasGeneration()
+		f.putGlyphs(t, !stale)
+		animate = f.animate
+	} else {
+		w, h := p.Size()
+		p.Rect(0, 0, w, h, zp.RGB(255, 255, 255))
+	}
+	th.frameMu.Unlock()
+	th.mu.Lock()
+	th.painted = true
+	if animate {
+		th.frameReq = true
+	}
+	th.mu.Unlock()
+	th.kick(stale)
+	if animate {
+		p.Animate()
+	}
+}
+
+// putGlyphs is put, leaving the glyphs out if glyphs is false (the
+// atlas they were placed in has been cleared since: the page records
+// them again).
+func (f *pageFrame) putGlyphs(t canvasx.Target, glyphs bool) {
+	if glyphs {
+		f.put(t)
+		return
+	}
+	g := &pageFrame{list: f.list}
+	g.list.Batches = nil
+	for _, b := range f.list.Batches {
+		if b.Kind != render.KindGlyph {
+			g.list.Batches = append(g.list.Batches, b)
+		}
+	}
+	g.put(t)
+}
+
+// threadUpdate is Update, threaded: what the page last committed.
+func (z *Zero) threadUpdate(s *zp.WebState) {
+	z.mu.Lock()
+	if e, ok := z.hist.Current(); ok {
+		s.URL = e.URL
+	}
+	s.Title = ""
+	if z.doc != nil {
+		s.Title = z.doc.title
+	}
+	s.Loading, s.Progress = z.loading, z.prog
+	s.CanBack, s.CanForward = z.hist.CanBack(), z.hist.CanForward()
+	s.Effects = append(s.Effects, z.effects...)
+	z.effects = z.effects[:0]
+	z.mu.Unlock()
+	th := z.th
+	th.mu.Lock()
+	s.Cursor = th.state.cursor
+	if th.state.selReq != nil {
+		s.SelectControl, th.state.selReq = th.state.selReq, nil
+	}
+	if th.state.focusReq != "" {
+		s.FocusControl, th.state.focusReq = th.state.focusReq, ""
+	}
+	th.mu.Unlock()
+}
+
+// threadControls are the controls the page last committed.
+func (z *Zero) threadControls(t *zp.Theme) ([]zp.WebControl, uint64) {
+	th := z.th
+	th.mu.Lock()
+	changed := th.theme != t
+	th.theme = t
+	th.mu.Unlock()
+	if changed {
+		th.kick(true)
+	}
+	th.frameMu.Lock()
+	defer th.frameMu.Unlock()
+	if f := th.latest; f != nil {
+		return f.ctls, f.ctlGen
+	}
+	return nil, 0
+}
+
+// closeThread ends the page's goroutine, after it's closed the page.
+func (z *Zero) closeThread() {
+	th := z.th
+	z.interruptScripts()
+	z.post(func() {
+		z.doClose()
+		th.mu.Lock()
+		th.closed = true
+		th.mu.Unlock()
+	})
+	select {
+	case <-th.done:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// ------------------------------------------------- the calls, routed --
+
+func (z *Zero) Pointer(e zp.WebPointer) { z.post(func() { z.doPointer(e) }) }
+
+func (z *Zero) Wheel(dx, dy float32, mods zp.Mods) bool {
+	if z.th == nil {
+		return z.doWheel(dx, dy, mods)
+	}
+	z.postAs(func() { z.doWheel(dx, dy, mods) }, true)
+	return true
+}
+
+func (z *Zero) Key(e zp.WebKey) bool {
+	if z.th == nil {
+		return z.doKey(e)
+	}
+	z.post(func() { z.doKey(e) })
+	return true
+}
+
+func (z *Zero) ControlEvent(e zp.Event) { z.post(func() { z.doControlEvent(e) }) }
+
+// ControlKey, threaded, can't wait to hear whether the page used the
+// key: the control has it at once, and the page after, except Tab,
+// which the page uses to move its focus.
+func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
+	if z.th == nil {
+		return z.doControlKey(id, e)
+	}
+	z.post(func() { z.doControlKey(id, e) })
+	return e.Key == zp.KeyTab && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0
+}
+
+// ContextMenu, threaded, waits a little for the page (it needs to know
+// what's under the pointer): if it's busy, there's no menu.
+func (z *Zero) ContextMenu(t *zp.Theme) *zp.El {
+	var el *zp.El
+	z.call(150*time.Millisecond, func() { el = z.doContextMenu(t) })
+	return el
+}
+
+func (z *Zero) Load(loc string)           { z.navPost(func() { z.doLoad(loc) }) }
+func (z *Zero) LoadHTML(src, base string) { z.navPost(func() { z.doLoadHTML(src, base) }) }
+func (z *Zero) Back()                     { z.navPost(z.doBack) }
+func (z *Zero) Forward()                  { z.navPost(z.doForward) }
+func (z *Zero) Reload()                   { z.navPost(z.doReload) }
+func (z *Zero) SetDark(dark bool)         { z.post(func() { z.doSetDark(dark) }) }
+func (z *Zero) SetReader(on bool)         { z.post(func() { z.doSetReader(on) }) }
+
+// navPost posts a navigation; threaded, the page's script running now
+// (if one is) is stopped first, as a browser leaving a page does.
+func (z *Zero) navPost(f func()) {
+	if z.th != nil {
+		z.interruptScripts()
+	}
+	z.post(f)
+}
+
+func (z *Zero) Close() {
+	if z.th == nil {
+		z.doClose()
+		return
+	}
+	z.closeThread()
+}
+
+// ConsoleEval runs src in the page, as the devtools' console does, and
+// logs it and what it gave. Threaded, a page busy with a script runs it
+// once the script's done (StopScript stops it).
+func (z *Zero) ConsoleEval(src string) {
+	z.addConsole(ConsoleEntry{Level: "input", Text: src})
+	if z.th != nil && z.ScriptBusy() {
+		z.addConsole(ConsoleEntry{Level: "info", Text: "The page is running a script: this runs when it's done. (Stop script stops it.)"})
+	}
+	z.post(func() { z.doConsoleEval(src) })
+}
+
+// ScriptBusy says whether the page's scripts are running a task now
+// (safe from any goroutine).
+func (z *Zero) ScriptBusy() bool {
+	e := z.jsLive.Load()
+	if e == nil {
+		return false
+	}
+	e.stopMu.Lock()
+	defer e.stopMu.Unlock()
+	return e.busy
+}
+
+// StopScript stops the task the page's scripts are running, if they are
+// (safe from any goroutine): it ends as a script that ran too long
+// does.
+func (z *Zero) StopScript() {
+	if z.ScriptBusy() {
+		z.interruptScripts()
+		z.addConsole(ConsoleEntry{Level: "warn", Text: "Stopped the page's script."})
+	}
+}
+
+// Threaded says whether the page has a goroutine of its own
+// (ZeroOptions.Thread).
+func (z *Zero) Threaded() bool { return z.th != nil }

@@ -854,7 +854,15 @@ func (z *Zero) fieldOf(id string) *zfield {
 // Controls are the page's form controls (zp.WebControls), and its
 // frames' where the frames are.
 func (z *Zero) Controls(t *zp.Theme) ([]zp.WebControl, uint64) {
-	gen := z.ControlsGen()
+	if z.th != nil {
+		return z.threadControls(t)
+	}
+	return z.controlsHere(t)
+}
+
+// controlsHere is Controls, on the page's goroutine.
+func (z *Zero) controlsHere(t *zp.Theme) ([]zp.WebControl, uint64) {
+	gen := z.controlsGenHere()
 	if z.page == nil {
 		return nil, gen
 	}
@@ -870,6 +878,19 @@ func (z *Zero) Controls(t *zp.Theme) ([]zp.WebControl, uint64) {
 
 // ControlsGen counts changes to the controls (the page's and its frames').
 func (z *Zero) ControlsGen() uint64 {
+	if th := z.th; th != nil {
+		th.frameMu.Lock()
+		defer th.frameMu.Unlock()
+		if th.latest != nil {
+			return th.latest.ctlGen
+		}
+		return 0
+	}
+	return z.controlsGenHere()
+}
+
+// controlsGenHere is ControlsGen, on the page's goroutine.
+func (z *Zero) controlsGenHere() uint64 {
 	var g uint64
 	if z.form != nil {
 		g = z.form.gen
@@ -881,10 +902,20 @@ func (z *Zero) ControlsGen() uint64 {
 }
 
 // ControlsOffset is how far the page is scrolled.
-func (z *Zero) ControlsOffset() (x, y float32) { return 0, z.scrollY }
+func (z *Zero) ControlsOffset() (x, y float32) {
+	if th := z.th; th != nil {
+		th.frameMu.Lock()
+		defer th.frameMu.Unlock()
+		if th.latest != nil {
+			return 0, th.latest.scrollY
+		}
+		return 0, 0
+	}
+	return 0, z.scrollY
+}
 
 // ControlEvent handles an event from a form control.
-func (z *Zero) ControlEvent(e zp.Event) {
+func (z *Zero) doControlEvent(e zp.Event) {
 	if z.inYield() {
 		z.afterYield(func() { z.ControlEvent(e) })
 		return
@@ -900,7 +931,7 @@ func (z *Zero) ControlEvent(e zp.Event) {
 
 // ControlKey takes Tab from a form control, to move on in the page's
 // tab order (links and fields together).
-func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
+func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	if strings.HasPrefix(id, z.menuPrefix()) { // the find bar
 		if !e.Pressed {
 			return false

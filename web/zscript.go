@@ -74,6 +74,11 @@ type scriptEnv struct {
 	waiting atomic.Int32
 	// yielding is the time its tasks have yielded for, in all (ns).
 	yielding atomic.Int64
+	// busy says a task is running (stopMu holds it still): what stops
+	// it from another goroutine (stop) may interrupt the runtime only
+	// then, or the next task would be stopped instead.
+	stopMu sync.Mutex
+	busy   bool
 	// cost is what the running task had the page do for it, for a task
 	// stopped for running too long to say.
 	cost taskCost
@@ -478,6 +483,9 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	mu.Unlock()
 	if e.depth == 0 {
 		e.cost = taskCost{}
+		e.stopMu.Lock()
+		e.busy = true
+		e.stopMu.Unlock()
 	}
 	e.depth++
 	err := f()
@@ -486,7 +494,12 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	mu.Lock()
 	done = true
 	stopped := fired
-	if stopped || e.depth == 0 {
+	if e.depth == 0 {
+		e.stopMu.Lock()
+		e.busy = false
+		e.vm.ClearInterrupt()
+		e.stopMu.Unlock()
+	} else if stopped {
 		// (not an outer guard's interrupt, which must go on stopping
 		// the script that guard runs)
 		e.vm.ClearInterrupt()
@@ -1054,4 +1067,13 @@ func (e *scriptEnv) evalString(src string) (string, error) {
 		return "", err
 	}
 	return v.String(), nil
+}
+
+// stop stops the task running, if one is (from any goroutine).
+func (e *scriptEnv) stop() {
+	e.stopMu.Lock()
+	defer e.stopMu.Unlock()
+	if e.busy {
+		e.vm.Interrupt()
+	}
 }

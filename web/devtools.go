@@ -137,6 +137,11 @@ func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
 		}
 	case zp.Click:
 		switch e.ID {
+		case id + ".stop":
+			if z != nil {
+				z.StopScript()
+			}
+			return true
 		case id + ".clear":
 			if z != nil {
 				d.cleared = z.ConsoleSeq()
@@ -214,8 +219,11 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	for _, k := range DevToolsKinds {
 		bar.Kids(zp.Chip(t, zp.ChipSpec{ID: id + ".kind." + k.Key, Label: k.Label, Toggle: true, On: d.Shown[k.Key]}).ID(id + ".kind." + k.Key))
 	}
-	bar.Kids(zp.FilterField(t, &d.Filter, "Filter"), zp.Spacer(),
-		zp.Button(t, id+".clear", "Clear").Tooltip("Clear the console"))
+	bar.Kids(zp.FilterField(t, &d.Filter, "Filter"), zp.Spacer())
+	if z != nil && z.Threaded() {
+		bar.Kids(zp.Button(t, id+".stop", "Stop script").Tooltip("Stop the script the page is running"))
+	}
+	bar.Kids(zp.Button(t, id+".clear", "Clear").Tooltip("Clear the console"))
 	if d.Copy != nil {
 		bar.Kids(zp.IconButton(t, id+".copy", zp.IconCopy).Tooltip("Copy the lines shown"))
 	}

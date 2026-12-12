@@ -106,8 +106,7 @@ func (z *Zero) ClearConsole() {
 // ConsoleEval runs src in the shown page as the console's prompt does:
 // the input and its result (summarised as a browser's console would, or
 // the error it threw) become console lines. UI thread.
-func (z *Zero) ConsoleEval(src string) {
-	z.addConsole(ConsoleEntry{Level: "input", Text: src})
+func (z *Zero) doConsoleEval(src string) {
 	e := z.scriptsOn()
 	if e == nil {
 		z.addConsole(ConsoleEntry{Level: "error", Text: "The page has no scripts running."})

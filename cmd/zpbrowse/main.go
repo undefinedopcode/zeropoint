@@ -64,6 +64,8 @@ func main() {
 		Theme:   &b.t,
 		Scripts: !*noJS,
 		Console: func(level, msg string) { fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg) },
+		// The page on its own thread: a prototype (docs/page-thread-design.md).
+		Thread: os.Getenv("ZP_PAGE_THREAD") == "1",
 	})
 	b.dev = web.NewDevTools("dev")
 	if *devOpen {
@@ -91,7 +93,27 @@ func main() {
 				app.Post(func() { win.Capture("root") })
 			}()
 		}
-		for ev := range win.Events() {
+		// With the devtools open, the console's new lines are shown as
+		// they come (the page may log, or answer the prompt, later).
+		tick := time.NewTicker(250 * time.Millisecond)
+		defer tick.Stop()
+		seen := b.page.ConsoleSeq()
+		events := win.Events()
+		for {
+			var ev zp.Event
+			select {
+			case e, ok := <-events:
+				if !ok {
+					return
+				}
+				ev = e
+			case <-tick.C:
+				if s := b.page.ConsoleSeq(); b.dev.Open && s != seen {
+					seen = s
+					b.show()
+				}
+				continue
+			}
 			if _, ok := ev.(zp.CloseRequest); ok {
 				return
 			}
@@ -191,6 +213,9 @@ func (b *browser) load(u string) {
 func (b *browser) show() {
 	t := &b.t
 	title := "zpbrowse (" + jsEngine + ")"
+	if os.Getenv("ZP_PAGE_THREAD") == "1" {
+		title = "zpbrowse (" + jsEngine + ", page thread)"
+	}
 	if b.title != "" {
 		title = b.title + " – " + title
 	}

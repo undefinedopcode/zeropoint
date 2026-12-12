@@ -27,6 +27,9 @@ var (
 // Work runs the page's and its frames' scripts for the next frame
 // (zp.WebWorker).
 func (z *Zero) Work(yield func()) {
+	if z.th != nil {
+		return // (its own goroutine runs them)
+	}
 	z.hostWorks = true
 	if z.yieldFn != nil {
 		return // (not from its own yield)

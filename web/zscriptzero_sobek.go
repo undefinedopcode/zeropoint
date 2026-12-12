@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -29,11 +30,13 @@ import (
 
 // zscript is the engine's scripting state (in Zero).
 type zscript struct {
-	scripts     bool
-	consoleFn   func(level, msg string)
-	storageDir  string
-	memStores   map[string]*webStorage
-	js          *scriptEnv // the shown document's (UI thread)
+	scripts    bool
+	consoleFn  func(level, msg string)
+	storageDir string
+	memStores  map[string]*webStorage
+	js         *scriptEnv // the shown document's (UI thread)
+	// jsLive is js, for stopping its task from another goroutine.
+	jsLive      atomic.Pointer[scriptEnv]
 	scriptStart time.Time
 	// rects are the page's boxes, for scripts asking (rectsOf the page
 	// they're of).
@@ -100,6 +103,7 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 			z.scriptStart = d.timing.start
 		}
 		z.js = newScriptEnv(z, d)
+		z.jsLive.Store(z.js)
 	}
 }
 
@@ -107,6 +111,7 @@ func (z *Zero) closeScripts() {
 	if z.js != nil {
 		z.js.close()
 		z.js = nil
+		z.jsLive.Store(nil)
 	}
 }
 
@@ -785,5 +790,13 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// interruptScripts stops the task the page's scripts are running, if
+// they are (safe from any goroutine).
+func (z *Zero) interruptScripts() {
+	if e := z.jsLive.Load(); e != nil {
+		e.stop()
 	}
 }

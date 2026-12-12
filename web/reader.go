@@ -473,7 +473,7 @@ func (z *Zero) Reader() bool { return z.reader }
 
 // SetReader shows the page's article in the reader view, or the page
 // again (UI thread). It does nothing when the page has no article.
-func (z *Zero) SetReader(on bool) {
+func (z *Zero) doSetReader(on bool) {
 	if on == z.reader || z.cur == nil {
 		return
 	}
