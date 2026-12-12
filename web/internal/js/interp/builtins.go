@@ -78,6 +78,7 @@ func (rt *Runtime) setup() {
 	rt.setupArray()
 	rt.setupString()
 	rt.setupSymbol()
+	rt.setupHasInstance()
 	rt.setupIterators()
 	rt.setupGenerators()
 	rt.setupAnnexBAccessors()
@@ -94,6 +95,8 @@ func (rt *Runtime) setup() {
 	rt.setupMath()
 	rt.setupJSON()
 	rt.setupGlobals()
+	rt.shareParsers()
+	rt.setupURI()
 }
 
 func (rt *Runtime) ctorGlobal(name string, length int, call Native, ctor NativeCtor, proto *object.Object) *Function {
@@ -115,7 +118,8 @@ func (rt *Runtime) setupObject() {
 		return o.Value(), th
 	}, func(rt *Runtime, args []value.Value, nt *object.Object) (value.Value, *Throw) {
 		v := arg(args, 0)
-		if v.IsNullish() {
+		if v.IsNullish() || nt != nil && nt != rt.objectCtor {
+			// (a subclass's super(): the argument is ignored)
 			o, th := rt.ordinaryCreateFromConstructor(nt, rt.ObjectProto)
 			if th != nil {
 				return value.Undefined, th
@@ -126,6 +130,7 @@ func (rt *Runtime) setupObject() {
 		return o.Value(), th
 	}, op)
 	c := &ctor.Object
+	rt.objectCtor = c
 
 	rt.method(op, "hasOwnProperty", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		key, th := rt.ToPropertyKey(arg(args, 0))
@@ -142,7 +147,7 @@ func (rt *Runtime) setupObject() {
 	rt.method(op, "isPrototypeOf", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		v := object.Of(arg(args, 0))
 		if v == nil {
-			return value.False, nil
+			return value.Bool(false), nil
 		}
 		o, th := rt.ToObject(this)
 		if th != nil {
@@ -153,7 +158,7 @@ func (rt *Runtime) setupObject() {
 				return value.False, th
 			}
 			if p == o {
-				return value.True, nil
+				return value.Bool(true), nil
 			}
 		}
 	})
@@ -318,7 +323,7 @@ func (rt *Runtime) setupObject() {
 			o := object.Of(arg(args, 0))
 			if test {
 				if o == nil {
-					return value.True, nil
+					return value.Bool(true), nil
 				}
 				ok, th := rt.testIntegrityLevel(o, frozen)
 				return value.Bool(ok), th
@@ -352,7 +357,7 @@ func (rt *Runtime) setupObject() {
 	rt.method(c, "isExtensible", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		o := object.Of(arg(args, 0))
 		if o == nil {
-			return value.False, nil
+			return value.Bool(false), nil
 		}
 		ok, th := rt.isExtensible(o)
 		return value.Bool(ok), th
@@ -1033,24 +1038,6 @@ func (rt *Runtime) setupNumber() {
 		}
 		return atom.FromLatin1(radixString(n.Float64(), int(radix))).Value(), nil
 	})
-	rt.method(np, "toFixed", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		n, th := thisNum(rt, this)
-		if th != nil {
-			return value.Undefined, th
-		}
-		d, th := rt.toIntegerOrInfinity(arg(args, 0))
-		if th != nil {
-			return value.Undefined, th
-		}
-		if d < 0 || d > 100 {
-			return value.Undefined, rt.rangeError("toFixed() digits argument must be between 0 and 100")
-		}
-		x := n.Float64()
-		if math.IsNaN(x) || math.Abs(x) >= 1e21 {
-			return rt.mustString(n), nil
-		}
-		return atom.FromLatin1(strconv.FormatFloat(x, 'f', int(d), 64)).Value(), nil
-	})
 	rt.method(c, "isInteger", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		v := arg(args, 0)
 		f := v.Float64()
@@ -1060,6 +1047,7 @@ func (rt *Runtime) setupNumber() {
 		v := arg(args, 0)
 		return value.Bool(v.IsNumber() && math.IsNaN(v.Float64())), nil
 	})
+	rt.setupNumberMore(c, np, thisNum)
 }
 
 func (rt *Runtime) mustString(v value.Value) value.Value {
@@ -1181,6 +1169,9 @@ func (rt *Runtime) setupErrors() {
 				}
 				o.DefineOwnProperty(rt.atoms.message, object.Property{Value: s.Value(), Flags: object.Writable | object.Configurable})
 			}
+			if th := rt.installErrorCause(o, arg(args, 1)); th != nil {
+				return value.Undefined, th
+			}
 			return o.Value(), nil
 		}
 		var self *Function
@@ -1229,6 +1220,16 @@ func (rt *Runtime) setupErrors() {
 	for _, name := range []string{"TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError"} {
 		mk(name, object.New(rt.Realm, ep), &errCtor.Object)
 	}
+	rt.setupAggregateError(errCtor)
+	rt.method(&errCtor.Object, "isError", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		if o := object.Of(arg(args, 0)); o != nil {
+			switch o.Host().(type) {
+			case errorTag:
+				return value.Bool(true), nil
+			}
+		}
+		return value.Bool(false), nil
+	})
 }
 
 // ---- Math
@@ -1302,6 +1303,7 @@ func (rt *Runtime) setupMath() {
 	}
 	two("pow", func(x, y float64) float64 { return value.Exp(value.Float(x), value.Float(y)).Float64() })
 	two("atan2", math.Atan2)
+	rt.setupMathMore(m, one)
 	minmax := func(name string, isMax bool) {
 		rt.method(m, name, 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 			r := math.Inf(1)
@@ -1516,18 +1518,37 @@ func (rt *Runtime) setupAnnexBAccessors() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			for ; o != nil; o = o.Proto() {
-				if p, ok := o.GetOwnProperty(key); ok {
-					switch {
-					case !p.IsAccessor():
-						return value.Undefined, nil
-					case getter:
-						return p.Getter, nil
-					}
-					return p.Setter, nil
+			for o != nil {
+				p, ok, th := rt.getOwnProperty(o, key)
+				if th != nil {
+					return value.Undefined, th
 				}
+				if !ok {
+					if o, th = rt.getPrototypeOf(o); th != nil {
+						return value.Undefined, th
+					}
+					continue
+				}
+				switch {
+				case !p.IsAccessor():
+					return value.Undefined, nil
+				case getter:
+					return p.Getter, nil
+				}
+				return p.Setter, nil
 			}
 			return value.Undefined, nil
 		})
 	}
+}
+
+// setupHasInstance is Function.prototype[Symbol.hasInstance] (which
+// instanceof checks for before OrdinaryHasInstance).
+func (rt *Runtime) setupHasInstance() {
+	f := rt.NewNative("[Symbol.hasInstance]", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		b, th := rt.ordinaryHasInstance(this, arg(args, 0))
+		return value.Bool(b), th
+	})
+	rt.FunctionProto.DefineOwnProperty(rt.sym.hasInstance.Atom(), object.Property{Value: f.Value()})
+	rt.hasInstanceFn = f
 }

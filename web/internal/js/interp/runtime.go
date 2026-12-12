@@ -158,11 +158,7 @@ type Runtime struct {
 
 	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
-	RegExpProto        *object.Object
-	DateProto          *object.Object
-	regexpCtor, execFn *Function
-	collator           *collate.Collator // localeCompare's (made when first used)
-	errorProtos        map[string]*object.Object
+	errorProtos map[string]*object.Object
 
 	thrower                                      *Function // %ThrowTypeError%
 	evalFn                                       *Function // %eval%
@@ -189,10 +185,18 @@ type Runtime struct {
 	objRoot                                      *object.Shape
 
 	atoms struct {
-		lastIndex,
 		length, name, prototype, constructor, message, toString, valueOf,
 		callee, caller, arguments atom.Atom
+		lastIndex atom.Atom
 	}
+
+	// (later additions, kept after the hot fields)
+	RegExpProto        *object.Object
+	DateProto          *object.Object
+	regexpCtor, execFn *Function
+	collator           *collate.Collator // localeCompare's (made when first used)
+	hasInstanceFn      *Function         // Function.prototype[Symbol.hasInstance]
+	objectCtor         *object.Object    // %Object%
 }
 
 // New makes a runtime with the standard global objects.
@@ -402,6 +406,14 @@ func (rt *Runtime) protoFromConstructor(newTarget *object.Object, def *object.Ob
 	}
 	if p := object.Of(pv); p != nil {
 		return p, nil
+	}
+	// (GetFunctionRealm, which throws for a revoked proxy)
+	for o := newTarget; o != nil && o.IsProxy(); {
+		pd := proxyOf(o)
+		if pd == nil || pd.handler == nil {
+			return nil, rt.typeError("Cannot perform 'construct' on a proxy that has been revoked")
+		}
+		o = pd.target
 	}
 	return def, nil
 }

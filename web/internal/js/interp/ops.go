@@ -427,14 +427,37 @@ var (
 
 // InstanceOf is v instanceof c.
 func (rt *Runtime) InstanceOf(v, c value.Value) (bool, *Throw) {
-	f := fnOfValue(c)
-	if f == nil {
+	co := object.Of(c)
+	if co == nil {
+		return false, rt.typeError("Right-hand side of 'instanceof' is not an object")
+	}
+	h, th := rt.getProp(c, co, rt.sym.hasInstance.Atom())
+	if th != nil {
+		return false, th
+	}
+	hf := fnOfValue(h)
+	if hf == rt.hasInstanceFn && hf != nil {
+		return rt.ordinaryHasInstance(c, v)
+	}
+	if !h.IsNullish() {
+		if hf == nil {
+			return false, rt.typeError("%s is not a function", rt.describe(h))
+		}
+		r, th := rt.Call(h, c, []value.Value{v})
+		return truthy(r), th
+	}
+	if fnOfValue(c) == nil {
 		return false, rt.typeError("Right-hand side of 'instanceof' is not callable")
 	}
-	return rt.ordinaryHasInstance(f, v)
+	return rt.ordinaryHasInstance(c, v)
 }
 
-func (rt *Runtime) ordinaryHasInstance(f *Function, v value.Value) (bool, *Throw) {
+// ordinaryHasInstance is OrdinaryHasInstance(c, v).
+func (rt *Runtime) ordinaryHasInstance(c, v value.Value) (bool, *Throw) {
+	f := fnOfValue(c)
+	if f == nil {
+		return false, nil
+	}
 	if b := f.boundFn(); b != nil {
 		return rt.InstanceOf(v, b.target.Value())
 	}

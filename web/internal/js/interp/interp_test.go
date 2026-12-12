@@ -777,3 +777,40 @@ func TestDate(t *testing.T) {
 		}
 	}
 }
+
+func TestNumberMathURI(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`[(2.5).toFixed(0), (1.005).toFixed(2), (0.5).toFixed(0), (-1.5).toFixed(0), (1e21).toFixed(2)].join()`, "3,1.00,1,-2,1e+21"},
+		{`[(123.456).toExponential(2), (0).toExponential(), (123).toPrecision(2), (0.00001234).toPrecision(2)].join()`, "1.23e+2,0e+0,1.2e+2,0.000012"},
+		{`[Number.isFinite(1), Number.isFinite("1"), Number.isSafeInteger(2**53), Number.parseInt === parseInt].join()`, "true,false,false,true"},
+		{`[Math.imul(0xffffffff, 5), Math.clz32(1), Math.fround(5.5), Math.hypot(3, 4), Math.hypot(), Math.f16round(5.0005)].join()`, "-5,31,5.5,5,0,5"},
+		{`[Math.sumPrecise([1e20, 0.1, -1e20]), Object.is(Math.sumPrecise([]), -0)].join()`, "0.1,true"},
+		{`[Math.sinh(0), Math.atanh(0.5).toFixed(4), Math.log1p(0), Math.expm1(0)].join()`, "0,0.5493,0,0"},
+		{`encodeURIComponent("a b&c/é😀") + " " + encodeURI("http://x/a b?c=d#e")`, "a%20b%26c%2F%C3%A9%F0%9F%98%80 http://x/a%20b?c=d#e"},
+		{`decodeURIComponent("%F0%9F%98%80%26") + decodeURI("%26%41")`, "😀&%26A"},
+		{`try { decodeURI("%E0%A4%A") } catch (e) { e.name }`, "URIError"},
+		{`try { encodeURI("\uD800") } catch (e) { e.name }`, "URIError"},
+		{`escape("a bĀ") + unescape("%u0100%41%zz")`, "a%20b%u0100ĀA%zz"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestBuiltinGaps(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var a = []; Object.defineProperty(a, "0", {writable: true, configurable: false}); a[0] = 5; [delete a[0], a[0]].join()`, "false,5"},
+		{`[new Error("m", {cause: 1}).cause, "cause" in new Error("m"), Error.isError(new TypeError), Error.isError({})].join()`, "1,false,true,false"},
+		{`[Object.getPrototypeOf(AggregateError) === Error, Object.getPrototypeOf(AggregateError.prototype) === Error.prototype].join()`, "true,true"},
+		{`var O = { [Symbol.hasInstance](v) { return v === 1 } }; [1 instanceof O, 2 instanceof O, [] instanceof Array, Function.prototype[Symbol.hasInstance].call(Array, [])].join()`, "true,false,true,true"},
+		{`try { ({}) instanceof {} } catch (e) { e.name }`, "TypeError"},
+		{`class O extends Object { constructor() { super(1) } } typeof new O() + (new O() instanceof O)`, "objecttrue"},
+		{`var p = new Proxy({}, { getOwnPropertyDescriptor() { throw 7 } }); try { p.__lookupGetter__("x") } catch (e) { e }`, "7"},
+		{`class A { constructor() {} m() {} } String(A)`, "class A { constructor() {} m() {} }"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

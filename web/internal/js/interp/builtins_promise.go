@@ -497,8 +497,6 @@ func (rt *Runtime) setupPromise() {
 			return rt.combinator(this, arg(args, 0), kind)
 		})
 	}
-	rt.setupAggregateError()
-
 	// %AsyncFunction%
 	afp := object.New(rt.Realm, rt.FunctionProto)
 	rt.asyncFnProto = afp
@@ -618,7 +616,7 @@ func (rt *Runtime) combinator(C, iterable value.Value, kind int) (value.Value, *
 	}
 }
 
-func (rt *Runtime) setupAggregateError() {
+func (rt *Runtime) setupAggregateError(errCtor *Function) {
 	ep := rt.errorProtos["Error"]
 	proto := object.New(rt.Realm, ep)
 	rt.errorProtos["AggregateError"] = proto
@@ -635,16 +633,8 @@ func (rt *Runtime) setupAggregateError() {
 			}
 			o.DefineOwnProperty(rt.atoms.message, object.Property{Value: s.Value(), Flags: object.Writable | object.Configurable})
 		}
-		if opts := arg(args, 2); isObject(opts) {
-			if has, th := rt.In(atom.New("cause").Value(), opts); th != nil {
-				return value.Undefined, th
-			} else if has {
-				cv, th := rt.Get(opts, rt.key("cause"))
-				if th != nil {
-					return value.Undefined, th
-				}
-				o.DefineOwnProperty(rt.key("cause"), object.Property{Value: cv, Flags: object.Writable | object.Configurable})
-			}
+		if th := rt.installErrorCause(o, arg(args, 2)); th != nil {
+			return value.Undefined, th
 		}
 		errs, th := rt.iterableToList(arg(args, 0))
 		if th != nil {
@@ -657,11 +647,26 @@ func (rt *Runtime) setupAggregateError() {
 	self = rt.ctorGlobal("AggregateError", 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		return ctor(rt, args, &self.Object)
 	}, ctor, proto)
-	if e, ok := rt.Global.Get(rt.key("Error")); ok {
-		self.SetProto(object.Of(e))
-	}
+	self.SetProto(&errCtor.Object)
 	rt.hidden(proto, "name", atom.New("AggregateError").Value())
 	rt.hidden(proto, "message", atom.Empty.Value())
+}
+
+// installErrorCause is InstallErrorCause(o, options).
+func (rt *Runtime) installErrorCause(o *object.Object, opts value.Value) *Throw {
+	if !isObject(opts) {
+		return nil
+	}
+	has, th := rt.hasProperty(object.Of(opts), rt.key("cause"))
+	if th != nil || !has {
+		return th
+	}
+	cv, th := rt.Get(opts, rt.key("cause"))
+	if th != nil {
+		return th
+	}
+	o.DefineOwnProperty(rt.key("cause"), object.Property{Value: cv, Flags: object.Writable | object.Configurable})
+	return nil
 }
 
 // iterableToList is the values of iterable v.

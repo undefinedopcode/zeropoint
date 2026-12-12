@@ -154,7 +154,8 @@ func (o *Object) SetIndex(i uint32, v value.Value) bool {
 	return true
 }
 
-// set stores v at an index the elements hold with Default flags.
+// set stores v at an index the elements hold (a sparse element keeping
+// its flags).
 func (e *Elements) set(i uint32, v value.Value) {
 	switch e.kind {
 	case PackedInt:
@@ -179,7 +180,11 @@ func (e *Elements) set(i uint32, v value.Value) {
 	case PackedAny, Holey:
 		e.vals[i] = v
 	default:
-		e.sparse[i] = elemProp{v, Default}
+		f := Default
+		if p, ok := e.sparse[i]; ok {
+			f = p.flags // (a writable element keeps its other attributes)
+		}
+		e.sparse[i] = elemProp{v, f}
 	}
 }
 

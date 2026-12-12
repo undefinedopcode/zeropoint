@@ -428,11 +428,11 @@ func (rt *Runtime) jsonRevive(holder *object.Object, key atom.Atom, reviver valu
 				return value.Undefined, th
 			}
 			if nv.IsUndefined() {
-				if _, th := rt.Delete(o.Value(), k, false); th != nil {
+				if _, th := rt.deleteProperty(o, k); th != nil {
 					return value.Undefined, th
 				}
-			} else {
-				createDataProperty(o, k, nv)
+			} else if _, th := rt.defineOwn(o, k, dataDescriptor(nv)); th != nil {
+				return value.Undefined, th
 			}
 		}
 	}
@@ -909,6 +909,11 @@ type rawJSONTag struct{}
 
 // createDataProperty is CreateDataProperty: false (nothing done) if o
 // has key and it isn't configurable, or o can't grow.
+// dataDescriptor is CreateDataProperty's descriptor for v.
+func dataDescriptor(v value.Value) descriptor {
+	return descriptor{Property: object.Property{Value: v, Flags: object.Default}, has: hasValue | hasWritable | hasEnumerable | hasConfigurable}
+}
+
 func createDataProperty(o *object.Object, key atom.Atom, v value.Value) bool {
 	if old, ok := o.GetOwnProperty(key); ok {
 		if old.Flags&object.Configurable == 0 {

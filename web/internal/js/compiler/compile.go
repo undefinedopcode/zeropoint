@@ -1919,6 +1919,9 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 				syntaxError(m.Idx, "A class may only have one constructor")
 			}
 			ctor = c.inner(m.Body, nameHint)
+			// (its source text is the class's)
+			in := c.f.Inner[ctor]
+			in.SourceStart, in.SourceEnd = int(cl.Idx0())-1, int(cl.Idx1())-1
 		}
 	}
 	c.emitOp(OpClass, F, ctor, h, hasH, c.konst(atom.New(nameHint).Value()))
