@@ -178,6 +178,11 @@ type Runtime struct {
 	finDue   []*finCell    // cells whose targets were collected
 	tailBuf  []value.Value // a tail call's this and arguments, off the frame it replaces
 	realms   []*realmState // each realm's, by id (the current one's is stale)
+
+	modResolver ModuleResolver
+	modImporter DynamicImporter
+	modMeta     func(*Module, *object.Object)
+	asyncOrder  int // the modules evaluated asynchronously so far
 }
 
 // realmState is a realm: its global object and environment, and its

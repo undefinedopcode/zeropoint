@@ -370,7 +370,7 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 	f.NParams = reg
 	alloc := func(sc *scope) {
 		for _, b := range sc.order {
-			if b.global || b.glex >= 0 {
+			if b.global || b.glex >= 0 || b.kind == vkImport {
 				continue
 			}
 			if b.kind == vkParam {
@@ -805,8 +805,8 @@ func (c *fc) params(params *ast.ParameterList) {
 // body compiles a function's (or script's) statements, after its
 // function declarations.
 func (c *fc) body(list []ast.Statement) {
-	if !c.fi.script {
-		c.funcDecls(list)
+	if !c.fi.script && !c.fi.module {
+		c.funcDecls(list) // (a module's are made when it's linked)
 	}
 	if c.fi.generator {
 		// (a generator's call ends here, returning it; next() starts it)
@@ -1082,6 +1082,8 @@ func (c *fc) loadStatic(name string, dst int32) int32 {
 		return dst
 	}
 	switch {
+	case b != nil && b.kind == vkImport:
+		c.emitOp(OpGetImport, need(), int32(b.imp))
 	case b == nil || b.global:
 		if b == nil {
 			if cell, ok := c.g.Lexical(c.tab.InternString(name)); ok {
@@ -1113,7 +1115,7 @@ func (c *fc) loadStatic(name string, dst int32) int32 {
 // check to read.
 func (c *fc) localReg(name string) (int32, bool) {
 	b, _ := c.lookup(c.s, name)
-	if b == nil || b.global || b.glex >= 0 || b.captured || b.tdz || c.dynDepth(name) >= 0 {
+	if b == nil || b.global || b.glex >= 0 || b.captured || b.tdz || b.kind == vkImport || c.dynDepth(name) >= 0 {
 		return 0, false
 	}
 	return int32(b.reg), true
@@ -1242,6 +1244,9 @@ func (c *fc) storeBinding(b *binding, from *scope, src int32, init bool) {
 	}
 	if !init {
 		switch b.kind {
+		case vkImport:
+			c.emitOp(OpThrowConst, c.name(b.name))
+			return
 		case vkConst:
 			if b.tdz {
 				c.load(b.name, -1, 0)
@@ -1562,6 +1567,9 @@ func (c *fc) expr(e ast.Expression, dst int32) {
 
 // namedExpr is expr, with the name an anonymous function in e gets.
 func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
+	if nameHint == defaultName {
+		nameHint = "default" // (export default's)
+	}
 	save := c.top
 	defer func() { c.top = save }()
 	if dst >= 0 && int(dst) < c.nlocal && writesEarly(e) {
@@ -1647,6 +1655,10 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 	case *ast.ClassLiteral:
 		c.classLit(e, need(), nameHint)
 	case *ast.MetaProperty:
+		if e.Meta.Name == "import" {
+			c.emitOp(OpImportMeta, need())
+			break
+		}
 		c.load("new.target", need(), e.Idx)
 	case *ast.RegExpLiteral:
 		p, _ := regexp.Compile(e.Pattern, e.Flags) // (checked by the analyzer)
@@ -2678,6 +2690,9 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 			c.emitOp(OpThrowRef, c.name("assignment target"))
 			return
 		}
+		if mp, ok := e.Left.(*ast.MetaProperty); ok {
+			syntaxError(mp.Idx, "Invalid left-hand side in assignment")
+		}
 		unsupported("assignment target")
 	}
 }
@@ -2772,7 +2787,7 @@ func (c *fc) stmt(st ast.Statement) {
 			c.popTarget(t, -1)
 		}
 	case *ast.ReturnStatement:
-		if c.fi.script {
+		if c.fi.script || c.fi.module {
 			syntaxError(st.Return, "Illegal return statement")
 		}
 		var v int32
@@ -3322,6 +3337,8 @@ func (c *fc) assignTo(target ast.Expression, v int32) {
 		c.emitOp(OpSetE, v, o, k)
 	case *ast.ArrayPattern, *ast.ObjectPattern:
 		c.bindTarget(l, v, false)
+	case *ast.MetaProperty:
+		syntaxError(l.Idx, "Invalid left-hand side in assignment")
 	default:
 		unsupported("assignment target")
 	}

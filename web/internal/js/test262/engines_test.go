@@ -2,6 +2,8 @@ package test262
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -16,10 +18,82 @@ import (
 // forkEngine is web/internal/sobek.
 type forkEngine struct{}
 
-func (forkEngine) Name() string  { return "fork" }
-func (forkEngine) New() Instance { return &forkInst{vm: sobek.New()} }
+func (forkEngine) Name() string { return "fork" }
+func (forkEngine) New() Instance {
+	return &forkInst{vm: sobek.New(), mods: map[string]sobek.ModuleRecord{}, paths: map[sobek.ModuleRecord]string{}}
+}
 
-type forkInst struct{ vm *sobek.Runtime }
+func (f *forkInst) SetBase(dir string) {
+	f.base = dir
+	f.vm.SetImportModuleDynamically(func(ref any, spec sobek.Value, pcap any) {
+		m, err := f.resolve(ref, spec.String())
+		var jsErr any
+		if err != nil {
+			jsErr = f.vm.NewTypeError(err.Error())
+		}
+		f.vm.FinishLoadingImportModule(ref, spec, pcap, m, jsErr)
+	})
+}
+
+// resolve loads specifier, imported by ref (a module, or a script).
+func (f *forkInst) resolve(ref any, specifier string) (sobek.ModuleRecord, error) {
+	dir := f.base
+	if m, ok := ref.(sobek.ModuleRecord); ok && f.paths[m] != "" {
+		dir = filepath.Dir(f.paths[m])
+	}
+	return f.load(filepath.Join(dir, specifier), "")
+}
+
+func (f *forkInst) load(path, src string) (sobek.ModuleRecord, error) {
+	if m := f.mods[path]; m != nil {
+		return m, nil
+	}
+	if src == "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		src = string(b)
+	}
+	m, err := sobek.ParseModule(path, src, f.resolve)
+	if err != nil {
+		return nil, err
+	}
+	f.mods[path], f.paths[m] = m, path
+	return m, nil
+}
+
+func (f *forkInst) RunModule(path, src string) error {
+	m, err := f.load(path, src)
+	if err != nil {
+		return &ParseError{Name: "SyntaxError", Msg: err.Error()}
+	}
+	if err := m.Link(); err != nil {
+		return &ParseError{Name: "SyntaxError", Msg: err.Error()}
+	}
+	p := f.vm.CyclicModuleRecordEvaluate(m.(sobek.CyclicModuleRecord), f.resolve)
+	if _, err := f.vm.RunString(""); err != nil { // (runs the jobs)
+		return f.thrown(err)
+	}
+	if p.State() == sobek.PromiseStateRejected {
+		r := p.Result()
+		name := ""
+		if o, ok := r.(*sobek.Object); ok {
+			if c, ok := o.Get("constructor").(*sobek.Object); ok && c != nil {
+				name = c.Get("name").String()
+			}
+		}
+		return &Thrown{Name: name, Msg: r.String()}
+	}
+	return nil
+}
+
+type forkInst struct {
+	vm    *sobek.Runtime
+	base  string
+	mods  map[string]sobek.ModuleRecord
+	paths map[sobek.ModuleRecord]string
+}
 
 func (f *forkInst) Interrupt() { f.vm.Interrupt("timeout") }
 
@@ -50,6 +124,11 @@ func (f *forkInst) Run(name, src string) error {
 		return &ParseError{Name: "SyntaxError", Msg: err.Error()}
 	}
 	_, err = f.vm.RunProgram(prg)
+	return f.thrown(err)
+}
+
+// thrown is a run's error as the runner's.
+func (f *forkInst) thrown(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -79,7 +158,67 @@ type newEngine struct{}
 func (newEngine) Name() string  { return "new" }
 func (newEngine) New() Instance { return &newInst{rt: interp.New()} }
 
-type newInst struct{ rt *interp.Runtime }
+type newInst struct {
+	rt   *interp.Runtime
+	base string
+	mods map[string]*interp.Module
+}
+
+func (n *newInst) SetBase(dir string) {
+	n.base = dir
+	n.rt.SetModuleResolver(func(ref *interp.Module, spec string) (*interp.Module, error) {
+		dir := n.base
+		if ref != nil {
+			dir = filepath.Dir(ref.Name)
+		}
+		return n.load(filepath.Join(dir, spec), "")
+	})
+}
+
+func (n *newInst) load(path, src string) (*interp.Module, error) {
+	if m := n.mods[path]; m != nil {
+		return m, nil
+	}
+	if src == "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		src = string(b)
+	}
+	m, err := n.rt.CompileModule(path, src)
+	if err != nil {
+		return nil, err
+	}
+	if n.mods == nil {
+		n.mods = map[string]*interp.Module{}
+	}
+	n.mods[path] = m
+	return m, nil
+}
+
+func (n *newInst) RunModule(path, src string) error {
+	m, err := n.load(path, src)
+	if err != nil {
+		return compileErr(err)
+	}
+	if err := n.rt.LinkModule(m); err != nil {
+		t := n.thrown(err)
+		var th *Thrown
+		if errors.As(t, &th) {
+			return &ParseError{Name: th.Name, Msg: th.Msg}
+		}
+		return t
+	}
+	p, err := n.rt.EvaluateModule(m)
+	if err != nil {
+		return n.thrown(err)
+	}
+	if st, v := n.rt.PromiseState(p); st == "rejected" {
+		return n.thrown(&interp.Error{Value: v})
+	}
+	return nil
+}
 
 func (n *newInst) Interrupt() { n.rt.Interrupt() }
 
@@ -136,24 +275,34 @@ func newHost(rt *interp.Runtime) *object.Object {
 func (n *newInst) Run(name, src string) error {
 	f, err := n.rt.Compile(name, src)
 	if err != nil {
-		var u *compiler.Unsupported
-		var se *compiler.SyntaxError
-		var pl parser.ErrorList
-		var pe *parser.Error
-		switch {
-		case errors.As(err, &u):
-			return &Unsupported{What: u.What}
-		case errors.As(err, &se):
-			return &ParseError{Name: "SyntaxError", Msg: se.Msg}
-		case errors.As(err, &pl), errors.As(err, &pe):
-			return &ParseError{Name: "SyntaxError", Msg: err.Error()}
-		}
-		if strings.HasPrefix(err.Error(), "SyntaxError") {
-			return &ParseError{Name: "SyntaxError", Msg: err.Error()}
-		}
-		return err
+		return compileErr(err)
 	}
 	_, err = n.rt.Run(f)
+	return n.thrown(err)
+}
+
+// compileErr is a compile error as the runner's.
+func compileErr(err error) error {
+	var u *compiler.Unsupported
+	var se *compiler.SyntaxError
+	var pl parser.ErrorList
+	var pe *parser.Error
+	switch {
+	case errors.As(err, &u):
+		return &Unsupported{What: u.What}
+	case errors.As(err, &se):
+		return &ParseError{Name: "SyntaxError", Msg: se.Msg}
+	case errors.As(err, &pl), errors.As(err, &pe):
+		return &ParseError{Name: "SyntaxError", Msg: err.Error()}
+	}
+	if strings.HasPrefix(err.Error(), "SyntaxError") {
+		return &ParseError{Name: "SyntaxError", Msg: err.Error()}
+	}
+	return err
+}
+
+// thrown is a run's error as the runner's.
+func (n *newInst) thrown(err error) error {
 	var e *interp.Error
 	if errors.As(err, &e) {
 		name := ""

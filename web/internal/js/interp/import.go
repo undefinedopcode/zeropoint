@@ -1,14 +1,15 @@
 package interp
 
 import (
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
-// dynamicImport is import(specifier, options): a new %Promise%. There
-// are no modules to load yet, so once the specifier and options check
-// out it's rejected with a TypeError; before then, with what they threw.
-func (rt *Runtime) dynamicImport(spec, opts value.Value) value.Value {
+// dynamicImport is import(specifier, options) in code of the module from
+// (nil: a script's): a new %Promise%, rejected with what the specifier
+// and options checks throw, else settled by importModule.
+func (rt *Runtime) dynamicImport(from *compiler.ModuleInfo, spec, opts value.Value) value.Value {
 	o, p := rt.newPromise(rt.promiseProto)
 	reject := func(th *Throw) value.Value {
 		rt.settle(p, pRejected, th.Value)
@@ -47,5 +48,6 @@ func (rt *Runtime) dynamicImport(spec, opts value.Value) value.Value {
 			}
 		}
 	}
-	return reject(rt.typeError("Cannot import '%s': modules are not supported", s.String()))
+	rt.importModule(from, s.String(), o, p)
+	return o.Value()
 }

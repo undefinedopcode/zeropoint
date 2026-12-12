@@ -178,6 +178,8 @@ const (
 	OpImport         // A = import(B, options C): a promise
 	OpTailCall       // OpCall in tail position: B's frame replaces this one's if it can (then the OpRet A next isn't reached)
 	OpCheckG         // A = whether global name B exists (strict assignment resolves it before the right side, and throws after it)
+	OpGetImport      // A = the module's imported binding in cell B (a ReferenceError before it's initialized)
+	OpImportMeta     // A = import.meta
 	opCount
 )
 
@@ -205,7 +207,7 @@ var opLen = [opCount]uint8{
 	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
-	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 2,
+	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 2, OpGetImport: 2, OpImportMeta: 1,
 	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 2, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpRegExp: 2, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
 }
 
@@ -224,7 +226,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "template", "supercallarrow", "superset", "regexp", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret", "tokeyof", "import", "tailcall", "checkg",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "template", "supercallarrow", "superset", "regexp", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret", "tokeyof", "import", "tailcall", "checkg", "getimport", "importmeta",
 }
 
 func (op Op) String() string {
@@ -272,6 +274,7 @@ type Func struct {
 	SourceStart int    // its source's offsets, for Function.prototype.toString
 	SourceEnd   int
 	Source      *string
+	Mod         *ModuleInfo // a module's code's: its module
 }
 
 // ObjSite is an object literal's static part: the shape its
@@ -297,6 +300,7 @@ type Template struct {
 }
 
 type EvalSite struct {
+	mod    *ModuleInfo // (a module's code's)
 	scope  *scope
 	strict bool
 	params bool // in its function's parameters (their initializers)

@@ -39,6 +39,12 @@ type Instance interface {
 	// SetPrint makes a global print(s) that calls f (for async tests'
 	// $DONE). Run runs queued jobs (promise reactions) after the script.
 	SetPrint(f func(string))
+	// SetBase sets the directory a script's import() resolves against
+	// (a module's resolve against its own).
+	SetBase(dir string)
+	// RunModule runs src, the file at path, as a module: errors as Run's,
+	// a module that doesn't link (or load) being a *ParseError.
+	RunModule(path, src string) error
 }
 
 // ParseError is a script that didn't compile.
@@ -185,7 +191,7 @@ func (r *Runner) harnessFile(name string) (string, error) {
 }
 
 // skipFlags are flags whose tests this runner doesn't run.
-var skipFlags = []string{"module", "CanBlockIsFalse", "CanBlockIsTrue"}
+var skipFlags = []string{"CanBlockIsFalse", "CanBlockIsTrue"}
 
 // Run runs the test at rel (relative to the root) on e.
 func (r *Runner) Run(e Engine, rel string) Result {
@@ -209,6 +215,8 @@ func (r *Runner) Run(e Engine, rel string) Result {
 	}
 	var modes []bool // strict?
 	switch {
+	case m.Flags["module"]:
+		modes = []bool{true}
 	case m.Flags["raw"] || m.Flags["noStrict"]:
 		modes = []bool{false}
 	case m.Flags["onlyStrict"]:
@@ -253,6 +261,8 @@ func (r *Runner) runMode(e Engine, rel, src string, m Meta, strict bool) (err er
 	}()
 	var printed []string
 	inst.SetPrint(func(s string) { printed = append(printed, s) })
+	path := filepath.Join(r.Root, rel)
+	inst.SetBase(filepath.Dir(path))
 	includes := append([]string{"assert.js", "sta.js"}, m.Includes...)
 	if m.Flags["async"] {
 		includes = append(includes, "doneprintHandle.js")
@@ -268,10 +278,14 @@ func (r *Runner) runMode(e Engine, rel, src string, m Meta, strict bool) (err er
 			}
 		}
 	}
-	if strict {
-		src = "'use strict';\n" + src
+	switch {
+	case m.Flags["module"]:
+		err = inst.RunModule(path, src)
+	case strict:
+		err = inst.Run(rel, "'use strict';\n"+src)
+	default:
+		err = inst.Run(rel, src)
 	}
-	err = inst.Run(rel, src)
 	if err == nil && m.Flags["async"] {
 		// (an async test says how it went by $DONE, which prints)
 		err = fmt.Errorf("async test didn't finish")

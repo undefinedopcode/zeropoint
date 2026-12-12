@@ -27,6 +27,7 @@ const (
 	vkCallee         // a named function expression's own name: read-only
 	vkThis           // a function's this, captured by an arrow function
 	vkArgs           // a function's arguments object
+	vkImport         // a module's imported binding (its cell imp)
 )
 
 func (k varKind) lexical() bool { return k == vkLet || k == vkConst || k == vkClass }
@@ -44,6 +45,7 @@ type binding struct {
 	slot     int // its context slot (if captured)
 	global   bool
 	glex     int // a script's top-level lexical: its global lexical cell
+	imp      int // an import's cell (a namespace import's const: -1-request, while compiling)
 }
 
 type scopeKind uint8
@@ -79,6 +81,7 @@ type funcInfo struct {
 	arrow     bool
 	method    bool
 	script    bool
+	module    bool // a module's top level (strict; its bindings are its context's)
 	usesArgs  bool // it has an arguments object (mapped to its parameters if it's sloppy)
 	simple    bool // its parameters are only names (no defaults, patterns or rest)
 	rest      bool // it has a rest parameter (its frames keep their arguments)
@@ -1016,7 +1019,7 @@ func (a *analyzer) argsBinding(s *scope) *binding {
 			return nil
 		}
 		if t == t.fn.scope && !t.fn.arrow && !t.fn.eval {
-			if t.fn.script {
+			if t.fn.script || t.fn.module {
 				return nil
 			}
 			b := t.declare("arguments", vkArgs, 0)
@@ -1526,8 +1529,18 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.expr(s, e.Tag)
 		a.exprs(s, e.Expressions)
 	case *ast.MetaProperty:
+		if e.Meta.Name == "import" && e.Property.Name == "meta" {
+			f := s.fn
+			for f.parent != nil {
+				f = f.parent
+			}
+			if !f.module {
+				syntaxError(e.Idx, "Cannot use 'import.meta' outside a module")
+			}
+			return
+		}
 		if e.Meta.Name != "new" || e.Property.Name != "target" {
-			unsupported("import.meta")
+			unsupported(e.Meta.Name.String() + "." + e.Property.Name.String())
 		}
 		if f := newTargetFunc(s.fn); f == nil {
 			syntaxError(e.Idx, "new.target expression is not allowed here")

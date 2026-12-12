@@ -145,7 +145,11 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		_, lex := rt.glexNames[key]
 		return value.Bool(lex || hasProperty(rt.Global, key)), -1, nil
 	case compiler.OpImport:
-		return rt.dynamicImport(ld(ops[0]), ld(ops[1])), -1, nil
+		return rt.dynamicImport(f.Mod, ld(ops[0]), ld(ops[1])), -1, nil
+	case compiler.OpGetImport:
+		return rt.getImport(f.Mod, int(ops[0]))
+	case compiler.OpImportMeta:
+		return rt.importMeta(f.Mod), -1, nil
 	case compiler.OpToKeyOf:
 		// (GetValue's ToObject of the base comes before the key's
 		// conversion)
@@ -709,6 +713,7 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 	f, err := compiler.CompileEval(rt.Atoms, rt, s.String(), site)
 	if err == nil {
 		rt.tagRealm(f)
+		compiler.SetModule(f, site)
 	}
 	if err != nil {
 		return value.Undefined, rt.compileError(err)
