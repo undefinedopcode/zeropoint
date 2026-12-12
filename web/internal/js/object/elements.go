@@ -20,11 +20,13 @@ const maxGap = 1024
 
 // Elements are an object's indexed properties.
 type Elements struct {
-	kind   ElemKind
-	ints   []int32
-	floats []float64
-	vals   []value.Value
-	sparse map[uint32]elemProp
+	kind     ElemKind
+	length   uint32 // an array's length
+	lengthRO bool   // an array's length is read-only
+	ints     []int32
+	floats   []float64
+	vals     []value.Value
+	sparse   map[uint32]elemProp
 }
 
 type elemProp struct {
@@ -120,13 +122,19 @@ func (o *Object) SetIndex(i uint32, v value.Value) bool {
 		e.set(i, v)
 		return true
 	}
-	if o.shape.nonExt {
+	if o.shape.nonExt || o.shape.array && i >= e.length && e.lengthRO {
 		return false
 	}
 	if o.elems == nil {
 		o.elems = &Elements{}
 	}
-	return o.elems.add(i, v)
+	if !o.elems.add(i, v) {
+		return false
+	}
+	if o.shape.array && i >= o.elems.length {
+		o.elems.length = i + 1
+	}
+	return true
 }
 
 // set stores v at an index the elements hold with Default flags.
@@ -269,12 +277,15 @@ func (e *Elements) delete(i uint32) bool {
 // defineIndex makes or replaces element i with flags.
 func (o *Object) defineIndex(i uint32, v value.Value, f Flags) bool {
 	e := o.elems
-	if _, _, exists := e.get(i); !exists && o.shape.nonExt {
+	if _, _, exists := e.get(i); !exists && (o.shape.nonExt || o.shape.array && i >= e.length && e.lengthRO) {
 		return false
 	}
 	if e == nil {
 		e = &Elements{}
 		o.elems = e
+	}
+	if o.shape.array && i >= e.length {
+		e.length = i + 1
 	}
 	if f == Default && v.HeapKind() != value.KindAccessor {
 		if _, _, ok := e.get(i); ok && e.kind != Sparse {

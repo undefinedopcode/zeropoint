@@ -19,7 +19,8 @@ type Object struct {
 	elems  *Elements      // indexed properties (nil: none yet)
 	host   any            // the embedder's value (a DOM node, ...)
 
-	childRoot *Shape // the root shape of objects with this prototype
+	childRoot      *Shape // the root shape of objects with this prototype
+	childArrayRoot *Shape // and of arrays
 }
 
 type objFlags uint8
@@ -154,6 +155,9 @@ func (o *Object) GetOwnProperty(key atom.Atom) (Property, bool) {
 
 // OrdinaryGetOwnProperty is GetOwnProperty without class hooks.
 func (o *Object) OrdinaryGetOwnProperty(key atom.Atom) (Property, bool) {
+	if o.shape.array && key == o.shape.realm.Length {
+		return o.lengthProperty(), true
+	}
 	if i, ok := o.isIndex(key); ok {
 		v, f, ok := o.elems.get(i)
 		if !ok {
@@ -187,6 +191,9 @@ func (o *Object) getOwn(key atom.Atom) (value.Value, bool) {
 			return newAccessor(p.Getter, p.Setter), true
 		}
 		return p.Value, true
+	}
+	if o.shape.array && key == o.shape.realm.Length {
+		return value.Number(float64(o.elems.length)), true
 	}
 	if i, ok := o.isIndex(key); ok {
 		v, _, ok := o.elems.get(i)
@@ -223,6 +230,12 @@ const (
 // Set is o.key = v by the ordinary [[Set]], with o as the receiver.
 // When an accessor is found it returns SetCallSetter and the accessor.
 func (o *Object) Set(key atom.Atom, v value.Value) (SetResult, *Accessor) {
+	if o.shape.array && key == o.shape.realm.Length && o.class == nil {
+		if !o.setLengthValue(v) {
+			return SetFailed, nil
+		}
+		return SetDone, nil
+	}
 	if i, ok := o.isIndex(key); ok {
 		return o.setIndexKey(i, v)
 	}
@@ -309,6 +322,9 @@ func (o *Object) OrdinaryDefineOwnProperty(key atom.Atom, p Property) bool {
 		v = newAccessor(p.Getter, p.Setter)
 		p.Flags &^= Writable
 	}
+	if o.shape.array && key == o.shape.realm.Length {
+		return o.defineLength(p)
+	}
 	if i, ok := o.isIndex(key); ok {
 		return o.defineIndex(i, v, p.Flags)
 	}
@@ -355,6 +371,9 @@ func (o *Object) Delete(key atom.Atom) bool {
 
 // OrdinaryDelete is Delete without class hooks.
 func (o *Object) OrdinaryDelete(key atom.Atom) bool {
+	if o.shape.array && key == o.shape.realm.Length {
+		return false
+	}
 	if i, ok := o.isIndex(key); ok {
 		return o.elems.delete(i)
 	}
@@ -436,6 +455,9 @@ func (o *Object) OrdinaryOwnKeys() []atom.Atom {
 	var keys []atom.Atom
 	for _, i := range o.elems.indexes() {
 		keys = append(keys, t.IndexAtom(i))
+	}
+	if o.shape.array {
+		keys = append(keys, o.shape.realm.Length)
 	}
 	var ps []prop
 	if d := o.shape.dict; d != nil {

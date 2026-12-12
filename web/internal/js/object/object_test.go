@@ -540,3 +540,73 @@ func TestElementEdges(t *testing.T) {
 		t.Error("host value")
 	}
 }
+
+func TestArrays(t *testing.T) {
+	e := newEnv()
+	proto := New(e.r, nil)
+	a := NewArray(e.r, proto)
+	length := e.r.Length
+	for i := uint32(0); i < 3; i++ {
+		a.SetIndex(i, value.Int(int32(i)))
+	}
+	if v, _ := a.Get(length); a.Length() != 3 || v.AsInt() != 3 {
+		t.Errorf("length %d", a.Length())
+	}
+	a.SetIndex(9, value.Int(9))
+	if a.Length() != 10 {
+		t.Error("a store past the end")
+	}
+	if r, _ := a.Set(length, value.Int(2)); r != SetDone || a.Length() != 2 {
+		t.Error("shortening")
+	}
+	if _, ok := a.GetIndex(2); ok {
+		t.Error("an element past the new length")
+	}
+	if r, _ := a.Set(length, value.Float(1.5)); r != SetFailed {
+		t.Error("a fractional length")
+	}
+	a.Set(length, value.Int(5))
+	if a.Length() != 5 || a.ElemKind() != Holey { // (holey since the store at 9: kinds never go back)
+		t.Errorf("lengthening: %d, kind %d", a.Length(), a.ElemKind())
+	}
+	if got := e.keys(a); !slices.Equal(got, []string{"0", "1", "length"}) {
+		t.Errorf("keys %v", got)
+	}
+	if a.Delete(length) {
+		t.Error("deleted length")
+	}
+	p, _ := a.GetOwnProperty(length)
+	if p.Flags != Writable || p.Value.AsInt() != 5 {
+		t.Error("length's descriptor")
+	}
+	// A non-configurable element stops a shortening.
+	b := NewArray(e.r, proto)
+	b.SetIndex(0, value.Int(0))
+	b.DefineOwnProperty(e.tab.IndexAtom(3), Property{Value: value.Int(3), Flags: Writable})
+	if b.SetLength(1) || b.Length() != 4 {
+		t.Errorf("shortened past a fixed element: %d", b.Length())
+	}
+	// A read-only length.
+	b.DefineOwnProperty(length, Property{Value: value.Int(4)})
+	if b.SetIndex(10, value.Int(1)) || b.SetLength(2) {
+		t.Error("grew or shrank a read-only length")
+	}
+	// Arrays and plain objects never share a shape, so a cached length
+	// is only an array's.
+	plain := New(e.r, proto)
+	var ic IC
+	if v, _ := ic.Get(a, length); v.AsInt() != 5 {
+		t.Error("IC length")
+	}
+	if v, ok := ic.Get(plain, length); ok || !v.IsUndefined() || plain.shape == a.shape {
+		t.Error("a plain object's length came from the cache")
+	}
+	a.SetIndex(7, value.Int(1))
+	if v, _ := ic.Get(a, length); v.AsInt() != 8 {
+		t.Error("a cached length after a store")
+	}
+	c := NewArrayOf(e.r, proto, []value.Value{value.Int(1), value.Null})
+	if c.Length() != 2 || c.ElemKind() != PackedAny {
+		t.Error("NewArrayOf")
+	}
+}

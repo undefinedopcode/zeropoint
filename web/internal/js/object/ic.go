@@ -38,6 +38,9 @@ func (c *IC) Get(o *Object, key atom.Atom) (value.Value, bool) {
 			continue
 		}
 		if e.holder == nil {
+			if e.slot < 0 { // an array's length
+				return value.Number(float64(o.elems.length)), true
+			}
 			return o.slot(e.slot), true
 		}
 		if e.epoch == s.realm.epoch {
@@ -48,6 +51,10 @@ func (c *IC) Get(o *Object, key atom.Atom) (value.Value, bool) {
 }
 
 func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
+	if o.shape.array && key == o.shape.realm.Length && o.class == nil {
+		c.put(icEntry{shape: o.shape, slot: -1})
+		return value.Number(float64(o.elems.length)), true
+	}
 	if !cacheable(o, key) {
 		return o.Get(key)
 	}
@@ -127,7 +134,7 @@ func (c *IC) setMiss(o *Object, key atom.Atom, v value.Value) (SetResult, *Acces
 }
 
 func cacheable(o *Object, key atom.Atom) bool {
-	if o.class != nil || o.shape.dict != nil {
+	if o.class != nil || o.shape.dict != nil || o.shape.array && key == o.shape.realm.Length {
 		return false
 	}
 	_, idx := o.isIndex(key)

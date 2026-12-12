@@ -42,15 +42,19 @@ const maxFastProps = 128
 // Realm is the context a runtime's objects share: its atom table, the
 // root shape of objects with no prototype, and the prototype epoch.
 type Realm struct {
-	Atoms    *atom.Table
-	epoch    uint32
-	nullRoot *Shape
+	Atoms  *atom.Table
+	Length atom.Atom // "length", which arrays answer themselves
+
+	epoch         uint32
+	nullRoot      *Shape
+	nullArrayRoot *Shape
 }
 
 // NewRealm makes a realm whose keys are interned in t.
 func NewRealm(t *atom.Table) *Realm {
-	r := &Realm{Atoms: t}
+	r := &Realm{Atoms: t, Length: t.InternString("length")}
 	r.nullRoot = &Shape{realm: r}
+	r.nullArrayRoot = &Shape{realm: r, array: true}
 	return r
 }
 
@@ -68,6 +72,7 @@ type Shape struct {
 	flags  Flags     // its flags
 	n      int32     // the properties (slots) in the shape
 	nonExt bool      // objects of this shape are not extensible
+	array  bool      // objects of this shape are arrays
 
 	trans map[transKey]*Shape
 	table *propTable // the properties, made when first looked up
@@ -124,13 +129,34 @@ func (r *Realm) rootFor(p *Object) *Shape {
 	return p.childRoot
 }
 
+// arrayRootFor is the root shape of arrays whose prototype is p (arrays
+// never share a shape with other objects: a cache of an array's length
+// is good only for arrays).
+func (r *Realm) arrayRootFor(p *Object) *Shape {
+	if p == nil {
+		return r.nullArrayRoot
+	}
+	if p.childArrayRoot == nil {
+		p.childArrayRoot = &Shape{realm: r, proto: p, array: true}
+		p.flags |= isProto
+	}
+	return p.childArrayRoot
+}
+
+func (r *Realm) rootOf(p *Object, array bool) *Shape {
+	if array {
+		return r.arrayRootFor(p)
+	}
+	return r.rootFor(p)
+}
+
 // child is the shape after adding key with flags.
 func (s *Shape) child(key atom.Atom, f Flags) *Shape {
 	tk := transKey{key, f}
 	if c := s.trans[tk]; c != nil {
 		return c
 	}
-	c := &Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt}
+	c := &Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt, array: s.array}
 	if s.trans == nil {
 		s.trans = map[transKey]*Shape{}
 	}
@@ -147,7 +173,7 @@ func (s *Shape) nonExtensible() *Shape {
 	if c := s.trans[tk]; c != nil {
 		return c
 	}
-	c := &Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true}
+	c := &Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true, array: s.array}
 	if s.trans == nil {
 		s.trans = map[transKey]*Shape{}
 	}
@@ -211,7 +237,7 @@ func (s *Shape) lookup(key atom.Atom) (prop, bool) {
 // rebuild is the shared shape with s's properties (as changed by edit)
 // on proto's root; slots stay where they are.
 func (s *Shape) rebuild(proto *Object, edit func(p prop) prop) *Shape {
-	n := s.realm.rootFor(proto)
+	n := s.realm.rootOf(proto, s.array)
 	for _, p := range s.props() {
 		if edit != nil {
 			p = edit(p)
@@ -232,7 +258,7 @@ func (s *Shape) toDict() *Shape {
 	for i, p := range ps {
 		d.index[p.key] = int32(i)
 	}
-	return &Shape{realm: s.realm, proto: s.proto, n: s.n, nonExt: s.nonExt, dict: d}
+	return &Shape{realm: s.realm, proto: s.proto, n: s.n, nonExt: s.nonExt, array: s.array, dict: d}
 }
 
 // add puts a property in a dictionary shape, returning its slot.
