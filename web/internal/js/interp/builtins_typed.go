@@ -691,6 +691,7 @@ func (rt *Runtime) setupTypedArrays() {
 		proto.DefineOwnProperty(rt.key("BYTES_PER_ELEMENT"), object.Property{Value: size})
 	}
 	rt.setupDataView()
+	rt.setupBase64()
 }
 
 // constructTA is new Int8Array(...) and the rest.

@@ -266,17 +266,41 @@ func (rt *Runtime) errorOf(th *Throw) error {
 	if th.uncatchable {
 		return &Error{Value: th.Value, msg: "interrupted"}
 	}
-	return &Error{Value: th.Value, msg: rt.describe(th.Value)}
+	return &Error{Value: th.Value, msg: rt.uncaughtText(th.Value)}
 }
 
-// describe is v as an uncaught exception's message: an error's
+// uncaughtText is v as an uncaught exception's message: an error's
 // "Name: message", or v as a string.
+func (rt *Runtime) uncaughtText(v value.Value) string {
+	if s, th := rt.ToString(v); th == nil {
+		return s.String()
+	}
+	if isObject(v) {
+		return "[object]"
+	}
+	return rt.describe(v)
+}
+
+// describe is v for an error message. It runs no script code (an
+// object's toString isn't called: that would be observable).
 func (rt *Runtime) describe(v value.Value) string {
 	if o := object.Of(v); o != nil {
-		if s, th := rt.ToString(v); th == nil {
-			return s.String()
+		switch {
+		case fnOf(o) != nil:
+			return "function"
+		case o.IsArray():
+			return "[object Array]"
 		}
-		return "[object]"
+		return "[object Object]"
+	}
+	if sym := atom.SymbolOf(v); sym != nil {
+		if sym.Description != nil {
+			return "Symbol(" + sym.Description.String() + ")"
+		}
+		return "Symbol()"
+	}
+	if s := atom.StringOf(v); s != nil {
+		return s.String()
 	}
 	if s, th := rt.ToString(v); th == nil {
 		return s.String()
