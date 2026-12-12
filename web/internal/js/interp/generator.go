@@ -17,17 +17,18 @@ const (
 // generator is a generator object's state: its frame, saved while it's
 // suspended.
 type generator struct {
-	fn    *Function
-	state uint8
-	raw   bool          // what it yielded is an iterator result already (yield*)
-	saved []value.Value // its kept arguments, then its registers
-	nargs int32
-	pc    int32
-	ctx   *Context
-	depth int16
-	this  value.Value
-	sent  value.Value // what it's resumed with
-	mode  int32       // how: 0 next, 1 throw, 2 return
+	fn      *Function
+	state   uint8
+	raw     bool          // what it yielded is an iterator result already (yield*)
+	saved   []value.Value // its kept arguments, then its registers
+	nargs   int32
+	pc      int32
+	ctx     *Context
+	depth   int16
+	this    value.Value
+	sent    value.Value // what it's resumed with
+	mode    int32       // how: 0 next, 1 throw, 2 return
+	promise *capability // an async function's
 }
 
 func genOf(v value.Value) *generator {
@@ -97,8 +98,23 @@ func (rt *Runtime) resume(this value.Value, mode int32, v value.Value) (value.Va
 		}
 		return rt.iterResult(value.Undefined, true).Value(), nil
 	}
+	r, yielded, th := rt.runGen(g, mode, v)
+	switch {
+	case th != nil:
+		return value.Undefined, th
+	case !yielded:
+		return rt.iterResult(r, true).Value(), nil
+	case g.raw:
+		return r, nil
+	}
+	return rt.iterResult(r, false).Value(), nil
+}
+
+// runGen runs g's frame, resumed with mode and v, till it yields (true)
+// or returns.
+func (rt *Runtime) runGen(g *generator, mode int32, v value.Value) (value.Value, bool, *Throw) {
 	if len(rt.frames) >= maxFrames {
-		return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
+		return value.Undefined, false, rt.rangeError("Maximum call stack size exceeded")
 	}
 	f := g.fn.code
 	base := rt.stackTop()
@@ -113,17 +129,62 @@ func (rt *Runtime) resume(this value.Value, mode int32, v value.Value) (value.Va
 	r, th := rt.run(entry)
 	if th != nil {
 		g.state, g.saved = genDone, nil
-		return value.Undefined, th
+		return value.Undefined, false, th
 	}
 	if g.state == genRunning {
 		// (it returned)
 		g.state, g.saved = genDone, nil
-		return rt.iterResult(r, true).Value(), nil
+		return r, false, nil
 	}
-	if g.raw {
-		return r, nil
+	return r, true, nil
+}
+
+// asyncInit is OpAsyncInit: an async function's call. Its frame is
+// saved (to resume after the OpRet next) and run till it awaits; the
+// result is its promise.
+func (rt *Runtime) asyncInit(fr *frame, r int32) value.Value {
+	o := object.New(rt.Realm, nil)
+	g := &generator{fn: fr.fn, state: genStart}
+	o.SetHost(g)
+	rt.stack[int(fr.base)+int(r)] = o.Value()
+	rt.save(g, fr, fr.pc+int32(compiler.OpRet.Len()))
+	po, pp := rt.newPromise(rt.promiseProto)
+	g.promise = &capability{promise: po.Value(), o: po, p: pp}
+	rt.asyncStep(g, 0, value.Undefined)
+	return po.Value()
+}
+
+// asyncStep resumes async function g with mode and v: till it awaits
+// (resumed by the awaited promise's settling) or settles its promise.
+func (rt *Runtime) asyncStep(g *generator, mode int32, v value.Value) {
+	for {
+		r, awaiting, th := rt.runGen(g, mode, v)
+		switch {
+		case th != nil:
+			if th.uncatchable {
+				rt.pendingThrow = th
+			}
+			rt.capReject(g.promise, th.Value)
+			return
+		case !awaiting:
+			rt.capResolve(g.promise, r)
+			return
+		}
+		p, th := rt.promiseResolve(rt.promiseCtor.Value(), r)
+		if th != nil {
+			mode, v = 1, th.Value
+			continue
+		}
+		po := object.Of(p)
+		rt.performThen(po, promiseOf(p), value.Undefined, value.Undefined, nil, func(rt *Runtime, x value.Value, rejected bool) {
+			if rejected {
+				rt.asyncStep(g, 1, x)
+			} else {
+				rt.asyncStep(g, 0, x)
+			}
+		})
+		return
 	}
-	return rt.iterResult(r, false).Value(), nil
 }
 
 // delegate is a yield* step: the inner iterator's result for mode and
@@ -211,9 +272,9 @@ func (rt *Runtime) setupGenerators() {
 		return rt.resume(this, 2, arg(args, 0))
 	})
 	gf := rt.NewNativeCtor("GeneratorFunction", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
-		return rt.newFunction(args, true, nil)
+		return rt.newFunction(args, 1, nil)
 	}, func(rt *Runtime, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
-		return rt.newFunction(args, true, newTarget)
+		return rt.newFunction(args, 1, newTarget)
 	}, nil)
 	gf.SetProto(&rt.functionCtor.Object)
 	gf.DefineOwnProperty(rt.atoms.prototype, object.Property{Value: gfp.Value()})

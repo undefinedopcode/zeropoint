@@ -484,3 +484,57 @@ func TestSuperInArrows(t *testing.T) {
 		}
 	}
 }
+
+// evalLog runs src (jobs and all) and returns the global log joined.
+func evalLog(t *testing.T, src string) string {
+	t.Helper()
+	rt := New()
+	if _, err := rt.RunScript("test.js", "var log = [];\n"+src); err != nil {
+		return "throw: " + err.Error()
+	}
+	v, err := rt.RunScript("log.js", "log.join()")
+	if err != nil {
+		return "throw: " + err.Error()
+	}
+	return show(rt, v)
+}
+
+func TestPromisesAndAsync(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`Promise.resolve(1).then(v => log.push(v)); log.push(0)`, "0,1"},
+		{`new Promise((res, rej) => rej("no")).catch(e => log.push("c:" + e)).finally(() => log.push("f"))`, "c:no,f"},
+		{`Promise.resolve(1).then(v => { throw v + 1 }).then(null, e => log.push(e))`, "2"},
+		{`Promise.resolve().then(() => log.push("a1")).then(() => log.push("a2")); Promise.resolve().then(() => log.push("b1")).then(() => log.push("b2"))`, "a1,b1,a2,b2"},
+		{`Promise.all([1, Promise.resolve(2), {then(r) { r(3) }}]).then(v => log.push(v.join("+")))`, "1+2+3"},
+		{`Promise.allSettled([1, Promise.reject(2)]).then(r => log.push(r.map(x => x.status).join("/")))`, "fulfilled/rejected"},
+		{`Promise.any([Promise.reject(1), Promise.reject(2)]).catch(e => log.push(e.name, e.errors.join("")))`, "AggregateError,12"},
+		{`Promise.race([new Promise(() => {}), Promise.resolve("r")]).then(v => log.push(v))`, "r"},
+		{`async function f(x) { var y = await x; log.push(y); return y * 2 } f(Promise.resolve(3)).then(v => log.push(v)); log.push("sync")`, "sync,3,6"},
+		{`async function f() { log.push("in"); await null; log.push("after") } f(); log.push("out")`, "in,out,after"},
+		{`async function f() { throw new Error("x") } f().catch(e => log.push(e.message))`, "x"},
+		{`async function f() { try { await Promise.reject("r") } catch (e) { log.push("caught " + e) } finally { log.push("fin") } } f()`, "caught r,fin"},
+		{`async function f(a = (() => { throw "p" })()) {} f().catch(e => log.push(e))`, "p"},
+		{`var g = async () => { for (let i = 0; i < 3; i++) log.push(await i) }; g()`, "0,1,2"},
+		{`class A { async m() { return this.k } k = 5 } new A().m().then(v => log.push(v))`, "5"},
+		{`var o = { async m() { return await new Promise(r => r("ok")) } }; o.m().then(v => log.push(v))`, "ok"},
+		{`async function f() {} log.push(Object.getPrototypeOf(f) === Object.getPrototypeOf(async () => {}), f() instanceof Promise, typeof f.prototype); try { new f } catch (e) { log.push(e.name) }`, "true,true,undefined,TypeError"},
+		{`async function f() { return 1 } async function g() { return await f() + await f() } g().then(v => log.push(v))`, "2"},
+		{`var p = Promise.resolve(); p.then(() => log.push(1)); (async () => { await p; log.push(2) })(); p.then(() => log.push(3))`, "1,2,3"},
+		{`class P extends Promise {} var p = P.resolve(1).then(x => x); log.push(p instanceof P)`, "true"},
+		{`var { promise, resolve } = Promise.withResolvers(); promise.then(v => log.push(v)); resolve(9)`, "9"},
+		{`var p = new Promise(r => r()); var q = p.then(() => q); q.catch(e => log.push(e.name))`, "TypeError"},
+		{`async function f() { var r = []; for (const p of [Promise.resolve(1), 2]) r.push(await p); return r } f().then(r => log.push(r.join("")))`, "12"},
+		{`async function* g() {}`, "throw: unsupported: async generators"},
+	} {
+		got := evalLog(t, c.src)
+		if strings.HasPrefix(c.want, "throw:") {
+			if !strings.Contains(got, strings.TrimPrefix(c.want, "throw: ")) {
+				t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

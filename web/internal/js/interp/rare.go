@@ -334,6 +334,8 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return none, -1, rt.classInit(ld(uint32(a)), ld(ops[0]), ld(ops[1]), ops[2])
 	case compiler.OpInitFields:
 		return none, -1, rt.initFields(fr.fn, fr.this)
+	case compiler.OpAsyncInit:
+		return rt.asyncInit(fr, a), -1, nil
 	case compiler.OpGenInit:
 		return rt.genInit(fr, a), -1, nil
 	case compiler.OpYield:

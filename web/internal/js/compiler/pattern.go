@@ -112,6 +112,12 @@ func (c *fc) arrayPattern(p *ast.ArrayPattern, v int32, lexical bool) {
 	c.temp() // (its next method)
 	c.emitOp(OpGetIter, it, v)
 	exc := int32(c.temp())
+	var fin *finInfo
+	if c.fi.generator {
+		// (a return() at a yield in it closes it)
+		fin = &finInfo{kind: int32(c.temp()), val: int32(c.temp()), depth: c.depth}
+		c.fins = append(c.fins, fin)
+	}
 	start := c.here()
 	t := int32(c.temp())
 	mark := c.top
@@ -131,11 +137,25 @@ func (c *fc) arrayPattern(p *ast.ArrayPattern, v int32, lexical bool) {
 		c.top = mark
 	}
 	end := c.here()
+	if fin != nil {
+		c.fins = c.fins[:len(c.fins)-1]
+	}
 	c.emitOp(OpIterClose, it, 0)
 	j := c.emitOp(OpJmp, 0)
 	c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: end, Target: c.here(), Reg: exc, Depth: int32(c.depth)})
 	c.emitOp(OpIterClose, it, 1)
 	c.emitOp(OpThrow, exc)
+	if fin != nil && len(fin.entries) > 0 {
+		for _, e := range fin.entries {
+			c.patch(e)
+		}
+		c.emitOp(OpIterClose, it, 0)
+		for i, x := range fin.exits {
+			k := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(int32(2+i))))
+			c.jumpOut(x.target, x.cont, fin.val)
+			c.patch(k)
+		}
+	}
 	c.patch(j)
 }
 

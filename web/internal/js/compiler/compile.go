@@ -299,7 +299,7 @@ func (c *fc) ctxDepth(to *scope) int {
 }
 
 func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
-	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, SuperHome: fi.superHome && fi.eval, Source: src}
+	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, Async: fi.async, SuperHome: fi.superHome && fi.eval, Source: src}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
 		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
 	f.UsesArgs = fi.usesArgs || fi.rest
@@ -365,8 +365,8 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 		}
 	}
 	c.genReg = -1
-	if fi.generator {
-		c.genReg = int32(reg) // (the generator object)
+	if fi.generator || fi.async {
+		c.genReg = int32(reg) // (the generator object, or the async function's state)
 		reg++
 	}
 	c.nlocal, c.top = reg, reg
@@ -413,6 +413,12 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 		}
 	}
 	n.prologue(node)
+	if fi.async {
+		// (its call returns its promise, its code run till it awaits:
+		// an error setting its parameters rejects it)
+		n.emitOp(OpAsyncInit, n.genReg)
+		n.emitOp(OpRet, n.genReg)
+	}
 	if !fi.simple {
 		n.params(params)
 	}
@@ -612,7 +618,7 @@ func (c *fc) body(list []ast.Statement) {
 	if !c.fi.script {
 		c.funcDecls(list)
 	}
-	if c.genReg >= 0 {
+	if c.fi.generator {
 		// (a generator's call ends here, returning it; next() starts it)
 		c.emitOp(OpGenInit, c.genReg)
 		c.emitOp(OpRet, c.genReg)
@@ -1373,6 +1379,13 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.call(e.Callee, e.ArgumentList, dst, true)
 	case *ast.ClassLiteral:
 		c.classLit(e, need(), nameHint)
+	case *ast.AwaitExpression:
+		d := need()
+		v := int32(c.temp())
+		c.expr(e.Argument, v)
+		c.emitOp(OpYield, v, 0, c.genReg)
+		c.emitOp(OpRet, v)
+		c.resume(d)
 	case *ast.YieldExpression:
 		d := need()
 		if e.Delegate {

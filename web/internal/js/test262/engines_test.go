@@ -23,6 +23,13 @@ type forkInst struct{ vm *sobek.Runtime }
 
 func (f *forkInst) Interrupt() { f.vm.Interrupt("timeout") }
 
+func (f *forkInst) SetPrint(p func(string)) {
+	f.vm.Set("print", func(c sobek.FunctionCall) sobek.Value {
+		p(c.Argument(0).String())
+		return sobek.Undefined()
+	})
+}
+
 func (f *forkInst) Run(name, src string) error {
 	prg, err := sobek.Compile(name, src, false)
 	if err != nil {
@@ -65,6 +72,20 @@ func (newEngine) New() Instance { return &newInst{rt: interp.New()} }
 type newInst struct{ rt *interp.Runtime }
 
 func (n *newInst) Interrupt() { n.rt.Interrupt() }
+
+func (n *newInst) SetPrint(p func(string)) {
+	f := n.rt.NewNative("print", 1, func(rt *interp.Runtime, _ value.Value, args []value.Value) (value.Value, *interp.Throw) {
+		s := "undefined"
+		if len(args) > 0 {
+			if v, th := rt.ToString(args[0]); th == nil {
+				s = v.String()
+			}
+		}
+		p(s)
+		return value.Undefined, nil
+	})
+	n.rt.Global.DefineOwnProperty(n.rt.Atoms.InternString("print"), object.Property{Value: f.Value(), Flags: object.Writable | object.Configurable})
+}
 
 func (n *newInst) Run(name, src string) error {
 	f, err := n.rt.Compile(name, src)

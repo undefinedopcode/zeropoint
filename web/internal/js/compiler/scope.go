@@ -81,6 +81,7 @@ type funcInfo struct {
 	simple    bool // its parameters are only names (no defaults, patterns or rest)
 	rest      bool // it has a rest parameter (its frames keep their arguments)
 	generator bool
+	async     bool
 	fields    bool     // a constructor whose class has instance fields or private methods
 	fieldInit bool     // a class's initializer of its fields (arguments is an error in it)
 	superHome bool     // an arrow or eval code with super in it: its closure gets its maker's home object
@@ -150,6 +151,7 @@ type analyzer struct {
 	classDepth int
 	nextClass  uint8
 	nextGen    bool // the next function is a generator
+	nextAsync  bool // or async
 }
 
 func newAnalyzer() *analyzer {
@@ -167,6 +169,7 @@ func (a *analyzer) newFunc(node ast.Node, parent *scope) *funcInfo {
 	}
 	fi.class, a.nextClass = a.nextClass, 0
 	fi.generator, a.nextGen = a.nextGen, false
+	fi.async, a.nextAsync = a.nextAsync, false
 	fi.fields, a.nextFields = a.nextFields, false
 	fi.fieldInit, a.nextFieldInit = a.nextFieldInit, false
 	fi.scope = &scope{parent: parent, fn: fi, kind: skFunc}
@@ -569,17 +572,15 @@ func checkStrictName(id *ast.Identifier) {
 
 // funcLit analyzes a function expression or declaration.
 func (a *analyzer) funcLit(fn *ast.FunctionLiteral, s *scope, expr, method bool) {
-	if fn.Async {
-		unsupported("async functions")
+	if fn.Async && fn.Generator {
+		unsupported("async generators")
 	}
-	a.nextGen = fn.Generator
+	a.nextGen, a.nextAsync = fn.Generator, fn.Async
 	a.function(fn, fn.Name, fn.ParameterList, fn.Body.List, s, false, method, expr)
 }
 
 func (a *analyzer) arrow(fn *ast.ArrowFunctionLiteral, s *scope) {
-	if fn.Async {
-		unsupported("async functions")
-	}
+	a.nextAsync = fn.Async
 	var body []ast.Statement
 	switch b := fn.Body.(type) {
 	case *ast.BlockStatement:
@@ -741,9 +742,6 @@ func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
 		case *ast.MethodDefinition:
 			if m.Computed {
 				a.expr(cs, m.Key)
-			}
-			if m.Body.Async {
-				unsupported("async functions")
 			}
 			if IsClassCtor(m) {
 				a.nextClass = 1
@@ -1348,6 +1346,8 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 	case *ast.SpreadElement:
 		a.expr(s, e.Expression)
 	case *ast.YieldExpression:
+		a.expr(s, e.Argument)
+	case *ast.AwaitExpression:
 		a.expr(s, e.Argument)
 	case *ast.SequenceExpression:
 		a.exprs(s, e.Sequence)

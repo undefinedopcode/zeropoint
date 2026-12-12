@@ -90,7 +90,7 @@ func fnOfValue(v value.Value) *Function { return fnOf(object.Of(v)) }
 func (f *Function) IsConstructor() bool {
 	switch {
 	case f.code != nil:
-		return !f.code.Arrow && !f.code.Method && !f.code.Generator
+		return !f.code.Arrow && !f.code.Method && !f.code.Generator && !f.code.Async
 	case f.boundFn() != nil:
 		return f.alt.bound.target.IsConstructor()
 	}
@@ -163,6 +163,12 @@ type Runtime struct {
 	sym                                       wellKnown
 	generatorProto, genFnProto                *object.Object
 	functionCtor                              *Function
+	promiseCtor                               *Function
+	promiseProto, asyncFnProto                *object.Object
+	asyncFnShape                              *object.Shape
+	jobs                                      []func() // the job queue (promise reactions)
+	jobHead                                   int
+	pendingThrow                              *Throw // an interrupt that came in a job
 	genFnShape                                *object.Shape
 	iterResultShape                           *object.Shape
 	arrayIterProto                            *object.Object
@@ -269,6 +275,9 @@ func (rt *Runtime) RunScript(name, src string) (value.Value, error) {
 func (rt *Runtime) Run(f *compiler.Func) (value.Value, error) {
 	fn := rt.newClosure(f, nil)
 	v, th := rt.Call(fn.Value(), rt.Global.Value(), nil)
+	if th == nil && len(rt.frames) == 0 {
+		th = rt.runJobs()
+	}
 	if th != nil {
 		return value.Undefined, rt.errorOf(th)
 	}
@@ -508,7 +517,9 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 	if name == nil {
 		name = atom.Empty
 	}
-	if f.Generator {
+	if f.Async {
+		fn.InitWithShape(rt.asyncFnShape, []value.Value{value.Int(int32(f.Length)), name.Value()})
+	} else if f.Generator {
 		// (its prototype: the prototype of its generators)
 		proto := object.New(rt.Realm, rt.generatorProto)
 		fn.InitWithShape(rt.genFnShape, []value.Value{value.Int(int32(f.Length)), name.Value(), proto.Value()})

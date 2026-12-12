@@ -63,7 +63,7 @@ func (rt *Runtime) setup() {
 	rt.constant(g, "Infinity", value.Float(math.Inf(1)))
 
 	rt.thrower = rt.NewNative("", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		if f := fnOfValue(this); f != nil && f.code != nil && !f.code.Strict && !f.code.Arrow && !f.code.Method && !f.code.Generator {
+		if f := fnOfValue(this); f != nil && f.code != nil && !f.code.Strict && !f.code.Arrow && !f.code.Method && !f.code.Generator && !f.code.Async {
 			// (Function.prototype's caller and arguments, on a sloppy
 			// function: not kept, so undefined)
 			return value.Undefined, nil
@@ -80,6 +80,7 @@ func (rt *Runtime) setup() {
 	rt.setupSymbol()
 	rt.setupIterators()
 	rt.setupGenerators()
+	rt.setupPromise()
 	rt.setupNumber()
 	rt.setupBoolean()
 	rt.setupErrors()
@@ -646,9 +647,9 @@ func (rt *Runtime) defineProperties(o *object.Object, props value.Value) *Throw 
 func (rt *Runtime) setupFunction() {
 	fp := rt.FunctionProto
 	rt.functionCtor = rt.ctorGlobal("Function", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
-		return rt.newFunction(args, false, nil)
+		return rt.newFunction(args, 0, nil)
 	}, func(rt *Runtime, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
-		return rt.newFunction(args, false, newTarget)
+		return rt.newFunction(args, 0, newTarget)
 	}, fp)
 	rt.method(fp, "call", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if fnOfValue(this) == nil {
@@ -734,9 +735,9 @@ func hasOwn(o *object.Object, k atom.Atom) bool {
 	return ok
 }
 
-// newFunction is Function(p1, ..., body) (gen: GeneratorFunction's),
-// its prototype from newTarget's.
-func (rt *Runtime) newFunction(args []value.Value, gen bool, newTarget *object.Object) (value.Value, *Throw) {
+// newFunction is Function(p1, ..., body) (kind 1: GeneratorFunction's,
+// 2: AsyncFunction's), its prototype from newTarget's.
+func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.Object) (value.Value, *Throw) {
 	var params []string
 	body := ""
 	for i, a := range args {
@@ -751,8 +752,11 @@ func (rt *Runtime) newFunction(args []value.Value, gen bool, newTarget *object.O
 		}
 	}
 	kw, def := "function", rt.FunctionProto
-	if gen {
+	switch kind {
+	case 1:
 		kw, def = "function*", rt.genFnProto
+	case 2:
+		kw, def = "async function", rt.asyncFnProto
 	}
 	src := "(" + kw + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
 	f, err := rt.Compile("Function", src)

@@ -36,6 +36,9 @@ type Instance interface {
 	// Interrupt stops a running script; it's called from another
 	// goroutine.
 	Interrupt()
+	// SetPrint makes a global print(s) that calls f (for async tests'
+	// $DONE). Run runs queued jobs (promise reactions) after the script.
+	SetPrint(f func(string))
 }
 
 // ParseError is a script that didn't compile.
@@ -182,7 +185,7 @@ func (r *Runner) harnessFile(name string) (string, error) {
 }
 
 // skipFlags are flags whose tests this runner doesn't run.
-var skipFlags = []string{"module", "async", "CanBlockIsFalse", "CanBlockIsTrue"}
+var skipFlags = []string{"module", "CanBlockIsFalse", "CanBlockIsTrue"}
 
 // Run runs the test at rel (relative to the root) on e.
 func (r *Runner) Run(e Engine, rel string) Result {
@@ -248,8 +251,14 @@ func (r *Runner) runMode(e Engine, rel, src string, m Meta, strict bool) (err er
 			err = fmt.Errorf("panic: %v", p)
 		}
 	}()
+	var printed []string
+	inst.SetPrint(func(s string) { printed = append(printed, s) })
+	includes := append([]string{"assert.js", "sta.js"}, m.Includes...)
+	if m.Flags["async"] {
+		includes = append(includes, "doneprintHandle.js")
+	}
 	if !m.Flags["raw"] {
-		for _, h := range append([]string{"assert.js", "sta.js"}, m.Includes...) {
+		for _, h := range includes {
 			hs, err := r.harnessFile(h)
 			if err != nil {
 				return err
@@ -263,6 +272,20 @@ func (r *Runner) runMode(e Engine, rel, src string, m Meta, strict bool) (err er
 		src = "'use strict';\n" + src
 	}
 	err = inst.Run(rel, src)
+	if err == nil && m.Flags["async"] {
+		// (an async test says how it went by $DONE, which prints)
+		err = fmt.Errorf("async test didn't finish")
+		for _, p := range printed {
+			if p == "Test262:AsyncTestComplete" {
+				err = nil
+				break
+			}
+			if strings.HasPrefix(p, "Test262:AsyncTestFailure:") {
+				err = &Thrown{Msg: strings.TrimPrefix(p, "Test262:AsyncTestFailure:")}
+				break
+			}
+		}
+	}
 	neg := m.Negative
 	switch {
 	case neg.Phase == "":
