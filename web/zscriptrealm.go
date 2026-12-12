@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -17,54 +17,65 @@ package web
 // across threads (workers have messages only).
 
 import (
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // remote is an object of another runtime.
 type remote struct {
 	env *scriptEnv
-	obj *sobek.Object
+	obj *js.Object
 }
 
 // realmLinks are a runtime's proxies of other runtimes' objects.
 type realmLinks struct {
-	proxies map[*sobek.Object]*sobek.Object // another runtime's object → its proxy here
-	remotes map[*sobek.Object]remote        // a proxy here → what it's of
+	proxies map[*js.Object]*js.Object // another runtime's object → its proxy here
+	remotes map[*js.Object]remote     // a proxy here → what it's of
 	// winProxies are the window proxies made here (the prelude's), by
 	// the window they're of.
-	winProxies map[*sobek.Object]*Zero
-	reflect    map[string]sobek.Callable // the runtime's own Reflect's, as it began
-	newFn      sobek.Callable            // a new function: a proxy's target for a function
+	winProxies map[*js.Object]*Zero
+	// syms are other runtimes' symbols' stand-ins here, and what each
+	// stand-in is of. (Each runtime keys properties by its own symbols;
+	// the well-known ones are each runtime's own, matched by name.)
+	syms     map[*js.Symbol]*js.Symbol
+	symsBack map[*js.Symbol]remoteSym
+	reflect  map[string]callable // the runtime's own Reflect's, as it began
+	newFn    callable            // a new function: a proxy's target for a function
 }
 
 // captureReflect keeps what other runtimes reach this one's objects
 // through (before the page's scripts can change Reflect).
 func (e *scriptEnv) captureReflect() {
 	l := &e.links
-	l.proxies, l.remotes, l.winProxies = map[*sobek.Object]*sobek.Object{}, map[*sobek.Object]remote{}, map[*sobek.Object]*Zero{}
-	l.reflect = map[string]sobek.Callable{}
-	r, _ := e.vm.Get("Reflect").(*sobek.Object)
+	l.proxies, l.remotes, l.winProxies = map[*js.Object]*js.Object{}, map[*js.Object]remote{}, map[*js.Object]*Zero{}
+	l.reflect = map[string]callable{}
+	r := e.vm.Global().Get("Reflect").Object()
 	if r == nil {
 		return
 	}
 	for _, k := range []string{"get", "set", "has", "deleteProperty", "defineProperty", "getOwnPropertyDescriptor",
 		"ownKeys", "getPrototypeOf", "setPrototypeOf", "apply", "construct"} {
-		if f, ok := sobek.AssertFunction(r.Get(k)); ok {
+		if f, ok := assertFunction(r.Get(k)); ok {
 			l.reflect[k] = f
 		}
 	}
 	if v, err := e.vm.RunScript("realm", "(function () { return function () {}; })"); err == nil {
-		l.newFn, _ = sobek.AssertFunction(v)
+		l.newFn, _ = assertFunction(v)
 	}
 }
 
 // carry is v, a value of from's runtime, as to's runtime has it.
-func carry(from, to *scriptEnv, v sobek.Value) sobek.Value {
-	o, ok := v.(*sobek.Object)
-	if !ok || from == to {
-		return v // primitives and symbols are any runtime's
+func carry(from, to *scriptEnv, v js.Value) js.Value {
+	if from == to {
+		return v
 	}
-	if n := from.nodeOf(o); n != nil {
+	if s := v.AsSymbol(); s != nil {
+		return to.symbolFrom(from, s).Value()
+	}
+	o := v.Object()
+	if o == nil {
+		return v // primitives are any runtime's
+	}
+	if n := from.nodeOf(o.Value()); n != nil {
 		return to.wrap(n)
 	}
 	if o == from.window {
@@ -72,17 +83,54 @@ func carry(from, to *scriptEnv, v sobek.Value) sobek.Value {
 	}
 	if r, ok := from.links.remotes[o]; ok {
 		if r.env == to {
-			return r.obj // to's own object, back
+			return r.obj.Value() // to's own object, back
 		}
-		return carry(r.env, to, r.obj) // a third runtime's
+		return carry(r.env, to, r.obj.Value()) // a third runtime's
 	}
 	if x := from.links.winProxies[o]; x != nil {
 		if xe := x.liveScripts(); xe == to {
-			return to.window
+			return to.window.Value()
 		}
 		return to.winProxyOf(x)
 	}
-	return to.proxyOf(from, o)
+	return to.proxyOf(from, o).Value()
+}
+
+// remoteSym is another runtime's symbol.
+type remoteSym struct {
+	env *scriptEnv
+	sym *js.Symbol
+}
+
+// wellKnown are the well-known symbols' names.
+var wellKnown = []string{"asyncIterator", "hasInstance", "isConcatSpreadable", "iterator", "match", "matchAll",
+	"replace", "search", "species", "split", "toPrimitive", "toStringTag", "unscopables"}
+
+// symbolFrom is e's symbol for s, a symbol of from's runtime: its own
+// well-known one, the symbol of e's that s stands for, or a stand-in
+// (made once).
+func (e *scriptEnv) symbolFrom(from *scriptEnv, s *js.Symbol) *js.Symbol {
+	for _, n := range wellKnown {
+		if from.vm.WellKnownSymbol(n) == s {
+			return e.vm.WellKnownSymbol(n)
+		}
+	}
+	if r, ok := from.links.symsBack[s]; ok {
+		if r.env == e {
+			return r.sym
+		}
+		return e.symbolFrom(r.env, r.sym)
+	}
+	if x := e.links.syms[s]; x != nil {
+		return x
+	}
+	x := e.vm.NewSymbol(s.Desc())
+	if e.links.syms == nil {
+		e.links.syms, e.links.symsBack = map[*js.Symbol]*js.Symbol{}, map[*js.Symbol]remoteSym{}
+	}
+	e.links.syms[s] = x
+	e.links.symsBack[x] = remoteSym{from, s}
+	return x
 }
 
 // liveScripts is z's document's scripting, while it runs.
@@ -95,7 +143,7 @@ func (z *Zero) liveScripts() *scriptEnv {
 
 // reach is the runtime of the window whose handle h is, if e may reach
 // it (the same origin, and another window), else nil.
-func (e *scriptEnv) reach(h sobek.Value) *scriptEnv {
+func (e *scriptEnv) reach(h js.Value) *scriptEnv {
 	x := engineOf(uint64(h.ToInteger()))
 	if x == nil || !e.sameOrigin(x) {
 		return nil
@@ -108,21 +156,21 @@ func (e *scriptEnv) reach(h sobek.Value) *scriptEnv {
 
 // across does Reflect's name in f's runtime with args (f's values),
 // within f's time limit; what it throws is thrown in e's.
-func (e *scriptEnv) across(f *scriptEnv, name string, args ...sobek.Value) sobek.Value {
+func (e *scriptEnv) across(f *scriptEnv, name string, args ...js.Value) js.Value {
 	if f.closed {
-		panic(e.vm.NewTypeError("The window's document has gone."))
+		panic(e.vm.TypeError("The window's document has gone."))
 	}
 	if !e.sameOrigin(f.z) {
 		panic(e.domErr("SecurityError", "Blocked a frame with origin \""+e.z.docOrigin()+"\" from accessing a cross-origin frame."))
 	}
 	fn := f.links.reflect[name]
 	if fn == nil {
-		return sobek.Undefined()
+		return js.Undefined
 	}
-	var out sobek.Value
+	var out js.Value
 	var err error
 	run := func() error {
-		out, err = fn(sobek.Undefined(), args...)
+		out, err = fn(js.Undefined, args...)
 		return err
 	}
 	if f.depth == 0 {
@@ -133,172 +181,144 @@ func (e *scriptEnv) across(f *scriptEnv, name string, args ...sobek.Value) sobek
 		_ = run()
 	}
 	if err != nil {
-		if ex, ok := err.(*sobek.Exception); ok {
+		if ex, ok := err.(*js.Exception); ok {
 			panic(carry(f, e, ex.Value()))
 		}
-		panic(e.vm.NewGoError(err))
+		panic(err)
 	}
-	if out == nil {
-		out = sobek.Undefined()
+	if out.IsUndefined() {
+		out = js.Undefined
 	}
 	return out
 }
 
 // proxyOf is e's proxy of o, an object of f's runtime (made once).
-func (e *scriptEnv) proxyOf(f *scriptEnv, o *sobek.Object) *sobek.Object {
+func (e *scriptEnv) proxyOf(f *scriptEnv, o *js.Object) *js.Object {
 	if p := e.links.proxies[o]; p != nil {
 		return p
 	}
 	vm := e.vm
-	var target *sobek.Object
+	var target *js.Object
 	switch {
 	case isCallable(o) && e.links.newFn != nil:
-		v, _ := e.links.newFn(sobek.Undefined())
-		target, _ = v.(*sobek.Object)
-	case o.ClassName() == "Array":
+		v, _ := e.links.newFn(js.Undefined)
+		target = v.Object()
+	case o.IsArray():
 		target = vm.NewArray()
 	}
 	if target == nil {
 		target = vm.NewObject()
 	}
 	fv := f.vm
-	to := func(v sobek.Value) sobek.Value { return carry(e, f, v) }
-	back := func(v sobek.Value) sobek.Value { return carry(f, e, v) }
-	key := func(k string) sobek.Value { return fv.ToValue(k) }
-	desc := func(d sobek.PropertyDescriptor) sobek.Value {
+	to := func(v js.Value) js.Value { return carry(e, f, v) }
+	back := func(v js.Value) js.Value { return carry(f, e, v) }
+	// desc is descriptor object d (e's) as one of f's.
+	desc := func(d js.Value) js.Value {
 		x := fv.NewObject()
-		if d.Value != nil {
-			x.Set("value", to(d.Value))
-		}
-		if d.Getter != nil {
-			x.Set("get", to(d.Getter))
-		}
-		if d.Setter != nil {
-			x.Set("set", to(d.Setter))
-		}
-		for k, fl := range map[string]sobek.Flag{"writable": d.Writable, "enumerable": d.Enumerable, "configurable": d.Configurable} {
-			if fl != sobek.FLAG_NOT_SET {
-				x.Set(k, fl == sobek.FLAG_TRUE)
+		if o := d.Object(); o != nil {
+			for _, k := range []string{"value", "get", "set"} {
+				if o.Has(k) {
+					x.Set(k, to(o.Get(k)))
+				}
+			}
+			for _, k := range []string{"writable", "enumerable", "configurable"} {
+				if o.Has(k) {
+					x.Set(k, js.Bool(o.Get(k).Truthy()))
+				}
+			}
+			if o.Has("configurable") {
+				x.Set("configurable", js.True) // (as getOwnPropertyDescriptor says)
 			}
 		}
-		return x
+		return x.Value()
 	}
-	getDesc := func(k sobek.Value) sobek.PropertyDescriptor {
-		d, _ := e.across(f, "getOwnPropertyDescriptor", o, k).(*sobek.Object)
-		if d == nil {
-			return sobek.PropertyDescriptor{}
-		}
-		flag := func(k string) sobek.Flag {
-			if d.Get(k).ToBoolean() {
-				return sobek.FLAG_TRUE
+	argList := func(list js.Value) js.Value {
+		var xs []js.Value
+		if l := list.Object(); l != nil {
+			for i := range l.Len() {
+				xs = append(xs, to(l.GetIndex(i)))
 			}
-			return sobek.FLAG_FALSE
+		}
+		return fv.ToValue(xs)
+	}
+	h := vm.NewObject()
+	trap := func(name string, f func(c js.Call) js.Value) { h.SetMethod(name, 0, f) }
+	trap("get", func(c js.Call) js.Value {
+		return back(e.across(f, "get", o.Value(), to(c.Arg(1))))
+	})
+	trap("set", func(c js.Call) js.Value {
+		return js.Bool(e.across(f, "set", o.Value(), to(c.Arg(1)), to(c.Arg(2))).Truthy())
+	})
+	trap("has", func(c js.Call) js.Value {
+		return js.Bool(e.across(f, "has", o.Value(), to(c.Arg(1))).Truthy())
+	})
+	trap("deleteProperty", func(c js.Call) js.Value {
+		return js.Bool(e.across(f, "deleteProperty", o.Value(), to(c.Arg(1))).Truthy())
+	})
+	trap("defineProperty", func(c js.Call) js.Value {
+		return js.Bool(e.across(f, "defineProperty", o.Value(), to(c.Arg(1)), desc(c.Arg(2))).Truthy())
+	})
+	trap("getOwnPropertyDescriptor", func(c js.Call) js.Value {
+		d := e.across(f, "getOwnPropertyDescriptor", o.Value(), to(c.Arg(1))).Object()
+		if d == nil {
+			return js.Undefined
 		}
 		// (Configurable, always: the proxy's target hasn't the property,
 		// and a proxy can't say a property its target lacks isn't.)
-		out := sobek.PropertyDescriptor{Enumerable: flag("enumerable"), Configurable: sobek.FLAG_TRUE}
-		if g, s := d.Get("get"), d.Get("set"); g != nil && !sobek.IsUndefined(g) || s != nil && !sobek.IsUndefined(s) {
-			out.Getter, out.Setter = back(g), back(s)
+		out := vm.NewObject()
+		out.Set("enumerable", js.Bool(d.Get("enumerable").Truthy()))
+		out.Set("configurable", js.True)
+		if g, s := d.Get("get"), d.Get("set"); !g.IsUndefined() || !s.IsUndefined() {
+			out.Set("get", back(g))
+			out.Set("set", back(s))
 		} else {
-			out.Value, out.Writable = back(d.Get("value")), flag("writable")
+			out.Set("value", back(d.Get("value")))
+			out.Set("writable", js.Bool(d.Get("writable").Truthy()))
 		}
-		return out
-	}
-	args := func(list []sobek.Value) sobek.Value {
-		xs := make([]any, len(list))
-		for i, a := range list {
-			xs[i] = to(a)
+		return out.Value()
+	})
+	trap("ownKeys", func(c js.Call) js.Value {
+		ks := e.across(f, "ownKeys", o.Value()).Object()
+		var out []js.Value
+		if ks != nil {
+			for i := range ks.Len() {
+				out = append(out, back(ks.GetIndex(i))) // strings and symbols
+			}
 		}
-		return fv.NewArray(xs...)
-	}
-	trap := &sobek.ProxyTrapConfig{
-		Get: func(_ *sobek.Object, k string, _ sobek.Value) sobek.Value {
-			return back(e.across(f, "get", o, key(k)))
-		},
-		GetSym: func(_ *sobek.Object, k *sobek.Symbol, _ sobek.Value) sobek.Value {
-			return back(e.across(f, "get", o, k))
-		},
-		Set: func(_ *sobek.Object, k string, v, _ sobek.Value) bool {
-			return e.across(f, "set", o, key(k), to(v)).ToBoolean()
-		},
-		SetSym: func(_ *sobek.Object, k *sobek.Symbol, v, _ sobek.Value) bool {
-			return e.across(f, "set", o, k, to(v)).ToBoolean()
-		},
-		Has: func(_ *sobek.Object, k string) bool {
-			return e.across(f, "has", o, key(k)).ToBoolean()
-		},
-		HasSym: func(_ *sobek.Object, k *sobek.Symbol) bool {
-			return e.across(f, "has", o, k).ToBoolean()
-		},
-		DeleteProperty: func(_ *sobek.Object, k string) bool {
-			return e.across(f, "deleteProperty", o, key(k)).ToBoolean()
-		},
-		DeletePropertySym: func(_ *sobek.Object, k *sobek.Symbol) bool {
-			return e.across(f, "deleteProperty", o, k).ToBoolean()
-		},
-		DefineProperty: func(t *sobek.Object, k string, d sobek.PropertyDescriptor) bool {
-			if d.Configurable == sobek.FLAG_FALSE {
-				d.Configurable = sobek.FLAG_TRUE // (as getDesc says)
-			}
-			return e.across(f, "defineProperty", o, key(k), desc(d)).ToBoolean()
-		},
-		DefinePropertySym: func(t *sobek.Object, k *sobek.Symbol, d sobek.PropertyDescriptor) bool {
-			if d.Configurable == sobek.FLAG_FALSE {
-				d.Configurable = sobek.FLAG_TRUE
-			}
-			return e.across(f, "defineProperty", o, k, desc(d)).ToBoolean()
-		},
-		GetOwnPropertyDescriptor: func(_ *sobek.Object, k string) sobek.PropertyDescriptor {
-			return getDesc(key(k))
-		},
-		GetOwnPropertyDescriptorSym: func(_ *sobek.Object, k *sobek.Symbol) sobek.PropertyDescriptor {
-			return getDesc(k)
-		},
-		OwnKeys: func(*sobek.Object) *sobek.Object {
-			ks, _ := e.across(f, "ownKeys", o).(*sobek.Object)
-			var out []any
-			if ks != nil {
-				for i := range int(ks.Get("length").ToInteger()) {
-					out = append(out, ks.Get(itoa(i))) // strings and symbols
-				}
-			}
-			return vm.NewArray(out...)
-		},
-		GetPrototypeOf: func(*sobek.Object) *sobek.Object {
-			p, _ := back(e.across(f, "getPrototypeOf", o)).(*sobek.Object)
-			return p
-		},
-		SetPrototypeOf: func(_ *sobek.Object, p *sobek.Object) bool {
-			var pv sobek.Value = sobek.Null()
-			if p != nil {
-				pv = to(p)
-			}
-			return e.across(f, "setPrototypeOf", o, pv).ToBoolean()
-		},
-		// (Extensible, always: a proxy must say what its target is.)
-		IsExtensible:      func(*sobek.Object) bool { return true },
-		PreventExtensions: func(*sobek.Object) bool { return false },
-		Apply: func(_ *sobek.Object, this sobek.Value, list []sobek.Value) sobek.Value {
-			return back(e.across(f, "apply", o, to(this), args(list)))
-		},
-		Construct: func(_ *sobek.Object, list []sobek.Value, nt *sobek.Object) *sobek.Object {
-			var ntv sobek.Value = o
-			if nt != nil {
-				ntv = to(nt)
-			}
-			r, _ := back(e.across(f, "construct", o, args(list), ntv)).(*sobek.Object)
-			return r
-		},
-	}
-	p := vm.ToValue(vm.NewProxy(target, trap)).(*sobek.Object)
+		return vm.ToValue(out)
+	})
+	trap("getPrototypeOf", func(c js.Call) js.Value {
+		p := back(e.across(f, "getPrototypeOf", o.Value()))
+		if p.Object() == nil {
+			return js.Null
+		}
+		return p
+	})
+	trap("setPrototypeOf", func(c js.Call) js.Value {
+		return js.Bool(e.across(f, "setPrototypeOf", o.Value(), to(c.Arg(1))).Truthy())
+	})
+	// (Extensible, always: a proxy must say what its target is.)
+	trap("isExtensible", func(c js.Call) js.Value { return js.True })
+	trap("preventExtensions", func(c js.Call) js.Value { return js.False })
+	trap("apply", func(c js.Call) js.Value {
+		return back(e.across(f, "apply", o.Value(), to(c.Arg(1)), argList(c.Arg(2))))
+	})
+	trap("construct", func(c js.Call) js.Value {
+		ntv := o.Value()
+		if nt := c.Arg(2); nt.Object() != nil {
+			ntv = to(nt)
+		}
+		return back(e.across(f, "construct", o.Value(), argList(c.Arg(1)), ntv))
+	})
+	p := vm.NewProxy(target, h)
 	e.links.proxies[o] = p
 	e.links.remotes[p] = remote{env: f, obj: o}
 	return p
 }
 
 // isCallable says whether o is a function.
-func isCallable(o *sobek.Object) bool {
-	_, ok := sobek.AssertFunction(o)
+func isCallable(o *js.Object) bool {
+	_, ok := assertFunction(o.Value())
 	return ok
 }
 
@@ -306,65 +326,65 @@ func isCallable(o *sobek.Object) bool {
 // own globals: winGet(h, key), winSet(h, key, v), winHas(h, key),
 // winDefine(h, key, desc), winDelete(h, key) (undefined or false when
 // it's not to be reached), and winProxyMade(proxy, h).
-func (e *scriptEnv) setupRealms(host *sobek.Object) {
-	host.Set("winProxyMade", func(c sobek.FunctionCall) sobek.Value {
-		if p, ok := c.Argument(0).(*sobek.Object); ok {
-			if x := engineOf(uint64(c.Argument(1).ToInteger())); x != nil {
+func (e *scriptEnv) setupRealms(host *js.Object) {
+	host.SetOperation("winProxyMade", 0, func(c js.Call) js.Value {
+		if p := c.Arg(0).Object(); p != nil {
+			if x := engineOf(uint64(c.Arg(1).ToInteger())); x != nil {
 				e.links.winProxies[p] = x
 			}
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	keyIn := func(f *scriptEnv, k sobek.Value) sobek.Value {
-		if _, ok := k.(*sobek.Symbol); ok {
-			return k
+	keyIn := func(f *scriptEnv, k js.Value) js.Value {
+		if k.IsSymbol() {
+			return carry(e, f, k)
 		}
-		return f.vm.ToValue(k.String())
+		return js.Str(k.String())
 	}
-	host.Set("winGet", func(c sobek.FunctionCall) sobek.Value {
-		f := e.reach(c.Argument(0))
+	host.SetOperation("winGet", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
 		if f == nil {
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		return carry(f, e, e.across(f, "get", f.window, keyIn(f, c.Argument(1))))
+		return carry(f, e, e.across(f, "get", f.window.Value(), keyIn(f, c.Arg(1))))
 	})
-	host.Set("winHas", func(c sobek.FunctionCall) sobek.Value {
-		f := e.reach(c.Argument(0))
+	host.SetOperation("winHas", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
 		if f == nil {
 			return e.vm.ToValue(false)
 		}
-		return e.vm.ToValue(e.across(f, "has", f.window, keyIn(f, c.Argument(1))).ToBoolean())
+		return e.vm.ToValue(e.across(f, "has", f.window.Value(), keyIn(f, c.Arg(1))).Truthy())
 	})
-	host.Set("winSet", func(c sobek.FunctionCall) sobek.Value {
-		f := e.reach(c.Argument(0))
+	host.SetOperation("winSet", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
 		if f == nil {
 			return e.vm.ToValue(false)
 		}
-		e.across(f, "set", f.window, keyIn(f, c.Argument(1)), carry(e, f, c.Argument(2)))
+		e.across(f, "set", f.window.Value(), keyIn(f, c.Arg(1)), carry(e, f, c.Arg(2)))
 		return e.vm.ToValue(true)
 	})
-	host.Set("winDelete", func(c sobek.FunctionCall) sobek.Value {
-		f := e.reach(c.Argument(0))
+	host.SetOperation("winDelete", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
 		if f == nil {
 			return e.vm.ToValue(false)
 		}
-		return e.vm.ToValue(e.across(f, "deleteProperty", f.window, keyIn(f, c.Argument(1))).ToBoolean())
+		return e.vm.ToValue(e.across(f, "deleteProperty", f.window.Value(), keyIn(f, c.Arg(1))).Truthy())
 	})
-	host.Set("winDefine", func(c sobek.FunctionCall) sobek.Value {
-		f := e.reach(c.Argument(0))
+	host.SetOperation("winDefine", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
 		if f == nil {
 			return e.vm.ToValue(false)
 		}
-		d, _ := c.Argument(2).(*sobek.Object)
+		d := c.Arg(2).Object()
 		if d == nil {
 			return e.vm.ToValue(false)
 		}
 		fd := f.vm.NewObject()
 		for _, k := range []string{"value", "get", "set", "writable", "enumerable", "configurable"} {
-			if v := d.Get(k); v != nil && !sobek.IsUndefined(v) {
+			if v := d.Get(k); !v.IsUndefined() {
 				fd.Set(k, carry(e, f, v))
 			}
 		}
-		return e.vm.ToValue(e.across(f, "defineProperty", f.window, keyIn(f, c.Argument(1)), fd).ToBoolean())
+		return e.vm.ToValue(e.across(f, "defineProperty", f.window.Value(), keyIn(f, c.Arg(1)), fd.Value()).Truthy())
 	})
 }

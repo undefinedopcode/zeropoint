@@ -1,10 +1,10 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
 // Profiles, for working out why a page is slow: with
 // ZEROPOINT_WEB_PROFILE set (a directory), the process writes there a Go
-// CPU profile and a JavaScript execution profile (sobek's: functions of
+// CPU profile and a JavaScript execution profile (the engine's: functions of
 // the pages' scripts, time in Go calls included) for each 20 seconds,
 // cpu-HHMMSS.pprof and js-HHMMSS.pprof by when each began; the last
 // 30 of each are kept. Read them with go tool pprof.
@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 const (
@@ -40,17 +40,17 @@ func profileLoop(dir string) {
 	}
 	for {
 		stamp := time.Now().Format("150405")
-		var cpu, js bytes.Buffer
+		var cpu, jsProf bytes.Buffer
 		cpuOn := pprof.StartCPUProfile(&cpu) == nil
-		jsOn := sobek.StartProfile(&js) == nil
+		jsOn := js.StartProfile(&jsProf) == nil
 		time.Sleep(profileWindow)
 		if cpuOn {
 			pprof.StopCPUProfile()
 			_ = os.WriteFile(filepath.Join(dir, "cpu-"+stamp+".pprof"), cpu.Bytes(), 0o600)
 		}
 		if jsOn {
-			sobek.StopProfile()
-			_ = os.WriteFile(filepath.Join(dir, "js-"+stamp+".pprof"), js.Bytes(), 0o600)
+			js.StopProfile()
+			_ = os.WriteFile(filepath.Join(dir, "js-"+stamp+".pprof"), jsProf.Bytes(), 0o600)
 		}
 		if !cpuOn && !jsOn {
 			return // something else is profiling

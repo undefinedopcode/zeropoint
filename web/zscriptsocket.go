@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // WebSockets (RFC 6455), as scripts have them: the prelude's WebSocket
@@ -39,7 +39,7 @@ const (
 // wsSocket is a WebSocket's connection.
 type wsSocket struct {
 	e      *scriptEnv
-	cb     sobek.Value // the prelude's: cb(kind, ...)
+	cb     js.Value // the prelude's: cb(kind, ...)
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -68,25 +68,25 @@ const (
 	wsPong   = 0xA
 )
 
-func (e *scriptEnv) setupSockets(host *sobek.Object) {
+func (e *scriptEnv) setupSockets(host *js.Object) {
 	vm := e.vm
 	// wsOpen(url, protocols, cb): the socket's id, or throws what the
 	// constructor throws ("SyntaxError: …", "SecurityError: …" as an
 	// [name, message] pair). cb gets ("open", protocol, extensions),
 	// ("message", string or ArrayBuffer), ("sent", n), ("error") and
 	// ("close", code, reason, wasClean), each as a task.
-	host.Set("wsOpen", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("wsOpen", 0, func(c js.Call) js.Value {
 		var protos []string
-		if err := vm.ExportTo(c.Argument(1), &protos); err != nil {
+		if err := vm.ExportTo(c.Arg(1), &protos); err != nil {
 			protos = nil
 		}
-		u, err := e.wsURL(c.Argument(0).String(), protos)
+		u, err := e.wsURL(c.Arg(0).String(), protos)
 		if err != nil {
 			name, msg, _ := strings.Cut(err.Error(), ": ")
 			return vm.ToValue([]string{name, msg})
 		}
 		ctx, cancel := context.WithCancel(e.ctx)
-		s := &wsSocket{e: e, cb: c.Argument(2), ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
+		s := &wsSocket{e: e, cb: c.Arg(2), ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
 		e.wsSeq++
 		id := e.wsSeq
 		if e.sockets == nil {
@@ -97,27 +97,27 @@ func (e *scriptEnv) setupSockets(host *sobek.Object) {
 		return vm.ToValue([]any{"ok", u.String(), wsOrigin(u), id})
 	})
 	// wsSend(id, data): data (a string, or an ArrayBuffer) as a message.
-	host.Set("wsSend", func(c sobek.FunctionCall) sobek.Value {
-		s := e.sockets[c.Argument(0).ToInteger()]
+	host.SetOperation("wsSend", 0, func(c js.Call) js.Value {
+		s := e.sockets[c.Arg(0).ToInteger()]
 		if s == nil {
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		switch d := c.Argument(1).Export().(type) {
+		switch d := c.Arg(1).Export().(type) {
 		case string:
 			b := []byte(strings.ToValidUTF8(d, "�"))
 			s.send(wsFrame{op: wsText, data: b, n: len(b)})
-		case sobek.ArrayBuffer:
-			b := append([]byte(nil), d.Bytes()...)
+		case []byte:
+			b := append([]byte(nil), d...)
 			s.send(wsFrame{op: wsBinary, data: b, n: len(b)})
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	// wsClose(id, code, reason): start closing (code 0: none given).
-	host.Set("wsClose", func(c sobek.FunctionCall) sobek.Value {
-		if s := e.sockets[c.Argument(0).ToInteger()]; s != nil {
-			s.close(int(c.Argument(1).ToInteger()), c.Argument(2).String())
+	host.SetOperation("wsClose", 0, func(c js.Call) js.Value {
+		if s := e.sockets[c.Arg(0).ToInteger()]; s != nil {
+			s.close(int(c.Arg(1).ToInteger()), c.Arg(2).String())
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 }
 
@@ -181,23 +181,23 @@ func httpToken(s string) bool {
 }
 
 // say tells the prelude, as a task.
-func (s *wsSocket) say(args ...func(vm *sobek.Runtime) sobek.Value) {
+func (s *wsSocket) say(args ...func(vm *js.Runtime) js.Value) {
 	s.e.post(func() {
 		vm := s.e.vm
-		vs := make([]sobek.Value, len(args))
+		vs := make([]js.Value, len(args))
 		for i, a := range args {
 			vs[i] = a(vm)
 		}
-		s.e.call(s.cb, sobek.Undefined(), vs...)
+		s.e.call(s.cb, js.Undefined, vs...)
 	})
 }
 
-func wsStr(v string) func(*sobek.Runtime) sobek.Value {
-	return func(vm *sobek.Runtime) sobek.Value { return vm.ToValue(v) }
+func wsStr(v string) func(*js.Runtime) js.Value {
+	return func(vm *js.Runtime) js.Value { return vm.ToValue(v) }
 }
 
-func wsNum(v int) func(*sobek.Runtime) sobek.Value {
-	return func(vm *sobek.Runtime) sobek.Value { return vm.ToValue(v) }
+func wsNum(v int) func(*js.Runtime) js.Value {
+	return func(vm *js.Runtime) js.Value { return vm.ToValue(v) }
 }
 
 // run connects, then reads until the connection ends.
@@ -212,7 +212,7 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 		if rw != nil {
 			rw.Close()
 		}
-		s.say(wsStr("close"), wsNum(code), wsStr(reason), func(vm *sobek.Runtime) sobek.Value { return vm.ToValue(clean) })
+		s.say(wsStr("close"), wsNum(code), wsStr(reason), func(vm *js.Runtime) js.Value { return vm.ToValue(clean) })
 		s.e.post(func() { delete(s.e.sockets, id) })
 	}()
 	start := time.Now()
@@ -292,7 +292,7 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 				}
 				s.say(wsStr("message"), wsStr(string(whole)))
 			} else {
-				s.say(wsStr("message"), func(vm *sobek.Runtime) sobek.Value { return vm.ToValue(vm.NewArrayBuffer(whole)) })
+				s.say(wsStr("message"), func(vm *js.Runtime) js.Value { return vm.ToValue(vm.NewArrayBuffer(whole)) })
 			}
 		default:
 			s.fail(1002, fmt.Sprintf("an unknown opcode %d", op))

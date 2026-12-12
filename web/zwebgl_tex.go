@@ -1,4 +1,4 @@
-//go:build linux && !jsnew
+//go:build linux && !sobek
 
 package web
 
@@ -7,65 +7,65 @@ import (
 	"unsafe"
 
 	gl "github.com/undefinedopcode/zeropoint/web/internal/angle"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // Textures: uploads from views, pixel unpack buffers and TexImageSources
 // (images, canvases, ImageBitmaps, ImageData), as WebGL unpacks them.
 
 func webglTextures(m map[string]glImpl) {
-	m["texParameterf"] = func(a *glArgs) sobek.Value {
+	m["texParameterf"] = func(a *glArgs) js.Value {
 		t, pn, v := a.enum(0), a.enum(1), a.float(2)
 		a.g.do(func() { gl.TexParameterf(t, pn, v) })
-		return nil
+		return js.Undefined
 	}
-	m["texParameteri"] = func(a *glArgs) sobek.Value {
+	m["texParameteri"] = func(a *glArgs) js.Value {
 		t, pn, v := a.enum(0), a.enum(1), a.int(2)
 		a.g.do(func() { gl.TexParameteri(t, pn, v) })
-		return nil
+		return js.Undefined
 	}
-	m["generateMipmap"] = func(a *glArgs) sobek.Value { t := a.enum(0); a.g.do(func() { gl.GenerateMipmap(t) }); return nil }
-	m["copyTexImage2D"] = func(a *glArgs) sobek.Value {
+	m["generateMipmap"] = func(a *glArgs) js.Value { t := a.enum(0); a.g.do(func() { gl.GenerateMipmap(t) }); return js.Undefined }
+	m["copyTexImage2D"] = func(a *glArgs) js.Value {
 		t, l, f, x, y, w, h, b := a.enum(0), a.int(1), a.enum(2), a.int(3), a.int(4), a.int(5), a.int(6), a.int(7)
 		a.g.do(func() { gl.CopyTexImage2D(t, l, f, x, y, w, h, b) })
-		return nil
+		return js.Undefined
 	}
-	m["copyTexSubImage2D"] = func(a *glArgs) sobek.Value {
+	m["copyTexSubImage2D"] = func(a *glArgs) js.Value {
 		t, l, xo, yo, x, y, w, h := a.enum(0), a.int(1), a.int(2), a.int(3), a.int(4), a.int(5), a.int(6), a.int(7)
 		a.g.do(func() { gl.CopyTexSubImage2D(t, l, xo, yo, x, y, w, h) })
-		return nil
+		return js.Undefined
 	}
-	m["copyTexSubImage3D"] = func(a *glArgs) sobek.Value {
+	m["copyTexSubImage3D"] = func(a *glArgs) js.Value {
 		var v [9]int32
 		for i := 1; i < 9; i++ {
 			v[i] = a.int(i)
 		}
 		t := a.enum(0)
 		a.g.do(func() { gl.CopyTexSubImage3D(t, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]) })
-		return nil
+		return js.Undefined
 	}
-	m["texStorage2D"] = func(a *glArgs) sobek.Value {
+	m["texStorage2D"] = func(a *glArgs) js.Value {
 		t, l, f, w, h := a.enum(0), a.int(1), a.enum(2), a.int(3), a.int(4)
 		a.g.do(func() { gl.TexStorage2D(t, l, f, w, h) })
-		return nil
+		return js.Undefined
 	}
-	m["texStorage3D"] = func(a *glArgs) sobek.Value {
+	m["texStorage3D"] = func(a *glArgs) js.Value {
 		t, l, f, w, h, d := a.enum(0), a.int(1), a.enum(2), a.int(3), a.int(4), a.int(5)
 		a.g.do(func() { gl.TexStorage3D(t, l, f, w, h, d) })
-		return nil
+		return js.Undefined
 	}
 
 	// texImage2D(target, level, internalformat, format, type, source), or
 	// (target, level, internalformat, width, height, border, format, type,
 	// pixels | pboOffset | source [, srcOffset]).
-	m["texImage2D"] = func(a *glArgs) sobek.Value {
+	m["texImage2D"] = func(a *glArgs) js.Value {
 		t, l, inf := a.enum(0), a.int(1), a.int(2)
 		if a.n() < 9 {
 			f, ty := a.enum(3), a.enum(4)
 			a.g.texFromSource(a, 5, f, ty, -1, -1, 1, func(w, h, _ int32, p unsafe.Pointer) {
 				gl.TexImage2D(t, l, inf, w, h, 0, f, ty, p)
 			})
-			return nil
+			return js.Undefined
 		}
 		w, h, b, f, ty := a.int(3), a.int(4), a.int(5), a.enum(6), a.enum(7)
 		a.g.texUpload(a, 8, f, ty, w, h, 1, false, func(n int32, p unsafe.Pointer) {
@@ -73,16 +73,16 @@ func webglTextures(m map[string]glImpl) {
 		}, func(p unsafe.Pointer) { gl.TexImage2D(t, l, inf, w, h, b, f, ty, p) }, func(w, h, _ int32, p unsafe.Pointer) {
 			gl.TexImage2D(t, l, inf, w, h, b, f, ty, p)
 		})
-		return nil
+		return js.Undefined
 	}
-	m["texSubImage2D"] = func(a *glArgs) sobek.Value {
+	m["texSubImage2D"] = func(a *glArgs) js.Value {
 		t, l, x, y := a.enum(0), a.int(1), a.int(2), a.int(3)
 		if a.n() < 9 {
 			f, ty := a.enum(4), a.enum(5)
 			a.g.texFromSource(a, 6, f, ty, -1, -1, 1, func(w, h, _ int32, p unsafe.Pointer) {
 				gl.TexSubImage2D(t, l, x, y, w, h, f, ty, p)
 			})
-			return nil
+			return js.Undefined
 		}
 		w, h, f, ty := a.int(4), a.int(5), a.enum(6), a.enum(7)
 		a.g.texUpload(a, 8, f, ty, w, h, 1, true, func(n int32, p unsafe.Pointer) {
@@ -90,32 +90,32 @@ func webglTextures(m map[string]glImpl) {
 		}, func(p unsafe.Pointer) { gl.TexSubImage2D(t, l, x, y, w, h, f, ty, p) }, func(w, h, _ int32, p unsafe.Pointer) {
 			gl.TexSubImage2D(t, l, x, y, w, h, f, ty, p)
 		})
-		return nil
+		return js.Undefined
 	}
-	m["texImage3D"] = func(a *glArgs) sobek.Value {
+	m["texImage3D"] = func(a *glArgs) js.Value {
 		t, l, inf, w, h, d, b, f, ty := a.enum(0), a.int(1), a.int(2), a.int(3), a.int(4), a.int(5), a.int(6), a.enum(7), a.enum(8)
 		a.g.texUpload(a, 9, f, ty, w, h, d, false, func(n int32, p unsafe.Pointer) {
 			gl.TexImage3DRobustANGLE(t, l, inf, w, h, d, b, f, ty, n, p)
 		}, func(p unsafe.Pointer) { gl.TexImage3D(t, l, inf, w, h, d, b, f, ty, p) }, func(w, h, d int32, p unsafe.Pointer) {
 			gl.TexImage3D(t, l, inf, w, h, d, b, f, ty, p)
 		})
-		return nil
+		return js.Undefined
 	}
-	m["texSubImage3D"] = func(a *glArgs) sobek.Value {
+	m["texSubImage3D"] = func(a *glArgs) js.Value {
 		t, l, x, y, z, w, h, d, f, ty := a.enum(0), a.int(1), a.int(2), a.int(3), a.int(4), a.int(5), a.int(6), a.int(7), a.enum(8), a.enum(9)
 		a.g.texUpload(a, 10, f, ty, w, h, d, true, func(n int32, p unsafe.Pointer) {
 			gl.TexSubImage3DRobustANGLE(t, l, x, y, z, w, h, d, f, ty, n, p)
 		}, func(p unsafe.Pointer) { gl.TexSubImage3D(t, l, x, y, z, w, h, d, f, ty, p) }, func(w, h, d int32, p unsafe.Pointer) {
 			gl.TexSubImage3D(t, l, x, y, z, w, h, d, f, ty, p)
 		})
-		return nil
+		return js.Undefined
 	}
 
 	// The compressed forms: a view (WebGL 2: with srcOffset and
 	// srcLengthOverride), or WebGL 2's imageSize and pboOffset.
 	compressed := func(a *glArgs, i int, f func(n int32, p unsafe.Pointer)) {
 		if a.g.v == 2 {
-			if _, isObj := a.arg(i).(*sobek.Object); !isObj {
+			if a.arg(i).Object() == nil {
 				size, off := a.int(i), a.i64(i+1)
 				a.g.unpacked(true, false, func() { f(size, gl.Offset(off)) })
 				return
@@ -129,25 +129,25 @@ func webglTextures(m map[string]glImpl) {
 		}
 		a.g.unpacked(false, false, func() { f(int32(len(b)), ptr(b)) })
 	}
-	m["compressedTexImage2D"] = func(a *glArgs) sobek.Value {
+	m["compressedTexImage2D"] = func(a *glArgs) js.Value {
 		t, l, f, w, h, b := a.enum(0), a.int(1), a.enum(2), a.int(3), a.int(4), a.int(5)
 		compressed(a, 6, func(n int32, p unsafe.Pointer) { gl.CompressedTexImage2D(t, l, f, w, h, b, n, p) })
-		return nil
+		return js.Undefined
 	}
-	m["compressedTexSubImage2D"] = func(a *glArgs) sobek.Value {
+	m["compressedTexSubImage2D"] = func(a *glArgs) js.Value {
 		t, l, x, y, w, h, f := a.enum(0), a.int(1), a.int(2), a.int(3), a.int(4), a.int(5), a.enum(6)
 		compressed(a, 7, func(n int32, p unsafe.Pointer) { gl.CompressedTexSubImage2D(t, l, x, y, w, h, f, n, p) })
-		return nil
+		return js.Undefined
 	}
-	m["compressedTexImage3D"] = func(a *glArgs) sobek.Value {
+	m["compressedTexImage3D"] = func(a *glArgs) js.Value {
 		t, l, f, w, h, d, b := a.enum(0), a.int(1), a.enum(2), a.int(3), a.int(4), a.int(5), a.int(6)
 		compressed(a, 7, func(n int32, p unsafe.Pointer) { gl.CompressedTexImage3D(t, l, f, w, h, d, b, n, p) })
-		return nil
+		return js.Undefined
 	}
-	m["compressedTexSubImage3D"] = func(a *glArgs) sobek.Value {
+	m["compressedTexSubImage3D"] = func(a *glArgs) js.Value {
 		t, l, x, y, z, w, h, d, f := a.enum(0), a.int(1), a.int(2), a.int(3), a.int(4), a.int(5), a.int(6), a.int(7), a.enum(8)
 		compressed(a, 9, func(n int32, p unsafe.Pointer) { gl.CompressedTexSubImage3D(t, l, x, y, z, w, h, d, f, n, p) })
-		return nil
+		return js.Undefined
 	}
 }
 
@@ -196,9 +196,10 @@ func (g *webglCtx) unpacked(pbo, tight bool, f func()) {
 func (g *webglCtx) texUpload(a *glArgs, i int, f, ty uint32, w, h, d int32, sub bool,
 	view func(int32, unsafe.Pointer), pbo func(unsafe.Pointer), src func(w, h, d int32, p unsafe.Pointer)) {
 	v := a.arg(i)
-	o, isObj := v.(*sobek.Object)
+	o := v.Object()
+	isObj := o != nil
 	switch {
-	case !isObj && g.v == 2 && !sobek.IsNull(v) && !sobek.IsUndefined(v):
+	case !isObj && g.v == 2 && !v.IsNull() && !v.IsUndefined():
 		off := a.i64(i)
 		if off < 0 {
 			g.synth(gl.INVALID_VALUE)
@@ -207,7 +208,7 @@ func (g *webglCtx) texUpload(a *glArgs, i int, f, ty uint32, w, h, d int32, sub 
 		g.unpacked(true, false, func() { pbo(gl.Offset(off)) })
 		return
 	case !isObj:
-		if !sobek.IsNull(v) {
+		if !v.IsNull() {
 			a.typeErr(i, "ArrayBufferView")
 		}
 		if sub {
@@ -217,8 +218,8 @@ func (g *webglCtx) texUpload(a *glArgs, i int, f, ty uint32, w, h, d int32, sub 
 		g.unpacked(false, false, func() { view(0, nil) })
 		return
 	}
-	b, k := sobek.ViewBytes(o)
-	if k == sobek.NotView {
+	b, k := viewBytes(o.Value())
+	if k == notView {
 		if g.v == 1 {
 			a.typeErr(i, "ArrayBufferView")
 		}
@@ -248,14 +249,14 @@ func (g *webglCtx) texUpload(a *glArgs, i int, f, ty uint32, w, h, d int32, sub 
 }
 
 // viewTypeOK says whether a view of kind k may hold pixels of type t.
-func viewTypeOK(t uint32, k sobek.ViewKind) bool {
+func viewTypeOK(t uint32, k viewKind) bool {
 	switch t {
 	case gl.UNSIGNED_INT_24_8, gl.UNSIGNED_INT_2_10_10_10_REV, gl.UNSIGNED_INT_10F_11F_11F_REV, gl.UNSIGNED_INT_5_9_9_9_REV:
-		return k == sobek.ViewUint32
+		return k == viewUint32
 	case gl.FLOAT_32_UNSIGNED_INT_24_8_REV:
-		return k == sobek.NotView // only null
+		return k == notView // only null
 	case gl.HALF_FLOAT, 0x8D61:
-		return k == sobek.ViewUint16
+		return k == viewUint16
 	}
 	return readTypeOK(t, k)
 }
@@ -413,9 +414,9 @@ func (g *webglCtx) texFromSource(a *glArgs, i int, f, ty uint32, w, h, d int32, 
 // still loading: nothing is uploaded).
 func (g *webglCtx) texSource(a *glArgs, i int) (w, h int, pix []byte, premul bool) {
 	v := a.arg(i)
-	if o, ok := v.(*sobek.Object); ok {
+	if o := v.Object(); o != nil {
 		if id := imageDataOf(o); id != nil {
-			b, _ := sobek.ViewBytes(id.data)
+			b, _ := viewBytes(id.data.Value())
 			return id.w, id.h, b, false
 		}
 	}

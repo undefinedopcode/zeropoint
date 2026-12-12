@@ -1,8 +1,8 @@
 // Command zpbrowse is a small web browser on zeropoint's own engine, for
 // trying pages by hand: an address bar, back, forward and reload, the
 // devtools (F12), and the link under the pointer in a status line. Built
-// with -tags jsnew, pages' scripts run on the new js engine (its window
-// title says which).
+// with -tags sobek, pages' scripts run on sobek instead of zeropoint's
+// own engine (the status line says which).
 //
 //	zpbrowse [-nojs] [-dark] [-devtools] [-shot out.png] [URL-or-path]
 //

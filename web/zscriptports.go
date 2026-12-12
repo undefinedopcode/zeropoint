@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // msgPort is one end of a MessageChannel.
@@ -22,7 +22,7 @@ type msgPort struct {
 	id     uint64
 	other  *msgPort
 	env    *scriptEnv
-	obj    *sobek.Object
+	obj    *js.Object
 	closed bool
 	// held are messages for it that came with it, or while it was on its
 	// way to env (in a message not yet arrived), till its object's made.
@@ -33,7 +33,7 @@ type msgPort struct {
 type bcast struct {
 	key string // origin and name
 	env *scriptEnv
-	obj *sobek.Object
+	obj *js.Object
 }
 
 var msgReg struct {
@@ -50,7 +50,7 @@ func portByID(id uint64) *msgPort {
 }
 
 // newPort registers port object o, in e.
-func (e *scriptEnv) newPort(o *sobek.Object) *msgPort {
+func (e *scriptEnv) newPort(o *js.Object) *msgPort {
 	msgReg.Lock()
 	defer msgReg.Unlock()
 	if msgReg.ports == nil {
@@ -65,22 +65,22 @@ func (e *scriptEnv) newPort(o *sobek.Object) *msgPort {
 // transfer is a message's transfer list: its ports (by their objects
 // in the sending runtime) and array buffers.
 type transfer struct {
-	ports map[*sobek.Object]*msgPort
+	ports map[*js.Object]*msgPort
 	order []*msgPort
 }
 
 // transferOf reads a transfer list (the ids the prelude found for its
 // ports, beside the objects).
-func (e *scriptEnv) transferOf(objs, ids sobek.Value) *transfer {
-	t := &transfer{ports: map[*sobek.Object]*msgPort{}}
-	o, _ := objs.(*sobek.Object)
-	io, _ := ids.(*sobek.Object)
+func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
+	t := &transfer{ports: map[*js.Object]*msgPort{}}
+	o := objs.Object()
+	io := ids.Object()
 	if o == nil || io == nil {
 		return t
 	}
 	n := int(o.Get("length").ToInteger())
 	for i := range n {
-		po, _ := o.Get(itoa(i)).(*sobek.Object)
+		po := o.Get(itoa(i)).Object()
 		p := portByID(uint64(io.Get(itoa(i)).ToInteger()))
 		if po == nil || p == nil || p.env != e {
 			continue
@@ -97,7 +97,7 @@ func (e *scriptEnv) transferOf(objs, ids sobek.Value) *transfer {
 // the receiver's from when it's sent, and made as objects there when it
 // arrives.
 type packet struct {
-	data  *sobek.Serialized
+	data  *js.Serialized
 	ports []*msgPort // the transfer list's, in order (the event's ports)
 }
 
@@ -115,10 +115,10 @@ type blobRef struct {
 // the messages waiting at them): wherever a port is in the data, it's the
 // new one there. A port not in the list can't be sent; nor can a node.
 // e's thread.
-func (e *scriptEnv) pack(dst *scriptEnv, data sobek.Value, t *transfer) (*packet, error) {
+func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, error) {
 	moved := map[*msgPort]bool{}
-	movedObj := map[*sobek.Object]*msgPort{} // their objects here, by which the data has them
-	var host func(o *sobek.Object) (any, bool, error)
+	movedObj := map[*js.Object]*msgPort{} // their objects here, by which the data has them
+	var host func(o *js.Object) (any, bool, error)
 	var move func(p *msgPort)
 	move = func(p *msgPort) {
 		if moved[p] {
@@ -128,18 +128,18 @@ func (e *scriptEnv) pack(dst *scriptEnv, data sobek.Value, t *transfer) (*packet
 		// The messages waiting at it (not yet dispatched here) go with it,
 		// ports and all.
 		var held []*packet
-		if e.portTakeFn != nil && p.obj != nil {
-			if q, _ := e.call(e.portTakeFn, sobek.Undefined(), p.obj).(*sobek.Object); q != nil {
+		if !e.portTakeFn.IsUndefined() && p.obj != nil {
+			if q := e.call(e.portTakeFn, js.Undefined, p.obj.Value()).Object(); q != nil {
 				n := int(q.Get("length").ToInteger())
 				for i := range n {
-					m, _ := q.Get(itoa(i)).(*sobek.Object)
+					m := q.Get(itoa(i)).Object()
 					if m == nil {
 						continue
 					}
 					pk := &packet{}
-					if ps, _ := m.Get("1").(*sobek.Object); ps != nil {
+					if ps := m.Get("1").Object(); ps != nil {
 						for j := range int(ps.Get("length").ToInteger()) {
-							if po, _ := ps.Get(itoa(j)).(*sobek.Object); po != nil {
+							if po := ps.Get(itoa(j)).Object(); po != nil {
 								if x := e.portOf(po); x != nil {
 									move(x) // its ports go too
 									pk.ports = append(pk.ports, x)
@@ -147,7 +147,7 @@ func (e *scriptEnv) pack(dst *scriptEnv, data sobek.Value, t *transfer) (*packet
 							}
 						}
 					}
-					if s, err := e.vm.StructuredSerialize(m.Get("0"), host); err == nil {
+					if s, err := e.vm.Serialize(m.Get("0"), host); err == nil {
 						pk.data = s
 					}
 					held = append(held, pk)
@@ -162,19 +162,19 @@ func (e *scriptEnv) pack(dst *scriptEnv, data sobek.Value, t *transfer) (*packet
 		p.env, p.obj = dst, nil // made there when the message arrives
 		msgReg.Unlock()
 	}
-	host = func(o *sobek.Object) (any, bool, error) {
+	host = func(o *js.Object) (any, bool, error) {
 		if p := t.ports[o]; p != nil {
 			return portRef{p}, true, nil
 		}
-		if port, _ := e.vm.Get("MessagePort").(*sobek.Object); port != nil && e.vm.InstanceOf(o, port) {
+		if port := e.vm.Global().Get("MessagePort").Object(); port != nil && e.vm.InstanceOf(o.Value(), port) {
 			if p := movedObj[o]; p != nil {
 				return portRef{p}, true, nil // a waiting message's, moving with it
 			}
-			return nil, false, &sobek.CloneError{What: "A MessagePort not in the transfer list"}
+			return nil, false, &js.CloneError{What: "A MessagePort not in the transfer list"}
 		}
 		return e.blobOut(o)
 	}
-	s, err := e.vm.StructuredSerialize(data, host)
+	s, err := e.vm.Serialize(data, host)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (e *scriptEnv) pack(dst *scriptEnv, data sobek.Value, t *transfer) (*packet
 }
 
 // portOf is the port whose object in e's runtime o is.
-func (e *scriptEnv) portOf(o *sobek.Object) *msgPort {
+func (e *scriptEnv) portOf(o *js.Object) *msgPort {
 	msgReg.Lock()
 	defer msgReg.Unlock()
 	for _, p := range msgReg.ports {
@@ -199,19 +199,19 @@ func (e *scriptEnv) portOf(o *sobek.Object) *msgPort {
 
 // blobOut is a Blob or File in a message, as a packet holds it; nodes
 // can't go.
-func (e *scriptEnv) blobOut(o *sobek.Object) (any, bool, error) {
-	if e.nodeOf(o) != nil {
-		return nil, false, &sobek.CloneError{What: "A DOM node"}
+func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
+	if e.nodeOf(o.Value()) != nil {
+		return nil, false, &js.CloneError{What: "A DOM node"}
 	}
-	blob, _ := e.vm.Get("Blob").(*sobek.Object)
-	if blob == nil || !e.vm.InstanceOf(o, blob) {
+	blob := e.vm.Global().Get("Blob").Object()
+	if blob == nil || !e.vm.InstanceOf(o.Value(), blob) {
 		return nil, false, nil
 	}
-	if e.blobBytesFn == nil {
-		return nil, false, &sobek.CloneError{What: "A Blob"}
+	if e.blobBytesFn.IsUndefined() {
+		return nil, false, &js.CloneError{What: "A Blob"}
 	}
-	r := blobRef{data: bufferBytes(e.call(e.blobBytesFn, sobek.Undefined(), o)), ctype: o.Get("type").String()}
-	if file, _ := e.vm.Get("File").(*sobek.Object); file != nil && e.vm.InstanceOf(o, file) {
+	r := blobRef{data: bufferBytes(e.call(e.blobBytesFn, js.Undefined, o.Value())), ctype: o.Get("type").String()}
+	if file := e.vm.Global().Get("File").Object(); file != nil && e.vm.InstanceOf(o.Value(), file) {
 		r.file, r.name, r.lastModified = true, o.Get("name").String(), o.Get("lastModified").ToInteger()
 	}
 	return r, true, nil
@@ -219,37 +219,39 @@ func (e *scriptEnv) blobOut(o *sobek.Object) (any, bool, error) {
 
 // unpack makes a packet's data in e's runtime (its thread), and the
 // event's ports: each transferred port's object here, made now.
-func (e *scriptEnv) unpack(pk *packet) (sobek.Value, sobek.Value, error) {
+func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 	vm := e.vm
-	host := func(x any) (sobek.Value, error) {
+	host := func(x any) (js.Value, error) {
 		switch r := x.(type) {
 		case portRef:
 			return e.portHere(r.p), nil
 		case blobRef:
 			opts := vm.NewObject()
-			opts.Set("type", r.ctype)
-			parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)))
+			opts.Set("type", js.Str(r.ctype))
+			parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)).Value())
 			if r.file {
-				f, _ := vm.Get("File").(*sobek.Object)
+				f := vm.Global().Get("File").Object()
 				if f == nil {
-					return nil, &sobek.CloneError{What: "A File"}
+					return js.Undefined, &js.CloneError{What: "A File"}
 				}
-				opts.Set("lastModified", r.lastModified)
-				return vm.New(f, parts, vm.ToValue(r.name), opts)
+				opts.Set("lastModified", js.Float(float64(r.lastModified)))
+				o, err := vm.Construct(f.Value(), parts.Value(), vm.ToValue(r.name), opts.Value())
+				return o.Value(), err
 			}
-			b, _ := vm.Get("Blob").(*sobek.Object)
+			b := vm.Global().Get("Blob").Object()
 			if b == nil {
-				return nil, &sobek.CloneError{What: "A Blob"}
+				return js.Undefined, &js.CloneError{What: "A Blob"}
 			}
-			return vm.New(b, parts, opts)
+			o, err := vm.Construct(b.Value(), parts.Value(), opts.Value())
+			return o.Value(), err
 		}
-		return nil, &sobek.CloneError{What: "A platform object"}
+		return js.Undefined, &js.CloneError{What: "A platform object"}
 	}
-	var data sobek.Value = sobek.Undefined()
+	var data js.Value = js.Undefined
 	if pk.data != nil {
-		v, err := vm.StructuredDeserialize(pk.data, host)
+		v, err := vm.Deserialize(pk.data, host)
 		if err != nil {
-			return nil, nil, err
+			return js.Undefined, js.Undefined, err
 		}
 		data = v
 	}
@@ -257,23 +259,23 @@ func (e *scriptEnv) unpack(pk *packet) (sobek.Value, sobek.Value, error) {
 	for _, p := range pk.ports {
 		ports = append(ports, e.portHere(p))
 	}
-	return data, vm.NewArray(ports...), nil
+	return data, vm.ToValue(ports), nil
 }
 
 // portHere is p's object in e's runtime, made if it's just arrived (with
 // the messages that came with it, or while it was on its way).
-func (e *scriptEnv) portHere(p *msgPort) sobek.Value {
+func (e *scriptEnv) portHere(p *msgPort) js.Value {
 	msgReg.Lock()
 	obj, held := p.obj, p.held
 	if obj == nil && p.env == e {
 		p.held = nil
 	}
 	msgReg.Unlock()
-	if obj != nil || e.portMakeFn == nil {
+	if obj != nil || e.portMakeFn.IsUndefined() {
 		if obj == nil {
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		return obj
+		return obj.Value()
 	}
 	var waiting []any
 	for _, pk := range held {
@@ -281,8 +283,8 @@ func (e *scriptEnv) portHere(p *msgPort) sobek.Value {
 			waiting = append(waiting, e.vm.NewArray(d, ps))
 		}
 	}
-	v := e.call(e.portMakeFn, sobek.Undefined(), e.vm.ToValue(p.id), e.vm.NewArray(waiting...))
-	o, _ := v.(*sobek.Object)
+	v := e.call(e.portMakeFn, js.Undefined, e.vm.ToValue(p.id), e.vm.ToValue(waiting))
+	o := v.Object()
 	msgReg.Lock()
 	if p.env == e {
 		p.obj = o
@@ -311,36 +313,36 @@ func portDeliver(p *msgPort, pk *packet) {
 		case env != pe:
 			portDeliver(p, pk)
 		case closed || obj == nil:
-		case pe.portMsgFn != nil:
+		case !pe.portMsgFn.IsUndefined():
 			data, ports, err := pe.unpack(pk)
 			if err != nil {
 				pe.log("error", "a message couldn't be read: "+err.Error())
 				return
 			}
-			pe.call(pe.portMsgFn, sobek.Undefined(), obj, data, ports)
+			pe.call(pe.portMsgFn, js.Undefined, obj.Value(), data, ports)
 		}
 	})
 }
 
 // setupPorts gives the prelude ports and channels.
-func (e *scriptEnv) setupPorts(host *sobek.Object) {
+func (e *scriptEnv) setupPorts(host *js.Object) {
 	vm := e.vm
-	host.Set("portPair", func(c sobek.FunctionCall) sobek.Value {
-		a, b := e.newPort(c.Argument(0).ToObject(vm)), e.newPort(c.Argument(1).ToObject(vm))
+	host.SetOperation("portPair", 0, func(c js.Call) js.Value {
+		a, b := e.newPort(vm.ToObject(c.Arg(0))), e.newPort(vm.ToObject(c.Arg(1)))
 		a.other, b.other = b, a
 		return vm.ToValue([]any{a.id, b.id})
 	})
-	host.Set("portHooks", func(c sobek.FunctionCall) sobek.Value {
-		e.portMsgFn, e.portMakeFn, e.portTakeFn, e.portCloseFn = c.Argument(0), c.Argument(1), c.Argument(2), c.Argument(3)
-		return sobek.Undefined()
+	host.SetOperation("portHooks", 0, func(c js.Call) js.Value {
+		e.portMsgFn, e.portMakeFn, e.portTakeFn, e.portCloseFn = c.Arg(0), c.Arg(1), c.Arg(2), c.Arg(3)
+		return js.Undefined
 	})
 	// portPost(id, data, transferObjs, transferPortIds)
-	host.Set("portPost", func(c sobek.FunctionCall) sobek.Value {
-		p := portByID(uint64(c.Argument(0).ToInteger()))
+	host.SetOperation("portPost", 0, func(c js.Call) js.Value {
+		p := portByID(uint64(c.Arg(0).ToInteger()))
 		if p == nil || p.env != e {
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		t := e.transferOf(c.Argument(2), c.Argument(3))
+		t := e.transferOf(c.Arg(2), c.Arg(3))
 		msgReg.Lock()
 		to := p.other
 		msgReg.Unlock()
@@ -349,34 +351,34 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 			for _, x := range t.order {
 				e.closePort(x)
 			}
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		pk, err := e.pack(to.env, c.Argument(1), t)
+		pk, err := e.pack(to.env, c.Arg(1), t)
 		if err != nil {
 			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'MessagePort': "+err.Error()))
 		}
 		portDeliver(to, pk)
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	host.Set("portClose", func(c sobek.FunctionCall) sobek.Value {
-		if p := portByID(uint64(c.Argument(0).ToInteger())); p != nil && p.env == e {
+	host.SetOperation("portClose", 0, func(c js.Call) js.Value {
+		if p := portByID(uint64(c.Arg(0).ToInteger())); p != nil && p.env == e {
 			e.closePort(p)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 
-	host.Set("bcOpen", func(c sobek.FunctionCall) sobek.Value {
-		b := &bcast{key: e.bcKey(c.Argument(1).String()), env: e, obj: c.Argument(0).ToObject(vm)}
+	host.SetOperation("bcOpen", 0, func(c js.Call) js.Value {
+		b := &bcast{key: e.bcKey(c.Arg(1).String()), env: e, obj: vm.ToObject(c.Arg(0))}
 		msgReg.Lock()
 		if msgReg.channels == nil {
 			msgReg.channels = map[string][]*bcast{}
 		}
 		msgReg.channels[b.key] = append(msgReg.channels[b.key], b)
 		msgReg.Unlock()
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	host.Set("bcClose", func(c sobek.FunctionCall) sobek.Value {
-		o := c.Argument(0).ToObject(vm)
+	host.SetOperation("bcClose", 0, func(c js.Call) js.Value {
+		o := vm.ToObject(c.Arg(0))
 		msgReg.Lock()
 		for k, l := range msgReg.channels {
 			for i, b := range l {
@@ -387,21 +389,21 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 			}
 		}
 		msgReg.Unlock()
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	host.Set("bcHook", func(c sobek.FunctionCall) sobek.Value {
-		e.bcMsgFn = c.Argument(0)
-		return sobek.Undefined()
+	host.SetOperation("bcHook", 0, func(c js.Call) js.Value {
+		e.bcMsgFn = c.Arg(0)
+		return js.Undefined
 	})
 	// bcPost(obj, name, data): to the others of the name and origin.
-	host.Set("bcPost", func(c sobek.FunctionCall) sobek.Value {
-		o := c.Argument(0).ToObject(vm)
-		key := e.bcKey(c.Argument(1).String())
+	host.SetOperation("bcPost", 0, func(c js.Call) js.Value {
+		o := vm.ToObject(c.Arg(0))
+		key := e.bcKey(c.Arg(1).String())
 		msgReg.Lock()
 		to := append([]*bcast(nil), msgReg.channels[key]...)
 		msgReg.Unlock()
 		from := e.z.docOrigin()
-		pk, err := e.pack(nil, c.Argument(2), &transfer{})
+		pk, err := e.pack(nil, c.Arg(2), &transfer{})
 		if err != nil {
 			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'BroadcastChannel': "+err.Error()))
 		}
@@ -410,7 +412,7 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 				continue
 			}
 			b.env.post(func() {
-				if b.env.bcMsgFn == nil {
+				if b.env.bcMsgFn.IsUndefined() {
 					return
 				}
 				data, _, err := b.env.unpack(pk)
@@ -418,10 +420,10 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 					b.env.log("error", "a message couldn't be read: "+err.Error())
 					return
 				}
-				b.env.call(b.env.bcMsgFn, sobek.Undefined(), b.obj, data, b.env.vm.ToValue(from))
+				b.env.call(b.env.bcMsgFn, js.Undefined, b.obj.Value(), data, b.env.vm.ToValue(from))
 			})
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 }
 
@@ -449,8 +451,8 @@ func (e *scriptEnv) closePort(p *msgPort) {
 				msgReg.Lock()
 				obj, here := o.obj, o.env == oe
 				msgReg.Unlock()
-				if oe.portCloseFn != nil && obj != nil && here {
-					oe.call(oe.portCloseFn, sobek.Undefined(), obj)
+				if !oe.portCloseFn.IsUndefined() && obj != nil && here {
+					oe.call(oe.portCloseFn, js.Undefined, obj.Value())
 				}
 			})
 		}

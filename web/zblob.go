@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -20,7 +20,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 type blobEntry struct {
@@ -112,20 +112,20 @@ func blobResponse(r *Request) (*Response, error) {
 
 // setupBlobs gives the prelude blob: URLs: blobURL(bytes, type) (an
 // ArrayBuffer) and blobRevoke(url).
-func (e *scriptEnv) setupBlobs(host *sobek.Object) {
+func (e *scriptEnv) setupBlobs(host *js.Object) {
 	vm := e.vm
-	host.Set("blobURL", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(e.newBlobURL(bufferBytes(c.Argument(0)), c.Argument(1).String()))
+	host.SetOperation("blobURL", 0, func(c js.Call) js.Value {
+		return vm.ToValue(e.newBlobURL(bufferBytes(c.Arg(0)), c.Arg(1).String()))
 	})
-	host.Set("blobRevoke", func(c sobek.FunctionCall) sobek.Value {
-		u := c.Argument(0).String()
+	host.SetOperation("blobRevoke", 0, func(c js.Call) js.Value {
+		u := c.Arg(0).String()
 		blobURLs.Lock()
 		b := blobURLs.m[u]
 		blobURLs.Unlock()
 		if b != nil && origin(mustParse(u)) == e.z.docOrigin() {
 			revokeBlobURL(u)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 }
 
@@ -139,10 +139,8 @@ func mustParse(s string) *url.URL {
 }
 
 // bufferBytes is a copy of an ArrayBuffer's bytes (a string's, as UTF-8).
-func bufferBytes(v sobek.Value) []byte {
+func bufferBytes(v js.Value) []byte {
 	switch x := v.Export().(type) {
-	case sobek.ArrayBuffer:
-		return append([]byte(nil), x.Bytes()...)
 	case []byte:
 		return append([]byte(nil), x...)
 	}

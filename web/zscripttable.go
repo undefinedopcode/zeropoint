@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 )
 
@@ -99,7 +99,7 @@ func (e *scriptEnv) setupTables() {
 			return 0
 		}
 		return i
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		if !n.Is(atom.Table) && !isSection(n) {
 			n.SetAttr("rows", strconv.Itoa(int(v.ToInteger())))
 		}

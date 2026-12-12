@@ -608,8 +608,9 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         late ones applied when they come), restores scroll positions on
                         Back and Forward, follows <base> and meta refresh, and has a
                         reader view (Readability-style article finding). Scripts
-                        (ZeroOptions.Scripts) run on sobek (pure Go, goja's fork with
-                        ES modules): a DOM over the engine's own tree, events (capture,
+                        (ZeroOptions.Scripts) run on zeropoint's own engine
+                        (web/internal/js, pure Go; -tags sobek builds them on sobek,
+                        the engine before it, for now): a DOM over the engine's own tree, events (capture,
                         bubble, on<type>, default actions a page can prevent), timers
                         and requestAnimationFrame on the frame clock, fetch and XHR
                         through the Fetcher (CORS, no files), localStorage per origin,
@@ -642,8 +643,8 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         is the user's ($LANG, or NetFetcher.Languages), as are
                         navigator.languages and Accept-Language. TestIntlChrome
                         compares 9,000 cases with Chrome's results.
-                        sobek is carried in-tree (web/internal/sobek; PATCHES.md
-                        lists the changes): async generators, regexp d and v flags,
+                        sobek (with -tags sobek) is carried in-tree (web/internal/sobek;
+                        PATCHES.md lists the changes): async generators, regexp d and v flags,
                         WeakRef and FinalizationRegistry on Go weak pointers (callbacks
                         come as tasks), structuredClone (also history.state) in Go,
                         and "." under the i flag compiled as a class (regexp2 takes

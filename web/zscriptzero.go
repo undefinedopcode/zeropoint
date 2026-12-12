@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -16,8 +16,8 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -757,9 +757,9 @@ func (z *Zero) EvalScript(src string) (string, error) {
 	var out string
 	var err error
 	e.guard("eval", func() error {
-		var v sobek.Value
-		v, err = e.vm.RunString(src)
-		if err == nil && v != nil {
+		var v js.Value
+		v, err = e.vm.RunScript("", src)
+		if err == nil && !v.IsUndefined() {
 			out = v.String()
 		}
 		return nil

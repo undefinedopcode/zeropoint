@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build sobek
 
 package main
 

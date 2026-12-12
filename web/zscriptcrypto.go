@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -30,7 +30,7 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // cryptoKey is a CryptoKey's material.
@@ -109,8 +109,6 @@ func (a algParams) num(k string) (int, bool) {
 
 func bytesOf(v any) ([]byte, bool) {
 	switch b := v.(type) {
-	case sobek.ArrayBuffer:
-		return append([]byte(nil), b.Bytes()...), true
 	case []byte:
 		return append([]byte(nil), b...), true
 	}
@@ -132,14 +130,14 @@ func curveOf(name string) elliptic.Curve {
 
 func curveName(c elliptic.Curve) string { return c.Params().Name }
 
-func (e *scriptEnv) setupCrypto(host *sobek.Object) {
+func (e *scriptEnv) setupCrypto(host *js.Object) {
 	vm := e.vm
-	host.Set("random", func(n int) sobek.Value {
+	host.Set("random", vm.ToValue(func(n int) js.Value {
 		b := make([]byte, max(0, n))
 		rand.Read(b)
 		return vm.ToValue(vm.NewArrayBuffer(b))
-	})
-	host.Set("subtle", func(c sobek.FunctionCall) (ret sobek.Value) {
+	}))
+	host.Set("subtle", vm.ToValue(func(c js.Call) (ret js.Value) {
 		defer func() {
 			if x := recover(); x != nil {
 				ce, ok := x.(*cryptoErr)
@@ -147,12 +145,12 @@ func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 					panic(x)
 				}
 				o := vm.NewObject()
-				o.Set("e", ce.name)
-				o.Set("m", ce.msg)
-				ret = o
+				o.Set("e", js.Str(ce.name))
+				o.Set("m", js.Str(ce.msg))
+				ret = o.Value()
 			}
 		}()
-		arg := func(i int) any { return c.Argument(i).Export() }
+		arg := func(i int) any { return c.Arg(i).Export() }
 		alg := func(i int) algParams {
 			m, _ := arg(i).(map[string]any)
 			if m == nil {
@@ -176,7 +174,7 @@ func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 		}
 		buf := func(b []byte) any { return vm.NewArrayBuffer(b) }
 		var v any
-		switch op := c.Argument(0).String(); op {
+		switch op := c.Arg(0).String(); op {
 		case "digest":
 			a := alg(1)
 			h, ok := cryptoHashes[a.name()]
@@ -194,7 +192,7 @@ func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 				v = e.keyObject(ks[0])
 			}
 		case "importKey":
-			format := c.Argument(1).String()
+			format := c.Arg(1).String()
 			var k *cryptoKey
 			if format == "jwk" {
 				m, _ := arg(2).(map[string]any)
@@ -204,7 +202,7 @@ func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 			}
 			v = e.keyObject(k)
 		case "exportKey":
-			format := c.Argument(1).String()
+			format := c.Arg(1).String()
 			if format == "jwk" {
 				v = exportJWK(key(2))
 			} else {
@@ -218,43 +216,43 @@ func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 			v = buf(cipherOp(op == "encrypt", alg(1), key(2), data(3)))
 		case "deriveBits":
 			n := -1
-			if !sobek.IsNull(c.Argument(3)) && !sobek.IsUndefined(c.Argument(3)) {
-				n = int(c.Argument(3).ToInteger())
+			if !c.Arg(3).IsNull() && !c.Arg(3).IsUndefined() {
+				n = int(c.Arg(3).ToInteger())
 			}
 			v = buf(deriveBits(alg(1), key(2), n))
 		default:
 			notSupported(op)
 		}
 		o := vm.NewObject()
-		o.Set("v", v)
-		return o
-	})
+		o.Set("v", vm.ToValue(v))
+		return o.Value()
+	}))
 }
 
 // keyObject is what the prelude makes a CryptoKey of: its handle, type
 // and algorithm.
-func (e *scriptEnv) keyObject(k *cryptoKey) *sobek.Object {
+func (e *scriptEnv) keyObject(k *cryptoKey) *js.Object {
 	vm := e.vm
 	a := vm.NewObject()
-	a.Set("name", k.name)
+	a.Set("name", js.Str(k.name))
 	switch {
 	case k.name == "HMAC":
-		a.Set("hash", k.hash)
-		a.Set("length", len(k.secret)*8)
+		a.Set("hash", js.Str(k.hash))
+		a.Set("length", js.Int(len(k.secret)*8))
 	case strings.HasPrefix(k.name, "AES"):
-		a.Set("length", len(k.secret)*8)
+		a.Set("length", js.Int(len(k.secret)*8))
 	case strings.HasPrefix(k.name, "RSA"):
 		pub := k.rsaPub
-		a.Set("hash", k.hash)
-		a.Set("modulusLength", pub.N.BitLen())
-		a.Set("publicExponent", vm.NewArrayBuffer(big.NewInt(int64(pub.E)).Bytes()))
+		a.Set("hash", js.Str(k.hash))
+		a.Set("modulusLength", js.Int(pub.N.BitLen()))
+		a.Set("publicExponent", vm.NewArrayBuffer(big.NewInt(int64(pub.E)).Bytes()).Value())
 	case k.name == "ECDSA" || k.name == "ECDH":
-		a.Set("namedCurve", k.curve)
+		a.Set("namedCurve", js.Str(k.curve))
 	}
 	o := vm.NewObject()
-	o.Set("h", k)
-	o.Set("type", k.typ)
-	o.Set("algorithm", a)
+	o.Set("h", vm.ToValue(k))
+	o.Set("type", js.Str(k.typ))
+	o.Set("algorithm", a.Value())
 	return o
 }
 

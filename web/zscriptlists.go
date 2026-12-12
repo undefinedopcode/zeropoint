@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -12,7 +12,7 @@ import (
 	"strconv"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // htmlColl is nodes for an HTMLCollection (value makes it one); a plain
@@ -26,71 +26,72 @@ type listOf struct {
 }
 
 // listSym holds a list's nodes.
-var listSym = sobek.NewPrivateSymbol("list")
+var listSym = js.NewSlotKey("list")
 
 type listRef struct{ nodes []*dom.Node }
 
-func listNodes(v sobek.Value) ([]*dom.Node, bool) {
-	o, ok := v.(*sobek.Object)
+func listNodes(v js.Value) ([]*dom.Node, bool) {
+	o := v.Object()
+	ok := o != nil
 	if !ok {
 		return nil, false
 	}
-	if r, ok := o.Host().(listRef); ok {
+	if r, ok := o.Embedded().(listRef); ok {
 		return r.nodes, true
 	}
-	sv := o.GetSymbol(listSym)
+	sv := o.Slot(listSym)
 	if sv == nil {
 		return nil, false
 	}
-	r, ok := sv.Export().(listRef)
+	r, ok := sv.(listRef)
 	return r.nodes, ok
 }
 
 // setupLists makes the list interfaces.
 func (e *scriptEnv) setupLists() {
 	vm := e.vm
-	arr := vm.Get("Array").(*sobek.Object).Get("prototype").(*sobek.Object)
-	this := func(c sobek.FunctionCall) []*dom.Node {
+	arr := vm.Global().Get("Array").Object().Get("prototype").Object()
+	this := func(c js.Call) []*dom.Node {
 		ns, ok := listNodes(c.This)
 		if !ok {
-			panic(vm.NewTypeError("Illegal invocation"))
+			panic(vm.TypeError("Illegal invocation"))
 		}
 		return ns
 	}
-	length := func(p *sobek.Object) {
-		p.DefineAccessorProperty("length", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+	length := func(p *js.Object) {
+		p.DefineAccessor("length", vm.ToValue(func(c js.Call) js.Value {
 			return vm.ToValue(len(this(c)))
-		}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		}).Object(), nil, js.Enumerable|js.Configurable)
 	}
-	item := func(p *sobek.Object) {
-		p.Set("item", func(c sobek.FunctionCall) sobek.Value {
+	item := func(p *js.Object) {
+		p.SetOperation("item", 0, func(c js.Call) js.Value {
 			ns := this(c)
-			if i := c.Argument(0).ToInteger(); i >= 0 && i < int64(len(ns)) {
+			if i := c.Arg(0).ToInteger(); i >= 0 && i < int64(len(ns)) {
 				return e.wrap(ns[i])
 			}
-			return sobek.Null()
+			return js.Null
 		})
 	}
-	iter := sobek.SymIterator
+	iter := vm.WellKnownSymbol("iterator")
 	nl := e.ctor("NodeList", nil)
 	length(nl)
 	item(nl)
 	for _, k := range []string{"forEach", "entries", "keys", "values"} {
-		nl.DefineDataProperty(k, arr.Get(k), sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		nl.Define(k, arr.Get(k), js.Default)
 	}
-	nl.DefineDataPropertySymbol(iter, arr.Get("values"), sobek.FLAG_TRUE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	nl.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Enumerable)
 	e.ctor("RadioNodeList", nl)
 
 	hc := e.ctor("HTMLCollection", nil)
 	length(hc)
 	item(hc)
-	hc.Set("namedItem", func(c sobek.FunctionCall) sobek.Value {
-		if n := namedIn(this(c), c.Argument(0).String()); n != nil {
+	hc.SetOperation("namedItem", 0, func(c js.Call) js.Value {
+		if n := namedIn(this(c), c.Arg(0).String()); n != nil {
 			return e.wrap(n)
 		}
-		return sobek.Null()
+		return js.Null
 	})
-	hc.DefineDataPropertySymbol(iter, arr.Get("values"), sobek.FLAG_TRUE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	hc.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Enumerable)
 	e.ctor("HTMLFormControlsCollection", hc)
 	e.ctor("HTMLOptionsCollection", hc)
 }
@@ -114,20 +115,20 @@ func namedIn(ns []*dom.Node, name string) *dom.Node {
 }
 
 // list is nodes as a NodeList.
-func (e *scriptEnv) list(ns []*dom.Node) *sobek.Object { return e.listObj("NodeList", ns) }
+func (e *scriptEnv) list(ns []*dom.Node) *js.Object { return e.listObj("NodeList", ns) }
 
 // listObj is nodes as a list of kind: indexed, and (for collections)
 // named by its elements' ids and names, as browsers' are.
-func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
+func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *js.Object {
 	vm := e.vm
 	// Its items are wrapped when they're first read (a selector's
 	// thousand matches, of which a page reads the length).
-	o := vm.NewIndexed(e.protos[kind], len(ns), func(i int) sobek.Value { return e.wrap(ns[i]) })
-	o.SetHost(listRef{ns})
+	o := vm.NewIndexed(e.protos[kind], len(ns), func(i int) js.Value { return e.wrap(ns[i]) })
+	o.Embed(listRef{ns})
 	if kind != "NodeList" && kind != "RadioNodeList" {
 		for _, n := range ns {
 			for _, k := range []string{n.ID(), n.Attr("name")} {
-				if k == "" || o.Get(k) != nil {
+				if k == "" || !o.Get(k).IsUndefined() {
 					continue
 				}
 				if _, err := strconv.Atoi(k); err == nil {
@@ -142,10 +143,10 @@ func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
 						}
 					}
 					if len(same) > 1 {
-						v = e.listObj("RadioNodeList", same)
+						v = e.listObj("RadioNodeList", same).Value()
 					}
 				}
-				o.DefineDataProperty(k, v, sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+				o.Define(k, v, js.Enumerable)
 			}
 		}
 	}
@@ -154,10 +155,10 @@ func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *sobek.Object {
 
 // nodeArray is nodes as an Array (what a method returning a sequence
 // gives).
-func (e *scriptEnv) nodeArray(ns []*dom.Node) *sobek.Object {
+func (e *scriptEnv) nodeArray(ns []*dom.Node) *js.Object {
 	vals := make([]any, len(ns))
 	for i, n := range ns {
 		vals[i] = e.wrap(n)
 	}
-	return e.vm.NewArray(vals...)
+	return e.vm.ToValue(vals).Object()
 }

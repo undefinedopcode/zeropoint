@@ -1,4 +1,4 @@
-//go:build linux && !jsnew
+//go:build linux && !sobek
 
 package web
 
@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	gl "github.com/undefinedopcode/zeropoint/web/internal/angle"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // A WebGL extension: the ANGLE (GL ES) extensions it turns on, the WebGL
@@ -84,28 +84,28 @@ func (g *webglCtx) supported() []*webglExt {
 }
 
 func webglExtensions(m map[string]glImpl) {
-	m["getSupportedExtensions"] = func(a *glArgs) sobek.Value {
+	m["getSupportedExtensions"] = func(a *glArgs) js.Value {
 		if a.g.lost {
-			return sobek.Null()
+			return js.Null
 		}
 		var out []any
 		for _, x := range a.g.supported() {
 			out = append(out, x.name)
 		}
-		return a.g.e.vm.NewArray(out...)
+		return a.g.e.vm.ToValue(out)
 	}
-	m["getExtension"] = func(a *glArgs) sobek.Value {
+	m["getExtension"] = func(a *glArgs) js.Value {
 		g := a.g
 		name := a.arg(0).String()
 		if g.lost {
-			return sobek.Null()
+			return js.Null
 		}
 		for _, x := range g.supported() {
 			if !strings.EqualFold(x.name, name) {
 				continue
 			}
 			if o := g.exts[x.name]; o != nil {
-				return o
+				return o.Value()
 			}
 			gles := x.gles
 			g.sync(func() {
@@ -119,25 +119,25 @@ func webglExtensions(m map[string]glImpl) {
 					}
 				}
 			})
-			o := g.e.vm.CreateObject(g.e.webglExtProto(x))
+			o := g.e.vm.NewObjectWithProto(g.e.webglExtProto(x))
 			g.exts[x.name] = o
-			return o
+			return o.Value()
 		}
-		return sobek.Null()
+		return js.Null
 	}
 }
 
 // webglExtProto is an extension's interface object's prototype: its
 // constants, and its name as its toStringTag.
-func (e *scriptEnv) webglExtProto(x *webglExt) *sobek.Object {
+func (e *scriptEnv) webglExtProto(x *webglExt) *js.Object {
 	if p := e.protos[x.name]; p != nil {
 		return p
 	}
 	p := e.vm.NewObject()
 	for _, c := range x.consts {
-		p.DefineDataProperty(c.name, e.vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		p.Define(c.name, e.vm.ToValue(c.v), js.Enumerable)
 	}
-	p.DefineDataPropertySymbol(sobek.SymToStringTag, e.vm.ToValue(x.name), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	p.DefineKey(e.vm.WellKnownSymbol("toStringTag").Key(), e.vm.ToValue(x.name), js.Enumerable)
 	e.protos[x.name] = p
 	return p
 }

@@ -1,4 +1,4 @@
-//go:build linux && !jsnew
+//go:build linux && !sobek
 
 package web
 
@@ -7,7 +7,7 @@ import (
 	"unsafe"
 
 	gl "github.com/undefinedopcode/zeropoint/web/internal/angle"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // What getParameter gives, by what's asked.
@@ -108,7 +108,7 @@ var glExtParams = map[uint32]struct {
 }
 
 // getParameter is WebGL's getParameter(pname).
-func (g *webglCtx) getParameter(pn uint32) sobek.Value {
+func (g *webglCtx) getParameter(pn uint32) js.Value {
 	vm := g.e.vm
 	switch pn {
 	case glUnpackFlipY:
@@ -145,7 +145,7 @@ func (g *webglCtx) getParameter(pn uint32) sobek.Value {
 	}
 	if !ok {
 		g.synth(gl.INVALID_ENUM)
-		return sobek.Null()
+		return js.Null
 	}
 	switch k {
 	case pString:
@@ -171,7 +171,7 @@ func (g *webglCtx) getParameter(pn uint32) sobek.Value {
 		var b [4]uint8
 		g.sync(func() { gl.GetBooleanv(pn, unsafe.Pointer(&b[0])) })
 		if k == pBools4 {
-			return vm.NewArray(b[0] != 0, b[1] != 0, b[2] != 0, b[3] != 0)
+			return vm.NewArray(js.Bool(b[0] != 0), js.Bool(b[1] != 0), js.Bool(b[2] != 0), js.Bool(b[3] != 0)).Value()
 		}
 		return vm.ToValue(b[0] != 0)
 	case pInt64:
@@ -231,8 +231,8 @@ func float32Bytes(v []float32) []byte {
 
 // webglGetters adds the get*Parameter methods.
 func webglGetters(m map[string]glImpl) {
-	m["getParameter"] = func(a *glArgs) sobek.Value { return a.g.getParameter(a.enum(0)) }
-	m["getTexParameter"] = func(a *glArgs) sobek.Value {
+	m["getParameter"] = func(a *glArgs) js.Value { return a.g.getParameter(a.enum(0)) }
+	m["getTexParameter"] = func(a *glArgs) js.Value {
 		t, pn := a.enum(0), a.enum(1)
 		vm := a.g.e.vm
 		switch pn {
@@ -240,7 +240,7 @@ func webglGetters(m map[string]glImpl) {
 		case 0x84FE: // TEXTURE_MAX_ANISOTROPY_EXT
 			if a.g.exts["EXT_texture_filter_anisotropic"] == nil {
 				a.g.synth(gl.INVALID_ENUM)
-				return sobek.Null()
+				return js.Null
 			}
 			var f float32
 			a.g.sync(func() { gl.GetTexParameterfv(t, pn, unsafe.Pointer(&f)) })
@@ -249,7 +249,7 @@ func webglGetters(m map[string]glImpl) {
 			gl.TEXTURE_MAX_LEVEL, gl.TEXTURE_WRAP_R, gl.TEXTURE_IMMUTABLE_FORMAT, gl.TEXTURE_MAX_LOD, gl.TEXTURE_MIN_LOD:
 			if a.g.v == 1 {
 				a.g.synth(gl.INVALID_ENUM)
-				return sobek.Null()
+				return js.Null
 			}
 			if pn == gl.TEXTURE_MAX_LOD || pn == gl.TEXTURE_MIN_LOD {
 				var f float32
@@ -258,7 +258,7 @@ func webglGetters(m map[string]glImpl) {
 			}
 		default:
 			a.g.synth(gl.INVALID_ENUM)
-			return sobek.Null()
+			return js.Null
 		}
 		var r int32
 		a.g.sync(func() { gl.GetTexParameteriv(t, pn, unsafe.Pointer(&r)) })
@@ -270,7 +270,7 @@ func webglGetters(m map[string]glImpl) {
 		}
 		return vm.ToValue(uint32(r))
 	}
-	m["getRenderbufferParameter"] = func(a *glArgs) sobek.Value {
+	m["getRenderbufferParameter"] = func(a *glArgs) js.Value {
 		t, pn := a.enum(0), a.enum(1)
 		var r int32
 		a.g.sync(func() { gl.GetRenderbufferParameteriv(t, pn, unsafe.Pointer(&r)) })
@@ -279,7 +279,7 @@ func webglGetters(m map[string]glImpl) {
 		}
 		return a.g.e.vm.ToValue(r)
 	}
-	m["getFramebufferAttachmentParameter"] = func(a *glArgs) sobek.Value {
+	m["getFramebufferAttachmentParameter"] = func(a *glArgs) js.Value {
 		t, at, pn := a.enum(0), a.enum(1), a.enum(2)
 		var r, typ int32
 		a.g.sync(func() {
@@ -295,14 +295,14 @@ func webglGetters(m map[string]glImpl) {
 			if typ == gl.RENDERBUFFER {
 				return a.g.byName(kRenderbuffer, uint32(r))
 			}
-			return sobek.Null()
+			return js.Null
 		case gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE,
 			gl.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, gl.FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING:
 			return vm.ToValue(uint32(r))
 		}
 		return vm.ToValue(r)
 	}
-	m["getVertexAttrib"] = func(a *glArgs) sobek.Value {
+	m["getVertexAttrib"] = func(a *glArgs) js.Value {
 		i, pn := a.enum(0), a.enum(1)
 		vm := a.g.e.vm
 		switch pn {
@@ -325,23 +325,23 @@ func webglGetters(m map[string]glImpl) {
 		}
 		return vm.ToValue(r)
 	}
-	m["getVertexAttribOffset"] = func(a *glArgs) sobek.Value {
+	m["getVertexAttribOffset"] = func(a *glArgs) js.Value {
 		i, pn := a.enum(0), a.enum(1)
 		var p unsafe.Pointer
 		a.g.sync(func() { gl.GetVertexAttribPointerv(i, pn, unsafe.Pointer(&p)) })
 		return a.g.e.vm.ToValue(int64(uintptr(p)))
 	}
-	m["getUniform"] = func(a *glArgs) sobek.Value {
+	m["getUniform"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return sobek.Null()
+			return js.Null
 		}
 		v := a.arg(1)
-		o, _ := v.(*sobek.Object)
+		o := v.Object()
 		var l *glLoc
 		if o != nil {
-			if x := o.GetSymbol(glLocSym); x != nil {
-				l, _ = x.Export().(*glLoc)
+			if x := o.Slot(glLocSym); x != nil {
+				l, _ = x.(*glLoc)
 			}
 		}
 		if l == nil {
@@ -349,7 +349,7 @@ func webglGetters(m map[string]glImpl) {
 		}
 		if l.p != p || l.links != p.links {
 			a.g.synth(gl.INVALID_OPERATION)
-			return sobek.Null()
+			return js.Null
 		}
 		return a.g.uniformValue(p.name, l.loc)
 	}
@@ -357,7 +357,7 @@ func webglGetters(m map[string]glImpl) {
 
 // uniformValue reads a uniform as getUniform gives it: by its type, a
 // number, boolean, or typed array or array of them.
-func (g *webglCtx) uniformValue(prog uint32, loc int32) sobek.Value {
+func (g *webglCtx) uniformValue(prog uint32, loc int32) js.Value {
 	vm := g.e.vm
 	// Its type: the active uniform at that location.
 	var typ uint32
@@ -389,7 +389,7 @@ func (g *webglCtx) uniformValue(prog uint32, loc int32) sobek.Value {
 	count, kind := uniformShape(typ)
 	if count == 0 {
 		g.synth(gl.INVALID_OPERATION)
-		return sobek.Null()
+		return js.Null
 	}
 	switch kind {
 	case 'f':
@@ -417,7 +417,7 @@ func (g *webglCtx) uniformValue(prog uint32, loc int32) sobek.Value {
 		for i := range count {
 			out[i] = iv[i] != 0
 		}
-		return vm.NewArray(out...)
+		return vm.ToValue(out)
 	}
 	if count == 1 {
 		return vm.ToValue(iv[0])

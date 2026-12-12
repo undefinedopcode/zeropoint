@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -12,19 +12,19 @@ import (
 	"strconv"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 var (
-	mobsSym = sobek.NewPrivateSymbol("mutationobserver")
-	mrecSym = sobek.NewPrivateSymbol("mutationrecord")
+	mobsSym = js.NewSlotKey("mutationobserver")
+	mrecSym = js.NewSlotKey("mutationrecord")
 )
 
 // mutObs is a MutationObserver.
 type mutObs struct {
 	id      int
-	obj     *sobek.Object
-	cb      sobek.Value
+	obj     *js.Object
+	cb      js.Value
 	records []*mutRec
 	nodes   []*dom.Node // where it's registered (disconnect)
 	// transient are the nodes given registrations of it when taken out
@@ -58,7 +58,7 @@ type mutRec struct {
 	old            string
 	hasOld         bool
 	op             int // the script call that made it (merging)
-	js             *sobek.Object
+	js             *js.Object
 }
 
 func regsOf(n *dom.Node) []*mutReg {
@@ -71,50 +71,50 @@ func (e *scriptEnv) setupMutations() {
 	vm := e.vm
 	// A microtask, by the Promise machinery as it is now (pages replace
 	// Promise.prototype.then: zone.js).
-	if f, err := vm.RunString(`(function (then, p) { return function (f) { then.call(p.resolve(), f); }; })(Promise.prototype.then, Promise)`); err == nil {
-		e.microtask, _ = sobek.AssertFunction(f)
+	if f, err := vm.RunScript("", `(function (then, p) { return function (f) { then.call(p.resolve(), f); }; })(Promise.prototype.then, Promise)`); err == nil {
+		e.microtask, _ = assertFunction(f)
 	}
 	e.d.dom.Observe = e.mutation
 
 	p := vm.NewObject()
-	f := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
-		cb := c.Argument(0)
-		if _, ok := sobek.AssertFunction(cb); !ok {
-			panic(vm.NewTypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'MutationCallback'."))
+	f := ctorFunc(vm, func(c js.Call) *js.Object {
+		cb := c.Arg(0)
+		if _, ok := assertFunction(cb); !ok {
+			panic(vm.TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'MutationCallback'."))
 		}
 		e.mutIDs++
-		o := &mutObs{id: e.mutIDs, obj: c.This, cb: cb}
-		c.This.DefineDataPropertySymbol(mobsSym, vm.ToValue(o), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+		o := &mutObs{id: e.mutIDs, obj: c.This.Object(), cb: cb}
+		c.This.Object().SetSlot(mobsSym, o)
 		return nil
-	}).(*sobek.Object)
+	}).Object()
 	e.ifaceObject("MutationObserver", f, p)
-	vm.GlobalObject().DefineDataProperty("WebKitMutationObserver", f, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_FALSE) // the legacy alias
-	self := func(c sobek.FunctionCall) *mutObs {
-		if t, ok := c.This.(*sobek.Object); ok {
-			if v := t.GetSymbol(mobsSym); v != nil {
-				if o, ok := v.Export().(*mutObs); ok {
+	vm.Global().Define("WebKitMutationObserver", f.Value(), js.Writable|js.Configurable) // the legacy alias
+	self := func(c js.Call) *mutObs {
+		if t := c.This.Object(); t != nil {
+			if v := t.Slot(mobsSym); v != nil {
+				if o, ok := v.(*mutObs); ok {
 					return o
 				}
 			}
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
-	def := func(name string, fn func(c sobek.FunctionCall) sobek.Value) {
-		v := vm.ToValue(fn).(*sobek.Object)
-		v.DefineDataProperty("name", vm.ToValue(name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
-		p.DefineDataProperty(name, v, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	def := func(name string, fn func(c js.Call) js.Value) {
+		v := vm.ToValue(fn).Object()
+		v.Define("name", vm.ToValue(name), js.Configurable)
+		p.Define(name, v.Value(), js.Default)
 	}
-	def("observe", func(c sobek.FunctionCall) sobek.Value {
+	def("observe", func(c js.Call) js.Value {
 		o := self(c)
-		n := e.nodeOf(c.Argument(0))
+		n := e.nodeOf(c.Arg(0))
 		if n == nil {
-			panic(vm.NewTypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'."))
+			panic(vm.TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'."))
 		}
-		opts := e.mutOptions(c.Argument(1))
+		opts := e.mutOptions(c.Arg(1))
 		e.observe(o, n, opts)
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	def("disconnect", func(c sobek.FunctionCall) sobek.Value {
+	def("disconnect", func(c js.Call) js.Value {
 		o := self(c)
 		for _, n := range o.nodes {
 			e.unregister(n, o)
@@ -123,54 +123,54 @@ func (e *scriptEnv) setupMutations() {
 			e.unregister(n, o)
 		}
 		o.nodes, o.transient, o.records = nil, nil, nil
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	def("takeRecords", func(c sobek.FunctionCall) sobek.Value {
+	def("takeRecords", func(c js.Call) js.Value {
 		o := self(c)
 		rs := o.records
 		o.records = nil
-		return e.recordList(rs)
+		return e.recordList(rs).Value()
 	})
 
 	rp := e.ctor("MutationRecord", nil)
-	field := func(name string, get func(r *mutRec) sobek.Value) {
-		g := vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			if t, ok := c.This.(*sobek.Object); ok {
-				if v := t.GetSymbol(mrecSym); v != nil {
-					if r, ok := v.Export().(*mutRec); ok {
+	field := func(name string, get func(r *mutRec) js.Value) {
+		g := vm.ToValue(func(c js.Call) js.Value {
+			if t := c.This.Object(); t != nil {
+				if v := t.Slot(mrecSym); v != nil {
+					if r, ok := v.(*mutRec); ok {
 						return get(r)
 					}
 				}
 			}
-			panic(vm.NewTypeError("Illegal invocation"))
-		}).(*sobek.Object)
-		g.DefineDataProperty("name", vm.ToValue("get "+name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
-		rp.DefineAccessorProperty(name, g, nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+			panic(vm.TypeError("Illegal invocation"))
+		}).Object()
+		g.Define("name", vm.ToValue("get "+name), js.Configurable)
+		rp.DefineAccessor(name, g, nil, js.Enumerable|js.Configurable)
 	}
-	node := func(n *dom.Node) sobek.Value {
+	node := func(n *dom.Node) js.Value {
 		if n == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		return e.wrap(n)
 	}
-	field("type", func(r *mutRec) sobek.Value {
+	field("type", func(r *mutRec) js.Value {
 		return vm.ToValue([...]string{dom.MutChildren: "childList", dom.MutAttr: "attributes", dom.MutData: "characterData"}[r.kind])
 	})
-	field("target", func(r *mutRec) sobek.Value { return node(r.target) })
-	field("addedNodes", func(r *mutRec) sobek.Value { return e.recList(r, 0) })
-	field("removedNodes", func(r *mutRec) sobek.Value { return e.recList(r, 1) })
-	field("previousSibling", func(r *mutRec) sobek.Value { return node(r.prev) })
-	field("nextSibling", func(r *mutRec) sobek.Value { return node(r.next) })
-	field("attributeName", func(r *mutRec) sobek.Value {
+	field("target", func(r *mutRec) js.Value { return node(r.target) })
+	field("addedNodes", func(r *mutRec) js.Value { return e.recList(r, 0) })
+	field("removedNodes", func(r *mutRec) js.Value { return e.recList(r, 1) })
+	field("previousSibling", func(r *mutRec) js.Value { return node(r.prev) })
+	field("nextSibling", func(r *mutRec) js.Value { return node(r.next) })
+	field("attributeName", func(r *mutRec) js.Value {
 		if r.kind != dom.MutAttr {
-			return sobek.Null()
+			return js.Null
 		}
 		return vm.ToValue(r.name)
 	})
-	field("attributeNamespace", func(r *mutRec) sobek.Value { return sobek.Null() })
-	field("oldValue", func(r *mutRec) sobek.Value {
+	field("attributeNamespace", func(r *mutRec) js.Value { return js.Null })
+	field("oldValue", func(r *mutRec) js.Value {
 		if !r.hasOld {
-			return sobek.Null()
+			return js.Null
 		}
 		return vm.ToValue(r.old)
 	})
@@ -178,51 +178,51 @@ func (e *scriptEnv) setupMutations() {
 
 // recList is a record's addedNodes (0) or removedNodes (1): the same
 // NodeList each time it's read.
-func (e *scriptEnv) recList(r *mutRec, i int) sobek.Value {
-	if v := r.js.GetSymbol(recListSym[i]); v != nil {
-		return v
+func (e *scriptEnv) recList(r *mutRec, i int) js.Value {
+	if l, ok := r.js.Slot(recListSym[i]).(*js.Object); ok {
+		return l.Value()
 	}
 	ns := r.added
 	if i == 1 {
 		ns = r.removed
 	}
 	l := e.list(ns)
-	r.js.DefineDataPropertySymbol(recListSym[i], l, sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-	return l
+	r.js.SetSlot(recListSym[i], l)
+	return l.Value()
 }
 
-var recListSym = [2]*sobek.Symbol{sobek.NewPrivateSymbol("addedNodes"), sobek.NewPrivateSymbol("removedNodes")}
+var recListSym = [2]*js.SlotKey{js.NewSlotKey("addedNodes"), js.NewSlotKey("removedNodes")}
 
 // recordList is records as a JS array of MutationRecords.
-func (e *scriptEnv) recordList(rs []*mutRec) *sobek.Object {
+func (e *scriptEnv) recordList(rs []*mutRec) *js.Object {
 	out := make([]any, len(rs))
 	for i, r := range rs {
 		if r.js == nil {
-			r.js = e.vm.CreateObject(e.protos["MutationRecord"])
-			r.js.DefineDataPropertySymbol(mrecSym, e.vm.ToValue(r), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			r.js = e.vm.NewObjectWithProto(e.protos["MutationRecord"])
+			r.js.SetSlot(mrecSym, r)
 		}
 		out[i] = r.js
 	}
-	return e.vm.NewArray(out...)
+	return e.vm.ToValue(out).Object()
 }
 
 // mutOptions are observe's options, checked as the spec does.
-func (e *scriptEnv) mutOptions(v sobek.Value) mutOpts {
+func (e *scriptEnv) mutOptions(v js.Value) mutOpts {
 	vm := e.vm
 	var o mutOpts
 	fail := func(msg string) {
-		panic(vm.NewTypeError("Failed to execute 'observe' on 'MutationObserver': " + msg))
+		panic(vm.TypeError("Failed to execute 'observe' on 'MutationObserver': " + msg))
 	}
-	obj, _ := v.(*sobek.Object)
+	obj := v.Object()
 	get := func(k string) (bool, bool) { // value, present
 		if obj == nil {
 			return false, false
 		}
 		x := obj.Get(k)
-		if x == nil || sobek.IsUndefined(x) {
+		if x.IsUndefined() {
 			return false, false
 		}
-		return x.ToBoolean(), true
+		return x.Truthy(), true
 	}
 	var hasAttrs, hasData bool
 	o.childList, _ = get("childList")
@@ -234,9 +234,10 @@ func (e *scriptEnv) mutOptions(v sobek.Value) mutOpts {
 	o.dataOld, hasDataOld = get("characterDataOldValue")
 	hasFilter := false
 	if obj != nil {
-		if x := obj.Get("attributeFilter"); x != nil && !sobek.IsUndefined(x) {
+		if x := obj.Get("attributeFilter"); !x.IsUndefined() {
 			hasFilter = true
-			xo, ok := x.(*sobek.Object)
+			xo := x.Object()
+			ok := xo != nil
 			if !ok {
 				fail("The provided value cannot be converted to a sequence.")
 			}
@@ -411,9 +412,9 @@ func (e *scriptEnv) pend(o *mutObs) {
 		return
 	}
 	e.mutQueued = true
-	deliver := e.vm.ToValue(func(sobek.FunctionCall) sobek.Value { e.notifyMutations(); return sobek.Undefined() })
+	deliver := e.vm.ToValue(func(js.Call) js.Value { e.notifyMutations(); return js.Undefined })
 	if e.microtask != nil {
-		e.microtask(sobek.Undefined(), deliver)
+		e.microtask(js.Undefined, deliver)
 	}
 	if e.depth == 0 {
 		e.post(e.notifyMutations)
@@ -444,7 +445,7 @@ func (e *scriptEnv) notifyMutations() {
 		}
 		o.transient = nil
 		if len(rs) > 0 {
-			e.call(o.cb, o.obj, e.recordList(rs), o.obj)
+			e.call(o.cb, o.obj.Value(), e.recordList(rs).Value(), o.obj.Value())
 		}
 	}
 }

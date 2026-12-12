@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -19,7 +19,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 )
 
@@ -144,8 +144,8 @@ func (e *scriptEnv) setupInput() {
 	if e.textSels == nil {
 		e.textSels = map[*dom.Node]*textSel{}
 	}
-	value := func(n *dom.Node) string { return e.wrap(n).(*sobek.Object).Get("value").String() }
-	setValue := func(n *dom.Node, s string) { e.wrap(n).(*sobek.Object).Set("value", s) }
+	value := func(n *dom.Node) string { return e.wrap(n).Object().Get("value").String() }
+	setValue := func(n *dom.Node, s string) { e.wrap(n).Object().Set("value", js.Str(s)) }
 	sel := func(n *dom.Node) *textSel {
 		v := value(n)
 		l := u16len(v)
@@ -185,7 +185,7 @@ func (e *scriptEnv) setupInput() {
 			e.z.form.selReq = &zp.SelectionChanged{ID: f.id, Anchor: a, Caret: c}
 		}
 	}
-	for _, p := range []*sobek.Object{in, ta} {
+	for _, p := range []*js.Object{in, ta} {
 		for _, k := range []string{"selectionStart", "selectionEnd", "selectionDirection"} {
 			k := k
 			e.acc(p, k, func(n *dom.Node) any {
@@ -200,7 +200,7 @@ func (e *scriptEnv) setupInput() {
 					return s.end
 				}
 				return s.dir
-			}, func(n *dom.Node, v sobek.Value) {
+			}, func(n *dom.Node, v js.Value) {
 				if !selectable(n) {
 					notSel(n, "set the '"+k+"' property")
 				}
@@ -216,39 +216,39 @@ func (e *scriptEnv) setupInput() {
 				}
 			})
 		}
-		e.method(p, "setSelectionRange", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.method(p, "setSelectionRange", func(n *dom.Node, c js.Call) any {
 			if !selectable(n) {
 				notSel(n, "execute 'setSelectionRange'")
 			}
 			dir := "none"
-			if !sobek.IsUndefined(c.Argument(2)) {
-				dir = c.Argument(2).String()
+			if !c.Arg(2).IsUndefined() {
+				dir = c.Arg(2).String()
 			}
-			setSel(n, int(c.Argument(0).ToInteger()), int(c.Argument(1).ToInteger()), dir)
-			return sobek.Undefined()
+			setSel(n, int(c.Arg(0).ToInteger()), int(c.Arg(1).ToInteger()), dir)
+			return js.Undefined
 		})
-		e.method(p, "select", func(n *dom.Node, _ sobek.FunctionCall) any {
+		e.method(p, "select", func(n *dom.Node, _ js.Call) any {
 			if selectable(n) {
 				setSel(n, 0, u16len(value(n)), "none")
 			}
-			return sobek.Undefined()
+			return js.Undefined
 		})
-		e.method(p, "setRangeText", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.method(p, "setRangeText", func(n *dom.Node, c js.Call) any {
 			if !selectable(n) {
 				notSel(n, "execute 'setRangeText'")
 			}
-			repl := utf16.Encode([]rune(c.Argument(0).String()))
+			repl := utf16.Encode([]rune(c.Arg(0).String()))
 			v := utf16.Encode([]rune(value(n)))
 			s := sel(n)
 			start, end, mode := s.start, s.end, "preserve"
-			if len(c.Arguments) >= 3 {
-				start, end = int(c.Argument(1).ToInteger()), int(c.Argument(2).ToInteger())
+			if len(c.Args) >= 3 {
+				start, end = int(c.Arg(1).ToInteger()), int(c.Arg(2).ToInteger())
 				if start > end {
 					panic(e.domErr("IndexSizeError", "Failed to execute 'setRangeText' on 'HTMLInputElement': The provided start value ("+
 						strconv.Itoa(start)+") is larger than the provided end value ("+strconv.Itoa(end)+")."))
 				}
-				if !sobek.IsUndefined(c.Argument(3)) {
-					mode = c.Argument(3).String()
+				if !c.Arg(3).IsUndefined() {
+					mode = c.Arg(3).String()
 				}
 			}
 			start, end = min(max(start, 0), len(v)), min(max(end, 0), len(v))
@@ -277,7 +277,7 @@ func (e *scriptEnv) setupInput() {
 				ss, se = fix(ss), fix(se)
 			}
 			setSel(n, ss, se, s.dir)
-			return sobek.Undefined()
+			return js.Undefined
 		})
 		e.acc(p, "labels", func(n *dom.Node) any {
 			if n.Is(atom.Input) && inputType(n) == "hidden" {
@@ -299,13 +299,13 @@ func (e *scriptEnv) setupInput() {
 	for _, k := range [][2]string{{"autocomplete", "autocomplete"}, {"dirName", "dirname"}} {
 		k := k
 		e.acc(ta, k[0], func(n *dom.Node) any { v, _ := attrValue(n, k[1]); return v },
-			func(n *dom.Node, v sobek.Value) { n.SetAttr(k[1], v.String()) })
+			func(n *dom.Node, v js.Value) { n.SetAttr(k[1], v.String()) })
 	}
 	e.acc(ta, "textLength", func(n *dom.Node) any { return u16len(value(n)) }, nil)
 
 	reflect := func(prop, attr string) {
 		e.acc(in, prop, func(n *dom.Node) any { v, _ := attrValue(n, attr); return v },
-			func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
+			func(n *dom.Node, v js.Value) { n.SetAttr(attr, v.String()) })
 	}
 	for _, a := range []string{"min", "max", "step", "accept"} {
 		reflect(a, a)
@@ -316,8 +316,8 @@ func (e *scriptEnv) setupInput() {
 	}
 	for _, k := range []string{"webkitdirectory", "incremental"} {
 		k := k
-		e.acc(in, k, func(n *dom.Node) any { return n.HasAttr(k) }, func(n *dom.Node, v sobek.Value) {
-			if v.ToBoolean() {
+		e.acc(in, k, func(n *dom.Node) any { return n.HasAttr(k) }, func(n *dom.Node, v js.Value) {
+			if v.Truthy() {
 				n.SetAttr(k, "")
 			} else {
 				n.RemoveAttr(k)
@@ -326,8 +326,8 @@ func (e *scriptEnv) setupInput() {
 	}
 	// indeterminate is a state of the element's own, not an attribute.
 	indet := map[*dom.Node]bool{}
-	e.acc(in, "indeterminate", func(n *dom.Node) any { return indet[n] }, func(n *dom.Node, v sobek.Value) {
-		if v.ToBoolean() {
+	e.acc(in, "indeterminate", func(n *dom.Node) any { return indet[n] }, func(n *dom.Node, v js.Value) {
+		if v.Truthy() {
 			indet[n] = true
 		} else {
 			delete(indet, n)
@@ -349,12 +349,12 @@ func (e *scriptEnv) setupInput() {
 	e.acc(in, "valueAsNumber", func(n *dom.Node) any {
 		x, _ := valueNumber(inputType(n), value(n))
 		return x
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		t := inputType(n)
 		if _, ok := numericTypes[t]; !ok {
 			panic(e.domErr("InvalidStateError", "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values."))
 		}
-		f := v.ToFloat()
+		f := v.ToNumber()
 		if math.IsNaN(f) || math.IsInf(f, 0) {
 			setValue(n, "")
 			return
@@ -374,28 +374,29 @@ func (e *scriptEnv) setupInput() {
 			y, m := int(x)/12+1970, int(x)%12
 			x = float64(time.Date(y, time.Month(m+1), 1, 0, 0, 0, 0, time.UTC).UnixMilli())
 		}
-		d, err := vm.New(vm.Get("Date"), vm.ToValue(x))
+		d, err := vm.Construct(vm.Global().Get("Date"), vm.ToValue(x))
 		if err != nil {
 			return nil
 		}
 		return d
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		t := inputType(n)
 		if t != "date" && t != "month" && t != "week" && t != "time" {
 			panic(e.domErr("InvalidStateError", "Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values."))
 		}
-		if sobek.IsNull(v) {
+		if v.IsNull() {
 			setValue(n, "")
 			return
 		}
-		o, ok := v.(*sobek.Object)
+		o := v.Object()
+		ok := o != nil
 		if !ok {
-			panic(vm.NewTypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date."))
+			panic(vm.TypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date."))
 		}
 		ms := math.NaN()
-		if f, ok := sobek.AssertFunction(o.Get("getTime")); ok {
-			if r, err := f(o); err == nil {
-				ms = r.ToFloat()
+		if f, ok := assertFunction(o.Get("getTime")); ok {
+			if r, err := f(o.Value()); err == nil {
+				ms = r.ToNumber()
 			}
 		}
 		if math.IsNaN(ms) {
@@ -404,16 +405,16 @@ func (e *scriptEnv) setupInput() {
 		}
 		setValue(n, dateValue(t, ms))
 	})
-	step := func(dir float64) func(n *dom.Node, c sobek.FunctionCall) any {
-		return func(n *dom.Node, c sobek.FunctionCall) any {
+	step := func(dir float64) func(n *dom.Node, c js.Call) any {
+		return func(n *dom.Node, c js.Call) any {
 			t := inputType(n)
 			unit, ok := numericTypes[t]
 			if !ok {
 				panic(e.domErr("InvalidStateError", "Failed to execute 'stepUp' on 'HTMLInputElement': This form element is not steppable."))
 			}
 			by := 1.0
-			if !sobek.IsUndefined(c.Argument(0)) {
-				by = float64(c.Argument(0).ToInteger())
+			if !c.Arg(0).IsUndefined() {
+				by = float64(c.Arg(0).ToInteger())
 			}
 			s := unit
 			if a := strings.TrimSpace(n.Attr("step")); a != "" {
@@ -436,7 +437,7 @@ func (e *scriptEnv) setupInput() {
 				x = min(x, hi)
 			}
 			setValue(n, numberValue(t, x))
-			return sobek.Undefined()
+			return js.Undefined
 		}
 	}
 	e.method(in, "stepUp", step(1))

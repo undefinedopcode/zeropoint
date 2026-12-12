@@ -27,11 +27,12 @@ go run ./cmd/zeropoint-demo
 ```
 
 To try web pages on zeropoint's own engine, `zpbrowse` is a small browser
-(address bar, back and forward, devtools on F12). With `-tags jsnew`, pages'
-scripts run on the new JavaScript engine instead of sobek:
+(address bar, back and forward, devtools on F12). Pages' scripts run on
+zeropoint's JavaScript engine (`web/internal/js`); `-tags sobek` builds them
+on sobek, the engine before it, while it's still kept:
 
 ```sh
-go run -tags jsnew ./cmd/zpbrowse https://example.com
+go run ./cmd/zpbrowse https://example.com
 ```
 
 For terminal panes (the `ghostty` package, on libghostty-vt), build with

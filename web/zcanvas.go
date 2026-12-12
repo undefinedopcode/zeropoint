@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -26,8 +26,8 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
@@ -37,7 +37,7 @@ type canvasEl struct {
 	n   *dom.Node
 	bmp *canvas2d.Bitmap
 	ctx *canvas2d.Context
-	obj *sobek.Object // its context's object (nil: none yet)
+	obj *js.Object    // its context's object (nil: none yet)
 	img *zp.ImageData // what paint shows
 	// tainted: a cross-origin image was drawn on it; its pixels can't be
 	// read.
@@ -49,12 +49,12 @@ type canvasEl struct {
 }
 
 var (
-	ctxSym   = sobek.NewPrivateSymbol("context2d")
-	gradSym  = sobek.NewPrivateSymbol("gradient")
-	patSym   = sobek.NewPrivateSymbol("pattern")
-	path2Sym = sobek.NewPrivateSymbol("path2d")
-	imgDSym  = sobek.NewPrivateSymbol("imagedata")
-	tmSym    = sobek.NewPrivateSymbol("textmetrics")
+	ctxSym   = js.NewSlotKey("context2d")
+	gradSym  = js.NewSlotKey("gradient")
+	patSym   = js.NewSlotKey("pattern")
+	path2Sym = js.NewSlotKey("path2d")
+	imgDSym  = js.NewSlotKey("imagedata")
+	tmSym    = js.NewSlotKey("textmetrics")
 )
 
 // canvas is n's state, made if it has none and make says so.
@@ -154,12 +154,12 @@ func (e *scriptEnv) setupCanvas() {
 	if cp == nil {
 		return
 	}
-	fname := func(f sobek.Value, name string) sobek.Value {
-		f.(*sobek.Object).DefineDataProperty("name", vm.ToValue(name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
+	fname := func(f js.Value, name string) js.Value {
+		f.Object().Define("name", vm.ToValue(name), js.Configurable)
 		return f
 	}
 	argErr := func(iface, what string, need, got int) {
-		panic(vm.NewTypeError("Failed to execute '" + what + "' on '" + iface + "': " + strconv.Itoa(need) +
+		panic(vm.TypeError("Failed to execute '" + what + "' on '" + iface + "': " + strconv.Itoa(need) +
 			" argument" + map[bool]string{true: "s"}[need > 1] + " required, but only " + strconv.Itoa(got) + " present."))
 	}
 
@@ -172,19 +172,19 @@ func (e *scriptEnv) setupCanvas() {
 				return w
 			}
 			return h
-		}, func(n *dom.Node, v sobek.Value) {
+		}, func(n *dom.Node, v js.Value) {
 			n.SetAttr(k, strconv.FormatUint(uint64(uint32(v.ToInteger())), 10))
 		})
 	}
-	e.method(cp, "getContext", func(n *dom.Node, c sobek.FunctionCall) any {
-		if len(c.Arguments) < 1 {
+	e.method(cp, "getContext", func(n *dom.Node, c js.Call) any {
+		if len(c.Args) < 1 {
 			argErr("HTMLCanvasElement", "getContext", 1, 0)
 		}
-		switch c.Argument(0).String() {
+		switch c.Arg(0).String() {
 		case "webgl", "experimental-webgl":
-			return e.webglContext(e.canvas(n, true), 1, c.Argument(1))
+			return e.webglContext(e.canvas(n, true), 1, c.Arg(1))
 		case "webgl2":
-			return e.webglContext(e.canvas(n, true), 2, c.Argument(1))
+			return e.webglContext(e.canvas(n, true), 2, c.Arg(1))
 		case "2d":
 		default:
 			return nil // no bitmaprenderer or WebGPU: as without them
@@ -194,33 +194,33 @@ func (e *scriptEnv) setupCanvas() {
 			return nil
 		}
 		if ce.obj == nil {
-			if o, ok := c.Argument(1).(*sobek.Object); ok {
-				if v := o.Get("alpha"); v != nil && !sobek.IsUndefined(v) {
-					ce.opaque = !v.ToBoolean()
+			if o := c.Arg(1).Object(); o != nil {
+				if v := o.Get("alpha"); !v.IsUndefined() {
+					ce.opaque = !v.Truthy()
 				}
-				if v := o.Get("willReadFrequently"); v != nil {
-					ce.willRead = v.ToBoolean()
+				if v := o.Get("willReadFrequently"); !v.IsUndefined() {
+					ce.willRead = v.Truthy()
 				}
 			}
 			ce.ctx = canvas2d.New(ce.bmp)
 			ce.fresh()
-			ce.obj = vm.CreateObject(e.protos["CanvasRenderingContext2D"])
-			ce.obj.DefineDataPropertySymbol(ctxSym, vm.ToValue(ce), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			ce.obj = vm.NewObjectWithProto(e.protos["CanvasRenderingContext2D"])
+			ce.obj.SetSlot(ctxSym, ce)
 			e.canvasDrawn(ce)
 		}
 		return ce.obj
 	})
-	e.method(cp, "toDataURL", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(cp, "toDataURL", func(n *dom.Node, c js.Call) any {
 		ce := e.canvas(n, true)
 		if ce.tainted {
 			panic(e.domErr("SecurityError", "Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported."))
 		}
 		ts, q := "", math.NaN()
-		if a := c.Argument(0); !sobek.IsUndefined(a) {
+		if a := c.Arg(0); !a.IsUndefined() {
 			ts = a.String()
 		}
-		if a := c.Argument(1); !sobek.IsUndefined(a) {
-			q = a.ToFloat()
+		if a := c.Arg(1); !a.IsUndefined() {
+			q = a.ToNumber()
 		}
 		ce.gl.frame()
 		typ, data := encodeBitmap(ce.bmp, ts, q)
@@ -229,10 +229,10 @@ func (e *scriptEnv) setupCanvas() {
 		}
 		return "data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(data)
 	})
-	e.method(cp, "toBlob", func(n *dom.Node, c sobek.FunctionCall) any {
-		cb, ok := sobek.AssertFunction(c.Argument(0))
+	e.method(cp, "toBlob", func(n *dom.Node, c js.Call) any {
+		cb, ok := assertFunction(c.Arg(0))
 		if !ok {
-			panic(vm.NewTypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'BlobCallback'."))
+			panic(vm.TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'BlobCallback'."))
 		}
 		ce := e.canvas(n, true)
 		if ce.tainted {
@@ -241,29 +241,29 @@ func (e *scriptEnv) setupCanvas() {
 		// A copy now; encoded off the UI thread; the callback a task.
 		ce.gl.frame()
 		snap := &canvas2d.Bitmap{W: ce.bmp.W, H: ce.bmp.H, Pix: append([]byte(nil), ce.bmp.Pix...)}
-		t, q := c.Argument(1), c.Argument(2)
+		t, q := c.Arg(1), c.Arg(2)
 		ts, qs := "", math.NaN()
-		if !sobek.IsUndefined(t) {
+		if !t.IsUndefined() {
 			ts = t.String()
 		}
-		if !sobek.IsUndefined(q) {
-			qs = q.ToFloat()
+		if !q.IsUndefined() {
+			qs = q.ToNumber()
 		}
 		e.encoding.Add(1)
 		go func() {
 			typ, data := encodeBitmap(snap, ts, qs)
 			defer e.encoding.Add(-1)
 			e.post(func() {
-				blob := sobek.Value(sobek.Null())
+				blob := js.Value(js.Null)
 				if data != nil {
 					if b, err := e.blobOf(data, typ); err == nil {
 						blob = b
 					}
 				}
-				cb(sobek.Undefined(), blob)
+				cb(js.Undefined, blob)
 			})
 		}()
-		return sobek.Undefined()
+		return js.Undefined
 	})
 
 	e.setupContext2D(fname, argErr)
@@ -271,15 +271,16 @@ func (e *scriptEnv) setupCanvas() {
 }
 
 // blobOf is a Blob of data.
-func (e *scriptEnv) blobOf(data []byte, typ string) (sobek.Value, error) {
+func (e *scriptEnv) blobOf(data []byte, typ string) (js.Value, error) {
 	vm := e.vm
-	arr, err := vm.New(vm.Get("Uint8Array"), vm.ToValue(vm.NewArrayBuffer(data)))
+	arr, err := vm.Construct(vm.Global().Get("Uint8Array"), vm.ToValue(vm.NewArrayBuffer(data)))
 	if err != nil {
-		return nil, err
+		return js.Undefined, err
 	}
 	opts := vm.NewObject()
-	opts.Set("type", typ)
-	return vm.New(vm.Get("Blob"), vm.NewArray(arr), opts)
+	opts.Set("type", js.Str(typ))
+	b, err := vm.Construct(vm.Global().Get("Blob"), vm.NewArray(arr.Value()).Value(), opts.Value())
+	return b.Value(), err
 }
 
 // encodeBitmap encodes b as an image of the type asked for: PNG, or
@@ -319,7 +320,7 @@ func encodeBitmap(b *canvas2d.Bitmap, typ string, quality float64) (string, []by
 // imageSource is an image a context draws from (drawImage,
 // createPattern): its pixels, and whether it's from another origin.
 // ok false: draw nothing; err: throw it.
-func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image, foreign, ok bool) {
+func (e *scriptEnv) imageSource(v js.Value, what string) (img canvas2d.Image, foreign, ok bool) {
 	n := e.nodeOf(v)
 	if b := bitmapOf(v); n == nil && b != nil {
 		if b.closed {
@@ -328,12 +329,12 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 		return b.img, b.foreign, true
 	}
 	if n == nil {
-		if o, isObj := v.(*sobek.Object); isObj {
+		if o := v.Object(); o != nil {
 			if id := imageDataOf(o); id != nil {
-				panic(e.vm.NewTypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
+				panic(e.vm.TypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
 			}
 		}
-		panic(e.vm.NewTypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
+		panic(e.vm.TypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
 	}
 	switch {
 	case n.Is(atom.Canvas):
@@ -384,7 +385,7 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 	if n.Is(atom.Video) {
 		return img, false, false
 	}
-	panic(e.vm.NewTypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
+	panic(e.vm.TypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
 }
 
 // foreign says whether an image at u would taint a canvas: from another
@@ -481,12 +482,12 @@ func (e *scriptEnv) corsImage(u string, cred bool, then func(bool)) {
 
 type imageData struct {
 	w, h int
-	data *sobek.Object // a Uint8ClampedArray
+	data *js.Object // a Uint8ClampedArray
 }
 
-func imageDataOf(o *sobek.Object) *imageData {
-	if v := o.GetSymbol(imgDSym); v != nil {
-		if d, ok := v.Export().(*imageData); ok {
+func imageDataOf(o *js.Object) *imageData {
+	if v := o.Slot(imgDSym); v != nil {
+		if d, ok := v.(*imageData); ok {
 			return d
 		}
 	}
@@ -495,24 +496,24 @@ func imageDataOf(o *sobek.Object) *imageData {
 
 // newImageData is an ImageData of w×h straight pixels (zeroed if pix is
 // nil).
-func (e *scriptEnv) newImageData(w, h int, pix []byte) *sobek.Object {
+func (e *scriptEnv) newImageData(w, h int, pix []byte) *js.Object {
 	vm := e.vm
 	if pix == nil {
 		pix = make([]byte, 4*w*h)
 	}
-	arr, err := vm.New(vm.Get("Uint8ClampedArray"), vm.ToValue(vm.NewArrayBuffer(pix)))
+	arr, err := vm.Construct(vm.Global().Get("Uint8ClampedArray"), vm.ToValue(vm.NewArrayBuffer(pix)))
 	if err != nil {
 		panic(err)
 	}
-	o := vm.CreateObject(e.protos["ImageData"])
-	o.DefineDataPropertySymbol(imgDSym, vm.ToValue(&imageData{w, h, arr}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	o := vm.NewObjectWithProto(e.protos["ImageData"])
+	o.SetSlot(imgDSym, &imageData{w, h, arr})
 	return o
 }
 
 // bytes is an ImageData's pixels (the array's own memory).
 func (e *scriptEnv) imageBytes(d *imageData) []byte {
 	var b []byte
-	if err := e.vm.ExportTo(d.data, &b); err != nil {
+	if err := e.vm.ExportTo(d.data.Value(), &b); err != nil {
 		return nil
 	}
 	return b
@@ -551,11 +552,11 @@ func colorText(c style.Color) string {
 func premul(c style.Color) canvas2d.Color { return canvas2d.Straight(c.R, c.G, c.B, c.A) }
 
 // matrixOf is a DOMMatrix2DInit's transform (a..f, or m11..m42).
-func matrixOf(o *sobek.Object) icon.Affine {
+func matrixOf(o *js.Object) icon.Affine {
 	get := func(a, b string, def float64) float64 {
 		for _, k := range []string{a, b} {
-			if v := o.Get(k); v != nil && !sobek.IsUndefined(v) {
-				return v.ToFloat()
+			if v := o.Get(k); !v.IsUndefined() {
+				return v.ToNumber()
 			}
 		}
 		return def

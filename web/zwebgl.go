@@ -1,4 +1,4 @@
-//go:build linux && !jsnew
+//go:build linux && !sobek
 
 package web
 
@@ -21,13 +21,13 @@ import (
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/angle"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 var (
-	webglSym = sobek.NewPrivateSymbol("webgl")
-	glObjSym = sobek.NewPrivateSymbol("globject")
-	glLocSym = sobek.NewPrivateSymbol("gluniform")
+	webglSym = js.NewSlotKey("webgl")
+	glObjSym = js.NewSlotKey("globject")
+	glLocSym = js.NewSlotKey("gluniform")
 )
 
 // glKind is what a WebGL object is.
@@ -59,7 +59,7 @@ type glObj struct {
 	kind    glKind
 	name    uint32
 	sync    unsafe.Pointer
-	o       *sobek.Object
+	o       *js.Object
 	deleted bool
 	links   int    // a program's links: uniform locations from before are stale
 	src     string // a shader's source, as given
@@ -85,7 +85,7 @@ type webglCtx struct {
 	gl    *angle.Context
 	v     int    // 1 or 2
 	iface string // WebGLRenderingContext or WebGL2RenderingContext
-	o     *sobek.Object
+	o     *js.Object
 	attrs webglAttrs
 	// errs are WebGL's own errors (not GL's), given by getError first.
 	errs []uint32
@@ -96,7 +96,7 @@ type webglCtx struct {
 	colorspace    uint32
 	program       *glObj // useProgram's
 	names         [nKinds]map[uint32]*glObj
-	exts          map[string]*sobek.Object
+	exts          map[string]*js.Object
 	supp          []*webglExt // the extensions it can have (nil: not asked yet)
 	lost          bool
 }
@@ -115,21 +115,21 @@ const (
 
 // webglContext is canvas ce's context of WebGL version v, made the first
 // time; nil if it has another context, or WebGL can't be had.
-func (e *scriptEnv) webglContext(ce *canvasEl, v int, opts sobek.Value) sobek.Value {
+func (e *scriptEnv) webglContext(ce *canvasEl, v int, opts js.Value) js.Value {
 	if ce.gl != nil {
 		if ce.gl.v == v {
-			return ce.gl.o
+			return ce.gl.o.Value()
 		}
-		return sobek.Null()
+		return js.Null
 	}
 	if ce.obj != nil || !angle.Available() {
-		return sobek.Null()
+		return js.Null
 	}
 	a := webglAttrs{alpha: true, depth: true, antialias: true, premultipliedAlpha: true, powerPreference: "default"}
-	if o, ok := opts.(*sobek.Object); ok {
+	if o := opts.Object(); o != nil {
 		b := func(k string, p *bool) {
-			if x := o.Get(k); x != nil && !sobek.IsUndefined(x) {
-				*p = x.ToBoolean()
+			if x := o.Get(k); !x.IsUndefined() {
+				*p = x.Truthy()
 			}
 		}
 		b("alpha", &a.alpha)
@@ -141,7 +141,7 @@ func (e *scriptEnv) webglContext(ce *canvasEl, v int, opts sobek.Value) sobek.Va
 		b("desynchronized", &a.desynchronized)
 		b("failIfMajorPerformanceCaveat", &a.failIfMajorPerformanceCaveat)
 		b("xrCompatible", &a.xrCompatible)
-		if x := o.Get("powerPreference"); x != nil && !sobek.IsUndefined(x) {
+		if x := o.Get("powerPreference"); !x.IsUndefined() {
 			if s := x.String(); s == "low-power" || s == "high-performance" {
 				a.powerPreference = s
 			}
@@ -150,9 +150,9 @@ func (e *scriptEnv) webglContext(ce *canvasEl, v int, opts sobek.Value) sobek.Va
 	w, h := ce.bmp.W, ce.bmp.H
 	gl, err := angle.New(angle.Options{Version: v, Alpha: a.alpha, Depth: a.depth, Stencil: a.stencil, Antialias: a.antialias}, w, h)
 	if err != nil {
-		return sobek.Null()
+		return js.Null
 	}
-	g := &webglCtx{e: e, ce: ce, gl: gl, v: v, attrs: a, colorspace: glBrowserDefault, exts: map[string]*sobek.Object{}}
+	g := &webglCtx{e: e, ce: ce, gl: gl, v: v, attrs: a, colorspace: glBrowserDefault, exts: map[string]*js.Object{}}
 	g.iface = "WebGLRenderingContext"
 	if v == 2 {
 		g.iface = "WebGL2RenderingContext"
@@ -160,12 +160,12 @@ func (e *scriptEnv) webglContext(ce *canvasEl, v int, opts sobek.Value) sobek.Va
 	for k := range g.names {
 		g.names[k] = map[uint32]*glObj{}
 	}
-	g.o = e.vm.CreateObject(e.protos[g.iface])
-	g.o.DefineDataPropertySymbol(webglSym, e.vm.ToValue(g), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	g.o = e.vm.NewObjectWithProto(e.protos[g.iface])
+	g.o.SetSlot(webglSym, g)
 	ce.gl = g
 	ce.opaque = !a.alpha
 	g.changed()
-	return g.o
+	return g.o.Value()
 }
 
 // changed: what's drawn may differ; a frame should show it.
@@ -215,13 +215,13 @@ func (g *webglCtx) do(f func()) { g.gl.Do(f) }
 func (g *webglCtx) sync(f func()) { g.gl.Sync(f) }
 
 // object wraps a new GL name of kind k.
-func (g *webglCtx) object(k glKind, name uint32) *sobek.Object {
+func (g *webglCtx) object(k glKind, name uint32) *js.Object {
 	if name == 0 {
 		return nil
 	}
 	ob := &glObj{g: g, kind: k, name: name}
-	ob.o = g.e.vm.CreateObject(g.e.protos[glKindIface[k]])
-	ob.o.DefineDataPropertySymbol(glObjSym, g.e.vm.ToValue(ob), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	ob.o = g.e.vm.NewObjectWithProto(g.e.protos[glKindIface[k]])
+	ob.o.SetSlot(glObjSym, ob)
 	if k != kSync {
 		g.names[k][name] = ob
 	}
@@ -229,17 +229,17 @@ func (g *webglCtx) object(k glKind, name uint32) *sobek.Object {
 }
 
 // byName is the object of kind k named n (nil: none, or 0).
-func (g *webglCtx) byName(k glKind, n uint32) sobek.Value {
+func (g *webglCtx) byName(k glKind, n uint32) js.Value {
 	if ob := g.names[k][n]; ob != nil && !ob.deleted {
-		return ob.o
+		return ob.o.Value()
 	}
-	return sobek.Null()
+	return js.Null
 }
 
-func glObjOf(v sobek.Value) *glObj {
-	if o, ok := v.(*sobek.Object); ok {
-		if x := o.GetSymbol(glObjSym); x != nil {
-			if ob, ok := x.Export().(*glObj); ok {
+func glObjOf(v js.Value) *glObj {
+	if o := v.Object(); o != nil {
+		if x := o.Slot(glObjSym); x != nil {
+			if ob, ok := x.(*glObj); ok {
 				return ob
 			}
 		}
@@ -252,21 +252,21 @@ func glObjOf(v sobek.Value) *glObj {
 // glArgs are a call's arguments, converted as WebIDL does.
 type glArgs struct {
 	g    *webglCtx
-	c    sobek.FunctionCall
+	c    js.Call
 	name string
 }
 
-func (a *glArgs) n() int { return len(a.c.Arguments) }
+func (a *glArgs) n() int { return len(a.c.Args) }
 
 // has says whether argument i was given (and isn't undefined).
 func (a *glArgs) has(i int) bool {
-	return i < len(a.c.Arguments) && !sobek.IsUndefined(a.c.Arguments[i])
+	return i < len(a.c.Args) && !(a.c.Args[i]).IsUndefined()
 }
 
-func (a *glArgs) arg(i int) sobek.Value { return a.c.Argument(i) }
+func (a *glArgs) arg(i int) js.Value { return a.c.Arg(i) }
 
-func toInt64(v sobek.Value) int64 {
-	f := v.ToFloat()
+func toInt64(v js.Value) int64 {
+	f := v.ToNumber()
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0
 	}
@@ -277,9 +277,9 @@ func (a *glArgs) enum(i int) uint32 { return uint32(toInt64(a.arg(i))) }
 func (a *glArgs) int(i int) int32   { return int32(toInt64(a.arg(i))) }
 func (a *glArgs) i64(i int) int64   { return toInt64(a.arg(i)) }
 func (a *glArgs) float(i int) float32 {
-	return float32(a.arg(i).ToFloat())
+	return float32(a.arg(i).ToNumber())
 }
-func (a *glArgs) bool(i int) bool { return a.arg(i).ToBoolean() }
+func (a *glArgs) bool(i int) bool { return a.arg(i).Truthy() }
 
 // intOr is argument i, or d if it wasn't given.
 func (a *glArgs) intOr(i int, d int64) int64 {
@@ -290,7 +290,7 @@ func (a *glArgs) intOr(i int, d int64) int64 {
 }
 
 func (a *glArgs) typeErr(i int, what string) {
-	panic(a.g.e.vm.NewTypeError("Failed to execute '" + a.name + "' on '" + a.g.iface + "': parameter " +
+	panic(a.g.e.vm.TypeError("Failed to execute '" + a.name + "' on '" + a.g.iface + "': parameter " +
 		strconv.Itoa(i+1) + " is not of type '" + what + "'."))
 }
 
@@ -298,7 +298,7 @@ func (a *glArgs) typeErr(i int, what string) {
 // otherwise.
 func (a *glArgs) obj(i int, k glKind, nullable bool) *glObj {
 	v := a.arg(i)
-	if sobek.IsNull(v) || sobek.IsUndefined(v) {
+	if v.IsNull() || v.IsUndefined() {
 		if !nullable {
 			a.typeErr(i, glKindIface[k])
 		}
@@ -343,14 +343,15 @@ func (a *glArgs) objName(i int, k glKind, err uint32) (uint32, bool) {
 // WebGL's error) if it's not of the program in use.
 func (a *glArgs) loc(i int) (int32, bool) {
 	v := a.arg(i)
-	if sobek.IsNull(v) || sobek.IsUndefined(v) {
+	if v.IsNull() || v.IsUndefined() {
 		return -1, false // null: nothing set, no error
 	}
-	o, isObj := v.(*sobek.Object)
+	o := v.Object()
+	isObj := o != nil
 	var l *glLoc
 	if isObj {
-		if x := o.GetSymbol(glLocSym); x != nil {
-			l, _ = x.Export().(*glLoc)
+		if x := o.Slot(glLocSym); x != nil {
+			l, _ = x.(*glLoc)
 		}
 	}
 	if l == nil {
@@ -365,13 +366,13 @@ func (a *glArgs) loc(i int) (int32, bool) {
 
 // view is argument i's bytes, an ArrayBufferView (a TypeError if it's
 // something else; nil for null when nullable).
-func (a *glArgs) view(i int, nullable bool) ([]byte, sobek.ViewKind) {
+func (a *glArgs) view(i int, nullable bool) ([]byte, viewKind) {
 	v := a.arg(i)
-	if nullable && (sobek.IsNull(v) || sobek.IsUndefined(v)) {
-		return nil, sobek.NotView
+	if nullable && (v.IsNull() || v.IsUndefined()) {
+		return nil, notView
 	}
-	b, k := sobek.ViewBytes(v)
-	if k == sobek.NotView {
+	b, k := viewBytes(v)
+	if k == notView {
 		a.typeErr(i, "ArrayBufferView")
 	}
 	return b, k
@@ -379,24 +380,20 @@ func (a *glArgs) view(i int, nullable bool) ([]byte, sobek.ViewKind) {
 
 // bufferSource is argument i's bytes: an ArrayBuffer or a view.
 func (a *glArgs) bufferSource(i int) ([]byte, bool) {
-	v := a.arg(i)
-	if b, k := sobek.ViewBytes(v); k != sobek.NotView {
-		return b, true
-	}
-	if ab, ok := v.Export().(sobek.ArrayBuffer); ok {
-		return ab.Bytes(), true
+	if o := a.arg(i).Object(); o != nil {
+		return o.BufferSource()
 	}
 	return nil, false
 }
 
 // viewElem is a view kind's element size (1 for a DataView).
-func viewElem(k sobek.ViewKind) int {
+func viewElem(k viewKind) int {
 	switch k {
-	case sobek.ViewInt16, sobek.ViewUint16, sobek.ViewFloat16:
+	case viewInt16, viewUint16, viewFloat16:
 		return 2
-	case sobek.ViewInt32, sobek.ViewUint32, sobek.ViewFloat32:
+	case viewInt32, viewUint32, viewFloat32:
 		return 4
-	case sobek.ViewFloat64, sobek.ViewBigInt64, sobek.ViewBigUint64:
+	case viewFloat64, viewBigInt64, viewBigUint64:
 		return 8
 	}
 	return 1
@@ -405,22 +402,23 @@ func viewElem(k sobek.ViewKind) int {
 // list is argument i as a sequence of numbers: a typed array of kind k
 // (its bytes, as is) or any iterable (each converted by conv into 4
 // bytes). nil, false with a TypeError for anything else.
-func (a *glArgs) list(i int, k sobek.ViewKind, what string, conv func(sobek.Value) uint32) []byte {
+func (a *glArgs) list(i int, k viewKind, what string, conv func(js.Value) uint32) []byte {
 	v := a.arg(i)
-	if b, vk := sobek.ViewBytes(v); vk == k {
+	if b, vk := viewBytes(v); vk == k {
 		return append([]byte(nil), b...)
 	}
-	o, ok := v.(*sobek.Object)
+	o := v.Object()
+	ok := o != nil
 	if !ok {
 		a.typeErr(i, what)
 	}
-	if o.ClassName() != "Array" { // another iterable: as a sequence<> takes it
-		from, _ := sobek.AssertFunction(a.g.e.vm.Get("Array").(*sobek.Object).Get("from"))
-		r, err := from(sobek.Undefined(), o)
+	if !o.IsArray() { // another iterable: as a sequence<> takes it
+		from, _ := assertFunction(a.g.e.vm.Global().Get("Array").Object().Get("from"))
+		r, err := from(js.Undefined, o.Value())
 		if err != nil {
 			a.typeErr(i, what)
 		}
-		o = r.(*sobek.Object)
+		o = r.Object()
 	}
 	n := int(toInt64(o.Get("length")))
 	out := make([]byte, 4*n)
@@ -432,18 +430,18 @@ func (a *glArgs) list(i int, k sobek.ViewKind, what string, conv func(sobek.Valu
 }
 
 func (a *glArgs) floats(i int) []byte {
-	return a.list(i, sobek.ViewFloat32, "(Float32Array or sequence<unrestricted float>)",
-		func(v sobek.Value) uint32 { return math.Float32bits(float32(v.ToFloat())) })
+	return a.list(i, viewFloat32, "(Float32Array or sequence<unrestricted float>)",
+		func(v js.Value) uint32 { return math.Float32bits(float32(v.ToNumber())) })
 }
 
 func (a *glArgs) ints(i int) []byte {
-	return a.list(i, sobek.ViewInt32, "(Int32Array or sequence<long>)",
-		func(v sobek.Value) uint32 { return uint32(int32(toInt64(v))) })
+	return a.list(i, viewInt32, "(Int32Array or sequence<long>)",
+		func(v js.Value) uint32 { return uint32(int32(toInt64(v))) })
 }
 
 func (a *glArgs) uints(i int) []byte {
-	return a.list(i, sobek.ViewUint32, "(Uint32Array or sequence<unsigned long>)",
-		func(v sobek.Value) uint32 { return uint32(toInt64(v)) })
+	return a.list(i, viewUint32, "(Uint32Array or sequence<unsigned long>)",
+		func(v js.Value) uint32 { return uint32(toInt64(v)) })
 }
 
 // subList narrows a list of 4-byte elements by WebGL 2's srcOffset and
@@ -473,31 +471,31 @@ func ptr(b []byte) unsafe.Pointer {
 // ------------------------------------------------------------------ setup
 
 // glImpl is a method's implementation: it gives undefined for nil.
-type glImpl func(a *glArgs) sobek.Value
+type glImpl func(a *glArgs) js.Value
 
 func (e *scriptEnv) setupWebGL() {
 	vm := e.vm
-	this := func(c sobek.FunctionCall) *webglCtx {
-		if o, ok := c.This.(*sobek.Object); ok {
-			if v := o.GetSymbol(webglSym); v != nil {
-				if g, ok := v.Export().(*webglCtx); ok {
+	this := func(c js.Call) *webglCtx {
+		if o := c.This.Object(); o != nil {
+			if v := o.Slot(webglSym); v != nil {
+				if g, ok := v.(*webglCtx); ok {
 					return g
 				}
 			}
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
-	illegal := func(name string) *sobek.Object {
-		f := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
-			panic(vm.NewTypeError("Failed to construct '" + name + "': Illegal constructor"))
-		}).(*sobek.Object)
-		f.DefineDataProperty("name", vm.ToValue(name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
+	illegal := func(name string) *js.Object {
+		f := ctorFunc(vm, func(c js.Call) *js.Object {
+			panic(vm.TypeError("Failed to construct '" + name + "': Illegal constructor"))
+		}).Object()
+		f.Define("name", vm.ToValue(name), js.Configurable)
 		return f
 	}
-	iface := func(name string, parent *sobek.Object) *sobek.Object {
+	iface := func(name string, parent *js.Object) *js.Object {
 		p := vm.NewObject()
 		if parent != nil {
-			p = vm.CreateObject(parent)
+			p = vm.NewObjectWithProto(parent)
 		}
 		e.protos[name] = p
 		e.ifaceObject(name, illegal(name), p)
@@ -519,16 +517,16 @@ func (e *scriptEnv) setupWebGL() {
 		}
 		for _, k := range keys {
 			k := k
-			p.DefineAccessorProperty(k, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-				if o, ok := c.This.(*sobek.Object); ok {
-					if v := o.GetSymbol(glObjSym); v != nil {
-						if m, ok := v.Export().(map[string]any); ok {
+			p.DefineAccessor(k, vm.ToValue(func(c js.Call) js.Value {
+				if o := c.This.Object(); o != nil {
+					if v := o.Slot(glObjSym); v != nil {
+						if m, ok := v.(map[string]any); ok {
 							return vm.ToValue(m[k])
 						}
 					}
 				}
-				panic(vm.NewTypeError("Illegal invocation"))
-			}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+				panic(vm.TypeError("Illegal invocation"))
+			}).Object(), nil, js.Enumerable|js.Configurable)
 		}
 	}
 
@@ -546,8 +544,8 @@ func (e *scriptEnv) setupWebGL() {
 		e.ifaceObject(ctx.name, f, p)
 		for _, mx := range ctx.mixins {
 			for _, c := range webglConsts[mx] {
-				p.DefineDataProperty(c.name, vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-				f.DefineDataProperty(c.name, vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+				p.Define(c.name, vm.ToValue(c.v), js.Enumerable)
+				f.Define(c.name, vm.ToValue(c.v), js.Enumerable)
 			}
 			for _, m := range webglMethods[mx] {
 				impl := impls[m.name]
@@ -555,41 +553,40 @@ func (e *scriptEnv) setupWebGL() {
 					continue // (TestWebGLMethodsAllThere says which)
 				}
 				name, length := m.name, m.length
-				fn := vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+				fn := vm.ToValue(func(c js.Call) js.Value {
 					g := this(c)
 					a := &glArgs{g: g, c: c, name: name}
-					if len(c.Arguments) < length {
-						panic(vm.NewTypeError("Failed to execute '" + name + "' on '" + g.iface + "': " + strconv.Itoa(length) +
-							" argument" + map[bool]string{true: "s"}[length > 1] + " required, but only " + strconv.Itoa(len(c.Arguments)) + " present."))
+					if len(c.Args) < length {
+						panic(vm.TypeError("Failed to execute '" + name + "' on '" + g.iface + "': " + strconv.Itoa(length) +
+							" argument" + map[bool]string{true: "s"}[length > 1] + " required, but only " + strconv.Itoa(len(c.Args)) + " present."))
 					}
 					if g.lost && name != "isContextLost" && name != "getError" && name != "getContextAttributes" && name != "getExtension" && name != "getSupportedExtensions" {
 						return lostValue(name)
 					}
-					if r := impl(a); r != nil {
+					if r := impl(a); !r.IsUndefined() {
 						return r
 					}
-					return sobek.Undefined()
-				}).(*sobek.Object)
-				fn.DefineDataProperty("name", vm.ToValue(name), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
-				fn.DefineDataProperty("length", vm.ToValue(length), sobek.FLAG_FALSE, sobek.FLAG_TRUE, sobek.FLAG_FALSE)
-				p.DefineDataProperty(name, fn, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+					return js.Undefined
+				}).Object()
+				fn.Define("name", vm.ToValue(name), js.Configurable)
+				fn.Define("length", vm.ToValue(length), js.Configurable)
+				p.Define(name, fn.Value(), js.Default)
 			}
 		}
-		get := func(k string, f func(g *webglCtx) sobek.Value) {
-			p.DefineAccessorProperty(k, vm.ToValue(func(c sobek.FunctionCall) sobek.Value { return f(this(c)) }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		get := func(k string, f func(g *webglCtx) js.Value) {
+			p.DefineAccessor(k, vm.ToValue(func(c js.Call) js.Value { return f(this(c)) }).Object(), nil, js.Enumerable|js.Configurable)
 		}
-		get("canvas", func(g *webglCtx) sobek.Value { return e.wrap(g.ce.n) })
-		get("drawingBufferWidth", func(g *webglCtx) sobek.Value { w, _ := g.gl.Size(); return vm.ToValue(w) })
-		get("drawingBufferHeight", func(g *webglCtx) sobek.Value { _, h := g.gl.Size(); return vm.ToValue(h) })
-		get("drawingBufferFormat", func(g *webglCtx) sobek.Value { return vm.ToValue(angle.RGBA8) })
+		get("canvas", func(g *webglCtx) js.Value { return e.wrap(g.ce.n) })
+		get("drawingBufferWidth", func(g *webglCtx) js.Value { w, _ := g.gl.Size(); return vm.ToValue(w) })
+		get("drawingBufferHeight", func(g *webglCtx) js.Value { _, h := g.gl.Size(); return vm.ToValue(h) })
+		get("drawingBufferFormat", func(g *webglCtx) js.Value { return vm.ToValue(angle.RGBA8) })
 		for _, k := range []string{"drawingBufferColorSpace", "unpackColorSpace"} {
-			p.DefineAccessorProperty(k, vm.ToValue(func(c sobek.FunctionCall) sobek.Value { this(c); return vm.ToValue("srgb") }),
-				vm.ToValue(func(c sobek.FunctionCall) sobek.Value { this(c); return sobek.Undefined() }), sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+			p.DefineAccessor(k, vm.ToValue(func(c js.Call) js.Value { this(c); return vm.ToValue("srgb") }).Object(), vm.ToValue(func(c js.Call) js.Value { this(c); return js.Undefined }).Object(), js.Enumerable|js.Configurable)
 		}
 	}
 	// WebGLContextEvent: webglcontextlost, restored and creationerror.
-	if _, ok := vm.Get("Event").(*sobek.Object); ok {
-		vm.RunString(`(function () {
+	if vm.Global().Get("Event").Object() != nil {
+		vm.RunScript("", `(function () {
 			class WebGLContextEvent extends Event {
 				#sm;
 				constructor(type, init) { super(type, init); this.#sm = init && init.statusMessage !== undefined ? String(init.statusMessage) : ""; }
@@ -602,12 +599,12 @@ func (e *scriptEnv) setupWebGL() {
 
 // lostValue is what a method gives on a lost context: null for those
 // giving objects or values, false for is*, nothing else.
-func lostValue(name string) sobek.Value {
+func lostValue(name string) js.Value {
 	switch {
 	case strings.HasPrefix(name, "is"):
-		return sobek.FalseValue()
+		return js.False
 	case strings.HasPrefix(name, "get"), strings.HasPrefix(name, "create"), name == "checkFramebufferStatus":
-		return sobek.Null()
+		return js.Null
 	}
-	return sobek.Undefined()
+	return js.Undefined
 }

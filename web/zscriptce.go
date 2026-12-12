@@ -1,11 +1,11 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
 import (
 	"strings"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -27,18 +27,18 @@ import (
 
 type ceDef struct {
 	name, extends string
-	ctor, proto   *sobek.Object
-	connected     sobek.Value
-	disconnected  sobek.Value
-	adopted       sobek.Value
-	attrChanged   sobek.Value
+	ctor, proto   *js.Object
+	connected     js.Value
+	disconnected  js.Value
+	adopted       js.Value
+	attrChanged   js.Value
 	observed      map[string]bool
 }
 
 type ceRegistry struct {
 	defs    map[string]*ceDef
-	byCtor  map[*sobek.Object]*ceDef
-	waiting map[string][]func(any) error // whenDefined's resolvers
+	byCtor  map[*js.Object]*ceDef
+	waiting map[string][]func(js.Value) // whenDefined's resolvers
 	// building is the elements being upgraded, innermost last; super()
 	// takes the last one (once).
 	building []*ceBuild
@@ -69,49 +69,49 @@ func (e *scriptEnv) defOf(n *dom.Node) *ceDef {
 
 func (e *scriptEnv) setupCustomElements() {
 	vm := e.vm
-	r := &ceRegistry{defs: map[string]*ceDef{}, byCtor: map[*sobek.Object]*ceDef{}, waiting: map[string][]func(any) error{}}
+	r := &ceRegistry{defs: map[string]*ceDef{}, byCtor: map[*js.Object]*ceDef{}, waiting: map[string][]func(js.Value){}}
 	e.ce = r
 	reg := e.ctor("CustomElementRegistry", nil)
-	reg.Set("define", func(c sobek.FunctionCall) sobek.Value {
-		e.define(c.Argument(0).String(), c.Argument(1), c.Argument(2))
-		return sobek.Undefined()
+	reg.SetOperation("define", 0, func(c js.Call) js.Value {
+		e.define(c.Arg(0).String(), c.Arg(1), c.Arg(2))
+		return js.Undefined
 	})
-	reg.Set("get", func(c sobek.FunctionCall) sobek.Value {
-		if d := r.defs[c.Argument(0).String()]; d != nil {
-			return d.ctor
+	reg.SetOperation("get", 0, func(c js.Call) js.Value {
+		if d := r.defs[c.Arg(0).String()]; d != nil {
+			return d.ctor.Value()
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	reg.Set("getName", func(c sobek.FunctionCall) sobek.Value {
-		if o, ok := c.Argument(0).(*sobek.Object); ok {
+	reg.SetOperation("getName", 0, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil {
 			if d := r.byCtor[o]; d != nil {
 				return vm.ToValue(d.name)
 			}
 		}
-		return sobek.Null()
+		return js.Null
 	})
-	reg.Set("whenDefined", func(c sobek.FunctionCall) sobek.Value {
-		name := c.Argument(0).String()
+	reg.SetOperation("whenDefined", 0, func(c js.Call) js.Value {
+		name := c.Arg(0).String()
 		p, resolve, reject := vm.NewPromise()
 		switch {
 		case !dom.CustomName(name):
-			reject(e.domErr("SyntaxError", "'"+name+"' is not a valid custom element name"))
+			reject(e.domErr("SyntaxError", "'"+name+"' is not a valid custom element name").Value())
 		case r.defs[name] != nil:
-			resolve(r.defs[name].ctor)
+			resolve(r.defs[name].ctor.Value())
 		default:
 			r.waiting[name] = append(r.waiting[name], resolve)
 		}
 		return vm.ToValue(p)
 	})
-	reg.Set("upgrade", func(c sobek.FunctionCall) sobek.Value {
-		if n := e.nodeOf(c.Argument(0)); n != nil {
+	reg.SetOperation("upgrade", 0, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
 			e.upgradeAll(n, false)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	ce := vm.CreateObject(reg)
-	e.window.Set("customElements", ce)
-	vm.GlobalObject().Set("customElements", ce)
+	ce := vm.NewObjectWithProto(reg)
+	e.window.Set("customElements", ce.Value())
+	vm.Global().Set("customElements", ce.Value())
 
 	d := e.d.dom
 	d.Inserted = func(n *dom.Node) {
@@ -129,7 +129,7 @@ func (e *scriptEnv) setupCustomElements() {
 		if len(r.defs) > 0 && e.connected(from) {
 			e.walkShadow(n, func(x *dom.Node) bool {
 				if x.State&dom.Custom != 0 {
-					if def := e.defOf(x); def != nil && def.disconnected != nil {
+					if def := e.defOf(x); def != nil && !def.disconnected.IsUndefined() {
 						e.call(def.disconnected, e.wrap(x))
 					}
 				}
@@ -154,36 +154,36 @@ func (e *scriptEnv) setupCustomElements() {
 			return
 		}
 		def := e.defOf(n)
-		if def == nil || def.attrChanged == nil || !def.observed[name] {
+		if def == nil || def.attrChanged.IsUndefined() || !def.observed[name] {
 			return
 		}
-		oldV, newV := sobek.Null(), sobek.Null()
+		oldV, newV := js.Null, js.Null
 		if had {
 			oldV = vm.ToValue(old)
 		}
 		if n.HasAttr(name) {
 			newV = vm.ToValue(n.Attr(name))
 		}
-		e.call(def.attrChanged, e.wrap(n), vm.ToValue(name), oldV, newV, sobek.Null())
+		e.call(def.attrChanged, e.wrap(n), vm.ToValue(name), oldV, newV, js.Null)
 	}
 }
 
 // domErr is a DOMException-like error to throw or reject with.
-func (e *scriptEnv) domErr(name, msg string) *sobek.Object {
-	if c, ok := e.vm.Get("DOMException").(*sobek.Object); ok {
-		if o, err := e.vm.New(c, e.vm.ToValue(msg), e.vm.ToValue(name)); err == nil {
+func (e *scriptEnv) domErr(name, msg string) *js.Object {
+	if c := e.vm.Global().Get("DOMException").Object(); c != nil {
+		if o, err := e.vm.Construct(c.Value(), e.vm.ToValue(msg), e.vm.ToValue(name)); err == nil {
 			return o
 		}
 	}
-	return e.vm.NewGoError(&domError{name, msg})
+	return e.vm.NewError("Error", name+": "+msg)
 }
 
 // define is customElements.define.
-func (e *scriptEnv) define(name string, ctorV, opts sobek.Value) {
+func (e *scriptEnv) define(name string, ctorV, opts js.Value) {
 	vm, r := e.vm, e.ce
-	ctor, ok := ctorV.(*sobek.Object)
-	if _, isFn := sobek.AssertConstructor(ctorV); !ok || !isFn {
-		panic(vm.NewTypeError("customElements.define: the constructor isn't a constructor"))
+	ctor := ctorV.Object()
+	if ctor == nil || !ctor.IsConstructor() {
+		panic(vm.TypeError("customElements.define: the constructor isn't a constructor"))
 	}
 	if !dom.CustomName(name) {
 		panic(e.domErr("SyntaxError", "'"+name+"' is not a valid custom element name"))
@@ -195,26 +195,26 @@ func (e *scriptEnv) define(name string, ctorV, opts sobek.Value) {
 		panic(e.domErr("NotSupportedError", "this constructor has already been used with this registry"))
 	}
 	def := &ceDef{name: name, ctor: ctor, observed: map[string]bool{}}
-	if o, ok := opts.(*sobek.Object); ok {
-		if x := o.Get("extends"); x != nil && !sobek.IsUndefined(x) {
+	if o := opts.Object(); o != nil {
+		if x := o.Get("extends"); !x.IsUndefined() {
 			def.extends = strings.ToLower(x.String())
 			if dom.CustomName(def.extends) {
 				panic(e.domErr("NotSupportedError", "a custom element can't extend another"))
 			}
 		}
 	}
-	proto, ok := ctor.Get("prototype").(*sobek.Object)
-	if !ok {
-		panic(vm.NewTypeError("customElements.define: the prototype isn't an object"))
+	proto := ctor.Get("prototype").Object()
+	if proto == nil {
+		panic(vm.TypeError("customElements.define: the prototype isn't an object"))
 	}
 	def.proto = proto
-	cb := func(k string) sobek.Value {
+	cb := func(k string) js.Value {
 		v := proto.Get(k)
-		if v == nil || sobek.IsUndefined(v) {
-			return nil
+		if v.IsUndefined() {
+			return js.Undefined
 		}
-		if _, ok := sobek.AssertFunction(v); !ok {
-			panic(vm.NewTypeError("customElements.define: " + k + " isn't a function"))
+		if _, ok := assertFunction(v); !ok {
+			panic(vm.TypeError("customElements.define: " + k + " isn't a function"))
 		}
 		return v
 	}
@@ -222,10 +222,10 @@ func (e *scriptEnv) define(name string, ctorV, opts sobek.Value) {
 	def.disconnected = cb("disconnectedCallback")
 	def.adopted = cb("adoptedCallback")
 	def.attrChanged = cb("attributeChangedCallback")
-	if def.attrChanged != nil {
-		if oa := ctor.Get("observedAttributes"); oa != nil && !sobek.IsUndefined(oa) {
-			from, _ := sobek.AssertFunction(vm.Get("Array").(*sobek.Object).Get("from"))
-			arr, err := from(sobek.Undefined(), oa)
+	if !def.attrChanged.IsUndefined() {
+		if oa := ctor.Get("observedAttributes"); !oa.IsUndefined() {
+			from, _ := assertFunction(vm.Global().Get("Array").Object().Get("from"))
+			arr, err := from(js.Undefined, oa)
 			if err != nil {
 				panic(err)
 			}
@@ -256,7 +256,7 @@ func (e *scriptEnv) define(name string, ctorV, opts sobek.Value) {
 		e.upgrade(x, def)
 	}
 	for _, res := range r.waiting[name] {
-		res(ctor)
+		res(ctor.Value())
 	}
 	delete(r.waiting, name)
 }
@@ -267,13 +267,13 @@ func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
 	if n.State&dom.Custom != 0 {
 		return
 	}
-	o := e.wrap(n).(*sobek.Object)
-	o.SetPrototype(def.proto)
+	o := e.wrap(n).Object()
+	o.SetProto(def.proto)
 	r := e.ce
 	r.building = append(r.building, &ceBuild{n: n, def: def})
 	ok := true
 	e.guard("<"+def.name+">'s constructor", func() error {
-		_, err := e.vm.New(def.ctor)
+		_, err := e.vm.Construct(def.ctor.Value())
 		if err != nil {
 			ok = false
 		}
@@ -284,15 +284,15 @@ func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
 		return // failed: stays undefined
 	}
 	n.SetState(dom.Custom, true)
-	if def.attrChanged != nil {
+	if !def.attrChanged.IsUndefined() {
 		for _, a := range append([]dom.Attr(nil), n.Attrs...) {
 			if def.observed[a.Name] {
-				e.call(def.attrChanged, o, e.vm.ToValue(a.Name), sobek.Null(), e.vm.ToValue(a.Value), sobek.Null())
+				e.call(def.attrChanged, o.Value(), e.vm.ToValue(a.Name), js.Null, e.vm.ToValue(a.Value), js.Null)
 			}
 		}
 	}
-	if def.connected != nil && e.connected(n) {
-		e.call(def.connected, o)
+	if !def.connected.IsUndefined() && e.connected(n) {
+		e.call(def.connected, o.Value())
 	}
 }
 
@@ -316,7 +316,7 @@ func (e *scriptEnv) connectAll(n *dom.Node) {
 		}
 		if x.State&dom.Custom == 0 {
 			e.upgrade(x, def)
-		} else if def.connected != nil && e.connected(x) {
+		} else if !def.connected.IsUndefined() && e.connected(x) {
 			e.call(def.connected, e.wrap(x))
 		}
 	}
@@ -338,21 +338,21 @@ func (e *scriptEnv) upgradeAll(n *dom.Node, _ bool) {
 
 // construct is HTMLElement's constructor (and its kinds'): super() from a
 // definition's, giving the element being upgraded or a new one.
-func (e *scriptEnv) construct(c sobek.ConstructorCall) *sobek.Object {
+func (e *scriptEnv) construct(c js.Call) *js.Object {
 	r := e.ce
 	var def *ceDef
 	if r != nil && c.NewTarget != nil {
 		def = r.byCtor[c.NewTarget]
 	}
 	if def == nil {
-		panic(e.vm.NewTypeError("Illegal constructor"))
+		panic(e.vm.TypeError("Illegal constructor"))
 	}
 	if k := len(r.building); k > 0 && r.building[k-1].def == def && !r.building[k-1].used {
 		b := r.building[k-1]
 		b.used = true
-		o := e.wrap(b.n).(*sobek.Object)
-		if p, ok := c.NewTarget.Get("prototype").(*sobek.Object); ok {
-			o.SetPrototype(p)
+		o := e.wrap(b.n).Object()
+		if p := c.NewTarget.Get("prototype").Object(); p != nil {
+			o.SetProto(p)
 		}
 		return o
 	}
@@ -365,7 +365,7 @@ func (e *scriptEnv) construct(c sobek.ConstructorCall) *sobek.Object {
 	if def.extends != "" {
 		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: def.name})
 	}
-	o := c.This
+	o := c.This.Object()
 	e.bindNode(o, n)
 	e.wrappers[n] = o
 	n.SetState(dom.Custom, true)
@@ -384,9 +384,9 @@ func (e *scriptEnv) createElement(tag string, is string) *dom.Node {
 		if def := e.ce.defs[name]; def != nil && (def.extends == "" && name == tag || def.extends == tag) {
 			var made *dom.Node
 			e.guard("<"+def.name+">'s constructor", func() error {
-				o, err := e.vm.New(def.ctor)
+				o, err := e.vm.Construct(def.ctor.Value())
 				if err == nil {
-					made = e.nodeOf(o)
+					made = e.nodeOf(o.Value())
 				}
 				return err
 			})
@@ -416,9 +416,9 @@ var shadowHosts = map[string]bool{"article": true, "aside": true, "blockquote": 
 	"footer": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "header": true,
 	"main": true, "nav": true, "p": true, "section": true, "span": true}
 
-func (e *scriptEnv) setupShadow(el *sobek.Object) {
+func (e *scriptEnv) setupShadow(el *js.Object) {
 	vm := e.vm
-	e.method(el, "attachShadow", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(el, "attachShadow", func(n *dom.Node, c js.Call) any {
 		if n.Namespace != "" || !shadowHosts[n.Tag] && !dom.CustomName(n.Tag) {
 			panic(e.domErr("NotSupportedError", "this element doesn't support attachShadow"))
 		}
@@ -426,16 +426,16 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
 		}
 		mode, focus := "", false
-		if o, ok := c.Argument(0).(*sobek.Object); ok {
-			if m := o.Get("mode"); m != nil && !sobek.IsUndefined(m) {
+		if o := c.Arg(0).Object(); o != nil {
+			if m := o.Get("mode"); !m.IsUndefined() {
 				mode = m.String()
 			}
-			if f := o.Get("delegatesFocus"); f != nil {
-				focus = f.ToBoolean()
+			if f := o.Get("delegatesFocus"); !f.IsUndefined() {
+				focus = f.Truthy()
 			}
 		}
 		if mode != "open" && mode != "closed" {
-			panic(vm.NewTypeError("attachShadow: mode must be \"open\" or \"closed\""))
+			panic(vm.TypeError("attachShadow: mode must be \"open\" or \"closed\""))
 		}
 		return n.AttachShadow(mode, focus)
 	})
@@ -451,7 +451,7 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 		}
 		return nil
 	}, nil)
-	e.acc(el, "slot", func(n *dom.Node) any { return n.Attr("slot") }, func(n *dom.Node, v sobek.Value) {
+	e.acc(el, "slot", func(n *dom.Node) any { return n.Attr("slot") }, func(n *dom.Node, v js.Value) {
 		n.SetAttr("slot", v.String())
 	})
 	if t := e.protos["Text"]; t != nil {
@@ -463,15 +463,15 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 		}, nil)
 	}
 	// Slots.
-	flatten := func(c sobek.FunctionCall) bool {
-		if o, ok := c.Argument(0).(*sobek.Object); ok {
-			if f := o.Get("flatten"); f != nil {
-				return f.ToBoolean()
+	flatten := func(c js.Call) bool {
+		if o := c.Arg(0).Object(); o != nil {
+			if f := o.Get("flatten"); !f.IsUndefined() {
+				return f.Truthy()
 			}
 		}
 		return false
 	}
-	assigned := func(n *dom.Node, c sobek.FunctionCall) []*dom.Node {
+	assigned := func(n *dom.Node, c js.Call) []*dom.Node {
 		if !dom.IsSlot(n) {
 			return nil
 		}
@@ -480,21 +480,21 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 		}
 		return dom.Assigned(n)
 	}
-	e.method(el, "assignedNodes", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(el, "assignedNodes", func(n *dom.Node, c js.Call) any {
 		var out []any
 		for _, x := range assigned(n, c) {
 			out = append(out, e.wrap(x))
 		}
-		return vm.NewArray(out...)
+		return vm.ToValue(out)
 	})
-	e.method(el, "assignedElements", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(el, "assignedElements", func(n *dom.Node, c js.Call) any {
 		var out []any
 		for _, x := range assigned(n, c) {
 			if x.Type == dom.ElementNode {
 				out = append(out, e.wrap(x))
 			}
 		}
-		return vm.NewArray(out...)
+		return vm.ToValue(out)
 	})
 	sr := e.protos["ShadowRoot"]
 	e.acc(sr, "host", func(n *dom.Node) any { return n.Host() }, nil)
@@ -519,24 +519,24 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 		}
 		return nil
 	}, nil)
-	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v sobek.Value) {
+	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v js.Value) {
 		f := e.d.dom.ParseFragment(n.Host(), v.String())
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
 		n.InsertBefore(f, nil)
 	})
-	e.method(sr, "getElementById", func(n *dom.Node, c sobek.FunctionCall) any {
-		id := c.Argument(0).String()
+	e.method(sr, "getElementById", func(n *dom.Node, c js.Call) any {
+		id := c.Arg(0).String()
 		return n.Find(func(x *dom.Node) bool { return x.ID() == id })
 	})
-	e.method(sr, "elementFromPoint", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(sr, "elementFromPoint", func(n *dom.Node, c js.Call) any {
 		z := e.z
 		z.scriptLayout()
 		if z.page == nil {
 			return nil
 		}
-		hit, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		hit, _ := z.page.Hit(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), z.scrollY)
 		x := element(hit)
 		if x == nil {
 			return nil

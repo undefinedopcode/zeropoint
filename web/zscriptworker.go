@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 //go:embed zscript_worker.js
@@ -42,7 +42,7 @@ var workerTaskLimit = 60 * time.Second
 type worker struct {
 	id     uint64
 	owner  *scriptEnv    // whose Worker object it is (that object's thread)
-	obj    *sobek.Object // the Worker object, in owner's runtime
+	obj    *js.Object    // the Worker object, in owner's runtime
 	env    *scriptEnv    // its own runtime (its goroutine's, once begun)
 	url    *url.URL      // its script
 	module bool          // a module worker
@@ -50,7 +50,7 @@ type worker struct {
 	wake   chan struct{} // a task's been posted
 	quit   chan struct{} // closed when it's terminated or closes itself
 	stop   sync.Once     // closes quit
-	vm     atomic.Pointer[sobek.Runtime]
+	vm     atomic.Pointer[js.Runtime]
 	// killed says its owner terminated it (or is gone): what it sent
 	// and hasn't arrived is dropped. (A worker that closes itself, or
 	// ends, still has what it sent delivered.)
@@ -88,14 +88,14 @@ func (w *worker) end() {
 		e.cancel()
 		close(w.quit)
 		if vm := w.vm.Load(); vm != nil {
-			vm.Interrupt("the worker was terminated")
+			vm.Interrupt()
 		}
 	})
 }
 
 // newWorker makes a worker of e's, for its script at u, and starts it
 // (e's thread). What its goroutine needs of e's engine is read here.
-func (e *scriptEnv) newWorker(obj *sobek.Object, u *url.URL, module bool, name string) *worker {
+func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name string) *worker {
 	w := &worker{id: workerSeq.Add(1), owner: e, obj: obj, url: u, module: module, name: name,
 		wake: make(chan struct{}, 1), quit: make(chan struct{})}
 	wz := &Zero{fetch: e.z.fetch, hist: NewHistory(), images: map[string]*zeroImage{}}
@@ -146,7 +146,7 @@ func (w *worker) run() {
 		if !w.isGone() {
 			e.log("error", "can't load the worker's script "+w.url.String()+": "+err.Error())
 			e.toOwner(func(o *scriptEnv) {
-				o.call(o.workerErrFn, sobek.Undefined(), w.obj, sobek.Null())
+				o.call(o.workerErrFn, js.Undefined, w.obj.Value(), js.Null)
 			})
 		}
 		return
@@ -216,14 +216,14 @@ func (e *scriptEnv) workerFetch(u string) (string, error) {
 func (e *scriptEnv) workerScope() {
 	w := e.worker
 	info := e.vm.NewObject()
-	info.Set("name", w.name)
-	info.Set("href", w.url.String())
-	info.Set("module", w.module)
-	info.Set("lang", e.langGlobals)
-	info.Set("origin", e.z.docOrigin())
-	g := e.vm.GlobalObject()
-	g.Set("__host", e.hostObj)
-	g.Set("__worker", info)
+	info.Set("name", js.Str(w.name))
+	info.Set("href", js.Str(w.url.String()))
+	info.Set("module", js.Bool(w.module))
+	info.Set("lang", e.vm.ToValue(e.langGlobals))
+	info.Set("origin", js.Str(e.z.docOrigin()))
+	g := e.vm.Global()
+	g.Set("__host", e.hostObj.Value())
+	g.Set("__worker", info.Value())
 	e.vm.MarkBuiltin("worker")
 	e.guardFor(scriptRunLimit, "worker", func() error {
 		_, err := e.vm.RunScript("worker", scriptWorkerScope)
@@ -247,18 +247,17 @@ func (e *scriptEnv) toOwner(f func(o *scriptEnv)) {
 // script didn't catch (an ErrorEvent at self), and, if that doesn't
 // handle it, the Worker object in its owner.
 func (e *scriptEnv) workerUncaught(err error) {
-	if e.inUncaught || e.selfErrFn == nil {
+	if e.inUncaught || e.selfErrFn.IsUndefined() {
 		return
 	}
 	msg, file, line, col := err.Error(), "", 0, 0
-	var thrown sobek.Value = sobek.Undefined()
-	if ex, ok := err.(*sobek.Exception); ok {
+	var thrown js.Value = js.Undefined
+	if ex, ok := err.(*js.Exception); ok {
 		thrown = ex.Value()
 		msg = consoleString(thrown)
-		for _, f := range ex.Stack() {
-			if n := f.SrcName(); n != "" && n != "<native>" && n != "prelude" && n != "worker" {
-				p := f.Position()
-				file, line, col = n, p.Line, p.Column
+		for _, f := range ex.Frames() {
+			if n := f.File; n != "" && n != "<native>" && n != "prelude" && n != "worker" {
+				file, line, col = n, f.Line, f.Col
 				break
 			}
 		}
@@ -271,25 +270,25 @@ func (e *scriptEnv) workerUncaught(err error) {
 	}
 	msg = "Uncaught " + msg
 	e.inUncaught = true
-	handled := e.call(e.selfErrFn, sobek.Undefined(), e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).ToBoolean()
+	handled := e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
 	e.inUncaught = false
 	if handled {
 		return
 	}
 	w := e.worker
 	e.toOwner(func(o *scriptEnv) {
-		o.call(o.workerErrFn, sobek.Undefined(), w.obj, o.vm.ToValue(msg), o.vm.ToValue(file), o.vm.ToValue(line), o.vm.ToValue(col))
+		o.call(o.workerErrFn, js.Undefined, w.obj.Value(), o.vm.ToValue(msg), o.vm.ToValue(file), o.vm.ToValue(line), o.vm.ToValue(col))
 	})
 }
 
 // setupWorkers gives the prelude Worker (any runtime: workers can make
 // workers) and, in a worker, its global scope's host functions.
-func (e *scriptEnv) setupWorkers(host *sobek.Object) {
+func (e *scriptEnv) setupWorkers(host *js.Object) {
 	vm := e.vm
 	// workerNew(obj, url, type, name): a new worker's id.
-	host.Set("workerNew", func(c sobek.FunctionCall) sobek.Value {
-		obj := c.Argument(0).ToObject(vm)
-		raw := c.Argument(1).String()
+	host.SetOperation("workerNew", 0, func(c js.Call) js.Value {
+		obj := vm.ToObject(c.Arg(0))
+		raw := c.Arg(1).String()
 		u, err := url.Parse(e.resolve(raw))
 		if err != nil || u.Scheme == "" {
 			panic(e.domErr("SyntaxError", "Failed to construct 'Worker': The URL '"+raw+"' is invalid."))
@@ -315,23 +314,23 @@ func (e *scriptEnv) setupWorkers(host *sobek.Object) {
 		}
 		if running >= maxWorkers {
 			e.log("error", fmt.Sprintf("too many workers (%d): %s not started", running, u))
-			e.post(func() { e.call(e.workerErrFn, sobek.Undefined(), obj, sobek.Null()) })
+			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
 			return vm.ToValue(0)
 		}
-		w := e.newWorker(obj, u, c.Argument(2).String() == "module", c.Argument(3).String())
+		w := e.newWorker(obj, u, c.Arg(2).String() == "module", c.Arg(3).String())
 		return vm.ToValue(w.id)
 	})
 	// workerPostTo(id, data, transferObjs, transferPortIds)
-	host.Set("workerPostTo", func(c sobek.FunctionCall) sobek.Value {
-		w := e.workers[uint64(c.Argument(0).ToInteger())]
-		t := e.transferOf(c.Argument(2), c.Argument(3))
+	host.SetOperation("workerPostTo", 0, func(c js.Call) js.Value {
+		w := e.workers[uint64(c.Arg(0).ToInteger())]
+		t := e.transferOf(c.Arg(2), c.Arg(3))
 		if w == nil || w.isGone() {
 			for _, p := range t.order {
 				e.closePort(p)
 			}
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		pk, err := e.pack(w.env, c.Argument(1), t)
+		pk, err := e.pack(w.env, c.Arg(1), t)
 		if err != nil {
 			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'Worker': "+err.Error()))
 		}
@@ -342,23 +341,23 @@ func (e *scriptEnv) setupWorkers(host *sobek.Object) {
 				we.log("error", "a message couldn't be read: "+err.Error())
 				return
 			}
-			if we.selfMsgFn != nil {
-				we.call(we.selfMsgFn, sobek.Undefined(), data, ports)
+			if !we.selfMsgFn.IsUndefined() {
+				we.call(we.selfMsgFn, js.Undefined, data, ports)
 			}
 		})
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	host.Set("workerTerminate", func(c sobek.FunctionCall) sobek.Value {
-		if w := e.workers[uint64(c.Argument(0).ToInteger())]; w != nil {
+	host.SetOperation("workerTerminate", 0, func(c js.Call) js.Value {
+		if w := e.workers[uint64(c.Arg(0).ToInteger())]; w != nil {
 			w.terminate()
 			delete(e.workers, w.id)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	// workerHooks(message(worker, data, ports), error(worker, message|null, file, line, col)).
-	host.Set("workerHooks", func(c sobek.FunctionCall) sobek.Value {
-		e.workerMsgFn, e.workerErrFn = c.Argument(0), c.Argument(1)
-		return sobek.Undefined()
+	host.SetOperation("workerHooks", 0, func(c js.Call) js.Value {
+		e.workerMsgFn, e.workerErrFn = c.Arg(0), c.Arg(1)
+		return js.Undefined
 	})
 	if e.worker == nil {
 		return
@@ -366,18 +365,18 @@ func (e *scriptEnv) setupWorkers(host *sobek.Object) {
 	// In a worker: its global scope's. workerStuck(name): a window's
 	// global the scope couldn't take away (a bug: it'd tell scripts
 	// they're in a window).
-	host.Set("workerStuck", func(c sobek.FunctionCall) sobek.Value {
-		e.log("error", "a worker's scope kept the window's "+c.Argument(0).String())
-		return sobek.Undefined()
+	host.SetOperation("workerStuck", 0, func(c js.Call) js.Value {
+		e.log("error", "a worker's scope kept the window's "+c.Arg(0).String())
+		return js.Undefined
 	})
-	host.Set("selfHooks", func(c sobek.FunctionCall) sobek.Value {
-		e.selfMsgFn, e.selfErrFn = c.Argument(0), c.Argument(1)
-		return sobek.Undefined()
+	host.SetOperation("selfHooks", 0, func(c js.Call) js.Value {
+		e.selfMsgFn, e.selfErrFn = c.Arg(0), c.Arg(1)
+		return js.Undefined
 	})
 	// selfPost(data, transferObjs, transferPortIds): to the Worker object.
-	host.Set("selfPost", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("selfPost", 0, func(c js.Call) js.Value {
 		w := e.worker
-		pk, err := e.pack(w.owner, c.Argument(0), e.transferOf(c.Argument(1), c.Argument(2)))
+		pk, err := e.pack(w.owner, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2)))
 		if err != nil {
 			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': "+err.Error()))
 		}
@@ -387,12 +386,12 @@ func (e *scriptEnv) setupWorkers(host *sobek.Object) {
 				o.log("error", "a message from a worker couldn't be read: "+err.Error())
 				return
 			}
-			o.call(o.workerMsgFn, sobek.Undefined(), w.obj, data, ports)
+			o.call(o.workerMsgFn, js.Undefined, w.obj.Value(), data, ports)
 		})
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	// selfClose(): close(), its tasks dropped (the one running finishes).
-	host.Set("selfClose", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("selfClose", 0, func(c js.Call) js.Value {
 		w := e.worker
 		w.stop.Do(func() {
 			e.mu.Lock()
@@ -402,12 +401,12 @@ func (e *scriptEnv) setupWorkers(host *sobek.Object) {
 			e.cancel()
 			close(w.quit)
 		})
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	// importScript(url): fetched and run now, in the global scope; what
 	// it throws is thrown.
-	host.Set("importScript", func(c sobek.FunctionCall) sobek.Value {
-		raw := c.Argument(0).String()
+	host.SetOperation("importScript", 0, func(c js.Call) js.Value {
+		raw := c.Arg(0).String()
 		u, err := url.Parse(e.resolve(raw))
 		if err != nil || u.Scheme == "" {
 			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
@@ -419,11 +418,11 @@ func (e *scriptEnv) setupWorkers(host *sobek.Object) {
 			panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' failed to load."))
 		}
 		if _, err := vm.RunScript(u.String(), src); err != nil {
-			if ex, ok := err.(*sobek.Exception); ok {
+			if ex, ok := err.(*js.Exception); ok {
 				panic(ex)
 			}
 			panic(err)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 }

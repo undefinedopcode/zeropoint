@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -15,7 +15,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 type imageBitmap struct {
@@ -24,12 +24,12 @@ type imageBitmap struct {
 	closed  bool
 }
 
-var bitmapSym = sobek.NewSymbol("bitmap")
+var bitmapSym = js.NewSlotKey("bitmap")
 
-func bitmapOf(v sobek.Value) *imageBitmap {
-	if o, ok := v.(*sobek.Object); ok {
-		if x := o.GetSymbol(bitmapSym); x != nil {
-			if b, ok := x.Export().(*imageBitmap); ok {
+func bitmapOf(v js.Value) *imageBitmap {
+	if o := v.Object(); o != nil {
+		if x := o.Slot(bitmapSym); x != nil {
+			if b, ok := x.(*imageBitmap); ok {
 				return b
 			}
 		}
@@ -83,9 +83,9 @@ func (bc bitmapCrop) apply(src canvas2d.Image) canvas2d.Image {
 	return canvas2d.Image{W: w, H: h, Pix: out.Pix}
 }
 
-func (e *scriptEnv) newBitmap(b *imageBitmap) *sobek.Object {
-	o := e.vm.CreateObject(e.protos["ImageBitmap"])
-	o.DefineDataPropertySymbol(bitmapSym, e.vm.ToValue(b), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+func (e *scriptEnv) newBitmap(b *imageBitmap) *js.Object {
+	o := e.vm.NewObjectWithProto(e.protos["ImageBitmap"])
+	o.SetSlot(bitmapSym, b)
 	return o
 }
 
@@ -93,51 +93,51 @@ func (e *scriptEnv) setupImageBitmap() {
 	vm := e.vm
 	p := vm.NewObject()
 	e.protos["ImageBitmap"] = p
-	f := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
-		panic(vm.NewTypeError("Failed to construct 'ImageBitmap': Illegal constructor"))
-	}).(*sobek.Object)
+	f := ctorFunc(vm, func(c js.Call) *js.Object {
+		panic(vm.TypeError("Failed to construct 'ImageBitmap': Illegal constructor"))
+	}).Object()
 	e.ifaceObject("ImageBitmap", f, p)
-	get := func(c sobek.FunctionCall) *imageBitmap {
+	get := func(c js.Call) *imageBitmap {
 		if b := bitmapOf(c.This); b != nil {
 			return b
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
 	getter := func(name string, v func(b *imageBitmap) int) {
-		g := vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+		g := vm.ToValue(func(c js.Call) js.Value {
 			b := get(c)
 			if b.closed {
 				return vm.ToValue(0)
 			}
 			return vm.ToValue(v(b))
 		})
-		p.DefineAccessorProperty(name, g, nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		p.DefineAccessor(name, g.Object(), nil, js.Enumerable|js.Configurable)
 	}
 	getter("width", func(b *imageBitmap) int { return b.img.W })
 	getter("height", func(b *imageBitmap) int { return b.img.H })
-	p.DefineDataProperty("close", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+	p.Define("close", vm.ToValue(func(c js.Call) js.Value {
 		b := get(c)
 		b.closed, b.img = true, canvas2d.Image{}
-		return sobek.Undefined()
-	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		return js.Undefined
+	}), js.Default)
 
 	const what = "createImageBitmap"
-	vm.GlobalObject().DefineDataProperty(what, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+	vm.Global().Define(what, vm.ToValue(func(c js.Call) js.Value {
 		pr, resolve, reject := vm.NewPromise()
-		fail := func(err *sobek.Object) sobek.Value { reject(err); return vm.ToValue(pr) }
-		if len(c.Arguments) < 1 {
-			return fail(vm.NewTypeError("Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present."))
+		fail := func(err *js.Object) js.Value { reject(err.Value()); return vm.ToValue(pr) }
+		if len(c.Args) < 1 {
+			return fail(vm.NewError("TypeError", "Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present."))
 		}
 		var bc bitmapCrop
 		bc.smooth = true
-		opts := c.Argument(1)
-		if len(c.Arguments) >= 3 && !(len(c.Arguments) == 3 && isObj(c.Argument(2))) {
-			if len(c.Arguments) < 5 {
-				return fail(vm.NewTypeError("Failed to execute 'createImageBitmap' on 'Window': Overload resolution failed."))
+		opts := c.Arg(1)
+		if len(c.Args) >= 3 && !(len(c.Args) == 3 && isObj(c.Arg(2))) {
+			if len(c.Args) < 5 {
+				return fail(vm.NewError("TypeError", "Failed to execute 'createImageBitmap' on 'Window': Overload resolution failed."))
 			}
 			bc.cropped = true
-			bc.sx, bc.sy, bc.sw, bc.sh = c.Argument(1).ToFloat(), c.Argument(2).ToFloat(), c.Argument(3).ToFloat(), c.Argument(4).ToFloat()
-			opts = c.Argument(5)
+			bc.sx, bc.sy, bc.sw, bc.sh = c.Arg(1).ToNumber(), c.Arg(2).ToNumber(), c.Arg(3).ToNumber(), c.Arg(4).ToNumber()
+			opts = c.Arg(5)
 			if bc.sw == 0 || bc.sh == 0 || !canvas2d.Finite(bc.sw, bc.sh) {
 				which := "width"
 				if bc.sw != 0 {
@@ -152,10 +152,10 @@ func (e *scriptEnv) setupImageBitmap() {
 				bc.sy, bc.sh = bc.sy+bc.sh, -bc.sh
 			}
 		}
-		if o, ok := opts.(*sobek.Object); ok {
+		if o := opts.Object(); o != nil {
 			num := func(k string) (int, bool) {
 				v := o.Get(k)
-				if v == nil || sobek.IsUndefined(v) {
+				if v.IsUndefined() {
 					return 0, true
 				}
 				n := v.ToInteger()
@@ -167,25 +167,25 @@ func (e *scriptEnv) setupImageBitmap() {
 			if !ok1 || !ok2 {
 				return fail(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The resize width or height is 0."))
 			}
-			if v := o.Get("imageOrientation"); v != nil && v.String() == "flipY" {
+			if v := o.Get("imageOrientation"); !v.IsUndefined() && v.String() == "flipY" {
 				bc.flip = true
 			}
-			if v := o.Get("resizeQuality"); v != nil && v.String() == "pixelated" {
+			if v := o.Get("resizeQuality"); !v.IsUndefined() && v.String() == "pixelated" {
 				bc.smooth = false
 			}
 		}
-		src := c.Argument(0)
+		src := c.Arg(0)
 		done := func(img canvas2d.Image, foreign bool) {
 			if img.W == 0 || img.H == 0 {
-				reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The source image width or height is 0."))
+				reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The source image width or height is 0.").Value())
 				return
 			}
-			resolve(e.newBitmap(&imageBitmap{img: bc.apply(img), foreign: foreign}))
+			resolve(e.newBitmap(&imageBitmap{img: bc.apply(img), foreign: foreign}).Value())
 		}
 		// A Blob: decoded off the script's thread.
-		if o, ok := src.(*sobek.Object); ok {
-			if blob, _ := vm.Get("Blob").(*sobek.Object); blob != nil && vm.InstanceOf(o, blob) && e.blobBytesFn != nil {
-				data := bufferBytes(e.call(e.blobBytesFn, sobek.Undefined(), o))
+		if o := src.Object(); o != nil {
+			if blob := vm.Global().Get("Blob").Object(); blob != nil && vm.InstanceOf(o.Value(), blob) && !e.blobBytesFn.IsUndefined() {
+				data := bufferBytes(e.call(e.blobBytesFn, js.Undefined, o.Value()))
 				go func() {
 					img, _, err := image.Decode(bytes.NewReader(data))
 					var pix canvas2d.Image
@@ -195,7 +195,7 @@ func (e *scriptEnv) setupImageBitmap() {
 					}
 					e.post(func() {
 						if err != nil {
-							reject(e.domErr("InvalidStateError", "The source image could not be decoded."))
+							reject(e.domErr("InvalidStateError", "The source image could not be decoded.").Value())
 							return
 						}
 						done(pix, false)
@@ -214,13 +214,18 @@ func (e *scriptEnv) setupImageBitmap() {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					if ex, isObj := r.(*sobek.Object); isObj {
-						reject(ex)
-						ok = false
-						img.W = -1
-						return
+					var ex js.Value
+					switch x := r.(type) {
+					case *js.Exception:
+						ex = x.Value()
+					case *js.Object:
+						ex = x.Value()
+					default:
+						panic(r)
 					}
-					panic(r)
+					reject(ex)
+					ok = false
+					img.W = -1
 				}
 			}()
 			img, foreign, ok = e.imageSource(src, what)
@@ -228,16 +233,16 @@ func (e *scriptEnv) setupImageBitmap() {
 		switch {
 		case img.W < 0:
 		case !ok:
-			reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The image element contains no image data."))
+			reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The image element contains no image data.").Value())
 		default:
 			// A copy: the source may be drawn on, or change, after.
 			done(canvas2d.Image{W: img.W, H: img.H, Pix: append([]byte(nil), img.Pix...)}, foreign)
 		}
 		return vm.ToValue(pr)
-	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}), js.Default)
 }
 
-func isObj(v sobek.Value) bool { _, ok := v.(*sobek.Object); return ok }
+func isObj(v js.Value) bool { return v.Object() != nil }
 
 // premulBytes is straight RGBA premultiplied (a new slice).
 func premulBytes(b []byte) []byte {

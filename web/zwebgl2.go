@@ -1,4 +1,4 @@
-//go:build linux && !jsnew
+//go:build linux && !sobek
 
 package web
 
@@ -7,33 +7,33 @@ import (
 	"unsafe"
 
 	gl "github.com/undefinedopcode/zeropoint/web/internal/angle"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // webgl2 adds WebGL 2's methods (those not shared with WebGL 1's).
 func webgl2(m map[string]glImpl) {
-	vm := func(a *glArgs) *sobek.Runtime { return a.g.e.vm }
+	vm := func(a *glArgs) *js.Runtime { return a.g.e.vm }
 
 	// Buffers.
-	m["copyBufferSubData"] = func(a *glArgs) sobek.Value {
+	m["copyBufferSubData"] = func(a *glArgs) js.Value {
 		r, w, ro, wo, sz := a.enum(0), a.enum(1), a.i64(2), a.i64(3), a.i64(4)
 		a.g.do(func() { gl.CopyBufferSubData(r, w, int(ro), int(wo), int(sz)) })
-		return nil
+		return js.Undefined
 	}
-	m["getBufferSubData"] = func(a *glArgs) sobek.Value {
+	m["getBufferSubData"] = func(a *glArgs) js.Value {
 		t, src := a.enum(0), a.i64(1)
 		b, k := a.view(2, false)
 		if a.n() > 3 {
 			if b = a.subView(b, viewElem(k), 3); b == nil {
-				return nil
+				return js.Undefined
 			}
 		}
 		if src < 0 {
 			a.g.synth(gl.INVALID_VALUE)
-			return nil
+			return js.Undefined
 		}
 		if len(b) == 0 {
-			return nil
+			return js.Undefined
 		}
 		var failed bool
 		a.g.sync(func() {
@@ -46,28 +46,28 @@ func webgl2(m map[string]glImpl) {
 			gl.UnmapBuffer(t)
 		})
 		_ = failed // (GL made the error)
-		return nil
+		return js.Undefined
 	}
-	m["bindBufferBase"] = func(a *glArgs) sobek.Value {
+	m["bindBufferBase"] = func(a *glArgs) js.Value {
 		t, i := a.enum(0), a.enum(1)
 		n, ok := a.objName(2, kBuffer, gl.INVALID_OPERATION)
 		if ok {
 			a.g.do(func() { gl.BindBufferBase(t, i, n) })
 		}
-		return nil
+		return js.Undefined
 	}
-	m["bindBufferRange"] = func(a *glArgs) sobek.Value {
+	m["bindBufferRange"] = func(a *glArgs) js.Value {
 		t, i := a.enum(0), a.enum(1)
 		n, ok := a.objName(2, kBuffer, gl.INVALID_OPERATION)
 		off, sz := a.i64(3), a.i64(4)
 		if ok {
 			a.g.do(func() { gl.BindBufferRange(t, i, n, int(off), int(sz)) })
 		}
-		return nil
+		return js.Undefined
 	}
 
 	// Framebuffers.
-	m["blitFramebuffer"] = func(a *glArgs) sobek.Value {
+	m["blitFramebuffer"] = func(a *glArgs) js.Value {
 		var v [8]int32
 		for i := range v {
 			v[i] = a.int(i)
@@ -75,44 +75,44 @@ func webgl2(m map[string]glImpl) {
 		mk, f := a.enum(8), a.enum(9)
 		a.g.do(func() { gl.BlitFramebuffer(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], mk, f) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
-	m["framebufferTextureLayer"] = func(a *glArgs) sobek.Value {
+	m["framebufferTextureLayer"] = func(a *glArgs) js.Value {
 		t, at := a.enum(0), a.enum(1)
 		n, ok := a.objName(2, kTexture, gl.INVALID_OPERATION)
 		lv, ly := a.int(3), a.int(4)
 		if ok {
 			a.g.do(func() { gl.FramebufferTextureLayer(t, at, n, lv, ly) })
 		}
-		return nil
+		return js.Undefined
 	}
-	m["invalidateFramebuffer"] = func(a *glArgs) sobek.Value {
+	m["invalidateFramebuffer"] = func(a *glArgs) js.Value {
 		t, l := a.enum(0), a.uints(1)
 		a.g.do(func() { gl.InvalidateFramebuffer(t, int32(len(l)/4), ptr(l)) })
-		return nil
+		return js.Undefined
 	}
-	m["invalidateSubFramebuffer"] = func(a *glArgs) sobek.Value {
+	m["invalidateSubFramebuffer"] = func(a *glArgs) js.Value {
 		t, l := a.enum(0), a.uints(1)
 		x, y, w, h := a.int(2), a.int(3), a.int(4), a.int(5)
 		a.g.do(func() { gl.InvalidateSubFramebuffer(t, int32(len(l)/4), ptr(l), x, y, w, h) })
-		return nil
+		return js.Undefined
 	}
-	m["readBuffer"] = func(a *glArgs) sobek.Value { s := a.enum(0); a.g.do(func() { gl.ReadBuffer(s) }); return nil }
-	m["drawBuffers"] = func(a *glArgs) sobek.Value {
+	m["readBuffer"] = func(a *glArgs) js.Value { s := a.enum(0); a.g.do(func() { gl.ReadBuffer(s) }); return js.Undefined }
+	m["drawBuffers"] = func(a *glArgs) js.Value {
 		l := a.uints(0)
 		a.g.do(func() { gl.DrawBuffers(int32(len(l)/4), ptr(l)) })
-		return nil
+		return js.Undefined
 	}
-	m["renderbufferStorageMultisample"] = func(a *glArgs) sobek.Value {
+	m["renderbufferStorageMultisample"] = func(a *glArgs) js.Value {
 		t, s, f, w, h := a.enum(0), a.int(1), a.enum(2), a.int(3), a.int(4)
 		a.g.do(func() { gl.RenderbufferStorageMultisample(t, s, f, w, h) })
-		return nil
+		return js.Undefined
 	}
-	m["getInternalformatParameter"] = func(a *glArgs) sobek.Value {
+	m["getInternalformatParameter"] = func(a *glArgs) js.Value {
 		t, f, pn := a.enum(0), a.enum(1), a.enum(2)
 		if pn != gl.SAMPLES {
 			a.g.synth(gl.INVALID_ENUM)
-			return sobek.Null()
+			return js.Null
 		}
 		var vals []int32
 		a.g.sync(func() {
@@ -126,45 +126,45 @@ func webgl2(m map[string]glImpl) {
 		})
 		return a.g.typed("Int32Array", int32Bytes(vals))
 	}
-	m["clearBufferfv"] = func(a *glArgs) sobek.Value {
+	m["clearBufferfv"] = func(a *glArgs) js.Value {
 		b, d := a.enum(0), a.int(1)
 		v := a.subList(a.floats(2), 3)
 		if v == nil {
-			return nil
+			return js.Undefined
 		}
 		a.g.do(func() { gl.ClearBufferfv(b, d, ptr(v)) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
-	m["clearBufferiv"] = func(a *glArgs) sobek.Value {
+	m["clearBufferiv"] = func(a *glArgs) js.Value {
 		b, d := a.enum(0), a.int(1)
 		v := a.subList(a.ints(2), 3)
 		if v == nil {
-			return nil
+			return js.Undefined
 		}
 		a.g.do(func() { gl.ClearBufferiv(b, d, ptr(v)) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
-	m["clearBufferuiv"] = func(a *glArgs) sobek.Value {
+	m["clearBufferuiv"] = func(a *glArgs) js.Value {
 		b, d := a.enum(0), a.int(1)
 		v := a.subList(a.uints(2), 3)
 		if v == nil {
-			return nil
+			return js.Undefined
 		}
 		a.g.do(func() { gl.ClearBufferuiv(b, d, ptr(v)) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
-	m["clearBufferfi"] = func(a *glArgs) sobek.Value {
+	m["clearBufferfi"] = func(a *glArgs) js.Value {
 		b, d, dp, s := a.enum(0), a.int(1), a.float(2), a.int(3)
 		a.g.do(func() { gl.ClearBufferfi(b, d, dp, s) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
 
 	// Programs.
-	m["getFragDataLocation"] = func(a *glArgs) sobek.Value {
+	m["getFragDataLocation"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		name := a.arg(1).String()
 		if !a.usable(p, gl.INVALID_VALUE) {
@@ -175,22 +175,22 @@ func webgl2(m map[string]glImpl) {
 		a.g.sync(func() { r = gl.GetFragDataLocation(n, gl.CString(name)) })
 		return vm(a).ToValue(r)
 	}
-	m["transformFeedbackVaryings"] = func(a *glArgs) sobek.Value {
+	m["transformFeedbackVaryings"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		names := a.strings(1)
 		mode := a.enum(2)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return nil
+			return js.Undefined
 		}
 		n := p.name
 		a.g.do(func() { gl.TransformFeedbackVaryingsStrings(n, names, mode) })
-		return nil
+		return js.Undefined
 	}
-	m["getTransformFeedbackVarying"] = func(a *glArgs) sobek.Value {
+	m["getTransformFeedbackVarying"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		i := a.enum(1)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return sobek.Null()
+			return js.Null
 		}
 		var count, ln, size int32
 		var typ uint32
@@ -204,15 +204,15 @@ func webgl2(m map[string]glImpl) {
 		})
 		if i >= uint32(count) {
 			a.g.synth(gl.INVALID_VALUE)
-			return sobek.Null()
+			return js.Null
 		}
 		return a.g.activeInfo(int(size), typ, string(buf[:ln]))
 	}
-	m["getUniformIndices"] = func(a *glArgs) sobek.Value {
+	m["getUniformIndices"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		names := a.strings(1)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return sobek.Null()
+			return js.Null
 		}
 		var r []uint32
 		n := p.name
@@ -221,21 +221,21 @@ func webgl2(m map[string]glImpl) {
 		for i, x := range r {
 			out[i] = x
 		}
-		return vm(a).NewArray(out...)
+		return vm(a).ToValue(out)
 	}
-	m["getActiveUniforms"] = func(a *glArgs) sobek.Value {
+	m["getActiveUniforms"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		idx := a.uints(1)
 		pn := a.enum(2)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return sobek.Null()
+			return js.Null
 		}
 		switch pn {
 		case gl.UNIFORM_TYPE, gl.UNIFORM_SIZE, gl.UNIFORM_BLOCK_INDEX, gl.UNIFORM_OFFSET, gl.UNIFORM_ARRAY_STRIDE,
 			gl.UNIFORM_MATRIX_STRIDE, gl.UNIFORM_IS_ROW_MAJOR:
 		default:
 			a.g.synth(gl.INVALID_ENUM)
-			return sobek.Null()
+			return js.Null
 		}
 		k := len(idx) / 4
 		vals := make([]int32, max(1, k))
@@ -256,9 +256,9 @@ func webgl2(m map[string]glImpl) {
 				out[i] = vals[i]
 			}
 		}
-		return vm(a).NewArray(out...)
+		return vm(a).ToValue(out)
 	}
-	m["getUniformBlockIndex"] = func(a *glArgs) sobek.Value {
+	m["getUniformBlockIndex"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		name := a.arg(1).String()
 		if !a.usable(p, gl.INVALID_VALUE) {
@@ -269,11 +269,11 @@ func webgl2(m map[string]glImpl) {
 		a.g.sync(func() { r = gl.GetUniformBlockIndex(n, gl.CString(name)) })
 		return vm(a).ToValue(r)
 	}
-	m["getActiveUniformBlockParameter"] = func(a *glArgs) sobek.Value {
+	m["getActiveUniformBlockParameter"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		bi, pn := a.enum(1), a.enum(2)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return sobek.Null()
+			return js.Null
 		}
 		n := p.name
 		switch pn {
@@ -297,13 +297,13 @@ func webgl2(m map[string]glImpl) {
 			return a.g.typed("Uint32Array", int32Bytes(vals))
 		}
 		a.g.synth(gl.INVALID_ENUM)
-		return sobek.Null()
+		return js.Null
 	}
-	m["getActiveUniformBlockName"] = func(a *glArgs) sobek.Value {
+	m["getActiveUniformBlockName"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		bi := a.enum(1)
 		if !a.usable(p, gl.INVALID_VALUE) {
-			return sobek.Null()
+			return js.Null
 		}
 		buf := make([]byte, 1024)
 		var ln, count int32
@@ -316,104 +316,104 @@ func webgl2(m map[string]glImpl) {
 		})
 		if bi >= uint32(count) {
 			a.g.synth(gl.INVALID_VALUE)
-			return sobek.Null()
+			return js.Null
 		}
 		return vm(a).ToValue(string(buf[:ln]))
 	}
-	m["uniformBlockBinding"] = func(a *glArgs) sobek.Value {
+	m["uniformBlockBinding"] = func(a *glArgs) js.Value {
 		p := a.obj(0, kProgram, false)
 		bi, b := a.enum(1), a.enum(2)
 		if a.usable(p, gl.INVALID_VALUE) {
 			n := p.name
 			a.g.do(func() { gl.UniformBlockBinding(n, bi, b) })
 		}
-		return nil
+		return js.Undefined
 	}
 
 	// Vertex attributes and drawing.
-	m["vertexAttribI4i"] = func(a *glArgs) sobek.Value {
+	m["vertexAttribI4i"] = func(a *glArgs) js.Value {
 		i, x, y, z, w := a.enum(0), a.int(1), a.int(2), a.int(3), a.int(4)
 		a.g.do(func() { gl.VertexAttribI4i(i, x, y, z, w) })
-		return nil
+		return js.Undefined
 	}
-	m["vertexAttribI4ui"] = func(a *glArgs) sobek.Value {
+	m["vertexAttribI4ui"] = func(a *glArgs) js.Value {
 		i, x, y, z, w := a.enum(0), a.enum(1), a.enum(2), a.enum(3), a.enum(4)
 		a.g.do(func() { gl.VertexAttribI4ui(i, x, y, z, w) })
-		return nil
+		return js.Undefined
 	}
-	m["vertexAttribI4iv"] = func(a *glArgs) sobek.Value {
+	m["vertexAttribI4iv"] = func(a *glArgs) js.Value {
 		i, v := a.enum(0), a.ints(1)
 		if len(v) < 16 {
 			a.g.synth(gl.INVALID_VALUE)
-			return nil
+			return js.Undefined
 		}
 		a.g.do(func() { gl.VertexAttribI4iv(i, ptr(v)) })
-		return nil
+		return js.Undefined
 	}
-	m["vertexAttribI4uiv"] = func(a *glArgs) sobek.Value {
+	m["vertexAttribI4uiv"] = func(a *glArgs) js.Value {
 		i, v := a.enum(0), a.uints(1)
 		if len(v) < 16 {
 			a.g.synth(gl.INVALID_VALUE)
-			return nil
+			return js.Undefined
 		}
 		a.g.do(func() { gl.VertexAttribI4uiv(i, ptr(v)) })
-		return nil
+		return js.Undefined
 	}
-	m["vertexAttribIPointer"] = func(a *glArgs) sobek.Value {
+	m["vertexAttribIPointer"] = func(a *glArgs) js.Value {
 		i, sz, t, st, off := a.enum(0), a.int(1), a.enum(2), a.int(3), a.i64(4)
 		a.g.do(func() { gl.VertexAttribIPointer(i, sz, t, st, gl.Offset(off)) })
-		return nil
+		return js.Undefined
 	}
-	m["vertexAttribDivisor"] = func(a *glArgs) sobek.Value {
+	m["vertexAttribDivisor"] = func(a *glArgs) js.Value {
 		i, d := a.enum(0), a.enum(1)
 		a.g.do(func() { gl.VertexAttribDivisor(i, d) })
-		return nil
+		return js.Undefined
 	}
-	m["drawArraysInstanced"] = func(a *glArgs) sobek.Value {
+	m["drawArraysInstanced"] = func(a *glArgs) js.Value {
 		md, f, c, n := a.enum(0), a.int(1), a.int(2), a.int(3)
 		a.g.do(func() { gl.DrawArraysInstanced(md, f, c, n) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
-	m["drawElementsInstanced"] = func(a *glArgs) sobek.Value {
+	m["drawElementsInstanced"] = func(a *glArgs) js.Value {
 		md, c, t, off, n := a.enum(0), a.int(1), a.enum(2), a.i64(3), a.int(4)
 		a.g.do(func() { gl.DrawElementsInstanced(md, c, t, gl.Offset(off), n) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
-	m["drawRangeElements"] = func(a *glArgs) sobek.Value {
+	m["drawRangeElements"] = func(a *glArgs) js.Value {
 		md, s, e, c, t, off := a.enum(0), a.enum(1), a.enum(2), a.int(3), a.enum(4), a.i64(5)
 		a.g.do(func() { gl.DrawRangeElements(md, s, e, c, t, gl.Offset(off)) })
 		a.g.changed()
-		return nil
+		return js.Undefined
 	}
 
 	// Queries.
-	m["beginQuery"] = func(a *glArgs) sobek.Value {
+	m["beginQuery"] = func(a *glArgs) js.Value {
 		t := a.enum(0)
 		q := a.obj(1, kQuery, false)
 		if a.usable(q, gl.INVALID_OPERATION) {
 			n := q.name
 			a.g.do(func() { gl.BeginQuery(t, n) })
 		}
-		return nil
+		return js.Undefined
 	}
-	m["endQuery"] = func(a *glArgs) sobek.Value { t := a.enum(0); a.g.do(func() { gl.EndQuery(t) }); return nil }
-	m["getQuery"] = func(a *glArgs) sobek.Value {
+	m["endQuery"] = func(a *glArgs) js.Value { t := a.enum(0); a.g.do(func() { gl.EndQuery(t) }); return js.Undefined }
+	m["getQuery"] = func(a *glArgs) js.Value {
 		t, pn := a.enum(0), a.enum(1)
 		if pn != gl.CURRENT_QUERY {
 			a.g.synth(gl.INVALID_ENUM)
-			return sobek.Null()
+			return js.Null
 		}
 		var r int32
 		a.g.sync(func() { gl.GetQueryiv(t, pn, unsafe.Pointer(&r)) })
 		return a.g.byName(kQuery, uint32(r))
 	}
-	m["getQueryParameter"] = func(a *glArgs) sobek.Value {
+	m["getQueryParameter"] = func(a *glArgs) js.Value {
 		q := a.obj(0, kQuery, false)
 		pn := a.enum(1)
 		if !a.usable(q, gl.INVALID_OPERATION) {
-			return sobek.Null()
+			return js.Null
 		}
 		var r uint32
 		n := q.name
@@ -425,29 +425,29 @@ func webgl2(m map[string]glImpl) {
 	}
 
 	// Samplers.
-	m["samplerParameteri"] = func(a *glArgs) sobek.Value {
+	m["samplerParameteri"] = func(a *glArgs) js.Value {
 		s := a.obj(0, kSampler, false)
 		pn, v := a.enum(1), a.int(2)
 		if a.usable(s, gl.INVALID_OPERATION) {
 			n := s.name
 			a.g.do(func() { gl.SamplerParameteri(n, pn, v) })
 		}
-		return nil
+		return js.Undefined
 	}
-	m["samplerParameterf"] = func(a *glArgs) sobek.Value {
+	m["samplerParameterf"] = func(a *glArgs) js.Value {
 		s := a.obj(0, kSampler, false)
 		pn, v := a.enum(1), a.float(2)
 		if a.usable(s, gl.INVALID_OPERATION) {
 			n := s.name
 			a.g.do(func() { gl.SamplerParameterf(n, pn, v) })
 		}
-		return nil
+		return js.Undefined
 	}
-	m["getSamplerParameter"] = func(a *glArgs) sobek.Value {
+	m["getSamplerParameter"] = func(a *glArgs) js.Value {
 		s := a.obj(0, kSampler, false)
 		pn := a.enum(1)
 		if !a.usable(s, gl.INVALID_OPERATION) {
-			return sobek.Null()
+			return js.Null
 		}
 		n := s.name
 		if pn == gl.TEXTURE_MIN_LOD || pn == gl.TEXTURE_MAX_LOD || pn == 0x84FE { // …, TEXTURE_MAX_ANISOTROPY_EXT
@@ -461,16 +461,16 @@ func webgl2(m map[string]glImpl) {
 	}
 
 	// Syncs.
-	m["fenceSync"] = func(a *glArgs) sobek.Value {
+	m["fenceSync"] = func(a *glArgs) js.Value {
 		c, f := a.enum(0), a.enum(1)
 		var s unsafe.Pointer
 		a.g.sync(func() { s = gl.FenceSync(c, f) })
 		if s == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		o := a.g.object(kSync, 1)
-		glObjOf(o).sync = s
-		return o
+		glObjOf(o.Value()).sync = s
+		return o.Value()
 	}
 	syncArg := func(a *glArgs, i int) *glObj {
 		s := a.obj(i, kSync, false)
@@ -479,25 +479,25 @@ func webgl2(m map[string]glImpl) {
 		}
 		return s
 	}
-	m["isSync"] = func(a *glArgs) sobek.Value {
+	m["isSync"] = func(a *glArgs) js.Value {
 		s := a.obj(0, kSync, true)
 		return vm(a).ToValue(s != nil && !s.deleted && s.g == a.g)
 	}
-	m["deleteSync"] = func(a *glArgs) sobek.Value {
+	m["deleteSync"] = func(a *glArgs) js.Value {
 		s := a.obj(0, kSync, true)
 		if s == nil || s.deleted {
-			return nil
+			return js.Undefined
 		}
 		if s.g != a.g {
 			a.g.synth(gl.INVALID_OPERATION)
-			return nil
+			return js.Undefined
 		}
 		s.deleted = true
 		p := s.sync
 		a.g.do(func() { gl.DeleteSync(p) })
-		return nil
+		return js.Undefined
 	}
-	m["clientWaitSync"] = func(a *glArgs) sobek.Value {
+	m["clientWaitSync"] = func(a *glArgs) js.Value {
 		s := syncArg(a, 0)
 		f, t := a.enum(1), uint64(a.i64(2))
 		if s == nil {
@@ -512,20 +512,20 @@ func webgl2(m map[string]glImpl) {
 		a.g.sync(func() { r = gl.ClientWaitSync(p, f, 0) })
 		return vm(a).ToValue(r)
 	}
-	m["waitSync"] = func(a *glArgs) sobek.Value {
+	m["waitSync"] = func(a *glArgs) js.Value {
 		s := syncArg(a, 0)
 		f := a.enum(1)
 		if s != nil {
 			p := s.sync
 			a.g.do(func() { gl.WaitSync(p, f, ^uint64(0) /* TIMEOUT_IGNORED */) })
 		}
-		return nil
+		return js.Undefined
 	}
-	m["getSyncParameter"] = func(a *glArgs) sobek.Value {
+	m["getSyncParameter"] = func(a *glArgs) js.Value {
 		s := syncArg(a, 0)
 		pn := a.enum(1)
 		if s == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		var r int32
 		p := s.sync
@@ -534,16 +534,16 @@ func webgl2(m map[string]glImpl) {
 	}
 
 	// Transform feedback.
-	m["beginTransformFeedback"] = func(a *glArgs) sobek.Value {
+	m["beginTransformFeedback"] = func(a *glArgs) js.Value {
 		md := a.enum(0)
 		a.g.do(func() { gl.BeginTransformFeedback(md) })
-		return nil
+		return js.Undefined
 	}
-	m["endTransformFeedback"] = func(a *glArgs) sobek.Value { a.g.do(func() { gl.EndTransformFeedback() }); return nil }
-	m["pauseTransformFeedback"] = func(a *glArgs) sobek.Value { a.g.do(func() { gl.PauseTransformFeedback() }); return nil }
-	m["resumeTransformFeedback"] = func(a *glArgs) sobek.Value { a.g.do(func() { gl.ResumeTransformFeedback() }); return nil }
+	m["endTransformFeedback"] = func(a *glArgs) js.Value { a.g.do(func() { gl.EndTransformFeedback() }); return js.Undefined }
+	m["pauseTransformFeedback"] = func(a *glArgs) js.Value { a.g.do(func() { gl.PauseTransformFeedback() }); return js.Undefined }
+	m["resumeTransformFeedback"] = func(a *glArgs) js.Value { a.g.do(func() { gl.ResumeTransformFeedback() }); return js.Undefined }
 
-	m["getIndexedParameter"] = func(a *glArgs) sobek.Value {
+	m["getIndexedParameter"] = func(a *glArgs) js.Value {
 		t, i := a.enum(0), a.enum(1)
 		switch t {
 		case gl.TRANSFORM_FEEDBACK_BUFFER_BINDING, gl.UNIFORM_BUFFER_BINDING:
@@ -556,23 +556,24 @@ func webgl2(m map[string]glImpl) {
 			return vm(a).ToValue(r)
 		}
 		a.g.synth(gl.INVALID_ENUM)
-		return sobek.Null()
+		return js.Null
 	}
 }
 
 // strings is argument i, a sequence of strings.
 func (a *glArgs) strings(i int) []string {
-	o, ok := a.arg(i).(*sobek.Object)
+	o := a.arg(i).Object()
+	ok := o != nil
 	if !ok {
 		a.typeErr(i, "sequence<DOMString>")
 	}
-	if o.ClassName() != "Array" {
-		from, _ := sobek.AssertFunction(a.g.e.vm.Get("Array").(*sobek.Object).Get("from"))
-		r, err := from(sobek.Undefined(), o)
+	if !o.IsArray() {
+		from, _ := assertFunction(a.g.e.vm.Global().Get("Array").Object().Get("from"))
+		r, err := from(js.Undefined, o.Value())
 		if err != nil {
 			a.typeErr(i, "sequence<DOMString>")
 		}
-		o = r.(*sobek.Object)
+		o = r.Object()
 	}
 	n := int(toInt64(o.Get("length")))
 	out := make([]string, n)
@@ -583,13 +584,13 @@ func (a *glArgs) strings(i int) []string {
 }
 
 // typed is a new typed array of the named kind over b.
-func (g *webglCtx) typed(kind string, b []byte) sobek.Value {
+func (g *webglCtx) typed(kind string, b []byte) js.Value {
 	vm := g.e.vm
-	r, err := vm.New(vm.Get(kind), vm.ToValue(vm.NewArrayBuffer(b)))
+	r, err := vm.Construct(vm.Global().Get(kind), vm.ToValue(vm.NewArrayBuffer(b)))
 	if err != nil {
 		panic(err)
 	}
-	return r
+	return r.Value()
 }
 
 func int32Bytes(v []int32) []byte {

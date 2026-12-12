@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // ConsoleEntry is one line of a page's console.
@@ -113,14 +113,14 @@ func (z *Zero) ConsoleEval(src string) {
 		z.addConsole(ConsoleEntry{Level: "error", Text: "The page has no scripts running."})
 		return
 	}
-	var v sobek.Value
+	var v js.Value
 	err := e.guardErr(scriptTaskLimit, func() (err error) {
 		v, err = e.vm.RunScript("console", src)
 		return
 	})
 	if err != nil {
 		msg := err.Error()
-		if ex, ok := err.(*sobek.Exception); ok {
+		if ex, ok := err.(*js.Exception); ok {
 			msg = consoleString(ex.Value())
 		}
 		z.addConsole(ConsoleEntry{Level: "error", Text: "Uncaught " + msg})
@@ -133,18 +133,17 @@ func (z *Zero) ConsoleEval(src string) {
 // callerSource is where the running script called from: its innermost
 // frame that's a script's, short and in full.
 func (e *scriptEnv) callerSource() (short, full string) {
-	return frameSource(e.vm.CaptureCallStack(8, nil))
+	return frameSource(e.vm.CaptureStack(8))
 }
 
 // frameSource is where the innermost script frame of a stack is.
-func frameSource(frames []sobek.StackFrame) (short, full string) {
+func frameSource(frames []js.StackFrame) (short, full string) {
 	for _, f := range frames {
-		name := f.SrcName()
+		name := f.File
 		if name == "" || name == "<native>" || name == "prelude" {
 			continue
 		}
-		p := f.Position()
-		at := ":" + strconv.Itoa(p.Line) + ":" + strconv.Itoa(p.Column)
+		at := ":" + strconv.Itoa(f.Line) + ":" + strconv.Itoa(f.Col)
 		return shortSource(name) + at, name + at
 	}
 	return "", ""
@@ -187,30 +186,28 @@ func shortSource(name string) string {
 
 // inspect is v as a console shows it: strings quoted, objects
 // summarised a level or two deep.
-func (e *scriptEnv) inspect(v sobek.Value, depth int, top bool) string {
+func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 	_ = top
 	switch {
-	case v == nil || sobek.IsUndefined(v):
+	case v.IsUndefined():
 		return "undefined"
-	case sobek.IsNull(v):
+	case v.IsNull():
 		return "null"
 	}
-	o, ok := v.(*sobek.Object)
+	o := v.Object()
+	ok := o != nil
 	if !ok {
 		if s, isStr := v.Export().(string); isStr {
 			return strconv.Quote(s)
 		}
-		if _, isSym := v.(*sobek.Symbol); isSym {
-			return v.String()
-		}
 		return v.String()
 	}
-	if fn, isFn := sobek.AssertFunction(o); isFn && fn != nil {
+	if fn, isFn := assertFunction(o.Value()); isFn && fn != nil {
 		name := ""
-		if n := o.Get("name"); n != nil && !sobek.IsUndefined(n) {
+		if n := o.Get("name"); !n.IsUndefined() {
 			name = n.String()
 		}
-		if strings.HasPrefix(o.String(), "class ") {
+		if strings.HasPrefix(o.Value().String(), "class ") {
 			return "class " + name
 		}
 		return "ƒ " + name + "()"
@@ -218,19 +215,19 @@ func (e *scriptEnv) inspect(v sobek.Value, depth int, top bool) string {
 	if o == e.window {
 		return "Window"
 	}
-	if n := e.nodeOf(o); n != nil {
+	if n := e.nodeOf(o.Value()); n != nil {
 		return nodeSummary(n)
 	}
 	if isErrorObject(o) {
-		return consoleString(o)
+		return consoleString(o.Value())
 	}
 	if depth >= 2 {
-		if o.ClassName() == "Array" {
+		if o.Class() == "Array" {
 			return "Array(" + o.Get("length").String() + ")"
 		}
 		return "{…}"
 	}
-	switch o.ClassName() {
+	switch o.Class() {
 	case "Array":
 		n := int(o.Get("length").ToInteger())
 		var parts []string
@@ -241,16 +238,14 @@ func (e *scriptEnv) inspect(v sobek.Value, depth int, top bool) string {
 			parts = append(parts, "…")
 		}
 		return "(" + strconv.Itoa(n) + ") [" + strings.Join(parts, ", ") + "]"
-	case "Date":
-		return o.String()
-	case "RegExp":
-		return o.String()
+	case "Date", "RegExp":
+		return o.Value().String()
 	case "Promise":
 		return "Promise {…}"
 	}
 	name := ""
-	if c, _ := o.Get("constructor").(*sobek.Object); c != nil {
-		if n := c.Get("name"); n != nil && !sobek.IsUndefined(n) && n.String() != "Object" {
+	if c := o.Get("constructor").Object(); c != nil {
+		if n := c.Get("name"); !n.IsUndefined() && n.String() != "Object" {
 			name = n.String() + " "
 		}
 	}
@@ -268,9 +263,9 @@ func (e *scriptEnv) inspect(v sobek.Value, depth int, top bool) string {
 
 // isErrorObject says whether o is an Error (or a DOMException): it has
 // a message and a stack, or is named like one.
-func isErrorObject(o *sobek.Object) bool {
+func isErrorObject(o *js.Object) bool {
 	st, msg := o.Get("stack"), o.Get("message")
-	return st != nil && !sobek.IsUndefined(st) && msg != nil && !sobek.IsUndefined(msg)
+	return !st.IsUndefined() && !msg.IsUndefined()
 }
 
 // nodeSummary is a node as a console names it: <div id=x class="a b">.

@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -13,72 +13,72 @@ import (
 	"github.com/go-text/typesetting/font"
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // defaultCanvasFont is a context's font until one's set.
 var defaultCanvasFont = style.Font{Families: []string{"sans-serif"}, Size: 10, Weight: 400, Style: "normal", Stretch: 100}
 
-func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, argErr func(iface, what string, need, got int)) {
+func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr func(iface, what string, need, got int)) {
 	vm := e.vm
 	const iface = "CanvasRenderingContext2D"
 	proto := e.ctor(iface, nil)
-	this := func(c sobek.FunctionCall) *canvasEl {
-		if o, ok := c.This.(*sobek.Object); ok {
-			if v := o.GetSymbol(ctxSym); v != nil {
-				if ce, ok := v.Export().(*canvasEl); ok {
+	this := func(c js.Call) *canvasEl {
+		if o := c.This.Object(); o != nil {
+			if v := o.Slot(ctxSym); v != nil {
+				if ce, ok := v.(*canvasEl); ok {
 					return ce
 				}
 			}
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
-	num := func(c sobek.FunctionCall, i int) float64 { return c.Argument(i).ToFloat() }
-	need := func(c sobek.FunctionCall, what string, n int) {
-		if len(c.Arguments) < n {
-			argErr(iface, what, n, len(c.Arguments))
+	num := func(c js.Call, i int) float64 { return c.Arg(i).ToNumber() }
+	need := func(c js.Call, what string, n int) {
+		if len(c.Args) < n {
+			argErr(iface, what, n, len(c.Args))
 		}
 	}
-	def := func(p *sobek.Object, name string, f func(c sobek.FunctionCall) sobek.Value) {
-		p.DefineDataProperty(name, fname(vm.ToValue(f), name), sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	def := func(p *js.Object, name string, f func(c js.Call) js.Value) {
+		p.Define(name, fname(vm.ToValue(f), name), js.Default)
 	}
 	// m defines a method; draw ones ask for a frame afterwards.
-	m := func(name string, args int, draw bool, f func(ce *canvasEl, c sobek.FunctionCall) sobek.Value) {
-		def(proto, name, func(c sobek.FunctionCall) sobek.Value {
+	m := func(name string, args int, draw bool, f func(ce *canvasEl, c js.Call) js.Value) {
+		def(proto, name, func(c js.Call) js.Value {
 			ce := this(c)
 			need(c, name, args)
 			r := f(ce, c)
 			if draw {
 				e.canvasDrawn(ce)
 			}
-			if r == nil {
-				return sobek.Undefined()
+			if r.IsUndefined() {
+				return js.Undefined
 			}
 			return r
 		})
 	}
-	acc := func(p *sobek.Object, name string, get func(c sobek.FunctionCall) sobek.Value, set func(c sobek.FunctionCall, v sobek.Value)) {
+	acc := func(p *js.Object, name string, get func(c js.Call) js.Value, set func(c js.Call, v js.Value)) {
 		g := fname(vm.ToValue(get), "get "+name)
-		var s sobek.Value
+		var s js.Value
 		if set != nil {
-			s = fname(vm.ToValue(func(c sobek.FunctionCall) sobek.Value { set(c, c.Argument(0)); return sobek.Undefined() }), "set "+name)
+			s = fname(vm.ToValue(func(c js.Call) js.Value { set(c, c.Arg(0)); return js.Undefined }), "set "+name)
 		}
-		p.DefineAccessorProperty(name, g, s, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		p.DefineAccessor(name, g.Object(), s.Object(), js.Enumerable|js.Configurable)
 	}
-	cacc := func(name string, get func(ce *canvasEl) sobek.Value, set func(ce *canvasEl, v sobek.Value)) {
-		var s func(c sobek.FunctionCall, v sobek.Value)
+	cacc := func(name string, get func(ce *canvasEl) js.Value, set func(ce *canvasEl, v js.Value)) {
+		var s func(c js.Call, v js.Value)
 		if set != nil {
-			s = func(c sobek.FunctionCall, v sobek.Value) { set(this(c), v) }
+			s = func(c js.Call, v js.Value) { set(this(c), v) }
 		}
-		acc(proto, name, func(c sobek.FunctionCall) sobek.Value { return get(this(c)) }, s)
+		acc(proto, name, func(c js.Call) js.Value { return get(this(c)) }, s)
 	}
 	// finiteNum sets a number state when it's finite (and positive, if
 	// asked): others are ignored, as the spec says.
 	finiteNum := func(name string, positive bool, get func(s *canvas2d.State) *float64) {
-		cacc(name, func(ce *canvasEl) sobek.Value { return vm.ToValue(*get(&ce.ctx.S)) }, func(ce *canvasEl, v sobek.Value) {
-			f := v.ToFloat()
+		cacc(name, func(ce *canvasEl) js.Value { return vm.ToValue(*get(&ce.ctx.S)) }, func(ce *canvasEl, v js.Value) {
+			f := v.ToNumber()
 			if math.IsNaN(f) || math.IsInf(f, 0) || positive && f <= 0 {
 				return
 			}
@@ -87,12 +87,12 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 	}
 	// enum sets a keyword state when it's one of its values.
 	enum := func(name, initial string, values ...string) {
-		cacc(name, func(ce *canvasEl) sobek.Value {
+		cacc(name, func(ce *canvasEl) js.Value {
 			if v, ok := ce.ctx.S.Text[name]; ok {
 				return vm.ToValue(v)
 			}
 			return vm.ToValue(initial)
-		}, func(ce *canvasEl, v sobek.Value) {
+		}, func(ce *canvasEl, v js.Value) {
 			s := v.String()
 			for _, ok := range values {
 				if s == ok {
@@ -109,76 +109,77 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		return initial
 	}
 
-	cacc("canvas", func(ce *canvasEl) sobek.Value { return e.wrap(ce.n) }, nil)
+	cacc("canvas", func(ce *canvasEl) js.Value { return e.wrap(ce.n) }, nil)
 
 	// State.
-	m("save", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.Save(); return nil })
-	m("restore", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.Restore(); return nil })
-	m("reset", 0, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("save", 0, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.Save(); return js.Undefined })
+	m("restore", 0, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.Restore(); return js.Undefined })
+	m("reset", 0, true, func(ce *canvasEl, c js.Call) js.Value {
 		clear(ce.bmp.Pix)
 		ce.fresh()
 		ce.ctx.Reset()
-		return nil
+		return js.Undefined
 	})
-	m("isContextLost", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { return vm.ToValue(false) })
-	m("getContextAttributes", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("isContextLost", 0, false, func(ce *canvasEl, c js.Call) js.Value { return vm.ToValue(false) })
+	m("getContextAttributes", 0, false, func(ce *canvasEl, c js.Call) js.Value {
 		o := vm.NewObject()
-		o.Set("alpha", !ce.opaque)
-		o.Set("colorSpace", "srgb")
-		o.Set("desynchronized", false)
-		o.Set("willReadFrequently", ce.willRead)
-		return o
+		o.Set("alpha", js.Bool(!ce.opaque))
+		o.Set("colorSpace", js.Str("srgb"))
+		o.Set("desynchronized", js.Bool(false))
+		o.Set("willReadFrequently", js.Bool(ce.willRead))
+		return o.Value()
 	})
 
 	// Transforms.
-	m("scale", 2, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.Scale(num(c, 0), num(c, 1)); return nil })
-	m("rotate", 1, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.Rotate(num(c, 0)); return nil })
-	m("translate", 2, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("scale", 2, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.Scale(num(c, 0), num(c, 1)); return js.Undefined })
+	m("rotate", 1, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.Rotate(num(c, 0)); return js.Undefined })
+	m("translate", 2, false, func(ce *canvasEl, c js.Call) js.Value {
 		ce.ctx.Translate(num(c, 0), num(c, 1))
-		return nil
+		return js.Undefined
 	})
-	m("transform", 6, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("transform", 6, false, func(ce *canvasEl, c js.Call) js.Value {
 		ce.ctx.Transform(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), num(c, 5))
-		return nil
+		return js.Undefined
 	})
-	m("setTransform", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("setTransform", 0, false, func(ce *canvasEl, c js.Call) js.Value {
 		switch {
-		case len(c.Arguments) >= 6:
+		case len(c.Args) >= 6:
 			ce.ctx.SetTransform(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), num(c, 5))
-		case len(c.Arguments) == 0 || sobek.IsUndefined(c.Argument(0)):
+		case len(c.Args) == 0 || c.Arg(0).IsUndefined():
 			ce.ctx.S.M = icon.Identity
 		default:
-			o, ok := c.Argument(0).(*sobek.Object)
+			o := c.Arg(0).Object()
+			ok := o != nil
 			if !ok {
-				panic(vm.NewTypeError("Failed to execute 'setTransform' on 'CanvasRenderingContext2D': The provided value is not of type 'DOMMatrix2DInit'."))
+				panic(vm.TypeError("Failed to execute 'setTransform' on 'CanvasRenderingContext2D': The provided value is not of type 'DOMMatrix2DInit'."))
 			}
 			t := matrixOf(o)
 			ce.ctx.SetTransform(t[0], t[1], t[2], t[3], t[4], t[5])
 		}
-		return nil
+		return js.Undefined
 	})
-	m("resetTransform", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.S.M = icon.Identity; return nil })
-	m("getTransform", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("resetTransform", 0, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.S.M = icon.Identity; return js.Undefined })
+	m("getTransform", 0, false, func(ce *canvasEl, c js.Call) js.Value {
 		t := ce.ctx.S.M
-		if dm, ok := vm.Get("DOMMatrix").(*sobek.Object); ok {
-			if r, err := vm.New(dm, vm.NewArray(t[0], t[1], t[2], t[3], t[4], t[5])); err == nil {
-				return r
+		if dm := vm.Global().Get("DOMMatrix").Object(); dm != nil {
+			if r, err := vm.Construct(dm.Value(), vm.NewArray(js.Float(t[0]), js.Float(t[1]), js.Float(t[2]), js.Float(t[3]), js.Float(t[4]), js.Float(t[5])).Value()); err == nil {
+				return r.Value()
 			}
 		}
 		o := vm.NewObject()
 		for i, k := range []string{"a", "b", "c", "d", "e", "f"} {
-			o.Set(k, t[i])
+			o.Set(k, js.Float(t[i]))
 		}
-		return o
+		return o.Value()
 	})
 
 	// Compositing and styles.
-	cacc("globalAlpha", func(ce *canvasEl) sobek.Value { return vm.ToValue(float64(ce.ctx.S.Alpha)) }, func(ce *canvasEl, v sobek.Value) {
-		if f := v.ToFloat(); f >= 0 && f <= 1 {
+	cacc("globalAlpha", func(ce *canvasEl) js.Value { return vm.ToValue(float64(ce.ctx.S.Alpha)) }, func(ce *canvasEl, v js.Value) {
+		if f := v.ToNumber(); f >= 0 && f <= 1 {
 			ce.ctx.S.Alpha = float32(f)
 		}
 	})
-	cacc("globalCompositeOperation", func(ce *canvasEl) sobek.Value { return vm.ToValue(ce.ctx.S.OpName) }, func(ce *canvasEl, v sobek.Value) {
+	cacc("globalCompositeOperation", func(ce *canvasEl) js.Value { return vm.ToValue(ce.ctx.S.OpName) }, func(ce *canvasEl, v js.Value) {
 		s := v.String()
 		if op, ok := canvas2d.Ops[s]; ok {
 			ce.ctx.S.Op, ce.ctx.S.OpName = op, s
@@ -186,21 +187,21 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		}
 	})
 	styleAcc := func(name string, get func(s *canvas2d.State) *canvas2d.Style) {
-		cacc(name, func(ce *canvasEl) sobek.Value {
+		cacc(name, func(ce *canvasEl) js.Value {
 			st := get(&ce.ctx.S)
-			if o, ok := st.Obj.(sobek.Value); ok && o != nil {
-				return o
+			if o, ok := st.Obj.(*js.Object); ok && o != nil {
+				return o.Value()
 			}
 			return vm.ToValue(st.Text)
-		}, func(ce *canvasEl, v sobek.Value) {
+		}, func(ce *canvasEl, v js.Value) {
 			st := get(&ce.ctx.S)
-			if o, ok := v.(*sobek.Object); ok {
-				if g := o.GetSymbol(gradSym); g != nil {
-					*st = canvas2d.Style{Grad: g.Export().(*canvas2d.Gradient), Obj: o}
+			if o := v.Object(); o != nil {
+				if g := o.Slot(gradSym); g != nil {
+					*st = canvas2d.Style{Grad: g.(*canvas2d.Gradient), Obj: o}
 					return
 				}
-				if p := o.GetSymbol(patSym); p != nil {
-					pp := p.Export().(*canvas2d.Pattern)
+				if p := o.Slot(patSym); p != nil {
+					pp := p.(*canvas2d.Pattern)
 					*st = canvas2d.Style{Pat: pp, Obj: o}
 					if e.patTaint[pp] {
 						ce.tainted = true
@@ -220,67 +221,67 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 	finiteNum("lineWidth", true, func(s *canvas2d.State) *float64 { return &s.Line.Width })
 	finiteNum("miterLimit", true, func(s *canvas2d.State) *float64 { return &s.Line.MiterLimit })
 	finiteNum("lineDashOffset", false, func(s *canvas2d.State) *float64 { return &s.Line.DashOffset })
-	cacc("lineCap", func(ce *canvasEl) sobek.Value {
+	cacc("lineCap", func(ce *canvasEl) js.Value {
 		return vm.ToValue(map[icon.Cap]string{icon.CapButt: "butt", icon.CapRound: "round", icon.CapSquare: "square"}[ce.ctx.S.Line.Cap])
-	}, func(ce *canvasEl, v sobek.Value) {
+	}, func(ce *canvasEl, v js.Value) {
 		if cp, ok := map[string]icon.Cap{"butt": icon.CapButt, "round": icon.CapRound, "square": icon.CapSquare}[v.String()]; ok {
 			ce.ctx.S.Line.Cap = cp
 		}
 	})
-	cacc("lineJoin", func(ce *canvasEl) sobek.Value {
+	cacc("lineJoin", func(ce *canvasEl) js.Value {
 		return vm.ToValue(map[icon.Join]string{icon.JoinMiter: "miter", icon.JoinRound: "round", icon.JoinBevel: "bevel"}[ce.ctx.S.Line.Join])
-	}, func(ce *canvasEl, v sobek.Value) {
+	}, func(ce *canvasEl, v js.Value) {
 		if j, ok := map[string]icon.Join{"miter": icon.JoinMiter, "round": icon.JoinRound, "bevel": icon.JoinBevel}[v.String()]; ok {
 			ce.ctx.S.Line.Join = j
 		}
 	})
-	m("setLineDash", 1, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("setLineDash", 1, false, func(ce *canvasEl, c js.Call) js.Value {
 		var ds []float64
-		if err := vm.ExportTo(c.Argument(0), &ds); err != nil {
-			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
+		if err := vm.ExportTo(c.Arg(0), &ds); err != nil {
+			panic(vm.TypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
 		}
 		for _, d := range ds {
 			if d < 0 || math.IsNaN(d) || math.IsInf(d, 0) {
-				return nil
+				return js.Undefined
 			}
 		}
 		if len(ds)%2 == 1 {
 			ds = append(ds, ds...)
 		}
 		ce.ctx.S.Line.Dashes = ds
-		return nil
+		return js.Undefined
 	})
-	m("getLineDash", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("getLineDash", 0, false, func(ce *canvasEl, c js.Call) js.Value {
 		out := make([]any, len(ce.ctx.S.Line.Dashes))
 		for i, d := range ce.ctx.S.Line.Dashes {
 			out[i] = d
 		}
-		return vm.NewArray(out...)
+		return vm.ToValue(out)
 	})
 
 	// Shadows.
 	finiteNum("shadowOffsetX", false, func(s *canvas2d.State) *float64 { return &s.ShadowX })
 	finiteNum("shadowOffsetY", false, func(s *canvas2d.State) *float64 { return &s.ShadowY })
-	cacc("shadowBlur", func(ce *canvasEl) sobek.Value { return vm.ToValue(ce.ctx.S.ShadowBlur) }, func(ce *canvasEl, v sobek.Value) {
-		if f := v.ToFloat(); f >= 0 && !math.IsInf(f, 0) {
+	cacc("shadowBlur", func(ce *canvasEl) js.Value { return vm.ToValue(ce.ctx.S.ShadowBlur) }, func(ce *canvasEl, v js.Value) {
+		if f := v.ToNumber(); f >= 0 && !math.IsInf(f, 0) {
 			ce.ctx.S.ShadowBlur = f
 		}
 	})
-	cacc("shadowColor", func(ce *canvasEl) sobek.Value { return vm.ToValue(ce.ctx.S.ShadowColor.Text) }, func(ce *canvasEl, v sobek.Value) {
+	cacc("shadowColor", func(ce *canvasEl) js.Value { return vm.ToValue(ce.ctx.S.ShadowColor.Text) }, func(ce *canvasEl, v js.Value) {
 		if col, ok := canvasColor(v.String()); ok {
 			ce.ctx.S.ShadowColor = canvas2d.Style{Color: premul(col), Text: colorText(col)}
 		}
 	})
 
 	// Images.
-	cacc("imageSmoothingEnabled", func(ce *canvasEl) sobek.Value { return vm.ToValue(ce.ctx.S.Smoothing) },
-		func(ce *canvasEl, v sobek.Value) { ce.ctx.S.Smoothing = v.ToBoolean() })
-	cacc("imageSmoothingQuality", func(ce *canvasEl) sobek.Value { return vm.ToValue(ce.ctx.S.SmoothingQ) }, func(ce *canvasEl, v sobek.Value) {
+	cacc("imageSmoothingEnabled", func(ce *canvasEl) js.Value { return vm.ToValue(ce.ctx.S.Smoothing) },
+		func(ce *canvasEl, v js.Value) { ce.ctx.S.Smoothing = v.Truthy() })
+	cacc("imageSmoothingQuality", func(ce *canvasEl) js.Value { return vm.ToValue(ce.ctx.S.SmoothingQ) }, func(ce *canvasEl, v js.Value) {
 		if s := v.String(); s == "low" || s == "medium" || s == "high" {
 			ce.ctx.S.SmoothingQ = s
 		}
 	})
-	cacc("filter", func(ce *canvasEl) sobek.Value { return vm.ToValue(textState(ce, "filter", "none")) }, func(ce *canvasEl, v sobek.Value) {
+	cacc("filter", func(ce *canvasEl) js.Value { return vm.ToValue(textState(ce, "filter", "none")) }, func(ce *canvasEl, v js.Value) {
 		if e.d == nil || e.d.styler == nil {
 			return
 		}
@@ -297,7 +298,7 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 	})
 
 	// Text state.
-	cacc("font", func(ce *canvasEl) sobek.Value { return vm.ToValue(textState(ce, "font", "10px sans-serif")) }, func(ce *canvasEl, v sobek.Value) {
+	cacc("font", func(ce *canvasEl) js.Value { return vm.ToValue(textState(ce, "font", "10px sans-serif")) }, func(ce *canvasEl, v js.Value) {
 		if e.d == nil || e.d.styler == nil {
 			return
 		}
@@ -322,7 +323,7 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 	enum("textRendering", "auto", "auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision")
 	for _, k := range []string{"letterSpacing", "wordSpacing"} {
 		k := k
-		cacc(k, func(ce *canvasEl) sobek.Value { return vm.ToValue(textState(ce, k, "0px")) }, func(ce *canvasEl, v sobek.Value) {
+		cacc(k, func(ce *canvasEl) js.Value { return vm.ToValue(textState(ce, k, "0px")) }, func(ce *canvasEl, v js.Value) {
 			s := strings.TrimSpace(v.String())
 			if strings.HasSuffix(s, "px") {
 				if f, err := strconv.ParseFloat(strings.TrimSuffix(s, "px"), 64); err == nil {
@@ -333,43 +334,43 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 	}
 
 	// Paths.
-	m("beginPath", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.BeginPath(); return nil })
-	m("closePath", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { ce.ctx.ClosePath(); return nil })
-	pathMethods := func(p *sobek.Object, iface string, ctxOf func(c sobek.FunctionCall) *canvas2d.Context) {
-		pm := func(name string, args int, f func(x *canvas2d.Context, c sobek.FunctionCall)) {
-			def(p, name, func(c sobek.FunctionCall) sobek.Value {
+	m("beginPath", 0, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.BeginPath(); return js.Undefined })
+	m("closePath", 0, false, func(ce *canvasEl, c js.Call) js.Value { ce.ctx.ClosePath(); return js.Undefined })
+	pathMethods := func(p *js.Object, iface string, ctxOf func(c js.Call) *canvas2d.Context) {
+		pm := func(name string, args int, f func(x *canvas2d.Context, c js.Call)) {
+			def(p, name, func(c js.Call) js.Value {
 				x := ctxOf(c)
-				if len(c.Arguments) < args {
-					argErr(iface, name, args, len(c.Arguments))
+				if len(c.Args) < args {
+					argErr(iface, name, args, len(c.Args))
 				}
 				f(x, c)
-				return sobek.Undefined()
+				return js.Undefined
 			})
 		}
 		negative := func(what string, r float64) {
 			panic(e.domErr("IndexSizeError", "Failed to execute '"+what+"' on '"+iface+"': The radius provided ("+
 				strconv.FormatFloat(r, 'f', -1, 64)+") is negative."))
 		}
-		pm("moveTo", 2, func(x *canvas2d.Context, c sobek.FunctionCall) { x.MoveTo(num(c, 0), num(c, 1)) })
-		pm("lineTo", 2, func(x *canvas2d.Context, c sobek.FunctionCall) { x.LineTo(num(c, 0), num(c, 1)) })
-		pm("quadraticCurveTo", 4, func(x *canvas2d.Context, c sobek.FunctionCall) {
+		pm("moveTo", 2, func(x *canvas2d.Context, c js.Call) { x.MoveTo(num(c, 0), num(c, 1)) })
+		pm("lineTo", 2, func(x *canvas2d.Context, c js.Call) { x.LineTo(num(c, 0), num(c, 1)) })
+		pm("quadraticCurveTo", 4, func(x *canvas2d.Context, c js.Call) {
 			x.QuadraticCurveTo(num(c, 0), num(c, 1), num(c, 2), num(c, 3))
 		})
-		pm("bezierCurveTo", 6, func(x *canvas2d.Context, c sobek.FunctionCall) {
+		pm("bezierCurveTo", 6, func(x *canvas2d.Context, c js.Call) {
 			x.BezierCurveTo(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), num(c, 5))
 		})
-		pm("arc", 5, func(x *canvas2d.Context, c sobek.FunctionCall) {
-			if !x.Arc(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), c.Argument(5).ToBoolean()) {
+		pm("arc", 5, func(x *canvas2d.Context, c js.Call) {
+			if !x.Arc(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), c.Arg(5).Truthy()) {
 				negative("arc", num(c, 2))
 			}
 		})
-		pm("arcTo", 5, func(x *canvas2d.Context, c sobek.FunctionCall) {
+		pm("arcTo", 5, func(x *canvas2d.Context, c js.Call) {
 			if !x.ArcTo(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4)) {
 				negative("arcTo", num(c, 4))
 			}
 		})
-		pm("ellipse", 7, func(x *canvas2d.Context, c sobek.FunctionCall) {
-			if !x.Ellipse(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), num(c, 5), num(c, 6), c.Argument(7).ToBoolean()) {
+		pm("ellipse", 7, func(x *canvas2d.Context, c js.Call) {
+			if !x.Ellipse(num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), num(c, 5), num(c, 6), c.Arg(7).Truthy()) {
 				r := num(c, 2)
 				if r >= 0 {
 					r = num(c, 3)
@@ -377,29 +378,29 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 				negative("ellipse", r)
 			}
 		})
-		pm("rect", 4, func(x *canvas2d.Context, c sobek.FunctionCall) { x.Rect(num(c, 0), num(c, 1), num(c, 2), num(c, 3)) })
-		pm("roundRect", 4, func(x *canvas2d.Context, c sobek.FunctionCall) {
-			x.RoundRect(num(c, 0), num(c, 1), num(c, 2), num(c, 3), e.radii(c.Argument(4), iface))
+		pm("rect", 4, func(x *canvas2d.Context, c js.Call) { x.Rect(num(c, 0), num(c, 1), num(c, 2), num(c, 3)) })
+		pm("roundRect", 4, func(x *canvas2d.Context, c js.Call) {
+			x.RoundRect(num(c, 0), num(c, 1), num(c, 2), num(c, 3), e.radii(c.Arg(4), iface))
 		})
 	}
-	pathMethods(proto, iface, func(c sobek.FunctionCall) *canvas2d.Context { return this(c).ctx })
+	pathMethods(proto, iface, func(c js.Call) *canvas2d.Context { return this(c).ctx })
 
 	// Path2D.
 	p2 := vm.NewObject()
-	path2d := func(v sobek.Value) *canvas2d.Context {
-		if o, ok := v.(*sobek.Object); ok {
-			if x := o.GetSymbol(path2Sym); x != nil {
-				if p, ok := x.Export().(*canvas2d.Context); ok {
+	path2d := func(v js.Value) *canvas2d.Context {
+		if o := v.Object(); o != nil {
+			if x := o.Slot(path2Sym); x != nil {
+				if p, ok := x.(*canvas2d.Context); ok {
 					return p
 				}
 			}
 		}
 		return nil
 	}
-	p2ctor := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
+	p2ctor := ctorFunc(vm, func(c js.Call) *js.Object {
 		p := canvas2d.New(canvas2d.NewBitmap(0, 0))
-		switch a := c.Argument(0); {
-		case sobek.IsUndefined(a):
+		switch a := c.Arg(0); {
+		case a.IsUndefined():
 		case path2d(a) != nil:
 			p.AppendPath(path2d(a).Path(), icon.Identity)
 		default:
@@ -407,36 +408,36 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 				p.AppendPath(segs, icon.Identity)
 			}
 		}
-		c.This.DefineDataPropertySymbol(path2Sym, vm.ToValue(p), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+		c.This.Object().SetSlot(path2Sym, p)
 		return nil
-	}).(*sobek.Object)
+	}).Object()
 	e.ifaceObject("Path2D", p2ctor, p2)
-	p2this := func(c sobek.FunctionCall) *canvas2d.Context {
+	p2this := func(c js.Call) *canvas2d.Context {
 		if p := path2d(c.This); p != nil {
 			return p
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
 	pathMethods(p2, "Path2D", p2this)
-	def(p2, "closePath", func(c sobek.FunctionCall) sobek.Value { p2this(c).ClosePath(); return sobek.Undefined() })
-	def(p2, "addPath", func(c sobek.FunctionCall) sobek.Value {
+	def(p2, "closePath", func(c js.Call) js.Value { p2this(c).ClosePath(); return js.Undefined })
+	def(p2, "addPath", func(c js.Call) js.Value {
 		p := p2this(c)
-		q := path2d(c.Argument(0))
+		q := path2d(c.Arg(0))
 		if q == nil {
-			panic(vm.NewTypeError("Failed to execute 'addPath' on 'Path2D': parameter 1 is not of type 'Path2D'."))
+			panic(vm.TypeError("Failed to execute 'addPath' on 'Path2D': parameter 1 is not of type 'Path2D'."))
 		}
 		t := icon.Identity
-		if o, ok := c.Argument(1).(*sobek.Object); ok {
+		if o := c.Arg(1).Object(); o != nil {
 			t = matrixOf(o)
 		}
 		p.AppendPath(q.Path(), t)
-		return sobek.Undefined()
+		return js.Undefined
 	})
 
 	// Drawing. fill/stroke/clip take an optional Path2D first and an
 	// optional fill rule.
-	rule := func(v sobek.Value) bool {
-		if sobek.IsUndefined(v) {
+	rule := func(v js.Value) bool {
+		if v.IsUndefined() {
 			return false
 		}
 		switch v.String() {
@@ -445,68 +446,68 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		case "nonzero":
 			return false
 		}
-		panic(vm.NewTypeError("Failed to execute on 'CanvasRenderingContext2D': The provided value '" + v.String() + "' is not a valid enum value of type CanvasFillRule."))
+		panic(vm.TypeError("Failed to execute on 'CanvasRenderingContext2D': The provided value '" + v.String() + "' is not a valid enum value of type CanvasFillRule."))
 	}
-	m("fill", 0, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		if p := path2d(c.Argument(0)); p != nil {
-			ce.ctx.FillUser(p.Path(), rule(c.Argument(1)))
+	m("fill", 0, true, func(ce *canvasEl, c js.Call) js.Value {
+		if p := path2d(c.Arg(0)); p != nil {
+			ce.ctx.FillUser(p.Path(), rule(c.Arg(1)))
 		} else {
-			ce.ctx.Fill(rule(c.Argument(0)))
+			ce.ctx.Fill(rule(c.Arg(0)))
 		}
-		return nil
+		return js.Undefined
 	})
-	m("stroke", 0, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		if p := path2d(c.Argument(0)); p != nil {
+	m("stroke", 0, true, func(ce *canvasEl, c js.Call) js.Value {
+		if p := path2d(c.Arg(0)); p != nil {
 			ce.ctx.StrokeUser(p.Path())
 		} else {
 			ce.ctx.Stroke()
 		}
-		return nil
+		return js.Undefined
 	})
-	m("clip", 0, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		if p := path2d(c.Argument(0)); p != nil {
-			ce.ctx.ClipUser(p.Path(), rule(c.Argument(1)))
+	m("clip", 0, false, func(ce *canvasEl, c js.Call) js.Value {
+		if p := path2d(c.Arg(0)); p != nil {
+			ce.ctx.ClipUser(p.Path(), rule(c.Arg(1)))
 		} else {
-			ce.ctx.Clip(rule(c.Argument(0)))
+			ce.ctx.Clip(rule(c.Arg(0)))
 		}
-		return nil
+		return js.Undefined
 	})
-	m("isPointInPath", 2, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		if p := path2d(c.Argument(0)); p != nil {
-			return vm.ToValue(ce.ctx.IsPointInPath(p.Path(), true, num(c, 1), num(c, 2), rule(c.Argument(3))))
+	m("isPointInPath", 2, false, func(ce *canvasEl, c js.Call) js.Value {
+		if p := path2d(c.Arg(0)); p != nil {
+			return vm.ToValue(ce.ctx.IsPointInPath(p.Path(), true, num(c, 1), num(c, 2), rule(c.Arg(3))))
 		}
-		return vm.ToValue(ce.ctx.IsPointInPath(nil, false, num(c, 0), num(c, 1), rule(c.Argument(2))))
+		return vm.ToValue(ce.ctx.IsPointInPath(nil, false, num(c, 0), num(c, 1), rule(c.Arg(2))))
 	})
-	m("isPointInStroke", 2, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		if p := path2d(c.Argument(0)); p != nil {
+	m("isPointInStroke", 2, false, func(ce *canvasEl, c js.Call) js.Value {
+		if p := path2d(c.Arg(0)); p != nil {
 			return vm.ToValue(ce.ctx.IsPointInStroke(p.Path(), true, num(c, 1), num(c, 2)))
 		}
 		return vm.ToValue(ce.ctx.IsPointInStroke(nil, false, num(c, 0), num(c, 1)))
 	})
-	m("fillRect", 4, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("fillRect", 4, true, func(ce *canvasEl, c js.Call) js.Value {
 		ce.ctx.FillRect(num(c, 0), num(c, 1), num(c, 2), num(c, 3))
-		return nil
+		return js.Undefined
 	})
-	m("strokeRect", 4, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("strokeRect", 4, true, func(ce *canvasEl, c js.Call) js.Value {
 		ce.ctx.StrokeRect(num(c, 0), num(c, 1), num(c, 2), num(c, 3))
-		return nil
+		return js.Undefined
 	})
-	m("clearRect", 4, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("clearRect", 4, true, func(ce *canvasEl, c js.Call) js.Value {
 		ce.ctx.ClearRect(num(c, 0), num(c, 1), num(c, 2), num(c, 3))
-		return nil
+		return js.Undefined
 	})
-	m("drawFocusIfNeeded", 1, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value { return nil })
-	m("drawImage", 3, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		img, foreign, ok := e.imageSource(c.Argument(0), "drawImage")
+	m("drawFocusIfNeeded", 1, false, func(ce *canvasEl, c js.Call) js.Value { return js.Undefined })
+	m("drawImage", 3, true, func(ce *canvasEl, c js.Call) js.Value {
+		img, foreign, ok := e.imageSource(c.Arg(0), "drawImage")
 		if !ok {
-			return nil
+			return js.Undefined
 		}
 		if img.Pix != nil && len(img.Pix) > 0 && &img.Pix[0] == &ce.bmp.Pix[0] {
 			img.Pix = append([]byte(nil), img.Pix...) // drawing a canvas onto itself
 		}
 		sx, sy, sw, sh := 0.0, 0.0, float64(img.W), float64(img.H)
 		var dx, dy, dw, dh float64
-		switch n := len(c.Arguments); {
+		switch n := len(c.Args); {
 		case n >= 9:
 			sx, sy, sw, sh = num(c, 1), num(c, 2), num(c, 3), num(c, 4)
 			dx, dy, dw, dh = num(c, 5), num(c, 6), num(c, 7), num(c, 8)
@@ -515,63 +516,63 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		case n == 3:
 			dx, dy, dw, dh = num(c, 1), num(c, 2), sw, sh
 		default:
-			panic(vm.NewTypeError("Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Valid arities are: [3, 5, 9], but " + strconv.Itoa(n) + " arguments provided."))
+			panic(vm.TypeError("Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Valid arities are: [3, 5, 9], but " + strconv.Itoa(n) + " arguments provided."))
 		}
 		if foreign {
 			ce.tainted = true
 		}
 		ce.ctx.DrawImage(img, sx, sy, sw, sh, dx, dy, dw, dh)
-		return nil
+		return js.Undefined
 	})
 
 	// Gradients and patterns.
 	gp := e.ctor("CanvasGradient", nil)
-	def(gp, "addColorStop", func(c sobek.FunctionCall) sobek.Value {
+	def(gp, "addColorStop", func(c js.Call) js.Value {
 		var g *canvas2d.Gradient
-		if o, ok := c.This.(*sobek.Object); ok {
-			if v := o.GetSymbol(gradSym); v != nil {
-				g, _ = v.Export().(*canvas2d.Gradient)
+		if o := c.This.Object(); o != nil {
+			if v := o.Slot(gradSym); v != nil {
+				g, _ = v.(*canvas2d.Gradient)
 			}
 		}
 		if g == nil {
-			panic(vm.NewTypeError("Illegal invocation"))
+			panic(vm.TypeError("Illegal invocation"))
 		}
-		if len(c.Arguments) < 2 {
-			argErr("CanvasGradient", "addColorStop", 2, len(c.Arguments))
+		if len(c.Args) < 2 {
+			argErr("CanvasGradient", "addColorStop", 2, len(c.Args))
 		}
-		off := c.Argument(0).ToFloat()
+		off := c.Arg(0).ToNumber()
 		if math.IsNaN(off) || math.IsInf(off, 0) {
-			panic(vm.NewTypeError("Failed to execute 'addColorStop' on 'CanvasGradient': The provided double value is non-finite."))
+			panic(vm.TypeError("Failed to execute 'addColorStop' on 'CanvasGradient': The provided double value is non-finite."))
 		}
 		if off < 0 || off > 1 {
 			panic(e.domErr("IndexSizeError", "Failed to execute 'addColorStop' on 'CanvasGradient': The provided value ("+
 				strconv.FormatFloat(off, 'f', -1, 64)+") is outside the range (0.0, 1.0)."))
 		}
-		col, ok := canvasColor(c.Argument(1).String())
+		col, ok := canvasColor(c.Arg(1).String())
 		if !ok {
 			panic(e.domErr("SyntaxError", "Failed to execute 'addColorStop' on 'CanvasGradient': The value provided ('"+
-				c.Argument(1).String()+"') could not be parsed as a color."))
+				c.Arg(1).String()+"') could not be parsed as a color."))
 		}
 		g.AddStop(canvas2d.Stop{Offset: off, R: col.R, G: col.G, B: col.B, A: col.A})
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	gradient := func(g *canvas2d.Gradient) sobek.Value {
-		o := vm.CreateObject(gp)
-		o.DefineDataPropertySymbol(gradSym, vm.ToValue(g), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-		return o
+	gradient := func(g *canvas2d.Gradient) js.Value {
+		o := vm.NewObjectWithProto(gp)
+		o.SetSlot(gradSym, g)
+		return o.Value()
 	}
 	nonFinite := func(what string, vs ...float64) {
 		for _, v := range vs {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
-				panic(vm.NewTypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided double value is non-finite."))
+				panic(vm.TypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided double value is non-finite."))
 			}
 		}
 	}
-	m("createLinearGradient", 4, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("createLinearGradient", 4, false, func(ce *canvasEl, c js.Call) js.Value {
 		nonFinite("createLinearGradient", num(c, 0), num(c, 1), num(c, 2), num(c, 3))
 		return gradient(&canvas2d.Gradient{Kind: canvas2d.Linear, X0: num(c, 0), Y0: num(c, 1), X1: num(c, 2), Y1: num(c, 3)})
 	})
-	m("createRadialGradient", 6, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("createRadialGradient", 6, false, func(ce *canvasEl, c js.Call) js.Value {
 		nonFinite("createRadialGradient", num(c, 0), num(c, 1), num(c, 2), num(c, 3), num(c, 4), num(c, 5))
 		if num(c, 2) < 0 || num(c, 5) < 0 {
 			r := num(c, 2)
@@ -583,34 +584,34 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 		}
 		return gradient(&canvas2d.Gradient{Kind: canvas2d.Radial, X0: num(c, 0), Y0: num(c, 1), R0: num(c, 2), X1: num(c, 3), Y1: num(c, 4), R1: num(c, 5)})
 	})
-	m("createConicGradient", 3, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("createConicGradient", 3, false, func(ce *canvasEl, c js.Call) js.Value {
 		nonFinite("createConicGradient", num(c, 0), num(c, 1), num(c, 2))
 		return gradient(&canvas2d.Gradient{Kind: canvas2d.Conic, R0: num(c, 0), X0: num(c, 1), Y0: num(c, 2)})
 	})
 	pp := e.ctor("CanvasPattern", nil)
-	def(pp, "setTransform", func(c sobek.FunctionCall) sobek.Value {
+	def(pp, "setTransform", func(c js.Call) js.Value {
 		var p *canvas2d.Pattern
-		if o, ok := c.This.(*sobek.Object); ok {
-			if v := o.GetSymbol(patSym); v != nil {
-				p, _ = v.Export().(*canvas2d.Pattern)
+		if o := c.This.Object(); o != nil {
+			if v := o.Slot(patSym); v != nil {
+				p, _ = v.(*canvas2d.Pattern)
 			}
 		}
 		if p == nil {
-			panic(vm.NewTypeError("Illegal invocation"))
+			panic(vm.TypeError("Illegal invocation"))
 		}
 		p.M = icon.Identity
-		if o, ok := c.Argument(0).(*sobek.Object); ok {
+		if o := c.Arg(0).Object(); o != nil {
 			p.M = matrixOf(o)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	if e.patTaint == nil {
 		e.patTaint = map[*canvas2d.Pattern]bool{}
 	}
-	m("createPattern", 2, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		img, foreign, ok := e.imageSource(c.Argument(0), "createPattern")
+	m("createPattern", 2, false, func(ce *canvasEl, c js.Call) js.Value {
+		img, foreign, ok := e.imageSource(c.Arg(0), "createPattern")
 		rep := "repeat"
-		if a := c.Argument(1); !sobek.IsNull(a) && a.String() != "" {
+		if a := c.Arg(1); !a.IsNull() && a.String() != "" {
 			rep = a.String()
 		}
 		p := &canvas2d.Pattern{M: icon.Identity}
@@ -626,16 +627,16 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 			panic(e.domErr("SyntaxError", "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The provided type ('"+rep+"') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'."))
 		}
 		if !ok {
-			return sobek.Null()
+			return js.Null
 		}
 		img.Pix = append([]byte(nil), img.Pix...) // the image as it is now
 		p.Img = img
 		if foreign {
 			e.patTaint[p] = true
 		}
-		o := vm.CreateObject(pp)
-		o.DefineDataPropertySymbol(patSym, vm.ToValue(p), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-		return o
+		o := vm.NewObjectWithProto(pp)
+		o.SetSlot(patSym, p)
+		return o.Value()
 	})
 
 	// Pixels.
@@ -646,18 +647,18 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 				map[bool]string{true: "width", false: "height"}[sw == 0]+" is 0."))
 		}
 	}
-	m("createImageData", 1, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		if o, ok := c.Argument(0).(*sobek.Object); ok && len(c.Arguments) == 1 {
+	m("createImageData", 1, false, func(ce *canvasEl, c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
 			if d := imageDataOf(o); d != nil {
-				return e.newImageData(d.w, d.h, nil)
+				return e.newImageData(d.w, d.h, nil).Value()
 			}
 		}
 		need(c, "createImageData", 2)
 		sw, sh := math.Trunc(num(c, 0)), math.Trunc(num(c, 1))
 		area("createImageData", sw, sh)
-		return e.newImageData(int(math.Abs(sw)), int(math.Abs(sh)), nil)
+		return e.newImageData(int(math.Abs(sw)), int(math.Abs(sh)), nil).Value()
 	})
-	m("getImageData", 4, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+	m("getImageData", 4, false, func(ce *canvasEl, c js.Call) js.Value {
 		sx, sy, sw, sh := math.Trunc(num(c, 0)), math.Trunc(num(c, 1)), math.Trunc(num(c, 2)), math.Trunc(num(c, 3))
 		area("getImageData", sw, sh)
 		if ce.tainted {
@@ -673,49 +674,49 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 			panic(e.domErr("IndexSizeError", "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': Out of memory at ImageData creation"))
 		}
 		w, h := int(sw), int(sh)
-		return e.newImageData(w, h, ce.bmp.Get(int(sx), int(sy), w, h))
+		return e.newImageData(w, h, ce.bmp.Get(int(sx), int(sy), w, h)).Value()
 	})
-	m("putImageData", 3, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		o, _ := c.Argument(0).(*sobek.Object)
+	m("putImageData", 3, true, func(ce *canvasEl, c js.Call) js.Value {
+		o := c.Arg(0).Object()
 		var d *imageData
 		if o != nil {
 			d = imageDataOf(o)
 		}
 		if d == nil {
-			panic(vm.NewTypeError("Failed to execute 'putImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."))
+			panic(vm.TypeError("Failed to execute 'putImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."))
 		}
 		pix := e.imageBytes(d)
 		if len(pix) < 4*d.w*d.h {
-			return nil
+			return js.Undefined
 		}
 		dx, dy := int(math.Trunc(num(c, 1))), int(math.Trunc(num(c, 2)))
 		x, y, w, h := 0, 0, d.w, d.h
-		if len(c.Arguments) >= 7 {
+		if len(c.Args) >= 7 {
 			x, y, w, h = int(math.Trunc(num(c, 3))), int(math.Trunc(num(c, 4))), int(math.Trunc(num(c, 5))), int(math.Trunc(num(c, 6)))
 		}
 		ce.bmp.Put(pix, d.w, d.h, dx, dy, x, y, w, h)
-		return nil
+		return js.Undefined
 	})
 
 	// Text.
 	e.setupTextMetrics(acc)
-	m("measureText", 1, false, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
-		return e.textMetrics(e.canvasText(ce, c.Argument(0).String()))
+	m("measureText", 1, false, func(ce *canvasEl, c js.Call) js.Value {
+		return e.textMetrics(e.canvasText(ce, c.Arg(0).String()))
 	})
 	textDraw := func(name string, stroke bool) {
-		m(name, 3, true, func(ce *canvasEl, c sobek.FunctionCall) sobek.Value {
+		m(name, 3, true, func(ce *canvasEl, c js.Call) js.Value {
 			x, y := num(c, 1), num(c, 2)
 			if !canvas2d.Finite(x, y) {
-				return nil
+				return js.Undefined
 			}
 			maxW := math.Inf(1)
-			if len(c.Arguments) > 3 && !sobek.IsUndefined(c.Argument(3)) {
+			if len(c.Args) > 3 && !c.Arg(3).IsUndefined() {
 				maxW = num(c, 3)
 				if math.IsNaN(maxW) || maxW <= 0 {
-					return nil
+					return js.Undefined
 				}
 			}
-			r := e.canvasText(ce, c.Argument(0).String())
+			r := e.canvasText(ce, c.Arg(0).String())
 			k := 1.0
 			if r.width > maxW {
 				k = maxW / r.width
@@ -735,7 +736,7 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 			} else {
 				ce.ctx.FillUser(path, false)
 			}
-			return nil
+			return js.Undefined
 		})
 	}
 	textDraw("fillText", false)
@@ -743,19 +744,19 @@ func (e *scriptEnv) setupContext2D(fname func(sobek.Value, string) sobek.Value, 
 }
 
 // radii are roundRect's radii argument as four corners' (x, y).
-func (e *scriptEnv) radii(v sobek.Value, iface string) [4][2]float64 {
-	var list []sobek.Value
+func (e *scriptEnv) radii(v js.Value, iface string) [4][2]float64 {
+	var list []js.Value
 	switch {
-	case sobek.IsUndefined(v):
+	case v.IsUndefined():
 		return [4][2]float64{}
 	default:
-		if o, ok := v.(*sobek.Object); ok && o.ClassName() == "Array" {
+		if o := v.Object(); o != nil && o.IsArray() {
 			n := int(o.Get("length").ToInteger())
 			for i := range n {
 				list = append(list, o.Get(strconv.Itoa(i)))
 			}
 		} else {
-			list = []sobek.Value{v}
+			list = []js.Value{v}
 		}
 	}
 	if len(list) < 1 || len(list) > 4 {
@@ -764,10 +765,10 @@ func (e *scriptEnv) radii(v sobek.Value, iface string) [4][2]float64 {
 	rs := make([][2]float64, len(list))
 	for i, x := range list {
 		var rx, ry float64
-		if o, ok := x.(*sobek.Object); ok {
-			rx, ry = o.Get("x").ToFloat(), o.Get("y").ToFloat()
+		if o := x.Object(); o != nil {
+			rx, ry = o.Get("x").ToNumber(), o.Get("y").ToNumber()
 		} else {
-			rx = x.ToFloat()
+			rx = x.ToNumber()
 			ry = rx
 		}
 		if rx < 0 || ry < 0 {
@@ -789,34 +790,34 @@ func (e *scriptEnv) radii(v sobek.Value, iface string) [4][2]float64 {
 // rangeError throws a RangeError.
 func (e *scriptEnv) rangeError(msg string) { panic(e.rangeErr(msg)) }
 
-func (e *scriptEnv) rangeErr(msg string) *sobek.Object {
-	o, err := e.vm.New(e.vm.Get("RangeError"), e.vm.ToValue(msg))
+func (e *scriptEnv) rangeErr(msg string) *js.Object {
+	o, err := e.vm.Construct(e.vm.Global().Get("RangeError"), e.vm.ToValue(msg))
 	if err != nil {
-		return e.vm.NewTypeError(msg)
+		return e.vm.NewError("TypeError", msg)
 	}
 	return o
 }
 
 // setupImageData makes ImageData: constructible, over a Uint8ClampedArray.
-func (e *scriptEnv) setupImageData(def func(*sobek.Object, string, func(sobek.FunctionCall) sobek.Value),
-	acc func(*sobek.Object, string, func(sobek.FunctionCall) sobek.Value, func(sobek.FunctionCall, sobek.Value)),
+func (e *scriptEnv) setupImageData(def func(*js.Object, string, func(js.Call) js.Value),
+	acc func(*js.Object, string, func(js.Call) js.Value, func(js.Call, js.Value)),
 	argErr func(iface, what string, need, got int)) {
 	vm := e.vm
 	p := vm.NewObject()
 	e.protos["ImageData"] = p
 	bad := func(msg string) { panic(e.domErr("IndexSizeError", "Failed to construct 'ImageData': "+msg)) }
-	f := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object {
-		if len(c.Arguments) < 2 {
-			argErr("ImageData", "construct", 2, len(c.Arguments))
+	f := ctorFunc(vm, func(c js.Call) *js.Object {
+		if len(c.Args) < 2 {
+			argErr("ImageData", "construct", 2, len(c.Args))
 		}
-		if o, ok := c.Argument(0).(*sobek.Object); ok && vm.InstanceOf(o, vm.Get("Uint8ClampedArray").(*sobek.Object)) {
+		if o := c.Arg(0).Object(); o != nil && vm.InstanceOf(o.Value(), vm.Global().Get("Uint8ClampedArray").Object()) {
 			var b []byte
-			_ = vm.ExportTo(o, &b)
+			_ = vm.ExportTo(o.Value(), &b)
 			n := len(b)
 			if n == 0 || n%4 != 0 {
 				bad("The input data length is not a multiple of 4.")
 			}
-			w := int(c.Argument(1).ToInteger())
+			w := int(c.Arg(1).ToInteger())
 			if w <= 0 {
 				bad("The source width is zero or not a number.")
 			}
@@ -824,13 +825,13 @@ func (e *scriptEnv) setupImageData(def func(*sobek.Object, string, func(sobek.Fu
 				bad("The input data length is not a multiple of (4 * width).")
 			}
 			h := n / 4 / w
-			if len(c.Arguments) > 2 && !sobek.IsUndefined(c.Argument(2)) && int(c.Argument(2).ToInteger()) != h {
+			if len(c.Args) > 2 && !c.Arg(2).IsUndefined() && int(c.Arg(2).ToInteger()) != h {
 				bad("The input data length is not equal to (4 * width * height).")
 			}
-			c.This.DefineDataPropertySymbol(imgDSym, vm.ToValue(&imageData{w, h, o}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+			c.This.Object().SetSlot(imgDSym, &imageData{w, h, o})
 			return nil
 		}
-		w, h := c.Argument(0).ToInteger(), c.Argument(1).ToInteger()
+		w, h := c.Arg(0).ToInteger(), c.Arg(1).ToInteger()
 		if w <= 0 || h <= 0 {
 			bad("The source " + map[bool]string{true: "width", false: "height"}[w <= 0] + " is zero or not a number.")
 		}
@@ -838,23 +839,23 @@ func (e *scriptEnv) setupImageData(def func(*sobek.Object, string, func(sobek.Fu
 			bad("Out of memory at ImageData creation")
 		}
 		d := e.newImageData(int(w), int(h), nil)
-		c.This.DefineDataPropertySymbol(imgDSym, d.GetSymbol(imgDSym), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+		c.This.Object().SetSlot(imgDSym, d.Slot(imgDSym))
 		return nil
-	}).(*sobek.Object)
+	}).Object()
 	e.ifaceObject("ImageData", f, p)
-	get := func(c sobek.FunctionCall) *imageData {
-		if o, ok := c.This.(*sobek.Object); ok {
+	get := func(c js.Call) *imageData {
+		if o := c.This.Object(); o != nil {
 			if d := imageDataOf(o); d != nil {
 				return d
 			}
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
-	acc(p, "width", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(get(c).w) }, nil)
-	acc(p, "height", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(get(c).h) }, nil)
-	acc(p, "data", func(c sobek.FunctionCall) sobek.Value { return get(c).data }, nil)
-	acc(p, "colorSpace", func(c sobek.FunctionCall) sobek.Value { get(c); return vm.ToValue("srgb") }, nil)
-	acc(p, "pixelFormat", func(c sobek.FunctionCall) sobek.Value { get(c); return vm.ToValue("rgba-unorm8") }, nil)
+	acc(p, "width", func(c js.Call) js.Value { return vm.ToValue(get(c).w) }, nil)
+	acc(p, "height", func(c js.Call) js.Value { return vm.ToValue(get(c).h) }, nil)
+	acc(p, "data", func(c js.Call) js.Value { return get(c).data.Value() }, nil)
+	acc(p, "colorSpace", func(c js.Call) js.Value { get(c); return vm.ToValue("srgb") }, nil)
+	acc(p, "pixelFormat", func(c js.Call) js.Value { get(c); return vm.ToValue("rgba-unorm8") }, nil)
 }
 
 // ------------------------------------------------------------------ text
@@ -966,29 +967,29 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 type textMetrics map[string]float64
 
 // setupTextMetrics makes TextMetrics: its values on its prototype.
-func (e *scriptEnv) setupTextMetrics(acc func(*sobek.Object, string, func(sobek.FunctionCall) sobek.Value, func(sobek.FunctionCall, sobek.Value))) {
+func (e *scriptEnv) setupTextMetrics(acc func(*js.Object, string, func(js.Call) js.Value, func(js.Call, js.Value))) {
 	vm := e.vm
 	p := e.ctor("TextMetrics", nil)
 	for _, k := range []string{"width", "actualBoundingBoxLeft", "actualBoundingBoxRight", "fontBoundingBoxAscent",
 		"fontBoundingBoxDescent", "actualBoundingBoxAscent", "actualBoundingBoxDescent", "emHeightAscent",
 		"emHeightDescent", "hangingBaseline", "alphabeticBaseline", "ideographicBaseline"} {
 		k := k
-		acc(p, k, func(c sobek.FunctionCall) sobek.Value {
-			if o, ok := c.This.(*sobek.Object); ok {
-				if v := o.GetSymbol(tmSym); v != nil {
-					if m, ok := v.Export().(textMetrics); ok {
+		acc(p, k, func(c js.Call) js.Value {
+			if o := c.This.Object(); o != nil {
+				if v := o.Slot(tmSym); v != nil {
+					if m, ok := v.(textMetrics); ok {
 						return vm.ToValue(m[k])
 					}
 				}
 			}
-			panic(vm.NewTypeError("Illegal invocation"))
+			panic(vm.TypeError("Illegal invocation"))
 		}, nil)
 	}
 }
 
 // textMetrics is a TextMetrics of r: vertical values from the
 // textBaseline (up positive), horizontal from the alignment point.
-func (e *scriptEnv) textMetrics(r textRun) sobek.Value {
+func (e *scriptEnv) textMetrics(r textRun) js.Value {
 	s := r.shift
 	m := textMetrics{
 		"width":                    r.width,
@@ -1004,9 +1005,9 @@ func (e *scriptEnv) textMetrics(r textRun) sobek.Value {
 		"alphabeticBaseline":       -s,
 		"ideographicBaseline":      -r.descent - s,
 	}
-	o := e.vm.CreateObject(e.protos["TextMetrics"])
-	o.DefineDataPropertySymbol(tmSym, e.vm.ToValue(m), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-	return o
+	o := e.vm.NewObjectWithProto(e.protos["TextMetrics"])
+	o.SetSlot(tmSym, m)
+	return o.Value()
 }
 
 // canvasFilters are a filter's functions as the canvas draws them.

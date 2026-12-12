@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -9,7 +9,7 @@ package web
 import (
 	"math"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // evField is an event field: its default (a value whose Go type is the
@@ -54,8 +54,8 @@ func evNum(x *jsEvent, k string) float64 {
 		return v
 	case float32:
 		return float64(v)
-	case sobek.Value:
-		return v.ToFloat()
+	case js.Value:
+		return v.ToNumber()
 	}
 	return 0
 }
@@ -161,15 +161,15 @@ func kindFields(kind string) map[string]evField {
 
 // coerce is a dictionary member as its field's type (WebIDL's
 // conversions: a boolean of 1 is true).
-func coerce(fl evField, v sobek.Value) any {
-	if sobek.IsUndefined(v) {
+func coerce(fl evField, v js.Value) any {
+	if v.IsUndefined() {
 		return fl.def
 	}
 	switch fl.def.(type) {
 	case bool:
-		return v.ToBoolean()
+		return v.Truthy()
 	case float64:
-		return v.ToFloat()
+		return v.ToNumber()
 	case string:
 		return v.String()
 	}
@@ -177,11 +177,11 @@ func coerce(fl evField, v sobek.Value) any {
 }
 
 // fieldGetter reads field fl of the event it's called on.
-func (e *scriptEnv) fieldGetter(fl evField) sobek.Value {
-	return e.vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+func (e *scriptEnv) fieldGetter(fl evField) js.Value {
+	return e.vm.ToValue(func(c js.Call) js.Value {
 		x := eventOf(c.This)
 		if x == nil {
-			panic(e.vm.NewTypeError("Illegal invocation"))
+			panic(e.vm.TypeError("Illegal invocation"))
 		}
 		if v, ok := x.init[fl.name]; ok {
 			return e.value(v)
@@ -190,7 +190,7 @@ func (e *scriptEnv) fieldGetter(fl evField) sobek.Value {
 			return e.value(fl.derive(e, x))
 		}
 		if fl.name == "ports" || fl.name == "touches" || fl.name == "targetTouches" || fl.name == "changedTouches" {
-			return e.vm.NewArray()
+			return e.vm.NewArray().Value()
 		}
 		return e.value(fl.def)
 	})
@@ -198,32 +198,32 @@ func (e *scriptEnv) fieldGetter(fl evField) sobek.Value {
 
 // setupEventKinds makes the interfaces in eventKinds, with ctor making
 // each kind's constructor.
-func (e *scriptEnv) setupEventKinds(ctor func(kind string, parent *sobek.Object)) {
+func (e *scriptEnv) setupEventKinds(ctor func(kind string, parent *js.Object)) {
 	vm := e.vm
 	for _, k := range eventKinds {
 		ctor(k.name, e.protos[k.parent])
 		p := e.protos[k.name]
 		for _, fl := range k.fields {
-			p.DefineAccessorProperty(fl.name, e.fieldGetter(fl), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+			p.DefineAccessor(fl.name, e.fieldGetter(fl).Object(), nil, js.Enumerable|js.Configurable)
 		}
-		ctorObj := vm.Get(k.name).(*sobek.Object)
+		ctorObj := vm.Global().Get(k.name).Object()
 		for _, c := range k.consts {
-			p.DefineDataProperty(c.name, vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-			ctorObj.DefineDataProperty(c.name, vm.ToValue(c.v), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			p.Define(c.name, vm.ToValue(c.v), js.Enumerable)
+			ctorObj.Define(c.name, vm.ToValue(c.v), js.Enumerable)
 		}
 		for _, m := range k.methods {
-			p.Set(m, e.eventMethod(k.name, m))
+			p.Set(m, vm.ToValue(e.eventMethod(k.name, m)))
 		}
 	}
 }
 
 // eventMethod is one of the kinds' own methods.
-func (e *scriptEnv) eventMethod(kind, name string) func(sobek.FunctionCall) sobek.Value {
+func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 	vm := e.vm
-	this := func(c sobek.FunctionCall) *jsEvent {
+	this := func(c js.Call) *jsEvent {
 		x := eventOf(c.This)
 		if x == nil {
-			panic(vm.NewTypeError("Illegal invocation"))
+			panic(vm.TypeError("Illegal invocation"))
 		}
 		if x.init == nil {
 			x.init = map[string]any{}
@@ -231,35 +231,35 @@ func (e *scriptEnv) eventMethod(kind, name string) func(sobek.FunctionCall) sobe
 		return x
 	}
 	// initXEvent(type, bubbles, cancelable, then the fields in order).
-	legacyInit := func(fields ...string) func(sobek.FunctionCall) sobek.Value {
-		return func(c sobek.FunctionCall) sobek.Value {
+	legacyInit := func(fields ...string) func(js.Call) js.Value {
+		return func(c js.Call) js.Value {
 			x := this(c)
 			if x.dispatching {
-				return sobek.Undefined()
+				return js.Undefined
 			}
-			x.typ, x.bubbles, x.cancelable = c.Argument(0).String(), c.Argument(1).ToBoolean(), c.Argument(2).ToBoolean()
+			x.typ, x.bubbles, x.cancelable = c.Arg(0).String(), c.Arg(1).Truthy(), c.Arg(2).Truthy()
 			fs := kindFields(x.kind)
 			for i, k := range fields {
-				if fl, ok := fs[k]; ok && i+3 < len(c.Arguments) {
-					x.init[k] = coerce(fl, c.Argument(i+3))
+				if fl, ok := fs[k]; ok && i+3 < len(c.Args) {
+					x.init[k] = coerce(fl, c.Arg(i+3))
 				}
 			}
-			return sobek.Undefined()
+			return js.Undefined
 		}
 	}
 	switch name {
 	case "getModifierState":
-		return func(c sobek.FunctionCall) sobek.Value {
+		return func(c js.Call) js.Value {
 			x := this(c)
-			k := map[string]string{"Control": "ctrlKey", "Shift": "shiftKey", "Alt": "altKey", "Meta": "metaKey"}[c.Argument(0).String()]
+			k := map[string]string{"Control": "ctrlKey", "Shift": "shiftKey", "Alt": "altKey", "Meta": "metaKey"}[c.Arg(0).String()]
 			b, _ := x.init[k].(bool)
-			if v, ok := x.init[k].(sobek.Value); ok {
-				b = v.ToBoolean()
+			if v, ok := x.init[k].(js.Value); ok {
+				b = v.Truthy()
 			}
 			return vm.ToValue(b)
 		}
 	case "getCoalescedEvents", "getPredictedEvents", "getTargetRanges":
-		return func(c sobek.FunctionCall) sobek.Value { this(c); return vm.NewArray() }
+		return func(c js.Call) js.Value { this(c); return vm.NewArray().Value() }
 	case "initCustomEvent":
 		return legacyInit("detail")
 	case "initUIEvent":

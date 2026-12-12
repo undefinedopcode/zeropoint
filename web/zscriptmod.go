@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -43,104 +43,73 @@ type modLoader struct {
 
 	mu   sync.Mutex
 	mods map[string]*modEntry // by URL
-	urls map[sobek.ModuleRecord]string
 	imap importMap
 	n    int // inline modules so far
 }
 
 type modEntry struct {
-	url  string
-	rec  *sobek.SourceTextModuleRecord
-	deps []string // what it imports, resolved
-	err  error
-	done chan struct{}
+	url    string
+	parsed *js.ParsedModule // (parsed off the UI thread)
+	mod    *js.Module       // compiled, on the UI thread, when first linked
+	deps   []string         // what it imports, resolved
+	err    error
+	done   chan struct{}
 }
 
 func newModLoader(e *scriptEnv) *modLoader {
-	l := &modLoader{e: e, mods: map[string]*modEntry{}, urls: map[sobek.ModuleRecord]string{}}
+	l := &modLoader{e: e, mods: map[string]*modEntry{}}
 	vm := e.vm
-	vm.SetGetImportMetaProperties(func(m sobek.ModuleRecord) []sobek.MetaProperty {
-		u := l.urlOf(m)
+	vm.SetImportMeta(func(m *js.Module, meta *js.Object) {
+		u := m.Name
 		shown, _, _ := strings.Cut(u, "#module-") // an inline one's is the page's
-		return []sobek.MetaProperty{
-			{Key: "url", Value: vm.ToValue(shown)},
-			{Key: "resolve", Value: vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-				r, err := l.resolve(c.Argument(0).String(), u)
-				if err != nil {
-					panic(vm.NewTypeError(err.Error()))
-				}
-				return vm.ToValue(r)
-			})},
-		}
-	})
-	vm.SetImportModuleDynamically(func(ref any, spec sobek.Value, capability any) {
-		base := l.baseOf(ref)
-		u, err := l.resolve(spec.String(), base)
-		finish := func(rec sobek.ModuleRecord, err error) {
-			var jsErr any
+		meta.Set("url", js.Str(shown))
+		meta.Set("resolve", vm.ToValue(func(c js.Call) js.Value {
+			r, err := l.resolve(c.Arg(0).String(), u)
 			if err != nil {
-				jsErr = vm.NewTypeError("Failed to fetch dynamically imported module: " + err.Error())
-				rec = nil
+				panic(vm.TypeError("%s", err.Error()))
 			}
+			return js.Str(r)
+		}))
+	})
+	vm.SetModuleResolver(l.resolveHost)
+	vm.SetDynamicImporter(func(ref *js.Module, spec string, done func(*js.Module, error)) {
+		base := l.baseOf(ref)
+		u, err := l.resolve(spec, base)
+		finish := func(err error) {
 			e.guard("import()", func() error {
-				vm.FinishLoadingImportModule(ref, spec, capability, rec, jsErr)
-				_, err := vm.RunString("") // runs the promise jobs it queued
-				return err
+				if err != nil {
+					done(nil, fmt.Errorf("Failed to fetch dynamically imported module: %v", err))
+				} else {
+					done(l.compiled(u))
+				}
+				return vm.RunJobs()
 			})
 		}
 		if err != nil {
 			// Settled as a task, as a fetch failing would be.
-			e.post(func() { finish(nil, err) })
+			e.post(func() { finish(err) })
 			return
 		}
 		go func() {
 			err := l.graph(u, l.cors(nil))
-			e.post(func() {
-				if err != nil {
-					finish(nil, err)
-					return
-				}
-				finish(l.record(u), nil)
-			})
+			e.post(func() { finish(err) })
 		}()
 	})
 	return l
 }
 
-// urlOf is a module's URL ("" for one not this loader's).
-func (l *modLoader) urlOf(m sobek.ModuleRecord) string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.urls[m]
-}
-
 // baseOf is what a script or module's imports are relative to: a
 // module's URL, or the document's base.
-func (l *modLoader) baseOf(ref any) string {
-	if m, ok := ref.(sobek.ModuleRecord); ok {
-		if u := l.urlOf(m); u != "" {
-			return u
-		}
+func (l *modLoader) baseOf(ref *js.Module) string {
+	if ref != nil && ref.Name != "" {
+		return ref.Name
 	}
 	return l.e.resolve("")
 }
 
-func (l *modLoader) record(u string) *sobek.SourceTextModuleRecord {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if m := l.mods[u]; m != nil {
-		return m.rec
-	}
-	return nil
-}
-
-// resolveHost is sobek's resolver: modules already fetched, by the
-// specifier resolved against the one importing it.
-func (l *modLoader) resolveHost(ref any, spec string) (sobek.ModuleRecord, error) {
-	u, err := l.resolve(spec, l.baseOf(ref))
-	if err != nil {
-		return nil, err
-	}
+// entry is the module at u, fetched and parsed (nil if it wasn't
+// asked for, or isn't yet).
+func (l *modLoader) entry(u string) (*modEntry, error) {
 	l.mu.Lock()
 	m := l.mods[u]
 	l.mu.Unlock()
@@ -155,7 +124,35 @@ func (l *modLoader) resolveHost(ref any, spec string) (sobek.ModuleRecord, error
 	if m.err != nil {
 		return nil, m.err
 	}
-	return m.rec, nil
+	return m, nil
+}
+
+// compiled is the module at u, compiled in e's runtime (on the UI
+// thread), once.
+func (l *modLoader) compiled(u string) (*js.Module, error) {
+	m, err := l.entry(u)
+	if err != nil {
+		return nil, err
+	}
+	if m.mod == nil {
+		mod, err := l.e.vm.CompileParsed(m.parsed)
+		if err != nil {
+			return nil, err
+		}
+		m.mod = mod
+	}
+	return m.mod, nil
+}
+
+// resolveHost is the runtime's resolver (on the UI thread): modules
+// already fetched, by the specifier resolved against the one importing
+// it.
+func (l *modLoader) resolveHost(ref *js.Module, spec string) (*js.Module, error) {
+	u, err := l.resolve(spec, l.baseOf(ref))
+	if err != nil {
+		return nil, err
+	}
+	return l.compiled(u)
 }
 
 // fetchOpts is how a module graph is fetched: a crossorigin attribute's
@@ -197,22 +194,8 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 		}
 		return nil
 	}
-	if err := walk(u); err != nil {
-		return err
-	}
-	// Compiled here, off the UI thread (sobek compiles each module once,
-	// whichever goroutine gets there first, and links without a runtime).
-	if rec := l.record(u); rec != nil {
-		if err := rec.Link(); err != nil {
-			l.mu.Lock()
-			if m := l.mods[u]; m != nil && m.err == nil {
-				m.err = err
-			}
-			l.mu.Unlock()
-			return err
-		}
-	}
-	return nil
+	// (Parsed here, off the UI thread; compiled and linked on it.)
+	return walk(u)
 }
 
 // inline parses an inline module and fetches what it imports.
@@ -252,12 +235,12 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 				return
 			}
 		}
-		rec, err := sobek.ParseModule(u, src, l.resolveHost)
+		pm, err := js.ParseModule(u, src)
 		if err != nil {
 			m.err = err
 			return
 		}
-		for _, spec := range rec.RequestedModules() {
+		for _, spec := range pm.Requests() {
 			d, err := l.resolve(spec, u)
 			if err != nil {
 				m.err = err
@@ -266,8 +249,7 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 			m.deps = append(m.deps, d)
 		}
 		l.mu.Lock()
-		m.rec = rec
-		l.urls[rec] = u
+		m.parsed = pm
 		l.mu.Unlock()
 	}()
 	return m
@@ -335,43 +317,39 @@ func jsType(ct string) bool {
 // run links and evaluates the module at u (already fetched), on the UI
 // thread.
 func (l *modLoader) run(u string) error {
-	rec := l.record(u)
-	if rec == nil {
-		return fmt.Errorf("module %s wasn't loaded", u)
-	}
 	var out error
 	l.e.guardFor(l.e.runLimit, u, func() error {
-		if err := rec.Link(); err != nil { // compiled already (graph): quick
+		mod, err := l.compiled(u)
+		if err != nil {
 			out = err
 			return err
 		}
-		p := l.e.vm.CyclicModuleRecordEvaluate(rec, l.resolveHost)
-		if p.State() == sobek.PromiseStateRejected {
+		if err := l.e.vm.LinkModule(mod); err != nil {
+			out = err
+			return err
+		}
+		p, err := l.e.vm.EvaluateModule(mod)
+		if err != nil {
+			out = err
+			return err
+		}
+		if st, v := l.e.vm.PromiseState(p); st == "rejected" {
 			out = errors.New("threw")
-			return promiseError(p)
+			return promiseError(v)
 		}
 		return nil
 	})
 	return out
 }
 
-// promiseError is what a rejected promise was rejected with, as an error.
-func promiseError(p *sobek.Promise) error {
-	v := p.Result()
-	if o, ok := v.(*sobek.Object); ok {
-		switch x := o.Export().(type) {
-		case *sobek.Exception:
-			return errors.New(x.String())
-		case error:
-			return x
-		}
+// promiseError is what a rejected promise was rejected with (v), as an
+// error.
+func promiseError(v js.Value) error {
+	if o := v.Object(); o != nil {
 		// A JS Error: its stack has the message and where.
-		if s := o.Get("stack"); s != nil && !sobek.IsUndefined(s) {
+		if s := o.Get("stack"); s.IsString() {
 			return errors.New(s.String())
 		}
-	}
-	if v == nil {
-		return errors.New("rejected")
 	}
 	return errors.New(v.String())
 }

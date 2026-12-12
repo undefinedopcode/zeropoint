@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -18,7 +18,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // docOwner is the runtime whose document d is, among the windows of e's
@@ -124,14 +124,14 @@ func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, phase int) {
 				g.removeListener(t, ev.typ, l.fn, l.capture)
 			}
 			g.calls++
-			g.call(l.fn, this, obj)
+			g.call(l.fn, this, obj.Value())
 			if ev.stopNow {
 				return
 			}
 		}
-		if phase != 1 && hasH && h != nil && !sobek.IsNull(h) {
+		if phase != 1 && hasH && !h.IsUndefined() && !h.IsNull() {
 			g.calls++
-			r := g.call(h, this, obj)
+			r := g.call(h, this, obj.Value())
 			if b, ok := r.Export().(bool); ok && !b && ev.cancelable {
 				ev.prevented = true
 			}
@@ -206,9 +206,9 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 
 // frameDocument is x's document as e's runtime sees it: wrapped, if e may
 // reach it (same origin), else null.
-func (e *scriptEnv) frameDocument(x *Zero) sobek.Value {
+func (e *scriptEnv) frameDocument(x *Zero) js.Value {
 	if x == nil || !e.sameOrigin(x) {
-		return sobek.Null()
+		return js.Null
 	}
 	if x.js != nil && !x.js.closed {
 		return e.wrap(x.js.d.dom.Root)
@@ -216,34 +216,34 @@ func (e *scriptEnv) frameDocument(x *Zero) sobek.Value {
 	if x.cur != nil {
 		return e.wrap(x.cur.dom.Root)
 	}
-	return sobek.Null()
+	return js.Null
 }
 
 // setupSameOrigin gives the prelude and the window what reaches another
 // window's document.
-func (e *scriptEnv) setupSameOrigin(host *sobek.Object) {
+func (e *scriptEnv) setupSameOrigin(host *js.Object) {
 	vm, z := e.vm, e.z
-	host.Set("winProxyHook", func(c sobek.FunctionCall) sobek.Value {
-		e.winProxyFn = c.Argument(0)
-		return sobek.Undefined()
+	host.SetOperation("winProxyHook", 0, func(c js.Call) js.Value {
+		e.winProxyFn = c.Arg(0)
+		return js.Undefined
 	})
 	// frameDoc(iframe): contentDocument.
-	host.Set("frameDoc", func(c sobek.FunctionCall) sobek.Value {
-		n := e.nodeOf(c.Argument(0))
+	host.SetOperation("frameDoc", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
 		if n == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		f := z.ensureFrame(n)
 		if f == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		return e.frameDocument(f.child)
 	})
 	// winDoc(handle): a window proxy's document, or a SecurityError.
-	host.Set("winDoc", func(c sobek.FunctionCall) sobek.Value {
-		x := engineOf(uint64(c.Argument(0).ToInteger()))
+	host.SetOperation("winDoc", 0, func(c js.Call) js.Value {
+		x := engineOf(uint64(c.Arg(0).ToInteger()))
 		if x == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		if !e.sameOrigin(x) {
 			panic(e.domErr("SecurityError", "Blocked a frame with origin \""+z.docOrigin()+"\" from accessing a cross-origin frame."))
@@ -252,19 +252,19 @@ func (e *scriptEnv) setupSameOrigin(host *sobek.Object) {
 	})
 	// winFrameElement(handle): the iframe a window is in, for a window of
 	// e's origin whose parent is too.
-	host.Set("winFrameElement", func(c sobek.FunctionCall) sobek.Value {
-		x := engineOf(uint64(c.Argument(0).ToInteger()))
+	host.SetOperation("winFrameElement", 0, func(c js.Call) js.Value {
+		x := engineOf(uint64(c.Arg(0).ToInteger()))
 		if x == nil || x.host == nil || !e.sameOrigin(x.host.parent) {
-			return sobek.Null()
+			return js.Null
 		}
 		return e.wrap(x.host.el)
 	})
-	e.window.DefineAccessorProperty("frameElement", vm.ToValue(func() sobek.Value {
+	e.window.DefineAccessor("frameElement", vm.ToValue(func() js.Value {
 		if z.host == nil || !e.sameOrigin(z.host.parent) {
-			return sobek.Null()
+			return js.Null
 		}
 		return e.wrap(z.host.el)
-	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}).Object(), nil, js.Enumerable|js.Configurable)
 }
 
 // ----------------------------------------------- document.open/write --
@@ -351,9 +351,9 @@ func (e *scriptEnv) docClose(d *dom.Document) {
 }
 
 // winProxyOf is e's proxy for x's window (the prelude's, one per window).
-func (e *scriptEnv) winProxyOf(x *Zero) sobek.Value {
-	if e.winProxyFn == nil || x == nil {
-		return sobek.Null()
+func (e *scriptEnv) winProxyOf(x *Zero) js.Value {
+	if e.winProxyFn.IsUndefined() || x == nil {
+		return js.Null
 	}
-	return e.call(e.winProxyFn, sobek.Undefined(), e.vm.ToValue(x.winHandle()))
+	return e.call(e.winProxyFn, js.Undefined, e.vm.ToValue(x.winHandle()))
 }

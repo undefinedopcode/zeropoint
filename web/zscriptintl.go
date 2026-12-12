@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -16,7 +16,7 @@ import (
 	"unicode"
 
 	"github.com/go-text/typesetting/segmenter"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -80,41 +80,41 @@ func (e *scriptEnv) languages() []string {
 	return DefaultLanguages()
 }
 
-// setupIntl gives scripts Intl (sobek has none), in JS over these:
+// setupIntl gives scripts Intl (the engine has none), in JS over these:
 // __tz (a time's fields in a zone, "" the system's, from Go's zone
 // database), __intl (a locale's data), __collator (x/text's collation)
 // and __segment (UAX #29 grapheme and word boundaries).
 func (e *scriptEnv) setupIntl() {
 	vm := e.vm
-	vm.Set("__tz", func(ms float64, zone string) sobek.Value {
+	vm.Global().Set("__tz", vm.ToValue(func(ms float64, zone string) js.Value {
 		loc, name := time.Local, localZone()
 		if zone != "" {
 			l, err := loadZone(zone)
 			if err != nil {
-				return sobek.Null()
+				return js.Null
 			}
 			loc, name = l, l.String()
 		}
 		t := time.UnixMilli(int64(ms)).In(loc)
 		abbr, off := t.Zone()
 		return vm.ToValue([]any{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second(), int(t.Weekday()), abbr, name, off / 60})
-	})
+	}))
 	native := vm.NewObject()
-	native.Set("locales", intlLocales())
-	native.Set("languages", e.languages())
-	native.Set("data", func(loc, section string) sobek.Value {
+	native.Set("locales", vm.ToValue(intlLocales()))
+	native.Set("languages", vm.ToValue(e.languages()))
+	native.Set("data", vm.ToValue(func(loc, section string) js.Value {
 		if j := intlLocaleData(loc, section); j != "" {
 			return vm.ToValue(j)
 		}
-		return sobek.Null()
-	})
-	native.Set("collator", func(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool) sobek.Value {
+		return js.Null
+	}))
+	native.Set("collator", vm.ToValue(func(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool) js.Value {
 		return vm.ToValue(newCollator(loc, sensitivity, numeric, caseFirst, ignorePunct))
-	})
-	native.Set("segment", func(s, granularity string) sobek.Value {
+	}))
+	native.Set("segment", vm.ToValue(func(s, granularity string) js.Value {
 		return vm.ToValue(segmentUTF16(s, granularity))
-	})
-	vm.Set("__intl", native)
+	}))
+	vm.Global().Set("__intl", native.Value())
 	e.vm.MarkBuiltin("intl")
 	e.run("intl", scriptIntl)
 }

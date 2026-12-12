@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -24,7 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // The network as scripts have it: fetch and XMLHttpRequest (the prelude
@@ -105,15 +105,13 @@ func (e *scriptEnv) setupNet() {
 	host := vm.NewObject()
 	// request(req, body, done): done(error, reply, ArrayBuffer) later, as
 	// a task.
-	args := func(c sobek.FunctionCall) (req hostRequest, body []byte) {
-		if err := vm.ExportTo(c.Argument(0), &req); err != nil {
-			panic(vm.NewTypeError("bad request"))
+	args := func(c js.Call) (req hostRequest, body []byte) {
+		if err := vm.ExportTo(c.Arg(0), &req); err != nil {
+			panic(vm.TypeError("bad request"))
 		}
-		switch b := c.Argument(1).Export().(type) {
+		switch b := c.Arg(1).Export().(type) {
 		case string:
 			body = []byte(b)
-		case sobek.ArrayBuffer:
-			body = append([]byte(nil), b.Bytes()...)
 		case []byte:
 			body = append([]byte(nil), b...)
 		}
@@ -122,7 +120,7 @@ func (e *scriptEnv) setupNet() {
 	// requestSync(req, body): {error, reply, buf}, now. A synchronous
 	// XHR: the page waits, as it does in browsers; the task's time limit
 	// doesn't count the wait.
-	host.Set("requestSync", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("requestSync", 0, func(c js.Call) js.Value {
 		req, body := args(c)
 		e.waiting.Add(1)
 		start := time.Now()
@@ -132,16 +130,16 @@ func (e *scriptEnv) setupNet() {
 		e.logRequest(req, reply, len(data), took, err)
 		out := vm.NewObject()
 		if err != nil {
-			out.Set("error", err.Error())
-			return out
+			out.Set("error", js.Str(err.Error()))
+			return out.Value()
 		}
-		out.Set("reply", reply)
-		out.Set("buf", vm.NewArrayBuffer(data))
-		return out
+		out.Set("reply", vm.ToValue(reply))
+		out.Set("buf", vm.NewArrayBuffer(data).Value())
+		return out.Value()
 	})
-	host.Set("request", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("request", 0, func(c js.Call) js.Value {
 		req, body := args(c)
-		done := c.Argument(2)
+		done := c.Arg(2)
 		e.netBusy.Add(1)
 		go func() {
 			defer e.netBusy.Add(-1) // (after its answer's queued)
@@ -151,21 +149,21 @@ func (e *scriptEnv) setupNet() {
 			e.post(func() {
 				e.logRequest(req, reply, len(data), took, err)
 				if err != nil {
-					e.call(done, sobek.Undefined(), vm.ToValue(err.Error()), sobek.Null(), sobek.Null())
+					e.call(done, js.Undefined, vm.ToValue(err.Error()), js.Null, js.Null)
 					return
 				}
-				e.call(done, sobek.Undefined(), sobek.Null(), vm.ToValue(reply), vm.ToValue(vm.NewArrayBuffer(data)))
+				e.call(done, js.Undefined, js.Null, vm.ToValue(reply), vm.ToValue(vm.NewArrayBuffer(data)))
 			})
 		}()
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	// fetch(req, body, cb): a request whose body comes as it arrives:
 	// cb("head", reply) once the headers are in, then cb("data",
 	// ArrayBuffer) for each part, and cb("end") — or cb("error", message)
 	// at any point. It returns an id for fetchCancel.
-	host.Set("fetch", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("fetch", 0, func(c js.Call) js.Value {
 		req, body := args(c)
-		cb := c.Argument(2)
+		cb := c.Arg(2)
 		ctx, cancel := context.WithCancel(e.ctx)
 		e.fetchSeq++
 		id := e.fetchSeq
@@ -173,7 +171,7 @@ func (e *scriptEnv) setupNet() {
 			e.fetches = map[int64]context.CancelFunc{}
 		}
 		e.fetches[id] = cancel
-		say := func(args ...sobek.Value) { e.call(cb, sobek.Undefined(), args...) }
+		say := func(args ...js.Value) { e.call(cb, js.Undefined, args...) }
 		e.netBusy.Add(1)
 		go func() {
 			defer e.netBusy.Add(-1) // (after its last part's queued)
@@ -225,17 +223,15 @@ func (e *scriptEnv) setupNet() {
 		return vm.ToValue(id)
 	})
 	// fetchCancel(id): the page no longer wants the rest of a fetch.
-	host.Set("fetchCancel", func(c sobek.FunctionCall) sobek.Value {
-		if cancel := e.fetches[c.Argument(0).ToInteger()]; cancel != nil {
+	host.SetOperation("fetchCancel", 0, func(c js.Call) js.Value {
+		if cancel := e.fetches[c.Arg(0).ToInteger()]; cancel != nil {
 			cancel()
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	host.Set("utf8", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("utf8", 0, func(c js.Call) js.Value {
 		var b []byte
-		switch x := c.Argument(0).Export().(type) {
-		case sobek.ArrayBuffer:
-			b = x.Bytes()
+		switch x := c.Arg(0).Export().(type) {
 		case []byte:
 			b = x
 		case string:
@@ -246,36 +242,36 @@ func (e *scriptEnv) setupNet() {
 		}
 		return vm.ToValue(string(b))
 	})
-	host.Set("encode", func(s string) sobek.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
-	host.Set("resolve", func(s string) string { return e.resolve(s) })
-	host.Set("origin", origin(e.d.url))
-	host.Set("adopt", func(c sobek.FunctionCall) sobek.Value {
+	host.Set("encode", vm.ToValue(func(s string) js.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) }))
+	host.Set("resolve", vm.ToValue(func(s string) string { return e.resolve(s) }))
+	host.Set("origin", js.Str(origin(e.d.url)))
+	host.SetOperation("adopt", 0, func(c js.Call) js.Value {
 		var texts []string
-		if o, ok := c.Argument(1).(*sobek.Object); ok {
+		if o := c.Arg(1).Object(); o != nil {
 			for _, k := range o.Keys() {
 				texts = append(texts, o.Get(k).String())
 			}
 		}
-		e.adopt(e.nodeOf(c.Argument(0)), texts)
-		return sobek.Undefined()
+		e.adopt(e.nodeOf(c.Arg(0)), texts)
+		return js.Undefined
 	})
 	// styleSheet: a <style>'s sheet as a script changed it, made when the
 	// element's text was base.
-	host.Set("styleSheet", func(c sobek.FunctionCall) sobek.Value {
-		e.styleSheet(e.nodeOf(c.Argument(0)), c.Argument(1).String(), c.Argument(2).String())
-		return sobek.Undefined()
+	host.SetOperation("styleSheet", 0, func(c js.Call) js.Value {
+		e.styleSheet(e.nodeOf(c.Arg(0)), c.Arg(1).String(), c.Arg(2).String())
+		return js.Undefined
 	})
 	e.setupCrypto(host)
 	// boxSizes(el): [content width, height, border-box width, height,
 	// padding-left, padding-top], or null with no box (ResizeObserver).
-	host.Set("boxSizes", func(c sobek.FunctionCall) sobek.Value {
-		n := e.nodeOf(c.Argument(0))
+	host.SetOperation("boxSizes", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
 		if n == nil {
-			return sobek.Null()
+			return js.Null
 		}
 		r, ok := e.rect(n)
 		if !ok {
-			return sobek.Null()
+			return js.Null
 		}
 		bw, bh, cw, ch, pl, pt := r[2], r[3], r[2], r[3], float32(0), float32(0)
 		if pg := e.z.page; pg != nil {
@@ -289,32 +285,32 @@ func (e *scriptEnv) setupNet() {
 		return vm.ToValue([]float32{cw, ch, bw, bh, pl, pt})
 	})
 	// onLayout(fn): fn is called after each layout (null: no more).
-	host.Set("onLayout", func(c sobek.FunctionCall) sobek.Value {
-		e.onLayout, _ = sobek.AssertFunction(c.Argument(0))
-		return sobek.Undefined()
+	host.SetOperation("onLayout", 0, func(c js.Call) js.Value {
+		e.onLayout, _ = assertFunction(c.Arg(0))
+		return js.Undefined
 	})
 	e.setupWindows(host)
 	e.setupPorts(host)
 	e.setupSameOrigin(host)
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
-	host.Set("cssSupports", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("cssSupports", 0, func(c js.Call) js.Value {
 		if e.d == nil || e.d.styler == nil {
 			return vm.ToValue(false)
 		}
 		st := e.d.styler
-		if len(c.Arguments) >= 2 {
-			prop := strings.TrimSpace(c.Argument(0).String())
+		if len(c.Args) >= 2 {
+			prop := strings.TrimSpace(c.Arg(0).String())
 			if !strings.HasPrefix(prop, "--") {
 				prop = strings.ToLower(prop)
 			}
-			return vm.ToValue(st.Supports(prop, css.TrimWS(css.Tokenize(c.Argument(1).String()))))
+			return vm.ToValue(st.Supports(prop, css.TrimWS(css.Tokenize(c.Arg(1).String()))))
 		}
-		return vm.ToValue(css.SupportsCondition(c.Argument(0).String(), css.Options{Supports: st.Supports}))
+		return vm.ToValue(css.SupportsCondition(c.Arg(0).String(), css.Options{Supports: st.Supports}))
 	})
 	// navTiming(): the document's navigation, in page time (zeros for
 	// what hasn't happened or isn't known): Navigation Timing's entry.
-	host.Set("navTiming", func() sobek.Value {
+	host.Set("navTiming", vm.ToValue(func() js.Value {
 		o := map[string]any{"type": "navigate", "responseStatus": 0, "transferSize": 0, "contentType": ""}
 		for k, v := range e.milestones {
 			o[k] = v
@@ -329,33 +325,33 @@ func (e *scriptEnv) setupNet() {
 			}
 		}
 		return vm.ToValue(o)
-	})
+	}))
 	// priv(name): a private symbol, for the prelude's own state on its
 	// objects (never among their keys).
-	host.Set("priv", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(sobek.NewPrivateSymbol(c.Argument(0).String()))
+	host.SetOperation("priv", 0, func(c js.Call) js.Value {
+		return vm.NewPrivateSymbol(c.Arg(0).String()).Value()
 	})
 	// task(f): f as a task, queued now (a message's delivery: not by a
 	// timer, whose firing comes from another goroutine, too late for
 	// the frame it was posted in).
-	host.Set("task", func(c sobek.FunctionCall) sobek.Value {
-		f := c.Argument(0)
-		e.post(func() { e.call(f, sobek.Undefined()) })
-		return sobek.Undefined()
+	host.SetOperation("task", 0, func(c js.Call) js.Value {
+		f := c.Arg(0)
+		e.post(func() { e.call(f, js.Undefined) })
+		return js.Undefined
 	})
 	// handlerProps(proto, types): the prelude's interfaces' on<type>s.
-	host.Set("handlerProps", func(c sobek.FunctionCall) sobek.Value {
-		if p, ok := c.Argument(0).(*sobek.Object); ok {
-			e.handlerProps(p, c.Argument(1).String())
+	host.SetOperation("handlerProps", 0, func(c js.Call) js.Value {
+		if p := c.Arg(0).Object(); p != nil {
+			e.handlerProps(p, c.Arg(1).String())
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	e.setupWorkers(host)
 	e.setupRealms(host)
 	e.setupBlobs(host)
 	e.setupSockets(host)
 	e.hostObj = host
-	vm.GlobalObject().Set("__host", host)
+	vm.Global().Set("__host", host.Value())
 }
 
 // request makes a script's request (off the UI thread).
@@ -740,59 +736,59 @@ type storageObject struct {
 
 // Get is an item, by its key; Storage.prototype's members (and
 // Object.prototype's) win over items of their names, as in browsers.
-func (o *storageObject) Get(k string) sobek.Value {
+func (o *storageObject) Get(k string) (js.Value, bool) {
 	if o.e.storageNames[k] {
-		return nil
+		return js.Undefined, false
 	}
 	if v, ok := o.s.get(k); ok {
-		return o.e.vm.ToValue(v)
+		return o.e.vm.ToValue(v), true
 	}
-	return nil
+	return js.Undefined, false
 }
 
 // setupStorage makes Storage and the two storages.
-func (e *scriptEnv) setupStorage(g *sobek.Object) {
+func (e *scriptEnv) setupStorage(g *js.Object) {
 	vm := e.vm
 	p := e.ctor("Storage", nil)
-	objs := map[*sobek.Object]*webStorage{}
-	this := func(c sobek.FunctionCall) *webStorage {
-		if o, ok := c.This.(*sobek.Object); ok {
+	objs := map[*js.Object]*webStorage{}
+	this := func(c js.Call) *webStorage {
+		if o := c.This.Object(); o != nil {
 			if s := objs[o]; s != nil {
 				return s
 			}
 		}
-		panic(vm.NewTypeError("Illegal invocation"))
+		panic(vm.TypeError("Illegal invocation"))
 	}
-	p.Set("getItem", func(c sobek.FunctionCall) sobek.Value {
-		if v, ok := this(c).get(c.Argument(0).String()); ok {
+	p.SetOperation("getItem", 0, func(c js.Call) js.Value {
+		if v, ok := this(c).get(c.Arg(0).String()); ok {
 			return vm.ToValue(v)
 		}
-		return sobek.Null()
+		return js.Null
 	})
-	p.Set("setItem", func(c sobek.FunctionCall) sobek.Value {
-		if !this(c).set(c.Argument(0).String(), c.Argument(1).String()) {
+	p.SetOperation("setItem", 0, func(c js.Call) js.Value {
+		if !this(c).set(c.Arg(0).String(), c.Arg(1).String()) {
 			panic(e.domErr("QuotaExceededError", "the quota has been exceeded"))
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	p.Set("removeItem", func(c sobek.FunctionCall) sobek.Value {
-		this(c).remove(c.Argument(0).String())
-		return sobek.Undefined()
+	p.SetOperation("removeItem", 0, func(c js.Call) js.Value {
+		this(c).remove(c.Arg(0).String())
+		return js.Undefined
 	})
-	p.Set("clear", func(c sobek.FunctionCall) sobek.Value { this(c).clear(); return sobek.Undefined() })
-	p.Set("key", func(c sobek.FunctionCall) sobek.Value {
+	p.SetOperation("clear", 0, func(c js.Call) js.Value { this(c).clear(); return js.Undefined })
+	p.SetOperation("key", 0, func(c js.Call) js.Value {
 		ks := this(c).keys()
-		if i := int(c.Argument(0).ToInteger()); i >= 0 && i < len(ks) {
+		if i := int(c.Arg(0).ToInteger()); i >= 0 && i < len(ks) {
 			return vm.ToValue(ks[i])
 		}
-		return sobek.Null()
+		return js.Null
 	})
-	p.DefineAccessorProperty("length", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+	p.DefineAccessor("length", vm.ToValue(func(c js.Call) js.Value {
 		return vm.ToValue(len(this(c).keys()))
-	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}).Object(), nil, js.Enumerable|js.Configurable)
 	e.storageNames = map[string]bool{"getItem": true, "setItem": true, "removeItem": true, "clear": true, "key": true,
 		"length": true, "constructor": true}
-	if v, err := vm.RunString(`Object.getOwnPropertyNames(Object.prototype)`); err == nil {
+	if v, err := vm.RunScript("", `Object.getOwnPropertyNames(Object.prototype)`); err == nil {
 		var names []string
 		if vm.ExportTo(v, &names) == nil {
 			for _, k := range names {
@@ -801,14 +797,14 @@ func (e *scriptEnv) setupStorage(g *sobek.Object) {
 		}
 	}
 	for name, s := range map[string]*webStorage{"localStorage": e.storage, "sessionStorage": e.session} {
-		o := vm.NewDynamicObject(&storageObject{e, s})
-		o.SetPrototype(p)
+		o := vm.NewDynamicObject(&storageObject{e, s}, nil)
+		o.SetProto(p)
 		objs[o] = s
-		g.Set(name, o)
+		g.Set(name, o.Value())
 	}
 }
 
-func (o *storageObject) Set(k string, v sobek.Value) bool {
+func (o *storageObject) Set(k string, v js.Value) bool {
 	return o.s.set(k, v.String())
 }
 func (o *storageObject) Has(k string) bool    { _, ok := o.s.get(k); return ok }
@@ -844,7 +840,7 @@ func (e *scriptEnv) laidOut() {
 		e.layoutQueued = false
 		if f := e.onLayout; f != nil {
 			e.guard("a ResizeObserver", func() error {
-				_, err := f(sobek.Undefined())
+				_, err := f(js.Undefined)
 				return err
 			})
 		}

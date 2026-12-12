@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 // A Timeline records how a page loads, for tools (webshot -timing): the
@@ -360,7 +360,7 @@ func shortURL(u string) string {
 // StartJSProfile samples what pages' scripts run (every 10ms, in pprof's
 // form: their functions, with file and line), until StopJSProfile, which
 // writes it to w.
-func StartJSProfile(w io.Writer) error { return sobek.StartProfile(w) }
+func StartJSProfile(w io.Writer) error { return js.StartProfile(w) }
 
 // StopJSProfile ends StartJSProfile's sampling and writes the profile.
-func StopJSProfile() { sobek.StopProfile() }
+func StopJSProfile() { js.StopProfile() }

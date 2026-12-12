@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -17,7 +17,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
 var engines struct {
@@ -112,29 +112,29 @@ func (z *Zero) docOrigin() string {
 }
 
 // setupWindows gives the prelude the window graph.
-func (e *scriptEnv) setupWindows(host *sobek.Object) {
+func (e *scriptEnv) setupWindows(host *js.Object) {
 	vm, z := e.vm, e.z
-	handle := func(c sobek.FunctionCall, i int) *Zero { return engineOf(uint64(c.Argument(i).ToInteger())) }
-	hv := func(x *Zero) sobek.Value {
+	handle := func(c js.Call, i int) *Zero { return engineOf(uint64(c.Arg(i).ToInteger())) }
+	hv := func(x *Zero) js.Value {
 		if x == nil {
 			return vm.ToValue(0)
 		}
 		return vm.ToValue(x.winHandle())
 	}
-	host.Set("winSelf", func() sobek.Value { return hv(z) })
-	host.Set("winParentOf", func(c sobek.FunctionCall) sobek.Value {
+	host.Set("winSelf", e.vm.ToValue(func() js.Value { return hv(z) }))
+	host.SetOperation("winParentOf", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil {
 			return hv(x.parentEngine())
 		}
 		return hv(nil)
 	})
-	host.Set("winTopOf", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("winTopOf", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil {
 			return hv(x.topEngine())
 		}
 		return hv(nil)
 	})
-	host.Set("winFrames", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("winFrames", 0, func(c js.Call) js.Value {
 		var hs []any
 		if x := handle(c, 0); x != nil {
 			for _, f := range x.childFrames() {
@@ -143,73 +143,73 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 		}
 		return vm.ToValue(hs)
 	})
-	host.Set("winNamed", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("winNamed", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil {
-			return hv(x.namedFrame(c.Argument(1).String(), false))
+			return hv(x.namedFrame(c.Arg(1).String(), false))
 		}
 		return hv(nil)
 	})
-	host.Set("winClosed", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(handle(c, 0) == nil) })
-	host.Set("winHref", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("winClosed", 0, func(c js.Call) js.Value { return vm.ToValue(handle(c, 0) == nil) })
+	host.SetOperation("winHref", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil && x.docOrigin() == z.docOrigin() && x.pageURL() != nil {
 			return vm.ToValue(x.pageURL().String())
 		}
 		panic(e.domErr("SecurityError", "Blocked a frame from accessing a cross-origin frame."))
 	})
 	// winPost(handle, data, targetOrigin, transferObjs, transferPortIds)
-	host.Set("winPost", func(c sobek.FunctionCall) sobek.Value {
-		e.postTo(handle(c, 0), c.Argument(1), c.Argument(2).String(), e.transferOf(c.Argument(3), c.Argument(4)))
-		return sobek.Undefined()
+	host.SetOperation("winPost", 0, func(c js.Call) js.Value {
+		e.postTo(handle(c, 0), c.Arg(1), c.Arg(2).String(), e.transferOf(c.Arg(3), c.Arg(4)))
+		return js.Undefined
 	})
-	host.Set("blobHook", func(c sobek.FunctionCall) sobek.Value {
-		e.blobBytesFn = c.Argument(0)
-		return sobek.Undefined()
+	host.SetOperation("blobHook", 0, func(c js.Call) js.Value {
+		e.blobBytesFn = c.Arg(0)
+		return js.Undefined
 	})
-	host.Set("winNavigate", func(c sobek.FunctionCall) sobek.Value {
+	host.SetOperation("winNavigate", 0, func(c js.Call) js.Value {
 		x := handle(c, 0)
 		if x == nil {
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		link := z.resolve(c.Argument(1).String())
+		link := z.resolve(c.Arg(1).String())
 		if link == "" {
-			panic(e.domErr("SyntaxError", "'"+c.Argument(1).String()+"' is not a valid URL."))
+			panic(e.domErr("SyntaxError", "'"+c.Arg(1).String()+"' is not a valid URL."))
 		}
 		if !z.mayNavigate(x) {
 			e.log("trace", "navigation of another frame refused: "+link)
-			return sobek.Undefined()
+			return js.Undefined
 		}
-		from, user, replace := z.pageURL(), z.activated(), c.Argument(2).ToBoolean()
+		from, user, replace := z.pageURL(), z.activated(), c.Arg(2).Truthy()
 		e.post(func() { x.followFrom(link, from, user, replace) })
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	host.Set("frameOf", func(c sobek.FunctionCall) sobek.Value {
-		if n := e.nodeOf(c.Argument(0)); n != nil {
+	host.SetOperation("frameOf", 0, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
 			if f := z.ensureFrame(n); f != nil {
 				return hv(f.child)
 			}
 		}
 		return hv(nil)
 	})
-	host.Set("onWinMessage", func(c sobek.FunctionCall) sobek.Value {
-		e.winMessageFn = c.Argument(0)
-		return sobek.Undefined()
+	host.SetOperation("onWinMessage", 0, func(c js.Call) js.Value {
+		e.winMessageFn = c.Arg(0)
+		return js.Undefined
 	})
-	host.Set("onFrames", func(c sobek.FunctionCall) sobek.Value {
-		e.framesFn = c.Argument(0)
-		return sobek.Undefined()
+	host.SetOperation("onFrames", 0, func(c js.Call) js.Value {
+		e.framesFn = c.Arg(0)
+		return js.Undefined
 	})
-	host.Set("frameName", func() string {
+	host.Set("frameName", e.vm.ToValue(func() string {
 		if z.host != nil {
 			return z.host.el.Attr("name")
 		}
 		return ""
-	})
+	}))
 }
 
 // postTo sends a message to window x (postMessage): cloned into x's
 // runtime now, delivered there as a task, if x's document is still of
 // targetOrigin.
-func (e *scriptEnv) postTo(x *Zero, data sobek.Value, targetOrigin string, t *transfer) {
+func (e *scriptEnv) postTo(x *Zero, data js.Value, targetOrigin string, t *transfer) {
 	// The target origin is checked before anything's sent (a bad one
 	// throws even when the window's gone).
 	want := ""
@@ -247,8 +247,8 @@ func (e *scriptEnv) postTo(x *Zero, data sobek.Value, targetOrigin string, t *tr
 			xe.log("error", "a message couldn't be read: "+err.Error())
 			return
 		}
-		if xe.winMessageFn != nil {
-			xe.call(xe.winMessageFn, sobek.Undefined(), copy, xe.vm.ToValue(from), xe.vm.ToValue(src), ports)
+		if !xe.winMessageFn.IsUndefined() {
+			xe.call(xe.winMessageFn, js.Undefined, copy, xe.vm.ToValue(from), xe.vm.ToValue(src), ports)
 		}
 	})
 }
@@ -361,7 +361,7 @@ func (z *Zero) followTarget(link, target string) {
 // window[i], window[name]).
 func (z *Zero) framesChanged() {
 	e := z.scriptsOn()
-	if e == nil || e.framesFn == nil {
+	if e == nil || e.framesFn.IsUndefined() {
 		return
 	}
 	var names []string
@@ -380,6 +380,6 @@ func (z *Zero) framesChanged() {
 		for _, s := range list {
 			ns = append(ns, s)
 		}
-		e.call(e.framesFn, sobek.Undefined(), e.vm.ToValue(n), e.vm.ToValue(ns))
+		e.call(e.framesFn, js.Undefined, e.vm.ToValue(n), e.vm.ToValue(ns))
 	})
 }

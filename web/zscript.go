@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -19,20 +19,20 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
-// Scripts, on sobek (Grafana's fork of goja, pure Go, for its ES modules;
-// goja was chosen over modernc's QuickJS for how cleanly it binds Go
-// objects: see the A8 card). A document gets a scriptEnv when
+// Scripts, on zeropoint's own JavaScript engine (web/internal/js; with
+// -tags sobek, the _sobek.go files run them on sobek, the engine before
+// it, until that goes). A document gets a scriptEnv when
 // it's shown whole; everything in it runs on the UI thread, from the
 // engine's layout, as tasks from a queue with a time budget per frame, so
 // a busy page can't hold the app up. Promise jobs (microtasks) run as
-// each task's call returns, as sobek does. Network replies, timers and the
+// each task's call returns, as in browsers. Network replies, timers and the
 // like arrive from other goroutines by post.
 //
 // The scope is light scripting: menus, tabs, collapsing comments, simple
@@ -56,18 +56,18 @@ var scriptIfaces string
 type scriptEnv struct {
 	// The window graph's callbacks into the prelude (zscriptframe.go):
 	// a message arrived, the frames changed (and what they were).
-	winMessageFn, framesFn sobek.Value
-	isTrustedGet           sobek.Value               // every event's own isTrusted
-	storageNames           map[string]bool           // Storage's members, which items don't hide
-	attrs                  map[attrRef]*sobek.Object // Attr objects, one per element's attribute
-	rectCtor, rectList     sobek.Value               // DOMRect, and what makes a DOMRectList
+	winMessageFn, framesFn js.Value
+	isTrustedGet           js.Value               // every event's own isTrusted
+	storageNames           map[string]bool        // Storage's members, which items don't hide
+	attrs                  map[attrRef]*js.Object // Attr objects, one per element's attribute
+	rectCtor, rectList     js.Value               // DOMRect, and what makes a DOMRectList
 	framesSig              string
 	z                      *Zero
 	d                      *zeroDoc
-	winProxyFn             sobek.Value                        // the prelude's proxy for a window, by handle
+	winProxyFn             js.Value                           // the prelude's proxy for a window, by handle
 	guests                 []*scriptEnv                       // other windows' runtimes listening at its nodes
 	writeBufs              map[*dom.Document]*strings.Builder // document.write's, for the documents open (other windows')
-	vm                     *sobek.Runtime
+	vm                     *js.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous
 	// XHR): the task's time limit waits too.
@@ -104,7 +104,7 @@ type scriptEnv struct {
 	// onLayout is called, as a task, after the page is laid out, while
 	// ResizeObservers watch (host.onLayout); layoutQueued says it's
 	// waiting to be.
-	onLayout     sobek.Callable
+	onLayout     callable
 	layoutQueued bool
 
 	ctx context.Context
@@ -121,13 +121,13 @@ type scriptEnv struct {
 	closed bool
 
 	// UI thread only.
-	nodeSym   *sobek.Symbol
-	wrappers  map[*dom.Node]*sobek.Object
-	protos    map[string]*sobek.Object
-	window    *sobek.Object
+	nodeSym   *js.SlotKey
+	wrappers  map[*dom.Node]*js.Object
+	protos    map[string]*js.Object
+	window    *js.Object
 	listeners map[any]map[string][]*listener
-	handlers  map[any]map[string]sobek.Value // onclick=… properties
-	types     map[string]int                 // listeners by event type (to skip dispatching)
+	handlers  map[any]map[string]js.Value // onclick=… properties
+	types     map[string]int              // listeners by event type (to skip dispatching)
 	timers    map[int]*jsTimer
 	timerID   int
 	rafs      []rafCall
@@ -144,7 +144,7 @@ type scriptEnv struct {
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
-	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn sobek.Value
+	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn js.Value
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
@@ -162,7 +162,7 @@ type scriptEnv struct {
 	mutIDs, mutRegs, mutOp int
 	mutPending             []*mutObs
 	mutQueued              bool
-	microtask              sobek.Callable
+	microtask              callable
 	// depth counts the guarded script calls running.
 	depth int
 	// encoding counts toBlob's encodes in progress (off the UI thread):
@@ -180,15 +180,15 @@ type scriptEnv struct {
 	attrAt                [2]uint64       // the Shape and onGen they're for
 	onGen                 uint64          // counts on<type> attributes set by scripts
 	selCache              map[string][]*css.Complex
-	sameObjs              map[sameKey]*sobek.Object // same's
-	queries               map[queryKey][]*dom.Node  // answers kept (queried)
-	queryDoc              *dom.Document             // the document they're for…
-	queryAt               uint64                    // …at its Version then
-	clicking              map[*dom.Node]bool        // click() running (no loops)
-	edited                map[*dom.Node]bool        // text fields typed in since focused (change on blur)
+	sameObjs              map[sameKey]*js.Object   // same's
+	queries               map[queryKey][]*dom.Node // answers kept (queried)
+	queryDoc              *dom.Document            // the document they're for…
+	queryAt               uint64                   // …at its Version then
+	clicking              map[*dom.Node]bool       // click() running (no loops)
+	edited                map[*dom.Node]bool       // text fields typed in since focused (change on blur)
 	mods                  *modLoader
 	ce                    *ceRegistry
-	unhandled             map[*sobek.Promise]bool // rejected, with nothing to catch it yet
+	unhandled             map[*js.Object]bool // rejected, with nothing to catch it yet
 	// slotRoots are shadow roots whose slots' assignees may have changed
 	// this task; slotSeen what each slot had (for slotchange).
 	slotRoots map[*dom.Node]bool
@@ -206,10 +206,10 @@ type scriptEnv struct {
 	// keeps them). hostObj is the prelude's host functions.
 	worker                                         *worker
 	workers                                        map[uint64]*worker
-	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn sobek.Value
+	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn js.Value
 	inUncaught                                     bool
 	langGlobals                                    []string
-	hostObj                                        *sobek.Object
+	hostObj                                        *js.Object
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
 	// taskLimit and runLimit are how long a task, and a script's top
@@ -218,15 +218,15 @@ type scriptEnv struct {
 }
 
 type listener struct {
-	fn      sobek.Value // a function, or an object with handleEvent
+	fn      js.Value // a function, or an object with handleEvent
 	capture bool
 	once    bool
 	removed bool
 }
 
 type jsTimer struct {
-	fn       sobek.Value
-	args     []sobek.Value
+	fn       js.Value
+	args     []js.Value
 	interval time.Duration
 	repeat   bool
 	t        *time.Timer
@@ -237,7 +237,7 @@ type jsTimer struct {
 
 type rafCall struct {
 	id int
-	fn sobek.Value
+	fn js.Value
 }
 
 // windowKey is the window as an event target.
@@ -259,8 +259,8 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 func envShell(z *Zero) *scriptEnv {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &scriptEnv{z: z, ctx: ctx, cancel: cancel, milestones: map[string]float64{},
-		nodeSym: sobek.NewPrivateSymbol("node"), wrappers: map[*dom.Node]*sobek.Object{}, protos: map[string]*sobek.Object{},
-		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]sobek.Value{},
+		wrappers: map[*dom.Node]*js.Object{}, protos: map[string]*js.Object{},
+		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]js.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}, workers: map[uint64]*worker{},
 		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit}
@@ -272,14 +272,13 @@ const scriptCallDepth = 10000
 // begin gives e its runtime, for d (on the thread it runs on).
 func (e *scriptEnv) begin(d *zeroDoc) {
 	z := e.z
-	e.d, e.vm = d, sobek.New()
+	e.d, e.vm = d, js.New()
 	if e.worker == nil { // (a worker's goroutine isn't the UI's)
 		e.vm.SetYield(e.yielded)
 	}
-	e.vm.SetFieldNameMapper(sobek.TagFieldNameMapper("json", true))
-	// Calls as deep as a browser's (about Chrome's), past which a
-	// RangeError: some scripts end a recursion by catching it.
-	e.vm.SetCallDepthLimit(scriptCallDepth)
+	// (Calls go as deep as a browser's, scriptCallDepth, about Chrome's,
+	// past which a RangeError: some scripts end a recursion by catching
+	// it. The engine's limit is that.)
 	// FinalizationRegistry callbacks come as tasks.
 	e.vm.SetFinalizationScheduler(func(job func() error) {
 		e.post(func() { e.guard("FinalizationRegistry callback", job) })
@@ -292,9 +291,9 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.shape = d.dom.Shape
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
 	e.mods = newModLoader(e)
-	e.unhandled = map[*sobek.Promise]bool{}
-	e.vm.SetPromiseRejectionTracker(func(p *sobek.Promise, op sobek.PromiseRejectionOperation) {
-		if op == sobek.PromiseRejectionReject {
+	e.unhandled = map[*js.Object]bool{}
+	e.vm.SetRejectionTracker(func(p *js.Object, op js.RejectionOp) {
+		if op == js.RejectionReject {
 			e.unhandled[p] = true
 		} else {
 			delete(e.unhandled, p)
@@ -372,8 +371,8 @@ func (e *scriptEnv) pump(frame bool) {
 		e.rafs = nil
 		now := e.vm.ToValue(e.now())
 		for _, c := range calls {
-			if c.fn != nil {
-				e.call(c.fn, sobek.Undefined(), now)
+			if !c.fn.IsUndefined() {
+				e.call(c.fn, js.Undefined, now)
 			}
 		}
 		e.z.tl.span("animation frame", e.z.frameName(), t)
@@ -389,7 +388,8 @@ func (e *scriptEnv) rejections() {
 	for p := range e.unhandled {
 		delete(e.unhandled, p)
 		e.errors++
-		e.log("error", "Uncaught (in promise) "+promiseError(p).Error())
+		_, v := e.vm.PromiseState(p)
+		e.log("error", "Uncaught (in promise) "+promiseError(v).Error())
 	}
 }
 
@@ -422,9 +422,11 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 		e.errors++
 		msg := err.Error()
 		en := ConsoleEntry{Source: what}
-		if ex, ok := err.(*sobek.Exception); ok {
-			msg = ex.String()
-			if short, full := frameSource(ex.Stack()); short != "" {
+		if ex, ok := err.(*js.Exception); ok {
+			if s := ex.Stack(); s != "" {
+				msg = s
+			}
+			if short, full := frameSource(ex.Frames()); short != "" {
 				en.Source, en.SourceURL = short, full
 			}
 		}
@@ -459,7 +461,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		}
 		if !done { // not once f's over: that would stop what runs next
 			fired = true
-			e.vm.Interrupt("the script ran too long")
+			e.vm.Interrupt()
 		}
 	})
 	mu.Unlock()
@@ -472,32 +474,32 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	e.vm.ClearInterrupt()
 	stopped := fired
 	mu.Unlock()
-	if err == nil && stopped {
+	if ex, ok := err.(*js.Exception); stopped && (err == nil || ok && ex.Interrupted()) {
 		err = fmt.Errorf("the script ran too long (stopped after %v)", limit)
 	}
 	return err
 }
 
 // call calls a JS function (or an object's handleEvent) safely.
-func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) sobek.Value {
-	var out sobek.Value
-	f, ok := sobek.AssertFunction(fn)
+func (e *scriptEnv) call(fn js.Value, this js.Value, args ...js.Value) js.Value {
+	var out js.Value
+	f, ok := assertFunction(fn)
 	if !ok {
-		if o, isObj := fn.(*sobek.Object); isObj {
-			if h, ok2 := sobek.AssertFunction(o.Get("handleEvent")); ok2 {
-				f, this, ok = h, o, true
+		if o := fn.Object(); o != nil {
+			if h, ok2 := assertFunction(o.Get("handleEvent")); ok2 {
+				f, this, ok = h, o.Value(), true
 			}
 		}
 	}
 	if !ok {
-		return sobek.Undefined()
+		return js.Undefined
 	}
 	e.guard("a callback", func() (err error) {
 		out, err = f(this, args...)
 		return
 	})
-	if out == nil {
-		out = sobek.Undefined()
+	if out.IsUndefined() {
+		out = js.Undefined
 	}
 	return out
 }
@@ -506,7 +508,7 @@ func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) 
 func (e *scriptEnv) run(name, src string) {
 	e.guardFor(e.runLimit, name, func() error {
 		t := time.Now()
-		p, err := e.vm.CompileScript(name, src)
+		p, err := e.vm.Compile(name, src)
 		e.z.tl.span("compile", name, t)
 		if err != nil {
 			return err
@@ -887,7 +889,7 @@ func (e *scriptEnv) resolve(s string) string {
 
 // ------------------------------------------------------------- timers --
 
-func (e *scriptEnv) setTimer(fn sobek.Value, ms float64, args []sobek.Value, repeat bool) int {
+func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bool) int {
 	e.timerID++
 	id := e.timerID
 	d := time.Duration(max(ms, 0) * float64(time.Millisecond))
@@ -942,7 +944,7 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 	if s, ok := t.fn.Export().(string); ok {
 		e.run("a timer", s)
 	} else {
-		e.call(t.fn, sobek.Undefined(), t.args...)
+		e.call(t.fn, js.Undefined, t.args...)
 	}
 	if t.repeat && !t.gone {
 		e.arm(t.id, t)
@@ -977,7 +979,7 @@ func (e *scriptEnv) timersSoon(d time.Duration) bool {
 // evalString runs src in the page's runtime and gives its result as a
 // string (tests').
 func (e *scriptEnv) evalString(src string) (string, error) {
-	v, err := e.vm.RunString(src)
+	v, err := e.vm.RunScript("", src)
 	if err != nil {
 		return "", err
 	}

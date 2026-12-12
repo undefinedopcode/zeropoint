@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -87,47 +87,47 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 	return r[2], r[3], true
 }
 
-func (e *scriptEnv) domRect(x, y, w, h float32) *sobek.Object {
-	if c, ok := e.rectCtor.(*sobek.Object); ok {
-		if o, err := e.vm.New(c, e.vm.ToValue(x), e.vm.ToValue(y), e.vm.ToValue(w), e.vm.ToValue(h)); err == nil {
+func (e *scriptEnv) domRect(x, y, w, h float32) *js.Object {
+	if c := e.rectCtor.Object(); c != nil {
+		if o, err := e.vm.Construct(c.Value(), e.vm.ToValue(x), e.vm.ToValue(y), e.vm.ToValue(w), e.vm.ToValue(h)); err == nil {
 			return o
 		}
 	}
 	o := e.vm.NewObject()
 	for k, v := range map[string]float32{"x": x, "y": y, "width": w, "height": h, "left": x, "top": y,
 		"right": x + w, "bottom": y + h} {
-		o.Set(k, v)
+		o.Set(k, js.Float(float64(v)))
 	}
-	o.Set("toJSON", func() sobek.Value { return o })
+	o.Set("toJSON", e.vm.ToValue(func() js.Value { return o.Value() }))
 	return o
 }
 
 // rects is a DOMRectList.
-func (e *scriptEnv) rects(rs ...any) sobek.Value {
-	if f, ok := sobek.AssertFunction(e.rectList); ok {
-		if v, err := f(sobek.Undefined(), e.vm.NewArray(rs...)); err == nil {
+func (e *scriptEnv) rects(rs ...any) js.Value {
+	if f, ok := assertFunction(e.rectList); ok {
+		if v, err := f(js.Undefined, e.vm.ToValue(rs)); err == nil {
 			return v
 		}
 	}
-	return e.vm.NewArray(rs...)
+	return e.vm.ToValue(rs)
 }
 
-func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
+func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// what the node's window has (it may be another's: a same-origin frame's)
 	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
 	sy := func(n *dom.Node) float32 { return zn(n).scrollY }
-	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ js.Call) any {
 		r, _ := e.rect(n)
 		return e.domRect(r[0], r[1]-sy(n), r[2], r[3])
 	})
-	e.method(el, "getClientRects", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(el, "getClientRects", func(n *dom.Node, _ js.Call) any {
 		r, ok := e.rect(n)
 		if !ok {
 			return e.rects()
 		}
 		return e.rects(e.domRect(r[0], r[1]-sy(n), r[2], r[3]))
 	})
-	dim := func(o *sobek.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
+	dim := func(o *js.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
 		e.acc(o, name, func(n *dom.Node) any {
 			// The root's client size is the viewport's: no layout needed
 			// (pages read it often, mid-change).
@@ -218,7 +218,7 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 				// Its text's lines (by its line breaks: wrapping isn't
 				// measured) and its padding: Google's search box grows
 				// its rows while scrollHeight is over clientHeight.
-				lines := float32(strings.Count(e.wrap(n).(*sobek.Object).Get("value").String(), "\n") + 1)
+				lines := float32(strings.Count(e.wrap(n).Object().Get("value").String(), "\n") + 1)
 				lh := float32(0)
 				if cs := style.Of(n); cs != nil {
 					lh = cs.LineHeightPx()
@@ -250,8 +250,8 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 			return zn(n).scrollY
 		}
 		return zn(n).scrolls[n][1]
-	}, func(n *dom.Node, v sobek.Value) {
-		y := float32(v.ToFloat())
+	}, func(n *dom.Node, v js.Value) {
+		y := float32(v.ToNumber())
 		if n.Is(atom.Html) || n.Is(atom.Body) {
 			zn(n).scrollTo(y)
 			return
@@ -263,30 +263,30 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 			zn(n).restyled()
 		}
 	})
-	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] }, func(n *dom.Node, v sobek.Value) {
+	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] }, func(n *dom.Node, v js.Value) {
 		if zn(n).scrolls != nil {
 			s := zn(n).scrolls[n]
-			s[0] = max(0, float32(v.ToFloat()))
+			s[0] = max(0, float32(v.ToNumber()))
 			zn(n).scrolls[n] = s
 			zn(n).restyled()
 		}
 	})
-	e.method(el, "scrollIntoView", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(el, "scrollIntoView", func(n *dom.Node, _ js.Call) any {
 		if r, ok := e.rect(n); ok {
 			zn(n).scrollTo(r[1])
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
-		e.method(el, name, func(n *dom.Node, c sobek.FunctionCall) any {
+		e.method(el, name, func(n *dom.Node, c js.Call) any {
 			x, y := scrollArgs(c)
 			if n.Is(atom.Html) || n.Is(atom.Body) {
 				if by {
 					y += zn(n).scrollY
 				}
 				zn(n).scrollTo(y)
-				return sobek.Undefined()
+				return js.Undefined
 			}
 			if zn(n).scrolls != nil {
 				s := zn(n).scrolls[n]
@@ -296,23 +296,23 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 				zn(n).scrolls[n] = [2]float32{max(0, x), max(0, y)}
 				zn(n).restyled()
 			}
-			return sobek.Undefined()
+			return js.Undefined
 		})
 	}
 }
 
 // scrollArgs reads scrollTo's (x, y) or ({left, top}).
-func scrollArgs(c sobek.FunctionCall) (x, y float32) {
-	if o, ok := c.Argument(0).(*sobek.Object); ok && len(c.Arguments) == 1 {
-		if v := o.Get("left"); v != nil {
-			x = float32(v.ToFloat())
+func scrollArgs(c js.Call) (x, y float32) {
+	if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
+		if v := o.Get("left"); !v.IsUndefined() {
+			x = float32(v.ToNumber())
 		}
-		if v := o.Get("top"); v != nil {
-			y = float32(v.ToFloat())
+		if v := o.Get("top"); !v.IsUndefined() {
+			y = float32(v.ToNumber())
 		}
 		return
 	}
-	return float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat())
+	return float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())
 }
 
 // --------------------------------------------------------------- forms --
@@ -385,12 +385,12 @@ func (e *scriptEnv) setupForms() {
 			return v.color.Hex()
 		}
 		return v.text
-	}, func(n *dom.Node, val sobek.Value) {
+	}, func(n *dom.Node, val js.Value) {
 		s := val.String()
-		if sobek.IsNull(val) {
+		if val.IsNull() {
 			s = ""
 		}
-		if old := e.wrap(n).(*sobek.Object).Get("value").String(); old != s {
+		if old := e.wrap(n).Object().Get("value").String(); old != s {
 			delete(e.textSels, n) // a new value moves the caret to its end
 		}
 		fm, f := e.field(n)
@@ -435,7 +435,7 @@ func (e *scriptEnv) setupForms() {
 		}
 		v, _ := attrValue(n, "value")
 		return v
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		if n.Is(atom.Textarea) {
 			setText(n, v.String())
 		} else {
@@ -449,20 +449,20 @@ func (e *scriptEnv) setupForms() {
 			return ok
 		}
 		return fm.value(f).checked
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		fm, f := e.field(n)
 		if f == nil {
-			if v.ToBoolean() {
+			if v.Truthy() {
 				n.SetAttr("checked", "")
 			} else {
 				n.RemoveAttr("checked")
 			}
 			return
 		}
-		if f.kind == fieldRadio && v.ToBoolean() {
+		if f.kind == fieldRadio && v.Truthy() {
 			fm.pick(f)
 		} else {
-			fm.value(f).checked = v.ToBoolean()
+			fm.value(f).checked = v.Truthy()
 		}
 		if fm == z.form && z.cur != nil {
 			z.checkedStates(z.cur) // :checked at once (matches(), querySelector)
@@ -485,25 +485,25 @@ func (e *scriptEnv) setupForms() {
 			return "textarea"
 		}
 		return t
-	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("type", v.String()) })
+	}, func(n *dom.Node, v js.Value) { n.SetAttr("type", v.String()) })
 	e.acc(html, "options", func(n *dom.Node) any { return listOf{"HTMLOptionsCollection", options(n)} }, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
-		v := e.wrap(n).(*sobek.Object).Get("value").String()
+		v := e.wrap(n).Object().Get("value").String()
 		return htmlColl(descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v }))
 	}, nil)
 	e.acc(html, "selectedIndex", func(n *dom.Node) any {
-		v := e.wrap(n).(*sobek.Object).Get("value").String()
+		v := e.wrap(n).Object().Get("value").String()
 		for i, o := range options(n) {
 			if optionValue(o) == v {
 				return i
 			}
 		}
 		return -1
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		os := options(n)
 		i := int(v.ToInteger())
 		if i >= 0 && i < len(os) {
-			e.wrap(n).(*sobek.Object).Set("value", optionValue(os[i]))
+			e.wrap(n).Object().Set("value", js.Str(optionValue(os[i])))
 		}
 	})
 	e.acc(html, "selected", func(n *dom.Node) any {
@@ -514,17 +514,17 @@ func (e *scriptEnv) setupForms() {
 		if sel == nil {
 			return n.HasAttr("selected")
 		}
-		return e.wrap(sel).(*sobek.Object).Get("value").String() == optionValue(n)
-	}, func(n *dom.Node, v sobek.Value) {
+		return e.wrap(sel).Object().Get("value").String() == optionValue(n)
+	}, func(n *dom.Node, v js.Value) {
 		sel := n.Parent
 		for sel != nil && !sel.Is(atom.Select) {
 			sel = sel.Parent
 		}
-		if sel != nil && v.ToBoolean() {
-			e.wrap(sel).(*sobek.Object).Set("value", optionValue(n))
+		if sel != nil && v.Truthy() {
+			e.wrap(sel).Object().Set("value", js.Str(optionValue(n)))
 		}
 	})
-	e.acc(html, "text", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v sobek.Value) { setText(n, v.String()) })
+	e.acc(html, "text", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v js.Value) { setText(n, v.String()) })
 	e.acc(html, "index", func(n *dom.Node) any {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if p.Is(atom.Select) {
@@ -559,7 +559,7 @@ func (e *scriptEnv) setupForms() {
 			return len(formControls(n))
 		}
 		return nil
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		switch {
 		case n.Is(atom.Select): // options added (empty) or taken off the end
 			want := int(uint32(v.ToInteger()))
@@ -576,25 +576,25 @@ func (e *scriptEnv) setupForms() {
 				n.AppendChild(n.Doc().NewElement("option"))
 			}
 		case n.Is(atom.Form):
-			panic(vm.NewTypeError("Cannot set property length of [object HTMLFormElement] which has only a getter"))
+			panic(vm.TypeError("Cannot set property length of [object HTMLFormElement] which has only a getter"))
 		default:
 			e.expando(n, "length", v)
 		}
 	})
-	e.method(html, "submit", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(html, "submit", func(n *dom.Node, _ js.Call) any {
 		z.scriptSubmit(n, false)
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	e.method(html, "requestSubmit", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(html, "requestSubmit", func(n *dom.Node, _ js.Call) any {
 		z.scriptSubmit(n, true)
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	e.method(html, "reset", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(html, "reset", func(n *dom.Node, _ js.Call) any {
 		if fm := z.form; fm != nil && e.fire(n, newEvent("reset", true, true)) {
 			fm.reset(n)
 			changed(fm)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	// Validity: whether it's missing a required value (the other checks
 	// aren't made yet); an invalid control gets an invalid event.
@@ -615,9 +615,9 @@ func (e *scriptEnv) setupForms() {
 		}
 		return ok
 	}
-	e.method(html, "checkValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return valid(n) })
-	e.method(html, "reportValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return valid(n) })
-	e.method(html, "setCustomValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(html, "checkValidity", func(n *dom.Node, _ js.Call) any { return valid(n) })
+	e.method(html, "reportValidity", func(n *dom.Node, _ js.Call) any { return valid(n) })
+	e.method(html, "setCustomValidity", func(n *dom.Node, _ js.Call) any { return js.Undefined })
 	e.setupValidity(html)
 	e.setupInput()
 	e.setupCanvas()
@@ -638,7 +638,7 @@ func (e *scriptEnv) setupForms() {
 	}
 	e.acc(html, "currentSrc", func(n *dom.Node) any {
 		if !n.Is(atom.Img) {
-			return sobek.Undefined()
+			return js.Undefined
 		}
 		u, _ := e.imgSource(n)
 		return u
@@ -660,7 +660,7 @@ func (e *scriptEnv) setupForms() {
 				return int(r[2])
 			}
 			return int(r[3])
-		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(strings.ToLower(k), v.String()) })
+		}, func(n *dom.Node, v js.Value) { n.SetAttr(strings.ToLower(k), v.String()) })
 	}
 	e.acc(html, "content", func(n *dom.Node) any {
 		if n.Is(atom.Template) {
@@ -668,26 +668,26 @@ func (e *scriptEnv) setupForms() {
 		}
 		v, _ := attrValue(n, "content")
 		return v
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		switch {
 		case n.Is(atom.Meta):
 			n.SetAttr("content", v.String())
 		case n.Is(atom.Template):
-			panic(vm.NewTypeError("Cannot set property content of [object HTMLTemplateElement] which has only a getter"))
+			panic(vm.TypeError("Cannot set property content of [object HTMLTemplateElement] which has only a getter"))
 		default:
 			e.expando(n, "content", v)
 		}
 	})
 	// <details> and <dialog>.
-	e.method(html, "showModal", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
-	e.method(html, "show", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
-	e.method(html, "close", func(n *dom.Node, _ sobek.FunctionCall) any { n.RemoveAttr("open"); return sobek.Undefined() })
+	e.method(html, "showModal", func(n *dom.Node, _ js.Call) any { n.SetAttr("open", ""); return js.Undefined })
+	e.method(html, "show", func(n *dom.Node, _ js.Call) any { n.SetAttr("open", ""); return js.Undefined })
+	e.method(html, "close", func(n *dom.Node, _ js.Call) any { n.RemoveAttr("open"); return js.Undefined })
 	// <a>'s URL parts: setting one sets href to the URL with it changed.
 	for _, part := range []string{"protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
-		var set func(n *dom.Node, v sobek.Value)
+		var set func(n *dom.Node, v js.Value)
 		if part != "origin" {
-			set = func(n *dom.Node, v sobek.Value) {
+			set = func(n *dom.Node, v js.Value) {
 				if !n.Is(atom.A) && !n.Is(atom.Area) {
 					e.expando(n, part, v)
 					return
@@ -832,7 +832,7 @@ func urlPart(u *url.URL, part string) string {
 
 // ------------------------------------------------------------ document --
 
-func (e *scriptEnv) setupDocument(doc *sobek.Object) {
+func (e *scriptEnv) setupDocument(doc *js.Object) {
 	vm := e.vm
 	d := e.d.dom
 	// of is the document a Document object is (the page's, or one
@@ -872,7 +872,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return nil
 	}, nil)
-	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(n *dom.Node, v sobek.Value) {
+	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(n *dom.Node, v js.Value) {
 		d := of(n)
 		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })
 		if t == nil {
@@ -938,25 +938,25 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			return nil
 		}
 		if o := own(n); o != e {
-			if p, ok := e.winProxyOf(o.z).(*sobek.Object); ok {
+			if p := e.winProxyOf(o.z).Object(); p != nil {
 				return p.Get("location")
 			}
 			return nil
 		}
 		return e.window.Get("location")
-	}, func(n *dom.Node, v sobek.Value) {
+	}, func(n *dom.Node, v js.Value) {
 		if windowless(n) {
 			return // (browsers ignore it)
 		}
 		if o := own(n); o != e {
-			if p, ok := e.winProxyOf(o.z).(*sobek.Object); ok {
+			if p := e.winProxyOf(o.z).Object(); p != nil {
 				p.Set("location", v)
 			}
 			return
 		}
 		e.navigate(v.String(), false)
 	})
-	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v sobek.Value) {
+	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v js.Value) {
 		e.z.setScriptCookie(e.d.url, v.String())
 	})
 	coll := func(name string, f func(*dom.Node) bool) {
@@ -967,7 +967,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	coll("scripts", func(x *dom.Node) bool { return x.Is(atom.Script) })
 	coll("links", func(x *dom.Node) bool { return (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") })
 	coll("anchors", func(x *dom.Node) bool { return x.Is(atom.A) && x.HasAttr("name") })
-	e.method(doc, "getElementById", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).ByID(c.Argument(0).String()) })
+	e.method(doc, "getElementById", func(n *dom.Node, c js.Call) any { return of(n).ByID(c.Arg(0).String()) })
 	// Other documents: DOMParser's, and document.implementation's.
 	parse := func(src, typ string) *dom.Node {
 		typ = strings.ToLower(strings.TrimSpace(typ))
@@ -999,36 +999,36 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		return nd.Root
 	}
 	parserProto := vm.NewObject()
-	parserProto.DefineDataProperty("parseFromString", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-		return e.wrap(parse(c.Argument(0).String(), c.Argument(1).String())).(sobek.Value)
-	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-	parser := vm.ToValue(func(c sobek.ConstructorCall) *sobek.Object { return nil }).(*sobek.Object)
+	parserProto.Define("parseFromString", vm.ToValue(func(c js.Call) js.Value {
+		return e.wrap(parse(c.Arg(0).String(), c.Arg(1).String()))
+	}), js.Default)
+	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
 	e.ifaceObject("DOMParser", parser, parserProto)
 	impl := vm.NewObject()
-	impl.Set("createHTMLDocument", func(c sobek.FunctionCall) sobek.Value {
+	impl.SetOperation("createHTMLDocument", 0, func(c js.Call) js.Value {
 		// (Argument: a missing one is undefined, not nil)
-		title := c.Argument(0)
+		title := c.Arg(0)
 		src := "<!doctype html><html><head></head><body></body></html>"
-		if !sobek.IsUndefined(title) {
+		if !title.IsUndefined() {
 			src = "<!doctype html><html><head><title>" + html.EscapeString(title.String()) + "</title></head><body></body></html>"
 		}
 		return vm.ToValue(e.wrap(parse(src, "text/html")))
 	})
-	impl.Set("createDocument", func() any { return e.wrap(parse("", "application/xml")) })
-	impl.Set("hasFeature", func() bool { return true })
+	impl.Set("createDocument", vm.ToValue(func() any { return e.wrap(parse("", "application/xml")) }))
+	impl.Set("hasFeature", vm.ToValue(func() bool { return true }))
 	e.acc(doc, "implementation", func(*dom.Node) any { return impl }, nil)
-	e.method(doc, "getElementsByName", func(n *dom.Node, c sobek.FunctionCall) any {
-		nm := c.Argument(0).String()
+	e.method(doc, "getElementsByName", func(n *dom.Node, c js.Call) any {
+		nm := c.Arg(0).String()
 		return descendants(of(n).Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
 	})
-	e.method(doc, "createElement", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(doc, "createElement", func(n *dom.Node, c js.Call) any {
 		is := ""
-		if o, ok := c.Argument(1).(*sobek.Object); ok {
-			if v := o.Get("is"); v != nil && !sobek.IsUndefined(v) {
+		if o := c.Arg(1).Object(); o != nil {
+			if v := o.Get("is"); !v.IsUndefined() {
 				is = v.String()
 			}
 		}
-		name := c.Argument(0).String()
+		name := c.Arg(0).String()
 		if !validElementName(name) {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The tag name provided ('"+name+"') is not a valid name."))
 		}
@@ -1038,8 +1038,8 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 		return x
 	})
-	e.method(doc, "createElementNS", func(n *dom.Node, c sobek.FunctionCall) any {
-		q := c.Argument(1).String()
+	e.method(doc, "createElementNS", func(n *dom.Node, c js.Call) any {
+		q := c.Arg(1).String()
 		local := q
 		if i := strings.IndexByte(q, ':'); i >= 0 {
 			local = q[i+1:]
@@ -1048,28 +1048,28 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElementNS' on 'Document': The qualified name provided ('"+q+"') contains the invalid name-start character '"+q[:min(1, len(q))]+"'."))
 		}
 		x := of(n).NewElement(q)
-		if strings.Contains(c.Argument(0).String(), "svg") {
-			x.Namespace, x.Tag = "svg", c.Argument(1).String()
+		if strings.Contains(c.Arg(0).String(), "svg") {
+			x.Namespace, x.Tag = "svg", c.Arg(1).String()
 		}
 		return x
 	})
-	e.method(doc, "createTextNode", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewText(c.Argument(0).String()) })
-	e.method(doc, "createComment", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewComment(c.Argument(0).String()) })
-	e.method(doc, "createDocumentFragment", func(n *dom.Node, _ sobek.FunctionCall) any { return of(n).NewFragment() })
-	e.method(doc, "createEvent", func(_ *dom.Node, c sobek.FunctionCall) any {
-		kind := strings.TrimSuffix(c.Argument(0).String(), "s")
+	e.method(doc, "createTextNode", func(n *dom.Node, c js.Call) any { return of(n).NewText(c.Arg(0).String()) })
+	e.method(doc, "createComment", func(n *dom.Node, c js.Call) any { return of(n).NewComment(c.Arg(0).String()) })
+	e.method(doc, "createDocumentFragment", func(n *dom.Node, _ js.Call) any { return of(n).NewFragment() })
+	e.method(doc, "createEvent", func(_ *dom.Node, c js.Call) any {
+		kind := strings.TrimSuffix(c.Arg(0).String(), "s")
 		if e.protos[kind] == nil {
 			kind = "Event"
 		}
 		x := &jsEvent{kind: kind}
 		return e.eventObj(x)
 	})
-	e.method(doc, "importNode", func(n *dom.Node, c sobek.FunctionCall) any {
-		x := e.argNode(c, 0).Clone(c.Argument(1).ToBoolean())
+	e.method(doc, "importNode", func(n *dom.Node, c js.Call) any {
+		x := e.argNode(c, 0).Clone(c.Arg(1).Truthy())
 		x.Adopt(of(n))
 		return x
 	})
-	e.method(doc, "adoptNode", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(doc, "adoptNode", func(n *dom.Node, c js.Call) any {
 		x := e.argNode(c, 0)
 		if x.Type == dom.DocumentNode {
 			panic(e.domErr("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is a document, which may not be adopted."))
@@ -1077,46 +1077,46 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		x.Adopt(of(n))
 		return x
 	})
-	e.method(doc, "hasFocus", func(*dom.Node, sobek.FunctionCall) any { return true })
-	e.method(doc, "elementFromPoint", func(n *dom.Node, c sobek.FunctionCall) any {
+	e.method(doc, "hasFocus", func(*dom.Node, js.Call) any { return true })
+	e.method(doc, "elementFromPoint", func(n *dom.Node, c js.Call) any {
 		z := own(n).z
 		z.scriptLayout()
 		if z.page == nil {
 			return nil
 		}
-		hit, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		hit, _ := z.page.Hit(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), z.scrollY)
 		if el := element(hit); el != nil {
 			return retarget(el, nil)
 		}
 		return nil
 	})
-	write := func(nl bool) func(n *dom.Node, c sobek.FunctionCall) any {
-		return func(n *dom.Node, c sobek.FunctionCall) any {
+	write := func(nl bool) func(n *dom.Node, c js.Call) any {
+		return func(n *dom.Node, c js.Call) any {
 			var sb strings.Builder
-			for _, a := range c.Arguments {
+			for _, a := range c.Args {
 				sb.WriteString(a.String())
 			}
 			if nl {
 				sb.WriteString("\n")
 			}
 			e.docWrite(of(n), sb.String())
-			return sobek.Undefined()
+			return js.Undefined
 		}
 	}
 	e.method(doc, "write", write(false))
 	e.method(doc, "writeln", write(true))
-	e.method(doc, "open", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(doc, "open", func(n *dom.Node, _ js.Call) any {
 		e.docOpen(of(n))
 		return e.wrap(of(n).Root)
 	})
-	e.method(doc, "close", func(n *dom.Node, _ sobek.FunctionCall) any {
+	e.method(doc, "close", func(n *dom.Node, _ js.Call) any {
 		e.docClose(of(n))
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	e.method(doc, "getSelection", func(*dom.Node, sobek.FunctionCall) any { return e.window.Get("getSelection").Export() })
-	e.method(doc, "execCommand", func(*dom.Node, sobek.FunctionCall) any { return false })
-	e.method(doc, "queryCommandSupported", func(*dom.Node, sobek.FunctionCall) any { return false })
-	vm.GlobalObject().Set("document", e.wrap(d.Root))
+	e.method(doc, "getSelection", func(*dom.Node, js.Call) any { return e.window.Get("getSelection").Export() })
+	e.method(doc, "execCommand", func(*dom.Node, js.Call) any { return false })
+	e.method(doc, "queryCommandSupported", func(*dom.Node, js.Call) any { return false })
+	vm.Global().Set("document", e.wrap(d.Root))
 }
 
 // write is document.write: while the page's own scripts run, the markup
@@ -1138,30 +1138,30 @@ func (e *scriptEnv) write(s string) {
 
 // -------------------------------------------------------------- window --
 
-func (e *scriptEnv) setupWindow(target *sobek.Object) {
+func (e *scriptEnv) setupWindow(target *js.Object) {
 	vm := e.vm
 	z := e.z
-	g := vm.GlobalObject()
-	wproto := vm.CreateObject(target)
-	g.SetPrototype(wproto)
+	g := vm.Global()
+	wproto := vm.NewObjectWithProto(target)
+	g.SetProto(wproto)
 	e.window = g
 	for _, k := range []string{"window", "self", "globalThis", "top", "parent", "frames"} {
-		g.Set(k, g)
+		g.Set(k, g.Value())
 	}
-	g.Set("frameElement", sobek.Null())
-	g.Set("opener", sobek.Null())
-	g.Set("name", "")
-	g.Set("length", 0)
-	g.Set("closed", false)
-	g.Set("isSecureContext", e.d.url.Scheme == "https")
-	g.Set("origin", urlPart(e.d.url, "origin"))
-	wacc := func(name string, get func() any, set func(sobek.Value)) {
-		gv := vm.ToValue(func(sobek.FunctionCall) sobek.Value { return e.value(get()) })
-		var sv sobek.Value
+	g.Set("frameElement", js.Null)
+	g.Set("opener", js.Null)
+	g.Set("name", js.Str(""))
+	g.Set("length", js.Int(0))
+	g.Set("closed", js.Bool(false))
+	g.Set("isSecureContext", js.Bool(e.d.url.Scheme == "https"))
+	g.Set("origin", js.Str(urlPart(e.d.url, "origin")))
+	wacc := func(name string, get func() any, set func(js.Value)) {
+		gv := vm.ToValue(func(js.Call) js.Value { return e.value(get()) })
+		var sv js.Value
 		if set != nil {
-			sv = vm.ToValue(func(c sobek.FunctionCall) sobek.Value { set(c.Argument(0)); return sobek.Undefined() })
+			sv = vm.ToValue(func(c js.Call) js.Value { set(c.Arg(0)); return js.Undefined })
 		}
-		wproto.DefineAccessorProperty(name, gv, sv, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		wproto.DefineAccessor(name, gv.Object(), sv.Object(), js.Enumerable|js.Configurable)
 	}
 	e.setupNamed(wproto)
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
@@ -1176,55 +1176,55 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		wacc(k, func() any { return 0 }, nil)
 	}
 	screen := vm.NewObject()
-	screen.Set("width", 1920)
-	screen.Set("height", 1080)
-	screen.Set("availWidth", 1920)
-	screen.Set("availHeight", 1080)
-	screen.Set("colorDepth", 24)
-	screen.Set("pixelDepth", 24)
-	g.Set("screen", screen)
+	screen.Set("width", js.Int(1920))
+	screen.Set("height", js.Int(1080))
+	screen.Set("availWidth", js.Int(1920))
+	screen.Set("availHeight", js.Int(1080))
+	screen.Set("colorDepth", js.Int(24))
+	screen.Set("pixelDepth", js.Int(24))
+	g.Set("screen", screen.Value())
 	nav := vm.NewObject()
 	ua := DefaultUserAgent
 	if nf, ok := z.fetch.(*NetFetcher); ok && nf.UserAgent != "" {
 		ua = nf.UserAgent
 	}
-	nav.Set("userAgent", ua)
-	nav.Set("appName", "Netscape")
-	nav.Set("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
-	nav.Set("platform", navPlatform())
-	nav.Set("vendor", "Google Inc.") // as every Chromium browser says, with the UA
-	nav.Set("vendorSub", "")
-	nav.Set("productSub", "20030107")
-	nav.Set("product", "Gecko")
+	nav.Set("userAgent", js.Str(ua))
+	nav.Set("appName", js.Str("Netscape"))
+	nav.Set("appVersion", js.Str(strings.TrimPrefix(ua, "Mozilla/")))
+	nav.Set("platform", js.Str(navPlatform()))
+	nav.Set("vendor", js.Str("Google Inc.")) // as every Chromium browser says, with the UA
+	nav.Set("vendorSub", js.Str(""))
+	nav.Set("productSub", js.Str("20030107"))
+	nav.Set("product", js.Str("Gecko"))
 	langs := navLanguages(e.languages())
-	nav.Set("language", langs[0])
+	nav.Set("language", js.Str(langs[0]))
 	nav.Set("languages", vm.ToValue(langs))
-	nav.Set("onLine", true)
-	nav.Set("cookieEnabled", true)
-	nav.Set("doNotTrack", sobek.Null()) // no DNT header is sent
-	nav.Set("hardwareConcurrency", runtime.NumCPU())
-	nav.Set("maxTouchPoints", 0)
-	nav.Set("webdriver", false)
-	nav.Set("javaEnabled", func() bool { return false })
-	nav.Set("sendBeacon", func() bool { return true })
+	nav.Set("onLine", js.Bool(true))
+	nav.Set("cookieEnabled", js.Bool(true))
+	nav.Set("doNotTrack", js.Null) // no DNT header is sent
+	nav.Set("hardwareConcurrency", js.Int(runtime.NumCPU()))
+	nav.Set("maxTouchPoints", js.Int(0))
+	nav.Set("webdriver", js.Bool(false))
+	nav.Set("javaEnabled", vm.ToValue(func() bool { return false }))
+	nav.Set("sendBeacon", vm.ToValue(func() bool { return true }))
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
 	var bl []any
 	for _, b := range brands {
 		bl = append(bl, map[string]any{"brand": b.Brand, "version": b.Version})
 	}
 	uad := vm.NewObject()
-	low := func() *sobek.Object {
+	low := func() *js.Object {
 		o := vm.NewObject()
 		o.Set("brands", vm.ToValue(bl))
-		o.Set("mobile", false)
-		o.Set("platform", chPlatform())
+		o.Set("mobile", js.Bool(false))
+		o.Set("platform", js.Str(chPlatform()))
 		return o
 	}
 	uad.Set("brands", vm.ToValue(bl))
-	uad.Set("mobile", false)
-	uad.Set("platform", chPlatform())
-	uad.Set("toJSON", func() sobek.Value { return low() })
-	uad.Set("getHighEntropyValues", func(c sobek.FunctionCall) sobek.Value {
+	uad.Set("mobile", js.Bool(false))
+	uad.Set("platform", js.Str(chPlatform()))
+	uad.Set("toJSON", vm.ToValue(func() js.Value { return low().Value() }))
+	uad.SetOperation("getHighEntropyValues", 0, func(c js.Call) js.Value {
 		arch, bits := "x86", "64"
 		switch runtime.GOARCH {
 		case "arm64":
@@ -1237,7 +1237,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": "",
 			"uaFullVersion": "0", "fullVersionList": bl, "wow64": false, "formFactors": []any{"Desktop"}}
 		o := low()
-		if h, ok := c.Argument(0).Export().([]any); ok {
+		if h, ok := c.Arg(0).Export().([]any); ok {
 			for _, k := range h {
 				if ks, ok := k.(string); ok {
 					if v, ok := known[ks]; ok {
@@ -1247,52 +1247,52 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 			}
 		}
 		p, resolve, _ := vm.NewPromise()
-		resolve(o)
+		resolve(o.Value())
 		return vm.ToValue(p)
 	})
-	nav.Set("userAgentData", uad)
-	g.Set("navigator", nav)
+	nav.Set("userAgentData", uad.Value())
+	g.Set("navigator", nav.Value())
 
 	// Timers and frames.
-	g.Set("setTimeout", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(e.setTimer(c.Argument(0), c.Argument(1).ToFloat(), rest(c, 2), false))
+	g.SetOperation("setTimeout", 0, func(c js.Call) js.Value {
+		return vm.ToValue(e.setTimer(c.Arg(0), c.Arg(1).ToNumber(), rest(c, 2), false))
 	})
-	g.Set("setInterval", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(e.setTimer(c.Argument(0), c.Argument(1).ToFloat(), rest(c, 2), true))
+	g.SetOperation("setInterval", 0, func(c js.Call) js.Value {
+		return vm.ToValue(e.setTimer(c.Arg(0), c.Arg(1).ToNumber(), rest(c, 2), true))
 	})
 	for _, k := range []string{"clearTimeout", "clearInterval"} {
-		g.Set(k, func(c sobek.FunctionCall) sobek.Value {
-			e.clearTimer(int(c.Argument(0).ToInteger()))
-			return sobek.Undefined()
-		})
+		g.Set(k, vm.ToValue(func(c js.Call) js.Value {
+			e.clearTimer(int(c.Arg(0).ToInteger()))
+			return js.Undefined
+		}))
 	}
-	g.Set("requestAnimationFrame", func(c sobek.FunctionCall) sobek.Value {
+	g.SetOperation("requestAnimationFrame", 0, func(c js.Call) js.Value {
 		e.rafID++
-		e.rafs = append(e.rafs, rafCall{e.rafID, c.Argument(0)})
+		e.rafs = append(e.rafs, rafCall{e.rafID, c.Arg(0)})
 		z.restyled()
 		return vm.ToValue(e.rafID)
 	})
-	g.Set("cancelAnimationFrame", func(c sobek.FunctionCall) sobek.Value {
-		id := int(c.Argument(0).ToInteger())
+	g.SetOperation("cancelAnimationFrame", 0, func(c js.Call) js.Value {
+		id := int(c.Arg(0).ToInteger())
 		for i := range e.rafs {
 			if e.rafs[i].id == id {
-				e.rafs[i].fn = nil
+				e.rafs[i].fn = js.Undefined
 			}
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	perf := vm.NewObject()
-	perf.Set("now", func() float64 { return e.now() })
-	perf.Set("timeOrigin", float64(z.scriptStart.UnixMicro())/1000)
+	perf.Set("now", vm.ToValue(func() float64 { return e.now() }))
+	perf.Set("timeOrigin", js.Float(float64(z.scriptStart.UnixMicro())/1000))
 	// User Timing (mark, measure, entries) is the prelude's.
-	g.Set("performance", perf)
+	g.Set("performance", perf.Value())
 
 	// Console.
 	con := vm.NewObject()
 	// say logs a console call's arguments at level: the log file's line
 	// as ever (values as JSON), the console's with values summarised.
 	group := 0
-	say := func(lv string, args []sobek.Value) {
+	say := func(lv string, args []js.Value) {
 		parts := make([]string, len(args))
 		texts := make([]string, len(args))
 		for i, a := range args {
@@ -1309,134 +1309,133 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	}
 	for _, lv := range []string{"log", "info", "warn", "error", "debug", "trace"} {
 		lv := lv
-		con.Set(lv, func(c sobek.FunctionCall) sobek.Value {
-			say(lv, c.Arguments)
-			return sobek.Undefined()
-		})
+		con.Set(lv, vm.ToValue(func(c js.Call) js.Value {
+			say(lv, c.Args)
+			return js.Undefined
+		}))
 	}
-	con.Set("dir", func(c sobek.FunctionCall) sobek.Value {
-		say("log", c.Arguments[:min(1, len(c.Arguments))])
-		return sobek.Undefined()
+	con.SetOperation("dir", 0, func(c js.Call) js.Value {
+		say("log", c.Args[:min(1, len(c.Args))])
+		return js.Undefined
 	})
-	con.Set("table", func(c sobek.FunctionCall) sobek.Value {
-		say("log", c.Arguments[:min(1, len(c.Arguments))])
-		return sobek.Undefined()
+	con.SetOperation("table", 0, func(c js.Call) js.Value {
+		say("log", c.Args[:min(1, len(c.Args))])
+		return js.Undefined
 	})
-	con.Set("assert", func(c sobek.FunctionCall) sobek.Value {
-		if !c.Argument(0).ToBoolean() {
-			say("error", append([]sobek.Value{vm.ToValue("Assertion failed:")}, rest(c, 1)...))
+	con.SetOperation("assert", 0, func(c js.Call) js.Value {
+		if !c.Arg(0).Truthy() {
+			say("error", append([]js.Value{vm.ToValue("Assertion failed:")}, rest(c, 1)...))
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
 	for _, k := range []string{"group", "groupCollapsed"} {
-		con.Set(k, func(c sobek.FunctionCall) sobek.Value {
-			if len(c.Arguments) > 0 {
-				say("log", c.Arguments)
+		con.Set(k, vm.ToValue(func(c js.Call) js.Value {
+			if len(c.Args) > 0 {
+				say("log", c.Args)
 			}
 			group = min(group+1, 8)
-			return sobek.Undefined()
-		})
+			return js.Undefined
+		}))
 	}
-	con.Set("groupEnd", func() { group = max(group-1, 0) })
+	con.Set("groupEnd", vm.ToValue(func() { group = max(group-1, 0) }))
 	counts, timers := map[string]int{}, map[string]float64{}
-	label := func(c sobek.FunctionCall) string {
-		if sobek.IsUndefined(c.Argument(0)) {
+	label := func(c js.Call) string {
+		if c.Arg(0).IsUndefined() {
 			return "default"
 		}
-		return c.Argument(0).String()
+		return c.Arg(0).String()
 	}
-	con.Set("count", func(c sobek.FunctionCall) sobek.Value {
+	con.SetOperation("count", 0, func(c js.Call) js.Value {
 		l := label(c)
 		counts[l]++
-		say("info", []sobek.Value{vm.ToValue(l + ": " + strconv.Itoa(counts[l]))})
-		return sobek.Undefined()
+		say("info", []js.Value{vm.ToValue(l + ": " + strconv.Itoa(counts[l]))})
+		return js.Undefined
 	})
-	con.Set("countReset", func(c sobek.FunctionCall) sobek.Value { delete(counts, label(c)); return sobek.Undefined() })
-	con.Set("time", func(c sobek.FunctionCall) sobek.Value { timers[label(c)] = e.now(); return sobek.Undefined() })
+	con.SetOperation("countReset", 0, func(c js.Call) js.Value { delete(counts, label(c)); return js.Undefined })
+	con.SetOperation("time", 0, func(c js.Call) js.Value { timers[label(c)] = e.now(); return js.Undefined })
 	for _, k := range []string{"timeEnd", "timeLog"} {
 		end := k == "timeEnd"
-		con.Set(k, func(c sobek.FunctionCall) sobek.Value {
+		con.Set(k, vm.ToValue(func(c js.Call) js.Value {
 			l := label(c)
 			if t0, ok := timers[l]; ok {
-				say("info", []sobek.Value{vm.ToValue(l + ": " + strconv.FormatFloat(e.now()-t0, 'f', 3, 64) + " ms")})
+				say("info", []js.Value{vm.ToValue(l + ": " + strconv.FormatFloat(e.now()-t0, 'f', 3, 64) + " ms")})
 				if end {
 					delete(timers, l)
 				}
 			}
-			return sobek.Undefined()
-		})
+			return js.Undefined
+		}))
 	}
-	g.Set("console", con)
+	g.Set("console", con.Value())
 
 	// Dialogs can't block the app: alert logs, confirm says no.
-	g.Set("alert", func(c sobek.FunctionCall) sobek.Value {
-		e.log("alert", c.Argument(0).String())
-		return sobek.Undefined()
+	g.SetOperation("alert", 0, func(c js.Call) js.Value {
+		e.log("alert", c.Arg(0).String())
+		return js.Undefined
 	})
-	g.Set("confirm", func(c sobek.FunctionCall) sobek.Value {
-		e.log("confirm", c.Argument(0).String())
+	g.SetOperation("confirm", 0, func(c js.Call) js.Value {
+		e.log("confirm", c.Arg(0).String())
 		return vm.ToValue(false)
 	})
-	g.Set("prompt", func(c sobek.FunctionCall) sobek.Value { e.log("prompt", c.Argument(0).String()); return sobek.Null() })
-	g.Set("print", func() {})
-	g.Set("focus", func() {})
-	g.Set("blur", func() {})
-	g.Set("close", func() {})
-	g.Set("stop", func() { z.Stop() })
-	g.Set("postMessage", func() {})
-	g.Set("structuredClone", func(c sobek.FunctionCall) sobek.Value {
-		if len(c.Arguments) == 0 {
-			panic(vm.NewTypeError("structuredClone: 1 argument required, but only 0 present."))
+	g.SetOperation("prompt", 0, func(c js.Call) js.Value { e.log("prompt", c.Arg(0).String()); return js.Null })
+	g.Set("print", vm.ToValue(func() {}))
+	g.Set("focus", vm.ToValue(func() {}))
+	g.Set("blur", vm.ToValue(func() {}))
+	g.Set("close", vm.ToValue(func() {}))
+	g.Set("stop", vm.ToValue(func() { z.Stop() }))
+	g.Set("postMessage", vm.ToValue(func() {}))
+	g.SetOperation("structuredClone", 0, func(c js.Call) js.Value {
+		if len(c.Args) == 0 {
+			panic(vm.TypeError("structuredClone: 1 argument required, but only 0 present."))
 		}
-		return e.clone(c.Argument(0))
+		return e.clone(c.Arg(0))
 	})
-	g.Set("open", func(c sobek.FunctionCall) sobek.Value {
-		if u := strings.TrimSpace(c.Argument(0).String()); u != "" && !sobek.IsUndefined(c.Argument(0)) {
+	g.SetOperation("open", 0, func(c js.Call) js.Value {
+		if u := strings.TrimSpace(c.Arg(0).String()); u != "" && !c.Arg(0).IsUndefined() {
 			z.scriptOpen(e.resolve(u))
 		}
-		return sobek.Null()
+		return js.Null
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
-		g.Set(name, func(c sobek.FunctionCall) sobek.Value {
+		g.Set(name, vm.ToValue(func(c js.Call) js.Value {
 			_, y := scrollArgs(c)
 			if by {
 				y += z.scrollY
 			}
 			z.scrollTo(y)
-			return sobek.Undefined()
-		})
+			return js.Undefined
+		}))
 	}
-	g.Set("getComputedStyle", func(c sobek.FunctionCall) sobek.Value {
+	g.SetOperation("getComputedStyle", 0, func(c js.Call) js.Value {
 		n := e.argNode(c, 0)
-		return e.branded(vm.NewDynamicObject(&computedStyle{e, n}), "CSSStyleDeclaration")
+		return e.branded(vm.NewDynamicObject(&computedStyle{e, n}, nil), "CSSStyleDeclaration").Value()
 	})
-	g.Set("matchMedia", func(c sobek.FunctionCall) sobek.Value {
-		q := c.Argument(0).String()
+	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
+		q := c.Arg(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
-		o := vm.CreateObject(e.protos["MediaQueryList"])
-		o.DefineDataPropertySymbol(mediaSym, vm.ToValue(mediaRef{q, func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }}),
-			sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
-		return o
+		o := vm.NewObjectWithProto(e.protos["MediaQueryList"])
+		o.SetSlot(mediaSym, mediaRef{q, func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }})
+		return o.Value()
 	})
-	g.Set("getSelection", func(sobek.FunctionCall) sobek.Value {
+	g.Set("getSelection", vm.ToValue(func(js.Call) js.Value {
 		o := vm.NewObject()
 		text := z.SelectedText()
-		o.Set("toString", func() string { return text })
-		o.Set("rangeCount", 0)
-		o.Set("isCollapsed", text == "")
-		o.Set("removeAllRanges", func() {})
-		o.Set("addRange", func() {})
-		o.Set("getRangeAt", func() sobek.Value { return sobek.Null() })
-		return o
-	})
-	g.Set("atob", func(c sobek.FunctionCall) sobek.Value {
+		o.Set("toString", vm.ToValue(func() string { return text }))
+		o.Set("rangeCount", js.Int(0))
+		o.Set("isCollapsed", js.Bool(text == ""))
+		o.Set("removeAllRanges", vm.ToValue(func() {}))
+		o.Set("addRange", vm.ToValue(func() {}))
+		o.Set("getRangeAt", vm.ToValue(func() js.Value { return js.Null }))
+		return o.Value()
+	}))
+	g.SetOperation("atob", 0, func(c js.Call) js.Value {
 		s := strings.Map(func(r rune) rune {
 			if r == ' ' || r == '\n' || r == '\t' || r == '\r' || r == '\f' {
 				return -1
 			}
 			return r
-		}, c.Argument(0).String())
+		}, c.Arg(0).String())
 		b, err := base64.StdEncoding.DecodeString(s)
 		if err != nil {
 			b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "="))
@@ -1450,8 +1449,8 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		}
 		return vm.ToValue(string(r))
 	})
-	g.Set("btoa", func(c sobek.FunctionCall) sobek.Value {
-		s := c.Argument(0).String()
+	g.SetOperation("btoa", 0, func(c js.Call) js.Value {
+		s := c.Arg(0).String()
 		b := make([]byte, 0, len(s))
 		for _, r := range s {
 			if r > 255 {
@@ -1465,23 +1464,23 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	e.setupLocation(g)
 }
 
-func rest(c sobek.FunctionCall, from int) []sobek.Value {
-	if len(c.Arguments) <= from {
+func rest(c js.Call, from int) []js.Value {
+	if len(c.Args) <= from {
 		return nil
 	}
-	return append([]sobek.Value(nil), c.Arguments[from:]...)
+	return append([]js.Value(nil), c.Args[from:]...)
 }
 
 // consoleString is a value as the console shows it.
-func consoleString(v sobek.Value) string {
-	if o, ok := v.(*sobek.Object); ok {
-		if _, isFn := sobek.AssertFunction(o); isFn {
+func consoleString(v js.Value) string {
+	if o := v.Object(); o != nil {
+		if _, isFn := assertFunction(o.Value()); isFn {
 			return "function"
 		}
 		// Errors (theirs, and DOMExceptions): their stack, or name and
 		// message; JSON would give {}.
-		if st := o.Get("stack"); st != nil && !sobek.IsUndefined(st) && st.ExportType() != nil && st.ExportType().Kind().String() == "string" {
-			if msg := o.Get("message"); msg != nil && !sobek.IsUndefined(msg) {
+		if st := o.Get("stack"); st.IsString() {
+			if msg := o.Get("message"); !msg.IsUndefined() {
 				s := st.String()
 				if !strings.Contains(s, msg.String()) {
 					s = o.Get("name").String() + ": " + msg.String() + "\n" + s
@@ -1489,13 +1488,13 @@ func consoleString(v sobek.Value) string {
 				return s
 			}
 		}
-		if msg := o.Get("message"); msg != nil && !sobek.IsUndefined(msg) {
-			if n := o.Get("name"); n != nil && !sobek.IsUndefined(n) {
+		if msg := o.Get("message"); !msg.IsUndefined() {
+			if n := o.Get("name"); !n.IsUndefined() {
 				return n.String() + ": " + msg.String()
 			}
 		}
-		if b, err := o.MarshalJSON(); err == nil && len(b) < 400 {
-			return string(b)
+		if b, ok := jsonOf(o); ok && len(b) < 400 {
+			return b
 		}
 	}
 	return v.String()
@@ -1503,7 +1502,7 @@ func consoleString(v sobek.Value) string {
 
 // ------------------------------------------------- location and history --
 
-func (e *scriptEnv) setupLocation(g *sobek.Object) {
+func (e *scriptEnv) setupLocation(g *js.Object) {
 	vm := e.vm
 	z := e.z
 	cur := func() *url.URL {
@@ -1519,15 +1518,15 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 	loc := vm.NewObject()
 	for _, part := range []string{"href", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
-		var set sobek.Value
+		var set js.Value
 		if part != "origin" {
-			set = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+			set = vm.ToValue(func(c js.Call) js.Value {
 				u := *cur()
-				v := c.Argument(0).String()
+				v := c.Arg(0).String()
 				switch part {
 				case "href":
 					e.navigate(v, false)
-					return sobek.Undefined()
+					return js.Undefined
 				case "hash":
 					u.Fragment = strings.TrimPrefix(v, "#")
 				case "search":
@@ -1542,43 +1541,43 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 					u.Scheme = strings.TrimSuffix(v, ":")
 				}
 				e.navigate(u.String(), false)
-				return sobek.Undefined()
+				return js.Undefined
 			})
 		}
-		loc.DefineAccessorProperty(part, vm.ToValue(func(sobek.FunctionCall) sobek.Value {
+		loc.DefineAccessor(part, vm.ToValue(func(js.Call) js.Value {
 			return vm.ToValue(urlPart(cur(), part))
-		}), set, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		}).Object(), set.Object(), js.Enumerable|js.Configurable)
 	}
-	loc.Set("assign", func(c sobek.FunctionCall) sobek.Value {
-		e.navigate(c.Argument(0).String(), false)
-		return sobek.Undefined()
+	loc.SetOperation("assign", 0, func(c js.Call) js.Value {
+		e.navigate(c.Arg(0).String(), false)
+		return js.Undefined
 	})
-	loc.Set("replace", func(c sobek.FunctionCall) sobek.Value {
-		e.navigate(c.Argument(0).String(), true)
-		return sobek.Undefined()
+	loc.SetOperation("replace", 0, func(c js.Call) js.Value {
+		e.navigate(c.Arg(0).String(), true)
+		return js.Undefined
 	})
-	loc.Set("reload", func() {
+	loc.Set("reload", vm.ToValue(func() {
 		if e.trace {
 			e.log("trace", "reload, by the page's script"+e.stackNow(4))
 		}
 		e.post(func() { z.Reload() })
-	})
-	loc.Set("toString", func() string { return cur().String() })
-	g.Set("location", loc)
+	}))
+	loc.Set("toString", vm.ToValue(func() string { return cur().String() }))
+	g.Set("location", loc.Value())
 
 	hist := vm.NewObject()
-	var state sobek.Value = sobek.Null()
-	hist.DefineAccessorProperty("length", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
+	var state js.Value = js.Null
+	hist.DefineAccessor("length", vm.ToValue(func(js.Call) js.Value {
 		z.mu.Lock()
 		defer z.mu.Unlock()
 		return vm.ToValue(z.hist.Len())
-	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-	hist.DefineAccessorProperty("state", vm.ToValue(func(sobek.FunctionCall) sobek.Value { return state }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-	hist.Set("scrollRestoration", "auto")
-	hist.Set("back", func() { e.post(z.Back) })
-	hist.Set("forward", func() { e.post(z.Forward) })
-	hist.Set("go", func(c sobek.FunctionCall) sobek.Value {
-		switch n := c.Argument(0).ToInteger(); {
+	}).Object(), nil, js.Enumerable|js.Configurable)
+	hist.DefineAccessor("state", vm.ToValue(func(js.Call) js.Value { return state }).Object(), nil, js.Enumerable|js.Configurable)
+	hist.Set("scrollRestoration", js.Str("auto"))
+	hist.Set("back", vm.ToValue(func() { e.post(z.Back) }))
+	hist.Set("forward", vm.ToValue(func() { e.post(z.Forward) }))
+	hist.SetOperation("go", 0, func(c js.Call) js.Value {
+		switch n := c.Arg(0).ToInteger(); {
 		case n < 0:
 			e.post(z.Back)
 		case n > 0:
@@ -1586,24 +1585,24 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 		default:
 			e.post(z.Reload)
 		}
-		return sobek.Undefined()
+		return js.Undefined
 	})
-	push := func(replace bool) func(c sobek.FunctionCall) sobek.Value {
-		return func(c sobek.FunctionCall) sobek.Value {
-			state = e.clone(c.Argument(0))
-			if u := c.Argument(2); !sobek.IsUndefined(u) && !sobek.IsNull(u) {
+	push := func(replace bool) func(c js.Call) js.Value {
+		return func(c js.Call) js.Value {
+			state = e.clone(c.Arg(0))
+			if u := c.Arg(2); !u.IsUndefined() && !u.IsNull() {
 				to, err := url.Parse(e.resolve(u.String()))
 				if err != nil || urlPart(to, "origin") != urlPart(e.d.url, "origin") {
 					panic(e.domErr("SecurityError", "a history state's URL must be the page's origin"))
 				}
 				z.scriptPushURL(to.String(), replace)
 			}
-			return sobek.Undefined()
+			return js.Undefined
 		}
 	}
-	hist.Set("pushState", push(false))
-	hist.Set("replaceState", push(true))
-	g.Set("history", hist)
+	hist.Set("pushState", vm.ToValue(push(false)))
+	hist.Set("replaceState", vm.ToValue(push(true)))
+	g.Set("history", hist.Value())
 }
 
 // navigate goes to a URL a script asked for (after the task, as browsers
@@ -1626,7 +1625,7 @@ func (d *domError) String() string { return fmt.Sprint(d.name, ": ", d.msg) }
 
 // clone is the HTML structured clone of v (structuredClone, history
 // state): a DataCloneError for what it can't copy, DOM nodes among them.
-func (e *scriptEnv) clone(v sobek.Value) sobek.Value {
+func (e *scriptEnv) clone(v js.Value) js.Value {
 	out, err := e.vm.StructuredClone(v, e.cloneHost)
 	if err != nil {
 		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone': "+err.Error()))
@@ -1636,31 +1635,31 @@ func (e *scriptEnv) clone(v sobek.Value) sobek.Value {
 
 // cloneHost clones the platform objects structured clone knows: Blobs
 // and Files (copied); nodes can't be.
-func (e *scriptEnv) cloneHost(o *sobek.Object) (sobek.Value, bool, error) {
-	if e.nodeOf(o) != nil {
-		return nil, false, &sobek.CloneError{What: "A DOM node"}
+func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
+	if e.nodeOf(o.Value()) != nil {
+		return js.Undefined, false, &js.CloneError{What: "A DOM node"}
 	}
 	vm := e.vm
-	blob, _ := vm.Get("Blob").(*sobek.Object)
-	if blob == nil || !vm.InstanceOf(o, blob) {
-		return nil, false, nil
+	blob := vm.Global().Get("Blob").Object()
+	if blob == nil || !vm.InstanceOf(o.Value(), blob) {
+		return js.Undefined, false, nil
 	}
 	opts := vm.NewObject()
 	opts.Set("type", o.Get("type"))
-	parts := vm.NewArray(o)
-	if file, _ := vm.Get("File").(*sobek.Object); file != nil && vm.InstanceOf(o, file) {
-		f, err := vm.New(file, parts, o.Get("name"), opts)
+	parts := vm.NewArray(o.Value())
+	if file := vm.Global().Get("File").Object(); file != nil && vm.InstanceOf(o.Value(), file) {
+		opts.Set("lastModified", o.Get("lastModified"))
+		f, err := vm.Construct(file.Value(), parts.Value(), o.Get("name"), opts.Value())
 		if err != nil {
-			return nil, false, err
+			return js.Undefined, false, err
 		}
-		f.Set("lastModified", o.Get("lastModified"))
-		return f, true, nil
+		return f.Value(), true, nil
 	}
-	b, err := vm.New(blob, parts, opts)
+	b, err := vm.Construct(blob.Value(), parts.Value(), opts.Value())
 	if err != nil {
-		return nil, false, err
+		return js.Undefined, false, err
 	}
-	return b, true, nil
+	return b.Value(), true, nil
 }
 
 // measured answers a geometry query without laying the page out again

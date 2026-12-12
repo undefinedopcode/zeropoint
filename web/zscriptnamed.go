@@ -1,4 +1,4 @@
-//go:build !jsnew
+//go:build !sobek
 
 package web
 
@@ -20,7 +20,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
-	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 )
 
@@ -60,52 +60,54 @@ func formNamed(n *dom.Node, name string) []*dom.Node {
 
 // named is what a name gives: the one element (an iframe's window), or
 // a list of kind for several.
-func (e *scriptEnv) named(ns []*dom.Node, kind string) sobek.Value {
+func (e *scriptEnv) named(ns []*dom.Node, kind string) js.Value {
 	switch len(ns) {
 	case 0:
-		return nil
+		return js.Undefined
 	case 1:
 		if ns[0].Is(atom.Iframe) {
-			return e.wrap(ns[0]).(*sobek.Object).Get("contentWindow")
+			return e.wrap(ns[0]).Object().Get("contentWindow")
 		}
 		return e.wrap(ns[0])
 	}
-	return e.listObj(kind, ns)
+	return e.listObj(kind, ns).Value()
 }
 
 // formProxy is form n's wrapper o with its named and indexed controls.
-func (e *scriptEnv) formProxy(o *sobek.Object, n *dom.Node) *sobek.Object {
-	p := e.vm.NewProxy(o, &sobek.ProxyTrapConfig{
-		Get: func(_ *sobek.Object, k string, _ sobek.Value) sobek.Value {
-			return e.named(formNamed(n, k), "RadioNodeList")
-		},
-		GetIdx: func(_ *sobek.Object, i int, _ sobek.Value) sobek.Value {
+func (e *scriptEnv) formProxy(o *js.Object, n *dom.Node) *js.Object {
+	get := func(_ *js.Object, k string) (js.Value, bool) {
+		if i, err := strconv.Atoi(k); err == nil && strconv.Itoa(i) == k {
 			if cs := formControls(n); i >= 0 && i < len(cs) {
-				return e.wrap(cs[i])
+				return e.wrap(cs[i]), true
 			}
-			return nil
-		},
-		Has: func(t *sobek.Object, k string) bool { return len(formNamed(n, k)) > 0 || t.Has(k) },
-		HasIdx: func(t *sobek.Object, i int) bool {
-			return (i >= 0 && i < len(formControls(n))) || t.Has(strconv.Itoa(i))
-		},
-	})
-	return e.vm.ToValue(p).(*sobek.Object)
+			return js.Undefined, false
+		}
+		v := e.named(formNamed(n, k), "RadioNodeList")
+		return v, !v.IsUndefined()
+	}
+	has := func(_ *js.Object, k string) (bool, bool) {
+		if i, err := strconv.Atoi(k); err == nil && strconv.Itoa(i) == k {
+			return true, i >= 0 && i < len(formControls(n))
+		}
+		return true, len(formNamed(n, k)) > 0
+	}
+	return e.hostProxy(o, get, has)
 }
 
 // lastNamed is a proxy for o that, for a name o doesn't have, gives what
 // look finds (the document's named elements, after its own members).
-func (e *scriptEnv) lastNamed(o *sobek.Object, look func(string) sobek.Value) *sobek.Object {
-	p := e.vm.NewProxy(o, &sobek.ProxyTrapConfig{
-		Get: func(t *sobek.Object, k string, _ sobek.Value) sobek.Value {
-			if t.Has(k) {
-				return nil
-			}
-			return look(k)
-		},
-		Has: func(t *sobek.Object, k string) bool { return t.Has(k) || look(k) != nil },
-	})
-	return e.vm.ToValue(p).(*sobek.Object)
+func (e *scriptEnv) lastNamed(o *js.Object, look func(string) js.Value) *js.Object {
+	get := func(t *js.Object, k string) (js.Value, bool) {
+		if t.Has(k) {
+			return js.Undefined, false
+		}
+		v := look(k)
+		return v, !v.IsUndefined()
+	}
+	has := func(t *js.Object, k string) (bool, bool) {
+		return true, !look(k).IsUndefined()
+	}
+	return e.hostProxy(o, get, has)
 }
 
 // htmlElementOwn are HTMLElement's own members by the spec. The engine
@@ -125,14 +127,14 @@ func init() {
 // elementScope is element n as its on<type> attributes' scope: what its
 // interface has (not the rest of the shared HTMLElement prototype, so a
 // button's onclick="close()" is the window's).
-func (e *scriptEnv) elementScope(n *dom.Node) sobek.Value {
-	o := e.wrap(n).(*sobek.Object)
+func (e *scriptEnv) elementScope(n *dom.Node) js.Value {
+	o := e.wrap(n).Object()
 	shared := e.protos["HTMLElement"]
-	has := func(t *sobek.Object, k string) bool {
+	has := func(t *js.Object, k string) bool {
 		if n.Is(atom.Form) && len(formNamed(n, k)) > 0 {
 			return true
 		}
-		for p := t; p != nil; p = p.Prototype() {
+		for p := t; p != nil; p = p.Proto() {
 			if !p.HasOwn(k) {
 				continue
 			}
@@ -140,7 +142,7 @@ func (e *scriptEnv) elementScope(n *dom.Node) sobek.Value {
 		}
 		return false
 	}
-	return e.vm.ToValue(e.vm.NewProxy(o, &sobek.ProxyTrapConfig{Has: has}))
+	return e.hostProxy(o, nil, func(t *js.Object, k string) (bool, bool) { return has(t, k), true }).Value()
 }
 
 // namedIdx is the named elements' index, made again when the tree's
@@ -182,11 +184,11 @@ func (e *scriptEnv) namedIdx() *namedIndex {
 // setupNamed puts the window's named elements behind its prototype
 // (after its globals and Window's members), and gives RadioNodeList its
 // value.
-func (e *scriptEnv) setupNamed(wproto *sobek.Object) {
+func (e *scriptEnv) setupNamed(wproto *js.Object) {
 	vm := e.vm
 	t := vm.NewObject()
-	t.SetPrototype(wproto.Prototype())
-	wproto.SetPrototype(e.lastNamed(t, func(k string) sobek.Value {
+	t.SetProto(wproto.Proto())
+	wproto.SetProto(e.lastNamed(t, func(k string) js.Value {
 		return e.named(e.namedIdx().win[k], "HTMLCollection")
 	}))
 
@@ -194,7 +196,7 @@ func (e *scriptEnv) setupNamed(wproto *sobek.Object) {
 	if rnl == nil {
 		return
 	}
-	radios := func(c sobek.FunctionCall) []*dom.Node {
+	radios := func(c js.Call) []*dom.Node {
 		ns, _ := listNodes(c.This)
 		var out []*dom.Node
 		for _, n := range ns {
@@ -204,21 +206,21 @@ func (e *scriptEnv) setupNamed(wproto *sobek.Object) {
 		}
 		return out
 	}
-	rnl.DefineAccessorProperty("value", vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+	rnl.DefineAccessor("value", vm.ToValue(func(c js.Call) js.Value {
 		for _, n := range radios(c) {
-			if o := e.wrap(n).(*sobek.Object); o.Get("checked").ToBoolean() {
+			if o := e.wrap(n).Object(); o.Get("checked").Truthy() {
 				return o.Get("value")
 			}
 		}
 		return vm.ToValue("")
-	}), vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-		v := c.Argument(0).String()
+	}).Object(), vm.ToValue(func(c js.Call) js.Value {
+		v := c.Arg(0).String()
 		for _, n := range radios(c) {
-			if o := e.wrap(n).(*sobek.Object); o.Get("value").String() == v {
-				o.Set("checked", true)
+			if o := e.wrap(n).Object(); o.Get("value").String() == v {
+				o.Set("checked", js.Bool(true))
 				break
 			}
 		}
-		return sobek.Undefined()
-	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+		return js.Undefined
+	}).Object(), js.Enumerable|js.Configurable)
 }
