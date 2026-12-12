@@ -1019,7 +1019,7 @@ func (c *fc) load(name string, dst int32, at file.Idx) int32 {
 			dst = int32(c.temp())
 		}
 		j := c.emitOp(OpJnullish, 0, t)
-		c.emitOp(OpGetP, dst, t, c.name(name), c.ic())
+		c.dynGet(name, t, dst)
 		k := c.emitOp(OpJmp, 0)
 		c.patch(j)
 		c.loadStatic(name, dst)
@@ -1103,11 +1103,33 @@ func (c *fc) store(name string, src int32, init bool) {
 // or (t undefined) its binding.
 func (c *fc) loadVia(name string, t, dst int32) {
 	j := c.emitOp(OpJnullish, 0, t)
-	c.emitOp(OpGetP, dst, t, c.name(name), c.ic())
+	c.dynGet(name, t, dst)
 	k := c.emitOp(OpJmp, 0)
 	c.patch(j)
 	c.loadStatic(name, dst)
 	c.patch(k)
+}
+
+// dynGet is GetBindingValue of an object environment's binding, the
+// object in t: the property may have gone since HasBinding saw it (a
+// ReferenceError in strict code, else undefined).
+func (c *fc) dynGet(name string, t, dst int32) {
+	h := int32(c.temp())
+	c.emitOp(OpIn, h, c.konst(atom.New(name).Value()), t)
+	ok := c.emitOp(OpJt, 0, h)
+	c.top--
+	skip := -1
+	if c.fi.strict {
+		c.emitOp(OpThrowRef, c.name(name))
+	} else {
+		c.emitOp(OpMov, dst, c.konst(value.Undefined))
+		skip = c.emitOp(OpJmp, 0)
+	}
+	c.patch(ok)
+	c.emitOp(OpGetP, dst, t, c.name(name), c.ic())
+	if skip >= 0 {
+		c.patch(skip)
+	}
 }
 
 // storeVia stores src in name: in the object in t, from dynLookup, or
@@ -1118,12 +1140,23 @@ func (c *fc) storeVia(name string, t, src int32) {
 		return
 	}
 	j := c.emitOp(OpJnullish, 0, t)
+	// (SetMutableBinding: strict code can't add the binding back to an
+	// object that's lost it since)
+	h := int32(c.temp())
+	c.emitOp(OpIn, h, c.konst(atom.New(name).Value()), t)
+	if c.fi.strict {
+		ok := c.emitOp(OpJt, 0, h)
+		c.emitOp(OpThrowRef, c.name(name))
+		c.patch(ok)
+	}
+	c.top--
 	c.emitOp(OpSetP, src, t, c.name(name), c.ic())
 	k := c.emitOp(OpJmp, 0)
 	c.patch(j)
 	c.storeStatic(name, src, false)
 	c.patch(k)
 }
+
 
 func (c *fc) storeStatic(name string, src int32, init bool) {
 	b, _ := c.lookup(c.s, name)
@@ -1713,7 +1746,7 @@ func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32, static 
 			t := c.dynLookup(name, -1)
 			d := need()
 			j := c.emitOp(OpJnullish, 0, t)
-			c.emitOp(OpGetP, d, t, c.name(name), c.ic())
+			c.dynGet(name, t, d)
 			c.emitOp(OpTypeof, d, d)
 			k := c.emitOp(OpJmp, 0)
 			c.patch(j)
@@ -2203,7 +2236,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 			name := m.Name.String()
 			c.dynLookup(name, this)
 			j := c.emitOp(OpJnullish, 0, this)
-			c.emitOp(OpGetP, fr, this, c.name(name), c.ic())
+			c.dynGet(name, this, fr)
 			c.emitOp(OpWithBase, this)
 			k := c.emitOp(OpJmp, 0)
 			c.patch(j)
@@ -2351,7 +2384,7 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 		o := c.operand(t.Left, t.Member)
 		k := int32(c.temp())
 		c.expr(t.Member, k)
-		c.emitOp(OpToKey, k, k)
+		c.emitOp(OpToKeyOf, k, k, o)
 		old := int32(c.temp())
 		c.emitOp(OpGetE, old, o, k)
 		nw := apply(old)
@@ -2504,7 +2537,7 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		if compound && !isConstOperand(k) {
 			// (the key's converted once, for both the get and the set)
 			t := int32(c.temp())
-			c.emitOp(OpToKey, t, k)
+			c.emitOp(OpToKeyOf, t, k, o)
 			k = t
 		}
 		var v int32

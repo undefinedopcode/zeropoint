@@ -129,6 +129,13 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		setHome(ld(uint32(a)), o)
 		defineAccessorHalf(o, key, ld(uint32(a)), ops[2] == 1)
 		return none, -1, nil
+	case compiler.OpToKeyOf:
+		// (GetValue's ToObject of the base comes before the key's
+		// conversion)
+		if b := ld(ops[1]); b.IsNullish() {
+			return none, -1, rt.typeError("Cannot read properties of %s", rt.describe(b))
+		}
+		fallthrough
 	case compiler.OpToKey:
 		v := ld(ops[0])
 		if v.IsInt() && v.AsInt() >= 0 || v.HeapKind() == value.KindString || v.HeapKind() == value.KindSymbol {

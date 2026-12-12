@@ -1242,6 +1242,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		if s.fn.strict {
 			syntaxError(st.With, "Strict mode code may not include a with statement")
 		}
+		loopBody(st.Body)
 		a.expr(s, st.Object)
 		ws := newBlock(s, skWith)
 		ws.dyn, ws.hasCtx = true, true
