@@ -705,24 +705,13 @@ func (rt *Runtime) setPrimitive(v value.Value, key atom.Atom, val value.Value, s
 	if v.IsNullish() {
 		return rt.typeError("Cannot set properties of %s (setting '%s')", rt.typeName(v), rt.Atoms.Name(key))
 	}
-	for p := rt.protoOf(v); p != nil; p = p.Proto() {
-		d, ok := p.GetOwnProperty(key)
-		if !ok {
-			continue
-		}
-		if d.IsAccessor() {
-			if d.Setter.IsUndefined() {
-				break
-			}
-			_, th := rt.Call(d.Setter, v, []value.Value{val})
-			return th
-		}
-		break
-	}
-	if strict {
+	// (OrdinarySet from the wrapper's prototype, whose chain may hold a
+	// setter or a Proxy, with v the receiver: nothing's made on it)
+	ok, th := rt.ordinarySet(rt.protoOf(v), key, val, v)
+	if th == nil && !ok && strict {
 		return rt.typeError("Cannot create property '%s' on %s", rt.Atoms.Name(key), rt.typeName(v))
 	}
-	return nil
+	return th
 }
 
 // GetElem is v[k].

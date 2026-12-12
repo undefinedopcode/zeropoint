@@ -31,6 +31,7 @@ type ref struct {
 	name   string
 	priv   *ast.PrivateIdentifier // (o.#priv)
 	super  bool                   // (super[k], o its this)
+	dyn    bool                   // (name, found in a with's object o, or its binding if o is undefined)
 }
 
 // targetOf is a pattern element's target (without its default).
@@ -42,8 +43,16 @@ func targetOf(e ast.Expression) ast.Expression {
 }
 
 // preRef evaluates a member target's object (and key), in temporaries.
-func (c *fc) preRef(e ast.Expression) ref {
+func (c *fc) preRef(e ast.Expression, lexical bool) ref {
 	switch t := e.(type) {
+	case *ast.Identifier:
+		// (a var or an assignment's target in a with is resolved now)
+		if !lexical {
+			name := t.Name.String()
+			if o := c.dynLookup(name, -1); o >= 0 {
+				return ref{member: true, dyn: true, o: o, name: name}
+			}
+		}
 	case *ast.DotExpression:
 		if _, ok := t.Left.(*ast.SuperExpression); ok {
 			k, this, _ := c.superRef(t)
@@ -84,6 +93,8 @@ func (c *fc) bindRef(e ast.Expression, v int32, lexical bool, r ref) {
 	switch {
 	case !r.member:
 		c.bindTarget(e, v, lexical)
+	case r.dyn:
+		c.storeVia(r.name, r.o, v)
 	case r.priv != nil:
 		c.emitOp(OpPrivSet, v, r.o, c.privName(r.priv))
 	case r.super:
@@ -133,7 +144,7 @@ func (c *fc) arrayPattern(p *ast.ArrayPattern, v int32, lexical bool) {
 	t := int32(c.temp())
 	mark := c.top
 	for _, e := range p.Elements {
-		r := c.preRef(targetOf(e))
+		r := c.preRef(targetOf(e), lexical)
 		j := c.emitOp(OpIterNext, t, it, 0)
 		c.f.Code[j+2] = uint32(c.here())
 		if e != nil {
@@ -142,7 +153,7 @@ func (c *fc) arrayPattern(p *ast.ArrayPattern, v int32, lexical bool) {
 		c.top = mark
 	}
 	if p.Rest != nil {
-		r := c.preRef(p.Rest)
+		r := c.preRef(p.Rest, lexical)
 		c.emitOp(OpIterRest, t, it)
 		c.bindRef(p.Rest, t, lexical, r)
 		c.top = mark
@@ -191,12 +202,13 @@ func (c *fc) objectPattern(p *ast.ObjectPattern, v int32, lexical bool) {
 		switch prop := prop.(type) {
 		case *ast.PropertyShort:
 			name := prop.Name.Name.String()
+			r := c.preRef(&prop.Name, lexical) // (resolved before the get)
 			c.getKey(t, o, name)
 			if p.Rest != nil {
 				c.emitOp(OpMov, k, c.konst(atom.New(name).Value()))
 			}
 			c.withDefault(t, prop.Initializer, &prop.Name)
-			c.bindTarget(&prop.Name, t, lexical)
+			c.bindRef(&prop.Name, t, lexical, r)
 		case *ast.PropertyKeyed:
 			// (the key, then the target's reference, then the value)
 			if prop.Computed {
@@ -205,7 +217,7 @@ func (c *fc) objectPattern(p *ast.ObjectPattern, v int32, lexical bool) {
 				}
 				c.expr(prop.Key, k)
 				c.emitOp(OpToKey, k, k)
-				r := c.preRef(targetOf(prop.Value))
+				r := c.preRef(targetOf(prop.Value), lexical)
 				c.emitOp(OpGetE, t, o, k)
 				c.element(prop.Value, t, lexical, r)
 			} else {
@@ -213,7 +225,7 @@ func (c *fc) objectPattern(p *ast.ObjectPattern, v int32, lexical bool) {
 				if p.Rest != nil {
 					c.emitOp(OpMov, k, c.konst(atom.New(name).Value()))
 				}
-				r := c.preRef(targetOf(prop.Value))
+				r := c.preRef(targetOf(prop.Value), lexical)
 				c.getKey(t, o, name)
 				c.element(prop.Value, t, lexical, r)
 			}
