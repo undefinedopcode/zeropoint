@@ -32,6 +32,10 @@ type motion struct {
 	// quiet keeps restyles from starting transitions (all the sheets
 	// coming in at once isn't a change to animate).
 	quiet bool
+	// stepped is when the last frame's step was (a layout a script asks
+	// for steps nothing on: it takes in only what was restyled since, at
+	// the frame's time, as browsers step animations once a frame).
+	stepped time.Time
 }
 
 type motionEvent struct {
@@ -53,6 +57,9 @@ type elMotion struct {
 	held *style.Style
 	// last is the style its last step showed.
 	last *style.Style
+	// settled: nothing runs, its animations holding their ends (held):
+	// till it's restyled, there's nothing to step.
+	settled bool
 }
 
 type transition struct {
@@ -261,11 +268,20 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		return nil, false
 	}
 	now := z.clock()
+	forced := z.laying // a layout a script asked for, not a frame's
+	if forced && !m.stepped.IsZero() {
+		now = m.stepped
+	} else if !forced {
+		m.stepped = now
+	}
 	for n, em := range m.els {
 		c, _ := n.Style.(*style.Computed)
 		if c == nil || n.Parent == nil {
 			delete(m.els, n) // gone from the tree
 			continue
+		}
+		if c.Style != nil && (c.Style == em.last && forced || c.Style == em.held && em.settled) {
+			continue // as stepped, and not restyled since
 		}
 		if hiddenAbove(n) {
 			// Inside what isn't shown: nothing to step (as browsers,
@@ -314,11 +330,13 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			}
 			next = em.held
 		}
+		em.settled = !running && applied && len(em.trans) == 0
 		if !running && len(em.trans) == 0 && len(em.anims) == 0 {
 			delete(m.els, n)
 		}
 		moving = moving || running
 		if next == shown {
+			em.last = next
 			continue
 		}
 		c.Style = next
@@ -332,10 +350,19 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		em.last = next
 		changes = append(changes, ch)
 		inh := false
-		for p := range inheritedMotion {
-			if !style.Same(shown, next, p) {
-				inh = true
-				break
+		if ch.Props != nil {
+			for _, p := range ch.Props {
+				if inheritedMotion[p] && !style.Same(shown, next, p) {
+					inh = true
+					break
+				}
+			}
+		} else {
+			for p := range inheritedMotion {
+				if !style.Same(shown, next, p) {
+					inh = true
+					break
+				}
 			}
 		}
 		if inh || em.inherited {

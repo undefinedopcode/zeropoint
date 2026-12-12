@@ -333,3 +333,31 @@ func TestAnimationStepsBoxes(t *testing.T) {
 		}
 	}
 }
+
+// A layout a script asks for (reading a box) doesn't step animations: they
+// stand as the frame stepped them, as in browsers, where they're stepped
+// once a frame. Those that hold their end stay held.
+func TestForcedLayoutNoStep(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>
+@keyframes pulse { from { opacity: 0.2 } to { opacity: 1 } }
+@keyframes once { from { opacity: 0 } to { opacity: 0.5 } }
+#p { animation: pulse 1s linear infinite }
+#h { animation: once 100ms linear forwards }
+</style><p id=p>p</p><p id=h>h</p>`), "https://e.com/")
+	p := z.cur.dom.ByID("p")
+	em := z.cur.motion.els[p]
+	if em == nil || len(em.anims) == 0 {
+		t.Fatal("no animation")
+	}
+	t0 := em.anims[0].start
+	at(z, t0.Add(500*time.Millisecond))
+	near(t, "the frame's step", float64(styleOf(z, "p").Opacity), 0.6)
+	near(t, "held", float64(styleOf(z, "h").Opacity), 0.5)
+	z.frameNow = time.Time{} // a script's turn, not a frame
+	eval(t, z, `document.body.appendChild(document.createElement("i")); document.getElementById("p").getBoundingClientRect().width`)
+	near(t, "after a script's layout", float64(styleOf(z, "p").Opacity), 0.6)
+	near(t, "still held", float64(styleOf(z, "h").Opacity), 0.5)
+	at(z, t0.Add(750*time.Millisecond))
+	near(t, "the next frame's step", float64(styleOf(z, "p").Opacity), 0.8)
+	near(t, "held on", float64(styleOf(z, "h").Opacity), 0.5)
+}
