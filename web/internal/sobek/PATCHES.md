@@ -81,3 +81,9 @@ then `go test -run TestTC39 .`.
     `throwHook`): `Runtime.SetThrowHook` is told of each exception as
     it's thrown, caught or not (once, though rethrown through Go), for
     tracing pages that swallow their errors.
+
+11. **test262 baseline** (zeropoint_tc39_test.go; tc39_test.go
+    `runTC39File`, `TestTC39`): with `ZP_TC39_BASELINE=dir`, TestTC39
+    writes each directory's pass, fail and skip counts to dir/dirs.txt
+    and the failing files to dir/failures.txt. The fork's are in
+    docs/jsengine/test262, the baseline a new engine is held to.

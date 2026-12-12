@@ -588,6 +588,7 @@ func (ctx *tc39TestCtx) runTC39Test(name, src string, meta *tc39Meta, t testing.
 }
 
 func (ctx *tc39TestCtx) runTC39File(name string, t testing.TB) {
+	recordTC39(name, t)
 	if skipList[name] {
 		t.Skip("Excluded")
 	}
@@ -850,6 +851,7 @@ func TestTC39(t *testing.T) {
 
 		ctx.flush()
 	})
+	writeTC39Baseline(t, tc39BASE)
 
 	if ctx.enableBench {
 		sort.Slice(ctx.benchmark, func(i, j int) bool {
