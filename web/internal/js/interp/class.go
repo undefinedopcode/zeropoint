@@ -50,7 +50,11 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 				if pf == nil || !pf.IsConstructor() {
 					return value.Undefined, rt.typeError("Super constructor is not a constructor")
 				}
-				return rt.construct(pf, args, newTarget)
+				v, th := rt.construct(pf, args, newTarget)
+				if th == nil {
+					th = rt.initFields(F, v)
+				}
+				return v, th
 			}
 		} else {
 			F.alt.ctor = func(rt *Runtime, _ []value.Value, newTarget *object.Object) (value.Value, *Throw) {
@@ -58,7 +62,7 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 				if th != nil {
 					return value.Undefined, th
 				}
-				return o.Value(), nil
+				return o.Value(), rt.initFields(F, o.Value())
 			}
 		}
 	}
@@ -121,24 +125,31 @@ func (rt *Runtime) derivedResult(fr *frame, v value.Value) (value.Value, *Throw)
 // superGet is super[key] in a method: from its home object's prototype,
 // with this as the receiver.
 func (rt *Runtime) superGet(fr *frame, key atom.Atom) (value.Value, int32, *Throw) {
-	this := fr.this
 	if fr.flags&frDerived != 0 && fr.flags&frThisBound == 0 {
 		return value.Hole, -1, rt.referenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor")
 	}
-	var home *object.Object
-	if fr.fn.alt != nil {
-		home = fr.fn.alt.home
+	return rt.superGetThis(fr, key, fr.this)
+}
+
+// homeOf is the home object of fr's function (nil: none).
+func (rt *Runtime) homeOf(fr *frame) *object.Object {
+	if fr.fn.alt != nil && fr.fn.alt.home != nil {
+		return fr.fn.alt.home
 	}
+	if fr.f.Class != 0 {
+		// (a constructor's home is its prototype)
+		if p, ok := fr.fn.Get(rt.atoms.prototype); ok {
+			return object.Of(p)
+		}
+	}
+	return nil
+}
+
+// superGetThis is super[key] with receiver this.
+func (rt *Runtime) superGetThis(fr *frame, key atom.Atom, this value.Value) (value.Value, int32, *Throw) {
+	home := rt.homeOf(fr)
 	if home == nil {
-		if fr.f.Class != 0 {
-			// (a constructor's home is its prototype)
-			if p, ok := fr.fn.Get(rt.atoms.prototype); ok {
-				home = object.Of(p)
-			}
-		}
-		if home == nil {
-			return value.Hole, -1, rt.typeError("'super' keyword unexpected here")
-		}
+		return value.Hole, -1, rt.typeError("'super' keyword unexpected here")
 	}
 	p := home.Proto()
 	if p == nil {

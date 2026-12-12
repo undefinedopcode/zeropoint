@@ -69,6 +69,29 @@ func (rt *Runtime) ToPrimitive(v value.Value, hint string) (value.Value, *Throw)
 	if o == nil {
 		return v, nil
 	}
+	if rt.sym.toPrimitive != nil {
+		ex, th := rt.getProp(v, o, rt.sym.toPrimitive.Atom())
+		if th != nil {
+			return value.Undefined, th
+		}
+		if !ex.IsNullish() {
+			if fnOfValue(ex) == nil {
+				return value.Undefined, rt.typeError("%s is not a function", rt.describe(ex))
+			}
+			h := hint
+			if h == "" {
+				h = "default"
+			}
+			r, th := rt.Call(ex, v, []value.Value{atom.New(h).Value()})
+			if th != nil {
+				return value.Undefined, th
+			}
+			if isObject(r) {
+				return value.Undefined, rt.typeError("Cannot convert object to primitive value")
+			}
+			return r, nil
+		}
+	}
 	first, second := rt.atoms.valueOf, rt.atoms.toString
 	if hint == "string" {
 		first, second = second, first

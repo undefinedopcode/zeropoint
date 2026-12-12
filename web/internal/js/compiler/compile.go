@@ -299,7 +299,7 @@ func (c *fc) ctxDepth(to *scope) int {
 }
 
 func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
-	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, Source: src}
+	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Class: fi.class, Generator: fi.generator, SuperHome: fi.superHome && fi.eval, Source: src}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
 		consts: map[constKey]int32{}, names: map[atom.Atom]int32{}, completion: -1}
 	f.UsesArgs = fi.usesArgs || fi.rest
@@ -445,6 +445,9 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 // prologue starts a function: its arguments object, its own name, the
 // TDZ of its lexical variables, and its function declarations.
 func (c *fc) prologue(node ast.Node) {
+	if c.fi.fields && c.fi.class == 1 { // (a derived class's: after super())
+		c.emitOp(OpInitFields, 0)
+	}
 	if b := c.fi.scope.vars["arguments"]; b != nil && b.kind == vkArgs {
 		t := int32(c.temp())
 		c.emitOp(OpArgs, t)
@@ -1127,6 +1130,8 @@ func assigns(e ast.Node, name string) bool {
 			}
 		case *ast.DotExpression:
 			walk(n.Left)
+		case *ast.PrivateDotExpression:
+			walk(n.Left)
 		case *ast.BracketExpression:
 			walk(n.Left)
 			walk(n.Member)
@@ -1342,13 +1347,13 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		if !ok {
 			unsupported("operator " + e.Operator.String())
 		}
+		if p, ok := e.Left.(*ast.PrivateIdentifier); ok && op == OpIn {
+			r := c.operand(e.Right)
+			c.emitOp(OpPrivIn, need(), r, c.privName(p))
+			return
+		}
 		l := c.operand(e.Left, e.Right)
 		r := c.operand(e.Right)
-		if op == OpIn {
-			if _, ok := e.Left.(*ast.PrivateIdentifier); ok {
-				unsupported("#x in o")
-			}
-		}
 		c.emitOp(op, need(), l, r)
 	case *ast.UnaryExpression:
 		c.unary(e, dst, need, false)
@@ -1385,8 +1390,16 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.resume(d)
 	case *ast.SuperExpression:
 		unsupported("super here")
+	case *ast.PrivateDotExpression:
+		o := c.operand(e.Left)
+		c.emitOp(OpPrivGet, need(), o, c.privName(&e.Identifier))
 	case *ast.DotExpression:
 		if _, ok := e.Left.(*ast.SuperExpression); ok {
+			if c.fi.arrow || c.fi.eval {
+				t := c.this(-1)
+				c.emitOp(OpSuperGetA, need(), c.konst(atom.New(e.Identifier.Name.String()).Value()), t)
+				return
+			}
 			c.emitOp(OpSuperGet, need(), c.name(e.Identifier.Name.String()))
 			return
 		}
@@ -1394,6 +1407,11 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.emitOp(OpGetP, need(), o, c.name(e.Identifier.Name.String()), c.ic())
 	case *ast.BracketExpression:
 		if _, ok := e.Left.(*ast.SuperExpression); ok {
+			if c.fi.arrow || c.fi.eval {
+				t := c.this(-1)
+				c.emitOp(OpSuperGetA, need(), c.operand(e.Member), t)
+				return
+			}
 			if c.fi.class == 2 {
 				c.this(-1) // (this checked before the key's evaluated)
 			}
@@ -1440,7 +1458,11 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 	case *ast.FunctionLiteral:
 		c.emitOp(OpClosure, need(), c.inner(e, nameHint))
 	case *ast.ArrowFunctionLiteral:
-		c.emitOp(OpClosure, need(), c.inner(e, nameHint))
+		d := need()
+		c.emitOp(OpClosure, d, c.inner(e, nameHint))
+		if c.a.funcs[e].superHome {
+			c.emitOp(OpInheritHome, d)
+		}
 	case *ast.TemplateLiteral:
 		d := need()
 		c.emitOp(OpMov, d, c.konst(uniString(e.Elements[0].Parsed).Value()))
@@ -1665,9 +1687,13 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 	if cl.Name != nil {
 		nameHint = cl.Name.Name.String()
 	}
-	cs := c.a.scopes[cl]
-	if cs != nil {
-		c.enterScope(cs)
+	cs, ci := c.a.scopes[cl], c.a.classes[cl]
+	c.enterScope(cs)
+	for _, n := range ci.private {
+		t := int32(c.temp())
+		c.emitOp(OpPrivName, t, c.konst(atom.New(n).Value()))
+		c.store(n, t, true)
+		c.top--
 	}
 	F := int32(c.temp())
 	P := int32(c.temp())
@@ -1677,7 +1703,7 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 	}
 	ctor := int32(-1)
 	for _, el := range cl.Body {
-		if m := el.(*ast.MethodDefinition); IsClassCtor(m) {
+		if m, ok := el.(*ast.MethodDefinition); ok && IsClassCtor(m) {
 			if ctor >= 0 {
 				syntaxError(m.Idx, "A class may only have one constructor")
 			}
@@ -1685,9 +1711,16 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 		}
 	}
 	c.emitOp(OpClass, F, ctor, h, hasH, c.konst(atom.New(nameHint).Value()))
-	for _, el := range cl.Body {
-		m := el.(*ast.MethodDefinition)
-		if IsClassCtor(m) {
+	for i, el := range cl.Body {
+		if f, ok := el.(*ast.FieldDefinition); ok && f.Computed {
+			k := int32(c.temp())
+			c.expr(f.Key, k)
+			c.emitOp(OpToKey, k, k)
+			c.store(fmt.Sprintf("%%fk%d", i), k, true)
+			c.top--
+		}
+		m, ok := el.(*ast.MethodDefinition)
+		if !ok || IsClassCtor(m) {
 			continue
 		}
 		home := P
@@ -1703,7 +1736,12 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 			kind, prefix = 2, "set "
 		}
 		mark := c.top
-		if !m.Computed {
+		if p, ok := m.Key.(*ast.PrivateIdentifier); ok {
+			v := int32(c.temp())
+			c.emitOp(OpClosure, v, c.inner(m.Body, prefix+"#"+p.Name.String()))
+			c.emitOp(OpMethod, v, home, c.name(""), kind|8) // (8: only its home set)
+			c.store(PrivateMethodBinding(m), v, true)
+		} else if !m.Computed {
 			name := c.keyName(m.Key)
 			if m.Static && name == "prototype" {
 				syntaxError(m.Idx, "Classes may not have a static property named 'prototype'")
@@ -1721,11 +1759,90 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 		}
 		c.top = mark
 	}
-	if cs != nil {
-		c.store(cl.Name.Name.String(), F, true)
-		c.leaveScope(cs)
+	if ci.inst != nil {
+		t := int32(c.temp())
+		c.emitOp(OpClosure, t, c.inner(ci.inst, ""))
+		c.emitOp(OpClassInit, F, t, P, 0)
 	}
+	if cl.Name != nil {
+		c.store(cl.Name.Name.String(), F, true)
+	}
+	if ci.static != nil {
+		t := int32(c.temp())
+		c.emitOp(OpClosure, t, c.inner(ci.static, ""))
+		c.emitOp(OpClassInit, F, t, F, 1)
+	}
+	c.leaveScope(cs)
 	c.emitOp(OpMov, dst, F)
+}
+
+// privName is the register holding private name id.
+func (c *fc) privName(id *ast.PrivateIdentifier) int32 {
+	return c.load("#"+id.Name.String(), -1, id.Idx)
+}
+
+// classInit is a step of a class's initializer (see analyzer.class).
+func (c *fc) classInit(st *ast.ClassInit) {
+	if st.Block != nil {
+		c.stmt(st.Block.Block)
+		return
+	}
+	this := c.this(-1)
+	if f := st.Field; f != nil {
+		v := int32(c.temp())
+		var k int32 = -1
+		name := ""
+		p, private := f.Key.(*ast.PrivateIdentifier)
+		switch {
+		case private:
+			name = "#" + p.Name.String()
+		case st.Key != "":
+			k = c.load(st.Key, -1, st.At)
+		default:
+			name = c.keyName(f.Key)
+		}
+		switch {
+		case f.Initializer == nil:
+			c.emitOp(OpMov, v, c.konst(value.Undefined))
+		case k >= 0:
+			c.expr(f.Initializer, v)
+			if isAnonFn(f.Initializer) {
+				c.emitOp(OpSetName, v, k, 0)
+			}
+		default:
+			c.namedExpr(f.Initializer, v, name)
+		}
+		switch {
+		case private:
+			c.emitOp(OpPrivAdd, this, c.privName(p), v, 0, 0)
+		case k >= 0:
+			c.emitOp(OpDefField, this, k, v)
+		default:
+			c.emitOp(OpDefField, this, c.konst(atom.New(name).Value()), v)
+		}
+		return
+	}
+	// (its private methods and accessors)
+	done := map[string]bool{}
+	for _, m := range st.Methods {
+		p := m.Key.(*ast.PrivateIdentifier)
+		if done[p.Name.String()] {
+			continue
+		}
+		done[p.Name.String()] = true
+		n := c.privName(p)
+		if methodKind(m) == 0 {
+			c.emitOp(OpPrivAdd, this, n, c.load(PrivateMethodBinding(m), -1, st.At), 0, 1)
+			continue
+		}
+		acc := [3]int32{0, c.konst(value.Undefined), c.konst(value.Undefined)}
+		for _, o := range st.Methods {
+			if q := o.Key.(*ast.PrivateIdentifier); q.Name == p.Name {
+				acc[methodKind(o)] = c.load(PrivateMethodBinding(o), -1, st.At)
+			}
+		}
+		c.emitOp(OpPrivAdd, this, n, acc[1], acc[2], 2)
+	}
 }
 
 // keyName is a property key in a literal or class, as a string.
@@ -1768,7 +1885,20 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		if tf := c.fi; tf.this != nil {
 			c.emitOp(OpSetCtx, dst, int32(tf.this.slot), int32(c.depthOf(c.s, tf.this)))
 		}
+		if c.fi.fields {
+			// (its fields, now this is bound)
+			c.emitOp(OpInitFields, 0)
+		}
 		return
+	case *ast.PrivateDotExpression:
+		if isNew {
+			c.expr(callee, fr)
+			break
+		}
+		c.expr(m.Left, this)
+		// (the name in fr: a temporary would be the arguments')
+		c.load("#"+m.Identifier.Name.String(), fr, m.Identifier.Idx)
+		c.emitOp(OpPrivGet, fr, this, fr)
 	case *ast.DotExpression:
 		if isNew {
 			c.expr(callee, fr)
@@ -1776,6 +1906,10 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		}
 		if _, ok := m.Left.(*ast.SuperExpression); ok {
 			c.this(this)
+			if c.fi.arrow || c.fi.eval {
+				c.emitOp(OpSuperGetA, fr, c.konst(atom.New(m.Identifier.Name.String()).Value()), this)
+				break
+			}
 			c.emitOp(OpSuperGet, fr, c.name(m.Identifier.Name.String()))
 			break
 		}
@@ -1789,7 +1923,11 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		if _, ok := m.Left.(*ast.SuperExpression); ok {
 			c.this(this)
 			k := c.operand(m.Member)
-			c.emitOp(OpSuperGetE, fr, k)
+			if c.fi.arrow || c.fi.eval {
+				c.emitOp(OpSuperGetA, fr, k, this)
+			} else {
+				c.emitOp(OpSuperGetE, fr, k)
+			}
 			c.top = int(this) + 1
 			break
 		}
@@ -1908,6 +2046,14 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 		nw := apply(old)
 		c.store(name, nw, false)
 		result(old, nw)
+	case *ast.PrivateDotExpression:
+		o := c.operand(t.Left)
+		n := c.privName(&t.Identifier)
+		old := int32(c.temp())
+		c.emitOp(OpPrivGet, old, o, n)
+		nw := apply(old)
+		c.emitOp(OpPrivSet, nw, o, n)
+		result(old, nw)
 	case *ast.DotExpression:
 		o := c.operand(t.Left)
 		k := c.name(t.Identifier.Name.String())
@@ -2010,6 +2156,25 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		if dst >= 0 && dst != v {
 			c.emitOp(OpMov, dst, v)
 		}
+	case *ast.PrivateDotExpression:
+		o := c.operand(l.Left, e.Right)
+		n := c.privName(&l.Identifier)
+		var v int32
+		j := -1
+		if compound {
+			v = int32(c.temp())
+			c.emitOp(OpPrivGet, v, o, n)
+			j = combine(v)
+		} else {
+			v = c.operand(e.Right)
+		}
+		c.emitOp(OpPrivSet, v, o, n)
+		if j >= 0 {
+			c.patch(j)
+		}
+		if dst >= 0 {
+			c.emitOp(OpMov, dst, v)
+		}
 	case *ast.DotExpression:
 		o := c.operand(l.Left, e.Right)
 		key := c.name(l.Identifier.Name.String())
@@ -2076,6 +2241,8 @@ func (c *fc) stmt(st ast.Statement) {
 	c.labels = nil
 	switch st := st.(type) {
 	case nil, *ast.EmptyStatement:
+	case *ast.ClassInit:
+		c.classInit(st)
 	case *ast.DebuggerStatement:
 		c.emitOp(OpDebugger, 0)
 	case *ast.ClassDeclaration:
@@ -2543,6 +2710,9 @@ func (c *fc) assignTo(target ast.Expression, v int32) {
 	switch l := target.(type) {
 	case *ast.Identifier:
 		c.store(l.Name.String(), v, false)
+	case *ast.PrivateDotExpression:
+		o := c.operand(l.Left)
+		c.emitOp(OpPrivSet, v, o, c.privName(&l.Identifier))
 	case *ast.DotExpression:
 		o := c.operand(l.Left)
 		c.emitOp(OpSetP, v, o, c.name(l.Identifier.Name.String()), c.ic())

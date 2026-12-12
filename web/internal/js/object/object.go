@@ -25,6 +25,41 @@ type objExt struct {
 	host           any    // the embedder's value (a DOM node, ...)
 	childRoot      *Shape // the root shape of objects with this prototype
 	childArrayRoot *Shape // and of arrays
+	private        []PrivateElement
+}
+
+// A PrivateElement is a class's private field, method or accessor on an
+// object, found by its private name.
+type PrivateElement struct {
+	Name     *atom.Symbol
+	Kind     uint8 // PrivateField, PrivateMethod or PrivateAccessor
+	Value    value.Value
+	Get, Set value.Value // (an accessor's; undefined: none)
+}
+
+const (
+	PrivateField uint8 = iota
+	PrivateMethod
+	PrivateAccessor
+)
+
+// Private is o's private element named n (nil: none).
+func (o *Object) Private(n *atom.Symbol) *PrivateElement {
+	if o.ext == nil {
+		return nil
+	}
+	for i := range o.ext.private {
+		if o.ext.private[i].Name == n {
+			return &o.ext.private[i]
+		}
+	}
+	return nil
+}
+
+// AddPrivate adds a private element to o (whose name it hasn't).
+func (o *Object) AddPrivate(e PrivateElement) {
+	x := o.extra()
+	x.private = append(x.private, e)
 }
 
 // extra is o's objExt, made if it has none.

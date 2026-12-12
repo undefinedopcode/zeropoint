@@ -46,6 +46,7 @@ type fnAlt struct {
 	ctor   NativeCtor // a native constructor's (nil: not one)
 	bound  *bound
 	home   *object.Object // a method's home object
+	fields *Function      // a class constructor's initializer of its instances' fields
 }
 
 func (f *Function) nativeFn() Native {

@@ -279,6 +279,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			fn.alt = &fnAlt{}
 		}
 		fn.alt.home = o
+		if ops[2]&8 != 0 {
+			return none, -1, nil
+		}
 		kind := ops[2] & 3
 		if ops[2]&4 != 0 {
 			rt.setFnName(fn, key, kind)
@@ -294,6 +297,43 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return none, -1, nil
 	case compiler.OpSuperCall:
 		return rt.superCall(fr, regs[ops[0]:ops[0]+ops[1]])
+	case compiler.OpSuperGetA:
+		k, th := rt.ToPropertyKey(ld(ops[0]))
+		if th != nil {
+			return none, -1, th
+		}
+		return rt.superGetThis(fr, k, ld(ops[1]))
+	case compiler.OpInheritHome:
+		if h := rt.homeOf(fr); h != nil {
+			fn := fnOfValue(regs[a])
+			if fn.alt == nil {
+				fn.alt = &fnAlt{}
+			}
+			fn.alt.home = h
+		}
+		return none, -1, nil
+	case compiler.OpPrivName:
+		return rt.Atoms.NewSymbol(atom.StringOf(ld(ops[0]))).Value(), -1, nil
+	case compiler.OpPrivGet:
+		v, th := rt.privGet(ld(ops[0]), ld(ops[1]))
+		return v, -1, th
+	case compiler.OpPrivSet:
+		return none, -1, rt.privSet(ld(ops[0]), ld(ops[1]), ld(uint32(a)))
+	case compiler.OpPrivIn:
+		v, th := rt.privIn(ld(ops[0]), ld(ops[1]))
+		return v, -1, th
+	case compiler.OpPrivAdd:
+		e := object.PrivateElement{Name: atom.SymbolOf(ld(ops[0])), Kind: uint8(ops[3]), Value: ld(ops[1])}
+		if e.Kind == object.PrivateAccessor {
+			e.Value, e.Get, e.Set = value.Undefined, ld(ops[1]), ld(ops[2])
+		}
+		return none, -1, rt.privAdd(ld(uint32(a)), e)
+	case compiler.OpDefField:
+		return none, -1, rt.defineField(ld(uint32(a)), ld(ops[0]), ld(ops[1]))
+	case compiler.OpClassInit:
+		return none, -1, rt.classInit(ld(uint32(a)), ld(ops[0]), ld(ops[1]), ops[2])
+	case compiler.OpInitFields:
+		return none, -1, rt.initFields(fr.fn, fr.this)
 	case compiler.OpGenInit:
 		return rt.genInit(fr, a), -1, nil
 	case compiler.OpYield:
@@ -532,7 +572,13 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 	if err != nil {
 		return value.Undefined, rt.compileError(err)
 	}
-	return rt.callFn(rt.newClosure(f, ctx), this, nil)
+	fn := rt.newClosure(f, ctx)
+	if f.SuperHome && len(rt.frames) > 0 {
+		if h := rt.homeOf(&rt.frames[len(rt.frames)-1]); h != nil {
+			fn.alt = &fnAlt{home: h}
+		}
+	}
+	return rt.callFn(fn, this, nil)
 }
 
 // compileError is a SyntaxError for code that didn't compile.

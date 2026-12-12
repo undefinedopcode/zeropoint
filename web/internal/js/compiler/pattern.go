@@ -29,6 +29,7 @@ type ref struct {
 	member bool
 	o, k   int32 // (k < 0 and name: o.name)
 	name   string
+	priv   *ast.PrivateIdentifier // (o.#priv)
 }
 
 // targetOf is a pattern element's target (without its default).
@@ -46,6 +47,10 @@ func (c *fc) preRef(e ast.Expression) ref {
 		o := int32(c.temp())
 		c.expr(t.Left, o)
 		return ref{member: true, o: o, k: -1, name: t.Identifier.Name.String()}
+	case *ast.PrivateDotExpression:
+		o := int32(c.temp())
+		c.expr(t.Left, o)
+		return ref{member: true, o: o, k: -1, priv: &t.Identifier}
 	case *ast.BracketExpression:
 		o := int32(c.temp())
 		c.expr(t.Left, o)
@@ -70,6 +75,8 @@ func (c *fc) bindRef(e ast.Expression, v int32, lexical bool, r ref) {
 	switch {
 	case !r.member:
 		c.bindTarget(e, v, lexical)
+	case r.priv != nil:
+		c.emitOp(OpPrivSet, v, r.o, c.privName(r.priv))
 	case r.k < 0:
 		c.emitOp(OpSetP, v, r.o, c.name(r.name), c.ic())
 	default:

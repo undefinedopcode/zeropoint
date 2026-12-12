@@ -586,6 +586,7 @@ type (
 
 func (*BadStatement) _statementNode()        {}
 func (*BlockStatement) _statementNode()      {}
+func (*ClassInit) _statementNode()           {}
 func (*BranchStatement) _statementNode()     {}
 func (*CaseStatement) _statementNode()       {}
 func (*CatchStatement) _statementNode()      {}
@@ -649,6 +650,18 @@ type (
 		Block           *BlockStatement
 		Source          string
 		DeclarationList []*VariableDeclaration
+	}
+
+	// ClassInit is a step of a class's initialization of its instances
+	// (or itself), in the function the compiler makes for that: a field
+	// (its computed key in the class's hidden binding Key), a static
+	// block, or adding its private methods (not parsed).
+	ClassInit struct {
+		At      file.Idx
+		Field   *FieldDefinition
+		Block   *ClassStaticBlock
+		Methods []*MethodDefinition
+		Key     string
 	}
 )
 
@@ -789,6 +802,7 @@ func (self *DebuggerStatement) Idx0() file.Idx   { return self.Debugger }
 func (self *DoWhileStatement) Idx0() file.Idx    { return self.Do }
 func (self *EmptyStatement) Idx0() file.Idx      { return self.Semicolon }
 func (self *ExpressionStatement) Idx0() file.Idx { return self.Expression.Idx0() }
+func (self *ClassInit) Idx0() file.Idx           { return self.At }
 func (self *ForInStatement) Idx0() file.Idx      { return self.For }
 func (self *ForOfStatement) Idx0() file.Idx      { return self.For }
 func (self *ForStatement) Idx0() file.Idx        { return self.For }
@@ -893,6 +907,7 @@ func (self *DebuggerStatement) Idx1() file.Idx   { return self.Debugger + 8 }
 func (self *DoWhileStatement) Idx1() file.Idx    { return self.RightParenthesis + 1 }
 func (self *EmptyStatement) Idx1() file.Idx      { return self.Semicolon + 1 }
 func (self *ExpressionStatement) Idx1() file.Idx { return self.Expression.Idx1() }
+func (self *ClassInit) Idx1() file.Idx           { return self.At + 1 }
 func (self *ForInStatement) Idx1() file.Idx      { return self.Body.Idx1() }
 func (self *ForOfStatement) Idx1() file.Idx      { return self.Body.Idx1() }
 func (self *ForStatement) Idx1() file.Idx        { return self.Body.Idx1() }

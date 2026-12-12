@@ -81,6 +81,9 @@ type funcInfo struct {
 	simple    bool // its parameters are only names (no defaults, patterns or rest)
 	rest      bool // it has a rest parameter (its frames keep their arguments)
 	generator bool
+	fields    bool     // a constructor whose class has instance fields or private methods
+	fieldInit bool     // a class's initializer of its fields (arguments is an error in it)
+	superHome bool     // an arrow or eval code with super in it: its closure gets its maker's home object
 	body      *scope   // (not simple) its body's declarations' scope, inside its parameters'
 	this      *binding // its this, when an arrow function in it uses it
 	eval      bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
@@ -131,8 +134,12 @@ func syntaxError(at file.Idx, format string, args ...any) {
 }
 
 type analyzer struct {
-	scopes map[ast.Node]*scope
-	funcs  map[ast.Node]*funcInfo
+	classes map[*ast.ClassLiteral]*classInfo
+	// (the next function: a constructor of a class with instance
+	// elements, or a class's initializer)
+	nextFields, nextFieldInit bool
+	scopes                    map[ast.Node]*scope
+	funcs                     map[ast.Node]*funcInfo
 	// callee is a named function expression's own-name binding.
 	callee map[ast.Node]*binding
 	// evalSites are the scopes of direct eval calls, by their callee.
@@ -160,6 +167,8 @@ func (a *analyzer) newFunc(node ast.Node, parent *scope) *funcInfo {
 	}
 	fi.class, a.nextClass = a.nextClass, 0
 	fi.generator, a.nextGen = a.nextGen, false
+	fi.fields, a.nextFields = a.nextFields, false
+	fi.fieldInit, a.nextFieldInit = a.nextFieldInit, false
 	fi.scope = &scope{parent: parent, fn: fi, kind: skFunc}
 	a.funcs[node] = fi
 	a.scopes[node] = fi.scope
@@ -304,6 +313,10 @@ func (a *analyzer) hoistVars(fs *scope, st ast.Statement, top bool) {
 	case *ast.BlockStatement:
 		for _, x := range st.List {
 			a.hoistVars(fs, x, false)
+		}
+	case *ast.ClassInit:
+		if st.Block != nil {
+			a.hoistVars(fs, st.Block.Block, false)
 		}
 	case *ast.IfStatement:
 		a.hoistVars(fs, st.Consequent, false)
@@ -584,47 +597,200 @@ func (a *analyzer) superBase(s *scope, left ast.Expression) {
 		a.expr(s, left)
 		return
 	}
-	switch {
-	case s.fn.arrow:
-		unsupported("super in an arrow function")
-	case !s.fn.method && s.fn.class == 0:
+	f := s.fn
+	if f.arrow || f.eval {
+		a.useThis(s) // (super.x's receiver)
+	}
+	for f != nil && (f.arrow || f.eval) {
+		f.superHome = true
+		f = outerFunc(f)
+	}
+	if f == nil || !f.method && f.class == 0 {
 		syntaxError(left.Idx0(), "'super' keyword unexpected here")
 	}
 }
 
-// class analyzes a class: its name a const inside it, its code strict.
+// outerFunc is the function f's code is in (nil: none).
+func outerFunc(f *funcInfo) *funcInfo {
+	if f.scope.parent == nil {
+		return nil
+	}
+	return f.scope.parent.fn
+}
+
+// classInfo is what the compiler needs of a class beyond its AST.
+type classInfo struct {
+	private      []string             // its private names' bindings ("#x")
+	inst, static *ast.FunctionLiteral // its initializers (nil: none)
+}
+
+// PrivateMethodBinding is the hidden binding of the class's closure for
+// a private method (or getter or setter) m.
+func PrivateMethodBinding(m *ast.MethodDefinition) string {
+	return [...]string{"%pm", "%pg", "%ps"}[methodKind(m)] + "#" + m.Key.(*ast.PrivateIdentifier).Name.String()
+}
+
+func methodKind(m *ast.MethodDefinition) int {
+	switch m.Kind {
+	case ast.PropertyKindGet:
+		return 1
+	case ast.PropertyKindSet:
+		return 2
+	}
+	return 0
+}
+
+// class analyzes a class, in a scope of its own: its name a const
+// there, its private names hidden consts (#x), as are its computed field
+// keys (%fk<i>) and private methods (%pm#x). Its fields (and private
+// methods) are set by an initializer function the compiler makes, one
+// for its instances and one for itself (with its static blocks).
 func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
-	cs := s
+	cs := newBlock(s, skBlock)
+	a.scopes[cl] = cs
 	if cl.Name != nil {
 		checkStrictName(cl.Name)
-		cs = newBlock(s, skBlock)
 		cs.declare(cl.Name.Name.String(), vkConst, cl.RightBrace)
-		a.scopes[cl] = cs
 	}
+	ci := &classInfo{}
+	if a.classes == nil {
+		a.classes = map[*ast.ClassLiteral]*classInfo{}
+	}
+	a.classes[cl] = ci
 	a.classDepth++
 	defer func() { a.classDepth-- }()
+	// (its heritage doesn't see its private names)
 	a.expr(cs, cl.SuperClass)
-	for _, el := range cl.Body {
-		m, ok := el.(*ast.MethodDefinition)
+
+	type privDecl struct {
+		kind   int // 0 field or method, 1 getter, 2 setter, 3 both
+		static bool
+	}
+	seen := map[string]privDecl{}
+	declare := func(k ast.Expression, kind int, static bool) {
+		id, ok := k.(*ast.PrivateIdentifier)
 		if !ok {
+			return
+		}
+		n := "#" + id.Name.String()
+		if id.Name == "constructor" {
+			syntaxError(id.Idx, "Classes may not have a private field named '#constructor'")
+		}
+		if p, ok := seen[n]; ok {
+			if p.static != static || p.kind+kind != 3 || kind == 0 {
+				syntaxError(id.Idx, "Identifier '%s' has already been declared", n)
+			}
+			seen[n] = privDecl{3, static}
+			return
+		}
+		seen[n] = privDecl{kind, static}
+		cs.declare(n, vkConst, 0)
+		ci.private = append(ci.private, n)
+	}
+	var inst, stat []ast.Statement
+	var instM, statM []*ast.MethodDefinition
+	for i, el := range cl.Body {
+		switch m := el.(type) {
+		case *ast.MethodDefinition:
+			if _, ok := m.Key.(*ast.PrivateIdentifier); ok {
+				declare(m.Key, methodKind(m), m.Static)
+				cs.declare(PrivateMethodBinding(m), vkConst, 0)
+				if m.Static {
+					statM = append(statM, m)
+				} else {
+					instM = append(instM, m)
+				}
+			}
+		case *ast.FieldDefinition:
+			declare(m.Key, 0, m.Static)
+			init := &ast.ClassInit{At: m.Idx, Field: m}
+			if m.Computed {
+				init.Key = fmt.Sprintf("%%fk%d", i)
+				cs.declare(init.Key, vkConst, 0)
+			} else if m.Static {
+				if _, ok := m.Key.(*ast.PrivateIdentifier); !ok {
+					if n := keyString(m.Key); n == "prototype" || n == "constructor" {
+						syntaxError(m.Idx, "Classes may not have a static property named '%s'", n)
+					}
+				}
+			}
+			if m.Static {
+				stat = append(stat, init)
+			} else {
+				inst = append(inst, init)
+			}
+		case *ast.ClassStaticBlock:
+			stat = append(stat, &ast.ClassInit{At: m.Static, Block: m})
+		default:
 			unsupported(fmt.Sprintf("class %T", el))
 		}
-		if m.Computed {
-			a.expr(cs, m.Key)
+	}
+	mk := func(methods []*ast.MethodDefinition, list []ast.Statement) *ast.FunctionLiteral {
+		if len(methods) > 0 {
+			list = append([]ast.Statement{&ast.ClassInit{At: cl.Class, Methods: methods}}, list...)
 		}
-		if m.Body.Async {
-			unsupported("async functions")
+		if len(list) == 0 {
+			return nil
 		}
-		if IsClassCtor(m) {
-			a.nextClass = 1
-			if cl.SuperClass != nil {
-				a.nextClass = 2
+		return &ast.FunctionLiteral{Function: cl.Class, ParameterList: &ast.ParameterList{Opening: cl.Class, Closing: cl.Class},
+			Body: &ast.BlockStatement{LeftBrace: cl.Class, List: list, RightBrace: cl.RightBrace}}
+	}
+	ci.inst, ci.static = mk(instM, inst), mk(statM, stat)
+	for _, el := range cl.Body {
+		switch m := el.(type) {
+		case *ast.MethodDefinition:
+			if m.Computed {
+				a.expr(cs, m.Key)
 			}
-			a.funcLit(m.Body, cs, true, false)
-		} else {
-			a.funcLit(m.Body, cs, true, true)
+			if m.Body.Async {
+				unsupported("async functions")
+			}
+			if IsClassCtor(m) {
+				a.nextClass = 1
+				if cl.SuperClass != nil {
+					a.nextClass = 2
+				}
+				a.nextFields = ci.inst != nil
+				a.funcLit(m.Body, cs, true, false)
+			} else {
+				a.funcLit(m.Body, cs, true, true)
+			}
+		case *ast.FieldDefinition:
+			if m.Computed {
+				a.expr(cs, m.Key)
+			}
 		}
 	}
+	for _, f := range []*ast.FunctionLiteral{ci.inst, ci.static} {
+		if f != nil {
+			a.nextFieldInit = true
+			a.funcLit(f, cs, true, true)
+		}
+	}
+}
+
+// keyString is a non-computed key's name ("" if it isn't a plain one).
+func keyString(e ast.Expression) string {
+	switch k := e.(type) {
+	case *ast.StringLiteral:
+		return k.Value.String()
+	case *ast.Identifier:
+		return k.Name.String()
+	}
+	return ""
+}
+
+// privRef is a reference to private name id, which must be declared by
+// an enclosing class.
+func (a *analyzer) privRef(s *scope, id *ast.PrivateIdentifier) {
+	n := "#" + id.Name.String()
+	for t := s; t != nil; t = t.parent {
+		if t.vars[n] != nil {
+			a.ref(s, n, id.Idx)
+			return
+		}
+	}
+	syntaxError(id.Idx, "Private field '%s' must be declared in an enclosing class", n)
 }
 
 // IsClassCtor reports whether m is its class's constructor.
@@ -671,6 +837,14 @@ func (a *analyzer) ref(s *scope, name string, at file.Idx) {
 		syntaxError(at, "Unexpected strict mode reserved word")
 	}
 	if name == "arguments" {
+		for t := s; t != nil; t = t.parent {
+			if t == t.fn.scope && !t.fn.arrow && !t.fn.eval {
+				if t.fn.fieldInit {
+					syntaxError(at, "'arguments' is not allowed in class field initializer or static initialization block")
+				}
+				break
+			}
+		}
 		if b := a.argsBinding(s); b != nil {
 			return
 		}
@@ -781,6 +955,24 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 		a.expr(s, st.Expression)
 	case *ast.BlockStatement:
 		a.stmts(a.block(s, st, st.List, skBlock), st.List)
+	case *ast.ClassInit:
+		switch {
+		case st.Field != nil:
+			if p, ok := st.Field.Key.(*ast.PrivateIdentifier); ok {
+				a.privRef(s, p)
+			}
+			if st.Key != "" {
+				a.ref(s, st.Key, st.At)
+			}
+			a.expr(s, st.Field.Initializer)
+		case st.Block != nil:
+			a.stmt(s, st.Block.Block)
+		default:
+			for _, m := range st.Methods {
+				a.privRef(s, m.Key.(*ast.PrivateIdentifier))
+				a.ref(s, PrivateMethodBinding(m), st.At)
+			}
+		}
 	case *ast.IfStatement:
 		if s.fn.strict {
 			for _, x := range []ast.Statement{st.Consequent, st.Alternate} {
@@ -848,6 +1040,9 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 	case *ast.LabelledStatement:
 		a.stmt(s, st.Statement)
 	case *ast.ReturnStatement:
+		if s.fn.fieldInit {
+			syntaxError(st.Return, "Illegal return statement")
+		}
 		a.expr(s, st.Argument)
 	case *ast.ThrowStatement:
 		a.expr(s, st.Argument)
@@ -1077,6 +1272,9 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 			if id, ok := e.Operand.(*ast.Identifier); ok && s.fn.strict {
 				syntaxError(id.Idx, "Delete of an unqualified identifier in strict mode.")
 			}
+			if p, ok := e.Operand.(*ast.PrivateDotExpression); ok {
+				syntaxError(p.Identifier.Idx, "Private fields can not be deleted")
+			}
 		}
 		if e.Operator == token.INCREMENT || e.Operator == token.DECREMENT {
 			a.target(s, e.Operand)
@@ -1108,6 +1306,11 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.exprs(s, e.ArgumentList)
 	case *ast.DotExpression:
 		a.superBase(s, e.Left)
+	case *ast.PrivateDotExpression:
+		a.expr(s, e.Left)
+		a.privRef(s, &e.Identifier)
+	case *ast.PrivateIdentifier:
+		a.privRef(s, e)
 	case *ast.BracketExpression:
 		a.superBase(s, e.Left)
 		a.expr(s, e.Member)
@@ -1175,6 +1378,9 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 func (a *analyzer) directEval(s *scope, id *ast.Identifier) {
 	a.evalSites[id] = s
 	a.useThis(s)
+	for f := s.fn; f != nil && f.arrow; f = outerFunc(f) {
+		f.superHome = true // (in case the eval code uses super)
+	}
 	a.argsBinding(s)
 	for t := s; t != nil; t = t.parent {
 		if t.fn.script && t == t.fn.scope {

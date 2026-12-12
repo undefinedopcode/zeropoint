@@ -432,3 +432,55 @@ func TestGenerators(t *testing.T) {
 		}
 	}
 }
+
+func TestClassFields(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`class A { x = 1; y = this.x + 1; static s = 5 } var a = new A; [a.x, a.y, A.s, Object.keys(a)].join()`, "1,2,5,x,y"},
+		{`class A { #x = 3; get() { return this.#x } inc() { this.#x++; return this } } new A().inc().inc().get()`, "5"},
+		{`class A { #x = 1; static has(o) { return #x in o } } [A.has(new A), A.has({})].join()`, "true,false"},
+		{`class A { #x; static get(o) { return o.#x } } try { A.get({}) } catch (e) { e.name }`, "TypeError"},
+		{`class A { #m() { return 7 } call() { return this.#m() } } new A().call()`, "7"},
+		{`class A { #m() {} f() { this.#m = 1 } } try { new A().f() } catch (e) { e.name }`, "TypeError"},
+		{`class A { #v = 0; get #p() { return this.#v } set #p(x) { this.#v = x * 2 } f() { this.#p = 4; return this.#p } } new A().f()`, "8"},
+		{`class A { a = 1 } class B extends A { b = this.a + 1; constructor() { super(); this.c = this.b + 1 } } var b = new B; [b.a, b.b, b.c].join()`, "1,2,3"},
+		{`class A { a = 1 } class B extends A { b = 2 } var b = new B; [b.a, b.b].join()`, "1,2"},
+		{`var log = []; class A { constructor() { log.push("A") } } class B extends A { x = log.push("x") } new B; log.join()`, "A,x"},
+		{`var i = 0; class A { [i++] = i; [i++] = i } var a = new A; JSON.stringify(a)`, `{"0":2,"1":2}`},
+		{`class A { static #c = 0; static inc() { return ++A.#c } } A.inc(); A.inc()`, "2"},
+		{`class A { static x = 1; static { this.y = this.x + 1 } static z = this.y + 1 } [A.x, A.y, A.z].join()`, "1,2,3"},
+		{`class A { f = () => this; g = function () {}; ["h"] = function () {} } var a = new A; [a.f() === a, a.g.name, a.h.name].join()`, "true,g,h"},
+		{`class A { x = 1; m() { return 2 } } class B extends A { y = super.m() } new B().y`, "2"},
+		{`try { eval("class A { x = arguments }") } catch (e) { e.name }`, "SyntaxError"},
+		{`try { eval("class A { m() { this.#y } }") } catch (e) { e.name }`, "SyntaxError"},
+		{`class A { #x = 1; static f(o) { return o.#x } } class B extends A {} A.f(new B)`, "1"},
+		{`class Outer { #x = "o"; f() { class Inner { g(o) { return o.#x } } return new Inner().g(this) } } new Outer().f()`, "o"},
+		{`class A { #x = 1; f(o) { [o.#x] = [9]; return o.#x } } new A().f(new A)`, "9"},
+		{`class A { #x = 2; f() { this.#x += 3; this.#x **= 2; return this.#x } } new A().f()`, "25"},
+		{`function mk() { return class { #x = 1; static g(o) { return o.#x } } } var C1 = mk(), C2 = mk(); try { C1.g(new C2) } catch (e) { e.name }`, "TypeError"},
+		{`class A { static #m() { return "sm" } static f() { return A.#m() } } A.f()`, "sm"},
+		{`class A { 'quoted' = 1; 42 = 2 } var a = new A; [a.quoted, a[42]].join()`, "1,2"},
+		{`var o = Object.freeze({}); class B { constructor(o) { return o } } class C extends B { #p = 1; static h(o) { return #p in o } } try { new C(o) } catch (e) { e.name + C.h(o) }`, "TypeErrorfalse"},
+		{`class A { x = this.constructor.name } new A().x`, "A"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestSuperInArrows(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`class A { m() { return "A" } } class B extends A { m() { return (() => super.m() + "B")() } } new B().m()`, "AB"},
+		{`class A { get v() { return this.k } } class B extends A { k = 3; f() { return () => () => super.v } } new B().f()()()`, "3"},
+		{`class A { m() { return 1 } } class B extends A { m() { return eval("super.m()") + 1 } } new B().m()`, "2"},
+		{`class A { m() { return 1 } } class B extends A { m() { return (() => eval("super['m']()"))() + 2 } } new B().m()`, "3"},
+		{`class A { m() { return 5 } } class B extends A { x = super.m(); y = (() => super.m())() } var b = new B; b.x + b.y`, "10"},
+		{`var o = { m() { return (() => super.toString === Object.prototype.toString)() } }; o.m()`, "true"},
+		{`try { eval("() => super.x") } catch (e) { e.name }`, "SyntaxError"},
+		{`try { eval("class A { static { return } }") } catch (e) { e.name }`, "SyntaxError"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
