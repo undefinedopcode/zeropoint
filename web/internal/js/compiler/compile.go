@@ -1193,6 +1193,28 @@ func (c *fc) storeVia(name string, t, src int32) {
 	c.patch(k)
 }
 
+// undeclaredGlobal reports whether name is a global no declaration the
+// compiler can see makes.
+func (c *fc) undeclaredGlobal(name string) bool {
+	if b, _ := c.lookup(c.s, name); b != nil {
+		return false
+	}
+	_, ok := c.g.Lexical(c.tab.InternString(name))
+	return !ok
+}
+
+// sideEffectFree reports whether evaluating e can't run code.
+func sideEffectFree(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.NumberLiteral, *ast.StringLiteral, *ast.BooleanLiteral, *ast.NullLiteral,
+		*ast.FunctionLiteral, *ast.ArrowFunctionLiteral, *ast.RegExpLiteral:
+		return true
+	case *ast.TemplateLiteral:
+		return len(e.Expressions) == 0
+	}
+	return false
+}
+
 func (c *fc) storeStatic(name string, src int32, init bool) {
 	b, _ := c.lookup(c.s, name)
 	if b == nil {
@@ -2556,6 +2578,11 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 				c.load(name, v, l.Idx)
 				j = combine(v)
 			} else {
+				if c.fi.strict && !sideEffectFree(e.Right) && c.undeclaredGlobal(name) {
+					// (the reference is resolved before the right side
+					// runs, which might create it)
+					c.emitOp(OpCheckG, c.name(name))
+				}
 				c.namedExpr(e.Right, v, hint)
 			}
 			c.store(name, v, false)

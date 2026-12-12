@@ -138,6 +138,11 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return none, -1, nil
 	case compiler.OpTailCall:
 		return rt.tailCall(fr, a, regs[ops[0]], regs[ops[1]-1], regs[ops[1]:ops[1]+ops[2]])
+	case compiler.OpCheckG:
+		if key := f.Names[a]; !hasProperty(rt.Global, key) {
+			return none, -1, rt.referenceError("%s is not defined", rt.Atoms.Name(key))
+		}
+		return none, -1, nil
 	case compiler.OpImport:
 		return rt.dynamicImport(ld(ops[0]), ld(ops[1])), -1, nil
 	case compiler.OpToKeyOf:
