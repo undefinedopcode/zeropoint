@@ -1,6 +1,9 @@
 package interp
 
 import (
+	"errors"
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -144,7 +147,56 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		rt.glex[ops[0]] = ld(uint32(a))
 		return none, -1, nil
 	case compiler.OpDeclareG:
-		return none, -1, rt.declareGlobal(f.Names[ops[1]], ld(uint32(a)), ops[0] == 1)
+		return none, -1, rt.declareGlobal(f.Names[ops[1]], ld(uint32(a)), ops[0]&1 != 0, ops[0]&2 != 0)
+	case compiler.OpPushWith:
+		fr.ctx = &Context{parent: fr.ctx, obj: object.Of(ld(uint32(a)))}
+		fr.depth++
+		return none, -1, nil
+	case compiler.OpDynHas:
+		key := f.Names[ops[0]]
+		c := fr.ctx
+		for d := uint32(0); d <= ops[1]; d++ {
+			if c.obj != nil {
+				// (HasProperty may run a getter-free proxy trap one day:
+				// nothing that touches fr after it)
+				if hasProperty(c.obj, key) {
+					return c.obj.Value(), -1, nil
+				}
+			}
+			c = c.parent
+		}
+		return value.Undefined, -1, nil
+	case compiler.OpWithBase:
+		if o := object.Of(ld(uint32(a))); o != nil {
+			if _, ok := o.Host().(varEnvTag); ok {
+				return value.Undefined, -1, nil
+			}
+		}
+		return none, -1, nil
+	case compiler.OpEval:
+		if fnOfValue(ld(ops[0])) != rt.evalFn {
+			return none, -1, nil // (a call: the next instruction)
+		}
+		var src value.Value = value.Undefined
+		if ops[2] > 0 {
+			src = regs[ops[1]]
+		}
+		res, th := rt.eval(src, f.EvalSites[ops[4]], fr.ctx, ld(ops[3]))
+		return res, int32(ops[5]), th
+	case compiler.OpDeclareDyn:
+		c := fr.ctx
+		for d := uint32(0); d < ops[1]; d++ {
+			c = c.parent
+		}
+		if c.obj == nil {
+			c.obj = object.New(rt.Realm, nil)
+			c.obj.SetHost(varEnvTag{})
+		}
+		key := f.Names[ops[0]]
+		if _, has := c.obj.GetOwnProperty(key); ops[2] == 1 || !has {
+			c.obj.DefineOwnProperty(key, object.Property{Value: ld(uint32(a)), Flags: object.Default})
+		}
+		return none, -1, nil
 	case compiler.OpSetProto:
 		o := object.Of(ld(ops[0]))
 		v := ld(uint32(a))
@@ -177,12 +229,16 @@ func defineAccessorHalf(o *object.Object, key atom.Atom, fn value.Value, getter 
 
 // declareGlobal makes a script's var (or, isFunc, function) binding on
 // the global object.
-func (rt *Runtime) declareGlobal(key atom.Atom, v value.Value, isFunc bool) *Throw {
+func (rt *Runtime) declareGlobal(key atom.Atom, v value.Value, isFunc, deletable bool) *Throw {
 	g := rt.Global
 	old, exists := g.GetOwnProperty(key)
+	flags := object.Writable | object.Enumerable
+	if deletable {
+		flags |= object.Configurable
+	}
 	if !isFunc {
 		if !exists && g.Extensible() {
-			g.DefineOwnProperty(key, object.Property{Value: value.Undefined, Flags: object.Writable | object.Enumerable})
+			g.DefineOwnProperty(key, object.Property{Value: value.Undefined, Flags: flags})
 		}
 		return nil
 	}
@@ -191,7 +247,7 @@ func (rt *Runtime) declareGlobal(key atom.Atom, v value.Value, isFunc bool) *Thr
 		if !exists && !g.Extensible() {
 			return rt.typeError("Cannot define global function %s", rt.Atoms.Name(key))
 		}
-		g.DefineOwnProperty(key, object.Property{Value: v, Flags: object.Writable | object.Enumerable})
+		g.DefineOwnProperty(key, object.Property{Value: v, Flags: flags})
 	case old.IsAccessor() || old.Flags&(object.Writable|object.Enumerable) != object.Writable|object.Enumerable:
 		return rt.typeError("Cannot redefine global function %s", rt.Atoms.Name(key))
 	default:
@@ -215,7 +271,70 @@ func (rt *Runtime) newArguments(fr *frame) *object.Object {
 		o.DefineOwnProperty(rt.atoms.callee, object.Property{Value: fr.fn.Value(), Flags: object.Writable | object.Configurable})
 	}
 	o.SetHost(argumentsTag{})
+	if fr.f.ArgMap != nil {
+		m := &mappedArgs{ctx: fr.ctx, slots: make([]int32, min(len(args), len(fr.f.ArgMap)))}
+		copy(m.slots, fr.f.ArgMap)
+		o.SetHost(m)
+		o.SetClass(mappedArgsClass)
+	}
 	return o
+}
+
+// mappedArgs is a sloppy function's arguments object's link to its
+// parameters: element i is the context slot slots[i] while that's not
+// -1 (deleting it, or making it an accessor or read-only, ends that).
+type mappedArgs struct {
+	ctx   *Context
+	slots []int32
+}
+
+func (m *mappedArgs) slot(o *object.Object, key atom.Atom) int32 {
+	if i, ok := o.Realm().Atoms.ArrayIndex(key); ok && int(i) < len(m.slots) {
+		return m.slots[i]
+	}
+	return -1
+}
+
+func (m *mappedArgs) unmap(o *object.Object, key atom.Atom) {
+	if i, ok := o.Realm().Atoms.ArrayIndex(key); ok && int(i) < len(m.slots) {
+		m.slots[i] = -1
+	}
+}
+
+var mappedArgsClass = &object.Class{
+	Name: "Arguments",
+	GetOwnProperty: func(o *object.Object, key atom.Atom) (object.Property, bool) {
+		p, ok := o.OrdinaryGetOwnProperty(key)
+		m := o.Host().(*mappedArgs)
+		if s := m.slot(o, key); ok && s >= 0 {
+			p.Value = m.ctx.vals[s]
+		}
+		return p, ok
+	},
+	DefineOwnProperty: func(o *object.Object, key atom.Atom, p object.Property) bool {
+		if !o.OrdinaryDefineOwnProperty(key, p) {
+			return false
+		}
+		m := o.Host().(*mappedArgs)
+		if s := m.slot(o, key); s >= 0 {
+			if p.IsAccessor() {
+				m.unmap(o, key)
+			} else {
+				m.ctx.vals[s] = p.Value
+				if p.Flags&object.Writable == 0 {
+					m.unmap(o, key)
+				}
+			}
+		}
+		return true
+	},
+	Delete: func(o *object.Object, key atom.Atom) bool {
+		if !o.OrdinaryDelete(key) {
+			return false
+		}
+		o.Host().(*mappedArgs).unmap(o, key)
+		return true
+	},
 }
 
 // argumentsTag marks an arguments object (for its class name).
@@ -263,4 +382,32 @@ func (it *forIn) next(rt *Runtime) (value.Value, bool) {
 		}
 	}
 	return value.Undefined, false
+}
+
+// varEnvTag marks a function's object for the vars a sloppy eval in it
+// declares.
+type varEnvTag struct{}
+
+// eval runs eval code: src if it's a string (else it's the result),
+// for a direct eval at site with the caller's context ctx and this, or
+// (site nil) an indirect one.
+func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, this value.Value) (value.Value, *Throw) {
+	s := atom.StringOf(src)
+	if s == nil {
+		return src, nil
+	}
+	f, err := compiler.CompileEval(rt.Atoms, rt, s.String(), site)
+	if err != nil {
+		return value.Undefined, rt.compileError(err)
+	}
+	return rt.callFn(rt.newClosure(f, ctx), this, nil)
+}
+
+// compileError is a SyntaxError for code that didn't compile.
+func (rt *Runtime) compileError(err error) *Throw {
+	var se *compiler.SyntaxError
+	if errors.As(err, &se) {
+		return rt.syntaxError("%s", se.Msg)
+	}
+	return rt.syntaxError("%s", strings.TrimPrefix(err.Error(), "SyntaxError: "))
 }

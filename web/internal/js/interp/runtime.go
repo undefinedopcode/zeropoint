@@ -69,11 +69,13 @@ func (f *Function) IsConstructor() bool {
 	return f.ctor != nil
 }
 
-// Context holds a scope's captured variables.
+// Context holds a scope's captured variables, or (obj set) is an
+// object environment: a with's object, whose properties are names.
 type Context struct {
 	parent *Context
 	vals   []value.Value
 	inl    [2]value.Value
+	obj    *object.Object
 }
 
 func newContext(parent *Context, n int) *Context {
@@ -127,6 +129,7 @@ type Runtime struct {
 	errorProtos map[string]*object.Object
 
 	thrower                                   *Function               // %ThrowTypeError%
+	evalFn                                    *Function               // %eval%
 	joining                                   map[*object.Object]bool // arrays being joined (a cycle joins as "")
 	fnShape, ctorShape, protoShape, argsShape *object.Shape
 	objRoot                                   *object.Shape

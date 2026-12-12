@@ -155,6 +155,147 @@ type exit struct {
 	cont   bool
 }
 
+// CompileEval compiles eval code: for a direct eval at site, or (site
+// nil) an indirect one, in the global scope. It's a function to call
+// with the caller's this, closed over the caller's context there; it
+// returns the code's completion value.
+func CompileEval(tab *atom.Table, g Globals, src string, site *EvalSite) (f *Func, err error) {
+	prg, err := parser.ParseFile(nil, "eval", src, 0, parser.WithDisableSourceMaps)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			switch e := r.(type) {
+			case *SyntaxError:
+				err = e
+			case *Unsupported:
+				err = e
+			default:
+				panic(r)
+			}
+			f = nil
+		}
+	}()
+	a := newAnalyzer()
+	var parent *scope
+	if site != nil {
+		parent = site.scope
+	}
+	fi := a.newFunc(prg, parent)
+	fi.eval = true
+	fi.strict = site != nil && site.strict || directiveStrict(prg.Body)
+	s := fi.scope
+	for _, st := range prg.Body {
+		a.hoistVars(s, st, true)
+	}
+	a.lexical(s, prg.Body)
+	// A sloppy eval's vars and functions are its caller's function's
+	// (or global): out of its own scope.
+	type decl struct {
+		name string
+		fn   *ast.FunctionLiteral
+	}
+	var decls []decl
+	if !fi.strict {
+		fns := map[string]*ast.FunctionLiteral{}
+		for _, st := range prg.Body {
+			for {
+				ls, ok := st.(*ast.LabelledStatement)
+				if !ok {
+					break
+				}
+				st = ls.Statement
+			}
+			if fd, ok := st.(*ast.FunctionDeclaration); ok {
+				fns[fd.Function.Name.Name.String()] = fd.Function
+			}
+		}
+		var keep []*binding
+		for _, b := range s.order {
+			if b.kind == vkVar || b.kind == vkFunc {
+				delete(s.vars, b.name)
+				decls = append(decls, decl{b.name, fns[b.name]})
+				continue
+			}
+			keep = append(keep, b)
+		}
+		s.order = keep
+	}
+	a.stmts(s, prg.Body)
+
+	c := newFC(a, fi, tab, g, &src)
+	f = c.f
+	f.Method = true // (no prototype, not a constructor)
+	f.SourceEnd = len(src)
+	f.Name = atom.New("eval")
+	c.completion = int32(c.temp())
+	c.nlocal = c.top
+	c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+	c.prologue(prg)
+	vf := varFunc(fi)
+	for _, d := range decls {
+		v := c.konst(value.Undefined)
+		if d.fn != nil {
+			v = int32(c.temp())
+			c.emitOp(OpClosure, v, c.inner(d.fn, ""))
+		}
+		flag := int32(0)
+		if d.fn != nil {
+			flag = 1
+		}
+		switch {
+		case vf == nil || vf.script:
+			c.emitOp(OpDeclareG, v, flag|2, c.name(d.name))
+		default:
+			if b, ok := c.varBinding(vf, d.name); ok {
+				if d.fn != nil {
+					c.storeBinding(b, c.s, v, false)
+				}
+				break
+			}
+			c.emitOp(OpDeclareDyn, v, c.name(d.name), int32(c.ctxDepth(vf.scope)), flag)
+		}
+		if d.fn != nil {
+			c.top--
+		}
+	}
+	if fi.strict {
+		c.funcDecls(prg.Body)
+	}
+	for _, st := range prg.Body {
+		c.stmt(st)
+	}
+	c.emitOp(OpRet, c.completion)
+	c.finish()
+	return f, nil
+}
+
+// varBinding is name's binding in the scopes from c.s out to vf's, if
+// it has one there.
+func (c *fc) varBinding(vf *funcInfo, name string) (*binding, bool) {
+	for t := c.s; t != nil; t = t.parent {
+		if b := t.vars[name]; b != nil {
+			return b, true
+		}
+		if t == vf.scope {
+			break
+		}
+	}
+	return nil, false
+}
+
+// ctxDepth is how many contexts up from c.s scope to's is.
+func (c *fc) ctxDepth(to *scope) int {
+	depth := 0
+	for t := c.s; t != to; t = t.parent {
+		if t.hasCtx {
+			depth++
+		}
+	}
+	return depth
+}
+
 func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *fc {
 	f := &Func{CapThis: -1, Strict: fi.strict, Arrow: fi.arrow, Method: fi.method, Source: src}
 	c := &fc{a: a, fi: fi, s: fi.scope, f: f, tab: tab, g: g, src: src,
@@ -194,9 +335,22 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 		}
 	}
 	alloc(fi.scope)
+	if fi.usesArgs && !fi.strict {
+		f.ArgMap = make([]int32, f.NParams)
+		for i := range f.ArgMap {
+			f.ArgMap[i] = -1
+		}
+		for _, b := range fi.scope.order {
+			if b.kind == vkParam && b.captured {
+				f.ArgMap[b.param] = int32(b.slot)
+			}
+		}
+	}
 	f.NCap = fi.scope.ncap
 	if !fi.scope.hasCtx {
 		f.NCap = 0
+	} else if f.NCap == 0 {
+		f.NCap = 1 // (a context only for eval's vars)
 	}
 	for _, bs := range fi.blocks {
 		alloc(bs)
@@ -337,6 +491,10 @@ func (c *fc) here() int32 { return int32(len(c.f.Code)) }
 // patch makes the jump at at go to here.
 func (c *fc) patch(at int) { c.patchTo(at, c.here()) }
 
+// patchAt sets operand i (1: the first after A) of the instruction at
+// at.
+func (c *fc) patchAt(at, i int, v int32) { c.f.Code[at+i] = uint32(v) }
+
 func (c *fc) patchTo(at int, target int32) {
 	c.f.Code[at] = c.f.Code[at]&0xff | uint32(target)<<8
 }
@@ -348,6 +506,17 @@ func (c *fc) temp() int {
 		c.f.NRegs = c.top
 	}
 	return t
+}
+
+// codeUnitKey is s as a Go string that two strings share only if their
+// code units are the same (String makes lone surrogates U+FFFD).
+func codeUnitKey(s *atom.String) string {
+	b := make([]byte, 0, 2*s.Len())
+	for i := 0; i < s.Len(); i++ {
+		u := s.At(i)
+		b = append(b, byte(u), byte(u>>8))
+	}
+	return string(b)
 }
 
 func (c *fc) konst(v value.Value) int32 {
@@ -362,7 +531,7 @@ func (c *fc) konst(v value.Value) int32 {
 			k.bits = 1
 		}
 	case v.HeapKind() == value.KindString:
-		k.s = atom.StringOf(v).String()
+		k.s = codeUnitKey(atom.StringOf(v))
 	}
 	if i, ok := c.consts[k]; ok {
 		return -1 - i
@@ -403,6 +572,10 @@ func uniString(u unistring.String) *atom.String {
 
 func (c *fc) enterScope(b *scope) {
 	c.s = b
+	if b.kind == skWith {
+		// (a with's: its object is in the register enterWith gives)
+		return
+	}
 	if b.hasCtx {
 		c.emitOp(OpPushCtx, int32(b.ncap))
 		c.depth++
@@ -440,9 +613,60 @@ func (c *fc) lookup(s *scope, name string) (*binding, int) {
 	return nil, 0
 }
 
+// dynDepth is how many contexts up from c.s the outermost object
+// environment (a with's) between it and name's binding is, or -1 if
+// there's none: name may be a property of that object.
+func (c *fc) dynDepth(name string) int {
+	d, depth := -1, 0
+	for t := c.s; t != nil; t = t.parent {
+		if t.vars[name] != nil {
+			break
+		}
+		if t.dyn {
+			d = depth
+		}
+		if t.hasCtx {
+			depth++
+		}
+	}
+	return d
+}
+
+// dynLookup looks name up in the object environments around, into
+// register t (-1: a new temporary): the object that has it, or
+// undefined. It's -1 when there are none.
+func (c *fc) dynLookup(name string, t int32) int32 {
+	d := c.dynDepth(name)
+	if d < 0 {
+		return -1
+	}
+	if t < 0 {
+		t = int32(c.temp())
+	}
+	c.emitOp(OpDynHas, t, c.name(name), int32(d))
+	return t
+}
+
 // load computes the variable name into dst (-1: a new temporary) and
 // returns the register it's in.
 func (c *fc) load(name string, dst int32, at file.Idx) int32 {
+	if t := c.dynLookup(name, -1); t >= 0 {
+		if dst < 0 {
+			dst = int32(c.temp())
+		}
+		j := c.emitOp(OpJnullish, 0, t)
+		c.emitOp(OpGetP, dst, t, c.name(name), c.ic())
+		k := c.emitOp(OpJmp, 0)
+		c.patch(j)
+		c.loadStatic(name, dst)
+		c.patch(k)
+		return dst
+	}
+	return c.loadStatic(name, dst)
+}
+
+// loadStatic is load of name's binding, as the scopes say.
+func (c *fc) loadStatic(name string, dst int32) int32 {
 	b, depth := c.lookup(c.s, name)
 	need := func() int32 {
 		if dst < 0 {
@@ -482,7 +706,7 @@ func (c *fc) load(name string, dst int32, at file.Idx) int32 {
 // check to read.
 func (c *fc) localReg(name string) (int32, bool) {
 	b, _ := c.lookup(c.s, name)
-	if b == nil || b.global || b.glex >= 0 || b.captured || b.tdz {
+	if b == nil || b.global || b.glex >= 0 || b.captured || b.tdz || c.dynDepth(name) >= 0 {
 		return 0, false
 	}
 	return int32(b.reg), true
@@ -501,6 +725,43 @@ func (c *fc) writableReg(name string) (int32, bool) {
 // store assigns src to name (init: its declaration's initialization,
 // which neither checks its TDZ nor refuses a const).
 func (c *fc) store(name string, src int32, init bool) {
+	if !init {
+		if t := c.dynLookup(name, -1); t >= 0 {
+			c.storeVia(name, t, src)
+			c.top--
+			return
+		}
+	}
+	c.storeStatic(name, src, init)
+}
+
+// loadVia loads name into dst: from the object in t, from dynLookup,
+// or (t undefined) its binding.
+func (c *fc) loadVia(name string, t, dst int32) {
+	j := c.emitOp(OpJnullish, 0, t)
+	c.emitOp(OpGetP, dst, t, c.name(name), c.ic())
+	k := c.emitOp(OpJmp, 0)
+	c.patch(j)
+	c.loadStatic(name, dst)
+	c.patch(k)
+}
+
+// storeVia stores src in name: in the object in t, from dynLookup, or
+// (t undefined) in its binding.
+func (c *fc) storeVia(name string, t, src int32) {
+	if t < 0 {
+		c.storeStatic(name, src, false)
+		return
+	}
+	j := c.emitOp(OpJnullish, 0, t)
+	c.emitOp(OpSetP, src, t, c.name(name), c.ic())
+	k := c.emitOp(OpJmp, 0)
+	c.patch(j)
+	c.storeStatic(name, src, false)
+	c.patch(k)
+}
+
+func (c *fc) storeStatic(name string, src int32, init bool) {
 	b, _ := c.lookup(c.s, name)
 	if b == nil {
 		if cell, ok := c.g.Lexical(c.tab.InternString(name)); ok {
@@ -840,7 +1101,7 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		}
 		c.emitOp(op, need(), l, r)
 	case *ast.UnaryExpression:
-		c.unary(e, dst, need)
+		c.unary(e, dst, need, false)
 	case *ast.AssignExpression:
 		c.assign(e, dst)
 	case *ast.ConditionalExpression:
@@ -912,7 +1173,9 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 	}
 }
 
-func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32) {
+// unary compiles a unary operator (static: an identifier operand's
+// object environments are already checked).
+func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32, static bool) {
 	switch e.Operator {
 	case token.INCREMENT, token.DECREMENT:
 		c.update(e, dst)
@@ -930,7 +1193,26 @@ func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32) {
 			c.emitOp(OpMov, dst, c.konst(value.Undefined))
 		}
 	case token.TYPEOF:
+		if id, ok := e.Operand.(*ast.Identifier); ok && !static && c.dynDepth(id.Name.String()) >= 0 {
+			name := id.Name.String()
+			t := c.dynLookup(name, -1)
+			d := need()
+			j := c.emitOp(OpJnullish, 0, t)
+			c.emitOp(OpGetP, d, t, c.name(name), c.ic())
+			c.emitOp(OpTypeof, d, d)
+			k := c.emitOp(OpJmp, 0)
+			c.patch(j)
+			c.unary(&ast.UnaryExpression{Operator: token.TYPEOF, Operand: &ast.Identifier{Name: id.Name, Idx: id.Idx}}, d, need, true)
+			c.patch(k)
+			return
+		}
 		if id, ok := e.Operand.(*ast.Identifier); ok {
+			if static {
+				if b, _ := c.lookup(c.s, id.Name.String()); b != nil && !b.global {
+					c.emitOp(OpTypeof, need(), c.loadStatic(id.Name.String(), -1))
+					return
+				}
+			}
 			if b, _ := c.lookup(c.s, id.Name.String()); b == nil || b.global {
 				if _, lex := c.g.Lexical(c.tab.InternString(id.Name.String())); !lex {
 					c.emitOp(OpTypeofG, need(), c.name(id.Name.String()))
@@ -949,6 +1231,18 @@ func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32) {
 			k := c.operand(o.Member)
 			c.emitOp(OpDelE, need(), obj, k)
 		case *ast.Identifier:
+			if !static && c.dynDepth(o.Name.String()) >= 0 {
+				name := o.Name.String()
+				t := c.dynLookup(name, -1)
+				d := need()
+				j := c.emitOp(OpJnullish, 0, t)
+				c.emitOp(OpDelP, d, t, c.name(name))
+				k := c.emitOp(OpJmp, 0)
+				c.patch(j)
+				c.unary(e, d, need, true)
+				c.patch(k)
+				return
+			}
 			if b, _ := c.lookup(c.s, o.Name.String()); b != nil && !b.global {
 				c.emitOp(OpMov, need(), c.konst(value.False))
 				return
@@ -1106,6 +1400,24 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		k := c.operand(m.Member)
 		c.emitOp(OpGetE, fr, this, k)
 		c.top = int(this) + 1
+	case *ast.Identifier:
+		if !isNew && c.dynDepth(m.Name.String()) >= 0 {
+			// (found in with's object: called with it as this)
+			name := m.Name.String()
+			c.dynLookup(name, this)
+			j := c.emitOp(OpJnullish, 0, this)
+			c.emitOp(OpGetP, fr, this, c.name(name), c.ic())
+			c.emitOp(OpWithBase, this)
+			k := c.emitOp(OpJmp, 0)
+			c.patch(j)
+			c.loadStatic(name, fr)
+			c.patch(k)
+			break
+		}
+		c.expr(callee, fr)
+		if !isNew {
+			c.emitOp(OpMov, this, c.konst(value.Undefined))
+		}
 	default:
 		c.expr(callee, fr)
 		if !isNew {
@@ -1125,6 +1437,15 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	op := OpCall
 	if isNew {
 		op = OpNew
+	}
+	if id, ok := callee.(*ast.Identifier); ok && !isNew && c.a.evalSites[id] != nil {
+		// A direct eval, if eval is eval when it runs: else a call.
+		t := c.this(-1)
+		c.f.EvalSites = append(c.f.EvalSites, &EvalSite{scope: c.a.evalSites[id], strict: c.fi.strict})
+		j := c.emitOp(OpEval, dst, fr, base, int32(len(args)), t, int32(len(c.f.EvalSites)-1), 0)
+		c.emitOp(op, dst, fr, base, int32(len(args)))
+		c.patchAt(j, 6, c.here())
+		return
 	}
 	c.emitOp(op, dst, fr, base, int32(len(args)))
 }
@@ -1164,6 +1485,15 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 				c.emitOp(OpMov, dst, r)
 			}
 			return
+		}
+		if ref := c.dynLookup(name, -1); ref >= 0 {
+			// (with's object or the binding, chosen once)
+			old := int32(c.temp())
+			c.loadVia(name, ref, old)
+			nw := apply(old)
+			c.storeVia(name, ref, nw)
+			result(old, nw)
+			break
 		}
 		old := int32(c.temp())
 		c.load(name, old, t.Idx)
@@ -1231,7 +1561,17 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		name := l.Name.String()
 		var v int32
 		j := -1
-		if r, ok := c.writableReg(name); ok && !(compound && assigns(e.Right, name)) {
+		if t := c.dynLookup(name, -1); t >= 0 {
+			// (with's object, or the binding: chosen before the right side)
+			v = int32(c.temp())
+			if compound {
+				c.loadVia(name, t, v)
+				j = combine(v)
+			} else {
+				c.namedExpr(e.Right, v, hint)
+			}
+			c.storeVia(name, t, v)
+		} else if r, ok := c.writableReg(name); ok && !(compound && assigns(e.Right, name)) {
 			v = r
 			if compound {
 				j = combine(v)
@@ -1435,6 +1775,25 @@ func (c *fc) stmt(st ast.Statement) {
 		c.try(st)
 	case *ast.SwitchStatement:
 		c.switchStmt(st, labels)
+	case *ast.WithStatement:
+		o := int32(c.temp())
+		c.expr(st.Object, o)
+		c.emitOp(OpToObject, o, o)
+		if c.completion >= 0 {
+			c.emitOp(OpMov, c.completion, c.konst(value.Undefined))
+		}
+		ws := c.a.scopes[st]
+		c.emitOp(OpPushWith, o)
+		c.depth++
+		c.enterScope(ws)
+		if len(labels) > 0 {
+			t := c.pushTarget(labels, false)
+			c.stmt(st.Body)
+			c.popTarget(t, -1)
+		} else {
+			c.stmt(st.Body)
+		}
+		c.leaveScope(ws)
 	default:
 		unsupported(fmt.Sprintf("%T", st))
 	}

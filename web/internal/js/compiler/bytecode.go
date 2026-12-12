@@ -117,8 +117,13 @@ const (
 	OpDebugger   // debugger
 	OpCallee     // A = the function running (a named function expression's own name)
 	OpInitGL     // global lexical cell B = A (its declaration: no checks)
-	OpDeclareG   // a script's var (B = 0) or function (B = 1, value A) name C, on the global object
+	OpDeclareG   // a script's var or function (B&1, value A) name C on the global object; B&2: an eval's (deletable)
 	OpSetProto   // B's prototype = A, if A is an object or null (an object literal's __proto__)
+	OpPushWith   // a with's context, its object A
+	OpDynHas     // A = the object of the context C up, if it has name B; else undefined
+	OpWithBase   // A = undefined if it's a function's eval var object (a call's this)
+	OpEval       // a direct eval, if B (the callee) is eval: A = it of args C..C+D, this E, site F, then go to G
+	OpDeclareDyn // a sloppy eval's var B (D: a function, A) in the var object of the context C up
 	opCount
 )
 
@@ -145,6 +150,7 @@ var opLen = [opCount]uint8{
 	OpDefine: 3, OpDefineE: 3, OpAccessor: 4, OpAccessorE: 4,
 	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
+	OpPushWith: 1, OpDynHas: 3, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 4,
 }
 
 // IsRare reports whether op runs outside the main switch.
@@ -162,7 +168,7 @@ var opNames = [opCount]string{
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
-	"callee", "initgl", "declareg", "setproto",
+	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn",
 }
 
 func (op Op) String() string {
@@ -183,6 +189,7 @@ type Func struct {
 	Names     []atom.Atom
 	ICs       []object.IC
 	ObjSites  []ObjSite
+	EvalSites []*EvalSite
 	Inner     []*Func
 	Handlers  []Handler
 	NParams   int        // its parameters' registers: 0..NParams-1
@@ -191,6 +198,7 @@ type Func struct {
 	NCap      int        // its context's slots (0: it makes none)
 	CapParams [][2]int32 // parameters kept in its context: {register, slot}
 	CapThis   int32      // its this kept in its context's slot (-1: not)
+	ArgMap    []int32    // a sloppy function's: each parameter's context slot, for a mapped arguments object (-1: a repeated name's earlier one)
 
 	Strict      bool
 	Arrow       bool // an arrow function: this, arguments and new.target are its enclosing function's
@@ -208,6 +216,16 @@ type ObjSite struct {
 	Keys  []atom.Atom
 	Shape *object.Shape // the runtime's, made on first use
 }
+
+// EvalSite is a direct eval call's place: the scopes its code sees.
+type EvalSite struct {
+	scope  *scope
+	strict bool
+}
+
+// Strict reports whether the eval code is strict before its own
+// directives.
+func (e *EvalSite) Strict() bool { return e.strict }
 
 // Handler is a try's: a throw from Code[Start:End] stores the
 // exception in register Reg and goes on at Target, with the block

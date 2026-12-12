@@ -62,7 +62,12 @@ func (rt *Runtime) setup() {
 	rt.constant(g, "NaN", value.Float(math.NaN()))
 	rt.constant(g, "Infinity", value.Float(math.Inf(1)))
 
-	rt.thrower = rt.NewNative("", 0, func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
+	rt.thrower = rt.NewNative("", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+		if f := fnOfValue(this); f != nil && f.code != nil && !f.code.Strict && !f.code.Arrow && !f.code.Method {
+			// (Function.prototype's caller and arguments, on a sloppy
+			// function: not kept, so undefined)
+			return value.Undefined, nil
+		}
 		return value.Undefined, rt.typeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them")
 	})
 	rt.thrower.PreventExtensions()
@@ -373,7 +378,7 @@ func (rt *Runtime) classOf(v value.Value) string {
 		case value.KindInt, value.KindFloat:
 			return "Number"
 		}
-	case argumentsTag:
+	case argumentsTag, *mappedArgs:
 		return "Arguments"
 	case errorTag:
 		return "Error"
@@ -726,7 +731,7 @@ func (rt *Runtime) newFunction(args []value.Value) (value.Value, *Throw) {
 	src := "(function anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
 	f, err := rt.Compile("Function", src)
 	if err != nil {
-		return value.Undefined, rt.syntaxError("%v", err)
+		return value.Undefined, rt.compileError(err)
 	}
 	return rt.callFn(rt.newClosure(f, nil), rt.Global.Value(), nil)
 }
@@ -1156,6 +1161,9 @@ func (rt *Runtime) setupMath() {
 
 func (rt *Runtime) setupGlobals() {
 	g := rt.Global
+	rt.evalFn = rt.method(g, "eval", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		return rt.eval(arg(args, 0), nil, nil, rt.Global.Value())
+	})
 	rt.method(g, "isNaN", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		x, th := rt.toFloat(arg(args, 0))
 		return value.Bool(math.IsNaN(x)), th

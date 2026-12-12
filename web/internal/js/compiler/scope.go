@@ -48,6 +48,7 @@ const (
 	skFunc scopeKind = iota
 	skBlock
 	skSwitch // a switch's cases: a jump can skip any declaration
+	skWith   // a with statement's object: names are looked up in it first
 )
 
 // scope is a function's, or a block's that declares something. A scope
@@ -61,25 +62,29 @@ type scope struct {
 	order  []*binding
 	hasCtx bool
 	ncap   int
+	dyn    bool // an object environment (with's object), or a function's that eval can add vars to: its names aren't all known
 }
 
 // funcInfo is what analysis finds about a function (or a script).
 type funcInfo struct {
-	parent    *funcInfo
-	scope     *scope
-	blocks    []*scope
-	strict    bool
-	arrow     bool
-	method    bool
-	script    bool
-	usesArgs  bool     // it has an arguments object
-	this      *binding // its this, when an arrow function in it uses it
-	hasDirect bool     // it (or a function in it) calls eval directly: not done yet
+	parent   *funcInfo
+	scope    *scope
+	blocks   []*scope
+	strict   bool
+	arrow    bool
+	method   bool
+	script   bool
+	usesArgs bool     // it has an arguments object (mapped to its parameters if it's sloppy)
+	this     *binding // its this, when an arrow function in it uses it
+	eval     bool     // eval code: its arguments are its caller's, and (sloppy) its vars too
 }
 
 func (s *scope) lookupLocal(name string) *binding { return s.vars[name] }
 
 func (s *scope) declare(name string, kind varKind, at file.Idx) *binding {
+	if s.fn.strict && strictReserved[name] {
+		syntaxError(at, "Unexpected strict mode reserved word")
+	}
 	if b := s.vars[name]; b != nil {
 		if kind == vkFunc && (b.kind == vkVar || b.kind == vkFunc || b.kind == vkParam) {
 			b.kind = vkFunc
@@ -120,10 +125,12 @@ type analyzer struct {
 	funcs  map[ast.Node]*funcInfo
 	// callee is a named function expression's own-name binding.
 	callee map[ast.Node]*binding
+	// evalSites are the scopes of direct eval calls, by their callee.
+	evalSites map[*ast.Identifier]*scope
 }
 
 func newAnalyzer() *analyzer {
-	return &analyzer{scopes: map[ast.Node]*scope{}, funcs: map[ast.Node]*funcInfo{}, callee: map[ast.Node]*binding{}}
+	return &analyzer{scopes: map[ast.Node]*scope{}, funcs: map[ast.Node]*funcInfo{}, callee: map[ast.Node]*binding{}, evalSites: map[*ast.Identifier]*scope{}}
 }
 
 func (a *analyzer) newFunc(node ast.Node, parent *scope) *funcInfo {
@@ -354,6 +361,9 @@ func (a *analyzer) function(node ast.Node, name *ast.Identifier, params *ast.Par
 }
 
 func checkStrictName(id *ast.Identifier) {
+	if strictReserved[id.Name.String()] {
+		syntaxError(id.Idx, "Unexpected strict mode reserved word")
+	}
 	if id.Name == "eval" || id.Name == "arguments" {
 		syntaxError(id.Idx, "Unexpected eval or arguments in strict mode")
 	}
@@ -407,6 +417,9 @@ func (a *analyzer) useThis(s *scope) {
 
 // ref notes a use of name in s at position at.
 func (a *analyzer) ref(s *scope, name string, at file.Idx) {
+	if s.fn.strict && strictReserved[name] {
+		syntaxError(at, "Unexpected strict mode reserved word")
+	}
 	if name == "arguments" {
 		if b := a.argsBinding(s); b != nil {
 			return
@@ -432,6 +445,13 @@ func (a *analyzer) ref(s *scope, name string, at file.Idx) {
 func (a *analyzer) argsBinding(s *scope) *binding {
 	for t := s; t != nil; t = t.parent {
 		if b := t.vars["arguments"]; b != nil {
+			if b.kind == vkVar && t.kind == skFunc && !t.fn.arrow && !t.fn.eval && !t.fn.script {
+				// (var arguments doesn't hide the arguments object: it's
+				// that binding, assignable)
+				b.kind = vkArgs
+				t.fn.usesArgs = true
+				mapArgs(t)
+			}
 			if b.kind == vkArgs && t.fn != s.fn {
 				b.captured, t.hasCtx = true, true
 			}
@@ -440,12 +460,13 @@ func (a *analyzer) argsBinding(s *scope) *binding {
 			}
 			return nil
 		}
-		if t.kind == skFunc && !t.fn.arrow {
+		if t.kind == skFunc && !t.fn.arrow && !t.fn.eval {
 			if t.fn.script {
 				return nil
 			}
 			b := t.declare("arguments", vkArgs, 0)
 			t.fn.usesArgs = true
+			mapArgs(t)
 			if t.fn != s.fn {
 				b.captured, t.hasCtx = true, true
 			}
@@ -595,7 +616,14 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 			a.stmt(s, st.Finally)
 		}
 	case *ast.WithStatement:
-		unsupported("with")
+		if s.fn.strict {
+			syntaxError(st.With, "Strict mode code may not include a with statement")
+		}
+		a.expr(s, st.Object)
+		ws := newBlock(s, skWith)
+		ws.dyn, ws.hasCtx = true, true
+		a.scopes[st] = ws
+		a.stmt(ws, st.Body)
 	case *ast.BadStatement:
 		syntaxError(st.From, "bad statement")
 	default:
@@ -688,7 +716,15 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 	case nil:
 	case *ast.Identifier:
 		a.ref(s, e.Name.String(), e.Idx)
-	case *ast.NumberLiteral, *ast.StringLiteral, *ast.NullLiteral, *ast.BooleanLiteral:
+	case *ast.NumberLiteral:
+		if s.fn.strict && legacyOctal(e.Literal) {
+			syntaxError(e.Idx, "Octal literals are not allowed in strict mode.")
+		}
+	case *ast.StringLiteral:
+		if s.fn.strict && octalEscape(e.Literal) {
+			syntaxError(e.Idx, "Octal escape sequences are not allowed in strict mode.")
+		}
+	case *ast.NullLiteral, *ast.BooleanLiteral:
 	case *ast.RegExpLiteral:
 		unsupported("regular expressions")
 	case *ast.ThisExpression:
@@ -716,7 +752,7 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.expr(s, e.Alternate)
 	case *ast.CallExpression:
 		if id, ok := e.Callee.(*ast.Identifier); ok && id.Name == "eval" {
-			unsupported("direct eval")
+			a.directEval(s, id)
 		}
 		a.expr(s, e.Callee)
 		a.exprs(s, e.ArgumentList)
@@ -773,5 +809,89 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		syntaxError(e.From, "bad expression")
 	default:
 		unsupported(fmt.Sprintf("%T", e))
+	}
+}
+
+// directEval notes a call eval(...) in s, which is a direct eval if eval
+// is the built-in one when it runs. The eval code can name anything in
+// scope there, so every variable from s out lives in a context (and is
+// checked for its TDZ), and this and arguments are kept. A sloppy eval
+// can add vars to its function: that function's context gets an object
+// for them.
+func (a *analyzer) directEval(s *scope, id *ast.Identifier) {
+	a.evalSites[id] = s
+	a.useThis(s)
+	a.argsBinding(s)
+	for t := s; t != nil; t = t.parent {
+		if t.fn.script && t == t.fn.scope {
+			continue // (globals)
+		}
+		for _, b := range t.order {
+			if b.global || b.glex >= 0 {
+				continue
+			}
+			b.captured = true
+			if b.kind.lexical() {
+				b.tdz = true
+			}
+			t.hasCtx = true
+		}
+	}
+	if vs := varFunc(s.fn); !s.fn.strict && vs != nil && !vs.script {
+		vs.scope.dyn, vs.scope.hasCtx = true, true
+	}
+}
+
+// varFunc is the function whose variables fi's var declarations are
+// (nil: the global object's): a sloppy eval's are its caller's.
+func varFunc(fi *funcInfo) *funcInfo {
+	for fi != nil && fi.eval && !fi.strict {
+		fi = fi.parent
+	}
+	return fi
+}
+
+// strictReserved are the words strict code can't use as names.
+var strictReserved = map[string]bool{
+	"implements": true, "interface": true, "let": true, "package": true,
+	"private": true, "protected": true, "public": true, "static": true, "yield": true,
+}
+
+// legacyOctal reports whether a number literal is a legacy octal (or
+// decimal with a leading zero) one, like 010 or 08.
+func legacyOctal(lit string) bool {
+	return len(lit) > 1 && lit[0] == '0' && lit[1] >= '0' && lit[1] <= '9'
+}
+
+// octalEscape reports whether a string literal's source has a legacy
+// octal escape (\1, \01, \8 too: anything but \0 not before a digit).
+func octalEscape(lit string) bool {
+	for i := 0; i < len(lit)-1; i++ {
+		if lit[i] != '\\' {
+			continue
+		}
+		i++
+		c := lit[i]
+		switch {
+		case c >= '1' && c <= '9':
+			return true
+		case c == '0' && i+1 < len(lit) && lit[i+1] >= '0' && lit[i+1] <= '9':
+			return true
+		}
+	}
+	return false
+}
+
+// mapArgs keeps a sloppy function's parameters in its context, for its
+// arguments object to be their aliases.
+func mapArgs(fs *scope) {
+	if fs.fn.strict {
+		return
+	}
+	for _, b := range fs.order {
+		if b.kind == vkParam {
+			b.captured = true
+			fs.hasCtx = true
+		}
 	}
 }

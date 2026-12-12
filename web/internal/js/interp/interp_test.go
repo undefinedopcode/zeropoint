@@ -117,3 +117,79 @@ func TestCompileErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestWith(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var o = {x: 1}; var x = 2; with (o) { x }`, "1"},
+		{`var o = {}; var x = 2; with (o) { x }`, "2"},
+		{`var o = {x: 1}; with (o) { x = 5 } o.x`, "5"},
+		{`var o = {}; var x = 0; with (o) { x = 5 } x + "," + o.x`, "5,undefined"},
+		{`var o = {f: function() { return this === o }}; with (o) { f() }`, "true"},
+		{`function g() { var y = 1; var o = {y: 2}; with (o) { return function() { return y } } } g()()`, "2"},
+		{`var o = {x: 1}; with (o) { var x = 3 } o.x`, "3"},
+		{`var o = {x: 1}; with (o) { typeof x }`, "number"},
+		{`var o = {x: 1}; with (o) { delete x } "x" in o`, "false"},
+		{`function f() { var r = []; with ({a: 1}) { for (var i = 0; i < 3; i++) { if (i == 1) continue; r.push(a + i) } } return r.join() } f()`, "1,3"},
+		{`with (null) {}`, "throw: TypeError: Cannot convert undefined or null to object"},
+		{`var o = {x: 1}; with (o) { o.x = 2; x }`, "2"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestEval(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`eval("1 + 2")`, "3"},
+		{`eval(5)`, "5"},
+		{`var x = 1; function f() { var x = 2; return eval("x") } f()`, "2"},
+		{`var x = 1; function f() { var x = 2; return (0, eval)("x") } f()`, "1"},
+		{`function f() { eval("var y = 3"); return y } f()`, "3"},
+		{`function f() { eval("var y = 3"); return typeof y } f() + "," + typeof y`, "number,undefined"},
+		{`function f() { var y = 1; eval("var y = 3"); return y } f()`, "3"},
+		{`function f() { eval("function g() { return 7 }"); return g() } f()`, "7"},
+		{`function f() { eval("function g() { return this }"); return g() === this } f()`, "true"},
+		{`function f() { 'use strict'; eval("var z = 1"); return typeof z } f()`, "undefined"},
+		{`function f(a) { return eval("a + arguments.length") } f(10, 2)`, "12"},
+		{`var o = {m: function() { return eval("this") === o }}; o.m()`, "true"},
+		{`function f() { let a = 4; { let b = 5; return eval("a * b") } } f()`, "20"},
+		{`function f() { var x = 1; eval("x = 9"); return x } f()`, "9"},
+		{`eval("var gv = 4"); gv + "," + delete gv`, "4,true"},
+		{`var v = 3; eval("let v2 = 1"); typeof v2`, "undefined"},
+		{`function f() { var a = 1; return function() { return eval("a") } } f()()`, "1"},
+		{`function f() { eval("var q = 1"); return function() { return q } } f()()`, "1"},
+		{`function f() { eval("var q = 1"); return delete q } f()`, "true"},
+		{`eval("if (true) 5; else 6")`, "5"},
+		{`try { eval("a b") } catch (e) { e instanceof SyntaxError }`, "true"},
+		{`var e2 = eval; function f() { var loc = 1; return e2("typeof loc") } f()`, "undefined"},
+		{`function f() { eval("var n = 1"); eval("n++"); return n } f()`, "2"},
+		{`function f() { return eval("eval('1+1')") } f()`, "2"},
+		{`function f() { eval("eval('var deep = 5')"); return deep } f()`, "5"},
+		{`(() => eval("this"))() === this`, "true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestMappedArguments(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`function f(a) { a = 2; return arguments[0] } f(1)`, "2"},
+		{`function f(a) { arguments[0] = 3; return a } f(1)`, "3"},
+		{`function f(a) { 'use strict'; a = 2; return arguments[0] } f(1)`, "1"},
+		{`function f(a, b) { b = 5; return arguments[1] } f(1)`, "undefined"},
+		{`function f(a) { delete arguments[0]; arguments[0] = 9; return a } f(1)`, "1"},
+		{`function f(a) { Object.defineProperty(arguments, "0", {value: 4, writable: false}); a = 7; return arguments[0] } f(1)`, "4"},
+		{`function f(a, a) { a = 3; return arguments[0] + "," + arguments[1] } f(1, 2)`, "1,3"},
+		{`function f(a) { return function() { return a } } f(1)()`, "1"},
+		{`function f(a) { var g = () => arguments[0]; a = 6; return g() } f(1)`, "6"},
+		{`function f(a) { return Object.prototype.toString.call(arguments) } f(1)`, "[object Arguments]"},
+		{`function f() { var arguments; return typeof arguments } f()`, "object"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
