@@ -11,6 +11,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/parser"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
@@ -72,8 +73,32 @@ func (r *Runtime) Compile(name, src string) (*Program, error) {
 	return &Program{f}, nil
 }
 
+// compileError is err as a SyntaxError, as browsers make one: its
+// message the parser's or compiler's alone, its stack where it is.
 func (r *Runtime) compileError(err error) *Exception {
-	return &Exception{val: r.rt.NewError("SyntaxError", err.Error()).Value(), r: r}
+	msg, at := err.Error(), ""
+	var pe *parser.Error
+	var list parser.ErrorList
+	var ce *compiler.SyntaxError
+	switch {
+	case errors.As(err, &list) && len(list) > 0:
+		pe = list[0]
+	case errors.As(err, &pe):
+	case errors.As(err, &ce):
+		msg = ce.Msg
+	}
+	if pe != nil {
+		msg = pe.Message
+		if pe.File != nil {
+			p := pe.File.Position(pe.Offset)
+			at = fmt.Sprintf("\n    at %s:%d:%d", pe.File.Name(), p.Line, p.Column)
+		}
+	}
+	o := r.rt.NewError("SyntaxError", msg)
+	if at != "" {
+		o.DefineOwnProperty(r.rt.Atoms.InternString("stack"), object.Property{Value: atom.New("SyntaxError: " + msg + at).Value(), Flags: object.Writable | object.Configurable})
+	}
+	return &Exception{val: o.Value(), r: r}
 }
 
 // RunProgram runs a compiled script, and then the jobs it queued.

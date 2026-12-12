@@ -12,8 +12,9 @@ import (
 
 // ToValue is a Go value as JS: nil null; a Value or *Object itself;
 // booleans, numbers and strings; a Func or func(Call) Value a function;
-// slices and arrays new arrays; maps with string keys and structs new
-// objects (a struct's exported fields, named by their json tags); an
+// slices and arrays new arrays (a nil slice an empty one); maps with string keys and structs new
+// objects (a struct's exported fields, named by their json tags; one
+// behind a pointer has the pointer embedded, which Export gives back); an
 // error an Error. Anything else panics with a TypeError.
 func (r *Runtime) ToValue(x any) Value {
 	switch v := x.(type) {
@@ -65,6 +66,13 @@ func (r *Runtime) reflectValue(rv reflect.Value) Value {
 		if rv.IsNil() {
 			return Null
 		}
+		if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Struct {
+			// Its fields, and the pointer, for Export to give back (a
+			// handle on Go's value through script code).
+			v := r.reflectValue(rv.Elem())
+			v.Object().Embed(rv.Interface())
+			return v
+		}
 		return r.ToValue(rv.Elem().Interface())
 	case reflect.Bool:
 		return Bool(rv.Bool())
@@ -77,9 +85,7 @@ func (r *Runtime) reflectValue(rv reflect.Value) Value {
 	case reflect.String:
 		return Str(rv.String())
 	case reflect.Slice, reflect.Array:
-		if rv.Kind() == reflect.Slice && rv.IsNil() {
-			return Null
-		}
+		// (a nil slice too: an empty array)
 		vals := make([]Value, rv.Len())
 		for i := range vals {
 			vals[i] = r.ToValue(rv.Index(i).Interface())
@@ -197,8 +203,9 @@ func fieldName(f reflect.StructField) (string, bool) {
 
 // Export is v as a Go value: nil for undefined and null; bool, float64
 // and string; the bytes of an ArrayBuffer or a view of one (shared, not
-// copied); []any for an array; map[string]any for another object (its
-// own enumerable string keys) but a function, which is its *Object. It
+// copied); an object's embedded Go value (Embed) if it has one; []any
+// for an array; map[string]any for another object (its own enumerable
+// string keys) but a function, which is its *Object. It
 // runs getters (and panics with what they throw).
 func (r *Runtime) Export(v Value) any {
 	return r.export(v, 0)
@@ -227,6 +234,9 @@ func (r *Runtime) export(v Value, depth int) any {
 	}
 	if b, ok := o.BufferSource(); ok {
 		return b // (an ArrayBuffer's or a view's bytes, shared)
+	}
+	if x := o.Embedded(); x != nil {
+		return x // (the embedder's value)
 	}
 	if o.IsArray() {
 		n := o.Len()

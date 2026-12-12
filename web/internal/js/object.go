@@ -84,7 +84,18 @@ func (o *Object) GetIndex(i int) Value {
 }
 
 // Set is o[name] = v, as strict code does it (a TypeError if it fails).
-func (o *Object) Set(name string, v Value) { o.SetKey(Key(o.key(name)), v) }
+func (o *Object) Set(name string, v Value) {
+	o.nameAnon(v, name)
+	o.SetKey(Key(o.key(name)), v)
+}
+
+// nameAnon names v by the property it's put in, if it's a function
+// written in Go with no name (a host's built-ins have their names).
+func (o *Object) nameAnon(v Value, name string) {
+	if f := v.Object(); f != nil {
+		o.Runtime().rt.NameAnon(f.raw(), name)
+	}
+}
 
 // SetKey is o[k] = v.
 func (o *Object) SetKey(k Key, v Value) {
@@ -132,7 +143,10 @@ func (o *Object) DeleteKey(k Key) bool {
 }
 
 // Define defines a data property (a TypeError if it can't be).
-func (o *Object) Define(name string, v Value, f Flags) { o.DefineKey(Key(o.key(name)), v, f) }
+func (o *Object) Define(name string, v Value, f Flags) {
+	o.nameAnon(v, name)
+	o.DefineKey(Key(o.key(name)), v, f)
+}
 
 // DefineKey defines a data property keyed k.
 func (o *Object) DefineKey(k Key, v Value, f Flags) {
@@ -158,6 +172,12 @@ func (o *Object) define(k atom.Atom, p object.Property) {
 // DefineAccessor defines an accessor property; get and set are
 // functions, or nil.
 func (o *Object) DefineAccessor(name string, get, set *Object, f Flags) {
+	if get != nil {
+		o.nameAnon(get.Value(), "get "+name)
+	}
+	if set != nil {
+		o.nameAnon(set.Value(), "set "+name)
+	}
 	o.DefineAccessorKey(Key(o.key(name)), get, set, f)
 }
 

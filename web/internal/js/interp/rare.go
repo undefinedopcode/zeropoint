@@ -29,7 +29,11 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return rt.Typeof(ld(ops[0])).Value(), -1, nil
 	case compiler.OpTypeofG:
 		key := f.Names[ops[0]]
-		if !hasProperty(rt.Global, key) {
+		has, th := rt.globalHas(key)
+		if th != nil {
+			return none, -1, th
+		}
+		if !has {
 			if _, ok := rt.glexNames[key]; !ok {
 				return strUndefined.Value(), -1, nil
 			}

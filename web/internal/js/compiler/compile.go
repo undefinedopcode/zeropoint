@@ -1745,6 +1745,7 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			return
 		}
 		o := c.operand(e.Left)
+		c.at(e.Identifier.Idx) // (a get's error is at its name, as V8 has it)
 		c.emitOp(OpGetP, need(), o, c.name(e.Identifier.Name.String()), c.ic())
 	case *ast.BracketExpression:
 		if _, ok := e.Left.(*ast.SuperExpression); ok {
@@ -1762,12 +1763,14 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		if k, ok := e.Member.(*ast.StringLiteral); ok {
 			if _, isIdx := c.tab.ArrayIndex(c.tab.Intern(uniString(k.Value))); !isIdx {
 				o := c.operand(e.Left)
+				c.at(e.Member.Idx0())
 				c.emitOp(OpGetP, need(), o, c.nameAtom(c.tab.Intern(uniString(k.Value))), c.ic())
 				return
 			}
 		}
 		o := c.operand(e.Left, e.Member)
 		k := c.operand(e.Member)
+		c.at(e.Member.Idx0())
 		c.emitOp(OpGetE, need(), o, k)
 	case *ast.ObjectLiteral:
 		c.objectLit(e, need())
@@ -2243,6 +2246,20 @@ func (c *fc) keyName(e ast.Expression) string {
 	return ""
 }
 
+// callPos is where a call is, as V8 has it: a method's name, or the
+// callee.
+func callPos(callee ast.Expression) file.Idx {
+	switch m := callee.(type) {
+	case *ast.DotExpression:
+		return m.Identifier.Idx
+	case *ast.PrivateDotExpression:
+		return m.Identifier.Idx
+	case *ast.BracketExpression:
+		return m.Member.Idx0()
+	}
+	return callee.Idx0()
+}
+
 // call is callee(args) (or new callee(args)) into dst: the callee, this
 // and the arguments in consecutive registers.
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
@@ -2327,6 +2344,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 			break
 		}
 		c.expr(m.Left, this)
+		c.at(m.Identifier.Idx)
 		c.emitOp(OpGetP, fr, this, c.name(m.Identifier.Name.String()), c.ic())
 	case *ast.BracketExpression:
 		if isNew {
@@ -2392,7 +2410,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		// callee(...array)
 		arr := int32(c.temp())
 		c.arrayOf(args, arr)
-		c.at(callee.Idx0()) // (the call's, after its arguments')
+		c.at(callPos(callee)) // (the call's, after its arguments')
 		if dst < 0 {
 			dst = fr
 		}
@@ -2415,7 +2433,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	for _, x := range args {
 		c.expr(x, int32(c.temp()))
 	}
-	c.at(callee.Idx0()) // (the call's, after its arguments')
+	c.at(callPos(callee)) // (the call's, after its arguments')
 	if dst < 0 {
 		dst = fr
 	}

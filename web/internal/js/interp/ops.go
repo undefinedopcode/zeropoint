@@ -554,6 +554,24 @@ func (rt *Runtime) In(k, ov value.Value) (bool, *Throw) {
 	return rt.hasProperty(o, key)
 }
 
+// exotic reports whether o's property lookups aren't ordinary ones: a
+// proxy's, or a host class's.
+func exotic(o *object.Object) bool { return o.IsProxy() || o.Class() != nil }
+
+// globalHas is key in the global object (by its prototypes' own
+// [[HasProperty]] from the first exotic one).
+func (rt *Runtime) globalHas(key atom.Atom) (bool, *Throw) {
+	for p := rt.Global; p != nil; p = p.Proto() {
+		if exotic(p) {
+			return rt.hasProperty(p, key)
+		}
+		if _, ok := p.GetOwnProperty(key); ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func hasProperty(o *object.Object, key atom.Atom) bool {
 	for p := o; p != nil; p = p.Proto() {
 		if _, ok := p.GetOwnProperty(key); ok {
@@ -748,6 +766,18 @@ func (rt *Runtime) SetElem(v, k, val value.Value, strict bool) *Throw {
 
 func (rt *Runtime) getGlobal(key atom.Atom) (value.Value, *Throw) {
 	for p := rt.Global; p != nil; p = p.Proto() {
+		if exotic(p) {
+			// (a proxy or a host's object in the chain: its own
+			// [[HasProperty]] and [[Get]], with the global as receiver)
+			ok, th := rt.hasProperty(p, key)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if ok {
+				return rt.getProp(rt.Global.Value(), p, key)
+			}
+			break
+		}
 		if d, ok := p.GetOwnProperty(key); ok {
 			if d.IsAccessor() {
 				if d.Getter.IsUndefined() {
@@ -765,11 +795,17 @@ func (rt *Runtime) getGlobal(key atom.Atom) (value.Value, *Throw) {
 }
 
 func (rt *Runtime) setGlobal(key atom.Atom, v value.Value, ic *object.IC, strict bool) *Throw {
-	if strict && !hasProperty(rt.Global, key) {
-		if c, ok := rt.glexNames[key]; ok {
-			return rt.setLexCell(c, key, v)
+	if strict {
+		has, th := rt.globalHas(key)
+		if th != nil {
+			return th
 		}
-		return rt.referenceError("%s is not defined", rt.Atoms.Name(key))
+		if !has {
+			if c, ok := rt.glexNames[key]; ok {
+				return rt.setLexCell(c, key, v)
+			}
+			return rt.referenceError("%s is not defined", rt.Atoms.Name(key))
+		}
 	}
 	before := rt.Global.Shape()
 	r, acc := ic.Set(rt.Global, key, v)

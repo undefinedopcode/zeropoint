@@ -277,3 +277,16 @@ func ProxyTarget(o *object.Object) *object.Object {
 func (rt *Runtime) GetWithReceiver(o *object.Object, key atom.Atom, receiver value.Value) (value.Value, *Throw) {
 	return rt.getProp(receiver, o, key)
 }
+
+// NameAnon names o, if it's a native function with no name yet (an
+// empty one): a property's name, as a host's built-ins have theirs.
+func (rt *Runtime) NameAnon(o *object.Object, name string) {
+	f := fnOf(o)
+	if f == nil || f.alt == nil || f.alt.native == nil || f.alt.bound != nil {
+		return
+	}
+	if p, ok := o.GetOwnProperty(rt.atoms.name); ok && (p.Flags&object.IsAccessor != 0 || truthy(p.Value)) {
+		return
+	}
+	o.DefineOwnProperty(rt.atoms.name, object.Property{Value: atom.New(name).Value(), Flags: object.Configurable})
+}

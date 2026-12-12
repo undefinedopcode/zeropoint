@@ -239,7 +239,7 @@ func TestExceptions(t *testing.T) {
 	if !errors.As(err, &e) || e.Error() != "TypeError: Cannot read properties of null (reading 'x')" {
 		t.Fatalf("err %v", err)
 	}
-	if !strings.Contains(e.Stack(), "at f (bad.js:1:16)") {
+	if !strings.Contains(e.Stack(), "at f (bad.js:1:21)") {
 		t.Errorf("stack %q", e.Stack())
 	}
 	_, err = r.RunScript("syntax.js", "var = 1")
@@ -361,5 +361,42 @@ func TestGoFuncs(t *testing.T) {
 	v, err := r.RunScript("t.js", `var e; try { fail("q") } catch (x) { e = x.message } [add(2, 3), join("-", "a", 1), e, two(), add.length].join("|")`)
 	if err != nil || r.ToString(v) != "5|a-1|bad q|1,x|2" {
 		t.Errorf("%v %v", r.ToString(v), err)
+	}
+}
+
+func TestGoPointerRoundTrip(t *testing.T) {
+	type handle struct {
+		Name   string
+		secret int
+	}
+	r := New()
+	h := &handle{Name: "k", secret: 7}
+	o := r.NewObject()
+	o.Set("h", r.ToValue(h))
+	r.Global().Set("o", o.Value())
+	v, err := r.RunScript("", "o.h.Name")
+	if err != nil || v.String() != "k" {
+		t.Fatalf("field: %v %v", v, err)
+	}
+	v, err = r.RunScript("", "o.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := v.Export().(*handle); got != h {
+		t.Fatalf("export: %#v", v.Export())
+	}
+}
+
+// Functions written in Go are named by the properties they're put in.
+func TestNameAnon(t *testing.T) {
+	r := New()
+	o := r.NewObject()
+	o.Set("foo", r.ToValue(func(c Call) Value { return Undefined }))
+	o.DefineAccessor("bar", r.ToValue(func(c Call) Value { return Undefined }).Object(), nil, Default)
+	o.Set("named", r.NewFunction("own", 0, func(c Call) Value { return Undefined }).Value())
+	r.Global().Set("o", o.Value())
+	v, err := r.RunScript("", `[String(o.foo), Object.getOwnPropertyDescriptor(o, "bar").get.name, o.named.name].join("|")`)
+	if want := "function foo() { [native code] }|get bar|own"; err != nil || v.String() != want {
+		t.Errorf("got %v %v, want %s", v, err, want)
 	}
 }

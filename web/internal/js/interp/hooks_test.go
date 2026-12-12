@@ -14,7 +14,7 @@ func TestErrorStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Error: boom\n    at inner (page.js:2:14)\n    at outer (page.js:4:27)\n    at page.js:5:9\n--\nTypeError: Cannot read properties of null (reading 'x')\n    at page.js:6:7\n--\ntrue"
+	want := "Error: boom\n    at inner (page.js:2:14)\n    at outer (page.js:4:27)\n    at page.js:5:9\n--\nTypeError: Cannot read properties of null (reading 'x')\n    at page.js:6:12\n--\ntrue"
 	if got := rt.describe(v); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -69,5 +69,22 @@ func TestMarkBuiltin(t *testing.T) {
 	v, err := rt.RunScript("x.js", "own.toString()")
 	if err != nil || rt.describe(v) != "function own() { [native code] }" {
 		t.Errorf("got %v %v", rt.describe(v), err)
+	}
+}
+
+// A proxy behind the global object answers for names nothing else has
+// (as a window's named elements do).
+func TestGlobalProxyProto(t *testing.T) {
+	rt := New()
+	for _, c := range []struct{ src, want string }{
+		{`Object.setPrototypeOf(globalThis, new Proxy(Object.getPrototypeOf(globalThis), {has(t, k) { return k === "box" || k in t }, get(t, k, r) { return k === "box" ? 42 : Reflect.get(t, k, r) }})); box`, "42"},
+		{`typeof box + " " + typeof nope + " " + typeof Object`, "number undefined function"},
+		{`try { nope } catch (e) { e.name }`, "ReferenceError"},
+		{`"use strict"; try { nope = 1 } catch (e) { e.name }`, "ReferenceError"},
+	} {
+		v, err := rt.RunScript("x.js", c.src)
+		if err != nil || rt.describe(v) != c.want {
+			t.Errorf("%s: got %v %v, want %s", c.src, rt.describe(v), err, c.want)
+		}
 	}
 }
