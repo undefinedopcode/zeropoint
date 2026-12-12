@@ -101,6 +101,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 
 // fc compiles one function.
 type fc struct {
+	optJumps   [][]int       // the jumps out of the optional chains being compiled (where they end early)
 	genReg     int32         // a generator's register for its generator object (-1: not one)
 	saved      map[int]int32 // parameters' arguments, kept while they're in their TDZ
 	a          *analyzer
@@ -364,6 +365,10 @@ func newFC(a *analyzer, fi *funcInfo, tab *atom.Table, g Globals, src *string) *
 			bs.env, bs.ncap = 0, 1
 		}
 	}
+	if fi.newTarget {
+		f.NewTarget = int32(reg) + 1
+		reg++
+	}
 	c.genReg = -1
 	if fi.generator || fi.async {
 		c.genReg = int32(reg) // (the generator object, or the async function's state)
@@ -451,6 +456,9 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 // prologue starts a function: its arguments object, its own name, the
 // TDZ of its lexical variables, and its function declarations.
 func (c *fc) prologue(node ast.Node) {
+	if c.fi.newTarget {
+		c.storeBinding(c.fi.scope.vars["new.target"], c.fi.scope, c.f.NewTarget-1, true)
+	}
 	if c.fi.fields && c.fi.class == 1 { // (a derived class's: after super())
 		c.emitOp(OpInitFields, 0)
 	}
@@ -552,6 +560,30 @@ func (c *fc) resume(dst int32) {
 	c.jumpOut(nil, false, dst)
 	c.patch(j)
 	c.top--
+}
+
+// optChain compiles an optional chain into d: where the chain ends
+// early (optJump), d is undefined.
+func (c *fc) optChain(d int32, body func()) {
+	c.optJumps = append(c.optJumps, nil)
+	body()
+	js := c.optJumps[len(c.optJumps)-1]
+	c.optJumps = c.optJumps[:len(c.optJumps)-1]
+	if len(js) == 0 {
+		return
+	}
+	k := c.emitOp(OpJmp, 0)
+	for _, j := range js {
+		c.patch(j)
+	}
+	c.emitOp(OpMov, d, c.konst(value.Undefined))
+	c.patch(k)
+}
+
+// optJump ends the optional chain if v is null or undefined.
+func (c *fc) optJump(v int32) {
+	n := len(c.optJumps) - 1
+	c.optJumps[n] = append(c.optJumps[n], c.emitOp(OpJnullish, 0, v))
 }
 
 // await is await v into dst: the function suspends till v settles.
@@ -1214,6 +1246,10 @@ func assigns(e ast.Node, name string) bool {
 			walk(n.Left)
 		case *ast.PrivateDotExpression:
 			walk(n.Left)
+		case *ast.OptionalChain:
+			walk(n.Expression)
+		case *ast.Optional:
+			walk(n.Expression)
 		case *ast.BracketExpression:
 			walk(n.Left)
 			walk(n.Member)
@@ -1455,6 +1491,15 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		c.call(e.Callee, e.ArgumentList, dst, true)
 	case *ast.ClassLiteral:
 		c.classLit(e, need(), nameHint)
+	case *ast.MetaProperty:
+		c.load("new.target", need(), e.Idx)
+	case *ast.OptionalChain:
+		d := need()
+		c.optChain(d, func() { c.expr(e.Expression, d) })
+	case *ast.Optional:
+		d := need()
+		c.expr(e.Expression, d)
+		c.optJump(d)
 	case *ast.AwaitExpression:
 		d := need()
 		v := int32(c.temp())
@@ -1624,6 +1669,23 @@ func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32, static 
 		}
 		c.emitOp(OpTypeof, need(), c.operand(e.Operand))
 	case token.DELETE:
+		if ch, ok := e.Operand.(*ast.OptionalChain); ok {
+			// (delete a?.b: true if the chain ends early)
+			d := need()
+			c.optJumps = append(c.optJumps, nil)
+			c.unary(&ast.UnaryExpression{Operator: token.DELETE, Idx: e.Idx, Operand: ch.Expression}, d, func() int32 { return d }, static)
+			js := c.optJumps[len(c.optJumps)-1]
+			c.optJumps = c.optJumps[:len(c.optJumps)-1]
+			if len(js) > 0 {
+				k := c.emitOp(OpJmp, 0)
+				for _, j := range js {
+					c.patch(j)
+				}
+				c.emitOp(OpMov, d, c.konst(value.Bool(true)))
+				c.patch(k)
+			}
+			return
+		}
 		switch o := e.Operand.(type) {
 		case *ast.DotExpression:
 			obj := c.operand(o.Left)
@@ -1959,6 +2021,22 @@ func (c *fc) keyName(e ast.Expression) string {
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
 	fr := int32(c.temp())
 	this := int32(c.temp())
+	// (o?.m(): the callee's evaluated as usual, with its this, then the
+	// chain ends if it's null or undefined)
+	opt, optional := callee.(*ast.Optional)
+	if optional {
+		callee = opt.Expression
+	}
+	// ((o?.m)(): a chain that's a member is called as one, with o as
+	// this; if it ends early, the callee is undefined)
+	chain := false
+	if ch, ok := callee.(*ast.OptionalChain); ok && !isNew {
+		switch ch.Expression.(type) {
+		case *ast.DotExpression, *ast.BracketExpression, *ast.PrivateDotExpression:
+			chain, callee = true, ch.Expression
+			c.optJumps = append(c.optJumps, nil)
+		}
+	}
 	switch m := callee.(type) {
 	case *ast.SuperExpression:
 		// super(args): this made by the parent class's constructor
@@ -2052,6 +2130,21 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		if !isNew {
 			c.emitOp(OpMov, this, c.konst(value.Undefined))
 		}
+	}
+	if chain {
+		js := c.optJumps[len(c.optJumps)-1]
+		c.optJumps = c.optJumps[:len(c.optJumps)-1]
+		if len(js) > 0 {
+			k := c.emitOp(OpJmp, 0)
+			for _, j := range js {
+				c.patch(j)
+			}
+			c.emitOp(OpMov, fr, c.konst(value.Undefined))
+			c.patch(k)
+		}
+	}
+	if optional {
+		c.optJump(fr)
 	}
 	base := this + 1
 	if hasSpread(args) {

@@ -170,7 +170,8 @@ type Runtime struct {
 	asyncFnShape                                 *object.Shape
 	jobs                                         []func() // the job queue (promise reactions)
 	jobHead                                      int
-	pendingThrow                                 *Throw // an interrupt that came in a job
+	pendingThrow                                 *Throw         // an interrupt that came in a job
+	newTarget                                    *object.Object // the next [[Construct]]\'s new.target (nil: the callee)
 	genFnShape                                   *object.Shape
 	iterResultShape                              *object.Shape
 	arrayIterProto                               *object.Object
@@ -351,6 +352,7 @@ func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object
 			this = o.Value()
 		}
 		entry := len(rt.frames)
+		rt.newTarget = newTarget
 		if th := rt.enter(fn, this, args, rt.stackTop(), -1, frConstruct); th != nil {
 			return value.Undefined, th
 		}
@@ -441,6 +443,16 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 	}
 	for i := n; i < len(regs); i++ {
 		regs[i] = value.Undefined
+	}
+	if flags&frConstruct != 0 {
+		if f.NewTarget > 0 {
+			nt := rt.newTarget
+			if nt == nil {
+				nt = &fn.Object
+			}
+			regs[f.NewTarget-1] = nt.Value()
+		}
+		rt.newTarget = nil
 	}
 	if !f.Strict && !f.Arrow && !isObject(this) {
 		this = rt.sloppyThis(this)

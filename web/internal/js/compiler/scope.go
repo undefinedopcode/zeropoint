@@ -82,6 +82,7 @@ type funcInfo struct {
 	rest      bool // it has a rest parameter (its frames keep their arguments)
 	generator bool
 	async     bool
+	newTarget bool     // it has a binding for its new.target
 	fields    bool     // a constructor whose class has instance fields or private methods
 	fieldInit bool     // a class's initializer of its fields (arguments is an error in it)
 	superHome bool     // an arrow or eval code with super in it: its closure gets its maker's home object
@@ -605,6 +606,26 @@ func (a *analyzer) superBase(s *scope, left ast.Expression) {
 	}
 	if f == nil || !f.method && f.class == 0 {
 		syntaxError(left.Idx0(), "'super' keyword unexpected here")
+	}
+}
+
+// newTargetFunc is the function whose new.target code in f sees (nil:
+// none, at a script's top level).
+func newTargetFunc(f *funcInfo) *funcInfo {
+	for f != nil && (f.arrow || f.eval) {
+		f = outerFunc(f)
+	}
+	if f == nil || f.script {
+		return nil
+	}
+	return f
+}
+
+// declareNewTarget gives f a binding for its new.target.
+func declareNewTarget(f *funcInfo) {
+	if f.scope.vars["new.target"] == nil {
+		f.scope.declare("new.target", vkVar, 0)
+		f.newTarget = true
 	}
 }
 
@@ -1303,6 +1324,10 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.privRef(s, &e.Identifier)
 	case *ast.PrivateIdentifier:
 		a.privRef(s, e)
+	case *ast.OptionalChain:
+		a.expr(s, e.Expression)
+	case *ast.Optional:
+		a.expr(s, e.Expression)
 	case *ast.BracketExpression:
 		a.superBase(s, e.Left)
 		a.expr(s, e.Member)
@@ -1355,7 +1380,15 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		}
 		a.exprs(s, e.Expressions)
 	case *ast.MetaProperty:
-		unsupported("new.target")
+		if e.Meta.Name != "new" || e.Property.Name != "target" {
+			unsupported("import.meta")
+		}
+		if f := newTargetFunc(s.fn); f == nil {
+			syntaxError(e.Idx, "new.target expression is not allowed here")
+		} else {
+			declareNewTarget(f)
+		}
+		a.ref(s, "new.target", e.Idx)
 	case *ast.BadExpression:
 		syntaxError(e.From, "bad expression")
 	default:
@@ -1370,6 +1403,9 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 // can add vars to its function: that function's context gets an object
 // for them.
 func (a *analyzer) directEval(s *scope, id *ast.Identifier) {
+	if f := newTargetFunc(s.fn); f != nil {
+		declareNewTarget(f) // (in case the eval code uses it)
+	}
 	a.evalSites[id] = s
 	a.useThis(s)
 	for f := s.fn; f != nil && f.arrow; f = outerFunc(f) {

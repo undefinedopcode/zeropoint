@@ -274,10 +274,10 @@ func TestClasses(t *testing.T) {
 		{`try { class B extends 5 {} } catch (e) { e.name }`, "TypeError"},
 		{`class A { m() { return typeof this } } A.prototype.m.call(undefined)`, "undefined"},
 		{`class A {} Object.getOwnPropertyDescriptor(A, "prototype").writable`, "false"},
-		{`class A { constructor() { this.t = new.target === A } } 1`, "throw: unsupported: new.target"},
+		{`class A { constructor() { this.t = new.target === A } } new A().t`, "true"},
 		{`class A {}; class B extends A {}; Object.getPrototypeOf(B) === A && Object.getPrototypeOf(B.prototype) === A.prototype`, "true"},
 		{`function F() { this.a = 1 } F.prototype.g = function () { return this.a + 1 }; class B extends F { h() { return super.g() } } new B().h()`, "2"},
-		{`class A { constructor() { this.n = new.target } } 1`, "throw: unsupported: new.target"},
+		{`class A { constructor() { this.n = new.target } } class B extends A {} new B().n === B`, "true"},
 		{`{ let x = class A {}; typeof A }`, "undefined"},
 		{`try { X; class X {} } catch (e) { e.name }`, "ReferenceError"},
 	} {
@@ -546,6 +546,29 @@ func TestPromisesAndAsync(t *testing.T) {
 			continue
 		}
 		if got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestNewTargetAndOptionalChains(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`function F() { return new.target === F } [new F() instanceof F, F()].join()`, "true,false"},
+		{`function F() { this.x = new.target } typeof new F().x + "," + typeof F.call({})`, "function,undefined"},
+		{`function F() { return (() => new.target)() === F ? {ok: 1} : {} } new F().ok`, "1"},
+		{`class A { constructor() { this.nt = new.target.name } } class B extends A {} [new A().nt, new B().nt].join()`, "A,B"},
+		{`function F() { return eval("new.target") === F ? {e: 1} : {} } new F().e`, "1"},
+		{`try { eval("new.target") } catch (e) { e.name }`, "SyntaxError"},
+		{`class A { f = new.target } String(new A().f)`, "undefined"},
+		{`var o = null; [o?.x, o?.x.y.z, o?.[1], o?.(), typeof o?.m()].join()`, ",,,,undefined"},
+		{`var o = {a: {b: 2}, f() { return this.k }, k: 7}; [o?.a.b, o.a?.b, o?.["a"]?.b, o.f?.(), o?.f(), o.g?.()].join()`, "2,2,2,7,7,"},
+		{`var n = 0; var o = null; o?.[n++]; o?.m(n++); n`, "0"},
+		{`var o = {a: null}; [delete o?.a, delete o.b?.c, "a" in o].join()`, "true,true,false"},
+		{`var o = {a: {b: 1}}; (o?.a).b`, "1"},
+		{`class A { #x = 3; static g(o) { return o?.#x } } [A.g(new A), A.g(null)].join()`, "3,"},
+		{`var o = {m() { return this === o }}; [o?.m(), (o?.m)(), o.m?.()].join()`, "true,true,true"},
+	} {
+		if got := eval(t, c.src); got != c.want {
 			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
 		}
 	}
