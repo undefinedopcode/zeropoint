@@ -127,7 +127,7 @@ const (
 	OpPushWith       // a with's context, its object A in slot 0
 	OpDynHas         // A = the object in slot D of the context C up, if it has name B; else undefined
 	OpWithBase       // A = undefined if it's a function's eval var object (a call's this)
-	OpEval           // a direct eval, if B (the callee) is eval: A = it of args C..C+D, this E, site F, then go to G
+	OpEval           // a direct eval, if B (the callee) is eval: A = it of args C..C+D (D -1: the array C's), this E, site F, then go to G
 	OpDeclareDyn     // a sloppy eval's var B (D: a function, A) in the var object in slot E of the context C up
 	OpGetIter        // A = B's iterator, A+1 its next method
 	OpIterNext       // A = the next value of the iterator in B (next in B+1); goto C when done

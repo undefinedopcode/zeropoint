@@ -580,17 +580,10 @@ func (c *fc) resume(dst int32) {
 	c.top--
 }
 
-// keyOnce converts a super reference's key once, for both the get and
-// the set of a compound assignment or update.
-func (c *fc) keyOnce(k int32) {
-	if !isConstOperand(k) {
-		c.emitOp(OpToKey, k, k)
-	}
-}
-
 // superRef evaluates a super.x or super[x] target's this and key (in
-// that order), if e is one. A computed key isn't converted yet (a plain
-// assignment converts it after the right side).
+// that order), if e is one. A computed key isn't converted yet: the
+// get or set converts it after finding the base (OpSuperGetA, which a
+// compound assignment's set follows, leaves it converted).
 func (c *fc) superRef(e ast.Expression) (key, this int32, ok bool) {
 	switch t := e.(type) {
 	case *ast.DotExpression:
@@ -2296,6 +2289,15 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		if isNew {
 			n = 1
 		}
+		if id, ok := callee.(*ast.Identifier); ok && !isNew && c.a.evalSites[id] != nil {
+			// (a direct eval of the array's first element: D -1)
+			t := c.this(-1)
+			c.f.EvalSites = append(c.f.EvalSites, &EvalSite{scope: c.a.evalSites[id], strict: c.fi.strict, params: inParams(c.a.evalSites[id])})
+			j := c.emitOp(OpEval, dst, fr, arr, -1, t, int32(len(c.f.EvalSites)-1), 0)
+			c.emitOp(OpCallArr, dst, fr, arr, n)
+			c.patchAt(j, 6, c.here())
+			return
+		}
 		c.emitOp(OpCallArr, dst, fr, arr, n)
 		return
 	}
@@ -2348,7 +2350,6 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 		}
 	}
 	if k, this, ok := c.superRef(e.Operand); ok {
-		c.keyOnce(k)
 		old := int32(c.temp())
 		c.emitOp(OpSuperGetA, old, k, this)
 		nw := apply(old)
@@ -2448,8 +2449,7 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		var v int32
 		j := -1
 		if compound {
-			c.keyOnce(k)
-			v = int32(c.temp())
+				v = int32(c.temp())
 			c.emitOp(OpSuperGetA, v, k, this)
 			j = combine(v)
 		} else {

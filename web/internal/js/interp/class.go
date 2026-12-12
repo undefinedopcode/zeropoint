@@ -242,16 +242,41 @@ func (rt *Runtime) homeOf(fr *frame) *object.Object {
 
 // superGetThis is super[key] with receiver this.
 func (rt *Runtime) superGetThis(fr *frame, key atom.Atom, this value.Value) (value.Value, int32, *Throw) {
-	home := rt.homeOf(fr)
-	if home == nil {
-		return value.Hole, -1, rt.typeError("'super' keyword unexpected here")
-	}
-	p := home.Proto()
-	if p == nil {
-		return value.Hole, -1, rt.typeError("Cannot read properties of null (super)")
+	p, th := rt.superBase(fr)
+	if th != nil {
+		return value.Hole, -1, th
 	}
 	v, th := rt.getProp(this, p, key)
 	return v, -1, th
+}
+
+// superBase is GetSuperBase, as GetValue and PutValue need it: an
+// object.
+func (rt *Runtime) superBase(fr *frame) (*object.Object, *Throw) {
+	home := rt.homeOf(fr)
+	if home == nil {
+		return nil, rt.typeError("'super' keyword unexpected here")
+	}
+	p := home.Proto()
+	if p == nil {
+		return nil, rt.typeError("Cannot read properties of null (super)")
+	}
+	return p, nil
+}
+
+// superGetKey is super[kv] with this: the base is found before the key
+// is converted (which may change it). Its key is also returned.
+func (rt *Runtime) superGetKey(fr *frame, kv, this value.Value) (value.Value, atom.Atom, *Throw) {
+	p, th := rt.superBase(fr)
+	if th != nil {
+		return value.Hole, 0, th
+	}
+	k, th := rt.ToPropertyKey(kv)
+	if th != nil {
+		return value.Hole, 0, th
+	}
+	v, th := rt.getProp(this, p, k)
+	return v, k, th
 }
 
 // newThis is the this new callee starts with: a new object, or for a

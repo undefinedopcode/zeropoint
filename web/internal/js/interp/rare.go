@@ -229,7 +229,12 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			return none, -1, nil // (a call: the next instruction)
 		}
 		var src value.Value = value.Undefined
-		if ops[2] > 0 {
+		if ops[2] == ^uint32(0) {
+			// (eval(...args): the array's first element)
+			if v, ok := object.Of(regs[ops[1]]).GetIndex(0); ok {
+				src = v
+			}
+		} else if ops[2] > 0 {
 			src = regs[ops[1]]
 		}
 		res, th := rt.eval(src, f.EvalSites[ops[4]], fr.ctx, ld(ops[3]))
@@ -324,11 +329,12 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpSuperCall:
 		return rt.superCall(fr, regs[ops[0]:ops[0]+ops[1]])
 	case compiler.OpSuperGetA:
-		k, th := rt.ToPropertyKey(ld(ops[0]))
-		if th != nil {
-			return none, -1, th
+		v, k, th := rt.superGetKey(fr, ld(ops[0]), ld(ops[1]))
+		if th == nil && int32(ops[0]) >= 0 {
+			// (converted once: a compound assignment's set uses it too)
+			rt.setReg(ops[0], rt.keyValue(k))
 		}
-		return rt.superGetThis(fr, k, ld(ops[1]))
+		return v, -1, th
 	case compiler.OpInheritHome:
 		if h := rt.homeOf(fr); h != nil {
 			fn := fnOfValue(regs[a])
@@ -425,17 +431,14 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		}
 		return fr.this, -1, nil
 	case compiler.OpSuperGet, compiler.OpSuperGetE:
-		var key atom.Atom
 		if op == compiler.OpSuperGet {
-			key = f.Names[ops[0]]
-		} else {
-			k, th := rt.ToPropertyKey(ld(ops[0]))
-			if th != nil {
-				return none, -1, th
-			}
-			key = k
+			return rt.superGet(fr, f.Names[ops[0]])
 		}
-		return rt.superGet(fr, key)
+		if fr.flags&frDerived != 0 && fr.flags&frThisBound == 0 {
+			return rt.superGet(fr, 0) // (its ReferenceError)
+		}
+		v, _, th := rt.superGetKey(fr, ld(ops[0]), fr.this)
+		return v, -1, th
 	case compiler.OpSetProto:
 		o := object.Of(ld(ops[0]))
 		v := ld(uint32(a))
