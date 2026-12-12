@@ -10,9 +10,9 @@ import (
 	"golang.org/x/image/draw"
 
 	"github.com/go-text/typesetting/font"
-	"github.com/go-text/typesetting/fontscan"
 	"github.com/go-text/typesetting/language"
 	"github.com/go-text/typesetting/shaping"
+	"github.com/undefinedopcode/zeropoint/internal/text/internal/fontscan"
 )
 
 // emojiRanges are the code points shown as emoji by default (Unicode's
@@ -178,6 +178,7 @@ func (m *emojiFontmap) prepare(runes []rune) {
 func (s *System) emojiMap() *fontscan.FontMap {
 	if s.emojiFM == nil && !s.noEmoji {
 		fm := fontscan.NewFontMap(quietLogger{})
+		fm.ShareFaces(s.faces)
 		if err := fm.UseSystemFonts(""); err != nil {
 			s.noEmoji = true
 			return nil

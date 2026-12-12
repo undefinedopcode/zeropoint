@@ -19,9 +19,9 @@ import (
 
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
-	"github.com/go-text/typesetting/fontscan"
 	"github.com/go-text/typesetting/language"
 	"github.com/go-text/typesetting/shaping"
+	"github.com/undefinedopcode/zeropoint/internal/text/internal/fontscan"
 	"golang.org/x/image/math/fixed"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -175,6 +175,7 @@ type System struct {
 	sysUI  int8 // the system UI font (macOS): 0 not yet loaded, 1 loaded, -1 none
 
 	emojiFM *fontscan.FontMap
+	faces   *fontscan.FaceCache // the system faces the font maps have loaded
 	noEmoji bool
 	fonts   emojiFontmap // reused per paragraph
 }
@@ -200,6 +201,7 @@ func New(size int, r Rasterizer) *System {
 		metrics:    map[Style]Metrics{},
 		lang:       language.DefaultLanguage(),
 		rasterizer: r,
+		faces:      fontscan.NewFaceCache(),
 	}
 	s.Atlas = render.Atlas{W: size, H: size, Pix: make([]byte, size*size*4), Subpixel: r.Subpixel()}
 	s.pack = shelfPacker{w: size, h: size}
@@ -221,6 +223,7 @@ func (s *System) fontMap(family string, weight font.Weight, italic bool) (*fonts
 	}
 	fm := fontscan.NewFontMap(quietLogger{})
 	fm.SetRuneCacheSize(16384) // (for each of the aspects it's asked for)
+	fm.ShareFaces(s.faces)
 	// The first call scans the system's fonts (cached on disk after that).
 	if err := fm.UseSystemFonts(""); err != nil {
 		return nil, err

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/go-text/typesetting/font"
-	"github.com/go-text/typesetting/fontscan"
+	"github.com/undefinedopcode/zeropoint/internal/text/internal/fontscan"
 )
 
 // Fonts an app supplies (a web page's @font-face), beside the system's: a

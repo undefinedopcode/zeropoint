@@ -74,7 +74,7 @@ import (
 	"errors"
 	"unsafe"
 
-	"github.com/go-text/typesetting/fontscan"
+	"github.com/undefinedopcode/zeropoint/internal/text/internal/fontscan"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
 )

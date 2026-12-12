@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
-	"github.com/go-text/typesetting/fontscan"
+	"github.com/undefinedopcode/zeropoint/internal/text/internal/fontscan"
 	"golang.org/x/image/vector"
 )
 
