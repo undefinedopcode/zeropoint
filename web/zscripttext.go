@@ -17,7 +17,15 @@ import (
 // "shift_jis"...), or "" if TextDecoder doesn't take it (no such
 // encoding, or the replacement one).
 func textEncodingName(label string) string {
-	label = strings.ToLower(strings.Trim(label, "\t\n\f\r "))
+	// (ASCII whitespace trimmed, ASCII lowercased: htmlindex trims and
+	// folds more than the standard does, so anything else is no label)
+	label = strings.Trim(label, "\t\n\f\r ")
+	for i := 0; i < len(label); i++ {
+		if c := label[i]; c >= 0x80 || c <= ' ' {
+			return ""
+		}
+	}
+	label = strings.ToLower(label)
 	enc, err := htmlindex.Get(label)
 	if err != nil || enc == encoding.Replacement {
 		return ""

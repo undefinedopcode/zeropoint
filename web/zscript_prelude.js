@@ -1318,7 +1318,6 @@
       return;
     }
     if (typeof init === "object" || typeof init === "function") {
-      if (init instanceof URLSearchParams) { this[$$list] = init[$$list].map(function (p) { return [p[0], p[1]]; }); return; }
       var it = init[Symbol.iterator];
       if (it !== undefined && it !== null) {
         if (typeof it !== "function") throw new TypeError("Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.");
@@ -1349,8 +1348,9 @@
   URLSearchParams.prototype = {
     [$$changed]: function () { var u = this[$$url]; if (u) u[$$query](this.toString()); },
     append: function append(k, v) { needArgs(arguments.length, 2, "append"); this[$$list].push([String(k), String(v)]); this[$$changed](); },
-    delete: function (k, v) {
+    delete: function (k) {
       needArgs(arguments.length, 1, "delete");
+      var v = arguments[1];
       k = String(k);
       var hasV = v !== undefined;
       if (hasV) v = String(v);
@@ -1359,8 +1359,9 @@
     },
     get: function get(k) { needArgs(arguments.length, 1, "get"); k = String(k); for (var p of this[$$list]) if (p[0] === k) return p[1]; return null; },
     getAll: function getAll(k) { needArgs(arguments.length, 1, "getAll"); k = String(k); return this[$$list].filter(function (p) { return p[0] === k; }).map(function (p) { return p[1]; }); },
-    has: function has(k, v) {
+    has: function has(k) {
       needArgs(arguments.length, 1, "has");
+      var v = arguments[1];
       k = String(k);
       var hasV = v !== undefined;
       if (hasV) v = String(v);
