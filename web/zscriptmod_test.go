@@ -159,3 +159,25 @@ setTimeout(() => { add("/a.css"); add("/missing.css"); }, 50);
 		t.Errorf("got %s", got)
 	}
 }
+
+// Scripts and modules from data: URLs run, as feature tests' do: a
+// module's own variables stay its own.
+func TestDataURLScripts(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+var got = [];
+window.ran = function (what) { got.push(what); };
+setTimeout(function () {
+  var m = document.createElement("script");
+  m.type = "module";
+  m.src = "data:text/javascript;charset=utf-8,var scoped = 1; window.ran('module ' + (typeof window.scoped));";
+  document.body.appendChild(m);
+  var c = document.createElement("script");
+  c.src = "data:text/javascript,window.ran('classic')";
+  document.body.appendChild(c);
+}, 10);
+</script>`), "https://e.com/")
+	waitFor(t, z, `got.length == 2`)
+	if got := eval(t, z, `got.sort().join()`); got != "classic,module undefined" {
+		t.Errorf("got %s", got)
+	}
+}

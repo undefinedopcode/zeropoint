@@ -88,10 +88,14 @@ func blobOrigin(u *url.URL) string {
 	return origin(in)
 }
 
-// fetchVia is f.Fetch, with blob: URLs answered from the registry.
+// fetchVia is f.Fetch, with blob: URLs answered from the registry and
+// data: URLs from themselves.
 func fetchVia(ctx context.Context, f Fetcher, r *Request) (*Response, error) {
 	if r.URL != nil && r.URL.Scheme == "blob" {
 		return blobResponse(r)
+	}
+	if r.URL != nil && r.URL.Scheme == "data" {
+		return dataResponse(r)
 	}
 	return f.Fetch(ctx, r)
 }
