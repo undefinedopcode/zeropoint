@@ -56,17 +56,21 @@ type scriptEnv struct {
 	// The window graph's callbacks into the prelude (zscriptframe.go):
 	// a message arrived, the frames changed (and what they were).
 	winMessageFn, framesFn sobek.Value
-	isTrustedGet           sobek.Value               // every event's own isTrusted
-	storageNames           map[string]bool           // Storage's members, which items don't hide
-	attrs                  map[attrRef]*sobek.Object // Attr objects, one per element's attribute
-	rectCtor, rectList     sobek.Value               // DOMRect, and what makes a DOMRectList
-	framesSig              string
-	z                      *Zero
-	d                      *zeroDoc
-	winProxyFn             sobek.Value                        // the prelude's proxy for a window, by handle
-	guests                 []*scriptEnv                       // other windows' runtimes listening at its nodes
-	writeBufs              map[*dom.Document]*strings.Builder // document.write's, for the documents open (other windows')
-	vm                     *sobek.Runtime
+	// loadAsked is when the window's load was first due; loadWait says it
+	// waits for frames (loadWhenFramesLoaded).
+	loadAsked          time.Time
+	loadWait           bool
+	isTrustedGet       sobek.Value               // every event's own isTrusted
+	storageNames       map[string]bool           // Storage's members, which items don't hide
+	attrs              map[attrRef]*sobek.Object // Attr objects, one per element's attribute
+	rectCtor, rectList sobek.Value               // DOMRect, and what makes a DOMRectList
+	framesSig          string
+	z                  *Zero
+	d                  *zeroDoc
+	winProxyFn         sobek.Value                        // the prelude's proxy for a window, by handle
+	guests             []*scriptEnv                       // other windows' runtimes listening at its nodes
+	writeBufs          map[*dom.Document]*strings.Builder // document.write's, for the documents open (other windows')
+	vm                 *sobek.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous
 	// XHR): the task's time limit waits too.
@@ -751,16 +755,7 @@ func (e *scriptEnv) startScripts() {
 			e.milestones["domContentLoadedEventStart"] = e.now()
 			e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
 			e.milestones["domContentLoadedEventEnd"] = e.now()
-			e.post(func() {
-				e.ready = "complete"
-				e.milestones["domComplete"] = e.now()
-				e.fireOn(e.d.dom.Root, "readystatechange", false)
-				e.milestones["loadEventStart"] = e.now()
-				e.fire(windowKey{}, newEvent("load", false, false))
-				e.z.mark("load event")
-				e.milestones["loadEventEnd"] = e.now()
-				e.fire(windowKey{}, newEvent("pageshow", false, false))
-			})
+			e.post(e.loadWhenFramesLoaded)
 		})
 	}()
 }

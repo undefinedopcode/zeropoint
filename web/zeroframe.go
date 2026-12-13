@@ -63,6 +63,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 	}
 	els := z.frameScan.els
 	if len(els) == 0 && len(z.frames) == 0 {
+		z.loadIfFramesLoaded()
 		return
 	}
 	keep := map[*dom.Node]bool{}
@@ -102,6 +103,70 @@ func (z *Zero) syncFrames(ts *text.System) {
 		z.frameState(f)
 	}
 	z.framesChanged()
+	z.loadIfFramesLoaded()
+}
+
+// loadIfFramesLoaded lets a window's load that waited for its frames go,
+// if they're made and loaded now.
+func (z *Zero) loadIfFramesLoaded() {
+	if e := z.scriptsOn(); e != nil && e.loadWait && z.framesLoaded() {
+		e.loadWait = false
+		e.post(e.loadWhenFramesLoaded)
+	}
+}
+
+// frameLoadWait is how long a window's load waits for its frames.
+const frameLoadWait = 10 * time.Second
+
+// framesLoaded says whether z's frames have all had their load events,
+// once layout has made frames for the document's iframes as it is now (a
+// window's load waits for its frames', as in browsers).
+func (z *Zero) framesLoaded() bool {
+	d := z.cur
+	if d == nil || z.page == nil || z.reader {
+		return true
+	}
+	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
+		has := false
+		d.dom.Root.Walk(func(n *dom.Node) bool {
+			has = has || n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == ""
+			return !has
+		})
+		return !has // (iframes not yet made into frames)
+	}
+	for _, f := range z.frames {
+		if !f.loaded && f.w > 0 && f.h > 0 && f.source != "about:blank" { // (blank: at once)
+			return false
+		}
+	}
+	return true
+}
+
+// loadWhenFramesLoaded fires the window's load (it's complete) once its
+// frames have loaded, or they've had frameLoadWait to.
+func (e *scriptEnv) loadWhenFramesLoaded() {
+	if e.closed || e.ready == "complete" {
+		return
+	}
+	if !e.z.framesLoaded() {
+		if e.loadAsked.IsZero() {
+			e.loadAsked = time.Now()
+			time.AfterFunc(frameLoadWait, func() { e.post(e.loadWhenFramesLoaded) })
+		}
+		if time.Since(e.loadAsked) < frameLoadWait {
+			e.loadWait = true
+			return
+		}
+	}
+	e.loadWait = false
+	e.ready = "complete"
+	e.milestones["domComplete"] = e.now()
+	e.fireOn(e.d.dom.Root, "readystatechange", false)
+	e.milestones["loadEventStart"] = e.now()
+	e.fire(windowKey{}, newEvent("load", false, false))
+	e.z.mark("load event")
+	e.milestones["loadEventEnd"] = e.now()
+	e.fire(windowKey{}, newEvent("pageshow", false, false))
 }
 
 // windowLoaded says whether z's window has had its load event (or has no
@@ -255,6 +320,9 @@ func (z *Zero) frameState(f *zframe) {
 		f.loadDue, f.loaded = false, true
 		if e := z.scriptsOn(); e != nil {
 			e.fireOn(f.el, "load", false)
+			if e.loadWait {
+				e.post(e.loadWhenFramesLoaded) // (the window's waited for it)
+			}
 		}
 	}
 	if len(up) > 0 {

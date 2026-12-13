@@ -235,6 +235,21 @@ gw.document.title, gw === g.contentWindow, gw.customElements !== gce].join()`); 
 	}
 }
 
+// A window's load waits for its frames': at onload, window[0] is there
+// and the frame's document has loaded. An about:blank frame doesn't
+// hold it back.
+func TestFrameLoadBeforeWindowLoad(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><iframe src="/f"></iframe><iframe></iframe><script>var at = "";
+onload = function () { at = [window.length, typeof window[0], frames[0].document.title, frames[0].document.readyState].join() }</script>`,
+		"https://a.com/f": `<!doctype html><title>F</title>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if got := eval(t, z, `at`); got != "2,object,F,complete" {
+		t.Errorf("at onload: %q", got)
+	}
+}
+
 // A page navigates its frame by contentWindow.location, and a link's
 // target names a frame.
 func TestFrameNavigationTargets(t *testing.T) {
