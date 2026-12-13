@@ -20,12 +20,13 @@ var attrSym = sobek.NewPrivateSymbol("attr")
 type attrRef struct {
 	n    *dom.Node
 	name string
+	own  *loneAttr // made by createAttribute
 }
 
 // attrObj is the Attr for n's attribute name (one object each, so ===
 // holds while it's there).
 func (e *scriptEnv) attrObj(n *dom.Node, name string) *sobek.Object {
-	k := attrRef{n, name}
+	k := attrRef{n: n, name: name}
 	if o := e.attrs[k]; o != nil {
 		return o
 	}
@@ -35,6 +36,13 @@ func (e *scriptEnv) attrObj(n *dom.Node, name string) *sobek.Object {
 	o := e.vm.CreateObject(e.protos["Attr"])
 	o.DefineDataPropertySymbol(attrSym, e.vm.ToValue(k), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 	e.attrs[k] = o
+	return o
+}
+
+// loneAttrObj is a new Attr of no element's (createAttribute's).
+func (e *scriptEnv) loneAttrObj(name string) *sobek.Object {
+	o := e.vm.CreateObject(e.protos["Attr"])
+	o.DefineDataPropertySymbol(attrSym, e.vm.ToValue(attrRef{name: name, own: &loneAttr{}}), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 	return o
 }
 
@@ -70,8 +78,20 @@ func (e *scriptEnv) setupAttrs(node, el *sobek.Object) {
 		at.DefineAccessorProperty(name, vm.ToValue(func(c sobek.FunctionCall) sobek.Value { return e.value(f(this(c))) }), s,
 			sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
-	value := func(r attrRef) any { v, _ := attrValue(r.n, r.name); return v }
-	setValue := func(r attrRef, v sobek.Value) { r.n.SetAttr(r.name, v.String()) }
+	value := func(r attrRef) any {
+		if r = r.resolve(); r.own != nil {
+			return r.own.value
+		}
+		v, _ := attrValue(r.n, r.name)
+		return v
+	}
+	setValue := func(r attrRef, v sobek.Value) {
+		if r = r.resolve(); r.own != nil {
+			r.own.value = v.String()
+			return
+		}
+		r.n.SetAttr(r.name, v.String())
+	}
 	for _, k := range []string{"name", "localName", "nodeName"} {
 		get(k, func(r attrRef) any { return r.name }, nil)
 	}
@@ -82,6 +102,9 @@ func (e *scriptEnv) setupAttrs(node, el *sobek.Object) {
 	get("namespaceURI", func(attrRef) any { return nil }, nil)
 	get("prefix", func(attrRef) any { return nil }, nil)
 	get("ownerElement", func(r attrRef) any {
+		if r = r.resolve(); r.own != nil {
+			return nil
+		}
 		if _, ok := attrValue(r.n, r.name); ok {
 			return r.n
 		}
@@ -129,18 +152,35 @@ func (e *scriptEnv) setupAttrs(node, el *sobek.Object) {
 	}
 	nm.Set("removeNamedItem", remove)
 	nm.Set("removeNamedItemNS", remove)
-	set := func(c sobek.FunctionCall) sobek.Value {
-		n := mapOf(c)
-		r, ok := attrOf(c.Argument(0))
+	var setNode func(n *dom.Node, arg sobek.Value) sobek.Value
+	set := func(c sobek.FunctionCall) sobek.Value { return setNode(mapOf(c), c.Argument(0)) }
+	setNode = func(n *dom.Node, arg sobek.Value) sobek.Value {
+		r, ok := attrOf(arg)
 		if !ok {
 			panic(vm.NewTypeError("Failed to execute 'setNamedItem' on 'NamedNodeMap': parameter 1 is not of type 'Attr'."))
 		}
-		v, _ := attrValue(r.n, r.name)
+		r = r.resolve()
+		if r.n != nil && r.n != n {
+			panic(e.domErr("InUseAttributeError", "The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned."))
+		}
+		var v string
+		if r.own != nil {
+			v = r.own.value
+		} else {
+			v, _ = attrValue(r.n, r.name)
+		}
 		var old sobek.Value = sobek.Null()
 		if _, had := attrValue(n, r.name); had {
 			old = e.attrObj(n, r.name)
 		}
 		n.SetAttr(r.name, v)
+		if r.own != nil {
+			r.own.el = n
+			if e.attrs == nil {
+				e.attrs = map[attrRef]*sobek.Object{}
+			}
+			e.attrs[attrRef{n: n, name: r.name}] = arg.(*sobek.Object)
+		}
 		return old
 	}
 	nm.Set("setNamedItem", set)
@@ -161,6 +201,8 @@ func (e *scriptEnv) setupAttrs(node, el *sobek.Object) {
 		}
 		return o
 	}, nil)
+	e.method(el, "setAttributeNode", func(n *dom.Node, c sobek.FunctionCall) any { return setNode(n, c.Argument(0)) })
+	e.method(el, "setAttributeNodeNS", func(n *dom.Node, c sobek.FunctionCall) any { return setNode(n, c.Argument(0)) })
 	e.method(el, "getAttributeNode", func(n *dom.Node, c sobek.FunctionCall) any {
 		name := n.AttrName(c.Argument(0).String())
 		if _, ok := attrValue(n, name); ok {

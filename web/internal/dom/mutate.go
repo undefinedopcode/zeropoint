@@ -14,6 +14,19 @@ import (
 func (d *Document) NewFragment() *Node { return &Node{Type: FragmentNode, doc: d} }
 
 // NewComment is a new comment node.
+// NewDoctype is <!DOCTYPE name>, with its public and system ids (as
+// the parser keeps them: attributes public and system).
+func (d *Document) NewDoctype(name, public, system string) *Node {
+	n := &Node{Type: DoctypeNode, Data: name, doc: d}
+	n.Attrs = []Attr{{Name: "public", Value: public}, {Name: "system", Value: system}}
+	return n
+}
+
+// NewProcessingInstruction is <?target data?>.
+func (d *Document) NewProcessingInstruction(target, data string) *Node {
+	return &Node{Type: ProcessingInstructionNode, Tag: target, Data: data, doc: d}
+}
+
 func (d *Document) NewComment(s string) *Node {
 	return &Node{Type: CommentNode, Data: s, doc: d}
 }
@@ -84,6 +97,8 @@ func serialize(sb *strings.Builder, n *Node) {
 		sb.WriteString(textEsc.Replace(n.Data))
 	case CommentNode:
 		sb.WriteString("<!--" + n.Data + "-->")
+	case ProcessingInstructionNode:
+		sb.WriteString("<?" + n.Tag + " " + n.Data + ">")
 	case DoctypeNode:
 		sb.WriteString("<!DOCTYPE " + n.Data + ">")
 	case DocumentNode, FragmentNode:

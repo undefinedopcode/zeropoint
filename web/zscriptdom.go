@@ -118,6 +118,8 @@ func (e *scriptEnv) protoFor(n *dom.Node) *js.Object {
 		return e.protos["Text"]
 	case dom.CommentNode:
 		return e.protos["Comment"]
+	case dom.ProcessingInstructionNode:
+		return e.protos["ProcessingInstruction"]
 	case dom.DoctypeNode:
 		return e.protos["DocumentType"]
 	case dom.FragmentNode:
@@ -319,11 +321,8 @@ func (d *domError) Error() string { return d.name + ": " + d.msg }
 // insert puts c in n before ref, as a script does (running any script it
 // brings, and noting the change).
 func (e *scriptEnv) insert(n, c, ref *dom.Node) {
-	if c.Contains(n) {
-		panic(e.domErr("HierarchyRequestError", "the new child contains the parent"))
-	}
-	if ref != nil && ref.Parent != n {
-		panic(e.domErr("NotFoundError", "the node before which to insert isn't a child"))
+	if name, msg := preInsert(n, c, ref, false); name != "" {
+		panic(e.domErr(name, "Failed to execute 'insertBefore' on 'Node': "+msg))
 	}
 	added := []*dom.Node{c}
 	if c.Type == dom.FragmentNode {
@@ -350,8 +349,7 @@ func (e *scriptEnv) nodesArg(c js.Call) *dom.Node {
 }
 
 func setText(n *dom.Node, s string) {
-	switch n.Type {
-	case dom.TextNode, dom.CommentNode:
+	if n.IsCharacterData() {
 		n.SetData(s)
 		return
 	}
@@ -374,6 +372,8 @@ func nodeName(n *dom.Node) string {
 		return "#text"
 	case dom.CommentNode:
 		return "#comment"
+	case dom.ProcessingInstructionNode:
+		return n.Tag
 	case dom.DocumentNode:
 		return "#document"
 	case dom.FragmentNode:
@@ -392,6 +392,8 @@ func nodeType(n *dom.Node) int {
 		return 3
 	case dom.CommentNode:
 		return 8
+	case dom.ProcessingInstructionNode:
+		return 7
 	case dom.DocumentNode:
 		return 9
 	case dom.DoctypeNode:
@@ -614,12 +616,12 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.acc(node, "nodeType", func(n *dom.Node) any { return nodeType(n) }, nil)
 	e.acc(node, "nodeName", func(n *dom.Node) any { return nodeName(n) }, nil)
 	e.acc(node, "nodeValue", func(n *dom.Node) any {
-		if n.Type == dom.TextNode || n.Type == dom.CommentNode {
+		if n.IsCharacterData() {
 			return n.Data
 		}
 		return nil
 	}, func(n *dom.Node, v js.Value) {
-		if n.Type == dom.TextNode || n.Type == dom.CommentNode {
+		if n.IsCharacterData() {
 			n.SetData(v.String())
 		}
 	})
@@ -676,8 +678,8 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	})
 	e.method(node, "replaceChild", func(n *dom.Node, c js.Call) any {
 		nw, old := e.argNode(c, 0), e.argNode(c, 1)
-		if old.Parent != n {
-			panic(e.domErr("NotFoundError", "the node to replace isn't a child"))
+		if name, msg := preInsert(n, nw, old, true); name != "" {
+			panic(e.domErr(name, "Failed to execute 'replaceChild' on 'Node': "+msg))
 		}
 		next := old.Next
 		if next == nw {
@@ -741,8 +743,48 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	})
 	// CharacterData.
 	e.acc(chars, "data", func(n *dom.Node) any { return n.Data }, func(n *dom.Node, v js.Value) { n.SetData(v.String()) })
-	e.acc(chars, "length", func(n *dom.Node) any { return len([]rune(n.Data)) }, nil)
-	e.acc(chars, "wholeText", func(n *dom.Node) any { return n.Data }, nil)
+	e.acc(chars, "length", func(n *dom.Node) any { return charsLen(n) }, nil)
+	indexErr := func(what string) any {
+		panic(e.domErr("IndexSizeError", "Failed to execute '"+what+"' on 'CharacterData': The offset is greater than the node's length."))
+	}
+	e.method(chars, "substringData", func(n *dom.Node, c js.Call) any {
+		s, ok := substringChars(n, uint32(c.Arg(0).ToInteger()), uint32(c.Arg(1).ToInteger()))
+		if !ok {
+			return indexErr("substringData")
+		}
+		return s
+	})
+	e.method(chars, "insertData", func(n *dom.Node, c js.Call) any {
+		if !replaceChars(n, uint32(c.Arg(0).ToInteger()), 0, c.Arg(1).String()) {
+			return indexErr("insertData")
+		}
+		return js.Undefined
+	})
+	e.method(chars, "deleteData", func(n *dom.Node, c js.Call) any {
+		if !replaceChars(n, uint32(c.Arg(0).ToInteger()), uint32(c.Arg(1).ToInteger()), "") {
+			return indexErr("deleteData")
+		}
+		return js.Undefined
+	})
+	e.method(chars, "replaceData", func(n *dom.Node, c js.Call) any {
+		if !replaceChars(n, uint32(c.Arg(0).ToInteger()), uint32(c.Arg(1).ToInteger()), c.Arg(2).String()) {
+			return indexErr("replaceData")
+		}
+		return js.Undefined
+	})
+	if text := e.protos["Text"]; text != nil {
+		e.acc(text, "wholeText", func(n *dom.Node) any { return wholeText(n) }, nil)
+		e.method(text, "splitText", func(n *dom.Node, c js.Call) any {
+			x := splitText(n, uint32(c.Arg(0).ToInteger()))
+			if x == nil {
+				return indexErr("splitText")
+			}
+			return x
+		})
+	}
+	if pi := e.protos["ProcessingInstruction"]; pi != nil {
+		e.acc(pi, "target", func(n *dom.Node) any { return n.Tag }, nil)
+	}
 	e.method(chars, "appendData", func(n *dom.Node, c js.Call) any {
 		n.SetData(n.Data + c.Arg(0).String())
 		return js.Undefined
@@ -1239,7 +1281,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// (Each the same object, every time it's asked for.)
 	e.acc(el, "classList", func(n *dom.Node) any {
 		return e.same(n, "classList", func() *js.Object {
-			o := vm.NewObjectWithProto(e.protos["DOMTokenList"])
+			o := vm.NewDynamicObject(&tokenIndex{e, n, "class"}, e.protos["DOMTokenList"])
 			e.bindNode(o, n)
 			return o
 		})
@@ -1247,7 +1289,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	for _, a := range []struct{ prop, attr string }{{"part", "part"}, {"relList", "rel"}} {
 		e.acc(el, a.prop, func(n *dom.Node) any {
 			return e.same(n, a.prop, func() *js.Object {
-				o := vm.NewObjectWithProto(e.protos["DOMTokenList:"+a.attr])
+				o := vm.NewDynamicObject(&tokenIndex{e, n, a.attr}, e.protos["DOMTokenList:"+a.attr])
 				e.bindNode(o, n)
 				return o
 			})
@@ -1287,7 +1329,14 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 // --------------------------------------------------------- classList --
 
 func (e *scriptEnv) setupTokenList() {
-	e.tokenList(e.ctor("DOMTokenList", nil), "class")
+	tl := e.ctor("DOMTokenList", nil)
+	e.tokenList(tl, "class")
+	// iterable<DOMString>: as an array of its tokens.
+	arr := e.vm.Global().Get("Array").Object().Get("prototype").Object()
+	for _, k := range []string{"forEach", "entries", "keys", "values"} {
+		tl.Define(k, arr.Get(k), js.Default)
+	}
+	tl.DefineKey(e.vm.WellKnownSymbol("iterator").Key(), arr.Get("values"), js.Writable|js.Configurable)
 	// part and relList: DOMTokenLists over other attributes.
 	for _, a := range []string{"part", "rel", "sandbox"} {
 		e.protos["DOMTokenList:"+a] = e.vm.NewObjectWithProto(e.protos["DOMTokenList"])
@@ -1298,7 +1347,7 @@ func (e *scriptEnv) setupTokenList() {
 // tokenList is a DOMTokenList's members, over attribute attr.
 func (e *scriptEnv) tokenList(p *js.Object, attr string) {
 	vm := e.vm
-	classes := func(n *dom.Node) []string { return strings.Fields(n.Attr(attr)) }
+	classes := func(n *dom.Node) []string { return tokensOf(n.Attr(attr)) }
 	set := func(n *dom.Node, cs []string) { n.SetAttr(attr, strings.Join(cs, " ")) }
 	has := func(cs []string, c string) int {
 		for i, x := range cs {
@@ -1384,6 +1433,38 @@ func (e *scriptEnv) tokenList(p *js.Object, attr string) {
 		return known[strings.ToLower(c.Arg(0).String())]
 	})
 	_ = vm
+}
+
+// tokenIndex is a DOMTokenList's indexed properties: its tokens, live.
+type tokenIndex struct {
+	e    *scriptEnv
+	n    *dom.Node
+	attr string
+}
+
+func (t *tokenIndex) tokens() []string { return tokensOf(t.n.Attr(t.attr)) }
+
+func (t *tokenIndex) Get(k string) (js.Value, bool) {
+	if i, ok := arrayIndex(k); ok {
+		if ts := t.tokens(); i < len(ts) {
+			return t.e.vm.ToValue(ts[i]), true
+		}
+	}
+	return js.Undefined, false
+}
+func (t *tokenIndex) Set(string, js.Value) bool { return false }
+func (t *tokenIndex) Has(k string) bool {
+	i, ok := arrayIndex(k)
+	return ok && i < len(t.tokens())
+}
+func (t *tokenIndex) Delete(k string) bool { return !t.Has(k) }
+func (t *tokenIndex) Keys() []string {
+	ts := t.tokens()
+	out := make([]string, len(ts))
+	for i := range ts {
+		out[i] = strconv.Itoa(i)
+	}
+	return out
 }
 
 // dataset is an element's data-* attributes, by camel-cased name.

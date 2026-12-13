@@ -26,7 +26,16 @@ const (
 	// FragmentNode is a DocumentFragment: inserted, its children go in
 	// its place.
 	FragmentNode
+	// ProcessingInstructionNode is <?target data?>: Tag is its target.
+	// (Scripts make them; the HTML parser makes comments of them.)
+	ProcessingInstructionNode
 )
+
+// IsCharacterData says n is a CharacterData: text, a comment or a
+// processing instruction, whose content is Data.
+func (n *Node) IsCharacterData() bool {
+	return n.Type == TextNode || n.Type == CommentNode || n.Type == ProcessingInstructionNode
+}
 
 // Attr is an attribute. Names are lower case (HTML's) and may carry a
 // namespace prefix for foreign content ("xlink:href").
@@ -543,7 +552,7 @@ func (d *Document) Title() string {
 
 // TextContent is the text under n.
 func (n *Node) TextContent() string {
-	if n.Type == TextNode || n.Type == CommentNode {
+	if n.IsCharacterData() {
 		return n.Data
 	}
 	var sb strings.Builder

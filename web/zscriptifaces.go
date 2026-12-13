@@ -20,12 +20,13 @@ var attrSym = js.NewSlotKey("attr")
 type attrRef struct {
 	n    *dom.Node
 	name string
+	own  *loneAttr // made by createAttribute
 }
 
 // attrObj is the Attr for n's attribute name (one object each, so ===
 // holds while it's there).
 func (e *scriptEnv) attrObj(n *dom.Node, name string) *js.Object {
-	k := attrRef{n, name}
+	k := attrRef{n: n, name: name}
 	if o := e.attrs[k]; o != nil {
 		return o
 	}
@@ -35,6 +36,13 @@ func (e *scriptEnv) attrObj(n *dom.Node, name string) *js.Object {
 	o := e.vm.NewObjectWithProto(e.protos["Attr"])
 	o.SetSlot(attrSym, k)
 	e.attrs[k] = o
+	return o
+}
+
+// loneAttrObj is a new Attr of no element's (createAttribute's).
+func (e *scriptEnv) loneAttrObj(name string) *js.Object {
+	o := e.vm.NewObjectWithProto(e.protos["Attr"])
+	o.SetSlot(attrSym, attrRef{name: name, own: &loneAttr{}})
 	return o
 }
 
@@ -70,8 +78,20 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		at.DefineAccessor(name, vm.ToValue(func(c js.Call) js.Value { return e.value(f(this(c))) }).Object(), s.Object(), js.Enumerable|js.Configurable)
 	}
-	value := func(r attrRef) any { v, _ := attrValue(r.n, r.name); return v }
-	setValue := func(r attrRef, v js.Value) { r.n.SetAttr(r.name, v.String()) }
+	value := func(r attrRef) any {
+		if r = r.resolve(); r.own != nil {
+			return r.own.value
+		}
+		v, _ := attrValue(r.n, r.name)
+		return v
+	}
+	setValue := func(r attrRef, v js.Value) {
+		if r = r.resolve(); r.own != nil {
+			r.own.value = v.String()
+			return
+		}
+		r.n.SetAttr(r.name, v.String())
+	}
 	for _, k := range []string{"name", "localName", "nodeName"} {
 		get(k, func(r attrRef) any { return r.name }, nil)
 	}
@@ -82,6 +102,9 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 	get("namespaceURI", func(attrRef) any { return nil }, nil)
 	get("prefix", func(attrRef) any { return nil }, nil)
 	get("ownerElement", func(r attrRef) any {
+		if r = r.resolve(); r.own != nil {
+			return nil
+		}
 		if _, ok := attrValue(r.n, r.name); ok {
 			return r.n
 		}
@@ -129,18 +152,35 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 	}
 	nm.Set("removeNamedItem", vm.ToValue(remove))
 	nm.Set("removeNamedItemNS", vm.ToValue(remove))
-	set := func(c js.Call) js.Value {
-		n := mapOf(c)
-		r, ok := attrOf(c.Arg(0))
+	var setNode func(n *dom.Node, arg js.Value) js.Value
+	set := func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0)) }
+	setNode = func(n *dom.Node, arg js.Value) js.Value {
+		r, ok := attrOf(arg)
 		if !ok {
 			panic(vm.TypeError("Failed to execute 'setNamedItem' on 'NamedNodeMap': parameter 1 is not of type 'Attr'."))
 		}
-		v, _ := attrValue(r.n, r.name)
+		r = r.resolve()
+		if r.n != nil && r.n != n {
+			panic(e.domErr("InUseAttributeError", "The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned."))
+		}
+		var v string
+		if r.own != nil {
+			v = r.own.value
+		} else {
+			v, _ = attrValue(r.n, r.name)
+		}
 		var old js.Value = js.Null
 		if _, had := attrValue(n, r.name); had {
 			old = e.attrObj(n, r.name).Value()
 		}
 		n.SetAttr(r.name, v)
+		if r.own != nil {
+			r.own.el = n
+			if e.attrs == nil {
+				e.attrs = map[attrRef]*js.Object{}
+			}
+			e.attrs[attrRef{n: n, name: r.name}] = arg.Object()
+		}
 		return old
 	}
 	nm.Set("setNamedItem", vm.ToValue(set))
@@ -160,6 +200,8 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		return o
 	}, nil)
+	e.method(el, "setAttributeNode", func(n *dom.Node, c js.Call) any { return setNode(n, c.Arg(0)) })
+	e.method(el, "setAttributeNodeNS", func(n *dom.Node, c js.Call) any { return setNode(n, c.Arg(0)) })
 	e.method(el, "getAttributeNode", func(n *dom.Node, c js.Call) any {
 		name := n.AttrName(c.Arg(0).String())
 		if _, ok := attrValue(n, name); ok {

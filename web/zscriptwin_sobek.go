@@ -1015,6 +1015,13 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		return vm.ToValue(e.wrap(parse(src, "text/html")))
 	})
 	impl.Set("createDocument", func() any { return e.wrap(parse("", "application/xml")) })
+	impl.Set("createDocumentType", func(c sobek.FunctionCall) sobek.Value {
+		q := c.Argument(0).String()
+		if strings.ContainsAny(q, "\t\n\f\r >\x00") {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided ('"+q+"') contains an invalid character."))
+		}
+		return vm.ToValue(e.wrap(e.d.dom.NewDoctype(q, c.Argument(1).String(), c.Argument(2).String())))
+	})
 	impl.Set("hasFeature", func() bool { return true })
 	e.acc(doc, "implementation", func(*dom.Node) any { return impl }, nil)
 	e.method(doc, "getElementsByName", func(n *dom.Node, c sobek.FunctionCall) any {
@@ -1055,6 +1062,20 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	})
 	e.method(doc, "createTextNode", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewText(c.Argument(0).String()) })
 	e.method(doc, "createComment", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewComment(c.Argument(0).String()) })
+	e.method(doc, "createAttribute", func(_ *dom.Node, c sobek.FunctionCall) any {
+		name := c.Argument(0).String()
+		if !validAttrName(name) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createAttribute' on 'Document': The localName provided ('"+name+"') contains an invalid character."))
+		}
+		return e.loneAttrObj(strings.ToLower(name)) // (documents are HTML ones)
+	})
+	e.method(doc, "createProcessingInstruction", func(n *dom.Node, c sobek.FunctionCall) any {
+		target, data := c.Argument(0).String(), c.Argument(1).String()
+		if !validPI(target, data) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createProcessingInstruction' on 'Document': The target or data provided is invalid."))
+		}
+		return of(n).NewProcessingInstruction(target, data)
+	})
 	e.method(doc, "createDocumentFragment", func(n *dom.Node, _ sobek.FunctionCall) any { return of(n).NewFragment() })
 	e.method(doc, "createEvent", func(_ *dom.Node, c sobek.FunctionCall) any {
 		kind := strings.TrimSuffix(c.Argument(0).String(), "s")

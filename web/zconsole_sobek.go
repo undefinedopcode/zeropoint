@@ -285,6 +285,8 @@ func nodeSummary(n *dom.Node) string {
 		return "#text " + strconv.Quote(s)
 	case dom.CommentNode:
 		return "<!--" + n.Data + "-->"
+	case dom.ProcessingInstructionNode:
+		return "<?" + n.Tag + " " + n.Data + "?>"
 	case dom.FragmentNode:
 		return "#document-fragment"
 	}

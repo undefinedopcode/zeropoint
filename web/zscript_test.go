@@ -1541,3 +1541,35 @@ func TestScriptPortMessageTasks(t *testing.T) {
 		t.Errorf("order %s", got)
 	}
 }
+
+// The DOM's core node operations: processing instructions,
+// CharacterData's edits (in UTF-16 units), splitText, the checks on
+// inserting, created attributes and doctypes, and token lists' sets.
+func TestScriptDOMCore(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><div id=d class="a b a c"></div>`), "https://e.com/")
+	got := eval(t, z, `(function () {
+var r = [], d = document.getElementById("d");
+function t(f) { try { r.push(String(f())) } catch (e) { r.push(e.name) } }
+var pi = document.createProcessingInstruction("x-y", "z");
+t(() => [pi.nodeType, pi.nodeName, pi.target, pi.data, pi instanceof CharacterData].join());
+t(() => document.createProcessingInstruction("x", "?>"));
+var tx = document.createTextNode("h\u{1F600}w");
+t(() => [tx.length, tx.substringData(1, 2), (tx.replaceData(0, 1, "H"), tx.data), (tx.deleteData(1, 2), tx.data)].join());
+t(() => tx.insertData(9, "x"));
+d.appendChild(tx);
+t(() => { var n = tx.splitText(1); return [tx.data, n.data, tx.wholeText].join() });
+t(() => tx.appendChild(document.createTextNode("x")));
+t(() => document.appendChild(document.createElement("p")));
+var a = document.createAttribute("Foo"); a.value = "v";
+t(() => { d.setAttributeNode(a); return [a.name, d.getAttribute("foo"), a.ownerElement === d, d.getAttributeNode("foo") === a].join() });
+t(() => document.createElement("p").setAttributeNode(a));
+var dt = document.implementation.createDocumentType("html", "p", "s");
+t(() => [dt.nodeType, dt.name, dt.publicId, dt.systemId].join());
+t(() => d.classList.length);
+return r.join(" ");
+})()`)
+	want := "7,x-y,x-y,z,true InvalidCharacterError 4,😀,H😀w,Hw IndexSizeError H,w,Hw HierarchyRequestError HierarchyRequestError foo,v,true,true InUseAttributeError 10,html,p,s 3"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
