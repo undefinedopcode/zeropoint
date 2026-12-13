@@ -908,6 +908,10 @@ func (z *Zero) scrollToID(id string) {
 	if n == nil {
 		return
 	}
+	z.scriptLayout() // (where it is now, if a script just put it there)
+	if z.page == nil {
+		return
+	}
 	if y, ok := z.page.Top(n); ok {
 		z.scrollTo(y)
 	}

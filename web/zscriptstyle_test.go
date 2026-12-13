@@ -76,3 +76,21 @@ log.push("sync");
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Following a #fragment link scrolls to where its target is now: a
+// script that just added the target lays the page out first.
+func TestScriptFragmentAfterInsert(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><div id=c></div><script>
+window.r = [];
+setTimeout(function () {
+  document.getElementById("c").innerHTML = '<div style="height: ' + innerHeight * 2 + 'px"><a href="#f1">go</a></div><div id=f1>hi</div>';
+  document.querySelector("a").click();
+  r.push(location.hash, pageYOffset > 0);
+}, 0);
+</script>`), "https://e.com/")
+	time.Sleep(100 * time.Millisecond)
+	z.Settle(testText, 800, 600, time.Second)
+	if got, want := eval(t, z, `r.join()`), "#f1,true"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
