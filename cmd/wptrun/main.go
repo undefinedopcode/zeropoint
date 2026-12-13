@@ -1,0 +1,601 @@
+// Command wptrun runs web-platform-tests' testharness.js tests on
+// zeropoint's engine (or, built with -tags sobek, on sobek's) and says
+// how many of their subtests pass, by directory.
+//
+// It needs a checkout of the tests (-wpt, with its MANIFEST.json: run
+// "./wpt manifest" there) and their server, which -serve starts on
+// web-platform.localhost (*.localhost is the loopback address, so no
+// hosts file needs changing), on ports clear of the usual 8000:
+//
+//	go run ./cmd/wptrun -serve dom/nodes url
+//
+// Each test runs in a child process (-j of them at once), so one that
+// crashes or hangs the engine costs only itself. Results are written as
+// JSON lines (-o); -baseline compares them with an earlier run's, to
+// show what a change fixed and broke. Tests that need testdriver (real
+// input) or HTTPS are skipped for now.
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web"
+)
+
+var (
+	wptDir   = flag.String("wpt", filepath.Join(os.Getenv("HOME"), "wpt"), "the web-platform-tests checkout")
+	base     = flag.String("base", "http://web-platform.localhost:18000", "where the tests are served")
+	serve    = flag.Bool("serve", false, "start the tests' server (wpt serve) for the run")
+	jobs     = flag.Int("j", 4, "tests run at once")
+	out      = flag.String("o", filepath.Join(os.Getenv("HOME"), ".cache", "zp-wpt", "results.jsonl"), "write each test's results here")
+	baseline = flag.String("baseline", "", "compare with this earlier run's results")
+	depth    = flag.Int("depth", 2, "how many directories deep to sum results by")
+	limit    = flag.Int("n", 0, "run at most this many tests (0: all)")
+	verbose  = flag.Bool("v", false, "print each test's result as it comes")
+	child    = flag.Bool("child", false, "(run tests named on stdin: the runner's children)")
+)
+
+// Short and long are the tests' timeouts (testharness's own), and grace
+// how long past one a test's harness has to report before it's cut off.
+const (
+	short = 10 * time.Second
+	long  = 60 * time.Second
+	grace = 5 * time.Second
+)
+
+// Result is a test's outcome: its harness status (OK, ERROR, TIMEOUT,
+// PRECONDITION_FAILED; or CRASH and HANG for an engine that died or
+// stopped answering, and SKIP), and its subtests'.
+type Result struct {
+	Test     string    `json:"test"`
+	Status   string    `json:"status"`
+	Message  string    `json:"message,omitempty"`
+	Subtests []Subtest `json:"subtests,omitempty"`
+	Log      []string  `json:"log,omitempty"` // the page's last errors
+	Took     float64   `json:"took"`          // seconds
+}
+
+// Subtest is one test() in a test file.
+type Subtest struct {
+	Name    string `json:"name"`
+	Status  string `json:"status"` // PASS, FAIL, TIMEOUT, NOTRUN, PRECONDITION_FAILED
+	Message string `json:"message,omitempty"`
+}
+
+func main() {
+	flag.Parse()
+	debug.SetMemoryLimit(2 << 30)
+	if *child {
+		runChild()
+		return
+	}
+	tests, skipped := load(flag.Args())
+	if *limit > 0 && len(tests) > *limit {
+		tests = tests[:*limit]
+	}
+	if len(tests) == 0 {
+		log.Fatal("no tests: name directories or files under ", *wptDir)
+	}
+	if *serve {
+		stop := startServer()
+		defer stop()
+	}
+	fmt.Fprintf(os.Stderr, "%d tests (%d skipped: testdriver or https)\n", len(tests), skipped)
+	results := runAll(tests)
+	results = append(results, skippedResults...)
+	sort.Slice(results, func(i, j int) bool { return results[i].Test < results[j].Test })
+	if err := write(*out, results); err != nil {
+		log.Fatal(err)
+	}
+	summarize(results)
+	if *baseline != "" {
+		compare(*baseline, results)
+	}
+}
+
+// test is one test URL to load (a file, or one of its variants).
+type test struct {
+	url  string // from the server's root: /dom/nodes/x.html?y
+	long bool
+}
+
+var skippedResults []Result
+
+// load reads the manifest's testharness tests under the given paths.
+func load(prefixes []string) ([]test, int) {
+	f, err := os.Open(filepath.Join(*wptDir, "MANIFEST.json"))
+	if err != nil {
+		log.Fatalf("%v (run ./wpt manifest in %s)", err, *wptDir)
+	}
+	defer f.Close()
+	var m struct {
+		Items struct {
+			Testharness map[string]any `json:"testharness"`
+		} `json:"items"`
+	}
+	if err := json.NewDecoder(f).Decode(&m); err != nil {
+		log.Fatal("MANIFEST.json: ", err)
+	}
+	for i, p := range prefixes {
+		prefixes[i] = strings.Trim(p, "/")
+	}
+	var tests []test
+	skipped := 0
+	var walk func(dir string, node map[string]any)
+	walk = func(dir string, node map[string]any) {
+		for name, v := range node {
+			p := path.Join(dir, name)
+			switch v := v.(type) {
+			case map[string]any:
+				if under(p, prefixes) || within(p, prefixes) {
+					walk(p, v)
+				}
+			case []any: // [hash, [url or null, {extras}]...]
+				if !under(p, prefixes) {
+					continue
+				}
+				for _, item := range v[1:] {
+					it, _ := item.([]any)
+					if len(it) != 2 {
+						continue
+					}
+					u, _ := it[0].(string)
+					if u == "" {
+						u = p
+					}
+					u = "/" + strings.TrimPrefix(u, "/")
+					extras, _ := it[1].(map[string]any)
+					if extras["testdriver"] == true || strings.Contains(u, ".https.") || strings.Contains(u, ".h2.") ||
+						strings.Contains(u, "/https/") || strings.Contains(u, "shadowrealm") {
+						skipped++
+						skippedResults = append(skippedResults, Result{Test: u, Status: "SKIP"})
+						continue
+					}
+					tests = append(tests, test{url: u, long: extras["timeout"] == "long"})
+				}
+			}
+		}
+	}
+	walk("", m.Items.Testharness)
+	sort.Slice(tests, func(i, j int) bool { return tests[i].url < tests[j].url })
+	return tests, skipped
+}
+
+// under says p is one of prefixes or inside one (all, without any).
+func under(p string, prefixes []string) bool {
+	if len(prefixes) == 0 {
+		return true
+	}
+	for _, x := range prefixes {
+		if p == x || strings.HasPrefix(p, x+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// within says p is a directory on the way to one of prefixes.
+func within(p string, prefixes []string) bool {
+	for _, x := range prefixes {
+		if strings.HasPrefix(x, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// startServer runs wpt serve with a config of its own, till stop.
+func startServer() (stop func()) {
+	cfg, err := os.CreateTemp("", "wptrun-config-*.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Fprint(cfg, `{"browser_host": "web-platform.localhost",
+ "alternate_hosts": {"alt": "not-web-platform.localhost"},
+ "server_host": "127.0.0.1", "check_subdomains": false,
+ "ports": {"http": [18000, "auto"], "https": [18443, 18444], "h2": [19000], "dns": [18053]}}`)
+	cfg.Close()
+	cmd := exec.Command(filepath.Join(*wptDir, "wpt"), "serve", "--config", cfg.Name())
+	cmd.Dir = *wptDir
+	logf, _ := os.CreateTemp("", "wptrun-serve-*.log")
+	cmd.Stdout, cmd.Stderr = logf, logf
+	if err := cmd.Start(); err != nil {
+		log.Fatal("wpt serve: ", err)
+	}
+	stop = func() {
+		cmd.Process.Signal(os.Interrupt)
+		done := make(chan struct{})
+		go func() { cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			cmd.Process.Kill()
+		}
+		os.Remove(cfg.Name())
+		logf.Close()
+		os.Remove(logf.Name())
+	}
+	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+		if r, err := http.Get(*base + "/resources/testharness.js"); err == nil {
+			r.Body.Close()
+			if r.StatusCode == 200 {
+				return stop
+			}
+		}
+	}
+	stop()
+	log.Fatalf("wpt serve didn't start (its log was %s)", logf.Name())
+	return nil
+}
+
+// runAll runs the tests in -j children, starting a new child for one
+// that dies or stops answering.
+func runAll(tests []test) []Result {
+	queue := make(chan test)
+	go func() {
+		for _, t := range tests {
+			queue <- t
+		}
+		close(queue)
+	}()
+	var mu sync.Mutex
+	var results []Result
+	done := 0
+	var wg sync.WaitGroup
+	for range max(1, *jobs) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var c *childProc
+			defer func() {
+				if c != nil {
+					c.close()
+				}
+			}()
+			for t := range queue {
+				if c == nil {
+					c = startChild()
+				}
+				r, ok := c.run(t)
+				if !ok {
+					c.close()
+					c = nil
+				}
+				mu.Lock()
+				results = append(results, r)
+				done++
+				if *verbose {
+					fmt.Fprintf(os.Stderr, "[%d/%d] %s %s %s\n", done, len(tests), r.Status, passes(r), r.Test)
+				} else if done%50 == 0 {
+					fmt.Fprintf(os.Stderr, "%d/%d\n", done, len(tests))
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func passes(r Result) string {
+	n := 0
+	for _, s := range r.Subtests {
+		if s.Status == "PASS" {
+			n++
+		}
+	}
+	return fmt.Sprintf("%d/%d", n, len(r.Subtests))
+}
+
+// childProc is a child running tests, one at a time.
+type childProc struct {
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	out  *bufio.Reader
+	runs int
+}
+
+func startChild() *childProc {
+	self, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cmd := exec.Command(self, "-child", "-base", *base)
+	cmd.Stderr = nil // the page's console goes nowhere
+	in, _ := cmd.StdinPipe()
+	outp, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		log.Fatal(err)
+	}
+	return &childProc{cmd: cmd, in: in, out: bufio.NewReaderSize(outp, 1<<20)}
+}
+
+// run has the child run t; ok is false when the child's done for (it
+// died, or didn't answer in time and was killed).
+func (c *childProc) run(t test) (Result, bool) {
+	c.runs++
+	start := time.Now()
+	lim := short
+	if t.long {
+		lim = long
+	}
+	if _, err := fmt.Fprintf(c.in, "%s\t%v\n", t.url, t.long); err != nil {
+		return Result{Test: t.url, Status: "CRASH", Message: "the engine had died"}, false
+	}
+	line := make(chan string, 1)
+	go func() {
+		s, _ := c.out.ReadString('\n')
+		line <- s
+	}()
+	select {
+	case s := <-line:
+		var r Result
+		if s == "" || json.Unmarshal([]byte(s), &r) != nil {
+			c.cmd.Wait()
+			return Result{Test: t.url, Status: "CRASH", Message: "the engine died", Took: time.Since(start).Seconds()}, false
+		}
+		return r, c.runs < 200 // a fresh child now and then, for anything a page leaks
+	case <-time.After(lim + grace + 20*time.Second):
+		c.cmd.Process.Kill()
+		c.cmd.Wait()
+		return Result{Test: t.url, Status: "HANG", Message: "the engine stopped answering", Took: time.Since(start).Seconds()}, false
+	}
+}
+
+func (c *childProc) close() {
+	c.in.Close()
+	done := make(chan struct{})
+	go func() { c.cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		c.cmd.Process.Kill()
+		<-done
+	}
+}
+
+// report stands in for the server's testharnessreport.js: it keeps
+// testharness's results where the runner looks for them, as JSON, and
+// doesn't draw them into the page.
+const report = `(function () {
+  setup({output: false});
+  add_completion_callback(function (tests, status) {
+    var names = ["PASS", "FAIL", "TIMEOUT", "NOTRUN", "PRECONDITION_FAILED"];
+    var harness = ["OK", "ERROR", "TIMEOUT", "PRECONDITION_FAILED"];
+    window.__wptResult = JSON.stringify({
+      status: harness[status.status] || String(status.status), message: status.message || "",
+      subtests: tests.map(function (t) {
+        return {name: t.name, status: names[t.status] || String(t.status), message: t.message || ""};
+      })
+    });
+  });
+})();
+`
+
+// reportFetcher fetches as the engine does, but for testharnessreport.js.
+type reportFetcher struct{ web.Fetcher }
+
+func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response, error) {
+	if r.URL.Path == "/resources/testharnessreport.js" {
+		return &web.Response{URL: r.URL, Status: 200, ContentType: "text/javascript", Charset: "utf-8",
+			Header: http.Header{"Content-Type": {"text/javascript; charset=utf-8"}},
+			Body:   io.NopCloser(strings.NewReader(report))}, nil
+	}
+	return f.Fetcher.Fetch(ctx, r)
+}
+
+// runChild runs the tests named on stdin ("url\tlong" lines), and
+// writes each one's Result as a JSON line.
+func runChild() {
+	ts := text.New(1024, nil)
+	fetch := reportFetcher{&web.NetFetcher{}}
+	in := bufio.NewScanner(os.Stdin)
+	enc := json.NewEncoder(os.Stdout)
+	for in.Scan() {
+		url, isLong, _ := strings.Cut(in.Text(), "\t")
+		enc.Encode(runOne(ts, fetch, url, isLong == "true"))
+	}
+}
+
+func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
+	start := time.Now()
+	var mu sync.Mutex
+	var errs []string
+	z := web.NewZero(web.ZeroOptions{Fetcher: fetch, Scripts: true, Console: func(level, msg string) {
+		if level == "error" {
+			mu.Lock()
+			if len(errs) == 5 {
+				errs = errs[1:]
+			}
+			errs = append(errs, strings.ToValidUTF8(msg[:min(len(msg), 300)], ""))
+			mu.Unlock()
+		}
+	}})
+	defer z.Close()
+	lim := short
+	if isLong {
+		lim = long
+	}
+	deadline := start.Add(lim + grace)
+	z.Load(*base + u)
+	z.WaitLoaded(lim)
+	r := Result{Test: u, Status: "TIMEOUT", Message: "the harness didn't report"}
+	for time.Now().Before(deadline) {
+		t0 := time.Now()
+		z.Settle(ts, 800, 600, 250*time.Millisecond)
+		if v, err := z.EvalScript("window.__wptResult || ''"); err == nil && v != "" {
+			if json.Unmarshal([]byte(v), &r) == nil {
+				r.Test = u
+			}
+			break
+		}
+		if d := time.Since(t0); d < 20*time.Millisecond {
+			time.Sleep(20*time.Millisecond - d)
+		}
+	}
+	if r.Status != "OK" || hasFailure(r) {
+		mu.Lock()
+		r.Log = errs
+		mu.Unlock()
+	}
+	r.Took = time.Since(start).Seconds()
+	return r
+}
+
+func hasFailure(r Result) bool {
+	return slices.ContainsFunc(r.Subtests, func(s Subtest) bool { return s.Status != "PASS" })
+}
+
+func write(name string, results []Result) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(name)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(f)
+	enc := json.NewEncoder(w)
+	for _, r := range results {
+		enc.Encode(r)
+	}
+	if err := w.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func read(name string) (map[string]Result, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	m := map[string]Result{}
+	dec := json.NewDecoder(f)
+	for {
+		var r Result
+		if err := dec.Decode(&r); err == io.EOF {
+			return m, nil
+		} else if err != nil {
+			return nil, err
+		}
+		m[r.Test] = r
+	}
+}
+
+// summarize prints subtests passed and files' harness statuses by
+// directory, and the whole run's.
+func summarize(results []Result) {
+	type sum struct {
+		pass, total int
+		status      map[string]int
+	}
+	sums := map[string]*sum{}
+	all := &sum{status: map[string]int{}}
+	for _, r := range results {
+		parts := strings.Split(strings.TrimPrefix(r.Test, "/"), "/")
+		dir := strings.Join(parts[:min(*depth, len(parts)-1)], "/")
+		s := sums[dir]
+		if s == nil {
+			s = &sum{status: map[string]int{}}
+			sums[dir] = s
+		}
+		for _, x := range []*sum{s, all} {
+			x.status[r.Status]++
+			if r.Status == "SKIP" {
+				continue
+			}
+			for _, st := range r.Subtests {
+				x.total++
+				if st.Status == "PASS" {
+					x.pass++
+				}
+			}
+		}
+	}
+	dirs := make([]string, 0, len(sums))
+	for d := range sums {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	line := func(name string, s *sum) {
+		pct := 0.0
+		if s.total > 0 {
+			pct = 100 * float64(s.pass) / float64(s.total)
+		}
+		var st []string
+		for _, k := range []string{"OK", "ERROR", "TIMEOUT", "PRECONDITION_FAILED", "CRASH", "HANG", "SKIP"} {
+			if n := s.status[k]; n > 0 {
+				st = append(st, fmt.Sprintf("%s %d", strings.ToLower(k), n))
+			}
+		}
+		fmt.Printf("%-44s %6d/%-6d %5.1f%%   %s\n", name, s.pass, s.total, pct, strings.Join(st, ", "))
+	}
+	for _, d := range dirs {
+		line(cmp.Or(d, "."), sums[d])
+	}
+	line("all", all)
+}
+
+// compare prints what passes now that didn't in the baseline, and what
+// doesn't that did.
+func compare(name string, results []Result) {
+	old, err := read(name)
+	if err != nil {
+		log.Print("baseline: ", err)
+		return
+	}
+	var fixed, broke []string
+	for _, r := range results {
+		o, ok := old[r.Test]
+		if !ok {
+			continue
+		}
+		was := map[string]string{}
+		for _, s := range o.Subtests {
+			was[s.Name] = s.Status
+		}
+		for _, s := range r.Subtests {
+			w, ok := was[s.Name]
+			switch {
+			case !ok:
+			case w != "PASS" && s.Status == "PASS":
+				fixed = append(fixed, r.Test+" | "+s.Name)
+			case w == "PASS" && s.Status != "PASS":
+				broke = append(broke, r.Test+" | "+s.Name+": "+s.Status)
+			}
+		}
+		if o.Status == "OK" && r.Status != "OK" && r.Status != "SKIP" {
+			broke = append(broke, r.Test+": "+r.Status)
+		}
+	}
+	fmt.Printf("\nagainst %s: %d subtests pass now that didn't, %d don't that did\n", name, len(fixed), len(broke))
+	for i, b := range broke {
+		if i == 50 {
+			fmt.Printf("  ... and %d more\n", len(broke)-50)
+			break
+		}
+		fmt.Println("  broke:", b)
+	}
+}
