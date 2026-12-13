@@ -94,3 +94,20 @@ setTimeout(function () {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// Each document has its own implementation: a doctype it makes is that
+// document's, and the methods are DOMImplementation.prototype's.
+func TestScriptDocumentImplementation(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	got := eval(t, z, `(function () {
+var d = document.implementation.createHTMLDocument("t");
+var dt = d.implementation.createDocumentType("html", "", "");
+return [dt.ownerDocument === d, d.implementation !== document.implementation,
+  document.implementation === document.implementation,
+  document.implementation instanceof DOMImplementation,
+  Object.getOwnPropertyNames(document.implementation).length].join();
+})()`)
+	if want := "true,true,true,true,0"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

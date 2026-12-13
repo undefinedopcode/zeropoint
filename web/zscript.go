@@ -193,6 +193,7 @@ type scriptEnv struct {
 	onGen                 uint64          // counts on<type> attributes set by scripts
 	selCache              map[string][]*css.Complex
 	sameObjs              map[sameKey]*js.Object   // same's
+	implDocs              map[*js.Object]*dom.Node // each implementation's document
 	queries               map[queryKey][]*dom.Node // answers kept (queried)
 	queryDoc              *dom.Document            // the document they're for…
 	queryAt               uint64                   // …at its Version then

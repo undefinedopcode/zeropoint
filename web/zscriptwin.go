@@ -896,7 +896,18 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}), js.Default)
 	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
 	e.ifaceObject("DOMParser", parser, parserProto)
+	// DOMImplementation: one per document (implementation), its methods
+	// on the interface's prototype; implDoc is the document whose it is.
 	impl := vm.NewObject()
+	implDoc := func(c js.Call) (*scriptEnv, *dom.Document) {
+		x := e.thisEnv(c)
+		if o := c.This.Object(); o != nil {
+			if n := x.implDocs[o]; n != nil {
+				return x, of(n)
+			}
+		}
+		return x, x.d.dom
+	}
 	impl.SetOperation("createHTMLDocument", 0, func(c js.Call) js.Value {
 		// (Argument: a missing one is undefined, not nil)
 		title := c.Arg(0)
@@ -914,10 +925,24 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if strings.ContainsAny(q, "\t\n\f\r >\x00") {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided ('"+q+"') contains an invalid character."))
 		}
-		return vm.ToValue(e.wrap(e.d.dom.NewDoctype(q, c.Arg(1).String(), c.Arg(2).String())))
+		// (in the implementation's document, whichever window's method it is)
+		x, d := implDoc(c)
+		return vm.ToValue(x.wrap(d.NewDoctype(q, c.Arg(1).String(), c.Arg(2).String())))
 	})
-	impl.Set("hasFeature", vm.ToValue(func() bool { return true }))
-	e.acc(doc, "implementation", func(*dom.Node) any { return impl }, nil)
+	impl.SetOperation("hasFeature", 0, func(js.Call) js.Value { return vm.ToValue(true) })
+	e.ifaceObject("DOMImplementation", ctorFunc(vm, func(c js.Call) *js.Object {
+		panic(vm.TypeError("Illegal constructor"))
+	}).Object(), impl)
+	e.acc(doc, "implementation", func(n *dom.Node) any {
+		return e.same(n, "implementation", func() *js.Object {
+			o := vm.NewObjectWithProto(impl)
+			if e.implDocs == nil {
+				e.implDocs = map[*js.Object]*dom.Node{}
+			}
+			e.implDocs[o] = n
+			return o
+		})
+	}, nil)
 	e.method(doc, "getElementsByName", func(n *dom.Node, c js.Call) any {
 		nm := c.Arg(0).String()
 		return descendants(of(n).Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
