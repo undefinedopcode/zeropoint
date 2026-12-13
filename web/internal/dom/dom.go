@@ -167,6 +167,9 @@ type Document struct {
 	// the document's type, "" for text/html.
 	IsXML       bool
 	ContentType string
+	// Charset is the document's encoding's name, as htmlindex has it
+	// (shift_jis); "" is UTF-8.
+	Charset string
 	// Plain is set for an XML document DOMParser made: a Document, not
 	// an XMLDocument.
 	Plain bool

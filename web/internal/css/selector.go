@@ -131,9 +131,48 @@ func ParseNested(ts []Token, parent []*Complex) ([]*Complex, error) {
 	return parseList(ts, true, parent)
 }
 
-// ParseSelectorString parses a selector list from text.
+// ParseSelectorString parses a selector list from text, as scripts
+// give one (querySelector, matches): with no namespaces declared, a
+// prefix other than * or none (svg|rect, [xlink|href]) is an error, or
+// in a function's arguments (:is()'s forgiving list) matches nothing.
 func ParseSelectorString(s string) ([]*Complex, error) {
-	return ParseSelectors(TrimWS(Tokenize(s)))
+	ts := TrimWS(Tokenize(s))
+	if fixed, ok := undeclaredPrefixes(ts); !ok {
+		return nil, errSel
+	} else {
+		ts = fixed
+	}
+	return ParseSelectors(ts)
+}
+
+// undeclaredPrefixes finds namespace prefixes in ts: false if one is
+// outside any function; inside, its compound's name becomes one that
+// matches nothing.
+func undeclaredPrefixes(ts []Token) ([]Token, bool) {
+	var out []Token
+	depth := 0
+	for i := 0; i < len(ts); i++ {
+		t := ts[i]
+		switch t.Kind {
+		case Function, LParen:
+			depth++
+		case RParen:
+			depth--
+		}
+		prefixed := t.Kind == Ident && i+1 < len(ts) && ts[i+1].Is('|') && !(i+2 < len(ts) && ts[i+2].Is('=')) &&
+			(i == 0 || !ts[i-1].Is('|'))
+		if !prefixed {
+			out = append(out, t)
+			continue
+		}
+		if depth == 0 {
+			return nil, false
+		}
+		// ns|name: the name of no element
+		out = append(out, Token{Kind: Ident, Value: "-zp-undeclared-namespace"})
+		i += 2 // (the | and the name after it)
+	}
+	return out, true
 }
 
 func parseList(ts []Token, relative bool, parent []*Complex) ([]*Complex, error) {

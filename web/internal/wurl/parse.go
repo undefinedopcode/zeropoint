@@ -101,6 +101,11 @@ func (u *URL) shortenPath() {
 // parse is the basic URL parser: with u and override, it changes u
 // (a setter's), else it makes a new URL.
 func parse(s string, base *URL, u *URL, override int) (*URL, error) {
+	return parseEnc(s, base, u, override, nil)
+}
+
+// parseEnc is parse with an encoding for the query (nil: UTF-8).
+func parseEnc(s string, base *URL, u *URL, override int, enc *Encoding) (*URL, error) {
 	if u == nil {
 		u = &URL{Port: -1}
 		s = strings.TrimFunc(s, func(r rune) bool { return r <= ' ' })
@@ -510,7 +515,11 @@ func parse(s string, base *URL, u *URL, override int) (*URL, error) {
 				if special(u.Scheme) {
 					set = specialQuerySet
 				}
-				u.Query += percentEncodeString(string(buf), set)
+				if enc != nil && special(u.Scheme) && u.Scheme != "ws" && u.Scheme != "wss" {
+					u.Query += enc.percentEncode(string(buf), set, false)
+				} else {
+					u.Query += percentEncodeString(string(buf), set)
+				}
 				buf = buf[:0]
 				if c == '#' {
 					u.Fragment, u.HasFrag = "", true

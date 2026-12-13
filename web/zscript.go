@@ -803,7 +803,7 @@ func (e *scriptEnv) startScripts() {
 		}
 		e.post(func() {
 			e.parsing = true
-			for _, s := range list {
+			for i, s := range list {
 				if e.ran[s.n] {
 					continue
 				}
@@ -836,9 +836,23 @@ func (e *scriptEnv) startScripts() {
 				if s.url != "" {
 					e.fireOn(s.n, "load", false)
 				}
+				// What the parser makes from here to the next blocking
+				// script is new to observers then (records as it inserts
+				// each node); what's after that comes with that script's.
+				var next *dom.Node
+				for _, t := range list[i+1:] {
+					if !t.later && !t.module && !e.ran[t.n] {
+						next = t.n
+						break
+					}
+				}
+				parsedTo := e.mutRegs == 0 // (no observers: nothing to tell)
 				restore(func(n *dom.Node) {
 					if e.ce != nil && len(e.ce.defs) > 0 {
 						e.upgradeAll(n, false) // (as the parser makes them)
+					}
+					if !parsedTo {
+						parsedTo = e.parsedRecords(n, next)
 					}
 				})
 			}
@@ -853,6 +867,22 @@ func (e *scriptEnv) startScripts() {
 			e.post(e.loadWhenFramesLoaded)
 		})
 	}()
+}
+
+// parsedRecords queues the mutation records a parser makes inserting n
+// and what's in it, in tree order, as far as limit (a script it stops
+// at); true if it got there.
+func (e *scriptEnv) parsedRecords(n, limit *dom.Node) bool {
+	done := false
+	n.Walk(func(x *dom.Node) bool {
+		if done {
+			return false
+		}
+		e.mutation(dom.Mutation{Kind: dom.MutChildren, Target: x.Parent, Node: x, Prev: x.Prev, Added: true})
+		done = x == limit
+		return !done
+	})
+	return done
 }
 
 // fetchScript fetches an external script's text.
@@ -981,7 +1011,24 @@ func (e *scriptEnv) resolve(s string) string {
 	if base == nil {
 		return s
 	}
-	return resolveAgainst(base, s)
+	return resolveIn(base, s, docEncoding(e.d.dom))
+}
+
+// resolveFor is a URL an element n gives (its href...), resolved as
+// resolve does, its query in n's document's encoding.
+func (e *scriptEnv) resolveFor(n *dom.Node, s string) string {
+	base := e.d.base
+	if base == nil {
+		base = e.d.url
+	}
+	if base == nil {
+		return s
+	}
+	d := n.Doc()
+	if d == nil {
+		d = e.d.dom
+	}
+	return resolveIn(base, s, docEncoding(d))
 }
 
 // ------------------------------------------------------------- timers --

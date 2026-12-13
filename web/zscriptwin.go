@@ -697,7 +697,7 @@ func (e *scriptEnv) setupForms() {
 				if !ok {
 					return
 				}
-				if href, ok := setURLPartOf(e.resolve(h), part, v.String()); ok {
+				if href, ok := setURLPartOf(e.resolveFor(n, h), part, v.String()); ok {
 					n.SetAttr("href", href)
 				}
 			}
@@ -707,7 +707,7 @@ func (e *scriptEnv) setupForms() {
 			if !ok {
 				return ""
 			}
-			return urlPartOf(e.resolve(v), part)
+			return urlPartOf(e.resolveFor(n, v), part)
 		}, set)
 	}
 }
@@ -796,9 +796,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			return o.ready
 		}
 	}, nil)
-	e.acc(doc, "characterSet", func(*dom.Node) any { return "UTF-8" }, nil)
-	e.acc(doc, "charset", func(*dom.Node) any { return "UTF-8" }, nil)
-	e.acc(doc, "inputEncoding", func(*dom.Node) any { return "UTF-8" }, nil)
+	for _, k := range []string{"characterSet", "charset", "inputEncoding"} {
+		e.acc(doc, k, func(n *dom.Node) any { return encodingTitle(of(n).Charset) }, nil)
+	}
 	e.acc(doc, "contentType", func(n *dom.Node) any {
 		if t := of(n).ContentType; t != "" {
 			return t

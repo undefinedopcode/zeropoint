@@ -499,7 +499,17 @@ func fetchFile(u *url.URL) (*Response, error) {
 func mediaType(ct string) (string, string) {
 	mt, params, err := mime.ParseMediaType(ct)
 	if err != nil {
-		return strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0])), ""
+		// (as browsers read it: a charset such as iso_8859-2:1987, which
+		// isn't a MIME token, is still the charset)
+		parts := strings.Split(ct, ";")
+		cs := ""
+		for _, p := range parts[1:] {
+			if k, v, ok := strings.Cut(strings.TrimSpace(p), "="); ok && strings.EqualFold(strings.TrimSpace(k), "charset") {
+				cs = strings.ToLower(strings.Trim(strings.TrimSpace(v), `"`))
+				break
+			}
+		}
+		return strings.ToLower(strings.TrimSpace(parts[0])), cs
 	}
 	return mt, strings.ToLower(params["charset"])
 }

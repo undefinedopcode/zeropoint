@@ -143,9 +143,13 @@ func ParseXML(r io.Reader, contentType string) (*Document, error) {
 			}
 			cur.appendRaw(d.NewProcessingInstruction(t.Target, strings.TrimLeft(string(t.Inst), " \t\r\n")))
 		case xml.Directive:
-			if dt := doctype(string(t), d); dt != nil && depth == 0 {
-				cur.appendRaw(dt)
+			// only a doctype, before the root element (<!CDATA[ is no
+			// CDATA section)
+			dt := doctype(string(t), d)
+			if dt == nil || depth != 0 || d.DocumentElement() != nil {
+				return nil, fmt.Errorf("xml: <!%.20s not allowed here", string(t))
 			}
+			cur.appendRaw(dt)
 		}
 	}
 	if depth != 0 || d.DocumentElement() == nil {

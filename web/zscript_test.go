@@ -1573,3 +1573,13 @@ return r.join(" ");
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A page in a legacy encoding says so (characterSet), and its URLs'
+// queries are in it.
+func TestScriptDocumentEncoding(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><meta charset="shift_jis"><a id=a></a>`), "https://e.com/")
+	got := eval(t, z, `var a = document.getElementById("a"); a.href = "/x?q=あ가"; [document.characterSet, document.charset, a.search, new URL("?あ", location).search].join()`)
+	if want := "Shift_JIS,Shift_JIS,?q=%82%A0%26%2344032%3B,?%E3%81%82"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

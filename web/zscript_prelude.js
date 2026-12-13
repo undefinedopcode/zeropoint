@@ -2764,7 +2764,8 @@
   };
   xp.overrideMimeType = function (m) {
     if (this.readyState === 3 || this.readyState === 4) throw new DOMException("The object's state must not be LOADING or DONE.", "InvalidStateError");
-    this[$$mime] = String(m);
+    m = String(m);
+    this[$$mime] = /^[^\s\/;]+\/[^\s\/;]+/.test(m.trim()) ? m : "application/octet-stream"; // (one that doesn't parse)
   };
   xp.getResponseHeader = function (k) {
     if (!this[$$reply]) return null;
@@ -2833,7 +2834,7 @@
         self[$$state](2);
         // LOADING with the body received (all of it, here): a streaming
         // reader (Google's suggestions) parses responseText then.
-        var text = host.utf8(buf), n = buf ? buf.byteLength : 0;
+        var text = xhrText(self, buf), n = buf ? buf.byteLength : 0;
         var plain = self.responseType === "" || self.responseType === "text";
         if (plain) { self[$$slot].response = text; self[$$slot].responseText = text; }
         self[$$state](3);
@@ -2842,7 +2843,7 @@
         if (gen !== self[$$gen]) return;
         switch (self.responseType) {
           case "arraybuffer": self[$$slot].response = buf; break;
-          case "json": try { self[$$slot].response = JSON.parse(text); } catch (e) { self[$$slot].response = null; } break;
+          case "json": try { self[$$slot].response = JSON.parse(host.utf8(buf || new ArrayBuffer(0))); } catch (e) { self[$$slot].response = null; } break;
           case "blob": self[$$slot].response = new Blob([buf || new ArrayBuffer(0)], { type: self.getResponseHeader("content-type") || "" }); break;
         }
         if (self.responseType === "" || self.responseType === "document") {
@@ -2859,6 +2860,20 @@
         self[$$fire]("loadend", true, n);
     }
   };
+  // xhrText is the response's text: in the encoding its BOM, or the
+  // charset of its (or the overridden) type, says; else UTF-8.
+  function xhrText(self, buf) {
+    if (!buf || !buf.byteLength) return "";
+    var b = new Uint8Array(buf), name = "";
+    if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return host.utf8(buf.slice(3));
+    if (b[0] === 0xfe && b[1] === 0xff) name = "utf-16be";
+    else if (b[0] === 0xff && b[1] === 0xfe) name = "utf-16le";
+    if (name) return host.decodeText(name, buf.slice(2), false)[0];
+    var cs = /;\s*charset\s*=\s*"?([^";\s]+)/i, m = cs.exec(self[$$mime] || "") || cs.exec(self.getResponseHeader("content-type") || "");
+    if (m) name = host.encodingName(m[1]);
+    if (!name || name === "utf-8") return host.utf8(buf);
+    return host.decodeText(name, buf, false)[0];
+  }
   slots(XMLHttpRequest, ["readyState", "status", "statusText", "response", "responseText", "responseURL", "responseXML", "upload"], ["responseType", "timeout", "withCredentials"]);
   def(g, "XMLHttpRequest", XMLHttpRequest);
 

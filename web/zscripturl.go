@@ -3,6 +3,7 @@ package web
 import (
 	"net/url"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
@@ -141,14 +142,27 @@ func setURLParts(href, part, v string) []any {
 
 // resolveAgainst is s resolved against base as documents resolve (s as it
 // is, trimmed, if it doesn't parse).
-func resolveAgainst(base *url.URL, s string) string {
+func resolveAgainst(base *url.URL, s string) string { return resolveIn(base, s, nil) }
+
+// resolveIn is resolveAgainst for a document in encoding enc (nil:
+// UTF-8), its URLs' queries encoded in it.
+func resolveIn(base *url.URL, s string, enc *wurl.Encoding) string {
 	var b *wurl.URL
 	if base != nil {
 		b, _ = wurl.Parse(base.String(), nil)
 	}
-	u, err := wurl.Parse(s, b)
+	u, err := wurl.ParseIn(s, b, enc)
 	if err != nil {
 		return s
 	}
 	return u.Href()
+}
+
+// docEncoding is the encoding d's URLs and forms are encoded in (nil:
+// UTF-8).
+func docEncoding(d *dom.Document) *wurl.Encoding {
+	if d == nil || d.Charset == "" || d.Charset == "utf-8" {
+		return nil
+	}
+	return wurl.LookupEncoding(d.Charset)
 }

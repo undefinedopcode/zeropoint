@@ -18,6 +18,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // Forms. A page's form controls are zeropoint's own controls (a
@@ -376,8 +377,17 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 	}
 	u := *target
 	u.Fragment = ""
+	enc := formEncoding(form, fm.doc.dom)
+	for k, n := range names {
+		if n == "_charset_" && values[k] == "" {
+			values[k] = "UTF-8"
+			if enc != nil {
+				values[k] = encodingTitle(enc.Name)
+			}
+		}
+	}
 	if !strings.EqualFold(strings.TrimSpace(formAttr("method")), "post") {
-		u.RawQuery = urlEncode(names, values)
+		u.RawQuery = urlEncode(names, values, enc)
 		return &u, nil, true
 	}
 	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.url}
@@ -386,7 +396,7 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 		var body bytes.Buffer
 		w := multipart.NewWriter(&body)
 		for k, n := range names {
-			w.WriteField(n, values[k])
+			w.WriteField(encodeIn(enc, n), encodeIn(enc, values[k]))
 		}
 		w.Close()
 		p.body, p.ctype = body.Bytes(), w.FormDataContentType()
@@ -395,23 +405,50 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 		for k, n := range names {
 			sb.WriteString(n + "=" + values[k] + "\r\n")
 		}
-		p.body, p.ctype = []byte(sb.String()), "text/plain"
+		p.body, p.ctype = []byte(encodeIn(enc, sb.String())), "text/plain"
 	default:
-		p.body = []byte(urlEncode(names, values))
+		p.body = []byte(urlEncode(names, values, enc))
 	}
 	return &u, p, true
 }
 
-// urlEncode encodes fields in order (url.Values would sort them).
-func urlEncode(names, values []string) string {
+// urlEncode encodes fields in order (url.Values would sort them), as
+// application/x-www-form-urlencoded in enc (nil: UTF-8).
+func urlEncode(names, values []string, enc *wurl.Encoding) string {
+	esc := wurl.FormEncode
+	if enc != nil {
+		esc = enc.FormEncode
+	}
 	var sb strings.Builder
 	for k, n := range names {
 		if k > 0 {
 			sb.WriteByte('&')
 		}
-		sb.WriteString(url.QueryEscape(n) + "=" + url.QueryEscape(values[k]))
+		sb.WriteString(esc(n) + "=" + esc(values[k]))
 	}
 	return sb.String()
+}
+
+// encodeIn is s in enc (nil: UTF-8), what it can't encode as &#N;.
+func encodeIn(enc *wurl.Encoding, s string) string {
+	if enc == nil {
+		return s
+	}
+	return string(enc.Encode(s))
+}
+
+// formEncoding is the encoding form submits in (nil: UTF-8): the first
+// of its accept-charset's that's known, else its document's.
+func formEncoding(form *dom.Node, d *dom.Document) *wurl.Encoding {
+	if form.HasAttr("accept-charset") {
+		for _, l := range strings.Fields(form.Attr("accept-charset")) {
+			if wurl.KnownEncoding(l) {
+				return wurl.LookupEncoding(l)
+			}
+		}
+		return nil
+	}
+	return docEncoding(d)
 }
 
 // ---------------------------------------------------------- controls --

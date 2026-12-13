@@ -886,7 +886,7 @@ func (e *scriptEnv) resolve(s string) string {
 	if base == nil {
 		return s
 	}
-	return resolveAgainst(base, s)
+	return resolveIn(base, s, docEncoding(e.d.dom))
 }
 
 // ------------------------------------------------------------- timers --

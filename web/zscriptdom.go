@@ -1111,7 +1111,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			if !ok {
 				return ""
 			}
-			return e.resolve(v)
+			return e.resolveFor(n, v)
 		}, func(n *dom.Node, v js.Value) { n.SetAttr(attr, v.String()) })
 	}
 	reflect(el, "id", "id")
@@ -1164,7 +1164,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	}
 	e.acc(html, "action", func(n *dom.Node) any {
 		v, _ := attrValue(n, "action")
-		return e.resolve(v)
+		return e.resolveFor(n, v)
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("action", v.String()) })
 	e.acc(html, "method", func(n *dom.Node) any {
 		v, _ := attrValue(n, "method")

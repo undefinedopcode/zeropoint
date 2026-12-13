@@ -245,3 +245,21 @@ func decodeUTF16(b []byte, more, be bool) (string, int, bool) {
 	}
 	return sb.String(), 0, bad
 }
+
+// encodingTitle is the standard's name of the encoding named name (as
+// htmlindex names it: "shift_jis" is Shift_JIS), as
+// document.characterSet gives it; "" is UTF-8.
+func encodingTitle(name string) string {
+	switch {
+	case name == "" || name == "utf-8":
+		return "UTF-8"
+	case name == "shift_jis":
+		return "Shift_JIS"
+	case name == "big5":
+		return "Big5"
+	case name == "ibm866", name == "gbk", name == "iso-2022-jp", strings.HasPrefix(name, "utf-"),
+		strings.HasPrefix(name, "iso-8859-"), strings.HasPrefix(name, "koi8-"), strings.HasPrefix(name, "euc-"):
+		return strings.ToUpper(name)
+	}
+	return name // windows-1252, macintosh, gb18030, x-mac-cyrillic...
+}

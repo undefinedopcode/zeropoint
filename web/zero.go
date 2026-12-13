@@ -14,11 +14,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	_ "golang.org/x/image/bmp"  //
 	_ "golang.org/x/image/webp" //
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding/unicode"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
@@ -27,6 +29,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // Zero is zeropoint's own engine, in pure Go: pages styled by their CSS,
@@ -396,13 +399,26 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 			html.EscapeString(string(data)) + "</pre>")
 	}
 	if doc == nil {
-		rd, err := charset.NewReader(body, "text/html; charset="+cs)
+		data, err := io.ReadAll(body)
 		if err != nil {
-			rd = body
+			return nil, err
+		}
+		enc, name, certain := charset.DetermineEncoding(data, "text/html; charset="+cs)
+		if !certain && name == "windows-1252" && !mentionsCharset(data) && utf8.Valid(data) {
+			// nothing says (no header, BOM or meta): text that's valid
+			// UTF-8 is read as that, as browsers' detection does
+			enc, name = unicode.UTF8, "utf-8"
+		}
+		var rd io.Reader = bytes.NewReader(data)
+		if name != "utf-8" {
+			rd = enc.NewDecoder().Reader(rd)
 		}
 		if doc, err = dom.ParseScripting(rd, z.scripts); err != nil {
 			return nil, err
 		}
+		doc.Charset = name
+	} else if doc.Charset == "" {
+		doc.Charset = xmlCharset(cs)
 	}
 	if doc.ContentType == "" && ctype != "" && ctype != "text/html" {
 		doc.ContentType = ctype // (an image or text, shown in a page)
@@ -417,6 +433,21 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))
 	return d, nil
+}
+
+// mentionsCharset says the start of an HTML document (as far as the
+// prescan for a <meta> looks) has "charset" in it.
+func mentionsCharset(data []byte) bool {
+	return bytes.Contains(bytes.ToLower(data[:min(len(data), 1024)]), []byte("charset"))
+}
+
+// xmlCharset is an XML document's encoding's name: the one its type
+// gave, else UTF-8 (a declaration's isn't known here).
+func xmlCharset(cs string) string {
+	if e := wurl.LookupEncoding(cs); e != nil {
+		return e.Name
+	}
+	return "utf-8"
 }
 
 // xmlType says documents of type ctype are XML ones, read by the XML

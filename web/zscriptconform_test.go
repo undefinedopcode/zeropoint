@@ -258,3 +258,17 @@ return out.join();
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// An observer a script makes early sees the parser insert what follows,
+// each node once, as far as each next script.
+func TestScriptParserMutationRecords(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+var seen = [];
+new MutationObserver(function (rs) { rs.forEach(function (r) { r.addedNodes.forEach(function (n) { if (n.nodeType == 1) seen.push(n.localName + (n.id ? "#" + n.id : "")) }) }) })
+  .observe(document, {childList: true, subtree: true});
+</script><div id=a><p></p></div><script>seen.push("|")</script><span id=b></span><script>seen.push("|")</script>`), "https://e.com/")
+	waitFor(t, z, `document.readyState == "complete"`)
+	if got, want := eval(t, z, `seen.join()`), "div#a,p,script,|,span#b,script,|"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -42,7 +42,7 @@ func TestParseXML(t *testing.T) {
 	if len(kinds) != 3 || kinds[0] != ProcessingInstructionNode || kinds[1] != CommentNode || m.Tag != "Mixed" || m.Namespace != "" || m.FirstChild.Data != "a&b " {
 		t.Errorf("kinds %v, last %q %q", kinds, m.Tag, m.FirstChild.Data)
 	}
-	for _, bad := range []string{``, `<a>`, `<a><b></a>`, `<p:a/>`, `<a x="1" x="2"/>`, `<a/><b/>`, `<a b=c/>`, `x<a/>`} {
+	for _, bad := range []string{``, `<a>`, `<a><b></a>`, `<p:a/>`, `<a x="1" x="2"/>`, `<a/><b/>`, `<a b=c/>`, `x<a/>`, `<x> <!CDATA[ y ]]></x>`, `<x/><!DOCTYPE x>`} {
 		if _, err := ParseXML(strings.NewReader(bad), "application/xml"); err == nil {
 			t.Errorf("%q parsed", bad)
 		}

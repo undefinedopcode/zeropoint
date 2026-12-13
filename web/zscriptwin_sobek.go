@@ -781,8 +781,9 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 			return o.ready
 		}
 	}, nil)
-	e.acc(doc, "characterSet", func(*dom.Node) any { return "UTF-8" }, nil)
-	e.acc(doc, "charset", func(*dom.Node) any { return "UTF-8" }, nil)
+	for _, k := range []string{"characterSet", "charset", "inputEncoding"} {
+		e.acc(doc, k, func(n *dom.Node) any { return encodingTitle(of(n).Charset) }, nil)
+	}
 	e.acc(doc, "contentType", func(*dom.Node) any { return "text/html" }, nil)
 	e.acc(doc, "compatMode", func(n *dom.Node) any {
 		if of(n).Quirks {
