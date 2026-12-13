@@ -458,7 +458,8 @@ func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 		p = vm.NewObjectWithProto(parent)
 	}
 	e.protos[name] = p
-	f := ctorFunc(vm, func(c js.Call) *js.Object {
+	var f *js.Object
+	f = ctorFunc(vm, func(c js.Call) *js.Object {
 		switch name {
 		case "Text":
 			return e.wrap(e.d.dom.NewText(c.Arg(0).String())).Object()
@@ -470,6 +471,10 @@ func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 			return c.This.Object() // its prototype new.target's: subclasses keep theirs
 		}
 		if strings.HasPrefix(name, "HTML") && strings.HasSuffix(name, "Element") {
+			if c.NewTarget == f {
+				// (new HTMLElement(), even with HTMLElement defined)
+				panic(vm.TypeError("Illegal constructor"))
+			}
 			return e.construct(c) // super() from a custom element's
 		}
 		panic(vm.TypeError("Illegal constructor"))

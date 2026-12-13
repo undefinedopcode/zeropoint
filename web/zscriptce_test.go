@@ -113,6 +113,7 @@ customElements.define("x-host", class extends HTMLElement {
 		{`var i = h.attachInternals(); i.states.add("x"); i.states.has("x") && i.shadowRoot === h.shadowRoot`, "true"},
 		{`typeof reportError + typeof document.adoptedStyleSheets`, "functionobject"},
 		{`var s2 = new CSSStyleSheet(); s2.insertRule("p { x: y }"); s2.cssRules[0].selectorText`, "p"},
+		{`customElements.define("html-self", HTMLElement); try { new HTMLElement(); "no throw" } catch (e) { e.name }`, "TypeError"},
 	}
 	for _, c := range cases {
 		if got := eval(t, z, c.src); got != c.want {
