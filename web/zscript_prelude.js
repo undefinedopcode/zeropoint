@@ -3364,6 +3364,15 @@
   })();
 
   // --------------------------------------------- the rest, simply stood --
+  // window.external, as Chrome has it (scripts test for IE's members in
+  // it: "msTrackingProtectionEnabled" in window.external).
+  if (!("external" in g)) {
+    function External() {}
+    External.prototype.AddSearchProvider = function () {};
+    External.prototype.IsSearchProviderInstalled = function () { return 0; };
+    Object.defineProperty(g, "External", { configurable: true, writable: true, value: External });
+    Object.defineProperty(g, "external", { configurable: true, enumerable: true, value: new External() });
+  }
   function Observer(cb) { this[$$cb] = cb; }
   Observer.prototype.observe = function () {};
   Observer.prototype.unobserve = function () {};

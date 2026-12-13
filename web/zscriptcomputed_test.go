@@ -82,3 +82,15 @@ func TestScriptSheetsRestyle(t *testing.T) {
 		t.Errorf("the sheets gone: %s", s)
 	}
 }
+
+// What scripts test for before using: rel tokens a <link> supports,
+// and window.external (an IE member looked for in it).
+func TestScriptFeatureChecks(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><link id=l rel=stylesheet href=x.css><div id=d class=a></div>`), "https://e.com/")
+	got := eval(t, z, `[document.getElementById("l").relList.supports("prefetch"), document.getElementById("l").relList.supports("bogus"),
+		(function () { try { document.getElementById("d").classList.supports("a"); return "no throw" } catch (e) { return e.name } })(),
+		"msTrackingProtectionEnabled" in window.external, typeof window.external.AddSearchProvider].join(" ")`)
+	if got != "true false TypeError false function" {
+		t.Errorf("got %s", got)
+	}
+}

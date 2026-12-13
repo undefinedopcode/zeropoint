@@ -1394,6 +1394,15 @@ func (e *scriptEnv) tokenList(p *sobek.Object, attr string) {
 		return true
 	})
 	e.method(p, "toString", func(n *dom.Node, _ sobek.FunctionCall) any { return n.Attr(attr) })
+	// supports: the tokens a rel or sandbox takes (Chrome's); other lists
+	// have none to ask about.
+	e.method(p, "supports", func(n *dom.Node, c sobek.FunctionCall) any {
+		known := supportedTokens[attr]
+		if known == nil {
+			panic(e.vm.NewTypeError("DOMTokenList has no supported tokens."))
+		}
+		return known[strings.ToLower(c.Argument(0).String())]
+	})
 	_ = vm
 }
 
