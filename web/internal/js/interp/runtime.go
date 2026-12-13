@@ -212,11 +212,16 @@ type Runtime struct {
 // realmState is a realm: its global object and environment, and its
 // intrinsics.
 type realmState struct {
-	cloned    *cloneProtos // deserializing's intrinsics (cloneProtosOf)
-	Global    *object.Object
-	glex      []value.Value // the global lexical cells
-	glexConst []bool
-	glexNames map[atom.Atom]int
+	// hostProtos are the embedder's interfaces' prototypes, by name
+	// (RegisterHostProto), and hostKeys their names: so a fallback
+	// prototype is the same interface's in NewTarget's realm.
+	hostProtos map[string]*object.Object
+	hostKeys   map[*object.Object]string
+	cloned     *cloneProtos // deserializing's intrinsics (cloneProtosOf)
+	Global     *object.Object
+	glex       []value.Value // the global lexical cells
+	glexConst  []bool
+	glexNames  map[atom.Atom]int
 
 	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object

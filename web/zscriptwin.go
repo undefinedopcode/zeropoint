@@ -932,9 +932,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if !validElementName(name) {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The tag name provided ('"+name+"') is not a valid name."))
 		}
-		x := e.createElement(name, is)
-		if x != nil && of(n) != d {
-			x.Adopt(of(n)) // another document's
+		x := e.createElement(of(n), name, is)
+		if x != nil && x.Doc() != of(n) {
+			x.Adopt(of(n)) // (another engine's window's document)
 		}
 		return x
 	})

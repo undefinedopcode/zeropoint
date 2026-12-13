@@ -487,6 +487,7 @@ func (e *scriptEnv) ifaceObject(name string, f, p *js.Object) {
 	f.Define("prototype", p.Value(), 0)
 	p.Define("constructor", f.Value(), js.Writable|js.Configurable)
 	vm.Global().Define(name, f.Value(), js.Writable|js.Configurable)
+	vm.RegisterInterface(name, p)
 }
 
 // constant defines an interface's constant, on its prototype and its

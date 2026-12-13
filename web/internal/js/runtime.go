@@ -625,6 +625,7 @@ func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object)
 	if r.foreign() {
 		return inRealm(r, func() *Object { return r.NewConstructor(name, length, f, proto) })
 	}
+	var self *object.Object
 	ctor := func(_ *interp.Runtime, args []value.Value, nt *object.Object) (ret value.Value, th *interp.Throw) {
 		defer func() {
 			if x := recover(); x != nil {
@@ -632,6 +633,12 @@ func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object)
 			}
 		}()
 		def := (*object.Object)(proto)
+		if def == nil && self != nil {
+			// (its prototype property, set after: an interface's)
+			if p, ok := self.GetOwnProperty(r.rt.Atoms.InternString("prototype")); ok && p.Flags&object.Writable == 0 {
+				def = object.Of(p.Value)
+			}
+		}
 		if def == nil {
 			def = r.rt.ObjectProto
 		}
@@ -645,7 +652,23 @@ func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object)
 		}
 		return v.raw(), nil
 	}
-	return (*Object)(&r.rt.NewNativeCtor(name, length, r.native(f), ctor, (*object.Object)(proto)).Object)
+	if proto != nil && name != "" {
+		r.rt.RegisterHostProto(name, (*object.Object)(proto))
+	}
+	self = &r.rt.NewNativeCtor(name, length, r.native(f), ctor, (*object.Object)(proto)).Object
+	return (*Object)(self)
+}
+
+// RegisterInterface records proto as the prototype of the interface
+// name in r's realm: a constructor's fallback prototype, when
+// new.target's prototype property isn't an object, is the same
+// interface's in new.target's realm (as Web IDL has it).
+func (r *Runtime) RegisterInterface(name string, proto *Object) {
+	if r.foreign() {
+		inRealm(r, func() struct{} { r.RegisterInterface(name, proto); return struct{}{} })
+		return
+	}
+	r.rt.RegisterHostProto(name, proto.raw())
 }
 
 // Call calls fn (a function) with this and args, and runs the jobs it

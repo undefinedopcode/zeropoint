@@ -374,9 +374,20 @@ func (e *scriptEnv) construct(c js.Call) *js.Object {
 
 // createElement makes an element as document.createElement does: a
 // defined custom one constructed.
-func (e *scriptEnv) createElement(tag string, is string) *dom.Node {
+// It's made in d (nil: e's): another window's document's are that
+// window's to make (its registry); a document no window shows has no
+// custom elements.
+func (e *scriptEnv) createElement(d *dom.Document, tag string, is string) *dom.Node {
+	if d == nil {
+		d = e.d.dom
+	}
+	if d != e.d.dom {
+		if o := e.docOwner(d); o != nil && o != e && o.agent == e.agent {
+			return o.createElement(d, tag, is)
+		}
+	}
 	tag = strings.ToLower(tag)
-	if e.ce != nil {
+	if e.ce != nil && d == e.d.dom {
 		name := tag
 		if is != "" {
 			name = is
@@ -395,7 +406,7 @@ func (e *scriptEnv) createElement(tag string, is string) *dom.Node {
 			}
 		}
 	}
-	n := e.d.dom.NewElement(tag)
+	n := d.NewElement(tag)
 	if is != "" {
 		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: is})
 	}

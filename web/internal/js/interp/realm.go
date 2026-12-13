@@ -242,7 +242,26 @@ func (rt *Runtime) intrinsicIn(def *object.Object, id uint16) *object.Object {
 			return ost.errorProtos[name]
 		}
 	}
+	if k, ok := rt.hostKeys[def]; ok {
+		if p := ost.hostProtos[k]; p != nil {
+			return p
+		}
+	}
 	return def
+}
+
+// RegisterHostProto records p as the current realm's prototype of the
+// embedder's interface name: a constructor's fallback prototype in
+// another realm is that realm's (GetPrototypeFromConstructor, as Web
+// IDL has it for interfaces).
+func (rt *Runtime) RegisterHostProto(name string, p *object.Object) {
+	if rt.hostProtos == nil {
+		rt.hostProtos, rt.hostKeys = map[string]*object.Object{}, map[*object.Object]string{}
+	}
+	if old := rt.hostProtos[name]; old != nil {
+		delete(rt.hostKeys, old)
+	}
+	rt.hostProtos[name], rt.hostKeys[p] = p, name
 }
 
 // callIn and constructIn are callFn and construct for a function of
