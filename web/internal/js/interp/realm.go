@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"unsafe"
+	"weak"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
@@ -22,13 +23,35 @@ func (rt *Runtime) initRealmState() {
 	rt.errorProtos = map[string]*object.Object{}
 }
 
+// realmSlot is a realm in the table: held while its window lives
+// (strong), and after it's retired only while something of it does
+// (its functions and modules hold its state).
+type realmSlot struct {
+	strong *realmState
+	weak   weak.Pointer[realmState]
+}
+
+// realmAt is realm id's state (nil: retired, and gone).
+func (rt *Runtime) realmAt(id uint16) *realmState {
+	if int(id) >= len(rt.realms) {
+		return nil
+	}
+	if s := &rt.realms[id]; s.strong != nil {
+		return s.strong
+	}
+	return rt.realms[id].weak.Value()
+}
+
 // switchRealm makes realm id current, returning the realm that was.
 func (rt *Runtime) switchRealm(id uint16) uint16 {
 	prev := rt.realmID
 	if id != prev {
-		*rt.realms[prev] = rt.realmState
-		rt.realmState = *rt.realms[id]
-		rt.realmID = id
+		next := rt.realmAt(id)
+		if next == nil {
+			panic("js: entering a realm that's gone")
+		}
+		*rt.cur = rt.realmState
+		rt.realmState, rt.cur, rt.realmID = *next, next, id
 	}
 	return prev
 }
@@ -36,20 +59,64 @@ func (rt *Runtime) switchRealm(id uint16) uint16 {
 // NewRealm makes a realm with its own global object and built-ins, and
 // returns its id. The current realm stays current.
 func (rt *Runtime) NewRealm() int {
-	id := len(rt.realms)
-	if id >= anyRealm {
-		panic("js: too many realms")
+	st := new(realmState)
+	id := rt.freeRealm()
+	if id < 0 {
+		id = len(rt.realms)
+		if id >= anyRealm {
+			panic("js: too many realms")
+		}
+		rt.realms = append(rt.realms, realmSlot{})
 	}
-	rt.realms = append(rt.realms, new(realmState))
+	rt.realms[id] = realmSlot{strong: st, weak: weak.Make(st)}
 	prev := rt.realmID
-	*rt.realms[prev] = rt.realmState
-	rt.realmState = realmState{}
-	rt.realmID = uint16(id)
+	*rt.cur = rt.realmState
+	rt.realmState, rt.cur, rt.realmID = realmState{}, st, uint16(id)
 	rt.initRealmState()
 	rt.setup()
 	rt.switchRealm(prev)
 	return id
 }
+
+// RetireRealm lets realm id go once nothing of it is left: its window's
+// gone. Its functions still work while anything has them. It refuses
+// (false) the first realm, the current one, and while code runs.
+func (rt *Runtime) RetireRealm(id int) bool {
+	if id <= 0 || id >= len(rt.realms) || id == int(rt.realmID) || rt.Running() {
+		return false
+	}
+	rt.realms[id].strong = nil
+	// No code runs: what the stack and frames held is stale, and would
+	// keep the realm's objects.
+	clear(rt.stack)
+	clear(rt.frames[:cap(rt.frames)])
+	rt.tailBuf = nil
+	return true
+}
+
+// freeRealm is a retired realm's id that nothing of it is left to use
+// (so it can be reused), or -1.
+func (rt *Runtime) freeRealm() int {
+	for id := 1; id < len(rt.realms); id++ {
+		if s := &rt.realms[id]; s.strong == nil && s.weak.Value() == nil {
+			return id
+		}
+	}
+	return -1
+}
+
+// RealmRef is something that keeps realm id's state, so its id isn't
+// reused, while it's held (an embedder's per-realm view holds it).
+func (rt *Runtime) RealmRef(id int) any {
+	if id < 0 || id >= len(rt.realms) {
+		return nil
+	}
+	return rt.realmAt(uint16(id))
+}
+
+// RealmCount is the size of the realm table (retired realms too, until
+// their ids are reused).
+func (rt *Runtime) RealmCount() int { return len(rt.realms) }
 
 // SwitchRealm makes realm id current and returns the realm that was
 // (for an embedder's realm-bound API: it switches back after).
@@ -70,7 +137,7 @@ func (rt *Runtime) tagRealm(f *compiler.Func) {
 	if rt.realmID == 0 {
 		return // (the zero value)
 	}
-	f.Realm = rt.realmID
+	f.Realm, f.RealmRef = rt.realmID, rt.cur
 	for _, g := range f.Inner {
 		rt.tagRealm(g)
 	}
@@ -144,7 +211,11 @@ func (rt *Runtime) intrinsicIn(def *object.Object, id uint16) *object.Object {
 	if id == rt.realmID || def == nil {
 		return def
 	}
-	cur, other := reflect.ValueOf(&rt.realmState).Elem(), reflect.ValueOf(rt.realms[id]).Elem()
+	ost := rt.realmAt(id)
+	if ost == nil {
+		return def
+	}
+	cur, other := reflect.ValueOf(&rt.realmState).Elem(), reflect.ValueOf(ost).Elem()
 	objType := reflect.TypeFor[*object.Object]()
 	for i := range cur.NumField() {
 		f := cur.Field(i)
@@ -162,13 +233,13 @@ func (rt *Runtime) intrinsicIn(def *object.Object, id uint16) *object.Object {
 		}
 	}
 	for i, p := range rt.ctorProtos {
-		if p == def && i < len(rt.realms[id].ctorProtos) {
-			return rt.realms[id].ctorProtos[i]
+		if p == def && i < len(ost.ctorProtos) {
+			return ost.ctorProtos[i]
 		}
 	}
 	for name, p := range rt.errorProtos {
 		if p == def {
-			return rt.realms[id].errorProtos[name]
+			return ost.errorProtos[name]
 		}
 	}
 	return def
@@ -208,7 +279,8 @@ func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
 		if x.IsProxy() {
 			return 0, false
 		}
-		for id, st := range rt.realms {
+		for id := range rt.realms {
+			st := rt.realmAt(uint16(id))
 			if id == int(rt.realmID) {
 				st = &rt.realmState // (the current realm's own is stale)
 			}

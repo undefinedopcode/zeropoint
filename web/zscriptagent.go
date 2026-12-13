@@ -4,6 +4,7 @@ package web
 
 import (
 	"net/url"
+	"slices"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -18,10 +19,58 @@ type agent struct {
 	// depth is how many guarded calls are running, of any of its
 	// windows: one window's guard can run inside another's script.
 	depth int
-	// wrappers are its windows' objects for nodes: one per node,
-	// made in the realm of the window whose document the node was in
-	// (wrap), whichever window asks for it.
-	wrappers map[*dom.Node]*js.Object
+	// retiring are closed windows' realms, let go once no script runs.
+	retiring []*js.Runtime
+}
+
+// nodeObject is a node's object (dom.Node.Script): one per node in an
+// engine, made in the realm of the window whose document the node was
+// in (wrap), whichever window asks for it; it lives as long as the node.
+type nodeObject struct {
+	agent *agent
+	obj   *js.Object
+}
+
+// wrapperOf is n's object in e's engine, if it has one.
+func (e *scriptEnv) wrapperOf(n *dom.Node) (*js.Object, bool) {
+	if w, ok := n.Script.(*nodeObject); ok && w.agent == e.agent {
+		return w.obj, true
+	}
+	o, ok := e.wrappers[n] // (a node another engine has: a popup's)
+	return o, ok
+}
+
+// setWrapper makes o n's object in e's engine.
+func (e *scriptEnv) setWrapper(n *dom.Node, o *js.Object) {
+	switch w, ok := n.Script.(*nodeObject); {
+	case n.Script == nil:
+		n.Script = &nodeObject{agent: e.agent, obj: o}
+	case ok && w.agent == e.agent:
+		w.obj = o
+	default:
+		e.wrappers[n] = o
+	}
+}
+
+// retire lets e's realm go, when its engine's idle (else when it next
+// is: guardErr calls retireDue).
+func (e *scriptEnv) retire() {
+	e.agent.retiring = append(e.agent.retiring, e.vm)
+	e.agent.retireDue()
+}
+
+// retireDue retires the closed windows' realms, if no script runs.
+func (a *agent) retireDue() {
+	if a.depth > 0 || len(a.retiring) == 0 {
+		return
+	}
+	keep := a.retiring[:0]
+	for _, r := range a.retiring {
+		if !r.Retire() {
+			keep = append(keep, r)
+		}
+	}
+	a.retiring = keep
 }
 
 // joinAgent gives e its runtime, for d: a new realm of the engine of a
@@ -35,17 +84,24 @@ func (e *scriptEnv) joinAgent(d *zeroDoc) {
 		}
 	}
 	if e.vm == nil {
-		e.vm, e.agent = js.New(), &agent{envs: map[int]*scriptEnv{}, wrappers: e.wrappers}
+		e.vm, e.agent = js.New(), &agent{envs: map[int]*scriptEnv{}}
 	}
-	e.wrappers = e.agent.wrappers
 	e.agent.envs[e.vm.Realm()] = e
 }
 
 // leaveAgent takes e out of its agent's windows (its realm stays, as
 // long as anything has its objects).
 func (e *scriptEnv) leaveAgent() {
-	if e.agent != nil && e.vm != nil && e.agent.envs[e.vm.Realm()] == e {
-		delete(e.agent.envs, e.vm.Realm())
+	if e.agent == nil || e.vm == nil || e.agent.envs[e.vm.Realm()] != e {
+		return
+	}
+	delete(e.agent.envs, e.vm.Realm())
+	for _, x := range e.agent.envs {
+		x.guests = slices.DeleteFunc(x.guests, func(g *scriptEnv) bool { return g == e })
+	}
+	e.wrappers = nil
+	if e.vm.Realm() != 0 {
+		e.retire()
 	}
 }
 

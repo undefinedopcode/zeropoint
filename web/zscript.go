@@ -495,6 +495,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	e.depth--
 	e.agent.depth--
 	t.Stop()
+	defer e.agent.retireDue()
 	mu.Lock()
 	done = true
 	stopped := fired

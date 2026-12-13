@@ -2,7 +2,9 @@ package js
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
+	"weak"
 )
 
 // Realms of one engine: each its own globals and built-ins; objects are
@@ -97,5 +99,58 @@ func TestRealmHooks(t *testing.T) {
 	}
 	if got := fmt.Sprint(heard); got != "[a b a]" {
 		t.Errorf("heard %s, want [a b a]", got)
+	}
+}
+
+// A retired realm is collected once nothing of it is left, and its id
+// is then reused; while one of its functions is held, it isn't.
+func TestRealmRetire(t *testing.T) {
+	a := New()
+	gc := func() {
+		for i := 0; i < 3; i++ {
+			runtime.GC()
+		}
+	}
+	var global weak.Pointer[Object]
+	var id int
+	func() {
+		b := a.NewRealm()
+		id = b.Realm()
+		if _, err := b.RunScript("b.js", "var big = []; for (var i = 0; i < 1000; i++) big.push({i})"); err != nil {
+			t.Fatal(err)
+		}
+		global = weak.Make(b.Global())
+		if !b.Retire() {
+			t.Fatal("Retire refused")
+		}
+	}()
+	gc()
+	if global.Value() != nil {
+		t.Fatal("a retired realm's global outlived it")
+	}
+	c := a.NewRealm()
+	if c.Realm() != id {
+		t.Fatalf("new realm %d, want the retired %d reused", c.Realm(), id)
+	}
+
+	// c's function, held after it's retired, still runs in c, and c's id
+	// isn't given to another realm.
+	f, err := c.RunScript("c.js", "(function () { return new Error('x') instanceof Error })")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Retire() {
+		t.Fatal("Retire refused")
+	}
+	c = nil
+	gc()
+	if d := a.NewRealm(); d.Realm() == id {
+		t.Fatal("a held realm's id was reused")
+	}
+	if v, err := a.Call(f, Undefined); err != nil || v.Export() != true {
+		t.Fatalf("retired realm's function: %v, %v", v, err)
+	}
+	if a.Retire() {
+		t.Fatal("retired the first realm")
 	}
 }

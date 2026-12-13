@@ -70,7 +70,7 @@ func (rt *Runtime) arraySpeciesCreate(orig *object.Object, n int) (outArray, *Th
 		// (another realm's %Array% makes this realm's arrays)
 		if r, th := rt.functionRealm(&f.Object); th != nil {
 			return outArray{}, th
-		} else if r != rt.realmID && f == rt.realms[r].arrayCtor {
+		} else if r != rt.realmID && f == rt.realmAt(r).arrayCtor {
 			c = value.Undefined
 		}
 	}

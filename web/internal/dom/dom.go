@@ -85,6 +85,9 @@ type Node struct {
 	// Observers holds scripts' MutationObserver registrations on the
 	// node; dom doesn't look inside.
 	Observers any
+	// Script is the script engine's object for the node (it lives as
+	// long as the node); dom doesn't look inside.
+	Script any
 
 	classes []string // cached split of the class attribute
 	clsSrc  string

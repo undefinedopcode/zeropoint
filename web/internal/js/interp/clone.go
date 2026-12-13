@@ -19,15 +19,10 @@ import (
 type cloneProtos struct{ m, set, dataView *object.Object }
 
 func (rt *Runtime) cloneProtosOf() *cloneProtos {
-	if rt.cloneProtos == nil {
-		rt.cloneProtos = map[uint16]*cloneProtos{}
+	if rt.cloned == nil {
+		rt.cloned = &cloneProtos{}
 	}
-	p := rt.cloneProtos[rt.realmID]
-	if p == nil {
-		p = &cloneProtos{}
-		rt.cloneProtos[rt.realmID] = p
-	}
-	return p
+	return rt.cloned
 }
 
 // A Serialized is a value copied out of a runtime, to be made again in

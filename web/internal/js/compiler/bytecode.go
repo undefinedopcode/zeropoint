@@ -267,6 +267,7 @@ type Func struct {
 	Generator   bool
 	Async       bool
 	Realm       uint16 // the id of the realm it was compiled for
+	RealmRef    any    // that realm's state: it lives while its code does
 	NewTarget   int32  // 1 + the register a [[Construct]] puts its new.target in (0: none)
 	SuperHome   bool   // eval code with super in it
 	Class       uint8  // a class's constructor (not callable): 1 a base class's, 2 a derived class's

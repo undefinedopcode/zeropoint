@@ -367,7 +367,7 @@ func (e *scriptEnv) construct(c js.Call) *js.Object {
 	}
 	o := c.This.Object()
 	e.bindNode(o, n)
-	e.wrappers[n] = o
+	e.setWrapper(n, o)
 	n.SetState(dom.Custom, true)
 	return o
 }

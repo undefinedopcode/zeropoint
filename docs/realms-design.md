@@ -174,13 +174,15 @@ Realm tests are tagged `!sobek`.
   Today, `across` turns this into "The window's document has gone.",
   which browsers don't do.
 - **Realms that are never freed.** A realm's intrinsics and prelude
-  live as long as anything refers to them, and `interp.Runtime.realms`
-  never shrinks. A same-origin frame that reloads every 30 seconds
-  would leak one realm each time. Fix: when a window closes, drop its
-  `realmState` from the table, leaving a tombstone that throws "the
-  window has gone" if code of that realm is ever entered. The Go GC
-  frees the rest once nothing points to it. Realm ids are 16-bit, so
-  reuse tombstoned ids.
+  live as long as anything refers to them. When a window closes, its
+  realm is retired once no script runs (`RetireRealm`). The table then
+  holds it only weakly. Its compiled code, natives, modules and `js`
+  view hold it strongly, so code of the realm that's still reachable
+  keeps working, and nothing else keeps it. Once it has been collected,
+  its id is reused. A node's object is kept on the node
+  (`dom.Node.Script`) instead of in a per-agent map, so it lives exactly
+  as long as the node. Measured: reloading a same-origin frame cost
+  about 9 MB a reload before, and about 12 KB after.
 - **Time limits.** `guardErr` interrupts the runtime, which is now
   shared. All of an agent's code runs on one stack, so the outermost
   guard stopping whatever is running is right. A guard's interrupt must
@@ -225,9 +227,9 @@ Realm tests are tagged `!sobek`.
    its opener), which are other engines. The guest-listener registry
    stays for a node whose object was made before it moved into another
    window's document. Editor workload: unchanged (see above).
-5. **Retiring realms.** Tombstones on close, reused ids, and a test
-   that reloads a same-origin frame many times and checks memory stays
-   flat.
+5. **Retiring realms** (done; see "Realms that are never freed").
+   Tests: `TestRealmRetire` (collected, id reused, a held function keeps
+   its realm and id) and `TestFrameReloadRetiresRealms`.
 
 Phases 1–3 fix the wrong-global failures. Phase 4 is the speed-up and
 the cleanup. Phase 5 is needed before this is safe on long-lived pages.

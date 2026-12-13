@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+	"weak"
 
 	"golang.org/x/text/collate"
 
@@ -61,6 +62,7 @@ type fnAlt struct {
 	home   *object.Object // a method's home object
 	fields *Function      // a class constructor's initializer of its instances' fields
 	realm  uint16         // a native's realm's id
+	ref    *realmState    // that realm (it lives while its functions do)
 	// src is a class's source text, its default constructor having none
 	// of its own (for toString).
 	src string
@@ -190,7 +192,8 @@ type Runtime struct {
 	finMu    sync.Mutex
 	finDue   []*finCell    // cells whose targets were collected
 	tailBuf  []value.Value // a tail call's this and arguments, off the frame it replaces
-	realms   []*realmState // each realm's, by id (the current one's is stale)
+	realms   []realmSlot   // each realm's, by id (the current one's is stale)
+	cur      *realmState   // the current realm's own (realmState is its copy)
 
 	modResolver ModuleResolver
 	modImporter DynamicImporter
@@ -202,14 +205,14 @@ type Runtime struct {
 	throwHook          func(value.Value)
 	rejectionTracker   func(value.Value, RejectionOp)
 	finScheduler       func(job func() error)
-	builtinFiles       map[string]bool // MarkBuiltin's
-	cloneProtos        map[uint16]*cloneProtos
+	builtinFiles       map[string]bool          // MarkBuiltin's
 	profiler           atomic.Pointer[profiler] // the profile a sample is due for
 }
 
 // realmState is a realm: its global object and environment, and its
 // intrinsics.
 type realmState struct {
+	cloned    *cloneProtos // deserializing's intrinsics (cloneProtosOf)
 	Global    *object.Object
 	glex      []value.Value // the global lexical cells
 	glexConst []bool
@@ -257,7 +260,9 @@ type realmState struct {
 func New() *Runtime {
 	tab := atom.NewTable()
 	rt := &Runtime{Atoms: tab, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
-		joining: map[*object.Object]bool{}, realms: []*realmState{new(realmState)}}
+		joining: map[*object.Object]bool{}}
+	rt.cur = new(realmState)
+	rt.realms = []realmSlot{{strong: rt.cur, weak: weak.Make(rt.cur)}}
 	rt.register()
 	rt.initRealmState()
 	a := &rt.atoms
@@ -719,7 +724,7 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 
 // NewNative makes a native function object.
 func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
-	f := &Function{alt: &fnAlt{native: fn, realm: rt.realmID}}
+	f := &Function{alt: &fnAlt{native: fn, realm: rt.realmID, ref: rt.cur}}
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	return f
@@ -728,7 +733,7 @@ func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
 // NewNativeCtor makes a native constructor, with its prototype
 // property proto.
 func (rt *Runtime) NewNativeCtor(name string, length int, call Native, ctor NativeCtor, proto *object.Object) *Function {
-	f := &Function{alt: &fnAlt{native: call, ctor: ctor, realm: rt.realmID}}
+	f := &Function{alt: &fnAlt{native: call, ctor: ctor, realm: rt.realmID, ref: rt.cur}}
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	if proto != nil {

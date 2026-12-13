@@ -30,7 +30,7 @@ func (e *scriptEnv) wrap(n *dom.Node) js.Value {
 	if n == nil {
 		return js.Null
 	}
-	if o, ok := e.wrappers[n]; ok {
+	if o, ok := e.wrapperOf(n); ok {
 		return o.Value()
 	}
 	if x := e.realmFor(n); x != e {
@@ -49,7 +49,7 @@ func (e *scriptEnv) wrap(n *dom.Node) js.Value {
 		x := e.docOwner(n.Doc())
 		o = e.lastNamed(o, func(k string) js.Value { return e.named(x.namedIdx().doc[k], "HTMLCollection") })
 	}
-	e.wrappers[n] = o
+	e.setWrapper(n, o)
 	return o.Value()
 }
 

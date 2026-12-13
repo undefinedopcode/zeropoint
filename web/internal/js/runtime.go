@@ -27,6 +27,7 @@ type Runtime struct {
 	rt    *interp.Runtime
 	realm int
 	sh    *shared
+	ref   any // the realm's state: its id isn't reused while r's held
 }
 
 // shared is what a runtime's realms have in common.
@@ -49,12 +50,29 @@ func New() *Runtime {
 // object and built-ins.
 func (r *Runtime) NewRealm() *Runtime {
 	id := r.rt.NewRealm()
-	v := &Runtime{rt: r.rt, realm: id, sh: r.sh}
+	v := &Runtime{rt: r.rt, realm: id, sh: r.sh, ref: r.rt.RealmRef(id)}
 	for len(r.sh.views) <= id {
 		r.sh.views = append(r.sh.views, nil)
 	}
 	r.sh.views[id] = v
 	return v
+}
+
+// Retire lets r's realm go once nothing of it is left (its window's
+// gone; its functions work while anything has them), dropping its
+// hooks. False if it can't now: the first realm, the running one, or
+// while code runs (try again when the engine's idle).
+func (r *Runtime) Retire() bool {
+	if !r.rt.RetireRealm(r.realm) {
+		return false
+	}
+	if r.realm < len(r.sh.hooks) {
+		r.sh.hooks[r.realm] = nil
+	}
+	if r.realm < len(r.sh.views) {
+		r.sh.views[r.realm] = nil
+	}
+	return true
 }
 
 // Realm is r's realm's id (0: the engine's first).

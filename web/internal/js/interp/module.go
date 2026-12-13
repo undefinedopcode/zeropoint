@@ -49,6 +49,7 @@ type Module struct {
 	info      *compiler.ModuleInfo
 	f         *compiler.Func
 	realm     uint16
+	realmRef  *realmState // (keeps it, so its id isn\'t reused)
 	status    modStatus
 	requested []*Module // by request (filled as linking needs them)
 	ctx       *Context
@@ -104,7 +105,7 @@ func (rt *Runtime) CompileParsedModule(name string, prg *ast.Program) (*Module, 
 		return nil, err
 	}
 	rt.tagRealm(f)
-	m := &Module{Name: name, info: f.Mod, f: f, realm: rt.realmID}
+	m := &Module{Name: name, info: f.Mod, f: f, realm: rt.realmID, realmRef: rt.cur}
 	m.requested = make([]*Module, len(f.Mod.Requests))
 	f.Mod.Rec = m
 	return m, nil
