@@ -31,8 +31,9 @@ func (st *Styler) Reuse(old *Styler) {
 	if old == nil {
 		return
 	}
-	if len(old.parsed) < 8192 {
+	if len(old.parsed) < 8192 && len(old.prepared) < 1<<18 {
 		st.parsed = old.parsed
+		st.prepared = old.prepared // (the parsed sheets' rules')
 	}
 	st.Changes = append(st.Changes, old.Changes...)
 }
@@ -74,8 +75,8 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 		}
 	}
 	// The rules' selectors, by their subject's key.
-	tags, ids, classes := map[string][]*css.Complex{}, map[string][]*css.Complex{}, map[string][]*css.Complex{}
-	var any []*css.Complex      // (keyless: tried on every element)
+	tags, ids, classes := map[string][]cand{}, map[string][]cand{}, map[string][]cand{}
+	var any []cand              // (keyless: tried on every element)
 	frames := map[string]bool{} // @keyframes: what animates by them
 	for _, sh := range diff {
 		if len(sh.Imports) > 0 || len(sh.Layers) > 0 {
@@ -92,25 +93,32 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 				if sel.Pseudo == "slotted" || sel.Pseudo == "part" {
 					return false
 				}
+				c := cand{sel, ancestors(sel)}
 				switch k := sel.Key(); {
 				case k == "":
-					any = append(any, sel) // *, [attr], :root, :hover…
+					any = append(any, c) // *, [attr], :root, :hover…
 				case k[0] == '#':
-					ids[k[1:]] = append(ids[k[1:]], sel)
+					ids[k[1:]] = append(ids[k[1:]], c)
 				case k[0] == '.':
-					classes[k[1:]] = append(classes[k[1:]], sel)
+					classes[k[1:]] = append(classes[k[1:]], c)
 				default:
 					k = strings.ToLower(k)
-					tags[k] = append(tags[k], sel)
+					tags[k] = append(tags[k], c)
 				}
 			}
 		}
 	}
 	st.stale = false
 	none := len(tags)+len(ids)+len(classes)+len(any)+len(frames) == 0
-	doc.Root.WalkShadow(func(n *dom.Node) bool {
+	// Walked with what's above each element in a filter (as Compute
+	// does), so that a rule needing an ancestor none has is passed by
+	// without matching up the tree.
+	var f ancFilter
+	var walk func(p *dom.Node)
+	visit := func(n *dom.Node) {
 		if n.Type != dom.ElementNode {
-			return true
+			walk(n)
+			return
 		}
 		// The styles kept are st's now (their pseudo-elements' made
 		// later by its rules, and old let go).
@@ -118,13 +126,21 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 			c.st = st
 		}
 		if none {
-			return true
+			walk(n)
+			return
 		}
 		// (Matching is far cheaper than styling: only what a rule
 		// matches is restyled, not all its key could.)
-		matches := func(sels []*css.Complex) bool {
-			for _, sel := range sels {
-				if sel.Matches(n) {
+		matches := func(cs []cand) bool {
+			for _, c := range cs {
+				ok := true
+				for _, h := range c.anc {
+					if !f.has(h) {
+						ok = false
+						break
+					}
+				}
+				if ok && c.sel.Matches(n) {
 					return true
 				}
 			}
@@ -147,9 +163,27 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 		if hit {
 			n.MarkStyle(false)
 		}
-		return true
-	})
+		f.push(n, 1)
+		walk(n)
+		f.push(n, -1)
+	}
+	walk = func(p *dom.Node) {
+		for k := p.FirstChild; k != nil; k = k.Next {
+			visit(k)
+		}
+		if sr := p.Shadow(); sr != nil {
+			walk(sr)
+		}
+	}
+	walk(doc.Root)
 	return true
+}
+
+// cand is a selector of a sheet that changed, with what its subject's
+// ancestors must have.
+type cand struct {
+	sel *css.Complex
+	anc []uint32
 }
 
 // animatedBy says whether n's style (or its pseudo-elements') names any of frames' keyframes.

@@ -66,6 +66,11 @@ type Styler struct {
 	// loaded are the document's sheets LoadDocument took in, in order
 	// (Restyles compares them).
 	loaded []loadedSheet
+	// prepared are rules' checked declarations, by their declarations
+	// (a sheet's rules, the same in the Stylers a page's sheets
+	// changing makes one after another).
+	prepared map[declsKey][]decl
+	kfm      map[*dom.Node]kfMatch // (kfMatched's)
 	// sheetSets are shadow trees' sheets' rules, made once and shared by
 	// the trees that use them (a page's components use the same few).
 	sheetSets map[sheetKey]*ruleSet
@@ -348,7 +353,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 		st.layer(return2(l))
 	}
 	for _, sr := range sh.Rules {
-		decls := st.prepare(sr.Decls)
+		decls := st.prepareRule(sr)
 		if len(decls) == 0 {
 			continue
 		}
@@ -403,6 +408,28 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 func (st *Styler) scratch() *computer {
 	s := *st.initial
 	return &computer{s: &s, parent: st.initial, u: units{em: 16, rem: 16, vw: 8, vh: 6, ch: 8, ex: 8, lh: 19.2, rlh: 19.2}}
+}
+
+type declsKey struct {
+	first *css.Decl
+	n     int
+}
+
+// prepareRule is prepare for a rule's declarations, made once.
+func (st *Styler) prepareRule(sr *css.StyleRule) []decl {
+	if len(sr.Decls) == 0 {
+		return nil
+	}
+	k := declsKey{&sr.Decls[0], len(sr.Decls)}
+	if ds, ok := st.prepared[k]; ok {
+		return ds
+	}
+	ds := st.prepare(sr.Decls)
+	if st.prepared == nil {
+		st.prepared = map[declsKey][]decl{}
+	}
+	st.prepared[k] = ds
+	return ds
 }
 
 // prepare checks declarations, dropping those that aren't valid.

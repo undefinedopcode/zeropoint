@@ -889,6 +889,29 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 // Keyframe is n's style with frame i of f's declarations over the cascade
 // (as animations are: above authors' normal declarations, below
 // important ones).
+// kfMatched is the rules n matches, for its keyframes: matched once
+// for its style (an animation's frames, each its own, would otherwise
+// match them again and again). The slice is the caller's to append to.
+func (st *Styler) kfMatched(n *dom.Node) []entry {
+	c := Of(n)
+	if m, ok := st.kfm[n]; ok && c != nil && m.c == c {
+		return append(make([]entry, 0, len(m.es)+8), m.es...)
+	}
+	es := st.matched(n, "")
+	if c != nil {
+		if st.kfm == nil || len(st.kfm) > 4096 {
+			st.kfm = map[*dom.Node]kfMatch{}
+		}
+		st.kfm[n] = kfMatch{c, append([]entry(nil), es...)}
+	}
+	return es
+}
+
+type kfMatch struct {
+	c  *Computed
+	es []entry
+}
+
 func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 	parent := st.initial
 	var parentEl *Computed
@@ -897,7 +920,7 @@ func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 			parent, parentEl = p.Style, p
 		}
 	}
-	es := st.matched(n, "")
+	es := st.kfMatched(n)
 	for j := range f.decls[i] {
 		es = append(es, entry{d: &f.decls[i][j], origin: Author, rank: 3, layer: 1 << 20, order: 1<<30 + j})
 	}

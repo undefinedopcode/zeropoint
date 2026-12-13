@@ -141,7 +141,10 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			if err != nil {
 				return false
 			}
-			sh := st.ParseSheet(src)
+			sh := st.parseCached(src)
+			if n.Attr("media") != "" {
+				sh = st.copySheet(sh) // takes the media
+			}
 			if scope == nil {
 				st.loaded = append(st.loaded, loadedSheet{sheetText{"link", u.String(), n.Attr("media"), src}, sh})
 			}

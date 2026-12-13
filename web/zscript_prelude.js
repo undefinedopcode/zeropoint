@@ -319,7 +319,19 @@
     sh.title = el.getAttribute("title");
     sh[$$owner] = el;
     sh[$$base] = base;
-    sh.cssRules = rules(sh);
+    // Its rules made when first asked for: pages go through all their
+    // sheets (document.styleSheets) for other things, and a big page's
+    // hundreds of sheets made into rules each time one comes took
+    // seconds.
+    var own = function (v) {
+      Object.defineProperty(sh, "cssRules", { configurable: true, enumerable: true, writable: true, value: v });
+      return v;
+    };
+    Object.defineProperty(sh, "cssRules", {
+      configurable: true, enumerable: true,
+      get: function () { return own(rules(sh)); },
+      set: own,
+    });
     return sh;
   }
   function sheetOf(el) {
