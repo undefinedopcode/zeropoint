@@ -530,8 +530,12 @@ func (e *scriptEnv) setup() {
 		e.constant(node, k, 1<<i)
 	}
 	chars := e.ctor("CharacterData", node)
-	e.ctor("Text", chars)
+	text := e.ctor("Text", chars)
 	e.ctor("Comment", chars)
+	// (Never made in an HTML document, but there for polyfills patching
+	// every node type's prototype.)
+	e.ctor("CDATASection", text)
+	e.ctor("ProcessingInstruction", chars)
 	dt := e.ctor("DocumentType", node)
 	e.acc(dt, "name", func(n *dom.Node) any { return n.Data }, nil)
 	e.acc(dt, "publicId", func(n *dom.Node) any { return n.Attr("public") }, nil)

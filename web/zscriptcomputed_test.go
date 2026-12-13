@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -84,13 +85,28 @@ func TestScriptSheetsRestyle(t *testing.T) {
 }
 
 // What scripts test for before using: rel tokens a <link> supports,
-// and window.external (an IE member looked for in it).
+// window.external (an IE member looked for in it), and every node
+// type's interface (polyfills patch them all).
 func TestScriptFeatureChecks(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><link id=l rel=stylesheet href=x.css><div id=d class=a></div>`), "https://e.com/")
 	got := eval(t, z, `[document.getElementById("l").relList.supports("prefetch"), document.getElementById("l").relList.supports("bogus"),
 		(function () { try { document.getElementById("d").classList.supports("a"); return "no throw" } catch (e) { return e.name } })(),
-		"msTrackingProtectionEnabled" in window.external, typeof window.external.AddSearchProvider].join(" ")`)
-	if got != "true false TypeError false function" {
+		"msTrackingProtectionEnabled" in window.external, typeof window.external.AddSearchProvider,
+		Object.getPrototypeOf(CDATASection.prototype) === Text.prototype, Object.getPrototypeOf(ProcessingInstruction.prototype) === CharacterData.prototype].join(" ")`)
+	if got != "true false TypeError false function true true" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A script past 8MB (sites' bundles are) runs whole, not cut short.
+func TestScriptBig(t *testing.T) {
+	big := "var pad = \"" + strings.Repeat("x", 9<<20) + "\"; var done = pad.length;"
+	s := &site{pages: map[string]string{
+		"https://e.com/":       `<!doctype html><script src="/big.js"></script>`,
+		"https://e.com/big.js": big,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	if got := eval(t, z, `String(typeof done === "number" ? done : "not run")`); got != fmt.Sprint(9<<20) {
+		t.Errorf("done = %s", got)
 	}
 }

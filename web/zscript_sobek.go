@@ -7,7 +7,6 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -784,8 +783,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = fmt.Errorf("status %d", r.Status)
 		return
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
-	s.src, s.err = string(b), err
+	s.src, s.err = readScript(r.Body)
 }
 
 // fetchModule fetches a module script's graph.

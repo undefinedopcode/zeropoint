@@ -34,7 +34,7 @@ import (
 // moduleMax is the most of one module read, and moduleCount the most
 // modules a page loads.
 const (
-	moduleMax   = 8 << 20
+	moduleMax   = scriptMax
 	moduleCount = 2000
 )
 
