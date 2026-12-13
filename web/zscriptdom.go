@@ -179,9 +179,43 @@ func (e *scriptEnv) method(o *js.Object, name string, f func(n *dom.Node, c js.C
 		if n == nil {
 			panic(e.vm.TypeError("Illegal invocation"))
 		}
+		if x := e.thisEnv(c); x != e {
+			// Another window's node: what the method makes is its realm's
+			// (the relevant realm of this), so its own method runs.
+			if fn := x.sameMethod(e, o, name); fn != nil {
+				v, err := fn.Call(c.This, c.Args...)
+				if err != nil {
+					panic(err)
+				}
+				return v
+			}
+		}
 		e.mutOp++
 		return e.value(f(n, c))
 	}))
+}
+
+// sameMethod is x's own version of the method e has on its prototype o
+// (nil if x has none).
+func (x *scriptEnv) sameMethod(e *scriptEnv, o *js.Object, name string) *js.Object {
+	if e.protoNames == nil {
+		e.protoNames = make(map[*js.Object]string, len(e.protos))
+		for k, p := range e.protos {
+			e.protoNames[p] = k
+		}
+	}
+	k, ok := e.protoNames[o]
+	if !ok {
+		return nil
+	}
+	p := x.protos[k]
+	if p == nil {
+		return nil
+	}
+	if fn := p.Get(name).Object(); fn != nil && fn.IsFunction() {
+		return fn
+	}
+	return nil
 }
 
 // expando sets a property of n's own, as assigning to one an element

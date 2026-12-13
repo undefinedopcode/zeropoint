@@ -111,3 +111,26 @@ return [dt.ownerDocument === d, d.implementation !== document.implementation,
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// A document's method called from another window's prototype on this
+// document makes what it returns in the document's realm (the relevant
+// realm of this): its own method runs. A realm is told through a proxy
+// on the prototype chain (a document's named properties).
+func TestScriptMethodRealmOfThis(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":  `<!doctype html><iframe src="/f"></iframe>`,
+		"https://a.com/f": `<!doctype html><body test>`,
+	})
+	z.Settle(testText, 800, 600, time.Second)
+	got := eval(t, z, `(function () {
+var w = frames[0], d = w.document;
+function inFrame(o) { return o instanceof w.Object && !(o instanceof Object) }
+return [inFrame(Document.prototype.querySelectorAll.call(d, "x")),
+  inFrame(Document.prototype.createEvent.call(d, "Event")),
+  inFrame(Document.prototype.createAttribute.call(d, "x")),
+  inFrame(d.querySelectorAll("x"))].join();
+})()`)
+	if want := "true,true,true,true"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

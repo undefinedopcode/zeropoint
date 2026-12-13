@@ -132,21 +132,22 @@ type scriptEnv struct {
 	closed bool
 
 	// UI thread only.
-	nodeSym   *js.SlotKey
-	wrappers  map[*dom.Node]*js.Object
-	protos    map[string]*js.Object
-	window    *js.Object
-	listeners map[any]map[string][]*listener
-	handlers  map[any]map[string]js.Value // onclick=… properties
-	types     map[string]int              // listeners by event type (to skip dispatching)
-	timers    map[int]*jsTimer
-	timerID   int
-	rafs      []rafCall
-	rafID     int
-	running   *dom.Node // the <script> running (document.currentScript)
-	ran       map[*dom.Node]bool
-	parsing   bool // the page's own scripts are running (document.write works)
-	ready     string
+	nodeSym    *js.SlotKey
+	wrappers   map[*dom.Node]*js.Object
+	protos     map[string]*js.Object
+	protoNames map[*js.Object]string // protos' keys, by prototype (sameMethod)
+	window     *js.Object
+	listeners  map[any]map[string][]*listener
+	handlers   map[any]map[string]js.Value // onclick=… properties
+	types      map[string]int              // listeners by event type (to skip dispatching)
+	timers     map[int]*jsTimer
+	timerID    int
+	rafs       []rafCall
+	rafID      int
+	running    *dom.Node // the <script> running (document.currentScript)
+	ran        map[*dom.Node]bool
+	parsing    bool // the page's own scripts are running (document.write works)
+	ready      string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.
 	milestones map[string]float64

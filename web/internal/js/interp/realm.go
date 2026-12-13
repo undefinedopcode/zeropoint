@@ -283,8 +283,9 @@ func (rt *Runtime) constructIn(id uint16, fn *Function, args []value.Value, newT
 
 // ObjectRealm is the realm o was made in, as far as can be told: a
 // function's own, or the realm of the first of its realm's intrinsic
-// prototypes on o's prototype chain (false for an object with no
-// realm's prototype on its chain, as a null-prototype object).
+// prototypes on o's prototype chain, a proxy on it standing for its
+// target (false for an object with no realm's prototype on its chain,
+// as a null-prototype object).
 func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
 	if o == nil {
 		return 0, false
@@ -295,8 +296,11 @@ func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
 		}
 	}
 	for x, n := o, 0; x != nil && n < 256; x, n = x.Proto(), n+1 {
-		if x.IsProxy() {
-			return 0, false
+		for x != nil && x.IsProxy() && n < 256 {
+			x, n = proxyOf(x).target, n+1 // (a proxy's realm is its target's; no trap runs)
+		}
+		if x == nil {
+			return 0, false // (revoked)
 		}
 		for id := range rt.realms {
 			st := rt.realmAt(uint16(id))
