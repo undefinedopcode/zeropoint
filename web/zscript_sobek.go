@@ -139,6 +139,7 @@ type scriptEnv struct {
 	timers    map[int]*jsTimer
 	timerID   int
 	rafs      []rafCall
+	mqls      []*mediaRef // the MediaQueryLists with change listeners
 	rafID     int
 	running   *dom.Node // the <script> running (document.currentScript)
 	ran       map[*dom.Node]bool

@@ -90,6 +90,36 @@ func (e *scriptEnv) noteTarget(t any) {
 	if n, ok := t.(*dom.Node); ok {
 		e.guestOf(e.envOf(n))
 	}
+	if o, ok := t.(*sobek.Object); ok {
+		if v := o.GetSymbol(mediaSym); v != nil {
+			if r, ok := v.Export().(*mediaRef); ok {
+				e.watchMedia(r)
+			}
+		}
+	}
+}
+
+// watchMedia checks a MediaQueryList each frame from now on: it has a
+// change listener.
+func (e *scriptEnv) watchMedia(r *mediaRef) {
+	if r.watched {
+		return
+	}
+	r.watched, r.last = true, r.matches()
+	e.mqls = append(e.mqls, r)
+}
+
+// mediaChanges fires change at the watched MediaQueryLists whose
+// queries now match or no longer do (the view resized, the app went
+// dark), as a rendering step does.
+func (e *scriptEnv) mediaChanges() {
+	for _, r := range e.mqls {
+		if m := r.matches(); m != r.last {
+			r.last = m
+			e.fire(e.targetOf(r.obj), &jsEvent{typ: "change", kind: "MediaQueryListEvent", trusted: true,
+				init: map[string]any{"media": r.q, "matches": m}})
+		}
+	}
 }
 
 // invokeGuests runs the listeners and handlers other windows' runtimes

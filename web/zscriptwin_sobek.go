@@ -1318,7 +1318,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		q := c.Argument(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
 		o := vm.CreateObject(e.protos["MediaQueryList"])
-		o.DefineDataPropertySymbol(mediaSym, vm.ToValue(mediaRef{q, func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }}),
+		o.DefineDataPropertySymbol(mediaSym, vm.ToValue(&mediaRef{q: q, matches: func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }, obj: o}),
 			sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
 		return o
 	})

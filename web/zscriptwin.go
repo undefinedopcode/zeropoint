@@ -1419,7 +1419,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		q := c.Arg(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
 		o := vm.NewObjectWithProto(e.protos["MediaQueryList"])
-		o.SetSlot(mediaSym, mediaRef{q, func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }})
+		o.SetSlot(mediaSym, &mediaRef{q: q, matches: func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }, obj: o.Value()})
 		return o.Value()
 	})
 	g.Set("getSelection", vm.ToValue(func(js.Call) js.Value {

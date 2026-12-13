@@ -1592,3 +1592,29 @@ func TestScriptDocumentEncoding(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// The app going dark restyles the page (prefers-color-scheme) and fires
+// change at the MediaQueryLists listening, whichever way they listen;
+// a resize does for width queries.
+func TestScriptMediaQueryChange(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>p{color:rgb(1,1,1)} @media (prefers-color-scheme: dark){p{color:rgb(2,2,2)}}</style><p id=p>x</p><script>
+var log = [];
+var mq = matchMedia("(prefers-color-scheme: dark)");
+mq.addEventListener("change", function (e) { log.push("listener " + e.matches + " " + e.media + " " + (e instanceof MediaQueryListEvent)); });
+matchMedia("(prefers-color-scheme: dark)").addListener(function (e) { log.push("legacy " + e.matches); });
+matchMedia("(prefers-color-scheme: light)").onchange = function (e) { log.push("light " + e.matches); };
+matchMedia("(min-width: 700px)").onchange = function (e) { log.push("wide " + e.matches); };
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 200*time.Millisecond)
+	z.SetDark(true)
+	z.Settle(testText, 800, 600, 300*time.Millisecond)
+	if got, want := eval(t, z, `getComputedStyle(p).color + " | " + log.join(", ")`),
+		"rgb(2, 2, 2) | listener true (prefers-color-scheme: dark) true, legacy true, light false"; got != want {
+		t.Errorf("dark:\ngot  %s\nwant %s", got, want)
+	}
+	eval(t, z, `log = []; 0`)
+	z.Settle(testText, 600, 600, 300*time.Millisecond)
+	if got := eval(t, z, `log.join(", ")`); got != "wide false" {
+		t.Errorf("resize: %s", got)
+	}
+}

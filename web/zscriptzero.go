@@ -246,6 +246,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 	if e.resized(w, h) {
 		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "UIEvent", trusted: true})
 	}
+	e.mediaChanges()
 	e.pump(true)
 	// While the page is still parsing, its animations' and transitions'
 	// events wait: a frame can lay it out (and start them) before its

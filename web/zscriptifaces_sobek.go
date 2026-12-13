@@ -296,6 +296,10 @@ var mediaSym = sobek.NewPrivateSymbol("media")
 type mediaRef struct {
 	q       string
 	matches func() bool
+	// watched: it has a change listener, and is checked each frame
+	// (mediaChanges); last is whether it matched when last checked.
+	watched, last bool
+	obj           *sobek.Object
 }
 
 // setupMediaQueryList gives MediaQueryList its members: media, matches,
@@ -304,10 +308,10 @@ type mediaRef struct {
 func (e *scriptEnv) setupMediaQueryList() {
 	vm := e.vm
 	p := e.protos["MediaQueryList"]
-	this := func(c sobek.FunctionCall) mediaRef {
+	this := func(c sobek.FunctionCall) *mediaRef {
 		if o, ok := c.This.(*sobek.Object); ok {
 			if v := o.GetSymbol(mediaSym); v != nil {
-				if r, ok := v.Export().(mediaRef); ok {
+				if r, ok := v.Export().(*mediaRef); ok {
 					return r
 				}
 			}

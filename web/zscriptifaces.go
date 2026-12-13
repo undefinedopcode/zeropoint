@@ -471,6 +471,10 @@ var mediaSym = js.NewSlotKey("media")
 type mediaRef struct {
 	q       string
 	matches func() bool
+	// watched: it has a change listener, and is checked each frame
+	// (mediaChanges); last is whether it matched when last checked.
+	watched, last bool
+	obj           js.Value
 }
 
 // setupMediaQueryList gives MediaQueryList its members: media, matches,
@@ -479,10 +483,10 @@ type mediaRef struct {
 func (e *scriptEnv) setupMediaQueryList() {
 	vm := e.vm
 	p := e.protos["MediaQueryList"]
-	this := func(c js.Call) mediaRef {
+	this := func(c js.Call) *mediaRef {
 		if o := c.This.Object(); o != nil {
 			if v := o.Slot(mediaSym); v != nil {
-				if r, ok := v.(mediaRef); ok {
+				if r, ok := v.(*mediaRef); ok {
 					return r
 				}
 			}
