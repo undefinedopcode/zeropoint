@@ -624,6 +624,10 @@ type scriptSource struct {
 	module bool
 	modURL string
 	later  bool
+	// blank: not a script but an iframe with no src or srcdoc, whose
+	// about:blank load fires where the parser makes it (before the
+	// scripts after it run)
+	blank bool
 }
 
 // Kinds of <script>.
@@ -655,6 +659,12 @@ func scriptKind(n *dom.Node) int {
 	return scriptNone // JSON, templates…
 }
 
+// blankIframe says n is an iframe with nothing to load (no src or
+// srcdoc): its about:blank is there at once.
+func blankIframe(n *dom.Node) bool {
+	return n.Is(atom.Iframe) && n.Namespace == "" && !n.HasAttr("srcdoc") && strings.TrimSpace(n.Attr("src")) == ""
+}
+
 // runnable says whether a <script> is one to run.
 func runnable(n *dom.Node) bool {
 	k := scriptKind(n)
@@ -668,6 +678,10 @@ func (e *scriptEnv) startScripts() {
 	e.d.dom.Root.Walk(func(n *dom.Node) bool {
 		if n.Is(atom.Template) {
 			return false
+		}
+		if blankIframe(n) {
+			list = append(list, &scriptSource{n: n, blank: true})
+			return true
 		}
 		switch scriptKind(n) {
 		case scriptImportMap:
@@ -724,6 +738,12 @@ func (e *scriptEnv) startScripts() {
 					continue
 				}
 				e.ran[s.n] = true
+				if s.blank {
+					if blankIframe(s.n) && s.n.Connected() {
+						e.fireOn(s.n, "load", false)
+					}
+					continue
+				}
 				if s.err != nil {
 					e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
 					e.fireOn(s.n, "error", false)
@@ -814,7 +834,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 	}()
 	n.Walk(func(x *dom.Node) bool {
-		if x.Is(atom.Iframe) && x.Namespace == "" && x.Connected() && !x.HasAttr("srcdoc") && strings.TrimSpace(x.Attr("src")) == "" {
+		if blankIframe(x) && x.Connected() {
 			blank = append(blank, x)
 		}
 		if x.Is(atom.Link) && x.Connected() && !e.ran[x] {

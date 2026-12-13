@@ -661,3 +661,19 @@ window.addEventListener("load", function () {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A src-less iframe in the page's own markup has its load where the
+// parser makes it: before the scripts after it run, and once.
+func TestFrameBlankLoadsAsParsed(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>var log = [];</script>
+<iframe id=f onload="log.push('load ' + this.id)"></iframe><script>log.push("script")</script>
+<iframe id=g src="about:blank#x" onload="log.push('load g')"></iframe>`,
+	})
+	for i := 0; i < 3; i++ {
+		z.Settle(testText, 800, 600, 300*time.Millisecond)
+	}
+	if got := eval(t, z, `log.slice(0, 2).join(", ") + " | " + log.filter(function (x) { return x == "load f" }).length`); got != "load f, script | 1" {
+		t.Errorf("got %s", got)
+	}
+}
