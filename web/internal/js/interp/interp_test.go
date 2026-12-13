@@ -895,3 +895,12 @@ func TestBigInt(t *testing.T) {
 		}
 	}
 }
+
+// Math.random is seeded afresh for each runtime: pages that make ids or
+// tokens from it mustn't get the same ones on every load.
+func TestMathRandomSeeded(t *testing.T) {
+	src := `var s = ""; for (var i = 0; i < 4; i++) s += Math.random() + ","; s`
+	if a, b := eval(t, src), eval(t, src); a == b {
+		t.Errorf("two runtimes gave the same sequence: %s", a)
+	}
+}

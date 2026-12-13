@@ -2,6 +2,7 @@ package interp
 
 import (
 	"math"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 
@@ -1368,7 +1369,7 @@ func (rt *Runtime) setupMath() {
 	}
 	minmax("max", true)
 	minmax("min", false)
-	var seed uint64 = 0x9e3779b97f4a7c15
+	seed := rand.Uint64() | 1 // (a page's own: never the same twice; xorshift needs it nonzero)
 	rt.method(m, "random", 0, func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
 		seed ^= seed << 13
 		seed ^= seed >> 7
