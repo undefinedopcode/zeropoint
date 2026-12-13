@@ -33,9 +33,11 @@ web-platform-tests check this everywhere they use a frame's document.
   constructor, instanceof, realm). They're in tests that use frames,
   across dom, cssom, custom-elements registries, domparsing and url.
 - Pages see it in `instanceof` and `constructor` checks on frame
-  content. Editors (TinyMCE, CKEditor-style iframes) also pay for
-  today's model: every access to the frame's globals goes through a
-  Proxy trap, and a time-limit timer is set on each one (`across`).
+  content. Every access to a frame's *globals* goes through a Proxy
+  trap with a time-limit timer (`across`). A frame's *nodes* never did,
+  since they were wrapped locally, so editors that work on a frame's
+  document don't get faster. That was measured in phase 4: about 90 ms,
+  before and after, for 20,000 node edits from the parent.
 
 ## Options
 
@@ -216,10 +218,13 @@ Realm tests are tagged `!sobek`.
    - an adopted node keeps its prototype.
 
    Then rerun WPT dom, url, cssom and custom-elements against the baseline.
-4. **Remove the same-origin Proxies and guest listeners** (new engine).
-   Make location's setter throw in its own realm. Measure an
-   editor-style workload: the parent edits a frame's document in a loop,
-   before and after.
+4. **Same-origin Proxies bypassed within an engine** (`carry` passes
+   values as they are). Location's `href` setter, `assign` and
+   `replace` throw their own realm's SyntaxError. The Proxy layer stays
+   for same-origin windows of *other* pages (a `window.open` popup and
+   its opener), which are other engines. The guest-listener registry
+   stays for a node whose object was made before it moved into another
+   window's document. Editor workload: unchanged (see above).
 5. **Retiring realms.** Tombstones on close, reused ids, and a test
    that reloads a same-origin frame many times and checks memory stays
    flat.

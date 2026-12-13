@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"html"
 	"net/url"
 	"reflect"
@@ -1431,7 +1432,7 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			set = vm.ToValue(func(c js.Call) js.Value {
 				v := c.Arg(0).String()
 				if part == "href" {
-					e.navigate(v, false)
+					e.navigateTo(v, false)
 					return js.Undefined
 				}
 				href, ok := setURLPartOf(cur().String(), part, v)
@@ -1447,11 +1448,11 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 		}).Object(), set.Object(), js.Enumerable|js.Configurable)
 	}
 	loc.SetOperation("assign", 0, func(c js.Call) js.Value {
-		e.navigate(c.Arg(0).String(), false)
+		e.navigateTo(c.Arg(0).String(), false)
 		return js.Undefined
 	})
 	loc.SetOperation("replace", 0, func(c js.Call) js.Value {
-		e.navigate(c.Arg(0).String(), true)
+		e.navigateTo(c.Arg(0).String(), true)
 		return js.Undefined
 	})
 	loc.Set("reload", vm.ToValue(func() {
@@ -1461,7 +1462,7 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 		e.post(func() { z.Reload() })
 	}))
 	loc.Set("toString", vm.ToValue(func() string { return cur().String() }))
-	g.Set("location", loc.Value())
+	g.Set("location", loc.Value()) // (an accessor whose setter is href's, by zscript_ifaces.js)
 
 	hist := vm.NewObject()
 	var state js.Value = js.Null
@@ -1505,6 +1506,16 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 
 // navigate goes to a URL a script asked for (after the task, as browsers
 // do), or runs a javascript: one.
+// navigateTo is Location's href setter, assign and replace: s, a URL
+// relative to the calling window's document, navigated to, or a
+// SyntaxError (this window's) if it doesn't parse.
+func (e *scriptEnv) navigateTo(s string, replace bool) {
+	if _, err := wurl.Parse(e.caller().resolve(s), nil); err != nil {
+		panic(e.domErr("SyntaxError", "Failed to set the 'href' property on 'Location': '"+s+"' is not a valid URL."))
+	}
+	e.navigate(e.caller().resolve(s), replace)
+}
+
 func (e *scriptEnv) navigate(s string, replace bool) {
 	to := e.resolve(s)
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {

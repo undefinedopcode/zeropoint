@@ -75,3 +75,29 @@ return r.join(" ");
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// window.location = url navigates (location.href's setter); a URL that
+// doesn't parse is the window's own SyntaxError, whoever sets it.
+func TestLocationSetters(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":      `<!doctype html><body><iframe id=f src="/inner"></iframe>`,
+		"https://a.com/inner": `<!doctype html><body>inner`,
+		"https://a.com/next":  `<!doctype html><body>next`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	got := eval(t, z, `(function () {
+var w = document.getElementById("f").contentWindow, r = [];
+try { w.location = "https://a b/"; r.push("no throw") } catch (e) { r.push(e.name, e.constructor === w.DOMException) }
+try { w.location.href = "https://a b/"; r.push("no throw") } catch (e) { r.push(e.name) }
+try { location.assign("http://[x/"); r.push("no throw") } catch (e) { r.push(e.name, e.constructor === DOMException) }
+w.location = "/next";
+return r.join(" ");
+})()`)
+	if want := "SyntaxError true SyntaxError SyntaxError true"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if got := eval(t, z, `document.getElementById("f").contentDocument.body.textContent`); got != "next" {
+		t.Errorf("the frame shows %q, want next", got)
+	}
+}
