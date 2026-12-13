@@ -631,7 +631,7 @@ func (rt *Runtime) protoOf(v value.Value) *object.Object {
 
 func (rt *Runtime) getPrimitive(v value.Value, key atom.Atom) (value.Value, *Throw) {
 	if v.IsNullish() {
-		return value.Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.typeName(v), rt.Atoms.Name(key))
+		return value.Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.typeName(v), rt.keyText(key))
 	}
 	if s := atom.StringOf(v); s != nil {
 		if key == rt.atoms.length {
@@ -736,7 +736,12 @@ func (rt *Runtime) setPrimitive(v value.Value, key atom.Atom, val value.Value, s
 // GetElem is v[k].
 func (rt *Runtime) GetElem(v, k value.Value) (value.Value, *Throw) {
 	if v.IsNullish() {
-		ks, _ := rt.ToString(k)
+		var ks string
+		if sym := atom.SymbolOf(k); sym != nil {
+			ks = symbolText(sym)
+		} else if str, th := rt.ToString(k); th == nil {
+			ks = str.String()
+		}
 		return value.Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.typeName(v), ks)
 	}
 	if s := atom.StringOf(v); s != nil && k.IsInt() {
@@ -908,3 +913,22 @@ func (rt *Runtime) NewArray(vals []value.Value) *object.Object {
 
 // NewObject makes an ordinary object inheriting from Object.prototype.
 func (rt *Runtime) NewObject() *object.Object { return object.New(rt.Realm, rt.ObjectProto) }
+
+// keyText is a property key as an error message names it: a symbol as
+// Symbol(its description).
+func (rt *Runtime) keyText(k atom.Atom) string {
+	if sym := rt.Atoms.Symbol(k); sym != nil {
+		return symbolText(sym)
+	}
+	if n := rt.Atoms.Name(k); n != nil {
+		return n.String()
+	}
+	return ""
+}
+
+func symbolText(sym *atom.Symbol) string {
+	if sym.Description == nil {
+		return "Symbol()"
+	}
+	return "Symbol(" + sym.Description.String() + ")"
+}

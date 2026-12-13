@@ -311,6 +311,9 @@ func (rt *Runtime) arrayIterStep(it *arrayIter) (value.Value, bool, *Throw) {
 
 // getIterator is GetIterator(v, sync): the iterator and its next method.
 func (rt *Runtime) getIterator(v value.Value) (value.Value, value.Value, *Throw) {
+	if v.IsNullish() {
+		return value.Undefined, value.Undefined, rt.typeError("%s is not iterable", rt.describe(v))
+	}
 	m, th := rt.Get(v, rt.sym.iterator.Atom())
 	if th != nil {
 		return value.Undefined, value.Undefined, th
