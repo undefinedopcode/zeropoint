@@ -179,6 +179,7 @@ type Runtime struct {
 	newTarget    *object.Object          // the next [[Construct]]'s new.target (nil: the callee)
 	symRegistry  map[string]*atom.Symbol // Symbol.for's
 	joining      map[*object.Object]bool // arrays being joined (a cycle joins as "")
+	hostThrow    *Throw                  // HostThrow's, until the failed set or delete takes it
 
 	atoms struct {
 		length, name, prototype, constructor, message, toString, valueOf,

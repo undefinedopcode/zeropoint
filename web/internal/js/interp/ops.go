@@ -647,6 +647,17 @@ func (rt *Runtime) getPrimitive(v value.Value, key atom.Atom) (value.Value, *Thr
 	return rt.getProp(v, rt.protoOf(v), key)
 }
 
+// HostThrow parks th, thrown by an embedder's object hook (a class's
+// DefineOwnProperty or Delete, which can't throw): the set or delete
+// that called it fails with th.
+func (rt *Runtime) HostThrow(th *Throw) { rt.hostThrow = th }
+
+func (rt *Runtime) takeHostThrow() *Throw {
+	th := rt.hostThrow
+	rt.hostThrow = nil
+	return th
+}
+
 // setFailed finishes an o.key = v that the object (or its cache) didn't
 // do: a setter to call, an array's length to convert, or a failure.
 func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.Atom, v value.Value, r object.SetResult, acc *object.Accessor, strict bool) *Throw {
@@ -673,6 +684,9 @@ func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.At
 		}
 		_, th := rt.Call(acc.Set, receiver, []value.Value{v})
 		return th
+	}
+	if th := rt.takeHostThrow(); th != nil {
+		return th // (the host's object threw, setting it)
 	}
 	if o.IsArray() && key == rt.atoms.length {
 		if p, ok := o.GetOwnProperty(key); ok && p.Flags&object.Writable != 0 {
@@ -867,6 +881,9 @@ func (rt *Runtime) Delete(v value.Value, key atom.Atom, strict bool) (bool, *Thr
 	ok, th := rt.deleteProperty(o, key)
 	if th != nil || ok {
 		return ok, th
+	}
+	if th := rt.takeHostThrow(); th != nil {
+		return false, th
 	}
 	if strict {
 		return false, rt.typeError("Cannot delete property '%s' of %s", rt.Atoms.Name(key), rt.typeName(v))

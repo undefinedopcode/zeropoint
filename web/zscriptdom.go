@@ -1600,9 +1600,26 @@ func (st *inlineStyle) get(prop string) string {
 	return ""
 }
 
+// valid says whether value is one prop takes, as the page's styler
+// parses it: an invalid one is ignored, as browsers ignore it. A
+// property the styler doesn't know is taken as it is (custom ones too).
+func (st *inlineStyle) valid(prop, value string) bool {
+	if strings.HasPrefix(prop, "--") || st.e.d == nil || st.e.d.styler == nil {
+		return true
+	}
+	sty := st.e.d.styler
+	if !sty.Supports(prop, css.Tokenize("initial")) {
+		return true
+	}
+	return sty.Supports(prop, css.TrimWS(css.Tokenize(value)))
+}
+
 func (st *inlineStyle) set(prop, value, prio string) {
 	ds := slices.Clone(st.decls())
 	value = strings.TrimSpace(value)
+	if value != "" && !st.valid(prop, value) {
+		return
+	}
 	for i, d := range ds {
 		if d.prop == prop {
 			if value == "" {
@@ -1686,8 +1703,8 @@ func (st *inlineStyle) method(k string) js.Value {
 	case "setProperty":
 		return vm.ToValue(func(c js.Call) js.Value {
 			v := ""
-			if !c.Arg(1).IsNull() && !c.Arg(1).IsUndefined() {
-				v = c.Arg(1).String()
+			if !c.Arg(1).IsNull() { // ([LegacyNullToEmptyString])
+				v = vm.ToString(c.Arg(1))
 			}
 			prio := ""
 			if strings.EqualFold(c.Arg(2).String(), "important") {
@@ -1716,8 +1733,8 @@ func (st *inlineStyle) method(k string) js.Value {
 
 func (st *inlineStyle) Set(k string, v js.Value) bool {
 	s := ""
-	if !v.IsUndefined() && !v.IsNull() && !v.IsUndefined() {
-		s = v.String()
+	if !v.IsNull() { // ([LegacyNullToEmptyString]: undefined is "undefined")
+		s = st.e.vm.ToString(v) // (throws for a symbol, or an object that won't convert)
 		if _, isNum := v.Export().(int64); isNum && s != "0" {
 			// Numbers without units are ignored, as browsers do (but z-index…).
 			switch propName(k) {

@@ -647,6 +647,14 @@ func (rt *Runtime) definePropertyOrThrow(o *object.Object, key atom.Atom, d desc
 // defineOwn is [[DefineOwnProperty]] for ordinary objects (and arrays'
 // length): false if it isn't allowed.
 func (rt *Runtime) defineOwn(o *object.Object, key atom.Atom, d descriptor) (bool, *Throw) {
+	ok, th := rt.defineOwnNow(o, key, d)
+	if th == nil && !ok {
+		th = rt.takeHostThrow() // (a host object's, if it threw)
+	}
+	return ok, th
+}
+
+func (rt *Runtime) defineOwnNow(o *object.Object, key atom.Atom, d descriptor) (bool, *Throw) {
 	if pd := proxyOf(o); pd != nil {
 		return rt.proxyDefine(pd, key, d)
 	}

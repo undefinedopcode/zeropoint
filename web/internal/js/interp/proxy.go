@@ -200,7 +200,11 @@ func (rt *Runtime) setProp(o *object.Object, key atom.Atom, v, receiver value.Va
 	if o.IsProxy() {
 		return rt.proxySet(o, key, v, receiver)
 	}
-	return rt.ordinarySet(o, key, v, receiver)
+	ok, th := rt.ordinarySet(o, key, v, receiver)
+	if th == nil && !ok {
+		th = rt.takeHostThrow() // (a host object's, if it threw)
+	}
+	return ok, th
 }
 
 // getPrototypeOf is o.[[GetPrototypeOf]]().
@@ -564,7 +568,10 @@ func (rt *Runtime) hasProperty(o *object.Object, key atom.Atom) (bool, *Throw) {
 func (rt *Runtime) deleteProperty(o *object.Object, key atom.Atom) (bool, *Throw) {
 	d := proxyOf(o)
 	if d == nil {
-		return o.Delete(key), nil
+		if o.Delete(key) {
+			return true, nil
+		}
+		return false, rt.takeHostThrow() // (a host object's, if it threw)
 	}
 	m, t, th := rt.trap(d, "deleteProperty")
 	if th != nil {

@@ -183,7 +183,18 @@
     st.item = function (i) { return names[i] || ""; };
     st.getPropertyValue = function (k) { var v = vals[String(k).toLowerCase()] || ""; return v.replace(/\s*!important$/i, ""); };
     st.getPropertyPriority = function (k) { return /!important$/i.test(vals[String(k).toLowerCase()] || "") ? "important" : ""; };
-    st.setProperty = function () {};
+    // (changes are the rule's to read back; they don't restyle the page)
+    st.setProperty = function (k, v, prio) {
+      k = String(k); if (!/^--/.test(k)) k = k.toLowerCase();
+      v = v === null ? "" : String(v);
+      v = v.trim();
+      if (v !== "" && !/^--/.test(k) && host.cssSupports && host.cssSupports(k, "initial") && !host.cssSupports(k, v)) return;
+      if (v === "") { if (k in vals) { delete vals[k]; names.splice(names.indexOf(k), 1); } }
+      else { if (!(k in vals)) names.push(k); vals[k] = String(prio).toLowerCase() === "important" ? v + " !important" : v; }
+      for (var i = 0; i < Math.max(names.length, st.length); i++) { if (i < names.length) st[i] = names[i]; else delete st[i]; }
+      st.length = names.length;
+      st.cssText = names.map(function (n) { return n + ": " + vals[n] + ";"; }).join(" ");
+    };
     st.removeProperty = function (k) { return st.getPropertyValue(k); };
     return st;
   }

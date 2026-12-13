@@ -127,6 +127,16 @@ func (r *Runtime) NewDynamicObject(d DynamicObject, proto *Object) *Object {
 	return (*Object)(o)
 }
 
+// hostRecover, deferred in a class hook, turns the exception a
+// DynamicObject's Set or Delete threw (a value's conversion, say) into
+// the failed operation's: the hook can't throw itself.
+func (r *Runtime) hostRecover(ok *bool) {
+	if x := recover(); x != nil {
+		r.rt.HostThrow(r.caught(x))
+		*ok = false
+	}
+}
+
 func (r *Runtime) dynamicClass() *object.Class {
 	tab := r.rt.Atoms
 	dyn := func(o *object.Object) DynamicObject { return o.Host().(DynamicObject) }
@@ -142,19 +152,21 @@ func (r *Runtime) dynamicClass() *object.Class {
 			}
 			return object.Property{Value: v.raw(), Flags: object.Writable | object.Enumerable | object.Configurable}, true
 		},
-		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) bool {
+		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) (ok bool) {
 			if tab.IsSymbol(k) {
 				return o.OrdinaryDefineOwnProperty(k, p)
 			}
 			if p.IsAccessor() {
 				return false
 			}
+			defer r.hostRecover(&ok)
 			return dyn(o).Set(tab.Name(k).String(), Value(p.Value))
 		},
-		Delete: func(o *object.Object, k atom.Atom) bool {
+		Delete: func(o *object.Object, k atom.Atom) (ok bool) {
 			if tab.IsSymbol(k) {
 				return o.OrdinaryDelete(k)
 			}
+			defer r.hostRecover(&ok)
 			return dyn(o).Delete(tab.Name(k).String())
 		},
 		OwnKeys: func(o *object.Object) []atom.Atom {
