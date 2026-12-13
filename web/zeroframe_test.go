@@ -634,3 +634,30 @@ form.submit();
 		t.Errorf("a script's form: the frame is at %v", got)
 	}
 }
+
+// An iframe put in with no src has its about:blank at once: its load
+// fires before the insertion returns (login SDKs wait for it to set the
+// frame's src), and again for what src then loads.
+func TestFrameBlankLoadsAtInsertion(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>
+var log = [];
+window.addEventListener("load", function () {
+  var f = document.createElement("iframe");
+  f.addEventListener("load", function () {
+    log.push("load " + (f.getAttribute("src") || "blank"));
+    if (!f.getAttribute("src")) f.src = "https://b.com/sso";
+  });
+  document.body.appendChild(f);
+  log.push("appended");
+});
+</script>`,
+		"https://b.com/sso": `<!doctype html><p>sso`,
+	})
+	for i := 0; i < 5 && !strings.Contains(eval(t, z, `log.join()`), "b.com"); i++ {
+		z.Settle(testText, 800, 600, 300*time.Millisecond)
+	}
+	if got, want := eval(t, z, `log.join(", ")`), "load blank, appended, load https://b.com/sso"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

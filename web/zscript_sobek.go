@@ -802,7 +802,21 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		o.inserted(n) // into another window's document: its to run
 		return
 	}
+	var blank []*dom.Node // iframes with nothing to load
+	defer func() {
+		// An iframe put in with no src or srcdoc has its about:blank at
+		// once: its load fires now, before the insertion returns, as in
+		// browsers (pages wait for it to give the frame its src).
+		for _, x := range blank {
+			if x.Connected() {
+				e.fireOn(x, "load", false)
+			}
+		}
+	}()
 	n.Walk(func(x *dom.Node) bool {
+		if x.Is(atom.Iframe) && x.Namespace == "" && x.Connected() && !x.HasAttr("srcdoc") && strings.TrimSpace(x.Attr("src")) == "" {
+			blank = append(blank, x)
+		}
 		if x.Is(atom.Link) && x.Connected() && !e.ran[x] {
 			rels := strings.Fields(strings.ToLower(x.Attr("rel")))
 			if href := strings.TrimSpace(x.Attr("href")); has(rels, "stylesheet") && href != "" && e.d.sheets != nil {
