@@ -40,6 +40,8 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	// navDoc is the document whose navigation was last logged.
+	navDoc  *zeroDoc
 	con     consoleBuf // the console's lines (zconsole.go)
 	fetch   Fetcher
 	dark    bool

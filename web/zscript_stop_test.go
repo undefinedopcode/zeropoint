@@ -67,3 +67,30 @@ setTimeout(function measure() {
 		t.Errorf("no layouts told in:\n%s", all)
 	}
 }
+
+// The engine's work for a script (layouts it forced) isn't the script's
+// time, up to maxEngineGrace times the limit: past that it's stopped.
+func TestScriptLimitEngineGrace(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><p>x</p>`), "https://e.com/")
+	e := z.js
+	const limit = 60 * time.Millisecond
+	work := func(engine, wall time.Duration) func() error {
+		return func() error {
+			e.engineWork.Add(int64(engine))
+			time.Sleep(wall)
+			return nil
+		}
+	}
+	// two limits' layouts: given the time
+	if err := e.guardErr(limit, work(2*limit, 2*limit+limit/2)); err != nil {
+		t.Errorf("stopped for the engine's work: %v", err)
+	}
+	// no engine work: stopped at the limit
+	if err := e.guardErr(limit, work(0, 2*limit)); err == nil {
+		t.Error("not stopped")
+	}
+	// more engine work than the grace: stopped all the same
+	if err := e.guardErr(limit, work(100*limit, (maxEngineGrace+2)*limit)); err == nil {
+		t.Error("not stopped past the grace")
+	}
+}

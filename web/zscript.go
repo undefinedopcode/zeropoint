@@ -77,6 +77,9 @@ type scriptEnv struct {
 	waiting atomic.Int32
 	// yielding is the time its tasks have yielded for, in all (ns).
 	yielding atomic.Int64
+	// engineWork is the time spent laying out and styling for its
+	// scripts (a script asking where something is), in all (ns).
+	engineWork atomic.Int64
 	// busy says a task is running (stopMu holds it still): what stops
 	// it from another goroutine (stop) may interrupt the runtime only
 	// then, or the next task would be stopped instead.
@@ -471,7 +474,9 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	done, fired := false, false
 	var t *time.Timer
 	yielded := e.yielding.Load() // the window's turns (zerowork.go) aren't the script's
-	mu.Lock()                    // t is set before the timer can read it
+	// nor is the engine's work for it (layouts it forced), up to a point
+	worked, grace := e.engineWork.Load(), time.Duration(0)
+	mu.Lock() // t is set before the timer can read it
 	t = time.AfterFunc(limit, func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -483,6 +488,13 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		if y := e.yielding.Load(); !done && y > yielded {
 			t.Reset(time.Duration(y - yielded))
 			yielded = y
+			return
+		}
+		if w := e.engineWork.Load(); !done && w > worked && grace < maxEngineGrace*limit {
+			more := min(time.Duration(w-worked), maxEngineGrace*limit-grace)
+			grace += more
+			worked = w
+			t.Reset(more)
 			return
 		}
 		if !done { // not once f's over: that would stop what runs next
@@ -553,6 +565,20 @@ type spent struct {
 }
 
 func (s *spent) since(t time.Time) { s.n++; s.d += time.Since(t) }
+
+// spend counts the work begun at t in s, and as the engine's, not the
+// script's, for its time limit.
+func (e *scriptEnv) spend(s *spent, t time.Time) {
+	d := time.Since(t)
+	s.n++
+	s.d += d
+	e.engineWork.Add(int64(d))
+}
+
+// maxEngineGrace is how many times its limit a task may be given again
+// for the engine's work on its behalf: a script that makes the page lay
+// out again and again is still stopped.
+const maxEngineGrace = 3
 
 func (c taskCost) String() string {
 	var parts []string

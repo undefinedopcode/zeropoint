@@ -100,7 +100,11 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		z.js.fire(windowKey{}, newEvent("pagehide", false, false))
 		z.closeScripts()
 	}
-	if z.host == nil && d.url != nil {
+	if z.host == nil && d.url != nil && d != z.navDoc && (z.navDoc == nil || d.nav == 0 || d.nav != z.navDoc.nav) {
+		// (once a navigation: not again for each frame a document
+		// without scripts, a partial one, is shown, nor when the
+		// whole page follows the part of it shown early)
+		z.navDoc = d
 		z.addConsole(ConsoleEntry{Level: "nav", Text: "Navigated to " + d.url.String()})
 	}
 	if scriptable(d) {

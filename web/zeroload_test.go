@@ -61,6 +61,38 @@ func TestZeroProgressive(t *testing.T) {
 	}
 }
 
+// TestZeroProgressiveNavigatedOnce: a page shown in part, then whole,
+// is one navigation in the console, however often the part is laid out.
+func TestZeroProgressiveNavigatedOnce(t *testing.T) {
+	defer func(d time.Duration) { earlyShow = d }(earlyShow)
+	earlyShow = 20 * time.Millisecond
+	pr, pw := io.Pipe()
+	z := NewZero(ZeroOptions{Scripts: true, Fetcher: FetcherFunc(func(ctx context.Context, r *Request) (*Response, error) {
+		return &Response{URL: r.URL, Status: 200, ContentType: "text/html", Charset: "utf-8", Body: pr}, nil
+	})})
+	z.Load("https://e.com/slow")
+	fmt.Fprintf(pw, "<p>%s</p>", strings.Repeat("first part ", 100))
+	eventually(t, "the first part shown", func() bool { d := z.docNow(); return d != nil && d.partial })
+	for range 5 {
+		z.relayout()
+	}
+	fmt.Fprintf(pw, "<p>the rest</p>")
+	pw.Close()
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	z.relayout()
+	n := 0
+	for _, e := range z.ConsoleSince(0) {
+		if e.Level == "nav" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d navigations logged, want 1", n)
+	}
+}
+
 func TestZeroLateSheet(t *testing.T) {
 	defer func(d time.Duration) { sheetWait = d }(sheetWait)
 	sheetWait = 30 * time.Millisecond

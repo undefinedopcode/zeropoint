@@ -100,7 +100,11 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		z.js.fire(windowKey{}, newEvent("pagehide", false, false))
 		z.closeScripts()
 	}
-	if z.host == nil && d.url != nil {
+	if z.host == nil && d.url != nil && d != z.navDoc && (z.navDoc == nil || d.nav == 0 || d.nav != z.navDoc.nav) {
+		// (once a navigation: not again for each frame a document
+		// without scripts, a partial one, is shown, nor when the
+		// whole page follows the part of it shown early)
+		z.navDoc = d
 		z.addConsole(ConsoleEntry{Level: "nav", Text: "Navigated to " + d.url.String()})
 	}
 	if scriptable(d) {
@@ -154,7 +158,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 		return
 	}
 	e.sheetsDirty = false
-	defer e.cost.sheets.since(time.Now())
+	defer e.spend(&e.cost.sheets, time.Now())
 	d.sheets.prefetch(d.dom, d.base)
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
 	if d.sheets.pending() {
@@ -206,7 +210,7 @@ func (z *Zero) scriptLayout() {
 	}
 	z.laying = true
 	defer func() { z.laying = false }()
-	defer e.cost.layouts.since(time.Now())
+	defer e.spend(&e.cost.layouts, time.Now())
 	z.layoutDoc(d, z.viewTS, z.viewW, z.viewH, z.lastImg)
 }
 
@@ -220,7 +224,7 @@ func (z *Zero) scriptStyled() {
 	// bring the laid-out page up to date with: styling here clears the
 	// marks it would go by.
 	if e := z.scriptsOn(); e != nil && !z.laying {
-		defer e.cost.styles.since(time.Now())
+		defer e.spend(&e.cost.styles, time.Now())
 		z.scriptSheets(z.cur)
 		st := z.cur.styler
 		st.Track = true
