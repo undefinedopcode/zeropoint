@@ -61,6 +61,9 @@ type fnAlt struct {
 	home   *object.Object // a method's home object
 	fields *Function      // a class constructor's initializer of its instances' fields
 	realm  uint16         // a native's realm's id
+	// src is a class's source text, its default constructor having none
+	// of its own (for toString).
+	src string
 }
 
 func (f *Function) nativeFn() Native {

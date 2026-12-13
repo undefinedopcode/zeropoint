@@ -133,7 +133,7 @@ const (
 	OpGetIter        // A = B's iterator, A+1 its next method
 	OpIterNext       // A = the next value of the iterator in B (next in B+1); goto C when done
 	OpIterClose      // close the iterator in A (B = 1: a throw's, its errors ignored)
-	OpClass          // A = a class (its constructor Inner[B], -1 for none; D=1: it extends C; named E), A+1 its prototype
+	OpClass          // A = a class (its constructor Inner[B], -1 for none; D=1: it extends C; named E; its source text F to G), A+1 its prototype
 	OpMethod         // B.name C = method A (D: 0 a method, 1 a getter, 2 a setter), its home object B
 	OpMethodE        // B[C] = method A (D as for OpMethod)
 	OpSuperCall      // A = this = super(regs B..B+C)
@@ -208,7 +208,7 @@ var opLen = [opCount]uint8{
 	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
-	OpClass: 5, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 2, OpGetImport: 2, OpImportMeta: 1,
+	OpClass: 7, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 2, OpGetImport: 2, OpImportMeta: 1,
 	OpIterRest: 2, OpObjRest: 4, OpRestArgs: 2, OpArrAppend: 3, OpCallArr: 4, OpSuperCallA: 2, OpCopyData: 2, OpSetName: 3, OpGetAsyncIter: 2, OpAsyncNext: 2, OpIterResult: 4, OpAsyncClose: 4, OpCheckObj: 1, OpDelegateA: 6, OpTypeError: 2, OpTemplate: 2, OpSuperCallArrow: 4, OpSuperSet: 3, OpRegExp: 2, OpAsyncInit: 1, OpGenInit: 1, OpYield: 3, OpSuperGetA: 3, OpInheritHome: 1, OpPrivName: 2, OpPrivGet: 3, OpPrivSet: 3, OpPrivIn: 3, OpPrivAdd: 5, OpDefField: 3, OpClassInit: 4, OpInitFields: 1, OpResume: 3, OpDelegate: 5,
 }
 

@@ -2088,7 +2088,9 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 			in.SourceStart, in.SourceEnd = int(cl.Idx0())-1, int(cl.Idx1())-1
 		}
 	}
-	c.emitOp(OpClass, F, ctor, h, hasH, c.konst(atom.New(nameHint).Value()))
+	// (Its source text: a constructor it has takes it, one it hasn't is
+	// given it, for toString.)
+	c.emitOp(OpClass, F, ctor, h, hasH, c.konst(atom.New(nameHint).Value()), int32(cl.Idx0())-1, int32(cl.Idx1())-1)
 	for i, el := range cl.Body {
 		if f, ok := el.(*ast.FieldDefinition); ok && f.Computed {
 			k := int32(c.temp())

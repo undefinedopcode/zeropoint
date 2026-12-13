@@ -40,7 +40,7 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 		length = code.Length
 	} else {
 		F = &Function{}
-		F.alt = &fnAlt{realm: rt.realmID, native: func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
+		F.alt = &fnAlt{realm: rt.realmID, src: rt.classSource(fr, ops), native: func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
 			return value.Undefined, rt.typeError("Class constructor %s cannot be invoked without 'new'", atom.StringOf(name))
 		}}
 		if derived {
@@ -290,4 +290,18 @@ func (rt *Runtime) newThis(callee *Function) (value.Value, *Throw) {
 		return value.Undefined, th
 	}
 	return o.Value(), nil
+}
+
+// classSource is a class's source text, from OpClass's operands: none
+// for the engine's own (built-in) code, as for its functions.
+func (rt *Runtime) classSource(fr *frame, ops []uint32) string {
+	c := fr.f
+	start, end := int(int32(ops[4])), int(int32(ops[5]))
+	if c == nil || c.Source == nil || start < 0 || end <= start || end > len(*c.Source) {
+		return ""
+	}
+	if c.File != nil && rt.builtinFiles[c.File.Name()] {
+		return ""
+	}
+	return (*c.Source)[start:end]
 }

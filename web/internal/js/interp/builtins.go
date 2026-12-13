@@ -879,6 +879,9 @@ func (rt *Runtime) setupFunction() {
 		if c := f.code; c != nil && c.Source != nil && c.SourceEnd > c.SourceStart && (c.File == nil || !rt.builtinFiles[c.File.Name()]) {
 			return atom.New((*c.Source)[c.SourceStart:c.SourceEnd]).Value(), nil
 		}
+		if f.alt != nil && f.alt.src != "" {
+			return atom.New(f.alt.src).Value(), nil
+		}
 		name := ""
 		if nv, _ := f.Get(rt.atoms.name); atom.StringOf(nv) != nil {
 			name = atom.StringOf(nv).String()
