@@ -683,7 +683,7 @@ func (e *scriptEnv) setupForms() {
 	e.method(html, "show", func(n *dom.Node, _ sobek.FunctionCall) any { n.SetAttr("open", ""); return sobek.Undefined() })
 	e.method(html, "close", func(n *dom.Node, _ sobek.FunctionCall) any { n.RemoveAttr("open"); return sobek.Undefined() })
 	// <a>'s URL parts: setting one sets href to the URL with it changed.
-	for _, part := range []string{"protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
+	for _, part := range []string{"protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
 		var set func(n *dom.Node, v sobek.Value)
 		if part != "origin" {
@@ -696,11 +696,9 @@ func (e *scriptEnv) setupForms() {
 				if !ok {
 					return
 				}
-				u, err := url.Parse(e.resolve(h))
-				if err != nil || !setURLPart(u, part, v.String()) {
-					return
+				if href, ok := setURLPartOf(e.resolve(h), part, v.String()); ok {
+					n.SetAttr("href", href)
 				}
-				n.SetAttr("href", u.String())
 			}
 		}
 		e.acc(html, part, func(n *dom.Node) any {
@@ -708,126 +706,9 @@ func (e *scriptEnv) setupForms() {
 			if !ok {
 				return ""
 			}
-			u, err := url.Parse(e.resolve(v))
-			if err != nil {
-				return ""
-			}
-			return urlPart(u, part)
+			return urlPartOf(e.resolve(v), part)
 		}, set)
 	}
-}
-
-// urlPart is a part of a URL as location and <a> give it.
-// setURLPart sets one of u's parts as URL's setters do (simply: the
-// cases pages use); false if the value can't be one.
-func setURLPart(u *url.URL, part, v string) bool {
-	switch part {
-	case "protocol":
-		s := strings.ToLower(strings.TrimSuffix(strings.SplitN(v, ":", 2)[0], ":"))
-		if s == "" || !isScheme(s) {
-			return false
-		}
-		u.Scheme = s
-	case "host":
-		if v == "" {
-			return false
-		}
-		u.Host = v
-	case "hostname":
-		if v == "" || strings.ContainsAny(v, ":/?#") {
-			return false
-		}
-		if p := u.Port(); p != "" {
-			u.Host = v + ":" + p
-		} else {
-			u.Host = v
-		}
-	case "port":
-		digits := v // its leading digits
-		if i := strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 {
-			digits = v[:i]
-		}
-		if v != "" && digits == "" {
-			return false
-		}
-		if digits == "" || specialPort(u.Scheme) == digits {
-			u.Host = u.Hostname()
-		} else {
-			u.Host = u.Hostname() + ":" + digits
-		}
-	case "pathname":
-		if !strings.HasPrefix(v, "/") {
-			v = "/" + v
-		}
-		p, err := url.PathUnescape(v)
-		if err != nil {
-			p = v
-		}
-		u.Path, u.RawPath = p, ""
-	case "search":
-		u.RawQuery = strings.TrimPrefix(v, "?")
-		u.ForceQuery = false
-	case "hash":
-		f := strings.TrimPrefix(v, "#")
-		if ff, err := url.PathUnescape(f); err == nil {
-			f = ff
-		}
-		u.Fragment, u.RawFragment = f, ""
-	}
-	return true
-}
-
-func isScheme(s string) bool {
-	for i, r := range s {
-		if !(r >= 'a' && r <= 'z' || i > 0 && (r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.')) {
-			return false
-		}
-	}
-	return true
-}
-
-// specialPort is a special scheme's default port, as URLs leave out.
-func specialPort(scheme string) string {
-	return map[string]string{"http": "80", "https": "443", "ws": "80", "wss": "443", "ftp": "21"}[scheme]
-}
-
-func urlPart(u *url.URL, part string) string {
-	switch part {
-	case "protocol":
-		return u.Scheme + ":"
-	case "host":
-		return u.Host
-	case "hostname":
-		return u.Hostname()
-	case "port":
-		return u.Port()
-	case "pathname":
-		if u.Opaque != "" {
-			return u.Opaque
-		}
-		if u.Path == "" {
-			return "/"
-		}
-		return u.EscapedPath()
-	case "search":
-		if u.RawQuery == "" {
-			return ""
-		}
-		return "?" + u.RawQuery
-	case "hash":
-		if u.Fragment == "" {
-			return ""
-		}
-		return "#" + u.EscapedFragment()
-	case "origin":
-		if u.Scheme == "file" {
-			return "null"
-		}
-		return u.Scheme + "://" + u.Host
-	case "href":
-		return u.String()
-	}
-	return ""
 }
 
 // ------------------------------------------------------------ document --
@@ -1543,26 +1424,16 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 		var set sobek.Value
 		if part != "origin" {
 			set = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-				u := *cur()
 				v := c.Argument(0).String()
-				switch part {
-				case "href":
+				if part == "href" {
 					e.navigate(v, false)
 					return sobek.Undefined()
-				case "hash":
-					u.Fragment = strings.TrimPrefix(v, "#")
-				case "search":
-					u.RawQuery = strings.TrimPrefix(v, "?")
-				case "pathname":
-					u.Path = v
-				case "hostname":
-					u.Host = v
-				case "host":
-					u.Host = v
-				case "protocol":
-					u.Scheme = strings.TrimSuffix(v, ":")
 				}
-				e.navigate(u.String(), false)
+				href, ok := setURLPartOf(cur().String(), part, v)
+				if !ok {
+					return sobek.Undefined()
+				}
+				e.navigate(href, false)
 				return sobek.Undefined()
 			})
 		}

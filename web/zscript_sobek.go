@@ -891,11 +891,7 @@ func (e *scriptEnv) resolve(s string) string {
 	if base == nil {
 		return s
 	}
-	u, err := base.Parse(strings.TrimSpace(s))
-	if err != nil {
-		return s
-	}
-	return u.String()
+	return resolveAgainst(base, s)
 }
 
 // ------------------------------------------------------------- timers --

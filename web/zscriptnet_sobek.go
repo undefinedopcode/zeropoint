@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"io"
 	"net/http"
 	"net/url"
@@ -245,6 +246,47 @@ func (e *scriptEnv) setupNet() {
 			return vm.ToValue(strings.ToValidUTF8(string(b), "�"))
 		}
 		return vm.ToValue(string(b))
+	})
+	// urlParse(input, base?) and urlSet(href, part, value): URL's parts
+	// (urlPartNames' order), or null; formParse(s) and formEncode(s):
+	// URLSearchParams' parsing and serializing.
+	host.Set("urlParse", func(c sobek.FunctionCall) sobek.Value {
+		var base *string
+		if b := c.Argument(1); !sobek.IsUndefined(b) {
+			s := b.String()
+			base = &s
+		}
+		if p := newURLParts(c.Argument(0).String(), base); p != nil {
+			return vm.ToValue(p)
+		}
+		return sobek.Null()
+	})
+	host.Set("urlSet", func(c sobek.FunctionCall) sobek.Value {
+		if p := setURLParts(c.Argument(0).String(), c.Argument(1).String(), c.Argument(2).String()); p != nil {
+			return vm.ToValue(p)
+		}
+		return sobek.Null()
+	})
+	host.Set("formParse", func(c sobek.FunctionCall) sobek.Value {
+		var out []any
+		for _, kv := range wurl.FormParse(c.Argument(0).String()) {
+			out = append(out, []any{kv[0], kv[1]})
+		}
+		return vm.ToValue(out)
+	})
+	host.Set("formEncode", func(s string) string { return wurl.FormEncode(s) })
+	// encodingName(label) and decodeText(name, bytes, more): TextDecoder's.
+	host.Set("encodingName", func(label string) string { return textEncodingName(label) })
+	host.Set("decodeText", func(c sobek.FunctionCall) sobek.Value {
+		var b []byte
+		switch x := c.Argument(1).Export().(type) {
+		case sobek.ArrayBuffer:
+			b = x.Bytes()
+		case []byte:
+			b = x
+		}
+		s, rest, bad := decodeText(c.Argument(0).String(), b, c.Argument(2).ToBoolean())
+		return vm.ToValue([]any{s, rest, bad})
 	})
 	host.Set("encode", func(s string) sobek.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
 	host.Set("resolve", func(s string) string { return e.resolve(s) })

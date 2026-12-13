@@ -1252,39 +1252,24 @@
   function TextEncoder() {}
   TextEncoder.prototype.encoding = "utf-8";
   TextEncoder.prototype.encode = function (s) { return new Uint8Array(host.encode(String(s === undefined ? "" : s))); };
-  // TextDecoder decodes UTF-8 (other labels are taken as it); with
-  // {stream: true}, a character split between calls waits for its end.
+  // TextDecoder decodes the Encoding Standard's encodings, by their
+  // labels (the host's decoders); with {stream: true}, a character split
+  // between calls waits for its end.
   function TextDecoder(label, opts) {
-    var l = label === undefined ? "utf-8" : String(label).trim().toLowerCase();
-    if (l !== "utf-8" && l !== "utf8" && l !== "unicode-1-1-utf-8" && !/^(iso-8859-|windows-125|latin|ascii|us-ascii|utf-16)/.test(l))
+    var name = host.encodingName(label === undefined ? "utf-8" : String(label));
+    if (!name)
       throw new RangeError("Failed to construct 'TextDecoder': The encoding label provided ('" + label + "') is invalid.");
-    this.encoding = "utf-8";
+    this.encoding = name;
     this.fatal = !!(opts && opts.fatal);
     this.ignoreBOM = !!(opts && opts.ignoreBOM);
     this[$$buf] = null;
     this[$$started] = false;
   }
-  // utf8Tail is how many bytes at the end of b begin a character that
-  // isn't finished.
-  function utf8Tail(b) {
-    for (var k = 1; k <= 3 && k <= b.length; k++) {
-      var c = b[b.length - k];
-      if ((c & 0xc0) === 0x80) continue; // a continuation byte
-      var need = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
-      return need > k ? k : 0;
-    }
-    return 0;
-  }
-  function sameBytes(a, b) {
-    if (a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
   TextDecoder.prototype.decode = function (b, opts) {
     var stream = !!(opts && opts.stream);
     var bytes;
     if (b === undefined || b === null) bytes = new Uint8Array(0);
-    else if (b instanceof ArrayBuffer) bytes = new Uint8Array(b);
+    else if (b instanceof ArrayBuffer || (typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer)) bytes = new Uint8Array(b);
     else if (ArrayBuffer.isView(b)) bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
     else throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
     var pend = this[$$buf];
@@ -1295,14 +1280,18 @@
       bytes = all;
     }
     this[$$buf] = null;
-    if (stream) {
-      var t = utf8Tail(bytes);
-      if (t) { this[$$buf] = bytes.slice(bytes.length - t); bytes = bytes.subarray(0, bytes.length - t); }
-    }
-    var s = bytes.length ? host.utf8(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)) : "";
-    if (this.fatal && s.indexOf("\ufffd") >= 0 && !sameBytes(new Uint8Array(host.encode(s)), bytes))
+    var copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    var r = host.decodeText(this.encoding, copy.buffer, stream);
+    var s = r[0];
+    if (r[1]) this[$$buf] = bytes.slice(bytes.length - r[1]);
+    if (this.fatal && r[2]) {
+      this[$$buf] = null;
+      this[$$started] = false;
       throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
-    if (!this[$$started] && !this.ignoreBOM && s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+    }
+    if (!this[$$started] && !this.ignoreBOM && s.charCodeAt(0) === 0xfeff &&
+        (this.encoding === "utf-8" || this.encoding === "utf-16le" || this.encoding === "utf-16be")) s = s.slice(1);
     this[$$started] = stream && (this[$$started] || s.length > 0);
     return s;
   };
@@ -1310,44 +1299,76 @@
   def(g, "TextDecoder", TextDecoder);
 
   // ------------------------------------------------- URLSearchParams --
-  function enc(s) {
-    return encodeURIComponent(s).replace(/%20/g, "+").replace(/[!'()~]/g, function (c) {
-      return "%" + c.charCodeAt(0).toString(16).toUpperCase();
-    });
+  // Its list's parsing and serializing are application/x-www-form-
+  // urlencoded's (the host's); a URL's search params update its query.
+  function formList(s) {
+    var out = [], l = host.formParse(s) || [];
+    for (var i = 0; i < l.length; i++) out.push([l[i][0], l[i][1]]);
+    return out;
   }
-  function dec(s) {
-    try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch (e) { return s; }
+  function needArgs(n, want, method) {
+    if (n < want) throw new TypeError("Failed to execute '" + method + "' on 'URLSearchParams': " + want + " argument" + (want > 1 ? "s" : "") + " required, but only " + n + " present.");
   }
   function URLSearchParams(init) {
+    if (!new.target) throw new TypeError("Failed to construct 'URLSearchParams': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     this[$$list] = [];
     this[$$url] = null;
-    if (init === undefined || init === null) return;
-    if (typeof init === "object") {
-      if (typeof init[Symbol.iterator] === "function") {
-        for (var p of init) this[$$list].push([String(p[0]), String(p[1])]);
+    if (init === undefined || init === null) {
+      if (init === null) this[$$list] = formList("null");
+      return;
+    }
+    if (typeof init === "object" || typeof init === "function") {
+      if (init instanceof URLSearchParams) { this[$$list] = init[$$list].map(function (p) { return [p[0], p[1]]; }); return; }
+      var it = init[Symbol.iterator];
+      if (it !== undefined && it !== null) {
+        if (typeof it !== "function") throw new TypeError("Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.");
+        for (var p of init) {
+          if (p === null || typeof p !== "object" && typeof p !== "function" || typeof p[Symbol.iterator] !== "function")
+            throw new TypeError("Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.");
+          var pair = Array.from(p);
+          if (pair.length !== 2) throw new TypeError("Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
+          this[$$list].push([String(pair[0]), String(pair[1])]);
+        }
       } else {
-        for (var k of Object.keys(init)) this[$$list].push([k, String(init[k])]);
+        for (var k of Reflect.ownKeys(init)) {
+          var d = Object.getOwnPropertyDescriptor(init, k);
+          if (!d || !d.enumerable) continue;
+          if (typeof k === "symbol") throw new TypeError("Failed to construct 'URLSearchParams': Cannot convert a Symbol value to a string");
+          var v = init[k];
+          var found = false;
+          for (var q of this[$$list]) if (q[0] === k) { q[1] = String(v); found = true; break; }
+          if (!found) this[$$list].push([k, String(v)]);
+        }
       }
       return;
     }
     var s = String(init);
     if (s.charAt(0) === "?") s = s.slice(1);
-    var self = this;
-    s.split("&").forEach(function (part) {
-      if (!part) return;
-      var i = part.indexOf("=");
-      if (i < 0) self[$$list].push([dec(part), ""]);
-      else self[$$list].push([dec(part.slice(0, i)), dec(part.slice(i + 1))]);
-    });
+    this[$$list] = formList(s);
   }
   URLSearchParams.prototype = {
-    [$$changed]: function () { if (this[$$url]) this[$$url][$$query](this.toString()); },
-    append: function (k, v) { this[$$list].push([String(k), String(v)]); this[$$changed](); },
-    delete: function (k) { k = String(k); this[$$list] = this[$$list].filter(function (p) { return p[0] !== k; }); this[$$changed](); },
-    get: function (k) { k = String(k); for (var p of this[$$list]) if (p[0] === k) return p[1]; return null; },
-    getAll: function (k) { k = String(k); return this[$$list].filter(function (p) { return p[0] === k; }).map(function (p) { return p[1]; }); },
-    has: function (k) { return this.get(k) !== null; },
-    set: function (k, v) {
+    [$$changed]: function () { var u = this[$$url]; if (u) u[$$query](this.toString()); },
+    append: function append(k, v) { needArgs(arguments.length, 2, "append"); this[$$list].push([String(k), String(v)]); this[$$changed](); },
+    delete: function (k, v) {
+      needArgs(arguments.length, 1, "delete");
+      k = String(k);
+      var hasV = v !== undefined;
+      if (hasV) v = String(v);
+      this[$$list] = this[$$list].filter(function (p) { return !(p[0] === k && (!hasV || p[1] === v)); });
+      this[$$changed]();
+    },
+    get: function get(k) { needArgs(arguments.length, 1, "get"); k = String(k); for (var p of this[$$list]) if (p[0] === k) return p[1]; return null; },
+    getAll: function getAll(k) { needArgs(arguments.length, 1, "getAll"); k = String(k); return this[$$list].filter(function (p) { return p[0] === k; }).map(function (p) { return p[1]; }); },
+    has: function has(k, v) {
+      needArgs(arguments.length, 1, "has");
+      k = String(k);
+      var hasV = v !== undefined;
+      if (hasV) v = String(v);
+      for (var p of this[$$list]) if (p[0] === k && (!hasV || p[1] === v)) return true;
+      return false;
+    },
+    set: function set(k, v) {
+      needArgs(arguments.length, 2, "set");
       k = String(k); v = String(v);
       var found = false, out = [];
       for (var p of this[$$list]) {
@@ -1358,88 +1379,84 @@
       this[$$list] = out;
       this[$$changed]();
     },
-    sort: function () { this[$$list].sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }); this[$$changed](); },
-    forEach: function (f, t) { for (var p of this[$$list]) f.call(t, p[1], p[0], this); },
-    keys: function () { return this[$$list].map(function (p) { return p[0]; })[Symbol.iterator](); },
-    values: function () { return this[$$list].map(function (p) { return p[1]; })[Symbol.iterator](); },
-    entries: function () { return this[$$list].map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); },
-    toString: function () { return this[$$list].map(function (p) { return enc(p[0]) + "=" + enc(p[1]); }).join("&"); },
+    sort: function sort() {
+      // stable, by the names' UTF-16 code units
+      var l = this[$$list].map(function (p, i) { return [p, i]; });
+      l.sort(function (a, b) { return a[0][0] < b[0][0] ? -1 : a[0][0] > b[0][0] ? 1 : a[1] - b[1]; });
+      this[$$list] = l.map(function (x) { return x[0]; });
+      this[$$changed]();
+    },
+    forEach: function forEach(f, t) {
+      if (typeof f !== "function") throw new TypeError("Failed to execute 'forEach' on 'URLSearchParams': The callback provided as parameter 1 is not a function.");
+      for (var i = 0; i < this[$$list].length; i++) { var p = this[$$list][i]; f.call(t, p[1], p[0], this); }
+    },
+    keys: function keys() { return listIter(this, function (p) { return p[0]; }); },
+    values: function values() { return listIter(this, function (p) { return p[1]; }); },
+    entries: function entries() { return listIter(this, function (p) { return [p[0], p[1]]; }); },
+    toString: function toString() { return this[$$list].map(function (p) { return host.formEncode(p[0]) + "=" + host.formEncode(p[1]); }).join("&"); },
     get size() { return this[$$list].length; }
   };
+  // listIter iterates a URLSearchParams' list live (entries added or
+  // removed while iterating are seen).
+  var paramsIterProto = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())), {
+    [Symbol.toStringTag]: { value: "URLSearchParams Iterator", configurable: true }
+  });
+  def(paramsIterProto, "next", function next() {
+    var st = this[$$state];
+    if (!st) throw new TypeError("Illegal invocation");
+    var l = st.o[$$list];
+    if (st.i >= l.length) return { value: undefined, done: true };
+    return { value: st.f(l[st.i++]), done: false };
+  });
+  function listIter(o, f) {
+    var it = Object.create(paramsIterProto);
+    it[$$state] = { o: o, f: f, i: 0 };
+    return it;
+  }
   URLSearchParams.prototype[Symbol.iterator] = URLSearchParams.prototype.entries;
+  Object.defineProperty(URLSearchParams.prototype, Symbol.toStringTag, { value: "URLSearchParams", configurable: true });
   def(g, "URLSearchParams", URLSearchParams);
 
   // --------------------------------------------------------------- URL --
-  var urlRE = /^([a-zA-Z][a-zA-Z0-9+.-]*):(?:\/\/(?:([^:@\/?#]*)(?::([^@\/?#]*))?@)?([^:\/?#]*|\[[^\]]*\])(?::(\d*))?)?([^?#]*)(\?[^#]*)?(#.*)?$/;
-  var defaultPorts = { "http:": "80", "https:": "443", "ws:": "80", "wss:": "443", "ftp:": "21" };
+  // A URL's record is the host's (the URL Standard's parser): the object
+  // keeps its parts, and each setter has the host apply it to the href.
+  var urlIdx = { href: 0, origin: 1, protocol: 2, username: 3, password: 4, host: 5, hostname: 6, port: 7, pathname: 8, search: 9, hash: 10 };
   function URL(u, base) {
-    this[$$slot] = {};
+    if (!new.target) throw new TypeError("Failed to construct 'URL': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'URL': 1 argument required, but only 0 present.");
     var s = String(u);
-    if (base !== undefined) s = resolveAgainst(s, String(base instanceof URL ? base.href : base));
-    else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) throw new TypeError("Failed to construct 'URL': Invalid URL '" + s + "'");
-    var m = urlRE.exec(s.trim());
-    if (!m) throw new TypeError("Failed to construct 'URL': Invalid URL '" + s + "'");
-    this.protocol = m[1].toLowerCase() + ":";
-    this.username = m[2] || "";
-    this.password = m[3] || "";
-    this.hostname = (m[4] || "").toLowerCase();
-    this.port = m[5] && m[5] !== defaultPorts[this.protocol] ? m[5] : "";
-    this[$$special] = m[4] !== undefined;
-    this.pathname = m[6] || (this[$$special] ? "/" : "");
-    this.hash = m[8] && m[8] !== "#" ? m[8] : "";
-    this[$$slot].searchParams = new URLSearchParams(m[7] || "");
-    this.searchParams[$$url] = this;
-    this[$$search] = m[7] && m[7] !== "?" ? m[7] : "";
-    if (this[$$special] && (this.protocol === "http:" || this.protocol === "https:") && !this.hostname)
-      throw new TypeError("Failed to construct 'URL': Invalid URL '" + s + "'");
+    var p = host.urlParse(s, base === undefined ? undefined : String(base));
+    if (!p) throw new TypeError("Failed to construct 'URL': Invalid URL" + (base === undefined ? "" : " '" + s + "' with base '" + String(base) + "'"));
+    this[$$parts] = Array.prototype.slice.call(p);
+    var sp = new URLSearchParams();
+    sp[$$list] = formList(this[$$parts][9].slice(1));
+    sp[$$url] = this;
+    this[$$slot] = { searchParams: sp };
   }
-  function resolveAgainst(s, base) {
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return s;
-    var b = new URL(base);
-    if (s.indexOf("//") === 0) return b.protocol + s;
-    var origin = b.protocol + "//" + (b.username ? b.username + (b.password ? ":" + b.password : "") + "@" : "") + b.host;
-    if (s === "") return b.href.replace(/#.*$/, "");
-    if (s.charAt(0) === "#") return b.href.replace(/#.*$/, "") + s;
-    if (s.charAt(0) === "?") return origin + b.pathname + s;
-    var path;
-    if (s.charAt(0) === "/") path = s;
-    else path = b.pathname.replace(/[^\/]*$/, "") + s;
-    var tail = "", i = path.search(/[?#]/);
-    if (i >= 0) { tail = path.slice(i); path = path.slice(0, i); }
-    var out = [];
-    path.split("/").forEach(function (seg, n, all) {
-      if (seg === "..") { if (out.length > 1) out.pop(); if (n === all.length - 1) out.push(""); }
-      else if (seg === ".") { if (n === all.length - 1) out.push(""); }
-      else out.push(seg);
-    });
-    return origin + out.join("/") + tail;
-  }
+  var $$parts = host.priv("parts");
+  function urlOf(o) { var p = o == null ? undefined : o[$$parts]; if (!p) throw new TypeError("Illegal invocation"); return p; }
   URL.prototype = {
-    [$$query]: function (q) { this[$$search] = q ? "?" + q : ""; },
-    get search() { return this[$$search]; },
-    set search(v) {
-      v = String(v);
-      if (v && v.charAt(0) !== "?") v = "?" + v;
-      this[$$search] = v === "?" ? "" : v;
-      var p = new URLSearchParams(this[$$search]);
-      this.searchParams[$$list] = p[$$list];
-    },
-    get host() { return this.hostname + (this.port ? ":" + this.port : ""); },
-    set host(v) { var m = /^([^:]*)(?::(\d*))?$/.exec(String(v)); if (m) { this.hostname = m[1]; this.port = m[2] || ""; } },
-    get origin() {
-      if (this.protocol === "http:" || this.protocol === "https:" || this.protocol === "ws:" || this.protocol === "wss:")
-        return this.protocol + "//" + this.host;
-      return "null";
-    },
-    get href() {
-      var auth = this.username ? this.username + (this.password ? ":" + this.password : "") + "@" : "";
-      var s = this.protocol + (this[$$special] ? "//" + auth + this.host : "") + this.pathname;
-      return s + this[$$search] + this.hash;
-    },
-    set href(v) { var u = new URL(v); for (var k of ["protocol", "username", "password", "hostname", "port", "pathname", "hash", $$special, $$search]) this[k] = u[k]; this.searchParams[$$list] = u.searchParams[$$list]; },
-    toString: function () { return this.href; },
-    toJSON: function () { return this.href; }
+    [$$query]: function (q) { var p = host.urlSet(this[$$parts][0], "query", q); if (p) this[$$parts] = Array.prototype.slice.call(p); },
+    toString: function toString() { return urlOf(this)[0]; },
+    toJSON: function toJSON() { return urlOf(this)[0]; }
   };
+  Object.keys(urlIdx).forEach(function (k) {
+    var i = urlIdx[k];
+    var d = { get: { ["get " + k]: function () { return urlOf(this)[i]; } }["get " + k], enumerable: true, configurable: true };
+    if (k !== "origin") d.set = { ["set " + k]: function (v) {
+      var parts = urlOf(this);
+      v = String(v);
+      var p = host.urlSet(parts[0], k, v);
+      if (!p) {
+        if (k === "href") throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL '" + v + "'");
+        return;
+      }
+      this[$$parts] = Array.prototype.slice.call(p);
+      if (k === "href" || k === "search") this.searchParams[$$list] = formList(this[$$parts][9].slice(1));
+    } }["set " + k];
+    Object.defineProperty(URL.prototype, k, d);
+  });
+  Object.defineProperty(URL.prototype, Symbol.toStringTag, { value: "URL", configurable: true });
   // A Blob's URL: its contents, which fetch, scripts and workers load
   // (the engine's, for the page's life or until revoked).
   URL.createObjectURL = function createObjectURL(b) {
@@ -1447,9 +1464,15 @@
     return host.blobURL(blobBuffer(b), b.type);
   };
   URL.revokeObjectURL = function revokeObjectURL(u) { host.blobRevoke(String(u)); };
-  URL.parse = function parse(u, b) { try { return new URL(u, b); } catch (e) { return null; } };
-  URL.canParse = function (u, b) { try { new URL(u, b); return true; } catch (e) { return false; } };
-  slots(URL, ["searchParams"], ["protocol", "username", "password", "hostname", "port", "pathname", "hash"]);
+  URL.parse = function parse(u, b) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'parse' on 'URL': 1 argument required, but only 0 present.");
+    try { return new URL(u, b); } catch (e) { return null; }
+  };
+  URL.canParse = function canParse(u, b) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'canParse' on 'URL': 1 argument required, but only 0 present.");
+    return !!host.urlParse(String(u), b === undefined ? undefined : String(b));
+  };
+  slots(URL, ["searchParams"]);
   def(g, "URL", URL);
   def(g, "webkitURL", URL);
 
