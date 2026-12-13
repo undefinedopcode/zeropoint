@@ -16,6 +16,9 @@ import (
 type ShadowRoot struct {
 	Mode           string // "open" or "closed"
 	DelegatesFocus bool
+	// Manual is slotAssignment "manual" (asked for: slots are still
+	// assigned by name, as slot.assign isn't supported).
+	Manual bool
 	// Adopted are adoptedStyleSheets' texts, in order.
 	Adopted []string
 
@@ -134,6 +137,20 @@ func slotsOf(root *Node) map[string]*Node {
 	walk(root)
 	sr.slots, sr.ver = m, v
 	return m
+}
+
+// Slots is the slots of shadow root root that can have nodes assigned
+// (the first of each name), in no order.
+func Slots(root *Node) []*Node {
+	if root == nil || root.sr == nil {
+		return nil
+	}
+	m := slotsOf(root)
+	out := make([]*Node, 0, len(m))
+	for _, s := range m {
+		out = append(out, s)
+	}
+	return out
 }
 
 // AssignedSlot is the slot n (a host's child) is shown in, or nil.

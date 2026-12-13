@@ -3,6 +3,7 @@
 package web
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -436,7 +437,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		if n.Shadow() != nil {
 			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
 		}
-		mode, focus := "", false
+		mode, focus, manual := "", false, false
 		if o := c.Arg(0).Object(); o != nil {
 			if m := o.Get("mode"); !m.IsUndefined() {
 				mode = m.String()
@@ -444,11 +445,22 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			if f := o.Get("delegatesFocus"); !f.IsUndefined() {
 				focus = f.Truthy()
 			}
+			if a := o.Get("slotAssignment"); !a.IsUndefined() {
+				switch vm.ToString(a) {
+				case "manual":
+					manual = true
+				case "named":
+				default:
+					panic(vm.TypeError("attachShadow: slotAssignment must be \"named\" or \"manual\""))
+				}
+			}
 		}
 		if mode != "open" && mode != "closed" {
 			panic(vm.TypeError("attachShadow: mode must be \"open\" or \"closed\""))
 		}
-		return n.AttachShadow(mode, focus)
+		r := n.AttachShadow(mode, focus)
+		r.ShadowInfo().Manual = manual
+		return r
 	})
 	e.acc(el, "shadowRoot", func(n *dom.Node) any {
 		if r := n.Shadow(); r != nil && r.ShadowInfo().Mode == "open" {
@@ -511,7 +523,12 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	e.acc(sr, "host", func(n *dom.Node) any { return n.Host() }, nil)
 	e.acc(sr, "mode", func(n *dom.Node) any { return n.ShadowInfo().Mode }, nil)
 	e.acc(sr, "delegatesFocus", func(n *dom.Node) any { return n.ShadowInfo().DelegatesFocus }, nil)
-	e.acc(sr, "slotAssignment", func(n *dom.Node) any { return "named" }, nil)
+	e.acc(sr, "slotAssignment", func(n *dom.Node) any {
+		if n.ShadowInfo().Manual {
+			return "manual"
+		}
+		return "named"
+	}, nil)
 	e.acc(sr, "activeElement", func(n *dom.Node) any {
 		f := e.z.focusEl
 		if f == nil {
@@ -591,10 +608,16 @@ func (e *scriptEnv) styleSheet(n *dom.Node, base, text string) {
 	e.z.restyled()
 }
 
-// slotWatch notes the slots whose assigned nodes may have changed (a
-// host's child came or went, or its slot attribute or a slot's name
-// changed, or slots came or went); slotchange is fired for those that
-// did, after the task.
+type slotSeen struct {
+	root  *dom.Node
+	nodes []*dom.Node
+}
+
+// slotWatch is called as parent's children (or a slot or slottable's
+// name) change: the slots whose assigned nodes changed by it are
+// signalled, to get slotchange once the mutation observers have run.
+// (A slot without assigned nodes whose own children change is
+// signalled too: its fallback content.)
 func (e *scriptEnv) slotWatch(parent *dom.Node) {
 	if parent == nil {
 		return
@@ -608,38 +631,56 @@ func (e *scriptEnv) slotWatch(parent *dom.Node) {
 	if root == nil || !e.wants("slotchange") {
 		return
 	}
-	if e.slotRoots == nil {
-		e.slotRoots = map[*dom.Node]bool{}
-		e.post(e.slotChanges) // once this task's done
+	if root.ShadowInfo().Manual {
+		return // (its slots get nothing assigned without slot.assign, which isn't here)
 	}
-	e.slotRoots[root] = true
+	if e.slotSeen == nil {
+		e.slotSeen = map[*dom.Node]slotSeen{}
+	}
+	check := func(s *dom.Node) {
+		now := dom.Assigned(s)
+		was := e.slotSeen[s]
+		if sameNodes(now, was.nodes) {
+			return
+		}
+		if len(now) == 0 {
+			delete(e.slotSeen, s)
+		} else {
+			e.slotSeen[s] = slotSeen{root, now}
+		}
+		e.signalSlot(s)
+	}
+	// (those that had nodes first: a removed slot, say, lost them)
+	for s, was := range e.slotSeen {
+		if was.root == root {
+			check(s)
+		}
+	}
+	for _, s := range dom.Slots(root) {
+		if _, had := e.slotSeen[s]; !had {
+			check(s)
+		}
+	}
+	if dom.IsSlot(parent) && len(dom.Assigned(parent)) == 0 {
+		e.signalSlot(parent)
+	}
 }
 
-// slotChanges fires slotchange at the slots whose assignees changed since
-// last time.
-func (e *scriptEnv) slotChanges() {
-	if len(e.slotRoots) == 0 {
+// signalSlot is "signal a slot change": s gets slotchange (once) at the
+// next mutation observer delivery.
+func (e *scriptEnv) signalSlot(s *dom.Node) {
+	if slices.Contains(e.slotSignals, s) {
 		return
 	}
-	roots := e.slotRoots
-	e.slotRoots = nil
-	if e.slotSeen == nil {
-		e.slotSeen = map[*dom.Node][]*dom.Node{}
-	}
-	var fire []*dom.Node
-	for r := range roots {
-		r.Walk(func(x *dom.Node) bool {
-			if dom.IsSlot(x) {
-				now := dom.Assigned(x)
-				if !sameNodes(now, e.slotSeen[x]) {
-					e.slotSeen[x] = now
-					fire = append(fire, x)
-				}
-			}
-			return true
-		})
-	}
-	for _, s := range fire {
+	e.slotSignals = append(e.slotSignals, s)
+	e.queueMutations()
+}
+
+// slotChanges fires slotchange at the signalled slots, in order.
+func (e *scriptEnv) slotChanges() {
+	ss := e.slotSignals
+	e.slotSignals = nil
+	for _, s := range ss {
 		e.fire(s, newEvent("slotchange", true, false))
 	}
 }

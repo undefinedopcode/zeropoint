@@ -400,14 +400,19 @@ func (e *scriptEnv) record(o *mutObs, m dom.Mutation, old bool) {
 	e.pend(o)
 }
 
-// pend puts o among the observers to notify, and asks for a delivery:
-// a microtask (a task too, when no script's running: a change from the
-// engine's side would wait for the next script otherwise).
+// pend puts o among the observers to notify, and asks for a delivery.
 func (e *scriptEnv) pend(o *mutObs) {
 	if !o.pending {
 		o.pending = true
 		e.mutPending = append(e.mutPending, o)
 	}
+	e.queueMutations()
+}
+
+// queueMutations asks for a mutation observer delivery: a microtask
+// (a task too, when no script's running: a change from the engine's side
+// would wait for the next script otherwise).
+func (e *scriptEnv) queueMutations() {
 	if e.mutQueued {
 		return
 	}
@@ -448,4 +453,5 @@ func (e *scriptEnv) notifyMutations() {
 			e.call(o.cb, o.obj.Value(), e.recordList(rs).Value(), o.obj.Value())
 		}
 	}
+	e.slotChanges() // (after the observers, as the standard has it)
 }

@@ -2,7 +2,10 @@
 
 package web
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // Setting a style property converts the value as Web IDL does: a symbol,
 // or an object that won't convert, throws a TypeError the page can
@@ -43,5 +46,33 @@ return ctx.getLineDash().join() + ";" + p.get("a") + ";" + n;
 })()`)
 	if want := "4,5;b;1"; got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// slotchange: a slot is signalled as its assigned nodes change, so one
+// removed after that still gets it, and the events come in the order the
+// changes were made, after the mutation observers, in the same microtask.
+func TestScriptSlotchange(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	eval(t, z, `
+window.log = [];
+var host = document.createElement("div"); document.body.append(host);
+var root = host.attachShadow({mode: "open"});
+var a = document.createElement("slot"); a.name = "x";
+var b = document.createElement("slot"); b.name = "x";
+a.addEventListener("slotchange", function (ev) { log.push("a:" + (ev.target === a)) });
+b.addEventListener("slotchange", function (ev) { log.push("b:" + (ev.target === b)) });
+new MutationObserver(function () { log.push("mo") }).observe(host, {childList: true});
+root.append(a);
+var s = document.createElement("span"); s.slot = "x"; host.append(s);
+a.remove(); root.append(b);
+var s2 = document.createElement("span"); s2.slot = "x"; host.append(s2);
+b.remove();
+Promise.resolve().then(function () { log.push("then") });
+log.push("sync");
+`)
+	z.Settle(testText, 800, 600, time.Second)
+	if got, want := eval(t, z, `log.join()`), "sync,mo,a:true,b:true,then"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

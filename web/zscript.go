@@ -201,15 +201,17 @@ type scriptEnv struct {
 	mods                  *modLoader
 	ce                    *ceRegistry
 	unhandled             map[*js.Object]bool // rejected, with nothing to catch it yet
-	// slotRoots are shadow roots whose slots' assignees may have changed
-	// this task; slotSeen what each slot had (for slotchange).
-	slotRoots map[*dom.Node]bool
-	slotSeen  map[*dom.Node][]*dom.Node
-	templates map[*dom.Node]*dom.Node // <template>s' content
-	storage   *webStorage
-	session   *webStorage
-	console   []string
-	errors    int
+	// slotSeen is what's assigned to each slot that has something (and
+	// the root it was in), as last looked; slotSignals the slots to fire
+	// slotchange at, in the order their assignees changed ("signal a slot
+	// change"), with the mutation observers.
+	slotSeen    map[*dom.Node]slotSeen
+	slotSignals []*dom.Node
+	templates   map[*dom.Node]*dom.Node // <template>s' content
+	storage     *webStorage
+	session     *webStorage
+	console     []string
+	errors      int
 	// Workers (zscriptworker.go): worker is the one this runtime is
 	// (nil: a window's); workers are those it made, by id; the hooks
 	// deliver messages and errors to Worker objects (workerMsgFn,
