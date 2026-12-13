@@ -520,7 +520,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		return nil
 	}, nil)
 	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v js.Value) {
-		f := e.d.dom.ParseFragment(n.Host(), v.String())
+		f := e.docOf(n).ParseFragment(n.Host(), v.String())
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}

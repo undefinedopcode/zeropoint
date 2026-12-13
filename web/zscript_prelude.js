@@ -5,6 +5,10 @@
   "use strict";
   var host = g.__host;
   delete g.__host;
+  // Brand checks that hold for another same-origin window's objects too
+  // (instanceof is this window's interfaces only).
+  var abByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+  function isArrayBuffer(x) { try { abByteLength.call(x); return true; } catch (e) { return false; } }
   // An interface's attributes, as accessors on its prototype over the
   // object's private slot (ro read-only, rw read-write), as WebIDL makes
   // them: nothing of the object's own among its keys.
@@ -1269,7 +1273,7 @@
     var stream = !!(opts && opts.stream);
     var bytes;
     if (b === undefined || b === null) bytes = new Uint8Array(0);
-    else if (b instanceof ArrayBuffer || (typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer)) bytes = new Uint8Array(b);
+    else if (isArrayBuffer(b) || (typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer)) bytes = new Uint8Array(b);
     else if (ArrayBuffer.isView(b)) bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
     else throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
     var pend = this[$$buf];
@@ -1489,7 +1493,7 @@
     for (var p of (parts || [])) {
       var c;
       if (p instanceof Blob) c = p[$$bytes];
-      else if (p instanceof ArrayBuffer) c = new Uint8Array(p);
+      else if (isArrayBuffer(p)) c = new Uint8Array(p);
       else if (ArrayBuffer.isView(p)) c = new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
       else c = new Uint8Array(host.encode(String(p)));
       chunks.push(c);
@@ -1707,7 +1711,7 @@
       return { body: blobBuffer(new Blob(parts)), type: "multipart/form-data; boundary=" + bd };
     }
     if (b instanceof Blob) return { body: blobBuffer(b), type: b.type || null };
-    if (b instanceof ArrayBuffer) return { body: b, type: null };
+    if (isArrayBuffer(b)) return { body: b, type: null };
     if (ArrayBuffer.isView(b)) return { body: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), type: null };
     return { body: String(b), type: "text/plain;charset=UTF-8" };
   }
@@ -2136,7 +2140,7 @@
           return out.buffer;
         }
         var v = r.value;
-        if (v instanceof ArrayBuffer) v = new Uint8Array(v);
+        if (isArrayBuffer(v)) v = new Uint8Array(v);
         else if (ArrayBuffer.isView(v)) v = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
         else return Promise.reject(new TypeError("The body's stream gave a chunk that isn't bytes"));
         parts.push(v);
@@ -2388,7 +2392,7 @@
       var dec = new TextDecoder(label, opts);
       var ts = new TransformStream({
         transform: function (chunk, c) {
-          if (!(chunk instanceof ArrayBuffer) && !ArrayBuffer.isView(chunk)) throw new TypeError("TextDecoderStream needs bytes");
+          if (!(isArrayBuffer(chunk)) && !ArrayBuffer.isView(chunk)) throw new TypeError("TextDecoderStream needs bytes");
           var s = dec.decode(chunk, { stream: true });
           if (s) c.enqueue(s);
         },
@@ -2985,6 +2989,7 @@
   // delivers once started (onmessage starts it, as in browsers).
   var $$pid = host.priv("pid"), $$dead = host.priv("dead"), $$make = {};
   function dataCloneError(m) { return new DOMException(m, "DataCloneError"); }
+  function isPort(x) { return x !== null && typeof x === "object" && x[$$pid] !== undefined; }
   // A transfer list, checked: the ports (and their ids) and buffers.
   function transferList(t, self, what) {
     var out = { objs: [], ids: [], bufs: [] };
@@ -2993,13 +2998,13 @@
       throw new TypeError("Failed to execute 'postMessage' on '" + what + "': The provided value cannot be converted to a sequence.");
     var seen = new Set(), i = 0;
     for (var x of t) {
-      if (seen.has(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': " + (x instanceof MessagePort ? "Message port" : "ArrayBuffer") + " at index " + i + " is a duplicate of an earlier port.");
+      if (seen.has(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': " + (isPort(x) ? "Message port" : "ArrayBuffer") + " at index " + i + " is a duplicate of an earlier port.");
       seen.add(x);
-      if (x instanceof MessagePort) {
+      if (isPort(x)) {
         if (x === self) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Port at index " + i + " contains the source port.");
         if (x[$$dead]) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Port at index " + i + " is already neutered.");
         out.objs.push(x); out.ids.push(x[$$pid]);
-      } else if (x instanceof ArrayBuffer) {
+      } else if (isArrayBuffer(x)) {
         if (x.detached) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': ArrayBuffer at index " + i + " is already detached.");
         out.bufs.push(x);
       } else {
@@ -3170,7 +3175,7 @@
       if (arguments.length < 1) throw new TypeError("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
       if (st.readyState === 0) throw new DOMException("Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", "InvalidStateError");
       var payload, n;
-      if (data instanceof ArrayBuffer) { payload = data.slice(0); n = data.byteLength; }
+      if (isArrayBuffer(data)) { payload = data.slice(0); n = data.byteLength; }
       else if (ArrayBuffer.isView(data)) { payload = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength); n = data.byteLength; }
       else if (data instanceof g.Blob) { payload = blobBuffer(data); n = payload.byteLength; }
       else { payload = String(data); n = utf8Length(payload); }
@@ -3528,7 +3533,7 @@
     return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
   }
   function bufOf(x) {
-    if (x instanceof ArrayBuffer) return x.slice(0);
+    if (isArrayBuffer(x)) return x.slice(0);
     if (ArrayBuffer.isView(x)) return x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength);
     throw new TypeError("Failed to execute on 'SubtleCrypto': not an ArrayBuffer or ArrayBufferView");
   }
@@ -3540,7 +3545,7 @@
       var v = a[k];
       if (k === "hash") v = typeof v === "string" ? v : v && v.name;
       else if (k === "public") v = v instanceof CryptoKey ? v[$$h] : null;
-      else if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) v = bufOf(v);
+      else if (isArrayBuffer(v) || ArrayBuffer.isView(v)) v = bufOf(v);
       o[k] = v;
     }
     o.name = String(o.name);

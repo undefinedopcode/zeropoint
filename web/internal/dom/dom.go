@@ -175,6 +175,12 @@ type Document struct {
 	Observe func(m Mutation)
 	// Styles, if set, marks what changes can restyle (see Invalidator).
 	Styles Invalidator
+	// Script is the script engine's record for the document (the
+	// window it's of, or that made it); dom doesn't look inside, but
+	// gives it to a node that leaves for another document before the
+	// engine has an object for it (a node's realm is its first
+	// document's).
+	Script any
 }
 
 // MutKind is what a Mutation changed.
@@ -857,7 +863,13 @@ func shapes(name string) bool {
 }
 
 func (n *Node) setDoc(d *Document) {
-	n.Walk(func(x *Node) bool { x.doc = d; return true })
+	n.Walk(func(x *Node) bool {
+		if x.Script == nil && x.doc != nil && x.doc != d {
+			x.Script = x.doc.Script // (see Document.Script)
+		}
+		x.doc = d
+		return true
+	})
 }
 
 // NewElement is a new HTML element, not yet in the tree.

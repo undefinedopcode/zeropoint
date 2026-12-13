@@ -292,14 +292,23 @@ func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
 	return 0, false
 }
 
-// CallerRealm is the realm of the innermost script frame running: while
-// a native runs, the realm of the code that called it (the entry
-// realm's stand-in). False when no script is running.
+// CallerRealm is the realm of the innermost script frame running that
+// isn't a built-in's (MarkBuiltin): while a native runs, the realm of
+// the page's code that called it, through any of the host's JS (the
+// incumbent realm's stand-in). False when no script is running.
 func (rt *Runtime) CallerRealm() (int, bool) {
+	inner, found := 0, false
 	for i := len(rt.frames) - 1; i >= 0; i-- {
-		if f := rt.frames[i].f; f != nil {
+		f := rt.frames[i].f
+		if f == nil {
+			continue
+		}
+		if f.File == nil || !rt.builtinFiles[f.File.Name()] {
 			return int(f.Realm), true
 		}
+		if !found {
+			inner, found = int(f.Realm), true
+		}
 	}
-	return 0, false
+	return inner, found // (only built-ins: the innermost)
 }

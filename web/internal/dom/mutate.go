@@ -43,6 +43,14 @@ func (n *Node) Clone(deep bool) *Node {
 	return c
 }
 
+// CloneInto is a copy of n (with its subtree, if deep) made in d, as
+// importNode makes one: d's from the start, not adopted from n's.
+func (n *Node) CloneInto(d *Document, deep bool) *Node {
+	c := n.Clone(deep)
+	c.Walk(func(x *Node) bool { x.doc = d; return true })
+	return c
+}
+
 // ParseFragment parses s as HTML in the context of element ctx (as
 // innerHTML does), returning the nodes made, in a fragment.
 func (d *Document) ParseFragment(ctx *Node, s string) *Node {

@@ -21,6 +21,8 @@ type agent struct {
 	depth int
 	// retiring are closed windows' realms, let go once no script runs.
 	retiring []*js.Runtime
+	// privs are the prelude's private keys (host.priv), by name.
+	privs map[string]*js.Symbol
 }
 
 // nodeObject is a node's object (dom.Node.Script): one per node in an
@@ -42,8 +44,9 @@ func (e *scriptEnv) wrapperOf(n *dom.Node) (*js.Object, bool) {
 
 // setWrapper makes o n's object in e's engine.
 func (e *scriptEnv) setWrapper(n *dom.Node, o *js.Object) {
+	_, stamped := n.Script.(*scriptEnv)
 	switch w, ok := n.Script.(*nodeObject); {
-	case n.Script == nil:
+	case n.Script == nil || stamped:
 		n.Script = &nodeObject{agent: e.agent, obj: o}
 	case ok && w.agent == e.agent:
 		w.obj = o
@@ -87,6 +90,9 @@ func (e *scriptEnv) joinAgent(d *zeroDoc) {
 		e.vm, e.agent = js.New(), &agent{envs: map[int]*scriptEnv{}}
 	}
 	e.agent.envs[e.vm.Realm()] = e
+	if d.dom.Script == nil {
+		d.dom.Script = e
+	}
 }
 
 // leaveAgent takes e out of its agent's windows (its realm stays, as
@@ -132,16 +138,57 @@ func (z *Zero) findAgent(o string) *scriptEnv {
 
 // realmFor is the window whose realm n's object is made in: the window
 // of the document n's in, if it's of e's engine, else e (a document no
-// window shows is the realm's that first reaches it: its maker's).
+// window shows is its maker's, or else the realm's that first reaches
+// it).
 func (e *scriptEnv) realmFor(n *dom.Node) *scriptEnv {
+	if x, ok := n.Script.(*scriptEnv); ok && x.agent == e.agent {
+		return x // (its first document's, before it was adopted)
+	}
 	d := n.Doc()
 	if d == nil || e.d == nil || d == e.d.dom {
 		return e
 	}
-	if x := e.docOwner(d); x != nil && x != e && x.agent == e.agent && !x.closed {
-		return x
+	if x := e.docOwner(d); x != nil {
+		if x != e && x.agent == e.agent && !x.closed {
+			return x
+		}
+		return e
+	}
+	if x := e.maker(d); x != nil {
+		return x // (closed or not: its realm lives while this does)
 	}
 	return e
+}
+
+// thisEnv is the window of the realm c's this was made in (e if it's
+// no window of e's engine's): a DOMParser's, or a DOMImplementation's,
+// whose documents are that window's.
+func (e *scriptEnv) thisEnv(c js.Call) *scriptEnv {
+	if o := c.This.Object(); o != nil {
+		if v, ok := e.vm.RealmOf(o); ok {
+			if x := e.agent.envs[v.Realm()]; x != nil {
+				return x
+			}
+		}
+	}
+	return e
+}
+
+// madeBy records x as the window that made the document root is, one
+// no window shows (its nodes are x's realm's; its URL is x's).
+func madeBy(root *dom.Node, x *scriptEnv) *dom.Node {
+	if d := root.Doc(); d != nil {
+		d.Script = x
+	}
+	return root
+}
+
+// maker is the window of e's engine that made d, if it's recorded.
+func (e *scriptEnv) maker(d *dom.Document) *scriptEnv {
+	if x, ok := d.Script.(*scriptEnv); ok && x.agent == e.agent {
+		return x
+	}
+	return nil
 }
 
 // caller is the window whose script called the native running now (e

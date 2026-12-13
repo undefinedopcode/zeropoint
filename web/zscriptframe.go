@@ -158,7 +158,11 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 	})
 	// winPost(handle, data, targetOrigin, transferObjs, transferPortIds)
 	host.SetOperation("winPost", 0, func(c js.Call) js.Value {
-		e.postTo(handle(c, 0), c.Arg(1), c.Arg(2).String(), e.transferOf(c.Arg(3), c.Arg(4)))
+		// The sender is the window whose script called (whichever
+		// window's postMessage it called: in one engine, it may be the
+		// target's own): its origin, its ports. Errors are e's.
+		snd := e.caller()
+		e.postTo(snd, handle(c, 0), c.Arg(1), c.Arg(2).String(), snd.transferOf(c.Arg(3), c.Arg(4)))
 		return js.Undefined
 	})
 	host.SetOperation("blobHook", 0, func(c js.Call) js.Value {
@@ -206,15 +210,15 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 	}))
 }
 
-// postTo sends a message to window x (postMessage): cloned into x's
+// postTo sends snd's message to window x (postMessage, e's): cloned into x's
 // runtime now, delivered there as a task, if x's document is still of
 // targetOrigin.
-func (e *scriptEnv) postTo(x *Zero, data js.Value, targetOrigin string, t *transfer) {
+func (e *scriptEnv) postTo(snd *scriptEnv, x *Zero, data js.Value, targetOrigin string, t *transfer) {
 	// The target origin is checked before anything's sent (a bad one
 	// throws even when the window's gone).
 	want := ""
 	if targetOrigin != "*" {
-		want = e.z.docOrigin() // "/": the sender's own
+		want = snd.z.docOrigin() // "/": the sender's own
 		if targetOrigin != "/" {
 			u, err := url.Parse(targetOrigin)
 			if err != nil || u.Scheme == "" || u.Host == "" {
@@ -228,19 +232,19 @@ func (e *scriptEnv) postTo(x *Zero, data js.Value, targetOrigin string, t *trans
 		xe = x.scriptsOn()
 	}
 	if xe == nil || want != "" && want != x.docOrigin() {
-		if xe != nil && e.trace {
-			e.log("trace", "a message for "+want+" not delivered to "+x.docOrigin())
+		if xe != nil && snd.trace {
+			snd.log("trace", "a message for "+want+" not delivered to "+x.docOrigin())
 		}
 		for _, p := range t.order { // the ports it carried are lost with it
-			e.closePort(p)
+			snd.closePort(p)
 		}
 		return
 	}
-	pk, err := e.pack(xe, data, t)
+	pk, err := snd.pack(xe, data, t)
 	if err != nil {
 		panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'Window': "+err.Error()))
 	}
-	from, src := e.z.docOrigin(), e.z.winHandle()
+	from, src := snd.z.docOrigin(), snd.z.winHandle()
 	xe.post(func() {
 		copy, ports, err := xe.unpack(pk)
 		if err != nil {

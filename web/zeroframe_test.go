@@ -175,6 +175,47 @@ parent.postMessage("lost", "https://c.com");
 	}
 }
 
+// Messages between same-origin windows (one engine, so the method that
+// runs is the target's own): the source is the window that posted.
+func TestFrameMessagesSameOrigin(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>
+var log = [];
+addEventListener("message", e => {
+  var f = document.getElementById("f");
+  log.push(e.origin + " " + JSON.stringify(e.data) + " " + (e.source === f.contentWindow) + " " + (e.source === window));
+  if (e.data.hello) e.source.postMessage({reply: 1}, "/");
+});
+</script><iframe id=f src="/f"></iframe>`,
+		"https://a.com/f": `<!doctype html><body><script>
+var got = [];
+addEventListener("message", e => got.push(e.origin + " " + JSON.stringify(e.data) + " " + (e.source === parent) + " " + (e.source === window)));
+parent.postMessage({hello: "x"}, "/");
+</script>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	f := onlyFrame(t, z)
+	if got := eval(t, z, `log.join("|")`); got != `https://a.com {"hello":"x"} true false` {
+		t.Errorf("parent got %q", got)
+	}
+	if got := eval(t, f.child, `got.join("|")`); got != `https://a.com {"reply":1} true false` {
+		t.Errorf("frame got %q", got)
+	}
+
+	// A port and a buffer of the parent's, transferred through the
+	// frame's own postMessage.
+	eval(t, f.child, `onmessage = e => { if (e.ports.length) e.ports[0].postMessage("over the port " + e.data.buf.byteLength); }; 1`)
+	eval(t, z, `var ch = new MessageChannel(), viaPort = "";
+ch.port1.onmessage = e => { viaPort = e.data; };
+var buf = new ArrayBuffer(8);
+document.getElementById("f").contentWindow.postMessage({buf}, "/", [ch.port2, buf]);
+buf.byteLength`)
+	z.Settle(testText, 800, 600, time.Second)
+	if got := eval(t, z, `viaPort + " " + buf.byteLength`); got != "over the port 8 0" {
+		t.Errorf("transfer to a same-origin frame: %q", got)
+	}
+}
+
 // A page navigates its frame by contentWindow.location, and a link's
 // target names a frame.
 func TestFrameNavigationTargets(t *testing.T) {

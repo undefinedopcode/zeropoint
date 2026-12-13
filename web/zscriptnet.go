@@ -364,8 +364,20 @@ func (e *scriptEnv) setupNet() {
 	}))
 	// priv(name): a private symbol, for the prelude's own state on its
 	// objects (never among their keys).
+	// priv(name): the prelude's private key name, one for the engine's
+	// realms (internal slots: a port or blob of another same-origin
+	// window's is one here too).
 	host.SetOperation("priv", 0, func(c js.Call) js.Value {
-		return vm.NewPrivateSymbol(c.Arg(0).String()).Value()
+		name := c.Arg(0).String()
+		if p := e.agent.privs[name]; p != nil {
+			return p.Value()
+		}
+		p := vm.NewPrivateSymbol(name)
+		if e.agent.privs == nil {
+			e.agent.privs = map[string]*js.Symbol{}
+		}
+		e.agent.privs[name] = p
+		return p.Value()
 	})
 	// task(f): f as a task, queued now (a message's delivery: not by a
 	// timer, whose firing comes from another goroutine, too late for

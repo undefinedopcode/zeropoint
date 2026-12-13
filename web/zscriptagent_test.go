@@ -101,3 +101,32 @@ return r.join(" ");
 		t.Errorf("the frame shows %q, want next", got)
 	}
 }
+
+// Realms of what no window shows, and of nodes that move: a DOMParser's
+// document is the parser's window's (its URL too), whichever window's
+// method parses; a node is its first document's realm's, if nothing had
+// its object before it was adopted; importNode's copy is the target's.
+func TestRealmOfMadeAndAdopted(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":      `<!doctype html><body><iframe id=f src="/inner"></iframe>`,
+		"https://a.com/inner": `<!doctype html><body><div id=x><p id=y>y</p></div>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	got := eval(t, z, `(function () {
+var w = document.getElementById("f").contentWindow, r = [];
+var doc = w.DOMParser.prototype.parseFromString.call(new DOMParser(), "<p>", "text/html");
+r.push(doc instanceof Document, doc.URL === document.URL, doc.body instanceof HTMLElement);
+doc = DOMParser.prototype.parseFromString.call(new w.DOMParser(), "<p>", "text/html");
+r.push(doc instanceof w.Document, doc.URL === w.document.URL);
+var x = w.document.getElementById("x");
+document.body.appendChild(x);
+var y = document.getElementById("y");
+r.push(x instanceof w.HTMLElement, y instanceof w.HTMLElement, y.ownerDocument === document);
+var c = w.Document.prototype.importNode.call(document, w.document.body, true);
+r.push(c instanceof HTMLElement, c.ownerDocument === document);
+return r.join();
+})()`)
+	if got != "true,true,true,true,true,true,true,true,true,true" {
+		t.Errorf("got %s", got)
+	}
+}

@@ -731,6 +731,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			if o := e.docOwner(n.Doc()); o != nil {
 				return o
 			}
+			if o := e.maker(n.Doc()); o != nil {
+				return o
+			}
 		}
 		return e
 	}
@@ -888,7 +891,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}
 	parserProto := vm.NewObject()
 	parserProto.Define("parseFromString", vm.ToValue(func(c js.Call) js.Value {
-		return e.wrap(parse(c.Arg(0).String(), c.Arg(1).String()))
+		return e.wrap(madeBy(parse(c.Arg(0).String(), c.Arg(1).String()), e.thisEnv(c)))
 	}), js.Default)
 	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
 	e.ifaceObject("DOMParser", parser, parserProto)
@@ -900,9 +903,11 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if !title.IsUndefined() {
 			src = "<!doctype html><html><head><title>" + html.EscapeString(title.String()) + "</title></head><body></body></html>"
 		}
-		return vm.ToValue(e.wrap(parse(src, "text/html")))
+		return vm.ToValue(e.wrap(madeBy(parse(src, "text/html"), e.thisEnv(c))))
 	})
-	impl.Set("createDocument", vm.ToValue(func() any { return e.wrap(parse("", "application/xml")) }))
+	impl.SetOperation("createDocument", 2, func(c js.Call) js.Value {
+		return vm.ToValue(e.wrap(madeBy(parse("", "application/xml"), e.thisEnv(c))))
+	})
 	impl.SetOperation("createDocumentType", 3, func(c js.Call) js.Value {
 		q := c.Arg(0).String()
 		if strings.ContainsAny(q, "\t\n\f\r >\x00") {
@@ -974,9 +979,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		return e.eventObj(x)
 	})
 	e.method(doc, "importNode", func(n *dom.Node, c js.Call) any {
-		x := e.argNode(c, 0).Clone(c.Arg(1).Truthy())
-		x.Adopt(of(n))
-		return x
+		return e.argNode(c, 0).CloneInto(of(n), c.Arg(1).Truthy())
 	})
 	e.method(doc, "adoptNode", func(n *dom.Node, c js.Call) any {
 		x := e.argNode(c, 0)
