@@ -27,3 +27,21 @@ return r.join();
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A Web IDL sequence is read from any iterable, its @@iterator got once:
+// setLineDash takes a generator, URLSearchParams an object whose
+// @@iterator is a getter.
+func TestScriptSequenceFromIterable(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><canvas id=c></canvas>`), "https://e.com/")
+	got := eval(t, z, `(function () {
+var ctx = document.getElementById("c").getContext("2d");
+ctx.setLineDash((function* () { yield 4; yield 5 })());
+var n = 0, o = {};
+Object.defineProperty(o, Symbol.iterator, { get() { n++; return function* () { yield ["a", "b"] } } });
+var p = new URLSearchParams(o);
+return ctx.getLineDash().join() + ";" + p.get("a") + ";" + n;
+})()`)
+	if want := "4,5;b;1"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

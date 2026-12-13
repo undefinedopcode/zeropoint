@@ -1336,7 +1336,8 @@
       var it = init[Symbol.iterator];
       if (it !== undefined && it !== null) {
         if (typeof it !== "function") throw new TypeError("Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.");
-        for (var p of init) {
+        var iter = it.call(init); // (@@iterator got once)
+        for (var p of { [Symbol.iterator]: function () { return iter; } }) {
           if (p === null || typeof p !== "object" && typeof p !== "function" || typeof p[Symbol.iterator] !== "function")
             throw new TypeError("Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.");
           var pair = Array.from(p);

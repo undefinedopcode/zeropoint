@@ -237,8 +237,8 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	})
 	m("setLineDash", 1, false, func(ce *canvasEl, c js.Call) js.Value {
 		var ds []float64
-		if err := vm.ExportTo(c.Arg(0), &ds); err != nil {
-			panic(vm.TypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
+		for _, x := range vm.IDLSequence(c.Arg(0)) { // (any iterable: a generator too)
+			ds = append(ds, vm.ToNumber(x))
 		}
 		for _, d := range ds {
 			if d < 0 || math.IsNaN(d) || math.IsInf(d, 0) {
