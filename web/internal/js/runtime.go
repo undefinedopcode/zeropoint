@@ -220,12 +220,59 @@ func (e *Exception) Error() string {
 		}
 	}
 	if e.r != nil {
+		if s := e.r.thrownObject(e.val); s != "" {
+			return s
+		}
 		return e.r.rt.Describe(e.val)
 	}
 	if s := atom.StringOf(e.val); s != nil {
 		return s.String()
 	}
 	return "exception"
+}
+
+// thrownObject is a thrown object that isn't an Error, as consoles show
+// one: its name (or its constructor's) and its message, when it has a
+// message ("" if not). Only data properties are read: no getter runs.
+func (r *Runtime) thrownObject(v value.Value) string {
+	o := object.Of(v)
+	if o == nil {
+		return ""
+	}
+	str := func(name string) string {
+		k := r.rt.Atoms.InternString(name)
+		for x, depth := o, 0; x != nil && depth < 32; x, depth = x.Proto(), depth+1 {
+			if p, ok := x.OrdinaryGetOwnProperty(k); ok {
+				if p.IsAccessor() {
+					return ""
+				}
+				if s := atom.StringOf(p.Value); s != nil {
+					return s.String()
+				}
+				if f := object.Of(p.Value); f != nil && name == "constructor" {
+					if np, ok := f.OrdinaryGetOwnProperty(r.rt.Atoms.InternString("name")); ok && !np.IsAccessor() {
+						if s := atom.StringOf(np.Value); s != nil {
+							return s.String()
+						}
+					}
+				}
+				return ""
+			}
+		}
+		return ""
+	}
+	msg := str("message")
+	if msg == "" {
+		return ""
+	}
+	label := str("name")
+	if label == "" {
+		label = str("constructor")
+	}
+	if label == "" {
+		label = "Object"
+	}
+	return label + ": " + msg
 }
 
 func indexNL(s string) int {

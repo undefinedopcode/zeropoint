@@ -442,3 +442,23 @@ func TestInterruptInNative(t *testing.T) {
 		t.Errorf("after the stop: %s", v.String())
 	}
 }
+
+// A thrown object that isn't an Error reads as its name (or its
+// constructor's) and message, as consoles show one; others as before.
+func TestThrownObjects(t *testing.T) {
+	r := New()
+	for src, want := range map[string]string{
+		`throw {message: "m"}`: "Object: m",
+		`class AssertionError { constructor(m) { this.message = m } }; throw new AssertionError("nope")`: "AssertionError: nope",
+		`throw {name: "Bad", message: "x"}`: "Bad: x",
+		`throw {get message() { throw 1 }}`: "[object Object]",
+		`throw {a: 1}`:                      "[object Object]",
+		`throw "s"`:                         "s",
+	} {
+		_, err := r.RunScript("t.js", src)
+		var e *Exception
+		if !errors.As(err, &e) || e.Error() != want {
+			t.Errorf("%s: got %v, want %s", src, err, want)
+		}
+	}
+}
