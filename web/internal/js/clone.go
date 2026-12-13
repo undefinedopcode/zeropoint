@@ -18,6 +18,9 @@ type CloneError = interp.CloneError
 // Deserialize's host), or ok false to copy it as a plain object. Errors
 // are a *CloneError, an *Exception from a getter, or host's.
 func (r *Runtime) Serialize(v Value, host func(o *Object) (x any, ok bool, err error)) (*Serialized, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Serialized, error) { return r.Serialize(v, host) })
+	}
 	var h func(*object.Object) (any, bool, error)
 	if host != nil {
 		h = func(o *object.Object) (any, bool, error) { return host((*Object)(o)) }
@@ -32,6 +35,9 @@ func (r *Runtime) Serialize(v Value, host func(o *Object) (x any, ok bool, err e
 // Deserialize makes s in r (StructuredDeserialize); host makes what
 // Serialize's host gave for a platform object.
 func (r *Runtime) Deserialize(s *Serialized, host func(x any) (Value, error)) (Value, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (Value, error) { return r.Deserialize(s, host) })
+	}
 	var h func(any) (value.Value, error)
 	if host != nil {
 		h = func(x any) (value.Value, error) {
@@ -49,12 +55,18 @@ func (r *Runtime) Deserialize(s *Serialized, host func(x any) (Value, error)) (V
 // StructuredClone copies v in r; host gives a platform object's copy
 // (ok false: copy it as a plain object).
 func (r *Runtime) StructuredClone(v Value, host func(o *Object) (copy Value, ok bool, err error)) (Value, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (Value, error) { return r.StructuredClone(v, host) })
+	}
 	return r.StructuredCloneTo(r, v, host)
 }
 
 // StructuredCloneTo copies v, r's, into dst (another runtime, idle, or
 // r); host gives a platform object's copy, made in dst.
 func (r *Runtime) StructuredCloneTo(dst *Runtime, v Value, host func(o *Object) (copy Value, ok bool, err error)) (Value, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (Value, error) { return r.StructuredCloneTo(dst, v, host) })
+	}
 	var h func(o *Object) (any, bool, error)
 	if host != nil {
 		h = func(o *Object) (any, bool, error) {

@@ -20,6 +20,9 @@ type Interface struct {
 // new object, NewTarget set); nil: it throws "Illegal constructor".
 // Called without new, the constructor throws.
 func (r *Runtime) NewInterface(name string, length int, parent *Interface, ctor Func) *Interface {
+	if r.foreign() {
+		return inRealm(r, func() *Interface { return r.NewInterface(name, length, parent, ctor) })
+	}
 	pp := r.rt.ObjectProto
 	if parent != nil {
 		pp = parent.Proto.raw()
@@ -109,14 +112,17 @@ type DynamicObject interface {
 // NewDynamicObject is an object whose string-keyed properties are d's,
 // with prototype proto (Object.prototype if nil).
 func (r *Runtime) NewDynamicObject(d DynamicObject, proto *Object) *Object {
-	if r.dynamic == nil {
-		r.dynamic = r.dynamicClass()
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewDynamicObject(d, proto) })
+	}
+	if r.sh.dynamic == nil {
+		r.sh.dynamic = r.dynamicClass()
 	}
 	p := (*object.Object)(proto)
 	if p == nil {
 		p = r.rt.ObjectProto
 	}
-	o := object.NewWithClass(r.rt.Realm, p, r.dynamic)
+	o := object.NewWithClass(r.rt.Realm, p, r.sh.dynamic)
 	o.SetHost(d)
 	return (*Object)(o)
 }
@@ -198,10 +204,13 @@ func (x *indexed) get(i int) value.Value {
 // length() read-only, enumerable, configurable indexed properties (a
 // live NodeList, an HTMLCollection), asked for each time they're read.
 func (r *Runtime) NewLiveIndexed(proto *Object, v any, length func() int, item func(i int) Value) *Object {
-	if r.indexed == nil {
-		r.indexed = r.indexedClass()
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewLiveIndexed(proto, v, length, item) })
 	}
-	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.indexed)
+	if r.sh.indexed == nil {
+		r.sh.indexed = r.indexedClass()
+	}
+	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.sh.indexed)
 	o.SetHost(&indexed{item: item, length: length})
 	if v != nil {
 		o.Embed(v)
@@ -213,14 +222,17 @@ func (r *Runtime) NewLiveIndexed(proto *Object, v any, length func() int, item f
 // enumerable, configurable indexed properties (a NodeList), item(i)
 // called once, when the i'th is first needed.
 func (r *Runtime) NewIndexed(proto *Object, n int, item func(i int) Value) *Object {
-	if r.indexed == nil {
-		r.indexed = r.indexedClass()
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewIndexed(proto, n, item) })
+	}
+	if r.sh.indexed == nil {
+		r.sh.indexed = r.indexedClass()
 	}
 	items := make([]value.Value, n)
 	for i := range items {
 		items[i] = value.Hole
 	}
-	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.indexed)
+	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.sh.indexed)
 	o.SetHost(&indexed{items: items, item: item})
 	return (*Object)(o)
 }
@@ -272,6 +284,7 @@ func (r *Runtime) indexedClass() *object.Class {
 
 // NewPromise is a pending promise and the functions that settle it.
 func (r *Runtime) NewPromise() (p *Object, resolve, reject func(Value)) {
+	defer r.enter()()
 	o, res, rej := r.rt.NewPromise()
 	return (*Object)(o), func(v Value) { res(v.raw()) }, func(v Value) { rej(v.raw()) }
 }
@@ -279,6 +292,9 @@ func (r *Runtime) NewPromise() (p *Object, resolve, reject func(Value)) {
 // PromiseState is a promise's state: "pending", "fulfilled" or
 // "rejected" ("" if p isn't a promise), and its result.
 func (r *Runtime) PromiseState(p *Object) (string, Value) {
+	if r.foreign() {
+		return inRealm2(r, func() (string, Value) { return r.PromiseState(p) })
+	}
 	s, v := r.rt.PromiseState(p.raw().Value())
 	return s, Value(v)
 }
@@ -306,10 +322,18 @@ const (
 
 // NewArrayBuffer is an ArrayBuffer holding data (not copied: scripts
 // see and change it).
-func (r *Runtime) NewArrayBuffer(data []byte) *Object { return (*Object)(r.rt.NewArrayBuffer(data)) }
+func (r *Runtime) NewArrayBuffer(data []byte) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewArrayBuffer(data) })
+	}
+	return (*Object)(r.rt.NewArrayBuffer(data))
+}
 
 // NewTypedArray is a typed array of kind over a new buffer holding data.
 func (r *Runtime) NewTypedArray(kind TypedArrayKind, data []byte) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewTypedArray(kind, data) })
+	}
 	return (*Object)(r.rt.NewTypedArray(kind, data))
 }
 
@@ -340,6 +364,10 @@ func (o *Object) BufferSource() ([]byte, bool) {
 // an indexed getter and a length): their @@iterator, entries, keys,
 // values and forEach are Array.prototype's.
 func (r *Runtime) ValueIterable(proto *Object) {
+	if r.foreign() {
+		inRealm(r, func() struct{} { r.ValueIterable(proto); return struct{}{} })
+		return
+	}
 	ap := (*Object)(r.rt.ArrayProto)
 	for _, n := range []string{"entries", "keys", "values", "forEach"} {
 		proto.Define(n, ap.Get(n), Method)
@@ -370,6 +398,10 @@ func (r *Runtime) symbol(name string) atom.Atom {
 // pairs pairs gives for an object (asked again at each step, so the
 // iteration sees changes, as the spec's does).
 func (r *Runtime) PairIterable(proto *Object, name string, pairs func(this Value) []Entry[Value]) {
+	if r.foreign() {
+		inRealm(r, func() struct{} { r.PairIterable(proto, name, pairs); return struct{}{} })
+		return
+	}
 	ip := r.NewObjectWithProto((*Object)(r.rt.IteratorProto))
 	r.tag(ip, name+" Iterator")
 	type iter struct {

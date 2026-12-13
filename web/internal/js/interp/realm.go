@@ -51,6 +51,10 @@ func (rt *Runtime) NewRealm() int {
 	return id
 }
 
+// SwitchRealm makes realm id current and returns the realm that was
+// (for an embedder's realm-bound API: it switches back after).
+func (rt *Runtime) SwitchRealm(id int) int { return int(rt.switchRealm(uint16(id))) }
+
 // RealmID is the current realm's id (0: the runtime's first).
 func (rt *Runtime) RealmID() int { return int(rt.realmID) }
 
@@ -185,4 +189,33 @@ func (rt *Runtime) constructIn(id uint16, fn *Function, args []value.Value, newT
 	v, th := rt.construct(fn, args, newTarget)
 	rt.switchRealm(prev)
 	return v, th
+}
+
+// ObjectRealm is the realm o was made in, as far as can be told: a
+// function's own, or the realm of the first of its realm's intrinsic
+// prototypes on o's prototype chain (false for an object with no
+// realm's prototype on its chain, as a null-prototype object).
+func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
+	if o == nil {
+		return 0, false
+	}
+	if fnOfValue(o.Value()) != nil {
+		if id, th := rt.functionRealm(o); th == nil && id != anyRealm {
+			return int(id), true
+		}
+	}
+	for x, n := o, 0; x != nil && n < 256; x, n = x.Proto(), n+1 {
+		if x.IsProxy() {
+			return 0, false
+		}
+		for id, st := range rt.realms {
+			if id == int(rt.realmID) {
+				st = &rt.realmState // (the current realm's own is stale)
+			}
+			if st != nil && (x == st.ObjectProto || x == st.FunctionProto || x == st.promiseProto || x == st.ArrayProto) {
+				return id, true
+			}
+		}
+	}
+	return 0, false
 }

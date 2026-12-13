@@ -333,21 +333,35 @@ func (o *Object) Len() int {
 // ---- making objects
 
 // NewObject is a new plain object.
-func (r *Runtime) NewObject() *Object { return (*Object)(r.rt.NewObject()) }
+func (r *Runtime) NewObject() *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewObject() })
+	}
+	return (*Object)(r.rt.NewObject())
+}
 
 // NewObjectWithProto is a new ordinary object with prototype proto
 // (nil: none).
 func (r *Runtime) NewObjectWithProto(proto *Object) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewObjectWithProto(proto) })
+	}
 	return (*Object)(object.New(r.rt.Realm, (*object.Object)(proto)))
 }
 
 // NewArray is a new array of vals.
 func (r *Runtime) NewArray(vals ...Value) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewArray(vals...) })
+	}
 	return (*Object)(r.rt.NewArray(raws(vals)))
 }
 
 // NewStrings is a new array of strings.
 func (r *Runtime) NewStrings(s []string) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewStrings(s) })
+	}
 	vals := make([]value.Value, len(s))
 	for i, x := range s {
 		vals[i] = atom.New(x).Value()
@@ -357,6 +371,9 @@ func (r *Runtime) NewStrings(s []string) *Object {
 
 // NewProxy is new Proxy(target, handler).
 func (r *Runtime) NewProxy(target, handler *Object) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewProxy(target, handler) })
+	}
 	p, th := r.rt.NewProxy(target.raw(), handler.raw())
 	r.must(th)
 	return (*Object)(p)
@@ -367,6 +384,9 @@ func (r *Runtime) NewProxy(target, handler *Object) *Object {
 
 // ToString is ToString(v).
 func (r *Runtime) ToString(v Value) string {
+	if r.foreign() {
+		return inRealm(r, func() string { return r.ToString(v) })
+	}
 	if s := atom.StringOf(v.raw()); s != nil {
 		return s.String()
 	}
@@ -412,6 +432,9 @@ func (r *Runtime) ToUint32(v Value) uint32 { return uint32(r.ToInt32(v)) }
 
 // ToObject is ToObject(v) (a TypeError for null and undefined).
 func (r *Runtime) ToObject(v Value) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.ToObject(v) })
+	}
 	o, th := r.rt.ToObject(v.raw())
 	r.must(th)
 	return (*Object)(o)
@@ -419,6 +442,9 @@ func (r *Runtime) ToObject(v Value) *Object {
 
 // ToPrimitive is ToPrimitive(v, hint) ("default", "number", "string").
 func (r *Runtime) ToPrimitive(v Value, hint string) Value {
+	if r.foreign() {
+		return inRealm(r, func() Value { return r.ToPrimitive(v, hint) })
+	}
 	p, th := r.rt.ToPrimitive(v.raw(), hint)
 	r.must(th)
 	return Value(p)
@@ -426,6 +452,9 @@ func (r *Runtime) ToPrimitive(v Value, hint string) Value {
 
 // InstanceOf is v instanceof c.
 func (r *Runtime) InstanceOf(v Value, c *Object) bool {
+	if r.foreign() {
+		return inRealm(r, func() bool { return r.InstanceOf(v, c) })
+	}
 	ok, th := r.rt.InstanceOf(v.raw(), c.Value().raw())
 	r.must(th)
 	return ok
@@ -433,13 +462,21 @@ func (r *Runtime) InstanceOf(v Value, c *Object) bool {
 
 // LooseEquals is v == w.
 func (r *Runtime) LooseEquals(v, w Value) bool {
+	if r.foreign() {
+		return inRealm(r, func() bool { return r.LooseEquals(v, w) })
+	}
 	ok, th := r.rt.LooseEquals(v.raw(), w.raw())
 	r.must(th)
 	return ok
 }
 
 // Describe is v for a message, running no script code.
-func (r *Runtime) Describe(v Value) string { return r.rt.Describe(v.raw()) }
+func (r *Runtime) Describe(v Value) string {
+	if r.foreign() {
+		return inRealm(r, func() string { return r.Describe(v) })
+	}
+	return r.rt.Describe(v.raw())
+}
 
 var _ = interp.IsCallable
 

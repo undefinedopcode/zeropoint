@@ -18,27 +18,113 @@ import (
 // Runtime is a JS runtime: a global object and the code running in it.
 // It isn't safe for concurrent use, except for Interrupt and
 // RequestYield.
+//
+// A Runtime is one realm of its engine: NewRealm makes another, with its
+// own global object and built-ins, sharing the engine's objects, job
+// queue and symbols. Each Runtime's methods work in its own realm (a
+// function called runs in its own, whichever Runtime calls it).
 type Runtime struct {
-	rt      *interp.Runtime
+	rt    *interp.Runtime
+	realm int
+	sh    *shared
+}
+
+// shared is what a runtime's realms have in common.
+type shared struct {
 	dynamic *object.Class // NewDynamicObject's
 	indexed *object.Class // NewIndexed's
+	views   []*Runtime    // each realm's Runtime, by realm id
 }
 
 // New makes a runtime.
 func New() *Runtime {
-	r := &Runtime{rt: interp.New()}
+	r := &Runtime{rt: interp.New(), sh: &shared{}}
+	r.sh.views = []*Runtime{r}
 	r.rt.Realm.Owner = r
 	return r
+}
+
+// NewRealm makes a realm of r's engine: a Runtime with its own global
+// object and built-ins.
+func (r *Runtime) NewRealm() *Runtime {
+	id := r.rt.NewRealm()
+	v := &Runtime{rt: r.rt, realm: id, sh: r.sh}
+	for len(r.sh.views) <= id {
+		r.sh.views = append(r.sh.views, nil)
+	}
+	r.sh.views[id] = v
+	return v
+}
+
+// Realm is r's realm's id (0: the engine's first).
+func (r *Runtime) Realm() int { return r.realm }
+
+// SameEngine says r and x are realms of one engine (their objects are
+// each other's, with no proxies).
+func (r *Runtime) SameEngine(x *Runtime) bool { return x != nil && r.rt == x.rt }
+
+// Current is the Runtime of the realm that's running now (r's own when
+// none of the engine's code is).
+func (r *Runtime) Current() *Runtime {
+	if id := r.rt.RealmID(); id < len(r.sh.views) && r.sh.views[id] != nil {
+		return r.sh.views[id]
+	}
+	return r
+}
+
+// RealmOf is the Runtime of the realm o was made in (as far as can be
+// told: see interp's ObjectRealm), false if none can be.
+func (r *Runtime) RealmOf(o *Object) (*Runtime, bool) {
+	if o == nil {
+		return nil, false
+	}
+	id, ok := r.rt.ObjectRealm(o.raw())
+	if !ok || id >= len(r.sh.views) || r.sh.views[id] == nil {
+		return nil, false
+	}
+	return r.sh.views[id], true
+}
+
+// enter makes r's realm current, and gives what makes the one before
+// current again: "defer r.enter()()" at the start of a method.
+func (r *Runtime) enter() func() {
+	if r.rt.RealmID() == r.realm {
+		return noLeave
+	}
+	prev := r.rt.SwitchRealm(r.realm)
+	return func() { r.rt.SwitchRealm(prev) }
+}
+
+func noLeave() {}
+
+// foreign says another realm than r's is current: a method then calls
+// itself again through inRealm ("if r.foreign() { return inRealm(r, ...) }"),
+// keeping the usual path free of a defer (which would stop inlining).
+func (r *Runtime) foreign() bool { return r.rt.RealmID() != r.realm }
+
+func inRealm[T any](r *Runtime, f func() T) T {
+	defer r.enter()()
+	return f()
+}
+
+func inRealm2[T, U any](r *Runtime, f func() (T, U)) (T, U) {
+	defer r.enter()()
+	return f()
 }
 
 // Engine is the runtime underneath, for what this API doesn't cover.
 func (r *Runtime) Engine() *interp.Runtime { return r.rt }
 
-// runtimeOf is o's runtime.
-func runtimeOf(o *object.Object) *Runtime { return o.Realm().Owner.(*Runtime) }
+// runtimeOf is the Runtime for o's engine, in its current realm.
+func runtimeOf(o *object.Object) *Runtime { return o.Realm().Owner.(*Runtime).Current() }
 
 // Global is the global object.
-func (r *Runtime) Global() *Object { return (*Object)(r.rt.Global) }
+func (r *Runtime) Global() *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.Global() })
+	}
+	return (*Object)(r.rt.Global)
+}
 
 // Key is name as a property key.
 func (r *Runtime) Key(name string) Key { return Key(r.rt.Atoms.InternString(name)) }
@@ -66,6 +152,9 @@ type Program struct{ f *compiler.Func }
 // Compile compiles a script; a syntax error is an *Exception holding a
 // SyntaxError.
 func (r *Runtime) Compile(name, src string) (*Program, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Program, error) { return r.Compile(name, src) })
+	}
 	f, err := r.rt.Compile(name, src)
 	if err != nil {
 		return nil, r.compileError(err)
@@ -103,6 +192,9 @@ func (r *Runtime) compileError(err error) *Exception {
 
 // RunProgram runs a compiled script, and then the jobs it queued.
 func (r *Runtime) RunProgram(p *Program) (Value, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (Value, error) { return r.RunProgram(p) })
+	}
 	v, err := r.rt.Run(p.f)
 	if err != nil {
 		return Undefined, r.exception(err)
@@ -112,6 +204,9 @@ func (r *Runtime) RunProgram(p *Program) (Value, error) {
 
 // RunScript compiles and runs a script, and then the jobs it queued.
 func (r *Runtime) RunScript(name, src string) (Value, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (Value, error) { return r.RunScript(name, src) })
+	}
 	p, err := r.Compile(name, src)
 	if err != nil {
 		return Undefined, err
@@ -186,7 +281,12 @@ type StackFrame = interp.StackFrame
 
 // CaptureStack is the script frames on the call stack, the innermost
 // first (at most max; all if max <= 0).
-func (r *Runtime) CaptureStack(max int) []StackFrame { return r.rt.CaptureStack(max) }
+func (r *Runtime) CaptureStack(max int) []StackFrame {
+	if r.foreign() {
+		return inRealm(r, func() []StackFrame { return r.CaptureStack(max) })
+	}
+	return r.rt.CaptureStack(max)
+}
 
 // ---- exceptions
 
@@ -325,12 +425,18 @@ func (r *Runtime) Throw(v Value) { panic(&Exception{val: v.raw(), r: r}) }
 // NewError is a new error of a built-in kind ("Error", "TypeError",
 // "RangeError"...) with a message.
 func (r *Runtime) NewError(kind, msg string) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewError(kind, msg) })
+	}
 	return (*Object)(r.rt.NewError(kind, msg))
 }
 
 // Error is an exception holding a new error of kind, for a native
 // function to panic with.
 func (r *Runtime) Error(kind, format string, args ...any) *Exception {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.Error(kind, format, args...) })
+	}
 	if len(args) > 0 {
 		format = fmt.Sprintf(format, args...)
 	}
@@ -339,17 +445,26 @@ func (r *Runtime) Error(kind, format string, args ...any) *Exception {
 
 // TypeError is an exception holding a new TypeError, to panic with.
 func (r *Runtime) TypeError(format string, args ...any) *Exception {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.TypeError(format, args...) })
+	}
 	return r.Error("TypeError", format, args...)
 }
 
 // RangeError is an exception holding a new RangeError, to panic with.
 func (r *Runtime) RangeError(format string, args ...any) *Exception {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.RangeError(format, args...) })
+	}
 	return r.Error("RangeError", format, args...)
 }
 
 // Try runs f, catching the exception it throws (as a native function
 // would see it: an *Exception panic).
 func (r *Runtime) Try(f func()) (err *Exception) {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.Try(f) })
+	}
 	defer func() {
 		if x := recover(); x != nil {
 			if e, ok := x.(*Exception); ok {
@@ -444,6 +559,9 @@ func (r *Runtime) native(f Func) interp.Native {
 
 // NewFunction is a function written in Go (not a constructor).
 func (r *Runtime) NewFunction(name string, length int, f Func) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewFunction(name, length, f) })
+	}
 	return (*Object)(&r.rt.NewNative(name, length, r.native(f)).Object)
 }
 
@@ -453,6 +571,9 @@ func (r *Runtime) NewFunction(name string, length int, f Func) *Object {
 // Called without new, f is called with NewTarget nil (call may then
 // throw). proto, when set, becomes its prototype property.
 func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewConstructor(name, length, f, proto) })
+	}
 	ctor := func(_ *interp.Runtime, args []value.Value, nt *object.Object) (ret value.Value, th *interp.Throw) {
 		defer func() {
 			if x := recover(); x != nil {
@@ -479,6 +600,9 @@ func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object)
 // Call calls fn (a function) with this and args, and runs the jobs it
 // queued if no other script is running.
 func (r *Runtime) Call(fn Value, this Value, args ...Value) (Value, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (Value, error) { return r.Call(fn, this, args...) })
+	}
 	if !fn.IsFunction() {
 		return Undefined, r.TypeError("%s is not a function", r.rt.Describe(fn.raw()))
 	}
@@ -500,6 +624,9 @@ func (r *Runtime) Call(fn Value, this Value, args ...Value) (Value, error) {
 
 // Construct is new fn(...args).
 func (r *Runtime) Construct(fn Value, args ...Value) (*Object, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Object, error) { return r.Construct(fn, args...) })
+	}
 	if !interp.IsConstructor(fn.raw()) {
 		return nil, r.TypeError("%s is not a constructor", r.rt.Describe(fn.raw()))
 	}

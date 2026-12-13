@@ -22,6 +22,9 @@ type DynamicImporter = interp.DynamicImporter
 
 // CompileModule compiles a module (a syntax error is an *Exception).
 func (r *Runtime) CompileModule(name, src string) (*Module, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Module, error) { return r.CompileModule(name, src) })
+	}
 	m, err := r.rt.CompileModule(name, src)
 	if err != nil {
 		return nil, r.compileError(err)
@@ -54,6 +57,9 @@ func (p *ParsedModule) Requests() []string { return compiler.ModuleRequests(p.pr
 // CompileParsed compiles a parsed module in r (a syntax error the parser
 // let through is an *Exception).
 func (r *Runtime) CompileParsed(p *ParsedModule) (*Module, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Module, error) { return r.CompileParsed(p) })
+	}
 	m, err := r.rt.CompileParsedModule(p.name, p.prg)
 	if err != nil {
 		return nil, r.compileError(err)
@@ -76,6 +82,9 @@ func (r *Runtime) SetImportMeta(f func(m *Module, meta *Object)) {
 // LinkModule links a module and what it imports (loading them through
 // the resolver).
 func (r *Runtime) LinkModule(m *Module) error {
+	if r.foreign() {
+		return inRealm(r, func() error { return r.LinkModule(m) })
+	}
 	if err := r.rt.LinkModule(m); err != nil {
 		return r.exception(err)
 	}
@@ -85,6 +94,9 @@ func (r *Runtime) LinkModule(m *Module) error {
 // EvaluateModule evaluates a linked module: its promise, which settles
 // when it (and its imports' top-level awaits) finish.
 func (r *Runtime) EvaluateModule(m *Module) (*Object, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Object, error) { return r.EvaluateModule(m) })
+	}
 	p, err := r.rt.EvaluateModule(m)
 	if err != nil {
 		return nil, r.exception(err)
@@ -95,6 +107,9 @@ func (r *Runtime) EvaluateModule(m *Module) (*Object, error) {
 // RunModule links and evaluates a module and runs the jobs; its error is
 // the module's (if it's settled by then).
 func (r *Runtime) RunModule(m *Module) error {
+	if r.foreign() {
+		return inRealm(r, func() error { return r.RunModule(m) })
+	}
 	if err := r.rt.RunModule(m); err != nil {
 		return r.exception(err)
 	}
@@ -103,6 +118,9 @@ func (r *Runtime) RunModule(m *Module) error {
 
 // Namespace is a module's namespace object.
 func (r *Runtime) Namespace(m *Module) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.Namespace(m) })
+	}
 	return (*Object)(object.Of(r.rt.Namespace(m)))
 }
 

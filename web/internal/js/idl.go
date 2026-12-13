@@ -45,6 +45,9 @@ const (
 // signed or not (ConvertToInt). An unsigned result is its bits in an
 // int64 (for 64 bits, use uint64(result)).
 func (r *Runtime) IDLInt(v Value, bits uint, signed bool, mode IntMode) int64 {
+	if r.foreign() {
+		return inRealm(r, func() int64 { return r.IDLInt(v, bits, signed, mode) })
+	}
 	var x float64
 	if v.raw().IsInt() {
 		if i := int64(v.raw().AsInt()); mode == IntWrap && bits == 32 {
@@ -131,6 +134,9 @@ func intTypeName(bits uint, signed bool) string {
 // IDLDouble is v as a WebIDL double (restricted: a TypeError for NaN and
 // the infinities) or unrestricted double.
 func (r *Runtime) IDLDouble(v Value, restricted bool) float64 {
+	if r.foreign() {
+		return inRealm(r, func() float64 { return r.IDLDouble(v, restricted) })
+	}
 	x := r.ToNumber(v)
 	if restricted && (math.IsNaN(x) || math.IsInf(x, 0)) {
 		panic(r.TypeError("The provided double value is non-finite."))
@@ -140,6 +146,9 @@ func (r *Runtime) IDLDouble(v Value, restricted bool) float64 {
 
 // IDLFloat is v as a WebIDL float (restricted) or unrestricted float.
 func (r *Runtime) IDLFloat(v Value, restricted bool) float32 {
+	if r.foreign() {
+		return inRealm(r, func() float32 { return r.IDLFloat(v, restricted) })
+	}
 	x := r.ToNumber(v)
 	if restricted && (math.IsNaN(x) || math.IsInf(x, 0)) {
 		panic(r.TypeError("The provided float value is non-finite."))
@@ -153,6 +162,9 @@ func (r *Runtime) IDLFloat(v Value, restricted bool) float32 {
 
 // IDLString is v as a DOMString (nullToEmpty: [LegacyNullToEmptyString]).
 func (r *Runtime) IDLString(v Value, nullToEmpty bool) string {
+	if r.foreign() {
+		return inRealm(r, func() string { return r.IDLString(v, nullToEmpty) })
+	}
 	if nullToEmpty && v.IsNull() {
 		return ""
 	}
@@ -164,11 +176,19 @@ func (r *Runtime) IDLString(v Value, nullToEmpty bool) string {
 
 // IDLUSVString is v as a USVString: lone surrogates become U+FFFD (Go
 // strings hold UTF-8, which has none, so ToString's already did).
-func (r *Runtime) IDLUSVString(v Value) string { return r.IDLString(v, false) }
+func (r *Runtime) IDLUSVString(v Value) string {
+	if r.foreign() {
+		return inRealm(r, func() string { return r.IDLUSVString(v) })
+	}
+	return r.IDLString(v, false)
+}
 
 // IDLByteString is v as a ByteString: a TypeError if a code unit is
 // above 0xFF; the result holds the code units as bytes.
 func (r *Runtime) IDLByteString(v Value) string {
+	if r.foreign() {
+		return inRealm(r, func() string { return r.IDLByteString(v) })
+	}
 	s := r.IDLString(v, false)
 	var b strings.Builder
 	for _, c := range s {
@@ -182,6 +202,9 @@ func (r *Runtime) IDLByteString(v Value) string {
 
 // IDLEnum is v as a member of an enumeration called name.
 func (r *Runtime) IDLEnum(v Value, name string, values ...string) string {
+	if r.foreign() {
+		return inRealm(r, func() string { return r.IDLEnum(v, name, values...) })
+	}
 	s := r.ToString(v)
 	for _, x := range values {
 		if s == x {
@@ -193,6 +216,9 @@ func (r *Runtime) IDLEnum(v Value, name string, values ...string) string {
 
 // IDLObject is v as an object type.
 func (r *Runtime) IDLObject(v Value) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.IDLObject(v) })
+	}
 	if o := v.Object(); o != nil {
 		return o
 	}
@@ -203,6 +229,9 @@ func (r *Runtime) IDLObject(v Value) *Object {
 // allowed if nullable). legacy: [LegacyTreatNonObjectAsNull], as event
 // handler attributes have it (any non-object is null).
 func (r *Runtime) IDLCallback(v Value, nullable, legacy bool) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.IDLCallback(v, nullable, legacy) })
+	}
 	o := v.Object()
 	switch {
 	case legacy:
@@ -217,6 +246,9 @@ func (r *Runtime) IDLCallback(v Value, nullable, legacy bool) *Object {
 
 // IDLSequence is v's values as a sequence<T> (by its iterator).
 func (r *Runtime) IDLSequence(v Value) []Value {
+	if r.foreign() {
+		return inRealm(r, func() []Value { return r.IDLSequence(v) })
+	}
 	o := v.Object()
 	if o == nil {
 		panic(r.TypeError("The provided value cannot be converted to a sequence."))
@@ -244,12 +276,19 @@ func (r *Runtime) arrayIteratorChanged(o *Object) bool {
 // Iterate calls f with each value v's iterator gives (till f returns
 // false: the iterator is then closed). It panics if v isn't iterable.
 func (r *Runtime) Iterate(v Value, f func(Value) bool) {
+	if r.foreign() {
+		inRealm(r, func() struct{} { r.Iterate(v, f); return struct{}{} })
+		return
+	}
 	r.must(r.rt.Iterate(v.raw(), func(x value.Value) bool { return f(Value(x)) }))
 }
 
 // IDLRecord is v as a record<DOMString, T>: its own enumerable string
 // keys and their values.
 func (r *Runtime) IDLRecord(v Value) []Entry[Value] {
+	if r.foreign() {
+		return inRealm(r, func() []Entry[Value] { return r.IDLRecord(v) })
+	}
 	o := v.Object()
 	if o == nil {
 		panic(r.TypeError("The provided value cannot be converted to a record."))
@@ -275,6 +314,9 @@ func (r *Runtime) IDLRecord(v Value) []Entry[Value] {
 // IDLBufferSource is v's bytes as a BufferSource (an ArrayBuffer or a
 // view of one; they're shared, not copied).
 func (r *Runtime) IDLBufferSource(v Value) []byte {
+	if r.foreign() {
+		return inRealm(r, func() []byte { return r.IDLBufferSource(v) })
+	}
 	if o := v.Object(); o != nil {
 		if b, ok := o.BufferSource(); ok {
 			return b
@@ -286,6 +328,9 @@ func (r *Runtime) IDLBufferSource(v Value) []byte {
 // Dict is a dictionary's object as it's being converted: nil for
 // undefined and null (all members missing).
 func (r *Runtime) Dict(v Value) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.Dict(v) })
+	}
 	if v.IsNullish() {
 		return nil
 	}
@@ -306,11 +351,17 @@ func (d *Object) Member(name string) Value {
 // ArgError is the TypeError for argument i (from 0) of what ("'add' on
 // 'Node'"), not being of type t.
 func (r *Runtime) ArgError(what string, i int, t string) *Exception {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.ArgError(what, i, t) })
+	}
 	return r.TypeError("Failed to execute %s: parameter %d is not of type '%s'.", what, i+1, t)
 }
 
 // NotEnoughArgs is the TypeError for too few arguments.
 func (r *Runtime) NotEnoughArgs(what string, need, got int) *Exception {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.NotEnoughArgs(what, need, got) })
+	}
 	return r.TypeError("Failed to execute %s: %d argument%s required, but only %d present.", what, need, plural(need), got)
 }
 

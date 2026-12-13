@@ -17,6 +17,9 @@ import (
 // behind a pointer has the pointer embedded, which Export gives back); an
 // error an Error. Anything else panics with a TypeError.
 func (r *Runtime) ToValue(x any) Value {
+	if r.foreign() {
+		return inRealm(r, func() Value { return r.ToValue(x) })
+	}
 	switch v := x.(type) {
 	case nil:
 		return Null
