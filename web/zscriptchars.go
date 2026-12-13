@@ -179,22 +179,6 @@ func hostIncludes(a, b *dom.Node) bool {
 	return false
 }
 
-// loneAttr is an Attr made by createAttribute: its value till it's
-// set on an element (el), then the element's attribute.
-type loneAttr struct {
-	value string
-	el    *dom.Node
-}
-
-// resolve is r as it stands: a created Attr that's been set on an
-// element is that element's.
-func (r attrRef) resolve() attrRef {
-	if r.own != nil && r.own.el != nil {
-		return attrRef{n: r.own.el, name: r.name}
-	}
-	return r
-}
-
 // tokensOf is a DOMTokenList's tokens: the attribute's, split on ASCII
 // whitespace, without repeats (the ordered set).
 func tokensOf(v string) []string {

@@ -54,7 +54,7 @@ type mutRec struct {
 	target         *dom.Node
 	added, removed []*dom.Node
 	prev, next     *dom.Node
-	name           string
+	name, ns       string
 	old            string
 	hasOld         bool
 	op             int // the script call that made it (merging)
@@ -165,9 +165,14 @@ func (e *scriptEnv) setupMutations() {
 		if r.kind != dom.MutAttr {
 			return js.Null
 		}
-		return vm.ToValue(r.name)
+		return vm.ToValue(dom.Attr{Name: r.name, NS: r.ns}.Local())
 	})
-	field("attributeNamespace", func(r *mutRec) js.Value { return js.Null })
+	field("attributeNamespace", func(r *mutRec) js.Value {
+		if r.ns == "" {
+			return js.Null
+		}
+		return vm.ToValue(r.ns)
+	})
 	field("oldValue", func(r *mutRec) js.Value {
 		if !r.hasOld {
 			return js.Null
@@ -320,7 +325,7 @@ func (e *scriptEnv) mutation(m dom.Mutation) {
 			wantsOld := false
 			switch m.Kind {
 			case dom.MutAttr:
-				if !op.attributes || op.filter != nil && !slices.Contains(op.filter, m.Name) {
+				if !op.attributes || op.filter != nil && (m.NS != "" || !slices.Contains(op.filter, m.Name)) {
 					continue
 				}
 				wantsOld = op.attrOld
@@ -391,7 +396,7 @@ func (e *scriptEnv) record(o *mutObs, m dom.Mutation, old bool) {
 			r.removed = []*dom.Node{m.Node}
 		}
 	case dom.MutAttr:
-		r.name = m.Name
+		r.name, r.ns = m.Name, m.NS
 		r.old, r.hasOld = m.Old, old && m.Had
 	case dom.MutData:
 		r.old, r.hasOld = m.Old, old

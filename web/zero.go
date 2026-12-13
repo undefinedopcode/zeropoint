@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -360,7 +361,27 @@ func (z *Zero) parse(ctx context.Context, body io.Reader, u *url.URL, ctype, cs 
 // parseWith is parse, getting style sheets through l.
 func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype, cs string, w, h float32, dark bool, l *sheetLoader) (*zeroDoc, error) {
 	defer z.tl.span("parse", u.String(), time.Now())
+	var doc *dom.Document
+	if xmlType(ctype) {
+		// XML: its own parser; one that's not well-formed is shown as
+		// before (XHTML as HTML, other XML as text).
+		data, err := io.ReadAll(body)
+		if err != nil {
+			return nil, err
+		}
+		var rd io.Reader = bytes.NewReader(data)
+		if cs != "" {
+			if r, err := charset.NewReader(rd, ctype+"; charset="+cs); err == nil {
+				rd = r
+			}
+		}
+		if doc, err = dom.ParseXML(rd, ctype); err != nil {
+			doc = nil
+		}
+		body = bytes.NewReader(data)
+	}
 	switch {
+	case doc != nil:
 	case strings.HasPrefix(ctype, "image/"):
 		body = strings.NewReader(fmt.Sprintf(`<!doctype html><body style="margin:0"><img src="%s">`, html.EscapeString(u.String())))
 	case ctype != "" && !strings.Contains(ctype, "html"):
@@ -374,13 +395,17 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		body = strings.NewReader(`<!doctype html><pre style="word-wrap:break-word;white-space:pre-wrap">` +
 			html.EscapeString(string(data)) + "</pre>")
 	}
-	rd, err := charset.NewReader(body, "text/html; charset="+cs)
-	if err != nil {
-		rd = body
+	if doc == nil {
+		rd, err := charset.NewReader(body, "text/html; charset="+cs)
+		if err != nil {
+			rd = body
+		}
+		if doc, err = dom.ParseScripting(rd, z.scripts); err != nil {
+			return nil, err
+		}
 	}
-	doc, err := dom.ParseScripting(rd, z.scripts)
-	if err != nil {
-		return nil, err
+	if doc.ContentType == "" && ctype != "" && ctype != "text/html" {
+		doc.ContentType = ctype // (an image or text, shown in a page)
 	}
 	d := &zeroDoc{url: u, dom: doc}
 	d.base = style.DocumentBase(doc, u)
@@ -392,6 +417,16 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))
 	return d, nil
+}
+
+// xmlType says documents of type ctype are XML ones, read by the XML
+// parser: XHTML, SVG and other XML.
+func xmlType(ctype string) bool {
+	switch ctype {
+	case "application/xhtml+xml", "application/xml", "text/xml":
+		return true
+	}
+	return strings.HasSuffix(ctype, "+xml")
 }
 
 func (z *Zero) env(w, h float32, dark bool) css.Env {

@@ -40,7 +40,10 @@ func (n *Node) IsCharacterData() bool {
 // Attr is an attribute. Names are lower case (HTML's) and may carry a
 // namespace prefix for foreign content ("xlink:href").
 type Attr struct {
+	// Name is the qualified name (prefix:local when it has a prefix).
 	Name, Value string
+	// NS is the attribute's namespace URI, "" for none.
+	NS string
 }
 
 // Dirty marks what a node needs recomputed.
@@ -62,11 +65,13 @@ type Node struct {
 	Type NodeType
 	// Atom and Tag are an element's name (Atom 0 for one HTML doesn't
 	// know); Namespace is "" for HTML, "svg" or "math" for foreign
-	// content. Data is a text or comment node's text, or the doctype's
+	// content, NoNS or another's URI for elements scripts made (see
+	// ns.go); Prefix is its namespace prefix, if any. Data is a text or comment node's text, or the doctype's
 	// name.
 	Atom      atom.Atom
 	Tag       string
 	Namespace string
+	Prefix    string
 	Data      string
 	Attrs     []Attr
 
@@ -158,6 +163,16 @@ type Document struct {
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool
+	// IsXML is set for an XML document (not an HTML one); ContentType is
+	// the document's type, "" for text/html.
+	IsXML       bool
+	ContentType string
+	// Plain is set for an XML document DOMParser made: a Document, not
+	// an XMLDocument.
+	Plain bool
+	// URL, if set, is the document's URL (about:blank for one
+	// createDocument made), for one no window shows.
+	URL string
 
 	ids map[string]*Node
 	// Changed, if set, is called when the tree changes (after the marks
@@ -203,6 +218,8 @@ type Mutation struct {
 	Added        bool
 	Name, Old    string
 	Had          bool
+	// NS is an attribute's namespace ("" none); Name its qualified name.
+	NS string
 }
 
 func (n *Node) observe(m Mutation) {
@@ -334,11 +351,21 @@ func (d *Document) convert(h *html.Node) *Node {
 		}
 		n.Attrs = make([]Attr, len(h.Attr))
 		for i, a := range h.Attr {
-			name := a.Key
+			name, ns := a.Key, ""
 			if a.Namespace != "" {
 				name = a.Namespace + ":" + a.Key
+				switch a.Namespace {
+				case "xlink":
+					ns = NSXLink
+				case "xml":
+					ns = NSXML
+				case "xmlns":
+					ns = NSXMLNS
+				}
+			} else if a.Key == "xmlns" && n.Namespace != "" {
+				ns = NSXMLNS
 			}
-			n.Attrs[i] = Attr{Name: name, Value: a.Val}
+			n.Attrs[i] = Attr{Name: name, Value: a.Val, NS: ns}
 		}
 		if id := n.Attr("id"); id != "" {
 			if _, dup := d.ids[id]; !dup {
@@ -382,12 +409,24 @@ func (n *Node) appendRaw(c *Node) {
 
 // Attr is the attribute's value, or "".
 // AttrName is how an attribute name given n is stored: lowercased for
-// an HTML element, as given for SVG or MathML (viewBox).
+// an HTML element in an HTML document, as given otherwise (SVG's
+// viewBox).
 func (n *Node) AttrName(name string) string {
-	if n.Namespace != "" {
+	if n.Namespace != "" || !n.IsHTMLDoc() {
 		return name
 	}
-	return strings.ToLower(name)
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c >= 'A' && c <= 'Z' {
+			b := []byte(name)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return name
 }
 
 func (n *Node) Attr(name string) string {
@@ -648,23 +687,23 @@ func (n *Node) SetAttr(name, value string) {
 	for i := range n.Attrs {
 		if n.Attrs[i].Name == name {
 			if n.Attrs[i].Value == value {
-				n.attrHook(name, value, true) // set, if not changed
+				n.attrHook(name, n.Attrs[i].NS, value, true) // set, if not changed
 				return
 			}
 			old := n.Attrs[i].Value
 			n.Attrs[i].Value = value
 			n.attrChanged(name, old, value)
-			n.attrHook(name, old, true)
+			n.attrHook(name, n.Attrs[i].NS, old, true)
 			return
 		}
 	}
 	n.Attrs = append(n.Attrs, Attr{Name: name, Value: value})
 	n.attrChanged(name, "", value)
-	n.attrHook(name, "", false)
+	n.attrHook(name, "", "", false)
 }
 
-func (n *Node) attrHook(name, old string, had bool) {
-	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had})
+func (n *Node) attrHook(name, ns, old string, had bool) {
+	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had, NS: ns})
 	if d := n.doc; d != nil && d.AttrChanged != nil {
 		d.AttrChanged(n, name, old, had)
 	}
@@ -675,10 +714,10 @@ func (n *Node) RemoveAttr(name string) {
 	name = n.AttrName(name)
 	for i := range n.Attrs {
 		if n.Attrs[i].Name == name {
-			old := n.Attrs[i].Value
+			old, ns := n.Attrs[i].Value, n.Attrs[i].NS
 			n.Attrs = append(n.Attrs[:i], n.Attrs[i+1:]...)
 			n.attrChanged(name, old, "")
-			n.attrHook(name, old, true)
+			n.attrHook(name, ns, old, true)
 			return
 		}
 	}

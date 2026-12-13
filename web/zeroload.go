@@ -349,7 +349,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			return nil, &frameRefusal{site: r.URL.Host, why: why}
 		}
 	}
-	html := r.ContentType == "" || strings.Contains(r.ContentType, "html")
+	html := r.ContentType == "" || strings.Contains(r.ContentType, "html") && !xmlType(r.ContentType)
 	// A server's own error page is shown, as browsers do; without one,
 	// ours.
 	if r.Status >= 400 && !strings.Contains(r.ContentType, "html") {

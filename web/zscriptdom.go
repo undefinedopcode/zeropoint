@@ -116,6 +116,12 @@ var htmlKinds = map[string]string{
 func (e *scriptEnv) protoFor(n *dom.Node) *js.Object {
 	switch n.Type {
 	case dom.DocumentNode:
+		if d := n.Doc(); d != nil && d.IsXML {
+			if d.Plain {
+				return e.protos["Document"]
+			}
+			return e.protos["XMLDocument"]
+		}
 		return e.protos["HTMLDocument"]
 	case dom.TextNode:
 		return e.protos["Text"]
@@ -133,6 +139,9 @@ func (e *scriptEnv) protoFor(n *dom.Node) *js.Object {
 	}
 	if n.Namespace == "svg" {
 		return e.protos["SVGElement"]
+	}
+	if n.Namespace == "math" {
+		return e.protos["MathMLElement"]
 	}
 	if n.Namespace != "" {
 		return e.protos["Element"]
@@ -420,10 +429,10 @@ func setText(n *dom.Node, s string) {
 func nodeName(n *dom.Node) string {
 	switch n.Type {
 	case dom.ElementNode:
-		if n.Namespace == "" {
-			return strings.ToUpper(n.Tag)
+		if n.Namespace == "" && n.IsHTMLDoc() {
+			return asciiUpper(n.QName())
 		}
-		return n.Tag
+		return n.QName()
 	case dom.TextNode:
 		return "#text"
 	case dom.CommentNode:
@@ -583,9 +592,11 @@ func (e *scriptEnv) setup() {
 	e.ctor("ShadowRoot", frag)
 	doc := e.ctor("Document", node)
 	e.ctor("HTMLDocument", doc)
+	e.ctor("XMLDocument", doc)
 	el := e.ctor("Element", node)
 	html := e.ctor("HTMLElement", el)
 	e.ctor("SVGElement", el)
+	e.ctor("MathMLElement", el)
 	done := map[string]bool{}
 	for _, k := range htmlKinds {
 		if !done[k] {
@@ -612,6 +623,7 @@ func (e *scriptEnv) setup() {
 	// WindowEventHandlers' on windows.
 	e.handlerProps(html, globalHandlers, elementHandlers)
 	e.handlerProps(e.protos["SVGElement"], globalHandlers, elementHandlers)
+	e.handlerProps(e.protos["MathMLElement"], globalHandlers, elementHandlers)
 	e.handlerProps(doc, globalHandlers, elementHandlers, "readystatechange visibilitychange fullscreenchange fullscreenerror pointerlockchange pointerlockerror freeze resume")
 	e.handlerProps(vm.Global().Proto(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute")
 	e.setupMediaQueryList()
@@ -712,6 +724,9 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		}
 		return n.TextContent()
 	}, func(n *dom.Node, v js.Value) {
+		if n.Type == dom.DocumentNode || n.Type == dom.DoctypeNode {
+			return // (their textContent is null; setting it does nothing)
+		}
 		s := ""
 		if !v.IsNull() && !v.IsUndefined() {
 			s = v.String()
@@ -757,6 +772,19 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.method(node, "isEqualNode", func(n *dom.Node, c js.Call) any {
 		o := e.nodeOf(c.Arg(0))
 		return o != nil && equalNodes(n, o)
+	})
+	// Namespace lookups ("" or null is the default namespace).
+	e.method(node, "lookupNamespaceURI", func(n *dom.Node, c js.Call) any {
+		return nsValue(n.LookupNamespaceURI(nsArg(c.Arg(0))))
+	})
+	e.method(node, "lookupPrefix", func(n *dom.Node, c js.Call) any {
+		if p, ok := n.LookupPrefix(nsArg(c.Arg(0))); ok {
+			return p
+		}
+		return nil
+	})
+	e.method(node, "isDefaultNamespace", func(n *dom.Node, c js.Call) any {
+		return n.LookupNamespaceURI("") == nsArg(c.Arg(0))
 	})
 	e.method(node, "getRootNode", func(n *dom.Node, c js.Call) any {
 		composed := false
@@ -963,27 +991,29 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 		return ns
 	})
 	e.method(p, "getElementsByTagName", func(n *dom.Node, c js.Call) any {
-		t := strings.ToLower(c.Arg(0).String())
-		return e.live(n, "HTMLCollection", "t:"+t, true, func(n *dom.Node) []*dom.Node {
-			return descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) })
+		q := c.Arg(0).String()
+		lq := asciiLower(q)
+		return e.live(n, "HTMLCollection", "t:"+q, true, func(n *dom.Node) []*dom.Node {
+			htmlDoc := n.IsHTMLDoc()
+			return descendants(n, func(x *dom.Node) bool {
+				if q == "*" {
+					return true
+				}
+				if htmlDoc && x.Namespace == "" {
+					return x.QName() == lq
+				}
+				return x.QName() == q
+			})
 		})
 	})
-	// getElementsByTagNameNS(ns, local): "*" for either is any.
+	// getElementsByTagNameNS(ns, local): "*" for either is any; "" or
+	// null is no namespace.
 	e.method(p, "getElementsByTagNameNS", func(n *dom.Node, c js.Call) any {
-		var ns string
-		anyNS := false
-		if a := c.Arg(0); !a.IsNull() && !a.IsUndefined() {
-			ns = a.String()
-			anyNS = ns == "*"
-		}
+		ns := nsArg(c.Arg(0))
 		local := c.Arg(1).String()
-		key := "n:" + local + "\x00" + ns
-		if c.Arg(0).IsNull() || c.Arg(0).IsUndefined() {
-			key += "\x00null"
-		}
-		return e.live(n, "HTMLCollection", key, true, func(n *dom.Node) []*dom.Node {
+		return e.live(n, "HTMLCollection", "n:"+local+"\x00"+ns, true, func(n *dom.Node) []*dom.Node {
 			return descendants(n, func(x *dom.Node) bool {
-				return (anyNS || namespaceURI(x) == ns) && (local == "*" || x.Tag == local)
+				return (ns == "*" || x.NamespaceURI() == ns) && (local == "*" || x.Tag == local)
 			})
 		})
 	})
@@ -1046,60 +1076,13 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	})
 	e.acc(el, "tagName", func(n *dom.Node) any { return nodeName(n) }, nil)
 	e.acc(el, "localName", func(n *dom.Node) any { return n.Tag }, nil)
-	e.acc(el, "namespaceURI", func(n *dom.Node) any { return namespaceURI(n) }, nil)
-	// Attributes.
-	e.method(el, "getAttribute", func(n *dom.Node, c js.Call) any {
-		if v, ok := attrValue(n, n.AttrName(c.Arg(0).String())); ok {
-			return v
+	e.acc(el, "namespaceURI", func(n *dom.Node) any { return nsValue(n.NamespaceURI()) }, nil)
+	e.acc(el, "prefix", func(n *dom.Node) any {
+		if n.Prefix == "" {
+			return nil
 		}
-		return nil
-	})
-	e.method(el, "getAttributeNS", func(n *dom.Node, c js.Call) any {
-		if v, ok := attrValue(n, n.AttrName(c.Arg(1).String())); ok {
-			return v
-		}
-		return nil
-	})
-	e.method(el, "setAttribute", func(n *dom.Node, c js.Call) any {
-		if name := c.Arg(0).String(); !validAttrName(name) {
-			panic(e.domErr("InvalidCharacterError", "Failed to execute 'setAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
-		}
-		if strings.HasPrefix(strings.ToLower(c.Arg(0).String()), "on") {
-			e.onGen++
-		}
-		n.SetAttr(c.Arg(0).String(), c.Arg(1).String())
-		return js.Undefined
-	})
-	e.method(el, "setAttributeNS", func(n *dom.Node, c js.Call) any {
-		n.SetAttr(c.Arg(1).String(), c.Arg(2).String())
-		return js.Undefined
-	})
-	e.method(el, "removeAttribute", func(n *dom.Node, c js.Call) any {
-		n.RemoveAttr(c.Arg(0).String())
-		return js.Undefined
-	})
-	e.method(el, "hasAttribute", func(n *dom.Node, c js.Call) any {
-		_, ok := attrValue(n, n.AttrName(c.Arg(0).String()))
-		return ok
-	})
-	e.method(el, "hasAttributes", func(n *dom.Node, _ js.Call) any { return len(n.Attrs) > 0 })
-	e.method(el, "toggleAttribute", func(n *dom.Node, c js.Call) any {
-		if name := c.Arg(0).String(); !validAttrName(name) {
-			panic(e.domErr("InvalidCharacterError", "Failed to execute 'toggleAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
-		}
-		name := n.AttrName(c.Arg(0).String())
-		_, has := attrValue(n, name)
-		on := !has
-		if len(c.Args) > 1 && !c.Arg(1).IsUndefined() {
-			on = c.Arg(1).Truthy()
-		}
-		if on && !has {
-			n.SetAttr(name, "")
-		} else if !on && has {
-			n.RemoveAttr(name)
-		}
-		return on
-	})
+		return n.Prefix
+	}, nil)
 	e.method(el, "getAttributeNames", func(n *dom.Node, _ js.Call) any {
 		out := make([]any, len(n.Attrs))
 		for i, a := range n.Attrs {
@@ -1370,9 +1353,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			})
 		}, func(n *dom.Node, v js.Value) { n.SetAttr(a.attr, v.String()) })
 	}
-	e.acc(html, "dataset", func(n *dom.Node) any {
-		return e.same(n, "dataset", func() *js.Object { return e.branded(vm.NewDynamicObject(&dataset{e, n}, nil), "DOMStringMap") })
-	}, nil)
+	for _, p := range []*js.Object{html, e.protos["SVGElement"], e.protos["MathMLElement"]} {
+		e.acc(p, "dataset", func(n *dom.Node) any {
+			return e.same(n, "dataset", func() *js.Object { return e.branded(vm.NewDynamicObject(&dataset{e, n}, nil), "DOMStringMap") })
+		}, nil)
+	}
 	e.acc(el, "style", func(n *dom.Node) any {
 		return e.same(n, "style", func() *js.Object {
 			return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, n: n}, nil), "CSSStyleDeclaration")
@@ -2014,17 +1999,23 @@ func offsetParent(n *dom.Node) *dom.Node {
 // equalNodes is isEqualNode: the same kind of node, name, namespace,
 // attributes (in any order) and data, with equal children in order.
 func equalNodes(a, b *dom.Node) bool {
-	if a.Type != b.Type || a.Data != b.Data {
+	if a.Type != b.Type || a.Data != b.Data || a.Tag != b.Tag {
 		return false
 	}
-	if a.Type == dom.ElementNode {
-		if a.Tag != b.Tag || a.Namespace != b.Namespace || len(a.Attrs) != len(b.Attrs) {
+	switch a.Type {
+	case dom.ElementNode:
+		if a.Namespace != b.Namespace || a.Prefix != b.Prefix || len(a.Attrs) != len(b.Attrs) {
 			return false
 		}
 		for _, x := range a.Attrs {
-			if v, ok := attrValue(b, x.Name); !ok || v != x.Value {
+			i := b.AttrIndexNS(x.NS, x.Local())
+			if i < 0 || b.Attrs[i].Value != x.Value {
 				return false
 			}
+		}
+	case dom.DoctypeNode:
+		if a.Attr("public") != b.Attr("public") || a.Attr("system") != b.Attr("system") {
+			return false
 		}
 	}
 	x, y := a.FirstChild, b.FirstChild
@@ -2061,15 +2052,81 @@ func validElementName(s string) bool {
 	return true
 }
 
-// namespaceURI is element n's namespace.
-func namespaceURI(n *dom.Node) string {
-	switch n.Namespace {
-	case "svg":
-		return "http://www.w3.org/2000/svg"
-	case "math":
-		return "http://www.w3.org/1998/Math/MathML"
+// nsArg is a namespace argument (DOMString?): "" for null.
+func nsArg(v js.Value) string {
+	if v.IsNull() || v.IsUndefined() {
+		return ""
 	}
-	return "http://www.w3.org/1999/xhtml"
+	return v.String()
+}
+
+// nsValue is namespace URI ns for scripts: null for "".
+func nsValue(ns string) any {
+	if ns == "" {
+		return nil
+	}
+	return ns
+}
+
+func asciiUpper(s string) string {
+	b := []byte(s)
+	for j := range b {
+		if b[j] >= 'a' && b[j] <= 'z' {
+			b[j] -= 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+func asciiLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+// validNSPrefix is the DOM's "valid namespace prefix".
+func validNSPrefix(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "\t\n\f\r \x00/>")
+}
+
+// validateNS is the DOM's "validate and extract" of namespace ns and
+// qualified name q, for an element or (attr) an attribute: the
+// namespace ("" none), prefix and local name, or a DOMException thrown
+// for method (as "Failed to execute 'm' on 'I'").
+func (e *scriptEnv) validateNS(where string, ns, q string, attr bool) (string, string, string) {
+	prefix, local := "", q
+	if i := strings.IndexByte(q, ':'); i >= 0 {
+		prefix, local = q[:i], q[i+1:]
+		if !validNSPrefix(prefix) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute "+where+": The qualified name provided ('"+q+"') contains an invalid character."))
+		}
+	}
+	if attr && !validAttrName(local) || !attr && !validElementName(local) {
+		panic(e.domErr("InvalidCharacterError", "Failed to execute "+where+": The qualified name provided ('"+q+"') contains an invalid character."))
+	}
+	bad := func(msg string) {
+		panic(e.domErr("NamespaceError", "Failed to execute "+where+": "+msg))
+	}
+	switch {
+	case prefix != "" && ns == "":
+		bad("The namespace URI provided ('') is not valid for the qualified name provided ('" + q + "').")
+	case prefix == "xml" && ns != dom.NSXML:
+		bad("The qualified name provided ('" + q + "') has an 'xml' prefix, but the namespace URI provided ('" + ns + "') is not '" + dom.NSXML + "'.")
+	case (q == "xmlns" || prefix == "xmlns") && ns != dom.NSXMLNS:
+		bad("The qualified name provided ('" + q + "') contains the prefix 'xmlns', but the namespace URI provided ('" + ns + "') is not '" + dom.NSXMLNS + "'.")
+	case ns == dom.NSXMLNS && q != "xmlns" && prefix != "xmlns":
+		bad("The namespace URI provided ('" + ns + "') is '" + dom.NSXMLNS + "', but the qualified name provided ('" + q + "') has neither the 'xmlns' prefix nor is it 'xmlns'.")
+	}
+	return ns, prefix, local
 }
 
 // validAttrName is the DOM's "valid attribute local name": not empty, and

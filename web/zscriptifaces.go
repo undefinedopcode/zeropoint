@@ -7,108 +7,157 @@ package web
 // prototypes of the style declarations, dataset and media query lists.
 
 import (
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 )
 
-// attrSym holds an Attr's element and name.
+// attrSym holds an Attr's *attrState.
 var attrSym = js.NewSlotKey("attr")
 
-type attrRef struct {
-	n    *dom.Node
-	name string
-	own  *loneAttr // made by createAttribute
+// attrKey names an element's attribute: its namespace and qualified
+// name.
+type attrKey struct {
+	n        *dom.Node
+	ns, name string
 }
 
-// attrObj is the Attr for n's attribute name (one object each, so ===
+// attrState is what an Attr object stands for: n's attribute ns/name
+// while n is set, or (n nil) an attribute of no element's, its value
+// held here (createAttribute's, or one removed from its element).
+type attrState struct {
+	attrKey
+	value string
+}
+
+// index is the attribute's index in its element's, or -1.
+func (a *attrState) index() int {
+	if a.n == nil {
+		return -1
+	}
+	for i, x := range a.n.Attrs {
+		if x.Name == a.name && x.NS == a.ns {
+			return i
+		}
+	}
+	return -1
+}
+
+func (a *attrState) local() string { return dom.Attr{Name: a.name, NS: a.ns}.Local() }
+
+func (a *attrState) prefix() string { return dom.Attr{Name: a.name, NS: a.ns}.Prefix() }
+
+func (a *attrState) get() string {
+	if i := a.index(); i >= 0 {
+		return a.n.Attrs[i].Value
+	}
+	return a.value
+}
+
+// attrObj is the Attr for n's i'th attribute (one object each, so ===
 // holds while it's there).
-func (e *scriptEnv) attrObj(n *dom.Node, name string) *js.Object {
-	k := attrRef{n: n, name: name}
+func (e *scriptEnv) attrObj(n *dom.Node, i int) *js.Object {
+	k := attrKey{n: n, ns: n.Attrs[i].NS, name: n.Attrs[i].Name}
 	if o := e.attrs[k]; o != nil {
 		return o
 	}
 	if e.attrs == nil {
-		e.attrs = map[attrRef]*js.Object{}
+		e.attrs = map[attrKey]*js.Object{}
 	}
 	o := e.vm.NewObjectWithProto(e.protos["Attr"])
-	o.SetSlot(attrSym, k)
+	o.SetSlot(attrSym, &attrState{attrKey: k})
 	e.attrs[k] = o
 	return o
 }
 
 // loneAttrObj is a new Attr of no element's (createAttribute's).
-func (e *scriptEnv) loneAttrObj(name string) *js.Object {
+func (e *scriptEnv) loneAttrObj(ns, name string) *js.Object {
 	o := e.vm.NewObjectWithProto(e.protos["Attr"])
-	o.SetSlot(attrSym, attrRef{name: name, own: &loneAttr{}})
+	o.SetSlot(attrSym, &attrState{attrKey: attrKey{ns: ns, name: name}})
 	return o
 }
 
-func attrOf(v js.Value) (attrRef, bool) {
-	o := v.Object()
-	ok := o != nil
-	if !ok {
-		return attrRef{}, false
+func attrOf(v js.Value) *attrState {
+	if o := v.Object(); o != nil {
+		a, _ := o.Slot(attrSym).(*attrState)
+		return a
 	}
-	sv := o.Slot(attrSym)
-	if sv == nil {
-		return attrRef{}, false
+	return nil
+}
+
+// removeAttr removes n's i'th attribute, its Attr (if one was made)
+// keeping the value, and returns that Attr (made now if need be).
+func (e *scriptEnv) removeAttr(n *dom.Node, i int) *js.Object {
+	o := e.attrObj(n, i)
+	a := attrOf(o.Value())
+	delete(e.attrs, a.attrKey)
+	a.value, a.n = n.Attrs[i].Value, nil
+	n.RemoveAttrAt(i)
+	return o
+}
+
+// dropAttr removes n's i'th attribute, detaching its Attr if one was
+// made.
+func (e *scriptEnv) dropAttr(n *dom.Node, i int) {
+	k := attrKey{n: n, ns: n.Attrs[i].NS, name: n.Attrs[i].Name}
+	if o := e.attrs[k]; o != nil {
+		a := attrOf(o.Value())
+		a.value, a.n = n.Attrs[i].Value, nil
+		delete(e.attrs, k)
 	}
-	r, ok := sv.(attrRef)
-	return r, ok
+	n.RemoveAttrAt(i)
 }
 
 // setupAttrs makes Attr and NamedNodeMap, and element.attributes.
 func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 	vm := e.vm
 	at := e.ctor("Attr", node)
-	this := func(c js.Call) attrRef {
-		r, ok := attrOf(c.This)
-		if !ok {
+	this := func(c js.Call) *attrState {
+		a := attrOf(c.This)
+		if a == nil {
 			panic(vm.TypeError("Illegal invocation"))
 		}
-		return r
+		return a
 	}
-	get := func(name string, f func(r attrRef) any, set func(r attrRef, v js.Value)) {
+	get := func(name string, f func(a *attrState) any, set func(a *attrState, v js.Value)) {
 		var s js.Value
 		if set != nil {
 			s = vm.ToValue(func(c js.Call) js.Value { set(this(c), c.Arg(0)); return js.Undefined })
 		}
 		at.DefineAccessor(name, vm.ToValue(func(c js.Call) js.Value { return e.value(f(this(c))) }).Object(), s.Object(), js.Enumerable|js.Configurable)
 	}
-	value := func(r attrRef) any {
-		if r = r.resolve(); r.own != nil {
-			return r.own.value
-		}
-		v, _ := attrValue(r.n, r.name)
-		return v
-	}
-	setValue := func(r attrRef, v js.Value) {
-		if r = r.resolve(); r.own != nil {
-			r.own.value = v.String()
+	value := func(a *attrState) any { return a.get() }
+	setValue := func(a *attrState, v js.Value) {
+		if i := a.index(); i >= 0 {
+			a.n.SetAttrAt(i, v.String())
 			return
 		}
-		r.n.SetAttr(r.name, v.String())
+		a.value = v.String()
 	}
-	for _, k := range []string{"name", "localName", "nodeName"} {
-		get(k, func(r attrRef) any { return r.name }, nil)
+	for _, k := range []string{"name", "nodeName"} {
+		get(k, func(a *attrState) any { return a.name }, nil)
 	}
+	get("localName", func(a *attrState) any { return a.local() }, nil)
 	for _, k := range []string{"value", "nodeValue", "textContent"} {
 		get(k, value, setValue)
 	}
-	get("nodeType", func(attrRef) any { return 2 }, nil)
-	get("namespaceURI", func(attrRef) any { return nil }, nil)
-	get("prefix", func(attrRef) any { return nil }, nil)
-	get("ownerElement", func(r attrRef) any {
-		if r = r.resolve(); r.own != nil {
-			return nil
-		}
-		if _, ok := attrValue(r.n, r.name); ok {
-			return r.n
+	get("nodeType", func(*attrState) any { return 2 }, nil)
+	get("namespaceURI", func(a *attrState) any { return nsValue(a.ns) }, nil)
+	get("prefix", func(a *attrState) any {
+		if p := a.prefix(); p != "" {
+			return p
 		}
 		return nil
 	}, nil)
-	get("specified", func(attrRef) any { return true }, nil)
+	get("ownerElement", func(a *attrState) any {
+		if a.index() >= 0 {
+			return a.n
+		}
+		return nil
+	}, nil)
+	get("specified", func(*attrState) any { return true }, nil)
 
 	nm := e.ctor("NamedNodeMap", nil)
 	mapOf := func(c js.Call) *dom.Node {
@@ -120,7 +169,7 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 	}
 	// rel: a method called on another window's map runs that window's
 	// (its Attrs are its own objects).
-	rel := func(name string, f func(c js.Call) js.Value) func(c js.Call) js.Value {
+	relFn := func(name string, f func(c js.Call) js.Value) func(c js.Call) js.Value {
 		return func(c js.Call) js.Value {
 			if v, ok := e.relevant(c, nm, name); ok {
 				return v
@@ -128,71 +177,91 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 			return f(c)
 		}
 	}
+	rel := func(name string, f func(c js.Call) js.Value) js.Value { return vm.ToValue(relFn(name, f)) }
 	nm.DefineAccessor("length", vm.ToValue(func(c js.Call) js.Value {
 		return vm.ToValue(len(mapOf(c).Attrs))
 	}).Object(), nil, js.Enumerable|js.Configurable)
-	nm.SetOperation("item", 0, rel("item", func(c js.Call) js.Value {
+	nm.SetOperation("item", 0, relFn("item", func(c js.Call) js.Value {
 		n := mapOf(c)
 		if i := c.Arg(0).ToInteger(); i >= 0 && i < int64(len(n.Attrs)) {
-			return e.attrObj(n, n.Attrs[i].Name).Value()
+			return e.attrObj(n, int(i)).Value()
 		}
 		return js.Null
 	}))
-	named := func(c js.Call) js.Value {
-		n := mapOf(c)
-		name := n.AttrName(c.Arg(len(c.Args) - 1).String())
-		if _, ok := attrValue(n, name); ok {
-			return e.attrObj(n, name).Value()
+	// byName and byNS find an attribute: getAttribute's way (its
+	// qualified name) and getAttributeNS's (namespace, local name).
+	byName := func(n *dom.Node, q string) int { return n.AttrIndex(n.AttrName(q)) }
+	byNS := func(n *dom.Node, c js.Call) int { return n.AttrIndexNS(nsArg(c.Arg(0)), c.Arg(1).String()) }
+	orNull := func(n *dom.Node, i int) js.Value {
+		if i < 0 {
+			return js.Null
 		}
-		return js.Null
+		return e.attrObj(n, i).Value()
 	}
-	nm.Set("getNamedItem", vm.ToValue(rel("getNamedItem", named)))
-	nm.Set("getNamedItemNS", vm.ToValue(rel("getNamedItemNS", named)))
-	remove := func(c js.Call) js.Value {
+	nm.Set("getNamedItem", rel("getNamedItem", func(c js.Call) js.Value {
 		n := mapOf(c)
-		name := n.AttrName(c.Arg(len(c.Args) - 1).String())
-		if _, ok := attrValue(n, name); !ok {
-			panic(e.domErr("NotFoundError", "No item with name '"+name+"' was found."))
-		}
-		a := e.attrObj(n, name)
-		n.RemoveAttr(name)
-		return a.Value()
+		return orNull(n, byName(n, c.Arg(0).String()))
+	}))
+	nm.Set("getNamedItemNS", rel("getNamedItemNS", func(c js.Call) js.Value {
+		n := mapOf(c)
+		return orNull(n, byNS(n, c))
+	}))
+	notFound := func(name string) {
+		panic(e.domErr("NotFoundError", "Failed to execute 'removeNamedItem' on 'NamedNodeMap': No item with name '"+name+"' was found."))
 	}
-	nm.Set("removeNamedItem", vm.ToValue(rel("removeNamedItem", remove)))
-	nm.Set("removeNamedItemNS", vm.ToValue(rel("removeNamedItemNS", remove)))
-	var setNode func(n *dom.Node, arg js.Value) js.Value
-	set := func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0)) }
-	setNode = func(n *dom.Node, arg js.Value) js.Value {
-		r, ok := attrOf(arg)
-		if !ok {
-			panic(vm.TypeError("Failed to execute 'setNamedItem' on 'NamedNodeMap': parameter 1 is not of type 'Attr'."))
+	nm.Set("removeNamedItem", rel("removeNamedItem", func(c js.Call) js.Value {
+		n := mapOf(c)
+		i := byName(n, c.Arg(0).String())
+		if i < 0 {
+			notFound(c.Arg(0).String())
 		}
-		r = r.resolve()
-		if r.n != nil && r.n != n {
-			panic(e.domErr("InUseAttributeError", "The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned."))
+		return e.removeAttr(n, i).Value()
+	}))
+	nm.Set("removeNamedItemNS", rel("removeNamedItemNS", func(c js.Call) js.Value {
+		n := mapOf(c)
+		i := byNS(n, c)
+		if i < 0 {
+			notFound(c.Arg(1).String())
 		}
-		var v string
-		if r.own != nil {
-			v = r.own.value
+		return e.removeAttr(n, i).Value()
+	}))
+	// setNode is setAttributeNode (and setNamedItem): attr made n's,
+	// replacing the one of its namespace and local name; that one, or
+	// null.
+	setNode := func(n *dom.Node, arg js.Value, method string) js.Value {
+		a := attrOf(arg)
+		if a == nil {
+			panic(vm.TypeError("Failed to execute '" + method + "': parameter 1 is not of type 'Attr'."))
+		}
+		if i := a.index(); i >= 0 && a.n != n {
+			panic(e.domErr("InUseAttributeError", "Failed to execute '"+method+"': The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned."))
+		}
+		if a.n == n && a.index() >= 0 {
+			return arg
+		}
+		v := a.value
+		old := js.Null
+		if i := n.AttrIndexNS(a.ns, a.local()); i >= 0 {
+			// replaced in place: the old Attr detached, the new one there
+			o := e.attrObj(n, i)
+			oa := attrOf(o.Value())
+			delete(e.attrs, oa.attrKey)
+			oa.value, oa.n = n.Attrs[i].Value, nil
+			old = o.Value()
+			n.Attrs[i].Name = a.name
+			n.SetAttrAt(i, v)
 		} else {
-			v, _ = attrValue(r.n, r.name)
+			n.SetAttrNS(a.ns, a.prefix(), a.local(), v)
 		}
-		var old js.Value = js.Null
-		if _, had := attrValue(n, r.name); had {
-			old = e.attrObj(n, r.name).Value()
+		a.n = n
+		if e.attrs == nil {
+			e.attrs = map[attrKey]*js.Object{}
 		}
-		n.SetAttr(r.name, v)
-		if r.own != nil {
-			r.own.el = n
-			if e.attrs == nil {
-				e.attrs = map[attrRef]*js.Object{}
-			}
-			e.attrs[attrRef{n: n, name: r.name}] = arg.Object()
-		}
+		e.attrs[a.attrKey] = arg.Object()
 		return old
 	}
-	nm.Set("setNamedItem", vm.ToValue(rel("setNamedItem", set)))
-	nm.Set("setNamedItemNS", vm.ToValue(rel("setNamedItemNS", set)))
+	nm.Set("setNamedItem", rel("setNamedItem", func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0), "setNamedItem' on 'NamedNodeMap") }))
+	nm.Set("setNamedItemNS", rel("setNamedItemNS", func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0), "setNamedItemNS' on 'NamedNodeMap") }))
 	nm.DefineKey(vm.WellKnownSymbol("iterator").Key(), vm.Global().Get("Array").Object().Get("prototype").Object().Get("values"), js.Writable|js.Enumerable)
 
 	// attributes: one live map per element, its Attrs by index and name.
@@ -204,17 +273,23 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		o := vm.NewLiveCollection(nm, nil, func() int { return len(n.Attrs) }, func(i int) js.Value {
 			if i < len(n.Attrs) {
-				return e.attrObj(n, n.Attrs[i].Name).Value()
+				return e.attrObj(n, i).Value()
 			}
 			return js.Undefined
 		}, func(name string) (js.Value, bool) {
-			if _, ok := attrValue(n, name); ok {
-				return e.attrObj(n, name).Value(), true
+			if i := byName(n, name); i >= 0 {
+				return e.attrObj(n, i).Value(), true
 			}
 			return js.Undefined, false
 		}, func() []string {
 			out := make([]string, 0, len(n.Attrs))
-			for _, a := range n.Attrs {
+			htmlLower := n.Namespace == "" && n.IsHTMLDoc()
+			for i, a := range n.Attrs {
+				// (an HTML element's names with capitals can't be got by
+				// name, so aren't listed; nor are names listed already)
+				if htmlLower && asciiLower(a.Name) != a.Name || n.AttrIndex(a.Name) != i {
+					continue
+				}
 				out = append(out, a.Name)
 			}
 			return out
@@ -227,14 +302,88 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		m["attributes"] = o
 		return o
 	}, nil)
-	e.method(el, "setAttributeNode", func(n *dom.Node, c js.Call) any { return setNode(n, c.Arg(0)) })
-	e.method(el, "setAttributeNodeNS", func(n *dom.Node, c js.Call) any { return setNode(n, c.Arg(0)) })
-	e.method(el, "getAttributeNode", func(n *dom.Node, c js.Call) any {
-		name := n.AttrName(c.Arg(0).String())
-		if _, ok := attrValue(n, name); ok {
-			return e.attrObj(n, name)
+	e.method(el, "setAttributeNode", func(n *dom.Node, c js.Call) any {
+		return setNode(n, c.Arg(0), "setAttributeNode' on 'Element")
+	})
+	e.method(el, "setAttributeNodeNS", func(n *dom.Node, c js.Call) any {
+		return setNode(n, c.Arg(0), "setAttributeNodeNS' on 'Element")
+	})
+	e.method(el, "getAttributeNode", func(n *dom.Node, c js.Call) any { return orNull(n, byName(n, c.Arg(0).String())) })
+	e.method(el, "getAttributeNodeNS", func(n *dom.Node, c js.Call) any { return orNull(n, byNS(n, c)) })
+	e.method(el, "removeAttributeNode", func(n *dom.Node, c js.Call) any {
+		a := attrOf(c.Arg(0))
+		if a == nil {
+			panic(vm.TypeError("Failed to execute 'removeAttributeNode' on 'Element': parameter 1 is not of type 'Attr'."))
+		}
+		i := a.index()
+		if i < 0 || a.n != n {
+			panic(e.domErr("NotFoundError", "Failed to execute 'removeAttributeNode' on 'Element': The node provided is owned by another element."))
+		}
+		return e.removeAttr(n, i)
+	})
+	// The attribute methods by name and namespace.
+	e.method(el, "getAttribute", func(n *dom.Node, c js.Call) any {
+		if i := byName(n, c.Arg(0).String()); i >= 0 {
+			return n.Attrs[i].Value
 		}
 		return nil
+	})
+	e.method(el, "getAttributeNS", func(n *dom.Node, c js.Call) any {
+		if i := byNS(n, c); i >= 0 {
+			return n.Attrs[i].Value
+		}
+		return nil
+	})
+	e.method(el, "hasAttribute", func(n *dom.Node, c js.Call) any { return byName(n, c.Arg(0).String()) >= 0 })
+	e.method(el, "hasAttributes", func(n *dom.Node, _ js.Call) any { return len(n.Attrs) > 0 })
+	e.method(el, "hasAttributeNS", func(n *dom.Node, c js.Call) any { return byNS(n, c) >= 0 })
+	e.method(el, "setAttribute", func(n *dom.Node, c js.Call) any {
+		name := c.Arg(0).String()
+		if !validAttrName(name) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'setAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
+		}
+		if strings.HasPrefix(asciiLower(name), "on") {
+			e.onGen++
+		}
+		n.SetAttr(name, c.Arg(1).String())
+		return js.Undefined
+	})
+	e.method(el, "setAttributeNS", func(n *dom.Node, c js.Call) any {
+		ns, prefix, local := e.validateNS("'setAttributeNS' on 'Element'", nsArg(c.Arg(0)), c.Arg(1).String(), true)
+		if ns == "" && strings.HasPrefix(asciiLower(local), "on") {
+			e.onGen++
+		}
+		n.SetAttrNS(ns, prefix, local, c.Arg(2).String())
+		return js.Undefined
+	})
+	e.method(el, "removeAttribute", func(n *dom.Node, c js.Call) any {
+		if i := byName(n, c.Arg(0).String()); i >= 0 {
+			e.dropAttr(n, i)
+		}
+		return js.Undefined
+	})
+	e.method(el, "removeAttributeNS", func(n *dom.Node, c js.Call) any {
+		if i := byNS(n, c); i >= 0 {
+			e.dropAttr(n, i)
+		}
+		return js.Undefined
+	})
+	e.method(el, "toggleAttribute", func(n *dom.Node, c js.Call) any {
+		name := c.Arg(0).String()
+		if !validAttrName(name) {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'toggleAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
+		}
+		i := byName(n, name)
+		on := i < 0
+		if len(c.Args) > 1 && !c.Arg(1).IsUndefined() {
+			on = c.Arg(1).Truthy()
+		}
+		if on && i < 0 {
+			n.SetAttr(name, "")
+		} else if !on && i >= 0 {
+			e.dropAttr(n, i)
+		}
+		return on
 	})
 }
 

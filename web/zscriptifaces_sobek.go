@@ -329,3 +329,19 @@ func (e *scriptEnv) setupMediaQueryList() {
 	p.Set("removeListener", call("removeEventListener"))
 	e.handlerProps(p, "change")
 }
+
+// loneAttr is an Attr made by createAttribute: its value till it's
+// set on an element (el), then the element's attribute.
+type loneAttr struct {
+	value string
+	el    *dom.Node
+}
+
+// resolve is r as it stands: a created Attr that's been set on an
+// element is that element's.
+func (r attrRef) resolve() attrRef {
+	if r.own != nil && r.own.el != nil {
+		return attrRef{n: r.own.el, name: r.name}
+	}
+	return r
+}

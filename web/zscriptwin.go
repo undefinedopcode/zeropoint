@@ -780,7 +780,12 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 	})
 	for _, k := range []string{"URL", "documentURI"} {
-		e.acc(doc, k, func(n *dom.Node) any { return own(n).d.url.String() }, nil)
+		e.acc(doc, k, func(n *dom.Node) any {
+			if u := of(n).URL; u != "" {
+				return u
+			}
+			return own(n).d.url.String()
+		}, nil)
 	}
 	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
 	e.acc(doc, "referrer", func(*dom.Node) any { return "" }, nil)
@@ -793,7 +798,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}, nil)
 	e.acc(doc, "characterSet", func(*dom.Node) any { return "UTF-8" }, nil)
 	e.acc(doc, "charset", func(*dom.Node) any { return "UTF-8" }, nil)
-	e.acc(doc, "contentType", func(*dom.Node) any { return "text/html" }, nil)
+	e.acc(doc, "inputEncoding", func(*dom.Node) any { return "UTF-8" }, nil)
+	e.acc(doc, "contentType", func(n *dom.Node) any {
+		if t := of(n).ContentType; t != "" {
+			return t
+		}
+		return "text/html"
+	}, nil)
 	e.acc(doc, "compatMode", func(n *dom.Node) any {
 		if of(n).Quirks {
 			return "BackCompat"
@@ -873,28 +884,24 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			}
 			return nd.Root
 		}
-		// XML (SVG mostly): parsed as HTML's foreign content, its root
-		// element made the document's.
-		nd, err := dom.ParseString("<!doctype html><body>" + src)
-		if err != nil || nd.Body() == nil {
-			nd, _ = dom.ParseString("")
-			return nd.Root
+		// XML: a document that isn't well-formed is one with a
+		// parsererror element (as Firefox and the spec make).
+		nd, err := dom.ParseXML(strings.NewReader(strings.ToValidUTF8(src, "\uFFFD")), typ)
+		if err != nil {
+			nd, _ = dom.ParseXML(strings.NewReader(`<parsererror xmlns="http://www.mozilla.org/newlayout/xml/parsererror.xml"/>`), typ)
+			el := nd.DocumentElement()
+			el.AppendChild(nd.NewText(err.Error()))
 		}
-		el := nd.Body().FirstElement()
-		if h := nd.DocumentElement(); h != nil {
-			nd.Root.RemoveChild(h)
-		}
-		for c := nd.Root.FirstChild; c != nil; c = nd.Root.FirstChild {
-			nd.Root.RemoveChild(c)
-		}
-		if el != nil {
-			el.Parent.RemoveChild(el)
-			nd.Root.AppendChild(el)
-		}
+		nd.Plain = true
 		return nd.Root
 	}
 	parserProto := vm.NewObject()
 	parserProto.Define("parseFromString", vm.ToValue(func(c js.Call) js.Value {
+		switch t := c.Arg(1).String(); t {
+		case "text/html", "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
+		default:
+			panic(vm.TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + t + "' is not a valid enum value of type DOMParserSupportedType."))
+		}
 		return e.wrap(madeBy(parse(c.Arg(0).String(), c.Arg(1).String()), e.thisEnv(c)))
 	}), js.Default)
 	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
@@ -918,10 +925,49 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if !title.IsUndefined() {
 			src = "<!doctype html><html><head><title>" + html.EscapeString(title.String()) + "</title></head><body></body></html>"
 		}
-		return vm.ToValue(e.wrap(madeBy(parse(src, "text/html"), e.thisEnv(c))))
+		root := parse(src, "text/html")
+		of(root).URL = "about:blank"
+		return vm.ToValue(e.wrap(madeBy(root, e.thisEnv(c))))
 	})
+	// createDocument(ns, qualifiedName, doctype): an XML document, with
+	// that doctype and a root element of that name, if not "".
 	impl.SetOperation("createDocument", 2, func(c js.Call) js.Value {
-		return vm.ToValue(e.wrap(madeBy(parse("", "application/xml"), e.thisEnv(c))))
+		if len(c.Args) < 2 {
+			panic(vm.TypeError("Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required, but only " + strconv.Itoa(len(c.Args)) + " present."))
+		}
+		x, _ := implDoc(c)
+		ns, q := nsArg(c.Arg(0)), ""
+		if a := c.Arg(1); !a.IsNull() {
+			q = a.String()
+		}
+		var dt *dom.Node
+		if a := c.Arg(2); !a.IsNull() && !a.IsUndefined() {
+			if dt = x.nodeOf(a); dt == nil || dt.Type != dom.DoctypeNode {
+				panic(vm.TypeError("Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'."))
+			}
+		}
+		var prefix, local string
+		if q != "" {
+			ns, prefix, local = x.validateNS("'createDocument' on 'DOMImplementation'", ns, q, false)
+		}
+		typ := "application/xml"
+		switch ns {
+		case dom.NSHTML:
+			typ = "application/xhtml+xml"
+		case dom.NSSVG:
+			typ = "image/svg+xml"
+		}
+		d := dom.NewXMLDocument(typ)
+		root := d.Root
+		d.URL = "about:blank"
+		if dt != nil {
+			dt.Adopt(d)
+			root.AppendChild(dt)
+		}
+		if q != "" {
+			root.AppendChild(d.NewElementNS(ns, prefix, local))
+		}
+		return vm.ToValue(x.wrap(madeBy(root, x)))
 	})
 	impl.SetOperation("createDocumentType", 3, func(c js.Call) js.Value {
 		q := c.Arg(0).String()
@@ -970,41 +1016,42 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		return x
 	})
 	e.method(doc, "createElementNS", func(n *dom.Node, c js.Call) any {
-		q := c.Arg(1).String()
-		local := q
-		if i := strings.IndexByte(q, ':'); i >= 0 {
-			local = q[i+1:]
+		ns, prefix, local := e.validateNS("'createElementNS' on 'Document'", nsArg(c.Arg(0)), c.Arg(1).String(), false)
+		d := of(n)
+		var x *dom.Node
+		if ns == dom.NSHTML && prefix == "" && !d.IsXML && local == asciiLower(local) {
+			is := ""
+			if o := c.Arg(2).Object(); o != nil {
+				if v := o.Get("is"); !v.IsUndefined() {
+					is = v.String()
+				}
+			}
+			x = e.createElement(d, local, is)
+		} else {
+			x = d.NewElementNS(ns, prefix, local)
 		}
-		if !validElementName(local) || strings.Count(q, ":") > 1 || strings.HasPrefix(q, ":") {
-			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElementNS' on 'Document': The qualified name provided ('"+q+"') contains the invalid name-start character '"+q[:min(1, len(q))]+"'."))
-		}
-		x := of(n).NewElement(q)
-		if strings.Contains(c.Arg(0).String(), "svg") {
-			x.Namespace, x.Tag = "svg", c.Arg(1).String()
+		if x != nil && x.Doc() != d {
+			x.Adopt(d) // (another engine's window's document)
 		}
 		return x
 	})
 	e.method(doc, "createTextNode", func(n *dom.Node, c js.Call) any { return of(n).NewText(c.Arg(0).String()) })
 	e.method(doc, "createComment", func(n *dom.Node, c js.Call) any { return of(n).NewComment(c.Arg(0).String()) })
-	// createAttributeNS(ns, qualifiedName): an Attr of that name (its
-	// namespace isn't kept).
+	// createAttributeNS(ns, qualifiedName): an Attr of that name.
 	e.method(doc, "createAttributeNS", func(_ *dom.Node, c js.Call) any {
 		q := c.Arg(1).String()
-		local := q
-		if i := strings.IndexByte(q, ':'); i >= 0 {
-			local = q[i+1:]
-		}
-		if !validAttrName(local) || strings.Count(q, ":") > 1 || strings.HasPrefix(q, ":") {
-			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createAttributeNS' on 'Document': The qualified name provided ('"+q+"') contains an invalid character."))
-		}
-		return e.loneAttrObj(q)
+		ns, _, _ := e.validateNS("'createAttributeNS' on 'Document'", nsArg(c.Arg(0)), q, true)
+		return e.loneAttrObj(ns, q)
 	})
-	e.method(doc, "createAttribute", func(_ *dom.Node, c js.Call) any {
+	e.method(doc, "createAttribute", func(n *dom.Node, c js.Call) any {
 		name := c.Arg(0).String()
 		if !validAttrName(name) {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createAttribute' on 'Document': The localName provided ('"+name+"') contains an invalid character."))
 		}
-		return e.loneAttrObj(strings.ToLower(name)) // (documents are HTML ones)
+		if !of(n).IsXML {
+			name = asciiLower(name)
+		}
+		return e.loneAttrObj("", name)
 	})
 	e.method(doc, "createProcessingInstruction", func(n *dom.Node, c js.Call) any {
 		target, data := c.Arg(0).String(), c.Arg(1).String()

@@ -274,7 +274,7 @@ svg.part.add("svg");
 var mine = document.adoptNode(svg);
 document.body.appendChild(mine);
 got.push(document.querySelector("svg").getAttribute("part"), doc.body === document.body, doc.title === "");
-var x = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><g id=g /></svg>', "image/svg+xml");
+var x = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><g id="g"/></svg>', "image/svg+xml");
 got.push(x.documentElement.tagName.toLowerCase(), !!x.getElementById("g"));
 var h = document.implementation.createHTMLDocument("t");
 got.push(h.title, h.body.childNodes.length);

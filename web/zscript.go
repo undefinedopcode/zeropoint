@@ -62,7 +62,7 @@ type scriptEnv struct {
 	loadWait           bool
 	isTrustedGet       js.Value               // every event's own isTrusted
 	storageNames       map[string]bool        // Storage's members, which items don't hide
-	attrs              map[attrRef]*js.Object // Attr objects, one per element's attribute
+	attrs              map[attrKey]*js.Object // Attr objects, one per element's attribute
 	rectCtor, rectList js.Value               // DOMRect, and what makes a DOMRectList
 	framesSig          string
 	z                  *Zero

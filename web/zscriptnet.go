@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"io"
@@ -229,6 +230,23 @@ func (e *scriptEnv) setupNet() {
 			cancel()
 		}
 		return js.Undefined
+	})
+	// parseDocument(text, mime, url): XMLHttpRequest's document
+	// response: an HTML or XML document of that type and URL, or null
+	// (XML that isn't well-formed).
+	host.SetOperation("parseDocument", 0, func(c js.Call) js.Value {
+		src, typ := c.Arg(0).String(), c.Arg(1).String()
+		var d *dom.Document
+		if typ == "text/html" {
+			d, _ = dom.ParseString(src)
+		} else if x, err := dom.ParseXML(strings.NewReader(src), typ); err == nil {
+			d = x
+		}
+		if d == nil {
+			return js.Null
+		}
+		d.URL = c.Arg(2).String()
+		return e.wrap(madeBy(d.Root, e))
 	})
 	host.SetOperation("utf8", 0, func(c js.Call) js.Value {
 		var b []byte

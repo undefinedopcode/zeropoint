@@ -221,3 +221,40 @@ return out.join();
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Elements and attributes keep their namespaces, prefixes and the case
+// of their names; XML documents don't lowercase or uppercase them.
+func TestScriptNamespaces(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	got := eval(t, z, `(function () {
+var out = [], x = document.createElementNS("http://e.com/ns", "p:Foo");
+out.push(x.namespaceURI, x.prefix, x.localName, x.tagName, x instanceof HTMLElement);
+var d = document.createElementNS("http://www.w3.org/1999/xhtml", "DIV");
+out.push(d.tagName, d.localName, d instanceof HTMLUnknownElement);
+var n = document.createElementNS(null, "q");
+out.push(n.namespaceURI, n.tagName);
+try { document.createElementNS(null, "a:b") } catch (e) { out.push(e.name) }
+try { document.createElementNS("http://e.com/", "xmlns") } catch (e) { out.push(e.name) }
+document.body.append(x, d, n);
+out.push(document.getElementsByTagName("DIV").length, document.getElementsByTagName("p:Foo").length,
+  document.getElementsByTagNameNS("http://e.com/ns", "Foo").length, document.getElementsByTagNameNS("", "q").length);
+x.setAttributeNS("http://e.com/a", "a:Bar", "1");
+x.setAttribute("bar", "2");
+x.setAttributeNS("http://e.com/a", "b:Bar", "3");
+var a = x.getAttributeNodeNS("http://e.com/a", "Bar");
+out.push(x.attributes.length, a.name, a.prefix, a.localName, a.value, x.getAttribute("bar"));
+x.removeAttributeNS("http://e.com/a", "Bar");
+out.push(a.ownerElement, a.value, x.attributes.length);
+x.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:t", "http://e.com/t");
+out.push(x.lookupNamespaceURI("p"), x.lookupNamespaceURI("t"), x.lookupPrefix("http://e.com/t"), d.isDefaultNamespace("http://www.w3.org/1999/xhtml"));
+var xd = document.implementation.createDocument("http://e.com/r", "r:Root", null);
+out.push(String(xd), xd.contentType, xd.URL, xd.documentElement.tagName, xd.createElement("Up").namespaceURI, xd.createElement("Up").tagName);
+return out.join();
+})()`)
+	want := "http://e.com/ns,p,Foo,p:Foo,false,DIV,DIV,true,,q,NamespaceError,NamespaceError,0,1,1,1," +
+		"2,a:Bar,a,Bar,3,2,,3,1,http://e.com/ns,http://e.com/t,t,true," +
+		"[object XMLDocument],application/xml,about:blank,r:Root,,Up"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

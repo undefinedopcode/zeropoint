@@ -1,0 +1,182 @@
+package dom
+
+import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"golang.org/x/net/html/charset"
+)
+
+// ParseXML reads an XML document (XHTML, SVG or any other XML) with
+// namespaces, as a browser's XML parser does: its elements in the
+// namespaces their prefixes and xmlns attributes say. contentType is the
+// document's type (application/xhtml+xml, image/svg+xml...). A document
+// that isn't well-formed is an error.
+func ParseXML(r io.Reader, contentType string) (*Document, error) {
+	d := NewXMLDocument(contentType)
+	dec := xml.NewDecoder(r)
+	dec.Strict = true
+	dec.CharsetReader = charset.NewReaderLabel
+	if contentType == "application/xhtml+xml" {
+		dec.Entity = xml.HTMLEntity // (as browsers do for XHTML's doctypes)
+	}
+	type scope map[string]string
+	cur := d.Root
+	scopes := []scope{{"xml": NSXML, "xmlns": NSXMLNS}}
+	lookup := func(prefix string) (string, bool) {
+		ns, ok := scopes[len(scopes)-1][prefix]
+		return ns, ok
+	}
+	depth := 0
+	for {
+		tok, err := dec.RawToken()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth == 0 && d.DocumentElement() != nil {
+				return nil, errors.New("xml: more than one root element")
+			}
+			if depth >= MaxDepth {
+				return nil, errors.New("xml: elements nested too deep")
+			}
+			if !qname(t.Name) {
+				return nil, fmt.Errorf("xml: bad name %s:%s", t.Name.Space, t.Name.Local)
+			}
+			for _, a := range t.Attr {
+				if !qname(a.Name) {
+					return nil, fmt.Errorf("xml: bad attribute name %s:%s", a.Name.Space, a.Name.Local)
+				}
+			}
+			// the element's namespace declarations first
+			sc := scopes[len(scopes)-1]
+			copied := false
+			for _, a := range t.Attr {
+				prefix := ""
+				switch {
+				case a.Name.Space == "xmlns":
+					prefix = a.Name.Local
+					if a.Value == "" || prefix == "xmlns" || prefix == "xml" && a.Value != NSXML {
+						return nil, fmt.Errorf("xml: bad namespace declaration xmlns:%s", prefix)
+					}
+				case a.Name.Space == "" && a.Name.Local == "xmlns":
+				default:
+					continue
+				}
+				if !copied {
+					nsc := scope{}
+					for k, v := range sc {
+						nsc[k] = v
+					}
+					sc, copied = nsc, true
+				}
+				sc[prefix] = a.Value
+			}
+			scopes = append(scopes, sc)
+			ns, ok := lookup(t.Name.Space)
+			if !ok && t.Name.Space != "" {
+				return nil, fmt.Errorf("xml: unbound prefix %s", t.Name.Space)
+			}
+			n := d.NewElementNS(ns, t.Name.Space, t.Name.Local)
+			for _, a := range t.Attr {
+				at := Attr{Name: a.Name.Local, Value: a.Value}
+				switch {
+				case a.Name.Space == "" && a.Name.Local == "xmlns":
+					at.NS = NSXMLNS
+				case a.Name.Space != "":
+					ans, ok := lookup(a.Name.Space)
+					if !ok {
+						return nil, fmt.Errorf("xml: unbound prefix %s", a.Name.Space)
+					}
+					at.Name, at.NS = a.Name.Space+":"+a.Name.Local, ans
+				}
+				if n.AttrIndexNS(at.NS, at.Local()) >= 0 {
+					return nil, fmt.Errorf("xml: attribute %s repeated", at.Name)
+				}
+				n.Attrs = append(n.Attrs, at)
+			}
+			if id := n.Attr("id"); id != "" {
+				if _, dup := d.ids[id]; !dup {
+					d.ids[id] = n
+				}
+			}
+			cur.appendRaw(n)
+			cur = n
+			depth++
+		case xml.EndElement:
+			// (RawToken doesn't check it matches)
+			q := t.Name.Local
+			if t.Name.Space != "" {
+				q = t.Name.Space + ":" + q
+			}
+			if depth == 0 || cur.QName() != q {
+				return nil, fmt.Errorf("xml: </%s> doesn't close an element", q)
+			}
+			scopes = scopes[:len(scopes)-1]
+			cur = cur.Parent
+			depth--
+		case xml.CharData:
+			if depth == 0 {
+				if strings.TrimSpace(string(t)) != "" {
+					return nil, errors.New("xml: text outside the root element")
+				}
+				continue
+			}
+			if l := cur.LastChild; l != nil && l.Type == TextNode {
+				l.Data += string(t)
+			} else {
+				cur.appendRaw(d.NewText(string(t)))
+			}
+		case xml.Comment:
+			cur.appendRaw(d.NewComment(string(t)))
+		case xml.ProcInst:
+			if t.Target == "xml" {
+				continue
+			}
+			cur.appendRaw(d.NewProcessingInstruction(t.Target, strings.TrimLeft(string(t.Inst), " \t\r\n")))
+		case xml.Directive:
+			if dt := doctype(string(t), d); dt != nil && depth == 0 {
+				cur.appendRaw(dt)
+			}
+		}
+	}
+	if depth != 0 || d.DocumentElement() == nil {
+		return nil, errors.New("xml: no root element, or one not closed")
+	}
+	return d, nil
+}
+
+// qname says n is a namespace-well-formed name: a local name, with a
+// prefix or not, neither with a colon or starting with a digit, - or .
+func qname(n xml.Name) bool {
+	ncname := func(s string) bool {
+		return s != "" && !strings.ContainsRune(s, ':') && !strings.ContainsAny(s[:1], "0123456789-.")
+	}
+	return ncname(n.Local) && (n.Space == "" || ncname(n.Space))
+}
+
+// NewXMLDocument is an empty XML document of type contentType.
+func NewXMLDocument(contentType string) *Document {
+	d := &Document{ids: map[string]*Node{}, IsXML: true, ContentType: contentType}
+	d.Root = &Node{Type: DocumentNode, doc: d}
+	return d
+}
+
+var doctypeRE = regexp.MustCompile(`^DOCTYPE\s+([^\s\[>]+)(?:\s+(?:PUBLIC\s+(?:"([^"]*)"|'([^']*)')\s+(?:"([^"]*)"|'([^']*)')|SYSTEM\s+(?:"([^"]*)"|'([^']*)')))?`)
+
+// doctype is the doctype a <!DOCTYPE ...> directive makes, or nil.
+func doctype(dir string, d *Document) *Node {
+	m := doctypeRE.FindStringSubmatch(dir)
+	if m == nil {
+		return nil
+	}
+	return d.NewDoctype(m[1], m[2]+m[3], m[4]+m[5]+m[6]+m[7])
+}

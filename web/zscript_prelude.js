@@ -29,7 +29,7 @@
   }
   // The prelude's own state on its objects: private symbols, never
   // among the objects' keys (a page would see "_list" and the like).
-  var $$apply = host.priv("apply"), $$base = host.priv("base"), $$body = host.priv("body"), $$buf = host.priv("buf"), $$cb = host.priv("cb"), $$changed = host.priv("changed"), $$closed = host.priv("closed"), $$contents = host.priv("contents"), $$disabled = host.priv("disabled"), $$fire = host.priv("fire"), $$flush = host.priv("flush"), $$frames = host.priv("frames"), $$gen = host.priv("gen"), $$h = host.priv("h"), $$headers = host.priv("headers"), $$href = host.priv("href"), $$list = host.priv("list"), $$map = host.priv("map"), $$method = host.priv("method"), $$onmessage = host.priv("onmessage"), $$other = host.priv("other"), $$owner = host.priv("owner"), $$query = host.priv("query"), $$queue = host.priv("queue"), $$rej = host.priv("rej"), $$replace = host.priv("replace"), $$reply = host.priv("reply"), $$res = host.priv("res"), $$reset = host.priv("reset"), $$resolve = host.priv("resolve"), $$scheduled = host.priv("scheduled"), $$search = host.priv("search"), $$sent = host.priv("sent"), $$special = host.priv("special"), $$started = host.priv("started"), $$state = host.priv("state"), $$sync = host.priv("sync"), $$take = host.priv("take"), $$targets = host.priv("targets"), $$text = host.priv("text"), $$timing = host.priv("timing"), $$url = host.priv("url"), $$stream = host.priv("stream"), $$used = host.priv("used"), $$none = host.priv("none");
+  var $$apply = host.priv("apply"), $$base = host.priv("base"), $$body = host.priv("body"), $$buf = host.priv("buf"), $$cb = host.priv("cb"), $$changed = host.priv("changed"), $$closed = host.priv("closed"), $$contents = host.priv("contents"), $$disabled = host.priv("disabled"), $$fire = host.priv("fire"), $$flush = host.priv("flush"), $$frames = host.priv("frames"), $$gen = host.priv("gen"), $$h = host.priv("h"), $$headers = host.priv("headers"), $$href = host.priv("href"), $$list = host.priv("list"), $$map = host.priv("map"), $$method = host.priv("method"), $$mime = host.priv("mime"), $$onmessage = host.priv("onmessage"), $$other = host.priv("other"), $$owner = host.priv("owner"), $$query = host.priv("query"), $$queue = host.priv("queue"), $$rej = host.priv("rej"), $$replace = host.priv("replace"), $$reply = host.priv("reply"), $$res = host.priv("res"), $$reset = host.priv("reset"), $$resolve = host.priv("resolve"), $$scheduled = host.priv("scheduled"), $$search = host.priv("search"), $$sent = host.priv("sent"), $$special = host.priv("special"), $$started = host.priv("started"), $$state = host.priv("state"), $$sync = host.priv("sync"), $$take = host.priv("take"), $$targets = host.priv("targets"), $$text = host.priv("text"), $$timing = host.priv("timing"), $$url = host.priv("url"), $$stream = host.priv("stream"), $$used = host.priv("used"), $$none = host.priv("none");
 
   function def(o, name, v) {
     // A built-in's name is its property's, as for the engine's own.
@@ -2741,7 +2741,10 @@
     if (this.readyState !== 1 || this[$$sent]) throw new DOMException("not open", "InvalidStateError");
     this[$$headers].append(k, v);
   };
-  xp.overrideMimeType = function () {};
+  xp.overrideMimeType = function (m) {
+    if (this.readyState === 3 || this.readyState === 4) throw new DOMException("The object's state must not be LOADING or DONE.", "InvalidStateError");
+    this[$$mime] = String(m);
+  };
   xp.getResponseHeader = function (k) {
     if (!this[$$reply]) return null;
     k = String(k).toLowerCase();
@@ -2820,7 +2823,15 @@
           case "arraybuffer": self[$$slot].response = buf; break;
           case "json": try { self[$$slot].response = JSON.parse(text); } catch (e) { self[$$slot].response = null; } break;
           case "blob": self[$$slot].response = new Blob([buf || new ArrayBuffer(0)], { type: self.getResponseHeader("content-type") || "" }); break;
-          case "document": self[$$slot].response = null; break;
+        }
+        if (self.responseType === "" || self.responseType === "document") {
+          // the document response: XML (or HTML, asked for as a document)
+          var mime = (self[$$mime] || self.getResponseHeader("content-type") || "text/xml").split(";")[0].trim().toLowerCase(), d = null;
+          if (mime.indexOf("/") < 0) mime = "text/xml"; // (not a MIME type)
+          var xmlish = mime === "text/xml" || mime === "application/xml" || /\+xml$/.test(mime);
+          if (xmlish || mime === "text/html" && self.responseType === "document") d = host.parseDocument ? host.parseDocument(text, mime, self[$$slot].responseURL) : null;
+          self[$$slot].responseXML = d;
+          if (self.responseType === "document") self[$$slot].response = d;
         }
         self[$$state](4);
         self[$$fire]("load", true, n);

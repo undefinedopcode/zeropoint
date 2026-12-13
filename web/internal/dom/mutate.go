@@ -33,7 +33,7 @@ func (d *Document) NewComment(s string) *Node {
 
 // Clone is a copy of n (deep: with its subtree), not in the tree.
 func (n *Node) Clone(deep bool) *Node {
-	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Data: n.Data,
+	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data,
 		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty}
 	if deep {
 		for k := n.FirstChild; k != nil; k = k.Next {
@@ -56,7 +56,11 @@ func (n *Node) CloneInto(d *Document, deep bool) *Node {
 func (d *Document) ParseFragment(ctx *Node, s string) *Node {
 	hctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
 	if ctx != nil && ctx.Type == ElementNode {
-		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ctx.Namespace}
+		ns := ctx.Namespace
+		if ns != "svg" && ns != "math" {
+			ns = ""
+		}
+		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ns}
 	}
 	f := d.NewFragment()
 	nodes, err := html.ParseFragment(strings.NewReader(s), hctx)
@@ -114,7 +118,7 @@ func serialize(sb *strings.Builder, n *Node) {
 			serialize(sb, k)
 		}
 	case ElementNode:
-		sb.WriteString("<" + n.Tag)
+		sb.WriteString("<" + n.QName())
 		for _, a := range n.Attrs {
 			sb.WriteString(" " + a.Name + `="` + attrEsc.Replace(a.Value) + `"`)
 		}
@@ -125,7 +129,7 @@ func serialize(sb *strings.Builder, n *Node) {
 		for k := n.FirstChild; k != nil; k = k.Next {
 			serialize(sb, k)
 		}
-		sb.WriteString("</" + n.Tag + ">")
+		sb.WriteString("</" + n.QName() + ">")
 	}
 }
 
@@ -156,7 +160,7 @@ func serializeXML(sb *strings.Builder, n *Node, more func(*Node) string) {
 	case TextNode:
 		sb.WriteString(xmlTextEsc.Replace(n.Data))
 	case ElementNode:
-		sb.WriteString("<" + n.Tag)
+		sb.WriteString("<" + n.QName())
 		extra := ""
 		if more != nil {
 			extra = more(n)
@@ -176,7 +180,7 @@ func serializeXML(sb *strings.Builder, n *Node, more func(*Node) string) {
 		for k := n.FirstChild; k != nil; k = k.Next {
 			serializeXML(sb, k, more)
 		}
-		sb.WriteString("</" + n.Tag + ">")
+		sb.WriteString("</" + n.QName() + ">")
 	}
 }
 

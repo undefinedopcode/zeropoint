@@ -387,7 +387,14 @@ func (e *scriptEnv) createElement(d *dom.Document, tag string, is string) *dom.N
 			return o.createElement(d, tag, is)
 		}
 	}
-	tag = strings.ToLower(tag)
+	if d.IsXML {
+		ns := ""
+		if d.ContentType == "application/xhtml+xml" {
+			ns = dom.NSHTML
+		}
+		return d.NewElementNS(ns, "", tag)
+	}
+	tag = asciiLower(tag)
 	if e.ce != nil && d == e.d.dom {
 		name := tag
 		if is != "" {
@@ -407,7 +414,7 @@ func (e *scriptEnv) createElement(d *dom.Document, tag string, is string) *dom.N
 			}
 		}
 	}
-	n := d.NewElement(tag)
+	n := d.NewElementNS(dom.NSHTML, "", tag)
 	if is != "" {
 		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: is})
 	}
