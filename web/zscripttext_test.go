@@ -61,3 +61,32 @@ return r.join(" ");
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// The standard's decoders: one U+FFFD for each maximal bad part, the
+// C1 controls in single-byte encodings, and streams' unfinished
+// characters held back.
+func TestDecodeTextStandard(t *testing.T) {
+	for _, c := range []struct {
+		name, in string
+		more     bool
+		out      string
+		rest     int
+	}{
+		{"utf-8", "\xf0\x90\x80A", false, "�A", 0},
+		{"utf-8", "\xe0\x80", false, "��", 0},
+		{"utf-8", "a\xf0\x90", true, "a", 2},
+		{"utf-8", "\xf0", false, "�", 0},
+		{"utf-8", "\xed\xa0\x80", false, "���", 0},
+		{"utf-16le", "A\x00\x00\xd8", true, "A", 2},
+		{"utf-16le", "A\x00\x00\xd8B\x00", false, "A�B", 0},
+		{"utf-16le", "A\x00\x00", false, "A�", 0},
+		{"utf-16be", "\xd8\x3d\xde\x00", false, "\U0001F600", 0},
+		{"iso-8859-2", "\x80\xa1", false, "\u0080Ą", 0},
+		{"windows-1252", "\x81\x80", false, "\u0081€", 0},
+	} {
+		out, rest, _ := decodeText(c.name, []byte(c.in), c.more)
+		if out != c.out || rest != c.rest {
+			t.Errorf("%s %q (more %v): %q rest %d, want %q rest %d", c.name, c.in, c.more, out, rest, c.out, c.rest)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding"
@@ -46,6 +47,24 @@ func decodeText(name string, b []byte, more bool) (s string, rest int, bad bool)
 	if err != nil {
 		return "", 0, true
 	}
+	switch name {
+	case "utf-8":
+		return decodeUTF8(b, more)
+	case "utf-16le", "utf-16be":
+		return decodeUTF16(b, more, name == "utf-16be")
+	}
+	if t := singleByteTable(name, enc); t != nil {
+		var sb strings.Builder
+		sb.Grow(len(b))
+		for _, c := range b {
+			r := t[c]
+			if r == utf8.RuneError {
+				bad = true
+			}
+			sb.WriteRune(r)
+		}
+		return sb.String(), 0, bad
+	}
 	d := enc.NewDecoder()
 	out := make([]byte, 0, len(b)+len(b)/2+8)
 	buf := make([]byte, 4096)
@@ -76,4 +95,153 @@ func check(out, in []byte, enc encoding.Encoding, rest int) (string, int, bool) 
 	}
 	back, err := enc.NewEncoder().Bytes(out)
 	return s, rest, err != nil || string(back) != string(in[:len(in)-rest])
+}
+
+// singleByteTables are the single-byte encodings' tables, by name, as
+// they're made.
+var singleByteTables sync.Map
+
+// singleByteTable is the table of a single-byte encoding (nil for
+// others): each byte's code point, U+FFFD where it has none. x/text's
+// tables leave some of 0x80-0x9F out (ISO-8859-2's, windows-1252's 0x81)
+// that the standard's map to U+0080-U+009F, so those are filled in.
+func singleByteTable(name string, enc encoding.Encoding) *[256]rune {
+	switch {
+	case name == "ibm866", name == "macintosh", name == "x-mac-cyrillic", strings.HasPrefix(name, "iso-8859-"),
+		strings.HasPrefix(name, "koi8-"), strings.HasPrefix(name, "windows-"):
+	default:
+		return nil
+	}
+	if t, ok := singleByteTables.Load(name); ok {
+		return t.(*[256]rune)
+	}
+	t := new([256]rune)
+	d := enc.NewDecoder()
+	for i := range 256 {
+		out, err := d.Bytes([]byte{byte(i)})
+		r, _ := utf8.DecodeRune(out)
+		if err != nil || len(out) == 0 {
+			r = utf8.RuneError
+		}
+		if r == utf8.RuneError && i >= 0x80 && i <= 0x9f {
+			r = rune(i)
+		}
+		t[i] = r
+	}
+	singleByteTables.Store(name, t)
+	return t
+}
+
+// decodeUTF8 is the Encoding Standard's UTF-8 decoder (each maximal bad
+// subpart one U+FFFD); with more, a sequence unfinished at b's end is
+// left (rest).
+func decodeUTF8(b []byte, more bool) (string, int, bool) {
+	var sb strings.Builder
+	sb.Grow(len(b))
+	bad := false
+	cp, needed, seen := rune(0), 0, 0
+	lower, upper := byte(0x80), byte(0xbf)
+	start := 0
+	for i := 0; i < len(b); {
+		c := b[i]
+		if needed == 0 {
+			start = i
+			i++
+			switch {
+			case c < 0x80:
+				sb.WriteByte(c)
+			case c >= 0xc2 && c <= 0xdf:
+				needed, cp = 1, rune(c&0x1f)
+			case c >= 0xe0 && c <= 0xef:
+				if c == 0xe0 {
+					lower = 0xa0
+				} else if c == 0xed {
+					upper = 0x9f
+				}
+				needed, cp = 2, rune(c&0xf)
+			case c >= 0xf0 && c <= 0xf4:
+				if c == 0xf0 {
+					lower = 0x90
+				} else if c == 0xf4 {
+					upper = 0x8f
+				}
+				needed, cp = 3, rune(c&7)
+			default:
+				sb.WriteRune(utf8.RuneError)
+				bad = true
+			}
+			continue
+		}
+		if c < lower || c > upper {
+			// the byte starts again: the sequence before it is bad
+			cp, needed, seen, lower, upper = 0, 0, 0, 0x80, 0xbf
+			sb.WriteRune(utf8.RuneError)
+			bad = true
+			continue
+		}
+		lower, upper = 0x80, 0xbf
+		cp = cp<<6 | rune(c&0x3f)
+		seen++
+		i++
+		if seen == needed {
+			sb.WriteRune(cp)
+			cp, needed, seen = 0, 0, 0
+		}
+	}
+	if needed != 0 {
+		if more {
+			return sb.String(), len(b) - start, bad
+		}
+		sb.WriteRune(utf8.RuneError)
+		bad = true
+	}
+	return sb.String(), 0, bad
+}
+
+// decodeUTF16 is the Encoding Standard's UTF-16LE (or BE) decoder; with
+// more, an odd byte or a lead surrogate at b's end is left (rest).
+func decodeUTF16(b []byte, more, be bool) (string, int, bool) {
+	var sb strings.Builder
+	bad := false
+	lead := -1 // a lead surrogate waiting for its trail
+	leadAt := 0
+	i := 0
+	for ; i+1 < len(b); i += 2 {
+		cu := int(b[i]) | int(b[i+1])<<8
+		if be {
+			cu = int(b[i])<<8 | int(b[i+1])
+		}
+		if lead >= 0 {
+			l := lead
+			lead = -1
+			if cu >= 0xdc00 && cu <= 0xdfff {
+				sb.WriteRune(rune(0x10000 + (l-0xd800)<<10 + (cu - 0xdc00)))
+				continue
+			}
+			sb.WriteRune(utf8.RuneError)
+			bad = true
+		}
+		switch {
+		case cu >= 0xd800 && cu <= 0xdbff:
+			lead, leadAt = cu, i
+		case cu >= 0xdc00 && cu <= 0xdfff:
+			sb.WriteRune(utf8.RuneError)
+			bad = true
+		default:
+			sb.WriteRune(rune(cu))
+		}
+	}
+	odd := i < len(b)
+	if lead >= 0 || odd {
+		if more {
+			from := i
+			if lead >= 0 {
+				from = leadAt
+			}
+			return sb.String(), len(b) - from, bad
+		}
+		sb.WriteRune(utf8.RuneError)
+		bad = true
+	}
+	return sb.String(), 0, bad
 }

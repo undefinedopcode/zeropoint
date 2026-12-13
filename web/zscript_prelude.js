@@ -1292,10 +1292,31 @@
   function TextEncoder() {}
   TextEncoder.prototype.encoding = "utf-8";
   TextEncoder.prototype.encode = function (s) { return new Uint8Array(host.encode(String(s === undefined ? "" : s))); };
+  // encodeInto(source, destination): as much of source as fits, in
+  // whole characters; how many UTF-16 units were read, bytes written.
+  TextEncoder.prototype.encodeInto = function (src, dest) {
+    if (!(dest instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+    src = String(src);
+    var read = 0, written = 0, n = dest.length;
+    while (read < src.length) {
+      var c = src.codePointAt(read), units = c > 0xffff ? 2 : 1;
+      if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd; // (a lone surrogate)
+      var len = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      if (written + len > n) break;
+      if (len === 1) dest[written] = c;
+      else if (len === 2) { dest[written] = 0xc0 | c >> 6; dest[written + 1] = 0x80 | c & 63; }
+      else if (len === 3) { dest[written] = 0xe0 | c >> 12; dest[written + 1] = 0x80 | c >> 6 & 63; dest[written + 2] = 0x80 | c & 63; }
+      else { dest[written] = 0xf0 | c >> 18; dest[written + 1] = 0x80 | c >> 12 & 63; dest[written + 2] = 0x80 | c >> 6 & 63; dest[written + 3] = 0x80 | c & 63; }
+      written += len;
+      read += units;
+    }
+    return { read: read, written: written };
+  };
   // TextDecoder decodes the Encoding Standard's encodings, by their
   // labels (the host's decoders); with {stream: true}, a character split
   // between calls waits for its end.
-  function TextDecoder(label, opts) {
+  function TextDecoder() {
+    var label = arguments[0], opts = arguments[1];
     var name = host.encodingName(label === undefined ? "utf-8" : String(label));
     if (!name)
       throw new RangeError("Failed to construct 'TextDecoder': The encoding label provided ('" + label + "') is invalid.");
