@@ -160,6 +160,9 @@ func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
 	if k, ok := htmlKinds[n.Tag]; ok {
 		return e.protos[k]
 	}
+	if unknownTag(n.Tag) {
+		return e.protos["HTMLUnknownElement"]
+	}
 	return e.protos["HTMLElement"]
 }
 
@@ -554,6 +557,7 @@ func (e *scriptEnv) setup() {
 			e.ctor(k, html)
 		}
 	}
+	e.ctor("HTMLUnknownElement", html)
 	e.setupLists()
 	e.ctor("DOMStringMap", nil)
 	e.ctor("CSSStyleDeclaration", nil)

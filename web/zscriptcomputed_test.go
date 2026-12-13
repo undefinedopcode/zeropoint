@@ -86,16 +86,19 @@ func TestScriptSheetsRestyle(t *testing.T) {
 
 // What scripts test for before using: rel tokens a <link> supports,
 // window.external (an IE member looked for in it), every node type's
-// interface (polyfills patch them all), and a class's source as its
-// toString (Polymer tests /class/ in it to know classes are native).
+// interface (polyfills patch them all), a class's source as its
+// toString (Polymer tests /class/ in it to know classes are native), and
+// HTMLUnknownElement for tags no browser knows (but for custom elements').
 func TestScriptFeatureChecks(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><link id=l rel=stylesheet href=x.css><div id=d class=a></div>`), "https://e.com/")
 	got := eval(t, z, `[document.getElementById("l").relList.supports("prefetch"), document.getElementById("l").relList.supports("bogus"),
 		(function () { try { document.getElementById("d").classList.supports("a"); return "no throw" } catch (e) { return e.name } })(),
 		"msTrackingProtectionEnabled" in window.external, typeof window.external.AddSearchProvider,
 		Object.getPrototypeOf(CDATASection.prototype) === Text.prototype, Object.getPrototypeOf(ProcessingInstruction.prototype) === CharacterData.prototype,
-		String(class{}), String(class extends Object {})].join(" ")`)
-	if got != "true false TypeError false function true true class{} class extends Object {}" {
+		String(class{}), String(class extends Object {}),
+		["section", "mark", "foo", "blink", "x-foo", "div"].map(function (n) {
+			var e = document.createElement(n); return e instanceof HTMLUnknownElement ? "U" : e instanceof HTMLElement ? "E" : "?" }).join("")].join(" ")`)
+	if got != "true false TypeError false function true true class{} class extends Object {} EEUUEE" {
 		t.Errorf("got %s", got)
 	}
 }
