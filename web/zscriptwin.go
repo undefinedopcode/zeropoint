@@ -739,7 +739,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	// are null, as in browsers, not e's: a page that kept a frame's blank
 	// document and set its location sent the page itself there.
 	windowless := func(n *dom.Node) bool {
-		return n != nil && n.Doc() != nil && n.Doc() != d && e.docOwner(n.Doc()) == nil
+		if n == nil || n.Doc() == nil {
+			return false
+		}
+		if n.Doc() == d {
+			return e.closed // (its window's gone on: another document's shown)
+		}
+		return e.docOwner(n.Doc()) == nil
 	}
 	e.acc(doc, "documentElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
 	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)

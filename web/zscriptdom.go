@@ -33,6 +33,9 @@ func (e *scriptEnv) wrap(n *dom.Node) js.Value {
 	if o, ok := e.wrappers[n]; ok {
 		return o.Value()
 	}
+	if x := e.realmFor(n); x != e {
+		return x.wrap(n) // another window's node: its realm's object
+	}
 	o := e.vm.NewObjectWithProto(e.protoFor(n))
 	e.bindNode(o, n)
 	// (A proxy's node is its target's: nodeOf looks through it.)

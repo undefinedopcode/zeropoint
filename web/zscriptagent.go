@@ -5,6 +5,7 @@ package web
 import (
 	"net/url"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
@@ -17,6 +18,10 @@ type agent struct {
 	// depth is how many guarded calls are running, of any of its
 	// windows: one window's guard can run inside another's script.
 	depth int
+	// wrappers are its windows' objects for nodes: one per node,
+	// made in the realm of the window whose document the node was in
+	// (wrap), whichever window asks for it.
+	wrappers map[*dom.Node]*js.Object
 }
 
 // joinAgent gives e its runtime, for d: a new realm of the engine of a
@@ -30,8 +35,9 @@ func (e *scriptEnv) joinAgent(d *zeroDoc) {
 		}
 	}
 	if e.vm == nil {
-		e.vm, e.agent = js.New(), &agent{envs: map[int]*scriptEnv{}}
+		e.vm, e.agent = js.New(), &agent{envs: map[int]*scriptEnv{}, wrappers: e.wrappers}
 	}
+	e.wrappers = e.agent.wrappers
 	e.agent.envs[e.vm.Realm()] = e
 }
 
@@ -66,4 +72,27 @@ func (z *Zero) findAgent(o string) *scriptEnv {
 		}
 	}
 	return nil
+}
+
+// realmFor is the window whose realm n's object is made in: the window
+// of the document n's in, if it's of e's engine, else e (a document no
+// window shows is the realm's that first reaches it: its maker's).
+func (e *scriptEnv) realmFor(n *dom.Node) *scriptEnv {
+	d := n.Doc()
+	if d == nil || e.d == nil || d == e.d.dom {
+		return e
+	}
+	if x := e.docOwner(d); x != nil && x != e && x.agent == e.agent && !x.closed {
+		return x
+	}
+	return e
+}
+
+// caller is the window whose script called the native running now (e
+// if it's no window of e's engine's).
+func (e *scriptEnv) caller() *scriptEnv {
+	if x := e.agent.envs[e.vm.Caller().Realm()]; x != nil {
+		return x
+	}
+	return e
 }

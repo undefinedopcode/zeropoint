@@ -272,6 +272,7 @@ func (e *scriptEnv) setupSameOrigin(host *js.Object) {
 // docOpen is document.open on d (another window's, or e's own after it
 // loaded): it empties d, and what's written goes in until close.
 func (e *scriptEnv) docOpen(d *dom.Document) {
+	e = e.caller() // (from the calling window's side: its own document is left alone)
 	o := e.docOwner(d)
 	if o == nil {
 		o = e
@@ -296,6 +297,7 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 // The page's own document after it loaded is left alone (browsers would
 // blank it).
 func (e *scriptEnv) docWrite(d *dom.Document, s string) {
+	e = e.caller() // (from the calling window's side: its own document is left alone)
 	o := e.docOwner(d)
 	if o == nil {
 		o = e

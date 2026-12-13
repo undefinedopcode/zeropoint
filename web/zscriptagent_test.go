@@ -46,3 +46,32 @@ var f = document.createElement("iframe"); f.id = "made"; document.body.appendChi
 		t.Errorf("the page's agent has %d windows, want 3", len(top.agent.envs))
 	}
 }
+
+// A same-origin frame's nodes are its realm's objects, whichever window
+// reaches them; its methods throw its exceptions and make its events;
+// a node keeps its object (and prototype) when it moves.
+func TestRealmObjects(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":      `<!doctype html><body><iframe id=f src="/inner"></iframe>`,
+		"https://a.com/inner": `<!doctype html><body><p id=x>x</p>`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	got := eval(t, z, `(function () {
+var f = document.getElementById("f"), w = f.contentWindow, d = f.contentDocument, r = [];
+r.push(w === d.defaultView, w.parent === window, d === w.document);
+r.push(Object.getPrototypeOf(d.body) === w.HTMLBodyElement.prototype, d.body instanceof HTMLElement, d.body instanceof w.HTMLElement);
+try { d.querySelector("") } catch (e) { r.push(e.constructor === w.DOMException, e instanceof DOMException, e.name) }
+var x = d.getElementById("x"), heard = "";
+x.addEventListener("click", function (e) { heard = (e instanceof w.Event) + ":" + (e.target === x) + ":" + (this === x) });
+x.click(); r.push(heard);
+var p = document.createElement("p");
+d.body.appendChild(p);
+r.push(Object.getPrototypeOf(p) === HTMLParagraphElement.prototype, p.ownerDocument === d, d.body.lastChild === p);
+r.push(d.createElement("b") instanceof w.HTMLElement, w.eval("document.getElementById('x')") === x);
+return r.join(" ");
+})()`)
+	want := "true true true true false true true false SyntaxError true:true:true true true true true true"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

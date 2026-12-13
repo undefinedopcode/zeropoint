@@ -73,6 +73,15 @@ func (r *Runtime) Current() *Runtime {
 	return r
 }
 
+// Caller is the Runtime of the realm whose code called the native
+// running now (r if no script is running, or its realm has none).
+func (r *Runtime) Caller() *Runtime {
+	if id, ok := r.rt.CallerRealm(); ok && id < len(r.sh.views) && r.sh.views[id] != nil {
+		return r.sh.views[id]
+	}
+	return r
+}
+
 // RealmOf is the Runtime of the realm o was made in (as far as can be
 // told: see interp's ObjectRealm), false if none can be.
 func (r *Runtime) RealmOf(o *Object) (*Runtime, bool) {

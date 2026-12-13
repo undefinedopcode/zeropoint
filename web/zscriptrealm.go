@@ -65,8 +65,8 @@ func (e *scriptEnv) captureReflect() {
 
 // carry is v, a value of from's runtime, as to's runtime has it.
 func carry(from, to *scriptEnv, v js.Value) js.Value {
-	if from == to {
-		return v
+	if from == to || from.agent == to.agent {
+		return v // (realms of one engine: its values are each's)
 	}
 	if s := v.AsSymbol(); s != nil {
 		return to.symbolFrom(from, s).Value()
@@ -327,6 +327,18 @@ func isCallable(o *js.Object) bool {
 // winDefine(h, key, desc), winDelete(h, key) (undefined or false when
 // it's not to be reached), and winProxyMade(proxy, h).
 func (e *scriptEnv) setupRealms(host *js.Object) {
+	// winSame(h): the window's global, if it's a live realm of e's
+	// engine (the same origin: it's itself, no proxy), else undefined.
+	host.SetOperation("winSame", 0, func(c js.Call) js.Value {
+		x := engineOf(uint64(c.Arg(0).ToInteger()))
+		if x == nil {
+			return js.Undefined
+		}
+		if xe := x.liveScripts(); xe != nil && xe.agent == e.agent && xe.window != nil && e.sameOrigin(x) {
+			return xe.window.Value()
+		}
+		return js.Undefined
+	})
 	host.SetOperation("winProxyMade", 0, func(c js.Call) js.Value {
 		if p := c.Arg(0).Object(); p != nil {
 			if x := engineOf(uint64(c.Arg(1).ToInteger())); x != nil {

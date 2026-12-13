@@ -3228,6 +3228,9 @@
   function winProxy(h) {
     if (!h) return null;
     if (h === winSelf) return g;
+    // A window of this engine (same origin) is itself: its global.
+    var w = host.winSame ? host.winSame(h) : undefined;
+    if (w) return w;
     var p = winProxies.get(h);
     if (p) return p;
     var loc = {};

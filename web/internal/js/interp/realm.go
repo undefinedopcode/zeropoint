@@ -219,3 +219,15 @@ func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
 	}
 	return 0, false
 }
+
+// CallerRealm is the realm of the innermost script frame running: while
+// a native runs, the realm of the code that called it (the entry
+// realm's stand-in). False when no script is running.
+func (rt *Runtime) CallerRealm() (int, bool) {
+	for i := len(rt.frames) - 1; i >= 0; i-- {
+		if f := rt.frames[i].f; f != nil {
+			return int(f.Realm), true
+		}
+	}
+	return 0, false
+}
