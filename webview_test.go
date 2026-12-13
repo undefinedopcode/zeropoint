@@ -103,7 +103,7 @@ func TestWebView(t *testing.T) {
 	// The wheel over it.
 	h.over(n)
 	h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: 40, Source: platform.SourceWheel})
-	if f.wheel != 40 {
+	if f.wheel != 40*webWheelScale {
 		t.Fatalf("wheel %v", f.wheel)
 	}
 
@@ -356,7 +356,7 @@ func TestWebWorkerYield(t *testing.T) {
 	h.w.InjectScroll(0, 25)
 	h.w.frameWait, h.w.needRender, h.w.frameAt = true, false, time.Now() // (no GPU: nothing drawn)
 	h.w.work()
-	if f.works != 1 || f.wheelInWork != 65 || f.keysInWork != 0 {
+	if f.works != 1 || f.wheelInWork != (40+25)*webWheelScale || f.keysInWork != 0 {
 		t.Errorf("in Work: %d works, wheel %v, %d keys", f.works, f.wheelInWork, f.keysInWork)
 	}
 	if len(a.held) != 2 || a.held[0].Event != key || a.held[1].Event != move {

@@ -891,7 +891,7 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			n.termWheel(dy)
 			return
 		}
-		if n.el.web != nil && n.webWheel(dx, dy, appMods(Mods(w.app.sys.Mods()))) {
+		if n.el.web != nil && n.webWheel(webWheel(e.Source, dx), webWheel(e.Source, dy), appMods(Mods(w.app.sys.Mods()))) {
 			w.dirty = true
 			return
 		}
@@ -1310,4 +1310,18 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		return
 	}
 	w.emit(KeyPress{Key: k, Text: text, Mods: mods, Repeat: repeat})
+}
+
+// webWheelScale is how much further a mouse wheel's notch scrolls a web
+// page than the rest of the UI (15px): pages are made for browsers',
+// whose notch goes further (Chrome's is about 50px on Linux).
+const webWheelScale = 2
+
+// webWheel is a scroll's distance for a web page: a wheel's scaled by
+// webWheelScale; a touchpad's as the fingers moved.
+func webWheel(src platform.ScrollSource, d float32) float32 {
+	if src == platform.SourceWheel {
+		return d * webWheelScale
+	}
+	return d
 }
