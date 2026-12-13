@@ -1,6 +1,7 @@
 package interp
 
 import (
+	"cmp"
 	"math"
 	"sync/atomic"
 
@@ -586,10 +587,11 @@ outer:
 				fr.pc = int32(pc)
 				callee := fnOfValue(calleeV)
 				if callee == nil {
+					name := cmp.Or(calleeText(f, pc-4), rt.typeName(calleeV))
 					if isNew {
-						th = rt.typeError("%s is not a constructor", rt.typeName(calleeV))
+						th = rt.typeError("%s is not a constructor", name)
 					} else {
-						th = rt.typeError("%s is not a function", rt.typeName(calleeV))
+						th = rt.typeError("%s is not a function", name)
 					}
 					goto throw
 				}

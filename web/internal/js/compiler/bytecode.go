@@ -292,6 +292,14 @@ func (f *Func) Position(pc int) file.Position {
 	if f.File == nil || len(f.Pos) == 0 {
 		return file.Position{}
 	}
+	return f.File.Position(f.Offset(pc))
+}
+
+// Offset is the source offset of the code at pc (-1 if not known).
+func (f *Func) Offset(pc int) int {
+	if len(f.Pos) == 0 {
+		return -1
+	}
 	lo, hi := 0, len(f.Pos)
 	for lo+1 < hi {
 		m := (lo + hi) / 2
@@ -301,7 +309,7 @@ func (f *Func) Position(pc int) file.Position {
 			hi = m
 		}
 	}
-	return f.File.Position(int(f.Pos[lo].Off))
+	return int(f.Pos[lo].Off)
 }
 
 // ObjSite is an object literal's static part: the shape its
