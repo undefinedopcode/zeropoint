@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf16"
 
@@ -221,4 +222,14 @@ func arrayIndex(k string) (int, bool) {
 		i = i*10 + int(c-'0')
 	}
 	return i, true
+}
+
+// argsMsg is the TypeError's message for too few arguments.
+func argsMsg(got int, method, iface string, want int) string {
+	plural := "s"
+	if want == 1 {
+		plural = ""
+	}
+	return "Failed to execute '" + method + "' on '" + iface + "': " + strconv.Itoa(want) + " argument" + plural +
+		" required, but only " + strconv.Itoa(got) + " present."
 }

@@ -234,6 +234,14 @@ func (e *scriptEnv) value(v any) sobek.Value {
 }
 
 // argNode is a node argument, or a TypeError.
+// needArgs throws a TypeError if a call to iface's method got fewer than
+// want arguments.
+func (e *scriptEnv) needArgs(got int, method, iface string, want int) {
+	if got < want {
+		panic(e.vm.NewTypeError(argsMsg(got, method, iface, want)))
+	}
+}
+
 func (e *scriptEnv) argNode(c sobek.FunctionCall, i int) *dom.Node {
 	n := e.nodeOf(c.Argument(i))
 	if n == nil {
@@ -776,6 +784,7 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		panic(e.domErr("IndexSizeError", "Failed to execute '"+what+"' on 'CharacterData': The offset is greater than the node's length."))
 	}
 	e.method(chars, "substringData", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "substringData", "CharacterData", 2)
 		s, ok := substringChars(n, uint32(c.Argument(0).ToInteger()), uint32(c.Argument(1).ToInteger()))
 		if !ok {
 			return indexErr("substringData")
@@ -783,18 +792,21 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		return s
 	})
 	e.method(chars, "insertData", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "insertData", "CharacterData", 2)
 		if !replaceChars(n, uint32(c.Argument(0).ToInteger()), 0, c.Argument(1).String()) {
 			return indexErr("insertData")
 		}
 		return sobek.Undefined()
 	})
 	e.method(chars, "deleteData", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "deleteData", "CharacterData", 2)
 		if !replaceChars(n, uint32(c.Argument(0).ToInteger()), uint32(c.Argument(1).ToInteger()), "") {
 			return indexErr("deleteData")
 		}
 		return sobek.Undefined()
 	})
 	e.method(chars, "replaceData", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "replaceData", "CharacterData", 3)
 		if !replaceChars(n, uint32(c.Argument(0).ToInteger()), uint32(c.Argument(1).ToInteger()), c.Argument(2).String()) {
 			return indexErr("replaceData")
 		}
@@ -1282,6 +1294,9 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	})
 	e.method(el, "insertAdjacentElement", func(n *dom.Node, c sobek.FunctionCall) any {
 		k := e.argNode(c, 1)
+		if k.Type != dom.ElementNode {
+			panic(e.vm.NewTypeError("Failed to execute 'insertAdjacentElement' on 'Element': parameter 2 is not of type 'Element'."))
+		}
 		adjacent(n, c.Argument(0).String(), k)
 		return k
 	})
