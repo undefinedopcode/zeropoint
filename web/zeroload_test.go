@@ -154,7 +154,7 @@ func TestZeroMetaRefreshAndBase(t *testing.T) {
 	z.WaitLoaded(time.Second)
 	eventually(t, "redirected", func() bool {
 		z.relayout()
-		return zupdate(z).Title == "New" && !z.loadingNow()
+		return zupdate(z).Title == "New" && !z.loadingNow() && z.resolve("page") == "https://cdn.e.com/dir/page"
 	})
 	z.mu.Lock()
 	n := z.hist.Len()
