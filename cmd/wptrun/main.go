@@ -51,6 +51,7 @@ var (
 	depth    = flag.Int("depth", 2, "how many directories deep to sum results by")
 	limit    = flag.Int("n", 0, "run at most this many tests (0: all)")
 	verbose  = flag.Bool("v", false, "print each test's result as it comes")
+	scale    = flag.Float64("scale", 0.5, "scale the tests' timeouts by this (testharness's timeout_multiplier): our failures are mostly timeouts, and slow")
 	child    = flag.Bool("child", false, "(run tests named on stdin: the runner's children)")
 )
 
@@ -100,7 +101,17 @@ func main() {
 		defer stop()
 	}
 	fmt.Fprintf(os.Stderr, "%d tests (%d skipped: testdriver or https)\n", len(tests), skipped)
-	results := runAll(tests)
+	// (each result's written as it comes too, so a run cut short keeps
+	// what it did: the whole file's rewritten, sorted, at the end)
+	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+		log.Fatal(err)
+	}
+	partial, err := os.Create(*out)
+	if err != nil {
+		log.Fatal(err)
+	}
+	results := runAll(tests, json.NewEncoder(partial))
+	partial.Close()
 	results = append(results, skippedResults...)
 	sort.Slice(results, func(i, j int) bool { return results[i].Test < results[j].Test })
 	if err := write(*out, results); err != nil {
@@ -249,7 +260,7 @@ func startServer() (stop func()) {
 
 // runAll runs the tests in -j children, starting a new child for one
 // that dies or stops answering.
-func runAll(tests []test) []Result {
+func runAll(tests []test, enc *json.Encoder) []Result {
 	queue := make(chan test)
 	go func() {
 		for _, t := range tests {
@@ -282,6 +293,7 @@ func runAll(tests []test) []Result {
 				}
 				mu.Lock()
 				results = append(results, r)
+				enc.Encode(r)
 				done++
 				if *verbose {
 					fmt.Fprintf(os.Stderr, "[%d/%d] %s %s %s\n", done, len(tests), r.Status, passes(r), r.Test)
@@ -319,7 +331,7 @@ func startChild() *childProc {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command(self, "-child", "-base", *base)
+	cmd := exec.Command(self, "-child", "-base", *base, "-scale", fmt.Sprint(*scale))
 	cmd.Stderr = nil // the page's console goes nowhere
 	in, _ := cmd.StdinPipe()
 	outp, _ := cmd.StdoutPipe()
@@ -334,10 +346,7 @@ func startChild() *childProc {
 func (c *childProc) run(t test) (Result, bool) {
 	c.runs++
 	start := time.Now()
-	lim := short
-	if t.long {
-		lim = long
-	}
+	lim := timeout(t.long)
 	if _, err := fmt.Fprintf(c.in, "%s\t%v\n", t.url, t.long); err != nil {
 		return Result{Test: t.url, Status: "CRASH", Message: "the engine had died"}, false
 	}
@@ -377,7 +386,7 @@ func (c *childProc) close() {
 // testharness's results where the runner looks for them, as JSON, and
 // doesn't draw them into the page.
 const report = `(function () {
-  setup({output: false});
+  setup({output: false, timeout_multiplier: TIMEOUT_SCALE});
   add_completion_callback(function (tests, status) {
     var names = ["PASS", "FAIL", "TIMEOUT", "NOTRUN", "PRECONDITION_FAILED"];
     var harness = ["OK", "ERROR", "TIMEOUT", "PRECONDITION_FAILED"];
@@ -396,9 +405,10 @@ type reportFetcher struct{ web.Fetcher }
 
 func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response, error) {
 	if r.URL.Path == "/resources/testharnessreport.js" {
+		js := strings.Replace(report, "TIMEOUT_SCALE", fmt.Sprint(*scale), 1)
 		return &web.Response{URL: r.URL, Status: 200, ContentType: "text/javascript", Charset: "utf-8",
 			Header: http.Header{"Content-Type": {"text/javascript; charset=utf-8"}},
-			Body:   io.NopCloser(strings.NewReader(report))}, nil
+			Body:   io.NopCloser(strings.NewReader(js))}, nil
 	}
 	return f.Fetcher.Fetch(ctx, r)
 }
@@ -431,10 +441,7 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 		}
 	}})
 	defer z.Close()
-	lim := short
-	if isLong {
-		lim = long
-	}
+	lim := timeout(isLong)
 	deadline := start.Add(lim + grace)
 	z.Load(*base + u)
 	z.WaitLoaded(lim)
@@ -459,6 +466,15 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	}
 	r.Took = time.Since(start).Seconds()
 	return r
+}
+
+// timeout is a test's harness timeout, scaled.
+func timeout(isLong bool) time.Duration {
+	d := short
+	if isLong {
+		d = long
+	}
+	return time.Duration(float64(d) * max(*scale, 0.05))
 }
 
 func hasFailure(r Result) bool {
