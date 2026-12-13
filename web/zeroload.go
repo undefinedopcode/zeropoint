@@ -289,7 +289,8 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		}
 		var final *zeroDoc
 		if given || u.Scheme == "about" {
-			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "", w, h, dark, sheets)
+			// (text, not bytes: UTF-8, whatever a meta says)
+			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "utf-8", w, h, dark, sheets)
 			if err != nil {
 				fail(err)
 				return

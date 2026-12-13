@@ -243,7 +243,8 @@ func (e *scriptEnv) setupNet() {
 			return vm.ToValue(x)
 		}
 		if !utf8.Valid(b) {
-			return vm.ToValue(strings.ToValidUTF8(string(b), "�"))
+			s, _, _ := decodeUTF8(b, false) // (a U+FFFD for each bad part)
+			return vm.ToValue(s)
 		}
 		return vm.ToValue(string(b))
 	})
@@ -275,8 +276,10 @@ func (e *scriptEnv) setupNet() {
 		return vm.ToValue(out)
 	})
 	host.Set("formEncode", func(s string) string { return wurl.FormEncode(s) })
-	// encodingName(label) and decodeText(name, bytes, more): TextDecoder's.
+	// encodingName(label) and decodeText(name, bytes, more, state):
+	// TextDecoder's.
 	host.Set("encodingName", func(label string) string { return textEncodingName(label) })
+	host.Set("replacementLabel", func(label string) bool { return replacementLabel(label) })
 	host.Set("decodeText", func(c sobek.FunctionCall) sobek.Value {
 		var b []byte
 		switch x := c.Argument(1).Export().(type) {
@@ -285,8 +288,8 @@ func (e *scriptEnv) setupNet() {
 		case []byte:
 			b = x
 		}
-		s, rest, bad := decodeText(c.Argument(0).String(), b, c.Argument(2).ToBoolean())
-		return vm.ToValue([]any{s, rest, bad})
+		s, rest, bad, state := decodeText(c.Argument(0).String(), b, c.Argument(2).ToBoolean(), int(c.Argument(3).ToInteger()))
+		return vm.ToValue([]any{s, rest, bad, state})
 	})
 	host.Set("encode", func(s string) sobek.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
 	host.Set("resolve", func(s string) string { return e.resolve(s) })

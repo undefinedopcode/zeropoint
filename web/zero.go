@@ -11,6 +11,7 @@ import (
 	_ "image/png"  //
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	_ "golang.org/x/image/webp" //
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/unicode"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -29,6 +31,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/wenc"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
@@ -373,12 +376,15 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 			return nil, err
 		}
 		var rd io.Reader = bytes.NewReader(data)
-		if cs != "" {
+		parse := dom.ParseXML
+		if n := xmlCharset(cs); wenc.Multi(n) {
+			rd, parse = strings.NewReader(wenc.DecodeAll(n, data)), dom.ParseXMLText
+		} else if cs != "" {
 			if r, err := charset.NewReader(rd, ctype+"; charset="+cs); err == nil {
-				rd = r
+				rd, parse = r, dom.ParseXMLText
 			}
 		}
-		if doc, err = dom.ParseXML(rd, ctype); err != nil {
+		if doc, err = parse(rd, ctype); err != nil {
 			doc = nil
 		}
 		body = bytes.NewReader(data)
@@ -397,20 +403,36 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		}
 		body = strings.NewReader(`<!doctype html><pre style="word-wrap:break-word;white-space:pre-wrap">` +
 			html.EscapeString(string(data)) + "</pre>")
+		if strings.Contains(ctype, "json") {
+			cs = "utf-8" // (JSON is, whatever its type's charset says)
+		}
 	}
 	if doc == nil {
 		data, err := io.ReadAll(body)
 		if err != nil {
 			return nil, err
 		}
-		enc, name, certain := charset.DetermineEncoding(data, "text/html; charset="+cs)
-		if !certain && name == "windows-1252" && !mentionsCharset(data) && utf8.Valid(data) {
-			// nothing says (no header, BOM or meta): text that's valid
-			// UTF-8 is read as that, as browsers' detection does
+		name := z.documentEncoding(data, cs, u)
+		enc, err := htmlindex.Get(name)
+		if err != nil {
 			enc, name = unicode.UTF8, "utf-8"
 		}
+		// a BOM says the encoding; it isn't text (but a second one is)
+		switch {
+		case name == "utf-8" && bytes.HasPrefix(data, []byte("\xef\xbb\xbf")):
+			data = data[3:]
+		case name == "utf-16le" && bytes.HasPrefix(data, []byte("\xff\xfe")),
+			name == "utf-16be" && bytes.HasPrefix(data, []byte("\xfe\xff")):
+			data = data[2:]
+		}
 		var rd io.Reader = bytes.NewReader(data)
-		if name != "utf-8" {
+		switch {
+		case wenc.Multi(name):
+			rd = strings.NewReader(wenc.DecodeAll(name, data))
+		case name == "utf-16le" || name == "utf-16be":
+			text, _, _ := decodeUTF16(data, false, name == "utf-16be")
+			rd = strings.NewReader(text)
+		case name != "utf-8":
 			rd = enc.NewDecoder().Reader(rd)
 		}
 		if doc, err = dom.ParseScripting(rd, z.scripts); err != nil {
@@ -435,10 +457,62 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	return d, nil
 }
 
-// mentionsCharset says the start of an HTML document (as far as the
-// prescan for a <meta> looks) has "charset" in it.
-func mentionsCharset(data []byte) bool {
-	return bytes.Contains(bytes.ToLower(data[:min(len(data), 1024)]), []byte("charset"))
+// metaRE finds a <meta> declaring a charset, as far as the prescan for
+// one looks (the first 1024 bytes).
+var metaRE = regexp.MustCompile(`(?i)<meta\b[^>]*?charset\s*=\s*["']?\s*([^"'\s;>/]+)`)
+
+// encodingName is the name of label's encoding (htmlindex's), or "".
+func encodingName(label string) string {
+	enc, err := htmlindex.Get(strings.ToLower(strings.Trim(label, "\t\n\f\r ")))
+	if err != nil {
+		return ""
+	}
+	name, _ := htmlindex.Name(enc)
+	return name
+}
+
+// documentEncoding is the encoding of an HTML document (HTML's
+// "determining the character encoding"): its BOM's, else its type's
+// charset's (cs), else what a <meta> says, else (in a frame) its
+// parent's, if that's of the same origin. Otherwise it's windows-1252,
+// but a local file that's valid UTF-8 is read as that (as Firefox's
+// detection does; on the web, browsers don't guess UTF-8, so pages
+// don't come to rely on it).
+func (z *Zero) documentEncoding(data []byte, cs string, u *url.URL) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("\xef\xbb\xbf")):
+		return "utf-8"
+	case bytes.HasPrefix(data, []byte("\xfe\xff")):
+		return "utf-16be"
+	case bytes.HasPrefix(data, []byte("\xff\xfe")):
+		return "utf-16le"
+	}
+	if n := encodingName(cs); n != "" {
+		return n
+	}
+	for _, m := range metaRE.FindAllSubmatch(data[:min(len(data), 1024)], -1) {
+		switch n := encodingName(string(m[1])); n {
+		case "":
+			continue
+		case "utf-16le", "utf-16be":
+			return "utf-8"
+		case "x-user-defined":
+			return "windows-1252"
+		default:
+			return n
+		}
+	}
+	if h := z.host; h != nil && h.origin == origin(u) && h.origin != "null" &&
+		h.charset != "utf-16le" && h.charset != "utf-16be" {
+		if h.charset == "" {
+			return "utf-8"
+		}
+		return h.charset
+	}
+	if u.Scheme == "file" && utf8.Valid(data) {
+		return "utf-8"
+	}
+	return "windows-1252"
 }
 
 // xmlCharset is an XML document's encoding's name: the one its type

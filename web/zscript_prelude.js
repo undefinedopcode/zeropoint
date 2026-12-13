@@ -409,7 +409,7 @@
       "validationMessage willValidate checkValidity reportValidity setCustomValidity",
     HTMLOptionElement: "value text label selected defaultSelected disabled index form",
     HTMLButtonElement: "value type name disabled form labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity",
-    HTMLFormElement: "elements length action method enctype target name noValidate submit requestSubmit reset checkValidity reportValidity",
+    HTMLFormElement: "elements length acceptCharset action method enctype target name noValidate submit requestSubmit reset checkValidity reportValidity",
     HTMLImageElement: "src srcset sizes alt width height naturalWidth naturalHeight complete currentSrc decoding loading crossOrigin useMap isMap",
     HTMLAnchorElement: "href target download rel hreflang type text protocol host hostname port pathname search hash origin username password",
     HTMLTableElement: "rows tBodies tHead tFoot caption",
@@ -1289,12 +1289,22 @@
   def(g, "DOMException", DOMException);
 
   // ---------------------------------------------------------- encoders --
-  function TextEncoder() {}
-  TextEncoder.prototype.encoding = "utf-8";
-  TextEncoder.prototype.encode = function (s) { return new Uint8Array(host.encode(String(s === undefined ? "" : s))); };
-  // encodeInto(source, destination): as much of source as fits, in
-  // whole characters; how many UTF-16 units were read, bytes written.
-  TextEncoder.prototype.encodeInto = function (src, dest) {
+  // (The classes as WebIDL makes interfaces: attributes are getters on
+  // the prototype, checking what they're called on; operations' lengths
+  // count their required arguments.)
+  var $$tenc = host.priv("tenc"), $$tdec = host.priv("tdec");
+  function illegal() { return new TypeError("Illegal invocation"); }
+  class TextEncoder {
+    constructor() { this[$$tenc] = true; }
+    get encoding() { if (!this || this[$$tenc] !== true) throw illegal(); return "utf-8"; }
+    encode() {
+      if (!this || this[$$tenc] !== true) throw illegal();
+      var s = arguments[0];
+      return new Uint8Array(host.encode(String(s === undefined ? "" : s)));
+    }
+  }
+  def(TextEncoder.prototype, "encodeInto", function encodeInto(src, dest) {
+    if (!this || this[$$tenc] !== true) throw illegal();
     if (!(dest instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
     src = String(src);
     var read = 0, written = 0, n = dest.length;
@@ -1311,22 +1321,33 @@
       read += units;
     }
     return { read: read, written: written };
-  };
+  });
   // TextDecoder decodes the Encoding Standard's encodings, by their
   // labels (the host's decoders); with {stream: true}, a character split
   // between calls waits for its end.
-  function TextDecoder() {
-    var label = arguments[0], opts = arguments[1];
-    var name = host.encodingName(label === undefined ? "utf-8" : String(label));
-    if (!name)
-      throw new RangeError("Failed to construct 'TextDecoder': The encoding label provided ('" + label + "') is invalid.");
-    this.encoding = name;
-    this.fatal = !!(opts && opts.fatal);
-    this.ignoreBOM = !!(opts && opts.ignoreBOM);
-    this[$$buf] = null;
-    this[$$started] = false;
+  var $$dstate = host.priv("dstate"); // (the decoder's state between a stream's chunks: ISO-2022-JP's)
+  class TextDecoder {
+    constructor() {
+      var label = arguments[0], opts = arguments[1];
+      var name = host.encodingName(label === undefined ? "utf-8" : String(label));
+      if (!name)
+        throw new RangeError("Failed to construct 'TextDecoder': The encoding label provided ('" + label + "') is invalid.");
+      this[$$tdec] = { encoding: name, fatal: !!(opts && opts.fatal), ignoreBOM: !!(opts && opts.ignoreBOM) };
+      this[$$buf] = null;
+      this[$$started] = false;
+    }
+    get encoding() { return decoderOf(this).encoding; }
+    get fatal() { return decoderOf(this).fatal; }
+    get ignoreBOM() { return decoderOf(this).ignoreBOM; }
   }
-  TextDecoder.prototype.decode = function (b, opts) {
+  function decoderOf(d) {
+    var st = d && d[$$tdec];
+    if (!st) throw illegal();
+    return st;
+  }
+  def(TextDecoder.prototype, "decode", function decode() {
+    decoderOf(this);
+    var b = arguments[0], opts = arguments[1];
     var stream = !!(opts && opts.stream);
     var bytes;
     if (b === undefined || b === null) bytes = new Uint8Array(0);
@@ -1343,11 +1364,13 @@
     this[$$buf] = null;
     var copy = new Uint8Array(bytes.length);
     copy.set(bytes);
-    var r = host.decodeText(this.encoding, copy.buffer, stream);
+    var r = host.decodeText(this.encoding, copy.buffer, stream, this[$$dstate] || 0);
     var s = r[0];
     if (r[1]) this[$$buf] = bytes.slice(bytes.length - r[1]);
+    this[$$dstate] = stream ? r[3] : 0;
     if (this.fatal && r[2]) {
       this[$$buf] = null;
+      this[$$dstate] = 0;
       this[$$started] = false;
       throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
     }
@@ -1355,9 +1378,22 @@
         (this.encoding === "utf-8" || this.encoding === "utf-16le" || this.encoding === "utf-16be")) s = s.slice(1);
     this[$$started] = stream && (this[$$started] || s.length > 0);
     return s;
-  };
-  def(g, "TextEncoder", TextEncoder);
-  def(g, "TextDecoder", TextDecoder);
+  });
+  [TextEncoder, TextDecoder].forEach(function (C) {
+    Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
+    idlMembers(C);
+    def(g, C.name, C);
+  });
+  // idlMembers makes a class's prototype's members enumerable, as an
+  // interface's attributes and operations are.
+  function idlMembers(C) {
+    Object.getOwnPropertyNames(C.prototype).forEach(function (k) {
+      if (k === "constructor") return;
+      var d = Object.getOwnPropertyDescriptor(C.prototype, k);
+      d.enumerable = true;
+      Object.defineProperty(C.prototype, k, d);
+    });
+  }
 
   // ------------------------------------------------- URLSearchParams --
   // Its list's parsing and serializing are application/x-www-form-
@@ -2446,8 +2482,8 @@
 
   // --------------------------------------------- the text codecs' streams
   class TextDecoderStream {
-    constructor(label, opts) {
-      var dec = new TextDecoder(label, opts);
+    constructor() {
+      var dec = new TextDecoder(arguments[0], arguments[1]);
       var ts = new TransformStream({
         transform: function (chunk, c) {
           if (!(isArrayBuffer(chunk)) && !ArrayBuffer.isView(chunk)) throw new TypeError("TextDecoderStream needs bytes");
@@ -2458,11 +2494,16 @@
       });
       this[$$sst] = { dec: dec, ts: ts };
     }
-    get encoding() { return this[$$sst].dec.encoding; }
-    get fatal() { return this[$$sst].dec.fatal; }
-    get ignoreBOM() { return this[$$sst].dec.ignoreBOM; }
-    get readable() { return this[$$sst].ts.readable; }
-    get writable() { return this[$$sst].ts.writable; }
+    get encoding() { return streamOf(this).dec.encoding; }
+    get fatal() { return streamOf(this).dec.fatal; }
+    get ignoreBOM() { return streamOf(this).dec.ignoreBOM; }
+    get readable() { return streamOf(this).ts.readable; }
+    get writable() { return streamOf(this).ts.writable; }
+  }
+  function streamOf(x) {
+    var st = x && x[$$sst];
+    if (!st) throw illegal();
+    return st;
   }
   class TextEncoderStream {
     constructor() {
@@ -2480,10 +2521,12 @@
       });
       this[$$sst] = { ts: ts };
     }
-    get encoding() { return "utf-8"; }
-    get readable() { return this[$$sst].ts.readable; }
-    get writable() { return this[$$sst].ts.writable; }
+    get encoding() { streamOf(this); return "utf-8"; }
+    get readable() { return streamOf(this).ts.readable; }
+    get writable() { return streamOf(this).ts.writable; }
   }
+  idlMembers(TextDecoderStream);
+  idlMembers(TextEncoderStream);
 
   [ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
     ReadableByteStreamController, WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController,
@@ -2870,7 +2913,10 @@
     else if (b[0] === 0xff && b[1] === 0xfe) name = "utf-16le";
     if (name) return host.decodeText(name, buf.slice(2), false)[0];
     var cs = /;\s*charset\s*=\s*"?([^";\s]+)/i, m = cs.exec(self[$$mime] || "") || cs.exec(self.getResponseHeader("content-type") || "");
-    if (m) name = host.encodingName(m[1]);
+    if (m) {
+      name = host.encodingName(m[1]);
+      if (!name && host.replacementLabel(m[1])) return "\ufffd"; // (the replacement encoding: one error)
+    }
     if (!name || name === "utf-8") return host.utf8(buf);
     return host.decodeText(name, buf, false)[0];
   }

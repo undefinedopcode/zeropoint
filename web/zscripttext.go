@@ -6,6 +6,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/wenc"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/transform"
@@ -38,11 +39,29 @@ func textEncodingName(label string) string {
 	return name
 }
 
+// replacementLabel says label is one of the replacement encoding's
+// (iso-2022-kr, hz-gb-2312...), which decodes anything to one error.
+func replacementLabel(label string) bool {
+	enc, err := htmlindex.Get(strings.ToLower(strings.Trim(label, "\t\n\f\r ")))
+	return err == nil && enc == encoding.Replacement
+}
+
 // decodeText decodes b as the named encoding. With more (a stream's
 // chunk that isn't its last), an unfinished character at b's end isn't
 // decoded: rest is how many bytes that left. bad says something was
 // invalid (and became U+FFFD), for a fatal decoder.
-func decodeText(name string, b []byte, more bool) (s string, rest int, bad bool) {
+func decodeText(name string, b []byte, more bool, state int) (s string, rest int, bad bool, next int) {
+	if wenc.Multi(name) {
+		return wenc.Decode(name, b, more, state)
+	}
+	s, rest, bad = decodeSimple(name, b, more)
+	return s, rest, bad, 0
+}
+
+// decodeSimple is decodeText for the encodings that keep no state
+// between chunks but an unfinished character: UTF-8, UTF-16 and the
+// single-byte ones.
+func decodeSimple(name string, b []byte, more bool) (s string, rest int, bad bool) {
 	enc, err := htmlindex.Get(name)
 	if err != nil {
 		return "", 0, true

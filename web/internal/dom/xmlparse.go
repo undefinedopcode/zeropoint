@@ -17,10 +17,20 @@ import (
 // document's type (application/xhtml+xml, image/svg+xml...). A document
 // that isn't well-formed is an error.
 func ParseXML(r io.Reader, contentType string) (*Document, error) {
+	return parseXML(r, contentType, charset.NewReaderLabel)
+}
+
+// ParseXMLText is ParseXML for text already decoded (by its header's
+// charset): its <?xml encoding?> is ignored.
+func ParseXMLText(r io.Reader, contentType string) (*Document, error) {
+	return parseXML(r, contentType, func(_ string, r io.Reader) (io.Reader, error) { return r, nil })
+}
+
+func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Reader) (io.Reader, error)) (*Document, error) {
 	d := NewXMLDocument(contentType)
 	dec := xml.NewDecoder(r)
 	dec.Strict = true
-	dec.CharsetReader = charset.NewReaderLabel
+	dec.CharsetReader = charsetReader
 	if contentType == "application/xhtml+xml" {
 		dec.Entity = xml.HTMLEntity // (as browsers do for XHTML's doctypes)
 	}

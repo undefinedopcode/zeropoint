@@ -167,7 +167,7 @@ func pages(m map[string]string) Fetcher {
 		if !ok {
 			return &Response{URL: r.URL, Status: 404, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
-		return &Response{URL: r.URL, Status: 200, ContentType: "text/html", Body: io.NopCloser(strings.NewReader(s))}, nil
+		return &Response{URL: r.URL, Status: 200, ContentType: "text/html", Charset: fixtureCharset("text/html", s), Body: io.NopCloser(strings.NewReader(s))}, nil
 	})
 }
 

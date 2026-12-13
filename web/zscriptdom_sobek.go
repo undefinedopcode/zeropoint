@@ -1110,6 +1110,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	}
 	reflect(html, "htmlFor", "for")
 	reflect(html, "httpEquiv", "http-equiv")
+	reflect(html, "acceptCharset", "accept-charset")
 	for _, a := range []string{"hidden", "disabled", "required", "multiple", "autofocus", "defer", "async",
 		"controls", "loop", "muted", "autoplay", "open", "reversed", "noModule", "isMap", "noWrap", "inert"} {
 		reflectBool(html, a, strings.ToLower(a))

@@ -45,7 +45,16 @@ func (s *site) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	} else if strings.HasSuffix(r.URL.Path, ".json") {
 		ct = "application/json"
 	}
-	return &Response{URL: r.URL, Status: 200, ContentType: ct, Header: h, Body: io.NopCloser(strings.NewReader(src))}, nil
+	return &Response{URL: r.URL, Status: 200, ContentType: ct, Charset: fixtureCharset(ct, src), Header: h, Body: io.NopCloser(strings.NewReader(src))}, nil
+}
+
+// fixtureCharset is a test page's charset, as its server would say: its
+// text is Go's, UTF-8, unless it says otherwise itself.
+func fixtureCharset(ct, src string) string {
+	if ct != "text/html" || strings.Contains(src, "charset") {
+		return ""
+	}
+	return "utf-8"
 }
 
 // scripted is a Zero running the scripts of the page at u (the first of

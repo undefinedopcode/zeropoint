@@ -35,7 +35,7 @@ func TestDecodeText(t *testing.T) {
 		{"big5", "\xa4\xa4", false, "中", 0, false},
 		{"utf-16le", "a\x00\x3d\xd8", true, "a", 2, false},
 	} {
-		s, rest, bad := decodeText(c.name, []byte(c.in), c.more)
+		s, rest, bad, _ := decodeText(c.name, []byte(c.in), c.more, 0)
 		if s != c.want || rest != c.rest || bad != c.bad {
 			t.Errorf("decodeText(%s, %q, %v) = %q, %d, %v; want %q, %d, %v", c.name, c.in, c.more, s, rest, bad, c.want, c.rest, c.bad)
 		}
@@ -84,7 +84,7 @@ func TestDecodeTextStandard(t *testing.T) {
 		{"iso-8859-2", "\x80\xa1", false, "\u0080Ą", 0},
 		{"windows-1252", "\x81\x80", false, "\u0081€", 0},
 	} {
-		out, rest, _ := decodeText(c.name, []byte(c.in), c.more)
+		out, rest, _, _ := decodeText(c.name, []byte(c.in), c.more, 0)
 		if out != c.out || rest != c.rest {
 			t.Errorf("%s %q (more %v): %q rest %d, want %q rest %d", c.name, c.in, c.more, out, rest, c.out, c.rest)
 		}

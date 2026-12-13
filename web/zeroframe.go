@@ -40,6 +40,9 @@ type frameHost struct {
 	parent *Zero
 	el     *dom.Node
 	depth  int
+	// the parent's document's origin and encoding, which a document of
+	// the same origin that doesn't say its own is taken to be in
+	origin, charset string
 }
 
 // syncFrames makes frames for the shown document's iframes, loads what
@@ -194,6 +197,9 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	}
 	f.child = NewZero(o)
 	f.child.host = &frameHost{parent: z, el: n, depth: depth}
+	if d := z.cur; d != nil {
+		f.child.host.origin, f.child.host.charset = origin(d.url), d.dom.Charset
+	}
 	f.child.Notify(func() {
 		z.mu.Lock()
 		w := z.wake

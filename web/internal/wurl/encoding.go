@@ -3,9 +3,9 @@ package wurl
 import (
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/wenc"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"
 )
@@ -44,50 +44,14 @@ func KnownEncoding(label string) bool {
 	return err == nil
 }
 
-// encoderSpecial are the standard's encoders' choices that x/text's don't make
-// (for each encoding: a code point and its bytes).
-var encoderSpecial = map[string]map[rune]string{
-	"shift_jis": {0x80: "\x80", 0xa5: "\x5c", 0x203e: "\x7e", 0x2212: "\x81\x7c"},
-	"euc-jp":    {0xa5: "\x5c", 0x203e: "\x7e", 0x2212: "\xa1\xdd"},
-	"gbk":       {0xe5e5: "", 0x20ac: "\x80"},
-	"gb18030":   {0xe5e5: ""},
-}
-
-var sjisOnce sync.Once
-
-// sjisIBM adds to Shift_JIS's special cases the characters it has twice,
-// as NEC's selection of IBM's extensions (lead bytes 0xED and 0xEE) and
-// as IBM's (0xFA-0xFC): the standard encodes them as IBM's, x/text as
-// NEC's.
-func sjisIBM(enc encoding.Encoding) {
-	sp := encoderSpecial["shift_jis"]
-	for lead := 0xfa; lead <= 0xfc; lead++ {
-		for trail := 0x40; trail <= 0xfc; trail++ {
-			if trail == 0x7f {
-				continue
-			}
-			ibm := string([]byte{byte(lead), byte(trail)})
-			r, err := enc.NewDecoder().String(ibm)
-			if err != nil || r == "" || r == "\uFFFD" {
-				continue
-			}
-			c, _ := utf8.DecodeRuneInString(r)
-			if _, has := sp[c]; has {
-				continue
-			}
-			if b, err := enc.NewEncoder().String(r); err == nil && b != "" && (b[0] == 0xed || b[0] == 0xee) {
-				sp[c] = ibm
-			}
-		}
-	}
-}
-
 // each encodes s, giving f each run of code points e encodes (its
-// bytes, ok) and each it can't (the code point, not ok).
+// bytes, ok) and each it can't (the code point, not ok). The multi-byte
+// encodings are the standard's own encoders (wenc's); x/text's
+// single-byte ones are as the standard's.
 func (e *Encoding) each(s string, f func(b []byte, r rune, ok bool)) {
-	sp := encoderSpecial[e.Name]
-	if e.Name == "shift_jis" {
-		sjisOnce.Do(func() { sjisIBM(e.enc) })
+	if wenc.Multi(e.Name) {
+		wenc.Encode(e.Name, s, f)
+		return
 	}
 	enc := e.enc.NewEncoder()
 	run := 0 // where the run of code points not yet encoded starts
@@ -102,18 +66,11 @@ func (e *Encoding) each(s string, f func(b []byte, r rune, ok bool)) {
 		if r < 0x80 {
 			continue
 		}
-		w := utf8.RuneLen(r)
-		if r == utf8.RuneError && !strings.HasPrefix(s[i:], "�") {
-			w = 1 // (an invalid byte: U+FFFD's)
-		}
-		b, has := sp[r]
-		if has || func() bool { _, err := enc.String(string(r)); enc.Reset(); return err != nil }() {
+		if _, err := enc.String(string(r)); err != nil {
+			enc.Reset()
 			flush(i)
-			if has && b != "" {
-				f([]byte(b), 0, true)
-			} else {
-				f(nil, r, false)
-			}
+			f(nil, r, false)
+			_, w := utf8.DecodeRuneInString(s[i:])
 			run = i + w
 		}
 	}
