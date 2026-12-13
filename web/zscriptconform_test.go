@@ -272,3 +272,23 @@ new MutationObserver(function (rs) { rs.forEach(function (r) { r.addedNodes.forE
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A document made by createHTMLDocument and written to a chunk at a
+// time, its nodes moved into the page after each write (as streaming
+// renderers do): each chunk comes once, going on in the elements still
+// open where they now are; its scripts don't run.
+func TestScriptStreamedWriteIntoPage(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><div id=root></div><script>
+var ran = 0;
+var d = document.implementation.createHTMLDocument(), root = document.getElementById("root");
+["<p class=a><mark>Building a", " browser</mark>", "<span>. While prod", "uction</span></p>",
+ "<p class=b>two</p><script>ran++</" + "script><di", "v id=c>three</div>"].forEach(function (chunk) {
+  d.write(chunk);
+  while (d.body && d.body.firstChild) root.appendChild(d.body.firstChild);
+});
+</script>`), "https://e.com/")
+	got := eval(t, z, `[root.querySelectorAll("p").length, root.querySelector("p.a").textContent, root.querySelector("p.a").firstChild.localName, document.getElementById("c").textContent, ran].join("|")`)
+	if want := "2|Building a browser. While production|mark|three|0"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

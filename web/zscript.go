@@ -67,9 +67,9 @@ type scriptEnv struct {
 	framesSig          string
 	z                  *Zero
 	d                  *zeroDoc
-	winProxyFn         js.Value                           // the prelude's proxy for a window, by handle
-	guests             []*scriptEnv                       // other windows' runtimes listening at its nodes
-	writeBufs          map[*dom.Document]*strings.Builder // document.write's, for the documents open (other windows')
+	winProxyFn         js.Value                      // the prelude's proxy for a window, by handle
+	guests             []*scriptEnv                  // other windows' runtimes listening at its nodes
+	writeBufs          map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')
 	vm                 *js.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous

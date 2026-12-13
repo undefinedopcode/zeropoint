@@ -291,18 +291,16 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 		// alone (writes while it's parsed go in after the script).
 		return
 	}
-	for k := d.Root.FirstChild; k != nil; k = d.Root.FirstChild {
-		d.Root.RemoveChild(k)
-	}
 	if o.writeBufs == nil {
-		o.writeBufs = map[*dom.Document]*strings.Builder{}
+		o.writeBufs = map[*dom.Document]*dom.Writer{}
 	}
-	o.writeBufs[d] = &strings.Builder{}
+	o.writeBufs[d] = d.NewWriter() // (emptied)
 }
 
 // docWrite is document.write: while the page's own scripts run, in after
 // the running script; into a document opened for writing (or another
-// window's, which writing opens), what it says, parsed again as it grows.
+// window's, which writing opens), what it says, added to what's there as
+// a parser streams (dom.Writer).
 // The page's own document after it loaded is left alone (browsers would
 // blank it).
 func (e *scriptEnv) docWrite(d *dom.Document, s string) {
@@ -324,23 +322,29 @@ func (e *scriptEnv) docWrite(d *dom.Document, s string) {
 			return
 		}
 	}
-	buf := o.writeBufs[d]
-	buf.WriteString(s)
-	nd, err := dom.ParseString(buf.String())
-	if err != nil {
-		return
+	made := o.writeBufs[d].Write(s)
+	if d != o.d.dom {
+		// a document no window shows: its scripts don't run, not even
+		// once moved into one that does (they were "already started")
+		e.parsedInert(o, made)
 	}
-	for k := d.Root.FirstChild; k != nil; k = d.Root.FirstChild {
-		d.Root.RemoveChild(k)
-	}
-	for k := nd.Root.FirstChild; k != nil; k = nd.Root.FirstChild {
-		nd.Root.RemoveChild(k)
-		d.Root.AppendChild(k)
-	}
-	d.Quirks = nd.Quirks
 	if d == o.d.dom {
 		o.sheetsDirty, o.domDirty = true, true // its head is new
 		o.z.restyled()
+	}
+}
+
+// parsedInert marks the scripts in nodes a document without a window
+// was given as run, for e and o (the windows that may take them).
+func (e *scriptEnv) parsedInert(o *scriptEnv, made []*dom.Node) {
+	for _, n := range made {
+		n.Walk(func(x *dom.Node) bool {
+			if x.Type == dom.ElementNode && x.Tag == "script" && x.Namespace == "" {
+				e.ran[x] = true
+				o.ran[x] = true
+			}
+			return true
+		})
 	}
 }
 
@@ -354,7 +358,11 @@ func (e *scriptEnv) docClose(d *dom.Document) {
 	if o.writeBufs[d] == nil {
 		return
 	}
+	made := o.writeBufs[d].Close()
 	delete(o.writeBufs, d)
+	if o.d.dom != d {
+		e.parsedInert(o, made)
+	}
 	if o.d.dom == d {
 		o.inserted(d.Root)
 		o.z.restyled()
