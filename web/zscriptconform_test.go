@@ -128,9 +128,96 @@ function inFrame(o) { return o instanceof w.Object && !(o instanceof Object) }
 return [inFrame(Document.prototype.querySelectorAll.call(d, "x")),
   inFrame(Document.prototype.createEvent.call(d, "Event")),
   inFrame(Document.prototype.createAttribute.call(d, "x")),
-  inFrame(d.querySelectorAll("x"))].join();
+  inFrame(d.querySelectorAll("x")),
+  inFrame(Document.prototype.createRange.call(d)),
+  Document.prototype.createRange.call(d).startContainer === d,
+  inFrame(Range.prototype.cloneRange.call(d.createRange())),
+  inFrame(Document.prototype.createTreeWalker.call(d, d.body)),
+  inFrame(Document.prototype.createNodeIterator.call(d, d.body)),
+  inFrame(Document.prototype.createAttributeNS.call(d, null, "x")),
+  d.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "body").length,
+  NamedNodeMap.prototype.item.call(d.body.attributes, 0) === d.body.attributes.item(0),
+  inFrame(CanvasRenderingContext2D.prototype.createImageData.call(d.createElement("canvas").getContext("2d"), 1, 1))].join();
 })()`)
-	if want := "true,true,true,true"; got != want {
+	if want := "true,true,true,true,true,true,true,true,true,true,1,true,true"; got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// Collections are live and kept: childNodes, children, getElementsBy*,
+// document.forms and form.elements follow the tree, and are one object
+// each; an HTMLCollection's ids and names are its named properties.
+func TestScriptLiveCollections(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><p class=a id=p1>x</p>
+<script>window.early = document.getElementsByTagName("p");</script>
+<p class=a>y</p><form id=f><input name=q><input name=r></form>`), "https://e.com/")
+	got := eval(t, z, `(function () {
+var b = document.body, out = [];
+out.push(early.length);
+var cn = b.childNodes, ch = b.children, ps = document.getElementsByTagName("p"), cs = document.getElementsByClassName("a");
+out.push(cn === b.childNodes, ch === b.children, ps === document.getElementsByTagName("p"), cs === document.getElementsByClassName("a"));
+var n = cn.length, k = ch.length;
+b.append(document.createElement("p"));
+out.push(cn.length - n, ch.length - k, ps.length, cs.length);
+ps[2].className = "a";
+out.push(cs.length);
+var i = 0;
+while (cs.length && i++ < 10) cs[0].remove();
+out.push(i, ps.length);
+var f = document.forms.f;
+out.push(document.forms === document.forms, f === document.forms[0], f.elements.q.name);
+f.append(Object.assign(document.createElement("input"), {name: "s"}));
+out.push(f.elements.length, f.elements.s.name, "s" in f.elements, Object.getOwnPropertyNames(f.elements).join(" "));
+out.push(f.elements.length === f.elements.length, typeof f.elements.item, document.getElementsByName("q").length);
+var at = f.attributes;
+f.setAttribute("data-x", "1");
+out.push(at === f.attributes, at.length, at["data-x"].value, at[1].name, Object.getOwnPropertyNames(at).join(" "));
+return out.join();
+})()`)
+	want := "2,true,true,true,true,1,1,3,2,3,3,0,true,true,q,3,s,true,0 1 2 q r s,true,function,1,true,2,1,data-x,0 1 id data-x"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A parser-blocking script sees the document as parsed so far: it's the
+// last script, nothing after it is there (document.body is null in the
+// head), and what it appends goes before what the parser makes next.
+func TestScriptSeesDocumentSoFar(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><head><script>
+window.log = [document.body === null, document.getElementsByTagName("script").length];
+</script></head><body><p id=a>a</p><script>
+var s = document.getElementsByTagName("script");
+log.push(s[s.length - 1] === document.currentScript, !!document.getElementById("a"), document.getElementById("b") === null,
+  document.body.lastChild === document.currentScript);
+document.body.appendChild(document.createElement("hr"));
+document.write("<i>w</i>"); document.write("<u>v</u>");
+</script><p id=b>b</p><script>log.push(document.querySelectorAll("p").length)</script><p>c</p>`), "https://e.com/")
+	got := eval(t, z, `log.join() + ";" + Array.from(document.body.children, function (x) { return x.localName }).join(" ")`)
+	if want := "true,1,true,true,true,true,2;p script hr i u p script p"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A select's options: added and taken away through the collection, which
+// follows them.
+func TestScriptSelectOptions(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><select id=s><option>a<option>b</select>`), "https://e.com/")
+	got := eval(t, z, `(function () {
+var s = document.getElementById("s"), o = s.options, out = [];
+o.add(new Option("c", "c"));
+s.add(new Option("z", "z"), 0);
+out.push(o.length, o[0].value, o[3].value);
+o.remove(0);
+s.remove(0);
+out.push(o.length, Array.from(o, function (x) { return x.value }).join(""));
+o.length = 1;
+out.push(o.length, s.length, o === s.options);
+o.length = 0;
+out.push(s.options.length, document.getElementById("s") === s);
+return out.join();
+})()`)
+	if want := "4,z,c,2,bc,1,1,true,0,true"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

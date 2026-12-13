@@ -223,6 +223,15 @@ func (e *scriptEnv) frameDocument(x *Zero) js.Value {
 // window's document.
 func (e *scriptEnv) setupSameOrigin(host *js.Object) {
 	vm, z := e.vm, e.z
+	// relevantGlobal(o): the global of o's realm when it's another
+	// window's (undefined for this one's): the prelude's methods make
+	// their objects in the relevant realm of this.
+	host.SetOperation("relevantGlobal", 0, func(c js.Call) js.Value {
+		if x := e.thisEnv(js.Call{This: c.Arg(0)}); x != e {
+			return x.vm.Global().Value()
+		}
+		return js.Undefined
+	})
 	host.SetOperation("winProxyHook", 0, func(c js.Call) js.Value {
 		e.winProxyFn = c.Arg(0)
 		return js.Undefined

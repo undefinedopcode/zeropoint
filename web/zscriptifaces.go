@@ -7,8 +7,6 @@ package web
 // prototypes of the style declarations, dataset and media query lists.
 
 import (
-	"strconv"
-
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
@@ -120,16 +118,26 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		return ns[0]
 	}
+	// rel: a method called on another window's map runs that window's
+	// (its Attrs are its own objects).
+	rel := func(name string, f func(c js.Call) js.Value) func(c js.Call) js.Value {
+		return func(c js.Call) js.Value {
+			if v, ok := e.relevant(c, nm, name); ok {
+				return v
+			}
+			return f(c)
+		}
+	}
 	nm.DefineAccessor("length", vm.ToValue(func(c js.Call) js.Value {
 		return vm.ToValue(len(mapOf(c).Attrs))
 	}).Object(), nil, js.Enumerable|js.Configurable)
-	nm.SetOperation("item", 0, func(c js.Call) js.Value {
+	nm.SetOperation("item", 0, rel("item", func(c js.Call) js.Value {
 		n := mapOf(c)
 		if i := c.Arg(0).ToInteger(); i >= 0 && i < int64(len(n.Attrs)) {
 			return e.attrObj(n, n.Attrs[i].Name).Value()
 		}
 		return js.Null
-	})
+	}))
 	named := func(c js.Call) js.Value {
 		n := mapOf(c)
 		name := n.AttrName(c.Arg(len(c.Args) - 1).String())
@@ -138,8 +146,8 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		return js.Null
 	}
-	nm.Set("getNamedItem", vm.ToValue(named))
-	nm.Set("getNamedItemNS", vm.ToValue(named))
+	nm.Set("getNamedItem", vm.ToValue(rel("getNamedItem", named)))
+	nm.Set("getNamedItemNS", vm.ToValue(rel("getNamedItemNS", named)))
 	remove := func(c js.Call) js.Value {
 		n := mapOf(c)
 		name := n.AttrName(c.Arg(len(c.Args) - 1).String())
@@ -150,8 +158,8 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		n.RemoveAttr(name)
 		return a.Value()
 	}
-	nm.Set("removeNamedItem", vm.ToValue(remove))
-	nm.Set("removeNamedItemNS", vm.ToValue(remove))
+	nm.Set("removeNamedItem", vm.ToValue(rel("removeNamedItem", remove)))
+	nm.Set("removeNamedItemNS", vm.ToValue(rel("removeNamedItemNS", remove)))
 	var setNode func(n *dom.Node, arg js.Value) js.Value
 	set := func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0)) }
 	setNode = func(n *dom.Node, arg js.Value) js.Value {
@@ -183,21 +191,40 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		return old
 	}
-	nm.Set("setNamedItem", vm.ToValue(set))
-	nm.Set("setNamedItemNS", vm.ToValue(set))
+	nm.Set("setNamedItem", vm.ToValue(rel("setNamedItem", set)))
+	nm.Set("setNamedItemNS", vm.ToValue(rel("setNamedItemNS", set)))
 	nm.DefineKey(vm.WellKnownSymbol("iterator").Key(), vm.Global().Get("Array").Object().Get("prototype").Object().Get("values"), js.Writable|js.Enumerable)
 
+	// attributes: one live map per element, its Attrs by index and name.
 	e.acc(el, "attributes", func(n *dom.Node) any {
-		o := vm.NewObjectWithProto(nm)
-		o.SetSlot(listSym, listRef{[]*dom.Node{n}})
-		for i, a := range n.Attrs {
-			o.Define(strconv.Itoa(i), e.attrObj(n, a.Name).Value(), js.Enumerable|js.Configurable)
+		w := e.wrap(n).Object()
+		m, _ := w.Slot(liveSym).(map[string]*js.Object)
+		if o := m["attributes"]; o != nil {
+			return o
 		}
-		for _, a := range n.Attrs {
-			if o.Get(a.Name).IsUndefined() {
-				o.Define(a.Name, e.attrObj(n, a.Name).Value(), js.Enumerable)
+		o := vm.NewLiveCollection(nm, nil, func() int { return len(n.Attrs) }, func(i int) js.Value {
+			if i < len(n.Attrs) {
+				return e.attrObj(n, n.Attrs[i].Name).Value()
 			}
+			return js.Undefined
+		}, func(name string) (js.Value, bool) {
+			if _, ok := attrValue(n, name); ok {
+				return e.attrObj(n, name).Value(), true
+			}
+			return js.Undefined, false
+		}, func() []string {
+			out := make([]string, 0, len(n.Attrs))
+			for _, a := range n.Attrs {
+				out = append(out, a.Name)
+			}
+			return out
+		})
+		o.SetSlot(listSym, listRef{nodes: []*dom.Node{n}})
+		if m == nil {
+			m = map[string]*js.Object{}
+			w.SetSlot(liveSym, m)
 		}
+		m["attributes"] = o
 		return o
 	}, nil)
 	e.method(el, "setAttributeNode", func(n *dom.Node, c js.Call) any { return setNode(n, c.Arg(0)) })

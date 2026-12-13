@@ -48,6 +48,9 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	m := func(name string, args int, draw bool, f func(ce *canvasEl, c js.Call) js.Value) {
 		def(proto, name, func(c js.Call) js.Value {
 			ce := this(c)
+			if v, ok := e.relevant(c, proto, name); ok {
+				return v
+			}
 			need(c, name, args)
 			r := f(ce, c)
 			if draw {

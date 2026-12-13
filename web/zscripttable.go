@@ -91,7 +91,7 @@ func (e *scriptEnv) setupTables() {
 	html := e.protos["HTMLElement"]
 	e.acc(html, "rows", func(n *dom.Node) any {
 		if n.Is(atom.Table) || isSection(n) {
-			return htmlColl(tableRows(n))
+			return e.live(n, "HTMLCollection", "rows", true, tableRows)
 		}
 		v, _ := attrValue(n, "rows") // a textarea's
 		i, err := strconv.Atoi(strings.TrimSpace(v))
@@ -108,7 +108,7 @@ func (e *scriptEnv) setupTables() {
 		if !n.Is(atom.Table) {
 			return nil
 		}
-		return htmlColl(childrenIs(n, atom.Tbody))
+		return e.live(n, "HTMLCollection", "tBodies", true, func(n *dom.Node) []*dom.Node { return childrenIs(n, atom.Tbody) })
 	}, nil)
 	for name, a := range map[string]atom.Atom{"tHead": atom.Thead, "tFoot": atom.Tfoot, "caption": atom.Caption} {
 		e.acc(html, name, func(n *dom.Node) any {
@@ -125,7 +125,7 @@ func (e *scriptEnv) setupTables() {
 		if !n.Is(atom.Tr) {
 			return nil
 		}
-		return htmlColl(rowCells(n))
+		return e.live(n, "HTMLCollection", "cells", true, rowCells)
 	}, nil)
 	e.acc(html, "rowIndex", func(n *dom.Node) any {
 		p := n.Parent

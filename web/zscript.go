@@ -825,11 +825,22 @@ func (e *scriptEnv) startScripts() {
 				if name == "" {
 					name = e.d.url.String() + " (inline)"
 				}
+				// A parser-blocking script runs where the parser is: what
+				// follows it isn't made yet. (Deferred ones run after.)
+				restore := func(func(*dom.Node)) {}
+				if !s.later {
+					restore = s.n.HoldAfter()
+				}
 				e.run(name, s.src)
 				e.running = nil
 				if s.url != "" {
 					e.fireOn(s.n, "load", false)
 				}
+				restore(func(n *dom.Node) {
+					if e.ce != nil && len(e.ce.defs) > 0 {
+						e.upgradeAll(n, false) // (as the parser makes them)
+					}
+				})
 			}
 			e.parsing = false
 			e.ready = "interactive"

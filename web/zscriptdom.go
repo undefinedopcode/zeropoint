@@ -179,20 +179,31 @@ func (e *scriptEnv) method(o *js.Object, name string, f func(n *dom.Node, c js.C
 		if n == nil {
 			panic(e.vm.TypeError("Illegal invocation"))
 		}
-		if x := e.thisEnv(c); x != e {
-			// Another window's node: what the method makes is its realm's
-			// (the relevant realm of this), so its own method runs.
-			if fn := x.sameMethod(e, o, name); fn != nil {
-				v, err := fn.Call(c.This, c.Args...)
-				if err != nil {
-					panic(err)
-				}
-				return v
-			}
+		if v, ok := e.relevant(c, o, name); ok {
+			return v
 		}
 		e.mutOp++
 		return e.value(f(n, c))
 	}))
+}
+
+// relevant runs this's realm's own version of the method name of e's
+// prototype o, when this is another window's object (true): what a
+// method makes is the relevant realm of this's.
+func (e *scriptEnv) relevant(c js.Call, o *js.Object, name string) (js.Value, bool) {
+	x := e.thisEnv(c)
+	if x == e {
+		return js.Undefined, false
+	}
+	fn := x.sameMethod(e, o, name)
+	if fn == nil {
+		return js.Undefined, false
+	}
+	v, err := fn.Call(c.This, c.Args...)
+	if err != nil {
+		panic(err)
+	}
+	return v, true
 }
 
 // sameMethod is x's own version of the method e has on its prototype o
@@ -683,7 +694,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		}
 		return nil
 	}, nil)
-	e.acc(node, "childNodes", func(n *dom.Node) any { return children(n) }, nil)
+	e.acc(node, "childNodes", func(n *dom.Node) any { return e.live(n, "NodeList", "childNodes", true, children) }, nil)
 	e.acc(node, "firstChild", func(n *dom.Node) any { return n.FirstChild }, nil)
 	e.acc(node, "lastChild", func(n *dom.Node) any { return n.LastChild }, nil)
 	e.acc(node, "nextSibling", func(n *dom.Node) any { return n.Next }, nil)
@@ -899,7 +910,7 @@ func (e *scriptEnv) childMethods(p *js.Object) {
 // setupParent is ParentNode's members (elements, documents, fragments):
 // children and queries.
 func (e *scriptEnv) setupParent(p *js.Object) {
-	e.acc(p, "children", func(n *dom.Node) any { return htmlColl(elements(n)) }, nil)
+	e.acc(p, "children", func(n *dom.Node) any { return e.live(n, "HTMLCollection", "children", true, elements) }, nil)
 	e.acc(p, "childElementCount", func(n *dom.Node) any { return len(elements(n)) }, nil)
 	e.acc(p, "firstElementChild", func(n *dom.Node) any {
 		if es := elements(n); len(es) > 0 {
@@ -953,31 +964,42 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 	})
 	e.method(p, "getElementsByTagName", func(n *dom.Node, c js.Call) any {
 		t := strings.ToLower(c.Arg(0).String())
-		k := queryKey{n, 't', t}
-		if ns, ok := e.queried(k); ok {
-			return htmlColl(ns)
+		return e.live(n, "HTMLCollection", "t:"+t, true, func(n *dom.Node) []*dom.Node {
+			return descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) })
+		})
+	})
+	// getElementsByTagNameNS(ns, local): "*" for either is any.
+	e.method(p, "getElementsByTagNameNS", func(n *dom.Node, c js.Call) any {
+		var ns string
+		anyNS := false
+		if a := c.Arg(0); !a.IsNull() && !a.IsUndefined() {
+			ns = a.String()
+			anyNS = ns == "*"
 		}
-		ns := descendants(n, func(x *dom.Node) bool { return t == "*" || x.Tag == t || strings.EqualFold(x.Tag, t) })
-		e.keep(k, nil, ns)
-		return htmlColl(ns)
+		local := c.Arg(1).String()
+		key := "n:" + local + "\x00" + ns
+		if c.Arg(0).IsNull() || c.Arg(0).IsUndefined() {
+			key += "\x00null"
+		}
+		return e.live(n, "HTMLCollection", key, true, func(n *dom.Node) []*dom.Node {
+			return descendants(n, func(x *dom.Node) bool {
+				return (anyNS || namespaceURI(x) == ns) && (local == "*" || x.Tag == local)
+			})
+		})
 	})
 	e.method(p, "getElementsByClassName", func(n *dom.Node, c js.Call) any {
 		arg := c.Arg(0).String()
-		k := queryKey{n, 'c', arg}
-		if ns, ok := e.queried(k); ok {
-			return htmlColl(ns)
-		}
 		want := strings.Fields(arg)
-		ns := descendants(n, func(x *dom.Node) bool {
-			for _, w := range want {
-				if !x.HasClass(w) {
-					return false
+		return e.live(n, "HTMLCollection", "c:"+arg, false, func(n *dom.Node) []*dom.Node {
+			return descendants(n, func(x *dom.Node) bool {
+				for _, w := range want {
+					if !x.HasClass(w) {
+						return false
+					}
 				}
-			}
-			return len(want) > 0
+				return len(want) > 0
+			})
 		})
-		e.keep(k, nil, ns)
-		return htmlColl(ns)
 	})
 	e.method(p, "append", func(n *dom.Node, c js.Call) any {
 		e.insert(n, e.nodesArg(c), nil)
@@ -1024,12 +1046,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	})
 	e.acc(el, "tagName", func(n *dom.Node) any { return nodeName(n) }, nil)
 	e.acc(el, "localName", func(n *dom.Node) any { return n.Tag }, nil)
-	e.acc(el, "namespaceURI", func(n *dom.Node) any {
-		if n.Namespace == "svg" {
-			return "http://www.w3.org/2000/svg"
-		}
-		return "http://www.w3.org/1999/xhtml"
-	}, nil)
+	e.acc(el, "namespaceURI", func(n *dom.Node) any { return namespaceURI(n) }, nil)
 	// Attributes.
 	e.method(el, "getAttribute", func(n *dom.Node, c js.Call) any {
 		if v, ok := attrValue(n, n.AttrName(c.Arg(0).String())); ok {
@@ -2042,6 +2059,17 @@ func validElementName(s string) bool {
 		}
 	}
 	return true
+}
+
+// namespaceURI is element n's namespace.
+func namespaceURI(n *dom.Node) string {
+	switch n.Namespace {
+	case "svg":
+		return "http://www.w3.org/2000/svg"
+	case "math":
+		return "http://www.w3.org/1998/Math/MathML"
+	}
+	return "http://www.w3.org/1999/xhtml"
 }
 
 // validAttrName is the DOM's "valid attribute local name": not empty, and

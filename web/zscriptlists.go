@@ -5,11 +5,14 @@ package web
 // NodeList and HTMLCollection (and the form and select collections that
 // extend it), as browsers make them: objects of those interfaces, their
 // items as indexed properties (and, for a collection, its elements' ids
-// and names), whose methods are the interfaces'. They're snapshots: a
-// list doesn't follow the tree after it's made.
+// and names), whose methods are the interfaces'. A live one (childNodes,
+// children, getElementsByTagName, document.forms) follows the tree: its
+// nodes are worked out again when it's read after its document changed.
+// Others (querySelectorAll's) are snapshots.
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -28,7 +31,137 @@ type listOf struct {
 // listSym holds a list's nodes.
 var listSym = js.NewSlotKey("list")
 
-type listRef struct{ nodes []*dom.Node }
+type listRef struct {
+	nodes []*dom.Node
+	live  *liveList // (then nodes is unused)
+}
+
+// liveList is a live list's nodes: find(root), again whenever root's
+// document has changed since in a way that may change them.
+type liveList struct {
+	root  *dom.Node
+	find  func(root *dom.Node) []*dom.Node
+	tree  bool // only the tree decides (not attributes or states)
+	doc   *dom.Document
+	at    uint64
+	ns    []*dom.Node
+	valid bool
+}
+
+// stamp counts the changes to d that may change l's nodes: for a list
+// only the tree decides, its Shape (nodes in and out, not classes and
+// the like, so setting every element's class in a loop over
+// getElementsByTagName("*") doesn't walk the document each time).
+func (l *liveList) stamp(d *dom.Document) uint64 {
+	if l.tree {
+		return d.Shape
+	}
+	return d.Version
+}
+
+func (l *liveList) nodes() []*dom.Node {
+	d := l.root.Doc()
+	if !l.valid || d == nil || d != l.doc || l.stamp(d) != l.at {
+		l.ns = l.find(l.root)
+		l.doc, l.valid = d, d != nil
+		if d != nil {
+			l.at = l.stamp(d)
+		}
+	}
+	return l.ns
+}
+
+// liveSym holds a node's live lists, by kind and key: one object each,
+// as [SameObject] attributes and browsers' caches give.
+var liveSym = js.NewSlotKey("live")
+
+// live is root's live list of kind (NodeList, HTMLCollection, or one
+// that extends it) whose nodes find gives; key names it among root's.
+// tree says only the tree decides its nodes (not attributes).
+func (e *scriptEnv) live(root *dom.Node, kind, key string, tree bool, find func(*dom.Node) []*dom.Node) js.Value {
+	w := e.wrap(root).Object()
+	var m map[string]*js.Object
+	if w != nil {
+		m, _ = w.Slot(liveSym).(map[string]*js.Object)
+		if o := m[kind+"\x00"+key]; o != nil {
+			return o.Value()
+		}
+	}
+	l := &liveList{root: root, find: find, tree: tree}
+	item := func(i int) js.Value {
+		if ns := l.nodes(); i < len(ns) {
+			return e.wrap(ns[i])
+		}
+		return js.Undefined
+	}
+	length := func() int { return len(l.nodes()) }
+	var o *js.Object
+	if kind == "NodeList" {
+		o = e.vm.NewLiveIndexed(e.protos[kind], listRef{live: l}, length, item)
+	} else {
+		named := func(name string) (js.Value, bool) {
+			ns := l.nodes()
+			if kind == "HTMLFormControlsCollection" {
+				var same []*dom.Node
+				for _, m := range ns {
+					if name != "" && (m.ID() == name || m.Attr("name") == name) {
+						same = append(same, m)
+					}
+				}
+				if len(same) > 1 {
+					return e.listObj("RadioNodeList", same).Value(), true
+				}
+			}
+			if n := namedIn(ns, name); n != nil {
+				return e.wrap(n), true
+			}
+			return js.Undefined, false
+		}
+		names := func() []string {
+			var out []string
+			seen := map[string]bool{}
+			for _, n := range l.nodes() {
+				for _, k := range []string{n.ID(), nameOf(n)} {
+					if k != "" && !seen[k] {
+						seen[k] = true
+						out = append(out, k)
+					}
+				}
+			}
+			return out
+		}
+		o = e.vm.NewLiveCollection(e.protos[kind], listRef{live: l}, length, item, named, names)
+	}
+	if w != nil {
+		if m == nil {
+			m = map[string]*js.Object{}
+			w.SetSlot(liveSym, m)
+		}
+		if len(m) >= maxLive {
+			// Browsers keep a method's lists weakly; past this many a
+			// node's are let go (its attributes' kept: [SameObject]).
+			for k := range m {
+				if i := strings.IndexByte(k, 0); i >= 0 && strings.Contains(k[i+1:], ":") {
+					delete(m, k)
+				}
+			}
+		}
+		m[kind+"\x00"+key] = o
+	}
+	return o.Value()
+}
+
+// maxLive is how many live lists a node keeps.
+const maxLive = 64
+
+// nameOf is an HTML element's name attribute (what names it in a
+// collection; "" for others).
+func nameOf(n *dom.Node) string {
+	if n.Namespace != "" {
+		return ""
+	}
+	return n.Attr("name")
+}
 
 func listNodes(v js.Value) ([]*dom.Node, bool) {
 	o := v.Object()
@@ -37,6 +170,9 @@ func listNodes(v js.Value) ([]*dom.Node, bool) {
 		return nil, false
 	}
 	if r, ok := o.Embedded().(listRef); ok {
+		if r.live != nil {
+			return r.live.nodes(), true
+		}
 		return r.nodes, true
 	}
 	sv := o.Slot(listSym)
@@ -93,7 +229,37 @@ func (e *scriptEnv) setupLists() {
 	})
 	hc.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Enumerable)
 	e.ctor("HTMLFormControlsCollection", hc)
-	e.ctor("HTMLOptionsCollection", hc)
+	oc := e.ctor("HTMLOptionsCollection", hc)
+	// Its select's: length (settable), add, remove, selectedIndex.
+	sel := func(c js.Call) *js.Object {
+		if o := c.This.Object(); o != nil {
+			if r, ok := o.Embedded().(listRef); ok && r.live != nil {
+				return e.wrap(r.live.root).Object()
+			}
+		}
+		panic(vm.TypeError("Illegal invocation"))
+	}
+	call := func(name string) func(c js.Call) js.Value {
+		return func(c js.Call) js.Value {
+			s := sel(c)
+			f, _ := assertFunction(s.Get(name))
+			if f == nil {
+				return js.Undefined
+			}
+			v, err := f(s.Value(), c.Args...)
+			if err != nil {
+				panic(err)
+			}
+			return v
+		}
+	}
+	for _, k := range []string{"length", "selectedIndex"} {
+		k := k
+		oc.DefineAccessor(k, vm.ToValue(func(c js.Call) js.Value { return sel(c).Get(k) }).Object(),
+			vm.ToValue(func(c js.Call) js.Value { sel(c).Set(k, c.Arg(0)); return js.Undefined }).Object(), js.Enumerable|js.Configurable)
+	}
+	oc.SetOperation("add", 1, call("add"))
+	oc.SetOperation("remove", 1, call("remove"))
 }
 
 // namedIn is the first of ns whose id, or name, is name.
@@ -102,12 +268,7 @@ func namedIn(ns []*dom.Node, name string) *dom.Node {
 		return nil
 	}
 	for _, n := range ns {
-		if n.ID() == name {
-			return n
-		}
-	}
-	for _, n := range ns {
-		if n.Namespace == "" && n.Attr("name") == name {
+		if n.ID() == name || nameOf(n) == name {
 			return n
 		}
 	}
@@ -124,7 +285,7 @@ func (e *scriptEnv) listObj(kind string, ns []*dom.Node) *js.Object {
 	// Its items are wrapped when they're first read (a selector's
 	// thousand matches, of which a page reads the length).
 	o := vm.NewIndexed(e.protos[kind], len(ns), func(i int) js.Value { return e.wrap(ns[i]) })
-	o.Embed(listRef{ns})
+	o.Embed(listRef{nodes: ns})
 	if kind != "NodeList" && kind != "RadioNodeList" {
 		for _, n := range ns {
 			for _, k := range []string{n.ID(), n.Attr("name")} {

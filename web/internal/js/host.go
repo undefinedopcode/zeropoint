@@ -191,6 +191,10 @@ type indexed struct {
 	item  func(i int) Value
 	// live collections: their length and items asked for each time
 	length func() int
+	// and named properties (an HTMLCollection's ids and names), if
+	// it has them
+	named func(name string) (Value, bool)
+	names func() []string
 }
 
 // len is how many items x has.
@@ -230,6 +234,19 @@ func (r *Runtime) NewLiveIndexed(proto *Object, v any, length func() int, item f
 	return (*Object)(o)
 }
 
+// NewLiveCollection is NewLiveIndexed with named properties as well:
+// named(name) is the one of that name, names() all of them in order.
+// As WebIDL's legacy platform objects' are, they're read-only and not
+// enumerable, and hidden by the prototype chain's properties of the
+// same name and by the object's own.
+func (r *Runtime) NewLiveCollection(proto *Object, v any, length func() int, item func(i int) Value,
+	named func(name string) (Value, bool), names func() []string) *Object {
+	o := r.NewLiveIndexed(proto, v, length, item)
+	x := o.raw().Host().(*indexed)
+	x.named, x.names = named, names
+	return o
+}
+
 // NewIndexed is an object of prototype proto with n read-only,
 // enumerable, configurable indexed properties (a NodeList), item(i)
 // called once, when the i'th is first needed.
@@ -259,24 +276,53 @@ func (r *Runtime) indexedClass() *object.Class {
 		}
 		return x, int(i), true
 	}
+	// named is k's named property, when it's visible (WebIDL's "named
+	// property visibility": not an index, not an own property, not on
+	// the prototype chain).
+	named := func(o *object.Object, x *indexed, k atom.Atom) (value.Value, bool) {
+		if x.named == nil || tab.IsSymbol(k) {
+			return value.Undefined, false
+		}
+		if _, ok := tab.ArrayIndex(k); ok {
+			return value.Undefined, false
+		}
+		if _, ok := o.OrdinaryGetOwnProperty(k); ok {
+			return value.Undefined, false
+		}
+		if p := o.Proto(); p != nil {
+			if _, ok := p.Get(k); ok {
+				return value.Undefined, false
+			}
+		}
+		v, ok := x.named(tab.Name(k).String())
+		return v.raw(), ok
+	}
 	return &object.Class{
 		Name: "Object",
 		GetOwnProperty: func(o *object.Object, k atom.Atom) (object.Property, bool) {
 			x, i, ok := idx(o, k)
 			if !ok {
+				if v, ok := named(o, x, k); ok {
+					return object.Property{Value: v, Flags: object.Configurable}, true
+				}
 				return o.OrdinaryGetOwnProperty(k)
 			}
 			return object.Property{Value: x.get(i), Flags: object.Enumerable | object.Configurable}, true
 		},
 		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) bool {
-			if _, _, ok := idx(o, k); ok {
+			// (no indexed setter: no index can be defined, in range or not)
+			if _, ok := tab.ArrayIndex(k); ok {
 				return false
+			} else if _, ok := named(o, o.Host().(*indexed), k); ok {
+				return false // (no named setter)
 			}
 			return o.OrdinaryDefineOwnProperty(k, p)
 		},
 		Delete: func(o *object.Object, k atom.Atom) bool {
-			if _, _, ok := idx(o, k); ok {
+			if x, _, ok := idx(o, k); ok {
 				return false
+			} else if _, ok := named(o, x, k); ok {
+				return false // (no named deleter)
 			}
 			return o.OrdinaryDelete(k)
 		},
@@ -286,6 +332,14 @@ func (r *Runtime) indexedClass() *object.Class {
 			ks := make([]atom.Atom, 0, n)
 			for i := range n {
 				ks = append(ks, tab.IndexAtom(uint32(i)))
+			}
+			if x.names != nil {
+				for _, s := range x.names() {
+					k := tab.InternString(s)
+					if _, ok := named(o, x, k); ok {
+						ks = append(ks, k)
+					}
+				}
 			}
 			return append(ks, o.OrdinaryOwnKeys()...)
 		},

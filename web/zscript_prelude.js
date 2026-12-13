@@ -5,6 +5,10 @@
   "use strict";
   var host = g.__host;
   delete g.__host;
+  // The global of o's realm when that's another window's (else
+  // undefined): a method called on another window's object runs that
+  // window's own, so what it makes is that realm's (the relevant realm).
+  function otherRealm(o) { return host.relevantGlobal ? host.relevantGlobal(o) : undefined; }
   // Brand checks that hold for another same-origin window's objects too
   // (instanceof is this window's interfaces only).
   var abByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
@@ -536,6 +540,23 @@
     if (g[p[1]]) Object.defineProperty(p[0], "prototype", { value: g[p[1]].prototype, writable: false });
     def(g, p[0].name, p[0]);
   });
+  // select.add(option, before) and select.remove(index) (remove() with
+  // no index is the element's).
+  if (g.HTMLSelectElement) {
+    def(g.HTMLSelectElement.prototype, "add", function add(el, before) {
+      if (before === null || before === undefined) { this.appendChild(el); return; }
+      if (typeof before === "number") before = this.options[before];
+      else if (!this.contains(before)) throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+      if (!before) { this.appendChild(el); return; }
+      before.parentNode.insertBefore(el, before);
+    });
+    var elRemove = g.Element.prototype.remove;
+    def(g.HTMLSelectElement.prototype, "remove", function remove(i) {
+      if (arguments.length === 0) return elRemove.call(this);
+      var o = this.options[i | 0];
+      if (o) o.remove();
+    });
+  }
   // decode: once it's loaded.
   if (g.HTMLImageElement) def(g.HTMLImageElement.prototype, "decode", function decode() {
     var img = this;
@@ -1220,10 +1241,14 @@
   def(g, "NodeIterator", NodeIterator);
   if (g.Document && g.Document.prototype) {
     def(g.Document.prototype, "createTreeWalker", function (root, what, filter) {
+      var G = otherRealm(this);
+      if (G) return G.Document.prototype.createTreeWalker.apply(this, arguments);
       if (!root || typeof root.nodeType !== "number") throw new TypeError("createTreeWalker: root is not a Node");
       return new TreeWalker(root, what === undefined ? 0xFFFFFFFF : what, filter);
     });
     def(g.Document.prototype, "createNodeIterator", function (root, what, filter) {
+      var G = otherRealm(this);
+      if (G) return G.Document.prototype.createNodeIterator.apply(this, arguments);
       if (!root || typeof root.nodeType !== "number") throw new TypeError("createNodeIterator: root is not a Node");
       return new NodeIterator(root, what === undefined ? 0xFFFFFFFF : what, filter);
     });
@@ -2857,6 +2882,8 @@
     else { this[$$slot].startContainer = this.endContainer; this[$$slot].startOffset = this.endOffset; }
   };
   rp.cloneRange = function () {
+    var G = otherRealm(this);
+    if (G) return G.Range.prototype.cloneRange.call(this);
     var r = new Range();
     r[$$slot].startContainer = this.startContainer; r[$$slot].startOffset = this.startOffset;
     r[$$slot].endContainer = this.endContainer; r[$$slot].endOffset = this.endOffset;
@@ -2990,7 +3017,14 @@
   Range.END_TO_END = rp.END_TO_END = 2; Range.END_TO_START = rp.END_TO_START = 3;
   slots(Range, ["startContainer", "startOffset", "endContainer", "endOffset"]);
   def(g, "Range", Range);
-  var createRange = function createRange() { return new Range(); };
+  // A range at the start of this document, in its realm.
+  var createRange = function createRange() {
+    var G = otherRealm(this);
+    if (G) return G.Document.prototype.createRange.call(this);
+    var r = new Range();
+    if (this && this.nodeType === 9) r[$$slot].startContainer = r[$$slot].endContainer = this;
+    return r;
+  };
   if (g.Document && g.Document.prototype) def(g.Document.prototype, "createRange", createRange);
   def(document, "createRange", createRange);
 

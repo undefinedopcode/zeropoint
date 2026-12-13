@@ -487,7 +487,7 @@ func (e *scriptEnv) setupForms() {
 		}
 		return t
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("type", v.String()) })
-	e.acc(html, "options", func(n *dom.Node) any { return listOf{"HTMLOptionsCollection", options(n)} }, nil)
+	e.acc(html, "options", func(n *dom.Node) any { return e.live(n, "HTMLOptionsCollection", "options", true, options) }, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
 		v := e.wrap(n).Object().Get("value").String()
 		return htmlColl(descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v }))
@@ -550,7 +550,7 @@ func (e *scriptEnv) setupForms() {
 		return nil
 	}, nil)
 	e.acc(html, "elements", func(n *dom.Node) any {
-		return listOf{"HTMLFormControlsCollection", formControls(n)}
+		return e.live(n, "HTMLFormControlsCollection", "elements", false, formControls)
 	}, nil)
 	e.acc(html, "length", func(n *dom.Node) any {
 		if n.Is(atom.Select) {
@@ -852,7 +852,10 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		e.z.setScriptCookie(e.d.url, v.String())
 	})
 	coll := func(name string, f func(*dom.Node) bool) {
-		e.acc(doc, name, func(n *dom.Node) any { return htmlColl(descendants(of(n).Root, f)) }, nil)
+		tree := name == "forms" || name == "images" || name == "scripts"
+		e.acc(doc, name, func(n *dom.Node) any {
+			return e.live(n, "HTMLCollection", name, tree, func(n *dom.Node) []*dom.Node { return descendants(of(n).Root, f) })
+		}, nil)
 	}
 	coll("forms", func(x *dom.Node) bool { return x.Is(atom.Form) })
 	coll("images", func(x *dom.Node) bool { return x.Is(atom.Img) })
@@ -945,7 +948,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}, nil)
 	e.method(doc, "getElementsByName", func(n *dom.Node, c js.Call) any {
 		nm := c.Arg(0).String()
-		return descendants(of(n).Root, func(x *dom.Node) bool { return x.Attr("name") == nm })
+		return e.live(n, "NodeList", "name:"+nm, false, func(n *dom.Node) []*dom.Node {
+			return descendants(of(n).Root, func(x *dom.Node) bool { return nameOf(x) == nm })
+		})
 	})
 	e.method(doc, "createElement", func(n *dom.Node, c js.Call) any {
 		is := ""
@@ -981,6 +986,19 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	})
 	e.method(doc, "createTextNode", func(n *dom.Node, c js.Call) any { return of(n).NewText(c.Arg(0).String()) })
 	e.method(doc, "createComment", func(n *dom.Node, c js.Call) any { return of(n).NewComment(c.Arg(0).String()) })
+	// createAttributeNS(ns, qualifiedName): an Attr of that name (its
+	// namespace isn't kept).
+	e.method(doc, "createAttributeNS", func(_ *dom.Node, c js.Call) any {
+		q := c.Arg(1).String()
+		local := q
+		if i := strings.IndexByte(q, ':'); i >= 0 {
+			local = q[i+1:]
+		}
+		if !validAttrName(local) || strings.Count(q, ":") > 1 || strings.HasPrefix(q, ":") {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createAttributeNS' on 'Document': The qualified name provided ('"+q+"') contains an invalid character."))
+		}
+		return e.loneAttrObj(q)
+	})
 	e.method(doc, "createAttribute", func(_ *dom.Node, c js.Call) any {
 		name := c.Arg(0).String()
 		if !validAttrName(name) {
@@ -1058,8 +1076,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 }
 
 // write is document.write: while the page's own scripts run, the markup
-// goes in after the script writing it (and its scripts run); later it's
-// ignored, rather than blanking the page as browsers would.
+// goes in where the parser is, the end of the script's parent (what
+// follows the script isn't parsed yet: HoldAfter), and its scripts run;
+// later it's ignored, rather than blanking the page as browsers would.
 func (e *scriptEnv) write(s string) {
 	at := e.running
 	if !e.parsing || at == nil || at.Parent == nil {
@@ -1068,7 +1087,7 @@ func (e *scriptEnv) write(s string) {
 	}
 	f := e.d.dom.ParseFragment(at.Parent, s)
 	added := children(f)
-	at.Parent.InsertBefore(f, at.Next)
+	at.Parent.InsertBefore(f, nil)
 	for _, a := range added {
 		e.inserted(a)
 	}
