@@ -806,10 +806,11 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if windowless(n) {
 			return nil
 		}
-		if o := own(n); o != e {
-			return e.winProxyOf(o.z)
+		// (the window as the caller sees it: itself, or its proxy for it)
+		if o, c := own(n), e.caller(); o != c {
+			return c.winProxyOf(o.z)
 		}
-		return e.window
+		return own(n).window
 	}, nil)
 	e.acc(doc, "activeElement", func(n *dom.Node) any {
 		if z := own(n).z; z.focusEl != nil && z.focusEl.Doc() == of(n) {

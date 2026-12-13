@@ -3234,7 +3234,7 @@
   function winProxy(h) {
     if (!h) return null;
     if (h === winSelf) return g;
-    // A window of this engine (same origin) is itself: its global.
+    // An ancestor of this engine (same origin) is itself: its global.
     var w = host.winSame ? host.winSame(h) : undefined;
     if (w) return w;
     var p = winProxies.get(h);
@@ -3262,7 +3262,8 @@
       top: { get: function () { return winProxy(host.winTopOf(h)); }, configurable: true },
       self: { get: function () { return p; }, configurable: true }, window: { get: function () { return p; }, configurable: true }, frames: { get: function () { return p; }, configurable: true },
       opener: { value: null, configurable: true, writable: true },
-      location: { get: function () { return loc; }, configurable: true },
+      // (a same-origin window's own Location; else one that only navigates)
+      location: { get: function () { return host.winSame && host.winHas(h, "location") ? host.winGet(h, "location") : loc; }, configurable: true },
       // same-origin only (else a SecurityError, as browsers give)
       document: { get: function () { return host.winDoc(h); }, configurable: true },
       frameElement: { get: function () { return host.winFrameElement(h); }, configurable: true }
@@ -3273,6 +3274,12 @@
     p = new Proxy(t, {
       get: function (t, k) {
         if (typeof k === "string" && /^(0|[1-9]\d*)$/.test(k)) { var hs = host.winFrames(h); return +k < hs.length ? winProxy(hs[+k]) : undefined; }
+        // The window itself and the windows around it are the proxies;
+        // the rest, if it's reachable in this engine (same origin), is its
+        // own (its postMessage, its errors). (With a runtime per window,
+        // the proxy's own act for it.)
+        if (k === "self" || k === "window" || k === "frames" || k === "parent" || k === "top") return t[k];
+        if (host.winSame && host.winHas(h, k)) return host.winGet(h, k);
         if (k in t) return t[k];
         if (host.winHas(h, k)) return host.winGet(h, k);
         if (k === Symbol.toStringTag) return "Window";
@@ -3281,8 +3288,9 @@
         return n ? winProxy(n) : undefined;
       },
       set: function (t, k, v) {
-        if (k === "location") { host.winNavigate(h, String(v), false); return true; }
+        if (k === "location" && !host.winSame) { host.winNavigate(h, String(v), false); return true; }
         if (host.winSet(h, k, v)) return true;
+        if (k === "location") { host.winNavigate(h, String(v), false); return true; }
         throw blocked();
       },
       has: function (t, k) { return k in t || host.winHas(h, k); },

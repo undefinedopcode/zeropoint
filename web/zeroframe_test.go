@@ -216,6 +216,25 @@ buf.byteLength`)
 	}
 }
 
+// A frame's window, kept, is the frame's window after it navigates (a
+// WindowProxy), and per-document things are the new document's.
+func TestFrameWindowFollowsNavigation(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":  `<!doctype html><body><iframe id=f src="/a"></iframe>`,
+		"https://a.com/a": `<!doctype html><title>A</title>`,
+		"https://a.com/b": `<!doctype html><title>B</title>`,
+	})
+	z.Settle(testText, 800, 600, time.Second)
+	eval(t, z, `var f = document.getElementById("f"), w = f.contentWindow, ce = w.customElements; f.src = "/b";
+var g = document.createElement("iframe"); document.body.appendChild(g); var gw = g.contentWindow, gce = gw.customElements; g.src = "/a"; 1`)
+	z.Settle(testText, 800, 600, time.Second)
+	want := "B,true,true,true,A,true,true"
+	if got := eval(t, z, `[w.document.title, w === f.contentWindow, frames[0] === w, w.customElements !== ce,
+gw.document.title, gw === g.contentWindow, gw.customElements !== gce].join()`); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 // A page navigates its frame by contentWindow.location, and a link's
 // target names a frame.
 func TestFrameNavigationTargets(t *testing.T) {

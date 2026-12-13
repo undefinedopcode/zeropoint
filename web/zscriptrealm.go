@@ -65,8 +65,27 @@ func (e *scriptEnv) captureReflect() {
 
 // carry is v, a value of from's runtime, as to's runtime has it.
 func carry(from, to *scriptEnv, v js.Value) js.Value {
-	if from == to || from.agent == to.agent {
-		return v // (realms of one engine: its values are each's)
+	if from == to {
+		return v
+	}
+	if from.agent == to.agent {
+		// Realms of one engine: its values are each's, but for windows,
+		// which are reached through a window's proxy for them (a
+		// WindowProxy: the frame's window now, whichever it is).
+		o := v.Object()
+		if o == nil {
+			return v
+		}
+		if o == from.window {
+			return to.winProxyOf(from.z)
+		}
+		if x := from.links.winProxies[o]; x != nil {
+			if x == to.z {
+				return to.window.Value()
+			}
+			return to.winProxyOf(x)
+		}
+		return v
 	}
 	if s := v.AsSymbol(); s != nil {
 		return to.symbolFrom(from, s).Value()
@@ -327,15 +346,23 @@ func isCallable(o *js.Object) bool {
 // winDefine(h, key, desc), winDelete(h, key) (undefined or false when
 // it's not to be reached), and winProxyMade(proxy, h).
 func (e *scriptEnv) setupRealms(host *js.Object) {
-	// winSame(h): the window's global, if it's a live realm of e's
-	// engine (the same origin: it's itself, no proxy), else undefined.
+	// winSame(h): the window's global, if it's e's or an ancestor's of
+	// e's engine (same origin): one that can't navigate while e's alive
+	// is itself, so parent === window. Other windows (frames, which may
+	// navigate) are reached through their proxies, which follow.
 	host.SetOperation("winSame", 0, func(c js.Call) js.Value {
 		x := engineOf(uint64(c.Arg(0).ToInteger()))
 		if x == nil {
 			return js.Undefined
 		}
-		if xe := x.liveScripts(); xe != nil && xe.agent == e.agent && xe.window != nil && e.sameOrigin(x) {
-			return xe.window.Value()
+		xe := x.liveScripts()
+		if xe == nil || xe.agent != e.agent || xe.window == nil || !e.sameOrigin(x) {
+			return js.Undefined
+		}
+		for a := e.z; a != nil; a = a.parentEngine() {
+			if a == x {
+				return xe.window.Value()
+			}
 		}
 		return js.Undefined
 	})

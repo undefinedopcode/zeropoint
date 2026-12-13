@@ -161,6 +161,19 @@ they are, only registered differently.
 - **Per-window job draining.** The agent's microtask checkpoint drains
   one shared queue, as the spec's single event loop per agent does.
 
+**Windows themselves** are the exception (phase 6). A window can be
+navigated, and a page that keeps `iframe.contentWindow` must reach the
+frame's *new* window through it: a browser's WindowProxy. So a frame
+(or a sibling) is reached through the prelude's per-frame proxy, which
+asks for the frame's current window on each access and is cached per
+frame, so it stays one object. Its properties are the window's own (its
+`postMessage`, its `location`, so their errors are its realm's); only
+`window`, `self`, `frames`, `parent`, `top` and indexed frames are the
+proxy's. A window's ancestors can't navigate while it lives, so
+`parent` and `top` are the ancestors' globals themselves, and
+`parent === window` holds. `carry` still turns a window, or one
+window's proxy for another, into the receiver's own view of it.
+
 `zscriptrealm.go` stays for sobek, which keeps a runtime per window.
 Realm tests are tagged `!sobek`.
 
