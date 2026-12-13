@@ -1,6 +1,7 @@
 package js
 
 import (
+	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
@@ -69,14 +70,45 @@ func (r *Runtime) CompileParsed(p *ParsedModule) (*Module, error) {
 
 // SetModuleResolver sets how imports load (static ones, and import()'s
 // when there's no DynamicImporter).
-func (r *Runtime) SetModuleResolver(f ModuleResolver) { r.rt.SetModuleResolver(f) }
+func (r *Runtime) SetModuleResolver(f ModuleResolver) {
+	r.hooks().resolve = f
+	r.rt.SetModuleResolver(func(ref *Module, spec string) (*Module, error) {
+		if h := r.sh.pick(r.moduleRealm(ref), func(h *realmHooks) bool { return h.resolve != nil }); h != nil {
+			return h.resolve(ref, spec)
+		}
+		return nil, fmt.Errorf("Cannot find module '%s'", spec)
+	})
+}
+
+// moduleRealm is the realm of ref's code (the current realm's, for a
+// script's).
+func (r *Runtime) moduleRealm(ref *Module) int {
+	if ref != nil {
+		return ref.Realm()
+	}
+	return r.rt.RealmID()
+}
 
 // SetDynamicImporter sets how import() loads.
-func (r *Runtime) SetDynamicImporter(f DynamicImporter) { r.rt.SetDynamicImporter(f) }
+func (r *Runtime) SetDynamicImporter(f DynamicImporter) {
+	r.hooks().importer = f
+	r.rt.SetDynamicImporter(func(ref *Module, spec string, done func(*Module, error)) {
+		if h := r.sh.pick(r.moduleRealm(ref), func(h *realmHooks) bool { return h.importer != nil }); h != nil {
+			h.importer(ref, spec, done)
+			return
+		}
+		done(nil, fmt.Errorf("Cannot find module '%s'", spec))
+	})
+}
 
 // SetImportMeta sets how import.meta's object is filled, for a module.
 func (r *Runtime) SetImportMeta(f func(m *Module, meta *Object)) {
-	r.rt.SetImportMeta(func(m *Module, meta *object.Object) { f(m, (*Object)(meta)) })
+	r.hooks().meta = f
+	r.rt.SetImportMeta(func(m *Module, meta *object.Object) {
+		if h := r.sh.pick(m.Realm(), func(h *realmHooks) bool { return h.meta != nil }); h != nil {
+			h.meta(m, (*Object)(meta))
+		}
+	})
 }
 
 // LinkModule links a module and what it imports (loading them through

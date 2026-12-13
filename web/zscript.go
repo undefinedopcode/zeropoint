@@ -172,6 +172,7 @@ type scriptEnv struct {
 	microtask              callable
 	// depth counts the guarded script calls running.
 	depth int
+	agent *agent // its engine's windows (zscriptagent.go)
 	// encoding counts toBlob's encodes in progress (off the UI thread):
 	// the page isn't settled until they've called back.
 	encoding atomic.Int32
@@ -270,7 +271,7 @@ func envShell(z *Zero) *scriptEnv {
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]js.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}, workers: map[uint64]*worker{},
-		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit}
+		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit, agent: &agent{envs: map[int]*scriptEnv{}}}
 }
 
 // scriptCallDepth is how deep pages' JS calls go.
@@ -279,7 +280,8 @@ const scriptCallDepth = 10000
 // begin gives e its runtime, for d (on the thread it runs on).
 func (e *scriptEnv) begin(d *zeroDoc) {
 	z := e.z
-	e.d, e.vm = d, js.New()
+	e.d = d
+	e.joinAgent(d)
 	if e.worker == nil { // (a worker's goroutine isn't the UI's)
 		e.vm.SetYield(e.yielded)
 	}
@@ -310,6 +312,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 
 // close stops the scripting: timers, network, the queue, its workers.
 func (e *scriptEnv) close() {
+	defer e.leaveAgent()
 	e.dropMessaging()
 	e.dropBlobURLs()
 	for _, w := range e.workers {
@@ -480,6 +483,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		}
 	})
 	mu.Unlock()
+	e.agent.depth++
 	if e.depth == 0 {
 		e.cost = taskCost{}
 		e.stopMu.Lock()
@@ -489,6 +493,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	e.depth++
 	err := f()
 	e.depth--
+	e.agent.depth--
 	t.Stop()
 	mu.Lock()
 	done = true
@@ -496,7 +501,11 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	if e.depth == 0 {
 		e.stopMu.Lock()
 		e.busy = false
-		e.vm.ClearInterrupt()
+		if e.agent.depth == 0 {
+			// (not inside another window's script, whose guard's
+			// interrupt must go on stopping it)
+			e.vm.ClearInterrupt()
+		}
 		e.stopMu.Unlock()
 	} else if stopped {
 		// (not an outer guard's interrupt, which must go on stopping

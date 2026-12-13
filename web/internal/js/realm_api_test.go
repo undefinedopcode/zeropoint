@@ -1,6 +1,9 @@
 package js
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // Realms of one engine: each its own globals and built-ins; objects are
 // each other's directly; a function runs in its own realm, so a native's
@@ -66,5 +69,33 @@ r.join(" ")`)
 	}
 	if r, ok := a.RealmOf(v.Object()); !ok || r != b {
 		t.Error("b's function's error isn't b's")
+	}
+}
+
+// Each realm's hooks are its own: a promise's rejection is told to its
+// realm's tracker, whichever realm's code rejected it; a realm with no
+// tracker of its own falls back to the first realm's.
+func TestRealmHooks(t *testing.T) {
+	a := New()
+	b := a.NewRealm()
+	c := a.NewRealm() // (no hooks)
+	var heard []string
+	a.SetRejectionTracker(func(p *Object, op RejectionOp) {
+		if op == RejectionReject {
+			heard = append(heard, "a")
+		}
+	})
+	b.SetRejectionTracker(func(p *Object, op RejectionOp) {
+		if op == RejectionReject {
+			heard = append(heard, "b")
+		}
+	})
+	a.Global().Set("B", b.Global().Value())
+	a.Global().Set("C", c.Global().Value())
+	if _, err := a.RunScript("a.js", `Promise.reject(1); B.Promise.reject(2); C.Promise.reject(3)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(heard); got != "[a b a]" {
+		t.Errorf("heard %s, want [a b a]", got)
 	}
 }

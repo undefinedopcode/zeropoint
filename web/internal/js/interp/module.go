@@ -110,6 +110,9 @@ func (rt *Runtime) CompileParsedModule(name string, prg *ast.Program) (*Module, 
 	return m, nil
 }
 
+// Realm is the id of the realm the module is of.
+func (m *Module) Realm() int { return int(m.realm) }
+
 // Requests are the specifiers m imports, in source order.
 func (m *Module) Requests() []string { return m.info.Requests }
 

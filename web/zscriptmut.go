@@ -416,7 +416,7 @@ func (e *scriptEnv) pend(o *mutObs) {
 	if e.microtask != nil {
 		e.microtask(js.Undefined, deliver)
 	}
-	if e.depth == 0 {
+	if e.agent.depth == 0 { // (no script of its engine's running)
 		e.post(e.notifyMutations)
 	}
 }

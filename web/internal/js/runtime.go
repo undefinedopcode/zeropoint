@@ -34,6 +34,7 @@ type shared struct {
 	dynamic *object.Class // NewDynamicObject's
 	indexed *object.Class // NewIndexed's
 	views   []*Runtime    // each realm's Runtime, by realm id
+	hooks   []*realmHooks // each realm's, by realm id
 }
 
 // New makes a runtime.
@@ -231,7 +232,10 @@ func (r *Runtime) Interrupt() { r.rt.Interrupt() }
 func (r *Runtime) ClearInterrupt() { r.rt.ClearInterrupt() }
 
 // SetYield sets f to be called between instructions after RequestYield.
-func (r *Runtime) SetYield(f func()) { r.rt.SetYield(f) }
+func (r *Runtime) SetYield(f func()) {
+	r.hooks().yield = f
+	r.rt.SetYield(r.sh.dispatchYield)
+}
 
 // RequestYield asks for the yield function soon; any goroutine may.
 func (r *Runtime) RequestYield() { r.rt.RequestYield() }
@@ -239,11 +243,16 @@ func (r *Runtime) RequestYield() { r.rt.RequestYield() }
 // SetThrowHook has f told of every exception as it's thrown, caught or
 // not. f must not call into r.
 func (r *Runtime) SetThrowHook(f func(v Value)) {
-	if f == nil {
-		r.rt.SetThrowHook(nil)
+	r.hooks().throw = f
+	if !r.sh.any(func(h *realmHooks) bool { return h.throw != nil }) {
+		r.rt.SetThrowHook(nil) // (none: the engine needn't stop to tell)
 		return
 	}
-	r.rt.SetThrowHook(func(v value.Value) { f(Value(v)) })
+	r.rt.SetThrowHook(func(v value.Value) {
+		if h := r.sh.pick(r.rt.RealmID(), func(h *realmHooks) bool { return h.throw != nil }); h != nil {
+			h.throw(Value(v))
+		}
+	})
 }
 
 // RejectionOp is what a rejection tracker is told.
@@ -256,19 +265,34 @@ const (
 
 // SetRejectionTracker sets HostPromiseRejectionTracker.
 func (r *Runtime) SetRejectionTracker(f func(p *Object, op RejectionOp)) {
-	r.rt.SetRejectionTracker(func(p value.Value, op interp.RejectionOp) { f((*Object)(object.Of(p)), op) })
+	r.hooks().reject = f
+	r.rt.SetRejectionTracker(func(p value.Value, op interp.RejectionOp) {
+		o := object.Of(p)
+		id, ok := r.rt.ObjectRealm(o) // the promise's realm's window hears of it
+		if !ok {
+			id = r.rt.RealmID()
+		}
+		if h := r.sh.pick(id, func(h *realmHooks) bool { return h.reject != nil }); h != nil {
+			h.reject((*Object)(o), op)
+		}
+	})
 }
 
 // SetFinalizationScheduler sets how FinalizationRegistry callbacks run:
 // schedule is called on another goroutine with a job to run on r's.
 func (r *Runtime) SetFinalizationScheduler(schedule func(job func() error)) {
-	r.rt.SetFinalizationScheduler(func(job func() error) {
+	r.hooks().fin = func(job func() error) {
 		schedule(func() error {
 			if err := job(); err != nil {
 				return r.exception(err)
 			}
 			return nil
 		})
+	}
+	r.rt.SetFinalizationScheduler(func(job func() error) {
+		if h := r.sh.pick(r.rt.RealmID(), func(h *realmHooks) bool { return h.fin != nil }); h != nil {
+			h.fin(job)
+		}
 	})
 }
 
