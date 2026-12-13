@@ -114,6 +114,14 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 	mn, mx = l.preferred(b)
 	full := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	mn, mx = mn+full, mx+full
+	if b.Replaced != nil && (s.Width.HasPct() || s.MaxWidth.HasPct()) {
+		// A compressible replaced element (an image max-width: 100%)
+		// sized by a percentage gives way: its min-content contribution
+		// is as if that size were zero (css-sizing-3 §5.2.2), so a grid's
+		// fr track or a table's column isn't held open at its natural
+		// width.
+		mn = full
+	}
 	if s.MaxWidth.Kind == style.Fixed && !s.MaxWidth.HasPct() {
 		m := s.MaxWidth.Resolve(0) + hz
 		mn, mx = min(mn, m), min(mx, m)

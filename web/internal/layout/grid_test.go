@@ -69,3 +69,12 @@ func TestSubgrid(t *testing.T) {
 		[]box{{"l1", 0, 0, 60, 20}, {"b1", 60, 0, 440, 20}, {"l2", 0, 24, 60, 20}, {"b2", 60, 24, 440, 20},
 			{"x", 0, 44, 100, 5}, {"y", 0, 49, 100, 5}})
 }
+
+// An image max-width: 100% in an fr column doesn't hold the column open
+// at its own width (its min-content contribution is as if zero): the
+// columns share the grid 3:1, and the image shrinks to fit its column.
+func TestGridCompressibleImage(t *testing.T) {
+	checkBoxes(t, `<div style="display:grid;grid-template-columns:3fr 1fr;width:400px">
+<div id="a"><p style="margin:0"><img id="i" width="600" height="100" style="max-width:100%;display:block"></p></div><div id="b" style="height:10px"></div></div>`, 800,
+		[]box{{"a", 0, 0, 300, 100}, {"i", 0, 0, 300, 100}, {"b", 300, 0, 100, 10}})
+}
