@@ -5,6 +5,7 @@ package web
 type History struct {
 	entries []HistoryEntry
 	at      int // the current entry; -1 with none
+	docs    int // the last document number given
 }
 
 // HistoryEntry is a page in a History.
@@ -12,15 +13,49 @@ type HistoryEntry struct {
 	URL     string
 	Title   string
 	ScrollY float32 // logical pixels down the page
+	// Doc numbers the document the entry is of: entries a document's
+	// history.pushState and fragment navigations made share its number,
+	// and moving between them stays in the document.
+	Doc int
+	// State is history.state (a script value of StateOf's runtime: the
+	// document that set it), if one was given.
+	State   any
+	StateOf any
 }
 
 // NewHistory is an empty History.
 func NewHistory() *History { return &History{at: -1} }
 
-// Push adds url after the current entry, dropping those forward of it.
+// Push adds url after the current entry, dropping those forward of it:
+// a new document's.
 func (h *History) Push(url string) {
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url})
+	h.docs++
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: h.docs})
 	h.at = len(h.entries) - 1
+}
+
+// PushSame adds url as Push does, in the current entry's document (a
+// fragment navigation, history.pushState).
+func (h *History) PushSame(url string) *HistoryEntry {
+	if h.at < 0 {
+		h.Push(url)
+		return &h.entries[h.at]
+	}
+	doc := h.entries[h.at].Doc
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: doc})
+	h.at = len(h.entries) - 1
+	return &h.entries[h.at]
+}
+
+// Go moves by delta entries, and returns the one it's at (nil: there's
+// none that far, and it doesn't move).
+func (h *History) Go(delta int) *HistoryEntry {
+	to := h.at + delta
+	if h.at < 0 || to < 0 || to >= len(h.entries) {
+		return nil
+	}
+	h.at = to
+	return &h.entries[h.at]
 }
 
 // Replace changes the current entry's URL (a redirect).
@@ -63,3 +98,33 @@ func (h *History) Forward() *HistoryEntry {
 
 // Len is the number of entries.
 func (h *History) Len() int { return len(h.entries) }
+
+// jointLength is history.length: the entries of the top-level window's
+// session history and those its frames added (each frame's first entry
+// is its container's, not one of its own). Traversal moves only the
+// window it's asked of (not the joint session history's frames).
+func (z *Zero) jointLength() int {
+	top := z.topEngine()
+	var count func(x *Zero, frame bool) int
+	count = func(x *Zero, frame bool) int {
+		x.mu.Lock()
+		n := x.hist.Len()
+		x.mu.Unlock()
+		if frame && n > 0 {
+			n--
+		}
+		for _, f := range x.childFrames() {
+			if f.child != nil {
+				n += count(f.child, true)
+			}
+		}
+		return n
+	}
+	return count(top, false)
+}
+
+// initialBlank says whether the session history has only a frame's first
+// document, about:blank: a navigation from it replaces it.
+func (h *History) initialBlank() bool {
+	return len(h.entries) == 1 && h.at == 0 && h.entries[0].URL == "about:blank"
+}

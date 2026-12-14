@@ -187,7 +187,7 @@ func (e *scriptEnv) setupNamed(wproto *sobek.Object) {
 	t := vm.NewObject()
 	t.SetPrototype(wproto.Prototype())
 	wproto.SetPrototype(e.lastNamed(t, func(k string) sobek.Value {
-		return e.named(e.namedIdx().win[k], "HTMLCollection")
+		return e.windowNamed(k)
 	}))
 
 	rnl := e.protos["RadioNodeList"]
@@ -221,4 +221,20 @@ func (e *scriptEnv) setupNamed(wproto *sobek.Object) {
 		}
 		return sobek.Undefined()
 	}), sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+}
+
+// windowNamed is window[k]: the window of the first iframe named k (its
+// child browsing context's name), else the elements k names (an iframe
+// by its id is the element).
+func (e *scriptEnv) windowNamed(k string) sobek.Value {
+	ns := e.namedIdx().win[k]
+	for _, n := range ns {
+		if n.Is(atom.Iframe) && n.Namespace == "" && n.Attr("name") == k {
+			return e.wrap(n).(*sobek.Object).Get("contentWindow")
+		}
+	}
+	if len(ns) == 1 {
+		return e.wrap(ns[0])
+	}
+	return e.named(ns, "HTMLCollection")
 }

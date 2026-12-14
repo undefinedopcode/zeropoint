@@ -741,7 +741,7 @@ func (e *scriptEnv) stackNow(depth int) string {
 	for _, f := range e.vm.CaptureCallStack(depth+1, nil) {
 		fb.Reset()
 		f.Write(&fb)
-		if bytes.HasSuffix(fb.Bytes(), []byte("(native)")) {
+		if bytes.HasSuffix(fb.Bytes(), []byte("(native)")) || bytes.HasPrefix(fb.Bytes(), []byte("interfaces:")) || bytes.Contains(fb.Bytes(), []byte(" (interfaces:")) {
 			continue // ours, not the page's
 		}
 		b.WriteString("\n\tat ")

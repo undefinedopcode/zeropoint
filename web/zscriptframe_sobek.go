@@ -77,7 +77,7 @@ func (z *Zero) topEngine() *Zero {
 // childFrames are z's frames in document order.
 func (z *Zero) childFrames() []*zframe {
 	var out []*zframe
-	for _, n := range z.frameScan.els {
+	for _, n := range z.frameEls() {
 		if f := z.frames[n]; f != nil {
 			out = append(out, f)
 		}
@@ -149,10 +149,21 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 		}
 		return hv(nil)
 	})
+	// ancestorOrigins: the origins of the windows z is in, nearest first.
+	host.Set("ancestorOrigins", func() []any {
+		out := []any{}
+		if e.gone() {
+			return out
+		}
+		for x := z.parentEngine(); x != nil; x = x.parentEngine() {
+			out = append(out, x.docOrigin())
+		}
+		return out
+	})
 	host.Set("winClosed", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(handle(c, 0) == nil) })
 	host.Set("winHref", func(c sobek.FunctionCall) sobek.Value {
 		if x := handle(c, 0); x != nil && x.docOrigin() == z.docOrigin() && x.pageURL() != nil {
-			return vm.ToValue(x.pageURL().String())
+			return vm.ToValue(x.shownURL())
 		}
 		panic(e.domErr("SecurityError", "Blocked a frame from accessing a cross-origin frame."))
 	})
@@ -359,7 +370,12 @@ func (z *Zero) followTarget(link, target string) {
 
 // framesChanged tells the page its frames changed (window.length,
 // window[i], window[name]).
-func (z *Zero) framesChanged() {
+func (z *Zero) framesChanged() { z.framesUpdate(false) }
+
+// framesUpdate tells the window's script its frames (window[i] and
+// window[name]) if they changed: now (in a task of its own), or a task
+// later.
+func (z *Zero) framesUpdate(now bool) {
 	e := z.scriptsOn()
 	if e == nil || e.framesFn == nil {
 		return
@@ -375,11 +391,16 @@ func (z *Zero) framesChanged() {
 	}
 	e.framesSig = sig
 	n, list := len(fs), names
-	e.post(func() {
+	tell := func() {
 		var ns []any
 		for _, s := range list {
 			ns = append(ns, s)
 		}
 		e.call(e.framesFn, sobek.Undefined(), e.vm.ToValue(n), e.vm.ToValue(ns))
-	})
+	}
+	if now {
+		tell()
+	} else {
+		e.post(tell)
+	}
 }

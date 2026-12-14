@@ -786,7 +786,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			if u := of(n).URL; u != "" {
 				return u
 			}
-			return own(n).d.url.String()
+			return own(n).docURL().String() // (pushState changes it)
 		}, nil)
 	}
 	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
@@ -1586,42 +1586,57 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 	g.Set("location", loc.Value()) // (an accessor whose setter is href's, by zscript_ifaces.js)
 
 	hist := vm.NewObject()
-	var state js.Value = js.Null
-	hist.DefineAccessor("length", vm.ToValue(func(js.Call) js.Value {
-		z.mu.Lock()
-		defer z.mu.Unlock()
-		return vm.ToValue(z.hist.Len())
-	}).Object(), nil, js.Enumerable|js.Configurable)
-	hist.DefineAccessor("state", vm.ToValue(func(js.Call) js.Value { return state }).Object(), nil, js.Enumerable|js.Configurable)
-	hist.Set("scrollRestoration", js.Str("auto"))
-	hist.Set("back", vm.ToValue(func() { e.post(z.Back) }))
-	hist.Set("forward", vm.ToValue(func() { e.post(z.Forward) }))
-	hist.SetOperation("go", 0, func(c js.Call) js.Value {
-		switch n := c.Arg(0).ToInteger(); {
-		case n < 0:
-			e.post(z.Back)
-		case n > 0:
-			e.post(z.Forward)
-		default:
-			e.post(z.Reload)
+	// (a document no longer fully active, its iframe removed: a
+	// SecurityError)
+	active := func(what string) {
+		if e.gone() {
+			panic(e.domErr("SecurityError", "Failed to "+what+" 'History': May not use a History object associated with a Document that is not fully active"))
 		}
+	}
+	hist.DefineAccessor("length", vm.ToValue(func(js.Call) js.Value {
+		active("read the 'length' property from")
+		return vm.ToValue(z.jointLength())
+	}).Object(), nil, js.Enumerable|js.Configurable)
+	hist.DefineAccessor("state", vm.ToValue(func(js.Call) js.Value { active("read the 'state' property from"); return e.historyState() }).Object(), nil, js.Enumerable|js.Configurable)
+	scrollRestoration := "auto"
+	hist.DefineAccessor("scrollRestoration", vm.ToValue(func(js.Call) js.Value { return js.Str(scrollRestoration) }).Object(),
+		vm.ToValue(func(c js.Call) js.Value {
+			if v := c.Arg(0).String(); v == "auto" || v == "manual" {
+				scrollRestoration = v
+			}
+			return js.Undefined
+		}).Object(), js.Enumerable|js.Configurable)
+	// back, forward and go traverse the session history, a task later.
+	traverse := func(delta int) {
+		active("execute 'go' on")
+		e.post(func() {
+			if delta == 0 {
+				z.Reload()
+			} else {
+				z.navPost(func() { z.go_(delta) })
+			}
+		})
+	}
+	hist.Set("back", vm.ToValue(func() { traverse(-1) }))
+	hist.Set("forward", vm.ToValue(func() { traverse(1) }))
+	hist.SetOperation("go", 0, func(c js.Call) js.Value {
+		traverse(int(c.Arg(0).ToInteger()))
 		return js.Undefined
 	})
 	push := func(replace bool) func(c js.Call) js.Value {
 		return func(c js.Call) js.Value {
-			state = e.clone(c.Arg(0))
-			if u := c.Arg(2); !u.IsUndefined() && !u.IsNull() {
-				to, err := url.Parse(e.resolve(u.String()))
-				if err != nil || urlPart(to, "origin") != urlPart(e.d.url, "origin") {
-					panic(e.domErr("SecurityError", "a history state's URL must be the page's origin"))
-				}
-				z.scriptPushURL(to.String(), replace)
+			active("execute 'pushState' on")
+			state := e.clone(c.Arg(0))
+			link := ""
+			if u := c.Arg(2); !u.IsUndefined() && !u.IsNull() && u.String() != "" {
+				link = e.historyURL(u.String(), replace)
 			}
+			z.scriptPushURL(link, replace, state, e.d)
 			return js.Undefined
 		}
 	}
-	hist.Set("pushState", vm.ToValue(push(false)))
-	hist.Set("replaceState", vm.ToValue(push(true)))
+	hist.SetOperation("pushState", 2, push(false))
+	hist.SetOperation("replaceState", 2, push(true))
 	g.Set("history", hist.Value())
 }
 
@@ -1631,6 +1646,9 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 // relative to the calling window's document, navigated to, or a
 // SyntaxError (this window's) if it doesn't parse.
 func (e *scriptEnv) navigateTo(s string, replace bool) {
+	if e.gone() {
+		return // (a Location without a browsing context does nothing)
+	}
 	if _, err := wurl.Parse(e.caller().resolve(s), nil); err != nil {
 		panic(e.domErr("SyntaxError", "Failed to set the 'href' property on 'Location': '"+s+"' is not a valid URL."))
 	}
@@ -1641,11 +1659,17 @@ func (e *scriptEnv) navigate(s string, replace bool) {
 	to := e.resolve(s)
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
 		src, _ := url.PathUnescape(strings.TrimSpace(s)[len("javascript:"):])
-		e.run("a javascript: URL", src)
+		e.post(func() { e.run("a javascript: URL", src) }) // (a task later, as HTML has it)
 		return
+	}
+	if e.loading() {
+		replace = true // (a document still loading is replaced: no session history entry for it)
 	}
 	if e.trace {
 		e.log("trace", "navigate to "+to+e.stackNow(8))
+	}
+	if e.fragmentNavigate(to, replace) {
+		return
 	}
 	e.post(func() { e.z.scriptNavigate(to, replace) })
 }

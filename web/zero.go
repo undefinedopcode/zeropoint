@@ -212,6 +212,7 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	histDoc  int          // the document number of its session history entries
 	referrer string       // document.referrer: the Referer its navigation sent
 	memo     *layout.Memo // what its layouts measured, for the next
 	url      *url.URL
@@ -267,36 +268,52 @@ func (z *Zero) doLoadHTML(src, base string) {
 	z.start(u, src, true)
 }
 
+// loadSrcdoc shows an iframe's srcdoc: its URL about:srcdoc, its origin
+// and base URL base's (the parent's).
+func (z *Zero) loadSrcdoc(src, base string) {
+	z.navPost(func() {
+		u, err := url.Parse(base)
+		if err != nil || base == "" {
+			u = &url.URL{Scheme: "about", Opaque: "srcdoc"}
+		}
+		z.mu.Lock()
+		z.hist.Push("about:srcdoc")
+		z.mu.Unlock()
+		z.start(u, src, true)
+	})
+}
+
 func (z *Zero) doBack() { z.go_(-1) }
 
 func (z *Zero) doForward() { z.go_(1) }
 
-// go_ moves through the history by one, back to where that page was
-// scrolled (within one document, it just scrolls).
-func (z *Zero) go_(by int) {
+// go_ moves through the history by delta entries, back to where that
+// page was scrolled. Between entries of the shown document it stays in
+// it: the page is told (popstate, and hashchange when the fragment's
+// another), and scrolled.
+func (z *Zero) go_(delta int) {
 	z.mu.Lock()
 	var from string
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY, from = z.scrollY, e.URL
 	}
-	var e *HistoryEntry
-	if by < 0 {
-		e = z.hist.Back()
-	} else {
-		e = z.hist.Forward()
-	}
+	e := z.hist.Go(delta)
 	if e == nil {
 		z.mu.Unlock()
 		return
 	}
-	to, y := e.URL, e.ScrollY
+	to, y, doc := e.URL, e.ScrollY, e.Doc
+	state, stateOf := e.State, e.StateOf
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
+	same := z.doc != nil && z.doc.histDoc == doc && !z.loading
 	z.mu.Unlock()
 	u, err := url.Parse(to)
 	if err != nil {
 		return
 	}
-	if f, _ := url.Parse(from); f != nil && sameDoc(f, u) && z.cur != nil && z.page != nil && !z.loadingNow() {
+	if same && z.cur != nil && z.page != nil {
+		f, _ := url.Parse(from)
+		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to)
 		z.scrollTo(y)
 		return
 	}
@@ -367,6 +384,9 @@ func (z *Zero) failed(u *url.URL, err error) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	z.doc = d
+	if e, ok := z.hist.Current(); ok {
+		d.histDoc = e.Doc
+	}
 	z.loading = false
 	z.effects = append(z.effects, zp.WebLoaded{URL: u.String(), Err: err.Error()})
 	z.notify()
@@ -1028,10 +1048,14 @@ func (z *Zero) follow(link string, newWindow bool) {
 	if e, ok := z.hist.Current(); ok && !newWindow {
 		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && u.Fragment != "" {
 			e.ScrollY = z.scrollY
-			z.hist.Push(link)
+			old := e.URL
+			z.hist.PushSame(link)
 			z.effects = append(z.effects, zp.WebNavigated{URL: link})
 			z.mu.Unlock()
 			z.scrollToID(u.Fragment)
+			// (a fragment navigation: popstate, and hashchange if it's
+			// another fragment)
+			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment, old, link)
 			return
 		}
 	}
@@ -1048,7 +1072,11 @@ func (z *Zero) follow(link string, newWindow bool) {
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
 	}
-	z.hist.Push(link)
+	if z.hist.initialBlank() {
+		z.hist.Replace(link) // (a frame's first document gives way)
+	} else {
+		z.hist.Push(link)
+	}
 	z.mu.Unlock()
 	z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated(), policy: z.linkPolicy(link)})
 }

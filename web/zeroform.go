@@ -733,6 +733,9 @@ func (z *Zero) fieldEvent(e zp.Event) {
 
 // submit submits f's form, by submitter (nil: Enter in a field).
 func (z *Zero) submit(f, submitter *zfield) {
+	if z.sandboxed("allow-forms") {
+		return // (a frame sandboxed without allow-forms submits nothing)
+	}
 	if !z.submitting(f.form, submitter) {
 		return // the page handles it
 	}
@@ -741,7 +744,7 @@ func (z *Zero) submit(f, submitter *zfield) {
 
 // submitNow submits without asking the page (form.submit()).
 func (z *Zero) submitNow(f, submitter *zfield) {
-	if z.form == nil {
+	if z.form == nil || z.sandboxed("allow-forms") {
 		return
 	}
 	u, post, ok := z.form.submission(f, submitter)

@@ -560,6 +560,9 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		}
 		var f *js.Object
 		f = ctorFunc(vm, func(c js.Call) *js.Object {
+			if c.NewTarget == nil {
+				panic(vm.TypeError("Failed to construct '" + kind + "': Please use the 'new' operator, this DOM object constructor cannot be called as a function."))
+			}
 			if len(c.Args) == 0 {
 				panic(vm.TypeError("Failed to construct '" + kind + "': 1 argument required, but only 0 present."))
 			}
@@ -748,7 +751,7 @@ func (e *scriptEnv) stackNow(depth int) string {
 	for _, f := range e.vm.CaptureStack(depth + 1) {
 		fb.Reset()
 		fb.WriteString(f.String())
-		if bytes.HasSuffix(fb.Bytes(), []byte("(native)")) {
+		if bytes.HasSuffix(fb.Bytes(), []byte("(native)")) || bytes.HasPrefix(fb.Bytes(), []byte("interfaces:")) || bytes.Contains(fb.Bytes(), []byte(" (interfaces:")) {
 			continue // ours, not the page's
 		}
 		b.WriteString("\n\tat ")

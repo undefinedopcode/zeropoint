@@ -189,7 +189,7 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 	t := vm.NewObject()
 	t.SetProto(wproto.Proto())
 	wproto.SetProto(e.lastNamed(t, func(k string) js.Value {
-		return e.named(e.namedIdx().win[k], "HTMLCollection")
+		return e.windowNamed(k)
 	}))
 
 	rnl := e.protos["RadioNodeList"]
@@ -223,4 +223,20 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 		}
 		return js.Undefined
 	}).Object(), js.Enumerable|js.Configurable)
+}
+
+// windowNamed is window[k]: the window of the first iframe named k (its
+// child browsing context's name), else the elements k names (an iframe
+// by its id is the element).
+func (e *scriptEnv) windowNamed(k string) js.Value {
+	ns := e.namedIdx().win[k]
+	for _, n := range ns {
+		if n.Is(atom.Iframe) && n.Namespace == "" && n.Attr("name") == k {
+			return e.wrap(n).Object().Get("contentWindow")
+		}
+	}
+	if len(ns) == 1 {
+		return e.wrap(ns[0])
+	}
+	return e.named(ns, "HTMLCollection")
 }

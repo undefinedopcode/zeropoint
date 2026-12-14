@@ -75,7 +75,42 @@
   if (g.screen) iface("Screen", g.EventTarget, g.screen);
   if (g.history) iface("History", null, g.history);
   if (g.performance) iface("Performance", g.EventTarget, g.performance);
-  if (g.location) iface("Location", null, g.location, true);
+  if (g.location) (function (L) {
+    // Location is [LegacyUnforgeable]: its members are its own, and fixed
+    // (brand-checked, non-configurable), valueOf is Object.prototype's,
+    // and it's an exotic object whose prototype can't be changed nor it
+    // made non-extensible (a Proxy, for those).
+    iface("Location", null, L, true);
+    var LP;
+    function check(self) { if (self !== LP && self !== L) throw new TypeError("Illegal invocation"); }
+    var lengths = { assign: 1, replace: 1 };
+    Object.getOwnPropertyNames(L).forEach(function (k) {
+      var d = Object.getOwnPropertyDescriptor(L, k);
+      if (!d.configurable) return;
+      if (typeof d.value === "function") {
+        var f = d.value;
+        var m = { [k]: function () { check(this); return f.apply(L, arguments); } }[k];
+        Object.defineProperty(m, "length", { value: lengths[k] || 0, configurable: true });
+        d = { value: m, writable: false };
+      } else if (d.get || d.set) {
+        var get = d.get, set = d.set;
+        d = {
+          get: get && { ["get " + k]: function () { check(this); return get.call(L); } }["get " + k],
+          set: set && { ["set " + k]: function (v) { check(this); if (arguments.length < 1) throw new TypeError("Failed to set the '" + k + "' property on 'Location': 1 argument required, but only 0 present."); set.call(L, v); } }["set " + k]
+        };
+      } else return;
+      d.enumerable = true;
+      d.configurable = false;
+      Object.defineProperty(L, k, d);
+    });
+    Object.defineProperty(L, "valueOf", { value: Object.prototype.valueOf });
+    Object.defineProperty(L, Symbol.toPrimitive, { value: undefined });
+    LP = new Proxy(L, {
+      setPrototypeOf: function (t, v) { return v === Object.getPrototypeOf(t); },
+      preventExtensions: function () { return false; }
+    });
+    Object.defineProperty(g, "location", { value: LP, writable: true, enumerable: true, configurable: true });
+  })(g.location);
   if (g.document && g.document.implementation) iface("DOMImplementation", null, g.document.implementation);
 
   // The window: its members stay its own (Window is [Global]); its
@@ -100,7 +135,10 @@
     if (!d || !("value" in d) || !d.configurable) return;
     var v = d.value, set;
     if (k === "location") set = function (x) { v.href = x; };
-    else if (k === "name" || k === "opener") set = function (x) { v = k === "name" ? String(x) : x; };
+    else if (k === "name") set = function (x) { v = String(x); };
+    // (opener = null disowns the opener; another value replaces the
+    // attribute with the script's own property)
+    else if (k === "opener") set = function (x) { if (x === null) v = null; else Object.defineProperty(g, k, { value: x, writable: true, enumerable: true, configurable: true }); };
     else if (replaceable[k]) set = function (x) { Object.defineProperty(g, k, { value: x, writable: true, enumerable: true, configurable: true }); };
     Object.defineProperty(g, k, {
       get: { ["get " + k]: function () { return v; } }["get " + k],

@@ -1764,6 +1764,81 @@
   def(g, "URL", URL);
   def(g, "webkitURL", URL);
 
+  // ----------------------------------------------------------- Origin --
+  // HTML's Origin: a tuple (scheme, host, port) or an opaque origin (one
+  // only same-origin with itself), from a URL, a hyperlink, a window or
+  // worker scope, or a message's sender. isSameSite compares schemes and
+  // registrable domains (host.site).
+  var $$origin = host.priv("origin");
+  var $$msgOrigin = host.priv("msgOrigin");
+  function makeOrigin(o) { var x = Object.create(Origin.prototype); x[$$origin] = o; return x; }
+  function opaqueOrigin() { return { opaque: true }; }
+  function tupleOf(serialized) {
+    if (serialized === "null") return opaqueOrigin();
+    var u = new URL(serialized);
+    return { opaque: false, scheme: u.protocol.slice(0, -1), host: u.hostname, port: u.port };
+  }
+  function Origin() {
+    if (!new.target) throw new TypeError("Failed to construct 'Origin': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    this[$$origin] = opaqueOrigin();
+  }
+  function originOf(x) { var o = x && x[$$origin]; if (!o) throw new TypeError("Illegal invocation"); return o; }
+  var selfOrigin = null; // this global's (its opaque one stays the same)
+  function globalOrigin() {
+    if (!selfOrigin) selfOrigin = tupleOf(g.location ? String(g.location.origin) : String(g.origin));
+    return selfOrigin;
+  }
+  function urlOrigin(href, base) {
+    var u;
+    try { u = base === undefined ? new URL(href) : new URL(href, base); } catch (e) { throw new TypeError("Failed to execute 'from' on 'Origin': '" + href + "' isn't a valid URL."); }
+    return tupleOf(u.origin);
+  }
+  var noOrigin = function () { return new TypeError("Failed to execute 'from' on 'Origin': The value has no origin this realm can read."); };
+  Object.defineProperty(Origin, "from", { value: function from(v) {
+    if (typeof v === "string") return makeOrigin(urlOrigin(v));
+    if (v === null || (typeof v !== "object" && typeof v !== "function")) throw noOrigin();
+    try { v[$$origin]; } catch (e) { throw noOrigin(); } // (another origin's Location or window)
+    if (v[$$origin]) return makeOrigin(v[$$origin]);
+    if (v === g) return makeOrigin(globalOrigin());
+    if (v instanceof URL) return makeOrigin(tupleOf(v.origin));
+    if (v[$$msgOrigin]) return makeOrigin(v[$$msgOrigin]);
+    if (g.Element && v instanceof g.Element) {
+      var ns = v.namespaceURI, ln = v.localName, href = null;
+      if (ns === "http://www.w3.org/1999/xhtml" && (ln === "a" || ln === "area")) href = v.getAttribute("href");
+      else if (ns === "http://www.w3.org/2000/svg" && ln === "a") {
+        href = v.getAttribute("href");
+        if (href === null) href = v.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+      } else if (ns === "http://www.w3.org/1998/Math/MathML" && ln === "a") href = typeof v.href === "string" ? v.href : v.getAttribute("href");
+      else throw noOrigin();
+      if (href === null) throw noOrigin();
+      return makeOrigin(urlOrigin(href, v.baseURI));
+    }
+    // Another window: same-origin, and not opaque, or it's not readable.
+    var win = false;
+    try { win = v.window === v; } catch (e) { throw noOrigin(); }
+    if (win) {
+      var o;
+      try { o = v.location.origin; } catch (e) { throw noOrigin(); }
+      if (typeof o !== "string" || o === "null" || o !== String(g.location ? g.location.origin : g.origin)) throw noOrigin();
+      return makeOrigin(tupleOf(o));
+    }
+    throw noOrigin();
+  }, writable: true, configurable: true });
+  Object.defineProperty(Origin.prototype, "opaque", { get: function opaque() { return originOf(this).opaque; }, enumerable: true, configurable: true });
+  def(Origin.prototype, "isSameOrigin", function isSameOrigin(other) {
+    var a = originOf(this), b = originOf(other);
+    if (a.opaque || b.opaque) return a === b;
+    return a.scheme === b.scheme && a.host === b.host && a.port === b.port;
+  });
+  def(Origin.prototype, "isSameSite", function isSameSite(other) {
+    var a = originOf(this), b = originOf(other);
+    if (a.opaque || b.opaque) return a === b;
+    return a.scheme === b.scheme && host.site(a.host) === host.site(b.host);
+  });
+  Object.defineProperty(Origin.prototype, Symbol.toStringTag, { value: "Origin", configurable: true });
+  idlMembers(Origin);
+  def(g, "Origin", Origin);
+
   // ------------------------------------------------------------- Blob --
   // A Blob holds bytes (a Uint8Array no one else has).
   var $$bytes = host.priv("bytes");
@@ -4117,7 +4192,9 @@
       ReadableStreamDefaultController: ReadableStreamDefaultController, ReadableByteStreamController: ReadableByteStreamController,
       WritableStream: WritableStream, WritableStreamDefaultWriter: WritableStreamDefaultWriter, WritableStreamDefaultController: WritableStreamDefaultController,
       TransformStream: TransformStream, TransformStreamDefaultController: TransformStreamDefaultController,
-      ByteLengthQueuingStrategy: ByteLengthQueuingStrategy, CountQueuingStrategy: CountQueuingStrategy
+      ByteLengthQueuingStrategy: ByteLengthQueuingStrategy, CountQueuingStrategy: CountQueuingStrategy,
+      // A TransformStream of these two sides (one that came in a message).
+      transformFrom: function (r, w) { return make(TransformStream, { kind: "ts", readable: need(r, "rs"), writable: need(w, "ws") }); }
     };
   })();
   var ReadableStream = SX.ReadableStream, ReadableStreamDefaultReader = SX.ReadableStreamDefaultReader, ReadableStreamBYOBReader = SX.ReadableStreamBYOBReader;
@@ -4990,9 +5067,107 @@
   var $$pid = host.priv("pid"), $$dead = host.priv("dead"), $$make = {};
   function dataCloneError(m) { return new DOMException(m, "DataCloneError"); }
   function isPort(x) { return x !== null && typeof x === "object" && x[$$pid] !== undefined; }
-  // A transfer list, checked: the ports (and their ids) and buffers.
+  // Streams in a transfer list (the Streams standard's transfer steps):
+  // each goes as a port of a new channel, piped across it, and is a
+  // stream again where it arrives (streamIn), its chunks coming as
+  // messages: {type: "chunk" | "pull" | "close" | "error", value}.
+  function isStream(x) { return x instanceof ReadableStream || x instanceof WritableStream || x instanceof TransformStream; }
+  function streamLocked(x) {
+    return x instanceof TransformStream ? x.readable.locked || x.writable.locked : x.locked;
+  }
+  function crossPost(port, type, value) { port.postMessage({ type: type, value: value }); }
+  // (an error posting is sent as the error, and given back)
+  function crossPostOrError(port, type, value) {
+    try { crossPost(port, type, value); return null; } catch (e) {
+      try { crossPost(port, "error", e); } catch (e2) {}
+      return { e: e };
+    }
+  }
+  function crossBroken(port, onError) {
+    port.addEventListener("messageerror", function () {
+      var err = new DOMException("The message couldn't be deserialized.", "DataCloneError");
+      try { crossPost(port, "error", err); } catch (e) {}
+      onError(err);
+      port.close();
+    });
+  }
+  function crossReadable(port) {
+    var ctrl;
+    var rs = new ReadableStream({
+      start: function (c) { ctrl = c; },
+      pull: function () { crossPost(port, "pull", undefined); },
+      cancel: function (reason) {
+        var r = crossPostOrError(port, "error", reason);
+        port.close();
+        if (r) return Promise.reject(r.e);
+      }
+    }, { highWaterMark: 0, size: function () { return 1; } });
+    port.addEventListener("message", function (ev) {
+      var d = ev.data;
+      if (!d || typeof d !== "object") return;
+      try {
+        if (d.type === "chunk") ctrl.enqueue(d.value);
+        else if (d.type === "close") { ctrl.close(); port.close(); }
+        else if (d.type === "error") { ctrl.error(d.value); port.close(); }
+      } catch (e) {}
+    });
+    crossBroken(port, function (err) { try { ctrl.error(err); } catch (e) {} });
+    port.start();
+    return rs;
+  }
+  function crossWritable(port) {
+    var ctrl, bp, release = null;
+    function waitForPull() { bp = new Promise(function (r) { release = r; }); }
+    function pulled() { if (release) { var r = release; release = null; bp = undefined; r(); } else bp = undefined; }
+    waitForPull();
+    var ws = new WritableStream({
+      start: function (c) { ctrl = c; },
+      write: function (chunk) {
+        if (bp === undefined) bp = Promise.resolve();
+        return bp.then(function () {
+          waitForPull();
+          var r = crossPostOrError(port, "chunk", chunk);
+          if (r) { port.close(); throw r.e; }
+        });
+      },
+      close: function () { crossPost(port, "close", undefined); port.close(); },
+      abort: function (reason) {
+        var r = crossPostOrError(port, "error", reason);
+        port.close();
+        if (r) return Promise.reject(r.e);
+      }
+    }, { highWaterMark: 1, size: function () { return 1; } });
+    port.addEventListener("message", function (ev) {
+      var d = ev.data;
+      if (!d || typeof d !== "object") return;
+      if (d.type === "pull") pulled();
+      else if (d.type === "error") { ctrl.error(d.value); pulled(); }
+    });
+    crossBroken(port, function (err) { ctrl.error(err); });
+    port.start();
+    return ws;
+  }
+  // streamOut: the stream's kind and the port it goes as (two for a
+  // TransformStream), the stream piped to (or from) the port kept here.
+  function streamOut(x) {
+    if (x instanceof TransformStream) {
+      var a = streamOut(x.readable), b = streamOut(x.writable);
+      return ["t", a[1], b[1]];
+    }
+    var ch = new MessageChannel();
+    if (x instanceof ReadableStream) x.pipeTo(crossWritable(ch.port1)).catch(function () {});
+    else crossReadable(ch.port1).pipeTo(x).catch(function () {});
+    return [x instanceof ReadableStream ? "r" : "w", ch.port2];
+  }
+  host.streamHooks(function streamIn(kind, p1, p2) {
+    if (kind === "r") return crossReadable(p1);
+    if (kind === "w") return crossWritable(p1);
+    return SX.transformFrom(crossReadable(p1), crossWritable(p2));
+  });
+  // A transfer list, checked: the ports (and their ids), buffers and
+  // streams (each then on its way: its id an array, [kind, port ids]).
   function transferList(t, self, what) {
-    var out = { objs: [], ids: [], bufs: [] };
+    var out = { objs: [], ids: [], bufs: [], streams: [], streamPorts: [] };
     if (t === undefined || t === null) return out;
     if (typeof t !== "object" || typeof t[Symbol.iterator] !== "function")
       throw new TypeError("Failed to execute 'postMessage' on '" + what + "': The provided value cannot be converted to a sequence.");
@@ -5007,16 +5182,29 @@
       } else if (isArrayBuffer(x)) {
         if (x.detached) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': ArrayBuffer at index " + i + " is already detached.");
         out.bufs.push(x);
+      } else if (isStream(x)) {
+        if (streamLocked(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " is a locked stream.");
+        out.streams.push(x);
       } else {
         throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " does not have a transferable type.");
       }
       i++;
     }
+    out.streams.forEach(function (x) {
+      // (one sent before may have locked this: a transform stream's side)
+      if (streamLocked(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': A stream in the transfer list is locked.");
+      var r = streamOut(x);
+      out.objs.push(x);
+      out.ids.push([r[0], r[1][$$pid], r[2] ? r[2][$$pid] : 0]);
+      out.streamPorts.push(r[1]);
+      if (r[2]) out.streamPorts.push(r[2]);
+    });
     return out;
   }
   // After a message went: what it transferred is gone from here.
   function transferred(tl) {
-    tl.objs.forEach(function (p) { p[$$dead] = true; p[$$queue] = []; });
+    tl.objs.forEach(function (p) { if (isPort(p)) { p[$$dead] = true; p[$$queue] = []; } });
+    tl.streamPorts.forEach(function (p) { p[$$dead] = true; p[$$queue] = []; });
     tl.bufs.forEach(function (b) { if (!b.detached) b.transfer(); });
   }
   // postMessage's arguments: (data, transfer) or (data, {transfer}).
@@ -5094,6 +5282,22 @@
   def(g, "MessageChannel", MessageChannel);
   // What a worker's global scope's postMessage needs (zscript_worker.js).
   host.messaging = { transferList: transferList, transferArg: transferArg, transferred: transferred };
+  // structuredClone(value, {transfer}): with a transfer list, as a
+  // message to here (ports and streams moved, buffers detached).
+  var cloneCopy = g.structuredClone;
+  if (typeof cloneCopy === "function") def(g, "structuredClone", function structuredClone(value) {
+    if (arguments.length < 1) return cloneCopy();
+    var opts = arguments[1];
+    if (opts !== undefined && opts !== null && typeof opts !== "object" && typeof opts !== "function")
+      throw new TypeError("Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.");
+    var t = opts === undefined || opts === null ? undefined : opts.transfer;
+    if (t === undefined) return cloneCopy(value);
+    var tl = transferList(t, null, "Window");
+    if (!tl.objs.length && !tl.bufs.length) return cloneCopy(value);
+    var out = host.cloneTransfer(value, tl.objs, tl.ids);
+    transferred(tl);
+    return out;
+  });
 
   // ----------------------------------------------------------- Worker --
   // A dedicated worker (web/zscriptworker.go): its own runtime, on its
@@ -5239,12 +5443,49 @@
     if (w) return w;
     var p = winProxies.get(h);
     if (p) return p;
-    var loc = {};
-    Object.defineProperties(loc, {
-      href: { get: function () { return host.winHref(h); }, set: function (v) { host.winNavigate(h, String(v), false); } },
-      assign: { value: function assign(u) { host.winNavigate(h, String(u), false); } },
-      replace: { value: function replace(u) { host.winNavigate(h, String(u), true); } },
-      toString: { value: function toString() { return host.winHref(h); } }
+    // Another window's Location, as a cross-origin one is: its href may
+    // be set and replace called; the rest is only for the same origin
+    // (host.winHref throws a SecurityError otherwise). Its prototype is
+    // null, and stays so.
+    var locFns = {
+      assign: function assign(u) { host.winNavigate(h, String(u), false); },
+      replace: function replace(u) { host.winNavigate(h, String(u), true); },
+      reload: function reload() { host.winNavigate(h, host.winHref(h), true); },
+      toString: function toString() { return host.winHref(h); }
+    };
+    var locParts = { href: 1, origin: 1, protocol: 1, host: 1, hostname: 1, port: 1, pathname: 1, search: 1, hash: 1 };
+    function locDenied() { return new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError"); }
+    function hrefSet(v) { host.winNavigate(h, String(v), false); }
+    var loc = new Proxy(Object.create(null), {
+      get: function (t, k) {
+        if (k === "then" || k === Symbol.toStringTag || k === Symbol.hasInstance || k === Symbol.isConcatSpreadable) return undefined;
+        if (k === "replace") return locFns.replace;
+        var href = host.winHref(h);
+        if (k === "href") return href;
+        if (locParts[k]) return new URL(href)[k];
+        if (Object.prototype.hasOwnProperty.call(locFns, k)) return locFns[k];
+        return undefined;
+      },
+      set: function (t, k, v) {
+        if (k === "href") { host.winNavigate(h, String(v), false); return true; }
+        if (!locParts[k] || k === "origin") throw locDenied();
+        var u = new URL(host.winHref(h));
+        u[k] = v;
+        host.winNavigate(h, u.href, false);
+        return true;
+      },
+      setPrototypeOf: function (t, v) { return v === null; },
+      preventExtensions: function () { throw locDenied(); },
+      defineProperty: function () { throw locDenied(); },
+      deleteProperty: function () { throw locDenied(); },
+      getOwnPropertyDescriptor: function (t, k) {
+        if (k === "href") return { get: undefined, set: hrefSet, enumerable: false, configurable: true };
+        if (k === "replace") return { value: locFns.replace, writable: false, enumerable: false, configurable: true };
+        if (k === "then" || k === Symbol.toStringTag || k === Symbol.hasInstance || k === Symbol.isConcatSpreadable) return { value: undefined, writable: false, enumerable: false, configurable: true };
+        throw locDenied();
+      },
+      has: function (t, k) { return k === "href" || k === "replace"; },
+      ownKeys: function () { return ["href", "replace", "then", Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]; }
     });
     var t = {
       postMessage: function postMessage(data, a, b) {
@@ -5296,7 +5537,11 @@
       has: function (t, k) { return k in t || host.winHas(h, k); },
       defineProperty: function (t, k, d) { if (host.winDefine(h, k, d)) return true; throw blocked(); },
       deleteProperty: function (t, k) { return host.winDelete(h, k); },
-      getPrototypeOf: function () { return null; }
+      getPrototypeOf: function () { return null; },
+      // (a WindowProxy's prototype can't be changed, nor it made
+      // non-extensible)
+      setPrototypeOf: function (t, v) { return v === null; },
+      preventExtensions: function () { return false; }
     });
     winProxies.set(h, p);
     host.winProxyMade(p, h);
@@ -5307,6 +5552,45 @@
   Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || g; }, configurable: true, enumerable: true });
   Object.defineProperty(g, "length", { get: function () { return host.winFrames(winSelf).length; }, configurable: true, enumerable: true });
   g.name = host.frameName();
+  // DOMStringList, and location.ancestorOrigins in one: the origins of
+  // the windows this one's in (the same list while they're the same).
+  var $$strings = host.priv("strings");
+  var DOMStringList = { DOMStringList: function () { throw new TypeError("Illegal constructor"); } }.DOMStringList;
+  function strings(x) { var l = x && x[$$strings]; if (!l) throw new TypeError("Illegal invocation"); return l; }
+  Object.defineProperty(DOMStringList.prototype, "length", { get: function length() { return strings(this).length; }, enumerable: true, configurable: true });
+  def(DOMStringList.prototype, "item", function item(i) { var l = strings(this); i = i >>> 0; return i < l.length ? l[i] : null; });
+  def(DOMStringList.prototype, "contains", function contains(s) { return strings(this).indexOf(String(s)) >= 0; });
+  def(DOMStringList.prototype, Symbol.iterator, Array.prototype.values);
+  Object.defineProperty(DOMStringList.prototype, Symbol.toStringTag, { value: "DOMStringList", configurable: true });
+  def(g, "DOMStringList", DOMStringList);
+  function stringList(l) {
+    var x = Object.create(DOMStringList.prototype);
+    Object.defineProperty(x, $$strings, { value: l });
+    l.forEach(function (s, i) { Object.defineProperty(x, i, { value: s, enumerable: true }); });
+    return Object.preventExtensions(x);
+  }
+  if (g.location) {
+    var ancestors = null;
+    Object.defineProperty(g.location, "ancestorOrigins", { get: function ancestorOrigins() {
+      var l = host.ancestorOrigins();
+      if (!ancestors || ancestors[$$strings].join("\n") !== l.join("\n")) ancestors = stringList(l);
+      return ancestors;
+    }, enumerable: true, configurable: true });
+  }
+  // The window's bars (BarProp): one object each, visible while the
+  // window's browsing context is (not once it's closed or its iframe's
+  // gone).
+  var BarProp = { BarProp: function () { throw new TypeError("Illegal constructor"); } }.BarProp;
+  Object.defineProperty(BarProp.prototype, "visible", { get: function visible() {
+    if (!(this instanceof BarProp)) throw new TypeError("Illegal invocation");
+    return !host.winClosed(winSelf);
+  }, enumerable: true, configurable: true });
+  Object.defineProperty(BarProp.prototype, Symbol.toStringTag, { value: "BarProp", configurable: true });
+  def(g, "BarProp", BarProp);
+  ["locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar"].forEach(function (k) {
+    var bar = Object.create(BarProp.prototype);
+    Object.defineProperty(g, k, { get: { [k]: function () { return bar; } }[k], set: function (v) { Object.defineProperty(g, k, { value: v, writable: true, enumerable: true, configurable: true }); }, enumerable: true, configurable: true });
+  });
   // window[i] and window[name], as the frames come and go.
   var frameProps = [];
   host.onFrames(function (n, names) {
@@ -5320,9 +5604,55 @@
     for (var i = 0; i < n; i++) (function (i) { add(String(i), function () { return winProxy(host.winFrames(winSelf)[i]); }); })(i);
     names.forEach(function (name) { if (name) add(name, function () { return winProxy(host.winNamed(winSelf, name)); }); });
   });
+  // window.open's target: _self, _parent, _top, or a browsing context
+  // by its name (this window, then in its frame tree) is navigated (its
+  // WindowProxy given back, unless noopener); otherwise the app opens
+  // a new window ("_blank", a name no window has).
+  if (typeof g.open === "function") (function (appOpen) {
+    function named(h, name) {
+      var n = host.winNamed(h, name);
+      if (n) return n;
+      var fs = host.winFrames(h);
+      for (var i = 0; i < fs.length; i++) { var x = named(fs[i], name); if (x) return x; }
+      return 0;
+    }
+    function features(s) {
+      var f = {};
+      String(s).split(/[\s,]+/).forEach(function (kv) {
+        var i = kv.indexOf("="), k = (i < 0 ? kv : kv.slice(0, i)).toLowerCase(), v = i < 0 ? "" : kv.slice(i + 1).toLowerCase();
+        if (k) f[k] = v === "" || v === "yes" || v === "true" || (/^\d/.test(v) && parseInt(v, 10) !== 0);
+      });
+      return f;
+    }
+    def(g, "open", function open(url, target, feats) {
+      url = url === undefined ? "" : String(url);
+      target = target === undefined ? "" : String(target);
+      var t = target.toLowerCase(), w = null;
+      if (t === "_self") w = g;
+      else if (t === "_parent") w = g.parent;
+      else if (t === "_top") w = g.top;
+      else if (t !== "_blank" && t !== "") {
+        if (target === g.name) w = g;
+        else { var h = named(host.winTopOf(winSelf), target); if (h) w = winProxy(h); }
+      }
+      if (!w) return appOpen.call(g, url);
+      if (url !== "") w.location.href = url;
+      var f = feats === undefined ? {} : features(feats);
+      return f.noopener || f.noreferrer ? null : w;
+    });
+    Object.defineProperty(g, "open", { enumerable: true });
+  })(g.open);
   // A message from another window.
+  // Its sender's Origin (Origin.from(event)): an opaque sender's the same
+  // one for each of its messages.
+  var senderOrigins = new Map();
   host.onWinMessage(function (data, origin, src, ports) {
-    g.dispatchEvent(new MessageEvent("message", { data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) }));
+    var ev = new MessageEvent("message", { data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) });
+    var o;
+    if (origin === "null") { o = senderOrigins.get(src); if (!o) { o = opaqueOrigin(); senderOrigins.set(src, o); } }
+    else o = tupleOf(origin);
+    Object.defineProperty(ev, $$msgOrigin, { value: o });
+    g.dispatchEvent(ev);
   });
   if (g.HTMLIFrameElement) {
     Object.defineProperty(g.HTMLIFrameElement.prototype, "contentWindow", { get: function () { return winProxy(host.frameOf(this)); }, configurable: true, enumerable: true });

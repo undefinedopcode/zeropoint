@@ -268,6 +268,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				if d.url.String() != u.String() {
 					z.hist.Replace(d.url.String())
 				}
+				if e, ok := z.hist.Current(); ok {
+					d.histDoc = e.Doc
+				}
 				z.effects = append(z.effects, zp.WebNavigated{URL: d.url.String()})
 				shown = true
 			}

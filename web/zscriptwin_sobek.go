@@ -772,7 +772,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		}
 	})
 	for _, k := range []string{"URL", "documentURI"} {
-		e.acc(doc, k, func(n *dom.Node) any { return own(n).d.url.String() }, nil)
+		e.acc(doc, k, func(n *dom.Node) any { return own(n).docURL().String() }, nil)
 	}
 	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
 	e.acc(doc, "referrer", func(*dom.Node) any { return e.d.referrer }, nil)
@@ -1486,37 +1486,55 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 	g.Set("location", loc)
 
 	hist := vm.NewObject()
-	var state sobek.Value = sobek.Null()
-	hist.DefineAccessorProperty("length", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
-		z.mu.Lock()
-		defer z.mu.Unlock()
-		return vm.ToValue(z.hist.Len())
-	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-	hist.DefineAccessorProperty("state", vm.ToValue(func(sobek.FunctionCall) sobek.Value { return state }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
-	hist.Set("scrollRestoration", "auto")
-	hist.Set("back", func() { e.post(z.Back) })
-	hist.Set("forward", func() { e.post(z.Forward) })
-	hist.Set("go", func(c sobek.FunctionCall) sobek.Value {
-		switch n := c.Argument(0).ToInteger(); {
-		case n < 0:
-			e.post(z.Back)
-		case n > 0:
-			e.post(z.Forward)
-		default:
-			e.post(z.Reload)
+	// (a document no longer fully active, its iframe removed: a
+	// SecurityError)
+	active := func(what string) {
+		if e.gone() {
+			panic(e.domErr("SecurityError", "Failed to "+what+" 'History': May not use a History object associated with a Document that is not fully active"))
 		}
+	}
+	hist.DefineAccessorProperty("length", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
+		active("read the 'length' property from")
+		return vm.ToValue(z.jointLength())
+	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	hist.DefineAccessorProperty("state", vm.ToValue(func(sobek.FunctionCall) sobek.Value {
+		active("read the 'state' property from")
+		return e.historyState()
+	}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	scrollRestoration := "auto"
+	hist.DefineAccessorProperty("scrollRestoration", vm.ToValue(func(sobek.FunctionCall) sobek.Value { return vm.ToValue(scrollRestoration) }),
+		vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+			if v := c.Argument(0).String(); v == "auto" || v == "manual" {
+				scrollRestoration = v
+			}
+			return sobek.Undefined()
+		}), sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	// back, forward and go traverse the session history, a task later.
+	traverse := func(delta int) {
+		active("execute 'go' on")
+		e.post(func() {
+			if delta == 0 {
+				z.Reload()
+			} else {
+				z.navPost(func() { z.go_(delta) })
+			}
+		})
+	}
+	hist.Set("back", func() { traverse(-1) })
+	hist.Set("forward", func() { traverse(1) })
+	hist.Set("go", func(c sobek.FunctionCall) sobek.Value {
+		traverse(int(c.Argument(0).ToInteger()))
 		return sobek.Undefined()
 	})
 	push := func(replace bool) func(c sobek.FunctionCall) sobek.Value {
 		return func(c sobek.FunctionCall) sobek.Value {
-			state = e.clone(c.Argument(0))
-			if u := c.Argument(2); !sobek.IsUndefined(u) && !sobek.IsNull(u) {
-				to, err := url.Parse(e.resolve(u.String()))
-				if err != nil || urlPart(to, "origin") != urlPart(e.d.url, "origin") {
-					panic(e.domErr("SecurityError", "a history state's URL must be the page's origin"))
-				}
-				z.scriptPushURL(to.String(), replace)
+			active("execute 'pushState' on")
+			state := e.clone(c.Argument(0))
+			link := ""
+			if u := c.Argument(2); !sobek.IsUndefined(u) && !sobek.IsNull(u) && u.String() != "" {
+				link = e.historyURL(u.String(), replace)
 			}
+			z.scriptPushURL(link, replace, state, e.d)
 			return sobek.Undefined()
 		}
 	}
@@ -1531,11 +1549,17 @@ func (e *scriptEnv) navigate(s string, replace bool) {
 	to := e.resolve(s)
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
 		src, _ := url.PathUnescape(strings.TrimSpace(s)[len("javascript:"):])
-		e.run("a javascript: URL", src)
+		e.post(func() { e.run("a javascript: URL", src) }) // (a task later, as HTML has it)
 		return
+	}
+	if e.loading() {
+		replace = true // (a document still loading is replaced: no session history entry for it)
 	}
 	if e.trace {
 		e.log("trace", "navigate to "+to+e.stackNow(8))
+	}
+	if e.fragmentNavigate(to, replace) {
+		return
 	}
 	e.post(func() { e.z.scriptNavigate(to, replace) })
 }

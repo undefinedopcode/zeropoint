@@ -177,6 +177,8 @@ func (e *scriptEnv) setupCrypto(host *js.Object) {
 		}
 		return js.Undefined
 	}))
+	// site(host): its registrable domain, or itself (Origin.isSameSite).
+	host.Set("site", vm.ToValue(func(h string) string { return originSite(h) }))
 	host.Set("random", vm.ToValue(func(n int) js.Value {
 		b := make([]byte, max(0, n))
 		rand.Read(b)

@@ -67,12 +67,24 @@ func (e *scriptEnv) newPort(o *js.Object) *msgPort {
 type transfer struct {
 	ports map[*js.Object]*msgPort
 	order []*msgPort
+	// streams: the streams it transfers, each going as its ports (the
+	// prelude piped them there); moving, those ports.
+	streams map[*js.Object]streamRef
+	moving  []*msgPort
+}
+
+// A streamRef stands for a stream in a packet's data: its kind ("r"
+// readable, "w" writable, "t" transform) and the port (two for a
+// transform stream) it's made again from where it arrives.
+type streamRef struct {
+	kind   string
+	p1, p2 *msgPort
 }
 
 // transferOf reads a transfer list (the ids the prelude found for its
 // ports, beside the objects).
 func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
-	t := &transfer{ports: map[*js.Object]*msgPort{}}
+	t := &transfer{ports: map[*js.Object]*msgPort{}, streams: map[*js.Object]streamRef{}}
 	o := objs.Object()
 	io := ids.Object()
 	if o == nil || io == nil {
@@ -81,6 +93,18 @@ func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
 	n := int(o.Get("length").ToInteger())
 	for i := range n {
 		po := o.Get(itoa(i)).Object()
+		if sr := io.Get(itoa(i)).Object(); sr != nil && po != nil {
+			r := streamRef{kind: sr.Get("0").String(), p1: portByID(uint64(sr.Get("1").ToInteger())), p2: portByID(uint64(sr.Get("2").ToInteger()))}
+			if r.p1 == nil || r.p1.env != e || r.kind == "t" && (r.p2 == nil || r.p2.env != e) {
+				continue
+			}
+			t.streams[po] = r
+			t.moving = append(t.moving, r.p1)
+			if r.kind == "t" {
+				t.moving = append(t.moving, r.p2)
+			}
+			continue
+		}
 		p := portByID(uint64(io.Get(itoa(i)).ToInteger()))
 		if po == nil || p == nil || p.env != e {
 			continue
@@ -163,6 +187,9 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 		msgReg.Unlock()
 	}
 	host = func(o *js.Object) (any, bool, error) {
+		if r, ok := t.streams[o]; ok {
+			return r, true, nil
+		}
 		if p := t.ports[o]; p != nil {
 			return portRef{p}, true, nil
 		}
@@ -172,6 +199,9 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 			}
 			return nil, false, &js.CloneError{What: "A MessagePort not in the transfer list"}
 		}
+		if name := e.unclonable(o); name != "" {
+			return nil, false, &js.CloneError{What: name + " object"}
+		}
 		return e.blobOut(o)
 	}
 	s, err := e.vm.Serialize(data, host)
@@ -180,6 +210,9 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 	}
 	pk := &packet{data: s, ports: t.order}
 	for _, p := range t.order {
+		move(p)
+	}
+	for _, p := range t.moving {
 		move(p)
 	}
 	return pk, nil
@@ -225,6 +258,15 @@ func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 		switch r := x.(type) {
 		case portRef:
 			return e.portHere(r.p), nil
+		case streamRef:
+			if e.streamInFn.IsUndefined() {
+				return js.Undefined, &js.CloneError{What: "A stream"}
+			}
+			p2 := js.Undefined
+			if r.p2 != nil {
+				p2 = e.portHere(r.p2)
+			}
+			return e.call(e.streamInFn, js.Undefined, vm.ToValue(r.kind), e.portHere(r.p1), p2), nil
 		case blobRef:
 			opts := vm.NewObject()
 			opts.Set("type", js.Str(r.ctype))
@@ -332,6 +374,23 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		a.other, b.other = b, a
 		return vm.ToValue([]any{a.id, b.id})
 	})
+	// streamHooks(streamIn): makes a stream that came in a message.
+	host.SetOperation("streamHooks", 0, func(c js.Call) js.Value {
+		e.streamInFn = c.Arg(0)
+		return js.Undefined
+	})
+	// cloneTransfer(data, transferObjs, transferIds): structuredClone with
+	// a transfer list, as a message to here.
+	host.SetOperation("cloneTransfer", 0, func(c js.Call) js.Value {
+		pk, err := e.pack(e, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2)))
+		if err == nil {
+			var v js.Value
+			if v, _, err = e.unpack(pk); err == nil {
+				return v
+			}
+		}
+		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone' on 'Window': "+err.Error()))
+	})
 	host.SetOperation("portHooks", 0, func(c js.Call) js.Value {
 		e.portMsgFn, e.portMakeFn, e.portTakeFn, e.portCloseFn = c.Arg(0), c.Arg(1), c.Arg(2), c.Arg(3)
 		return js.Undefined
@@ -348,7 +407,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		msgReg.Unlock()
 		if to == nil || p.closed || to.closed {
 			// Nowhere to go: the ports in it are lost with it.
-			for _, x := range t.order {
+			for _, x := range append(t.order, t.moving...) {
 				e.closePort(x)
 			}
 			return js.Undefined
@@ -498,4 +557,15 @@ func (e *scriptEnv) bcKey(name string) string {
 		o = e.z.storageKey(e.z.pageURL()) // partitioned, as storage is
 	}
 	return o + "\x00" + name
+}
+
+// unclonable names the platform interface o is one of that a message
+// can't carry ("" when it isn't).
+func (e *scriptEnv) unclonable(o *js.Object) string {
+	for _, name := range unserializable {
+		if c := e.vm.Global().Get(name).Object(); c != nil && e.vm.InstanceOf(o.Value(), c) {
+			return name
+		}
+	}
+	return ""
 }

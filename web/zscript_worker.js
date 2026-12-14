@@ -16,7 +16,7 @@
     "CountQueuingStrategy", "Crypto", "CryptoKey", "CustomEvent", "DOMException", "DOMMatrix", "DOMMatrixReadOnly", "DOMPoint",
     "DOMPointReadOnly", "DOMRect", "DOMRectReadOnly",
     "ErrorEvent", "Event", "EventTarget", "File", "FileList", "FileReader", "FormData", "Headers", "ImageData", "Intl",
-    "MessageChannel", "MessageEvent", "MessagePort", "Performance", "PerformanceEntry", "PerformanceMark",
+    "MessageChannel", "MessageEvent", "MessagePort", "Origin", "Performance", "PerformanceEntry", "PerformanceMark",
     "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming", "PermissionStatus", "Permissions",
     "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
     "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "Request",

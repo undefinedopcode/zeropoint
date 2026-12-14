@@ -54,17 +54,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 		z.closeFrames(nil)
 		return
 	}
-	// The document's iframes, found again only when its tree changed.
-	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
-		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Shape, z.frameScan.els[:0]
-		d.dom.Root.Walk(func(n *dom.Node) bool {
-			if n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == "" {
-				z.frameScan.els = append(z.frameScan.els, n)
-			}
-			return true
-		})
-	}
-	els := z.frameScan.els
+	els := z.scanFrames(d)
 	if len(els) == 0 && len(z.frames) == 0 {
 		z.loadIfFramesLoaded()
 		return
@@ -107,6 +97,58 @@ func (z *Zero) syncFrames(ts *text.System) {
 	}
 	z.framesChanged()
 	z.loadIfFramesLoaded()
+}
+
+// scanFrames is d's iframes, in tree order (found again only when its
+// tree changed).
+func (z *Zero) scanFrames(d *zeroDoc) []*dom.Node {
+	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
+		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Shape, z.frameScan.els[:0]
+		d.dom.Root.Walk(func(n *dom.Node) bool {
+			if n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == "" {
+				z.frameScan.els = append(z.frameScan.els, n)
+			}
+			return true
+		})
+	}
+	return z.frameScan.els
+}
+
+// frameEls is the iframes of the document scripts see (laid out or not
+// yet), in tree order: those last found, unless a frame was made for one
+// since (it's found again then, not each time the tree changes).
+func (z *Zero) frameEls() []*dom.Node {
+	d := z.cur
+	if z.js != nil && !z.js.closed {
+		d = z.js.d
+	}
+	if d == nil || d.dom == nil {
+		return nil
+	}
+	if z.frameScan.doc != d {
+		return z.scanFrames(d)
+	}
+	listed := 0
+	for _, n := range z.frameScan.els {
+		if z.frames[n] != nil {
+			listed++
+		}
+	}
+	if listed < len(z.frames) {
+		for n := range z.frames {
+			found := false
+			for _, x := range z.frameScan.els {
+				if x == n {
+					found = true
+					break
+				}
+			}
+			if !found && n.Connected() && n.Doc() == d.dom {
+				return z.scanFrames(d)
+			}
+		}
+	}
+	return z.frameScan.els
 }
 
 // loadIfFramesLoaded lets a window's load that waited for its frames go,
@@ -235,7 +277,7 @@ func (z *Zero) frameSource(f *zframe) {
 	switch {
 	case strings.HasPrefix(src, "srcdoc:"):
 		f.label = "about:srcdoc"
-		f.child.LoadHTML(strings.TrimPrefix(src, "srcdoc:"), z.docURL())
+		f.child.loadSrcdoc(strings.TrimPrefix(src, "srcdoc:"), z.docURL())
 	case src == "about:blank":
 		f.label = "about:blank"
 		f.child.blankNow(z.docURL())
@@ -258,7 +300,11 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy string) {
 		return
 	}
 	z.mu.Lock()
-	z.hist.Push(u.String())
+	if z.hist.initialBlank() {
+		z.hist.Replace(u.String())
+	} else {
+		z.hist.Push(u.String())
+	}
 	z.mu.Unlock()
 	z.navigate(u, "", false, navOpts{from: from, policy: policy})
 }
@@ -455,6 +501,12 @@ func (z *Zero) frameKey(e zp.WebKey) (handled, ok bool) {
 		return z.tab(e.Mods&zp.ModShift != 0), true
 	}
 	return false, true
+}
+
+// sandboxed says z is a frame sandboxed without the keyword allow.
+func (z *Zero) sandboxed(allow string) bool {
+	h := z.host
+	return h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), allow)
 }
 
 func hasToken(list, tok string) bool {

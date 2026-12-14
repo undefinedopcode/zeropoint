@@ -201,7 +201,10 @@ func (z *Zero) blankNow(base string) {
 	z.mu.Lock()
 	z.doc = d
 	z.loading = false
-	z.hist.Push(u.String())
+	z.hist.Push("about:blank") // (its URL; its origin and base URL are base's)
+	if e, ok := z.hist.Current(); ok {
+		d.histDoc = e.Doc
+	}
 	z.mu.Unlock()
 	z.scriptsFor(d)
 }

@@ -155,7 +155,7 @@ type scriptEnv struct {
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
-	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn sobek.Value
+	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn sobek.Value
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
@@ -682,7 +682,8 @@ func (e *scriptEnv) startScripts() {
 		if n.Is(atom.Template) {
 			return false
 		}
-		if blankIframe(n) {
+		if n.Is(atom.Iframe) && n.Namespace == "" {
+			// (its window is there for the scripts after it)
 			list = append(list, &scriptSource{n: n, blank: true})
 			return true
 		}
@@ -742,6 +743,9 @@ func (e *scriptEnv) startScripts() {
 				}
 				e.ran[s.n] = true
 				if s.blank {
+					if s.n.Connected() && e.z.ensureFrame(s.n) != nil {
+						e.z.framesUpdate(true)
+					}
 					if blankIframe(s.n) && s.n.Connected() {
 						e.fireOn(s.n, "load", false)
 					}

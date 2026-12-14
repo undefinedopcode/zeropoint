@@ -20,6 +20,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // The engine's side of scripting: a document shown whole gets a scriptEnv;
@@ -389,16 +390,22 @@ func (z *Zero) scriptOpen(link string) {
 }
 
 // scriptPushURL is history.pushState and replaceState: the address
-// changes, the page stays.
-func (z *Zero) scriptPushURL(link string, replace bool) {
+// changes (to link; "" keeps it), the page stays, and the entry has the
+// state the document d gave.
+func (z *Zero) scriptPushURL(link string, replace bool, state any, d *zeroDoc) {
 	z.mu.Lock()
-	if e, ok := z.hist.Current(); ok {
-		e.ScrollY = z.scrollY
+	cur, ok := z.hist.Current()
+	if ok {
+		cur.ScrollY = z.scrollY
+		if link == "" {
+			link = cur.URL
+		}
 	}
-	if replace {
-		z.hist.Replace(link)
+	if replace && ok {
+		cur.URL, cur.State, cur.StateOf = link, state, d
 	} else {
-		z.hist.Push(link)
+		e := z.hist.PushSame(link)
+		e.State, e.StateOf = state, d
 	}
 	z.effects = append(z.effects, zp.WebNavigated{URL: link})
 	z.mu.Unlock()
@@ -815,4 +822,118 @@ func (z *Zero) interruptScripts() {
 	if e := z.jsLive.Load(); e != nil {
 		e.stop()
 	}
+}
+
+// historyState is history.state: the current entry's, if this document
+// gave it.
+func (e *scriptEnv) historyState() js.Value {
+	z := e.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if h, ok := z.hist.Current(); ok && h.StateOf == e.d {
+		if v, ok := h.State.(js.Value); ok {
+			return v
+		}
+	}
+	return js.Null
+}
+
+// sameDocMoved tells the page it moved to another of its own session
+// history entries (to u): popstate with the entry's state, then (a task
+// later) hashchange if the fragment changed.
+func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL string) {
+	e := z.scriptsOn()
+	if e == nil {
+		return
+	}
+	var st any = js.Null
+	if v, ok := state.(js.Value); ok && stateOf == e.d {
+		st = v
+	}
+	e.fire(windowKey{}, &jsEvent{typ: "popstate", kind: "PopStateEvent", trusted: true, init: map[string]any{"state": st, "hasUAVisualTransition": false}})
+	if hash {
+		e.post(func() {
+			e.fire(windowKey{}, &jsEvent{typ: "hashchange", kind: "HashChangeEvent", trusted: true, init: map[string]any{"oldURL": oldURL, "newURL": newURL}})
+		})
+	}
+}
+
+// docURL is the URL the shown document has now (pushState changes it).
+func (e *scriptEnv) docURL() *url.URL {
+	z := e.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if h, ok := z.hist.Current(); ok && z.doc == e.d {
+		if u, err := url.Parse(h.URL); err == nil {
+			return u
+		}
+	}
+	return e.d.url
+}
+
+// historyURL is pushState's and replaceState's url argument, s, resolved
+// against the document's base URL: a SyntaxError if it doesn't parse, a
+// SecurityError if the document's URL can't be rewritten to it.
+func (e *scriptEnv) historyURL(s string, replace bool) string {
+	what := "pushState"
+	if replace {
+		what = "replaceState"
+	}
+	abs := e.resolve(s)
+	if _, err := wurl.Parse(abs, nil); err != nil {
+		panic(e.domErr("SyntaxError", "Failed to execute '"+what+"' on 'History': '"+s+"' is not a valid URL."))
+	}
+	to, err := url.Parse(abs)
+	if err != nil || !canRewriteURL(e.docURL(), to) {
+		panic(e.domErr("SecurityError", "Failed to execute '"+what+"' on 'History': A history state object with URL '"+abs+"' cannot be created in a document with origin '"+urlPart(e.d.url, "origin")+"'."))
+	}
+	return to.String()
+}
+
+// fragmentNavigate is HTML's navigation to a fragment, when to is the
+// shown document's URL but for its fragment: at once, without leaving
+// the document (it scrolls, and is told: popstate, then hashchange). It
+// reports whether to was one.
+func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
+	z := e.z
+	if e.gone() {
+		return true // (a window gone: its Location does nothing)
+	}
+	u, err := url.Parse(to)
+	if err != nil || !strings.Contains(to, "#") {
+		return false
+	}
+	z.mu.Lock()
+	cur, ok := z.hist.Current()
+	var c *url.URL
+	if ok {
+		c, _ = url.Parse(cur.URL)
+	}
+	if c == nil || z.doc != e.d || !sameDoc(c, u) {
+		z.mu.Unlock()
+		return false
+	}
+	old := cur.URL
+	cur.ScrollY = z.scrollY
+	if replace {
+		cur.URL, cur.State, cur.StateOf = to, nil, nil
+	} else {
+		z.hist.PushSame(to)
+	}
+	z.effects = append(z.effects, zp.WebNavigated{URL: to})
+	z.mu.Unlock()
+	frag := u.Fragment
+	e.post(func() { z.scrollToID(frag) })
+	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment, old, to)
+	return true
+}
+
+// gone says e's window has no browsing context any more (its iframe was
+// removed, or it was closed).
+func (e *scriptEnv) gone() bool {
+	e.mu.Lock()
+	closed := e.closed
+	e.mu.Unlock()
+	z := e.z
+	return closed || z.handle != 0 && engineOf(z.handle) == nil || z.host != nil && !z.host.el.Connected()
 }

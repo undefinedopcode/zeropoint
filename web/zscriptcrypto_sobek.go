@@ -182,6 +182,8 @@ func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 		}
 		return sobek.Undefined()
 	})
+	// site(host): its registrable domain, or itself (Origin.isSameSite).
+	host.Set("site", func(h string) string { return originSite(h) })
 	host.Set("random", func(n int) sobek.Value {
 		b := make([]byte, max(0, n))
 		rand.Read(b)

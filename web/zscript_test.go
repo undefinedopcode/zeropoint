@@ -420,6 +420,10 @@ func TestScriptNavigation(t *testing.T) {
 		t.Errorf("location: %s", got)
 	}
 	z.follow(z.resolve(z.cur.dom.ByID("js").Attr("href")), false)
+	if got := eval(t, z, `document.body.className`); got != "" {
+		t.Errorf("javascript: link ran at once, not a task later")
+	}
+	waitJS(t, z, `document.body.className === "hit"`)
 	if got := eval(t, z, `document.body.className`); got != "hit" {
 		t.Errorf("javascript: link: %s", got)
 	}
