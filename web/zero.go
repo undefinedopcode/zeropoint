@@ -129,6 +129,8 @@ type Zero struct {
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
+	sessMu                           sync.Mutex
+	sessions                         map[string]*webStorage     // sessionStorage by storage key (the top level's)
 	frameAnc                         atomic.Pointer[[]*url.URL] // the pages its frame's in, nearest first (frameFetcher)
 	activeUntil                      time.Time                  // transient user activation
 	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)

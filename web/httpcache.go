@@ -40,7 +40,7 @@ const cacheMax = 8 << 20
 
 // cacheEntry is a kept response: its head (as JSON) and body.
 type cacheEntry struct {
-	URL     string
+	URL     string // the key: the partition, then the URL (cacheKey)
 	Status  int
 	Header  http.Header
 	Stored  time.Time // when it was fetched or last revalidated

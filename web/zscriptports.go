@@ -494,6 +494,8 @@ func (e *scriptEnv) bcKey(name string) string {
 	o := e.z.docOrigin()
 	if o == "null" {
 		o = "null:" + strconv.FormatUint(e.z.winHandle(), 10)
+	} else {
+		o = e.z.storageKey(e.z.pageURL()) // partitioned, as storage is
 	}
 	return o + "\x00" + name
 }

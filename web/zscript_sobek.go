@@ -297,7 +297,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 		e.startTrace()
 	}
 	e.storage = z.storageFor(d.url)
-	e.session = newWebStorage("")
+	e.session = z.sessionFor(d.url)
 	e.shape = d.dom.Shape
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
 	e.mods = newModLoader(e)

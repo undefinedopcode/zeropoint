@@ -660,10 +660,11 @@ func newWebStorage(path string) *webStorage {
 	return s
 }
 
-// storageFor is the localStorage of u's origin: one per origin and
-// directory, shared by every engine (as tabs share it).
+// storageFor is the localStorage of a page at u: one per storage key
+// (storageKey) and directory, shared by every engine (as tabs share
+// it).
 func (z *Zero) storageFor(u *url.URL) *webStorage {
-	o := origin(u)
+	o := z.storageKey(u)
 	if o == "null" {
 		return newWebStorage("") // files and the like: for the page's life
 	}

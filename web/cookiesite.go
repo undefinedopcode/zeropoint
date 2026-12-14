@@ -133,6 +133,39 @@ func chainSites(chain []*url.URL) (top string, cross bool) {
 	return top, cross
 }
 
+// requestTop is the top-level site a request is for, and whether it's
+// from (or, a frame's navigation, for) a frame of another site than
+// that: its partition, for the HTTP cache as for cookies.
+func requestTop(r *Request) (top string, cross bool) {
+	s := cookieSite(r.URL)
+	nav := r.Mode == "navigate" || r.Mode == "" && (r.Dest == "document" || r.Dest == "iframe")
+	frames := r.Frames
+	if len(frames) == 0 {
+		if nav {
+			return s, false
+		}
+		page := r.Initiator
+		if page == nil {
+			page = r.Referrer
+		}
+		frames = []*url.URL{page}
+	}
+	top, cross = chainSites(frames)
+	if top == "" {
+		return s, false
+	}
+	return top, cross || nav && s != top
+}
+
+// cacheKey is r's key in the HTTP cache: its URL, kept apart for each
+// top-level site (and a frame of another site under it), as browsers
+// keep theirs, so that one site can't tell from what's quick to load
+// which others were visited.
+func cacheKey(r *Request) string {
+	top, cross := requestTop(r)
+	return partitionKey(top, cross) + " " + r.URL.String()
+}
+
 // requestJar is the jar as a request sees it, hop by hop through its
 // redirects (an http.CookieJar for the client that sends it).
 type requestJar struct {

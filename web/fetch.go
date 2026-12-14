@@ -269,11 +269,11 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if r.Upgrade {
 		return f.upgrade(req, r)
 	}
-	key := r.URL.String()
+	key := cacheKey(r)
 	tl := f.Timeline
 	var rt *RequestTiming
 	if tl != nil {
-		rt = &RequestTiming{URL: key, Dest: r.Dest, Start: time.Now()}
+		rt = &RequestTiming{URL: r.URL.String(), Dest: r.Dest, Start: time.Now()}
 		tl.request(rt)
 	}
 	failed := func(err error) error {
@@ -394,7 +394,7 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(data) <= cacheMax && resp.Request.URL.String() == key {
+		if len(data) <= cacheMax && resp.Request.URL.String() == r.URL.String() {
 			f.Cache.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: out.Header.Clone(),
 				Stored: time.Now(), Request: sent, body: data})
 		}
