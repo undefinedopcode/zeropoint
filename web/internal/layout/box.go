@@ -327,8 +327,21 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 	var out []*Box
 	ps := style.Of(n)
+	// A closed <details> shows only its summary (its first <summary>).
+	closed, summary := n.Namespace == "" && n.Is(atom.Details) && !n.HasAttr("open"), (*dom.Node)(nil)
+	if closed {
+		for ch := n.FirstChild; ch != nil; ch = ch.Next {
+			if ch.Type == dom.ElementNode && ch.Namespace == "" && ch.Is(atom.Summary) {
+				summary = ch
+				break
+			}
+		}
+	}
 	// By the flat tree: a shadow host's shadow tree, slots' assignees.
 	dom.FlatChildren(n, func(ch *dom.Node) {
+		if closed && ch != summary {
+			return
+		}
 		switch ch.Type {
 		case dom.TextNode:
 			if ch.Data == "" || ps == nil {

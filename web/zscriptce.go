@@ -151,6 +151,9 @@ func (e *scriptEnv) setupCustomElements() {
 		if name == "slot" || name == "name" && n.Tag == "slot" {
 			e.slotWatch(n.Parent)
 		}
+		if name == "open" && n.Is(atom.Details) && n.Namespace == "" {
+			e.detailsToggled(n, had)
+		}
 		if n.State&dom.Custom == 0 {
 			return
 		}

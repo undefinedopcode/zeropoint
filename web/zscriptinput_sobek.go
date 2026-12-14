@@ -287,13 +287,10 @@ func (e *scriptEnv) setupInput() {
 		}, nil)
 		e.acc(p, "willValidate", func(n *dom.Node) any { return willValidate(n) }, nil)
 		e.acc(p, "validationMessage", func(n *dom.Node) any {
-			if willValidate(n) && e.valueMissing(n) {
-				if n.Is(atom.Input) && (inputType(n) == "checkbox") {
-					return "Please check this box if you want to proceed."
-				}
-				return "Please fill out this field."
+			if !willValidate(n) {
+				return ""
 			}
-			return ""
+			return validationMessage(n, e.validity(n), e.custom[n])
 		}, nil)
 	}
 	for _, k := range [][2]string{{"autocomplete", "autocomplete"}, {"dirName", "dirname"}} {

@@ -390,12 +390,12 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 // validitySym holds a ValidityState's element.
 var validitySym = js.NewSlotKey("validity")
 
-// setupValidity makes ValidityState: a field is valid unless it's
-// required and empty (the other constraints aren't checked yet).
+// setupValidity makes ValidityState, for the constraints formvalid.go
+// checks.
 func (e *scriptEnv) setupValidity(html *js.Object) {
 	vm := e.vm
 	p := e.ctor("ValidityState", nil)
-	missing := func(c js.Call) bool {
+	flags := func(c js.Call) validityFlags {
 		o := c.This.Object()
 		var n *dom.Node
 		if o != nil {
@@ -406,20 +406,13 @@ func (e *scriptEnv) setupValidity(html *js.Object) {
 		if n == nil {
 			panic(vm.TypeError("Illegal invocation"))
 		}
-		return e.valueMissing(n)
+		return e.validity(n)
 	}
 	for _, k := range []string{"valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow",
 		"rangeOverflow", "stepMismatch", "badInput", "customError", "valid"} {
 		k := k
 		p.DefineAccessor(k, vm.ToValue(func(c js.Call) js.Value {
-			m := missing(c)
-			switch k {
-			case "valueMissing":
-				return vm.ToValue(m)
-			case "valid":
-				return vm.ToValue(!m)
-			}
-			return vm.ToValue(false)
+			return vm.ToValue(flags(c).get(k))
 		}).Object(), nil, js.Enumerable|js.Configurable)
 	}
 	e.acc(html, "validity", func(n *dom.Node) any {
@@ -507,4 +500,37 @@ func (e *scriptEnv) setupMediaQueryList() {
 	p.Set("addListener", vm.ToValue(call("addEventListener")))
 	p.Set("removeListener", vm.ToValue(call("removeEventListener")))
 	e.handlerProps(p, "change")
+}
+
+// validity is n's ValidityState.
+func (e *scriptEnv) validity(n *dom.Node) validityFlags {
+	var f validityFlags
+	f.valueMissing = e.valueMissing(n)
+	f.customError = e.custom[n] != ""
+	if n.Is(atom.Input) {
+		inputConstraints(&f, n, inputType(n), e.wrap(n).Object().Get("value").String(), e.patternMatches)
+	}
+	return f
+}
+
+// patternMatches says whether all of v matches pattern p, compiled with
+// the v flag as HTML has it (a pattern that doesn't compile matches
+// anything).
+func (e *scriptEnv) patternMatches(p, v string) bool {
+	vm := e.vm
+	re := vm.Global().Get("RegExp")
+	// (the pattern must compile on its own: "a)(b" doesn't escape the group)
+	if _, err := vm.Construct(re, js.Str(p), js.Str("v")); err != nil {
+		return true
+	}
+	rx, err := vm.Construct(re, js.Str("^(?:"+p+")$"), js.Str("v"))
+	if err != nil {
+		return true
+	}
+	test, ok := assertFunction(rx.Get("test"))
+	if !ok {
+		return true
+	}
+	r, err := test(rx.Value(), js.Str(v))
+	return err != nil || r.Truthy()
 }

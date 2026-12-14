@@ -347,48 +347,22 @@ func (e *scriptEnv) setupForms() {
 		z.restyled()
 	}
 	e.acc(html, "value", func(n *dom.Node) any {
-		fm, f := e.field(n)
-		switch {
-		case n.Is(atom.Option):
-			return optionValue(n)
-		case f == nil && n.Is(atom.Select):
-			for _, o := range options(n) {
-				if o.HasAttr("selected") {
-					return optionValue(o)
-				}
+		v := e.rawValue(n)
+		if s, ok := v.(string); ok && n.Is(atom.Input) {
+			if t := inputType(n); valueSanitized(t) {
+				return sanitizeValue(n, t, s)
 			}
-			if os := options(n); len(os) > 0 {
-				return optionValue(os[0])
-			}
-			return ""
-		case f == nil && n.Is(atom.Textarea):
-			return n.TextContent()
-		case f == nil:
-			v, _ := attrValue(n, "value")
-			if n.Is(atom.Input) && v == "" && (n.Attr("type") == "checkbox" || n.Attr("type") == "radio") {
-				return "on"
-			}
-			return v
 		}
-		v := fm.value(f)
-		switch f.kind {
-		case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
-			if f.value == "" && (f.kind == fieldCheck || f.kind == fieldRadio) {
-				return "on"
-			}
-			return f.value
-		case fieldSelect:
-			return v.choice
-		case fieldRange:
-			return strconv.FormatFloat(v.num, 'f', -1, 64)
-		case fieldColor:
-			return v.color.Hex()
-		}
-		return v.text
+		return v
 	}, func(n *dom.Node, val sobek.Value) {
 		s := val.String()
 		if sobek.IsNull(val) && (n.Is(atom.Input) || n.Is(atom.Textarea)) {
 			s = "" // theirs are [LegacyNullToEmptyString]
+		}
+		if n.Is(atom.Input) {
+			if t := inputType(n); valueSanitized(t) {
+				s = sanitizeValue(n, t, s)
+			}
 		}
 		if old := e.wrap(n).(*sobek.Object).Get("value").String(); old != s {
 			delete(e.textSels, n) // a new value moves the caret to its end
@@ -596,12 +570,12 @@ func (e *scriptEnv) setupForms() {
 		}
 		return sobek.Undefined()
 	})
-	// Validity: whether it's missing a required value (the other checks
-	// aren't made yet); an invalid control gets an invalid event.
+	// Validity: an invalid control (one a constraint fails for) gets an
+	// invalid event.
 	valid := func(n *dom.Node) bool {
 		ok := true
 		check := func(x *dom.Node) {
-			if willValidate(x) && e.valueMissing(x) {
+			if willValidate(x) && !e.validity(x).valid() {
 				ok = false
 				e.fire(x, newEvent("invalid", false, true))
 			}
@@ -617,7 +591,17 @@ func (e *scriptEnv) setupForms() {
 	}
 	e.method(html, "checkValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return valid(n) })
 	e.method(html, "reportValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return valid(n) })
-	e.method(html, "setCustomValidity", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(html, "setCustomValidity", func(n *dom.Node, c sobek.FunctionCall) any {
+		if m := c.Argument(0).String(); m != "" {
+			if e.custom == nil {
+				e.custom = map[*dom.Node]string{}
+			}
+			e.custom[n] = m
+		} else {
+			delete(e.custom, n)
+		}
+		return sobek.Undefined()
+	})
 	e.setupValidity(html)
 	e.setupInput()
 	e.setupCanvas()
@@ -1846,4 +1830,46 @@ func navPlatform() string {
 		return "Linux i686"
 	}
 	return "Linux x86_64"
+}
+
+// rawValue is a control's value before its type's sanitization.
+func (e *scriptEnv) rawValue(n *dom.Node) any {
+	fm, f := e.field(n)
+	switch {
+	case n.Is(atom.Option):
+		return optionValue(n)
+	case f == nil && n.Is(atom.Select):
+		for _, o := range options(n) {
+			if o.HasAttr("selected") {
+				return optionValue(o)
+			}
+		}
+		if os := options(n); len(os) > 0 {
+			return optionValue(os[0])
+		}
+		return ""
+	case f == nil && n.Is(atom.Textarea):
+		return n.TextContent()
+	case f == nil:
+		v, _ := attrValue(n, "value")
+		if n.Is(atom.Input) && v == "" && (n.Attr("type") == "checkbox" || n.Attr("type") == "radio") {
+			return "on"
+		}
+		return v
+	}
+	v := fm.value(f)
+	switch f.kind {
+	case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
+		if f.value == "" && (f.kind == fieldCheck || f.kind == fieldRadio) {
+			return "on"
+		}
+		return f.value
+	case fieldSelect:
+		return v.choice
+	case fieldRange:
+		return strconv.FormatFloat(v.num, 'f', -1, 64)
+	case fieldColor:
+		return v.color.Hex()
+	}
+	return v.text
 }

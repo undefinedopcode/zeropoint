@@ -53,6 +53,11 @@ var scriptIfaces string
 
 // scriptEnv is a document's scripting: its JS runtime and event loop.
 type scriptEnv struct {
+	// toggles are the <details> with a toggle event to come, and
+	// whether each was open.
+	toggles map[*dom.Node]bool
+	// custom holds setCustomValidity's messages.
+	custom map[*dom.Node]string
 	// The window graph's callbacks into the prelude (zscriptframe.go):
 	// a message arrived, the frames changed (and what they were).
 	winMessageFn, framesFn js.Value

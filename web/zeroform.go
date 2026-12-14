@@ -805,6 +805,11 @@ func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool) 
 // pageClick handles a click on the page that a control doesn't take: a
 // <button> or a button the page styled, a <label>.
 func (z *Zero) pageClick(n *dom.Node) bool {
+	if d := summaryDetails(n); d != nil {
+		toggleDetails(d)
+		z.restyled()
+		return true
+	}
 	fm := z.form
 	if fm == nil {
 		return false

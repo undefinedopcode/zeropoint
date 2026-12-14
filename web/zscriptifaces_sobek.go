@@ -215,12 +215,12 @@ func (e *scriptEnv) setupAttrs(node, el *sobek.Object) {
 // validitySym holds a ValidityState's element.
 var validitySym = sobek.NewPrivateSymbol("validity")
 
-// setupValidity makes ValidityState: a field is valid unless it's
-// required and empty (the other constraints aren't checked yet).
+// setupValidity makes ValidityState, for the constraints formvalid.go
+// checks.
 func (e *scriptEnv) setupValidity(html *sobek.Object) {
 	vm := e.vm
 	p := e.ctor("ValidityState", nil)
-	missing := func(c sobek.FunctionCall) bool {
+	flags := func(c sobek.FunctionCall) validityFlags {
 		o, _ := c.This.(*sobek.Object)
 		var n *dom.Node
 		if o != nil {
@@ -231,20 +231,13 @@ func (e *scriptEnv) setupValidity(html *sobek.Object) {
 		if n == nil {
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
-		return e.valueMissing(n)
+		return e.validity(n)
 	}
 	for _, k := range []string{"valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow",
 		"rangeOverflow", "stepMismatch", "badInput", "customError", "valid"} {
 		k := k
 		p.DefineAccessorProperty(k, vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			m := missing(c)
-			switch k {
-			case "valueMissing":
-				return vm.ToValue(m)
-			case "valid":
-				return vm.ToValue(!m)
-			}
-			return vm.ToValue(false)
+			return vm.ToValue(flags(c).get(k))
 		}), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
 	e.acc(html, "validity", func(n *dom.Node) any {
@@ -348,4 +341,36 @@ func (r attrRef) resolve() attrRef {
 		return attrRef{n: r.own.el, name: r.name}
 	}
 	return r
+}
+
+// validity is n's ValidityState.
+func (e *scriptEnv) validity(n *dom.Node) validityFlags {
+	var f validityFlags
+	f.valueMissing = e.valueMissing(n)
+	f.customError = e.custom[n] != ""
+	if n.Is(atom.Input) {
+		inputConstraints(&f, n, inputType(n), e.wrap(n).(*sobek.Object).Get("value").String(), e.patternMatches)
+	}
+	return f
+}
+
+// patternMatches says whether all of v matches pattern p (a pattern
+// that doesn't compile matches anything). (HTML compiles it with the v
+// flag; this engine has u.)
+func (e *scriptEnv) patternMatches(p, v string) bool {
+	vm := e.vm
+	// (the pattern must compile on its own: "a)(b" doesn't escape the group)
+	if _, err := vm.New(vm.Get("RegExp"), vm.ToValue(p), vm.ToValue("u")); err != nil {
+		return true
+	}
+	rx, err := vm.New(vm.Get("RegExp"), vm.ToValue("^(?:"+p+")$"), vm.ToValue("u"))
+	if err != nil {
+		return true
+	}
+	test, ok := sobek.AssertFunction(rx.Get("test"))
+	if !ok {
+		return true
+	}
+	r, err := test(rx, vm.ToValue(v))
+	return err != nil || r.ToBoolean()
 }

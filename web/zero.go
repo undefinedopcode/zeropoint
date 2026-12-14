@@ -1238,8 +1238,16 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 		if f := z.focusEl; f != nil && z.fieldAt(f) != nil && z.pageClick(f) {
 			return true
 		}
+		if f := z.focusEl; f != nil && summaryDetails(f) != nil {
+			z.keyClick(f)
+			return true
+		}
 	case zp.Key(' '):
 		if f := z.focusEl; f != nil && z.fieldAt(f) != nil && z.pageClick(f) {
+			return true
+		}
+		if f := z.focusEl; f != nil && summaryDetails(f) != nil {
+			z.keyClick(f)
 			return true
 		}
 	case zp.KeyEscape:
