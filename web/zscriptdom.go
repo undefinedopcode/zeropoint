@@ -967,7 +967,7 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 			if found != nil {
 				return false
 			}
-			if x != n && x.Type == dom.ElementNode && css.MatchesAny(cs, x) {
+			if x != n && x.Type == dom.ElementNode && css.MatchesAnyIn(cs, x, n) {
 				found = x
 			}
 			return found == nil
@@ -986,7 +986,7 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 		if ns, ok := e.queried(k); ok {
 			return ns
 		}
-		ns := descendants(n, func(x *dom.Node) bool { return css.MatchesAny(cs, x) })
+		ns := descendants(n, func(x *dom.Node) bool { return css.MatchesAnyIn(cs, x, n) })
 		e.keep(k, cs, ns)
 		return ns
 	})
@@ -1096,8 +1096,14 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			func(n *dom.Node, v js.Value) { n.SetAttr(attr, v.String()) })
 	}
 	reflectBool := func(o *js.Object, prop, attr string) {
-		e.acc(o, prop, func(n *dom.Node) any { _, ok := attrValue(n, attr); return ok },
+		e.acc(o, prop, func(n *dom.Node) any {
+			_, ok := attrValue(n, attr)
+			return ok || attr == "async" && n.ForceAsync // a script's is forced till set
+		},
 			func(n *dom.Node, v js.Value) {
+				if attr == "async" {
+					n.ForceAsync = false
+				}
 				if v.Truthy() {
 					n.SetAttr(attr, "")
 				} else {
@@ -1322,14 +1328,14 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	})
 	// Selectors.
 	e.method(el, "matches", func(n *dom.Node, c js.Call) any {
-		return css.MatchesAny(e.selectors(c.Arg(0).String()), n)
+		return css.MatchesAnyIn(e.selectors(c.Arg(0).String()), n, n)
 	})
 	el.Set("webkitMatchesSelector", el.Get("matches"))
 	el.Set("msMatchesSelector", el.Get("matches"))
 	e.method(el, "closest", func(n *dom.Node, c js.Call) any {
 		cs := e.selectors(c.Arg(0).String())
 		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-			if css.MatchesAny(cs, x) {
+			if css.MatchesAnyIn(cs, x, n) {
 				return x
 			}
 		}

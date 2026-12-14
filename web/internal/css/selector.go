@@ -715,6 +715,23 @@ func (c *Complex) MatchesHost(e *dom.Node) bool {
 	return matchFrom(c, len(c.Compounds)-1, e, nil, true)
 }
 
+// MatchesAnyIn says whether e matches any of cs, :scope being scope (the
+// element querySelector, matches or closest was called on; nil: :root).
+func MatchesAnyIn(cs []*Complex, e, scope *dom.Node) bool {
+	if e == nil || e.Type != dom.ElementNode {
+		return false
+	}
+	if scope != nil && scope.Type != dom.ElementNode {
+		scope = nil // a document's or fragment's: its root
+	}
+	for _, c := range cs {
+		if matchFrom(c, len(c.Compounds)-1, e, scope, false) {
+			return true
+		}
+	}
+	return false
+}
+
 // MatchesAny says whether e matches any of cs.
 func MatchesAny(cs []*Complex, e *dom.Node) bool {
 	for _, c := range cs {
@@ -978,7 +995,12 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return true
 	case "has":
 		return hasMatch(e, s.Args)
-	case "root", "scope":
+	case "scope":
+		if scope != nil {
+			return e == scope
+		}
+		return e.Parent != nil && e.Parent.Type == dom.DocumentNode
+	case "root":
 		return e.Parent != nil && e.Parent.Type == dom.DocumentNode
 	case "empty":
 		for c := e.FirstChild; c != nil; c = c.Next {

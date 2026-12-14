@@ -150,7 +150,8 @@ type scriptEnv struct {
 	rafID      int
 	running    *dom.Node // the <script> running (document.currentScript)
 	ran        map[*dom.Node]bool
-	parsing    bool // the page's own scripts are running (document.write works)
+	inOrder    []*orderedRun // inserted scripts that run in order (async false), waiting
+	parsing    bool          // the page's own scripts are running (document.write works)
 	ready      string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.
@@ -1035,6 +1036,13 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			return true
 		}
 		e.ran[x] = true
+		// a script made with async set false runs in turn with the others
+		// so made (Google's module loader counts on it)
+		var turn *orderedRun
+		if !x.ForceAsync && !x.HasAttr("async") && (x.HasAttr("src") || scriptKind(x) == scriptModule) {
+			turn = &orderedRun{}
+			e.inOrder = append(e.inOrder, turn)
+		}
 		if scriptKind(x) == scriptModule {
 			s := &scriptSource{n: x, module: true, done: make(chan struct{})}
 			if src := strings.TrimSpace(x.Attr("src")); src != "" {
@@ -1045,15 +1053,17 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			go func() {
 				e.fetchModule(s)
 				e.post(func() {
-					if s.err != nil {
-						e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
-						e.fireOn(x, "error", false)
-						return
-					}
-					e.mods.run(s.modURL)
-					if s.url != "" {
-						e.fireOn(x, "load", false)
-					}
+					e.whenTurn(turn, func() {
+						if s.err != nil {
+							e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
+							e.fireOn(x, "error", false)
+							return
+						}
+						e.mods.run(s.modURL)
+						if s.url != "" {
+							e.fireOn(x, "load", false)
+						}
+					})
 				})
 			}()
 			return true
@@ -1063,14 +1073,16 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			go func() {
 				e.fetchScript(s)
 				e.post(func() {
-					if s.err != nil {
-						e.fireOn(x, "error", false)
-						return
-					}
-					e.running = x
-					e.run(s.url, s.src)
-					e.running = nil
-					e.fireOn(x, "load", false)
+					e.whenTurn(turn, func() {
+						if s.err != nil {
+							e.fireOn(x, "error", false)
+							return
+						}
+						e.running = x
+						e.run(s.url, s.src)
+						e.running = nil
+						e.fireOn(x, "load", false)
+					})
 				})
 			}()
 			return true

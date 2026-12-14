@@ -396,6 +396,7 @@ func (e *scriptEnv) createElement(tag string, is string) *dom.Node {
 		}
 	}
 	n := e.d.dom.NewElement(tag)
+	n.ForceAsync = tag == "script"
 	if is != "" {
 		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: is})
 	}

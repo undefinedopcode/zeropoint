@@ -93,6 +93,11 @@ type Node struct {
 	// Script is the script engine's object for the node (it lives as
 	// long as the node); dom doesn't look inside.
 	Script any
+	// ForceAsync is a <script>'s "force async": one a script made (not
+	// the parser) runs as soon as it's fetched, unless its async was set
+	// false, when the document's ordered ones run in the order they were
+	// put in.
+	ForceAsync bool
 
 	classes []string // cached split of the class attribute
 	clsSrc  string
