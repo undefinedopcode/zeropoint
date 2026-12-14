@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -261,5 +262,20 @@ func TestReferrerPolicyInPages(t *testing.T) {
 		z2.Load("https://b.test/")
 		z2.WaitLoaded(2e9)
 		waitEval(t, z2, `location.href == "https://b.test/" && document.getElementById("ok") ? "y" : ""`)
+	}
+}
+
+// The user agent's platform is the OS's as Chrome reports it, and the
+// plain one borrows nothing of Chrome's.
+func TestUserAgentPlatform(t *testing.T) {
+	want := map[string]string{"darwin": "(Macintosh; Intel Mac OS X 10_15_7)", "windows": "(Windows NT 10.0; Win64; x64)"}[runtime.GOOS]
+	if want == "" {
+		want = "(X11; Linux x86_64)"
+	}
+	if !strings.HasPrefix(DefaultUserAgent, "Mozilla/5.0 "+want+" AppleWebKit/537.36 (KHTML, like Gecko) Chrome/") {
+		t.Errorf("UA: %s", DefaultUserAgent)
+	}
+	if PlainUserAgent != "Mozilla/5.0 "+want+" zeropoint/0.1.0" {
+		t.Errorf("plain UA: %s", PlainUserAgent)
 	}
 }

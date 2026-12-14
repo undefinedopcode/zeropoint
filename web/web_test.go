@@ -143,6 +143,14 @@ func TestNetFetcher(t *testing.T) {
 	if r.URL.Path != "/new" || r.ContentType != "text/html" || r.Charset != "utf-8" || string(body) != "<p>hi</p>" || ua != DefaultUserAgent {
 		t.Fatalf("got %v %q %q %q, ua %q", r.URL, r.ContentType, r.Charset, body, ua)
 	}
+	// A user agent changed while in use: the next request's.
+	f.SetUserAgent(PlainUserAgent)
+	if r2, err := f.Fetch(context.Background(), &Request{URL: u}); err != nil || ua != PlainUserAgent {
+		t.Fatalf("after SetUserAgent: %v, ua %q", err, ua)
+	} else {
+		r2.Body.Close()
+	}
+	f.SetUserAgent("")
 
 	d := t.TempDir()
 	os.WriteFile(filepath.Join(d, "index.html"), []byte("<p>file</p>"), 0o644)

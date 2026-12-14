@@ -17,8 +17,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -117,6 +119,22 @@ type NetFetcher struct {
 	mu    sync.Mutex
 	hosts map[string]*hostGate
 	hints hintStore
+	ua    atomic.Pointer[string] // SetUserAgent's
+}
+
+// SetUserAgent changes the user agent the fetcher's requests (and the
+// pages it loads after) give, while it's in use: "" is UserAgent's.
+func (f *NetFetcher) SetUserAgent(ua string) { f.ua.Store(&ua) }
+
+// userAgent is what the fetcher's requests say they are.
+func (f *NetFetcher) userAgent() string {
+	if p := f.ua.Load(); p != nil && *p != "" {
+		return *p
+	}
+	if f.UserAgent != "" {
+		return f.UserAgent
+	}
+	return DefaultUserAgent
 }
 
 // NewBrowserFetcher is a NetFetcher that keeps what a browser does
@@ -151,8 +169,33 @@ func dataHome() string {
 // name at the end. Sites send browsers they don't recognise a stripped
 // or legacy page (Google's, whose searches it then takes for a bot's).
 // Chrome's version is as Chrome reports it (the major only); bump it
-// now and then, or sites will warn of an old browser.
-const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 zeropoint/" + Version
+// now and then, or sites will warn of an old browser. The platform is
+// the one Chrome reports for the OS, frozen as Chrome freezes it (so it
+// agrees with Sec-CH-UA-Platform and navigator.platform).
+var DefaultUserAgent = "Mozilla/5.0 (" + uaPlatform() + ") " + chromeCompat + " zeropoint/" + Version
+
+// PlainUserAgent is the user agent without the tokens borrowed from
+// Chrome: only our own name, after the Mozilla/5.0 and platform nearly
+// every site's sniffing wants. A NetFetcher's UserAgent, for users who'd
+// rather sites saw what we are than gave us the pages Chrome gets.
+var PlainUserAgent = "Mozilla/5.0 (" + uaPlatform() + ") zeropoint/" + Version
+
+// chromeCompat are the tokens the user agent borrows from Chrome: current
+// stable's major version.
+const chromeCompat = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+
+// uaPlatform is the user agent's platform, as Chrome reports it for the
+// OS (frozen: the same macOS version and CPU on every Mac, x86_64 on
+// every Linux).
+func uaPlatform() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "Macintosh; Intel Mac OS X 10_15_7"
+	case "windows":
+		return "Windows NT 10.0; Win64; x64"
+	}
+	return "X11; Linux x86_64"
+}
 
 var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect, Transport: browserTransport()}
 
@@ -284,11 +327,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		req.Header[k] = v
 	}
 	if req.Header.Get("User-Agent") == "" {
-		ua := f.UserAgent
-		if ua == "" {
-			ua = DefaultUserAgent
-		}
-		req.Header.Set("User-Agent", ua)
+		req.Header.Set("User-Agent", f.userAgent())
 	}
 	hs := newHeaderState(r, func(u *url.URL) http.Header { return f.hints.hintsFor(r, u) })
 	hs.first(req.Header, acceptLanguage(f.languages()))
