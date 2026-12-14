@@ -1088,7 +1088,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	g.Set("screen", screen)
 	nav := vm.NewObject()
 	ua := DefaultUserAgent
-	if nf, ok := z.fetch.(*NetFetcher); ok && nf.UserAgent != "" {
+	if nf := z.netFetcher(); nf != nil && nf.UserAgent != "" {
 		ua = nf.UserAgent
 	}
 	nav.Set("userAgent", ua)

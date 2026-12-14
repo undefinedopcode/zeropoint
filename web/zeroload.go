@@ -221,6 +221,8 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	for e := z.parentEngine(); e != nil; e = e.parentEngine() {
 		o.ancestors = append(o.ancestors, e.pageURL())
 	}
+	anc := o.ancestors
+	z.frameAnc.Store(&anc)
 	z.mu.Lock()
 	if z.cancel != nil {
 		z.cancel()
@@ -322,7 +324,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if z.host != nil {
 		dest = "iframe"
 	}
-	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user}
+	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
 		req.Header = http.Header{"Content-Type": {o.post.ctype}}

@@ -61,6 +61,12 @@ type Request struct {
 	// User says a navigation was the user's doing (a click), as
 	// Sec-Fetch-User says.
 	User bool
+	// Frames are where it's from, for its cookies (SameSite, partitioned
+	// ones): for a page's request, that page and the frames it's in,
+	// nearest first, the top level last; for a frame's navigation, the
+	// pages the frame's in. nil for a top-level navigation, or for a
+	// request whose Initiator (or Referrer) is a page at the top level.
+	Frames []*url.URL
 	// Upgrade asks for the connection itself (a WebSocket's handshake):
 	// over HTTP/1.1, not redirected, cached or decoded, outside the
 	// per-host limit, and with no time limit once it's open. A 101
@@ -297,9 +303,18 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	}
 	if f.Cookies != nil && !r.Anonymous {
 		cc := *c
-		cc.Jar = f.Cookies
-		if cc.CheckRedirect == nil {
-			cc.CheckRedirect = checkRedirect
+		rj := f.Cookies.requestCookies(r, method)
+		cc.Jar = rj
+		check := cc.CheckRedirect
+		if check == nil {
+			check = checkRedirect
+		}
+		cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if err := check(req, via); err != nil {
+				return err
+			}
+			rj.redirected(req)
+			return nil
 		}
 		c = &cc
 	}
@@ -403,7 +418,7 @@ func (f *NetFetcher) upgrade(req *http.Request, r *Request) (*Response, error) {
 	cc.Timeout = 0 // the socket lives as long as it's wanted
 	cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if f.Cookies != nil && !r.Anonymous {
-		cc.Jar = f.Cookies
+		cc.Jar = f.Cookies.requestCookies(r, http.MethodGet)
 	}
 	req.Header.Del("Accept-Encoding") // a handshake has no body to encode
 	resp, err := cc.Do(req)

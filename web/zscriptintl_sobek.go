@@ -74,7 +74,7 @@ func intlLocaleData(loc, section string) string {
 
 // languages are the user's languages (navigator.languages' source).
 func (e *scriptEnv) languages() []string {
-	if nf, ok := e.z.fetch.(*NetFetcher); ok {
+	if nf := e.z.netFetcher(); nf != nil {
 		return nf.languages()
 	}
 	return DefaultLanguages()

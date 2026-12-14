@@ -15,11 +15,14 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// CookieJar keeps cookies as browsers do (RFC 6265): by domain and path,
-// host-only or for a domain and its subdomains (never a public suffix),
-// secure ones only over https, and until they expire. Those that last
-// beyond the session are saved to a file, if it has one, a moment after
-// they change. It's safe for concurrent use.
+// CookieJar keeps cookies as browsers do (RFC 6265 and its revision,
+// 6265bis): by domain and path, host-only or for a domain and its
+// subdomains (never a public suffix), secure ones only over https, and
+// until they expire. SameSite says which requests from other sites get
+// them (none given is Lax); HttpOnly ones are never scripts'; Partitioned
+// ones (CHIPS) are kept apart for each top-level site they're set under.
+// Those that last beyond the session are saved to a file, if it has one,
+// a moment after they change. It's safe for concurrent use.
 type CookieJar struct {
 	mu      sync.Mutex
 	path    string
@@ -39,9 +42,18 @@ type jarCookie struct {
 	Expires      time.Time // zero: for the session
 	Created      time.Time
 	Seq          uint64 // the order they were made in, for ties
+	// SameSite is "strict", "lax", "none", or "default" (none given:
+	// Lax); "" is a cookie kept before the jar knew SameSite (sent as
+	// cookies were then, to every request).
+	SameSite string `json:",omitempty"`
+	// Partition is a partitioned cookie's top-level site (and " cross"
+	// set under a frame of another site); "" for one that isn't.
+	Partition string `json:",omitempty"`
 }
 
-func (c *jarCookie) key() string { return c.Domain + ";" + c.Path + ";" + c.Name }
+func (c *jarCookie) key() string {
+	return c.Partition + ";" + c.Domain + ";" + c.Path + ";" + c.Name
+}
 
 // NewCookieJar is a jar saved to path (made when needed, readable only by
 // the user), loading what it has; "" keeps cookies in memory only. A file
@@ -66,8 +78,13 @@ func NewCookieJar(path string) *CookieJar {
 	return j
 }
 
-// SetCookies keeps the cookies a response from u set.
+// SetCookies keeps the cookies a response from u set, as for a page of
+// u's own (a top-level request of the same site).
 func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	j.setCookies(u, cookies, topContext(u))
+}
+
+func (j *CookieJar) setCookies(u *url.URL, cookies []*http.Cookie, cx cookieContext) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return
 	}
@@ -77,9 +94,25 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	defer j.mu.Unlock()
 	changed := false
 	for _, hc := range cookies {
-		c := &jarCookie{Name: hc.Name, Value: hc.Value, Secure: hc.Secure, HTTPOnly: hc.HttpOnly, Created: now}
+		c := &jarCookie{Name: hc.Name, Value: hc.Value, Secure: hc.Secure, HTTPOnly: hc.HttpOnly, Created: now,
+			SameSite: sameSiteOf(hc.SameSite)}
 		if c.Name == "" {
 			continue
+		}
+		if cx.script && c.HTTPOnly {
+			continue // (a script can't make one)
+		}
+		// SameSite=None and Partitioned need Secure; Lax and Strict ones
+		// come only from a same-site request or a top-level navigation,
+		// or a script of a page whose frames are all its top's site.
+		if c.SameSite == "none" && !c.Secure || hc.Partitioned && !c.Secure {
+			continue
+		}
+		if c.SameSite != "none" && !cx.sameSite && (cx.script || !cx.topNav) {
+			continue
+		}
+		if hc.Partitioned {
+			c.Partition = cx.partition
 		}
 		// Domain: host-only without one; else it must cover the host and
 		// not be a public suffix (cookies for all of .co.uk).
@@ -102,6 +135,12 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 		if c.Secure && u.Scheme != "https" {
 			continue
 		}
+		if !prefixOK(c, hc.Domain) {
+			continue
+		}
+		if j.shadows(c, u.Scheme == "https", cx.script) {
+			continue
+		}
 		switch {
 		case hc.MaxAge < 0:
 			c.Expires = now.Add(-time.Second)
@@ -114,9 +153,6 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 		j.seq++
 		c.Seq = j.seq
 		if old, ok := j.cookies[k]; ok {
-			if old.HTTPOnly && !c.HTTPOnly {
-				continue
-			}
 			c.Created, c.Seq = old.Created, old.Seq
 		}
 		if !c.Expires.IsZero() && !c.Expires.After(now) {
@@ -134,30 +170,41 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	}
 }
 
-// Cookies are the cookies to send with a request to u: the most specific
-// paths first, then the oldest.
-func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie { return j.cookiesFor(u, false) }
+// Cookies are the cookies to send with a request to u from a page of
+// its own site at the top level: the most specific paths first, then the
+// oldest.
+func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie { return j.cookiesFor(u, topContext(u)) }
 
-// ScriptCookies is document.cookie for a page at u: the cookies it would
-// send, but not those for HTTP alone.
-func (j *CookieJar) ScriptCookies(u *url.URL) string {
+// ScriptCookies is document.cookie for a page at u at the top level.
+func (j *CookieJar) ScriptCookies(u *url.URL) string { return j.DocumentCookies(u, nil) }
+
+// DocumentCookies is document.cookie for a page at u in frames of the
+// pages ancestors (nearest first; none for the top level): the cookies
+// it would send, but not those for HTTP alone, nor Lax and Strict ones
+// in a frame of another site than its top's.
+func (j *CookieJar) DocumentCookies(u *url.URL, ancestors []*url.URL) string {
 	var parts []string
-	for _, c := range j.cookiesFor(u, true) {
+	for _, c := range j.cookiesFor(u, documentContext(u, ancestors)) {
 		parts = append(parts, c.Name+"="+c.Value)
 	}
 	return strings.Join(parts, "; ")
 }
 
-// SetScriptCookie is a page at u setting document.cookie.
-func (j *CookieJar) SetScriptCookie(u *url.URL, line string) {
+// SetScriptCookie is a page at u at the top level setting document.cookie.
+func (j *CookieJar) SetScriptCookie(u *url.URL, line string) { j.SetDocumentCookie(u, nil, line) }
+
+// SetDocumentCookie is a page at u in frames of ancestors (as
+// DocumentCookies) setting document.cookie: never an HttpOnly cookie,
+// nor one over an HttpOnly one.
+func (j *CookieJar) SetDocumentCookie(u *url.URL, ancestors []*url.URL, line string) {
 	c, err := http.ParseSetCookie(line)
-	if err != nil || c.HttpOnly {
+	if err != nil {
 		return
 	}
-	j.SetCookies(u, []*http.Cookie{c})
+	j.setCookies(u, []*http.Cookie{c}, documentContext(u, ancestors))
 }
 
-func (j *CookieJar) cookiesFor(u *url.URL, script bool) []*http.Cookie {
+func (j *CookieJar) cookiesFor(u *url.URL, cx cookieContext) []*http.Cookie {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil
 	}
@@ -180,7 +227,7 @@ func (j *CookieJar) cookiesFor(u *url.URL, script bool) []*http.Cookie {
 		if c.HostOnly && c.Domain != host || !c.HostOnly && !domainMatch(host, c.Domain) {
 			continue
 		}
-		if !pathMatch(path, c.Path) || script && c.HTTPOnly {
+		if !pathMatch(path, c.Path) || cx.script && c.HTTPOnly || !cx.allows(c, now) {
 			continue
 		}
 		found = append(found, c)

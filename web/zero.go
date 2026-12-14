@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -128,10 +129,11 @@ type Zero struct {
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
-	activeUntil                      time.Time // transient user activation
-	handle                           uint64    // its window's, for other windows' scripts (zscriptframe.go)
-	frameFocusReq                    string    // a frame's control to give the focus to
-	frameMoves                       uint64    // counts frames moving (their controls do)
+	frameAnc                         atomic.Pointer[[]*url.URL] // the pages its frame's in, nearest first (frameFetcher)
+	activeUntil                      time.Time                  // transient user activation
+	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)
+	frameFocusReq                    string                     // a frame's control to give the focus to
+	frameMoves                       uint64                     // counts frames moving (their controls do)
 	frameScan                        struct {
 		doc   *zeroDoc
 		shape uint64
@@ -189,8 +191,12 @@ func NewZero(o ZeroOptions) *Zero {
 	if f == nil {
 		f = &NetFetcher{}
 	}
-	z := &Zero{fetch: f, dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
+	if ff, ok := f.(*frameFetcher); ok {
+		f = ff.f
+	}
+	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline}
+	z.fetch = &frameFetcher{f: f, z: z}
 	z.SetTheme(o.Theme)
 	if o.Thread {
 		z.startThread()

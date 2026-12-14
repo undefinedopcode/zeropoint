@@ -594,7 +594,7 @@ func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page str
 // ------------------------------------------------------------ cookies --
 
 func (z *Zero) jar() *CookieJar {
-	if nf, ok := z.fetch.(*NetFetcher); ok {
+	if nf := z.netFetcher(); nf != nil {
 		return nf.Cookies
 	}
 	return nil
@@ -602,14 +602,14 @@ func (z *Zero) jar() *CookieJar {
 
 func (z *Zero) scriptCookies(u *url.URL) string {
 	if j := z.jar(); j != nil {
-		return j.ScriptCookies(u)
+		return j.DocumentCookies(u, z.frameAncestors())
 	}
 	return ""
 }
 
 func (z *Zero) setScriptCookie(u *url.URL, line string) {
 	if j := z.jar(); j != nil {
-		j.SetScriptCookie(u, line)
+		j.SetDocumentCookie(u, z.frameAncestors(), line)
 	}
 }
 

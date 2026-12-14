@@ -1189,7 +1189,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("screen", screen.Value())
 	nav := vm.NewObject()
 	ua := DefaultUserAgent
-	if nf, ok := z.fetch.(*NetFetcher); ok && nf.UserAgent != "" {
+	if nf := z.netFetcher(); nf != nil && nf.UserAgent != "" {
 		ua = nf.UserAgent
 	}
 	nav.Set("userAgent", js.Str(ua))
