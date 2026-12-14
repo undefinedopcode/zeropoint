@@ -25,6 +25,7 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -134,6 +135,53 @@ func curveName(c elliptic.Curve) string { return c.Params().Name }
 
 func (e *scriptEnv) setupCrypto(host *sobek.Object) {
 	vm := e.vm
+	// codec("new", format, compress): an id, or -1 for no such format;
+	// codec("push", id, bytes) and codec("end", id): [ArrayBuffer, error].
+	codecs := map[int]codec{}
+	codecSeq := 0
+	host.Set("codec", func(c sobek.FunctionCall) sobek.Value {
+		id := int(c.Argument(1).ToInteger())
+		answer := func(b []byte, err error) sobek.Value {
+			if err != nil {
+				delete(codecs, id)
+				return vm.ToValue([]any{vm.NewArrayBuffer(b), err.Error()})
+			}
+			return vm.ToValue([]any{vm.NewArrayBuffer(b), nil})
+		}
+		switch c.Argument(0).String() {
+		case "new":
+			k := newCodec(c.Argument(1).String(), c.Argument(2).ToBoolean())
+			if k == nil {
+				return vm.ToValue(-1)
+			}
+			codecSeq++
+			codecs[codecSeq] = k
+			return vm.ToValue(codecSeq)
+		case "push":
+			k := codecs[id]
+			if k == nil {
+				return answer(nil, errors.New("closed"))
+			}
+			var b []byte
+			if ab, ok := c.Argument(2).Export().(sobek.ArrayBuffer); ok {
+				b = ab.Bytes()
+			}
+			return answer(k.push(b))
+		case "stop":
+			if k := codecs[id]; k != nil {
+				k.stop()
+				delete(codecs, id)
+			}
+		case "end":
+			k := codecs[id]
+			delete(codecs, id)
+			if k == nil {
+				return answer(nil, errors.New("closed"))
+			}
+			return answer(k.end())
+		}
+		return sobek.Undefined()
+	})
 	host.Set("random", func(n int) sobek.Value {
 		b := make([]byte, max(0, n))
 		rand.Read(b)

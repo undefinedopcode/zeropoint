@@ -909,7 +909,7 @@ func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took ti
 	}
 }
 
-// laidOut tells the page's ResizeObservers the page was laid out.
+// laidOut tells the page it was laid out (its ResizeObservers, paint timing).
 func (e *scriptEnv) laidOut() {
 	if e.onLayout == nil || e.layoutQueued {
 		return
@@ -918,7 +918,7 @@ func (e *scriptEnv) laidOut() {
 	e.post(func() {
 		e.layoutQueued = false
 		if f := e.onLayout; f != nil {
-			e.guard("a ResizeObserver", func() error {
+			e.guard("a layout hook", func() error {
 				_, err := f(js.Undefined)
 				return err
 			})

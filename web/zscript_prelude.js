@@ -818,6 +818,15 @@
     Object.defineProperty(g.document, "fonts", { value: fonts, configurable: true, enumerable: true });
   })();
 
+  // Layout hooks: what wants to know the page was laid out (for the
+  // screen): ResizeObservers, and paint timing. host.onLayout takes one.
+  var layoutHooks = new Set();
+  function runLayoutHooks() { layoutHooks.forEach(function (f) { f(); }); }
+  function layoutHook(f, on) {
+    if (on) layoutHooks.add(f); else layoutHooks.delete(f);
+    if (host.onLayout) host.onLayout(layoutHooks.size ? runLayoutHooks : null);
+  }
+
   // ------------------------------------------------------ User Timing --
   // performance.mark and measure keep their entries (Next.js times its
   // hydration so, and reads them back); getEntries* and clear* see them.
@@ -864,7 +873,7 @@
     def(perf, "mark", function mark(name, opts) {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'mark' on 'Performance': 1 argument required, but only 0 present.");
       var m = new PerformanceMark(name, opts);
-      entries.push(m);
+      add(m);
       return m;
     });
     def(perf, "measure", function measure(name, start, end) {
@@ -884,7 +893,7 @@
         if (end !== undefined) e = timeOf(end, "end");
       }
       var m = entry(PerformanceMeasure.prototype, name, "measure", s, e - s, detail);
-      entries.push(m);
+      add(m);
       return m;
     });
     function clear(type) {
@@ -904,6 +913,180 @@
     def(perf, "getEntriesByName", function getEntriesByName(name, type) {
       return sorted(entries.filter(function (x) { return x.name === String(name) && (type === undefined || x.entryType === String(type)); }));
     });
+
+    // PerformanceObserver: the entries of the types it observes, as
+    // they're added, in a task; with buffered, those there already.
+    var observers = new Set();
+    // (a worker's timeline has no navigation, paints or LCP)
+    var supported = Object.freeze(g.document ? ["largest-contentful-paint", "mark", "measure", "navigation", "paint"] : ["mark", "measure"]);
+    function add(e) {
+      if (e.entryType !== "largest-contentful-paint") entries.push(e); // (only observers see those)
+      observers.forEach(function (o) { var s = o[$$slot]; if (s.types.has(e.entryType)) { s.buf.push(e); deliver(o); } });
+    }
+    function deliver(o) {
+      var s = o[$$slot];
+      if (s.due) return;
+      s.due = true;
+      g.setTimeout(function () {
+        s.due = false;
+        if (!s.buf.length || !observers.has(o)) return;
+        var list = Object.create(PerformanceObserverEntryList.prototype);
+        list[$$slot] = s.buf;
+        s.buf = [];
+        var opts = { droppedEntriesCount: s.dropped };
+        s.dropped = 0;
+        try { s.cb.call(o, list, o, opts); } catch (err) { g.reportError(err); }
+      }, 0);
+    }
+    function PerformanceObserverEntryList() { throw new TypeError("Illegal constructor"); }
+    function listOf(x) { var l = x && x[$$slot]; if (!Array.isArray(l)) throw new TypeError("Illegal invocation"); return l; }
+    def(PerformanceObserverEntryList.prototype, "getEntries", function getEntries() { return sorted(listOf(this)); });
+    def(PerformanceObserverEntryList.prototype, "getEntriesByType", function getEntriesByType(type) {
+      return sorted(listOf(this).filter(function (x) { return x.entryType === String(type); }));
+    });
+    def(PerformanceObserverEntryList.prototype, "getEntriesByName", function getEntriesByName(name, type) {
+      return sorted(listOf(this).filter(function (x) { return x.name === String(name) && (type === undefined || x.entryType === String(type)); }));
+    });
+    def(g, "PerformanceObserverEntryList", PerformanceObserverEntryList);
+    function PerformanceObserver(cb) {
+      if (!(this instanceof PerformanceObserver)) throw new TypeError("Failed to construct 'PerformanceObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+      if (typeof cb !== "function") throw new TypeError("Failed to construct 'PerformanceObserver': The callback provided as parameter 1 is not a function.");
+      this[$$slot] = { cb: cb, types: new Set(), buf: [], mode: "", due: false, dropped: 0 };
+    }
+    function obsOf(x) { var s = x && x[$$slot]; if (!s || !s.types) throw new TypeError("Illegal invocation"); return s; }
+    def(PerformanceObserver.prototype, "observe", function observe(opts) {
+      var s = obsOf(this);
+      opts = opts || {};
+      var many = opts.entryTypes !== undefined, one = opts.type !== undefined;
+      var fail = "Failed to execute 'observe' on 'PerformanceObserver': ";
+      if (!many && !one) throw new TypeError(fail + "An observe() call must include either entryTypes or type arguments.");
+      if (many && one) throw new TypeError(fail + "An observe() call must not include both entryTypes and type arguments.");
+      if (many && opts.buffered !== undefined) g.console.warn("PerformanceObserver.observe(): buffered is ignored with entryTypes.");
+      if (s.mode === "multiple" && one) throw new DOMException(fail + "This observer has already been registered with entryTypes.", "InvalidModificationError");
+      if (s.mode === "single" && many) throw new DOMException(fail + "This observer has already been registered with type.", "InvalidModificationError");
+      if (many) {
+        var types = Array.from(opts.entryTypes, String).filter(function (t) { return supported.indexOf(t) >= 0; });
+        if (!types.length) { g.console.warn("The entry types given to PerformanceObserver.observe() are all unsupported: ignored."); return; }
+        s.mode = "multiple";
+        s.types = new Set(types);
+      } else {
+        var type = String(opts.type);
+        if (supported.indexOf(type) < 0) { g.console.warn("The entry type '" + type + "' isn't supported: ignored."); return; }
+        s.mode = "single";
+        s.types.add(type);
+        if (opts.buffered) {
+          var had = type === "largest-contentful-paint" ? lcpEntries : entries.filter(function (x) { return x.entryType === type; });
+          if (had.length) { s.buf = s.buf.concat(had); deliver(this); }
+        }
+      }
+      observers.add(this);
+      if (s.types.has("largest-contentful-paint")) watchLCP();
+    });
+    def(PerformanceObserver.prototype, "disconnect", function disconnect() {
+      var s = obsOf(this);
+      observers.delete(this);
+      s.buf = []; s.types = new Set(); s.mode = "";
+    });
+    def(PerformanceObserver.prototype, "takeRecords", function takeRecords() {
+      var s = obsOf(this), b = s.buf;
+      s.buf = [];
+      return b;
+    });
+    Object.defineProperty(PerformanceObserver, "supportedEntryTypes", { get: function supportedEntryTypes() { return supported; }, configurable: true, enumerable: true });
+    def(g, "PerformanceObserver", PerformanceObserver);
+
+    // Paint Timing: first-paint and first-contentful-paint at the
+    // page's first layout for the screen with text or an image in view. Largest Contentful Paint, while something observes it: at
+    // each layout till the first input, the biggest text or image in
+    // view, if it's bigger than the last.
+    function PerformancePaintTiming() { throw new TypeError("Illegal constructor"); }
+    PerformancePaintTiming.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformancePaintTiming, writable: true, configurable: true } });
+    PerformancePaintTiming.prototype.toJSON = function toJSON() { return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration }; };
+    def(g, "PerformancePaintTiming", PerformancePaintTiming);
+    function LargestContentfulPaint() { throw new TypeError("Illegal constructor"); }
+    LargestContentfulPaint.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: LargestContentfulPaint, writable: true, configurable: true } });
+    slots(LargestContentfulPaint, ["renderTime", "loadTime", "size", "id", "url", "element"]);
+    LargestContentfulPaint.prototype.toJSON = function toJSON() {
+      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration,
+        renderTime: this.renderTime, loadTime: this.loadTime, size: this.size, id: this.id, url: this.url };
+    };
+    def(g, "LargestContentfulPaint", LargestContentfulPaint);
+    var painted = false, fcp = false, lcpOn = false, lcpDone = false, lcpChecks = 0, lcpSize = 0, lcpEntries = [];
+    // paintable: in view, visible and not transparent (an element's).
+    function paintable(el) {
+      var r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.right <= 0 || r.top >= g.innerHeight || r.left >= g.innerWidth) return 0;
+      var cs = g.getComputedStyle(el);
+      if (cs.visibility === "hidden" || cs.visibility === "collapse") return 0;
+      for (var x = el; x && x.nodeType === 1; x = x.parentElement) if (Number(g.getComputedStyle(x).opacity) <= 0) return 0;
+      return (Math.min(r.right, g.innerWidth) - Math.max(r.left, 0)) * (Math.min(r.bottom, g.innerHeight) - Math.max(r.top, 0));
+    }
+    // contentful: an image that's loaded, a video's poster, an SVG, a
+    // canvas, text (an element with some of its own), or a background
+    // image.
+    function contentful(el) {
+      var tag = el.localName;
+      if (tag === "img") return el.complete && el.naturalWidth > 0 ? "image" : "";
+      if (tag === "video") return el.poster ? "image" : "";
+      if (tag === "svg" || tag === "canvas") return "image";
+      if (tag === "script" || tag === "style" || tag === "noscript" || tag === "template" || tag === "title") return "";
+      if (tag === "input" || tag === "textarea") return el.value || el.placeholder ? "text" : "";
+      for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3 && c.data.trim()) return "text";
+      var bg = g.getComputedStyle(el).backgroundImage;
+      return bg && bg !== "none" && bg.indexOf("url(") >= 0 ? "image" : "";
+    }
+    // eachContentful calls f(el, area) for the first so many elements
+    // that are both (stopping if it says so).
+    function eachContentful(f) {
+      var els = g.document.body ? g.document.body.getElementsByTagName("*") : [];
+      for (var i = 0, n = 0; i < els.length && n < 3000; i++) {
+        if (!contentful(els[i])) continue;
+        n++;
+        var a = paintable(els[i]);
+        if (a > 0 && f(els[i], a) === false) return;
+      }
+    }
+    function hasContent() {
+      var found = false;
+      eachContentful(function () { found = true; return false; });
+      return found;
+    }
+    function paintHook() {
+      var t = perf.now(), d = g.document;
+      if (!fcp && d && d.body && hasContent()) {
+        fcp = true;
+        // (first-paint with it: a blank page isn't one, as browsers have it)
+        if (!painted) { painted = true; add(entry(PerformancePaintTiming.prototype, "first-paint", "paint", t, 0)); }
+        add(entry(PerformancePaintTiming.prototype, "first-contentful-paint", "paint", t, 0));
+      }
+      if (lcpOn && !lcpDone && fcp) checkLCP(t);
+      if (fcp && (!lcpOn || lcpDone)) layoutHook(paintHook, false);
+    }
+    function checkLCP(t) {
+      if (++lcpChecks > 30) { lcpDone = true; return; } // (enough: it's a page's start that's wanted)
+      var best = null, size = 0;
+      eachContentful(function (el, a) { if (a > size) { size = a; best = el; } });
+      if (!best || size <= lcpSize) return;
+      lcpSize = size;
+      var img = best.localName === "img" || best.localName === "video";
+      var e = Object.create(LargestContentfulPaint.prototype);
+      e[$$slot] = { name: "", entryType: "largest-contentful-paint", startTime: t, duration: 0, renderTime: t, loadTime: img ? t : 0,
+        size: Math.round(size), id: best.id || "", url: img ? (best.currentSrc || best.src || best.poster || "") : "", element: best, detail: null };
+      lcpEntries = [e];
+      add(e);
+    }
+    function stopLCP() {
+      lcpDone = true;
+      ["keydown", "pointerdown", "mousedown", "scroll"].forEach(function (t) { g.removeEventListener(t, stopLCP, true); });
+    }
+    function watchLCP() {
+      if (lcpOn || !g.document) return;
+      lcpOn = true;
+      ["keydown", "pointerdown", "mousedown", "scroll"].forEach(function (t) { g.addEventListener(t, stopLCP, true); });
+      if (fcp) g.setTimeout(function () { if (!lcpDone) checkLCP(perf.now()); }, 0);
+      layoutHook(paintHook, true);
+    }
+    if (g.document) layoutHook(paintHook, true);
     // Navigation Timing: the document's own entry, and the legacy
     // performance.timing and performance.navigation, all read live from
     // when its fetch and loading happened (0 for what hasn't yet).
@@ -1727,13 +1910,120 @@
     readAsDataURL(b) { blobArg(b, "readAsDataURL", "FileReaderSync"); return readBlob(b, "DataURL"); }
   }
   host.FileReaderSync = FileReaderSync;
-  // FileList: a file input's files. The user can't choose files for a
-  // page yet, so it's always empty; other inputs have none (null).
+  // FileList: a file input's files (the user can't choose files for a
+  // page yet, so it's always empty; other inputs have none, null), or a
+  // DataTransfer's.
   function FileList() { throw new TypeError("Illegal constructor"); }
-  FileList.prototype.item = function item(i) { return null; };
-  Object.defineProperty(FileList.prototype, "length", { get: function length() { return 0; }, enumerable: true, configurable: true });
-  FileList.prototype[Symbol.iterator] = function () { return [][Symbol.iterator](); };
+  function filesOf(l) { return (l && l[$$slot]) || []; }
+  function fileList(files) {
+    var l = Object.create(FileList.prototype);
+    l[$$slot] = files;
+    files.forEach(function (f, i) { Object.defineProperty(l, i, { value: f, enumerable: true, configurable: true }); });
+    return l;
+  }
+  FileList.prototype.item = function item(i) { return filesOf(this)[i >>> 0] || null; };
+  Object.defineProperty(FileList.prototype, "length", { get: function length() { return filesOf(this).length; }, enumerable: true, configurable: true });
+  FileList.prototype[Symbol.iterator] = function () { return filesOf(this).slice()[Symbol.iterator](); };
   def(g, "FileList", FileList);
+
+  // DataTransfer: what's dragged, pasted or copied, as pages make one
+  // (new DataTransfer()) or are given one: its strings by type, and files.
+  function normType(t) {
+    t = String(t).toLowerCase();
+    return t === "text" ? "text/plain" : t === "url" ? "text/uri-list" : t;
+  }
+  function DataTransferItem() { throw new TypeError("Illegal constructor"); }
+  function itemOf(x) { var it = x && x[$$slot]; if (!it || !it.kind) throw new TypeError("Illegal invocation"); return it; }
+  Object.defineProperties(DataTransferItem.prototype, {
+    kind: { get: function kind() { return itemOf(this).kind; }, enumerable: true, configurable: true },
+    type: { get: function type() { return itemOf(this).type; }, enumerable: true, configurable: true },
+  });
+  DataTransferItem.prototype.getAsString = function getAsString(cb) {
+    var it = itemOf(this);
+    if (typeof cb !== "function" || it.kind !== "string") return;
+    g.setTimeout(function () { cb(it.data); }, 0);
+  };
+  DataTransferItem.prototype.getAsFile = function getAsFile() { var it = itemOf(this); return it.kind === "file" ? it.data : null; };
+  def(g, "DataTransferItem", DataTransferItem);
+  function DataTransferItemList() { throw new TypeError("Illegal constructor"); }
+  function listItems(x) { var dt = x && x[$$slot]; if (!dt || !dt.items) throw new TypeError("Illegal invocation"); return dt; }
+  function syncIndices(l, dt) {
+    for (var i = 0; l.hasOwnProperty(i); i++) delete l[i];
+    dt.items.forEach(function (it, i) { Object.defineProperty(l, i, { value: it.obj, enumerable: true, configurable: true }); });
+  }
+  Object.defineProperty(DataTransferItemList.prototype, "length", { get: function length() { return listItems(this).items.length; }, enumerable: true, configurable: true });
+  DataTransferItemList.prototype.add = function add(data, type) {
+    var dt = listItems(this), it;
+    if (g.File && data instanceof g.File) it = { kind: "file", type: data.type, data: data };
+    else {
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
+      var t = normType(type);
+      if (dt.items.some(function (x) { return x.kind === "string" && x.type === t; }))
+        throw new DOMException("Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '" + t + "'.", "NotSupportedError");
+      it = { kind: "string", type: t, data: String(data) };
+    }
+    it.obj = Object.create(DataTransferItem.prototype);
+    it.obj[$$slot] = it;
+    dt.items.push(it);
+    syncIndices(this, dt);
+    return it.obj;
+  };
+  DataTransferItemList.prototype.remove = function remove(i) {
+    var dt = listItems(this);
+    i = Number(i);
+    if (i >= 0 && i < dt.items.length) dt.items.splice(i, 1);
+    syncIndices(this, dt);
+  };
+  DataTransferItemList.prototype.clear = function clear() { var dt = listItems(this); dt.items.length = 0; syncIndices(this, dt); };
+  def(g, "DataTransferItemList", DataTransferItemList);
+  var dropEffects = ["none", "copy", "link", "move"];
+  var allowedEffects = ["none", "copy", "copyLink", "copyMove", "link", "linkMove", "move", "all", "uninitialized"];
+  function DataTransfer() {
+    if (!(this instanceof DataTransfer)) throw new TypeError("Failed to construct 'DataTransfer': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    var dt = { items: [], drop: "none", allowed: "none" };
+    dt.list = Object.create(DataTransferItemList.prototype);
+    dt.list[$$slot] = dt;
+    this[$$slot] = dt;
+  }
+  function dtOf(x) { var dt = x && x[$$slot]; if (!dt || !dt.list) throw new TypeError("Illegal invocation"); return dt; }
+  Object.defineProperties(DataTransfer.prototype, {
+    dropEffect: { get: function dropEffect() { return dtOf(this).drop; }, set: function dropEffect(v) { v = String(v); if (dropEffects.indexOf(v) >= 0) dtOf(this).drop = v; }, enumerable: true, configurable: true },
+    effectAllowed: { get: function effectAllowed() { return dtOf(this).allowed; }, set: function effectAllowed(v) { v = String(v); if (allowedEffects.indexOf(v) >= 0) dtOf(this).allowed = v; }, enumerable: true, configurable: true },
+    items: { get: function items() { return dtOf(this).list; }, enumerable: true, configurable: true },
+    types: { get: function types() {
+      var dt = dtOf(this), out = [];
+      dt.items.forEach(function (it) { if (it.kind === "string") out.push(it.type); });
+      if (dt.items.some(function (it) { return it.kind === "file"; })) out.push("Files");
+      return Object.freeze(out);
+    }, enumerable: true, configurable: true },
+    files: { get: function files() {
+      return fileList(dtOf(this).items.filter(function (it) { return it.kind === "file"; }).map(function (it) { return it.data; }));
+    }, enumerable: true, configurable: true },
+  });
+  DataTransfer.prototype.getData = function getData(format) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'getData' on 'DataTransfer': 1 argument required, but only 0 present.");
+    var raw = String(format).toLowerCase(), t = normType(format);
+    var it = dtOf(this).items.find(function (x) { return x.kind === "string" && x.type === t; });
+    if (!it) return "";
+    if (raw === "url") { // the first URL of the list
+      var urls = it.data.split(/\r?\n/).filter(function (l) { return l && l[0] !== "#"; });
+      return urls[0] || "";
+    }
+    return it.data;
+  };
+  DataTransfer.prototype.setData = function setData(format, data) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'setData' on 'DataTransfer': 2 arguments required, but only " + arguments.length + " present.");
+    var dt = dtOf(this), t = normType(format);
+    dt.items = dt.items.filter(function (x) { return !(x.kind === "string" && x.type === t); });
+    dt.list.add(String(data), t);
+  };
+  DataTransfer.prototype.clearData = function clearData(format) {
+    var dt = dtOf(this), t = format === undefined ? null : normType(format);
+    dt.items = dt.items.filter(function (x) { return x.kind !== "string" || (t !== null && x.type !== t); });
+    syncIndices(dt.list, dt);
+  };
+  DataTransfer.prototype.setDragImage = function setDragImage(image, x, y) {};
+  def(g, "DataTransfer", DataTransfer);
   if (g.HTMLInputElement) {
     var fileLists = new WeakMap();
     Object.defineProperty(g.HTMLInputElement.prototype, "files", { enumerable: true, configurable: true,
@@ -2534,11 +2824,49 @@
   }
   idlMembers(TextDecoderStream);
   idlMembers(TextEncoderStream);
+  // CompressionStream and DecompressionStream: the bytes through Go's
+  // gzip, zlib, flate and brotli (host.codec).
+  function codecStream(self, args, compress, what) {
+    if (args.length < 1) throw new TypeError("Failed to construct '" + what + "': 1 argument required, but only 0 present.");
+    var format = String(args[0]);
+    var id = host.codec("new", format, compress);
+    if (id < 0) throw new TypeError("Failed to construct '" + what + "': The provided value '" + format + "' is not a valid enum value of type CompressionFormat.");
+    function answer(r, c) {
+      if (r[0] && r[0].byteLength) c.enqueue(new Uint8Array(r[0]));
+      if (r[1] !== null && r[1] !== undefined) throw new TypeError(r[1]);
+    }
+    var ts = new TransformStream({
+      transform: function (chunk, c) {
+        var bytes;
+        if (isArrayBuffer(chunk)) bytes = new Uint8Array(chunk);
+        else if (ArrayBuffer.isView(chunk) && isArrayBuffer(chunk.buffer)) bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+        else { host.codec("stop", id); throw new TypeError("The chunk is not a BufferSource."); }
+        answer(host.codec("push", id, bytes.slice().buffer), c);
+      },
+      flush: function (c) {
+        answer(host.codec("end", id), c);
+      },
+      cancel: function () { host.codec("stop", id); }
+    });
+    self[$$sst] = { ts: ts };
+  }
+  class CompressionStream {
+    constructor(format) { codecStream(this, arguments, true, "CompressionStream"); }
+    get readable() { return streamOf(this).ts.readable; }
+    get writable() { return streamOf(this).ts.writable; }
+  }
+  class DecompressionStream {
+    constructor(format) { codecStream(this, arguments, false, "DecompressionStream"); }
+    get readable() { return streamOf(this).ts.readable; }
+    get writable() { return streamOf(this).ts.writable; }
+  }
+  idlMembers(CompressionStream);
+  idlMembers(DecompressionStream);
 
   [ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
     ReadableByteStreamController, WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController,
     TransformStream, TransformStreamDefaultController, CountQueuingStrategy, ByteLengthQueuingStrategy,
-    TextDecoderStream, TextEncoderStream].forEach(function (C) {
+    TextDecoderStream, TextEncoderStream, CompressionStream, DecompressionStream].forEach(function (C) {
     Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
     def(g, C.name, C);
   });
@@ -3639,7 +3967,7 @@
     });
   }
   function watchResizes() {
-    host.onLayout(resizeObservers.size ? checkResizes : null);
+    layoutHook(checkResizes, resizeObservers.size > 0);
     if (resizeObservers.size) g.setTimeout(checkResizes, 0);
   }
   function ResizeObserver(cb) {
@@ -3665,10 +3993,6 @@
     watchResizes();
   };
   def(g, "ResizeObserver", ResizeObserver);
-  function PerformanceObserver(cb) { Observer.call(this, cb); }
-  PerformanceObserver.prototype = Object.create(Observer.prototype);
-  PerformanceObserver.supportedEntryTypes = [];
-  def(g, "PerformanceObserver", PerformanceObserver);
 
   def(g, "CSS", { supports: function supports(a, b) { return arguments.length > 1 ? host.cssSupports(String(a), String(b)) : host.cssSupports(String(a)); }, escape: function (s) { return String(s).replace(/([^\w-])/g, "\\$1"); } });
 

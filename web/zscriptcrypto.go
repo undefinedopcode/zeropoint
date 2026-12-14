@@ -25,6 +25,7 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -132,6 +133,50 @@ func curveName(c elliptic.Curve) string { return c.Params().Name }
 
 func (e *scriptEnv) setupCrypto(host *js.Object) {
 	vm := e.vm
+	// codec("new", format, compress): an id, or -1 for no such format;
+	// codec("push", id, bytes) and codec("end", id): [ArrayBuffer, error].
+	codecs := map[int]codec{}
+	codecSeq := 0
+	host.Set("codec", vm.ToValue(func(c js.Call) js.Value {
+		id := int(c.Arg(1).ToInteger())
+		answer := func(b []byte, err error) js.Value {
+			if err != nil {
+				delete(codecs, id)
+				return vm.ToValue([]any{vm.NewArrayBuffer(b), err.Error()})
+			}
+			return vm.ToValue([]any{vm.NewArrayBuffer(b), nil})
+		}
+		switch c.Arg(0).String() {
+		case "new":
+			k := newCodec(c.Arg(1).String(), c.Arg(2).Truthy())
+			if k == nil {
+				return vm.ToValue(-1)
+			}
+			codecSeq++
+			codecs[codecSeq] = k
+			return vm.ToValue(codecSeq)
+		case "push":
+			k := codecs[id]
+			if k == nil {
+				return answer(nil, errors.New("closed"))
+			}
+			b, _ := c.Arg(2).Export().([]byte)
+			return answer(k.push(b))
+		case "stop":
+			if k := codecs[id]; k != nil {
+				k.stop()
+				delete(codecs, id)
+			}
+		case "end":
+			k := codecs[id]
+			delete(codecs, id)
+			if k == nil {
+				return answer(nil, errors.New("closed"))
+			}
+			return answer(k.end())
+		}
+		return js.Undefined
+	}))
 	host.Set("random", vm.ToValue(func(n int) js.Value {
 		b := make([]byte, max(0, n))
 		rand.Read(b)
