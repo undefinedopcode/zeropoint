@@ -3,6 +3,10 @@ package web
 import (
 	"context"
 	"net/url"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"golang.org/x/net/html/atom"
 )
 
 // frameFetcher is an engine's fetcher: its page's requests say where
@@ -14,6 +18,17 @@ type frameFetcher struct {
 }
 
 func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	z := ff.z
+	if r.ReferrerPolicy == "" {
+		r.ReferrerPolicy = z.docPolicy()
+	}
+	if r.ColorScheme == "" {
+		r.ColorScheme = "light"
+		if z.prefDark.Load() {
+			r.ColorScheme = "dark"
+		}
+	}
+	r.ReducedMotion = r.ReducedMotion || z.prefReduced.Load()
 	if r.Frames == nil && r.Mode != "navigate" {
 		if anc := ff.z.frameAncestors(); len(anc) > 0 {
 			page := r.Initiator
@@ -48,4 +63,75 @@ func (z *Zero) baseFetcher() Fetcher {
 func (z *Zero) netFetcher() *NetFetcher {
 	nf, _ := z.baseFetcher().(*NetFetcher)
 	return nf
+}
+
+// docPolicy is the engine's page's referrer policy: what its response
+// or a meta said; a page that wasn't fetched (srcdoc, about:blank) has
+// its parent's.
+func (z *Zero) docPolicy() string {
+	if p := z.refPolicy.Load(); p != nil {
+		return *p
+	}
+	if pe := z.parentEngine(); pe != nil {
+		return pe.docPolicy()
+	}
+	return ""
+}
+
+// setPolicy sets the page's referrer policy ("" the default).
+func (z *Zero) setPolicy(p string) { z.refPolicy.Store(&p) }
+
+// linkPolicy is the referrer policy of a link being followed to link:
+// rel=noreferrer's, or its referrerpolicy's; "" its page's.
+func (z *Zero) linkPolicy(link string) string {
+	n := z.linkEl
+	z.linkEl = nil
+	if n == nil || z.resolve(n.Attr("href")) != link {
+		return ""
+	}
+	for _, t := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
+		if t == "noreferrer" {
+			return "no-referrer"
+		}
+	}
+	return parseReferrerPolicy([]string{n.Attr("referrerpolicy")})
+}
+
+// frameRefPolicy is the referrer policy an iframe's navigation goes by:
+// its referrerpolicy's, else its page's (def).
+func frameRefPolicy(el *dom.Node, def string) string {
+	if p := parseReferrerPolicy([]string{el.Attr("referrerpolicy")}); p != "" {
+		return p
+	}
+	return def
+}
+
+// docMeta takes what d's metas say of its requests: <meta name=referrer>
+// its referrer policy; at the top level over https, <meta http-equiv=
+// accept-ch> and delegate-ch the client hints its requests carry.
+func (z *Zero) docMeta(d *zeroDoc) {
+	if d.dom == nil || d.dom.Root == nil {
+		return
+	}
+	nf := z.netFetcher()
+	d.dom.Root.Walk(func(n *dom.Node) bool {
+		if n.Type != dom.ElementNode || !n.Is(atom.Meta) || n.Namespace != "" {
+			return true
+		}
+		if strings.EqualFold(n.Attr("name"), "referrer") {
+			if p := parseReferrerPolicy([]string{n.Attr("content")}); p != "" {
+				z.setPolicy(p)
+			}
+		}
+		if nf == nil || z.host != nil || d.url == nil || !trustworthy(d.url) {
+			return true
+		}
+		switch strings.ToLower(n.Attr("http-equiv")) {
+		case "accept-ch":
+			nf.hints.update(origin(d.url), hintTokens([]string{n.Attr("content")}), true, nil)
+		case "delegate-ch":
+			nf.hints.update(origin(d.url), nil, true, parseDelegateCH(n.Attr("content")))
+		}
+		return true
+	})
 }

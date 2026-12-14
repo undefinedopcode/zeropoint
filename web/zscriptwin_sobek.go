@@ -773,7 +773,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		e.acc(doc, k, func(n *dom.Node) any { return own(n).d.url.String() }, nil)
 	}
 	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
-	e.acc(doc, "referrer", func(*dom.Node) any { return "" }, nil)
+	e.acc(doc, "referrer", func(*dom.Node) any { return e.d.referrer }, nil)
 	e.acc(doc, "readyState", func(n *dom.Node) any {
 		if o := own(n); o.writeBufs[of(n)] != nil {
 			return "loading" // opened, being written
@@ -1112,7 +1112,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("sendBeacon", func() bool { return true })
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
 	var bl []any
-	for _, b := range brands {
+	for _, b := range uaBrands(false) {
 		bl = append(bl, map[string]any{"brand": b.Brand, "version": b.Version})
 	}
 	uad := vm.NewObject()
@@ -1128,17 +1128,13 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	uad.Set("platform", chPlatform())
 	uad.Set("toJSON", func() sobek.Value { return low() })
 	uad.Set("getHighEntropyValues", func(c sobek.FunctionCall) sobek.Value {
-		arch, bits := "x86", "64"
-		switch runtime.GOARCH {
-		case "arm64":
-			arch = "arm"
-		case "arm":
-			arch, bits = "arm", "32"
-		case "386":
-			bits = "32"
+		arch, bits := archBits()
+		var full []any
+		for _, b := range uaBrands(true) {
+			full = append(full, map[string]any{"brand": b.Brand, "version": b.Version})
 		}
-		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": "",
-			"uaFullVersion": "0", "fullVersionList": bl, "wow64": false, "formFactors": []any{"Desktop"}}
+		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": platformVersion(),
+			"uaFullVersion": Version, "fullVersionList": full, "wow64": false, "formFactors": []any{"Desktop"}}
 		o := low()
 		if h, ok := c.Argument(0).Export().([]any); ok {
 			for _, k := range h {

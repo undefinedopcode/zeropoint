@@ -187,6 +187,9 @@ type navOpts struct {
 	// ancestors are the documents a frame's in, nearest first (whether
 	// the page lets them show it: X-Frame-Options, frame-ancestors).
 	ancestors []*url.URL
+	// policy is the referrer policy it goes by: a link's own (rel=
+	// noreferrer, referrerpolicy); "": its page's.
+	policy string
 	// timing is filled in as the page is fetched.
 	timing *navTiming
 }
@@ -223,6 +226,13 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	}
 	anc := o.ancestors
 	z.frameAnc.Store(&anc)
+	// The navigation goes by its page's policy (or its link's); the page
+	// it brings has its own (unset till its response says: one that
+	// isn't fetched has its parent's).
+	if o.policy == "" {
+		o.policy = z.docPolicy()
+	}
+	z.refPolicy.Store(nil)
 	z.mu.Lock()
 	if z.cancel != nil {
 		z.cancel()
@@ -324,7 +334,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if z.host != nil {
 		dest = "iframe"
 	}
-	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors}
+	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
 		req.Header = http.Header{"Content-Type": {o.post.ctype}}
@@ -351,6 +361,20 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
 			return nil, &frameRefusal{site: r.URL.Host, why: why}
 		}
+	}
+	// what the navigation sent as its Referer, the page's document.referrer;
+	// and its referrer policy, for what it asks for
+	ref := referrerFor(req.Referrer, r.URL, req.ReferrerPolicy)
+	if r.sent != nil {
+		ref = r.sent.Get("Referer")
+	}
+	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
+	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
+		if d != nil {
+			d.referrer = ref
+			z.docMeta(d)
+		}
+		return d, err
 	}
 	html := r.ContentType == "" || strings.Contains(r.ContentType, "html") && !xmlType(r.ContentType)
 	// A server's own error page is shown, as browsers do; without one,
@@ -394,7 +418,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			}
 			tm.responseEnd, tm.size = time.Now(), buf.Len()
 			z.mark(fmt.Sprintf("HTML in (%d KB)", buf.Len()>>10))
-			return z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets)
+			return finish(z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets))
 		case <-early.C:
 			mu.Lock()
 			part := bytes.Clone(buf.Bytes())
@@ -403,7 +427,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 				early.Reset(earlyShow)
 				continue
 			}
-			if d, err := z.parseWith(ctx, bytes.NewReader(part), r.URL, r.ContentType, r.Charset, w, h, dark, sheets); err == nil {
+			if d, err := finish(z.parseWith(ctx, bytes.NewReader(part), r.URL, r.ContentType, r.Charset, w, h, dark, sheets)); err == nil {
 				publish(d, false)
 			}
 		case <-ctx.Done():

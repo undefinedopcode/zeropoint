@@ -90,6 +90,8 @@ type hostRequest struct {
 	URL     string     `json:"url"`
 	Headers [][]string `json:"headers"`
 	Mode    string     `json:"mode"`
+	// ReferrerPolicy is the fetch's own (its option), "" its page's.
+	ReferrerPolicy string `json:"referrerPolicy"`
 }
 
 // hostReply is what the prelude gets back.
@@ -505,7 +507,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, Anonymous: cross, Mode: "cors"})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: req.ReferrerPolicy, Anonymous: cross, Mode: "cors"})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}

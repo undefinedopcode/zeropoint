@@ -67,6 +67,14 @@ type Request struct {
 	// pages the frame's in. nil for a top-level navigation, or for a
 	// request whose Initiator (or Referrer) is a page at the top level.
 	Frames []*url.URL
+	// ReferrerPolicy is the policy its Referer (and Origin) is told by:
+	// its page's, or its own (an element's referrerpolicy, a fetch's
+	// option); "" is the default, strict-origin-when-cross-origin.
+	ReferrerPolicy string
+	// ColorScheme ("dark", "light"; "" unknown) and ReducedMotion are
+	// the user's preferences, for the client hints a site asks for.
+	ColorScheme   string
+	ReducedMotion bool
 	// Upgrade asks for the connection itself (a WebSocket's handshake):
 	// over HTTP/1.1, not redirected, cached or decoded, outside the
 	// per-host limit, and with no time limit once it's open. A 101
@@ -82,6 +90,9 @@ type Response struct {
 	Charset     string   // the content type's charset, if it gave one
 	Header      http.Header
 	Body        io.ReadCloser
+
+	sent       http.Header // the last hop's request headers (its Referer: document.referrer)
+	retryHints bool        // it asked for a hint it needs (Critical-CH) that it didn't get
 }
 
 // MaxBody is the most of a response engines read.
@@ -105,6 +116,7 @@ type NetFetcher struct {
 
 	mu    sync.Mutex
 	hosts map[string]*hostGate
+	hints hintStore
 }
 
 // NewBrowserFetcher is a NetFetcher that keeps what a browser does
@@ -140,7 +152,7 @@ func dataHome() string {
 // or legacy page (Google's, whose searches it then takes for a bot's).
 // Chrome's version is as Chrome reports it (the major only); bump it
 // now and then, or sites will warn of an old browser.
-const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 zeropoint/0"
+const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 zeropoint/" + Version
 
 var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect, Transport: browserTransport()}
 
@@ -240,6 +252,19 @@ func (f *NetFetcher) spokeH2(host string) {
 
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	resp, err := f.fetchOnce(ctx, r)
+	if err == nil && resp.retryHints && r.Body == nil && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		// Critical-CH: once more, with the hints it's just asked for
+		resp.Body.Close()
+		resp, err = f.fetchOnce(ctx, r)
+		if err == nil {
+			resp.retryHints = false
+		}
+	}
+	return resp, err
+}
+
+func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, error) {
 	switch r.URL.Scheme {
 	case "file":
 		return fetchFile(r.URL)
@@ -265,7 +290,8 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		}
 		req.Header.Set("User-Agent", ua)
 	}
-	browserHeaders(req.Header, r, acceptLanguage(f.languages()))
+	hs := newHeaderState(r, func(u *url.URL) http.Header { return f.hints.hintsFor(r, u) })
+	hs.first(req.Header, acceptLanguage(f.languages()))
 	if r.Upgrade {
 		return f.upgrade(req, r)
 	}
@@ -301,10 +327,13 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if c == nil {
 		c = defaultClient
 	}
-	if f.Cookies != nil && !r.Anonymous {
+	{
 		cc := *c
-		rj := f.Cookies.requestCookies(r, method)
-		cc.Jar = rj
+		var rj *requestJar
+		if f.Cookies != nil && !r.Anonymous {
+			rj = f.Cookies.requestCookies(r, method)
+			cc.Jar = rj
+		}
 		check := cc.CheckRedirect
 		if check == nil {
 			check = checkRedirect
@@ -313,7 +342,10 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 			if err := check(req, via); err != nil {
 				return err
 			}
-			rj.redirected(req)
+			if rj != nil {
+				rj.redirected(req)
+			}
+			hs.redirect(req)
 			return nil
 		}
 		c = &cc
@@ -360,7 +392,8 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if resp.ProtoMajor == 2 && canonicalHost(resp.Request.URL.Host) == host {
 		f.spokeH2(host)
 	}
-	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header}
+	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, sent: resp.Request.Header}
+	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		resp.Body.Close()
 		release()

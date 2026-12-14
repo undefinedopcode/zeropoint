@@ -2701,7 +2701,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode }, body,
+      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy }, body,
         function (kind, a) {
           if (state === "done") return;
           switch (kind) {

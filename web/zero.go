@@ -131,6 +131,9 @@ type Zero struct {
 	host                             *frameHost
 	sessMu                           sync.Mutex
 	sessions                         map[string]*webStorage     // sessionStorage by storage key (the top level's)
+	refPolicy                        atomic.Pointer[string]     // its page's referrer policy ("" the default)
+	prefDark, prefReduced            atomic.Bool                // dark and reduced motion, for client hints
+	linkEl                           *dom.Node                  // the link last found under the pointer (its rel and referrerpolicy)
 	frameAnc                         atomic.Pointer[[]*url.URL] // the pages its frame's in, nearest first (frameFetcher)
 	activeUntil                      time.Time                  // transient user activation
 	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)
@@ -199,6 +202,7 @@ func NewZero(o ZeroOptions) *Zero {
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline}
 	z.fetch = &frameFetcher{f: f, z: z}
+	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)
 	if o.Thread {
 		z.startThread()
@@ -209,13 +213,14 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
-	memo   *layout.Memo // what its layouts measured, for the next
-	url    *url.URL
-	base   *url.URL
-	title  string
-	dom    *dom.Document
-	styler *style.Styler
-	sheets *sheetLoader
+	referrer string       // document.referrer: the Referer its navigation sent
+	memo     *layout.Memo // what its layouts measured, for the next
+	url      *url.URL
+	base     *url.URL
+	title    string
+	dom      *dom.Document
+	styler   *style.Styler
+	sheets   *sheetLoader
 	// nav is the navigation that made it: a later document of the same
 	// one (the whole page after a part of it) keeps the view's place.
 	nav int
@@ -575,6 +580,7 @@ func (z *Zero) doSetDark(dark bool) {
 	z.mu.Lock()
 	z.dark = dark
 	z.mu.Unlock()
+	z.prefDark.Store(dark)
 	z.laidW = -1
 }
 
@@ -840,6 +846,7 @@ func (z *Zero) Paint(p *zp.Painter) {
 func (z *Zero) paint(p *zp.Painter) {
 	if r := p.ReducedMotion(); r != z.reduced {
 		z.reduced, z.laidW = r, -1 // prefers-reduced-motion changed
+		z.prefReduced.Store(r)
 	}
 	z.frameNow = p.Now()
 	z.mu.Lock()
@@ -901,6 +908,7 @@ func (z *Zero) linkAt(x, y float32) string {
 	n, _ := z.page.Hit(x, y, z.scrollY)
 	for n = element(n); n != nil; n = dom.FlatParentElement(n) {
 		if (n.Is(atom.A) || n.Is(atom.Area)) && n.HasAttr("href") {
+			z.linkEl = n
 			return z.resolve(n.Attr("href"))
 		}
 	}
@@ -1043,7 +1051,7 @@ func (z *Zero) follow(link string, newWindow bool) {
 	}
 	z.hist.Push(link)
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated()})
+	z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated(), policy: z.linkPolicy(link)})
 }
 
 // scrollToID scrolls to the element with an id (or name).
@@ -1182,6 +1190,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	case zp.KeyEnter:
 		if f := z.focusEl; f != nil && (f.Is(atom.A) || f.Is(atom.Area)) && f.HasAttr("href") {
 			if link := z.resolve(f.Attr("href")); link != "" {
+				z.linkEl = f
 				z.follow(link, false)
 				return true
 			}

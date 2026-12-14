@@ -788,7 +788,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}, nil)
 	}
 	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
-	e.acc(doc, "referrer", func(*dom.Node) any { return "" }, nil)
+	e.acc(doc, "referrer", func(*dom.Node) any { return e.d.referrer }, nil)
 	e.acc(doc, "readyState", func(n *dom.Node) any {
 		if o := own(n); o.writeBufs[of(n)] != nil {
 			return "loading" // opened, being written
@@ -1213,7 +1213,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	nav.Set("sendBeacon", vm.ToValue(func() bool { return true }))
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
 	var bl []any
-	for _, b := range brands {
+	for _, b := range uaBrands(false) {
 		bl = append(bl, map[string]any{"brand": b.Brand, "version": b.Version})
 	}
 	uad := vm.NewObject()
@@ -1229,17 +1229,13 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	uad.Set("platform", js.Str(chPlatform()))
 	uad.Set("toJSON", vm.ToValue(func() js.Value { return low().Value() }))
 	uad.SetOperation("getHighEntropyValues", 0, func(c js.Call) js.Value {
-		arch, bits := "x86", "64"
-		switch runtime.GOARCH {
-		case "arm64":
-			arch = "arm"
-		case "arm":
-			arch, bits = "arm", "32"
-		case "386":
-			bits = "32"
+		arch, bits := archBits()
+		var full []any
+		for _, b := range uaBrands(true) {
+			full = append(full, map[string]any{"brand": b.Brand, "version": b.Version})
 		}
-		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": "",
-			"uaFullVersion": "0", "fullVersionList": bl, "wow64": false, "formFactors": []any{"Desktop"}}
+		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": platformVersion(),
+			"uaFullVersion": Version, "fullVersionList": full, "wow64": false, "formFactors": []any{"Desktop"}}
 		o := low()
 		if h, ok := c.Arg(0).Export().([]any); ok {
 			for _, k := range h {

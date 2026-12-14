@@ -246,12 +246,12 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
-		f.child.loadFrom(src, z.pageURL())
+		f.child.loadFrom(src, z.pageURL(), frameRefPolicy(f.el, z.docPolicy()))
 	}
 }
 
 // loadFrom loads loc in the engine as a navigation from page from.
-func (z *Zero) loadFrom(loc string, from *url.URL) {
+func (z *Zero) loadFrom(loc string, from *url.URL, policy string) {
 	u, err := ParseLocation(loc)
 	if err != nil {
 		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
@@ -260,7 +260,7 @@ func (z *Zero) loadFrom(loc string, from *url.URL) {
 	z.mu.Lock()
 	z.hist.Push(u.String())
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: from})
+	z.navigate(u, "", false, navOpts{from: from, policy: policy})
 }
 
 // docURL is the shown document's URL, or "".
