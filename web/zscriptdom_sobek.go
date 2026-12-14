@@ -647,6 +647,7 @@ func (e *scriptEnv) setup() {
 	e.setupNet()
 	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
 	e.setupReflection()
+	e.setupMedia() // (before the prelude, which uses its operations)
 	e.builtin("prelude", scriptPrelude)
 	e.setupIntl()
 	e.setupIDB()

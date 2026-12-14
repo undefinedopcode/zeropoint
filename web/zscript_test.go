@@ -984,9 +984,10 @@ var log = [el("a").isEqualNode(document.querySelectorAll("div")[1]), el("c").isE
 	}
 }
 
-// Media elements behave as a browser's do when it can't play what
-// they're given: load() ends in error code 4 and an error event, play()
-// rejects, canPlayType says "" (JW Player failed on a missing load()).
+// Media elements given what can't be played (video isn't decoded yet)
+// behave as a browser's do: the load ends in error code 4 and an error
+// event, then play()'s promise is rejected; a <video>'s canPlayType says
+// "" (JW Player failed on a missing load()).
 func TestScriptMediaElement(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body><video id=v muted></video><audio id=a><source src=a.ogg></audio><script>
 var v = document.getElementById("v"), a = document.getElementById("a"), log = [];
@@ -1005,7 +1006,7 @@ v.muted = false; log.push(v.muted, v.defaultMuted);
 	for i := 0; i < 5; i++ {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
 	}
-	want := "true,true,true,0,0,0,true,true,0,,true,true,0,0,IndexSizeError,false,true,play:NotSupportedError,loadstart,error:4:3,source-error"
+	want := "true,true,true,0,0,0,true,true,0,,true,true,0,0,IndexSizeError,false,true,loadstart,error:4:3,play:NotSupportedError,source-error"
 	if got := eval(t, z, `log.join()`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

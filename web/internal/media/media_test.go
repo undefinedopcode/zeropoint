@@ -117,7 +117,7 @@ func TestCanPlay(t *testing.T) {
 	for mime, want := range map[string]string{
 		"audio/mpeg": "probably", "audio/mp4": "maybe", `audio/mp4; codecs="mp4a.40.2"`: "probably",
 		`audio/mp4; codecs="mp4a.40.5"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably",
-		"audio/ogg": "maybe", "audio/flac": "probably", "audio/wav": "maybe", `audio/wav; codecs="1"`: "probably",
+		"audio/ogg": "maybe", "audio/ogg;codecs=": "maybe", "audio/flac": "probably", "audio/wav": "maybe", `audio/wav; codecs="1"`: "probably",
 		"video/mp4": "", "audio/webm": "", "audio/x-unknown": "", `audio/ogg; codecs="theora"`: "",
 	} {
 		if got := CanPlay(mime); got != want {

@@ -430,7 +430,7 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	start := time.Now()
 	var mu sync.Mutex
 	var errs []string
-	z := web.NewZero(web.ZeroOptions{Fetcher: fetch, Scripts: true, Console: func(level, msg string) {
+	z := web.NewZero(web.ZeroOptions{Fetcher: fetch, Scripts: true, Autoplay: true, Console: func(level, msg string) {
 		if level == "error" {
 			mu.Lock()
 			if len(errs) == 5 {

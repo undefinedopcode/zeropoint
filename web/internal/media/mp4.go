@@ -9,6 +9,7 @@ import (
 // its samples from the moov's sample tables, or from the fragments
 // (moof) as they come. Top-level boxes are read as playing reaches them.
 type mp4Stream struct {
+	video     bool // (it has a video track)
 	r         *Reader
 	next      int64 // the next top-level box
 	eof       bool  // no more top-level boxes
@@ -145,6 +146,7 @@ func (s *mp4Stream) nextBox() bool {
 func (s *mp4Stream) moov(m box) {
 	s.haveMoov = true
 	kids := children(s.r, m.start, m.end)
+	found := false
 	for _, t := range kids {
 		if t.typ != "trak" {
 			continue
@@ -155,11 +157,17 @@ func (s *mp4Stream) moov(m box) {
 			continue
 		}
 		md := children(s.r, mdia.start, mdia.end)
-		if h, ok := find(md, "hdlr"); !ok || len(h.read(s.r)) < 12 || string(h.read(s.r)[8:12]) != "soun" {
+		h, ok := find(md, "hdlr")
+		if !ok || len(h.read(s.r)) < 12 {
 			continue
 		}
-		if s.soundTrack(tk, md) {
-			break
+		switch string(h.read(s.r)[8:12]) {
+		case "vide":
+			s.video = true
+		case "soun":
+			if !found {
+				found = s.soundTrack(tk, md)
+			}
 		}
 	}
 	if mvex, ok := find(kids, "mvex"); ok {
@@ -563,3 +571,5 @@ func (s *mp4Stream) Seek(t float64) error {
 	s.reset(int(skip) * s.ch)
 	return nil
 }
+
+func (s *mp4Stream) hasVideo() bool { return s.video }

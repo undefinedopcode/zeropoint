@@ -30,6 +30,14 @@ type Stream interface {
 	Seek(t float64) error
 }
 
+// HasVideo says whether a stream's resource has pictures too (a video
+// with sound: only its sound is decoded). Streams without the method
+// have none.
+func HasVideo(s Stream) bool {
+	v, ok := s.(interface{ hasVideo() bool })
+	return ok && v.hasVideo()
+}
+
 // Open decodes the resource in b, by what its first bytes say it is.
 func Open(b *Buffer) (Stream, error) {
 	r := b.NewReader()
@@ -119,11 +127,8 @@ func CanPlay(mime string) string {
 	default:
 		return ""
 	}
-	if !hasCodecs {
+	if !hasCodecs || len(codecs) == 0 { // (";codecs=" is as if none were given)
 		return plain
-	}
-	if len(codecs) == 0 {
-		return ""
 	}
 	for _, c := range codecs {
 		if !ok(strings.ToLower(c)) {

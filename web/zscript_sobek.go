@@ -167,8 +167,13 @@ type scriptEnv struct {
 	idbKey                  string
 	idbKeySet               bool
 	idbHookFn, idbCleanupFn sobek.Value
-	idbArmed                bool
-	idbCleaning             bool
+	// mediaHookFn hears what media players tell their elements; media
+	// are the players, by the ids the elements have.
+	mediaHookFn sobek.Value
+	media       map[uint64]*mediaPlayer
+	mediaSeq    uint64
+	idbArmed    bool
+	idbCleaning bool
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
@@ -330,6 +335,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 func (e *scriptEnv) close() {
 	e.dropMessaging()
 	e.dropIDB()
+	e.dropMedia()
 	e.dropBlobURLs()
 	for _, w := range e.workers {
 		w.terminate()

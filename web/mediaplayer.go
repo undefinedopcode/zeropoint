@@ -1,0 +1,488 @@
+package web
+
+// The engine's side of <audio> and <video>: a player for each element's
+// resource, which downloads it (into a media.Buffer, played as it
+// comes), decodes it on a goroutine of its own (half a second ahead,
+// resampled to the mixer's rate) and gives the mixer what's decoded while
+// it plays. The element's script side (the prelude's HTMLMediaElement)
+// drives it, and hears back what happened (notify, on its thread).
+
+import (
+	"context"
+	"io"
+	"math"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/undefinedopcode/zeropoint/audio"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/media"
+	"golang.org/x/net/html/atom"
+)
+
+// mediaMaxBytes is the most of a media resource kept.
+const mediaMaxBytes = 1 << 30
+
+// silentMixer plays the media of engines given no audio output: the
+// time passes as it would, with nothing to hear.
+var silentMixer = sync.OnceValue(audio.Silent)
+
+// mediaPlayer plays an element's resource.
+type mediaPlayer struct {
+	mixer  *audio.Mixer
+	buf    *media.Buffer
+	cancel context.CancelFunc
+	// notify tells the element what happened: "meta" (the duration),
+	// "duration", "progress", "loaded", "error" (the MediaError code),
+	// "seeked", "ended". It's called on any goroutine.
+	notify func(ev string, v float64)
+	video  bool // (a <video>'s: what has pictures it can't show yet)
+
+	mu      sync.Mutex
+	cond    *sync.Cond
+	stream  media.Stream // (the decoding goroutine's)
+	chunks  []mediaChunk
+	queued  int // frames queued
+	playing bool
+	vol     float32
+	rate    float64
+	now     float64 // the time of the next frame mixed
+	seekTo  float64
+	seekGen int
+	seekDid int
+	eos     bool // decoded to the end
+	ended   bool // played to the end
+	closed  bool
+	added   bool // the mixer has it
+	loaded  bool // the resource has all come
+	dur     float64
+	size    int64 // the resource's size, if it said
+}
+
+// mediaChunk is decoded sound at the mixer's rate, and the time of its
+// first frame and how much time each frame is.
+type mediaChunk struct {
+	pcm    []float32
+	t0, dt float64
+	off    int // frames played
+}
+
+// openMedia starts loading u for an element.
+func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, notify func(string, float64)) *mediaPlayer {
+	mixer := z.audioOut
+	if mixer == nil {
+		mixer = silentMixer()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &mediaPlayer{mixer: mixer, buf: media.NewBuffer(), cancel: cancel, notify: notify, vol: 1, rate: 1,
+		dur: math.NaN(), video: dest == "video"}
+	p.cond = sync.NewCond(&p.mu)
+	go p.download(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: dest})
+	go p.decode()
+	return p
+}
+
+func (p *mediaPlayer) download(ctx context.Context, f Fetcher, req *Request) {
+	r, err := fetchVia(ctx, f, req)
+	if err == nil && (r.Status < 200 || r.Status > 299) {
+		r.Body.Close()
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		p.buf.Finish(err)
+		p.finished()
+		return
+	}
+	defer r.Body.Close()
+	if n := r.Header.Get("Content-Length"); n != "" {
+		var size int64
+		for _, c := range n {
+			if c < '0' || c > '9' {
+				size = 0
+				break
+			}
+			size = size*10 + int64(c-'0')
+		}
+		p.mu.Lock()
+		p.size = size
+		p.mu.Unlock()
+	}
+	chunk := make([]byte, 64<<10)
+	var total int64
+	last := time.Now()
+	for {
+		n, rerr := r.Body.Read(chunk)
+		if n > 0 {
+			if _, werr := p.buf.Write(chunk[:n]); werr != nil {
+				return // (closed)
+			}
+			total += int64(n)
+			if time.Since(last) > 350*time.Millisecond {
+				last = time.Now()
+				p.notify("progress", 0)
+			}
+		}
+		if total > mediaMaxBytes {
+			rerr = io.ErrShortBuffer
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				rerr = nil
+			}
+			p.buf.Finish(rerr)
+			break
+		}
+	}
+	p.finished()
+}
+
+// finished: the download's done (or failed).
+func (p *mediaPlayer) finished() {
+	p.mu.Lock()
+	p.loaded = true
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	if p.buf.Err() == nil {
+		p.notify("loaded", 0)
+	}
+}
+
+// decode opens the stream, then keeps half a second decoded ahead.
+func (p *mediaPlayer) decode() {
+	s, err := media.Open(p.buf)
+	if err == nil && p.video && media.HasVideo(s) {
+		err = media.ErrUnsupported // (video isn't decoded yet)
+	}
+	if err != nil {
+		// (MEDIA_ERR_SRC_NOT_SUPPORTED: what isn't something this plays,
+		// and what couldn't be fetched at all; MEDIA_ERR_NETWORK: what
+		// stopped coming part way)
+		code := 4.0
+		if err == media.ErrClosed {
+			return
+		}
+		if n, _ := p.buf.Progress(); p.buf.Err() != nil && n > 0 {
+			code = 2
+		}
+		p.notify("error", code)
+		return
+	}
+	p.mu.Lock()
+	p.stream = s
+	p.dur = s.Duration()
+	dur := p.dur
+	p.mu.Unlock()
+	if math.IsNaN(dur) {
+		dur = math.Inf(1)
+	}
+	p.notify("meta", dur)
+	srcRate := float64(s.Rate())
+	ch := s.Channels()
+	in := make([]float32, 4096/ch*ch)
+	var res resampler
+	t := 0.0 // the time of the next frame resampled
+	durKnown := !math.IsNaN(p.dur)
+	for {
+		p.mu.Lock()
+		for !p.closed && p.seekGen == p.seekDid && (p.eos || p.queued >= audio.Rate/2) && (durKnown || !p.loaded) {
+			p.cond.Wait()
+		}
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		if !durKnown && p.loaded {
+			// The whole resource came: its length may be known now.
+			durKnown = true
+			p.mu.Unlock()
+			if d := s.Duration(); !math.IsNaN(d) {
+				p.mu.Lock()
+				p.dur = d
+				p.mu.Unlock()
+				p.notify("duration", d)
+			}
+			continue
+		}
+		if p.seekGen != p.seekDid {
+			to, gen := p.seekTo, p.seekGen
+			p.mu.Unlock()
+			err := s.Seek(to)
+			p.mu.Lock()
+			if gen == p.seekGen {
+				p.seekDid = gen
+				p.chunks, p.queued, p.eos, p.ended = nil, 0, false, false
+				p.now, t = to, to
+				res = resampler{}
+			}
+			p.mu.Unlock()
+			if err == nil && gen == p.seekGen {
+				p.notify("seeked", to)
+			}
+			continue
+		}
+		rate, gen := p.rate, p.seekGen
+		p.mu.Unlock()
+		n, err := s.Read(in)
+		frames := n / ch
+		stereo := make([]float32, frames*2)
+		for i := 0; i < frames; i++ {
+			l := in[i*ch]
+			r := l
+			if ch > 1 {
+				r = in[i*ch+1]
+			}
+			stereo[2*i], stereo[2*i+1] = l, r
+		}
+		step := srcRate * max(rate, 0.0625) / audio.Rate
+		out := res.run(stereo, step)
+		c := mediaChunk{pcm: out, t0: t, dt: step / srcRate}
+		t += float64(len(out)/2) * c.dt
+		p.mu.Lock()
+		if gen == p.seekGen {
+			if len(out) > 0 {
+				p.chunks = append(p.chunks, c)
+				p.queued += len(out) / 2
+			}
+			if err != nil {
+				p.eos = true // (the end, or what can't be decoded)
+			}
+		}
+		p.mu.Unlock()
+	}
+}
+
+// Mix gives the mixer what's next, while playing.
+func (p *mediaPlayer) Mix(buf []float32) {
+	p.mu.Lock()
+	if !p.playing || p.closed || p.seekGen != p.seekDid {
+		p.mu.Unlock()
+		return
+	}
+	want := len(buf) / 2
+	i := 0
+	for i < want && len(p.chunks) > 0 {
+		c := &p.chunks[0]
+		n := min(want-i, len(c.pcm)/2-c.off)
+		src := c.pcm[c.off*2 : (c.off+n)*2]
+		dst := buf[i*2 : (i+n)*2]
+		for k, v := range src {
+			dst[k] += v * p.vol
+		}
+		c.off += n
+		i += n
+		p.now = c.t0 + float64(c.off)*c.dt
+		if c.off*2 >= len(c.pcm) {
+			p.chunks = p.chunks[1:]
+		}
+	}
+	p.queued -= i
+	p.cond.Signal()
+	end := len(p.chunks) == 0 && p.eos && !p.ended
+	if end {
+		p.ended, p.playing = true, false
+		if !math.IsNaN(p.dur) {
+			p.now = p.dur
+		}
+	}
+	p.mu.Unlock()
+	if end {
+		go func() {
+			// (out of the mixer, unless it's playing again already: the
+			// mixer counts each Add, so a play() racing this still has
+			// the one it added)
+			p.mu.Lock()
+			remove := p.added && !p.playing
+			if remove {
+				p.added = false
+			}
+			p.mu.Unlock()
+			if remove {
+				p.mixer.Remove(p)
+			}
+			p.notify("ended", 0)
+		}()
+	}
+}
+
+// play starts (or carries on) playing; pause stops it.
+func (p *mediaPlayer) play() {
+	p.mu.Lock()
+	p.playing, p.ended = true, false
+	add := !p.added
+	p.added = true
+	p.mu.Unlock()
+	if add {
+		p.mixer.Add(p)
+	}
+}
+
+func (p *mediaPlayer) pause() {
+	p.mu.Lock()
+	p.playing = false
+	remove := p.added
+	p.added = false
+	p.mu.Unlock()
+	if remove {
+		p.mixer.Remove(p)
+	}
+}
+
+// seek goes to t (seconds); "seeked" says when it's there.
+func (p *mediaPlayer) seek(t float64) {
+	p.mu.Lock()
+	p.seekTo = t
+	p.seekGen++
+	p.now = t
+	p.cond.Broadcast()
+	p.mu.Unlock()
+}
+
+func (p *mediaPlayer) setVolume(v float64) {
+	p.mu.Lock()
+	p.vol = float32(v)
+	p.mu.Unlock()
+}
+
+func (p *mediaPlayer) setRate(r float64) {
+	p.mu.Lock()
+	p.rate = r
+	p.mu.Unlock()
+}
+
+// time is the time of what's playing.
+func (p *mediaPlayer) time() float64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.now
+}
+
+// buffered is how far the resource has come, in seconds.
+func (p *mediaPlayer) buffered() float64 {
+	n, done := p.buf.Progress()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case math.IsNaN(p.dur):
+		return 0
+	case done:
+		return p.dur
+	case p.size > 0:
+		return p.dur * float64(n) / float64(p.size)
+	}
+	return 0
+}
+
+// close stops the player and lets the resource go.
+func (p *mediaPlayer) close() {
+	p.pause()
+	p.mu.Lock()
+	p.closed = true
+	p.chunks = nil
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	p.cancel()
+	p.buf.Close()
+}
+
+// resampler resamples stereo sound by linear interpolation, carrying its
+// place from chunk to chunk.
+type resampler struct {
+	prev [2]float32
+	have bool
+	pos  float64 // where the next output frame is, from prev (0) on
+}
+
+func (r *resampler) run(in []float32, step float64) []float32 {
+	n := len(in) / 2
+	if n == 0 {
+		return nil
+	}
+	if !r.have {
+		r.prev, r.have = [2]float32{in[0], in[1]}, true
+	}
+	at := func(i int) (float32, float32) {
+		if i == 0 {
+			return r.prev[0], r.prev[1]
+		}
+		return in[2*(i-1)], in[2*(i-1)+1]
+	}
+	out := make([]float32, 0, int(float64(n)/step+2)*2)
+	p := r.pos
+	for p < float64(n) {
+		i := int(p)
+		f := float32(p - float64(i))
+		l0, r0 := at(i)
+		l1, r1 := at(i + 1)
+		out = append(out, l0+(l1-l0)*f, r0+(r1-r0)*f)
+		p += step
+	}
+	r.pos = p - float64(n)
+	r.prev = [2]float32{in[2*n-2], in[2*n-1]}
+	return out
+}
+
+// dropMedia closes e's players (its document's gone).
+func (e *scriptEnv) dropMedia() {
+	for _, p := range e.media {
+		p.close()
+	}
+	e.media = nil
+}
+
+// mediaMayPlay says whether a page's media may play with sound: once
+// the user has interacted with the page (HTML's sticky activation, as
+// browsers' autoplay policies have it).
+func (z *Zero) mediaMayPlay() bool {
+	return z.autoplay || z.stickyActivated() || z.activated()
+}
+
+// isMediaEl says whether n is an <audio> or <video>.
+func isMediaEl(n *dom.Node) bool {
+	return n.Type == dom.ElementNode && n.Namespace == "" && (n.Is(atom.Audio) || n.Is(atom.Video))
+}
+
+// mediaInserted are the media elements n's insertion may start loading:
+// those in it, or the one a <source> was put in.
+func mediaInserted(n *dom.Node) []*dom.Node {
+	if n.Type == dom.TextNode || n.Type == dom.CommentNode {
+		return nil
+	}
+	if n.Type == dom.ElementNode && n.Is(atom.Source) && n.Parent != nil && isMediaEl(n.Parent) {
+		return []*dom.Node{n.Parent}
+	}
+	var out []*dom.Node
+	n.Walk(func(x *dom.Node) bool {
+		if isMediaEl(x) {
+			out = append(out, x)
+		}
+		return true
+	})
+	return out
+}
+
+// hasSrc says whether media element n has a src attribute (in no
+// namespace: what loads it).
+func hasSrc(n *dom.Node) bool {
+	for _, a := range n.Attrs {
+		if a.Name == "src" && a.NS == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// mediaIn are the media elements in n (n too).
+func mediaIn(n *dom.Node) []*dom.Node {
+	var out []*dom.Node
+	if n.Type == dom.TextNode || n.Type == dom.CommentNode {
+		return nil
+	}
+	n.Walk(func(x *dom.Node) bool {
+		if isMediaEl(x) {
+			out = append(out, x)
+		}
+		return true
+	})
+	return out
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/audio"
 	"html"
 	_ "image/gif"  // decoders for <img>
 	_ "image/jpeg" //
@@ -135,6 +136,8 @@ type Zero struct {
 	linkEl                           *dom.Node                  // the link last found under the pointer (its rel and referrerpolicy)
 	frameAnc                         atomic.Pointer[[]*url.URL] // the pages its frame's in, nearest first (frameFetcher)
 	activeUntil                      time.Time                  // transient user activation
+	audioOut                         *audio.Mixer               // (ZeroOptions.Audio)
+	autoplay                         bool                       // (ZeroOptions.Autoplay)
 	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)
 	popup                                                       // the windows window.open made, and the one it is (zeropopup.go)
 	frameFocusReq                    string                     // a frame's control to give the focus to
@@ -184,6 +187,13 @@ type ZeroOptions struct {
 	StorageDir string
 	// Timeline, if not nil, records how pages load (its frames' too).
 	Timeline *Timeline
+	// Audio plays pages' <audio> and <video>: the app's sound output
+	// (audio.Device). nil plays them with nothing to hear (their time
+	// passes as it would).
+	Audio *audio.Mixer
+	// Autoplay lets pages' media play with sound before the user has
+	// interacted with them (as test runners' browsers do).
+	Autoplay bool
 	// Thread runs the page on a goroutine of its own, the window
 	// painting the last picture it recorded (a prototype:
 	// docs/page-thread-design.md).
@@ -200,7 +210,7 @@ func NewZero(o ZeroOptions) *Zero {
 		f = ff.f
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
-		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline}
+		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)
@@ -213,6 +223,7 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	sticky   bool         // the user has interacted with it (sticky activation)
 	histDoc  int          // the document number of its session history entries
 	referrer string       // document.referrer: the Referer its navigation sent
 	memo     *layout.Memo // what its layouts measured, for the next

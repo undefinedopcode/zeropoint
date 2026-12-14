@@ -335,7 +335,16 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 
 // userActivated notes the user pressing something: transient activation, as
 // browsers have it (what a click lets a page do, and Sec-Fetch-User).
-func (z *Zero) userActivated() { z.activeUntil = time.Now().Add(activationSpan) }
+func (z *Zero) userActivated() {
+	z.activeUntil = time.Now().Add(activationSpan)
+	if z.cur != nil {
+		z.cur.sticky = true
+	}
+}
+
+// stickyActivated says the user has interacted with the page's document
+// (HTML's sticky activation: what lets its media play with sound).
+func (z *Zero) stickyActivated() bool { return z.cur != nil && z.cur.sticky }
 
 // activated says whether the user pressed something lately.
 func (z *Zero) activated() bool { return time.Now().Before(z.activeUntil) }
