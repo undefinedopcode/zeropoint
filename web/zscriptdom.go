@@ -3,6 +3,7 @@
 package web
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,7 +111,8 @@ var htmlKinds = map[string]string{
 	"base": "HTMLBaseElement", "caption": "HTMLTableCaptionElement", "col": "HTMLTableColElement",
 	"colgroup": "HTMLTableColElement", "thead": "HTMLTableSectionElement", "tbody": "HTMLTableSectionElement",
 	"tfoot": "HTMLTableSectionElement", "time": "HTMLTimeElement", "data": "HTMLDataElement", "map": "HTMLMapElement",
-	"track": "HTMLTrackElement", "dir": "HTMLDirectoryElement",
+	"track": "HTMLTrackElement", "dir": "HTMLDirectoryElement", "font": "HTMLFontElement",
+	"frame": "HTMLFrameElement", "frameset": "HTMLFrameSetElement", "marquee": "HTMLMarqueeElement", "param": "HTMLParamElement",
 }
 
 func (e *scriptEnv) protoFor(n *dom.Node) *js.Object {
@@ -682,6 +684,7 @@ func (e *scriptEnv) setup() {
 	e.setupMutations()
 	e.setupNet()
 	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
+	e.setupReflection()
 	e.run("prelude", scriptPrelude)
 	e.setupIntl()
 	e.finishInterfaces(builtins)
@@ -1255,17 +1258,17 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	reflect(el, "id", "id")
 	reflect(el, "className", "class")
 	reflect(el, "slot", "slot")
-	for _, a := range []string{"title", "lang", "dir", "name", "alt", "placeholder", "rel", "target",
-		"accessKey", "autocomplete", "role", "download", "hreflang", "media", "sizes", "srcset", "crossOrigin",
-		"referrerPolicy", "enctype", "kind", "label", "pattern", "inputMode", "wrap", "scope", "headers",
+	for _, a := range []string{"name", "alt", "placeholder", "rel", "target",
+		"autocomplete", "download", "hreflang", "media", "sizes", "srcset", "crossOrigin",
+		"referrerPolicy", "enctype", "kind", "label", "pattern", "wrap", "scope", "headers",
 		"charset", "httpEquiv", "shape", "coords", "align", "bgColor", "color", "face", "valign", "useMap"} {
 		reflect(html, a, strings.ToLower(a))
 	}
 	reflect(html, "htmlFor", "for")
 	reflect(html, "httpEquiv", "http-equiv")
 	reflect(html, "acceptCharset", "accept-charset")
-	for _, a := range []string{"hidden", "disabled", "required", "multiple", "autofocus", "defer", "async",
-		"controls", "loop", "muted", "autoplay", "open", "reversed", "noModule", "isMap", "noWrap", "inert"} {
+	for _, a := range []string{"disabled", "required", "multiple", "defer", "async",
+		"controls", "loop", "muted", "autoplay", "open", "reversed", "noModule", "isMap", "noWrap"} {
 		reflectBool(html, a, strings.ToLower(a))
 	}
 	reflectBool(html, "readOnly", "readonly")
@@ -1273,22 +1276,12 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	reflectBool(html, "formNoValidate", "formnovalidate")
 	// An iframe's own (on its interface's prototype).
 	if ifr := e.protos["HTMLIFrameElement"]; ifr != nil {
-		for _, a := range []string{"srcdoc", "allow", "frameBorder", "scrolling", "marginHeight", "marginWidth"} {
-			reflect(ifr, a, strings.ToLower(a))
-		}
-		reflectBool(ifr, "allowFullscreen", "allowfullscreen")
 		e.acc(ifr, "loading", func(n *dom.Node) any {
 			if strings.EqualFold(n.Attr("loading"), "lazy") {
 				return "lazy"
 			}
 			return "eager"
 		}, func(n *dom.Node, v js.Value) { n.SetAttr("loading", v.String()) })
-		e.acc(ifr, "longDesc", func(n *dom.Node) any {
-			if v := n.Attr("longdesc"); v != "" {
-				return e.resolve(v)
-			}
-			return ""
-		}, func(n *dom.Node, v js.Value) { n.SetAttr("longdesc", v.String()) })
 		e.acc(ifr, "sandbox", func(n *dom.Node) any {
 			o := vm.NewObjectWithProto(e.protos["DOMTokenList:sandbox"])
 			e.bindNode(o, n)
@@ -1314,15 +1307,15 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("method", v.String()) })
 	e.acc(html, "tabIndex", func(n *dom.Node) any {
 		if v, ok := attrValue(n, "tabindex"); ok {
-			if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-				return i
+			if i, ok := parseHTMLInt(v); ok && i >= math.MinInt32 && i <= maxLong {
+				return int(i)
 			}
 		}
 		if ok, _ := focusable(n); ok {
 			return 0
 		}
 		return -1
-	}, func(n *dom.Node, v js.Value) { n.SetAttr("tabindex", strconv.Itoa(int(v.ToInteger()))) })
+	}, func(n *dom.Node, v js.Value) { n.SetAttr("tabindex", strconv.Itoa(int(toInt32(v.ToNumber())))) })
 	for _, a := range []string{"colSpan", "rowSpan", "span", "start", "size", "cols", "maxLength", "minLength"} {
 		attr := strings.ToLower(a)
 		e.acc(html, a, func(n *dom.Node) any {
@@ -1539,7 +1532,7 @@ func (e *scriptEnv) setupTokenList() {
 	}
 	tl.DefineKey(e.vm.WellKnownSymbol("iterator").Key(), arr.Get("values"), js.Writable|js.Configurable)
 	// part and relList: DOMTokenLists over other attributes.
-	for _, a := range []string{"part", "rel", "sandbox"} {
+	for _, a := range []string{"part", "rel", "sandbox", "for", "sizes"} {
 		e.protos["DOMTokenList:"+a] = e.vm.NewObjectWithProto(e.protos["DOMTokenList"])
 		e.tokenList(e.protos["DOMTokenList:"+a], a)
 	}
@@ -2236,21 +2229,6 @@ func asciiUpper(s string) string {
 		}
 	}
 	return string(b)
-}
-
-func asciiLower(s string) string {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c >= 'A' && c <= 'Z' {
-			b := []byte(s)
-			for j := i; j < len(b); j++ {
-				if b[j] >= 'A' && b[j] <= 'Z' {
-					b[j] += 'a' - 'A'
-				}
-			}
-			return string(b)
-		}
-	}
-	return s
 }
 
 // validNSPrefix is the DOM's "valid namespace prefix".

@@ -387,8 +387,8 @@ func (e *scriptEnv) setupForms() {
 		return v.text
 	}, func(n *dom.Node, val sobek.Value) {
 		s := val.String()
-		if sobek.IsNull(val) {
-			s = ""
+		if sobek.IsNull(val) && (n.Is(atom.Input) || n.Is(atom.Textarea)) {
+			s = "" // theirs are [LegacyNullToEmptyString]
 		}
 		if old := e.wrap(n).(*sobek.Object).Get("value").String(); old != s {
 			delete(e.textSels, n) // a new value moves the caret to its end
@@ -660,7 +660,13 @@ func (e *scriptEnv) setupForms() {
 				return int(r[2])
 			}
 			return int(r[3])
-		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(strings.ToLower(k), v.String()) })
+		}, func(n *dom.Node, v sobek.Value) {
+			i := toUint32(v.ToFloat()) // an unsigned long
+			if i > maxLong {
+				i = 0
+			}
+			n.SetAttr(strings.ToLower(k), strconv.FormatUint(uint64(i), 10))
+		})
 	}
 	e.acc(html, "content", func(n *dom.Node) any {
 		if n.Is(atom.Template) {

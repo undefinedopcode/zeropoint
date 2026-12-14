@@ -311,7 +311,7 @@ func (e *scriptEnv) setupInput() {
 		reflect(a, a)
 	}
 	reflect("dirName", "dirname")
-	for _, k := range []string{"formMethod", "formEnctype", "formTarget"} {
+	for _, k := range []string{"formTarget"} {
 		reflect(k, strings.ToLower(k))
 	}
 	for _, k := range []string{"webkitdirectory", "incremental"} {
