@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	zp "github.com/undefinedopcode/zeropoint"
 )
 
 // <audio> plays what the engine decodes: its events in order, its
@@ -84,5 +86,53 @@ b.muted = true; var r2 = "pending"; b.play().then(function () { r2 = "played"; }
 	waitJS(t, z, `log.a.indexOf("canplaythrough") >= 0`)
 	if got := eval(t, z, `log.a.join(",")`); !strings.HasPrefix(got, "emptied,durationchange,loadstart,durationchange") {
 		t.Errorf("reload: %s", got)
+	}
+}
+
+// <audio controls> is a 300×54 bar (without controls, nothing); its play
+// button plays and pauses, its track seeks, its mute button mutes, as
+// the element's own methods would.
+func TestAudioControls(t *testing.T) {
+	mp3, err := os.ReadFile("internal/media/testdata/tone.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{
+		"https://m.test/": `<!doctype html><body style="margin:0"><audio id=a controls src="tone.mp3"></audio><audio id=b src="tone.mp3">fallback</audio>
+<script>var log = []; ["play", "pause", "seeked", "volumechange"].forEach(function (t) { a.addEventListener(t, function () { log.push(t); }); });</script>`,
+		"https://m.test/tone.mp3": string(mp3),
+	}}
+	z := scripted(t, s, "https://m.test/")
+	waitJS(t, z, `a.readyState === 4`)
+	z.Settle(testText, 800, 600, 50*time.Millisecond)
+	if got := eval(t, z, `var r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); [r.width, r.height, q.width, q.height].join()`); got != "300,54,0,0" {
+		t.Fatalf("boxes: %s", got)
+	}
+	click := func(x, y float32) {
+		now := time.Now()
+		for _, a := range []zp.WebPointerAction{zp.WebMove, zp.WebPress, zp.WebRelease} {
+			z.Pointer(zp.WebPointer{Action: a, Button: zp.ButtonLeft, X: x, Y: y, Time: now})
+		}
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+	}
+	click(24, 27) // the play button (a click: the user's interaction, so it may play)
+	waitJS(t, z, `log.indexOf("play") >= 0`)
+	if got := eval(t, z, `a.paused`); got != "false" {
+		t.Errorf("after play: paused %s", got)
+	}
+	click(24, 27)
+	waitJS(t, z, `log.indexOf("pause") >= 0`)
+	click(286-20, 27) // mute
+	waitJS(t, z, `log.indexOf("volumechange") >= 0`)
+	if got := eval(t, z, `[a.paused, a.muted].join()`); got != "true,true" {
+		t.Errorf("after pause and mute: %s", got)
+	}
+	// The track runs from after the time to before the mute button: its
+	// middle is about half way through.
+	b := mediaBarIn(300, 54, false)
+	click(b.track[0]+b.track[2]/2, 27)
+	waitJS(t, z, `log.indexOf("seeked") >= 0`)
+	if got := eval(t, z, `Math.abs(a.currentTime - a.duration / 2) < 0.02`); got != "true" {
+		t.Errorf("seek: at %s of %s", eval(t, z, `a.currentTime`), eval(t, z, `a.duration`))
 	}
 }

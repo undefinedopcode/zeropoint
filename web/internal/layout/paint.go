@@ -903,6 +903,10 @@ func (pt *painter) replaced(b *Box) {
 		return
 	}
 	r := b.Replaced
+	if r.Media {
+		pt.media(b, x, y, w, h)
+		return
+	}
 	if r.Failed {
 		pt.alt(b, x, y, w, h)
 		return

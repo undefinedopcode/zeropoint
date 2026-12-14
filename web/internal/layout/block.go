@@ -656,7 +656,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	hSet := definite(s.Height, cbH)
 	// An image's natural size is asked for only if it matters: the
 	// engine lays the page out again when it arrives.
-	if r.URL != "" && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
+	if vw, vh, vok := l.videoSize(b); vok && vw > 0 && vh > 0 {
+		nw, nh, ok = float32(vw), float32(vh), true // (a video's frames size it, not its poster)
+	} else if r.URL != "" && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded {
 			nw, nh, ok = float32(iw), float32(ih), true
@@ -682,9 +684,10 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		ratio = s.AspectRatio
 	case r.Ratio > 0:
 		ratio = r.Ratio
-	case ok && nh > 0 && r.Control == "":
+	case ok && nh > 0 && r.Control == "" && !(r.Media && b.Node.Is(atom.Audio)):
 		// A control has a natural size but no natural ratio: a textarea
-		// given a width keeps its rows' height.
+		// given a width keeps its rows' height (and an audio's controls
+		// theirs).
 		ratio = nw / nh
 	}
 	if b.Node != nil && b.Node.Is(atom.Img) && !ok {

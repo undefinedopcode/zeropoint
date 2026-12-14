@@ -178,6 +178,7 @@ type scriptEnv struct {
 	// are the players, by the ids the elements have.
 	mediaHookFn js.Value
 	media       map[uint64]*mediaPlayer
+	mediaUIs    map[*dom.Node]*mediaUI // what media elements' controls show
 	mediaSeq    uint64
 	idbArmed    bool
 	// namedAt is the index of the window's and document's named elements.

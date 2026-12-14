@@ -158,6 +158,7 @@ progress { display: inline-block; width: 160px; height: 16px; vertical-align: -0
 /* Embedded content. */
 iframe { border: 2px inset; }
 video { object-fit: contain; }
+audio:not([controls]) { display: none !important; }
 img, svg, video, canvas, audio, iframe, embed, object { overflow: clip; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 

@@ -17,6 +17,14 @@ import (
 func (e *scriptEnv) setupMedia() {
 	vm := e.vm
 	host := e.hostObj
+	// mediaShow(el, paused, muted, time, duration, rate, readyState, id):
+	// what the element's controls show.
+	host.Set("mediaShow", func(c sobek.FunctionCall) sobek.Value {
+		e.mediaShown(e.nodeOf(c.Argument(0)), mediaUI{paused: c.Argument(1).ToBoolean(), muted: c.Argument(2).ToBoolean(),
+			time: c.Argument(3).ToFloat(), dur: c.Argument(4).ToFloat(), rate: c.Argument(5).ToFloat(),
+			ready: int(c.Argument(6).ToInteger()), id: uint64(c.Argument(7).ToInteger())})
+		return sobek.Undefined()
+	})
 	player := func(c sobek.FunctionCall) *mediaPlayer { return e.media[uint64(c.Argument(0).ToInteger())] }
 	num := func(c sobek.FunctionCall, i int) float64 { return c.Argument(i).ToFloat() }
 	// mediaHook(f): f(id, event, value) hears the players.
@@ -119,10 +127,14 @@ func (e *scriptEnv) setupMedia() {
 // mediaNudge tells media element n's script side something happened to
 // it: "insert" (it, or a <source> of it, was put in the document) or
 // "src" (its src attribute was set).
-func (e *scriptEnv) mediaNudge(n *dom.Node, ev string) {
+func (e *scriptEnv) mediaNudge(n *dom.Node, ev string) { e.mediaNudgeV(n, ev, 0) }
+
+// mediaNudgeV is mediaNudge with a value (a seek's place along the
+// controls' track).
+func (e *scriptEnv) mediaNudgeV(n *dom.Node, ev string, v float64) {
 	if e.mediaHookFn == nil || sobek.IsUndefined(e.mediaHookFn) {
 		return
 	}
 	vm := e.vm
-	e.call(e.mediaHookFn, sobek.Undefined(), vm.ToValue(0), vm.ToValue(ev), vm.ToValue(0), e.wrap(n))
+	e.call(e.mediaHookFn, sobek.Undefined(), vm.ToValue(0), vm.ToValue(ev), vm.ToValue(v), e.wrap(n))
 }

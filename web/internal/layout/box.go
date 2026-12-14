@@ -157,6 +157,9 @@ type Replaced struct {
 	// Density is the image's pixels per CSS pixel, as its srcset says
 	// (0: 1).
 	Density float32
+	// Media: an <audio> or <video> (the engine paints its frame and its
+	// controls; URL is a video's poster).
+	Media bool
 }
 
 // BlockLevel says whether the box stacks in block flow.
@@ -497,13 +500,16 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		}
 		return r
 	case atom.Video:
-		// Nothing plays here: its poster, if it has one, is what's shown,
-		// and sizes it, as before a browser has a frame.
-		r := &Replaced{DefaultW: 300, DefaultH: 150}
+		// Its frames, once it has one; until then its poster, if it has
+		// one, is what's shown, and sizes it.
+		r := &Replaced{DefaultW: 300, DefaultH: 150, Media: true}
 		if p := strings.TrimSpace(n.Attr("poster")); p != "" {
 			r.URL = b.resolve(p)
 		}
 		return r
+	case atom.Audio:
+		// (Shown only with controls: the style sheet hides it otherwise.)
+		return &Replaced{DefaultW: 300, DefaultH: 54, Media: true}
 	case atom.Canvas:
 		// Its bitmap, as big as its attributes say, is its natural size.
 		w, h := CanvasSize(n)

@@ -641,7 +641,15 @@
       }
       return s;
     }
-    function fire(el, type) { el.dispatchEvent(new Event(type)); }
+    function fire(el, type) {
+      el.dispatchEvent(new Event(type));
+      if (el instanceof HTMLMediaElement) show(el);
+    }
+    // show tells the engine what the element's controls show.
+    function show(el) {
+      var s = st(el);
+      host.mediaShow(el, s.paused, s.muted, el.currentTime, s.duration, s.rate, s.ready, s.id);
+    }
     // later(el, f): f as a media element task, if the element hasn't
     // loaded again since.
     function later(el, f) {
@@ -664,6 +672,14 @@
         // inserted, or its src set)
         var ns = st(node);
         if (ev === "src") node.load();
+        else if (ev === "ui-toggle") {
+          // (the controls: as the page's own buttons would)
+          if (ns.paused || ns.ended) node.play().catch(function () {}); else node.pause();
+          show(node);
+        } else if (ev === "ui-seek") {
+          if (ns.duration > 0 && ns.duration < Infinity) node.currentTime = v * ns.duration;
+          show(node);
+        } else if (ev === "ui-mute") { node.muted = !ns.muted; show(node); }
         else if (ev === "remove") {
           // (taken out of the document: paused, once it's settled, if
           // it's not been put back)

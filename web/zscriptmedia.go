@@ -17,6 +17,14 @@ import (
 func (e *scriptEnv) setupMedia() {
 	vm := e.vm
 	host := e.hostObj
+	// mediaShow(el, paused, muted, time, duration, rate, readyState, id):
+	// what the element's controls show.
+	host.SetOperation("mediaShow", 0, func(c js.Call) js.Value {
+		e.mediaShown(e.nodeOf(c.Arg(0)), mediaUI{paused: c.Arg(1).Truthy(), muted: c.Arg(2).Truthy(),
+			time: c.Arg(3).ToNumber(), dur: c.Arg(4).ToNumber(), rate: c.Arg(5).ToNumber(),
+			ready: int(c.Arg(6).ToInteger()), id: uint64(c.Arg(7).ToInteger())})
+		return js.Undefined
+	})
 	player := func(c js.Call) *mediaPlayer { return e.media[uint64(c.Arg(0).ToInteger())] }
 	num := func(c js.Call, i int) float64 { return c.Arg(i).ToNumber() }
 	// mediaHook(f): f(id, event, value) hears the players.
@@ -119,9 +127,13 @@ func (e *scriptEnv) setupMedia() {
 // mediaNudge tells media element n's script side something happened to
 // it: "insert" (it, or a <source> of it, was put in the document) or
 // "src" (its src attribute was set).
-func (e *scriptEnv) mediaNudge(n *dom.Node, ev string) {
+func (e *scriptEnv) mediaNudge(n *dom.Node, ev string) { e.mediaNudgeV(n, ev, 0) }
+
+// mediaNudgeV is mediaNudge with a value (a seek's place along the
+// controls' track).
+func (e *scriptEnv) mediaNudgeV(n *dom.Node, ev string, v float64) {
 	if e.mediaHookFn.IsUndefined() {
 		return
 	}
-	e.call(e.mediaHookFn, js.Undefined, e.vm.ToValue(0), js.Str(ev), e.vm.ToValue(0), e.wrap(n))
+	e.call(e.mediaHookFn, js.Undefined, e.vm.ToValue(0), js.Str(ev), e.vm.ToValue(v), e.wrap(n))
 }

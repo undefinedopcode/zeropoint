@@ -428,6 +428,8 @@ func (e *scriptEnv) dropMedia() {
 		p.close()
 	}
 	e.media = nil
+	e.mediaUIs = nil
+	e.z.mediaRects = nil
 }
 
 // mediaMayPlay says whether a page's media may play with sound: once

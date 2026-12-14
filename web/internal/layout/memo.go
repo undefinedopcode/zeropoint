@@ -240,6 +240,9 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 			iw, ih, ok := l.Images(r.URL)
 			h = mixB(mix(mix(h, uint64(int64(iw))), uint64(int64(ih))), ok)
 		}
+		if vw, vh, ok := l.videoSize(b); ok {
+			h = mix(mix(h, uint64(int64(vw))), uint64(int64(vh)))
+		}
 	}
 	if n := b.Node; n != nil && n.Type == dom.ElementNode {
 		for _, a := range n.Attrs {

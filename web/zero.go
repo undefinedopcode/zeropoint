@@ -138,6 +138,7 @@ type Zero struct {
 	activeUntil                      time.Time                  // transient user activation
 	audioOut                         *audio.Mixer               // (ZeroOptions.Audio)
 	autoplay                         bool                       // (ZeroOptions.Autoplay)
+	mediaRects                       map[*dom.Node][4]float32   // media elements' content boxes in the view, as last painted
 	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)
 	popup                                                       // the windows window.open made, and the one it is (zeropopup.go)
 	frameFocusReq                    string                     // a frame's control to give the focus to
@@ -1041,7 +1042,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if clicked && e.Button == zp.ButtonMiddle {
 			z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
 		}
-		if e.Button == zp.ButtonLeft && link == "" && clicked {
+		if e.Button == zp.ButtonLeft && link == "" && clicked && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
 			z.pageClick(pressed)
 		}
 		if link != "" && link == z.pressed {

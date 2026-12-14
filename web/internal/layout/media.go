@@ -1,0 +1,54 @@
+package layout
+
+import (
+	"fmt"
+	"strings"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"golang.org/x/net/html/atom"
+)
+
+// VideoURL is the URL a <video>'s current frame is painted from (the
+// engine's images answer for it: its natural size is the video's, once
+// it has a frame).
+func VideoURL(n *dom.Node) string { return fmt.Sprintf("video:%p", n) }
+
+// IsVideoURL says whether u is a video's.
+func IsVideoURL(u string) bool { return strings.HasPrefix(u, "video:") }
+
+// PaintMedia is a PaintImages that also paints media elements' controls
+// into their content box (the painter's origin and size are the box's;
+// x, y are where the box is in the view).
+type PaintMedia interface {
+	PaintMedia(n *dom.Node, p *zp.Painter, x, y float32)
+}
+
+// videoSize is a <video>'s natural size: its frames', once it has one.
+func (l *Layout) videoSize(b *Box) (w, h int, ok bool) {
+	if b.Node == nil || !b.Node.Is(atom.Video) || l.Images == nil {
+		return 0, 0, false
+	}
+	return l.Images(VideoURL(b.Node))
+}
+
+// media paints an <audio> or <video>: a video's frame (else its poster),
+// then the controls the engine draws.
+func (pt *painter) media(b *Box, x, y, w, h float32) {
+	r := b.Replaced
+	if pt.images == nil {
+		return
+	}
+	if b.Node.Is(atom.Video) {
+		if vu := VideoURL(b.Node); func() bool { _, _, ok := pt.images.Natural(vu); return ok }() {
+			pt.image(b, vu, x, y, w, h)
+		} else if r.URL != "" {
+			if nw, _, _ := pt.images.Natural(r.URL); nw >= 0 {
+				pt.image(b, r.URL, x, y, w, h)
+			}
+		}
+	}
+	if f, ok := pt.images.(PaintMedia); ok {
+		pt.p.Within(x+pt.dx, y+pt.dy, w, h, func(p *zp.Painter) { f.PaintMedia(b.Node, p, x+pt.dx, y+pt.dy) })
+	}
+}
