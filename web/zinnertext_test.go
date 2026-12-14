@@ -1,6 +1,9 @@
 package web
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // innerText is the text as it's rendered: what's hidden left out, line
 // breaks where <br>s and blocks make them (two round a <p>), tabs
@@ -26,5 +29,34 @@ func TestInnerText(t *testing.T) {
 		if got := eval(t, z, c.src); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.src, got, c.want)
 		}
+	}
+}
+
+// An SVG element's className, and an SVG link's href, are
+// SVGAnimatedStrings, as pages' link handlers test for.
+func TestSVGAnimatedString(t *testing.T) {
+	s := &site{pages: map[string]string{"https://i.test/": `<!doctype html><svg><a id=a href="/x" class="k j"><rect/></a><a id=b xlink:href="/y"/><rect id="r"/></svg><p id=p class=q>`}}
+	z := scripted(t, s, "https://i.test/")
+	got := eval(t, z, `var a = document.getElementById("a"), b = document.getElementById("b"), r = document.getElementById("r");
+var h = a.href, c = a.className;
+c.baseVal = "m";
+JSON.stringify([typeof SVGAnimatedString, h instanceof SVGAnimatedString, h.baseVal, h.animVal, b.href.baseVal,
+  r.href === undefined, a.className === c, a.getAttribute("class"), typeof document.getElementById("p").className,
+  Object.prototype.toString.call(h), (function () { try { new SVGAnimatedString(); return "made"; } catch (e) { return e.name; } })()])`)
+	if want := `["function",true,"/x","/x","/y",true,true,"m","string","[object SVGAnimatedString]","TypeError"]`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// The console's format specifiers.
+func TestConsoleFormat(t *testing.T) {
+	strs := []string{"%c%s %d%% %i %f %o [%x] %s", "color: red", "WARNING!", "7.9", "-2.5", "0.5", "{a:1}", "extra", "more"}
+	nums := map[int]float64{3: 7.9, 4: -2.5, 5: 0.5}
+	got := strings.Join(consoleFormatted(true, strs, func(i int) float64 { return nums[i] }), " ")
+	if want := "WARNING! 7% -2 0.5 {a:1} [%x] extra more"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := consoleFormatted(false, []string{"%s", "x"}, nil); len(got) != 2 {
+		t.Errorf("a non-string first argument formatted: %q", got)
 	}
 }

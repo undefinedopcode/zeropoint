@@ -1202,6 +1202,13 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 				texts[i] = e.inspect(a, 0, true)
 			}
 		}
+		// A first argument that's a string formats those after it.
+		if len(args) > 0 {
+			_, first := args[0].Export().(string)
+			num := func(i int) float64 { return args[i].ToFloat() }
+			parts = consoleFormatted(first, parts, num)
+			texts = consoleFormatted(first, texts, num)
+		}
 		short, full := e.callerSource()
 		text := strings.Repeat("  ", group) + strings.Join(texts, " ")
 		e.logEntry(lv, strings.Join(parts, " "), ConsoleEntry{Text: text, Source: short, SourceURL: full})
