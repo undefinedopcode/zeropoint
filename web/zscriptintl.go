@@ -116,7 +116,7 @@ func (e *scriptEnv) setupIntl() {
 	}))
 	vm.Global().Set("__intl", native.Value())
 	e.vm.MarkBuiltin("intl")
-	e.run("intl", scriptIntl)
+	e.builtin("intl", scriptIntl)
 }
 
 // newCollator is a comparison as Intl.Collator's options ask, for loc

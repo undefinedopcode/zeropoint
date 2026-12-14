@@ -306,6 +306,9 @@ func (o *Object) IsArray() bool {
 	return ok
 }
 
+// IsProxy reports whether o is a proxy.
+func (o *Object) IsProxy() bool { return o.raw().IsProxy() }
+
 // IsError reports whether o is an error object.
 func (o *Object) IsError() bool { return o.Runtime().rt.IsError(o.raw().Value()) }
 

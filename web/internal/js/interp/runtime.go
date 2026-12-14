@@ -163,6 +163,8 @@ type Runtime struct {
 	Atoms *atom.Table
 	Realm *object.Realm // (the shapes, shared by all the realms)
 
+	shared map[string]sharedScript // CompileShared's scripts, by key
+
 	stack       []value.Value
 	frames      []frame
 	interrupted uint32

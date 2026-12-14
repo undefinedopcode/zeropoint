@@ -31,6 +31,7 @@ type jsEvent struct {
 	dispatching, trusted bool
 	composed             bool  // crosses shadow roots
 	path                 []any // while dispatching: composedPath()
+	parents              []any // an IndexedDB request's: its transaction, its connection
 	ts                   float64
 	init                 map[string]any // its other fields: clientX, key, detail…
 	kind                 string         // its interface: Event, MouseEvent…
@@ -106,6 +107,8 @@ func (e *scriptEnv) targetValue(t any) sobek.Value {
 		return e.wrap(t)
 	case windowKey:
 		return e.window
+	case *sobek.Object:
+		return t // an XHR, a port, an IndexedDB request…
 	}
 	return sobek.Null()
 }
@@ -154,7 +157,7 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			path = append(path, windowKey{})
 		}
 	default:
-		path = []any{target}
+		path = append([]any{target}, ev.parents...)
 	}
 	ev.target, ev.dispatching, ev.path = target, true, path
 	ev.stop, ev.stopNow = false, false

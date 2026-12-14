@@ -2,7 +2,9 @@ package regexp
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -83,5 +85,28 @@ func TestStringProperties(t *testing.T) {
 		} else if got != c.want {
 			t.Errorf("/%s/v: got %s, want %s", c.src, got, c.want)
 		}
+	}
+}
+
+// A sticky match that fails costs no search ahead: split, which tries
+// one at each index, was quadratic in the string's length.
+func TestStickyAnchored(t *testing.T) {
+	s := atom.New(strings.Repeat("y", 1000000) + "${x}")
+	p, err := Compile(`\$\{([^ }]*)\}`, "y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewMatcher(p)
+	t0 := time.Now()
+	for i := 0; i < 2000; i++ {
+		if got, _ := m.Exec(s, i, true); got != nil {
+			t.Fatalf("matched at %d: %v", i, got)
+		}
+	}
+	if got, _ := m.Exec(s, 1000000, true); len(got) == 0 || got[0] != 1000000 {
+		t.Errorf("at the match: %v", got)
+	}
+	if d := time.Since(t0); d > time.Second {
+		t.Errorf("2000 failing sticky matches took %v", d)
 	}
 }

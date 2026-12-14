@@ -23,6 +23,12 @@ type agent struct {
 	retiring []*js.Runtime
 	// privs are the prelude's private keys (host.priv), by name.
 	privs map[string]*js.Symbol
+	// idbArmed: one of its windows has IndexedDB transactions to
+	// deactivate once no script runs.
+	idbArmed bool
+	// idbCleaning: it's deactivating them (a transaction still
+	// dispatching is armed again, for the next checkpoint).
+	idbCleaning bool
 }
 
 // nodeObject is a node's object (dom.Node.Script): one per node in an

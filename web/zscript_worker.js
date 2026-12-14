@@ -14,7 +14,9 @@
   var keep = new Set(info.lang.concat([
     "AbortController", "AbortSignal", "Blob", "BroadcastChannel", "ByteLengthQueuingStrategy", "CloseEvent",
     "CountQueuingStrategy", "Crypto", "CryptoKey", "CustomEvent", "DOMException", "DOMMatrix", "DOMMatrixReadOnly", "DOMPoint",
-    "DOMPointReadOnly", "DOMRect", "DOMRectReadOnly",
+    "DOMPointReadOnly", "DOMRect", "DOMRectReadOnly", "DOMStringList",
+    "IDBCursor", "IDBCursorWithValue", "IDBDatabase", "IDBFactory", "IDBIndex", "IDBKeyRange", "IDBObjectStore",
+    "IDBOpenDBRequest", "IDBRecord", "IDBRequest", "IDBTransaction", "IDBVersionChangeEvent", "indexedDB",
     "ErrorEvent", "Event", "EventTarget", "File", "FileList", "FileReader", "FormData", "Headers", "ImageData", "Intl",
     "MessageChannel", "MessageEvent", "MessagePort", "Origin", "Performance", "PerformanceEntry", "PerformanceMark",
     "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming", "PermissionStatus", "Permissions",
@@ -54,6 +56,12 @@
     var d = handler(k);
     if (d) Object.defineProperty(WGS.prototype, k, d);
   });
+  // (WindowOrWorkerGlobalScope's indexedDB is the interface's)
+  var idb = Object.getOwnPropertyDescriptor(g, "indexedDB");
+  if (idb) {
+    delete g.indexedDB;
+    Object.defineProperty(WGS.prototype, "indexedDB", idb);
+  }
   ["onmessage", "onmessageerror"].forEach(function (k) {
     var d = handler(k);
     if (d) Object.defineProperty(DWGS.prototype, k, d);

@@ -190,6 +190,20 @@ func (r *Runtime) Compile(name, src string) (*Program, error) {
 	return &Program{f}, nil
 }
 
+// CompileShared is Compile for a script every realm runs the same (an
+// embedder's setup): it's compiled once, by key, for all the runtime's
+// realms.
+func (r *Runtime) CompileShared(key, name, src string) (*Program, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Program, error) { return r.CompileShared(key, name, src) })
+	}
+	f, err := r.rt.CompileShared(key, name, src)
+	if err != nil {
+		return nil, r.compileError(err)
+	}
+	return &Program{f}, nil
+}
+
 // compileError is err as a SyntaxError, as browsers make one: its
 // message the parser's or compiler's alone, its stack where it is.
 func (r *Runtime) compileError(err error) *Exception {

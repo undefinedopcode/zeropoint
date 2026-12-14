@@ -389,6 +389,9 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 				return v
 			}
 		}
+		if ex, ok := err.(*js.Exception); ok {
+			panic(ex.Value()) // (a getter's throwing: thrown as it is)
+		}
 		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone' on 'Window': "+err.Error()))
 	})
 	host.SetOperation("portHooks", 0, func(c js.Call) js.Value {

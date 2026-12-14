@@ -163,6 +163,13 @@ type scriptEnv struct {
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn js.Value
+	// IndexedDB's: the key its databases are kept under ("" an opaque
+	// origin), the hook its events come to the scripts by, and the
+	// transactions' deactivation once a task's done (armed: due).
+	idbKey                  string
+	idbKeySet               bool
+	idbHookFn, idbCleanupFn js.Value
+	idbArmed                bool
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
@@ -328,6 +335,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 func (e *scriptEnv) close() {
 	defer e.leaveAgent()
 	e.dropMessaging()
+	e.dropIDB()
 	e.dropBlobURLs()
 	for _, w := range e.workers {
 		w.terminate()
@@ -564,6 +572,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		}
 		err = tl
 	}
+	e.idbCheckpoint()
 	return err
 }
 
@@ -634,14 +643,30 @@ func (e *scriptEnv) call(fn js.Value, this js.Value, args ...js.Value) js.Value 
 	var out js.Value
 	f, ok := assertFunction(fn)
 	if !ok {
-		if o := fn.Object(); o != nil {
-			if h, ok2 := assertFunction(o.Get("handleEvent")); ok2 {
-				f, this, ok = h, o.Value(), true
-			}
+		o := fn.Object()
+		if o == nil {
+			return js.Undefined
 		}
-	}
-	if !ok {
-		return js.Undefined
+		// An object's handleEvent: what looking it up throws, or that
+		// it isn't a function, is the callback's exception.
+		e.guard("a callback", func() error {
+			var h callable
+			if ex := e.vm.Try(func() {
+				var ok2 bool
+				if h, ok2 = assertFunction(o.Get("handleEvent")); !ok2 {
+					panic(e.vm.TypeError("The object's handleEvent is not a function."))
+				}
+			}); ex != nil {
+				return ex
+			}
+			var err error
+			out, err = h(o.Value(), args...)
+			return err
+		})
+		if out.IsUndefined() {
+			out = js.Undefined
+		}
+		return out
 	}
 	e.guard("a callback", func() (err error) {
 		out, err = f(this, args...)
@@ -651,6 +676,27 @@ func (e *scriptEnv) call(fn js.Value, this js.Value, args ...js.Value) js.Value 
 		out = js.Undefined
 	}
 	return out
+}
+
+// runBuiltin runs one of the engine's own scripts (the prelude and the
+// like), compiled once for all the runtime's realms: a frame's window
+// doesn't compile them again.
+func (e *scriptEnv) runBuiltin(name, src string) (js.Value, error) {
+	p, err := e.vm.CompileShared(src, name, src) // (by source: two can have a name)
+	if err != nil {
+		return js.Undefined, err
+	}
+	return e.vm.RunProgram(p)
+}
+
+// builtin is run for one of the engine's own scripts.
+func (e *scriptEnv) builtin(name, src string) {
+	e.guardFor(e.runLimit, name, func() error {
+		t := time.Now()
+		_, err := e.runBuiltin(name, src)
+		e.z.tl.span("run", name, t)
+		return err
+	})
 }
 
 // run runs a script's source.

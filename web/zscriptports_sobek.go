@@ -387,6 +387,9 @@ func (e *scriptEnv) setupPorts(host *sobek.Object) {
 				return v
 			}
 		}
+		if ex, ok := err.(*sobek.Exception); ok {
+			panic(ex) // (a getter's throwing: thrown as it is)
+		}
 		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone' on 'Window': "+err.Error()))
 	})
 	host.Set("portHooks", func(c sobek.FunctionCall) sobek.Value {

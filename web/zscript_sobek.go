@@ -156,6 +156,14 @@ type scriptEnv struct {
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn sobek.Value
+	// IndexedDB's: the key its databases are kept under ("" an opaque
+	// origin), the hook its events come to the scripts by, and the
+	// transactions' deactivation once a task's done (armed: due).
+	idbKey                  string
+	idbKeySet               bool
+	idbHookFn, idbCleanupFn sobek.Value
+	idbArmed                bool
+	idbCleaning             bool
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.
@@ -316,6 +324,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 // close stops the scripting: timers, network, the queue, its workers.
 func (e *scriptEnv) close() {
 	e.dropMessaging()
+	e.dropIDB()
 	e.dropBlobURLs()
 	for _, w := range e.workers {
 		w.terminate()
@@ -496,6 +505,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	if err == nil && stopped {
 		err = fmt.Errorf("the script ran too long (stopped after %v)", limit)
 	}
+	e.idbCheckpoint()
 	return err
 }
 
@@ -504,14 +514,30 @@ func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) 
 	var out sobek.Value
 	f, ok := sobek.AssertFunction(fn)
 	if !ok {
-		if o, isObj := fn.(*sobek.Object); isObj {
-			if h, ok2 := sobek.AssertFunction(o.Get("handleEvent")); ok2 {
-				f, this, ok = h, o, true
-			}
+		o, isObj := fn.(*sobek.Object)
+		if !isObj {
+			return sobek.Undefined()
 		}
-	}
-	if !ok {
-		return sobek.Undefined()
+		// An object's handleEvent: what looking it up throws, or that
+		// it isn't a function, is the callback's exception.
+		e.guard("a callback", func() error {
+			var h sobek.Callable
+			if ex := e.vm.Try(func() {
+				var ok2 bool
+				if h, ok2 = sobek.AssertFunction(o.Get("handleEvent")); !ok2 {
+					panic(e.vm.NewTypeError("The object's handleEvent is not a function."))
+				}
+			}); ex != nil {
+				return ex
+			}
+			var err error
+			out, err = h(o, args...)
+			return err
+		})
+		if out == nil {
+			out = sobek.Undefined()
+		}
+		return out
 	}
 	e.guard("a callback", func() (err error) {
 		out, err = f(this, args...)
@@ -522,6 +548,15 @@ func (e *scriptEnv) call(fn sobek.Value, this sobek.Value, args ...sobek.Value) 
 	}
 	return out
 }
+
+// runBuiltin runs one of the engine's own scripts (the prelude and the
+// like).
+func (e *scriptEnv) runBuiltin(name, src string) (sobek.Value, error) {
+	return e.vm.RunScript(name, src)
+}
+
+// builtin is run for one of the engine's own scripts.
+func (e *scriptEnv) builtin(name, src string) { e.run(name, src) }
 
 // run runs a script's source.
 func (e *scriptEnv) run(name, src string) {

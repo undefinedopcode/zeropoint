@@ -647,8 +647,9 @@ func (e *scriptEnv) setup() {
 	e.setupNet()
 	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
 	e.setupReflection()
-	e.run("prelude", scriptPrelude)
+	e.builtin("prelude", scriptPrelude)
 	e.setupIntl()
+	e.setupIDB()
 	e.finishInterfaces(builtins)
 }
 
@@ -672,7 +673,7 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}
 	e.vm.Set("__builtins", builtins)
-	e.run("interfaces", `(function (old) {
+	e.builtin("interfaces", `(function (old) {
   var had = {};
   old.forEach(function (n) { had[n] = true; });
   var g = globalThis, tag = Symbol.toStringTag;

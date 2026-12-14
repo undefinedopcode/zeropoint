@@ -95,6 +95,22 @@ type lazyRx struct {
 	src  string
 	opts regexp2.RegexOptions
 	rx   *regexp2.Regexp
+
+	// anchored is the pattern for a sticky match: only at its start, so
+	// one that fails costs no search ahead (split tries every index).
+	anchoredOnce sync.Once
+	anchored     *regexp2.Regexp
+}
+
+func (l *lazyRx) getAnchored() *regexp2.Regexp {
+	l.anchoredOnce.Do(func() {
+		rx, err := regexp2.Compile(`(?u:\G)(?:`+l.src+`)`, l.opts) // (\G is an anchor where u is on)
+		if err != nil {
+			rx = nil // (the unanchored one, then, checked after)
+		}
+		l.anchored = rx
+	})
+	return l.anchored
 }
 
 func (l *lazyRx) get() *regexp2.Regexp {
@@ -235,6 +251,11 @@ func (m *Matcher) Exec(s *atom.String, start int, sticky bool) ([]int, error) {
 		}
 	}
 	rx := m.P.lazy.get()
+	if sticky {
+		if a := m.P.lazy.getAnchored(); a != nil {
+			rx = a
+		}
+	}
 	var out []int
 	err := rx.FindRunesMatches(runes, from, func(match regexp2.MatchView) bool {
 		n := match.GroupCount()

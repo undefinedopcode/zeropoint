@@ -356,8 +356,16 @@ func (e *scriptEnv) setupNet() {
 	})
 	// priv(name): a private symbol, for the prelude's own state on its
 	// objects (never among their keys).
+	// (one per name: the prelude's scripts share them)
+	privs := map[string]sobek.Value{}
 	host.Set("priv", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(sobek.NewPrivateSymbol(c.Argument(0).String()))
+		name := c.Argument(0).String()
+		if p, ok := privs[name]; ok {
+			return p
+		}
+		p := vm.ToValue(sobek.NewPrivateSymbol(name))
+		privs[name] = p
+		return p
 	})
 	// task(f): f as a task, queued now (a message's delivery: not by a
 	// timer, whose firing comes from another goroutine, too late for

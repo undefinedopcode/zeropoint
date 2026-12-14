@@ -110,6 +110,11 @@ func (e *scriptEnv) newWorker(obj *sobek.Object, u *url.URL, module bool, name s
 	}
 	w.env = envShell(wz)
 	w.env.worker = w
+	w.env.idbKey, _ = e.idbOrigin()
+	if u.Scheme == "data" {
+		w.env.idbKey = "" // (an opaque origin's)
+	}
+	w.env.idbKeySet = true
 	w.env.taskLimit, w.env.runLimit = workerTaskLimit, workerTaskLimit
 	e.workers[w.id] = w
 	go w.run()

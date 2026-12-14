@@ -110,6 +110,11 @@ func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name stri
 	}
 	w.env = envShell(wz)
 	w.env.worker = w
+	w.env.idbKey, _ = e.idbOrigin()
+	if u.Scheme == "data" {
+		w.env.idbKey = "" // (an opaque origin's)
+	}
+	w.env.idbKeySet = true
 	w.env.taskLimit, w.env.runLimit = workerTaskLimit, workerTaskLimit
 	e.workers[w.id] = w
 	go w.run()
@@ -226,7 +231,7 @@ func (e *scriptEnv) workerScope() {
 	g.Set("__worker", info.Value())
 	e.vm.MarkBuiltin("worker")
 	e.guardFor(scriptRunLimit, "worker", func() error {
-		_, err := e.vm.RunScript("worker", scriptWorkerScope)
+		_, err := e.runBuiltin("worker", scriptWorkerScope)
 		return err
 	})
 }
