@@ -3,7 +3,6 @@ package web
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"html"
 	_ "image/gif"  // decoders for <img>
@@ -1254,24 +1253,8 @@ func (z *Zero) WaitLoaded(d time.Duration) bool {
 
 // dataURL decodes a data: URL's bytes.
 func dataURL(s string) ([]byte, error) {
-	i := strings.IndexByte(s, ',')
-	if i < 0 {
-		return nil, fmt.Errorf("bad data URL")
-	}
-	meta, payload := s[5:i], s[i+1:]
-	if strings.HasSuffix(meta, ";base64") {
-		p, err := url.PathUnescape(payload)
-		if err != nil {
-			return nil, err
-		}
-		p = strings.Join(strings.Fields(p), "")
-		if b, err := base64.StdEncoding.DecodeString(p); err == nil {
-			return b, nil
-		}
-		return base64.RawStdEncoding.DecodeString(strings.TrimRight(p, "="))
-	}
-	p, err := url.PathUnescape(payload)
-	return []byte(p), err
+	_, b, err := processDataURL(s)
+	return b, err
 }
 
 // Frames and Painted count the page's paints (for benchmarks: Zero draws

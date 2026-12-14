@@ -2108,30 +2108,227 @@
   }
 
   // ---------------------------------------------------------- Headers --
-  function Headers(init) {
-    this[$$map] = [];
-    if (!init) return;
-    if (init instanceof Headers) init = init[$$map];
-    if (Array.isArray(init) || typeof init[Symbol.iterator] === "function") {
-      for (var p of init) this.append(p[0], p[1]);
-    } else for (var k of Object.keys(init)) this.append(k, init[k]);
+  // The Fetch standard's Headers: names and values checked, values
+  // normalized, a guard saying what may change (request headers drop
+  // what scripts may not set; immutable ones throw), iterated sorted and
+  // combined. [$$map] is the header list: [lowercased name, value] pairs.
+  var $$guard = host.priv("headersGuard");
+  function byteString(v, what) {
+    v = String(v);
+    for (var i = 0; i < v.length; i++) if (v.charCodeAt(i) > 255)
+      throw new TypeError("Failed to execute '" + what + "' on 'Headers': Value is not a valid ByteString.");
+    return v;
   }
-  Headers.prototype = {
-    append: function (k, v) {
-      k = String(k).toLowerCase(); v = String(v).trim();
-      for (var p of this[$$map]) if (p[0] === k) { p[1] += ", " + v; return; }
-      this[$$map].push([k, v]);
+  var tokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+  function headerName(k, what) {
+    k = byteString(k, what);
+    if (!tokenRe.test(k)) throw new TypeError("Failed to execute '" + what + "' on 'Headers': Invalid name");
+    return k;
+  }
+  function headerValue(v, what) {
+    v = byteString(v, what).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
+    if (/[\0\r\n]/.test(v)) throw new TypeError("Failed to execute '" + what + "' on 'Headers': Invalid value");
+    return v;
+  }
+  // splitValues is the Fetch standard's "get, decode, and split".
+  function splitValues(v) {
+    var out = [], cur = "", i = 0;
+    while (i < v.length) {
+      var c = v[i];
+      if (c === '"') {
+        var j = i + 1;
+        while (j < v.length && v[j] !== '"') j += v[j] === "\\" ? 2 : 1;
+        cur += v.slice(i, j + 1); i = j + 1;
+      } else if (c === ",") { out.push(cur.replace(/^[\t ]+|[\t ]+$/g, "")); cur = ""; i++; }
+      else { cur += c; i++; }
+    }
+    out.push(cur.replace(/^[\t ]+|[\t ]+$/g, ""));
+    return out;
+  }
+  var forbiddenNames = new Set(["accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+    "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive", "origin", "referer",
+    "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via", "available-dictionary", "dictionary-id"]);
+  function forbiddenRequestHeader(k, v) {
+    k = k.toLowerCase();
+    if (forbiddenNames.has(k) || k.indexOf("proxy-") === 0 || k.indexOf("sec-") === 0) return true;
+    if (k === "x-http-method" || k === "x-http-method-override" || k === "x-method-override")
+      return splitValues(v).some(function (m) { m = m.toUpperCase(); return m === "CONNECT" || m === "TRACE" || m === "TRACK"; });
+    return false;
+  }
+  function forbiddenResponseName(k) { k = k.toLowerCase(); return k === "set-cookie" || k === "set-cookie2"; }
+  function unsafeByte(v) { return /[\x00-\x08\x0a-\x1f"():<>?@\[\\\]{}\x7f]/.test(v); }
+  function corsSafelisted(k, v) {
+    if (v.length > 128) return false;
+    switch (k.toLowerCase()) {
+    case "accept": return !unsafeByte(v);
+    case "accept-language": case "content-language": return /^[0-9A-Za-z *,\-.;=]*$/.test(v);
+    case "content-type":
+      if (unsafeByte(v)) return false;
+      var mt = v.split(";")[0].replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "").toLowerCase();
+      return mt === "application/x-www-form-urlencoded" || mt === "multipart/form-data" || mt === "text/plain";
+    }
+    return false;
+  }
+  function noCorsName(k) { k = k.toLowerCase(); return k === "accept" || k === "accept-language" || k === "content-language" || k === "content-type"; }
+  function listGet(list, k) {
+    var out = null;
+    for (var i = 0; i < list.length; i++) if (list[i][0] === k) out = out === null ? list[i][1] : out + ", " + list[i][1];
+    return out;
+  }
+  function headersOf(h, what) {
+    if (!h || !Array.isArray(h[$$map])) throw new TypeError("Failed to execute '" + what + "' on 'Headers': Illegal invocation");
+    return h;
+  }
+  function checkMutable(h, what) {
+    if (h[$$guard] === "immutable") throw new TypeError("Failed to execute '" + what + "' on 'Headers': Headers are immutable");
+  }
+  // appendHeader is "append" for a Headers object (checked).
+  function appendHeader(h, k, v, what) {
+    k = headerName(k, what); v = headerValue(v, what);
+    checkMutable(h, what);
+    var g = h[$$guard], lk = k.toLowerCase();
+    if (g === "request" && forbiddenRequestHeader(k, v)) return;
+    if (g === "request-no-cors") {
+      var cur = listGet(h[$$map], lk);
+      if (!noCorsName(k) || !corsSafelisted(k, cur === null ? v : cur + ", " + v)) return;
+    }
+    if (g === "response" && forbiddenResponseName(k)) return;
+    h[$$map].push([lk, v]);
+  }
+  function fillHeaders(h, init, what) {
+    if (init === undefined) return;
+    if (init === null || (typeof init !== "object" && typeof init !== "function"))
+      throw new TypeError("Failed to construct 'Headers': The provided value is not of type '(record<ByteString, ByteString> or sequence<sequence<ByteString>>)'.");
+    var it = init[Symbol.iterator];
+    if (it !== undefined && it !== null) {
+      if (typeof it !== "function") throw new TypeError("Failed to construct 'Headers': The object must have a callable @@iterator property.");
+      var pairs = [];
+      for (var p of init) {
+        if (p === null || typeof p !== "object" && typeof p !== "function") throw new TypeError("Failed to construct 'Headers': The provided value cannot be converted to a sequence.");
+        var arr = Array.from(p);
+        if (arr.length !== 2) throw new TypeError("Failed to construct 'Headers': Invalid value");
+        pairs.push(arr);
+      }
+      pairs.forEach(function (q) { appendHeader(h, q[0], q[1], what); });
+      return;
+    }
+    var keys = Reflect.ownKeys(init), recs = [];
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      if (typeof key === "symbol") continue;
+      var d = Reflect.getOwnPropertyDescriptor(init, key);
+      if (d && d.enumerable) recs.push([byteString(key, what), byteString(init[key], what)]);
+    }
+    recs.forEach(function (q) { appendHeader(h, q[0], q[1], what); });
+  }
+  function makeHeaders(guard, init) {
+    var h = Object.create(Headers.prototype);
+    h[$$map] = [];
+    h[$$guard] = "none";
+    fillHeaders(h, init, "Headers");
+    h[$$guard] = guard;
+    return h;
+  }
+  // sortCombine: the pairs to iterate.
+  function sortCombine(list) {
+    var names = [], seen = {};
+    list.forEach(function (p) { if (!seen[p[0]]) { seen[p[0]] = true; names.push(p[0]); } });
+    names.sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+    var out = [];
+    names.forEach(function (n) {
+      if (n === "set-cookie") list.forEach(function (p) { if (p[0] === n) out.push([n, p[1]]); });
+      else out.push([n, listGet(list, n)]);
+    });
+    return out;
+  }
+  function Headers(init) {
+    if (!(this instanceof Headers) || new.target === undefined) throw new TypeError("Failed to construct 'Headers': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    this[$$map] = [];
+    this[$$guard] = "none";
+    fillHeaders(this, init, "Headers");
+  }
+  var HeadersIteratorProto = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
+  Object.defineProperty(HeadersIteratorProto, "next", { writable: true, configurable: true, enumerable: true, value: function next() {
+    var st = this && this[$$slot];
+    if (!st || !st.headers) throw new TypeError("Illegal invocation");
+    var pairs = sortCombine(st.headers[$$map]);
+    if (st.i >= pairs.length) return { value: undefined, done: true };
+    var p = pairs[st.i++];
+    return { value: st.kind === "key" ? p[0] : st.kind === "value" ? p[1] : [p[0], p[1]], done: false };
+  } });
+  Object.defineProperty(HeadersIteratorProto, Symbol.toStringTag, { value: "Headers Iterator", configurable: true });
+  function headersIterator(h, kind, what) {
+    headersOf(h, what);
+    var it = Object.create(HeadersIteratorProto);
+    it[$$slot] = { headers: h, kind: kind, i: 0 };
+    return it;
+  }
+  var headerMethods = {
+    append: function append(k, v) {
+      headersOf(this, "append");
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'append' on 'Headers': 2 arguments required, but only " + arguments.length + " present.");
+      appendHeader(this, k, v, "append");
     },
-    set: function (k, v) { this.delete(k); this.append(k, v); },
-    get: function (k) { k = String(k).toLowerCase(); for (var p of this[$$map]) if (p[0] === k) return p[1]; return null; },
-    has: function (k) { return this.get(k) !== null; },
-    delete: function (k) { k = String(k).toLowerCase(); this[$$map] = this[$$map].filter(function (p) { return p[0] !== k; }); },
-    forEach: function (f, t) { for (var p of this[$$map]) f.call(t, p[1], p[0], this); },
-    keys: function () { return this[$$map].map(function (p) { return p[0]; })[Symbol.iterator](); },
-    values: function () { return this[$$map].map(function (p) { return p[1]; })[Symbol.iterator](); },
-    entries: function () { return this[$$map].map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); }
+    delete: function (k) {
+      headersOf(this, "delete");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'delete' on 'Headers': 1 argument required, but only 0 present.");
+      k = headerName(k, "delete");
+      checkMutable(this, "delete");
+      var g = this[$$guard], lk = k.toLowerCase();
+      if (g === "request" && forbiddenRequestHeader(k, "")) return;
+      if (g === "request-no-cors" && !noCorsName(k)) return;
+      if (g === "response" && forbiddenResponseName(k)) return;
+      this[$$map] = this[$$map].filter(function (p) { return p[0] !== lk; });
+    },
+    get: function get(k) {
+      headersOf(this, "get");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'get' on 'Headers': 1 argument required, but only 0 present.");
+      return listGet(this[$$map], headerName(k, "get").toLowerCase());
+    },
+    getSetCookie: function getSetCookie() {
+      headersOf(this, "getSetCookie");
+      return this[$$map].filter(function (p) { return p[0] === "set-cookie"; }).map(function (p) { return p[1]; });
+    },
+    has: function has(k) {
+      headersOf(this, "has");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'has' on 'Headers': 1 argument required, but only 0 present.");
+      return listGet(this[$$map], headerName(k, "has").toLowerCase()) !== null;
+    },
+    set: function set(k, v) {
+      headersOf(this, "set");
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'set' on 'Headers': 2 arguments required, but only " + arguments.length + " present.");
+      k = headerName(k, "set"); v = headerValue(v, "set");
+      checkMutable(this, "set");
+      var g = this[$$guard], lk = k.toLowerCase();
+      if (g === "request" && forbiddenRequestHeader(k, v)) return;
+      if (g === "request-no-cors" && (!noCorsName(k) || !corsSafelisted(k, v))) return;
+      if (g === "response" && forbiddenResponseName(k)) return;
+      var list = this[$$map], done = false;
+      this[$$map] = list.filter(function (p) {
+        if (p[0] !== lk) return true;
+        if (done) return false;
+        done = true; p[1] = v; return true;
+      });
+      if (!done) this[$$map].push([lk, v]);
+    },
+    forEach: function forEach(f, t) {
+      headersOf(this, "forEach");
+      if (typeof f !== "function") throw new TypeError("Failed to execute 'forEach' on 'Headers': The callback provided as parameter 1 is not a function.");
+      for (var i = 0; ; i++) {
+        var pairs = sortCombine(this[$$map]);
+        if (i >= pairs.length) break;
+        f.call(t, pairs[i][1], pairs[i][0], this);
+      }
+    },
+    keys: function keys() { return headersIterator(this, "key", "keys"); },
+    values: function values() { return headersIterator(this, "value", "values"); },
+    entries: function entries() { return headersIterator(this, "key+value", "entries"); },
   };
-  Headers.prototype[Symbol.iterator] = Headers.prototype.entries;
+  Object.keys(headerMethods).forEach(function (k) {
+    Object.defineProperty(Headers.prototype, k, { value: headerMethods[k], writable: true, enumerable: true, configurable: true });
+  });
+  Object.defineProperty(Headers.prototype, Symbol.iterator, { value: headerMethods.entries, writable: true, configurable: true });
+  Object.defineProperty(Headers.prototype, Symbol.toStringTag, { value: "Headers", configurable: true });
   def(g, "Headers", Headers);
 
   // ---------------------------------------------------------- streams --
@@ -2873,66 +3070,182 @@
   Blob.prototype.stream = function stream() { return bytesStream(blobBuffer(this)); };
 
   // -------------------------------------------------- Request, Response --
+  function fetchURL(s, what) {
+    var base = g.document ? g.document.baseURI : g.location && g.location.href;
+    try { return new URL(String(s), base); } catch (e) { throw new TypeError("Failed to construct '" + what + "': Failed to parse URL from " + s); }
+  }
+  function enumIn(v, list, what, name) {
+    v = String(v);
+    if (list.indexOf(v) < 0) throw new TypeError("Failed to construct '" + what + "': The provided value '" + v + "' is not a valid enum value of type " + name + ".");
+    return v;
+  }
+  var policies = ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"];
+  function followSignal(from) {
+    var s = new AbortSignal();
+    if (!from) return s;
+    if (from.aborted) { s.aborted = true; s.reason = from.reason; return s; }
+    from.addEventListener("abort", function () {
+      if (s.aborted) return;
+      s.aborted = true; s.reason = from.reason;
+      s.dispatchEvent(new Event("abort"));
+    });
+    return s;
+  }
   function Request(input, init) {
-    this[$$slot] = {};
+    if (!(this instanceof Request) || new.target === undefined) throw new TypeError("Failed to construct 'Request': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
+    if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function") throw new TypeError("Failed to construct 'Request': The provided value is not of type 'RequestInit'.");
     init = init || {};
-    if (input instanceof Request) {
-      this[$$slot].url = input.url; this[$$slot].method = input.method; this[$$slot].headers = new Headers(input.headers);
-      this[$$body] = input[$$body]; this[$$slot].mode = input.mode; this[$$slot].credentials = input.credentials;
-      if (input.bodyUsed) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
+    var W = "Request", st = {}, from = input instanceof Request ? input : null, fs = from ? from[$$slot] : null;
+    if (from) {
+      st.url = fs.url; st.method = fs.method; st.mode = fs.mode; st.credentials = fs.credentials; st.cache = fs.cache;
+      st.redirect = fs.redirect; st.referrer = fs.referrer; st.referrerPolicy = fs.referrerPolicy; st.integrity = fs.integrity;
+      st.keepalive = fs.keepalive; st.priority = fs.priority;
     } else {
-      this[$$slot].url = host.resolve(String(input));
-      this[$$slot].method = "GET"; this[$$slot].headers = new Headers(); this[$$body] = null; this[$$slot].mode = "cors"; this[$$slot].credentials = "same-origin";
+      var u = fetchURL(input, W);
+      if (u.username || u.password) throw new TypeError("Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: " + input);
+      st.url = u.href; st.method = "GET"; st.mode = "cors"; st.credentials = "same-origin"; st.cache = "default"; st.redirect = "follow";
+      st.referrer = "about:client"; st.referrerPolicy = ""; st.integrity = ""; st.keepalive = false; st.priority = "auto";
     }
-    if (init.method) this[$$slot].method = String(init.method).toUpperCase();
-    if (init.headers) this[$$slot].headers = new Headers(init.headers);
-    if (init.body !== undefined) this[$$body] = init.body;
-    if (init.mode) this[$$slot].mode = init.mode;
-    if (init.credentials) this[$$slot].credentials = init.credentials;
-    this[$$slot].signal = init.signal || null;
-    this[$$slot].cache = init.cache || "default";
-    this[$$slot].redirect = init.redirect || "follow";
-    this[$$slot].referrer = "about:client";
-    var m = this[$$slot].method;
-    if ((m === "GET" || m === "HEAD") && this[$$body] !== null && this[$$body] !== undefined)
-      throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
-    if (this[$$body] instanceof ReadableStream) {
-      if (this[$$body].locked || this[$$body][$$sst].disturbed) throw new TypeError("Failed to construct 'Request': The body's stream is locked or used.");
-      this[$$stream] = this[$$body];
-      this[$$buf] = null;
-    } else {
-      var b = bodyOf(this[$$body]);
-      if (b.type && !this[$$slot].headers.has("content-type")) this[$$slot].headers.set("content-type", b.type);
-      this[$$buf] = this[$$body] === null || this[$$body] === undefined ? null : typeof b.body === "string" ? host.encode(b.body) : b.body;
-      if (input instanceof Request && init.body === undefined && input[$$stream]) {
-        var tb = input[$$stream].tee();
-        input[$$stream] = tb[0];
-        this[$$stream] = tb[1];
+    if (init.window !== undefined && init.window !== null) throw new TypeError("Failed to construct 'Request': 'window' can only be null.");
+    var given = Object.keys(init).length > 0 || ["method", "headers", "body", "referrer", "referrerPolicy", "mode", "credentials", "cache", "redirect", "integrity", "keepalive", "signal", "priority", "duplex", "window"].some(function (k) { return init[k] !== undefined; });
+    if (given) {
+      if (st.mode === "navigate") st.mode = "same-origin";
+      st.referrer = "about:client"; st.referrerPolicy = "";
+    }
+    if (init.referrer !== undefined) {
+      var rf = String(init.referrer);
+      if (rf === "") st.referrer = "";
+      else {
+        var ru = fetchURL(rf, W);
+        var here = g.location ? g.location.origin : "null";
+        st.referrer = ru.href === "about:client" || ru.origin !== here ? "about:client" : ru.href;
       }
     }
-    var x = input instanceof Request ? input : {};
-    this[$$slot].signal = this[$$slot].signal || new AbortSignal();
-    this[$$slot].keepalive = init.keepalive !== undefined ? !!init.keepalive : !!x.keepalive;
-    this[$$slot].integrity = init.integrity !== undefined ? String(init.integrity) : x.integrity || "";
-    this[$$slot].referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : x.referrerPolicy || "";
-    this[$$slot].destination = "";
-    this[$$slot].isHistoryNavigation = false;
-    this[$$slot].duplex = "half";
-    this[$$slot].targetAddressSpace = "unknown";
-    this[$$slot].isReloadNavigation = false;
+    if (init.referrerPolicy !== undefined) st.referrerPolicy = enumIn(init.referrerPolicy, policies, W, "ReferrerPolicy");
+    if (init.mode !== undefined) {
+      var md = enumIn(init.mode, ["navigate", "same-origin", "no-cors", "cors"], W, "RequestMode");
+      if (md === "navigate") throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestInit whose mode member is set as 'navigate'.");
+      st.mode = md;
+    }
+    if (init.credentials !== undefined) st.credentials = enumIn(init.credentials, ["omit", "same-origin", "include"], W, "RequestCredentials");
+    if (init.cache !== undefined) st.cache = enumIn(init.cache, ["default", "no-store", "reload", "no-cache", "force-cache", "only-if-cached"], W, "RequestCache");
+    if (st.cache === "only-if-cached" && st.mode !== "same-origin") throw new TypeError("Failed to construct 'Request': 'only-if-cached' can be set only with 'same-origin' mode");
+    if (init.redirect !== undefined) st.redirect = enumIn(init.redirect, ["follow", "error", "manual"], W, "RequestRedirect");
+    if (init.integrity !== undefined) st.integrity = String(init.integrity);
+    if (init.keepalive !== undefined) st.keepalive = !!init.keepalive;
+    if (init.priority !== undefined) st.priority = enumIn(init.priority, ["high", "low", "auto"], W, "RequestPriority");
+    if (init.method !== undefined) {
+      var m = byteString(init.method, "Request");
+      if (!tokenRe.test(m)) throw new TypeError("Failed to construct 'Request': '" + m + "' is not a valid HTTP method.");
+      var um = m.toUpperCase();
+      if (um === "CONNECT" || um === "TRACE" || um === "TRACK") throw new TypeError("Failed to construct 'Request': '" + m + "' HTTP method is unsupported.");
+      st.method = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"].indexOf(um) >= 0 ? um : m;
+    }
+    var sig = from ? fs.signal : null;
+    if (init.signal !== undefined) {
+      // (an AbortSignal of this realm or another's: a frame's fetch may
+      // follow its parent's)
+      var sg = init.signal;
+      if (sg !== null && !(sg instanceof AbortSignal || sg && typeof sg === "object" && typeof sg.aborted === "boolean" && typeof sg.addEventListener === "function"))
+        throw new TypeError("Failed to construct 'Request': member signal is not of type AbortSignal.");
+      sig = init.signal;
+    }
+    st.signal = followSignal(sig);
+    // Headers: the request's guard (no-cors: only what's safelisted).
+    if (st.mode === "no-cors" && ["GET", "HEAD", "POST"].indexOf(st.method) < 0)
+      throw new TypeError("Failed to construct 'Request': '" + st.method + "' is unsupported in no-cors mode.");
+    var guard = st.mode === "no-cors" ? "request-no-cors" : "request";
+    st.headers = makeHeaders(guard);
+    if (init.headers !== undefined) fillHeaders(st.headers, init.headers, "Request");
+    else if (from) st.headers[$$map] = fs.headers[$$map].map(function (p) { return [p[0], p[1]]; });
+    this[$$slot] = st;
+    // The body: init's, or the input's (taken over: the input's used).
+    var hasInit = init.body !== undefined && init.body !== null;
+    var inBody = !!from && (from[$$buf] !== null && from[$$buf] !== undefined || !!from[$$stream]);
+    if ((hasInit || inBody) && (st.method === "GET" || st.method === "HEAD"))
+      throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
+    if (hasInit) {
+      this[$$body] = init.body;
+      if (init.body instanceof ReadableStream) {
+        if (init.body.locked || init.body[$$sst].disturbed) throw new TypeError("Failed to construct 'Request': The body's stream is locked or used.");
+        if (st.keepalive) throw new TypeError("Failed to construct 'Request': keepalive cannot be set with a ReadableStream body.");
+        if (init.duplex !== "half") throw new TypeError("Failed to construct 'Request': The duplex member must be specified for a request with a streaming body");
+        this[$$stream] = init.body;
+        this[$$buf] = null;
+      } else {
+        var bd = bodyOf(init.body);
+        if (bd.type && !st.headers.has("content-type")) st.headers[$$map].push(["content-type", bd.type]);
+        this[$$buf] = typeof bd.body === "string" ? host.encode(bd.body) : bd.body;
+      }
+    } else if (inBody) {
+      if (from.bodyUsed || from[$$stream] && from[$$stream].locked)
+        throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
+      this[$$body] = from[$$body];
+      this[$$buf] = from[$$buf];
+      if (from[$$stream]) {
+        // (the input's stream, passed through: the input's is used)
+        var ts = new TransformStream();
+        from[$$stream].pipeTo(ts.writable).catch(function () {});
+        this[$$stream] = ts.readable;
+      } else from[$$used] = true;
+    } else {
+      this[$$body] = null;
+      this[$$buf] = null;
+    }
+    if (this[$$buf] === undefined) this[$$buf] = null;
+    st.destination = "";
+    st.isHistoryNavigation = false;
+    st.duplex = "half";
+    st.targetAddressSpace = "unknown";
+    st.isReloadNavigation = false;
   }
   Request.prototype.clone = function clone() {
-    if (this.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
-    return new Request(this);
+    if (!(this instanceof Request) || !this[$$slot] || !this[$$slot].headers) throw new TypeError("Illegal invocation");
+    if (this.bodyUsed || this[$$stream] && this[$$stream].locked) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+    var r = Object.create(Request.prototype), st = Object.assign({}, this[$$slot]);
+    st.headers = makeHeaders(this[$$slot].headers[$$guard]);
+    st.headers[$$map] = this[$$slot].headers[$$map].map(function (p) { return [p[0], p[1]]; });
+    st.signal = followSignal(this[$$slot].signal);
+    r[$$slot] = st;
+    r[$$body] = this[$$body];
+    r[$$buf] = this[$$buf];
+    if (this[$$stream]) {
+      var t = this[$$stream].tee();
+      this[$$stream] = t[0];
+      r[$$stream] = t[1];
+    }
+    return r;
   };
   slots(Request, ["url", "method", "headers", "mode", "credentials", "signal", "cache", "redirect", "referrer",
     "keepalive", "integrity", "referrerPolicy", "destination", "isHistoryNavigation", "duplex", "targetAddressSpace", "isReloadNavigation"]);
+  Object.defineProperty(Request.prototype, "referrer", { enumerable: true, configurable: true, get: function referrer() {
+    var st = this && this[$$slot];
+    if (!st || !st.headers) throw new TypeError("Illegal invocation");
+    return st.referrer === "" ? "" : st.referrer === "about:client" ? "about:client" : st.referrer;
+  } });
   def(g, "Request", Request);
 
-  function Response(body, init) {
-    this[$$slot] = {};
+  var nullBodyStatus = [101, 103, 204, 205, 304];
+  function initResponse(r, init, body, W) {
+    if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function") throw new TypeError("Failed to construct '" + W + "': The provided value is not of type 'ResponseInit'.");
     init = init || {};
+    var status = init.status === undefined ? 200 : Number(init.status) & 0xffff;
+    if (init.status !== undefined && (Number(init.status) !== Number(init.status) || !isFinite(Number(init.status)))) status = 0;
+    if (status < 200 || status > 599) throw new RangeError("Failed to construct '" + W + "': The status provided (" + status + ") is outside the range [200, 599].");
+    var text = init.statusText === undefined ? "" : byteString(init.statusText, W);
+    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(text)) throw new TypeError("Failed to construct '" + W + "': Invalid statusText");
+    var st = { status: status, statusText: text, ok: status >= 200 && status < 300, url: "", type: "default", redirected: false };
+    st.headers = makeHeaders("response");
+    if (init.headers !== undefined) fillHeaders(st.headers, init.headers, W);
+    r[$$slot] = st;
+    if (body !== null && nullBodyStatus.indexOf(status) >= 0) throw new TypeError("Failed to construct '" + W + "': Response with null body status cannot have body");
+  }
+  function Response(body, init) {
+    if (!(this instanceof Response) || new.target === undefined) throw new TypeError("Failed to construct 'Response': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    if (body === undefined) body = null;
     var b = { body: "", type: null };
+    initResponse(this, init, body, "Response");
     if (body instanceof ReadableStream) {
       if (body.locked || body[$$sst].disturbed) throw new TypeError("Failed to construct 'Response': Response body object should not be disturbed or locked");
       this[$$stream] = body;
@@ -2940,16 +3253,9 @@
     } else {
       b = bodyOf(body);
       this[$$buf] = typeof b.body === "string" ? host.encode(b.body) : b.body;
-      this[$$none] = body === undefined || body === null;
+      this[$$none] = body === null;
     }
-    this[$$slot].status = init.status === undefined ? 200 : init.status;
-    this[$$slot].statusText = init.statusText || "";
-    this[$$slot].headers = new Headers(init.headers);
-    if (b.type && !this.headers.has("content-type")) this.headers.set("content-type", b.type);
-    this[$$slot].ok = this.status >= 200 && this.status < 300;
-    this[$$slot].url = "";
-    this[$$slot].type = "default";
-    this[$$slot].redirected = false;
+    if (b.type && !this[$$slot].headers.has("content-type")) this[$$slot].headers[$$map].push(["content-type", b.type]);
   }
   Response.prototype = {
     // take: the whole body, once (from its stream, if it has one).
@@ -2979,7 +3285,8 @@
         this[$$stream] = t[0];
         r[$$stream] = t[1];
       }
-      r[$$slot].headers = new Headers(this.headers);
+      r[$$slot].headers = makeHeaders(this[$$slot].headers[$$guard]);
+      r[$$slot].headers[$$map] = this[$$slot].headers[$$map].map(function (p) { return [p[0], p[1]]; });
       return r;
     }
   };
@@ -2999,9 +3306,30 @@
       return !!(this[$$used] || st && st[$$sst].disturbed);
     } });
   });
-  Response.error = function () { var r = new Response(null, { status: 0 }); r[$$slot].type = "error"; return r; };
-  Response.json = function (d, i) { i = i || {}; i.headers = i.headers || { "content-type": "application/json" }; return new Response(JSON.stringify(d), i); };
-  Response.redirect = function (u, s) { return new Response(null, { status: s || 302, headers: { location: u } }); };
+  function bareResponse(status, guard) {
+    var r = Object.create(Response.prototype);
+    r[$$slot] = { status: status, statusText: "", ok: status >= 200 && status < 300, url: "", type: "default", redirected: false, headers: makeHeaders(guard) };
+    r[$$buf] = null; r[$$none] = true;
+    return r;
+  }
+  Response.error = function error() { var r = bareResponse(0, "immutable"); r[$$slot].type = "error"; return r; };
+  Response.json = function json(d, init) {
+    var text = JSON.stringify(d);
+    if (text === undefined) throw new TypeError("Failed to execute 'json' on 'Response': The data is not JSON serializable");
+    var r = Object.create(Response.prototype);
+    initResponse(r, init, text, "Response");
+    r[$$buf] = host.encode(text); r[$$none] = false;
+    if (!r[$$slot].headers.has("content-type")) r[$$slot].headers[$$map].push(["content-type", "application/json"]);
+    return r;
+  };
+  Response.redirect = function redirect(u, status) {
+    var url = fetchURL(u, "Response");
+    status = status === undefined ? 302 : Number(status) & 0xffff;
+    if ([301, 302, 303, 307, 308].indexOf(status) < 0) throw new RangeError("Failed to execute 'redirect' on 'Response': Invalid status code");
+    var r = bareResponse(status, "immutable");
+    r[$$slot].headers[$$map].push(["location", url.href]);
+    return r;
+  };
   slots(Response, ["status", "statusText", "headers", "ok", "url", "type", "redirected"]);
   def(g, "Response", Response);
   // Request reads its body as Response does (Body); both have bytes().
@@ -3036,12 +3364,14 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy }, body,
+      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials }, body,
         function (kind, a) {
           if (state === "done") return;
           switch (kind) {
           case "head":
-            var r = new Response(null, { status: a.status, statusText: a.statusText, headers: a.headers || [] });
+            var r = bareResponse(a.status, "immutable");
+            r[$$slot].statusText = a.statusText || "";
+            r[$$slot].headers[$$map] = (a.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
             r[$$none] = false;
             r[$$buf] = null;
             r[$$stream] = new ReadableStream({ type: "bytes", start: function (c) { ctrl = c; }, cancel: function () { state = "done"; host.fetchCancel(id); } });
@@ -3099,7 +3429,7 @@
     this.timeout = 0;
     this.withCredentials = false;
     this[$$slot].upload = Object.create(XMLHttpRequestUpload.prototype);
-    this[$$headers] = new Headers();
+    this[$$headers] = makeHeaders("request");
     this[$$reply] = null;
     this[$$sent] = false;
     this[$$gen] = 0;
@@ -3129,9 +3459,10 @@
     url = String(url);
     if (!host.parses(url)) throw new DOMException("Failed to execute 'open' on 'XMLHttpRequest': Invalid URL", "SyntaxError");
     this[$$sync] = async === false;
-    this[$$method] = String(method).toUpperCase();
+    method = String(method); var um = method.toUpperCase();
+    this[$$method] = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"].indexOf(um) >= 0 ? um : method;
     this[$$url] = host.resolve(String(url));
-    this[$$headers] = new Headers();
+    this[$$headers] = makeHeaders("request");
     this[$$reply] = null;
     this[$$sent] = false;
     this[$$gen]++;
@@ -3139,8 +3470,16 @@
     this[$$state](1);
   };
   xp.setRequestHeader = function (k, v) {
-    if (this.readyState !== 1 || this[$$sent]) throw new DOMException("not open", "InvalidStateError");
-    this[$$headers].append(k, v);
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': 2 arguments required, but only " + arguments.length + " present.");
+    if (this.readyState !== 1 || this[$$sent]) throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", "InvalidStateError");
+    var map = this[$$headers][$$map], n = map.length;
+    try { appendHeader(this[$$headers], k, v, "setRequestHeader"); }
+    catch (e) { throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + String(k) + "' is not a valid HTTP header field " + (tokenRe.test(String(k)) ? "value." : "name."), "SyntaxError"); }
+    // (XHR combines a header set again into the one it has: "t1, t2")
+    if (map.length > n) {
+      var e = map[map.length - 1];
+      for (var i = 0; i < n; i++) if (map[i][0] === e[0]) { map[i][1] += ", " + e[1]; map.pop(); break; }
+    }
   };
   xp.overrideMimeType = function (m) {
     if (this.readyState === 3 || this.readyState === 4) throw new DOMException("The object's state must not be LOADING or DONE.", "InvalidStateError");
@@ -3176,7 +3515,7 @@
     var b = this[$$method] === "GET" || this[$$method] === "HEAD" ? bodyOf(null) : bodyOf(body);
     if (b.type && !this[$$headers].has("content-type")) this[$$headers].set("content-type", b.type);
     this[$$fire]("loadstart", true);
-    var req = { method: this[$$method], url: this[$$url], headers: this[$$headers][$$map], mode: "cors" };
+    var req = { method: this[$$method], url: this[$$url], headers: this[$$headers][$$map], mode: "cors", credentials: this.withCredentials ? "include" : "same-origin" };
     if (this[$$sync]) {
       // Synchronous: the page waits for it (as in browsers).
       var r = host.requestSync(req, b.body);

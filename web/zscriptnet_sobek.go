@@ -53,36 +53,6 @@ func origin(u *url.URL) string {
 	return u.Scheme + "://" + h
 }
 
-// simpleHeader says whether a request header needs no preflight.
-func simpleHeader(k, v string) bool {
-	switch strings.ToLower(k) {
-	case "accept", "accept-language", "content-language":
-		return true
-	case "content-type":
-		mt := strings.ToLower(strings.TrimSpace(strings.Split(v, ";")[0]))
-		return mt == "application/x-www-form-urlencoded" || mt == "multipart/form-data" || mt == "text/plain"
-	}
-	return false
-}
-
-// forbiddenHeader is a header scripts may not set.
-func forbiddenHeader(k string) bool {
-	k = strings.ToLower(k)
-	switch k {
-	case "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
-		"connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
-		"origin", "referer", "te", "trailer", "transfer-encoding", "upgrade", "via", "user-agent":
-		return true
-	}
-	return strings.HasPrefix(k, "proxy-") || strings.HasPrefix(k, "sec-")
-}
-
-// corsOK says whether a response lets the page's origin read it.
-func corsOK(h http.Header, from string) bool {
-	a := strings.TrimSpace(h.Get("Access-Control-Allow-Origin"))
-	return a == "*" || a == from
-}
-
 // hostRequest is a script's request, as the prelude gives it.
 type hostRequest struct {
 	Method  string     `json:"method"`
@@ -91,6 +61,9 @@ type hostRequest struct {
 	Mode    string     `json:"mode"`
 	// ReferrerPolicy is the fetch's own (its option), "" its page's.
 	ReferrerPolicy string `json:"referrerPolicy"`
+	// Credentials is its credentials mode: "omit", "same-origin" ("": it)
+	// or "include".
+	Credentials string `json:"credentials"`
 }
 
 // hostReply is what the prelude gets back.
@@ -427,6 +400,16 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 // body to read (and close).
 func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*hostReply, io.ReadCloser, error) {
 	none := io.NopCloser(strings.NewReader(""))
+	if len(req.URL) >= 5 && strings.EqualFold(req.URL[:5], "data:") {
+		// (before url.Parse, which takes fewer data: URLs than the URL
+		// standard does)
+		mt, b, err := processDataURL(req.URL)
+		if err != nil {
+			return nil, nil, errors.New("TypeError: Failed to fetch (a data: URL that can't be processed)")
+		}
+		return &hostReply{Status: 200, StatusText: "OK", URL: req.URL, Type: "basic",
+			Headers: [][]string{{"content-type", mt}}}, io.NopCloser(bytes.NewReader(b)), nil
+	}
 	u, err := url.Parse(req.URL) // (resolved on the script's thread)
 	if err == nil && !u.IsAbs() {
 		err = errors.New("not absolute")
@@ -434,21 +417,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (a bad URL)")
 	}
-	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	method := strings.TrimSpace(req.Method) // (normalized by the script side: other methods keep their case)
 	if method == "" {
 		method = http.MethodGet
-	}
-	if u.Scheme == "data" {
-		b, err := dataURL(u.String())
-		if err != nil {
-			return nil, nil, errors.New("TypeError: Failed to fetch")
-		}
-		mt := strings.TrimPrefix(strings.SplitN(u.Opaque, ",", 2)[0], "")
-		if i := strings.IndexByte(mt, ';'); i >= 0 {
-			mt = mt[:i]
-		}
-		return &hostReply{Status: 200, StatusText: "OK", URL: u.String(), Type: "basic",
-			Headers: [][]string{{"content-type", mt}}}, io.NopCloser(bytes.NewReader(b)), nil
 	}
 	if u.Scheme == "blob" {
 		b, ok := blobAt(u)
@@ -461,10 +432,17 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, nil, errors.New("TypeError: Failed to fetch (scripts can only fetch http and https)")
 	}
+	if badPort(u) {
+		return nil, nil, errors.New("TypeError: Failed to fetch (a blocked port: " + u.Port() + ")")
+	}
 	page := origin(e.d.url)
 	cross := origin(u) != page
+	// Credentials (cookies) go with it as its mode says: to its own
+	// origin unless "omit", to another only with "include".
+	creds := req.Credentials == "include" || !cross && req.Credentials != "omit"
 	h := http.Header{}
 	simple := method == http.MethodGet || method == http.MethodHead || method == http.MethodPost
+	safelisted := 0
 	for _, kv := range req.Headers {
 		if len(kv) != 2 || forbiddenHeader(kv[0]) {
 			continue
@@ -472,7 +450,12 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		h.Add(kv[0], kv[1])
 		if !simpleHeader(kv[0], kv[1]) {
 			simple = false
+		} else {
+			safelisted += len(kv[1])
 		}
+	}
+	if safelisted > 1024 {
+		simple = false // (safelisted headers too big all told)
 	}
 	if h.Get("Accept") == "" {
 		h.Set("Accept", "*/*")
@@ -486,7 +469,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in same-origin mode)")
 		}
 		h.Set("Origin", page)
-		if !simple && !e.preflight(u, method, h, page) {
+		if !simple && !e.preflight(u, method, h, page, creds) {
 			return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
 		}
 	}
@@ -494,11 +477,11 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: req.ReferrerPolicy, Anonymous: cross, Mode: "cors"})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: req.ReferrerPolicy, Anonymous: !creds, Mode: "cors"})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
-	if cross && !corsOK(r.Header, page) {
+	if cross && !corsAllowed(r.Header, page, creds) {
 		r.Body.Close()
 		return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
 	}
@@ -511,6 +494,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if cross {
 		for _, k := range strings.Split(r.Header.Get("Access-Control-Expose-Headers"), ",") {
 			exposed[strings.ToLower(strings.TrimSpace(k))] = true
+		}
+		if creds {
+			delete(exposed, "*") // (with credentials, "*" is a header's name)
 		}
 	}
 	for k, vs := range r.Header {
@@ -540,44 +526,14 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 }
 
 // preflight asks another origin whether a request that isn't simple may
-// be sent.
-func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string) bool {
-	var names []string
-	for k, vs := range h {
-		if strings.EqualFold(k, "Origin") || strings.EqualFold(k, "Accept") || simpleHeader(k, strings.Join(vs, "")) {
-			continue
-		}
-		names = append(names, strings.ToLower(k))
-	}
-	ph := http.Header{"Origin": {page}, "Access-Control-Request-Method": {method}}
-	if len(names) > 0 {
-		ph.Set("Access-Control-Request-Headers", strings.Join(names, ","))
-	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: ph, Anonymous: true, Mode: "cors", Referrer: e.d.url})
+// be sent (with credentials or not).
+func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string, creds bool) bool {
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.url})
 	if err != nil {
 		return false
 	}
 	r.Body.Close()
-	if r.Status < 200 || r.Status >= 300 || !corsOK(r.Header, page) {
-		return false
-	}
-	list := func(k string) map[string]bool {
-		m := map[string]bool{}
-		for _, x := range strings.Split(r.Header.Get(k), ",") {
-			m[strings.ToLower(strings.TrimSpace(x))] = true
-		}
-		return m
-	}
-	ms, hs := list("Access-Control-Allow-Methods"), list("Access-Control-Allow-Headers")
-	if method != http.MethodGet && method != http.MethodHead && method != http.MethodPost && !ms["*"] && !ms[strings.ToLower(method)] {
-		return false
-	}
-	for _, n := range names {
-		if !hs["*"] && !hs[n] {
-			return false
-		}
-	}
-	return true
+	return preflightOK(r.Status, r.Header, method, h, page, creds)
 }
 
 // ------------------------------------------------------------ cookies --
