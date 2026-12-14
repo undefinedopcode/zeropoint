@@ -10,6 +10,7 @@ package web
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -161,6 +162,57 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 		return out
 	})
 	host.Set("winClosed", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(handle(c, 0) == nil) })
+	// winOpen(url, name, noopener): window.open making a window (the
+	// calling window's popup): its handle, or 0 (none made: a frame
+	// sandboxed without allow-popups).
+	host.Set("winOpen", func(c sobek.FunctionCall) sobek.Value {
+		snd := e
+		link := ""
+		if u := strings.TrimSpace(c.Argument(0).String()); u != "" {
+			if !snd.parses(u) {
+				panic(e.domErr("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'."))
+			}
+			link = snd.resolve(u)
+		}
+		if h := snd.z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-popups") {
+			return hv(nil)
+		}
+		return hv(snd.z.openPopup(link, c.Argument(1).String(), c.Argument(2).ToBoolean()))
+	})
+	// winCross(h): the window's there and of another origin than this
+	// window's.
+	host.Set("winCross", func(c sobek.FunctionCall) sobek.Value {
+		x := handle(c, 0)
+		return vm.ToValue(x != nil && !e.sameOrigin(x))
+	})
+	host.Set("winOpener", func(c sobek.FunctionCall) sobek.Value {
+		if x := handle(c, 0); x != nil && x.opener != nil && !x.opener.closing {
+			return hv(x.opener)
+		}
+		return hv(nil)
+	})
+	host.Set("winDisown", func(c sobek.FunctionCall) sobek.Value {
+		if x := handle(c, 0); x != nil {
+			x.opener = nil
+		}
+		return sobek.Undefined()
+	})
+	host.Set("winClose", func(c sobek.FunctionCall) sobek.Value {
+		if x := handle(c, 0); x != nil {
+			x.closeWindow(e.z)
+		}
+		return sobek.Undefined()
+	})
+	// winFind(name): the window named name that the calling window can
+	// target: in its own tree, then its group's.
+	host.Set("winFind", func(c sobek.FunctionCall) sobek.Value {
+		return hv(e.z.findWindow(c.Argument(0).String()))
+	})
+	host.Set("winName", vm.ToValue(func() string { return z.winName() }))
+	host.Set("winSetName", func(c sobek.FunctionCall) sobek.Value {
+		z.setWinName(c.Argument(0).String())
+		return sobek.Undefined()
+	})
 	host.Set("winHref", func(c sobek.FunctionCall) sobek.Value {
 		if x := handle(c, 0); x != nil && x.docOrigin() == z.docOrigin() && x.pageURL() != nil {
 			return vm.ToValue(x.shownURL())
@@ -210,10 +262,7 @@ func (e *scriptEnv) setupWindows(host *sobek.Object) {
 		return sobek.Undefined()
 	})
 	host.Set("frameName", func() string {
-		if z.host != nil {
-			return z.host.el.Attr("name")
-		}
-		return ""
+		return z.winName()
 	})
 }
 
@@ -272,13 +321,16 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 			return true // x is z, or a frame in it
 		}
 	}
+	if xt := x.top(); xt != z.top() && slices.Contains(z.groupTops(), xt) {
+		return true
+	}
 	return z.activated()
 }
 
 // followFrom follows link in z as a navigation started by page from.
 func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	u, err := url.Parse(link)
-	if err != nil {
+	if err != nil || z.recursiveFrame(link) {
 		return
 	}
 	z.mu.Lock()

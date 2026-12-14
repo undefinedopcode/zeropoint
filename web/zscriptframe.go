@@ -10,6 +10,7 @@ package web
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -161,6 +162,57 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		return vm.ToValue(out)
 	}))
 	host.SetOperation("winClosed", 0, func(c js.Call) js.Value { return vm.ToValue(handle(c, 0) == nil) })
+	// winOpen(url, name, noopener): window.open making a window (the
+	// calling window's popup): its handle, or 0 (none made: a frame
+	// sandboxed without allow-popups).
+	host.SetOperation("winOpen", 0, func(c js.Call) js.Value {
+		snd := e.caller()
+		link := ""
+		if u := strings.TrimSpace(c.Arg(0).String()); u != "" {
+			if !snd.parses(u) {
+				panic(e.domErr("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'."))
+			}
+			link = snd.resolve(u)
+		}
+		if h := snd.z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-popups") {
+			return hv(nil)
+		}
+		return hv(snd.z.openPopup(link, c.Arg(1).String(), c.Arg(2).Truthy()))
+	})
+	// winCross(h): the window's there and of another origin than the
+	// calling window's.
+	host.SetOperation("winCross", 0, func(c js.Call) js.Value {
+		x := handle(c, 0)
+		return vm.ToValue(x != nil && !e.caller().sameOrigin(x))
+	})
+	host.SetOperation("winOpener", 0, func(c js.Call) js.Value {
+		if x := handle(c, 0); x != nil && x.opener != nil && !x.opener.closing {
+			return hv(x.opener)
+		}
+		return hv(nil)
+	})
+	host.SetOperation("winDisown", 0, func(c js.Call) js.Value {
+		if x := handle(c, 0); x != nil {
+			x.opener = nil
+		}
+		return js.Undefined
+	})
+	host.SetOperation("winClose", 0, func(c js.Call) js.Value {
+		if x := handle(c, 0); x != nil {
+			x.closeWindow(e.caller().z)
+		}
+		return js.Undefined
+	})
+	// winFind(name): the window named name that the calling window can
+	// target: in its own tree, then its group's.
+	host.SetOperation("winFind", 0, func(c js.Call) js.Value {
+		return hv(e.caller().z.findWindow(c.Arg(0).String()))
+	})
+	host.Set("winName", vm.ToValue(func() string { return z.winName() }))
+	host.SetOperation("winSetName", 0, func(c js.Call) js.Value {
+		z.setWinName(c.Arg(0).String())
+		return js.Undefined
+	})
 	host.SetOperation("winHref", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil && x.docOrigin() == z.docOrigin() && x.pageURL() != nil {
 			return vm.ToValue(x.shownURL())
@@ -214,10 +266,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		return js.Undefined
 	})
 	host.Set("frameName", e.vm.ToValue(func() string {
-		if z.host != nil {
-			return z.host.el.Attr("name")
-		}
-		return ""
+		return z.winName()
 	}))
 }
 
@@ -269,12 +318,17 @@ func (e *scriptEnv) postTo(snd *scriptEnv, x *Zero, data js.Value, targetOrigin 
 }
 
 // mayNavigate says whether z's page may navigate window x: itself and
-// its frames, and the windows it's in when the user's just acted.
+// its frames, the top-level windows of its group (a popup and its
+// opener, and their frames: the windows it's familiar with), and the
+// windows it's in when the user's just acted.
 func (z *Zero) mayNavigate(x *Zero) bool {
 	for c := x; c != nil; c = c.parentEngine() {
 		if c == z {
 			return true // x is z, or a frame in it
 		}
+	}
+	if xt := x.top(); xt != z.top() && slices.Contains(z.groupTops(), xt) {
+		return true
 	}
 	return z.activated()
 }
@@ -282,7 +336,7 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 // followFrom follows link in z as a navigation started by page from.
 func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	u, err := url.Parse(link)
-	if err != nil {
+	if err != nil || z.recursiveFrame(link) {
 		return
 	}
 	z.mu.Lock()

@@ -212,6 +212,12 @@ func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
 
 // navigate loads u (or shows src as u) in the background.
 func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
+	if u.Scheme == "about" && u.Opaque == "srcdoc" && z.host == nil && src == "" {
+		// (only a frame has a srcdoc: a window gets an error page, of no
+		// origin the page that sent it there has)
+		z.failed(u, errors.New("about:srcdoc is only a frame's"))
+		return
+	}
 	z.mark("navigate")
 	o.ancestors = nil
 	o.timing = &navTiming{start: time.Now(), kind: "navigate"}

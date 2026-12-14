@@ -38,7 +38,9 @@ log.push("deleted:" + typeof w.shared);
 	if got := eval(t, z, `log.join("|")`); got != want {
 		t.Errorf("log:\n got %s\nwant %s", got, want)
 	}
-	if got := eval(t, z, `var o = document.getElementById("other").contentWindow; var r; try { o.secret = 2; r = "set"; } catch (e) { r = e.name; } [typeof o.secret, typeof o.JSON, r].join(":")`); got != "undefined:undefined:SecurityError" {
+	// (reading what HTML doesn't let other origins reach throws, as
+	// setting it does)
+	if got := eval(t, z, `var o = document.getElementById("other").contentWindow; function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } } [threw(function () { return o.secret; }), threw(function () { return o.JSON; }), threw(function () { o.secret = 2; }), typeof o.postMessage].join(":")`); got != "SecurityError:SecurityError:SecurityError:function" {
 		t.Errorf("a cross-origin window: %s", got)
 	}
 }

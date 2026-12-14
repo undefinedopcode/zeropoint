@@ -145,9 +145,23 @@ type WebLinkHovered struct {
 // WebOpenRequested reports the page asking to open URL where the engine
 // doesn't: in a new window or tab (NewWindow), or with another program
 // (a mailto: link). The app decides.
+//
+// Page, if not nil, is a window the page's script opened (window.open)
+// and already has: an engine of the same kind as the page's, loading
+// URL, that the script can reach (its opener). An app that shows it
+// shows Page, not a new page at URL, so the two windows stay connected.
+// Until a view shows it, its opener runs it.
 type WebOpenRequested struct {
 	ID, URL   string
 	NewWindow bool
+	Page      any
+}
+
+// WebCloseRequested reports the page's script closing its window (a
+// window a script opened, closing itself or closed by its opener): the
+// app closes the view showing it.
+type WebCloseRequested struct {
+	ID string
 }
 
 // WebCopied reports the page copying Text (Copy, from its context menu
@@ -159,17 +173,19 @@ type WebCopied struct {
 func (WebCopied) isEvent()                    {}
 func (e WebCopied) withWebID(id string) Event { e.ID = id; return e }
 
-func (WebNavigated) isEvent()     {}
-func (WebTitleChanged) isEvent()  {}
-func (WebLoaded) isEvent()        {}
-func (WebLinkHovered) isEvent()   {}
-func (WebOpenRequested) isEvent() {}
+func (WebNavigated) isEvent()      {}
+func (WebTitleChanged) isEvent()   {}
+func (WebLoaded) isEvent()         {}
+func (WebLinkHovered) isEvent()    {}
+func (WebOpenRequested) isEvent()  {}
+func (WebCloseRequested) isEvent() {}
 
-func (e WebNavigated) withWebID(id string) Event     { e.ID = id; return e }
-func (e WebTitleChanged) withWebID(id string) Event  { e.ID = id; return e }
-func (e WebLoaded) withWebID(id string) Event        { e.ID = id; return e }
-func (e WebLinkHovered) withWebID(id string) Event   { e.ID = id; return e }
-func (e WebOpenRequested) withWebID(id string) Event { e.ID = id; return e }
+func (e WebNavigated) withWebID(id string) Event      { e.ID = id; return e }
+func (e WebTitleChanged) withWebID(id string) Event   { e.ID = id; return e }
+func (e WebLoaded) withWebID(id string) Event         { e.ID = id; return e }
+func (e WebLinkHovered) withWebID(id string) Event    { e.ID = id; return e }
+func (e WebOpenRequested) withWebID(id string) Event  { e.ID = id; return e }
+func (e WebCloseRequested) withWebID(id string) Event { e.ID = id; return e }
 
 // WebControls is a WebContent that puts the toolkit's own controls in
 // its page (a form's fields): they look and work as the app's do. The

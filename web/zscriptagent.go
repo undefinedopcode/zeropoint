@@ -83,12 +83,17 @@ func (a *agent) retireDue() {
 }
 
 // joinAgent gives e its runtime, for d: a new realm of the engine of a
-// live window of e's page with d's origin, else an engine of its own.
+// live window of e's page (or its group's) with d's origin, else an
+// engine of its own.
 func (e *scriptEnv) joinAgent(d *zeroDoc) {
 	if e.worker == nil {
 		if o := windowOrigin(e.z, d.url); o != "null" {
-			if x := e.z.top().findAgent(o); x != nil {
-				e.vm, e.agent = x.vm.NewRealm(), x.agent
+			// (its page's windows, then its group's: a popup and its opener)
+			for _, t := range e.z.groupTops() {
+				if x := t.findAgent(o); x != nil {
+					e.vm, e.agent = x.vm.NewRealm(), x.agent
+					break
+				}
 			}
 		}
 	}

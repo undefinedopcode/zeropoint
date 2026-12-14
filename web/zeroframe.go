@@ -239,6 +239,7 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	}
 	f.child = NewZero(o)
 	f.child.host = &frameHost{parent: z, el: n, depth: depth}
+	f.child.setWinName(n.Attr("name")) // (its name then: the attribute changing later doesn't change it)
 	if d := z.cur; d != nil {
 		f.child.host.origin, f.child.host.charset = origin(d.url), d.dom.Charset
 	}
@@ -319,6 +320,17 @@ func (z *Zero) docURL() string {
 
 // framedBy says whether src is the document of this engine or one it's
 // a frame of (loading it would loop).
+// recursiveFrame says whether navigating frame z to link would load a
+// page it's already in (fragments aside), which browsers don't do: a
+// page that loads itself into its frame would nest without end.
+func (z *Zero) recursiveFrame(link string) bool {
+	if z.host == nil || z.host.parent == nil || !z.host.parent.framedBy(link) {
+		return false
+	}
+	z.traceNote("a frame not navigated: " + link + " is already loaded by a frame it's in")
+	return true
+}
+
 func (z *Zero) framedBy(src string) bool {
 	u, err := url.Parse(src)
 	if err != nil {

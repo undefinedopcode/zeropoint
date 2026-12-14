@@ -5493,7 +5493,7 @@
         host.winPost(h, data, targetOrigin(a), tl.objs, tl.ids);
         transferred(tl);
       },
-      close: function close() {}, focus: function focus() {}, blur: function blur() {}
+      close: function close() { host.winClose(h); }, focus: function focus() {}, blur: function blur() {}
     };
     // (configurable: a proxy's traps may then answer for them)
     Object.defineProperties(t, {
@@ -5502,7 +5502,7 @@
       parent: { get: function () { return winProxy(host.winParentOf(h)) || p; }, configurable: true },
       top: { get: function () { return winProxy(host.winTopOf(h)); }, configurable: true },
       self: { get: function () { return p; }, configurable: true }, window: { get: function () { return p; }, configurable: true }, frames: { get: function () { return p; }, configurable: true },
-      opener: { value: null, configurable: true, writable: true },
+      opener: { get: function () { return winProxy(host.winOpener(h)) || null; }, configurable: true },
       // (a same-origin window's own Location; else one that only navigates)
       location: { get: function () { return host.winSame && host.winHas(h, "location") ? host.winGet(h, "location") : loc; }, configurable: true },
       // same-origin only (else a SecurityError, as browsers give)
@@ -5524,9 +5524,11 @@
         if (k in t) return t[k];
         if (host.winHas(h, k)) return host.winGet(h, k);
         if (k === Symbol.toStringTag) return "Window";
-        if (typeof k !== "string") return undefined;
-        var n = host.winNamed(h, k);
-        return n ? winProxy(n) : undefined;
+        if (typeof k === "string") { var n = host.winNamed(h, k); if (n) return winProxy(n); }
+        // Of another origin, the rest is off limits (but what
+        // CrossOriginPropertyFallback gives undefined for).
+        if (host.winCross(h) && k !== "then" && k !== Symbol.hasInstance && k !== Symbol.isConcatSpreadable) throw blocked();
+        return undefined;
       },
       set: function (t, k, v) {
         if (k === "location" && !host.winSame) { host.winNavigate(h, String(v), false); return true; }
@@ -5551,7 +5553,25 @@
   Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || g; }, configurable: true, enumerable: true });
   Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || g; }, configurable: true, enumerable: true });
   Object.defineProperty(g, "length", { get: function () { return host.winFrames(winSelf).length; }, configurable: true, enumerable: true });
-  g.name = host.frameName();
+  // window.name is its browsing context's: it stays as the window
+  // navigates, and window.open and link targets find the window by it.
+  Object.defineProperty(g, "name", {
+    get: { "get name": function () { return host.winName(); } }["get name"],
+    set: { "set name": function (v) { host.winSetName(String(v)); } }["set name"],
+    enumerable: true, configurable: true
+  });
+  // The window that opened this one (a popup's): opener = null disowns
+  // it; another value is the script's own.
+  Object.defineProperty(g, "opener", {
+    get: { "get opener": function () { return winProxy(host.winOpener(winSelf)) || null; } }["get opener"],
+    set: { "set opener": function (v) {
+      if (v === null) host.winDisown(winSelf);
+      else Object.defineProperty(g, "opener", { value: v, writable: true, enumerable: true, configurable: true });
+    } }["set opener"],
+    enumerable: true, configurable: true
+  });
+  def(g, "close", function close() { host.winClose(winSelf); });
+  Object.defineProperty(g, "close", { enumerable: true });
   // DOMStringList, and location.ancestorOrigins in one: the origins of
   // the windows this one's in (the same list while they're the same).
   var $$strings = host.priv("strings");
@@ -5605,24 +5625,42 @@
     names.forEach(function (name) { if (name) add(name, function () { return winProxy(host.winNamed(winSelf, name)); }); });
   });
   // window.open's target: _self, _parent, _top, or a browsing context
-  // by its name (this window, then in its frame tree) is navigated (its
-  // WindowProxy given back, unless noopener); otherwise the app opens
-  // a new window ("_blank", a name no window has).
+  // by its name (in this window's tree, then its group's) is navigated
+  // (its WindowProxy given back, unless noopener); otherwise ("_blank",
+  // a name no window has) a new window is made, named the target, and
+  // given back (null with noopener).
   if (typeof g.open === "function") (function (appOpen) {
-    function named(h, name) {
-      var n = host.winNamed(h, name);
-      if (n) return n;
-      var fs = host.winFrames(h);
-      for (var i = 0; i < fs.length; i++) { var x = named(fs[i], name); if (x) return x; }
-      return 0;
-    }
+    // The window features, tokenized as HTML has it (separators are ASCII
+    // whitespace, "=" and ","), each a boolean: "", yes and true, or an
+    // integer that isn't 0.
     function features(s) {
-      var f = {};
-      String(s).split(/[\s,]+/).forEach(function (kv) {
-        var i = kv.indexOf("="), k = (i < 0 ? kv : kv.slice(0, i)).toLowerCase(), v = i < 0 ? "" : kv.slice(i + 1).toLowerCase();
-        if (k) f[k] = v === "" || v === "yes" || v === "true" || (/^\d/.test(v) && parseInt(v, 10) !== 0);
+      s = String(s);
+      var f = {}, i = 0, n = s.length;
+      function sep(c) { return c === " " || c === "\t" || c === "\n" || c === "\f" || c === "\r" || c === "=" || c === ","; }
+      function ws(c) { return c === " " || c === "\t" || c === "\n" || c === "\f" || c === "\r"; }
+      while (i < n) {
+        var name = "", value = "";
+        while (i < n && sep(s[i])) i++;
+        while (i < n && !sep(s[i])) name += s[i++];
+        name = name.replace(/[A-Z]+/g, function (x) { return x.toLowerCase(); });
+        while (i < n && ws(s[i])) i++;
+        if (s[i] === "=") {
+          i++;
+          while (i < n && sep(s[i])) i++;
+          while (i < n && !sep(s[i])) value += s[i++];
+        }
+        if (name !== "") f[name] = value;
+      }
+      var out = {};
+      Object.keys(f).forEach(function (k) {
+        var v = f[k].replace(/[A-Z]+/g, function (x) { return x.toLowerCase(); });
+        if (v === "" || v === "yes" || v === "true") out[k] = true;
+        else {
+          var m = /^[ \t\n\f\r]*([+-]?\d+)/.exec(v);
+          out[k] = !!m && parseInt(m[1], 10) !== 0;
+        }
       });
-      return f;
+      return out;
     }
     def(g, "open", function open(url, target, feats) {
       url = url === undefined ? "" : String(url);
@@ -5633,12 +5671,15 @@
       else if (t === "_top") w = g.top;
       else if (t !== "_blank" && t !== "") {
         if (target === g.name) w = g;
-        else { var h = named(host.winTopOf(winSelf), target); if (h) w = winProxy(h); }
+        else { var h = host.winFind(target); if (h) w = winProxy(h); }
       }
-      if (!w) return appOpen.call(g, url);
+      var f = feats === undefined ? {} : features(feats), noopener = !!(f.noopener || f.noreferrer);
+      if (!w) {
+        var made = host.winOpen(url, t === "_blank" ? "" : target, noopener);
+        return noopener || !made ? null : winProxy(made);
+      }
       if (url !== "") w.location.href = url;
-      var f = feats === undefined ? {} : features(feats);
-      return f.noopener || f.noreferrer ? null : w;
+      return noopener ? null : w;
     });
     Object.defineProperty(g, "open", { enumerable: true });
   })(g.open);

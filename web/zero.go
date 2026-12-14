@@ -136,6 +136,7 @@ type Zero struct {
 	frameAnc                         atomic.Pointer[[]*url.URL] // the pages its frame's in, nearest first (frameFetcher)
 	activeUntil                      time.Time                  // transient user activation
 	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                                       // the windows window.open made, and the one it is (zeropopup.go)
 	frameFocusReq                    string                     // a frame's control to give the focus to
 	frameMoves                       uint64                     // counts frames moving (their controls do)
 	frameScan                        struct {
@@ -353,6 +354,7 @@ func (z *Zero) Stop() {
 }
 
 func (z *Zero) doClose() {
+	z.leavePopups()
 	z.closeFrames(nil)
 	z.dropHandle()
 	z.Stop()
@@ -615,6 +617,7 @@ func (z *Zero) Notify(wake func()) {
 	z.mu.Lock()
 	z.wake = wake
 	z.mu.Unlock()
+	z.drivenBy = nil // a view shows it: no longer its opener's to run
 }
 
 func (z *Zero) Update(s *zp.WebState) {
@@ -715,6 +718,9 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		z.pumpScripts(d, ts, w, h, imgGen)
 	}
 	z.syncFrames(ts)
+	if len(z.popups) > 0 {
+		z.drivePopups(ts, w, h)
+	}
 }
 
 // forced is kind, or for a layout a script asked for (reading where
@@ -1058,6 +1064,13 @@ func (z *Zero) follow(link string, newWindow bool) {
 			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment, old, link)
 			return
 		}
+	}
+	if !newWindow && z.host != nil {
+		z.mu.Unlock() // (recursiveFrame may log, which locks)
+		if z.recursiveFrame(link) {
+			return
+		}
+		z.mu.Lock()
 	}
 	here := u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file"
 	if z.followFn != nil {
