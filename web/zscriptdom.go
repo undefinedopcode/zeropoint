@@ -482,19 +482,17 @@ func kebab(s string) string {
 	return sb.String()
 }
 
+// camel removes each - before an ASCII lower-case letter, making the
+// letter upper-case (a - before anything else stays): data-a-b-1 is aB-1.
 func camel(s string) string {
 	var sb strings.Builder
-	up := false
-	for _, r := range s {
-		if r == '-' {
-			up = true
+	for i := 0; i < len(s); i++ {
+		if s[i] == '-' && i+1 < len(s) && s[i+1] >= 'a' && s[i+1] <= 'z' {
+			sb.WriteByte(s[i+1] - 'a' + 'A')
+			i++
 			continue
 		}
-		if up {
-			r = unicode.ToUpper(r)
-			up = false
-		}
-		sb.WriteRune(r)
+		sb.WriteByte(s[i])
 	}
 	return sb.String()
 }
@@ -1256,10 +1254,10 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			p.InsertBefore(f, next)
 		}
 	})
-	e.acc(html, "innerText", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v js.Value) {
+	e.acc(html, "innerText", func(n *dom.Node) any { return e.renderedText(n) }, func(n *dom.Node, v js.Value) {
 		setText(n, v.String())
 	})
-	e.acc(html, "outerText", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v js.Value) {
+	e.acc(html, "outerText", func(n *dom.Node) any { return e.renderedText(n) }, func(n *dom.Node, v js.Value) {
 		p := n.Parent
 		if p == nil {
 			panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent."))

@@ -954,6 +954,19 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 				fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing)
 			}
 		}
+		if x != n {
+			// what the page's style sheets hide, or make translucent (the
+			// <svg>'s own are the page's to draw)
+			if c.Display.Kind == style.DisplayNone {
+				b.WriteString(";display:none")
+			}
+			if c.Opacity < 1 {
+				fmt.Fprintf(&b, ";opacity:%g", c.Opacity)
+			}
+		}
+		if c.Visibility == "hidden" || c.Visibility == "collapse" {
+			b.WriteString(";visibility:hidden")
+		}
 		if x != n && len(c.Filter) > 0 {
 			// (The <svg>'s own is the page's to draw, as an element's.)
 			b.WriteString(";filter:" + css.Serialize(c.Filter))

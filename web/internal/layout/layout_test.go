@@ -497,6 +497,39 @@ func TestInlineSVGPaintFromCSS(t *testing.T) {
 	}
 }
 
+// What the page's style sheets hide in an inline <svg>, or make
+// transparent, isn't drawn: Material's select arrow is two triangles,
+// one of them opacity 0 till the menu opens.
+func TestInlineSVGHiddenByCSS(t *testing.T) {
+	p, doc := lay(t, page+`<style>
+.ic .up { opacity: 0 } .ic .gone { display: none } .ic .hid { visibility: hidden }
+</style><svg id=s class=ic width=40 height=10 viewBox="0 0 40 10">
+<rect x="0" y="0" width="10" height="10" fill="rgb(0,0,255)"/><rect class="up" x="10" y="0" width="10" height="10" fill="red"/>
+<rect class="gone" x="20" y="0" width="10" height="10" fill="red"/><rect class="hid" x="30" y="0" width="10" height="10" fill="red"/></svg>`, 400)
+	b := p.BoxOf(doc.ByID("s"))
+	if b == nil || b.Replaced == nil {
+		t.Fatal("no svg box")
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(b.Replaced.URL, "data:image/svg+xml;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := svg.Parse(data)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	px := d.Render(40, 10)
+	at := func(x, y int) [4]byte { i := (y*40 + x) * 4; return [4]byte{px[i], px[i+1], px[i+2], px[i+3]} }
+	if got := at(5, 5); got != [4]byte{0, 0, 255, 255} {
+		t.Errorf("the shown rect: %v", got)
+	}
+	for _, x := range []int{15, 25, 35} {
+		if got := at(x, 5); got[3] != 0 {
+			t.Errorf("(%d,5) drawn: %v\n%s", x, got, data)
+		}
+	}
+}
+
 // A <video> shows its poster (nothing plays here), which also sizes it;
 // with none it's an empty 300x150.
 func TestVideoPoster(t *testing.T) {

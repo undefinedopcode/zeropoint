@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // headerSites is a TLS server answering for any host, keeping the
@@ -236,8 +237,12 @@ func TestReferrerPolicyInPages(t *testing.T) {
 		return nil
 	}
 	z := scripted(t, s, "https://a.test/")
-	waitEval(t, z, `document.images[0].complete ? "y" : ""`)
-	if r := asked("https://a.test/i.png"); r == nil || r.ReferrerPolicy != "no-referrer" {
+	var img *Request
+	for end := time.Now().Add(3 * time.Second); img == nil && time.Now().Before(end); {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+		img = asked("https://a.test/i.png")
+	}
+	if r := img; r == nil || r.ReferrerPolicy != "no-referrer" {
 		t.Errorf("the image of a no-referrer page: %+v", r)
 	}
 	z2 := scripted(t, s, "https://b.test/")
