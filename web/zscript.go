@@ -465,6 +465,26 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 		if e.worker != nil {
 			e.workerUncaught(err)
 		}
+		if _, ok := err.(*tooLong); ok {
+			e.afterStop()
+		}
+	}
+}
+
+// afterStop runs the promise jobs a stopped task left queued (other
+// scripts' fetches and renders resolving: a stopped analytics callback
+// mustn't take the page's widgets with it), with a limit of their own.
+// If they run past it too (a promise loop), they're dropped.
+func (e *scriptEnv) afterStop() {
+	if e.depth != 0 || e.agent.depth != 0 || e.vm.PendingJobs() == 0 {
+		return
+	}
+	if err := e.guardErr(e.taskLimit, e.vm.RunJobs); err != nil {
+		if _, ok := err.(*tooLong); ok {
+			e.vm.DropJobs()
+			e.errors++
+			e.logEntry("error", "promise jobs: "+err.Error(), ConsoleEntry{Source: "promise jobs", Text: "Uncaught " + err.Error()})
+		}
 	}
 }
 

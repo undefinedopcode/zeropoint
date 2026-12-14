@@ -250,6 +250,13 @@ func (r *Runtime) RunJobs() error {
 	return nil
 }
 
+// PendingJobs is how many jobs (promise reactions) are queued: those a
+// stop (Interrupt) left, to be run after it.
+func (r *Runtime) PendingJobs() int { return r.rt.PendingJobs() }
+
+// DropJobs drops the queued jobs.
+func (r *Runtime) DropJobs() { r.rt.DropJobs() }
+
 // Interrupt stops the running script (an uncatchable exception: the
 // error its run returns says Interrupted). It may be called from any
 // goroutine; the flag stays set till ClearInterrupt.

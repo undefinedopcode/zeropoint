@@ -94,3 +94,31 @@ func TestScriptLimitEngineGrace(t *testing.T) {
 		t.Error("not stopped past the grace")
 	}
 }
+
+// A promise job stopped for running too long takes only itself: the
+// jobs queued behind it (other scripts' work) still run. A promise loop
+// that runs on past its own limit is dropped, and the page goes on.
+func TestScriptStoppedJobKeepsQueue(t *testing.T) {
+	old := scriptTaskLimit
+	scriptTaskLimit = 100 * time.Millisecond
+	defer func() { scriptTaskLimit = old }()
+	z := scripted(t, onePage(`<!doctype html><body><script>
+setTimeout(function () {
+  Promise.resolve().then(function spin() { while (true) {} });
+  Promise.resolve().then(function () { window.other = 1; });
+}, 0);
+setTimeout(function () {
+  (function loop() { Promise.resolve().then(loop); })();
+}, 20);
+setTimeout(function () { window.after = 1; }, 40);
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	time.Sleep(600 * time.Millisecond)
+	z.Settle(testText, 800, 600, time.Second)
+	if got := eval(t, z, `String(window.other) + "," + String(window.after)`); got != "1,1" {
+		t.Errorf("other, after: %s\n%s", got, strings.Join(z.Console(), "\n"))
+	}
+	if all := strings.Join(z.Console(), "\n"); !strings.Contains(all, "at spin (") {
+		t.Errorf("no stopped spin in:\n%s", all)
+	}
+}

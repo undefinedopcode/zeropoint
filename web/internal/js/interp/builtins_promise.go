@@ -1,6 +1,8 @@
 package interp
 
 import (
+	"sync/atomic"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
@@ -80,13 +82,17 @@ func (rt *Runtime) RunJobs() error {
 func (rt *Runtime) runJobs() *Throw {
 	for {
 		for rt.jobHead < len(rt.jobs) {
+			// Stopped (interrupted): the jobs not yet run stay queued,
+			// for when the stop's over; other scripts' work is in them.
+			if atomic.LoadUint32(&rt.interrupted)&^uint32(yieldBit|profBit) != 0 {
+				return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}
+			}
 			j := rt.jobs[rt.jobHead]
 			rt.jobs[rt.jobHead] = nil
 			rt.jobHead++
 			j()
 			if th := rt.pendingThrow; th != nil {
 				rt.pendingThrow = nil
-				rt.jobs, rt.jobHead = nil, 0
 				return th
 			}
 		}
@@ -99,6 +105,12 @@ func (rt *Runtime) runJobs() *Throw {
 		}
 	}
 }
+
+// PendingJobs is how many jobs are queued (left by a stop).
+func (rt *Runtime) PendingJobs() int { return len(rt.jobs) - rt.jobHead }
+
+// DropJobs empties the job queue.
+func (rt *Runtime) DropJobs() { rt.jobs, rt.jobHead = nil, 0 }
 
 // jobThrow notes a throw out of a job: only an interrupt matters.
 func (rt *Runtime) jobThrow(th *Throw) {
