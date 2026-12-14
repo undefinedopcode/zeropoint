@@ -45,3 +45,27 @@ func TestRemovedFramesFreed(t *testing.T) {
 		t.Errorf("windows: %s of 66", got)
 	}
 }
+
+// Requests resolve their URLs on the script's thread: the base URL is the
+// document tree's, which changes while earlier requests are under way (a
+// fetch's goroutine once read it, and wrote its memo, at the same time).
+func TestFetchURLsResolvedOnScriptThread(t *testing.T) {
+	s := &site{pages: map[string]string{"https://i.test/": `<!doctype html><base id=b href="https://i.test/d/">`, "https://i.test/d/x": "x", "https://i.test/e/x": "y"}}
+	z := scripted(t, s, "https://i.test/")
+	eval(t, z, `var done = 0, got = {};
+for (var i = 0; i < 200; i++) {
+  document.getElementById("b").href = i % 2 ? "https://i.test/d/" : "https://i.test/e/";
+  document.body.appendChild(document.createElement("p"));
+  fetch("x").then(function (r) { return r.text(); }).then(function (t) { got[t] = (got[t] || 0) + 1; done++; });
+  document.body.appendChild(document.createElement("p"));
+}
+var a = document.body.appendChild(document.createElement("a"));
+for (var j = 0; j < 300; j++) {
+  var x = new XMLHttpRequest(); x.open("GET", "https://i.test/d/x"); x.send();
+  for (var k = 0; k < 20; k++) { document.body.appendChild(document.createElement("i")); a.href = "z"; a.href; }
+}`)
+	waitJS(t, z, `done === 200`)
+	if got := eval(t, z, `got.x + "," + got.y`); got != "100,100" {
+		t.Errorf("got %s", got)
+	}
+}

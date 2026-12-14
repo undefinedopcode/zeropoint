@@ -119,6 +119,9 @@ func (e *scriptEnv) setupNet() {
 		case []byte:
 			body = append([]byte(nil), b...)
 		}
+		// Resolved here, on the script's thread: a document's base URL
+		// is its tree's, which the requests' goroutines mustn't read.
+		req.URL = e.resolve(req.URL)
 		return req, body
 	}
 	// requestSync(req, body): {error, reply, buf}, now. A synchronous
@@ -444,7 +447,10 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 // body to read (and close).
 func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*hostReply, io.ReadCloser, error) {
 	none := io.NopCloser(strings.NewReader(""))
-	u, err := url.Parse(e.resolve(req.URL))
+	u, err := url.Parse(req.URL) // (resolved on the script's thread)
+	if err == nil && !u.IsAbs() {
+		err = errors.New("not absolute")
+	}
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (a bad URL)")
 	}
