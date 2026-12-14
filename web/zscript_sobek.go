@@ -143,8 +143,9 @@ type scriptEnv struct {
 	rafID     int
 	running   *dom.Node // the <script> running (document.currentScript)
 	ran       map[*dom.Node]bool
-	inOrder   []*orderedRun // inserted scripts that run in order (async false), waiting
-	parsing   bool          // the page's own scripts are running (document.write works)
+	bases     map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
+	inOrder   []*orderedRun              // inserted scripts that run in order (async false), waiting
+	parsing   bool                       // the page's own scripts are running (document.write works)
 	ready     string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.
@@ -926,14 +927,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 
 // resolve is a URL against the document's base.
 func (e *scriptEnv) resolve(s string) string {
-	base := e.d.base
-	if base == nil {
-		base = e.d.url
-	}
-	if base == nil {
-		return s
-	}
-	return resolveIn(base, s, docEncoding(e.d.dom))
+	return resolveInW(e.baseOf(e.d.dom), s, docEncoding(e.d.dom))
 }
 
 // ------------------------------------------------------------- timers --

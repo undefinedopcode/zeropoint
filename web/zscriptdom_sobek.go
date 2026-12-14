@@ -140,6 +140,9 @@ func (e *scriptEnv) protoFor(n *dom.Node) *sobek.Object {
 	case dom.DocumentNode:
 		return e.protos["HTMLDocument"]
 	case dom.TextNode:
+		if n.CDATA {
+			return e.protos["CDATASection"]
+		}
 		return e.protos["Text"]
 	case dom.CommentNode:
 		return e.protos["Comment"]
@@ -370,15 +373,39 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 // nodesArg is append()'s and before()'s arguments as one node (strings as
 // text).
 func (e *scriptEnv) nodesArg(c sobek.FunctionCall) *dom.Node {
-	f := e.d.dom.NewFragment()
+	// (The DOM's "converting nodes into a node": strings as text; one
+	// node as it is; more appended to a fragment, as appending checks.)
+	var ns []*dom.Node
 	for _, a := range c.Arguments {
 		if n := e.nodeOf(a); n != nil {
-			f.AppendChild(n)
+			ns = append(ns, n)
 		} else {
-			f.AppendChild(e.d.dom.NewText(a.String()))
+			ns = append(ns, e.d.dom.NewText(a.String()))
 		}
 	}
+	if len(ns) == 1 {
+		return ns[0]
+	}
+	f := e.d.dom.NewFragment()
+	for _, n := range ns {
+		e.mutOp++ // (each append its own: what it takes from another parent, a record of its own)
+		if name, msg := preInsert(f, n, nil, false); name != "" {
+			panic(e.domErr(name, "Failed to execute 'append' on 'DocumentFragment': "+msg))
+		}
+		f.AppendChild(n)
+	}
 	return f
+}
+
+// argNodes are the nodes among a call's arguments.
+func (e *scriptEnv) argNodes(c sobek.FunctionCall) map[*dom.Node]bool {
+	m := map[*dom.Node]bool{}
+	for _, a := range c.Arguments {
+		if n := e.nodeOf(a); n != nil {
+			m[n] = true
+		}
+	}
+	return m
 }
 
 func setText(n *dom.Node, s string) {
@@ -402,6 +429,9 @@ func nodeName(n *dom.Node) string {
 		}
 		return n.Tag
 	case dom.TextNode:
+		if n.CDATA {
+			return "#cdata-section"
+		}
 		return "#text"
 	case dom.CommentNode:
 		return "#comment"
@@ -422,6 +452,9 @@ func nodeType(n *dom.Node) int {
 	case dom.ElementNode:
 		return 1
 	case dom.TextNode:
+		if n.CDATA {
+			return 4
+		}
 		return 3
 	case dom.CommentNode:
 		return 8
@@ -486,6 +519,14 @@ func (e *scriptEnv) ctor(name string, parent *sobek.Object) *sobek.Object {
 			return e.wrap(e.d.dom.NewComment(c.Argument(0).String())).(*sobek.Object)
 		case "DocumentFragment":
 			return e.wrap(e.d.dom.NewFragment()).(*sobek.Object)
+		case "Document":
+			// new Document(): an empty XML document, of the page's URL.
+			d := dom.NewXMLDocument("application/xml")
+			if e.d.url != nil {
+				d.URL = e.d.url.String()
+			}
+			d.Plain = true
+			return e.wrap(d.Root).(*sobek.Object)
 		case "EventTarget":
 			if c.This != nil {
 				return c.This // its prototype new.target's: subclasses keep theirs
@@ -574,6 +615,18 @@ func (e *scriptEnv) setup() {
 	e.setupParent(el)
 	e.setupParent(doc)
 	e.setupParent(frag)
+	// A fragment's getElementById: the first element in it with the id.
+	e.method(frag, "getElementById", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "getElementById", "DocumentFragment", 1)
+		id := c.Argument(0).String()
+		if id == "" {
+			return nil
+		}
+		if x := n.Find(func(x *dom.Node) bool { return x != n && x.Type == dom.ElementNode && x.Attr("id") == id }); x != nil {
+			return x
+		}
+		return nil
+	})
 	e.setupElement(el, html)
 	e.setupShadow(el)
 	e.setupForms()
@@ -743,7 +796,7 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		}
 		return r
 	})
-	e.method(node, "normalize", func(n *dom.Node, _ sobek.FunctionCall) any { return sobek.Undefined() })
+	e.method(node, "normalize", func(n *dom.Node, _ sobek.FunctionCall) any { n.Normalize(); return sobek.Undefined() })
 	e.method(node, "compareDocumentPosition", func(n *dom.Node, c sobek.FunctionCall) any {
 		o := e.argNode(c, 0)
 		switch {
@@ -755,7 +808,7 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 			return 10 // contains, preceding
 		}
 		if e.docOf(n) != e.docOf(o) || n.RootOf() != o.RootOf() {
-			return 35 // disconnected, implementation-specific, preceding
+			return disconnectedPosition(n, o)
 		}
 		after := false
 		found := false
@@ -856,25 +909,63 @@ func (e *scriptEnv) childMethods(p *sobek.Object) {
 		}
 		return nil
 	}, nil)
+	// before, after and replaceWith put the nodes where the first sibling
+	// that isn't one of them is (the DOM's viable siblings).
 	e.method(p, "before", func(n *dom.Node, c sobek.FunctionCall) any {
-		if n.Parent != nil {
-			e.insert(n.Parent, e.nodesArg(c), n)
+		par := n.Parent
+		if par == nil {
+			return sobek.Undefined()
 		}
+		in := e.argNodes(c)
+		prev := n.Prev
+		for prev != nil && in[prev] {
+			prev = prev.Prev
+		}
+		node := e.nodesArg(c)
+		ref := par.FirstChild
+		if prev != nil {
+			ref = prev.Next
+		}
+		e.insert(par, node, ref)
 		return sobek.Undefined()
 	})
 	e.method(p, "after", func(n *dom.Node, c sobek.FunctionCall) any {
-		if n.Parent != nil {
-			e.insert(n.Parent, e.nodesArg(c), n.Next)
+		par := n.Parent
+		if par == nil {
+			return sobek.Undefined()
 		}
+		in := e.argNodes(c)
+		next := n.Next
+		for next != nil && in[next] {
+			next = next.Next
+		}
+		e.insert(par, e.nodesArg(c), next)
 		return sobek.Undefined()
 	})
 	e.method(p, "replaceWith", func(n *dom.Node, c sobek.FunctionCall) any {
-		if par := n.Parent; par != nil {
-			next := n.Next
-			f := e.nodesArg(c)
-			par.RemoveChild(n)
-			e.insert(par, f, next)
+		par := n.Parent
+		if par == nil {
+			return sobek.Undefined()
 		}
+		in := e.argNodes(c)
+		next := n.Next
+		for next != nil && in[next] {
+			next = next.Next
+		}
+		node := e.nodesArg(c)
+		if n.Parent != par { // (it was one of them)
+			e.insert(par, node, next)
+			return sobek.Undefined()
+		}
+		if name, msg := preInsert(par, node, n, true); name != "" {
+			panic(e.domErr(name, "Failed to execute 'replaceWith' on 'Element': "+msg))
+		}
+		after := n.Next
+		if after == node {
+			after = node.Next
+		}
+		par.RemoveChild(n)
+		e.insert(par, node, after)
 		return sobek.Undefined()
 	})
 }
@@ -897,6 +988,7 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 		return nil
 	}, nil)
 	e.method(p, "querySelector", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "querySelector", "Document", 1)
 		arg := c.Argument(0).String()
 		cs := e.selectors(arg)
 		k := queryKey{n, 'q', arg}
@@ -924,6 +1016,7 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 		return found
 	})
 	e.method(p, "querySelectorAll", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "querySelectorAll", "Document", 1)
 		arg := c.Argument(0).String()
 		cs := e.selectors(arg)
 		k := queryKey{n, 'a', arg}
@@ -950,7 +1043,7 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 		if ns, ok := e.queried(k); ok {
 			return htmlColl(ns)
 		}
-		want := strings.Fields(arg)
+		want := dom.ASCIIFields(arg)
 		ns := descendants(n, func(x *dom.Node) bool {
 			for _, w := range want {
 				if !x.HasClass(w) {
@@ -970,12 +1063,53 @@ func (e *scriptEnv) setupParent(p *sobek.Object) {
 		e.insert(n, e.nodesArg(c), n.FirstChild)
 		return sobek.Undefined()
 	})
+	// moveBefore moves node to before child (null: the end), checked as
+	// the DOM's "move" is; here a removal and an insertion, which keep what
+	// moving would (an iframe's document: frames go with their element).
+	e.method(p, "moveBefore", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "moveBefore", "Element", 2)
+		node := e.argNode(c, 0)
+		var child *dom.Node
+		if !(sobek.IsNull(c.Argument(1)) || sobek.IsUndefined(c.Argument(1))) {
+			child = e.argNode(c, 1)
+		}
+		if name, msg := moveCheck(n, node, child); name != "" {
+			panic(e.domErr(name, "Failed to execute 'moveBefore' on 'Element': "+msg))
+		}
+		if child == node {
+			child = node.Next
+		}
+		if node.Parent != nil {
+			node.Parent.RemoveChild(node)
+		}
+		e.mutOp++
+		n.InsertBefore(node, child)
+		return sobek.Undefined()
+	})
+	// replaceChildren is the DOM's "replace all": checked first; the node
+	// taken from another parent (its record there first); then what's
+	// taken out here and what's put in, one record.
 	e.method(p, "replaceChildren", func(n *dom.Node, c sobek.FunctionCall) any {
-		f := e.nodesArg(c)
+		node := e.nodesArg(c)
+		// (A document is checked as if empty: its children are going.)
+		at := n
+		if n.Type == dom.DocumentNode {
+			if node.Contains(n) {
+				panic(e.domErr("HierarchyRequestError", "Failed to execute 'replaceChildren': The new child element contains the parent."))
+			}
+			at = dom.NewXMLDocument("application/xml").Root
+		}
+		if name, msg := preInsert(at, node, nil, false); name != "" {
+			panic(e.domErr(name, "Failed to execute 'replaceChildren': "+msg))
+		}
+		if node.Type != dom.FragmentNode && node.Parent != nil && node.Parent != n {
+			node.Parent.RemoveChild(node)
+		}
+		e.mutOp++
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
-		e.insert(n, f, nil)
+		e.insert(n, node, nil)
 		return sobek.Undefined()
 	})
 }
@@ -1311,11 +1445,13 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 	})
 	// Selectors.
 	e.method(el, "matches", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "matches", "Element", 1)
 		return css.MatchesAnyIn(e.selectors(c.Argument(0).String()), n, n)
 	})
 	el.Set("webkitMatchesSelector", el.Get("matches"))
 	el.Set("msMatchesSelector", el.Get("matches"))
 	e.method(el, "closest", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "closest", "Element", 1)
 		cs := e.selectors(c.Argument(0).String())
 		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
 			if css.MatchesAnyIn(cs, x, n) {
@@ -1398,69 +1534,88 @@ func (e *scriptEnv) tokenList(p *sobek.Object, attr string) {
 		}
 		return -1
 	}
+	// check throws for tokens that aren't (empty, or with spaces); update
+	// sets the attribute to the token set (the DOM's "update steps": not
+	// made, for none, if it wasn't there).
+	check := func(method string, ts []string) {
+		if name, msg := tokenInvalid(method, ts); name != "" {
+			panic(e.domErr(name, msg))
+		}
+	}
+	update := func(n *dom.Node, cs []string) {
+		if !n.HasAttr(attr) && len(cs) == 0 {
+			return
+		}
+		set(n, cs)
+	}
+	strs := func(c sobek.FunctionCall) []string {
+		var out []string
+		for _, a := range c.Arguments {
+			out = append(out, a.String())
+		}
+		return out
+	}
 	e.acc(p, "length", func(n *dom.Node) any { return len(classes(n)) }, nil)
 	e.acc(p, "value", func(n *dom.Node) any { return n.Attr(attr) }, func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, v.String()) })
 	e.method(p, "item", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "item", "DOMTokenList", 1)
 		cs := classes(n)
-		i := int(c.Argument(0).ToInteger())
-		if i < 0 || i >= len(cs) {
+		i := c.Argument(0).ToInteger()
+		if i < 0 || i >= int64(len(cs)) {
 			return nil
 		}
 		return cs[i]
 	})
-	e.method(p, "contains", func(n *dom.Node, c sobek.FunctionCall) any { return has(classes(n), c.Argument(0).String()) >= 0 })
+	e.method(p, "contains", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "contains", "DOMTokenList", 1)
+		return has(classes(n), c.Argument(0).String()) >= 0
+	})
 	e.method(p, "add", func(n *dom.Node, c sobek.FunctionCall) any {
+		ts := strs(c)
+		check("add", ts)
 		cs := classes(n)
-		changed := false
-		for _, a := range c.Arguments {
-			if has(cs, a.String()) < 0 {
-				cs = append(cs, a.String())
-				changed = true
+		for _, t := range ts {
+			if has(cs, t) < 0 {
+				cs = append(cs, t)
 			}
 		}
-		if changed {
-			set(n, cs)
-		}
+		update(n, cs)
 		return sobek.Undefined()
 	})
 	e.method(p, "remove", func(n *dom.Node, c sobek.FunctionCall) any {
-		cs := classes(n)
-		changed := false
-		for _, a := range c.Arguments {
-			if i := has(cs, a.String()); i >= 0 {
-				cs = append(cs[:i], cs[i+1:]...)
-				changed = true
-			}
-		}
-		if changed {
-			set(n, cs)
-		}
+		ts := strs(c)
+		check("remove", ts)
+		update(n, tokenWithout(classes(n), ts))
 		return sobek.Undefined()
 	})
 	e.method(p, "toggle", func(n *dom.Node, c sobek.FunctionCall) any {
+		e.needArgs(len(c.Arguments), "toggle", "DOMTokenList", 1)
+		t := c.Argument(0).String()
+		check("toggle", []string{t})
+		forced, force := len(c.Arguments) > 1 && !sobek.IsUndefined(c.Argument(1)), c.Argument(1).ToBoolean()
 		cs := classes(n)
-		name := c.Argument(0).String()
-		i := has(cs, name)
-		on := i < 0
-		if len(c.Arguments) > 1 && !sobek.IsUndefined(c.Argument(1)) {
-			on = c.Argument(1).ToBoolean()
+		if i := has(cs, t); i >= 0 {
+			if !forced || !force {
+				update(n, append(cs[:i], cs[i+1:]...))
+				return false
+			}
+			return true
 		}
-		switch {
-		case on && i < 0:
-			set(n, append(cs, name))
-		case !on && i >= 0:
-			set(n, append(cs[:i], cs[i+1:]...))
+		if !forced || force {
+			update(n, append(cs, t))
+			return true
 		}
-		return on
+		return false
 	})
 	e.method(p, "replace", func(n *dom.Node, c sobek.FunctionCall) any {
-		cs := classes(n)
-		i := has(cs, c.Argument(0).String())
-		if i < 0 {
+		e.needArgs(len(c.Arguments), "replace", "DOMTokenList", 2)
+		t, u := c.Argument(0).String(), c.Argument(1).String()
+		check("replace", []string{t, u})
+		cs, ok := tokenReplace(classes(n), t, u)
+		if !ok {
 			return false
 		}
-		cs[i] = c.Argument(1).String()
-		set(n, cs)
+		update(n, cs)
 		return true
 	})
 	e.method(p, "toString", func(n *dom.Node, _ sobek.FunctionCall) any { return n.Attr(attr) })

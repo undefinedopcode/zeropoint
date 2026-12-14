@@ -224,6 +224,18 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 	if z.host != nil {
 		depth = z.host.depth + 1
 	}
+	if len(z.frames) >= maxFrames {
+		// Frames whose iframes have left the document are gone (as they
+		// are in browsers the moment it's removed), though layout hasn't
+		// closed them yet: a script making and removing frames in a loop.
+		keep := map[*dom.Node]bool{}
+		for x := range z.frames {
+			if x.Connected() && x.Doc() == cur.dom {
+				keep[x] = true
+			}
+		}
+		z.closeFrames(keep)
+	}
 	if depth > maxFrameDepth || len(z.frames) >= maxFrames {
 		return nil
 	}

@@ -303,6 +303,7 @@ func (e *scriptEnv) setupNet() {
 	})
 	host.Set("encode", vm.ToValue(func(s string) js.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) }))
 	host.Set("resolve", vm.ToValue(func(s string) string { return e.resolve(s) }))
+	host.Set("parses", vm.ToValue(func(s string) bool { return e.parses(s) }))
 	host.Set("origin", js.Str(origin(e.d.url)))
 	host.SetOperation("adopt", 0, func(c js.Call) js.Value {
 		var texts []string

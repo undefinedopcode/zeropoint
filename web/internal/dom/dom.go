@@ -63,6 +63,9 @@ const (
 // Node is a node in a document.
 type Node struct {
 	Type NodeType
+	// CDATA is set for a text node that's a CDATASection (in an XML
+	// document: shown as text, written as <![CDATA[...]]>).
+	CDATA bool
 	// Atom and Tag are an element's name (Atom 0 for one HTML doesn't
 	// know); Namespace is "" for HTML, "svg" or "math" for foreign
 	// content, NoNS or another's URI for elements scripts made (see
@@ -463,7 +466,7 @@ func (n *Node) ID() string { return n.Attr("id") }
 func (n *Node) Classes() []string {
 	c := n.Attr("class")
 	if c != n.clsSrc || (c != "" && n.classes == nil) {
-		n.clsSrc, n.classes = c, strings.Fields(c)
+		n.clsSrc, n.classes = c, ASCIIFields(c)
 	}
 	return n.classes
 }
@@ -603,7 +606,7 @@ func (d *Document) Title() string {
 	if t == nil {
 		return ""
 	}
-	return strings.Join(strings.Fields(t.TextContent()), " ")
+	return strings.Join(ASCIIFields(t.TextContent()), " ")
 }
 
 // TextContent is the text under n.
@@ -830,6 +833,9 @@ func (n *Node) AppendChild(c *Node) { n.InsertBefore(c, nil) }
 // InsertBefore adds c to n before ref (nil: at the end). A fragment's
 // children go in its place, leaving it empty.
 func (n *Node) InsertBefore(c, ref *Node) {
+	if ref == c {
+		ref = c.Next // (before itself: where it is, as the DOM has it)
+	}
 	if c.Type == FragmentNode {
 		for k := c.FirstChild; k != nil; k = c.FirstChild {
 			n.InsertBefore(k, ref)
@@ -969,4 +975,11 @@ func (n *Node) ClearLayout() {
 		x.Dirty &^= LayoutDirty | ChildLayoutDirty
 		return below
 	})
+}
+
+// ASCIIFields is s split at runs of ASCII white space (tab, LF, FF, CR
+// and space): class names, ~= values and a title's words, which no
+// other space separates.
+func ASCIIFields(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' })
 }

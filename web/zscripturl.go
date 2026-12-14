@@ -5,6 +5,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
+	"golang.org/x/net/html/atom"
 )
 
 // URLs as scripts see them (URL, <a>'s and location's parts), by the
@@ -156,6 +157,110 @@ func resolveIn(base *url.URL, s string, enc *wurl.Encoding) string {
 		return s
 	}
 	return u.Href()
+}
+
+// resolveInW is s resolved against base (nil: s as it is), as
+// resolveIn.
+func resolveInW(base *wurl.URL, s string, enc *wurl.Encoding) string {
+	if base == nil {
+		return s
+	}
+	u, err := wurl.ParseIn(s, base, enc)
+	if err != nil {
+		return s
+	}
+	return u.Href()
+}
+
+// unserializable are the platform's interfaces (made in script, so
+// structured clone would copy them as plain objects) that HTML doesn't
+// make serializable: cloning one is a DataCloneError.
+var unserializable = []string{"URL", "URLSearchParams", "Headers", "Request", "Response", "FormData", "EventTarget",
+	"Event", "AbortController", "TextEncoder", "TextDecoder", "ReadableStream", "WritableStream", "TransformStream"}
+
+// parses says s parses as a URL against the document's base.
+func (e *scriptEnv) parses(s string) bool {
+	base := e.baseOf(e.d.dom)
+	if base == nil {
+		_, err := wurl.Parse(s, nil)
+		return err == nil
+	}
+	_, err := wurl.ParseIn(s, base, nil)
+	return err == nil
+}
+
+// parseFor is element n's href, parsed against its document's base
+// (nil: it has none, or it doesn't parse).
+func (e *scriptEnv) parseFor(n *dom.Node) *wurl.URL {
+	v, ok := attrValue(n, "href")
+	if !ok {
+		return nil
+	}
+	d := n.Doc()
+	if d == nil {
+		d = e.d.dom
+	}
+	base := e.baseOf(d)
+	if base == nil {
+		return nil
+	}
+	u, err := wurl.ParseIn(v, base, docEncoding(d))
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// hyperlinkPart is a part of an <a>'s or <area>'s URL u, as the HTML
+// Standard's HTMLHyperlinkElementUtils give it: a URL that's not there
+// (no href, or one that doesn't parse) has ":" for its protocol and
+// nothing for the rest.
+func hyperlinkPart(u *wurl.URL, part string) string {
+	if u == nil {
+		if part == "protocol" {
+			return ":"
+		}
+		return ""
+	}
+	return wurlPart(u, part)
+}
+
+// baseMemo is a document's base URL, as it was while its tree's shape
+// (elements, and attributes as href) was the one counted.
+type baseMemo struct {
+	shape uint64
+	url   *wurl.URL
+}
+
+// baseOf is document d's base URL (the URL Standard's "document base
+// URL"): its first <base href>'s, resolved against its fallback (the
+// page's URL), unless that's a data: or javascript: URL or fails to
+// parse; else the fallback. It follows the tree as scripts change it.
+func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
+	var fallback *wurl.URL
+	if e.d.url != nil {
+		fallback, _ = wurl.Parse(e.d.url.String(), nil)
+	}
+	if d == nil || d.Root == nil {
+		return fallback
+	}
+	if m, ok := e.bases[d]; ok && m.shape == d.Shape {
+		return m.url
+	}
+	u := fallback
+	if b := d.Root.Find(func(n *dom.Node) bool {
+		return n.Type == dom.ElementNode && n.Is(atom.Base) && n.Namespace == "" && n.HasAttr("href")
+	}); b != nil && fallback != nil {
+		if p, err := wurl.ParseIn(b.Attr("href"), fallback, docEncoding(d)); err == nil &&
+			p.Scheme != "data" && p.Scheme != "javascript" {
+			u = p
+		}
+	}
+	if e.bases == nil {
+		e.bases = map[*dom.Document]baseMemo{}
+	}
+	e.bases[d] = baseMemo{d.Shape, u}
+	return u
 }
 
 // docEncoding is the encoding d's URLs and forms are encoded in (nil:

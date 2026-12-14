@@ -217,3 +217,112 @@ func argsMsg(got int, method, iface string, want int) string {
 	return "Failed to execute '" + method + "' on '" + iface + "': " + strconv.Itoa(want) + " argument" + plural +
 		" required, but only " + strconv.Itoa(got) + " present."
 }
+
+// tokenInvalid is the DOMException (its name and message) a
+// DOMTokenList's method throws for tokens ts: one empty, or with ASCII
+// white space in it; "" if they're all good.
+func tokenInvalid(method string, ts []string) (string, string) {
+	pre := "Failed to execute '" + method + "' on 'DOMTokenList': "
+	for _, t := range ts {
+		if t == "" {
+			return "SyntaxError", pre + "The token provided must not be empty."
+		}
+	}
+	for _, t := range ts {
+		if strings.ContainsAny(t, " \t\n\f\r") {
+			return "InvalidCharacterError", pre + "The token provided ('" + t + "') contains HTML space characters, which are not valid in tokens."
+		}
+	}
+	return "", ""
+}
+
+// tokenAt is t's place in the token set cs (-1: not in it).
+func tokenAt(cs []string, t string) int {
+	for i, x := range cs {
+		if x == t {
+			return i
+		}
+	}
+	return -1
+}
+
+// tokenReplace is the token set cs with t replaced by u (the DOM's
+// "replace" of an ordered set: u, where the first of t and u was, the
+// other gone); false if t isn't in it.
+func tokenReplace(cs []string, t, u string) ([]string, bool) {
+	if tokenAt(cs, t) < 0 {
+		return cs, false
+	}
+	var out []string
+	placed := false
+	for _, x := range cs {
+		if x != t && x != u {
+			out = append(out, x)
+		} else if !placed {
+			out = append(out, u)
+			placed = true
+		}
+	}
+	return out, true
+}
+
+// tokenWithout is the token set cs without the tokens ts.
+func tokenWithout(cs, ts []string) []string {
+	var out []string
+	for _, x := range cs {
+		if tokenAt(ts, x) < 0 {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// shadowIncludingRoot is the root of n's tree, past shadow roots to their
+// hosts' trees.
+func shadowIncludingRoot(n *dom.Node) *dom.Node {
+	r := n.RootOf()
+	for r.Host() != nil {
+		r = r.Host().RootOf()
+	}
+	return r
+}
+
+// moveCheck is the DOM's checks before moveBefore(node, child) on
+// parent: the DOMException's name and message, or "" to go on.
+func moveCheck(parent, node, child *dom.Node) (string, string) {
+	if shadowIncludingRoot(parent) != shadowIncludingRoot(node) {
+		return "HierarchyRequestError", "The new child is not in the same tree as the parent."
+	}
+	for x := parent; x != nil; x = x.HostParent() {
+		if x == node {
+			return "HierarchyRequestError", "The new child contains the parent."
+		}
+	}
+	if child != nil && child.Parent != parent {
+		return "NotFoundError", "The node before which the new node is to be moved is not a child of this node."
+	}
+	if node.Type != dom.ElementNode && !node.IsCharacterData() {
+		return "HierarchyRequestError", "Only elements and character data can be moved."
+	}
+	if parent.Type == dom.DocumentNode {
+		if node.Type == dom.TextNode {
+			return "HierarchyRequestError", "Text can't be a document's child."
+		}
+		if node.Type == dom.ElementNode {
+			for k := parent.FirstChild; k != nil; k = k.Next {
+				if k.Type == dom.ElementNode && k != node {
+					return "HierarchyRequestError", "Only one element on Document allowed."
+				}
+			}
+			if child != nil && child.Type == dom.DoctypeNode {
+				return "HierarchyRequestError", "An element can't come before the doctype."
+			}
+			for k := child; k != nil; k = k.Next {
+				if k.Type == dom.DoctypeNode {
+					return "HierarchyRequestError", "An element can't come before the doctype."
+				}
+			}
+		}
+	}
+	return "", ""
+}

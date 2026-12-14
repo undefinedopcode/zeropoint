@@ -151,71 +151,8 @@ func singleByteTable(name string, enc encoding.Encoding) *[256]rune {
 	return t
 }
 
-// decodeUTF8 is the Encoding Standard's UTF-8 decoder (each maximal bad
-// subpart one U+FFFD); with more, a sequence unfinished at b's end is
-// left (rest).
-func decodeUTF8(b []byte, more bool) (string, int, bool) {
-	var sb strings.Builder
-	sb.Grow(len(b))
-	bad := false
-	cp, needed, seen := rune(0), 0, 0
-	lower, upper := byte(0x80), byte(0xbf)
-	start := 0
-	for i := 0; i < len(b); {
-		c := b[i]
-		if needed == 0 {
-			start = i
-			i++
-			switch {
-			case c < 0x80:
-				sb.WriteByte(c)
-			case c >= 0xc2 && c <= 0xdf:
-				needed, cp = 1, rune(c&0x1f)
-			case c >= 0xe0 && c <= 0xef:
-				if c == 0xe0 {
-					lower = 0xa0
-				} else if c == 0xed {
-					upper = 0x9f
-				}
-				needed, cp = 2, rune(c&0xf)
-			case c >= 0xf0 && c <= 0xf4:
-				if c == 0xf0 {
-					lower = 0x90
-				} else if c == 0xf4 {
-					upper = 0x8f
-				}
-				needed, cp = 3, rune(c&7)
-			default:
-				sb.WriteRune(utf8.RuneError)
-				bad = true
-			}
-			continue
-		}
-		if c < lower || c > upper {
-			// the byte starts again: the sequence before it is bad
-			cp, needed, seen, lower, upper = 0, 0, 0, 0x80, 0xbf
-			sb.WriteRune(utf8.RuneError)
-			bad = true
-			continue
-		}
-		lower, upper = 0x80, 0xbf
-		cp = cp<<6 | rune(c&0x3f)
-		seen++
-		i++
-		if seen == needed {
-			sb.WriteRune(cp)
-			cp, needed, seen = 0, 0, 0
-		}
-	}
-	if needed != 0 {
-		if more {
-			return sb.String(), len(b) - start, bad
-		}
-		sb.WriteRune(utf8.RuneError)
-		bad = true
-	}
-	return sb.String(), 0, bad
-}
+// decodeUTF8 is the Encoding Standard's UTF-8 decoder (wenc.DecodeUTF8).
+func decodeUTF8(b []byte, more bool) (string, int, bool) { return wenc.DecodeUTF8(b, more) }
 
 // decodeUTF16 is the Encoding Standard's UTF-16LE (or BE) decoder; with
 // more, an odd byte or a lead surrogate at b's end is left (rest).

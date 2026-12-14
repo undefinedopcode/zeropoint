@@ -1572,6 +1572,12 @@
     return !!host.urlParse(String(u), b === undefined ? undefined : String(b));
   };
   slots(URL, ["searchParams"]);
+  // WebIDL's lengths (the required arguments) and prototypes.
+  [[URL, 1], [URL.parse, 1], [URL.canParse, 1], [URLSearchParams, 0], [URLSearchParams.prototype.forEach, 1]].forEach(function (x) {
+    Object.defineProperty(x[0], "length", { value: x[1], configurable: true });
+  });
+  Object.defineProperty(URL, "prototype", { writable: false });
+  Object.defineProperty(URLSearchParams, "prototype", { writable: false });
   def(g, "URL", URL);
   def(g, "webkitURL", URL);
 
@@ -1750,7 +1756,8 @@
   })();
   function FormData(form) {
     this[$$list] = [];
-    var els = form instanceof g.HTMLFormElement ? formElements.call(form) : null;
+    var F = g.HTMLFormElement; // (none in a worker)
+    var els = F && form instanceof F ? formElements.call(form) : null;
     if (els) {
       for (var i = 0; i < els.length; i++) {
         var el = els[i];
@@ -2791,6 +2798,8 @@
   };
   xp[$$state] = function (s) { this[$$slot].readyState = s; this[$$fire]("readystatechange"); };
   xp.open = function (method, url, async) {
+    url = String(url);
+    if (!host.parses(url)) throw new DOMException("Failed to execute 'open' on 'XMLHttpRequest': Invalid URL", "SyntaxError");
     this[$$sync] = async === false;
     this[$$method] = String(method).toUpperCase();
     this[$$url] = host.resolve(String(url));

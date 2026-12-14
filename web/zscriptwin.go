@@ -703,11 +703,7 @@ func (e *scriptEnv) setupForms() {
 			}
 		}
 		e.acc(html, part, func(n *dom.Node) any {
-			v, ok := attrValue(n, "href")
-			if !ok {
-				return ""
-			}
-			return urlPartOf(e.resolveFor(n, v), part)
+			return hyperlinkPart(e.parseFor(n), part)
 		}, set)
 	}
 }
@@ -1037,6 +1033,19 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	})
 	e.method(doc, "createTextNode", func(n *dom.Node, c js.Call) any { return of(n).NewText(c.Arg(0).String()) })
 	e.method(doc, "createComment", func(n *dom.Node, c js.Call) any { return of(n).NewComment(c.Arg(0).String()) })
+	e.method(doc, "createCDATASection", func(n *dom.Node, c js.Call) any {
+		d := of(n)
+		if !d.IsXML {
+			panic(e.domErr("NotSupportedError", "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."))
+		}
+		s := c.Arg(0).String()
+		if strings.Contains(s, "]]>") {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."))
+		}
+		t := d.NewText(s)
+		t.CDATA = true
+		return t
+	})
 	// createAttributeNS(ns, qualifiedName): an Attr of that name.
 	e.method(doc, "createAttributeNS", func(_ *dom.Node, c js.Call) any {
 		q := c.Arg(1).String()
@@ -1210,7 +1219,12 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	nav.Set("maxTouchPoints", js.Int(0))
 	nav.Set("webdriver", js.Bool(false))
 	nav.Set("javaEnabled", vm.ToValue(func() bool { return false }))
-	nav.Set("sendBeacon", vm.ToValue(func() bool { return true }))
+	nav.SetOperation("sendBeacon", 1, func(c js.Call) js.Value {
+		if u := c.Arg(0).String(); !e.parses(u) {
+			panic(vm.TypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL '" + u + "'"))
+		}
+		return js.True
+	})
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
 	var bl []any
 	for _, b := range uaBrands(false) {
@@ -1399,6 +1413,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	})
 	g.SetOperation("open", 0, func(c js.Call) js.Value {
 		if u := strings.TrimSpace(c.Arg(0).String()); u != "" && !c.Arg(0).IsUndefined() {
+			if !e.parses(u) {
+				panic(e.domErr("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'."))
+			}
 			z.scriptOpen(e.resolve(u))
 		}
 		return js.Null
@@ -1647,6 +1664,11 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 		return js.Undefined, false, &js.CloneError{What: "A DOM node"}
 	}
 	vm := e.vm
+	for _, name := range unserializable {
+		if c := vm.Global().Get(name).Object(); c != nil && vm.InstanceOf(o.Value(), c) {
+			return js.Undefined, false, &js.CloneError{What: name + " object"}
+		}
+	}
 	blob := vm.Global().Get("Blob").Object()
 	if blob == nil || !vm.InstanceOf(o.Value(), blob) {
 		return js.Undefined, false, nil

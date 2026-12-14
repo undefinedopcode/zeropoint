@@ -702,11 +702,7 @@ func (e *scriptEnv) setupForms() {
 			}
 		}
 		e.acc(html, part, func(n *dom.Node) any {
-			v, ok := attrValue(n, "href")
-			if !ok {
-				return ""
-			}
-			return urlPartOf(e.resolve(v), part)
+			return hyperlinkPart(e.parseFor(n), part)
 		}, set)
 	}
 }
@@ -944,6 +940,19 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	})
 	e.method(doc, "createTextNode", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewText(c.Argument(0).String()) })
 	e.method(doc, "createComment", func(n *dom.Node, c sobek.FunctionCall) any { return of(n).NewComment(c.Argument(0).String()) })
+	e.method(doc, "createCDATASection", func(n *dom.Node, c sobek.FunctionCall) any {
+		d := of(n)
+		if !d.IsXML {
+			panic(e.domErr("NotSupportedError", "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."))
+		}
+		s := c.Argument(0).String()
+		if strings.Contains(s, "]]>") {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."))
+		}
+		t := d.NewText(s)
+		t.CDATA = true
+		return t
+	})
 	e.method(doc, "createAttribute", func(_ *dom.Node, c sobek.FunctionCall) any {
 		name := c.Argument(0).String()
 		if !validAttrName(name) {
@@ -1109,7 +1118,12 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("maxTouchPoints", 0)
 	nav.Set("webdriver", false)
 	nav.Set("javaEnabled", func() bool { return false })
-	nav.Set("sendBeacon", func() bool { return true })
+	nav.Set("sendBeacon", func(c sobek.FunctionCall) sobek.Value {
+		if u := c.Argument(0).String(); !e.parses(u) {
+			panic(vm.NewTypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL '" + u + "'"))
+		}
+		return vm.ToValue(true)
+	})
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
 	var bl []any
 	for _, b := range uaBrands(false) {
@@ -1298,6 +1312,9 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	})
 	g.Set("open", func(c sobek.FunctionCall) sobek.Value {
 		if u := strings.TrimSpace(c.Argument(0).String()); u != "" && !sobek.IsUndefined(c.Argument(0)) {
+			if !e.parses(u) {
+				panic(e.domErr("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'."))
+			}
 			z.scriptOpen(e.resolve(u))
 		}
 		return sobek.Null()
@@ -1537,6 +1554,11 @@ func (e *scriptEnv) cloneHost(o *sobek.Object) (sobek.Value, bool, error) {
 		return nil, false, &sobek.CloneError{What: "A DOM node"}
 	}
 	vm := e.vm
+	for _, name := range unserializable {
+		if c, _ := vm.Get(name).(*sobek.Object); c != nil && vm.InstanceOf(o, c) {
+			return nil, false, &sobek.CloneError{What: name + " object"}
+		}
+	}
 	blob, _ := vm.Get("Blob").(*sobek.Object)
 	if blob == nil || !vm.InstanceOf(o, blob) {
 		return nil, false, nil

@@ -142,7 +142,30 @@ func ParseSelectorString(s string) ([]*Complex, error) {
 	} else {
 		ts = fixed
 	}
-	return ParseSelectors(ts)
+	cs, err := ParseSelectors(ts)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cs {
+		if c.Pseudo != "" && !knownPseudoElement(c.Pseudo) {
+			return nil, errSel // (::example: a selector no browser knows)
+		}
+	}
+	return cs, nil
+}
+
+// knownPseudoElement says name is a pseudo-element browsers have (or a
+// -webkit- one, as Chrome takes many).
+func knownPseudoElement(name string) bool {
+	switch name {
+	case "before", "after", "first-line", "first-letter", "marker", "placeholder", "selection", "backdrop",
+		"file-selector-button", "slotted", "part", "cue", "cue-region", "grammar-error", "spelling-error",
+		"target-text", "highlight", "details-content", "checkmark", "picker-icon", "picker", "scroll-marker",
+		"scroll-marker-group", "scroll-button", "column", "search-text", "view-transition",
+		"view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new":
+		return true
+	}
+	return strings.HasPrefix(name, "-webkit-")
 }
 
 // undeclaredPrefixes finds namespace prefixes in ts: false if one is
@@ -150,14 +173,18 @@ func ParseSelectorString(s string) ([]*Complex, error) {
 // matches nothing.
 func undeclaredPrefixes(ts []Token) ([]Token, bool) {
 	var out []Token
-	depth := 0
+	var fns []string // the functions (and parentheses: "") the token is in
 	for i := 0; i < len(ts); i++ {
 		t := ts[i]
 		switch t.Kind {
-		case Function, LParen:
-			depth++
+		case Function:
+			fns = append(fns, strings.ToLower(t.Value))
+		case LParen:
+			fns = append(fns, "")
 		case RParen:
-			depth--
+			if len(fns) > 0 {
+				fns = fns[:len(fns)-1]
+			}
 		}
 		prefixed := t.Kind == Ident && i+1 < len(ts) && ts[i+1].Is('|') && !(i+2 < len(ts) && ts[i+2].Is('=')) &&
 			(i == 0 || !ts[i-1].Is('|'))
@@ -165,7 +192,8 @@ func undeclaredPrefixes(ts []Token) ([]Token, bool) {
 			out = append(out, t)
 			continue
 		}
-		if depth == 0 {
+		// Only :is() and :where() forgive a selector that's no good.
+		if len(fns) == 0 || fns[len(fns)-1] != "is" && fns[len(fns)-1] != "where" {
 			return nil, false
 		}
 		// ns|name: the name of no element
@@ -362,6 +390,7 @@ func (p *selParser) compound() (Compound, string, error) {
 		}
 	case t.Is('|'):
 		p.i++
+		cp.NS = dom.NoNS // |name: in no namespace
 		if x := p.peek(); x.Kind == Ident {
 			cp.Tag = strings.ToLower(x.Value)
 			p.i++
@@ -725,6 +754,9 @@ func MatchesAnyIn(cs []*Complex, e, scope *dom.Node) bool {
 		scope = nil // a document's or fragment's: its root
 	}
 	for _, c := range cs {
+		if c.Pseudo != "" {
+			continue // a pseudo-element's: no element is one
+		}
 		if matchFrom(c, len(c.Compounds)-1, e, scope, false) {
 			return true
 		}
@@ -897,7 +929,7 @@ func attrMatches(e *dom.Node, s *Simple) bool {
 		if want == "" {
 			return false
 		}
-		for _, f := range strings.Fields(v) {
+		for _, f := range dom.ASCIIFields(v) {
 			if f == want {
 				return true
 			}

@@ -33,7 +33,7 @@ func (d *Document) NewComment(s string) *Node {
 
 // Clone is a copy of n (deep: with its subtree), not in the tree.
 func (n *Node) Clone(deep bool) *Node {
-	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data,
+	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data, CDATA: n.CDATA,
 		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty}
 	if deep {
 		for k := n.FirstChild; k != nil; k = k.Next {
@@ -158,6 +158,10 @@ func (n *Node) XML(more func(*Node) string) string {
 func serializeXML(sb *strings.Builder, n *Node, more func(*Node) string) {
 	switch n.Type {
 	case TextNode:
+		if n.CDATA {
+			sb.WriteString("<![CDATA[" + n.Data + "]]>")
+			return
+		}
 		sb.WriteString(xmlTextEsc.Replace(n.Data))
 	case ElementNode:
 		sb.WriteString("<" + n.QName())
@@ -256,6 +260,39 @@ func (n *Node) HoldAfter() func(f func(*Node)) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// Normalize is the DOM's normalize(): in n's subtree, empty text nodes
+// are removed, and each run of adjacent ones made one (the first, with
+// the others' text).
+func (n *Node) Normalize() {
+	var texts []*Node
+	n.Walk(func(x *Node) bool {
+		if x != n && x.Type == TextNode && !x.CDATA {
+			texts = append(texts, x)
+		}
+		return true
+	})
+	for _, t := range texts {
+		if t.Parent == nil && t != n {
+			continue // (joined to one before it)
+		}
+		if t.Data == "" {
+			t.Parent.RemoveChild(t)
+			continue
+		}
+		var sb []string
+		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = x.Next {
+			sb = append(sb, x.Data)
+		}
+		if len(sb) == 0 {
+			continue
+		}
+		t.SetData(t.Data + strings.Join(sb, ""))
+		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = t.Next {
+			t.Parent.RemoveChild(x)
 		}
 	}
 }

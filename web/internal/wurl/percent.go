@@ -3,6 +3,8 @@ package wurl
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/wenc"
 )
 
 // The standard's percent-encode sets, as tests of a code point.
@@ -120,7 +122,8 @@ func FormParse(s string) [][2]string {
 func formDecode(s string) string {
 	b := PercentDecode(strings.ReplaceAll(s, "+", " "))
 	if !utf8.Valid(b) {
-		return strings.ToValidUTF8(string(b), "�")
+		s, _, _ := wenc.DecodeUTF8(b, false) // a U+FFFD for each bad part
+		return s
 	}
 	return string(b)
 }
