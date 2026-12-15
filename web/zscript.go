@@ -179,12 +179,14 @@ type scriptEnv struct {
 	idbHookFn, idbCleanupFn js.Value
 	// mediaHookFn hears what media players tell their elements; media
 	// are the players, by the ids the elements have.
-	mediaHookFn js.Value
-	media       map[uint64]*mediaPlayer
-	mediaUIs    map[*dom.Node]*mediaUI // what media elements' controls show
-	mediaSeq    uint64
-	mse         *mediaSources
-	idbArmed    bool
+	mediaHookFn   js.Value
+	curEvent      js.Value // the event whose listener runs (window.event), if any
+	media         map[uint64]*mediaPlayer
+	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show
+	mediaCueShows map[*dom.Node][]vttShow // the text track cues they show
+	mediaSeq      uint64
+	mse           *mediaSources
+	idbArmed      bool
 	// namedAt is the index of the window's and document's named elements.
 	namedAt *namedIndex
 	// selChanging are the controls with a selectionchange queued.

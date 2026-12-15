@@ -124,6 +124,7 @@ var eventKinds = []evKind{
 	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", "")}},
 	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", "")}},
 	{name: "PageTransitionEvent", parent: "Event", fields: []evField{ef("persisted", false)}},
+	{name: "TrackEvent", parent: "Event", fields: []evField{ef("track", nil)}},
 	{name: "IDBVersionChangeEvent", parent: "Event", fields: []evField{ef("oldVersion", 0.0), ef("newVersion", nil)}},
 	{name: "PromiseRejectionEvent", parent: "Event", fields: []evField{ef("promise", nil), ef("reason", nil)}},
 	{name: "StorageEvent", parent: "Event", fields: []evField{ef("key", nil), ef("oldValue", nil), ef("newValue", nil), ef("url", ""), ef("storageArea", nil)}},

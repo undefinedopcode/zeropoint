@@ -125,12 +125,14 @@ func (e *scriptEnv) setupCustomElements() {
 		for _, m := range mediaInserted(n) {
 			e.mediaNudge(m, "insert")
 		}
+		e.trackMoved(n, nil)
 	}
 	d.Removed = func(n, from *dom.Node) {
 		e.sheetsMoved(n)
 		for _, m := range mediaIn(n) {
 			e.mediaNudge(m, "remove")
 		}
+		e.trackMoved(n, from)
 		e.flowNote(from, n)
 		e.slotWatch(from)
 		if len(r.defs) > 0 && e.connected(from) {
@@ -162,6 +164,9 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 		if name == "src" && isMediaEl(n) && hasSrc(n) {
 			e.mediaNudge(n, "src") // (setting src loads)
+		}
+		if name == "src" && isTrackEl(n) {
+			e.mediaNudge(n, "track-src")
 		}
 		if name == "open" && n.Is(atom.Details) && n.Namespace == "" {
 			e.detailsToggled(n, had)

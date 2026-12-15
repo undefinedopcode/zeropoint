@@ -278,7 +278,10 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 				e.removeListener(t, ev.typ, l.fn, l.capture)
 			}
 			e.calls++
+			prev := e.curEvent
+			e.curEvent = obj.Value() // (window.event, while it runs)
 			e.call(l.fn, this, obj.Value())
+			e.curEvent = prev
 			if ev.stopNow {
 				return
 			}
@@ -289,7 +292,10 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 	}
 	if h := e.handler(t, ev.typ); !h.IsUndefined() {
 		e.calls++
+		prev := e.curEvent
+		e.curEvent = obj.Value()
 		r := e.call(h, this, obj.Value())
+		e.curEvent = prev
 		if b, ok := r.Export().(bool); ok && !b && ev.typ != "beforeunload" {
 			if ev.cancelable {
 				ev.prevented = true

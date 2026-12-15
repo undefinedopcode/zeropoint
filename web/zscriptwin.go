@@ -1171,6 +1171,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		wproto.DefineAccessor(name, gv.Object(), sv.Object(), js.Enumerable|js.Configurable)
 	}
 	e.setupNamed(wproto)
+	// event: the one whose listener runs; [Replaceable]: set, it's the
+	// window's own.
+	wacc("event", func() any { return e.curEvent }, func(v js.Value) { g.Define("event", v, js.Writable|js.Enumerable|js.Configurable) })
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
 	wacc("outerWidth", func() any { return int(z.viewW) }, nil)

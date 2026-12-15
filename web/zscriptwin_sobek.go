@@ -1070,6 +1070,16 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		wproto.DefineAccessorProperty(name, gv, sv, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 	}
 	e.setupNamed(wproto)
+	// event: the one whose listener runs; [Replaceable]: set, it's the
+	// window's own.
+	wacc("event", func() any {
+		if e.curEvent == nil {
+			return sobek.Undefined()
+		}
+		return e.curEvent
+	}, func(v sobek.Value) {
+		g.DefineDataProperty("event", v, sobek.FLAG_TRUE, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	})
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
 	wacc("outerWidth", func() any { return int(z.viewW) }, nil)

@@ -651,6 +651,7 @@ func (e *scriptEnv) setup() {
 	e.builtin("prelude", scriptPrelude)
 	e.setupIntl()
 	e.setupIDB()
+	e.setupTracks()
 	e.finishInterfaces(builtins)
 }
 

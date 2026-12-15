@@ -150,11 +150,19 @@ func (p zeroPaint) PaintMedia(n *dom.Node, pt *zp.Painter, x, y float32) {
 	if !m.paused && m.ready >= 3 && n.Is(atom.Video) {
 		pt.Animate() // (its pictures move on)
 	}
+	video := n.Is(atom.Video)
+	b := mediaBarIn(w, h, video)
+	if video {
+		// Its text tracks' cues, above its controls.
+		above := h
+		if n.HasAttr("controls") {
+			above = b.bar[1]
+		}
+		p.paintCues(n, pt, w, h, above)
+	}
 	if !n.HasAttr("controls") {
 		return
 	}
-	video := n.Is(atom.Video)
-	b := mediaBarIn(w, h, video)
 	fg, track, played := zp.RGB(32, 33, 36), zp.RGBA(0, 0, 0, 0.18), zp.RGB(32, 33, 36)
 	if video {
 		fg, track, played = zp.RGB(255, 255, 255), zp.RGBA(255, 255, 255, 0.35), zp.RGB(255, 255, 255)

@@ -115,10 +115,11 @@ func (p *Painter) Polyline(pts []float32, width float32, c Color) {
 // TextStyle is how Painter.Text draws. Zero fields take the canvas's
 // inherited font, size and foreground.
 type TextStyle struct {
-	Color Color
-	Font  string
-	Size  float32
-	Bold  bool
+	Color  Color
+	Font   string
+	Size   float32
+	Bold   bool
+	Italic bool
 }
 
 func (p *Painter) textStyle(st TextStyle) text.Style {
@@ -133,7 +134,7 @@ func (p *Painter) textStyle(st TextStyle) text.Style {
 	if size == 0 {
 		size = p.size
 	}
-	return text.Style{Family: fam, Weight: w, Size: size * p.sc}
+	return text.Style{Family: fam, Weight: w, Italic: st.Italic, Size: size * p.sc}
 }
 
 // MeasureText is the size s takes in st: its width and its line height

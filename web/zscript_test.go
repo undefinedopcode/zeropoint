@@ -66,6 +66,7 @@ func scripted(t *testing.T, s *site, u string, o ...func(*ZeroOptions)) *Zero {
 		f(&opts)
 	}
 	z := NewZero(opts)
+	t.Cleanup(z.Close) // (its scripts, players and timers go with the test)
 	z.Load(u)
 	if !z.WaitLoaded(2 * time.Second) {
 		t.Fatal("not loaded")
@@ -1663,5 +1664,25 @@ matchMedia("(min-width: 700px)").onchange = function (e) { log.push("wide " + e.
 	z.Settle(testText, 600, 600, 300*time.Millisecond)
 	if got := eval(t, z, `log.join(", ")`); got != "wide false" {
 		t.Errorf("resize: %s", got)
+	}
+}
+
+// window.event is the event whose listener runs (undefined otherwise),
+// and a script may set it ([Replaceable]).
+func TestWindowEvent(t *testing.T) {
+	s := &site{pages: map[string]string{"https://w.test/": `<!doctype html><div id=d></div><script>
+var log = [];
+d.addEventListener("x", function (e) { log.push(window.event === e, event.type); d.dispatchEvent(new Event("y")); log.push(event.type); });
+d.onclick = function () { log.push(event.type); };
+d.addEventListener("y", function () { log.push(event.type); });
+d.dispatchEvent(new Event("x"));
+d.click();
+log.push(typeof window.event);
+window.event = 5;
+log.push(window.event);
+</script>`}}
+	z := scripted(t, s, "https://w.test/")
+	if got := eval(t, z, `log.join()`); got != "true,x,y,x,click,undefined,5" {
+		t.Errorf("got %s", got)
 	}
 }

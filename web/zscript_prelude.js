@@ -638,6 +638,10 @@
     Object.setPrototypeOf(A.prototype, HTMLMediaElement.prototype);
     def(g, "HTMLMediaElement", HTMLMediaElement);
     var M = HTMLMediaElement.prototype;
+    // Text tracks (zscript_tracks.js) are told what moves the time.
+    var textHooks = { time: null, track: null, wait: null };
+    Object.defineProperty(HTMLMediaElement, host.priv("textHooks"), { value: textHooks });
+    function textTime(el, why) { if (textHooks.time) textHooks.time(el, why); }
     var consts = { NETWORK_EMPTY: 0, NETWORK_IDLE: 1, NETWORK_LOADING: 2, NETWORK_NO_SOURCE: 3,
       HAVE_NOTHING: 0, HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2, HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4 };
     Object.keys(consts).forEach(function (k) {
@@ -695,6 +699,12 @@
       if (id === 0) {
         // (from the document: the element, or a <source> of it, was
         // inserted, or its src set)
+        if (ev === "track" || ev === "track-src") {
+          // (a <track> was put in or taken out of an element, or its src
+          // changed)
+          if (textHooks.track) textHooks.track(node, ev);
+          return;
+        }
         var ns = st(node);
         if (ev === "src") node.load();
         else if (ev === "ui-toggle") {
@@ -749,6 +759,8 @@
           fire(el, "loadedmetadata");
           if (s.id !== id) return;
           if (s.time > 0) seek(el, s, s.time); // (a time set before)
+          // (not past HAVE_METADATA while its text tracks load)
+          if (textHooks.wait && textHooks.wait(el, function () { if (s.id === id && s.ready < 2) enough(el, s, id); })) break;
           enough(el, s, id);
           break;
         case "resize":
@@ -780,6 +792,7 @@
         case "seeked":
           s.seeking = false;
           msReady(el, s);
+          textTime(el, "seeked");
           fire(el, "timeupdate");
           fire(el, "seeked");
           break;
@@ -787,9 +800,16 @@
           if (el.hasAttribute("loop")) { seek(el, s, 0); host.mediaPlay(id); return; }
           s.ended = true;
           ticking(el, s, false);
-          fire(el, "timeupdate");
-          if (!s.paused) { s.paused = true; fire(el, "pause"); }
-          fire(el, "ended");
+          textTime(el, "ended");
+          var wasPlaying = !s.paused;
+          s.paused = true;
+          // (after the cues' exits that queued)
+          host.task(function () {
+            if (s.id !== id) return;
+            fire(el, "timeupdate");
+            if (wasPlaying) fire(el, "pause");
+            fire(el, "ended");
+          });
           break;
       }
     });
@@ -800,6 +820,7 @@
       var first = !s.hadData;
       s.ready = 4;
       s.hadData = true;
+      textTime(el, "ready");
       if (first) fire(el, "loadeddata");
       if (s.id !== id) return;
       fire(el, "canplay");
@@ -824,10 +845,12 @@
     // element's taken out of the document).
     function ticking(el, s, on) {
       if (s.timer) { g.clearInterval(s.timer); s.timer = 0; }
+      textTime(el, on ? "play" : "pause");
       if (!on) return;
       s.timer = g.setInterval(function () {
         if (!el.isConnected) { el.pause(); return; }
         msReady(el, s);
+        textTime(el, "tick");
         fire(el, "timeupdate");
       }, 250);
     }
@@ -860,6 +883,7 @@
       s.ended = false;
       s.autoplaying = true;
       s.deferred = null;
+      textTime(el, "load");
       select(el, s);
     });
     function select(el, s) {
@@ -960,7 +984,7 @@
     function seek(el, s, t) {
       t = +t;
       if (!(t === t)) t = 0;
-      if (s.ready < 1 || !s.id) { s.time = Math.max(0, t); return; }
+      if (s.ready < 1 || !s.id) { s.time = Math.max(0, t); textTime(el, "seek"); return; }
       if (s.duration < Infinity) t = Math.min(t, s.duration);
       t = Math.max(0, t);
       s.time = t;
@@ -973,6 +997,7 @@
         s.ready = Math.min(s.ready, 1);
       }
       host.mediaSeek(s.id, t);
+      textTime(el, "seek");
       later(el, function () { fire(el, "seeking"); if (wait) fire(el, "waiting"); });
     }
 
@@ -1000,7 +1025,6 @@
       }
       return ranges(s.ready >= 1 && s.duration > 0 && s.duration < Infinity ? [[0, s.duration]] : []);
     });
-    ro("textTracks", function () { var s = st(this); return s.text || (s.text = trackList()); });
     ro("audioTracks", function () { var s = st(this); return s.audio || (s.audio = trackList()); });
     ro("videoTracks", function () { var s = st(this); return s.video || (s.video = trackList()); });
     ro("sinkId", function () { return ""; });
@@ -1113,14 +1137,6 @@
     });
     def(M, "fastSeek", function fastSeek(t) { this.currentTime = t; });
     def(M, "getStartDate", function getStartDate() { return new Date(NaN); });
-    def(M, "addTextTrack", function addTextTrack(kind, label, language) {
-      var t = new EventTarget();
-      t.kind = String(kind); t.label = label === undefined ? "" : String(label);
-      t.language = language === undefined ? "" : String(language);
-      t.id = ""; t.mode = "hidden"; t.cues = null; t.activeCues = null; t.oncuechange = null;
-      def(t, "addCue", function () {}); def(t, "removeCue", function () {});
-      return t;
-    });
     def(M, "setSinkId", function setSinkId() { return Promise.reject(new DOMException("Audio output devices are not supported", "NotSupportedError")); });
     def(M, "setMediaKeys", function setMediaKeys() { return Promise.reject(new DOMException("Encrypted media is not supported", "NotSupportedError")); });
     ro("mediaKeys", function () { return null; });

@@ -782,4 +782,5 @@ func (e *scriptEnv) mediaParsed() {
 	for _, m := range mediaInserted(e.d.dom.Root) {
 		e.mediaNudge(m, "insert")
 	}
+	e.tracksParsed(e.d.dom.Root)
 }
