@@ -304,7 +304,7 @@ func (e *scriptEnv) setupNet() {
 			return sobek.Null()
 		}
 		bw, bh, cw, ch, pl, pt := r[2], r[3], r[2], r[3], float32(0), float32(0)
-		if pg := e.z.page; pg != nil {
+		if pg := e.layoutOf(n); pg != nil {
 			if b := pg.BoxOf(n); b != nil && b.Kind != layout.Inline {
 				bw, bh = b.W, b.H
 				cw = max(0, b.W-b.P[1]-b.P[3]-b.B[1]-b.B[3])

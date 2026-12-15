@@ -6723,7 +6723,7 @@
   ResizeObserver.prototype.observe = function (el, opts) {
     if (!(el instanceof Element)) throw new TypeError("Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.");
     var box = (opts && opts.box) || "content-box";
-    this[$$targets].set(el, { box: box, last: [0, 0] }); // as the spec has it: a 0x0 box isn't reported at first
+    this[$$targets].set(el, { box: box, last: [-1, -1] }); // as the spec has it: the first size is reported, 0x0 too
     resizeObservers.add(this);
     watchResizes();
   };

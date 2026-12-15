@@ -863,6 +863,48 @@ var b = document.getElementById("b");
 	}
 }
 
+// A ResizeObserver's first report comes even for a 0x0 target (one not
+// shown), and its size once shown is a second: YouTube's grid lays out
+// on the second only.
+func TestResizeObserverReportsZeroFirst(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0">
+<div id=box style="display:none;width:100px;height:20px">x</div>
+<script>
+var log = [];
+new ResizeObserver(function (es) {
+  es.forEach(function (en) { log.push(en.contentRect.width + "x" + en.contentRect.height); });
+}).observe(document.getElementById("box"));
+</script>`), "https://e.com/")
+	for i := 0; i < 10; i++ {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+	}
+	eval(t, z, `document.getElementById("box").style.display = "block"; 0`)
+	for i := 0; i < 10; i++ {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+	}
+	if got, want := eval(t, z, `log.join()`), "0x0,100x20"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// An element put in an absolutely positioned box since the last layout
+// has its client and offset sizes at once (measured without laying the
+// page out again), not 0: YouTube's grid reads clientWidth so.
+func TestClientSizeInMeasuredBox(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0">
+<div id=abs style="position:absolute;top:0;left:20px;width:300px"><p>old</p></div>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 50*time.Millisecond)
+	got := eval(t, z, `var a = document.getElementById("abs");
+var d = document.createElement("div");
+d.style.cssText = "display:flex;padding:0 5px;border:2px solid;height:20px";
+a.appendChild(d);
+var p = a.querySelector("p"); p.style.width = "100px";
+[d.clientWidth, d.offsetWidth, d.getBoundingClientRect().width, d.clientHeight, p.clientWidth, p.offsetWidth].join()`)
+	if want := "296,300,300,20,100,100"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 // A drag's moves say the button's held (MouseEvent.buttons), as map
 // libraries need to pan: they let go when it's not.
 func TestScriptDragButtons(t *testing.T) {

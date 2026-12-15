@@ -12,10 +12,10 @@ import (
 // libraries do, in a box off-screen) needn't have the page laid out
 // again. n may be new since p: then its parent must have had a block box
 // with no inline content, and its static position is worked out from
-// that (its top or bottom must be set). It gives the rectangles of n and
-// what's in it, as Page.Rects does; ok is false when it can't. p is left
-// as it was.
-func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (rects map[*dom.Node][4]float32, ok bool) {
+// that (its top or bottom must be set). It gives n laid out, as a page
+// of its own whose Rects, Places and BoxOf answer for n and what's in it;
+// ok is false when it can't. p is left as it was.
+func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub *Page, ok bool) {
 	old := p.BoxOf(n)
 	if old != nil && !isAbs(old) {
 		return nil, false // it was in flow: what follows it moves
@@ -80,9 +80,9 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (rec
 		cx, cy, cw, ch = paddingBox(cb)
 	}
 	l.absolute(b, cx, cy, max(0, cw), max(0, ch))
-	sub := &Page{Root: b, W: p.W, H: p.H, Current: -1}
+	sub = &Page{Root: b, W: p.W, H: p.H, Current: -1}
 	l.positioned(sub)
-	return sub.Rects(), true
+	return sub, true
 }
 
 // BoxOf is the box element n made in p (its first, for an inline split

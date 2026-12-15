@@ -75,12 +75,12 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	z := e.z
-	if c := style.Of(n); z.page == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline {
-		return r[2], r[3], true // measured without a layout, nothing, or round an inline's fragments
+	z, pg := e.z, e.layoutOf(n)
+	if c := style.Of(n); pg == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline {
+		return r[2], r[3], true // nothing laid out, or round an inline's fragments
 	}
-	if z.places == nil || z.placesOf != z.page {
-		z.places, z.placesOf = z.page.Places(), z.page
+	if z.places == nil || z.placesOf != pg {
+		z.places, z.placesOf = pg.Places(), pg
 	}
 	if p, ok := z.places[n]; ok {
 		return p.W, p.H, true
@@ -166,10 +166,11 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// The client box is the padding box (scrollbars aside); the scroll
 	// size is at least that, and as much more as the content reaches.
 	box := func(n *dom.Node) *layout.Box {
-		if zn(n).page == nil {
+		pg := e.layoutOf(n)
+		if pg == nil {
 			return nil
 		}
-		if b := zn(n).page.BoxOf(n); b != nil && b.Kind != layout.Inline {
+		if b := pg.BoxOf(n); b != nil && b.Kind != layout.Inline {
 			return b
 		}
 		return nil
@@ -1746,7 +1747,8 @@ func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
 	if !fits || len(changed) == 0 {
 		return
 	}
-	m := &measurement{version: d.dom.Version, page: z.page, boxes: map[*dom.Node]map[*dom.Node][4]float32{}}
+	m := &measurement{version: d.dom.Version, page: z.page, boxes: map[*dom.Node]map[*dom.Node][4]float32{},
+		pages: map[*dom.Node]*layout.Page{}}
 	for _, c := range changed {
 		if a := absElement(c); a != nil {
 			m.boxes[a] = nil
@@ -1815,6 +1817,7 @@ type measurement struct {
 	// boxes are the absolutely positioned elements changed, with their
 	// rectangles once laid out (nil until asked).
 	boxes  map[*dom.Node]map[*dom.Node][4]float32
+	pages  map[*dom.Node]*layout.Page // (and as laid out, for their boxes)
 	failed bool
 }
 
@@ -1833,13 +1836,13 @@ func (m *measurement) answer(z *Zero, n *dom.Node) (r [4]float32, ok, done bool)
 	if x := at; x != nil {
 		rects := m.boxes[x]
 		if rects == nil {
-			var laid bool
-			rects, laid = z.newLayout(z.cur, z.viewTS).Measure(z.page, x, z.cur.resolveSrc)
+			sub, laid := z.newLayout(z.cur, z.viewTS).Measure(z.page, x, z.cur.resolveSrc)
 			if !laid {
 				m.failed = true
 				return
 			}
-			m.boxes[x] = rects
+			rects = sub.Rects()
+			m.boxes[x], m.pages[x] = rects, sub
 		}
 		r, ok = rects[n]
 		return r, ok, true
@@ -1853,6 +1856,28 @@ func (m *measurement) answer(z *Zero, n *dom.Node) (r [4]float32, ok, done bool)
 	}
 	r, ok = z.rects[n]
 	return r, ok, true
+}
+
+// layoutOf is the layout n's boxes are in: the page's, or, for n in a box
+// measured since (measured), that box's own. Ask once n's rect has been
+// (that's when a measurement's made); nil with no layout.
+func (e *scriptEnv) layoutOf(n *dom.Node) *layout.Page {
+	if o := e.envOf(n); o != e {
+		return o.layoutOf(n)
+	}
+	z := e.z
+	if m := e.measure; m != nil && !m.failed && m.page == z.page && z.cur != nil && m.version == z.cur.dom.Version {
+		var at *dom.Node
+		for x := n; x != nil; x = x.Parent {
+			if _, in := m.boxes[x]; in {
+				at = x
+			}
+		}
+		if at != nil {
+			return m.pages[at] // (nil: not laid out, as rect found)
+		}
+	}
+	return z.page
 }
 
 // absElement is the absolutely (or fixed) positioned element n is in (or
