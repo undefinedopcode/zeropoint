@@ -350,6 +350,11 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			if ch.Data == "" || ps == nil {
 				return
 			}
+			// (MathML renders no white space between its elements: only
+			// a token element's text)
+			if n.Namespace == "math" && !mathToken[n.Tag] && strings.TrimSpace(ch.Data) == "" {
+				return
+			}
 			out = append(out, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})
 		case dom.ElementNode:
 			if ch.Namespace != "" && n.Namespace == "" && ch.Tag != "svg" && ch.Tag != "math" {
@@ -1012,3 +1017,6 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 	}
 	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest))
 }
+
+// mathToken are MathML's token elements: those whose text is rendered.
+var mathToken = map[string]bool{"mi": true, "mn": true, "mo": true, "mtext": true, "ms": true, "annotation": true}

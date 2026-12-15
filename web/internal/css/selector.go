@@ -66,7 +66,10 @@ type Compound struct {
 	Tag string // lower case; "" for any
 	// NS is the namespace a type selector is in, from the sheet's
 	// @namespace default: "html", "svg", "math", or "" for any.
-	NS     string
+	NS string
+	// Any is an unprefixed "*": in the sheet's default namespace, as a
+	// type selector is.
+	Any    bool
 	Simple []Simple
 }
 
@@ -387,6 +390,8 @@ func (p *selParser) compound() (Compound, string, error) {
 			} else if x.Is('*') {
 				p.i++
 			}
+		} else {
+			cp.Any = true
 		}
 	case t.Is('|'):
 		p.i++
@@ -1389,7 +1394,7 @@ func setNS(cs []*Complex, ns string) {
 	for _, c := range cs {
 		for i := range c.Compounds {
 			cp := &c.Compounds[i]
-			if cp.Tag != "" {
+			if cp.Tag != "" || cp.Any {
 				cp.NS = ns
 			}
 			for j := range cp.Simple {

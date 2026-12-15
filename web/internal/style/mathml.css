@@ -1,0 +1,18 @@
+/* The UA style sheet's rules for MathML: MathML Core's, those this
+   engine can lay out (no fraction, script or radical layout: their
+   parts sit inline, in order). */
+@namespace url(http://www.w3.org/1998/Math/MathML);
+
+math { direction: ltr; text-indent: 0; letter-spacing: normal; word-spacing: normal;
+  font-style: normal; font-weight: normal; display: inline-block; white-space: nowrap; }
+/* (each element inside a box of its own, as MathML lays them out) */
+*:not(math) { display: inline-block; white-space: nowrap; }
+math[display="block" i] { display: block; text-align: center; }
+math[display="inline" i] { display: inline-block; }
+annotation, annotation-xml { display: none; }
+mphantom { visibility: hidden; }
+merror { border: 1px solid red; background-color: lightyellow; }
+mtable { display: inline-table; }
+mtr { display: table-row; }
+mtd { display: table-cell; padding: 0.5ex 0.4em; text-align: center; }
+mspace { display: inline-block; }

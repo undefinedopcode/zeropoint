@@ -20,6 +20,9 @@ func hints(n *dom.Node) []css.Decl {
 		}
 		return out
 	}
+	if n.Namespace == "math" {
+		return mathHints(n)
+	}
 	// (A cell takes its table's cellpadding and border with no
 	// attributes of its own.)
 	if n.Namespace != "" || len(n.Attrs) == 0 && n.Atom != atom.Td && n.Atom != atom.Th {
@@ -371,6 +374,108 @@ func svgPaintHints(n *dom.Node) []css.Decl {
 		}
 		if v := css.TrimWS(css.Tokenize(at.Value)); len(v) > 0 {
 			out = append(out, css.Decl{Name: at.Name, Value: v})
+		}
+	}
+	return out
+}
+
+// mathHints are a MathML element's attributes for its style (MathML
+// Core): mathcolor, mathbackground, mathsize, dir; an <mspace>'s width,
+// height and depth (its box: height+depth tall, depth below the
+// baseline); a one-letter <mi>'s italic.
+func mathHints(n *dom.Node) []css.Decl {
+	var out []css.Decl
+	add := func(name, value string) {
+		if v := css.TrimWS(css.Tokenize(value)); len(v) > 0 {
+			out = append(out, css.Decl{Name: name, Value: v})
+		}
+	}
+	// length is a non-negative CSS length (or percentage), or "".
+	length := func(v string) string {
+		ts := css.TrimWS(css.Tokenize(strings.TrimSpace(v)))
+		if len(ts) != 1 {
+			return ""
+		}
+		switch t := ts[0]; t.Kind {
+		case css.Number:
+			if t.Num == 0 {
+				return "0px"
+			}
+		case css.Dimension, css.Percentage:
+			if t.Num >= 0 {
+				return strings.TrimSpace(v)
+			}
+		}
+		return ""
+	}
+	for _, at := range n.Attrs {
+		v := strings.TrimSpace(at.Value)
+		switch at.Name {
+		case "mathcolor":
+			if c := htmlColor(v); c != "" {
+				add("color", c)
+			}
+		case "mathbackground":
+			if c := htmlColor(v); c != "" {
+				add("background-color", c)
+			}
+		case "mathsize":
+			if l := length(v); l != "" {
+				add("font-size", l)
+			}
+		case "dir":
+			if strings.EqualFold(v, "ltr") || strings.EqualFold(v, "rtl") {
+				add("direction", strings.ToLower(v))
+			}
+		}
+	}
+	switch n.Tag {
+	case "mspace":
+		if w := length(n.Attr("width")); w != "" {
+			add("width", w)
+		}
+		h, d := length(n.Attr("height")), length(n.Attr("depth"))
+		switch {
+		case h != "" && d != "":
+			add("height", "calc("+h+" + "+d+")")
+		case h != "":
+			add("height", h)
+		case d != "":
+			add("height", d)
+		}
+		if d != "" {
+			add("vertical-align", "calc(-1 * "+d+")")
+		}
+	case "mo":
+		// (the operator dictionary's spacing, for the common operators)
+		sp := ""
+		switch strings.Map(func(r rune) rune {
+			if r >= 0x300 && r <= 0x36f || r >= 0x20d0 && r <= 0x20ff {
+				return -1 // (combining marks: ≠ written =\u0338)
+			}
+			return r
+		}, strings.TrimSpace(n.TextContent())) {
+		case "+", "-", "\u2212", "\u00b1", "\u2213", "\u00d7", "\u00f7", "\u22c5", "\u2217", "\u2218", "\u2229", "\u222a":
+			sp = "0.2222em"
+		case "=", "<", ">", "\u2264", "\u2265", "\u2260", "\u2248", "\u2261", "\u221d", "\u2192", "\u2190", "\u2194", "\u21d2", "\u21d4", "\u2208", "\u2209", "\u2282", "\u2286":
+			sp = "0.2777em"
+		}
+		l, r := sp, sp
+		if v := length(n.Attr("lspace")); v != "" {
+			l = v
+		}
+		if v := length(n.Attr("rspace")); v != "" {
+			r = v
+		}
+		if l != "" {
+			add("padding-left", l)
+		}
+		if r != "" {
+			add("padding-right", r)
+		}
+	case "mi":
+		if t := []rune(strings.TrimSpace(n.TextContent())); len(t) == 1 && n.Attr("mathvariant") == "" {
+			add("font-style", "italic")
 		}
 	}
 	return out

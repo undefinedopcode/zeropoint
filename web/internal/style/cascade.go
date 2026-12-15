@@ -149,6 +149,7 @@ func New(env css.Env) *Styler {
 	s.initial = initialStyle()
 	s.AddSheet(uaSheet(), UA, nil, "")
 	s.AddSheet(svgOnce(), UA, nil, "")
+	s.AddSheet(mathOnce(), UA, nil, "")
 	return s
 }
 
