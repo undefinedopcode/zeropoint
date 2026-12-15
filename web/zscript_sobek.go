@@ -173,6 +173,8 @@ type scriptEnv struct {
 	// mediaHookFn hears what media players tell their elements; media
 	// are the players, by the ids the elements have.
 	mediaHookFn   sobek.Value
+	audio         audioState  // Web Audio contexts
+	audioHookFn   sobek.Value // hears what happens in them
 	curEvent      sobek.Value // the event whose listener runs (window.event), if any
 	media         map[uint64]*mediaPlayer
 	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show

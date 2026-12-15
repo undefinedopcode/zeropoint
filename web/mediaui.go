@@ -59,6 +59,11 @@ func (e *scriptEnv) mediaShown(n *dom.Node, m mediaUI) {
 	}
 	m.played = m.played || !m.paused
 	e.mediaUIs[n] = &m
+	if t := e.audio.taps[n]; t != nil {
+		if p := e.media[m.id]; p != nil {
+			p.setTap(t) // (its sound's a graph's)
+		}
+	}
 	if n.Is(atom.Video) && !m.sized {
 		if p := e.media[m.id]; p != nil {
 			if w, _ := p.videoSize(); w > 0 {

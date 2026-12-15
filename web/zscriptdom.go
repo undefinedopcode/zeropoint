@@ -690,6 +690,7 @@ func (e *scriptEnv) setup() {
 	e.setupIntl()
 	e.setupIDB()
 	e.setupTracks()
+	e.setupWebAudio()
 	e.finishInterfaces(builtins)
 }
 

@@ -67,6 +67,8 @@ type mediaPlayer struct {
 	// "ready" tells the element; a seek's "seeked" waits for it)
 	enough     bool
 	seekedWait bool
+	// tap takes its sound for a Web Audio graph, if one has it
+	tap *mediaTap
 
 	// A <video>'s pictures: decoded a few ahead by a goroutine of their
 	// own, by the same clock (now) as the sound (a video without sound
@@ -381,9 +383,17 @@ func (p *mediaPlayer) Mix(buf []float32) {
 		c := &p.chunks[0]
 		n := min(want-i, len(c.pcm)/2-c.off)
 		src := c.pcm[c.off*2 : (c.off+n)*2]
-		dst := buf[i*2 : (i+n)*2]
-		for k, v := range src {
-			dst[k] += v * p.vol
+		if p.tap != nil {
+			scaled := make([]float32, len(src))
+			for k, v := range src {
+				scaled[k] = v * p.vol
+			}
+			p.tap.write(scaled)
+		} else {
+			dst := buf[i*2 : (i+n)*2]
+			for k, v := range src {
+				dst[k] += v * p.vol
+			}
 		}
 		c.off += n
 		i += n
@@ -551,8 +561,16 @@ func (r *resampler) run(in []float32, step float64) []float32 {
 	return out
 }
 
+// setTap has the player's sound go to t (a Web Audio graph's).
+func (p *mediaPlayer) setTap(t *mediaTap) {
+	p.mu.Lock()
+	p.tap = t
+	p.mu.Unlock()
+}
+
 // dropMedia closes e's players (its document's gone).
 func (e *scriptEnv) dropMedia() {
+	e.dropAudio()
 	for _, p := range e.media {
 		p.close()
 	}
