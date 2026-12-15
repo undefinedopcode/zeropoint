@@ -15,6 +15,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"golang.org/x/net/html/atom"
 )
 
@@ -26,6 +27,8 @@ type mediaUI struct {
 	ready         int       // readyState
 	at            time.Time // when time was told
 	id            uint64    // its player, if any
+	played        bool      // it's played (a <video> shows its pictures, not its poster)
+	sized         bool      // its pictures' size is known (and laid out by)
 }
 
 // now is the time to show: what was told, moved on while playing.
@@ -50,7 +53,24 @@ func (e *scriptEnv) mediaShown(n *dom.Node, m mediaUI) {
 		e.mediaUIs = map[*dom.Node]*mediaUI{}
 	}
 	m.at = time.Now()
+	if old := e.mediaUIs[n]; old != nil && old.id == m.id {
+		m.played, m.sized = old.played, old.sized
+	}
+	m.played = m.played || !m.paused
 	e.mediaUIs[n] = &m
+	if n.Is(atom.Video) && !m.sized {
+		if p := e.media[m.id]; p != nil {
+			if w, _ := p.videoSize(); w > 0 {
+				// Its size is known: it's laid out again, by it.
+				m.sized = true
+				z := e.z
+				z.mu.Lock()
+				z.imgGen++
+				z.paintGen++
+				z.mu.Unlock()
+			}
+		}
+	}
 	if n.HasAttr("controls") || n.Is(atom.Video) {
 		e.z.restyled()
 	}
@@ -122,12 +142,15 @@ func (p zeroPaint) PaintMedia(n *dom.Node, pt *zp.Painter, x, y float32) {
 		z.mediaRects = map[*dom.Node][4]float32{}
 	}
 	z.mediaRects[n] = [4]float32{x, y, w, h}
-	if !n.HasAttr("controls") {
-		return
-	}
 	m := &mediaUI{paused: true, dur: math.NaN(), rate: 1}
 	if e := z.scriptsOn(); e != nil && e.mediaUIs[n] != nil {
 		m = e.mediaUIs[n]
+	}
+	if !m.paused && m.ready >= 3 && n.Is(atom.Video) {
+		pt.Animate() // (its pictures move on)
+	}
+	if !n.HasAttr("controls") {
+		return
 	}
 	video := n.Is(atom.Video)
 	b := mediaBarIn(w, h, video)
@@ -211,4 +234,40 @@ func (z *Zero) mediaClick(n *dom.Node) bool {
 	}
 	z.restyled()
 	return true
+}
+
+// videoAt is the player of the <video> whose frames are at u (a
+// layout.VideoURL), and what its element says of it.
+func (z *Zero) videoAt(u string) (*mediaPlayer, *mediaUI, *dom.Node) {
+	e := z.scriptsOn()
+	if e == nil {
+		return nil, nil, nil
+	}
+	for n, m := range e.mediaUIs {
+		if n.Is(atom.Video) && layout.VideoURL(n) == u {
+			return e.media[m.id], m, n
+		}
+	}
+	return nil, nil, nil
+}
+
+// videoNatural is a video's pictures' size, once it's known.
+func (z *Zero) videoNatural(u string) (w, h int, ok bool) {
+	p, _, _ := z.videoAt(u)
+	if p == nil {
+		return 0, 0, false
+	}
+	w, h = p.videoSize()
+	return w, h, w > 0 && h > 0
+}
+
+// MediaFrame says whether a <video> shows a picture (else its poster):
+// once it has one, unless it has a poster and hasn't played
+// (layout.PaintMedia).
+func (p zeroPaint) MediaFrame(n *dom.Node) bool {
+	pl, m, _ := p.z.videoAt(layout.VideoURL(n))
+	if pl == nil || pl.frame() == nil {
+		return false
+	}
+	return !n.HasAttr("poster") || m.played
 }

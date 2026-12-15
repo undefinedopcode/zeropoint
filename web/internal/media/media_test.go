@@ -56,7 +56,7 @@ func TestDecode(t *testing.T) {
 		rate int
 	}{
 		{"tone.wav", 11025}, {"tone.mp3", 44100}, {"tone.aac", 44100}, {"tone.m4a", 44100}, {"tone-frag.m4a", 44100},
-		{"tone.opus", 48000}, {"tone.ogg", 44100}, {"tone.flac", 44100},
+		{"tone.opus", 48000}, {"tone.ogg", 44100}, {"tone.flac", 44100}, {"tone.webm", 48000}, {"tone-vorbis.webm", 44100},
 	} {
 		t.Run(c.file, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/" + c.file)
@@ -118,7 +118,9 @@ func TestCanPlay(t *testing.T) {
 		"audio/mpeg": "probably", "audio/mp4": "maybe", `audio/mp4; codecs="mp4a.40.2"`: "probably",
 		`audio/mp4; codecs="mp4a.40.5"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably",
 		"audio/ogg": "maybe", "audio/ogg;codecs=": "maybe", "audio/flac": "probably", "audio/wav": "maybe", `audio/wav; codecs="1"`: "probably",
-		"video/mp4": "", "audio/webm": "", "audio/x-unknown": "", `audio/ogg; codecs="theora"`: "",
+		"video/mp4": "", "audio/webm": "maybe", `audio/webm; codecs="opus"`: "probably", `video/webm; codecs="vp8, vorbis"`: "probably",
+		`video/webm; codecs="vp09.00.10.08"`: "probably", `video/webm; codecs="vp09.02.10.10"`: "", `video/webm; codecs="av01.0.04M.08"`: "",
+		"audio/x-unknown": "", `audio/ogg; codecs="theora"`: "",
 	} {
 		if got := CanPlay(mime); got != want {
 			t.Errorf("%s: %q, want %q", mime, got, want)

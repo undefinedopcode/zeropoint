@@ -57,6 +57,9 @@ type sizedImage struct {
 // image is an image's natural size for layout, fetching it the first
 // time it's asked for.
 func (z *Zero) image(u string) (w, h int, ok bool) {
+	if layout.IsVideoURL(u) {
+		return z.videoNatural(u)
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	im := z.images[u]
@@ -321,6 +324,10 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 		}
 		return 0, 0, false // nothing drawn: nothing to show
 	}
+	if layout.IsVideoURL(u) {
+		w, h, ok := z.videoNatural(u)
+		return float32(w), float32(h), ok
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	im := z.images[u]
@@ -349,6 +356,12 @@ func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {
 	if layout.IsCanvasURL(u) {
 		if ce := p.z.canvasImage(u); ce != nil {
 			return ce.pixels()
+		}
+		return nil
+	}
+	if layout.IsVideoURL(u) {
+		if pl, _, _ := p.z.videoAt(u); pl != nil {
+			return pl.picture()
 		}
 		return nil
 	}

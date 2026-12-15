@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/audio"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/media"
@@ -37,7 +38,7 @@ type mediaPlayer struct {
 	// "duration", "progress", "loaded", "error" (the MediaError code),
 	// "seeked", "ended". It's called on any goroutine.
 	notify func(ev string, v float64)
-	video  bool // (a <video>'s: what has pictures it can't show yet)
+	video  bool // (a <video>'s: it shows the pictures)
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -58,6 +59,25 @@ type mediaPlayer struct {
 	loaded  bool // the resource has all come
 	dur     float64
 	size    int64 // the resource's size, if it said
+
+	// A <video>'s pictures: decoded a few ahead by a goroutine of their
+	// own, by the same clock (now) as the sound (a video without sound
+	// has silence, as long as its pictures); frames[0] is showing.
+	vid      media.Video
+	vw, vh   int
+	frames   []videoFrame
+	vSeekDid int
+	vEOS     bool
+	img      *zp.ImageData // what paint shows (the UI thread's)
+	imgSeq   int
+}
+
+// videoFrame is a decoded picture and its time.
+type videoFrame struct {
+	t    float64
+	w, h int
+	rgba []byte
+	seq  int
 }
 
 // mediaChunk is decoded sound at the mixer's rate, and the time of its
@@ -152,7 +172,16 @@ func (p *mediaPlayer) finished() {
 func (p *mediaPlayer) decode() {
 	s, err := media.Open(p.buf)
 	if err == nil && p.video && media.HasVideo(s) {
-		err = media.ErrUnsupported // (video isn't decoded yet)
+		v, verr := media.OpenVideo(p.buf)
+		if verr != nil {
+			err = media.ErrUnsupported // (pictures it can't decode: H.264)
+		} else {
+			p.mu.Lock()
+			p.vid = v
+			p.vw, p.vh = v.Size()
+			p.mu.Unlock()
+			go p.decodeVideo()
+		}
 	}
 	if err != nil {
 		// (MEDIA_ERR_SRC_NOT_SUPPORTED: what isn't something this plays,
@@ -277,7 +306,7 @@ func (p *mediaPlayer) Mix(buf []float32) {
 		}
 	}
 	p.queued -= i
-	p.cond.Signal()
+	p.cond.Broadcast()
 	end := len(p.chunks) == 0 && p.eos && !p.ended
 	if end {
 		p.ended, p.playing = true, false
@@ -450,7 +479,7 @@ func mediaInserted(n *dom.Node) []*dom.Node {
 	if n.Type == dom.TextNode || n.Type == dom.CommentNode {
 		return nil
 	}
-	if n.Type == dom.ElementNode && n.Is(atom.Source) && n.Parent != nil && isMediaEl(n.Parent) {
+	if n.Type == dom.ElementNode && n.Is(atom.Source) && n.Namespace == "" && n.Parent != nil && isMediaEl(n.Parent) {
 		return []*dom.Node{n.Parent}
 	}
 	var out []*dom.Node
@@ -487,4 +516,136 @@ func mediaIn(n *dom.Node) []*dom.Node {
 		return true
 	})
 	return out
+}
+
+// decodeVideo keeps a few pictures decoded ahead of the time, and after
+// a seek, decodes from the key frame before it to the picture at it.
+func (p *mediaPlayer) decodeVideo() {
+	v := p.vid
+	seq := 0
+	frame := func() (videoFrame, error) {
+		t, w, h, px, err := v.Next()
+		seq++
+		return videoFrame{t: t, w: w, h: h, rgba: px, seq: seq}, err
+	}
+	for {
+		p.mu.Lock()
+		for !p.closed && p.vSeekDid == p.seekGen && (p.vEOS || p.framesAhead() >= 3) {
+			p.cond.Wait()
+		}
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		if p.vSeekDid != p.seekGen {
+			gen, to := p.seekGen, p.seekTo
+			p.mu.Unlock()
+			var frames []videoFrame
+			eos := v.Seek(to) != nil
+			for !eos {
+				f, err := frame()
+				if err != nil {
+					eos = true
+					break
+				}
+				if f.t > to+1e-6 {
+					frames = append(frames, f)
+					break
+				}
+				frames = append(frames[:0], f) // (the last at or before the time)
+			}
+			p.mu.Lock()
+			if gen == p.seekGen {
+				p.vSeekDid, p.frames, p.vEOS = gen, frames, eos
+			}
+			p.mu.Unlock()
+			continue
+		}
+		gen := p.seekGen
+		p.mu.Unlock()
+		f, err := frame()
+		p.mu.Lock()
+		if gen == p.seekGen {
+			if err != nil {
+				p.vEOS = true
+			} else {
+				p.frames = append(p.frames, f)
+				p.passFrames()
+			}
+		}
+		p.mu.Unlock()
+	}
+}
+
+// frame is the picture showing: the last at or before the time (the
+// first, before it begins), or nil.
+func (p *mediaPlayer) frame() *videoFrame {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.passFrames() {
+		p.cond.Broadcast()
+	}
+	if len(p.frames) == 0 {
+		return nil
+	}
+	f := p.frames[0]
+	return &f
+}
+
+// picture is the picture showing, as paint draws it (on the UI thread).
+func (p *mediaPlayer) picture() *zp.ImageData {
+	f := p.frame()
+	if f == nil {
+		return p.img
+	}
+	if p.img == nil {
+		p.img = &zp.ImageData{}
+	}
+	if f.seq != p.imgSeq {
+		p.img.UpdateRGBA(f.w, f.h, f.rgba, nil)
+		p.imgSeq = f.seq
+	}
+	return p.img
+}
+
+// videoSize is the pictures' size, if it's known.
+func (p *mediaPlayer) videoSize() (w, h int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.vw, p.vh
+}
+
+// passFrames drops the pictures the time has passed (keeping the one
+// showing); true if it dropped any. (p.mu held.)
+func (p *mediaPlayer) passFrames() bool {
+	n := 0
+	for n+1 < len(p.frames) && p.frames[n+1].t <= p.now+0.001 {
+		n++
+	}
+	p.frames = p.frames[n:]
+	return n > 0
+}
+
+// framesAhead is how many pictures are decoded ahead of the time. (p.mu
+// held.)
+func (p *mediaPlayer) framesAhead() int {
+	n := 0
+	for _, f := range p.frames {
+		if f.t > p.now+0.001 {
+			n++
+		}
+	}
+	return n
+}
+
+// mediaParsed starts the media elements the parser made loading, once
+// the scripts it ran have run (as they would have before a browser's
+// parser got to the elements after them).
+func (e *scriptEnv) mediaParsed() {
+	if e.d == nil {
+		return
+	}
+	for _, m := range mediaInserted(e.d.dom.Root) {
+		e.mediaNudge(m, "insert")
+	}
 }

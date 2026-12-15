@@ -634,13 +634,14 @@
     function st(el) {
       var s = states.get(el);
       if (!s) {
-        s = { network: 0, ready: 0, error: null, muted: el.hasAttribute("muted"), volume: 1, rate: 1, defaultRate: 1,
+        s = { network: 0, ready: 0, error: null, muted: false, mutedSet: false, volume: 1, rate: 1, defaultRate: 1,
           time: 0, duration: NaN, paused: true, ended: false, seeking: false, srcObject: null, gen: 0, id: 0, src: "",
           plays: [], timer: 0, autoplaying: true, source: null, deferred: null, text: null, audio: null, video: null };
         states.set(el, s);
       }
       return s;
     }
+    function isSource(k) { return k.localName === "source" && k.namespaceURI === "http://www.w3.org/1999/xhtml"; }
     function fire(el, type) {
       el.dispatchEvent(new Event(type));
       if (el instanceof HTMLMediaElement) show(el);
@@ -648,7 +649,7 @@
     // show tells the engine what the element's controls show.
     function show(el) {
       var s = st(el);
-      host.mediaShow(el, s.paused, s.muted, el.currentTime, s.duration, s.rate, s.ready, s.id);
+      host.mediaShow(el, s.paused, isMuted(el, s), el.currentTime, s.duration, s.rate, s.ready, s.id);
     }
     // later(el, f): f as a media element task, if the element hasn't
     // loaded again since.
@@ -663,7 +664,10 @@
     }
     function ro(name, get) { Object.defineProperty(M, name, { get: get, configurable: true, enumerable: true }); }
     function rw(name, get, set) { Object.defineProperty(M, name, { get: get, set: set, configurable: true, enumerable: true }); }
-    function level(s) { return s.muted ? 0 : s.volume; }
+    // muted follows the muted attribute until it's set (then it's what
+    // was set).
+    function isMuted(el, s) { return s.mutedSet ? s.muted : el.hasAttribute("muted"); }
+    function level(el, s) { return isMuted(el, s) ? 0 : s.volume; }
 
     // The player tells the element what happened.
     host.mediaHook(function (id, ev, v, node) {
@@ -679,7 +683,13 @@
         } else if (ev === "ui-seek") {
           if (ns.duration > 0 && ns.duration < Infinity) node.currentTime = v * ns.duration;
           show(node);
-        } else if (ev === "ui-mute") { node.muted = !ns.muted; show(node); }
+        } else if (ev === "ui-mute") { node.muted = !node.muted; show(node); }
+        else if (ev === "muted") {
+          // (its muted attribute changed: what it plays at, while it
+          // follows it)
+          if (ns.id) host.mediaVolume(ns.id, level(node, ns));
+          show(node);
+        }
         else if (ev === "remove") {
           // (taken out of the document: paused, once it's settled, if
           // it's not been put back)
@@ -689,7 +699,7 @@
         else if (ev === "insert" && ns.network === 3 && ns.source && ns.source.waiting) {
           // (a <source> came while the selection waited for one: it
           // carries on from after the last it tried)
-          var c = ns.source, kids = Array.prototype.filter.call(node.children, function (k) { return k.localName === "source"; });
+          var c = ns.source, kids = Array.prototype.filter.call(node.children, isSource);
           var at = c.last ? kids.indexOf(c.last) : -1;
           c.list = kids.slice(at + 1);
           c.i = 0;
@@ -707,6 +717,13 @@
           s.duration = v;
           s.ready = 1;
           fire(el, "durationchange");
+          if (s.id !== id) return;
+          if (el instanceof V) {
+            var size = host.mediaVideoSize(id); // (w × 65536 + h)
+            s.vw = Math.floor(size / 65536);
+            s.vh = size % 65536;
+            if (s.vw) fire(el, "resize");
+          }
           fire(el, "loadedmetadata");
           if (s.id !== id) return;
           if (s.time > 0) seek(el, s, s.time); // (a time set before)
@@ -716,7 +733,7 @@
           fire(el, "canplay");
           if (s.id !== id) return;
           if (!s.paused) { host.mediaPlay(id); ticking(el, s, true); fire(el, "playing"); settle(s, true); }
-          else if (s.autoplaying && el.hasAttribute("autoplay") && mayPlay(s)) {
+          else if (s.autoplaying && el.hasAttribute("autoplay") && mayPlay(el, s)) {
             s.paused = false;
             s.autoplaying = false;
             host.mediaPlay(id);
@@ -758,7 +775,7 @@
 
     // Sound may start once the user's interacted with the page, or
     // without them if there's none to hear.
-    function mayPlay(s) { return s.muted || s.volume === 0 || host.mediaMayPlay(); }
+    function mayPlay(el, s) { return isMuted(el, s) || s.volume === 0 || host.mediaMayPlay(); }
 
     // timeupdate four times a second while playing (and a pause when the
     // element's taken out of the document).
@@ -792,6 +809,7 @@
         if (!isNaN(s.duration)) { s.duration = NaN; fire(el, "durationchange"); }
       }
       s.rate = s.defaultRate;
+      s.vw = s.vh = 0;
       s.error = null;
       s.ended = false;
       s.autoplaying = true;
@@ -799,13 +817,13 @@
       select(el, s);
     });
     function select(el, s) {
-      var sources = Array.prototype.filter.call(el.children, function (k) { return k.localName === "source"; });
+      var sources = Array.prototype.filter.call(el.children, isSource);
       if (el.getAttributeNS(null, "src") === null && !s.srcObject && !sources.length) return;
       s.network = 3;
       var gen = ++s.gen;
       Promise.resolve().then(function () {
         if (s.gen !== gen) return;
-        sources = Array.prototype.filter.call(el.children, function (k) { return k.localName === "source"; });
+        sources = Array.prototype.filter.call(el.children, isSource);
         if (el.getAttributeNS(null, "src") === null && !s.srcObject && !sources.length) { s.network = 0; return; }
         s.network = 2;
         later(el, function () { fire(el, "loadstart"); });
@@ -813,8 +831,10 @@
         if (el.getAttributeNS(null, "src") !== null) {
           s.source = null;
           var src = el.getAttributeNS(null, "src");
-          if (src === "") { later(el, function () { failed(el, s, 4); }); return; }
-          start(el, s, el.src);
+          var url = null;
+          try { url = new URL(src, el.baseURI).href; } catch (e) {}
+          if (src === "" || url === null) { failNow(el, s); return; }
+          start(el, s, el.src); // (parsed in the document's encoding)
           return;
         }
         s.source = { list: sources, i: 0 };
@@ -855,8 +875,19 @@
       if (!id) { later(el, function () { failed(el, s, 4); }); return; }
       s.id = id;
       byId.set(id, el);
-      host.mediaVolume(id, level(s));
+      host.mediaVolume(id, level(el, s));
       host.mediaRate(id, s.rate);
+    }
+    // failNow: a src that can't be fetched at all (empty, or not a URL):
+    // the error's there at once, its event a task later (as browsers
+    // have it).
+    function failNow(el, s) {
+      s.error = mediaError(4, "MEDIA_ELEMENT_ERROR: Empty src attribute");
+      s.network = 3;
+      later(el, function () {
+        fire(el, "error");
+        settle(s, false, new DOMException("Failed to load because no supported source was found.", "NotSupportedError"));
+      });
     }
     // failed: the resource can't be played (code 2: it didn't come; 4:
     // it's not something this plays).
@@ -912,23 +943,29 @@
       var s = st(this);
       if (!s.id || s.ready < 1 || s.seeking) return s.time;
       return s.ended && s.duration < Infinity ? s.duration : host.mediaTime(s.id);
-    }, function (v) { seek(this, st(this), v); });
+    }, function (v) {
+      v = +v;
+      if (!isFinite(v)) throw new TypeError("Failed to set the 'currentTime' property on 'HTMLMediaElement': The provided double value is non-finite.");
+      seek(this, st(this), v);
+    });
     rw("volume", function () { return st(this).volume; }, function (v) {
       v = +v;
+      if (!isFinite(v)) throw new TypeError("Failed to set the 'volume' property on 'HTMLMediaElement': The provided double value is non-finite.");
       if (!(v >= 0 && v <= 1)) throw new DOMException("The volume provided (" + v + ") is outside the range [0, 1].", "IndexSizeError");
       var s = st(this);
       if (s.volume !== v) {
         s.volume = v;
-        if (s.id) host.mediaVolume(s.id, level(s));
+        if (s.id) host.mediaVolume(s.id, level(this, s));
         var el = this;
         later(el, function () { fire(el, "volumechange"); });
       }
     });
-    rw("muted", function () { return st(this).muted; }, function (v) {
-      var s = st(this);
-      if (s.muted !== !!v) {
-        s.muted = !!v;
-        if (s.id) host.mediaVolume(s.id, level(s));
+    rw("muted", function () { return isMuted(this, st(this)); }, function (v) {
+      var s = st(this), was = isMuted(this, s);
+      s.muted = !!v;
+      s.mutedSet = true;
+      if (was !== !!v) {
+        if (s.id) host.mediaVolume(s.id, level(this, s));
         var el = this;
         later(el, function () { fire(el, "volumechange"); });
       }
@@ -938,6 +975,7 @@
     });
     rw("playbackRate", function () { return st(this).rate; }, function (v) {
       v = +v;
+      if (!isFinite(v)) throw new TypeError("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided double value is non-finite.");
       if (v !== 0 && (v < 0.0625 || v > 16)) throw new DOMException("The provided playback rate (" + v + ") is not in the supported playback range.", "NotSupportedError");
       var s = st(this);
       if (s.rate !== v) {
@@ -967,7 +1005,7 @@
       if (s.error && s.error.code === 4) {
         return Promise.reject(new DOMException("The element has no supported sources.", "NotSupportedError"));
       }
-      if (!mayPlay(s)) {
+      if (!mayPlay(el, s)) {
         return Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.", "NotAllowedError"));
       }
       if (s.network === 0) el.load();
@@ -1041,8 +1079,8 @@
     // tells the element, mediaHook's "src".)
 
     var VP = V.prototype;
-    Object.defineProperty(VP, "videoWidth", { get: function () { return 0; }, configurable: true, enumerable: true });
-    Object.defineProperty(VP, "videoHeight", { get: function () { return 0; }, configurable: true, enumerable: true });
+    Object.defineProperty(VP, "videoWidth", { get: function () { return st(this).vw || 0; }, configurable: true, enumerable: true });
+    Object.defineProperty(VP, "videoHeight", { get: function () { return st(this).vh || 0; }, configurable: true, enumerable: true });
     Object.defineProperty(VP, "playsInline", {
       configurable: true, enumerable: true,
       get: function () { return this.hasAttribute("playsinline"); },

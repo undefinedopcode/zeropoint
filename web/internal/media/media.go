@@ -68,7 +68,7 @@ func Open(b *Buffer) (Stream, error) {
 	case len(head) >= 8 && isMP4Box(string(head[4:8])):
 		return openMP4(b.NewReader())
 	case len(head) >= 4 && string(head[:4]) == "\x1a\x45\xdf\xa3":
-		return nil, ErrUnsupported // (WebM: not yet)
+		return openWebM(b)
 	case len(head) >= 2 && head[0] == 0xff && head[1]&0xf6 == 0xf0:
 		return openADTS(b, start)
 	case len(head) >= 2 && head[0] == 0xff && head[1]&0xe0 == 0xe0 && head[1]&0x06 != 0:
@@ -124,6 +124,10 @@ func CanPlay(mime string) string {
 		ok, plain = func(c string) bool { return c == "flac" }, "probably"
 	case "audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave":
 		ok = func(c string) bool { return c == "1" || c == "3" }
+	case "audio/webm":
+		ok = func(c string) bool { return c == "opus" || c == "vorbis" }
+	case "video/webm":
+		ok = func(c string) bool { return c == "opus" || c == "vorbis" || isVPX(c) }
 	default:
 		return ""
 	}
@@ -136,6 +140,18 @@ func CanPlay(mime string) string {
 		}
 	}
 	return "probably"
+}
+
+// isVPX says whether a codecs string is VP8, or VP9 profile 0 (8-bit):
+// what OpenVideo decodes.
+func isVPX(c string) bool {
+	switch c {
+	case "vp8", "vp8.0", "vp9", "vp9.0":
+		return true
+	}
+	// vp09.PP.LL.DD...: profile 00, 8 bits.
+	f := strings.Split(c, ".")
+	return len(f) >= 4 && f[0] == "vp09" && f[1] == "00" && f[3] == "08"
 }
 
 // isAACLC says whether a codecs string is AAC-LC (what this package

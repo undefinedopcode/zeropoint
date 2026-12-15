@@ -822,6 +822,7 @@ func (e *scriptEnv) startScripts() {
 				}
 			}
 			e.parsing = false
+			e.mediaParsed()
 			e.ready = "interactive"
 			e.z.mark("DOMContentLoaded")
 			e.milestones["domInteractive"] = e.now()

@@ -1,12 +1,14 @@
 package web
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 )
 
 // <audio> plays what the engine decodes: its events in order, its
@@ -135,4 +137,67 @@ func TestAudioControls(t *testing.T) {
 	if got := eval(t, z, `Math.abs(a.currentTime - a.duration / 2) < 0.02`); got != "true" {
 		t.Errorf("seek: at %s of %s", eval(t, z, `a.currentTime`), eval(t, z, `a.duration`))
 	}
+}
+
+// A <video> plays WebM (VP8 with Opus; VP9 without sound): its
+// metadata and size (which lays it out), and its pictures, red for half
+// a second, then blue, as it plays.
+func TestVideoElement(t *testing.T) {
+	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm"} {
+		t.Run(file, func(t *testing.T) {
+			clip, err := os.ReadFile("internal/media/testdata/" + file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &site{pages: map[string]string{
+				"https://m.test/": `<!doctype html><body style="margin:0"><video id=v src="clip.webm" muted></video>
+<script>var log = []; ["loadedmetadata", "resize", "play", "ended"].forEach(function (t) { v.addEventListener(t, function () { log.push(t); }); });</script>`,
+				"https://m.test/clip.webm": string(clip),
+			}}
+			z := scripted(t, s, "https://m.test/")
+			waitJS(t, z, `v.readyState === 4`)
+			z.Settle(testText, 800, 600, 50*time.Millisecond)
+			if got := eval(t, z, `var r = v.getBoundingClientRect(); [log.join(), v.videoWidth, v.videoHeight, r.width, r.height, v.canPlayType('video/webm; codecs="vp8, opus"')].join(" ")`); got != "resize,loadedmetadata 64 48 64 48 probably" {
+				t.Errorf("loaded: %s", got)
+			}
+			n := z.cur.dom.ByID("v")
+			color := func() string {
+				img := zeroPaint{z}.Pixels(layout.VideoURL(n), 64, 48)
+				if img == nil {
+					return "none"
+				}
+				_, _, px := img.Pixels()
+				c := px[(24*64+32)*4:]
+				switch {
+				case c[0] > 200 && c[2] < 60:
+					return "red"
+				case c[2] > 200 && c[0] < 60:
+					return "blue"
+				}
+				return fmt.Sprint(c[:3])
+			}
+			waitUntil(t, func() bool { return color() == "red" })
+			eval(t, z, `v.play()`)
+			waitJS(t, z, `v.currentTime > 0.7`)
+			if c := color(); c != "blue" {
+				t.Errorf("at %s: %s", eval(t, z, `v.currentTime`), c)
+			}
+			waitJS(t, z, `v.ended`)
+			// A seek back shows the picture there.
+			eval(t, z, `v.currentTime = 0.2`)
+			waitJS(t, z, `!v.seeking`)
+			waitUntil(t, func() bool { return color() == "red" })
+		})
+	}
+}
+
+// waitUntil waits (up to a few seconds) for f.
+func waitUntil(t *testing.T, f func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if f() {
+			return
+		}
+	}
+	t.Fatal("never")
 }

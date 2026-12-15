@@ -156,6 +156,9 @@ func (e *scriptEnv) setupCustomElements() {
 		if name == "slot" || name == "name" && n.Tag == "slot" {
 			e.slotWatch(n.Parent)
 		}
+		if name == "muted" && isMediaEl(n) {
+			e.mediaNudge(n, "muted")
+		}
 		if name == "src" && isMediaEl(n) && hasSrc(n) {
 			e.mediaNudge(n, "src") // (setting src loads)
 		}

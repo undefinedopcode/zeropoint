@@ -22,6 +22,9 @@ func IsVideoURL(u string) bool { return strings.HasPrefix(u, "video:") }
 // x, y are where the box is in the view).
 type PaintMedia interface {
 	PaintMedia(n *dom.Node, p *zp.Painter, x, y float32)
+	// MediaFrame says whether a <video> shows its picture (VideoURL's),
+	// rather than its poster.
+	MediaFrame(n *dom.Node) bool
 }
 
 // videoSize is a <video>'s natural size: its frames', once it has one.
@@ -39,16 +42,17 @@ func (pt *painter) media(b *Box, x, y, w, h float32) {
 	if pt.images == nil {
 		return
 	}
+	f, ok := pt.images.(PaintMedia)
 	if b.Node.Is(atom.Video) {
-		if vu := VideoURL(b.Node); func() bool { _, _, ok := pt.images.Natural(vu); return ok }() {
-			pt.image(b, vu, x, y, w, h)
+		if ok && f.MediaFrame(b.Node) {
+			pt.image(b, VideoURL(b.Node), x, y, w, h)
 		} else if r.URL != "" {
 			if nw, _, _ := pt.images.Natural(r.URL); nw >= 0 {
 				pt.image(b, r.URL, x, y, w, h)
 			}
 		}
 	}
-	if f, ok := pt.images.(PaintMedia); ok {
+	if ok {
 		pt.p.Within(x+pt.dx, y+pt.dy, w, h, func(p *zp.Painter) { f.PaintMedia(b.Node, p, x+pt.dx, y+pt.dy) })
 	}
 }

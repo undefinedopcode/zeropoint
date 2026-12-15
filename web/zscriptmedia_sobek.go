@@ -30,15 +30,6 @@ func (e *scriptEnv) setupMedia() {
 	// mediaHook(f): f(id, event, value) hears the players.
 	host.Set("mediaHook", func(c sobek.FunctionCall) sobek.Value {
 		e.mediaHookFn = c.Argument(0)
-		// The media elements the document was parsed with start loading.
-		e.post(func() {
-			if e.d == nil {
-				return
-			}
-			for _, m := range mediaInserted(e.d.dom.Root) {
-				e.mediaNudge(m, "insert")
-			}
-		})
 		return sobek.Undefined()
 	})
 	// mediaOpen(url, video): a player loading url; its id (0: none).
@@ -107,6 +98,13 @@ func (e *scriptEnv) setupMedia() {
 	host.Set("mediaTime", func(c sobek.FunctionCall) sobek.Value {
 		if p := player(c); p != nil {
 			return vm.ToValue(p.time())
+		}
+		return vm.ToValue(0)
+	})
+	host.Set("mediaVideoSize", func(c sobek.FunctionCall) sobek.Value {
+		if p := player(c); p != nil {
+			w, h := p.videoSize()
+			return vm.ToValue(w*65536 + h)
 		}
 		return vm.ToValue(0)
 	})
