@@ -29,7 +29,7 @@ func OpenVideo(b *Buffer) (Video, error) {
 		if err != nil {
 			return nil, err
 		}
-		return newAVCVideo(&s.vtrack, &mp4Pictures{s})
+		return newTrackVideo(&s.vtrack, &mp4Pictures{s})
 	}
 	if string(head[:4]) != "\x1a\x45\xdf\xa3" {
 		return nil, ErrUnsupported
@@ -45,7 +45,8 @@ func OpenVideo(b *Buffer) (Video, error) {
 	return newWebMVideo(tr, &fileTrack{f: f, c: f.cursor(f.clusters), track: tr.num})
 }
 
-// newTrackVideo decodes a picture track's frames: VP8, VP9 or H.264.
+// newTrackVideo decodes a picture track's frames: VP8, VP9, AV1 or
+// H.264.
 func newTrackVideo(tr *webmTrack, src packetSource) (Video, error) {
 	if tr.codec == "V_MPEG4/ISO/AVC" {
 		return newAVCVideo(tr, src)
@@ -68,6 +69,9 @@ func newWebMVideo(tr *webmTrack, src packetSource) (*webmVideo, error) {
 		if err != nil {
 			return nil, ErrUnsupported
 		}
+		v.dec, v.reset = d, d.Reset
+	case "V_AV1":
+		d := newAV1Decoder(tr.priv)
 		v.dec, v.reset = d, d.Reset
 	default:
 		return nil, ErrUnsupported

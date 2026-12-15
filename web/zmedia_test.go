@@ -139,11 +139,11 @@ func TestAudioControls(t *testing.T) {
 	}
 }
 
-// A <video> plays WebM (VP8 with Opus; VP9 without sound): its
+// A <video> plays WebM (VP8 with Opus; VP9 and AV1 without sound): its
 // metadata and size (which lays it out), and its pictures, red for half
 // a second, then blue, as it plays.
 func TestVideoElement(t *testing.T) {
-	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm"} {
+	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-av1.webm"} {
 		t.Run(file, func(t *testing.T) {
 			clip, err := os.ReadFile("internal/media/testdata/" + file)
 			if err != nil {

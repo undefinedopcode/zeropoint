@@ -117,7 +117,7 @@ func CanPlay(mime string) string {
 	case "audio/mp4", "audio/x-m4a", "audio/m4a":
 		ok = func(c string) bool { return isAACLC(c) }
 	case "video/mp4", "video/x-m4v":
-		ok = func(c string) bool { return isAACLC(c) || isAVC(c) }
+		ok = func(c string) bool { return isAACLC(c) || isAVC(c) || isAV1(c) }
 	case "audio/ogg", "application/ogg":
 		ok = func(c string) bool { return c == "vorbis" || c == "opus" }
 	case "audio/opus":
@@ -129,7 +129,7 @@ func CanPlay(mime string) string {
 	case "audio/webm":
 		ok = func(c string) bool { return c == "opus" || c == "vorbis" }
 	case "video/webm":
-		ok = func(c string) bool { return c == "opus" || c == "vorbis" || isVPX(c) }
+		ok = func(c string) bool { return c == "opus" || c == "vorbis" || isVPX(c) || isAV1(c) }
 	default:
 		return ""
 	}

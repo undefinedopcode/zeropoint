@@ -2,6 +2,7 @@ package media
 
 import (
 	"crypto/md5"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
@@ -10,15 +11,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-avkit/av1"
 	"github.com/gtsteffaniak/go-vpx/pkg/govpx"
 )
 
-// A WebM's pictures (VP8, VP9), or an MP4's (H.264, with B frames; a
-// file, or fragments): ten frames, half a second of red then
+// A WebM's pictures (VP8, VP9, AV1), or an MP4's (H.264, with B
+// frames; AV1; a file, or fragments): ten frames, half a second of red then
 // half of blue, at their times; a seek lands on a key frame at or before
 // the time; its sound (Opus), or for one without, silence as long.
 func TestVideo(t *testing.T) {
-	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-h264.mp4", "clip-h264-frag.mp4"} {
+	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-av1.webm", "clip-h264.mp4", "clip-h264-frag.mp4", "clip-av1.mp4", "clip-av1-frag.mp4"} {
 		t.Run(file, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/" + file)
 			if err != nil {
@@ -151,4 +153,92 @@ func TestVP9Vectors(t *testing.T) {
 		}
 	}
 	t.Logf("%d vectors, %d frames", len(files), frames)
+}
+
+// ZP_AV1_VECTORS names a directory of libaom's AV1 test vectors (IVF,
+// with their .md5: storage.googleapis.com/aom-test-data, the names in
+// libaom's test/test_vectors.cc); each frame decoded must match, hashed
+// as libaom's test does (8-bit samples, 16-bit little-endian above),
+// before the decoder's 8-bit I420 is made of it.
+func TestAV1Vectors(t *testing.T) {
+	dir := os.Getenv("ZP_AV1_VECTORS")
+	if dir == "" {
+		t.Skip("ZP_AV1_VECTORS not set")
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "av1-1-b*.ivf"))
+	if len(files) == 0 {
+		t.Skip("no vectors")
+	}
+	frames := 0
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sums, err := os.ReadFile(path + ".md5")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for _, l := range strings.Split(string(sums), "\n") {
+			if f := strings.Fields(l); len(f) > 0 {
+				want = append(want, f[0])
+			}
+		}
+		var d av1.Decoder
+		var got []string
+		pos := int(binary.LittleEndian.Uint16(data[6:]))
+		for pos+12 <= len(data) {
+			n := int(binary.LittleEndian.Uint32(data[pos:]))
+			pos += 12
+			pics, err := d.Decode(data[pos:min(pos+n, len(data))])
+			pos += n
+			if err != nil {
+				t.Fatalf("%s: %v", filepath.Base(path), err)
+			}
+			for _, p := range pics {
+				got = append(got, av1MD5(p))
+				to420(p) // (and it converts)
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("%s: %d frames, want %d", filepath.Base(path), len(got), len(want))
+			continue
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Errorf("%s: frame %d differs", filepath.Base(path), i+1)
+				break
+			}
+		}
+		frames += len(got)
+	}
+	t.Logf("%d vectors, %d frames", len(files), frames)
+}
+
+func av1MD5(p av1.Picture) string {
+	h := md5.New()
+	put := func(v uint16) {
+		if p.BitDepth > 8 {
+			h.Write([]byte{byte(v), byte(v >> 8)})
+		} else {
+			h.Write([]byte{byte(v)})
+		}
+	}
+	for i := 0; i < 3; i++ {
+		w, ht := p.Width, p.Height
+		if i > 0 {
+			w, ht = (w+p.SubX)>>p.SubX, (ht+p.SubY)>>p.SubY
+		}
+		for y := range ht {
+			for x := range w {
+				if i >= p.NumPlanes {
+					put(1 << (p.BitDepth - 1)) // (monochrome: grey)
+				} else {
+					put(p.Planes[i].Pix[y*p.Planes[i].Stride+x])
+				}
+			}
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }

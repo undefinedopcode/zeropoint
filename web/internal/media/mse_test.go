@@ -12,7 +12,7 @@ import (
 // plays it: the same sound and pictures as the file, by the buffered
 // ranges.
 func TestSource(t *testing.T) {
-	for _, name := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-h264-frag.mp4"} {
+	for _, name := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-av1.webm", "clip-h264-frag.mp4", "clip-av1-frag.mp4"} {
 		data, err := os.ReadFile("testdata/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -21,6 +21,9 @@ func TestSource(t *testing.T) {
 		mime := `video/webm; codecs="vp8, opus"`
 		if strings.HasSuffix(name, ".mp4") {
 			mime = `video/mp4; codecs="avc1.640014, mp4a.40.2"`
+		}
+		if strings.Contains(name, "av1") {
+			mime = strings.Replace(strings.Replace(mime, "avc1.640014", "av01.0.00M.08", 1), "vp8", "av01.0.00M.08", 1)
 		}
 		sb, err := src.AddBuffer(mime)
 		if err != nil {
@@ -110,7 +113,7 @@ func TestSource(t *testing.T) {
 		}
 		// (H.264 holds back as many as it may reorder: two here, to come
 		// out once more comes or the stream ends)
-		if want := map[bool]int{false: 5, true: 3}[strings.HasSuffix(name, ".mp4")]; k != want {
+		if want := map[bool]int{false: 5, true: 3}[strings.Contains(name, "h264")]; k != want {
 			t.Fatalf("%s: %d frames before the stall", name, k)
 		}
 	}

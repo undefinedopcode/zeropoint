@@ -58,7 +58,9 @@ func VideoCodec(codec string) (string, error) {
 		return "vp9", vp9Codec(codec)
 	case strings.HasPrefix(codec, "avc1.") || strings.HasPrefix(codec, "avc3."):
 		return "avc", avcCodec(codec[5:])
-	case strings.HasPrefix(codec, "av01.") || strings.HasPrefix(codec, "hev1.") || strings.HasPrefix(codec, "hvc1."):
+	case strings.HasPrefix(codec, "av01."):
+		return "av1", av1Codec(codec[5:])
+	case strings.HasPrefix(codec, "hev1.") || strings.HasPrefix(codec, "hvc1."):
 		return "", ErrUnsupported
 	}
 	return "", ErrUnsupported
@@ -149,7 +151,10 @@ func NewChunkVideoDecoder(codec string, desc []byte) (ChunkVideoDecoder, error) 
 		if err != nil {
 			return nil, ErrUnsupported
 		}
-		return &vpxChunks{dec: d, reset: d.Reset, vp9: true}, nil
+		return &vpxChunks{dec: d, reset: d.Reset, color: vp9Color}, nil
+	case "av1":
+		d := newAV1Decoder(desc)
+		return &vpxChunks{dec: d, reset: d.Reset, color: func([]byte) (int, bool, bool) { return d.matrix, d.full, true }}, nil
 	case "avc":
 		a := &avcChunks{d: h264.NewDecoder(), desc: desc}
 		if err := a.configure(); err != nil {
@@ -164,8 +169,9 @@ type vpxChunks struct {
 	dec   vpxDecoder
 	reset func()
 	out   []Picture
-	vp9   bool
-	// (VP9's color, from its key frames' headers)
+	// color, given a chunk decoded: its color (VP9's key frames', AV1's
+	// sequence header's), if it says
+	color  func([]byte) (int, bool, bool)
 	matrix int
 	full   bool
 }
@@ -174,8 +180,8 @@ func (v *vpxChunks) Decode(data []byte, key bool, tag any) error {
 	if err := v.dec.Decode(data); err != nil {
 		return err
 	}
-	if v.vp9 {
-		if m, full, ok := vp9Color(data); ok {
+	if v.color != nil {
+		if m, full, ok := v.color(data); ok {
 			v.matrix, v.full = m, full
 		}
 	}

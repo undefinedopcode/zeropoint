@@ -259,6 +259,11 @@ func (b *SourceBuffer) mp4Init(d []byte, res *InitResult) error {
 			if tr.priv == nil {
 				return ErrUnsupported
 			}
+		case handler == "vide" && e.typ == "av01" && len(e.data) >= 78:
+			tr.video = true
+			tr.codec = "V_AV1"
+			tr.w, tr.h = int(binary.BigEndian.Uint16(e.data[24:])), int(binary.BigEndian.Uint16(e.data[26:]))
+			tr.priv = findBox(boxes(e.data[78:]), "av1C")
 		case handler == "soun" && e.typ == "mp4a" && len(e.data) >= 28:
 			rest := e.data[28:]
 			switch binary.BigEndian.Uint16(e.data[8:]) {
