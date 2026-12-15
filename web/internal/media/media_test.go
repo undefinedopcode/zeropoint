@@ -118,7 +118,8 @@ func TestCanPlay(t *testing.T) {
 		"audio/mpeg": "probably", "audio/mp4": "maybe", `audio/mp4; codecs="mp4a.40.2"`: "probably",
 		`audio/mp4; codecs="mp4a.40.5"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably",
 		"audio/ogg": "maybe", "audio/ogg;codecs=": "maybe", "audio/flac": "probably", "audio/wav": "maybe", `audio/wav; codecs="1"`: "probably",
-		"video/mp4": "", "audio/webm": "maybe", `audio/webm; codecs="opus"`: "probably", `video/webm; codecs="vp8, vorbis"`: "probably",
+		"video/mp4": "maybe", `video/mp4; codecs="avc1.42E01E, mp4a.40.2"`: "probably", `video/mp4; codecs="avc1.6E0028"`: "",
+		`video/mp4; codecs="hvc1.1.6.L93.B0"`: "", "audio/webm": "maybe", `audio/webm; codecs="opus"`: "probably", `video/webm; codecs="vp8, vorbis"`: "probably",
 		`video/webm; codecs="vp09.00.10.08"`: "probably", `video/webm; codecs="vp09.02.10.10"`: "", `video/webm; codecs="av01.0.04M.08"`: "",
 		"audio/x-unknown": "", `audio/ogg; codecs="theora"`: "",
 	} {

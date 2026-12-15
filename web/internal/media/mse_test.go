@@ -4,20 +4,25 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"testing"
 )
 
-// TestSource appends a WebM in pieces to a MediaSource's SourceBuffer and
+// TestSource appends a WebM (or a fragmented MP4) in pieces to a MediaSource's SourceBuffer and
 // plays it: the same sound and pictures as the file, by the buffered
 // ranges.
 func TestSource(t *testing.T) {
-	for _, name := range []string{"clip-vp8.webm", "clip-vp9.webm"} {
+	for _, name := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-h264-frag.mp4"} {
 		data, err := os.ReadFile("testdata/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		src := NewSource()
-		sb, err := src.AddBuffer(`video/webm; codecs="vp8, opus"`)
+		mime := `video/webm; codecs="vp8, opus"`
+		if strings.HasSuffix(name, ".mp4") {
+			mime = `video/mp4; codecs="avc1.640014, mp4a.40.2"`
+		}
+		sb, err := src.AddBuffer(mime)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +108,9 @@ func TestSource(t *testing.T) {
 			}
 			k++
 		}
-		if k != 5 {
+		// (H.264 holds back as many as it may reorder: two here, to come
+		// out once more comes or the stream ends)
+		if want := map[bool]int{false: 5, true: 3}[strings.HasSuffix(name, ".mp4")]; k != want {
 			t.Fatalf("%s: %d frames before the stall", name, k)
 		}
 	}
@@ -113,8 +120,11 @@ func TestSource(t *testing.T) {
 // an error; a type this doesn't play isn't supported.
 func TestSourceErrors(t *testing.T) {
 	src := NewSource()
-	if _, err := src.AddBuffer(`video/mp4; codecs="avc1.42E01E"`); err == nil {
-		t.Fatal("mp4 supported")
+	if _, err := src.AddBuffer(`video/mp4; codecs="hev1.1.6.L93.B0"`); err == nil {
+		t.Fatal("HEVC supported")
+	}
+	if !SourceSupports(`video/mp4; codecs="avc1.42E01E, mp4a.40.2"`) || SourceSupports(`video/mp4; codecs="avc1.6E0028"`) {
+		t.Fatal("isTypeSupported: mp4")
 	}
 	if !SourceSupports(`video/webm; codecs="vp9"`) || !SourceSupports("audio/webm") || SourceSupports("audio/mpeg") {
 		t.Fatal("isTypeSupported")

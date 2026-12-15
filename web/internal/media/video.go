@@ -20,11 +20,18 @@ type Video interface {
 }
 
 // OpenVideo decodes the pictures of the resource in b: WebM's VP8 or VP9
-// (profile 0).
+// (profile 0), or MP4's H.264.
 func OpenVideo(b *Buffer) (Video, error) {
 	r := b.NewReader()
-	head := make([]byte, 4)
-	if n, _ := r.ReadAt(head, 0); n < 4 || string(head) != "\x1a\x45\xdf\xa3" {
+	head := make([]byte, 8)
+	if n, _ := r.ReadAt(head, 0); n == 8 && isMP4Box(string(head[4:8])) {
+		s, err := openMP4Pictures(b.NewReader())
+		if err != nil {
+			return nil, err
+		}
+		return newAVCVideo(&s.vtrack, &mp4Pictures{s})
+	}
+	if string(head[:4]) != "\x1a\x45\xdf\xa3" {
 		return nil, ErrUnsupported
 	}
 	f, err := openWebMFile(b)
@@ -36,6 +43,14 @@ func OpenVideo(b *Buffer) (Video, error) {
 		return nil, ErrUnsupported
 	}
 	return newWebMVideo(tr, &fileTrack{f: f, c: f.cursor(f.clusters), track: tr.num})
+}
+
+// newTrackVideo decodes a picture track's frames: VP8, VP9 or H.264.
+func newTrackVideo(tr *webmTrack, src packetSource) (Video, error) {
+	if tr.codec == "V_MPEG4/ISO/AVC" {
+		return newAVCVideo(tr, src)
+	}
+	return newWebMVideo(tr, src)
 }
 
 // newWebMVideo decodes a picture track's frames.

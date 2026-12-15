@@ -10,9 +10,14 @@ import (
 // (moof) as they come. Top-level boxes are read as playing reaches them.
 type mp4Stream struct {
 	video     bool // (it has a video track)
+	pictures  bool // this reads the first video track (H.264), not the sound
+	vtrack    webmTrack
+	shift     int64 // (pictures: the edit list's media time)
+	trexFlags uint32
 	r         *Reader
-	next      int64 // the next top-level box
-	eof       bool  // no more top-level boxes
+	movieTS   uint32 // (mvhd's timescale)
+	next      int64  // the next top-level box
+	eof       bool   // no more top-level boxes
 	track     uint32
 	timescale uint32
 	duration  uint64 // in timescale, if the file says
@@ -31,8 +36,10 @@ type mp4Stream struct {
 type mp4Sample struct {
 	off  int64
 	size uint32
-	t    uint64 // its time, in timescale
+	t    uint64 // its (decode) time, in timescale
 	dur  uint32
+	cts  int32 // its presentation time's after that
+	key  bool
 }
 
 type box struct {
@@ -106,6 +113,14 @@ func openMP4(r *Reader) (Stream, error) {
 		}
 	}
 	if s.frames == nil {
+		if s.video {
+			// (pictures without sound: silence as long as they go on)
+			v, err := openMP4Pictures(r)
+			if err != nil {
+				return nil, err
+			}
+			return &videoClock{src: &mp4Pictures{v}, dur: v.seconds, gap: 1.0 / 30}, nil
+		}
 		return nil, ErrUnsupported
 	}
 	s.reset(int(s.skip) * s.ch)
@@ -147,6 +162,13 @@ func (s *mp4Stream) moov(m box) {
 	s.haveMoov = true
 	kids := children(s.r, m.start, m.end)
 	found := false
+	if h, ok := find(kids, "mvhd"); ok {
+		if p := h.read(s.r); len(p) >= 24 && p[0] == 1 {
+			s.movieTS = binary.BigEndian.Uint32(p[20:])
+		} else if len(p) >= 16 {
+			s.movieTS = binary.BigEndian.Uint32(p[12:])
+		}
+	}
 	for _, t := range kids {
 		if t.typ != "trak" {
 			continue
@@ -164,8 +186,11 @@ func (s *mp4Stream) moov(m box) {
 		switch string(h.read(s.r)[8:12]) {
 		case "vide":
 			s.video = true
+			if s.pictures && !found {
+				found = s.videoTrack(tk, md)
+			}
 		case "soun":
-			if !found {
+			if !s.pictures && !found {
 				found = s.soundTrack(tk, md)
 			}
 		}
@@ -176,6 +201,7 @@ func (s *mp4Stream) moov(m box) {
 			switch {
 			case b.typ == "trex" && len(p) >= 24 && binary.BigEndian.Uint32(p[4:]) == s.track:
 				s.trexDur, s.trexSize = binary.BigEndian.Uint32(p[12:]), binary.BigEndian.Uint32(p[16:])
+				s.trexFlags = binary.BigEndian.Uint32(p[20:])
 			case b.typ == "mehd" && s.duration == 0 && len(p) >= 8:
 				if p[0] == 1 && len(p) >= 12 {
 					s.duration = binary.BigEndian.Uint64(p[4:])
@@ -189,6 +215,56 @@ func (s *mp4Stream) moov(m box) {
 
 // soundTrack takes a sound track, if it's AAC-LC.
 func (s *mp4Stream) soundTrack(tk, md []box) bool {
+	st, ok := s.trackHead(tk, md)
+	if !ok {
+		return false
+	}
+	stsd, ok := find(st, "stsd")
+	if !ok || !s.sampleEntry(stsd) {
+		return false
+	}
+	s.sampleTable(st)
+	if edts, ok := find(tk, "edts"); ok {
+		if mt := editShift(edts.read(s.r), s.movieTS, s.timescale); mt > 0 {
+			s.skip = mt * int64(s.rate) / int64(s.timescale)
+		}
+	}
+	return true
+}
+
+// videoTrack takes a video track, if it's H.264.
+func (s *mp4Stream) videoTrack(tk, md []box) bool {
+	st, ok := s.trackHead(tk, md)
+	if !ok {
+		return false
+	}
+	stsd, ok := find(st, "stsd")
+	if !ok {
+		return false
+	}
+	p := stsd.read(s.r)
+	if len(p) < 8 {
+		return false
+	}
+	es := boxes(p[8:])
+	if len(es) == 0 || es[0].typ != "avc1" && es[0].typ != "avc3" || len(es[0].data) < 78 {
+		return false
+	}
+	e := es[0].data
+	s.vtrack = webmTrack{num: uint64(s.track), video: true, codec: "V_MPEG4/ISO/AVC",
+		w: int(binary.BigEndian.Uint16(e[24:])), h: int(binary.BigEndian.Uint16(e[26:])), priv: findBox(boxes(e[78:]), "avcC")}
+	if s.vtrack.priv == nil {
+		return false
+	}
+	s.sampleTable(st)
+	if edts, ok := find(tk, "edts"); ok {
+		s.shift = editShift(edts.read(s.r), s.movieTS, s.timescale)
+	}
+	return true
+}
+
+// trackHead reads a track's ID and timescale: its sample table's boxes.
+func (s *mp4Stream) trackHead(tk, md []box) ([]box, bool) {
 	if h, ok := find(tk, "tkhd"); ok {
 		p := h.read(s.r)
 		if len(p) >= 24 {
@@ -209,34 +285,13 @@ func (s *mp4Stream) soundTrack(tk, md []box) bool {
 	}
 	minf, ok := find(md, "minf")
 	if !ok || s.timescale == 0 {
-		return false
+		return nil, false
 	}
 	stbl, ok := find(children(s.r, minf.start, minf.end), "stbl")
 	if !ok {
-		return false
+		return nil, false
 	}
-	st := children(s.r, stbl.start, stbl.end)
-	stsd, ok := find(st, "stsd")
-	if !ok || !s.sampleEntry(stsd) {
-		return false
-	}
-	s.sampleTable(st)
-	if edts, ok := find(tk, "edts"); ok {
-		if elst, ok := find(children(s.r, edts.start, edts.end), "elst"); ok {
-			p := elst.read(s.r)
-			var mt int64
-			switch {
-			case len(p) >= 8+20 && p[0] == 1:
-				mt = int64(binary.BigEndian.Uint64(p[8+8:]))
-			case len(p) >= 8+12:
-				mt = int64(int32(binary.BigEndian.Uint32(p[8+4:])))
-			}
-			if mt > 0 {
-				s.skip = mt * int64(s.rate) / int64(s.timescale)
-			}
-		}
-	}
-	return true
+	return children(s.r, stbl.start, stbl.end), true
 }
 
 // sampleEntry reads the first sample description: mp4a, with an esds
@@ -295,9 +350,26 @@ func descriptor(p []byte) (tag byte, body, rest []byte, ok bool) {
 }
 
 func (s *mp4Stream) esds(p []byte) bool {
+	rate, ch, ok := aacConfig(p)
+	if !ok {
+		return false
+	}
+	s.rate, s.ch = rate, ch
+	s.rateIndex = aacRateIndex(s.rate)
+	f, err := newAACFrames(s.rateIndex, s.ch)
+	if err != nil {
+		return false
+	}
+	s.frames = f
+	return true
+}
+
+// aacConfig reads an esds box's content (after its version and flags):
+// the sample rate and channels of its AAC-LC (ok false: it's not that).
+func aacConfig(p []byte) (rate, ch int, ok bool) {
 	tag, es, _, ok := descriptor(p)
 	if !ok || tag != 3 || len(es) < 3 {
-		return false
+		return 0, 0, false
 	}
 	flags := es[2]
 	es = es[3:]
@@ -312,11 +384,11 @@ func (s *mp4Stream) esds(p []byte) bool {
 	}
 	tag, dc, _, ok := descriptor(es)
 	if !ok || tag != 4 || len(dc) < 13 || dc[0] != 0x40 && dc[0] != 0x67 {
-		return false
+		return 0, 0, false
 	}
 	tag, asc, _, ok := descriptor(dc[13:])
 	if !ok || tag != 5 || len(asc) < 2 {
-		return false
+		return 0, 0, false
 	}
 	aot := asc[0] >> 3
 	fi := (asc[0]&7)<<1 | asc[1]>>7
@@ -325,21 +397,17 @@ func (s *mp4Stream) esds(p []byte) bool {
 		aot = 2 // (MPEG-2 AAC LC)
 	}
 	if aot != 2 || cc < 1 || cc > 2 {
-		return false
+		return 0, 0, false
 	}
 	if int(fi) < len(aacRates) {
-		s.rate = aacRates[fi]
+		rate = aacRates[fi]
 	} else if fi == 15 && len(asc) >= 5 {
-		s.rate = int(uint32(asc[1]&0x7f)<<17 | uint32(asc[2])<<9 | uint32(asc[3])<<1 | uint32(asc[4]>>7))
+		rate = int(uint32(asc[1]&0x7f)<<17 | uint32(asc[2])<<9 | uint32(asc[3])<<1 | uint32(asc[4]>>7))
 	}
-	s.ch = int(cc)
-	s.rateIndex = aacRateIndex(s.rate)
-	f, err := newAACFrames(s.rateIndex, s.ch)
-	if err != nil {
-		return false
+	if rate <= 0 {
+		return 0, 0, false
 	}
-	s.frames = f
-	return true
+	return rate, int(cc), true
 }
 
 // sampleTable reads the samples of a non-fragmented track.
@@ -397,6 +465,29 @@ func (s *mp4Stream) sampleTable(st []box) {
 			}
 		}
 	}
+	var ctts []int32
+	if b, ok := find(st, "ctts"); ok {
+		p := b.read(s.r)
+		if len(p) >= 8 {
+			n := int(binary.BigEndian.Uint32(p[4:]))
+			for i := 0; i < n && 8+8*i+8 <= len(p); i++ {
+				c, o := binary.BigEndian.Uint32(p[8+8*i:]), int32(binary.BigEndian.Uint32(p[12+8*i:]))
+				for j := uint32(0); j < c && len(ctts) < len(sizes); j++ {
+					ctts = append(ctts, o)
+				}
+			}
+		}
+	}
+	var sync map[int]bool // (none: every sample's a key)
+	if b, ok := find(st, "stss"); ok {
+		p := b.read(s.r)
+		sync = map[int]bool{}
+		if len(p) >= 8 {
+			for i := 0; i < int(binary.BigEndian.Uint32(p[4:])) && 8+4*i+4 <= len(p); i++ {
+				sync[int(binary.BigEndian.Uint32(p[8+4*i:]))-1] = true
+			}
+		}
+	}
 	k, t := 0, uint64(0)
 	for c := range chunks {
 		per := uint32(0)
@@ -411,7 +502,11 @@ func (s *mp4Stream) sampleTable(st []box) {
 			if k < len(durs) {
 				d = durs[k]
 			}
-			s.samples = append(s.samples, mp4Sample{off: off, size: sizes[k], t: t, dur: d})
+			sm := mp4Sample{off: off, size: sizes[k], t: t, dur: d, key: sync == nil || sync[k]}
+			if k < len(ctts) {
+				sm.cts = ctts[k]
+			}
+			s.samples = append(s.samples, sm)
 			off += int64(sizes[k])
 			t += uint64(d)
 			k++
@@ -439,7 +534,7 @@ func (s *mp4Stream) moof(m box) {
 			continue
 		}
 		flags := uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3])
-		base, dur, size := m.off, s.trexDur, s.trexSize
+		base, dur, size, sflags := m.off, s.trexDur, s.trexSize, s.trexFlags
 		q := p[8:]
 		if flags&1 != 0 && len(q) >= 8 {
 			base = int64(binary.BigEndian.Uint64(q))
@@ -454,6 +549,10 @@ func (s *mp4Stream) moof(m box) {
 		}
 		if flags&0x10 != 0 && len(q) >= 4 {
 			size = binary.BigEndian.Uint32(q)
+			q = q[4:]
+		}
+		if flags&0x20 != 0 && len(q) >= 4 {
+			sflags = binary.BigEndian.Uint32(q)
 		}
 		if dt, ok := find(kids, "tfdt"); ok {
 			p := dt.read(s.r)
@@ -479,11 +578,12 @@ func (s *mp4Stream) moof(m box) {
 				off = base + int64(int32(binary.BigEndian.Uint32(q)))
 				q = q[4:]
 			}
+			first, haveFirst := uint32(0), false
 			if fl&4 != 0 && len(q) >= 4 {
-				q = q[4:]
+				first, haveFirst, q = binary.BigEndian.Uint32(q), true, q[4:]
 			}
-			for i := 0; i < n; i++ {
-				d, sz := dur, size
+			for i := 0; i < n && i < 1<<20; i++ {
+				d, sz, f, cts := dur, size, sflags, int32(0)
 				if fl&0x100 != 0 && len(q) >= 4 {
 					d, q = binary.BigEndian.Uint32(q), q[4:]
 				}
@@ -491,12 +591,14 @@ func (s *mp4Stream) moof(m box) {
 					sz, q = binary.BigEndian.Uint32(q), q[4:]
 				}
 				if fl&0x400 != 0 && len(q) >= 4 {
-					q = q[4:]
+					f, q = binary.BigEndian.Uint32(q), q[4:]
+				} else if i == 0 && haveFirst {
+					f = first
 				}
 				if fl&0x800 != 0 && len(q) >= 4 {
-					q = q[4:]
+					cts, q = int32(binary.BigEndian.Uint32(q)), q[4:]
 				}
-				s.samples = append(s.samples, mp4Sample{off: off, size: sz, t: t, dur: d})
+				s.samples = append(s.samples, mp4Sample{off: off, size: sz, t: t, dur: d, cts: cts, key: !s.pictures || f&0x10000 == 0})
 				off += int64(sz)
 				t += uint64(d)
 			}

@@ -13,11 +13,12 @@ import (
 	"github.com/gtsteffaniak/go-vpx/pkg/govpx"
 )
 
-// A WebM's pictures (VP8, VP9): ten frames, half a second of red then
+// A WebM's pictures (VP8, VP9), or an MP4's (H.264, with B frames; a
+// file, or fragments): ten frames, half a second of red then
 // half of blue, at their times; a seek lands on a key frame at or before
 // the time; its sound (Opus), or for one without, silence as long.
 func TestVideo(t *testing.T) {
-	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm"} {
+	for _, file := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-h264.mp4", "clip-h264-frag.mp4"} {
 		t.Run(file, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/" + file)
 			if err != nil {

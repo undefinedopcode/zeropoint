@@ -388,7 +388,8 @@ func (f *webmFile) clusterFor(t float64) int64 {
 // it's a key frame, and its data.
 type webmPacket struct {
 	track uint64
-	t     float64
+	t     float64 // its presentation time
+	cts   float64 // how far that's after its decode time (MP4's B frames)
 	key   bool
 	data  []byte
 }
@@ -630,6 +631,10 @@ func newWebMAudio(tr *webmTrack, src packetSource, dur func() float64) (*webmAud
 		if err := s.vorbis(); err != nil {
 			return nil, err
 		}
+	case "A_AAC":
+		if err := s.aac(); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, ErrUnsupported
 	}
@@ -696,6 +701,27 @@ func (s *webmAudio) Seek(t float64) error {
 	s.blocks.reset(0)
 	s.want = t
 	s.pos = t
+	return nil
+}
+
+// aac decodes AAC-LC (MP4's, in MSE: the track says its rate and
+// channels).
+func (s *webmAudio) aac() error {
+	if s.ch < 1 || s.ch > 2 || s.rate <= 0 {
+		return ErrUnsupported
+	}
+	idx := aacRateIndex(s.rate)
+	f, err := newAACFrames(idx, s.ch)
+	if err != nil {
+		return ErrUnsupported
+	}
+	s.decode = f.raw
+	s.reset = func() {
+		if g, err := newAACFrames(idx, s.ch); err == nil {
+			f = g
+			s.decode = f.raw
+		}
+	}
 	return nil
 }
 

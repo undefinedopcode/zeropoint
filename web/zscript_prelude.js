@@ -1582,7 +1582,7 @@
         if (b.updating) throw invalid("changeType", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
         if (!host.msSupports(type)) throw new DOMException("Failed to execute 'changeType' on 'SourceBuffer': The type provided ('" + type + "') is not supported.", "NotSupportedError");
         reopen(b.ms);
-        host.sbAbort(b.id);
+        host.sbChangeType(b.id, type);
       }
     }
     handlers(SourceBuffer.prototype, ["updatestart", "update", "updateend", "error", "abort"]);

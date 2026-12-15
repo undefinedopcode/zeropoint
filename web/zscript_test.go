@@ -1006,7 +1006,7 @@ v.muted = false; log.push(v.muted, v.defaultMuted);
 	for i := 0; i < 5; i++ {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
 	}
-	want := "true,true,true,0,0,0,true,true,0,,true,true,0,0,IndexSizeError,false,true,loadstart,error:4:3,play:NotSupportedError,source-error"
+	want := "true,true,true,0,0,0,true,true,0,maybe,true,true,0,0,IndexSizeError,false,true,loadstart,error:4:3,play:NotSupportedError,source-error"
 	if got := eval(t, z, `log.join()`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

@@ -159,6 +159,13 @@ func (e *scriptEnv) mediaSourceOps(open func(src *media.Source, video bool) uint
 			}
 			return nil
 		},
+		// sbChangeType(sb, type): what's appended next is of that type.
+		"sbChangeType": func(a hostArgs) any {
+			if b := buf(a); b != nil {
+				b.ChangeType(a.str(1))
+			}
+			return nil
+		},
 		"sbRemove": func(a hostArgs) any {
 			if b := buf(a); b != nil {
 				b.Remove(a.num(1), a.num(2))

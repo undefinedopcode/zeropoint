@@ -116,6 +116,8 @@ func CanPlay(mime string) string {
 		ok, plain = isAACLC, "probably"
 	case "audio/mp4", "audio/x-m4a", "audio/m4a":
 		ok = func(c string) bool { return isAACLC(c) }
+	case "video/mp4", "video/x-m4v":
+		ok = func(c string) bool { return isAACLC(c) || isAVC(c) }
 	case "audio/ogg", "application/ogg":
 		ok = func(c string) bool { return c == "vorbis" || c == "opus" }
 	case "audio/opus":
@@ -152,6 +154,24 @@ func isVPX(c string) bool {
 	// vp09.PP.LL.DD...: profile 00, 8 bits.
 	f := strings.Split(c, ".")
 	return len(f) >= 4 && f[0] == "vp09" && f[1] == "00" && f[3] == "08"
+}
+
+// isAVC says whether a codecs string is H.264 in a profile the h264
+// package decodes: avc1.PPCCLL (or avc3), Constrained Baseline, Main or
+// High (8-bit 4:2:0).
+func isAVC(c string) bool {
+	if c == "avc1" || c == "avc3" {
+		return true
+	}
+	f := strings.Split(c, ".")
+	if len(f) != 2 || f[0] != "avc1" && f[0] != "avc3" || len(f[1]) != 6 {
+		return false
+	}
+	switch f[1][:2] {
+	case "42", "4d", "64":
+		return true
+	}
+	return false
 }
 
 // isAACLC says whether a codecs string is AAC-LC (what this package

@@ -100,7 +100,8 @@ func (s *Source) AddBuffer(mime string) (*SourceBuffer, error) {
 	if !SourceSupports(mime) {
 		return nil, ErrUnsupported
 	}
-	b := &SourceBuffer{src: s, scale: 1e6, WinEnd: math.Inf(1), groupStart: math.NaN(), infoDur: math.NaN()}
+	b := &SourceBuffer{src: s, scale: 1e6, WinEnd: math.Inf(1), groupStart: math.NaN(), infoDur: math.NaN(), mp4: isMP4Type(mime)}
+	b.mp4s.moofAt = -1
 	s.mu.Lock()
 	s.bufs = append(s.bufs, b)
 	s.changed()
@@ -121,15 +122,28 @@ func (s *Source) RemoveBuffer(b *SourceBuffer) {
 	s.mu.Unlock()
 }
 
-// SourceSupports is MediaSource.isTypeSupported: WebM, of what this
-// decodes.
+// SourceSupports is MediaSource.isTypeSupported: WebM or MP4, of what
+// this decodes.
 func SourceSupports(mime string) bool {
 	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(mime)), ";")
 	base = strings.TrimSpace(base)
-	if base != "audio/webm" && base != "video/webm" {
-		return false
+	switch base {
+	case "audio/webm", "video/webm", "audio/mp4", "video/mp4":
+		// (an AAC without its object type isn't a codec MSE takes)
+		return CanPlay(mime) != "" && !strings.Contains(strings.ToLower(mime), `"mp4a.40"`)
 	}
-	return CanPlay(mime) != ""
+	return false
+}
+
+// ChangeType changes the byte stream's type (changeType()): what's
+// appended next is parsed as that, from an initialization segment.
+func (b *SourceBuffer) ChangeType(mime string) {
+	b.src.mu.Lock()
+	b.reset()
+	if m := isMP4Type(mime); m != b.mp4 {
+		b.mp4, b.gotHeader = m, false
+	}
+	b.src.mu.Unlock()
 }
 
 // Buffered is the ranges buffered in every SourceBuffer (each [start,
@@ -171,8 +185,8 @@ func (s *Source) HighestEnd() float64 {
 	high := 0.0
 	for _, b := range s.bufs {
 		for _, t := range b.tracks {
-			if n := len(t.frames); n > 0 {
-				high = max(high, us(t.frames[n-1].end()))
+			for i := max(0, len(t.frames)-32); i < len(t.frames); i++ { // (the last few in decode order)
+				high = max(high, us(t.frames[i].end()))
 			}
 		}
 	}
@@ -202,8 +216,8 @@ func (s *Source) HighestStart() float64 {
 	high := 0.0
 	for _, b := range s.bufs {
 		for _, t := range b.tracks {
-			if n := len(t.frames); n > 0 {
-				high = max(high, us(t.frames[n-1].t))
+			for i := max(0, len(t.frames)-32); i < len(t.frames); i++ {
+				high = max(high, us(t.frames[i].t))
 			}
 		}
 	}
@@ -254,6 +268,9 @@ type SourceBuffer struct {
 	WinStart, WinEnd float64
 	Sequence         bool
 
+	mp4  bool  // the byte stream's MP4's (else WebM's)
+	mp4s mp4SB // (its parse)
+
 	groupStart float64 // (sequence mode: where the next coded frame group goes; NaN: unset)
 	groupEnd   float64
 	seq        uint64
@@ -275,12 +292,14 @@ type sbTrack struct {
 
 type sbFrame struct {
 	t, dur float64
+	cts    float64 // (its decode time is t - cts)
 	key    bool
 	data   []byte
 	seq    uint64
 }
 
 func (f *sbFrame) end() float64 { return f.t + f.dur }
+func (f *sbFrame) dts() float64 { return f.t - f.cts }
 
 // InitResult is what an append's initialization segment said.
 type InitResult struct {
@@ -328,6 +347,7 @@ func (b *SourceBuffer) Abort() {
 func (b *SourceBuffer) reset() {
 	b.flush()
 	b.in, b.skip, b.inCluster = nil, 0, false
+	b.mp4s.moofAt, b.mp4s.samples = -1, nil
 	for _, t := range b.tracks {
 		t.lastDTS, t.lastDur, t.highest, t.needKey = math.NaN(), math.NaN(), math.NaN(), true
 	}
@@ -410,13 +430,21 @@ func us(t float64) float64 { return math.Round(t*1e6) / 1e6 }
 func (t *sbTrack) ranges() [][2]float64 {
 	var out [][2]float64
 	fudge := 2 * t.maxDur
+	fs := make([][2]float64, len(t.frames))
+	sorted := true
 	for i := range t.frames {
-		f := &t.frames[i]
-		if n := len(out); n > 0 && f.t <= out[n-1][1]+fudge {
-			out[n-1][1] = max(out[n-1][1], f.end())
+		fs[i] = [2]float64{t.frames[i].t, t.frames[i].end()}
+		sorted = sorted && (i == 0 || fs[i][0] >= fs[i-1][0])
+	}
+	if !sorted { // (B frames: decode order isn't presentation order)
+		sort.Slice(fs, func(i, j int) bool { return fs[i][0] < fs[j][0] })
+	}
+	for _, f := range fs {
+		if n := len(out); n > 0 && f[0] <= out[n-1][1]+fudge {
+			out[n-1][1] = max(out[n-1][1], f[1])
 			continue
 		}
-		out = append(out, [2]float64{f.t, f.end()})
+		out = append(out, f)
 	}
 	for i := range out {
 		out[i] = [2]float64{us(out[i][0]), us(out[i][1])}
@@ -431,19 +459,39 @@ func (b *SourceBuffer) Remove(start, end float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range b.tracks {
-		to := end
-		for _, f := range t.frames {
-			if f.t >= end && f.key {
-				to = f.t
+		// In decode order: from the first frame shown at or after start,
+		// to the first key frame shown at or after end (what's between
+		// goes, frames shown before start that depend on what goes too).
+		from := -1
+		for i := range t.frames {
+			if t.frames[i].t >= start {
+				from = i
 				break
 			}
-			to = math.Inf(1)
 		}
-		t.frames = removeFrames(t.frames, func(f *sbFrame) bool { return f.t >= start && f.t < to })
+		if from < 0 {
+			continue
+		}
+		upTo := len(t.frames)
+		for i := from; i < len(t.frames); i++ {
+			if f := &t.frames[i]; f.key && f.t >= end {
+				upTo = i
+				break
+			}
+		}
+		to := math.Inf(1)
+		if upTo < len(t.frames) {
+			to = t.frames[upTo].t
+		}
+		kept := append(t.frames[:from], t.frames[upTo:]...)
+		clear(t.frames[len(kept):])
+		t.frames = kept
 		if len(t.frames) == 0 || t.highest > start && t.highest <= to {
 			t.highest = math.NaN()
-			if n := len(t.frames); n > 0 {
-				t.highest = t.frames[n-1].end()
+			for i := range t.frames {
+				if e := t.frames[i].end(); math.IsNaN(t.highest) || e > t.highest {
+					t.highest = e
+				}
 			}
 		}
 	}
@@ -482,6 +530,9 @@ const (
 // segment and a cluster are entered: what's in them is parsed as it
 // comes).
 func (b *SourceBuffer) parse() (InitResult, error) {
+	if b.mp4 {
+		return b.parseMP4()
+	}
 	res := InitResult{Duration: math.NaN()}
 	for {
 		if b.skip > 0 {
@@ -713,36 +764,46 @@ func (b *SourceBuffer) initSegment(d []byte, res *InitResult) error {
 		return errWebM
 	}
 	for _, t := range f.tracks {
+		if t.video && t.codec != "V_VP8" && t.codec != "V_VP9" || !t.video && t.codec != "A_OPUS" && t.codec != "A_VORBIS" {
+			return ErrUnsupported
+		}
+	}
+	return b.takeTracks(f.tracks, res)
+}
+
+// takeTracks takes an initialization segment's tracks: the buffer's
+// tracks the first time; after, they must be the same tracks.
+func (b *SourceBuffer) takeTracks(tracks []webmTrack, res *InitResult) error {
+	for _, t := range tracks {
 		if t.video {
 			res.Video++
 		} else {
 			res.Audio++
 		}
-		if t.video && t.codec != "V_VP8" && t.codec != "V_VP9" || !t.video && t.codec != "A_OPUS" && t.codec != "A_VORBIS" {
-			return ErrUnsupported
-		}
 	}
 	res.Got = true
-	res.Duration = b.infoDur
+	if !b.mp4 {
+		res.Duration = b.infoDur
+	}
 	if !b.inited {
 		res.First = true
 		b.inited = true
-		for i := range f.tracks {
-			b.tracks = append(b.tracks, &sbTrack{tr: &f.tracks[i], lastDTS: math.NaN(), lastDur: math.NaN(), highest: math.NaN(), needKey: true})
+		for i := range tracks {
+			b.tracks = append(b.tracks, &sbTrack{tr: &tracks[i], lastDTS: math.NaN(), lastDur: math.NaN(), highest: math.NaN(), needKey: true})
 		}
 		return nil
 	}
-	if len(f.tracks) != len(b.tracks) {
+	if len(tracks) != len(b.tracks) {
 		return errWebM
 	}
-	for i := range f.tracks {
+	for i := range tracks {
 		old := b.tracks[i]
-		if old.tr.video != f.tracks[i].video {
+		if old.tr.video != tracks[i].video {
 			return errWebM
 		}
-		// (the same track, maybe at another size or rate: the frames
-		// after are decoded by what it says now)
-		old.tr = &f.tracks[i]
+		// (the same track, maybe at another size or rate, or in another
+		// codec: the frames after are decoded by what it says now)
+		old.tr = &tracks[i]
 	}
 	for _, t := range b.tracks {
 		t.needKey = true
@@ -841,7 +902,9 @@ type readyFrame struct {
 // drain processes the frames ready, in time order across the tracks (as
 // a coded frame group starts at the earliest of any).
 func (b *SourceBuffer) drain() {
-	sort.SliceStable(b.ready, func(i, j int) bool { return b.ready[i].pkt.t < b.ready[j].pkt.t })
+	sort.SliceStable(b.ready, func(i, j int) bool {
+		return b.ready[i].pkt.t-b.ready[i].pkt.cts < b.ready[j].pkt.t-b.ready[j].pkt.cts
+	})
 	for _, f := range b.ready {
 		b.process(f.t, f.pkt, f.dur)
 	}
@@ -866,9 +929,10 @@ func (b *SourceBuffer) process(t *sbTrack, pkt webmPacket, dur float64) {
 			b.groupStart = math.NaN()
 		}
 		pts := pkt.t + b.Offset
+		dts := pts - pkt.cts
 		// A discontinuity (back in time, or a jump forward of more than two
 		// frames) starts a new coded frame group.
-		if !math.IsNaN(t.lastDTS) && (pts < t.lastDTS || pts-t.lastDTS > 2*t.lastDur) {
+		if !math.IsNaN(t.lastDTS) && (dts < t.lastDTS || dts-t.lastDTS > 2*t.lastDur) {
 			if b.Sequence {
 				b.groupStart = b.groupEnd
 			} else {
@@ -923,16 +987,17 @@ func (b *SourceBuffer) process(t *sbTrack, pkt webmPacket, dur float64) {
 			return false
 		})
 		b.seq++
-		fr := sbFrame{t: pts, dur: dur, key: pkt.key, data: pkt.data, seq: b.seq}
-		i := sort.Search(len(t.frames), func(i int) bool { return t.frames[i].t > pts })
+		fr := sbFrame{t: pts, dur: dur, cts: pkt.cts, key: pkt.key, data: pkt.data, seq: b.seq}
+		// (in decode order)
+		i := sort.Search(len(t.frames), func(i int) bool { return t.frames[i].dts() > dts })
 		t.frames = append(t.frames, sbFrame{})
 		copy(t.frames[i+1:], t.frames[i:])
 		t.frames[i] = fr
 		if !math.IsNaN(t.lastDTS) {
-			t.maxDur = max(t.maxDur, pts-t.lastDTS)
+			t.maxDur = max(t.maxDur, dts-t.lastDTS)
 		}
 		t.maxDur = max(t.maxDur, dur)
-		t.lastDTS, t.lastDur = pts, dur
+		t.lastDTS, t.lastDur = dts, dur
 		if math.IsNaN(t.highest) || end > t.highest {
 			t.highest = end
 		}
@@ -971,20 +1036,20 @@ func (r *trackReader) next() (webmPacket, error) {
 		// without a gap (or one just after the time).
 		fudge := max(0.1, 2*t.maxDur)
 		at := -1
-		last := sort.Search(len(t.frames), func(i int) bool { return t.frames[i].t > r.seekTo }) - 1
-		if last >= 0 && t.frames[last].end()+fudge >= r.seekTo {
+		last := sort.Search(len(t.frames), func(i int) bool { return t.frames[i].dts() > r.seekTo }) - 1
+		if last >= 0 && t.frames[last].dts()+t.frames[last].dur+fudge >= r.seekTo {
 			for i := last; i >= 0; i-- {
 				if t.frames[i].key {
 					at = i
 					break
 				}
-				if i > 0 && t.frames[i].t-t.frames[i-1].end() > fudge {
+				if i > 0 && t.frames[i].dts()-(t.frames[i-1].dts()+t.frames[i-1].dur) > fudge {
 					break
 				}
 			}
 		}
 		if at < 0 {
-			for i := last + 1; i < len(t.frames) && t.frames[i].t <= r.seekTo+max(startGap, fudge); i++ {
+			for i := last + 1; i < len(t.frames) && t.frames[i].dts() <= r.seekTo+max(startGap, fudge); i++ {
 				if t.frames[i].key {
 					at = i
 					break
@@ -1007,12 +1072,12 @@ func (r *trackReader) next() (webmPacket, error) {
 			i++
 		}
 	} else {
-		i = sort.Search(len(t.frames), func(i int) bool { return t.frames[i].t >= r.last.t })
-		for i < len(t.frames) && (t.frames[i].t == r.last.t && t.frames[i].seq <= r.last.seq) {
+		i = sort.Search(len(t.frames), func(i int) bool { return t.frames[i].dts() >= r.last.dts() })
+		for i < len(t.frames) && (t.frames[i].dts() == r.last.dts() && t.frames[i].seq <= r.last.seq) {
 			i++
 		}
 	}
-	if i >= len(t.frames) || r.started && t.frames[i].t > r.last.end()+max(0.1, 2*t.maxDur) {
+	if i >= len(t.frames) || r.started && t.frames[i].dts() > r.last.dts()+r.last.dur+max(0.1, 2*t.maxDur) {
 		if (s.ended || r.b.removed) && i >= len(t.frames) {
 			return webmPacket{}, io.EOF
 		}
@@ -1028,7 +1093,7 @@ func (r *trackReader) give(f *sbFrame) {
 }
 
 func (r *trackReader) packet() webmPacket {
-	return webmPacket{track: r.tr.tr.num, t: r.last.t, key: r.last.key, data: r.last.data}
+	return webmPacket{track: r.tr.tr.num, t: r.last.t, cts: r.last.cts, key: r.last.key, data: r.last.data}
 }
 
 func (r *trackReader) seekTime(t float64) {
@@ -1075,7 +1140,7 @@ func OpenSource(s *Source, video bool) (Stream, Video, error) {
 	if !video || vt == nil {
 		return st, nil, nil
 	}
-	v, err := newWebMVideo(vt.tr, reader(vb, vt))
+	v, err := newTrackVideo(vt.tr, reader(vb, vt))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -55,7 +55,7 @@ var out = [log.a.join(","), a.duration.toFixed(1), a.networkState, a.paused, b.c
   a.canPlayType("audio/mpeg"), a.canPlayType("audio/ogg; codecs=opus"), a.canPlayType("video/mp4"), a.seekable.length, a.seekable.end(0).toFixed(1)];
 JSON.stringify(out)`)
 	want := `["loadstart,durationchange,loadedmetadata,loadeddata,canplay,canplaythrough","0.5",1,true,"tone.opus",2,"0.50",` +
-		`"loadstart,error",4,3,"probably","probably","",1,"0.5"]`
+		`"loadstart,error",4,3,"probably","probably","maybe",1,"0.5"]`
 	if got != want {
 		t.Errorf("loaded:\n got %s\nwant %s", got, want)
 	}
@@ -244,7 +244,7 @@ ms.addEventListener("sourceopen", function () {
 	}}
 	z := scripted(t, s, "https://m.test/")
 	waitJS(t, z, `done && v.readyState === 4`)
-	if got := eval(t, z, `log.join(" ")`); !strings.HasPrefix(got, "true false closed ms:sourceopen list:addsourcebuffer updating:true sb:updatestart sb:update sb:updateend sb:updatestart") ||
+	if got := eval(t, z, `log.join(" ")`); !strings.HasPrefix(got, "true true closed ms:sourceopen list:addsourcebuffer updating:true sb:updatestart sb:update sb:updateend sb:updatestart") ||
 		!strings.Contains(got, "buffered:1:0-1.0 ended 1.0") || !strings.Contains(got, "v:loadedmetadata") {
 		t.Errorf("log: %s", got)
 	}
