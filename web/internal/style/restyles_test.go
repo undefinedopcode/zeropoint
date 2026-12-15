@@ -123,3 +123,34 @@ func TestRestylesFallsBack(t *testing.T) {
 		t.Error("another viewport")
 	}
 }
+
+// A new root font size restyles what's in rem anywhere below, past
+// elements whose own font size keeps inherited values from changing
+// (YouTube sets html's to 10px once its scripts run).
+func TestRootFontSizeRestylesRem(t *testing.T) {
+	doc, st := styled(t, `<!doctype html><html><head><style>
+html[small] { font-size: 10px } .item { font-size: 16px } .title { font-size: 1.4rem; margin-left: 2rem }
+</style></head><body><div class=item><span class=title>t</span></div></body></html>`, testEnv)
+	doc.Styles = st
+	if v := value(t, doc, ".title", "font-size"); v != "22.4px" {
+		t.Fatalf("before: font-size %s, want 22.4px", v)
+	}
+	doc.DocumentElement().SetAttr("small", "")
+	st.Compute(doc)
+	if fs, ml := value(t, doc, ".title", "font-size"), value(t, doc, ".title", "margin-left"); fs != "14px" || ml != "20px" {
+		t.Errorf("after: font-size %s margin-left %s, want 14px 20px", fs, ml)
+	}
+}
+
+// A sheet added (a new Styler, the root not restyled) styles what it
+// reaches in rem of the root's font size, not the initial 16px.
+func TestSheetAddedKeepsRootFontSize(t *testing.T) {
+	doc, old := styled(t, `<!doctype html><html style="font-size:10px"><head></head><body><p>x</p></body></html>`, testEnv)
+	doc.Styles = old
+	addStyle(doc, `p { font-size: 1.4rem }`)
+	st, _ := restyled(t, doc, old)
+	st.Compute(doc)
+	if v := value(t, doc, "p", "font-size"); v != "14px" {
+		t.Errorf("font-size %s, want 14px", v)
+	}
+}

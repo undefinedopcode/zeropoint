@@ -814,6 +814,11 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited, st.customDiff) || old.Display != c.Display {
 			changed = true
 		}
+		// The root's font size is what rem is of, anywhere below: a new one
+		// restyles them all, not only where inherited values change.
+		if old != nil && n.Parent != nil && n.Parent.Type == dom.DocumentNode && old.Font.Size != c.Font.Size {
+			force = true
+		}
 		if st.Track && old != nil {
 			st.Changes = append(st.Changes, Change{Node: n, Old: old, New: c})
 		}
@@ -824,6 +829,11 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty
+	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
+		// What rem is of below, restyled now or not (a Styler made anew
+		// for a sheet added hasn't styled the root itself).
+		st.rootFS = old.Font.Size
+	}
 	if st.depth >= dom.MaxDepth {
 		// Deeper than any page goes (a script's doing): what's in it
 		// isn't styled, so isn't shown (nor laid out, recursing).
