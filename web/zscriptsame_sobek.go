@@ -42,6 +42,36 @@ func (e *scriptEnv) docOwner(d *dom.Document) *scriptEnv {
 	return find(e.z.topEngine())
 }
 
+// historyOwner is the window whose History h is, among the windows of
+// e's page (nil: h isn't one).
+func (e *scriptEnv) historyOwner(h sobek.Value) *scriptEnv {
+	// (another runtime's History comes as a proxy of it)
+	if o, ok := h.(*sobek.Object); ok {
+		if r, ok := e.links.remotes[o]; ok {
+			if r.env.history != nil && r.obj.SameAs(r.env.history) {
+				return r.env
+			}
+			return nil
+		}
+	}
+	var find func(z *Zero) *scriptEnv
+	find = func(z *Zero) *scriptEnv {
+		if e2 := z.js; e2 != nil && !e2.closed && e2.history != nil && h.SameAs(e2.history) {
+			return e2
+		}
+		for _, f := range z.frames {
+			if x := find(f.child); x != nil {
+				return x
+			}
+		}
+		return nil
+	}
+	if e2 := e; e2.history != nil && h.SameAs(e2.history) {
+		return e
+	}
+	return find(e.z.topEngine())
+}
+
 // envOf is the runtime n's document is the owner's of: e, unless n is in
 // another window's document.
 func (e *scriptEnv) envOf(n *dom.Node) *scriptEnv {

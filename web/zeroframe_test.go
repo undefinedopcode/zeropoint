@@ -714,3 +714,29 @@ func TestFrameBlankLoadsAsParsed(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// History's pushState and replaceState act on the History they're called
+// on, not the one of the window they came from: a page that takes them
+// from a frame's history (pristine copies) and binds them to its own
+// changes its own URL. Called on what isn't a History, they throw.
+func TestHistoryMethodsFromAnotherWindow(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><script>
+var out = [];
+var f = document.createElement("iframe");
+f.src = "about:blank"; f.sandbox = "allow-same-origin"; f.style.display = "none";
+document.body.appendChild(f);
+var h = f.contentWindow.history;
+try {
+  h.replaceState.bind(window.history)({a: 1}, "", "/watch?v=1");
+  h.pushState.call(window.history, {b: 2}, "", "/next");
+  out.push(location.pathname + location.search, history.state && history.state.b, f.contentWindow.location.href);
+} catch (e) { out.push("threw " + e.name + ": " + e.message); }
+try { h.pushState.call({}, null, "", "/x"); out.push("no throw"); } catch (e) { out.push(e.name); }
+</script>`,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	if got := eval(t, z, `out.join(" ")`); got != "/next 2 about:blank TypeError" {
+		t.Errorf("got %s", got)
+	}
+}

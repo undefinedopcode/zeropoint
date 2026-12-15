@@ -1609,18 +1609,27 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 	})
 	push := func(replace bool) func(c js.Call) js.Value {
 		return func(c js.Call) js.Value {
-			active("execute 'pushState' on")
-			state := e.clone(c.Arg(0))
+			// (the window whose History it's called on: a page may take
+			// these from a frame's history and bind them to its own)
+			o := e.historyOwner(c.This)
+			if o == nil {
+				panic(e.vm.TypeError("Illegal invocation"))
+			}
+			if o.gone() {
+				panic(o.domErr("SecurityError", "Failed to execute 'pushState' on 'History': May not use a History object associated with a Document that is not fully active"))
+			}
+			state := o.clone(c.Arg(0))
 			link := ""
 			if u := c.Arg(2); !u.IsUndefined() && !u.IsNull() && u.String() != "" {
-				link = e.historyURL(u.String(), replace)
+				link = o.historyURL(u.String(), replace)
 			}
-			z.scriptPushURL(link, replace, state, e.d)
+			o.z.scriptPushURL(link, replace, state, o.d)
 			return js.Undefined
 		}
 	}
 	hist.SetOperation("pushState", 2, push(false))
 	hist.SetOperation("replaceState", 2, push(true))
+	e.history = hist.Value()
 	g.Set("history", hist.Value())
 }
 

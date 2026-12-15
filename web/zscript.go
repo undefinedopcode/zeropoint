@@ -56,6 +56,9 @@ type scriptEnv struct {
 	// toggles are the <details> with a toggle event to come, and
 	// whether each was open.
 	toggles map[*dom.Node]bool
+	// history is the window's History (its pushState and replaceState
+	// act on the History they're called on: historyOwner).
+	history js.Value
 	// custom holds setCustomValidity's messages.
 	custom map[*dom.Node]string
 	// The window graph's callbacks into the prelude (zscriptframe.go):
