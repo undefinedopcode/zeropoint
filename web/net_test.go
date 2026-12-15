@@ -266,3 +266,28 @@ func TestBrowserFetcherPaths(t *testing.T) {
 		t.Errorf("cookies %s, cache %s", f.Cookies.path, f.Cache.dir)
 	}
 }
+
+// A compressed response that's small on the wire but bigger decoded than
+// the cache keeps comes whole, not cut off at the cache's limit.
+func TestCompressedBiggerThanCacheMax(t *testing.T) {
+	body := bytes.Repeat([]byte("0123456789abcdef"), (cacheMax+4096)/16)
+	var buf bytes.Buffer
+	z := brotli.NewWriter(&buf)
+	z.Write(body)
+	z.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "br")
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Cache-Control", "max-age=3600")
+		w.Header().Set("Content-Length", fmt.Sprint(buf.Len()))
+		w.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+	f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+	for i := range 2 {
+		_, got := get(t, f, srv.URL+"/big.js")
+		if got != string(body) {
+			t.Fatalf("fetch %d: got %d bytes, want %d", i, len(got), len(body))
+		}
+	}
+}
