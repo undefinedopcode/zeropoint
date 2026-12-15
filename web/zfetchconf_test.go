@@ -1,7 +1,9 @@
 package web
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +153,48 @@ func TestCORSChecks(t *testing.T) {
 	}
 	if badPort(mustURL("http://a.test:25/")) != true || badPort(mustURL("http://a.test:8080/")) || badPort(mustURL("ftp://a.test:25/")) {
 		t.Error("bad ports")
+	}
+}
+
+// fetch's redirect modes: "manual" stops at a redirect and gives an
+// opaque redirect (a page prefetching another origin's redirect, as
+// sites do, gets no error), "error" fails, "follow" goes on.
+func TestFetchRedirectModes(t *testing.T) {
+	var page string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", page)
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		http.Redirect(w, r, page+"/landed", http.StatusMovedPermanently)
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			io.WriteString(w, `<!doctype html><title>r</title>`)
+		case "/hop":
+			http.Redirect(w, r, "/landed", http.StatusFound)
+		case "/landed":
+			io.WriteString(w, "landed")
+		}
+	}))
+	defer srv.Close()
+	page = srv.URL
+	z := NewZero(ZeroOptions{Fetcher: &NetFetcher{}, Scripts: true})
+	z.Load(srv.URL + "/")
+	if !z.WaitLoaded(5e9) {
+		t.Fatal("not loaded")
+	}
+	z.Settle(testText, 800, 600, 1e9)
+	t.Cleanup(z.closeScripts)
+	eval(t, z, `var log = {};
+function got(k) { return function (r) { log[k] = r.type + " " + r.status + " " + r.redirected + " " + (r.url === "" ? "-" : new URL(r.url).pathname); }; }
+function failed(k) { return function (e) { log[k] = e.name; }; }
+fetch("`+other.URL+`/x", { redirect: "manual", cache: "reload" }).then(got("cross manual"), failed("cross manual"));
+fetch("/hop", { redirect: "manual" }).then(got("same manual"), failed("same manual"));
+fetch("/hop", { redirect: "error" }).then(got("same error"), failed("same error"));
+fetch("/hop").then(got("same follow"), failed("same follow"));`)
+	waitJS(t, z, `Object.keys(log).length >= 4`)
+	if v := eval(t, z, `Object.keys(log).sort().map(function (k) { return k + ": " + log[k]; }).join("; ")`); v != "cross manual: opaqueredirect 0 false /x; same error: TypeError; same follow: basic 200 true /landed; same manual: opaqueredirect 0 false /hop" {
+		t.Errorf("got %s", v)
 	}
 }

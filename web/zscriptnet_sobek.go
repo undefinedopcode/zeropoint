@@ -64,6 +64,8 @@ type hostRequest struct {
 	// Credentials is its credentials mode: "omit", "same-origin" ("": it)
 	// or "include".
 	Credentials string `json:"credentials"`
+	// Redirect is its redirect mode: "follow" (""), "manual" or "error".
+	Redirect string `json:"redirect"`
 }
 
 // hostReply is what the prelude gets back.
@@ -485,13 +487,24 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: req.ReferrerPolicy, Anonymous: !creds, Mode: "cors"})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: req.ReferrerPolicy, Anonymous: !creds, Mode: "cors", Redirect: req.Redirect})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
 	if cross && !corsAllowed(r.Header, page, creds) {
 		r.Body.Close()
 		return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
+	}
+	// Not followed (its redirect mode): an error, or an opaque redirect
+	// (no status, headers or body).
+	if req.Redirect == "manual" || req.Redirect == "error" {
+		if s := r.Status; (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && r.Header.Get("Location") != "" {
+			r.Body.Close()
+			if req.Redirect == "error" {
+				return nil, nil, errors.New("TypeError: Failed to fetch (a redirect, in error mode)")
+			}
+			return &hostReply{Status: 0, URL: u.String(), Type: "opaqueredirect"}, none, nil
+		}
 	}
 	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic",
 		Redirected: r.URL.String() != u.String()}

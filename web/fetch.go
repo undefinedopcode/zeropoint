@@ -77,6 +77,10 @@ type Request struct {
 	// the user's preferences, for the client hints a site asks for.
 	ColorScheme   string
 	ReducedMotion bool
+	// Redirect is its redirect mode: "manual" or "error" stop at the
+	// first redirect, whose own response is the answer; "" (or
+	// "follow") follows them.
+	Redirect string
 	// Upgrade asks for the connection itself (a WebSocket's handshake):
 	// over HTTP/1.1, not redirected, cached or decoded, outside the
 	// per-host limit, and with no time limit once it's open. A 101
@@ -378,6 +382,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			check = checkRedirect
 		}
 		cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if r.Redirect == "manual" || r.Redirect == "error" {
+				return http.ErrUseLastResponse
+			}
 			if err := check(req, via); err != nil {
 				return err
 			}

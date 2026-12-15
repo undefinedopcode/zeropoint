@@ -5475,7 +5475,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials }, body,
+      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect }, body,
         function (kind, a) {
           if (state === "done") return;
           switch (kind) {
@@ -5490,7 +5490,7 @@
             r[$$slot].url = a.url || "";
             r[$$slot].type = a.type;
             r[$$slot].redirected = a.redirected;
-            if (a.type === "opaque") r[$$none] = true;
+            if (a.type === "opaque" || a.type === "opaqueredirect") r[$$none] = true;
             state = "body";
             resolve(r);
             return;
