@@ -613,15 +613,20 @@ func (c *fc) arrayOf(list []ast.Expression, dst int32) {
 // sent; throw() throws it there, return() returns it (through finally
 // blocks).
 func (c *fc) resume(dst int32) {
+	// (into a temporary: dst may be a variable's, which a throw or a
+	// return resumed with mustn't touch: let x; try { x = await p }
+	// keeps x as it was when p rejects)
+	v := int32(c.temp())
 	mode := int32(c.temp())
-	c.emitOp(OpResume, dst, mode, c.genReg)
+	c.emitOp(OpResume, v, mode, c.genReg)
 	j := c.emitOp(OpJnseq, 0, mode, c.konst(value.Int(1)))
-	c.emitOp(OpThrow, dst)
+	c.emitOp(OpThrow, v)
 	c.patch(j)
 	j = c.emitOp(OpJnseq, 0, mode, c.konst(value.Int(2)))
-	c.jumpOut(nil, false, dst)
+	c.jumpOut(nil, false, v)
 	c.patch(j)
-	c.top--
+	c.emitOp(OpMov, dst, v)
+	c.top -= 2
 }
 
 // superRef evaluates a super.x or super[x] target's this and key (in

@@ -545,6 +545,9 @@ func TestPromisesAndAsync(t *testing.T) {
 		{`async function* g() {} var p = Object.getPrototypeOf(g); log.push(Object.prototype.toString.call(g()), typeof g()[Symbol.asyncIterator], Object.getPrototypeOf(g.prototype) === p.prototype)`, "[object AsyncGenerator],function,true"},
 		{`var o = { async *[Symbol.asyncIterator]() { yield "o" } }; (async () => { for await (const x of o) log.push(x) })()`, "o"},
 		{`(async () => { try { for await (const x of { [Symbol.asyncIterator]() { return { next() { return Promise.reject("bad") } } } }) ; } catch (e) { log.push(e) } })()`, "bad"},
+		// (what an await or a yield throws isn't assigned first)
+		{`(async () => { let s = "was"; try { s = await Promise.reject("r") } catch (e) {} finally { log.push(s) } })()`, "was"},
+		{`function* g() { let s = "was"; try { s = yield 1 } finally { log.push(s) } } var it = g(); it.next(); try { it.throw("t") } catch (e) {}; var it2 = g(); it2.next(); it2.return("r")`, "was,was"},
 	} {
 		got := evalLog(t, c.src)
 		if strings.HasPrefix(c.want, "throw:") {
