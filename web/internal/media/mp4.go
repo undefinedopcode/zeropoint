@@ -28,7 +28,8 @@ type mp4Stream struct {
 	samples   []mp4Sample
 	i         int   // the next sample
 	skip      int64 // samples to drop at the start (the edit list's)
-	frames    *aacFrames
+	frames    audioFrames
+	newFrames func() (audioFrames, error) // (a decoder afresh: after a seek)
 	haveMoov  bool
 	blocks
 }
@@ -299,7 +300,7 @@ func (s *mp4Stream) trackHead(tk, md []box) ([]box, bool) {
 }
 
 // sampleEntry reads the first sample description: mp4a, with an esds
-// whose AudioSpecificConfig is AAC-LC.
+// whose AudioSpecificConfig is AAC-LC; Opus (dOps); fLaC (dfLa).
 func (s *mp4Stream) sampleEntry(stsd box) bool {
 	p := stsd.read(s.r)
 	if len(p) < 8+36 {
@@ -307,7 +308,8 @@ func (s *mp4Stream) sampleEntry(stsd box) bool {
 	}
 	e := p[8:]
 	size := int(binary.BigEndian.Uint32(e))
-	if string(e[4:8]) != "mp4a" || size > len(e) || size < 36 {
+	kind := string(e[4:8])
+	if kind != "mp4a" && kind != "Opus" && kind != "fLaC" || size > len(e) || size < 36 {
 		return false
 	}
 	e = e[:size]
@@ -325,8 +327,24 @@ func (s *mp4Stream) sampleEntry(stsd box) bool {
 		if bs < 8 || bs > len(rest) {
 			break
 		}
-		if string(rest[4:8]) == "esds" {
+		switch {
+		case kind == "mp4a" && string(rest[4:8]) == "esds":
 			return s.esds(rest[12:bs])
+		case kind == "Opus" && string(rest[4:8]) == "dOps":
+			head, ch, pre, ok := opusHeadOf(rest[8:bs])
+			if !ok {
+				return false
+			}
+			s.rate, s.ch, s.skip = 48000, ch, int64(pre)
+			return s.chunked("opus", head)
+		case kind == "fLaC" && string(rest[4:8]) == "dfLa" && bs >= 12:
+			desc := flacDescOf(rest[12:bs])
+			rate, ch, ok := flacInfo(desc)
+			if !ok {
+				return false
+			}
+			s.rate, s.ch = rate, ch
+			return s.chunked("flac", desc)
 		}
 		rest = rest[bs:]
 	}
@@ -360,7 +378,25 @@ func (s *mp4Stream) esds(p []byte) bool {
 	}
 	s.rate, s.ch = rate, ch
 	s.rateIndex = aacRateIndex(s.rate)
-	f, err := newAACFrames(s.rateIndex, s.ch)
+	s.newFrames = func() (audioFrames, error) { return newAACFrames(s.rateIndex, s.ch) }
+	f, err := s.newFrames()
+	if err != nil {
+		return false
+	}
+	s.frames = f
+	return true
+}
+
+// chunked decodes the track with a chunk decoder (Opus, FLAC).
+func (s *mp4Stream) chunked(codec string, desc []byte) bool {
+	s.newFrames = func() (audioFrames, error) {
+		d, err := NewChunkAudioDecoder(codec, s.rate, s.ch, desc)
+		if err != nil {
+			return nil, err
+		}
+		return &chunkFrames{d}, nil
+	}
+	f, err := s.newFrames()
 	if err != nil {
 		return false
 	}
@@ -668,7 +704,7 @@ func (s *mp4Stream) Seek(t float64) error {
 		return nil
 	}
 	k := max(0, i-1) // (a frame before, for the overlap)
-	f, err := newAACFrames(s.rateIndex, s.ch)
+	f, err := s.newFrames()
 	if err != nil {
 		return err
 	}

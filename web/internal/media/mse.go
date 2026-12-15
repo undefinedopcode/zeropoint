@@ -764,7 +764,7 @@ func (b *SourceBuffer) initSegment(d []byte, res *InitResult) error {
 		return errWebM
 	}
 	for _, t := range f.tracks {
-		if t.video && t.codec != "V_VP8" && t.codec != "V_VP9" && t.codec != "V_AV1" || !t.video && t.codec != "A_OPUS" && t.codec != "A_VORBIS" {
+		if t.video && t.codec != "V_VP8" && t.codec != "V_VP9" && t.codec != "V_AV1" || !t.video && t.codec != "A_OPUS" && t.codec != "A_VORBIS" && t.codec != "A_FLAC" {
 			return ErrUnsupported
 		}
 	}

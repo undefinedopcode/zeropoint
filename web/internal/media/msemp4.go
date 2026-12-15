@@ -281,6 +281,23 @@ func (b *SourceBuffer) mp4Init(d []byte, res *InitResult) error {
 				return ErrUnsupported
 			}
 			tr.codec, tr.rate, tr.ch = "A_AAC", float64(rate), ch
+		case handler == "soun" && e.typ == "Opus" && len(e.data) >= 28:
+			head, ch, pre, ok := opusHeadOf(findBox(boxes(e.data[28:]), "dOps"))
+			if !ok {
+				return ErrUnsupported
+			}
+			tr.codec, tr.priv, tr.rate, tr.ch, tr.delay = "A_OPUS", head, 48000, ch, float64(pre)/48000
+		case handler == "soun" && e.typ == "fLaC" && len(e.data) >= 28:
+			dfla := findBox(boxes(e.data[28:]), "dfLa")
+			if len(dfla) < 4 {
+				return ErrUnsupported
+			}
+			desc := flacDescOf(dfla[4:])
+			rate, ch, ok := flacInfo(desc)
+			if !ok {
+				return ErrUnsupported
+			}
+			tr.codec, tr.priv, tr.rate, tr.ch = "A_FLAC", desc, float64(rate), ch
 		default:
 			return ErrUnsupported // (encrypted, or a codec not decoded here)
 		}

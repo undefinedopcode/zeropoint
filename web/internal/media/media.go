@@ -115,9 +115,9 @@ func CanPlay(mime string) string {
 	case "audio/aac", "audio/aacp", "audio/x-aac":
 		ok, plain = isAACLC, "probably"
 	case "audio/mp4", "audio/x-m4a", "audio/m4a":
-		ok = func(c string) bool { return isAACLC(c) }
+		ok = func(c string) bool { return isAACLC(c) || c == "opus" || c == "flac" }
 	case "video/mp4", "video/x-m4v":
-		ok = func(c string) bool { return isAACLC(c) || isAVC(c) || isAV1(c) }
+		ok = func(c string) bool { return isAACLC(c) || c == "opus" || c == "flac" || isAVC(c) || isAV1(c) }
 	case "audio/ogg", "application/ogg":
 		ok = func(c string) bool { return c == "vorbis" || c == "opus" }
 	case "audio/opus":
@@ -127,9 +127,9 @@ func CanPlay(mime string) string {
 	case "audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave":
 		ok = func(c string) bool { return c == "1" || c == "3" }
 	case "audio/webm":
-		ok = func(c string) bool { return c == "opus" || c == "vorbis" }
+		ok = func(c string) bool { return c == "opus" || c == "vorbis" || c == "flac" }
 	case "video/webm":
-		ok = func(c string) bool { return c == "opus" || c == "vorbis" || isVPX(c) || isAV1(c) }
+		ok = func(c string) bool { return c == "opus" || c == "vorbis" || c == "flac" || isVPX(c) || isAV1(c) }
 	default:
 		return ""
 	}

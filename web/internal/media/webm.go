@@ -635,6 +635,10 @@ func newWebMAudio(tr *webmTrack, src packetSource, dur func() float64) (*webmAud
 		if err := s.aac(); err != nil {
 			return nil, err
 		}
+	case "A_FLAC":
+		if err := s.flac(); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, ErrUnsupported
 	}
@@ -720,6 +724,32 @@ func (s *webmAudio) aac() error {
 		if g, err := newAACFrames(idx, s.ch); err == nil {
 			f = g
 			s.decode = f.raw
+		}
+	}
+	return nil
+}
+
+func (s *webmAudio) flac() error {
+	rate, ch, ok := flacInfo(s.tr.priv)
+	if !ok {
+		return ErrUnsupported
+	}
+	s.rate, s.ch = rate, ch
+	mk := func() (audioFrames, error) {
+		d, err := NewChunkAudioDecoder("flac", rate, ch, s.tr.priv)
+		if err != nil {
+			return nil, err
+		}
+		return &chunkFrames{d}, nil
+	}
+	f, err := mk()
+	if err != nil {
+		return ErrUnsupported
+	}
+	s.decode = f.raw
+	s.reset = func() {
+		if g, err := mk(); err == nil {
+			s.decode = g.raw
 		}
 	}
 	return nil
