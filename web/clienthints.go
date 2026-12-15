@@ -88,11 +88,17 @@ func hintFeature(h string) string { return "ch-" + strings.TrimPrefix(h, "sec-ch
 // parsePermissionsPolicy is a Permissions-Policy header's client hint
 // features' allowlists: ch-ua-arch=(self "https://cdn.example"), ch-dpr=*.
 func parsePermissionsPolicy(values []string) map[string][]string {
+	return parsePolicy(values, func(k string) bool { return strings.HasPrefix(k, "ch-") })
+}
+
+// parsePolicy is a Permissions-Policy header's allowlists, of the
+// features keep keeps: camera=(), microphone=(self), geolocation=*.
+func parsePolicy(values []string, keep func(string) bool) map[string][]string {
 	out := map[string][]string{}
 	for _, v := range values {
 		for _, item := range splitOutside(v, ',') {
 			k, list, ok := strings.Cut(strings.TrimSpace(item), "=")
-			if !ok || !strings.HasPrefix(k, "ch-") {
+			if !ok || !keep(k) {
 				continue
 			}
 			list = strings.TrimSpace(list)

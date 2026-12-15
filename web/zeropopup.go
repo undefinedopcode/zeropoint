@@ -61,7 +61,8 @@ func (z *Zero) setWinName(name string) { z.bcName = name }
 func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 	top := z.top()
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
-		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Console: z.consoleFn, Audio: z.audioOut, Autoplay: z.autoplay}
+		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Console: z.consoleFn, Audio: z.audioOut, Autoplay: z.autoplay,
+		Capture: z.capture, Permissions: z.perms}
 	p := NewZero(o)
 	p.opened = true
 	if name != "" && !strings.EqualFold(name, "_blank") {

@@ -296,6 +296,16 @@
     st(this);
     return new MediaElementAudioSourceNode(this, { mediaElement: el });
   });
+  if (g.MediaStream) {
+    def(AC, "createMediaStreamSource", function createMediaStreamSource(stream) {
+      st(this);
+      return new MediaStreamAudioSourceNode(this, { mediaStream: stream });
+    });
+    def(AC, "createMediaStreamDestination", function createMediaStreamDestination(options) {
+      st(this);
+      return new MediaStreamAudioDestinationNode(this, options);
+    });
+  }
 
   // OfflineAudioContext: one that renders, as fast as it can.
   function OfflineAudioContext(a, b, c3) {
@@ -1174,5 +1184,39 @@
   }
   iface("MediaElementAudioSourceNode", MediaElementAudioSourceNode, AudioNode);
   ro(MediaElementAudioSourceNode.prototype, "mediaElement", function () { return st(this, "ctx").el; });
+
+  // MediaStream's nodes (windows: where there are streams). A stream's
+  // tracks are zscript_capture.js's, which comes after: what's needed of
+  // them is reached when a node's made.
+  if (g.MediaStream) {
+    var capSlot = host.priv("capture");
+    var MediaStream = g.MediaStream;
+    var MediaStreamAudioSourceNode = function (ctx, options) {
+      needNew(new.target, "MediaStreamAudioSourceNode");
+      if (!(ctx instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamAudioSourceNode': parameter 1 is not of type 'AudioContext'.");
+      var o = dict(options, "MediaStreamAudioSourceNode");
+      if (!(o.mediaStream instanceof MediaStream)) throw new TypeError("Failed to construct 'MediaStreamAudioSourceNode': Failed to read the 'mediaStream' property from 'MediaStreamAudioSourceOptions': Failed to convert value to 'MediaStream'.");
+      var ts = o.mediaStream.getAudioTracks();
+      if (!ts.length) throw err("InvalidStateError", "Failed to construct 'MediaStreamAudioSourceNode': MediaStream has no audio track");
+      // (the track whose id is first, as strings sort)
+      var t = ts.slice().sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; })[0];
+      var self = construct(new.target, "MediaStreamAudioSourceNode", ctx, {}, "streamsource", layout({ inputs: 0 }), [t[capSlot].id]);
+      self[$].stream = o.mediaStream;
+      return self;
+    };
+    iface("MediaStreamAudioSourceNode", MediaStreamAudioSourceNode, AudioNode);
+    ro(MediaStreamAudioSourceNode.prototype, "mediaStream", function () { return st(this, "ctx").stream; });
+    var MediaStreamAudioDestinationNode = function (ctx, options) {
+      needNew(new.target, "MediaStreamAudioDestinationNode");
+      if (!(ctx instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamAudioDestinationNode': parameter 1 is not of type 'AudioContext'.");
+      var self = construct(new.target, "MediaStreamAudioDestinationNode", ctx, options, "streamdest", layout({ outputs: 0, cc: 2, ccm: "explicit" }));
+      var c = st(ctx);
+      var id = call("streamtrack", c.id, self[$].id);
+      self[$].stream = MediaStream[host.priv("captureHooks")].graphStream(id, c.rate);
+      return self;
+    };
+    iface("MediaStreamAudioDestinationNode", MediaStreamAudioDestinationNode, AudioNode);
+    ro(MediaStreamAudioDestinationNode.prototype, "stream", function () { return st(this, "ctx").stream; });
+  }
 
 })(globalThis);

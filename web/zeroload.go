@@ -378,6 +378,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		ref = r.sent.Get("Referer")
 	}
 	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
+	z.setFeaturePolicy(r.Header.Values("Permissions-Policy"))
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
 		if d != nil {
 			d.referrer = ref

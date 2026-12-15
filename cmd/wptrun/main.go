@@ -55,6 +55,7 @@ var (
 	httpsOn  = flag.Bool("https", false, "run the .https. tests too (with -serve: wpt serve makes a CA of its own, which the children trust)")
 	httpsURL = flag.String("https-base", "https://web-platform.localhost:18443", "where the .https. tests are served")
 	child    = flag.Bool("child", false, "(run tests named on stdin: the runner's children)")
+	driver   = flag.Bool("testdriver", false, "run the tests that need testdriver too: set_permission works (camera, microphone), with fake devices; other actions fail")
 )
 
 // Short and long are the tests' timeouts (testharness's own), and grace
@@ -177,7 +178,7 @@ func load(prefixes []string) ([]test, int) {
 					}
 					u = "/" + strings.TrimPrefix(u, "/")
 					extras, _ := it[1].(map[string]any)
-					if extras["testdriver"] == true || !*httpsOn && isHTTPS(u) || strings.Contains(u, ".h2.") ||
+					if extras["testdriver"] == true && !*driver || !*httpsOn && isHTTPS(u) || strings.Contains(u, ".h2.") ||
 						strings.Contains(u, "shadowrealm") {
 						skipped++
 						skippedResults = append(skippedResults, Result{Test: u, Status: "SKIP"})
@@ -392,7 +393,7 @@ func startChild() *childProc {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command(self, "-child", "-base", *base, "-https-base", *httpsURL, "-scale", fmt.Sprint(*scale))
+	cmd := exec.Command(self, "-child", "-base", *base, "-https-base", *httpsURL, "-scale", fmt.Sprint(*scale), "-testdriver="+fmt.Sprint(*driver))
 	if caFile != "" {
 		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+caFile)
 	}
@@ -469,24 +470,91 @@ const report = `(function () {
 })();
 `
 
-// reportFetcher fetches as the engine does, but for testharnessreport.js.
-type reportFetcher struct{ web.Fetcher }
+// reportFetcher fetches as the engine does, but for testharnessreport.js
+// (and, with -testdriver, testdriver-vendor.js and the permissions it
+// sets).
+type reportFetcher struct {
+	web.Fetcher
+	perms *testPerms
+}
 
 func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response, error) {
-	if r.URL.Path == "/resources/testharnessreport.js" {
-		js := strings.Replace(report, "TIMEOUT_SCALE", fmt.Sprint(*scale), 1)
+	script := func(js string) *web.Response {
 		return &web.Response{URL: r.URL, Status: 200, ContentType: "text/javascript", Charset: "utf-8",
 			Header: http.Header{"Content-Type": {"text/javascript; charset=utf-8"}},
-			Body:   io.NopCloser(strings.NewReader(js))}, nil
+			Body:   io.NopCloser(strings.NewReader(js))}
+	}
+	switch {
+	case r.URL.Path == "/resources/testharnessreport.js":
+		return script(strings.Replace(report, "TIMEOUT_SCALE", fmt.Sprint(*scale), 1)), nil
+	case *driver && r.URL.Path == "/resources/testdriver-vendor.js":
+		return script(vendor), nil
+	case *driver && r.URL.Path == "/__zp/permission" && f.perms != nil:
+		q := r.URL.Query()
+		status := 200
+		if !f.perms.set(q.Get("name"), q.Get("state")) {
+			status = 400
+		}
+		return &web.Response{URL: r.URL, Status: status, ContentType: "text/plain", Body: io.NopCloser(strings.NewReader(""))}, nil
 	}
 	return f.Fetcher.Fetch(ctx, r)
+}
+
+// vendor is testdriver's for this engine: set_permission sets the
+// child's permissions (testPerms) through a request it answers.
+const vendor = `window.test_driver_internal.set_permission = function (params) {
+  var d = params.descriptor || {};
+  return fetch("/__zp/permission?name=" + encodeURIComponent(d.name) + "&state=" + encodeURIComponent(params.state)).then(function (r) {
+    if (!r.ok) throw new Error("unimplemented");
+  });
+};
+`
+
+// testPerms are a test's permissions: camera and microphone asked for
+// until it sets them otherwise, and asking grants them (as browsers'
+// runners' fake prompts do).
+type testPerms struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (p *testPerms) set(name, state string) bool {
+	if name != "camera" && name != "microphone" || state != "granted" && state != "denied" && state != "prompt" {
+		return false
+	}
+	p.mu.Lock()
+	p.m[name] = state
+	p.mu.Unlock()
+	return true
+}
+
+func (p *testPerms) State(origin, name string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s, ok := p.m[name]; ok {
+		return s
+	}
+	return "prompt"
+}
+
+func (p *testPerms) Request(origin string, names []string, answer func(bool)) {
+	for _, n := range names {
+		if p.State(origin, n) == "denied" {
+			answer(false)
+			return
+		}
+	}
+	for _, n := range names {
+		p.set(n, "granted")
+	}
+	answer(true)
 }
 
 // runChild runs the tests named on stdin ("url\tlong" lines), and
 // writes each one's Result as a JSON line.
 func runChild() {
 	ts := text.New(1024, nil)
-	fetch := reportFetcher{&web.NetFetcher{}}
+	fetch := &web.NetFetcher{}
 	in := bufio.NewScanner(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)
 	for in.Scan() {
@@ -499,7 +567,12 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	start := time.Now()
 	var mu sync.Mutex
 	var errs []string
-	z := web.NewZero(web.ZeroOptions{Fetcher: fetch, Scripts: true, Autoplay: true, Console: func(level, msg string) {
+	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true}
+	if *driver {
+		perms := &testPerms{m: map[string]string{}}
+		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms}, web.FakeCaptureDevices(), perms
+	}
+	o.Console = func(level, msg string) {
 		if level == "error" {
 			mu.Lock()
 			if len(errs) == 5 {
@@ -508,7 +581,8 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 			errs = append(errs, strings.ToValidUTF8(msg[:min(len(msg), 300)], ""))
 			mu.Unlock()
 		}
-	}})
+	}
+	z := web.NewZero(o)
 	defer z.Close()
 	lim := timeout(isLong)
 	deadline := start.Add(lim + grace)

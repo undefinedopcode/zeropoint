@@ -80,6 +80,12 @@ type mediaPlayer struct {
 	vEOS     bool
 	img      *zp.ImageData // what paint shows (the UI thread's)
 	imgSeq   int
+
+	// live is a MediaStream's tracks, if it plays them (capture.go):
+	// nothing's decoded, buffered or sought; liveHeld is the picture
+	// it's showing.
+	live     *liveFeed
+	liveHeld *videoFrame
 }
 
 // videoFrame is a decoded picture and its time.
@@ -373,6 +379,17 @@ func (p *mediaPlayer) decode() {
 // Mix gives the mixer what's next, while playing.
 func (p *mediaPlayer) Mix(buf []float32) {
 	p.mu.Lock()
+	if p.live != nil {
+		if !p.playing || p.closed {
+			p.mu.Unlock()
+			return
+		}
+		vol, tap, f := p.vol, p.tap, p.live
+		p.now += float64(len(buf)/2) / audio.Rate
+		p.mu.Unlock()
+		f.mix(buf, vol, tap)
+		return
+	}
 	if !p.playing || p.closed || p.seekGen != p.seekDid {
 		p.mu.Unlock()
 		return
@@ -441,6 +458,9 @@ func (p *mediaPlayer) Mix(buf []float32) {
 // play starts (or carries on) playing; pause stops it.
 func (p *mediaPlayer) play() {
 	p.mu.Lock()
+	if p.live != nil && !p.playing {
+		p.live.resync()
+	}
 	p.playing, p.ended = true, false
 	add := !p.added
 	p.added = true
@@ -463,6 +483,9 @@ func (p *mediaPlayer) pause() {
 
 // seek goes to t (seconds); "seeked" says when it's there.
 func (p *mediaPlayer) seek(t float64) {
+	if p.live != nil {
+		return // (a stream's live: there's nowhere to go)
+	}
 	p.mu.Lock()
 	p.seekTo = t
 	p.seekGen++
@@ -572,6 +595,7 @@ func (p *mediaPlayer) setTap(t *mediaTap) {
 func (e *scriptEnv) dropMedia() {
 	e.dropAudio()
 	e.dropCodecs()
+	e.dropCapture()
 	for _, p := range e.media {
 		p.close()
 	}
@@ -733,6 +757,9 @@ var errSuperseded = errors.New("superseded")
 // frame is the picture showing: the last at or before the time (the
 // first, before it begins), or nil.
 func (p *mediaPlayer) frame() *videoFrame {
+	if p.live != nil {
+		return p.liveFrame()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.passFrames() {

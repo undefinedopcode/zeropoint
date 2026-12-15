@@ -652,6 +652,7 @@ func (e *scriptEnv) setup() {
 	e.setupIntl()
 	e.setupIDB()
 	e.setupTracks()
+	e.setupCapture() // (before Web Audio, whose stream nodes need MediaStream)
 	e.setupWebAudio()
 	e.setupWebCodecs()
 	e.finishInterfaces(builtins)

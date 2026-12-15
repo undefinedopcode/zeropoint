@@ -230,7 +230,8 @@ func (z *Zero) windowLoaded() bool {
 func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	f := &zframe{el: n, label: "about:blank"}
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
-		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Audio: z.audioOut, Autoplay: z.autoplay}
+		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Audio: z.audioOut, Autoplay: z.autoplay,
+		Capture: z.capture, Permissions: z.perms}
 	if c := z.consoleFn; c != nil {
 		o.Console = func(level, msg string) { c(level, "[frame "+f.label+"] "+msg) }
 	}

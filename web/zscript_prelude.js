@@ -641,6 +641,12 @@
     // Text tracks (zscript_tracks.js) are told what moves the time.
     var textHooks = { time: null, track: null, wait: null };
     Object.defineProperty(HTMLMediaElement, host.priv("textHooks"), { value: textHooks });
+    // streamHooks (zscript_capture.js's): is(object), whether it's a
+    // MediaStream; play(el, object, video), a player of one (srcObject),
+    // its id; stop(el, object), the element's done with it
+    var streamHooks = { is: null, play: null, stop: null };
+    function isStream(s) { return !!s.srcObject && !!streamHooks.is && streamHooks.is(s.srcObject); }
+    Object.defineProperty(HTMLMediaElement, host.priv("streamHooks"), { value: streamHooks });
     function textTime(el, why) { if (textHooks.time) textHooks.time(el, why); }
     var consts = { NETWORK_EMPTY: 0, NETWORK_IDLE: 1, NETWORK_LOADING: 2, NETWORK_NO_SOURCE: 3,
       HAVE_NOTHING: 0, HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2, HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4 };
@@ -695,7 +701,10 @@
     function level(el, s) { return isMuted(el, s) ? 0 : s.volume; }
 
     // The player tells the element what happened.
-    host.mediaHook(function (id, ev, v, node) {
+    host.mediaHook(onMedia);
+    // (a stream's ended: its element hears as from its player)
+    streamHooks.ended = function (id) { onMedia(id, "ended", 0); };
+    function onMedia(id, ev, v, node) {
       if (id === 0) {
         // (from the document: the element, or a <source> of it, was
         // inserted, or its src set)
@@ -746,6 +755,7 @@
       switch (ev) {
         case "meta":
           if (s.ms) break; // (a MediaSource's: msInit)
+          if (s.live) { liveMeta(el, s, id); break; }
           s.duration = v;
           s.ready = 1;
           fire(el, "durationchange");
@@ -797,22 +807,68 @@
           fire(el, "seeked");
           break;
         case "ended":
-          if (el.hasAttribute("loop")) { seek(el, s, 0); host.mediaPlay(id); return; }
+          if (s.live && s.ended) break; // (it's heard already)
+          if (s.live && s.duration === Infinity) {
+            // (a stream's ended: its duration's how long it played)
+            s.duration = host.mediaTime(id);
+            fire(el, "durationchange");
+            if (s.id !== id) return;
+          }
+          if (el.hasAttribute("loop") && !s.live) { seek(el, s, 0); host.mediaPlay(id); return; }
           s.ended = true;
           ticking(el, s, false);
           textTime(el, "ended");
           var wasPlaying = !s.paused;
           s.paused = true;
-          // (after the cues' exits that queued)
-          host.task(function () {
+          var tell = function () {
             if (s.id !== id) return;
             fire(el, "timeupdate");
             if (wasPlaying) fire(el, "pause");
             fire(el, "ended");
-          });
+          };
+          // (after the cues' exits that queued; a stream's, now: it's
+          // already a task of its own)
+          if (s.live) tell(); else host.task(tell);
           break;
       }
-    });
+    }
+
+    // liveMeta: a stream's metadata, and its first picture, each event a
+    // task of its own (as browsers have them: pages wait for each).
+    function liveMeta(el, s, id) {
+      var steps = [
+        function () { s.duration = Infinity; s.ready = 1; fire(el, "durationchange"); },
+        function () {
+          if (!(el instanceof V)) return;
+          var size = host.mediaVideoSize(id);
+          s.vw = Math.floor(size / 65536);
+          s.vh = size % 65536;
+          if (s.vw) fire(el, "resize");
+        },
+        function () { fire(el, "loadedmetadata"); },
+        function () { s.ready = 4; s.hadData = true; textTime(el, "ready"); fire(el, "loadeddata"); },
+        function () {
+          fire(el, "canplay");
+          if (s.id !== id) return;
+          if (!s.paused) { host.mediaPlay(id); ticking(el, s, true); fire(el, "playing"); settle(s, true); }
+          else if (s.autoplaying && el.hasAttribute("autoplay") && mayPlay(el, s)) {
+            s.paused = false;
+            s.autoplaying = false;
+            host.mediaPlay(id);
+            ticking(el, s, true);
+            fire(el, "play");
+            fire(el, "playing");
+          }
+        },
+        function () { fire(el, "canplaythrough"); }
+      ];
+      var i = 0;
+      (function next() {
+        if (s.id !== id) return;
+        steps[i++]();
+        if (i < steps.length) g.setTimeout(next, 0);
+      })();
+    }
 
     // enough: there's enough to play: HAVE_ENOUGH_DATA, and it plays if
     // it's been told to.
@@ -857,6 +913,7 @@
 
     // The load algorithm's reset, then the resource selection.
     function stop(el, s) {
+      if (s.live && streamHooks.stop) streamHooks.stop(el, s.srcObject);
       if (s.id) { host.mediaClose(s.id); byId.delete(s.id); s.id = 0; }
       detach(s);
       ticking(el, s, false);
@@ -876,7 +933,12 @@
         fire(el, "emptied");
         if (!isNaN(s.duration)) { s.duration = NaN; fire(el, "durationchange"); }
       }
-      s.rate = s.defaultRate;
+      if (s.rate !== s.defaultRate) {
+        // (playbackRate is set to defaultPlaybackRate: a change, as any)
+        s.rate = s.defaultRate;
+        g.setTimeout(function () { fire(el, "ratechange"); }, 0);
+      }
+      s.live = false;
       s.vw = s.vh = 0;
       s.hadData = false;
       s.error = null;
@@ -900,7 +962,18 @@
         if (el.getAttributeNS(null, "src") === null && !s.srcObject && !sources.length) { s.network = 0; return; }
         s.network = 2;
         later(el, function () { fire(el, "loadstart"); });
-        if (s.srcObject) { later(el, function () { failed(el, s, 4); }); return; }
+        if (s.srcObject) {
+          // (a MediaStream: live, as long as it is; nothing's fetched,
+          // nor sought)
+          var lid = streamHooks.play ? streamHooks.play(el, s.srcObject, el instanceof V) : 0;
+          if (!lid) { later(el, function () { failed(el, s, 4); }); return; }
+          s.src = "";
+          s.live = true;
+          s.id = lid;
+          byId.set(lid, el);
+          host.mediaVolume(lid, level(el, s));
+          return;
+        }
         if (el.getAttributeNS(null, "src") !== null) {
           s.source = null;
           var src = el.getAttributeNS(null, "src");
@@ -984,6 +1057,7 @@
     function seek(el, s, t) {
       t = +t;
       if (!(t === t)) t = 0;
+      if (s.live || isStream(s)) return; // (a stream's live: there's nowhere to go)
       if (s.ready < 1 || !s.id) { s.time = Math.max(0, t); textTime(el, "seek"); return; }
       if (s.duration < Infinity) t = Math.min(t, s.duration);
       t = Math.max(0, t);
@@ -1007,15 +1081,22 @@
     ro("currentSrc", function () { return st(this).src; });
     ro("duration", function () { return st(this).duration; });
     ro("paused", function () { return st(this).paused; });
-    ro("ended", function () { var s = st(this); return s.ended && !this.hasAttribute("loop"); });
+    ro("ended", function () { var s = st(this); return s.ended && (s.live || !this.hasAttribute("loop")); });
     ro("seeking", function () { return st(this).seeking; });
     ro("buffered", function () {
       var s = st(this);
       if (s.ms) return ranges(pairs(host.msBuffered(s.ms.id)));
+      if (s.live) return ranges([]);
       var end = s.id && s.ready >= 1 ? host.mediaBuffered(s.id) : 0;
       return ranges(end > 0 ? [[0, end]] : []);
     });
-    ro("played", noRanges);
+    ro("played", function () {
+      // (a stream's: from the start to now)
+      var s = st(this);
+      if (!s.live) return noRanges.call(this);
+      var t = this.currentTime;
+      return ranges(t > 0 ? [[0, t]] : []);
+    });
     ro("seekable", function () {
       var s = st(this);
       if (s.ms && host.msDuration(s.ms.id) === Infinity) {
@@ -1062,11 +1143,12 @@
     rw("defaultMuted", function () { return this.hasAttribute("muted"); }, function (v) {
       if (v) this.setAttribute("muted", ""); else this.removeAttribute("muted");
     });
-    rw("playbackRate", function () { return st(this).rate; }, function (v) {
+    rw("playbackRate", function () { var s = st(this); return isStream(s) ? 1 : s.rate; }, function (v) {
       v = +v;
       if (!isFinite(v)) throw new TypeError("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided double value is non-finite.");
       if (v !== 0 && (v < 0.0625 || v > 16)) throw new DOMException("The provided playback rate (" + v + ") is not in the supported playback range.", "NotSupportedError");
       var s = st(this);
+      if (isStream(s)) return; // (a stream's is always 1)
       if (s.rate !== v) {
         s.rate = v;
         if (s.id) host.mediaRate(s.id, v);
@@ -1074,16 +1156,18 @@
         later(el, function () { fire(el, "ratechange"); });
       }
     });
-    rw("defaultPlaybackRate", function () { return st(this).defaultRate; }, function (v) {
+    rw("defaultPlaybackRate", function () { var s = st(this); return isStream(s) ? 1 : s.defaultRate; }, function (v) {
       var s = st(this);
+      if (isStream(s)) return;
       if (s.defaultRate !== +v) { s.defaultRate = +v; var el = this; later(el, function () { fire(el, "ratechange"); }); }
     });
     rw("preservesPitch", function () { return true; }, function () {});
     rw("srcObject", function () { return st(this).srcObject; }, function (v) { st(this).srcObject = v; this.load(); });
     rw("preload", function () {
+      if (isStream(st(this))) return "none"; // (a stream can't be loaded ahead)
       var v = (this.getAttribute("preload") || "").toLowerCase();
       return v === "none" || v === "metadata" || v === "auto" ? v : v === "" && this.hasAttribute("preload") ? "auto" : "metadata";
-    }, function (v) { this.setAttribute("preload", String(v)); });
+    }, function (v) { if (!isStream(st(this))) this.setAttribute("preload", String(v)); });
     rw("crossOrigin", function () {
       var v = this.getAttribute("crossorigin");
       return v === null ? null : v.toLowerCase() === "use-credentials" ? "use-credentials" : "anonymous";
@@ -2045,7 +2129,6 @@
   // The element's size, getContext (2D only: no WebGL), toDataURL and
   // toBlob are the engine's (zcanvas.go); what's left isn't supported.
   if (g.HTMLCanvasElement) (function (P) {
-    def(P, "captureStream", function captureStream() { throw new DOMException("Canvas capture is not supported", "NotSupportedError"); });
     def(P, "transferControlToOffscreen", function transferControlToOffscreen() { throw new DOMException("OffscreenCanvas is not supported", "InvalidStateError"); });
   })(g.HTMLCanvasElement.prototype);
 
@@ -6599,8 +6682,10 @@
           return;
         }
         var st = new PermissionStatus($$make);
+        // (cameras and microphones: as the embedder says)
+        var state = (name === "camera" || name === "microphone") && host.capture ? host.capture("state", name) : permissionStates[name];
         Object.defineProperty(st, "name", { value: name, enumerable: true });
-        Object.defineProperty(st, "state", { value: permissionStates[name], enumerable: true });
+        Object.defineProperty(st, "state", { value: state, enumerable: true });
         resolve(st);
       });
     }

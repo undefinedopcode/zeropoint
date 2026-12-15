@@ -75,8 +75,8 @@ var reflSpecs = map[string]string{
 		enterKeyHint:e(enter|done|go|next|previous|search|send) inputMode:e(none|text|tel|url|email|numeric|decimal|search)`,
 	"HTMLAnchorElement": `href:u target download ping rel hreflang type referrerPolicy:$RP coords charset name rev shape`,
 	"HTMLAreaElement":   `href:u alt coords shape target download ping rel referrerPolicy:$RP hreflang type noHref:b`,
-	"HTMLAudioElement":  `src:u crossOrigin:$CORS preload:e(none|metadata|auto|~>auto;metadata) autoplay:b loop:b controls:b defaultMuted=muted:b`,
-	"HTMLVideoElement": `src:u crossOrigin:$CORS preload:e(none|metadata|auto|~>auto;metadata) autoplay:b loop:b controls:b defaultMuted=muted:b
+	"HTMLAudioElement":  `src:u crossOrigin:$CORS autoplay:b loop:b controls:b defaultMuted=muted:b`,
+	"HTMLVideoElement": `src:u crossOrigin:$CORS autoplay:b loop:b controls:b defaultMuted=muted:b
 		width:ul height:ul poster:u playsInline:b`,
 	"HTMLBaseElement":      `href:c target`,
 	"HTMLBodyElement":      `text:sN link:sN vLink:sN aLink:sN bgColor:sN background`,

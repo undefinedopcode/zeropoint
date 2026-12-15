@@ -180,11 +180,13 @@ type scriptEnv struct {
 	// mediaHookFn hears what media players tell their elements; media
 	// are the players, by the ids the elements have.
 	mediaHookFn   js.Value
-	audio         audioState // Web Audio contexts
-	audioHookFn   js.Value   // hears what happens in them
-	codecs        codecState // WebCodecs' decoders and frames
-	codecHookFn   js.Value   // hears from the decoders
-	curEvent      js.Value   // the event whose listener runs (window.event), if any
+	audio         audioState   // Web Audio contexts
+	audioHookFn   js.Value     // hears what happens in them
+	codecs        codecState   // WebCodecs' decoders and frames
+	codecHookFn   js.Value     // hears from the decoders
+	mcap          captureState // getUserMedia's tracks
+	captureHookFn js.Value     // hears about permissions and tracks
+	curEvent      js.Value     // the event whose listener runs (window.event), if any
 	media         map[uint64]*mediaPlayer
 	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show
 	mediaCueShows map[*dom.Node][]vttShow // the text track cues they show

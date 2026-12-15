@@ -131,19 +131,22 @@ type Zero struct {
 	host                             *frameHost
 	ownScriptsOff                    bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                           sync.Mutex
-	sessions                         map[string]*webStorage     // sessionStorage by storage key (the top level's)
-	refPolicy                        atomic.Pointer[string]     // its page's referrer policy ("" the default)
-	prefDark, prefReduced            atomic.Bool                // dark and reduced motion, for client hints
-	linkEl                           *dom.Node                  // the link last found under the pointer (its rel and referrerpolicy)
-	frameAnc                         atomic.Pointer[[]*url.URL] // the pages its frame's in, nearest first (frameFetcher)
-	activeUntil                      time.Time                  // transient user activation
-	audioOut                         *audio.Mixer               // (ZeroOptions.Audio)
-	autoplay                         bool                       // (ZeroOptions.Autoplay)
-	mediaRects                       map[*dom.Node][4]float32   // media elements' content boxes in the view, as last painted
-	handle                           uint64                     // its window's, for other windows' scripts (zscriptframe.go)
-	popup                                                       // the windows window.open made, and the one it is (zeropopup.go)
-	frameFocusReq                    string                     // a frame's control to give the focus to
-	frameMoves                       uint64                     // counts frames moving (their controls do)
+	sessions                         map[string]*webStorage              // sessionStorage by storage key (the top level's)
+	refPolicy                        atomic.Pointer[string]              // its page's referrer policy ("" the default)
+	featPolicy                       atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
+	prefDark, prefReduced            atomic.Bool                         // dark and reduced motion, for client hints
+	linkEl                           *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
+	frameAnc                         atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
+	activeUntil                      time.Time                           // transient user activation
+	audioOut                         *audio.Mixer                        // (ZeroOptions.Audio)
+	capture                          CaptureDevices                      // (ZeroOptions.Capture)
+	perms                            Permissions                         // (ZeroOptions.Permissions)
+	autoplay                         bool                                // (ZeroOptions.Autoplay)
+	mediaRects                       map[*dom.Node][4]float32            // media elements' content boxes in the view, as last painted
+	handle                           uint64                              // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                                                // the windows window.open made, and the one it is (zeropopup.go)
+	frameFocusReq                    string                              // a frame's control to give the focus to
+	frameMoves                       uint64                              // counts frames moving (their controls do)
 	frameScan                        struct {
 		doc   *zeroDoc
 		shape uint64
@@ -196,6 +199,12 @@ type ZeroOptions struct {
 	// Autoplay lets pages' media play with sound before the user has
 	// interacted with them (as test runners' browsers do).
 	Autoplay bool
+	// Capture are the cameras and microphones pages may capture from
+	// (getUserMedia), with Permissions' say; nil: none.
+	Capture CaptureDevices
+	// Permissions decide what pages may use (camera, microphone); nil:
+	// nothing that needs asking.
+	Permissions Permissions
 	// Thread runs the page on a goroutine of its own, the window
 	// painting the last picture it recorded (a prototype:
 	// docs/page-thread-design.md).
@@ -212,7 +221,8 @@ func NewZero(o ZeroOptions) *Zero {
 		f = ff.f
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
-		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay}
+		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
+		capture: o.Capture, perms: o.Permissions}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)

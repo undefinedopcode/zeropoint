@@ -35,6 +35,8 @@ type audioCtx struct {
 	stops  []int64
 	resume chan bool
 	closed bool
+	// its MediaStreamAudioDestinationNodes' tracks, by node
+	streamTracks map[int]int
 }
 
 // audioState is a page's contexts.
@@ -188,6 +190,10 @@ func (e *scriptEnv) audioOp(op string, a audioArgs) any {
 	}
 	g := c.g
 	switch op {
+	case "streamtrack":
+		// streamtrack(ctx, node): a MediaStreamAudioDestinationNode's
+		// track's id
+		return float64(c.streamTracks[a.int(1)])
 	case "run":
 		if c.out != nil {
 			c.out.Run(a.bool(1))
@@ -388,7 +394,18 @@ func (e *scriptEnv) audioCreate(c *audioCtx, kind string, a audioArgs) any {
 		}
 		n = g.NewFeedSource(tap)
 	case "streamdest":
-		n, _ = g.NewTap(2)
+		var tp *webaudio.Tapped
+		n, tp = g.NewTap(2)
+		if c.streamTracks == nil {
+			c.streamTracks = map[int]int{}
+		}
+		c.streamTracks[n.ID] = e.graphTrack(g, tp).id
+	case "streamsource":
+		t := e.track(a.int(0))
+		if t == nil {
+			return &audioErr{"InvalidStateError", "The track has ended."}
+		}
+		n = g.NewFeedSource(&trackFeed{t: t, rate: g.Rate, pos: -1})
 	default:
 		return &audioErr{"NotSupportedError", "Not supported: " + kind}
 	}
