@@ -606,7 +606,7 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 		}
 		if b.Replaced != nil {
 			edges(b, w)
-			cw, ch := l.replacedSize(b, w, -1)
+			cw, ch := l.replacedSize(b, w, cbH) // (percentages of a definite height resolve)
 			b.W = cw + b.B[1] + b.B[3] + b.P[1] + b.P[3]
 			b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
 			b.Baseline, b.LastBaseline = -1, -1
@@ -619,7 +619,7 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 				b.Baseline = b.LastBaseline
 			}
 		} else {
-			l.block(b, w, -1, false, nil, 0, 0)
+			l.block(b, w, cbH, false, nil, 0, 0)
 		}
 		// Relatively positioned, it moves by percentages of its
 		// containing block's height too, when that's definite.

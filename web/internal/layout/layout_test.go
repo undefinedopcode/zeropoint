@@ -160,6 +160,25 @@ func TestHeights(t *testing.T) {
 	}
 }
 
+// An inline-block's or image's percentage height is of its containing
+// block's height when that's definite (YouTube's thumbnails are 100% of
+// an absolutely positioned box), and is auto when it isn't.
+func TestAtomicInlinePercentHeight(t *testing.T) {
+	p, doc := lay(t, page+`
+<div style="height:150px"><span id="ib" style="display:inline-block;width:50px;height:100%"></span></div>
+<div style="height:150px"><img id="img" alt="" style="display:inline-block;width:50px;height:50%"></div>
+<div style="position:relative;width:200px;padding-top:120px"><div style="position:absolute;top:0;left:0;width:100%;height:100%"><img id="thumb" alt="" style="display:inline-block;width:100%;height:100%;min-height:1px"></div></div>
+<div><span id="auto" style="display:inline-block;width:50px;height:100%">x</span></div>`, 400)
+	for _, c := range []struct {
+		id string
+		h  float32
+	}{{"ib", 150}, {"img", 75}, {"thumb", 120}, {"auto", 20}} {
+		if r := rect(t, p, doc, c.id); !near(r[3], c.h) {
+			t.Errorf("#%s height %v, want %v", c.id, r[3], c.h)
+		}
+	}
+}
+
 func TestLineBreaking(t *testing.T) {
 	p, doc := lay(t, page+`
 <p id="wrap" style="width:120px">one two three four five six</p>
