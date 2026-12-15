@@ -40,6 +40,19 @@ func formSet(c rune) bool {
 const hexUpper = "0123456789ABCDEF"
 
 // percentEncodeString is s UTF-8 percent-encoded with set.
+// appendPercent appends c to dst, percent-encoded if it's in set.
+func appendPercent(dst []byte, c rune, set func(rune) bool) []byte {
+	if !set(c) {
+		return utf8.AppendRune(dst, c)
+	}
+	var buf [4]byte
+	n := encodeRune(buf[:], c)
+	for _, x := range buf[:n] {
+		dst = append(dst, '%', hexUpper[x>>4], hexUpper[x&15])
+	}
+	return dst
+}
+
 func percentEncodeString(s string, set func(rune) bool) string {
 	var b strings.Builder
 	for _, c := range s {

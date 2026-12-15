@@ -121,6 +121,20 @@ func parseEnc(s string, base *URL, u *URL, override int, enc *Encoding) (*URL, e
 		state = stSchemeStart
 	}
 	var buf []rune
+	// (an opaque path's and a fragment's characters, as they're encoded:
+	// added to u.Path[0] and u.Fragment when their states end, not a
+	// character at a time, which is quadratic in a long data: URL's)
+	var opaque, frag []byte
+	flush := func() {
+		if len(opaque) > 0 {
+			u.Path[0] += string(opaque)
+			opaque = opaque[:0]
+		}
+		if len(frag) > 0 {
+			u.Fragment += string(frag)
+			frag = frag[:0]
+		}
+	}
 	atSign, insideBrackets, passwordToken := false, false, false
 	at := func(i int) rune {
 		if i < len(in) {
@@ -495,19 +509,21 @@ func parseEnc(s string, base *URL, u *URL, override int, enc *Encoding) (*URL, e
 		case stOpaquePath:
 			switch {
 			case c == '?':
+				flush()
 				u.Query, u.HasQuery = "", true
 				state = stQuery
 			case c == '#':
+				flush()
 				u.Fragment, u.HasFrag = "", true
 				state = stFragment
 			case c == ' ':
 				if n := at(p + 1); n == '?' || n == '#' {
-					u.Path[0] += "%20"
+					opaque = append(opaque, "%20"...)
 				} else {
-					u.Path[0] += " "
+					opaque = append(opaque, ' ')
 				}
 			case c != eof:
-				u.Path[0] += percentEncodeString(string(c), c0ControlSet)
+				opaque = appendPercent(opaque, c, c0ControlSet)
 			}
 		case stQuery:
 			if override == stNone && c == '#' || c == eof {
@@ -530,12 +546,13 @@ func parseEnc(s string, base *URL, u *URL, override int, enc *Encoding) (*URL, e
 			}
 		case stFragment:
 			if c != eof {
-				u.Fragment += percentEncodeString(string(c), fragmentSet)
+				frag = appendPercent(frag, c, fragmentSet)
 			}
 		}
 		if p >= len(in) {
 			break // the pointer's at EOF after this step
 		}
 	}
+	flush()
 	return u, nil
 }
