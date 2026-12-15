@@ -173,6 +173,7 @@ type scriptEnv struct {
 	media       map[uint64]*mediaPlayer
 	mediaUIs    map[*dom.Node]*mediaUI // what media elements' controls show
 	mediaSeq    uint64
+	mse         *mediaSources
 	idbArmed    bool
 	idbCleaning bool
 	// namedAt is the index of the window's and document's named elements.

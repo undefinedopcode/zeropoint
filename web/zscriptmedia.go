@@ -42,22 +42,28 @@ func (e *scriptEnv) setupMedia() {
 		if c.Arg(1).Truthy() {
 			dest = "video"
 		}
-		e.mediaSeq++
-		id := e.mediaSeq
-		notify := func(ev string, v float64) {
-			e.post(func() {
-				if _, ok := e.media[id]; !ok || e.mediaHookFn.IsUndefined() {
-					return
-				}
-				e.call(e.mediaHookFn, js.Undefined, vm.ToValue(float64(id)), js.Str(ev), vm.ToValue(v))
-			})
-		}
-		if e.media == nil {
-			e.media = map[uint64]*mediaPlayer{}
-		}
-		e.media[id] = e.z.openMedia(u, e.z.pageURL(), dest, notify)
-		return vm.ToValue(float64(id))
+		return vm.ToValue(float64(e.newPlayer(func(notify func(string, float64)) *mediaPlayer {
+			return e.z.openMedia(u, e.z.pageURL(), dest, notify)
+		})))
 	})
+	for name, op := range e.mediaSourceOps(func(src *media.Source, video bool) uint64 {
+		dest := "audio"
+		if video {
+			dest = "video"
+		}
+		return e.newPlayer(func(notify func(string, float64)) *mediaPlayer { return e.z.openMediaSource(src, dest, notify) })
+	}) {
+		host.SetOperation(name, 0, func(c js.Call) js.Value {
+			switch v := op(jsArgs(c)).(type) {
+			case nil:
+				return js.Undefined
+			case string:
+				return js.Str(v)
+			default:
+				return vm.ToValue(v)
+			}
+		})
+	}
 	host.SetOperation("mediaClose", 0, func(c js.Call) js.Value {
 		if p := player(c); p != nil {
 			p.close()
@@ -122,6 +128,35 @@ func (e *scriptEnv) setupMedia() {
 		return vm.ToValue(e.z.mediaMayPlay())
 	})
 }
+
+// newPlayer is a new player (open makes it, given what tells the
+// element what it does), and its id.
+func (e *scriptEnv) newPlayer(open func(notify func(string, float64)) *mediaPlayer) uint64 {
+	vm := e.vm
+	e.mediaSeq++
+	id := e.mediaSeq
+	notify := func(ev string, v float64) {
+		e.post(func() {
+			if _, ok := e.media[id]; !ok || e.mediaHookFn.IsUndefined() {
+				return
+			}
+			e.call(e.mediaHookFn, js.Undefined, vm.ToValue(float64(id)), js.Str(ev), vm.ToValue(v))
+		})
+	}
+	if e.media == nil {
+		e.media = map[uint64]*mediaPlayer{}
+	}
+	e.media[id] = open(notify)
+	return id
+}
+
+// jsArgs is a call's arguments, as host operations take them.
+type jsArgs js.Call
+
+func (a jsArgs) num(i int) float64  { return js.Call(a).Arg(i).ToNumber() }
+func (a jsArgs) str(i int) string   { return js.Call(a).Arg(i).String() }
+func (a jsArgs) bytes(i int) []byte { return bufferBytes(js.Call(a).Arg(i)) }
+func (a jsArgs) truthy(i int) bool  { return js.Call(a).Arg(i).Truthy() }
 
 // mediaNudge tells media element n's script side something happened to
 // it: "insert" (it, or a <source> of it, was put in the document) or

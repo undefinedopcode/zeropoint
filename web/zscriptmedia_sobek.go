@@ -42,22 +42,25 @@ func (e *scriptEnv) setupMedia() {
 		if c.Argument(1).ToBoolean() {
 			dest = "video"
 		}
-		e.mediaSeq++
-		id := e.mediaSeq
-		notify := func(ev string, v float64) {
-			e.post(func() {
-				if _, ok := e.media[id]; !ok || e.mediaHookFn == nil || sobek.IsUndefined(e.mediaHookFn) {
-					return
-				}
-				e.call(e.mediaHookFn, sobek.Undefined(), vm.ToValue(float64(id)), vm.ToValue(ev), vm.ToValue(v))
-			})
-		}
-		if e.media == nil {
-			e.media = map[uint64]*mediaPlayer{}
-		}
-		e.media[id] = e.z.openMedia(u, e.z.pageURL(), dest, notify)
-		return vm.ToValue(float64(id))
+		return vm.ToValue(float64(e.newPlayer(func(notify func(string, float64)) *mediaPlayer {
+			return e.z.openMedia(u, e.z.pageURL(), dest, notify)
+		})))
 	})
+	for name, op := range e.mediaSourceOps(func(src *media.Source, video bool) uint64 {
+		dest := "audio"
+		if video {
+			dest = "video"
+		}
+		return e.newPlayer(func(notify func(string, float64)) *mediaPlayer { return e.z.openMediaSource(src, dest, notify) })
+	}) {
+		host.Set(name, func(c sobek.FunctionCall) sobek.Value {
+			v := op(sobekArgs(c))
+			if v == nil {
+				return sobek.Undefined()
+			}
+			return vm.ToValue(v)
+		})
+	}
 	host.Set("mediaClose", func(c sobek.FunctionCall) sobek.Value {
 		if p := player(c); p != nil {
 			p.close()
@@ -121,6 +124,35 @@ func (e *scriptEnv) setupMedia() {
 		return vm.ToValue(e.z.mediaMayPlay())
 	})
 }
+
+// newPlayer is a new player (open makes it, given what tells the
+// element what it does), and its id.
+func (e *scriptEnv) newPlayer(open func(notify func(string, float64)) *mediaPlayer) uint64 {
+	vm := e.vm
+	e.mediaSeq++
+	id := e.mediaSeq
+	notify := func(ev string, v float64) {
+		e.post(func() {
+			if _, ok := e.media[id]; !ok || e.mediaHookFn == nil || sobek.IsUndefined(e.mediaHookFn) {
+				return
+			}
+			e.call(e.mediaHookFn, sobek.Undefined(), vm.ToValue(float64(id)), vm.ToValue(ev), vm.ToValue(v))
+		})
+	}
+	if e.media == nil {
+		e.media = map[uint64]*mediaPlayer{}
+	}
+	e.media[id] = open(notify)
+	return id
+}
+
+// sobekArgs is a call's arguments, as host operations take them.
+type sobekArgs sobek.FunctionCall
+
+func (a sobekArgs) num(i int) float64  { return sobek.FunctionCall(a).Argument(i).ToFloat() }
+func (a sobekArgs) str(i int) string   { return sobek.FunctionCall(a).Argument(i).String() }
+func (a sobekArgs) bytes(i int) []byte { return bufferBytes(sobek.FunctionCall(a).Argument(i)) }
+func (a sobekArgs) truthy(i int) bool  { return sobek.FunctionCall(a).Argument(i).ToBoolean() }
 
 // mediaNudge tells media element n's script side something happened to
 // it: "insert" (it, or a <source> of it, was put in the document) or

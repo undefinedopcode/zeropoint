@@ -37,6 +37,8 @@ const (
 	idCodecID      = 0x86
 	idCodecPriv    = 0x63A2
 	idCodecDelay   = 0x56AA
+	idDefaultDur   = 0x23E383
+	idBlockDur     = 0x9B
 	idVideo        = 0xE0
 	idPixelWidth   = 0xB0
 	idPixelHeight  = 0xBA
@@ -157,14 +159,15 @@ func ebmlChildren(r *Reader, off, end int64, f func(id uint32, data []byte, at i
 }
 
 type webmTrack struct {
-	num   uint64
-	video bool
-	codec string
-	priv  []byte
-	delay float64 // seconds of the decoder's output to drop at the start (Opus's pre-skip)
-	rate  float64
-	ch    int
-	w, h  int
+	num    uint64
+	video  bool
+	codec  string
+	priv   []byte
+	delay  float64 // seconds of the decoder's output to drop at the start (Opus's pre-skip)
+	defDur float64 // each frame's duration, if the track says (seconds)
+	rate   float64
+	ch     int
+	w, h   int
 }
 
 type webmCue struct {
@@ -176,9 +179,9 @@ type webmCue struct {
 // its cues once read.
 type webmFile struct {
 	b        *Buffer
-	seg      int64 // where the segment's data starts (positions count from it)
-	segEnd   int64 // where it ends (the resource's end if its size is unknown)
-	scale    float64
+	seg      int64   // where the segment's data starts (positions count from it)
+	segEnd   int64   // where it ends (the resource's end if its size is unknown)
+	scale    float64 // nanoseconds a tick
 	dur      float64
 	tracks   []webmTrack
 	clusters int64 // the first cluster
@@ -206,7 +209,7 @@ func openWebMFile(b *Buffer) (*webmFile, error) {
 	if err != nil || id != idSegment {
 		return nil, ErrUnsupported
 	}
-	f := &webmFile{b: b, seg: seg, segEnd: math.MaxInt64, scale: 1e-3, dur: nan}
+	f := &webmFile{b: b, seg: seg, segEnd: math.MaxInt64, scale: 1e6, dur: nan}
 	if size >= 0 {
 		f.segEnd = seg + size
 	}
@@ -266,14 +269,14 @@ func (f *webmFile) info(r *Reader, off, end int64) {
 		switch id {
 		case idTimecodeSc:
 			if v := ebmlUint(p); v > 0 {
-				f.scale = float64(v) / 1e9
+				f.scale = float64(v)
 			}
 		case idDuration:
 			dur = ebmlFloat(p)
 		}
 	})
 	if dur > 0 {
-		f.dur = dur * f.scale
+		f.dur = dur * f.scale / 1e9
 	}
 }
 
@@ -296,6 +299,8 @@ func (f *webmFile) readTracks(r *Reader, off, end int64) {
 				t.priv = p
 			case idCodecDelay:
 				t.delay = float64(ebmlUint(p)) / 1e9
+			case idDefaultDur:
+				t.defDur = float64(ebmlUint(p)) / 1e9
 			case idVideo:
 				ebmlChildren(r, at, at+int64(len(p)), func(id uint32, p []byte, _ int64) {
 					switch id {
@@ -333,7 +338,7 @@ func (f *webmFile) readCues(r *Reader, off, end int64) {
 		ebmlChildren(r, at, at+int64(len(p)), func(id uint32, p []byte, at int64) {
 			switch id {
 			case idCueTime:
-				c.t = float64(ebmlUint(p)) * f.scale
+				c.t = float64(ebmlUint(p)) * f.scale / 1e9
 			case idCuePos:
 				ebmlChildren(r, at, at+int64(len(p)), func(id uint32, p []byte, _ int64) {
 					if id == idCueCluster && c.off < 0 {
@@ -396,7 +401,7 @@ type webmCursor struct {
 	f      *webmFile
 	r      *Reader
 	off    int64
-	ct     float64      // the cluster's time
+	ct     float64      // the cluster's time (ticks)
 	queued []webmPacket // (a laced block's frames)
 }
 
@@ -441,7 +446,7 @@ func (c *webmCursor) next() (webmPacket, error) {
 		c.off = data + size
 		switch id {
 		case idTimecode:
-			c.ct = float64(ebmlUint(p)) * c.f.scale
+			c.ct = float64(ebmlUint(p)) // (ticks)
 		case idSimpleBlock:
 			c.block(p, true)
 		case idBlockGroup:
@@ -454,14 +459,19 @@ func (c *webmCursor) next() (webmPacket, error) {
 	}
 }
 
-// block queues a block's frames (one, or several laced); a SimpleBlock's
-// flags say if it's a key frame.
+// block queues a block's frames (one, or several laced).
 func (c *webmCursor) block(p []byte, simple bool) {
+	c.queued = append(c.queued, parseBlock(p, simple, c.ct, c.f.scale)...)
+}
+
+// parseBlock is a block's frames (one, or several laced), in a cluster
+// at time ct (ticks of scale ns); a SimpleBlock's flags say if it's a key frame.
+func parseBlock(p []byte, simple bool, ct, scale float64) []webmPacket {
 	track, n := vint(p)
 	if n == 0 || len(p) < n+3 {
-		return
+		return nil
 	}
-	t := c.ct + float64(int16(binary.BigEndian.Uint16(p[n:])))*c.f.scale
+	t := (ct + float64(int16(binary.BigEndian.Uint16(p[n:])))) * scale / 1e9 // (in ticks, of scale ns: exact where it can be)
 	flags := p[n+2]
 	key := simple && flags&0x80 != 0
 	p = p[n+3:]
@@ -472,9 +482,11 @@ func (c *webmCursor) block(p []byte, simple bool) {
 	default:
 		frames = unlace(p, (flags>>1)&3)
 	}
+	var out []webmPacket
 	for _, fr := range frames {
-		c.queued = append(c.queued, webmPacket{track: track, t: t, key: key, data: fr})
+		out = append(out, webmPacket{track: track, t: t, key: key, data: fr})
 	}
+	return out
 }
 
 // unlace splits a laced block's frames (1 Xiph, 2 fixed, 3 EBML).
@@ -536,16 +548,50 @@ func unlace(p []byte, kind byte) [][]byte {
 	return out
 }
 
+// packetSource gives a track's frames in order: a WebM file's (its
+// clusters, read as they come) or a MediaSource's (what's been appended).
+type packetSource interface {
+	// next is the track's next frame: io.EOF at the end, ErrStalled if
+	// the wait for it was interrupted.
+	next() (webmPacket, error)
+	// seekTime goes to the key frame at or before t (or, in a file, the
+	// cluster the cues put there).
+	seekTime(t float64)
+}
+
+// ErrStalled is what reading a MediaSource's media gives when the wait
+// for what comes next is interrupted (a seek, the player closing).
+var ErrStalled = errors.New("media: stalled")
+
+// fileTrack is a file's track's frames.
+type fileTrack struct {
+	f     *webmFile
+	c     *webmCursor
+	track uint64
+}
+
+func (s *fileTrack) next() (webmPacket, error) {
+	for {
+		p, err := s.c.next()
+		if err != nil || p.track == s.track {
+			return p, err
+		}
+	}
+}
+
+func (s *fileTrack) seekTime(t float64) { s.c.seek(s.f.clusterFor(max(0, t))) }
+
 // webmAudio is a WebM's sound: Opus or Vorbis.
 type webmAudio struct {
-	f      *webmFile
 	tr     *webmTrack
-	c      *webmCursor
+	src    packetSource
+	dur    func() float64
 	ch     int
 	rate   int
 	decode func(pkt []byte) ([]float32, error) // interleaved
 	reset  func()
 	want   float64 // drop what's before this time (seconds)
+	pos    float64 // the time of the next sample (seconds)
 	end    float64 // (the duration, if known: what's after is dropped)
 	video  bool
 	blocks
@@ -564,7 +610,17 @@ func openWebM(b *Buffer) (Stream, error) {
 		}
 		return nil, ErrUnsupported
 	}
-	s := &webmAudio{f: f, tr: tr, c: f.cursor(f.clusters), ch: tr.ch, rate: int(tr.rate), end: f.dur, video: hasVideo}
+	s, err := newWebMAudio(tr, &fileTrack{f: f, c: f.cursor(f.clusters), track: tr.num}, func() float64 { return f.dur })
+	if err != nil {
+		return nil, err
+	}
+	s.end, s.video = f.dur, hasVideo
+	return s, nil
+}
+
+// newWebMAudio decodes a sound track's frames.
+func newWebMAudio(tr *webmTrack, src packetSource, dur func() float64) (*webmAudio, error) {
+	s := &webmAudio{tr: tr, src: src, dur: dur, ch: tr.ch, rate: int(tr.rate), end: nan}
 	switch tr.codec {
 	case "A_OPUS":
 		if err := s.opus(); err != nil {
@@ -587,26 +643,36 @@ func (s *webmAudio) hasVideo() bool { return s.video }
 
 func (s *webmAudio) Rate() int         { return s.rate }
 func (s *webmAudio) Channels() int     { return s.ch }
-func (s *webmAudio) Duration() float64 { return s.f.dur }
+func (s *webmAudio) Duration() float64 { return s.dur() }
 
 func (s *webmAudio) Read(p []float32) (int, error) {
 	return s.read(p, s.ch, func() ([]float32, error) {
 		for {
-			pkt, err := s.c.next()
+			pkt, err := s.src.next()
+			if err == ErrStalled {
+				return nil, err
+			}
 			if err != nil {
 				return nil, io.EOF
 			}
-			if pkt.track != s.tr.num {
-				continue
-			}
 			out, err := s.decode(pkt.data)
-			if err != nil || len(out) == 0 {
-				continue
+			if err != nil {
+				out = nil
 			}
 			// The first sample's time; what's before the place wanted (the
 			// start's pre-skip, a seek's run-up) is dropped, and what's
-			// past the end.
+			// past the end. A gap before it (in the times of the frames, or
+			// frames that decode to nothing) is silence.
 			t0 := pkt.t - s.tr.delay
+			if gap := t0 - s.pos; gap > 0.002 && gap < 10 {
+				sil := make([]float32, int(math.Round(gap*float64(s.rate)))*s.ch)
+				out = append(sil, out...)
+				t0 = s.pos
+			}
+			if len(out) == 0 {
+				continue
+			}
+			s.pos = t0 + float64(len(out)/s.ch)/float64(s.rate)
 			if d := int(math.Round((s.want - t0) * float64(s.rate))); d > 0 {
 				out = out[min(len(out), d*s.ch):]
 			}
@@ -625,10 +691,11 @@ func (s *webmAudio) Read(p []float32) (int, error) {
 
 func (s *webmAudio) Seek(t float64) error {
 	t = max(0, t)
-	s.c.seek(s.f.clusterFor(t + s.tr.delay - 0.08)) // (80ms before: Opus's pre-roll)
+	s.src.seekTime(t + s.tr.delay - 0.08) // (80ms before: Opus's pre-roll)
 	s.reset()
 	s.blocks.reset(0)
 	s.want = t
+	s.pos = t
 	return nil
 }
 

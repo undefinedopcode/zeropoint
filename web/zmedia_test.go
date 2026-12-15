@@ -201,3 +201,66 @@ func waitUntil(t *testing.T, f func() bool) {
 	}
 	t.Fatal("never")
 }
+
+// TestMediaSource plays a WebM appended to a MediaSource in pieces: the
+// MediaSource's and SourceBuffer's events and states, the element's
+// buffered ranges, its pictures, its end.
+func TestMediaSource(t *testing.T) {
+	clip, err := os.ReadFile("internal/media/testdata/clip-vp8.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{
+		"https://m.test/": `<!doctype html><body style="margin:0"><video id=v muted></video>
+<script>
+var log = [], ms = new MediaSource(), sb;
+function on(o, name, types) { types.forEach(function (t) { o.addEventListener(t, function () { log.push(name + ":" + t); }); }); }
+on(v, "v", ["loadedmetadata", "loadeddata", "canplay", "durationchange", "ended", "error"]);
+on(ms, "ms", ["sourceopen", "sourceended", "sourceclose"]);
+log.push(MediaSource.isTypeSupported('video/webm; codecs="vp8, opus"'), MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"'), ms.readyState);
+v.src = URL.createObjectURL(ms);
+var done = false;
+ms.addEventListener("sourceopen", function () {
+  sb = ms.addSourceBuffer('video/webm; codecs="vp8, opus"');
+  on(sb, "sb", ["updatestart", "update", "updateend", "error"]);
+  on(ms.sourceBuffers, "list", ["addsourcebuffer"]);
+  fetch("clip.webm").then(function (r) { return r.arrayBuffer(); }).then(function (b) {
+    sb.appendBuffer(new Uint8Array(b, 0, 300));
+    log.push("updating:" + sb.updating);
+    sb.addEventListener("updateend", function next() {
+      sb.removeEventListener("updateend", next);
+      sb.appendBuffer(new Uint8Array(b, 300));
+      sb.addEventListener("updateend", function () {
+        log.push("buffered:" + sb.buffered.length + ":" + sb.buffered.start(0) + "-" + sb.buffered.end(0).toFixed(1));
+        ms.endOfStream();
+        log.push(ms.readyState, ms.duration.toFixed(1));
+        done = true;
+      }, { once: true });
+    });
+  });
+});
+</script>`,
+		"https://m.test/clip.webm": string(clip),
+	}}
+	z := scripted(t, s, "https://m.test/")
+	waitJS(t, z, `done && v.readyState === 4`)
+	if got := eval(t, z, `log.join(" ")`); !strings.HasPrefix(got, "true false closed ms:sourceopen list:addsourcebuffer updating:true sb:updatestart sb:update sb:updateend sb:updatestart") ||
+		!strings.Contains(got, "buffered:1:0-1.0 ended 1.0") || !strings.Contains(got, "v:loadedmetadata") {
+		t.Errorf("log: %s", got)
+	}
+	if got := eval(t, z, `[v.duration.toFixed(1), v.buffered.length, v.buffered.end(0).toFixed(1), v.videoWidth, ms.activeSourceBuffers.length, v.seekable.end(0).toFixed(1)].join(" ")`); got != "1.0 1 1.0 64 1 1.0" {
+		t.Errorf("element: %s", got)
+	}
+	// A canvas draws the picture showing (the first: red).
+	if got := eval(t, z, `var c = document.createElement("canvas"); c.width = 64; c.height = 48; var x = c.getContext("2d"); x.drawImage(v, 0, 0); var d = x.getImageData(32, 24, 1, 1).data; d[0] > 200 && d[2] < 60`); got != "true" {
+		t.Errorf("drawImage(video): %s", got)
+	}
+	eval(t, z, `v.play()`)
+	waitJS(t, z, `v.ended`)
+	// Loading something else closes it.
+	eval(t, z, `v.removeAttribute("src"); v.load()`)
+	waitJS(t, z, `ms.readyState === "closed" && log.indexOf("ms:sourceclose") >= 0`)
+	if got := eval(t, z, `[ms.sourceBuffers.length, isNaN(ms.duration)].join(" ")`); got != "0 true" {
+		t.Errorf("closed: %s", got)
+	}
+}

@@ -35,7 +35,12 @@ func OpenVideo(b *Buffer) (Video, error) {
 	if tr == nil {
 		return nil, ErrUnsupported
 	}
-	v := &webmVideo{f: f, tr: tr, c: f.cursor(f.clusters)}
+	return newWebMVideo(tr, &fileTrack{f: f, c: f.cursor(f.clusters), track: tr.num})
+}
+
+// newWebMVideo decodes a picture track's frames.
+func newWebMVideo(tr *webmTrack, src packetSource) (*webmVideo, error) {
+	v := &webmVideo{tr: tr, src: src}
 	switch tr.codec {
 	case "V_VP8":
 		d, err := govpx.NewVP8Decoder(govpx.DecoderOptions{})
@@ -61,9 +66,8 @@ type vpxDecoder interface {
 }
 
 type webmVideo struct {
-	f     *webmFile
 	tr    *webmTrack
-	c     *webmCursor
+	src   packetSource
 	dec   vpxDecoder
 	reset func()
 	key   bool // a key frame's been decoded since the start or a seek
@@ -73,12 +77,12 @@ func (v *webmVideo) Size() (int, int) { return v.tr.w, v.tr.h }
 
 func (v *webmVideo) Next() (float64, int, int, []byte, error) {
 	for {
-		pkt, err := v.c.next()
+		pkt, err := v.src.next()
+		if err == ErrStalled {
+			return 0, 0, 0, nil, err
+		}
 		if err != nil {
 			return 0, 0, 0, nil, io.EOF
-		}
-		if pkt.track != v.tr.num {
-			continue
 		}
 		if !v.key && !pkt.key {
 			continue // (what comes before a key frame can't be decoded)
@@ -96,7 +100,7 @@ func (v *webmVideo) Next() (float64, int, int, []byte, error) {
 }
 
 func (v *webmVideo) Seek(t float64) error {
-	v.c.seek(v.f.clusterFor(max(0, t)))
+	v.src.seekTime(t)
 	v.reset()
 	v.key = false
 	return nil
@@ -139,9 +143,8 @@ func clamp8(v int32) byte {
 // long as its pictures go on (so a video without sound plays by the same
 // clock as one with).
 type videoClock struct {
-	f     *webmFile
-	tr    *webmTrack
-	c     *webmCursor
+	src   packetSource
+	dur   func() float64
 	pos   int64 // samples given
 	limit int64 // how far the pictures seen so far go
 	last  float64
@@ -152,28 +155,29 @@ type videoClock struct {
 const clockRate = 8000
 
 func newVideoClock(f *webmFile) Stream {
-	return &videoClock{f: f, tr: f.track(true), c: f.cursor(f.clusters), gap: 1.0 / 30}
+	tr := f.track(true)
+	return &videoClock{src: &fileTrack{f: f, c: f.cursor(f.clusters), track: tr.num}, dur: func() float64 { return f.dur }, gap: 1.0 / 30}
 }
 
 func (s *videoClock) hasVideo() bool    { return true }
 func (s *videoClock) Rate() int         { return clockRate }
 func (s *videoClock) Channels() int     { return 1 }
-func (s *videoClock) Duration() float64 { return s.f.dur }
+func (s *videoClock) Duration() float64 { return s.dur() }
 
 func (s *videoClock) Read(p []float32) (int, error) {
 	for s.pos >= s.limit && !s.done {
-		pkt, err := s.c.next()
+		pkt, err := s.src.next()
+		if err == ErrStalled {
+			return 0, err
+		}
 		if err != nil {
 			s.done = true
 			end := s.last + s.gap
-			if !math.IsNaN(s.f.dur) {
-				end = s.f.dur
+			if d := s.dur(); !math.IsNaN(d) && !math.IsInf(d, 0) {
+				end = d
 			}
 			s.limit = max(s.limit, int64(end*clockRate))
 			break
-		}
-		if pkt.track != s.tr.num {
-			continue
 		}
 		if pkt.t > s.last {
 			s.gap, s.last = pkt.t-s.last, pkt.t
@@ -190,7 +194,7 @@ func (s *videoClock) Read(p []float32) (int, error) {
 }
 
 func (s *videoClock) Seek(t float64) error {
-	s.c.seek(s.f.clusterFor(max(0, t)))
+	s.src.seekTime(t)
 	s.pos, s.limit, s.done = int64(max(0, t)*clockRate), 0, false
 	return nil
 }

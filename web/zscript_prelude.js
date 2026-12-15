@@ -29,6 +29,7 @@
   }
   // The prelude's own state on its objects: private symbols, never
   // among the objects' keys (a page would see "_list" and the like).
+  var mediaSourceURL = null, mediaSourceRevoke = null; // (MediaSource's object URLs)
   var $$apply = host.priv("apply"), $$base = host.priv("base"), $$body = host.priv("body"), $$buf = host.priv("buf"), $$cb = host.priv("cb"), $$changed = host.priv("changed"), $$closed = host.priv("closed"), $$contents = host.priv("contents"), $$disabled = host.priv("disabled"), $$fire = host.priv("fire"), $$flush = host.priv("flush"), $$frames = host.priv("frames"), $$gen = host.priv("gen"), $$h = host.priv("h"), $$headers = host.priv("headers"), $$href = host.priv("href"), $$list = host.priv("list"), $$map = host.priv("map"), $$method = host.priv("method"), $$mime = host.priv("mime"), $$onmessage = host.priv("onmessage"), $$other = host.priv("other"), $$owner = host.priv("owner"), $$query = host.priv("query"), $$queue = host.priv("queue"), $$rej = host.priv("rej"), $$replace = host.priv("replace"), $$reply = host.priv("reply"), $$res = host.priv("res"), $$reset = host.priv("reset"), $$resolve = host.priv("resolve"), $$scheduled = host.priv("scheduled"), $$search = host.priv("search"), $$sent = host.priv("sent"), $$special = host.priv("special"), $$started = host.priv("started"), $$state = host.priv("state"), $$sync = host.priv("sync"), $$take = host.priv("take"), $$targets = host.priv("targets"), $$text = host.priv("text"), $$timing = host.priv("timing"), $$url = host.priv("url"), $$stream = host.priv("stream"), $$used = host.priv("used"), $$none = host.priv("none");
 
   function def(o, name, v) {
@@ -568,6 +569,26 @@
     });
   });
 
+  // document.body's setter: the body (or frameset) replaced, or put in
+  // the document element.
+  (function () {
+    var D = g.Document && g.Document.prototype, d = D && Object.getOwnPropertyDescriptor(D, "body");
+    if (!d || !d.get) return;
+    Object.defineProperty(D, "body", {
+      configurable: true, enumerable: true, get: d.get,
+      set: function body(v) {
+        var name = v && v.namespaceURI === "http://www.w3.org/1999/xhtml" ? v.localName : "";
+        if (name !== "body" && name !== "frameset") throw new DOMException("Failed to set the 'body' property on 'Document': The new body element is of type '" + (v && v.localName || typeof v) + "'. It must be either a 'BODY' or 'FRAMESET' element.", "HierarchyRequestError");
+        var old = d.get.call(this);
+        if (old === v) return;
+        if (old) { old.parentNode.replaceChild(v, old); return; }
+        var root = this.documentElement;
+        if (!root) throw new DOMException("Failed to set the 'body' property on 'Document': No document element exists.", "HierarchyRequestError");
+        root.appendChild(v);
+      },
+    });
+  })();
+
   // ------------------------------------------------- HTMLMediaElement --
   // <audio> and <video>: HTML's media elements, playing what the engine
   // decodes (mediaplayer.go); a <video> plays only what has no pictures
@@ -714,6 +735,7 @@
       if (s.id !== id) return;
       switch (ev) {
         case "meta":
+          if (s.ms) break; // (a MediaSource's: msInit)
           s.duration = v;
           s.ready = 1;
           fire(el, "durationchange");
@@ -727,21 +749,19 @@
           fire(el, "loadedmetadata");
           if (s.id !== id) return;
           if (s.time > 0) seek(el, s, s.time); // (a time set before)
-          s.ready = 4;
-          fire(el, "loadeddata");
-          if (s.id !== id) return;
-          fire(el, "canplay");
-          if (s.id !== id) return;
-          if (!s.paused) { host.mediaPlay(id); ticking(el, s, true); fire(el, "playing"); settle(s, true); }
-          else if (s.autoplaying && el.hasAttribute("autoplay") && mayPlay(el, s)) {
-            s.paused = false;
-            s.autoplaying = false;
-            host.mediaPlay(id);
-            ticking(el, s, true);
-            fire(el, "play");
-            fire(el, "playing");
+          enough(el, s, id);
+          break;
+        case "resize":
+          // (its pictures are another size now)
+          if (el instanceof V) {
+            s.vw = Math.floor(v / 65536);
+            s.vh = v % 65536;
+            fire(el, "resize");
           }
-          fire(el, "canplaythrough");
+          break;
+        case "ready":
+          // (a MediaSource's player has run out, or has more again)
+          msReady(el, s);
           break;
         case "duration":
           if (s.duration !== v) { s.duration = v; fire(el, "durationchange"); }
@@ -759,6 +779,7 @@
           break;
         case "seeked":
           s.seeking = false;
+          msReady(el, s);
           fire(el, "timeupdate");
           fire(el, "seeked");
           break;
@@ -773,6 +794,28 @@
       }
     });
 
+    // enough: there's enough to play: HAVE_ENOUGH_DATA, and it plays if
+    // it's been told to.
+    function enough(el, s, id) {
+      var first = !s.hadData;
+      s.ready = 4;
+      s.hadData = true;
+      if (first) fire(el, "loadeddata");
+      if (s.id !== id) return;
+      fire(el, "canplay");
+      if (s.id !== id) return;
+      if (!s.paused) { host.mediaPlay(id); ticking(el, s, true); fire(el, "playing"); settle(s, true); }
+      else if (s.autoplaying && el.hasAttribute("autoplay") && mayPlay(el, s)) {
+        s.paused = false;
+        s.autoplaying = false;
+        host.mediaPlay(id);
+        ticking(el, s, true);
+        fire(el, "play");
+        fire(el, "playing");
+      }
+      fire(el, "canplaythrough");
+    }
+
     // Sound may start once the user's interacted with the page, or
     // without them if there's none to hear.
     function mayPlay(el, s) { return isMuted(el, s) || s.volume === 0 || host.mediaMayPlay(); }
@@ -784,6 +827,7 @@
       if (!on) return;
       s.timer = g.setInterval(function () {
         if (!el.isConnected) { el.pause(); return; }
+        msReady(el, s);
         fire(el, "timeupdate");
       }, 250);
     }
@@ -791,6 +835,7 @@
     // The load algorithm's reset, then the resource selection.
     function stop(el, s) {
       if (s.id) { host.mediaClose(s.id); byId.delete(s.id); s.id = 0; }
+      detach(s);
       ticking(el, s, false);
     }
     def(M, "load", function load() {
@@ -810,6 +855,7 @@
       }
       s.rate = s.defaultRate;
       s.vw = s.vh = 0;
+      s.hadData = false;
       s.error = null;
       s.ended = false;
       s.autoplaying = true;
@@ -817,6 +863,9 @@
       select(el, s);
     });
     function select(el, s) {
+      // (a MediaSource's object URL is the MediaSource's when the load
+      // starts, even if it's revoked before the selection gets to it)
+      s.msAtLoad = el.src && msURLs.get(el.src) ? [el.src, msURLs.get(el.src)] : null;
       var sources = Array.prototype.filter.call(el.children, isSource);
       if (el.getAttributeNS(null, "src") === null && !s.srcObject && !sources.length) return;
       s.network = 3;
@@ -861,7 +910,10 @@
     }
     function start(el, s, url) {
       s.src = url;
-      if (el.preload === "none" && !el.hasAttribute("autoplay") && s.paused) {
+      var ms = msURLs.get(url) || s.msAtLoad && s.msAtLoad[0] === url && s.msAtLoad[1];
+      s.msAtLoad = null;
+      if (ms) { attach(el, s, ms); return; }
+      if (el.preload === "none" && !el.hasAttribute("autoplay") && s.paused && !/^blob:/.test(url)) {
         // (preload=none: nothing's fetched until it's played)
         s.deferred = url;
         later(el, function () { s.network = 1; fire(el, "suspend"); });
@@ -914,8 +966,14 @@
       s.time = t;
       s.seeking = true;
       s.ended = false;
+      var wait = false;
+      if (s.ms && msAhead(s.ms, t) < 0) {
+        // (nothing's there yet: it waits for it)
+        wait = !s.paused && s.ready >= 3;
+        s.ready = Math.min(s.ready, 1);
+      }
       host.mediaSeek(s.id, t);
-      later(el, function () { fire(el, "seeking"); });
+      later(el, function () { fire(el, "seeking"); if (wait) fire(el, "waiting"); });
     }
 
     ro("networkState", function () { return st(this).network; });
@@ -927,12 +985,19 @@
     ro("ended", function () { var s = st(this); return s.ended && !this.hasAttribute("loop"); });
     ro("seeking", function () { return st(this).seeking; });
     ro("buffered", function () {
-      var s = st(this), end = s.id && s.ready >= 1 ? host.mediaBuffered(s.id) : 0;
+      var s = st(this);
+      if (s.ms) return ranges(pairs(host.msBuffered(s.ms.id)));
+      var end = s.id && s.ready >= 1 ? host.mediaBuffered(s.id) : 0;
       return ranges(end > 0 ? [[0, end]] : []);
     });
     ro("played", noRanges);
     ro("seekable", function () {
       var s = st(this);
+      if (s.ms && host.msDuration(s.ms.id) === Infinity) {
+        var b = pairs(host.msBuffered(s.ms.id)), live = s.ms.live;
+        if (live) return ranges(b.length ? [[Math.min(live[0], b[0][0]), Math.max(live[1], b[b.length - 1][1])]] : [live]);
+        return ranges(b.length ? [[0, b[b.length - 1][1]]] : []);
+      }
       return ranges(s.ready >= 1 && s.duration > 0 && s.duration < Infinity ? [[0, s.duration]] : []);
     });
     ro("textTracks", function () { var s = st(this); return s.text || (s.text = trackList()); });
@@ -1077,6 +1142,455 @@
     });
     // (Setting src, the property or the attribute, loads: the document
     // tells the element, mediaHook's "src".)
+
+    // --------------------------------------------- Media Source Extensions --
+    // MediaSource and SourceBuffer: what script appends (WebM) is parsed
+    // and buffered by the engine (media.Source), and a media element whose
+    // src is a MediaSource's object URL plays it.
+    var msOf = new WeakMap(), sbOf = new WeakMap(), msURLs = new Map(), token = {};
+    function msState(o) { var m = msOf.get(o); if (!m) throw new TypeError("Illegal invocation"); return m; }
+    function sbState(o) { var b = sbOf.get(o); if (!b) throw new TypeError("Illegal invocation"); return b; }
+    function invalid(what, why) { return new DOMException("Failed to execute '" + what + "': " + why, "InvalidStateError"); }
+    function handlers(proto, names) {
+      names.forEach(function (t) {
+        var slot = "__on" + t;
+        Object.defineProperty(proto, "on" + t, {
+          configurable: true, enumerable: true,
+          get: function () { return this[slot] || null; },
+          set: function (f) {
+            if (this[slot]) this.removeEventListener(t, this[slot]);
+            this[slot] = typeof f === "function" ? f : null;
+            if (this[slot]) this.addEventListener(t, this[slot]);
+          },
+        });
+      });
+    }
+    function task(f) { g.setTimeout(f, 0); }
+    function simple(target, type) { target.dispatchEvent(new Event(type)); }
+    function pairs(flat) { var out = []; for (var i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], flat[i + 1]]); return out; }
+
+    class SourceBufferList extends EventTarget {
+      constructor(t) { if (t !== token) throw new TypeError("Illegal constructor"); super(); this.__list = []; }
+      get length() { return this.__list.length; }
+      [Symbol.iterator]() { return this.__list.slice()[Symbol.iterator](); }
+    }
+    handlers(SourceBufferList.prototype, ["addsourcebuffer", "removesourcebuffer"]);
+    function listSet(l, list) {
+      for (var i = list.length; i < l.__list.length; i++) delete l[i];
+      l.__list = list;
+      list.forEach(function (b, i) { Object.defineProperty(l, i, { value: b, configurable: true, enumerable: true }); });
+    }
+    function listAdd(l, b) { if (l.__list.indexOf(b) < 0) { listSet(l, l.__list.concat([b])); task(function () { simple(l, "addsourcebuffer"); }); } }
+    function listRemove(l, b) {
+      var i = l.__list.indexOf(b);
+      if (i < 0) return false;
+      listSet(l, l.__list.filter(function (x) { return x !== b; }));
+      task(function () { simple(l, "removesourcebuffer"); });
+      return true;
+    }
+
+    class MediaSource extends EventTarget {
+      constructor() {
+        super();
+        msOf.set(this, { id: host.msNew(), state: "closed", el: null, bufs: new SourceBufferList(token), active: new SourceBufferList(token), live: null, self: this });
+      }
+      get sourceBuffers() { return msState(this).bufs; }
+      get activeSourceBuffers() { return msState(this).active; }
+      get readyState() { return msState(this).state; }
+      get duration() { var m = msState(this); return m.state === "closed" ? NaN : host.msDuration(m.id); }
+      set duration(v) {
+        var m = msState(this);
+        v = +v;
+        if (v < 0 || v !== v) throw new TypeError("Failed to set the 'duration' property on 'MediaSource': The value provided (" + v + ") is negative or NaN.");
+        if (m.state !== "open") throw invalid("duration", "The MediaSource's readyState is not 'open'.");
+        if (anyUpdating(m)) throw invalid("duration", "The 'updating' attribute is true on one or more of this MediaSource's SourceBuffers.");
+        if (v < host.msHighest(m.id, true)) throw invalid("duration", "Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.");
+        durationChange(m, v);
+      }
+      addSourceBuffer(type) {
+        var m = msState(this);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'addSourceBuffer' on 'MediaSource': 1 argument required, but only 0 present.");
+        type = String(type);
+        if (type === "") throw new TypeError("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty.");
+        if (!host.msSupports(type)) throw new DOMException("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('" + type + "') is unsupported.", "NotSupportedError");
+        if (m.state !== "open") throw invalid("addSourceBuffer", "The MediaSource's readyState is not 'open'.");
+        var id = host.msAdd(m.id, type);
+        if (!id) throw new DOMException("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('" + type + "') is unsupported.", "NotSupportedError");
+        var sb = new SourceBuffer(token);
+        sbOf.set(sb, { id: id, ms: m, updating: false, removed: false, gen: 0, mode: "segments", offset: 0, winStart: 0, winEnd: Infinity, inited: false });
+        listAdd(m.bufs, sb);
+        return sb;
+      }
+      removeSourceBuffer(sb) {
+        var m = msState(this);
+        if (!(sb instanceof SourceBuffer)) throw new TypeError("Failed to execute 'removeSourceBuffer' on 'MediaSource': parameter 1 is not of type 'SourceBuffer'.");
+        var b = sbOf.get(sb);
+        if (!b || m.bufs.__list.indexOf(sb) < 0) throw new DOMException("Failed to execute 'removeSourceBuffer' on 'MediaSource': The SourceBuffer provided is not contained in this MediaSource.", "NotFoundError");
+        dropBuffer(m, sb, b);
+      }
+      endOfStream(error) {
+        var m = msState(this);
+        if (error !== undefined && error !== "network" && error !== "decode") throw new TypeError("Failed to execute 'endOfStream' on 'MediaSource': The provided value '" + error + "' is not a valid enum value of type EndOfStreamError.");
+        if (m.state !== "open") throw invalid("endOfStream", "The MediaSource's readyState is not 'open'.");
+        if (anyUpdating(m)) throw invalid("endOfStream", "The 'updating' attribute is true on one or more of this MediaSource's SourceBuffers.");
+        endOfStream(m, error);
+      }
+      setLiveSeekableRange(start, end) {
+        var m = msState(this);
+        if (m.state !== "open") throw invalid("setLiveSeekableRange", "The MediaSource's readyState is not 'open'.");
+        start = +start; end = +end;
+        if (start < 0 || start > end) throw new TypeError("Failed to execute 'setLiveSeekableRange' on 'MediaSource': The start provided (" + start + ") is outside the range (0, " + end + ").");
+        m.live = [start, end];
+      }
+      clearLiveSeekableRange() {
+        var m = msState(this);
+        if (m.state !== "open") throw invalid("clearLiveSeekableRange", "The MediaSource's readyState is not 'open'.");
+        m.live = null;
+      }
+      static isTypeSupported(type) {
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'isTypeSupported' on 'MediaSource': 1 argument required, but only 0 present.");
+        return host.msSupports(String(type));
+      }
+      static get canConstructInDedicatedWorker() { return false; }
+    }
+    handlers(MediaSource.prototype, ["sourceopen", "sourceended", "sourceclose"]);
+    function anyUpdating(m) { return m.bufs.__list.some(function (sb) { return sbOf.get(sb).updating; }); }
+    function setState(m, state) {
+      if (m.state === state) return;
+      m.state = state;
+      var ev = state === "open" ? "sourceopen" : state === "ended" ? "sourceended" : "sourceclose";
+      task(function () { simple(m.self, ev); });
+    }
+    // (appending, removing or setting things on a stream that's ended
+    // opens it again)
+    function reopen(m) {
+      if (m.state === "ended") { host.msEnded(m.id, false); setState(m, "open"); }
+    }
+    function durationChange(m, d) {
+      var old = host.msDuration(m.id);
+      if (old === d) return;
+      var high = 0;
+      m.bufs.__list.forEach(function (sb) {
+        var r = pairs(host.sbBuffered(sbOf.get(sb).id));
+        if (r.length) high = Math.max(high, r[r.length - 1][1]);
+      });
+      if (d < high) d = high;
+      host.msSetDuration(m.id, d);
+      if (m.el) {
+        var el = m.el, s = st(el);
+        if (s.ready >= 1 && s.duration !== d) {
+          var cur = el.currentTime;
+          s.duration = d;
+          later(el, function () { fire(el, "durationchange"); });
+          if (cur > d) seek(el, s, d); // (the time's past the end now)
+        }
+      }
+    }
+    function endOfStream(m, error) {
+      setState(m, "ended");
+      if (error === undefined) {
+        durationChange(m, host.msHighest(m.id, false));
+        host.msEnded(m.id, true);
+        if (m.el) msReady(m.el, st(m.el));
+        return;
+      }
+      if (!m.el) return;
+      var el = m.el, s = st(el);
+      if (s.ready === 0) failed(el, s, 4);
+      else if (error === "decode") corrupt(el, s);
+      else { s.error = mediaError(2, "MEDIA_ELEMENT_ERROR: Network error"); s.network = 1; fire(el, "error"); }
+    }
+    // corrupt: the media can't be decoded (once it's had its metadata).
+    function corrupt(el, s) {
+      s.error = mediaError(3, "MEDIA_ELEMENT_ERROR: Decode error");
+      s.network = 1;
+      fire(el, "error");
+    }
+    // msInit: each SourceBuffer's had its initialization segment: the
+    // element has its metadata.
+    function msInit(m) {
+      var el = m.el;
+      if (!el) return;
+      var s = st(el);
+      if (s.ready >= 1 || !m.bufs.__list.length || !m.bufs.__list.every(function (sb) { return sbOf.get(sb).inited; })) return;
+      s.duration = host.msDuration(m.id);
+      s.ready = 1;
+      fire(el, "durationchange");
+      if (el instanceof V) {
+        var size = host.msVideoSize(m.id); // (w × 65536 + h)
+        s.vw = Math.floor(size / 65536);
+        s.vh = size % 65536;
+        if (s.vw) fire(el, "resize");
+      }
+      fire(el, "loadedmetadata");
+      if (s.time > 0) seek(el, s, s.time); // (a time set before)
+    }
+    // msAhead is how much is buffered from t on (-1: t isn't buffered).
+    function msAhead(m, t) {
+      var r = pairs(host.msBuffered(m.id));
+      for (var i = 0; i < r.length; i++) {
+        if (t >= r[i][0] - 0.25 && t < r[i][1]) return r[i][1] - t;
+      }
+      return -1;
+    }
+    // msReady: the element's readyState, from what's buffered at the
+    // time (and its events, as it goes up or down).
+    function msReady(el, s, noUp) {
+      var m = s.ms;
+      if (!m || s.ready < 1 || s.error) return;
+      var t = el.currentTime, ahead = msAhead(m, t), want = 1;
+      if (ahead >= 0) want = ahead >= 0.1 || m.state === "ended" ? 4 : 2;
+      else if (m.state === "ended" && t >= host.msHighest(m.id, false) - 0.05) want = 4; // (at the end)
+      if (s.seeking) want = Math.min(want, 2); // (no further till it's sought)
+      var was = s.ready;
+      if (want === was) return;
+      if (want < was) {
+        s.ready = want;
+        if (want < 3 && was >= 3 && !s.paused) fire(el, "waiting");
+        return;
+      }
+      // (HAVE_CURRENT_DATA at once; more a task later, as browsers
+      // have it: after the append's updateend)
+      if (was < 2) {
+        s.ready = 2;
+        if (!s.hadData) { s.hadData = true; fire(el, "loadeddata"); }
+      }
+      if (want >= 3 && !s.msUp && !noUp) {
+        s.msUp = true;
+        later(el, function () {
+          s.msUp = false;
+          if (s.ms !== m || s.ready < 2 || s.ready >= 3 || s.seeking) return;
+          var t = el.currentTime, ahead = msAhead(m, t);
+          if (ahead >= 0.1 || ahead >= 0 && m.state === "ended" || m.state === "ended" && t >= host.msHighest(m.id, false) - 0.05) enough(el, s, s.id);
+        });
+      }
+    }
+    function dropBuffer(m, sb, b) {
+      if (b.updating) {
+        b.gen++;
+        b.updating = false;
+        task(function () { simple(sb, "abort"); simple(sb, "updateend"); });
+      }
+      listRemove(m.active, sb);
+      listRemove(m.bufs, sb);
+      b.removed = true;
+      host.msRemove(m.id, b.id);
+    }
+    // attach: a media element plays the MediaSource (its src is its URL).
+    function attach(el, s, m) {
+      if (m.state !== "closed") { later(el, function () { failed(el, s, 4); }); return; }
+      m.el = el;
+      s.ms = m;
+      var id = host.msOpen(m.id, el instanceof V);
+      s.id = id;
+      byId.set(id, el);
+      host.mediaVolume(id, level(el, s));
+      host.mediaRate(id, s.rate);
+      setState(m, "open");
+    }
+    // detach: it doesn't any more (it loads something else, or failed).
+    function detach(s) {
+      var m = s.ms;
+      s.ms = null;
+      if (!m) return;
+      m.el = null;
+      host.msSetDuration(m.id, NaN);
+      host.msEnded(m.id, false);
+      m.live = null;
+      m.active.__list.slice().forEach(function (sb) { listRemove(m.active, sb); });
+      m.bufs.__list.slice().forEach(function (sb) { dropBuffer(m, sb, sbOf.get(sb)); });
+      setState(m, "closed");
+    }
+    mediaSourceURL = function (o) {
+      var m = msOf.get(o);
+      if (!m) return null;
+      var u = host.blobURL(new ArrayBuffer(0), "");
+      host.blobRevoke(u); // (the URL's the MediaSource's, not a Blob's)
+      msURLs.set(u, m);
+      return u;
+    };
+    mediaSourceRevoke = function (u) { msURLs.delete(u); };
+
+    class SourceBuffer extends EventTarget {
+      constructor(t) { if (t !== token) throw new TypeError("Illegal constructor"); super(); }
+      get mode() { return sbState(this).mode; }
+      set mode(v) {
+        var b = sbState(this);
+        v = String(v);
+        if (v !== "segments" && v !== "sequence") return;
+        if (b.removed) throw invalid("mode", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("mode", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        if (v === "segments" && b.generates) throw new TypeError("Failed to set the 'mode' property on 'SourceBuffer': The mode value provided (segments) is invalid for a byte stream format that uses generated timestamps.");
+        reopen(b.ms);
+        if (host.sbParsing(b.id)) throw invalid("mode", "The mode attribute cannot be changed while the SourceBuffer is parsing a media segment.");
+        b.mode = v;
+        host.sbSequence(b.id, v === "sequence");
+      }
+      get updating() { return sbState(this).updating; }
+      get buffered() {
+        var b = sbState(this);
+        if (b.removed) throw invalid("buffered", "This SourceBuffer has been removed from the parent media source.");
+        // (the same object while what's buffered is the same)
+        var flat = host.sbBuffered(b.id), key = flat.join();
+        if (!b.ranges || b.rangesKey !== key) { b.ranges = ranges(pairs(flat)); b.rangesKey = key; }
+        return b.ranges;
+      }
+      get timestampOffset() { var b = sbState(this); return b.removed ? b.offset : (b.offset = host.sbOffset(b.id)); }
+      set timestampOffset(v) {
+        var b = sbState(this);
+        v = +v;
+        if (!isFinite(v)) throw new TypeError("Failed to set the 'timestampOffset' property on 'SourceBuffer': The provided double value is non-finite.");
+        if (b.removed) throw invalid("timestampOffset", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("timestampOffset", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        reopen(b.ms);
+        if (host.sbParsing(b.id)) throw invalid("timestampOffset", "The timestamp offset cannot be changed while the SourceBuffer is parsing a media segment.");
+        b.offset = v;
+        sbSet(b);
+      }
+      get appendWindowStart() { return sbState(this).winStart; }
+      set appendWindowStart(v) {
+        var b = sbState(this);
+        v = +v;
+        if (!isFinite(v)) throw new TypeError("Failed to set the 'appendWindowStart' property on 'SourceBuffer': The provided double value is non-finite.");
+        if (b.removed) throw invalid("appendWindowStart", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("appendWindowStart", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        if (v < 0 || v >= b.winEnd) throw new TypeError("Failed to set the 'appendWindowStart' property on 'SourceBuffer': The value provided (" + v + ") is outside the range [0, " + b.winEnd + ").");
+        b.winStart = v;
+        sbSet(b);
+      }
+      get appendWindowEnd() { return sbState(this).winEnd; }
+      set appendWindowEnd(v) {
+        var b = sbState(this);
+        v = +v;
+        if (v !== v) throw new TypeError("Failed to set the 'appendWindowEnd' property on 'SourceBuffer': The value provided is NaN.");
+        if (b.removed) throw invalid("appendWindowEnd", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("appendWindowEnd", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        if (v <= b.winStart) throw new TypeError("Failed to set the 'appendWindowEnd' property on 'SourceBuffer': The value provided (" + v + ") is less than or equal to the minimum value (" + b.winStart + ").");
+        b.winEnd = v;
+        sbSet(b);
+      }
+      get audioTracks() { var b = sbState(this); return b.audio || (b.audio = trackList()); }
+      get videoTracks() { var b = sbState(this); return b.video || (b.video = trackList()); }
+      get textTracks() { var b = sbState(this); return b.text || (b.text = trackList()); }
+      appendBuffer(data) {
+        var b = sbState(this), sb = this;
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'appendBuffer' on 'SourceBuffer': 1 argument required, but only 0 present.");
+        var bytes;
+        // (a copy: what's appended is what it was now; a detached
+        // buffer's is nothing)
+        if (data instanceof ArrayBuffer || typeof SharedArrayBuffer !== "undefined" && data instanceof SharedArrayBuffer) {
+          try { bytes = new Uint8Array(data.slice(0)); } catch (e) { bytes = new Uint8Array(0); }
+        } else if (ArrayBuffer.isView(data)) {
+          try { bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)); } catch (e) { bytes = new Uint8Array(0); }
+        } else throw new TypeError("Failed to execute 'appendBuffer' on 'SourceBuffer': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
+        if (b.removed) throw invalid("appendBuffer", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("appendBuffer", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        var m = b.ms;
+        if (m.el && st(m.el).error) throw invalid("appendBuffer", "The HTMLMediaElement.error attribute is not null.");
+        reopen(m);
+        b.updating = true;
+        var gen = ++b.gen;
+        task(function () {
+          if (b.gen !== gen) { simple(sb, "updatestart"); return; }
+          simple(sb, "updatestart");
+          if (b.gen !== gen) return;
+          var r = host.sbAppend(b.id, bytes.buffer);
+          if (r < 0) {
+            // The append error algorithm.
+            host.sbAbort(b.id);
+            b.updating = false;
+            simple(sb, "error");
+            simple(sb, "updateend");
+            if (m.state === "open" && !anyUpdating(m)) endOfStream(m, "decode");
+            return;
+          }
+          if (r === 3) {
+            b.inited = true;
+            listSet(m.active, m.bufs.__list.filter(function (x) { return sbOf.get(x).inited; }));
+            task(function () { simple(m.active, "addsourcebuffer"); });
+          }
+          b.offset = host.sbOffset(b.id);
+          if (r > 0) msInit(m);
+          if (m.el) {
+            var es = st(m.el), d = host.msDuration(m.id);
+            if (es.ready >= 1 && es.duration !== d) {
+              // (what was appended goes past the duration)
+              es.duration = d;
+              var el = m.el;
+              later(el, function () { fire(el, "durationchange"); });
+            }
+            msReady(m.el, es, true);
+          }
+          task(function () {
+            if (b.gen !== gen) return;
+            b.updating = false;
+            simple(sb, "update");
+            simple(sb, "updateend");
+            if (m.el) msReady(m.el, st(m.el)); // (canplay, a task after)
+          });
+        });
+      }
+      abort() {
+        var b = sbState(this), sb = this;
+        if (b.removed) throw invalid("abort", "This SourceBuffer has been removed from the parent media source.");
+        if (b.ms.state !== "open") throw invalid("abort", "The parent media source's readyState is not 'open'.");
+        if (b.removing) throw invalid("abort", "Aborting asynchronous remove() operation is disallowed.");
+        if (b.updating) {
+          b.gen++;
+          b.updating = false;
+          task(function () { simple(sb, "abort"); simple(sb, "updateend"); });
+        }
+        host.sbAbort(b.id);
+        b.winStart = 0;
+        b.winEnd = Infinity;
+        sbSet(b);
+      }
+      remove(start, end) {
+        var b = sbState(this), sb = this;
+        if (arguments.length < 2) throw new TypeError("Failed to execute 'remove' on 'SourceBuffer': 2 arguments required, but only " + arguments.length + " present.");
+        start = +start; end = +end;
+        if (!isFinite(start)) throw new TypeError("Failed to execute 'remove' on 'SourceBuffer': The provided double value is non-finite.");
+        if (b.removed) throw invalid("remove", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("remove", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        var dur = host.msDuration(b.ms.id);
+        if (dur !== dur || start < 0 || start > dur) throw new TypeError("Failed to execute 'remove' on 'SourceBuffer': The start provided (" + start + ") is outside the range (0, " + dur + ").");
+        if (end !== end || end <= start) throw new TypeError("Failed to execute 'remove' on 'SourceBuffer': The end value provided (" + end + ") must be greater than the start value provided (" + start + ").");
+        reopen(b.ms);
+        b.updating = true;
+        b.removing = true;
+        var gen = ++b.gen;
+        task(function () {
+          simple(sb, "updatestart");
+          if (b.gen !== gen) return;
+          host.sbRemove(b.id, start, end);
+          if (b.ms.el) msReady(b.ms.el, st(b.ms.el));
+          task(function () {
+            b.removing = false;
+            if (b.gen !== gen) return;
+            b.updating = false;
+            simple(sb, "update");
+            simple(sb, "updateend");
+          });
+        });
+      }
+      changeType(type) {
+        var b = sbState(this);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'changeType' on 'SourceBuffer': 1 argument required, but only 0 present.");
+        type = String(type);
+        if (type === "") throw new TypeError("Failed to execute 'changeType' on 'SourceBuffer': The type provided is empty.");
+        if (b.removed) throw invalid("changeType", "This SourceBuffer has been removed from the parent media source.");
+        if (b.updating) throw invalid("changeType", "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.");
+        if (!host.msSupports(type)) throw new DOMException("Failed to execute 'changeType' on 'SourceBuffer': The type provided ('" + type + "') is not supported.", "NotSupportedError");
+        reopen(b.ms);
+        host.sbAbort(b.id);
+      }
+    }
+    handlers(SourceBuffer.prototype, ["updatestart", "update", "updateend", "error", "abort"]);
+    function sbSet(b) { host.sbSet(b.id, b.offset, b.winStart, b.winEnd); }
+    [MediaSource, SourceBuffer, SourceBufferList].forEach(function (c) {
+      Object.defineProperty(c.prototype, Symbol.toStringTag, { value: c.name, configurable: true });
+      def(g, c.name, c);
+    });
 
     var VP = V.prototype;
     Object.defineProperty(VP, "videoWidth", { get: function () { return st(this).vw || 0; }, configurable: true, enumerable: true });
@@ -2072,10 +2586,15 @@
   // A Blob's URL: its contents, which fetch, scripts and workers load
   // (the engine's, for the page's life or until revoked).
   URL.createObjectURL = function createObjectURL(b) {
+    var ms = mediaSourceURL && mediaSourceURL(b);
+    if (ms) return ms;
     if (!(b instanceof g.Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
     return host.blobURL(blobBuffer(b), b.type);
   };
-  URL.revokeObjectURL = function revokeObjectURL(u) { host.blobRevoke(String(u)); };
+  URL.revokeObjectURL = function revokeObjectURL(u) {
+    if (mediaSourceRevoke) mediaSourceRevoke(String(u));
+    host.blobRevoke(String(u));
+  };
   URL.parse = function parse(u, b) {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'parse' on 'URL': 1 argument required, but only 0 present.");
     try { return new URL(u, b); } catch (e) { return null; }

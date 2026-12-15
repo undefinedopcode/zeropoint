@@ -380,9 +380,8 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 		}
 		return canvas2d.Image{W: pw, H: ph, Pix: pix}, foreign, true
 	}
-	// <video> has no frames here; the rest aren't sources.
 	if n.Is(atom.Video) {
-		return img, false, false
+		return e.videoImage(n) // (the picture showing, once there is one)
 	}
 	panic(e.vm.NewTypeError("Failed to execute '" + what + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'."))
 }

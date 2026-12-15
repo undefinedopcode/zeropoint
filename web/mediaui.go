@@ -14,6 +14,7 @@ import (
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"golang.org/x/net/html/atom"
@@ -270,4 +271,32 @@ func (p zeroPaint) MediaFrame(n *dom.Node) bool {
 		return false
 	}
 	return !n.HasAttr("poster") || m.played
+}
+
+// videoImage is the picture a <video> shows, as canvases draw it
+// (drawImage(video)), and whether it's from another origin; ok false:
+// it has none yet.
+func (e *scriptEnv) videoImage(n *dom.Node) (img canvas2d.Image, foreign, ok bool) {
+	m := e.mediaUIs[n]
+	if m == nil || m.ready < 2 {
+		return img, false, false
+	}
+	p := e.media[m.id]
+	if p == nil {
+		return img, false, false
+	}
+	f := p.frame()
+	if f == nil || f.w <= 0 || f.h <= 0 {
+		return img, false, false
+	}
+	src := n.Attr("src")
+	if src == "" {
+		for k := n.FirstChild; k != nil; k = k.Next {
+			if k.Type == dom.ElementNode && k.Is(atom.Source) && k.HasAttr("src") {
+				src = k.Attr("src")
+				break
+			}
+		}
+	}
+	return canvas2d.Image{W: f.w, H: f.h, Pix: f.rgba}, src != "" && e.crossOrigin(e.z.resolve(src)), true
 }

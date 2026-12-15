@@ -9,6 +9,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/url"
@@ -39,6 +40,9 @@ type mediaPlayer struct {
 	// "seeked", "ended". It's called on any goroutine.
 	notify func(ev string, v float64)
 	video  bool // (a <video>'s: it shows the pictures)
+	// src is the MediaSource it plays, if it does (what's appended to
+	// it, not a resource fetched).
+	src *media.Source
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -59,6 +63,10 @@ type mediaPlayer struct {
 	loaded  bool // the resource has all come
 	dur     float64
 	size    int64 // the resource's size, if it said
+	// (a MediaSource's: whether there's enough to play at the time, as
+	// "ready" tells the element; a seek's "seeked" waits for it)
+	enough     bool
+	seekedWait bool
 
 	// A <video>'s pictures: decoded a few ahead by a goroutine of their
 	// own, by the same clock (now) as the sound (a video without sound
@@ -99,6 +107,20 @@ func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, notify func(stri
 		dur: math.NaN(), video: dest == "video"}
 	p.cond = sync.NewCond(&p.mu)
 	go p.download(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: dest})
+	go p.decode()
+	return p
+}
+
+// openMediaSource starts playing a MediaSource's media for an element.
+func (z *Zero) openMediaSource(src *media.Source, dest string, notify func(string, float64)) *mediaPlayer {
+	mixer := z.audioOut
+	if mixer == nil {
+		mixer = silentMixer()
+	}
+	p := &mediaPlayer{mixer: mixer, buf: media.NewBuffer(), cancel: func() {}, notify: notify, vol: 1, rate: 1,
+		dur: math.NaN(), video: dest == "video", src: src, loaded: true}
+	p.buf.Finish(nil)
+	p.cond = sync.NewCond(&p.mu)
 	go p.decode()
 	return p
 }
@@ -170,8 +192,37 @@ func (p *mediaPlayer) finished() {
 
 // decode opens the stream, then keeps half a second decoded ahead.
 func (p *mediaPlayer) decode() {
-	s, err := media.Open(p.buf)
-	if err == nil && p.video && media.HasVideo(s) {
+	var s media.Stream
+	var err error
+	if p.src != nil {
+		// (a MediaSource's: once each SourceBuffer's had its
+		// initialization segment)
+		for {
+			ver := p.src.Version()
+			p.mu.Lock()
+			closed := p.closed
+			p.mu.Unlock()
+			if closed {
+				return
+			}
+			if p.src.Ready() {
+				break
+			}
+			p.src.Wait(ver)
+		}
+		var v media.Video
+		s, v, err = media.OpenSource(p.src, p.video)
+		if v != nil {
+			p.mu.Lock()
+			p.vid = v
+			p.vw, p.vh = v.Size()
+			p.mu.Unlock()
+			go p.decodeVideo()
+		}
+	} else {
+		s, err = media.Open(p.buf)
+	}
+	if err == nil && p.src == nil && p.video && media.HasVideo(s) {
 		v, verr := media.OpenVideo(p.buf)
 		if verr != nil {
 			err = media.ErrUnsupported // (pictures it can't decode: H.264)
@@ -244,15 +295,32 @@ func (p *mediaPlayer) decode() {
 				p.now, t = to, to
 				res = resampler{}
 			}
+			now := gen == p.seekGen && p.src == nil
+			if p.src != nil && gen == p.seekGen {
+				p.seekedWait = true // (once there's something there)
+				p.enough = false
+			}
 			p.mu.Unlock()
-			if err == nil && gen == p.seekGen {
+			if err == nil && now {
 				p.notify("seeked", to)
 			}
 			continue
 		}
 		rate, gen := p.rate, p.seekGen
 		p.mu.Unlock()
+		ver := 0
+		if p.src != nil {
+			ver = p.src.Version()
+		}
 		n, err := s.Read(in)
+		if n == 0 && err == media.ErrStalled {
+			// (a MediaSource's: nothing's been appended there yet)
+			p.src.Wait(ver)
+			continue
+		}
+		if err == media.ErrStalled {
+			err = nil
+		}
 		frames := n / ch
 		stereo := make([]float32, frames*2)
 		for i := 0; i < frames; i++ {
@@ -277,7 +345,26 @@ func (p *mediaPlayer) decode() {
 				p.eos = true // (the end, or what can't be decoded)
 			}
 		}
+		var tell []string
+		if p.src != nil && gen == p.seekGen && (p.queued >= audio.Rate/10 || p.eos) {
+			if p.seekedWait {
+				p.seekedWait = false
+				tell = append(tell, "seeked")
+			}
+			if !p.enough {
+				p.enough = true
+				tell = append(tell, "ready")
+			}
+		}
+		to := p.seekTo
 		p.mu.Unlock()
+		for _, ev := range tell {
+			if ev == "seeked" {
+				p.notify(ev, to)
+			} else {
+				p.notify(ev, 4)
+			}
+		}
 	}
 }
 
@@ -310,11 +397,18 @@ func (p *mediaPlayer) Mix(buf []float32) {
 	end := len(p.chunks) == 0 && p.eos && !p.ended
 	if end {
 		p.ended, p.playing = true, false
-		if !math.IsNaN(p.dur) {
+		if !math.IsNaN(p.dur) && p.src == nil {
 			p.now = p.dur
 		}
 	}
+	starved := p.src != nil && i < want && len(p.chunks) == 0 && !p.eos && p.enough
+	if starved {
+		p.enough = false // (it's run out: it waits for more)
+	}
 	p.mu.Unlock()
+	if starved {
+		go p.notify("ready", 2)
+	}
 	if end {
 		go func() {
 			// (out of the mixer, unless it's playing again already: the
@@ -365,6 +459,9 @@ func (p *mediaPlayer) seek(t float64) {
 	p.now = t
 	p.cond.Broadcast()
 	p.mu.Unlock()
+	if p.src != nil {
+		p.src.Interrupt()
+	}
 }
 
 func (p *mediaPlayer) setVolume(v float64) {
@@ -410,6 +507,9 @@ func (p *mediaPlayer) close() {
 	p.chunks = nil
 	p.cond.Broadcast()
 	p.mu.Unlock()
+	if p.src != nil {
+		p.src.Interrupt()
+	}
 	p.cancel()
 	p.buf.Close()
 }
@@ -523,10 +623,32 @@ func mediaIn(n *dom.Node) []*dom.Node {
 func (p *mediaPlayer) decodeVideo() {
 	v := p.vid
 	seq := 0
+	// frame is the next picture; a MediaSource's waits for what's not
+	// been appended yet (errSuperseded if it's sought, or closed, while
+	// it waits).
 	frame := func() (videoFrame, error) {
-		t, w, h, px, err := v.Next()
-		seq++
-		return videoFrame{t: t, w: w, h: h, rgba: px, seq: seq}, err
+		for {
+			ver := 0
+			if p.src != nil {
+				ver = p.src.Version()
+			}
+			p.mu.Lock()
+			gen := p.seekGen
+			p.mu.Unlock()
+			t, w, h, px, err := v.Next()
+			if err == media.ErrStalled {
+				p.src.Wait(ver)
+				p.mu.Lock()
+				gone := p.closed || gen != p.seekGen
+				p.mu.Unlock()
+				if gone {
+					return videoFrame{}, errSuperseded
+				}
+				continue
+			}
+			seq++
+			return videoFrame{t: t, w: w, h: h, rgba: px, seq: seq}, err
+		}
 	}
 	for {
 		p.mu.Lock()
@@ -544,6 +666,9 @@ func (p *mediaPlayer) decodeVideo() {
 			eos := v.Seek(to) != nil
 			for !eos {
 				f, err := frame()
+				if err == errSuperseded {
+					break
+				}
 				if err != nil {
 					eos = true
 					break
@@ -565,7 +690,7 @@ func (p *mediaPlayer) decodeVideo() {
 		p.mu.Unlock()
 		f, err := frame()
 		p.mu.Lock()
-		if gen == p.seekGen {
+		if gen == p.seekGen && err != errSuperseded {
 			if err != nil {
 				p.vEOS = true
 			} else {
@@ -573,9 +698,18 @@ func (p *mediaPlayer) decodeVideo() {
 				p.passFrames()
 			}
 		}
+		resized := err == nil && f.w > 0 && (f.w != p.vw || f.h != p.vh)
+		if resized {
+			p.vw, p.vh = f.w, f.h
+		}
 		p.mu.Unlock()
+		if resized {
+			p.notify("resize", float64(f.w*65536+f.h))
+		}
 	}
 }
+
+var errSuperseded = errors.New("superseded")
 
 // frame is the picture showing: the last at or before the time (the
 // first, before it begins), or nil.
