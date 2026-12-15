@@ -52,6 +52,8 @@ var (
 	limit    = flag.Int("n", 0, "run at most this many tests (0: all)")
 	verbose  = flag.Bool("v", false, "print each test's result as it comes")
 	scale    = flag.Float64("scale", 0.5, "scale the tests' timeouts by this (testharness's timeout_multiplier): our failures are mostly timeouts, and slow")
+	httpsOn  = flag.Bool("https", false, "run the .https. tests too (with -serve: wpt serve makes a CA of its own, which the children trust)")
+	httpsURL = flag.String("https-base", "https://web-platform.localhost:18443", "where the .https. tests are served")
 	child    = flag.Bool("child", false, "(run tests named on stdin: the runner's children)")
 )
 
@@ -175,8 +177,8 @@ func load(prefixes []string) ([]test, int) {
 					}
 					u = "/" + strings.TrimPrefix(u, "/")
 					extras, _ := it[1].(map[string]any)
-					if extras["testdriver"] == true || strings.Contains(u, ".https.") || strings.Contains(u, ".h2.") ||
-						strings.Contains(u, "/https/") || strings.Contains(u, "shadowrealm") {
+					if extras["testdriver"] == true || !*httpsOn && isHTTPS(u) || strings.Contains(u, ".h2.") ||
+						strings.Contains(u, "shadowrealm") {
 						skipped++
 						skippedResults = append(skippedResults, Result{Test: u, Status: "SKIP"})
 						continue
@@ -190,6 +192,12 @@ func load(prefixes []string) ([]test, int) {
 	sort.Slice(tests, func(i, j int) bool { return tests[i].url < tests[j].url })
 	return tests, skipped
 }
+
+// isHTTPS says the test at u is to be loaded over https.
+func isHTTPS(u string) bool { return strings.Contains(u, ".https.") || strings.Contains(u, "/https/") }
+
+// caFile is the CA the server's certificates are from (-https -serve).
+var caFile string
 
 // under says p is one of prefixes or inside one (all, without any).
 func under(p string, prefixes []string) bool {
@@ -216,14 +224,31 @@ func within(p string, prefixes []string) bool {
 
 // startServer runs wpt serve with a config of its own, till stop.
 func startServer() (stop func()) {
+	// (a server left from before would answer for this one, which
+	// couldn't have the ports)
+	if r, err := http.Get(*base + "/resources/testharness.js"); err == nil {
+		r.Body.Close()
+		log.Fatal("something's already serving at ", *base, ": stop it first, or run without -serve")
+	}
 	cfg, err := os.CreateTemp("", "wptrun-config-*.json")
 	if err != nil {
 		log.Fatal(err)
 	}
+	// (https: certificates for these hosts, from a CA made for the run)
+	ssl, certs := "", ""
+	if *httpsOn {
+		certs, err = os.MkdirTemp("", "wptrun-certs-*")
+		if err != nil {
+			log.Fatal(err)
+		}
+		caFile = filepath.Join(certs, "cacert.pem")
+		b, _ := json.Marshal(certs)
+		ssl = `, "ssl": {"type": "openssl", "openssl": {"base_path": ` + string(b) + `, "force_regenerate": true}}`
+	}
 	fmt.Fprint(cfg, `{"browser_host": "web-platform.localhost",
  "alternate_hosts": {"alt": "not-web-platform.localhost"},
  "server_host": "127.0.0.1", "check_subdomains": false,
- "ports": {"http": [18000, "auto"], "https": [18443, 18444], "h2": [19000], "dns": [18053]}}`)
+ "ports": {"http": [18000, "auto"], "https": [18443, 18444], "h2": [19000], "dns": [18053]}`+ssl+`}`)
 	cfg.Close()
 	cmd := exec.Command(filepath.Join(*wptDir, "wpt"), "serve", "--config", cfg.Name())
 	cmd.Dir = *wptDir
@@ -242,6 +267,9 @@ func startServer() (stop func()) {
 			cmd.Process.Kill()
 		}
 		os.Remove(cfg.Name())
+		if certs != "" {
+			os.RemoveAll(certs)
+		}
 		logf.Close()
 		os.Remove(logf.Name())
 	}
@@ -364,7 +392,10 @@ func startChild() *childProc {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command(self, "-child", "-base", *base, "-scale", fmt.Sprint(*scale))
+	cmd := exec.Command(self, "-child", "-base", *base, "-https-base", *httpsURL, "-scale", fmt.Sprint(*scale))
+	if caFile != "" {
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+caFile)
+	}
 	errs := &tailWriter{n: 64 << 10}
 	cmd.Stderr = errs // (the page's console, kept only for a crash's panic)
 	in, _ := cmd.StdinPipe()
@@ -481,7 +512,11 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	defer z.Close()
 	lim := timeout(isLong)
 	deadline := start.Add(lim + grace)
-	z.Load(*base + u)
+	if isHTTPS(u) {
+		z.Load(*httpsURL + u)
+	} else {
+		z.Load(*base + u)
+	}
 	z.WaitLoaded(lim)
 	r := Result{Test: u, Status: "TIMEOUT", Message: "the harness didn't report"}
 	for time.Now().Before(deadline) {
