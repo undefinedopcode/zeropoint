@@ -52,6 +52,8 @@ type Zero struct {
 	paints    int64
 	paintTime time.Duration
 	followFn  func(string) bool
+	// protoHandlers are the pages handling schemes' links (ZeroOptions).
+	protoHandlers ProtocolHandlers
 
 	mu   sync.Mutex
 	wake func()
@@ -206,6 +208,10 @@ type ZeroOptions struct {
 	// Permissions decide what pages may use (camera, microphone); nil:
 	// nothing that needs asking.
 	Permissions Permissions
+	// ProtocolHandlers keep the pages that handle links of schemes
+	// (navigator.registerProtocolHandler); nil: pages' registrations
+	// are ignored.
+	ProtocolHandlers ProtocolHandlers
 	// RTCLoopbackOnly keeps WebRTC to this machine, its addresses
 	// shown: for tests (pages' peers otherwise see mDNS names, as
 	// browsers' do).
@@ -227,7 +233,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, rtcLoopback: o.RTCLoopbackOnly}
+		capture: o.Capture, perms: o.Permissions, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)
@@ -276,6 +282,9 @@ type zeroDoc struct {
 // ------------------------------------------------------------ loading --
 
 func (z *Zero) doLoad(loc string) {
+	if h, ok := protocolHandled(z.protoHandlers, strings.TrimSpace(loc)); ok {
+		loc = h
+	}
 	u, err := ParseLocation(loc)
 	if err != nil {
 		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
@@ -1074,6 +1083,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 func (z *Zero) follow(link string, newWindow bool) {
 	if z.jsLink(link) {
 		return
+	}
+	if h, ok := protocolHandled(z.protoHandlers, link); ok {
+		link = h // (a scheme a page handles: to that page)
 	}
 	u, err := url.Parse(link)
 	if err != nil {

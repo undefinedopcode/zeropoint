@@ -1218,6 +1218,23 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	nav.Set("maxTouchPoints", js.Int(0))
 	nav.Set("webdriver", js.Bool(false))
 	nav.Set("javaEnabled", vm.ToValue(func() bool { return false }))
+	if e.d.url.Scheme == "https" { // ([SecureContext])
+		for _, un := range []bool{false, true} {
+			name := "registerProtocolHandler"
+			if un {
+				name = "unregisterProtocolHandler"
+			}
+			nav.SetOperation(name, 2, func(c js.Call) js.Value {
+				if len(c.Args) < 2 {
+					panic(vm.TypeError("Failed to execute '" + name + "' on 'Navigator': 2 arguments required, but only " + strconv.Itoa(len(c.Args)) + " present."))
+				}
+				if n, msg := e.registerProtocolHandler(un, c.Arg(0).String(), c.Arg(1).String()); n != "" {
+					panic(e.domErr(n, msg))
+				}
+				return js.Undefined
+			})
+		}
+	}
 	nav.SetOperation("sendBeacon", 1, func(c js.Call) js.Value {
 		if u := c.Arg(0).String(); !e.parses(u) {
 			panic(vm.TypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL '" + u + "'"))

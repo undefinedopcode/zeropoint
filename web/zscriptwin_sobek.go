@@ -1124,6 +1124,23 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("maxTouchPoints", 0)
 	nav.Set("webdriver", false)
 	nav.Set("javaEnabled", func() bool { return false })
+	if e.d.url.Scheme == "https" { // ([SecureContext])
+		for _, un := range []bool{false, true} {
+			name := "registerProtocolHandler"
+			if un {
+				name = "unregisterProtocolHandler"
+			}
+			nav.Set(name, func(c sobek.FunctionCall) sobek.Value {
+				if len(c.Arguments) < 2 {
+					panic(vm.NewTypeError("Failed to execute '" + name + "' on 'Navigator': 2 arguments required, but only " + strconv.Itoa(len(c.Arguments)) + " present."))
+				}
+				if n, msg := e.registerProtocolHandler(un, c.Argument(0).String(), c.Argument(1).String()); n != "" {
+					panic(e.domErr(n, msg))
+				}
+				return sobek.Undefined()
+			})
+		}
+	}
 	nav.Set("sendBeacon", func(c sobek.FunctionCall) sobek.Value {
 		if u := c.Argument(0).String(); !e.parses(u) {
 			panic(vm.NewTypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL '" + u + "'"))
