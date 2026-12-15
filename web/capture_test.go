@@ -1,6 +1,7 @@
 package web
 
 import (
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -196,5 +197,45 @@ function px() { var k = document.createElement("canvas"); k.width = 40; k.height
 	waitJS(t, z, `px() === "0,255,0"`)
 	if got := eval(t, z, `try { c.captureStream(-1); "no" } catch (e) { e.name }`); got != "NotSupportedError" {
 		t.Errorf("rate -1: %s", got)
+	}
+}
+
+// The machine's own devices (SystemCaptureDevices), through
+// getUserMedia: only with ZP_REAL_CAPTURE=1, as it turns on a camera
+// and a microphone (nothing's kept).
+func TestRealCapture(t *testing.T) {
+	if os.Getenv("ZP_REAL_CAPTURE") != "1" {
+		t.Skip("ZP_REAL_CAPTURE=1 uses the machine's camera and microphone")
+	}
+	perms := &testPerms{states: map[string]string{"camera": "granted", "microphone": "granted"}}
+	z := capturePage(t, perms, SystemCaptureDevices("zeropoint test"), "")
+	eval(t, z, `var ac = new AudioContext(), an = ac.createAnalyser();
+navigator.mediaDevices.getUserMedia({video: true, audio: true}).then(function (s) {
+  out.s = s;
+  out.got = s.getTracks().map(function (t) { var g = t.getSettings(); return t.kind + ":" + t.label + ":" + (g.width ? g.width + "x" + g.height + "@" + g.frameRate : g.sampleRate + "/" + g.channelCount); }).join(" | ");
+  ac.createMediaStreamSource(s).connect(an);
+  v.srcObject = s;
+  return Promise.all([v.play(), ac.resume()]);
+}).then(function () { return navigator.mediaDevices.enumerateDevices(); }).then(function (ds) {
+  out.devs = ds.map(function (d) { return d.kind + ":" + d.label; }).join(" | ");
+  out.playing = true;
+}, function (e) { out.err = "" + e; });
+function level() { var f = new Float32Array(an.fftSize); an.getFloatTimeDomainData(f); var m = 0; for (var i = 0; i < f.length; i++) m = Math.max(m, Math.abs(f[i])); return m; }
+function mean() { var c = document.createElement("canvas"); c.width = 64; c.height = 36; var x = c.getContext("2d"); x.drawImage(v, 0, 0, 64, 36); var d = x.getImageData(0, 0, 64, 36).data, s = 0; for (var i = 0; i < d.length; i += 4) s += d[i] + d[i+1] + d[i+2]; return s / (d.length / 4 * 3); }`)
+	waitJS(t, z, `!!(out.playing || out.err)`)
+	if e := eval(t, z, `out.err || ""`); e != "" {
+		t.Fatal(e)
+	}
+	t.Logf("tracks: %s", eval(t, z, `out.got`))
+	t.Logf("devices: %s", eval(t, z, `out.devs`))
+	waitJS(t, z, `v.videoWidth > 0 && mean() > 5`)
+	waitJS(t, z, `level() > 0`)
+	t.Logf("picture %sx%s, mean %s; sound peak %s", eval(t, z, `v.videoWidth`), eval(t, z, `v.videoHeight`), eval(t, z, `mean().toFixed(1)`), eval(t, z, `level().toFixed(4)`))
+	eval(t, z, `out.s.getTracks().forEach(function (t) { t.stop(); })`)
+	captureSources.Lock()
+	open := len(captureSources.m)
+	captureSources.Unlock()
+	if open != 0 {
+		t.Errorf("%d sources still open", open)
 	}
 }
