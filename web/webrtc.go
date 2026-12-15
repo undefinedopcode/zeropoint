@@ -9,11 +9,14 @@ import (
 	"crypto/x509/pkix"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
@@ -43,8 +46,14 @@ type rtcState struct {
 
 type rtcPeer struct {
 	id     int
+	api    *webrtc.API
 	pc     *webrtc.PeerConnection
 	closed bool
+	trs    []*rtcTr // (its transceivers, in the order they came)
+	// made: descriptions as the page was given them → as pion made them;
+	// patches: what the page's were given (see direct)
+	made    map[string]string
+	patches map[string]map[string]secPatch
 	// fixed: remote descriptions as pion was given them → as the page
 	// gave them (see noMedia)
 	fixed map[string]string
@@ -131,7 +140,8 @@ func (e *scriptEnv) rtcAPI() *webrtc.API {
 	} else {
 		se.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryAndGather)
 	}
-	return webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	m, ir := rtcMediaEngine()
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir))
 }
 
 // rtcErr is a pion error as the DOMException a page gets.
@@ -186,11 +196,12 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 		if cerr != nil {
 			return cerr
 		}
-		pc, err := e.rtcAPI().NewPeerConnection(cfg)
+		api := e.rtcAPI()
+		pc, err := api.NewPeerConnection(cfg)
 		if err != nil {
 			return rtcErr("InvalidAccessError", err)
 		}
-		p := &rtcPeer{id: e.rtcNext(), pc: pc}
+		p := &rtcPeer{id: e.rtcNext(), api: api, pc: pc}
 		e.rtc.pcs[p.id] = p
 		e.rtcWatch(p)
 		return float64(p.id)
@@ -224,7 +235,13 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 		if err != nil {
 			return rtcErr("OperationError", err)
 		}
-		return []any{d.Type.String(), d.SDP}
+		return []any{d.Type.String(), p.direct(d.SDP, op == "answer")}
+	case "trAdd", "trSet", "trStop", "trCodecs":
+		p := e.rtcPeerOf(a)
+		if p == nil {
+			return &audioErr{"InvalidStateError", "The RTCPeerConnection's signalingState is 'closed'."}
+		}
+		return e.rtcTrOp(op, p, a)
 	case "setLocal", "setRemote":
 		// setLocal(pc, type, sdp)
 		p := e.rtcPeerOf(a)
@@ -233,7 +250,16 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 		}
 		d := webrtc.SessionDescription{Type: webrtc.NewSDPType(a.str(1)), SDP: a.str(2)}
 		var err error
+		if d.Type == webrtc.SDPTypeRollback {
+			if err := pionRollback(p.pc, op == "setLocal"); err != nil {
+				return rtcErr("OperationError", err)
+			}
+			return nil
+		}
 		if op == "setLocal" {
+			if orig, ok := p.made[d.SDP]; ok {
+				d.SDP = orig
+			}
 			err = p.pc.SetLocalDescription(d)
 		} else {
 			if fixed, ok := noMedia(d.SDP); ok && d.Type != webrtc.SDPTypeRollback {
@@ -297,8 +323,14 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 			}
 			return descPair(d)
 		}
-		return []any{pc.SignalingState().String(), descPair(pc.PendingLocalDescription()), descPair(pc.CurrentLocalDescription()),
-			remote(pc.PendingRemoteDescription()), remote(pc.CurrentRemoteDescription()), mms}
+		// (and its transceivers: [id, kind, receiver's track, mid])
+		var trs []any
+		for _, tr := range pc.GetTransceivers() {
+			t := e.rtcTrOf(p, tr, "recvonly")
+			trs = append(trs, []any{float64(t.id), t.kind, float64(t.recv.id), tr.Mid()})
+		}
+		return []any{pc.SignalingState().String(), p.shown(pc.PendingLocalDescription()), p.shown(pc.CurrentLocalDescription()),
+			remote(pc.PendingRemoteDescription()), remote(pc.CurrentRemoteDescription()), mms, trs}
 	case "close":
 		p := e.rtcPeerOf(a)
 		if p == nil {
@@ -312,6 +344,9 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 			}
 		}
 		delete(e.rtc.pcs, p.id)
+		for _, t := range p.trs {
+			t.end()
+		}
 		go p.pc.Close() // (it waits for its goroutines)
 	case "dc":
 		// dc(pc, label, ordered, maxPacketLifeTime (-1: none),
@@ -375,6 +410,18 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 			c.closing.Store(true)
 			go c.dc.Close()
 		}
+	case "pair":
+		// pair(pc): the ICE transport's selected pair: [local candidate,
+		// remote candidate] (null: none yet)
+		p := e.rtcPeerOf(a)
+		if p == nil || p.pc.SCTP() == nil || p.pc.SCTP().Transport() == nil {
+			return nil
+		}
+		cp, err := p.pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+		if err != nil || cp == nil || cp.Local == nil || cp.Remote == nil {
+			return nil
+		}
+		return []any{"candidate:" + cp.Local.ToJSON().Candidate, "candidate:" + cp.Remote.ToJSON().Candidate}
 	case "stats":
 		// stats(pc): pion's report, as JSON (the spec's dictionaries)
 		p := e.rtcPeerOf(a)
@@ -424,6 +471,72 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 		}
 		return []any{float64(id), float64(cert.Expires().UnixMilli()), out}
 	}
+	return nil
+}
+
+// pionRollback rolls back a connection's pending local (or remote)
+// description, to stable: pion has no rollback (its signaling states
+// don't go back), so its own fields are set, as its setDescription sets
+// them. (A pion that's changed them fails here, and TestRTCRollback.)
+func pionRollback(pc *webrtc.PeerConnection, local bool) error {
+	v := reflect.ValueOf(pc).Elem()
+	field := func(name string) (reflect.Value, bool) {
+		f := v.FieldByName(name)
+		if !f.IsValid() {
+			return f, false
+		}
+		return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem(), true
+	}
+	pending := "pendingRemoteDescription"
+	if local {
+		pending = "pendingLocalDescription"
+	}
+	mu, ok1 := field("mu")
+	pd, ok2 := field(pending)
+	ss, ok3 := field("signalingState")
+	if !ok1 || !ok2 || !ok3 {
+		return errors.New("rollback isn't supported")
+	}
+	m, ok4 := mu.Addr().Interface().(*sync.RWMutex)
+	state, ok5 := ss.Addr().Interface().(*webrtc.SignalingState)
+	if !ok4 || !ok5 || pd.Kind() != reflect.Pointer {
+		return errors.New("rollback isn't supported")
+	}
+	m.Lock()
+	defer m.Unlock()
+	want := webrtc.SignalingStateHaveRemoteOffer
+	if local {
+		want = webrtc.SignalingStateHaveLocalOffer
+	}
+	if st := state.Get(); st != want && !(local && st == webrtc.SignalingStateHaveLocalPranswer) && !(!local && st == webrtc.SignalingStateHaveRemotePranswer) {
+		return errors.New("there's nothing to roll back")
+	}
+	pd.Set(reflect.Zero(pd.Type()))
+	state.Set(webrtc.SignalingStateStable)
+	// (mids the rolled-back description gave are given back: those not
+	// in the descriptions there are now)
+	cl, _ := field("currentLocalDescription")
+	cr, _ := field("currentRemoteDescription")
+	kept := map[string]bool{}
+	for _, d := range []reflect.Value{cl, cr} {
+		if sd, ok := d.Interface().(*webrtc.SessionDescription); ok && sd != nil {
+			eachSection(sd.SDP, func(mid, kind string, lines []string) []string {
+				kept[mid] = true
+				return lines
+			})
+		}
+	}
+	m.Unlock()
+	for _, t := range pc.GetTransceivers() {
+		if mid := t.Mid(); mid != "" && !kept[mid] {
+			if f := reflect.ValueOf(t).Elem().FieldByName("mid"); f.IsValid() {
+				if av, ok := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Interface().(*atomic.Value); ok {
+					av.Store("")
+				}
+			}
+		}
+	}
+	m.Lock()
 	return nil
 }
 
@@ -477,6 +590,20 @@ func (e *scriptEnv) rtcWatch(p *rtcPeer) {
 	pc.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) { e.rtcNotify("iceconn", p.id, s.String()) })
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) { e.rtcNotify("conn", p.id, s.String()) })
 	go e.rtcSCTP(p)
+	pc.OnTrack(func(tr *webrtc.TrackRemote, r *webrtc.RTPReceiver) {
+		e.post(func() {
+			if p.closed {
+				return
+			}
+			for _, x := range pc.GetTransceivers() {
+				if x.Receiver() == r {
+					t := e.rtcTrOf(p, x, "recvonly")
+					go e.rtcReceive(t, tr)
+					return
+				}
+			}
+		})
+	})
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		c := &rtcChannel{peer: p, dc: dc, done: make(chan struct{})}
 		e.rtcChannelEvents(c, true)
@@ -604,6 +731,9 @@ func (c *rtcChannel) drain(e *scriptEnv) {
 func (e *scriptEnv) dropRTC() {
 	for _, p := range e.rtc.pcs {
 		p.closed = true
+		for _, t := range p.trs {
+			t.end()
+		}
 		go p.pc.Close()
 	}
 	for _, c := range e.rtc.dcs {

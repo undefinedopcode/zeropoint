@@ -281,7 +281,26 @@
   ro(IT, "gatheringState", function () { var s = st(this, "ice").pc; return s.gathering; });
   ro(IT, "component", function () { st(this, "ice"); return "rtp"; });
   ro(IT, "role", function () { return st(this, "ice").pc.offerer === null ? "unknown" : st(this, "ice").pc.offerer ? "controlling" : "controlled"; });
-  def(IT, "getSelectedCandidatePair", function getSelectedCandidatePair() { st(this, "ice"); return null; });
+  def(IT, "getSelectedCandidatePair", function getSelectedCandidatePair() {
+    var s = st(this, "ice").pc;
+    var r = s.closed ? null : call("pair", s.id);
+    if (!r) return null;
+    var mk = function (c, remote) {
+      c = c.replace(/^candidate:candidate:/, "candidate:");
+      if (/ typ prflx/.test(c) && !/ raddr /.test(c)) c += " raddr 0.0.0.0 rport 0";
+      var x = new RTCIceCandidate({ candidate: c, sdpMLineIndex: 0 });
+      // (a remote's peer-reflexive address is learned, not told: hidden)
+      if (remote && x.type === "prflx") {
+        var xs = st(x, "cand");
+        xs.candidate = "";
+        xs.p.address = xs.p.relatedAddress = null;
+      }
+      return x;
+    };
+    var p = Object.create(RTCIceCandidatePair.prototype);
+    Object.defineProperty(p, $, { value: { pair: true, local: mk(r[0]), remote: mk(r[1], true) } });
+    return p;
+  });
   ["statechange", "gatheringstatechange", "selectedcandidatepairchange"].forEach(function (n) { handler(IT, n, "ice"); });
 
   function RTCDtlsTransport() { illegal(); }
@@ -405,7 +424,7 @@
       desc: [null, null, null, null], // pendingLocal, currentLocal, pendingRemote, currentRemote: [type, sdp]
       lastOffer: null, lastAnswer: null, offerer: null, maxMessage: null, sctpUp: false, sctp: null, dtls: null,
       sctpState: "connecting", maxChannels: null, dtlsClient: null,
-      adds: [], chans: [], wantNeg: false, negFired: false, setLocalOnce: false, opened: 0, closedChans: 0
+      adds: [], chans: [], trs: [], trById: new Map(), streams: new Map(), cname: rid(), wantNeg: false, negFired: false, setLocalOnce: false, opened: 0, closedChans: 0
     };
     Object.defineProperty(self, $, { value: s });
     peers.set(id, s);
@@ -550,6 +569,10 @@
     var was = s.signaling;
     setDescs(s, r);
     s.signaling = r[0];
+    // (back to stable: negotiationneeded may fire again, if it's needed
+    // still)
+    if (s.signaling === "stable" && was !== "stable") s.negFired = false;
+    syncMedia(s, r[6]);
     if (r[5] > 0 && !s.sctp) {
       transports(s);
       s.maxMessage = r[5];
@@ -557,6 +580,7 @@
       Object.defineProperty(o, $, { value: { sctp: true, pc: s } });
       s.sctp = o;
     } else if (r[5] > 0) s.maxMessage = r[5];
+    else if (s.sctp && !s.sctpUp) s.sctp = null; // (rolled back)
     role(s);
     if (s.signaling !== was) fire(s.self, "signalingstatechange");
   }
@@ -639,9 +663,14 @@
       var type = desc.type;
       if (type === "rollback") {
         if (s.signaling !== "have-remote-offer" && s.signaling !== "have-remote-pranswer") throw bad("setRemoteDescription", s);
+        var made = s.trs.filter(function (t) { return st(t).byOffer; });
         var rb = goCall(["setRemote", s.id, "rollback", ""]);
         if (rb && rb.error) throw rb.error;
-        return later(function () { applied(s); });
+        return later(function () {
+          // (what the offer made goes)
+          made.forEach(function (t) { var ts = st(t); stopTr(ts, true); ts.stopped = true; });
+          applied(s);
+        });
       }
       if (type === "offer" && s.signaling === "have-local-offer") {
         // (glare: the local offer's rolled back first)
@@ -665,6 +694,7 @@
     return later(function () {
       if (s.offerer === null) s.offerer = type !== "offer";
       applied(s);
+      remoteTracks(s);
     });
   }
 
@@ -735,13 +765,20 @@
     s.closed = true;
     s.signaling = "closed";
     s.chans.forEach(function (c) { var d = st(c, "dc"); if (d.state !== "closed") { d.state = "closed"; } channels.delete(d.id); });
+    s.trs.forEach(function (t) {
+      var ts = st(t);
+      if (ts.stopped) return;
+      if (!ts.stopping) stopTr(ts, false);
+      ts.stopped = true;
+    });
     call("close", s.id);
     peers.delete(s.id);
   });
 
   def(P, "getStats", function getStats(selector) {
     var s = st(this, "pc");
-    if (selector !== undefined && selector !== null) return Promise.reject(err("InvalidAccessError", "Failed to execute 'getStats' on 'RTCPeerConnection': There is no sender or receiver for the track."));
+    var mine = function (t) { return s.trs.some(function (x) { var ts = st(x); return st(ts.sender).track === t || st(ts.receiver).track === t; }); };
+    if (selector !== undefined && selector !== null && !(selector instanceof MST && mine(selector))) return Promise.reject(err("InvalidAccessError", "Failed to execute 'getStats' on 'RTCPeerConnection': There is no sender or receiver for the track."));
     return later(function () {
       var raw = JSON.parse(s.closed ? "{}" : call("stats", s.id) || "{}");
       return newReport(raw);
@@ -751,6 +788,23 @@
   // ----------------------------------------------------- negotiationneeded --
   function needsNegotiation(s) {
     if (s.wantNeg) return true;
+    for (var i = 0; i < s.trs.length; i++) {
+      var ts = st(s.trs[i]);
+      if (ts.stopping && !ts.stopped) return true;
+      if (ts.stopped) continue;
+      if (ts.mid === null) return true;
+      var ld = s.desc[1], ls = sectionOf(ld, ts.mid);
+      if (!ls) return true;
+      if (sends(ts.dir)) {
+        var want = st(ts.sender).streams.map(function (m) { return m.id; }).sort().join(" ");
+        if (want !== (ls.msids || []).slice().sort().join(" ")) return true;
+      }
+      if (ld[0] === "offer") { if (ls.dir !== ts.dir) return true; }
+      else {
+        var rs = sectionOf(s.desc[3], ts.mid);
+        if (rs && ls.dir !== dirOf(sends(ts.dir) && recvs(rs.dir), recvs(ts.dir) && sends(rs.dir))) return true;
+      }
+    }
     var anyDc = s.chans.some(function (c) { return !st(c, "dc").negotiated; });
     if (!anyDc) return false;
     var ld = s.desc[1];
@@ -915,6 +969,480 @@
   iface("RTCDataChannelEvent", RTCDataChannelEvent, Event);
   ro(RTCDataChannelEvent.prototype, "channel", function () { return st(this, "event").channel; });
 
+  // ------------------------------------------------------------- media --
+  // Transceivers: each a sender (its track, sent once the descriptions
+  // agree it may be) and a receiver (its track the remote's, muted till
+  // media comes). Their engine side is pion's (webrtc_media.go), told the
+  // page's directions and tracks (push).
+  var CH = g.MediaStream && g.MediaStream[host.priv("captureHooks")];
+  var MST = g.MediaStreamTrack, MS = g.MediaStream;
+  var dirs = ["sendrecv", "sendonly", "recvonly", "inactive", "stopped"];
+  function sends(d) { return d === "sendrecv" || d === "sendonly"; }
+  function recvs(d) { return d === "sendrecv" || d === "recvonly"; }
+  function dirOf(snd, rcv) { return snd && rcv ? "sendrecv" : snd ? "sendonly" : rcv ? "recvonly" : "inactive"; }
+  function reverse(d) { return d === "sendonly" ? "recvonly" : d === "recvonly" ? "sendonly" : d; }
+  function rid() { return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+
+  // media sections of a description: {mid, kind, dir, port0, msids
+  // (null: none said)}
+  function media(sdp) {
+    var out = [], cur = null, sessDir = "sendrecv";
+    sdp.split(/\r?\n/).forEach(function (l) {
+      var m = /^m=(\w+) (\d+)/.exec(l);
+      if (m) { cur = { mid: null, kind: m[1], dir: null, port0: m[2] === "0", msids: null }; out.push(cur); return; }
+      var d = /^a=(sendrecv|sendonly|recvonly|inactive)\s*$/.exec(l);
+      if (d) { if (cur) cur.dir = d[1]; else sessDir = d[1]; return; }
+      if (!cur) return;
+      if (l.indexOf("a=mid:") === 0) cur.mid = l.slice(6).trim();
+      var ms = /^a=msid:(\S+)/.exec(l);
+      if (ms) { cur.msids = cur.msids || []; if (ms[1] !== "-" && cur.msids.indexOf(ms[1]) < 0) cur.msids.push(ms[1]); }
+    });
+    out.forEach(function (x) { if (!x.dir) x.dir = sessDir; });
+    return out;
+  }
+  function sectionOf(d, mid, kind) {
+    if (!d || mid === null) return null;
+    var ms = media(d[1]);
+    for (var i = 0; i < ms.length; i++) if (ms[i].mid === mid && (!kind || ms[i].kind === kind)) return ms[i];
+    return null;
+  }
+
+  function RTCRtpSender() { illegal(); }
+  iface("RTCRtpSender", RTCRtpSender);
+  var SP = RTCRtpSender.prototype;
+  function RTCRtpReceiver() { illegal(); }
+  iface("RTCRtpReceiver", RTCRtpReceiver);
+  var RRP = RTCRtpReceiver.prototype;
+  function RTCRtpTransceiver() { illegal(); }
+  iface("RTCRtpTransceiver", RTCRtpTransceiver);
+  var TRP = RTCRtpTransceiver.prototype;
+
+  // newTransceiver(s, kind, dir, engine [id, receiver's track]): one made
+  // here (or by a remote's description)
+  function newTransceiver(s, kind, dir, eng) {
+    var t = Object.create(TRP), snd = Object.create(SP), rcv = Object.create(RRP);
+    var ts = { tr: true, id: eng[0], pc: s, kind: kind, mid: null, dir: dir, current: null, stopping: false, stopped: false,
+      fired: null, rstreams: [], ever: false, self: t, sender: snd, receiver: rcv, noMsid: null };
+    Object.defineProperty(t, $, { value: ts });
+    Object.defineProperty(snd, $, { value: { sender: true, tr: ts, track: null, streams: [], encodings: [{ active: true }], txn: null } });
+    Object.defineProperty(rcv, $, { value: { receiver: true, tr: ts, track: CH.remoteTrack(eng[1], kind), target: null } });
+    s.trs.push(t);
+    s.trById.set(ts.id, ts);
+    return t;
+  }
+  function addTr(s, kind, dir) {
+    var r = call("trAdd", s.id, kind, dir);
+    return newTransceiver(s, kind, dir, r);
+  }
+  // push: the engine's told of a transceiver's direction and track
+  function push(ts) {
+    var snd = st(ts.sender), track = snd.track;
+    var sending = !ts.stopping && !ts.stopped && sends(ts.current) && !!track;
+    goCall(["trSet", ts.pc.id, ts.id, ts.stopping ? "inactive" : ts.dir, sending, track ? CH.engineId(track) : 0,
+      track ? track.id : "", snd.streams.map(function (m) { return m.id; }).join(" ")]);
+  }
+  // syncMedia(s, list): the engine's transceivers, after a description:
+  // those a remote's made are new here; mids, the directions agreed
+  function syncMedia(s, list) {
+    (list || []).forEach(function (e) {
+      var ts = s.trById.get(e[0]);
+      if (!ts) {
+        newTransceiver(s, e[1], "recvonly", [e[0], e[2]]);
+        ts = s.trById.get(e[0]);
+        ts.byOffer = s.signaling === "have-remote-offer"; // (a rollback takes it away)
+      }
+      ts.engineMid = e[3] || null;
+    });
+    var all = s.desc.filter(Boolean);
+    s.trs.forEach(function (t) {
+      var ts = st(t);
+      var m = ts.engineMid;
+      ts.mid = m !== null && all.some(function (d) { return !!sectionOf(d, m, ts.kind); }) ? m : ts.stopped ? ts.mid : null;
+      // (the direction agreed: the answer's, from this side)
+      var cl = s.desc[1], cr = s.desc[3], cur = null;
+      if (cl && cr && ts.mid !== null) {
+        var ls = sectionOf(cl, ts.mid), rs = sectionOf(cr, ts.mid);
+        if (ls && rs) cur = cl[0] === "answer" ? ls.dir : reverse(rs.dir);
+        if (ls && ls.port0 || rs && rs.port0) cur = "inactive";
+      }
+      if (cur !== null || !s.desc[1]) ts.current = cur;
+      if (sends(ts.current)) ts.ever = true;
+      if (ts.stopping && s.signaling === "stable" && cl && (!ts.mid || sectionOf(cl, ts.mid))) ts.stopped = true;
+      push(ts);
+    });
+    if (s.trs.length && s.desc.some(Boolean)) transports(s);
+    // (a stopped transceiver, once that's agreed, goes)
+    if (s.signaling === "stable") s.trs.forEach(function (t) { st(t).byOffer = false; });
+    if (s.signaling === "stable") s.trs = s.trs.filter(function (t) {
+      var ts = st(t);
+      if (ts.stopped) ts.mid = null;
+      return !ts.stopped;
+    });
+  }
+  // remoteTracks(s): the track events a remote description makes, its
+  // streams' changes, and the tracks it stops sending muted
+  function remoteTracks(s) {
+    var rd = s.desc[2] || s.desc[3];
+    if (!rd) return;
+    var events = [];
+    media(rd[1]).forEach(function (sec) {
+      if (sec.mid === null) return;
+      var ts = null;
+      s.trs.forEach(function (t) { if (st(t).mid === sec.mid) ts = st(t); });
+      if (!ts || ts.stopped) return;
+      if (sec.port0) {
+        // (the remote's stopped it: so is this side, at once)
+        if (!ts.stopping) stopTr(ts, true);
+        ts.stopped = true;
+        push(ts);
+        return;
+      }
+      if (ts.stopping) return;
+      var d = reverse(sec.dir), track = st(ts.receiver).track;
+      if (recvs(d)) {
+        var ids = sec.msids;
+        if (ids === null) ids = [ts.noMsid || (ts.noMsid = rid())]; // (none said: a stream of its own)
+        var want = ids.map(function (id) {
+          var ms = s.streams.get(id);
+          if (!ms) { ms = CH.remoteStream(id); s.streams.set(id, ms); }
+          return ms;
+        });
+        var added = false;
+        ts.rstreams.forEach(function (ms) { if (want.indexOf(ms) < 0) CH.streamTrack(ms, track, false); });
+        want.forEach(function (ms) { if (ts.rstreams.indexOf(ms) < 0) { CH.streamTrack(ms, track, true); added = true; } });
+        ts.rstreams = want;
+        // (a track event for what it's newly receiving, or newly in
+        // streams)
+        if (!recvs(ts.fired) || added) events.push(ts);
+      } else if (recvs(ts.fired)) {
+        ts.rstreams.forEach(function (ms) { CH.streamTrack(ms, track, false); });
+        ts.rstreams = [];
+        CH.setMuted(track, true);
+      }
+      ts.fired = d;
+    });
+    events.forEach(function (ts) {
+      fire(s.self, new RTCTrackEvent("track", { receiver: ts.receiver, track: st(ts.receiver).track, streams: ts.rstreams.slice(), transceiver: ts.self }));
+    });
+  }
+
+  // ---- RTCRtpTransceiver
+  ro(TRP, "mid", function () { return st(this, "tr").mid; });
+  ro(TRP, "sender", function () { return st(this, "tr").sender; });
+  ro(TRP, "receiver", function () { return st(this, "tr").receiver; });
+  acc(TRP, "direction", function () { var ts = st(this, "tr"); return ts.stopping ? "stopped" : ts.dir; }, function (v) {
+    var ts = st(this, "tr");
+    v = String(v);
+    if (dirs.indexOf(v) < 0) return; // (not one: ignored, as an enum attribute's are)
+    if (v === "stopped") throw new TypeError("Failed to set the 'direction' property on 'RTCRtpTransceiver': The provided value 'stopped' is not a valid enum value.");
+    if (ts.pc.closed || ts.stopping) throw err("InvalidStateError", "Failed to set the 'direction' property on 'RTCRtpTransceiver': The transceiver is stopped.");
+    if (v === ts.dir) return;
+    ts.dir = v;
+    push(ts);
+    checkNegotiation(ts.pc);
+  });
+  ro(TRP, "currentDirection", function () { var ts = st(this, "tr"); return ts.stopped ? "stopped" : ts.current; });
+  def(TRP, "stop", function stop() {
+    var ts = st(this, "tr");
+    if (ts.pc.closed) throw err("InvalidStateError", "Failed to execute 'stop' on 'RTCRtpTransceiver': The peer connection is closed.");
+    if (ts.stopping) return;
+    stopTr(ts, true);
+    checkNegotiation(ts.pc);
+  });
+  // stopTr: it neither sends nor receives now; its receiver's track
+  // ends (with an event, unless the connection's closing)
+  function stopTr(ts, event) {
+    ts.stopping = true;
+    goCall(["trStop", ts.pc.id, ts.id]);
+    var track = st(ts.receiver).track;
+    ts.rstreams.forEach(function (ms) { CH.streamTrack(ms, track, false); });
+    ts.rstreams = [];
+    // (ending later, as the spec's queued task does)
+    if (!event) CH.end(track);
+    else task(function () {
+      if (track.readyState !== "live") return;
+      CH.end(track);
+      fire(track, "ended");
+    });
+  }
+  function capabilities(kind) {
+    if (kind === "audio") return {
+      codecs: [{ mimeType: "audio/opus", clockRate: 48000, channels: 2, sdpFmtpLine: "minptime=10;useinbandfec=1" },
+        { mimeType: "audio/PCMU", clockRate: 8000, channels: 1 }, { mimeType: "audio/PCMA", clockRate: 8000, channels: 1 }],
+      headerExtensions: [{ uri: "urn:ietf:params:rtp-hdrext:sdes:mid" }, { uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id" }]
+    };
+    if (kind === "video") {
+      var h = function (p) { return { mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=" + p }; };
+      return {
+        codecs: [{ mimeType: "video/VP8", clockRate: 90000 }, { mimeType: "video/rtx", clockRate: 90000 },
+          { mimeType: "video/VP9", clockRate: 90000, sdpFmtpLine: "profile-id=0" }, h("42001f"), h("42e01f"), h("4d001f"), h("64001f"),
+          { mimeType: "video/AV1", clockRate: 90000 }],
+        headerExtensions: [{ uri: "urn:ietf:params:rtp-hdrext:sdes:mid" }, { uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id" },
+          { uri: "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id" }]
+      };
+    }
+    return null;
+  }
+  def(TRP, "setCodecPreferences", function setCodecPreferences(codecs) {
+    var ts = st(this, "tr");
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'setCodecPreferences' on 'RTCRtpTransceiver': 1 argument required, but only 0 present.");
+    if (codecs === null || typeof codecs !== "object" || typeof codecs[Symbol.iterator] !== "function") throw new TypeError("Failed to execute 'setCodecPreferences' on 'RTCRtpTransceiver': The provided value cannot be converted to a sequence.");
+    var list = Array.from(codecs, function (c) {
+      c = dict(c, "setCodecPreferences");
+      if (c.mimeType === undefined || c.clockRate === undefined) throw new TypeError("Failed to execute 'setCodecPreferences' on 'RTCRtpTransceiver': Required member is undefined.");
+      return { mimeType: String(c.mimeType), clockRate: +c.clockRate, channels: c.channels === undefined ? undefined : +c.channels, sdpFmtpLine: c.sdpFmtpLine === undefined ? undefined : String(c.sdpFmtpLine) };
+    });
+    var bad = function () { return err("InvalidModificationError", "Failed to execute 'setCodecPreferences' on 'RTCRtpTransceiver': Invalid codec preferences."); };
+    if (!list.length) { goCall(["trCodecs", ts.pc.id, ts.id]); return; }
+    var caps = capabilities(ts.kind).codecs;
+    list.forEach(function (c) {
+      var ok = caps.some(function (k) {
+        return k.mimeType.toLowerCase() === c.mimeType.toLowerCase() && k.clockRate === c.clockRate &&
+          (c.channels === undefined || (k.channels || 1) === c.channels) && (k.sdpFmtpLine || "") === (c.sdpFmtpLine || "");
+      });
+      if (!ok) throw bad();
+    });
+    if (list.every(function (c) { return /\/(rtx|red|ulpfec|flexfec-03)$/i.test(c.mimeType); })) throw bad();
+    var media = list.filter(function (c) { return !/\/rtx$/i.test(c.mimeType); });
+    var r = goCall(["trCodecs", ts.pc.id, ts.id].concat(media.map(function (c) {
+      var k = caps.filter(function (x) { return x.mimeType.toLowerCase() === c.mimeType.toLowerCase() && (x.sdpFmtpLine || "") === (c.sdpFmtpLine || ""); })[0];
+      return [k.mimeType, k.clockRate, k.channels || 0, k.sdpFmtpLine || ""];
+    })));
+    if (r && r.error) throw r.error;
+  });
+
+  // ---- RTCRtpSender
+  ro(SP, "track", function () { return st(this, "sender").track; });
+  ro(SP, "transport", function () { var ts = st(this, "sender").tr; return ts.mid !== null || ts.current !== null ? ts.pc.dtls : null; });
+  ro(SP, "dtmf", function () { st(this, "sender"); return null; });
+  def(RTCRtpSender, "getCapabilities", function getCapabilities(kind) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'getCapabilities' on 'RTCRtpSender': 1 argument required, but only 0 present.");
+    return capabilities(String(kind));
+  });
+  function negotiatedCodecs(ts) {
+    var d = ts.pc.desc[3] || ts.pc.desc[2];
+    if (!d || ts.mid === null) return [];
+    var parts = d[1].split(/(?=\r?\nm=)/), out = [];
+    parts.forEach(function (p) {
+      if (p.indexOf("\na=mid:" + ts.mid) < 0) return;
+      var m = /\nm=\w+ \d+ \S+ ([\d ]+)/.exec(p);
+      var pts = m ? m[1].trim().split(" ") : [];
+      pts.forEach(function (pt) {
+        var r = new RegExp("\\na=rtpmap:" + pt + " ([^/\\s]+)/(\\d+)(?:/(\\d+))?").exec(p);
+        if (!r) return;
+        var f = new RegExp("\\na=fmtp:" + pt + " ([^\\r\\n]+)").exec(p);
+        var c = { payloadType: +pt, mimeType: ts.kind + "/" + r[1], clockRate: +r[2] };
+        if (r[3]) c.channels = +r[3];
+        if (f) c.sdpFmtpLine = f[1];
+        out.push(c);
+      });
+    });
+    return out;
+  }
+  def(SP, "getParameters", function getParameters() {
+    var ss = st(this, "sender"), ts = ss.tr;
+    ss.txn = rid();
+    return { transactionId: ss.txn, encodings: ss.encodings.map(function (e) { return Object.assign({}, e); }),
+      headerExtensions: [], rtcp: { cname: ts.pc.cname, reducedSize: false }, codecs: negotiatedCodecs(ts) };
+  });
+  def(SP, "setParameters", function setParameters(p) {
+    var ss;
+    try {
+      ss = st(this, "sender");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'setParameters' on 'RTCRtpSender': 1 argument required, but only 0 present.");
+      p = dict(p, "setParameters");
+    } catch (e) { return Promise.reject(e); }
+    var ts = ss.tr;
+    if (ts.stopping) return Promise.reject(err("InvalidStateError", "Failed to execute 'setParameters' on 'RTCRtpSender': The transceiver is stopped."));
+    if (ss.txn === null || p.transactionId !== ss.txn) return Promise.reject(err("InvalidStateError", "Failed to execute 'setParameters' on 'RTCRtpSender': getParameters() needs to be called before setParameters()."));
+    var enc = p.encodings;
+    if (!enc || enc.length !== ss.encodings.length) return Promise.reject(err("InvalidModificationError", "Failed to execute 'setParameters' on 'RTCRtpSender': The number of encodings can't change."));
+    try {
+      Array.from(enc).forEach(function (e) {
+        if (e.scaleResolutionDownBy !== undefined && +e.scaleResolutionDownBy < 1) throw new RangeError("Failed to execute 'setParameters' on 'RTCRtpSender': scaleResolutionDownBy must be at least 1.");
+        if (e.maxFramerate !== undefined && +e.maxFramerate < 0) throw new RangeError("Failed to execute 'setParameters' on 'RTCRtpSender': maxFramerate must not be negative.");
+      });
+    } catch (e) { return Promise.reject(e); }
+    ss.txn = null;
+    ss.encodings = Array.from(enc, function (e) { return Object.assign({}, e); });
+    return later(function () {});
+  });
+  def(SP, "replaceTrack", function replaceTrack(track) {
+    var ss;
+    try {
+      ss = st(this, "sender");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'replaceTrack' on 'RTCRtpSender': 1 argument required, but only 0 present.");
+      if (track !== null && !(track instanceof MST)) throw new TypeError("Failed to execute 'replaceTrack' on 'RTCRtpSender': parameter 1 is not of type 'MediaStreamTrack'.");
+      if (track !== null && track.kind !== ss.tr.kind) throw new TypeError("Failed to execute 'replaceTrack' on 'RTCRtpSender': The track's kind is not the sender's.");
+    } catch (e) { return Promise.reject(e); }
+    var ts = ss.tr;
+    return chain(ts.pc, function () {
+      if (ts.stopping) throw err("InvalidStateError", "Failed to execute 'replaceTrack' on 'RTCRtpSender': The transceiver is stopped.");
+      return later(function () { ss.track = track; push(ts); });
+    });
+  });
+  def(SP, "setStreams", function setStreams() {
+    var ss = st(this, "sender"), ts = ss.tr;
+    var list = Array.prototype.slice.call(arguments).map(function (m) {
+      if (!(m instanceof MS)) throw new TypeError("Failed to execute 'setStreams' on 'RTCRtpSender': parameter is not of type 'MediaStream'.");
+      return m;
+    });
+    if (ts.pc.closed) throw closedErr();
+    ss.streams = list.filter(function (m, i) { return list.indexOf(m) === i; });
+    push(ts);
+    checkNegotiation(ts.pc);
+  });
+  def(SP, "getStats", function getStats() { var pc = st(this, "sender").tr.pc; return pc.self.getStats(); });
+
+  // ---- RTCRtpReceiver
+  ro(RRP, "track", function () { return st(this, "receiver").track; });
+  ro(RRP, "transport", function () { var ts = st(this, "receiver").tr; return ts.mid !== null || ts.current !== null ? ts.pc.dtls : null; });
+  acc(RRP, "jitterBufferTarget", function () { return st(this, "receiver").target; }, function (v) {
+    var rs = st(this, "receiver");
+    if (v === null || v === undefined) { rs.target = null; return; }
+    var n = +v;
+    if (!isFinite(n)) throw new TypeError("Failed to set the 'jitterBufferTarget' property on 'RTCRtpReceiver': The provided double value is non-finite.");
+    if (n < 0 || n > 4000) throw new RangeError("Failed to set the 'jitterBufferTarget' property on 'RTCRtpReceiver': The value is out of range.");
+    rs.target = n;
+  });
+  def(RTCRtpReceiver, "getCapabilities", function getCapabilities(kind) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'getCapabilities' on 'RTCRtpReceiver': 1 argument required, but only 0 present.");
+    return capabilities(String(kind));
+  });
+  def(RRP, "getParameters", function getParameters() {
+    var ts = st(this, "receiver").tr;
+    return { headerExtensions: [], rtcp: { cname: "", reducedSize: false }, codecs: negotiatedCodecs(ts) };
+  });
+  def(RRP, "getContributingSources", function getContributingSources() { st(this, "receiver"); return []; });
+  def(RRP, "getSynchronizationSources", function getSynchronizationSources() { st(this, "receiver"); return []; });
+  def(RRP, "getStats", function getStats() { var pc = st(this, "receiver").tr.pc; return pc.self.getStats(); });
+
+  // ---- RTCTrackEvent
+  function RTCTrackEvent(type, init) {
+    needNew(new.target, "RTCTrackEvent");
+    if (arguments.length < 2) throw new TypeError("Failed to construct 'RTCTrackEvent': 2 arguments required, but only " + arguments.length + " present.");
+    init = dict(init, "RTCTrackEvent");
+    var need = function (k, C) {
+      if (init[k] === undefined) throw new TypeError("Failed to construct 'RTCTrackEvent': Failed to read the '" + k + "' property from 'RTCTrackEventInit': Required member is undefined.");
+      if (!(init[k] instanceof C)) throw new TypeError("Failed to construct 'RTCTrackEvent': Failed to read the '" + k + "' property from 'RTCTrackEventInit': Failed to convert value to '" + C.name + "'.");
+      return init[k];
+    };
+    var receiver = need("receiver", RTCRtpReceiver), track = need("track", MST), transceiver = need("transceiver", RTCRtpTransceiver);
+    var streams = init.streams === undefined ? [] : Array.from(init.streams, function (m) {
+      if (!(m instanceof MS)) throw new TypeError("Failed to construct 'RTCTrackEvent': Failed to read the 'streams' property from 'RTCTrackEventInit': Failed to convert value to 'MediaStream'.");
+      return m;
+    });
+    var e = Reflect.construct(Event, [type, init], new.target);
+    Object.defineProperty(e, $, { value: { event: true, receiver: receiver, track: track, streams: Object.freeze(streams), transceiver: transceiver } });
+    return e;
+  }
+  iface("RTCTrackEvent", RTCTrackEvent, Event);
+  ["receiver", "track", "streams", "transceiver"].forEach(function (k) {
+    ro(RTCTrackEvent.prototype, k, function () { return st(this, "event")[k]; });
+  });
+
+  // ---- on the connection
+  def(P, "getTransceivers", function getTransceivers() { return st(this, "pc").trs.slice(); });
+  def(P, "getSenders", function getSenders() {
+    return st(this, "pc").trs.filter(function (t) { return !st(t).stopped; }).map(function (t) { return st(t).sender; });
+  });
+  def(P, "getReceivers", function getReceivers() {
+    return st(this, "pc").trs.filter(function (t) { return !st(t).stopped; }).map(function (t) { return st(t).receiver; });
+  });
+  def(P, "addTrack", function addTrack(track) {
+    var s = st(this, "pc");
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'addTrack' on 'RTCPeerConnection': 1 argument required, but only 0 present.");
+    if (!(track instanceof MST)) throw new TypeError("Failed to execute 'addTrack' on 'RTCPeerConnection': parameter 1 is not of type 'MediaStreamTrack'.");
+    var streams = Array.prototype.slice.call(arguments, 1).map(function (m) {
+      if (!(m instanceof MS)) throw new TypeError("Failed to execute 'addTrack' on 'RTCPeerConnection': parameter is not of type 'MediaStream'.");
+      return m;
+    });
+    if (s.closed) throw closedErr();
+    if (s.trs.some(function (t) { return !st(t).stopped && st(st(t).sender).track === track; }))
+      throw err("InvalidAccessError", "Failed to execute 'addTrack' on 'RTCPeerConnection': A sender already exists for the track.");
+    var reuse = null;
+    s.trs.forEach(function (t) {
+      var ts = st(t);
+      if (!reuse && !ts.stopping && ts.kind === track.kind && st(ts.sender).track === null && !ts.ever) reuse = ts;
+    });
+    var ts;
+    if (reuse) {
+      ts = reuse;
+      ts.byOffer = false; // (it's the page's now: a rollback keeps it)
+      if (ts.dir === "recvonly") ts.dir = "sendrecv";
+      else if (ts.dir === "inactive") ts.dir = "sendonly";
+    } else ts = st(addTr(s, track.kind, "sendrecv"));
+    var ss = st(ts.sender);
+    ss.track = track;
+    ss.streams = streams.filter(function (m, i) { return streams.indexOf(m) === i; });
+    push(ts);
+    checkNegotiation(s);
+    return ts.sender;
+  });
+  def(P, "removeTrack", function removeTrack(sender) {
+    var s = st(this, "pc");
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'removeTrack' on 'RTCPeerConnection': 1 argument required, but only 0 present.");
+    if (!(sender instanceof RTCRtpSender)) throw new TypeError("Failed to execute 'removeTrack' on 'RTCPeerConnection': parameter 1 is not of type 'RTCRtpSender'.");
+    if (s.closed) throw closedErr();
+    var ss = st(sender), ts = ss.tr;
+    if (ts.pc !== s) throw err("InvalidAccessError", "Failed to execute 'removeTrack' on 'RTCPeerConnection': The sender was not created by this peer connection.");
+    if (ts.stopping || ss.track === null) return;
+    ss.track = null;
+    if (ts.dir === "sendrecv") ts.dir = "recvonly";
+    else if (ts.dir === "sendonly") ts.dir = "inactive";
+    push(ts);
+    checkNegotiation(s);
+  });
+  def(P, "addTransceiver", function addTransceiver(trackOrKind, init) {
+    var s = st(this, "pc");
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': 1 argument required, but only 0 present.");
+    var track = null, kind;
+    if (trackOrKind instanceof MST) { track = trackOrKind; kind = track.kind; }
+    else {
+      kind = String(trackOrKind);
+      if (kind !== "audio" && kind !== "video") throw new TypeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': The argument provided as parameter 1 is not a valid kind ('audio' or 'video').");
+    }
+    init = dict(init, "addTransceiver");
+    var dir = init.direction === undefined ? "sendrecv" : enumOf(init.direction, dirs, "direction");
+    if (dir === "stopped") throw new TypeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': The provided value 'stopped' is not a valid enum value of type RTCRtpTransceiverDirection.");
+    var streams = init.streams === undefined ? [] : Array.from(init.streams, function (m) {
+      if (!(m instanceof MS)) throw new TypeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': Failed to convert value to 'MediaStream'.");
+      return m;
+    });
+    var encs = [{ active: true }];
+    if (init.sendEncodings !== undefined) {
+      var rids = {};
+      encs = Array.from(init.sendEncodings, function (e) {
+        e = dict(e, "addTransceiver");
+        var o = { active: e.active === undefined ? true : !!e.active };
+        if (e.rid !== undefined) {
+          o.rid = String(e.rid);
+          if (!/^[A-Za-z0-9]{1,255}$/.test(o.rid) || rids[o.rid]) throw new TypeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': Invalid rid.");
+          rids[o.rid] = true;
+        }
+        if (e.maxBitrate !== undefined) o.maxBitrate = e.maxBitrate >>> 0;
+        if (e.maxFramerate !== undefined) { o.maxFramerate = +e.maxFramerate; if (o.maxFramerate < 0) throw new RangeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': maxFramerate must not be negative."); }
+        if (e.scaleResolutionDownBy !== undefined) {
+          if (kind === "audio") delete o.scaleResolutionDownBy;
+          else { o.scaleResolutionDownBy = +e.scaleResolutionDownBy; if (!(o.scaleResolutionDownBy >= 1)) throw new RangeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': scaleResolutionDownBy must be at least 1."); }
+        }
+        return o;
+      });
+      if (encs.length > 1 && encs.some(function (e) { return e.rid === undefined; })) throw new TypeError("Failed to execute 'addTransceiver' on 'RTCPeerConnection': Every encoding needs a rid.");
+      if (!encs.length) encs = [{ active: true }];
+      if (kind === "video" && encs.every(function (e) { return e.scaleResolutionDownBy === undefined; }))
+        encs.forEach(function (e, i) { e.scaleResolutionDownBy = Math.pow(2, encs.length - 1 - i); });
+    }
+    if (s.closed) throw closedErr();
+    var t = addTr(s, kind, dir), ts = st(t), ss = st(ts.sender);
+    ss.track = track;
+    ss.streams = streams;
+    ss.encodings = encs;
+    push(ts);
+    checkNegotiation(s);
+    return t;
+  });
+
   // (the operations' and constructors' lengths, as their IDL's)
   function len(f, n) { Object.defineProperty(f, "length", { value: n, configurable: true }); }
   // (a promise's operations reject, rather than throw, for a wrong this)
@@ -924,11 +1452,13 @@
     def(P, k, w);
   });
   [["createOffer", 0], ["createAnswer", 0], ["setLocalDescription", 0], ["setRemoteDescription", 1], ["addIceCandidate", 0],
-   ["createDataChannel", 1], ["getStats", 0], ["setConfiguration", 0]].forEach(function (x) { len(P[x[0]], x[1]); });
+   ["createDataChannel", 1], ["getStats", 0], ["setConfiguration", 0], ["addTrack", 1], ["removeTrack", 1], ["addTransceiver", 1]].forEach(function (x) { len(P[x[0]], x[1]); });
+  len(SP.replaceTrack, 1); len(SP.setParameters, 1); len(TRP.setCodecPreferences, 1);
+  len(RTCRtpSender.getCapabilities, 1); len(RTCRtpReceiver.getCapabilities, 1);
   len(D.send, 1);
   len(RTCPeerConnection.generateCertificate, 1);
   [[RTCPeerConnection, 0], [RTCIceCandidate, 0], [RTCSessionDescription, 1], [RTCError, 1], [RTCErrorEvent, 2],
-   [RTCDataChannelEvent, 2], [RTCPeerConnectionIceEvent, 1], [RTCPeerConnectionIceErrorEvent, 2]].forEach(function (x) { len(x[0], x[1]); });
+   [RTCDataChannelEvent, 2], [RTCPeerConnectionIceEvent, 1], [RTCPeerConnectionIceErrorEvent, 2], [RTCTrackEvent, 2]].forEach(function (x) { len(x[0], x[1]); });
 
   // ---------------------------------------------------------- the engine's news --
   function opened(c) {
@@ -967,6 +1497,10 @@
         s.conn = data;
         if (s.dtls && dtlsState(s) !== dtlsWas) fire(s.dtls, "statechange");
         fire(s.self, "connectionstatechange");
+        break;
+      case "trmute":
+        var tm = s && s.trById.get(data[0]);
+        if (tm && !tm.stopping) CH.setMuted(st(tm.receiver).track, data[1]);
         break;
       case "dcnew":
         if (!s || s.closed) return;

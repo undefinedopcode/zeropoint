@@ -319,7 +319,7 @@
     s.enabled = !!v;
     if (s.state === "live") call("enable", s.id, s.enabled);
   });
-  ro(TP, "muted", function () { st(this, "track"); return false; });
+  ro(TP, "muted", function () { return !!st(this, "track").muted; });
   ro(TP, "readyState", function () { return st(this, "track").state; });
   acc(TP, "contentHint", function () { return st(this, "track").hint; }, function (v) {
     var s = st(this, "track");
@@ -431,14 +431,53 @@
   var SP = MediaStream.prototype;
   // graphStream(id, rate): a MediaStream of a Web Audio graph's track
   // (a MediaStreamAudioDestinationNode's)
-  Object.defineProperty(MediaStream, host.priv("captureHooks"), { value: { graphStream: function (id, rate) {
-    var d = { kind: "audioinput", id: "", label: "", group: "", rate: rate, channels: 2, graph: true };
-    var s = { deviceId: "", groupId: "", sampleRate: rate, channelCount: 2 };
-    var t = newTrack(id, d, { s: s }, {});
-    capturing.audioinput--; // (not a microphone)
-    st(t).graph = true;
-    return new MediaStream([t]);
-  } } });
+  Object.defineProperty(MediaStream, host.priv("captureHooks"), { value: {
+    graphStream: function (id, rate) {
+      var d = { kind: "audioinput", id: "", label: "", group: "", rate: rate, channels: 2, graph: true };
+      var s = { deviceId: "", groupId: "", sampleRate: rate, channelCount: 2 };
+      var t = newTrack(id, d, { s: s }, {});
+      capturing.audioinput--; // (not a microphone)
+      st(t).graph = true;
+      return new MediaStream([t]);
+    },
+    // remoteTrack(id, kind): a WebRTC receiver's track (muted till media
+    // comes)
+    remoteTrack: function (id, kind) {
+      var d = { kind: kind === "video" ? "videoinput" : "audioinput", id: "", label: "", group: "", modes: [], rate: 48000, channels: 2, graph: true };
+      var t = newTrack(id, d, { s: { deviceId: "", groupId: "" } }, {});
+      capturing[d.kind]--;
+      st(t).muted = true;
+      return t;
+    },
+    // remoteStream(id): a stream of a remote's (its id the remote's)
+    remoteStream: function (id) {
+      var ms = new MediaStream();
+      st(ms).uuid = id;
+      return ms;
+    },
+    // setMuted(track, muted): a remote track's media stops or starts
+    setMuted: function (t, muted) {
+      var s = st(t, "track");
+      if (!!s.muted === muted || s.state === "ended") return;
+      s.muted = muted;
+      t.dispatchEvent(new Event(muted ? "mute" : "unmute"));
+    },
+    // engineId(track): the engine's id for a live track (0: none)
+    engineId: function (t) { var s = st(t, "track"); return s.state === "live" ? s.id : 0; },
+    // end(track): a track ends (no event: its receiver's gone)
+    end: function (t) { ended(st(t, "track")); },
+    // streamEvent(stream, type, track): addtrack or removetrack (the
+    // stream's changed by its remote), and the track's in it or not
+    streamTrack: function (ms, t, add) {
+      var s = st(ms, "stream"), i = s.tracks.indexOf(t);
+      if (add ? i >= 0 : i < 0) return;
+      if (add) s.tracks.push(t); else s.tracks.splice(i, 1);
+      inStream(t, ms, add);
+      retrack(ms);
+      ms.dispatchEvent(new MediaStreamTrackEvent(add ? "addtrack" : "removetrack", { track: t }));
+      if (!add) checkEnded(ms);
+    }
+  } });
   function isActive(s) { return s.tracks.some(function (t) { return st(t).state === "live"; }); }
   ro(SP, "id", function () { return st(this, "stream").uuid; });
   ro(SP, "active", function () { return isActive(st(this, "stream")); });
