@@ -175,6 +175,8 @@ type scriptEnv struct {
 	mediaHookFn   sobek.Value
 	audio         audioState  // Web Audio contexts
 	audioHookFn   sobek.Value // hears what happens in them
+	codecs        codecState  // WebCodecs' decoders and frames
+	codecHookFn   sobek.Value // hears from the decoders
 	curEvent      sobek.Value // the event whose listener runs (window.event), if any
 	media         map[uint64]*mediaPlayer
 	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show

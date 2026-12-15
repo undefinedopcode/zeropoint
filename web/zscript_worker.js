@@ -26,6 +26,8 @@
     "TransformStream", "TransformStreamDefaultController", "URL", "URLSearchParams", "WebSocket", "Worker", "WritableStream",
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
+    "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
+    "ImageBitmap", "createImageBitmap",
     "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));

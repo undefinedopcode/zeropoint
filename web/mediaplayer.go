@@ -571,6 +571,7 @@ func (p *mediaPlayer) setTap(t *mediaTap) {
 // dropMedia closes e's players (its document's gone).
 func (e *scriptEnv) dropMedia() {
 	e.dropAudio()
+	e.dropCodecs()
 	for _, p := range e.media {
 		p.close()
 	}

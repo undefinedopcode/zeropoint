@@ -322,6 +322,12 @@ func encodeBitmap(b *canvas2d.Bitmap, typ string, quality float64) (string, []by
 // ok false: draw nothing; err: throw it.
 func (e *scriptEnv) imageSource(v js.Value, what string) (img canvas2d.Image, foreign, ok bool) {
 	n := e.nodeOf(v)
+	if r := frameOf(v); n == nil && r != nil {
+		if r.f == nil {
+			panic(e.domErr("InvalidStateError", "Failed to execute '"+what+"': The VideoFrame has been closed."))
+		}
+		return r.image(), r.f.foreign, true
+	}
 	if b := bitmapOf(v); n == nil && b != nil {
 		if b.closed {
 			panic(e.domErr("InvalidStateError", "Failed to execute '"+what+"' on 'CanvasRenderingContext2D': The image source is detached."))

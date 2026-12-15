@@ -182,6 +182,8 @@ type scriptEnv struct {
 	mediaHookFn   js.Value
 	audio         audioState // Web Audio contexts
 	audioHookFn   js.Value   // hears what happens in them
+	codecs        codecState // WebCodecs' decoders and frames
+	codecHookFn   js.Value   // hears from the decoders
 	curEvent      js.Value   // the event whose listener runs (window.event), if any
 	media         map[uint64]*mediaPlayer
 	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show
