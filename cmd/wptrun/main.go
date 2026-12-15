@@ -324,6 +324,39 @@ type childProc struct {
 	in   io.WriteCloser
 	out  *bufio.Reader
 	runs int
+	errs *tailWriter // the end of what it wrote to stderr (a panic, if it died of one)
+}
+
+// tailWriter keeps the last n bytes written to it.
+type tailWriter struct {
+	mu  sync.Mutex
+	buf []byte
+	n   int
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > w.n {
+		w.buf = append([]byte(nil), w.buf[len(w.buf)-w.n:]...)
+	}
+	return len(p), nil
+}
+
+// panicked is the panic the child's stderr ends with, if any.
+func (w *tailWriter) panicked() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	s := string(w.buf)
+	if i := strings.LastIndex(s, "panic: "); i >= 0 {
+		s = s[i:]
+		if len(s) > 1500 {
+			s = s[:1500]
+		}
+		return s
+	}
+	return ""
 }
 
 func startChild() *childProc {
@@ -332,13 +365,14 @@ func startChild() *childProc {
 		log.Fatal(err)
 	}
 	cmd := exec.Command(self, "-child", "-base", *base, "-scale", fmt.Sprint(*scale))
-	cmd.Stderr = nil // the page's console goes nowhere
+	errs := &tailWriter{n: 64 << 10}
+	cmd.Stderr = errs // (the page's console, kept only for a crash's panic)
 	in, _ := cmd.StdinPipe()
 	outp, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
 		log.Fatal(err)
 	}
-	return &childProc{cmd: cmd, in: in, out: bufio.NewReaderSize(outp, 1<<20)}
+	return &childProc{cmd: cmd, in: in, out: bufio.NewReaderSize(outp, 1<<20), errs: errs}
 }
 
 // run has the child run t; ok is false when the child's done for (it
@@ -360,7 +394,11 @@ func (c *childProc) run(t test) (Result, bool) {
 		var r Result
 		if s == "" || json.Unmarshal([]byte(s), &r) != nil {
 			c.cmd.Wait()
-			return Result{Test: t.url, Status: "CRASH", Message: "the engine died", Took: time.Since(start).Seconds()}, false
+			msg := "the engine died"
+			if p := c.errs.panicked(); p != "" {
+				msg += ": " + p
+			}
+			return Result{Test: t.url, Status: "CRASH", Message: msg, Took: time.Since(start).Seconds()}, false
 		}
 		return r, c.runs < 200 // a fresh child now and then, for anything a page leaks
 	case <-time.After(lim + grace + 20*time.Second):
