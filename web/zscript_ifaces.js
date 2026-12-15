@@ -662,5 +662,42 @@
       enumerable: true, configurable: true
     });
   }
+  // Members that are some elements' (a form control's value, a form's
+  // submit, a table's rows) are made on HTMLElement and belong on their
+  // interfaces, as browsers have them: `"value" in div` is false, and
+  // template sanitizers ask that of an uncustomized element to decide
+  // what a custom element's binding is. (Not where an interface, or one
+  // it extends, has its own: HTMLMediaElement's currentSrc.)
+  (function () {
+    var HP = g.HTMLElement.prototype;
+    var C = "Button FieldSet Input Object Output Select TextArea";
+    var owners = {
+      assignedElements: "Slot", assignedNodes: "Slot",
+      caption: "Table", tHead: "Table", tFoot: "Table", tBodies: "Table", rows: "Table TableSection TextArea FrameSet",
+      cells: "TableRow", rowIndex: "TableRow", sectionRowIndex: "TableRow", cellIndex: "TableCell", colSpan: "TableCell", rowSpan: "TableCell", span: "TableCol",
+      cols: "TextArea FrameSet", checked: "Input", selected: "Option", index: "Option", text: "Anchor Option Script Title",
+      defaultValue: "Input TextArea Output", checkValidity: C + " Form", reportValidity: C + " Form", setCustomValidity: C, validity: C,
+      show: "Dialog", showModal: "Dialog", close: "Dialog", complete: "Image", naturalWidth: "Image", naturalHeight: "Image", currentSrc: "Image",
+      content: "Meta Template", elements: "Form FieldSet", form: C + " Label Legend Option",
+      width: "Canvas Embed IFrame Image Input Object Video Source TableCol TableCell HR Pre Table",
+      height: "Canvas Embed IFrame Image Input Object Video Source TableCell",
+      length: "Form Select", maxLength: "Input TextArea", minLength: "Input TextArea",
+      options: "Select", selectedIndex: "Select", selectedOptions: "Select", relList: "Anchor Area Link Form",
+      requestSubmit: "Form", reset: "Form", submit: "Form", size: "Input Select HR Font", start: "OList",
+      type: "Anchor Button Embed Input Link Object OList UList LI Script Select Source Style TextArea Output FieldSet",
+      value: "Button Data Input LI Meter Option Output Param Progress Select TextArea"
+    };
+    Object.keys(owners).forEach(function (k) {
+      var from = HP, d = Object.getOwnPropertyDescriptor(HP, k);
+      if (!d) d = Object.getOwnPropertyDescriptor(from = g.Element.prototype, k);
+      if (!d) return;
+      delete from[k];
+      owners[k].split(" ").forEach(function (n) {
+        var I = g["HTML" + n + "Element"];
+        if (I && I.prototype && !(k in I.prototype)) Object.defineProperty(I.prototype, k, d);
+      });
+    });
+    delete g.Element.prototype.msMatchesSelector; // (no browser's now)
+  })();
   return { rectList: rectList, DOMRect: DOMRect };
 })(globalThis);

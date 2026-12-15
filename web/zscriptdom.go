@@ -1248,34 +1248,23 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 				}
 			})
 	}
-	reflectURL := func(o *js.Object, prop, attr string) {
-		e.acc(o, prop, func(n *dom.Node) any {
-			v, ok := attrValue(n, attr)
-			if !ok {
-				return ""
-			}
-			return e.resolveFor(n, v)
-		}, func(n *dom.Node, v js.Value) { n.SetAttr(attr, v.String()) })
-	}
+
 	reflect(el, "id", "id")
 	reflect(el, "className", "class")
 	reflect(el, "slot", "slot")
-	for _, a := range []string{"name", "alt", "placeholder", "rel", "target",
-		"autocomplete", "download", "hreflang", "media", "sizes", "srcset", "crossOrigin",
-		"referrerPolicy", "enctype", "kind", "label", "pattern", "wrap", "scope", "headers",
-		"charset", "httpEquiv", "shape", "coords", "align", "bgColor", "color", "face", "valign", "useMap"} {
-		reflect(html, a, strings.ToLower(a))
-	}
-	reflect(html, "htmlFor", "for")
-	reflect(html, "httpEquiv", "http-equiv")
-	reflect(html, "acceptCharset", "accept-charset")
-	for _, a := range []string{"disabled", "required", "multiple", "defer", "async",
-		"controls", "loop", "muted", "autoplay", "open", "reversed", "noModule", "isMap", "noWrap"} {
-		reflectBool(html, a, strings.ToLower(a))
-	}
-	reflectBool(html, "readOnly", "readonly")
-	reflectBool(html, "noValidate", "novalidate")
-	reflectBool(html, "formNoValidate", "formnovalidate")
+	// (The rest are zreflect.go's, on their interfaces: not HTMLElement's,
+	// as pages and sanitizers test with "src" in el.)
+	reflectBool(e.protos["HTMLScriptElement"], "async", "async")
+	reflectBool(e.protos["HTMLInputElement"], "defaultChecked", "checked")
+	reflectBool(e.protos["HTMLOptionElement"], "defaultSelected", "selected")
+	// (<base>'s href is the engine's own: zreflect.go)
+	e.acc(e.protos["HTMLBaseElement"], "href", func(n *dom.Node) any {
+		v, ok := attrValue(n, "href")
+		if !ok {
+			return ""
+		}
+		return e.resolveFor(n, v)
+	}, func(n *dom.Node, v js.Value) { n.SetAttr("href", v.String()) })
 	// An iframe's own (on its interface's prototype).
 	if ifr := e.protos["HTMLIFrameElement"]; ifr != nil {
 		e.acc(ifr, "loading", func(n *dom.Node) any {
@@ -1291,22 +1280,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		}, func(n *dom.Node, v js.Value) { n.SetAttr("sandbox", v.String()) })
 		e.method(ifr, "getSVGDocument", func(*dom.Node, js.Call) any { return nil })
 	}
-	reflectBool(html, "defaultChecked", "checked")
-	reflectBool(html, "defaultSelected", "selected")
-	for _, a := range []string{"href", "src", "cite", "poster", "data", "formAction"} {
-		reflectURL(html, a, strings.ToLower(a))
-	}
-	e.acc(html, "action", func(n *dom.Node) any {
+	form := e.protos["HTMLFormElement"]
+	e.acc(form, "action", func(n *dom.Node) any {
 		v, _ := attrValue(n, "action")
 		return e.resolveFor(n, v)
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("action", v.String()) })
-	e.acc(html, "method", func(n *dom.Node) any {
-		v, _ := attrValue(n, "method")
-		if strings.EqualFold(v, "post") || strings.EqualFold(v, "dialog") {
-			return strings.ToLower(v)
-		}
-		return "get"
-	}, func(n *dom.Node, v js.Value) { n.SetAttr("method", v.String()) })
 	e.acc(html, "tabIndex", func(n *dom.Node) any {
 		if v, ok := attrValue(n, "tabindex"); ok {
 			if i, ok := parseHTMLInt(v); ok && i >= math.MinInt32 && i <= maxLong {

@@ -46,3 +46,27 @@ JSON.stringify(out)`)
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Reflected attributes are their interfaces' own, not every element's: a
+// div or a custom element has no src, data or disabled (template
+// sanitizers ask `"data" in el` of an uncustomized element to decide
+// whether a custom element's data binding is a URL).
+func TestReflectionNotOnHTMLElement(t *testing.T) {
+	s := &site{pages: map[string]string{"https://r.test/": `<!doctype html><p>x`}}
+	z := scripted(t, s, "https://r.test/")
+	got := eval(t, z, `customElements.define("x-y", class extends HTMLElement {});
+var out = [], div = document.createElement("div"), xy = document.createElement("x-y"), u = document.createElement("polyunknown");
+["data", "src", "href", "name", "disabled", "open", "label", "action", "method", "defaultChecked", "async", "poster",
+  "value", "type", "checked", "form", "submit", "text", "content", "width", "close", "protocol", "rows", "assignedNodes", "msMatchesSelector"].forEach(function (k) {
+  if (k in div || k in xy || k in u) out.push(k);
+});
+var o = document.createElement("object"); o.setAttribute("data", "/d");
+var s = document.createElement("script"), f = document.createElement("form"), i = document.createElement("input");
+f.setAttribute("action", "/go"); f.setAttribute("method", "POST"); i.setAttribute("checked", "");
+out.push("|", o.data, "async" in s && s.async, f.action, f.method, i.defaultChecked, "src" in document.createElement("video"),
+  i.type, "value" in i && "form" in i, typeof f.submit, document.createElement("video").currentSrc === "", "close" in document.createElement("dialog"));
+out.join(" ")`)
+	if got != "| https://r.test/d true https://r.test/go post true true text true function true true" {
+		t.Errorf("got %s", got)
+	}
+}

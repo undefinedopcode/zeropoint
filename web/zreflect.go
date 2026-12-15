@@ -73,8 +73,8 @@ type reflAttr struct {
 var reflSpecs = map[string]string{
 	"HTMLElement": `title lang dir:e(ltr|rtl|auto) accessKey autofocus:b hidden:b inert:b
 		enterKeyHint:e(enter|done|go|next|previous|search|send) inputMode:e(none|text|tel|url|email|numeric|decimal|search)`,
-	"HTMLAnchorElement": `target download ping rel hreflang type referrerPolicy:$RP coords charset name rev shape`,
-	"HTMLAreaElement":   `alt coords shape target download ping rel referrerPolicy:$RP hreflang type noHref:b`,
+	"HTMLAnchorElement": `href:u target download ping rel hreflang type referrerPolicy:$RP coords charset name rev shape`,
+	"HTMLAreaElement":   `href:u alt coords shape target download ping rel referrerPolicy:$RP hreflang type noHref:b`,
 	"HTMLAudioElement":  `src:u crossOrigin:$CORS preload:e(none|metadata|auto|~>auto;metadata) autoplay:b loop:b controls:b defaultMuted=muted:b`,
 	"HTMLVideoElement": `src:u crossOrigin:$CORS preload:e(none|metadata|auto|~>auto;metadata) autoplay:b loop:b controls:b defaultMuted=muted:b
 		width:ul height:ul poster:u playsInline:b`,

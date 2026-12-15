@@ -673,7 +673,8 @@ func (e *scriptEnv) setupForms() {
 	e.method(html, "showModal", func(n *dom.Node, _ js.Call) any { n.SetAttr("open", ""); return js.Undefined })
 	e.method(html, "show", func(n *dom.Node, _ js.Call) any { n.SetAttr("open", ""); return js.Undefined })
 	e.method(html, "close", func(n *dom.Node, _ js.Call) any { n.RemoveAttr("open"); return js.Undefined })
-	// <a>'s URL parts: setting one sets href to the URL with it changed.
+	// <a>'s and <area>'s URL parts: setting one sets href to the URL with
+	// it changed.
 	for _, part := range []string{"protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part
 		var set func(n *dom.Node, v js.Value)
@@ -692,9 +693,11 @@ func (e *scriptEnv) setupForms() {
 				}
 			}
 		}
-		e.acc(html, part, func(n *dom.Node) any {
-			return hyperlinkPart(e.parseFor(n), part)
-		}, set)
+		for _, k := range []string{"HTMLAnchorElement", "HTMLAreaElement"} {
+			e.acc(e.protos[k], part, func(n *dom.Node) any {
+				return hyperlinkPart(e.parseFor(n), part)
+			}, set)
+		}
 	}
 }
 
