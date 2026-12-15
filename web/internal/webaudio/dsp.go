@@ -132,6 +132,7 @@ type convolver struct {
 	fdl   [][][]complex128 // per input channel: past blocks' spectra (newest first)
 	last  [][]float64      // per input channel: the previous block
 	quiet int
+	wide  int // (frames more its channels stay as many as they've been)
 }
 
 // SetResponse sets a convolver's impulse response (nil: none), scaled by
@@ -217,6 +218,19 @@ func (c *convolver) Process(n *Node, in, out []Bus, t int64) {
 	if c.chans >= 2 && nin == 1 {
 		x = Bus{x[0], x[0]}
 		nin = 2
+	}
+	// Fewer channels than it's had: up-mixed to them while what they had
+	// still rings.
+	switch {
+	case nin >= len(c.fdl):
+		c.wide = (c.parts + 1) * Quantum
+	case c.wide > 0:
+		u := newBus(len(c.fdl))
+		MixInto(u, x, n.Interp)
+		x, nin = u, len(u)
+		c.wide -= Quantum
+	default:
+		c.fdl, c.last = c.fdl[:nin], c.last[:nin]
 	}
 	for len(c.fdl) < nin {
 		c.fdl = append(c.fdl, nil)

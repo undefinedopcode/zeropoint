@@ -56,10 +56,13 @@ func (p *Param) Current() float32 { return p.current }
 
 // SetValue is the value setter: the intrinsic value, and an event at the
 // current time.
-func (p *Param) SetValue(v float32) {
+func (p *Param) SetValue(v float32) error {
+	if err := p.insert(&pevent{kind: evSet, t: p.now(), v: float64(v)}); err != nil {
+		return err
+	}
 	p.intrinsic = v
-	p.current = v
-	p.insert(&pevent{kind: evSet, t: p.now(), v: float64(v)})
+	p.current = min(max(v, p.Min), p.Max) // (what it'll be, clamped)
+	return nil
 }
 
 func (p *Param) now() float64 { return float64(p.g.Frame) / p.g.Rate }
@@ -69,9 +72,11 @@ func (p *Param) now() float64 { return float64(p.g.Frame) / p.g.Rate }
 var ErrOverlap = errors.New("overlaps a curve")
 
 func (p *Param) insert(e *pevent) error {
+	// (a time past is now)
+	e.t = max(e.t, p.now())
 	// (no event may fall within a curve, nor a curve over events)
 	for _, x := range p.events {
-		if x.kind == evCurve && e.t > x.t && e.t < x.t+x.dur {
+		if x.kind == evCurve && e.t >= x.t && e.t < x.t+x.dur {
 			return ErrOverlap
 		}
 		if e.kind == evCurve && x.t > e.t && x.t < e.t+e.dur {
@@ -81,15 +86,8 @@ func (p *Param) insert(e *pevent) error {
 			return ErrOverlap
 		}
 	}
+	// (after any at the same time)
 	i := sort.Search(len(p.events), func(i int) bool { return p.events[i].t > e.t })
-	// Same time, same kind: it's replaced.
-	for j := i - 1; j >= 0 && p.events[j].t == e.t; j-- {
-		if p.events[j].kind == e.kind {
-			p.events[j] = e
-			p.invalidate(j)
-			return nil
-		}
-	}
 	p.events = append(p.events, nil)
 	copy(p.events[i+1:], p.events[i:])
 	p.events[i] = e
@@ -121,11 +119,12 @@ func (p *Param) SetValueCurveAtTime(curve []float32, t, dur float64) error {
 	return p.insert(&pevent{kind: evCurve, t: t, dur: dur, curve: curve})
 }
 
-// CancelScheduledValues removes the events at or after t.
+// CancelScheduledValues removes the events at or after t, and a curve
+// still going then.
 func (p *Param) CancelScheduledValues(t float64) {
 	keep := p.events[:0]
 	for _, e := range p.events {
-		if e.t < t {
+		if e.t < t && !(e.kind == evCurve && e.t+e.dur > t) {
 			keep = append(keep, e)
 		}
 	}

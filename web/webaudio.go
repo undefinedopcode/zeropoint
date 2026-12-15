@@ -405,7 +405,7 @@ func audioParamOp(p *webaudio.Param, op string, a audioArgs) any {
 	case "get":
 		return float64(p.Current())
 	case "set":
-		p.SetValue(float32(a.num(0)))
+		err = p.SetValue(float32(a.num(0)))
 	case "setAt":
 		err = p.SetValueAtTime(float64(float32(a.num(0))), a.num(1))
 	case "linear":

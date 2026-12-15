@@ -52,7 +52,7 @@
   }
   // (WebIDL conversions)
   function float(v, what) {
-    v = +v;
+    v = Math.fround(+v);
     if (!isFinite(v)) throw new TypeError("Failed to set '" + what + "': The provided float value is non-finite.");
     return Math.fround(v);
   }
@@ -62,13 +62,7 @@
     return v;
   }
   function ulong(v) { v = +v; if (!isFinite(v)) return 0; v = Math.trunc(v) % 4294967296; return v < 0 ? v + 4294967296 : v; }
-  function enforced(v, what) {
-    v = +v;
-    if (!isFinite(v)) throw new TypeError("Value for '" + what + "' is not a finite number.");
-    v = Math.trunc(v);
-    if (v < 0 || v > 4294967295) throw new TypeError("Value for '" + what + "' is outside the range of unsigned long.");
-    return v;
-  }
+  function enforced(v) { return ulong(v); }
   function dict(o, name) {
     if (o === undefined || o === null) return {};
     if (typeof o !== "object" && typeof o !== "function") throw new TypeError("Failed to construct '" + name + "': The provided value is not of type '" + name + "Options'.");
@@ -99,7 +93,7 @@
   function initContext(self, rate, channels, offline, length) {
     var r = call("new", rate, channels, offline, length || 0);
     var c = { id: r[0], rate: r[2], destId: r[3], offline: offline, state: "suspended", nodes: new Map(), length: length || 0, self: self,
-      rendering: false, suspends: new Map(), started: false, resumes: [], closing: null };
+      rendering: false, ops: [], suspends: new Map(), started: false, resumes: [], closing: null };
     self[$] = c;
     contexts.set(c.id, c);
     c.destination = makeNode(AudioDestinationNode, c, 0, { inputs: 1, outputs: offline ? 1 : 1, cc: channels, ccm: "explicit", cci: "speakers" });
@@ -116,8 +110,10 @@
   }
   ro(BC, "destination", function () { return st(this).destination; });
   ro(BC, "sampleRate", function () { return st(this).rate; });
-  ro(BC, "currentTime", function () { var c = st(this); return c.state === "closed" && c.closedAt !== undefined ? c.closedAt : call("time", c.id); });
+  ro(BC, "currentTime", function () { var c = st(this); return c.closedAt !== undefined ? c.closedAt : call("time", c.id); });
   ro(BC, "listener", function () { return st(this).listener; });
+  // (its quantum's always 128 frames, whatever size a page hints at)
+  ro(BC, "renderQuantumSize", function () { st(this); return Quantum; });
   ro(BC, "state", function () { return st(this).state; });
   handler(BC, "statechange");
   function setState(c, s) {
@@ -155,7 +151,23 @@
     });
   });
   function isDetached(b) { try { b.slice(0); return false; } catch (x) { return true; } }
-  function detach(b) { try { if (g.structuredClone) g.structuredClone(b, { transfer: [b] }); } catch (x) {} }
+  function detach(b) {
+    try {
+      if (typeof b.transfer === "function") b.transfer();
+      else if (g.structuredClone) g.structuredClone(b, { transfer: [b] });
+    } catch (x) {}
+  }
+  // acquire is "acquire the content" of an AudioBuffer: what a node's
+  // taken can't change after, so the buffer holds copies of its arrays
+  // (the ones scripts have still work, apart from it, as browsers have
+  // them).
+  function acquire(b) {
+    var s = st(b, "buffer");
+    s.chans = s.chans.map(function (c) {
+      // (a detached one's silence)
+      try { return new F32(c); } catch (x) { return new F32(s.length); }
+    });
+  }
   var makers = {
     createGain: function () { return new GainNode(this); },
     createDelay: function (max) { return new DelayNode(this, max === undefined ? {} : { maxDelayTime: max }); },
@@ -197,19 +209,46 @@
     c.latency = typeof o.latencyHint === "number" ? Math.max(0, o.latencyHint) : o.latencyHint === "playback" ? 0.2 : o.latencyHint === "balanced" ? 0.1 : 0.01;
     // It starts if it may (sound's allowed: the user's interacted, or the
     // page may play anyway).
-    if (call("mayPlay")) start(c);
+    c.autostart = true;
+    if (call("mayPlay")) enqueue(c, function (res) { if (c.autostart) start(c); res(); });
   }
   // (EventTarget's constructor isn't callable on another object: the
   // context's an EventTarget by its prototype)
   iface("AudioContext", AudioContext, BaseAudioContext);
   var AC = AudioContext.prototype;
+  // A context's control messages (resume, suspend, close, and starting
+  // on its own) run in order, each in a task of its own: its state
+  // changes as they run, its promises resolve then, its statechange
+  // events come after.
+  function enqueue(c, f) {
+    return new Promise(function (res, rej) {
+      c.ops.push(function () { f(res, rej); });
+      if (c.ops.length === 1) later(runOps);
+    });
+    function runOps() {
+      var op = c.ops[0];
+      op();
+      c.ops.shift();
+      if (c.ops.length) later(runOps);
+    }
+  }
   function start(c) {
     if (c.state === "closed") return;
     call("run", c.id, true);
     setState(c, "running");
     var rs = c.resumes;
     c.resumes = [];
-    rs.forEach(function (f) { later(f); });
+    rs.forEach(function (f) { f(); });
+  }
+  // (a resume sound isn't allowed for yet waits for the user)
+  function waitToStart(c) {
+    if (c.waiting) return;
+    c.waiting = true;
+    (function tryStart() {
+      if (c.state === "closed" || c.state === "running" || !c.resumes.length) { c.waiting = false; return; }
+      if (call("mayPlay")) { c.waiting = false; start(c); }
+      else g.setTimeout(tryStart, 200);
+    })();
   }
   ro(AC, "baseLatency", function () { st(this); return Quantum / st(this).rate; });
   ro(AC, "outputLatency", function () { var c = st(this); return c.state === "running" ? 0.02 : 0; });
@@ -220,35 +259,37 @@
   });
   def(AC, "resume", function resume() {
     var c = st(this);
-    return new Promise(function (res, rej) {
+    if (c.state === "closed") return Promise.reject(err("InvalidStateError", "The context is closed."));
+    return enqueue(c, function (res, rej) {
       if (c.state === "closed") { rej(err("InvalidStateError", "The context is closed.")); return; }
       if (c.state === "running") { res(); return; }
+      if (call("mayPlay")) { start(c); res(); return; }
       c.resumes.push(res);
-      (function tryStart() {
-        if (c.state === "closed") return;
-        if (call("mayPlay")) start(c);
-        else g.setTimeout(tryStart, 200); // (it waits for the user)
-      })();
+      waitToStart(c);
     });
   });
   def(AC, "suspend", function suspend() {
     var c = st(this);
-    return new Promise(function (res, rej) {
+    if (c.state === "closed") return Promise.reject(err("InvalidStateError", "The context is closed."));
+    c.autostart = false;
+    return enqueue(c, function (res, rej) {
       if (c.state === "closed") { rej(err("InvalidStateError", "The context is closed.")); return; }
       call("run", c.id, false);
       setState(c, "suspended");
-      later(res);
+      res();
     });
   });
   def(AC, "close", function close() {
     var c = st(this);
-    return new Promise(function (res, rej) {
-      if (c.state === "closed") { rej(err("InvalidStateError", "The context is already closed.")); return; }
+    if (c.state === "closed" || c.closing) return Promise.reject(err("InvalidStateError", "The context is already closed."));
+    c.closing = true;
+    c.autostart = false;
+    return enqueue(c, function (res) {
       c.closedAt = call("time", c.id);
       call("close", c.id);
       contexts.delete(c.id);
       setState(c, "closed");
-      later(res);
+      res();
     });
   });
   def(AC, "createMediaElementSource", function createMediaElementSource(el) {
@@ -369,12 +410,14 @@
     } else if (kind === "complete") {
       var buf = bufferOf(c.rate, data.map(fromBytes));
       c.rendering = false;
-      c.closedAt = c.length / c.rate;
-      setState(c, "closed");
+      c.closedAt = Math.ceil(c.length / Quantum) * Quantum / c.rate;
       contexts.delete(c.id);
+      // Closed as the promise resolves; the events after.
+      c.state = "closed";
+      c.done.resolve(buf);
       later(function () {
         fire(c.self, new OfflineAudioCompletionEvent("complete", { renderedBuffer: buf }));
-        c.done.resolve(buf);
+        fire(c.self, new Event("statechange"));
       });
     }
   });
@@ -403,6 +446,7 @@
     if (!(ctx instanceof BaseAudioContext)) throw new TypeError("Failed to construct '" + name + "': parameter 1 is not of type 'BaseAudioContext'.");
     var o = dict(opts, name);
     var s = layout;
+    s.rules = s.rules || {};
     // Channel options first (they throw before anything's made).
     var cc = s.cc, ccm = s.ccm, cci = s.cci;
     if (o.channelCount !== undefined) cc = checkCount(s.rules, enforced(o.channelCount, "channelCount"), cc);
@@ -436,7 +480,8 @@
     var s = st(this, "ctx");
     v = enforced(v, "channelCount");
     if (s.rules.offlineDest && v !== s.cc) throw err("InvalidStateError", "The channelCount of an OfflineAudioContext's destination can't change.");
-    if (s.maxChannels !== undefined && (v === 0 || v > s.maxChannels)) throw err("IndexSizeError", "The channelCount provided (" + v + ") is outside the range [1, " + s.maxChannels + "].");
+    if (s.maxChannels !== undefined && v === 0) throw err("NotSupportedError", "The channelCount can't be 0.");
+    if (s.maxChannels !== undefined && v > s.maxChannels) throw err("IndexSizeError", "The channelCount provided (" + v + ") is outside the range [1, " + s.maxChannels + "].");
     s.cc = checkCount(s.rules, v, s.cc);
     pushChannels(s);
   });
@@ -684,10 +729,13 @@
   });
   def(AL, "setPosition", function setPosition(x, y, z) {
     var p = st(this, "listener").params;
+    x = float(x, "x"); y = float(y, "y"); z = float(z, "z");
     p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z;
   });
   def(AL, "setOrientation", function setOrientation(x, y, z, ux, uy, uz) {
     var p = st(this, "listener").params;
+    x = float(x, "x"); y = float(y, "y"); z = float(z, "z");
+    ux = float(ux, "xUp"); uy = float(uy, "yUp"); uz = float(uz, "zUp");
     p.forwardX.value = x; p.forwardY.value = y; p.forwardZ.value = z;
     p.upX.value = ux; p.upY.value = uy; p.upZ.value = uz;
   });
@@ -806,10 +854,9 @@
     if (b !== null && !(b instanceof AudioBuffer)) throw new TypeError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': The provided value is not of type 'AudioBuffer'.");
     if (b !== null && s.bufferSet) throw err("InvalidStateError", "Failed to set the 'buffer' property on 'AudioBufferSourceNode': Cannot set buffer to non-null after it has been already been set to a non-null buffer");
     s.buffer = b;
-    if (b) {
-      s.bufferSet = true;
-      call.apply(null, ["buffer", s.ctx.id, s.id].concat(bufferArgs(b)));
-    }
+    if (b) s.bufferSet = true;
+    if (b && s.startedAt !== undefined) acquire(b);
+    call.apply(null, ["buffer", s.ctx.id, s.id].concat(b ? bufferArgs(b) : []));
   });
   acc(BS, "loop", function () { return st(this, "ctx").loop; }, function (v) { var s = st(this, "ctx"); s.loop = !!v; pushLoop(s); });
   acc(BS, "loopStart", function () { return st(this, "ctx").loopStart; }, function (v) { var s = st(this, "ctx"); s.loopStart = double(v, "loopStart"); pushLoop(s); });
@@ -826,7 +873,10 @@
     s.startedAt = t;
     s.ctx.nodes.set(s.id, this);
     // (the buffer's contents as they are now are what plays)
-    if (s.buffer) call.apply(null, ["buffer", s.ctx.id, s.id].concat(bufferArgs(s.buffer)));
+    if (s.buffer) {
+      acquire(s.buffer);
+      call.apply(null, ["buffer", s.ctx.id, s.id].concat(bufferArgs(s.buffer)));
+    }
     call("start", s.ctx.id, s.id, t, off, dur);
   });
 
@@ -962,12 +1012,15 @@
   pannerAttr("coneInnerAngle", "inner");
   pannerAttr("coneOuterAngle", "outer");
   pannerAttr("coneOuterGain", "outerGain", function (v) { if (v < 0 || v > 1) throw err("InvalidStateError", "The coneOuterGain provided (" + v + ") is outside the range [0, 1]."); });
+  // (all three converted, then set)
   def(PN, "setPosition", function setPosition(x, y, z) {
     var p = st(this, "ctx").params;
+    x = float(x, "x"); y = float(y, "y"); z = float(z, "z");
     p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z;
   });
   def(PN, "setOrientation", function setOrientation(x, y, z) {
     var p = st(this, "ctx").params;
+    x = float(x, "x"); y = float(y, "y"); z = float(z, "z");
     p.orientationX.value = x; p.orientationY.value = y; p.orientationZ.value = z;
   });
 
@@ -1092,6 +1145,7 @@
       if (bs.rate !== s.ctx.rate) throw err("NotSupportedError", "Failed to set the 'buffer' property on 'ConvolverNode': The buffer sample rate " + bs.rate + " does not match the context rate " + s.ctx.rate);
     }
     s.buffer = b;
+    if (b) acquire(b);
     call.apply(null, ["response-buffer", s.ctx.id, s.id, s.normalize].concat(b ? bufferArgs(b) : []));
   });
   acc(CV, "normalize", function () { return st(this, "ctx").normalize; }, function (v) { st(this, "ctx").normalize = !!v; });
@@ -1121,6 +1175,4 @@
   iface("MediaElementAudioSourceNode", MediaElementAudioSourceNode, AudioNode);
   ro(MediaElementAudioSourceNode.prototype, "mediaElement", function () { return st(this, "ctx").el; });
 
-  // The prefixed name some pages still use.
-  Object.defineProperty(g, "webkitAudioContext", { value: AudioContext, writable: true, configurable: true, enumerable: false });
 })(globalThis);

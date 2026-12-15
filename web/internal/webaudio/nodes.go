@@ -44,9 +44,9 @@ func (s *schedule) span(g *Graph, t int64) (a, b int, done bool) {
 	if !s.started || s.ended {
 		return 0, 0, s.ended
 	}
-	start := int64(math.Ceil(s.start * g.Rate))
+	start := int64(math.Ceil(min(s.start*g.Rate, 1e18)))
 	stop := int64(math.MaxInt64)
-	if !math.IsInf(s.stop, 1) {
+	if !math.IsInf(s.stop, 1) && s.stop*g.Rate < 1e18 {
 		stop = int64(math.Ceil(s.stop * g.Rate))
 	}
 	if stop < start {
@@ -109,6 +109,7 @@ func (g *Graph) NewDelay(maxDelay float64) *Node {
 type delay struct {
 	size  int
 	buf   [][]float32 // per channel, a ring
+	nch   []uint8     // (each frame's channel count, in step with it)
 	w     int         // where the next frame's written
 	chans int
 	quiet int // frames since its input had sound (for its tail)
@@ -125,9 +126,13 @@ func (d *delay) ensure(ch int) {
 // of delay at least).
 func (d *delay) read(n *Node, out []Bus, minDelay float64) {
 	p := n.Params["delayTime"]
-	ch := max(d.chans, 1)
-	o := newBus(ch)
-	rate := n.g.Rate
+	// The output's channels: as many as what's delayed had (silence,
+	// from before anything came, is one).
+	if d.nch == nil {
+		d.nch = make([]uint8, d.size)
+	}
+	o := newBus(max(d.chans, 1))
+	ch, rate := 1, n.g.Rate
 	for i := range Quantum {
 		dt := float64(p.Vals[i]) * rate
 		if r := math.Round(dt); math.Abs(dt-r) < 1e-3 {
@@ -141,11 +146,15 @@ func (d *delay) read(n *Node, out []Bus, minDelay float64) {
 		k := int(pos)
 		f := float32(pos - float64(k))
 		k0, k1 := k%d.size, (k+1)%d.size
-		for c := 0; c < len(d.buf) && c < ch; c++ {
+		ch = max(ch, int(d.nch[k0]))
+		if f != 0 {
+			ch = max(ch, int(d.nch[k1]))
+		}
+		for c := 0; c < len(d.buf) && c < len(o); c++ {
 			o[c][i] = d.buf[c][k0]*(1-f) + d.buf[c][k1]*f
 		}
 	}
-	out[0] = o
+	out[0] = o[:min(ch, len(o))]
 }
 
 func (d *delay) EarlyOut(n *Node, out []Bus, t int64) {
@@ -157,9 +166,13 @@ func (d *delay) EarlyOut(n *Node, out []Bus, t int64) {
 func (d *delay) Process(n *Node, in, out []Bus, t int64) {
 	x := in[0]
 	d.ensure(len(x))
+	if d.nch == nil {
+		d.nch = make([]uint8, d.size)
+	}
 	// Write first, so a delay under a quantum reads what's just come.
 	for i := range Quantum {
 		j := (d.w + i) % d.size
+		d.nch[j] = uint8(len(x))
 		for c := range d.buf {
 			if c < len(x) {
 				d.buf[c][j] = x[c][i]

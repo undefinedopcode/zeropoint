@@ -233,7 +233,7 @@ type bufferSource struct {
 	offset, duration   float64 // (start()'s)
 	pos                float64 // where it's playing, in buffer frames
 	begun              bool
-	played             float64 // seconds of buffer played (for duration)
+	played             float64 // buffer frames played (for duration)
 }
 
 // SetBuffer sets a buffer source's buffer.
@@ -256,7 +256,8 @@ func StartBuffer(n *Node, when, offset, duration float64) {
 func (s *bufferSource) Process(n *Node, in, out []Bus, t int64) {
 	a, b, done := s.span(n.g, t)
 	nb := s.buf.frames()
-	if nb == 0 {
+	if nb == 0 || a == b && !done {
+		// (not playing: a channel of silence)
 		out[0] = newBus(1)
 		if done {
 			s.end(n)
@@ -268,22 +269,30 @@ func (s *bufferSource) Process(n *Node, in, out []Bus, t int64) {
 	br := s.buf.Rate
 	pr := float64(n.Params["playbackRate"].Vals[0]) * math.Pow(2, float64(n.Params["detune"].Vals[0])/1200)
 	step := pr * br / rate
-	dur := float64(nb) / br
-	ls, le := 0.0, dur
+	// (loop points in buffer frames: the whole buffer's exactly its
+	// length, not its seconds' worth, which rounds)
+	lsF, leF := 0.0, float64(nb)
 	if s.Loop && s.LoopStart >= 0 && s.LoopEnd > 0 && s.LoopStart < s.LoopEnd {
-		ls, le = s.LoopStart, math.Min(s.LoopEnd, dur)
+		lsF, leF = s.LoopStart*br, math.Min(s.LoopEnd*br, float64(nb))
 	}
-	if s.Loop && ls >= le {
-		ls, le = 0, dur
+	if s.Loop && lsF >= leF {
+		lsF, leF = 0, float64(nb)
 	}
-	lsF, leF := ls*br, le*br
 	if !s.begun && a < b {
 		s.begun = true
-		off := s.offset
-		if s.Loop && off >= le {
-			off = ls
+		// (where it starts: forwards, past a loop's end is its start;
+		// backwards, before its start is its start, past the buffer's
+		// end is its end)
+		off := s.offset * br
+		if s.Loop && step >= 0 && off >= leF {
+			off = lsF
+		} else if s.Loop && step < 0 && off < lsF {
+			off = lsF
 		}
-		s.pos = math.Max(0, off*br)
+		if step < 0 {
+			off = min(off, float64(nb))
+		}
+		s.pos = math.Max(0, off)
 		// (a start between frames: the first sample's that far in)
 		startF := s.start * rate
 		if frac := math.Ceil(startF) - startF; frac > 0 && a == int(math.Ceil(startF)-float64(t)) {
@@ -291,7 +300,7 @@ func (s *bufferSource) Process(n *Node, in, out []Bus, t int64) {
 		}
 	}
 	for i := a; i < b; i++ {
-		if !math.IsInf(s.duration, 1) && s.played >= s.duration {
+		if !math.IsInf(s.duration, 1) && s.played >= s.duration*br-1e-6 {
 			done = true
 			break
 		}
@@ -301,19 +310,21 @@ func (s *bufferSource) Process(n *Node, in, out []Bus, t int64) {
 			} else if step < 0 && s.pos < lsF {
 				s.pos = leF - math.Mod(lsF-s.pos, leF-lsF)
 			}
-		} else if s.pos >= float64(nb) || s.pos < 0 && step < 0 {
+		} else if step >= 0 && s.pos >= float64(nb) || step < 0 && s.pos < 0 {
 			done = true
 			break
 		}
 		k := int(math.Floor(s.pos))
 		f := float32(s.pos - float64(k))
+		// (the frame after's the loop's start only from within the loop)
+		inLoop := s.Loop && s.pos >= lsF && s.pos < leF
 		for c, ch := range s.buf.Chans {
-			v0 := sampleAt(ch, k, s.Loop, lsF, leF)
-			v1 := sampleAt(ch, k+1, s.Loop, lsF, leF)
+			v0 := sampleAt(ch, k, inLoop, lsF, leF)
+			v1 := sampleAt(ch, k+1, inLoop, lsF, leF)
 			o[c][i] = v0*(1-f) + v1*f
 		}
 		s.pos += step
-		s.played += math.Abs(step) / br
+		s.played += math.Abs(step)
 	}
 	out[0] = o
 	if done {

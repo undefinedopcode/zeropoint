@@ -57,12 +57,16 @@ type Graph struct {
 	Listener *Listener
 	pass     int64
 	events   []Event
+
+	topo     int     // (bumped as connections and nodes change)
+	cyclesAt int     // (the topo cycles is of)
+	cycles   []*Node // the delays in cycles
 }
 
 // NewGraph makes a graph at rate frames a second, its destination with
 // channels channels (maxChannels at most).
 func NewGraph(rate float64, channels int) *Graph {
-	g := &Graph{Rate: rate, nodes: map[int]*Node{}}
+	g := &Graph{Rate: rate, nodes: map[int]*Node{}, cyclesAt: -1}
 	g.Listener = newListener(g)
 	g.Dest = g.newNode(1, 1, &destination{}, channels, ModeExplicit, Speakers)
 	return g
@@ -87,6 +91,7 @@ type Node struct {
 	pass  int64
 	busy  bool
 	early bool // (a delay's output, taken before its input: in a cycle)
+	muted bool // (in a cycle with no delay)
 	out   []Bus
 	ins   []Bus
 }
@@ -118,6 +123,7 @@ type Early interface {
 type tailer interface{ Done() bool }
 
 func (g *Graph) newNode(in, out int, p Processor, cc, mode, interp int) *Node {
+	g.topo++
 	g.nextID++
 	n := &Node{ID: g.nextID, g: g, NumIn: in, NumOut: out, ChannelCount: cc, Mode: mode, Interp: interp, Proc: p,
 		Params: map[string]*Param{}, inputs: make([][]conn, in)}
@@ -131,6 +137,7 @@ func (g *Graph) Node(id int) *Node { return g.nodes[id] }
 
 // Connect connects n's output to m's input.
 func (n *Node) Connect(out int, m *Node, in int) {
+	n.g.topo++
 	for _, c := range m.inputs[in] {
 		if c.from == n && c.out == out {
 			return
@@ -143,6 +150,7 @@ func (n *Node) Connect(out int, m *Node, in int) {
 
 // ConnectParam connects n's output to param p.
 func (n *Node) ConnectParam(out int, p *Param) {
+	n.g.topo++
 	for _, c := range p.inputs {
 		if c.from == n && c.out == out {
 			return
@@ -156,6 +164,7 @@ func (n *Node) ConnectParam(out int, p *Param) {
 // Disconnect takes away n's connections that match: out -1 any output,
 // to nil any node or param, in -1 any input.
 func (n *Node) Disconnect(out int, to *Node, param *Param, in int) (found bool) {
+	n.g.topo++
 	var keep []conn
 	for _, c := range n.outs {
 		match := (out < 0 || c.out == out) && (to == nil && param == nil ||
@@ -217,6 +226,15 @@ func (g *Graph) TakeEvents() []Event {
 func (g *Graph) RenderQuantum() Bus {
 	g.pass++
 	t := g.Frame
+	// A delay in a cycle is two halves: what it gives, read first (from
+	// what it's had, a quantum back at least), and what it takes, written
+	// last.
+	ds := g.cycleDelays()
+	for _, d := range ds {
+		d.ensureOut()
+		d.Proc.(Early).EarlyOut(d, d.out, t)
+		d.early = true
+	}
 	out := g.Dest.pull(g.pass, t)[0]
 	// Every node's processed each quantum, connected to the destination or
 	// not (an analyser's, a source's that ends).
@@ -224,6 +242,9 @@ func (g *Graph) RenderQuantum() Bus {
 		if n.pass != g.pass {
 			n.pull(g.pass, t)
 		}
+	}
+	for _, d := range ds {
+		d.process(g.pass, t)
 	}
 	g.Frame += Quantum
 	g.collect()
@@ -259,6 +280,7 @@ func (g *Graph) collect() {
 		if gone {
 			n.Disconnect(-1, nil, nil, -1)
 			delete(g.nodes, n.ID)
+			g.topo++
 			continue
 		}
 		keep = append(keep, n)
@@ -266,9 +288,113 @@ func (g *Graph) collect() {
 	g.order = keep
 }
 
+// cycleDelays is the delays in cycles (worked out again when the
+// connections have changed).
+func (g *Graph) cycleDelays() []*Node {
+	if g.cyclesAt == g.topo {
+		return g.cycles
+	}
+	g.cyclesAt, g.cycles = g.topo, nil
+	for _, n := range g.order {
+		if _, ok := n.Proc.(Early); !ok {
+			continue
+		}
+		// (does what it feeds come back to it?)
+		seen := map[*Node]bool{}
+		stack := []*Node{n}
+		for len(stack) > 0 && !seen[n] {
+			m := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for _, c := range m.outs {
+				to := c.to
+				if to == nil && c.param != nil {
+					to = c.param.owner
+				}
+				if to != nil && !seen[to] {
+					seen[to] = true
+					stack = append(stack, to)
+				}
+			}
+		}
+		if seen[n] {
+			g.cycles = append(g.cycles, n)
+		}
+	}
+	g.muteCycles()
+	return g.cycles
+}
+
+// muteCycles mutes the nodes of cycles with no delay in them: the strongly
+// connected parts of the graph with what delays give left out.
+func (g *Graph) muteCycles() {
+	index := map[*Node]int{}
+	low := map[*Node]int{}
+	on := map[*Node]bool{}
+	var stack []*Node
+	next := 0
+	edges := func(n *Node) []*Node {
+		if _, ok := n.Proc.(Early); ok {
+			return nil
+		}
+		var to []*Node
+		for _, c := range n.outs {
+			m := c.to
+			if m == nil && c.param != nil {
+				m = c.param.owner
+			}
+			if m != nil {
+				to = append(to, m)
+			}
+		}
+		return to
+	}
+	var visit func(n *Node)
+	visit = func(n *Node) {
+		index[n], low[n] = next, next
+		next++
+		stack = append(stack, n)
+		on[n] = true
+		self := false
+		for _, m := range edges(n) {
+			if m == n {
+				self = true
+			}
+			if _, ok := index[m]; !ok {
+				visit(m)
+				low[n] = min(low[n], low[m])
+			} else if on[m] {
+				low[n] = min(low[n], index[m])
+			}
+		}
+		if low[n] != index[n] {
+			return
+		}
+		var part []*Node
+		for {
+			m := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			on[m] = false
+			part = append(part, m)
+			if m == n {
+				break
+			}
+		}
+		for _, m := range part {
+			m.muted = len(part) > 1 || self
+		}
+	}
+	for _, n := range g.order {
+		if _, ok := index[n]; !ok {
+			visit(n)
+		}
+	}
+}
+
 // pull renders n for this pass (once), and gives its outputs.
 func (n *Node) pull(pass, t int64) []Bus {
-	if n.pass == pass {
+	if n.pass == pass || n.early && !n.busy {
+		// (a delay in a cycle: its output's given before its input's
+		// taken)
 		return n.out
 	}
 	if n.busy {
@@ -281,6 +407,12 @@ func (n *Node) pull(pass, t int64) []Bus {
 		}
 		return nil
 	}
+	n.process(pass, t)
+	return n.out
+}
+
+// process renders n's inputs and params, then n.
+func (n *Node) process(pass, t int64) {
 	n.busy = true
 	if len(n.ins) != n.NumIn {
 		n.ins = make([]Bus, n.NumIn)
@@ -293,10 +425,14 @@ func (n *Node) pull(pass, t int64) []Bus {
 	}
 	n.ensureOut()
 	n.Proc.Process(n, n.ins, n.out, t)
+	if n.muted {
+		for i := range n.out {
+			n.out[i] = newBus(1)
+		}
+	}
 	n.early = false
 	n.busy = false
 	n.pass = pass
-	return n.out
 }
 
 func (n *Node) ensureOut() {
