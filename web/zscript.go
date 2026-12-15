@@ -478,6 +478,8 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 		if ex, ok := err.(*js.Exception); ok {
 			if s := ex.Stack(); s != "" {
 				msg = s
+			} else if p := e.thrownPreview(ex.Value()); p != "" {
+				msg = p
 			}
 			if short, full := frameSource(ex.Frames()); short != "" {
 				en.Source, en.SourceURL = short, full
@@ -492,6 +494,37 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 			e.afterStop()
 		}
 	}
+}
+
+// thrownPreview is a thrown object that isn't the engine's Error, as a
+// console shows it: its stack if it has one (a DOMException's), its name
+// and message if it has those, else its properties ({code: 3, …}); "" if
+// it isn't an object. What reading it throws is ignored.
+func (e *scriptEnv) thrownPreview(v js.Value) string {
+	o := v.Object()
+	if o == nil {
+		return ""
+	}
+	if _, isFn := assertFunction(o.Value()); isFn {
+		return ""
+	}
+	out := ""
+	e.vm.Try(func() {
+		if st, ok := o.Get("stack").Export().(string); ok && st != "" {
+			out = st
+			return
+		}
+		if msg, ok := o.Get("message").Export().(string); ok {
+			name, _ := o.Get("name").Export().(string)
+			if name == "" {
+				name = "Error"
+			}
+			out = name + ": " + msg
+			return
+		}
+		out = e.inspect(v, 0, true)
+	})
+	return out
 }
 
 // afterStop runs the promise jobs a stopped task left queued (other
@@ -876,7 +909,11 @@ func (e *scriptEnv) startScripts() {
 			list = append(list, &scriptSource{n: n, blank: true})
 			return true
 		}
-		switch scriptKind(n) {
+		k := scriptKind(n)
+		if e.z.ownScriptsOff {
+			k = scriptNone // (a sandbox without allow-scripts)
+		}
+		switch k {
 		case scriptImportMap:
 			e.ran[n] = true
 			if err := e.mods.addImportMap(n.TextContent(), e.resolve("")); err != nil {
@@ -1097,7 +1134,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			}
 			return true
 		}
-		if !runnable(x) || e.ran[x] || !x.Connected() {
+		if !runnable(x) || e.ran[x] || !x.Connected() || e.z.ownScriptsOff {
 			return true
 		}
 		e.ran[x] = true

@@ -325,6 +325,9 @@ func (e *scriptEnv) handler(t any, typ string) js.Value {
 
 // attrHandler compiles an on<type> attribute as a function.
 func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
+	if e.z.ownScriptsOff {
+		return js.Undefined // (a sandbox without allow-scripts)
+	}
 	src, ok := attrValue(n, "on"+typ)
 	if !ok {
 		return js.Undefined

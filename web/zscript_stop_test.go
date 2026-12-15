@@ -122,3 +122,19 @@ setTimeout(function () { window.after = 1; }, 40);
 		t.Errorf("no stopped spin in:\n%s", all)
 	}
 }
+
+// What a callback throws that isn't the engine's Error is reported as
+// consoles show it: a DOMException by its stack, another object by its
+// properties (not "[object Object]").
+func TestThrownObjectReported(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+setTimeout(function () { throw new DOMException("Blocked a frame.", "SecurityError"); }, 0);
+setTimeout(function () { throw {code: 3, why: "nope"}; }, 0);
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	all := strings.Join(z.Console(), "\n")
+	if !strings.Contains(all, "SecurityError: Blocked a frame.") || !strings.Contains(all, `{code: 3, why: "nope"}`) ||
+		strings.Contains(all, "[object Object]") {
+		t.Errorf("console:\n%s", all)
+	}
+}

@@ -129,6 +129,7 @@ type Zero struct {
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
+	ownScriptsOff                    bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                           sync.Mutex
 	sessions                         map[string]*webStorage     // sessionStorage by storage key (the top level's)
 	refPolicy                        atomic.Pointer[string]     // its page's referrer policy ("" the default)

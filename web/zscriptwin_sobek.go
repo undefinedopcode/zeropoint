@@ -1532,6 +1532,9 @@ func (e *scriptEnv) setupLocation(g *sobek.Object) {
 func (e *scriptEnv) navigate(s string, replace bool) {
 	to := e.resolve(s)
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
+		if e.z.ownScriptsOff {
+			return // (a sandbox without allow-scripts)
+		}
 		src, _ := url.PathUnescape(strings.TrimSpace(s)[len("javascript:"):])
 		e.post(func() { e.run("a javascript: URL", src) }) // (a task later, as HTML has it)
 		return

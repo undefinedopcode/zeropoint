@@ -92,10 +92,47 @@ func TestFrameLoopAndSandbox(t *testing.T) {
 				t.Error("the page loaded itself in a frame")
 			}
 		default:
-			if f.child.js != nil {
-				t.Error("a sandboxed frame has scripts")
+			// (its window's there, for its parent's scripts, but its own
+			// scripts don't run)
+			if f.child.js != nil && eval(t, f.child, `document.title`) == "ran" {
+				t.Error("a sandboxed frame's script ran")
 			}
 		}
+	}
+}
+
+// A frame sandboxed with allow-same-origin and not allow-scripts has its
+// window and document there for its parent's scripts (a hidden frame's
+// history, say) but runs none of its own: scripts, event handler
+// attributes. Sandboxed without allow-same-origin, it's of an opaque
+// origin: its parent can't reach in.
+func TestSandboxedFrameWindow(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><script>
+var out = [], ran = [];
+function probe(label, setup) {
+  var f = document.createElement("iframe");
+  setup(f);
+  f.style.display = "none";
+  document.body.appendChild(f);
+  try { var h = f.contentWindow && f.contentWindow.history; out.push(label + ":" + (h ? typeof h.pushState : "none")); }
+  catch (e) { out.push(label + ":" + e.name); }
+  return f;
+}
+var same = probe("same-origin", function (f) { f.src = "about:blank"; f.sandbox = "allow-same-origin"; });
+probe("opaque", function (f) { f.src = "about:blank"; f.sandbox = ""; });
+probe("srcdoc", function (f) { f.sandbox = "allow-same-origin"; f.srcdoc = "<script>parent.ran.push('script')<\/script><img src=x onerror=\"parent.ran.push('onerror')\">"; });
+probe("scripts", function (f) { f.sandbox = "allow-same-origin allow-scripts"; f.srcdoc = "<script>parent.ran.push('allowed')<\/script>"; });
+same.contentDocument.body.innerHTML = "<b>hi</b>";
+out.push(same.contentDocument.body.textContent);
+</script>`,
+	}}
+	z := scripted(t, s, "https://e.com/")
+	for i := 0; i < 5; i++ {
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
+	}
+	if got := eval(t, z, `out.join(" ") + " | " + ran.join()`); got != "same-origin:function opaque:SecurityError srcdoc:function scripts:function hi | allowed" {
+		t.Errorf("got %s", got)
 	}
 }
 

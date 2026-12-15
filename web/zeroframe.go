@@ -231,14 +231,15 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	f := &zframe{el: n, label: "about:blank"}
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Audio: z.audioOut, Autoplay: z.autoplay}
-	if n.HasAttr("sandbox") && !hasToken(n.Attr("sandbox"), "allow-scripts") {
-		o.Scripts = false
-	}
 	if c := z.consoleFn; c != nil {
 		o.Console = func(level, msg string) { c(level, "[frame "+f.label+"] "+msg) }
 	}
 	f.child = NewZero(o)
 	f.child.host = &frameHost{parent: z, el: n, depth: depth}
+	// Sandboxed without allow-scripts, its scripts, event handler
+	// attributes and javascript: URLs don't run; its parent's scripts
+	// still reach its window (a hidden frame's history, say).
+	f.child.ownScriptsOff = n.HasAttr("sandbox") && !hasToken(n.Attr("sandbox"), "allow-scripts")
 	f.child.setWinName(n.Attr("name")) // (its name then: the attribute changing later doesn't change it)
 	if d := z.cur; d != nil {
 		f.child.host.origin, f.child.host.charset = origin(d.url), d.dom.Charset

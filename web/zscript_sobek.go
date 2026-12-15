@@ -735,7 +735,11 @@ func (e *scriptEnv) startScripts() {
 			list = append(list, &scriptSource{n: n, blank: true})
 			return true
 		}
-		switch scriptKind(n) {
+		k := scriptKind(n)
+		if e.z.ownScriptsOff {
+			k = scriptNone // (a sandbox without allow-scripts)
+		}
+		switch k {
 		case scriptImportMap:
 			e.ran[n] = true
 			if err := e.mods.addImportMap(n.TextContent(), e.resolve("")); err != nil {
@@ -915,7 +919,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			}
 			return true
 		}
-		if !runnable(x) || e.ran[x] || !x.Connected() {
+		if !runnable(x) || e.ran[x] || !x.Connected() || e.z.ownScriptsOff {
 			return true
 		}
 		e.ran[x] = true
