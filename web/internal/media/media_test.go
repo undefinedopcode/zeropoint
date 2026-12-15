@@ -164,3 +164,39 @@ func TestDecodeHEAAC(t *testing.T) {
 		}
 	}
 }
+
+// A resource's tracks, and playing the one chosen: two sound tracks
+// (440Hz, English; 880Hz, French), in MP4 and WebM.
+func TestTracks(t *testing.T) {
+	for _, file := range []string{"two-audio.mp4", "two-audio.webm"} {
+		data, err := os.ReadFile("testdata/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := BufferOf(data)
+		ts := Tracks(b)
+		if len(ts) != 2 || ts[0].Video || ts[1].Video || ts[0].ID == ts[1].ID || ts[0].Language != "eng" || ts[1].Language != "fra" {
+			t.Fatalf("%s: tracks %+v", file, ts)
+		}
+		if file == "two-audio.webm" && (ts[0].Label != "" || ts[1].Label != "Commentary") {
+			t.Errorf("%s: labels %q %q", file, ts[0].Label, ts[1].Label)
+		}
+		for i, want := range []float64{440, 880} {
+			s, err := OpenTrack(b, ts[i].ID)
+			if err != nil {
+				t.Fatalf("%s: track %s: %v", file, ts[i].ID, err)
+			}
+			pcm := decodeAll(t, s)
+			ch := s.Channels()
+			mid := pcm[len(pcm)/3/ch*ch : len(pcm)*2/3/ch*ch]
+			if hz, _ := tone(mid, ch, s.Rate()); math.Abs(hz-want) > 10 {
+				t.Errorf("%s: track %s plays %.1fHz, want %v", file, ts[i].ID, hz, want)
+			}
+		}
+	}
+	// (a resource without a container of tracks has one)
+	data, _ := os.ReadFile("testdata/tone-he.aac")
+	if ts := Tracks(BufferOf(data)); len(ts) != 1 || ts[0].Video {
+		t.Errorf("ADTS: tracks %+v", ts)
+	}
+}

@@ -621,6 +621,8 @@
   handler(TL, "addtrack");
   handler(TL, "removetrack");
   iface("TextTrackList", TextTrackList);
+  // (a SourceBuffer's: its in-band text tracks, of which there are none)
+  hooks.emptyList = function () { var l = Object.create(TL); l[$$list] = { items: [], shown: 0 }; return l; };
 
   // A media element's text track state.
   var medias = new WeakMap();

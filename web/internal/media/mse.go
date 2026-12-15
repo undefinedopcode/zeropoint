@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -1107,14 +1108,22 @@ func (r *trackReader) seekTime(t float64) {
 // sound (silence as long as its pictures, if it has none) and its
 // pictures (nil if it has none, or video is false).
 func OpenSource(s *Source, video bool) (Stream, Video, error) {
+	return OpenSourcePick(s, video, SourcePick{})
+}
+
+// OpenSourcePick is OpenSource, playing the tracks pick says.
+func OpenSourcePick(s *Source, video bool, pick SourcePick) (Stream, Video, error) {
 	s.mu.Lock()
 	var at, vt *sbTrack
 	var ab, vb *SourceBuffer
+	picked := func(b, want *SourceBuffer, id string, t *sbTrack) bool {
+		return want == nil || b == want && strconv.FormatUint(t.tr.num, 10) == id
+	}
 	for _, b := range s.bufs {
 		for _, t := range b.tracks {
-			if t.tr.video && vt == nil {
+			if t.tr.video && vt == nil && picked(b, pick.VideoBuf, pick.Video, t) {
 				vt, vb = t, b
-			} else if !t.tr.video && at == nil {
+			} else if !t.tr.video && at == nil && picked(b, pick.AudioBuf, pick.Audio, t) {
 				at, ab = t, b
 			}
 		}

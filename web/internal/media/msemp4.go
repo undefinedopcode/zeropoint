@@ -224,7 +224,9 @@ func (b *SourceBuffer) mp4Init(d []byte, res *InitResult) error {
 		}
 		md := boxes(findBox(tk, "mdia"))
 		var ts uint32
+		lang := ""
 		if h := findBox(md, "mdhd"); len(h) >= 20 {
+			lang = mdhdLang(h)
 			if h[0] == 1 && len(h) >= 24 {
 				ts = binary.BigEndian.Uint32(h[20:])
 			} else {
@@ -249,7 +251,7 @@ func (b *SourceBuffer) mp4Init(d []byte, res *InitResult) error {
 			return errMP4
 		}
 		e := es[0]
-		tr := webmTrack{num: uint64(id)}
+		tr := webmTrack{num: uint64(id), lang: lang}
 		switch {
 		case handler == "vide" && (e.typ == "avc1" || e.typ == "avc3") && len(e.data) >= 78:
 			tr.video = true

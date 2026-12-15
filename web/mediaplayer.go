@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -78,14 +79,38 @@ type mediaPlayer struct {
 	frames   []videoFrame
 	vSeekDid int
 	vEOS     bool
+	frameSeq atomic.Int64
 	img      *zp.ImageData // what paint shows (the UI thread's)
 	imgSeq   int
+
+	// The resource's tracks (once it's open), the ones playing, and the
+	// ones the element chose (its AudioTrackList's enabled track, its
+	// VideoTrackList's selected track): a change of sound track reopens
+	// the sound (pickGen), of video track the pictures (vidGen).
+	tracks   []media.Track
+	cur      trackPick
+	pick     trackPick
+	pickGen  int
+	pickDid  int
+	vidGen   int
+	picked   bool // (the element's chosen: else the first of each kind)
+	audioOff bool // (no sound track's enabled: it plays silence)
+	videoOff bool // (no video track's selected: no pictures show)
 
 	// live is a MediaStream's tracks, if it plays them (capture.go):
 	// nothing's decoded, buffered or sought; liveHeld is the picture
 	// it's showing.
 	live     *liveFeed
 	liveHeld *videoFrame
+}
+
+// trackPick is a sound track and a video track: by their IDs, and (a
+// MediaSource's) their SourceBuffers.
+type trackPick struct {
+	audioBuf *media.SourceBuffer
+	audio    string
+	videoBuf *media.SourceBuffer
+	video    string
 }
 
 // videoFrame is a decoded picture and its time.
@@ -220,15 +245,27 @@ func (p *mediaPlayer) decode() {
 		}
 		var v media.Video
 		s, v, err = media.OpenSource(p.src, p.video)
+		ab, a := p.src.FirstTrack(false)
+		vb, vi := p.src.FirstTrack(true)
+		p.mu.Lock()
+		p.cur = trackPick{audioBuf: ab, audio: a, videoBuf: vb, video: vi}
+		p.mu.Unlock()
 		if v != nil {
 			p.mu.Lock()
 			p.vid = v
 			p.vw, p.vh = v.Size()
 			p.mu.Unlock()
-			go p.decodeVideo()
+			go p.decodeVideo(v, 0, math.NaN())
 		}
 	} else {
 		s, err = media.Open(p.buf)
+		if err == nil {
+			ts := media.Tracks(p.buf)
+			p.mu.Lock()
+			p.tracks = ts
+			p.cur = trackPick{audio: media.FirstTrack(ts, false), video: media.FirstTrack(ts, true)}
+			p.mu.Unlock()
+		}
 	}
 	if err == nil && p.src == nil && p.video && media.HasVideo(s) {
 		v, verr := media.OpenVideo(p.buf)
@@ -239,7 +276,7 @@ func (p *mediaPlayer) decode() {
 			p.vid = v
 			p.vw, p.vh = v.Size()
 			p.mu.Unlock()
-			go p.decodeVideo()
+			go p.decodeVideo(v, 0, math.NaN())
 		}
 	}
 	if err != nil {
@@ -260,6 +297,7 @@ func (p *mediaPlayer) decode() {
 	p.stream = s
 	p.dur = s.Duration()
 	dur := p.dur
+	p.reconcile() // (tracks picked before it opened)
 	p.mu.Unlock()
 	if math.IsNaN(dur) {
 		dur = math.Inf(1)
@@ -273,12 +311,39 @@ func (p *mediaPlayer) decode() {
 	durKnown := !math.IsNaN(p.dur)
 	for {
 		p.mu.Lock()
-		for !p.closed && p.seekGen == p.seekDid && (p.eos || p.queued >= audio.Rate/2) && (durKnown || !p.loaded) {
+		for !p.closed && p.seekGen == p.seekDid && p.pickGen == p.pickDid && (p.eos || p.queued >= audio.Rate/2) && (durKnown || !p.loaded) {
 			p.cond.Wait()
 		}
 		if p.closed {
 			p.mu.Unlock()
 			return
+		}
+		if p.pickGen != p.pickDid && p.seekGen == p.seekDid {
+			// Another sound track: it plays on from the time.
+			gen, pk, to := p.pickGen, p.pick, p.now
+			p.mu.Unlock()
+			var ns media.Stream
+			var err error
+			if p.src != nil {
+				ns, _, err = media.OpenSourcePick(p.src, false, media.SourcePick{AudioBuf: pk.audioBuf, Audio: pk.audio})
+			} else {
+				ns, err = media.OpenTrack(p.buf, pk.audio)
+			}
+			if err == nil {
+				err = ns.Seek(to)
+			}
+			p.mu.Lock()
+			p.pickDid = gen
+			if err == nil && gen == p.pickGen && p.seekGen == p.seekDid {
+				s, p.stream = ns, ns
+				p.cur.audioBuf, p.cur.audio = pk.audioBuf, pk.audio
+				srcRate, ch = float64(s.Rate()), s.Channels()
+				in = make([]float32, 4096/ch*ch)
+				p.chunks, p.queued, p.eos = nil, 0, false
+				t, res = p.now, resampler{}
+			}
+			p.mu.Unlock()
+			continue
 		}
 		if !durKnown && p.loaded {
 			// The whole resource came: its length may be known now.
@@ -394,6 +459,10 @@ func (p *mediaPlayer) Mix(buf []float32) {
 		p.mu.Unlock()
 		return
 	}
+	vol := p.vol
+	if p.audioOff {
+		vol = 0
+	}
 	want := len(buf) / 2
 	i := 0
 	for i < want && len(p.chunks) > 0 {
@@ -403,13 +472,13 @@ func (p *mediaPlayer) Mix(buf []float32) {
 		if p.tap != nil {
 			scaled := make([]float32, len(src))
 			for k, v := range src {
-				scaled[k] = v * p.vol
+				scaled[k] = v * vol
 			}
 			p.tap.write(scaled)
 		} else {
 			dst := buf[i*2 : (i+n)*2]
 			for k, v := range src {
-				dst[k] += v * p.vol
+				dst[k] += v * vol
 			}
 		}
 		c.off += n
@@ -663,10 +732,10 @@ func mediaIn(n *dom.Node) []*dom.Node {
 }
 
 // decodeVideo keeps a few pictures decoded ahead of the time, and after
-// a seek, decodes from the key frame before it to the picture at it.
-func (p *mediaPlayer) decodeVideo() {
-	v := p.vid
-	seq := 0
+// a seek, decodes from the key frame before it to the picture at it. It
+// decodes v till the video track changes (vidGen isn't gen); from, if
+// it's not NaN, is where it starts (the time it took over at).
+func (p *mediaPlayer) decodeVideo(v media.Video, gen0 int, from float64) {
 	// frame is the next picture; a MediaSource's waits for what's not
 	// been appended yet (errSuperseded if it's sought, or closed, while
 	// it waits).
@@ -683,28 +752,33 @@ func (p *mediaPlayer) decodeVideo() {
 			if err == media.ErrStalled {
 				p.src.Wait(ver)
 				p.mu.Lock()
-				gone := p.closed || gen != p.seekGen
+				gone := p.closed || gen != p.seekGen || gen0 != p.vidGen
 				p.mu.Unlock()
 				if gone {
 					return videoFrame{}, errSuperseded
 				}
 				continue
 			}
-			seq++
-			return videoFrame{t: t, w: w, h: h, rgba: px, seq: seq}, err
+			// (numbered for the player: what paint last showed may be
+			// another track's)
+			return videoFrame{t: t, w: w, h: h, rgba: px, seq: int(p.frameSeq.Add(1))}, err
 		}
 	}
 	for {
 		p.mu.Lock()
-		for !p.closed && p.vSeekDid == p.seekGen && (p.vEOS || p.framesAhead() >= 3) {
+		for !p.closed && gen0 == p.vidGen && math.IsNaN(from) && p.vSeekDid == p.seekGen && (p.vEOS || p.framesAhead() >= 3) {
 			p.cond.Wait()
 		}
-		if p.closed {
+		if p.closed || gen0 != p.vidGen {
 			p.mu.Unlock()
 			return
 		}
-		if p.vSeekDid != p.seekGen {
+		if p.vSeekDid != p.seekGen || !math.IsNaN(from) {
 			gen, to := p.seekGen, p.seekTo
+			if p.vSeekDid == p.seekGen {
+				to = from
+			}
+			from = math.NaN()
 			p.mu.Unlock()
 			var frames []videoFrame
 			eos := v.Seek(to) != nil
@@ -724,7 +798,7 @@ func (p *mediaPlayer) decodeVideo() {
 				frames = append(frames[:0], f) // (the last at or before the time)
 			}
 			p.mu.Lock()
-			if gen == p.seekGen {
+			if gen == p.seekGen && gen0 == p.vidGen {
 				p.vSeekDid, p.frames, p.vEOS = gen, frames, eos
 			}
 			p.mu.Unlock()
@@ -734,7 +808,7 @@ func (p *mediaPlayer) decodeVideo() {
 		p.mu.Unlock()
 		f, err := frame()
 		p.mu.Lock()
-		if gen == p.seekGen && err != errSuperseded {
+		if gen == p.seekGen && gen0 == p.vidGen && err != errSuperseded {
 			if err != nil {
 				p.vEOS = true
 			} else {
@@ -763,6 +837,9 @@ func (p *mediaPlayer) frame() *videoFrame {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.videoOff {
+		return nil
+	}
 	if p.passFrames() {
 		p.cond.Broadcast()
 	}
@@ -777,6 +854,9 @@ func (p *mediaPlayer) frame() *videoFrame {
 func (p *mediaPlayer) picture() *zp.ImageData {
 	f := p.frame()
 	if f == nil {
+		if p.live == nil && p.isVideoOff() {
+			return nil
+		}
 		return p.img
 	}
 	if p.img == nil {
@@ -830,4 +910,89 @@ func (e *scriptEnv) mediaParsed() {
 		e.mediaNudge(m, "insert")
 	}
 	e.tracksParsed(e.d.dom.Root)
+}
+
+func (p *mediaPlayer) isVideoOff() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.videoOff
+}
+
+// trackList is the resource's tracks (none till it's open, or if it's a
+// MediaSource's: its SourceBuffers say theirs).
+func (p *mediaPlayer) trackList() []media.Track {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tracks
+}
+
+// choose plays the tracks the element chose: its sound track (audioOn
+// false: none, silence) and video track (videoOn false: none, no
+// pictures). Another track than the one playing is opened, and plays on
+// from the time (once the resource is open: it's opened with the first
+// of each kind).
+func (p *mediaPlayer) choose(pk trackPick, audioOn, videoOn bool) {
+	p.mu.Lock()
+	if p.live != nil || p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.picked = true
+	p.audioOff, p.videoOff = !audioOn, !videoOn
+	if audioOn {
+		p.pick.audioBuf, p.pick.audio = pk.audioBuf, pk.audio
+	}
+	if videoOn {
+		p.pick.videoBuf, p.pick.video = pk.videoBuf, pk.video
+	}
+	interrupt := p.reconcile()
+	p.mu.Unlock()
+	if interrupt && p.src != nil {
+		p.src.Interrupt()
+	}
+}
+
+// reconcile has the player play the tracks picked, if it's open: true
+// if a MediaSource's waits are to be interrupted. (p.mu held.)
+func (p *mediaPlayer) reconcile() bool {
+	if p.stream == nil {
+		return false
+	}
+	if !p.picked {
+		p.pick = p.cur
+	}
+	interrupt := false
+	if !p.audioOff && (p.pick.audioBuf != p.cur.audioBuf || p.pick.audio != p.cur.audio) {
+		p.pickGen++
+		p.cond.Broadcast()
+		interrupt = true
+	}
+	if !p.videoOff && p.video && (p.pick.videoBuf != p.cur.videoBuf || p.pick.video != p.cur.video) {
+		pk := p.pick
+		p.cur.videoBuf, p.cur.video = pk.videoBuf, pk.video
+		p.vidGen++
+		gen := p.vidGen
+		p.frames, p.vEOS = nil, false
+		p.cond.Broadcast()
+		interrupt = true
+		go func() {
+			var v media.Video
+			var err error
+			if p.src != nil {
+				_, v, err = media.OpenSourcePick(p.src, true, media.SourcePick{VideoBuf: pk.videoBuf, Video: pk.video})
+			} else {
+				v, err = media.OpenVideoTrack(p.buf, pk.video)
+			}
+			p.mu.Lock()
+			if gen != p.vidGen || p.closed || err != nil || v == nil {
+				p.mu.Unlock()
+				return
+			}
+			p.vid = v
+			now := p.now
+			p.mu.Unlock()
+			p.decodeVideo(v, gen, now)
+		}()
+	}
+	return interrupt
 }

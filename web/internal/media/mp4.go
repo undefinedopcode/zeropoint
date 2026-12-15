@@ -9,8 +9,9 @@ import (
 // its samples from the moov's sample tables, or from the fragments
 // (moof) as they come. Top-level boxes are read as playing reaches them.
 type mp4Stream struct {
-	video     bool // (it has a video track)
-	pictures  bool // this reads the first video track (H.264), not the sound
+	video     bool   // (it has a video track)
+	pictures  bool   // this reads the first video track (H.264), not the sound
+	want      uint32 // the track (its ID) it reads (0: the first of its kind)
 	vtrack    webmTrack
 	shift     int64 // (pictures: the edit list's media time)
 	trexFlags uint32
@@ -108,8 +109,11 @@ func (b box) read(r *Reader) []byte {
 	return p[:n]
 }
 
-func openMP4(r *Reader) (Stream, error) {
-	s := &mp4Stream{r: r}
+func openMP4(r *Reader) (Stream, error) { return openMP4Track(r, 0) }
+
+// openMP4Track decodes the sound track whose ID is id (0: the first).
+func openMP4Track(r *Reader, id uint32) (Stream, error) {
+	s := &mp4Stream{r: r, want: id}
 	// Up to the moov (a file whose moov is at its end is read to it).
 	for !s.haveMoov {
 		if !s.nextBox() {
@@ -207,14 +211,15 @@ func (s *mp4Stream) moov(m box) {
 		if !ok || len(h.read(s.r)) < 12 {
 			continue
 		}
+		wanted := s.want == 0 || tkhdID(s.r, tk) == s.want
 		switch string(h.read(s.r)[8:12]) {
 		case "vide":
 			s.video = true
-			if s.pictures && !found {
+			if s.pictures && !found && wanted {
 				found = s.videoTrack(tk, md)
 			}
 		case "soun":
-			if !s.pictures && !found {
+			if !s.pictures && !found && wanted {
 				found = s.soundTrack(tk, md)
 			}
 		}

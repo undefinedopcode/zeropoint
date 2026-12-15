@@ -264,3 +264,174 @@ ms.addEventListener("sourceopen", function () {
 		t.Errorf("closed: %s", got)
 	}
 }
+
+// A resource's sound tracks (two: 440Hz, English; 880Hz, French, its
+// label "Commentary") are the element's audioTracks, the first enabled;
+// the one enabled is the one heard (Web Audio's analyser hears it), and
+// with none enabled, nothing is. load() forgets them.
+func TestMediaTracks(t *testing.T) {
+	webm, err := os.ReadFile("internal/media/testdata/two-audio.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{
+		"https://m.test/": `<!doctype html><body><audio id=a src="two.webm"></audio>
+<script>
+var log = [];
+["addtrack", "removetrack", "change"].forEach(function (t) { a.audioTracks.addEventListener(t, function (e) { log.push(t + (e.track ? ":" + e.track.language : "")); }); });
+a.addEventListener("loadedmetadata", function () { log.push("meta:" + a.audioTracks.length); });
+var ac, an;
+function start() {
+  ac = new AudioContext(); an = ac.createAnalyser(); an.fftSize = 2048;
+  ac.createMediaElementSource(a).connect(an);
+  return Promise.all([ac.resume(), a.play()]);
+}
+function peak() {
+  var f = new Float32Array(an.frequencyBinCount);
+  an.getFloatFrequencyData(f);
+  var best = 0;
+  for (var i = 1; i < f.length; i++) if (f[i] > f[best]) best = i;
+  return f[best] > -50 ? Math.round(best * ac.sampleRate / an.fftSize) : 0;
+}
+</script>`,
+		"https://m.test/two.webm": string(webm),
+	}}
+	z := scripted(t, s, "https://m.test/")
+	waitJS(t, z, `a.readyState === 4 && log.length >= 3`)
+	got := eval(t, z, `var ts = a.audioTracks, t0 = ts[0], t1 = ts[1];
+JSON.stringify([log, ts.length, a.videoTracks.length, a.videoTracks.selectedIndex, [t0.id, t0.kind, t0.label, t0.language, t0.enabled],
+  [t1.id, t1.kind, t1.label, t1.language, t1.enabled], ts.getTrackById(t1.id) === t1, ts.getTrackById("nope"),
+  Object.prototype.toString.call(ts), t0 instanceof AudioTrack, t0.sourceBuffer])`)
+	want := `[["meta:2","addtrack:eng","addtrack:fra"],2,0,-1,["1","main","","eng",true],["2","alternative","Commentary","fra",false],true,null,"[object AudioTrackList]",true,null]`
+	if got != want {
+		t.Errorf("tracks:\n got %s\nwant %s", got, want)
+	}
+	z.userActivated()
+	eval(t, z, `log = []; start()`)
+	near := func(hz int) string {
+		return fmt.Sprintf(`(function () { var p = peak(); return p > %d && p < %d; })()`, hz-30, hz+30)
+	}
+	waitJS(t, z, near(440))
+	// The other track: it's heard from where it's got to.
+	eval(t, z, `var before = a.currentTime; t1.enabled = true; t0.enabled = false;`)
+	waitJS(t, z, near(880))
+	if got := eval(t, z, `a.currentTime >= before && a.currentTime < 2.5`); got != "true" {
+		t.Errorf("after the switch, at %s (from %s)", eval(t, z, `a.currentTime`), eval(t, z, `before`))
+	}
+	// None: silence, as the time goes on.
+	eval(t, z, `t1.enabled = false;`)
+	waitJS(t, z, `peak() === 0`)
+	waitJS(t, z, `log.length >= 3`)
+	if got := eval(t, z, `[log.join(), a.paused].join(" ")`); got != "change,change,change false" {
+		t.Errorf("changes: %s", got)
+	}
+	eval(t, z, `log = []; a.load();`)
+	if got := eval(t, z, `a.audioTracks.length + " " + t0.enabled`); got != "0 false" {
+		t.Errorf("after load(): %s", got)
+	}
+	waitJS(t, z, `log.length >= 2`)
+	if got := eval(t, z, `log.slice(0, 2).join()`); got != "removetrack:eng,removetrack:fra" {
+		t.Errorf("load(): %s", got)
+	}
+}
+
+// A resource's video tracks (two: red, blue): the one selected is the
+// one shown; selecting another unselects it; with none, no picture.
+func TestMediaVideoTracks(t *testing.T) {
+	webm, err := os.ReadFile("internal/media/testdata/two-video.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{
+		"https://m.test/": `<!doctype html><body style="margin:0"><video id=v src="two.webm" muted></video>
+<script>var log = []; v.videoTracks.onchange = function () { log.push("change"); };</script>`,
+		"https://m.test/two.webm": string(webm),
+	}}
+	z := scripted(t, s, "https://m.test/")
+	waitJS(t, z, `v.readyState === 4`)
+	if got := eval(t, z, `var vt = v.videoTracks; [vt.length, vt.selectedIndex, vt[0].selected, vt[1].selected, vt[0].kind, vt[1].kind, v.audioTracks.length].join()`); got != "2,0,true,false,main,alternative,0" {
+		t.Errorf("tracks: %s", got)
+	}
+	n := z.cur.dom.ByID("v")
+	color := func() string {
+		img := zeroPaint{z}.Pixels(layout.VideoURL(n), 64, 48)
+		if img == nil {
+			return "none"
+		}
+		_, _, px := img.Pixels()
+		c := px[(24*64+32)*4:]
+		switch {
+		case c[3] == 0:
+			return "none"
+		case c[0] > 200 && c[2] < 60:
+			return "red"
+		case c[2] > 200 && c[0] < 60:
+			return "blue"
+		}
+		return fmt.Sprint(c[:4])
+	}
+	waitUntil(t, func() bool { return color() == "red" })
+	eval(t, z, `vt[1].selected = true;`)
+	if got := eval(t, z, `[vt.selectedIndex, vt[0].selected].join()`); got != "1,false" {
+		t.Errorf("selected: %s", got)
+	}
+	waitUntil(t, func() bool { return color() == "blue" })
+	eval(t, z, `vt[1].selected = false;`)
+	waitUntil(t, func() bool { return color() == "none" })
+	waitJS(t, z, `log.length >= 2`)
+	if got := eval(t, z, `vt.selectedIndex + " " + log.join()`); got != "-1 change,change" {
+		t.Errorf("none: %s", got)
+	}
+}
+
+// A MediaSource's tracks: a SourceBuffer's two sound tracks are its
+// audioTracks and the element's (the same objects); the one enabled is
+// the one heard.
+func TestMediaSourceTracks(t *testing.T) {
+	webm, err := os.ReadFile("internal/media/testdata/two-audio.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{
+		"https://m.test/": `<!doctype html><body><audio id=a></audio>
+<script>
+var ms = new MediaSource(), sb, done = false, ac, an;
+a.src = URL.createObjectURL(ms);
+ms.addEventListener("sourceopen", function () {
+  sb = ms.addSourceBuffer('audio/webm; codecs="opus"');
+  fetch("two.webm").then(function (r) { return r.arrayBuffer(); }).then(function (b) {
+    sb.appendBuffer(b);
+    sb.addEventListener("updateend", function () { ms.endOfStream(); done = true; }, { once: true });
+  });
+});
+function start() {
+  ac = new AudioContext(); an = ac.createAnalyser(); an.fftSize = 2048;
+  ac.createMediaElementSource(a).connect(an);
+  return Promise.all([ac.resume(), a.play()]);
+}
+function peak() {
+  var f = new Float32Array(an.frequencyBinCount);
+  an.getFloatFrequencyData(f);
+  var best = 0;
+  for (var i = 1; i < f.length; i++) if (f[i] > f[best]) best = i;
+  return f[best] > -50 ? Math.round(best * ac.sampleRate / an.fftSize) : 0;
+}
+</script>`,
+		"https://m.test/two.webm": string(webm),
+	}}
+	z := scripted(t, s, "https://m.test/")
+	waitJS(t, z, `done && a.readyState === 4`)
+	if got := eval(t, z, `var ts = sb.audioTracks; [ts.length, a.audioTracks.length, a.audioTracks[1] === ts[1], ts[0].enabled, ts[1].enabled, ts[1].sourceBuffer === sb, ts[1].language, ms.activeSourceBuffers.length].join()`); got != "2,2,true,true,false,true,fra,1" {
+		t.Errorf("tracks: %s", got)
+	}
+	z.userActivated()
+	eval(t, z, `start()`)
+	near := func(hz int) string {
+		return fmt.Sprintf(`(function () { var p = peak(); return p > %d && p < %d; })()`, hz-30, hz+30)
+	}
+	waitJS(t, z, near(440))
+	eval(t, z, `ts[1].enabled = true; ts[0].enabled = false;`)
+	waitJS(t, z, near(880))
+	eval(t, z, `ts[1].enabled = false;`)
+	waitJS(t, z, `peak() === 0 && ms.activeSourceBuffers.length === 0`)
+}

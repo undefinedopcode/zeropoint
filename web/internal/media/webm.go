@@ -37,6 +37,9 @@ const (
 	idCodecID      = 0x86
 	idCodecPriv    = 0x63A2
 	idCodecDelay   = 0x56AA
+	idLanguage     = 0x22B59C
+	idLanguageBCP  = 0x22B59D
+	idTrackName    = 0x536E
 	idDefaultDur   = 0x23E383
 	idBlockDur     = 0x9B
 	idVideo        = 0xE0
@@ -169,6 +172,8 @@ type webmTrack struct {
 	rate   float64
 	ch     int
 	w, h   int
+	lang   string // its language (BCP 47; "": unknown)
+	name   string
 }
 
 type webmCue struct {
@@ -286,10 +291,19 @@ func (f *webmFile) readTracks(r *Reader, off, end int64) {
 		if id != idTrackEntry {
 			return
 		}
-		t := webmTrack{rate: 8000, ch: 1}
+		t := webmTrack{rate: 8000, ch: 1, lang: "eng"} // (Matroska's default language)
 		typ := uint64(0)
+		bcp := false
 		ebmlChildren(r, at, at+int64(len(p)), func(id uint32, p []byte, at int64) {
 			switch id {
+			case idLanguage:
+				if !bcp {
+					t.lang = langTag(string(p))
+				}
+			case idLanguageBCP:
+				t.lang, bcp = langTag(string(p)), true
+			case idTrackName:
+				t.name = string(p)
 			case idTrackNumber:
 				t.num = ebmlUint(p)
 			case idTrackType:
@@ -353,6 +367,16 @@ func (f *webmFile) readCues(r *Reader, off, end int64) {
 		}
 	})
 	sort.Slice(f.cues, func(i, j int) bool { return f.cues[i].t < f.cues[j].t })
+}
+
+// trackNum is the track of a kind numbered num (0: the first), or nil.
+func (f *webmFile) trackNum(video bool, num uint64) *webmTrack {
+	for i := range f.tracks {
+		if f.tracks[i].video == video && (num == 0 || f.tracks[i].num == num) {
+			return &f.tracks[i]
+		}
+	}
+	return nil
 }
 
 // track is the first track of a kind (video, or not), or nil.
@@ -604,8 +628,13 @@ func openWebM(b *Buffer) (Stream, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openWebMTrack(f, 0)
+}
+
+// openWebMTrack decodes a WebM's sound track numbered num (0: the first).
+func openWebMTrack(f *webmFile, num uint64) (Stream, error) {
 	hasVideo := f.track(true) != nil
-	tr := f.track(false)
+	tr := f.trackNum(false, num)
 	if tr == nil {
 		if hasVideo {
 			return newVideoClock(f), nil

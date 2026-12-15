@@ -26,6 +26,14 @@ type mediaSources struct {
 	bufs map[uint64]*media.SourceBuffer
 }
 
+func flatTracks(ts []media.Track) []any {
+	out := make([]any, 0, len(ts)*4)
+	for _, t := range ts {
+		out = append(out, t.Video, t.ID, t.Language, t.Label)
+	}
+	return out
+}
+
 func flatRanges(r [][2]float64) []any {
 	out := make([]any, 0, len(r)*2)
 	for _, x := range r {
@@ -44,6 +52,33 @@ func (e *scriptEnv) mediaSourceOps(open func(src *media.Source, video bool) uint
 	src := func(a hostArgs) *media.Source { return m.srcs[uint64(a.num(0))] }
 	buf := func(a hostArgs) *media.SourceBuffer { return m.bufs[uint64(a.num(0))] }
 	return map[string]func(a hostArgs) any{
+		// sbTracks(sb): its tracks, four values each: video (a bool),
+		// id, language, label.
+		"sbTracks": func(a hostArgs) any {
+			if b := buf(a); b != nil {
+				return flatTracks(b.Tracks())
+			}
+			return []any{}
+		},
+		// mediaTracks(player): its resource's tracks, as sbTracks has
+		// them (none till it's open; a MediaSource's SourceBuffers say
+		// theirs).
+		"mediaTracks": func(a hostArgs) any {
+			if p := e.media[uint64(a.num(0))]; p != nil {
+				return flatTracks(p.trackList())
+			}
+			return []any{}
+		},
+		// mediaChoose(player, audioOn, audioSB, audioID, videoOn,
+		// videoSB, videoID): the tracks it plays (the enabled sound
+		// track, the selected video track; SB 0: the resource's own).
+		"mediaChoose": func(a hostArgs) any {
+			if p := e.media[uint64(a.num(0))]; p != nil {
+				p.choose(trackPick{audioBuf: m.bufs[uint64(a.num(2))], audio: a.str(3), videoBuf: m.bufs[uint64(a.num(5))], video: a.str(6)},
+					a.truthy(1), a.truthy(4))
+			}
+			return nil
+		},
 		// msNew(): a new MediaSource's id.
 		"msNew": func(a hostArgs) any {
 			m.seq++

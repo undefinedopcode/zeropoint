@@ -105,8 +105,11 @@ type mp4Pictures struct {
 	s *mp4Stream
 }
 
-func openMP4Pictures(r *Reader) (*mp4Stream, error) {
-	s := &mp4Stream{r: r, pictures: true}
+func openMP4Pictures(r *Reader) (*mp4Stream, error) { return openMP4PicturesOf(r, 0) }
+
+// openMP4PicturesOf reads the video track whose ID is id (0: the first).
+func openMP4PicturesOf(r *Reader, id uint32) (*mp4Stream, error) {
+	s := &mp4Stream{r: r, pictures: true, want: id}
 	for !s.haveMoov {
 		if !s.nextBox() {
 			return nil, ErrUnsupported

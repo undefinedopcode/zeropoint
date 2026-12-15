@@ -632,6 +632,187 @@
       return l;
     }
 
+    // -------------------------------------------- AudioTrack, VideoTrack --
+    // A resource's sound and video tracks: the engine's (mediaTracks, at
+    // its metadata), or a MediaSource's (each SourceBuffer's
+    // initialization segment's, sbTracks), in the element's
+    // AudioTrackList and VideoTrackList (and its SourceBuffer's). The
+    // enabled sound track and the selected video track are what the
+    // player plays (mediaChoose): none enabled, silence; none selected,
+    // no pictures.
+    var avToken = {}, avOf = new WeakMap(), avLists = new WeakMap();
+    function avState(o) { var t = avOf.get(o); if (!t) throw new TypeError("Illegal invocation"); return t; }
+    function avNamed(f, n) { Object.defineProperty(f, "name", { value: n, configurable: true }); return f; }
+    function avGet(P, n, f) { Object.defineProperty(P, n, { get: avNamed(f, "get " + n), configurable: true, enumerable: true }); }
+    function avTrackClass(name, flag) {
+      var C = function () { throw new TypeError("Illegal constructor"); };
+      Object.defineProperty(C, "name", { value: name });
+      var P = C.prototype;
+      ["id", "kind", "label", "language"].forEach(function (n) { avGet(P, n, function () { return avState(this)[n]; }); });
+      Object.defineProperty(P, flag, {
+        get: avNamed(function () { return avState(this).on; }, "get " + flag),
+        set: avNamed(function (v) { avSet(this, avState(this), !!v); }, "set " + flag),
+        configurable: true, enumerable: true,
+      });
+      avGet(P, "sourceBuffer", function () { return avState(this).sb; });
+      Object.defineProperty(P, Symbol.toStringTag, { value: name, configurable: true });
+      def(g, name, C);
+      return C;
+    }
+    var AudioTrack = avTrackClass("AudioTrack", "enabled"), VideoTrack = avTrackClass("VideoTrack", "selected");
+    function avListClass(name, video) {
+      var C = function () { throw new TypeError("Illegal constructor"); };
+      Object.defineProperty(C, "name", { value: name });
+      C.prototype = Object.create(EventTarget.prototype, { constructor: { value: C, writable: true, configurable: true } });
+      Object.setPrototypeOf(C, EventTarget);
+      var P = C.prototype;
+      function items(l) { var x = avLists.get(l); if (!x) throw new TypeError("Illegal invocation"); return x.items; }
+      avGet(P, "length", function () { return items(this).length; });
+      def(P, "getTrackById", function getTrackById(id) {
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'getTrackById' on '" + name + "': 1 argument required, but only 0 present.");
+        id = String(id);
+        var ts = items(this);
+        for (var i = 0; i < ts.length; i++) if (avOf.get(ts[i]).id === id) return ts[i];
+        return null;
+      });
+      if (video) avGet(P, "selectedIndex", function () {
+        var ts = items(this);
+        for (var i = 0; i < ts.length; i++) if (avOf.get(ts[i]).on) return i;
+        return -1;
+      });
+      handlers(P, ["change", "addtrack", "removetrack"]);
+      Object.defineProperty(P, Symbol.iterator, { value: Array.prototype[Symbol.iterator], writable: true, configurable: true });
+      Object.defineProperty(P, Symbol.toStringTag, { value: name, configurable: true });
+      def(g, name, C);
+      return C;
+    }
+    var AudioTrackList = avListClass("AudioTrackList", false), VideoTrackList = avListClass("VideoTrackList", true);
+    function avList(video) {
+      var l = new EventTarget();
+      Object.setPrototypeOf(l, (video ? VideoTrackList : AudioTrackList).prototype);
+      avLists.set(l, { items: [], video: video });
+      return l;
+    }
+    function avReindex(l, items) {
+      var x = avLists.get(l), old = x.items.length;
+      for (var i = items.length; i < old; i++) delete l[i];
+      x.items = items;
+      items.forEach(function (t, i) { Object.defineProperty(l, i, { value: t, configurable: true, enumerable: true }); });
+    }
+    function avQueue(l, type, t) {
+      g.setTimeout(function () { l.dispatchEvent(t ? new g.TrackEvent(type, { track: t }) : new Event(type)); }, 0);
+    }
+    function avAdd(l, t) {
+      avReindex(l, avLists.get(l).items.concat([t]));
+      avOf.get(t).lists.push(l);
+      avQueue(l, "addtrack", t);
+    }
+    function avRemove(l, t) {
+      var items = avLists.get(l).items;
+      if (items.indexOf(t) < 0) return;
+      avReindex(l, items.filter(function (x) { return x !== t; }));
+      var a = avOf.get(t);
+      a.lists = a.lists.filter(function (x) { return x !== l; });
+      avQueue(l, "removetrack", t);
+    }
+    // avNew is a new track (host's: video, its id, language, label).
+    function avNew(video, srcId, lang, label, kind, sbId, sb, el) {
+      var o = Object.create((video ? VideoTrack : AudioTrack).prototype);
+      avOf.set(o, { id: srcId, srcId: srcId, kind: kind, label: label, language: lang, on: false, video: video,
+        lists: [], sb: sb || null, sbId: sbId || 0, el: el });
+      return o;
+    }
+    // avUnique gives t an id no other of the element's tracks has (a
+    // MediaSource's SourceBuffers may have the same).
+    function avUnique(s, a) {
+      var taken = function (id) {
+        return [s.audio, s.video].some(function (l) { return l && avLists.get(l).items.some(function (x) { return avOf.get(x).id === id; }); });
+      };
+      if (!taken(a.id)) return;
+      for (var n = 2; taken(a.srcId + "-" + n); n++);
+      a.id = a.srcId + "-" + n;
+    }
+    function avLists2(el) { var s = st(el); return [s.audio || (s.audio = avList(false)), s.video || (s.video = avList(true))]; }
+    // avSet sets an AudioTrack's enabled, or a VideoTrack's selected (a
+    // video track selected unselects the others in its lists).
+    function avSet(o, a, v) {
+      var changed = [];
+      if (a.video && v) {
+        a.lists.forEach(function (l) {
+          avLists.get(l).items.forEach(function (x) {
+            var b = avOf.get(x);
+            if (x !== o && b.on) { b.on = false; if (changed.indexOf(l) < 0) changed.push(l); }
+          });
+        });
+      }
+      if (a.on !== v) {
+        a.on = v;
+        a.lists.forEach(function (l) { if (changed.indexOf(l) < 0) changed.push(l); });
+      }
+      changed.forEach(function (l) { avQueue(l, "change"); });
+      if (changed.length) avTouched(a);
+    }
+    // avTouched: a track's state changed: the player plays what's chosen,
+    // and its MediaSource's active SourceBuffers follow.
+    function avTouched(a) {
+      if (a.el) avChoose(a.el);
+      if (a.sb) { var b = sbOf.get(a.sb); if (b && !b.removed) syncActive(b.ms); }
+    }
+    function avChoose(el) {
+      var s = st(el);
+      if (!s.id || s.live) return;
+      var pick = function (l) {
+        var ts = l ? avLists.get(l).items : [];
+        for (var i = 0; i < ts.length; i++) if (avOf.get(ts[i]).on) return avOf.get(ts[i]);
+        return null;
+      };
+      var a = pick(s.audio), v = pick(s.video);
+      host.mediaChoose(s.id, !!a, a ? a.sbId : 0, a ? a.srcId : "", !!v, v ? v.sbId : 0, v ? v.srcId : "");
+    }
+    // avTake: the element's resource's tracks (at its metadata): the
+    // first of each kind enabled (selected).
+    function avTake(el, s, flat, sb, sbId) {
+      var lists = avLists2(el), made = [], firstA = true, firstV = true;
+      for (var i = 0; i + 3 < flat.length; i += 4) {
+        var video = !!flat[i], first = video ? firstV : firstA;
+        if (video) firstV = false; else firstA = false;
+        var o = avNew(video, String(flat[i + 1]), String(flat[i + 2]), String(flat[i + 3]), first ? "main" : "alternative", sbId, sb, el);
+        var a = avOf.get(o), l = lists[video ? 1 : 0];
+        avUnique(s, a);
+        // (the first enabled, the first selected: if the element has none)
+        if (!avLists.get(l).items.some(function (x) { return avOf.get(x).on; })) a.on = true;
+        made.push(o);
+        if (sb) avAdd(video ? sb.videoTracks : sb.audioTracks, o);
+        avAdd(l, o);
+      }
+      if (made.length) avChoose(el);
+      return made;
+    }
+    // avDrop takes tracks out of their lists (their resource's gone): a
+    // change event, for a list whose enabled (selected) track went.
+    function avDrop(ts) {
+      var changed = [];
+      ts.forEach(function (o) {
+        var a = avOf.get(o);
+        a.lists.slice().forEach(function (l) {
+          if (a.on && avLists.get(l).items.indexOf(o) >= 0 && changed.indexOf(l) < 0) changed.push(l);
+          avRemove(l, o);
+        });
+        a.sb = null;
+        a.el = null;
+      });
+      changed.forEach(function (l) { avQueue(l, "change"); });
+    }
+    // avForget: the element's tracks go (it loads again).
+    function avForget(s) {
+      var ts = [];
+      [s.audio, s.video].forEach(function (l) { if (l) ts = ts.concat(avLists.get(l).items); });
+      if (!ts.length) return;
+      // (the resource's own: no change event, as HTML has it)
+      ts.forEach(function (o) { avOf.get(o).on = false; });
+      avDrop(ts);
+    }
+
     function HTMLMediaElement() { throw new TypeError("Illegal constructor"); }
     HTMLMediaElement.prototype = Object.create(Object.getPrototypeOf(V.prototype), { constructor: { value: HTMLMediaElement, writable: true, configurable: true } });
     Object.setPrototypeOf(V.prototype, HTMLMediaElement.prototype);
@@ -639,7 +820,7 @@
     def(g, "HTMLMediaElement", HTMLMediaElement);
     var M = HTMLMediaElement.prototype;
     // Text tracks (zscript_tracks.js) are told what moves the time.
-    var textHooks = { time: null, track: null, wait: null };
+    var textHooks = { time: null, track: null, wait: null, emptyList: null };
     Object.defineProperty(HTMLMediaElement, host.priv("textHooks"), { value: textHooks });
     // streamHooks (zscript_capture.js's): is(object), whether it's a
     // MediaStream; play(el, object, video), a player of one (srcObject),
@@ -766,6 +947,8 @@
             s.vh = size % 65536;
             if (s.vw) fire(el, "resize");
           }
+          if (s.id !== id) return;
+          avTake(el, s, host.mediaTracks(id));
           fire(el, "loadedmetadata");
           if (s.id !== id) return;
           if (s.time > 0) seek(el, s, s.time); // (a time set before)
@@ -916,6 +1099,7 @@
       if (s.live && streamHooks.stop) streamHooks.stop(el, s.srcObject);
       if (s.id) { host.mediaClose(s.id); byId.delete(s.id); s.id = 0; }
       detach(s);
+      avForget(s);
       ticking(el, s, false);
     }
     def(M, "load", function load() {
@@ -1106,8 +1290,8 @@
       }
       return ranges(s.ready >= 1 && s.duration > 0 && s.duration < Infinity ? [[0, s.duration]] : []);
     });
-    ro("audioTracks", function () { var s = st(this); return s.audio || (s.audio = trackList()); });
-    ro("videoTracks", function () { var s = st(this); return s.video || (s.video = trackList()); });
+    ro("audioTracks", function () { return avLists2(this)[0]; });
+    ro("videoTracks", function () { return avLists2(this)[1]; });
     ro("sinkId", function () { return ""; });
     rw("currentTime", function () {
       var s = st(this);
@@ -1474,7 +1658,21 @@
       listRemove(m.active, sb);
       listRemove(m.bufs, sb);
       b.removed = true;
+      // (its tracks go, from its lists and the element's)
+      if (b.tracks) { avDrop(b.tracks); b.tracks = null; }
       host.msRemove(m.id, b.id);
+    }
+    // syncActive: the active SourceBuffers are those with an enabled
+    // sound track or a selected video track, in sourceBuffers's order.
+    function syncActive(m) {
+      var want = m.bufs.__list.filter(function (sb) {
+        var b = sbOf.get(sb);
+        return b.tracks && b.tracks.some(function (o) { return avOf.get(o).on; });
+      });
+      var had = m.active.__list;
+      listSet(m.active, want);
+      had.forEach(function (sb) { if (want.indexOf(sb) < 0) task(function () { simple(m.active, "removesourcebuffer"); }); });
+      want.forEach(function (sb) { if (had.indexOf(sb) < 0) task(function () { simple(m.active, "addsourcebuffer"); }); });
     }
     // attach: a media element plays the MediaSource (its src is its URL).
     function attach(el, s, m) {
@@ -1569,9 +1767,9 @@
         b.winEnd = v;
         sbSet(b);
       }
-      get audioTracks() { var b = sbState(this); return b.audio || (b.audio = trackList()); }
-      get videoTracks() { var b = sbState(this); return b.video || (b.video = trackList()); }
-      get textTracks() { var b = sbState(this); return b.text || (b.text = trackList()); }
+      get audioTracks() { var b = sbState(this); return b.audio || (b.audio = avList(false)); }
+      get videoTracks() { var b = sbState(this); return b.video || (b.video = avList(true)); }
+      get textTracks() { var b = sbState(this); return b.text || (b.text = textHooks.emptyList ? textHooks.emptyList() : trackList()); }
       appendBuffer(data) {
         var b = sbState(this), sb = this;
         if (arguments.length < 1) throw new TypeError("Failed to execute 'appendBuffer' on 'SourceBuffer': 1 argument required, but only 0 present.");
@@ -1606,8 +1804,9 @@
           }
           if (r === 3) {
             b.inited = true;
-            listSet(m.active, m.bufs.__list.filter(function (x) { return sbOf.get(x).inited; }));
-            task(function () { simple(m.active, "addsourcebuffer"); });
+            // (its tracks: the element's too)
+            if (m.el) b.tracks = avTake(m.el, st(m.el), host.sbTracks(b.id), sb, b.id);
+            syncActive(m);
           }
           b.offset = host.sbOffset(b.id);
           if (r > 0) msInit(m);
@@ -1689,6 +1888,12 @@
     function sbSet(b) { host.sbSet(b.id, b.offset, b.winStart, b.winEnd); }
     [MediaSource, SourceBuffer, SourceBufferList].forEach(function (c) {
       Object.defineProperty(c.prototype, Symbol.toStringTag, { value: c.name, configurable: true });
+      // (WebIDL's attributes and operations are enumerable)
+      Object.getOwnPropertyNames(c.prototype).forEach(function (n) {
+        if (n === "constructor") return;
+        var d = Object.getOwnPropertyDescriptor(c.prototype, n);
+        if (d.configurable && !d.enumerable) { d.enumerable = true; Object.defineProperty(c.prototype, n, d); }
+      });
       def(g, c.name, c);
     });
 
