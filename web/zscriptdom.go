@@ -143,6 +143,9 @@ func (e *scriptEnv) protoFor(n *dom.Node) *js.Object {
 		return e.protos["DocumentFragment"]
 	}
 	if n.Namespace == "svg" {
+		if k, ok := svgKinds[n.Tag]; ok {
+			return e.protos[k]
+		}
 		return e.protos["SVGElement"]
 	}
 	if n.Namespace == "math" {
@@ -637,6 +640,9 @@ func (e *scriptEnv) setup() {
 	el := e.ctor("Element", node)
 	html := e.ctor("HTMLElement", el)
 	e.ctor("SVGElement", el)
+	for _, k := range svgIfaces {
+		e.ctor(k.name, e.protos[k.parent])
+	}
 	e.ctor("MathMLElement", el)
 	done := map[string]bool{}
 	for _, k := range htmlKinds {
@@ -690,6 +696,7 @@ func (e *scriptEnv) setup() {
 	e.setupIntl()
 	e.setupIDB()
 	e.setupTracks()
+	e.setupSVG()
 	e.setupCapture() // (before Web Audio, whose stream nodes need MediaStream)
 	e.setupWebAudio()
 	e.setupWebCodecs()

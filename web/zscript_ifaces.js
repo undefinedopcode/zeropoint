@@ -599,69 +599,6 @@
   var getSelection = function getSelection() { return theSelection; };
   define("getSelection", getSelection);
   if (g.Document) Object.defineProperty(g.Document.prototype, "getSelection", { value: getSelection, writable: true, enumerable: true, configurable: true });
-  // SVGAnimatedString: an SVG element's className, and the href of those
-  // that reference a URL (SVGURIReference): baseVal the attribute (href
-  // falling back to xlink:href), animVal the same (nothing animates).
-  if (g.SVGElement) {
-    var animOf = new WeakMap(), XLINK = "http://www.w3.org/1999/xlink";
-    var SVGAnimatedString = illegal("SVGAnimatedString");
-    SVGAnimatedString.prototype = Object.create(Object.prototype, {
-      constructor: { value: SVGAnimatedString, writable: true, configurable: true }
-    });
-    var animState = function (o) {
-      var s = animOf.get(o);
-      if (!s) throw new TypeError("Illegal invocation");
-      return s;
-    };
-    var animGet = function (s) {
-      if (s.attr === "href" && !s.el.hasAttribute("href")) {
-        var x = s.el.getAttributeNS(XLINK, "href");
-        if (x === null) x = s.el.getAttribute("xlink:href");
-        return x === null ? "" : x;
-      }
-      var v = s.el.getAttribute(s.attr);
-      return v === null ? "" : v;
-    };
-    Object.defineProperties(SVGAnimatedString.prototype, {
-      baseVal: {
-        get: function () { return animGet(animState(this)); },
-        set: function (v) {
-          var s = animState(this);
-          if (s.attr === "href" && !s.el.hasAttribute("href") && s.el.hasAttributeNS(XLINK, "href")) s.el.setAttributeNS(XLINK, "xlink:href", String(v));
-          else s.el.setAttribute(s.attr, String(v));
-        },
-        enumerable: true, configurable: true
-      },
-      animVal: { get: function () { return animGet(animState(this)); }, enumerable: true, configurable: true }
-    });
-    define("SVGAnimatedString", SVGAnimatedString);
-    var animated = function (el, attr) {
-      var key = "__anim_" + attr, m = animated[key] || (animated[key] = new WeakMap());
-      var o = m.get(el);
-      if (!o) {
-        o = Object.create(SVGAnimatedString.prototype);
-        animOf.set(o, { el: el, attr: attr });
-        m.set(el, o);
-      }
-      return o;
-    };
-    var SP = g.SVGElement.prototype;
-    var svgOnly = function (o) {
-      if (!(o instanceof g.SVGElement)) throw new TypeError("Illegal invocation");
-    };
-    Object.defineProperty(SP, "className", {
-      get: function () { svgOnly(this); return animated(this, "class"); },
-      set: function () {}, // readonly: assigning does nothing
-      enumerable: true, configurable: true
-    });
-    var uriRef = { a: 1, image: 1, use: 1, linearGradient: 1, radialGradient: 1, pattern: 1, filter: 1,
-      textPath: 1, feImage: 1, script: 1, mpath: 1, animate: 1, animateMotion: 1, animateTransform: 1, set: 1 };
-    Object.defineProperty(SP, "href", {
-      get: function () { svgOnly(this); return uriRef[this.localName] ? animated(this, "href") : undefined; },
-      set: function () {},
-      enumerable: true, configurable: true
-    });
-  }
   // Members that are some elements' (a form control's value, a form's
   // submit, a table's rows) are made on HTMLElement and belong on their
   // interfaces, as browsers have them: `"value" in div` is false, and

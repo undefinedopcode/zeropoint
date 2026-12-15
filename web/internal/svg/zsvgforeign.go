@@ -75,3 +75,11 @@ func (n *node) chosen() *node {
 	}
 	return nil
 }
+
+// Shape is a basic shape's (or path's) outline: element name, with its
+// attributes, in a viewport w by h (for percentages). Nil: not a shape,
+// or nothing to draw.
+func Shape(name string, attr map[string]string, w, h float64) []icon.Seg {
+	r := &renderer{vp: [2]float64{w, h}}
+	return r.shape(name, attr)
+}
