@@ -276,11 +276,11 @@ func (b *SourceBuffer) mp4Init(d []byte, res *InitResult) error {
 			if len(esds) < 4 {
 				return ErrUnsupported
 			}
-			rate, ch, ok := aacConfig(esds[4:])
+			c, ok := aacConfig(esds[4:])
 			if !ok {
 				return ErrUnsupported
 			}
-			tr.codec, tr.rate, tr.ch = "A_AAC", float64(rate), ch
+			tr.codec, tr.rate, tr.ch, tr.sbr = "A_AAC", float64(c.rate), c.ch, c.sbr
 		case handler == "soun" && e.typ == "Opus" && len(e.data) >= 28:
 			head, ch, pre, ok := opusHeadOf(findBox(boxes(e.data[28:]), "dOps"))
 			if !ok {

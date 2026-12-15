@@ -138,11 +138,15 @@ func TestSourceErrors(t *testing.T) {
 	}
 }
 
-// TestSourceAudio: fragmented MP4 sound (Opus, FLAC; AAC's in TestSource)
+// TestSourceAudio: fragmented MP4 sound (Opus, FLAC, HE-AAC; AAC-LC's in TestSource)
 // appended to a SourceBuffer plays as the file does.
 func TestSourceAudio(t *testing.T) {
-	for _, c := range []struct{ file, codec string }{
-		{"tone-opus-frag.mp4", "opus"}, {"tone-flac-frag.mp4", "flac"},
+	for _, c := range []struct {
+		file, codec string
+		secs        float64
+	}{
+		{"tone-opus-frag.mp4", "opus", 0.5}, {"tone-flac-frag.mp4", "flac", 0.5},
+		{"tone-he-frag.mp4", "mp4a.40.5", 0.65}, // (fdk-aac's delay, and no edit list)
 	} {
 		data, err := os.ReadFile("testdata/" + c.file)
 		if err != nil {
@@ -162,7 +166,7 @@ func TestSourceAudio(t *testing.T) {
 				t.Fatalf("%s: append at %d: %v", c.file, i, err)
 			}
 		}
-		if r := sb.Buffered(); len(r) != 1 || math.Abs(r[0][1]-r[0][0]-0.5) > 0.06 {
+		if r := sb.Buffered(); len(r) != 1 || math.Abs(r[0][1]-r[0][0]-c.secs) > 0.06 {
 			t.Fatalf("%s: buffered %v", c.file, r)
 		}
 		src.SetEnded(true)
@@ -172,7 +176,7 @@ func TestSourceAudio(t *testing.T) {
 		}
 		pcm := decodeAll(t, st)
 		ch, rate := st.Channels(), st.Rate()
-		if secs := float64(len(pcm)/ch) / float64(rate); math.Abs(secs-0.5) > 0.06 {
+		if secs := float64(len(pcm)/ch) / float64(rate); math.Abs(secs-c.secs) > 0.06 {
 			t.Errorf("%s: %.3fs", c.file, secs)
 		}
 		mid := pcm[len(pcm)/4/ch*ch : len(pcm)*3/4/ch*ch]

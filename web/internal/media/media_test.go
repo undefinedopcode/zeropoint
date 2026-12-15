@@ -117,7 +117,7 @@ func TestDecode(t *testing.T) {
 func TestCanPlay(t *testing.T) {
 	for mime, want := range map[string]string{
 		"audio/mpeg": "probably", "audio/mp4": "maybe", `audio/mp4; codecs="mp4a.40.2"`: "probably",
-		`audio/mp4; codecs="mp4a.40.5"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably",
+		`audio/mp4; codecs="mp4a.40.5"`: "probably", `audio/mp4; codecs="mp4a.40.29"`: "probably", `audio/mp4; codecs="mp4a.40.1"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably",
 		"audio/ogg": "maybe", "audio/ogg;codecs=": "maybe", "audio/flac": "probably", "audio/wav": "maybe", `audio/wav; codecs="1"`: "probably",
 		"video/mp4": "maybe", `video/mp4; codecs="avc1.42E01E, mp4a.40.2"`: "probably", `video/mp4; codecs="avc1.6E0028"`: "",
 		`video/mp4; codecs="hvc1.1.6.L93.B0"`: "", "audio/webm": "maybe", `audio/webm; codecs="opus"`: "probably", `video/webm; codecs="vp8, vorbis"`: "probably",
@@ -126,6 +126,41 @@ func TestCanPlay(t *testing.T) {
 	} {
 		if got := CanPlay(mime); got != want {
 			t.Errorf("%s: %q, want %q", mime, got, want)
+		}
+	}
+}
+
+// HE-AAC (v1: SBR; v2: and Parametric Stereo), in ADTS and in MP4: at
+// twice its core's rate (22.05kHz), stereo. (fdk-aac's files: with its
+// delay at the start, and no edit list.)
+func TestDecodeHEAAC(t *testing.T) {
+	for _, file := range []string{"tone-he.aac", "tone-hev2.aac", "tone-he.m4a"} {
+		data, err := os.ReadFile("testdata/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(BufferOf(data))
+		if err != nil {
+			t.Fatalf("%s: open: %v", file, err)
+		}
+		if s.Rate() != 44100 || s.Channels() != 2 {
+			t.Fatalf("%s: rate %d channels %d", file, s.Rate(), s.Channels())
+		}
+		pcm := decodeAll(t, s)
+		secs := float64(len(pcm)/2) / 44100
+		if secs < 0.5 || secs > 0.8 {
+			t.Errorf("%s: decoded %.3fs", file, secs)
+		}
+		mid := pcm[len(pcm)/3/2*2 : len(pcm)*2/3/2*2]
+		if hz, rms := tone(mid, 2, 44100); math.Abs(hz-440) > 10 || rms < 0.05 {
+			t.Errorf("%s: tone %.1fHz rms %.3f", file, hz, rms)
+		}
+		if err := s.Seek(0.3); err != nil {
+			t.Fatal(err)
+		}
+		rest := decodeAll(t, s)
+		if got := float64(len(rest)/2) / 44100; math.Abs(got-(secs-0.3)) > 0.03 {
+			t.Errorf("%s: after the seek, %.3fs (of %.3fs)", file, got, secs)
 		}
 	}
 }

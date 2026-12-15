@@ -113,11 +113,11 @@ func CanPlay(mime string) string {
 	case "audio/mpeg", "audio/mp3", "audio/mpeg3", "audio/x-mpeg-3":
 		ok, plain = func(c string) bool { return c == "mp3" || c == "mp4a.69" || c == "mp4a.6b" || c == "mp4a.40.34" }, "probably"
 	case "audio/aac", "audio/aacp", "audio/x-aac":
-		ok, plain = isAACLC, "probably"
+		ok, plain = isAAC, "probably"
 	case "audio/mp4", "audio/x-m4a", "audio/m4a":
-		ok = func(c string) bool { return isAACLC(c) || c == "opus" || c == "flac" }
+		ok = func(c string) bool { return isAAC(c) || c == "opus" || c == "flac" }
 	case "video/mp4", "video/x-m4v":
-		ok = func(c string) bool { return isAACLC(c) || c == "opus" || c == "flac" || isAVC(c) || isAV1(c) }
+		ok = func(c string) bool { return isAAC(c) || c == "opus" || c == "flac" || isAVC(c) || isAV1(c) }
 	case "audio/ogg", "application/ogg":
 		ok = func(c string) bool { return c == "vorbis" || c == "opus" }
 	case "audio/opus":
@@ -174,11 +174,11 @@ func isAVC(c string) bool {
 	return false
 }
 
-// isAACLC says whether a codecs string is AAC-LC (what this package
-// decodes: not HE-AAC).
-func isAACLC(c string) bool {
+// isAAC says whether a codecs string is AAC this package decodes: AAC-LC,
+// and HE-AAC (v1, SBR; v2, with Parametric Stereo).
+func isAAC(c string) bool {
 	switch c {
-	case "mp4a.40.2", "mp4a.40.02", "mp4a.67", "mp4a.66", "mp4a.40", "aac":
+	case "mp4a.40.2", "mp4a.40.02", "mp4a.40.5", "mp4a.40.05", "mp4a.40.29", "mp4a.67", "mp4a.66", "mp4a.40", "aac":
 		return true
 	}
 	return false

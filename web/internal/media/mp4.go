@@ -30,6 +30,9 @@ type mp4Stream struct {
 	skip      int64 // samples to drop at the start (the edit list's)
 	frames    audioFrames
 	newFrames func() (audioFrames, error) // (a decoder afresh: after a seek)
+	aac       *aacFrames                  // (if it's AAC: what it decodes to's known by its first frame)
+	editMT    int64                       // the edit list's media time (timescale)
+	preSkip   int64
 	haveMoov  bool
 	blocks
 }
@@ -123,6 +126,26 @@ func openMP4(r *Reader) (Stream, error) {
 			return &videoClock{src: &mp4Pictures{v}, dur: v.seconds, gap: 1.0 / 30}, nil
 		}
 		return nil, ErrUnsupported
+	}
+	if s.aac != nil {
+		// (an AAC's first frame says if it's HE-AAC)
+		for len(s.samples) == 0 && s.nextBox() {
+		}
+		if len(s.samples) > 0 {
+			sm := s.samples[0]
+			f := make([]byte, sm.size)
+			if _, err := s.r.ReadAt(f, sm.off); err == nil {
+				if rate, ch, _, ok := s.aac.probe(f, true); ok {
+					s.rate, s.ch = rate, ch
+				}
+			}
+		}
+	}
+	// What's dropped at the start: the edit list's media time, or (with
+	// none) Opus's pre-skip.
+	s.skip = s.preSkip
+	if s.editMT > 0 {
+		s.skip = s.editMT * int64(s.rate) / int64(s.timescale)
 	}
 	s.reset(int(s.skip) * s.ch)
 	return s, nil
@@ -226,9 +249,7 @@ func (s *mp4Stream) soundTrack(tk, md []box) bool {
 	}
 	s.sampleTable(st)
 	if edts, ok := find(tk, "edts"); ok {
-		if mt := editShift(edts.read(s.r), s.movieTS, s.timescale); mt > 0 {
-			s.skip = mt * int64(s.rate) / int64(s.timescale)
-		}
+		s.editMT = max(0, editShift(edts.read(s.r), s.movieTS, s.timescale))
 	}
 	return true
 }
@@ -335,7 +356,7 @@ func (s *mp4Stream) sampleEntry(stsd box) bool {
 			if !ok {
 				return false
 			}
-			s.rate, s.ch, s.skip = 48000, ch, int64(pre)
+			s.rate, s.ch, s.preSkip = 48000, ch, int64(pre)
 			return s.chunked("opus", head)
 		case kind == "fLaC" && string(rest[4:8]) == "dfLa" && bs >= 12:
 			desc := flacDescOf(rest[12:bs])
@@ -372,18 +393,19 @@ func descriptor(p []byte) (tag byte, body, rest []byte, ok bool) {
 }
 
 func (s *mp4Stream) esds(p []byte) bool {
-	rate, ch, ok := aacConfig(p)
+	c, ok := aacConfig(p)
 	if !ok {
 		return false
 	}
-	s.rate, s.ch = rate, ch
+	s.rate, s.ch = c.rate, c.ch
 	s.rateIndex = aacRateIndex(s.rate)
-	s.newFrames = func() (audioFrames, error) { return newAACFrames(s.rateIndex, s.ch) }
-	f, err := s.newFrames()
+	ch := s.ch
+	f, err := newAACFrames(s.rateIndex, ch, false)
 	if err != nil {
 		return false
 	}
-	s.frames = f
+	s.newFrames = func() (audioFrames, error) { return f.again() }
+	s.frames, s.aac = f, f
 	return true
 }
 
@@ -404,12 +426,19 @@ func (s *mp4Stream) chunked(codec string, desc []byte) bool {
 	return true
 }
 
+// aacConf is an AAC stream's configuration: its core's rate and
+// channels, and whether it says it's HE-AAC (SBR; with PS).
+type aacConf struct {
+	rate, ch int
+	sbr, ps  bool
+}
+
 // aacConfig reads an esds box's content (after its version and flags):
-// the sample rate and channels of its AAC-LC (ok false: it's not that).
-func aacConfig(p []byte) (rate, ch int, ok bool) {
+// its AAC's configuration (ok false: it's not AAC this decodes).
+func aacConfig(p []byte) (c aacConf, ok bool) {
 	tag, es, _, ok := descriptor(p)
 	if !ok || tag != 3 || len(es) < 3 {
-		return 0, 0, false
+		return c, false
 	}
 	flags := es[2]
 	es = es[3:]
@@ -424,30 +453,67 @@ func aacConfig(p []byte) (rate, ch int, ok bool) {
 	}
 	tag, dc, _, ok := descriptor(es)
 	if !ok || tag != 4 || len(dc) < 13 || dc[0] != 0x40 && dc[0] != 0x67 {
-		return 0, 0, false
+		return c, false
 	}
 	tag, asc, _, ok := descriptor(dc[13:])
-	if !ok || tag != 5 || len(asc) < 2 {
-		return 0, 0, false
+	if !ok || tag != 5 {
+		return c, false
 	}
-	aot := asc[0] >> 3
-	fi := (asc[0]&7)<<1 | asc[1]>>7
-	cc := (asc[1] >> 3) & 15
-	if dc[0] == 0x67 {
-		aot = 2 // (MPEG-2 AAC LC)
+	if dc[0] == 0x67 { // (MPEG-2 AAC LC: the configuration's the same)
+		if len(asc) < 2 {
+			return c, false
+		}
+		asc = append([]byte{0x10 | asc[0]&7}, asc[1:]...)
 	}
-	if aot != 2 || cc < 1 || cc > 2 {
-		return 0, 0, false
+	return parseASC(asc)
+}
+
+// parseASC reads an AudioSpecificConfig: AAC-LC, or HE-AAC (SBR, PS) with
+// an LC core.
+func parseASC(asc []byte) (c aacConf, ok bool) {
+	pos := 0
+	bits := func(n int) int {
+		v := 0
+		for range n {
+			if pos >= 8*len(asc) {
+				ok = false
+				return 0
+			}
+			v = v<<1 | int(asc[pos/8]>>(7-pos%8)&1)
+			pos++
+		}
+		return v
 	}
-	if int(fi) < len(aacRates) {
-		rate = aacRates[fi]
-	} else if fi == 15 && len(asc) >= 5 {
-		rate = int(uint32(asc[1]&0x7f)<<17 | uint32(asc[2])<<9 | uint32(asc[3])<<1 | uint32(asc[4]>>7))
+	ok = true
+	aot := func() int {
+		t := bits(5)
+		if t == 31 {
+			t = 32 + bits(6)
+		}
+		return t
 	}
-	if rate <= 0 {
-		return 0, 0, false
+	rate := func() int {
+		i := bits(4)
+		if i == 15 {
+			return bits(24)
+		}
+		if i < len(aacRates) {
+			return aacRates[i]
+		}
+		return 0
 	}
-	return rate, int(cc), true
+	t := aot()
+	c.rate = rate()
+	c.ch = bits(4)
+	if t == 5 || t == 29 { // (explicit: the extension's rate, then the core's type)
+		c.sbr, c.ps = true, t == 29
+		rate()
+		t = aot()
+	}
+	if !ok || t != 2 || c.ch < 1 || c.ch > 2 || c.rate <= 0 {
+		return c, false
+	}
+	return c, true
 }
 
 // sampleTable reads the samples of a non-fragmented track.

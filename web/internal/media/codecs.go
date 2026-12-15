@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/arabian9ts/aac-go/adts"
 	"github.com/gtsteffaniak/go-vpx/pkg/govpx"
 	"github.com/hajimehoshi/go-mp3"
 	"github.com/mewkiz/flac"
@@ -388,7 +387,8 @@ type ChunkAudioDecoder interface {
 // here: nil, ErrCodec, or ErrUnsupported.
 func AudioCodec(codec string) error {
 	switch codec {
-	case "opus", "vorbis", "flac", "mp3", "mp4a.40.2", "mp4a.40.02", "mp4a.67", "mp4a.69", "mp4a.6B", "mp4a.6b",
+	case "opus", "vorbis", "flac", "mp3", "mp4a.40.2", "mp4a.40.02", "mp4a.40.5", "mp4a.40.05", "mp4a.40.29",
+		"mp4a.67", "mp4a.69", "mp4a.6B", "mp4a.6b",
 		"pcm-u8", "pcm-s16", "pcm-s24", "pcm-s32", "pcm-f32", "ulaw", "alaw":
 		return nil
 	}
@@ -628,26 +628,31 @@ func (m *mp3Chunks) Reset()        { m.prev = nil }
 // aacChunks decodes AAC-LC: raw frames, given an AudioSpecificConfig;
 // else ADTS frames.
 type aacChunks struct {
-	f    *aacFrames
-	raw  bool
-	rate int
-	ch   int
-	idx  uint8
+	f      *aacFrames
+	raw    bool
+	rate   int // what it decodes to (known for sure once it's decoded a frame)
+	ch     int
+	idx    uint8 // the core's
+	coreCh int
 }
 
 func newAACChunks(rate, channels int, desc []byte) (*aacChunks, error) {
-	a := &aacChunks{rate: rate, ch: channels}
+	a := &aacChunks{rate: rate, ch: channels, coreCh: channels}
 	if len(desc) > 0 {
 		if len(desc) < 2 {
 			return nil, ErrCodec
 		}
-		obj := desc[0] >> 3
-		idx := (desc[0]&7)<<1 | desc[1]>>7
-		ch := int(desc[1]>>3) & 15
-		if obj != 2 || idx >= 13 || ch < 1 || ch > 2 {
-			return nil, ErrUnsupported // (HE-AAC and the like; a rate given outright)
+		c, ok := parseASC(desc)
+		if !ok {
+			return nil, ErrUnsupported
 		}
-		a.raw, a.idx, a.ch, a.rate = true, idx, ch, aacRates[idx]
+		a.raw, a.idx, a.coreCh, a.rate, a.ch = true, aacRateIndex(c.rate), c.ch, c.rate, c.ch
+		if c.sbr {
+			a.rate = 2 * c.rate
+			if c.ch == 1 {
+				a.ch = 2
+			}
+		}
 	}
 	if err := a.open(); err != nil {
 		return nil, err
@@ -660,7 +665,7 @@ func (a *aacChunks) open() error {
 	if !a.raw {
 		idx = aacRateIndex(a.rate)
 	}
-	f, err := newAACFrames(idx, max(a.ch, 1))
+	f, err := newAACFrames(idx, max(a.coreCh, 1), false)
 	if err != nil {
 		return ErrUnsupported
 	}
@@ -674,20 +679,16 @@ func (a *aacChunks) Decode(b []byte) ([][]float32, error) {
 	if a.raw {
 		x, err = a.f.raw(b)
 	} else {
-		var h adts.Header
 		if len(b) < 7 || b[0] != 0xff || b[1]&0xf0 != 0xf0 {
 			return nil, ErrCodec
 		}
-		h.SamplingFrequencyIndex = (b[2] >> 2) & 15
-		h.ChannelConfiguration = (b[2]&1)<<2 | b[3]>>6
-		if int(h.SamplingFrequencyIndex) < len(aacRates) {
-			a.rate = aacRates[h.SamplingFrequencyIndex]
-		}
-		a.ch = int(h.ChannelConfiguration)
 		x, err = a.f.adts(b)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if r := a.f.dec.SampleRate(); r > 0 {
+		a.rate, a.ch = r, a.f.dec.Channels()
 	}
 	return planar(x, max(a.ch, 1)), nil
 }

@@ -164,6 +164,7 @@ type webmTrack struct {
 	codec  string
 	priv   []byte
 	delay  float64 // seconds of the decoder's output to drop at the start (Opus's pre-skip)
+	sbr    bool    // (AAC: its configuration says it's HE-AAC)
 	defDur float64 // each frame's duration, if the track says (seconds)
 	rate   float64
 	ch     int
@@ -708,20 +709,27 @@ func (s *webmAudio) Seek(t float64) error {
 	return nil
 }
 
-// aac decodes AAC-LC (MP4's, in MSE: the track says its rate and
-// channels).
+// aac decodes AAC (MP4's, in MSE: the track says its core's rate and
+// channels; Matroska's, its configuration in CodecPrivate). What it
+// decodes to must be known before it's decoded: it's taken for HE-AAC if
+// it may be.
 func (s *webmAudio) aac() error {
-	if s.ch < 1 || s.ch > 2 || s.rate <= 0 {
+	rate, ch, sbr := s.rate, s.ch, s.tr.sbr
+	if c, ok := parseASC(s.tr.priv); ok {
+		rate, ch, sbr = c.rate, c.ch, c.sbr
+	}
+	if ch < 1 || ch > 2 || rate <= 0 {
 		return ErrUnsupported
 	}
-	idx := aacRateIndex(s.rate)
-	f, err := newAACFrames(idx, s.ch)
+	outRate, outCh, assume := aacAssumed(rate, ch, sbr)
+	f, err := newAACFrames(aacRateIndex(rate), ch, assume)
 	if err != nil {
 		return ErrUnsupported
 	}
+	s.rate, s.ch = outRate, outCh
 	s.decode = f.raw
 	s.reset = func() {
-		if g, err := newAACFrames(idx, s.ch); err == nil {
+		if g, err := f.again(); err == nil {
 			f = g
 			s.decode = f.raw
 		}
