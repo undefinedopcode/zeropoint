@@ -596,6 +596,7 @@ func (e *scriptEnv) dropMedia() {
 	e.dropAudio()
 	e.dropCodecs()
 	e.dropCapture()
+	e.dropRTC()
 	for _, p := range e.media {
 		p.close()
 	}

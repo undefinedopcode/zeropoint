@@ -693,6 +693,7 @@ func (e *scriptEnv) setup() {
 	e.setupCapture() // (before Web Audio, whose stream nodes need MediaStream)
 	e.setupWebAudio()
 	e.setupWebCodecs()
+	e.setupRTC()
 	e.finishInterfaces(builtins)
 }
 

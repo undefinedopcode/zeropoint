@@ -567,7 +567,8 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	start := time.Now()
 	var mu sync.Mutex
 	var errs []string
-	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true}
+	// (WebRTC's peers on loopback: the tests' are this machine's)
+	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true, RTCLoopbackOnly: true}
 	if *driver {
 		perms := &testPerms{m: map[string]string{}}
 		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms}, web.FakeCaptureDevices(), perms

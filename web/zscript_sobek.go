@@ -179,6 +179,8 @@ type scriptEnv struct {
 	codecHookFn   sobek.Value  // hears from the decoders
 	mcap          captureState // getUserMedia's tracks
 	captureHookFn sobek.Value  // hears about permissions and tracks
+	rtc           rtcState     // WebRTC's connections (webrtc.go)
+	rtcHookFn     sobek.Value  // hears about them
 	curEvent      sobek.Value  // the event whose listener runs (window.event), if any
 	media         map[uint64]*mediaPlayer
 	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show

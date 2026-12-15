@@ -140,6 +140,7 @@ type Zero struct {
 	activeUntil                      time.Time                           // transient user activation
 	audioOut                         *audio.Mixer                        // (ZeroOptions.Audio)
 	capture                          CaptureDevices                      // (ZeroOptions.Capture)
+	rtcLoopback                      bool                                // (ZeroOptions.RTCLoopbackOnly)
 	perms                            Permissions                         // (ZeroOptions.Permissions)
 	autoplay                         bool                                // (ZeroOptions.Autoplay)
 	mediaRects                       map[*dom.Node][4]float32            // media elements' content boxes in the view, as last painted
@@ -205,6 +206,10 @@ type ZeroOptions struct {
 	// Permissions decide what pages may use (camera, microphone); nil:
 	// nothing that needs asking.
 	Permissions Permissions
+	// RTCLoopbackOnly keeps WebRTC to this machine, its addresses
+	// shown: for tests (pages' peers otherwise see mDNS names, as
+	// browsers' do).
+	RTCLoopbackOnly bool
 	// Thread runs the page on a goroutine of its own, the window
 	// painting the last picture it recorded (a prototype:
 	// docs/page-thread-design.md).
@@ -222,7 +227,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions}
+		capture: o.Capture, perms: o.Permissions, rtcLoopback: o.RTCLoopbackOnly}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)
