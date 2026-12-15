@@ -714,6 +714,9 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 	if s == nil {
 		return src, nil
 	}
+	if th := rt.canCompile(s.String()); th != nil {
+		return value.Undefined, th
+	}
 	f, err := compiler.CompileEval(rt.Atoms, rt, s.String(), site)
 	if err == nil {
 		rt.tagRealm(f)
@@ -729,6 +732,22 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 		}
 	}
 	return rt.callFn(fn, this, nil)
+}
+
+// SetCompileGuard sets HostEnsureCanCompileStrings: f says whether eval
+// and the Function constructors may compile code from strings (its
+// error, an EvalError's message, when not).
+func (rt *Runtime) SetCompileGuard(f func(src string) error) { rt.compileGuard = f }
+
+// canCompile is the guard's say on compiling src: an EvalError if not.
+func (rt *Runtime) canCompile(src string) *Throw {
+	if rt.compileGuard == nil {
+		return nil
+	}
+	if err := rt.compileGuard(src); err != nil {
+		return rt.throwError("EvalError", "%s", err.Error())
+	}
+	return nil
 }
 
 // compileError is a SyntaxError for code that didn't compile.

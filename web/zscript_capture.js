@@ -775,14 +775,5 @@
     };
     iface("DeviceMotionEvent", DeviceMotionEvent, Event);
     ["acceleration", "accelerationIncludingGravity", "rotationRate", "interval"].forEach(function (k) { ro(DeviceMotionEvent.prototype, k, function () { return st(this, "motion")[k]; }); });
-    // (the window's handlers)
-    ["deviceorientation", "deviceorientationabsolute", "devicemotion"].forEach(function (t) {
-      var slot = host.priv("on" + t);
-      acc(g, "on" + t, function () { return this[slot] || null; }, function (f) {
-        if (this[slot]) this.removeEventListener(t, this[slot]);
-        this[slot] = typeof f === "function" ? f : null;
-        if (this[slot]) this.addEventListener(t, this[slot]);
-      });
-    });
   }
 })(this);

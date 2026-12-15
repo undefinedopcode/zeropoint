@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,10 @@ type worker struct {
 	quit   chan struct{} // closed when it's terminated or closes itself
 	stop   sync.Once     // closes quit
 	vm     atomic.Pointer[js.Runtime]
+	// shared: a shared worker, used by clients (no owner of its own:
+	// owner is the runtime that started it, told if it doesn't load).
+	shared  bool
+	clients sharedClients
 	// killed says its owner terminated it (or is gone): what it sent
 	// and hasn't arrived is dropped. (A worker that closes itself, or
 	// ends, still has what it sent delivered.)
@@ -225,6 +230,7 @@ func (e *scriptEnv) workerScope() {
 	info.Set("href", js.Str(w.url.String()))
 	info.Set("module", js.Bool(w.module))
 	info.Set("lang", e.vm.ToValue(e.langGlobals))
+	info.Set("shared", js.Bool(w.shared))
 	info.Set("origin", js.Str(e.z.docOrigin()))
 	g := e.vm.Global()
 	g.Set("__host", e.hostObj.Value())
@@ -277,8 +283,8 @@ func (e *scriptEnv) workerUncaught(err error) {
 	e.inUncaught = true
 	handled := e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
 	e.inUncaught = false
-	if handled {
-		return
+	if handled || e.worker.shared {
+		return // (a shared worker's go to the console only)
 	}
 	w := e.worker
 	e.toOwner(func(o *scriptEnv) {
@@ -324,6 +330,64 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		}
 		w := e.newWorker(obj, u, c.Arg(2).String() == "module", c.Arg(3).String())
 		return vm.ToValue(w.id)
+	})
+	// sharedWorkerNew(obj, url, type, name, transferObjs, transferPortIds):
+	// connects SharedWorker obj to its worker (started if it isn't
+	// running), the port transferred coming to it in a connect event.
+	host.SetOperation("sharedWorkerNew", 0, func(c js.Call) js.Value {
+		obj := vm.ToObject(c.Arg(0))
+		raw := c.Arg(1).String()
+		u, err := url.Parse(e.resolve(raw))
+		if err != nil || u.Scheme == "" {
+			panic(e.domErr("SyntaxError", "Failed to construct 'SharedWorker': The URL '"+raw+"' is invalid."))
+		}
+		u.Fragment, u.RawFragment = "", ""
+		here := e.z.docOrigin()
+		switch u.Scheme {
+		case "data":
+		case "http", "https", "blob", "file":
+			if origin(u) != here || u.Scheme == "file" && (e.d.url == nil || e.d.url.Scheme != "file") {
+				panic(e.domErr("SecurityError", "Failed to construct 'SharedWorker': Script at '"+u.String()+"' cannot be accessed from origin '"+here+"'."))
+			}
+		default:
+			panic(e.domErr("SecurityError", "Failed to construct 'SharedWorker': Script at '"+u.String()+"' cannot be accessed from origin '"+here+"'."))
+		}
+		module, name := c.Arg(2).String() == "module", c.Arg(3).String()
+		t := e.transferOf(c.Arg(4), c.Arg(5))
+		key := here + "\x00" + u.String() + "\x00" + name
+		if u.Scheme == "data" {
+			key += "\x00" + strconv.FormatUint(workerSeq.Load(), 10) // (an opaque origin's: its own)
+		}
+		w := sharedWorkerFor(key)
+		if w != nil && w.module != module {
+			// (the same worker, asked for as another type)
+			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
+			for _, p := range t.order {
+				e.closePort(p)
+			}
+			return js.Undefined
+		}
+		if w == nil {
+			w = e.newWorker(obj, u, module, name)
+			w.shared = true
+			delete(e.workers, w.id) // (not ended with e: with the last of its clients)
+		}
+		e.sharedJoin(key, w)
+		pk, err := e.pack(w.env, js.Null, t)
+		if err != nil {
+			panic(e.domErr("DataCloneError", "Failed to construct 'SharedWorker': "+err.Error()))
+		}
+		we := w.env
+		we.post(func() {
+			data, ports, err := we.unpack(pk)
+			if err != nil {
+				return
+			}
+			if !we.selfMsgFn.IsUndefined() {
+				we.call(we.selfMsgFn, js.Undefined, data, ports)
+			}
+		})
+		return js.Undefined
 	})
 	// workerPostTo(id, data, transferObjs, transferPortIds)
 	host.SetOperation("workerPostTo", 0, func(c js.Call) js.Value {

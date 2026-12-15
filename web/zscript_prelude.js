@@ -6475,6 +6475,33 @@
   host.handlerProps(Worker.prototype, "message messageerror error");
   def(g, "Worker", Worker);
 
+  // A shared worker (web/zsharedworker.go): one for its origin, script
+  // and name, whoever asks; this is a port to it.
+  var $$swport = host.priv("swport");
+  class SharedWorker extends EventTarget {
+    constructor(url, opts) {
+      super();
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
+      var name = "", type = "classic";
+      if (opts !== undefined && opts !== null && typeof opts === "object") {
+        if (opts.name !== undefined) name = String(opts.name);
+        if (opts.type !== undefined) type = String(opts.type);
+        if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'SharedWorker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
+      } else if (opts !== undefined) {
+        name = String(opts);
+      }
+      url = String(url);
+      var ch = new MessageChannel();
+      this[$$swport] = ch.port1;
+      var tl = transferList([ch.port2], null, "SharedWorker");
+      host.sharedWorkerNew(this, url, type, name, tl.objs, tl.ids);
+      transferred(tl);
+    }
+    get port() { return this[$$swport]; }
+  }
+  host.handlerProps(SharedWorker.prototype, "error");
+  if (typeof g.document !== "undefined") def(g, "SharedWorker", SharedWorker);
+
   // -------------------------------------------------------- WebSocket --
   // A WebSocket (web/zscriptsocket.go): the connection's the host's; what
   // happens on it comes back as tasks.
@@ -6560,6 +6587,173 @@
   });
   host.handlerProps(WebSocket.prototype, "open message error close");
   def(g, "WebSocket", WebSocket);
+
+  // ------------------------------------------------------ EventSource --
+  // Server-sent events (HTML's EventSource): a fetch of text/event-stream
+  // read as it comes, its events dispatched; when the response ends (or
+  // the network fails) it connects again after the reconnection time,
+  // saying the last event ID it had.
+  var $$es = host.priv("es");
+  function esFire(t, ev) { return host.fireTrusted(t, ev); }
+  function esOrigin(u) { try { return new g.URL(u).origin; } catch (e) { return ""; } }
+  class EventSource extends EventTarget {
+    constructor(url, init) {
+      super();
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'EventSource': 1 argument required, but only 0 present.");
+      if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function")
+        throw new TypeError("Failed to construct 'EventSource': The provided value is not of type 'EventSourceInit'.");
+      url = String(url);
+      if (!host.parses(url)) throw new DOMException("Failed to construct 'EventSource': Cannot open an EventSource to '" + url + "'. The URL is invalid.", "SyntaxError");
+      var st = { url: host.resolve(url), creds: !!(init && init.withCredentials), readyState: 0, id: 0, retry: 3000, last: "", timer: 0, origin: "" };
+      this[$$es] = st;
+      var sch = st.url.slice(0, st.url.indexOf(":")).toLowerCase();
+      if (sch !== "http" && sch !== "https") {
+        // (nothing to fetch it with: the connection fails, as a task)
+        var self = this;
+        g.setTimeout(function () {
+          if (st.readyState === 2) return;
+          st.readyState = 2;
+          esFire(self, new Event("error"));
+        }, 0);
+        return;
+      }
+      esLive.add(this);
+      esConnect(this);
+    }
+    get url() { return this[$$es].url; }
+    get withCredentials() { return this[$$es].creds; }
+    get readyState() { return this[$$es].readyState; }
+    close() {
+      var st = this[$$es];
+      if (st.readyState === 2) return;
+      st.readyState = 2;
+      esLive.delete(this);
+      if (st.timer) { g.clearTimeout(st.timer); st.timer = 0; }
+      if (st.id) { host.fetchCancel(st.id); st.id = 0; }
+    }
+  }
+  ["CONNECTING", "OPEN", "CLOSED"].forEach(function (k, i) {
+    Object.defineProperty(EventSource, k, { value: i, enumerable: true });
+    Object.defineProperty(EventSource.prototype, k, { value: i, enumerable: true });
+  });
+  host.handlerProps(EventSource.prototype, "open message error");
+  def(g, "EventSource", EventSource);
+  // window.stop() ends the page's connections as it does its loading.
+  var esLive = new Set();
+  if (typeof g.stop === "function" && typeof g.document !== "undefined") {
+    var stopLoading = g.stop, stopDesc = Object.getOwnPropertyDescriptor(g, "stop");
+    stopDesc.value = function stop() {
+      stopLoading.call(this);
+      esLive.forEach(function (es) {
+        var st = es[$$es];
+        if (st.readyState === 2) return;
+        es.close();
+        esFire(es, new Event("error"));
+      });
+    };
+    Object.defineProperty(g, "stop", stopDesc);
+  }
+
+  function esConnect(es) {
+    var st = es[$$es];
+    var headers = [["accept", "text/event-stream"]];
+    // (this connection's parse state)
+    var dec = new TextDecoder(), buf = "", cr = false, data = "", type = "", idBuf = st.last, live = true;
+    function fail() {
+      live = false;
+      if (st.readyState === 2) return;
+      st.readyState = 2;
+      esLive.delete(es);
+      st.id = 0;
+      esFire(es, new Event("error"));
+    }
+    function again() {
+      live = false;
+      st.id = 0;
+      if (st.readyState === 2) return;
+      st.readyState = 0;
+      esFire(es, new Event("error"));
+      if (st.readyState !== 0) return;
+      st.timer = g.setTimeout(function () {
+        st.timer = 0;
+        if (st.readyState === 0) esConnect(es);
+      }, st.retry);
+    }
+    function dispatch() {
+      var t = type || "message", d = data;
+      st.last = idBuf;
+      data = ""; type = "";
+      if (d === "") return;
+      if (d.charCodeAt(d.length - 1) === 10) d = d.slice(0, -1);
+      if (st.readyState === 2) return;
+      esFire(es, new MessageEvent(t, { data: d, origin: st.origin, lastEventId: st.last }));
+    }
+    function line(l) {
+      if (l === "") { dispatch(); return; }
+      if (l.charCodeAt(0) === 58) return; // ":" a comment
+      var i = l.indexOf(":"), f = l, v = "";
+      if (i >= 0) {
+        f = l.slice(0, i);
+        v = l.slice(i + 1);
+        if (v.charCodeAt(0) === 32) v = v.slice(1);
+      }
+      switch (f) {
+        case "event": type = v; break;
+        case "data": data += v + "\n"; break;
+        case "id": if (v.indexOf("\0") < 0) idBuf = v; break;
+        case "retry": if (/^[0-9]+$/.test(v)) st.retry = parseInt(v, 10); break;
+      }
+    }
+    function feed(text) {
+      var i = 0;
+      if (cr && text.charCodeAt(0) === 10) i = 1; // (CRLF split across chunks)
+      cr = false;
+      for (var j = i; j < text.length; j++) {
+        var c = text.charCodeAt(j);
+        if (c !== 10 && c !== 13) continue;
+        line(buf + text.slice(i, j));
+        buf = "";
+        if (st.readyState === 2 || !live) return;
+        if (c === 13) {
+          if (j + 1 === text.length) cr = true;
+          else if (text.charCodeAt(j + 1) === 10) j++;
+        }
+        i = j + 1;
+      }
+      buf += text.slice(i);
+    }
+    st.id = host.fetch({ method: "GET", url: st.url, headers: headers, mode: "cors", referrerPolicy: "", credentials: st.creds ? "include" : "same-origin", redirect: "follow", cache: "no-store", lastEventID: st.last }, "",
+      function (kind, a) {
+        if (!live || st.readyState === 2) return;
+        switch (kind) {
+          case "head":
+            var ct = "";
+            (a.headers || []).forEach(function (p) { if (String(p[0]).toLowerCase() === "content-type") ct = String(p[1]); });
+            var essence = ct.split(";")[0].trim().toLowerCase();
+            if (a.status !== 200 || essence !== "text/event-stream" || a.type === "opaque" || a.type === "opaqueredirect") {
+              host.fetchCancel(st.id);
+              fail();
+              return;
+            }
+            st.origin = esOrigin(a.url || st.url);
+            st.readyState = 1;
+            esFire(es, new Event("open"));
+            return;
+          case "data":
+            if (st.readyState !== 1) return;
+            feed(dec.decode(new Uint8Array(a), { stream: true }));
+            return;
+          case "end":
+            if (st.readyState === 1) feed(dec.decode());
+            again();
+            return;
+          case "error":
+            // (refused by policy, not the network: trying again can't help)
+            if (/CORS|blocked port|can only fetch|same-origin mode/.test(String(a))) fail();
+            else again();
+        }
+      });
+  }
   host.workerHooks(
     function (w, data, ports) { w.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) })); },
     function (w, message, filename, lineno, colno) {

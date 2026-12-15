@@ -932,6 +932,9 @@ func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.O
 		kw, def = "async function*", rt.agFnProto
 	}
 	src := "(" + kw + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
+	if th := rt.canCompile(src); th != nil {
+		return value.Undefined, th
+	}
 	f, err := rt.Compile("Function", src)
 	if err != nil {
 		return value.Undefined, rt.compileError(err)

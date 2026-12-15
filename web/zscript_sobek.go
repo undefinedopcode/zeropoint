@@ -151,6 +151,7 @@ type scriptEnv struct {
 	rafID     int
 	running   *dom.Node // the <script> running (document.currentScript)
 	ran       map[*dom.Node]bool
+	csp       []*cspPolicy               // the document's Content Security Policies (csp.go)
 	bases     map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
 	inOrder   []*orderedRun              // inserted scripts that run in order (async false), waiting
 	parsing   bool                       // the page's own scripts are running (document.write works)
@@ -250,6 +251,7 @@ type scriptEnv struct {
 	// keeps them). hostObj is the prelude's host functions.
 	worker                                         *worker
 	workers                                        map[uint64]*worker
+	sharedUsed                                     map[*worker]bool // the shared workers it uses
 	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn sobek.Value
 	inUncaught                                     bool
 	langGlobals                                    []string
@@ -269,6 +271,7 @@ type listener struct {
 }
 
 type jsTimer struct {
+	refused  bool // a string the page's CSP refused (when it was set)
 	fn       sobek.Value
 	args     []sobek.Value
 	interval time.Duration
@@ -338,6 +341,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	d.dom.Validity = e.selectorValidity
 	e.mods = newModLoader(e)
 	e.unhandled = map[*sobek.Promise]bool{}
+	e.vm.SetCompileGuard(e.cspEvalOK) // (CSP's 'unsafe-eval')
 	e.vm.SetPromiseRejectionTracker(func(p *sobek.Promise, op sobek.PromiseRejectionOperation) {
 		if op == sobek.PromiseRejectionReject {
 			e.unhandled[p] = true
@@ -356,6 +360,7 @@ func (e *scriptEnv) close() {
 	for _, w := range e.workers {
 		w.terminate()
 	}
+	e.sharedLeave()
 	e.mu.Lock()
 	e.closed = true
 	e.queue = nil
@@ -693,6 +698,9 @@ type scriptSource struct {
 	// about:blank load fires where the parser makes it (before the
 	// scripts after it run)
 	blank bool
+	// refused: the page's CSP refused it (this reports it, in its turn);
+	// report: reports what it violated of report-only policies
+	refused, report func()
 }
 
 // Kinds of <script>.
@@ -740,10 +748,12 @@ func runnable(n *dom.Node) bool {
 // as a task.
 func (e *scriptEnv) startScripts() {
 	var list []*scriptSource
+	e.csp = append([]*cspPolicy(nil), e.d.csp...)
 	e.d.dom.Root.Walk(func(n *dom.Node) bool {
 		if n.Is(atom.Template) {
 			return false
 		}
+		e.cspMeta(n)
 		if n.Is(atom.Iframe) && n.Namespace == "" {
 			// (its window is there for the scripts after it)
 			list = append(list, &scriptSource{n: n, blank: true})
@@ -760,7 +770,12 @@ func (e *scriptEnv) startScripts() {
 				e.log("error", "import map: "+err.Error())
 			}
 		case scriptModule:
-			s := &scriptSource{n: n, module: true, later: true, done: make(chan struct{})}
+			ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
+			if !ok {
+				list = append(list, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(n.Attr("src"))})
+				return true
+			}
+			s := &scriptSource{n: n, module: true, later: true, done: make(chan struct{}), report: report}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 			} else {
@@ -769,7 +784,12 @@ func (e *scriptEnv) startScripts() {
 			go e.fetchModule(s)
 			list = append(list, s)
 		case scriptClassic:
-			s := &scriptSource{n: n}
+			ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
+			if !ok {
+				list = append(list, &scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), refused: report, url: e.resolveIf(n.Attr("src"))})
+				return true
+			}
+			s := &scriptSource{n: n, report: report}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 				s.done = make(chan struct{})
@@ -808,6 +828,17 @@ func (e *scriptEnv) startScripts() {
 					continue
 				}
 				e.ran[s.n] = true
+				if s.report != nil {
+					s.report()
+				}
+				if s.refused != nil {
+					// (refused by the page's Content Security Policy)
+					s.refused()
+					if s.url != "" {
+						e.fireOn(s.n, "error", false)
+					}
+					continue
+				}
 				if s.blank {
 					if s.n.Connected() && e.z.ensureFrame(s.n) != nil {
 						e.z.framesUpdate(true)
@@ -911,6 +942,9 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if blankIframe(x) && x.Connected() {
 			blank = append(blank, x)
 		}
+		if x.Connected() {
+			e.cspMeta(x)
+		}
 		if x.Is(atom.Link) && x.Connected() && !e.ran[x] {
 			rels := strings.Fields(strings.ToLower(x.Attr("rel")))
 			if href := strings.TrimSpace(x.Attr("href")); has(rels, "stylesheet") && href != "" && e.d.sheets != nil {
@@ -937,6 +971,12 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			return true
 		}
 		e.ran[x] = true
+		if !e.cspScriptOK(x, e.resolveIf(x.Attr("src")), x.TextContent()) {
+			if x.HasAttr("src") {
+				e.post(func() { e.fireOn(x, "error", false) })
+			}
+			return true
+		}
 		// a script made with async set false runs in turn with the others
 		// so made (Google's module loader counts on it)
 		var turn *orderedRun
@@ -1011,6 +1051,9 @@ func (e *scriptEnv) setTimer(fn sobek.Value, ms float64, args []sobek.Value, rep
 		d = max(d, 4*time.Millisecond)
 	}
 	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id}
+	if s, ok := fn.Export().(string); ok {
+		t.refused = e.cspEvalOK(s) != nil
+	}
 	e.timers[id] = t
 	e.arm(id, t)
 	return id
@@ -1056,7 +1099,9 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 		delete(e.timers, t.id)
 	}
 	if s, ok := t.fn.Export().(string); ok {
-		e.run("a timer", s)
+		if !t.refused {
+			e.run("a timer", s)
+		}
 	} else {
 		e.call(t.fn, sobek.Undefined(), t.args...)
 	}

@@ -392,6 +392,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 				rj.redirected(req)
 			}
 			hs.redirect(req)
+			corsRedirect(r, req, via)
 			return nil
 		}
 		c = &cc
@@ -648,4 +649,22 @@ func fileURL(p string) (*url.URL, error) {
 		return nil, err
 	}
 	return &url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}, nil
+}
+
+// corsRedirect sets the Origin a CORS request's redirect to req sends:
+// its page's where req goes to another origin, and "null" once a hop
+// from an origin not the page's went elsewhere (Fetch's tainted origin).
+func corsRedirect(r *Request, req *http.Request, via []*http.Request) {
+	if r.Mode != "cors" || r.Referrer == nil || len(via) == 0 {
+		return
+	}
+	page, prev, next := origin(r.Referrer), origin(via[len(via)-1].URL), origin(req.URL)
+	switch {
+	case via[len(via)-1].Header.Get("Origin") == "null":
+		req.Header.Set("Origin", "null")
+	case next != prev && prev != page:
+		req.Header.Set("Origin", "null")
+	case next != page:
+		req.Header.Set("Origin", page)
+	}
 }

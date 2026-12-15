@@ -382,6 +382,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
 		if d != nil {
 			d.referrer = ref
+			d.csp = headerCSP(r.Header)
 			z.docMeta(d)
 		}
 		return d, err

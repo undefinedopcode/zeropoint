@@ -338,6 +338,9 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
 	if !ok {
 		return js.Undefined
 	}
+	if !e.cspAttrOK(n, src) {
+		return js.Undefined
+	}
 	// Its names are looked up in the element, its form, then the
 	// document, before the globals (so onchange="form.submit()" and
 	// oninput="check(value)" work).

@@ -13,6 +13,21 @@ type realmHooks struct {
 	resolve  ModuleResolver
 	importer DynamicImporter
 	meta     func(*Module, *Object)
+	compile  func(src string) error
+}
+
+// SetCompileGuard sets whether code in r's realm may compile strings
+// (eval, new Function): f's error (an EvalError's message) says no. A
+// realm without one may.
+func (r *Runtime) SetCompileGuard(f func(src string) error) {
+	r.hooks().compile = f
+	r.rt.SetCompileGuard(func(src string) error {
+		id := r.rt.RealmID()
+		if id < len(r.sh.hooks) && r.sh.hooks[id] != nil && r.sh.hooks[id].compile != nil {
+			return r.sh.hooks[id].compile(src)
+		}
+		return nil
+	})
 }
 
 // hooks are r's realm's.

@@ -337,6 +337,9 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) sobek.Value {
 	if !ok {
 		return nil
 	}
+	if !e.cspAttrOK(n, src) {
+		return nil
+	}
 	// Its names are looked up in the element, its form, then the
 	// document, before the globals (so onchange="form.submit()" and
 	// oninput="check(value)" work).

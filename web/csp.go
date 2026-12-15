@@ -1,0 +1,369 @@
+package web
+
+// Content Security Policy for scripts: a document's policies (its
+// response's Content-Security-Policy headers, and <meta http-equiv>s,
+// each from where it is on) say which scripts may run: inline ones (by
+// 'unsafe-inline', a nonce or a hash), ones from URLs (by source list),
+// event handler attributes and javascript: URLs, and code made from
+// strings (eval, new Function, setTimeout's string: 'unsafe-eval'). A
+// script refused doesn't run; the console says why, and the document
+// hears of it in a securitypolicyviolation event. Report-only policies
+// only say so.
+
+import (
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"golang.org/x/net/html/atom"
+)
+
+// cspPolicy is one policy: its directives, by (lowercased) name.
+type cspPolicy struct {
+	dirs   map[string][]string
+	report bool   // report-only
+	raw    string // as written
+}
+
+// parseCSP parses a serialized policy list (policies split by commas).
+// A meta element's can't have report-uri, frame-ancestors or sandbox.
+func parseCSP(s string, report, meta bool) []*cspPolicy {
+	var out []*cspPolicy
+	for _, ps := range strings.Split(s, ",") {
+		p := &cspPolicy{dirs: map[string][]string{}, report: report, raw: strings.TrimSpace(ps)}
+		for _, d := range strings.Split(ps, ";") {
+			f := strings.Fields(d)
+			if len(f) == 0 {
+				continue
+			}
+			name := strings.ToLower(f[0])
+			if meta && (name == "report-uri" || name == "frame-ancestors" || name == "sandbox") {
+				continue
+			}
+			if _, dup := p.dirs[name]; !dup {
+				p.dirs[name] = f[1:]
+			}
+		}
+		if len(p.dirs) > 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// headerCSP is a response's policies.
+func headerCSP(h http.Header) []*cspPolicy {
+	var out []*cspPolicy
+	for _, v := range h.Values("Content-Security-Policy") {
+		out = append(out, parseCSP(v, false, false)...)
+	}
+	for _, v := range h.Values("Content-Security-Policy-Report-Only") {
+		out = append(out, parseCSP(v, true, false)...)
+	}
+	return out
+}
+
+// directive is the source list that governs kind (script-src-elem,
+// script-src-attr, script-src), falling back as CSP 3 has it; ok false:
+// none does.
+func (p *cspPolicy) directive(kind string) (name string, list []string, ok bool) {
+	order := []string{kind, "script-src", "default-src"}
+	if kind == "script-src" {
+		order = order[1:]
+	}
+	for _, n := range order {
+		if l, ok := p.dirs[n]; ok {
+			return n, l, true
+		}
+	}
+	return "", nil, false
+}
+
+func hasKeyword(list []string, kw string) bool {
+	for _, s := range list {
+		if strings.EqualFold(s, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// nonceOK says whether list has nonce n.
+func nonceOK(list []string, n string) bool {
+	if n == "" {
+		return false
+	}
+	for _, s := range list {
+		if len(s) > 8 && strings.EqualFold(s[:7], "'nonce-") && s[len(s)-1] == '\'' && s[7:len(s)-1] == n {
+			return true
+		}
+	}
+	return false
+}
+
+// hashOK says whether list has a hash of text.
+func hashOK(list []string, text string) bool {
+	var sums map[string]string
+	for _, s := range list {
+		ls := strings.ToLower(s)
+		for _, alg := range []string{"sha256", "sha384", "sha512"} {
+			if !strings.HasPrefix(ls, "'"+alg+"-") || !strings.HasSuffix(s, "'") {
+				continue
+			}
+			if sums == nil {
+				b := []byte(text)
+				a, c, d := sha256.Sum256(b), sha512.Sum384(b), sha512.Sum512(b)
+				sums = map[string]string{"sha256": base64.StdEncoding.EncodeToString(a[:]),
+					"sha384": base64.StdEncoding.EncodeToString(c[:]), "sha512": base64.StdEncoding.EncodeToString(d[:])}
+			}
+			// (base64url is the same digest)
+			v := strings.NewReplacer("-", "+", "_", "/").Replace(s[len(alg)+2 : len(s)-1])
+			if strings.TrimRight(v, "=") == strings.TrimRight(sums[alg], "=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// integrityOK says whether a script's integrity metadata names a hash
+// list has (CSP 3: hash sources allow external scripts so pinned).
+func integrityOK(list []string, integrity string) bool {
+	for _, m := range strings.Fields(integrity) {
+		m, _, _ = strings.Cut(m, "?")
+		alg, digest, ok := strings.Cut(m, "-")
+		if !ok {
+			continue
+		}
+		alg = strings.ToLower(alg)
+		if alg != "sha256" && alg != "sha384" && alg != "sha512" {
+			continue
+		}
+		for _, s := range list {
+			if len(s) > len(alg)+3 && strings.EqualFold(s[:len(alg)+2], "'"+alg+"-") && s[len(s)-1] == '\'' && s[len(alg)+2:len(s)-1] == digest {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// evalHashes are list's 'eval-sha*-' sources, as hash sources.
+func evalHashes(list []string) []string {
+	var out []string
+	for _, s := range list {
+		if strings.HasPrefix(strings.ToLower(s), "'eval-sha") {
+			out = append(out, "'"+s[6:])
+		}
+	}
+	return out
+}
+
+// hasNonceOrHash says whether list has a nonce or hash source (they turn
+// 'unsafe-inline' off).
+func hasNonceOrHash(list []string) bool {
+	for _, s := range list {
+		ls := strings.ToLower(s)
+		if strings.HasPrefix(ls, "'nonce-") || strings.HasPrefix(ls, "'sha256-") || strings.HasPrefix(ls, "'sha384-") || strings.HasPrefix(ls, "'sha512-") {
+			return true
+		}
+	}
+	return false
+}
+
+// inlineOK says whether list allows inline script text (attr: an event
+// handler attribute or javascript: URL, which nonces don't cover and
+// hashes only with 'unsafe-hashes').
+func inlineOK(list []string, nonce, text string, attr bool) bool {
+	if attr {
+		if hasKeyword(list, "'unsafe-hashes'") && hashOK(list, text) {
+			return true
+		}
+	} else if nonceOK(list, nonce) || hashOK(list, text) {
+		return true
+	}
+	return hasKeyword(list, "'unsafe-inline'") && !hasNonceOrHash(list) && !hasKeyword(list, "'strict-dynamic'")
+}
+
+// urlOK says whether list allows a script from u (for a page at self).
+func urlOK(list []string, u, self *url.URL, nonce string) bool {
+	if nonceOK(list, nonce) {
+		return true
+	}
+	if hasKeyword(list, "'strict-dynamic'") {
+		return false // (host sources don't count: only nonces)
+	}
+	return sourceMatches(list, u, self)
+}
+
+// cspViolation is a script a policy refused (or, report-only, would).
+type cspViolation struct {
+	p         *cspPolicy
+	directive string // the one that refused it
+	effective string // the kind of script it was about
+	blocked   string // "inline", "eval", or the URL
+	sample    string
+}
+
+// cspCheck checks a script against the document's policies: whether it
+// may run, and the violations found (to report).
+func (e *scriptEnv) cspCheck(ok func(list []string) bool, kind, blocked, sample string) (bool, []cspViolation) {
+	allowed := true
+	var vs []cspViolation
+	for _, p := range e.csp {
+		name, list, has := p.directive(kind)
+		if !has || ok(list) {
+			continue
+		}
+		vs = append(vs, cspViolation{p: p, directive: name, effective: kind, blocked: blocked, sample: sample})
+		if !p.report {
+			allowed = false
+		}
+	}
+	return allowed, vs
+}
+
+// cspReport tells the console of violations, and target (nil: the
+// document) in securitypolicyviolation events, as a task.
+func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) {
+	if len(vs) == 0 {
+		return
+	}
+	for _, v := range vs {
+		verb := "Refused to "
+		if v.p.report {
+			verb = "[Report Only] Refused to "
+		}
+		e.log("error", verb+what+" because it violates the following Content Security Policy directive: \""+v.directive+" "+strings.Join(v.p.dirs[v.directive], " ")+"\".")
+	}
+	page := ""
+	if e.d != nil && e.d.url != nil {
+		page = e.d.url.String()
+	}
+	e.post(func() {
+		if e.d == nil || e.d.dom == nil {
+			return
+		}
+		t := target
+		if t == nil || !t.Connected() {
+			t = e.d.dom.Root
+		}
+		for _, v := range vs {
+			sample := v.sample
+			if len(sample) > 40 {
+				sample = sample[:40]
+			}
+			disposition := "enforce"
+			if v.p.report {
+				disposition = "report"
+			}
+			e.uiEvent(t, "SecurityPolicyViolationEvent", "securitypolicyviolation", true, false, map[string]any{
+				"documentURI": page, "referrer": e.d.referrer, "blockedURI": v.blocked, "violatedDirective": v.effective,
+				"effectiveDirective": v.effective, "originalPolicy": v.p.raw, "sourceFile": "", "sample": sample,
+				"disposition": disposition, "statusCode": 0.0, "lineNumber": 0.0, "columnNumber": 0.0,
+			})
+		}
+	})
+}
+
+// cspScriptOK says whether a <script> (from src, "" inline, with text)
+// may run, reporting it if not.
+func (e *scriptEnv) cspScriptOK(n *dom.Node, src, text string) bool {
+	ok, report := e.cspScript(n, src, text, false)
+	report()
+	return ok
+}
+
+// cspScript says whether a <script> may run, and how to report what it
+// violates (when its turn comes, for a parser's: the scripts before it
+// have run).
+func (e *scriptEnv) cspScript(n *dom.Node, src, text string, parser bool) (bool, func()) {
+	if len(e.csp) == 0 {
+		return true, func() {}
+	}
+	nonce := n.Attr("nonce")
+	// ('strict-dynamic': what a script trusted inserts is trusted too)
+	dynamic := func(l []string) bool { return !parser && hasKeyword(l, "'strict-dynamic'") }
+	if src == "" {
+		ok, vs := e.cspCheck(func(l []string) bool { return dynamic(l) || inlineOK(l, nonce, text, false) }, "script-src-elem", "inline", text)
+		return ok, func() { e.cspReport(vs, n, "execute inline script") }
+	}
+	u, err := url.Parse(src)
+	if err != nil {
+		return false, func() {}
+	}
+	integrity := n.Attr("integrity")
+	ok, vs := e.cspCheck(func(l []string) bool {
+		return dynamic(l) || urlOK(l, u, e.d.url, nonce) || integrityOK(l, integrity)
+	}, "script-src-elem", src, "")
+	return ok, func() { e.cspReport(vs, n, "load the script '"+src+"'") }
+}
+
+// cspAttrOK says whether an event handler attribute (or a javascript:
+// URL, n nil) may run.
+func (e *scriptEnv) cspAttrOK(n *dom.Node, text string) bool {
+	if len(e.csp) == 0 {
+		return true
+	}
+	ok, vs := e.cspCheck(func(l []string) bool { return inlineOK(l, "", text, true) }, "script-src-attr", "inline", text)
+	what := "execute inline event handler"
+	if n == nil {
+		what = "run the JavaScript URL"
+	}
+	e.cspReport(vs, n, what)
+	return ok
+}
+
+// errEvalRefused is what code made from a string, refused, throws.
+var errEvalRefused = errors.New("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive")
+
+// cspEvalOK says whether code may be made from string src (eval, new
+// Function, a timer's string).
+func (e *scriptEnv) cspEvalOK(src string) error {
+	if len(e.csp) == 0 {
+		return nil
+	}
+	ok, vs := e.cspCheck(func(l []string) bool { return hasKeyword(l, "'unsafe-eval'") || hashOK(evalHashes(l), src) }, "script-src", "eval", src)
+	e.cspReport(vs, nil, "evaluate a string as JavaScript")
+	if ok {
+		return nil
+	}
+	for _, v := range vs {
+		if !v.p.report {
+			return errors.New(errEvalRefused.Error() + ": \"" + v.directive + " " + strings.Join(v.p.dirs[v.directive], " ") + "\".")
+		}
+	}
+	return errEvalRefused
+}
+
+// resolveIf is src (an attribute's) resolved, or "" if it's empty.
+func (e *scriptEnv) resolveIf(src string) string {
+	if src = strings.TrimSpace(src); src == "" {
+		return ""
+	}
+	return e.resolve(src)
+}
+
+// cspMeta takes a <meta http-equiv=content-security-policy>'s policy, if
+// n is one (in the head, as one counts only there).
+func (e *scriptEnv) cspMeta(n *dom.Node) {
+	if !n.Is(atom.Meta) || n.Namespace != "" || e.ran[n] || !strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy") {
+		return
+	}
+	e.ran[n] = true
+	in := false
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Is(atom.Head) {
+			in = true
+		}
+	}
+	if !in || !n.HasAttr("content") {
+		return
+	}
+	e.csp = append(e.csp, parseCSP(n.Attr("content"), false, true)...)
+}

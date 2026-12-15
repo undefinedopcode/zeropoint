@@ -207,6 +207,7 @@ type Runtime struct {
 	yieldFn            func()
 	throwHook          func(value.Value)
 	rejectionTracker   func(value.Value, RejectionOp)
+	compileGuard       func(src string) error // HostEnsureCanCompileStrings (nil: always)
 	finScheduler       func(job func() error)
 	builtinFiles       map[string]bool          // MarkBuiltin's
 	profiler           atomic.Pointer[profiler] // the profile a sample is due for

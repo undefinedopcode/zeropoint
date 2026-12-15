@@ -67,6 +67,13 @@ type hostRequest struct {
 	Credentials string `json:"credentials"`
 	// Redirect is its redirect mode: "follow" (""), "manual" or "error".
 	Redirect string `json:"redirect"`
+	// Cache is its cache mode: no-store and reload ask past caches, with
+	// the headers that say so added after CORS's check (they're the
+	// browser's, not the page's).
+	Cache string `json:"cache"`
+	// LastEventID is an EventSource's reconnection's Last-Event-ID (the
+	// browser's header, so no preflight for it).
+	LastEventID string `json:"lastEventID"`
 }
 
 // hostReply is what the prelude gets back.
@@ -210,6 +217,11 @@ func (e *scriptEnv) setupNet() {
 			cancel()
 		}
 		return js.Undefined
+	})
+	// fireTrusted(target, event): dispatches an event the browser makes
+	// (a connection's), trusted; whether no listener canceled it.
+	host.SetOperation("fireTrusted", 2, func(c js.Call) js.Value {
+		return vm.ToValue(e.idbFire(c.Arg(0), c.Arg(1), js.Undefined)&1 != 0)
 	})
 	// parseDocument(text, mime, url): XMLHttpRequest's document
 	// response: an HTML or XML document of that type and URL, or null
@@ -495,6 +507,17 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
 		}
 	}
+	if req.LastEventID != "" && !strings.ContainsAny(req.LastEventID, "\x00\r\n") {
+		h.Set("Last-Event-ID", req.LastEventID)
+	}
+	if req.Cache == "no-store" || req.Cache == "reload" {
+		if h.Get("Cache-Control") == "" {
+			h.Set("Cache-Control", "no-cache")
+		}
+		if h.Get("Pragma") == "" {
+			h.Set("Pragma", "no-cache")
+		}
+	}
 	var rd io.Reader
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
@@ -503,9 +526,20 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
-	if cross && !corsAllowed(r.Header, page, creds) {
-		r.Body.Close()
-		return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
+	// (redirected to another origin, it's checked as one; by the Origin
+	// its last hop sent: "null" once the redirects crossed origins)
+	if r.URL != nil && origin(r.URL) != page && !cross && req.Redirect != "manual" && req.Redirect != "error" {
+		cross, creds = true, req.Credentials == "include"
+	}
+	if cross {
+		asked := page
+		if r.sent != nil && r.sent.Get("Origin") != "" {
+			asked = r.sent.Get("Origin")
+		}
+		if !corsAllowed(r.Header, asked, creds) {
+			r.Body.Close()
+			return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
+		}
 	}
 	// Not followed (its redirect mode): an error, or an opaque redirect
 	// (no status, headers or body).

@@ -243,6 +243,7 @@ type zeroDoc struct {
 	sticky   bool         // the user has interacted with it (sticky activation)
 	histDoc  int          // the document number of its session history entries
 	referrer string       // document.referrer: the Referer its navigation sent
+	csp      []*cspPolicy // its response's Content Security Policies
 	memo     *layout.Memo // what its layouts measured, for the next
 	url      *url.URL
 	base     *url.URL

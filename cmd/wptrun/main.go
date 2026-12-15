@@ -554,11 +554,12 @@ func (p *testPerms) Request(origin string, names []string, answer func(bool)) {
 // writes each one's Result as a JSON line.
 func runChild() {
 	ts := text.New(1024, nil)
-	fetch := &web.NetFetcher{}
 	in := bufio.NewScanner(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)
 	for in.Scan() {
 		url, isLong, _ := strings.Cut(in.Text(), "\t")
+		// (each test with cookies of its own, as a browser keeps them)
+		fetch := &web.NetFetcher{Cookies: web.NewCookieJar("")}
 		enc.Encode(runOne(ts, fetch, url, isLong == "true"))
 	}
 }

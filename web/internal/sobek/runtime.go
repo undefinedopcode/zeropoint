@@ -197,7 +197,8 @@ type RandSource func() float64
 type Now func() time.Time
 
 type Runtime struct {
-	shapes shapes // (zeropoint)
+	compileGuard func(src string) error // (nil: eval may always compile)
+	shapes       shapes                 // (zeropoint)
 	// protoEpoch is changed when an object an inline cache relies on
 	// changes (zeropoint_ic.go).
 	protoEpoch uint64
@@ -990,7 +991,17 @@ func (r *Runtime) builtin_thrower(call FunctionCall) Value {
 	return nil
 }
 
+// SetCompileGuard sets HostEnsureCanCompileStrings: f says whether eval
+// and the Function constructors may compile code from strings (its
+// error, an EvalError's message, when not).
+func (r *Runtime) SetCompileGuard(f func(src string) error) { r.compileGuard = f }
+
 func (r *Runtime) eval(srcVal String, direct, strict bool) Value {
+	if r.compileGuard != nil {
+		if err := r.compileGuard(srcVal.String()); err != nil {
+			panic(r.newError(r.getEvalError(), err.Error()))
+		}
+	}
 	src := escapeInvalidUtf16(srcVal)
 	vm := r.vm
 	inGlobal := true

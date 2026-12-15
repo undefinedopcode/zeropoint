@@ -23,7 +23,7 @@
     "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
     "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "Request",
     "CompressionStream", "DecompressionStream", "Response", "SubtleCrypto", "TextDecoder", "TextDecoderStream", "TextEncoder", "TextEncoderStream",
-    "TransformStream", "TransformStreamDefaultController", "URL", "URLSearchParams", "WebSocket", "Worker", "WritableStream",
+    "TransformStream", "TransformStreamDefaultController", "URL", "URLSearchParams", "WebSocket", "EventSource", "Worker", "WritableStream",
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
@@ -53,7 +53,7 @@
 
   // ------------------------------------------- the global's interfaces --
   var WGS = iface("WorkerGlobalScope", g.EventTarget);
-  var DWGS = iface("DedicatedWorkerGlobalScope", WGS);
+  var DWGS = info.shared ? iface("SharedWorkerGlobalScope", WGS) : iface("DedicatedWorkerGlobalScope", WGS);
   ["onerror", "onlanguagechange", "onoffline", "ononline", "onrejectionhandled", "onunhandledrejection"].forEach(function (k) {
     var d = handler(k);
     if (d) Object.defineProperty(WGS.prototype, k, d);
@@ -64,10 +64,22 @@
     delete g.indexedDB;
     Object.defineProperty(WGS.prototype, "indexedDB", idb);
   }
-  ["onmessage", "onmessageerror"].forEach(function (k) {
-    var d = handler(k);
-    if (d) Object.defineProperty(DWGS.prototype, k, d);
-  });
+  if (info.shared) {
+    // (onconnect: as the window's on<type>s are)
+    var $$onconnect = Symbol("onconnect");
+    Object.defineProperty(DWGS.prototype, "onconnect", { configurable: true, enumerable: true,
+      get: function onconnect() { return this[$$onconnect] || null; },
+      set: function onconnect(f) {
+        if (this[$$onconnect]) this.removeEventListener("connect", this[$$onconnect]);
+        this[$$onconnect] = typeof f === "function" ? f : null;
+        if (this[$$onconnect]) this.addEventListener("connect", this[$$onconnect]);
+      } });
+  } else {
+    ["onmessage", "onmessageerror"].forEach(function (k) {
+      var d = handler(k);
+      if (d) Object.defineProperty(DWGS.prototype, k, d);
+    });
+  }
   Object.setPrototypeOf(g, DWGS.prototype);
 
   Object.defineProperty(g, "self", { get: function self() { return g; }, set: function (v) { Object.defineProperty(g, "self", { value: v, writable: true, configurable: true, enumerable: true }); }, configurable: true, enumerable: true });
@@ -91,7 +103,7 @@
 
   // ---------------------------------------------------------- messages --
   var m = host.messaging;
-  def(g, "postMessage", function postMessage(data, t) {
+  if (!info.shared) def(g, "postMessage", function postMessage(data, t) {
     var tl = m.transferList(m.transferArg(t), null, "DedicatedWorkerGlobalScope");
     host.selfPost(data, tl.objs, tl.ids);
     m.transferred(tl);
@@ -102,7 +114,10 @@
     for (var i = 0; i < arguments.length; i++) host.importScript(String(arguments[i]));
   });
   host.selfHooks(
-    function (data, ports) { g.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) })); },
+    function (data, ports) {
+      if (info.shared) g.dispatchEvent(new MessageEvent("connect", { data: "", source: ports[0], ports: Object.freeze(ports || []) }));
+      else g.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) }));
+    },
     function (message, filename, lineno, colno, error) {
       var ev = new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true });
       g.dispatchEvent(ev);
