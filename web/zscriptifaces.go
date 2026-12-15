@@ -512,25 +512,3 @@ func (e *scriptEnv) validity(n *dom.Node) validityFlags {
 	}
 	return f
 }
-
-// patternMatches says whether all of v matches pattern p, compiled with
-// the v flag as HTML has it (a pattern that doesn't compile matches
-// anything).
-func (e *scriptEnv) patternMatches(p, v string) bool {
-	vm := e.vm
-	re := vm.Global().Get("RegExp")
-	// (the pattern must compile on its own: "a)(b" doesn't escape the group)
-	if _, err := vm.Construct(re, js.Str(p), js.Str("v")); err != nil {
-		return true
-	}
-	rx, err := vm.Construct(re, js.Str("^(?:"+p+")$"), js.Str("v"))
-	if err != nil {
-		return true
-	}
-	test, ok := assertFunction(rx.Get("test"))
-	if !ok {
-		return true
-	}
-	r, err := test(rx.Value(), js.Str(v))
-	return err != nil || r.Truthy()
-}

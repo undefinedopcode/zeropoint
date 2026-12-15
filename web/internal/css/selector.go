@@ -1134,15 +1134,24 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	case "placeholder-shown":
 		return textField(e) && e.HasAttr("placeholder") && e.Attr("value") == "" && (e.Is(atom.Input) || e.TextContent() == "")
 	case "read-write":
-		return textField(e) && !e.HasAttr("readonly") && !disabled(e) || e.HasAttr("contenteditable")
+		return textField(e) && !e.HasAttr("readonly") && !disabled(e) || editable(e)
 	case "read-only":
-		return !(textField(e) && !e.HasAttr("readonly") && !disabled(e) || e.HasAttr("contenteditable"))
+		return !(textField(e) && !e.HasAttr("readonly") && !disabled(e) || editable(e))
 	case "defined":
 		// Built-in elements are; custom ones once a script defines them.
 		return e.Namespace != "" || !dom.CustomName(e.Tag) || e.State&dom.Custom != 0
-	case "valid", "user-valid", "in-range":
+	case "valid", "invalid":
+		return validMatch(e, s.Name == "valid")
+	case "in-range", "out-of-range":
+		d := e.Doc()
+		if d == nil || d.Validity == nil {
+			return s.Name == "in-range" // (no validation: everything's in range)
+		}
+		c, _, rng := d.Validity(e)
+		return c && (rng == 1 && s.Name == "in-range" || rng == -1 && s.Name == "out-of-range")
+	case "user-valid":
 		return true
-	case "invalid", "user-invalid", "out-of-range", "autofill", "-webkit-autofill", "popover-open", "modal",
+	case "user-invalid", "autofill", "-webkit-autofill", "popover-open", "modal",
 		"fullscreen", "playing", "paused", "host", "host-context", "state":
 		return false
 	case "open":
@@ -1475,4 +1484,44 @@ func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 		}
 	}
 	return true
+}
+
+// validMatch says whether e matches :valid (want true) or :invalid: a
+// candidate for constraint validation that is (isn't) valid, or a form
+// or fieldset none of whose (some of whose) controls is invalid.
+func validMatch(e *dom.Node, want bool) bool {
+	d := e.Doc()
+	if d == nil || d.Validity == nil {
+		return want // (no validation: everything's valid)
+	}
+	if e.Namespace == "" && (e.Is(atom.Form) || e.Is(atom.Fieldset)) {
+		bad := e.Find(func(x *dom.Node) bool {
+			if x == e || x.Type != dom.ElementNode {
+				return false
+			}
+			c, ok, _ := d.Validity(x)
+			return c && !ok
+		})
+		return (bad == nil) == want
+	}
+	c, ok, _ := d.Validity(e)
+	return c && ok == want
+}
+
+// editable says whether e is editable content: its nearest ancestor (or
+// itself) with a contenteditable attribute says so ("", "true",
+// "plaintext-only"; "false" says not).
+func editable(e *dom.Node) bool {
+	for p := e; p != nil && p.Type == dom.ElementNode; p = p.Parent {
+		if p.HasAttr("contenteditable") {
+			v := p.Attr("contenteditable")
+			switch strings.ToLower(v) {
+			case "", "true", "plaintext-only":
+				return true
+			case "false":
+				return false
+			}
+		}
+	}
+	return false
 }

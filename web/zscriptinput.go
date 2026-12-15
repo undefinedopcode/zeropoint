@@ -283,7 +283,7 @@ func (e *scriptEnv) setupInput() {
 			if n.Is(atom.Input) && inputType(n) == "hidden" {
 				return nil
 			}
-			return e.list(labelsOf(n))
+			return e.live(n, "NodeList", "labels", false, labelsOf)
 		}, nil)
 		e.acc(p, "willValidate", func(n *dom.Node) any { return willValidate(n) }, nil)
 		e.acc(p, "validationMessage", func(n *dom.Node) any {
@@ -293,6 +293,30 @@ func (e *scriptEnv) setupInput() {
 			return validationMessage(n, e.validity(n), e.custom[n])
 		}, nil)
 	}
+	html := e.protos["HTMLElement"]
+	e.acc(html, "translate", func(n *dom.Node) any { return inheritedFlag(n, "translate", "yes", "no", true) },
+		func(n *dom.Node, v js.Value) {
+			if v.Truthy() {
+				n.SetAttr("translate", "yes")
+			} else {
+				n.SetAttr("translate", "no")
+			}
+		})
+	e.acc(html, "spellcheck", func(n *dom.Node) any { return inheritedFlag(n, "spellcheck", "true", "false", true) },
+		func(n *dom.Node, v js.Value) {
+			if v.Truthy() {
+				n.SetAttr("spellcheck", "true")
+			} else {
+				n.SetAttr("spellcheck", "false")
+			}
+		})
+	e.acc(html, "accessKeyLabel", func(n *dom.Node) any { return accessKeyLabel(n) }, nil)
+	e.acc(e.protos["HTMLLabelElement"], "control", func(n *dom.Node) any {
+		if c := labelControl(n); c != nil {
+			return e.wrap(c)
+		}
+		return nil
+	}, nil)
 	for _, k := range [][2]string{{"autocomplete", "autocomplete"}, {"dirName", "dirname"}} {
 		k := k
 		e.acc(ta, k[0], func(n *dom.Node) any { v, _ := attrValue(n, k[1]); return v },

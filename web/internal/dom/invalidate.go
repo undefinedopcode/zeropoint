@@ -1,5 +1,7 @@
 package dom
 
+import "golang.org/x/net/html/atom"
+
 // Invalidator marks for restyling what a change to the tree can reach,
 // beyond what changed itself: the styler, which knows from its rules'
 // selectors which attributes, classes and positions matter, and where.
@@ -82,5 +84,40 @@ func (n *Node) attrStyled(name, old, value string) {
 		ShadowRootOf(n).host.MarkStyle(true)
 	}
 	inv.AttrChanged(n, name, old, value)
+	if validityAttrs[name] && n.Namespace == "" && (n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Is(atom.Button)) {
+		n.validityUp(inv)
+	}
 	n.bump()
+}
+
+// validityAttrs are the attributes a form control's validity reads.
+var validityAttrs = map[string]bool{"required": true, "pattern": true, "min": true, "max": true, "step": true, "type": true,
+	"value": true, "minlength": true, "maxlength": true, "disabled": true, "readonly": true, "multiple": true, "checked": true}
+
+// ValidityChanged records, for styling, that a form control's validity
+// may have changed without an attribute's changing (its value, its
+// custom error): as :valid, :invalid, :in-range and :out-of-range see
+// it, and the forms and fieldsets it's in.
+func (n *Node) ValidityChanged() {
+	inv := n.styles()
+	n.MarkStyle(false)
+	if inv != nil {
+		v := n.Attr("value")
+		inv.AttrChanged(n, "value", v, v)
+	}
+	n.validityUp(inv)
+}
+
+// validityUp restyles the forms and fieldsets n is in (their :valid and
+// :invalid are their controls').
+func (n *Node) validityUp(inv Invalidator) {
+	for x := n.Parent; x != nil; x = x.Parent {
+		if x.Type == ElementNode && x.Namespace == "" && (x.Is(atom.Form) || x.Is(atom.Fieldset)) {
+			x.MarkStyle(false)
+			if inv != nil {
+				v := x.Attr("value")
+				inv.AttrChanged(x, "value", v, v)
+			}
+		}
+	}
 }

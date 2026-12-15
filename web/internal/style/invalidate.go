@@ -92,10 +92,19 @@ var pseudoAttrs = map[string]struct {
 	"-webkit-any-link":  {[]string{"href"}, false},
 	"-moz-any-link":     {[]string{"href"}, false},
 	"open":              {[]string{"open"}, false},
+	"valid":             {validAttrs, true},
+	"invalid":           {validAttrs, true},
+	"in-range":          {validAttrs, true},
+	"out-of-range":      {validAttrs, true},
 	"closed":            {[]string{"open"}, false},
 	"lang":              {[]string{"lang"}, true},
 	"dir":               {[]string{"dir"}, true},
 }
+
+// validAttrs are the attributes a control's validity reads (a
+// fieldset's disabled, its controls'; a form's :valid, its controls').
+var validAttrs = []string{"required", "pattern", "min", "max", "step", "type", "value", "minlength", "maxlength",
+	"disabled", "readonly", "multiple", "checked", "selected"}
 
 // Positional pseudo-classes: which siblings' coming and going changes
 // them.

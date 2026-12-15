@@ -186,6 +186,11 @@ type Document struct {
 	URL string
 
 	ids map[string]*Node
+	// Validity, if set, is a form control's constraint validation, as
+	// :valid, :invalid, :in-range and :out-of-range have it: whether
+	// it's a candidate for it, whether it's valid, and its range (0: it
+	// has none; 1: it's in it; -1: it's out of it).
+	Validity func(n *Node) (candidate, valid bool, rng int)
 	// Changed, if set, is called when the tree changes (after the marks
 	// are made).
 	Changed func(n *Node)

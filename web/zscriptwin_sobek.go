@@ -365,6 +365,7 @@ func (e *scriptEnv) setupForms() {
 				s = sanitizeValue(n, t, s)
 			}
 		}
+		validityChanged(n)
 		if old := e.wrap(n).(*sobek.Object).Get("value").String(); old != s {
 			delete(e.textSels, n) // a new value moves the caret to its end
 		}
@@ -601,6 +602,7 @@ func (e *scriptEnv) setupForms() {
 		} else {
 			delete(e.custom, n)
 		}
+		validityChanged(n)
 		return sobek.Undefined()
 	})
 	e.setupValidity(html)

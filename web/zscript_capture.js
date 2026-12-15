@@ -725,4 +725,64 @@
     var ps = st(ms).players;
     if (ps) ps.forEach(function (id) { call.apply(null, ["retrack", id].concat(liveIds(ms))); });
   }
+
+  // ---------------------------------------- device orientation and motion --
+  // DeviceOrientationEvent and DeviceMotionEvent ([SecureContext]): the
+  // machine has no orientation or motion sensors this reads (a desktop's
+  // don't), so none come; pages may make and dispatch their own.
+  if (g.isSecureContext) {
+    var num = function (v) { return v === undefined || v === null ? null : +v; };
+    var dict = function (v, what) {
+      if (v === undefined || v === null) return {};
+      if (typeof v !== "object" && typeof v !== "function") throw new TypeError("Failed to construct '" + what + "': The provided value is not of type '" + what + "Init'.");
+      return v;
+    };
+    var DeviceOrientationEvent = function DeviceOrientationEvent(type, init) {
+      if (!new.target) throw new TypeError("Failed to construct 'DeviceOrientationEvent': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'DeviceOrientationEvent': 1 argument required, but only 0 present.");
+      init = dict(init, "DeviceOrientationEvent");
+      var ev = Reflect.construct(Event, [type, init], new.target);
+      Object.defineProperty(ev, $, { value: { orientation: true, alpha: num(init.alpha), beta: num(init.beta), gamma: num(init.gamma), absolute: !!init.absolute } });
+      return ev;
+    };
+    iface("DeviceOrientationEvent", DeviceOrientationEvent, Event);
+    ["alpha", "beta", "gamma", "absolute"].forEach(function (k) { ro(DeviceOrientationEvent.prototype, k, function () { return st(this, "orientation")[k]; }); });
+
+    // DeviceMotionEventAcceleration and DeviceMotionEventRotationRate: an
+    // event's readings.
+    var reading = function (name, keys) {
+      var C = function () { illegal(); };
+      iface(name, C);
+      keys.forEach(function (k) { ro(C.prototype, k, function () { return st(this, "reading")[k]; }); });
+      return function (v) {
+        if (v === undefined || v === null) return null;
+        var o = Object.create(C.prototype), r = { reading: true };
+        keys.forEach(function (k) { r[k] = num(v[k]); });
+        Object.defineProperty(o, $, { value: r });
+        return o;
+      };
+    };
+    var accel = reading("DeviceMotionEventAcceleration", ["x", "y", "z"]);
+    var rot = reading("DeviceMotionEventRotationRate", ["alpha", "beta", "gamma"]);
+    var DeviceMotionEvent = function DeviceMotionEvent(type, init) {
+      if (!new.target) throw new TypeError("Failed to construct 'DeviceMotionEvent': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'DeviceMotionEvent': 1 argument required, but only 0 present.");
+      init = dict(init, "DeviceMotionEvent");
+      var ev = Reflect.construct(Event, [type, init], new.target);
+      Object.defineProperty(ev, $, { value: { motion: true, acceleration: accel(init.acceleration), accelerationIncludingGravity: accel(init.accelerationIncludingGravity),
+        rotationRate: rot(init.rotationRate), interval: init.interval === undefined ? 0 : +init.interval } });
+      return ev;
+    };
+    iface("DeviceMotionEvent", DeviceMotionEvent, Event);
+    ["acceleration", "accelerationIncludingGravity", "rotationRate", "interval"].forEach(function (k) { ro(DeviceMotionEvent.prototype, k, function () { return st(this, "motion")[k]; }); });
+    // (the window's handlers)
+    ["deviceorientation", "deviceorientationabsolute", "devicemotion"].forEach(function (t) {
+      var slot = host.priv("on" + t);
+      acc(g, "on" + t, function () { return this[slot] || null; }, function (f) {
+        if (this[slot]) this.removeEventListener(t, this[slot]);
+        this[slot] = typeof f === "function" ? f : null;
+        if (this[slot]) this.addEventListener(t, this[slot]);
+      });
+    });
+  }
 })(this);

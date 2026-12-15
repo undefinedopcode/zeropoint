@@ -353,24 +353,3 @@ func (e *scriptEnv) validity(n *dom.Node) validityFlags {
 	}
 	return f
 }
-
-// patternMatches says whether all of v matches pattern p (a pattern
-// that doesn't compile matches anything). (HTML compiles it with the v
-// flag; this engine has u.)
-func (e *scriptEnv) patternMatches(p, v string) bool {
-	vm := e.vm
-	// (the pattern must compile on its own: "a)(b" doesn't escape the group)
-	if _, err := vm.New(vm.Get("RegExp"), vm.ToValue(p), vm.ToValue("u")); err != nil {
-		return true
-	}
-	rx, err := vm.New(vm.Get("RegExp"), vm.ToValue("^(?:"+p+")$"), vm.ToValue("u"))
-	if err != nil {
-		return true
-	}
-	test, ok := sobek.AssertFunction(rx.Get("test"))
-	if !ok {
-		return true
-	}
-	r, err := test(rx, vm.ToValue(v))
-	return err != nil || r.ToBoolean()
-}

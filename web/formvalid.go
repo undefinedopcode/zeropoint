@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	jsatom "github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	jsre "github.com/undefinedopcode/zeropoint/web/internal/js/regexp"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"golang.org/x/net/html/atom"
 )
@@ -441,3 +443,89 @@ func validationMessage(n *dom.Node, f validityFlags, custom string) string {
 	}
 	return ""
 }
+
+// selectorValidity is a control's validity as selectors see it (the
+// document's Validity): from what the engine has (its value, its
+// checkedness), running none of the page's script.
+func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng int) {
+	if n.Type != dom.ElementNode || n.Namespace != "" ||
+		!(n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Is(atom.Button)) || !willValidate(n) {
+		return false, false, 0
+	}
+	var f validityFlags
+	f.customError = e.custom[n] != ""
+	v, _ := e.rawValue(n).(string)
+	t := ""
+	if n.Is(atom.Input) {
+		t = inputType(n)
+		if valueSanitized(t) {
+			v = sanitizeValue(n, t, v)
+		}
+	}
+	if n.HasAttr("required") && !n.Is(atom.Button) {
+		switch t {
+		case "checkbox":
+			f.valueMissing = !nodeChecked(n)
+		case "radio":
+			name, root := n.Attr("name"), n
+			for root.Parent != nil {
+				root = root.Parent
+			}
+			f.valueMissing = root.Find(func(x *dom.Node) bool {
+				return x.Is(atom.Input) && inputType(x) == "radio" && (x == n || name != "" && x.Attr("name") == name) && nodeChecked(x)
+			}) == nil
+		default:
+			f.valueMissing = v == ""
+		}
+	}
+	if n.Is(atom.Input) {
+		inputConstraints(&f, n, t, v, e.patternMatches)
+		switch t {
+		case "range":
+			rng = 1
+		case "number", "date", "month", "week", "time", "datetime-local":
+			_, lo := typedNumber(t, n.Attr("min"))
+			_, hi := typedNumber(t, n.Attr("max"))
+			if lo || hi {
+				rng = 1
+			}
+		}
+		if rng != 0 && (f.rangeUnderflow || f.rangeOverflow) {
+			rng = -1
+		}
+	}
+	return true, f.valid(), rng
+}
+
+// nodeChecked is a checkbox's or radio button's checkedness.
+func nodeChecked(n *dom.Node) bool {
+	if n.State&dom.CheckedSet != 0 {
+		return n.State&dom.Checked != 0
+	}
+	return n.HasAttr("checked")
+}
+
+// validityChanged restyles what a control's validity reaches: it, the
+// forms and fieldsets it's in, and :has() anchors over them.
+func validityChanged(n *dom.Node) { n.ValidityChanged() }
+
+// patternMatches says whether all of v matches pattern p, as HTML's
+// pattern attribute has it (compiled with the v flag; a pattern that
+// doesn't compile matches anything). It's matched in Go, not through
+// the page's RegExp (which its scripts may have replaced), and a match
+// that runs too long (catastrophic backtracking) is no match, so
+// styling never hangs on one.
+func (e *scriptEnv) patternMatches(p, v string) bool {
+	// (the pattern must compile on its own: "a)(b" doesn't escape the group)
+	if _, err := jsre.Compile(p, "v"); err != nil {
+		return true
+	}
+	rx, err := jsre.Compile("^(?:"+p+")$", "v")
+	if err != nil {
+		return true
+	}
+	m, err := jsre.NewMatcher(rx.Bounded(patternTimeout)).Exec(jsatom.New(v), 0, false)
+	return err == nil && m != nil
+}
+
+const patternTimeout = 100 * time.Millisecond

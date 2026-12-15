@@ -104,7 +104,7 @@ var reflSpecs = map[string]string{
 		loading:e(lazy|eager;eager) name lowsrc:u align hspace:ul vspace:ul longDesc:u border:sN`,
 	// (formmethod's dialog is the form's own: an input's is invalid as
 	// browsers have it.)
-	"HTMLInputElement": `accept alt dirName disabled:b formAction:uf formEnctype:e($ENC;;application/x-www-form-urlencoded) formMethod:e(get|post;;get)
+	"HTMLInputElement": `accept alt autocomplete dirName disabled:b formAction:uf formEnctype:e($ENC;;application/x-www-form-urlencoded) formMethod:e(get|post;;get)
 		formNoValidate:b formTarget max maxLength:ln(-1) min minLength:ln(-1) multiple:b name pattern placeholder readOnly:b required:b
 		size:up(20) src:u step switch:b align useMap
 		type:e(hidden|text|search|tel|url|email|password|date|month|week|time|datetime-local|number|range|color|checkbox|radio|file|submit|image|reset|button;text)`,
@@ -131,7 +131,7 @@ var reflSpecs = map[string]string{
 	"HTMLProgressElement":     `value:progress max:dp(1)`,
 	"HTMLQuoteElement":        `cite:u`,
 	"HTMLScriptElement":       `src:u type noModule:b charset defer:b crossOrigin:$CORS integrity event htmlFor=for referrerPolicy:$RP fetchPriority:e(high|low|auto;auto)`,
-	"HTMLSelectElement":       `disabled:b multiple:b name required:b size:ul(0)`,
+	"HTMLSelectElement":       `autocomplete disabled:b multiple:b name required:b size:ul(0)`,
 	"HTMLSlotElement":         `name`,
 	"HTMLSourceElement":       `src:u type srcset sizes media width:ul height:ul`,
 	"HTMLStyleElement":        `media type`,

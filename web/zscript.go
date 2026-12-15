@@ -345,6 +345,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.session = z.sessionFor(d.url)
 	e.shape = d.dom.Shape
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
+	d.dom.Validity = e.selectorValidity
 	e.mods = newModLoader(e)
 	e.unhandled = map[*js.Object]bool{}
 	e.vm.SetRejectionTracker(func(p *js.Object, op js.RejectionOp) {

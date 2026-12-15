@@ -293,6 +293,30 @@ func (e *scriptEnv) setupInput() {
 			return validationMessage(n, e.validity(n), e.custom[n])
 		}, nil)
 	}
+	html := e.protos["HTMLElement"]
+	e.acc(html, "translate", func(n *dom.Node) any { return inheritedFlag(n, "translate", "yes", "no", true) },
+		func(n *dom.Node, v sobek.Value) {
+			if v.ToBoolean() {
+				n.SetAttr("translate", "yes")
+			} else {
+				n.SetAttr("translate", "no")
+			}
+		})
+	e.acc(html, "spellcheck", func(n *dom.Node) any { return inheritedFlag(n, "spellcheck", "true", "false", true) },
+		func(n *dom.Node, v sobek.Value) {
+			if v.ToBoolean() {
+				n.SetAttr("spellcheck", "true")
+			} else {
+				n.SetAttr("spellcheck", "false")
+			}
+		})
+	e.acc(html, "accessKeyLabel", func(n *dom.Node) any { return accessKeyLabel(n) }, nil)
+	e.acc(e.protos["HTMLLabelElement"], "control", func(n *dom.Node) any {
+		if c := labelControl(n); c != nil {
+			return e.wrap(c)
+		}
+		return nil
+	}, nil)
 	for _, k := range [][2]string{{"autocomplete", "autocomplete"}, {"dirName", "dirname"}} {
 		k := k
 		e.acc(ta, k[0], func(n *dom.Node) any { v, _ := attrValue(n, k[1]); return v },

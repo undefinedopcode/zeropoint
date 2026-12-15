@@ -658,6 +658,7 @@ func (z *Zero) fieldChanged(f *zfield) {
 	if e == nil {
 		return
 	}
+	validityChanged(f.n)
 	e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
 	switch f.kind {
 	case fieldText, fieldPassword, fieldTextArea:

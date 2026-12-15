@@ -335,6 +335,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.session = z.sessionFor(d.url)
 	e.shape = d.dom.Shape
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
+	d.dom.Validity = e.selectorValidity
 	e.mods = newModLoader(e)
 	e.unhandled = map[*sobek.Promise]bool{}
 	e.vm.SetPromiseRejectionTracker(func(p *sobek.Promise, op sobek.PromiseRejectionOperation) {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -91,10 +92,11 @@ type Pattern struct {
 // done when it's first used, since a page's scripts hold thousands of
 // patterns most of which never run.
 type lazyRx struct {
-	once sync.Once
-	src  string
-	opts regexp2.RegexOptions
-	rx   *regexp2.Regexp
+	once    sync.Once
+	src     string
+	opts    regexp2.RegexOptions
+	rx      *regexp2.Regexp
+	timeout time.Duration // (Bounded's: 0, none)
 
 	// anchored is the pattern for a sticky match: only at its start, so
 	// one that fails costs no search ahead (split tries every index).
@@ -119,6 +121,9 @@ func (l *lazyRx) get() *regexp2.Regexp {
 		if err != nil {
 			// (checked already: a pattern that never matches, not a panic)
 			rx = regexp2.MustCompile(`[^\s\S]`, regexp2.ECMAScript)
+		}
+		if l.timeout > 0 {
+			rx.MatchTimeout = l.timeout
 		}
 		l.rx = rx
 	})
@@ -192,6 +197,17 @@ func Compile(source, flags string) (*Pattern, error) {
 	}
 	return &Pattern{Flags: f, full: full, lazy: l.(*lazyRx)}, nil
 }
+
+// Bounded is p, but a match taking longer than d fails (Exec's error
+// wraps ErrTimeout): for patterns run where a page's script didn't ask
+// (form validation's), which mustn't hang the page.
+func (p *Pattern) Bounded(d time.Duration) *Pattern {
+	return &Pattern{Flags: p.Flags, full: p.full, lazy: &lazyRx{src: p.lazy.src, opts: p.lazy.opts, timeout: d}}
+}
+
+// ErrTimeout is what a Bounded pattern's match that ran out of time
+// fails with.
+var ErrTimeout = regexp2.ErrMatchTimeout
 
 // GroupNames is the pattern's capture groups' names, by number (group 0
 // the whole match; "" for an unnamed group), and whether any is named.

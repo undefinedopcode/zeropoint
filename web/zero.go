@@ -1201,6 +1201,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	if !e.Pressed {
 		return false
 	}
+	if z.accessKeyPressed(e) {
+		return true
+	}
 	if z.host != nil && (e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 || e.Key == zp.KeyF5 || e.Key == zp.KeyF3) {
 		return false // the browser's keys are the top page's
 	}
