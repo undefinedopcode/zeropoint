@@ -44,8 +44,10 @@ type canvasEl struct {
 	tainted  bool
 	opaque   bool // getContext's {alpha: false}
 	willRead bool
-	asked    bool      // a frame's been asked for since it was last shown
-	gl       *webglCtx // its WebGL context (nil: none)
+	// bitmapMode: its context is a bitmap renderer (bitmaprenderer.go).
+	bitmapMode bool
+	asked      bool      // a frame's been asked for since it was last shown
+	gl         *webglCtx // its WebGL context (nil: none)
 }
 
 var (
@@ -180,6 +182,9 @@ func (e *scriptEnv) setupCanvas() {
 		if len(c.Args) < 1 {
 			argErr("HTMLCanvasElement", "getContext", 1, 0)
 		}
+		if ce := e.canvas(n, false); ce != nil && ce.bitmapMode {
+			return nil
+		}
 		switch c.Arg(0).String() {
 		case "webgl", "experimental-webgl":
 			return e.webglContext(e.canvas(n, true), 1, c.Arg(1))
@@ -187,7 +192,7 @@ func (e *scriptEnv) setupCanvas() {
 			return e.webglContext(e.canvas(n, true), 2, c.Arg(1))
 		case "2d":
 		default:
-			return nil // no bitmaprenderer or WebGPU: as without them
+			return nil // (bitmaprenderer is zscript_webcodecs.js's; no WebGPU)
 		}
 		ce := e.canvas(n, true)
 		if ce.gl != nil {

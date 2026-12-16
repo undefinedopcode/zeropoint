@@ -586,6 +586,40 @@
   }
 
 
+  // ---------------------------------------- ImageBitmapRenderingContext --
+  // A canvas's "bitmaprenderer" context: it shows an ImageBitmap, handed
+  // over (host.bitmapTransfer detaches it). One context an element (its
+  // canvas the element, or the OffscreenCanvas it's for).
+  var bitmapRenderer = function () { return null; };
+  if (g.HTMLCanvasElement) (function () {
+    var CP = g.HTMLCanvasElement.prototype, getCtx = CP.getContext;
+    function IBRC() { throw new TypeError("Illegal constructor"); }
+    iface("ImageBitmapRenderingContext", IBRC);
+    var R = IBRC.prototype;
+    var ctxs = new WeakMap();
+    bitmapRenderer = function (el, canvas, opts) {
+      var alpha = true;
+      if (opts !== undefined && opts !== null) {
+        if (typeof opts !== "object" && typeof opts !== "function") throw new TypeError("Failed to execute 'getContext': The provided value is not of type 'ImageBitmapRenderingContextSettings'.");
+        if (opts.alpha !== undefined) alpha = !!opts.alpha;
+      }
+      if (!host.bitmapRenderer(el, alpha)) return null;
+      var c = ctxs.get(el);
+      if (!c) { c = Object.create(R); c[$] = { ibrc: true, el: el, canvas: canvas }; ctxs.set(el, c); }
+      return c;
+    };
+    ro(R, "canvas", function () { return st(this, "ibrc").canvas; });
+    def(R, "transferFromImageBitmap", function transferFromImageBitmap(bitmap) {
+      var s = st(this, "ibrc");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': 1 argument required, but only 0 present.");
+      host.bitmapTransfer(s.el, bitmap);
+    });
+    def(CP, "getContext", { getContext: function (contextId) {
+      if (arguments.length >= 1 && String(contextId) === "bitmaprenderer") return bitmapRenderer(this, this, arguments[1]);
+      return getCtx.apply(this, arguments);
+    } }.getContext);
+  })();
+
   // ---------------------------------------------------- OffscreenCanvas --
   // An OffscreenCanvas is a canvas element of its own, never in a
   // document: its bitmap and contexts are that element's.
@@ -657,7 +691,12 @@
       var id = oneOf(contextId, ["2d", "bitmaprenderer", "webgl", "webgl2", "webgpu"], "OffscreenRenderingContextId");
       if (s.detached) throw err("InvalidStateError", "Failed to execute 'getContext' on 'OffscreenCanvas': The canvas has been transferred.");
       if (s.kind !== null) return s.kind === id ? s.ctx : null;
-      if (id === "bitmaprenderer" || id === "webgpu") return null;
+      if (id === "webgpu") return null;
+      if (id === "bitmaprenderer") {
+        var b = bitmapRenderer(s.el, this, arguments[1]);
+        if (b) { s.kind = id; s.ctx = b; }
+        return b;
+      }
       var real = elGetContext.call(s.el, id, arguments[1]);
       if (!real) return null;
       s.kind = id;

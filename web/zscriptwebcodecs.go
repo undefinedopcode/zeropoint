@@ -80,6 +80,31 @@ func (e *scriptEnv) setupWebCodecs() {
 		}
 		return e.newBitmap(&imageBitmap{img: img, foreign: foreign}).Value()
 	})
+	// bitmapRenderer(canvas, alpha), bitmapTransfer(canvas, bitmap or
+	// null): ImageBitmapRenderingContext's (bitmaprenderer.go)
+	host.SetOperation("bitmapRenderer", 2, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		return js.Bool(e.bitmapRendererStart(n, c.Arg(1).Truthy()))
+	})
+	host.SetOperation("bitmapTransfer", 2, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		var b *imageBitmap
+		if v := c.Arg(1); !v.IsNull() && !v.IsUndefined() {
+			if b = bitmapOf(v); b == nil {
+				panic(vm.TypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'."))
+			}
+		}
+		if msg := e.bitmapRendererSet(n, b); msg != "" {
+			panic(e.domErr("InvalidStateError", "Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': "+msg+"."))
+		}
+		return js.Undefined
+	})
 	vm.MarkBuiltin("webcodecs")
 	e.builtin("webcodecs", scriptWebCodecs)
 }

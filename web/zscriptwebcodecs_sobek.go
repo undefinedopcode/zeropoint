@@ -82,6 +82,31 @@ func (e *scriptEnv) setupWebCodecs() {
 		}
 		return e.newBitmap(&imageBitmap{img: img, foreign: foreign})
 	})
+	// bitmapRenderer, bitmapTransfer: ImageBitmapRenderingContext's (see
+	// zscriptwebcodecs.go)
+	host.Set("bitmapRenderer", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		if n == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return vm.ToValue(e.bitmapRendererStart(n, c.Argument(1).ToBoolean()))
+	})
+	host.Set("bitmapTransfer", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		if n == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		var b *imageBitmap
+		if v := c.Argument(1); !sobek.IsNull(v) && !sobek.IsUndefined(v) {
+			if b = bitmapOf(v); b == nil {
+				panic(vm.NewTypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'."))
+			}
+		}
+		if msg := e.bitmapRendererSet(n, b); msg != "" {
+			panic(e.domErr("InvalidStateError", "Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': "+msg+"."))
+		}
+		return sobek.Undefined()
+	})
 	vm.MarkBuiltin("webcodecs")
 	e.builtin("webcodecs", scriptWebCodecs)
 }
