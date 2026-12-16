@@ -269,13 +269,15 @@ type scriptEnv struct {
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
-	fs             fsState      // fullscreen.go
-	notes          notesState   // notification.go
-	noteHookFn     js.Value     // hears notifications' events
-	gp             gpState      // gamepad.go
-	gpHookFn       js.Value     // hears gamepads connecting and going
-	speechHookFn   js.Value     // hears utterances start, end and fail
-	speech         *speechState // the utterance being spoken (speech.go)
+	fs             fsState                 // fullscreen.go
+	notes          notesState              // notification.go
+	noteHookFn     js.Value                // hears notifications' events
+	gp             gpState                 // gamepad.go
+	gpHookFn       js.Value                // hears gamepads connecting and going
+	speechHookFn   js.Value                // hears utterances start, end and fail
+	speech         *speechState            // the utterance being spoken (speech.go)
+	recHookFn      js.Value                // hears recognitions' events
+	recs           map[float64]*recSession // the recognitions listening (recognition.go)
 	editFn, clipFn js.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
@@ -390,6 +392,7 @@ func (e *scriptEnv) close() {
 	e.cancel()
 	e.gpStop()
 	e.speechStop()
+	e.recStopAll()
 	for _, t := range e.timers {
 		if t.t != nil {
 			t.t.Stop()

@@ -148,6 +148,7 @@ type Zero struct {
 	notifier                         Notifier                            // (ZeroOptions.Notifier)
 	gamepads                         Gamepads                            // (ZeroOptions.Gamepads)
 	speech                           SpeechSynthesizer                   // (ZeroOptions.Speech)
+	recognizer                       SpeechRecognizer                    // (ZeroOptions.Recognizer)
 	autoplay                         bool                                // (ZeroOptions.Autoplay)
 	mediaRects                       map[*dom.Node][4]float32            // media elements' content boxes in the view, as last painted
 	handle                           uint64                              // its window's, for other windows' scripts (zscriptframe.go)
@@ -221,6 +222,10 @@ type ZeroOptions struct {
 	// Speech speaks text for pages (speechSynthesis, which pages see
 	// only when it's set and has voices; SystemSpeech is the system's).
 	Speech SpeechSynthesizer
+	// Recognizer recognizes speech for pages (SpeechRecognition, which
+	// pages see only when it's set; FindWhisper finds a go-whisper
+	// server's). What it hears is the microphone, with Permissions' say.
+	Recognizer SpeechRecognizer
 	// ProtocolHandlers keep the pages that handle links of schemes
 	// (navigator.registerProtocolHandler); nil: pages' registrations
 	// are ignored.
@@ -246,7 +251,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)

@@ -485,6 +485,26 @@ type reportFetcher struct {
 // systemSpeech is the system's speech synthesizer (Piper), if any.
 var systemSpeech = sync.OnceValue(web.SystemSpeech)
 
+// deafRecognizer recognizes no speech in the fake microphone's tone, as
+// browsers' fake recognition doesn't: SpeechRecognition's tests of its
+// events and errors run.
+type deafRecognizer struct{}
+
+func (deafRecognizer) Available(lang string) bool { return true }
+
+func (deafRecognizer) Recognize(ctx context.Context, r web.RecognitionRequest, audio <-chan []float32, phrase func(string)) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case _, ok := <-audio:
+			if !ok {
+				return nil
+			}
+		}
+	}
+}
+
 // noNotifier takes notifications and shows none.
 type noNotifier struct{}
 
@@ -695,6 +715,7 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms, input: input}, web.FakeCaptureDevices(), perms
 		o.Notifier = noNotifier{}
 		o.Speech = systemSpeech() // (heard by nothing: there's no sound output)
+		o.Recognizer = deafRecognizer{}
 	}
 	o.Console = func(level, msg string) {
 		if level == "error" {

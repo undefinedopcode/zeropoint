@@ -117,7 +117,9 @@
   ["utterance", "charIndex", "charLength", "elapsedTime", "name"].forEach(function (k) {
     acc(SpeechSynthesisEvent.prototype, k, function () { return ev(this)[k]; });
   });
-  class SpeechSynthesisErrorEvent extends SpeechSynthesisEvent {}
+  class SpeechSynthesisErrorEvent extends SpeechSynthesisEvent {
+    constructor(type, init) { super(...arguments); }
+  }
   acc(SpeechSynthesisErrorEvent.prototype, "error", function () {
     var d = ev(this);
     if (!("error" in d)) throw new TypeError("Illegal invocation");
@@ -225,5 +227,8 @@
     Object.defineProperty(c[1].prototype, Symbol.toStringTag, { value: c[0], configurable: true });
     def(g, c[0], c[1], false);
   });
-  acc(g, "speechSynthesis", function () { return synth; });
+  acc(g, "speechSynthesis", function () {
+    if (this !== undefined && this !== null && this !== g && this !== g.window) throw new TypeError("Illegal invocation");
+    return synth;
+  });
 })(this);
