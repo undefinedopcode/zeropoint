@@ -927,6 +927,7 @@ func fontStyleWith(f style.Font, web func(string) string) text.Style {
 		Features: f.OpenTypeFeatures()}
 	st.Variations, st.OpticalSize = f.OpenTypeVariations()
 	st.Weight = fontWeight(f.Weight)
+	st.NoSynth = f.NoSynth & (style.NoSynthWeight | style.NoSynthStyle) // (the same bits)
 	return st
 }
 

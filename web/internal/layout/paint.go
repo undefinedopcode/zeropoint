@@ -1,8 +1,10 @@
 package layout
 
 import (
+	"cmp"
 	"golang.org/x/net/html/atom"
 	"math"
+	"slices"
 	"sort"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -621,7 +623,7 @@ func (pt *painter) own(b *Box) {
 // scrollbar shows where a scrolled box's view is in what's in it; in a
 // hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
-	if pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.clips(b) || b.Style.Hidden() {
+	if pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.clips(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
 		return
 	}
 	s := b.Style
@@ -646,11 +648,37 @@ func (pt *painter) scrollbar(b *Box) {
 		}
 		return
 	}
+	bw, c := BarLook(s, b.Node == pt.pg.HotBar)
+	pt.p.Box(x+w-2-bw+pt.dx, y+ty+2+pt.dy, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
+}
+
+// BarLook is how a scrollbar's thumb is drawn for a scroll container's
+// style s (hot: the pointer's on it): its width and colour, thinner for
+// scrollbar-width: thin, in scrollbar-color's thumb colour.
+func BarLook(s *style.Style, hot bool) (float32, zp.Color) {
 	bw, a := float32(4), float32(0.35)
-	if b.Node == pt.pg.HotBar {
+	if hot {
 		bw, a = 8, 0.5
 	}
-	pt.p.Box(x+w-2-bw+pt.dx, y+ty+2+pt.dy, bw, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, a), Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
+	if s != nil && s.ScrollbarWidth == "thin" {
+		bw = bw * 3 / 4
+	}
+	if s != nil && s.ScrollbarColor.Set {
+		c := s.ScrollbarColor.Thumb
+		if !hot {
+			c.A *= 0.8
+		}
+		return bw, zc(c)
+	}
+	return bw, zp.RGBA(0, 0, 0, a)
+}
+
+// RootStyle is the root element's style (nil if there's no page).
+func (pg *Page) RootStyle() *style.Style {
+	if pg == nil || pg.Root == nil {
+		return nil
+	}
+	return pg.Root.Style
 }
 
 // sticky is how far a stuck box is moved now: kept inside its
@@ -920,9 +948,50 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 			ys = append(ys, f.Baseline-round(m.StrikePos)-th/2)
 		}
 		for _, y := range ys {
-			pt.decoLine(f.X+ox, y+oy, f.W, th, d.Style, col)
+			if over || s.SkipInk == "none" {
+				pt.decoLine(f.X+ox, y+oy, f.W, th, d.Style, col)
+				continue
+			}
+			// Skipping the ink it would cross (text-decoration-skip-ink).
+			at := f.X
+			for _, g := range pt.inkGaps(f, y-f.Baseline, th) {
+				if g[0] > at {
+					pt.decoLine(at+ox, y+oy, g[0]-at, th, d.Style, col)
+				}
+				at = max(at, g[1])
+			}
+			if end := f.X + f.W; end > at {
+				pt.decoLine(at+ox, y+oy, end-at, th, d.Style, col)
+			}
 		}
 	}
+}
+
+// inkGaps are where a decoration line th thick at y below fragment f's
+// baseline crosses its glyphs' ink, a thickness clear of it each side
+// (in the page, left to right).
+func (pt *painter) inkGaps(f *Frag, y, th float32) [][2]float32 {
+	ts := pt.t.Text
+	if ts == nil || len(f.Glyphs) == 0 {
+		return nil
+	}
+	pad := max(1, th)
+	var ink [][2]float32
+	for _, g := range f.Glyphs {
+		if x0, x1, ok := ts.Ink(g, y-pad/2, y+th+pad/2); ok {
+			ink = append(ink, [2]float32{f.X + g.X + x0 - pad, f.X + g.X + x1 + pad})
+		}
+	}
+	slices.SortFunc(ink, func(a, b [2]float32) int { return cmp.Compare(a[0], b[0]) })
+	var gaps [][2]float32
+	for _, r := range ink {
+		if n := len(gaps); n > 0 && r[0] <= gaps[n-1][1] {
+			gaps[n-1][1] = max(gaps[n-1][1], r[1])
+			continue
+		}
+		gaps = append(gaps, r)
+	}
+	return gaps
 }
 
 // decoLine draws one decoration line from x, y (its top), w long and th
@@ -1239,6 +1308,9 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 	src := canvasx.Source(img)
 	if src == nil {
 		return
+	}
+	if s.PixelatedImages() {
+		src = pixelatedSource(src, dr.W, dr.H)
 	}
 	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
 	k := pt.t.Scale

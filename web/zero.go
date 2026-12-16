@@ -999,15 +999,12 @@ func (z *Zero) paint(p *zp.Painter) {
 		p.Animate()
 	}
 	_, h := p.Size()
-	if z.page.Height > h { // where the view is in the page
+	if rs := z.page.RootStyle(); z.page.Height > h && (rs == nil || rs.ScrollbarWidth != "none") { // where the view is in the page
 		w := z.laidW
 		th := max(24, h*h/z.page.Height)
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
-		bw, a := float32(4), float32(0.35)
-		if z.barHot.on && z.barHot.node == nil {
-			bw, a = 8, 0.5 // the pointer's on it
-		}
-		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: zp.RGBA(0, 0, 0, a), Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
+		bw, c := layout.BarLook(rs, z.barHot.on && z.barHot.node == nil)
+		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
 	if z.host == nil {
 		z.paintStatus(p)

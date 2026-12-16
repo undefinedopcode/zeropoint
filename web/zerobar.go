@@ -35,6 +35,9 @@ func (z *Zero) pageBar() (layout.Bar, bool) {
 	if z.page == nil || h <= 0 || z.page.Height <= h {
 		return layout.Bar{}, false
 	}
+	if rs := z.page.RootStyle(); rs != nil && rs.ScrollbarWidth == "none" {
+		return layout.Bar{}, false // (none to take hold of)
+	}
 	th := max(24, h*h/z.page.Height)
 	rng := z.page.Height - h
 	return layout.Bar{H: h, ThumbY: (h - th) * z.scrollY / rng, ThumbH: th, Range: rng, Offset: z.scrollY}, true

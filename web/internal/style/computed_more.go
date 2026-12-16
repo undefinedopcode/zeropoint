@@ -28,6 +28,12 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	if v, ok := multicolValue(s, p); ok {
 		return v, true
 	}
+	if v, ok := scrollbarValue(s, p); ok {
+		return v, true
+	}
+	if v, ok := renderingValue(s, p); ok {
+		return v, true
+	}
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 	get := func(q string) string { v, _ := valueIn(s, q, w, h, sized); return v }

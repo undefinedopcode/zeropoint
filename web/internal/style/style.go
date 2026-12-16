@@ -20,8 +20,12 @@ type Style struct {
 // Inherited are the inherited properties: a child starts with its
 // parent's.
 type Inherited struct {
-	Color Color
-	Font  Font
+	Color          Color
+	Font           Font
+	ScrollbarColor ScrollbarColor
+	// ImageRendering and SkipInk are image-rendering's and
+	// text-decoration-skip-ink's.
+	ImageRendering, SkipInk string
 	// Zoom is the effective zoom (its own zoom times its parent's; 0 is
 	// 1): lengths in absolute units and images' natural sizes are
 	// multiplied by it.
@@ -95,8 +99,12 @@ type Reset struct {
 	SnapAlign     [2]string
 	SnapStop      bool
 	Multicol      Multicol
-	Breaks        Breaks
-	Display       Display
+	// ScrollbarWidth (auto, thin, none), ScrollbarGutter and Overscroll
+	// (overscroll-behavior across and down) are those properties'.
+	ScrollbarWidth, ScrollbarGutter string
+	Overscroll                      [2]string
+	Breaks                          Breaks
+	Display                         Display
 	// WasInline: an out-of-flow box's display was inline-level before
 	// it was made a block, so its static position is on its line (a
 	// block's starts a line of its own).
@@ -258,6 +266,10 @@ type Font struct {
 	// Features and Variations are font-feature-settings' and
 	// font-variation-settings'.
 	Features, Variations []FontSetting
+	// SizeAdjust is font-size-adjust's; NoSynth font-synthesis' (bits
+	// for what it doesn't let be synthesized).
+	SizeAdjust SizeAdjust
+	NoSynth    uint8
 	// kw is the size as a multiple of the medium keyword when it came
 	// from a keyword (or em and % of one), else 0: monospace's medium is
 	// smaller, as in browsers.

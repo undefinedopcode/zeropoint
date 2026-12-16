@@ -106,7 +106,12 @@ func (pg *Page) ScrollWith(b *Box, dx, dy float32) (*dom.Node, [2]float32, bool)
 		x, y := pg.scrollOf(b)
 		nx, ny := max(0, min(x+dx, mx)), max(0, min(y+dy, my))
 		if nx == x && ny == y {
-			continue // at its end: what's round it scrolls
+			// At its end: what's round it scrolls, unless its
+			// overscroll-behavior keeps it here.
+			if dy != 0 && my > 0 && b.Style.Contains(1) || dx != 0 && mx > 0 && b.Style.Contains(0) {
+				return b.Node, [2]float32{x, y}, true
+			}
+			continue
 		}
 		if pg.Scroll == nil {
 			pg.Scroll = map[*dom.Node][2]float32{}

@@ -1824,3 +1824,28 @@ func TestMulticol(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Scrollbars, overscroll-behavior, image-rendering, skip-ink,
+// font-size-adjust and font-synthesis: their values, and a wheel at a
+// contained box's end not scrolling the page.
+func TestRenderingProps(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin: 0">
+<div id=c style="width: 200px; height: 100px; overflow-y: scroll; overscroll-behavior: contain; scrollbar-width: thin;
+ scrollbar-color: red blue; scrollbar-gutter: stable; image-rendering: pixelated; text-decoration-skip-ink: none;
+ font-size-adjust: cap-height 0.7; font-synthesis: weight"><div style="height: 300px"></div></div>
+<div style="height: 2000px"></div>`), "https://e.com/")
+	z.relayout()
+	got := eval(t, z, `var s = getComputedStyle(c);
+[s.overscrollBehaviorX, s.overscrollBehavior, s.scrollbarWidth, s.scrollbarColor, s.scrollbarGutter, s.imageRendering,
+ s.textDecorationSkipInk, s.fontSizeAdjust, s.fontSynthesis, s.fontSynthesisStyle].join("|")`)
+	if want := "contain|contain|thin|rgb(255, 0, 0) rgb(0, 0, 255)|stable|pixelated|none|cap-height 0.7|weight|none"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	eval(t, z, `c.scrollTop = 200`)
+	z.relayout()
+	z.px, z.py = 100, 50
+	z.doWheel(0, 100, 0)
+	if got := eval(t, z, `c.scrollTop + "," + scrollY`); got != "200,0" {
+		t.Errorf("a wheel at a contained box's end: %s", got)
+	}
+}

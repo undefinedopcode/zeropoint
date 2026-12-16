@@ -87,6 +87,17 @@ func (l *Layout) font(s *style.Style) text.Style {
 		return f
 	}
 	f := fontStyleWith(s.Font, l.WebFont)
+	if a := s.Font.SizeAdjust; a.Value > 0 && l.Text != nil && f.Size > 0 {
+		// font-size-adjust: sized so its metric is Value times the size.
+		m := l.Text.Metrics(f)
+		metric := map[string]float32{"ex-height": m.XHeight, "cap-height": m.CapHeight, "ch-width": m.Zero}[a.Metric]
+		if a.Metric == "ic-width" || a.Metric == "ic-height" {
+			metric = f.Size // (the ideograph's: an em, near enough)
+		}
+		if metric > 0 {
+			f.Size = a.Value * f.Size * f.Size / metric
+		}
+	}
 	if l.fonts == nil {
 		l.fonts = map[*style.Style]text.Style{}
 	}

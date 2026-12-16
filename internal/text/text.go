@@ -50,6 +50,10 @@ type Style struct {
 	// OpticalSize sets a web font's opsz axis, if it has one and
 	// Variations don't (0: leave it).
 	OpticalSize float32
+	// NoSynth says what's not to be synthesized when the family has no
+	// face for it (NoSynthWeight, NoSynthStyle): otherwise the face it
+	// has is emboldened or slanted.
+	NoSynth uint8
 }
 
 // Glyph is a shaped glyph, positioned relative to its line's baseline
@@ -167,7 +171,8 @@ type System struct {
 	// mu is held by each of the methods: a web page lays out and draws
 	// on its own thread, with the window's text system. The renderer
 	// holds it (Lock) while it reads the atlas.
-	mu sync.Mutex
+	mu   sync.Mutex
+	inks map[inkKey]inkEdges // glyphs' outlines, flattened (ink.go)
 
 	maps      map[string]*familyMap // by family list
 	shaper    shaping.HarfbuzzShaper
@@ -186,6 +191,8 @@ type System struct {
 	locs      map[*font.Font]fontscan.Location
 	feats     map[string][]shaping.FontFeature // Features parsed
 	varied    map[variedKey]*font.Face         // faces at Variations
+	synth     map[synthKey]*font.Face          // faces drawn emboldened or slanted (synth.go)
+	synthOf   map[*font.Face]uint8             // and how
 	instances map[*font.Font][]font.Variation  // added variable faces' axes
 	metrics   map[Style]Metrics
 	lang      language.Language
@@ -504,6 +511,11 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		if rs.Variations != "" || rs.OpticalSize > 0 {
 			for i := range runs {
 				runs[i].Face = s.vary(runs[i].Face, rs.Variations, rs.OpticalSize)
+			}
+		}
+		if rs.Weight >= 600 || rs.Italic {
+			for i := range runs {
+				runs[i].Face = s.synthesized(runs[i].Face, rs)
 			}
 		}
 		split = append(split, runs...)
@@ -1187,6 +1199,9 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 	}
 	if !ok || bm.W <= 0 || bm.H <= 0 {
 		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet
+	}
+	if kind := s.synthOf[k.face]; kind != 0 && !bm.Color {
+		bm = synthesize(bm, kind, f26(k.size))
 	}
 	return s.pack1(bm)
 }
