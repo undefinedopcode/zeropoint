@@ -1232,7 +1232,8 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	nav.Set("language", js.Str(langs[0]))
 	nav.Set("languages", vm.ToValue(langs))
 	nav.Set("onLine", js.Bool(true))
-	nav.Set("cookieEnabled", js.Bool(z.jar() != nil)) // (none kept: document.cookie's empty)
+	// (with no jar, none are kept: document.cookie's empty)
+	nav.Set("cookieEnabled", js.Bool(z.jar() != nil))
 	nav.Set("doNotTrack", js.Null) // no DNT header is sent
 	nav.Set("hardwareConcurrency", js.Int(runtime.NumCPU()))
 	nav.Set("maxTouchPoints", js.Int(0))
