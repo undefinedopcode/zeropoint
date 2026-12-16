@@ -130,7 +130,7 @@ func placeForeign(b *Box) {
 	s.Width, s.Height = style.Px(float32(w)), style.Px(float32(h))
 	s.Transforms = nil
 	if math.Abs(m[0]-1) > 1e-6 || math.Abs(m[1]) > 1e-6 || math.Abs(m[2]) > 1e-6 || math.Abs(m[3]-1) > 1e-6 {
-		s.Transforms = []style.TransformFn{{Name: "matrix", N: [6]float64{m[0], m[1], m[2], m[3], 0, 0}}}
+		s.Transforms = []style.TransformFn{{Name: "matrix", N: [16]float64{m[0], m[1], m[2], m[3]}}}
 		s.TransformOriginX, s.TransformOriginY = style.Px(0), style.Px(0)
 	}
 }

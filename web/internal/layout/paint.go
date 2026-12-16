@@ -7,7 +7,6 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
-	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -283,7 +282,7 @@ func makesContext(b *Box) bool {
 	}
 	s := b.Style
 	return s.Positioned() && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
-		len(s.Transforms) > 0 || len(s.Filters) > 0 || s.ClipInset != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
+		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || s.ClipInset != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
 		s.MixBlendMode != "" && s.MixBlendMode != "normal"
 }
 
@@ -1106,7 +1105,7 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 	}
 	// Transformed boxes' rectangles are the boxes round them as they're
 	// drawn (as getBoundingClientRect's are).
-	xf := icon.Identity
+	xf := identityH
 	plain := true
 	add0 := add
 	add = func(n *dom.Node, x, y, w, h float32) {
@@ -1114,8 +1113,11 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 			x0, y0 := math.Inf(1), math.Inf(1)
 			x1, y1 := math.Inf(-1), math.Inf(-1)
 			for _, p := range [4][2]float32{{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}} {
-				q := xf.Apply(icon.Point{X: float64(p[0]), Y: float64(p[1])})
-				x0, y0, x1, y1 = math.Min(x0, q.X), math.Min(y0, q.Y), math.Max(x1, q.X), math.Max(y1, q.Y)
+				qx, qy, ok := xf.apply(float64(p[0]), float64(p[1]))
+				if !ok {
+					continue
+				}
+				x0, y0, x1, y1 = math.Min(x0, qx), math.Min(y0, qy), math.Max(x1, qx), math.Max(y1, qy)
 			}
 			x, y, w, h = float32(x0), float32(y0), float32(x1-x0), float32(y1-y0)
 		}
@@ -1125,7 +1127,7 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 	walk = func(b *Box) {
 		if m, _, ok := transformOf(b); ok {
 			saved, savedPlain := xf, plain
-			xf, plain = xf.Mul(m), false
+			xf, plain = xf.mul(m), false
 			defer func() { xf, plain = saved, savedPlain }()
 		}
 		if (b.Kind == Block || b.Kind == Atomic) && b.Pseudo == "" && b.Node != nil && !b.Anonymous {

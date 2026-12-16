@@ -220,7 +220,12 @@ type Layer struct {
 	// [a b c d e f], in window pixels. Clip clips the result (Clip's
 	// zero value: nothing is clipped).
 	Transform [6]float32
-	Clip      Clip
+	// Persp, if not zero, makes Transform projective (a perspective):
+	// (x, y) goes to ((a x + c y + e) / w, (b x + d y + f) / w), w being
+	// g x + h y + i for [g h i] (which may be negative: where w isn't
+	// above 0 is behind the eye, not drawn).
+	Persp [3]float32
+	Clip  Clip
 	// Mask, if not empty, multiplies the group by these images' alpha
 	// (where they're drawn, in window pixels; the rest is left as it
 	// is) before it's composited.
@@ -229,15 +234,17 @@ type Layer struct {
 
 // Transformed is the box round the layer's Rect as its Transform puts it.
 func (y *Layer) Transformed() Rect {
-	t := y.Transform
-	if t == [6]float32{} {
+	if y.Transform == [6]float32{} {
 		return y.Rect
 	}
 	x0, y0 := float32(math.Inf(1)), float32(math.Inf(1))
 	x1, y1 := float32(math.Inf(-1)), float32(math.Inf(-1))
 	r := y.Rect
 	for _, p := range [4][2]float32{{r.X, r.Y}, {r.X + r.W, r.Y}, {r.X, r.Y + r.H}, {r.X + r.W, r.Y + r.H}} {
-		px, py := t[0]*p[0]+t[2]*p[1]+t[4], t[1]*p[0]+t[3]*p[1]+t[5]
+		px, py, ok := y.Apply(p[0], p[1])
+		if !ok {
+			return Rect{} // (part of it behind the eye: what shows is clipped)
+		}
 		x0, y0, x1, y1 = min(x0, px), min(y0, py), max(x1, px), max(y1, py)
 	}
 	return Rect{x0, y0, x1 - x0, y1 - y0}
@@ -470,11 +477,9 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 			sr(&ly.Mask[j].Tile)
 			sc(&ly.Mask[j].Clip)
 		}
-		if t := &ly.Transform; *t != [6]float32{} {
-			// S T S⁻¹: the same linear part, the translation moved.
-			lx, ly2 := t[0]*cx+t[2]*cy, t[1]*cx+t[3]*cy
-			t[4] = cx + k*(lx+t[4]-cx) - lx
-			t[5] = cy + k*(ly2+t[5]-cy) - ly2
+		if ly.Transform != [6]float32{} {
+			// S T S⁻¹, S scaling by k about (cx, cy).
+			ly.Conjugate([6]float32{k, 0, 0, k, cx * (1 - k), cy * (1 - k)})
 			sc(&ly.Clip)
 		}
 	}
@@ -543,9 +548,7 @@ func (l *List) TranslateSince(m Mark, dx, dy float32) {
 		}
 		if ly.Transform != [6]float32{} {
 			// What's in it moved: keep its image where it was, moved.
-			t := &ly.Transform
-			t[4] += dx - (t[0]*dx + t[2]*dy)
-			t[5] += dy - (t[1]*dx + t[3]*dy)
+			ly.Conjugate([6]float32{1, 0, 0, 1, dx, dy})
 			mv(&ly.Clip.Rect)
 		}
 	}
@@ -687,4 +690,69 @@ func (l *List) AddImage(im Image) {
 	l.Images = append(l.Images, im)
 	i := len(l.Images) - 1
 	l.Batches = append(l.Batches, Batch{KindImage, i, i + 1})
+}
+
+// Apply maps a point by the layer's Transform (and Persp); false if it
+// goes behind the eye (w not above 0).
+func (y *Layer) Apply(x, yy float32) (float32, float32, bool) {
+	t, p := y.Transform, y.Persp
+	w := float32(1)
+	if p != [3]float32{} {
+		w = p[0]*x + p[1]*yy + p[2]
+	}
+	if w <= 1e-6 {
+		return 0, 0, false
+	}
+	return (t[0]*x + t[2]*yy + t[4]) / w, (t[1]*x + t[3]*yy + t[5]) / w, true
+}
+
+// Xform is the layer's Transform and Persp together: a b c d e f g h i.
+func (y *Layer) Xform() [9]float32 {
+	t, p := y.Transform, y.Persp
+	if p == [3]float32{} {
+		p[2] = 1
+	}
+	return [9]float32{t[0], t[1], t[2], t[3], t[4], t[5], p[0], p[1], p[2]}
+}
+
+// Conjugate makes the layer's transform S T S⁻¹ for the affine S (the
+// same map, of a list S has moved or scaled).
+func (y *Layer) Conjugate(s [6]float32) {
+	x := y.Xform()
+	h := mat3{float64(x[0]), float64(x[2]), float64(x[4]), float64(x[1]), float64(x[3]), float64(x[5]),
+		float64(x[6]), float64(x[7]), float64(x[8])}
+	sm := mat3{float64(s[0]), float64(s[2]), float64(s[4]), float64(s[1]), float64(s[3]), float64(s[5]), 0, 0, 1}
+	r := sm.mul(h).mul(sm.inv())
+	if y.Persp == [3]float32{} {
+		r[6], r[7], r[8] = 0, 0, 1 // (affine stays affine)
+	}
+	y.Transform = [6]float32{float32(r[0]), float32(r[3]), float32(r[1]), float32(r[4]), float32(r[2]), float32(r[5])}
+	if y.Persp != [3]float32{} {
+		y.Persp = [3]float32{float32(r[6]), float32(r[7]), float32(r[8])}
+	}
+}
+
+// mat3 is a 3 x 3 matrix, by rows.
+type mat3 [9]float64
+
+func (a mat3) mul(b mat3) mat3 {
+	var o mat3
+	for i := range 3 {
+		for j := range 3 {
+			o[i*3+j] = a[i*3]*b[j] + a[i*3+1]*b[3+j] + a[i*3+2]*b[6+j]
+		}
+	}
+	return o
+}
+
+func (a mat3) inv() mat3 {
+	d := a[0]*(a[4]*a[8]-a[5]*a[7]) - a[1]*(a[3]*a[8]-a[5]*a[6]) + a[2]*(a[3]*a[7]-a[4]*a[6])
+	if d == 0 {
+		return mat3{1, 0, 0, 0, 1, 0, 0, 0, 1}
+	}
+	return mat3{
+		(a[4]*a[8] - a[5]*a[7]) / d, (a[2]*a[7] - a[1]*a[8]) / d, (a[1]*a[5] - a[2]*a[4]) / d,
+		(a[5]*a[6] - a[3]*a[8]) / d, (a[0]*a[8] - a[2]*a[6]) / d, (a[2]*a[3] - a[0]*a[5]) / d,
+		(a[3]*a[7] - a[4]*a[6]) / d, (a[1]*a[6] - a[0]*a[7]) / d, (a[0]*a[4] - a[1]*a[3]) / d,
+	}
 }

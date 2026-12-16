@@ -172,8 +172,20 @@ type Reset struct {
 	Transforms []TransformFn
 	Filters    []FilterFn
 	ClipInset  *ClipInset
-	// TransformOriginX, Y are transform-origin (in the border box).
+	// TransformOriginX, Y are transform-origin (in the border box), Z
+	// its z offset (px).
 	TransformOriginX, TransformOriginY Length
+	TransformOriginZ                   float32
+	// Perspective is perspective's distance (px; 0 for none), the
+	// perspective its children's transforms are seen in from
+	// PerspectiveOrigin (nil: the middle).
+	Perspective       float32
+	PerspectiveOrigin *[2]Length
+	// Preserve3D is transform-style: preserve-3d (children share their
+	// parent's 3D space); BackfaceHidden backface-visibility: hidden.
+	Preserve3D, BackfaceHidden bool
+	// TransformBox is transform-box ("": view-box, as it is for HTML).
+	TransformBox string
 
 	// Painting effects kept as tokens: later stages parse them.
 	Transform       []css.Token

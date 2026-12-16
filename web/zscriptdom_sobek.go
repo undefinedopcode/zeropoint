@@ -1971,7 +1971,7 @@ func (cs *computedStyle) value(prop string) string {
 			return px32(r[3])
 		}
 		return "auto"
-	case "transform", "transform-origin":
+	case "transform", "transform-origin", "perspective-origin":
 		// Percentages are of the border box.
 		w, h, ok := cs.e.size(cs.n)
 		v, _ := style.ValueIn(c.Style, prop, w, h, ok)

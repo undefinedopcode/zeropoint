@@ -32,3 +32,34 @@ func TestShadowBounds(t *testing.T) {
 		t.Errorf("outer bounds %v, want the blur's reach", b)
 	}
 }
+
+// Moving or scaling a list keeps a perspective layer's map: a point
+// drawn there before is drawn where it moved to (w's sign kept, though
+// the window's origin is behind the eye).
+func TestConjugatePerspective(t *testing.T) {
+	y := Layer{Transform: [6]float32{-5, -0.4, 0, -3, 3200, 90}, Persp: [3]float32{0.0046, 0, -2}}
+	x0, y0, ok := y.Apply(660, 100)
+	if !ok {
+		t.Fatal("not in front of the eye")
+	}
+	if _, _, ok := y.Apply(0, 0); ok {
+		t.Fatal("the origin should be behind the eye")
+	}
+	m := y
+	m.Conjugate([6]float32{1, 0, 0, 1, 30, -20}) // moved
+	if x1, y1, ok := m.Apply(690, 80); !ok || abs32(x1-(x0+30)) > 1e-2 || abs32(y1-(y0-20)) > 1e-2 {
+		t.Errorf("moved: %v %v %v, want %v %v", x1, y1, ok, x0+30, y0-20)
+	}
+	s := y
+	s.Conjugate([6]float32{2, 0, 0, 2, 0, 0}) // scaled about the origin
+	if x1, y1, ok := s.Apply(1320, 200); !ok || abs32(x1-2*x0) > 1e-2 || abs32(y1-2*y0) > 1e-2 {
+		t.Errorf("scaled: %v %v %v, want %v %v", x1, y1, ok, 2*x0, 2*y0)
+	}
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

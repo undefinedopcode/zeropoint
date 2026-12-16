@@ -1740,3 +1740,28 @@ d.style.fontVariant = "tabular-nums no-contextual small-caps slashed-zero";
 		}
 	}
 }
+
+// 3D transforms read back as Chrome gives them: matrix3d() when they
+// aren't 2D, and perspective, its origin, transform-style and
+// backface-visibility.
+func TestTransform3DValues(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><div id=d style="width: 100px; height: 50px"></div>`), "https://e.com/")
+	for _, c := range []struct{ src, want string }{
+		{`var d = document.getElementById("d"), cs = getComputedStyle(d); d.style.transform = "rotateX(40deg)"; cs.transform`,
+			"matrix3d(1, 0, 0, 0, 0, 0.766044, 0.642788, 0, 0, -0.642788, 0.766044, 0, 0, 0, 0, 1)"},
+		{`d.style.transform = "translateZ(0)"; cs.transform`, "matrix(1, 0, 0, 1, 0, 0)"},
+		{`d.style.transform = "translate3d(10px, 20%, 5px) scale3d(2, 1, 1)"; cs.transform`,
+			"matrix3d(2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 10, 5, 1)"},
+		{`d.style.transform = "perspective(100px)"; cs.transform`,
+			"matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.01, 0, 0, 0, 1)"},
+		{`d.style.cssText += "; perspective: 300px; perspective-origin: 0 0; transform-style: preserve-3d; -webkit-backface-visibility: hidden; transform-origin: 10px 10px 5px";
+[cs.perspective, cs.perspectiveOrigin, cs.transformStyle, cs.backfaceVisibility, cs.webkitPerspective, cs.transformOrigin].join("|")`,
+			"300px|0px 0px|preserve-3d|hidden|300px|10px 10px 5px"},
+		{`d.style.cssText = "width: 100px; height: 50px"; [cs.perspective, cs.perspectiveOrigin, cs.transformStyle, cs.backfaceVisibility].join("|")`,
+			"none|50px 25px|flat|visible"},
+	} {
+		if got := eval(t, z, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

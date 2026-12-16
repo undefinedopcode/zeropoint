@@ -1,7 +1,6 @@
 package style
 
 import (
-	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +14,9 @@ import (
 // them.
 func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	if v, ok := fontValueMore(s, p); ok {
+		return v, true
+	}
+	if v, ok := transform3dValue(s, p, w, h, sized); ok {
 		return v, true
 	}
 	sides := [4]string{"top", "right", "bottom", "left"}
@@ -312,10 +314,14 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "transform":
 		return transformValue(s, w, h, sized), true
 	case "transform-origin":
-		if sized {
-			return px(s.TransformOriginX.Resolve(w)) + " " + px(s.TransformOriginY.Resolve(h)), true
+		z := ""
+		if s.TransformOriginZ != 0 {
+			z = " " + px(s.TransformOriginZ)
 		}
-		return orLen(s.TransformOriginX, "50%") + " " + orLen(s.TransformOriginY, "50%"), true
+		if sized {
+			return px(s.TransformOriginX.Resolve(w)) + " " + px(s.TransformOriginY.Resolve(h)) + z, true
+		}
+		return orLen(s.TransformOriginX, "50%") + " " + orLen(s.TransformOriginY, "50%") + z, true
 	case "translate":
 		return toks(s.Translate, p), true
 	case "rotate":
@@ -703,46 +709,14 @@ func transformValue(s *Style, w, h float32, sized bool) string {
 	own := s.Transforms[len(s.Transforms)-min(s.TransformOwn, len(s.Transforms)):]
 	if len(own) == 0 {
 		if v := css.TrimWS(s.Transform); len(v) > 0 && kw(v) != "none" {
-			return serial(v) // one we don't model (3D)
+			return serial(v) // one we don't model
 		}
 		return "none"
 	}
 	if !sized {
 		w, h = 0, 0
 	}
-	m := [6]float64{1, 0, 0, 1, 0, 0}
-	for _, f := range own {
-		var t [6]float64
-		switch f.Name {
-		case "translate":
-			t = [6]float64{1, 0, 0, 1, float64(f.L[0].Resolve(w)), float64(f.L[1].Resolve(h))}
-		case "scale":
-			t = [6]float64{f.N[0], 0, 0, f.N[1], 0, 0}
-		case "rotate":
-			c, sn := math.Cos(f.N[0]), math.Sin(f.N[0])
-			t = [6]float64{c, sn, -sn, c, 0, 0}
-		case "skew":
-			t = [6]float64{1, math.Tan(f.N[1]), math.Tan(f.N[0]), 1, 0, 0}
-		case "matrix":
-			t = [6]float64{f.N[0], f.N[1], f.N[2], f.N[3], f.N[4], f.N[5]}
-		default:
-			continue
-		}
-		m = [6]float64{
-			m[0]*t[0] + m[2]*t[1], m[1]*t[0] + m[3]*t[1],
-			m[0]*t[2] + m[2]*t[3], m[1]*t[2] + m[3]*t[3],
-			m[0]*t[4] + m[2]*t[5] + m[4], m[1]*t[4] + m[3]*t[5] + m[5],
-		}
-	}
-	parts := make([]string, 6)
-	for i, v := range m {
-		v = math.Round(v*1e6) / 1e6
-		if v == 0 {
-			v = 0 // no -0
-		}
-		parts[i] = strconv.FormatFloat(v, 'f', -1, 64)
-	}
-	return "matrix(" + strings.Join(parts, ", ") + ")"
+	return matrixValue(Matrix4(own, w, h))
 }
 
 func isIdent(v string) bool {

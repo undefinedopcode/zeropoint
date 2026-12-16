@@ -3,8 +3,8 @@ package layout
 import (
 	"math"
 
-	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // Effects: a stacking context's opacity, filters, transform and
@@ -13,44 +13,105 @@ import (
 // move it (frame adds them in), and clip-path inset() clips it.
 
 // transformOf is b's transform as a map of the document (about its
-// transform origin), and whether it moves without turning or scaling
-// (then tx, ty are how far). ok is false if it has none.
-func transformOf(b *Box) (m icon.Affine, translate bool, ok bool) {
+// transform origin, and seen in its parent's perspective), and whether
+// it moves without turning or scaling (then tx, ty are how far). ok is
+// false if it has none.
+//
+// In a parent that preserves 3D, b turns in its parent's 3D space: the
+// map is what's left of that once the parent's own (flattened) map,
+// which its layer draws b's through, is undone.
+func transformOf(b *Box) (m homog, translate bool, ok bool) {
 	s := b.Style
 	if s == nil || len(s.Transforms) == 0 || b.Kind == Inline || b.Kind == Text {
-		return icon.Identity, false, false
+		return identityH, false, false
 	}
-	ox := float64(b.X + s.TransformOriginX.Resolve(b.W))
-	oy := float64(b.Y + s.TransformOriginY.Resolve(b.H))
-	m = icon.Affine{1, 0, 0, 1, ox, oy}
-	for _, f := range s.Transforms {
-		var t icon.Affine
-		switch f.Name {
-		case "translate":
-			t = icon.Affine{1, 0, 0, 1, float64(f.L[0].Resolve(b.W)), float64(f.L[1].Resolve(b.H))}
-		case "scale":
-			t = icon.Affine{f.N[0], 0, 0, f.N[1], 0, 0}
-		case "rotate":
-			c, sn := math.Cos(f.N[0]), math.Sin(f.N[0])
-			t = icon.Affine{c, sn, -sn, c, 0, 0}
-		case "skew":
-			t = icon.Affine{1, math.Tan(f.N[1]), math.Tan(f.N[0]), 1, 0, 0}
-		case "matrix":
-			t = icon.Affine{f.N[0], f.N[1], f.N[2], f.N[3], f.N[4], f.N[5]}
-		default:
-			continue
+	m4, _ := space3D(b)
+	m = flatten(m4)
+	if p := parentElement(b); p != nil && p.Style != nil && p.Style.Preserve3D {
+		if pm, ok := space3D(p); ok {
+			if pf := flatten(pm); pf != identityH {
+				m = pf.inv().mul(m).norm()
+			}
 		}
-		m = m.Mul(t)
 	}
-	m = m.Mul(icon.Affine{1, 0, 0, 1, -ox, -oy})
-	translate = math.Abs(m[0]-1) < 1e-9 && math.Abs(m[1]) < 1e-9 && math.Abs(m[2]) < 1e-9 && math.Abs(m[3]-1) < 1e-9
+	translate = m.affine() && math.Abs(m[0]-1) < 1e-9 && math.Abs(m[3]) < 1e-9 && math.Abs(m[1]) < 1e-9 && math.Abs(m[4]-1) < 1e-9
 	return m, translate, true
+}
+
+// space3D is b's transform in its 3D rendering context: its own (about
+// its origin), in its parent's perspective, after its parent's if that
+// preserves 3D (ok: any of them is there).
+func space3D(b *Box) (style.Mat4, bool) {
+	s := b.Style
+	if s == nil || b.Kind == Inline || b.Kind == Text {
+		return style.Identity4, false
+	}
+	m4, ok := style.Identity4, false
+	if len(s.Transforms) > 0 {
+		// The reference box: the border box (view-box, for HTML), or the
+		// content box.
+		x, y, w, h := b.X, b.Y, b.W, b.H
+		if s.TransformBox == "content-box" {
+			x, y = x+b.B[3]+b.P[3], y+b.B[0]+b.P[0]
+			w, h = w-b.B[1]-b.B[3]-b.P[1]-b.P[3], h-b.B[0]-b.B[2]-b.P[0]-b.P[2]
+		}
+		ox := float64(x + s.TransformOriginX.Resolve(w))
+		oy := float64(y + s.TransformOriginY.Resolve(h))
+		oz := float64(s.TransformOriginZ)
+		m4 = style.Translate4(ox, oy, oz).Mul(style.Matrix4(s.Transforms, w, h)).Mul(style.Translate4(-ox, -oy, -oz))
+		ok = true
+	}
+	p := parentElement(b)
+	if p == nil || p.Style == nil {
+		return m4, ok
+	}
+	if p.Style.Perspective > 0 && ok {
+		px, py := float64(p.X+p.W/2), float64(p.Y+p.H/2)
+		if o := p.Style.PerspectiveOrigin; o != nil {
+			px, py = float64(p.X+o[0].Resolve(p.W)), float64(p.Y+o[1].Resolve(p.H))
+		}
+		m4 = style.Translate4(px, py, 0).Mul(style.Perspective4(float64(p.Style.Perspective))).Mul(style.Translate4(-px, -py, 0)).Mul(m4)
+	}
+	if p.Style.Preserve3D {
+		if pm, pok := space3D(p); pok {
+			m4, ok = pm.Mul(m4), true
+		}
+	}
+	return m4, ok
+}
+
+// parentElement is the box of b's parent element (past anonymous boxes).
+func parentElement(b *Box) *Box {
+	p := b.Parent
+	for p != nil && p.Anonymous {
+		p = p.Parent
+	}
+	return p
+}
+
+// facesAway says whether b, turned in its 3D rendering context, shows
+// its back.
+func facesAway(b *Box) bool {
+	m4, ok := space3D(b)
+	if !ok {
+		return false
+	}
+	m := flatten(m4)
+	// Which way round three points about its middle go once mapped.
+	cx, cy := float64(b.X+b.W/2), float64(b.Y+b.H/2)
+	x0, y0, ok0 := m.apply(cx, cy)
+	x1, y1, ok1 := m.apply(cx+1, cy)
+	x2, y2, ok2 := m.apply(cx, cy+1)
+	if !ok0 || !ok1 || !ok2 {
+		return true // (behind the eye)
+	}
+	return (x1-x0)*(y2-y0)-(y1-y0)*(x2-x0) < 0
 }
 
 // shift is how far a translating transform moves b.
 func shift(b *Box) (dx, dy float32) {
 	if m, tr, ok := transformOf(b); ok && tr {
-		return float32(m[4]), float32(m[5])
+		return float32(m[2]), float32(m[5])
 	}
 	return 0, 0
 }
@@ -81,6 +142,9 @@ func (pt *painter) effects(b *Box) func() {
 	}
 	m, translate, hasXf := transformOf(b)
 	turn := hasXf && !translate
+	if s.BackfaceHidden && facesAway(b) {
+		op = 0 // (its back: nothing shows)
+	}
 	clip := s.ClipInset
 	var masks []render.Image
 	var maskArea render.Rect
@@ -130,13 +194,19 @@ func (pt *painter) effects(b *Box) func() {
 	mark := l.Mark()
 	ly := l.BeginLayer(render.Rect{})
 	var dxf [6]float32
+	var dpersp [3]float32
 	if turn {
 		t := pt.t
-		dev := icon.Affine{float64(k), 0, 0, float64(k), float64(t.X + fdx*k), float64(t.Y + fdy*k)}
-		dm := dev.Mul(m).Mul(dev.Invert())
-		for i := range 6 {
-			dxf[i] = float32(dm[i])
+		dev := homog{float64(k), 0, float64(t.X + fdx*k), 0, float64(k), float64(t.Y + fdy*k), 0, 0, 1}
+		dm := dev.mul(m).mul(dev.inv()).norm()
+		if dm.affine() {
+			for i := range dm {
+				dm[i] /= dm[8]
+			}
+		} else {
+			dpersp = [3]float32{float32(dm[6]), float32(dm[7]), float32(dm[8])}
 		}
+		dxf = [6]float32{float32(dm[0]), float32(dm[3]), float32(dm[1]), float32(dm[4]), float32(dm[2]), float32(dm[5])}
 		// What's in it is clipped where it's composited, not before (as
 		// far as the view and a screen round it).
 		v := render.Rect{X: t.X - pt.vw*k, Y: t.Y - pt.vh*k, W: 3 * pt.vw * k, H: 3 * pt.vh * k}
@@ -168,7 +238,7 @@ func (pt *painter) effects(b *Box) func() {
 		ly2 := &l.Layers[ly]
 		ly2.Rect, ly2.Saturation, ly2.Brightness, ly2.Blur = rect, sat, bright, blur*k
 		if turn {
-			ly2.Transform, ly2.Clip = dxf, fclip
+			ly2.Transform, ly2.Persp, ly2.Clip = dxf, dpersp, fclip
 		}
 		ly2.Mask = masks
 		l.EndLayer(ly, op)

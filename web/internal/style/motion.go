@@ -540,12 +540,16 @@ func blendShadows(a, b []Shadow, t float64) ([]Shadow, bool) {
 
 // identity is a transform function that does nothing, of f's kind.
 func identity(f TransformFn) TransformFn {
-	id := TransformFn{Name: f.Name}
+	id := TransformFn{Name: f.Name, Skew: f.Skew}
 	switch f.Name {
 	case "scale":
-		id.N[0], id.N[1] = 1, 1
+		id.N[0], id.N[1], id.N[2] = 1, 1, 1
 	case "matrix":
 		id.N[0], id.N[3] = 1, 1
+	case "matrix3d":
+		id.N[0], id.N[5], id.N[10], id.N[15] = 1, 1, 1, 1
+	case "rotate3d":
+		id.N[0], id.N[1], id.N[2] = f.N[0], f.N[1], f.N[2] // (no turn, about the same axis)
 	}
 	return id
 }
@@ -566,15 +570,32 @@ func blendTransforms(a, b []TransformFn, t float64) ([]TransformFn, bool) {
 			b[i] = identity(f)
 		}
 	}
-	if len(a) != len(b) {
-		return nil, false
+	// Those that pair up blend by their arguments; the rest of the lists,
+	// as matrices.
+	n := 0
+	for n < min(len(a), len(b)) && pairs(a[n], b[n]) {
+		n++
 	}
-	out := make([]TransformFn, len(a))
-	for i := range a {
-		if a[i].Name != b[i].Name {
+	if n == min(len(a), len(b)) && len(a) != len(b) {
+		// One the other's start: it goes on with nothing turning.
+		for len(a) < len(b) {
+			a = append(a, identity(b[len(a)]))
+		}
+		for len(b) < len(a) {
+			b = append(b, identity(a[len(b)]))
+		}
+		n = len(a)
+	}
+	out := make([]TransformFn, n, n+1)
+	if n < len(a) || n < len(b) {
+		m, ok := blendMatrices(a[n:], b[n:], t)
+		if !ok {
 			return nil, false
 		}
-		f := TransformFn{Name: a[i].Name}
+		out = append(out, m)
+	}
+	for i := range n {
+		f := TransformFn{Name: a[i].Name, Skew: a[i].Skew}
 		for j := range 2 {
 			l, ok := blendLength(a[i].L[j], b[i].L[j], t)
 			if !ok {
@@ -582,7 +603,7 @@ func blendTransforms(a, b []TransformFn, t float64) ([]TransformFn, bool) {
 			}
 			f.L[j] = l
 		}
-		for j := range 6 {
+		for j := range 16 {
 			f.N[j] = a[i].N[j] + t*(b[i].N[j]-a[i].N[j])
 		}
 		out[i] = f
@@ -804,6 +825,18 @@ func SameStyle(a, b *Style) bool {
 // Interpolable says whether p blends, rather than switching halfway (a
 // transition of one that doesn't isn't run).
 func Interpolable(p string) bool { _, ok := blenders[p]; return ok }
+
+// Blendable says whether p's values in a and b blend (a transition
+// between values that don't doesn't run).
+func Blendable(a, b *Style, p string) bool {
+	bl, ok := blenders[p]
+	if !ok {
+		return false
+	}
+	var dst Style
+	dst = *b
+	return bl.blend(&dst, a, b, 0.5)
+}
 
 // Interpolate sets dst's p to a step t (0 to 1, eased: it may go past
 // either) from a's to b's.

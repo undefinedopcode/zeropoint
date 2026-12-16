@@ -292,18 +292,21 @@ layout(location = 2) in vec4 aClip;
 layout(location = 3) in vec4 aParams; // opacity, clip radius, used w, used h
 layout(location = 4) in vec4 aSrc;    // the window region the texture holds
 
-// uXform maps where it's drawn to the window: rows (a, c, e), (b, d, f).
-uniform vec3 uXformX, uXformY;
+// uXform maps where it's drawn to the window: rows (a, c, e), (b, d, f),
+// and (g, h, i) dividing them (a perspective).
+uniform vec3 uXformX, uXformY, uXformW;
 
-out vec2 vPos, vWin;
+out vec2 vPos;
+out vec3 vWinH; // the window position, homogeneous (perspective-correct)
 flat out vec4 vRect, vRadii, vClip, vParams, vSrc;
 
 void main() {
 	vec2 p = aRect.xy + corner() * aRect.zw;
 	vPos = p;
-	vWin = vec2(dot(uXformX, vec3(p, 1.0)), dot(uXformY, vec3(p, 1.0)));
+	vec3 q = vec3(p, 1.0);
+	vWinH = vec3(dot(uXformX, q), dot(uXformY, q), dot(uXformW, q));
 	vRect = aRect; vRadii = aRadii; vClip = aClip; vParams = aParams; vSrc = aSrc;
-	gl_Position = toClip(vWin);
+	gl_Position = toClip(vWinH.xy / vWinH.z) * vWinH.z;
 }
 `
 
@@ -314,11 +317,13 @@ uniform vec2 uTexOrigin; // where the used region starts, in texels
 uniform float uTopDown;  // rows stored top first (uploads), not GL's bottom first (layers)
 uniform vec2 uColor;     // saturation, brightness (1, 1: as it is)
 uniform vec2 uRepeat;    // repeat the source rectangle across x, y
-in vec2 vPos, vWin;
+in vec2 vPos;
+in vec3 vWinH;
 flat in vec4 vRect, vRadii, vClip, vParams, vSrc;
 out vec4 fragColor;
 
 void main() {
+	vec2 vWin = vWinH.xy / vWinH.z;
 	vec2 local = vPos - vSrc.xy;
 	// The unrepeated coordinate's derivatives pick the mipmap level, so
 	// there's no seam where a repeat wraps.

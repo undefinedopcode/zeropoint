@@ -254,11 +254,12 @@ void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, 
 		[e setVertexBytes:inst length:20 * sizeof(float) atIndex:0];
 		float u[4] = {w, h, ox, oy};
 		[e setVertexBytes:u length:sizeof u atIndex:1];
-		// Rows (a, c, e), (b, d, f).
-		float x[8] = {1, 0, 0, 0, 0, 1, 0, 0};
+		// Rows (a, c, e), (b, d, f), (g, h, i).
+		float x[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 		if (xf) {
 			x[0] = xf[0], x[1] = xf[2], x[2] = xf[4];
 			x[4] = xf[1], x[5] = xf[3], x[6] = xf[5];
+			x[8] = xf[6], x[9] = xf[7], x[10] = xf[8];
 		}
 		[e setVertexBytes:x length:sizeof x atIndex:2];
 		float f[8] = {tw, th, tox, toy, sat, bright, rx ? 1 : 0, ry ? 1 : 0};

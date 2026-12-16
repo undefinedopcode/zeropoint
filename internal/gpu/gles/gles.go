@@ -200,6 +200,7 @@ static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy
 	glUniform2f(glGetUniformLocation(prog, "uRepeat"), 0, 0);
 	glUniform3f(glGetUniformLocation(prog, "uXformX"), 1, 0, 0);
 	glUniform3f(glGetUniformLocation(prog, "uXformY"), 0, 1, 0);
+	glUniform3f(glGetUniformLocation(prog, "uXformW"), 0, 0, 1);
 	glActiveTexture(GL_TEXTURE0);
 }
 
@@ -209,11 +210,12 @@ static void gp_image_repeat(GLuint prog, int rx, int ry) {
 	glUniform2f(glGetUniformLocation(prog, "uRepeat"), rx ? 1.0f : 0.0f, ry ? 1.0f : 0.0f);
 }
 
-// gp_image_xform maps what the image pipeline draws by the affine
-// transform a b c d e f (after gp_image).
-static void gp_image_xform(GLuint prog, float a, float b, float c, float d, float e, float f) {
+// gp_image_xform maps what the image pipeline draws by the transform
+// a b c d e f, projective by g h i (after gp_image).
+static void gp_image_xform(GLuint prog, float a, float b, float c, float d, float e, float f, float g, float h, float i) {
 	glUniform3f(glGetUniformLocation(prog, "uXformX"), a, c, e);
 	glUniform3f(glGetUniformLocation(prog, "uXformY"), b, d, f);
+	glUniform3f(glGetUniformLocation(prog, "uXformW"), g, h, i);
 }
 
 // gp_upload_image puts w x h premultiplied RGBA pixels (rows top first)
@@ -660,7 +662,7 @@ func (r *Renderer) drawImageColor(cur target, t *rtarget, dst, src render.Rect, 
 
 // drawImageXform is drawImageColor mapped by an affine transform (nil:
 // none).
-func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[6]float32) {
+func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[9]float32) {
 	p := &r.image
 	p.data = append(p.data[:0],
 		dst.X, dst.Y, dst.W, dst.H,
@@ -671,7 +673,8 @@ func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, 
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
 	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0, C.float(sat), C.float(bright))
 	if xf != nil {
-		C.gp_image_xform(p.prog, C.float(xf[0]), C.float(xf[1]), C.float(xf[2]), C.float(xf[3]), C.float(xf[4]), C.float(xf[5]))
+		C.gp_image_xform(p.prog, C.float(xf[0]), C.float(xf[1]), C.float(xf[2]), C.float(xf[3]), C.float(xf[4]), C.float(xf[5]),
+			C.float(xf[6]), C.float(xf[7]), C.float(xf[8]))
 	}
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
 }
@@ -923,9 +926,10 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 				}
 			}
 			C.gp_bind(parent.fbo, C.int(parent.w), C.int(parent.h), 0)
-			clip, xf := render.NoClip, (*[6]float32)(nil)
+			clip, xf := render.NoClip, (*[9]float32)(nil)
 			if ly.Transform != [6]float32{} {
-				xf = &ly.Transform
+				x8 := ly.Xform()
+				xf = &x8
 				if !ly.Clip.Rect.Empty() {
 					clip = ly.Clip
 				}

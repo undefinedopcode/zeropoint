@@ -216,8 +216,8 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 					tr.to = base
 					continue
 				}
-				if style.Same(shown, base, p) {
-					delete(em.trans, p)
+				if style.Same(shown, base, p) || !style.Blendable(shown, base, p) {
+					delete(em.trans, p) // (values that don't blend don't transition)
 					continue
 				}
 				em.trans[p] = &transition{from: shown, to: base, start: now, t: t}

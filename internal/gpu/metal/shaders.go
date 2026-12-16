@@ -303,7 +303,7 @@ struct Img {
 struct ImgV {
 	float4 position [[position]];
 	float2 pos;
-	float2 win;
+	float3 winh; // the window position, homogeneous (perspective-correct)
 	float4 rect [[flat]];
 	float4 radii [[flat]];
 	float4 clip [[flat]];
@@ -311,8 +311,9 @@ struct ImgV {
 	float4 src [[flat]];
 };
 
-// Xf maps where it's drawn to the window: rows (a, c, e), (b, d, f).
-struct Xf { float4 x; float4 y; };
+// Xf maps where it's drawn to the window: rows (a, c, e), (b, d, f),
+// and (g, h, i) dividing them (a perspective).
+struct Xf { float4 x; float4 y; float4 w; };
 
 vertex ImgV image_vs(uint vid [[vertex_id]], constant Img *in [[buffer(0)]], constant U &u [[buffer(1)]],
                      constant Xf &xf [[buffer(2)]]) {
@@ -320,9 +321,10 @@ vertex ImgV image_vs(uint vid [[vertex_id]], constant Img *in [[buffer(0)]], con
 	float2 p = m.rect.xy + corner(vid) * m.rect.zw;
 	ImgV o;
 	o.pos = p;
-	o.win = float2(dot(xf.x.xyz, float3(p, 1.0)), dot(xf.y.xyz, float3(p, 1.0)));
+	float3 q = float3(p, 1.0);
+	o.winh = float3(dot(xf.x.xyz, q), dot(xf.y.xyz, q), dot(xf.w.xyz, q));
 	o.rect = m.rect; o.radii = m.radii; o.clip = m.clip; o.params = m.params; o.src = m.src;
-	o.position = toClip(o.win, u);
+	o.position = toClip(o.winh.xy / o.winh.z, u) * o.winh.z;
 	return o;
 }
 
@@ -354,7 +356,7 @@ fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]
 	float2 p = v.pos - v.rect.xy - half_;
 	float r = p.x < 0.0 ? (p.y < 0.0 ? v.radii.x : v.radii.w) : (p.y < 0.0 ? v.radii.y : v.radii.z);
 	float mask = clamp(0.5 - sdRoundBox(p, half_, r), 0.0, 1.0);
-	return c * v.params.x * mask * clipAlpha(v.win, v.clip, v.params.y);
+	return c * v.params.x * mask * clipAlpha(v.winh.xy / v.winh.z, v.clip, v.params.y);
 }
 
 // ------------------------------------------------------- blur and copy --

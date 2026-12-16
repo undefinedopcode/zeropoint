@@ -218,7 +218,7 @@ func (r *Renderer) syncAtlas(a *render.Atlas) {
 // image draws tex (tw x th), its used region from (tox, toy), with the
 // instance in r.img, by pipeline pipe (blended normally, as a mask, or
 // punching).
-func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, tox, toy, sat, bright float32, rx, ry bool, xf *[6]float32) {
+func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, tox, toy, sat, bright float32, rx, ry bool, xf *[9]float32) {
 	var x *C.float
 	if xf != nil {
 		x = (*C.float)(unsafe.Pointer(&xf[0]))
@@ -292,7 +292,7 @@ func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
 // to used), into dst masked by radii and clip; through a color matrix
 // (saturation, brightness) and an affine transform (nil: none).
 func (r *Renderer) drawImage(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, dst, src render.Rect, used [2]float32,
-	radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[6]float32) {
+	radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[9]float32) {
 	r.img = [20]float32{
 		dst.X, dst.Y, dst.W, dst.H,
 		radii[0], radii[1], radii[2], radii[3],
@@ -513,9 +513,10 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 				}
 			}
 			r.bind(parent, false)
-			clip, xf := render.NoClip, (*[6]float32)(nil)
+			clip, xf := render.NoClip, (*[9]float32)(nil)
 			if ly.Transform != [6]float32{} {
-				xf = &ly.Transform
+				x8 := ly.Xform()
+				xf = &x8
 				if !ly.Clip.Rect.Empty() {
 					clip = ly.Clip
 				}

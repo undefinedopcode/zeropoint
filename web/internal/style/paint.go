@@ -267,15 +267,25 @@ func joinWords(ws [][]css.Token) []css.Token {
 
 // TransformFn is one transform function, with its arguments: lengths
 // (translations, which may be percentages of the box) and numbers
-// (angles in radians, scales, a matrix's six values).
+// (angles in radians, scales, a matrix's values):
+//   - translate: L x, y; N[0] z (px)
+//   - scale: N x, y, z
+//   - rotate: N[0] (about z)
+//   - rotate3d: N[0:3] the axis, N[3] the angle
+//   - skew: N x, y
+//   - matrix: N[0:6]; matrix3d: N[0:16] (by columns)
+//   - perspective: N[0] the distance (px; 0 for none)
 type TransformFn struct {
-	Name string // matrix translate scale rotate skew (2D)
+	Name string
 	L    [2]Length
-	N    [6]float64
+	N    [16]float64
+	// Skew is skewx or skewy for those (which don't interpolate with
+	// each other, nor with skew()).
+	Skew string
 }
 
 // transforms parses transform's functions (nil for none, or any it
-// doesn't know: a 3D one, say).
+// doesn't know).
 func (c *computer) transforms(v []css.Token) []TransformFn {
 	if len(v) == 0 || kw(v) == "none" {
 		return nil
@@ -334,22 +344,73 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 				}
 			}
 			f.L, ok = [2]Length{a, b}, ok1 && ok2
-		case "scale", "scalex", "scaley", "scale3d":
+			if name == "translate3d" {
+				z, ok3 := c.u.parseLength(args[min(2, len(args)-1)], allowNeg)
+				f.N[0], ok = float64(z.Resolve(0)), ok && ok3 && len(args) == 3 && !z.hasPct()
+			}
+		case "translatez":
+			f.Name = "translate"
+			z, ok1 := ln(0)
+			f.L, f.N[0], ok = [2]Length{Px(0), Px(0)}, float64(z.Resolve(0)), ok1 && !z.hasPct() && len(args) == 1
+		case "scale", "scalex", "scaley", "scale3d", "scalez":
 			f.Name = "scale"
 			x, ok1 := num(0, 1)
 			y, ok2 := num(1, x)
+			z := 1.0
 			switch name {
 			case "scalex":
 				y = 1
 			case "scaley":
 				x, y = 1, x
+			case "scalez":
+				x, y, z = 1, 1, x
+			case "scale3d":
+				z, ok = num(2, 1)
+				ok1 = ok1 && ok && len(args) == 3
 			}
-			f.N[0], f.N[1], ok = x, y, ok1 && ok2
+			f.N[0], f.N[1], f.N[2], ok = x, y, z, ok1 && ok2
+		case "rotatex", "rotatey", "rotate3d":
+			f.Name = "rotate3d"
+			switch name {
+			case "rotatex":
+				f.N[0] = 1
+				f.N[3], ok = ang(0)
+			case "rotatey":
+				f.N[1] = 1
+				f.N[3], ok = ang(0)
+			default:
+				if len(args) != 4 {
+					return nil
+				}
+				for i := range 3 {
+					if f.N[i], ok = num(i, 0); !ok {
+						return nil
+					}
+				}
+				f.N[3], ok = ang(3)
+			}
+		case "perspective":
+			f.Name = "perspective"
+			if len(args) == 1 && kw(args[0]) == "none" {
+				break
+			}
+			d, ok1 := ln(0)
+			f.N[0], ok = float64(d.Resolve(0)), ok1 && !d.hasPct() && d.Resolve(0) >= 0 && len(args) == 1
+		case "matrix3d":
+			f.Name = "matrix3d"
+			if len(args) != 16 {
+				return nil
+			}
+			for i := range 16 {
+				if f.N[i], ok = num(i, 0); !ok {
+					return nil
+				}
+			}
 		case "rotate", "rotatez":
 			f.Name = "rotate"
 			f.N[0], ok = ang(0)
 		case "skew", "skewx", "skewy":
-			f.Name = "skew"
+			f.Name, f.Skew = "skew", strings.TrimPrefix(name, "skew")
 			x, ok1 := ang(0)
 			y, ok2 := ang(1)
 			switch name {
@@ -370,8 +431,6 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 					break
 				}
 			}
-		case "translatez", "perspective":
-			continue // nothing in 2D
 		default:
 			return nil
 		}
@@ -603,8 +662,12 @@ func (c *computer) paintValues() {
 	s.TransformOriginX, s.TransformOriginY = Pct(50), Pct(50)
 	if len(s.TransformOrigin) > 0 {
 		ws := words(css.TrimWS(s.TransformOrigin))
-		if len(ws) > 2 {
-			ws = ws[:2] // the z offset doesn't matter in 2D
+		s.TransformOriginZ = 0
+		if len(ws) == 3 {
+			if z, ok := c.u.parseLength(ws[2], allowNeg); ok && !z.hasPct() {
+				s.TransformOriginZ = z.Resolve(0)
+			}
+			ws = ws[:2]
 		}
 		if x, y, ok := c.position(join(ws)); ok {
 			s.TransformOriginX, s.TransformOriginY = x, y

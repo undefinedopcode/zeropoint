@@ -1,0 +1,212 @@
+package style
+
+import (
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// 3D transforms: transform's functions as a 4 x 4 matrix, perspective,
+// perspective-origin, transform-style and backface-visibility.
+
+// Mat4 is a 4 x 4 matrix, by rows, for column vectors (x' = M x).
+type Mat4 [16]float64
+
+// Identity4 is the identity matrix.
+var Identity4 = Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+
+// Mul is a b (b first, then a).
+func (a Mat4) Mul(b Mat4) Mat4 {
+	var o Mat4
+	for i := range 4 {
+		for j := range 4 {
+			o[i*4+j] = a[i*4]*b[j] + a[i*4+1]*b[4+j] + a[i*4+2]*b[8+j] + a[i*4+3]*b[12+j]
+		}
+	}
+	return o
+}
+
+// Translate4 moves by x, y, z.
+func Translate4(x, y, z float64) Mat4 {
+	return Mat4{1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1}
+}
+
+// Perspective4 is a perspective from distance d (none for 0).
+func Perspective4(d float64) Mat4 {
+	m := Identity4
+	if d > 0 {
+		m[14] = -1 / max(d, 1)
+	}
+	return m
+}
+
+// Is2D says whether m is a 2D transform.
+func (m Mat4) Is2D() bool {
+	return m[2] == 0 && m[6] == 0 && m[8] == 0 && m[9] == 0 && m[10] == 1 && m[11] == 0 &&
+		m[12] == 0 && m[13] == 0 && m[14] == 0 && m[15] == 1
+}
+
+// Matrix4 is the transform functions fs as one matrix, for a box w x h
+// (what percentages are of).
+func Matrix4(fs []TransformFn, w, h float32) Mat4 {
+	m := Identity4
+	for _, f := range fs {
+		var t Mat4
+		n := f.N
+		switch f.Name {
+		case "translate":
+			t = Translate4(float64(f.L[0].Resolve(w)), float64(f.L[1].Resolve(h)), n[0])
+		case "scale":
+			t = Mat4{n[0], 0, 0, 0, 0, n[1], 0, 0, 0, 0, n[2], 0, 0, 0, 0, 1}
+		case "rotate":
+			c, s := math.Cos(n[0]), math.Sin(n[0])
+			t = Mat4{c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+		case "rotate3d":
+			t = rotate4(n[0], n[1], n[2], n[3])
+		case "skew":
+			t = Mat4{1, math.Tan(n[0]), 0, 0, math.Tan(n[1]), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+		case "matrix":
+			t = Mat4{n[0], n[2], 0, n[4], n[1], n[3], 0, n[5], 0, 0, 1, 0, 0, 0, 0, 1}
+		case "matrix3d":
+			for r := range 4 {
+				for c := range 4 {
+					t[r*4+c] = n[c*4+r]
+				}
+			}
+		case "perspective":
+			t = Perspective4(n[0])
+		default:
+			continue
+		}
+		m = m.Mul(t)
+	}
+	return m
+}
+
+// rotate4 turns by angle a about the axis (x, y, z), as CSS's rotate3d.
+func rotate4(x, y, z, a float64) Mat4 {
+	l := math.Sqrt(x*x + y*y + z*z)
+	if l == 0 {
+		return Identity4
+	}
+	x, y, z = x/l, y/l, z/l
+	sc := math.Sin(a/2) * math.Cos(a/2)
+	sq := math.Sin(a/2) * math.Sin(a/2)
+	return Mat4{
+		1 - 2*(y*y+z*z)*sq, 2 * (x*y*sq - z*sc), 2 * (x*z*sq + y*sc), 0,
+		2 * (x*y*sq + z*sc), 1 - 2*(x*x+z*z)*sq, 2 * (y*z*sq - x*sc), 0,
+		2 * (x*z*sq - y*sc), 2 * (y*z*sq + x*sc), 1 - 2*(x*x+y*y)*sq, 0,
+		0, 0, 0, 1,
+	}
+}
+
+// matrixValue serializes m as getComputedStyle does: matrix() if it's
+// 2D, else matrix3d() (by columns).
+func matrixValue(m Mat4) string {
+	f := func(v float64) string {
+		v = math.Round(v*1e6) / 1e6
+		if v == 0 {
+			v = 0 // no -0
+		}
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	if m.Is2D() {
+		return "matrix(" + strings.Join([]string{f(m[0]), f(m[4]), f(m[1]), f(m[5]), f(m[3]), f(m[7])}, ", ") + ")"
+	}
+	parts := make([]string, 0, 16)
+	for c := range 4 {
+		for r := range 4 {
+			parts = append(parts, f(m[r*4+c]))
+		}
+	}
+	return "matrix3d(" + strings.Join(parts, ", ") + ")"
+}
+
+func (l Length) hasPct() bool { return l.Pct != 0 || l.pct }
+
+func init() {
+	reg("perspective", false, "none", func(c *computer, v []css.Token) bool {
+		if kw(v) == "none" {
+			c.s.Perspective = 0
+			return true
+		}
+		l, ok := c.u.parseLength(v, 0)
+		if !ok || l.hasPct() {
+			return false
+		}
+		c.s.Perspective = max(l.Resolve(0), 1e-3) // (0px: as close as can be)
+		return true
+	}, field(func(s *Style) *float32 { return &s.Perspective }))
+	reg("perspective-origin", false, "50% 50%", func(c *computer, v []css.Token) bool {
+		x, y, ok := c.position(v)
+		if ok {
+			c.s.PerspectiveOrigin = &[2]Length{x, y}
+		}
+		return ok
+	}, field(func(s *Style) **[2]Length { return &s.PerspectiveOrigin }))
+	reg("transform-style", false, "flat", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "flat", "preserve-3d":
+			c.s.Preserve3D = k == "preserve-3d"
+			return true
+		}
+		return false
+	}, field(func(s *Style) *bool { return &s.Preserve3D }))
+	reg("backface-visibility", false, "visible", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "visible", "hidden":
+			c.s.BackfaceHidden = k == "hidden"
+			return true
+		}
+		return false
+	}, field(func(s *Style) *bool { return &s.BackfaceHidden }))
+	reg("transform-box", false, "view-box", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "content-box", "border-box", "fill-box", "stroke-box", "view-box":
+			c.s.TransformBox = k
+			if k == "view-box" {
+				c.s.TransformBox = ""
+			}
+			return true
+		}
+		return false
+	}, field(func(s *Style) *string { return &s.TransformBox }))
+	for _, n := range []string{"perspective", "perspective-origin", "transform-style", "backface-visibility"} {
+		aliases["-webkit-"+n] = n
+	}
+}
+
+// transform3dValue is the computed value of the properties here.
+func transform3dValue(s *Style, p string, w, h float32, sized bool) (string, bool) {
+	switch p {
+	case "perspective":
+		if s.Perspective == 0 {
+			return "none", true
+		}
+		return px(s.Perspective), true
+	case "perspective-origin":
+		x, y := Pct(50), Pct(50)
+		if o := s.PerspectiveOrigin; o != nil {
+			x, y = o[0], o[1]
+		}
+		if sized {
+			return px(x.Resolve(w)) + " " + px(y.Resolve(h)), true
+		}
+		return x.String() + " " + y.String(), true
+	case "transform-box":
+		return orDefault(s.TransformBox, "view-box"), true
+	case "transform-style":
+		if s.Preserve3D {
+			return "preserve-3d", true
+		}
+		return "flat", true
+	case "backface-visibility":
+		if s.BackfaceHidden {
+			return "hidden", true
+		}
+		return "visible", true
+	}
+	return "", false
+}
