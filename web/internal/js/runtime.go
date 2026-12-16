@@ -348,6 +348,12 @@ func (r *Runtime) SetFinalizationScheduler(schedule func(job func() error)) {
 // print as native code.
 func (r *Runtime) MarkBuiltin(name string) { r.rt.MarkBuiltin(name) }
 
+// NativizeBuiltins makes the builtin scripts' functions on interfaces'
+// prototypes (and their statics, and global functions) as natives are:
+// not constructors, without prototype properties. It's for once the
+// builtin scripts have run.
+func (r *Runtime) NativizeBuiltins() { r.rt.NativizeBuiltins() }
+
 // StackFrame is a script frame on the call stack.
 type StackFrame = interp.StackFrame
 
@@ -634,7 +640,9 @@ func (r *Runtime) NewFunction(name string, length int, f Func) *Object {
 	if r.foreign() {
 		return inRealm(r, func() *Object { return r.NewFunction(name, length, f) })
 	}
-	return (*Object)(&r.rt.NewNative(name, length, r.native(f)).Object)
+	fn := r.rt.NewNative(name, length, r.native(f))
+	fn.MarkAPI()
+	return (*Object)(&fn.Object)
 }
 
 // NewConstructor is a constructor written in Go: f is called with
@@ -676,7 +684,9 @@ func (r *Runtime) NewConstructor(name string, length int, f Func, proto *Object)
 	if proto != nil && name != "" {
 		r.rt.RegisterHostProto(name, (*object.Object)(proto))
 	}
-	self = &r.rt.NewNativeCtor(name, length, r.native(f), ctor, (*object.Object)(proto)).Object
+	fn := r.rt.NewNativeCtor(name, length, r.native(f), ctor, (*object.Object)(proto))
+	fn.MarkAPI()
+	self = &fn.Object
 	return (*Object)(self)
 }
 

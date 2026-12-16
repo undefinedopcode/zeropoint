@@ -1000,13 +1000,15 @@ func (e *scriptEnv) textMetrics(r textRun) js.Value {
 		"actualBoundingBoxRight":   r.right + r.alignX,
 		"actualBoundingBoxAscent":  r.top - s,
 		"actualBoundingBoxDescent": -r.bottom + s,
-		"fontBoundingBoxAscent":    r.ascent - s,
-		"fontBoundingBoxDescent":   r.descent + s,
-		"emHeightAscent":           r.ascent - s,
-		"emHeightDescent":          r.descent + s,
-		"hangingBaseline":          r.ascent*0.8 - s,
-		"alphabeticBaseline":       -s,
-		"ideographicBaseline":      -r.descent - s,
+		// (the font's ascent and descent in whole pixels, as Blink's
+		// metrics are)
+		"fontBoundingBoxAscent":  math.Round(r.ascent) - s,
+		"fontBoundingBoxDescent": math.Round(r.descent) + s,
+		"emHeightAscent":         r.ascent - s,
+		"emHeightDescent":        r.descent + s,
+		"hangingBaseline":        r.ascent*0.8 - s,
+		"alphabeticBaseline":     -s,
+		"ideographicBaseline":    -r.descent - s,
 	}
 	o := e.vm.NewObjectWithProto(e.protos["TextMetrics"])
 	o.SetSlot(tmSym, m)

@@ -186,17 +186,19 @@ func (e *scriptEnv) acc(o *sobek.Object, name string, get getter, set setter) {
 	g := vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
 		n := e.nodeOf(c.This)
 		if n == nil {
-			return sobek.Undefined()
+			panic(vm.NewTypeError("Illegal invocation"))
 		}
 		return e.value(get(n))
 	})
 	var s sobek.Value
 	if set != nil {
 		s = vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
-			if n := e.nodeOf(c.This); n != nil {
-				e.mutOp++
-				set(n, c.Argument(0))
+			n := e.nodeOf(c.This)
+			if n == nil {
+				panic(vm.NewTypeError("Illegal invocation"))
 			}
+			e.mutOp++
+			set(n, c.Argument(0))
 			return sobek.Undefined()
 		})
 	}

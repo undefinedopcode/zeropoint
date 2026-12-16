@@ -7169,8 +7169,17 @@
     g.dispatchEvent(ev);
   });
   if (g.HTMLIFrameElement) {
-    Object.defineProperty(g.HTMLIFrameElement.prototype, "contentWindow", { get: function () { return winProxy(host.frameOf(this)); }, configurable: true, enumerable: true });
-    Object.defineProperty(g.HTMLIFrameElement.prototype, "contentDocument", { get: function () { return host.frameDoc(this); }, configurable: true, enumerable: true });
+    var IF = g.HTMLIFrameElement;
+    Object.defineProperties(IF.prototype, {
+      contentWindow: { get: Object.getOwnPropertyDescriptor({ get contentWindow() {
+        if (!(this instanceof IF)) throw new TypeError("Illegal invocation");
+        return winProxy(host.frameOf(this));
+      } }, "contentWindow").get, configurable: true, enumerable: true },
+      contentDocument: { get: Object.getOwnPropertyDescriptor({ get contentDocument() {
+        if (!(this instanceof IF)) throw new TypeError("Illegal invocation");
+        return host.frameDoc(this);
+      } }, "contentDocument").get, configurable: true, enumerable: true },
+    });
   }
 
   // ------------------------------------- permissions and geolocation --

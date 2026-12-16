@@ -170,20 +170,23 @@ type setter func(n *dom.Node, v js.Value)
 
 func (e *scriptEnv) acc(o *js.Object, name string, get getter, set setter) {
 	vm := e.vm
+	// (a receiver that isn't a node is WebIDL's "Illegal invocation")
 	g := vm.ToValue(func(c js.Call) js.Value {
 		n := e.nodeOf(c.This)
 		if n == nil {
-			return js.Undefined
+			panic(vm.TypeError("Illegal invocation"))
 		}
 		return e.value(get(n))
 	})
 	var s js.Value
 	if set != nil {
 		s = vm.ToValue(func(c js.Call) js.Value {
-			if n := e.nodeOf(c.This); n != nil {
-				e.mutOp++
-				set(n, c.Arg(0))
+			n := e.nodeOf(c.This)
+			if n == nil {
+				panic(vm.TypeError("Illegal invocation"))
 			}
+			e.mutOp++
+			set(n, c.Arg(0))
 			return js.Undefined
 		})
 	}
@@ -758,6 +761,9 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
     }
   });
 })(__builtins); delete globalThis.__builtins;`)
+	// (the builtin scripts' methods and accessors as natives: no
+	// prototype, not constructors)
+	e.vm.NativizeBuiltins()
 }
 
 // setupNode is Node's and CharacterData's members.

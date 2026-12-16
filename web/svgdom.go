@@ -15,6 +15,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
 
@@ -276,17 +277,15 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 		b.add(x+svg.Length(n.Attr("width"), w), y+svg.Length(n.Attr("height"), h))
 		return b
 	case "text", "tspan":
-		// (no glyph metrics here: a box of the font size, half an em a
-		// character)
-		fs := 16.0
-		if v := n.Attr("font-size"); v != "" {
-			fs = svg.Length(v, 16)
+		// (its glyphs' advances, on a line from its first x and y)
+		x, y, asc, desc, adv := e.svgTextAdvances(n)
+		total := 0.0
+		for _, a := range adv {
+			total += a
 		}
-		x, y := svg.Length(n.Attr("x"), w), svg.Length(n.Attr("y"), h)
-		chars := float64(len([]rune(strings.TrimSpace(n.TextContent()))))
-		if chars > 0 {
-			b.add(x, y-0.8*fs)
-			b.add(x+0.5*fs*chars, y+0.2*fs)
+		if len(adv) > 0 {
+			b.add(x, y-asc)
+			b.add(x+total, y+desc)
 		}
 		return b
 	}
@@ -417,6 +416,56 @@ func (e *scriptEnv) svgGeom(n *dom.Node, op string, a float64) []float64 {
 	case "viewport":
 		w, h := e.svgViewport(n)
 		return []float64{w, h}
+	case "text":
+		x, y, asc, desc, adv := e.svgTextAdvances(n)
+		return append([]float64{x, y, asc, desc}, adv...)
 	}
 	return nil
+}
+
+// svgTextAdvances is a text content element's text, shaped in its
+// font: where it starts (its first x and y), its font's ascent and
+// descent, and how far each of its characters moves the pen, a UTF-16
+// unit each (as SVG counts them: a character's second unit 0), its
+// white space collapsed as SVG's default has it.
+func (e *scriptEnv) svgTextAdvances(n *dom.Node) (x, y, ascent, descent float64, adv []float64) {
+	z := e.envOf(n).z
+	z.scriptStyled()
+	s := strings.Join(strings.Fields(n.TextContent()), " ")
+	f := svg.Font{Size: 16, Weight: 400}
+	if c := style.Of(n); c != nil {
+		f = svg.Font{Families: c.Font.Families, Size: float64(c.Font.Size), Weight: c.Font.Weight,
+			Italic: c.Font.Style == "italic" || c.Font.Style == "oblique"}
+	}
+	w, h := e.svgViewport(n)
+	first := func(k string, dim float64) float64 {
+		if v := strings.Fields(strings.ReplaceAll(n.Attr(k), ",", " ")); len(v) > 0 {
+			return svg.Length(v[0], dim)
+		}
+		return 0
+	}
+	x, y = first("x", w), first("y", h)
+	rs := []rune(s)
+	run := z.svgShape(s, f)
+	ascent, descent = run.Ascent, run.Descent
+	byRune := make([]float64, len(rs))
+	shaped := len(run.Glyphs) > 0
+	for _, g := range run.Glyphs {
+		if g.Cluster >= 0 && g.Cluster < len(rs) {
+			byRune[g.Cluster] += g.Advance
+		}
+	}
+	if !shaped { // (no fonts: half an em a character)
+		for i := range byRune {
+			byRune[i] = f.Size / 2
+		}
+		ascent, descent = 0.8*f.Size, 0.2*f.Size
+	}
+	for i, r := range rs {
+		adv = append(adv, byRune[i])
+		if r > 0xffff {
+			adv = append(adv, 0)
+		}
+	}
+	return
 }

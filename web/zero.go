@@ -635,8 +635,14 @@ func xmlType(ctype string) bool {
 }
 
 func (z *Zero) env(w, h float32, dark bool) css.Env {
-	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), Scale: 1, Dark: dark, ReducedMotion: z.reduced}
+	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: screenWidth, DeviceHeight: screenHeight,
+		Scale: 1, Dark: dark, ReducedMotion: z.reduced}
 }
+
+// screenWidth and screenHeight are the screen's size, as pages see it
+// (window.screen, device-width and device-height): a common one, not
+// the real display's.
+const screenWidth, screenHeight = 1920, 1080
 
 // imageEnv is what d's images choose their sources (srcset) for: its
 // viewport, and the device's pixels per CSS pixel.

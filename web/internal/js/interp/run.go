@@ -11,6 +11,15 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
+// runPad does nothing: it's here, just before run, to move run 32 bytes
+// (a function's alignment), so its loop's at 32 mod 64. At 0 mod 64 the
+// same code runs ~10% slower on Zen 4, from layout alone; the benchmark
+// (bench) reports where run is. As other code changes, this may need
+// taking out or putting back.
+//
+//go:noinline
+func runPad() {}
+
 // run runs the top frame till the frame at entry returns or throws.
 //
 // The loop keeps the top frame's state in locals. Anything that can run
@@ -607,7 +616,12 @@ outer:
 					// frames, its result goes straight in and this loop goes on.
 					stack0, frames0 := &rt.stack[0], &rt.frames[0]
 					rt.nativeDepth++
+					// (the frame's marked as in the native it calls, for
+					// errors' stacks: its call instruction says which)
+					fi := len(rt.frames) - 1
+					fr.flags |= frInNative
 					res, th = callee.alt.native(rt, regs[argBase-1], args)
+					rt.frames[fi].flags &^= frInNative
 					rt.nativeDepth--
 					if th == nil && atomic.LoadUint32(&rt.interrupted)&1 != 0 {
 						// Stopped while in the native (a long layout, say):

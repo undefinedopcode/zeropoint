@@ -495,7 +495,12 @@ func (rt *Runtime) InstanceOf(v, c value.Value) (bool, *Throw) {
 	}
 	hf := fnOfValue(h)
 	if hf == rt.hasInstanceFn && hf != nil {
-		return rt.ordinaryHasInstance(c, v)
+		// (Function.prototype[Symbol.hasInstance], as if called: its
+		// frame's in an error's stack)
+		rt.natives = append(rt.natives, nativeAt{hf, c, int32(len(rt.frames)), false})
+		ok, th := rt.ordinaryHasInstance(c, v)
+		rt.popNative()
+		return ok, th
 	}
 	if !h.IsNullish() {
 		if hf == nil {
@@ -529,7 +534,7 @@ func (rt *Runtime) ordinaryHasInstance(c, v value.Value) (bool, *Throw) {
 	}
 	p := object.Of(pv)
 	if p == nil {
-		return false, rt.typeError("Function has non-object prototype in instanceof check")
+		return false, rt.typeError("Function has non-object prototype '%s' in instanceof check", rt.describe(pv))
 	}
 	for q := o; ; {
 		if q, th = rt.getPrototypeOf(q); th != nil || q == nil {

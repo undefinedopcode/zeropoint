@@ -948,8 +948,19 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		o.inserted(n) // into another window's document: its to run
 		return
 	}
-	var blank []*dom.Node // iframes with nothing to load
+	var blank, iframes []*dom.Node // iframes with nothing to load; all of them
 	defer func() {
+		// An iframe put in has its window at once (window[i] and
+		// window.length see it as the insertion returns, as in browsers).
+		made := false
+		for _, x := range iframes {
+			if x.Connected() && e.z.ensureFrame(x) != nil {
+				made = true
+			}
+		}
+		if made {
+			e.z.framesUpdate(true)
+		}
 		// An iframe put in with no src or srcdoc has its about:blank at
 		// once: its load fires now, before the insertion returns, as in
 		// browsers (pages wait for it to give the frame its src).
@@ -962,6 +973,9 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 	n.Walk(func(x *dom.Node) bool {
 		if blankIframe(x) && x.Connected() {
 			blank = append(blank, x)
+		}
+		if x.Is(atom.Iframe) && x.Namespace == "" && x.Connected() {
+			iframes = append(iframes, x)
 		}
 		if x.Connected() {
 			e.cspMeta(x)

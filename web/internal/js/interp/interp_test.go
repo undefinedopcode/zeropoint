@@ -929,3 +929,23 @@ try { Object.keys(p); "no" } catch (e) { e instanceof RangeError }`, "true"},
 		}
 	}
 }
+
+// An error's stack has the builtins' frames in it, named as V8 names
+// them (the receiver's type, or "new"), but not its constructor's own.
+func TestNativeFrames(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var s; try { Object.create(function f() {}).toString() } catch (e) { s = e.stack } s.split("\n")[1]`, "    at Function.toString (<anonymous>)"},
+		{`var s; try { Object.create(new Proxy(Math.random, {})).toString() } catch (e) { s = e.stack } s.split("\n")[1]`, "    at Object.toString (<anonymous>)"},
+		{`var s; try { Math.random instanceof Math.random } catch (e) { s = e.stack } s.split("\n").slice(0, 2).join("|")`,
+			"TypeError: Function has non-object prototype 'undefined' in instanceof check|    at Function.[Symbol.hasInstance] (<anonymous>)"},
+		{`var s; try { var p = new Proxy(Math.random, {}); p instanceof p } catch (e) { s = e.stack } s.split("\n")[1]`, "    at Proxy.[Symbol.hasInstance] (<anonymous>)"},
+		{`var s; function g() { [1].map(function h() { throw new Error("x") }) } try { g() } catch (e) { s = e.stack } s.split("\n").slice(1, 4).join("|")`,
+			"    at h (test.js:1:56)|    at Array.map (<anonymous>)|    at g (test.js:1:27)"},
+		{`new Error("x").stack.split("\n")[1]`, "    at test.js:1:5"},
+		{`var s; try { new Promise(function () { throw new Error("y") }) } catch (e) {} new Promise(function (res) { s = new Error("z").stack }); s.split("\n")[2]`, "    at new Promise (<anonymous>)"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.src, got, c.want)
+		}
+	}
+}

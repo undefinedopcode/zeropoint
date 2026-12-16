@@ -8,6 +8,8 @@ import (
 // the user's preferences.
 type Env struct {
 	Width, Height float64
+	// DeviceWidth and DeviceHeight are the screen's (0: the viewport's).
+	DeviceWidth, DeviceHeight float64
 	// Scale is device pixels per CSS pixel.
 	Scale         float64
 	Dark          bool
@@ -288,11 +290,29 @@ func rangeCmp(name, op string, value []Token, flipped bool, env Env) (bool, bool
 // featureValue is a range feature's value in env.
 func featureValue(name string, env Env) (float64, bool) {
 	switch name {
-	case "width", "device-width", "inline-size":
+	case "device-width":
+		if env.DeviceWidth > 0 {
+			return env.DeviceWidth, true
+		}
 		return env.Width, true
-	case "height", "device-height", "block-size":
+	case "device-height":
+		if env.DeviceHeight > 0 {
+			return env.DeviceHeight, true
+		}
 		return env.Height, true
-	case "aspect-ratio", "device-aspect-ratio":
+	case "device-aspect-ratio":
+		if env.DeviceWidth > 0 && env.DeviceHeight > 0 {
+			return env.DeviceWidth / env.DeviceHeight, true
+		}
+		if env.Height == 0 {
+			return 0, true
+		}
+		return env.Width / env.Height, true
+	case "width", "inline-size":
+		return env.Width, true
+	case "height", "block-size":
+		return env.Height, true
+	case "aspect-ratio":
 		if env.Height == 0 {
 			return 0, true
 		}

@@ -110,7 +110,14 @@ const (
 	callable                      // the runtime's function object, embedding this one
 	classed                       // ext.class is set
 	proxied                       // a Proxy: (classed too) Get and Set stop at it
+	noCtor                        // a function that isn't a constructor, though its code would be
 )
+
+// SetNoConstruct marks o (a function) not a constructor.
+func (o *Object) SetNoConstruct() { o.flags |= noCtor }
+
+// NoConstruct reports whether SetNoConstruct marked o.
+func (o *Object) NoConstruct() bool { return o.flags&noCtor != 0 }
 
 // SetProxy marks o (which has class hooks) as a Proxy: a Get or Set
 // that reaches it, on it or as a prototype, gives the caller a proxy

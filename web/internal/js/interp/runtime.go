@@ -8,6 +8,7 @@ package interp
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -63,6 +64,8 @@ type fnAlt struct {
 	fields *Function      // a class constructor's initializer of its instances' fields
 	realm  uint16         // a native's realm's id
 	ref    *realmState    // that realm (it lives while its functions do)
+	api    bool           // the host's (a web API's: not in errors' stacks, as Blink's aren't)
+	class  bool           // a class's default constructor (written in JS, though native)
 	// src is a class's source text, its default constructor having none
 	// of its own (for toString).
 	src string
@@ -109,7 +112,7 @@ func fnOfValue(v value.Value) *Function { return fnOf(object.Of(v)) }
 func (f *Function) IsConstructor() bool {
 	switch {
 	case f.code != nil:
-		return !f.code.Arrow && !f.code.Method && !f.code.Generator && !f.code.Async
+		return !f.code.Arrow && !f.code.Method && !f.code.Generator && !f.code.Async && !f.NoConstruct()
 	case f.boundFn() != nil:
 		return f.alt.bound.target.IsConstructor()
 	}
@@ -152,6 +155,7 @@ const (
 	frConstruct uint8 = 1 << iota // a [[Construct]]: a non-object result is this
 	frDerived                     // a derived class's constructor: this is new.target until super() binds it
 	frThisBound                   // (frDerived) super() has run
+	frInNative                    // in the native its call (before pc) calls
 )
 
 // maxFrames is how deep calls go before a RangeError.
@@ -170,7 +174,10 @@ type Runtime struct {
 	interrupted uint32
 	backEdges   uint32
 	nativeDepth int32
-	realmID     uint16 // the current realm's id
+	// natives are the native calls running, the innermost last (for
+	// errors' stacks: V8 shows builtins' frames too).
+	natives []nativeAt
+	realmID uint16 // the current realm's id
 
 	realmState // the current realm's
 
@@ -267,6 +274,7 @@ type realmState struct {
 
 // New makes a runtime with the standard global objects.
 func New() *Runtime {
+	runPad() // (kept, for run's alignment)
 	tab := atom.NewTable()
 	rt := &Runtime{Atoms: tab, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
 		joining: map[*object.Object]bool{}}
@@ -480,7 +488,9 @@ func (rt *Runtime) callFn(fn *Function, this value.Value, args []value.Value) (v
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
 		}
+		rt.natives = append(rt.natives, nativeAt{fn, this, int32(len(rt.frames)), false})
 		v, th := fn.alt.native(rt, this, args)
+		rt.popNative()
 		rt.nativeDepth--
 		return v, th
 	case fn.boundFn() != nil:
@@ -530,7 +540,9 @@ func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
 		}
+		rt.natives = append(rt.natives, nativeAt{fn, value.Undefined, int32(len(rt.frames)), true})
 		v, th := fn.alt.ctor(rt, args, newTarget)
+		rt.popNative()
 		rt.nativeDepth--
 		return v, th
 	case fn.boundFn() != nil:
@@ -737,6 +749,117 @@ func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
 	f.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(length)), atom.New(name).Value()})
 	f.SetCallable()
 	return f
+}
+
+// NativizeBuiltins makes the functions the builtin scripts (MarkBuiltin)
+// put on interfaces' prototypes, and as their statics, as a browser's
+// natives are: not constructors, with no prototype property. (Pages
+// test for it, telling an API that's patched from a real one.) It's for
+// once they've run.
+func (rt *Runtime) NativizeBuiltins() {
+	g := rt.Global
+	if g == nil {
+		return
+	}
+	proto := rt.atoms.prototype
+	nativize := func(v value.Value) {
+		f := fnOfValue(v)
+		if f == nil || f.code == nil || f.code.Class != 0 || f.code.File == nil || !rt.builtinFiles[f.code.File.Name()] {
+			return
+		}
+		f.SetNoConstruct()
+		if p, ok := f.GetOwnProperty(proto); ok && p.Flags&object.IsAccessor == 0 {
+			f.DefineOwnProperty(proto, object.Property{Value: p.Value, Flags: object.Configurable})
+			f.Delete(proto)
+		}
+	}
+	ours := func(v value.Value) bool { // (a builtin script's function)
+		f := fnOfValue(v)
+		return f != nil && f.code != nil && f.code.File != nil && rt.builtinFiles[f.code.File.Name()]
+	}
+	// members nativizes o's functions; with idl (a web API's interface,
+	// not the language's), its attributes and operations (named by
+	// strings, not symbols, nor "_" private) are enumerable, as WebIDL's
+	// are (a class's methods and accessors aren't, as written).
+	members := func(o *object.Object, skip atom.Atom, idl bool) {
+		for _, k := range o.OwnKeys() {
+			if k == skip {
+				continue
+			}
+			p, ok := o.GetOwnProperty(k)
+			if !ok {
+				continue
+			}
+			mine := false
+			if p.Flags&object.IsAccessor != 0 {
+				nativize(p.Getter)
+				nativize(p.Setter)
+				mine = ours(p.Getter) || ours(p.Setter)
+			} else {
+				nativize(p.Value)
+				mine = ours(p.Value)
+			}
+			switch {
+			case !mine:
+			case idl && p.Flags&object.Enumerable == 0 && !rt.Atoms.IsSymbol(k):
+				if n := rt.Atoms.Name(k); n != nil && !strings.HasPrefix(n.String(), "_") {
+					p.Flags |= object.Enumerable
+					o.DefineOwnProperty(k, p)
+				}
+			case !idl && p.Flags&object.Enumerable != 0:
+				// (the language's: its built-ins' members aren't)
+				p.Flags &^= object.Enumerable
+				o.DefineOwnProperty(k, p)
+			}
+		}
+	}
+	for _, k := range g.OwnKeys() {
+		p, ok := g.GetOwnProperty(k)
+		if !ok || p.Flags&object.IsAccessor != 0 {
+			continue
+		}
+		f := fnOfValue(p.Value)
+		if f == nil {
+			if ns := object.Of(p.Value); ns != nil && !ns.IsProxy() && ns != g {
+				if n := rt.Atoms.Name(k); n != nil && n.String() != "" && n.String()[0] >= 'A' && n.String()[0] <= 'Z' {
+					// (a namespace, Intl: its interfaces, and its functions)
+					for _, k := range ns.OwnKeys() {
+						if p, ok := ns.GetOwnProperty(k); ok && p.Flags&object.IsAccessor == 0 {
+							if f := fnOfValue(p.Value); f != nil {
+								if pp, ok := f.GetOwnProperty(proto); ok && pp.Flags&object.IsAccessor == 0 && object.Of(pp.Value) != nil {
+									members(object.Of(pp.Value), rt.atoms.constructor, false)
+									members(&f.Object, proto, false)
+								} else {
+									nativize(p.Value)
+								}
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		pp, ok := f.GetOwnProperty(proto)
+		if po := object.Of(pp.Value); ok && pp.Flags&object.IsAccessor == 0 && po != nil && len(po.OwnKeys()) > 1 {
+			// (an interface: its members, and its statics; a web API's if
+			// a builtin script or the host made it)
+			// (before the page's scripts, a constructor in JS is a builtin
+			// script's: a class's default one has no file of its own)
+			idl := f.code != nil || (f.alt != nil && (f.alt.api || f.alt.class))
+			members(po, rt.atoms.constructor, idl)
+			members(&f.Object, proto, idl)
+		} else if n := rt.Atoms.Name(k); n != nil && n.String() != "" && n.String()[0] >= 'a' && n.String()[0] <= 'z' {
+			nativize(p.Value) // (a global function: fetch, say)
+		}
+	}
+}
+
+// MarkAPI marks a native the host's (a web API's), whose frames errors'
+// stacks leave out, as browsers' do.
+func (f *Function) MarkAPI() {
+	if f.alt != nil {
+		f.alt.api = true
+	}
 }
 
 // NewNativeCtor makes a native constructor, with its prototype

@@ -273,7 +273,11 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 		return nil
 	}
 	f := z.newFrame(n, depth)
-	f.child.blankNow(z.docURL()) // its first document, until src loads
+	base := "" // (the document it's in: the scripts', not yet laid out, maybe)
+	if cur.url != nil {
+		base = cur.url.String()
+	}
+	f.child.blankNow(base) // its first document, until src loads
 	f.source = "about:blank"
 	z.frameSource(f)
 	return f

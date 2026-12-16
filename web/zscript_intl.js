@@ -381,9 +381,16 @@
   };
   NumberFormat.prototype.resolvedOptions = function () { return Object.assign({}, this._r); };
   NumberFormat.prototype.formatRange = function (a, b) { return this.format(a) + "–" + this.format(b); };
+  var formats = new WeakMap(); // (formatters' bound format functions)
   Object.defineProperty(NumberFormat.prototype, "format", {
     configurable: true,
-    get: function () { var f = this; return function (x) { return join(f.formatToParts(typeof x === "bigint" ? Number(x) : x)); }; }
+    get: Object.getOwnPropertyDescriptor({ get format() {
+      var f = this;
+      if (!f || typeof f !== "object" || !f._r || !(f instanceof NumberFormat)) throw new TypeError("Method get Intl.NumberFormat.prototype.format called on incompatible receiver " + String(f));
+      // (the same function each time, as the spec's [[BoundFormat]])
+      if (!formats.has(f)) formats.set(f, (x) => join(f.formatToParts(typeof x === "bigint" ? Number(x) : x)));
+      return formats.get(f);
+    } }, "format").get
   });
   def(NumberFormat, "supportedLocalesOf", supported);
 
@@ -584,7 +591,12 @@
   DateTimeFormat.prototype.formatRange = function (a, b) { return join(this.formatRangeToParts(a, b)); };
   Object.defineProperty(DateTimeFormat.prototype, "format", {
     configurable: true,
-    get: function () { var f = this; return function (d) { return join(f.formatToParts(d)); }; }
+    get: Object.getOwnPropertyDescriptor({ get format() {
+      var f = this;
+      if (!f || typeof f !== "object" || !f._r || !(f instanceof DateTimeFormat)) throw new TypeError("Method get Intl.DateTimeFormat.prototype.format called on incompatible receiver " + String(f));
+      if (!formats.has(f)) formats.set(f, (d) => join(f.formatToParts(d)));
+      return formats.get(f);
+    } }, "format").get
   });
   def(DateTimeFormat, "supportedLocalesOf", supported);
 

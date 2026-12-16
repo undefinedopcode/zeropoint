@@ -760,7 +760,58 @@
   var TC = g.SVGTextContentElement, TCP = TC.prototype;
   lengths(TCP, { textLength: ["x"] });
   enums(TCP, "lengthAdjust", "lengthAdjust", ["", "spacing", "spacingAndGlyphs"], 1, TC, "LENGTHADJUST_");
-  method(TCP, "getNumberOfChars", function getNumberOfChars() { return this.textContent.length; });
+  // The text's characters (UTF-16 units, as SVG counts them), placed on
+  // a line from its first x and y, each as far on as the shaped text's
+  // advances (geom "text": x, y, ascent, descent, then the advances).
+  function chars(el) {
+    if (!(el instanceof TC)) throw new TypeError("Illegal invocation");
+    var t = geom(el, "text", 0) || [0, 0, 0, 0];
+    return { x: t[0], y: t[1], ascent: t[2], descent: t[3], adv: t.slice(4) };
+  }
+  function charAt(name, c, i) {
+    i = i >>> 0;
+    if (i >= c.adv.length) throw new g.DOMException("Failed to execute '" + name + "' on 'SVGTextContentElement': The charnum provided (" + i + ") is greater than or equal to the maximum bound (" + c.adv.length + ").", "IndexSizeError");
+    var x = c.x;
+    for (var k = 0; k < i; k++) x += c.adv[k];
+    return x;
+  }
+  method(TCP, "getNumberOfChars", function getNumberOfChars() { return chars(this).adv.length; });
+  method(TCP, "getComputedTextLength", function getComputedTextLength() {
+    return chars(this).adv.reduce(function (a, b) { return a + b; }, 0);
+  });
+  method(TCP, "getSubStringLength", function getSubStringLength(charnum, nchars) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'getSubStringLength' on 'SVGTextContentElement': 2 arguments required, but only " + arguments.length + " present.");
+    var c = chars(this), i = charnum >>> 0, n = nchars >>> 0;
+    if (i >= c.adv.length) throw new g.DOMException("Failed to execute 'getSubStringLength' on 'SVGTextContentElement': The charnum provided (" + i + ") is greater than or equal to the maximum bound (" + c.adv.length + ").", "IndexSizeError");
+    var w = 0;
+    for (var k = i; k < Math.min(c.adv.length, i + n); k++) w += c.adv[k];
+    return w;
+  });
+  method(TCP, "getStartPositionOfChar", function getStartPositionOfChar(charnum) {
+    var c = chars(this);
+    return new g.DOMPoint(charAt("getStartPositionOfChar", c, charnum), c.y);
+  });
+  method(TCP, "getEndPositionOfChar", function getEndPositionOfChar(charnum) {
+    var c = chars(this), x = charAt("getEndPositionOfChar", c, charnum);
+    return new g.DOMPoint(x + c.adv[charnum >>> 0], c.y);
+  });
+  method(TCP, "getExtentOfChar", function getExtentOfChar(charnum) {
+    var c = chars(this), x = charAt("getExtentOfChar", c, charnum);
+    return new g.DOMRect(x, c.y - c.ascent, c.adv[charnum >>> 0], c.ascent + c.descent);
+  });
+  method(TCP, "getRotationOfChar", function getRotationOfChar(charnum) {
+    charAt("getRotationOfChar", chars(this), charnum);
+    return 0;
+  });
+  method(TCP, "getCharNumAtPosition", function getCharNumAtPosition(point) {
+    var c = chars(this), px = Number(point && point.x), py = Number(point && point.y), x = c.x;
+    for (var k = 0; k < c.adv.length; k++) {
+      if (px >= x && px < x + c.adv[k] && py >= c.y - c.ascent && py <= c.y + c.descent) return k;
+      x += c.adv[k];
+    }
+    return -1;
+  });
+  method(TCP, "selectSubString", function selectSubString(charnum, nchars) { charAt("selectSubString", chars(this), charnum); });
   var TPP = proto("SVGTextPositioningElement");
   ["x", "y", "dx", "dy"].forEach(function (k) {
     acc(TPP, k, function () { return aLengthList(this, k, { axis: k === "x" || k === "dx" ? "x" : "y" }); });
