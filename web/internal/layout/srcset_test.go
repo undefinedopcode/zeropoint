@@ -48,7 +48,7 @@ func TestImageSource(t *testing.T) {
 		{`<img src="a.jpg" srcset="a2.jpg 2x">`, hi, "a2.jpg", 2},
 		{`<img src="a.jpg">`, env, "a.jpg", 1},
 		// <picture>: the first <source> that matches and can be shown.
-		{`<picture><source type="image/heic" srcset="x.heic"><source media="(max-width: 600px)" srcset="narrow.jpg"><source srcset="w.webp 800w" sizes="400px"><img src="i.jpg"></picture>`, env, "w.webp", 2},
+		{`<picture><source type="image/jxr" srcset="x.jxr"><source media="(max-width: 600px)" srcset="narrow.jpg"><source srcset="w.webp 800w" sizes="400px"><img src="i.jpg"></picture>`, env, "w.webp", 2},
 		{`<picture><source media="(max-width: 600px)" srcset="narrow.jpg"><img src="i.jpg" srcset="i2.jpg 2x"></picture>`, hi, "i2.jpg", 2},
 		// No viewport known: src as before.
 		{`<img src="big.jpg" srcset="s.jpg 100w" sizes="10px">`, css.Env{}, "big.jpg", 1},

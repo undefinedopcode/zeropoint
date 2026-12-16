@@ -1,6 +1,7 @@
-// Package avif decodes AVIF still images: the primary item (an AV1
-// picture, or a grid of them), its alpha plane, and its rotation and
-// mirroring, as NRGBA. Image sequences show their primary item.
+// Package avif decodes AVIF and HEIC still images (HEIF's, with AV1 or
+// H.265 pictures): the primary item (a picture, or a grid of them), its
+// alpha plane, and its rotation and mirroring, as NRGBA. Image
+// sequences show their primary item.
 package avif
 
 import (
@@ -19,28 +20,16 @@ import (
 const maxPixels = 1 << 26
 
 // Is says whether data looks like AVIF (its ftyp's brands).
-func Is(data []byte) bool {
-	if len(data) < 12 || string(data[4:8]) != "ftyp" {
-		return false
-	}
-	n := min(len(data), int(uint32(data[0])<<24|uint32(data[1])<<16|uint32(data[2])<<8|uint32(data[3])))
-	for i := 8; i+4 <= n; i += 4 {
-		if i == 12 {
-			continue // (minor version)
-		}
-		if b := string(data[i : i+4]); b == "avif" || b == "avis" {
-			return true
-		}
-	}
-	return false
-}
+func Is(data []byte) bool { return hasBrand(data, "avif", "avis") }
 
 func init() {
 	image.RegisterFormat("avif", "????ftypavif", Decode, DecodeConfig)
 	image.RegisterFormat("avif", "????ftypavis", Decode, DecodeConfig)
 }
 
-// Decode decodes an AVIF image.
+func registerHEIC(brand string) { image.RegisterFormat("heic", "????ftyp"+brand, Decode, DecodeConfig) }
+
+// Decode decodes an AVIF or HEIC image.
 func Decode(r io.Reader) (image.Image, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -64,6 +53,9 @@ func DecodeConfig(r io.Reader) (image.Config, error) {
 	if !ok {
 		return image.Config{}, heif.ErrFormat
 	}
+	if _, _, cw, ch, ok := it.Clap(w, h); ok {
+		w, h = cw, ch
+	}
 	if rot, _, _ := it.Transform(); rot&1 == 1 {
 		w, h = h, w
 	}
@@ -81,7 +73,7 @@ type plane struct {
 	full       bool
 }
 
-// DecodeBytes decodes an AVIF image.
+// DecodeBytes decodes an AVIF or HEIC image.
 func DecodeBytes(data []byte) (img image.Image, err error) {
 	f, err := heif.Parse(data)
 	if err != nil {
@@ -113,14 +105,25 @@ func DecodeBytes(data []byte) (img image.Image, err error) {
 		}
 		break
 	}
+	// (cropped to its clean aperture, then turned and mirrored)
+	if x0, y0, cw, ch, ok := prim.Clap(out.Rect.Dx(), out.Rect.Dy()); ok {
+		out = out.SubImage(image.Rect(x0, y0, x0+cw, y0+ch)).(*image.NRGBA)
+		c := image.NewNRGBA(image.Rect(0, 0, cw, ch))
+		for y := range ch {
+			copy(c.Pix[y*c.Stride:y*c.Stride+4*cw], out.Pix[y*out.Stride:])
+		}
+		out = c
+	}
 	return transform(out, prim), nil
 }
 
-// picture decodes an item: an av01 picture, or a grid of them.
+// picture decodes an item: an av01 or hvc1 picture, or a grid of them.
 func picture(f *heif.File, it *heif.Item) (*plane, error) {
 	switch it.Type {
 	case "av01":
 		return av01(f, it)
+	case "hvc1":
+		return hvc1(f, it)
 	case "grid":
 		data, err := f.Data(it)
 		if err != nil {
@@ -138,10 +141,10 @@ func picture(f *heif.File, it *heif.Item) (*plane, error) {
 		var tw, th int
 		for i, id := range tiles {
 			t := f.Items[id]
-			if t == nil || t.Type != "av01" {
+			if t == nil || t.Type != "av01" && t.Type != "hvc1" {
 				return nil, heif.ErrFormat
 			}
-			p, err := av01(f, t)
+			p, err := picture(f, t)
 			if err != nil {
 				return nil, err
 			}
@@ -157,7 +160,7 @@ func picture(f *heif.File, it *heif.Item) (*plane, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("avif: item type %q", it.Type)
+	return nil, fmt.Errorf("heif: item type %q", it.Type)
 }
 
 // paste copies p into o at (x0, y0), clipped.

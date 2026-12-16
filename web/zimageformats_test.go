@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// AVIF and JPEG XL images load (as html5test checks: their natural
-// size), and their pixels draw.
+// AVIF, HEIC and JPEG XL images load (as html5test checks: their
+// natural size), and their pixels draw.
 func TestImageFormats(t *testing.T) {
-	for _, f := range []string{"avif/testdata/opaque.avif", "jxl/testdata/lossy.jxl"} {
+	for _, f := range []string{"avif/testdata/opaque.avif", "avif/testdata/opaque.heic", "jxl/testdata/lossy.jxl"} {
 		t.Run(f, func(t *testing.T) { testImageFormat(t, f) })
 	}
 }

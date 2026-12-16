@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // ErrFormat is a file that isn't HEIF, or is broken.
@@ -425,6 +426,40 @@ func (it *Item) Size() (w, h int, ok bool) {
 		return 0, 0, false
 	}
 	return int(binary.BigEndian.Uint32(p[4:])), int(binary.BigEndian.Uint32(p[8:])), true
+}
+
+// Clap is the part of a w×h picture its clean aperture (clap) keeps:
+// ok is false with none (or one that isn't within the picture).
+func (it *Item) Clap(w, h int) (x0, y0, cw, ch int, ok bool) {
+	p := it.Prop("clap")
+	if len(p) < 32 {
+		return 0, 0, w, h, false
+	}
+	frac := func(i int, signed bool) (float64, bool) {
+		n, d := binary.BigEndian.Uint32(p[i:]), binary.BigEndian.Uint32(p[i+4:])
+		if d == 0 {
+			return 0, false
+		}
+		if signed {
+			return float64(int32(n)) / float64(int32(d)), int32(d) != 0
+		}
+		return float64(n) / float64(d), true
+	}
+	fw, ok1 := frac(0, false)
+	fh, ok2 := frac(8, false)
+	ho, ok3 := frac(16, true)
+	vo, ok4 := frac(24, true)
+	if !ok1 || !ok2 || !ok3 || !ok4 || fw < 1 || fh < 1 {
+		return 0, 0, w, h, false
+	}
+	// (its centre is the picture's, moved by the offsets)
+	left := ho + float64(w-1)/2 - (fw-1)/2
+	top := vo + float64(h-1)/2 - (fh-1)/2
+	x0, y0, cw, ch = int(math.Round(left)), int(math.Round(top)), int(math.Round(fw)), int(math.Round(fh))
+	if x0 < 0 || y0 < 0 || cw <= 0 || ch <= 0 || x0+cw > w || y0+ch > h {
+		return 0, 0, w, h, false
+	}
+	return x0, y0, cw, ch, true
 }
 
 // Grid is a grid item's layout: its rows and columns of tiles, and the

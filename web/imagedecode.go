@@ -9,7 +9,7 @@ import (
 )
 
 // decodeImage decodes an image (a format image.Decode knows, AVIF
-// whichever HEIF brand it's under, or JPEG XL). A WebP's
+// whichever HEIF brand it's under, HEIC, or JPEG XL). A WebP's
 // VP8 picture is BT.601 studio-range YCbCr, which image's YCbCr colour
 // model (JPEG's: full range) would show washed out; it's converted as
 // browsers do.
@@ -17,6 +17,10 @@ func decodeImage(data []byte) (image.Image, string, error) {
 	if avif.Is(data) {
 		img, err := avif.DecodeBytes(data)
 		return img, "avif", err
+	}
+	if avif.IsHEIC(data) {
+		img, err := avif.DecodeBytes(data)
+		return img, "heic", err
 	}
 	if jxl.Is(data) {
 		img, err := jxl.DecodeBytes(data)
