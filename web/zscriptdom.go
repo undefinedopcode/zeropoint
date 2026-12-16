@@ -700,6 +700,7 @@ func (e *scriptEnv) setup() {
 	e.setupIDB()
 	e.setupTracks()
 	e.setupAnim()
+	e.setupDevice()
 	e.setupSVG()
 	e.setupCapture() // (before Web Audio, whose stream nodes need MediaStream)
 	e.setupWebAudio()

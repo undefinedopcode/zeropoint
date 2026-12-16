@@ -845,6 +845,9 @@ func (c *captureState) saltOf() string {
 
 // captureOrigin is the page's origin, as permissions are kept by.
 func (e *scriptEnv) captureOrigin() string {
+	if e.worker != nil {
+		return e.ownerOrigin
+	}
 	u := e.z.pageURL()
 	if u == nil {
 		return "null"

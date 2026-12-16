@@ -10,7 +10,7 @@ import "github.com/undefinedopcode/zeropoint/web/internal/js"
 // noteClose(id), noteLang(s) and noteHook(f): f(kind, id) hears
 // "show", "click", "close", "error" and "replaced".
 func (e *scriptEnv) setupNotifications() {
-	if e.worker != nil || e.hostObj == nil {
+	if e.hostObj == nil {
 		return
 	}
 	vm, host := e.vm, e.hostObj

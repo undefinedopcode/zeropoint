@@ -175,8 +175,13 @@ type scriptEnv struct {
 	// IndexedDB's: the key its databases are kept under ("" an opaque
 	// origin), the hook its events come to the scripts by, and the
 	// transactions' deactivation once a task's done (armed: due).
-	idbKey                  string
-	idbKeySet               bool
+	idbKey    string
+	idbKeySet bool
+	// A worker's owner's origin (what permissions are asked of) and
+	// whether that's of its top page's origin: a worker's own URL may be a
+	// blob: or data: one.
+	ownerOrigin             string
+	ownerTop                bool
 	idbHookFn, idbCleanupFn js.Value
 	// mediaHookFn hears what media players tell their elements; media
 	// are the players, by the ids the elements have.

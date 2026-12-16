@@ -182,3 +182,39 @@ func TestBlobURLs(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// TestWorkerMatchesWindow checks that a worker says what its window does
+// of the device, as fingerprinting pages compare: navigator's memory,
+// storage and connection, fonts and FontFace, Notification, and canvas
+// text; and that its navigator is a WorkerNavigator's.
+func TestWorkerMatchesWindow(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><script>
+var out = null, win = null, log = [];
+var src = `+"`"+`
+async function probe() {
+  const q = (await navigator.storage.estimate()).quota;
+  const c = navigator.connection;
+  const x = new OffscreenCanvas(100, 50).getContext("2d");
+  x.font = "14px sans-serif";
+  const f = await new FontFace("Some Font", 'local("Some Font")').load().then(f => f.family, () => "rejected");
+  const ua = await navigator.userAgentData.getHighEntropyValues(["fullVersionList"]);
+  return [navigator.deviceMemory, navigator.appCodeName, q > 0, c.effectiveType, typeof c.rtt, typeof c.downlink, c.saveData,
+    x.measureText("mwmwm").width, typeof (self.document ? document : self).fonts.check, f, typeof Notification.permission,
+    JSON.stringify(ua.fullVersionList.map(b => Object.keys(b)))].join();
+}
+`+"`"+`;
+eval(src); probe().then(r => win = r, e => log.push("window: " + e));
+var w = new Worker(URL.createObjectURL(new Blob([src + `+"`"+`probe().then(r => postMessage([r, String(navigator), "plugins" in navigator, "geolocation" in navigator, "cookieEnabled" in navigator, typeof Notification.requestPermission, isSecureContext].join(" ")))`+"`"+`])));
+w.onmessage = e => out = e.data;
+w.onerror = e => log.push("worker: " + e.message);
+</script>`), "https://e.com/")
+	waitJS(t, z, `out !== null && win !== null`)
+	w := eval(t, z, `win`)
+	if strings.Count(w, ",") < 11 || !strings.Contains(w, ",Mozilla,true,") || strings.HasPrefix(w, ",") {
+		t.Fatalf("window: %s", w)
+	}
+	want := w + " [object WorkerNavigator] false false false undefined true"
+	if got := eval(t, z, `out`); got != want {
+		t.Errorf("worker:\n got  %s\n want %s", got, want)
+	}
+}

@@ -1204,7 +1204,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("name", js.Str(""))
 	g.Set("length", js.Int(0))
 	g.Set("closed", js.Bool(false))
-	g.Set("isSecureContext", js.Bool(e.d.url.Scheme == "https"))
+	g.Set("isSecureContext", js.Bool(e.secureContext()))
 	g.Set("origin", js.Str(urlPart(e.d.url, "origin")))
 	wacc := func(name string, get func() any, set func(js.Value)) {
 		gv := vm.ToValue(func(js.Call) js.Value { return e.value(get()) })
@@ -1285,30 +1285,33 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		return js.True
 	})
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
-	var bl []any
-	for _, b := range uaBrands(false) {
-		bl = append(bl, map[string]any{"brand": b.Brand, "version": b.Version})
+	// (each brand's keys in order, brand then version, as Chrome has them)
+	brands := func(full bool) js.Value {
+		var l []any
+		for _, b := range uaBrands(full) {
+			o := vm.NewObject()
+			o.Set("brand", js.Str(b.Brand))
+			o.Set("version", js.Str(b.Version))
+			l = append(l, o.Value())
+		}
+		return vm.ToValue(l)
 	}
 	uad := vm.NewObject()
 	low := func() *js.Object {
 		o := vm.NewObject()
-		o.Set("brands", vm.ToValue(bl))
+		o.Set("brands", brands(false))
 		o.Set("mobile", js.Bool(false))
 		o.Set("platform", js.Str(chPlatform()))
 		return o
 	}
-	uad.Set("brands", vm.ToValue(bl))
+	uad.Set("brands", brands(false))
 	uad.Set("mobile", js.Bool(false))
 	uad.Set("platform", js.Str(chPlatform()))
 	uad.Set("toJSON", vm.ToValue(func() js.Value { return low().Value() }))
 	uad.SetOperation("getHighEntropyValues", 0, func(c js.Call) js.Value {
 		arch, bits := archBits()
-		var full []any
-		for _, b := range uaBrands(true) {
-			full = append(full, map[string]any{"brand": b.Brand, "version": b.Version})
-		}
 		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": platformVersion(),
-			"uaFullVersion": Version, "fullVersionList": full, "wow64": false, "formFactors": []any{"Desktop"}}
+			"uaFullVersion": Version, "fullVersionList": brands(true), "wow64": false, "formFactors": []any{"Desktop"}}
 		o := low()
 		if h, ok := c.Arg(0).Export().([]any); ok {
 			for _, k := range h {

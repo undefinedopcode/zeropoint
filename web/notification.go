@@ -90,7 +90,7 @@ func noteFromApp(id, kind string) {
 // can't (no notifier; not a secure context; a frame of another origin
 // than the top's), else what Permissions say, "default" if undecided.
 func (e *scriptEnv) notePermission() string {
-	if e.z.notifier == nil || e.z.perms == nil || e.d.url == nil || e.d.url.Scheme != "https" || !e.z.sameOriginAsTop() {
+	if e.z.notifier == nil || e.z.perms == nil || !e.secureContext() || !e.sameOriginAsTop() {
 		return "denied"
 	}
 	switch e.z.perms.State(e.captureOrigin(), "notifications") {
@@ -237,4 +237,33 @@ func noteLang(s string) string {
 		return ""
 	}
 	return s
+}
+
+// sameOriginAsTop says whether e's page (a worker's owner's) is of its
+// top page's origin.
+func (e *scriptEnv) sameOriginAsTop() bool {
+	if e.worker != nil {
+		return e.ownerTop
+	}
+	return e.z.sameOriginAsTop()
+}
+
+// workerNotes is a worker's Notifier: its notifications are shown by its
+// owner's, on the owner's goroutine (where a Notifier is called).
+type workerNotes struct{ e *scriptEnv }
+
+func (w workerNotes) Show(n Notification) {
+	w.e.toOwner(func(o *scriptEnv) {
+		if o.z.notifier != nil {
+			o.z.notifier.Show(n)
+		}
+	})
+}
+
+func (w workerNotes) Close(id string) {
+	w.e.toOwner(func(o *scriptEnv) {
+		if o.z.notifier != nil {
+			o.z.notifier.Close(id)
+		}
+	})
 }

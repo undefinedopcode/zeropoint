@@ -1105,7 +1105,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	g.Set("name", "")
 	g.Set("length", 0)
 	g.Set("closed", false)
-	g.Set("isSecureContext", e.d.url.Scheme == "https")
+	g.Set("isSecureContext", e.secureContext())
 	g.Set("origin", urlPart(e.d.url, "origin"))
 	wacc := func(name string, get func() any, set func(sobek.Value)) {
 		gv := vm.ToValue(func(sobek.FunctionCall) sobek.Value { return e.value(get()) })
@@ -1193,30 +1193,33 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		return vm.ToValue(true)
 	})
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
-	var bl []any
-	for _, b := range uaBrands(false) {
-		bl = append(bl, map[string]any{"brand": b.Brand, "version": b.Version})
+	// (each brand's keys in order, brand then version, as Chrome has them)
+	brands := func(full bool) sobek.Value {
+		var l []any
+		for _, b := range uaBrands(full) {
+			o := vm.NewObject()
+			o.Set("brand", b.Brand)
+			o.Set("version", b.Version)
+			l = append(l, o)
+		}
+		return vm.ToValue(l)
 	}
 	uad := vm.NewObject()
 	low := func() *sobek.Object {
 		o := vm.NewObject()
-		o.Set("brands", vm.ToValue(bl))
+		o.Set("brands", brands(false))
 		o.Set("mobile", false)
 		o.Set("platform", chPlatform())
 		return o
 	}
-	uad.Set("brands", vm.ToValue(bl))
+	uad.Set("brands", brands(false))
 	uad.Set("mobile", false)
 	uad.Set("platform", chPlatform())
 	uad.Set("toJSON", func() sobek.Value { return low() })
 	uad.Set("getHighEntropyValues", func(c sobek.FunctionCall) sobek.Value {
 		arch, bits := archBits()
-		var full []any
-		for _, b := range uaBrands(true) {
-			full = append(full, map[string]any{"brand": b.Brand, "version": b.Version})
-		}
 		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": platformVersion(),
-			"uaFullVersion": Version, "fullVersionList": full, "wow64": false, "formFactors": []any{"Desktop"}}
+			"uaFullVersion": Version, "fullVersionList": brands(true), "wow64": false, "formFactors": []any{"Desktop"}}
 		o := low()
 		if h, ok := c.Argument(0).Export().([]any); ok {
 			for _, k := range h {

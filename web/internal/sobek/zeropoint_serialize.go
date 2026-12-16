@@ -345,3 +345,43 @@ func (d *deserializer) props(n *snode, to *Object) {
 		}, true)
 	}
 }
+
+// Size is about how many bytes s holds (its strings as UTF-16, numbers
+// as 8, buffers' bytes, and property names): what storage counts it as.
+func (s *Serialized) Size() int {
+	if s == nil {
+		return 0
+	}
+	seen := map[*snode]bool{}
+	str := func(v Value) int {
+		if v == nil {
+			return 0
+		}
+		if st, ok := v.(String); ok {
+			return 2 * st.Length()
+		}
+		return 8
+	}
+	var size func(n *snode) int
+	size = func(n *snode) int {
+		if n == nil || seen[n] {
+			return 0
+		}
+		seen[n] = true
+		t := 8 + len(n.data) + len(n.flags) + len(n.name) + len(n.ctor) + size(n.buf) + size(n.cause) + str(n.msg)
+		if n.kind == sPrim || n.kind == sBoxed {
+			t += str(n.prim)
+		}
+		if n.src != nil {
+			t += str(n.src)
+		}
+		for _, k := range n.keys {
+			t += 2 * len(k.String())
+		}
+		for _, v := range n.vals {
+			t += size(v)
+		}
+		return t
+	}
+	return size(s.root)
+}

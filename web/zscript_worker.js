@@ -27,11 +27,12 @@
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
-    "ImageBitmap", "createImageBitmap",
+    "ImageBitmap", "createImageBitmap", "FontFace", "Notification", "StorageManager", "NetworkInformation",
     "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));
   var Navigator = g.Navigator;
+  var fonts = g.document && g.document.fonts;
   var winProto = Object.getPrototypeOf(g);
   function handler(k) { return Object.getOwnPropertyDescriptor(winProto, k); }
   Object.getOwnPropertyNames(g).forEach(function (k) {
@@ -99,7 +100,24 @@
   def(g, "WorkerLocation", WorkerLocation);
   var loc = Object.create(WorkerLocation.prototype);
   Object.defineProperty(g, "location", { get: function location() { return loc; }, configurable: true, enumerable: true });
-  if (Navigator) def(g, "WorkerNavigator", Navigator);
+  if (Navigator) {
+    // A WorkerNavigator has what a worker's navigator does (Chrome's
+    // members), not a window's (plugins, geolocation, cookieEnabled, ...).
+    var workerNav = new Set(["hardwareConcurrency", "appCodeName", "appName", "appVersion", "platform", "product",
+      "userAgent", "language", "languages", "onLine", "connection", "hid", "mediaCapabilities", "permissions", "serial",
+      "usb", "deviceMemory", "userAgentData", "locks", "storage", "gpu", "storageBuckets", "serviceWorker", "ml",
+      "constructor"]);
+    [Navigator.prototype, g.navigator].forEach(function (o) {
+      if (o) Object.getOwnPropertyNames(o).forEach(function (k) { if (!workerNav.has(k)) delete o[k]; });
+    });
+    Object.defineProperty(Navigator, "name", { value: "WorkerNavigator", configurable: true });
+    Object.defineProperty(Navigator.prototype, Symbol.toStringTag, { value: "WorkerNavigator", configurable: true });
+    def(g, "WorkerNavigator", Navigator);
+  }
+  // (Asking for permission is a window's: [Exposed=Window].)
+  if (g.Notification) delete g.Notification.requestPermission;
+  // (WorkerGlobalScope's fonts: the FontFaceSet, as a document's is)
+  if (fonts) Object.defineProperty(WGS.prototype, "fonts", { get: { "get fonts": function () { return fonts; } }["get fonts"], enumerable: true, configurable: true });
 
   // ---------------------------------------------------------- messages --
   var m = host.messaging;

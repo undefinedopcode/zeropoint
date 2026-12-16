@@ -16,6 +16,8 @@ package web
 import (
 	_ "embed"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"io"
 	"net/url"
 	"strconv"
@@ -107,6 +109,9 @@ func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name stri
 	wz.scripts = true
 	wz.consoleFn = e.z.consoleFn
 	wz.workerOf, wz.workerSrc = e.z, u.String()
+	// It shares its owner's text (canvas text), storage, permissions,
+	// and, through its owner, notifications.
+	wz.viewTS, wz.storageDir, wz.perms = e.z.viewTS, e.z.storageDir, e.z.perms
 	wz.wake = func() {
 		select {
 		case w.wake <- struct{}{}:
@@ -120,6 +125,10 @@ func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name stri
 		w.env.idbKey = "" // (an opaque origin's)
 	}
 	w.env.idbKeySet = true
+	w.env.ownerOrigin, w.env.ownerTop = e.captureOrigin(), e.sameOriginAsTop()
+	if e.z.notifier != nil {
+		wz.notifier = workerNotes{w.env}
+	}
 	w.env.taskLimit, w.env.runLimit = workerTaskLimit, workerTaskLimit
 	e.workers[w.id] = w
 	go w.run()
@@ -140,7 +149,8 @@ func (w *worker) run() {
 	}()
 	e.z.scriptStart = time.Now()
 	root, _ := dom.ParseString("")
-	d := &zeroDoc{url: w.url, base: w.url, dom: root}
+	// (a styler with no sheets: what parses a canvas's font)
+	d := &zeroDoc{url: w.url, base: w.url, dom: root, styler: style.New(css.Env{Width: 800, Height: 600, Scale: 1})}
 	e.z.cur, e.z.doc = d, d
 	e.begin(d)
 	w.vm.Store(e.vm)

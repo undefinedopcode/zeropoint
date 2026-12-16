@@ -124,6 +124,7 @@ type NetFetcher struct {
 	hosts map[string]*hostGate
 	hints hintStore
 	ua    atomic.Pointer[string] // SetUserAgent's
+	net   netQuality
 }
 
 // SetUserAgent changes the user agent the fetcher's requests (and the
@@ -406,7 +407,24 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	// its first answer: those waiting for a turn may go then. (The first
 	// connection only: a redirect's is another host's.)
 	first := true
+	// When the request went and its answer began: an HTTP round trip, for
+	// the network's quality (navigator.connection).
+	var wrote, firstByte time.Time
+	sampled := sampledHost(r.URL.Hostname())
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) {
+			if wrote.IsZero() {
+				wrote = time.Now()
+			}
+		},
+		GotFirstResponseByte: func() {
+			if firstByte.IsZero() {
+				firstByte = time.Now()
+				if sampled && !wrote.IsZero() {
+					f.net.rtt(firstByte.Sub(wrote))
+				}
+			}
+		},
 		GotConn: func(info httptrace.GotConnInfo) {
 			if !first {
 				return
@@ -453,6 +471,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		cached.Stored, cached.Request = time.Now(), sent
 		f.Cache.put(cached)
 		return cached.response(out), nil
+	}
+	if sampled && !firstByte.IsZero() {
+		resp.Body = &throughputReader{ReadCloser: resp.Body, from: firstByte, q: &f.net}
 	}
 	body, err := decoded(resp)
 	if err != nil {

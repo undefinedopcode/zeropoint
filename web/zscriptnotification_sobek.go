@@ -6,7 +6,7 @@ import "github.com/undefinedopcode/zeropoint/web/internal/sobek"
 
 // setupNotifications: see zscriptnotification.go.
 func (e *scriptEnv) setupNotifications() {
-	if e.worker != nil || e.hostObj == nil {
+	if e.hostObj == nil {
 		return
 	}
 	vm, host := e.vm, e.hostObj
