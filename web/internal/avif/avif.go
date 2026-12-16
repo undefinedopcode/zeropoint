@@ -350,4 +350,3 @@ func mirror(img *image.NRGBA, axis int) *image.NRGBA {
 	}
 	return out
 }
-
