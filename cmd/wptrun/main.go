@@ -400,6 +400,12 @@ func startChild() *childProc {
 	}
 	errs := &tailWriter{n: 64 << 10}
 	cmd.Stderr = errs // (the page's console, kept only for a crash's panic)
+	if p := os.Getenv("WPTRUN_CONSOLE"); p != "" {
+		// (and, asked for, all of it: to debug a test)
+		if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+			cmd.Stderr = io.MultiWriter(errs, f)
+		}
+	}
 	in, _ := cmd.StdinPipe()
 	outp, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
@@ -739,7 +745,11 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 		o.Recognizer = deafRecognizer{}
 		o.Credentials, o.CredentialPrompt = authn, authn
 	}
+	echo := os.Getenv("WPTRUN_CONSOLE") != ""
 	o.Console = func(level, msg string) {
+		if echo {
+			fmt.Fprintln(os.Stderr, "console."+level+": "+msg)
+		}
 		if level == "error" {
 			mu.Lock()
 			if len(errs) == 5 {

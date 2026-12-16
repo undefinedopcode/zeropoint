@@ -332,10 +332,13 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 		z.mu.Lock()
 		im := z.images[u]
 		var w, h int
+		var from *url.URL
+		swType := ""
 		done := im != nil && im.done
 		if im != nil {
-			w, h = im.w, im.h
+			w, h, from, swType = im.w, im.h, im.from, im.swType
 		}
+		opaque := swType == "opaque"
 		z.mu.Unlock()
 		if !done {
 			return img, false, false
@@ -349,12 +352,18 @@ func (e *scriptEnv) imageSource(v sobek.Value, what string) (img canvas2d.Image,
 		}
 		pw, ph, pix := d.Pixels()
 		foreign := e.foreign(u)
-		if cred, asks := imgCORS(n); foreign && asks {
+		switch {
+		case swType == "cors":
+			foreign = false // (a service worker's answer that passed CORS)
+		case from != nil && from.Scheme != "data" && from.Scheme != "blob":
+			foreign = e.foreign(from.String()) // (where it came from: a service worker's answer's URL)
+		}
+		if cred, asks := imgCORS(n); foreign && asks && !opaque {
 			if c := e.corsImgs[corsKey(u, cred)]; c != nil && c.done && c.ok {
 				foreign = false
 			}
 		}
-		return canvas2d.Image{W: pw, H: ph, Pix: pix}, foreign, true
+		return canvas2d.Image{W: pw, H: ph, Pix: pix}, foreign || opaque, true
 	}
 	if n.Is(atom.Video) {
 		return e.videoImage(n) // (the picture showing, once there is one)

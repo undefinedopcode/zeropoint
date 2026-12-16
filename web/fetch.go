@@ -81,6 +81,16 @@ type Request struct {
 	// first redirect, whose own response is the answer; "" (or
 	// "follow") follows them.
 	Redirect string
+	// StopAt, if set, stops at a redirect to a URL it says to (as
+	// "manual" does): a navigation's, at one a service worker's to hear
+	// of.
+	StopAt func(*url.URL) bool
+	// NoSW says no service worker hears of it: a CORS preflight, or one
+	// a worker's own fetcher has had a service worker see already.
+	NoSW bool
+	// chain carries the headers' state through redirects followed hop by
+	// hop (a navigation's, that a service worker may see each of).
+	chain *redirectChain
 	// Upgrade asks for the connection itself (a WebSocket's handshake):
 	// over HTTP/1.1, not redirected, cached or decoded, outside the
 	// per-host limit, and with no time limit once it's open. A 101
@@ -100,6 +110,8 @@ type Response struct {
 	sent       http.Header // the last hop's request headers (its Referer: document.referrer)
 	retryHints bool        // it asked for a hint it needs (Critical-CH) that it didn't get
 	fromSW     bool        // a service worker made it (a navigation's: serviceworker.go)
+	swNoURL    bool        // one a service worker made has no URL (a relative redirect from it goes nowhere)
+	swType     string      // a service worker's answer's type (opaque taints; cors doesn't)
 }
 
 // MaxBody is the most of a response engines read.
@@ -337,6 +349,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	}
 	hs := newHeaderState(r, func(u *url.URL) http.Header { return f.hints.hintsFor(r, u) })
 	hs.first(req.Header, acceptLanguage(f.languages()))
+	hs.save()
 	if r.Upgrade {
 		return f.upgrade(req, r)
 	}
@@ -384,7 +397,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			check = checkRedirect
 		}
 		cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if r.Redirect == "manual" || r.Redirect == "error" {
+			if r.Redirect == "manual" || r.Redirect == "error" || r.StopAt != nil && r.StopAt(req.URL) {
 				return http.ErrUseLastResponse
 			}
 			if err := check(req, via); err != nil {
@@ -394,6 +407,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 				rj.redirected(req)
 			}
 			hs.redirect(req)
+			hs.save()
 			corsRedirect(r, req, via)
 			return nil
 		}

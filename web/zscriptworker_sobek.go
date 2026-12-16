@@ -132,6 +132,7 @@ func (e *scriptEnv) newWorker(obj *sobek.Object, u *url.URL, module bool, name s
 		wz.notifier = workerNotes{w.env}
 	}
 	w.env.taskLimit, w.env.runLimit = workerTaskLimit, workerTaskLimit
+	e.swWorkerClient(w)
 	e.workers[w.id] = w
 	go w.run()
 	return w

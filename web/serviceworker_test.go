@@ -1,8 +1,12 @@
 package web
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A service worker: registered, it installs (filling a cache), activates
@@ -166,7 +170,9 @@ self.addEventListener("fetch", e => {
 			pre = append(pre, r.Mode+" "+r.Dest+" "+r.Header.Get("Service-Worker-Navigation-Preload"))
 		}
 	}
-	if strings.Join(pass, ",") != "navigate document,navigate document" { // (preload's, and its own)
+	// (preload's, and the worker's own: a Request made of another has no
+	// destination)
+	if strings.Join(pass, ",") != "navigate document,navigate " {
 		t.Errorf("pass asked: %q", pass)
 	}
 	if strings.Join(pre, ",") != "navigate document yes" {
@@ -205,5 +211,185 @@ self.addEventListener("fetch", e => {
 	waitJS(t, z, `log.length >= 1`)
 	if got := eval(t, z, `log.join()`); got != "loaded true 7" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// Redirects, over the network: a navigation the network redirects into a
+// worker's scope is that worker's to answer; a page's fetch the worker
+// passes through (redirect: "manual") is an opaque redirect still, and
+// one it follows arrives.
+func TestServiceWorkerRedirects(t *testing.T) {
+	mux := http.NewServeMux()
+	page := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, s)
+		}
+	}
+	mux.HandleFunc("/", page(`<!doctype html><script>var log = [];
+navigator.serviceWorker.register("/scope/sw.js").then(r => new Promise(res => {
+  const w = r.installing; w.onstatechange = () => w.state === "activated" && res();
+})).then(() => log.push("ready"), e => log.push("error " + e));</script>`))
+	mux.HandleFunc("/scope/sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		io.WriteString(w, `self.onfetch = e => {
+  const u = new URL(e.request.url);
+  if (u.pathname === "/scope/page") e.respondWith(new Response("<!doctype html><script>var by = 'sw';</script>", {headers: {"content-type": "text/html"}}));
+  else if (u.pathname.startsWith("/scope/")) e.respondWith(fetch(e.request));
+};`)
+	})
+	mux.HandleFunc("/redir", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/scope/page", http.StatusFound) })
+	mux.HandleFunc("/scope/redir", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/scope/data", http.StatusFound) })
+	mux.HandleFunc("/scope/data", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "data") })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	newZ := func(u string) *Zero {
+		z := NewZero(ZeroOptions{Fetcher: &NetFetcher{}, Scripts: true})
+		t.Cleanup(z.Close)
+		z.Load(u)
+		if !z.WaitLoaded(3 * time.Second) {
+			t.Fatal("not loaded: " + u)
+		}
+		z.Settle(testText, 800, 600, 2*time.Second)
+		return z
+	}
+	z := newZ(srv.URL + "/")
+	waitJS(t, z, `log.length >= 1`)
+	if got := eval(t, z, `log.join()`); got != "ready" {
+		t.Fatalf("log: %s", got)
+	}
+	z2 := newZ(srv.URL + "/redir")
+	if got := eval(t, z2, `typeof by === "string" ? by : "network"`); got != "sw" {
+		t.Errorf("redirected navigation: %s", got)
+	}
+	z3 := newZ(srv.URL + "/scope/other")
+	eval(t, z3, `var out = null; Promise.all([fetch("/scope/redir", {redirect: "manual"}).then(r => r.type + " " + r.status),
+  fetch("/scope/redir").then(r => r.text().then(t => r.status + " " + t))]).then(a => out = a.join(), e => out = "error " + e)`)
+	waitJS(t, z3, `out !== null`)
+	if got := eval(t, z3, `out`); got != "opaqueredirect 0,200 data" {
+		t.Errorf("fetches: %s", got)
+	}
+}
+
+// TestServiceWorkerClients: a worker's script and its requests are its
+// service worker's (it's a client, of type worker), and WindowClient's
+// navigate takes a window elsewhere.
+func TestServiceWorkerClients(t *testing.T) {
+	mux := http.NewServeMux()
+	page := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, s)
+		}
+	}
+	mux.HandleFunc("/", page(`<!doctype html><script>var log = [];
+navigator.serviceWorker.register("/scope/sw.js").then(r => new Promise(res => {
+  const w = r.installing; w.onstatechange = () => w.state === "activated" && res();
+})).then(() => log.push("ready"), e => log.push("error " + e));</script>`))
+	mux.HandleFunc("/scope/sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		io.WriteString(w, `self.onfetch = e => {
+  const u = new URL(e.request.url);
+  if (u.pathname === "/scope/w.js") e.respondWith(new Response("fetch('/scope/inner').then(r => r.text()).then(t => postMessage(t))", {headers: {"content-type": "text/javascript"}}));
+  else if (u.pathname === "/scope/inner") e.respondWith(new Response("inner " + e.request.destination));
+};
+self.onmessage = e => {
+  if (e.data === "workers") e.waitUntil(clients.matchAll({type: "worker"}).then(cs => e.source.postMessage(cs.map(c => c.type + " " + new URL(c.url).pathname).join())));
+  if (e.data === "go") e.waitUntil(clients.matchAll({type: "window"}).then(cs => Promise.all(cs.map(c => c.navigate("/scope/next")))));
+};`)
+	})
+	mux.HandleFunc("/scope/page", page(`<!doctype html><script>var x</script>`))
+	mux.HandleFunc("/scope/next", page(`<!doctype html><script>var next = "here"</script>`))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	newZ := func(u string) *Zero {
+		z := NewZero(ZeroOptions{Fetcher: &NetFetcher{}, Scripts: true})
+		t.Cleanup(z.Close)
+		z.Load(u)
+		if !z.WaitLoaded(3 * time.Second) {
+			t.Fatal("not loaded: " + u)
+		}
+		z.Settle(testText, 800, 600, 2*time.Second)
+		return z
+	}
+	z := newZ(srv.URL + "/")
+	waitJS(t, z, `log.length >= 1`)
+	if got := eval(t, z, `log.join()`); got != "ready" {
+		t.Fatalf("log: %s", got)
+	}
+	z2 := newZ(srv.URL + "/scope/page")
+	eval(t, z2, `var out = null, cs = null; var w = new Worker("/scope/w.js"); w.onmessage = e => {
+  out = e.data;
+  navigator.serviceWorker.onmessage = e => cs = e.data;
+  navigator.serviceWorker.controller.postMessage("workers");
+}`)
+	waitJS(t, z2, `cs !== null`)
+	if got := eval(t, z2, `out + " | " + cs`); got != "inner  | worker /scope/w.js" {
+		t.Errorf("worker: %s", got)
+	}
+	eval(t, z2, `navigator.serviceWorker.controller.postMessage("go")`)
+	waitJS(t, z2, `typeof next === "string"`)
+}
+
+// TestServiceWorkerRoutes: static routes (InstallEvent.addRoutes) send
+// a request to the network or a cache before any fetch event, and bad
+// rules are refused.
+func TestServiceWorkerRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	page := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, s)
+		}
+	}
+	mux.HandleFunc("/", page(`<!doctype html><script>var log = [];
+navigator.serviceWorker.register("/scope/sw.js").then(r => new Promise(res => {
+  const w = r.installing; w.onstatechange = () => w.state === "activated" && res();
+})).then(() => log.push("ready"), e => log.push("error " + e));</script>`))
+	mux.HandleFunc("/scope/sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		io.WriteString(w, `var errors = [];
+self.oninstall = e => {
+  e.waitUntil(caches.open("v1").then(c => c.put("/scope/cached", new Response("from cache"))));
+  e.addRoutes([{condition: {urlPattern: "/scope/net*"}, source: "network"},
+    {condition: {urlPattern: new URLPattern({pathname: "/scope/cached"})}, source: {cacheName: "v1"}},
+    {condition: {not: {requestMethod: "GET"}}, source: "network"}]).catch(x => errors.push("good " + x));
+  for (const bad of [{source: "network"}, {condition: {requestMethod: "connect"}, source: "network"},
+    {condition: {urlPattern: "/(a|b)"}, source: "network"}, {condition: {or: [], requestMode: "cors"}, source: "network"}])
+    e.addRoutes(bad).then(() => errors.push("took " + JSON.stringify(bad)), x => errors.push(x.name));
+};
+self.onfetch = e => e.respondWith(new Response("from sw"));
+self.onmessage = e => e.source.postMessage(errors.join());`)
+	})
+	mux.HandleFunc("/scope/page", page(`<!doctype html><script>var x</script>`))
+	mux.HandleFunc("/scope/net1", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "from network") })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	newZ := func(u string) *Zero {
+		z := NewZero(ZeroOptions{Fetcher: &NetFetcher{}, Scripts: true})
+		t.Cleanup(z.Close)
+		z.Load(u)
+		if !z.WaitLoaded(3 * time.Second) {
+			t.Fatal("not loaded: " + u)
+		}
+		z.Settle(testText, 800, 600, 2*time.Second)
+		return z
+	}
+	z := newZ(srv.URL + "/")
+	waitJS(t, z, `log.length >= 1`)
+	if got := eval(t, z, `log.join()`); got != "ready" {
+		t.Fatalf("log: %s", got)
+	}
+	z2 := newZ(srv.URL + "/scope/page")
+	eval(t, z2, `var out = null, errs = null;
+navigator.serviceWorker.onmessage = e => errs = e.data;
+navigator.serviceWorker.controller.postMessage("errors");
+Promise.all(["/scope/net1", "/scope/cached", "/scope/other"].map(u => fetch(u).then(r => r.text()))).then(a => out = a.join(), e => out = "error " + e)`)
+	waitJS(t, z2, `out !== null && errs !== null`)
+	if got := eval(t, z2, `out`); got != "from network,from cache,from sw" {
+		t.Errorf("fetches: %s", got)
+	}
+	if got := eval(t, z2, `errs`); got != "TypeError,TypeError,TypeError,TypeError" {
+		t.Errorf("rules: %s", got)
 	}
 }

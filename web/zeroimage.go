@@ -27,6 +27,12 @@ type zeroImage struct {
 
 	data *zp.ImageData
 
+	// from is where it came from (after redirects, or the URL of a
+	// service worker's answer); swType, that answer's type: both say
+	// whether it taints a canvas.
+	from   *url.URL
+	swType string
+
 	frames []*zp.ImageData
 	delays []time.Duration
 	total  time.Duration
@@ -147,6 +153,9 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
 			r.Body.Close()
 			ctype = r.ContentType
+			z.mu.Lock()
+			im.from, im.swType = r.URL, r.swType
+			z.mu.Unlock()
 		}
 	}
 	if err != nil {

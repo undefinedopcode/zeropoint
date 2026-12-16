@@ -245,6 +245,7 @@
     var s = self(this, ServiceWorker);
     var m = host.messaging, tl = m.transferList(m.transferArg(transfer), null, "ServiceWorker");
     if (s.state === "redundant") throw new DOMException("Failed to execute 'postMessage' on 'ServiceWorker': The ServiceWorker is redundant.", "InvalidStateError");
+    if (host.swGone()) throw new DOMException("Failed to execute 'postMessage' on 'ServiceWorker': Failed to post message to ServiceWorker: the context is detached.", "InvalidStateError");
     host.swPost("worker", String(s.id), message, tl.objs, tl.ids);
     m.transferred(tl);
   });
@@ -258,14 +259,18 @@
     scope: function () { return self(this, ServiceWorkerRegistration).scope; },
     updateViaCache: function () { return self(this, ServiceWorkerRegistration).updateViaCache; }
   });
+  // (a removed frame's: what it asks for never comes)
+  function never() { return new Promise(function () {}); }
   def(RP, "update", function update() {
     var s;
     try { s = self(this, ServiceWorkerRegistration); } catch (e) { return Promise.reject(e); }
+    if (host.swGone()) return never();
     return op("update", { id: s.id }).then(function (r) { return registration(r[0]); });
   });
   def(RP, "unregister", function unregister() {
     var s;
     try { s = self(this, ServiceWorkerRegistration); } catch (e) { return Promise.reject(e); }
+    if (host.swGone()) return never();
     return op("unregister", { id: s.id }).then(function (r) { return !!r[0]; });
   });
   onattr(RP, "updatefound");
@@ -338,14 +343,17 @@
       if (type !== "classic" && type !== "module") return Promise.reject(new TypeError("Failed to execute 'register' on 'ServiceWorkerContainer': Failed to read the 'type' property from 'RegistrationOptions': The provided value '" + type + "' is not a valid enum value of type WorkerType."));
       if (["imports", "all", "none"].indexOf(uvc) < 0) return Promise.reject(new TypeError("Failed to execute 'register' on 'ServiceWorkerContainer': Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '" + uvc + "' is not a valid enum value of type ServiceWorkerUpdateViaCache."));
       try { self(this, ServiceWorkerContainer); } catch (e) { return Promise.reject(e); }
+      if (host.swGone()) return Promise.reject(new DOMException("Failed to register a ServiceWorker: The document is in an invalid state.", "InvalidStateError"));
       return op("register", { url: String(scriptURL), scope: o.scope === undefined ? "" : String(o.scope), type: type, updateViaCache: uvc }).then(function (r) { return registration(r[0]); });
     });
     def(CP2, "getRegistration", function getRegistration(clientURL) {
       try { self(this, ServiceWorkerContainer); } catch (e) { return Promise.reject(e); }
+      if (host.swGone()) return Promise.reject(new DOMException("Failed to get a ServiceWorkerRegistration: The document is in an invalid state.", "InvalidStateError"));
       return op("getRegistration", { url: clientURL === undefined ? "" : String(clientURL) }).then(function (r) { return registration(r[0]); });
     });
     def(CP2, "getRegistrations", function getRegistrations() {
       try { self(this, ServiceWorkerContainer); } catch (e) { return Promise.reject(e); }
+      if (host.swGone()) return Promise.reject(new DOMException("Failed to get ServiceWorkerRegistration objects: The document is in an invalid state.", "InvalidStateError"));
       return op("getRegistrations").then(function (r) { return Object.freeze(r[0].map(registration)); });
     });
     function flush() {
@@ -439,7 +447,111 @@
         x.all.push(Promise.resolve(p).then(function () { x.pending--; }, function () { x.failed = true; x.pending--; }));
       }
     }
-    class InstallEvent extends ExtendableEvent {}
+    // Static routes (InstallEvent.addRoutes): checked here, kept and
+    // followed by serviceworker.go (swrouter.go).
+    var ROUTE_DEPTH = 10, ROUTE_COUNT = 1024, routeCount = 0;
+    var MODES = ["navigate", "same-origin", "no-cors", "cors"];
+    var DESTS = ["", "audio", "audioworklet", "document", "embed", "font", "frame", "iframe", "image", "json", "manifest", "object",
+      "paintworklet", "report", "script", "serviceworker", "sharedworker", "style", "track", "video", "webidentity", "worker", "xslt"];
+    var SOURCES = ["network", "cache", "fetch-event", "race-network-and-fetch-handler"];
+    function routeErr(msg) { return new TypeError("Failed to execute 'addRoutes' on 'InstallEvent': " + msg); }
+    function routePattern(v) {
+      var P = g.URLPattern, base = g.location.href, pat;
+      if (v instanceof P) pat = v;
+      else if (typeof v === "string") pat = new P(v, base);
+      else if (v !== null && typeof v === "object") {
+        var init = {};
+        ["protocol", "username", "password", "hostname", "port", "pathname", "search", "hash", "baseURL"].forEach(function (k) {
+          if (v[k] !== undefined) init[k] = String(v[k]);
+        });
+        if (init.baseURL === undefined) init.baseURL = base;
+        pat = new P(init);
+      } else throw routeErr("urlPattern must be a URLPattern, a string or a URLPatternInit.");
+      if (pat.hasRegExpGroups) throw routeErr("A urlPattern with regular expression groups is not allowed.");
+      return host.urlPatternParts(pat);
+    }
+    function routeCond(c, depth) {
+      if (c === null || typeof c !== "object") throw routeErr("A condition must be an object.");
+      if (depth > ROUTE_DEPTH) throw routeErr("Conditions are nested too deeply.");
+      if (++routeCount > ROUTE_COUNT) throw routeErr("Too many conditions.");
+      var out = {}, n = 0;
+      if (c.or !== undefined) {
+        if (c.or === null || typeof c.or[Symbol.iterator] !== "function") throw routeErr("'or' must be a sequence of conditions.");
+        out.or = Array.from(c.or).map(function (x) { return routeCond(x, depth + 1); });
+        n++;
+      }
+      if (c.not !== undefined) {
+        out.not = routeCond(c.not, depth + 1);
+        n++;
+      }
+      var plain = 0;
+      if (c.urlPattern !== undefined) { out.urlPattern = routePattern(c.urlPattern); plain++; }
+      if (c.requestMethod !== undefined) {
+        var m = String(c.requestMethod);
+        if (/[^\x00-\xff]/.test(m)) throw routeErr("requestMethod is not a ByteString.");
+        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(m)) throw routeErr("'" + m + "' is not a valid HTTP method.");
+        var up = m.toUpperCase();
+        if (up === "CONNECT" || up === "TRACE" || up === "TRACK") throw routeErr("'" + m + "' HTTP method is unsupported.");
+        if (["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].indexOf(up) >= 0) m = up;
+        out.requestMethod = m;
+        plain++;
+      }
+      if (c.requestMode !== undefined) {
+        var md = String(c.requestMode);
+        if (MODES.indexOf(md) < 0) throw routeErr("The provided value '" + md + "' is not a valid enum value of type RequestMode.");
+        out.requestMode = md;
+        plain++;
+      }
+      if (c.requestDestination !== undefined) {
+        var ds = String(c.requestDestination);
+        if (DESTS.indexOf(ds) < 0) throw routeErr("The provided value '" + ds + "' is not a valid enum value of type RequestDestination.");
+        out.requestDestination = ds;
+        plain++;
+      }
+      if (c.runningStatus !== undefined) {
+        var rs = String(c.runningStatus);
+        if (rs !== "running" && rs !== "not-running") throw routeErr("The provided value '" + rs + "' is not a valid enum value of type RunningStatus.");
+        out.runningStatus = rs;
+        plain++;
+      }
+      if (n + plain === 0) throw routeErr("A condition can't be empty.");
+      if (n > 1 || n === 1 && plain > 0) throw routeErr("'or' and 'not' can't be combined with other conditions.");
+      return out;
+    }
+    function routeRule(r) {
+      if (r === null || typeof r !== "object") throw routeErr("A rule must be an object.");
+      if (r.condition === undefined) throw routeErr("A rule needs a condition.");
+      if (r.source === undefined) throw routeErr("A rule needs a source.");
+      var out = { condition: routeCond(r.condition, 1) };
+      var src = r.source;
+      if (src !== null && typeof src === "object") {
+        out.source = "cache";
+        if (src.cacheName !== undefined) out.cacheName = String(src.cacheName);
+      } else {
+        src = String(src);
+        if (SOURCES.indexOf(src) < 0) throw routeErr("The provided value '" + src + "' is not a valid enum value of type RouterSourceEnum.");
+        out.source = src;
+      }
+      return out;
+    }
+    class InstallEvent extends ExtendableEvent {
+      addRoutes(rules) {
+        var x;
+        try { x = extend(this); } catch (e) { return Promise.reject(e); }
+        if (!x.dispatching && x.pending === 0) return Promise.reject(new DOMException("Failed to execute 'addRoutes' on 'InstallEvent': The event is not active.", "InvalidStateError"));
+        var list, before = routeCount;
+        try {
+          var seq = rules !== null && typeof rules === "object" && typeof rules[Symbol.iterator] === "function";
+          list = (seq ? Array.from(rules) : [rules]).map(routeRule);
+        } catch (e) {
+          routeCount = before;
+          return Promise.reject(e);
+        }
+        var p = op("addRoutes", { routes: list }).then(function () {});
+        this.waitUntil(p);
+        return p;
+      }
+    }
     var $$f = priv("fetch");
     class FetchEvent extends ExtendableEvent {
       constructor(type, init) {
@@ -520,7 +632,13 @@
       return Promise.reject(new DOMException("Not allowed to focus a window.", "InvalidAccessError"));
     });
     def(WindowClient.prototype, "navigate", function navigate(url) {
-      return Promise.reject(new TypeError("Failed to execute 'navigate' on 'WindowClient': Cannot navigate to URL: " + String(url)));
+      var s;
+      try { s = self(this, WindowClient); } catch (e) { return Promise.reject(e); }
+      var u;
+      try { u = new URL(String(url), g.location.href).href; } catch (e) {
+        return Promise.reject(new TypeError("Failed to execute 'navigate' on 'WindowClient': Cannot navigate to URL: " + String(url)));
+      }
+      return op("navigate", { url: s.id, scope: u }).then(function (r) { return r[0] ? client(r[0]) : null; });
     });
     var CLP = Clients.prototype, clients = Object.create(CLP);
     clients[$$] = {};
@@ -532,8 +650,7 @@
       try { self(this, Clients); } catch (e) { return Promise.reject(e); }
       var o = options || {}, type = o.type === undefined ? "window" : String(o.type);
       if (["window", "worker", "sharedworker", "all"].indexOf(type) < 0) return Promise.reject(new TypeError("Failed to execute 'matchAll' on 'Clients': The provided value '" + type + "' is not a valid enum value of type ClientType."));
-      if (type === "worker" || type === "sharedworker") return Promise.resolve(Object.freeze([]));
-      return op("matchAll", { includeUncontrolled: !!o.includeUncontrolled }).then(function (r) { return Object.freeze(r[0].map(client)); });
+      return op("matchAll", { includeUncontrolled: !!o.includeUncontrolled, type: type }).then(function (r) { return Object.freeze(r[0].map(client)); });
     });
     def(CLP, "claim", function claim() {
       try { self(this, Clients); } catch (e) { return Promise.reject(e); }
@@ -604,9 +721,9 @@
         var m = kit.responseMeta(r);
         if (m.type === "error") throw new TypeError("a Response whose \"type\" is \"error\" cannot be used to respond to a request");
         if (m.type === "opaque" && d.request.mode !== "no-cors") throw new TypeError("a \"opaque\" type response was used for a request whose type is not no-cors");
-        if (m.type === "opaqueredirect" && d.request.mode !== "navigate") throw new TypeError("a response whose \"type\" is \"opaqueredirect\" was used for a request whose mode is not \"navigate\"");
+        if (m.type === "opaqueredirect" && d.request.redirect !== "manual") throw new TypeError("a response whose \"type\" is \"opaqueredirect\" was used for a request whose redirect mode is not \"manual\"");
         if (m.type === "cors" && d.request.mode === "same-origin") throw new TypeError("a \"cors\" type response was used for a request whose mode is \"same-origin\"");
-        if (m.redirected && d.request.mode === "navigate" && d.request.redirect === "manual") throw new TypeError("a redirected response was used for a request whose redirect mode is not \"follow\"");
+        if (m.redirected && d.request.redirect !== "follow") throw new TypeError("a redirected response was used for a request whose redirect mode is not \"follow\"");
         return kit.take(r).then(function (buf) {
           f.done.res(undefined);
           answer({ id: d.id, ok: true, meta: m }, buf);

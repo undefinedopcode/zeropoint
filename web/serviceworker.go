@@ -37,6 +37,9 @@ import (
 //go:embed zscript_sw.js
 var scriptSWJS string
 
+//go:embed zscript_urlpattern.js
+var scriptURLPatternJS string
+
 // swInit is what e's zscript_sw.js starts with, as JSON: a window's, its
 // client's controller and registration; a service worker's, its own
 // version and registration.
@@ -89,8 +92,11 @@ type swVersion struct {
 	scriptURL *url.URL
 	module    bool
 	src       []byte
-	state     string // parsed, installing, installed, activating, activated, redundant
-	skip      bool   // skipWaiting() was called
+	routes    []swRoute // its static routes (swrouter.go)
+	policy    string    // its referrer policy (its script's response's)
+	fetches   bool      // its script listened for fetch events
+	state     string    // parsed, installing, installed, activating, activated, redundant
+	skip      bool      // skipWaiting() was called
 	base      *swBase
 	// Its runtime, while it runs: started, it's evaluated (ok's sent
 	// once it has been); what it's sent and is waiting for an answer to,
@@ -115,6 +121,9 @@ type swBase struct {
 
 // swClient is a window (a document) as service workers see it.
 type swClient struct {
+	w      *worker   // (a worker's: nil, a window's)
+	parent *swClient // (a blob: or data: worker's: its owner's, whose controller is its)
+	seq    uint64    // its place in the order clients were made
 	id     string
 	z      *Zero
 	env    *scriptEnv // (nil till its document's runtime is made)
@@ -164,6 +173,10 @@ type swResponseMeta struct {
 	URL        string      `json:"url"`
 	Type       string      `json:"type"`
 	Redirected bool        `json:"redirected"`
+	// (an opaque redirect's)
+	Location       string `json:"location,omitempty"`
+	RedirectStatus int    `json:"redirectStatus,omitempty"`
+	RedirectPolicy string `json:"redirectPolicy,omitempty"` // (its Referrer-Policy: the internal response's)
 }
 
 type swReadyWait struct {
@@ -269,11 +282,123 @@ type swClientDesc struct {
 }
 
 func (c *swClient) desc() swClientDesc {
+	if t := c.kind(); t != "window" {
+		return swClientDesc{ID: c.id, URL: c.url.String(), Type: t, FrameType: "none"}
+	}
 	ft := "top-level"
 	if c.nested {
 		ft = "nested"
 	}
 	return swClientDesc{ID: c.id, URL: c.url.String(), Type: "window", FrameType: ft, VisibilityState: "visible", Focused: !c.nested}
+}
+
+// swAddClient adds c to the clients (swState's lock).
+func swAddClient(c *swClient) {
+	if swState.clients == nil {
+		swState.clients = map[string]*swClient{}
+	}
+	c.seq = swNextID()
+	swState.clients[c.id] = c
+}
+
+// kind is its client type: window, worker or sharedworker.
+func (c *swClient) kind() string {
+	switch {
+	case c.w == nil:
+		return "window"
+	case c.w.shared:
+		return "sharedworker"
+	}
+	return "worker"
+}
+
+// ------------------------------------------------------ worker clients --
+
+// swWorkerClient makes w (a worker of e's) a client: one a blob: or
+// data: worker's of e's controller (it's e's, inherited); another's of
+// the registration its script's in the scope of, once its script's asked
+// for (see workerFetcher). Its requests go to that.
+func (e *scriptEnv) swWorkerClient(w *worker) {
+	wz := w.env.z
+	wz.fetch = &workerFetcher{f: wz.fetch, w: w}
+	owner := e.swClient
+	if _, opaque := e.idbOrigin(); opaque || owner == nil && e.worker == nil {
+		return // (an opaque origin's: a sandboxed frame's, say)
+	}
+	c := &swClient{w: w, id: swNewClientID(), z: wz, url: w.url, env: w.env}
+	swState.Lock()
+	defer swState.Unlock()
+	if owner != nil {
+		c.key = owner.key
+		if w.url.Scheme == "blob" || w.url.Scheme == "data" {
+			c.ctl, c.parent = owner.ctl, owner
+		}
+	} else {
+		c.key = e.z.swKey(w.url)
+	}
+	swAddClient(c)
+	w.env.swClient = c
+}
+
+// workerFetcher is a worker's fetcher: its script's request is the
+// service worker's whose scope that's in (a fetch event, from the client
+// that made it, for the worker's client); what it asks for after, its
+// controller's.
+type workerFetcher struct {
+	f    Fetcher
+	w    *worker
+	once sync.Once
+}
+
+func (wf *workerFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if r.NoSW || r.Upgrade || r.URL.Scheme != "http" && r.URL.Scheme != "https" {
+		r.NoSW = true
+		return wf.f.Fetch(ctx, r)
+	}
+	c := wf.w.env.swClient
+	if c == nil {
+		r.NoSW = true
+		return wf.f.Fetch(ctx, r)
+	}
+	main := false
+	if r.URL.String() == wf.w.url.String() {
+		wf.once.Do(func() { main = true })
+	}
+	net := func(q *Request) (*Response, error) {
+		q.NoSW = true
+		return wf.f.Fetch(ctx, q)
+	}
+	swState.Lock()
+	var reg *swRegistration
+	from := ""
+	if main {
+		if x := swMatch(c.key, r.URL); x != nil && x.live != nil {
+			reg = x
+		}
+		c.ctl = reg
+		if o := wf.w.owner; o != nil && o.swClient != nil {
+			from = o.swClient.id
+		}
+	} else {
+		reg = c.ctl
+		from = c.id
+	}
+	swState.Unlock()
+	if reg == nil {
+		return net(r)
+	}
+	q := r
+	resulting := ""
+	if main {
+		x := *r
+		x.Dest, x.Mode = c.kind(), "same-origin"
+		q, resulting = &x, c.id
+	}
+	resp, ok, err := reg.fetchEvent(ctx, q, from, resulting, net)
+	if !ok {
+		return net(r)
+	}
+	return resp, err
 }
 
 // ---------------------------------------------------- telling runtimes --
@@ -327,24 +452,34 @@ func (v *swVersion) setState(state string) []func() {
 // be a client, controlled by the registration whose scope it's in, if
 // that has an active worker; that worker hears of the navigation (a
 // fetch event) and may answer it. ok says it did.
-func (z *Zero) swNavigating(ctx context.Context, r *Request, fetch func(*Request) (*Response, error)) (*Response, bool, error) {
+// (hop: it's a redirect of the navigation before, whose client it keeps
+// if it's to the same origin.)
+func (z *Zero) swNavigating(ctx context.Context, r *Request, hop bool, fetch func(*Request) (*Response, error)) (*Response, bool, error) {
 	if r.URL.Scheme != "http" && r.URL.Scheme != "https" {
 		return nil, false, nil
 	}
 	key := z.swKey(r.URL)
 	swState.Lock()
-	c := &swClient{id: swNewClientID(), z: z, url: r.URL, key: key, nested: z.host != nil}
 	reg := swMatch(key, r.URL)
-	if reg != nil && reg.live != nil && reg.live.state != "redundant" {
-		c.ctl = reg
+	if reg != nil && (reg.live == nil || reg.live.state == "redundant") {
+		reg = nil
 	}
-	if swState.clients == nil {
-		swState.clients = map[string]*swClient{}
-	}
-	swState.clients[c.id] = c
-	swState.Unlock()
-	if old := z.swNav.Swap(c); old != nil {
-		swDrop(old) // (a navigation that didn't come to a document)
+	c := z.swNav.Load()
+	var was *swRegistration
+	if hop && c != nil && swState.clients[c.id] == c && origin(c.url) == origin(r.URL) {
+		was = c.ctl
+		c.url, c.key, c.ctl = r.URL, key, reg
+		swState.Unlock()
+		if was != nil && was != reg {
+			go was.unused()
+		}
+	} else {
+		c = &swClient{id: swNewClientID(), z: z, url: r.URL, key: key, nested: z.host != nil, ctl: reg}
+		swAddClient(c)
+		swState.Unlock()
+		if old := z.swNav.Swap(c); old != nil {
+			swDrop(old) // (a navigation that didn't come to a document)
+		}
 	}
 	if c.ctl == nil {
 		return nil, false, nil
@@ -397,17 +532,15 @@ func (e *scriptEnv) swAttach() *swClient {
 	swState.Lock()
 	defer swState.Unlock()
 	c := z.swDoc.Load()
-	if c == nil || c.env != nil || c.url.String() != e.d.url.String() {
+	if c == nil || c.env != nil || noFragment(c.url) != noFragment(e.d.url) {
 		c = &swClient{id: swNewClientID(), z: z, url: e.d.url, key: z.swKey(e.d.url), nested: z.host != nil}
-		if swState.clients == nil {
-			swState.clients = map[string]*swClient{}
-		}
-		swState.clients[c.id] = c
+		swAddClient(c)
 		if old := z.swDoc.Swap(c); old != nil && old.env == nil {
 			delete(swState.clients, old.id)
 		}
 	}
 	c.env = e
+	c.url = e.d.url // (with its fragment)
 	e.swClient = c
 	for _, p := range c.pending {
 		p.env.post(p.f) // (post only queues: safe with the lock)
@@ -544,7 +677,7 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 			reply(nil, err)
 		}
 	}
-	src, err := r.fetchScript(b, script)
+	src, policy, err := r.fetchScript(b, script)
 	if err != nil {
 		fail(err)
 		return
@@ -557,7 +690,7 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 		}
 		return
 	}
-	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, state: "parsed", base: b}
+	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, state: "parsed", base: b, policy: policy}
 	swState.Unlock()
 	// It's run (evaluated) first: one that throws isn't installed.
 	if err := v.start(); err != nil {
@@ -570,7 +703,17 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 
 // fetchScript gets a version's script: by default (updateViaCache
 // "imports" or "none"), from the network, not the HTTP cache.
-func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, error) {
+func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, string, error) {
+	src, resp, err := r.getScript(b, script)
+	if err != nil {
+		return nil, "", err
+	}
+	return src, parseReferrerPolicy(resp.Values("Referrer-Policy")), nil
+}
+
+// getScript is fetchScript's fetch: the script and its response's
+// headers.
+func (r *swRegistration) getScript(b *swBase, script *url.URL) ([]byte, http.Header, error) {
 	h := http.Header{"Service-Worker": {"script"}}
 	if r.updateViaCache != "all" {
 		h.Set("Cache-Control", "no-cache")
@@ -579,15 +722,15 @@ func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, error)
 	defer cancel()
 	resp, err := b.fetch.Fetch(ctx, &Request{URL: script, Header: h, Dest: "serviceworker", Mode: "same-origin", Initiator: r.scope})
 	if err != nil {
-		return nil, swError("TypeError", "Failed to register a ServiceWorker for scope ('"+r.scope.String()+"') with script ('"+script.String()+"'): An unknown error occurred when fetching the script.")
+		return nil, nil, swError("TypeError", "Failed to register a ServiceWorker for scope ('"+r.scope.String()+"') with script ('"+script.String()+"'): An unknown error occurred when fetching the script.")
 	}
 	defer resp.Body.Close()
 	what := "Failed to register a ServiceWorker for scope ('" + r.scope.String() + "') with script ('" + script.String() + "'): "
 	if resp.Status < 200 || resp.Status > 299 {
-		return nil, swError("TypeError", what+fmt.Sprintf("A bad HTTP response code (%d) was received when fetching the script.", resp.Status))
+		return nil, nil, swError("TypeError", what+fmt.Sprintf("A bad HTTP response code (%d) was received when fetching the script.", resp.Status))
 	}
 	if resp.URL != nil && resp.URL.String() != script.String() {
-		return nil, swError("SecurityError", what+"The script resource is behind a redirect, which is disallowed.")
+		return nil, nil, swError("SecurityError", what+"The script resource is behind a redirect, which is disallowed.")
 	}
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" && resp.ContentType != "" {
@@ -595,7 +738,7 @@ func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, error)
 	}
 	if !swScriptType(ct) {
 		t, _, _ := mime.ParseMediaType(ct)
-		return nil, swError("SecurityError", what+"The script has an unsupported MIME type ('"+t+"').")
+		return nil, nil, swError("SecurityError", what+"The script has an unsupported MIME type ('"+t+"').")
 	}
 	// Its scope must be within where it may be: its directory, or what
 	// Service-Worker-Allowed says.
@@ -608,10 +751,11 @@ func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, error)
 		}
 	}
 	if !strings.HasPrefix(r.scope.Path, max.Path) {
-		return nil, swError("SecurityError", what+"The path of the provided scope ('"+r.scope.Path+"') is not under the max scope allowed ('"+max.Path+
+		return nil, nil, swError("SecurityError", what+"The path of the provided scope ('"+r.scope.Path+"') is not under the max scope allowed ('"+max.Path+
 			"'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.")
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, MaxBody))
+	src, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody))
+	return src, resp.Header, err
 }
 
 // install installs v as r's newest version: the install event, then it
@@ -745,10 +889,7 @@ func (r *swRegistration) claim(v *swVersion) error {
 		return swError("InvalidStateError", "Only the active worker can claim clients.")
 	}
 	var fs []func()
-	for _, c := range swState.clients {
-		if c.key != r.key || c.ctl == r || swMatch(c.key, c.url) != r {
-			continue
-		}
+	take := func(c *swClient) {
 		old := c.ctl
 		c.ctl = r
 		if c.env != nil {
@@ -757,6 +898,22 @@ func (r *swRegistration) claim(v *swVersion) error {
 		}
 		if old != nil {
 			fs = append(fs, func() { go old.unused() })
+		}
+	}
+	for _, c := range swState.clients {
+		if c.key != r.key || c.ctl == r || c.parent != nil || swMatch(c.key, c.url) != r {
+			continue
+		}
+		take(c)
+	}
+	// (blob: and data: workers go with their owners, theirs with theirs)
+	for more := true; more; {
+		more = false
+		for _, c := range swState.clients {
+			if c.parent != nil && c.ctl != r && c.parent.ctl == r {
+				take(c)
+				more = true
+			}
 		}
 	}
 	swState.Unlock()
@@ -963,6 +1120,70 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 		}
 	}
 	sort.Slice(m.Headers, func(i, j int) bool { return m.Headers[i][0] < m.Headers[j][0] })
+	if rt := v.route(q, &m); rt != nil {
+		// (a static route's: before any fetch event)
+		switch rt.Source {
+		case "network":
+			return nil, false, nil
+		case "cache":
+			if resp := fromCache(r.key, rt.CacheName, &m); resp != nil {
+				return resp, true, nil
+			}
+			return nil, false, nil
+		case "race-network-and-fetch-handler":
+			q2 := *q
+			q2.Body = nil
+			return raceRoute(&q2, body, fetch, func() (*Response, bool, error) {
+				q3 := q2
+				if body != nil {
+					q3.Body = bytes.NewReader(body)
+				}
+				return r.dispatchFetch(ctx, v, &q3, m, body, client, resulting, fetch)
+			})
+		}
+	}
+	return r.dispatchFetch(ctx, v, q, m, body, client, resulting, fetch)
+}
+
+// swReply is a fetch()'s answer a service worker gave (r): the page has
+// it as it is, with no CORS checks of the page's own (an opaque one,
+// only in no-cors mode).
+func (e *scriptEnv) swReply(r *Response, mode string) (*hostReply, io.ReadCloser, error) {
+	if r.swType == "opaque" {
+		r.Body.Close()
+		if mode != "no-cors" {
+			return nil, nil, errors.New("TypeError: Failed to fetch (the service worker's answer was opaque)")
+		}
+		return &hostReply{Status: 0, Type: "opaque"}, io.NopCloser(strings.NewReader("")), nil
+	}
+	typ := r.swType
+	if typ == "default" {
+		typ = "basic"
+	}
+	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: typ}
+	for k, vs := range r.Header {
+		for _, v := range vs {
+			reply.Headers = append(reply.Headers, []string{strings.ToLower(k), v})
+		}
+	}
+	return reply, r.Body, nil
+}
+
+// swControlled says whether e's client has a service worker (its
+// requests are that one's to answer first).
+func (e *scriptEnv) swControlled() bool {
+	c := e.swClient
+	if c == nil || e.swVer != nil {
+		return false
+	}
+	swState.Lock()
+	defer swState.Unlock()
+	return c.ctl != nil && c.ctl.live != nil
+}
+
+// dispatchFetch fires v's fetch event for q (m), and makes its answer a
+// response.
+func (r *swRegistration) dispatchFetch(ctx context.Context, v *swVersion, q *Request, m swRequestMeta, body []byte, client, resulting string, fetch func(*Request) (*Response, error)) (*Response, bool, error) {
 	data := map[string]any{"request": &m, "clientId": client, "resultingClientId": resulting}
 	if m.Mode == "navigate" {
 		m.Nav = swNavKeep(q, body)
@@ -992,10 +1213,23 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 	switch rm.Type {
 	case "error":
 		return nil, true, errors.New("the service worker answered with a network error")
-	case "opaque", "opaqueredirect":
+	case "opaqueredirect":
+		// (the redirect it is: followed, or not, as the request says)
+		resp := &Response{URL: q.URL, Status: rm.RedirectStatus, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
+		if resp.Status < 300 || resp.Status > 399 {
+			resp.Status = 302
+		}
+		if rm.Location != "" {
+			resp.Header.Set("Location", rm.Location)
+		}
+		if rm.RedirectPolicy != "" {
+			resp.Header.Set("Referrer-Policy", rm.RedirectPolicy)
+		}
+		return resp, true, nil
+	case "opaque":
 		// (What an opaque response holds isn't kept where it was made:
 		// what it's for comes from the network.)
-		if rm.Type == "opaque" && rm.URL != "" {
+		if rm.URL != "" {
 			if u, err := url.Parse(rm.URL); err == nil && u.String() != q.URL.String() {
 				nq := *q
 				nq.URL = u
@@ -1005,7 +1239,7 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 		}
 		return nil, false, nil
 	}
-	resp := &Response{URL: q.URL, Status: rm.Status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(a.body))}
+	resp := &Response{URL: q.URL, Status: rm.Status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(a.body)), swNoURL: rm.URL == "", swType: rm.Type}
 	if rm.URL != "" {
 		if u, err := url.Parse(rm.URL); err == nil {
 			resp.URL = u
@@ -1015,18 +1249,158 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 		resp.Header.Add(h[0], h[1])
 	}
 	resp.ContentType, resp.Charset = mediaType(resp.Header.Get("Content-Type"))
-	// A navigation it redirects goes there (asking the workers again).
-	if m.Mode == "navigate" && rm.Status >= 300 && rm.Status < 400 {
-		if loc := resp.Header.Get("Location"); loc != "" {
-			if u, err := q.URL.Parse(loc); err == nil {
-				nq := *q
-				nq.URL = u
-				resp, err := fetch(&nq)
-				return resp, true, err
-			}
+	return resp, true, nil
+}
+
+func noFragment(u *url.URL) string {
+	x := *u
+	x.Fragment, x.RawFragment = "", ""
+	return x.String()
+}
+
+// swWants says whether a navigation to u is a service worker's to hear
+// of (it's in the scope of one that's active).
+func (z *Zero) swWants(u *url.URL) bool {
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	swState.Lock()
+	defer swState.Unlock()
+	r := swMatch(z.swKey(u), u)
+	return r != nil && r.live != nil
+}
+
+// redirectTo is where resp redirects (nil: it doesn't); bad says it's
+// one that can't be followed (a relative one with no URL to be relative
+// to).
+func redirectTo(resp *Response, from *url.URL) (*url.URL, bool) {
+	if resp.Status < 300 || resp.Status > 399 || resp.Status == 304 {
+		return nil, false
+	}
+	l := resp.Header.Get("Location")
+	if l == "" {
+		return nil, false
+	}
+	if resp.swNoURL {
+		if u, err := url.Parse(l); err != nil || !u.IsAbs() {
+			return nil, true
 		}
 	}
-	return resp, true, nil
+	at := from
+	if resp.URL != nil {
+		at = resp.URL
+	}
+	u, err := at.Parse(l)
+	if err != nil {
+		return nil, true
+	}
+	if !strings.Contains(l, "#") && from != nil {
+		// (a Location without a fragment keeps the request's)
+		u.Fragment, u.RawFragment = from.Fragment, from.RawFragment
+	}
+	return u, false
+}
+
+// swFetch is a request of z's page's as service workers have it: a
+// navigation each of whose hops (its redirects) the worker whose scope
+// it's in hears of; another request, its controller's to answer (a
+// redirect it answers with followed from the network, as the request's
+// redirect mode says).
+func (ff *frameFetcher) swFetch(ctx context.Context, r *Request) (*Response, error) {
+	z := ff.z
+	net := func(q *Request) (*Response, error) { return ff.f.Fetch(ctx, q) }
+	if r.Mode != "navigate" {
+		// (a redirect the worker answers with is followed, the worker
+		// asked again: twenty at most)
+		for n := 0; ; n++ {
+			resp, ok, err := z.swIntercept(ctx, r, net)
+			if !ok {
+				return ff.f.Fetch(ctx, r)
+			}
+			if err != nil || r.Redirect == "manual" {
+				return resp, err
+			}
+			to, bad := redirectTo(resp, r.URL)
+			if to == nil && !bad {
+				return resp, nil
+			}
+			resp.Body.Close()
+			switch {
+			case bad:
+				return nil, errors.New("a redirect that can't be followed")
+			case r.Redirect == "error":
+				return nil, errors.New("a redirect, in error mode")
+			case n == 20:
+				return nil, errors.New("too many redirects")
+			}
+			nr := *r
+			nr.URL = to
+			if resp.Status == 303 || (resp.Status == 301 || resp.Status == 302) && r.Method == http.MethodPost {
+				nr.Method, nr.Body = http.MethodGet, nil
+			}
+			r = &nr
+		}
+	}
+	var body []byte
+	if r.Body != nil {
+		b, err := io.ReadAll(io.LimitReader(r.Body, MaxBody))
+		if err != nil {
+			return nil, err
+		}
+		body = b
+	}
+	r.chain = &redirectChain{}
+	for hop := 0; hop <= 20; hop++ {
+		if body != nil {
+			r.Body = bytes.NewReader(body)
+		}
+		r.StopAt = z.swWants
+		resp, ok, err := z.swNavigating(ctx, r, hop > 0, net)
+		if !ok {
+			if body != nil {
+				r.Body = bytes.NewReader(body)
+			}
+			resp, err = ff.f.Fetch(ctx, r)
+		}
+		if err != nil {
+			return nil, err
+		}
+		to, bad := redirectTo(resp, r.URL)
+		if bad {
+			resp.Body.Close()
+			return nil, errors.New("a redirect that can't be followed")
+		}
+		if to == nil {
+			resp.fromSW = ok
+			if ok && resp.sent == nil && r.chain.policy != "" {
+				// (what the navigation's last hop would have sent as its
+				// Referer, by the policy its redirects left it: the
+				// document's referrer)
+				resp.sent = http.Header{}
+				if ref := referrerFor(r.Referrer, r.URL, r.chain.policy); ref != "" {
+					resp.sent.Set("Referer", ref)
+				}
+			}
+			return resp, nil
+		}
+		resp.Body.Close()
+		if ok {
+			r.chain.step(r) // (a hop the network didn't make: the service worker's answer)
+		}
+		r.chain.follows(resp)
+		nr := *r
+		nr.URL = to
+		if resp.Status == 303 || (resp.Status == 301 || resp.Status == 302) && r.Method == http.MethodPost {
+			nr.Method, body = http.MethodGet, nil
+			nr.Body = nil
+			if nr.Header != nil {
+				nr.Header = nr.Header.Clone()
+				nr.Header.Del("Content-Type")
+			}
+		}
+		r = &nr
+	}
+	return nil, errors.New("too many redirects")
 }
 
 // --------------------------------------------- the runtimes' operations --
@@ -1050,7 +1424,7 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 		json.Unmarshal(arg, &a)
 	}
 	switch name {
-	case "done", "respond", "skipWaiting", "claim", "matchAll", "getClient":
+	case "done", "respond", "skipWaiting", "claim", "matchAll", "getClient", "navigate", "addRoutes":
 		if e.swVer == nil {
 			reply(nil, nil, swError("InvalidStateError", "not a service worker"))
 			return
@@ -1199,6 +1573,12 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 			r.tryActivate()
 			reply(nil, nil, nil)
 		}()
+	case "addRoutes":
+		if err := e.swVer.addRoutes(arg); err != nil {
+			reply(nil, nil, err)
+			return
+		}
+		reply(nil, nil, nil)
 	case "claim":
 		v := e.swVer
 		if err := v.reg.claim(v); err != nil {
@@ -1206,10 +1586,61 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 			return
 		}
 		reply(nil, nil, nil)
+	case "navigate":
+		// (WindowClient.navigate: a.ID's not it; a.URL is the client's id,
+		// a.Scope the URL)
+		v := e.swVer
+		what := "Failed to execute 'navigate' on 'WindowClient': "
+		swState.Lock()
+		c := swState.clients[a.URL]
+		if c == nil || c.env == nil || c.kind() != "window" {
+			swState.Unlock()
+			reply(nil, nil, swError("TypeError", what+"The client was not found."))
+			return
+		}
+		to, err := c.url.Parse(a.Scope)
+		if err != nil || to.Scheme != "http" && to.Scheme != "https" {
+			swState.Unlock()
+			reply(nil, nil, swError("TypeError", what+"Cannot navigate to URL: "+a.Scope))
+			return
+		}
+		if c.nested && c.url.Scheme == "https" && to.Scheme == "http" {
+			swState.Unlock()
+			reply(nil, nil, swError("TypeError", what+"Cannot navigate to URL: "+a.Scope+" (mixed content: a secure page's frame)"))
+			return
+		}
+		if c.ctl != v.reg || v.reg.live != v {
+			swState.Unlock()
+			reply(nil, nil, swError("TypeError", what+"This service worker is not the client's active service worker."))
+			return
+		}
+		env, z := c.env, c.z
+		swState.Unlock()
+		env.post(func() { env.navigate(to.String(), false) })
+		go func() {
+			// (once the client's navigated: its new document's client)
+			deadline := time.Now().Add(swWait)
+			for time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+				swState.Lock()
+				d := z.swDoc.Load()
+				if d != nil && d != c && d.env != nil && d.env != env {
+					var res any
+					if origin(d.url) == origin(v.scriptURL) {
+						res = d.desc()
+					}
+					swState.Unlock()
+					reply(res, nil, nil)
+					return
+				}
+				swState.Unlock()
+			}
+			reply(nil, nil, swError("TypeError", what+"The navigation failed."))
+		}()
 	case "matchAll", "getClient":
 		v := e.swVer
 		swState.Lock()
-		var out []swClientDesc
+		var found []*swClient
 		for _, c := range swState.clients {
 			if c.key != v.reg.key {
 				continue
@@ -1223,21 +1654,23 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 				reply(d, nil, nil)
 				return
 			}
-			if c.env == nil {
+			if c.env == nil || a.Type != "all" && c.kind() != a.Type {
 				continue
 			}
 			if c.ctl == v.reg || a.IncludeUncontrolled {
-				out = append(out, c.desc())
+				found = append(found, c)
 			}
+		}
+		// (in the order they were made)
+		sort.Slice(found, func(i, j int) bool { return found[i].seq < found[j].seq })
+		out := []swClientDesc{}
+		for _, c := range found {
+			out = append(out, c.desc())
 		}
 		swState.Unlock()
 		if name == "getClient" {
 			reply(nil, nil, nil)
 			return
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []swClientDesc{}
 		}
 		reply(out, nil, nil)
 	default:
@@ -1443,6 +1876,21 @@ func (e *scriptEnv) swNavRequest(tok string) *swNav {
 	return swNavs.m[tok]
 }
 
+// opaqueRedirect is redirect r to a request for u, as an opaque
+// redirect (where it goes kept from scripts).
+func opaqueRedirect(u *url.URL, r *Response) *hostReply {
+	h := &hostReply{Status: 0, URL: u.String(), Type: "opaqueredirect", RedirectStatus: r.Status}
+	at := u
+	if r.URL != nil {
+		at = r.URL
+	}
+	if l, err := at.Parse(r.Header.Get("Location")); err == nil {
+		h.Location = l.String()
+	}
+	h.RedirectPolicy = parseReferrerPolicy(r.Header.Values("Referrer-Policy"))
+	return h
+}
+
 // openNav fetches navigation n (to u, with method, headers and body, as
 // the service worker's request has them) for a service worker: its
 // redirects not followed (an opaque redirect), as a navigation's
@@ -1450,6 +1898,12 @@ func (e *scriptEnv) swNavRequest(tok string) *swNav {
 func (e *scriptEnv) openNav(ctx context.Context, n *swNav, u *url.URL, method string, headers [][]string, body []byte) (*hostReply, io.ReadCloser, error) {
 	q := n.q
 	q.URL, q.Method, q.Redirect = u, method, "manual"
+	// (a Request made of another hasn't its destination: the worker's
+	// fetch of it is for no particular destination)
+	if q.Mode == "" {
+		q.Mode = "navigate"
+	}
+	q.Dest = ""
 	q.Header = http.Header{}
 	for _, kv := range headers {
 		if len(kv) == 2 && !forbiddenHeader(kv[0]) {
@@ -1471,7 +1925,7 @@ func (e *scriptEnv) openNav(ctx context.Context, n *swNav, u *url.URL, method st
 	}
 	if s := r.Status; (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && r.Header.Get("Location") != "" {
 		r.Body.Close()
-		return &hostReply{Status: 0, URL: u.String(), Type: "opaqueredirect"}, io.NopCloser(bytes.NewReader(nil)), nil
+		return opaqueRedirect(u, r), io.NopCloser(bytes.NewReader(nil)), nil
 	}
 	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic"}
 	for k, vs := range r.Header {
@@ -1516,8 +1970,15 @@ func (v *swVersion) preload(ctx context.Context, q *Request, body []byte, val, t
 		resp.Body.Close()
 		{
 			m := swResponseMeta{Status: resp.Status, StatusText: http.StatusText(resp.Status), URL: resp.URL.String(), Type: "basic"}
-			if s := resp.Status; s >= 300 && s < 400 && resp.Header.Get("Location") != "" {
-				m = swResponseMeta{Type: "opaqueredirect", URL: q.URL.String()}
+			if s := resp.Status; s >= 300 && s < 400 && s != 304 {
+				// (manual: opaque, whether or not it says where)
+				m = swResponseMeta{Type: "opaqueredirect", URL: q.URL.String(), RedirectStatus: s,
+					RedirectPolicy: parseReferrerPolicy(resp.Header.Values("Referrer-Policy"))}
+				if l := resp.Header.Get("Location"); l != "" {
+					if u, err := resp.URL.Parse(l); err == nil {
+						m.Location = u.String()
+					}
+				}
 				b = nil
 			}
 			for k, vs := range resp.Header {

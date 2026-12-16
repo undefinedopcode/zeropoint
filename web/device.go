@@ -104,7 +104,8 @@ func (e *scriptEnv) devNet() []any {
 }
 
 // secureContext says whether e's document (or worker) is a secure
-// context: served over https, or a blob: URL made by a page that is (a
+// context: served over https (or http from this machine: loopback), or
+// a blob: URL made by a page that is (a
 // worker from a Blob has its maker's origin).
 func (e *scriptEnv) secureContext() bool {
 	if e.d == nil || e.d.url == nil {
@@ -117,6 +118,11 @@ func (e *scriptEnv) secureContext() bool {
 			return false
 		}
 		u = inner
+	}
+	if u.Scheme == "http" {
+		// (loopback: this machine's own; not another *.localhost name)
+		h := u.Hostname()
+		return h == "localhost" || h == "127.0.0.1" || h == "::1"
 	}
 	return u.Scheme == "https"
 }

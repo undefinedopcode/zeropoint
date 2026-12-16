@@ -87,6 +87,11 @@ type hostReply struct {
 	Headers    [][]string `json:"headers"`
 	Type       string     `json:"type"` // basic, cors, opaque
 	Redirected bool       `json:"redirected"`
+	// An opaque redirect's, which scripts don't see: where it goes, and
+	// its status (a service worker's answer with it is that redirect).
+	Location       string `json:"location"`
+	RedirectStatus int    `json:"redirectStatus"`
+	RedirectPolicy string `json:"redirectPolicy"`
 }
 
 func (e *scriptEnv) setupNet() {
@@ -505,16 +510,21 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if h.Get("Accept") == "" {
 		h.Set("Accept", "*/*")
 	}
+	// (a service worker's to answer first: what it says, the page has,
+	// with no CORS checks of its own)
+	sw := e.swControlled()
 	if cross {
-		if req.Mode == "no-cors" {
+		if req.Mode == "no-cors" && !sw {
 			// The page can't read it anyway: don't send it.
 			return &hostReply{Status: 0, Type: "opaque"}, none, nil
 		}
 		if req.Mode == "same-origin" {
 			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in same-origin mode)")
 		}
-		h.Set("Origin", page)
-		if !simple && !e.preflight(u, method, h, page, creds) {
+		if req.Mode != "no-cors" {
+			h.Set("Origin", page)
+		}
+		if req.Mode != "no-cors" && !sw && !simple && !e.preflight(u, method, h, page, creds) {
 			return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
 		}
 	}
@@ -529,13 +539,28 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			h.Set("Pragma", "no-cache")
 		}
 	}
+	mode := req.Mode
+	if mode == "" || mode == "navigate" {
+		mode = "cors"
+	}
+	policy := req.ReferrerPolicy
+	if policy == "" && e.swVer != nil {
+		policy = e.z.docPolicy() // (a service worker's: its script's response's)
+	}
 	var rd io.Reader
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: req.ReferrerPolicy, Anonymous: !creds, Mode: "cors", Redirect: req.Redirect})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
+	}
+	if r.swType == "opaque" || r.swType != "" && cross {
+		return e.swReply(r, req.Mode)
+	}
+	if cross && req.Mode == "no-cors" {
+		r.Body.Close()
+		return &hostReply{Status: 0, Type: "opaque"}, none, nil
 	}
 	// (redirected to another origin, it's checked as one; by the Origin
 	// its last hop sent: "null" once the redirects crossed origins)
@@ -560,7 +585,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			if req.Redirect == "error" {
 				return nil, nil, errors.New("TypeError: Failed to fetch (a redirect, in error mode)")
 			}
-			return &hostReply{Status: 0, URL: u.String(), Type: "opaqueredirect"}, none, nil
+			return opaqueRedirect(u, r), none, nil
 		}
 	}
 	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic",
@@ -606,7 +631,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 // preflight asks another origin whether a request that isn't simple may
 // be sent (with credentials or not).
 func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string, creds bool) bool {
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.url})
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.url, NoSW: true})
 	if err != nil {
 		return false
 	}

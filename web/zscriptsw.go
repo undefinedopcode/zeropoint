@@ -49,6 +49,8 @@ func (e *scriptEnv) setupSW() {
 		})
 		return js.Undefined
 	})
+	// swGone: whether its window's gone (its frame removed)
+	host.SetOperation("swGone", 0, func(c js.Call) js.Value { return js.Bool(e.worker == nil && e.gone()) })
 	host.SetOperation("swHooks", 0, func(c js.Call) js.Value {
 		e.swEmitFn = c.Arg(0)
 		return js.Undefined
@@ -93,6 +95,8 @@ func (e *scriptEnv) setupSW() {
 	host.Set("swInit", js.Str(e.swInit()))
 	host.Set("swSelf", js.Str(e.swInit()))
 	e.vm.Global().Set("__host", host.Value())
+	e.vm.MarkBuiltin("urlpattern")
+	e.builtin("urlpattern", scriptURLPatternJS) // (which leaves the host what a static route's pattern is)
 	e.vm.MarkBuiltin("sw")
 	e.builtin("sw", scriptSWJS)
 }
@@ -134,6 +138,7 @@ func startServiceWorker(v *swVersion) *worker {
 	wz.consoleFn = b.console.consoleFn
 	wz.workerOf, wz.workerSrc = b.console, v.scriptURL.String()
 	wz.viewTS, wz.storageDir, wz.perms = b.viewTS, b.storageDir, b.perms
+	wz.setPolicy(v.policy) // (its script's response's)
 	wz.wake = func() {
 		select {
 		case w.wake <- struct{}{}:
@@ -153,6 +158,15 @@ func startServiceWorker(v *swVersion) *worker {
 // swMain runs a service worker's script (its version's): the error is
 // what it threw, or its not loading.
 func (e *scriptEnv) swMain() error {
+	err := e.swRunMain()
+	// (the event types it handles: those it listened for as its script ran)
+	swState.Lock()
+	e.swVer.fetches = e.types["fetch"] > 0
+	swState.Unlock()
+	return err
+}
+
+func (e *scriptEnv) swRunMain() error {
 	v := e.swVer
 	u := v.scriptURL.String()
 	if v.module {

@@ -5427,12 +5427,20 @@
     });
     return s;
   }
+  // (a Request of any realm's: its state is the agent's private slot,
+  // a request's, not a response's)
+  function isRequestObj(x) {
+    return x !== null && typeof x === "object" && !!x[$$slot] && typeof x[$$slot].method === "string" && x[$$slot].status === undefined;
+  }
+  function isResponseObj(x) {
+    return x !== null && typeof x === "object" && !!x[$$slot] && typeof x[$$slot].status === "number" && x[$$slot].method === undefined;
+  }
   function Request(input, init) {
     if (!(this instanceof Request) || new.target === undefined) throw new TypeError("Failed to construct 'Request': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     if (arguments.length < 1) throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
     if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function") throw new TypeError("Failed to construct 'Request': The provided value is not of type 'RequestInit'.");
     init = init || {};
-    var W = "Request", st = {}, from = input instanceof Request ? input : null, fs = from ? from[$$slot] : null;
+    var W = "Request", st = {}, from = isRequestObj(input) ? input : null, fs = from ? from[$$slot] : null;
     if (from) {
       st.url = fs.url; st.method = fs.method; st.mode = fs.mode; st.credentials = fs.credentials; st.cache = fs.cache;
       st.redirect = fs.redirect; st.referrer = fs.referrer; st.referrerPolicy = fs.referrerPolicy; st.integrity = fs.integrity;
@@ -5675,8 +5683,8 @@
   // read back to them.
   function pairs(h) { return h[$$map].map(function (p) { return [p[0], p[1]]; }); }
   host.fetchKit = {
-    isRequest: function (x) { return x instanceof Request && !!x[$$slot]; },
-    isResponse: function (x) { return x instanceof Response && !!x[$$slot]; },
+    isRequest: isRequestObj,
+    isResponse: isResponseObj,
     request: function (m, buf) {
       var r = Object.create(Request.prototype);
       var st = { url: m.url, method: m.method || "GET", mode: m.mode || "cors", credentials: m.credentials || "same-origin",
@@ -5698,6 +5706,7 @@
       s.statusText = m.statusText || "";
       s.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
       s.url = m.url || ""; s.type = m.type || "default"; s.redirected = !!m.redirected;
+      if (s.type === "opaqueredirect") { s.location = m.location || ""; s.redirectStatus = m.redirectStatus || 0; s.redirectPolicy = m.redirectPolicy || ""; }
       r[$$none] = buf === null || buf === undefined || s.type === "opaque" || s.type === "opaqueredirect";
       r[$$buf] = r[$$none] ? null : buf;
       return r;
@@ -5710,7 +5719,8 @@
     },
     responseMeta: function (r) {
       var s = r[$$slot];
-      return { status: s.status, statusText: s.statusText, headers: pairs(s.headers), url: s.url, type: s.type, redirected: s.redirected };
+      return { status: s.status, statusText: s.statusText, headers: pairs(s.headers), url: s.url, type: s.type, redirected: s.redirected,
+        location: s.location || "", redirectStatus: s.redirectStatus || 0, redirectPolicy: s.redirectPolicy || "" };
     },
     // used: whether its body's been read (or is being); take: all of it
     // (null for none, or one scripts can't see: an opaque response's).
@@ -5767,6 +5777,7 @@
             r[$$slot].url = a.url || "";
             r[$$slot].type = a.type;
             r[$$slot].redirected = a.redirected;
+            if (a.type === "opaqueredirect") { r[$$slot].location = a.location || ""; r[$$slot].redirectStatus = a.redirectStatus || 0; r[$$slot].redirectPolicy = a.redirectPolicy || ""; }
             if (a.type === "opaque" || a.type === "opaqueredirect") r[$$none] = true;
             state = "body";
             resolve(r);

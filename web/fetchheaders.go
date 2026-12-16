@@ -79,7 +79,64 @@ func newHeaderState(r *Request, hints func(*url.URL) http.Header) *headerState {
 	if m == "" {
 		m = http.MethodGet
 	}
-	return &headerState{r: r, from: from, policy: r.ReferrerPolicy, method: m, prev: r.URL, hints: hints}
+	s := &headerState{r: r, from: from, policy: r.ReferrerPolicy, method: m, prev: r.URL, hints: hints}
+	if c := r.chain; c != nil && c.prev != nil {
+		// (a redirect's hop, the chain's next: as redirect has it)
+		s.site, s.tainted = c.site, c.tainted
+		if c.policy != "" {
+			s.policy = c.policy
+		}
+		if !sameOrigin(c.prev, r.URL) && (s.from == nil || !sameOrigin(s.from, c.prev)) {
+			s.tainted = true
+		}
+	}
+	return s
+}
+
+// redirectChain is a headerState's, kept between the hops of a chain of
+// redirects followed one at a time.
+type redirectChain struct {
+	prev    *url.URL
+	policy  string
+	site    string
+	tainted bool
+}
+
+// save keeps s's state in its request's chain, if it has one.
+func (s *headerState) save() {
+	if c := s.r.chain; c != nil {
+		c.prev, c.policy, c.site, c.tainted = s.prev, s.policy, s.site, s.tainted
+	}
+}
+
+// step notes a hop to r.URL that no headerState saw (a service worker
+// answered it).
+func (c *redirectChain) step(r *Request) {
+	from := r.Initiator
+	if from == nil {
+		from = r.Referrer
+	}
+	u := r.URL
+	if c.prev != nil && !sameOrigin(c.prev, u) && (from == nil || !sameOrigin(from, c.prev)) {
+		c.tainted = true
+	}
+	if trustworthy(u) {
+		if site := fetchSite(from, u); c.site == "" || rank(site) > rank(c.site) {
+			c.site = site
+		}
+	}
+	c.prev = u
+}
+
+// follows notes that a redirect (resp) is to be followed, by its
+// Referrer-Policy.
+func (c *redirectChain) follows(resp *Response) {
+	if c == nil || resp == nil {
+		return
+	}
+	if p := parseReferrerPolicy(resp.Header.Values("Referrer-Policy")); p != "" {
+		c.policy = p
+	}
 }
 
 func (s *headerState) mode() string {

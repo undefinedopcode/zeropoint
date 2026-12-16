@@ -40,22 +40,8 @@ func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error
 	}
 	// (A page's service worker hears of what it asks for: its
 	// navigations, and its requests once it's controlled.)
-	if z.scripts && r.Header.Get("Service-Worker") == "" {
-		net := func(q *Request) (*Response, error) { return ff.f.Fetch(ctx, q) }
-		var resp *Response
-		var ok bool
-		var err error
-		if r.Mode == "navigate" {
-			resp, ok, err = z.swNavigating(ctx, r, net)
-		} else {
-			resp, ok, err = z.swIntercept(ctx, r, net)
-		}
-		if ok {
-			if resp != nil && r.Mode == "navigate" {
-				resp.fromSW = true
-			}
-			return resp, err
-		}
+	if z.scripts && !r.NoSW && r.Header.Get("Service-Worker") == "" {
+		return ff.swFetch(ctx, r)
 	}
 	return ff.f.Fetch(ctx, r)
 }
@@ -71,10 +57,14 @@ func (z *Zero) frameAncestors() []*url.URL {
 
 // baseFetcher is the fetcher the engine was made with.
 func (z *Zero) baseFetcher() Fetcher {
-	if ff, ok := z.fetch.(*frameFetcher); ok {
+	f := z.fetch
+	if wf, ok := f.(*workerFetcher); ok {
+		f = wf.f
+	}
+	if ff, ok := f.(*frameFetcher); ok {
 		return ff.f
 	}
-	return z.fetch
+	return f
 }
 
 // netFetcher is the engine's NetFetcher, if it fetches with one (its
