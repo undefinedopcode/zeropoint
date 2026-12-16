@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -241,5 +242,56 @@ func TestWhisper(t *testing.T) {
 	t.Setenv("GOWHISPER_ADDR", "127.0.0.1:1")
 	if FindWhisper(time.Second) != nil {
 		t.Error("found a server that isn't there")
+	}
+}
+
+// With ZP_REAL_WHISPER=1, a go-whisper server (as FindWhisper finds it)
+// recognizes what Piper says (made and heard in memory: nothing's
+// played).
+func TestWhisperReal(t *testing.T) {
+	if os.Getenv("ZP_REAL_WHISPER") != "1" {
+		t.Skip("ZP_REAL_WHISPER not set")
+	}
+	w := FindWhisper(5 * time.Second)
+	if w == nil {
+		t.Fatal("no go-whisper server, or no model that transcribes")
+	}
+	sp := SystemSpeech()
+	if sp == nil {
+		t.Skip("no Piper")
+	}
+	var voice string
+	for _, v := range sp.Voices() {
+		if v.Lang == "en-US" {
+			voice = v.URI
+			break
+		}
+	}
+	pcm, rate, err := sp.Synthesize(context.Background(), "The quick brown fox jumps over the lazy dog.", voice, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// (at 16 kHz, then a second's quiet: a pause ends a segment)
+	n := len(pcm) * recognitionRate / rate
+	in := make([]float32, n+recognitionRate)
+	for i := range n {
+		in[i] = pcm[min(len(pcm)-1, i*rate/recognitionRate)]
+	}
+	audio := make(chan []float32)
+	go func() {
+		for i := 0; i < len(in); i += 1600 {
+			audio <- in[i:min(len(in), i+1600)]
+		}
+		close(audio)
+	}()
+	var heard []string
+	start := time.Now()
+	if err := w.Recognize(context.Background(), RecognitionRequest{Lang: "en-US"}, audio, func(s string) { heard = append(heard, s) }); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.ToLower(strings.Join(heard, " "))
+	t.Logf("%s heard %q in %v", w.Model, heard, time.Since(start))
+	if !strings.Contains(got, "quick brown fox") || !strings.Contains(got, "lazy dog") {
+		t.Errorf("heard %q", heard)
 	}
 }

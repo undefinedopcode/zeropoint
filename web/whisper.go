@@ -123,7 +123,9 @@ func (w *Whisper) Recognize(ctx context.Context, r RecognitionRequest, audio <-c
 		q.Set("prompt", strings.Join(r.Phrases, ", "))
 	}
 	u.RawQuery = q.Encode()
-	cfg, err := websocket.NewConfig(u.String(), "http://localhost/")
+	// (the server's own origin: it takes no other)
+	origin := strings.Replace(u.Scheme, "ws", "http", 1) + "://" + u.Host + "/"
+	cfg, err := websocket.NewConfig(u.String(), origin)
 	if err != nil {
 		return err
 	}
