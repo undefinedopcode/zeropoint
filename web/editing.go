@@ -3,6 +3,7 @@ package web
 import (
 	_ "embed"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -35,6 +36,9 @@ type editState struct {
 	// highlight follows it, not the pointer's).
 	pending, fromScript bool // (fromScript: the highlight is made from sel)
 	changeQueued        bool
+	// since is when the caret last moved (it blinks from then, and then
+	// stays on); blinkDue when the next blink's repaint is.
+	since, blinkDue time.Time
 }
 
 // ceState is n's contenteditable state: "true", "false",
@@ -163,6 +167,7 @@ func (e *scriptEnv) userSelection(sc *dom.Node, so int, ec *dom.Node, eo int, ba
 // selectionChanged queues selectionchange (once until it's fired) and
 // repaints.
 func (e *scriptEnv) selectionChanged() {
+	e.ed.since = time.Now()
 	e.z.restyled()
 	if e.ed.changeQueued || e.d == nil {
 		return
@@ -357,6 +362,31 @@ func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool)
 	return pl.X + pad[0], pl.Y + pad[1], lh, true
 }
 
+// Caret blinks: on and off for blinkHalf each, for blinkFor after it
+// last moved, then steady.
+const (
+	blinkHalf = 530 * time.Millisecond
+	blinkFor  = 20 * time.Second
+)
+
+// caretShows says whether the blinking caret is on at now, and has the
+// page repainted when that next changes.
+func (z *Zero) caretShows(e *scriptEnv, now time.Time) bool {
+	if z.reduced || e.ed.since.IsZero() {
+		return true
+	}
+	d := now.Sub(e.ed.since)
+	if d < 0 || d >= blinkFor {
+		return true
+	}
+	phase := d / blinkHalf
+	if next := e.ed.since.Add((phase + 1) * blinkHalf); !e.ed.blinkDue.Equal(next) {
+		e.ed.blinkDue = next
+		time.AfterFunc(next.Sub(now), z.restyled)
+	}
+	return phase%2 == 0
+}
+
 // paintCaret draws the caret where the selection is collapsed in what's
 // being edited.
 func (z *Zero) paintCaret(p *zp.Painter) {
@@ -366,6 +396,9 @@ func (z *Zero) paintCaret(p *zp.Painter) {
 	}
 	r := e.ed.sel
 	if r.SC != r.EC || r.SO != r.EO {
+		return
+	}
+	if !z.caretShows(e, p.Now()) {
 		return
 	}
 	x, y, h, ok := z.caretPlace(host, r.SC, r.SO)
@@ -416,6 +449,12 @@ func (z *Zero) editKey(k zp.WebKey) bool {
 		k.Key == zp.KeyDown || k.Key == zp.KeyHome || k.Key == zp.KeyEnd):
 		z.caretKey(e, h, k.Key, shift, mods != 0)
 		return true
+	case k.Pasting:
+		e.clipEvent("paste", k.Paste)
+		return true
+	case mods == 0 && shift && k.Key == zp.KeyDelete, mods == zp.ModCtrl && !shift && (k.Key == zp.Key('x') || k.Key == zp.Key('X')):
+		z.clipCopy(e, "cut")
+		return true
 	case mods == zp.ModCtrl:
 		switch k.Key {
 		case zp.Key('a'), zp.Key('A'):
@@ -446,16 +485,65 @@ func (z *Zero) editKey(k zp.WebKey) bool {
 	return true
 }
 
+// clipCopy copies (kind copy) or cuts what's selected, as the page
+// lets it (its copy or cut event): what it put on the clipboard instead,
+// or the selection's text. It reports whether anything was copied.
+func (z *Zero) clipCopy(e *scriptEnv, kind string) bool {
+	canceled, put, hasPut, sel := e.clipEvent(kind, "")
+	switch {
+	case canceled && hasPut:
+		z.copyText(put)
+	case canceled:
+		return false
+	case sel != "":
+		z.copyText(sel)
+	default:
+		return z.copySelection()
+	}
+	return true
+}
+
 // caretKey moves the caret (or, with shift, the selection's focus) by
 // a key: Left and Right a character (Ctrl: a word), Up and Down a line,
 // Home and End to the line's ends (Ctrl: the text's).
 func (z *Zero) caretKey(e *scriptEnv, h *dom.Node, key zp.Key, shift, ctrl bool) {
+	by := "character"
+	switch {
+	case (key == zp.KeyLeft || key == zp.KeyRight) && ctrl:
+		by = "word"
+	case key == zp.KeyUp || key == zp.KeyDown:
+		by = "line"
+	case key == zp.KeyHome || key == zp.KeyEnd:
+		by = map[bool]string{false: "lineboundary", true: "documentboundary"}[ctrl]
+	}
+	fwd := key == zp.KeyRight || key == zp.KeyDown || key == zp.KeyEnd
+	z.moveCaret(e, h, by, fwd, shift, true)
+}
+
+// moveCaret moves the selection by a granularity (character, word,
+// line, lineboundary, documentboundary; paragraph and sentence are
+// taken as line and lineboundary), forwards or back: the caret, or, if
+// extend, its focus. h is the editing host it stays in (nil: the
+// document's text). It's Selection.modify, and the caret keys (which
+// scroll the caret into view).
+func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scroll bool) {
 	r := e.ed.sel
 	z.scriptLayout() // (as edited)
-	if z.page == nil {
+	if z.page == nil || r == nil {
 		return
 	}
-	stops := z.page.CaretStops(func(n *dom.Node) bool { return h.Contains(n) && (isEditable(n) || n.Parent == h) })
+	accept := func(n *dom.Node) bool { return h.Contains(n) && (isEditable(n) || n.Parent == h) }
+	scope := h
+	if h == nil {
+		accept = nil
+		if z.cur == nil {
+			return
+		}
+		if scope = z.cur.dom.DocumentElement(); scope == nil {
+			return
+		}
+	}
+	stops := z.page.CaretStops(accept)
 	if len(stops) == 0 {
 		return
 	}
@@ -465,7 +553,7 @@ func (z *Zero) caretKey(e *scriptEnv, h *dom.Node, key zp.Key, shift, ctrl bool)
 		an, ao, fn, fo = r.EC, r.EO, r.SC, r.SO
 	}
 	at := func(n *dom.Node, off int) int {
-		x, y, _, ok := z.caretPlace(h, n, off)
+		x, y, _, ok := z.caretPlace(scope, n, off)
 		best, bd := 0, float32(-1)
 		for i, s := range stops {
 			if s.Node == n && s.Off == off {
@@ -493,89 +581,90 @@ func (z *Zero) caretKey(e *scriptEnv, h *dom.Node, key zp.Key, shift, ctrl bool)
 		}
 		return
 	}
+	switch by {
+	case "paragraph":
+		by = "line"
+	case "sentence", "sentenceboundary", "paragraphboundary":
+		by = "lineboundary"
+	}
 	ni := fi
-	switch key {
-	case zp.KeyLeft, zp.KeyRight:
-		fwd := key == zp.KeyRight
-		if !shift && !collapsed {
+	keepGoal := false
+	switch by {
+	case "character", "word":
+		if !extend && !collapsed && by == "character" {
 			// to the selection's start or end
-			si, ei := at(r.SC, r.SO), at(r.EC, r.EO)
-			ni = map[bool]int{false: si, true: ei}[fwd]
+			ni = map[bool]int{false: at(r.SC, r.SO), true: at(r.EC, r.EO)}[fwd]
 			break
 		}
-		if ctrl {
+		if by == "word" {
 			ni = wordStop(stops, fi, fwd)
 		} else if fwd {
 			ni = min(fi+1, len(stops)-1)
 		} else {
 			ni = max(fi-1, 0)
 		}
-	case zp.KeyHome, zp.KeyEnd:
+	case "lineboundary":
 		a, b := line(fi)
-		switch {
-		case ctrl && key == zp.KeyHome:
-			ni = 0
-		case ctrl:
-			ni = len(stops) - 1
-		case key == zp.KeyHome:
-			ni = a
-		default:
-			ni = b
-		}
-	case zp.KeyUp, zp.KeyDown:
+		ni = map[bool]int{false: a, true: b}[fwd]
+	case "documentboundary":
+		ni = map[bool]int{false: 0, true: len(stops) - 1}[fwd]
+	case "line":
 		a, b := line(fi)
 		x := stops[fi].X
 		if z.sel.goalSet {
 			x = z.sel.goalX
 		}
-		var cand []int
-		if key == zp.KeyDown {
-			if b+1 >= len(stops) {
-				ni = b
-				break
-			}
-			c, d := line(b + 1)
-			for i := c; i <= d; i++ {
-				cand = append(cand, i)
-			}
-		} else {
-			if a == 0 {
-				ni = 0
-				break
-			}
-			c, d := line(a - 1)
-			for i := c; i <= d; i++ {
-				cand = append(cand, i)
+		var c, d int
+		switch {
+		case fwd && b+1 >= len(stops):
+			c, d = b, b
+		case fwd:
+			c, d = line(b + 1)
+		case a == 0:
+			c, d = 0, 0
+		default:
+			c, d = line(a - 1)
+		}
+		ni = c
+		for i := c; i <= d; i++ {
+			if abs32(stops[i].X-x) < abs32(stops[ni].X-x) {
+				ni = i
 			}
 		}
-		if len(cand) > 0 {
-			ni = cand[0]
-			for _, i := range cand {
-				if abs32(stops[i].X-x) < abs32(stops[ni].X-x) {
-					ni = i
-				}
-			}
-		}
-		z.sel.goalX, z.sel.goalSet = x, true
-		s := stops[ni]
-		if shift {
-			ai := at(an, ao)
-			e.userSelection(an, ao, s.Node, s.Off, ni < ai, false)
-		} else {
-			e.userSelection(s.Node, s.Off, s.Node, s.Off, false, false)
-		}
-		z.scrollCaretIntoView(s.Y, s.H)
+		z.sel.goalX, z.sel.goalSet, keepGoal = x, true, true
+	default:
 		return
 	}
-	z.sel.goalSet = false
+	if !keepGoal {
+		z.sel.goalSet = false
+	}
 	s := stops[ni]
-	if shift {
-		ai := at(an, ao)
-		e.userSelection(an, ao, s.Node, s.Off, ni < ai, false)
+	if extend {
+		if ni < at(an, ao) { // (backwards: the range is from the focus)
+			e.userSelection(s.Node, s.Off, an, ao, true, false)
+		} else {
+			e.userSelection(an, ao, s.Node, s.Off, false, false)
+		}
 	} else {
 		e.userSelection(s.Node, s.Off, s.Node, s.Off, false, false)
 	}
-	z.scrollCaretIntoView(s.Y, s.H)
+	if scroll {
+		z.scrollCaretIntoView(s.Y, s.H)
+	}
+}
+
+// selModify is Selection.modify: the selection moved (or its focus, if
+// extend) by a granularity, forwards or back.
+func (e *scriptEnv) selModify(extend, fwd bool, by string) {
+	r := e.ed.sel
+	if r == nil {
+		return
+	}
+	h := editingHostOf(r.SC)
+	if h != nil && editingHostOf(r.EC) != h {
+		h = nil
+	}
+	e.z.moveCaret(e, h, by, fwd, extend, false)
 }
 
 // wordStop is the stop a word from stop i, forwards or back: past the

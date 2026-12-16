@@ -80,6 +80,18 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return v
 	})
+	host.SetOperation("selModify", 3, func(c js.Call) js.Value {
+		e.selModify(c.Arg(0).Truthy(), c.Arg(1).Truthy(), c.Arg(2).String())
+		return js.Undefined
+	})
+	host.SetOperation("setClipFn", 1, func(c js.Call) js.Value {
+		e.clipFn = c.Arg(0)
+		return js.Undefined
+	})
+	host.SetOperation("fireClipboard", 3, func(c js.Call) js.Value {
+		return js.Bool(e.uiEvent(e.nodeOf(c.Arg(0)), "ClipboardEvent", c.Arg(1).String(), true, true,
+			map[string]any{"clipboardData": c.Arg(2)}))
+	})
 	host.SetOperation("setEditFn", 1, func(c js.Call) js.Value {
 		e.editFn = c.Arg(0)
 		return js.Undefined
@@ -87,6 +99,23 @@ func (e *scriptEnv) setupEditing() {
 	vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("editing")
 	e.builtin("editing", scriptEditing)
+}
+
+// clipEvent fires the clipboard's event of kind (copy, cut, paste: text
+// is what's pasted) and does what it does unless the page cancels it;
+// put is what the page put on the clipboard instead (if any), sel what
+// was selected.
+func (e *scriptEnv) clipEvent(kind, text string) (canceled bool, put string, hasPut bool, sel string) {
+	if e.clipFn.IsUndefined() {
+		return false, "", false, ""
+	}
+	v := e.call(e.clipFn, js.Undefined, js.Str(kind), js.Str(text))
+	o := v.Object()
+	if o == nil {
+		return false, "", false, ""
+	}
+	p := o.Get("1")
+	return o.Get("0").Truthy(), p.String(), p.IsString(), o.Get("2").String()
 }
 
 // editInput edits what's selected as the user does (inputType and data

@@ -76,6 +76,18 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return v
 	})
+	host.Set("selModify", func(c sobek.FunctionCall) sobek.Value {
+		e.selModify(c.Argument(0).ToBoolean(), c.Argument(1).ToBoolean(), c.Argument(2).String())
+		return sobek.Undefined()
+	})
+	host.Set("setClipFn", func(c sobek.FunctionCall) sobek.Value {
+		e.clipFn = c.Argument(0)
+		return sobek.Undefined()
+	})
+	host.Set("fireClipboard", func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(e.uiEvent(e.nodeOf(c.Argument(0)), "ClipboardEvent", c.Argument(1).String(), true, true,
+			map[string]any{"clipboardData": c.Argument(2)}))
+	})
 	host.Set("setEditFn", func(c sobek.FunctionCall) sobek.Value {
 		e.editFn = c.Argument(0)
 		return sobek.Undefined()
@@ -83,6 +95,20 @@ func (e *scriptEnv) setupEditing() {
 	vm.GlobalObject().Set("__host", host)
 	e.vm.MarkBuiltin("editing")
 	e.builtin("editing", scriptEditing)
+}
+
+// clipEvent fires the clipboard's event of kind (see zscriptedit.go).
+func (e *scriptEnv) clipEvent(kind, text string) (canceled bool, put string, hasPut bool, sel string) {
+	if e.clipFn == nil || sobek.IsUndefined(e.clipFn) {
+		return false, "", false, ""
+	}
+	o, ok := e.call(e.clipFn, sobek.Undefined(), e.vm.ToValue(kind), e.vm.ToValue(text)).(*sobek.Object)
+	if !ok {
+		return false, "", false, ""
+	}
+	p := o.Get("1")
+	_, isStr := p.Export().(string)
+	return o.Get("0").ToBoolean(), p.String(), isStr, o.Get("2").String()
 }
 
 // editInput edits what's selected as the user does (see zscriptedit.go).

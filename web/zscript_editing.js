@@ -167,7 +167,20 @@
     if (partial) return cmp(x.startContainer, x.startOffset, n, L) <= 0 && cmp(x.endContainer, x.endOffset, n, 0) >= 0;
     return cmp(x.startContainer, x.startOffset, n, 0) <= 0 && cmp(x.endContainer, x.endOffset, n, L) >= 0;
   });
-  method("modify", function modify() {});
+  var granularities = { character: 1, word: 1, sentence: 1, line: 1, paragraph: 1, lineboundary: 1,
+    sentenceboundary: 1, paragraphboundary: 1, documentboundary: 1 };
+  method("modify", function modify(alter, direction, granularity) {
+    alter = String(alter).toLowerCase(); direction = String(direction).toLowerCase(); granularity = String(granularity).toLowerCase();
+    if (alter !== "move" && alter !== "extend") return;
+    if (direction !== "forward" && direction !== "backward" && direction !== "left" && direction !== "right") return;
+    if (!granularities[granularity] || !range0()) return;
+    var fwd = direction === "forward" || direction === "right";
+    if (direction === "left" || direction === "right") { // (visual: in right-to-left text, right is back)
+      var f = this.focusNode, el = f && (f.nodeType === 1 ? f : f.parentElement);
+      if (el && g.getComputedStyle(el).direction === "rtl") fwd = !fwd;
+    }
+    host.selModify(alter === "extend", fwd, granularity);
+  });
   method("getComposedRanges", function getComposedRanges() {
     var x = range0();
     return x ? [new g.StaticRange({ startContainer: x.startContainer, startOffset: x.startOffset, endContainer: x.endContainer, endOffset: x.endOffset })] : [];
@@ -281,7 +294,13 @@
   var plainOK = { inserttext: true, "delete": true, forwarddelete: true, insertparagraph: true, insertlinebreak: true,
     inserthtml: true, selectall: true, copy: true, cut: true, paste: true, defaultparagraphseparator: true,
     stylewithcss: true, usecss: true };
-  function plain(h) { return !!h && h.getAttribute("contenteditable") !== null && String(h.getAttribute("contenteditable")).toLowerCase() === "plaintext-only"; }
+  // plain says h is a plaintext-only host (outermost: one in what's
+  // editable, or in design mode, edits as that does).
+  function plain(h) {
+    if (!h || h.getAttribute("contenteditable") === null || String(h.getAttribute("contenteditable")).toLowerCase() !== "plaintext-only") return false;
+    var p = h.parentElement;
+    return !(p && p.isContentEditable) && !host.designMode(h);
+  }
   function textOf(html) {
     var t = document.createElement("template");
     t.innerHTML = html;
@@ -339,13 +358,14 @@
   query("queryCommandValue", function (c, x) { return c.supported(x) ? String(c.value(x)) : ""; }, "");
 
   // -------------------------------------------- the user's own editing --
-  var userCommands = { insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
+  var userCommands = { insertFromPaste: "inserttext", deleteByCut: "delete", insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
     deleteContentBackward: "delete", deleteContentForward: "forwarddelete", deleteWordBackward: "delete",
     deleteWordForward: "forwarddelete", formatBold: "bold", formatItalic: "italic", formatUnderline: "underline" };
-  host.setEditFn(function (inputType, data) {
+  host.setEditFn(editFn);
+  function editFn(inputType, data) {
     var h = affected();
     if (!h) return;
-    var hasData = inputType === "insertText";
+    var hasData = inputType === "insertText" || inputType === "insertFromPaste";
     if (inputType === "historyUndo" || inputType === "historyRedo") {
       if (!(inputType === "historyUndo" ? undos : redos).length) return;
       if (!host.fireInput(h, "beforeinput", inputType, null, true)) return;
@@ -360,5 +380,29 @@
     executing++;
     try { ok = recorded(h, function () { return c.exec(cmd, false, hasData ? data : ""); }); } finally { executing--; }
     if (ok) host.fireInput(h, "input", inputType, hasData ? data : null, false);
+  }
+
+  // The clipboard's events, as the user copies, cuts and pastes: copy,
+  // cut or paste is fired (with a DataTransfer: what's pasted, or for the
+  // page to put what's copied in); unless the page cancels it, a cut
+  // deletes what's selected and a paste inserts the text. It answers
+  // [canceled, what the page put in (or null), the selection's text].
+  var DT = g.DataTransfer;
+  host.setClipFn(function (kind, text) {
+    var x = range0(), selText = x ? x.toString() : "";
+    var target = document.activeElement || document.body || document.documentElement;
+    if (x) {
+      var n = x.startContainer;
+      target = host.editingHost(n) || (n.nodeType === 1 ? n : n.parentNode) || target;
+    }
+    var dt = DT ? new DT() : null;
+    if (dt && kind === "paste") dt.setData("text/plain", text);
+    if (!host.fireClipboard(target, kind, dt)) {
+      var put = dt && kind !== "paste" ? dt.getData("text/plain") : "";
+      return [true, put === "" ? null : put, selText];
+    }
+    if (kind === "paste" && affected()) editFn("insertFromPaste", text);
+    else if (kind === "cut" && affected() && x && !x.collapsed) editFn("deleteByCut", "");
+    return [false, null, selText];
   });
 })(globalThis);

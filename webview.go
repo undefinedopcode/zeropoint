@@ -111,6 +111,11 @@ type WebKey struct {
 	Mods    Mods
 	Pressed bool // false: released
 	Repeat  bool
+	// Paste is the clipboard's text, for a key that pastes (Ctrl+V,
+	// Shift+Insert) as it's pressed; Pasting says it's one (the
+	// clipboard may have no text).
+	Paste   string
+	Pasting bool
 }
 
 // WebEffect is one of the Web* events below, without its ID.
@@ -580,6 +585,12 @@ func (n *node) webWheel(dx, dy float32, mods Mods) bool {
 	return ws != nil && ws.content.Wheel(dx, dy, mods)
 }
 
+// isPasteKey says whether a key pastes: Ctrl+V, Shift+Insert.
+func isPasteKey(k Key, mods Mods) bool {
+	m := mods & (ModCtrl | ModAlt | ModSuper | ModShift)
+	return m == ModCtrl && (k == Key('v') || k == Key('V')) || m == ModShift && k == KeyInsert
+}
+
 // webKey offers a key to the focused WebView; it reports whether the page
 // used it.
 func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) bool {
@@ -588,7 +599,15 @@ func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) boo
 		return false
 	}
 	ws := f.webOf(w)
-	if ws == nil || !ws.content.Key(WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}) {
+	if ws == nil {
+		return false
+	}
+	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
+	if pressed && isPasteKey(k, mods) && w.app != nil {
+		ev.Pasting = true
+		ev.Paste, _ = w.app.sys.Clipboard(false) // (on the event loop: the system's own call)
+	}
+	if !ws.content.Key(ev) {
 		return false
 	}
 	w.dirty = true

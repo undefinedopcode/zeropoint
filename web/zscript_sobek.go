@@ -258,8 +258,8 @@ type scriptEnv struct {
 	hostObj                                        *sobek.Object
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
-	ed     editState
-	editFn sobek.Value
+	ed             editState
+	editFn, clipFn sobek.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
 	// taskLimit and runLimit are how long a task, and a script's top

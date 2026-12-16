@@ -54,6 +54,7 @@ const (
 	KeyPageDown  Key = 0xff56
 	KeyEnd       Key = 0xff57
 	KeyDelete    Key = 0xffff
+	KeyInsert    Key = 0xff63
 	KeyMenu      Key = 0xff67 // the context-menu key
 	KeyF3        Key = 0xffc0
 	KeyF5        Key = 0xffc2

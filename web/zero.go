@@ -1220,6 +1220,12 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	if z.editKey(e) {
 		return true
 	}
+	if e.Pasting { // (not in an editing host: the page may still take it)
+		if js := z.scriptsOn(); js != nil {
+			js.clipEvent("paste", e.Paste)
+			return true
+		}
+	}
 	if z.accessKeyPressed(e) {
 		return true
 	}
@@ -1232,6 +1238,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 			z.SelectAll()
 			return true
 		case zp.Key('c'), zp.Key('C'):
+			if e := z.scriptsOn(); e != nil {
+				return z.clipCopy(e, "copy")
+			}
 			return z.copySelection()
 		case zp.Key('f'), zp.Key('F'):
 			z.openFind()
