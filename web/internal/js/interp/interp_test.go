@@ -907,3 +907,25 @@ func TestMathRandomSeeded(t *testing.T) {
 		t.Errorf("two runtimes gave the same sequence: %s", a)
 	}
 }
+
+// A proxy whose target's prototype is the proxy (a chain the cycle
+// check doesn't see through), or a chain of proxies too long, ends in a
+// RangeError, as browsers' do (pages test for it), not Go's stack
+// overflowing.
+func TestProxyRecursion(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`var t = {}, p = new Proxy(t, {}); Object.setPrototypeOf(t, p);
+try { p.x; "no" } catch (e) { e instanceof RangeError }`, "true"},
+		{`var t = {}, p = new Proxy(t, {}); Object.setPrototypeOf(t, p);
+try { "x" in p; "no" } catch (e) { e instanceof RangeError }`, "true"},
+		{`var t = {}, p = new Proxy(t, {}); Object.setPrototypeOf(t, p);
+try { p.x = 1; "no" } catch (e) { e instanceof RangeError }`, "true"},
+		{`var p = {}; for (var i = 0; i < 100000; i++) p = new Proxy(p, {});
+try { Object.keys(p); "no" } catch (e) { e instanceof RangeError }`, "true"},
+		{`var p = function () { return 7 }; for (var i = 0; i < 100; i++) p = new Proxy(p, {}); p()`, "7"},
+	} {
+		if got := eval(t, c.src); got != c.want {
+			t.Errorf("%s: got %s", c.src, got)
+		}
+	}
+}

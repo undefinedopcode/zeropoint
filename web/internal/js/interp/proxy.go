@@ -89,7 +89,31 @@ func (rt *Runtime) proxyCreate(target, handler value.Value) (*object.Object, *Th
 }
 
 // trap is the handler's trap name (undefined: none), and the target.
+//
+// It counts the operation as a native call's depth, until untrap (which
+// each caller defers): a proxy forwarding to its target (or whose
+// prototype chain leads back to it) is a recursion in Go, which must
+// end as a JS one would, in a RangeError, not the Go stack's overflow.
 func (rt *Runtime) trap(d *proxyData, name string) (value.Value, *object.Object, *Throw) {
+	if rt.nativeDepth++; rt.nativeDepth > maxFrames {
+		rt.nativeDepth--
+		return value.Undefined, nil, rt.rangeError("Maximum call stack size exceeded")
+	}
+	m, t, th := rt.trap1(d, name)
+	if th != nil {
+		rt.nativeDepth--
+	}
+	return m, t, th
+}
+
+// untrap ends what trap counted (if it didn't throw).
+func (rt *Runtime) untrap(th *Throw) {
+	if th == nil {
+		rt.nativeDepth--
+	}
+}
+
+func (rt *Runtime) trap1(d *proxyData, name string) (value.Value, *object.Object, *Throw) {
 	if d.handler == nil {
 		return value.Undefined, nil, rt.typeError("Cannot perform '%s' on a proxy that has been revoked", name)
 	}
@@ -113,6 +137,7 @@ func (rt *Runtime) callTrap(d *proxyData, m value.Value, args ...value.Value) (v
 
 func (rt *Runtime) proxyCall(d *proxyData, this value.Value, args []value.Value) (value.Value, *Throw) {
 	m, t, th := rt.trap(d, "apply")
+	defer rt.untrap(th)
 	if th != nil {
 		return value.Undefined, th
 	}
@@ -124,6 +149,7 @@ func (rt *Runtime) proxyCall(d *proxyData, this value.Value, args []value.Value)
 
 func (rt *Runtime) proxyConstruct(d *proxyData, args []value.Value, nt *object.Object) (value.Value, *Throw) {
 	m, t, th := rt.trap(d, "construct")
+	defer rt.untrap(th)
 	if th != nil {
 		return value.Undefined, th
 	}
@@ -140,6 +166,7 @@ func (rt *Runtime) proxyConstruct(d *proxyData, args []value.Value, nt *object.O
 func (rt *Runtime) proxyGet(p *object.Object, key atom.Atom, receiver value.Value) (value.Value, *Throw) {
 	d := proxyOf(p)
 	m, t, th := rt.trap(d, "get")
+	defer rt.untrap(th)
 	if th != nil {
 		return value.Undefined, th
 	}
@@ -168,6 +195,7 @@ func (rt *Runtime) proxyGet(p *object.Object, key atom.Atom, receiver value.Valu
 func (rt *Runtime) proxySet(p *object.Object, key atom.Atom, v, receiver value.Value) (bool, *Throw) {
 	d := proxyOf(p)
 	m, t, th := rt.trap(d, "set")
+	defer rt.untrap(th)
 	if th != nil {
 		return false, th
 	}
@@ -218,6 +246,7 @@ func (rt *Runtime) getPrototypeOf(o *object.Object) (*object.Object, *Throw) {
 func (rt *Runtime) proxyGetPrototypeOf(o *object.Object) (*object.Object, *Throw) {
 	d := proxyOf(o)
 	m, t, th := rt.trap(d, "getPrototypeOf")
+	defer rt.untrap(th)
 	if th != nil {
 		return nil, th
 	}
@@ -253,6 +282,7 @@ func (rt *Runtime) setPrototypeOf(o, p *object.Object) (bool, *Throw) {
 		return rt.setProto(o, p), nil
 	}
 	m, t, th := rt.trap(d, "setPrototypeOf")
+	defer rt.untrap(th)
 	if th != nil {
 		return false, th
 	}
@@ -292,6 +322,7 @@ func (rt *Runtime) isExtensible(o *object.Object) (bool, *Throw) {
 func (rt *Runtime) proxyIsExtensible(o *object.Object) (bool, *Throw) {
 	d := proxyOf(o)
 	m, t, th := rt.trap(d, "isExtensible")
+	defer rt.untrap(th)
 	if th != nil {
 		return false, th
 	}
@@ -323,6 +354,7 @@ func (rt *Runtime) preventExtensions(o *object.Object) (bool, *Throw) {
 		return true, nil
 	}
 	m, t, th := rt.trap(d, "preventExtensions")
+	defer rt.untrap(th)
 	if th != nil {
 		return false, th
 	}
@@ -355,6 +387,7 @@ func (rt *Runtime) getOwnProperty(o *object.Object, key atom.Atom) (object.Prope
 func (rt *Runtime) proxyGetOwnProperty(o *object.Object, key atom.Atom) (object.Property, bool, *Throw) {
 	d := proxyOf(o)
 	m, t, th := rt.trap(d, "getOwnPropertyDescriptor")
+	defer rt.untrap(th)
 	if th != nil {
 		return object.Property{}, false, th
 	}
@@ -477,6 +510,7 @@ func (rt *Runtime) descriptorObject(d descriptor) *object.Object {
 // proxyDefine is a proxy's [[DefineOwnProperty]].
 func (rt *Runtime) proxyDefine(d *proxyData, key atom.Atom, desc descriptor) (bool, *Throw) {
 	m, t, th := rt.trap(d, "defineProperty")
+	defer rt.untrap(th)
 	if th != nil {
 		return false, th
 	}
@@ -532,6 +566,7 @@ func (rt *Runtime) hasProperty(o *object.Object, key atom.Atom) (bool, *Throw) {
 			continue
 		}
 		m, t, th := rt.trap(d, "has")
+		defer rt.untrap(th)
 		if th != nil {
 			return false, th
 		}
@@ -574,6 +609,7 @@ func (rt *Runtime) deleteProperty(o *object.Object, key atom.Atom) (bool, *Throw
 		return false, rt.takeHostThrow() // (a host object's, if it threw)
 	}
 	m, t, th := rt.trap(d, "deleteProperty")
+	defer rt.untrap(th)
 	if th != nil {
 		return false, th
 	}
@@ -612,6 +648,7 @@ func (rt *Runtime) ownKeys(o *object.Object) ([]atom.Atom, *Throw) {
 func (rt *Runtime) proxyOwnKeys(o *object.Object) ([]atom.Atom, *Throw) {
 	d := proxyOf(o)
 	m, t, th := rt.trap(d, "ownKeys")
+	defer rt.untrap(th)
 	if th != nil {
 		return nil, th
 	}
