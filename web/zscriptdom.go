@@ -721,6 +721,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 		return err
 	})
 	e.setupEditing()
+	e.setupFullscreen()
 	if o := made.Object(); o != nil {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

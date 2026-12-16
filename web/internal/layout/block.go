@@ -69,6 +69,10 @@ type Page struct {
 	// Placed (those in view, or near it).
 	Controls map[*dom.Node]ControlMode
 	Placed   map[*dom.Node]Placed
+	// TopLayer are the elements in the top layer (the fullscreen ones), in
+	// order: each painted over the rest, on a black backdrop, its box out
+	// of the stacking context it's in.
+	TopLayer []*dom.Node
 
 	// Selected is the selected text, painted highlighted; Marks are what
 	// find in page found, painted marked, Current (an index into Marks,

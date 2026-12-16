@@ -37,6 +37,7 @@ import (
 	"sync"
 	"time"
 
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web"
 )
@@ -476,7 +477,53 @@ const report = `(function () {
 type reportFetcher struct {
 	web.Fetcher
 	perms *testPerms
+	input *testInput
 }
+
+// testInput is the engine testdriver's clicks and keys go to (set once
+// it's made).
+type testInput struct {
+	mu   sync.Mutex
+	z    *web.Zero
+	jobs []func(z *web.Zero)
+}
+
+func (t *testInput) zero() *web.Zero {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.z
+}
+
+// do has f run by the test's loop (the page's goroutine: a fetch's isn't
+// one) and waits for it; false if it didn't run in time.
+func (t *testInput) do(f func(z *web.Zero)) bool {
+	done := make(chan struct{})
+	t.mu.Lock()
+	t.jobs = append(t.jobs, func(z *web.Zero) { f(z); close(done) })
+	t.mu.Unlock()
+	select {
+	case <-done:
+		return true
+	case <-time.After(10 * time.Second):
+		return false
+	}
+}
+
+// run runs the input queued for z.
+func (t *testInput) run(z *web.Zero) {
+	t.mu.Lock()
+	jobs := t.jobs
+	t.jobs = nil
+	t.mu.Unlock()
+	for _, j := range jobs {
+		j(z)
+	}
+}
+
+// webdriverKeys are WebDriver's codes for keys that type nothing.
+var webdriverKeys = map[rune]zp.Key{'\ue003': zp.KeyBackspace, '\ue004': zp.KeyTab, '\ue006': zp.KeyEnter,
+	'\ue007': zp.KeyEnter, '\ue00c': zp.KeyEscape, '\ue012': zp.KeyLeft, '\ue013': zp.KeyUp, '\ue014': zp.KeyRight,
+	'\ue015': zp.KeyDown, '\ue011': zp.KeyHome, '\ue010': zp.KeyEnd, '\ue017': zp.KeyDelete}
 
 func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response, error) {
 	script := func(js string) *web.Response {
@@ -496,13 +543,75 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 			status = 400
 		}
 		return &web.Response{URL: r.URL, Status: status, ContentType: "text/plain", Body: io.NopCloser(strings.NewReader(""))}, nil
+	case *driver && (r.URL.Path == "/__zp/click" || r.URL.Path == "/__zp/keys") && f.input != nil:
+		// (a press and release at a point in the page's view; or keys
+		// typed, to what has the focus)
+		z := f.input.zero()
+		status := 200
+		q := r.URL.Query()
+		var x, y float64
+		_, err1 := fmt.Sscan(q.Get("x"), &x)
+		_, err2 := fmt.Sscan(q.Get("y"), &y)
+		switch {
+		case z == nil:
+			status = 503
+		case r.URL.Path == "/__zp/keys":
+			keys := q.Get("keys")
+			if !f.input.do(func(z *web.Zero) {
+				for _, c := range keys {
+					k, txt := zp.Key(c), string(c)
+					if wk, ok := webdriverKeys[c]; ok {
+						k, txt = wk, ""
+					}
+					z.Key(zp.WebKey{Key: k, Text: txt, Pressed: true})
+					z.Key(zp.WebKey{Key: k, Pressed: false})
+				}
+			}) {
+				status = 503
+			}
+		case err1 != nil || err2 != nil:
+			status = 400
+		default:
+			X, Y := float32(x), float32(y)
+			if !f.input.do(func(z *web.Zero) {
+				z.Pointer(zp.WebPointer{Action: zp.WebMove, X: X, Y: Y})
+				z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: X, Y: Y})
+				z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: X, Y: Y})
+			}) {
+				status = 503
+			}
+		}
+		return &web.Response{URL: r.URL, Status: status, ContentType: "text/plain", Body: io.NopCloser(strings.NewReader(""))}, nil
 	}
 	return f.Fetcher.Fetch(ctx, r)
 }
 
 // vendor is testdriver's for this engine: set_permission sets the
-// child's permissions (testPerms) through a request it answers.
-const vendor = `window.test_driver_internal.set_permission = function (params) {
+// child's permissions (testPerms), click presses at a point and
+// send_keys types (testInput), through requests it answers. (A click in
+// a frame is at its point in the page's view: frames of another origin
+// aren't reached.)
+const vendor = `window.test_driver_internal.in_automation = true;
+window.test_driver_internal.click = function (element, coords) {
+  var x = coords.x, y = coords.y, w = element.ownerDocument.defaultView;
+  try {
+    while (w !== w.parent) {
+      var f = w.frameElement, r = f.getBoundingClientRect();
+      x += r.left + f.clientLeft; y += r.top + f.clientTop;
+      w = w.parent;
+    }
+  } catch (e) {}
+  return fetch("/__zp/click?x=" + x + "&y=" + y).then(function (r) {
+    if (!r.ok) throw new Error("unimplemented");
+  });
+};
+window.test_driver_internal.send_keys = function (element, keys) {
+  element.focus();
+  return fetch("/__zp/keys?keys=" + encodeURIComponent(keys)).then(function (r) {
+    if (!r.ok) throw new Error("unimplemented");
+  });
+};
+window.test_driver_internal.set_permission = function (params) {
   var d = params.descriptor || {};
   return fetch("/__zp/permission?name=" + encodeURIComponent(d.name) + "&state=" + encodeURIComponent(params.state)).then(function (r) {
     if (!r.ok) throw new Error("unimplemented");
@@ -570,9 +679,10 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	var errs []string
 	// (WebRTC's peers on loopback: the tests' are this machine's)
 	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true, RTCLoopbackOnly: true}
+	input := &testInput{}
 	if *driver {
 		perms := &testPerms{m: map[string]string{}}
-		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms}, web.FakeCaptureDevices(), perms
+		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms, input: input}, web.FakeCaptureDevices(), perms
 	}
 	o.Console = func(level, msg string) {
 		if level == "error" {
@@ -586,6 +696,9 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	}
 	z := web.NewZero(o)
 	defer z.Close()
+	input.mu.Lock()
+	input.z = z
+	input.mu.Unlock()
 	lim := timeout(isLong)
 	deadline := start.Add(lim + grace)
 	if isHTTPS(u) {
@@ -597,7 +710,8 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	r := Result{Test: u, Status: "TIMEOUT", Message: "the harness didn't report"}
 	for time.Now().Before(deadline) {
 		t0 := time.Now()
-		z.Settle(ts, 800, 600, 250*time.Millisecond)
+		input.run(z)
+		z.Settle(ts, 800, 600, 50*time.Millisecond)
 		if v, err := z.EvalScript("window.__wptResult || ''"); err == nil && v != "" {
 			if json.Unmarshal([]byte(v), &r) == nil {
 				r.Test = u

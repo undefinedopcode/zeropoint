@@ -267,6 +267,13 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 	if o, ok := t.(*sobek.Object); ok {
 		this = o
 	}
+	// (the listeners as they were when the event got here: see
+	// zscriptevent.go)
+	// (looked up once: see zscriptevent.go)
+	var h0 sobek.Value
+	if phase != 1 {
+		h0 = e.handler(t, ev.typ)
+	}
 	ls := e.listeners[t][ev.typ]
 	if len(ls) > 0 {
 		for _, l := range append([]*listener(nil), ls...) {
@@ -289,7 +296,11 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 	if phase == 1 {
 		return
 	}
-	if h := e.handler(t, ev.typ); h != nil {
+	h := h0
+	if p, ok := e.handlers[t][ev.typ]; ok && h0 != nil {
+		h = p // (set since: the new one runs)
+	}
+	if h != nil && !sobek.IsNull(h) && !sobek.IsUndefined(h) {
 		e.calls++
 		prev := e.curEvent
 		e.curEvent = obj

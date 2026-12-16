@@ -54,6 +54,7 @@ type Zero struct {
 	followFn  func(string) bool
 	// protoHandlers are the pages handling schemes' links (ZeroOptions).
 	protoHandlers ProtocolHandlers
+	fsOn          bool // the window's fullscreen for the page (fullscreen.go)
 
 	mu   sync.Mutex
 	wake func()
@@ -1199,6 +1200,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	if z.inYield() {
 		z.afterYield(func() { z.Key(e) })
 		return true
+	}
+	if z.host == nil && z.fsKey(e) {
+		return true // (Escape leaves fullscreen; it's no activation)
 	}
 	if e.Pressed {
 		z.userActivated()

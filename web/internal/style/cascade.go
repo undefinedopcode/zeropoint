@@ -1150,7 +1150,8 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	if s.TextAlign == "match-parent" || s.TextAlign == "-webkit-match-parent" {
 		s.TextAlign = parent.TextAlign
 	}
-	st.fixup(s, root)
+	// (in the top layer: display: contents is a block)
+	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
 	s.Grid = c.grid()
 	c.paintValues()
 	return s

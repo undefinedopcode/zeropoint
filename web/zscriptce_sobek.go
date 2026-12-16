@@ -127,6 +127,7 @@ func (e *scriptEnv) setupCustomElements() {
 		e.trackMoved(n, nil)
 	}
 	d.Removed = func(n, from *dom.Node) {
+		e.fsRemoved(n)
 		e.sheetsMoved(n)
 		for _, m := range mediaIn(n) {
 			e.mediaNudge(m, "remove")

@@ -1156,8 +1156,10 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return c && (rng == 1 && s.Name == "in-range" || rng == -1 && s.Name == "out-of-range")
 	case "user-valid":
 		return true
+	case "fullscreen":
+		return e.State&dom.Fullscreen != 0
 	case "user-invalid", "autofill", "-webkit-autofill", "popover-open", "modal",
-		"fullscreen", "playing", "paused", "host", "host-context", "state":
+		"playing", "paused", "host", "host-context", "state":
 		return false
 	case "open":
 		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && e.HasAttr("open")
@@ -1299,7 +1301,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has", "fullscreen":
 					return true
 				}
 				for _, a := range s.Args {
@@ -1478,7 +1480,7 @@ func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 		s := &cp.Simple[i]
 		if s.Kind == SelPseudo {
 			switch s.Name {
-			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked":
+			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked", "fullscreen":
 				continue
 			case "is", "where", "matches", "-webkit-any", "not", "has", "host", "host-context":
 				continue // may hold state: assume it can match

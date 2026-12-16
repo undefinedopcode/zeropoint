@@ -269,6 +269,7 @@ type scriptEnv struct {
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
+	fs             fsState // fullscreen.go
 	editFn, clipFn js.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
@@ -432,6 +433,9 @@ func (e *scriptEnv) pump(frame bool) {
 	}
 	if e.pending() {
 		e.z.tl.overBudget()
+	}
+	if frame && e.fsBusy() {
+		e.fsTick() // (the fullscreen steps come before the callbacks)
 	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()

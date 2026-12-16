@@ -268,6 +268,14 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 	if o, ok := t.(*js.Object); ok {
 		this = o.Value()
 	}
+	// (the listeners as they were when the event got here: a handler
+	// set by one of them, or by a promise one settled, waits for the
+	// next event)
+	// (looked up once: an attribute's is compiled, and CSP told, each time)
+	h0 := js.Undefined
+	if phase != 1 {
+		h0 = e.handler(t, ev.typ)
+	}
 	ls := e.listeners[t][ev.typ]
 	if len(ls) > 0 {
 		for _, l := range append([]*listener(nil), ls...) {
@@ -290,7 +298,11 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 	if phase == 1 {
 		return
 	}
-	if h := e.handler(t, ev.typ); !h.IsUndefined() {
+	h := h0
+	if p, ok := e.handlers[t][ev.typ]; ok && !h0.IsUndefined() {
+		h = p // (set since: the new one runs)
+	}
+	if !h.IsUndefined() && !h.IsNull() {
 		e.calls++
 		prev := e.curEvent
 		e.curEvent = obj.Value()

@@ -129,6 +129,8 @@ const (
 	// checkbox or radio a form has), and Checked is it: it's no longer
 	// its checked attribute.
 	CheckedSet
+	// Fullscreen is the Fullscreen API's fullscreen flag (:fullscreen).
+	Fullscreen
 )
 
 // CustomName says whether a tag is a valid custom element name: a

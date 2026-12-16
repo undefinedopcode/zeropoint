@@ -52,7 +52,10 @@ type hitState struct {
 	// texts asks for the text fragments near the point, in frags; all
 	// for every one in the page, wherever it is.
 	texts, all bool
-	frags      []hitFrag
+	// every asks for every node hit, in stack (painted order)
+	every bool
+	stack []*dom.Node
+	frags []hitFrag
 	// bars asks for the scrollbar at the point, in bar (none, if what's
 	// painted after it is there).
 	bars bool
@@ -111,7 +114,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	if pg.Controls != nil {
 		clear(pg.Placed)
 	}
-	pt.stacking(pg.Root)
+	pt.root()
 	pg.trimCache()
 }
 
@@ -144,8 +147,27 @@ func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
 		return nil, nil
 	}
 	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y}}
-	pt.stacking(pg.Root)
+	pt.root()
 	return pt.hit.node, pt.hit.box
+}
+
+// HitAll is every node at (x, y) in the view (as Hit has it), topmost
+// first, each once.
+func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
+	if pg.Root == nil {
+		return nil
+	}
+	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, every: true}}
+	pt.root()
+	out := make([]*dom.Node, 0, len(pt.hit.stack))
+	seen := map[*dom.Node]bool{}
+	for i := len(pt.hit.stack) - 1; i >= 0; i-- {
+		if n := pt.hit.stack[i]; !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // BarGrab is how far in from a scrolled view's right edge a press takes
@@ -167,7 +189,7 @@ func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
 		return Bar{}, false
 	}
 	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, bars: true}}
-	pt.stacking(pg.Root)
+	pt.root()
 	if pt.hit.bar == nil {
 		return Bar{}, false
 	}
@@ -205,6 +227,9 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	}
 	pt.hit.node, pt.hit.box = n, b
 	pt.hit.bar = nil
+	if pt.hit.every {
+		pt.hit.stack = append(pt.hit.stack, n)
+	}
 }
 
 // clipTo clips what follows to b's padding box (its corners rounded as
@@ -325,10 +350,49 @@ func (pt *painter) stacking(b *Box) {
 	}
 }
 
+// root paints the page: the root's stacking context, then the top
+// layer's boxes over it, each on its backdrop.
+func (pt *painter) root() {
+	pt.stacking(pt.pg.Root)
+	for _, n := range pt.pg.TopLayer {
+		b := pt.topBox(n)
+		if b == nil {
+			continue
+		}
+		if pt.hit == nil && pt.p != nil {
+			pt.p.Rect(0, 0, pt.vw, pt.vh, zp.Color{A: 1}) // (::backdrop's black)
+		}
+		pt.stacking(b)
+	}
+}
+
+// topBox is n's box if n is in the top layer (not the root's: that's
+// the page), else nil.
+func (pt *painter) topBox(n *dom.Node) *Box {
+	if n == nil || len(pt.pg.TopLayer) == 0 || pt.pg.Root == nil || n == pt.pg.Root.Node {
+		return nil
+	}
+	in := false
+	for _, t := range pt.pg.TopLayer {
+		in = in || t == n
+	}
+	if !in {
+		return nil
+	}
+	b := pt.pg.BoxOf(n)
+	if b == nil || b.Node != n || b.Style == nil || !makesContext(b) {
+		return nil
+	}
+	return b
+}
+
 // collect sorts the layers in a stacking context by z-index: those below
 // its content, those at 0 (in the document's order), those above.
 func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 	visit := func(c *Box) {
+		if c.Node != nil && pt.topBox(c.Node) == c {
+			return // (painted last: root)
+		}
 		if !layer(c) {
 			pt.collect(c, neg, mid, pos)
 			return

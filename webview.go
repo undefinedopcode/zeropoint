@@ -175,6 +175,19 @@ type WebCopied struct {
 	ID, Text string
 }
 
+// WebFullscreen reports the page asking for the window to fill the
+// screen (an element's requestFullscreen), or to leave it (On false):
+// the app makes the window fullscreen and the view fill it, with none
+// of its own controls shown. An app whose window leaves fullscreen
+// otherwise tells the page (ExitFullscreen).
+type WebFullscreen struct {
+	ID string
+	On bool
+}
+
+func (WebFullscreen) isEvent()                    {}
+func (e WebFullscreen) withWebID(id string) Event { e.ID = id; return e }
+
 func (WebCopied) isEvent()                    {}
 func (e WebCopied) withWebID(id string) Event { e.ID = id; return e }
 

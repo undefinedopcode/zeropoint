@@ -683,6 +683,7 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 		return err
 	})
 	e.setupEditing()
+	e.setupFullscreen()
 	if o, ok := made.(*sobek.Object); ok {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

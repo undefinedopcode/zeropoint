@@ -986,6 +986,28 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		return x
 	})
 	e.method(doc, "hasFocus", func(*dom.Node, sobek.FunctionCall) any { return true })
+	e.method(doc, "elementsFromPoint", func(n *dom.Node, c sobek.FunctionCall) any {
+		// (every element at the point, topmost first, with the root last
+		// as browsers have it)
+		z := own(n).z
+		z.scriptLayout()
+		var out []*dom.Node
+		if z.page != nil {
+			seen := map[*dom.Node]bool{}
+			for _, h := range z.page.HitAll(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY) {
+				if el := element(h); el != nil {
+					if el = retarget(el, nil); !seen[el] {
+						seen[el] = true
+						out = append(out, el)
+					}
+				}
+			}
+			if r := of(n).DocumentElement(); r != nil && len(out) > 0 && !seen[r] {
+				out = append(out, r)
+			}
+		}
+		return e.nodeArray(out)
+	})
 	e.method(doc, "elementFromPoint", func(n *dom.Node, c sobek.FunctionCall) any {
 		z := own(n).z
 		z.scriptLayout()

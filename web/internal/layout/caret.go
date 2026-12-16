@@ -15,7 +15,7 @@ func (pg *Page) allTexts() []hitFrag {
 		return nil
 	}
 	pt := &painter{pg: pg, vw: 1e9, vh: 1e9, hit: &hitState{texts: true, all: true}}
-	pt.stacking(pg.Root)
+	pt.root()
 	out := pt.hit.frags[:0]
 	for _, h := range pt.hit.frags {
 		if h.f.Src != nil && h.f.Box.Node != nil && h.f.Box.Node.Type == dom.TextNode {

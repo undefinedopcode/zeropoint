@@ -167,6 +167,13 @@ details > summary:first-of-type { display: list-item; counter-increment: list-it
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 summary { cursor: default; }
 [popover]:not(:popover-open):not(dialog[open]) { display: none; }
+/* Fullscreen (its top layer's painting and ::backdrop: layout's TopLayer) */
+:not(:root):fullscreen { position: fixed !important; inset: 0 !important; margin: 0 !important;
+  box-sizing: border-box !important; min-width: 0 !important; max-width: none !important;
+  min-height: 0 !important; max-height: none !important; width: 100% !important; height: 100% !important;
+  transform: none !important; object-fit: contain; }
+iframe:fullscreen { border: none !important; padding: 0 !important; }
+:not(:root):fullscreen::backdrop { position: fixed; inset: 0; background-color: black; }
 
 /* Rules and breaks. */
 hr { color: gray; border-style: inset; border-width: 1px; margin-block: 0.5em; margin-inline: auto; overflow: hidden; }
