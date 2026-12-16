@@ -392,3 +392,38 @@ func TestKeyframesShared(t *testing.T) {
 	near(t, "a pulsing", float64(styleOf(z, "a").Opacity), 0.28)
 	near(t, "c pulsing", float64(styleOf(z, "c").Opacity), 0.28)
 }
+
+// A script reading styles between frames reads them as animated at the
+// frame's time (as browsers give them): a paused animation, a transition
+// begun with a negative delay. The last of a property's transitions is
+// the one, none starts for what wasn't rendered or for currentcolor
+// following color, and the frame after lays out the step read.
+func TestMotionReadByScripts(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>@keyframes m { from { margin-left: 10px; opacity: 0 } to { margin-left: 20px; opacity: 1 } }
+#z { color: red; transition-property: color, color; transition-duration: 1s, 0s }</style>
+<body><div id=d></div><div id=e></div><div id=z></div><div id=n style="display: none; transition: background-color 100s; background-color: red"></div>
+<div id=c style="color: red; background-color: currentcolor"></div>`), "https://e.com/")
+	z.relayout()
+	got := eval(t, z, `var $ = function (id) { return document.getElementById(id) }, o = [];
+$("d").style.animation = "m 10s -5s linear paused";
+o.push(getComputedStyle($("d")).marginLeft, getComputedStyle($("d")).opacity);
+$("e").style.color = "rgb(0, 0, 0)"; getComputedStyle($("e")).color;
+$("e").style.transition = "color 10s -5s linear"; $("e").style.color = "rgb(200, 100, 0)";
+o.push(getComputedStyle($("e")).color);
+$("z").style.color = "green"; o.push(getComputedStyle($("z")).color);
+getComputedStyle($("n")).backgroundColor; $("n").style.display = "block"; $("n").style.backgroundColor = "green";
+o.push(getComputedStyle($("n")).backgroundColor);
+getComputedStyle($("c")).backgroundColor; $("c").style.transition = "background-color 50s -10s linear"; $("c").style.color = "blue";
+o.push(getComputedStyle($("c")).backgroundColor);
+o.join(" | ")`)
+	if want := "15px | 0.5 | rgb(100, 50, 0) | rgb(0, 128, 0) | rgb(0, 128, 0) | rgb(0, 0, 255)"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// The frame lays out the transition as it was read (its colour is
+	// painted, not laid out).
+	z.frameNow = z.cur.motion.stepped
+	z.relayout()
+	if b := z.page.BoxOf(z.cur.dom.ByID("e")); b == nil || b.Style.Color.String() != "rgb(100, 50, 0)" {
+		t.Errorf("laid out: %+v", b.Style.Color)
+	}
+}

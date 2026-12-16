@@ -1,6 +1,7 @@
 package style
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -155,4 +156,18 @@ func ValueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	return more(s, p, w, h, sized)
 }
 
-func px(f float32) string { return strconv.FormatFloat(float64(f), 'f', -1, 32) + "px" }
+func px(f float32) string { return Num(float64(f)) + "px" }
+
+// Num is a number as computed values give it: to six significant
+// digits, as Chrome's are (a float32's 13.000002 is 13).
+func Num(v float64) string {
+	if v == 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v+0, 'f', -1, 64) // (no -0)
+	}
+	scale := math.Pow(10, 6-math.Ceil(math.Log10(math.Abs(v))))
+	v = math.Round(v*scale) / scale
+	if v == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}

@@ -41,6 +41,10 @@ type motion struct {
 	// for steps nothing on: it takes in only what was restyled since, at
 	// the frame's time, as browsers step animations once a frame).
 	stepped time.Time
+	// unlaid are steps taken for scripts (reading a style between frames)
+	// that the laid-out page hasn't taken in: the next frame's restyle
+	// takes them, before its own.
+	unlaid []style.Change
 }
 
 type motionEvent struct {
@@ -169,7 +173,8 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			em = &elMotion{trans: map[string]*transition{}}
 		}
 		oldBase, shown := (*style.Style)(nil), (*style.Style)(nil)
-		if c.Old != nil {
+		if c.Old != nil && c.Old.Display.Kind != style.DisplayNone {
+			// (a style that wasn't rendered is no style to move from)
 			oldBase, shown = c.Old.Style, c.Old.Style
 			if em.base != nil {
 				oldBase = em.base
@@ -184,8 +189,13 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			for _, t := range base.Transitions() {
 				for _, p := range style.Longhands(t.Property) {
 					if style.Interpolable(p) {
-						want[p] = t
+						want[p] = t // (the last for a property)
 					}
+				}
+			}
+			for p, t := range want {
+				if t.Duration+t.Delay <= 0 {
+					delete(want, p) // (takes no time: no transition)
 				}
 			}
 			for p := range em.trans {
@@ -194,7 +204,9 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 				}
 			}
 			for p, t := range want {
-				if style.Same(oldBase, base, p) {
+				if style.Same(oldBase, base, p) || style.CurrentColorIn(oldBase, p) && style.CurrentColorIn(base, p) {
+					// (unchanged: currentcolor both times is, though the
+					// colour it is changed)
 					if tr := em.trans[p]; tr != nil {
 						tr.to = base
 					}
@@ -257,6 +269,26 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 	m.quiet = false
 }
 
+// motionForScripts steps d's motion for a script reading styles between
+// frames (after styling what changed): what it reads is as animated at
+// the frame's time, as browsers give it. The steps are kept for the
+// frame to lay out.
+func (z *Zero) motionForScripts(d *zeroDoc) {
+	m := d.motion
+	if m == nil || m.st != d.styler || z.page == nil || d != z.cur {
+		return
+	}
+	z.motionStyled(d)
+	if len(m.els) == 0 {
+		return
+	}
+	z.stepping = true
+	changes, moving := z.motionTick(d)
+	z.stepping = false
+	m.unlaid = append(m.unlaid, changes...)
+	z.moving = z.moving || moving
+}
+
 func slicesContains(as []*anim, a *anim) bool {
 	for _, x := range as {
 		if x == a {
@@ -274,7 +306,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		return nil, false
 	}
 	now := z.clock()
-	forced := z.laying // a layout a script asked for, not a frame's
+	forced := z.laying || z.stepping // a layout or a style a script asked for, not a frame's
 	if forced && !m.stepped.IsZero() {
 		now = m.stepped
 	} else if !forced {

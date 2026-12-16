@@ -199,8 +199,9 @@ type Transition struct {
 	Ease            Easing
 }
 
-// Transitions are the element's transitions (none if every duration and
-// delay is zero).
+// Transitions are the element's transitions, in order: those that
+// don't run (their duration and delay add up to no time) too, as a
+// later one for a property takes the place of an earlier one.
 func (s *Style) Transitions() []Transition {
 	m := &s.Motion
 	props := list(m.TransitionProperty)
@@ -212,9 +213,7 @@ func (s *Style) Transitions() []Transition {
 		}
 		t := Transition{Property: strings.ToLower(p[0].Value), Duration: max(0, seconds(at(durs, i))), Delay: seconds(at(delays, i))}
 		t.Ease, _ = parseEasing(at(eases, i))
-		if t.Duration+t.Delay > 0 {
-			out = append(out, t)
-		}
+		out = append(out, t)
 	}
 	return out
 }

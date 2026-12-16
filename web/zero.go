@@ -842,6 +842,11 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		if ok {
 			changes, moving := z.motionTick(d)
 			z.moving = moving
+			if d.motion != nil && len(d.motion.unlaid) > 0 {
+				// (steps scripts read since the last frame, first)
+				changes = append(d.motion.unlaid, changes...)
+				d.motion.unlaid = nil
+			}
 			if len(changes) == 0 || z.page.Restyle(changes) {
 				return
 			}
@@ -879,6 +884,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
 	_, z.moving = z.motionTick(d)
+	if d.motion != nil {
+		d.motion.unlaid = nil // (laid out afresh)
+	}
 	z.tl.span(z.forced("style"), "", t)
 	t = time.Now()
 	root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))

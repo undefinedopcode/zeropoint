@@ -2140,7 +2140,7 @@ func (cs *computedStyle) cbWidth() (float32, bool) {
 	return max(0, w-b-pad), true
 }
 
-func px32(f float32) string { return strconv.FormatFloat(float64(f), 'f', -1, 32) + "px" }
+func px32(f float32) string { return style.Num(float64(f)) + "px" }
 
 func (cs *computedStyle) Get(k string) (js.Value, bool) {
 	vm := cs.e.vm

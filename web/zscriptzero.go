@@ -52,6 +52,7 @@ type zscript struct {
 	viewW, viewH float32
 	viewTS       *text.System
 	laying       bool
+	stepping     bool // stepping motion for a script reading styles (motionForScripts)
 	// lastImg is the image generation laid out (for a script's layout).
 	lastImg int
 	// workerOf is the engine a worker's own one (its runtime's, never
@@ -231,6 +232,7 @@ func (z *Zero) scriptStyled() {
 		st.Track = true
 		st.Compute(z.cur.dom)
 		st.Track = false
+		z.motionForScripts(z.cur)
 	}
 }
 

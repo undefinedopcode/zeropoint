@@ -1062,6 +1062,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	c.u = units{em: float64(parent.Font.Size), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
 	c.cc = colorCtx{current: parent.Color, dark: st.env.Dark}
 
+	s.currentColors = parent.currentColors & inheritedCurrentColors()
 	apply := func(name string) {
 		w := win[name]
 		if w == nil {
@@ -1070,6 +1071,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		p := props[name]
 		v := w.value
 		k := kw(v)
+		defer s.noteCurrentColor(name, k, p, parent)
 		c.base = w.base
 		if k == "revert" || k == "revert-layer" {
 			if w.origin != UA && w.ua != nil {
@@ -1145,6 +1147,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	for _, name := range currentColorProps {
 		if win[name] == nil {
 			props[name].apply(c, props[name].initial)
+			s.currentColors |= 1 << currentColorBit[name]
 		}
 	}
 	if s.TextAlign == "match-parent" || s.TextAlign == "-webkit-match-parent" {

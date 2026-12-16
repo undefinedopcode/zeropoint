@@ -138,6 +138,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.Filters, s.Filter, s.BackdropFilter = nil, nil, nil
 		s.ClipInset, s.ClipPath, s.Clip, s.Mask = nil, nil, nil, nil
 		s.Motion = style.Motion{}
+		s.ForgetCurrentColors()
 		for i := range s.Border {
 			s.Border[i].Color = style.Color{}
 			if s.Border[i].Style != "none" && s.Border[i].Style != "hidden" {

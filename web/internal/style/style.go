@@ -189,6 +189,10 @@ type Reset struct {
 	Isolation       string
 
 	Motion Motion
+	// currentColors are the colour properties whose computed value is
+	// currentcolor (a bit each, currentColorBit): their colour is the
+	// element's color, and follows it without transitioning.
+	currentColors uint32
 
 	UserSelect string
 	Appearance string
