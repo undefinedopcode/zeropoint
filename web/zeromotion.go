@@ -45,6 +45,9 @@ type motion struct {
 	// that the laid-out page hasn't taken in: the next frame's restyle
 	// takes them, before its own.
 	unlaid []style.Change
+	// scripts are the animations scripts made (webanim.go), by element
+	// and id.
+	scripts map[*dom.Node]map[int]*scriptAnim
 }
 
 type motionEvent struct {
@@ -120,6 +123,11 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 		old := m.st
 		m.st, m.frames, m.quiet = d.styler, map[string]*style.Frames{}, m.st != nil
 		m.shared = nil
+		for _, as := range m.scripts {
+			for _, sa := range as {
+				sa.a = anim{} // (its frames made again by the new styler)
+			}
+		}
 		for _, em := range m.els {
 			for _, a := range em.anims {
 				name := a.a.Name
@@ -168,6 +176,9 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 		if c.New.Display.Kind == style.DisplayNone {
 			delete(m.els, n) // nothing runs on what isn't shown
 			continue
+		}
+		if em == nil && len(m.scripts[n]) > 0 {
+			em = &elMotion{trans: map[string]*transition{}} // (made shown again: its animations go on)
 		}
 		if em == nil {
 			em = &elMotion{trans: map[string]*transition{}}
@@ -259,7 +270,7 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			anims = append(anims, have)
 		}
 		em.anims, em.held = anims, nil
-		if len(em.trans) == 0 && len(em.anims) == 0 {
+		if len(em.trans) == 0 && len(em.anims) == 0 && len(m.scripts[n]) == 0 {
 			delete(m.els, n)
 			continue
 		}
@@ -316,7 +327,11 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		c, _ := n.Style.(*style.Computed)
 		if c == nil || n.Parent == nil {
 			delete(m.els, n) // gone from the tree
+			delete(m.scripts, n)
 			continue
+		}
+		if c.Display.Kind == style.DisplayNone {
+			continue // (an element with script animations, not shown)
 		}
 		if c.Style != nil && (c.Style == em.last && forced || c.Style == em.held && em.settled) {
 			continue // as stepped, and not restyled since
@@ -340,6 +355,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		for p := range em.trans {
 			props = append(props, p)
 		}
+		scripted := m.scriptAnims(n)
 		for p, tr := range em.trans {
 			el := now.Sub(tr.start).Seconds() - tr.t.Delay
 			var f float64
@@ -356,6 +372,14 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			style.Interpolate(&s, tr.from, tr.to, p, f)
 			applied, running = true, true
 		}
+		// Scripts' animations, above both.
+		for _, sa := range scripted {
+			ap, run := z.stepScript(m, n, em, sa, &s)
+			applied, running = applied || ap, running || run
+			for p := range sa.a.tracks {
+				props = append(props, p)
+			}
+		}
 		shown := c.Style
 		next := em.base
 		switch {
@@ -369,7 +393,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			next = em.held
 		}
 		em.settled = !running && applied && len(em.trans) == 0
-		if !running && len(em.trans) == 0 && len(em.anims) == 0 {
+		if !running && len(em.trans) == 0 && len(em.anims) == 0 && len(scripted) == 0 {
 			delete(m.els, n)
 		}
 		moving = moving || running

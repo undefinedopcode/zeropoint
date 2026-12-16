@@ -282,7 +282,7 @@ var l = document.getElementById("l");
 got.push(l.relList.contains("stylesheet"), l.relList.length, typeof HTMLSlotElement, typeof HTMLHRElement);
 var el = document.createElement("div"); document.body.appendChild(el);
 var a = el.animate([{opacity: 0}, {opacity: 0.5}], {duration: 200, fill: "forwards"});
-a.finished.then(() => got.push("finished " + a.playState + " " + el.style.opacity));
+a.finished.then(() => got.push("finished " + a.playState + " " + el.style.opacity + getComputedStyle(el).opacity));
 var b = el.animate({opacity: [1, 0]}, 100), bf = b.finished; b.cancel();
 bf.catch(e => got.push("cancelled " + e.name));
 </script>`), "https://e.com/")

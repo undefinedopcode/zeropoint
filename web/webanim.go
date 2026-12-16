@@ -1,0 +1,423 @@
+package web
+
+import (
+	_ "embed"
+	"encoding/json"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Web Animations: element.animate() and the Animation objects scripts
+// make. Their timing model (playing, pausing, seeking, finishing, the
+// promises and events) is the scripts' side, zscript_anim.js; it hands
+// the engine each animation's keyframes and timing, and its start time,
+// hold time and playback rate whenever they change (animSet). Each frame
+// the engine steps them as it steps CSS animations, over the element's
+// own style, above its CSS animations and transitions, in the order they
+// were made.
+
+//go:embed zscript_anim.js
+var scriptAnimJS string
+
+// scriptAnim is an animation a script made, on an element.
+type scriptAnim struct {
+	id     int
+	spec   animSpec
+	ease   []style.Easing // each keyframe's (to the next)
+	timing style.Easing
+	// a has its keyframes as a @keyframes rule's are kept: frames,
+	// tracks and their styles; vw and vh the viewport those were made
+	// in (viewport units in them change with it).
+	a      anim
+	vw, vh float64
+}
+
+// animSpec is what the scripts' side hands over.
+type animSpec struct {
+	Frames []struct {
+		Offset float64 `json:"offset"`
+		Easing string  `json:"easing"`
+		CSS    string  `json:"css"`
+	} `json:"frames"`
+	Timing struct {
+		Delay          float64 `json:"delay"`
+		EndDelay       float64 `json:"endDelay"`
+		Duration       float64 `json:"duration"`
+		Iterations     float64 `json:"iterations"`
+		Infinite       bool    `json:"infinite"`
+		IterationStart float64 `json:"iterationStart"`
+		Direction      string  `json:"direction"`
+		Fill           string  `json:"fill"`
+		Easing         string  `json:"easing"`
+	} `json:"timing"`
+	Start *float64 `json:"start"` // ms on the document's timeline
+	Hold  *float64 `json:"hold"`  // ms of the animation's own time
+	Rate  float64  `json:"rate"`
+}
+
+// timelineNow is d's timeline's time at the frame: ms since its time
+// origin (performance.now's).
+func (z *Zero) timelineNow() float64 {
+	return float64(z.clock().Sub(z.scriptStart).Microseconds()) / 1000
+}
+
+// animSet makes or changes n's animation id; data is an animSpec.
+func (z *Zero) animSet(d *zeroDoc, n *dom.Node, id int, data string) {
+	if n == nil || d == nil {
+		return
+	}
+	var spec animSpec
+	if json.Unmarshal([]byte(data), &spec) != nil {
+		return
+	}
+	m := z.motionOf(d)
+	if m.scripts == nil {
+		m.scripts = map[*dom.Node]map[int]*scriptAnim{}
+	}
+	as := m.scripts[n]
+	if as == nil {
+		as = map[int]*scriptAnim{}
+		m.scripts[n] = as
+	}
+	sa := as[id]
+	if sa == nil {
+		sa = &scriptAnim{id: id}
+		as[id] = sa
+	}
+	if !sameFrames(sa.spec, spec) {
+		sa.a = anim{} // (its frames made again)
+		sa.ease = sa.ease[:0]
+		for _, f := range spec.Frames {
+			e, ok := style.ParseEasing(f.Easing)
+			if !ok {
+				e = style.Linear
+			}
+			sa.ease = append(sa.ease, e)
+		}
+	}
+	if e, ok := style.ParseEasing(spec.Timing.Easing); ok {
+		sa.timing = e
+	} else {
+		sa.timing = style.Linear
+	}
+	sa.spec = spec
+	z.animMoved(m, n)
+}
+
+// animDrop ends n's animation id: it no longer shows.
+func (z *Zero) animDrop(d *zeroDoc, n *dom.Node, id int) {
+	if n == nil || d == nil || d.motion == nil {
+		return
+	}
+	m := d.motion
+	if as := m.scripts[n]; as != nil && as[id] != nil {
+		delete(as, id)
+		if len(as) == 0 {
+			delete(m.scripts, n)
+		}
+		z.animMoved(m, n)
+	}
+}
+
+// animMoved has n stepped at the next frame (or a script's next read of
+// its style), with its animations as they are now.
+func (z *Zero) animMoved(m *motion, n *dom.Node) {
+	em := m.els[n]
+	if em == nil {
+		c, _ := n.Style.(*style.Computed)
+		if c == nil || c.Style == nil {
+			return // (not styled yet: its first styling takes them in)
+		}
+		em = &elMotion{trans: map[string]*transition{}, base: c.Style}
+		m.els[n] = em
+	}
+	em.held, em.last, em.settled = nil, nil, false
+	z.restyled()
+}
+
+func sameFrames(a, b animSpec) bool {
+	if len(a.Frames) != len(b.Frames) {
+		return false
+	}
+	for i := range a.Frames {
+		if a.Frames[i] != b.Frames[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// scriptAnims are n's animations from scripts, in the order they were
+// made.
+func (m *motion) scriptAnims(n *dom.Node) []*scriptAnim {
+	as := m.scripts[n]
+	if len(as) == 0 {
+		return nil
+	}
+	out := make([]*scriptAnim, 0, len(as))
+	for _, sa := range as {
+		out = append(out, sa)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
+// stepScript sets s's properties sa animates to their step now; it
+// reports whether it set them, and whether it's running (its time moves).
+func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, s *style.Style) (applied, running bool) {
+	sp := &sa.spec
+	var local float64
+	switch {
+	case sp.Hold != nil:
+		local = *sp.Hold
+	case sp.Start != nil:
+		local = (z.timelineNow() - *sp.Start) * sp.Rate
+		running = sp.Rate != 0
+	default:
+		return false, false // idle
+	}
+	p, ok := effectProgress(sp, sa.timing, local)
+	if !ok {
+		return false, running
+	}
+	a := &sa.a
+	if a.frames == nil {
+		var k css.Keyframes
+		for _, f := range sp.Frames {
+			k.Frames = append(k.Frames, css.Keyframe{Offsets: []float64{f.Offset}, Decls: css.ParseDecls(f.CSS)})
+		}
+		a.frames, a.tracks, a.kf = m.st.Frames(k), nil, nil
+	}
+	if a.tracks == nil {
+		a.tracks = tracks(a.frames)
+	}
+	// Its keyframes' styles stand while the element's style and its
+	// parent's are as they were made over.
+	parent := parentStyle(n)
+	if env := m.st.Env(); env.Width != sa.vw || env.Height != sa.vh {
+		a.kf, sa.vw, sa.vh = nil, env.Width, env.Height
+	}
+	if a.kf != nil && (a.kfBase != em.base || a.kfParent != parent) &&
+		!(style.SameStyle(a.kfBase, em.base) && sameParent(a, parent)) {
+		a.kf = nil
+	}
+	if a.kf == nil {
+		a.kf = make([]*style.Style, len(a.frames.Offsets))
+		a.kfBase, a.kfParent = em.base, parent
+	}
+	frame := func(i int) *style.Style {
+		if a.kf[i] == nil {
+			a.kf[i] = m.keyframe(n, a, i)
+		}
+		return a.kf[i]
+	}
+	own := *s
+	for prop, pts := range a.tracks {
+		j := sort.Search(len(pts), func(i int) bool { return pts[i].off > p })
+		var x, y kfPoint
+		switch {
+		case j == 0:
+			x, y = pts[0], pts[min(1, len(pts)-1)]
+		case j == len(pts):
+			x, y = pts[max(0, len(pts)-2)], pts[len(pts)-1]
+		default:
+			x, y = pts[j-1], pts[j]
+		}
+		fx, fy := &own, &own
+		if x.frame >= 0 {
+			fx = frame(x.frame)
+		}
+		if y.frame >= 0 {
+			fy = frame(y.frame)
+		}
+		t := 1.0
+		if y.off > x.off {
+			t = (p - x.off) / (y.off - x.off)
+			if x.frame >= 0 && x.frame < len(sa.ease) {
+				t = sa.ease[x.frame].At(t)
+			}
+		} else if p < x.off {
+			t = 0
+		}
+		style.Interpolate(s, fx, fy, prop, t)
+	}
+	return true, running
+}
+
+// effectProgress is the progress (eased, through the iteration as its
+// direction goes) of an animation timed as sp says, at its time local
+// (ms); false where it has no effect (outside its active interval, not
+// filling).
+func effectProgress(sp *animSpec, ease style.Easing, local float64) (float64, bool) {
+	t := &sp.Timing
+	iters := t.Iterations
+	if t.Infinite {
+		iters = math.Inf(1)
+	}
+	dur := max(0, t.Duration)
+	active := dur * iters
+	if dur == 0 || iters == 0 {
+		active = 0
+	}
+	end := max(0, t.Delay+active+t.EndDelay)
+	before := min(max(t.Delay, 0), end)
+	activeEnd := min(max(t.Delay+active, 0), end)
+	var at float64
+	var phase int // 0 before, 1 active, 2 after
+	switch {
+	case local < before || sp.Rate < 0 && local == before:
+		phase = 0
+		if t.Fill != "backwards" && t.Fill != "both" {
+			return 0, false
+		}
+		at = max(local-t.Delay, 0)
+	case local > activeEnd || local == activeEnd && sp.Rate >= 0:
+		phase = 2
+		if t.Fill != "forwards" && t.Fill != "both" {
+			return 0, false
+		}
+		at = max(min(local-t.Delay, active), 0)
+	default:
+		phase = 1
+		at = local - t.Delay
+	}
+	var overall float64
+	switch {
+	case dur == 0 && phase == 0:
+		overall = t.IterationStart
+	case dur == 0:
+		overall = t.IterationStart + iters
+	default:
+		overall = at/dur + t.IterationStart
+	}
+	var simple float64
+	if math.IsInf(overall, 1) {
+		simple = math.Mod(t.IterationStart, 1)
+	} else {
+		simple = overall - math.Floor(overall)
+	}
+	if simple == 0 && phase != 0 && at == active && iters != 0 && overall != 0 {
+		simple = 1
+	}
+	var iter float64
+	switch {
+	case phase == 2 && math.IsInf(iters, 1):
+		iter = math.Inf(1)
+	case simple == 1:
+		iter = math.Floor(overall) - 1
+	default:
+		iter = math.Floor(overall)
+	}
+	rev := false
+	switch t.Direction {
+	case "reverse":
+		rev = true
+	case "alternate", "alternate-reverse":
+		odd := !math.IsInf(iter, 0) && int64(iter)%2 != 0
+		rev = odd != (t.Direction == "alternate-reverse")
+	}
+	if rev {
+		simple = 1 - simple
+	}
+	return ease.At(simple), true
+}
+
+// animCommit is the values an animation (data: its animSpec) gives the
+// properties it animates on n now, as CSS text (for commitStyles).
+func (z *Zero) animCommit(d *zeroDoc, n *dom.Node, data string) map[string]string {
+	if n == nil || d == nil {
+		return nil
+	}
+	if d == z.cur {
+		z.scriptStyled() // (styles brought up to date, as getComputedStyle has them)
+	}
+	m := z.motionOf(d)
+	c, _ := n.Style.(*style.Computed)
+	if c == nil || c.Style == nil {
+		return nil
+	}
+	em := m.els[n]
+	if em == nil || em.base == nil {
+		em = &elMotion{base: c.Style}
+	}
+	sa := &scriptAnim{}
+	if json.Unmarshal([]byte(data), &sa.spec) != nil {
+		return nil
+	}
+	sa.timing = style.Linear
+	if e, ok := style.ParseEasing(sa.spec.Timing.Easing); ok {
+		sa.timing = e
+	}
+	for _, f := range sa.spec.Frames {
+		e, ok := style.ParseEasing(f.Easing)
+		if !ok {
+			e = style.Linear
+		}
+		sa.ease = append(sa.ease, e)
+	}
+	s := *em.base
+	if ok, _ := z.stepScript(m, n, em, sa, &s); !ok {
+		return nil
+	}
+	// Each property the keyframes set, as computed now (shorthands' as
+	// their longhands').
+	out := map[string]string{}
+	for _, f := range sa.spec.Frames {
+		for _, d := range css.ParseDecls(f.CSS) {
+			for _, p := range style.Expand(d.Name) {
+				if v, ok := style.ValueIn(&s, p, 0, 0, false); ok {
+					out[p] = v
+				}
+			}
+		}
+	}
+	// Where it rests on a keyframe's value of one whose computed value
+	// keeps what was written (a line-height number, a transform list),
+	// that, as browsers commit them.
+	if len(sa.a.kf) == len(sa.spec.Frames) {
+		for i, f := range sa.spec.Frames {
+			for _, d := range css.ParseDecls(f.CSS) {
+				switch d.Name {
+				case "line-height", "transform":
+				default:
+					continue
+				}
+				fs := sa.a.kf[i]
+				if fs == nil {
+					fs = m.keyframe(n, &sa.a, i)
+				}
+				if v, ok := style.ValueIn(fs, d.Name, 0, 0, false); ok && v == out[d.Name] {
+					out[d.Name] = css.Serialize(css.TrimWS(d.Value))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// animEaseAt is timing function v at x (x if v isn't one).
+func animEaseAt(v string, x float64) float64 {
+	if e, ok := style.ParseEasing(v); ok {
+		return e.At(x)
+	}
+	return x
+}
+
+// animEasing is timing function v as CSS serializes it ("" if it isn't
+// one).
+func animEasing(v string) string {
+	ts := css.TrimWS(css.Tokenize(strings.TrimSpace(v)))
+	if len(ts) == 0 {
+		return ""
+	}
+	e, ok := style.ParseEasing(css.Serialize(ts))
+	if !ok {
+		return ""
+	}
+	return e.String()
+}

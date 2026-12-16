@@ -99,3 +99,16 @@ func TestInterpolate(t *testing.T) {
 		t.Errorf("keyframe 0: opacity %v margin %v width %v", k.Opacity, k.Margin[3], k.Width)
 	}
 }
+
+// Every property interpolates (or switches) without failing, those of
+// its own and those that only inherit (with no copy of their own) alike.
+func TestInterpolateEveryProperty(t *testing.T) {
+	var a, b Style
+	a.Font.Size, b.Font.Size = 16, 20
+	for n := range props {
+		for _, f := range []float64{0.2, 0.7} {
+			dst := a
+			Interpolate(&dst, &a, &b, n, f)
+		}
+	}
+}

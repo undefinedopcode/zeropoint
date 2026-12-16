@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -274,6 +275,12 @@ type Easing struct {
 
 var easeKeywords = map[string][4]float64{"ease": {0.25, 0.1, 0.25, 1}, "linear": {0, 0, 1, 1},
 	"ease-in": {0.42, 0, 1, 1}, "ease-out": {0, 0, 0.58, 1}, "ease-in-out": {0.42, 0, 0.58, 1}}
+
+// ParseEasing reads a timing function, as CSS gives one.
+func ParseEasing(v string) (Easing, bool) { return parseEasing(css.Tokenize(v)) }
+
+// Linear is the linear timing function.
+var Linear = Easing{x1: 0, y1: 0, x2: 1, y2: 1}
 
 // parseEasing reads a timing function (ease if there's none).
 func parseEasing(w []css.Token) (Easing, bool) {
@@ -701,6 +708,7 @@ func init() {
 		if a.LineHeight.Kind != b.LineHeight.Kind || a.LineHeight.Kind == LineNormal {
 			return false
 		}
+		dst.LineHeight = a.LineHeight
 		dst.LineHeight.V = lerp32(a.LineHeight.V, b.LineHeight.V, t)
 		return true
 	}}
@@ -732,6 +740,18 @@ func init() {
 	blenders["transform"] = blender{func(s *Style) any { return s.Transforms }, func(dst, a, b *Style, t float64) bool {
 		tf, ok := blendTransforms(a.Transforms, b.Transforms, t)
 		dst.Transforms = tf
+		// What's of the individual properties (translate, rotate, scale)
+		// and what's transform's own, as the nearer end has them: the
+		// computed values scripts read.
+		src := a
+		if t >= 0.5 {
+			src = b
+		}
+		dst.Transform, dst.Translate, dst.Rotate, dst.Scale = src.Transform, src.Translate, src.Rotate, src.Scale
+		dst.TransformOwn = src.TransformOwn
+		if len(tf) != len(src.Transforms) {
+			dst.TransformOwn, dst.Translate, dst.Rotate, dst.Scale = len(tf), nil, nil, nil // (blended as one matrix)
+		}
 		return ok
 	}}
 	blenders["transform-origin"] = blender{func(s *Style) any { return [2]Length{s.TransformOriginX, s.TransformOriginY} },
@@ -766,6 +786,28 @@ func motionName(p string) string {
 	return p
 }
 
+// Expand is the longhands property p sets (itself if it is one), as
+// they're named in computed styles (translate, rotate and scale too).
+func Expand(p string) []string {
+	p = strings.ToLower(p)
+	if strings.HasPrefix(p, "--") {
+		return []string{p}
+	}
+	if a, ok := aliases[p]; ok {
+		p = a
+	}
+	if sh, ok := shorthands[p]; ok {
+		return sh.longhands("ltr")
+	}
+	if _, ok := props[p]; ok {
+		return []string{p}
+	}
+	if _, ok := props[Physical(p, "ltr")]; ok {
+		return []string{p} // (a logical property)
+	}
+	return nil
+}
+
 // Longhands are the properties a transition-property or keyframe
 // property names, as Interpolate takes them: all is every one it blends.
 func Longhands(p string) []string {
@@ -794,6 +836,9 @@ func Longhands(p string) []string {
 	}
 	if _, ok := props[p]; ok || blenders[p].val != nil {
 		return []string{motionName(p)}
+	}
+	if ph := Physical(p, "ltr"); ph != p && (props[ph] != nil || blenders[ph].val != nil) {
+		return []string{motionName(ph)} // (a logical property: its physical one, in horizontal text)
 	}
 	return nil
 }
@@ -857,9 +902,31 @@ func Interpolate(dst, a, b *Style, p string, t float64) {
 		if bl, ok := blenders[p]; ok {
 			bl.blend(dst, src, src, 0)
 		} else if pr, ok := props[p]; ok {
-			pr.copy(dst, src)
+			if pr.copy != nil {
+				pr.copy(dst, src)
+			} else {
+				reapply(dst, src, p) // (an inherited property: no copy of its own)
+			}
 		}
 	}
+}
+
+// reapply sets dst's property p to src's computed value.
+func reapply(dst, src *Style, p string) {
+	pr := props[p]
+	if pr == nil || pr.apply == nil {
+		return
+	}
+	v, ok := ValueIn(src, p, 0, 0, false)
+	if !ok {
+		return
+	}
+	parent := *dst
+	c := &computer{s: dst, parent: &parent}
+	em := float64(dst.Font.Size)
+	c.u = units{em: em, rem: em, ch: em / 2, ex: em / 2, lh: em * 1.2, rlh: em * 1.2, zoom: float64(dst.EffectiveZoom())}
+	c.cc = colorCtx{current: dst.Color}
+	pr.apply(c, css.Tokenize(v))
 }
 
 // ---------------------------------------------------------- keyframes --
@@ -966,4 +1033,35 @@ func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 		}
 	}
 	return s
+}
+
+// String is the timing function as CSS serializes it (a keyword where one
+// names it; steps(1) for step-end).
+func (e Easing) String() string {
+	switch e.kind {
+	case 1:
+		switch e.jump {
+		case "end":
+			return "steps(" + strconv.Itoa(e.steps) + ")"
+		case "start":
+			return "steps(" + strconv.Itoa(e.steps) + ", start)"
+		}
+		return "steps(" + strconv.Itoa(e.steps) + ", jump-" + e.jump + ")"
+	case 2:
+		var parts []string
+		for _, p := range e.pts {
+			s := Num(p[1])
+			if !math.IsNaN(p[0]) {
+				s += " " + Num(p[0]*100) + "%"
+			}
+			parts = append(parts, s)
+		}
+		return "linear(" + strings.Join(parts, ", ") + ")"
+	}
+	for _, k := range []string{"linear", "ease", "ease-in", "ease-out", "ease-in-out"} {
+		if c := easeKeywords[k]; c == [4]float64{e.x1, e.y1, e.x2, e.y2} {
+			return k
+		}
+	}
+	return "cubic-bezier(" + Num(e.x1) + ", " + Num(e.y1) + ", " + Num(e.x2) + ", " + Num(e.y2) + ")"
 }
