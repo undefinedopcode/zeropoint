@@ -482,6 +482,9 @@ type reportFetcher struct {
 
 // testInput is the engine testdriver's clicks and keys go to (set once
 // it's made).
+// systemSpeech is the system's speech synthesizer (Piper), if any.
+var systemSpeech = sync.OnceValue(web.SystemSpeech)
+
 // noNotifier takes notifications and shows none.
 type noNotifier struct{}
 
@@ -691,6 +694,7 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 		perms := &testPerms{m: map[string]string{}}
 		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms, input: input}, web.FakeCaptureDevices(), perms
 		o.Notifier = noNotifier{}
+		o.Speech = systemSpeech() // (heard by nothing: there's no sound output)
 	}
 	o.Console = func(level, msg string) {
 		if level == "error" {
