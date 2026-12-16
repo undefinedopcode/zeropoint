@@ -102,7 +102,7 @@ type kfPoint struct {
 
 // inherited are the properties children inherit that motion moves.
 var inheritedMotion = map[string]bool{"color": true, "font-size": true, "font-weight": true, "letter-spacing": true,
-	"word-spacing": true, "line-height": true, "visibility": true, "text-shadow": true, "text-indent": true, "fill": true}
+	"word-spacing": true, "line-height": true, "visibility": true, "text-shadow": true, "text-indent": true, "fill": true, "zoom": true}
 
 func (z *Zero) motionOf(d *zeroDoc) *motion {
 	m := d.motion

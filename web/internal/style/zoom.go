@@ -122,3 +122,65 @@ func unzoom(v string, z float32) string {
 func isNameChar(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
 }
+
+func init() {
+	// zoom blends as a number; what's zoomed by it (the element's px
+	// lengths, its font size) is zoomed again at each step. (What's in it
+	// is restyled with it: its effective zoom is inherited.)
+	blenders["zoom"] = blender{func(s *Style) any { return s.ZoomOwn }, func(dst, a, b *Style, t float64) bool {
+		ownOr1 := func(z float32) float32 {
+			if z <= 0 {
+				return 1
+			}
+			return z
+		}
+		own := max(0.01, lerp32(ownOr1(a.ZoomOwn), ownOr1(b.ZoomOwn), t))
+		rezoomStyle(dst, own)
+		return true
+	}}
+}
+
+// rezoomStyle sets s's own zoom, its lengths zoomed again for its new
+// effective zoom.
+func rezoomStyle(s *Style, own float32) {
+	old := s.EffectiveZoom()
+	cur := s.ZoomOwn
+	if cur <= 0 {
+		cur = 1
+	}
+	nz := old / cur * own
+	if nz == old {
+		s.ZoomOwn = own
+		return
+	}
+	k := nz / old
+	// Each px length, as given (unzoomed), applied again at the new zoom.
+	type redo struct {
+		name string
+		v    []css.Token
+	}
+	var redos []redo
+	for name, p := range props {
+		if unzoomed[name] || name == "font-size" || name == "line-height" || p.apply == nil {
+			continue
+		}
+		v, ok := ValueIn(s, name, 0, 0, false)
+		if !ok || !strings.Contains(v, "px") {
+			continue
+		}
+		redos = append(redos, redo{name, css.Tokenize(v)})
+	}
+	s.ZoomOwn, s.Zoom = own, nz
+	s.Font.Size *= k
+	if s.LineHeight.Kind == LinePx {
+		s.LineHeight.V *= k
+	}
+	parent := *s
+	c := &computer{s: s, parent: &parent}
+	c.u = units{em: float64(s.Font.Size), rem: float64(s.Font.Size), ch: float64(s.Font.Size) / 2, ex: float64(s.Font.Size) / 2,
+		lh: float64(s.Font.Size) * 1.2, rlh: float64(s.Font.Size) * 1.2, zoom: float64(nz)}
+	c.cc = colorCtx{current: s.Color}
+	for _, r := range redos {
+		props[r.name].apply(c, r.v)
+	}
+}

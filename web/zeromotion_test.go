@@ -427,3 +427,28 @@ o.join(" | ")`)
 		t.Errorf("laid out: %+v", b.Style.Color)
 	}
 }
+
+// zoom transitions: halfway from 1 to 2, the element and what's in it are
+// drawn at 1.5.
+func TestZoomTransition(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	z := moving(t, `<!doctype html><style>body { margin: 0; font: 10px sans-serif }
+#z { width: 100px; height: 10px; padding: 2px; transition: zoom 1s linear } #z.on { zoom: 2 }
+</style><div id=z><div id=i style="width: 20px; height: 1em"></div></div>`, t0)
+	z.cur.dom.ByID("z").SetAttr("class", "on")
+	at(z, t0)
+	at(z, t0.Add(500*time.Millisecond))
+	at(z, t0.Add(600*time.Millisecond))
+	at(z, t0.Add(600*time.Millisecond)) // (the child takes it a frame on)
+	pl := z.page.Places()
+	o, i := pl[z.cur.dom.ByID("z")], pl[z.cur.dom.ByID("i")]
+	// At 1.6: 104 × 1.6, 20 × 1.6 by 10 × 1.6.
+	if math.Abs(float64(o.W)-166.4) > 1 || math.Abs(float64(i.W)-32) > 1 || math.Abs(float64(i.H)-16) > 1 {
+		t.Errorf("at 0.6: %v wide, its child %v × %v", o.W, i.W, i.H)
+	}
+	at(z, t0.Add(1100*time.Millisecond))
+	at(z, t0.Add(1200*time.Millisecond))
+	if w := z.page.Places()[z.cur.dom.ByID("z")].W; math.Abs(float64(w)-208) > 1 {
+		t.Errorf("after: %v wide", w)
+	}
+}
