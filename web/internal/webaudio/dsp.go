@@ -299,7 +299,15 @@ type compressor struct {
 	gainDB    float64 // the gain applied now (dB, ≤ 0)
 	Reduction float32
 	quiet     int
+	// delay holds each channel's last compPreDelay of input: the gain
+	// is the input's now, applied to it that much later (it looks ahead,
+	// as Blink's and Gecko's do, so their output starts that late too).
+	delay [][]float32
+	at    int
 }
+
+// compPreDelay is how far a compressor looks ahead (s).
+const compPreDelay = 0.006
 
 // Reduction is a compressor's gain reduction now (dB).
 func Reduction(n *Node) float32 { return n.Proc.(*compressor).Reduction }
@@ -324,6 +332,17 @@ func (c *compressor) Process(n *Node, in, out []Bus, t int64) {
 	cr := math.Exp(-1 / math.Max(rel*rate, 1))
 	makeup := math.Pow(math.Pow(10, -curveDB(0, th, knee, ratio)/20), 0.6)
 	o := newBus(len(x))
+	if len(x) == 0 {
+		out[0] = o
+		return
+	}
+	if d := max(int(math.Round(compPreDelay*rate)), 1); len(c.delay) != len(x) || len(c.delay[0]) != d {
+		// (a new channel count: a new line, silent)
+		c.delay, c.at = make([][]float32, len(x)), 0
+		for ch := range c.delay {
+			c.delay[ch] = make([]float32, d)
+		}
+	}
 	for i := range Quantum {
 		peak := 0.0
 		for ch := range x {
@@ -341,7 +360,11 @@ func (c *compressor) Process(n *Node, in, out []Bus, t int64) {
 		}
 		g := float32(math.Pow(10, c.gainDB/20) * makeup)
 		for ch := range x {
-			o[ch][i] = x[ch][i] * g
+			line := c.delay[ch]
+			o[ch][i], line[c.at] = line[c.at]*g, x[ch][i]
+		}
+		if c.at++; c.at == len(c.delay[0]) {
+			c.at = 0
 		}
 	}
 	c.Reduction = float32(c.gainDB)

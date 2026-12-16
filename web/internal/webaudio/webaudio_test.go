@@ -187,3 +187,27 @@ func TestAnalyser(t *testing.T) {
 		t.Errorf("peak at bin %d, not %d", peak, want)
 	}
 }
+
+// A compressor looks ahead: its output is its input 6ms later (288
+// frames at 48kHz), with the gain the input had then.
+func TestCompressorLookahead(t *testing.T) {
+	g := NewGraph(48000, 1)
+	o := g.NewOscillator()
+	o.Params["frequency"].SetValue(1000)
+	o.Proc.(Scheduled).Start(0)
+	c := g.NewCompressor()
+	o.Connect(0, c, 0)
+	c.Connect(0, g.Dest, 0)
+	out := render(g, 1024)[0]
+	first := 0
+	for first < len(out) && out[first] == 0 {
+		first++
+	}
+	// (the sine's first sample is 0: its second is the first heard)
+	if first != 289 {
+		t.Errorf("first sound at frame %d, want 289", first)
+	}
+	if r := Reduction(c); r >= 0 {
+		t.Errorf("reduction %v: the gain didn't come down", r)
+	}
+}
