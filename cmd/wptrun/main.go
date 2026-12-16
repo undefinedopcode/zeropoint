@@ -478,6 +478,7 @@ type reportFetcher struct {
 	web.Fetcher
 	perms *testPerms
 	input *testInput
+	authn *testAuthn
 }
 
 // testInput is the engine testdriver's clicks and keys go to (set once
@@ -565,6 +566,13 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 		return script(strings.Replace(report, "TIMEOUT_SCALE", fmt.Sprint(*scale), 1)), nil
 	case *driver && r.URL.Path == "/resources/testdriver-vendor.js":
 		return script(vendor), nil
+	case *driver && r.URL.Path == "/__zp/authn" && f.authn != nil:
+		out, ok := f.authn.do(r.URL.Query().Get("op"), r.URL.Query().Get("arg"))
+		status := 200
+		if !ok {
+			status = 400
+		}
+		return &web.Response{URL: r.URL, Status: status, ContentType: "application/json", Body: io.NopCloser(strings.NewReader(out))}, nil
 	case *driver && r.URL.Path == "/__zp/permission" && f.perms != nil:
 		q := r.URL.Query()
 		status := 200
@@ -640,6 +648,19 @@ window.test_driver_internal.send_keys = function (element, keys) {
     if (!r.ok) throw new Error("unimplemented");
   });
 };
+function zpAuthn(op, arg) {
+  return fetch("/__zp/authn?op=" + op + "&arg=" + encodeURIComponent(JSON.stringify(arg === undefined ? null : arg))).then(function (r) {
+    if (!r.ok) throw new Error("unimplemented");
+    return r.json();
+  });
+}
+window.test_driver_internal.add_virtual_authenticator = function (config) { return zpAuthn("add", config); };
+window.test_driver_internal.remove_virtual_authenticator = function (id) { return zpAuthn("remove", id).then(function () {}); };
+window.test_driver_internal.add_credential = function (id, cred) { return zpAuthn("addcred", cred).then(function () {}); };
+window.test_driver_internal.get_credentials = function (id) { return zpAuthn("getcreds", id); };
+window.test_driver_internal.remove_credential = function (id, cid) { return zpAuthn("removecred", cid).then(function () {}); };
+window.test_driver_internal.remove_all_credentials = function (id) { return zpAuthn("removeall", id).then(function () {}); };
+window.test_driver_internal.set_user_verified = function (id, uv) { return zpAuthn("uv", uv).then(function () {}); };
 window.test_driver_internal.set_permission = function (params) {
   var d = params.descriptor || {};
   return fetch("/__zp/permission?name=" + encodeURIComponent(d.name) + "&state=" + encodeURIComponent(params.state)).then(function (r) {
@@ -711,11 +732,12 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true, RTCLoopbackOnly: true}
 	input := &testInput{}
 	if *driver {
-		perms := &testPerms{m: map[string]string{}}
-		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms, input: input}, web.FakeCaptureDevices(), perms
+		perms, authn := &testPerms{m: map[string]string{}}, &testAuthn{}
+		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms, input: input, authn: authn}, web.FakeCaptureDevices(), perms
 		o.Notifier = noNotifier{}
 		o.Speech = systemSpeech() // (heard by nothing: there's no sound output)
 		o.Recognizer = deafRecognizer{}
+		o.Credentials, o.CredentialPrompt = authn, authn
 	}
 	o.Console = func(level, msg string) {
 		if level == "error" {

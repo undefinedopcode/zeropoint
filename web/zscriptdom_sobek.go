@@ -688,6 +688,7 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 	e.setupGamepads()
 	e.setupSpeech()
 	e.setupRecognition()
+	e.setupCredentials()
 	if o, ok := made.(*sobek.Object); ok {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

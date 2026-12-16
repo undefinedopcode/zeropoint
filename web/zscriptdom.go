@@ -726,6 +726,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupGamepads()
 	e.setupSpeech()
 	e.setupRecognition()
+	e.setupCredentials()
 	if o := made.Object(); o != nil {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

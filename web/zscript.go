@@ -278,6 +278,8 @@ type scriptEnv struct {
 	speech         *speechState            // the utterance being spoken (speech.go)
 	recHookFn      js.Value                // hears recognitions' events
 	recs           map[float64]*recSession // the recognitions listening (recognition.go)
+	credHookFn     js.Value                // hears credential requests answered
+	credAborted    map[float64]bool        // credential requests the page stopped waiting for
 	editFn, clipFn js.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
