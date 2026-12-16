@@ -6015,168 +6015,293 @@
   def(g, "XMLHttpRequest", XMLHttpRequest);
 
   // ------------------------------------------------------------ Range --
-  // Boundaries, comparison, contents (clone, extract, delete), insertNode,
-  // surroundContents, createContextualFragment, text and rects (the
-  // rects of what it covers, approximately: elements' boxes).
+  // The DOM's live ranges: their boundary points are the engine's
+  // (dom.Range), moved as the tree changes; the algorithms here are the
+  // DOM standard's.
   function Range() {
-    this[$$slot] = {};
-    this[$$slot].startContainer = this[$$slot].endContainer = document;
-    this[$$slot].startOffset = this[$$slot].endOffset = 0;
+    if (!new.target) throw new TypeError("Failed to construct 'Range': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    host.rangeNew(this, document);
   }
+  var rp = Range.prototype;
   function nodeLength(n) {
-    return n.nodeType === 3 || n.nodeType === 8 || n.nodeType === 7 ? n.data.length : n.childNodes.length;
+    var t = n.nodeType;
+    return t === 10 ? 0 : t === 3 || t === 8 || t === 7 || t === 4 ? n.data.length : n.childNodes.length;
   }
+  function isText(n) { return n.nodeType === 3 || n.nodeType === 4; }
+  function isChars(n) { var t = n.nodeType; return t === 3 || t === 8 || t === 7 || t === 4; }
   function indexOf(n) { var i = 0; while ((n = n.previousSibling)) i++; return i; }
-  // Where (a, ao) is against (b, bo): -1, 0, 1.
+  function rootOf(n) { while (n.parentNode) n = n.parentNode; return n; }
+  function isInclusiveAncestor(a, b) { while (b && b !== a) b = b.parentNode; return b === a; }
+  // The position of (a, ao) against (b, bo): -1 before, 0 equal, 1 after
+  // (the same root).
   function comparePoints(a, ao, b, bo) {
     if (a === b) return ao === bo ? 0 : ao < bo ? -1 : 1;
     var pos = a.compareDocumentPosition(b);
-    if (pos & 16) { // b inside a
+    if (pos & 2) return -comparePoints(b, bo, a, ao); // a follows b
+    if (pos & 16) { // a is an ancestor of b
       var c = b; while (c.parentNode !== a) c = c.parentNode;
-      return indexOf(c) < ao ? 1 : -1;
+      if (indexOf(c) < ao) return 1;
     }
-    if (pos & 8) return -comparePoints(b, bo, a, ao); // a inside b
-    return pos & 4 ? -1 : 1;
+    return -1;
   }
-  var rp = Range.prototype;
-  Object.defineProperty(rp, "collapsed", { configurable: true, get: function () { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
-  Object.defineProperty(rp, "commonAncestorContainer", { get: function () {
-    var a = this.startContainer;
-    while (a && a !== this.endContainer && !(a.compareDocumentPosition(this.endContainer) & 16)) a = a.parentNode;
-    return a || document;
-  } });
-  rp.setStart = function (n, o) {
-    if (o > nodeLength(n)) throw new DOMException("offset out of range", "IndexSizeError");
-    this[$$slot].startContainer = n; this[$$slot].startOffset = o;
-    if (comparePoints(n, o, this.endContainer, this.endOffset) > 0 || this.endContainer === document && this.endOffset === 0) { this[$$slot].endContainer = n; this[$$slot].endOffset = o; }
-  };
-  rp.setEnd = function (n, o) {
-    if (o > nodeLength(n)) throw new DOMException("offset out of range", "IndexSizeError");
-    this[$$slot].endContainer = n; this[$$slot].endOffset = o;
-    if (comparePoints(n, o, this.startContainer, this.startOffset) < 0) { this[$$slot].startContainer = n; this[$$slot].startOffset = o; }
-  };
-  rp.setStartBefore = function (n) { this.setStart(n.parentNode, indexOf(n)); };
-  rp.setStartAfter = function (n) { this.setStart(n.parentNode, indexOf(n) + 1); };
-  rp.setEndBefore = function (n) { this.setEnd(n.parentNode, indexOf(n)); };
-  rp.setEndAfter = function (n) { this.setEnd(n.parentNode, indexOf(n) + 1); };
-  rp.selectNode = function (n) { var p = n.parentNode, i = indexOf(n); this.setStart(p, i); this.setEnd(p, i + 1); };
-  rp.selectNodeContents = function (n) { this[$$slot].startContainer = this[$$slot].endContainer = n; this[$$slot].startOffset = 0; this[$$slot].endOffset = nodeLength(n); };
-  rp.collapse = function (toStart) {
-    if (toStart) { this[$$slot].endContainer = this.startContainer; this[$$slot].endOffset = this.startOffset; }
-    else { this[$$slot].startContainer = this.endContainer; this[$$slot].startOffset = this.endOffset; }
-  };
-  rp.cloneRange = function () {
-    var G = otherRealm(this);
-    if (G) return G.Range.prototype.cloneRange.call(this);
-    var r = new Range();
-    r[$$slot].startContainer = this.startContainer; r[$$slot].startOffset = this.startOffset;
-    r[$$slot].endContainer = this.endContainer; r[$$slot].endOffset = this.endOffset;
-    return r;
-  };
-  rp.detach = function () {};
-  rp.compareBoundaryPoints = function (how, other) {
-    // START_TO_START 0, START_TO_END 1, END_TO_END 2, END_TO_START 3
-    var a = how === 0 || how === 3 ? [this.startContainer, this.startOffset] : [this.endContainer, this.endOffset];
-    var b = how === 0 || how === 1 ? [other.startContainer, other.startOffset] : [other.endContainer, other.endOffset];
-    return comparePoints(a[0], a[1], b[0], b[1]);
-  };
-  rp.comparePoint = function (n, o) {
-    if (comparePoints(n, o, this.startContainer, this.startOffset) < 0) return -1;
-    return comparePoints(n, o, this.endContainer, this.endOffset) > 0 ? 1 : 0;
-  };
-  rp.isPointInRange = function (n, o) { return this.comparePoint(n, o) === 0; };
-  rp.intersectsNode = function (n) {
-    var p = n.parentNode; if (!p) return true;
+  function bound(r, i) { return host.rangeBound(r, i); }
+  function setBounds(r, sc, so, ec, eo) { host.rangeSet(r, sc, so, ec, eo); }
+  function domErr(name, msg) { return new DOMException(msg, name); }
+  function needNode(n, what, i) {
+    if (!host.isNode(n)) throw new TypeError("Failed to execute '" + what + "' on 'Range': parameter " + (i || 1) + " is not of type 'Node'.");
+  }
+  function checkPoint(n, o, what) {
+    if (n.nodeType === 10) throw domErr("InvalidNodeTypeError", "Failed to execute '" + what + "' on 'Range': The node provided is of type 'DocumentType'.");
+    if (o > nodeLength(n)) throw domErr("IndexSizeError", "Failed to execute '" + what + "' on 'Range': The offset " + o + " is larger than the node's length (" + nodeLength(n) + ").");
+  }
+  function getter(name, f) { Object.defineProperty(rp, name, { get: { ["get " + name]: f }["get " + name], enumerable: true, configurable: true }); }
+  getter("startContainer", function () { return bound(this, 0); });
+  getter("startOffset", function () { return bound(this, 1); });
+  getter("endContainer", function () { return bound(this, 2); });
+  getter("endOffset", function () { return bound(this, 3); });
+  getter("collapsed", function () { return bound(this, 0) === bound(this, 2) && bound(this, 1) === bound(this, 3); });
+  getter("commonAncestorContainer", function () {
+    var a = bound(this, 0), e = bound(this, 2);
+    while (!isInclusiveAncestor(a, e)) a = a.parentNode;
+    return a;
+  });
+  function setBoundary(r, n, o, start, what) {
+    checkPoint(n, o, what);
+    var sc = bound(r, 0), so = bound(r, 1), ec = bound(r, 2), eo = bound(r, 3);
+    var other = rootOf(n) !== rootOf(start ? ec : sc);
+    if (start) {
+      if (other || comparePoints(n, o, ec, eo) > 0) setBounds(r, n, o, n, o);
+      else setBounds(r, n, o, ec, eo);
+    } else {
+      if (other || comparePoints(n, o, sc, so) < 0) setBounds(r, n, o, n, o);
+      else setBounds(r, sc, so, n, o);
+    }
+  }
+  function method(name, n, f) {
+    var w = { [name]: function () {
+      if (!host.isRange(this)) throw new TypeError("Illegal invocation");
+      if (arguments.length < n) throw new TypeError("Failed to execute '" + name + "' on 'Range': " + n + " argument" + (n > 1 ? "s" : "") + " required, but only " + arguments.length + " present.");
+      return f.apply(this, arguments);
+    } }[name];
+    Object.defineProperty(rp, name, { value: w, writable: true, enumerable: true, configurable: true });
+  }
+  function offsetArg(o) { return o >>> 0; }
+  method("setStart", 2, function (n, o) { needNode(n, "setStart"); setBoundary(this, n, offsetArg(o), true, "setStart"); });
+  method("setEnd", 2, function (n, o) { needNode(n, "setEnd"); setBoundary(this, n, offsetArg(o), false, "setEnd"); });
+  function parentOf(n, what) {
+    needNode(n, what);
+    var p = n.parentNode;
+    if (!p) throw domErr("InvalidNodeTypeError", "Failed to execute '" + what + "' on 'Range': the given Node has no parent.");
+    return p;
+  }
+  method("setStartBefore", 1, function (n) { var p = parentOf(n, "setStartBefore"); setBoundary(this, p, indexOf(n), true, "setStartBefore"); });
+  method("setStartAfter", 1, function (n) { var p = parentOf(n, "setStartAfter"); setBoundary(this, p, indexOf(n) + 1, true, "setStartAfter"); });
+  method("setEndBefore", 1, function (n) { var p = parentOf(n, "setEndBefore"); setBoundary(this, p, indexOf(n), false, "setEndBefore"); });
+  method("setEndAfter", 1, function (n) { var p = parentOf(n, "setEndAfter"); setBoundary(this, p, indexOf(n) + 1, false, "setEndAfter"); });
+  method("collapse", 0, function (toStart) {
+    if (toStart) setBounds(this, bound(this, 0), bound(this, 1), bound(this, 0), bound(this, 1));
+    else setBounds(this, bound(this, 2), bound(this, 3), bound(this, 2), bound(this, 3));
+  });
+  method("selectNode", 1, function (n) {
+    var p = parentOf(n, "selectNode"), i = indexOf(n);
+    setBounds(this, p, i, p, i + 1);
+  });
+  method("selectNodeContents", 1, function (n) {
+    needNode(n, "selectNodeContents");
+    if (n.nodeType === 10) throw domErr("InvalidNodeTypeError", "Failed to execute 'selectNodeContents' on 'Range': The node provided is of type 'DocumentType'.");
+    setBounds(this, n, 0, n, nodeLength(n));
+  });
+  method("compareBoundaryPoints", 2, function (how, src) {
+    how = how & 0xffff;
+    if (how > 3) throw domErr("NotSupportedError", "Failed to execute 'compareBoundaryPoints' on 'Range': The comparison method provided must be one of 'START_TO_START', 'START_TO_END', 'END_TO_END', or 'END_TO_START'.");
+    if (!host.isRange(src)) throw new TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
+    if (rootOf(bound(this, 0)) !== rootOf(bound(src, 0))) throw domErr("WrongDocumentError", "Failed to execute 'compareBoundaryPoints' on 'Range': The source range is in a different document than this range.");
+    // (this's point "how" names against the source's)
+    var ta = how === 1 || how === 2 ? 2 : 0, sa = how >= 2 ? 2 : 0;
+    return comparePoints(bound(this, ta), bound(this, ta + 1), bound(src, sa), bound(src, sa + 1));
+  });
+  method("comparePoint", 2, function (n, o) {
+    needNode(n, "comparePoint"); o = offsetArg(o);
+    if (rootOf(n) !== rootOf(bound(this, 0))) throw domErr("WrongDocumentError", "Failed to execute 'comparePoint' on 'Range': The node provided and the Range are not in the same tree.");
+    checkPoint(n, o, "comparePoint");
+    if (comparePoints(n, o, bound(this, 0), bound(this, 1)) < 0) return -1;
+    return comparePoints(n, o, bound(this, 2), bound(this, 3)) > 0 ? 1 : 0;
+  });
+  method("isPointInRange", 2, function (n, o) {
+    needNode(n, "isPointInRange"); o = offsetArg(o);
+    if (rootOf(n) !== rootOf(bound(this, 0))) return false;
+    checkPoint(n, o, "isPointInRange");
+    return comparePoints(n, o, bound(this, 0), bound(this, 1)) >= 0 && comparePoints(n, o, bound(this, 2), bound(this, 3)) <= 0;
+  });
+  method("intersectsNode", 1, function (n) {
+    needNode(n, "intersectsNode");
+    if (rootOf(n) !== rootOf(bound(this, 0))) return false;
+    var p = n.parentNode;
+    if (!p) return true;
     var i = indexOf(n);
-    return comparePoints(p, i, this.endContainer, this.endOffset) < 0 && comparePoints(p, i + 1, this.startContainer, this.startOffset) > 0;
-  };
-  // contents does what cloneContents, extractContents and deleteContents
-  // share: the range's content as a fragment (cut, when cut), with the
-  // partly selected ends split.
-  rp[$$contents] = function (clone, cut) {
-    var frag = document.createDocumentFragment();
-    var sc = this.startContainer, so = this.startOffset, ec = this.endContainer, eo = this.endOffset;
-    if (this.collapsed) return frag;
-    var isText = function (n) { return n.nodeType === 3 || n.nodeType === 8 || n.nodeType === 7; };
-    if (sc === ec && isText(sc)) {
-      if (clone) { var c = sc.cloneNode(false); c.data = sc.data.slice(so, eo); frag.appendChild(c); }
-      if (cut) sc.data = sc.data.slice(0, so) + sc.data.slice(eo);
+    return comparePoints(p, i, bound(this, 2), bound(this, 3)) < 0 && comparePoints(p, i + 1, bound(this, 0), bound(this, 1)) > 0;
+  });
+  method("cloneRange", 0, function () {
+    var G = otherRealm(this);
+    if (G && G.Range !== Range) return G.Range.prototype.cloneRange.call(this);
+    var r = new Range();
+    setBounds(r, bound(this, 0), bound(this, 1), bound(this, 2), bound(this, 3));
+    return r;
+  });
+  method("detach", 0, function () {});
+  // contained: n (in the range's tree) lies wholly between its points.
+  function contained(r, n) {
+    if (rootOf(n) !== rootOf(bound(r, 0))) return false;
+    return comparePoints(n, 0, bound(r, 0), bound(r, 1)) > 0 && comparePoints(n, nodeLength(n), bound(r, 2), bound(r, 3)) < 0;
+  }
+  function partlyContained(r, n) {
+    var a = isInclusiveAncestor(n, bound(r, 0)), b = isInclusiveAncestor(n, bound(r, 2));
+    return a !== b;
+  }
+  function docOf(n) { return n.nodeType === 9 ? n : n.ownerDocument; }
+  // extract and clone (the standard's): cut when cut.
+  function contents(r, cut) {
+    var sc = bound(r, 0), so = bound(r, 1), ec = bound(r, 2), eo = bound(r, 3);
+    var frag = docOf(sc).createDocumentFragment();
+    if (sc === ec && so === eo) return frag;
+    if (sc === ec && isChars(sc)) {
+      var c = sc.cloneNode(false);
+      c.data = sc.substringData(so, eo - so);
+      frag.appendChild(c);
+      if (cut) sc.replaceData(so, eo - so, "");
       return frag;
     }
-    var common = this.commonAncestorContainer;
-    // The children of common the range touches, first to last.
-    var first = sc, last = ec;
-    if (sc !== common) while (first.parentNode !== common) first = first.parentNode;
-    if (ec !== common) while (last.parentNode !== common) last = last.parentNode;
-    var kids = Array.prototype.slice.call(common.childNodes);
-    var from = sc === common ? so : kids.indexOf(first), to = ec === common ? eo - 1 : kids.indexOf(last);
-    var self = this;
-    for (var i = from; i <= to; i++) {
-      var k = kids[i];
-      var partStart = sc !== common && k === first, partEnd = ec !== common && k === last;
-      if (partStart || partEnd) {
-        var sub = new Range();
-        if (partStart) sub.setStart(sc, so); else sub.setStart(k, 0);
-        if (partEnd) sub.setEnd(ec, eo); else sub.setEnd(k, nodeLength(k));
-        var inner = sub[$$contents](clone, cut);
-        if (clone) {
-          if (isText(k)) frag.appendChild(inner);
-          else { var shell = k.cloneNode(false); shell.appendChild(inner); frag.appendChild(shell); }
-        }
-      } else if (cut && clone) frag.appendChild(k);
-      else if (clone) frag.appendChild(k.cloneNode(true));
-      else if (cut) common.removeChild(k);
-    }
+    var common = sc;
+    while (!isInclusiveAncestor(common, ec)) common = common.parentNode;
+    var first = null, last = null, kids = [];
+    if (!isInclusiveAncestor(sc, ec)) for (var k = common.firstChild; k; k = k.nextSibling) if (partlyContained(r, k)) { first = k; break; }
+    if (!isInclusiveAncestor(ec, sc)) for (k = common.lastChild; k; k = k.previousSibling) if (partlyContained(r, k)) { last = k; break; }
+    for (k = common.firstChild; k; k = k.nextSibling) if (contained(r, k)) kids.push(k);
+    for (var i = 0; i < kids.length; i++) if (kids[i].nodeType === 10) throw domErr("HierarchyRequestError", "Failed to execute '" + (cut ? "extractContents" : "cloneContents") + "' on 'Range': The Range contains a doctype node.");
+    var newNode, newOffset;
     if (cut) {
-      // Collapse to where the start was, at common's level when the start
-      // node went.
-      if (sc === common || sc.parentNode) self.collapse(true);
-      else { self.setStart(common, from); self.collapse(true); }
+      if (isInclusiveAncestor(sc, ec)) { newNode = sc; newOffset = so; }
+      else {
+        var ref = sc;
+        while (!isInclusiveAncestor(ref.parentNode, ec)) ref = ref.parentNode;
+        newNode = ref.parentNode; newOffset = 1 + indexOf(ref);
+      }
     }
+    if (first && isChars(first)) {
+      c = sc.cloneNode(false);
+      c.data = sc.substringData(so, nodeLength(sc) - so);
+      frag.appendChild(c);
+      if (cut) sc.replaceData(so, nodeLength(sc) - so, "");
+    } else if (first) {
+      c = first.cloneNode(false);
+      frag.appendChild(c);
+      var sub = new Range();
+      setBounds(sub, sc, so, first, nodeLength(first));
+      c.appendChild(contents(sub, cut));
+    }
+    for (i = 0; i < kids.length; i++) frag.appendChild(cut ? kids[i] : kids[i].cloneNode(true));
+    if (last && isChars(last)) {
+      c = ec.cloneNode(false);
+      c.data = ec.substringData(0, eo);
+      frag.appendChild(c);
+      if (cut) ec.replaceData(0, eo, "");
+    } else if (last) {
+      c = last.cloneNode(false);
+      frag.appendChild(c);
+      sub = new Range();
+      setBounds(sub, last, 0, ec, eo);
+      c.appendChild(contents(sub, cut));
+    }
+    if (cut) setBounds(r, newNode, newOffset, newNode, newOffset);
     return frag;
-  };
-  rp.cloneContents = function () { return this[$$contents](true, false); };
-  rp.extractContents = function () { return this[$$contents](true, true); };
-  rp.deleteContents = function () { this[$$contents](false, true); };
-  rp.insertNode = function (n) {
-    var sc = this.startContainer, so = this.startOffset, parent, before;
-    if (sc.nodeType === 3) {
-      parent = sc.parentNode;
-      var rest = document.createTextNode(sc.data.slice(so));
-      sc.data = sc.data.slice(0, so);
-      parent.insertBefore(rest, sc.nextSibling);
-      before = rest;
-    } else { parent = sc; before = sc.childNodes[so] || null; }
-    var count = n.nodeType === 11 ? n.childNodes.length : 1;
-    parent.insertBefore(n, before);
-    if (this.collapsed) this.setEnd(parent, (before ? indexOf(before) : parent.childNodes.length));
-    else if (sc !== parent) this.setEnd(this.endContainer, this.endOffset);
-    void count;
-  };
-  rp.surroundContents = function (n) {
-    var frag = this.extractContents();
+  }
+  method("cloneContents", 0, function () { return contents(this, false); });
+  method("extractContents", 0, function () { return contents(this, true); });
+  method("deleteContents", 0, function () {
+    var sc = bound(this, 0), so = bound(this, 1), ec = bound(this, 2), eo = bound(this, 3);
+    if (sc === ec && so === eo) return;
+    if (sc === ec && isChars(sc)) { sc.replaceData(so, eo - so, ""); return; }
+    var r = this, remove = [];
+    (function walk(n) {
+      for (var k = n.firstChild; k; k = k.nextSibling) {
+        if (contained(r, k)) remove.push(k);
+        else if (isInclusiveAncestor(k, sc) || isInclusiveAncestor(k, ec)) walk(k);
+      }
+    })(rootOf(sc));
+    var newNode, newOffset;
+    if (isInclusiveAncestor(sc, ec)) { newNode = sc; newOffset = so; }
+    else {
+      var ref = sc;
+      while (!isInclusiveAncestor(ref.parentNode, ec)) ref = ref.parentNode;
+      newNode = ref.parentNode; newOffset = indexOf(ref) + 1;
+    }
+    if (isChars(sc)) sc.replaceData(so, nodeLength(sc) - so, "");
+    for (var i = 0; i < remove.length; i++) if (remove[i].parentNode) remove[i].parentNode.removeChild(remove[i]);
+    if (isChars(ec)) ec.replaceData(0, eo, "");
+    setBounds(this, newNode, newOffset, newNode, newOffset);
+  });
+  function insertInto(r, n, what) {
+    var sc = bound(r, 0), so = bound(r, 1);
+    var t = sc.nodeType === 4 ? 3 : sc.nodeType; // (a CDATA section is Text)
+    if (t === 7 || t === 8 || t === 3 && !sc.parentNode || sc === n) throw domErr("HierarchyRequestError", "Failed to execute '" + what + "' on 'Range': The range's start is in a node that can't have children inserted there.");
+    var ref = t === 3 ? sc : sc.childNodes[so] || null;
+    var parent = ref ? ref.parentNode : sc;
+    host.preInsert(parent, n, ref, what);
+    if (t === 3) ref = sc.splitText(so);
+    if (n === ref) ref = ref.nextSibling;
+    if (n.parentNode) n.parentNode.removeChild(n);
+    var newOffset = ref ? indexOf(ref) : nodeLength(parent);
+    newOffset += n.nodeType === 11 ? nodeLength(n) : 1;
+    parent.insertBefore(n, ref);
+    if (bound(r, 0) === bound(r, 2) && bound(r, 1) === bound(r, 3)) setBounds(r, bound(r, 0), bound(r, 1), parent, newOffset);
+  }
+  method("insertNode", 1, function (n) { needNode(n, "insertNode"); insertInto(this, n, "insertNode"); });
+  method("surroundContents", 1, function (n) {
+    needNode(n, "surroundContents");
+    var sc = bound(this, 0), ec = bound(this, 2), common = this.commonAncestorContainer, r = this, bad = false;
+    (function walk(x) {
+      for (var k = x.firstChild; k && !bad; k = k.nextSibling) {
+        if (!isText(k) && partlyContained(r, k)) bad = true;
+        else if (isInclusiveAncestor(k, sc) || isInclusiveAncestor(k, ec)) walk(k);
+      }
+    })(common);
+    if (bad) throw domErr("InvalidStateError", "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.");
+    var t = n.nodeType;
+    if (t === 9 || t === 10 || t === 11) throw domErr("InvalidNodeTypeError", "Failed to execute 'surroundContents' on 'Range': The node provided is of a type that may not be used to surround a Range.");
+    var frag = contents(this, true);
     while (n.firstChild) n.removeChild(n.firstChild);
-    this.insertNode(n);
+    insertInto(this, n, "surroundContents");
     n.appendChild(frag);
-    this.selectNode(n);
-  };
-  rp.createContextualFragment = function (html) {
-    var t = document.createElement("template");
+    var p = n.parentNode, i = indexOf(n);
+    setBounds(this, p, i, p, i + 1);
+  });
+  method("createContextualFragment", 1, function (html) {
+    var sc = bound(this, 0), el = sc.nodeType === 1 ? sc : sc.parentElement;
+    var doc = docOf(sc);
+    if (!el || el.localName === "html" && el.namespaceURI === "http://www.w3.org/1999/xhtml") el = doc.createElement("body");
+    var t = doc.createElement("template");
     t.innerHTML = String(html);
-    var frag = document.createDocumentFragment();
+    var frag = doc.createDocumentFragment();
     var c = t.content;
     while (c.firstChild) frag.appendChild(c.firstChild);
-    // Scripts in it run when it's inserted, as they do from this.
     return frag;
-  };
-  rp.toString = function () {
-    var sc = this.startContainer, ec = this.endContainer;
-    if (sc === ec && sc.nodeType === 3) return sc.data.slice(this.startOffset, this.endOffset);
-    var f = this.cloneContents();
-    return f.textContent || "";
-  };
+  });
+  method("toString", 0, function () {
+    var sc = bound(this, 0), so = bound(this, 1), ec = bound(this, 2), eo = bound(this, 3);
+    if (sc === ec && isText(sc)) return sc.data.slice(so, eo);
+    var s = "", r = this;
+    if (isText(sc)) s += sc.data.slice(so);
+    (function walk(n) {
+      for (var k = n.firstChild; k; k = k.nextSibling) {
+        if (isText(k)) { if (contained(r, k)) s += k.data; }
+        else if (contained(r, k) || isInclusiveAncestor(k, sc) || isInclusiveAncestor(k, ec)) walk(k);
+      }
+    })(this.commonAncestorContainer);
+    if (isText(ec)) s += ec.data.slice(0, eo);
+    return s;
+  });
   // The boxes it covers: the elements in it, or the element its text is in.
-  rp.getClientRects = function () {
+  method("getClientRects", 0, function () {
     var out = [], sc = this.startContainer, ec = this.endContainer;
     var el = function (n) { return n.nodeType === 1 ? n : n.parentElement; };
     if (sc === ec && sc.nodeType === 3) { var p = el(sc); if (p) out.push(p.getBoundingClientRect()); return out; }
@@ -6188,25 +6313,26 @@
     var c = el(this.commonAncestorContainer);
     if (c && c.getBoundingClientRect) out.push(c.getBoundingClientRect());
     return out;
-  };
-  rp.getBoundingClientRect = function () {
+  });
+  method("getBoundingClientRect", 0, function () {
     var rs = this.getClientRects();
-    var rect = function (x, y, w, h) { return { x: x, y: y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h }; };
-    if (!rs.length) return rect(0, 0, 0, 0);
-    var l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    rs.forEach(function (x) { l = Math.min(l, x.left); t = Math.min(t, x.top); r = Math.max(r, x.right); b = Math.max(b, x.bottom); });
-    return rect(l, t, r - l, b - t);
-  };
-  Range.START_TO_START = rp.START_TO_START = 0; Range.START_TO_END = rp.START_TO_END = 1;
-  Range.END_TO_END = rp.END_TO_END = 2; Range.END_TO_START = rp.END_TO_START = 3;
-  slots(Range, ["startContainer", "startOffset", "endContainer", "endOffset"]);
+    if (!rs.length) return new DOMRect(0, 0, 0, 0);
+    var l = Infinity, t = Infinity, rr = -Infinity, b = -Infinity;
+    rs.forEach(function (x) { l = Math.min(l, x.left); t = Math.min(t, x.top); rr = Math.max(rr, x.right); b = Math.max(b, x.bottom); });
+    return new DOMRect(l, t, rr - l, b - t);
+  });
+  Object.defineProperty(rp, Symbol.toStringTag, { value: "Range", configurable: true });
+  ["START_TO_START", "START_TO_END", "END_TO_END", "END_TO_START"].forEach(function (k, i) {
+    Object.defineProperty(Range, k, { value: i, enumerable: true });
+    Object.defineProperty(rp, k, { value: i, enumerable: true });
+  });
   def(g, "Range", Range);
   // A range at the start of this document, in its realm.
   var createRange = function createRange() {
     var G = otherRealm(this);
-    if (G) return G.Document.prototype.createRange.call(this);
-    var r = new Range();
-    if (this && this.nodeType === 9) r[$$slot].startContainer = r[$$slot].endContainer = this;
+    if (G && G.Range !== Range) return G.Document.prototype.createRange.call(this);
+    var r = Object.create(rp);
+    host.rangeNew(r, this && this.nodeType === 9 ? this : document);
     return r;
   };
   if (g.Document && g.Document.prototype) def(g.Document.prototype, "createRange", createRange);

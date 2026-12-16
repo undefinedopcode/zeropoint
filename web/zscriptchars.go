@@ -23,9 +23,7 @@ func replaceChars(n *dom.Node, off, count uint32, repl string) bool {
 	if int64(off) > int64(len(d)) {
 		return false
 	}
-	end := min(int64(off)+int64(count), int64(len(d)))
-	out := append(append(append([]uint16(nil), d[:off]...), u16(repl)...), d[end:]...)
-	n.SetData(string(utf16.Decode(out)))
+	n.ReplaceData(int(off), int(min(int64(count), int64(len(d))-int64(off))), repl)
 	return true
 }
 
@@ -46,12 +44,7 @@ func splitText(n *dom.Node, off uint32) *dom.Node {
 	if int64(off) > int64(len(d)) {
 		return nil
 	}
-	rest := n.Doc().NewText(string(utf16.Decode(d[off:])))
-	if p := n.Parent; p != nil {
-		p.InsertBefore(rest, n.Next)
-	}
-	n.SetData(string(utf16.Decode(d[:off])))
-	return rest
+	return n.SplitText(int(off))
 }
 
 // wholeText is a text node's text with its adjacent text nodes'.

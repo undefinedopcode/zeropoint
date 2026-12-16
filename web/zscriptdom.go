@@ -948,7 +948,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		e.acc(pi, "target", func(n *dom.Node) any { return n.Tag }, nil)
 	}
 	e.method(chars, "appendData", func(n *dom.Node, c js.Call) any {
-		n.SetData(n.Data + c.Arg(0).String())
+		n.ReplaceData(dom.Length(n), 0, c.Arg(0).String())
 		return js.Undefined
 	})
 	for _, p := range []*js.Object{chars} {

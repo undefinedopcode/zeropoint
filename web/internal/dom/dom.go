@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"io"
 	"strings"
+	"weak"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -152,7 +153,11 @@ func CustomName(tag string) bool {
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
-	Root *Node // the document node
+	// ranges are the live ranges kept up to date as the tree changes
+	// (ranges.go), held weakly.
+	ranges     []weak.Pointer[Range]
+	rangesLive int
+	Root       *Node // the document node
 	// Adopted are document.adoptedStyleSheets' texts, in order.
 	Adopted []string
 	// CSSOM are <style> elements' sheets as scripts changed them
@@ -809,8 +814,15 @@ func (n *Node) SetStateReach(s State, on, self, desc, sib, up, all bool) {
 	}
 }
 
-// SetData sets a text or comment node's text.
+// SetData sets a text or comment node's text (the DOM's replace data,
+// of all of it).
 func (n *Node) SetData(s string) {
+	n.setData(s, 0, Len16(n.Data), Len16(s))
+}
+
+// setData sets n's text, count units at off having become add.
+func (n *Node) setData(s string, off, count, add int) {
+	n.rangesReplaced(off, count, add)
 	old := n.Data
 	n.observe(Mutation{Kind: MutData, Target: n, Old: old, Had: true}) // even when the same
 	if old == s {
@@ -872,6 +884,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	if n.doc != nil {
 		n.doc.Shape++
 	}
+	n.rangesInserted(c)
 	n.childrenChanged(c.Prev, c.Next, c, true)
 	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: c.Prev, Next: c.Next, Added: true})
 	if d := n.doc; d != nil && d.Inserted != nil {
@@ -884,6 +897,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if c.Parent != n {
 		return
 	}
+	n.rangesRemoving(c)
 	prev, next := c.Prev, c.Next
 	if c.Prev != nil {
 		c.Prev.Next = c.Next

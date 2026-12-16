@@ -894,7 +894,7 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		e.acc(pi, "target", func(n *dom.Node) any { return n.Tag }, nil)
 	}
 	e.method(chars, "appendData", func(n *dom.Node, c sobek.FunctionCall) any {
-		n.SetData(n.Data + c.Argument(0).String())
+		n.ReplaceData(dom.Length(n), 0, c.Argument(0).String())
 		return sobek.Undefined()
 	})
 	for _, p := range []*sobek.Object{chars} {

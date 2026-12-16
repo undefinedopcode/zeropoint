@@ -1,0 +1,68 @@
+//go:build sobek
+
+package web
+
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+)
+
+// rangeOps: as zscriptrange.go's.
+func (e *scriptEnv) rangeOps(host *sobek.Object) {
+	vm := e.vm
+	of := func(v sobek.Value) *dom.Range {
+		if o, ok := v.(*sobek.Object); ok && o != nil {
+			if r, ok := o.Host().(*dom.Range); ok {
+				return r
+			}
+		}
+		panic(vm.NewTypeError("Illegal invocation"))
+	}
+	host.Set("rangeNew", func(c sobek.FunctionCall) sobek.Value {
+		o, _ := c.Argument(0).(*sobek.Object)
+		n := e.nodeOf(c.Argument(1))
+		if o == nil || n == nil || !o.SetHost(dom.NewRange(n)) {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return sobek.Undefined()
+	})
+	host.Set("rangeBound", func(c sobek.FunctionCall) sobek.Value {
+		r := of(c.Argument(0))
+		switch c.Argument(1).ToInteger() {
+		case 0:
+			return e.wrap(r.SC)
+		case 1:
+			return vm.ToValue(r.SO)
+		case 2:
+			return e.wrap(r.EC)
+		}
+		return vm.ToValue(r.EO)
+	})
+	host.Set("isNode", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.nodeOf(c.Argument(0)) != nil) })
+	host.Set("isRange", func(c sobek.FunctionCall) sobek.Value {
+		if o, ok := c.Argument(0).(*sobek.Object); ok && o != nil {
+			_, ok := o.Host().(*dom.Range)
+			return vm.ToValue(ok)
+		}
+		return vm.ToValue(false)
+	})
+	host.Set("preInsert", func(c sobek.FunctionCall) sobek.Value {
+		p, n, ch := e.nodeOf(c.Argument(0)), e.nodeOf(c.Argument(1)), e.nodeOf(c.Argument(2))
+		if p == nil || n == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if name, msg := preInsert(p, n, ch, false); name != "" {
+			panic(e.domErr(name, "Failed to execute '"+c.Argument(3).String()+"' on 'Range': "+msg))
+		}
+		return sobek.Undefined()
+	})
+	host.Set("rangeSet", func(c sobek.FunctionCall) sobek.Value {
+		r := of(c.Argument(0))
+		sc, ec := e.nodeOf(c.Argument(1)), e.nodeOf(c.Argument(3))
+		if sc == nil || ec == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		r.Set(sc, int(c.Argument(2).ToInteger()), ec, int(c.Argument(4).ToInteger()))
+		return sobek.Undefined()
+	})
+}

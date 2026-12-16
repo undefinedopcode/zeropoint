@@ -279,7 +279,8 @@ func (n *Node) Normalize() {
 		if t.Parent == nil && t != n {
 			continue // (joined to one before it)
 		}
-		if t.Data == "" {
+		length := Len16(t.Data)
+		if length == 0 {
 			t.Parent.RemoveChild(t)
 			continue
 		}
@@ -290,7 +291,12 @@ func (n *Node) Normalize() {
 		if len(sb) == 0 {
 			continue
 		}
-		t.SetData(t.Data + strings.Join(sb, ""))
+		t.ReplaceData(length, 0, strings.Join(sb, ""))
+		// (ranges in the others, and between them, move into t)
+		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = x.Next {
+			t.rangesMerged(x, length)
+			length += Len16(x.Data)
+		}
 		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = t.Next {
 			t.Parent.RemoveChild(x)
 		}

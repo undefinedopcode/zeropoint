@@ -575,7 +575,9 @@
   S.setBaseAndExtent = function setBaseAndExtent(a, ao, f, fo) {
     var x = document.createRange(), back = false;
     x.setStart(a, ao); x.setEnd(a, ao);
-    if (x.comparePoint && x.comparePoint(f, fo) < 0) { back = true; x.setStart(f, fo); } else x.setEnd(f, fo);
+    var before = false;
+    try { before = x.comparePoint(f, fo) < 0; } catch (e) { before = false; } // (another tree: across a shadow boundary)
+    if (before) { back = true; x.setStart(f, fo); } else x.setEnd(f, fo);
     sel.ranges = [x]; sel.backward = back;
   };
   S.extend = function extend(n, o) {

@@ -401,6 +401,7 @@ func (e *scriptEnv) setupNet() {
 	e.setupBlobs(host)
 	e.setupSockets(host)
 	e.hostObj = host
+	e.rangeOps(host)
 	vm.GlobalObject().Set("__host", host)
 }
 
