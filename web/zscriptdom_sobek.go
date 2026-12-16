@@ -1663,6 +1663,9 @@ type inlineStyle struct {
 	ds   []decl
 	ok   bool
 	fns  map[string]sobek.Value // its methods, made once
+	// extra are its other properties (names that aren't CSS ones, set
+	// by the page: in browsers, ordinary properties of the object)
+	extra map[string]sobek.Value
 }
 
 type decl struct{ prop, value, prio string }
@@ -1789,6 +1792,8 @@ func (st *inlineStyle) Get(k string) sobek.Value {
 		return vm.ToValue(st.n.Attr("style"))
 	case "length":
 		return vm.ToValue(len(st.decls()))
+	case "parentRule":
+		return sobek.Null()
 	case "getPropertyValue", "getPropertyPriority", "setProperty", "removeProperty", "item", "toString":
 		f := st.fns[k]
 		if f == nil {
@@ -1800,10 +1805,19 @@ func (st *inlineStyle) Get(k string) sobek.Value {
 		}
 		return f
 	}
-	if k == "" || unicode.IsDigit(rune(k[0])) {
+	if i, ok := styleIndex(k); ok {
+		if ds := st.decls(); i < len(ds) {
+			return vm.ToValue(ds[i].prop)
+		}
 		return nil
 	}
-	return vm.ToValue(st.get(propName(k)))
+	if v, ok := st.extra[k]; ok {
+		return v
+	}
+	if p, ok := styleProp(k); ok {
+		return vm.ToValue(st.get(p))
+	}
+	return nil
 }
 
 // method makes the style's method k.
@@ -1853,12 +1867,28 @@ func (st *inlineStyle) method(k string) sobek.Value {
 }
 
 func (st *inlineStyle) Set(k string, v sobek.Value) bool {
+	p, css := styleProp(k)
+	switch {
+	case k == "cssText":
+	case css:
+	case styleMethod(k):
+		return k != "length" // (read-only; the methods may be replaced)
+	default:
+		if _, ok := styleIndex(k); ok {
+			return false
+		}
+		if st.extra == nil {
+			st.extra = map[string]sobek.Value{}
+		}
+		st.extra[k] = v
+		return true
+	}
 	s := ""
 	if v != nil && !sobek.IsNull(v) && !sobek.IsUndefined(v) {
 		s = v.String()
 		if _, isNum := v.Export().(int64); isNum && s != "0" {
 			// Numbers without units are ignored, as browsers do (but z-index…).
-			switch propName(k) {
+			switch p {
 			case "z-index", "opacity", "flex-grow", "flex-shrink", "order", "font-weight", "line-height", "flex":
 			default:
 				return true
@@ -1869,24 +1899,39 @@ func (st *inlineStyle) Set(k string, v sobek.Value) bool {
 		st.n.SetAttr("style", s)
 		return true
 	}
-	st.set(propName(k), s, "")
+	st.set(p, s, "")
 	return true
 }
 
-func (st *inlineStyle) Has(k string) bool    { return true }
-func (st *inlineStyle) Delete(k string) bool { st.set(propName(k), "", ""); return true }
-func (st *inlineStyle) Keys() []string {
-	var out []string
-	for _, d := range st.decls() {
-		out = append(out, camel(d.prop))
+func (st *inlineStyle) Has(k string) bool {
+	if i, ok := styleIndex(k); ok {
+		return i < len(st.decls())
 	}
-	return out
+	_, extra := st.extra[k]
+	_, css := styleProp(k)
+	return extra || css || styleMethod(k)
+}
+
+func (st *inlineStyle) Delete(k string) bool {
+	if p, ok := styleProp(k); ok {
+		st.set(p, "", "")
+	}
+	delete(st.extra, k)
+	return true
+}
+
+// Keys are its indices (its attributes are its prototype's), and what
+// else the page put on it.
+func (st *inlineStyle) Keys() []string {
+	return styleOwnKeys(len(st.decls()), st.extra)
 }
 
 // computedStyle is getComputedStyle's answer.
 type computedStyle struct {
 	e *scriptEnv
 	n *dom.Node
+	// extra are its other properties (set by the page)
+	extra map[string]sobek.Value
 }
 
 func (cs *computedStyle) value(prop string) string {
@@ -1899,6 +1944,7 @@ func (cs *computedStyle) value(prop string) string {
 		v, _ := c.Custom.Get(prop)
 		return strings.TrimSpace(css.Serialize(v))
 	}
+	prop = style.Physical(prop, c.Direction) // (a logical one's side's, an alias's)
 	switch prop {
 	case "width", "height":
 		if r, ok := cs.e.rect(cs.n); ok {
@@ -1962,6 +2008,10 @@ func (cs *computedStyle) value(prop string) string {
 		return sides4(vs[0], vs[1], vs[2], vs[3])
 	}
 	v, _ := style.Value(c.Style, prop)
+	if v == "" {
+		// (a shorthand: from its longhands' values)
+		v, _ = style.ShorthandValue(prop, c.Direction, cs.value)
+	}
 	return v
 }
 
@@ -2017,6 +2067,14 @@ func px32(f float32) string { return strconv.FormatFloat(float64(f), 'f', -1, 32
 func (cs *computedStyle) Get(k string) sobek.Value {
 	vm := cs.e.vm
 	switch k {
+	case "parentRule":
+		return sobek.Null()
+	case "setProperty", "removeProperty":
+		return vm.ToValue(func(c sobek.FunctionCall) sobek.Value {
+			panic(cs.e.domErr("NoModificationAllowedError", "Failed to execute '"+k+"' on 'CSSStyleDeclaration': These styles are computed, and therefore read-only."))
+		})
+	case "toString":
+		return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" })
 	case "getPropertyValue":
 		return vm.ToValue(func(p string) string { return cs.value(cssName(p)) })
 	case "length":
@@ -2033,25 +2091,58 @@ func (cs *computedStyle) Get(k string) sobek.Value {
 	case "cssText":
 		return vm.ToValue("")
 	}
-	if i, err := strconv.Atoi(k); err == nil {
-		if ns := style.ComputedNames(); i >= 0 && i < len(ns) {
+	if i, ok := styleIndex(k); ok {
+		if ns := style.ComputedNames(); i < len(ns) {
 			return vm.ToValue(ns[i])
 		}
-		return sobek.Undefined()
+		return nil
 	}
-	return vm.ToValue(cs.value(propName(k)))
+	if v, ok := cs.extra[k]; ok {
+		return v
+	}
+	if p, ok := styleProp(k); ok {
+		return vm.ToValue(cs.value(p))
+	}
+	return nil
 }
-func (cs *computedStyle) Set(string, sobek.Value) bool { return false }
-func (cs *computedStyle) Has(string) bool              { return true }
-func (cs *computedStyle) Delete(string) bool           { return false }
 
-// Keys are its indices, as a CSSStyleDeclaration's own properties are.
-func (cs *computedStyle) Keys() []string {
-	ks := make([]string, len(style.ComputedNames()))
-	for i := range ks {
-		ks[i] = strconv.Itoa(i)
+// Set keeps what's not a CSS name, as an ordinary property; a CSS one is
+// read-only.
+func (cs *computedStyle) Set(k string, v sobek.Value) bool {
+	if _, ok := styleProp(k); ok || styleMethod(k) {
+		return false
 	}
-	return ks
+	if _, ok := styleIndex(k); ok {
+		return false
+	}
+	if cs.extra == nil {
+		cs.extra = map[string]sobek.Value{}
+	}
+	cs.extra[k] = v
+	return true
+}
+
+func (cs *computedStyle) Has(k string) bool {
+	if i, ok := styleIndex(k); ok {
+		return i < len(style.ComputedNames())
+	}
+	_, extra := cs.extra[k]
+	_, css := styleProp(k)
+	return extra || css || styleMethod(k)
+}
+
+func (cs *computedStyle) Delete(k string) bool {
+	if _, ok := styleProp(k); ok {
+		return false
+	}
+	delete(cs.extra, k)
+	return true
+}
+
+// Keys are its indices, as a CSSStyleDeclaration's own properties are
+// (and what else the page put on it).
+func (cs *computedStyle) Keys() []string {
+	return styleOwnKeys(len(style.ComputedNames()), cs.extra)
 }
 
 // offsetParent is n's offsetParent: the nearest positioned ancestor, or

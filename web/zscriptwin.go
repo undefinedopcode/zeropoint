@@ -1470,7 +1470,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	}
 	g.SetOperation("getComputedStyle", 0, func(c js.Call) js.Value {
 		n := e.argNode(c, 0)
-		return e.branded(vm.NewDynamicObject(&computedStyle{e, n}, nil), "CSSStyleDeclaration").Value()
+		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n}, nil), "CSSStyleDeclaration").Value()
 	})
 	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
 		q := c.Arg(0).String()

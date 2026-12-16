@@ -13,6 +13,7 @@ func Value(s *Style, p string) (string, bool) { return ValueIn(s, p, 0, 0, false
 // (sized): what's relative to it (transform, transform-origin) is then
 // in px.
 func ValueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
+	p = Physical(p, s.Direction)
 	side := func(name string) int {
 		for i, n := range []string{"top", "right", "bottom", "left"} {
 			if strings.Contains(name, n) {

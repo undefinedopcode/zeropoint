@@ -1376,7 +1376,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	}
 	g.Set("getComputedStyle", func(c sobek.FunctionCall) sobek.Value {
 		n := e.argNode(c, 0)
-		return e.branded(vm.NewDynamicObject(&computedStyle{e, n}), "CSSStyleDeclaration")
+		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n}), "CSSStyleDeclaration")
 	})
 	g.Set("matchMedia", func(c sobek.FunctionCall) sobek.Value {
 		q := c.Argument(0).String()

@@ -334,6 +334,8 @@ func (e *scriptEnv) setupNet() {
 	e.setupWindows(host)
 	e.setupPorts(host)
 	e.setupSameOrigin(host)
+	// cssNames are the names CSSStyleDeclaration has attributes for.
+	host.Set("cssNames", func(sobek.FunctionCall) sobek.Value { return vm.ToValue(styleKeys()) })
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
 	host.Set("cssSupports", func(c sobek.FunctionCall) sobek.Value {

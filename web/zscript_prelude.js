@@ -171,6 +171,24 @@
     CSSKeyframesRule = ruleKind("CSSKeyframesRule", 7), CSSKeyframeRule = ruleKind("CSSKeyframeRule", 8),
     CSSNamespaceRule = ruleKind("CSSNamespaceRule", 10), CSSLayerBlockRule = ruleKind("CSSLayerBlockRule", 0, CSSGroupingRule),
     CSSLayerStatementRule = ruleKind("CSSLayerStatementRule", 0), CSSContainerRule = ruleKind("CSSContainerRule", 0, CSSConditionRule);
+  // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
+  // them: one per CSS name the engine takes, camel-cased and as written
+  // (host.cssNames). A style answers its names itself (own properties,
+  // read through the engine); these are for calling on one directly, and
+  // aren't for anything else (which, without the names, is no style).
+  (function () {
+    var C = g.CSSStyleDeclaration, gopd = Object.getOwnPropertyDescriptor, defs = {};
+    if (!C || !host.cssNames) return;
+    host.cssNames().forEach(function (k) {
+      if (k in C.prototype) return;
+      var m = {
+        ["get " + k]() { if (!this || !gopd(this, k)) throw new TypeError("Illegal invocation"); return this[k]; },
+        ["set " + k](v) { if (!this || !gopd(this, k)) throw new TypeError("Illegal invocation"); this[k] = v; },
+      };
+      defs[k] = { get: m["get " + k], set: m["set " + k], enumerable: true, configurable: true };
+    });
+    Object.defineProperties(C.prototype, defs);
+  })();
   // ruleStyle is a rule's declarations as a CSSStyleDeclaration-like
   // object (read only: changes to it don't restyle the page).
   function ruleStyle(body) {

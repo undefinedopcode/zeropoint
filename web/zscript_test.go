@@ -1690,3 +1690,26 @@ log.push(window.event);
 		t.Errorf("got %s", got)
 	}
 }
+
+// A CSSStyleDeclaration is as Blink's: its attributes (every CSS name
+// the engine takes, camel-cased and as written) on its prototype, names
+// it doesn't take ordinary properties of the object, its items its
+// indices, and logical properties read from their physical sides.
+func TestStyleDeclarationNames(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="direction: rtl">`), "https://e.com/")
+	for _, c := range []struct{ src, want string }{
+		{`var P = CSSStyleDeclaration.prototype; ["color", "backgroundColor", "background-color", "cssFloat", "float", "webkitTransform", "-webkit-transform", "marginInlineStart", "src"].filter(function (k) { return !Object.getOwnPropertyDescriptor(P, k) }).join()`, ""},
+		{`var cs = getComputedStyle(document.body); ["fooBar" in cs, "color" in cs, "--x" in cs, cs.fooBar, cs.constructor === CSSStyleDeclaration].join()`, "false,true,false,,true"},
+		{`var s = document.body.style; s.color = "red"; s.fooBar = 1; s.marginInlineStart = "3px";
+[s.cssText, s[1], s.fooBar, Object.keys(s).join(" "), s.length].join("|")`, "direction: rtl; color: red; margin-inline-start: 3px;|color|1|0 1 2 fooBar|3"},
+		{`var cs = getComputedStyle(document.body); [cs.marginInlineStart, cs.marginRight, cs.getPropertyValue("margin-inline-start")].join()`, "3px,3px,3px"},
+		{`var cs = getComputedStyle(document.body), ns = []; for (var i = 0; i < cs.length; i++) ns.push(cs[i]); ["inset-block-start", "border-inline-end-color", "inline-size", "border-start-start-radius"].filter(function (n) { return ns.indexOf(n) < 0 }).join()`, ""},
+		{`var o = []; try { Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "color").get.call({}) } catch (e) { o.push(e.message) }
+try { getComputedStyle(document.body).setProperty("color", "red") } catch (e) { o.push(e.name) }
+o.push(Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "color").get.call(document.body.style)); o.join()`, "Illegal invocation,NoModificationAllowedError,red"},
+	} {
+		if got := eval(t, z, c.src); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

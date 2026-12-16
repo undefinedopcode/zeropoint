@@ -764,6 +764,9 @@ func ComputedNames() []string {
 				longhands = append(longhands, n)
 			}
 		}
+		// (and the logical ones, as their physical sides' values)
+		longhands = append(longhands, logicalLonghands()...)
+		longhands = append(longhands, "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size")
 		sort.Slice(longhands, func(i, j int) bool {
 			wi, wj := strings.HasPrefix(longhands[i], "-"), strings.HasPrefix(longhands[j], "-")
 			if wi != wj {
@@ -778,4 +781,71 @@ func ComputedNames() []string {
 var (
 	longhands     []string
 	longhandsOnce sync.Once
+)
+
+// logicalLonghands are the logical sides' and corners' longhands (the
+// styler maps them to physical ones as it expands declarations).
+func logicalLonghands() []string {
+	var out []string
+	for _, side := range []string{"block-end", "block-start", "inline-end", "inline-start"} {
+		out = append(out, "margin-"+side, "padding-"+side, "inset-"+side,
+			"border-"+side+"-color", "border-"+side+"-style", "border-"+side+"-width")
+	}
+	return append(out, "border-start-start-radius", "border-start-end-radius", "border-end-end-radius", "border-end-start-radius")
+}
+
+// Physical is the property p's value is read from: a logical longhand's
+// physical side (for horizontal writing, in direction dir), an alias's
+// property, or p itself.
+func Physical(p, dir string) string {
+	if _, ok := props[p]; ok {
+		return p
+	}
+	if a, ok := aliases[p]; ok && a != "" {
+		p = a
+		if _, ok := props[p]; ok {
+			return p
+		}
+	}
+	if _, ok := shorthands[p]; ok {
+		return p
+	}
+	if ls := expand(p, css.Tokenize("initial"), dir); len(ls) == 1 {
+		return ls[0].name
+	}
+	return p
+}
+
+// Names are the properties the styler takes, sorted: its longhands and
+// shorthands, the logical longhands, and their aliases (but -moz- and
+// -ms- ones, which Blink doesn't have).
+func Names() []string {
+	namesOnce.Do(func() {
+		seen := map[string]bool{}
+		add := func(n string) {
+			if !seen[n] && !strings.HasPrefix(n, "-moz-") && !strings.HasPrefix(n, "-ms-") {
+				seen[n] = true
+				allNames = append(allNames, n)
+			}
+		}
+		for n := range props {
+			add(n)
+		}
+		for n := range shorthands {
+			add(n)
+		}
+		for n := range aliases {
+			add(n)
+		}
+		for _, n := range logicalLonghands() {
+			add(n)
+		}
+		sort.Strings(allNames)
+	})
+	return allNames
+}
+
+var (
+	allNames  []string
+	namesOnce sync.Once
 )

@@ -1,0 +1,90 @@
+package style
+
+import "strings"
+
+// ShorthandValue is shorthand p's computed value, from its longhands'
+// (val gives each's, as getComputedStyle does), for direction dir: as
+// Chrome serializes it, for the shorthands it can; false for others.
+func ShorthandValue(p, dir string, val func(longhand string) string) (string, bool) {
+	sh, ok := shorthands[p]
+	if !ok {
+		return "", false
+	}
+	parts := sh.parts(dir)
+	vals := make([]string, len(parts))
+	for i, l := range parts {
+		if vals[i] = val(l); vals[i] == "" {
+			return "", false
+		}
+	}
+	switch p {
+	case "font":
+		return fontValue(vals), true
+	case "mask-position", "-webkit-mask-position":
+		return vals[0] + " " + vals[1], true
+	case "-webkit-box-orient":
+		if strings.HasPrefix(vals[0], "column") {
+			return "vertical", true
+		}
+		return "horizontal", true
+	case "-webkit-box-flex":
+		return vals[0], true
+	case "-webkit-box-pack":
+		m := map[string]string{"flex-end": "end", "end": "end", "center": "center", "space-between": "justify"}
+		return orDefault(m[vals[0]], "start"), true
+	case "-webkit-box-align":
+		m := map[string]string{"flex-start": "start", "start": "start", "flex-end": "end", "end": "end",
+			"center": "center", "baseline": "baseline"}
+		return orDefault(m[vals[0]], "stretch"), true
+	}
+	switch len(vals) {
+	case 2: // (a logical pair: start, end)
+		if vals[0] == vals[1] {
+			return vals[0], true
+		}
+		return vals[0] + " " + vals[1], true
+	case 4: // (sides: top, right, bottom, left)
+		t, r, b, l := vals[0], vals[1], vals[2], vals[3]
+		switch {
+		case l != r:
+			return t + " " + r + " " + b + " " + l, true
+		case b != t:
+			return t + " " + r + " " + b, true
+		case r != t:
+			return t + " " + r, true
+		}
+		return t, true
+	}
+	return "", false
+}
+
+// fontValue is font's value from its longhands' (style, variant-caps,
+// weight, stretch, size, line-height, family), leaving out those that
+// are their initial values, as Chrome does.
+func fontValue(v []string) string {
+	var out []string
+	if v[0] != "normal" {
+		out = append(out, v[0])
+	}
+	if v[1] == "small-caps" {
+		out = append(out, v[1])
+	}
+	if v[2] != "400" && v[2] != "normal" {
+		out = append(out, v[2])
+	}
+	if v[3] != "normal" && v[3] != "100%" {
+		out = append(out, v[3])
+	}
+	size := v[4]
+	if v[5] != "normal" {
+		size += " / " + v[5]
+	}
+	return strings.Join(append(out, size, v[6]), " ")
+}
+
+func orDefault(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
