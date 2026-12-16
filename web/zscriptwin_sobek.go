@@ -1138,7 +1138,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	nav.Set("language", langs[0])
 	nav.Set("languages", vm.ToValue(langs))
 	nav.Set("onLine", true)
-	nav.Set("cookieEnabled", true)
+	nav.Set("cookieEnabled", z.jar() != nil) // (none kept: document.cookie's empty)
 	nav.Set("doNotTrack", sobek.Null()) // no DNT header is sent
 	nav.Set("hardwareConcurrency", runtime.NumCPU())
 	nav.Set("maxTouchPoints", 0)

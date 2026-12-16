@@ -307,6 +307,10 @@ document.cookie = "b=2";
 		if got := eval(t, z, `localStorage.getItem("visits") + ":" + sessionStorage.getItem("x") + ":" + localStorage.length`); got != itoa(i)+":1:1" {
 			t.Errorf("visit %d: %s", i, got)
 		}
+		// (no jar, so no cookies: document.cookie's are dropped)
+		if got := eval(t, z, `navigator.cookieEnabled + ":" + JSON.stringify(document.cookie)`); got != `false:""` {
+			t.Errorf("cookies without a jar: %s", got)
+		}
 		z.js.storage.Flush()
 		z.Close()
 	}
