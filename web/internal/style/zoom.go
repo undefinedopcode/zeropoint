@@ -1,0 +1,124 @@
+package style
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// zoom: an element and what's in it drawn larger (lengths in absolute
+// units, font sizes and images' natural sizes multiplied by its
+// effective zoom), as Chrome's zoom does.
+
+func init() {
+	ownOr1 := func(z float32) float32 {
+		if z <= 0 {
+			return 1
+		}
+		return z
+	}
+	reg("zoom", false, "normal", func(c *computer, v []css.Token) bool {
+		v = css.TrimWS(v)
+		own := float32(0)
+		switch {
+		case kw(v) == "normal":
+		case len(v) == 1 && v[0].Kind == css.Number && v[0].Num >= 0:
+			own = float32(v[0].Num)
+		case len(v) == 1 && v[0].Kind == css.Percentage && v[0].Num >= 0:
+			own = float32(v[0].Num / 100)
+		default:
+			return false
+		}
+		c.s.ZoomOwn = own
+		c.s.Zoom = c.parent.EffectiveZoom() * ownOr1(own)
+		return true
+	}, func(dst, src *Style) {
+		dst.ZoomOwn = src.ZoomOwn
+		dst.Zoom = src.EffectiveZoom() * ownOr1(src.ZoomOwn)
+	})
+}
+
+// unzoomed are the properties whose values aren't zoomed (kept as
+// tokens): their computed values are as given.
+var unzoomed = func() map[string]bool {
+	m := map[string]bool{"zoom": true}
+	for _, p := range []string{"grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-columns",
+		"grid-auto-rows", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "grid-template",
+		"grid", "grid-area", "grid-column", "grid-row", "translate", "rotate", "scale", "filter", "backdrop-filter",
+		"-webkit-backdrop-filter", "clip-path", "-webkit-clip-path", "clip", "background-image", "mask-image",
+		"-webkit-mask-image", "list-style-image", "border-image-source"} {
+		m[p] = true
+	}
+	for p := range svgInitial {
+		m[p] = true
+	}
+	return m
+}()
+
+// zoomInitial are the reset properties whose initial values are lengths
+// (zoomed for an element under a zoom).
+var zoomInitial = []string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "outline-width"}
+
+// zoomInherited are the inherited properties that can be lengths: an
+// element whose zoom isn't its parent's has them zoomed again.
+var zoomInherited = []string{"letter-spacing", "word-spacing", "text-indent", "text-shadow", "border-spacing",
+	"-webkit-text-stroke-width", "text-underline-offset", "tab-size"}
+
+// rezoom sets property name as inherited from parent, its lengths zoomed
+// as this element's are (by applying the parent's unzoomed value), when
+// the zooms differ; it reports whether it did.
+func (c *computer) rezoom(name string, parent *Style) bool {
+	if c.u.zoom == float64(parent.EffectiveZoom()) || unzoomed[name] || name == "font-size" || props[name] == nil {
+		return false
+	}
+	v, ok := ValueIn(parent, name, 0, 0, false)
+	if !ok || !strings.Contains(v, "px") {
+		return false
+	}
+	return props[name].apply(c, css.Tokenize(v))
+}
+
+// zoomValue is zoom's computed value.
+func zoomValue(s *Style) string {
+	if s.ZoomOwn <= 0 {
+		return "1"
+	}
+	return Num(float64(s.ZoomOwn))
+}
+
+// unzoom divides the px lengths in a computed value by zoom z.
+func unzoom(v string, z float32) string {
+	if !strings.Contains(v, "px") {
+		return v
+	}
+	var b strings.Builder
+	for i := 0; i < len(v); {
+		j := strings.Index(v[i:], "px")
+		if j < 0 {
+			b.WriteString(v[i:])
+			break
+		}
+		j += i
+		// the number before it
+		k := j
+		for k > i && (v[k-1] >= '0' && v[k-1] <= '9' || v[k-1] == '.' || v[k-1] == 'e' || v[k-1] == '-' || v[k-1] == '+') {
+			k--
+		}
+		n, err := strconv.ParseFloat(v[k:j], 64)
+		if k == j || err != nil || k > 0 && isNameChar(v[k-1]) {
+			b.WriteString(v[i : j+2])
+			i = j + 2
+			continue
+		}
+		b.WriteString(v[i:k])
+		b.WriteString(Num(n / float64(z)))
+		b.WriteString("px")
+		i = j + 2
+	}
+	return b.String()
+}
+
+func isNameChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+}

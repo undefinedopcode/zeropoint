@@ -19,9 +19,12 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	if v, ok := transform3dValue(s, p, w, h, sized); ok {
 		return v, true
 	}
+	if p == "zoom" {
+		return zoomValue(s), true
+	}
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
-	get := func(q string) string { v, _ := ValueIn(s, q, w, h, sized); return v }
+	get := func(q string) string { v, _ := valueIn(s, q, w, h, sized); return v }
 	four := func(f func(i int) string) string { return sides4(f(0), f(1), f(2), f(3)) }
 
 	switch p {
@@ -110,7 +113,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return orInitial(s.Outline.Style, p), true
 	case "outline-width":
 		if s.Outline.Width == 0 && (s.Outline.Style == "" || s.Outline.Style == "none") {
-			return "3px", true // medium, as Chrome keeps it with no outline
+			return px(float32(int(3 * s.EffectiveZoom()))), true // medium, as Chrome keeps it with no outline
 		}
 		return px(s.Outline.Width), true
 	case "outline-color":

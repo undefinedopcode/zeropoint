@@ -89,7 +89,9 @@ type Styler struct {
 
 	initial *Style
 	rootFS  float32
-	quirks  bool
+	// rootZoom is the root's effective zoom (its font size has it).
+	rootZoom float32
+	quirks   bool
 	// stale is set when the rules changed: everything restyles.
 	stale bool
 	// Restyled counts elements styled, for tests of invalidation.
@@ -834,6 +836,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		// What rem is of below, restyled now or not (a Styler made anew
 		// for a sheet added hasn't styled the root itself).
 		st.rootFS = old.Font.Size
+		st.rootZoom = old.EffectiveZoom()
 	}
 	if st.depth >= dom.MaxDepth {
 		// Deeper than any page goes (a script's doing): what's in it
@@ -925,6 +928,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	}
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
 		st.rootFS = s.Font.Size
+		st.rootZoom = s.EffectiveZoom()
 	}
 	return c
 }
@@ -1083,6 +1087,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 		switch {
 		case k == "inherit" || k == "unset" && p.inherited:
+			if c.rezoom(name, parent) {
+				break // (its lengths zoomed as this is, not as the parent is)
+			}
 			if !p.inherited {
 				p.copy(s, parent)
 			}
@@ -1099,22 +1106,49 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 	}
 
-	// Fonts and colour first: other units are relative to them.
-	for _, name := range []string{"direction", "writing-mode", "color-scheme", "font-family"} {
+	// Zoom, fonts and colour first: other units are relative to them. A
+	// font size is the parent's zoom's, then zoomed by the element's own.
+	pz := parent.EffectiveZoom()
+	c.u.zoom = float64(pz)
+	for _, name := range []string{"zoom", "direction", "writing-mode", "color-scheme", "font-family"} {
 		apply(name)
 	}
 	if win["font-size"] != nil {
 		apply("font-size")
 	} else if parent.Font.kw > 0 {
 		// A keyword size scales with the family's medium (monospace).
-		s.Font.Size = parent.Font.kw * medium(s.Font.Families)
+		s.Font.Size = parent.Font.kw * medium(s.Font.Families) * pz
 	}
 	if s.Font.Size < 0 {
 		s.Font.Size = 0
 	}
+	z := s.EffectiveZoom()
+	if own := z / pz; own != 1 {
+		s.Font.Size *= own
+		if win["line-height"] == nil && s.LineHeight.Kind == LinePx {
+			s.LineHeight.V *= own
+		}
+	}
+	c.u.zoom = float64(z)
+	if z != 1 {
+		for _, name := range zoomInitial {
+			if win[name] == nil {
+				props[name].apply(c, props[name].initial)
+			}
+		}
+	}
+	if z != pz {
+		for _, name := range zoomInherited {
+			if win[name] == nil {
+				c.rezoom(name, parent)
+			}
+		}
+	}
 	c.u.em = float64(s.Font.Size)
 	if root {
 		c.u.rem = c.u.em
+	} else if rz := st.rootZoom; rz > 0 && rz != z {
+		c.u.rem *= float64(z / rz) // (the root's size unzoomed, zoomed as this is)
 	}
 	for _, name := range []string{"font-weight", "font-style", "font-stretch", "font-variant-caps", "line-height"} {
 		apply(name)
@@ -1160,7 +1194,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	return s
 }
 
-var early = map[string]bool{"direction": true, "writing-mode": true, "color-scheme": true, "font-family": true,
+var early = map[string]bool{"zoom": true, "direction": true, "writing-mode": true, "color-scheme": true, "font-family": true,
 	"font-size": true, "font-weight": true, "font-style": true, "font-stretch": true, "font-variant-caps": true,
 	"line-height": true, "color": true}
 

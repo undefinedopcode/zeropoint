@@ -11,6 +11,7 @@ import (
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"golang.org/x/net/html/atom"
@@ -26,7 +27,8 @@ type zframe struct {
 	el      *dom.Node
 	child   *Zero
 	source  string     // what was loaded: "srcdoc:" and the markup, or the src URL
-	w, h    float32    // the content box, as laid out
+	w, h    float32    // the content box, as laid out (over its zoom: in the frame's CSS px)
+	zoom    float32    // the iframe's effective zoom (0: 1)
 	vx, vy  float32    // where it was last painted in the view
 	cursor  zp.Cursor  // the child's, while the pointer's over it
 	label   string     // for traces: the frame's URL
@@ -77,17 +79,21 @@ func (z *Zero) syncFrames(ts *text.System) {
 			}
 			f = z.newFrame(n, depth)
 		}
-		w, h := float32(300), float32(150)
+		w, h, zoom := float32(300), float32(150), float32(1)
 		if b := z.page.BoxOf(n); b != nil {
 			var x, y float32
 			x, y, w, h = b.ContentBox()
 			if f.vx == 0 && f.vy == 0 {
 				f.vx, f.vy = x, y-z.scrollY // until it's painted (painting knows scrolled boxes)
 			}
+			// A zoomed iframe's page has its unzoomed size as its viewport,
+			// and is drawn zoomed.
+			zoom = b.Style.EffectiveZoom()
+			w, h = w/zoom, h/zoom
 		}
-		if w != f.w || h != f.h {
-			f.w, f.h = w, h
-			f.child.Resize(w, h, max(1, z.scale))
+		if w != f.w || h != f.h || zoom != f.zoomOr1() {
+			f.w, f.h, f.zoom = w, h, zoom
+			f.child.Resize(w, h, max(1, z.scale)*zoom)
 		}
 		z.frameSource(f)
 		if w > 0 && h > 0 {
@@ -433,7 +439,19 @@ func (p zeroPaint) PaintFrame(n *dom.Node, pt *zp.Painter, x, y float32) {
 			p.z.restyled()
 		}
 	}
+	if zm := f.zoomOr1(); zm != 1 {
+		canvasx.Zoomed(pt, zm, func(p any) { f.child.Paint(p.(*zp.Painter)) })
+		return
+	}
 	f.child.Paint(pt)
+}
+
+// zoomOr1 is the frame's zoom (1 if none).
+func (f *zframe) zoomOr1() float32 {
+	if f.zoom <= 0 {
+		return 1
+	}
+	return f.zoom
 }
 
 // frameAt is the frame whose iframe is at (x, y) in the view, nothing
@@ -484,7 +502,7 @@ func (z *Zero) framePointer(e zp.WebPointer) bool {
 		z.frameHeld = nil
 	}
 	ce := e
-	ce.X, ce.Y = e.X-f.vx, e.Y-f.vy
+	ce.X, ce.Y = (e.X-f.vx)/f.zoomOr1(), (e.Y-f.vy)/f.zoomOr1()
 	f.child.Pointer(ce)
 	return true
 }

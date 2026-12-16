@@ -1765,3 +1765,17 @@ func TestTransform3DValues(t *testing.T) {
 		}
 	}
 }
+
+// zoom draws an element larger: its lengths, font size and images'
+// natural sizes times its effective zoom (its own times its parent's).
+// Lengths read back unzoomed, the boxes as laid out.
+func TestZoom(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin: 0; font: 10px sans-serif">
+<div id=o style="zoom: 2; width: 100px; padding: 5px; border: thin solid"><div id=i style="zoom: 150%; width: 10px; height: 2em"></div></div>`), "https://e.com/")
+	z.relayout()
+	got := eval(t, z, `var o = document.getElementById("o"), i = document.getElementById("i"), co = getComputedStyle(o), ci = getComputedStyle(i);
+[co.zoom, ci.zoom, co.width, co.fontSize, ci.fontSize, ci.height, o.getBoundingClientRect().width, i.getBoundingClientRect().width, i.getBoundingClientRect().height].join("|")`)
+	if want := "2|1.5|100px|10px|10px|20px|224|30|60"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

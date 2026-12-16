@@ -13,7 +13,17 @@ func Value(s *Style, p string) (string, bool) { return ValueIn(s, p, 0, 0, false
 // ValueIn is Value for an element laid out with a border box w by h
 // (sized): what's relative to it (transform, transform-origin) is then
 // in px.
+//
+// Under a zoom, lengths read back unzoomed (as Chrome gives them).
 func ValueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
+	v, ok := valueIn(s, p, w, h, sized)
+	if z := s.EffectiveZoom(); z != 1 && ok && !unzoomed[p] {
+		v = unzoom(v, z)
+	}
+	return v, ok
+}
+
+func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	p = Physical(p, s.Direction)
 	side := func(name string) int {
 		for i, n := range []string{"top", "right", "bottom", "left"} {

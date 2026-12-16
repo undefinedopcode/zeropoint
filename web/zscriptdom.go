@@ -2023,15 +2023,27 @@ func (cs *computedStyle) value(prop string) string {
 		return strings.TrimSpace(css.Serialize(v))
 	}
 	prop = style.Physical(prop, c.Direction) // (a logical one's side's, an alias's)
+	// Lengths from the layout read back unzoomed, as the style's do.
+	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
 	switch prop {
 	case "width", "height":
-		if r, ok := cs.e.rect(cs.n); ok {
-			if prop == "width" {
-				return px32(r[2])
-			}
-			return px32(r[3])
+		// The used size: the box's (its transforms left out), less its
+		// padding and borders unless its box-sizing says they're in it.
+		w, h, ok := cs.e.size(cs.n)
+		if !ok {
+			return "auto"
 		}
-		return "auto"
+		v, sides := w, [2]int{1, 3}
+		if prop == "height" {
+			v, sides = h, [2]int{0, 2}
+		}
+		if c.BoxSizing != "border-box" {
+			cw, _ := cs.cbWidth()
+			for _, i := range sides {
+				v -= c.Padding[i].Resolve(cw) + borderUsed(c.Border[i])
+			}
+		}
+		return zpx(max(0, v))
 	case "transform", "transform-origin", "perspective-origin":
 		// Percentages are of the border box.
 		w, h, ok := cs.e.size(cs.n)
@@ -2050,7 +2062,7 @@ func (cs *computedStyle) value(prop string) string {
 					if len(ts) > 0 {
 						out := make([]string, len(ts))
 						for i, t := range ts {
-							out[i] = px32(t)
+							out[i] = zpx(t)
 						}
 						return strings.Join(out, " ")
 					}
@@ -2074,7 +2086,7 @@ func (cs *computedStyle) value(prop string) string {
 					l = c.Padding
 				}
 				i := map[byte]int{'t': 0, 'r': 1, 'b': 2, 'l': 3}[prop[strings.IndexByte(prop, '-')+1]]
-				return px32(l[i].Resolve(cw))
+				return zpx(l[i].Resolve(cw))
 			}
 		}
 		return v

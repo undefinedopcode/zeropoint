@@ -678,6 +678,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 			ok = true
 		}
 	}
+	if z := s.EffectiveZoom(); z != 1 && !(r.Failed && b.Node.Is(atom.Img)) {
+		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px; alt text's laid out zoomed)
+	}
 	if r.Control != "" && r.DefaultW == 0 {
 		nw, nh = l.controlSize(b)
 		ok = true

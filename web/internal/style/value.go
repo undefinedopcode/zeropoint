@@ -114,12 +114,21 @@ type units struct {
 	ch, ex  float64 // the width of "0" and the height of "x"
 	lh      float64 // line height in px
 	rlh     float64
+	zoom    float64 // the effective zoom absolute lengths are multiplied by (0: 1)
+}
+
+// z is n zoomed.
+func (u *units) z(n float64) float64 {
+	if u.zoom > 0 {
+		return n * u.zoom
+	}
+	return n
 }
 
 func (u *units) abs(n float64, unit string) (float64, bool) {
 	switch unit {
 	case "px":
-		return n, true
+		return u.z(n), true
 	case "em":
 		return n * u.em, true
 	case "rem":
@@ -149,17 +158,17 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 	case "vmax", "svmax", "lvmax", "dvmax", "cqmax":
 		return n * max(u.vw, u.vh), true
 	case "pt":
-		return n * 4 / 3, true
+		return u.z(n * 4 / 3), true
 	case "pc":
-		return n * 16, true
+		return u.z(n * 16), true
 	case "in":
-		return n * 96, true
+		return u.z(n * 96), true
 	case "cm":
-		return n * 96 / 2.54, true
+		return u.z(n * 96 / 2.54), true
 	case "mm":
-		return n * 96 / 25.4, true
+		return u.z(n * 96 / 25.4), true
 	case "q":
-		return n * 96 / 101.6, true
+		return u.z(n * 96 / 101.6), true
 	}
 	return 0, false
 }

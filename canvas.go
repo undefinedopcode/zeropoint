@@ -252,6 +252,13 @@ func init() {
 		return &Painter{l: l, c: &frameCtx{text: ts, scale: scale, now: now, reduced: reduced}, sc: scale, op: 1, w: w, h: h, fg: RGB(0, 0, 0)}
 	}
 	canvasx.Animated = func(p any) bool { return p.(*Painter).animate }
+	canvasx.Zoomed = func(p any, z float32, f func(p any)) {
+		pp := p.(*Painter)
+		sc, w, h := pp.sc, pp.w, pp.h
+		pp.sc, pp.w, pp.h = sc*z, w/z, h/z
+		defer func() { pp.sc, pp.w, pp.h = sc, w, h }()
+		f(pp)
+	}
 	canvasx.Source = func(img any) *render.ImageSource {
 		if d, ok := img.(*ImageData); ok && d != nil {
 			return d.src.Load()

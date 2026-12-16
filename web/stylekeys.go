@@ -113,3 +113,12 @@ func styleOwnKeys[V any](n int, extra map[string]V) []string {
 	slices.Sort(ks) // (in order, if not the order they were set in)
 	return append(out, ks...)
 }
+
+// borderUsed is a border side's used width (none if it doesn't draw a
+// line: no style, or hidden).
+func borderUsed(b style.BorderSide) float32 {
+	if b.Style == "none" || b.Style == "hidden" || b.Style == "" {
+		return 0
+	}
+	return b.Width
+}

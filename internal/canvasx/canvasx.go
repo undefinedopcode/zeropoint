@@ -33,6 +33,11 @@ var Source func(img any) *render.ImageSource
 // zeropoint.
 var NewPainter func(l *render.List, ts *text.System, w, h, scale float32, now time.Time, reduced bool) any
 
+// Zoomed runs f with p drawing z times larger: its scale times z, its
+// size over z (a zoomed iframe's page, drawn in its own CSS px). Set by
+// package zeropoint.
+var Zoomed func(p any, z float32, f func(p any))
+
 // Animated says whether a painter from NewPainter was asked for another
 // frame (Painter.Animate).
 var Animated func(p any) bool

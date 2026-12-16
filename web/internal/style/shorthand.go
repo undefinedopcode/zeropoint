@@ -108,7 +108,6 @@ var aliases = map[string]string{
 	"page-break-before": "", "page-break-after": "", "page-break-inside": "",
 	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
 	"-webkit-font-smoothing": "", "-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
-	"zoom": "",
 }
 
 // expand turns a declaration into longhands: itself, or a shorthand's

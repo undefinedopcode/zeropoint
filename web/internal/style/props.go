@@ -170,11 +170,11 @@ var borderStyles = []string{"none", "hidden", "solid", "dashed", "dotted", "doub
 func (c *computer) lineWidth(v []css.Token) (float32, bool) {
 	switch kw(v) {
 	case "thin":
-		return 1, true
+		return float32(math.Floor(c.u.z(1))), true
 	case "medium":
-		return 3, true
+		return float32(math.Floor(c.u.z(3))), true
 	case "thick":
-		return 5, true
+		return float32(math.Floor(c.u.z(5))), true
 	}
 	l, ok := c.u.parseLength(v, 0)
 	if !ok || l.HasPct() {
@@ -1240,7 +1240,7 @@ func (c *computer) fontSize(v []css.Token) bool {
 	p := &c.parent.Font
 	f := &c.s.Font
 	if m, ok := fontSizeKeywords[kw(v)]; ok {
-		f.kw, f.Size = m, m*medium(f.Families)
+		f.kw, f.Size = m, m*medium(f.Families)*float32(c.u.z(1))
 		return true
 	}
 	switch kw(v) {
@@ -1251,7 +1251,7 @@ func (c *computer) fontSize(v []css.Token) bool {
 		}
 		if p.kw > 0 {
 			f.kw = p.kw * r
-			f.Size = f.kw * medium(f.Families)
+			f.Size = f.kw * medium(f.Families) * float32(c.u.z(1))
 		} else {
 			f.kw, f.Size = 0, p.Size*r
 		}
@@ -1271,7 +1271,7 @@ func (c *computer) fontSize(v []css.Token) bool {
 		}
 		if p.kw > 0 {
 			f.kw = p.kw * n
-			f.Size = f.kw * medium(f.Families)
+			f.Size = f.kw * medium(f.Families) * float32(c.u.z(1))
 		} else {
 			f.kw, f.Size = 0, p.Size*n
 		}

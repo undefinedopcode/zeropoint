@@ -22,6 +22,10 @@ type Style struct {
 type Inherited struct {
 	Color Color
 	Font  Font
+	// Zoom is the effective zoom (its own zoom times its parent's; 0 is
+	// 1): lengths in absolute units and images' natural sizes are
+	// multiplied by it.
+	Zoom float32
 	// LineHeight is normal, a number (times the font size) or a length.
 	LineHeight LineHeight
 
@@ -79,6 +83,8 @@ type Inherited struct {
 // Reset are the properties that aren't inherited: each element starts
 // from their initial values.
 type Reset struct {
+	// ZoomOwn is zoom's value (0: normal).
+	ZoomOwn float32
 	Display Display
 	// WasInline: an out-of-flow box's display was inline-level before
 	// it was made a block, so its static position is on its line (a
@@ -480,4 +486,12 @@ func Anonymous(parent *Style, d DisplayKind) *Style {
 	s := &Style{Inherited: parent.Inherited, Reset: initialOnce().Reset}
 	s.Display = Display{Kind: d}
 	return s
+}
+
+// EffectiveZoom is s's effective zoom (1 if none).
+func (s *Style) EffectiveZoom() float32 {
+	if s.Zoom <= 0 {
+		return 1
+	}
+	return s.Zoom
 }
