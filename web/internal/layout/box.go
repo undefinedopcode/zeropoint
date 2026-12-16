@@ -921,7 +921,9 @@ func fontStyleWith(f style.Font, web func(string) string) text.Style {
 	if len(fams) == 0 {
 		fams = []string{"Times New Roman"}
 	}
-	st := text.Style{Family: strings.Join(fams, ","), Size: f.Size, Exact: true, Italic: f.Style != "normal"}
+	st := text.Style{Family: strings.Join(fams, ","), Size: f.Size, Exact: true, Italic: f.Style != "normal",
+		Features: f.OpenTypeFeatures()}
+	st.Variations, st.OpticalSize = f.OpenTypeVariations()
 	st.Weight = fontWeight(f.Weight)
 	return st
 }

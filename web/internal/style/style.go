@@ -216,12 +216,19 @@ type Reset struct {
 type Font struct {
 	// Families are family names in order; generic families (serif,
 	// sans-serif, monospace, system-ui…) are lower case.
-	Families  []string
-	Size      float32 // px
-	Weight    int     // 1 to 1000
-	Style     string  // normal italic oblique
-	Stretch   float32 // percent
-	SmallCaps bool
+	Families []string
+	Size     float32 // px
+	Weight   int     // 1 to 1000
+	Style    string  // normal italic oblique
+	Stretch  float32 // percent
+	// The font-variant-* longhands' keywords ("" for normal; Ligatures
+	// may be none).
+	Caps, Ligatures, Numeric, EastAsian, Position, Alternates, Emoji string
+	Kerning                                                          string // "" (auto), normal, none
+	NoOpticalSizing                                                  bool
+	// Features and Variations are font-feature-settings' and
+	// font-variation-settings'.
+	Features, Variations []FontSetting
 	// kw is the size as a multiple of the medium keyword when it came
 	// from a keyword (or em and % of one), else 0: monospace's medium is
 	// smaller, as in browsers.

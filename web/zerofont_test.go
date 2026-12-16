@@ -140,3 +140,39 @@ func TestFontFaceRules(t *testing.T) {
 		t.Errorf("%+v", f)
 	}
 }
+
+// font-variant-*, font-feature-settings and font-variation-settings
+// reach the shaper: tabular figures and a heavier axis setting each make
+// text wider (font-kerning's tested with the text package's).
+func TestFontFeatures(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><style>
+@font-face { font-family: Var; src: url(/f/inter.woff2) format("woff2-variations"); font-weight: 100 900; }
+span { display: inline-block; font: 40px Var }
+#n2 { font-variant-numeric: tabular-nums } #n3 { font-feature-settings: "tnum" } #n4 { font-variant: tabular-nums }
+#w2 { font-variation-settings: "wght" 800 }
+</style><span id=n1>1111</span><span id=n2>1111</span><span id=n3>1111</span><span id=n4>1111</span>
+<span id=w1>Hello</span><span id=w2>Hello</span>`,
+		"https://e.com/f/inter.woff2": fixture(t, "inter-vf.woff2"),
+	}}
+	z := NewZero(ZeroOptions{Fetcher: s})
+	z.Load("https://e.com/")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for z.relayout(); z.cur.fonts.webFont("Var") == ""; z.relayout() {
+		if time.Now().After(deadline) {
+			t.Fatal("the font wasn't added")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	z.relayout()
+	n1, n2, n3, n4 := width(t, z, "n1"), width(t, z, "n2"), width(t, z, "n3"), width(t, z, "n4")
+	if n2 <= n1 || n3 != n2 || n4 != n2 {
+		t.Errorf("figures: proportional %v, tabular %v %v %v", n1, n2, n3, n4)
+	}
+	if w1, w2 := width(t, z, "w1"), width(t, z, "w2"); w2 <= w1 {
+		t.Errorf("wght: default %v, 800 %v", w1, w2)
+	}
+}

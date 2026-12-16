@@ -104,7 +104,7 @@ var aliases = map[string]string{
 	"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
 	"-webkit-box-ordinal-group": "order", "-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
-	"max-inline-size": "max-width", "max-block-size": "max-height", "font-variant": "font-variant-caps",
+	"max-inline-size": "max-width", "max-block-size": "max-height",
 	"page-break-before": "", "page-break-after": "", "page-break-inside": "",
 	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
 	"-webkit-font-smoothing": "", "-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
@@ -736,7 +736,8 @@ func init() {
 		}
 		return out
 	}}
-	shorthands["font"] = shorthand{fixed("font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family"), expandFont}
+	shorthands["font"] = shorthand{fixed(append([]string{"font-style", "font-variant-caps", "font-weight", "font-stretch",
+		"font-size", "line-height", "font-family"}, fontResets...)...), expandFont}
 
 	// -webkit-box's old flexbox properties.
 	shorthands["-webkit-box-orient"] = shorthand{fixed("flex-direction"), func(v []css.Token, _ string) []longhand {
@@ -942,8 +943,12 @@ var systemFonts = map[string]bool{"caption": true, "icon": true, "menu": true, "
 
 func expandFont(v []css.Token, _ string) []longhand {
 	set := func(style, caps, weight, stretch, size, lh, family []css.Token) []longhand {
-		return []longhand{{"font-style", style}, {"font-variant-caps", caps}, {"font-weight", weight},
+		out := []longhand{{"font-style", style}, {"font-variant-caps", caps}, {"font-weight", weight},
 			{"font-stretch", stretch}, {"font-size", size}, {"line-height", lh}, {"font-family", family}}
+		for _, n := range fontResets { // (reset by font, though it can't set them)
+			out = append(out, longhand{n, props[n].initial})
+		}
+		return out
 	}
 	normal := func() []css.Token { return css.Tokenize("normal") }
 	if systemFonts[kw(v)] {

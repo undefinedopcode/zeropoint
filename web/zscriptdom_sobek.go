@@ -1732,6 +1732,20 @@ func (st *inlineStyle) write(ds []decl) {
 	st.n.SetAttr("style", strings.Join(parts, " "))
 }
 
+// valid says whether value is one prop takes, as the page's styler
+// parses it: an invalid one is ignored, as browsers ignore it. A
+// property the styler doesn't know is taken as it is (custom ones too).
+func (st *inlineStyle) valid(prop, value string) bool {
+	if strings.HasPrefix(prop, "--") || st.e.d == nil || st.e.d.styler == nil {
+		return true
+	}
+	sty := st.e.d.styler
+	if !sty.Supports(prop, css.Tokenize("initial")) {
+		return true
+	}
+	return sty.Supports(prop, css.TrimWS(css.Tokenize(value)))
+}
+
 func (st *inlineStyle) get(prop string) string {
 	for _, d := range st.decls() {
 		if d.prop == prop {
@@ -1744,6 +1758,9 @@ func (st *inlineStyle) get(prop string) string {
 func (st *inlineStyle) set(prop, value, prio string) {
 	ds := slices.Clone(st.decls())
 	value = strings.TrimSpace(value)
+	if value != "" && !st.valid(prop, value) {
+		return
+	}
 	for i, d := range ds {
 		if d.prop == prop {
 			if value == "" {

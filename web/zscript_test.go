@@ -1713,3 +1713,30 @@ o.push(Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "color").g
 		}
 	}
 }
+
+// The font-variant longhands, font-feature-settings and
+// font-variation-settings read back as Chrome gives them, and font
+// and font-variant serialize from them.
+func TestFontVariantValues(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><div id=d></div>`), "https://e.com/")
+	for _, c := range []struct{ src, want string }{
+		{`var d = document.getElementById("d"), cs = getComputedStyle(d);
+d.style.fontVariant = "tabular-nums no-contextual small-caps slashed-zero";
+[cs.fontVariantNumeric, cs.fontVariantLigatures, cs.fontVariantCaps, cs.fontVariant].join("|")`,
+			"tabular-nums slashed-zero|no-contextual|small-caps|no-contextual small-caps tabular-nums slashed-zero"},
+		{`d.style.fontVariant = "none"; d.style.fontVariant = "normal tabular-nums"; [cs.fontVariant, cs.fontVariantLigatures].join("|")`,
+			"none|none"},
+		{`d.style.fontVariant = "none"; [cs.fontVariant, cs.fontVariantLigatures, cs.fontVariantNumeric].join("|")`, "none|none|normal"},
+		{`d.style.fontFeatureSettings = '"liga" 0, "tnum", "ss01" on, "kern" off'; d.style.fontVariationSettings = '"wght" 650.5, "wdth" 80';
+[cs.fontFeatureSettings, cs.webkitFontFeatureSettings, cs.fontVariationSettings].join("|")`,
+			`"liga" 0, "tnum", "ss01", "kern" 0|"liga" 0, "tnum", "ss01", "kern" 0|"wght" 650.5, "wdth" 80`},
+		{`d.style.fontFeatureSettings = '"lig" 1'; d.style.fontVariationSettings = '"wght"'; d.style.fontKerning = "none"; d.style.fontOpticalSizing = "none";
+[cs.fontFeatureSettings, cs.fontVariationSettings, cs.fontKerning, cs.fontOpticalSizing, cs.font].join("|")`,
+			`"liga" 0, "tnum", "ss01", "kern" 0|"wght" 650.5, "wdth" 80|none|none|`},
+		{`d.style.cssText = "font: 12px serif"; [cs.font, cs.fontKerning, cs.fontVariant].join("|")`, "12px serif|auto|normal"},
+	} {
+		if got := eval(t, z, c.src); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}

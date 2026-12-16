@@ -145,6 +145,11 @@ func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
 				}
 			}
 			fc.SetCoords(fc.Font.NormalizeVariations(coords))
+			for i, tag := range f.AxisOrder {
+				if t, ok := tagOf(tag); ok {
+					s.instances[fc.Font] = append(s.instances[fc.Font], font.Variation{Tag: t, Value: coords[i]})
+				}
+			}
 		}
 		st := font.StyleNormal
 		if f.Italic {

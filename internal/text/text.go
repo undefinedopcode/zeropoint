@@ -41,6 +41,15 @@ type Style struct {
 	// documents (otherwise they're rounded to whole pixels, as terminals
 	// do).
 	Exact bool
+	// Features are OpenType features to shape with, as "tag value"
+	// pairs, comma-separated ("liga 0,tnum 1"); "" for the font's own.
+	Features string
+	// Variations are a variable font's axes to set, as "tag value"
+	// pairs, comma-separated ("wght 650"); others keep the face's.
+	Variations string
+	// OpticalSize sets a web font's opsz axis, if it has one and
+	// Variations don't (0: leave it).
+	OpticalSize float32
 }
 
 // Glyph is a shaped glyph, positioned relative to its line's baseline
@@ -175,6 +184,9 @@ type System struct {
 	full      bool
 	mono      map[*font.Font]bool
 	locs      map[*font.Font]fontscan.Location
+	feats     map[string][]shaping.FontFeature // Features parsed
+	varied    map[variedKey]*font.Face         // faces at Variations
+	instances map[*font.Font][]font.Variation  // added variable faces' axes
 	metrics   map[Style]Metrics
 	lang      language.Language
 
@@ -208,6 +220,9 @@ func New(size int, r Rasterizer) *System {
 		masks:      map[maskKey]glyphSlot{},
 		mono:       map[*font.Font]bool{},
 		locs:       map[*font.Font]fontscan.Location{},
+		feats:      map[string][]shaping.FontFeature{},
+		varied:     map[variedKey]*font.Face{},
+		instances:  map[*font.Font][]font.Variation{},
 		metrics:    map[Style]Metrics{},
 		lang:       language.DefaultLanguage(),
 		rasterizer: r,
@@ -477,12 +492,21 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		fm.text = tfm
 		in := shaping.Input{
 			Text: runes, RunStart: from, RunEnd: max(end, from), Direction: di.DirectionLTR,
-			Size: fixed.Int26_6(rs.Size*64 + 0.5), Language: s.lang,
+			Size: fixed.Int26_6(rs.Size*64 + 0.5), Language: s.lang, FontFeatures: s.features(rs.Features),
 		}
 		if empty {
 			in.RunStart, in.RunEnd = 0, len(runes)
 		}
-		split = append(split, fm.respace(s.segmenter.Split(in, fm), runes)...)
+		runs := fm.respace(s.segmenter.Split(in, fm), runes)
+		for i := range runs {
+			runs[i].FontFeatures = cjkFeatures(runs[i].Script, runs[i].FontFeatures)
+		}
+		if rs.Variations != "" || rs.OpticalSize > 0 {
+			for i := range runs {
+				runs[i].Face = s.vary(runs[i].Face, rs.Variations, rs.OpticalSize)
+			}
+		}
+		split = append(split, runs...)
 		from = end
 		if empty {
 			break

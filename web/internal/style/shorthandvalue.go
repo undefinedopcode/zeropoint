@@ -20,6 +20,8 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 	switch p {
 	case "font":
 		return fontValue(vals), true
+	case "font-variant":
+		return variantShorthandValue(vals), true
 	case "mask-position", "-webkit-mask-position":
 		return vals[0] + " " + vals[1], true
 	case "-webkit-box-orient":
@@ -62,18 +64,31 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 // weight, stretch, size, line-height, family), leaving out those that
 // are their initial values, as Chrome does.
 func fontValue(v []string) string {
+	for i, n := range fontResets {
+		if v[7+i] != fontResetInitial(n) {
+			return "" // (font can't say it)
+		}
+	}
 	var out []string
 	if v[0] != "normal" {
 		out = append(out, v[0])
 	}
-	if v[1] == "small-caps" {
+	switch v[1] {
+	case "normal":
+	case "small-caps":
 		out = append(out, v[1])
+	default:
+		return "" // (font can't say it)
 	}
 	if v[2] != "400" && v[2] != "normal" {
 		out = append(out, v[2])
 	}
 	if v[3] != "normal" && v[3] != "100%" {
-		out = append(out, v[3])
+		k, ok := stretchKeywords[v[3]]
+		if !ok {
+			return ""
+		}
+		out = append(out, k)
 	}
 	size := v[4]
 	if v[5] != "normal" {
@@ -88,3 +103,7 @@ func orDefault(s, def string) string {
 	}
 	return s
 }
+
+// stretchKeywords are the font-stretch keywords' percentages.
+var stretchKeywords = map[string]string{"50%": "ultra-condensed", "62.5%": "extra-condensed", "75%": "condensed",
+	"87.5%": "semi-condensed", "112.5%": "semi-expanded", "125%": "expanded", "150%": "extra-expanded", "200%": "ultra-expanded"}

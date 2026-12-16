@@ -14,6 +14,9 @@ import (
 // the rest of the longhands, and the shorthands Chrome serialises from
 // them.
 func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
+	if v, ok := fontValueMore(s, p); ok {
+		return v, true
+	}
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 	get := func(q string) string { v, _ := ValueIn(s, q, w, h, sized); return v }
@@ -178,11 +181,6 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 			return "100%", true
 		}
 		return fmtF(s.Font.Stretch) + "%", true
-	case "font-variant-caps":
-		if s.Font.SmallCaps {
-			return "small-caps", true
-		}
-		return "normal", true
 	case "quotes":
 		if s.Quotes == nil {
 			return "auto", true

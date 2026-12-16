@@ -44,7 +44,7 @@ func (f Font) CanvasString() string {
 	if f.Style != "" && f.Style != "normal" {
 		parts = append(parts, f.Style)
 	}
-	if f.SmallCaps {
+	if f.Caps == "small-caps" {
 		parts = append(parts, "small-caps")
 	}
 	switch f.Weight {

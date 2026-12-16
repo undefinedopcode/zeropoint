@@ -475,17 +475,6 @@ func init() {
 		}
 		return false
 	}, nil)
-	reg("font-variant-caps", true, "normal", func(c *computer, v []css.Token) bool {
-		switch kw(v) {
-		case "normal", "unicase", "titling-caps":
-			c.s.Font.SmallCaps = false
-		case "small-caps", "all-small-caps", "petite-caps", "all-petite-caps":
-			c.s.Font.SmallCaps = true
-		default:
-			return false
-		}
-		return true
-	}, nil)
 	reg("line-height", true, "normal", func(c *computer, v []css.Token) bool {
 		if kw(v) == "normal" {
 			c.s.LineHeight = LineHeight{}
