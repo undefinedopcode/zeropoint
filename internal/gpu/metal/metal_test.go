@@ -64,3 +64,36 @@ func TestDraw(t *testing.T) {
 	}
 	r.Present()
 }
+
+// A layer with a perspective (Persp) is drawn perspective-correct: its
+// far side is narrowed and shortened, as w divides it.
+func TestPerspective(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	var l render.List
+	ly := l.BeginLayer(render.Rect{W: 40, H: 40})
+	l.AddQuad(render.Quad{Rect: render.Rect{W: 40, H: 40}, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+	l.EndLayer(ly, 1)
+	l.Layers[ly].Transform = [6]float32{1, 0, 0, 1, 0, 0}
+	l.Layers[ly].Persp = [3]float32{0.01, 0, 1} // w = 1 + x/100
+	r.Draw(&l, nil, 40, 40)
+	px := r.ReadPixels(0, 0, 40, 40, 40)
+	r.Present()
+	if px == nil {
+		t.Fatal("nothing drawn")
+	}
+	red := func(x, y int) bool { return px[(y*40+x)*4] > 128 }
+	// (x, y) goes to (x/w, y/w): the right edge, x = 40, to 28.6; at
+	// x' = 27 (x = 37), the bottom edge is at y' = 40/1.37 = 29.
+	for _, c := range []struct {
+		x, y int
+		want bool
+	}{{5, 5, true}, {20, 5, true}, {35, 5, false}, {5, 35, true}, {27, 20, true}, {27, 35, false}} {
+		if got := red(c.x, c.y); got != c.want {
+			t.Errorf("(%d, %d) red: %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+}
