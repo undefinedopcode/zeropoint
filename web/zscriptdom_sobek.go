@@ -646,7 +646,7 @@ func (e *scriptEnv) setup() {
 	e.handlerProps(html, globalHandlers, elementHandlers)
 	e.handlerProps(e.protos["SVGElement"], globalHandlers, elementHandlers)
 	e.handlerProps(doc, globalHandlers, elementHandlers, "readystatechange visibilitychange fullscreenchange fullscreenerror pointerlockchange pointerlockerror freeze resume")
-	e.handlerProps(vm.GlobalObject().Prototype(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute")
+	e.handlerProps(vm.GlobalObject().Prototype(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute gamepadconnected gamepaddisconnected")
 	e.setupMediaQueryList()
 	e.setupCustomElements()
 	e.setupMutations()
@@ -685,6 +685,7 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 	e.setupEditing()
 	e.setupFullscreen()
 	e.setupNotifications()
+	e.setupGamepads()
 	if o, ok := made.(*sobek.Object); ok {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

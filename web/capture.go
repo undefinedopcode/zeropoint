@@ -855,7 +855,7 @@ func (e *scriptEnv) captureOrigin() string {
 // setFeaturePolicy keeps a page's Permissions-Policy header's say over
 // what's captured.
 func (z *Zero) setFeaturePolicy(values []string) {
-	m := parsePolicy(values, func(k string) bool { return k == "camera" || k == "microphone" || k == "fullscreen" })
+	m := parsePolicy(values, func(k string) bool { return k == "camera" || k == "microphone" || k == "fullscreen" || k == "gamepad" })
 	z.featPolicy.Store(&m)
 }
 

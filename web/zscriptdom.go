@@ -684,7 +684,7 @@ func (e *scriptEnv) setup() {
 	e.handlerProps(e.protos["SVGElement"], globalHandlers, elementHandlers)
 	e.handlerProps(e.protos["MathMLElement"], globalHandlers, elementHandlers)
 	e.handlerProps(doc, globalHandlers, elementHandlers, "readystatechange visibilitychange fullscreenchange fullscreenerror pointerlockchange pointerlockerror freeze resume")
-	e.handlerProps(vm.Global().Proto(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute")
+	e.handlerProps(vm.Global().Proto(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute gamepadconnected gamepaddisconnected")
 	e.setupMediaQueryList()
 	e.setupCustomElements()
 	e.setupMutations()
@@ -723,6 +723,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupEditing()
 	e.setupFullscreen()
 	e.setupNotifications()
+	e.setupGamepads()
 	if o := made.Object(); o != nil {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

@@ -262,6 +262,8 @@ type scriptEnv struct {
 	fs             fsState     // fullscreen.go
 	notes          notesState  // notification.go
 	noteHookFn     sobek.Value // hears notifications' events
+	gp             gpState     // gamepad.go
+	gpHookFn       sobek.Value // hears gamepads connecting and going
 	editFn, clipFn sobek.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
@@ -373,6 +375,7 @@ func (e *scriptEnv) close() {
 	e.queue = nil
 	e.mu.Unlock()
 	e.cancel()
+	e.gpStop()
 	for _, t := range e.timers {
 		if t.t != nil {
 			t.t.Stop()
