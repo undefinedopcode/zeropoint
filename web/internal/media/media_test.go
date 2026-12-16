@@ -57,7 +57,7 @@ func TestDecode(t *testing.T) {
 	}{
 		{"tone.wav", 11025}, {"tone.mp3", 44100}, {"tone.aac", 44100}, {"tone.m4a", 44100}, {"tone-frag.m4a", 44100},
 		{"tone.opus", 48000}, {"tone.ogg", 44100}, {"tone.flac", 44100}, {"tone.webm", 48000}, {"tone-vorbis.webm", 44100},
-		{"tone-opus.mp4", 48000}, {"tone-opus-frag.mp4", 48000}, {"tone-flac.mp4", 44100}, {"tone-flac-frag.mp4", 44100}, {"tone-flac.mka", 44100},
+		{"tone-opus.mp4", 48000}, {"tone-opus-frag.mp4", 48000}, {"tone-flac.mp4", 44100}, {"tone-flac-frag.mp4", 44100}, {"tone-flac.mka", 44100}, {"tone-flac.oga", 44100},
 	} {
 		t.Run(c.file, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/" + c.file)
@@ -117,7 +117,7 @@ func TestDecode(t *testing.T) {
 func TestCanPlay(t *testing.T) {
 	for mime, want := range map[string]string{
 		"audio/mpeg": "probably", "audio/mp4": "maybe", `audio/mp4; codecs="mp4a.40.2"`: "probably",
-		`audio/mp4; codecs="mp4a.40.5"`: "probably", `audio/mp4; codecs="mp4a.40.29"`: "probably", `audio/mp4; codecs="mp4a.40.1"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably",
+		`audio/mp4; codecs="mp4a.40.5"`: "probably", `audio/mp4; codecs="mp4a.40.29"`: "probably", `audio/mp4; codecs="mp4a.40.1"`: "", `audio/ogg; codecs=opus`: "probably", `audio/ogg; codecs="vorbis"`: "probably", `audio/ogg; codecs="flac"`: "probably",
 		"audio/ogg": "maybe", "audio/ogg;codecs=": "maybe", "audio/flac": "probably", "audio/wav": "maybe", `audio/wav; codecs="1"`: "probably",
 		"video/mp4": "maybe", `video/mp4; codecs="avc1.42E01E, mp4a.40.2"`: "probably", `video/mp4; codecs="avc1.6E0028"`: "",
 		`video/mp4; codecs="hvc1.1.6.L93.B0"`: "", "audio/webm": "maybe", `audio/webm; codecs="opus"`: "probably", `video/webm; codecs="vp8, vorbis"`: "probably",

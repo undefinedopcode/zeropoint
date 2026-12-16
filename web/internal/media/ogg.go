@@ -195,7 +195,7 @@ func lastGranule(r *Reader) (int64, error) {
 	return 0, io.EOF
 }
 
-// openOgg decodes Ogg by its first packet: Opus or Vorbis.
+// openOgg decodes Ogg by its first packet: Opus, Vorbis or FLAC.
 func openOgg(b *Buffer) (Stream, error) {
 	o := &oggReader{r: b.NewReader()}
 	p, _, err := o.packet()
@@ -207,6 +207,8 @@ func openOgg(b *Buffer) (Stream, error) {
 		return openOpus(b)
 	case bytes.HasPrefix(p, []byte("\x01vorbis")):
 		return openVorbis(b)
+	case bytes.HasPrefix(p, []byte("\x7fFLAC")):
+		return openOggFLAC(b)
 	}
 	return nil, ErrUnsupported
 }
