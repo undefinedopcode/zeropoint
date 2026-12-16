@@ -47,7 +47,7 @@ type ChunkVideoDecoder interface {
 var ErrCodec = errors.New("not a valid codec string")
 
 // VideoCodec says what a WebCodecs video codec string is: its kind
-// ("vp8", "vp9", "avc"), or ErrCodec, or ErrUnsupported for a kind (or
+// ("vp8", "vp9", "avc", "av1", "hevc"), or ErrCodec, or ErrUnsupported for a kind (or
 // profile) not decoded here.
 func VideoCodec(codec string) (string, error) {
 	switch {
@@ -60,7 +60,7 @@ func VideoCodec(codec string) (string, error) {
 	case strings.HasPrefix(codec, "av01."):
 		return "av1", av1Codec(codec[5:])
 	case strings.HasPrefix(codec, "hev1.") || strings.HasPrefix(codec, "hvc1."):
-		return "", ErrUnsupported
+		return "hevc", hevcCodec(codec[5:])
 	}
 	return "", ErrUnsupported
 }
@@ -154,8 +154,11 @@ func NewChunkVideoDecoder(codec string, desc []byte) (ChunkVideoDecoder, error) 
 	case "av1":
 		d := newAV1Decoder(desc)
 		return &vpxChunks{dec: d, reset: d.Reset, color: func([]byte) (int, bool, bool) { return d.matrix, d.full, true }}, nil
-	case "avc":
+	case "avc", "hevc":
 		a := &avcChunks{d: h264.NewDecoder(), desc: desc}
+		if kind == "hevc" {
+			a.d = newHEVCDecoder()
+		}
 		if err := a.configure(); err != nil {
 			return nil, err
 		}
@@ -276,7 +279,7 @@ func copyPicture(w, h int, y, u, v []byte, ys, us, vs int, tag any) Picture {
 }
 
 type avcChunks struct {
-	d          *h264.Decoder
+	d          nalDecoder
 	desc       []byte
 	lengthSize int // (0: Annex B)
 	out        []Picture
@@ -302,7 +305,7 @@ func (a *avcChunks) Decode(data []byte, key bool, tag any) error {
 	} else {
 		b := annexB(data)
 		if len(b) == 0 {
-			return ErrCodec // (no NAL units: not H.264)
+			return ErrCodec // (no NAL units)
 		}
 		err = a.d.DecodeSample(b, 4)
 	}

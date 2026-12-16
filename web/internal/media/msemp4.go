@@ -261,6 +261,14 @@ func (b *SourceBuffer) mp4Init(d []byte, res *InitResult) error {
 			if tr.priv == nil {
 				return ErrUnsupported
 			}
+		case handler == "vide" && (e.typ == "hvc1" || e.typ == "hev1") && len(e.data) >= 78:
+			tr.video = true
+			tr.codec = "V_MPEGH/ISO/HEVC"
+			tr.w, tr.h = int(binary.BigEndian.Uint16(e.data[24:])), int(binary.BigEndian.Uint16(e.data[26:]))
+			tr.priv = findBox(boxes(e.data[78:]), "hvcC")
+			if tr.priv == nil {
+				return ErrUnsupported
+			}
 		case handler == "vide" && e.typ == "av01" && len(e.data) >= 78:
 			tr.video = true
 			tr.codec = "V_AV1"

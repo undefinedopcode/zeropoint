@@ -37,7 +37,7 @@ VideoDecoder.isConfigSupported({codec: "hev1.1.6.L93.B0"}).then(function (r) { o
 		"closed": "null I420",
 		"audio":  "-0.5/1 250",
 		"vp8":    "true",
-		"hevc":   "false",
+		"hevc":   "true",
 		"error":  "undefined",
 	} {
 		if got := eval(t, z, `String(out.`+k+`)`); got != want {

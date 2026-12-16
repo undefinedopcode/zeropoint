@@ -274,13 +274,18 @@ func (s *mp4Stream) videoTrack(tk, md []box) bool {
 		return false
 	}
 	es := boxes(p[8:])
-	if len(es) == 0 || es[0].typ != "avc1" && es[0].typ != "avc3" && es[0].typ != "av01" || len(es[0].data) < 78 {
+	if len(es) == 0 || es[0].typ != "avc1" && es[0].typ != "avc3" && es[0].typ != "av01" && es[0].typ != "hvc1" && es[0].typ != "hev1" || len(es[0].data) < 78 {
 		return false
 	}
 	e := es[0].data
 	s.vtrack = webmTrack{num: uint64(s.track), video: true, codec: "V_MPEG4/ISO/AVC",
 		w: int(binary.BigEndian.Uint16(e[24:])), h: int(binary.BigEndian.Uint16(e[26:])), priv: findBox(boxes(e[78:]), "avcC")}
-	if es[0].typ == "av01" {
+	if es[0].typ == "hvc1" || es[0].typ == "hev1" {
+		s.vtrack.codec, s.vtrack.priv = "V_MPEGH/ISO/HEVC", findBox(boxes(e[78:]), "hvcC")
+		if s.vtrack.priv == nil {
+			return false
+		}
+	} else if es[0].typ == "av01" {
 		// (AV1's samples are temporal units, as in WebM; its av1C's
 		// optional)
 		s.vtrack.codec, s.vtrack.priv = "V_AV1", findBox(boxes(e[78:]), "av1C")

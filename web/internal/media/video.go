@@ -45,10 +45,10 @@ func OpenVideo(b *Buffer) (Video, error) {
 	return newWebMVideo(tr, &fileTrack{f: f, c: f.cursor(f.clusters), track: tr.num})
 }
 
-// newTrackVideo decodes a picture track's frames: VP8, VP9, AV1 or
-// H.264.
+// newTrackVideo decodes a picture track's frames: VP8, VP9, AV1, H.264
+// or H.265.
 func newTrackVideo(tr *webmTrack, src packetSource) (Video, error) {
-	if tr.codec == "V_MPEG4/ISO/AVC" {
+	if tr.codec == "V_MPEG4/ISO/AVC" || tr.codec == "V_MPEGH/ISO/HEVC" {
 		return newAVCVideo(tr, src)
 	}
 	return newWebMVideo(tr, src)

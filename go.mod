@@ -38,6 +38,8 @@ require (
 require (
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/ebitengine/purego v0.11.0 // indirect
+	github.com/go-avkit/bitstream v0.4.0 // indirect
+	github.com/go-avkit/h265 v0.24.2 // indirect
 	github.com/go-videodsp/kernels v0.29.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/icza/bitio v1.1.0 // indirect

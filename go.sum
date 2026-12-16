@@ -22,6 +22,10 @@ github.com/ebitengine/purego v0.11.0 h1:jhp/D+Nyv7UUW8HAcmcjt2N2rYrYi9m3SL21k0Ua
 github.com/ebitengine/purego v0.11.0/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/go-avkit/av1 v0.9.4 h1:bt8rF6BcKnYXYbG2soCRiSUhgEHbfRbQDjAZxdFj5wI=
 github.com/go-avkit/av1 v0.9.4/go.mod h1:FZ8Uc64o9AwiHq20/tAZkFFK+45nVmtJMsCGWCQj83g=
+github.com/go-avkit/bitstream v0.4.0 h1:cpPNgKWeAjEpTzjORXPH4Advu2BdtCBHloQXSwgl+pk=
+github.com/go-avkit/bitstream v0.4.0/go.mod h1:aA50I8nXKyJu6ElfTHM957BRrx5JjgSYUxs++n5VM8o=
+github.com/go-avkit/h265 v0.24.2 h1:w0ByM/ydnIBGqBn+b9HWBkAJidOSwUZD0m/iNBR907g=
+github.com/go-avkit/h265 v0.24.2/go.mod h1:zxEkIW5Tw0h1pi1KsoHbZaX1xneKIlQHV5qokikUNOk=
 github.com/go-sourcemap/sourcemap v2.1.4+incompatible h1:a+iTbH5auLKxaNwQFg0B+TCYl6lbukKPc7b5x0n1s6Q=
 github.com/go-sourcemap/sourcemap v2.1.4+incompatible/go.mod h1:F8jJfvm2KbVjc5NqelyYJmf/v5J0dwNLS2mL4sNA1Jg=
 github.com/go-text/typesetting v0.3.5 h1:XZPUooClHY0Vf/rFyUyuPRNEkawARaFzLMQcXLSEyPk=

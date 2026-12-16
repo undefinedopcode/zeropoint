@@ -6,12 +6,12 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/media/h264"
 )
 
-// avcVideo decodes an H.264 track's samples (MP4's: NAL units after
-// their lengths, with an avcC to start).
+// avcVideo decodes an H.264 or H.265 track's samples (MP4's: NAL units
+// after their lengths, with an avcC or hvcC to start).
 type avcVideo struct {
 	tr         *webmTrack
 	src        packetSource
-	dec        *h264.Decoder
+	dec        nalDecoder
 	lengthSize int
 	key        bool // a key frame's been decoded since the start or a seek
 	flushed    bool // the end's come: what's held back is out
@@ -19,6 +19,9 @@ type avcVideo struct {
 
 func newAVCVideo(tr *webmTrack, src packetSource) (*avcVideo, error) {
 	v := &avcVideo{tr: tr, src: src, dec: h264.NewDecoder()}
+	if tr.codec == "V_MPEGH/ISO/HEVC" {
+		v.dec = newHEVCDecoder()
+	}
 	n, err := v.dec.DecodeConfig(tr.priv)
 	if err != nil {
 		return nil, ErrUnsupported

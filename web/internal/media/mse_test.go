@@ -12,7 +12,7 @@ import (
 // plays it: the same sound and pictures as the file, by the buffered
 // ranges.
 func TestSource(t *testing.T) {
-	for _, name := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-av1.webm", "clip-h264-frag.mp4", "clip-av1-frag.mp4"} {
+	for _, name := range []string{"clip-vp8.webm", "clip-vp9.webm", "clip-av1.webm", "clip-h264-frag.mp4", "clip-av1-frag.mp4", "clip-hevc-frag.mp4"} {
 		data, err := os.ReadFile("testdata/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -21,6 +21,9 @@ func TestSource(t *testing.T) {
 		mime := `video/webm; codecs="vp8, opus"`
 		if strings.HasSuffix(name, ".mp4") {
 			mime = `video/mp4; codecs="avc1.640014, mp4a.40.2"`
+		}
+		if strings.Contains(name, "hevc") {
+			mime = strings.Replace(mime, "avc1.640014", "hvc1.1.6.L93.B0", 1)
 		}
 		if strings.Contains(name, "av1") {
 			mime = strings.Replace(strings.Replace(mime, "avc1.640014", "av01.0.00M.08", 1), "vp8", "av01.0.00M.08", 1)
@@ -112,8 +115,17 @@ func TestSource(t *testing.T) {
 			k++
 		}
 		// (H.264 holds back as many as it may reorder: two here, to come
-		// out once more comes or the stream ends)
-		if want := map[bool]int{false: 5, true: 3}[strings.Contains(name, "h264")]; k != want {
+		// out once more comes or the stream ends. The H.265 clip's GOPs
+		// are open: the CRA at 0.5 has the frames at 0.3 and 0.4 lead
+		// it, and they go with it, leaving three pictures, all held back)
+		want := 5
+		switch {
+		case strings.Contains(name, "h264"):
+			want = 3
+		case strings.Contains(name, "hevc"):
+			want = 0
+		}
+		if k != want {
 			t.Fatalf("%s: %d frames before the stall", name, k)
 		}
 	}
@@ -123,8 +135,8 @@ func TestSource(t *testing.T) {
 // an error; a type this doesn't play isn't supported.
 func TestSourceErrors(t *testing.T) {
 	src := NewSource()
-	if _, err := src.AddBuffer(`video/mp4; codecs="hev1.1.6.L93.B0"`); err == nil {
-		t.Fatal("HEVC supported")
+	if _, err := src.AddBuffer(`video/mp4; codecs="hev1.4.10.L93.B0"`); err == nil {
+		t.Fatal("HEVC's range extensions supported")
 	}
 	if !SourceSupports(`video/mp4; codecs="avc1.42E01E, mp4a.40.2"`) || SourceSupports(`video/mp4; codecs="avc1.6E0028"`) {
 		t.Fatal("isTypeSupported: mp4")
