@@ -1,0 +1,336 @@
+package layout
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Multi-column layout: a multicol container's content is laid out as one
+// column of the columns' width, then cut between lines or blocks into
+// columns of one height (balanced, unless column-fill: auto and a height
+// say otherwise), painted side by side: each column is the flow's slice,
+// moved across and up.
+
+// columns is a multicol container's columns as laid out.
+type columns struct {
+	w, gap float32 // each one's width, and the gap between
+	h      float32 // their height
+	// starts are where each column starts in the content as laid out in
+	// one column, from the box's top (more columns than asked for when
+	// a height cuts the content short).
+	starts []float32
+}
+
+// isMulticol says whether b lays its content out in columns.
+func isMulticol(b *Box) bool {
+	s := b.Style
+	return s != nil && (s.ColumnCount > 0 || s.ColumnWidth.Kind == style.Fixed) && b.Replaced == nil && b.Kind != Inline &&
+		!isFlex(b) && !isGrid(b) && !isTable(b)
+}
+
+// columnsIn is how many columns of what width, with what gap, a multicol
+// container w wide has.
+func columnsIn(s *style.Style, w float32) (n int, cw, gap float32) {
+	gap = s.Font.Size // normal: 1em
+	if s.ColumnGap.Kind != style.Normal {
+		gap = max(0, s.ColumnGap.Resolve(w))
+	}
+	n = s.ColumnCount
+	if s.ColumnWidth.Kind == style.Fixed {
+		cw := max(1, s.ColumnWidth.Resolve(w))
+		fit := max(1, int((w+gap)/(cw+gap)))
+		if n <= 0 || fit < n {
+			n = fit
+		}
+	}
+	n = max(1, n)
+	return n, max(0, (w-float32(n-1)*gap)/float32(n)), gap
+}
+
+// span is part of the content, from a to b (from the multicol box's top).
+type span struct{ a, b float32 }
+
+// breaks are where content in a multicol box may break between columns:
+// anywhere but inside what's monolithic (a line, with the lines next to
+// it that orphans and widows keep with it; a box that doesn't split),
+// margins between boxes cut off at a break; and where it must.
+type breaks struct {
+	mono, gaps []span
+	forced     []float32
+}
+
+// splits says whether content may break between columns inside c.
+func splits(c *Box) bool {
+	s := c.Style
+	return c.Kind == Block && c.Replaced == nil && !isFlex(c) && !isGrid(c) && !isTable(c) && c.cols == nil &&
+		s.OverflowX == "visible" && s.OverflowY == "visible" && s.Breaks.Inside != "avoid" && s.Breaks.Inside != "avoid-column" &&
+		!sizeContained(s)
+}
+
+// sizeContained says whether a box has size containment (which makes it
+// monolithic).
+func sizeContained(s *style.Style) bool {
+	for _, w := range strings.Fields(s.Contain) {
+		if w == "size" || w == "strict" {
+			return true
+		}
+	}
+	return false
+}
+
+func forcedBreak(k string) bool { return k == "column" || k == "always" }
+func avoidBreak(k string) bool  { return k == "avoid" || k == "avoid-column" }
+
+// add notes the breaks in b (at oy): its lines (two at least kept
+// together at each end of a paragraph, as orphans and widows default to)
+// and its blocks.
+func (bk *breaks) add(b *Box, oy float32) {
+	var ls []*Line
+	for _, ln := range b.Lines {
+		if !ln.Empty {
+			ls = append(ls, ln)
+		}
+	}
+	for i := 0; i < len(ls); {
+		j := i + 1
+		if i == 0 {
+			j = min(len(ls), 2) // orphans
+		}
+		if len(ls)-j < 2 {
+			j = len(ls) // widows
+		}
+		bk.mono = append(bk.mono, span{oy + ls[i].Y, oy + ls[j-1].Y + ls[j-1].H})
+		i = j
+	}
+	var prev *Box
+	for _, c := range b.Children {
+		if c.Kind != Block || isAbs(c) {
+			continue
+		}
+		y := oy + c.Y
+		if isFloat(c) {
+			bk.mono = append(bk.mono, span{y, y + c.H})
+			continue
+		}
+		if prev != nil {
+			pb := oy + prev.Y + prev.H
+			switch {
+			case forcedBreak(c.Style.Breaks.Before) || forcedBreak(prev.Style.Breaks.After):
+				bk.forced = append(bk.forced, y)
+				bk.gaps = append(bk.gaps, span{min(pb, y), y})
+			case avoidBreak(c.Style.Breaks.Before) || avoidBreak(prev.Style.Breaks.After):
+				bk.mono = append(bk.mono, span{pb - 1, y + 1})
+			default:
+				bk.gaps = append(bk.gaps, span{min(pb, y), y})
+			}
+		}
+		if splits(c) {
+			// Not inside its borders and padding, nor between them and
+			// what's in it.
+			if t := c.B[0] + c.P[0]; t > 0 {
+				bk.mono = append(bk.mono, span{y, y + t + 1})
+			}
+			if e := c.B[2] + c.P[2]; e > 0 {
+				bk.mono = append(bk.mono, span{y + c.H - e - 1, y + c.H})
+			}
+			bk.add(c, y)
+		} else {
+			bk.mono = append(bk.mono, span{y, y + c.H})
+		}
+		prev = c
+	}
+}
+
+// merge joins the monolithic spans that overlap (not those that only
+// touch: lines one under another may break between).
+func (bk *breaks) merge() {
+	slices.SortFunc(bk.mono, func(x, y span) int { return cmp.Compare(x.a, y.a) })
+	var out []span
+	for _, m := range bk.mono {
+		if n := len(out); n > 0 && m.a < out[n-1].b-0.01 {
+			out[n-1].b = max(out[n-1].b, m.b)
+			continue
+		}
+		out = append(out, m)
+	}
+	bk.mono = out
+}
+
+// at is where a column from cur at most h tall breaks: where it ends,
+// and where the next starts (past a margin cut off there).
+func (bk *breaks) at(cur, h, end float32) (stop, next float32) {
+	const eps = 0.01
+	for _, f := range bk.forced {
+		if f > cur+eps && f <= cur+h+eps && f < end-eps {
+			return bk.cut(f)
+		}
+	}
+	if end-cur <= h+eps {
+		return end, -1
+	}
+	y := cur + h
+	for range 64 {
+		moved := false
+		for _, m := range bk.mono {
+			if m.a < y-eps && y < m.b-eps {
+				if m.a > cur+eps {
+					y = m.a // before what can't break
+				} else {
+					y = m.b // (taller than a column: it overflows it)
+				}
+				moved = true
+			}
+		}
+		if !moved {
+			break
+		}
+	}
+	if y >= end-eps {
+		return end, -1
+	}
+	return bk.cut(y)
+}
+
+// cut is a break at y: a margin there is cut off (what's before ends at
+// its start, what's after starts at its end).
+func (bk *breaks) cut(y float32) (stop, next float32) {
+	for _, g := range bk.gaps {
+		if y >= g.a-0.01 && y <= g.b+0.01 {
+			return g.a, g.b
+		}
+	}
+	return y, y
+}
+
+// balance cuts b's content, laid out in one column flowH tall, into n
+// columns (or as many as its height ownH, if it has one, needs), and
+// gives their height.
+func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) float32 {
+	top := b.B[0] + b.P[0]
+	// The content ends at its last box's border edge: the margin after
+	// is cut off at the columns' end.
+	end := top
+	for _, ln := range b.Lines {
+		end = max(end, ln.Y+ln.H)
+	}
+	for _, c := range b.Children {
+		if c.Kind == Block && !isAbs(c) {
+			end = max(end, c.Y+c.H)
+		}
+	}
+	if end <= top {
+		end = top + flowH
+	}
+	flowH = end - top
+	var bk breaks
+	bk.add(b, 0)
+	bk.merge()
+	// fill cuts the content into columns h tall (taller where what won't
+	// break is), giving where each starts and the tallest.
+	fill := func(h float32) ([]float32, float32) {
+		starts, cur, most := []float32{top}, top, float32(0)
+		for len(starts) < 1000 {
+			stop, next := bk.at(cur, max(h, 1), end)
+			most = max(most, stop-cur)
+			if next < 0 || next <= cur {
+				break
+			}
+			cur = next
+			starts = append(starts, cur)
+		}
+		return starts, most
+	}
+	var h float32
+	if b.Style.Multicol.Fill == "auto" && ownH >= 0 {
+		h = ownH
+	} else {
+		lo, hi := flowH/float32(n), max(flowH, 1)
+		if s, _ := fill(lo); len(s) <= n {
+			hi = lo
+		}
+		for range 24 {
+			if hi-lo < 0.25 {
+				break
+			}
+			mid := (lo + hi) / 2
+			if s, _ := fill(mid); len(s) <= n {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		h = hi
+		if ownH >= 0 {
+			h = min(h, ownH)
+		}
+	}
+	starts, most := fill(h)
+	if ownH >= 0 {
+		most = ownH
+	}
+	b.cols = &columns{w: cw, gap: gap, h: most, starts: starts}
+	return most
+}
+
+// colShift is how far content at y in the page (as laid out in one
+// column) in multicol box b moves to show in its column.
+func (b *Box) colShift(y float32) (dx, dy float32) {
+	k := 0
+	for i, st := range b.cols.starts {
+		if y >= b.Y+st-0.01 {
+			k = i
+		}
+	}
+	return float32(k) * (b.cols.w + b.cols.gap), b.B[0] + b.P[0] - b.cols.starts[k]
+}
+
+// inColumns runs f (painting what's in multicol box b) once a column, each
+// time clipped to the column's slice of the content and moved to it.
+func (pt *painter) inColumns(b *Box, f func()) { pt.inColumnsOf(b, nil, f) }
+
+// inColumnsOf is inColumns for what's in the columns that box c (if not
+// nil) reaches.
+func (pt *painter) inColumnsOf(b, c *Box, f func()) {
+	cs := b.cols
+	dx, dy := pt.dx, pt.dy
+	const far = 1e7
+	for k, st := range cs.starts {
+		if c != nil {
+			if k > 0 && c.Y+c.H+extentPast(c) <= b.Y+st || k+1 < len(cs.starts) && c.Y >= b.Y+cs.starts[k+1] {
+				continue // (not in this column)
+			}
+		}
+		y0, y1 := b.Y+st, float32(far)
+		if k == 0 {
+			y0 = -far
+		}
+		if k+1 < len(cs.starts) {
+			y1 = b.Y + cs.starts[k+1]
+		}
+		pt.dx, pt.dy = dx+float32(k)*(cs.w+cs.gap), dy+b.B[0]+b.P[0]-st
+		pt.pushClip(-far, y0, 2*far, y1-y0)
+		f()
+		pt.popClip()
+	}
+	pt.dx, pt.dy = dx, dy
+}
+
+// columnRules draws the rules between a multicol box's columns.
+func (pt *painter) columnRules(b *Box) {
+	r := b.Style.Multicol.Rule
+	if !r.Visible() || len(b.cols.starts) < 2 {
+		return
+	}
+	cs := b.cols
+	x, y := b.X+b.B[3]+b.P[3], b.Y+b.B[0]+b.P[0]
+	for k := 1; k < len(cs.starts); k++ {
+		cx := x + float32(k)*(cs.w+cs.gap) - cs.gap/2 - r.Width/2
+		pt.p.Rect(cx+pt.dx, y+pt.dy, r.Width, cs.h, zc(r.Color))
+	}
+}
+
+// extentPast is how far c's content reaches below its box.
+func extentPast(c *Box) float32 { return max(0, extent(c)-(c.Y+c.H)) }

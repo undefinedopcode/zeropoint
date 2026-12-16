@@ -1809,3 +1809,18 @@ out.join("|")`)
 		t.Errorf("after a wheel: %s", got)
 	}
 }
+
+// Multi-column: content in columns of balanced height, what avoids
+// breaking inside kept whole, its rects where it shows.
+func TestMulticol(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin: 0">
+<div id=m style="columns: 3; column-gap: 10px; width: 320px; column-rule: 1px solid">
+<div style="height: 50px; break-inside: avoid"></div><div id=b style="height: 50px; break-inside: avoid"></div>
+<div id=c style="height: 50px; break-inside: avoid"></div></div><div id=after style="height: 5px"></div>`), "https://e.com/")
+	z.relayout()
+	got := eval(t, z, `var r = id => { var b = document.getElementById(id).getBoundingClientRect(); return [b.x, b.y, b.width].join(","); };
+[r("m"), r("b"), r("c"), r("after"), getComputedStyle(m).columnRuleStyle, getComputedStyle(m).breakInside].join("|")`)
+	if want := "0,0,320|110,0,100|220,0,100|0,50,800|solid|auto"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

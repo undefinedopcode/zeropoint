@@ -94,6 +94,8 @@ type Reset struct {
 	SnapType      SnapType
 	SnapAlign     [2]string
 	SnapStop      bool
+	Multicol      Multicol
+	Breaks        Breaks
 	Display       Display
 	// WasInline: an out-of-flow box's display was inline-level before
 	// it was made a block, so its static position is on its line (a

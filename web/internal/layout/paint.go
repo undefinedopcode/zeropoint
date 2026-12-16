@@ -449,34 +449,44 @@ func (pt *painter) frame(b *Box, f func()) {
 	if fixed {
 		pt.dy = 0
 	}
-	n := 0
-	for i := len(chain) - 1; i >= 0; i-- {
-		a := chain[i]
-		if a.Kind == Inline {
-			continue
+	// Each ancestor's place, outermost first; in a multicol one, b is
+	// painted in each column it reaches.
+	var from func(i int)
+	from = func(i int) {
+		for ; i >= 0; i-- {
+			a := chain[i]
+			if a.Kind == Inline {
+				continue
+			}
+			sx, sy := pt.sticky(a)
+			tx, ty := shift(a)
+			pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
+			if pt.clips(a) {
+				pt.clipTo(a)
+				defer pt.popClip()
+				ox, oy := pt.pg.scrollOf(a)
+				pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
+			}
+			if a.cols != nil {
+				pt.inColumnsOf(a, b, func() { from(i - 1) })
+				return
+			}
 		}
-		sx, sy := pt.sticky(a)
-		tx, ty := shift(a)
+		sx, sy := pt.sticky(b)
+		tx, ty := shift(b)
 		pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
-		if pt.clips(a) {
-			pt.clipTo(a)
-			n++
-			ox, oy := pt.pg.scrollOf(a)
-			pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
-		}
+		f()
 	}
-	sx, sy := pt.sticky(b)
-	tx, ty := shift(b)
-	pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
-	f()
-	for range n {
-		pt.popClip()
-	}
+	from(len(chain) - 1)
 	pt.dx, pt.dy = dx, dy
 }
 
 // inside runs f clipped to b's padding box, and scrolled, if b clips.
 func (pt *painter) inside(b *Box, f func()) {
+	if b.cols != nil {
+		g := f
+		f = func() { pt.inColumns(b, g) }
+	}
 	if !pt.clips(b) {
 		f()
 		return
@@ -602,6 +612,9 @@ func (pt *painter) own(b *Box) {
 	}
 	if b.Replaced != nil && ctl == 0 {
 		pt.replaced(b)
+	}
+	if b.cols != nil {
+		pt.columnRules(b)
 	}
 }
 
@@ -1123,12 +1136,27 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 		}
 		add0(n, x, y, w, h)
 	}
+	// What's in columns is moved into them.
+	var multi []*Box
+	add1 := add
+	add = func(n *dom.Node, x, y, w, h float32) {
+		for i := len(multi) - 1; i >= 0; i-- {
+			dx, dy := multi[i].colShift(y)
+			x, y = x+dx, y+dy
+		}
+		add1(n, x, y, w, h)
+	}
 	var walk func(b *Box)
 	walk = func(b *Box) {
 		if m, _, ok := transformOf(b); ok {
 			saved, savedPlain := xf, plain
 			xf, plain = xf.mul(m), false
 			defer func() { xf, plain = saved, savedPlain }()
+		}
+		if b.cols != nil {
+			defer func(n int) { multi = multi[:n] }(len(multi))
+			add(b.Node, b.X, b.Y, b.W, b.H) // (itself not moved)
+			multi = append(multi, b)
 		}
 		if (b.Kind == Block || b.Kind == Atomic) && b.Pseudo == "" && b.Node != nil && !b.Anonymous {
 			add(b.Node, b.X, b.Y, b.W, b.H)

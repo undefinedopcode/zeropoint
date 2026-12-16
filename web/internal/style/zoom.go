@@ -58,7 +58,7 @@ var unzoomed = func() map[string]bool {
 
 // zoomInitial are the reset properties whose initial values are lengths
 // (zoomed for an element under a zoom).
-var zoomInitial = []string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "outline-width"}
+var zoomInitial = []string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "outline-width", "column-rule-width"}
 
 // zoomInherited are the inherited properties that can be lengths: an
 // element whose zoom isn't its parent's has them zoomed again.

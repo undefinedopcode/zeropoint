@@ -136,6 +136,8 @@ func paintOnly(a, b *style.Style) bool {
 		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale = nil, nil, nil, nil, nil
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.TransformOriginZ, s.Perspective, s.PerspectiveOrigin, s.Preserve3D, s.BackfaceHidden, s.TransformBox = 0, 0, nil, false, false, ""
+		s.Multicol.Rule = style.BorderSide{}
+		s.ScrollMargin, s.ScrollPadding, s.SnapType, s.SnapAlign, s.SnapStop = [4]float32{}, [4]style.Length{}, style.SnapType{}, [2]string{}, false
 		s.Filters, s.Filter, s.BackdropFilter = nil, nil, nil
 		s.ClipInset, s.ClipPath, s.Clip, s.Mask = nil, nil, nil, nil
 		s.Motion = style.Motion{}
@@ -185,5 +187,6 @@ var paintProp = map[string]bool{
 	"visibility": true, "cursor": true, "pointer-events": true, "accent-color": true, "caret-color": true,
 	"box-shadow": true, "outline-offset": true, "opacity": true, "z-index": true,
 	"transform": true, "translate": true, "rotate": true, "scale": true, "transform-origin": true, "perspective": true, "perspective-origin": true, "transform-style": true, "backface-visibility": true, "transform-box": true,
+	"column-rule-color": true, "column-rule-style": true, "column-rule-width": true,
 	"filter": true, "backdrop-filter": true, "clip-path": true, "clip": true,
 }

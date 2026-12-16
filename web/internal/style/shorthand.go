@@ -105,7 +105,6 @@ var aliases = map[string]string{
 	"-webkit-box-ordinal-group": "order", "-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
 	"max-inline-size": "max-width", "max-block-size": "max-height",
-	"page-break-before": "", "page-break-after": "", "page-break-inside": "",
 	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
 	"-webkit-font-smoothing": "", "-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
 }

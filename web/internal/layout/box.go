@@ -56,6 +56,8 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// cols are a multicol container's columns as laid out (multicol.go).
+	cols *columns
 	// foreign: a <foreignObject>'s box, the <svg>'s it's in (foreign.go).
 	foreign *Box
 	// Tracks are a grid container's column and row sizes as laid out.

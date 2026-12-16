@@ -53,7 +53,7 @@ func Reach(b *Box) (x, y float32) {
 		if !top {
 			right, bottom = max(right, x.X+x.W+x.M[1]+b.P[1]), max(bottom, x.Y+x.H+x.M[2]+b.P[2])
 			cs := x.Style
-			if cs.OverflowX != "visible" || cs.OverflowY != "visible" {
+			if cs.OverflowX != "visible" || cs.OverflowY != "visible" || x.cols != nil {
 				return
 			}
 		}

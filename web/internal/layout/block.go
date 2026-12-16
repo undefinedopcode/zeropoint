@@ -181,7 +181,7 @@ func bfcRoot(b *Box, root bool) bool {
 		return true
 	}
 	s := b.Style
-	if s.OutOfFlow() || s.Float != "none" || s.OverflowX != "visible" && s.OverflowX != "clip" ||
+	if s.OutOfFlow() || s.Float != "none" || isMulticol(b) || s.OverflowX != "visible" && s.OverflowX != "clip" ||
 		s.OverflowY != "visible" && s.OverflowY != "clip" {
 		return true
 	}
@@ -295,6 +295,7 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 // block's content box starting at cx and its border box's top at by.
 func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by float32) {
 	b.fullAt = nil // whatever it was laid out as before, it isn't now
+	b.cols = nil
 	edges(b, cbW)
 	s := b.Style
 	w := l.widthOf(b, cbW)
@@ -311,6 +312,11 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
 	b.W = w + hz
+	// What's in it is laid out lw wide: a column's width, in columns.
+	lw, ncols, colGap := w, 0, float32(0)
+	if isMulticol(b) {
+		ncols, lw, colGap = columnsIn(s, w)
+	}
 	b.Baseline, b.LastBaseline = -1, -1
 	b.Lines = nil
 
@@ -352,8 +358,8 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		w = b.W - hz
 	case l.inlineContent(b):
 		top, left := b.B[0]+b.P[0], b.B[3]+b.P[3]
-		contentH = l.inline(b, w, pct, fc, bx+left, by+top)
-		l.ellipsize(b, w)
+		contentH = l.inline(b, lw, pct, fc, bx+left, by+top)
+		l.ellipsize(b, lw)
 		for _, ln := range b.Lines {
 			ln.X += left
 			ln.Y += top
@@ -377,10 +383,13 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		}
 		l.outOfFlowChildren(b, w, pct, 0)
 	default:
-		contentH = l.blocks(b, w, pct, collapseTop, collapseBottom, fc, bx, by)
-		if ownH >= 0 && pct < 0 {
+		contentH = l.blocks(b, lw, pct, collapseTop, collapseBottom, fc, bx, by)
+		if ownH >= 0 && pct < 0 && ncols == 0 {
 			contentH = ownH
 		}
+	}
+	if ncols > 0 {
+		contentH = l.balance(b, contentH, ownH, ncols, lw, colGap)
 	}
 	// A formatting context's root holds its floats.
 	if isRoot && b.Replaced == nil && len(fc.list) > 0 {
@@ -900,8 +909,8 @@ func place(b *Box, ox, oy float32) {
 // extent is how far down the content reaches.
 func extent(b *Box) float32 {
 	y := b.Y + b.H
-	if b.Style != nil && (b.Style.OverflowY == "hidden" || b.Style.OverflowY == "clip") {
-		return y
+	if b.Style != nil && (b.Style.OverflowY == "hidden" || b.Style.OverflowY == "clip") || b.cols != nil {
+		return y // (columns: what's in it is moved up into them)
 	}
 	for _, c := range b.Children {
 		if c.Kind == Block && c.Style.Position != "fixed" {

@@ -22,6 +22,8 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 		return fontValue(vals), true
 	case "font-variant":
 		return variantShorthandValue(vals), true
+	case "page-break-before", "page-break-after", "page-break-inside":
+		return LegacyBreak(vals[0]), true
 	case "mask-position", "-webkit-mask-position":
 		return vals[0] + " " + vals[1], true
 	case "-webkit-box-orient":

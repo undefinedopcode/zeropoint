@@ -1794,6 +1794,11 @@ func (st *inlineStyle) write(ds []decl) {
 }
 
 func (st *inlineStyle) get(prop string) string {
+	if l, ok := strings.CutPrefix(prop, "page-"); ok && strings.HasPrefix(l, "break-") {
+		if v := st.get(l); v != "" {
+			return style.LegacyBreak(v) // (a legacy shorthand: its longhand's, as it says it)
+		}
+	}
 	for _, d := range st.decls() {
 		if d.prop == prop {
 			return d.value
@@ -1817,8 +1822,18 @@ func (st *inlineStyle) valid(prop, value string) bool {
 }
 
 func (st *inlineStyle) set(prop, value, prio string) {
-	ds := slices.Clone(st.decls())
 	value = strings.TrimSpace(value)
+	if l, ok := strings.CutPrefix(prop, "page-"); ok && strings.HasPrefix(l, "break-") {
+		// A legacy shorthand sets its longhand.
+		if value != "" && !st.valid(prop, value) {
+			return
+		}
+		if strings.EqualFold(value, "always") {
+			value = "page"
+		}
+		prop = l
+	}
+	ds := slices.Clone(st.decls())
 	if value != "" && !st.valid(prop, value) {
 		return
 	}
