@@ -17,11 +17,29 @@ import (
 // columns is a multicol container's columns as laid out.
 type columns struct {
 	w, gap float32 // each one's width, and the gap between
-	h      float32 // their height
-	// starts are where each column starts in the content as laid out in
-	// one column, from the box's top (more columns than asked for when
-	// a height cuts the content short).
-	starts []float32
+	h      float32 // their height (the first set's)
+	// pieces are where the content as laid out in one column shows: each
+	// column (more than asked for when a height cuts the content short),
+	// and each spanner (column-span: all) between sets of them.
+	pieces []piece
+	sets   []colSet
+}
+
+// piece is part of a multicol box's content, from start (as laid out in
+// one column, from the box's top) to the next piece's start, shown moved
+// across by x, its top at out (from the box's top).
+type piece struct{ start, x, out float32 }
+
+// colSet is a set of columns between spanners: pieces first to first+n,
+// h tall from top (from the box's top), for drawing rules between them.
+type colSet struct {
+	first, n int
+	top, h   float32
+}
+
+// spanner says whether c, in a multicol box, spans its columns.
+func spanner(c *Box) bool {
+	return c.Style != nil && c.Style.Multicol.Span && c.Kind == Block && !outOfFlow(c)
 }
 
 // isMulticol says whether b lays its content out in columns.
@@ -228,10 +246,11 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 	var bk breaks
 	bk.add(b, 0)
 	bk.merge()
-	// fill cuts the content into columns h tall (taller where what won't
-	// break is), giving where each starts and the tallest.
-	fill := func(h float32) ([]float32, float32) {
-		starts, cur, most := []float32{top}, top, float32(0)
+	// fill cuts the content from start to end into columns h tall
+	// (taller where what won't break is), giving where each starts and
+	// the tallest.
+	fill := func(start, end, h float32) ([]float32, float32) {
+		starts, cur, most := []float32{start}, start, float32(0)
 		for len(starts) < 1000 {
 			stop, next := bk.at(cur, max(h, 1), end)
 			most = max(most, stop-cur)
@@ -243,48 +262,109 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 		}
 		return starts, most
 	}
-	var h float32
-	if b.Style.Multicol.Fill == "auto" && ownH >= 0 {
-		h = ownH
-	} else {
-		lo, hi := flowH/float32(n), max(flowH, 1)
-		if s, _ := fill(lo); len(s) <= n {
-			hi = lo
-		}
-		for range 24 {
-			if hi-lo < 0.25 {
-				break
+	// set balances the content from start to end into n columns (or
+	// fills them ownH tall), giving where they start and their height.
+	set := func(start, end, ownH float32) ([]float32, float32) {
+		flowH := end - start
+		var h float32
+		if b.Style.Multicol.Fill == "auto" && ownH >= 0 {
+			h = ownH
+		} else {
+			lo, hi := flowH/float32(n), max(flowH, 1)
+			if s, _ := fill(start, end, lo); len(s) <= n {
+				hi = lo
 			}
-			mid := (lo + hi) / 2
-			if s, _ := fill(mid); len(s) <= n {
-				hi = mid
-			} else {
-				lo = mid
+			for range 24 {
+				if hi-lo < 0.25 {
+					break
+				}
+				mid := (lo + hi) / 2
+				if s, _ := fill(start, end, mid); len(s) <= n {
+					hi = mid
+				} else {
+					lo = mid
+				}
+			}
+			h = hi
+			if ownH >= 0 {
+				h = min(h, ownH)
 			}
 		}
-		h = hi
+		starts, most := fill(start, end, h)
 		if ownH >= 0 {
-			h = min(h, ownH)
+			most = ownH
+		}
+		return starts, most
+	}
+	cs := &columns{w: cw, gap: gap}
+	b.cols = cs
+	// Sets of columns, between the spanners.
+	var sps []*Box
+	for _, c := range b.Children {
+		if spanner(c) {
+			sps = append(sps, c)
 		}
 	}
-	starts, most := fill(h)
-	if ownH >= 0 {
-		most = ownH
+	if len(sps) == 0 {
+		starts, most := set(top, end, ownH)
+		for k, st := range starts {
+			cs.pieces = append(cs.pieces, piece{st, float32(k) * (cw + gap), top})
+		}
+		cs.h = most
+		cs.sets = []colSet{{0, len(starts), top, most}}
+		return most
 	}
-	b.cols = &columns{w: cw, gap: gap, h: most, starts: starts}
-	return most
+	out, from := top, top // where the next set goes, and where its content starts
+	addSet := func(to float32) {
+		// (Its content is from its first box's border edge to its
+		// last's: the margins round it are between it and what's next.)
+		first, last := to, from
+		for _, ln := range b.Lines {
+			if ln.Y >= from-0.01 && ln.Y+ln.H <= to+0.01 {
+				first, last = min(first, ln.Y), max(last, ln.Y+ln.H)
+			}
+		}
+		for _, c := range b.Children {
+			if c.Kind == Block && !isAbs(c) && !spanner(c) && c.Y >= from-0.01 && c.Y < to {
+				first, last = min(first, c.Y), max(last, c.Y+c.H)
+			}
+		}
+		if last <= first+0.01 {
+			out += to - from
+			return // (nothing in it but margins)
+		}
+		out += first - from
+		starts, most := set(first, last, -1)
+		cs.sets = append(cs.sets, colSet{len(cs.pieces), len(starts), out, most})
+		for k, st := range starts {
+			cs.pieces = append(cs.pieces, piece{st, float32(k) * (cw + gap), out})
+		}
+		if cs.h == 0 {
+			cs.h = most
+		}
+		out += most + (to - last) // (and the margin after it)
+	}
+	for _, sp := range sps {
+		addSet(sp.Y)
+		cs.pieces = append(cs.pieces, piece{sp.Y, 0, out})
+		out += sp.H
+		from = sp.Y + sp.H
+	}
+	addSet(max(end, from))
+	return out - top
 }
 
 // colShift is how far content at y in the page (as laid out in one
 // column) in multicol box b moves to show in its column.
 func (b *Box) colShift(y float32) (dx, dy float32) {
 	k := 0
-	for i, st := range b.cols.starts {
-		if y >= b.Y+st-0.01 {
+	for i, p := range b.cols.pieces {
+		if y >= b.Y+p.start-0.01 {
 			k = i
 		}
 	}
-	return float32(k) * (b.cols.w + b.cols.gap), b.B[0] + b.P[0] - b.cols.starts[k]
+	p := b.cols.pieces[k]
+	return p.x, p.out - p.start
 }
 
 // inColumns runs f (painting what's in multicol box b) once a column, each
@@ -297,9 +377,10 @@ func (pt *painter) inColumnsOf(b, c *Box, f func()) {
 	cs := b.cols
 	dx, dy := pt.dx, pt.dy
 	const far = 1e7
-	for k, st := range cs.starts {
+	for k, p := range cs.pieces {
+		st := p.start
 		if c != nil {
-			if k > 0 && c.Y+c.H+extentPast(c) <= b.Y+st || k+1 < len(cs.starts) && c.Y >= b.Y+cs.starts[k+1] {
+			if k > 0 && c.Y+c.H+extentPast(c) <= b.Y+st || k+1 < len(cs.pieces) && c.Y >= b.Y+cs.pieces[k+1].start {
 				continue // (not in this column)
 			}
 		}
@@ -307,10 +388,10 @@ func (pt *painter) inColumnsOf(b, c *Box, f func()) {
 		if k == 0 {
 			y0 = -far
 		}
-		if k+1 < len(cs.starts) {
-			y1 = b.Y + cs.starts[k+1]
+		if k+1 < len(cs.pieces) {
+			y1 = b.Y + cs.pieces[k+1].start
 		}
-		pt.dx, pt.dy = dx+float32(k)*(cs.w+cs.gap), dy+b.B[0]+b.P[0]-st
+		pt.dx, pt.dy = dx+p.x, dy+p.out-st
 		pt.pushClip(-far, y0, 2*far, y1-y0)
 		f()
 		pt.popClip()
@@ -321,14 +402,16 @@ func (pt *painter) inColumnsOf(b, c *Box, f func()) {
 // columnRules draws the rules between a multicol box's columns.
 func (pt *painter) columnRules(b *Box) {
 	r := b.Style.Multicol.Rule
-	if !r.Visible() || len(b.cols.starts) < 2 {
+	if !r.Visible() {
 		return
 	}
 	cs := b.cols
-	x, y := b.X+b.B[3]+b.P[3], b.Y+b.B[0]+b.P[0]
-	for k := 1; k < len(cs.starts); k++ {
-		cx := x + float32(k)*(cs.w+cs.gap) - cs.gap/2 - r.Width/2
-		pt.p.Rect(cx+pt.dx, y+pt.dy, r.Width, cs.h, zc(r.Color))
+	x := b.X + b.B[3] + b.P[3]
+	for _, set := range cs.sets {
+		for k := 1; k < set.n; k++ {
+			cx := x + float32(k)*(cs.w+cs.gap) - cs.gap/2 - r.Width/2
+			pt.p.Rect(cx+pt.dx, b.Y+set.top+pt.dy, r.Width, set.h, zc(r.Color))
+		}
 	}
 }
 

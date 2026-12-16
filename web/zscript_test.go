@@ -1825,6 +1825,22 @@ func TestMulticol(t *testing.T) {
 	}
 }
 
+// column-span: all lays a box the multicol box's width between sets of
+// columns, each balanced on its own.
+func TestColumnSpan(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin: 0">
+<div id=m style="columns: 2; column-gap: 0; width: 200px">
+<div style="height: 40px"></div><div id=a style="height: 40px"></div>
+<h2 id=s style="column-span: all; margin: 10px 0; height: 20px"></h2>
+<div id=b style="height: 30px"></div><div id=c style="height: 30px"></div></div>`), "https://e.com/")
+	z.relayout()
+	got := eval(t, z, `var r = id => { var b = document.getElementById(id).getBoundingClientRect(); return [b.x, b.y, b.width].join(","); };
+[r("m"), r("a"), r("s"), r("b"), r("c"), m.offsetHeight, getComputedStyle(s).columnSpan].join("|")`)
+	if want := "0,0,200|100,0,100|0,50,200|0,80,100|100,80,100|110|all"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 // Scrollbars, overscroll-behavior, image-rendering, skip-ink,
 // font-size-adjust and font-synthesis: their values, and a wheel at a
 // contained box's end not scrolling the page.

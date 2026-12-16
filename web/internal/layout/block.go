@@ -474,6 +474,12 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	var cursor float32
 	pending := mstrut{}
 	var queued []*Box // floats waiting for where the next box goes
+	// In columns, what spans them (column-span: all) is laid out the
+	// multicol box's width.
+	spanW := float32(-1)
+	if isMulticol(b) {
+		spanW = b.W - (b.B[1] + b.B[3] + b.P[1] + b.P[3])
+	}
 	place := func(y float32) {
 		for _, f := range queued {
 			l.float(f, w, ownH, fc, y, cl, cr, ox, oy)
@@ -498,12 +504,16 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			}
 			continue
 		}
-		edges(c, w)
+		cw := w
+		if spanW >= 0 && spanner(c) {
+			cw = spanW
+		}
+		edges(c, cw)
 		// Where c's border box goes, before it's laid out: its margins
 		// collapsed with what's above.
 		rel := top
 		if !atTop {
-			rel = top + cursor + pending.join(l.leadStrut(c, w)).v()
+			rel = top + cursor + pending.join(l.leadStrut(c, cw)).v()
 		}
 		cleared := false
 		mark, waiting := len(fc.list), append([]*Box(nil), queued...)
@@ -517,7 +527,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 				}
 			}
 			avoid := bfcRoot(c, false) && len(fc.list) > 0
-			cbw, x := w, left
+			cbw, x := cw, left
 			if avoid {
 				// A formatting context's root doesn't overlap floats: it
 				// narrows beside them, or moves down past them.
