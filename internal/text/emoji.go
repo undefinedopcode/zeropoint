@@ -214,3 +214,9 @@ func colorGlyph(face *font.Face, id font.GID, size float32) (Bitmap, bool) {
 	draw.CatmullRom.Scale(dst, dst.Rect, src, src.Bounds(), draw.Src, nil)
 	return Bitmap{W: w, H: h, Left: left, Top: top, Pix: dst.Pix, Color: true}, true
 }
+
+// ColorGlyph is glyph id of face as a colour bitmap at size px (false if
+// it isn't one): what draws an emoji with no outline.
+func ColorGlyph(face *font.Face, id font.GID, size float32) (Bitmap, bool) {
+	return colorGlyph(face, id, size)
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-text/typesetting/font"
 	"github.com/undefinedopcode/zeropoint/internal/icon"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -739,6 +740,11 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 			} else {
 				ce.ctx.FillUser(path, false)
 			}
+			// Colour glyphs are drawn as they are, stroked or filled.
+			for _, im := range r.imgs {
+				ce.ctx.DrawImage(im.img, 0, 0, float64(im.img.W), float64(im.img.H),
+					x+(im.x+ox)*k, y+im.y+r.shift, im.w*k, im.h)
+			}
 			return js.Undefined
 		})
 	}
@@ -868,11 +874,19 @@ func (e *scriptEnv) setupImageData(def func(*js.Object, string, func(js.Call) js
 // where alignment and the baseline put it.
 type textRun struct {
 	segs          []icon.Seg
+	imgs          []textImage // colour glyphs (emoji), drawn as images
 	width         float64
 	alignX, shift float64 // added to x and y
 	// Measures, from the alphabetic baseline (up positive).
 	left, right, top, bottom float64 // the ink's bounds
 	ascent, descent          float64 // the font's
+}
+
+// textImage is a colour glyph of a text run: where it goes (from the
+// run's origin, y down) and its pixels.
+type textImage struct {
+	img        canvas2d.Image
+	x, y, w, h float64
 }
 
 // canvasText shapes s in ce's font, as fillText and measureText take it.
@@ -920,15 +934,22 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 		ln := b.Lines[0]
 		r.width = float64(ln.Width) + before[len(rs)]
 		for _, g := range ln.Glyphs {
-			out, ok := g.Face.GlyphData(g.ID).(font.GlyphOutline)
-			if !ok {
-				continue
-			}
-			scale := float64(st.Size) / float64(g.Face.Upem())
 			gx, gy := float64(g.X), float64(g.Y)
 			if g.Cluster >= 0 && g.Cluster < len(before) {
 				gx += before[g.Cluster]
 			}
+			out, ok := g.Face.GlyphData(g.ID).(font.GlyphOutline)
+			if !ok {
+				if bm, ok := text.ColorGlyph(g.Face, g.ID, st.Size); ok {
+					im := textImage{img: canvas2d.Image{W: bm.W, H: bm.H, Pix: bm.Pix},
+						x: gx + float64(bm.Left), y: gy - float64(bm.Top), w: float64(bm.W), h: float64(bm.H)}
+					r.imgs = append(r.imgs, im)
+					r.left, r.right = math.Min(r.left, im.x), math.Max(r.right, im.x+im.w)
+					r.top, r.bottom = math.Max(r.top, -im.y), math.Min(r.bottom, -(im.y+im.h))
+				}
+				continue
+			}
+			scale := float64(st.Size) / float64(g.Face.Upem())
 			r.segs = appendGlyph(r.segs, out, scale, gx, gy, func(p icon.Point) {
 				r.left, r.right = math.Min(r.left, p.X), math.Max(r.right, p.X)
 				r.top, r.bottom = math.Max(r.top, -p.Y), math.Min(r.bottom, -p.Y)

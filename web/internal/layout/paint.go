@@ -1195,11 +1195,14 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 			x0, y0 := math.Inf(1), math.Inf(1)
 			x1, y1 := math.Inf(-1), math.Inf(-1)
 			for _, p := range [4][2]float32{{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}} {
-				qx, qy, ok := xf.apply(float64(p[0]), float64(p[1]))
+				qx, qy, ok := xf.project(float64(p[0]), float64(p[1]))
 				if !ok {
 					continue
 				}
 				x0, y0, x1, y1 = math.Min(x0, qx), math.Min(y0, qy), math.Max(x1, qx), math.Max(y1, qy)
+			}
+			if math.IsInf(x0, 1) {
+				x0, y0, x1, y1 = 0, 0, 0, 0 // (all at w = 0)
 			}
 			x, y, w, h = float32(x0), float32(y0), float32(x1-x0), float32(y1-y0)
 		}

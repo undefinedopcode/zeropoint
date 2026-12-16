@@ -67,3 +67,38 @@ var r = c.getBoundingClientRect(); log.push(r.width, r.height);
 		t.Error("the canvas's pixels aren't served for painting")
 	}
 }
+
+// TestCanvasColorEmoji checks that colour (bitmap) emoji glyphs are drawn
+// by fillText and strokeText, as images, and count in measureText.
+func TestCanvasColorEmoji(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><canvas id=c width=50 height=50></canvas>`), "https://e.com/")
+	got := eval(t, z, `var x = c.getContext("2d"), out = [];
+for (const op of ["fillText", "strokeText"]) {
+  x.clearRect(0, 0, 50, 50); x.font = "35px sans-serif"; x[op]("👾", 0, 37);
+  var d = x.getImageData(0, 0, 50, 50).data, n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i+3] && (d[i] != d[i+1] || d[i+1] != d[i+2])) n++;
+  out.push(n > 200);
+}
+var m = x.measureText("👾");
+out.push(m.actualBoundingBoxAscent > 20, m.actualBoundingBoxRight > 20);
+out.join()`)
+	if got == "false,false,false,false" {
+		t.Skip("no colour emoji font")
+	}
+	if got != "true,true,true,true" {
+		t.Errorf("emoji drawn, stroked, ascent, right = %s", got)
+	}
+}
+
+// TestRectsBehindEye checks that a box transformed behind the viewer
+// still has a finite rect (its corners projected through the eye, as
+// browsers do).
+func TestRectsBehindEye(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><div style="perspective: 100px">
+<div id=d style="transform: perspective(12890px) translateZ(101.5px); padding: 12px; border: 2px solid; height: 1000%"></div></div>`), "https://e.com/")
+	got := eval(t, z, `var r = d.getBoundingClientRect(), q = d.getClientRects()[0];
+[r.left, r.top, r.width, r.height, q.width].every(Number.isFinite) + "," + (r.height > 1000)`)
+	if got != "true,true" {
+		t.Errorf("finite, projected = %s", got)
+	}
+}

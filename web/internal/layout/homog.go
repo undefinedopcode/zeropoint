@@ -52,6 +52,17 @@ func (a homog) inv() homog {
 	}
 }
 
+// project maps a point as rectangles' corners are (as browsers map them:
+// one behind the eye too, through it, by the negative w); false only at
+// w = 0.
+func (h homog) project(x, y float64) (float64, float64, bool) {
+	w := h[6]*x + h[7]*y + h[8]
+	if w == 0 {
+		return 0, 0, false
+	}
+	return (h[0]*x + h[1]*y + h[2]) / w, (h[3]*x + h[4]*y + h[5]) / w, true
+}
+
 // apply maps a point; false if it goes behind the eye.
 func (h homog) apply(x, y float64) (float64, float64, bool) {
 	w := h[6]*x + h[7]*y + h[8]
