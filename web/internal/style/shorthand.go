@@ -135,7 +135,7 @@ func expand(name string, v []css.Token, dir string) []longhand {
 		return sh.expand(v, dir)
 	}
 	// Logical longhands.
-	for _, base := range []string{"margin-", "padding-", "inset-", "border-"} {
+	for _, base := range []string{"margin-", "padding-", "inset-", "border-", "scroll-margin-", "scroll-padding-"} {
 		rest, ok := strings.CutPrefix(name, base)
 		if !ok {
 			continue

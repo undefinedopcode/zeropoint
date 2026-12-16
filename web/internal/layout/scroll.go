@@ -88,6 +88,13 @@ func Reach(b *Box) (x, y float32) {
 // move by (dx, dy), and reports whether one did (if not, the page
 // scrolls).
 func (pg *Page) ScrollBy(b *Box, dx, dy float32) bool {
+	_, _, ok := pg.ScrollWith(b, dx, dy)
+	return ok
+}
+
+// ScrollWith is ScrollBy, giving the element whose box scrolled and its
+// offset before.
+func (pg *Page) ScrollWith(b *Box, dx, dy float32) (*dom.Node, [2]float32, bool) {
 	for ; b != nil; b = b.Parent {
 		if b.Node == nil || b == pg.Root {
 			continue
@@ -105,9 +112,9 @@ func (pg *Page) ScrollBy(b *Box, dx, dy float32) bool {
 			pg.Scroll = map[*dom.Node][2]float32{}
 		}
 		pg.Scroll[b.Node] = [2]float32{nx, ny}
-		return true
+		return b.Node, [2]float32{x, y}, true
 	}
-	return false
+	return nil, [2]float32{}, false
 }
 
 // SetScrollY scrolls an element's box down to y (0 at least; its range

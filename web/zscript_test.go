@@ -1779,3 +1779,33 @@ func TestZoom(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Scroll containers snap where their scroll-snap-type says (a script's
+// scrollBy to the next snap position its way, a wheel when it stops), and
+// scrollIntoView keeps clear of scroll-padding and scroll-margin.
+func TestScrollSnap(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><html style="scroll-padding-top: 50px"><body style="margin: 0">
+<div id=c style="width: 200px; height: 100px; overflow-x: scroll; display: flex; scroll-snap-type: x mandatory">
+<div style="flex: none; width: 200px; scroll-snap-align: start"></div><div style="flex: none; width: 200px; scroll-snap-align: start"></div>
+<div style="flex: none; width: 200px; scroll-snap-align: start"></div></div>
+<div style="height: 2000px"></div><div id=t style="height: 10px; scroll-margin-top: 5px"></div><div style="height: 2000px"></div>`), "https://e.com/")
+	z.relayout()
+	got := eval(t, z, `var c = document.getElementById("c"), out = [];
+c.scrollBy(30, 0); out.push(c.scrollLeft);
+c.scrollTo({left: 380}); out.push(c.scrollLeft);
+document.getElementById("t").scrollIntoView(); out.push(scrollY);
+out.push(getComputedStyle(c).scrollSnapType, getComputedStyle(document.documentElement).scrollPaddingTop);
+out.join("|")`)
+	if want := "200|400|2045|x mandatory|50px"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// A wheel's turn past a snap position goes on to the next when it stops.
+	eval(t, z, `scrollTo(0, 0); c.scrollLeft = 0`)
+	z.relayout()
+	z.px, z.py = 100, 50
+	z.doWheel(40, 0, 0)
+	z.endSnap(z.snapGen)
+	if got := eval(t, z, `String(c.scrollLeft)`); got != "200" {
+		t.Errorf("after a wheel: %s", got)
+	}
+}

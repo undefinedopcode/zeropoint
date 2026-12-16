@@ -85,7 +85,16 @@ type Inherited struct {
 type Reset struct {
 	// ZoomOwn is zoom's value (0: normal).
 	ZoomOwn float32
-	Display Display
+	// ScrollMargin and ScrollPadding are scroll-margin's and
+	// scroll-padding's (top right bottom left; padding auto or a length
+	// or percentage); SnapType, SnapAlign (block, inline: "" for none)
+	// and SnapStop the scroll-snap properties'.
+	ScrollMargin  [4]float32
+	ScrollPadding [4]Length
+	SnapType      SnapType
+	SnapAlign     [2]string
+	SnapStop      bool
+	Display       Display
 	// WasInline: an out-of-flow box's display was inline-level before
 	// it was made a block, so its static position is on its line (a
 	// block's starts a line of its own).

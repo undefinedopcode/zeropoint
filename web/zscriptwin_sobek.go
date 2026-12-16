@@ -138,7 +138,7 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 			if !ok {
 				return 0
 			}
-			return int(f(n, r) + 0.5)
+			return int(f(n, r)/zoomOf(n) + 0.5) // (in its own CSS px, under a zoom)
 		}, nil)
 	}
 	dim(html, "offsetWidth", func(n *dom.Node, _ [4]float32) float32 { w, _, _ := e.size(n); return w })
@@ -250,52 +250,57 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
 			return zn(n).scrollY
 		}
-		return zn(n).scrolls[n][1]
+		return zn(n).scrolls[n][1] / zoomOf(n)
 	}, func(n *dom.Node, v sobek.Value) {
 		y := float32(v.ToFloat())
+		if !n.Is(atom.Html) && !n.Is(atom.Body) {
+			y *= zoomOf(n)
+		}
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			zn(n).scrollTo(y)
+			zn(n).scrollPageTo(y, false)
 			return
 		}
+		zn(n).scrollElTo(n, zn(n).scrolls[n][0], y, false)
+	})
+	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] / zoomOf(n) }, func(n *dom.Node, v sobek.Value) {
 		if zn(n).scrolls != nil {
-			s := zn(n).scrolls[n]
-			s[1] = max(0, y)
-			zn(n).scrolls[n] = s
-			zn(n).restyled()
+			zn(n).scrollElTo(n, float32(v.ToFloat())*zoomOf(n), zn(n).scrolls[n][1], false)
 		}
 	})
-	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] }, func(n *dom.Node, v sobek.Value) {
-		if zn(n).scrolls != nil {
-			s := zn(n).scrolls[n]
-			s[0] = max(0, float32(v.ToFloat()))
-			zn(n).scrolls[n] = s
-			zn(n).restyled()
-		}
-	})
-	e.method(el, "scrollIntoView", func(n *dom.Node, _ sobek.FunctionCall) any {
-		if r, ok := e.rect(n); ok {
-			zn(n).scrollTo(r[1])
-		}
+	e.method(el, "scrollIntoView", func(n *dom.Node, c sobek.FunctionCall) any {
+		block, inline := intoViewArgs(c)
+		zn(n).intoView(n, block, inline)
 		return sobek.Undefined()
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
 		e.method(el, name, func(n *dom.Node, c sobek.FunctionCall) any {
-			x, y := scrollArgs(c)
+			x, y, hx, hy := scrollArgs(c)
 			if n.Is(atom.Html) || n.Is(atom.Body) {
-				if by {
+				switch {
+				case by:
 					y += zn(n).scrollY
+				case !hy:
+					y = zn(n).scrollY
 				}
-				zn(n).scrollTo(y)
+				zn(n).scrollPageTo(y, by)
 				return sobek.Undefined()
 			}
 			if zn(n).scrolls != nil {
 				s := zn(n).scrolls[n]
-				if by {
+				x, y = x*zoomOf(n), y*zoomOf(n)
+				switch {
+				case by:
 					x, y = x+s[0], y+s[1]
+				default:
+					if !hx {
+						x = s[0]
+					}
+					if !hy {
+						y = s[1]
+					}
 				}
-				zn(n).scrolls[n] = [2]float32{max(0, x), max(0, y)}
-				zn(n).restyled()
+				zn(n).scrollElTo(n, x, y, by)
 			}
 			return sobek.Undefined()
 		})
@@ -303,17 +308,36 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 }
 
 // scrollArgs reads scrollTo's (x, y) or ({left, top}).
-func scrollArgs(c sobek.FunctionCall) (x, y float32) {
+func scrollArgs(c sobek.FunctionCall) (x, y float32, hx, hy bool) {
 	if o, ok := c.Argument(0).(*sobek.Object); ok && len(c.Arguments) == 1 {
-		if v := o.Get("left"); v != nil {
-			x = float32(v.ToFloat())
+		if v := o.Get("left"); v != nil && !sobek.IsUndefined(v) {
+			x, hx = float32(v.ToFloat()), true
 		}
-		if v := o.Get("top"); v != nil {
-			y = float32(v.ToFloat())
+		if v := o.Get("top"); v != nil && !sobek.IsUndefined(v) {
+			y, hy = float32(v.ToFloat()), true
 		}
 		return
 	}
-	return float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat())
+	return float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), true, true
+}
+
+// intoViewArgs reads scrollIntoView's alignToTop or {block, inline}.
+func intoViewArgs(c sobek.FunctionCall) (block, inline string) {
+	block, inline = "start", "nearest"
+	switch a := c.Argument(0).(type) {
+	case *sobek.Object:
+		if v := a.Get("block"); v != nil && !sobek.IsUndefined(v) {
+			block = intoViewMode(v.String(), block)
+		}
+		if v := a.Get("inline"); v != nil && !sobek.IsUndefined(v) {
+			inline = intoViewMode(v.String(), inline)
+		}
+	default:
+		if b, ok := a.Export().(bool); ok && !b {
+			block = "end"
+		}
+	}
+	return block, inline
 }
 
 // --------------------------------------------------------------- forms --
@@ -1366,11 +1390,14 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
 		g.Set(name, func(c sobek.FunctionCall) sobek.Value {
-			_, y := scrollArgs(c)
-			if by {
+			_, y, _, hy := scrollArgs(c)
+			switch {
+			case by:
 				y += z.scrollY
+			case !hy:
+				y = z.scrollY
 			}
-			z.scrollTo(y)
+			z.scrollPageTo(y, by)
 			return sobek.Undefined()
 		})
 	}

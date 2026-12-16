@@ -139,7 +139,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			if !ok {
 				return 0
 			}
-			return int(f(n, r) + 0.5)
+			return int(f(n, r)/zoomOf(n) + 0.5) // (in its own CSS px, under a zoom)
 		}, nil)
 	}
 	dim(html, "offsetWidth", func(n *dom.Node, _ [4]float32) float32 { w, _, _ := e.size(n); return w })
@@ -251,52 +251,57 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
 			return zn(n).scrollY
 		}
-		return zn(n).scrolls[n][1]
+		return zn(n).scrolls[n][1] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		y := float32(v.ToNumber())
+		if !n.Is(atom.Html) && !n.Is(atom.Body) {
+			y *= zoomOf(n)
+		}
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			zn(n).scrollTo(y)
+			zn(n).scrollPageTo(y, false)
 			return
 		}
+		zn(n).scrollElTo(n, zn(n).scrolls[n][0], y, false)
+	})
+	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] / zoomOf(n) }, func(n *dom.Node, v js.Value) {
 		if zn(n).scrolls != nil {
-			s := zn(n).scrolls[n]
-			s[1] = max(0, y)
-			zn(n).scrolls[n] = s
-			zn(n).restyled()
+			zn(n).scrollElTo(n, float32(v.ToNumber())*zoomOf(n), zn(n).scrolls[n][1], false)
 		}
 	})
-	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] }, func(n *dom.Node, v js.Value) {
-		if zn(n).scrolls != nil {
-			s := zn(n).scrolls[n]
-			s[0] = max(0, float32(v.ToNumber()))
-			zn(n).scrolls[n] = s
-			zn(n).restyled()
-		}
-	})
-	e.method(el, "scrollIntoView", func(n *dom.Node, _ js.Call) any {
-		if r, ok := e.rect(n); ok {
-			zn(n).scrollTo(r[1])
-		}
+	e.method(el, "scrollIntoView", func(n *dom.Node, c js.Call) any {
+		block, inline := intoViewArgs(c)
+		zn(n).intoView(n, block, inline)
 		return js.Undefined
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
 		e.method(el, name, func(n *dom.Node, c js.Call) any {
-			x, y := scrollArgs(c)
+			x, y, hx, hy := scrollArgs(c)
 			if n.Is(atom.Html) || n.Is(atom.Body) {
-				if by {
+				switch {
+				case by:
 					y += zn(n).scrollY
+				case !hy:
+					y = zn(n).scrollY
 				}
-				zn(n).scrollTo(y)
+				zn(n).scrollPageTo(y, by)
 				return js.Undefined
 			}
 			if zn(n).scrolls != nil {
 				s := zn(n).scrolls[n]
-				if by {
+				x, y = x*zoomOf(n), y*zoomOf(n)
+				switch {
+				case by:
 					x, y = x+s[0], y+s[1]
+				default:
+					if !hx {
+						x = s[0]
+					}
+					if !hy {
+						y = s[1]
+					}
 				}
-				zn(n).scrolls[n] = [2]float32{max(0, x), max(0, y)}
-				zn(n).restyled()
+				zn(n).scrollElTo(n, x, y, by)
 			}
 			return js.Undefined
 		})
@@ -304,17 +309,34 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 }
 
 // scrollArgs reads scrollTo's (x, y) or ({left, top}).
-func scrollArgs(c js.Call) (x, y float32) {
+func scrollArgs(c js.Call) (x, y float32, hx, hy bool) {
 	if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
 		if v := o.Get("left"); !v.IsUndefined() {
-			x = float32(v.ToNumber())
+			x, hx = float32(v.ToNumber()), true
 		}
 		if v := o.Get("top"); !v.IsUndefined() {
-			y = float32(v.ToNumber())
+			y, hy = float32(v.ToNumber()), true
 		}
 		return
 	}
-	return float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())
+	return float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), true, true
+}
+
+// intoViewArgs reads scrollIntoView's alignToTop or {block, inline}.
+func intoViewArgs(c js.Call) (block, inline string) {
+	block, inline = "start", "nearest"
+	a := c.Arg(0)
+	if o := a.Object(); o != nil {
+		if v := o.Get("block"); !v.IsUndefined() {
+			block = intoViewMode(v.String(), block)
+		}
+		if v := o.Get("inline"); !v.IsUndefined() {
+			inline = intoViewMode(v.String(), inline)
+		}
+	} else if b, ok := a.AsBool(); ok && !b {
+		block = "end"
+	}
+	return block, inline
 }
 
 // --------------------------------------------------------------- forms --
@@ -1460,11 +1482,14 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
 		g.Set(name, vm.ToValue(func(c js.Call) js.Value {
-			_, y := scrollArgs(c)
-			if by {
+			_, y, _, hy := scrollArgs(c)
+			switch {
+			case by:
 				y += z.scrollY
+			case !hy:
+				y = z.scrollY
 			}
-			z.scrollTo(y)
+			z.scrollPageTo(y, by)
 			return js.Undefined
 		}))
 	}

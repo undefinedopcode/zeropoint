@@ -22,6 +22,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	if p == "zoom" {
 		return zoomValue(s), true
 	}
+	if v, ok := scrollSnapValue(s, p); ok {
+		return v, true
+	}
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 	get := func(q string) string { v, _ := valueIn(s, q, w, h, sized); return v }
@@ -763,7 +766,7 @@ var (
 func logicalLonghands() []string {
 	var out []string
 	for _, side := range []string{"block-end", "block-start", "inline-end", "inline-start"} {
-		out = append(out, "margin-"+side, "padding-"+side, "inset-"+side,
+		out = append(out, "margin-"+side, "padding-"+side, "inset-"+side, "scroll-margin-"+side, "scroll-padding-"+side,
 			"border-"+side+"-color", "border-"+side+"-style", "border-"+side+"-width")
 	}
 	return append(out, "border-start-start-radius", "border-start-end-radius", "border-end-end-radius", "border-end-start-radius")
