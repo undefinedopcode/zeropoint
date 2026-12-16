@@ -7174,8 +7174,9 @@
   }
 
   // ------------------------------------- permissions and geolocation --
-  // The engine can't tell pages where the user is, show notifications or
-  // use cameras: it says so, as a browser whose user blocked them does,
+  // The engine can't tell pages where the user is (and without the
+  // embedder's say can't show notifications or use cameras): it says so,
+  // as a browser whose user blocked them does,
   // so pages don't offer what can't work ("Use precise location").
   var permissionStates = {
     "geolocation": "denied", "notifications": "denied", "push": "denied", "camera": "denied",
@@ -7209,6 +7210,8 @@
         var st = new PermissionStatus($$make);
         // (cameras and microphones: as the embedder says)
         var state = (name === "camera" || name === "microphone") && host.capture ? host.capture("state", name) : permissionStates[name];
+        // (notifications: as Notification.permission, "default" asking)
+        if (name === "notifications" && host.notePermission) state = host.notePermission().replace("default", "prompt");
         Object.defineProperty(st, "name", { value: name, enumerable: true });
         Object.defineProperty(st, "state", { value: state, enumerable: true });
         resolve(st);

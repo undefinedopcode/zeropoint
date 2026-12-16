@@ -482,6 +482,12 @@ type reportFetcher struct {
 
 // testInput is the engine testdriver's clicks and keys go to (set once
 // it's made).
+// noNotifier takes notifications and shows none.
+type noNotifier struct{}
+
+func (noNotifier) Show(web.Notification) {}
+func (noNotifier) Close(string)          {}
+
 type testInput struct {
 	mu   sync.Mutex
 	z    *web.Zero
@@ -619,7 +625,8 @@ window.test_driver_internal.set_permission = function (params) {
 };
 `
 
-// testPerms are a test's permissions: camera and microphone asked for
+// testPerms are a test's permissions: camera, microphone and
+// notifications asked for
 // until it sets them otherwise, and asking grants them (as browsers'
 // runners' fake prompts do).
 type testPerms struct {
@@ -628,7 +635,7 @@ type testPerms struct {
 }
 
 func (p *testPerms) set(name, state string) bool {
-	if name != "camera" && name != "microphone" || state != "granted" && state != "denied" && state != "prompt" {
+	if name != "camera" && name != "microphone" && name != "notifications" || state != "granted" && state != "denied" && state != "prompt" {
 		return false
 	}
 	p.mu.Lock()
@@ -683,6 +690,7 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	if *driver {
 		perms := &testPerms{m: map[string]string{}}
 		o.Fetcher, o.Capture, o.Permissions = reportFetcher{Fetcher: fetch, perms: perms, input: input}, web.FakeCaptureDevices(), perms
+		o.Notifier = noNotifier{}
 	}
 	o.Console = func(level, msg string) {
 		if level == "error" {

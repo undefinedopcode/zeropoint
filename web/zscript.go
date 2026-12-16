@@ -269,7 +269,9 @@ type scriptEnv struct {
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
-	fs             fsState // fullscreen.go
+	fs             fsState    // fullscreen.go
+	notes          notesState // notification.go
+	noteHookFn     js.Value   // hears notifications' events
 	editFn, clipFn js.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
