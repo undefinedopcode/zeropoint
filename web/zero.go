@@ -146,24 +146,27 @@ type Zero struct {
 	prefDark, prefReduced            atomic.Bool                         // dark and reduced motion, for client hints
 	linkEl                           *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
 	frameAnc                         atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
-	activeUntil                      time.Time                           // transient user activation
-	audioOut                         *audio.Mixer                        // (ZeroOptions.Audio)
-	capture                          CaptureDevices                      // (ZeroOptions.Capture)
-	rtcLoopback                      bool                                // (ZeroOptions.RTCLoopbackOnly)
-	perms                            Permissions                         // (ZeroOptions.Permissions)
-	notifier                         Notifier                            // (ZeroOptions.Notifier)
-	gamepads                         Gamepads                            // (ZeroOptions.Gamepads)
-	speech                           SpeechSynthesizer                   // (ZeroOptions.Speech)
-	recognizer                       SpeechRecognizer                    // (ZeroOptions.Recognizer)
-	credStore                        CredentialStore                     // (ZeroOptions.Credentials)
-	credPrompt                       CredentialPrompt                    // (ZeroOptions.CredentialPrompt)
-	autoplay                         bool                                // (ZeroOptions.Autoplay)
-	mediaRects                       map[*dom.Node][4]float32            // media elements' content boxes in the view, as last painted
-	handle                           uint64                              // its window's, for other windows' scripts (zscriptframe.go)
-	popup                                                                // the windows window.open made, and the one it is (zeropopup.go)
-	frameFocusReq                    string                              // a frame's control to give the focus to
-	frameMoves                       uint64                              // counts frames moving (their controls do)
-	frameScan                        struct {
+	// swNav is the service worker client its navigation's made; swDoc its
+	// document's (serviceworker.go).
+	swNav, swDoc  atomic.Pointer[swClient]
+	activeUntil   time.Time                // transient user activation
+	audioOut      *audio.Mixer             // (ZeroOptions.Audio)
+	capture       CaptureDevices           // (ZeroOptions.Capture)
+	rtcLoopback   bool                     // (ZeroOptions.RTCLoopbackOnly)
+	perms         Permissions              // (ZeroOptions.Permissions)
+	notifier      Notifier                 // (ZeroOptions.Notifier)
+	gamepads      Gamepads                 // (ZeroOptions.Gamepads)
+	speech        SpeechSynthesizer        // (ZeroOptions.Speech)
+	recognizer    SpeechRecognizer         // (ZeroOptions.Recognizer)
+	credStore     CredentialStore          // (ZeroOptions.Credentials)
+	credPrompt    CredentialPrompt         // (ZeroOptions.CredentialPrompt)
+	autoplay      bool                     // (ZeroOptions.Autoplay)
+	mediaRects    map[*dom.Node][4]float32 // media elements' content boxes in the view, as last painted
+	handle        uint64                   // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                  // the windows window.open made, and the one it is (zeropopup.go)
+	frameFocusReq string                   // a frame's control to give the focus to
+	frameMoves    uint64                   // counts frames moving (their controls do)
+	frameScan     struct {
 		doc   *zeroDoc
 		shape uint64
 		els   []*dom.Node
@@ -432,6 +435,12 @@ func (z *Zero) doClose() {
 		z.dropFonts(z.cur, z.viewTS)
 	}
 	z.closeScripts()
+	// (a document with no runtime is a service worker client still)
+	for _, c := range []*swClient{z.swNav.Swap(nil), z.swDoc.Swap(nil)} {
+		if c != nil {
+			swDrop(c)
+		}
+	}
 }
 
 func (z *Zero) notify() {

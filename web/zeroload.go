@@ -360,6 +360,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		return nil, err
 	}
 	defer r.Body.Close()
+	z.swCommit(r.URL, r.fromSW)
 	tm := o.timing
 	if tm == nil {
 		tm = &navTiming{}

@@ -259,8 +259,14 @@ type scriptEnv struct {
 	sharedUsed                                     map[*worker]bool // the shared workers it uses
 	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn sobek.Value
 	inUncaught                                     bool
-	langGlobals                                    []string
-	hostObj                                        *sobek.Object
+	// swClient is the window's document as service workers see it; swVer
+	// the service worker a service worker's runtime runs; swEmitFn
+	// zscript_sw.js's hook for what's sent it (serviceworker.go).
+	swClient    *swClient
+	swVer       *swVersion
+	swEmitFn    sobek.Value
+	langGlobals []string
+	hostObj     *sobek.Object
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
@@ -381,6 +387,7 @@ func (e *scriptEnv) close() {
 		w.terminate()
 	}
 	e.sharedLeave()
+	e.swLeave()
 	e.mu.Lock()
 	e.closed = true
 	e.queue = nil

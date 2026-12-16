@@ -99,6 +99,7 @@ type Response struct {
 
 	sent       http.Header // the last hop's request headers (its Referer: document.referrer)
 	retryHints bool        // it asked for a hint it needs (Critical-CH) that it didn't get
+	fromSW     bool        // a service worker made it (a navigation's: serviceworker.go)
 }
 
 // MaxBody is the most of a response engines read.

@@ -73,6 +73,9 @@ type hostRequest struct {
 	// LastEventID is an EventSource's reconnection's Last-Event-ID (the
 	// browser's header, so no preflight for it).
 	LastEventID string `json:"lastEventID"`
+	// Nav is, in a service worker, the navigation its fetch event's
+	// request is (a fetch of it goes as that navigation would).
+	Nav string `json:"nav"`
 }
 
 // hostReply is what the prelude gets back.
@@ -459,6 +462,11 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	}
 	if badPort(u) {
 		return nil, nil, errors.New("TypeError: Failed to fetch (a blocked port: " + u.Port() + ")")
+	}
+	if req.Nav != "" && req.Mode == "navigate" {
+		if orig := e.swNavRequest(req.Nav); orig != nil {
+			return e.openNav(ctx, orig, u, method, req.Headers, body)
+		}
 	}
 	page := origin(e.d.url)
 	cross := origin(u) != page

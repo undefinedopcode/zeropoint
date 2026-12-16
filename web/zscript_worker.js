@@ -27,7 +27,7 @@
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
-    "ImageBitmap", "createImageBitmap", "FontFace", "Notification", "StorageManager", "NetworkInformation",
+    "ImageBitmap", "createImageBitmap", "FontFace", "Notification", "StorageManager", "NetworkInformation", "caches", "CacheStorage", "Cache",
     "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));
@@ -54,7 +54,7 @@
 
   // ------------------------------------------- the global's interfaces --
   var WGS = iface("WorkerGlobalScope", g.EventTarget);
-  var DWGS = info.shared ? iface("SharedWorkerGlobalScope", WGS) : iface("DedicatedWorkerGlobalScope", WGS);
+  var DWGS = info.service ? iface("ServiceWorkerGlobalScope", WGS) : info.shared ? iface("SharedWorkerGlobalScope", WGS) : iface("DedicatedWorkerGlobalScope", WGS);
   ["onerror", "onlanguagechange", "onoffline", "ononline", "onrejectionhandled", "onunhandledrejection"].forEach(function (k) {
     var d = handler(k);
     if (d) Object.defineProperty(WGS.prototype, k, d);
@@ -87,7 +87,10 @@
   Object.defineProperty(g, "name", { value: info.name, writable: true, configurable: true, enumerable: true });
   Object.defineProperty(g, "origin", { value: info.origin, writable: true, configurable: true, enumerable: true });
 
-  def(g, "FileReaderSync", host.FileReaderSync);
+  if (info.service) {
+    // (what a service worker hasn't: XMLHttpRequest, workers, sync reads)
+    ["XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "Worker"].forEach(function (k) { delete g[k]; });
+  } else def(g, "FileReaderSync", host.FileReaderSync);
 
   // ---------------------------------------------------------- location --
   var WorkerLocation = { WorkerLocation: function () { throw new TypeError("Illegal constructor"); } }.WorkerLocation;
@@ -107,6 +110,7 @@
       "userAgent", "language", "languages", "onLine", "connection", "hid", "mediaCapabilities", "permissions", "serial",
       "usb", "deviceMemory", "userAgentData", "locks", "storage", "gpu", "storageBuckets", "serviceWorker", "ml",
       "constructor"]);
+    workerNav.delete("serviceWorker"); // (a window's, here)
     [Navigator.prototype, g.navigator].forEach(function (o) {
       if (o) Object.getOwnPropertyNames(o).forEach(function (k) { if (!workerNav.has(k)) delete o[k]; });
     });
@@ -121,12 +125,12 @@
 
   // ---------------------------------------------------------- messages --
   var m = host.messaging;
-  if (!info.shared) def(g, "postMessage", function postMessage(data, t) {
+  if (!info.shared && !info.service) def(g, "postMessage", function postMessage(data, t) {
     var tl = m.transferList(m.transferArg(t), null, "DedicatedWorkerGlobalScope");
     host.selfPost(data, tl.objs, tl.ids);
     m.transferred(tl);
   });
-  def(g, "close", function close() { host.selfClose(); });
+  if (!info.service) def(g, "close", function close() { host.selfClose(); });
   def(g, "importScripts", function importScripts() {
     if (info.module) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
     for (var i = 0; i < arguments.length; i++) host.importScript(String(arguments[i]));
@@ -141,4 +145,5 @@
       g.dispatchEvent(ev);
       return ev.defaultPrevented;
     });
+  if (info.service && host.swScope) host.swScope(g, DWGS);
 })(globalThis);

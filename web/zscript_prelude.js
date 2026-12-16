@@ -5436,7 +5436,7 @@
     if (from) {
       st.url = fs.url; st.method = fs.method; st.mode = fs.mode; st.credentials = fs.credentials; st.cache = fs.cache;
       st.redirect = fs.redirect; st.referrer = fs.referrer; st.referrerPolicy = fs.referrerPolicy; st.integrity = fs.integrity;
-      st.keepalive = fs.keepalive; st.priority = fs.priority;
+      st.keepalive = fs.keepalive; st.priority = fs.priority; st.nav = fs.nav;
     } else {
       var u = fetchURL(input, W);
       if (u.username || u.password) throw new TypeError("Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: " + input);
@@ -5668,6 +5668,58 @@
   };
   slots(Response, ["status", "statusText", "headers", "ok", "url", "type", "redirected"]);
   def(g, "Response", Response);
+
+  // host.fetchKit: what Cache Storage and service workers need of Request
+  // and Response that scripts can't do (a navigate request, a response
+  // with a URL and type): made from plain data and the body's bytes, and
+  // read back to them.
+  function pairs(h) { return h[$$map].map(function (p) { return [p[0], p[1]]; }); }
+  host.fetchKit = {
+    isRequest: function (x) { return x instanceof Request && !!x[$$slot]; },
+    isResponse: function (x) { return x instanceof Response && !!x[$$slot]; },
+    request: function (m, buf) {
+      var r = Object.create(Request.prototype);
+      var st = { url: m.url, method: m.method || "GET", mode: m.mode || "cors", credentials: m.credentials || "same-origin",
+        cache: m.cache || "default", redirect: m.redirect || "follow", referrer: m.referrer === undefined ? "about:client" : m.referrer,
+        referrerPolicy: m.referrerPolicy || "", integrity: m.integrity || "", keepalive: !!m.keepalive, priority: "auto",
+        destination: m.destination || "", isHistoryNavigation: false, duplex: "half", targetAddressSpace: "unknown",
+        isReloadNavigation: !!m.reload, nav: m.nav || "" };
+      st.headers = makeHeaders("immutable");
+      st.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
+      st.signal = new AbortSignal();
+      r[$$slot] = st;
+      r[$$body] = null;
+      r[$$buf] = buf && buf.byteLength ? buf : null;
+      return r;
+    },
+    response: function (m, buf) {
+      var r = bareResponse(m.status, "immutable");
+      var s = r[$$slot];
+      s.statusText = m.statusText || "";
+      s.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
+      s.url = m.url || ""; s.type = m.type || "default"; s.redirected = !!m.redirected;
+      r[$$none] = buf === null || buf === undefined || s.type === "opaque" || s.type === "opaqueredirect";
+      r[$$buf] = r[$$none] ? null : buf;
+      return r;
+    },
+    requestMeta: function (q) {
+      var s = q[$$slot];
+      return { url: s.url, method: s.method, headers: pairs(s.headers), mode: s.mode, credentials: s.credentials, cache: s.cache,
+        redirect: s.redirect, referrer: s.referrer, referrerPolicy: s.referrerPolicy, destination: s.destination,
+        integrity: s.integrity, keepalive: s.keepalive };
+    },
+    responseMeta: function (r) {
+      var s = r[$$slot];
+      return { status: s.status, statusText: s.statusText, headers: pairs(s.headers), url: s.url, type: s.type, redirected: s.redirected };
+    },
+    // used: whether its body's been read (or is being); take: all of it
+    // (null for none, or one scripts can't see: an opaque response's).
+    used: function (x) { return x.bodyUsed || !!(x[$$stream] && x[$$stream].locked); },
+    take: function (x) {
+      if (x[$$none] || (x[$$buf] === null || x[$$buf] === undefined) && !x[$$stream]) { x[$$used] = true; return Promise.resolve(null); }
+      return x[$$take]();
+    }
+  };
   // Request reads its body as Response does (Body); both have bytes().
   Blob.prototype.bytes = function bytes() { return this.arrayBuffer().then(function (b) { return new Uint8Array(b); }); };
   Response.prototype.bytes = function bytes() { return this[$$take]().then(function (b) { return new Uint8Array(b); }); };
@@ -5700,7 +5752,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect }, body,
+      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
         function (kind, a) {
           if (state === "done") return;
           switch (kind) {

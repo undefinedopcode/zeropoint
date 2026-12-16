@@ -58,6 +58,8 @@ type worker struct {
 	// owner is the runtime that started it, told if it doesn't load).
 	shared  bool
 	clients sharedClients
+	// service: a service worker's (serviceworker.go): no owner at all.
+	service bool
 	// killed says its owner terminated it (or is gone): what it sent
 	// and hasn't arrived is dropped. (A worker that closes itself, or
 	// ends, still has what it sent delivered.)
@@ -162,7 +164,13 @@ func (w *worker) run() {
 	if w.isGone() {
 		return
 	}
-	if err := e.workerMain(); err != nil {
+	if w.service {
+		err := e.swMain()
+		e.swVer.evaluated(w, err)
+		if err != nil {
+			return
+		}
+	} else if err := e.workerMain(); err != nil {
 		if !w.isGone() {
 			e.log("error", "can't load the worker's script "+w.url.String()+": "+err.Error())
 			e.toOwner(func(o *scriptEnv) {
@@ -240,6 +248,7 @@ func (e *scriptEnv) workerScope() {
 	info.Set("href", w.url.String())
 	info.Set("module", w.module)
 	info.Set("lang", e.langGlobals)
+	info.Set("service", w.service)
 	info.Set("shared", w.shared)
 	info.Set("origin", e.z.docOrigin())
 	g := e.vm.GlobalObject()
@@ -257,6 +266,9 @@ func (e *scriptEnv) workerScope() {
 func (e *scriptEnv) toOwner(f func(o *scriptEnv)) {
 	w := e.worker
 	o := w.owner
+	if o == nil {
+		return // (a service worker's)
+	}
 	o.post(func() {
 		if !w.killed.Load() {
 			f(o)
@@ -294,7 +306,7 @@ func (e *scriptEnv) workerUncaught(err error) {
 	e.inUncaught = true
 	handled := e.call(e.selfErrFn, sobek.Undefined(), e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).ToBoolean()
 	e.inUncaught = false
-	if handled || e.worker.shared {
+	if handled || e.worker.shared || e.worker.service {
 		return // (a shared worker's go to the console only)
 	}
 	w := e.worker

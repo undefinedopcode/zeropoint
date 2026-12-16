@@ -38,6 +38,25 @@ func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error
 			r.Frames = append([]*url.URL{page}, anc...)
 		}
 	}
+	// (A page's service worker hears of what it asks for: its
+	// navigations, and its requests once it's controlled.)
+	if z.scripts && r.Header.Get("Service-Worker") == "" {
+		net := func(q *Request) (*Response, error) { return ff.f.Fetch(ctx, q) }
+		var resp *Response
+		var ok bool
+		var err error
+		if r.Mode == "navigate" {
+			resp, ok, err = z.swNavigating(ctx, r, net)
+		} else {
+			resp, ok, err = z.swIntercept(ctx, r, net)
+		}
+		if ok {
+			if resp != nil && r.Mode == "navigate" {
+				resp.fromSW = true
+			}
+			return resp, err
+		}
+	}
 	return ff.f.Fetch(ctx, r)
 }
 
