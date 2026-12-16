@@ -22,7 +22,7 @@ func acceptFor(dest string) string {
 	case "document", "iframe":
 		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/svg+xml,*/*;q=0.8"
 	case "image":
-		return "image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8"
+		return "image/avif,image/jxl,image/webp,image/svg+xml,image/*,*/*;q=0.8"
 	case "style":
 		return "text/css,*/*;q=0.1"
 	case "font":
