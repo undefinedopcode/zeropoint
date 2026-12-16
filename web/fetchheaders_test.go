@@ -23,7 +23,7 @@ func TestBrowserHeaders(t *testing.T) {
 		{"an image from a sibling host", Request{URL: u("https://img.example.com/a.png"), Dest: "image",
 			Referrer: u("https://www.example.com/page?x=1")},
 			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image",
-				"Referer": "https://www.example.com/", "Accept": "image/webp,image/svg+xml,image/*,*/*;q=0.8", "Upgrade-Insecure-Requests": ""}},
+				"Referer": "https://www.example.com/", "Accept": "image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8", "Upgrade-Insecure-Requests": ""}},
 		{"a cross-site frame", Request{URL: u("https://www.google.com/recaptcha/api2/anchor"), Dest: "iframe",
 			Initiator: u("https://shop.example/"), Referrer: u("https://shop.example/cart")},
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Referer": "https://shop.example/"}},

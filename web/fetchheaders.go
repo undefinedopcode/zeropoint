@@ -16,13 +16,13 @@ import (
 )
 
 // acceptFor is a destination's Accept, naming only what the engine can
-// show (no AVIF).
+// show.
 func acceptFor(dest string) string {
 	switch dest {
 	case "document", "iframe":
-		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/svg+xml,*/*;q=0.8"
+		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/svg+xml,*/*;q=0.8"
 	case "image":
-		return "image/webp,image/svg+xml,image/*,*/*;q=0.8"
+		return "image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8"
 	case "style":
 		return "text/css,*/*;q=0.1"
 	case "font":

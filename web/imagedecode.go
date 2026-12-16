@@ -3,13 +3,20 @@ package web
 import (
 	"bytes"
 	"image"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/avif"
 )
 
-// decodeImage decodes an image (a format image.Decode knows). A WebP's
+// decodeImage decodes an image (a format image.Decode knows, or AVIF,
+// whichever HEIF brand it's under). A WebP's
 // VP8 picture is BT.601 studio-range YCbCr, which image's YCbCr colour
 // model (JPEG's: full range) would show washed out; it's converted as
 // browsers do.
 func decodeImage(data []byte) (image.Image, string, error) {
+	if avif.Is(data) {
+		img, err := avif.DecodeBytes(data)
+		return img, "avif", err
+	}
 	img, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil || format != "webp" {
 		return img, format, err

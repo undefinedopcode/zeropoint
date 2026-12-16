@@ -1,0 +1,32 @@
+package web
+
+import (
+	"encoding/base64"
+	"fmt"
+	"os"
+	"testing"
+)
+
+// An AVIF image loads (as html5test checks: its natural size), and its
+// pixels draw.
+func TestImageAVIF(t *testing.T) {
+	data, err := os.ReadFile("internal/avif/testdata/opaque.avif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := scripted(t, onePage(`<!doctype html><script>
+var out = "?", img = new Image();
+img.onload = function () {
+  var c = document.createElement("canvas"); c.width = 64; c.height = 48;
+  var x = c.getContext("2d"); x.drawImage(img, 0, 0);
+  out = img.naturalWidth + "x" + img.naturalHeight + " " + Array.prototype.join.call(x.getImageData(50, 5, 1, 1).data);
+};
+img.onerror = function () { out = "error"; };
+img.src = "data:image/avif;base64,`+base64.StdEncoding.EncodeToString(data)+`";
+</script>`), "https://e.com/")
+	got := eval(t, z, "out")
+	var w, h, r, g, b, a int
+	if n, _ := fmt.Sscanf(got, "%dx%d %d,%d,%d,%d", &w, &h, &r, &g, &b, &a); n != 6 || w != 64 || h != 48 || abs(r-20) > 10 || abs(g-90) > 10 || abs(b-220) > 10 || a != 255 {
+		t.Errorf("got %s", got)
+	}
+}
