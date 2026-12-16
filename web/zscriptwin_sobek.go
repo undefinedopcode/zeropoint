@@ -1022,8 +1022,6 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		return sobek.Undefined()
 	})
 	e.method(doc, "getSelection", func(*dom.Node, sobek.FunctionCall) any { return e.window.Get("getSelection").Export() })
-	e.method(doc, "execCommand", func(*dom.Node, sobek.FunctionCall) any { return false })
-	e.method(doc, "queryCommandSupported", func(*dom.Node, sobek.FunctionCall) any { return false })
 	vm.GlobalObject().Set("document", e.wrap(d.Root))
 }
 

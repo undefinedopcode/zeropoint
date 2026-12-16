@@ -682,6 +682,7 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 		made = v
 		return err
 	})
+	e.setupEditing()
 	if o, ok := made.(*sobek.Object); ok {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}
@@ -1306,7 +1307,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 			return i
 		}, func(n *dom.Node, v sobek.Value) { n.SetAttr(attr, strconv.Itoa(int(v.ToInteger()))) })
 	}
-	e.acc(html, "isContentEditable", func(n *dom.Node) any { return false }, nil)
+	e.acc(html, "isContentEditable", func(n *dom.Node) any { return contentEditable(n) }, nil)
 	e.acc(html, "contentEditable", func(n *dom.Node) any {
 		v, ok := attrValue(n, "contenteditable")
 		switch v = strings.ToLower(v); {

@@ -1,0 +1,94 @@
+//go:build sobek
+
+package web
+
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
+)
+
+// setupEditing runs zscript_editing.js (see zscriptedit.go).
+func (e *scriptEnv) setupEditing() {
+	if e.worker != nil || e.hostObj == nil {
+		return
+	}
+	vm, host := e.vm, e.hostObj
+	rangeOf := func(v sobek.Value) *dom.Range {
+		if o, ok := v.(*sobek.Object); ok {
+			if r, ok := o.Host().(*dom.Range); ok {
+				return r
+			}
+		}
+		return nil
+	}
+	host.Set("selSet", func(c sobek.FunctionCall) sobek.Value {
+		e.selectionSet(rangeOf(c.Argument(0)), c.Argument(1).ToBoolean())
+		return sobek.Undefined()
+	})
+	host.Set("selAdopt", func(c sobek.FunctionCall) sobek.Value {
+		if r := rangeOf(c.Argument(0)); r != nil {
+			e.ed.sel = r
+		}
+		return sobek.Undefined()
+	})
+	host.Set("selPull", func(c sobek.FunctionCall) sobek.Value {
+		if !e.ed.pending {
+			return sobek.Undefined()
+		}
+		e.ed.pending = false
+		r := e.ed.sel
+		if r == nil {
+			return vm.NewArray()
+		}
+		return vm.NewArray(e.wrap(r.SC), r.SO, e.wrap(r.EC), r.EO, e.ed.back)
+	})
+	host.Set("editingHost", func(c sobek.FunctionCall) sobek.Value {
+		if h := editingHostOf(e.nodeOf(c.Argument(0))); h != nil {
+			return e.wrap(h)
+		}
+		return sobek.Null()
+	})
+	host.Set("designMode", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		if n == nil || n.Doc() == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		d := n.Doc()
+		if len(c.Arguments) > 1 && d.DesignMode != c.Argument(1).ToBoolean() {
+			d.DesignMode = c.Argument(1).ToBoolean()
+			e.z.restyled()
+		}
+		return vm.ToValue(d.DesignMode)
+	})
+	host.Set("fireInput", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		var data any
+		if _, ok := c.Argument(3).Export().(string); ok {
+			data = c.Argument(3).String()
+		}
+		return vm.ToValue(e.uiEvent(n, "InputEvent", c.Argument(1).String(), true, c.Argument(4).ToBoolean(),
+			map[string]any{"inputType": c.Argument(2).String(), "data": data, "isComposing": false}))
+	})
+	host.Set("loadCommands", func(c sobek.FunctionCall) sobek.Value {
+		v, err := e.vm.RunScript("editing commands", scriptCommands)
+		if err != nil {
+			panic(err)
+		}
+		return v
+	})
+	host.Set("setEditFn", func(c sobek.FunctionCall) sobek.Value {
+		e.editFn = c.Argument(0)
+		return sobek.Undefined()
+	})
+	vm.GlobalObject().Set("__host", host)
+	e.vm.MarkBuiltin("editing")
+	e.builtin("editing", scriptEditing)
+}
+
+// editInput edits what's selected as the user does (see zscriptedit.go).
+func (e *scriptEnv) editInput(inputType, data string) {
+	if e.editFn == nil || sobek.IsUndefined(e.editFn) {
+		return
+	}
+	e.call(e.editFn, sobek.Undefined(), e.vm.ToValue(inputType), e.vm.ToValue(data))
+}

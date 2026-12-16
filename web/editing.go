@@ -1,0 +1,652 @@
+package web
+
+import (
+	_ "embed"
+	"strings"
+	"unicode/utf16"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// Editing: editing hosts (contenteditable, designMode), the document's
+// selection as the engine keeps it — the range scripts' Selection has
+// (zscript_editing.js), which the caret and the highlight are painted
+// from — and the keys that edit. The editing itself (typing, deleting,
+// execCommand's commands) is zscript_commands.js's.
+
+// scriptEditing is Selection and editing's script; scriptCommands the
+// editing commands (loaded when first used).
+//
+//go:embed zscript_editing.js
+var scriptEditing string
+
+//go:embed zscript_commands.js
+var scriptCommands string
+
+// editState is a document's selection, for the engine.
+type editState struct {
+	sel  *dom.Range // the selection's range (nil: none)
+	back bool       // its direction is backwards
+	// pending says sel is the user's, made here: scripts' Selection
+	// takes it when next asked. fromScript says scripts set it (the
+	// highlight follows it, not the pointer's).
+	pending, fromScript bool // (fromScript: the highlight is made from sel)
+	changeQueued        bool
+}
+
+// ceState is n's contenteditable state: "true", "false",
+// "plaintext-only", or "inherit".
+func ceState(n *dom.Node) string {
+	if n == nil || n.Type != dom.ElementNode || n.Namespace != "" {
+		return "inherit"
+	}
+	v, ok := attrValue(n, "contenteditable")
+	if !ok {
+		return "inherit"
+	}
+	switch v = asciiLower(v); v {
+	case "", "true":
+		return "true"
+	case "false", "plaintext-only":
+		return v
+	}
+	return "inherit"
+}
+
+// isEditingHost says whether n is an editing host: an HTML element
+// that's contenteditable (true or plaintext-only), or the root element
+// of a document in design mode.
+func isEditingHost(n *dom.Node) bool {
+	if n == nil || n.Type != dom.ElementNode || n.Namespace != "" {
+		return false
+	}
+	if s := ceState(n); s == "true" || s == "plaintext-only" {
+		return true
+	}
+	p := n.Parent
+	return p != nil && p.Type == dom.DocumentNode && p.Doc() != nil && p.Doc().DesignMode
+}
+
+// isEditable says whether n is editable: in an editing host, not one,
+// and not made not editable (contenteditable=false).
+func isEditable(n *dom.Node) bool {
+	for depth := 0; n != nil && depth < 4096; depth++ {
+		if isEditingHost(n) || ceState(n) == "false" {
+			return false
+		}
+		p := n.Parent
+		if p == nil {
+			return false
+		}
+		if n.Type == dom.ElementNode && n.Namespace != "" && !(n.Tag == "svg" || n.Tag == "math") {
+			return false
+		}
+		if isEditingHost(p) {
+			return true
+		}
+		n = p
+	}
+	return false
+}
+
+// editingHostOf is n's editing host: n if it's one, the nearest that's
+// its ancestor if n's editable, else nil.
+func editingHostOf(n *dom.Node) *dom.Node {
+	if isEditingHost(n) {
+		return n
+	}
+	if !isEditable(n) {
+		return nil
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if isEditingHost(p) {
+			return p
+		}
+	}
+	return nil
+}
+
+// contentEditable says whether n's content is editable
+// (isContentEditable).
+func contentEditable(n *dom.Node) bool { return isEditingHost(n) || isEditable(n) }
+
+// editing is the editing host the user is editing in, if any: the
+// selection's (collapsed or not) when its host has the focus (or the
+// document's in design mode).
+func (z *Zero) editing() (*scriptEnv, *dom.Node) {
+	e := z.scriptsOn()
+	if e == nil || e.ed.sel == nil {
+		return nil, nil
+	}
+	r := e.ed.sel
+	h := editingHostOf(r.SC)
+	if h == nil || editingHostOf(r.EC) != h {
+		return nil, nil
+	}
+	if d := h.Doc(); d != nil && d.DesignMode || z.focusEl == h || z.focusEl != nil && h.Contains(z.focusEl) {
+		return e, h
+	}
+	return nil, nil
+}
+
+// selectionSet is scripts' selection set: r (nil: none), its direction.
+func (e *scriptEnv) selectionSet(r *dom.Range, back bool) {
+	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, back, false, true
+	e.selectionChanged()
+}
+
+// userSelection makes the user's selection the document's: (sc, so) to
+// (ec, eo), backwards if back (sc nil: none).
+// fromText says the page's highlight is already it (the pointer's
+// selection); else it's made from the range.
+func (e *scriptEnv) userSelection(sc *dom.Node, so int, ec *dom.Node, eo int, back, fromText bool) {
+	if sc == nil {
+		if e.ed.sel == nil {
+			return
+		}
+		e.ed.sel = nil
+	} else {
+		if r := e.ed.sel; r != nil && r.SC == sc && r.SO == so && r.EC == ec && r.EO == eo && e.ed.back == back {
+			return
+		}
+		r := dom.NewRange(sc)
+		r.Set(sc, so, ec, eo)
+		e.ed.sel = r
+	}
+	e.ed.back, e.ed.pending, e.ed.fromScript = back, true, !fromText
+	e.selectionChanged()
+}
+
+// selectionChanged queues selectionchange (once until it's fired) and
+// repaints.
+func (e *scriptEnv) selectionChanged() {
+	e.z.restyled()
+	if e.ed.changeQueued || e.d == nil {
+		return
+	}
+	e.ed.changeQueued = true
+	doc := e.d.dom.Root
+	e.post(func() {
+		e.ed.changeQueued = false
+		e.uiEvent(doc, "Event", "selectionchange", false, false, nil)
+	})
+}
+
+// userSelectedText tells scripts of the text the user selected in the page.
+func (z *Zero) userSelectedText(r layout.TextRange) {
+	e := z.scriptsOn()
+	if e == nil || z.page == nil {
+		return
+	}
+	if r.Empty() && r.From == (layout.TextPos{}) && r.To == (layout.TextPos{}) {
+		e.userSelection(nil, 0, nil, 0, false, true)
+		return
+	}
+	sc, so, ok1 := z.page.DOMPointOf(r.From)
+	ec, eo, ok2 := z.page.DOMPointOf(r.To)
+	if !ok1 || !ok2 {
+		return
+	}
+	e.userSelection(sc, so, ec, eo, false, true)
+}
+
+// boundaryText is the text place nearest the boundary point (n, off)
+// that's laid out: the first after it (or at it) if forward, else the
+// last before it.
+func (z *Zero) boundaryText(n *dom.Node, off int, forward bool) (layout.TextPos, bool) {
+	if n.Type == dom.TextNode {
+		if p, ok := z.page.TextPosOf(n, off); ok {
+			return p, true
+		}
+	}
+	// the node after the boundary (in tree order), or before it
+	var x *dom.Node
+	if n.Type == dom.TextNode {
+		x = n
+	} else {
+		c := n.FirstChild
+		for i := 0; i < off && c != nil; i++ {
+			c = c.Next
+		}
+		switch {
+		case forward && c != nil:
+			x = c
+		case forward:
+			x = nextSkipping(n)
+		case c != nil:
+			x = prevInOrder(c)
+		default:
+			x = lastDescendant(n)
+		}
+	}
+	for i := 0; x != nil && i < 100000; i++ {
+		if x.Type == dom.TextNode && x != n {
+			at := 0
+			if !forward {
+				at = dom.Length(x)
+			}
+			if p, ok := z.page.TextPosOf(x, at); ok {
+				return p, true
+			}
+		}
+		if forward {
+			x = nextInOrder(x)
+		} else {
+			x = prevInOrder(x)
+		}
+	}
+	return layout.TextPos{}, false
+}
+
+func nextInOrder(x *dom.Node) *dom.Node {
+	if x.FirstChild != nil {
+		return x.FirstChild
+	}
+	return nextSkipping(x)
+}
+
+// nextSkipping is the node after x and its descendants.
+func nextSkipping(x *dom.Node) *dom.Node {
+	for ; x != nil; x = x.Parent {
+		if x.Next != nil {
+			return x.Next
+		}
+	}
+	return nil
+}
+
+func prevInOrder(x *dom.Node) *dom.Node {
+	if x.Prev != nil {
+		return lastDescendant(x.Prev)
+	}
+	return x.Parent
+}
+
+func lastDescendant(x *dom.Node) *dom.Node {
+	for x.LastChild != nil {
+		x = x.LastChild
+	}
+	return x
+}
+
+// scriptHighlight has the page's highlight be scripts' selection, when
+// they set it.
+func (z *Zero) scriptHighlight() {
+	e := z.scriptsOn()
+	if e == nil || !e.ed.fromScript || z.page == nil {
+		return
+	}
+	var tr layout.TextRange
+	if r := e.ed.sel; r != nil && !(r.SC == r.EC && r.SO == r.EO) {
+		a, ok1 := z.boundaryText(r.SC, r.SO, true)
+		b, ok2 := z.boundaryText(r.EC, r.EO, false)
+		if ok1 && ok2 && a.Before(b) {
+			tr = layout.TextRange{From: a, To: b}
+		}
+	}
+	z.page.Selected = tr
+}
+
+// caretPlace is where the caret is drawn for the collapsed selection at
+// (n, off), in the document: x, top, height.
+func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool) {
+	pg := z.page
+	if n.Type == dom.TextNode {
+		if x, y, h, ok = pg.CaretRect(n, off); ok {
+			return
+		}
+	}
+	// the text just after the point, else just before it (in the host)
+	var after, before *dom.Node
+	if n.Type != dom.TextNode {
+		c := n.FirstChild
+		for i := 0; i < off && c != nil; i++ {
+			c = c.Next
+		}
+		if c != nil {
+			after = c
+		} else {
+			after = nextSkipping(n)
+		}
+		if c != nil {
+			before = prevInOrder(c)
+		} else {
+			before = lastDescendant(n)
+		}
+	}
+	for x2, i := after, 0; x2 != nil && i < 10000 && host.Contains(x2); x2, i = nextInOrder(x2), i+1 {
+		if x2.Type == dom.ElementNode && x2.Tag == "br" {
+			break
+		}
+		if x2.Type == dom.TextNode {
+			if x, y, h, ok = pg.CaretRect(x2, 0); ok {
+				return
+			}
+		}
+	}
+	for x2, i := before, 0; x2 != nil && i < 10000 && x2 != host && host.Contains(x2); x2, i = prevInOrder(x2), i+1 {
+		if x2.Type == dom.TextNode {
+			if x, y, h, ok = pg.CaretRect(x2, dom.Length(x2)); ok {
+				return
+			}
+		}
+	}
+	// no text: the start of the element's content box
+	el := n
+	if el.Type != dom.ElementNode {
+		el = host
+	}
+	pl, found := pg.Places()[el]
+	if !found {
+		pl, found = pg.Places()[host]
+		el = host
+	}
+	if !found {
+		return 0, 0, 0, false
+	}
+	s := style.Of(el)
+	lh := float32(16 * 1.2)
+	pad := [2]float32{}
+	if s != nil {
+		lh = s.LineHeight.Px(s.Font.Size)
+		pad = [2]float32{s.Padding[3].Resolve(pl.W) + s.Border[3].Width, s.Padding[0].Resolve(pl.W) + s.Border[0].Width}
+	}
+	return pl.X + pad[0], pl.Y + pad[1], lh, true
+}
+
+// paintCaret draws the caret where the selection is collapsed in what's
+// being edited.
+func (z *Zero) paintCaret(p *zp.Painter) {
+	e, host := z.editing()
+	if e == nil || z.page == nil {
+		return
+	}
+	r := e.ed.sel
+	if r.SC != r.EC || r.SO != r.EO {
+		return
+	}
+	x, y, h, ok := z.caretPlace(host, r.SC, r.SO)
+	if !ok {
+		return
+	}
+	c := zp.RGB(0, 0, 0)
+	s := style.Of(host)
+	if r.SC.Type == dom.ElementNode {
+		s = style.Of(r.SC)
+	} else if r.SC.Parent != nil {
+		s = style.Of(r.SC.Parent)
+	}
+	if s != nil {
+		col := s.Color
+		if s.CaretColor != nil {
+			col = *s.CaretColor
+		}
+		c = zp.Color{R: col.R, G: col.G, B: col.B, A: col.A}
+	}
+	p.Rect(x, y-z.scrollY, 1.5, h, c)
+}
+
+// editKey does what a key does to what's being edited, if anything is:
+// it types, deletes, breaks lines, formats (Ctrl+B, I, U), undoes and
+// redoes (scripts are told, beforeinput and input, and may stop it), or
+// moves the caret.
+func (z *Zero) editKey(k zp.WebKey) bool {
+	e, h := z.editing()
+	if e == nil {
+		return false
+	}
+	mods := k.Mods & (zp.ModCtrl | zp.ModAlt | zp.ModSuper)
+	shift := k.Mods&zp.ModShift != 0
+	plain := ceState(h) == "plaintext-only"
+	typ, data := "", ""
+	switch {
+	case mods == 0 && k.Key == zp.KeyEnter:
+		typ = "insertParagraph"
+		if shift || plain {
+			typ = "insertLineBreak"
+		}
+	case (mods == 0 || mods == zp.ModCtrl) && k.Key == zp.KeyBackspace:
+		typ = map[bool]string{false: "deleteContentBackward", true: "deleteWordBackward"}[mods != 0]
+	case (mods == 0 || mods == zp.ModCtrl) && k.Key == zp.KeyDelete:
+		typ = map[bool]string{false: "deleteContentForward", true: "deleteWordForward"}[mods != 0]
+	case (mods == 0 || mods == zp.ModCtrl) && (k.Key == zp.KeyLeft || k.Key == zp.KeyRight || k.Key == zp.KeyUp ||
+		k.Key == zp.KeyDown || k.Key == zp.KeyHome || k.Key == zp.KeyEnd):
+		z.caretKey(e, h, k.Key, shift, mods != 0)
+		return true
+	case mods == zp.ModCtrl:
+		switch k.Key {
+		case zp.Key('a'), zp.Key('A'):
+			e.userSelection(h, 0, h, dom.Length(h), false, false)
+			return true
+		case zp.Key('z'), zp.Key('Z'):
+			typ = map[bool]string{false: "historyUndo", true: "historyRedo"}[shift]
+		case zp.Key('y'), zp.Key('Y'):
+			typ = "historyRedo"
+		case zp.Key('b'), zp.Key('B'):
+			typ = "formatBold"
+		case zp.Key('i'), zp.Key('I'):
+			typ = "formatItalic"
+		case zp.Key('u'), zp.Key('U'):
+			typ = "formatUnderline"
+		default:
+			return false
+		}
+		if plain && strings.HasPrefix(typ, "format") {
+			return true
+		}
+	case mods == 0 && k.Text != "" && k.Key != zp.KeyTab && k.Key != zp.KeyEscape && k.Text >= " " && k.Text != "\x7f":
+		typ, data = "insertText", k.Text
+	default:
+		return false
+	}
+	e.editInput(typ, data)
+	return true
+}
+
+// caretKey moves the caret (or, with shift, the selection's focus) by
+// a key: Left and Right a character (Ctrl: a word), Up and Down a line,
+// Home and End to the line's ends (Ctrl: the text's).
+func (z *Zero) caretKey(e *scriptEnv, h *dom.Node, key zp.Key, shift, ctrl bool) {
+	r := e.ed.sel
+	z.scriptLayout() // (as edited)
+	if z.page == nil {
+		return
+	}
+	stops := z.page.CaretStops(func(n *dom.Node) bool { return h.Contains(n) && (isEditable(n) || n.Parent == h) })
+	if len(stops) == 0 {
+		return
+	}
+	// where the anchor and focus are among the stops
+	an, ao, fn, fo := r.SC, r.SO, r.EC, r.EO
+	if e.ed.back {
+		an, ao, fn, fo = r.EC, r.EO, r.SC, r.SO
+	}
+	at := func(n *dom.Node, off int) int {
+		x, y, _, ok := z.caretPlace(h, n, off)
+		best, bd := 0, float32(-1)
+		for i, s := range stops {
+			if s.Node == n && s.Off == off {
+				return i
+			}
+			if !ok {
+				continue
+			}
+			d := abs32(s.Y-y)*1e4 + abs32(s.X-x)
+			if bd < 0 || d < bd {
+				best, bd = i, d
+			}
+		}
+		return best
+	}
+	fi := at(fn, fo)
+	collapsed := r.SC == r.EC && r.SO == r.EO
+	line := func(i int) (a, b int) { // the stops on stop i's line
+		a, b = i, i
+		for a > 0 && abs32(stops[a-1].Y-stops[i].Y) < 1 {
+			a--
+		}
+		for b+1 < len(stops) && abs32(stops[b+1].Y-stops[i].Y) < 1 {
+			b++
+		}
+		return
+	}
+	ni := fi
+	switch key {
+	case zp.KeyLeft, zp.KeyRight:
+		fwd := key == zp.KeyRight
+		if !shift && !collapsed {
+			// to the selection's start or end
+			si, ei := at(r.SC, r.SO), at(r.EC, r.EO)
+			ni = map[bool]int{false: si, true: ei}[fwd]
+			break
+		}
+		if ctrl {
+			ni = wordStop(stops, fi, fwd)
+		} else if fwd {
+			ni = min(fi+1, len(stops)-1)
+		} else {
+			ni = max(fi-1, 0)
+		}
+	case zp.KeyHome, zp.KeyEnd:
+		a, b := line(fi)
+		switch {
+		case ctrl && key == zp.KeyHome:
+			ni = 0
+		case ctrl:
+			ni = len(stops) - 1
+		case key == zp.KeyHome:
+			ni = a
+		default:
+			ni = b
+		}
+	case zp.KeyUp, zp.KeyDown:
+		a, b := line(fi)
+		x := stops[fi].X
+		if z.sel.goalSet {
+			x = z.sel.goalX
+		}
+		var cand []int
+		if key == zp.KeyDown {
+			if b+1 >= len(stops) {
+				ni = b
+				break
+			}
+			c, d := line(b + 1)
+			for i := c; i <= d; i++ {
+				cand = append(cand, i)
+			}
+		} else {
+			if a == 0 {
+				ni = 0
+				break
+			}
+			c, d := line(a - 1)
+			for i := c; i <= d; i++ {
+				cand = append(cand, i)
+			}
+		}
+		if len(cand) > 0 {
+			ni = cand[0]
+			for _, i := range cand {
+				if abs32(stops[i].X-x) < abs32(stops[ni].X-x) {
+					ni = i
+				}
+			}
+		}
+		z.sel.goalX, z.sel.goalSet = x, true
+		s := stops[ni]
+		if shift {
+			ai := at(an, ao)
+			e.userSelection(an, ao, s.Node, s.Off, ni < ai, false)
+		} else {
+			e.userSelection(s.Node, s.Off, s.Node, s.Off, false, false)
+		}
+		z.scrollCaretIntoView(s.Y, s.H)
+		return
+	}
+	z.sel.goalSet = false
+	s := stops[ni]
+	if shift {
+		ai := at(an, ao)
+		e.userSelection(an, ao, s.Node, s.Off, ni < ai, false)
+	} else {
+		e.userSelection(s.Node, s.Off, s.Node, s.Off, false, false)
+	}
+	z.scrollCaretIntoView(s.Y, s.H)
+}
+
+// wordStop is the stop a word from stop i, forwards or back: past the
+// spaces and then the word's characters.
+func wordStop(stops []layout.CaretStop, i int, fwd bool) int {
+	char := func(j int) rune { // the character after stop j
+		s := stops[j]
+		if s.Node == nil || s.Node.Type != dom.TextNode {
+			return ' '
+		}
+		at := 0
+		for _, c := range s.Node.Data {
+			if at >= s.Off {
+				return c
+			}
+			at += max(1, utf16.RuneLen(c))
+		}
+		return ' '
+	}
+	space := func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == ' ' }
+	if fwd {
+		j := i
+		for j < len(stops)-1 && space(char(j)) {
+			j++
+		}
+		for j < len(stops)-1 && !space(char(j)) {
+			j++
+		}
+		return j
+	}
+	j := i
+	for j > 0 && space(char(j-1)) {
+		j--
+	}
+	for j > 0 && !space(char(j-1)) {
+		j--
+	}
+	return j
+}
+
+// scrollCaretIntoView scrolls the view so the caret (at y, h high in the
+// document) shows.
+func (z *Zero) scrollCaretIntoView(y, h float32) {
+	switch {
+	case y < z.scrollY:
+		z.scrollTo(y - 8)
+	case y+h > z.scrollY+z.laidH:
+		z.scrollTo(y + h + 8 - z.laidH)
+	}
+}
+
+// editPress puts the caret where a press in what's editable is (at the
+// place between characters nearest it).
+func (z *Zero) editPress(x, y float32) {
+	e := z.scriptsOn()
+	if e == nil || z.page == nil || z.sel.clicks > 1 {
+		return
+	}
+	h := editingHostOf(z.hoverEl)
+	if h == nil {
+		if d := z.cur; d != nil && d.dom.DesignMode {
+			h = d.dom.DocumentElement()
+		}
+		if h == nil {
+			return
+		}
+	}
+	n, off, ok := z.page.PointAt(x, y+z.scrollY, func(n *dom.Node) bool { return h.Contains(n) })
+	if !ok {
+		n, off = h, 0
+	}
+	z.sel.goalSet = false
+	e.userSelection(n, off, n, off, false, false)
+}

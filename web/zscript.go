@@ -266,6 +266,10 @@ type scriptEnv struct {
 	inUncaught                                     bool
 	langGlobals                                    []string
 	hostObj                                        *js.Object
+	// ed is the document's selection and editing (editing.go); editFn
+	// zscript_editing.js's function that edits as the user does.
+	ed     editState
+	editFn js.Value
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
 	// taskLimit and runLimit are how long a task, and a script's top

@@ -720,6 +720,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 		made = v
 		return err
 	})
+	e.setupEditing()
 	if o := made.Object(); o != nil {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}
@@ -1322,7 +1323,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			return i
 		}, func(n *dom.Node, v js.Value) { n.SetAttr(attr, strconv.Itoa(int(v.ToInteger()))) })
 	}
-	e.acc(html, "isContentEditable", func(n *dom.Node) any { return false }, nil)
+	e.acc(html, "isContentEditable", func(n *dom.Node) any { return contentEditable(n) }, nil)
 	e.acc(html, "contentEditable", func(n *dom.Node) any {
 		v, ok := attrValue(n, "contenteditable")
 		switch v = strings.ToLower(v); {

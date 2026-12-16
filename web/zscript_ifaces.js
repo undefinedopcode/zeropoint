@@ -529,78 +529,7 @@
   });
   if (g.Range) delete g.Range.prototype.collapsed;
 
-  // Selection: the ranges scripts make (the user's own selection is the
-  // engine's, and only its text is known here).
-  var userText = g.getSelection;
-  var sel = { ranges: [], backward: false };
-  function Selection() { throw new TypeError("Illegal constructor"); }
-  var S = Selection.prototype;
-  function range0() { return sel.ranges[0] || null; }
-  function acc(name, f) { Object.defineProperty(S, name, { get: { ["get " + name]: f }["get " + name], enumerable: true, configurable: true }); }
-  acc("rangeCount", function () { return sel.ranges.length; });
-  acc("anchorNode", function () { var x = range0(); return x ? (sel.backward ? x.endContainer : x.startContainer) : null; });
-  acc("anchorOffset", function () { var x = range0(); return x ? (sel.backward ? x.endOffset : x.startOffset) : 0; });
-  acc("focusNode", function () { var x = range0(); return x ? (sel.backward ? x.startContainer : x.endContainer) : null; });
-  acc("focusOffset", function () { var x = range0(); return x ? (sel.backward ? x.startOffset : x.endOffset) : 0; });
-  acc("baseNode", function () { return this.anchorNode; });
-  acc("baseOffset", function () { return this.anchorOffset; });
-  acc("extentNode", function () { return this.focusNode; });
-  acc("extentOffset", function () { return this.focusOffset; });
-  acc("isCollapsed", function () { var x = range0(); return !x || x.collapsed; });
-  acc("type", function () { var x = range0(); return !x ? (userText && String(userText()) ? "Range" : "None") : x.collapsed ? "Caret" : "Range"; });
-  acc("direction", function () { var x = range0(); return !x || x.collapsed ? "none" : sel.backward ? "backward" : "forward"; });
-  S.getRangeAt = function getRangeAt(i) {
-    if (i < 0 || i >= sel.ranges.length) throw new DOMException("Failed to execute 'getRangeAt' on 'Selection': " + i + " is not a valid index.", "IndexSizeError");
-    return sel.ranges[i];
-  };
-  S.addRange = function addRange(x) { if (!sel.ranges.length) { sel.ranges = [x]; sel.backward = false; } };
-  S.removeRange = function removeRange(x) {
-    var i = sel.ranges.indexOf(x);
-    if (i < 0) throw new DOMException("The given range isn't in document.", "NotFoundError");
-    sel.ranges.splice(i, 1);
-  };
-  S.removeAllRanges = S.empty = function removeAllRanges() { sel.ranges = []; sel.backward = false; };
-  S.collapse = S.setPosition = function collapse(n, o) {
-    if (n === null) { sel.ranges = []; return; }
-    var x = document.createRange(); x.setStart(n, o || 0); x.collapse(true); sel.ranges = [x]; sel.backward = false;
-  };
-  S.collapseToStart = function collapseToStart() {
-    var x = range0(); if (!x) throw new DOMException("there is no selection", "InvalidStateError");
-    this.collapse(x.startContainer, x.startOffset);
-  };
-  S.collapseToEnd = function collapseToEnd() {
-    var x = range0(); if (!x) throw new DOMException("there is no selection", "InvalidStateError");
-    this.collapse(x.endContainer, x.endOffset);
-  };
-  S.setBaseAndExtent = function setBaseAndExtent(a, ao, f, fo) {
-    var x = document.createRange(), back = false;
-    x.setStart(a, ao); x.setEnd(a, ao);
-    var before = false;
-    try { before = x.comparePoint(f, fo) < 0; } catch (e) { before = false; } // (another tree: across a shadow boundary)
-    if (before) { back = true; x.setStart(f, fo); } else x.setEnd(f, fo);
-    sel.ranges = [x]; sel.backward = back;
-  };
-  S.extend = function extend(n, o) {
-    var x = range0(); if (!x) throw new DOMException("there is no selection", "InvalidStateError");
-    this.setBaseAndExtent(this.anchorNode, this.anchorOffset, n, o || 0);
-  };
-  S.selectAllChildren = function selectAllChildren(n) { var x = document.createRange(); x.selectNodeContents(n); sel.ranges = [x]; sel.backward = false; };
-  S.deleteFromDocument = function deleteFromDocument() { var x = range0(); if (x) x.deleteContents(); };
-  S.containsNode = function containsNode(n, partial) {
-    var x = range0(); if (!x) return false;
-    var y = document.createRange(); y.selectNode(n);
-    var a = x.compareBoundaryPoints(Range.START_TO_START, y), b = x.compareBoundaryPoints(Range.END_TO_END, y);
-    if (partial) return x.compareBoundaryPoints(Range.START_TO_END, y) <= 0 ? false : x.compareBoundaryPoints(Range.END_TO_START, y) < 0;
-    return a <= 0 && b >= 0;
-  };
-  S.modify = function modify() {};
-  S.getComposedRanges = function getComposedRanges() { return sel.ranges.map(function (x) { return new StaticRange({ startContainer: x.startContainer, startOffset: x.startOffset, endContainer: x.endContainer, endOffset: x.endOffset }); }); };
-  S.toString = function toString() { var x = range0(); return x ? x.toString() : userText ? String(userText()) : ""; };
-  define("Selection", Selection);
-  var theSelection = Object.create(S);
-  var getSelection = function getSelection() { return theSelection; };
-  define("getSelection", getSelection);
-  if (g.Document) Object.defineProperty(g.Document.prototype, "getSelection", { value: getSelection, writable: true, enumerable: true, configurable: true });
+  // (Selection is zscript_editing.js's.)
   // Members that are some elements' (a form control's value, a form's
   // submit, a table's rows) are made on HTMLElement and belong on their
   // interfaces, as browsers have them: `"value" in div` is false, and

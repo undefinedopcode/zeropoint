@@ -931,7 +931,9 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.mu.Unlock()
 	t0 := time.Now()
 	pt := time.Now()
+	z.scriptHighlight()
 	z.page.Paint(p, z.scrollY, zeroPaint{z})
+	z.paintCaret(p)
 	z.tl.span("paint", "", pt)
 	z.mark("first paint")
 	if z.form != nil && z.form.moved(z.page.Placed) {
@@ -1036,6 +1038,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if e.Button == zp.ButtonLeft {
 			if link == "" {
 				z.selectPress(e.X, e.Y, e.Time)
+				z.editPress(e.X, e.Y)
 			} else {
 				z.setSelection(layout.TextRange{})
 			}
@@ -1213,6 +1216,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	}
 	if !e.Pressed {
 		return false
+	}
+	if z.editKey(e) {
+		return true
 	}
 	if z.accessKeyPressed(e) {
 		return true

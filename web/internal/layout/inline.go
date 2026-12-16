@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/segmenter"
@@ -49,6 +50,11 @@ type Frag struct {
 	Baseline   float32
 	Glyphs     []text.Glyph // X relative to the fragment's
 	Text       string
+	// Src is where each rune of Text is in its box's text (UTF-16 units:
+	// DOM offsets), SrcEnd where its last ends; C0 is the cluster its
+	// first rune is (Glyphs' Cluster - C0 is a rune of Text).
+	Src        []int32
+	SrcEnd, C0 int32
 	Start, End bool
 	Ascent     float32 // text: its font's, and the decorations' metrics
 	Metrics    text.Metrics
@@ -169,6 +175,9 @@ type ifc struct {
 	root  *Box
 	self  bool
 	runes []rune
+	// src is where each rune is in its box's text, in UTF-16 units (as
+	// the DOM's offsets are); -1 for one not from it.
+	src   []int32
 	ritem []int32
 	items []item
 	units []unit
@@ -212,6 +221,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 		case Atomic:
 			r := len(it.runes)
 			it.runes = append(it.runes, '￼')
+			it.src = append(it.src, -1)
 			it.items = append(it.items, item{kind: itAtomic, box: c, s: c.Style, from: r, to: r + 1,
 				wrap: c.Parent == nil || c.Parent.Style.Wraps()})
 			it.ritem = append(it.ritem, int32(len(it.items)-1))
@@ -251,14 +261,16 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 	collapse := !s.PreservesSpaces()
 	breaks := s.PreservesBreaks()
 	var cur []rune
+	var curSrc []int32
 	emit := func() {
 		if len(cur) > 0 {
-			l.textItem(it, b, cur, capNext)
+			l.textItem(it, b, cur, curSrc, capNext)
 		}
-		cur = nil
+		cur, curSrc = nil, nil
 	}
 	src := []rune(b.Text)
-	for i := 0; i < len(src); i++ {
+	at := int32(0) // (src[i]'s UTF-16 offset)
+	for i := 0; i < len(src); i, at = i+1, at+int32(max(1, utf16.RuneLen(src[i]))) {
 		r := src[i]
 		if r == '\r' {
 			if i+1 < len(src) && src[i+1] == '\n' {
@@ -277,12 +289,14 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 				continue
 			}
 			cur = append(cur, ' ')
+			curSrc = append(curSrc, at)
 			*prevSpace = true
 		default:
 			if r == '\f' {
 				r = ' '
 			}
 			cur = append(cur, r)
+			curSrc = append(curSrc, at)
 			*prevSpace = false
 		}
 	}
@@ -290,7 +304,7 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 }
 
 // textItem shapes a run of processed text.
-func (l *Layout) textItem(it *ifc, b *Box, rs []rune, capNext *bool) {
+func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *bool) {
 	s := b.Style
 	switch s.TextTransform {
 	case "uppercase":
@@ -314,6 +328,7 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, capNext *bool) {
 	}
 	from := len(it.runes)
 	it.runes = append(it.runes, rs...)
+	it.src = append(it.src, srcs...)
 	idx := int32(len(it.items))
 	for range rs {
 		it.ritem = append(it.ritem, idx)
@@ -948,6 +963,10 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			// out again where it goes.
 			if l.measuring == 0 {
 				f.Text = string(it.runes[p.a:p.b])
+				f.Src, f.C0 = it.src[p.a:p.b], int32(a)
+				if n := len(f.Src); n > 0 && f.Src[n-1] >= 0 {
+					f.SrcEnd = f.Src[n-1] + int32(max(1, utf16.RuneLen(it.runes[p.b-1])))
+				}
 			}
 			if in.line != nil && l.measuring == 0 {
 				x0 := float32(math.MaxFloat32)

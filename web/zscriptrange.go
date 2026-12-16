@@ -68,6 +68,10 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 			panic(vm.TypeError("Illegal invocation"))
 		}
 		r.Set(sc, int(c.Arg(2).ToInteger()), ec, int(c.Arg(4).ToInteger()))
+		if r == e.ed.sel {
+			e.ed.fromScript = true
+			e.selectionChanged()
+		}
 		return js.Undefined
 	})
 }

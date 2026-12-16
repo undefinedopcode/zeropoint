@@ -49,9 +49,10 @@ type hitState struct {
 	x, y float32
 	node *dom.Node
 	box  *Box
-	// texts asks for the text fragments near the point, in frags.
-	texts bool
-	frags []hitFrag
+	// texts asks for the text fragments near the point, in frags; all
+	// for every one in the page, wherever it is.
+	texts, all bool
+	frags      []hitFrag
 	// bars asks for the scrollbar at the point, in bar (none, if what's
 	// painted after it is there).
 	bars bool
@@ -179,6 +180,9 @@ func zc(c style.Color) zp.Color { return zp.Color(c) }
 func (pt *painter) visible(x, y, w, h float32) bool {
 	x, y = x+pt.dx, y+pt.dy
 	if pt.hit != nil {
+		if pt.hit.all {
+			return true
+		}
 		return pt.hit.x >= x-1 && pt.hit.x <= x+w+1 && pt.hit.y >= y-1 && pt.hit.y <= y+h+1
 	}
 	return y+h >= -1 && y <= pt.vh+1 && x+w >= -1 && x <= pt.vw+1
@@ -665,7 +669,7 @@ func (pt *painter) lines(b *Box) {
 						}
 						y0, y1 := min(f.Y, ln.Y), max(f.Y+f.H, ln.Y+ln.H)
 						pt.record(f.X, y0, f.W, y1-y0, n, f.Box)
-						if pt.hit.texts && (len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
+						if pt.hit.texts && (pt.hit.all || len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
 							pt.hit.frags = append(pt.hit.frags, hitFrag{f, f.X + pt.dx, y0 + pt.dy, y1 + pt.dy})
 						}
 					}

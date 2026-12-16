@@ -20,6 +20,10 @@ type selState struct {
 	lastPress time.Time
 	lastX     float32
 	lastY     float32
+	// goalX is where Up and Down keep the caret (across lines shorter
+	// than it), while goalSet.
+	goalX   float32
+	goalSet bool
 }
 
 // selectPress starts a selection at (x, y).
@@ -91,6 +95,7 @@ func (z *Zero) setSelection(r layout.TextRange) {
 	}
 	z.page.Selected = r
 	z.restyled()
+	z.userSelectedText(r)
 }
 
 // SelectedText is the text selected in the page ("" for none).

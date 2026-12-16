@@ -1,0 +1,364 @@
+// Selection (the document's: one range, live, with a direction; the
+// engine paints it and the caret from its copy, and tells of the user's
+// selections, host.selPull), designMode, execCommand and the
+// queryCommand* methods, and the editing the user does in editing hosts
+// (host.setEditFn: typing, deleting, Enter, formatting keys, undo and
+// redo), with beforeinput and input. The commands are the editing
+// standard's (zscript_commands.js), loaded the first time one's used;
+// undo and redo replay the mutations an edit made, recorded.
+// Run after the interfaces, in windows.
+(function (g) {
+  "use strict";
+  var host = g.__host;
+  delete g.__host;
+  if (!g.document || !g.Range || !g.Document) return;
+  var document = g.document, DOMException = g.DOMException, MO = g.MutationObserver;
+  var mkRange = document.createRange, getRoot = g.Node.prototype.getRootNode;
+  var userText = g.getSelection;
+  function newRange() { return mkRange.call(document); }
+  function root(n) { return getRoot.call(n); }
+  function inDoc(n) { return getRoot.call(n, { composed: true }) === document; }
+  function len(n) {
+    switch (n.nodeType) {
+      case 10: return 0;
+      case 3: case 4: case 7: case 8: return n.data.length;
+    }
+    return n.childNodes.length;
+  }
+  function err(what, msg, name) { return new DOMException("Failed to execute '" + what + "' on 'Selection': " + msg, name); }
+  function node(n, what, i) {
+    if (!host.isNode(n)) throw new TypeError("Failed to execute '" + what + "' on 'Selection': parameter " + i + " is not of type 'Node'.");
+    return n;
+  }
+  // cmp is where point a is against point b: -1 before, 0 at, 1 after.
+  function cmp(an, ao, bn, bo) {
+    if (root(an) !== root(bn)) return 1;
+    var t = newRange();
+    t.setStart(bn, bo);
+    return t.comparePoint(an, ao);
+  }
+
+  // ---------------------------------------------------------- Selection --
+  var sel = { range: null, back: false };
+  // sync takes the user's selection, if they made one since.
+  function sync() {
+    var u = host.selPull();
+    if (u === undefined) return;
+    sel.range = null; sel.back = false;
+    if (!u.length) return;
+    try {
+      var r = newRange();
+      r.setStart(u[0], u[1]); r.setEnd(u[2], u[3]);
+      sel.range = r; sel.back = !!u[4];
+      host.selAdopt(r);
+    } catch (e) {}
+  }
+  function set(r, back) { sel.range = r; sel.back = !!(r && back); host.selSet(r, sel.back); }
+  function range0() { sync(); return sel.range; }
+
+  function Selection() { throw new TypeError("Illegal constructor"); }
+  var S = Selection.prototype;
+  function acc(name, f) { Object.defineProperty(S, name, { get: { ["get " + name]: f }["get " + name], enumerable: true, configurable: true }); }
+  function method(name, f) { Object.defineProperty(S, name, { value: f, writable: true, enumerable: true, configurable: true }); }
+  acc("anchorNode", function () { var x = range0(); return x ? (sel.back ? x.endContainer : x.startContainer) : null; });
+  acc("anchorOffset", function () { var x = range0(); return x ? (sel.back ? x.endOffset : x.startOffset) : 0; });
+  acc("focusNode", function () { var x = range0(); return x ? (sel.back ? x.startContainer : x.endContainer) : null; });
+  acc("focusOffset", function () { var x = range0(); return x ? (sel.back ? x.startOffset : x.endOffset) : 0; });
+  acc("isCollapsed", function () { var x = range0(); return !x || x.collapsed; });
+  acc("rangeCount", function () { return range0() ? 1 : 0; });
+  acc("type", function () { var x = range0(); return !x ? "None" : x.collapsed ? "Caret" : "Range"; });
+  acc("direction", function () { var x = range0(); return !x || x.collapsed ? "none" : sel.back ? "backward" : "forward"; });
+  acc("baseNode", function () { return this.anchorNode; });
+  acc("baseOffset", function () { return this.anchorOffset; });
+  acc("extentNode", function () { return this.focusNode; });
+  acc("extentOffset", function () { return this.focusOffset; });
+  method("getRangeAt", function getRangeAt(i) {
+    i = i >>> 0;
+    var x = range0();
+    if (!x || i !== 0) throw err("getRangeAt", i + " is not a valid index.", "IndexSizeError");
+    return x;
+  });
+  method("addRange", function addRange(r) {
+    if (!host.isRange(r)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.");
+    if (range0() || root(r.startContainer) !== document) return;
+    set(r, false);
+  });
+  method("removeRange", function removeRange(r) {
+    if (!host.isRange(r)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'.");
+    if (r !== range0()) throw err("removeRange", "The given range isn't in document.", "NotFoundError");
+    set(null, false);
+  });
+  function removeAllRanges() { if (range0()) set(null, false); }
+  method("removeAllRanges", removeAllRanges);
+  method("empty", function empty() { removeAllRanges(); });
+  function collapse(n, o) {
+    if (n === null) { removeAllRanges(); return; }
+    node(n, "collapse", 1);
+    o = o >>> 0;
+    if (n.nodeType === 10) throw err("collapse", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
+    if (o > len(n)) throw err("collapse", "There is no child at offset " + o + ".", "IndexSizeError");
+    if (!inDoc(n)) return;
+    var r = newRange();
+    r.setStart(n, o); r.setEnd(n, o);
+    set(r, false);
+  }
+  method("collapse", function collapse_(n, o) { if (arguments.length < 1) throw new TypeError("Failed to execute 'collapse' on 'Selection': 1 argument required, but only 0 present."); collapse(n, o); });
+  method("setPosition", function setPosition(n, o) { if (arguments.length < 1) throw new TypeError("Failed to execute 'setPosition' on 'Selection': 1 argument required, but only 0 present."); collapse(n, o); });
+  method("collapseToStart", function collapseToStart() {
+    var x = range0();
+    if (!x) throw err("collapseToStart", "There is no selection.", "InvalidStateError");
+    var r = newRange(); r.setStart(x.startContainer, x.startOffset); r.collapse(true);
+    set(r, false);
+  });
+  method("collapseToEnd", function collapseToEnd() {
+    var x = range0();
+    if (!x) throw err("collapseToEnd", "There is no selection.", "InvalidStateError");
+    var r = newRange(); r.setStart(x.endContainer, x.endOffset); r.collapse(true);
+    set(r, false);
+  });
+  method("extend", function extend(n, o) {
+    node(n, "extend", 1);
+    o = o >>> 0;
+    if (!inDoc(n)) return;
+    var x = range0();
+    if (!x) throw err("extend", "This Selection object doesn't have any Ranges.", "InvalidStateError");
+    if (n.nodeType === 10) throw err("extend", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
+    if (o > len(n)) throw err("extend", "There is no child at offset " + o + ".", "IndexSizeError");
+    var an = sel.back ? x.endContainer : x.startContainer, ao = sel.back ? x.endOffset : x.startOffset;
+    var r = newRange(), back = false;
+    if (root(n) !== root(an)) { r.setStart(n, o); r.setEnd(n, o); }
+    else if (cmp(an, ao, n, o) <= 0) { r.setStart(an, ao); r.setEnd(n, o); }
+    else { r.setStart(n, o); r.setEnd(an, ao); back = true; }
+    set(r, back);
+  });
+  method("setBaseAndExtent", function setBaseAndExtent(a, ao, f, fo) {
+    if (arguments.length < 4) throw new TypeError("Failed to execute 'setBaseAndExtent' on 'Selection': 4 arguments required, but only " + arguments.length + " present.");
+    node(a, "setBaseAndExtent", 1); node(f, "setBaseAndExtent", 3);
+    ao = ao >>> 0; fo = fo >>> 0;
+    if (ao > len(a)) throw err("setBaseAndExtent", "There is no child at offset " + ao + ".", "IndexSizeError");
+    if (fo > len(f)) throw err("setBaseAndExtent", "There is no child at offset " + fo + ".", "IndexSizeError");
+    if (a.nodeType === 10 || f.nodeType === 10) throw err("setBaseAndExtent", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
+    if (!inDoc(a) || !inDoc(f)) return;
+    var r = newRange(), back = false;
+    if (root(a) !== root(f)) {
+      // (across trees, a shadow root's and its host's: the range is
+      // the focus's tree's, toward the anchor)
+      r.setStart(a, ao);
+      var c = 1;
+      try { c = r.comparePoint(f, fo); } catch (e) {}
+      if (c < 0) { r.setStart(f, fo); back = true; } else r.setEnd(f, fo);
+    } else if (cmp(a, ao, f, fo) <= 0) { r.setStart(a, ao); r.setEnd(f, fo); }
+    else { r.setStart(f, fo); r.setEnd(a, ao); back = true; }
+    set(r, back);
+  });
+  method("selectAllChildren", function selectAllChildren(n) {
+    node(n, "selectAllChildren", 1);
+    if (n.nodeType === 10) throw err("selectAllChildren", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
+    if (!inDoc(n)) return;
+    var r = newRange(); r.selectNodeContents(n);
+    set(r, false);
+  });
+  method("deleteFromDocument", function deleteFromDocument() { var x = range0(); if (x) x.deleteContents(); });
+  method("containsNode", function containsNode(n, partial) {
+    node(n, "containsNode", 1);
+    var x = range0();
+    if (!x || root(n) !== root(x.startContainer)) return false;
+    var L = len(n);
+    if (partial) return cmp(x.startContainer, x.startOffset, n, L) <= 0 && cmp(x.endContainer, x.endOffset, n, 0) >= 0;
+    return cmp(x.startContainer, x.startOffset, n, 0) <= 0 && cmp(x.endContainer, x.endOffset, n, L) >= 0;
+  });
+  method("modify", function modify() {});
+  method("getComposedRanges", function getComposedRanges() {
+    var x = range0();
+    return x ? [new g.StaticRange({ startContainer: x.startContainer, startOffset: x.startOffset, endContainer: x.endContainer, endOffset: x.endOffset })] : [];
+  });
+  method("toString", function toString() { var x = range0(); return x ? x.toString() : userText ? String(userText()) : ""; });
+  Object.defineProperty(g, "Selection", { value: Selection, writable: true, configurable: true });
+  Object.defineProperty(Selection, "prototype", { writable: false });
+  var theSelection = Object.create(S);
+  function getSelection() { return theSelection; }
+  Object.defineProperty(g, "getSelection", { value: getSelection, writable: true, enumerable: true, configurable: true });
+  var DP = g.Document.prototype;
+  function docMethod(name, f) { Object.defineProperty(DP, name, { value: f, writable: true, enumerable: true, configurable: true }); }
+  docMethod("getSelection", function getSelection() { return this === document ? theSelection : null; });
+
+  // --------------------------------------------------------- designMode --
+  Object.defineProperty(DP, "designMode", {
+    get: function () { return host.designMode(this) ? "on" : "off"; },
+    set: function (v) {
+      v = String(v).toLowerCase();
+      if (v === "on" && !host.designMode(this)) {
+        host.designMode(this, true);
+        if (this === document) { var r = newRange(); r.setStart(document, 0); set(r, false); }
+      } else if (v === "off") host.designMode(this, false);
+    }, enumerable: true, configurable: true });
+
+  // ---------------------------------------------------------- commands --
+  var cmds = null;
+  function commands() {
+    if (!cmds) {
+      var box = { getSelection: getSelection };
+      g.__host = box;
+      try { host.loadCommands(); } finally { delete g.__host; }
+      cmds = box.api;
+    }
+    return cmds;
+  }
+  // What execCommand's input event's inputType is, by command.
+  var inputTypes = { bold: "formatBold", italic: "formatItalic", underline: "formatUnderline", strikethrough: "formatStrikeThrough",
+    superscript: "formatSuperscript", subscript: "formatSubscript", justifycenter: "formatJustifyCenter",
+    justifyfull: "formatJustifyFull", justifyleft: "formatJustifyLeft", justifyright: "formatJustifyRight",
+    indent: "formatIndent", outdent: "formatOutdent", removeformat: "formatRemove", backcolor: "formatBackColor",
+    hilitecolor: "formatBackColor", forecolor: "formatFontColor", fontname: "formatFontName", createlink: "insertLink",
+    "delete": "deleteContentBackward", forwarddelete: "deleteContentForward", inserttext: "insertText",
+    insertparagraph: "insertParagraph", insertlinebreak: "insertLineBreak", insertorderedlist: "insertOrderedList",
+    insertunorderedlist: "insertUnorderedList", inserthorizontalrule: "insertHorizontalRule", undo: "historyUndo", redo: "historyRedo" };
+  var dataOf = { inserttext: true, backcolor: true, hilitecolor: true, forecolor: true, fontname: true, createlink: false };
+  var misc = { copy: true, cut: true, paste: true, defaultparagraphseparator: true, selectall: true, stylewithcss: true, usecss: true, redo: true, undo: true };
+
+  // The undo history: each edit's mutations, and the selection before
+  // and after it.
+  var undos = [], redos = [];
+  function selNow() { var x = range0(); return x ? [x.startContainer, x.startOffset, x.endContainer, x.endOffset, sel.back] : null; }
+  function selTo(s) {
+    if (!s) { set(null, false); return; }
+    try { var r = newRange(); r.setStart(s[0], s[1]); r.setEnd(s[2], s[3]); set(r, s[4]); } catch (e) {}
+  }
+  function recorded(target, f) {
+    var mo = new MO(function () {}), before = selNow(), recs, ret;
+    mo.observe(target, { subtree: true, childList: true, characterData: true, characterDataOldValue: true, attributes: true, attributeOldValue: true });
+    try { ret = f(); } finally { recs = mo.takeRecords(); mo.disconnect(); }
+    if (recs.length) { undos.push({ recs: recs, before: before, after: selNow() }); redos = []; if (undos.length > 200) undos.shift(); }
+    return ret;
+  }
+  function apply(rec, undo) {
+    var t = rec.target;
+    switch (rec.type) {
+      case "characterData":
+        if (undo) { rec.newValue = t.data; t.data = rec.oldValue; } else t.data = rec.newValue;
+        return;
+      case "attributes":
+        var ns = rec.attributeNamespace, name = rec.attributeName;
+        var v = undo ? rec.oldValue : rec.newValue;
+        if (undo) rec.newValue = ns === null ? t.getAttribute(name) : t.getAttributeNS(ns, name);
+        if (v === null) { if (ns === null) t.removeAttribute(name); else t.removeAttributeNS(ns, name); }
+        else if (ns === null) t.setAttribute(name, v);
+        else t.setAttributeNS(ns, name, v);
+        return;
+    }
+    var out = undo ? rec.addedNodes : rec.removedNodes, back = undo ? rec.removedNodes : rec.addedNodes, i;
+    for (i = 0; i < out.length; i++) if (out[i].parentNode === t) t.removeChild(out[i]);
+    var ref = rec.nextSibling && rec.nextSibling.parentNode === t ? rec.nextSibling : null;
+    for (i = 0; i < back.length; i++) t.insertBefore(back[i], ref);
+  }
+  function undo() {
+    var u = undos.pop(); if (!u) return false;
+    for (var i = u.recs.length - 1; i >= 0; i--) apply(u.recs[i], true);
+    redos.push(u); selTo(u.before);
+    return true;
+  }
+  function redo() {
+    var u = redos.pop(); if (!u) return false;
+    for (var i = 0; i < u.recs.length; i++) apply(u.recs[i], false);
+    undos.push(u); selTo(u.after);
+    return true;
+  }
+  // affected is the editing host the active range is in (the innermost
+  // that has both its ends), or null.
+  function affected() {
+    var x = range0(); if (!x) return null;
+    var h = host.editingHost(x.startContainer);
+    while (h && !h.contains(x.endContainer)) h = h.parentNode && host.editingHost(h.parentNode);
+    return h;
+  }
+  function checkDoc(d, what) {
+    if (!(d instanceof g.Document) || d.contentType !== "text/html" && d !== document) {
+      throw new DOMException("Failed to execute '" + what + "' on 'Document': " + what + " is only supported on HTML documents.", "InvalidStateError");
+    }
+  }
+  // In a plaintext-only host, only commands that edit text work (and
+  // insertHTML inserts its text).
+  var plainOK = { inserttext: true, "delete": true, forwarddelete: true, insertparagraph: true, insertlinebreak: true,
+    inserthtml: true, selectall: true, copy: true, cut: true, paste: true, defaultparagraphseparator: true,
+    stylewithcss: true, usecss: true };
+  function plain(h) { return !!h && h.getAttribute("contenteditable") !== null && String(h.getAttribute("contenteditable")).toLowerCase() === "plaintext-only"; }
+  function textOf(html) {
+    var t = document.createElement("template");
+    t.innerHTML = html;
+    var c = t.content;
+    Array.prototype.slice.call(c.querySelectorAll("script, style, noscript, noframes, template")).forEach(function (x) { x.remove(); });
+    return c.textContent;
+  }
+  var executing = 0;
+  docMethod("execCommand", function execCommand(command, showUI, value) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'execCommand' on 'Document': 1 argument required, but only 0 present.");
+    checkDoc(this, "execCommand");
+    command = String(command).toLowerCase();
+    value = value === undefined ? "" : String(value);
+    if (this !== document || executing > 4) return false;
+    var c = commands();
+    if (command === "undo" || command === "redo") {
+      var h0 = affected();
+      if (!h0 || !(command === "undo" ? undos : redos).length) return false;
+      var done = command === "undo" ? undo() : redo();
+      if (done) host.fireInput(h0, "input", inputTypes[command], null, false);
+      return done;
+    }
+    if (!c.supported(command) || !c.enabled(command)) return false;
+    var h = misc[command] ? null : affected();
+    if (plain(affected())) {
+      if (!plainOK[command]) return false;
+      if (command === "inserthtml") { command = "inserttext"; value = textOf(value); }
+    }
+    var ok;
+    executing++;
+    try {
+      ok = h ? recorded(h, function () { return c.exec(command, !!showUI, value); }) : c.exec(command, !!showUI, value);
+    } finally { executing--; }
+    if (ok && h) host.fireInput(h, "input", inputTypes[command] || "", dataOf[command] ? value : null, false);
+    return ok;
+  });
+  function query(name, f, none) {
+    docMethod(name, { [name]: function (command) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute '" + name + "' on 'Document': 1 argument required, but only 0 present.");
+      checkDoc(this, name);
+      command = String(command).toLowerCase();
+      if (this !== document) return none;
+      if (command === "undo" || command === "redo") {
+        if (name === "queryCommandSupported") return true;
+        if (name === "queryCommandEnabled") return !!affected() && (command === "undo" ? undos : redos).length > 0;
+        return none;
+      }
+      return f(commands(), command);
+    } }[name]);
+  }
+  query("queryCommandEnabled", function (c, x) { return c.supported(x) && c.enabled(x) && (plainOK[x] || !plain(affected())); }, false);
+  query("queryCommandIndeterm", function (c, x) { return c.supported(x) && c.indeterm(x); }, false);
+  query("queryCommandState", function (c, x) { return c.supported(x) && c.state(x); }, false);
+  query("queryCommandSupported", function (c, x) { return c.supported(x); }, false);
+  query("queryCommandValue", function (c, x) { return c.supported(x) ? String(c.value(x)) : ""; }, "");
+
+  // -------------------------------------------- the user's own editing --
+  var userCommands = { insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
+    deleteContentBackward: "delete", deleteContentForward: "forwarddelete", deleteWordBackward: "delete",
+    deleteWordForward: "forwarddelete", formatBold: "bold", formatItalic: "italic", formatUnderline: "underline" };
+  host.setEditFn(function (inputType, data) {
+    var h = affected();
+    if (!h) return;
+    var hasData = inputType === "insertText";
+    if (inputType === "historyUndo" || inputType === "historyRedo") {
+      if (!(inputType === "historyUndo" ? undos : redos).length) return;
+      if (!host.fireInput(h, "beforeinput", inputType, null, true)) return;
+      if (inputType === "historyUndo" ? undo() : redo()) host.fireInput(h, "input", inputType, null, false);
+      return;
+    }
+    if (!host.fireInput(h, "beforeinput", inputType, hasData ? data : null, true)) return;
+    if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
+    var c = commands(), cmd = userCommands[inputType];
+    if (!cmd) return;
+    var ok;
+    executing++;
+    try { ok = recorded(h, function () { return c.exec(cmd, false, hasData ? data : ""); }); } finally { executing--; }
+    if (ok) host.fireInput(h, "input", inputType, hasData ? data : null, false);
+  });
+})(globalThis);

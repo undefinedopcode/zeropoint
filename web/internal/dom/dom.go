@@ -173,6 +173,8 @@ type Document struct {
 	// Names counts changes to ids and name attributes (with Shape, for
 	// the indexes of named things).
 	Names uint64
+	// DesignMode is document.designMode: the whole document is editable.
+	DesignMode bool
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool

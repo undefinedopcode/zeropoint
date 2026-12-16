@@ -1122,8 +1122,6 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		return js.Undefined
 	})
 	e.method(doc, "getSelection", func(*dom.Node, js.Call) any { return e.window.Get("getSelection").Export() })
-	e.method(doc, "execCommand", func(*dom.Node, js.Call) any { return false })
-	e.method(doc, "queryCommandSupported", func(*dom.Node, js.Call) any { return false })
 	vm.Global().Set("document", e.wrap(d.Root))
 }
 
