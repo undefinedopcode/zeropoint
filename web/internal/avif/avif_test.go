@@ -31,6 +31,7 @@ func TestDecode(t *testing.T) {
 		{"opaque.heic", 64, 48, []pt{{5, 5, red}, {50, 5, blue}, {5, 40, white}, {50, 40, black}}},
 		{"deep10.heic", 64, 48, []pt{{5, 5, red}, {50, 5, blue}, {5, 40, white}, {50, 40, black}}},
 		{"alpha.heic", 64, 48, []pt{{5, 5, red}, {50, 5, color.NRGBA{20, 90, 220, 96}}}},
+		{"mono-grid.heic", 128, 128, []pt{{1, 1, color.NRGBA{255, 255, 255, 255}}, {64, 126, color.NRGBA{2, 2, 2, 255}}}},
 		{"grid.heic", 128, 128, []pt{{10, 10, red}, {100, 10, blue}, {10, 100, white}, {100, 100, black}}},
 	} {
 		name, want := tc.file+".avif", "avif"
@@ -70,7 +71,7 @@ func TestDecode(t *testing.T) {
 // Broken files (each test file cut short, or with a byte changed) are
 // errors, not crashes.
 func TestBroken(t *testing.T) {
-	for _, f := range []string{"opaque.avif", "alpha.avif", "grid.avif", "rot.avif", "opaque.heic", "alpha.heic", "grid.heic", "deep10.heic"} {
+	for _, f := range []string{"opaque.avif", "alpha.avif", "grid.avif", "rot.avif", "opaque.heic", "alpha.heic", "grid.heic", "deep10.heic", "mono-grid.heic"} {
 		data, _ := os.ReadFile("testdata/" + f)
 		for n := 0; n < len(data); n += 7 {
 			DecodeBytes(data[:n])

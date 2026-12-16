@@ -75,6 +75,11 @@ type plane struct {
 
 // DecodeBytes decodes an AVIF or HEIC image.
 func DecodeBytes(data []byte) (img image.Image, err error) {
+	defer func() {
+		if x := recover(); x != nil { // (a broken image, not a crash)
+			img, err = nil, fmt.Errorf("heif: %v", x)
+		}
+	}()
 	f, err := heif.Parse(data)
 	if err != nil {
 		return nil, err
@@ -151,9 +156,12 @@ func picture(f *heif.File, it *heif.Item) (*plane, error) {
 			if out == nil {
 				tw, th = p.w, p.h
 				out = &plane{w: g.W, h: g.H, subX: p.subX, subY: p.subY, mono: p.mono, matrix: p.matrix, full: p.full}
-				cw, ch := (g.W+p.subX)>>p.subX, (g.H+p.subY)>>p.subY
-				out.y, out.u, out.v = make([]byte, g.W*g.H), make([]byte, cw*ch), make([]byte, cw*ch)
-			} else if p.w != tw || p.h != th || p.subX != out.subX || p.subY != out.subY {
+				out.y = make([]byte, g.W*g.H)
+				if !p.mono {
+					cw, ch := (g.W+p.subX)>>p.subX, (g.H+p.subY)>>p.subY
+					out.u, out.v = make([]byte, cw*ch), make([]byte, cw*ch)
+				}
+			} else if p.w != tw || p.h != th || p.subX != out.subX || p.subY != out.subY || p.mono != out.mono {
 				return nil, heif.ErrFormat
 			}
 			out.paste(p, (i%g.Cols)*tw, (i/g.Cols)*th)
@@ -175,6 +183,9 @@ func (o *plane) paste(p *plane, x0, y0 int) {
 		}
 	}
 	cp(o.y, o.w, o.h, p.y, p.w, p.h, x0, y0)
+	if o.mono {
+		return
+	}
 	cw, ch := (o.w+o.subX)>>o.subX, (o.h+o.subY)>>o.subY
 	pw, ph := (p.w+p.subX)>>p.subX, (p.h+p.subY)>>p.subY
 	cp(o.u, cw, ch, p.u, pw, ph, x0>>o.subX, y0>>o.subY)
