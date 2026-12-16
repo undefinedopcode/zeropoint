@@ -6,8 +6,6 @@ package web
 // cropped (and scaled, or flipped) ahead of drawing.
 
 import (
-	"bytes"
-	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
@@ -187,7 +185,7 @@ func (e *scriptEnv) setupImageBitmap() {
 			if blob, _ := vm.Get("Blob").(*sobek.Object); blob != nil && vm.InstanceOf(o, blob) && e.blobBytesFn != nil {
 				data := bufferBytes(e.call(e.blobBytesFn, sobek.Undefined(), o))
 				go func() {
-					img, _, err := image.Decode(bytes.NewReader(data))
+					img, _, err := decodeImage(data)
 					var pix canvas2d.Image
 					if err == nil {
 						w, h, px := zp.NewImage(img).Pixels()

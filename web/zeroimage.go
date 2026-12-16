@@ -178,7 +178,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		})
 		return
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := decodeImage(data)
 	if err != nil {
 		finish(nil)
 		return

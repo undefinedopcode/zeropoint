@@ -1,0 +1,49 @@
+package web
+
+import (
+	"bytes"
+	"image"
+)
+
+// decodeImage decodes an image (a format image.Decode knows). A WebP's
+// VP8 picture is BT.601 studio-range YCbCr, which image's YCbCr colour
+// model (JPEG's: full range) would show washed out; it's converted as
+// browsers do.
+func decodeImage(data []byte) (image.Image, string, error) {
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != "webp" {
+		return img, format, err
+	}
+	switch m := img.(type) {
+	case *image.YCbCr:
+		return studioRGBA(m, nil), format, nil
+	case *image.NYCbCrA:
+		return studioRGBA(&m.YCbCr, m), format, nil
+	}
+	return img, format, nil
+}
+
+// studioRGBA is yc (with a's alpha, if any) as NRGBA, its YCbCr taken
+// as BT.601 studio range.
+func studioRGBA(yc *image.YCbCr, a *image.NYCbCrA) *image.NRGBA {
+	b := yc.Rect
+	out := image.NewNRGBA(b)
+	clamp := func(v int32) uint8 { return uint8(max(0, min(255, (v+512)>>10))) }
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		row := out.Pix[(y-b.Min.Y)*out.Stride:]
+		for x := b.Min.X; x < b.Max.X; x++ {
+			Y := (int32(yc.Y[yc.YOffset(x, y)]) - 16) * 1192 // (1.164, in 1024ths)
+			ci := yc.COffset(x, y)
+			cb, cr := int32(yc.Cb[ci])-128, int32(yc.Cr[ci])-128
+			p := row[4*(x-b.Min.X):]
+			p[0] = clamp(Y + 1634*cr)
+			p[1] = clamp(Y - 401*cb - 832*cr)
+			p[2] = clamp(Y + 2066*cb)
+			p[3] = 255
+			if a != nil {
+				p[3] = a.A[a.AOffset(x, y)]
+			}
+		}
+	}
+	return out
+}

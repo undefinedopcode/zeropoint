@@ -8,12 +8,9 @@ package web
 // painting uploads what changed (zeroPaint.Pixels).
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"image"
-	"image/jpeg"
-	"image/png"
 	"io"
 	"math"
 	"net/http"
@@ -286,38 +283,6 @@ func (e *scriptEnv) blobOf(data []byte, typ string) (js.Value, error) {
 	opts.Set("type", js.Str(typ))
 	b, err := vm.Construct(vm.Global().Get("Blob"), vm.NewArray(arr.Value()).Value(), opts.Value())
 	return b.Value(), err
-}
-
-// encodeBitmap encodes b as an image of the type asked for: PNG, or
-// JPEG at quality (0..1; else the default) (WebP and the rest fall back
-// to PNG, as the spec allows); nil for an empty canvas. Any goroutine.
-func encodeBitmap(b *canvas2d.Bitmap, typ string, quality float64) (string, []byte) {
-	if b.W == 0 || b.H == 0 {
-		return "", nil
-	}
-	img := &image.NRGBA{Pix: b.Get(0, 0, b.W, b.H), Stride: 4 * b.W, Rect: image.Rect(0, 0, b.W, b.H)}
-	var buf bytes.Buffer
-	if strings.ToLower(typ) == "image/jpeg" {
-		q := 0.92
-		if quality >= 0 && quality <= 1 {
-			q = quality
-		}
-		// Transparent pixels are black in a JPEG, as in browsers.
-		rgb := image.NewRGBA(img.Rect)
-		copy(rgb.Pix, b.Pix)
-		for i := 3; i < len(rgb.Pix); i += 4 {
-			rgb.Pix[i] = 255
-		}
-		if jpeg.Encode(&buf, rgb, &jpeg.Options{Quality: max(1, int(q*100+0.5))}) == nil {
-			return "image/jpeg", buf.Bytes()
-		}
-		buf.Reset()
-	}
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if enc.Encode(&buf, img) != nil {
-		return "", nil
-	}
-	return "image/png", buf.Bytes()
 }
 
 // ------------------------------------------------------------ sources
