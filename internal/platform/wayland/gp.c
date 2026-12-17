@@ -28,11 +28,25 @@
 #include "proto_ext-background-effect-v1.h"
 #include "proto_ext-idle-notify-v1.h"
 #include "proto_xdg-shell.h"
+#include "proto_xdg-output-unstable-v1.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
+// gp_output is a monitor (wl_output): its current mode in pixels, its
+// scale and transform, and (from xdg-output, where the compositor has it)
+// its size in logical pixels, which fractional scales need.
+#define GP_MAX_OUTPUTS 16
+typedef struct gp_output {
+	struct wl_output *o;
+	struct zxdg_output_v1 *xo;
+	uint32_t name;
+	int px_w, px_h, scale, transform;
+	int lw, lh; // logical (xdg-output); 0: not known
+} gp_output;
+
 struct gp_window {
 	gp_display *d;
+	struct wl_output *on; // the output the surface last entered
 	uintptr_t id;
 	struct wl_surface *surface;
 	struct xdg_surface *xdg_surface;
@@ -69,6 +83,9 @@ struct gp_window {
 };
 
 struct gp_display {
+	gp_output outputs[GP_MAX_OUTPUTS];
+	int noutputs;
+	struct zxdg_output_manager_v1 *xdg_output_manager;
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
@@ -253,8 +270,16 @@ static void fractional_preferred(void *data, struct wp_fractional_scale_v1 *f, u
 }
 static const struct wp_fractional_scale_v1_listener fractional_listener = {.preferred_scale = fractional_preferred};
 
-static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) {}
-static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) {}
+static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) {
+	gp_window *w = data;
+	w->on = o;
+}
+static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) {
+	gp_window *w = data;
+	if (w->on == o) {
+		w->on = NULL;
+	}
+}
 static void surface_buffer_scale(void *data, struct wl_surface *s, int32_t factor) {
 	gp_window *w = data;
 	if (w->fractional) {
@@ -1108,8 +1133,101 @@ static void bg_capabilities(void *data, struct ext_background_effect_manager_v1 
 }
 static const struct ext_background_effect_manager_v1_listener bg_listener = {bg_capabilities};
 
+// ---------------------------------------------------------------- outputs --
+
+static gp_output *output_of(gp_display *d, struct wl_output *o) {
+	for (int i = 0; i < d->noutputs; i++) {
+		if (d->outputs[i].o == o) return &d->outputs[i];
+	}
+	return NULL;
+}
+static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+                            int32_t subpixel, const char *make, const char *model, int32_t transform) {
+	gp_output *out = output_of(data, o);
+	if (out) out->transform = transform;
+}
+static void output_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
+	gp_output *out = output_of(data, o);
+	if (out && (flags & WL_OUTPUT_MODE_CURRENT)) {
+		out->px_w = w;
+		out->px_h = h;
+	}
+}
+static void output_done(void *data, struct wl_output *o) {}
+static void output_scale(void *data, struct wl_output *o, int32_t factor) {
+	gp_output *out = output_of(data, o);
+	if (out && factor > 0) out->scale = factor;
+}
+static const struct wl_output_listener output_listener = {
+    .geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale};
+
+static void xdg_output_position(void *data, struct zxdg_output_v1 *xo, int32_t x, int32_t y) {}
+static void xdg_output_size(void *data, struct zxdg_output_v1 *xo, int32_t w, int32_t h) {
+	gp_display *d = data;
+	for (int i = 0; i < d->noutputs; i++) {
+		if (d->outputs[i].xo == xo) {
+			d->outputs[i].lw = w;
+			d->outputs[i].lh = h;
+		}
+	}
+}
+static void xdg_output_done(void *data, struct zxdg_output_v1 *xo) {}
+static void xdg_output_name(void *data, struct zxdg_output_v1 *xo, const char *name) {}
+static void xdg_output_description(void *data, struct zxdg_output_v1 *xo, const char *desc) {}
+static const struct zxdg_output_v1_listener xdg_output_listener = {
+    .logical_position = xdg_output_position, .logical_size = xdg_output_size, .done = xdg_output_done,
+    .name = xdg_output_name, .description = xdg_output_description};
+
+static void output_watch_logical(gp_display *d, gp_output *out) {
+	if (!d->xdg_output_manager || out->xo) return;
+	out->xo = zxdg_output_manager_v1_get_xdg_output(d->xdg_output_manager, out->o);
+	zxdg_output_v1_add_listener(out->xo, &xdg_output_listener, d);
+}
+
+// gp_window_screen gives the size, in logical pixels, of the monitor w is
+// on (or the first, before it's entered one), and how many there are. It
+// reports 0 when there's none known yet.
+int gp_window_screen(gp_window *w, int *sw, int *sh, int *count) {
+	gp_display *d = w->d;
+	*count = d->noutputs;
+	gp_output *out = w->on ? output_of(d, w->on) : NULL;
+	if (!out && d->noutputs > 0) out = &d->outputs[0];
+	if (!out) return 0;
+	if (out->lw > 0 && out->lh > 0) {
+		*sw = out->lw;
+		*sh = out->lh;
+		return 1;
+	}
+	if (out->px_w <= 0 || out->px_h <= 0) return 0;
+	int s = out->scale > 0 ? out->scale : 1;
+	int pw = out->px_w, ph = out->px_h;
+	if (out->transform & 1) { // (90 or 270: the mode's sideways)
+		int t = pw;
+		pw = ph;
+		ph = t;
+	}
+	*sw = pw / s;
+	*sh = ph / s;
+	return 1;
+}
+
 static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
 	gp_display *d = data;
+	if (strcmp(iface, wl_output_interface.name) == 0 && d->noutputs < GP_MAX_OUTPUTS && version >= 2) {
+		gp_output *out = &d->outputs[d->noutputs++];
+		memset(out, 0, sizeof *out);
+		out->name = name;
+		out->scale = 1;
+		out->o = wl_registry_bind(r, name, &wl_output_interface, 2);
+		wl_output_add_listener(out->o, &output_listener, d);
+		output_watch_logical(d, out);
+		return;
+	}
+	if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
+		d->xdg_output_manager = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, MIN(version, 3));
+		for (int i = 0; i < d->noutputs; i++) output_watch_logical(d, &d->outputs[i]);
+		return;
+	}
 	if (strncmp(iface, "org_kde_kwin_", 13) == 0 || strcmp(iface, "kde_output_device_v2") == 0) d->kwin = 1;
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
 		d->compositor_version = MIN(version, 6);
@@ -1150,7 +1268,17 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->appmenu_manager = wl_registry_bind(r, name, &org_kde_kwin_appmenu_manager_interface, 1);
 	}
 }
-static void registry_remove(void *data, struct wl_registry *r, uint32_t name) {}
+static void registry_remove(void *data, struct wl_registry *r, uint32_t name) {
+	gp_display *d = data;
+	for (int i = 0; i < d->noutputs; i++) {
+		if (d->outputs[i].name != name) continue;
+		gp_output gone = d->outputs[i];
+		if (gone.xo) zxdg_output_v1_destroy(gone.xo);
+		wl_output_destroy(gone.o); // (windows on it: their next enter says where they are)
+		d->outputs[i] = d->outputs[--d->noutputs];
+		return;
+	}
+}
 static const struct wl_registry_listener registry_listener = {.global = registry_global,
                                                               .global_remove = registry_remove};
 

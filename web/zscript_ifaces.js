@@ -72,7 +72,16 @@
     iface("Navigator", null, nav);
     define("clientInformation", nav);
   }
-  if (g.screen) iface("Screen", g.EventTarget, g.screen);
+  if (g.screen) {
+    iface("Screen", g.EventTarget, g.screen);
+    // (constructor after the interface's own attributes, before its
+    // partials' (onchange, isExtended), as Chrome has them)
+    var SP = g.Screen.prototype;
+    ["constructor", "onchange", "isExtended"].forEach(function (k) {
+      var d = Object.getOwnPropertyDescriptor(SP, k);
+      if (d) { delete SP[k]; Object.defineProperty(SP, k, d); }
+    });
+  }
   if (g.history) iface("History", null, g.history);
   if (g.performance) iface("Performance", g.EventTarget, g.performance);
   if (g.location) (function (L) {
@@ -127,8 +136,8 @@
   // (A worker's are configurable: its scope takes them away.)
   var unforgeable = g.__forWorker ? {} : { window: 1, document: 1, location: 1, top: 1 };
   delete g.__forWorker;
-  var replaceable = { self: 1, frames: 1, screen: 1, performance: 1, clientInformation: 1, opener: 1, parent: 1, length: 1, origin: 1 };
-  ["window", "self", "document", "location", "frames", "navigator", "clientInformation", "screen", "history", "performance",
+  var replaceable = { self: 1, frames: 1, screen: 1, visualViewport: 1, performance: 1, clientInformation: 1, opener: 1, parent: 1, length: 1, origin: 1 };
+  ["window", "self", "document", "location", "frames", "navigator", "clientInformation", "screen", "visualViewport", "history", "performance",
    "localStorage", "sessionStorage", "crypto", "customElements", "closed", "frameElement", "opener", "origin",
    "isSecureContext", "name"].forEach(function (k) {
     var d = Object.getOwnPropertyDescriptor(g, k);

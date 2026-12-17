@@ -82,6 +82,10 @@ char *cp_clipboard(void); // malloc'd, or NULL
 cp_window *cp_window_create(uintptr_t id, int w, int h, char *err, int errlen);
 void cp_window_destroy(cp_window *w);
 void cp_window_set_title(cp_window *w, const char *title);
+// cp_window_screen gives the window's screen in points (its frame, and the
+// visible part's offset from its top left and size: without the menu bar
+// and Dock) and how many screens there are; 0 if it has none.
+int cp_window_screen(cp_window *w, int *out); // out: w, h, availX, availY, availW, availH, count
 void cp_window_set_min_size(cp_window *w, int width, int height);
 void cp_window_start_move(cp_window *w);
 void cp_window_set_maximized(cp_window *w, int on);

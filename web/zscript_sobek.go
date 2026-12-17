@@ -226,9 +226,11 @@ type scriptEnv struct {
 	domDirty, sheetsDirty bool
 	shape                 uint64 // the tree's Shape when last laid out
 	sizeW, sizeH          float32
-	attrTypes             map[string]bool // event types with on<type> attributes
-	attrAt                [2]uint64       // the Shape and onGen they're for
-	onGen                 uint64          // counts on<type> attributes set by scripts
+	lastScreen            screenGeom              // as screenTick last saw it
+	screenHook            func(screen, view bool) // the prelude's (host.onScreen)
+	attrTypes             map[string]bool         // event types with on<type> attributes
+	attrAt                [2]uint64               // the Shape and onGen they're for
+	onGen                 uint64                  // counts on<type> attributes set by scripts
 	selCache              map[string][]*css.Complex
 	sameObjs              map[sameKey]*sobek.Object // same's
 	queries               map[queryKey][]*dom.Node  // answers kept (queried)

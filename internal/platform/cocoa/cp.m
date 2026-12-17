@@ -1212,6 +1212,22 @@ void cp_window_set_title(cp_window *w, const char *title) {
 	}
 }
 
+int cp_window_screen(cp_window *w, int *out) {
+	@autoreleasepool {
+		NSScreen *s = w->win.screen ?: NSScreen.mainScreen;
+		if (!s) return 0;
+		NSRect f = s.frame, v = s.visibleFrame;
+		out[0] = (int)f.size.width;
+		out[1] = (int)f.size.height;
+		out[2] = (int)(v.origin.x - f.origin.x);
+		out[3] = (int)(NSMaxY(f) - NSMaxY(v)); // (from the top: the menu bar)
+		out[4] = (int)v.size.width;
+		out[5] = (int)v.size.height;
+		out[6] = (int)NSScreen.screens.count;
+		return 1;
+	}
+}
+
 void cp_window_set_min_size(cp_window *w, int width, int height) { w->win.contentMinSize = NSMakeSize(width, height); }
 
 // textImage is text drawn as a drag shows it: a line, cut short.

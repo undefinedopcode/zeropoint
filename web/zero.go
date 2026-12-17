@@ -102,6 +102,8 @@ type Zero struct {
 	now          time.Time
 	animStart    time.Time
 
+	placed placement // where the view is (Place)
+
 	// UI thread only.
 	w, h, scale float32
 	cur         *zeroDoc // the document laid out
@@ -650,14 +652,10 @@ func xmlType(ctype string) bool {
 }
 
 func (z *Zero) env(w, h float32, dark bool) css.Env {
-	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: screenWidth, DeviceHeight: screenHeight,
+	sg := z.screen()
+	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
 		Scale: 1, Dark: dark, ReducedMotion: z.reduced}
 }
-
-// screenWidth and screenHeight are the screen's size, as pages see it
-// (window.screen, device-width and device-height): a common one, not
-// the real display's.
-const screenWidth, screenHeight = 1920, 1080
 
 // imageEnv is what d's images choose their sources (srcset) for: its
 // viewport, and the device's pixels per CSS pixel.
@@ -761,6 +759,7 @@ func (z *Zero) Resize(w, h, scale float32) {
 	changed := z.w != w || z.h != h || z.scale != scale
 	z.w, z.h, z.scale = w, h, scale
 	z.mu.Unlock()
+	z.placed.view(w, h)
 	if th := z.th; th != nil && changed {
 		th.kick(true)
 	}
@@ -797,6 +796,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		z.laidW = -1
 	}
 	z.viewW, z.viewH, z.viewTS, z.lastImg = w, h, ts, imgGen
+	z.placed.view(w, h)
 	z.scriptsFor(d)
 	z.layoutDoc(d, ts, w, h, imgGen)
 	if !z.worksOutside() {

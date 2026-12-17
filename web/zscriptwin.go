@@ -1224,8 +1224,8 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	wacc("event", func() any { return e.curEvent }, func(v js.Value) { g.Define("event", v, js.Writable|js.Enumerable|js.Configurable) })
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
-	wacc("outerWidth", func() any { return int(z.viewW) }, nil)
-	wacc("outerHeight", func() any { return int(z.viewH) }, nil)
+	wacc("outerWidth", func() any { return z.screen().OuterW }, nil)
+	wacc("outerHeight", func() any { return z.screen().OuterH }, nil)
 	wacc("devicePixelRatio", func() any { return max(z.scale, 1) }, nil)
 	for _, k := range []string{"scrollY", "pageYOffset"} {
 		wacc(k, func() any { return z.scrollY }, nil)
@@ -1234,12 +1234,11 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		wacc(k, func() any { return 0 }, nil)
 	}
 	screen := vm.NewObject()
-	screen.Set("width", js.Int(screenWidth))
-	screen.Set("height", js.Int(screenHeight))
-	screen.Set("availWidth", js.Int(screenWidth))
-	screen.Set("availHeight", js.Int(screenHeight))
-	screen.Set("colorDepth", js.Int(24))
-	screen.Set("pixelDepth", js.Int(24))
+	for _, a := range screenAttrs {
+		get := a.get
+		gv := vm.ToValue(func(js.Call) js.Value { return e.value(get(z.screen())) })
+		screen.DefineAccessor(a.name, gv.Object(), nil, js.Enumerable|js.Configurable)
+	}
 	g.Set("screen", screen.Value())
 	nav := vm.NewObject()
 	ua := DefaultUserAgent

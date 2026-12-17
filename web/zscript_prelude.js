@@ -7645,4 +7645,105 @@
     if (!c[$$closed]) c.dispatchEvent(new MessageEvent("message", { data: data, origin: origin }));
   });
   def(g, "BroadcastChannel", BroadcastChannel);
+
+  // ------------------------------------- screen.orientation, visualViewport --
+  // ScreenOrientation (a desktop screen's: landscape unless it's taller
+  // than wide; it can't be locked) and the VisualViewport (no pinch zoom
+  // here: the layout viewport, scrolled with it). Their events come from
+  // the engine (host.onScreen): screen's and orientation's change, the
+  // viewport's resize.
+  if (g.screen && g.EventTarget && g.document) (function () {
+    var scr = g.screen;
+    function illegal(name) {
+      var C = { [name]: function () { throw new TypeError("Illegal constructor"); } }[name];
+      Object.setPrototypeOf(C, EventTarget);
+      C.prototype = Object.create(EventTarget.prototype);
+      Object.defineProperty(C, "prototype", { writable: false });
+      return C;
+    }
+    function acc(o, name, get, set) {
+      Object.defineProperty(get, "name", { value: "get " + name });
+      if (set) Object.defineProperty(set, "name", { value: "set " + name });
+      Object.defineProperty(o, name, { get: get, set: set, enumerable: true, configurable: true });
+    }
+    function handler(o, type) {
+      var slot = host.priv("on" + type);
+      acc(o, "on" + type, function () { return this[slot] || null; }, function (f) {
+        if (this[slot]) this.removeEventListener(type, this[slot]);
+        this[slot] = typeof f === "function" || f !== null && typeof f === "object" ? f : null;
+        if (this[slot]) this.addEventListener(type, this[slot]);
+      });
+    }
+    function finish(C, name) {
+      var P = C.prototype;
+      Object.defineProperty(P, "constructor", { value: C, writable: true, configurable: true });
+      Object.defineProperty(P, Symbol.toStringTag, { value: name, configurable: true });
+      def(g, name, C);
+    }
+    var $brand = host.priv("screenBrand");
+    function own(o) { if (o === null || typeof o !== "object" || !o[$brand]) throw new TypeError("Illegal invocation"); }
+
+    var orientType = function () { return scr.height > scr.width ? "portrait-primary" : "landscape-primary"; };
+    var ScreenOrientation = illegal("ScreenOrientation"), SOP = ScreenOrientation.prototype;
+    acc(SOP, "angle", function () { own(this); return 0; });
+    acc(SOP, "type", function () { own(this); return orientType(); });
+    handler(SOP, "change");
+    var lockTypes = ["any", "natural", "landscape", "portrait", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary"];
+    def(SOP, "lock", function lock(orientation) {
+      var self = this, n = arguments.length;
+      return new Promise(function () {
+        own(self);
+        if (n < 1) throw new TypeError("Failed to execute 'lock' on 'ScreenOrientation': 1 argument required, but only 0 present.");
+        var t = String(orientation);
+        if (lockTypes.indexOf(t) < 0) throw new TypeError("Failed to execute 'lock' on 'ScreenOrientation': The provided value '" + t + "' is not a valid enum value of type OrientationLockType.");
+        throw new DOMException("screen.orientation.lock() is not available on this device.", "NotSupportedError");
+      });
+    });
+    def(SOP, "unlock", function unlock() { own(this); });
+    finish(ScreenOrientation, "ScreenOrientation");
+    var orientation = Object.create(SOP);
+    EventTarget.call(orientation);
+    Object.defineProperty(orientation, $brand, { value: true });
+
+    var VisualViewport = illegal("VisualViewport"), VVP = VisualViewport.prototype;
+    function root() { var de = g.document.documentElement; return de || null; }
+    acc(VVP, "offsetLeft", function () { own(this); return 0; });
+    acc(VVP, "offsetTop", function () { own(this); return 0; });
+    acc(VVP, "pageLeft", function () { own(this); return g.scrollX; });
+    acc(VVP, "pageTop", function () { own(this); return g.scrollY; });
+    acc(VVP, "width", function () { own(this); var r = root(); return r ? r.clientWidth : g.innerWidth; });
+    acc(VVP, "height", function () { own(this); var r = root(); return r ? r.clientHeight : g.innerHeight; });
+    acc(VVP, "scale", function () { own(this); return 1; });
+    handler(VVP, "resize");
+    handler(VVP, "scroll");
+    handler(VVP, "scrollend");
+    finish(VisualViewport, "VisualViewport");
+    var viewport = Object.create(VVP);
+    EventTarget.call(viewport);
+    Object.defineProperty(viewport, $brand, { value: true });
+    // (made a [Replaceable] attribute with screen by the interfaces' script)
+    Object.defineProperty(g, "visualViewport", { value: viewport, writable: true, enumerable: true, configurable: true });
+
+    // screen's own: moved to Screen.prototype with the rest by the
+    // interfaces' script
+    EventTarget.call(scr);
+    var isExt = Object.getOwnPropertyDescriptor(scr, "isExtended");
+    delete scr.isExtended;
+    acc(scr, "orientation", function () { return orientation; });
+    handler(scr, "change");
+    if (isExt) Object.defineProperty(scr, "isExtended", isExt);
+
+    var lastType = orientType();
+    if (host.onScreen) host.onScreen(function (screenChanged, viewResized) {
+      if (screenChanged) {
+        scr.dispatchEvent(new Event("change"));
+        var t = orientType();
+        if (t !== lastType) {
+          lastType = t;
+          orientation.dispatchEvent(new Event("change"));
+        }
+      }
+      if (viewResized) viewport.dispatchEvent(new Event("resize"));
+    });
+  })();
 })(this);

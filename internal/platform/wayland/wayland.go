@@ -371,6 +371,15 @@ type Window struct {
 }
 
 // GlassSupported reports whether the compositor blurs behind windows now.
+// Screen is the monitor the window's on (platform.ScreenWindow).
+func (w *Window) Screen() (platform.ScreenInfo, bool) {
+	var sw, sh, n C.int
+	if C.gp_window_screen(w.w, &sw, &sh, &n) == 0 {
+		return platform.ScreenInfo{}, false
+	}
+	return platform.ScreenInfo{W: int(sw), H: int(sh), AvailW: int(sw), AvailH: int(sh), Count: int(n)}, true
+}
+
 func (w *Window) GlassSupported() bool { return C.gp_glass_supported(w.w) != 0 }
 
 // setGlass sets the blur region to the frame's glass, if it changed.

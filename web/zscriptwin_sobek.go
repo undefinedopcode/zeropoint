@@ -1128,8 +1128,8 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	})
 	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
-	wacc("outerWidth", func() any { return int(z.viewW) }, nil)
-	wacc("outerHeight", func() any { return int(z.viewH) }, nil)
+	wacc("outerWidth", func() any { return z.screen().OuterW }, nil)
+	wacc("outerHeight", func() any { return z.screen().OuterH }, nil)
 	wacc("devicePixelRatio", func() any { return max(z.scale, 1) }, nil)
 	for _, k := range []string{"scrollY", "pageYOffset"} {
 		wacc(k, func() any { return z.scrollY }, nil)
@@ -1138,12 +1138,10 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		wacc(k, func() any { return 0 }, nil)
 	}
 	screen := vm.NewObject()
-	screen.Set("width", screenWidth)
-	screen.Set("height", screenHeight)
-	screen.Set("availWidth", screenWidth)
-	screen.Set("availHeight", screenHeight)
-	screen.Set("colorDepth", 24)
-	screen.Set("pixelDepth", 24)
+	for _, a := range screenAttrs {
+		get := a.get
+		screen.DefineAccessorProperty(a.name, vm.ToValue(func(sobek.FunctionCall) sobek.Value { return vm.ToValue(get(z.screen())) }), nil, sobek.FLAG_TRUE, sobek.FLAG_TRUE)
+	}
 	g.Set("screen", screen)
 	nav := vm.NewObject()
 	ua := DefaultUserAgent

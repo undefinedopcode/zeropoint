@@ -256,6 +256,21 @@ type Delivery struct {
 	Event  Event
 }
 
+// ScreenInfo is the monitor a window is on, in logical pixels, and the
+// part of it windows may use (all of it where the system doesn't say:
+// Wayland's clients aren't told about panels); Count is how many
+// monitors there are.
+type ScreenInfo struct {
+	W, H                           int
+	AvailX, AvailY, AvailW, AvailH int
+	Count                          int
+}
+
+// ScreenWindow is a Window that knows its monitor (false: not yet).
+type ScreenWindow interface {
+	Screen() (ScreenInfo, bool)
+}
+
 // Fullscreener is a Window that can fill the screen.
 type Fullscreener interface {
 	SetFullscreen(on bool)

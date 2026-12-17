@@ -425,6 +425,13 @@ func (e *scriptEnv) setupNet() {
 	e.hostObj = host
 	e.rangeOps(host)
 	e.xpathOps(host)
+	// onScreen(fn): fn(screenChanged, viewResized) is called when they
+	// happen (screenTick)
+	host.SetOperation("onScreen", 1, func(c js.Call) js.Value {
+		fn := c.Arg(0)
+		e.screenHook = func(screen, view bool) { e.call(fn, js.Undefined, js.Bool(screen), js.Bool(view)) }
+		return js.Undefined
+	})
 	// failMsg(msg): msg as a binding's error says it ("Failed to execute
 	// 'm' on 'I': " first), for the prelude's DOMExceptions
 	host.SetOperation("failMsg", 1, func(c js.Call) js.Value {

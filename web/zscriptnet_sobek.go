@@ -414,6 +414,12 @@ func (e *scriptEnv) setupNet() {
 	e.hostObj = host
 	e.rangeOps(host)
 	e.xpathOps(host)
+	// onScreen(fn): see zscriptnet.go
+	host.Set("onScreen", func(c sobek.FunctionCall) sobek.Value {
+		fn := c.Argument(0)
+		e.screenHook = func(screen, view bool) { e.call(fn, sobek.Undefined(), vm.ToValue(screen), vm.ToValue(view)) }
+		return sobek.Undefined()
+	})
 	vm.GlobalObject().Set("__host", host)
 }
 

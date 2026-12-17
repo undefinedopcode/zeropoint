@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
@@ -54,6 +55,23 @@ type WebContent interface {
 // may be called (from yield), but not Work again.
 type WebWorker interface {
 	Work(yield func())
+}
+
+// WebPlacement is where a WebView is: the monitor its window is on (in
+// logical pixels; ScreenW 0: not known) with the part windows may use,
+// how many monitors there are, and the window's own size. Pages see them
+// as screen and outerWidth/outerHeight.
+type WebPlacement struct {
+	ScreenW, ScreenH               int
+	AvailX, AvailY, AvailW, AvailH int
+	Screens                        int
+	WindowW, WindowH               int
+}
+
+// WebPlaced is a WebContent told where it is: the toolkit calls Place
+// (on the UI thread) when the placement changes.
+type WebPlaced interface {
+	Place(p WebPlacement)
 }
 
 // WebState is what a page shows, for the app's address bar and the
@@ -437,7 +455,20 @@ type webState struct {
 	w, h    float32 // logical
 	scale   float32
 	state   WebState
-	over    bool // the pointer is over it (it was sent moves)
+	over    bool         // the pointer is over it (it was sent moves)
+	placed  WebPlacement // as last given (WebPlaced)
+}
+
+// webPlacement is where w's WebViews are: its monitor and its size.
+func (w *Window) webPlacement() WebPlacement {
+	p := WebPlacement{WindowW: w.width, WindowH: w.height}
+	if sw, ok := w.native.(platform.ScreenWindow); ok {
+		if s, ok := sw.Screen(); ok {
+			p.ScreenW, p.ScreenH, p.Screens = s.W, s.H, s.Count
+			p.AvailX, p.AvailY, p.AvailW, p.AvailH = s.AvailX, s.AvailY, s.AvailW, s.AvailH
+		}
+	}
+	return p
 }
 
 // webOf is n's WebView state, made (and the engine told how to wake the
@@ -465,6 +496,12 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 	if lw != ws.w || lh != ws.h || c.scale != ws.scale {
 		ws.w, ws.h, ws.scale = lw, lh, c.scale
 		ws.content.Resize(lw, lh, c.scale)
+	}
+	if pc, ok := ws.content.(WebPlaced); ok && c.win != nil {
+		if pl := c.win.webPlacement(); pl != ws.placed {
+			ws.placed = pl
+			pc.Place(pl)
+		}
 	}
 	cursor := ws.state.Cursor
 	ws.content.Update(&ws.state)

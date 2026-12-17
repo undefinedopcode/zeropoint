@@ -1415,6 +1415,9 @@ SVGUnitTypes ctor 0
 SVGUseElement ctor 0
 SVGViewElement ctor 0
 Screen ctor 0
+ScreenOrientation.lock 1 promise
+ScreenOrientation.unlock 0
+ScreenOrientation ctor 0
 SecurityPolicyViolationEvent ctor 1
 Selection.addRange 1
 Selection.collapse 1
@@ -1571,6 +1574,7 @@ VideoFrame.close 0
 VideoFrame.copyTo 1 promise
 VideoFrame.metadata 0
 VideoFrame ctor 1
+VisualViewport ctor 0
 WaveShaperNode ctor 1
 WebGL2RenderingContext.activeTexture 1
 WebGL2RenderingContext.attachShader 2

@@ -124,6 +124,7 @@ int gp_has_text_input(gp_display *d);
 gp_window *gp_window_create(gp_display *d, uintptr_t id, int w, int h, char *err, int errlen);
 void gp_window_destroy(gp_window *w);
 void gp_window_set_title(gp_window *w, const char *title);
+int gp_window_screen(gp_window *w, int *sw, int *sh, int *count);
 void gp_window_set_app_id(gp_window *w, const char *app_id);
 void gp_window_set_min_size(gp_window *w, int width, int height);
 void gp_window_request_decoration(gp_window *w, int mode);
