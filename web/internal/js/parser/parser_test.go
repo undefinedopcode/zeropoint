@@ -419,7 +419,7 @@ func TestParserErr(t *testing.T) {
 
 		test("[object Object]", "(anonymous): Line 1:9 Unexpected identifier 'Object'")
 
-		test("\\u0xyz", "(anonymous): Line 1:1 Invalid or unexpected token")
+		test("\\u0xyz", "(anonymous): Line 1:1 Invalid Unicode escape sequence")
 
 		test(`for (var abc, def in {}) {}`, "(anonymous): Line 1:19 Unexpected token 'in'")
 

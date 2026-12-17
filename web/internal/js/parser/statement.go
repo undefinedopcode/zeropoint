@@ -75,6 +75,9 @@ func (self *_parser) parseStatement() ast.Statement {
 		if tok == token.LEFT_BRACKET || self.scope.allowLet && (token.IsId(tok) || tok == token.LEFT_BRACE) {
 			return self.parseLexicalDeclaration(self.token)
 		}
+		if !self.scope.allowLet && (token.IsId(tok) || tok == token.LEFT_BRACE) && !self.lineBreakAhead() {
+			self.error(self.idx, "Lexical declaration cannot appear in a single-statement context")
+		}
 		self.insertSemicolon = true
 	case token.CONST:
 		return self.parseLexicalDeclaration(self.token)
@@ -1502,4 +1505,19 @@ func (self *_parser) parseBindingIdentifier() *ast.Identifier {
 	// FIXME: Ecma 262 defines yield and await as permitted binding identifier,
 	// but sobek does not support async/await nor generators yet?
 	return self.parseIdentifier()
+}
+
+// lineBreakAhead says whether a line break comes before the next token
+// (spaces and tabs skipped; a comment counts as a break).
+func (self *_parser) lineBreakAhead() bool {
+	for i := self.chrOffset; i < len(self.str); i++ {
+		switch self.str[i] {
+		case ' ', '\t', '\v', '\f':
+			continue
+		case '/', '\n', '\r':
+			return true
+		}
+		return strings.HasPrefix(self.str[i:], "\u2028") || strings.HasPrefix(self.str[i:], "\u2029")
+	}
+	return true
 }

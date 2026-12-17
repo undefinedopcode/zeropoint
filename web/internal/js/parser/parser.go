@@ -93,6 +93,7 @@ type _parser struct {
 
 	idx            file.Idx    // The index of token
 	prevTokenEnd   file.Idx    // The index right after the previous token
+	awaitEnd       file.Idx    // right after the last await taken as an identifier
 	token          token.Token // The token
 	literal        string      // The literal of the token, if any
 	parsedLiteral  unistring.String

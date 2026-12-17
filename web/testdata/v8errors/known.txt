@@ -15,14 +15,7 @@ runtime	var b = new ArrayBuffer(1); structuredClone(b, {transfer: [b]}); new Uin
 runtime	var o = {a: [{}]}; o.a[0].b = o; JSON.stringify(o)
 runtime	var o = {}; o.o = o; JSON.stringify(o)
 syntax	'use strict'; yield 1
-syntax	((a)) => 1
-syntax	a\u
-syntax	async function f(x = await 1) {}
 syntax	await 1
-syntax	a⏎=> 1
 syntax	function f(){ await 1 }
-syntax	if (1) let x = 1
 syntax	import('a', 'b', 'c')
-syntax	new a?.b
 syntax	new.target = 1
-syntax	with (x) let y

@@ -112,6 +112,9 @@ func (self *_parser) errorUnexpectedToken(tkn token.Token) error {
 	case token.EOF:
 		return self.error(file.Idx(0), err_UnexpectedEndOfInput)
 	}
+	if self.awaitEnd != 0 && self.awaitEnd == self.prevTokenEnd && tkn != token.SEMICOLON && tkn != token.RIGHT_PARENTHESIS {
+		return self.error(self.idx, "await is only valid in async functions and the top level bodies of modules")
+	}
 	value := tkn.String()
 	switch tkn {
 	case token.BOOLEAN, token.NULL:

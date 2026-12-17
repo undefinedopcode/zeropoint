@@ -120,12 +120,15 @@ func (self *_parser) scanIdentifier() (string, unistring.String, bool, string) {
 				if value == -1 {
 					return "", "", false, "Invalid Unicode escape sequence"
 				}
+				if value > utf8.MaxRune {
+					return "", "", false, "Undefined Unicode code-point"
+				}
 			} else {
 				for j := 0; j < 4; j++ {
 					self.read()
 					decimal, ok := hex2decimal(byte(self.chr))
 					if !ok {
-						return "", "", false, fmt.Sprintf("Invalid identifier escape character: %c (%s)", self.chr, string(self.chr))
+						return "", "", false, "Invalid Unicode escape sequence"
 					}
 					value = value<<4 | decimal
 				}
@@ -407,6 +410,7 @@ func (self *_parser) scan() (tkn token.Token, literal string, parsedLiteral unis
 					self.read()
 					if self.implicitSemicolon {
 						tkn = token.ILLEGAL
+						self.illegalAt, self.illegalWhy = idx, "Unexpected token '=>'"
 					} else {
 						tkn = token.ARROW
 					}

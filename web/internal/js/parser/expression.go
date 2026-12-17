@@ -102,7 +102,11 @@ func (self *_parser) parsePrimaryExpression() ast.Expression {
 	}
 
 	if self.isBindingId(self.token) {
+		await := self.token == token.AWAIT
 		self.next()
+		if await {
+			self.awaitEnd = self.prevTokenEnd // (an error just after: V8 says await's not allowed here)
+		}
 		return &ast.Identifier{
 			Name: parsedLiteral,
 			Idx:  idx,
@@ -777,6 +781,8 @@ func (self *_parser) parseNewExpression() ast.Expression {
 		node.ArgumentList = argumentList
 		node.LeftParenthesis = idx0
 		node.RightParenthesis = idx1
+	} else if self.token == token.QUESTION_DOT {
+		self.error(self.idx, "Invalid optional chain from new expression")
 	}
 	return node
 }
@@ -954,6 +960,10 @@ func (self *_parser) parseUnaryExpression() ast.Expression {
 		if self.scope.allowAwait {
 			idx := self.idx
 			self.next()
+			if !self.scope.inAsync && self.scope.inFuncParams {
+				self.error(idx, "Illegal await-expression in formal parameters of async function")
+				return &ast.BadExpression{From: idx, To: self.idx}
+			}
 			if !self.scope.inAsync {
 				self.errorUnexpectedToken(token.AWAIT)
 				return &ast.BadExpression{
@@ -1404,6 +1414,10 @@ func (self *_parser) parseAssignmentExpression() ast.Expression {
 	case token.ARROW:
 		var paramList *ast.ParameterList
 		if id, ok := left.(*ast.Identifier); ok {
+			if parenthesis && strings.ContainsRune(self.str[int(start)-self.base+1:int(id.Idx)-self.base], '(') {
+				self.error(id.Idx, "Invalid destructuring assignment target") // (((a)) => …)
+				return &ast.BadExpression{From: left.Idx0(), To: left.Idx1()}
+			}
 			paramList = &ast.ParameterList{
 				Opening: id.Idx,
 				Closing: id.Idx1() - 1,
