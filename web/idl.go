@@ -135,6 +135,6 @@ func (e *scriptEnv) applyIDL() {
 			}
 			s.holder.Define(s.key, fn.Value(), js.Writable|js.Enumerable|js.Configurable)
 		}
-		e.vm.SetIDL(fn, s.method, s.ctor, s.n, s.promise)
+		e.vm.SetIDL(fn, s.method, s.ctor, s.n, s.promise, s.holder == g)
 	}
 }

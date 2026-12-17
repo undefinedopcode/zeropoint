@@ -248,7 +248,7 @@ func (rt *Runtime) setupBase64() {
 	bytesOf := func(t *typedArray) ([]byte, *Throw) {
 		n, oob := t.length()
 		if oob {
-			return nil, rt.typeError("Cannot read a detached or out-of-bounds Uint8Array")
+			return nil, rt.typeError("Cannot perform Uint8Array.prototype.%s on a detached or out-of-bounds ArrayBuffer", rt.nativeFnName())
 		}
 		return t.buf.data[t.offset : t.offset+n], nil
 	}

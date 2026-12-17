@@ -381,7 +381,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		}
 		return none, -1, nil
 	case compiler.OpPrivName:
-		return rt.Atoms.NewSymbol(atom.StringOf(ld(ops[0]))).Value(), -1, nil
+		s := rt.Atoms.NewSymbol(atom.StringOf(ld(ops[0])))
+		s.Owner = atom.StringOf(ld(ops[1])).String()
+		return s.Value(), -1, nil
 	case compiler.OpPrivGet:
 		v, th := rt.privGet(ld(ops[0]), ld(ops[1]))
 		return v, -1, th

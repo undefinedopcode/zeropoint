@@ -23,6 +23,24 @@ type binding struct {
 type idlInfo struct {
 	method, ctor string
 	req          int
+	window       bool // a window's function: a primitive receiver refused
+}
+
+// check is what a binding's call (with this and n arguments, a new if
+// isNew) throws before it runs: a window function's primitive receiver,
+// or too few arguments; nil if neither.
+func (b *idlInfo) check(rt *Runtime, this value.Value, n int, isNew bool) *Throw {
+	if b.window && !isNew && !isObject(this) && !this.IsUndefined() && !this.IsNull() {
+		return rt.typeError("Illegal invocation")
+	}
+	if n < b.req {
+		p := b.method
+		if isNew && b.ctor != "" {
+			p = b.ctor
+		}
+		return rt.typeError("%s", p+arity(b.req, n))
+	}
+	return nil
 }
 
 // SetIDL makes function o (a host's, or one of the builtin scripts') a
@@ -31,7 +49,7 @@ type idlInfo struct {
 // the start of its errors when called ("Failed to execute 'm' on 'I': "),
 // ctor when constructed ("Failed to construct 'I': "), "" for neither.
 // False if o isn't a function, or is a binding already.
-func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, promise bool) bool {
+func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, promise, window bool) bool {
 	f := fnOf(o)
 	if f == nil || (f.alt != nil && (f.alt.idl != nil || f.alt.bound != nil)) {
 		return false
@@ -46,7 +64,8 @@ func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, p
 	} else if f.alt == nil {
 		return false
 	}
-	f.alt.idl = &idlInfo{method, ctor, required}
+	f.alt.idl = &idlInfo{method, ctor, required, window}
+	b := f.alt.idl
 	if f.code != nil && promise {
 		f.alt.idl.req = 0 // (its errors, too few arguments too, reject its promise: not checked here)
 	}
@@ -56,8 +75,7 @@ func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, p
 	}
 	if n := f.alt.native; n != nil && method != "" {
 		f.alt.native = func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-			if len(args) < required {
-				th := rt.typeError("%s", method+arity(required, len(args)))
+			if th := b.check(rt, this, len(args), false); th != nil {
 				if promise {
 					o, p := rt.newPromise(rt.promiseProto)
 					rt.settle(p, pRejected, th.Value)

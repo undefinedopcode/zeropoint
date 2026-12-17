@@ -758,6 +758,7 @@ func outerFunc(f *funcInfo) *funcInfo {
 // classInfo is what the compiler needs of a class beyond its AST.
 type classInfo struct {
 	private      []string             // its private names' bindings ("#x")
+	privKind     map[string]string    // each one's: "" a field, "m" a method or accessor, "s" a static one
 	inst, static *ast.FunctionLiteral // its initializers (nil: none)
 }
 
@@ -824,6 +825,7 @@ func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
 		cs.declare(n, vkConst, 0)
 		ci.private = append(ci.private, n)
 	}
+	ci.privKind = map[string]string{}
 	var inst, stat []ast.Statement
 	var instM, statM []*ast.MethodDefinition
 	for i, el := range cl.Body {
@@ -834,6 +836,7 @@ func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
 					syntaxError(id.Idx, "Class constructor may not be a private method")
 				}
 				declare(m.Key, methodKind(m), m.Static)
+				ci.privKind["#"+id.Name.String()] = map[bool]string{false: "m", true: "s"}[m.Static]
 				cs.declare(PrivateMethodBinding(m), vkConst, 0)
 				if m.Static {
 					statM = append(statM, m)

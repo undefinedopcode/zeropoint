@@ -510,3 +510,25 @@ func (rt *Runtime) Stack(v value.Value) string {
 	}
 	return ""
 }
+
+// nativeFnName is the name of the native function running now (the
+// innermost), "" if none is (or it can't be told).
+func (rt *Runtime) nativeFnName() string {
+	var fn *Function
+	if n := len(rt.natives); n > 0 && int(rt.natives[n-1].frames) == len(rt.frames) {
+		fn = rt.natives[n-1].fn
+	} else if len(rt.frames) > 0 {
+		if at, ok := rt.inNative(&rt.frames[len(rt.frames)-1]); ok {
+			fn = at.fn
+		}
+	}
+	if fn == nil {
+		return ""
+	}
+	if p, ok := fn.GetOwnProperty(rt.atoms.name); ok && p.Flags&object.IsAccessor == 0 {
+		if s := atom.StringOf(p.Value); s != nil {
+			return s.String()
+		}
+	}
+	return ""
+}

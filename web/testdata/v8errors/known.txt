@@ -5,17 +5,8 @@ dom	document.evaluate('[', document)
 dom	history.pushState({}, '', 'https://other.example/')
 dom	navigator.clipboard.writeText.call(1)
 function	arguments.callee.caller.x
-function	await 1
 info	proxy proxy Object.setPrototypeOf
 runtime	(function () { return arguments.callee.caller.caller })()
 runtime	Atomics.add(1)
-runtime	class A { #m() {} static f(o) { o.#m() } } A.f({})
-runtime	setTimeout.call(1)
-runtime	var b = new ArrayBuffer(1); structuredClone(b, {transfer: [b]}); new Uint8Array(b)[0] = 1; b.slice()
-runtime	var o = {a: [{}]}; o.a[0].b = o; JSON.stringify(o)
-runtime	var o = {}; o.o = o; JSON.stringify(o)
 syntax	'use strict'; yield 1
-syntax	await 1
-syntax	function f(){ await 1 }
-syntax	import('a', 'b', 'c')
 syntax	new.target = 1

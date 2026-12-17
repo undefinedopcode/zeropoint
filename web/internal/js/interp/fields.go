@@ -1,6 +1,8 @@
 package interp
 
 import (
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
@@ -71,6 +73,14 @@ func (rt *Runtime) private(ov, n value.Value, verb string) (*object.PrivateEleme
 	if o := object.Of(ov); o != nil {
 		if e := o.Private(atom.SymbolOf(n)); e != nil {
 			return e, nil
+		}
+	}
+	if s := atom.SymbolOf(n); s != nil {
+		switch kind, class, _ := strings.Cut(s.Owner, ":"); kind {
+		case "m":
+			return nil, rt.typeError("Receiver must be an instance of class %s", class)
+		case "s":
+			return nil, rt.typeError("Receiver must be class %s", class)
 		}
 	}
 	return nil, rt.typeError("Cannot %s private member %s %s an object whose class did not declare it", verb, privDesc(n), map[bool]string{true: "from", false: "to"}[verb == "read"])

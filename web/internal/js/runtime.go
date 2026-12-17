@@ -555,11 +555,13 @@ func (r *Runtime) Error(kind, format string, args ...any) *Exception {
 // ("Failed to construct 'I': "). False if fn isn't a host function or is
 // one already.
 // A promise-returning one's (promise) rejects its promise instead.
-func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise bool) bool {
+// A window's function (window) refuses a primitive receiver ("Illegal
+// invocation").
+func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise, window bool) bool {
 	if fn == nil {
 		return false
 	}
-	return r.rt.SetIDL((*object.Object)(fn), method, ctor, required, promise)
+	return r.rt.SetIDL((*object.Object)(fn), method, ctor, required, promise, window)
 }
 
 // CloneFunction is a new function doing what host function (or builtin

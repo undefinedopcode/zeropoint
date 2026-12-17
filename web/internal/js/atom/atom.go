@@ -44,6 +44,10 @@ type Symbol struct {
 	// Private says it's an embedder's private symbol: never among an
 	// object's own keys (Reflect.ownKeys, getOwnPropertySymbols...).
 	Private bool
+	// Owner is, for a class's private name, what it names: "" a field,
+	// "m" a method or accessor, "s" a static one; then ":" and the
+	// class's name.
+	Owner string
 }
 
 // Value is the symbol as a value.

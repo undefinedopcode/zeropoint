@@ -2106,7 +2106,11 @@ func (c *fc) classLit(cl *ast.ClassLiteral, dst int32, nameHint string) {
 	c.enterScope(cs)
 	for _, n := range ci.private {
 		t := int32(c.temp())
-		c.emitOp(OpPrivName, t, c.konst(atom.New(n).Value()))
+		cn := "anonymous" // (V8's: its own name, never one inferred)
+		if cl.Name != nil {
+			cn = cl.Name.Name.String()
+		}
+		c.emitOp(OpPrivName, t, c.konst(atom.New(n).Value()), c.konst(atom.New(ci.privKind[n]+":"+cn).Value()))
 		c.store(n, t, true)
 		c.top--
 	}

@@ -277,7 +277,7 @@ func (rt *Runtime) arrayIterStep(it *arrayIter) (value.Value, bool, *Throw) {
 	} else if t := rt.taOf(o.Value()); t != nil {
 		l, oob := t.length()
 		if oob {
-			return value.Undefined, false, rt.typeError("Cannot iterate a detached or out-of-bounds typed array")
+			return value.Undefined, false, rt.typeError("Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer")
 		}
 		n = int64(l)
 	} else {

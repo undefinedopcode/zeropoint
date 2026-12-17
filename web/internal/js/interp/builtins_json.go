@@ -650,6 +650,7 @@ type jsonStringifier struct {
 	gap      string
 	indent   string
 	stack    []*object.Object
+	keys     []atom.Atom // the key each property() under way is for (keys[i+1]: how stack[i+1] was reached)
 	out      jsonOut
 	toJSON   atom.Atom
 }
@@ -751,6 +752,13 @@ func (rt *Runtime) jsonStringify(v, replacer, space value.Value) (value.Value, *
 // property is SerializeJSONProperty: false when v is left out
 // (undefined, a function, a symbol).
 func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.Value) (bool, *Throw) {
+	js.keys = append(js.keys, key)
+	ok, th := js.property1(holder, key, v)
+	js.keys = js.keys[:len(js.keys)-1]
+	return ok, th
+}
+
+func (js *jsonStringifier) property1(holder value.Value, key atom.Atom, v value.Value) (bool, *Throw) {
 	rt := js.rt
 	if isObject(v) || v.HeapKind() == value.KindBigInt {
 		f, th := rt.Get(v, js.toJSON)
@@ -844,9 +852,9 @@ func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.V
 }
 
 func (js *jsonStringifier) enter(o *object.Object) *Throw {
-	for _, x := range js.stack {
+	for i, x := range js.stack {
 		if x == o {
-			return js.rt.typeError("Converting circular structure to JSON")
+			return js.rt.typeError("%s", js.circular(i))
 		}
 	}
 	if len(js.stack) > maxFrames {
@@ -989,4 +997,52 @@ func createDataProperty(o *object.Object, key atom.Atom, v value.Value) bool {
 		return false
 	}
 	return o.DefineOwnProperty(key, object.Property{Value: v, Flags: object.Default})
+}
+
+// circular is V8's message for a cycle from stack[i] back to itself: the
+// path round it, its middle elided when long.
+func (js *jsonStringifier) circular(i int) string {
+	rt := js.rt
+	ctor := func(o *object.Object) string {
+		if c := fnOf(object.Of(dataProp(o, rt.atoms.constructor))); c != nil {
+			if n := atom.StringOf(dataProp(&c.Object, rt.atoms.name)); n != nil && n.String() != "" {
+				return n.String()
+			}
+		}
+		return "Object"
+	}
+	key := func(j int) string { // (how stack[j] was reached: from stack[j-1])
+		if j >= len(js.keys) || j < 1 {
+			return "property ''"
+		}
+		k := js.keys[j]
+		if js.stack[j-1].IsArray() {
+			if n, ok := rt.Atoms.ArrayIndex(k); ok {
+				return "index " + strconv.FormatUint(uint64(n), 10)
+			}
+		}
+		return "property '" + rt.Atoms.Name(k).String() + "'"
+	}
+	var b strings.Builder
+	b.WriteString("Converting circular structure to JSON\n    --> starting at object with constructor '" + ctor(js.stack[i]) + "'")
+	line := func(j int) {
+		b.WriteString("\n    |     " + key(j) + " -> object with constructor '" + ctor(js.stack[j]) + "'")
+	}
+	const prefix, postfix = 2, 1 // (V8's)
+	n := len(js.stack) - (i + 1)
+	if n <= prefix+postfix {
+		for j := i + 1; j < len(js.stack); j++ {
+			line(j)
+		}
+	} else {
+		for j := i + 1; j < i+1+prefix; j++ {
+			line(j)
+		}
+		b.WriteString("\n    |     ...")
+		for j := len(js.stack) - postfix; j < len(js.stack); j++ {
+			line(j)
+		}
+	}
+	b.WriteString("\n    --- " + key(len(js.stack)) + " closes the circle")
+	return b.String()
 }

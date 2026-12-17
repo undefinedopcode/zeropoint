@@ -625,13 +625,10 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 	if f.Realm != rt.realmID {
 		return rt.enterRealm(fn, this, args, base, ret, flags)
 	}
-	if fn.alt != nil && fn.alt.idl != nil && len(args) < fn.alt.idl.req {
-		b := fn.alt.idl
-		p := b.method
-		if flags&frConstruct != 0 && b.ctor != "" {
-			p = b.ctor
+	if fn.alt != nil && fn.alt.idl != nil {
+		if th := fn.alt.idl.check(rt, this, len(args), flags&frConstruct != 0); th != nil {
+			return th
 		}
-		return rt.typeError("%s", p+arity(b.req, len(args)))
 	}
 	if f.Class != 0 {
 		if flags&frConstruct == 0 {

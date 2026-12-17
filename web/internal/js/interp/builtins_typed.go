@@ -481,6 +481,9 @@ func (rt *Runtime) taRecord(v value.Value) (*typedArray, int, *Throw) {
 	}
 	n, oob := t.length()
 	if oob {
+		if m := rt.nativeFnName(); m != "" {
+			return nil, 0, rt.typeError("Cannot perform %%TypedArray%%.prototype.%s on a detached or out-of-bounds ArrayBuffer", m)
+		}
 		return nil, 0, rt.typeError("Cannot perform this operation on a detached or out-of-bounds typed array")
 	}
 	return t, n, nil
@@ -737,7 +740,7 @@ func (rt *Runtime) constructTA(k taKind, args []value.Value, nt *object.Object) 
 	if src := rt.taOf(first); src != nil {
 		n, oob := src.length()
 		if oob {
-			return value.Undefined, rt.typeError("Cannot construct a typed array from a detached or out-of-bounds one")
+			return value.Undefined, rt.typeError("Cannot perform Construct on a detached or out-of-bounds ArrayBuffer")
 		}
 		if src.kind.big() != k.big() {
 			return value.Undefined, rt.typeError("Content type of the source typed array does not match")
@@ -772,7 +775,7 @@ func (rt *Runtime) constructTA(k taKind, args []value.Value, nt *object.Object) 
 			}
 		}
 		if b.detached {
-			return value.Undefined, rt.typeError("Cannot construct a typed array on a detached ArrayBuffer")
+			return value.Undefined, rt.typeError("Cannot perform Construct on a detached ArrayBuffer")
 		}
 		bl := len(b.data)
 		t := &typedArray{kind: k, buf: b, bufObj: object.Of(first), offset: off, fixed: newLen}
@@ -1227,11 +1230,11 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		if s := rt.taOf(src); s != nil {
 			n, oob := t.length()
 			if oob {
-				return value.Undefined, rt.typeError("Cannot perform %%TypedArray%%.prototype.set on a detached or out-of-bounds typed array")
+				return value.Undefined, rt.typeError("Cannot perform %%TypedArray%%.prototype.set on a detached or out-of-bounds ArrayBuffer")
 			}
 			sn, oob := s.length()
 			if oob {
-				return value.Undefined, rt.typeError("Cannot set from a detached or out-of-bounds typed array")
+				return value.Undefined, rt.typeError("Cannot perform %%TypedArray%%.prototype.set on a detached or out-of-bounds ArrayBuffer")
 			}
 			if s.kind.big() != t.kind.big() {
 				return value.Undefined, rt.typeError("Content type of the source typed array does not match")
@@ -1255,7 +1258,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		}
 		n, oob := t.length()
 		if oob {
-			return value.Undefined, rt.typeError("Cannot perform %%TypedArray%%.prototype.set on a detached or out-of-bounds typed array")
+			return value.Undefined, rt.typeError("Cannot perform %%TypedArray%%.prototype.set on a detached or out-of-bounds ArrayBuffer")
 		}
 		so, th := rt.ToObject(src)
 		if th != nil {
@@ -1560,7 +1563,7 @@ func (rt *Runtime) setupArrayBuffer() {
 			return value.Undefined, th
 		}
 		if b.detached {
-			return value.Undefined, rt.typeError("Cannot resize a detached ArrayBuffer")
+			return value.Undefined, rt.typeError("Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer")
 		}
 		if n > b.max {
 			return value.Undefined, rt.rangeError("ArrayBuffer.prototype.resize: Invalid length parameter")
@@ -1705,7 +1708,7 @@ func (rt *Runtime) setupDataView() {
 			return value.Undefined, th
 		}
 		if b.detached {
-			return value.Undefined, rt.typeError("Cannot construct a DataView on a detached ArrayBuffer")
+			return value.Undefined, rt.typeError("Cannot perform DataView constructor on a detached ArrayBuffer")
 		}
 		if off > len(b.data) {
 			return value.Undefined, rt.rangeError("Start offset %d is outside the bounds of the buffer", off)
@@ -1729,7 +1732,7 @@ func (rt *Runtime) setupDataView() {
 			return value.Undefined, th
 		}
 		if b.detached {
-			return value.Undefined, rt.typeError("Cannot construct a DataView on a detached ArrayBuffer")
+			return value.Undefined, rt.typeError("Cannot perform DataView constructor on a detached ArrayBuffer")
 		}
 		if off > len(b.data) || !lv.IsUndefined() && off+n > len(b.data) {
 			return value.Undefined, rt.rangeError("Invalid DataView length %d", n)
@@ -1757,7 +1760,7 @@ func (rt *Runtime) setupDataView() {
 		}
 		n, oob := d.length()
 		if oob {
-			return value.Undefined, rt.typeError("Cannot perform DataView.prototype.byteLength on a detached or out-of-bounds view")
+			return value.Undefined, rt.typeError("Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer")
 		}
 		return value.Number(float64(n)), nil
 	})
@@ -1767,7 +1770,7 @@ func (rt *Runtime) setupDataView() {
 			return value.Undefined, th
 		}
 		if _, oob := d.length(); oob {
-			return value.Undefined, rt.typeError("Cannot perform DataView.prototype.byteOffset on a detached or out-of-bounds view")
+			return value.Undefined, rt.typeError("Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer")
 		}
 		return value.Number(float64(d.offset)), nil
 	})
@@ -1779,7 +1782,7 @@ func (rt *Runtime) setupDataView() {
 		at := func(d *dataView, idx int, m string) ([]byte, *Throw) {
 			n, oob := d.length()
 			if oob {
-				return nil, rt.typeError("Cannot perform DataView.prototype.%s on a detached or out-of-bounds view", m)
+				return nil, rt.typeError("Cannot perform DataView.prototype.%s on a detached or out-of-bounds ArrayBuffer", m)
 			}
 			if idx+size > n {
 				return nil, rt.rangeError("Offset is outside the bounds of the DataView")

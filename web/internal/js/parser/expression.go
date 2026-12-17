@@ -25,6 +25,9 @@ func (self *_parser) parsePrimaryExpression() ast.Expression {
 	switch self.token {
 	case token.IDENTIFIER:
 		self.next()
+		if literal == "await" {
+			self.awaitEnd = self.prevTokenEnd // (an error just after: V8 says await's not allowed here)
+		}
 		return &ast.Identifier{
 			Name: parsedLiteral,
 			Idx:  idx,
@@ -102,10 +105,9 @@ func (self *_parser) parsePrimaryExpression() ast.Expression {
 	}
 
 	if self.isBindingId(self.token) {
-		await := self.token == token.AWAIT
 		self.next()
-		if await {
-			self.awaitEnd = self.prevTokenEnd // (an error just after: V8 says await's not allowed here)
+		if parsedLiteral == "await" {
+			self.awaitEnd = self.prevTokenEnd
 		}
 		return &ast.Identifier{
 			Name: parsedLiteral,
@@ -817,17 +819,28 @@ func (self *_parser) parseImportExpression() ast.Expression {
 	idx := self.idx
 	if self.peek() == token.LEFT_PARENTHESIS {
 		self.expect(token.IMPORT)
-		cexp := self.parseCallExpression(&ast.DynamicImportExpression{})
-		if len(cexp.ArgumentList) != 1 {
-			self.error(self.idx, "dynamic import requires exactly one argument")
+		// import(specifier [, options] [,]): no spread, nothing more
+		cexp := &ast.CallExpression{Callee: &ast.DynamicImportExpression{}, LeftParenthesis: self.expect(token.LEFT_PARENTHESIS)}
+		if self.token == token.RIGHT_PARENTHESIS {
+			self.error(self.idx, "import() requires a specifier")
 			return &ast.BadExpression{From: idx, To: self.idx}
 		}
-
-		if _, ok := cexp.ArgumentList[0].(*ast.SpreadElement); ok {
-			self.error(self.idx, "dynamic import can't use spread list")
+		for len(cexp.ArgumentList) < 2 && self.token != token.RIGHT_PARENTHESIS {
+			if self.token == token.ELLIPSIS {
+				self.errorUnexpectedToken(self.token)
+				return &ast.BadExpression{From: idx, To: self.idx}
+			}
+			cexp.ArgumentList = append(cexp.ArgumentList, self.parseAssignmentExpression())
+			if self.token != token.COMMA {
+				break
+			}
+			self.next()
+		}
+		if self.token != token.RIGHT_PARENTHESIS {
+			self.errorUnexpectedToken(self.token)
 			return &ast.BadExpression{From: idx, To: self.idx}
 		}
-
+		cexp.RightParenthesis = self.expect(token.RIGHT_PARENTHESIS)
 		return cexp
 	}
 	if self.opts.module {
