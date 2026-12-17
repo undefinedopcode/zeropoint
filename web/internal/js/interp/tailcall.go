@@ -35,6 +35,9 @@ func (rt *Runtime) tailCall(fr *frame, dst int32, calleeV, this value.Value, arg
 	ret, start := fr.ret, int(fr.base)-int(fr.nargs)
 	rt.frames = rt.frames[:len(rt.frames)-1]
 	th := rt.enter(callee, buf[0], buf[1:], start, ret, 0)
+	if th == nil {
+		rt.frames[len(rt.frames)-1].flags |= frTail
+	}
 	clear(buf) // (nothing kept alive by it)
 	return none, -1, th
 }

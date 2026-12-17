@@ -49,7 +49,7 @@ func (rt *Runtime) setupReflect() {
 		return rt.listFromArrayLike(v)
 	}
 
-	rt.method(r, "apply", 3, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+	rt.reflectApply = rt.method(r, "apply", 3, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		f := arg(args, 0)
 		if fnOfValue(f) == nil {
 			return value.Undefined, rt.typeError("Function.prototype.apply was called on %s, which is %s and not a function", rt.shown(f), rt.aType(f))

@@ -160,6 +160,7 @@ const (
 	frThisBound                   // (frDerived) super() has run
 	frInNative                    // in the native its call (before pc) calls
 	frAsyncInit                   // an async function's call, running its body (in a frame above): not a frame of its own in stacks
+	frTail                        // made by a tail call: its caller's frame (a strict function's) is gone
 )
 
 // maxFrames is how deep calls go before a RangeError.
@@ -263,6 +264,7 @@ type realmState struct {
 
 	thrower                                      *Function // %ThrowTypeError%
 	evalFn                                       *Function // %eval%
+	reflectApply                                 *Function // Reflect.apply
 	generatorProto, genFnProto                   *object.Object
 	functionCtor                                 *Function
 	promiseCtor                                  *Function

@@ -64,12 +64,7 @@ func (rt *Runtime) setup() {
 	rt.constant(g, "Infinity", value.Float(math.Inf(1)))
 
 	rt.thrower = rt.NewNative("", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		if f := fnOfValue(this); f != nil && f.code != nil && !f.code.Strict && !f.code.Arrow && !f.code.Method && !f.code.Generator && !f.code.Async {
-			// (Function.prototype's caller and arguments, on a sloppy
-			// function: not kept, so undefined)
-			return value.Undefined, nil
-		}
-		return value.Undefined, rt.typeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them")
+		return value.Undefined, rt.typeError(restrictedProps)
 	})
 	setIntegrity(&rt.thrower.Object, true) // (%ThrowTypeError% is frozen)
 	rt.thrower.PreventExtensions()
@@ -899,8 +894,7 @@ func (rt *Runtime) setupFunction() {
 		}
 		return atom.New("function " + name + "() { [native code] }").Value(), nil
 	})
-	fp.DefineOwnProperty(rt.atoms.caller, object.Property{Getter: rt.thrower.Value(), Setter: rt.thrower.Value(), Flags: object.IsAccessor | object.Configurable})
-	fp.DefineOwnProperty(rt.atoms.arguments, object.Property{Getter: rt.thrower.Value(), Setter: rt.thrower.Value(), Flags: object.IsAccessor | object.Configurable})
+	rt.setupCallerAccessors(fp) // (V8's, not %ThrowTypeError%: see caller.go)
 }
 
 func hasOwn(o *object.Object, k atom.Atom) bool {
