@@ -308,7 +308,7 @@ func (rt *Runtime) setupBigInt() {
 				return value.Undefined, th
 			}
 			if f < 2 || f > 36 {
-				return value.Undefined, rt.rangeError("toString() radix must be between 2 and 36")
+				return value.Undefined, rt.rangeError("toString() radix argument must be between 2 and 36")
 			}
 			radix = int(f)
 		}

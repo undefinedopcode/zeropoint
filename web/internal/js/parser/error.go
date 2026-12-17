@@ -8,10 +8,13 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/token"
 )
 
+// (Messages are V8's, word for word: pages read them, and some tell
+// engines apart by them.)
 const (
-	err_UnexpectedToken      = "Unexpected token %v"
+	err_UnexpectedToken      = "Unexpected token '%v'"
 	err_UnexpectedEndOfInput = "Unexpected end of input"
 	err_UnexpectedEscape     = "Unexpected escape"
+	err_Invalid              = "Invalid or unexpected token"
 )
 
 //    UnexpectedNumber:  'Unexpected number',
@@ -98,7 +101,10 @@ func (self *_parser) errorUnexpected(idx file.Idx, chr rune) error {
 	if chr == -1 {
 		return self.error(idx, err_UnexpectedEndOfInput)
 	}
-	return self.error(idx, err_UnexpectedToken, token.ILLEGAL)
+	if self.illegalWhy != "" && self.illegalAt == idx {
+		return self.error(idx, "%s", self.illegalWhy)
+	}
+	return self.error(idx, err_Invalid)
 }
 
 func (self *_parser) errorUnexpectedToken(tkn token.Token) error {
@@ -110,11 +116,20 @@ func (self *_parser) errorUnexpectedToken(tkn token.Token) error {
 	switch tkn {
 	case token.BOOLEAN, token.NULL:
 		value = self.literal
+	case token.ILLEGAL:
+		if self.illegalWhy != "" && self.illegalAt == self.idx {
+			return self.error(self.idx, "%s", self.illegalWhy)
+		}
+		return self.error(self.idx, err_Invalid)
 	case token.IDENTIFIER:
-		return self.error(self.idx, "Unexpected identifier")
-	case token.KEYWORD:
-		// TODO Might be a future reserved word
+		return self.error(self.idx, "Unexpected identifier '%s'", self.literal)
+	case token.YIELD:
+		return self.error(self.idx, "Unexpected identifier 'yield'")
+	case token.KEYWORD, token.AWAIT:
+		// (enum, and await where it's reserved)
 		return self.error(self.idx, "Unexpected reserved word")
+	case token.BACKTICK:
+		return self.error(self.idx, "Unexpected template string")
 	case token.ESCAPED_RESERVED_WORD:
 		return self.error(self.idx, "Keyword must not contain escaped characters")
 	case token.NUMBER:

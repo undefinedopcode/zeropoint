@@ -6,6 +6,7 @@
 package regexp
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -142,6 +143,63 @@ var (
 	cacheMax = int64(50000)
 )
 
+// v8Reason is why a pattern's invalid, as V8 says it (its words are
+// what pages see in the SyntaxError's message).
+func v8Reason(err error) string {
+	var se *syntax.Error
+	if errors.As(err, &se) {
+		switch se.Code {
+		case syntax.ErrMissingParen:
+			return "Unterminated group"
+		case syntax.ErrUnexpectedParen:
+			return "Unmatched ')'"
+		case syntax.ErrInvalidRepeatSize:
+			return "numbers out of order in {} quantifier"
+		case syntax.ErrInvalidCharRange, syntax.ErrReversedCharRange:
+			return "Range out of order in character class"
+		case syntax.ErrMissingRepeatArgument, syntax.ErrInvalidRepeatOp, syntax.ErrQuantifiedAssertion:
+			return "Nothing to repeat"
+		case syntax.ErrDuplicateGroupName:
+			return "Duplicate capture group name"
+		case syntax.ErrInvalidECMAGroupName, syntax.ErrInvalidGroupName:
+			return "Invalid capture group name"
+		case syntax.ErrUndefinedNameRef:
+			return "Invalid named capture referenced"
+		case syntax.ErrMalformedNameRef:
+			return "Invalid named reference"
+		case syntax.ErrInvalidHex, syntax.ErrTooFewHex:
+			return "Invalid Unicode escape"
+		case syntax.ErrUnrecognizedEscape:
+			return "Invalid escape"
+		case syntax.ErrIllegalEndEscape:
+			return "\\ at end of pattern"
+		case syntax.ErrUnterminatedBracket:
+			return "Unterminated character class"
+		case syntax.ErrUnknownSlashP, syntax.ErrMalformedSlashP, syntax.ErrIncompleteSlashP:
+			return "Invalid property name"
+		case syntax.ErrUnrecognizedGrouping:
+			return "Invalid group"
+		case syntax.ErrUndefinedBackRef:
+			return "Invalid decimal escape"
+		case syntax.ErrMissingControl, syntax.ErrUnrecognizedControl:
+			return "Invalid unicode escape"
+		}
+		return se.Code.String()
+	}
+	// (ours: validate's and vflag's, V8's words in lower case)
+	m := err.Error()
+	switch m {
+	case "lone ]":
+		return "Lone quantifier brackets"
+	case "invalid unicode escape":
+		return "Invalid Unicode escape"
+	}
+	if m != "" && m[0] >= 'a' && m[0] <= 'z' {
+		m = string(m[0]-'a'+'A') + m[1:]
+	}
+	return m
+}
+
 // Compile compiles source (as SourceText makes it from a pattern
 // string) with flags.
 func Compile(source, flags string) (*Pattern, error) {
@@ -152,12 +210,12 @@ func Compile(source, flags string) (*Pattern, error) {
 	src := source
 	full := f.Unicode
 	if err := validate(src, f.Unicode); err != nil {
-		return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %v", source, flags, err)
+		return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %s", source, flags, v8Reason(err))
 	}
 	if f.UnicodeSets {
 		s, err := convertRegexpSets(src)
 		if err != nil {
-			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %v", source, flags, err)
+			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %s", source, flags, v8Reason(err))
 		}
 		src, full = s, true
 	}
@@ -187,7 +245,7 @@ func Compile(source, flags string) (*Pattern, error) {
 	l, ok := cache.Load(k)
 	if !ok {
 		if _, err := syntax.Parse(src, syntax.ParseOptions{RegexOptions: syntax.RegexOptions(opts)}); err != nil {
-			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %v", source, flags, err)
+			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %s", source, flags, v8Reason(err))
 		}
 		if cached.Add(1) > cacheMax {
 			cache.Clear() // (a page making patterns without end)

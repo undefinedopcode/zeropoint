@@ -1067,7 +1067,7 @@ func (rt *Runtime) setupNumber() {
 				return value.Undefined, th
 			}
 			if radix < 2 || radix > 36 {
-				return value.Undefined, rt.rangeError("toString() radix must be between 2 and 36")
+				return value.Undefined, rt.rangeError("toString() radix argument must be between 2 and 36")
 			}
 		}
 		if radix == 10 {

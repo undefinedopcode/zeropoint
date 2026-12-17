@@ -1,0 +1,713 @@
+<!doctype html>
+<html><head><title>errors</title></head>
+<body>
+<pre id="out"></pre>
+<script>
+// Stack cases first: these lines' positions are in the recorded stacks, so
+// keep them where they are (add new ones at the end of this block).
+function thrower() { throw new Error("thrower"); }
+function caller() { thrower(); }
+var obj = { method() { throw new Error("method"); }, get getter() { throw new Error("getter"); } };
+class Klass { constructor(t) { if (t) throw new Error("ctor"); } method() { throw new Error("klass"); } static stat() { throw new Error("static"); } }
+function evalCaller() { eval("\n  throw new Error('in eval')"); }
+function fnCaller() { new Function("a", "throw new Error('in Function')")(1); }
+function nullRead(o) { return o.x; }
+function mapper() { [1].map(function named() { throw new Error("map"); }); }
+function arrowMap() { [1].map(() => { throw new Error("arrow"); }); }
+function syntaxEval() { eval("1 @"); }
+function deep(n) { if (n === 0) throw new Error("deep"); deep(n - 1); }
+async function asyncThrow() { await null; throw new Error("async"); }
+async function asyncCaller() { await asyncThrow(); }
+var anon = function () { throw new Error("anon"); };
+var arrowVar = () => { throw new Error("arrowVar"); };
+function natives() { JSON.parse("{"); }
+function applied() { thrower.apply(null, []); }
+function bound() { thrower.bind(null)(); }
+function viaCall() { Function.prototype.call.call(thrower); }
+function sorter() { [2, 1].sort(function cmp() { throw new Error("sort"); }); }
+function promiseExec() { new Promise(function exec() { throw new Error("exec"); }); }
+function fromRuntime() { undefinedFn(); }
+function typeErr() { var n = 1; n(); }
+function rangeErr() { new Array(-1); }
+</script>
+<script type="text/plain" id="syntax">
+1 @
+a b
+var 1
+var if
+if (
+x =
+f(1, 2
+({a:1
+[1,2
+'abc
+"abc
+`abc
+/abc
+1..
+a.1
+for (;;
+function () {}
+function f( {}
+return
+break
+continue
+break foo
+continue foo
+foo: foo: 1
+let x; let x;
+let x; var x;
+const x;
+const x = 1, y;
+class A { constructor(){} constructor(){} }
+class A extends B, C {}
+x => {
+(a, a) => 1
+'use strict'; function f(a, a) {}
+'use strict'; with (a) {}
+'use strict'; delete x
+'use strict'; 010
+'use strict'; 08
+'use strict'; '\010'
+'use strict'; var eval
+'use strict'; arguments = 1
+'use strict'; eval++
+'use strict'; var let = 1
+'use strict'; var yield
+'use strict'; implements
+'use strict'; function eval() {}
+'use strict'; try {} catch (eval) {}
+new.target
+super()
+super.x
+function f(){ super.x }
+function f(){ super() }
+await 1
+function f(){ await 1 }
+async function f(){ await }
+function* g(){ yield = 1 }
+async function f(){ var await }
+function* g(){ var yield }
+1 = 2
+a++ = 1
+++1
+1++
+a + 1 = 2
+for (1 in x) {}
+for (let x of y, z) {}
+for (var x = 1 of y) {}
+for (let x = 1 in y) {}
+try {}
+try {} catch
+throw⏎1
+switch (x) { default: default: }
+({a b})
+({get a(x){}})
+({set a(){}})
+({set a(x, y){}})
+({a = 1})
+({...a, b} = c)
+function f(...a, b){}
+function f(...a = []){}
+[...a, b] = c
+[a, ...b,] = c
+class A { static prototype(){} }
+class A { get constructor(){} }
+class A { async constructor(){} }
+class A { #x; #x; }
+class A { m(){ this.#y } }
+class A { constructor(){} #constructor(){} }
+this.#x
+class A { x = arguments }
+0b2
+0o8
+0x
+1_
+1__0
+1_.5
+09n
+1.5n
+1e
+'\x4'
+'\u{110000}'
+'\u12'
+a\u0020b
+/(/
+/a/gg
+/a/z
+/[/
+/\u{110000}/u
+/(?<a>.)(?<a>.)/
+/a{2,1}/
+/\k<a>/u
+`${`
+`${a`
+a?.b = 1
+new a?.b
+a?.`x`
+import x from 'y'
+export default 1
+import('a', 'b', 'c')
+import.meta
+let let = 1
+let [a, a] = b
+if (1) let x = 1
+label: function* g(){}
+while (1) function f(){}
+() => {}()
+async () => await
+a ?? b || c
+a || b ?? c
+-1 ** 2
+typeof a ** 2
+1;#!x
+}
+)
+]
+=>
+...
+x ...y
+function f() { 'use strict'; with(a){} }
+function f(a = 1) { 'use strict' }
+({ __proto__: 1, __proto__: 2 })
+class { }
+var [a]
+let {a}
+const {a}
+async function* f(){ yield* }
+(,a) => 1
+(...a,) => 1
+((a)) => 1
+a⏎=> 1
+({a: 1} = b)
+for (const x of y) {} const z;
+new.target = 1
+function f() { new.target = 1 }
+var a = function() {} ()?
+x = {a: 1,,}
+[1,,2
+f(,)
+f(a,,b)
+a.b.
+a[
+'use strict'; 0123
+'use strict'; ({eval} = {})
+"\u{"
+"\u{zz}"
+'\c'
+/a/u.source⏎/[\d-a]/u
+class A extends B { constructor() { super(); super(); } } class B {} new A
+function f() { return⏎}⏎f(]
+var x = y => y,
+@decorator class A {}
+#
+\u0030
+a\u
+let⏎let = 1
+async function f() { for await (x in y) {} }
+for await (x of y) {}
+function f() { for await (x of y) {} }
+yield 1
+'use strict'; yield 1
+function* g() { function* h(x = yield) {} }
+async function f(x = await 1) {}
+async (a = await 1) => 1
+({async *[Symbol.iterator](){ yield await }})
+class A { static { await } }
+class A { static { return } }
+class A { static { arguments } }
+label: { break other; }
+x: while (1) { (() => { break x; })(); }
+continue; while (1) {}
+do x while (y)
+if (x) else y
+with (x) let y
+a = b ? c
+a = b ? c :
+`\unicode`
+String.raw`\unicode`⏎`\u`
+</script>
+<script type="text/plain" id="runtime">
+undefinedVar
+null.x
+undefined.x
+var o; o.x.y
+null.x = 1
+undefined[0]
+undefined[Symbol.iterator]
+(void 0)()
+var f = 1; f()
+var o = {}; o.m()
+var o = {}; o.a.b()
+var o = {a: {}}; o.a.b()
+var o = {a: {}}; o.a['b-c']()
+var o = {}; o[1]()
+[].x()
+new 1
+new Math.max()
+new (() => 1)
+new (async function () {})
+new Symbol()
+class A {} A()
+const c = 1; c = 2
+x; let x
+[...1]
+[...undefined]
+for (const a of 1) {}
+for (const a of {}) {}
+for (const a of null) {}
+var [a] = {}
+var [a] = null
+var {a} = null
+var {a} = undefined
+var {a: {b}} = {}
+function f({a}) {} f()
+Symbol() + ''
+Symbol() * 1
+`${Symbol()}`
+new Array(-1)
+[].length = -1
+'a'.repeat(-1)
+'a'.repeat(Infinity)
+'x'.repeat(2 ** 30)
+''.padStart(2 ** 30, 'ab')
+(1).toFixed(101)
+(1).toString(1)
+(1).toPrecision(0)
+(1).toExponential(-1)
+new Date(NaN).toISOString()
+String.fromCodePoint(-1)
+String.fromCodePoint(1.5)
+BigInt(1.5)
+BigInt('x')
+BigInt(Symbol())
+1n + 1
+1n / 0n
+2n ** -1n
++1n
+Math.max(1n)
+JSON.parse('x')
+JSON.parse('{')
+JSON.parse('{a:1}')
+JSON.parse('[1,]')
+JSON.parse('')
+JSON.parse('{"a":1}x')
+JSON.parse('"\u0001"')
+JSON.parse('[1')
+JSON.parse(undefined)
+var o = {}; o.o = o; JSON.stringify(o)
+var o = {a: [{}]}; o.a[0].b = o; JSON.stringify(o)
+JSON.stringify(1n)
+Object.defineProperty(1, 'x', {})
+Object.defineProperty({}, 'x', 1)
+Object.defineProperty({}, 'x', {get: 1})
+Object.defineProperty({}, 'x', {get(){}, value: 1})
+Object.defineProperty(Object.freeze({}), 'x', {value: 1})
+var o = {}; Object.defineProperty(o, 'x', {value: 1}); Object.defineProperty(o, 'x', {value: 2})
+'use strict'; Object.freeze({a: 1}).a = 2
+'use strict'; var o = Object.freeze({}); o.b = 1
+'use strict'; var o = Object.freeze([]); o.push(1)
+'use strict'; delete Object.prototype
+'use strict'; undeclared = 1
+'use strict'; (function(){}).caller
+'use strict'; arguments.callee
+'use strict'; var o = {get x(){ return 1 }}; o.x = 2
+Object.create(1)
+Object.setPrototypeOf({}, 1)
+var a = {}; Object.setPrototypeOf(Object.prototype, a)
+var a = {}; var b = Object.create(a); Object.setPrototypeOf(a, b)
+var a = {}; a.__proto__ = Object.create(a)
+Object.preventExtensions([]).push(1)
+[].reduce((a, b) => a)
+[].reduceRight((a, b) => a)
+Reflect.ownKeys(1)
+Reflect.get(1, 'a')
+Reflect.construct(1, [])
+Reflect.apply(1)
+new Proxy({}, 1)
+new Proxy(1, {})
+var p = Proxy.revocable({}, {}); p.revoke(); p.proxy.x
+Proxy()
+Promise.resolve.call(1)
+new Promise(1)
+Promise()
+Promise.all(1)
+new Set(1)
+new Map([1])
+new WeakMap([[1, 1]])
+new WeakSet([1])
+new WeakRef(1)
+new FinalizationRegistry(1)
+Map.prototype.get.call({})
+Set.prototype.add.call([])
+Array.prototype.forEach.call(null)
+Array.prototype.at.call(null)
+[].forEach(1)
+[1].map()
+[1].find(1)
+[1].sort(1)
+Array.from({length: -1})
+Array.from(1, 1)
+Function.prototype.call.call(1)
+Function.prototype.toString.call({})
+Function.prototype.apply.call(1)
+Function.prototype.bind.call(1)
+Function('a', '1 @')
+Function('{')
+new Function('a b')
+'abc'.normalize('x')
+'abc'.localeCompare('b', 'zz-invalid-tag-$')
+decodeURIComponent('%')
+decodeURI('%E0%A4%A')
+encodeURIComponent('\uD800')
+new RegExp('(')
+new RegExp('a', 'gg')
+new RegExp('a', 'x')
+new RegExp('[b-a]')
+new RegExp('a**')
+new RegExp('\\', 'u')
+'a'.matchAll(/a/)
+'a'.replaceAll(/a/, '')
+'a'.startsWith(/a/)
+'a'.includes(/a/)
+String.prototype.trim.call(null)
+String.prototype.at.call(undefined)
+Symbol.prototype.toString.call(1)
+Symbol.keyFor(1)
+Number.prototype.toString.call('x')
+Number.prototype.toFixed.call('x')
+Boolean.prototype.valueOf.call(1)
+Date.prototype.getTime.call(1)
+new Date().toLocaleString('zz-invalid-tag-$')
+Object.fromEntries(1)
+Object.fromEntries([1])
+Object.entries(null)
+Object.keys(undefined)
+Object.assign(null)
+Object.groupBy(null)
+Object.prototype.hasOwnProperty.call(null, 'a')
+Object.prototype.toString.call(Symbol()) + 1n
+function f() { f() } f()
+new Uint8Array(-1)
+new ArrayBuffer(-1)
+new ArrayBuffer(2 ** 53)
+new DataView(1)
+new DataView(new ArrayBuffer(1)).getInt32(0)
+new DataView(new ArrayBuffer(1), 2)
+new Int16Array(new ArrayBuffer(3))
+new Int16Array(new ArrayBuffer(4), 1)
+new Int8Array(new ArrayBuffer(3), 1, 4)
+Uint8Array.prototype.set.call(1)
+new Uint8Array(2).set([1, 2, 3])
+Uint8Array.from(1, 1)
+new Uint8Array(1).fill(1n)
+new BigInt64Array(1).fill(1)
+var b = new ArrayBuffer(1); structuredClone(b, {transfer: [b]}); new Uint8Array(b)[0] = 1; b.slice()
+ArrayBuffer.prototype.slice.call(1)
+Atomics.add(1)
+'use strict'; (function () { 'use strict'; return this.x })()
+(function(){ 'use strict'; arguments.callee })()
+var o = {m(){}}; new o.m()
+class A { #x; static f(o) { return o.#x } } A.f({})
+class A { #x; static f(o) { o.#x = 1 } } A.f({})
+class A { #m() {} static f(o) { o.#m() } } A.f({})
+class A { #m() {} m() { this.#m = 1 } } new A().m()
+class A { static #x = 1; static f() { return this.#x } } A.f.call({})
+class A extends null {} new A()
+class A {} class B extends A { constructor() { this.x } } new B()
+class A {} class B extends A { constructor() { } } new B()
+class A {} class B extends A { constructor() { super(); super() } } new B()
+class A extends 1 {}
+class A extends (function () {}).bind() {}
+function F() {} F.prototype = 1; class A extends F {}
+Array(2 ** 32)
+new Array(1.5)
+[].length = 2 ** 32
+var a = []; a.length = 1.5
+Object.defineProperty([], 'length', {value: -1})
+Iterator.prototype.map.call(1)
+[].values().map(1)
+Iterator.from(1)
+var it = {[Symbol.iterator]() { return {next() { return 1 }} }}; for (var x of it) {}
+var it = {[Symbol.iterator]() { return 1 }}; for (var x of it) {}
+var it = {[Symbol.iterator]: 1}; [...it]
+var g = function* () {}(); g.next.call({})
+var g = function* () { yield g.next() }(); g.next()
+(async () => {})().then.call(1)
+new (class { constructor() { return 1 } })()
+class A { constructor() { return 1 } } class B extends A { constructor() { super() } } new B()
+class A {} class B extends A { constructor() { return 1 } } new B()
+Object.prototype.__defineGetter__.call({}, 'x', 1)
+var s = new String('a'); Object.defineProperty(s, '0', {value: 'b'})
+'use strict'; 'abc'.length = 1
+'use strict'; var s = 'abc'; s[0] = 'x'
+'use strict'; (1).x = 1
+'use strict'; Symbol().x = 1
+eval('1 @')
+eval('let a; let a')
+(0, eval)('a b')
+setTimeout.call(1)
+globalThis.x.y
+window.foo.bar
+this.foo.bar()
+Math.foo()
+Math.foo.bar
+console.foo()
+document.foo()
+document.body.foo.bar
+[1, 2, 3].map(x => x.y.z)
+(function () { return arguments.callee.caller.caller })()
+Error.prototype.toString.call(1)
+new Error('m', {cause: 1}).cause.x.y
+AggregateError(1)
+new AggregateError([], 'm').errors.x.y
+String(Object.create(null))
+`${Object.create(null)}`
+Object.create(null) + ''
+({toString: 1, valueOf: 1}) + ''
+({[Symbol.toPrimitive]: 1}) + ''
+({[Symbol.toPrimitive]() { return {} }}) + ''
+1 instanceof 1
+1 instanceof {}
+var o = {}; o instanceof {[Symbol.hasInstance]: 1}
+'a' in 1
+'a' in 'b'
+Object.prototype.propertyIsEnumerable.call(null, 'a')
+WeakMap.prototype.set.call(new WeakMap, 1, 1)
+new WeakMap().set(1, 1)
+new WeakSet().add(1)
+new WeakRef(Symbol.for('x'))
+structuredClone(() => 1)
+structuredClone(Symbol())
+new Intl.NumberFormat('en', {style: 'x'})
+new Intl.DateTimeFormat('en', {timeZone: 'x'})
+Intl.getCanonicalLocales('x y')
+</script>
+<script type="text/plain" id="function">
+alert(")
+const foo;foo.bar
+null.bar
+abc.xyz = 123
+(1).toString(1000)
+[...undefined].length
+var x = new Array(-1)
+const a=1; const a=2;
+1 @
+a b
+return 1 @
+}
+})
+'use strict'; 010
+await 1
+yield 1
+new.target.x.y
+super.x
+arguments.callee.caller.x
+</script>
+<script type="text/plain" id="dom">
+document.querySelector('[')
+document.querySelectorAll('a[')
+document.body.matches('::x')
+document.createElement('1')
+document.createElementNS('x', '1')
+document.body.setAttribute('1', 'a')
+new URL('x')
+new URL('x', 'y')
+atob('*')
+btoa('\u0100')
+document.body.appendChild(1)
+document.body.appendChild(document)
+document.body.appendChild(document.documentElement)
+document.body.insertBefore(document.createElement('a'), document.createElement('b'))
+document.body.removeChild(document.createElement('a'))
+document.body.replaceChild(document.createElement('a'), document.createElement('b'))
+new Event()
+new CustomEvent()
+document.dispatchEvent(1)
+document.createEvent('x')
+document.body.addEventListener('x')
+customElements.define('x', class {})
+customElements.define('x-y', 1)
+document.getElementById()
+document.body.closest('[')
+document.body.classList.add('a b')
+document.body.classList.add('')
+document.body.style.setProperty()
+document.body.attachShadow({mode: 'x'})
+document.createElement('input').attachShadow({mode: 'open'})
+document.createRange().setStart(document.body, 99)
+document.createTextNode('a').splitText(5)
+document.body.animate([], {duration: -1})
+new TextDecoder('x')
+new TextDecoder().decode(1)
+new Blob(1)
+new File([])
+new Response(null, {status: 1})
+new Response('a', {status: 204})
+new Request('x://y')
+new Headers([['a']])
+new Headers({'a b': 'c'})
+new Headers().append('a', '\u0100')
+crypto.getRandomValues(new Uint8Array(65537))
+crypto.getRandomValues(new Float32Array(1))
+crypto.subtle.digest()
+new MutationObserver(1)
+new MutationObserver(() => {}).observe(document.body)
+new IntersectionObserver(1)
+new ResizeObserver(1)
+new Worker()
+new WebSocket('x')
+new WebSocket('ws://x', 'a b')
+new EventSource('x://')
+new XMLHttpRequest().open('x y', 'a')
+var x = new XMLHttpRequest(); x.setRequestHeader('a', 'b')
+history.pushState({}, '', 'https://other.example/')
+history.pushState(() => 1, '')
+localStorage.setItem()
+document.cookie = 1; document.title.x.y
+window.postMessage('x', 'bad')
+getComputedStyle(1)
+requestAnimationFrame(1)
+queueMicrotask(1)
+setTimeout()
+new Image(-1).decode.x.y
+document.createElement('canvas').getContext('2d').drawImage(1, 0, 0)
+document.createElement('canvas').getContext('2d').createPattern(1)
+document.createElement('canvas').getContext('2d').getImageData(0, 0, 0, 0)
+document.createElement('canvas').getContext('x').x
+new ImageData(0, 0)
+new DOMMatrix('x')
+new DOMPoint().matrixTransform(1)
+new Path2D(1).x.y
+new AbortController().abort(); new Promise.x
+document.execCommand()
+document.adoptNode(document)
+document.importNode(document)
+document.body.toggleAttribute()
+document.body.getAttribute()
+document.createTreeWalker(1)
+document.evaluate('[', document)
+new DOMParser().parseFromString('a', 'x/y')
+new XMLSerializer().serializeToString(1)
+navigator.sendBeacon()
+navigator.clipboard.writeText.call(1)
+new BroadcastChannel()
+new MessageChannel().port1.postMessage(() => 1)
+indexedDB.open()
+indexedDB.cmp(1, {})
+performance.mark()
+performance.measure('a', 'nope')
+new PerformanceObserver(1)
+new Notification()
+new Option().x.y.z
+document.body.dataset['a-b'] = 1
+document.body.scrollTo(Symbol())
+</script>
+<script>
+// The harness: each case run, its error's name, message and (for the
+// stack cases) stack recorded, the page's URL in it as PAGE.
+var PAGE = location.href.split("#")[0];
+function clean(s) { return String(s).split(PAGE).join("PAGE"); }
+function lines(id) {
+  return document.getElementById(id).textContent.split("\n").filter(function (l) { return l.trim() !== ""; });
+}
+function code(l) { return l.split("⏎").join("\n"); }
+function record(e) {
+  if (e === null || typeof e !== "object" && typeof e !== "function") return {threw: String(e)};
+  var r = {};
+  try { r.name = String(e.name); } catch (x) { r.name = "?"; }
+  try { r.message = String(e.message); } catch (x) { r.message = "?"; }
+  try { r.string = String(e); } catch (x) { r.string = "?"; }
+  return r;
+}
+var out = {syntax: [], runtime: [], "function": [], dom: [], stack: [], info: {}};
+lines("syntax").forEach(function (l) {
+  var r;
+  try { (0, eval)(code(l)); r = {ok: true}; } catch (e) { r = record(e); }
+  r.code = l;
+  out.syntax.push(r);
+});
+lines("runtime").forEach(function (l) {
+  var r;
+  try { (0, eval)("(function () {\n" + code(l) + "\n})()"); r = {ok: true}; } catch (e) { r = record(e); }
+  r.code = l;
+  out.runtime.push(r);
+});
+// (as creepjs's errors probe runs its cases: a Function's body, called)
+lines("function").forEach(function (l) {
+  var r;
+  try { new Function(code(l))(); r = {ok: true}; } catch (e) { r = record(e); }
+  r.code = l;
+  out["function"].push(r);
+});
+lines("dom").forEach(function (l) {
+  var r;
+  try { (0, eval)("(function () {\n" + code(l) + "\n})()"); r = {ok: true}; } catch (e) { r = record(e); }
+  r.code = l;
+  out.dom.push(r);
+});
+var STACKS = [
+  ["function", function () { caller(); }],
+  ["method", function () { obj.method(); }],
+  ["getter", function () { return obj.getter; }],
+  ["constructor", function () { new Klass(1); }],
+  ["class method", function () { new Klass().method(); }],
+  ["static method", function () { Klass.stat(); }],
+  ["eval", function () { evalCaller(); }],
+  ["Function", function () { fnCaller(); }],
+  ["null read", function () { nullRead(null); }],
+  ["map callback", function () { mapper(); }],
+  ["arrow callback", function () { arrowMap(); }],
+  ["syntax in eval", function () { syntaxEval(); }],
+  ["deep", function () { deep(15); }],
+  ["anonymous function", function () { anon(); }],
+  ["arrow var", function () { arrowVar(); }],
+  ["native JSON", function () { natives(); }],
+  ["apply", function () { applied(); }],
+  ["bound", function () { bound(); }],
+  ["call.call", function () { viaCall(); }],
+  ["sort comparator", function () { sorter(); }],
+  ["promise executor", function () { promiseExec(); }],
+  ["not defined", function () { fromRuntime(); }],
+  ["not a function", function () { typeErr(); }],
+  ["range", function () { rangeErr(); }],
+  ["async", function () { return asyncCaller(); }],
+];
+var pending = STACKS.map(function (c) {
+  var r = {name: c[0]};
+  out.stack.push(r);
+  function got(e) { var x = record(e); r.error = x; try { r.stack = clean(e.stack); } catch (y) { r.stack = "?"; } }
+  try {
+    var v = c[1]();
+    if (v && typeof v.then === "function") return v.then(function () { r.ok = true; }, got);
+    r.ok = true;
+  } catch (e) { got(e); }
+});
+// How stacks are made: what pages that read them see.
+var info = out.info;
+info.stackTraceLimit = Error.stackTraceLimit;
+info.captureStackTrace = typeof Error.captureStackTrace;
+info.prepareStackTrace = typeof Error.prepareStackTrace;
+try { var o = {}; Error.captureStackTrace(o); info.captured = clean(o.stack); } catch (e) { info.captured = "threw " + e; }
+try {
+  Error.prepareStackTrace = function (e, cs) {
+    return cs.slice(0, 3).map(function (c) {
+      return [c.getFunctionName(), c.getMethodName(), c.getTypeName(), c.getLineNumber(), c.getColumnNumber(),
+        clean(c.getFileName()), c.isNative(), c.isEval(), c.isToplevel(), c.isConstructor(), clean(String(c))].join(",");
+    }).join(";");
+  };
+  try { caller(); } catch (e) { info.prepared = e.stack; }
+} catch (e) { info.prepared = "threw " + e; } finally { delete Error.prepareStackTrace; }
+info.errorString = String(new Error("m"));
+info.typeErrorString = String(new TypeError("m"));
+info.emptyString = String(new Error());
+info.objectString = Object.prototype.toString.call(new Error());
+info.errorOwnKeys = Object.getOwnPropertyNames(new Error("m")).join(",");
+info.stackDescriptor = JSON.stringify(Object.getOwnPropertyDescriptor(new Error("m"), "stack"), function (k, v) { return typeof v === "function" ? "fn" : v; });
+info.thrownFromTopLevel = (function () { try { null.x; } catch (e) { return clean(e.stack); } })();
+Promise.all(pending).then(function () {
+  document.getElementById("out").textContent = JSON.stringify(out, null, 1);
+  document.title = "done";
+});
+</script>
+</body></html>

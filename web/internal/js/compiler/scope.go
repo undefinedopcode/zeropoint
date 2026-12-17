@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
@@ -828,7 +829,10 @@ func (a *analyzer) class(s *scope, cl *ast.ClassLiteral) {
 	for i, el := range cl.Body {
 		switch m := el.(type) {
 		case *ast.MethodDefinition:
-			if _, ok := m.Key.(*ast.PrivateIdentifier); ok {
+			if id, ok := m.Key.(*ast.PrivateIdentifier); ok {
+				if id.Name == "constructor" {
+					syntaxError(id.Idx, "Class constructor may not be a private method")
+				}
 				declare(m.Key, methodKind(m), m.Static)
 				cs.declare(PrivateMethodBinding(m), vkConst, 0)
 				if m.Static {
@@ -1122,7 +1126,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 				x, labelled = l.Statement, true
 			}
 			if f, ok := x.(*ast.FunctionDeclaration); ok && (labelled || s.fn.strict || f.Function.Async || f.Function.Generator) {
-				syntaxError(f.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+				syntaxError(f.Function.Function, "%s", misplacedFunction(f, s.fn.strict, labelled))
 			}
 		}
 		a.expr(s, st.Test)
@@ -1183,7 +1187,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 			checkStrictName(st.Label)
 		}
 		if f, ok := st.Statement.(*ast.FunctionDeclaration); ok && (s.fn.strict || f.Function.Async || f.Function.Generator) {
-			syntaxError(f.Function.Function, "Unexpected function declaration after a label")
+			syntaxError(f.Function.Function, "%s", misplacedFunction(f, s.fn.strict, false))
 		}
 		a.stmt(s, st.Statement)
 	case *ast.ReturnStatement:
@@ -1265,7 +1269,7 @@ func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Ex
 	case *ast.ForIntoVar:
 		if in.Binding.Initializer != nil {
 			if s.fn.strict {
-				syntaxError(in.Binding.Target.Idx0(), "for-in loop variable declaration may not have an initializer")
+				syntaxError(in.Binding.Target.Idx0(), "for-in loop variable declaration may not have an initializer.")
 			}
 			a.expr(s, in.Binding.Initializer)
 		}
@@ -1320,12 +1324,29 @@ func checkInit(b *ast.Binding, isConst bool) {
 	}
 }
 
+// misplacedFunction is V8's message for a function declared where it
+// can't be (a statement's body, or labelled), in strict code or not
+// (not: where only a plain function may be, an if's body or labelled).
+func misplacedFunction(f *ast.FunctionDeclaration, strict, loop bool) string {
+	switch {
+	case strict:
+		return "In strict mode code, functions can only be declared at top level or inside a block."
+	case loop:
+		return "In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement."
+	case f.Function.Async:
+		return "Async functions can only be declared at the top level or inside a block."
+	case f.Function.Generator:
+		return "Generators can only be declared at the top level or inside a block."
+	}
+	return "In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement."
+}
+
 // loopBody checks a loop's body: not a declaration, nor a labelled
 // function.
 func loopBody(body ast.Statement) {
 	switch st := body.(type) {
 	case *ast.FunctionDeclaration:
-		syntaxError(st.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+		syntaxError(st.Function.Function, "%s", misplacedFunction(st, false, true))
 	case *ast.ClassDeclaration:
 		syntaxError(st.Class.Class, "Unexpected token 'class'")
 	case *ast.LexicalDeclaration:
@@ -1337,7 +1358,7 @@ func loopBody(body ast.Statement) {
 			return
 		}
 		if f, ok := l.Statement.(*ast.FunctionDeclaration); ok {
-			syntaxError(f.Function.Function, "In strict mode code, functions can only be declared at top level or inside a block.")
+			syntaxError(f.Function.Function, "%s", misplacedFunction(f, false, true))
 		}
 		body = l.Statement
 	}
@@ -1398,6 +1419,9 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		a.ref(s, e.Name.String(), e.Idx)
 	case *ast.NumberLiteral:
 		if s.fn.strict && legacyOctal(e.Literal) {
+			if strings.ContainsAny(e.Literal, "89") {
+				syntaxError(e.Idx, "Decimals with leading zeros are not allowed in strict mode.")
+			}
 			syntaxError(e.Idx, "Octal literals are not allowed in strict mode.")
 		}
 	case *ast.StringLiteral:
@@ -1406,6 +1430,9 @@ func (a *analyzer) expr(s *scope, e ast.Expression) {
 		}
 	case *ast.NullLiteral, *ast.BooleanLiteral:
 	case *ast.RegExpLiteral:
+		if _, ok := regexp.ParseFlags(e.Flags); !ok {
+			syntaxError(e.Idx, "Invalid regular expression flags")
+		}
 		if _, err := regexp.Compile(e.Pattern, e.Flags); err != nil {
 			syntaxError(e.Idx, "%s", err.Error())
 		}

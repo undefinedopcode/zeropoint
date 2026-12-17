@@ -99,7 +99,11 @@ type _parser struct {
 	sloppyLiteral  bool                  // The string literal token has a legacy octal or \8, \9 escape sequence
 	numLiteralKind ast.NumberLiteralKind // The lexical form of the current numeric literal token, if any
 
-	scope             *_scope
+	scope *_scope
+
+	// why the ILLEGAL token at illegalAt is (a bad escape), for its error
+	illegalAt         file.Idx
+	illegalWhy        string
 	insertSemicolon   bool // If we see a newline, then insert an implicit semicolon
 	implicitSemicolon bool // An implicit semicolon exists
 

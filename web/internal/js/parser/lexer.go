@@ -245,6 +245,7 @@ func (self *_parser) scan() (tkn token.Token, literal string, parsedLiteral unis
 			literal, parsedLiteral, hasEscape, err = self.scanIdentifier()
 			if err != "" {
 				tkn = token.ILLEGAL
+				self.illegal(idx, err)
 				break
 			}
 			if len(parsedLiteral) > 1 {
@@ -450,6 +451,7 @@ func (self *_parser) scan() (tkn token.Token, literal string, parsedLiteral unis
 				literal, parsedLiteral, sloppy, err = self.scanString(self.chrOffset-1, true)
 				if err != "" {
 					tkn = token.ILLEGAL
+					self.illegal(idx, err)
 				}
 			case '`':
 				tkn = token.BACKTICK
@@ -656,9 +658,28 @@ func (self *_parser) scanMantissa(base int, allowSeparator bool) {
 	for digitValue(self.chr) < base || (allowSeparator && self.chr == '_') {
 		afterUnderscore := self.chr == '_'
 		self.read()
-		if afterUnderscore && !isDigit(self.chr, base) {
+		if afterUnderscore && self.chr == '_' {
 			self.error(self.chrOffset, "Only one underscore is allowed as numeric separator")
+		} else if afterUnderscore && !isDigit(self.chr, base) {
+			self.error(self.chrOffset, "Numeric separators are not allowed at the end of numeric literals")
 		}
+	}
+}
+
+// badEscape is V8's message for a malformed \x or \u escape.
+func badEscape(chr rune) string {
+	if chr == 'x' {
+		return "Invalid hexadecimal escape sequence"
+	}
+	return "Invalid Unicode escape sequence"
+}
+
+// illegal notes why the token at idx is ILLEGAL, when V8 says more of it
+// than that it's an unexpected token: a malformed escape.
+func (self *_parser) illegal(idx file.Idx, why string) {
+	switch why {
+	case "Invalid hexadecimal escape sequence", "Invalid Unicode escape sequence", "Undefined Unicode code-point":
+		self.illegalAt, self.illegalWhy = idx, why
 	}
 }
 
@@ -743,6 +764,7 @@ func (self *_parser) scanEscape(quote rune) (int, bool) {
 func (self *_parser) scanString(offset int, parse bool) (literal string, parsed unistring.String, sloppy bool, err string) {
 	// " ' /
 	quote := rune(self.str[offset])
+	regex := quote == '/' // (quote's -2 within a class)
 	length := 0
 	isUnicode := false
 	for self.chr != quote {
@@ -775,8 +797,8 @@ func (self *_parser) scanString(offset int, parse bool) (literal string, parsed 
 		} else if chr == '[' && quote == '/' {
 			// Allow a slash (/) in a bracket character class ([...])
 			// TODO Fix this, this is hacky...
-			quote = -1
-		} else if chr == ']' && quote == -1 {
+			quote = -2 // (not -1: that's the end of the source)
+		} else if chr == ']' && quote == -2 {
 			quote = '/'
 		}
 		if chr >= utf8.RuneSelf {
@@ -800,7 +822,7 @@ func (self *_parser) scanString(offset int, parse bool) (literal string, parsed 
 newline:
 	self.scanNewline()
 	errStr := "String not terminated"
-	if quote == '/' {
+	if regex {
 		errStr = "Invalid regular expression: missing /"
 		self.error(self.idxOf(offset), errStr)
 	}
@@ -1048,7 +1070,7 @@ func parseNumber(literal string, kind ast.NumberLiteralKind) (value any, err err
 		return parsePow2Radix(literal, bitsPerDigit), nil
 	}
 
-	return nil, errors.New("Illegal numeric literal")
+	return nil, errors.New(err_Invalid)
 }
 
 func parseBigInt(literal string) (*big.Int, error) {
@@ -1057,13 +1079,13 @@ func parseBigInt(literal string) (*big.Int, error) {
 		switch literal[1] {
 		case 'x', 'X', 'b', 'B', 'o', 'O':
 		default:
-			return nil, errors.New("Illegal numeric literal")
+			return nil, errors.New(err_Invalid)
 		}
 	}
 
 	_, ok := bigInt.SetString(literal, 0)
 	if !ok {
-		return nil, errors.New("Illegal numeric literal")
+		return nil, errors.New(err_Invalid)
 	}
 	return bigInt, nil
 }
@@ -1150,12 +1172,12 @@ func parseStringLiteral(literal string, length int, unicode, strict bool) (unist
 				}
 				if size > 0 {
 					if len(str) < size {
-						return "", fmt.Sprintf("invalid escape: \\%s: len(%q) != %d", string(chr), str, size)
+						return "", badEscape(rune(chr))
 					}
 					for j := 0; j < size; j++ {
 						decimal, ok := hex2decimal(str[j])
 						if !ok {
-							return "", fmt.Sprintf("invalid escape: \\%s: %q", string(chr), str[:size])
+							return "", badEscape(rune(chr))
 						}
 						value = value<<4 | decimal
 					}
@@ -1166,7 +1188,7 @@ func parseStringLiteral(literal string, length int, unicode, strict bool) (unist
 					for ; size < len(str); size++ {
 						if str[size] == '}' {
 							if size == 0 {
-								return "", fmt.Sprintf("invalid escape: \\%s", string(chr))
+								return "", badEscape(rune(chr))
 							}
 							size++
 							value = val
@@ -1174,15 +1196,15 @@ func parseStringLiteral(literal string, length int, unicode, strict bool) (unist
 						}
 						decimal, ok := hex2decimal(str[size])
 						if !ok {
-							return "", fmt.Sprintf("invalid escape: \\%s: %q", string(chr), str[:size+1])
+							return "", badEscape(rune(chr))
 						}
 						val = val<<4 | decimal
 						if val > utf8.MaxRune {
-							return "", fmt.Sprintf("undefined Unicode code-point: %q", str[:size+1])
+							return "", "Undefined Unicode code-point"
 						}
 					}
 					if value == -1 {
-						return "", fmt.Sprintf("unterminated \\u{: %q", str)
+						return "", badEscape(rune(chr))
 					}
 				}
 				str = str[size:]

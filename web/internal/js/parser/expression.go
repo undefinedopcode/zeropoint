@@ -661,6 +661,10 @@ func (self *_parser) parseArgumentList() (argumentList []ast.Expression, idx0, i
 		}
 		argumentList = append(argumentList, item)
 		if self.token != token.COMMA {
+			if self.token != token.RIGHT_PARENTHESIS {
+				// (V8's word for an argument followed by what can't be)
+				self.error(self.idx, "missing ) after argument list")
+			}
 			break
 		}
 		self.next()
@@ -823,7 +827,7 @@ func (self *_parser) parseImportExpression() ast.Expression {
 	if self.opts.module {
 		return self.parseImportMeta()
 	}
-	self.error(self.idx, "import not supported in script")
+	self.error(self.idx, "Cannot use 'import.meta' outside a module")
 	self.next()
 	return &ast.BadExpression{From: idx, To: self.idx}
 }
@@ -857,7 +861,7 @@ L:
 			left = self.parseCallExpression(left)
 		case token.BACKTICK:
 			if optionalChain {
-				self.error(self.idx, "Invalid template literal on optional chain")
+				self.error(self.idx, "Invalid tagged template on optional chain")
 				self.nextStatement()
 				return &ast.BadExpression{From: start, To: self.idx}
 			}
@@ -893,7 +897,7 @@ func (self *_parser) parseUpdateExpression() ast.Expression {
 		switch operand.(type) {
 		case *ast.Identifier, *ast.DotExpression, *ast.PrivateDotExpression, *ast.BracketExpression:
 		default:
-			self.error(idx, "Invalid left-hand side in assignment")
+			self.error(idx, "Invalid left-hand side expression in prefix operation")
 			self.nextStatement()
 			return &ast.BadExpression{From: idx, To: self.idx}
 		}
@@ -915,7 +919,7 @@ func (self *_parser) parseUpdateExpression() ast.Expression {
 			switch operand.(type) {
 			case *ast.Identifier, *ast.DotExpression, *ast.PrivateDotExpression, *ast.BracketExpression:
 			default:
-				self.error(idx, "Invalid left-hand side in assignment")
+				self.error(operand.Idx0(), "Invalid left-hand side expression in postfix operation")
 				self.nextStatement()
 				return &ast.BadExpression{From: idx, To: self.idx}
 			}
@@ -1210,6 +1214,7 @@ func isLogicalAndExpr(expr ast.Expression) bool {
 
 func (self *_parser) parseLogicalOrExpression() ast.Expression {
 	var idx file.Idx
+	var mixedWith string
 	parenthesis := self.token == token.LEFT_PARENTHESIS
 	left := self.parseLogicalAndExpression()
 
@@ -1224,7 +1229,7 @@ func (self *_parser) parseLogicalOrExpression() ast.Expression {
 					Right:    self.parseLogicalAndExpression(),
 				}
 			case token.COALESCE:
-				idx = self.idx
+				idx, mixedWith = self.idx, "??"
 				goto mixed
 			default:
 				return left
@@ -1240,6 +1245,7 @@ func (self *_parser) parseLogicalOrExpression() ast.Expression {
 				parenthesis := self.token == token.LEFT_PARENTHESIS
 				right := self.parseLogicalAndExpression()
 				if !parenthesis && isLogicalAndExpr(right) {
+					mixedWith = "&&"
 					goto mixed
 				}
 
@@ -1249,7 +1255,7 @@ func (self *_parser) parseLogicalOrExpression() ast.Expression {
 					Right:    right,
 				}
 			case token.LOGICAL_OR:
-				idx = self.idx
+				idx, mixedWith = self.idx, "||"
 				goto mixed
 			default:
 				return left
@@ -1258,7 +1264,9 @@ func (self *_parser) parseLogicalOrExpression() ast.Expression {
 	}
 
 mixed:
-	self.error(idx, "Logical expressions and coalesce expressions cannot be mixed. Wrap either by parentheses")
+	// (V8 names the operator that can't follow: ?? mixed with || or
+	// && unparenthesised is a token unexpected there)
+	self.error(idx, err_UnexpectedToken, mixedWith)
 	return left
 }
 
@@ -1482,6 +1490,12 @@ func (self *_parser) parseYieldExpression() ast.Expression {
 	if !self.implicitSemicolon && self.token == token.MULTIPLY {
 		node.Delegate = true
 		self.next()
+		switch self.token {
+		case token.SEMICOLON, token.RIGHT_BRACE, token.RIGHT_PARENTHESIS, token.RIGHT_BRACKET, token.COLON, token.COMMA, token.EOF:
+			// (yield* takes an operand)
+			self.errorUnexpectedToken(self.token)
+			return &ast.BadExpression{From: idx, To: self.idx}
+		}
 	}
 
 	if !self.implicitSemicolon && self.token != token.SEMICOLON && self.token != token.RIGHT_BRACE && self.token != token.EOF {
@@ -1523,7 +1537,7 @@ func (self *_parser) checkComma(from, to file.Idx) {
 		return
 	}
 	if pos := strings.IndexByte(self.str[int(from)-self.base:int(to)-self.base], ','); pos >= 0 {
-		self.error(from+file.Idx(pos), "Comma is not allowed here")
+		self.error(from+file.Idx(pos), "Rest element must be last element")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/parser"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
@@ -750,11 +751,20 @@ func (rt *Runtime) canCompile(src string) *Throw {
 	return nil
 }
 
-// compileError is a SyntaxError for code that didn't compile.
+// compileError is a SyntaxError for code that didn't compile: its
+// message the parser's or compiler's alone, as V8's is (no place, no
+// count of the errors after the first).
 func (rt *Runtime) compileError(err error) *Throw {
 	var se *compiler.SyntaxError
-	if errors.As(err, &se) {
+	var pl parser.ErrorList
+	var pe *parser.Error
+	switch {
+	case errors.As(err, &se):
 		return rt.syntaxError("%s", se.Msg)
+	case errors.As(err, &pl) && len(pl) > 0:
+		return rt.syntaxError("%s", pl[0].Message)
+	case errors.As(err, &pe):
+		return rt.syntaxError("%s", pe.Message)
 	}
 	return rt.syntaxError("%s", strings.TrimPrefix(err.Error(), "SyntaxError: "))
 }

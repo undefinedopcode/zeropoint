@@ -1,0 +1,3608 @@
+{
+ "syntax": [
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "1 @"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected identifier 'b'",
+   "string": "SyntaxError: Unexpected identifier 'b'",
+   "code": "a b"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected number",
+   "string": "SyntaxError: Unexpected number",
+   "code": "var 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token 'if'",
+   "string": "SyntaxError: Unexpected token 'if'",
+   "code": "var if"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "if ("
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "x ="
+  },
+  {
+   "name": "SyntaxError",
+   "message": "missing ) after argument list",
+   "string": "SyntaxError: missing ) after argument list",
+   "code": "f(1, 2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "({a:1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "[1,2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "'abc"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "\"abc"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "`abc"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: missing /",
+   "string": "SyntaxError: Invalid regular expression: missing /",
+   "code": "/abc"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "1.."
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected number",
+   "string": "SyntaxError: Unexpected number",
+   "code": "a.1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "for (;;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Function statements require a function name",
+   "string": "SyntaxError: Function statements require a function name",
+   "code": "function () {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "function f( {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal return statement",
+   "string": "SyntaxError: Illegal return statement",
+   "code": "return"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal break statement",
+   "string": "SyntaxError: Illegal break statement",
+   "code": "break"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal continue statement: no surrounding iteration statement",
+   "string": "SyntaxError: Illegal continue statement: no surrounding iteration statement",
+   "code": "continue"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Undefined label 'foo'",
+   "string": "SyntaxError: Undefined label 'foo'",
+   "code": "break foo"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Undefined label 'foo'",
+   "string": "SyntaxError: Undefined label 'foo'",
+   "code": "continue foo"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Label 'foo' has already been declared",
+   "string": "SyntaxError: Label 'foo' has already been declared",
+   "code": "foo: foo: 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Identifier 'x' has already been declared",
+   "string": "SyntaxError: Identifier 'x' has already been declared",
+   "code": "let x; let x;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Identifier 'x' has already been declared",
+   "string": "SyntaxError: Identifier 'x' has already been declared",
+   "code": "let x; var x;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in const declaration",
+   "string": "SyntaxError: Missing initializer in const declaration",
+   "code": "const x;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in const declaration",
+   "string": "SyntaxError: Missing initializer in const declaration",
+   "code": "const x = 1, y;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "A class may only have one constructor",
+   "string": "SyntaxError: A class may only have one constructor",
+   "code": "class A { constructor(){} constructor(){} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ','",
+   "string": "SyntaxError: Unexpected token ','",
+   "code": "class A extends B, C {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "x => {"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Duplicate parameter name not allowed in this context",
+   "string": "SyntaxError: Duplicate parameter name not allowed in this context",
+   "code": "(a, a) => 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Duplicate parameter name not allowed in this context",
+   "string": "SyntaxError: Duplicate parameter name not allowed in this context",
+   "code": "'use strict'; function f(a, a) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Strict mode code may not include a with statement",
+   "string": "SyntaxError: Strict mode code may not include a with statement",
+   "code": "'use strict'; with (a) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Delete of an unqualified identifier in strict mode.",
+   "string": "SyntaxError: Delete of an unqualified identifier in strict mode.",
+   "code": "'use strict'; delete x"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Octal literals are not allowed in strict mode.",
+   "string": "SyntaxError: Octal literals are not allowed in strict mode.",
+   "code": "'use strict'; 010"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Decimals with leading zeros are not allowed in strict mode.",
+   "string": "SyntaxError: Decimals with leading zeros are not allowed in strict mode.",
+   "code": "'use strict'; 08"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Octal escape sequences are not allowed in strict mode.",
+   "string": "SyntaxError: Octal escape sequences are not allowed in strict mode.",
+   "code": "'use strict'; '\\010'"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected eval or arguments in strict mode",
+   "string": "SyntaxError: Unexpected eval or arguments in strict mode",
+   "code": "'use strict'; var eval"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected eval or arguments in strict mode",
+   "string": "SyntaxError: Unexpected eval or arguments in strict mode",
+   "code": "'use strict'; arguments = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected eval or arguments in strict mode",
+   "string": "SyntaxError: Unexpected eval or arguments in strict mode",
+   "code": "'use strict'; eval++"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected strict mode reserved word",
+   "string": "SyntaxError: Unexpected strict mode reserved word",
+   "code": "'use strict'; var let = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected strict mode reserved word",
+   "string": "SyntaxError: Unexpected strict mode reserved word",
+   "code": "'use strict'; var yield"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected strict mode reserved word",
+   "string": "SyntaxError: Unexpected strict mode reserved word",
+   "code": "'use strict'; implements"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected eval or arguments in strict mode",
+   "string": "SyntaxError: Unexpected eval or arguments in strict mode",
+   "code": "'use strict'; function eval() {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected eval or arguments in strict mode",
+   "string": "SyntaxError: Unexpected eval or arguments in strict mode",
+   "code": "'use strict'; try {} catch (eval) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "new.target expression is not allowed here",
+   "string": "SyntaxError: new.target expression is not allowed here",
+   "code": "new.target"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'super' keyword unexpected here",
+   "string": "SyntaxError: 'super' keyword unexpected here",
+   "code": "super()"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'super' keyword unexpected here",
+   "string": "SyntaxError: 'super' keyword unexpected here",
+   "code": "super.x"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'super' keyword unexpected here",
+   "string": "SyntaxError: 'super' keyword unexpected here",
+   "code": "function f(){ super.x }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'super' keyword unexpected here",
+   "string": "SyntaxError: 'super' keyword unexpected here",
+   "code": "function f(){ super() }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "await is only valid in async functions and the top level bodies of modules",
+   "string": "SyntaxError: await is only valid in async functions and the top level bodies of modules",
+   "code": "await 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "await is only valid in async functions and the top level bodies of modules",
+   "string": "SyntaxError: await is only valid in async functions and the top level bodies of modules",
+   "code": "function f(){ await 1 }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '}'",
+   "string": "SyntaxError: Unexpected token '}'",
+   "code": "async function f(){ await }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '='",
+   "string": "SyntaxError: Unexpected token '='",
+   "code": "function* g(){ yield = 1 }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected reserved word",
+   "string": "SyntaxError: Unexpected reserved word",
+   "code": "async function f(){ var await }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected identifier 'yield'",
+   "string": "SyntaxError: Unexpected identifier 'yield'",
+   "code": "function* g(){ var yield }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side in assignment",
+   "string": "SyntaxError: Invalid left-hand side in assignment",
+   "code": "1 = 2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side in assignment",
+   "string": "SyntaxError: Invalid left-hand side in assignment",
+   "code": "a++ = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side expression in prefix operation",
+   "string": "SyntaxError: Invalid left-hand side expression in prefix operation",
+   "code": "++1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side expression in postfix operation",
+   "string": "SyntaxError: Invalid left-hand side expression in postfix operation",
+   "code": "1++"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side in assignment",
+   "string": "SyntaxError: Invalid left-hand side in assignment",
+   "code": "a + 1 = 2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side in for-loop",
+   "string": "SyntaxError: Invalid left-hand side in for-loop",
+   "code": "for (1 in x) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ','",
+   "string": "SyntaxError: Unexpected token ','",
+   "code": "for (let x of y, z) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "for-of loop variable declaration may not have an initializer.",
+   "string": "SyntaxError: for-of loop variable declaration may not have an initializer.",
+   "code": "for (var x = 1 of y) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "for-in loop variable declaration may not have an initializer.",
+   "string": "SyntaxError: for-in loop variable declaration may not have an initializer.",
+   "code": "for (let x = 1 in y) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing catch or finally after try",
+   "string": "SyntaxError: Missing catch or finally after try",
+   "code": "try {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "try {} catch"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal newline after throw",
+   "string": "SyntaxError: Illegal newline after throw",
+   "code": "throw⏎1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "More than one default clause in switch statement",
+   "string": "SyntaxError: More than one default clause in switch statement",
+   "code": "switch (x) { default: default: }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected identifier 'b'",
+   "string": "SyntaxError: Unexpected identifier 'b'",
+   "code": "({a b})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Getter must not have any formal parameters.",
+   "string": "SyntaxError: Getter must not have any formal parameters.",
+   "code": "({get a(x){}})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Setter must have exactly one formal parameter.",
+   "string": "SyntaxError: Setter must have exactly one formal parameter.",
+   "code": "({set a(){}})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Setter must have exactly one formal parameter.",
+   "string": "SyntaxError: Setter must have exactly one formal parameter.",
+   "code": "({set a(x, y){}})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid shorthand property initializer",
+   "string": "SyntaxError: Invalid shorthand property initializer",
+   "code": "({a = 1})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Rest element must be last element",
+   "string": "SyntaxError: Rest element must be last element",
+   "code": "({...a, b} = c)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Rest parameter must be last formal parameter",
+   "string": "SyntaxError: Rest parameter must be last formal parameter",
+   "code": "function f(...a, b){}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Rest parameter may not have a default initializer",
+   "string": "SyntaxError: Rest parameter may not have a default initializer",
+   "code": "function f(...a = []){}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Rest element must be last element",
+   "string": "SyntaxError: Rest element must be last element",
+   "code": "[...a, b] = c"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Rest element must be last element",
+   "string": "SyntaxError: Rest element must be last element",
+   "code": "[a, ...b,] = c"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Classes may not have a static property named 'prototype'",
+   "string": "SyntaxError: Classes may not have a static property named 'prototype'",
+   "code": "class A { static prototype(){} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Class constructor may not be an accessor",
+   "string": "SyntaxError: Class constructor may not be an accessor",
+   "code": "class A { get constructor(){} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Class constructor may not be an async method",
+   "string": "SyntaxError: Class constructor may not be an async method",
+   "code": "class A { async constructor(){} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Identifier '#x' has already been declared",
+   "string": "SyntaxError: Identifier '#x' has already been declared",
+   "code": "class A { #x; #x; }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Private field '#y' must be declared in an enclosing class",
+   "string": "SyntaxError: Private field '#y' must be declared in an enclosing class",
+   "code": "class A { m(){ this.#y } }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Class constructor may not be a private method",
+   "string": "SyntaxError: Class constructor may not be a private method",
+   "code": "class A { constructor(){} #constructor(){} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Private field '#x' must be declared in an enclosing class",
+   "string": "SyntaxError: Private field '#x' must be declared in an enclosing class",
+   "code": "this.#x"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'arguments' is not allowed in class field initializer or static initialization block",
+   "string": "SyntaxError: 'arguments' is not allowed in class field initializer or static initialization block",
+   "code": "class A { x = arguments }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "0b2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "0o8"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "0x"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Numeric separators are not allowed at the end of numeric literals",
+   "string": "SyntaxError: Numeric separators are not allowed at the end of numeric literals",
+   "code": "1_"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Only one underscore is allowed as numeric separator",
+   "string": "SyntaxError: Only one underscore is allowed as numeric separator",
+   "code": "1__0"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Numeric separators are not allowed at the end of numeric literals",
+   "string": "SyntaxError: Numeric separators are not allowed at the end of numeric literals",
+   "code": "1_.5"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "09n"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "1.5n"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "1e"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid hexadecimal escape sequence",
+   "string": "SyntaxError: Invalid hexadecimal escape sequence",
+   "code": "'\\x4'"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Undefined Unicode code-point",
+   "string": "SyntaxError: Undefined Unicode code-point",
+   "code": "'\\u{110000}'"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid Unicode escape sequence",
+   "string": "SyntaxError: Invalid Unicode escape sequence",
+   "code": "'\\u12'"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "a\\u0020b"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /(/: Unterminated group",
+   "string": "SyntaxError: Invalid regular expression: /(/: Unterminated group",
+   "code": "/(/"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression flags",
+   "string": "SyntaxError: Invalid regular expression flags",
+   "code": "/a/gg"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression flags",
+   "string": "SyntaxError: Invalid regular expression flags",
+   "code": "/a/z"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: missing /",
+   "string": "SyntaxError: Invalid regular expression: missing /",
+   "code": "/[/"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /\\u{110000}/u: Invalid Unicode escape",
+   "string": "SyntaxError: Invalid regular expression: /\\u{110000}/u: Invalid Unicode escape",
+   "code": "/\\u{110000}/u"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /(?<a>.)(?<a>.)/: Duplicate capture group name",
+   "string": "SyntaxError: Invalid regular expression: /(?<a>.)(?<a>.)/: Duplicate capture group name",
+   "code": "/(?<a>.)(?<a>.)/"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier",
+   "string": "SyntaxError: Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier",
+   "code": "/a{2,1}/"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /\\k<a>/u: Invalid named capture referenced",
+   "string": "SyntaxError: Invalid regular expression: /\\k<a>/u: Invalid named capture referenced",
+   "code": "/\\k<a>/u"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "`${`"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "`${a`"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side in assignment",
+   "string": "SyntaxError: Invalid left-hand side in assignment",
+   "code": "a?.b = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid optional chain from new expression",
+   "string": "SyntaxError: Invalid optional chain from new expression",
+   "code": "new a?.b"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid tagged template on optional chain",
+   "string": "SyntaxError: Invalid tagged template on optional chain",
+   "code": "a?.`x`"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Cannot use import statement outside a module",
+   "string": "SyntaxError: Cannot use import statement outside a module",
+   "code": "import x from 'y'"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token 'export'",
+   "string": "SyntaxError: Unexpected token 'export'",
+   "code": "export default 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected string",
+   "string": "SyntaxError: Unexpected string",
+   "code": "import('a', 'b', 'c')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Cannot use 'import.meta' outside a module",
+   "string": "SyntaxError: Cannot use 'import.meta' outside a module",
+   "code": "import.meta"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "let is disallowed as a lexically bound name",
+   "string": "SyntaxError: let is disallowed as a lexically bound name",
+   "code": "let let = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Identifier 'a' has already been declared",
+   "string": "SyntaxError: Identifier 'a' has already been declared",
+   "code": "let [a, a] = b"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Lexical declaration cannot appear in a single-statement context",
+   "string": "SyntaxError: Lexical declaration cannot appear in a single-statement context",
+   "code": "if (1) let x = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Generators can only be declared at the top level or inside a block.",
+   "string": "SyntaxError: Generators can only be declared at the top level or inside a block.",
+   "code": "label: function* g(){}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.",
+   "string": "SyntaxError: In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.",
+   "code": "while (1) function f(){}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '('",
+   "string": "SyntaxError: Unexpected token '('",
+   "code": "() => {}()"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "async () => await"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '||'",
+   "string": "SyntaxError: Unexpected token '||'",
+   "code": "a ?? b || c"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '??'",
+   "string": "SyntaxError: Unexpected token '??'",
+   "code": "a || b ?? c"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence",
+   "string": "SyntaxError: Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence",
+   "code": "-1 ** 2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence",
+   "string": "SyntaxError: Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence",
+   "code": "typeof a ** 2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "1;#!x"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '}'",
+   "string": "SyntaxError: Unexpected token '}'",
+   "code": "}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ')'",
+   "string": "SyntaxError: Unexpected token ')'",
+   "code": ")"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ']'",
+   "string": "SyntaxError: Unexpected token ']'",
+   "code": "]"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '=>'",
+   "string": "SyntaxError: Unexpected token '=>'",
+   "code": "=>"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '...'",
+   "string": "SyntaxError: Unexpected token '...'",
+   "code": "..."
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '...'",
+   "string": "SyntaxError: Unexpected token '...'",
+   "code": "x ...y"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Strict mode code may not include a with statement",
+   "string": "SyntaxError: Strict mode code may not include a with statement",
+   "code": "function f() { 'use strict'; with(a){} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal 'use strict' directive in function with non-simple parameter list",
+   "string": "SyntaxError: Illegal 'use strict' directive in function with non-simple parameter list",
+   "code": "function f(a = 1) { 'use strict' }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Duplicate __proto__ fields are not allowed in object literals",
+   "string": "SyntaxError: Duplicate __proto__ fields are not allowed in object literals",
+   "code": "({ __proto__: 1, __proto__: 2 })"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '{'",
+   "string": "SyntaxError: Unexpected token '{'",
+   "code": "class { }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in destructuring declaration",
+   "string": "SyntaxError: Missing initializer in destructuring declaration",
+   "code": "var [a]"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in destructuring declaration",
+   "string": "SyntaxError: Missing initializer in destructuring declaration",
+   "code": "let {a}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in destructuring declaration",
+   "string": "SyntaxError: Missing initializer in destructuring declaration",
+   "code": "const {a}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '}'",
+   "string": "SyntaxError: Unexpected token '}'",
+   "code": "async function* f(){ yield* }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ','",
+   "string": "SyntaxError: Unexpected token ','",
+   "code": "(,a) => 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Rest parameter must be last formal parameter",
+   "string": "SyntaxError: Rest parameter must be last formal parameter",
+   "code": "(...a,) => 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid destructuring assignment target",
+   "string": "SyntaxError: Invalid destructuring assignment target",
+   "code": "((a)) => 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '=>'",
+   "string": "SyntaxError: Unexpected token '=>'",
+   "code": "a⏎=> 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid destructuring assignment target",
+   "string": "SyntaxError: Invalid destructuring assignment target",
+   "code": "({a: 1} = b)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in const declaration",
+   "string": "SyntaxError: Missing initializer in const declaration",
+   "code": "for (const x of y) {} const z;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "new.target expression is not allowed here",
+   "string": "SyntaxError: new.target expression is not allowed here",
+   "code": "new.target = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid left-hand side in assignment",
+   "string": "SyntaxError: Invalid left-hand side in assignment",
+   "code": "function f() { new.target = 1 }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "var a = function() {} ()?"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ','",
+   "string": "SyntaxError: Unexpected token ','",
+   "code": "x = {a: 1,,}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "[1,,2"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ','",
+   "string": "SyntaxError: Unexpected token ','",
+   "code": "f(,)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ','",
+   "string": "SyntaxError: Unexpected token ','",
+   "code": "f(a,,b)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "a.b."
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "a["
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Octal literals are not allowed in strict mode.",
+   "string": "SyntaxError: Octal literals are not allowed in strict mode.",
+   "code": "'use strict'; 0123"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected eval or arguments in strict mode",
+   "string": "SyntaxError: Unexpected eval or arguments in strict mode",
+   "code": "'use strict'; ({eval} = {})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid Unicode escape sequence",
+   "string": "SyntaxError: Invalid Unicode escape sequence",
+   "code": "\"\\u{\""
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid Unicode escape sequence",
+   "string": "SyntaxError: Invalid Unicode escape sequence",
+   "code": "\"\\u{zz}\""
+  },
+  {
+   "ok": true,
+   "code": "'\\c'"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "/a/u.source⏎/[\\d-a]/u"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "Cannot access 'B' before initialization",
+   "string": "ReferenceError: Cannot access 'B' before initialization",
+   "code": "class A extends B { constructor() { super(); super(); } } class B {} new A"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ']'",
+   "string": "SyntaxError: Unexpected token ']'",
+   "code": "function f() { return⏎}⏎f(]"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "var x = y => y,"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "@decorator class A {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "#"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "\\u0030"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid Unicode escape sequence",
+   "string": "SyntaxError: Invalid Unicode escape sequence",
+   "code": "a\\u"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "let is disallowed as a lexically bound name",
+   "string": "SyntaxError: let is disallowed as a lexically bound name",
+   "code": "let⏎let = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token 'in'",
+   "string": "SyntaxError: Unexpected token 'in'",
+   "code": "async function f() { for await (x in y) {} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected reserved word",
+   "string": "SyntaxError: Unexpected reserved word",
+   "code": "for await (x of y) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected reserved word",
+   "string": "SyntaxError: Unexpected reserved word",
+   "code": "function f() { for await (x of y) {} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected number",
+   "string": "SyntaxError: Unexpected number",
+   "code": "yield 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected strict mode reserved word",
+   "string": "SyntaxError: Unexpected strict mode reserved word",
+   "code": "'use strict'; yield 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Yield expression not allowed in formal parameter",
+   "string": "SyntaxError: Yield expression not allowed in formal parameter",
+   "code": "function* g() { function* h(x = yield) {} }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal await-expression in formal parameters of async function",
+   "string": "SyntaxError: Illegal await-expression in formal parameters of async function",
+   "code": "async function f(x = await 1) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "missing ) after argument list",
+   "string": "SyntaxError: missing ) after argument list",
+   "code": "async (a = await 1) => 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '}'",
+   "string": "SyntaxError: Unexpected token '}'",
+   "code": "({async *[Symbol.iterator](){ yield await }})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected reserved word",
+   "string": "SyntaxError: Unexpected reserved word",
+   "code": "class A { static { await } }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal return statement",
+   "string": "SyntaxError: Illegal return statement",
+   "code": "class A { static { return } }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'arguments' is not allowed in class field initializer or static initialization block",
+   "string": "SyntaxError: 'arguments' is not allowed in class field initializer or static initialization block",
+   "code": "class A { static { arguments } }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Undefined label 'other'",
+   "string": "SyntaxError: Undefined label 'other'",
+   "code": "label: { break other; }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Undefined label 'x'",
+   "string": "SyntaxError: Undefined label 'x'",
+   "code": "x: while (1) { (() => { break x; })(); }"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Illegal continue statement: no surrounding iteration statement",
+   "string": "SyntaxError: Illegal continue statement: no surrounding iteration statement",
+   "code": "continue; while (1) {}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token 'while'",
+   "string": "SyntaxError: Unexpected token 'while'",
+   "code": "do x while (y)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token 'else'",
+   "string": "SyntaxError: Unexpected token 'else'",
+   "code": "if (x) else y"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Lexical declaration cannot appear in a single-statement context",
+   "string": "SyntaxError: Lexical declaration cannot appear in a single-statement context",
+   "code": "with (x) let y"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "a = b ? c"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of input",
+   "string": "SyntaxError: Unexpected end of input",
+   "code": "a = b ? c :"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid Unicode escape sequence",
+   "string": "SyntaxError: Invalid Unicode escape sequence",
+   "code": "`\\unicode`"
+  },
+  {
+   "name": "TypeError",
+   "message": "String.raw(...) is not a function",
+   "string": "TypeError: String.raw(...) is not a function",
+   "code": "String.raw`\\unicode`⏎`\\u`"
+  }
+ ],
+ "runtime": [
+  {
+   "name": "ReferenceError",
+   "message": "undefinedVar is not defined",
+   "string": "ReferenceError: undefinedVar is not defined",
+   "code": "undefinedVar"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of null (reading 'x')",
+   "string": "TypeError: Cannot read properties of null (reading 'x')",
+   "code": "null.x"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'x')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'x')",
+   "code": "undefined.x"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'x')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'x')",
+   "code": "var o; o.x.y"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot set properties of null (setting 'x')",
+   "string": "TypeError: Cannot set properties of null (setting 'x')",
+   "code": "null.x = 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading '0')",
+   "string": "TypeError: Cannot read properties of undefined (reading '0')",
+   "code": "undefined[0]"
+  },
+  {
+   "name": "TypeError",
+   "message": "undefined is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "string": "TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "code": "undefined[Symbol.iterator]"
+  },
+  {
+   "name": "TypeError",
+   "message": "(void 0) is not a function",
+   "string": "TypeError: (void 0) is not a function",
+   "code": "(void 0)()"
+  },
+  {
+   "name": "TypeError",
+   "message": "f is not a function",
+   "string": "TypeError: f is not a function",
+   "code": "var f = 1; f()"
+  },
+  {
+   "name": "TypeError",
+   "message": "o.m is not a function",
+   "string": "TypeError: o.m is not a function",
+   "code": "var o = {}; o.m()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'b')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'b')",
+   "code": "var o = {}; o.a.b()"
+  },
+  {
+   "name": "TypeError",
+   "message": "o.a.b is not a function",
+   "string": "TypeError: o.a.b is not a function",
+   "code": "var o = {a: {}}; o.a.b()"
+  },
+  {
+   "name": "TypeError",
+   "message": "o.a.b-c is not a function",
+   "string": "TypeError: o.a.b-c is not a function",
+   "code": "var o = {a: {}}; o.a['b-c']()"
+  },
+  {
+   "name": "TypeError",
+   "message": "o[1] is not a function",
+   "string": "TypeError: o[1] is not a function",
+   "code": "var o = {}; o[1]()"
+  },
+  {
+   "name": "TypeError",
+   "message": "[].x is not a function",
+   "string": "TypeError: [].x is not a function",
+   "code": "[].x()"
+  },
+  {
+   "name": "TypeError",
+   "message": "1 is not a constructor",
+   "string": "TypeError: 1 is not a constructor",
+   "code": "new 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Math.max is not a constructor",
+   "string": "TypeError: Math.max is not a constructor",
+   "code": "new Math.max()"
+  },
+  {
+   "name": "TypeError",
+   "message": "(intermediate value) is not a constructor",
+   "string": "TypeError: (intermediate value) is not a constructor",
+   "code": "new (() => 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "(intermediate value) is not a constructor",
+   "string": "TypeError: (intermediate value) is not a constructor",
+   "code": "new (async function () {})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Symbol is not a constructor",
+   "string": "TypeError: Symbol is not a constructor",
+   "code": "new Symbol()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Class constructor A cannot be invoked without 'new'",
+   "string": "TypeError: Class constructor A cannot be invoked without 'new'",
+   "code": "class A {} A()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Assignment to constant variable.",
+   "string": "TypeError: Assignment to constant variable.",
+   "code": "const c = 1; c = 2"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "Cannot access 'x' before initialization",
+   "string": "ReferenceError: Cannot access 'x' before initialization",
+   "code": "x; let x"
+  },
+  {
+   "name": "TypeError",
+   "message": "1 is not iterable",
+   "string": "TypeError: 1 is not iterable",
+   "code": "[...1]"
+  },
+  {
+   "name": "TypeError",
+   "message": "undefined is not iterable",
+   "string": "TypeError: undefined is not iterable",
+   "code": "[...undefined]"
+  },
+  {
+   "name": "TypeError",
+   "message": "1 is not iterable",
+   "string": "TypeError: 1 is not iterable",
+   "code": "for (const a of 1) {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "{} is not iterable",
+   "string": "TypeError: {} is not iterable",
+   "code": "for (const a of {}) {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "null is not iterable",
+   "string": "TypeError: null is not iterable",
+   "code": "for (const a of null) {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "{} is not iterable",
+   "string": "TypeError: {} is not iterable",
+   "code": "var [a] = {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "null is not iterable",
+   "string": "TypeError: null is not iterable",
+   "code": "var [a] = null"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot destructure property 'a' of 'null' as it is null.",
+   "string": "TypeError: Cannot destructure property 'a' of 'null' as it is null.",
+   "code": "var {a} = null"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot destructure property 'a' of 'undefined' as it is undefined.",
+   "string": "TypeError: Cannot destructure property 'a' of 'undefined' as it is undefined.",
+   "code": "var {a} = undefined"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'b')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'b')",
+   "code": "var {a: {b}} = {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot destructure property 'a' of 'undefined' as it is undefined.",
+   "string": "TypeError: Cannot destructure property 'a' of 'undefined' as it is undefined.",
+   "code": "function f({a}) {} f()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert a Symbol value to a string",
+   "string": "TypeError: Cannot convert a Symbol value to a string",
+   "code": "Symbol() + ''"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert a Symbol value to a number",
+   "string": "TypeError: Cannot convert a Symbol value to a number",
+   "code": "Symbol() * 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert a Symbol value to a string",
+   "string": "TypeError: Cannot convert a Symbol value to a string",
+   "code": "`${Symbol()}`"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array length",
+   "string": "RangeError: Invalid array length",
+   "code": "new Array(-1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Failed to set the 'length' property on 'Array': Invalid array length",
+   "string": "RangeError: Failed to set the 'length' property on 'Array': Invalid array length",
+   "code": "[].length = -1"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid count value: -1",
+   "string": "RangeError: Invalid count value: -1",
+   "code": "'a'.repeat(-1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid count value: Infinity",
+   "string": "RangeError: Invalid count value: Infinity",
+   "code": "'a'.repeat(Infinity)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid string length",
+   "string": "RangeError: Invalid string length",
+   "code": "'x'.repeat(2 ** 30)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid string length",
+   "string": "RangeError: Invalid string length",
+   "code": "''.padStart(2 ** 30, 'ab')"
+  },
+  {
+   "name": "RangeError",
+   "message": "toFixed() digits argument must be between 0 and 100",
+   "string": "RangeError: toFixed() digits argument must be between 0 and 100",
+   "code": "(1).toFixed(101)"
+  },
+  {
+   "name": "RangeError",
+   "message": "toString() radix argument must be between 2 and 36",
+   "string": "RangeError: toString() radix argument must be between 2 and 36",
+   "code": "(1).toString(1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "toPrecision() argument must be between 1 and 100",
+   "string": "RangeError: toPrecision() argument must be between 1 and 100",
+   "code": "(1).toPrecision(0)"
+  },
+  {
+   "name": "RangeError",
+   "message": "toExponential() argument must be between 0 and 100",
+   "string": "RangeError: toExponential() argument must be between 0 and 100",
+   "code": "(1).toExponential(-1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid time value",
+   "string": "RangeError: Invalid time value",
+   "code": "new Date(NaN).toISOString()"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid code point -1",
+   "string": "RangeError: Invalid code point -1",
+   "code": "String.fromCodePoint(-1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid code point 1.5",
+   "string": "RangeError: Invalid code point 1.5",
+   "code": "String.fromCodePoint(1.5)"
+  },
+  {
+   "name": "RangeError",
+   "message": "The number 1.5 cannot be converted to a BigInt because it is not an integer",
+   "string": "RangeError: The number 1.5 cannot be converted to a BigInt because it is not an integer",
+   "code": "BigInt(1.5)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Cannot convert x to a BigInt",
+   "string": "SyntaxError: Cannot convert x to a BigInt",
+   "code": "BigInt('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert Symbol() to a BigInt",
+   "string": "TypeError: Cannot convert Symbol() to a BigInt",
+   "code": "BigInt(Symbol())"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot mix BigInt and other types, use explicit conversions",
+   "string": "TypeError: Cannot mix BigInt and other types, use explicit conversions",
+   "code": "1n + 1"
+  },
+  {
+   "name": "RangeError",
+   "message": "Division by zero",
+   "string": "RangeError: Division by zero",
+   "code": "1n / 0n"
+  },
+  {
+   "name": "RangeError",
+   "message": "Exponent must be positive",
+   "string": "RangeError: Exponent must be positive",
+   "code": "2n ** -1n"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert a BigInt value to a number",
+   "string": "TypeError: Cannot convert a BigInt value to a number",
+   "code": "+1n"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert a BigInt value to a number",
+   "string": "TypeError: Cannot convert a BigInt value to a number",
+   "code": "Math.max(1n)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token 'x', \"x\" is not valid JSON",
+   "string": "SyntaxError: Unexpected token 'x', \"x\" is not valid JSON",
+   "code": "JSON.parse('x')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+   "string": "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+   "code": "JSON.parse('{')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+   "string": "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+   "code": "JSON.parse('{a:1}')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ']', \"[1,]\" is not valid JSON",
+   "string": "SyntaxError: Unexpected token ']', \"[1,]\" is not valid JSON",
+   "code": "JSON.parse('[1,]')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected end of JSON input",
+   "string": "SyntaxError: Unexpected end of JSON input",
+   "code": "JSON.parse('')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected non-whitespace character after JSON at position 7 (line 1 column 8)",
+   "string": "SyntaxError: Unexpected non-whitespace character after JSON at position 7 (line 1 column 8)",
+   "code": "JSON.parse('{\"a\":1}x')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Bad control character in string literal in JSON at position 1 (line 1 column 2)",
+   "string": "SyntaxError: Bad control character in string literal in JSON at position 1 (line 1 column 2)",
+   "code": "JSON.parse('\"\\u0001\"')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)",
+   "string": "SyntaxError: Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)",
+   "code": "JSON.parse('[1')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "\"undefined\" is not valid JSON",
+   "string": "SyntaxError: \"undefined\" is not valid JSON",
+   "code": "JSON.parse(undefined)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Converting circular structure to JSON\n    --> starting at object with constructor 'Object'\n    --- property 'o' closes the circle",
+   "string": "TypeError: Converting circular structure to JSON\n    --> starting at object with constructor 'Object'\n    --- property 'o' closes the circle",
+   "code": "var o = {}; o.o = o; JSON.stringify(o)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Converting circular structure to JSON\n    --> starting at object with constructor 'Object'\n    |     property 'a' -> object with constructor 'Array'\n    |     index 0 -> object with constructor 'Object'\n    --- property 'b' closes the circle",
+   "string": "TypeError: Converting circular structure to JSON\n    --> starting at object with constructor 'Object'\n    |     property 'a' -> object with constructor 'Array'\n    |     index 0 -> object with constructor 'Object'\n    --- property 'b' closes the circle",
+   "code": "var o = {a: [{}]}; o.a[0].b = o; JSON.stringify(o)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Do not know how to serialize a BigInt",
+   "string": "TypeError: Do not know how to serialize a BigInt",
+   "code": "JSON.stringify(1n)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Object.defineProperty called on non-object",
+   "string": "TypeError: Object.defineProperty called on non-object",
+   "code": "Object.defineProperty(1, 'x', {})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Property description must be an object: 1",
+   "string": "TypeError: Property description must be an object: 1",
+   "code": "Object.defineProperty({}, 'x', 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Getter must be a function: 1",
+   "string": "TypeError: Getter must be a function: 1",
+   "code": "Object.defineProperty({}, 'x', {get: 1})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>",
+   "string": "TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>",
+   "code": "Object.defineProperty({}, 'x', {get(){}, value: 1})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot define property x, object is not extensible",
+   "string": "TypeError: Cannot define property x, object is not extensible",
+   "code": "Object.defineProperty(Object.freeze({}), 'x', {value: 1})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot redefine property: x",
+   "string": "TypeError: Cannot redefine property: x",
+   "code": "var o = {}; Object.defineProperty(o, 'x', {value: 1}); Object.defineProperty(o, 'x', {value: 2})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot assign to read only property 'a' of object '#<Object>'",
+   "string": "TypeError: Cannot assign to read only property 'a' of object '#<Object>'",
+   "code": "'use strict'; Object.freeze({a: 1}).a = 2"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot add property b, object is not extensible",
+   "string": "TypeError: Cannot add property b, object is not extensible",
+   "code": "'use strict'; var o = Object.freeze({}); o.b = 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot add property 0, object is not extensible",
+   "string": "TypeError: Cannot add property 0, object is not extensible",
+   "code": "'use strict'; var o = Object.freeze([]); o.push(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot delete property 'prototype' of function Object() { [native code] }",
+   "string": "TypeError: Cannot delete property 'prototype' of function Object() { [native code] }",
+   "code": "'use strict'; delete Object.prototype"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "undeclared is not defined",
+   "string": "ReferenceError: undeclared is not defined",
+   "code": "'use strict'; undeclared = 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+   "string": "TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+   "code": "'use strict'; (function(){}).caller"
+  },
+  {
+   "name": "TypeError",
+   "message": "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+   "string": "TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+   "code": "'use strict'; arguments.callee"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot set property x of #<Object> which has only a getter",
+   "string": "TypeError: Cannot set property x of #<Object> which has only a getter",
+   "code": "'use strict'; var o = {get x(){ return 1 }}; o.x = 2"
+  },
+  {
+   "name": "TypeError",
+   "message": "Object prototype may only be an Object or null: 1",
+   "string": "TypeError: Object prototype may only be an Object or null: 1",
+   "code": "Object.create(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Object prototype may only be an Object or null: 1",
+   "string": "TypeError: Object prototype may only be an Object or null: 1",
+   "code": "Object.setPrototypeOf({}, 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Immutable prototype object 'Object.prototype' cannot have their prototype set",
+   "string": "TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set",
+   "code": "var a = {}; Object.setPrototypeOf(Object.prototype, a)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cyclic __proto__ value",
+   "string": "TypeError: Cyclic __proto__ value",
+   "code": "var a = {}; var b = Object.create(a); Object.setPrototypeOf(a, b)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cyclic __proto__ value",
+   "string": "TypeError: Cyclic __proto__ value",
+   "code": "var a = {}; a.__proto__ = Object.create(a)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot add property 0, object is not extensible",
+   "string": "TypeError: Cannot add property 0, object is not extensible",
+   "code": "Object.preventExtensions([]).push(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Reduce of empty array with no initial value",
+   "string": "TypeError: Reduce of empty array with no initial value",
+   "code": "[].reduce((a, b) => a)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Reduce of empty array with no initial value",
+   "string": "TypeError: Reduce of empty array with no initial value",
+   "code": "[].reduceRight((a, b) => a)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Reflect.ownKeys called on non-object",
+   "string": "TypeError: Reflect.ownKeys called on non-object",
+   "code": "Reflect.ownKeys(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Reflect.get called on non-object",
+   "string": "TypeError: Reflect.get called on non-object",
+   "code": "Reflect.get(1, 'a')"
+  },
+  {
+   "name": "TypeError",
+   "message": "1 is not a constructor",
+   "string": "TypeError: 1 is not a constructor",
+   "code": "Reflect.construct(1, [])"
+  },
+  {
+   "name": "TypeError",
+   "message": "Function.prototype.apply was called on 1, which is a number and not a function",
+   "string": "TypeError: Function.prototype.apply was called on 1, which is a number and not a function",
+   "code": "Reflect.apply(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot create proxy with a non-object as target or handler",
+   "string": "TypeError: Cannot create proxy with a non-object as target or handler",
+   "code": "new Proxy({}, 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot create proxy with a non-object as target or handler",
+   "string": "TypeError: Cannot create proxy with a non-object as target or handler",
+   "code": "new Proxy(1, {})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot perform 'get' on a proxy that has been revoked",
+   "string": "TypeError: Cannot perform 'get' on a proxy that has been revoked",
+   "code": "var p = Proxy.revocable({}, {}); p.revoke(); p.proxy.x"
+  },
+  {
+   "name": "TypeError",
+   "message": "Constructor Proxy requires 'new'",
+   "string": "TypeError: Constructor Proxy requires 'new'",
+   "code": "Proxy()"
+  },
+  {
+   "name": "TypeError",
+   "message": "PromiseResolve called on non-object",
+   "string": "TypeError: PromiseResolve called on non-object",
+   "code": "Promise.resolve.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Promise resolver 1 is not a function",
+   "string": "TypeError: Promise resolver 1 is not a function",
+   "code": "new Promise(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Promise constructor cannot be invoked without 'new'",
+   "string": "TypeError: Promise constructor cannot be invoked without 'new'",
+   "code": "Promise()"
+  },
+  {
+   "ok": true,
+   "code": "Promise.all(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "string": "TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "code": "new Set(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Iterator value 1 is not an entry object",
+   "string": "TypeError: Iterator value 1 is not an entry object",
+   "code": "new Map([1])"
+  },
+  {
+   "name": "TypeError",
+   "message": "Invalid value used as weak map key",
+   "string": "TypeError: Invalid value used as weak map key",
+   "code": "new WeakMap([[1, 1]])"
+  },
+  {
+   "name": "TypeError",
+   "message": "Invalid value used in weak set",
+   "string": "TypeError: Invalid value used in weak set",
+   "code": "new WeakSet([1])"
+  },
+  {
+   "name": "TypeError",
+   "message": "WeakRef: invalid target",
+   "string": "TypeError: WeakRef: invalid target",
+   "code": "new WeakRef(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "FinalizationRegistry: cleanup must be callable",
+   "string": "TypeError: FinalizationRegistry: cleanup must be callable",
+   "code": "new FinalizationRegistry(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Method Map.prototype.get called on incompatible receiver #<Object>",
+   "string": "TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+   "code": "Map.prototype.get.call({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Method Set.prototype.add called on incompatible receiver [object Array]",
+   "string": "TypeError: Method Set.prototype.add called on incompatible receiver [object Array]",
+   "code": "Set.prototype.add.call([])"
+  },
+  {
+   "name": "TypeError",
+   "message": "Array.prototype.forEach called on null or undefined",
+   "string": "TypeError: Array.prototype.forEach called on null or undefined",
+   "code": "Array.prototype.forEach.call(null)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert undefined or null to object",
+   "string": "TypeError: Cannot convert undefined or null to object",
+   "code": "Array.prototype.at.call(null)"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "[].forEach(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "undefined is not a function",
+   "string": "TypeError: undefined is not a function",
+   "code": "[1].map()"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "[1].find(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "The comparison function must be either a function or undefined: 1",
+   "string": "TypeError: The comparison function must be either a function or undefined: 1",
+   "code": "[1].sort(1)"
+  },
+  {
+   "ok": true,
+   "code": "Array.from({length: -1})"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "Array.from(1, 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Function.prototype.call was called on 1, which is a number and not a function",
+   "string": "TypeError: Function.prototype.call was called on 1, which is a number and not a function",
+   "code": "Function.prototype.call.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Function.prototype.toString requires that 'this' be a Function",
+   "string": "TypeError: Function.prototype.toString requires that 'this' be a Function",
+   "code": "Function.prototype.toString.call({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Function.prototype.apply was called on 1, which is a number and not a function",
+   "string": "TypeError: Function.prototype.apply was called on 1, which is a number and not a function",
+   "code": "Function.prototype.apply.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Bind must be called on a function",
+   "string": "TypeError: Bind must be called on a function",
+   "code": "Function.prototype.bind.call(1)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "Function('a', '1 @')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token ')'",
+   "string": "SyntaxError: Unexpected token ')'",
+   "code": "Function('{')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected identifier 'b'",
+   "string": "SyntaxError: Unexpected identifier 'b'",
+   "code": "new Function('a b')"
+  },
+  {
+   "name": "RangeError",
+   "message": "The normalization form should be one of NFC, NFD, NFKC, NFKD.",
+   "string": "RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD.",
+   "code": "'abc'.normalize('x')"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid language tag: zz-invalid-tag-$",
+   "string": "RangeError: Invalid language tag: zz-invalid-tag-$",
+   "code": "'abc'.localeCompare('b', 'zz-invalid-tag-$')"
+  },
+  {
+   "name": "URIError",
+   "message": "URI malformed",
+   "string": "URIError: URI malformed",
+   "code": "decodeURIComponent('%')"
+  },
+  {
+   "name": "URIError",
+   "message": "URI malformed",
+   "string": "URIError: URI malformed",
+   "code": "decodeURI('%E0%A4%A')"
+  },
+  {
+   "name": "URIError",
+   "message": "URI malformed",
+   "string": "URIError: URI malformed",
+   "code": "encodeURIComponent('\\uD800')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /(/: Unterminated group",
+   "string": "SyntaxError: Invalid regular expression: /(/: Unterminated group",
+   "code": "new RegExp('(')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid flags supplied to RegExp constructor 'gg'",
+   "string": "SyntaxError: Invalid flags supplied to RegExp constructor 'gg'",
+   "code": "new RegExp('a', 'gg')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid flags supplied to RegExp constructor 'x'",
+   "string": "SyntaxError: Invalid flags supplied to RegExp constructor 'x'",
+   "code": "new RegExp('a', 'x')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /[b-a]/: Range out of order in character class",
+   "string": "SyntaxError: Invalid regular expression: /[b-a]/: Range out of order in character class",
+   "code": "new RegExp('[b-a]')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /a**/: Nothing to repeat",
+   "string": "SyntaxError: Invalid regular expression: /a**/: Nothing to repeat",
+   "code": "new RegExp('a**')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid regular expression: /\\/u: \\ at end of pattern",
+   "string": "SyntaxError: Invalid regular expression: /\\/u: \\ at end of pattern",
+   "code": "new RegExp('\\\\', 'u')"
+  },
+  {
+   "name": "TypeError",
+   "message": "String.prototype.matchAll called with a non-global RegExp argument",
+   "string": "TypeError: String.prototype.matchAll called with a non-global RegExp argument",
+   "code": "'a'.matchAll(/a/)"
+  },
+  {
+   "name": "TypeError",
+   "message": "String.prototype.replaceAll called with a non-global RegExp argument",
+   "string": "TypeError: String.prototype.replaceAll called with a non-global RegExp argument",
+   "code": "'a'.replaceAll(/a/, '')"
+  },
+  {
+   "name": "TypeError",
+   "message": "First argument to String.prototype.startsWith must not be a regular expression",
+   "string": "TypeError: First argument to String.prototype.startsWith must not be a regular expression",
+   "code": "'a'.startsWith(/a/)"
+  },
+  {
+   "name": "TypeError",
+   "message": "First argument to String.prototype.includes must not be a regular expression",
+   "string": "TypeError: First argument to String.prototype.includes must not be a regular expression",
+   "code": "'a'.includes(/a/)"
+  },
+  {
+   "name": "TypeError",
+   "message": "String.prototype.trim called on null or undefined",
+   "string": "TypeError: String.prototype.trim called on null or undefined",
+   "code": "String.prototype.trim.call(null)"
+  },
+  {
+   "name": "TypeError",
+   "message": "String.prototype.at called on null or undefined",
+   "string": "TypeError: String.prototype.at called on null or undefined",
+   "code": "String.prototype.at.call(undefined)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Symbol.prototype.toString requires that 'this' be a Symbol",
+   "string": "TypeError: Symbol.prototype.toString requires that 'this' be a Symbol",
+   "code": "Symbol.prototype.toString.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "1 is not a symbol",
+   "string": "TypeError: 1 is not a symbol",
+   "code": "Symbol.keyFor(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Number.prototype.toString requires that 'this' be a Number",
+   "string": "TypeError: Number.prototype.toString requires that 'this' be a Number",
+   "code": "Number.prototype.toString.call('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Number.prototype.toFixed requires that 'this' be a Number",
+   "string": "TypeError: Number.prototype.toFixed requires that 'this' be a Number",
+   "code": "Number.prototype.toFixed.call('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Boolean.prototype.valueOf requires that 'this' be a Boolean",
+   "string": "TypeError: Boolean.prototype.valueOf requires that 'this' be a Boolean",
+   "code": "Boolean.prototype.valueOf.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "this is not a Date object.",
+   "string": "TypeError: this is not a Date object.",
+   "code": "Date.prototype.getTime.call(1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid language tag: zz-invalid-tag-$",
+   "string": "RangeError: Invalid language tag: zz-invalid-tag-$",
+   "code": "new Date().toLocaleString('zz-invalid-tag-$')"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "string": "TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "code": "Object.fromEntries(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Iterator value 1 is not an entry object",
+   "string": "TypeError: Iterator value 1 is not an entry object",
+   "code": "Object.fromEntries([1])"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert undefined or null to object",
+   "string": "TypeError: Cannot convert undefined or null to object",
+   "code": "Object.entries(null)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert undefined or null to object",
+   "string": "TypeError: Cannot convert undefined or null to object",
+   "code": "Object.keys(undefined)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert undefined or null to object",
+   "string": "TypeError: Cannot convert undefined or null to object",
+   "code": "Object.assign(null)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Object.groupBy called on null or undefined",
+   "string": "TypeError: Object.groupBy called on null or undefined",
+   "code": "Object.groupBy(null)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert undefined or null to object",
+   "string": "TypeError: Cannot convert undefined or null to object",
+   "code": "Object.prototype.hasOwnProperty.call(null, 'a')"
+  },
+  {
+   "ok": true,
+   "code": "Object.prototype.toString.call(Symbol()) + 1n"
+  },
+  {
+   "name": "RangeError",
+   "message": "Maximum call stack size exceeded",
+   "string": "RangeError: Maximum call stack size exceeded",
+   "code": "function f() { f() } f()"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid typed array length: -1",
+   "string": "RangeError: Invalid typed array length: -1",
+   "code": "new Uint8Array(-1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array buffer length",
+   "string": "RangeError: Invalid array buffer length",
+   "code": "new ArrayBuffer(-1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array buffer length",
+   "string": "RangeError: Invalid array buffer length",
+   "code": "new ArrayBuffer(2 ** 53)"
+  },
+  {
+   "name": "TypeError",
+   "message": "First argument to DataView constructor must be an ArrayBuffer",
+   "string": "TypeError: First argument to DataView constructor must be an ArrayBuffer",
+   "code": "new DataView(1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Offset is outside the bounds of the DataView",
+   "string": "RangeError: Offset is outside the bounds of the DataView",
+   "code": "new DataView(new ArrayBuffer(1)).getInt32(0)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Start offset 2 is outside the bounds of the buffer",
+   "string": "RangeError: Start offset 2 is outside the bounds of the buffer",
+   "code": "new DataView(new ArrayBuffer(1), 2)"
+  },
+  {
+   "name": "RangeError",
+   "message": "byte length of Int16Array should be a multiple of 2",
+   "string": "RangeError: byte length of Int16Array should be a multiple of 2",
+   "code": "new Int16Array(new ArrayBuffer(3))"
+  },
+  {
+   "name": "RangeError",
+   "message": "start offset of Int16Array should be a multiple of 2",
+   "string": "RangeError: start offset of Int16Array should be a multiple of 2",
+   "code": "new Int16Array(new ArrayBuffer(4), 1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid typed array length: 4",
+   "string": "RangeError: Invalid typed array length: 4",
+   "code": "new Int8Array(new ArrayBuffer(3), 1, 4)"
+  },
+  {
+   "name": "TypeError",
+   "message": "this is not a typed array.",
+   "string": "TypeError: this is not a typed array.",
+   "code": "Uint8Array.prototype.set.call(1)"
+  },
+  {
+   "name": "RangeError",
+   "message": "offset is out of bounds",
+   "string": "RangeError: offset is out of bounds",
+   "code": "new Uint8Array(2).set([1, 2, 3])"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "Uint8Array.from(1, 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert a BigInt value to a number",
+   "string": "TypeError: Cannot convert a BigInt value to a number",
+   "code": "new Uint8Array(1).fill(1n)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert 1 to a BigInt",
+   "string": "TypeError: Cannot convert 1 to a BigInt",
+   "code": "new BigInt64Array(1).fill(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot perform Construct on a detached ArrayBuffer",
+   "string": "TypeError: Cannot perform Construct on a detached ArrayBuffer",
+   "code": "var b = new ArrayBuffer(1); structuredClone(b, {transfer: [b]}); new Uint8Array(b)[0] = 1; b.slice()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Method ArrayBuffer.prototype.slice called on incompatible receiver 1",
+   "string": "TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver 1",
+   "code": "ArrayBuffer.prototype.slice.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "1 is not an integer typed array.",
+   "string": "TypeError: 1 is not an integer typed array.",
+   "code": "Atomics.add(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'x')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'x')",
+   "code": "'use strict'; (function () { 'use strict'; return this.x })()"
+  },
+  {
+   "name": "TypeError",
+   "message": "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+   "string": "TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+   "code": "(function(){ 'use strict'; arguments.callee })()"
+  },
+  {
+   "name": "TypeError",
+   "message": "o.m is not a constructor",
+   "string": "TypeError: o.m is not a constructor",
+   "code": "var o = {m(){}}; new o.m()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read private member #x from an object whose class did not declare it",
+   "string": "TypeError: Cannot read private member #x from an object whose class did not declare it",
+   "code": "class A { #x; static f(o) { return o.#x } } A.f({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot write private member #x to an object whose class did not declare it",
+   "string": "TypeError: Cannot write private member #x to an object whose class did not declare it",
+   "code": "class A { #x; static f(o) { o.#x = 1 } } A.f({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Receiver must be an instance of class A",
+   "string": "TypeError: Receiver must be an instance of class A",
+   "code": "class A { #m() {} static f(o) { o.#m() } } A.f({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Private method '#m' is not writable",
+   "string": "TypeError: Private method '#m' is not writable",
+   "code": "class A { #m() {} m() { this.#m = 1 } } new A().m()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read private member #x from an object whose class did not declare it",
+   "string": "TypeError: Cannot read private member #x from an object whose class did not declare it",
+   "code": "class A { static #x = 1; static f() { return this.#x } } A.f.call({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Super constructor null of A is not a constructor",
+   "string": "TypeError: Super constructor null of A is not a constructor",
+   "code": "class A extends null {} new A()"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
+   "string": "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
+   "code": "class A {} class B extends A { constructor() { this.x } } new B()"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
+   "string": "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
+   "code": "class A {} class B extends A { constructor() { } } new B()"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "Super constructor may only be called once",
+   "string": "ReferenceError: Super constructor may only be called once",
+   "code": "class A {} class B extends A { constructor() { super(); super() } } new B()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Class extends value 1 is not a constructor or null",
+   "string": "TypeError: Class extends value 1 is not a constructor or null",
+   "code": "class A extends 1 {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "Class extends value does not have valid prototype property undefined",
+   "string": "TypeError: Class extends value does not have valid prototype property undefined",
+   "code": "class A extends (function () {}).bind() {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "Class extends value does not have valid prototype property 1",
+   "string": "TypeError: Class extends value does not have valid prototype property 1",
+   "code": "function F() {} F.prototype = 1; class A extends F {}"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array length",
+   "string": "RangeError: Invalid array length",
+   "code": "Array(2 ** 32)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array length",
+   "string": "RangeError: Invalid array length",
+   "code": "new Array(1.5)"
+  },
+  {
+   "name": "RangeError",
+   "message": "Failed to set the 'length' property on 'Array': Invalid array length",
+   "string": "RangeError: Failed to set the 'length' property on 'Array': Invalid array length",
+   "code": "[].length = 2 ** 32"
+  },
+  {
+   "name": "RangeError",
+   "message": "Failed to set the 'length' property on 'Array': Invalid array length",
+   "string": "RangeError: Failed to set the 'length' property on 'Array': Invalid array length",
+   "code": "var a = []; a.length = 1.5"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array length",
+   "string": "RangeError: Invalid array length",
+   "code": "Object.defineProperty([], 'length', {value: -1})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Iterator.prototype.map called on non-object",
+   "string": "TypeError: Iterator.prototype.map called on non-object",
+   "code": "Iterator.prototype.map.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "[].values().map(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Iterator.from called on non-object",
+   "string": "TypeError: Iterator.from called on non-object",
+   "code": "Iterator.from(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Iterator result 1 is not an object",
+   "string": "TypeError: Iterator result 1 is not an object",
+   "code": "var it = {[Symbol.iterator]() { return {next() { return 1 }} }}; for (var x of it) {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "Result of the Symbol.iterator method is not an object",
+   "string": "TypeError: Result of the Symbol.iterator method is not an object",
+   "code": "var it = {[Symbol.iterator]() { return 1 }}; for (var x of it) {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "it is not iterable",
+   "string": "TypeError: it is not iterable",
+   "code": "var it = {[Symbol.iterator]: 1}; [...it]"
+  },
+  {
+   "name": "TypeError",
+   "message": "Method [Generator].prototype.next called on incompatible receiver #<Object>",
+   "string": "TypeError: Method [Generator].prototype.next called on incompatible receiver #<Object>",
+   "code": "var g = function* () {}(); g.next.call({})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Generator is already running",
+   "string": "TypeError: Generator is already running",
+   "code": "var g = function* () { yield g.next() }(); g.next()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Method Promise.prototype.then called on incompatible receiver 1",
+   "string": "TypeError: Method Promise.prototype.then called on incompatible receiver 1",
+   "code": "(async () => {})().then.call(1)"
+  },
+  {
+   "ok": true,
+   "code": "new (class { constructor() { return 1 } })()"
+  },
+  {
+   "ok": true,
+   "code": "class A { constructor() { return 1 } } class B extends A { constructor() { super() } } new B()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Derived constructors may only return object or undefined",
+   "string": "TypeError: Derived constructors may only return object or undefined",
+   "code": "class A {} class B extends A { constructor() { return 1 } } new B()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Object.prototype.__defineGetter__: Expecting function",
+   "string": "TypeError: Object.prototype.__defineGetter__: Expecting function",
+   "code": "Object.prototype.__defineGetter__.call({}, 'x', 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot redefine property: 0",
+   "string": "TypeError: Cannot redefine property: 0",
+   "code": "var s = new String('a'); Object.defineProperty(s, '0', {value: 'b'})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot assign to read only property 'length' of string 'abc'",
+   "string": "TypeError: Cannot assign to read only property 'length' of string 'abc'",
+   "code": "'use strict'; 'abc'.length = 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot assign to read only property '0' of string 'abc'",
+   "string": "TypeError: Cannot assign to read only property '0' of string 'abc'",
+   "code": "'use strict'; var s = 'abc'; s[0] = 'x'"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot create property 'x' on number '1'",
+   "string": "TypeError: Cannot create property 'x' on number '1'",
+   "code": "'use strict'; (1).x = 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot create property 'x' on symbol 'Symbol()'",
+   "string": "TypeError: Cannot create property 'x' on symbol 'Symbol()'",
+   "code": "'use strict'; Symbol().x = 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "eval('1 @')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Identifier 'a' has already been declared",
+   "string": "SyntaxError: Identifier 'a' has already been declared",
+   "code": "eval('let a; let a')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected identifier 'b'",
+   "string": "SyntaxError: Unexpected identifier 'b'",
+   "code": "(0, eval)('a b')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Illegal invocation",
+   "string": "TypeError: Illegal invocation",
+   "code": "setTimeout.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "globalThis.x.y"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'bar')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'bar')",
+   "code": "window.foo.bar"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'bar')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'bar')",
+   "code": "this.foo.bar()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Math.foo is not a function",
+   "string": "TypeError: Math.foo is not a function",
+   "code": "Math.foo()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'bar')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'bar')",
+   "code": "Math.foo.bar"
+  },
+  {
+   "name": "TypeError",
+   "message": "console.foo is not a function",
+   "string": "TypeError: console.foo is not a function",
+   "code": "console.foo()"
+  },
+  {
+   "name": "TypeError",
+   "message": "document.foo is not a function",
+   "string": "TypeError: document.foo is not a function",
+   "code": "document.foo()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'bar')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'bar')",
+   "code": "document.body.foo.bar"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'z')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'z')",
+   "code": "[1, 2, 3].map(x => x.y.z)"
+  },
+  {
+   "ok": true,
+   "code": "(function () { return arguments.callee.caller.caller })()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Method Error.prototype.toString called on incompatible receiver 1",
+   "string": "TypeError: Method Error.prototype.toString called on incompatible receiver 1",
+   "code": "Error.prototype.toString.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "new Error('m', {cause: 1}).cause.x.y"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "string": "TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+   "code": "AggregateError(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "new AggregateError([], 'm').errors.x.y"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert object to primitive value",
+   "string": "TypeError: Cannot convert object to primitive value",
+   "code": "String(Object.create(null))"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert object to primitive value",
+   "string": "TypeError: Cannot convert object to primitive value",
+   "code": "`${Object.create(null)}`"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert object to primitive value",
+   "string": "TypeError: Cannot convert object to primitive value",
+   "code": "Object.create(null) + ''"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert object to primitive value",
+   "string": "TypeError: Cannot convert object to primitive value",
+   "code": "({toString: 1, valueOf: 1}) + ''"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "({[Symbol.toPrimitive]: 1}) + ''"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert object to primitive value",
+   "string": "TypeError: Cannot convert object to primitive value",
+   "code": "({[Symbol.toPrimitive]() { return {} }}) + ''"
+  },
+  {
+   "name": "TypeError",
+   "message": "Right-hand side of 'instanceof' is not an object",
+   "string": "TypeError: Right-hand side of 'instanceof' is not an object",
+   "code": "1 instanceof 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Right-hand side of 'instanceof' is not callable",
+   "string": "TypeError: Right-hand side of 'instanceof' is not callable",
+   "code": "1 instanceof {}"
+  },
+  {
+   "name": "TypeError",
+   "message": "number 1 is not a function",
+   "string": "TypeError: number 1 is not a function",
+   "code": "var o = {}; o instanceof {[Symbol.hasInstance]: 1}"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot use 'in' operator to search for 'a' in 1",
+   "string": "TypeError: Cannot use 'in' operator to search for 'a' in 1",
+   "code": "'a' in 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot use 'in' operator to search for 'a' in b",
+   "string": "TypeError: Cannot use 'in' operator to search for 'a' in b",
+   "code": "'a' in 'b'"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot convert undefined or null to object",
+   "string": "TypeError: Cannot convert undefined or null to object",
+   "code": "Object.prototype.propertyIsEnumerable.call(null, 'a')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Invalid value used as weak map key",
+   "string": "TypeError: Invalid value used as weak map key",
+   "code": "WeakMap.prototype.set.call(new WeakMap, 1, 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Invalid value used as weak map key",
+   "string": "TypeError: Invalid value used as weak map key",
+   "code": "new WeakMap().set(1, 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Invalid value used in weak set",
+   "string": "TypeError: Invalid value used in weak set",
+   "code": "new WeakSet().add(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "WeakRef: invalid target",
+   "string": "TypeError: WeakRef: invalid target",
+   "code": "new WeakRef(Symbol.for('x'))"
+  },
+  {
+   "name": "DataCloneError",
+   "message": "Failed to execute 'structuredClone' on 'Window': () => 1 could not be cloned.",
+   "string": "DataCloneError: Failed to execute 'structuredClone' on 'Window': () => 1 could not be cloned.",
+   "code": "structuredClone(() => 1)"
+  },
+  {
+   "name": "DataCloneError",
+   "message": "Failed to execute 'structuredClone' on 'Window': Symbol() could not be cloned.",
+   "string": "DataCloneError: Failed to execute 'structuredClone' on 'Window': Symbol() could not be cloned.",
+   "code": "structuredClone(Symbol())"
+  },
+  {
+   "name": "RangeError",
+   "message": "Value x out of range for Intl.NumberFormat options property style",
+   "string": "RangeError: Value x out of range for Intl.NumberFormat options property style",
+   "code": "new Intl.NumberFormat('en', {style: 'x'})"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid time zone specified: x",
+   "string": "RangeError: Invalid time zone specified: x",
+   "code": "new Intl.DateTimeFormat('en', {timeZone: 'x'})"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid language tag: x y",
+   "string": "RangeError: Invalid language tag: x y",
+   "code": "Intl.getCanonicalLocales('x y')"
+  }
+ ],
+ "function": [
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "alert(\")"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Missing initializer in const declaration",
+   "string": "SyntaxError: Missing initializer in const declaration",
+   "code": "const foo;foo.bar"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of null (reading 'bar')",
+   "string": "TypeError: Cannot read properties of null (reading 'bar')",
+   "code": "null.bar"
+  },
+  {
+   "name": "ReferenceError",
+   "message": "abc is not defined",
+   "string": "ReferenceError: abc is not defined",
+   "code": "abc.xyz = 123"
+  },
+  {
+   "name": "RangeError",
+   "message": "toString() radix argument must be between 2 and 36",
+   "string": "RangeError: toString() radix argument must be between 2 and 36",
+   "code": "(1).toString(1000)"
+  },
+  {
+   "name": "TypeError",
+   "message": "undefined is not iterable",
+   "string": "TypeError: undefined is not iterable",
+   "code": "[...undefined].length"
+  },
+  {
+   "name": "RangeError",
+   "message": "Invalid array length",
+   "string": "RangeError: Invalid array length",
+   "code": "var x = new Array(-1)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Identifier 'a' has already been declared",
+   "string": "SyntaxError: Identifier 'a' has already been declared",
+   "code": "const a=1; const a=2;"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "1 @"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected identifier 'b'",
+   "string": "SyntaxError: Unexpected identifier 'b'",
+   "code": "a b"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Invalid or unexpected token",
+   "string": "SyntaxError: Invalid or unexpected token",
+   "code": "return 1 @"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '}'",
+   "string": "SyntaxError: Unexpected token '}'",
+   "code": "}"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected token '}'",
+   "string": "SyntaxError: Unexpected token '}'",
+   "code": "})"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Octal literals are not allowed in strict mode.",
+   "string": "SyntaxError: Octal literals are not allowed in strict mode.",
+   "code": "'use strict'; 010"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "await is only valid in async functions and the top level bodies of modules",
+   "string": "SyntaxError: await is only valid in async functions and the top level bodies of modules",
+   "code": "await 1"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Unexpected number",
+   "string": "SyntaxError: Unexpected number",
+   "code": "yield 1"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'x')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'x')",
+   "code": "new.target.x.y"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "'super' keyword unexpected here",
+   "string": "SyntaxError: 'super' keyword unexpected here",
+   "code": "super.x"
+  },
+  {
+   "ok": true,
+   "code": "arguments.callee.caller.x"
+  }
+ ],
+ "dom": [
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'querySelector' on 'Document': '[' is not a valid selector.",
+   "string": "SyntaxError: Failed to execute 'querySelector' on 'Document': '[' is not a valid selector.",
+   "code": "document.querySelector('[')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'querySelectorAll' on 'Document': 'a[' is not a valid selector.",
+   "string": "SyntaxError: Failed to execute 'querySelectorAll' on 'Document': 'a[' is not a valid selector.",
+   "code": "document.querySelectorAll('a[')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'matches' on 'Element': '::x' is not a valid selector.",
+   "string": "SyntaxError: Failed to execute 'matches' on 'Element': '::x' is not a valid selector.",
+   "code": "document.body.matches('::x')"
+  },
+  {
+   "name": "InvalidCharacterError",
+   "message": "Failed to execute 'createElement' on 'Document': The tag name provided ('1') is not a valid name.",
+   "string": "InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('1') is not a valid name.",
+   "code": "document.createElement('1')"
+  },
+  {
+   "name": "InvalidCharacterError",
+   "message": "Failed to execute 'createElementNS' on 'Document': The qualified name provided ('1') contains the invalid character '1'.",
+   "string": "InvalidCharacterError: Failed to execute 'createElementNS' on 'Document': The qualified name provided ('1') contains the invalid character '1'.",
+   "code": "document.createElementNS('x', '1')"
+  },
+  {
+   "ok": true,
+   "code": "document.body.setAttribute('1', 'a')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'URL': Invalid URL",
+   "string": "TypeError: Failed to construct 'URL': Invalid URL",
+   "code": "new URL('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'URL': Invalid base URL",
+   "string": "TypeError: Failed to construct 'URL': Invalid base URL",
+   "code": "new URL('x', 'y')"
+  },
+  {
+   "name": "InvalidCharacterError",
+   "message": "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.",
+   "string": "InvalidCharacterError: Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.",
+   "code": "atob('*')"
+  },
+  {
+   "name": "InvalidCharacterError",
+   "message": "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range.",
+   "string": "InvalidCharacterError: Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range.",
+   "code": "btoa('\\u0100')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.",
+   "string": "TypeError: Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.",
+   "code": "document.body.appendChild(1)"
+  },
+  {
+   "name": "HierarchyRequestError",
+   "message": "Failed to execute 'appendChild' on 'Node': The new child element contains the parent.",
+   "string": "HierarchyRequestError: Failed to execute 'appendChild' on 'Node': The new child element contains the parent.",
+   "code": "document.body.appendChild(document)"
+  },
+  {
+   "name": "HierarchyRequestError",
+   "message": "Failed to execute 'appendChild' on 'Node': The new child element contains the parent.",
+   "string": "HierarchyRequestError: Failed to execute 'appendChild' on 'Node': The new child element contains the parent.",
+   "code": "document.body.appendChild(document.documentElement)"
+  },
+  {
+   "name": "NotFoundError",
+   "message": "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
+   "string": "NotFoundError: Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
+   "code": "document.body.insertBefore(document.createElement('a'), document.createElement('b'))"
+  },
+  {
+   "name": "NotFoundError",
+   "message": "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
+   "string": "NotFoundError: Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
+   "code": "document.body.removeChild(document.createElement('a'))"
+  },
+  {
+   "name": "NotFoundError",
+   "message": "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
+   "string": "NotFoundError: Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
+   "code": "document.body.replaceChild(document.createElement('a'), document.createElement('b'))"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Event': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to construct 'Event': 1 argument required, but only 0 present.",
+   "code": "new Event()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'CustomEvent': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to construct 'CustomEvent': 1 argument required, but only 0 present.",
+   "code": "new CustomEvent()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
+   "string": "TypeError: Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
+   "code": "document.dispatchEvent(1)"
+  },
+  {
+   "name": "NotSupportedError",
+   "message": "Failed to execute 'createEvent' on 'Document': The provided event type ('x') is invalid.",
+   "string": "NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('x') is invalid.",
+   "code": "document.createEvent('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only 1 present.",
+   "string": "TypeError: Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only 1 present.",
+   "code": "document.body.addEventListener('x')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'define' on 'CustomElementRegistry': \"x\" is not a valid custom element name",
+   "string": "SyntaxError: Failed to execute 'define' on 'CustomElementRegistry': \"x\" is not a valid custom element name",
+   "code": "customElements.define('x', class {})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'define' on 'CustomElementRegistry': parameter 2 is not of type 'Function'.",
+   "string": "TypeError: Failed to execute 'define' on 'CustomElementRegistry': parameter 2 is not of type 'Function'.",
+   "code": "customElements.define('x-y', 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'getElementById' on 'Document': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'getElementById' on 'Document': 1 argument required, but only 0 present.",
+   "code": "document.getElementById()"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'closest' on 'Element': '[' is not a valid selector.",
+   "string": "SyntaxError: Failed to execute 'closest' on 'Element': '[' is not a valid selector.",
+   "code": "document.body.closest('[')"
+  },
+  {
+   "name": "InvalidCharacterError",
+   "message": "Failed to execute 'add' on 'DOMTokenList': The token provided ('a b') contains HTML space characters, which are not valid in tokens.",
+   "string": "InvalidCharacterError: Failed to execute 'add' on 'DOMTokenList': The token provided ('a b') contains HTML space characters, which are not valid in tokens.",
+   "code": "document.body.classList.add('a b')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty.",
+   "string": "SyntaxError: Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty.",
+   "code": "document.body.classList.add('')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'setProperty' on 'CSSStyleDeclaration': 2 arguments required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'setProperty' on 'CSSStyleDeclaration': 2 arguments required, but only 0 present.",
+   "code": "document.body.style.setProperty()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value 'x' is not a valid enum value of type ShadowRootMode.",
+   "string": "TypeError: Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value 'x' is not a valid enum value of type ShadowRootMode.",
+   "code": "document.body.attachShadow({mode: 'x'})"
+  },
+  {
+   "name": "NotSupportedError",
+   "message": "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow",
+   "string": "NotSupportedError: Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow",
+   "code": "document.createElement('input').attachShadow({mode: 'open'})"
+  },
+  {
+   "name": "IndexSizeError",
+   "message": "Failed to execute 'setStart' on 'Range': There is no child at offset 99.",
+   "string": "IndexSizeError: Failed to execute 'setStart' on 'Range': There is no child at offset 99.",
+   "code": "document.createRange().setStart(document.body, 99)"
+  },
+  {
+   "name": "IndexSizeError",
+   "message": "Failed to execute 'splitText' on 'Text': The offset 5 is larger than the Text node's length.",
+   "string": "IndexSizeError: Failed to execute 'splitText' on 'Text': The offset 5 is larger than the Text node's length.",
+   "code": "document.createTextNode('a').splitText(5)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'animate' on 'Element': duration must be non-negative or auto",
+   "string": "TypeError: Failed to execute 'animate' on 'Element': duration must be non-negative or auto",
+   "code": "document.body.animate([], {duration: -1})"
+  },
+  {
+   "name": "RangeError",
+   "message": "Failed to construct 'TextDecoder': The encoding label provided ('x') is invalid.",
+   "string": "RangeError: Failed to construct 'TextDecoder': The encoding label provided ('x') is invalid.",
+   "code": "new TextDecoder('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'.",
+   "string": "TypeError: Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'.",
+   "code": "new TextDecoder().decode(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Blob': The provided value cannot be converted to a sequence.",
+   "string": "TypeError: Failed to construct 'Blob': The provided value cannot be converted to a sequence.",
+   "code": "new Blob(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'File': 2 arguments required, but only 1 present.",
+   "string": "TypeError: Failed to construct 'File': 2 arguments required, but only 1 present.",
+   "code": "new File([])"
+  },
+  {
+   "name": "RangeError",
+   "message": "Failed to construct 'Response': The status provided (1) is outside the range [200, 599].",
+   "string": "RangeError: Failed to construct 'Response': The status provided (1) is outside the range [200, 599].",
+   "code": "new Response(null, {status: 1})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Response': Response with null body status cannot have body",
+   "string": "TypeError: Failed to construct 'Response': Response with null body status cannot have body",
+   "code": "new Response('a', {status: 204})"
+  },
+  {
+   "ok": true,
+   "code": "new Request('x://y')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Headers': Invalid value",
+   "string": "TypeError: Failed to construct 'Headers': Invalid value",
+   "code": "new Headers([['a']])"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Headers': Invalid name",
+   "string": "TypeError: Failed to construct 'Headers': Invalid name",
+   "code": "new Headers({'a b': 'c'})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'append' on 'Headers': String contains non ISO-8859-1 code point.",
+   "string": "TypeError: Failed to execute 'append' on 'Headers': String contains non ISO-8859-1 code point.",
+   "code": "new Headers().append('a', '\\u0100')"
+  },
+  {
+   "name": "QuotaExceededError",
+   "message": "Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (65537) exceeds the number of bytes of entropy available via this API (65536).",
+   "string": "QuotaExceededError: Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (65537) exceeds the number of bytes of entropy available via this API (65536).",
+   "code": "crypto.getRandomValues(new Uint8Array(65537))"
+  },
+  {
+   "name": "TypeMismatchError",
+   "message": "Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type 'Float32', which is not an integer array type.",
+   "string": "TypeMismatchError: Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type 'Float32', which is not an integer array type.",
+   "code": "crypto.getRandomValues(new Float32Array(1))"
+  },
+  {
+   "ok": true,
+   "code": "crypto.subtle.digest()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.",
+   "string": "TypeError: Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.",
+   "code": "new MutationObserver(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.",
+   "string": "TypeError: Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.",
+   "code": "new MutationObserver(() => {}).observe(document.body)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.",
+   "string": "TypeError: Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.",
+   "code": "new IntersectionObserver(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.",
+   "string": "TypeError: Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.",
+   "code": "new ResizeObserver(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Worker': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to construct 'Worker': 1 argument required, but only 0 present.",
+   "code": "new Worker()"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'file' is not allowed.",
+   "string": "SyntaxError: Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'file' is not allowed.",
+   "code": "new WebSocket('x')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to construct 'WebSocket': The subprotocol 'a b' is invalid.",
+   "string": "SyntaxError: Failed to construct 'WebSocket': The subprotocol 'a b' is invalid.",
+   "code": "new WebSocket('ws://x', 'a b')"
+  },
+  {
+   "ok": true,
+   "code": "new EventSource('x://')"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'open' on 'XMLHttpRequest': 'x y' is not a valid HTTP method.",
+   "string": "SyntaxError: Failed to execute 'open' on 'XMLHttpRequest': 'x y' is not a valid HTTP method.",
+   "code": "new XMLHttpRequest().open('x y', 'a')"
+  },
+  {
+   "name": "InvalidStateError",
+   "message": "Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.",
+   "string": "InvalidStateError: Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.",
+   "code": "var x = new XMLHttpRequest(); x.setRequestHeader('a', 'b')"
+  },
+  {
+   "name": "SecurityError",
+   "message": "Failed to execute 'pushState' on 'History': A history state object with URL 'https://other.example/' cannot be created in a document with origin 'null' and URL 'file:///home/april/projects/gopu/web/testdata/v8errors/page.html'.",
+   "string": "SecurityError: Failed to execute 'pushState' on 'History': A history state object with URL 'https://other.example/' cannot be created in a document with origin 'null' and URL 'file:///home/april/projects/gopu/web/testdata/v8errors/page.html'.",
+   "code": "history.pushState({}, '', 'https://other.example/')"
+  },
+  {
+   "name": "DataCloneError",
+   "message": "Failed to execute 'pushState' on 'History': () => 1 could not be cloned.",
+   "string": "DataCloneError: Failed to execute 'pushState' on 'History': () => 1 could not be cloned.",
+   "code": "history.pushState(() => 1, '')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'setItem' on 'Storage': 2 arguments required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'setItem' on 'Storage': 2 arguments required, but only 0 present.",
+   "code": "localStorage.setItem()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "document.cookie = 1; document.title.x.y"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'postMessage' on 'Window': Invalid target origin 'bad' in a call to 'postMessage'.",
+   "string": "SyntaxError: Failed to execute 'postMessage' on 'Window': Invalid target origin 'bad' in a call to 'postMessage'.",
+   "code": "window.postMessage('x', 'bad')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+   "string": "TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+   "code": "getComputedStyle(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'requestAnimationFrame' on 'Window': parameter 1 is not of type 'Function'.",
+   "string": "TypeError: Failed to execute 'requestAnimationFrame' on 'Window': parameter 1 is not of type 'Function'.",
+   "code": "requestAnimationFrame(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.",
+   "string": "TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.",
+   "code": "queueMicrotask(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'setTimeout' on 'Window': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'setTimeout' on 'Window': 1 argument required, but only 0 present.",
+   "code": "setTimeout()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "new Image(-1).decode.x.y"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.",
+   "string": "TypeError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.",
+   "code": "document.createElement('canvas').getContext('2d').drawImage(1, 0, 0)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': 2 arguments required, but only 1 present.",
+   "string": "TypeError: Failed to execute 'createPattern' on 'CanvasRenderingContext2D': 2 arguments required, but only 1 present.",
+   "code": "document.createElement('canvas').getContext('2d').createPattern(1)"
+  },
+  {
+   "name": "IndexSizeError",
+   "message": "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The source width is 0.",
+   "string": "IndexSizeError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The source width is 0.",
+   "code": "document.createElement('canvas').getContext('2d').getImageData(0, 0, 0, 0)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of null (reading 'x')",
+   "string": "TypeError: Cannot read properties of null (reading 'x')",
+   "code": "document.createElement('canvas').getContext('x').x"
+  },
+  {
+   "name": "IndexSizeError",
+   "message": "Failed to construct 'ImageData': The source width is zero or not a number.",
+   "string": "IndexSizeError: Failed to construct 'ImageData': The source width is zero or not a number.",
+   "code": "new ImageData(0, 0)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to construct 'DOMMatrix': Failed to parse 'x'.",
+   "string": "SyntaxError: Failed to construct 'DOMMatrix': Failed to parse 'x'.",
+   "code": "new DOMMatrix('x')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'matrixTransform' on 'DOMPointReadOnly': The provided value is not of type 'DOMMatrixInit'.",
+   "string": "TypeError: Failed to execute 'matrixTransform' on 'DOMPointReadOnly': The provided value is not of type 'DOMMatrixInit'.",
+   "code": "new DOMPoint().matrixTransform(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "new Path2D(1).x.y"
+  },
+  {
+   "name": "TypeError",
+   "message": "Promise.x is not a constructor",
+   "string": "TypeError: Promise.x is not a constructor",
+   "code": "new AbortController().abort(); new Promise.x"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'execCommand' on 'Document': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'execCommand' on 'Document': 1 argument required, but only 0 present.",
+   "code": "document.execCommand()"
+  },
+  {
+   "name": "NotSupportedError",
+   "message": "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted.",
+   "string": "NotSupportedError: Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted.",
+   "code": "document.adoptNode(document)"
+  },
+  {
+   "name": "NotSupportedError",
+   "message": "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported.",
+   "string": "NotSupportedError: Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported.",
+   "code": "document.importNode(document)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'toggleAttribute' on 'Element': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'toggleAttribute' on 'Element': 1 argument required, but only 0 present.",
+   "code": "document.body.toggleAttribute()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'getAttribute' on 'Element': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'getAttribute' on 'Element': 1 argument required, but only 0 present.",
+   "code": "document.body.getAttribute()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.",
+   "string": "TypeError: Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.",
+   "code": "document.createTreeWalker(1)"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'evaluate' on 'Document': The string '[' is not a valid XPath expression.",
+   "string": "SyntaxError: Failed to execute 'evaluate' on 'Document': The string '[' is not a valid XPath expression.",
+   "code": "document.evaluate('[', document)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'parseFromString' on 'DOMParser': The provided value 'x/y' is not a valid enum value of type SupportedType.",
+   "string": "TypeError: Failed to execute 'parseFromString' on 'DOMParser': The provided value 'x/y' is not a valid enum value of type SupportedType.",
+   "code": "new DOMParser().parseFromString('a', 'x/y')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.",
+   "string": "TypeError: Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.",
+   "code": "new XMLSerializer().serializeToString(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.",
+   "code": "navigator.sendBeacon()"
+  },
+  {
+   "ok": true,
+   "code": "navigator.clipboard.writeText.call(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.",
+   "code": "new BroadcastChannel()"
+  },
+  {
+   "name": "DataCloneError",
+   "message": "Failed to execute 'postMessage' on 'MessagePort': () => 1 could not be cloned.",
+   "string": "DataCloneError: Failed to execute 'postMessage' on 'MessagePort': () => 1 could not be cloned.",
+   "code": "new MessageChannel().port1.postMessage(() => 1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'open' on 'IDBFactory': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'open' on 'IDBFactory': 1 argument required, but only 0 present.",
+   "code": "indexedDB.open()"
+  },
+  {
+   "name": "DataError",
+   "message": "Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+   "string": "DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+   "code": "indexedDB.cmp(1, {})"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to execute 'mark' on 'Performance': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to execute 'mark' on 'Performance': 1 argument required, but only 0 present.",
+   "code": "performance.mark()"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to execute 'measure' on 'Performance': The mark 'nope' does not exist.",
+   "string": "SyntaxError: Failed to execute 'measure' on 'Performance': The mark 'nope' does not exist.",
+   "code": "performance.measure('a', 'nope')"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.",
+   "string": "TypeError: Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.",
+   "code": "new PerformanceObserver(1)"
+  },
+  {
+   "name": "TypeError",
+   "message": "Failed to construct 'Notification': 1 argument required, but only 0 present.",
+   "string": "TypeError: Failed to construct 'Notification': 1 argument required, but only 0 present.",
+   "code": "new Notification()"
+  },
+  {
+   "name": "TypeError",
+   "message": "Cannot read properties of undefined (reading 'y')",
+   "string": "TypeError: Cannot read properties of undefined (reading 'y')",
+   "code": "new Option().x.y.z"
+  },
+  {
+   "name": "SyntaxError",
+   "message": "Failed to set a named property 'a-b' on 'DOMStringMap': 'a-b' is not a valid property name.",
+   "string": "SyntaxError: Failed to set a named property 'a-b' on 'DOMStringMap': 'a-b' is not a valid property name.",
+   "code": "document.body.dataset['a-b'] = 1"
+  },
+  {
+   "ok": true,
+   "code": "document.body.scrollTo(Symbol())"
+  }
+ ],
+ "stack": [
+  {
+   "name": "function",
+   "error": {
+    "name": "Error",
+    "message": "thrower",
+    "string": "Error: thrower"
+   },
+   "stack": "Error: thrower\n    at thrower (PAGE:8:28)\n    at caller (PAGE:9:21)\n    at Array.STACKS (PAGE:650:30)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "method",
+   "error": {
+    "name": "Error",
+    "message": "method",
+    "string": "Error: method"
+   },
+   "stack": "Error: method\n    at Object.method (PAGE:10:30)\n    at Array.STACKS (PAGE:651:32)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "getter",
+   "error": {
+    "name": "Error",
+    "message": "getter",
+    "string": "Error: getter"
+   },
+   "stack": "Error: getter\n    at get getter (PAGE:10:75)\n    at Array.STACKS (PAGE:652:39)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "constructor",
+   "error": {
+    "name": "Error",
+    "message": "ctor",
+    "string": "Error: ctor"
+   },
+   "stack": "Error: ctor\n    at new Klass (PAGE:11:45)\n    at Array.STACKS (PAGE:653:33)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "class method",
+   "error": {
+    "name": "Error",
+    "message": "klass",
+    "string": "Error: klass"
+   },
+   "stack": "Error: klass\n    at Klass.method (PAGE:11:83)\n    at Array.STACKS (PAGE:654:46)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "static method",
+   "error": {
+    "name": "Error",
+    "message": "static",
+    "string": "Error: static"
+   },
+   "stack": "Error: static\n    at Klass.stat (PAGE:11:127)\n    at Array.STACKS (PAGE:655:41)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "eval",
+   "error": {
+    "name": "Error",
+    "message": "in eval",
+    "string": "Error: in eval"
+   },
+   "stack": "Error: in eval\n    at eval (eval at evalCaller (PAGE:8:25), <anonymous>:2:9)\n    at evalCaller (PAGE:12:25)\n    at Array.STACKS (PAGE:656:26)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "Function",
+   "error": {
+    "name": "Error",
+    "message": "in Function",
+    "string": "Error: in Function"
+   },
+   "stack": "Error: in Function\n    at eval (eval at fnCaller (PAGE:9:23), <anonymous>:3:7)\n    at fnCaller (PAGE:13:74)\n    at Array.STACKS (PAGE:657:30)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "null read",
+   "error": {
+    "name": "TypeError",
+    "message": "Cannot read properties of null (reading 'x')",
+    "string": "TypeError: Cannot read properties of null (reading 'x')"
+   },
+   "stack": "TypeError: Cannot read properties of null (reading 'x')\n    at nullRead (PAGE:14:33)\n    at Array.STACKS (PAGE:658:31)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "map callback",
+   "error": {
+    "name": "Error",
+    "message": "map",
+    "string": "Error: map"
+   },
+   "stack": "Error: map\n    at named (PAGE:15:54)\n    at Array.map (<anonymous>)\n    at mapper (PAGE:15:25)\n    at Array.STACKS (PAGE:659:34)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "arrow callback",
+   "error": {
+    "name": "Error",
+    "message": "arrow",
+    "string": "Error: arrow"
+   },
+   "stack": "Error: arrow\n    at PAGE:16:45\n    at Array.map (<anonymous>)\n    at arrowMap (PAGE:16:27)\n    at Array.STACKS (PAGE:660:36)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "syntax in eval",
+   "error": {
+    "name": "SyntaxError",
+    "message": "Invalid or unexpected token",
+    "string": "SyntaxError: Invalid or unexpected token"
+   },
+   "stack": "SyntaxError: Invalid or unexpected token\n    at syntaxEval (PAGE:17:25)\n    at Array.STACKS (PAGE:661:36)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "deep",
+   "error": {
+    "name": "Error",
+    "message": "deep",
+    "string": "Error: deep"
+   },
+   "stack": "Error: deep\n    at deep (PAGE:18:39)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)\n    at deep (PAGE:18:58)"
+  },
+  {
+   "name": "anonymous function",
+   "error": {
+    "name": "Error",
+    "message": "anon",
+    "string": "Error: anon"
+   },
+   "stack": "Error: anon\n    at anon (PAGE:21:32)\n    at Array.STACKS (PAGE:663:40)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "arrow var",
+   "error": {
+    "name": "Error",
+    "message": "arrowVar",
+    "string": "Error: arrowVar"
+   },
+   "stack": "Error: arrowVar\n    at arrowVar (PAGE:22:30)\n    at Array.STACKS (PAGE:664:31)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "native JSON",
+   "error": {
+    "name": "SyntaxError",
+    "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    "string": "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+   },
+   "stack": "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)\n    at JSON.parse (<anonymous>)\n    at natives (PAGE:23:27)\n    at Array.STACKS (PAGE:665:33)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "apply",
+   "error": {
+    "name": "Error",
+    "message": "thrower",
+    "string": "Error: thrower"
+   },
+   "stack": "Error: thrower\n    at thrower (PAGE:8:28)\n    at applied (PAGE:24:30)\n    at Array.STACKS (PAGE:666:27)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "bound",
+   "error": {
+    "name": "Error",
+    "message": "thrower",
+    "string": "Error: thrower"
+   },
+   "stack": "Error: thrower\n    at thrower (PAGE:8:28)\n    at bound (PAGE:25:38)\n    at Array.STACKS (PAGE:667:27)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "call.call",
+   "error": {
+    "name": "Error",
+    "message": "thrower",
+    "string": "Error: thrower"
+   },
+   "stack": "Error: thrower\n    at thrower (PAGE:8:28)\n    at viaCall (PAGE:26:46)\n    at Array.STACKS (PAGE:668:31)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "sort comparator",
+   "error": {
+    "name": "Error",
+    "message": "sort",
+    "string": "Error: sort"
+   },
+   "stack": "Error: sort\n    at cmp (PAGE:27:56)\n    at Array.sort (<anonymous>)\n    at sorter (PAGE:27:28)\n    at Array.STACKS (PAGE:669:37)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "promise executor",
+   "ok": true
+  },
+  {
+   "name": "not defined",
+   "error": {
+    "name": "ReferenceError",
+    "message": "undefinedFn is not defined",
+    "string": "ReferenceError: undefinedFn is not defined"
+   },
+   "stack": "ReferenceError: undefinedFn is not defined\n    at fromRuntime (PAGE:29:26)\n    at Array.STACKS (PAGE:671:33)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "not a function",
+   "error": {
+    "name": "TypeError",
+    "message": "n is not a function",
+    "string": "TypeError: n is not a function"
+   },
+   "stack": "TypeError: n is not a function\n    at typeErr (PAGE:30:33)\n    at Array.STACKS (PAGE:672:36)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "range",
+   "error": {
+    "name": "RangeError",
+    "message": "Invalid array length",
+    "string": "RangeError: Invalid array length"
+   },
+   "stack": "RangeError: Invalid array length\n    at rangeErr (PAGE:31:23)\n    at Array.STACKS (PAGE:673:27)\n    at PAGE:681:17\n    at Array.map (<anonymous>)\n    at PAGE:676:22"
+  },
+  {
+   "name": "async",
+   "error": {
+    "name": "Error",
+    "message": "async",
+    "string": "Error: async"
+   },
+   "stack": "Error: async\n    at asyncThrow (PAGE:19:49)\n    at async asyncCaller (PAGE:20:32)\n    at async Promise.all (index 24)"
+  }
+ ],
+ "info": {
+  "stackTraceLimit": 10,
+  "captureStackTrace": "function",
+  "prepareStackTrace": "undefined",
+  "captured": "Error\n    at PAGE:691:25",
+  "prepared": "thrower,thrower,,8,28,PAGE,false,false,true,false,thrower (PAGE:8:28);caller,caller,,9,21,PAGE,false,false,true,false,caller (PAGE:9:21);,,,699,9,PAGE,false,false,true,false,PAGE:699:9",
+  "errorString": "Error: m",
+  "typeErrorString": "TypeError: m",
+  "emptyString": "Error",
+  "objectString": "[object Error]",
+  "errorOwnKeys": "stack,message",
+  "stackDescriptor": "{\"get\":\"fn\",\"set\":\"fn\",\"enumerable\":false,\"configurable\":true}",
+  "thrownFromTopLevel": "TypeError: Cannot read properties of null (reading 'x')\n    at PAGE:707:53\n    at PAGE:707:97"
+ }
+}

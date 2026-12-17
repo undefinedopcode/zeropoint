@@ -102,7 +102,7 @@ func (self *_parser) parseStatement() ast.Statement {
 		return self.parseTryStatement()
 	case token.EXPORT:
 		if !self.opts.module {
-			self.error(self.idx, "export not supported in script")
+			self.error(self.idx, "Unexpected token 'export'")
 			self.next()
 			return &ast.BadStatement{From: self.idx, To: self.idx + 1}
 		}
@@ -118,9 +118,9 @@ func (self *_parser) parseStatement() ast.Statement {
 			return exp
 		}
 	case token.IMPORT:
-		if self.peek() != token.LEFT_PARENTHESIS {
+		if p := self.peek(); p != token.LEFT_PARENTHESIS && (p != token.PERIOD || self.opts.module) {
 			if !self.opts.module {
-				self.error(self.idx, "import not supported in script")
+				self.error(self.idx, "Cannot use import statement outside a module")
 				self.next()
 				return &ast.BadStatement{From: self.idx, To: self.idx + 1}
 			}
@@ -149,7 +149,7 @@ func (self *_parser) parseStatement() ast.Statement {
 		label := identifier.Name
 		for _, value := range self.scope.labels {
 			if label == value {
-				self.error(identifier.Idx0(), "Label '%s' already exists", label)
+				self.error(identifier.Idx0(), "Label '%s' has already been declared", label)
 			}
 		}
 		self.scope.labels = append(self.scope.labels, label) // Push the label
@@ -218,7 +218,15 @@ func (self *_parser) parseFunctionParameterList() *ast.ParameterList {
 	for self.token != token.RIGHT_PARENTHESIS && self.token != token.EOF {
 		if self.token == token.ELLIPSIS {
 			self.next()
-			rest = self.reinterpretAsDestructBindingTarget(self.parseAssignmentExpression())
+			e := self.parseAssignmentExpression()
+			if as, ok := e.(*ast.AssignExpression); ok && as.Operator == token.ASSIGN {
+				self.error(as.Left.Idx1(), "Rest parameter may not have a default initializer")
+				e = as.Left
+			}
+			rest = self.reinterpretAsDestructBindingTarget(e)
+			if self.token == token.COMMA {
+				self.error(self.idx, "Rest parameter must be last formal parameter")
+			}
 			break
 		}
 		self.parseVariableDeclaration(&list)
@@ -277,6 +285,9 @@ func (self *_parser) parseFunction(declaration, async bool, start file.Idx) *ast
 	if self.token == token.IDENTIFIER {
 		name = self.parseIdentifier()
 	} else if declaration {
+		if self.token == token.LEFT_PARENTHESIS {
+			self.error(self.idx, "Function statements require a function name")
+		}
 		// Use expect error handling
 		self.expect(token.IDENTIFIER)
 	}
@@ -536,7 +547,7 @@ func (self *_parser) parseThrowStatement() ast.Statement {
 	idx := self.expect(token.THROW)
 
 	if self.implicitSemicolon {
-		if self.chr == -1 { // Hackish
+		if self.token == token.EOF {
 			self.error(idx, "Unexpected end of input")
 		} else {
 			self.error(idx, "Illegal newline after throw")
@@ -583,7 +594,7 @@ func (self *_parser) parseSwitchStatement() ast.Statement {
 		clause := self.parseCaseStatement()
 		if clause.Test == nil {
 			if node.Default != -1 {
-				self.error(clause.Case, "Already saw a default in switch")
+				self.error(clause.Case, "More than one default clause in switch statement")
 			}
 			node.Default = index
 		}
@@ -741,7 +752,11 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 				if list[0].Initializer != nil {
 					// for (var x = ... in ...) is allowed in non-strict code (B.3.5), strict mode is checked by the compiler
 					if _, ok := list[0].Target.(*ast.Identifier); !ok || !forIn || tok != token.VAR {
-						self.error(list[0].Initializer.Idx0(), "for-in loop variable declaration may not have an initializer")
+						kind := "for-in"
+						if forOf {
+							kind = "for-of"
+						}
+						self.error(list[0].Initializer.Idx0(), "%s loop variable declaration may not have an initializer.", kind)
 					}
 				}
 				if tok == token.VAR {
@@ -804,7 +819,7 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 				case *ast.ArrayLiteral:
 					expr = self.reinterpretAsArrayAssignmentPattern(e)
 				default:
-					self.error(idx, "Invalid left-hand side in for-in or for-of")
+					self.error(idx, "Invalid left-hand side in for-loop")
 					self.nextStatement()
 					return &ast.BadStatement{From: idx, To: self.idx}
 				}
@@ -821,7 +836,7 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 	}
 
 	if forAwait && !forOf {
-		self.error(idx, "for await is only valid with for-of")
+		self.error(idx, "Unexpected token 'in'") // (V8's: for await takes of alone)
 	}
 	if forIn {
 		return self.parseForIn(idx, into)
@@ -1114,7 +1129,7 @@ func (self *_parser) parseContinueStatement() ast.Statement {
 	self.expect(token.IDENTIFIER)
 
 illegal:
-	self.error(idx, "Illegal continue statement")
+	self.error(idx, "Illegal continue statement: no surrounding iteration statement")
 	self.nextStatement()
 	return &ast.BadStatement{From: idx, To: self.idx}
 }
