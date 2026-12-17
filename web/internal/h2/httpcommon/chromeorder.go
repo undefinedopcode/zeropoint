@@ -9,16 +9,18 @@ import (
 )
 
 // chromeRank is where a header goes: those Chrome sends, in its order
-// (a navigation's), with the page's own (unknown) after cache-control.
+// (a navigation's: Chrome sends either the client hints first, as here,
+// or after accept; this the more often), with the page's own (unknown)
+// after cache-control.
 var chromeRank = func() map[string]int {
 	m := map[string]int{}
 	for i, k := range []string{
 		"content-length", "cache-control", "pragma",
 		"", // (the page's own headers)
-		"upgrade-insecure-requests", "user-agent", "content-type", "accept",
 		"sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-ch-ua-arch", "sec-ch-ua-bitness",
 		"sec-ch-ua-full-version", "sec-ch-ua-full-version-list", "sec-ch-ua-model", "sec-ch-ua-platform-version",
 		"sec-ch-ua-wow64", "sec-ch-prefers-color-scheme", "sec-ch-dpr", "sec-ch-viewport-width",
+		"upgrade-insecure-requests", "user-agent", "content-type", "accept",
 		"origin", "sec-fetch-storage-access", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-user", "sec-fetch-dest",
 		"referer", "accept-encoding", "accept-language", "cookie",
 		"if-none-match", "if-modified-since", "range", "priority",
