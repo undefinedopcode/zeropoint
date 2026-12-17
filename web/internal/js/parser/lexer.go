@@ -295,6 +295,9 @@ func (self *_parser) scan() (tkn token.Token, literal string, parsedLiteral unis
 					}
 					return
 				default:
+					// (let, static and the like: names too, which can
+					// end a statement as any can)
+					self.insertSemicolon = true
 					return
 
 				}

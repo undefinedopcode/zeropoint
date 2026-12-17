@@ -28,12 +28,33 @@ func (self *_parser) parseEmptyStatement() ast.Statement {
 }
 
 func (self *_parser) parseStatementList() (list []ast.Statement) {
+	prologue := self.scope.prologue
+	self.scope.prologue = false
 	for self.token != token.RIGHT_BRACE && self.token != token.EOF {
 		self.scope.allowLet = true
 		list = append(list, self.parseStatement())
+		prologue = prologue && self.directive(list[len(list)-1])
 	}
 
 	return
+}
+
+// directive reports whether s, a statement of a directive prologue, is a
+// directive (an expression statement of a string literal alone), noting
+// a "use strict".
+func (self *_parser) directive(s ast.Statement) bool {
+	e, ok := s.(*ast.ExpressionStatement)
+	if !ok {
+		return false
+	}
+	l, ok := e.Expression.(*ast.StringLiteral)
+	if !ok {
+		return false
+	}
+	if l.Literal == "'use strict'" || l.Literal == `"use strict"` {
+		self.scope.strict = true
+	}
+	return true
 }
 
 func (self *_parser) parseStatement() ast.Statement {
@@ -324,6 +345,7 @@ func (self *_parser) parseFunctionBlock(async, allowAwait, allowYield bool) (bod
 	self.scope.inAsync = async
 	self.scope.allowAwait = allowAwait
 	self.scope.allowYield = allowYield
+	self.scope.prologue = true
 	defer self.closeScope()
 	body = self.parseBlockStatement()
 	declarationList = self.scope.declarationList
@@ -363,6 +385,9 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 	node := &ast.ClassLiteral{
 		Class: self.expect(token.CLASS),
 	}
+	// (a class is strict code)
+	defer func(strict bool) { self.scope.strict = strict }(self.scope.strict)
+	self.scope.strict = true
 
 	self.tokenToBindingId()
 	var name *ast.Identifier
@@ -961,6 +986,10 @@ func (self *_parser) parseIfStatement() ast.Statement {
 }
 
 func (self *_parser) parseSourceElements() (body []ast.Statement) {
+	prologue := true
+	if self.opts.module {
+		self.scope.strict = true
+	}
 	for self.token != token.EOF {
 		self.scope.allowLet = true
 		if self.opts.module {
@@ -969,6 +998,7 @@ func (self *_parser) parseSourceElements() (body []ast.Statement) {
 			self.scope.inAsync = true
 		}
 		body = append(body, self.parseStatement())
+		prologue = prologue && self.directive(body[len(body)-1])
 	}
 
 	return body

@@ -1,8 +1,4 @@
 # Cases whose errors still differ from Chrome's (TestV8Errors).
-dom	document.body.dataset['a-b'] = 1
-dom	document.body.style.setProperty()
 dom	history.pushState({}, '', 'https://other.example/')
 dom	navigator.clipboard.writeText.call(1)
 info	proxy proxy Object.setPrototypeOf
-syntax	'use strict'; yield 1
-syntax	new.target = 1

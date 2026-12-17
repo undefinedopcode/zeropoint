@@ -28,6 +28,9 @@ func (self *_parser) parsePrimaryExpression() ast.Expression {
 		if literal == "await" {
 			self.awaitEnd = self.prevTokenEnd // (an error just after: V8 says await's not allowed here)
 		}
+		if literal == "yield" && self.scope.strict {
+			self.strictWordEnd = self.prevTokenEnd
+		}
 		return &ast.Identifier{
 			Name: parsedLiteral,
 			Idx:  idx,
@@ -108,6 +111,9 @@ func (self *_parser) parsePrimaryExpression() ast.Expression {
 		self.next()
 		if parsedLiteral == "await" {
 			self.awaitEnd = self.prevTokenEnd
+		}
+		if parsedLiteral == "yield" && self.scope.strict {
+			self.strictWordEnd = self.prevTokenEnd // (an error just after: V8 says it's a reserved word)
 		}
 		return &ast.Identifier{
 			Name: parsedLiteral,
@@ -1478,6 +1484,10 @@ func (self *_parser) parseAssignmentExpression() ast.Expression {
 			ok = true
 		case *ast.DotExpression, *ast.PrivateDotExpression, *ast.BracketExpression:
 			ok = true
+		case *ast.MetaProperty:
+			// (not a target, but the compiler says so: first, as V8 does,
+			// that new.target isn't allowed where it isn't)
+			ok = l.Meta.Name == "new"
 		case *ast.ArrayLiteral:
 			if !parenthesis && operator == token.ASSIGN {
 				left = self.reinterpretAsArrayAssignmentPattern(l)

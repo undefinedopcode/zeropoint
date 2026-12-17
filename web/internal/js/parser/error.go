@@ -115,6 +115,9 @@ func (self *_parser) errorUnexpectedToken(tkn token.Token) error {
 	if self.awaitEnd != 0 && self.awaitEnd == self.prevTokenEnd && tkn != token.SEMICOLON && tkn != token.RIGHT_PARENTHESIS {
 		return self.error(self.idx, "await is only valid in async functions and the top level bodies of modules")
 	}
+	if self.strictWordEnd != 0 && self.strictWordEnd == self.prevTokenEnd {
+		return self.error(self.idx, "Unexpected strict mode reserved word")
+	}
 	value := tkn.String()
 	switch tkn {
 	case token.BOOLEAN, token.NULL:

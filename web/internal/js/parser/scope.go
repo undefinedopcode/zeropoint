@@ -17,18 +17,26 @@ type _scope struct {
 	inAsync           bool
 	allowAwait        bool
 	allowYield        bool
-	declarationList   []*ast.VariableDeclaration
-	importEntries     []*ast.ImportDeclaration
-	exportEntries     []*ast.ExportDeclaration
-	hasTLA            bool
+	// strict: the code is strict (as far as the parser knows it: for
+	// V8's messages; the compiler decides what strictness means)
+	strict bool
+	// prologue: the statement list next parsed starts a directive
+	// prologue (a script's, a function body's)
+	prologue        bool
+	declarationList []*ast.VariableDeclaration
+	importEntries   []*ast.ImportDeclaration
+	exportEntries   []*ast.ExportDeclaration
+	hasTLA          bool
 
 	labels []unistring.String
 }
 
 func (self *_parser) openScope() {
+	strict := self.scope != nil && self.scope.strict
 	self.scope = &_scope{
 		outer:   self.scope,
 		allowIn: true,
+		strict:  strict,
 	}
 }
 

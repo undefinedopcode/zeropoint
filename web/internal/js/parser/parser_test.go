@@ -175,6 +175,15 @@ func TestParserErr(t *testing.T) {
 
 		test("0 = 1", "(anonymous): Line 1:1 Invalid left-hand side in assignment")
 
+		// (yield as a name in strict code: V8 calls it the reserved word
+		// it is there; the parser knows a directive prologue's strictness)
+		test("'use strict'; yield 1", "(anonymous): Line 1:21 Unexpected strict mode reserved word")
+		test("function f() { 'use strict'; yield 1 }", "(anonymous): Line 1:36 Unexpected strict mode reserved word")
+		test("class C { m() { yield 1 } }", "(anonymous): Line 1:23 Unexpected strict mode reserved word")
+		test("function f() { { 'use strict'; } yield 1 }", "(anonymous): Line 1:40 Unexpected number")
+		test("'a'; 'use strict'; yield 1", "(anonymous): Line 1:26 Unexpected strict mode reserved word")
+		test("1; 'use strict'; yield 1", "(anonymous): Line 1:24 Unexpected number")
+
 		test("func() = 1", "(anonymous): Line 1:1 Invalid left-hand side in assignment")
 
 		test("(1 + 1) = 2", "(anonymous): Line 1:2 Invalid left-hand side in assignment")
@@ -1572,5 +1581,15 @@ func TestParseNestingDepth(t *testing.T) {
 	src := strings.Repeat("(", maxNestingDepth/4) + "a" + strings.Repeat(")", maxNestingDepth/4)
 	if _, err := ParseFile(nil, "", src, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// let, static and async end a statement as any name does (an implicit
+// semicolon at the end of the input).
+func TestContextualKeywordASI(t *testing.T) {
+	for _, src := range []string{"var let", "var static", "var async", "var let\n", "let\nx = 1", "var static = 1; static\n+1"} {
+		if _, err := ParseFile(nil, "", src, 0); err != nil {
+			t.Errorf("%q: %v", src, err)
+		}
 	}
 }
