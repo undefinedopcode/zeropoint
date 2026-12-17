@@ -183,8 +183,8 @@ func (rt *Runtime) CloneFunction(o *object.Object) *object.Object {
 // WithHostPrefix is msg as an error host code makes now says it: with
 // HostPrefix first, unless it says what failed already.
 func (rt *Runtime) WithHostPrefix(msg string) string {
-	if msg == "Illegal constructor" || msg == "Illegal invocation" {
-		return msg // (Blink's say no more)
+	if msg == "Illegal invocation" {
+		return msg // (Blink's says no more)
 	}
 	if p := rt.HostPrefix(); p != "" && !strings.HasPrefix(msg, "Failed to execute ") && !strings.HasPrefix(msg, "Failed to construct ") && !strings.HasPrefix(msg, "Failed to set ") {
 		return p + msg

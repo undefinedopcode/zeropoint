@@ -64,9 +64,8 @@
   def(g, "reportError", function (err) {
     var ev;
     try {
-      ev = new g.ErrorEvent("error", { cancelable: true });
-      ev.message = err && err.message !== undefined ? String(err.message) : String(err);
-      ev.error = err;
+      ev = new g.ErrorEvent("error", { cancelable: true, error: err,
+        message: err && err.message !== undefined ? String(err.message) : String(err) });
     } catch (e) { ev = null; }
     if (!ev || g.dispatchEvent(ev)) console.error("Uncaught " + (err && err.stack ? err.stack : err));
   });
@@ -125,7 +124,7 @@
     }
   }
   function XMLSerializer() {
-    if (!(this instanceof XMLSerializer)) throw new TypeError("Failed to construct 'XMLSerializer': Please use the 'new' operator");
+    if (!(this instanceof XMLSerializer)) throw new TypeError("Failed to construct 'XMLSerializer': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
   }
   XMLSerializer.prototype.serializeToString = function (node) {
     if (!node || typeof node.nodeType !== "number") throw new TypeError("Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.");
@@ -276,7 +275,7 @@
     if (os) os.forEach(sync);
   }
   function CSSStyleSheet(opts) {
-    if (!(this instanceof CSSStyleSheet)) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator");
+    if (!(this instanceof CSSStyleSheet)) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     opts = opts || {};
     this.cssRules = [];
     this[$$disabled] = Boolean(opts.disabled);
@@ -1943,7 +1942,7 @@
   // in the set but not yet used for drawing.
   (function () {
     function FontFace(family, source, descriptors) {
-      if (!(this instanceof FontFace)) throw new TypeError("Failed to construct 'FontFace': Please use the 'new' operator");
+      if (!(this instanceof FontFace)) throw new TypeError("Failed to construct 'FontFace': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
       var d = descriptors || {}, self = this;
       this.family = String(family);
       ["style", "weight", "stretch", "unicodeRange", "featureSettings", "variationSettings", "display", "ascentOverride",
@@ -2012,7 +2011,7 @@
       return o;
     }
     function PerformanceMark(name, opts) {
-      if (!(this instanceof PerformanceMark)) throw new TypeError("Failed to construct 'PerformanceMark': Please use the 'new' operator");
+      if (!(this instanceof PerformanceMark)) throw new TypeError("Failed to construct 'PerformanceMark': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
       var start = opts && opts.startTime !== undefined ? Number(opts.startTime) : perf.now();
       if (start < 0) throw new TypeError("Failed to construct 'PerformanceMark': '" + start + "' cannot have a negative start time.");
       return entry(PerformanceMark.prototype, name, "mark", start, 0, opts && opts.detail);
@@ -2506,6 +2505,123 @@
       if (G) return G.Document.prototype.createNodeIterator.apply(this, arguments);
       if (!root || typeof root.nodeType !== "number") throw new TypeError("Failed to execute 'createNodeIterator' on 'Document': parameter 1 is not of type 'Node'.");
       return new NodeIterator(root, what === undefined ? 0xFFFFFFFF : what, filter);
+    });
+  }
+
+  // ------------------------------------------------------------ XPath --
+  // document.evaluate and XPathEvaluator: the expression compiled and
+  // run by the host (internal/xpath), its namespace prefixes resolved
+  // when it's made (as Blink's are), its result an XPathResult.
+  if (host.xpathCompile && g.Document && g.Document.prototype) {
+    var $$xexpr = host.priv("xexpr"), $$xns = host.priv("xns"), $$xres = host.priv("xres");
+    var xpathTypes = ["ANY_TYPE", "NUMBER_TYPE", "STRING_TYPE", "BOOLEAN_TYPE", "UNORDERED_NODE_ITERATOR_TYPE", "ORDERED_NODE_ITERATOR_TYPE",
+      "UNORDERED_NODE_SNAPSHOT_TYPE", "ORDERED_NODE_SNAPSHOT_TYPE", "ANY_UNORDERED_NODE_TYPE", "FIRST_ORDERED_NODE_TYPE"];
+    var xpathKey = {};
+    function isNodeLike(n) { return n !== null && typeof n === "object" && typeof n.nodeType === "number"; }
+    // compileXPath is an XPathExpression of s, its prefixes resolved by
+    // resolver (a function, or an object with lookupNamespaceURI)
+    function compileXPath(s, resolver) {
+      if (resolver !== undefined && resolver !== null && typeof resolver !== "object" && typeof resolver !== "function")
+        throw new TypeError("parameter 3 is not of type 'Object'.");
+      var c = host.xpathCompile(String(s)), ns = Object.create(null), prefixes = c[1];
+      for (var i = 0; i < prefixes.length; i++) {
+        var uri = null;
+        if (resolver !== undefined && resolver !== null) {
+          // (a callback interface: what goes wrong is reported, and the
+          // prefix is unresolved)
+          try {
+            var f = typeof resolver === "function" ? resolver : resolver.lookupNamespaceURI;
+            if (typeof f !== "function") throw new TypeError("Failed to execute 'lookupNamespaceURI' on 'XPathNSResolver': The provided callback is not callable.");
+            uri = f.call(typeof resolver === "function" ? undefined : resolver, prefixes[i]);
+            if (uri !== null && uri !== undefined) uri = `${uri}`;
+          } catch (e) { uri = null; g.reportError(e); }
+        }
+        if (uri === null || uri === undefined) throw new DOMException(host.failMsg("The string '" + String(s) + "' contains unresolvable namespaces."), "NamespaceError");
+        ns[prefixes[i]] = uri;
+      }
+      var x = Object.create(XPathExpression.prototype);
+      x[$$xexpr] = c[0];
+      x[$$xns] = ns;
+      return x;
+    }
+    function runXPath(x, node, type) {
+      if (!isNodeLike(node)) throw new TypeError("parameter 1 is not of type 'Node'.");
+      type = (Number(type) >>> 0) & 0xffff;
+      if (type > 9) type = 0;
+      var r = host.xpathRun(x[$$xexpr], node, x[$$xns]), kind = r[0], as = r[1], nodes = r[2];
+      if (type === 0) type = kind === "number" ? 1 : kind === "string" ? 2 : kind === "boolean" ? 3 : 4;
+      if (type >= 4 && kind !== "nodes") throw new TypeError("The result is not a node set, and therefore cannot be converted to the desired type.");
+      var res = Object.create(XPathResult.prototype);
+      res[$$xres] = { type: type, str: as[0], num: as[1], bool: as[2], nodes: type >= 4 ? Array.prototype.slice.call(nodes) : [], i: 0,
+        node: node, version: type === 4 || type === 5 ? host.xpathVersion(node) : 0 };
+      return res;
+    }
+    function XPathResult() { throw new TypeError("Illegal constructor"); }
+    function XPathExpression() { throw new TypeError("Illegal constructor"); }
+    function XPathEvaluator() {
+      if (!new.target) throw new TypeError("Failed to construct 'XPathEvaluator': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    xpathTypes.forEach(function (k, i) {
+      Object.defineProperty(XPathResult, k, { value: i, enumerable: true });
+    });
+    function resOf(r, what) {
+      var st = r && r[$$xres];
+      if (!st) throw new TypeError("Illegal invocation");
+      return st;
+    }
+    function resGetter(name, f) {
+      Object.defineProperty(XPathResult.prototype, name, { get: { ["get " + name]: function () { return f(resOf(this), name); } }["get " + name], enumerable: true, configurable: true });
+    }
+    function notType(name, what) { return new TypeError("Failed to read the '" + name + "' property from 'XPathResult': The result type is not " + what + "."); }
+    resGetter("resultType", function (st) { return st.type; });
+    resGetter("numberValue", function (st, n) { if (st.type !== 1) throw notType(n, "a number"); return st.num; });
+    resGetter("stringValue", function (st, n) { if (st.type !== 2) throw notType(n, "a string"); return st.str; });
+    resGetter("booleanValue", function (st, n) { if (st.type !== 3) throw notType(n, "a boolean"); return st.bool; });
+    resGetter("singleNodeValue", function (st, n) { if (st.type !== 8 && st.type !== 9) throw notType(n, "a single node"); return st.nodes.length ? st.nodes[0] : null; });
+    resGetter("invalidIteratorState", function (st) { return (st.type === 4 || st.type === 5) && host.xpathVersion(st.node) !== st.version; });
+    resGetter("snapshotLength", function (st, n) { if (st.type !== 6 && st.type !== 7) throw notType(n, "a snapshot"); return st.nodes.length; });
+    xpathTypes.forEach(function (k, i) {
+      Object.defineProperty(XPathResult.prototype, k, { value: i, enumerable: true });
+    });
+    def(XPathResult.prototype, "iterateNext", function iterateNext() {
+      var st = resOf(this);
+      if (st.type !== 4 && st.type !== 5) throw new TypeError("The result type is not an iterator.");
+      if (host.xpathVersion(st.node) !== st.version) throw new DOMException(host.failMsg("The document has mutated since the result was returned."), "InvalidStateError");
+      return st.i < st.nodes.length ? st.nodes[st.i++] : null;
+    });
+    def(XPathResult.prototype, "snapshotItem", function snapshotItem(i) {
+      var st = resOf(this);
+      if (st.type !== 6 && st.type !== 7) throw new TypeError("The result type is not a snapshot.");
+      i = Number(i) >>> 0;
+      return i < st.nodes.length ? st.nodes[i] : null;
+    });
+    Object.defineProperty(XPathResult.prototype, Symbol.toStringTag, { value: "XPathResult", configurable: true });
+    def(XPathExpression.prototype, "evaluate", function evaluate(contextNode, type, result) {
+      if (!this || !this[$$xexpr]) throw new TypeError("Illegal invocation");
+      return runXPath(this, contextNode, type);
+    });
+    Object.defineProperty(XPathExpression.prototype, Symbol.toStringTag, { value: "XPathExpression", configurable: true });
+    // (Document's and XPathEvaluator's, the XPathEvaluatorBase mixin)
+    function evaluatorBase(proto, own) {
+      def(proto, "createExpression", function createExpression(expression, resolver) {
+        if (own) { var G = otherRealm(this); if (G) return G.Document.prototype.createExpression.apply(this, arguments); }
+        return compileXPath(expression, resolver);
+      });
+      def(proto, "createNSResolver", function createNSResolver(nodeResolver) { return nodeResolver; });
+      def(proto, "evaluate", function evaluate(expression, contextNode, resolver, type, result) {
+        if (own) { var G = otherRealm(this); if (G) return G.Document.prototype.evaluate.apply(this, arguments); }
+        var x = compileXPath(expression, resolver);
+        if (!isNodeLike(contextNode)) throw new TypeError("parameter 2 is not of type 'Node'.");
+        return runXPath(x, contextNode, type);
+      });
+    }
+    evaluatorBase(XPathEvaluator.prototype, false);
+    evaluatorBase(g.Document.prototype, true);
+    Object.defineProperty(XPathEvaluator.prototype, Symbol.toStringTag, { value: "XPathEvaluator", configurable: true });
+    [XPathResult, XPathExpression, XPathEvaluator].forEach(function (C) {
+      delete C.prototype.constructor; // (its own keys in Blink's order: constructor last)
+      def(C.prototype, "constructor", C);
+      def(g, C.name, C);
     });
   }
 
@@ -7341,7 +7457,7 @@
     if (resizeObservers.size) g.setTimeout(checkResizes, 0);
   }
   function ResizeObserver(cb) {
-    if (!(this instanceof ResizeObserver)) throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator");
+    if (!(this instanceof ResizeObserver)) throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     if (typeof cb !== "function") throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
     this[$$cb] = cb;
     this[$$targets] = new Map();

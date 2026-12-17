@@ -1264,8 +1264,8 @@ func TestScriptPlatformInterfaces(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body><form name=f><input id=q name=q required></form><p class=c>a</p><p class=c>b</p>`), "https://e.com/")
 	for js, want := range map[string]string{
 		`[navigator instanceof Navigator, Object.getOwnPropertyNames(navigator).length, typeof Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get, String(navigator), navigator.plugins.length, navigator.pdfViewerEnabled].join()`: "true,0,function,[object Navigator],0,false",
-		`try { Navigator.prototype.userAgent } catch (e) { e.name }`: "TypeError",
-		`try { new Navigator() } catch (e) { e.message }`:            "Illegal constructor",
+		`try { Navigator.prototype.userAgent } catch (e) { e.name }`:                                       "TypeError",
+		`try { new Navigator() } catch (e) { e.message.replace("Failed to construct 'Navigator': ", "") }`: "Illegal constructor",
 		`[screen instanceof Screen, screen instanceof EventTarget, history instanceof History, performance instanceof Performance, location instanceof Location, Object.keys(location).includes("href"), window instanceof Window, String(window)].join()`:                "true,true,true,true,true,true,true,[object Window]",
 		`var l = document.querySelectorAll("p"); [l instanceof NodeList, Array.isArray(l), l.length, l.item(1).textContent, typeof l.forEach, l.forEach === Array.prototype.forEach, [...l].length].join()`:                                                               "true,false,2,b,function,true,2",
 		`var h = document.getElementsByClassName("c"); [h instanceof HTMLCollection, h.length, typeof h.forEach, document.forms.f.tagName, document.forms.namedItem("f") === document.forms[0], document.forms[0].elements instanceof HTMLFormControlsCollection].join()`: "true,2,undefined,FORM,true,true",

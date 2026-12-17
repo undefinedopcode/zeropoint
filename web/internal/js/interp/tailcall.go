@@ -12,8 +12,8 @@ import (
 // was, its result to fr's caller), so tail calls don't grow the frames.
 // Otherwise it's an ordinary call, into fr's register dst (the OpRet
 // next returns it): a native, a class constructor's TypeError, a function
-// of another realm, or fr a
-// [[Construct]] (whose result is checked when it returns).
+// of another realm, or fr a [[Construct]] (whose result is checked when
+// it returns) or a web API binding's call.
 func (rt *Runtime) tailCall(fr *frame, dst int32, calleeV, this value.Value, args []value.Value) (value.Value, int32, *Throw) {
 	none := value.Hole
 	callee := fnOfValue(calleeV)
@@ -24,7 +24,8 @@ func (rt *Runtime) tailCall(fr *frame, dst int32, calleeV, this value.Value, arg
 		res, th := rt.callFn(callee, this, args)
 		return res, -1, th
 	}
-	if fr.flags&frConstruct != 0 {
+	if fr.flags&frConstruct != 0 || fr.fn != nil && fr.fn.alt != nil && fr.fn.alt.idl != nil {
+		// (a binding's frame stays: errors made below it say its name)
 		return none, -1, rt.enter(callee, this, args, int(fr.base)+fr.f.NRegs, dst, 0)
 	}
 	// (this and the arguments are in fr's registers, which the callee's

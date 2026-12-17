@@ -413,6 +413,7 @@ func (e *scriptEnv) setupNet() {
 	e.setupSockets(host)
 	e.hostObj = host
 	e.rangeOps(host)
+	e.xpathOps(host)
 	vm.GlobalObject().Set("__host", host)
 }
 

@@ -208,6 +208,24 @@ func (e *scriptEnv) method(o *js.Object, name string, f func(n *dom.Node, c js.C
 	}))
 }
 
+// attrOrNodeMethod is method name of Node's (prototype o), f called with
+// this's node, or for an Attr its element (nil if it has none).
+func (e *scriptEnv) attrOrNodeMethod(o *js.Object, name string, f func(n *dom.Node, c js.Call) any) {
+	o.Set(name, e.vm.ToValue(func(c js.Call) js.Value {
+		if a := attrOf(c.This); a != nil {
+			return e.value(f(a.n, c))
+		}
+		n := e.nodeOf(c.This)
+		if n == nil {
+			panic(e.vm.TypeError("Illegal invocation"))
+		}
+		if v, ok := e.relevant(c, o, name); ok {
+			return v
+		}
+		return e.value(f(n, c))
+	}))
+}
+
 // relevant runs this's realm's own version of the method name of e's
 // prototype o, when this is another window's object (true): what a
 // method makes is the relevant realm of this's.
@@ -862,19 +880,32 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		o := e.nodeOf(c.Arg(0))
 		return o != nil && equalNodes(n, o)
 	})
-	// Namespace lookups ("" or null is the default namespace).
-	e.method(node, "lookupNamespaceURI", func(n *dom.Node, c js.Call) any {
+	// Namespace lookups ("" or null is the default namespace); an Attr's
+	// are its element's (none if it has none).
+	lookupURI := func(n *dom.Node, c js.Call) any {
+		if n == nil {
+			return nil
+		}
 		return nsValue(n.LookupNamespaceURI(nsArg(c.Arg(0))))
-	})
-	e.method(node, "lookupPrefix", func(n *dom.Node, c js.Call) any {
+	}
+	lookupPrefix := func(n *dom.Node, c js.Call) any {
+		if n == nil {
+			return nil
+		}
 		if p, ok := n.LookupPrefix(nsArg(c.Arg(0))); ok {
 			return p
 		}
 		return nil
-	})
-	e.method(node, "isDefaultNamespace", func(n *dom.Node, c js.Call) any {
+	}
+	isDefault := func(n *dom.Node, c js.Call) any {
+		if n == nil {
+			return nsArg(c.Arg(0)) == ""
+		}
 		return n.LookupNamespaceURI("") == nsArg(c.Arg(0))
-	})
+	}
+	e.attrOrNodeMethod(node, "lookupNamespaceURI", lookupURI)
+	e.attrOrNodeMethod(node, "lookupPrefix", lookupPrefix)
+	e.attrOrNodeMethod(node, "isDefaultNamespace", isDefault)
 	e.method(node, "getRootNode", func(n *dom.Node, c js.Call) any {
 		composed := false
 		if o := c.Arg(0).Object(); o != nil {

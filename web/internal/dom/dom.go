@@ -374,7 +374,7 @@ func (d *Document) convert(h *html.Node) *Node {
 		n.Type = DocumentNode
 	case html.ElementNode:
 		n.Type = ElementNode
-		n.Atom, n.Tag, n.Namespace = h.DataAtom, strings.ToLower(h.Data), h.Namespace
+		n.Atom, n.Tag, n.Namespace = h.DataAtom, LowerASCII(h.Data), h.Namespace
 		if n.Namespace != "" {
 			n.Tag = h.Data // SVG keeps its case: foreignObject
 		}
@@ -952,9 +952,26 @@ func (n *Node) setDoc(d *Document) {
 	})
 }
 
+// LowerASCII is s with A-Z lowered and nothing else (HTML's names are
+// case-insensitive in ASCII only: <dØdd> is dØdd).
+func LowerASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
 // NewElement is a new HTML element, not yet in the tree.
 func (d *Document) NewElement(tag string) *Node {
-	tag = strings.ToLower(tag)
+	tag = LowerASCII(tag)
 	return &Node{Type: ElementNode, Atom: atom.Lookup([]byte(tag)), Tag: tag, doc: d, Dirty: StyleDirty | LayoutDirty}
 }
 

@@ -1999,6 +1999,15 @@ XMLHttpRequestEventTarget ctor 0
 XMLHttpRequestUpload ctor 0
 XMLSerializer.serializeToString 1
 XMLSerializer ctor 0
+XPathEvaluator ctor 0
+XPathEvaluator.createExpression 1
+XPathEvaluator.createNSResolver 1
+XPathEvaluator.evaluate 2
+XPathExpression.evaluate 1
+XPathExpression ctor 0
+XPathResult.iterateNext 0
+XPathResult.snapshotItem 1
+XPathResult ctor 0
 window.alert 0
 window.atob 1
 window.blur 0
