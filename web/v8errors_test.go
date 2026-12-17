@@ -19,7 +19,8 @@ import (
 // headless Chrome from the same page). Cases in known.txt may still
 // differ; any other that does fails, and one listed that now matches is
 // reported, to take off the list. ZP_V8ERRORS_UPDATE=1 writes known.txt
-// afresh from what differs now.
+// afresh from what differs now; ZP_V8ERRORS_ALL=1 logs the known ones'
+// differences too.
 func TestV8Errors(t *testing.T) {
 	dir := filepath.Join("testdata", "v8errors")
 	src, err := os.ReadFile(filepath.Join(dir, "page.html"))
@@ -93,8 +94,12 @@ func TestV8Errors(t *testing.T) {
 	for _, k := range fixed {
 		t.Logf("now matches Chrome (take it off known.txt): %s", k)
 	}
+	all := os.Getenv("ZP_V8ERRORS_ALL") != "" // (log the known ones too)
 	var bad []string
 	for k, d := range diffs {
+		if all && known[k] {
+			t.Logf("differs (known): %s\n%s", k, d)
+		}
 		if !known[k] {
 			bad = append(bad, k+"\n"+d)
 		}

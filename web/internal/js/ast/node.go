@@ -788,10 +788,15 @@ func (self *RegExpLiteral) Idx0() file.Idx         { return self.Idx }
 func (self *SequenceExpression) Idx0() file.Idx    { return self.Sequence[0].Idx0() }
 func (self *StringLiteral) Idx0() file.Idx         { return self.Idx }
 func (self *TemplateElement) Idx0() file.Idx       { return self.Idx }
-func (self *TemplateLiteral) Idx0() file.Idx       { return self.OpenQuote }
-func (self *TemplateObject) Idx0() file.Idx        { return self.Template.OpenQuote }
-func (self *ThisExpression) Idx0() file.Idx        { return self.Idx }
-func (self *SuperExpression) Idx0() file.Idx       { return self.Idx }
+func (self *TemplateLiteral) Idx0() file.Idx {
+	if self.Tag != nil { // (a tagged one starts with its tag)
+		return self.Tag.Idx0()
+	}
+	return self.OpenQuote
+}
+func (self *TemplateObject) Idx0() file.Idx  { return self.Template.OpenQuote }
+func (self *ThisExpression) Idx0() file.Idx  { return self.Idx }
+func (self *SuperExpression) Idx0() file.Idx { return self.Idx }
 func (self *UnaryExpression) Idx0() file.Idx {
 	if self.Postfix {
 		return self.Operand.Idx0()

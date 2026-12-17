@@ -17,7 +17,7 @@
   }
   var ALIASES = { iw: "he", in: "id", ji: "yi", jw: "jv", mo: "ro", tl: "fil" };
   function canonTag(x) {
-    if (!/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(x)) throw new RangeError("Incorrect locale information provided");
+    if (!/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(x)) throw new RangeError("Invalid language tag: " + x);
     var p = x.toLowerCase().split("-"), ext = false;
     if (ALIASES[p[0]]) p[0] = ALIASES[p[0]];
     for (var i = 1; i < p.length; i++) {
@@ -95,12 +95,13 @@
     return { locale: "en-US", data: data("en-US"), u: {} };
   }
   function supported(l) { return canon(l).filter(function (x) { return dataLocale(x) !== ""; }); }
+  var owner = "Intl"; // (the constructor reading options, for their messages)
   function opt(o, k, allowed, d) {
     var v = o && o[k] !== undefined ? o[k] : undefined;
     if (v === undefined) return d;
     if (typeof d === "boolean") return Boolean(v);
     v = String(v);
-    if (allowed && allowed.indexOf(v) < 0) throw new RangeError("Value " + v + " out of range for " + k);
+    if (allowed && allowed.indexOf(v) < 0) throw new RangeError("Value " + v + " out of range for " + owner + " options property " + k);
     return v;
   }
   function num(o, k, lo, hi, d) {
@@ -189,6 +190,7 @@
 
   // ----------------------------------------------------------- numbers --
   function NumberFormat(locales, o) {
+    owner = "Intl.NumberFormat";
     if (!(this instanceof NumberFormat)) return new NumberFormat(locales, o);
     var res = resolve(locales), N = res.data.numbers;
     o = o || {};
@@ -403,6 +405,7 @@
   }
 
   function DateTimeFormat(locales, o, defaults) {
+    owner = "Intl.DateTimeFormat";
     if (!(this instanceof DateTimeFormat)) return new DateTimeFormat(locales, o);
     var res = resolve(locales), D = res.data.dates;
     o = Object.assign({}, o || {});
@@ -603,6 +606,7 @@
   // ---------------------------------------------------- relative times --
   var RUNITS = ["year", "quarter", "month", "week", "day", "hour", "minute", "second"];
   function RelativeTimeFormat(locales, o) {
+    owner = "Intl.RelativeTimeFormat";
     if (!(this instanceof RelativeTimeFormat)) throw new TypeError("Constructor Intl.RelativeTimeFormat requires 'new'");
     var res = resolve(locales);
     this._d = res.data;
@@ -638,6 +642,7 @@
 
   // ----------------------------------------------------------- plurals --
   function PluralRules(locales, o) {
+    owner = "Intl.PluralRules";
     if (!(this instanceof PluralRules)) throw new TypeError("Constructor Intl.PluralRules requires 'new'");
     var res = resolve(locales);
     var type = opt(o, "type", ["cardinal", "ordinal"], "cardinal");
@@ -658,6 +663,7 @@
 
   // --------------------------------------------------------- collation --
   function Collator(locales, o) {
+    owner = "Intl.Collator";
     if (!(this instanceof Collator)) return new Collator(locales, o);
     var res = resolve(locales);
     var usage = opt(o, "usage", ["sort", "search"], "sort");
@@ -680,6 +686,7 @@
 
   // ------------------------------------------------------------- lists --
   function ListFormat(locales, o) {
+    owner = "Intl.ListFormat";
     if (!(this instanceof ListFormat)) throw new TypeError("Constructor Intl.ListFormat requires 'new'");
     var res = resolve(locales);
     this._d = res.data;
@@ -710,6 +717,7 @@
 
   // -------------------------------------------------------- segmenting --
   function Segmenter(locales, o) {
+    owner = "Intl.Segmenter";
     if (!(this instanceof Segmenter)) throw new TypeError("Constructor Intl.Segmenter requires 'new'");
     this._r = { locale: resolve(locales).locale, granularity: opt(o, "granularity", ["grapheme", "word", "sentence"], "grapheme") };
   }
@@ -745,6 +753,7 @@
 
   // ----------------------------------------------------- locales, names --
   function Locale(tag, o) {
+    owner = "Intl.Locale";
     if (!(this instanceof Locale)) throw new TypeError("Constructor Intl.Locale requires 'new'");
     var t = parse(canonTag(String(tag)));
     this.language = (o && o.language) || t.lang;
@@ -784,6 +793,7 @@
   });
 
   function DisplayNames(locales, o) {
+    owner = "Intl.DisplayNames";
     if (!(this instanceof DisplayNames)) throw new TypeError("Constructor Intl.DisplayNames requires 'new'");
     var res = resolve(locales);
     if (!o || !o.type) throw new TypeError("Required option 'type' is missing");

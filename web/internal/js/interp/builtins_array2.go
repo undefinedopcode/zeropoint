@@ -236,7 +236,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 	}
 
 	rt.method(ap, "at", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "at")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -253,7 +253,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		return a.get(int(f))
 	})
 	rt.method(ap, "copyWithin", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "copyWithin")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -297,7 +297,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 	})
 	findLast := func(name string, index bool) {
 		rt.method(ap, name, 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-			a, n, th := rt.arrayThis(this)
+			a, n, th := rt.arrayThis(this, name)
 			if th != nil {
 				return value.Undefined, th
 			}
@@ -330,7 +330,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 	findLast("findLast", false)
 	findLast("findLastIndex", true)
 	rt.method(ap, "flat", 0, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "flat")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -349,7 +349,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		return out.o.Value(), th
 	})
 	rt.method(ap, "flatMap", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "flatMap")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -365,7 +365,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		return out.o.Value(), th
 	})
 	rt.method(ap, "toReversed", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "toReversed")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -387,9 +387,9 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 	rt.method(ap, "toSorted", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		cmp := arg(args, 0)
 		if !cmp.IsUndefined() && fnOfValue(cmp) == nil {
-			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined")
+			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined: %s", rt.shown(cmp))
 		}
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "toSorted")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -414,7 +414,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		return out.o.Value(), nil
 	})
 	rt.method(ap, "toSpliced", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "toSpliced")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -473,7 +473,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		return out.o.Value(), nil
 	})
 	rt.method(ap, "with", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "with")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -506,7 +506,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		return out.o.Value(), nil
 	})
 	rt.method(ap, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "toLocaleString")
 		if th != nil {
 			return value.Undefined, th
 		}

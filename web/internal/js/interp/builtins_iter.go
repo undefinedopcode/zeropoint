@@ -2,6 +2,7 @@ package interp
 
 import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
@@ -100,7 +101,7 @@ func (rt *Runtime) setupSymbol() {
 		}
 		return value.Undefined, nil
 	})
-	thisSym := func(rt *Runtime, this value.Value) (*atom.Symbol, *Throw) {
+	thisSym := func(rt *Runtime, this value.Value, m string) (*atom.Symbol, *Throw) {
 		if s := atom.SymbolOf(this); s != nil {
 			return s, nil
 		}
@@ -111,31 +112,31 @@ func (rt *Runtime) setupSymbol() {
 				}
 			}
 		}
-		return nil, rt.typeError("not a symbol")
+		return nil, rt.typeError("Symbol.prototype.%s requires that 'this' be a Symbol", m)
 	}
 	rt.method(sp, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		s, th := thisSym(rt, this)
+		s, th := thisSym(rt, this, "toString")
 		if th != nil {
 			return value.Undefined, th
 		}
 		return symbolString(s).Value(), nil
 	})
 	rt.method(sp, "valueOf", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		s, th := thisSym(rt, this)
+		s, th := thisSym(rt, this, "valueOf")
 		if th != nil {
 			return value.Undefined, th
 		}
 		return s.Value(), nil
 	})
 	rt.getter(sp, rt.key("description"), "description", func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		s, th := thisSym(rt, this)
+		s, th := thisSym(rt, this, "description")
 		if th != nil || s.Description == nil {
 			return value.Undefined, th
 		}
 		return s.Description.Value(), nil
 	})
 	f := rt.symMethod(sp, rt.sym.toPrimitive, 1, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		s, th := thisSym(rt, this)
+		s, th := thisSym(rt, this, "[Symbol.toPrimitive]")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -311,15 +312,31 @@ func (rt *Runtime) arrayIterStep(it *arrayIter) (value.Value, bool, *Throw) {
 
 // getIterator is GetIterator(v, sync): the iterator and its next method.
 func (rt *Runtime) getIterator(v value.Value) (value.Value, value.Value, *Throw) {
+	return rt.getIteratorAs(v, nil, 0)
+}
+
+// notIterable is the TypeError for v, not iterable: named by its source
+// (what the op at pc in f iterates), if known; else as V8 names a value
+// a built-in was given.
+func (rt *Runtime) notIterable(v value.Value, f *compiler.Func, pc int) *Throw {
+	if text := rt.spanText(f, pc); text != "" {
+		return rt.typeError("%s is not iterable", text)
+	}
+	return rt.typeError("%s is not iterable (cannot read property Symbol(Symbol.iterator))", rt.shownAt(v))
+}
+
+// getIteratorAs is getIterator of v that the op at pc in f iterates (f
+// nil: a built-in's), for its message if v isn't iterable.
+func (rt *Runtime) getIteratorAs(v value.Value, f *compiler.Func, pc int) (value.Value, value.Value, *Throw) {
 	if v.IsNullish() {
-		return value.Undefined, value.Undefined, rt.typeError("%s is not iterable", rt.describe(v))
+		return value.Undefined, value.Undefined, rt.notIterable(v, f, pc)
 	}
 	m, th := rt.Get(v, rt.sym.iterator.Atom())
 	if th != nil {
 		return value.Undefined, value.Undefined, th
 	}
 	if fnOfValue(m) == nil {
-		return value.Undefined, value.Undefined, rt.typeError("%s is not iterable", rt.describe(v))
+		return value.Undefined, value.Undefined, rt.notIterable(v, f, pc)
 	}
 	it, th := rt.Call(m, v, nil)
 	if th != nil {
@@ -376,7 +393,7 @@ func (rt *Runtime) iterClose(it value.Value, quiet bool) *Throw {
 		if quiet {
 			return nil
 		}
-		return rt.typeError("%s is not a function", rt.describe(m))
+		return rt.typeError("%s is not a function", rt.shownAt(m))
 	}
 	r, th := rt.Call(m, it, nil)
 	if quiet {

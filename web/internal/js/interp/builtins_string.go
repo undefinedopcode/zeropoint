@@ -511,8 +511,11 @@ func (rt *Runtime) setupString() {
 		if th != nil {
 			return value.Undefined, th
 		}
-		if n < 0 || math.IsInf(n, 1) || float64(s.Len())*n > 1<<29 {
-			return value.Undefined, rt.rangeError("Invalid count value: %v", n)
+		if n < 0 || math.IsInf(n, 1) {
+			return value.Undefined, rt.rangeError("Invalid count value: %s", rt.shown(value.Number(n)))
+		}
+		if float64(s.Len())*n > 1<<29 {
+			return value.Undefined, rt.rangeError("Invalid string length")
 		}
 		r := atom.Empty
 		for i := 0; i < int(n); i++ {

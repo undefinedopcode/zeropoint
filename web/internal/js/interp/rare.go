@@ -1,6 +1,7 @@
 package interp
 
 import (
+	"cmp"
 	"errors"
 	"strings"
 
@@ -175,7 +176,13 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 	case compiler.OpToNumeric:
 		return rtNum(rt.ToNumeric(ld(ops[0])))
 	case compiler.OpToObject:
-		o, th := rt.ToObject(ld(ops[0]))
+		v := ld(ops[0])
+		if v.IsNullish() {
+			if th := rt.destructureError(v, f, int(fr.pc)-op.Len()); th != nil {
+				return none, -1, th
+			}
+		}
+		o, th := rt.ToObject(v)
 		if th != nil {
 			return none, -1, th
 		}
@@ -278,7 +285,7 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		}
 		return none, -1, nil
 	case compiler.OpGetIter:
-		it, next, th := rt.getIterator(ld(ops[0]))
+		it, next, th := rt.getIteratorAs(ld(ops[0]), f, int(fr.pc)-op.Len())
 		if th != nil {
 			return none, -1, th
 		}
@@ -305,8 +312,15 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		}
 		return rt.NewArray(vals).Value(), -1, nil
 	case compiler.OpArrAppend:
-		return none, -1, rt.arrAppend(object.Of(regs[a]), ld(ops[0]), ops[1])
+		return none, -1, rt.arrAppend(object.Of(regs[a]), ld(ops[0]), ops[1], f, int(fr.pc)-op.Len())
 	case compiler.OpCallArr:
+		if c := ld(ops[0]); fnOfValue(c) == nil {
+			what := "function"
+			if ops[2] == 1 {
+				what = "constructor"
+			}
+			return none, -1, rt.typeError("%s is not a %s", cmp.Or(rt.calleeText(f, int(fr.pc)-op.Len()), rt.shownAt(c)), what)
+		}
 		return rt.callArr(ld(ops[0]), ld(ops[0]+1), object.Of(ld(ops[1])), ops[2] == 1)
 	case compiler.OpSuperCallA:
 		return rt.superCall(fr, rt.denseValues(object.Of(ld(ops[0]))))

@@ -2,6 +2,7 @@ package interp
 
 import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
@@ -106,7 +107,7 @@ next:
 
 // arrAppend appends to an array being built: v (kind 0), a hole (1),
 // or v's values (2, a spread).
-func (rt *Runtime) arrAppend(a *object.Object, v value.Value, kind uint32) *Throw {
+func (rt *Runtime) arrAppend(a *object.Object, v value.Value, kind uint32, f *compiler.Func, pc int) *Throw {
 	n := a.Length()
 	switch kind {
 	case 0:
@@ -129,7 +130,7 @@ func (rt *Runtime) arrAppend(a *object.Object, v value.Value, kind uint32) *Thro
 			}
 			return nil
 		}
-		it, next, th := rt.getIterator(v)
+		it, next, th := rt.getIteratorAs(v, f, pc)
 		if th != nil {
 			return th
 		}

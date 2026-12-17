@@ -22,7 +22,7 @@ func (rt *Runtime) thisDate(this value.Value, method string) (*dateData, *Throw)
 			return d, nil
 		}
 	}
-	return nil, rt.typeError("Date.prototype.%s called on incompatible receiver %s", method, rt.describe(this))
+	return nil, rt.typeError("this is not a Date object.")
 }
 
 // numberArgs converts args (up to n of them) to numbers, in order.

@@ -79,7 +79,7 @@ func (rt *Runtime) iterHelperStart(this, fn value.Value, name string, needFn boo
 		return iterRecord{}, rt.typeError("Iterator.prototype.%s called on non-object", name)
 	}
 	if needFn && fnOfValue(fn) == nil {
-		return iterRecord{}, rt.closeWith(this, rt.typeError("%s is not a function", rt.describe(fn)))
+		return iterRecord{}, rt.closeWith(this, rt.typeError("%s is not a function", rt.shownAt(fn)))
 	}
 	return rt.getIteratorDirect(this)
 }
@@ -173,7 +173,7 @@ func (rt *Runtime) setupIteratorHelpers() {
 				return h, nil
 			}
 		}
-		return nil, rt.typeError("Iterator Helper.prototype.%s called on incompatible receiver %s", m, rt.describe(this))
+		return nil, rt.typeError("Iterator Helper.prototype.%s called on incompatible receiver %s", m, rt.shown(this))
 	}
 	rt.method(hp, "next", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		h, th := helperOf(rt, this, "next")
@@ -458,7 +458,7 @@ func (rt *Runtime) setupIteratorHelpers() {
 				return r, nil
 			}
 		}
-		return nil, rt.typeError("incompatible receiver %s", rt.describe(this))
+		return nil, rt.typeError("incompatible receiver %s", rt.shown(this))
 	}
 	rt.method(wp, "next", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		r, th := wrapped(rt, this)
@@ -482,6 +482,9 @@ func (rt *Runtime) setupIteratorHelpers() {
 		return rt.Call(m, r.it, nil)
 	})
 	rt.method(&ctor.Object, "from", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		if v := arg(args, 0); !isObject(v) && v.HeapKind() != value.KindString {
+			return value.Undefined, rt.typeError("Iterator.from called on non-object")
+		}
 		r, th := rt.getIteratorFlattenable(arg(args, 0), true)
 		if th != nil {
 			return value.Undefined, th
@@ -515,7 +518,7 @@ func (rt *Runtime) setupIteratorHelpers() {
 				return value.Undefined, th
 			}
 			if m.IsUndefined() {
-				return value.Undefined, rt.typeError("%s is not iterable", rt.describe(item))
+				return value.Undefined, rt.notIterable(item, nil, 0)
 			}
 			srcs = append(srcs, source{m, item})
 		}

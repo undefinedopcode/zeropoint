@@ -281,7 +281,7 @@ func (rt *Runtime) regexpExec(r value.Value, s *atom.String) (value.Value, *Thro
 	}
 	d := regexpOf(r)
 	if d == nil {
-		return value.Undefined, rt.typeError("RegExp exec method called on an incompatible receiver %s", rt.describe(r))
+		return value.Undefined, rt.typeError("RegExp exec method called on an incompatible receiver %s", rt.shown(r))
 	}
 	return rt.regexpBuiltinExec(object.Of(r), d, s)
 }
@@ -436,14 +436,14 @@ func (rt *Runtime) setupRegExp() {
 
 	thisObject := func(rt *Runtime, this value.Value, m string) *Throw {
 		if !isObject(this) {
-			return rt.typeError("RegExp.prototype.%s called on incompatible receiver %s", m, rt.describe(this))
+			return rt.typeError("RegExp.prototype.%s called on incompatible receiver %s", m, rt.shown(this))
 		}
 		return nil
 	}
 	rt.execFn = rt.method(proto, "exec", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		d := regexpOf(this)
 		if d == nil {
-			return value.Undefined, rt.typeError("RegExp.prototype.exec called on incompatible receiver %s", rt.describe(this))
+			return value.Undefined, rt.typeError("RegExp.prototype.exec called on incompatible receiver %s", rt.shown(this))
 		}
 		s, th := rt.ToString(arg(args, 0))
 		if th != nil {
@@ -480,7 +480,7 @@ func (rt *Runtime) setupRegExp() {
 	})
 	rt.method(proto, "compile", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if regexpOf(this) == nil {
-			return value.Undefined, rt.typeError("RegExp.prototype.compile called on incompatible receiver %s", rt.describe(this))
+			return value.Undefined, rt.typeError("RegExp.prototype.compile called on incompatible receiver %s", rt.shown(this))
 		}
 		p, f := arg(args, 0), arg(args, 1)
 		if d := regexpOf(p); d != nil {
@@ -643,7 +643,7 @@ func (rt *Runtime) setupRegExp() {
 			it, _ = o.Host().(*regexpStringIter)
 		}
 		if it == nil {
-			return value.Undefined, rt.typeError("next method called on an incompatible receiver %s", rt.describe(this))
+			return value.Undefined, rt.typeError("next method called on an incompatible receiver %s", rt.shown(this))
 		}
 		if it.done {
 			return rt.iterResult(value.Undefined, true).Value(), nil
@@ -1019,7 +1019,7 @@ func (rt *Runtime) patternMethod(v value.Value, sym *atom.Symbol) (value.Value, 
 		return value.Undefined, th
 	}
 	if fnOfValue(m) == nil {
-		return value.Undefined, rt.typeError("%s is not a function", rt.describe(m))
+		return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(m))
 	}
 	return m, nil
 }
@@ -1112,7 +1112,7 @@ func (rt *Runtime) setupStringRegExpMethods() {
 						return value.Undefined, th
 					}
 					if !strings.Contains(fs.String(), "g") {
-						return value.Undefined, rt.typeError("replaceAll must be called with a global RegExp")
+						return value.Undefined, rt.typeError("String.prototype.replaceAll called with a non-global RegExp argument")
 					}
 				}
 			}

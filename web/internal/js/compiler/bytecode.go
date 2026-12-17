@@ -16,6 +16,7 @@ package compiler
 import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
+	"sort"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -282,6 +283,24 @@ type Func struct {
 	// the next entry's.
 	File *file.File
 	Pos  []PosEntry
+	// Callees are its call ops' callees' source spans, by pc (and the
+	// iterables' of its ops that get iterators).
+	Callees []CalleeSpan
+}
+
+// CalleeSpan is the source span (offsets) of the callee of the call op
+// at PC (or what the op there iterates).
+type CalleeSpan struct{ PC, Start, End int32 }
+
+// Callee is the source span of the callee of the call op at pc (or
+// what the op there iterates), ok false if not known.
+func (f *Func) Callee(pc int) (start, end int, ok bool) {
+	c := f.Callees
+	i := sort.Search(len(c), func(i int) bool { return int(c[i].PC) >= pc })
+	if i == len(c) || int(c[i].PC) != pc {
+		return 0, 0, false
+	}
+	return int(c[i].Start), int(c[i].End), true
 }
 
 // PosEntry is a pc and the source offset its code came from.

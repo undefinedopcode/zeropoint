@@ -128,9 +128,11 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 
 // fc compiles one function.
 type fc struct {
-	optJumps   [][]int       // the jumps out of the optional chains being compiled (where they end early)
-	genReg     int32         // a generator's register for its generator object (-1: not one)
-	saved      map[int]int32 // parameters' arguments, kept while they're in their TDZ
+	patSrc     ast.Expression // the source of the value the pattern bound next destructures (for its messages)
+	patTop     bool           // the pattern bound next is a whole one (not in another): its messages say so
+	optJumps   [][]int        // the jumps out of the optional chains being compiled (where they end early)
+	genReg     int32          // a generator's register for its generator object (-1: not one)
+	saved      map[int]int32  // parameters' arguments, kept while they're in their TDZ
 	a          *analyzer
 	fi         *funcInfo
 	s          *scope
@@ -601,7 +603,9 @@ func (c *fc) arrayOf(list []ast.Expression, dst int32) {
 		case nil:
 			c.emitOp(OpArrAppend, dst, c.konst(value.Undefined), 1)
 		case *ast.SpreadElement:
-			c.emitOp(OpArrAppend, dst, c.operand(x.Expression), 2)
+			src := c.operand(x.Expression)
+			c.calleeAt(x.Expression)
+			c.emitOp(OpArrAppend, dst, src, 2)
 		default:
 			c.emitOp(OpArrAppend, dst, c.operand(x), 0)
 		}
@@ -762,7 +766,9 @@ func (c *fc) yieldStar(arg ast.Expression, dst int32) {
 	defer func() { c.top = save }()
 	it := int32(c.temp())
 	c.temp()
-	c.emitOp(OpGetIter, it, c.operand(arg))
+	src := c.operand(arg)
+	c.calleeAt(arg)
+	c.emitOp(OpGetIter, it, src)
 	mode, v, r := int32(c.temp()), int32(c.temp()), int32(c.temp())
 	c.emitOp(OpMov, mode, c.konst(value.Int(0)))
 	c.emitOp(OpMov, v, c.konst(value.Undefined))
@@ -797,7 +803,9 @@ func (c *fc) params(params *ast.ParameterList) {
 		if id, ok := p.Target.(*ast.Identifier); ok {
 			c.store(id.Name.String(), t, true)
 		} else {
+			c.patTop = true
 			c.bindTarget(p.Target, t, false)
+			c.patTop = false
 		}
 		c.top--
 	}
@@ -2267,6 +2275,15 @@ func callPos(callee ast.Expression) file.Idx {
 	return callee.Idx0()
 }
 
+// calleeAt notes that the call op emitted next calls callee (its
+// source's span, for the message if it isn't callable), or that the op
+// that gets an iterator iterates it.
+func (c *fc) calleeAt(callee ast.Expression) {
+	if i0, i1 := callee.Idx0(), callee.Idx1(); i0 > 0 && i1 > i0 {
+		c.f.Callees = append(c.f.Callees, CalleeSpan{c.here(), int32(i0) - 1, int32(i1) - 1})
+	}
+}
+
 // call is callee(args) (or new callee(args)) into dst: the callee, this
 // and the arguments in consecutive registers.
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
@@ -2430,10 +2447,12 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 			t := c.this(-1)
 			c.f.EvalSites = append(c.f.EvalSites, &EvalSite{scope: c.a.evalSites[id], strict: c.fi.strict, params: inParams(c.a.evalSites[id])})
 			j := c.emitOp(OpEval, dst, fr, arr, -1, t, int32(len(c.f.EvalSites)-1), 0)
+			c.calleeAt(callee)
 			c.emitOp(OpCallArr, dst, fr, arr, n)
 			c.patchAt(j, 6, c.here())
 			return
 		}
+		c.calleeAt(callee)
 		c.emitOp(OpCallArr, dst, fr, arr, n)
 		return
 	}
@@ -2456,6 +2475,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		if tail {
 			op = OpTailCall
 		}
+		c.calleeAt(callee)
 		c.emitOp(op, dst, fr, base, int32(len(args)))
 		c.patchAt(j, 6, c.here())
 		return
@@ -2463,6 +2483,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	if tail && !isNew {
 		op = OpTailCall
 	}
+	c.calleeAt(callee)
 	c.emitOp(op, dst, fr, base, int32(len(args)))
 }
 
@@ -2612,7 +2633,9 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		// (the value is the right side's)
 		v := int32(c.temp())
 		c.expr(e.Right, v)
+		c.patSrc, c.patTop = e.Right, true
 		c.bindTarget(l, v, false)
+		c.patSrc, c.patTop = nil, false
 		if dst >= 0 {
 			c.emitOp(OpMov, dst, v)
 		}
@@ -3281,7 +3304,9 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 	if st.Await {
 		c.emitOp(OpGetAsyncIter, it, c.headSource(st.Source))
 	} else {
-		c.emitOp(OpGetIter, it, c.headSource(st.Source))
+		src := c.headSource(st.Source)
+		c.calleeAt(st.Source)
+		c.emitOp(OpGetIter, it, src)
 	}
 	v := int32(c.temp())
 	depth := c.depth
@@ -3537,7 +3562,9 @@ func (c *fc) bindings(list []*ast.Binding, lexical bool) {
 		if _, ok := b.Target.(*ast.Identifier); !ok {
 			t := int32(c.temp())
 			c.expr(init, t)
+			c.patSrc, c.patTop = init, true
 			c.bindTarget(b.Target, t, lexical)
+			c.patSrc, c.patTop = nil, false
 			c.top--
 			continue
 		}

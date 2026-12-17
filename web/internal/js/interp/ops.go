@@ -77,7 +77,7 @@ func (rt *Runtime) ToPrimitive(v value.Value, hint string) (value.Value, *Throw)
 		}
 		if !ex.IsNullish() {
 			if fnOfValue(ex) == nil {
-				return value.Undefined, rt.typeError("%s is not a function", rt.describe(ex))
+				return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(ex))
 			}
 			h := hint
 			if h == "" {
@@ -504,7 +504,7 @@ func (rt *Runtime) InstanceOf(v, c value.Value) (bool, *Throw) {
 	}
 	if !h.IsNullish() {
 		if hf == nil {
-			return false, rt.typeError("%s is not a function", rt.describe(h))
+			return false, rt.typeError("%s is not a function", rt.shownAt(h))
 		}
 		r, th := rt.Call(h, c, []value.Value{v})
 		return truthy(r), th
@@ -550,7 +550,7 @@ func (rt *Runtime) ordinaryHasInstance(c, v value.Value) (bool, *Throw) {
 func (rt *Runtime) In(k, ov value.Value) (bool, *Throw) {
 	o := object.Of(ov)
 	if o == nil {
-		return false, rt.typeError("Cannot use 'in' operator to search for a key in %s", rt.typeName(ov))
+		return false, rt.typeError("Cannot use 'in' operator to search for '%s' in %s", rt.shown(k), rt.shown(ov))
 	}
 	key, th := rt.ToPropertyKey(k)
 	if th != nil {
@@ -636,6 +636,9 @@ func (rt *Runtime) protoOf(v value.Value) *object.Object {
 
 func (rt *Runtime) getPrimitive(v value.Value, key atom.Atom) (value.Value, *Throw) {
 	if v.IsNullish() {
+		if key == rt.sym.iterator.Atom() { // (V8's word for this one)
+			return value.Undefined, rt.notIterable(v, nil, 0)
+		}
 		return value.Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.typeName(v), rt.keyText(key))
 	}
 	if s := atom.StringOf(v); s != nil {
@@ -670,7 +673,7 @@ func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.At
 		if acc.Proxy != nil && !acc.Proxy.IsProxy() {
 			ok, th := rt.taSet(acc.Proxy, acc.Key, v, receiver)
 			if th == nil && !ok && strict {
-				th = rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
+				th = rt.readOnly(key, receiver)
 			}
 			return th
 		}
@@ -683,7 +686,7 @@ func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.At
 		}
 		if acc.Set.IsUndefined() {
 			if strict {
-				return rt.typeError("Cannot set property %s of %s which has only a getter", rt.Atoms.Name(key), rt.typeName(receiver))
+				return rt.typeError("Cannot set property %s of %s which has only a getter", rt.Atoms.Name(key), rt.shown(receiver))
 			}
 			return nil
 		}
@@ -705,9 +708,18 @@ func (rt *Runtime) setFailed(o *object.Object, receiver value.Value, key atom.At
 		}
 	}
 	if strict {
-		return rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
+		if _, own := o.GetOwnProperty(key); !own && !o.Extensible() && o == object.Of(receiver) {
+			return rt.typeError("Cannot add property %s, object is not extensible", rt.Atoms.Name(key))
+		}
+		return rt.readOnly(key, receiver)
 	}
 	return nil
+}
+
+// readOnly is the TypeError of a strict assignment to a read-only
+// property.
+func (rt *Runtime) readOnly(key atom.Atom, receiver value.Value) *Throw {
+	return rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeShown(receiver))
 }
 
 // toArrayLength converts v to an array length, or throws a RangeError:
@@ -723,7 +735,7 @@ func (rt *Runtime) toArrayLength(v value.Value) (uint32, *Throw) {
 	if l, ok := object.ValidLength(n); ok {
 		return l, nil
 	}
-	return 0, rt.rangeError("Invalid array length")
+	return 0, rt.rangeError("Failed to set the 'length' property on 'Array': Invalid array length") // (V8's words, for a set)
 }
 
 // Set is o.key = v.
@@ -747,7 +759,12 @@ func (rt *Runtime) setPrimitive(v value.Value, key atom.Atom, val value.Value, s
 	// setter or a Proxy, with v the receiver: nothing's made on it)
 	ok, th := rt.ordinarySet(rt.protoOf(v), key, val, v)
 	if th == nil && !ok && strict {
-		return rt.typeError("Cannot create property '%s' on %s", rt.Atoms.Name(key), rt.typeName(v))
+		if s := atom.StringOf(v); s != nil {
+			if i, ok := rt.Atoms.ArrayIndex(key); key == rt.atoms.length || ok && int(i) < s.Len() {
+				return rt.readOnly(key, v) // (its length, an index of it)
+			}
+		}
+		return rt.typeError("Cannot create property '%s' on %s", rt.Atoms.Name(key), rt.typeShown(v))
 	}
 	return th
 }
@@ -756,7 +773,9 @@ func (rt *Runtime) setPrimitive(v value.Value, key atom.Atom, val value.Value, s
 func (rt *Runtime) GetElem(v, k value.Value) (value.Value, *Throw) {
 	if v.IsNullish() {
 		var ks string
-		if sym := atom.SymbolOf(k); sym != nil {
+		if sym := atom.SymbolOf(k); sym == rt.sym.iterator {
+			return value.Undefined, rt.notIterable(v, nil, 0)
+		} else if sym != nil {
 			ks = symbolText(sym)
 		} else if str, th := rt.ToString(k); th == nil {
 			ks = str.String()
@@ -891,7 +910,7 @@ func (rt *Runtime) Delete(v value.Value, key atom.Atom, strict bool) (bool, *Thr
 		return false, th
 	}
 	if strict {
-		return false, rt.typeError("Cannot delete property '%s' of %s", rt.Atoms.Name(key), rt.typeName(v))
+		return false, rt.typeError("Cannot delete property '%s' of %s", rt.Atoms.Name(key), rt.shown(v))
 	}
 	return false, nil
 }

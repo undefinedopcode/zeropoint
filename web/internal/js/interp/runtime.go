@@ -234,6 +234,10 @@ type realmState struct {
 	glexConst  []bool
 	glexNames  map[atom.Atom]int
 
+	// Object.prototype.toString and Error.prototype.toString, as made
+	// (V8's messages show an object by which it has)
+	objToString, errToString *Function
+
 	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
 	errorProtos map[string]*object.Object
@@ -455,7 +459,7 @@ func (rt *Runtime) Run(f *compiler.Func) (value.Value, error) {
 func (rt *Runtime) Call(f, this value.Value, args []value.Value) (value.Value, *Throw) {
 	fn := fnOfValue(f)
 	if fn == nil {
-		return value.Undefined, rt.typeError("%s is not a function", rt.typeName(f))
+		return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(f))
 	}
 	return rt.callFn(fn, this, args)
 }

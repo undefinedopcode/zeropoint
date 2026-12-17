@@ -50,6 +50,12 @@ func (rt *Runtime) DetachArrayBuffer(v value.Value) bool {
 
 // toIndex is ToIndex(v).
 func (rt *Runtime) toIndex(v value.Value) (int, *Throw) {
+	return rt.toIndexAs(v, "")
+}
+
+// toIndexAs is ToIndex(v) of what ("array buffer length", "typed array
+// length": V8's words for its RangeError).
+func (rt *Runtime) toIndexAs(v value.Value, what string) (int, *Throw) {
 	if v.IsUndefined() {
 		return 0, nil
 	}
@@ -58,7 +64,13 @@ func (rt *Runtime) toIndex(v value.Value) (int, *Throw) {
 		return 0, th
 	}
 	if n < 0 || n > 9007199254740991 {
-		return 0, rt.rangeError("Invalid index: %s", rt.describe(v))
+		switch what {
+		case "array buffer length":
+			return 0, rt.rangeError("Invalid array buffer length")
+		case "":
+			return 0, rt.rangeError("Invalid index: %s", rt.shown(v))
+		}
+		return 0, rt.rangeError("Invalid %s: %s", what, rt.shown(v))
 	}
 	return int(n), nil
 }
@@ -465,7 +477,7 @@ func (rt *Runtime) taSet(o *object.Object, key atom.Atom, v, receiver value.Valu
 func (rt *Runtime) taRecord(v value.Value) (*typedArray, int, *Throw) {
 	t := rt.taOf(v)
 	if t == nil {
-		return nil, 0, rt.typeError("%s is not a typed array", rt.describe(v))
+		return nil, 0, rt.typeError("this is not a typed array.")
 	}
 	n, oob := t.length()
 	if oob {
@@ -531,7 +543,7 @@ func (rt *Runtime) taCallback(this, fn value.Value) (*typedArray, int, *Throw) {
 		return nil, 0, th
 	}
 	if fnOfValue(fn) == nil {
-		return nil, 0, rt.typeError("%s is not a function", rt.describe(fn))
+		return nil, 0, rt.typeError("%s is not a function", rt.shownAt(fn))
 	}
 	return t, n, nil
 }
@@ -599,7 +611,7 @@ func (rt *Runtime) setupTypedArrays() {
 		}
 		src, mapfn, thisArg := arg(args, 0), arg(args, 1), arg(args, 2)
 		if !mapfn.IsUndefined() && fnOfValue(mapfn) == nil {
-			return value.Undefined, rt.typeError("%s is not a function", rt.describe(mapfn))
+			return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(mapfn))
 		}
 		m, th := rt.getMethodSym(src, rt.sym.iterator.Atom())
 		if th != nil {
@@ -702,7 +714,7 @@ func (rt *Runtime) constructTA(k taKind, args []value.Value, nt *object.Object) 
 	def := rt.taProtos[k]
 	first := arg(args, 0)
 	if !isObject(first) {
-		n, th := rt.toIndex(first)
+		n, th := rt.toIndexAs(first, "typed array length")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -849,7 +861,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		if t := rt.taOf(this); t != nil {
 			return t, nil
 		}
-		return nil, rt.typeError("%s is not a typed array", rt.describe(this))
+		return nil, rt.typeError("this is not a typed array.")
 	}
 	rt.getter(tap, rt.key("buffer"), "buffer", func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		t, th := needTA(this)
@@ -1313,7 +1325,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 	rt.method(tap, "sort", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		cmp := arg(args, 0)
 		if !cmp.IsUndefined() && fnOfValue(cmp) == nil {
-			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined")
+			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined: %s", rt.shown(cmp))
 		}
 		t, n, th := rt.taRecord(this)
 		if th != nil {
@@ -1399,7 +1411,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 	rt.method(tap, "toSorted", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		cmp := arg(args, 0)
 		if !cmp.IsUndefined() && fnOfValue(cmp) == nil {
-			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined")
+			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined: %s", rt.shown(cmp))
 		}
 		t, n, th := rt.taRecord(this)
 		if th != nil {
@@ -1465,7 +1477,7 @@ func (rt *Runtime) setupArrayBuffer() {
 	ctor := rt.ctorGlobal("ArrayBuffer", 1, func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
 		return value.Undefined, rt.typeError("Constructor ArrayBuffer requires 'new'")
 	}, func(rt *Runtime, args []value.Value, nt *object.Object) (value.Value, *Throw) {
-		n, th := rt.toIndex(arg(args, 0))
+		n, th := rt.toIndexAs(arg(args, 0), "array buffer length")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -1499,7 +1511,7 @@ func (rt *Runtime) setupArrayBuffer() {
 		if b := bufferOf(this); b != nil {
 			return b, nil
 		}
-		return nil, rt.typeError("Method ArrayBuffer.prototype.%s called on incompatible receiver %s", name, rt.describe(this))
+		return nil, rt.typeError("Method ArrayBuffer.prototype.%s called on incompatible receiver %s", name, rt.shown(this))
 	}
 	rt.getter(abp, rt.key("byteLength"), "byteLength", func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		b, th := need(this, "byteLength")
@@ -1729,7 +1741,7 @@ func (rt *Runtime) setupDataView() {
 		if d := dataViewOf(this); d != nil {
 			return d, nil
 		}
-		return nil, rt.typeError("Method DataView.prototype.%s called on incompatible receiver %s", name, rt.describe(this))
+		return nil, rt.typeError("Method DataView.prototype.%s called on incompatible receiver %s", name, rt.shown(this))
 	}
 	rt.getter(dvp, rt.key("buffer"), "buffer", func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		d, th := need(this, "buffer")

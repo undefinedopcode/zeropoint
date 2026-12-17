@@ -92,7 +92,7 @@ func (rt *Runtime) setupObjectMore(c *object.Object) {
 	rt.method(c, "fromEntries", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		src := arg(args, 0)
 		if src.IsNullish() {
-			return value.Undefined, rt.typeError("%s is not iterable", rt.describe(src))
+			return value.Undefined, rt.notIterable(src, nil, 0)
 		}
 		o := rt.NewObject()
 		it, next, th := rt.getIterator(src)
@@ -133,10 +133,10 @@ func (rt *Runtime) setupObjectMore(c *object.Object) {
 	rt.method(c, "groupBy", 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		f := arg(args, 1)
 		if arg(args, 0).IsNullish() {
-			return value.Undefined, rt.typeError("Object.groupBy called on %s", rt.describe(arg(args, 0)))
+			return value.Undefined, rt.typeError("Object.groupBy called on null or undefined")
 		}
 		if fnOfValue(f) == nil {
-			return value.Undefined, rt.typeError("%s is not a function", rt.describe(f))
+			return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(f))
 		}
 		it, next, th := rt.getIterator(arg(args, 0))
 		if th != nil {

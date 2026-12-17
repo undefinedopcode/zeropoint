@@ -596,7 +596,7 @@ outer:
 				fr.pc = int32(pc)
 				callee := fnOfValue(calleeV)
 				if callee == nil {
-					name := cmp.Or(calleeText(f, pc-4), rt.typeName(calleeV))
+					name := cmp.Or(rt.calleeText(f, pc-4), rt.typeName(calleeV))
 					if isNew {
 						th = rt.typeError("%s is not a constructor", name)
 					} else {
@@ -638,7 +638,7 @@ outer:
 				}
 				if isNew {
 					if !callee.IsConstructor() {
-						th = rt.typeError("%s is not a constructor", rt.typeName(calleeV))
+						th = rt.typeError("%s is not a constructor", cmp.Or(rt.calleeText(f, pc-4), rt.typeName(calleeV)))
 						goto throw
 					}
 					if callee.code != nil {

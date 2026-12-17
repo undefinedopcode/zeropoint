@@ -52,7 +52,7 @@ func (rt *Runtime) setupReflect() {
 	rt.method(r, "apply", 3, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		f := arg(args, 0)
 		if fnOfValue(f) == nil {
-			return value.Undefined, rt.typeError("Function.prototype.apply was called on %s, which is not a function", rt.describe(f))
+			return value.Undefined, rt.typeError("Function.prototype.apply was called on %s, which is %s and not a function", rt.shown(f), rt.aType(f))
 		}
 		list, th := argList(rt, arg(args, 2))
 		if th != nil {

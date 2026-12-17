@@ -219,7 +219,7 @@ func (rt *Runtime) getMethodSym(v value.Value, key atom.Atom) (value.Value, *Thr
 		return value.Undefined, th
 	}
 	if fnOfValue(m) == nil {
-		return value.Undefined, rt.typeError("%s is not a function", rt.describe(m))
+		return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(m))
 	}
 	return m, nil
 }

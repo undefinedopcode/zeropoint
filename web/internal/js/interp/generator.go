@@ -85,7 +85,7 @@ func (rt *Runtime) genSuspend(fr *frame, gv value.Value, kind uint8) {
 func (rt *Runtime) resume(this value.Value, mode int32, v value.Value) (value.Value, *Throw) {
 	g := genOf(this)
 	if g == nil {
-		return value.Undefined, rt.typeError("%s called on an object that isn't a generator", [...]string{"next", "throw", "return"}[mode])
+		return value.Undefined, rt.typeError("Method [Generator].prototype.%s called on incompatible receiver %s", [...]string{"next", "throw", "return"}[mode], rt.shown(this))
 	}
 	switch g.state {
 	case genRunning:
@@ -262,7 +262,7 @@ func (rt *Runtime) getMethod(v value.Value, name string) (value.Value, *Throw) {
 		return value.Undefined, nil
 	}
 	if fnOfValue(m) == nil {
-		return value.Undefined, rt.typeError("%s is not a function", rt.describe(m))
+		return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(m))
 	}
 	return m, nil
 }

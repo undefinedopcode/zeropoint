@@ -1,6 +1,11 @@
 package interp
 
-import "github.com/undefinedopcode/zeropoint/web/internal/js/value"
+import (
+	"cmp"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
 
 // tailCall is OpTailCall: callee(args) with this, from fr in tail
 // position. A function with code replaces fr (its frame goes where fr's
@@ -13,7 +18,7 @@ func (rt *Runtime) tailCall(fr *frame, dst int32, calleeV, this value.Value, arg
 	none := value.Hole
 	callee := fnOfValue(calleeV)
 	if callee == nil {
-		return none, -1, rt.typeError("%s is not a function", rt.typeName(calleeV))
+		return none, -1, rt.typeError("%s is not a function", cmp.Or(rt.calleeText(fr.f, int(fr.pc)-compiler.OpTailCall.Len()), rt.typeName(calleeV)))
 	}
 	if callee.code == nil || callee.code.Class != 0 || callee.code.Realm != rt.realmID {
 		res, th := rt.callFn(callee, this, args)

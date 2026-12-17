@@ -350,7 +350,7 @@ func (rt *Runtime) setupCollection(set bool) {
 		if d := mapDataOf(v, set); d != nil {
 			return d, nil
 		}
-		return nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, m, rt.describe(v))
+		return nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, m, rt.shown(v))
 	}
 	method := func(m string, length int, f func(rt *Runtime, d *mapData, this value.Value, args []value.Value) (value.Value, *Throw)) *Function {
 		return rt.method(proto, m, length, func(rt *Runtime, tv value.Value, args []value.Value) (value.Value, *Throw) {
@@ -378,7 +378,7 @@ func (rt *Runtime) setupCollection(set bool) {
 		method("getOrInsertComputed", 2, func(rt *Runtime, d *mapData, _ value.Value, args []value.Value) (value.Value, *Throw) {
 			f := arg(args, 1)
 			if fnOfValue(f) == nil {
-				return value.Undefined, rt.typeError("%s is not a function", rt.describe(f))
+				return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(f))
 			}
 			k := normKey(arg(args, 0))
 			if v, ok := d.get(k); ok {
@@ -413,7 +413,7 @@ func (rt *Runtime) setupCollection(set bool) {
 	method("forEach", 1, func(rt *Runtime, d *mapData, this value.Value, args []value.Value) (value.Value, *Throw) {
 		f := arg(args, 0)
 		if fnOfValue(f) == nil {
-			return value.Undefined, rt.typeError("%s is not a function", rt.describe(f))
+			return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(f))
 		}
 		it := d.iter(0)
 		for {
@@ -446,7 +446,7 @@ func (rt *Runtime) setupCollection(set bool) {
 			it, _ = o.Host().(*mapIter)
 		}
 		if it == nil || it.set != set {
-			return value.Undefined, rt.typeError("next method called on an incompatible receiver %s", rt.describe(tv))
+			return value.Undefined, rt.typeError("next method called on an incompatible receiver %s", rt.shown(tv))
 		}
 		e, ok := it.next()
 		if !ok {
@@ -494,10 +494,10 @@ func (rt *Runtime) setupCollection(set bool) {
 		rt.method(&ctor.Object, "groupBy", 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 			f := arg(args, 1)
 			if fnOfValue(f) == nil {
-				return value.Undefined, rt.typeError("%s is not a function", rt.describe(f))
+				return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(f))
 			}
 			if arg(args, 0).IsNullish() {
-				return value.Undefined, rt.typeError("Map.groupBy called on %s", rt.describe(arg(args, 0)))
+				return value.Undefined, rt.typeError("Map.groupBy called on null or undefined")
 			}
 			it, next, th := rt.getIterator(arg(args, 0))
 			if th != nil {
@@ -590,7 +590,7 @@ func (rt *Runtime) setupWeakCollections() {
 					return w, nil
 				}
 			}
-			return nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, m, rt.describe(v))
+			return nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, m, rt.shown(v))
 		}
 		method := func(m string, length int, f func(rt *Runtime, w *weakData, this value.Value, args []value.Value) (value.Value, *Throw)) {
 			rt.method(proto, m, length, func(rt *Runtime, tv value.Value, args []value.Value) (value.Value, *Throw) {
@@ -636,7 +636,7 @@ func (rt *Runtime) setupWeakCollections() {
 					return value.Undefined, invalid(rt, k)
 				}
 				if fnOfValue(f) == nil {
-					return value.Undefined, rt.typeError("%s is not a function", rt.describe(f))
+					return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(f))
 				}
 				if v, ok := w.m[weakKey(k)]; ok {
 					return v, nil
@@ -797,7 +797,7 @@ func (rt *Runtime) eachKey(r setRecord, f func(k value.Value) (stop bool)) *Thro
 		return th
 	}
 	if fnOfValue(next) == nil {
-		return rt.typeError("%s is not a function", rt.describe(next))
+		return rt.typeError("%s is not a function", rt.shownAt(next))
 	}
 	for {
 		v, done, th := rt.iterStep(it, next)
@@ -831,7 +831,7 @@ func (rt *Runtime) setupSetMethods(proto *object.Object) {
 		rt.method(proto, name, 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 			d := mapDataOf(this, true)
 			if d == nil {
-				return value.Undefined, rt.typeError("Method Set.prototype.%s called on incompatible receiver %s", name, rt.describe(this))
+				return value.Undefined, rt.typeError("Method Set.prototype.%s called on incompatible receiver %s", name, rt.shown(this))
 			}
 			r, th := rt.getSetRecord(arg(args, 0))
 			if th != nil {

@@ -180,7 +180,7 @@ func (rt *Runtime) setupObject() {
 		p, ok, th := rt.getOwnProperty(o, key)
 		return value.Bool(ok && p.Flags&object.Enumerable != 0), th
 	})
-	rt.method(op, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+	rt.objToString = rt.method(op, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		return rt.objectToString(this)
 	})
 	rt.method(op, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
@@ -216,7 +216,7 @@ func (rt *Runtime) setupObject() {
 		}
 		p := object.Of(pv)
 		if p == nil && !pv.IsNull() {
-			return value.Undefined, rt.typeError("Object prototype may only be an Object or null")
+			return value.Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.shown(pv))
 		}
 		o := object.Of(v)
 		if o == nil {
@@ -224,7 +224,7 @@ func (rt *Runtime) setupObject() {
 		}
 		ok, th := rt.setPrototypeOf(o, p)
 		if th == nil && !ok {
-			th = rt.typeError("Cannot set the prototype of %s", rt.describe(v))
+			th = rt.protoRefused(o, p)
 		}
 		return v, th
 	})
@@ -232,7 +232,7 @@ func (rt *Runtime) setupObject() {
 		pv := arg(args, 0)
 		p := object.Of(pv)
 		if p == nil && !pv.IsNull() {
-			return value.Undefined, rt.typeError("Object prototype may only be an Object or null")
+			return value.Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.shown(pv))
 		}
 		o := object.New(rt.Realm, p)
 		if props := arg(args, 1); !props.IsUndefined() {
@@ -550,7 +550,7 @@ const (
 func (rt *Runtime) toPropertyDescriptor(v value.Value) (descriptor, *Throw) {
 	o := object.Of(v)
 	if o == nil {
-		return descriptor{}, rt.typeError("Property description must be an object")
+		return descriptor{}, rt.typeError("Property description must be an object: %s", rt.shown(v))
 	}
 	var d descriptor
 	d.Getter, d.Setter = value.Undefined, value.Undefined
@@ -588,24 +588,24 @@ func (rt *Runtime) toPropertyDescriptor(v value.Value) (descriptor, *Throw) {
 		return d, th
 	}
 	for _, gs := range []struct {
-		name string
-		bit  uint8
-		dst  *value.Value
-	}{{"get", hasGet, &d.Getter}, {"set", hasSet, &d.Setter}} {
+		name, what string
+		bit        uint8
+		dst        *value.Value
+	}{{"get", "Getter", hasGet, &d.Getter}, {"set", "Setter", hasSet, &d.Setter}} {
 		x, ok, th := field(gs.name, gs.bit)
 		if th != nil {
 			return d, th
 		}
 		if ok {
 			if !x.IsUndefined() && fnOfValue(x) == nil {
-				return d, rt.typeError("Getter or setter must be a function: %s", rt.typeName(x))
+				return d, rt.typeError("%s must be a function: %s", gs.what, rt.shown(x))
 			}
 			*gs.dst = x
 		}
 	}
 	if d.has&(hasGet|hasSet) != 0 {
 		if d.has&(hasValue|hasWritable) != 0 {
-			return d, rt.typeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute")
+			return d, rt.typeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, %s", rt.shown(v))
 		}
 		d.Flags |= object.IsAccessor
 	}
@@ -821,7 +821,7 @@ func (rt *Runtime) setupFunction() {
 	}, fp)
 	rt.method(fp, "call", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if fnOfValue(this) == nil {
-			return value.Undefined, rt.typeError("Function.prototype.call called on a non-function")
+			return value.Undefined, rt.typeError("Function.prototype.call was called on %s, which is %s and not a function", rt.shown(this), rt.aType(this))
 		}
 		t := arg(args, 0)
 		if len(args) > 0 {
@@ -831,7 +831,7 @@ func (rt *Runtime) setupFunction() {
 	})
 	rt.method(fp, "apply", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if fnOfValue(this) == nil {
-			return value.Undefined, rt.typeError("Function.prototype.apply called on a non-function")
+			return value.Undefined, rt.typeError("Function.prototype.apply was called on %s, which is %s and not a function", rt.shown(this), rt.aType(this))
 		}
 		list, th := rt.listFromArrayLike(arg(args, 1))
 		if th != nil {
@@ -1042,7 +1042,7 @@ func (rt *Runtime) setupNumber() {
 	rt.constant(c, "MAX_SAFE_INTEGER", value.Float(1<<53-1))
 	rt.constant(c, "MIN_SAFE_INTEGER", value.Float(-(1<<53 - 1)))
 	rt.constant(c, "EPSILON", value.Float(math.Nextafter(1, 2)-1))
-	thisNum := func(rt *Runtime, this value.Value) (value.Value, *Throw) {
+	thisNum := func(rt *Runtime, this value.Value, method string) (value.Value, *Throw) {
 		if this.IsNumber() {
 			return this, nil
 		}
@@ -1051,13 +1051,13 @@ func (rt *Runtime) setupNumber() {
 				return v, nil
 			}
 		}
-		return value.Undefined, rt.typeError("Number.prototype method called on incompatible receiver")
+		return value.Undefined, rt.typeError("Number.prototype.%s requires that 'this' be a Number", method)
 	}
 	rt.method(np, "valueOf", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		return thisNum(rt, this)
+		return thisNum(rt, this, "valueOf")
 	})
 	rt.method(np, "toString", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		n, th := thisNum(rt, this)
+		n, th := thisNum(rt, this, "toString")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -1160,7 +1160,7 @@ func (rt *Runtime) setupBoolean() {
 		}
 		return rt.newPrimitiveObject(p, value.Bool(truthy(arg(args, 0)))).Value(), nil
 	}, bp)
-	thisBool := func(rt *Runtime, this value.Value) (value.Value, *Throw) {
+	thisBool := func(rt *Runtime, this value.Value, method string) (value.Value, *Throw) {
 		if this.IsBool() {
 			return this, nil
 		}
@@ -1169,13 +1169,13 @@ func (rt *Runtime) setupBoolean() {
 				return v, nil
 			}
 		}
-		return value.Undefined, rt.typeError("Boolean.prototype method called on incompatible receiver")
+		return value.Undefined, rt.typeError("Boolean.prototype.%s requires that 'this' be a Boolean", method)
 	}
 	rt.method(bp, "valueOf", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		return thisBool(rt, this)
+		return thisBool(rt, this, "valueOf")
 	})
 	rt.method(bp, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		b, th := thisBool(rt, this)
+		b, th := thisBool(rt, this, "toString")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -1221,10 +1221,10 @@ func (rt *Runtime) setupErrors() {
 		return self
 	}
 	errCtor := mk("Error", ep, nil)
-	rt.method(ep, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+	rt.errToString = rt.method(ep, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		o := object.Of(this)
 		if o == nil {
-			return value.Undefined, rt.typeError("Error.prototype.toString called on non-object")
+			return value.Undefined, rt.typeError("Method Error.prototype.toString called on incompatible receiver %s", rt.shown(this))
 		}
 		part := func(k atom.Atom, def string) (*atom.String, *Throw) {
 			v, th := rt.getProp(this, o, k)

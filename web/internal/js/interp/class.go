@@ -48,7 +48,7 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 			F.alt.ctor = func(rt *Runtime, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
 				pf := fnOf(F.Proto())
 				if pf == nil || !pf.IsConstructor() {
-					return value.Undefined, rt.typeError("Super constructor is not a constructor")
+					return value.Undefined, rt.notSuperCtor(F.Proto(), F)
 				}
 				v, th := rt.construct(pf, args, newTarget)
 				if th == nil {
@@ -80,7 +80,7 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 func (rt *Runtime) superCall(fr *frame, args []value.Value) (value.Value, int32, *Throw) {
 	pf := fnOf(fr.fn.Proto())
 	if pf == nil || !pf.IsConstructor() {
-		return value.Hole, -1, rt.typeError("Super constructor %s of anonymous class is not a constructor", rt.describe(fr.fn.Proto().Value()))
+		return value.Hole, -1, rt.notSuperCtor(fr.fn.Proto(), fr.fn)
 	}
 	newTarget := object.Of(fr.this)
 	idx := len(rt.frames) - 1
@@ -102,7 +102,7 @@ func (rt *Runtime) superCall(fr *frame, args []value.Value) (value.Value, int32,
 func (rt *Runtime) superCallArrow(ctor *Function, nt *object.Object, args []value.Value) (value.Value, int32, *Throw) {
 	pf := fnOf(ctor.Proto())
 	if pf == nil || !pf.IsConstructor() {
-		return value.Hole, -1, rt.typeError("Super constructor %s of anonymous class is not a constructor", rt.describe(ctor.Proto().Value()))
+		return value.Hole, -1, rt.notSuperCtor(ctor.Proto(), ctor)
 	}
 	this, th := rt.construct(pf, args, nt)
 	if th != nil {
@@ -130,7 +130,7 @@ func (rt *Runtime) superCallArrow(ctor *Function, nt *object.Object, args []valu
 func (rt *Runtime) setWithReceiver(o *object.Object, key atom.Atom, v, receiver value.Value, strict bool) *Throw {
 	ok, th := rt.ordinarySet(o, key, v, receiver)
 	if th == nil && !ok && strict {
-		return rt.typeError("Cannot assign to read only property '%s' of %s", rt.Atoms.Name(key), rt.typeName(receiver))
+		return rt.readOnly(key, receiver)
 	}
 	return th
 }

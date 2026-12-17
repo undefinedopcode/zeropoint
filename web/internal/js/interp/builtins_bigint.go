@@ -54,7 +54,7 @@ func (rt *Runtime) bigArith(op compiler.Op, x, y value.Value) (value.Value, *Thr
 		}
 	case compiler.OpExp:
 		if b.Sign() < 0 {
-			return value.Undefined, rt.rangeError("Exponent must be non-negative")
+			return value.Undefined, rt.rangeError("Exponent must be positive")
 		}
 		if a.CmpAbs(bigOne) > 0 && (!b.IsInt64() || b.Int64()*int64(a.BitLen()-1) > maxBigBits) {
 			return value.Undefined, rt.rangeError("Maximum BigInt size exceeded")

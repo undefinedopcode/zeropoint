@@ -1,8 +1,10 @@
 package interp
 
 import (
+	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -94,7 +96,7 @@ func jsonParse[T byte | uint16](rt *Runtime, s []T) (value.Value, *Throw) {
 	}
 	p.ws()
 	if p.i < len(p.s) {
-		return value.Undefined, p.unexpected()
+		return value.Undefined, p.expected("Unexpected non-whitespace character after JSON")
 	}
 	return v, nil
 }
@@ -110,15 +112,73 @@ func (p *jsonParser[T]) ws() {
 	}
 }
 
+// (The messages are V8's.)
+
+// at is " in JSON at position N (line L column C)", for the parser where
+// it is.
+func (p *jsonParser[T]) at() string {
+	line, col := 1, 1
+	for k := 0; k < p.i && k < len(p.s); k++ {
+		if p.s[k] == '\n' {
+			line, col = line+1, 1
+		} else {
+			col++
+		}
+	}
+	return fmt.Sprintf(" in JSON at position %d (line %d column %d)", p.i, line, col)
+}
+
+// expected is the error what (where what was wanted, and isn't).
+func (p *jsonParser[T]) expected(what string) *Throw {
+	if what == "Unexpected non-whitespace character after JSON" {
+		return p.rt.syntaxError("%s%s", what, strings.TrimPrefix(p.at(), " in JSON"))
+	}
+	return p.rt.syntaxError("%s%s", what, p.at())
+}
+
+// text is s[from:to] as a string.
+func (p *jsonParser[T]) text(from, to int) string {
+	var b strings.Builder
+	for _, c := range p.s[from:to] {
+		r := rune(c)
+		if r >= 0xd800 && r < 0xe000 {
+			r = 0xfffd
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// unexpected is the error for what's at the parser, where nothing in
+// particular was wanted: the token, with the text around it.
 func (p *jsonParser[T]) unexpected() *Throw {
 	if p.i >= len(p.s) {
 		return p.rt.syntaxError("Unexpected end of JSON input")
 	}
-	c := rune(p.s[p.i])
-	if c >= 0xd800 && c < 0xe000 {
-		c = 0xfffd
+	switch all := p.text(0, len(p.s)); all {
+	case "undefined", "NaN", "Infinity", "[object Object]":
+		return p.rt.syntaxError("\"%s\" is not valid JSON", all)
 	}
-	return p.rt.syntaxError("Unexpected token '%c', at position %d is not valid JSON", c, p.i)
+	switch c := p.s[p.i]; {
+	case c == '"':
+		return p.expected("Unexpected string")
+	case c == '-' || c >= '0' && c <= '9':
+		return p.expected("Unexpected number")
+	}
+	tok := p.text(p.i, p.i+1)
+	const ctx = 10
+	if len(p.s) < 2*ctx+1 {
+		return p.rt.syntaxError("Unexpected token '%s', \"%s\" is not valid JSON", tok, p.text(0, len(p.s)))
+	}
+	from, to := max(p.i-ctx, 0), min(p.i+ctx, len(p.s))
+	pre, post := "...", "..."
+	if from == 0 {
+		pre = ""
+	}
+	if to == len(p.s) {
+		post = ""
+	}
+	return p.rt.syntaxError("Unexpected token '%s', %s\"%s\"%s is not valid JSON", tok, pre, p.text(from, to), post)
 }
 
 func (p *jsonParser[T]) lit(w string, v value.Value) (value.Value, *Throw) {
@@ -176,13 +236,16 @@ func (p *jsonParser[T]) number() (value.Value, *Throw) {
 	if p.i < len(p.s) && p.s[p.i] == '0' {
 		p.i++
 	} else if p.digits() == 0 {
+		if neg {
+			return value.Undefined, p.expected("No number after minus sign")
+		}
 		return value.Undefined, p.unexpected()
 	}
 	intEnd := p.i
 	if p.i < len(p.s) && p.s[p.i] == '.' {
 		p.i++
 		if p.digits() == 0 {
-			return value.Undefined, p.unexpected()
+			return value.Undefined, p.expected("Unterminated fractional number")
 		}
 	}
 	if p.i < len(p.s) && (p.s[p.i] == 'e' || p.s[p.i] == 'E') {
@@ -191,7 +254,7 @@ func (p *jsonParser[T]) number() (value.Value, *Throw) {
 			p.i++
 		}
 		if p.digits() == 0 {
-			return value.Undefined, p.unexpected()
+			return value.Undefined, p.expected("Exponent part is missing a number")
 		}
 	}
 	if p.i == intEnd && intEnd-start <= 10 {
@@ -253,7 +316,7 @@ func (p *jsonParser[T]) str() (*atom.String, *Throw) {
 	}
 	for {
 		if p.i >= len(p.s) {
-			return nil, p.rt.syntaxError("Unterminated string in JSON at position %d", p.i)
+			return nil, p.expected("Unterminated string")
 		}
 		c := uint16(p.s[p.i])
 		switch {
@@ -262,7 +325,7 @@ func (p *jsonParser[T]) str() (*atom.String, *Throw) {
 			p.buf = u
 			return atom.FromUTF16(append([]uint16(nil), u...)), nil
 		case c < 0x20:
-			return nil, p.rt.syntaxError("Bad control character in string literal in JSON at position %d", p.i)
+			return nil, p.expected("Bad control character in string literal")
 		case c != '\\':
 			u = append(u, c)
 			p.i++
@@ -289,13 +352,13 @@ func (p *jsonParser[T]) str() (*atom.String, *Throw) {
 			u = append(u, '\t')
 		case 'u':
 			if p.i+4 > len(p.s) {
-				return nil, p.rt.syntaxError("Bad Unicode escape in JSON at position %d", p.i)
+				return nil, p.expected("Bad Unicode escape")
 			}
 			r := 0
 			for k := 0; k < 4; k++ {
 				h := hexVal(uint16(p.s[p.i+k]))
 				if h < 0 {
-					return nil, p.rt.syntaxError("Bad Unicode escape in JSON at position %d", p.i)
+					return nil, p.expected("Bad Unicode escape")
 				}
 				r = r<<4 | h
 			}
@@ -303,7 +366,7 @@ func (p *jsonParser[T]) str() (*atom.String, *Throw) {
 			u = append(u, uint16(r))
 		default:
 			p.i--
-			return nil, p.rt.syntaxError("Bad escaped character in JSON at position %d", p.i)
+			return nil, p.expected("Bad escaped character")
 		}
 	}
 }
@@ -338,7 +401,7 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 		vals = append(vals, v)
 		p.ws()
 		if p.i >= len(p.s) {
-			return value.Undefined, p.unexpected()
+			return value.Undefined, p.expected("Expected ',' or ']' after array element")
 		}
 		switch p.s[p.i] {
 		case ',':
@@ -347,7 +410,7 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 			p.i++
 			return object.NewArrayOf(p.rt.Realm, p.rt.ArrayProto, vals).Value(), nil
 		default:
-			return value.Undefined, p.unexpected()
+			return value.Undefined, p.expected("Expected ',' or ']' after array element")
 		}
 	}
 }
@@ -360,10 +423,13 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 		p.i++
 		return o.Value(), nil
 	}
-	for {
+	for first := true; ; first = false {
 		p.ws()
 		if p.i >= len(p.s) || p.s[p.i] != '"' {
-			return value.Undefined, p.unexpected()
+			if first {
+				return value.Undefined, p.expected("Expected property name or '}'")
+			}
+			return value.Undefined, p.expected("Expected double-quoted property name")
 		}
 		k, th := p.str()
 		if th != nil {
@@ -371,7 +437,7 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 		}
 		p.ws()
 		if p.i >= len(p.s) || p.s[p.i] != ':' {
-			return value.Undefined, p.unexpected()
+			return value.Undefined, p.expected("Expected ':' after property name")
 		}
 		p.i++
 		p.ws()
@@ -381,8 +447,8 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 		}
 		o.DefineOwnProperty(p.rt.Atoms.Intern(k), object.Property{Value: v, Flags: object.Default})
 		p.ws()
-		if p.i >= len(p.s) {
-			return value.Undefined, p.unexpected()
+		if p.i >= len(p.s) || p.s[p.i] != ',' && p.s[p.i] != '}' {
+			return value.Undefined, p.expected("Expected ',' or '}' after property value")
 		}
 		switch p.s[p.i] {
 		case ',':
@@ -390,8 +456,6 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 		case '}':
 			p.i++
 			return o.Value(), nil
-		default:
-			return value.Undefined, p.unexpected()
 		}
 	}
 }

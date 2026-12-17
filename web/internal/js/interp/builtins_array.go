@@ -17,7 +17,17 @@ type arrayLike struct {
 	o  *object.Object
 }
 
-func (rt *Runtime) arrayThis(this value.Value) (arrayLike, int, *Throw) {
+// requiresCoercible are the array methods whose this, null or
+// undefined, V8 says so of (the others say ToObject's message).
+var requiresCoercible = map[string]bool{
+	"forEach": true, "map": true, "filter": true, "some": true, "every": true, "find": true, "findIndex": true,
+	"findLast": true, "findLastIndex": true, "reduce": true, "reduceRight": true,
+}
+
+func (rt *Runtime) arrayThis(this value.Value, method string) (arrayLike, int, *Throw) {
+	if this.IsNullish() && requiresCoercible[method] {
+		return arrayLike{}, 0, rt.typeError("Array.prototype.%s called on null or undefined", method)
+	}
 	o, th := rt.ToObject(this)
 	if th != nil {
 		return arrayLike{}, 0, th
@@ -56,7 +66,7 @@ func (a arrayLike) del(i int) *Throw {
 	if ok, th := a.rt.deleteProperty(a.o, a.key(i)); th != nil {
 		return th
 	} else if !ok {
-		return a.rt.typeError("Cannot delete property '%d' of %s", i, a.rt.typeName(a.v))
+		return a.rt.typeError("Cannot delete property '%d' of %s", i, a.rt.shown(a.v))
 	}
 	return nil
 }
@@ -83,7 +93,7 @@ func (rt *Runtime) relIndex(v value.Value, n int, def int) (int, *Throw) {
 
 func (rt *Runtime) callback(v value.Value, method string) (value.Value, *Throw) {
 	if fnOfValue(v) == nil {
-		return value.Undefined, rt.typeError("%s is not a function (in Array.prototype.%s)", rt.typeName(v), method)
+		return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(v))
 	}
 	return v, nil
 }
@@ -149,7 +159,7 @@ func (rt *Runtime) setupArray() {
 				return value.Number(float64(o.Length())), nil
 			}
 		}
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "push")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -165,7 +175,7 @@ func (rt *Runtime) setupArray() {
 		return value.Number(float64(n)), a.setLength(n)
 	})
 	rt.method(ap, "pop", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "pop")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -182,7 +192,7 @@ func (rt *Runtime) setupArray() {
 		return v, a.setLength(n - 1)
 	})
 	rt.method(ap, "shift", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "shift")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -202,7 +212,7 @@ func (rt *Runtime) setupArray() {
 		return first, a.setLength(n - 1)
 	})
 	rt.method(ap, "unshift", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "unshift")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -222,7 +232,7 @@ func (rt *Runtime) setupArray() {
 		return value.Number(float64(n + len(args))), a.setLength(n + len(args))
 	})
 	rt.method(ap, "slice", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "slice")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -256,7 +266,7 @@ func (rt *Runtime) setupArray() {
 		return out.o.Value(), out.setLength(max(j, 0))
 	})
 	rt.method(ap, "splice", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "splice")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -371,7 +381,7 @@ func (rt *Runtime) setupArray() {
 		return out.o.Value(), out.setLength(n)
 	})
 	join := func(rt *Runtime, this value.Value, sepv value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "concat")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -441,7 +451,7 @@ func (rt *Runtime) setupArray() {
 		return rt.Call(f, o.Value(), nil)
 	})
 	rt.method(ap, "reverse", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "reverse")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -488,7 +498,7 @@ func (rt *Runtime) setupArray() {
 	})
 	search := func(name string, last, includes bool) {
 		rt.method(ap, name, 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-			a, n, th := rt.arrayThis(this)
+			a, n, th := rt.arrayThis(this, name)
 			if th != nil {
 				return value.Undefined, th
 			}
@@ -560,7 +570,7 @@ func (rt *Runtime) setupArray() {
 	)
 	iterate := func(name string, kind int) {
 		rt.method(ap, name, 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-			a, n, th := rt.arrayThis(this)
+			a, n, th := rt.arrayThis(this, name)
 			if th != nil {
 				return value.Undefined, th
 			}
@@ -651,7 +661,7 @@ func (rt *Runtime) setupArray() {
 	iterate("findIndex", itFindIndex)
 	reduce := func(name string, right bool) {
 		rt.method(ap, name, 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-			a, n, th := rt.arrayThis(this)
+			a, n, th := rt.arrayThis(this, name)
 			if th != nil {
 				return value.Undefined, th
 			}
@@ -704,7 +714,7 @@ func (rt *Runtime) setupArray() {
 	reduce("reduce", false)
 	reduce("reduceRight", true)
 	rt.method(ap, "fill", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "fill")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -726,9 +736,9 @@ func (rt *Runtime) setupArray() {
 	rt.method(ap, "sort", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		cmp := arg(args, 0)
 		if !cmp.IsUndefined() && fnOfValue(cmp) == nil {
-			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined")
+			return value.Undefined, rt.typeError("The comparison function must be either a function or undefined: %s", rt.shown(cmp))
 		}
-		a, n, th := rt.arrayThis(this)
+		a, n, th := rt.arrayThis(this, "sort")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -800,7 +810,7 @@ func (rt *Runtime) moveElems(a arrayLike, from, to, count int) *Throw {
 func (rt *Runtime) arrayFrom(c value.Value, array *Function, args []value.Value) (value.Value, *Throw) {
 	items, mapfn, thisArg := arg(args, 0), arg(args, 1), arg(args, 2)
 	if !mapfn.IsUndefined() && fnOfValue(mapfn) == nil {
-		return value.Undefined, rt.typeError("%s is not a function", rt.describe(mapfn))
+		return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(mapfn))
 	}
 	cf := fnOfValue(c)
 	custom := cf != nil && cf != array && cf.IsConstructor()
@@ -843,7 +853,7 @@ func (rt *Runtime) arrayFrom(c value.Value, array *Function, args []value.Value)
 	}
 	if !m.IsNullish() {
 		if fnOfValue(m) == nil {
-			return value.Undefined, rt.typeError("%s is not a function", rt.describe(m))
+			return value.Undefined, rt.typeError("%s is not a function", rt.shownAt(m))
 		}
 		a, th := create(nil)
 		if th != nil {

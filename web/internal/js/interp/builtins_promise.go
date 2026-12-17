@@ -396,7 +396,7 @@ func (rt *Runtime) setupPromise() {
 	ctor := func(rt *Runtime, args []value.Value, nt *object.Object) (value.Value, *Throw) {
 		ex := arg(args, 0)
 		if fnOfValue(ex) == nil {
-			return value.Undefined, rt.typeError("Promise resolver %s is not a function", rt.describe(ex))
+			return value.Undefined, rt.typeError("Promise resolver %s is not a function", rt.shown(ex))
 		}
 		proto, th := rt.protoFromConstructor(nt, rt.promiseProto)
 		if th != nil {
@@ -425,7 +425,7 @@ func (rt *Runtime) setupPromise() {
 		if p := promiseOf(this); p != nil {
 			return p, nil
 		}
-		return nil, rt.typeError("Method Promise.prototype.%s called on incompatible receiver %s", m, rt.describe(this))
+		return nil, rt.typeError("Method Promise.prototype.%s called on incompatible receiver %s", m, rt.shown(this))
 	}
 	rt.method(pp, "then", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		p, th := thisPromise(rt, this, "then")
@@ -448,7 +448,7 @@ func (rt *Runtime) setupPromise() {
 	})
 	rt.method(pp, "finally", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if !isObject(this) {
-			return value.Undefined, rt.typeError("Method Promise.prototype.finally called on incompatible receiver %s", rt.describe(this))
+			return value.Undefined, rt.typeError("Method Promise.prototype.finally called on incompatible receiver %s", rt.shown(this))
 		}
 		C, th := rt.speciesConstructor(this, P)
 		if th != nil {

@@ -132,6 +132,10 @@ func (c *fc) arrayPattern(p *ast.ArrayPattern, v int32, lexical bool) {
 	defer func() { c.top = save }()
 	it := int32(c.temp())
 	c.temp() // (its next method)
+	if c.patSrc != nil {
+		c.calleeAt(c.patSrc)
+	}
+	c.patSrc, c.patTop = nil, false
 	c.emitOp(OpGetIter, it, v)
 	exc := int32(c.temp())
 	var fin *finInfo
@@ -187,6 +191,19 @@ func (c *fc) objectPattern(p *ast.ObjectPattern, v int32, lexical bool) {
 	save := c.top
 	defer func() { c.top = save }()
 	o := int32(c.temp())
+	// (for the message if v's null or undefined: the pattern's span at
+	// the op, and next to it the value's, or -1 for a pattern in another)
+	at := c.here()
+	c.calleeAt(p)
+	switch {
+	case c.patSrc != nil:
+		if i0, i1 := c.patSrc.Idx0(), c.patSrc.Idx1(); i0 > 0 && i1 > i0 {
+			c.f.Callees = append(c.f.Callees, CalleeSpan{at + 1, int32(i0) - 1, int32(i1) - 1})
+		}
+	case !c.patTop:
+		c.f.Callees = append(c.f.Callees, CalleeSpan{at + 1, -1, -1})
+	}
+	c.patSrc, c.patTop = nil, false
 	c.emitOp(OpToObject, o, v)
 	// (with a rest, every key is kept, in registers from kb)
 	kb, n := int32(c.top), int32(0)

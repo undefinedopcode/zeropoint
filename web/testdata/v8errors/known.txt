@@ -60,100 +60,15 @@ info	captured
 info	prepared
 info	stackTraceLimit
 info	thrownFromTopLevel
-runtime	'a' in 'b'
-runtime	'a' in 1
-runtime	'a'.repeat(Infinity)
-runtime	'a'.replaceAll(/a/, '')
-runtime	'abc'.localeCompare('b', 'zz-invalid-tag-$')
-runtime	'use strict'; 'abc'.length = 1
-runtime	'use strict'; (1).x = 1
-runtime	'use strict'; Object.freeze({a: 1}).a = 2
-runtime	'use strict'; Symbol().x = 1
-runtime	'use strict'; delete Object.prototype
-runtime	'use strict'; var o = Object.freeze([]); o.push(1)
-runtime	'use strict'; var o = Object.freeze({}); o.b = 1
-runtime	'use strict'; var o = {get x(){ return 1 }}; o.x = 2
-runtime	'use strict'; var s = 'abc'; s[0] = 'x'
-runtime	'x'.repeat(2 ** 30)
 runtime	(function () { return arguments.callee.caller.caller })()
-runtime	(void 0)()
-runtime	({[Symbol.toPrimitive]: 1}) + ''
-runtime	2n ** -1n
-runtime	AggregateError(1)
-runtime	Array.from(1, 1)
-runtime	Array.prototype.forEach.call(null)
 runtime	Atomics.add(1)
-runtime	Boolean.prototype.valueOf.call(1)
-runtime	Date.prototype.getTime.call(1)
-runtime	Error.prototype.toString.call(1)
-runtime	Function.prototype.apply.call(1)
-runtime	Function.prototype.call.call(1)
-runtime	Intl.getCanonicalLocales('x y')
-runtime	Iterator.from(1)
-runtime	JSON.parse('"\u0001"')
-runtime	JSON.parse('[1')
-runtime	JSON.parse('[1,]')
-runtime	JSON.parse('x')
-runtime	JSON.parse('{"a":1}x')
-runtime	JSON.parse('{')
-runtime	JSON.parse('{a:1}')
-runtime	JSON.parse(undefined)
-runtime	Map.prototype.get.call({})
-runtime	Number.prototype.toFixed.call('x')
-runtime	Number.prototype.toString.call('x')
-runtime	Object.create(1)
-runtime	Object.defineProperty({}, 'x', 1)
-runtime	Object.defineProperty({}, 'x', {get(){}, value: 1})
-runtime	Object.defineProperty({}, 'x', {get: 1})
-runtime	Object.fromEntries(1)
-runtime	Object.groupBy(null)
-runtime	Object.preventExtensions([]).push(1)
-runtime	Object.setPrototypeOf({}, 1)
-runtime	Reflect.apply(1)
-runtime	Symbol.prototype.toString.call(1)
-runtime	Uint8Array.from(1, 1)
-runtime	Uint8Array.prototype.set.call(1)
-runtime	[1].find(1)
-runtime	[1].map()
-runtime	[1].sort(1)
-runtime	[].forEach(1)
-runtime	[].length = -1
-runtime	[].length = 2 ** 32
-runtime	[].values().map(1)
-runtime	[].x()
-runtime	class A extends null {} new A()
 runtime	class A { #m() {} static f(o) { o.#m() } } A.f({})
-runtime	for (const a of {}) {}
-runtime	function f({a}) {} f()
-runtime	new (() => 1)
-runtime	new (async function () {})
-runtime	new ArrayBuffer(-1)
-runtime	new ArrayBuffer(2 ** 53)
-runtime	new Date().toLocaleString('zz-invalid-tag-$')
-runtime	new Intl.NumberFormat('en', {style: 'x'})
-runtime	new Math.max()
-runtime	new Set(1)
-runtime	new Uint8Array(-1)
 runtime	setTimeout.call(1)
 runtime	structuredClone(() => 1)
 runtime	structuredClone(Symbol())
-runtime	undefined[Symbol.iterator]
-runtime	var [a] = {}
-runtime	var a = []; a.length = 1.5
-runtime	var a = {}; Object.setPrototypeOf(Object.prototype, a)
-runtime	var a = {}; var b = Object.create(a); Object.setPrototypeOf(a, b)
 runtime	var b = new ArrayBuffer(1); structuredClone(b, {transfer: [b]}); new Uint8Array(b)[0] = 1; b.slice()
-runtime	var g = function* () {}(); g.next.call({})
-runtime	var it = {[Symbol.iterator]: 1}; [...it]
 runtime	var o = {a: [{}]}; o.a[0].b = o; JSON.stringify(o)
-runtime	var o = {a: {}}; o.a['b-c']()
-runtime	var o = {m(){}}; new o.m()
-runtime	var o = {}; o instanceof {[Symbol.hasInstance]: 1}
 runtime	var o = {}; o.o = o; JSON.stringify(o)
-runtime	var o = {}; o[1]()
-runtime	var {a: {b}} = {}
-runtime	var {a} = null
-runtime	var {a} = undefined
 stack	Function
 stack	anonymous function
 stack	apply
@@ -180,7 +95,6 @@ stack	static method
 stack	syntax in eval
 syntax	'use strict'; yield 1
 syntax	((a)) => 1
-syntax	String.raw`\unicode`⏎`\u`
 syntax	a\u
 syntax	async function f(x = await 1) {}
 syntax	await 1

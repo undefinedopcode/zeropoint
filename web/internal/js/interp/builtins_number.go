@@ -141,7 +141,7 @@ func ftoaString(x float64, mode ftoa.FToStrMode, prec int) value.Value {
 }
 
 // setupNumberMore adds the rest of Number's functions.
-func (rt *Runtime) setupNumberMore(c, np *object.Object, thisNum func(*Runtime, value.Value) (value.Value, *Throw)) {
+func (rt *Runtime) setupNumberMore(c, np *object.Object, thisNum func(*Runtime, value.Value, string) (value.Value, *Throw)) {
 	rt.method(c, "isFinite", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		v := arg(args, 0)
 		f := v.Float64()
@@ -153,7 +153,7 @@ func (rt *Runtime) setupNumberMore(c, np *object.Object, thisNum func(*Runtime, 
 		return value.Bool(v.IsNumber() && !math.IsInf(f, 0) && f == math.Trunc(f) && math.Abs(f) <= 1<<53-1), nil
 	})
 	rt.method(np, "toFixed", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		n, th := thisNum(rt, this)
+		n, th := thisNum(rt, this, "toFixed")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -171,7 +171,7 @@ func (rt *Runtime) setupNumberMore(c, np *object.Object, thisNum func(*Runtime, 
 		return ftoaString(x, ftoa.ModeFixed, int(d)), nil
 	})
 	rt.method(np, "toExponential", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		n, th := thisNum(rt, this)
+		n, th := thisNum(rt, this, "toExponential")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -193,7 +193,7 @@ func (rt *Runtime) setupNumberMore(c, np *object.Object, thisNum func(*Runtime, 
 		return ftoaString(x, ftoa.ModeExponential, int(f)+1), nil
 	})
 	rt.method(np, "toPrecision", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		n, th := thisNum(rt, this)
+		n, th := thisNum(rt, this, "toPrecision")
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -215,7 +215,7 @@ func (rt *Runtime) setupNumberMore(c, np *object.Object, thisNum func(*Runtime, 
 		return ftoaString(x, ftoa.ModePrecision, int(p)), nil
 	})
 	rt.method(np, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
-		n, th := thisNum(rt, this)
+		n, th := thisNum(rt, this, "toLocaleString")
 		if th != nil {
 			return value.Undefined, th
 		}
