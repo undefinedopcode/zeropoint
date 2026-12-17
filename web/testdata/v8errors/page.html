@@ -705,6 +705,32 @@ info.objectString = Object.prototype.toString.call(new Error());
 info.errorOwnKeys = Object.getOwnPropertyNames(new Error("m")).join(",");
 info.stackDescriptor = JSON.stringify(Object.getOwnPropertyDescriptor(new Error("m"), "stack"), function (k, v) { return typeof v === "function" ? "fn" : v; });
 info.thrownFromTopLevel = (function () { try { null.x; } catch (e) { return clean(e.stack); } })();
+// What creepjs's proxy probe (tests/proxy.html) checks: the errors that
+// operations on a built-in function and on a Proxy of it throw (a
+// tampered-with Function.prototype.toString's would differ), their stacks.
+(function () {
+  function probe(label, fn, after) {
+    try { fn(); info["proxy " + label] = "no error"; }
+    catch (e) { info["proxy " + label] = e.name + ": " + e.message + "\n" + clean(String(e.stack)); }
+    finally { if (after) try { after(); } catch (e) {} }
+  }
+  var f = Function.prototype.toString, p = new Proxy(f, {}), proto = Object.getPrototypeOf(f);
+  var reset = function () { Object.setPrototypeOf(f, proto); Object.setPrototypeOf(p, proto); };
+  [["fn", f], ["proxy", p]].forEach(function (c) {
+    var k = c[0], x = c[1];
+    probe(k + " apply trap", function () { new Proxy(x, function () { const y = 0; y = 1; })(); });
+    probe(k + " Reflect.setPrototypeOf", function () { Reflect.setPrototypeOf(x, Object.create(x)); null in x; }, reset);
+    probe(k + " Object.setPrototypeOf", function () { Object.setPrototypeOf(x, Object.create(x)).toString(); }, reset);
+    probe(k + " __proto__", function () { x.__proto__ = Object.create(x); return x++; }, reset);
+    probe(k + " instanceof", function () { (1).toString instanceof x; });
+    probe(k + " Error()", function () { throw Error(Object.create(x)); });
+    probe(k + " defineProperty", function () { Object.defineProperty(Object.create(x), "", {}).toString(); });
+    probe(k + " defineProperties", function () { Object.defineProperties(Object.create(x), {}).toString(); });
+    probe(k + " toString(-1)", function () { Object.create(x).toString(-1); });
+    probe(k + " arguments", function () { x.arguments; x.caller; });
+    probe(k + " method arguments", function () { x.toString.arguments; x.toString.caller; });
+  });
+})();
 Promise.all(pending).then(function () {
   document.getElementById("out").textContent = JSON.stringify(out, null, 1);
   document.title = "done";

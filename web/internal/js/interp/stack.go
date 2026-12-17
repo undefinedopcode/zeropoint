@@ -65,6 +65,7 @@ type nativeAt struct {
 	this   value.Value
 	frames int32
 	isNew  bool
+	name   string // what its frame's called, if not by its function's name
 }
 
 // inNative is the native fr's in a call to (frInNative), from its call
@@ -144,6 +145,9 @@ func (rt *Runtime) capture(max int, natives bool) []pcAt {
 // nativeName is a native's frame's name, as V8's: its receiver's type
 // and its name ("Array.map"), "new" and its name for a construction.
 func (rt *Runtime) nativeName(n *nativeAt) string {
+	if n.name != "" {
+		return n.name
+	}
 	name := ""
 	if p, ok := n.fn.GetOwnProperty(rt.atoms.name); ok && p.Flags&object.IsAccessor == 0 {
 		if s := atom.StringOf(p.Value); s != nil {
@@ -152,6 +156,9 @@ func (rt *Runtime) nativeName(n *nativeAt) string {
 	}
 	if n.isNew {
 		return "new " + name
+	}
+	if strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set ") {
+		return name // (an accessor's: V8 names no type)
 	}
 	if t := rt.receiverName(n.this); t != "" {
 		return t + "." + name
@@ -180,6 +187,15 @@ func (rt *Runtime) receiverName(v value.Value) string {
 	}
 	if o.IsProxy() {
 		return "Proxy"
+	}
+	if fnOf(o) != nil {
+		// (a function's its name, as V8 has it: Object.setPrototypeOf,
+		// Klass.stat)
+		if p, ok := o.GetOwnProperty(rt.atoms.name); ok && p.Flags&object.IsAccessor == 0 {
+			if s := atom.StringOf(p.Value); s != nil && s.String() != "" {
+				return s.String()
+			}
+		}
 	}
 	str := func(k atom.Atom, fn bool) string {
 		for p := o; p != nil && !p.IsProxy(); p = p.Proto() {
@@ -257,14 +273,12 @@ func (rt *Runtime) frame(p pcAt) StackFrame {
 	case p.isNew:
 		sf.IsNew = true
 		sf.Func = "new " + cmp.Or(name, "<anonymous>")
-	case f.Arrow || f.Script || f.Mod != nil || p.this.IsNullish() || o == rt.Global:
-		sf.IsTop = !f.Arrow || p.this.IsNullish() || o == rt.Global
+	case f.Script || f.Mod != nil || p.this.IsNullish() || o == rt.Global:
+		// (an arrow's: the receiver it was called with, as V8's)
+		sf.IsTop = true
 		sf.Func = name
 	default:
 		t := rt.receiverName(p.this)
-		if fn := fnOf(o); fn != nil && fn.code != nil && fn.code.Class != 0 && fn.code.Name != nil {
-			t = fn.code.Name.String() // (a static method's: its class's name)
-		}
 		sf.TypeName = t
 		switch {
 		case strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set "):

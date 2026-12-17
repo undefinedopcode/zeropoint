@@ -497,7 +497,8 @@ func (rt *Runtime) InstanceOf(v, c value.Value) (bool, *Throw) {
 	if hf == rt.hasInstanceFn && hf != nil {
 		// (Function.prototype[Symbol.hasInstance], as if called: its
 		// frame's in an error's stack)
-		rt.natives = append(rt.natives, nativeAt{hf, c, int32(len(rt.frames)), false})
+		// (no receiver: V8's frame for it has no type, "at [Symbol.hasInstance]")
+		rt.natives = append(rt.natives, nativeAt{fn: hf, frames: int32(len(rt.frames))})
 		ok, th := rt.ordinaryHasInstance(c, v)
 		rt.popNative()
 		return ok, th
@@ -592,12 +593,13 @@ func hasProperty(o *object.Object, key atom.Atom) bool {
 func (rt *Runtime) getProp(receiver value.Value, o *object.Object, key atom.Atom) (value.Value, *Throw) {
 	v, _ := o.Get(key)
 	if v.HeapKind() == value.KindAccessor {
-		return rt.callGetter(v, receiver)
+		return rt.callGetter(v, receiver, key)
 	}
 	return v, nil
 }
 
-func (rt *Runtime) callGetter(acc value.Value, receiver value.Value) (value.Value, *Throw) {
+// callGetter calls accessor acc's getter (of key) on receiver.
+func (rt *Runtime) callGetter(acc value.Value, receiver value.Value, key atom.Atom) (value.Value, *Throw) {
 	a := object.AccessorOf(acc)
 	if a.Proxy != nil {
 		return rt.proxyGet(a.Proxy, a.Key, receiver)
@@ -605,6 +607,14 @@ func (rt *Runtime) callGetter(acc value.Value, receiver value.Value) (value.Valu
 	g := a.Get
 	if g.IsUndefined() {
 		return value.Undefined, nil
+	}
+	if f := fnOfValue(g); f != nil && f.alt != nil && f.alt.native != nil && f == rt.thrower {
+		// (%ThrowTypeError%, nameless: V8's frame for it is the
+		// getter's, "get arguments")
+		rt.natives = append(rt.natives, nativeAt{fn: f, frames: int32(len(rt.frames)), name: "get " + rt.Atoms.Name(key).String()})
+		v, th := f.alt.native(rt, receiver, nil)
+		rt.popNative()
+		return v, th
 	}
 	return rt.Call(g, receiver, nil)
 }

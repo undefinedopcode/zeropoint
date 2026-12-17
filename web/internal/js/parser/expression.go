@@ -1099,9 +1099,10 @@ func (self *_parser) parseRelationalExpression() ast.Expression {
 				Comparison: true,
 			}
 		case token.INSTANCEOF:
-			tkn := self.token
+			tkn, at := self.token, self.idx
 			self.next()
 			left = &ast.BinaryExpression{
+				OpIdx:    at,
 				Operator: tkn,
 				Left:     left,
 				Right:    self.parseShiftExpression(),
@@ -1110,9 +1111,10 @@ func (self *_parser) parseRelationalExpression() ast.Expression {
 			if !allowIn {
 				return left
 			}
-			tkn := self.token
+			tkn, at := self.token, self.idx
 			self.next()
 			left = &ast.BinaryExpression{
+				OpIdx:    at,
 				Operator: tkn,
 				Left:     left,
 				Right:    self.parseShiftExpression(),
@@ -1464,6 +1466,7 @@ func (self *_parser) parseAssignmentExpression() ast.Expression {
 			return &ast.AssignExpression{
 				Left:              left,
 				Operator:          operator,
+				OpIdx:             idx,
 				Right:             self.parseAssignmentExpression(),
 				ParenthesizedLeft: parenthesizedLeft,
 			}

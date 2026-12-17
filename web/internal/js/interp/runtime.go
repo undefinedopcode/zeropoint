@@ -506,7 +506,7 @@ func (rt *Runtime) callFn(fn *Function, this value.Value, args []value.Value) (v
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
 		}
-		rt.natives = append(rt.natives, nativeAt{fn, this, int32(len(rt.frames)), false})
+		rt.natives = append(rt.natives, nativeAt{fn: fn, this: this, frames: int32(len(rt.frames))})
 		v, th := fn.alt.native(rt, this, args)
 		rt.popNative()
 		rt.nativeDepth--
@@ -558,7 +558,7 @@ func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object
 			rt.nativeDepth--
 			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
 		}
-		rt.natives = append(rt.natives, nativeAt{fn, value.Undefined, int32(len(rt.frames)), true})
+		rt.natives = append(rt.natives, nativeAt{fn: fn, frames: int32(len(rt.frames)), isNew: true})
 		v, th := fn.alt.ctor(rt, args, newTarget)
 		rt.popNative()
 		rt.nativeDepth--

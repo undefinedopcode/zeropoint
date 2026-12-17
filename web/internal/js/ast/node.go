@@ -97,6 +97,7 @@ type (
 
 	AssignExpression struct {
 		Operator token.Token
+		OpIdx    file.Idx // where the operator is
 		Left     Expression
 		Right    Expression
 
@@ -112,6 +113,7 @@ type (
 
 	BinaryExpression struct {
 		Operator   token.Token
+		OpIdx      file.Idx // where the operator is (in and instanceof's)
 		Left       Expression
 		Right      Expression
 		Comparison bool

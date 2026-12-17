@@ -153,6 +153,7 @@ type fc struct {
 	// expression being compiled (Func.Inferred); inferPre, a prefix for
 	// the next name an object literal's property gives it.
 	infer, inferPre string
+	assignOp        file.Idx // the assignment being compiled's operator (a const's TypeError is there, as V8's)
 	fins            []*finInfo
 	depth           int   // block contexts pushed
 	completion      int32 // a script's completion value's register (-1: none)
@@ -1290,6 +1291,7 @@ func (c *fc) storeBinding(b *binding, from *scope, src int32, init bool) {
 			if b.tdz {
 				c.load(b.name, -1, 0)
 			}
+			c.at(c.assignOp)
 			c.emitOp(OpThrowConst, c.name(b.name))
 			return
 		case vkCallee:
@@ -1666,6 +1668,9 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		}
 		l := c.operand(e.Left, e.Right)
 		r := c.operand(e.Right)
+		if e.OpIdx > 0 {
+			c.at(e.OpIdx) // (in's and instanceof's errors are at it, as V8's)
+		}
 		c.emitOp(op, need(), l, r)
 	case *ast.UnaryExpression:
 		c.unary(e, dst, need, false)
@@ -2658,6 +2663,9 @@ func (c *fc) update(e *ast.UnaryExpression, dst int32) {
 }
 
 func (c *fc) assign(e *ast.AssignExpression, dst int32) {
+	saveOp := c.assignOp
+	c.assignOp = e.OpIdx
+	defer func() { c.assignOp = saveOp }()
 	bop, compound := e.Operator, e.Operator != token.ASSIGN
 	if t, ok := assignOps[bop]; ok {
 		bop = t
@@ -2805,6 +2813,7 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		} else {
 			v = c.operand(e.Right)
 		}
+		c.at(e.OpIdx) // (a setter's call, a failed store: V8 has them at the "=")
 		c.emitOp(OpSetP, v, o, key, c.ic())
 		if j >= 0 {
 			c.patch(j)
@@ -2830,6 +2839,7 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 		} else {
 			v = c.operand(e.Right)
 		}
+		c.at(e.OpIdx)
 		c.emitOp(OpSetE, v, o, k)
 		if j >= 0 {
 			c.patch(j)

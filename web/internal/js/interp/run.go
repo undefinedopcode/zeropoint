@@ -530,7 +530,7 @@ outer:
 						continue
 					}
 					fr.pc = int32(pc)
-					res, th = rt.callGetter(v, ov)
+					res, th = rt.callGetter(v, ov, key)
 					dst = a
 					goto store
 				}

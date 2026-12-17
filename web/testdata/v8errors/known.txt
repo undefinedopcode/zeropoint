@@ -55,6 +55,7 @@ dom	requestAnimationFrame(1)
 dom	setTimeout()
 function	arguments.callee.caller.x
 function	await 1
+info	proxy proxy Object.setPrototypeOf
 runtime	(function () { return arguments.callee.caller.caller })()
 runtime	Atomics.add(1)
 runtime	class A { #m() {} static f(o) { o.#m() } } A.f({})
