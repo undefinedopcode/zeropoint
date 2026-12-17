@@ -1247,6 +1247,15 @@ func (st *Styler) fixup(s *Style, root bool) {
 	if s.Position == "-webkit-sticky" {
 		s.Position = "sticky"
 	}
+	// A vertical -webkit-box with a line clamp is a block container
+	// (still -webkit-box to scripts), as Blink has it.
+	if d := s.Display; d.WebkitBox && s.LineClamp > 0 && strings.HasPrefix(s.FlexDirection, "column") {
+		if d.Kind == DisplayInlineFlex {
+			s.Display.Kind = DisplayInlineBlock
+		} else if d.Kind == DisplayFlex {
+			s.Display.Kind = DisplayFlowRoot
+		}
+	}
 	if s.OutOfFlow() {
 		s.Float = "none"
 	}

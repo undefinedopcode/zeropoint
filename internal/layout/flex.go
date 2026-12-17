@@ -567,7 +567,10 @@ func flexContainerMainSize(avail [2]AvailableSpace, lines []*flexLine, c *flexCo
 					case maxMain <= minMain:
 						contribution = minMain + marginSum
 					case it.scrollContainer():
-						contribution = it.flexBasis + marginSum
+						// (clamped by its min and max sizes, as any
+						// contribution is: an overflow: hidden label with
+						// a max-width is no wider for its text)
+						contribution = mClamp(it.flexBasis, styleMin, styleMax) + marginSum
 					case some(stylePref):
 						innerMain := fmax(stylePref, it.padding.axisSum(main))
 						if c.isRow {

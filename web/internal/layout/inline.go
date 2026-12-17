@@ -1275,8 +1275,6 @@ func (l *Layout) ellipsize(b *Box, w float32) {
 	if s.TextOverflow != "ellipsis" || s.OverflowX == "visible" || l.measuring > 0 {
 		return
 	}
-	var dots *text.Line
-	m := l.metrics(s)
 	for _, ln := range b.Lines {
 		var right float32
 		for _, f := range ln.Frags {
@@ -1285,14 +1283,26 @@ func (l *Layout) ellipsize(b *Box, w float32) {
 		if ln.X+right <= w+eps {
 			continue
 		}
-		if dots == nil {
-			blk := l.Text.Shape("…", l.font(s))
-			if len(blk.Lines) == 0 {
-				return
-			}
-			dots = blk.Lines[0]
+		if !l.ellipsizeLine(b, ln, w, 0) {
+			return
 		}
-		limit := w - ln.X - dots.Width // where what's kept must end
+	}
+}
+
+// ellipsizeLine ends ln, one of b's lines, in "…" within w (its content
+// box's width, which starts x0 from where its lines' X are measured),
+// cutting what's on it short to make room. It reports false if there's
+// no "…" to be had.
+func (l *Layout) ellipsizeLine(b *Box, ln *Line, w, x0 float32) bool {
+	s := b.Style
+	m := l.metrics(s)
+	{
+		blk := l.Text.Shape("…", l.font(s))
+		if len(blk.Lines) == 0 {
+			return false
+		}
+		dots := blk.Lines[0]
+		limit := w - (ln.X - x0) - dots.Width // where what's kept must end
 		var out []Frag
 		var end float32
 		for _, f := range ln.Frags {
@@ -1336,4 +1346,5 @@ func (l *Layout) ellipsize(b *Box, w float32) {
 			Baseline: ln.Baseline, Y: ln.Baseline - m.a, H: m.a + m.d, Ascent: m.a, Metrics: m.tm})
 		ln.Frags = out
 	}
+	return true
 }

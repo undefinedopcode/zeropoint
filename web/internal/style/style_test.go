@@ -556,7 +556,9 @@ func TestShorthands(t *testing.T) {
 	if g := sel(t, doc, ".gap").Style; g.RowGap.Px != 10 || g.ColumnGap.Px != 32 {
 		t.Errorf("gap: %s %s", g.RowGap, g.ColumnGap)
 	}
-	if wk := sel(t, doc, ".wk").Style; wk.Display.Kind != DisplayFlex || wk.FlexDirection != "column" || wk.LineClamp != 3 {
+	// (a vertical one with a clamp is a block whose lines are clamped, as
+	// Blink lays it out; scripts still see -webkit-box)
+	if wk := sel(t, doc, ".wk").Style; wk.Display.Kind != DisplayFlowRoot || wk.Display.String() != "-webkit-box" || !wk.Clamped() || wk.FlexDirection != "column" || wk.LineClamp != 3 {
 		t.Errorf("-webkit-box: %s %s %d", wk.Display, wk.FlexDirection, wk.LineClamp)
 	}
 }

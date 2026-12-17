@@ -269,6 +269,43 @@ func TestEllipsis(t *testing.T) {
 	}
 }
 
+// A vertical -webkit-box with -webkit-line-clamp keeps its first lines
+// (through the blocks in it), the last ending in "…"; display: flex with
+// a clamp is unclamped, as in Chrome.
+func TestLineClamp(t *testing.T) {
+	text := "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+	p, doc := lay(t, page+`<div id="c" style="width:100px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:20px">`+text+`</div>
+<div id="n" style="width:100px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:20px"><p style="margin:0">one</p><p id="p2" style="margin:0">`+text+`</p></div>
+<div id="f" style="width:100px;display:flex;flex-direction:column;-webkit-line-clamp:2;overflow:hidden;line-height:20px">`+text+`</div>
+<div id="s" style="width:100px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:20px">one</div>`, 400)
+	lastText := func(b *Box, i int) string {
+		var sb strings.Builder
+		for _, f := range b.Lines[i].Frags {
+			sb.WriteString(f.Text)
+		}
+		return sb.String()
+	}
+	c := blockOf(p, "c")
+	if r := rect(t, p, doc, "c"); r[3] != 40 {
+		t.Errorf("clamped to 2 lines: %v high", r[3])
+	}
+	if got := lastText(c, 1); !strings.HasSuffix(got, "…") {
+		t.Errorf("the second line: %q", got)
+	}
+	if r := rect(t, p, doc, "n"); r[3] != 40 {
+		t.Errorf("clamped through its blocks: %v high", r[3])
+	}
+	if got := lastText(blockOf(p, "p2"), 0); !strings.HasSuffix(got, "…") {
+		t.Errorf("the nested block's first line: %q", got)
+	}
+	if r := rect(t, p, doc, "f"); r[3] <= 40 {
+		t.Errorf("display: flex clamped: %v high", r[3])
+	}
+	if r := rect(t, p, doc, "s"); r[3] != 20 || strings.Contains(lastText(blockOf(p, "s"), 0), "…") {
+		t.Errorf("a short one: %v high, %q", r[3], lastText(blockOf(p, "s"), 0))
+	}
+}
+
 func TestVisibility(t *testing.T) {
 	p, doc := lay(t, page+`<p style="margin:0">[<span id="h" style="visibility:hidden">hidden</span>]<span id="v">x</span></p>`, 400)
 	h, v := rect(t, p, doc, "h"), rect(t, p, doc, "v")

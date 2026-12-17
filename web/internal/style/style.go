@@ -417,6 +417,10 @@ type Display struct {
 	// ListItem marks a list item whose box is Kind (inline list-item,
 	// flex list-item).
 	ListItem bool
+	// WebkitBox marks -webkit-box and -webkit-inline-box: flex, except
+	// that a vertical one with -webkit-line-clamp is a block (Kind block
+	// flow, as Blink lays it out) whose lines are clamped.
+	WebkitBox bool
 }
 
 var displayNames = map[DisplayKind]string{
@@ -429,7 +433,21 @@ var displayNames = map[DisplayKind]string{
 	DisplayTableColumn: "table-column", DisplayTableCaption: "table-caption", DisplayRuby: "ruby",
 }
 
-func (d Display) String() string { return displayNames[d.Kind] }
+func (d Display) String() string {
+	if d.WebkitBox {
+		if d.InlineLevel() {
+			return "-webkit-inline-box"
+		}
+		return "-webkit-box"
+	}
+	return displayNames[d.Kind]
+}
+
+// Clamped says whether s's lines are clamped (-webkit-line-clamp on a
+// vertical -webkit-box).
+func (s *Style) Clamped() bool {
+	return s.Display.WebkitBox && s.LineClamp > 0 && s.Display.Kind != DisplayFlex && s.Display.Kind != DisplayInlineFlex
+}
 
 // InlineLevel says whether the box sits in a line.
 func (d Display) InlineLevel() bool {

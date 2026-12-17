@@ -391,6 +391,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if ncols > 0 {
 		contentH = l.balance(b, contentH, ownH, ncols, lw, colGap)
 	}
+	if s.Clamped() && b.Replaced == nil && !isTable(b) {
+		contentH = l.lineClamp(b, contentH)
+	}
 	// A formatting context's root holds its floats.
 	if isRoot && b.Replaced == nil && len(fc.list) > 0 {
 		contentH = max(contentH, fc.bottom()-(b.B[0]+b.P[0]))
@@ -945,4 +948,65 @@ func altText(b *Box) string {
 		return ""
 	}
 	return b.Node.Attr("alt")
+}
+
+// lineClamp clamps b (-webkit-line-clamp: a vertical -webkit-box) to its
+// first N lines, counted through the blocks in its flow: its height ends
+// at the Nth line's bottom, which ends in "…" when more follows. What
+// comes after is still laid out (overflow: hidden, as such boxes have,
+// hides it). It gives the content height, contentH if there are no more
+// than N lines.
+func (l *Layout) lineClamp(b *Box, contentH float32) float32 {
+	n := b.Style.LineClamp
+	var hit *Line
+	var owner *Box
+	var hitY float32
+	var count int
+	more := false
+	// (lines' Y are from their block's border box; children's from
+	// their parent's)
+	var walk func(p *Box, oy float32) bool
+	walk = func(p *Box, oy float32) bool {
+		if len(p.Lines) > 0 {
+			for _, ln := range p.Lines {
+				if ln.Empty {
+					continue
+				}
+				if hit != nil {
+					more = true
+					return false
+				}
+				if count++; count == n {
+					hit, owner, hitY = ln, p, oy+ln.Y+ln.H
+				}
+			}
+			return true
+		}
+		for _, c := range p.Children {
+			if c.Kind != Block || isAbs(c) || c.Style.Float != "none" {
+				continue
+			}
+			if c.Replaced != nil || isFlex(c) || isGrid(c) || isTable(c) {
+				// (an atomic piece of the flow: past the clamp, it's more)
+				if hit != nil {
+					more = true
+					return false
+				}
+				continue
+			}
+			if !walk(c, oy+c.Y) {
+				return false
+			}
+		}
+		return true
+	}
+	walk(b, 0)
+	if hit == nil || !more {
+		return contentH
+	}
+	if l.measuring == 0 {
+		left := owner.B[3] + owner.P[3]
+		l.ellipsizeLine(owner, hit, owner.W-left-owner.B[1]-owner.P[1], left)
+	}
+	return max(0, hitY-b.B[0]-b.P[0])
 }

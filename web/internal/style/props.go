@@ -1319,7 +1319,7 @@ func parseDisplay(v []css.Token) (Display, bool) {
 		"inline ruby": DisplayRuby,
 	}
 	if d, ok := single[k]; ok {
-		return Display{Kind: d, ListItem: d == DisplayListItem}, true
+		return Display{Kind: d, ListItem: d == DisplayListItem, WebkitBox: k == "-webkit-box" || k == "-webkit-inline-box"}, true
 	}
 	switch k {
 	case "inline list-item", "list-item inline", "inline flow list-item":
