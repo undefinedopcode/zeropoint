@@ -164,6 +164,11 @@ func (rt *Runtime) asyncInit(fr *frame, r int32) value.Value {
 	rt.save(g, fr, fr.pc+int32(compiler.OpRet.Len()))
 	po, pp := rt.newPromise(rt.promiseProto)
 	g.promise = &capability{promise: po.Value(), o: po, p: pp}
+	i := len(rt.frames) - 1 // (fr's: the stack may move as the body runs)
+	if i >= 0 && &rt.frames[i] == fr {
+		fr.flags |= frAsyncInit
+		defer func() { rt.frames[i].flags &^= frAsyncInit }()
+	}
 	rt.asyncStep(g, 0, value.Undefined)
 	return po.Value()
 }

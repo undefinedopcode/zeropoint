@@ -731,6 +731,15 @@ info.thrownFromTopLevel = (function () { try { null.x; } catch (e) { return clea
     probe(k + " method arguments", function () { x.toString.arguments; x.toString.caller; });
   });
 })();
+// An error made in an async function before it first awaits: one frame
+// for the function, not one for its call and one for its body.
+info.asyncBeforeAwait = (function () {
+  var s;
+  async function early() { s = clean(new Error("early").stack); }
+  function caller() { early(); }
+  caller();
+  return s;
+})();
 Promise.all(pending).then(function () {
   document.getElementById("out").textContent = JSON.stringify(out, null, 1);
   document.title = "done";

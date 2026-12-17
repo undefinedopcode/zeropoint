@@ -131,7 +131,9 @@ func (rt *Runtime) capture(max int, natives bool) []pcAt {
 			fr := &rt.frames[i]
 			// (with natives, an error's: not the builtin scripts' frames,
 			// which are the browser's own, as a web API's natives are)
-			if !natives || fr.f.File == nil || !rt.builtinFiles[fr.f.File.Name()] {
+			if fr.flags&frAsyncInit != 0 {
+				// (an async function's call: its body's frame is above)
+			} else if !natives || fr.f.File == nil || !rt.builtinFiles[fr.f.File.Name()] {
 				out = append(out, pcAt{f: fr.f, pc: fr.pc - 1, this: fr.this, fn: fr.fn, isNew: fr.flags&frConstruct != 0})
 			}
 		}

@@ -158,6 +158,7 @@ const (
 	frDerived                     // a derived class's constructor: this is new.target until super() binds it
 	frThisBound                   // (frDerived) super() has run
 	frInNative                    // in the native its call (before pc) calls
+	frAsyncInit                   // an async function's call, running its body (in a frame above): not a frame of its own in stacks
 )
 
 // maxFrames is how deep calls go before a RangeError.
