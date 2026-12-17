@@ -16,12 +16,14 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -216,18 +218,24 @@ func chromeDial(ctx context.Context, network, addr string, alpn []string, roots 
 var chromeNetDialer = &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 
 // chromeHello is Chrome's ClientHello (a new one for each connection:
-// its extensions shuffled anew), offering alpn: uTLS's Chrome 133, which
-// current Chrome's is but for ML-DSA's signature schemes, offered first.
+// its extensions shuffled anew, its GREASE new), offering alpn: uTLS's
+// Chrome 133, with what Chrome's has had since: ML-DSA's signature
+// schemes, after a GREASE one, and the trust anchors it names.
 func chromeHello(alpn []string) (*utls.ClientHelloSpec, error) {
 	spec, err := utls.UTLSIdToSpec(utls.HelloChrome_133)
 	if err != nil {
 		return nil, err
 	}
+	var gb [1]byte
+	if _, err := rand.Read(gb[:]); err != nil {
+		return nil, err
+	}
+	grease := utls.SignatureScheme(uint16(gb[0]&0xf0|0x0a) * 0x0101) // (0x0a0a, 0x1a1a … 0xfafa)
 	exts := spec.Extensions[:0]
 	for _, e := range spec.Extensions {
 		switch x := e.(type) {
 		case *utls.SignatureAlgorithmsExtension:
-			x.SupportedSignatureAlgorithms = append([]utls.SignatureScheme{0x0904, 0x0905, 0x0906}, x.SupportedSignatureAlgorithms...)
+			x.SupportedSignatureAlgorithms = append([]utls.SignatureScheme{grease, 0x0904, 0x0905, 0x0906}, x.SupportedSignatureAlgorithms...)
 		case *utls.ALPNExtension:
 			x.AlpnProtocols = alpn
 		case *utls.ApplicationSettingsExtensionNew:
@@ -237,9 +245,52 @@ func chromeHello(alpn []string) (*utls.ClientHelloSpec, error) {
 		}
 		exts = append(exts, e)
 	}
-	spec.Extensions = exts
+	exts = append(exts, &utls.GenericExtension{Id: extTrustAnchors, Data: chromeTrustAnchors})
+	spec.Extensions = utls.ShuffleChromeTLSExtensions(exts)
 	return &spec, nil
 }
+
+// extTrustAnchors is trust_anchors (draft-ietf-tls-trust-anchor-ids):
+// the trust anchors a client has, by their IDs, for a server to choose
+// its certificate chain by.
+const extTrustAnchors = 0xca34
+
+// chromeTrustAnchorIDs are the IDs Chrome 159 sends (its root store's:
+// relative OIDs). (A chain to one of them our system's roots lack would
+// fail to verify, as any chain to a root they lack does.)
+var chromeTrustAnchorIDs = []string{
+	"44947.2.1", "44947.2.6", "44947.2.13", "44947.2.14", "44947.2.15", "44947.2.18", "44947.2.19", "44947.2.20",
+	"52580.200109.1.7", "52580.200109.1.8", "52580.200109.1.9", "52580.200109.1.10", "52580.200109.1.11",
+	"52580.200109.1.12", "52580.200109.1.13", "52580.200109.1.18", "52580.200109.1.19",
+	"11129.9.1", "11129.9.4", "11129.9.5", "11129.9.6", "11129.9.7", "11129.9.8", "11129.9.10", "11129.9.11",
+	"11129.9.12", "11129.9.13", "11129.9.15",
+}
+
+// chromeTrustAnchors is the extension's body: the IDs, each its relative
+// OID's encoding (base 128, 8-bit length first), all 16-bit length first.
+var chromeTrustAnchors = func() []byte {
+	var list []byte
+	for _, id := range chromeTrustAnchorIDs {
+		var enc []byte
+		for _, part := range strings.Split(id, ".") {
+			n, _ := strconv.ParseUint(part, 10, 64)
+			var b []byte
+			for {
+				b = append([]byte{byte(n & 0x7f)}, b...)
+				if n >>= 7; n == 0 {
+					break
+				}
+			}
+			for i := 0; i < len(b)-1; i++ {
+				b[i] |= 0x80
+			}
+			enc = append(enc, b...)
+		}
+		list = append(list, byte(len(enc)))
+		list = append(list, enc...)
+	}
+	return append([]byte{byte(len(list) >> 8), byte(len(list))}, list...)
+}()
 
 // chromeConn is a uTLS connection whose state is crypto/tls's, as
 // net/http wants it (to see the protocol agreed).

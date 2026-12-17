@@ -20,7 +20,9 @@ import (
 func acceptFor(dest string) string {
 	switch dest {
 	case "document", "iframe":
-		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/svg+xml,*/*;q=0.8"
+		// (Chrome's, but for signed exchanges, which we don't read; an
+		// APNG's first frame shows, as a PNG)
+		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8"
 	case "image":
 		return "image/avif,image/jxl,image/webp,image/svg+xml,image/*,*/*;q=0.8"
 	case "style":

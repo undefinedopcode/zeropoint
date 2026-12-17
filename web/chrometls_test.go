@@ -13,7 +13,7 @@ import (
 
 // Over the Chrome-shaped transport, a server sees Chrome's ClientHello
 // (GREASE, the post-quantum group, certificate compression, ALPS, an ECH
-// GREASE; h2 offered) and the request comes over HTTP/2; an upgrade's
+// GREASE, trust anchors; h2 offered) and the request comes over HTTP/2; an upgrade's
 // connection offers HTTP/1.1 alone, and its request comes over that.
 func TestChromeTLS(t *testing.T) {
 	var mu sync.Mutex
@@ -71,10 +71,10 @@ func TestChromeTLS(t *testing.T) {
 	if len(h.SupportedCurves) < 2 || !grease(uint16(h.SupportedCurves[0])) || h.SupportedCurves[1] != tls.X25519MLKEM768 {
 		t.Errorf("groups %v", h.SupportedCurves)
 	}
-	if len(h.SignatureSchemes) == 0 || h.SignatureSchemes[0] != 0x0904 {
-		t.Errorf("signature schemes %x: not ML-DSA's first", h.SignatureSchemes)
+	if len(h.SignatureSchemes) < 2 || !grease(uint16(h.SignatureSchemes[0])) || h.SignatureSchemes[1] != 0x0904 {
+		t.Errorf("signature schemes %x: not a GREASE, then ML-DSA's", h.SignatureSchemes)
 	}
-	for _, e := range []uint16{27, 17613, 65037, 18, 5} {
+	for _, e := range []uint16{27, 17613, 65037, 18, 5, 51764} {
 		if !slices.Contains(h.Extensions, e) {
 			t.Errorf("no extension %d in %v", e, h.Extensions)
 		}
