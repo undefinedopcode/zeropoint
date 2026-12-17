@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -337,6 +339,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 
 // fetchPage fetches u and parses it, publishing what's come of an HTML
 // page if it takes a while, and returns the whole of it.
+// traceLoads says to log every page load's status, not only refusals.
+var traceLoads = os.Getenv("ZEROPOINT_WEB_TRACE") != ""
+
 func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *sheetLoader, w, h float32, dark bool,
 	publish func(*zeroDoc, bool) bool) (*zeroDoc, error) {
 	dest := "document"
@@ -367,6 +372,12 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	}
 	tm.responseStart, tm.status, tm.contentType = time.Now(), r.Status, r.ContentType
 	z.mark("response")
+	if r.Status >= 400 || traceLoads {
+		// What a page's load came to (where redirects ended): always
+		// when the server refused it (a 429, say, as a site that takes
+		// us for a robot answers), every load with ZEROPOINT_WEB_TRACE.
+		log.Printf("zeropoint: %s %d %s (asked for %s)", dest, r.Status, r.URL, u)
+	}
 	if dest == "iframe" {
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
 			return nil, &frameRefusal{site: r.URL.Host, why: why}
