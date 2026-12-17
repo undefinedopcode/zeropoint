@@ -55,11 +55,6 @@ dom	requestAnimationFrame(1)
 dom	setTimeout()
 function	arguments.callee.caller.x
 function	await 1
-info	captureStackTrace
-info	captured
-info	prepared
-info	stackTraceLimit
-info	thrownFromTopLevel
 runtime	(function () { return arguments.callee.caller.caller })()
 runtime	Atomics.add(1)
 runtime	class A { #m() {} static f(o) { o.#m() } } A.f({})
@@ -69,30 +64,6 @@ runtime	structuredClone(Symbol())
 runtime	var b = new ArrayBuffer(1); structuredClone(b, {transfer: [b]}); new Uint8Array(b)[0] = 1; b.slice()
 runtime	var o = {a: [{}]}; o.a[0].b = o; JSON.stringify(o)
 runtime	var o = {}; o.o = o; JSON.stringify(o)
-stack	Function
-stack	anonymous function
-stack	apply
-stack	arrow callback
-stack	arrow var
-stack	async
-stack	bound
-stack	call.call
-stack	class method
-stack	constructor
-stack	deep
-stack	eval
-stack	function
-stack	getter
-stack	map callback
-stack	method
-stack	native JSON
-stack	not a function
-stack	not defined
-stack	null read
-stack	range
-stack	sort comparator
-stack	static method
-stack	syntax in eval
 syntax	'use strict'; yield 1
 syntax	((a)) => 1
 syntax	a\u

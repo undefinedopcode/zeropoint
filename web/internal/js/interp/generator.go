@@ -171,6 +171,11 @@ func (rt *Runtime) asyncInit(fr *frame, r int32) value.Value {
 // asyncStep resumes async function g with mode and v: till it awaits
 // (resumed by the awaited promise's settling) or settles its promise.
 func (rt *Runtime) asyncStep(g *generator, mode int32, v value.Value) {
+	if len(rt.frames) == 0 {
+		old := rt.asyncBottom
+		rt.asyncBottom = g
+		defer func() { rt.asyncBottom = old }()
+	}
 	for {
 		r, awaiting, th := rt.runGen(g, mode, v)
 		switch {
@@ -189,14 +194,17 @@ func (rt *Runtime) asyncStep(g *generator, mode int32, v value.Value) {
 			mode, v = 1, th.Value
 			continue
 		}
-		po := object.Of(p)
-		rt.performThen(po, promiseOf(p), value.Undefined, value.Undefined, nil, func(rt *Runtime, x value.Value, rejected bool) {
+		po, pp := object.Of(p), promiseOf(p)
+		rt.performThen(po, pp, value.Undefined, value.Undefined, nil, func(rt *Runtime, x value.Value, rejected bool) {
 			if rejected {
 				rt.asyncStep(g, 1, x)
 			} else {
 				rt.asyncStep(g, 0, x)
 			}
 		})
+		if n := len(pp.reactions); n > 0 {
+			pp.reactions[n-1].awaiter = g
+		}
 		return
 	}
 }

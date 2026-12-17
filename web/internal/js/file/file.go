@@ -110,6 +110,41 @@ type File struct {
 	sourceMap         *sourcemap.Consumer
 	lineOffsets       []int
 	lastScannedOffset int
+	// startLine and startCol are where its source starts in another's
+	// (an inline script's in its page): added to its positions (the
+	// column on its first line only).
+	startLine, startCol int
+	// origin is an eval's or a Function's code's: where it was made
+	// ("eval at f (app.js:1:2)"), for its stacks.
+	origin string
+}
+
+// SetOrigin says the source is eval's or a Function's, made where
+// origin says ("eval at f (app.js:1:2)").
+func (fl *File) SetOrigin(origin string) { fl.origin = origin }
+
+// Origin is where an eval's or Function's code was made ("" if it's
+// not one's).
+func (fl *File) Origin() string { return fl.origin }
+
+// Unshifted is pos as it is in the file's own source, without SetStart's
+// shift (V8 says where an eval was made so).
+func (fl *File) Unshifted(pos Position) Position {
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	if pos.Line == fl.startLine+1 {
+		pos.Column -= fl.startCol
+	}
+	pos.Line -= fl.startLine
+	return pos
+}
+
+// SetStart says the source starts at line and col (from 1) of another
+// (an inline script's, in its page): its positions are that one's.
+func (fl *File) SetStart(line, col int) {
+	fl.mu.Lock()
+	fl.startLine, fl.startCol = max(line-1, 0), max(col-1, 0)
+	fl.mu.Unlock()
 }
 
 func NewFile(filename, src string, base int) *File {
@@ -157,6 +192,12 @@ func (fl *File) Position(offset int) Position {
 
 	row := line + 2
 	col := offset - lineStart + 1
+	fl.mu.Lock()
+	if row == 1 {
+		col += fl.startCol
+	}
+	row += fl.startLine
+	fl.mu.Unlock()
 
 	if fl.sourceMap != nil {
 		if source, _, row, col, ok := fl.sourceMap.Source(row, col); ok {

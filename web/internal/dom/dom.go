@@ -155,6 +155,9 @@ func CustomName(tag string) bool {
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// ScriptPos is where each inline script's text starts in the
+	// document's source (line, column from 1), for where its code is.
+	ScriptPos map[*Node][2]int
 	// ranges are the live ranges kept up to date as the tree changes
 	// (ranges.go), held weakly.
 	ranges     []weak.Pointer[Range]
@@ -286,6 +289,7 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	d.Root = d.convert(root)
 	d.declarative(d.Root)
 	d.Quirks = quirks(root)
+	d.ScriptPos = scriptPositions(d.Root, data)
 	return d, nil
 }
 

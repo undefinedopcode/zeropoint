@@ -34,7 +34,7 @@ setTimeout(function () {
 	time.Sleep(400 * time.Millisecond)
 	z.Settle(testText, 800, 600, time.Second)
 	all := strings.Join(z.Console(), "\n")
-	if !strings.Contains(all, "too long") || !strings.Contains(all, "at spin (https://e.com/ (inline):3:") ||
+	if !strings.Contains(all, "too long") || !strings.Contains(all, "at spin (https://e.com/:3:") ||
 		!strings.Contains(all, "at tick (") {
 		t.Errorf("no stopped spin in:\n%s", all)
 	}

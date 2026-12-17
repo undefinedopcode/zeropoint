@@ -1,6 +1,7 @@
 package interp
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -12,10 +13,17 @@ import (
 
 // StackFrame is a script frame on the call stack.
 type StackFrame struct {
-	Func string // its function's name ("" for a script's or module's top level, or an anonymous function)
-	File string
-	Line int // from 1 (0: not known)
+	Func string // as V8 names it ("thrower", "Object.method", "new Klass", "eval"; "" for a script's or module's top level, or an anonymous function)
+	File string // its script's name, or for an eval's code where it was made ("eval at f (app.js:1:2), <anonymous>")
+	Line int    // from 1 (0: not known)
 	Col  int
+	// What a CallSite says of it: its function's own name, its
+	// receiver's type, whether it's a construction, eval's code, a
+	// native's, a function's called with no receiver of its own.
+	FuncName, TypeName             string
+	IsNew, IsEval, IsNative, IsTop bool
+	// ScriptName is its script's name ("" for an eval's).
+	ScriptName string
 }
 
 // String is the frame as V8 prints it, without the "at ".
@@ -24,8 +32,11 @@ func (f StackFrame) String() string {
 	if f.Line > 0 {
 		loc += ":" + strconv.Itoa(f.Line) + ":" + strconv.Itoa(f.Col)
 	}
-	if f.Func == "" {
+	switch {
+	case f.Func == "":
 		return loc
+	case loc == "":
+		return f.Func // ("async Promise.all (index 1)")
 	}
 	return f.Func + " (" + loc + ")"
 }
@@ -35,12 +46,16 @@ func (f StackFrame) String() string {
 const stackLimit = 10
 
 // pcAt is a frame's place: its code and a pc inside the instruction it
-// was running; or (f nil) a native's, named as V8 names it
-// ("Array.map", "new Promise").
+// was running, its receiver, whether it's a construction; or (f nil) a
+// native's, named as V8 names it ("Array.map", "new Promise").
 type pcAt struct {
 	f      *compiler.Func
 	pc     int32
 	native string
+	this   value.Value
+	fn     *Function
+	isNew  bool
+	async  bool // an async function's, awaiting (or a combinator's: native "Promise.all (index 1)")
 }
 
 // nativeAt is a native call running: the function, its receiver, how
@@ -101,14 +116,14 @@ func (rt *Runtime) capture(max int, natives bool) []pcAt {
 		for ; ni >= 0 && int(rt.natives[ni].frames) > i+1; ni-- {
 		}
 		for ; ni >= 0 && int(rt.natives[ni].frames) == i+1 && len(out) < max; ni-- {
-			if n := &rt.natives[ni]; !n.fn.alt.api {
-				out = append(out, pcAt{native: rt.nativeName(n)})
+			if n := &rt.natives[ni]; !n.fn.alt.api && !n.fn.alt.hidden {
+				out = append(out, pcAt{native: rt.nativeName(n), fn: n.fn, this: n.this, isNew: n.isNew})
 			}
 		}
 		if i >= 0 && natives && len(out) < max {
 			// (the one it called directly, outside those)
-			if n, ok := rt.inNative(&rt.frames[i]); ok && !n.fn.alt.api {
-				out = append(out, pcAt{native: rt.nativeName(&n)})
+			if n, ok := rt.inNative(&rt.frames[i]); ok && !n.fn.alt.api && !n.fn.alt.hidden {
+				out = append(out, pcAt{native: rt.nativeName(&n), fn: n.fn, this: n.this})
 			}
 		}
 		if i >= 0 && len(out) < max {
@@ -116,9 +131,12 @@ func (rt *Runtime) capture(max int, natives bool) []pcAt {
 			// (with natives, an error's: not the builtin scripts' frames,
 			// which are the browser's own, as a web API's natives are)
 			if !natives || fr.f.File == nil || !rt.builtinFiles[fr.f.File.Name()] {
-				out = append(out, pcAt{f: fr.f, pc: fr.pc - 1})
+				out = append(out, pcAt{f: fr.f, pc: fr.pc - 1, this: fr.this, fn: fr.fn, isNew: fr.flags&frConstruct != 0})
 			}
 		}
+	}
+	if natives && rt.asyncBottom != nil && len(out) < max {
+		out = append(out, rt.asyncFrames(rt.asyncBottom, max-len(out))...)
 	}
 	return out
 }
@@ -200,20 +218,129 @@ func (rt *Runtime) receiverName(v value.Value) string {
 	return "Object"
 }
 
-func (p pcAt) frame() StackFrame {
+// frame is a place as V8 shows it: its function's name (an anonymous
+// one's inferred), with its receiver's type for a method's ("Object.m",
+// "Klass.m"), "new" for a construction's, "eval" for an eval's code;
+// where it is (an eval's code's, where the eval was).
+func (rt *Runtime) frame(p pcAt) StackFrame {
 	if p.f == nil {
-		return StackFrame{Func: p.native, File: "<anonymous>"}
+		if p.async {
+			return StackFrame{Func: "async " + p.native, IsNative: true}
+		}
+		return StackFrame{Func: p.native, File: "<anonymous>", IsNative: true}
 	}
+	f := p.f
 	var sf StackFrame
-	if p.f.Name != nil && !p.f.Script && p.f.Mod == nil {
-		sf.Func = p.f.Name.String()
+	name := ""
+	if f.Name != nil {
+		name = f.Name.String()
 	}
-	if p.f.File != nil {
-		sf.File = p.f.File.Name()
+	if name == "" {
+		name = f.Inferred
 	}
-	pos := p.f.Position(int(p.pc))
+	if f.File != nil {
+		sf.File = f.File.Name()
+		sf.ScriptName = sf.File
+		if o := f.File.Origin(); o != "" {
+			// (Function's code is "(function anonymous(…) {…})")
+			if f.Script || name == "anonymous" && sf.File == "Function" {
+				name = "eval"
+			}
+			sf.File, sf.ScriptName, sf.IsEval = o+", <anonymous>", "", true
+		} else if f.Script || f.Mod != nil {
+			name = ""
+		}
+	}
+	sf.FuncName = name
+	o := object.Of(p.this)
+	switch {
+	case p.isNew:
+		sf.IsNew = true
+		sf.Func = "new " + cmp.Or(name, "<anonymous>")
+	case f.Arrow || f.Script || f.Mod != nil || p.this.IsNullish() || o == rt.Global:
+		sf.IsTop = !f.Arrow || p.this.IsNullish() || o == rt.Global
+		sf.Func = name
+	default:
+		t := rt.receiverName(p.this)
+		if fn := fnOf(o); fn != nil && fn.code != nil && fn.code.Class != 0 && fn.code.Name != nil {
+			t = fn.code.Name.String() // (a static method's: its class's name)
+		}
+		sf.TypeName = t
+		switch {
+		case strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set "):
+			sf.Func = name
+		case name == "":
+			sf.Func = t + ".<anonymous>"
+		case t == "" || strings.HasPrefix(name, t+"."):
+			sf.Func = name
+		default:
+			sf.Func = t + "." + name
+		}
+	}
+	if p.async {
+		sf.Func = "async " + sf.Func
+	}
+	pos := f.Position(int(p.pc))
 	sf.Line, sf.Col = pos.Line, pos.Column
 	return sf
+}
+
+// asyncFrames are the places of what awaits async function g, as V8
+// adds them to a stack (at most max): each async function awaiting the
+// last's promise, each combinator (Promise.all) it's an element of, in
+// turn, while each promise has that one reaction alone.
+func (rt *Runtime) asyncFrames(g *generator, max int) []pcAt {
+	var out []pcAt
+	if g.promise == nil {
+		return nil
+	}
+	p, hops := g.promise.p, 0
+	for len(out) < max && p != nil && len(p.reactions) == 1 {
+		r := p.reactions[0]
+		if w := r.awaiter; w != nil && w.fn != nil && w.fn.code != nil && w.promise != nil {
+			out = append(out, pcAt{f: w.fn.code, pc: w.pc - 1, this: w.this, fn: w.fn, async: true})
+			p = w.promise.p
+			continue
+		}
+		var e *combiElem
+		for _, h := range [2]value.Value{r.onF, r.onR} {
+			if fn := fnOfValue(h); fn != nil && fn.alt != nil && fn.alt.elem != nil {
+				e = fn.alt.elem
+			}
+		}
+		if e == nil {
+			// (a then's: its promise is what's awaited, if anything is)
+			if r.cap == nil || r.cap.p == nil || hops > 100 {
+				break
+			}
+			p, hops = r.cap.p, hops+1
+			continue
+		}
+		out = append(out, pcAt{native: "Promise." + e.kind + " (index " + strconv.Itoa(e.index) + ")", async: true})
+		p = e.cap.p
+	}
+	return out
+}
+
+// evalOrigin is where an eval or Function called now is made, as V8
+// says it: "eval at" its caller's name (or "<anonymous>") and where
+// in its script it is (not shifted as the script's place in its page
+// shifts its positions).
+func (rt *Runtime) evalOrigin() string {
+	if len(rt.frames) == 0 {
+		return ""
+	}
+	fr := &rt.frames[len(rt.frames)-1]
+	f := fr.f
+	sf := rt.frame(pcAt{f: f, pc: fr.pc - 1, this: fr.this})
+	loc := sf.File
+	if f.File != nil && f.File.Origin() == "" {
+		pos := f.File.Unshifted(f.Position(int(fr.pc - 1)))
+		loc += ":" + strconv.Itoa(pos.Line) + ":" + strconv.Itoa(pos.Column)
+	} else if sf.Line > 0 {
+		loc += ":" + strconv.Itoa(sf.Line) + ":" + strconv.Itoa(sf.Col)
+	}
+	return "eval at " + cmp.Or(sf.FuncName, "<anonymous>") + " (" + loc + ")"
 }
 
 // CaptureStack is the script frames on the call stack (at most max: all
@@ -225,7 +352,7 @@ func (rt *Runtime) CaptureStack(max int) []StackFrame {
 	at := rt.capture(max, false)
 	out := make([]StackFrame, len(at))
 	for i, p := range at {
-		out[i] = p.frame()
+		out[i] = rt.frame(p)
 	}
 	return out
 }
@@ -239,8 +366,15 @@ type errorTag struct {
 }
 
 // newErrorTag marks o an error made here.
+// (Error.stackTraceLimit says how many frames it keeps: with none, if
+// it's not a number, it has no stack.)
 func (rt *Runtime) newErrorTag(o *object.Object) {
-	o.SetHost(&errorTag{at: rt.capture(stackLimit, true)})
+	n := rt.traceLimit()
+	if n < 0 {
+		o.SetHost(&errorTag{})
+		return
+	}
+	o.SetHost(&errorTag{at: rt.capture(n, true)})
 	o.DefineOwnProperty(rt.atoms.stack, object.Property{Getter: rt.stackGet.Value(), Setter: rt.stackSet.Value(), Flags: object.IsAccessor | object.Configurable})
 }
 
@@ -260,7 +394,11 @@ func (rt *Runtime) setupStack() {
 			return value.Undefined, nil
 		}
 		if !t.made {
-			t.text, t.made = atom.New(rt.stackText(o, t.at)).Value(), true
+			v, th := rt.stackValue(o, t.at)
+			if th != nil {
+				return value.Undefined, th
+			}
+			t.text, t.made = v, true
 			t.at = nil
 		}
 		return t.text, nil
@@ -282,7 +420,7 @@ func (rt *Runtime) stackText(o *object.Object, at []pcAt) string {
 	b.WriteString(rt.errorHeader(o))
 	for _, p := range at {
 		b.WriteString("\n    at ")
-		b.WriteString(p.frame().String())
+		b.WriteString(rt.frame(p).String())
 	}
 	return b.String()
 }
@@ -331,7 +469,7 @@ func (rt *Runtime) ErrorFrames(v value.Value) []StackFrame {
 	out := make([]StackFrame, 0, len(t.at))
 	for _, p := range t.at {
 		if p.f != nil { // (the script's frames)
-			out = append(out, p.frame())
+			out = append(out, rt.frame(p))
 		}
 	}
 	return out

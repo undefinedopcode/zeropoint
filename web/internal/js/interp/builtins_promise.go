@@ -47,6 +47,15 @@ type reaction struct {
 	cap      *capability
 	onF, onR value.Value // (undefined: none)
 	native   func(rt *Runtime, v value.Value, rejected bool)
+	awaiter  *generator // an await's: the async function awaiting
+}
+
+// combiElem is what a Promise combinator's element function is for: the
+// combinator ("all"), the element's index, the combinator's promise.
+type combiElem struct {
+	kind  string
+	index int
+	cap   *capability
 }
 
 // capability is a PromiseCapability. One for a %Promise% made here has
@@ -622,7 +631,7 @@ func (rt *Runtime) combinator(C, iterable value.Value, kind int) (value.Value, *
 			i := index
 			called := false
 			element := func(f func(value.Value) value.Value) value.Value {
-				return rt.NewNative("", 1, func(rt *Runtime, _ value.Value, a []value.Value) (value.Value, *Throw) {
+				e := rt.NewNative("", 1, func(rt *Runtime, _ value.Value, a []value.Value) (value.Value, *Throw) {
 					if called {
 						return value.Undefined, nil
 					}
@@ -632,7 +641,9 @@ func (rt *Runtime) combinator(C, iterable value.Value, kind int) (value.Value, *
 						return value.Undefined, finish()
 					}
 					return value.Undefined, nil
-				}).Value()
+				})
+				e.alt.elem = &combiElem{kind: [...]string{"all", "allSettled", "any"}[kind], index: i, cap: c}
+				return e.Value()
 			}
 			settled := func(status, key string) func(value.Value) value.Value {
 				return func(x value.Value) value.Value {

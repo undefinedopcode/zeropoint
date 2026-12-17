@@ -190,6 +190,33 @@ func (r *Runtime) Compile(name, src string) (*Program, error) {
 	return &Program{f}, nil
 }
 
+// CompileAt is Compile for a script whose source starts at line and col
+// (from 1) of another (an inline script's, in its page): its errors and
+// stacks give positions in that one.
+func (r *Runtime) CompileAt(name, src string, line, col int) (*Program, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Program, error) { return r.CompileAt(name, src, line, col) })
+	}
+	f, err := r.rt.Compile(name, src)
+	if err != nil {
+		var pe *parser.Error
+		var list parser.ErrorList
+		switch {
+		case errors.As(err, &list) && len(list) > 0:
+			pe = list[0]
+		case errors.As(err, &pe):
+		}
+		if pe != nil && pe.File != nil {
+			pe.File.SetStart(line, col)
+		}
+		return nil, r.compileError(err)
+	}
+	if f.File != nil {
+		f.File.SetStart(line, col)
+	}
+	return &Program{f}, nil
+}
+
 // CompileShared is Compile for a script every realm runs the same (an
 // embedder's setup): it's compiled once, by key, for all the runtime's
 // realms.

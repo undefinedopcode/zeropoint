@@ -243,7 +243,11 @@ func Decode(w uint32) (Op, int32) { return Op(w), int32(w) >> 8 }
 
 // Func is a compiled function (or script).
 type Func struct {
-	Name      *atom.String
+	Name *atom.String
+	// Inferred is an anonymous function's name as V8 infers it from where
+	// it's put (var a = [function () {}]: "a"; o.p.q = function …:
+	// "o.p.q"), for stacks.
+	Inferred  string
 	Code      []uint32
 	Consts    []value.Value
 	Names     []atom.Atom

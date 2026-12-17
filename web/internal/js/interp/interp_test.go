@@ -940,8 +940,8 @@ func TestNativeFrames(t *testing.T) {
 			"TypeError: Function has non-object prototype 'undefined' in instanceof check|    at Function.[Symbol.hasInstance] (<anonymous>)"},
 		{`var s; try { var p = new Proxy(Math.random, {}); p instanceof p } catch (e) { s = e.stack } s.split("\n")[1]`, "    at Proxy.[Symbol.hasInstance] (<anonymous>)"},
 		{`var s; function g() { [1].map(function h() { throw new Error("x") }) } try { g() } catch (e) { s = e.stack } s.split("\n").slice(1, 4).join("|")`,
-			"    at h (test.js:1:56)|    at Array.map (<anonymous>)|    at g (test.js:1:27)"},
-		{`new Error("x").stack.split("\n")[1]`, "    at test.js:1:5"},
+			"    at h (test.js:1:52)|    at Array.map (<anonymous>)|    at g (test.js:1:27)"},
+		{`new Error("x").stack.split("\n")[1]`, "    at test.js:1:1"},
 		{`var s; try { new Promise(function () { throw new Error("y") }) } catch (e) {} new Promise(function (res) { s = new Error("z").stack }); s.split("\n")[2]`, "    at new Promise (<anonymous>)"},
 	} {
 		if got := eval(t, c.src); got != c.want {

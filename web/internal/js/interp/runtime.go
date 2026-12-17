@@ -66,6 +66,8 @@ type fnAlt struct {
 	ref    *realmState    // that realm (it lives while its functions do)
 	api    bool           // the host's (a web API's: not in errors' stacks, as Blink's aren't)
 	class  bool           // a class's default constructor (written in JS, though native)
+	hidden bool           // not in errors' stacks (Function.prototype.call and apply, as V8's aren't)
+	elem   *combiElem     // a Promise.all, allSettled or any element function's
 	// src is a class's source text, its default constructor having none
 	// of its own (for toString).
 	src string
@@ -193,8 +195,14 @@ type Runtime struct {
 	atoms struct {
 		length, name, prototype, constructor, message, toString, valueOf,
 		callee, caller, arguments atom.Atom
-		lastIndex, stack atom.Atom
+		lastIndex, stack                   atom.Atom
+		stackTraceLimit, prepareStackTrace atom.Atom
 	}
+	preparing bool // Error.prepareStackTrace is running (errors it makes get V8's stack text)
+	// asyncBottom is the async function resumed (by its await's promise
+	// settling) at the bottom of the stack: errors' stacks go on with
+	// what awaits it ("at async f").
+	asyncBottom *generator
 
 	collator *collate.Collator // localeCompare's (made when first used)
 	taClass  *object.Class     // typed arrays' exotic methods
@@ -237,6 +245,11 @@ type realmState struct {
 	// Object.prototype.toString and Error.prototype.toString, as made
 	// (V8's messages show an object by which it has)
 	objToString, errToString *Function
+	// errCtor is Error (its stackTraceLimit and prepareStackTrace say
+	// how errors' stacks are made); callSiteProto, the CallSites'
+	// prototype prepareStackTrace is given (made when first wanted).
+	errCtor       *Function
+	callSiteProto *object.Object
 
 	ObjectProto, FunctionProto, ArrayProto, StringProto, NumberProto,
 	BooleanProto, SymbolProto, ErrorProto, IteratorProto *object.Object
@@ -289,6 +302,7 @@ func New() *Runtime {
 	a := &rt.atoms
 	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
 	a.lastIndex, a.stack = tab.InternString("lastIndex"), tab.InternString("stack")
+	a.stackTraceLimit, a.prepareStackTrace = tab.InternString("stackTraceLimit"), tab.InternString("prepareStackTrace")
 	a.message, a.toString, a.valueOf = tab.InternString("message"), tab.InternString("toString"), tab.InternString("valueOf")
 	a.callee, a.caller, a.arguments = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments")
 	rt.setup()

@@ -798,10 +798,20 @@ func (e *scriptEnv) builtin(name, src string) {
 }
 
 // run runs a script's source.
-func (e *scriptEnv) run(name, src string) {
+func (e *scriptEnv) run(name, src string) { e.runAt(name, src, [2]int{}) }
+
+// runAt is run of a script whose source starts at line at[0], column
+// at[1] of the page's (0: its own).
+func (e *scriptEnv) runAt(name, src string, at [2]int) {
 	e.guardFor(e.runLimit, name, func() error {
 		t := time.Now()
-		p, err := e.vm.Compile(name, src)
+		var p *js.Program
+		var err error
+		if at[0] > 0 {
+			p, err = e.vm.CompileAt(name, src, at[0], at[1])
+		} else {
+			p, err = e.vm.Compile(name, src)
+		}
 		e.z.tl.span("compile", name, t)
 		if err != nil {
 			return err
@@ -893,6 +903,7 @@ func sheetish(n *dom.Node) bool {
 type scriptSource struct {
 	n    *dom.Node
 	src  string
+	at   [2]int // an inline one's place in the page's source (line, column; 0: not known)
 	url  string
 	done chan struct{}
 	err  error
@@ -1004,6 +1015,7 @@ func (e *scriptEnv) startScripts() {
 				go e.fetchScript(s)
 			} else {
 				s.src = n.TextContent()
+				s.at = e.d.dom.ScriptPos[n]
 			}
 			list = append(list, s)
 		}
@@ -1070,7 +1082,12 @@ func (e *scriptEnv) startScripts() {
 				e.running = s.n
 				name := s.url
 				if name == "" {
-					name = e.d.url.String() + " (inline)"
+					// (an inline one's code is the page's, where it is in
+					// it, as a browser says)
+					name = e.d.url.String()
+					if s.at[0] == 0 {
+						name += " (inline)"
+					}
 				}
 				// A parser-blocking script runs where the parser is: what
 				// follows it isn't made yet. (Deferred ones run after.)
@@ -1078,7 +1095,7 @@ func (e *scriptEnv) startScripts() {
 				if !s.later {
 					restore = s.n.HoldAfter()
 				}
-				e.run(name, s.src)
+				e.runAt(name, s.src, s.at)
 				e.running = nil
 				if s.url != "" {
 					e.fireOn(s.n, "load", false)

@@ -819,7 +819,7 @@ func (rt *Runtime) setupFunction() {
 	}, func(rt *Runtime, args []value.Value, newTarget *object.Object) (value.Value, *Throw) {
 		return rt.newFunction(args, 0, newTarget)
 	}, fp)
-	rt.method(fp, "call", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+	fcall := rt.method(fp, "call", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if fnOfValue(this) == nil {
 			return value.Undefined, rt.typeError("Function.prototype.call was called on %s, which is %s and not a function", rt.shown(this), rt.aType(this))
 		}
@@ -829,7 +829,8 @@ func (rt *Runtime) setupFunction() {
 		}
 		return rt.Call(this, t, args)
 	})
-	rt.method(fp, "apply", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+	fcall.alt.hidden = true
+	fapply := rt.method(fp, "apply", 2, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if fnOfValue(this) == nil {
 			return value.Undefined, rt.typeError("Function.prototype.apply was called on %s, which is %s and not a function", rt.shown(this), rt.aType(this))
 		}
@@ -839,6 +840,7 @@ func (rt *Runtime) setupFunction() {
 		}
 		return rt.Call(this, arg(args, 0), list)
 	})
+	fapply.alt.hidden = true
 	rt.method(fp, "bind", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		target := fnOfValue(this)
 		if target == nil {
@@ -935,9 +937,13 @@ func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.O
 	if th := rt.canCompile(src); th != nil {
 		return value.Undefined, th
 	}
+	origin := rt.evalOrigin()
 	f, err := rt.Compile("Function", src)
 	if err != nil {
 		return value.Undefined, rt.compileError(err)
+	}
+	if f.File != nil {
+		f.File.SetOrigin(origin)
 	}
 	v, th := rt.callFn(rt.newClosure(f, nil), rt.Global.Value(), nil)
 	if th != nil || newTarget == nil {
@@ -1221,6 +1227,8 @@ func (rt *Runtime) setupErrors() {
 		return self
 	}
 	errCtor := mk("Error", ep, nil)
+	rt.errCtor = errCtor
+	rt.setupCaptureStack(errCtor)
 	rt.errToString = rt.method(ep, "toString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		o := object.Of(this)
 		if o == nil {

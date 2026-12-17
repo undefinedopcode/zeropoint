@@ -736,6 +736,9 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 	if err == nil {
 		rt.tagRealm(f)
 		compiler.SetModule(f, site)
+		if f.File != nil {
+			f.File.SetOrigin(rt.evalOrigin())
+		}
 	}
 	if err != nil {
 		return value.Undefined, rt.compileError(err)

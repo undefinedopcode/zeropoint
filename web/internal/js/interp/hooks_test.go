@@ -14,7 +14,7 @@ func TestErrorStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Error: boom\n    at inner (page.js:2:14)\n    at outer (page.js:4:27)\n    at page.js:5:9\n--\nTypeError: Cannot read properties of null (reading 'x')\n    at page.js:6:12\n--\ntrue"
+	want := "Error: boom\n    at inner (page.js:2:10)\n    at outer (page.js:4:27)\n    at page.js:5:9\n--\nTypeError: Cannot read properties of null (reading 'x')\n    at page.js:6:12\n--\ntrue"
 	if got := rt.describe(v); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}

@@ -128,30 +128,35 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 
 // fc compiles one function.
 type fc struct {
-	patSrc     ast.Expression // the source of the value the pattern bound next destructures (for its messages)
-	patTop     bool           // the pattern bound next is a whole one (not in another): its messages say so
-	optJumps   [][]int        // the jumps out of the optional chains being compiled (where they end early)
-	genReg     int32          // a generator's register for its generator object (-1: not one)
-	saved      map[int]int32  // parameters' arguments, kept while they're in their TDZ
-	a          *analyzer
-	fi         *funcInfo
-	s          *scope
-	f          *Func
-	tab        *atom.Table
-	g          Globals
-	src        *string
-	nlocal     int // registers held by variables: temporaries are above
-	top        int // the next free register
-	consts     map[constKey]int32
-	names      map[atom.Atom]int32
-	targets    []*jumpTarget
-	finComps   []finComp // the finally blocks being compiled, with their own completion values
-	tryBodies  int       // try blocks being compiled (a return in one isn't a tail call)
-	tailNext   bool      // the next call compiled is a tail call (OpTailCall)
-	fins       []*finInfo
-	depth      int   // block contexts pushed
-	completion int32 // a script's completion value's register (-1: none)
-	labels     []string
+	patSrc    ast.Expression // the source of the value the pattern bound next destructures (for its messages)
+	patTop    bool           // the pattern bound next is a whole one (not in another): its messages say so
+	optJumps  [][]int        // the jumps out of the optional chains being compiled (where they end early)
+	genReg    int32          // a generator's register for its generator object (-1: not one)
+	saved     map[int]int32  // parameters' arguments, kept while they're in their TDZ
+	a         *analyzer
+	fi        *funcInfo
+	s         *scope
+	f         *Func
+	tab       *atom.Table
+	g         Globals
+	src       *string
+	nlocal    int // registers held by variables: temporaries are above
+	top       int // the next free register
+	consts    map[constKey]int32
+	names     map[atom.Atom]int32
+	targets   []*jumpTarget
+	finComps  []finComp // the finally blocks being compiled, with their own completion values
+	tryBodies int       // try blocks being compiled (a return in one isn't a tail call)
+	tailNext  bool      // the next call compiled is a tail call (OpTailCall)
+	callSite  file.Idx  // where the next call compiled is, as V8 says (0: callPos's)
+	// infer is the name V8 infers for anonymous functions in the
+	// expression being compiled (Func.Inferred); inferPre, a prefix for
+	// the next name an object literal's property gives it.
+	infer, inferPre string
+	fins            []*finInfo
+	depth           int   // block contexts pushed
+	completion      int32 // a script's completion value's register (-1: none)
+	labels          []string
 }
 
 type constKey struct {
@@ -468,6 +473,9 @@ func (c *fc) compileFunc(node ast.Node, nameHint string) *Func {
 		f.SourceStart, f.SourceEnd = int(fn.Idx0())-1, int(fn.Idx1())-1
 	}
 	f.Name = atom.New(nameHint)
+	if nameHint == "" {
+		f.Inferred = c.infer
+	}
 	f.Length = len(params.List)
 	for i, p := range params.List {
 		if p.Initializer != nil {
@@ -1601,10 +1609,15 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 	if nameHint == defaultName {
 		nameHint = "default" // (export default's)
 	}
-	save := c.top
-	defer func() { c.top = save }()
+	save, saveInfer := c.top, c.infer
+	defer func() { c.top, c.infer = save, saveInfer }()
+	if nameHint != "" && !strings.HasPrefix(nameHint, "get ") && !strings.HasPrefix(nameHint, "set ") {
+		c.infer = c.inferPre + nameHint
+	}
+	c.inferPre = ""
 	if dst >= 0 && int(dst) < c.nlocal && writesEarly(e) {
 		t := int32(c.temp())
+		c.inferPre = strings.TrimSuffix(c.infer, nameHint) // (as this call had it)
 		c.namedExpr(e, t, nameHint)
 		c.emitOp(OpMov, dst, t)
 		return
@@ -1680,8 +1693,10 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			c.emitOp(OpImport, d, s, o)
 			return
 		}
+		c.callSite = c.v8CallPos(e.Callee, e.LeftParenthesis)
 		c.call(e.Callee, e.ArgumentList, dst, false)
 	case *ast.NewExpression:
+		c.callSite = e.New
 		c.call(e.Callee, e.ArgumentList, dst, true)
 	case *ast.ClassLiteral:
 		c.classLit(e, need(), nameHint)
@@ -1719,6 +1734,7 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		d := need()
 		v := int32(c.temp())
 		c.expr(e.Argument, v)
+		c.at(e.Idx0()) // (where V8 says a function awaiting is)
 		c.await(v, d)
 	case *ast.YieldExpression:
 		d := need()
@@ -1963,6 +1979,10 @@ func (c *fc) unary(e *ast.UnaryExpression, dst int32, need func() int32, static 
 // with distinct names made at once from the site's shape, the rest
 // defined one by one.
 func (c *fc) objectLit(e *ast.ObjectLiteral, dst int32) {
+	pre := ""
+	if c.infer != "" {
+		pre = c.infer + "." // (V8 infers o.p for var o = {p: [function () {}]})
+	}
 	site := ObjSite{}
 	seen := map[atom.Atom]bool{}
 	n := 0
@@ -1980,6 +2000,7 @@ func (c *fc) objectLit(e *ast.ObjectLiteral, dst int32) {
 		t := int32(c.temp())
 		switch p := p.(type) {
 		case *ast.PropertyKeyed:
+			c.inferPre = pre
 			c.namedExpr(p.Value, t, c.tab.Name(site.Keys[t-base]).String())
 		case *ast.PropertyShort:
 			c.load(p.Name.Name.String(), t, p.Name.Idx)
@@ -2009,6 +2030,7 @@ func (c *fc) objectLit(e *ast.ObjectLiteral, dst int32) {
 					break
 				}
 				v := int32(c.temp())
+				c.inferPre = pre
 				c.namedExpr(p.Value, v, [...]string{"", "get ", "set "}[kind]+name)
 				if kind == 0 {
 					c.emitOp(OpDefine, v, dst, c.name(name))
@@ -2275,6 +2297,57 @@ func callPos(callee ast.Expression) file.Idx {
 	return callee.Idx0()
 }
 
+// inferPath is the name V8 infers for a function assigned to target, a
+// member expression (a.b.c, this.x: "x"), or "".
+func inferPath(target ast.Expression) string {
+	switch t := target.(type) {
+	case *ast.Identifier:
+		return t.Name.String()
+	case *ast.DotExpression:
+		if p := inferPath(t.Left); p != "" {
+			return p + "." + t.Identifier.Name.String()
+		}
+		return t.Identifier.Name.String()
+	case *ast.BracketExpression:
+		if s, ok := t.Member.(*ast.StringLiteral); ok {
+			if p := inferPath(t.Left); p != "" {
+				return p + "." + s.Value.String()
+			}
+			return s.Value.String()
+		}
+	}
+	return ""
+}
+
+// v8CallPos is where V8 says a call of callee, its arguments' "(" at
+// lparen, is: the callee's last token if that's an identifier (f(),
+// o.f()), else the "(" (o[k](), f()(), (f)(), o.default()).
+func (c *fc) v8CallPos(callee ast.Expression, lparen file.Idx) file.Idx {
+	var name file.Idx
+	switch m := callee.(type) {
+	case *ast.Identifier:
+		name = m.Idx
+	case *ast.SuperExpression:
+		name = m.Idx
+	case *ast.DotExpression:
+		if t, future := token.IsKeyword(string(m.Identifier.Name)); t == 0 || future || token.IsId(t) {
+			name = m.Identifier.Idx
+		}
+	}
+	if lparen <= 0 {
+		return callPos(callee)
+	}
+	if name <= 0 || c.a.file == nil {
+		return lparen
+	}
+	// (a parenthesized callee's last token is its ")")
+	src, from, to := c.a.file.Source(), int(callee.Idx1())-1, int(lparen)-1
+	if from < 0 || to > len(src) || from > to || strings.Contains(src[from:to], ")") {
+		return lparen
+	}
+	return name
+}
+
 // calleeAt notes that the call op emitted next calls callee (its
 // source's span, for the message if it isn't callable), or that the op
 // that gets an iterator iterates it.
@@ -2287,6 +2360,14 @@ func (c *fc) calleeAt(callee ast.Expression) {
 // call is callee(args) (or new callee(args)) into dst: the callee, this
 // and the arguments in consecutive registers.
 func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew bool) {
+	saveInfer := c.infer
+	c.infer = "" // (V8 infers no name for what's passed: var a = f(function () {}))
+	defer func() { c.infer = saveInfer }()
+	pos := c.callSite
+	c.callSite = 0
+	if pos <= 0 {
+		pos = callPos(callee)
+	}
 	c.at(callee.Idx0())
 	tail := c.tailNext
 	c.tailNext = false // (not the calls in the callee or the arguments)
@@ -2434,7 +2515,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		// callee(...array)
 		arr := int32(c.temp())
 		c.arrayOf(args, arr)
-		c.at(callPos(callee)) // (the call's, after its arguments')
+		c.at(pos) // (the call's, after its arguments')
 		if dst < 0 {
 			dst = fr
 		}
@@ -2459,7 +2540,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 	for _, x := range args {
 		c.expr(x, int32(c.temp()))
 	}
-	c.at(callPos(callee)) // (the call's, after its arguments')
+	c.at(pos) // (the call's, after its arguments')
 	if dst < 0 {
 		dst = fr
 	}
@@ -2588,6 +2669,10 @@ func (c *fc) assign(e *ast.AssignExpression, dst int32) {
 	hint := ""
 	if id, ok := e.Left.(*ast.Identifier); ok && !e.ParenthesizedLeft {
 		hint = id.Name.String()
+	} else if p := inferPath(e.Left); p != "" {
+		save := c.infer
+		c.infer = p
+		defer func() { c.infer = save }()
 	}
 	// combine computes v = v op right, or (a logical assignment) jumps
 	// past the store, returning the jump to patch (-1: none).
@@ -3112,6 +3197,7 @@ func (c *fc) tailReturn(e ast.Expression) {
 		if tailCallable(x) {
 			d := int32(c.temp())
 			c.tailNext = true
+			c.callSite = c.v8CallPos(x.Callee, x.LeftParenthesis)
 			c.call(x.Callee, x.ArgumentList, d, false)
 			c.tailNext = false
 			c.ret(d)
