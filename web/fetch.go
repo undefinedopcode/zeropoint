@@ -219,8 +219,12 @@ var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: check
 
 // browserTransport is the default transport (HTTP/2, proxies from the
 // environment) with TLS sessions kept, so connections to a server
-// resume their sessions as browsers' do.
+// resume their sessions as browsers' do; or, with ZEROPOINT_TLS=chrome,
+// one whose connections are Chrome-shaped (chrometls.go).
 func browserTransport() http.RoundTripper {
+	if chromeTLSWanted() {
+		return newChromeTransport(nil)
+	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = &tls.Config{ClientSessionCache: tls.NewLRUClientSessionCache(512)}
 	return t
@@ -445,7 +449,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 				return
 			}
 			first = false
-			if tc, ok := info.Conn.(*tls.Conn); ok && tc.ConnectionState().NegotiatedProtocol == "h2" {
+			if tc, ok := info.Conn.(interface{ ConnectionState() tls.ConnectionState }); ok && tc.ConnectionState().NegotiatedProtocol == "h2" {
 				f.spokeH2(host)
 			}
 		},
