@@ -731,6 +731,7 @@ func (self *_parser) parseDotMember(left ast.Expression) ast.Expression {
 			Idx:  idx,
 			Name: literal,
 		},
+		Period: period,
 	}
 }
 

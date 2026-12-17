@@ -642,6 +642,41 @@ func (c *fc) resume(dst int32) {
 	c.top -= 2
 }
 
+// loadAt is where V8 says a member's load is (its errors' position): a
+// bracket's [; the . of one in a chain after a call (V8's parser takes
+// what follows a call apart from what comes before, and positions those
+// at the dot); else the name.
+func loadAt(e ast.Expression) file.Idx {
+	switch e := e.(type) {
+	case *ast.BracketExpression:
+		return e.LeftBracket
+	case *ast.DotExpression:
+		if e.Period != 0 && afterCall(e.Left) {
+			return e.Period
+		}
+		return e.Identifier.Idx
+	}
+	return e.Idx0()
+}
+
+// afterCall says whether a member of e follows a call in its chain.
+func afterCall(e ast.Expression) bool {
+	for {
+		switch x := e.(type) {
+		case *ast.CallExpression:
+			return true
+		case *ast.DotExpression:
+			e = x.Left
+		case *ast.BracketExpression:
+			e = x.Left
+		case *ast.PrivateDotExpression:
+			e = x.Left
+		default:
+			return false
+		}
+	}
+}
+
 // superRef evaluates a super.x or super[x] target's this and key (in
 // that order), if e is one. A computed key isn't converted yet: the
 // get or set converts it after finding the base (OpSuperGetA, which a
@@ -1779,7 +1814,7 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			return
 		}
 		o := c.operand(e.Left)
-		c.at(e.Identifier.Idx) // (a get's error is at its name, as V8 has it)
+		c.at(loadAt(e))
 		c.emitOp(OpGetP, need(), o, c.name(e.Identifier.Name.String()), c.ic())
 	case *ast.BracketExpression:
 		if _, ok := e.Left.(*ast.SuperExpression); ok {
@@ -1797,14 +1832,14 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 		if k, ok := e.Member.(*ast.StringLiteral); ok {
 			if _, isIdx := c.tab.ArrayIndex(c.tab.Intern(uniString(k.Value))); !isIdx {
 				o := c.operand(e.Left)
-				c.at(e.Member.Idx0())
+				c.at(loadAt(e))
 				c.emitOp(OpGetP, need(), o, c.nameAtom(c.tab.Intern(uniString(k.Value))), c.ic())
 				return
 			}
 		}
 		o := c.operand(e.Left, e.Member)
 		k := c.operand(e.Member)
-		c.at(e.Member.Idx0())
+		c.at(loadAt(e))
 		c.emitOp(OpGetE, need(), o, k)
 	case *ast.ObjectLiteral:
 		c.objectLit(e, need())
@@ -2458,7 +2493,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 			break
 		}
 		c.expr(m.Left, this)
-		c.at(m.Identifier.Idx)
+		c.at(loadAt(m))
 		c.emitOp(OpGetP, fr, this, c.name(m.Identifier.Name.String()), c.ic())
 	case *ast.BracketExpression:
 		if isNew {
@@ -2478,6 +2513,7 @@ func (c *fc) call(callee ast.Expression, args []ast.Expression, dst int32, isNew
 		}
 		c.expr(m.Left, this)
 		k := c.operand(m.Member)
+		c.at(loadAt(m))
 		c.emitOp(OpGetE, fr, this, k)
 		c.top = int(this) + 1
 	case *ast.Identifier:

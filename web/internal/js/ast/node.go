@@ -148,6 +148,7 @@ type (
 	DotExpression struct {
 		Left       Expression
 		Identifier Identifier
+		Period     file.Idx // (0 for super.x)
 	}
 
 	PrivateDotExpression struct {
