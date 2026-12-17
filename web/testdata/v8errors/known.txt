@@ -4,6 +4,5 @@ dom	document.body.style.setProperty()
 dom	history.pushState({}, '', 'https://other.example/')
 dom	navigator.clipboard.writeText.call(1)
 info	proxy proxy Object.setPrototypeOf
-runtime	Atomics.add(1)
 syntax	'use strict'; yield 1
 syntax	new.target = 1

@@ -85,6 +85,7 @@ func (rt *Runtime) setup() {
 	rt.setupWeakRefs()
 	rt.setupTypedArrays()
 	rt.setupReflect()
+	rt.setupAtomics()
 	rt.setupProxy()
 	rt.setupRegExp()
 	rt.setupDate()
