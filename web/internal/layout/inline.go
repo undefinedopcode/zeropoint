@@ -355,6 +355,12 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 		any:  s.OverflowWrap == "anywhere" || s.OverflowWrap == "break-word" || s.WordBreak == "break-word",
 	}
 	in.anyMC = s.OverflowWrap == "anywhere"
+	if !in.wrap {
+		// (where text doesn't wrap, nothing breaks it: white-space:
+		// nowrap with an inherited overflow-wrap: break-word, as
+		// Google's chips have, stays on one line)
+		in.all, in.any, in.anyMC = false, false, false
+	}
 	ts := l.font(s)
 	str := string(rs)
 	if s.Font.Size > 0 {

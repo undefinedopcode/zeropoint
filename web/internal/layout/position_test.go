@@ -306,6 +306,24 @@ func TestLineClamp(t *testing.T) {
 	}
 }
 
+// Text that doesn't wrap isn't broken by overflow-wrap or word-break
+// (Google's source chips: nowrap under an inherited break-word).
+func TestNowrapBreakWord(t *testing.T) {
+	p, doc := lay(t, page+`<div style="overflow-wrap:break-word"><div id="a" style="width:60px;white-space:nowrap">Megaport Documentation</div>
+<div id="b" style="width:60px;white-space:nowrap;word-break:break-all">Megaport Documentation</div>
+<div id="c" style="width:60px;white-space:nowrap;overflow-wrap:anywhere">Megaport Documentation</div>
+<div id="w" style="width:60px">Megaport Documentation</div></div>`, 400)
+	for _, id := range []string{"a", "b", "c"} {
+		if n := len(blockOf(p, id).Lines); n != 1 {
+			t.Errorf("%s: %d lines", id, n)
+		}
+	}
+	if n := len(blockOf(p, "w").Lines); n < 3 {
+		t.Errorf("wrapping text, broken in its words: %d lines", n)
+	}
+	_ = doc
+}
+
 func TestVisibility(t *testing.T) {
 	p, doc := lay(t, page+`<p style="margin:0">[<span id="h" style="visibility:hidden">hidden</span>]<span id="v">x</span></p>`, 400)
 	h, v := rect(t, p, doc, "h"), rect(t, p, doc, "v")

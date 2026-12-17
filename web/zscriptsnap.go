@@ -26,7 +26,9 @@ var snapDelay = 1500 * time.Millisecond
 // snapProps are the computed styles a snapshot gives each element.
 var snapProps = []string{"display", "position", "top", "left", "z-index", "width", "height", "min-height", "max-height",
 	"overflow-x", "overflow-y", "opacity", "transform", "visibility", "color", "background-color", "pointer-events",
-	"background-image", "background-clip", "mask-image", "mask-size", "mask-position", "mask-repeat", "clip-path", "bottom"}
+	"background-image", "background-clip", "mask-image", "mask-size", "mask-position", "mask-repeat", "clip-path", "bottom",
+	"white-space", "text-overflow", "-webkit-line-clamp", "-webkit-box-orient", "max-width", "min-width", "flex-direction",
+	"flex-grow", "flex-shrink", "flex-basis", "word-break", "overflow-wrap", "font-size", "line-height"}
 
 // snapLater writes a snapshot after a click has had time to change
 // things.
