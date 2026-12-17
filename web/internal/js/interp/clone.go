@@ -104,7 +104,7 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 	o := object.Of(v)
 	if o == nil {
 		if sym := atom.SymbolOf(v); sym != nil {
-			return nil, &CloneError{rt.describe(v)}
+			return nil, &CloneError{rt.shown(v)}
 		}
 		return &snode{kind: sPrim, prim: v}, nil
 	}
@@ -211,7 +211,7 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		}
 	}
 	if o.IsCallable() {
-		return nil, &CloneError{"function"}
+		return nil, &CloneError{rt.shown(v)} // (as V8 shows it: its source)
 	}
 	switch o.Host().(type) {
 	case nil, argumentsTag, *mappedArgs:

@@ -126,7 +126,7 @@ func (e *scriptEnv) setupSockets(host *js.Object) {
 // secure page; with protocols that are tokens, none twice.
 func (e *scriptEnv) wsURL(raw string, protos []string) (*url.URL, error) {
 	u, err := url.Parse(e.resolve(raw))
-	if err != nil || u.Host == "" && u.Scheme != "" {
+	if err != nil || u.Scheme == "" {
 		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL '%s' is invalid.", raw)
 	}
 	switch u.Scheme {
@@ -137,6 +137,9 @@ func (e *scriptEnv) wsURL(raw string, protos []string) (*url.URL, error) {
 	case "ws", "wss":
 	default:
 		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '%s' is not allowed.", u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL '%s' is invalid.", raw)
 	}
 	if u.Path == "" {
 		u.Path = "/"

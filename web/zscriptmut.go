@@ -80,7 +80,7 @@ func (e *scriptEnv) setupMutations() {
 	f := ctorFunc(vm, func(c js.Call) *js.Object {
 		cb := c.Arg(0)
 		if _, ok := assertFunction(cb); !ok {
-			panic(vm.TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'MutationCallback'."))
+			panic(vm.TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'."))
 		}
 		e.mutIDs++
 		o := &mutObs{id: e.mutIDs, obj: c.This.Object(), cb: cb}

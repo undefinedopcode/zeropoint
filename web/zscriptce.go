@@ -192,6 +192,7 @@ func (e *scriptEnv) setupCustomElements() {
 
 // domErr is a DOMException-like error to throw or reject with.
 func (e *scriptEnv) domErr(name, msg string) *js.Object {
+	msg = e.vm.WithHostPrefix(msg) // (a binding's: what failed first)
 	if c := e.vm.Global().Get("DOMException").Object(); c != nil {
 		if o, err := e.vm.Construct(c.Value(), e.vm.ToValue(msg), e.vm.ToValue(name)); err == nil {
 			return o
@@ -205,10 +206,10 @@ func (e *scriptEnv) define(name string, ctorV, opts js.Value) {
 	vm, r := e.vm, e.ce
 	ctor := ctorV.Object()
 	if ctor == nil || !ctor.IsConstructor() {
-		panic(vm.TypeError("customElements.define: the constructor isn't a constructor"))
+		panic(vm.TypeError("parameter 2 is not of type 'Function'."))
 	}
 	if !dom.CustomName(name) {
-		panic(e.domErr("SyntaxError", "'"+name+"' is not a valid custom element name"))
+		panic(e.domErr("SyntaxError", "\""+name+"\" is not a valid custom element name"))
 	}
 	if r.defs[name] != nil {
 		panic(e.domErr("NotSupportedError", "'"+name+"' has already been defined"))
@@ -461,7 +462,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	vm := e.vm
 	e.method(el, "attachShadow", func(n *dom.Node, c js.Call) any {
 		if n.Namespace != "" || !shadowHosts[n.Tag] && !dom.CustomName(n.Tag) {
-			panic(e.domErr("NotSupportedError", "this element doesn't support attachShadow"))
+			panic(e.domErr("NotSupportedError", "This element does not support attachShadow"))
 		}
 		if n.Shadow() != nil {
 			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
@@ -485,7 +486,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			}
 		}
 		if mode != "open" && mode != "closed" {
-			panic(vm.TypeError("attachShadow: mode must be \"open\" or \"closed\""))
+			panic(vm.TypeError("Failed to read the 'mode' property from 'ShadowRootInit': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode."))
 		}
 		r := n.AttachShadow(mode, focus)
 		r.ShadowInfo().Manual = manual

@@ -68,6 +68,7 @@ type fnAlt struct {
 	class  bool           // a class's default constructor (written in JS, though native)
 	hidden bool           // not in errors' stacks (Function.prototype.call and apply, as V8's aren't)
 	elem   *combiElem     // a Promise.all, allSettled or any element function's
+	idl    *idlInfo       // a web API binding's (SetIDL)
 	// src is a class's source text, its default constructor having none
 	// of its own (for toString).
 	src string
@@ -204,6 +205,10 @@ type Runtime struct {
 	// settling) at the bottom of the stack: errors' stacks go on with
 	// what awaits it ("at async f").
 	asyncBottom *generator
+	// bindings are the web API bindings (SetIDL's) running, innermost
+	// last: what errors host code makes in them say first ("Failed to
+	// execute 'm' on 'I': "), while no script runs above them.
+	bindings []binding
 
 	collator *collate.Collator // localeCompare's (made when first used)
 	taClass  *object.Class     // typed arrays' exotic methods
@@ -619,6 +624,14 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 	f := fn.code
 	if f.Realm != rt.realmID {
 		return rt.enterRealm(fn, this, args, base, ret, flags)
+	}
+	if fn.alt != nil && fn.alt.idl != nil && len(args) < fn.alt.idl.req {
+		b := fn.alt.idl
+		p := b.method
+		if flags&frConstruct != 0 && b.ctor != "" {
+			p = b.ctor
+		}
+		return rt.typeError("%s", p+arity(b.req, len(args)))
 	}
 	if f.Class != 0 {
 		if flags&frConstruct == 0 {

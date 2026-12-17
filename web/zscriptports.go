@@ -392,7 +392,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		if ex, ok := err.(*js.Exception); ok {
 			panic(ex.Value()) // (a getter's throwing: thrown as it is)
 		}
-		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone' on 'Window': "+err.Error()))
+		panic(e.domErr("DataCloneError", err.Error()))
 	})
 	host.SetOperation("portHooks", 0, func(c js.Call) js.Value {
 		e.portMsgFn, e.portMakeFn, e.portTakeFn, e.portCloseFn = c.Arg(0), c.Arg(1), c.Arg(2), c.Arg(3)
@@ -417,7 +417,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		}
 		pk, err := e.pack(to.env, c.Arg(1), t)
 		if err != nil {
-			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'MessagePort': "+err.Error()))
+			panic(e.domErr("DataCloneError", err.Error()))
 		}
 		portDeliver(to, pk)
 		return js.Undefined
@@ -467,7 +467,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		from := e.z.docOrigin()
 		pk, err := e.pack(nil, c.Arg(2), &transfer{})
 		if err != nil {
-			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'BroadcastChannel': "+err.Error()))
+			panic(e.domErr("DataCloneError", err.Error()))
 		}
 		for _, b := range to {
 			if b.obj == o && b.env == e {

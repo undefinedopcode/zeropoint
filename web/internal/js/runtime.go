@@ -545,8 +545,37 @@ func (r *Runtime) Error(kind, format string, args ...any) *Exception {
 	if len(args) > 0 {
 		format = fmt.Sprintf(format, args...)
 	}
-	return &Exception{val: r.rt.NewError(kind, format).Value(), r: r}
+	return &Exception{val: r.rt.NewError(kind, r.rt.WithHostPrefix(format)).Value(), r: r}
 }
+
+// SetIDL makes host function fn a web API's binding: its length the IDL
+// operation's required arguments, calls with fewer refused (a TypeError,
+// as Blink's), and its errors saying what failed: method's start for a
+// call ("Failed to execute 'm' on 'I': "), ctor's for a construction
+// ("Failed to construct 'I': "). False if fn isn't a host function or is
+// one already.
+// A promise-returning one's (promise) rejects its promise instead.
+func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise bool) bool {
+	if fn == nil {
+		return false
+	}
+	return r.rt.SetIDL((*object.Object)(fn), method, ctor, required, promise)
+}
+
+// CloneFunction is a new function doing what host function (or builtin
+// script function) fn does, with its name and length (nil if it's bound
+// or a binding).
+func (r *Runtime) CloneFunction(fn *Object) *Object {
+	if fn == nil {
+		return nil
+	}
+	return (*Object)(r.rt.CloneFunction((*object.Object)(fn)))
+}
+
+// WithHostPrefix is msg as an error made now by host code says it: the
+// running binding's "Failed to execute 'm' on 'I': " first, unless it
+// says what failed already (or script runs above the binding).
+func (r *Runtime) WithHostPrefix(msg string) string { return r.rt.WithHostPrefix(msg) }
 
 // TypeError is an exception holding a new TypeError, to panic with.
 func (r *Runtime) TypeError(format string, args ...any) *Exception {

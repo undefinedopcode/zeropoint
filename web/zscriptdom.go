@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
@@ -288,7 +289,7 @@ func (e *scriptEnv) needArgs(got int, method, iface string, want int) {
 func (e *scriptEnv) argNode(c js.Call, i int) *dom.Node {
 	n := e.nodeOf(c.Arg(i))
 	if n == nil {
-		panic(e.vm.TypeError("parameter " + strconv.Itoa(i+1) + " is not of type 'Node'"))
+		panic(e.vm.TypeError("parameter " + strconv.Itoa(i+1) + " is not of type 'Node'."))
 	}
 	return n
 }
@@ -331,7 +332,7 @@ func (e *scriptEnv) selectors(s string) []*css.Complex {
 	}
 	cs, err := css.ParseSelectorString(s)
 	if err != nil || len(cs) == 0 {
-		panic(e.domErr("SyntaxError", "'"+s+"' is not a valid selector"))
+		panic(e.domErr("SyntaxError", "'"+s+"' is not a valid selector."))
 	}
 	if e.selCache == nil || len(e.selCache) >= 512 {
 		e.selCache = map[string][]*css.Complex{}
@@ -398,7 +399,7 @@ func (d *domError) Error() string { return d.name + ": " + d.msg }
 // brings, and noting the change).
 func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 	if name, msg := preInsert(n, c, ref, false); name != "" {
-		panic(e.domErr(name, "Failed to execute 'insertBefore' on 'Node': "+msg))
+		panic(e.domErr(name, msg)) // (the binding says which method failed)
 	}
 	added := []*dom.Node{c}
 	if c.Type == dom.FragmentNode {
@@ -767,6 +768,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	// (the builtin scripts' methods and accessors as natives: no
 	// prototype, not constructors)
 	e.vm.NativizeBuiltins()
+	e.applyIDL()
 }
 
 // setupNode is Node's and CharacterData's members.
@@ -832,7 +834,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.method(node, "removeChild", func(n *dom.Node, c js.Call) any {
 		k := e.argNode(c, 0)
 		if k.Parent != n {
-			panic(e.domErr("NotFoundError", "the node to remove isn't a child"))
+			panic(e.domErr("NotFoundError", "The node to be removed is not a child of this node."))
 		}
 		n.RemoveChild(k)
 		return k
@@ -840,7 +842,10 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.method(node, "replaceChild", func(n *dom.Node, c js.Call) any {
 		nw, old := e.argNode(c, 0), e.argNode(c, 1)
 		if name, msg := preInsert(n, nw, old, true); name != "" {
-			panic(e.domErr(name, "Failed to execute 'replaceChild' on 'Node': "+msg))
+			if name == "NotFoundError" {
+				msg = "The node to be replaced is not a child of this node."
+			}
+			panic(e.domErr(name, msg))
 		}
 		next := old.Next
 		if next == nw {
@@ -918,35 +923,35 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	// CharacterData.
 	e.acc(chars, "data", func(n *dom.Node) any { return n.Data }, func(n *dom.Node, v js.Value) { n.SetData(v.String()) })
 	e.acc(chars, "length", func(n *dom.Node) any { return charsLen(n) }, nil)
-	indexErr := func(what string) any {
-		panic(e.domErr("IndexSizeError", "Failed to execute '"+what+"' on 'CharacterData': The offset is greater than the node's length."))
+	indexErr := func(n *dom.Node, off int64) any {
+		panic(e.domErr("IndexSizeError", "The offset "+strconv.FormatInt(off, 10)+" is greater than the node's length ("+strconv.Itoa(charsLen(n))+")."))
 	}
 	e.method(chars, "substringData", func(n *dom.Node, c js.Call) any {
 		e.needArgs(c.Len(), "substringData", "CharacterData", 2)
 		s, ok := substringChars(n, uint32(c.Arg(0).ToInteger()), uint32(c.Arg(1).ToInteger()))
 		if !ok {
-			return indexErr("substringData")
+			return indexErr(n, int64(uint32(c.Arg(0).ToInteger())))
 		}
 		return s
 	})
 	e.method(chars, "insertData", func(n *dom.Node, c js.Call) any {
 		e.needArgs(c.Len(), "insertData", "CharacterData", 2)
 		if !replaceChars(n, uint32(c.Arg(0).ToInteger()), 0, c.Arg(1).String()) {
-			return indexErr("insertData")
+			return indexErr(n, int64(uint32(c.Arg(0).ToInteger())))
 		}
 		return js.Undefined
 	})
 	e.method(chars, "deleteData", func(n *dom.Node, c js.Call) any {
 		e.needArgs(c.Len(), "deleteData", "CharacterData", 2)
 		if !replaceChars(n, uint32(c.Arg(0).ToInteger()), uint32(c.Arg(1).ToInteger()), "") {
-			return indexErr("deleteData")
+			return indexErr(n, int64(uint32(c.Arg(0).ToInteger())))
 		}
 		return js.Undefined
 	})
 	e.method(chars, "replaceData", func(n *dom.Node, c js.Call) any {
 		e.needArgs(c.Len(), "replaceData", "CharacterData", 3)
 		if !replaceChars(n, uint32(c.Arg(0).ToInteger()), uint32(c.Arg(1).ToInteger()), c.Arg(2).String()) {
-			return indexErr("replaceData")
+			return indexErr(n, int64(uint32(c.Arg(0).ToInteger())))
 		}
 		return js.Undefined
 	})
@@ -955,7 +960,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		e.method(text, "splitText", func(n *dom.Node, c js.Call) any {
 			x := splitText(n, uint32(c.Arg(0).ToInteger()))
 			if x == nil {
-				return indexErr("splitText")
+				panic(e.domErr("IndexSizeError", "The offset "+strconv.FormatInt(int64(uint32(c.Arg(0).ToInteger())), 10)+" is larger than the Text node's length."))
 			}
 			return x
 		})
@@ -2362,6 +2367,17 @@ func validNSPrefix(s string) bool {
 	return s != "" && !strings.ContainsAny(s, "\t\n\f\r \x00/>")
 }
 
+// firstBad is the character that first makes s not a name (valid says
+// which are).
+func firstBad(s string, valid func(string) bool) string {
+	for i, r := range s {
+		if !valid(s[:i+utf8.RuneLen(r)]) {
+			return string(r)
+		}
+	}
+	return s
+}
+
 // validateNS is the DOM's "validate and extract" of namespace ns and
 // qualified name q, for an element or (attr) an attribute: the
 // namespace ("" none), prefix and local name, or a DOMException thrown
@@ -2371,11 +2387,11 @@ func (e *scriptEnv) validateNS(where string, ns, q string, attr bool) (string, s
 	if i := strings.IndexByte(q, ':'); i >= 0 {
 		prefix, local = q[:i], q[i+1:]
 		if !validNSPrefix(prefix) {
-			panic(e.domErr("InvalidCharacterError", "Failed to execute "+where+": The qualified name provided ('"+q+"') contains an invalid character."))
+			panic(e.domErr("InvalidCharacterError", "Failed to execute "+where+": The qualified name provided ('"+q+"') contains the invalid character '"+firstBad(prefix, validNSPrefix)+"'."))
 		}
 	}
-	if attr && !validAttrName(local) || !attr && !validElementName(local) {
-		panic(e.domErr("InvalidCharacterError", "Failed to execute "+where+": The qualified name provided ('"+q+"') contains an invalid character."))
+	if valid := map[bool]func(string) bool{true: validAttrName, false: validElementName}[attr]; !valid(local) {
+		panic(e.domErr("InvalidCharacterError", "Failed to execute "+where+": The qualified name provided ('"+q+"') contains the invalid character '"+firstBad(local, valid)+"'."))
 	}
 	bad := func(msg string) {
 		panic(e.domErr("NamespaceError", "Failed to execute "+where+": "+msg))

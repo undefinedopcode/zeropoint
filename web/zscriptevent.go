@@ -647,7 +647,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		x := eventOf(c.Arg(0))
 		t := e.targetOf(c.This)
 		if x == nil || t == nil || x.dispatching {
-			panic(vm.TypeError("not an event that can be dispatched"))
+			panic(vm.TypeError("parameter 1 is not of type 'Event'."))
 		}
 		x.prevented, x.trusted = false, false
 		return vm.ToValue(e.fire(t, x))

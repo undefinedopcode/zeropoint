@@ -131,6 +131,19 @@ func (o *Object) HasOwnKey(k Key) bool {
 	return ok
 }
 
+// OwnData is o's own data property name's value (not a proxy's; false
+// if it has none, or an accessor).
+func (o *Object) OwnData(name string) (Value, bool) {
+	if o.raw().IsProxy() {
+		return Undefined, false
+	}
+	p, ok := o.raw().GetOwnProperty(o.key(name))
+	if !ok || p.Flags&object.IsAccessor != 0 {
+		return Undefined, false
+	}
+	return Value(p.Value), true
+}
+
 // Delete is delete o[name] (false if it can't be).
 func (o *Object) Delete(name string) bool { return o.DeleteKey(Key(o.key(name))) }
 

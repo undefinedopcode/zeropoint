@@ -888,7 +888,7 @@ func (e *scriptEnv) historyURL(s string, replace bool) string {
 	}
 	to, err := url.Parse(abs)
 	if err != nil || !canRewriteURL(e.docURL(), to) {
-		panic(e.domErr("SecurityError", "Failed to execute '"+what+"' on 'History': A history state object with URL '"+abs+"' cannot be created in a document with origin '"+urlPart(e.d.url, "origin")+"'."))
+		panic(e.domErr("SecurityError", "Failed to execute '"+what+"' on 'History': A history state object with URL '"+abs+"' cannot be created in a document with origin '"+urlPart(e.d.url, "origin")+"' and URL '"+e.docURL().String()+"'."))
 	}
 	return to.String()
 }

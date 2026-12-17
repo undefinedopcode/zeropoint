@@ -53,7 +53,10 @@
   }
 
   // ------------------------------------------------------- microtasks --
-  def(g, "queueMicrotask", function (f) { Promise.resolve().then(f); });
+  def(g, "queueMicrotask", function queueMicrotask(f) {
+    if (typeof f !== "function") throw new TypeError("parameter 1 is not of type 'Function'.");
+    Promise.resolve().then(f);
+  });
   def(g, "requestIdleCallback", function (f) {
     return g.setTimeout(function () { f({ didTimeout: false, timeRemaining: function () { return 10; } }); }, 1);
   });
@@ -2117,7 +2120,7 @@
     def(g, "PerformanceObserverEntryList", PerformanceObserverEntryList);
     function PerformanceObserver(cb) {
       if (!(this instanceof PerformanceObserver)) throw new TypeError("Failed to construct 'PerformanceObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-      if (typeof cb !== "function") throw new TypeError("Failed to construct 'PerformanceObserver': The callback provided as parameter 1 is not a function.");
+      if (typeof cb !== "function") throw new TypeError("Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.");
       this[$$slot] = { cb: cb, types: new Set(), buf: [], mode: "", due: false, dropped: 0 };
     }
     function obsOf(x) { var s = x && x[$$slot]; if (!s || !s.types) throw new TypeError("Illegal invocation"); return s; }
@@ -2495,13 +2498,13 @@
     def(g.Document.prototype, "createTreeWalker", function (root, what, filter) {
       var G = otherRealm(this);
       if (G) return G.Document.prototype.createTreeWalker.apply(this, arguments);
-      if (!root || typeof root.nodeType !== "number") throw new TypeError("createTreeWalker: root is not a Node");
+      if (!root || typeof root.nodeType !== "number") throw new TypeError("Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.");
       return new TreeWalker(root, what === undefined ? 0xFFFFFFFF : what, filter);
     });
     def(g.Document.prototype, "createNodeIterator", function (root, what, filter) {
       var G = otherRealm(this);
       if (G) return G.Document.prototype.createNodeIterator.apply(this, arguments);
-      if (!root || typeof root.nodeType !== "number") throw new TypeError("createNodeIterator: root is not a Node");
+      if (!root || typeof root.nodeType !== "number") throw new TypeError("Failed to execute 'createNodeIterator' on 'Document': parameter 1 is not of type 'Node'.");
       return new NodeIterator(root, what === undefined ? 0xFFFFFFFF : what, filter);
     });
   }
@@ -2517,7 +2520,7 @@
     URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
   function DOMException(message, name) {
     if (!new.target) throw new TypeError("Failed to construct 'DOMException': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-    var x = { message: message === undefined ? "" : String(message), name: name === undefined ? "Error" : String(name) };
+    var x = { message: message === undefined ? "" : host.failMsg(String(message)), name: name === undefined ? "Error" : String(name) };
     excs.set(this, x);
     var st = new Error(x.message).stack;
     if (typeof st === "string") {
@@ -2605,7 +2608,7 @@
     if (b === undefined || b === null) bytes = new Uint8Array(0);
     else if (isArrayBuffer(b) || (typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer)) bytes = new Uint8Array(b);
     else if (ArrayBuffer.isView(b)) bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-    else throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
+    else throw new TypeError("Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'.");
     var pend = this[$$buf];
     if (pend && pend.length) {
       var all = new Uint8Array(pend.length + bytes.length);
@@ -2777,7 +2780,7 @@
     if (arguments.length < 1) throw new TypeError("Failed to construct 'URL': 1 argument required, but only 0 present.");
     var s = String(u);
     var p = host.urlParse(s, base === undefined ? undefined : String(base));
-    if (!p) throw new TypeError("Failed to construct 'URL': Invalid URL" + (base === undefined ? "" : " '" + s + "' with base '" + String(base) + "'"));
+    if (!p) throw new TypeError("Failed to construct 'URL': " + (base !== undefined && !host.urlParse(String(base)) ? "Invalid base URL" : "Invalid URL"));
     this[$$parts] = Array.prototype.slice.call(p);
     var sp = new URLSearchParams();
     sp[$$list] = formList(this[$$parts][9].slice(1));
@@ -3265,18 +3268,18 @@
   function byteString(v, what) {
     v = String(v);
     for (var i = 0; i < v.length; i++) if (v.charCodeAt(i) > 255)
-      throw new TypeError("Failed to execute '" + what + "' on 'Headers': Value is not a valid ByteString.");
+      throw new TypeError("String contains non ISO-8859-1 code point.");
     return v;
   }
   var tokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   function headerName(k, what) {
     k = byteString(k, what);
-    if (!tokenRe.test(k)) throw new TypeError("Failed to execute '" + what + "' on 'Headers': Invalid name");
+    if (!tokenRe.test(k)) throw new TypeError("Invalid name");
     return k;
   }
   function headerValue(v, what) {
     v = byteString(v, what).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
-    if (/[\0\r\n]/.test(v)) throw new TypeError("Failed to execute '" + what + "' on 'Headers': Invalid value");
+    if (/[\0\r\n]/.test(v)) throw new TypeError("Invalid value");
     return v;
   }
   // splitValues is the Fetch standard's "get, decode, and split".
@@ -5855,6 +5858,7 @@
   };
   xp[$$state] = function (s) { this[$$slot].readyState = s; this[$$fire]("readystatechange"); };
   xp.open = function (method, url, async) {
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(String(method))) throw new DOMException("'" + String(method) + "' is not a valid HTTP method.", "SyntaxError");
     url = String(url);
     if (!host.parses(url)) throw new DOMException("Failed to execute 'open' on 'XMLHttpRequest': Invalid URL", "SyntaxError");
     this[$$sync] = async === false;
@@ -6036,7 +6040,7 @@
   }
   function checkPoint(n, o, what) {
     if (n.nodeType === 10) throw domErr("InvalidNodeTypeError", "Failed to execute '" + what + "' on 'Range': The node provided is of type 'DocumentType'.");
-    if (o > nodeLength(n)) throw domErr("IndexSizeError", "Failed to execute '" + what + "' on 'Range': The offset " + o + " is larger than the node's length (" + nodeLength(n) + ").");
+    if (o > nodeLength(n)) throw domErr("IndexSizeError", "Failed to execute '" + what + "' on 'Range': " + (n.nodeType === 1 || n.nodeType === 9 || n.nodeType === 11 ? "There is no child at offset " + o + "." : "The offset " + o + " is larger than the node's length (" + nodeLength(n) + ")."));
   }
   function getter(name, f) { Object.defineProperty(rp, name, { get: { ["get " + name]: f }["get " + name], enumerable: true, configurable: true }); }
   getter("startContainer", function () { return bound(this, 0); });
@@ -7367,8 +7371,8 @@
   // (host.subtle), with CryptoKeys holding Go's key material.
   function getRandomValues(a) {
     if (!ArrayBuffer.isView(a) || a instanceof Float32Array || a instanceof Float64Array || a instanceof DataView)
-      throw new DOMException("The provided ArrayBufferView is not an integer array.", "TypeMismatchError");
-    if (a.byteLength > 65536) throw new DOMException("The ArrayBufferView's byte length exceeds 65536.", "QuotaExceededError");
+      throw new DOMException("The provided ArrayBufferView is of type '" + Object.prototype.toString.call(a).slice(8, -6) + "', which is not an integer array type.", "TypeMismatchError");
+    if (a.byteLength > 65536) throw new DOMException("The ArrayBufferView's byte length (" + a.byteLength + ") exceeds the number of bytes of entropy available via this API (65536).", "QuotaExceededError");
     new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(new Uint8Array(host.random(a.byteLength)));
     return a;
   }

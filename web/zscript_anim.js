@@ -123,7 +123,7 @@
         n.duration = "auto";
       } else {
         n.duration = Number(o.duration);
-        if (!(n.duration >= 0)) throw new TypeError("duration must be non-negative");
+        if (!(n.duration >= 0)) throw new TypeError("duration must be non-negative or auto");
       }
     }
     if (o.direction !== undefined) {

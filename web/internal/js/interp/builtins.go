@@ -1208,6 +1208,10 @@ func (rt *Runtime) setupErrors() {
 				if th != nil {
 					return value.Undefined, th
 				}
+				if len(rt.bindings) > 0 || len(rt.frames) > 0 && rt.frames[len(rt.frames)-1].f.File != nil && rt.builtinFiles[rt.frames[len(rt.frames)-1].f.File.Name()] {
+					// (a binding's, made by the builtin scripts: what failed first)
+					s = atom.New(rt.WithHostPrefix(s.String()))
+				}
 				o.DefineOwnProperty(rt.atoms.message, object.Property{Value: s.Value(), Flags: object.Writable | object.Configurable})
 			}
 			if th := rt.installErrorCause(o, arg(args, 1)); th != nil {

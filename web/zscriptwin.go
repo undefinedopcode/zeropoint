@@ -914,7 +914,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		switch t := c.Arg(1).String(); t {
 		case "text/html", "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
 		default:
-			panic(vm.TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + t + "' is not a valid enum value of type DOMParserSupportedType."))
+			panic(vm.TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + t + "' is not a valid enum value of type SupportedType."))
 		}
 		return e.wrap(madeBy(parse(c.Arg(0).String(), c.Arg(1).String()), e.thisEnv(c)))
 	}), js.Default)
@@ -1089,20 +1089,24 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	})
 	e.method(doc, "createDocumentFragment", func(n *dom.Node, _ js.Call) any { return of(n).NewFragment() })
 	e.method(doc, "createEvent", func(_ *dom.Node, c js.Call) any {
-		kind := strings.TrimSuffix(c.Arg(0).String(), "s")
-		if e.protos[kind] == nil {
-			kind = "Event"
+		kind := e.eventKind(c.Arg(0).String())
+		if kind == "" {
+			panic(e.domErr("NotSupportedError", "The provided event type ('"+c.Arg(0).String()+"') is invalid."))
 		}
 		x := &jsEvent{kind: kind}
 		return e.eventObj(x)
 	})
 	e.method(doc, "importNode", func(n *dom.Node, c js.Call) any {
-		return e.argNode(c, 0).CloneInto(of(n), c.Arg(1).Truthy())
+		x := e.argNode(c, 0)
+		if x.Type == dom.DocumentNode {
+			panic(e.domErr("NotSupportedError", "The node provided is a document, which may not be imported."))
+		}
+		return x.CloneInto(of(n), c.Arg(1).Truthy())
 	})
 	e.method(doc, "adoptNode", func(n *dom.Node, c js.Call) any {
 		x := e.argNode(c, 0)
 		if x.Type == dom.DocumentNode {
-			panic(e.domErr("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is a document, which may not be adopted."))
+			panic(e.domErr("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."))
 		}
 		x.Adopt(of(n))
 		return x
@@ -1343,6 +1347,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		}))
 	}
 	g.SetOperation("requestAnimationFrame", 0, func(c js.Call) js.Value {
+		if f := c.Arg(0).Object(); f == nil || !f.IsFunction() {
+			panic(vm.TypeError("parameter 1 is not of type 'Function'."))
+		}
 		e.rafID++
 		e.rafs = append(e.rafs, rafCall{e.rafID, c.Arg(0)})
 		z.restyled()
@@ -1497,7 +1504,10 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		}))
 	}
 	g.SetOperation("getComputedStyle", 0, func(c js.Call) js.Value {
-		n := e.argNode(c, 0)
+		n := e.nodeOf(c.Arg(0))
+		if n == nil || n.Type != dom.ElementNode {
+			panic(vm.TypeError("parameter 1 is not of type 'Element'."))
+		}
 		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n}, nil), "CSSStyleDeclaration").Value()
 	})
 	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
@@ -1530,7 +1540,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 			b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "="))
 		}
 		if err != nil {
-			panic(e.domErr("InvalidCharacterError", "the string to be decoded is not correctly encoded"))
+			panic(e.domErr("InvalidCharacterError", "The string to be decoded is not correctly encoded."))
 		}
 		r := make([]rune, len(b))
 		for i, x := range b {
@@ -1543,7 +1553,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		b := make([]byte, 0, len(s))
 		for _, r := range s {
 			if r > 255 {
-				panic(e.domErr("InvalidCharacterError", "the string contains characters outside of the Latin1 range"))
+				panic(e.domErr("InvalidCharacterError", "The string to be encoded contains characters outside of the Latin1 range."))
 			}
 			b = append(b, byte(r))
 		}
@@ -1756,7 +1766,7 @@ func (d *domError) String() string { return fmt.Sprint(d.name, ": ", d.msg) }
 func (e *scriptEnv) clone(v js.Value) js.Value {
 	out, err := e.vm.StructuredClone(v, e.cloneHost)
 	if err != nil {
-		panic(e.domErr("DataCloneError", "Failed to execute 'structuredClone': "+err.Error()))
+		panic(e.domErr("DataCloneError", err.Error())) // (the binding says which failed)
 	}
 	return out
 }
@@ -2096,4 +2106,24 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 		return v.color.Hex()
 	}
 	return v.text
+}
+
+// eventKind is the interface document.createEvent(name) makes an event of
+// (its name, any case, or plural; "HTMLEvents" and "SVGEvents" Event's),
+// or "" if none.
+func (e *scriptEnv) eventKind(name string) string {
+	l := strings.ToLower(name)
+	switch l {
+	case "events", "htmlevents", "svgevents":
+		return "Event"
+	}
+	for k := range e.protos {
+		if !strings.HasSuffix(k, "Event") {
+			continue
+		}
+		if kl := strings.ToLower(k); l == kl || l == kl+"s" {
+			return k
+		}
+	}
+	return ""
 }

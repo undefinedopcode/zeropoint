@@ -294,6 +294,7 @@ func (e *scriptEnv) setupNet() {
 	host.Set("encode", func(s string) sobek.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) })
 	host.Set("resolve", func(s string) string { return e.resolve(s) })
 	host.Set("parses", func(s string) bool { return e.parses(s) })
+	host.Set("failMsg", func(s string) string { return s }) // (no bindings here)
 	host.Set("origin", origin(e.d.url))
 	host.Set("adopt", func(c sobek.FunctionCall) sobek.Value {
 		var texts []string

@@ -424,6 +424,11 @@ func (e *scriptEnv) setupNet() {
 	e.setupSockets(host)
 	e.hostObj = host
 	e.rangeOps(host)
+	// failMsg(msg): msg as a binding's error says it ("Failed to execute
+	// 'm' on 'I': " first), for the prelude's DOMExceptions
+	host.SetOperation("failMsg", 1, func(c js.Call) js.Value {
+		return vm.ToValue(vm.WithHostPrefix(c.Arg(0).String()))
+	})
 	vm.Global().Set("__host", host.Value())
 }
 
