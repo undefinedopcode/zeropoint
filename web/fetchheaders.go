@@ -166,7 +166,7 @@ func (s *headerState) first(h http.Header, acceptLang string) {
 	s.cors = h.Get("Origin") != ""
 	set("Accept", acceptFor(s.dest()))
 	set("Accept-Language", acceptLang)
-	h.Set("Accept-Encoding", "gzip, deflate, br")
+	h.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	if s.mode() == "navigate" {
 		set("Upgrade-Insecure-Requests", "1")
 		set("Priority", "u=0, i") // RFC 9218: the most urgent, shown as it arrives

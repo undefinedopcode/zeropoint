@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 )
 
 // Fetcher gets what pages are made of: the pages, their stylesheets,
@@ -118,7 +119,7 @@ type Response struct {
 const MaxBody = 32 << 20
 
 // NetFetcher fetches http, https and file URLs. Over HTTP it follows
-// redirects (ten at most), takes gzip, deflate and brotli, keeps cookies
+// redirects (ten at most), takes gzip, deflate, brotli and zstd, keeps cookies
 // in Cookies and responses in Cache when it has them, and asks a host for
 // at most PerHost things at once.
 type NetFetcher struct {
@@ -569,6 +570,13 @@ func decoded(resp *http.Response) (io.Reader, error) {
 		return flate.NewReader(br), nil
 	case "br":
 		return brotli.NewReader(resp.Body), nil
+	case "zstd":
+		// (a window of 8MB at most, as RFC 9659 has HTTP's)
+		d, err := zstd.NewReader(resp.Body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(8<<20))
+		if err != nil {
+			return nil, err
+		}
+		return d.IOReadCloser(), nil
 	}
 	return resp.Body, nil
 }
@@ -579,7 +587,12 @@ type readCloser struct {
 	c io.Closer
 }
 
-func (r readCloser) Close() error { return r.c.Close() }
+func (r readCloser) Close() error {
+	if c, ok := r.Reader.(io.Closer); ok {
+		c.Close() // (a decoder: zstd's has goroutines to stop)
+	}
+	return r.c.Close()
+}
 
 // releaser gives the host's turn back when the body is closed.
 type releaser struct {

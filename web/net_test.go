@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 )
 
 func get(t *testing.T, f Fetcher, u string) (*Response, string) {
@@ -51,6 +52,11 @@ func TestNetEncodings(t *testing.T) {
 			z.Write([]byte("deflated"))
 			z.Close()
 			w.Header().Set("Content-Encoding", "deflate")
+		case "/zstd":
+			z, _ := zstd.NewWriter(&buf)
+			z.Write([]byte("zstded"))
+			z.Close()
+			w.Header().Set("Content-Encoding", "zstd")
 		case "/redirect":
 			http.Redirect(w, r, "/gz", http.StatusFound)
 			return
@@ -63,7 +69,7 @@ func TestNetEncodings(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := &NetFetcher{}
-	for path, want := range map[string]string{"/gz": "gzipped", "/br": "brotlied", "/deflate": "deflated", "/redirect": "gzipped"} {
+	for path, want := range map[string]string{"/gz": "gzipped", "/br": "brotlied", "/deflate": "deflated", "/zstd": "zstded", "/redirect": "gzipped"} {
 		r, body := get(t, f, srv.URL+path)
 		if body != want || r.Header.Get("Content-Encoding") != "" {
 			t.Errorf("%s: %q", path, body)

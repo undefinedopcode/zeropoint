@@ -86,3 +86,42 @@ func TestChromeTLS(t *testing.T) {
 		t.Errorf("the upgrade's ALPN %v, extensions %v", u.SupportedProtos, u.Extensions)
 	}
 }
+
+// A server that chooses HTTP/1.1 is answered over the connection made
+// (one handshake for both requests), and over HTTP/1.1 after.
+func TestChromeTLSFallsToH1(t *testing.T) {
+	var mu sync.Mutex
+	hellos := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Proto)
+	}))
+	srv.TLS = &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		mu.Lock()
+		hellos++
+		mu.Unlock()
+		return nil, nil
+	}}
+	srv.StartTLS()
+	defer srv.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	tr := newChromeTransport(roots)
+	defer tr.CloseIdleConnections()
+	c := &http.Client{Transport: tr}
+	for range 2 {
+		resp, err := c.Get(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(b) != "HTTP/1.1" {
+			t.Errorf("over %s", b)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hellos != 1 {
+		t.Errorf("%d handshakes, not 1", hellos)
+	}
+}

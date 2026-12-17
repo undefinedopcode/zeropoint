@@ -10,6 +10,7 @@ require (
 	github.com/dlclark/regexp2/v2 v2.13.2
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/go-avkit/av1 v0.9.4
+	github.com/go-avkit/h265 v0.24.2
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible
 	github.com/go-text/typesetting v0.3.5
 	github.com/goccy/go-yaml v1.19.2
@@ -19,6 +20,7 @@ require (
 	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/jfreymuth/oggvorbis v1.0.6
 	github.com/jfreymuth/pulse v0.1.3
+	github.com/klauspost/compress v1.21.0
 	github.com/mewkiz/flac v1.0.14
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/interceptor v0.1.53
@@ -26,6 +28,7 @@ require (
 	github.com/pion/rtcp v1.2.21
 	github.com/pion/rtp v1.10.6
 	github.com/pion/webrtc/v4 v4.2.30
+	github.com/refraction-networking/utls v1.8.2
 	github.com/tphakala/go-opus v1.4.0
 	github.com/yuin/goldmark v1.8.7
 	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
@@ -39,11 +42,9 @@ require (
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/ebitengine/purego v0.11.0 // indirect
 	github.com/go-avkit/bitstream v0.4.0 // indirect
-	github.com/go-avkit/h265 v0.24.2 // indirect
 	github.com/go-videodsp/kernels v0.29.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/icza/bitio v1.1.0 // indirect
-	github.com/klauspost/compress v1.17.4 // indirect
 	github.com/mewkiz/pkg v0.0.0-20250417130911-3f050ff8c56d // indirect
 	github.com/mewpkg/term v0.0.0-20241026122259-37a80af23985 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
@@ -56,7 +57,6 @@ require (
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.7 // indirect
 	github.com/pion/turn/v5 v5.1.4 // indirect
-	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/tphakala/simd v1.14.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
