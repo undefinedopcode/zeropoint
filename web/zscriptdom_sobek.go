@@ -1634,17 +1634,36 @@ type dataset struct {
 }
 
 func (d *dataset) Get(k string) sobek.Value {
-	if v, ok := attrValue(d.n, "data-"+kebab(k)); ok {
+	name, ok := datasetAttr(k)
+	if !ok {
+		return nil
+	}
+	if v, ok := attrValue(d.n, name); ok {
 		return d.e.vm.ToValue(v)
 	}
 	return nil
 }
 func (d *dataset) Set(k string, v sobek.Value) bool {
-	d.n.SetAttr("data-"+kebab(k), v.String())
+	name, ok := datasetAttr(k)
+	if !ok || !validAttrName(name) {
+		return false
+	}
+	d.n.SetAttr(name, v.String())
 	return true
 }
-func (d *dataset) Has(k string) bool    { _, ok := attrValue(d.n, "data-"+kebab(k)); return ok }
-func (d *dataset) Delete(k string) bool { d.n.RemoveAttr("data-" + kebab(k)); return true }
+func (d *dataset) Has(k string) bool {
+	name, ok := datasetAttr(k)
+	if ok {
+		_, ok = attrValue(d.n, name)
+	}
+	return ok
+}
+func (d *dataset) Delete(k string) bool {
+	if name, ok := datasetAttr(k); ok {
+		d.n.RemoveAttr(name)
+	}
+	return true
+}
 func (d *dataset) Keys() []string {
 	var out []string
 	for _, a := range d.n.Attrs {

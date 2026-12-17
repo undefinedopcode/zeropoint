@@ -1731,17 +1731,40 @@ type dataset struct {
 }
 
 func (d *dataset) Get(k string) (js.Value, bool) {
-	if v, ok := attrValue(d.n, "data-"+kebab(k)); ok {
+	name, ok := datasetAttr(k)
+	if !ok {
+		return js.Undefined, false
+	}
+	if v, ok := attrValue(d.n, name); ok {
 		return d.e.vm.ToValue(v), true
 	}
 	return js.Undefined, false
 }
 func (d *dataset) Set(k string, v js.Value) bool {
-	d.n.SetAttr("data-"+kebab(k), v.String())
+	const pre = "Failed to set a named property '"
+	name, ok := datasetAttr(k)
+	if !ok {
+		panic(d.e.domErr("SyntaxError", pre+k+"' on 'DOMStringMap': '"+k+"' is not a valid property name."))
+	}
+	if !validAttrName(name) {
+		panic(d.e.domErr("InvalidCharacterError", pre+k+"' on 'DOMStringMap': '"+name+"' is not a valid attribute name."))
+	}
+	d.n.SetAttr(name, v.String())
 	return true
 }
-func (d *dataset) Has(k string) bool    { _, ok := attrValue(d.n, "data-"+kebab(k)); return ok }
-func (d *dataset) Delete(k string) bool { d.n.RemoveAttr("data-" + kebab(k)); return true }
+func (d *dataset) Has(k string) bool {
+	name, ok := datasetAttr(k)
+	if ok {
+		_, ok = attrValue(d.n, name)
+	}
+	return ok
+}
+func (d *dataset) Delete(k string) bool {
+	if name, ok := datasetAttr(k); ok {
+		d.n.RemoveAttr(name)
+	}
+	return true
+}
 func (d *dataset) Keys() []string {
 	var out []string
 	for _, a := range d.n.Attrs {
@@ -1932,7 +1955,7 @@ func (st *inlineStyle) Get(k string) (js.Value, bool) {
 			if st.fns == nil {
 				st.fns = map[string]js.Value{}
 			}
-			f = st.method(k)
+			f = st.e.styleIDL(k, st.method(k))
 			st.fns[k] = f
 		}
 		return f, true
@@ -1950,6 +1973,18 @@ func (st *inlineStyle) Get(k string) (js.Value, bool) {
 		return vm.ToValue(st.get(p)), true
 	}
 	return js.Undefined, false
+}
+
+// styleMethodArgs are CSSStyleDeclaration's methods' required arguments.
+var styleMethodArgs = map[string]int{"getPropertyValue": 1, "getPropertyPriority": 1, "setProperty": 2, "removeProperty": 1, "item": 1}
+
+// styleIDL is f, a CSSStyleDeclaration's method k, as a binding (its
+// length, and its arguments checked as Blink's are).
+func (e *scriptEnv) styleIDL(k string, f js.Value) js.Value {
+	if n, ok := styleMethodArgs[k]; ok {
+		e.vm.SetIDL(f.Object(), "Failed to execute '"+k+"' on 'CSSStyleDeclaration': ", "", n, false, false)
+	}
+	return f
 }
 
 // method makes the style's method k.
@@ -2209,13 +2244,21 @@ func (cs *computedStyle) cbWidth() (float32, bool) {
 func px32(f float32) string { return style.Num(float64(f)) + "px" }
 
 func (cs *computedStyle) Get(k string) (js.Value, bool) {
+	v, ok := cs.get(k)
+	if ok && styleMethodArgs[k] > 0 {
+		v = cs.e.styleIDL(k, v)
+	}
+	return v, ok
+}
+
+func (cs *computedStyle) get(k string) (js.Value, bool) {
 	vm := cs.e.vm
 	switch k {
 	case "parentRule":
 		return js.Null, true
 	case "setProperty", "removeProperty":
 		return vm.ToValue(func(c js.Call) js.Value {
-			panic(cs.e.domErr("NoModificationAllowedError", "Failed to execute '"+k+"' on 'CSSStyleDeclaration': These styles are computed, and therefore read-only."))
+			panic(cs.e.domErr("NoModificationAllowedError", "Failed to execute '"+k+"' on 'CSSStyleDeclaration': These styles are computed, and therefore the '"+c.Arg(0).String()+"' property is read-only."))
 		}), true
 	case "toString":
 		return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" }), true

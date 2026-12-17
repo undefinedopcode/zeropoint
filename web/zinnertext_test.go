@@ -25,6 +25,8 @@ func TestInnerText(t *testing.T) {
 		{`document.getElementById("h").innerText`, "  not   rendered "},
 		{`JSON.stringify(Object.keys(document.querySelector("li").dataset))`, `["value","708c49e2Dcf0-4d62B457-88577bfe3081","fooBar"]`},
 		{`document.querySelector("li").dataset["708c49e2Dcf0-4d62B457-88577bfe3081"]`, "x"},
+		{`var ds = document.querySelector("li").dataset; [ds["foo-bar"], "foo-bar" in ds, delete ds["foo-bar"], ds.fooBar].join()`, ",false,true,y"},
+		{`var ds = document.querySelector("li").dataset; ds["a-B"] = 1; document.querySelector("li").getAttribute("data-a--b")`, "1"},
 	} {
 		if got := eval(t, z, c.src); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.src, got, c.want)

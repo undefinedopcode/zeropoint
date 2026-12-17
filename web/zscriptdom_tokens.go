@@ -1,5 +1,7 @@
 package web
 
+import "strings"
+
 // supportedTokens are what DOMTokenList.supports says a rel or sandbox
 // attribute takes, as Chrome does (scripts ask before using one: rel
 // "prefetch", say).
@@ -18,4 +20,25 @@ func set(ss ...string) map[string]bool {
 		m[s] = true
 	}
 	return m
+}
+
+// datasetAttr is the data- attribute a DOMStringMap's property name is
+// for: each ASCII capital letter becomes - and its lower case. It's not
+// a property of the map's (ok false) when a - comes before an ASCII
+// lower-case letter, as no attribute's name converts back to it.
+func datasetAttr(k string) (string, bool) {
+	var sb strings.Builder
+	sb.WriteString("data-")
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		switch {
+		case c == '-' && i+1 < len(k) && k[i+1] >= 'a' && k[i+1] <= 'z':
+			return "", false
+		case c >= 'A' && c <= 'Z':
+			sb.WriteByte('-')
+			c += 'a' - 'A'
+		}
+		sb.WriteByte(c)
+	}
+	return sb.String(), true
 }
