@@ -231,6 +231,13 @@ CharacterData.streamReplaceWithHTMLUnsafe 0
 CharacterData.substringData 2
 CharacterData ctor 0
 ClipboardEvent ctor 1
+Clipboard.read 0 promise
+Clipboard.readText 0 promise
+Clipboard.write 1 promise
+Clipboard.writeText 1 promise
+Clipboard ctor 0
+ClipboardItem.getType 1 promise
+ClipboardItem ctor 1
 CloseEvent ctor 1
 Comment ctor 0
 CompositionEvent.initCompositionEvent 1

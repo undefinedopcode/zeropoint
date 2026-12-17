@@ -752,6 +752,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupSpeech()
 	e.setupRecognition()
 	e.setupCredentials()
+	e.setupClipboard()
 	if o := made.Object(); o != nil {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}

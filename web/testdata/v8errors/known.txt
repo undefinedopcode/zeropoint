@@ -1,4 +1,3 @@
 # Cases whose errors still differ from Chrome's (TestV8Errors).
 dom	history.pushState({}, '', 'https://other.example/')
-dom	navigator.clipboard.writeText.call(1)
 info	proxy proxy Object.setPrototypeOf
