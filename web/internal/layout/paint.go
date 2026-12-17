@@ -688,13 +688,19 @@ func (pt *painter) sticky(b *Box) (dx, dy float32) {
 		return 0, 0
 	}
 	var top, bottom float32
-	sc := b.Parent
+	sc, fixed := b.Parent, false
 	for sc != nil && !pt.clips(sc) {
+		fixed = fixed || sc.Style != nil && sc.Style.Position == "fixed"
 		sc = sc.Parent
 	}
-	if sc == nil {
+	switch {
+	case sc == nil && fixed:
+		// (in a fixed box, which doesn't scroll: the view as it is
+		// unscrolled)
+		top, bottom = 0, pt.vh
+	case sc == nil:
 		top, bottom = pt.sy, pt.sy+pt.vh
-	} else {
+	default:
 		_, y, _, h := paddingBox(sc)
 		_, oy := pt.pg.scrollOf(sc)
 		top, bottom = y+oy, y+oy+h

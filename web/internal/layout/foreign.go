@@ -1,11 +1,13 @@
 package layout
 
 import (
+	"encoding/base64"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
@@ -133,6 +135,116 @@ func placeForeign(b *Box) {
 		s.Transforms = []style.TransformFn{{Name: "matrix", N: [16]float64{m[0], m[1], m[2], m[3]}}}
 		s.TransformOriginX, s.TransformOriginY = style.Px(0), style.Px(0)
 	}
+	// (cut to its ancestors' clip-paths: a mask of them)
+	if u := clipMask(n, root, x, y, w, h); u != "" {
+		s.Mask = []style.BgLayer{{Image: style.Image{URL: u}, PosX: style.Px(0), PosY: style.Px(0),
+			SizeW: style.Px(float32(w)), SizeH: style.Px(float32(h)), RepeatX: "no-repeat", RepeatY: "no-repeat",
+			Origin: "border-box", Clip: "border-box"}}
+	}
+}
+
+// clipRef is the clip-path an SVG element's attribute or style gives it:
+// the id of the <clipPath> it names ("" none).
+func clipRef(a *dom.Node) string {
+	v, ok := attrOK(a, "clip-path")
+	if c := style.Of(a); c != nil && len(c.ClipPath) > 0 {
+		v, ok = css.Serialize(c.ClipPath), true // (the style sheets' and its style's, over the attribute)
+	}
+	v = strings.TrimSpace(v)
+	if !ok || !strings.HasPrefix(v, "url(") {
+		return ""
+	}
+	end := strings.Index(v, ")")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimPrefix(strings.Trim(strings.TrimSpace(v[4:end]), `'"`), "#")
+}
+
+// clipMask is the mask that cuts foreignObject n (in <svg> root; its box
+// x,y in its user space, w×h) to the clip-paths of its ancestors: an SVG
+// of their <clipPath>s in its box's own space (a data: URL), or "" if
+// none clips it. (A nested <svg> between: not done.)
+func clipMask(n, root *dom.Node, x, y, w, h float64) string {
+	var chain []*dom.Node // (nearest first)
+	for a := n.Parent; a != nil && a != root; a = a.Parent {
+		chain = append(chain, a)
+	}
+	outer := -1
+	for i, a := range chain {
+		if clipRef(a) != "" {
+			outer = i
+		}
+	}
+	if outer < 0 {
+		return ""
+	}
+	tf := func(a *dom.Node) icon.Affine {
+		if t, ok := attrOK(a, "transform"); ok {
+			return svg.Transform(t)
+		}
+		return icon.Affine{1, 0, 0, 1, 0, 0}
+	}
+	// from the box's space to the space the outermost clipped one is in
+	all := icon.Affine{1, 0, 0, 1, 0, 0}
+	for i := outer; i >= 0; i-- {
+		if chain[i].Tag == "svg" {
+			return ""
+		}
+		all = all.Mul(tf(chain[i]))
+	}
+	all = all.Mul(tf(n)).Mul(icon.Affine{1, 0, 0, 1, x, y})
+	inv := all.Invert()
+	mat := func(m icon.Affine) string {
+		f := make([]string, 6)
+		for i, v := range m {
+			f[i] = strconv.FormatFloat(v+0, 'g', -1, 64) // (+0: no "-0")
+		}
+		return "matrix(" + strings.Join(f, " ") + ")"
+	}
+	byID := map[string]*dom.Node{}
+	var find func(e *dom.Node)
+	find = func(e *dom.Node) {
+		for k := e.FirstChild; k != nil; k = k.Next {
+			if k.Type != dom.ElementNode {
+				continue
+			}
+			if id, ok := attrOK(k, "id"); ok && k.Tag == "clipPath" {
+				if _, had := byID[id]; !had {
+					byID[id] = k
+				}
+			}
+			find(k)
+		}
+	}
+	find(root)
+	var sb strings.Builder
+	fw, fh := strconv.FormatFloat(w, 'g', -1, 64), strconv.FormatFloat(h, 'g', -1, 64)
+	sb.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="` + fw + `" height="` + fh + `" viewBox="0 0 ` + fw + " " + fh + `">`)
+	used := map[string]bool{}
+	sb.WriteString(`<g transform="` + mat(inv) + `">`)
+	for i := outer; i >= 0; i-- {
+		sb.WriteString(`<g transform="` + mat(tf(chain[i])) + `"`)
+		if id := clipRef(chain[i]); id != "" {
+			cp := byID[id]
+			if cp == nil {
+				return "" // (a clip-path to nothing: nothing's drawn, as an error)
+			}
+			used[id] = true
+			sb.WriteString(` clip-path="url(#` + id + `)"`)
+		}
+		sb.WriteString(">")
+	}
+	sb.WriteString(`<rect x="-1e6" y="-1e6" width="2e6" height="2e6" fill="#fff"/>`)
+	for i := outer; i >= 0; i-- {
+		sb.WriteString("</g>")
+	}
+	sb.WriteString("</g>")
+	for id := range used {
+		sb.WriteString(byID[id].XML(nil))
+	}
+	sb.WriteString("</svg>")
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(sb.String()))
 }
 
 // numbersOf is a list of numbers (spaces or commas between).

@@ -240,6 +240,20 @@ func TestSticky(t *testing.T) {
 	}
 }
 
+// A sticky box in a fixed one (no scroller between) stays where it is
+// as the page scrolls: the fixed box doesn't scroll.
+func TestStickyInFixed(t *testing.T) {
+	p, _ := lay(t, page+`<div style="position:fixed;top:0;left:0;width:60px;height:300px"><div style="height:400px"><div id="st" style="position:sticky;top:50px;height:20px;margin-top:50px"></div></div></div><div style="height:3000px"></div>`, 400)
+	for _, sy := range []float32{0, 200, 1000} {
+		if got := hitID(p, 5, 55, sy); got != "st" {
+			t.Errorf("scrolled %v, the sticky box isn't at 50: %q", sy, got)
+		}
+	}
+	if got := hitID(p, 5, 255, 200); got == "st" {
+		t.Error("scrolled 200, the sticky box slid down with the page")
+	}
+}
+
 func TestEllipsis(t *testing.T) {
 	p, _ := lay(t, page+`<div id="e" style="width:100px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">a long line of text that overflows</div>`, 400)
 	b := blockOf(p, "e")
