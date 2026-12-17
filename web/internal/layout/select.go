@@ -135,15 +135,32 @@ func (pg *Page) Text(r TextRange) string {
 	return sb.String()
 }
 
-// joiner is what goes between two fragments' text: nothing on a line, a
-// space between a paragraph's lines, a new line between blocks.
+// joiner is what goes between two fragments' text: nothing on a line; a
+// new line for each forced break between lines (a new line kept, a <br>:
+// blank lines too); where text wrapped, a space if collapsed white space
+// was there (kept white space is in the text); a new line between blocks.
 func joiner(a, b *textFrag, so string) string {
 	switch {
 	case a.block != b.block:
 		return "\n"
-	case a.line != b.line && !strings.HasSuffix(so, " ") && !strings.HasPrefix(b.f.Text, " "):
-		if ws := a.f.Box.Style.WhiteSpaceCollapse; ws == "preserve" || ws == "preserve-breaks" {
-			return "\n"
+	case a.line != b.line:
+		n, in := 0, false
+		for _, ln := range a.block.Lines {
+			if ln == a.line {
+				in = true
+			}
+			if ln == b.line {
+				break
+			}
+			if in && ln.Forced {
+				n++
+			}
+		}
+		if n > 0 {
+			return strings.Repeat("\n", n)
+		}
+		if a.f.Box.Style.PreservesSpaces() || strings.HasSuffix(so, " ") || strings.HasPrefix(b.f.Text, " ") {
+			return ""
 		}
 		return " "
 	}

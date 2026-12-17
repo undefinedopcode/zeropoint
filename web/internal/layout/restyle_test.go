@@ -112,6 +112,18 @@ pre two</pre></body>`, 400)
 	if all != want {
 		t.Errorf("all:\n%q\nwant\n%q", all, want)
 	}
+	// Kept white space: its lines' new lines, indented lines' and blank
+	// ones too; none where a long line wrapped (JSON, as a text file's
+	// shown); and a <br>'s.
+	pg2, _ := lay(t, `<!doctype html><body style="margin:0;font:16px Arial">
+<pre style="white-space:pre-wrap;word-break:break-all;width:100px">{
+  "a": 1,
+
+  "k": "0123456789abcdef0123456789abcdef0123456789abcdef"
+}</pre><p>one<br>two</p></body>`, 400)
+	if got, want := pg2.Text(pg2.All()), "{\n  \"a\": 1,\n\n  \"k\": \"0123456789abcdef0123456789abcdef0123456789abcdef\"\n}\none\ntwo"; got != want {
+		t.Errorf("kept white space:\n%q\nwant\n%q", got, want)
+	}
 	found := pg.Find("WORLD, wrap")
 	if len(found) != 1 || pg.Text(found[0]) != "world, wrap" {
 		t.Fatalf("find: %v %q", found, func() string {

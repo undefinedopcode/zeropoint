@@ -25,6 +25,9 @@ type Line struct {
 	// Empty marks a line with nothing on it: no height, and it doesn't
 	// count as content (margins collapse past it).
 	Empty bool
+	// Forced marks a line that ends at a forced break (a new line kept,
+	// a <br>), not where its text wrapped.
+	Forced bool
 }
 
 // FragKind is what a fragment shows.
@@ -794,7 +797,7 @@ type linePiece struct {
 func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent float32, last bool) (*Line, []int) {
 	root := it.root
 	rs := root.Style
-	ln := &Line{W: avail}
+	ln := &Line{W: avail, Forced: lr.forced}
 
 	// Hanging spaces at the end, collapsible ones at the start.
 	hung := map[int]bool{}
