@@ -530,6 +530,16 @@ outer:
 						continue
 					}
 					fr.pc = int32(pc)
+					// A getter that's a JS function runs in this loop, as
+					// a call does: its result comes back to regs[a].
+					if acc := object.AccessorOf(v); acc.Proxy == nil {
+						if g := fnOfValue(acc.Get); g != nil && g.code != nil {
+							if th = rt.enter(g, ov, nil, base+f.NRegs, a, 0); th != nil {
+								goto throw
+							}
+							continue outer
+						}
+					}
 					res, th = rt.callGetter(v, ov, key)
 					dst = a
 					goto store
@@ -550,6 +560,18 @@ outer:
 						continue
 					}
 					fr.pc = int32(pc)
+					// So does a setter (its result dropped).
+					if r == object.SetCallSetter && acc.Proxy == nil {
+						if sf := fnOfValue(acc.Set); sf != nil && sf.code != nil {
+							rt.arg1[0] = v // (enter copies it)
+							th = rt.enter(sf, ov, rt.arg1[:], base+f.NRegs, -1, 0)
+							rt.arg1[0] = value.Undefined
+							if th != nil {
+								goto throw
+							}
+							continue outer
+						}
+					}
 					th = rt.setFailed(o, ov, key, v, r, acc, f.Strict)
 					if th != nil {
 						goto throw

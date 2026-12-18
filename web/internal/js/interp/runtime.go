@@ -177,6 +177,7 @@ type Runtime struct {
 	stack       []value.Value
 	frames      []frame
 	interrupted uint32
+	arg1        [1]value.Value // a setter's argument, on its way into its frame
 	backEdges   uint32
 	nativeDepth int32
 	// natives are the native calls running, the innermost last (for
