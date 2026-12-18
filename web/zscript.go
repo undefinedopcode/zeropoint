@@ -227,6 +227,7 @@ type scriptEnv struct {
 	// encoding counts toBlob's encodes in progress (off the UI thread):
 	// the page isn't settled until they've called back.
 	encoding atomic.Int32
+	glReads  atomic.Int32 // WebGL frames being read for painting (webglCtx.frameAsync)
 	// requests a script made that haven't answered yet (their answers not
 	// yet queued): Settle waits for them
 	netBusy atomic.Int32

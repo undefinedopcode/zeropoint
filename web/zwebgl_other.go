@@ -8,8 +8,10 @@ import "github.com/undefinedopcode/zeropoint/web/internal/js"
 // getContext("webgl") is null, as in a browser without it.
 type webglCtx struct{}
 
-func (g *webglCtx) frame()   {}
-func (g *webglCtx) resized() {}
+func (g *webglCtx) frame()           {}
+func (g *webglCtx) frameAsync()      {}
+func (g *webglCtx) applyFrame() bool { return false }
+func (g *webglCtx) resized()         {}
 
 func (e *scriptEnv) webglContext(*canvasEl, int, js.Value) js.Value { return js.Null }
 

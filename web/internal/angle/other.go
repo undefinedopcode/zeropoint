@@ -12,17 +12,18 @@ type Options struct {
 
 type Context struct{}
 
-func Available() bool                         { return false }
-func Backend() string                         { return "" }
-func New(Options, int, int) (*Context, error) { return nil, errNone }
-func (c *Context) Do(func())                  {}
-func (c *Context) Sync(func())                {}
-func (c *Context) Flush()                     {}
-func (c *Context) Size() (int, int)           { return 0, 0 }
-func (c *Context) Lost() bool                 { return true }
-func (c *Context) Resize(int, int)            {}
-func (c *Context) Frame([]byte, bool)         {}
-func (c *Context) Close()                     {}
+func Available() bool                                   { return false }
+func Backend() string                                   { return "" }
+func New(Options, int, int) (*Context, error)           { return nil, errNone }
+func (c *Context) Do(func())                            {}
+func (c *Context) Sync(func())                          {}
+func (c *Context) Flush()                               {}
+func (c *Context) Size() (int, int)                     { return 0, 0 }
+func (c *Context) Lost() bool                           { return true }
+func (c *Context) Resize(int, int)                      {}
+func (c *Context) Frame([]byte, bool)                   {}
+func (c *Context) FrameAsync([]byte, bool, func()) bool { return false }
+func (c *Context) Close()                               {}
 
 type noneError struct{}
 

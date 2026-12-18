@@ -111,11 +111,25 @@ func (e *scriptEnv) canvasDrawn(ce *canvasEl) {
 	}
 }
 
+// frameRead: a WebGL context's frame read for painting is done (a
+// task): it's shown, or the next is begun if more's been drawn.
+func (e *scriptEnv) frameRead(g *webglCtx) {
+	applied := g.applyFrame()
+	if len(e.offscreen) > 0 {
+		e.commitCanvases()
+	}
+	if applied {
+		e.canvasDrawn(g.ce)
+	} else if g.drawn {
+		e.z.restyled()
+	}
+}
+
 // pixels is what paint shows: the bitmap, with what's changed since
 // last time uploaded.
 func (ce *canvasEl) pixels() *zp.ImageData {
 	ce.asked = false
-	ce.gl.frame()
+	ce.gl.frameAsync()
 	b := ce.bmp
 	if b.W == 0 || b.H == 0 {
 		return nil

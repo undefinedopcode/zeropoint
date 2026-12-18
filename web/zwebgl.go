@@ -18,6 +18,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/angle"
@@ -100,6 +101,23 @@ type webglCtx struct {
 	supp          []*webglExt // the extensions it can have (nil: not asked yet)
 	lost          bool
 	restorable    bool // lost, and its webglcontextlost event cancelled
+	async         asyncFrames
+}
+
+// asyncFrames are the drawing buffer's reads for painting, which the GL
+// thread does without the page waiting (it shows the last one done).
+// Each read has a number: one done is shown only if it's newer than what
+// the bitmap has (a synchronous read, toDataURL's, can overtake it).
+type asyncFrames struct {
+	mu       sync.Mutex
+	ready    []byte // the latest read done, not yet shown (nil: none)
+	readyW   int
+	readyH   int
+	readySeq uint64
+	spare    [][]byte
+	inflight bool   // a read's under way
+	issued   uint64 // (page's thread, as are those below)
+	shown    uint64 // the read the bitmap has
 }
 
 // WebGL's own enums.
@@ -181,7 +199,14 @@ func (g *webglCtx) changed() {
 // frame copies the drawing buffer into the canvas's bitmap, if it may
 // have changed: for painting, drawImage and toDataURL.
 func (g *webglCtx) frame() {
-	if g == nil || !g.drawn || g.lost {
+	if g == nil || g.lost {
+		return
+	}
+	g.async.mu.Lock()
+	inflight := g.async.inflight
+	g.async.mu.Unlock()
+	if !g.drawn && !inflight {
+		g.applyFrame()
 		return
 	}
 	g.drawn = false
@@ -189,8 +214,92 @@ func (g *webglCtx) frame() {
 	if w, h := g.gl.Size(); w != b.W || h != b.H {
 		return
 	}
+	g.async.issued++
 	g.gl.Frame(b.Pix, g.attrs.premultipliedAlpha)
+	g.async.shown = g.async.issued // (what's still being read is older)
 	b.Dirty = image.Rect(0, 0, b.W, b.H)
+}
+
+// frameAsync is frame for painting: the bitmap gets the last read done,
+// and a read of what's been drawn since is begun without waiting; when
+// it's done, a task shows it.
+func (g *webglCtx) frameAsync() {
+	if g == nil || g.lost {
+		return
+	}
+	g.applyFrame()
+	if !g.drawn {
+		return
+	}
+	b := g.ce.bmp
+	w, h := g.gl.Size()
+	if w != b.W || h != b.H {
+		g.drawn = false
+		return
+	}
+	a := &g.async
+	a.mu.Lock()
+	if a.inflight { // (one at a time: the next when it's done)
+		a.mu.Unlock()
+		return
+	}
+	var buf []byte
+	if n := len(a.spare); n > 0 {
+		buf, a.spare = a.spare[n-1], a.spare[:n-1]
+	}
+	a.inflight = true
+	a.mu.Unlock()
+	if cap(buf) < 4*w*h {
+		buf = make([]byte, 4*w*h)
+	}
+	buf = buf[:4*w*h]
+	g.drawn = false
+	a.issued++
+	seq, e := a.issued, g.e
+	e.glReads.Add(1)
+	ok := g.gl.FrameAsync(buf, g.attrs.premultipliedAlpha, func() {
+		a.mu.Lock()
+		if seq > a.readySeq {
+			if a.ready != nil {
+				a.spare = append(a.spare, a.ready)
+			}
+			a.ready, a.readyW, a.readyH, a.readySeq = buf, w, h, seq
+		} else {
+			a.spare = append(a.spare, buf)
+		}
+		a.inflight = false
+		a.mu.Unlock()
+		e.post(func() { e.frameRead(g) })
+		e.glReads.Add(-1)
+	})
+	if !ok {
+		e.glReads.Add(-1)
+		a.mu.Lock()
+		a.inflight = false
+		a.mu.Unlock()
+	}
+}
+
+// applyFrame puts the last read done in the bitmap, if it's newer than
+// what's there; true if it did.
+func (g *webglCtx) applyFrame() bool {
+	a := &g.async
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ready == nil {
+		return false
+	}
+	buf := a.ready
+	a.ready = nil
+	a.spare = append(a.spare, buf)
+	b := g.ce.bmp
+	if a.readySeq <= a.shown || a.readyW != b.W || a.readyH != b.H {
+		return false
+	}
+	a.shown = a.readySeq
+	copy(b.Pix, buf)
+	b.Dirty = image.Rect(0, 0, b.W, b.H)
+	return true
 }
 
 // resized: the canvas's size was set; a new, clear drawing buffer.

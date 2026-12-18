@@ -247,6 +247,29 @@ func (c *Context) Frame(dst []byte, premultiplied bool) {
 	c.Sync(func() {
 		readDefault(dst[:4*w*h], w, h, c.o.Version != 1)
 	})
+	c.finishFrame(dst, w, h, premultiplied)
+}
+
+// FrameAsync is Frame without waiting: dst is read on the GL thread once
+// what's queued has run, and done called there after (not at all if
+// the context is lost). dst mustn't be touched until then.
+func (c *Context) FrameAsync(dst []byte, premultiplied bool, done func()) bool {
+	w, h := c.w, c.h
+	if len(dst) < 4*w*h {
+		return false
+	}
+	c.Do(func() {
+		readDefault(dst[:4*w*h], w, h, c.o.Version != 1)
+		c.finishFrame(dst, w, h, premultiplied)
+		done()
+	})
+	c.Flush()
+	return true
+}
+
+// finishFrame turns a read drawing buffer the page's way up, and
+// premultiplies it (or makes it opaque) as Frame says.
+func (c *Context) finishFrame(dst []byte, w, h int, premultiplied bool) {
 	// Bottom first → top first.
 	row := make([]byte, 4*w)
 	for y := range h / 2 {

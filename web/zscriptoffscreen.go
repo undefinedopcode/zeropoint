@@ -131,7 +131,7 @@ func (e *scriptEnv) commitCanvases() {
 		if ce == nil {
 			continue
 		}
-		ce.gl.frame()
+		ce.gl.frameAsync()
 		b := ce.bmp
 		l.mu.Lock()
 		if b.Dirty.Empty() && b.W == l.w && b.H == l.h {
