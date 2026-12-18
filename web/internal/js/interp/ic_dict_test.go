@@ -75,3 +75,54 @@ for (var k in o); for (var k in o); n`, "2"},
 		}
 	}
 }
+
+// Writing an element: one that's there is set in place, even when some
+// prototype has elements; a hole or a new index still finds a
+// prototype's setter.
+func TestPutIndexWithIndexedPrototypes(t *testing.T) {
+	got := eval(t, `var log = ""; Object.defineProperty(Array.prototype, 0, {set: function (v) { log += ",set" + v; }, configurable: true});
+Object.defineProperty(Array.prototype, 3, {set: function (v) { log += ",three" + v; }, configurable: true});
+var packed = [5, 6], holey = [, 7], floats = [1.5, 2.5], frozen = Object.freeze([9]);
+packed[0] = 1; holey[0] = 2; holey[1] = 8; floats[0] = 3; packed[3] = 4; (function () { "use strict"; try { frozen[0] = 1; } catch (e) { log += "," + e.name; } })();
+delete Array.prototype[0]; delete Array.prototype[3];
+[log.slice(1), packed.join(), holey.join(), floats.join(), frozen[0], packed.length].join("|")`)
+	if want := "set2,three4,TypeError|1,6|,8|3,2.5|9|2"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Writes to globals through the cache: right after the global's made
+// read-only, deleted, or turned into an accessor, strict and sloppy.
+func TestGlobalWriteCache(t *testing.T) {
+	for _, pad := range []string{"", "for (var k = 0; k < 200; k++) globalThis['pad' + k] = k;"} { // (a page's global is a dictionary)
+		globalWriteCache(t, pad)
+	}
+}
+
+func globalWriteCache(t *testing.T, pad string) {
+	got := eval(t, pad+`var g = 0, log = "";
+function w(v) { g = v; } function ws(v) { "use strict"; g = v; }
+function try_(f, v) { try { f(v); return "ok"; } catch (e) { return e.name; } }
+w(1); w(2); ws(3); ws(4); log += g;
+Object.defineProperty(globalThis, "g", {writable: false}); w(5); log += "," + g + try_(ws, 6) + g;
+Object.defineProperty(globalThis, "h", {value: 1, writable: true, configurable: true});
+function wh(v) { "use strict"; h = v; } wh(1); wh(2); log += "," + h; delete globalThis.h; log += try_(wh, 3);
+Object.defineProperty(globalThis, "h", {set: function (v) { log += ",set" + v; }, configurable: true}); wh(4);
+var many = 0; for (var i = 0; i < 50; i++) many += i; log += "," + many + "," + i; log`)
+	if want := "4,4TypeError4,2ReferenceError,set4,1225,50"; got != want {
+		t.Errorf("%q: got %q, want %q", pad, got, want)
+	}
+}
+
+// A dictionary object's property written through the cache: not after
+// it's made read-only, or an accessor.
+func TestDictionaryWriteCache(t *testing.T) {
+	got := eval(t, `"use strict"; var o = {}; for (var i = 0; i < 200; i++) o["k" + i] = i;
+function w(v) { o.k7 = v; } var log = ""; w(1); w(2); log += o.k7;
+Object.defineProperty(o, "k7", {writable: false}); try { w(3); } catch (e) { log += e.name; } log += o.k7;
+Object.defineProperty(o, "k8", {set: function (v) { log += "set" + v; }}); (function (v) { o.k8 = v; })(1); (function (v) { o.k8 = v; })(2);
+log`)
+	if want := "2TypeError2set1set2"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

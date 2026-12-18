@@ -50,15 +50,16 @@ type Header struct {
 	Kind Kind
 }
 
-// The sentinels: only their addresses matter.
-var kNull, kBool, kInt, kFloat, kHole Header
+// The sentinels: only their addresses matter. They're one array, so
+// whether a pointer is one is a single range check (IsHeap).
+var sentinels [5]Header
 
 var (
-	pNull  = unsafe.Pointer(&kNull)
-	pBool  = unsafe.Pointer(&kBool)
-	pInt   = unsafe.Pointer(&kInt)
-	pFloat = unsafe.Pointer(&kFloat)
-	pHole  = unsafe.Pointer(&kHole)
+	pNull  = unsafe.Pointer(&sentinels[0])
+	pBool  = unsafe.Pointer(&sentinels[1])
+	pInt   = unsafe.Pointer(&sentinels[2])
+	pFloat = unsafe.Pointer(&sentinels[3])
+	pHole  = unsafe.Pointer(&sentinels[4])
 )
 
 var (
@@ -96,8 +97,12 @@ func Bool(b bool) Value {
 }
 
 // FromHeap is the value of a heap object, p, which must point to a type
-// that starts with a Header.
-func FromHeap(p unsafe.Pointer) Value { return Value{ref: p} }
+// that starts with a Header, its Kind set. The kind's kept in the value
+// too (a heap value has no other use for its bits), so HeapKind needn't
+// read through p.
+func FromHeap(p unsafe.Pointer) Value {
+	return Value{bits: uint64((*Header)(p).Kind), ref: p}
+}
 
 // Kind is v's kind.
 func (v Value) Kind() Kind {
@@ -124,13 +129,16 @@ func (v Value) Pointer() unsafe.Pointer { return v.ref }
 // IsHeap reports whether v is a heap value (a string, symbol, BigInt,
 // object or accessor).
 func (v Value) IsHeap() bool {
-	return v.ref != nil && v.ref != pInt && v.ref != pFloat && v.ref != pBool && v.ref != pNull && v.ref != pHole
+	return v.ref != nil && uintptr(v.ref)-uintptr(unsafe.Pointer(&sentinels)) >= uintptr(len(sentinels))
 }
 
 // HeapKind is v's kind when v is a heap value, else 0 (KindUndefined).
 func (v Value) HeapKind() Kind {
 	if v.IsHeap() {
-		return (*Header)(v.ref).Kind
+		if k := Kind(v.bits); k != KindUndefined {
+			return k
+		}
+		return (*Header)(v.ref).Kind // (made before its kind was set)
 	}
 	return KindUndefined
 }

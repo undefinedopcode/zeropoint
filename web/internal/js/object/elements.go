@@ -108,6 +108,12 @@ func (o *Object) GetIndex(i uint32) (value.Value, bool) {
 // SetIndex, which doesn't look, is for defining elements on objects
 // being built.
 func (o *Object) PutIndex(i uint32, v value.Value) bool {
+	// An element that's there, and plain (not an accessor or read-only,
+	// which are Sparse's): no prototype matters.
+	if e := o.elems; e != nil && o.flags&classed == 0 && e.kind < Sparse && i < e.Len() && (e.kind != Holey || !e.vals[i].IsHole()) {
+		e.set(i, v)
+		return true
+	}
 	if o.shape.realm.indexedProtos {
 		if _, _, ok := o.elems.get(i); !ok {
 			return false

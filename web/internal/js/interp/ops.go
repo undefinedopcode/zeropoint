@@ -848,6 +848,9 @@ func (rt *Runtime) getGlobal(key atom.Atom) (value.Value, *Throw) {
 }
 
 func (rt *Runtime) setGlobal(key atom.Atom, v value.Value, ic *object.IC, strict bool) *Throw {
+	if ic.SetHit(rt.Global, v) {
+		return nil // (a var it has, writable: no more to check)
+	}
 	if strict {
 		has, th := rt.globalHas(key)
 		if th != nil {

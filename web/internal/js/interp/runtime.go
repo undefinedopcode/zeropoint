@@ -766,7 +766,9 @@ func (rt *Runtime) newClosure(f *compiler.Func, ctx *Context) *Function {
 	} else if f.Arrow || f.Method || f.Script {
 		fn.InitWithShape(rt.fnShape, []value.Value{value.Int(int32(f.Length)), name.Value()})
 	} else {
-		// (fn.Value is only its address: fine before it's made)
+		// (fn.Value is its address and kind: fine before it's made, the
+		// kind set)
+		fn.Header.Kind = value.KindObject
 		proto := &object.Object{}
 		proto.InitWithShape(rt.protoShape, []value.Value{fn.Value()})
 		fn.InitWithShape(rt.ctorShape, []value.Value{value.Int(int32(f.Length)), name.Value(), proto.Value()})

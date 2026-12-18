@@ -122,7 +122,7 @@ func (c *IC) Set(o *Object, key atom.Atom, v value.Value) (SetResult, *Accessor)
 	s := o.shape
 	for i := uint8(0); i < c.n; i++ {
 		e := &c.e[i]
-		if e.shape != s {
+		if e.shape != s || e.dict && e.dver != s.dict.ver {
 			continue
 		}
 		if e.added == nil {
@@ -139,7 +139,35 @@ func (c *IC) Set(o *Object, key atom.Atom, v value.Value) (SetResult, *Accessor)
 	return c.setMiss(o, key, v)
 }
 
+// SetHit is o.key = v if the cache has o's shape for a property o has
+// (not one a set would add): false, having done nothing, if not.
+func (c *IC) SetHit(o *Object, v value.Value) bool {
+	s := o.shape
+	for i := uint8(0); i < c.n; i++ {
+		e := &c.e[i]
+		if e.shape == s && e.added == nil && (!e.dict || e.dver == s.dict.ver) {
+			o.setSlot(e.slot, v)
+			return true
+		}
+	}
+	return false
+}
+
 func (c *IC) setMiss(o *Object, key atom.Atom, v value.Value) (SetResult, *Accessor) {
+	if d := o.shape.dict; d != nil && o.flags&classed == 0 && !(o.shape.array && key == o.shape.realm.Length) {
+		// A dictionary's own data property (the global object's vars):
+		// cached against its version.
+		if _, idx := o.isIndex(key); !idx {
+			if p, ok := o.shape.lookup(key); ok {
+				ver := d.ver
+				r, a := o.setFound(p, v)
+				if r == SetDone && p.flags&IsAccessor == 0 && o.shape.dict == d && d.ver == ver {
+					c.put(icEntry{shape: o.shape, slot: p.slot, dict: true, dver: ver})
+				}
+				return r, a
+			}
+		}
+	}
 	if !cacheable(o, key) {
 		return o.Set(key, v)
 	}
