@@ -1170,9 +1170,10 @@ func (c *fc) loadStatic(name string, dst int32) int32 {
 	case b.glex >= 0:
 		c.emitOp(OpGetGL, need(), int32(b.glex), c.name(name))
 	case b.captured:
-		c.emitOp(OpGetCtx, need(), int32(b.slot), int32(depth))
 		if b.tdz {
-			c.emitOp(OpCheck, dst, c.name(name))
+			c.emitOp(OpGetCtxC, need(), int32(b.slot), int32(depth), c.name(name))
+		} else {
+			c.emitOp(OpGetCtx, need(), int32(b.slot), int32(depth))
 		}
 	default:
 		if b.tdz {
@@ -1545,6 +1546,19 @@ func (c *fc) operand(e ast.Expression, later ...ast.Expression) int32 {
 	return t
 }
 
+// plainOperand reports whether e as an operand emits no code: a literal
+// or a variable in a register.
+func (c *fc) plainOperand(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.NumberLiteral, *ast.NullLiteral, *ast.BooleanLiteral, *ast.StringLiteral:
+		return true
+	case *ast.Identifier:
+		_, ok := c.localReg(e.Name.String())
+		return ok
+	}
+	return false
+}
+
 var binOps = map[token.Token]Op{
 	token.PLUS: OpAdd, token.MINUS: OpSub, token.MULTIPLY: OpMul, token.SLASH: OpDiv,
 	token.REMAINDER: OpMod, token.EXPONENT: OpExp, token.AND: OpBitAnd, token.OR: OpBitOr,
@@ -1591,6 +1605,37 @@ func (c *fc) loopWhile(e ast.Expression, top int32) {
 	exit := c.condJump(e)
 	c.emitOp(OpLoop, top)
 	c.patch(exit)
+}
+
+// incLoop fuses a loop's update and test when the update was just
+// "inc r, r" (from upd) and the test r < x or r <= x with x a plain
+// operand: one instruction for both.
+func (c *fc) incLoop(upd int, e ast.Expression, top int32) bool {
+	code := c.f.Code
+	if len(code) != upd+2 || Op(code[upd]&0xff) != OpInc || int32(code[upd])>>8 != int32(code[upd+1]) {
+		return false
+	}
+	r := int32(code[upd+1])
+	b, ok := e.(*ast.BinaryExpression)
+	if !ok || (b.Operator != token.LESS && b.Operator != token.LESS_OR_EQUAL) || !c.plainOperand(b.Right) {
+		return false
+	}
+	id, ok := b.Left.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	if lr, ok := c.localReg(id.Name.String()); !ok || lr != r {
+		return false
+	}
+	save := c.top
+	defer func() { c.top = save }()
+	op := OpIncLoopLt
+	if b.Operator == token.LESS_OR_EQUAL {
+		op = OpIncLoopLe
+	}
+	c.f.Code = code[:upd]
+	c.emitOp(op, top, r, c.operand(b.Right))
+	return true
 }
 
 // condJump jumps (to be patched) if e is false, returning the jump.
@@ -1700,6 +1745,22 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			r := c.operand(e.Right)
 			c.emitOp(OpPrivIn, need(), r, c.privName(p))
 			return
+		}
+		if op == OpAdd && e.OpIdx <= 0 {
+			// (a product and a sum, fused: in the same order)
+			if m, ok := e.Right.(*ast.BinaryExpression); ok && m.Operator == token.MULTIPLY {
+				l := c.operand(e.Left, e.Right)
+				x := c.operand(m.Left, m.Right)
+				y := c.operand(m.Right)
+				c.emitOp(OpAddMul, need(), x, y, l)
+				return
+			}
+			if m, ok := e.Left.(*ast.BinaryExpression); ok && m.Operator == token.MULTIPLY && c.plainOperand(e.Right) {
+				x := c.operand(m.Left, m.Right, e.Right)
+				y := c.operand(m.Right, e.Right)
+				c.emitOp(OpMulAdd, need(), x, y, c.operand(e.Right))
+				return
+			}
 		}
 		l := c.operand(e.Left, e.Right)
 		r := c.operand(e.Right)
@@ -1811,6 +1872,11 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 				return
 			}
 			c.emitOp(OpSuperGet, need(), c.name(e.Identifier.Name.String()))
+			return
+		}
+		if _, ok := e.Left.(*ast.ThisExpression); ok && !c.fi.arrow && c.fi.class != 2 {
+			c.at(loadAt(e))
+			c.emitOp(OpThisP, need(), c.name(e.Identifier.Name.String()), c.ic())
 			return
 		}
 		o := c.operand(e.Left)
@@ -3359,10 +3425,13 @@ func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
 	if perIter {
 		c.emitOp(OpCopyCtx, 0)
 	}
+	upd := len(c.f.Code)
 	if st.Update != nil {
 		c.expr(st.Update, -1)
 	}
-	c.loopWhile(st.Test, top)
+	if !c.incLoop(upd, st.Test, top) {
+		c.loopWhile(st.Test, top)
+	}
 	if exit >= 0 {
 		c.patch(exit)
 	}

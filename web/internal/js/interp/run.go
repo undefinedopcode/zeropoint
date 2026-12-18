@@ -711,6 +711,128 @@ outer:
 			case compiler.OpThis:
 				regs[a] = fr.this
 				pc++
+			case compiler.OpMulAdd, compiler.OpAddMul:
+				// A = B*C + D (D + B*C): numbers here; else in order
+				x, y, z := ld(code[pc+1]), ld(code[pc+2]), ld(code[pc+3])
+				pc += 4
+				if x.IsFloat() && y.IsFloat() && z.IsFloat() {
+					// (float64(): rounded before the add, never an FMA)
+					regs[a] = value.Float(float64(x.AsFloat()*y.AsFloat()) + z.AsFloat())
+					continue
+				}
+				if x.IsNumber() && y.IsNumber() && z.IsNumber() {
+					regs[a] = addNum(mulNum(x, y), z)
+					continue
+				}
+				fr.pc = int32(pc)
+				res, th = rt.mulAdd(x, y, z, compiler.Op(w) == compiler.OpAddMul)
+				dst = a
+				goto store
+			case compiler.OpThisP:
+				ov := fr.this
+				key := f.Names[code[pc+1]]
+				ic := &f.ICs[code[pc+2]]
+				pc += 3
+				if o := object.Of(ov); o != nil {
+					if v, ok := ic.OwnHit(o); ok {
+						regs[a] = v
+						continue
+					}
+					v, ok := ic.Get(o, key)
+					if !ok || v.HeapKind() != value.KindAccessor {
+						if v.IsHole() {
+							v = value.Undefined
+						}
+						regs[a] = v
+						continue
+					}
+					fr.pc = int32(pc)
+					if acc := object.AccessorOf(v); acc.Proxy == nil {
+						if g := fnOfValue(acc.Get); g != nil && g.code != nil {
+							if th = rt.enter(g, ov, nil, base+f.NRegs, a, 0); th != nil {
+								goto throw
+							}
+							continue outer
+						}
+					}
+					res, th = rt.callGetter(v, ov, key)
+					dst = a
+					goto store
+				}
+				fr.pc = int32(pc)
+				res, th = rt.getPrimitive(ov, key)
+				dst = a
+				goto store
+			case compiler.OpGetCtxC:
+				c := ctx
+				for d := code[pc+2]; d > 0; d-- {
+					c = c.parent
+				}
+				v := c.vals[code[pc+1]]
+				pc += 4
+				if v.IsHole() {
+					fr.pc = int32(pc)
+					th = rt.referenceError("Cannot access '%s' before initialization", rt.Atoms.Name(f.Names[code[pc-1]]))
+					goto throw
+				}
+				regs[a] = v
+			case compiler.OpIncLoopLt, compiler.OpIncLoopLe:
+				// B++; if B < C (<=) goto A, a back edge
+				r := code[pc+1]
+				if x := regs[r]; x.IsInt() && x.AsInt() != math.MaxInt32 {
+					i := x.AsInt() + 1
+					regs[r] = value.Int(i)
+					if y := ld(code[pc+2]); y.IsInt() {
+						if t := i < y.AsInt() || i == y.AsInt() && compiler.Op(w) == compiler.OpIncLoopLe; !t {
+							pc += 3
+							continue
+						}
+						pc = int(a)
+						if edges--; edges == 0 && rt.checkInterrupt(&edges) {
+							fr.pc = int32(pc) + 1
+							th = rt.interruptThrow()
+							goto throw
+						}
+						continue
+					}
+				} else {
+					// (the increment's own way)
+					fr.pc = int32(pc + 3)
+					var nx value.Value
+					if x.IsNumber() {
+						nx = unary(compiler.OpInc, x)
+					} else if nx, th = rt.unarySlow(compiler.OpInc, x); th != nil {
+						goto throw
+					}
+					rt.stack[int(rt.frames[len(rt.frames)-1].base)+int(r)] = nx
+				}
+				// the increment done; the compare's own way (the stack
+				// may have moved)
+				{
+					fr := &rt.frames[len(rt.frames)-1]
+					fr.pc = int32(pc + 3)
+					b := int(fr.base)
+					x, y := rt.stack[b+int(r)], value.Value{}
+					if i := int32(code[pc+2]); i >= 0 {
+						y = rt.stack[b+int(i)]
+					} else {
+						y = consts[-1-i]
+					}
+					op := compiler.OpLt
+					if compiler.Op(w) == compiler.OpIncLoopLe {
+						op = compiler.OpLe
+					}
+					var t bool
+					if x.IsNumber() && y.IsNumber() {
+						t = numCompare(op, x, y)
+					} else if t, th = rt.compare(op, x, y); th != nil {
+						goto throw
+					}
+					if t {
+						rt.frames[len(rt.frames)-1].pc = a
+					}
+				}
+				continue outer
 			case compiler.OpThrow:
 				pc++
 				fr.pc = int32(pc)
@@ -865,4 +987,53 @@ func (rt *Runtime) interruptNow() bool {
 		}
 	}
 	return atomic.LoadUint32(&rt.interrupted)&^uint32(yieldBit|profBit) != 0
+}
+
+// mulNum is x*y on numbers, as OpMul has it.
+func mulNum(x, y value.Value) value.Value {
+	if x.IsInt() && y.IsInt() {
+		if r := int64(x.AsInt()) * int64(y.AsInt()); r == int64(int32(r)) && (r != 0 || x.AsInt()|y.AsInt() >= 0) {
+			return value.Int(int32(r))
+		}
+	}
+	if x.IsFloat() && y.IsFloat() {
+		return value.Float(x.AsFloat() * y.AsFloat())
+	}
+	return value.Mul(x, y)
+}
+
+// addNum is x+y on numbers, as OpAdd has it.
+func addNum(x, y value.Value) value.Value {
+	if x.IsInt() && y.IsInt() {
+		if r := int64(x.AsInt()) + int64(y.AsInt()); r == int64(int32(r)) {
+			return value.Int(int32(r))
+		}
+	}
+	if x.IsFloat() && y.IsFloat() {
+		return value.Float(x.AsFloat() + y.AsFloat())
+	}
+	return value.Add(x, y)
+}
+
+// mulAdd is OpMulAdd's x*y + z (OpAddMul's z + x*y, zFirst) when they
+// aren't all numbers: the product, then the sum, each its own way.
+func (rt *Runtime) mulAdd(x, y, z value.Value, zFirst bool) (value.Value, *Throw) {
+	var p value.Value
+	if x.IsNumber() && y.IsNumber() {
+		p = mulNum(x, y)
+	} else {
+		var th *Throw
+		if p, th = rt.arithSlow(compiler.OpMul, x, y); th != nil {
+			return value.Undefined, th
+		}
+	}
+	if zFirst {
+		x, y = z, p
+	} else {
+		x, y = p, z
+	}
+	if x.IsNumber() && y.IsNumber() {
+		return addNum(x, y), nil
+	}
+	return rt.Add(x, y)
 }

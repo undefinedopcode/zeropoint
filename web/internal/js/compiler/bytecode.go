@@ -93,6 +93,14 @@ const (
 	OpArrLit                // A = [regs B..B+C] (holes for value.Hole)
 	OpThis                  // A = this
 	OpThrow                 // throw A
+	// Superinstructions: pairs the compiler fuses where it knows the
+	// first's result goes only to the second.
+	OpMulAdd    // A = B*C + D
+	OpAddMul    // A = D + B*C
+	OpThisP     // A = this.name B (ic C): this and getp
+	OpGetCtxC   // A = the context C up's slot B, TDZ checked (name D): getctx and check
+	OpIncLoopLt // B = B + 1; if B < C goto A (a back edge): inc and looplt
+	OpIncLoopLe // B = B + 1; if B <= C goto A
 
 	// The rare ones, run outside the interpreter's main switch.
 	opRare
@@ -199,6 +207,7 @@ var opLen = [opCount]uint8{
 	OpGetP: 4, OpSetP: 4, OpGetE: 3, OpSetE: 3,
 	OpCall: 4, OpNew: 4, OpRet: 1, OpClosure: 2, OpObjLit: 3, OpArrLit: 3,
 	OpThis: 1, OpThrow: 1,
+	OpMulAdd: 4, OpAddMul: 4, OpThisP: 3, OpGetCtxC: 4, OpIncLoopLt: 3, OpIncLoopLe: 3,
 
 	OpTypeof: 2, OpTypeofG: 2, OpInstanceOf: 3, OpIn: 3,
 	OpDelP: 3, OpDelE: 3, OpDelG: 2,
@@ -224,7 +233,8 @@ var opNames = [opCount]string{
 	"lt", "le", "gt", "ge", "eq", "ne", "seq", "sne", "not", "neg", "plus", "bitnot", "inc", "dec",
 	"jmp", "loop", "jf", "jt", "jnlt", "jnle", "jngt", "jnge", "looplt", "loople", "loopgt", "loopge", "jnseq", "jseq", "jnullish", "jnotnullish",
 	"getctx", "setctx", "check", "getg", "setg", "getgl", "setgl", "getp", "setp", "gete", "sete",
-	"call", "new", "ret", "closure", "objlit", "arrlit", "this", "throw", "",
+	"call", "new", "ret", "closure", "objlit", "arrlit", "this", "throw",
+	"muladd", "addmul", "thisp", "getctxc", "incloop_lt", "incloop_le", "",
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
 	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
