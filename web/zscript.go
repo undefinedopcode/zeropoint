@@ -172,6 +172,8 @@ type scriptEnv struct {
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn js.Value
+	canvasInFn                                                                       js.Value      // (zscriptoffscreen.go)
+	offscreen                                                                        []*canvasLink // OffscreenCanvases here drawing for placeholders
 	// IndexedDB's: the key its databases are kept under ("" an opaque
 	// origin), the hook its events come to the scripts by, and the
 	// transactions' deactivation once a task's done (armed: due).
@@ -458,6 +460,7 @@ func (e *scriptEnv) pump(frame bool) {
 		t := time.Now()
 		f()
 		e.rejections()
+		e.afterTask()
 		e.z.tl.span("task", e.z.frameName(), t)
 	}
 	if e.pending() {
@@ -476,6 +479,7 @@ func (e *scriptEnv) pump(frame bool) {
 				e.call(c.fn, js.Undefined, now)
 			}
 		}
+		e.afterTask()
 		e.z.tl.span("animation frame", e.z.frameName(), t)
 	}
 	if e.pending() {

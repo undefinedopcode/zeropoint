@@ -240,7 +240,7 @@ type Table struct {
 	help   api.Module // its size and get functions (helper)
 	// callers are functions calling one of its functions, by type
 	// (Caller); setters, modules whose functions it may hold (SetFunc).
-	callers map[string]api.Function
+	callers map[string]*Func
 	setters []api.Module
 }
 
@@ -461,7 +461,7 @@ func (t *Table) SetFunc(i uint32, mod api.Module, name string, ft FuncType) erro
 // Caller is a function of ft's parameters and an i32, an index in the
 // table, that calls the function there (of type ft) with them: a
 // table's function, as call_indirect has it.
-func (t *Table) Caller(ft FuncType) (api.Function, error) {
+func (t *Table) Caller(ft FuncType) (*Func, error) {
 	key := fmt.Sprint(ft)
 	if f, ok := t.callers[key]; ok {
 		return f, nil
@@ -487,9 +487,9 @@ func (t *Table) Caller(ft FuncType) (api.Function, error) {
 		return nil, err
 	}
 	if t.callers == nil {
-		t.callers = map[string]api.Function{}
+		t.callers = map[string]*Func{}
 	}
-	f := mod.ExportedFunction("call")
+	f := NewFunc(mod, "call")
 	t.callers[key] = f
 	return f, nil
 }
@@ -759,6 +759,56 @@ func (inst *Instance) Table(name string, t TableType) *Table {
 
 // Func is the instance's exported function name.
 func (inst *Instance) Func(name string) api.Function { return inst.Mod.ExportedFunction(name) }
+
+// Func is a module's function as scripts call it: re-entrantly, as a
+// module calling a script calling the module does (one wazero Function
+// can't be: its calls share a stack), with a Function for each call
+// under way. Its realm's thread only.
+type Func struct {
+	mod  api.Module
+	name string
+	def  api.Function // (its definition's)
+	idle []api.Function
+}
+
+// NewFunc is the function mod exports as name.
+func NewFunc(mod api.Module, name string) *Func {
+	f := mod.ExportedFunction(name)
+	if f == nil {
+		return nil
+	}
+	return &Func{mod: mod, name: name, def: f, idle: []api.Function{f}}
+}
+
+// Function is one of its wazero Functions (for its definition).
+func (fn *Func) Function() api.Function { return fn.def }
+
+// Module and Name are where it's exported from, and as what.
+func (fn *Func) Module() api.Module { return fn.mod }
+func (fn *Func) Name() string       { return fn.name }
+
+// CallWithStack calls it in ctx (from a module's call: a host
+// function's).
+func (fn *Func) CallWithStack(ctx context.Context, stack []uint64) error {
+	var f api.Function
+	if n := len(fn.idle); n > 0 {
+		f, fn.idle = fn.idle[n-1], fn.idle[:n-1]
+	} else {
+		f = fn.mod.ExportedFunction(fn.name)
+	}
+	defer func() { fn.idle = append(fn.idle, f) }()
+	return f.CallWithStack(ctx, stack)
+}
+
+// CallFunc is Call of fn.
+func (s *Store) CallFunc(fn *Func, stack []uint64) error {
+	ctx := s.enter()
+	defer s.leave()
+	if err := fn.CallWithStack(ctx, stack); err != nil {
+		return s.callError(err)
+	}
+	return nil
+}
 
 // Call calls f with the arguments on stack (as long as f's parameters
 // and results both), leaving its results there.

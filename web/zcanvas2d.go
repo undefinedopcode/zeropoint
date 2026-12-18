@@ -506,7 +506,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		if !ok {
 			return js.Undefined
 		}
-		if img.Pix != nil && len(img.Pix) > 0 && &img.Pix[0] == &ce.bmp.Pix[0] {
+		if len(img.Pix) > 0 && len(ce.bmp.Pix) > 0 && &img.Pix[0] == &ce.bmp.Pix[0] {
 			img.Pix = append([]byte(nil), img.Pix...) // drawing a canvas onto itself
 		}
 		sx, sy, sw, sh := 0.0, 0.0, float64(img.W), float64(img.H)

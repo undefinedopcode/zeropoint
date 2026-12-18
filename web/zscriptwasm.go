@@ -614,8 +614,9 @@ func (e *scriptEnv) wasmFunc(w *wasmState, mod api.Module, name string, f api.Fu
 		return o
 	}
 	t := wasm.FuncTypeOf(f)
-	o := e.wasmFuncObj(w, strconv.Itoa(int(f.Definition().Index())), t, func(stack []uint64) error { return w.s.Call(f, stack) })
-	o.SetSlot(wasmFuncSlot, &wasmExported{f: f, t: t, mod: mod, name: name})
+	fn := wasm.NewFunc(mod, name)
+	o := e.wasmFuncObj(w, strconv.Itoa(int(f.Definition().Index())), t, func(stack []uint64) error { return w.s.CallFunc(fn, stack) })
+	o.SetSlot(wasmFuncSlot, &wasmExported{fn: fn, t: t, mod: mod, name: name})
 	w.funcs[key] = o
 	return o
 }
@@ -633,11 +634,11 @@ func (e *scriptEnv) wasmTableFunc(w *wasmState, t *wasm.Table, i uint32, ft wasm
 		if len(stack) < len(ft.Results) {
 			stack = append(stack, make([]uint64, len(ft.Results)-len(stack))...)
 		}
-		err := w.s.Call(call, stack)
+		err := w.s.CallFunc(call, stack)
 		w.tableRet = stack
 		return err
 	})
-	o.SetSlot(wasmFuncSlot, &wasmExported{f: call, t: ft, tab: t, idx: i})
+	o.SetSlot(wasmFuncSlot, &wasmExported{fn: call, t: ft, tab: t, idx: i})
 	return o
 }
 
@@ -679,7 +680,7 @@ func (e *scriptEnv) wasmFuncObj(w *wasmState, name string, t wasm.FuncType, call
 // wasmExported is an Exported Function's module function: one mod
 // exports as name, or the one at idx in tab (called through f).
 type wasmExported struct {
-	f    api.Function
+	fn   *wasm.Func
 	t    wasm.FuncType
 	mod  api.Module
 	name string
@@ -796,11 +797,19 @@ func (e *scriptEnv) wasmImports(w *wasmState, in *wasm.Info, importObj js.Value,
 				if !sameType(x.t, im.Func) {
 					throwErr(w.linkErr, where+": imported function does not match the expected type")
 				}
-				f := x.f
+				fn, n, tab, idx := x.fn, len(x.t.Params), x.tab, x.idx
 				out[i] = wasm.HostFunc(func(ctx context.Context, stack []uint64) {
-					if err := f.CallWithStack(ctx, stack); err != nil {
+					st := stack
+					if tab != nil { // (a table's: called with its index)
+						st = append(append(make([]uint64, 0, len(stack)+1), stack[:n]...), uint64(idx))
+						for len(st) < len(stack) {
+							st = append(st, 0)
+						}
+					}
+					if err := fn.CallWithStack(ctx, st); err != nil {
 						panic(err)
 					}
+					copy(stack, st)
 				})
 				continue
 			}

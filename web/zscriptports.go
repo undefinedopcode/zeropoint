@@ -71,6 +71,8 @@ type transfer struct {
 	// prelude piped them there); moving, those ports.
 	streams map[*js.Object]streamRef
 	moving  []*msgPort
+	// canvases: the OffscreenCanvases it transfers.
+	canvases map[*js.Object]canvasRef
 }
 
 // A streamRef stands for a stream in a packet's data: its kind ("r"
@@ -84,7 +86,7 @@ type streamRef struct {
 // transferOf reads a transfer list (the ids the prelude found for its
 // ports, beside the objects).
 func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
-	t := &transfer{ports: map[*js.Object]*msgPort{}, streams: map[*js.Object]streamRef{}}
+	t := &transfer{ports: map[*js.Object]*msgPort{}, streams: map[*js.Object]streamRef{}, canvases: map[*js.Object]canvasRef{}}
 	o := objs.Object()
 	io := ids.Object()
 	if o == nil || io == nil {
@@ -93,6 +95,10 @@ func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
 	n := int(o.Get("length").ToInteger())
 	for i := range n {
 		po := o.Get(itoa(i)).Object()
+		if sr := io.Get(itoa(i)).Object(); sr != nil && po != nil && sr.Get("0").String() == "c" {
+			t.canvases[po] = e.canvasOut(uint64(sr.Get("1").ToInteger()), int(sr.Get("2").ToInteger()), int(sr.Get("3").ToInteger()))
+			continue
+		}
 		if sr := io.Get(itoa(i)).Object(); sr != nil && po != nil {
 			r := streamRef{kind: sr.Get("0").String(), p1: portByID(uint64(sr.Get("1").ToInteger())), p2: portByID(uint64(sr.Get("2").ToInteger()))}
 			if r.p1 == nil || r.p1.env != e || r.kind == "t" && (r.p2 == nil || r.p2.env != e) {
@@ -190,6 +196,9 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 		if r, ok := t.streams[o]; ok {
 			return r, true, nil
 		}
+		if r, ok := t.canvases[o]; ok {
+			return r, true, nil
+		}
 		if p := t.ports[o]; p != nil {
 			return portRef{p}, true, nil
 		}
@@ -267,6 +276,8 @@ func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 				p2 = e.portHere(r.p2)
 			}
 			return e.call(e.streamInFn, js.Undefined, vm.ToValue(r.kind), e.portHere(r.p1), p2), nil
+		case canvasRef:
+			return e.canvasIn(r)
 		case blobRef:
 			opts := vm.NewObject()
 			opts.Set("type", js.Str(r.ctype))

@@ -675,13 +675,17 @@
     }
     iface("OffscreenCanvas", OffscreenCanvas, EventTarget);
     var P = OffscreenCanvas.prototype;
-    acc(P, "width", function () { return widthOf.get.call(oc(this).el); }, function (v) {
+    acc(P, "width", function () { var s = oc(this); return s.detached ? 0 : widthOf.get.call(s.el); }, function (v) {
       var s = oc(this);
-      widthOf.set.call(s.el, ulonglong(v, "width"));
+      v = ulonglong(v, "width");
+      if (s.detached) throw err("InvalidStateError", "Failed to set the 'width' property on 'OffscreenCanvas': Cannot resize a detached OffscreenCanvas.");
+      widthOf.set.call(s.el, v);
     });
-    acc(P, "height", function () { return heightOf.get.call(oc(this).el); }, function (v) {
+    acc(P, "height", function () { var s = oc(this); return s.detached ? 0 : heightOf.get.call(s.el); }, function (v) {
       var s = oc(this);
-      heightOf.set.call(s.el, ulonglong(v, "height"));
+      v = ulonglong(v, "height");
+      if (s.detached) throw err("InvalidStateError", "Failed to set the 'height' property on 'OffscreenCanvas': Cannot resize a detached OffscreenCanvas.");
+      heightOf.set.call(s.el, v);
     });
     handler(P, "contextlost");
     handler(P, "contextrestored");
@@ -700,6 +704,11 @@
       var real = elGetContext.call(s.el, id, arguments[1]);
       if (!real) return null;
       s.kind = id;
+      if (id !== "2d") {
+        // (its canvas is this, not the element under it)
+        var self = this;
+        Object.defineProperty(real, "canvas", { get: function () { return self; }, configurable: true });
+      }
       if (id === "2d") {
         var c = Object.create(OC2D.prototype);
         c[$] = { offctx: true, real: real, canvas: this };
@@ -707,6 +716,65 @@
       } else s.ctx = real;
       return s.ctx;
     });
+    // made is an OffscreenCanvas of w × h, drawing for a placeholder's
+    // link (0: none).
+    function made(w, h, link) {
+      var o = Object.create(P);
+      var el = makeElement.call(doc, "canvas");
+      widthOf.set.call(el, w);
+      heightOf.set.call(el, h);
+      o[$] = { offscreen: true, el: el, kind: null, ctx: null, self: o, link: link };
+      if (link && host.canvasAttach) host.canvasAttach(el, link);
+      return o;
+    }
+    if (host.canvasHooks) {
+      host.canvasHooks(made);
+      // An OffscreenCanvas is transferable (without a context): it goes
+      // as its link and size.
+      host.transferExtra = function (x, what, i) {
+        var s = x !== null && typeof x === "object" ? x[$] : undefined;
+        if (!s || !s.offscreen || s.self !== x) return false;
+        if (s.detached) throw err("DataCloneError", "Failed to execute 'postMessage' on '" + what + "': An OffscreenCanvas could not be transferred because it was detached.");
+        if (s.kind !== null) throw err("InvalidStateError", "Failed to execute 'postMessage' on '" + what + "': An OffscreenCanvas could not be transferred because it had a rendering context.");
+        return true;
+      };
+      host.transferExtraID = function (x) {
+        var s = x[$];
+        return ["c", s.link || 0, widthOf.get.call(s.el), heightOf.get.call(s.el)];
+      };
+      host.transferExtraDone = function (x) {
+        var s = x[$];
+        s.detached = true;
+        s.link = 0;
+      };
+      if (g.HTMLCanvasElement) (function () {
+        var CP = g.HTMLCanvasElement.prototype;
+        var placeholders = new WeakSet(), withContext = new WeakSet();
+        var get = CP.getContext;
+        def(CP, "getContext", { getContext: function (contextId) {
+          if (placeholders.has(this)) throw err("InvalidStateError", "Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.");
+          var c = get.apply(this, arguments);
+          if (c) withContext.add(this);
+          return c;
+        } }.getContext);
+        def(CP, "transferControlToOffscreen", { transferControlToOffscreen: function () {
+          var w = widthOf.get.call(this), h = heightOf.get.call(this);
+          if (withContext.has(this)) throw err("InvalidStateError", "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context.");
+          if (placeholders.has(this)) throw err("InvalidStateError", "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas for more than one time.");
+          placeholders.add(this);
+          return made(w, h, host.canvasPlaceholder(this));
+        } }.transferControlToOffscreen);
+        ["width", "height"].forEach(function (k) {
+          var d = Object.getOwnPropertyDescriptor(CP, k);
+          var set = { set: function (v) {
+            if (placeholders.has(this)) throw err("InvalidStateError", "Failed to set the '" + k + "' property on 'HTMLCanvasElement': Cannot resize canvas after call to transferControlToOffscreen().");
+            return d.set.call(this, v);
+          } }.set;
+          Object.defineProperty(set, "name", { value: "set " + k });
+          Object.defineProperty(CP, k, { get: d.get, set: set, configurable: true, enumerable: d.enumerable });
+        });
+      })();
+    }
     def(P, "transferToImageBitmap", function transferToImageBitmap() {
       var s = oc(this);
       if (s.detached || s.kind === null) throw err("InvalidStateError", "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': The canvas has no context.");

@@ -26,6 +26,7 @@ func frameOf(v js.Value) *frameRef {
 func (e *scriptEnv) setupWebCodecs() {
 	vm := e.vm
 	host := e.hostObj
+	e.setupOffscreen(host)
 	host.SetOperation("webcodec", 1, func(c js.Call) js.Value {
 		args := make(audioArgs, 0, c.Len())
 		for i := 1; i < c.Len(); i++ {

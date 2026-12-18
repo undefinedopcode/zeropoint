@@ -6550,7 +6550,7 @@
   // A transfer list, checked: the ports (and their ids), buffers and
   // streams (each then on its way: its id an array, [kind, port ids]).
   function transferList(t, self, what) {
-    var out = { objs: [], ids: [], bufs: [], streams: [], streamPorts: [] };
+    var out = { objs: [], ids: [], bufs: [], streams: [], streamPorts: [], extra: [] };
     if (t === undefined || t === null) return out;
     if (typeof t !== "object" || typeof t[Symbol.iterator] !== "function")
       throw new TypeError("Failed to execute 'postMessage' on '" + what + "': The provided value cannot be converted to a sequence.");
@@ -6568,11 +6568,19 @@
       } else if (isStream(x)) {
         if (streamLocked(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " is a locked stream.");
         out.streams.push(x);
+      } else if (host.transferExtra && host.transferExtra(x, what, i)) {
+        // (another script's transferable, an OffscreenCanvas: its id
+        // when it goes)
+        out.extra.push(x);
       } else {
         throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " does not have a transferable type.");
       }
       i++;
     }
+    out.extra.forEach(function (x) {
+      out.objs.push(x);
+      out.ids.push(host.transferExtraID(x));
+    });
     out.streams.forEach(function (x) {
       // (one sent before may have locked this: a transform stream's side)
       if (streamLocked(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': A stream in the transfer list is locked.");
@@ -6589,6 +6597,7 @@
     tl.objs.forEach(function (p) { if (isPort(p)) { p[$$dead] = true; p[$$queue] = []; } });
     tl.streamPorts.forEach(function (p) { p[$$dead] = true; p[$$queue] = []; });
     tl.bufs.forEach(function (b) { if (!b.detached) b.transfer(); });
+    tl.extra.forEach(function (x) { host.transferExtraDone(x); });
   }
   // postMessage's arguments: (data, transfer) or (data, {transfer}).
   function transferArg(a) {

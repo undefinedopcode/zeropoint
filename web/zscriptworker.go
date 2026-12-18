@@ -197,6 +197,7 @@ func (w *worker) run() {
 			e.mu.Unlock()
 			f()
 			e.rejections()
+			e.afterTask()
 		}
 	}
 }

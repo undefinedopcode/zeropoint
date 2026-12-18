@@ -3,6 +3,7 @@ package wasm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -162,8 +163,8 @@ func TestTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := call.Call(context.Background(), 10, 2); err != nil || r[0] != 55 {
-		t.Errorf("calling it: %v %v", r, err)
+	if st := []uint64{10, 2}; s.CallFunc(call, st) != nil || st[0] != 55 {
+		t.Errorf("calling it: %v", st)
 	}
 	if err := ft.SetNull(2); err != nil {
 		t.Fatal(err)
@@ -197,5 +198,49 @@ func TestTables(t *testing.T) {
 	}
 	if _, err := s.Instantiate(em, []Extern{HostFunc(func(context.Context, []uint64) {})}); err != nil {
 		t.Errorf("instantiating with an import from \"\": %v", err)
+	}
+}
+
+// A module's function called again while it's running (a script it
+// calls calling it, as Go's syscall/js does): each call its own.
+func TestReentry(t *testing.T) {
+	s := NewStore("")
+	defer s.Close()
+	m, err := s.Compile(testModule())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem, _ := s.NewMemory(Limits{Min: 1})
+	g, _ := s.NewGlobal(GlobalType{Type: I32}, 0)
+	var fib *Func
+	var bad []string
+	fibOf := func(n uint64) uint64 {
+		a, b := uint64(0), uint64(1)
+		for ; n > 0; n-- {
+			a, b = b, a+b
+		}
+		return a
+	}
+	logf := HostFunc(func(ctx context.Context, stack []uint64) {
+		n := stack[0]
+		if n <= 10 {
+			return
+		}
+		st := []uint64{n - 1}
+		if err := fib.CallWithStack(ctx, st); err != nil || st[0] != fibOf(n-1) {
+			bad = append(bad, fmt.Sprintf("fib(%d) = %d (%v)", n-1, st[0], err))
+		}
+	})
+	inst, err := s.Instantiate(m, []Extern{logf, mem, g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fib = NewFunc(inst.Mod, "fib")
+	st := []uint64{22}
+	if err := s.CallFunc(fib, st); err != nil || st[0] != fibOf(22) {
+		t.Errorf("fib(22) = %d (%v)", st[0], err)
+	}
+	if bad != nil {
+		t.Errorf("nested calls: %v", bad)
 	}
 }
