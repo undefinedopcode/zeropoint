@@ -44,6 +44,8 @@ func (s *site) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		ct = "text/javascript"
 	} else if strings.HasSuffix(r.URL.Path, ".json") {
 		ct = "application/json"
+	} else if strings.HasSuffix(r.URL.Path, ".wasm") {
+		ct = "application/wasm"
 	}
 	return &Response{URL: r.URL, Status: 200, ContentType: ct, Charset: fixtureCharset(ct, src), Header: h, Body: io.NopCloser(strings.NewReader(src))}, nil
 }

@@ -57,6 +57,7 @@ require (
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.7 // indirect
 	github.com/pion/turn/v5 v5.1.4 // indirect
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/tphakala/simd v1.14.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.61.0 // indirect

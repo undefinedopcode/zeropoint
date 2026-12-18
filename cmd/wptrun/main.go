@@ -180,7 +180,7 @@ func load(prefixes []string) ([]test, int) {
 					u = "/" + strings.TrimPrefix(u, "/")
 					extras, _ := it[1].(map[string]any)
 					if extras["testdriver"] == true && !*driver || !*httpsOn && isHTTPS(u) || strings.Contains(u, ".h2.") ||
-						strings.Contains(u, "shadowrealm") {
+						strings.Contains(u, "shadowrealm") || strings.HasSuffix(u, ".any.js") { // (.any.js: the jsshell global, a JS shell's, not a browser's)
 						skipped++
 						skippedResults = append(skippedResults, Result{Test: u, Status: "SKIP"})
 						continue

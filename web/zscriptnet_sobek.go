@@ -38,6 +38,10 @@ import (
 
 const scriptBodyMax = 16 << 20
 
+// fetchBodyMax is the most of a body fetch streams to a script (which
+// keeps what it wants of it): WebAssembly modules can be tens of MB.
+const fetchBodyMax = 1 << 30
+
 // origin is a URL's origin, as a string ("null" for files and the like).
 func origin(u *url.URL) string {
 	if u != nil && u.Scheme == "blob" {
@@ -192,7 +196,7 @@ func (e *scriptEnv) setupNet() {
 				n, rerr := rc.Read(buf)
 				if n > 0 {
 					total += n
-					if total > scriptBodyMax {
+					if total > fetchBodyMax {
 						err = errors.New("TypeError: Failed to fetch (the body is too big)")
 						break
 					}

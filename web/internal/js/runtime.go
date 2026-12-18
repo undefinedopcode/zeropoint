@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -32,10 +33,12 @@ type Runtime struct {
 
 // shared is what a runtime's realms have in common.
 type shared struct {
-	dynamic *object.Class // NewDynamicObject's
-	indexed *object.Class // NewIndexed's
-	views   []*Runtime    // each realm's Runtime, by realm id
-	hooks   []*realmHooks // each realm's, by realm id
+	hookMu      sync.Mutex
+	onInterrupt []func()      // AddInterruptHook's
+	dynamic     *object.Class // NewDynamicObject's
+	indexed     *object.Class // NewIndexed's
+	views       []*Runtime    // each realm's Runtime, by realm id
+	hooks       []*realmHooks // each realm's, by realm id
 }
 
 // New makes a runtime.
@@ -301,7 +304,24 @@ func (r *Runtime) DropJobs() { r.rt.DropJobs() }
 // Interrupt stops the running script (an uncatchable exception: the
 // error its run returns says Interrupted). It may be called from any
 // goroutine; the flag stays set till ClearInterrupt.
-func (r *Runtime) Interrupt() { r.rt.Interrupt() }
+func (r *Runtime) Interrupt() {
+	r.rt.Interrupt()
+	r.sh.hookMu.Lock()
+	hooks := r.sh.onInterrupt
+	r.sh.hookMu.Unlock()
+	for _, f := range hooks {
+		f()
+	}
+}
+
+// AddInterruptHook has f called (on Interrupt's goroutine) when the
+// runtime's interrupted: for what runs outside it, such as WebAssembly,
+// to stop too.
+func (r *Runtime) AddInterruptHook(f func()) {
+	r.sh.hookMu.Lock()
+	r.sh.onInterrupt = append(r.sh.onInterrupt, f)
+	r.sh.hookMu.Unlock()
+}
 
 // ClearInterrupt clears Interrupt's flag.
 func (r *Runtime) ClearInterrupt() { r.rt.ClearInterrupt() }

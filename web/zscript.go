@@ -233,6 +233,7 @@ type scriptEnv struct {
 	domDirty, sheetsDirty bool
 	shape                 uint64 // the tree's Shape when last laid out
 	sizeW, sizeH          float32
+	wasm                  *wasmState              // WebAssembly (setupWasm)
 	lastScreen            screenGeom              // as screenTick last saw it
 	screenHook            func(screen, view bool) // the prelude's (host.onScreen)
 	attrTypes             map[string]bool         // event types with on<type> attributes
@@ -401,6 +402,7 @@ func (e *scriptEnv) close() {
 	}
 	e.sharedLeave()
 	e.swLeave()
+	e.wasmClose()
 	e.mu.Lock()
 	e.closed = true
 	e.queue = nil

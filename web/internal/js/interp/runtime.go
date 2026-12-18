@@ -857,9 +857,12 @@ func (rt *Runtime) NativizeBuiltins() {
 					for _, k := range ns.OwnKeys() {
 						if p, ok := ns.GetOwnProperty(k); ok && p.Flags&object.IsAccessor == 0 {
 							if f := fnOfValue(p.Value); f != nil {
+								// (WebAssembly's interfaces are WebIDL's, bar its
+								// errors, which are the language's)
+								idl := n.String() == "WebAssembly" && !strings.HasSuffix(rt.Atoms.Name(k).String(), "Error")
 								if pp, ok := f.GetOwnProperty(proto); ok && pp.Flags&object.IsAccessor == 0 && object.Of(pp.Value) != nil {
-									members(object.Of(pp.Value), rt.atoms.constructor, false)
-									members(&f.Object, proto, false)
+									members(object.Of(pp.Value), rt.atoms.constructor, idl)
+									members(&f.Object, proto, idl)
 								} else {
 									nativize(p.Value)
 								}

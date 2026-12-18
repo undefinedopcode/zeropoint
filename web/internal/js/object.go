@@ -2,6 +2,7 @@ package js
 
 import (
 	"math"
+	"math/big"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
@@ -419,6 +420,28 @@ func (r *Runtime) ToNumber(v Value) float64 {
 	n, th := r.rt.ToNumber(v.raw())
 	r.must(th)
 	return n.Float64()
+}
+
+// ToBigInt64 is ToBigInt64(v): BigInt(v) wrapped to 64 bits (a Number
+// throws, as for BigInt64Array).
+func (r *Runtime) ToBigInt64(v Value) int64 {
+	if r.foreign() {
+		return inRealm(r, func() int64 { return r.ToBigInt64(v) })
+	}
+	b, th := r.rt.ToBigInt(v.raw())
+	r.must(th)
+	return new(big.Int).And(b, maxU64).Int64()
+}
+
+var maxU64 = new(big.Int).SetUint64(math.MaxUint64)
+
+// BigInt is the BigInt i.
+func BigInt(i int64) Value { return Value(value.NewBigInt(big.NewInt(i))) }
+
+// DetachArrayBuffer detaches o, an ArrayBuffer (its bytes are no longer
+// its: a host's that it lent them).
+func (o *Object) DetachArrayBuffer() bool {
+	return o.Runtime().rt.DetachArrayBuffer(o.raw().Value())
 }
 
 // ToInteger is ToIntegerOrInfinity(v), clamped to an int64.
