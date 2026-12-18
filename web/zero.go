@@ -1086,7 +1086,7 @@ func (z *Zero) paint(p *zp.Painter) {
 		w := z.laidW
 		th := max(24, h*h/z.page.Height)
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
-		bw, c := layout.BarLook(rs, z.barHot.on && z.barHot.node == nil)
+		bw, c := layout.BarLook(rs, z.barHot.on && z.barHot.node == nil, z.page.Canvas())
 		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
 	if z.host == nil {

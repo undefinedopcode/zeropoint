@@ -711,14 +711,16 @@ func (pt *painter) scrollbar(b *Box) {
 		}
 		return
 	}
-	bw, c := BarLook(s, b.Node == pt.pg.HotBar)
+	bw, c := BarLook(s, b.Node == pt.pg.HotBar, pt.behind(b))
 	pt.p.Box(x+w-2-bw+pt.dx, y+ty+2+pt.dy, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 }
 
 // BarLook is how a scrollbar's thumb is drawn for a scroll container's
-// style s (hot: the pointer's on it): its width and colour, thinner for
-// scrollbar-width: thin, in scrollbar-color's thumb colour.
-func BarLook(s *style.Style, hot bool) (float32, zp.Color) {
+// style s (hot: the pointer's on it) over the colour behind it: its width
+// and colour, thinner for scrollbar-width: thin, in scrollbar-color's
+// thumb colour, or else dark on a light background and light on a dark
+// one.
+func BarLook(s *style.Style, hot bool, behind style.Color) (float32, zp.Color) {
 	bw, a := float32(4), float32(0.35)
 	if hot {
 		bw, a = 8, 0.5
@@ -732,6 +734,9 @@ func BarLook(s *style.Style, hot bool) (float32, zp.Color) {
 			c.A *= 0.8
 		}
 		return bw, zc(c)
+	}
+	if luminance(behind) < 0.18 { // (white contrasts more)
+		return bw, zp.RGBA(255, 255, 255, a+0.15)
 	}
 	return bw, zp.RGBA(0, 0, 0, a)
 }
