@@ -12,6 +12,7 @@ import (
 type Object struct {
 	value.Header
 	flags  objFlags
+	co     uint8 // slots past the inline ones in this allocation, after it (see alloc)
 	shape  *Shape
 	inline [4]value.Value // the first slots, in the object itself
 	slots  []value.Value  // slots past the inline ones
@@ -168,6 +169,74 @@ func New(r *Realm, proto *Object) *Object {
 	return &Object{Header: value.Header{Kind: value.KindObject}, shape: r.rootFor(proto)}
 }
 
+// NewSized is New for an object a constructor makes: with room, in the
+// same allocation, for the slots the objects made with its prototype
+// before it grew to (as a constructor's objects mostly have the same
+// properties). (Not for objects whose prototype is shared by unrelated
+// ones, as Object.prototype is: one big one would make them all big.)
+func NewSized(r *Realm, proto *Object) *Object {
+	s := r.rootFor(proto)
+	o := alloc(s.want)
+	o.Header, o.shape = value.Header{Kind: value.KindObject}, s
+	return o
+}
+
+// Objects with room for more slots than the inline ones, in the same
+// allocation: what they read is together (not behind a pointer to
+// another allocation, somewhere else in memory).
+type (
+	obj4 struct {
+		Object
+		x [4]value.Value
+	}
+	obj8 struct {
+		Object
+		x [8]value.Value
+	}
+	obj16 struct {
+		Object
+		x [16]value.Value
+	}
+	obj32 struct {
+		Object
+		x [32]value.Value
+	}
+	obj64 struct {
+		Object
+		x [64]value.Value
+	}
+)
+
+// alloc is a new zero Object with room for n slots.
+func alloc(n int32) *Object {
+	switch extra := n - int32(len(Object{}.inline)); {
+	case extra <= 0:
+		return &Object{}
+	case extra <= 4:
+		p := &obj4{}
+		p.slots, p.co = p.x[:0:len(p.x)], uint8(len(p.x))
+		return &p.Object
+	case extra <= 8:
+		p := &obj8{}
+		p.slots, p.co = p.x[:0:len(p.x)], uint8(len(p.x))
+		return &p.Object
+	case extra <= 16:
+		p := &obj16{}
+		p.slots, p.co = p.x[:0:len(p.x)], uint8(len(p.x))
+		return &p.Object
+	case extra <= 32:
+		p := &obj32{}
+		p.slots, p.co = p.x[:0:len(p.x)], uint8(len(p.x))
+		return &p.Object
+	case extra <= 64:
+		p := &obj64{}
+		p.slots, p.co = p.x[:0:len(p.x)], uint8(len(p.x))
+		return &p.Object
+	default:
+		return &Object{} // (too big to be sure of)
+	}
+}
+
 // Init makes *o an empty ordinary object with prototype proto, for an
 // Object embedded in another type (as the first field, so the runtime
 // can get from one to the other).
@@ -256,12 +325,31 @@ func (o *Object) slot(i int32) value.Value {
 	if i < int32(len(o.inline)) {
 		return o.inline[i]
 	}
+	if j := i - int32(len(o.inline)); j < int32(o.co) {
+		return *o.after(j) // (not through slots: its header's elsewhere)
+	}
 	return o.slots[i-int32(len(o.inline))]
+}
+
+// after is the slot past the inline ones, j, in o's own allocation
+// (j < o.co).
+func (o *Object) after(j int32) *value.Value {
+	return (*value.Value)(unsafe.Add(unsafe.Pointer(o), unsafe.Sizeof(Object{})+uintptr(j)*unsafe.Sizeof(value.Value{})))
+}
+
+func init() {
+	if unsafe.Offsetof(obj4{}.x) != unsafe.Sizeof(Object{}) || unsafe.Offsetof(obj64{}.x) != unsafe.Sizeof(Object{}) {
+		panic("object: slots not right after the object")
+	}
 }
 
 func (o *Object) setSlot(i int32, v value.Value) {
 	if i < int32(len(o.inline)) {
 		o.inline[i] = v
+		return
+	}
+	if j := i - int32(len(o.inline)); j < int32(o.co) {
+		*o.after(j) = v
 		return
 	}
 	o.slots[i-int32(len(o.inline))] = v
@@ -275,7 +363,13 @@ func (o *Object) putSlot(i int32, v value.Value) {
 	}
 	j := int(i) - len(o.inline)
 	if j == len(o.slots) {
+		if j == cap(o.slots) {
+			o.co = 0 // (moving: the room after it isn't its slots now)
+		}
 		o.slots = append(o.slots, v)
+		if r := o.shape.rootShape(); r != nil && i >= r.want {
+			r.want = i + 1 // (the next of its kind is made with room)
+		}
 		return
 	}
 	o.slots[j] = v

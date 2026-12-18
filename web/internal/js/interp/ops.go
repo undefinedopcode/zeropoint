@@ -939,9 +939,7 @@ func (rt *Runtime) objLit(site *compiler.ObjSite, vals []value.Value) *object.Ob
 		}
 		site.Shape = s
 	}
-	o := &object.Object{}
-	o.InitWithShape(s, vals)
-	return o
+	return object.NewWithShape(s, vals)
 }
 
 func (rt *Runtime) arrayLit(vals []value.Value) *object.Object {

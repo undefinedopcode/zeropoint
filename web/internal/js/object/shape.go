@@ -84,6 +84,23 @@ type Shape struct {
 	table *propTable // the properties, made when first looked up
 	dict  *dict      // non-nil: a dictionary shape, one object's own
 	forIn *forInKeys // a for-in's keys for objects of this shape (ForInKeys)
+	// root is the root shape this one grew from (nil: it's a root, or
+	// a dictionary's); a root's want is the most slots its objects have
+	// grown to, which new ones are made with room for (in the same
+	// allocation: see alloc).
+	root *Shape
+	want int32
+}
+
+// rootShape is the root s grew from (nil: a dictionary's).
+func (s *Shape) rootShape() *Shape {
+	if s.root != nil {
+		return s.root
+	}
+	if s.dict != nil {
+		return nil
+	}
+	return s
 }
 
 type transKey struct {
@@ -176,7 +193,7 @@ func (s *Shape) child(key atom.Atom, f Flags) *Shape {
 	if c := s.trans[tk]; c != nil {
 		return c
 	}
-	c := &Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt, array: s.array}
+	c := &Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt, array: s.array, root: s.rootShape()}
 	if s.trans == nil {
 		s.trans = map[transKey]*Shape{}
 	}
@@ -193,7 +210,7 @@ func (s *Shape) nonExtensible() *Shape {
 	if c := s.trans[tk]; c != nil {
 		return c
 	}
-	c := &Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true, array: s.array}
+	c := &Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true, array: s.array, root: s.rootShape()}
 	if s.trans == nil {
 		s.trans = map[transKey]*Shape{}
 	}

@@ -24,6 +24,27 @@ func (s *Shape) WithProperty(key atom.Atom, f Flags) *Shape {
 	return s.child(key, f)
 }
 
+// NewWithShape is a new ordinary object of shape s with slots vals, as
+// InitWithShape makes it, its slots in the same allocation.
+func NewWithShape(s *Shape, vals []value.Value) *Object {
+	if int(s.n) != len(vals) || s.dict != nil || s.array {
+		panic("object: NewWithShape with the wrong values")
+	}
+	o := alloc(s.n)
+	o.Header, o.shape = value.Header{Kind: value.KindObject}, s
+	for i := range o.inline {
+		if i < len(vals) {
+			o.inline[i] = vals[i]
+		} else {
+			o.inline[i] = value.Undefined
+		}
+	}
+	if len(vals) > len(o.inline) {
+		o.slots = append(o.slots, vals[len(o.inline):]...)
+	}
+	return o
+}
+
 // InitWithShape makes *o an ordinary object of shape s (a shared,
 // extensible shape, not an array's), its slots vals in the order the
 // shape's properties were added. vals beyond the inline slots are

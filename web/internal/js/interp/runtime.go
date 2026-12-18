@@ -589,7 +589,10 @@ func (rt *Runtime) ordinaryCreateFromConstructor(newTarget *object.Object, def *
 	if th != nil {
 		return nil, th
 	}
-	return object.New(rt.Realm, p), nil
+	if p == rt.ObjectProto {
+		return object.New(rt.Realm, p), nil
+	}
+	return object.NewSized(rt.Realm, p), nil
 }
 
 func (rt *Runtime) protoFromConstructor(newTarget *object.Object, def *object.Object) (*object.Object, *Throw) {
