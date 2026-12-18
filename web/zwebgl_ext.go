@@ -51,6 +51,87 @@ var webglExts = []webglExt{
 	{"WEBGL_debug_renderer_info", nil, true, true, []webglConst{{"UNMASKED_VENDOR_WEBGL", glUnmaskedVendor},
 		{"UNMASKED_RENDERER_WEBGL", glUnmaskedRenderer}}},
 	{"WEBGL_depth_texture", []string{"GL_ANGLE_depth_texture"}, true, false, []webglConst{{"UNSIGNED_INT_24_8_WEBGL", 0x84FA}}},
+	{"WEBGL_lose_context", nil, true, true, nil}, // (its methods: loseContextExt)
+}
+
+// loseExtSym is a WEBGL_lose_context's slot: its context.
+var loseExtSym = js.NewSlotKey("loseContext")
+
+// loseContextExt gives WEBGL_lose_context's prototype its methods:
+// loseContext loses its context (a webglcontextlost event at its canvas
+// soon after: one cancelled lets it be restored), restoreContext gives
+// it back, fresh (webglcontextrestored).
+func (e *scriptEnv) loseContextExt(p *js.Object) {
+	vm := e.vm
+	ctx := func(c js.Call, name string) *webglCtx {
+		if o := c.This.Object(); o != nil {
+			if g, ok := o.Slot(loseExtSym).(*webglCtx); ok {
+				return g
+			}
+		}
+		panic(vm.TypeError("Failed to execute '" + name + "' on 'WEBGL_lose_context': Illegal invocation"))
+	}
+	p.SetOperation("loseContext", 0, func(c js.Call) js.Value {
+		g := ctx(c, "loseContext")
+		if g.lost {
+			g.synth(gl.INVALID_OPERATION)
+			return js.Undefined
+		}
+		g.lost, g.restorable = true, false
+		e.post(func() {
+			g.restorable = !g.contextEvent("webglcontextlost", true)
+		})
+		return js.Undefined
+	})
+	p.SetOperation("restoreContext", 0, func(c js.Call) js.Value {
+		g := ctx(c, "restoreContext")
+		if !g.lost || !g.restorable {
+			g.synth(gl.INVALID_OPERATION)
+			return js.Undefined
+		}
+		g.restorable = false
+		e.post(func() {
+			if !g.lost {
+				return
+			}
+			b := g.ce.bmp
+			fresh, err := gl.New(gl.Options{Version: g.v, Alpha: g.attrs.alpha, Depth: g.attrs.depth, Stencil: g.attrs.stencil, Antialias: g.attrs.antialias}, b.W, b.H)
+			if err != nil {
+				return
+			}
+			g.gl.Close()
+			g.gl, g.lost, g.supp, g.errs = fresh, false, nil, nil
+			for k := range g.names {
+				for _, ob := range g.names[k] {
+					ob.deleted = true // (its GL objects went with the old context)
+				}
+				g.names[k] = map[uint32]*glObj{}
+			}
+			g.exts = map[string]*js.Object{"WEBGL_lose_context": g.exts["WEBGL_lose_context"]}
+			g.changed()
+			g.contextEvent("webglcontextrestored", false)
+		})
+		return js.Undefined
+	})
+}
+
+// contextEvent fires a WebGLContextEvent at the context's canvas (an
+// element, or an OffscreenCanvas), giving whether it wasn't cancelled.
+func (g *webglCtx) contextEvent(typ string, cancelable bool) bool {
+	vm := g.e.vm
+	cv := g.o.Get("canvas")
+	ctor := vm.Global().Get("WebGLContextEvent")
+	if cv.Object() == nil || ctor.Object() == nil {
+		return true
+	}
+	init := vm.NewObject()
+	init.Set("cancelable", vm.ToValue(cancelable))
+	ev, err := vm.Construct(ctor, vm.ToValue(typ), init.Value())
+	if err != nil {
+		return true
+	}
+	r, err := vm.Call(cv.Object().Get("dispatchEvent"), cv, ev.Value())
+	return err != nil || r.Truthy()
 }
 
 // supported are the extensions this context can turn on, by name.
@@ -120,6 +201,9 @@ func webglExtensions(m map[string]glImpl) {
 				}
 			})
 			o := g.e.vm.NewObjectWithProto(g.e.webglExtProto(x))
+			if x.name == "WEBGL_lose_context" {
+				o.SetSlot(loseExtSym, g)
+			}
 			g.exts[x.name] = o
 			return o.Value()
 		}
@@ -138,6 +222,9 @@ func (e *scriptEnv) webglExtProto(x *webglExt) *js.Object {
 		p.Define(c.name, e.vm.ToValue(c.v), js.Enumerable)
 	}
 	p.DefineKey(e.vm.WellKnownSymbol("toStringTag").Key(), e.vm.ToValue(x.name), js.Enumerable)
+	if x.name == "WEBGL_lose_context" {
+		e.loseContextExt(p)
+	}
 	e.protos[x.name] = p
 	return p
 }

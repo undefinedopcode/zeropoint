@@ -322,11 +322,14 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 
 	// The height children's percentages are of.
 	var ownH float32 = -1
+	ratioH := false // ownH is its width's, by its aspect-ratio
 	if b.Replaced != nil {
 		_, h := l.replacedSize(b, cbW, cbH)
 		ownH = h
 	} else if definite(s.Height, cbH) {
 		ownH = contentSize(b, s.Height, cbH, false)
+	} else if s.AspectRatio > 0 && !(b.forced != nil && b.forced[1] >= 0) {
+		ownH, ratioH = ratioHeight(b, w), true
 	} else if root && s.Height.IsAuto() && l.Quirks {
 		ownH = -1
 	}
@@ -400,7 +403,11 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.selfCollapse = false
 	}
 	if b.Replaced == nil && !isTable(b) {
-		if ownH >= 0 {
+		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() {
+			// Its automatic minimum: what's in it, which can make it
+			// taller than its ratio.
+			contentH = max(ownH, contentH)
+		} else if ownH >= 0 {
 			contentH = ownH
 		} else {
 			contentH = l.clampH(b, contentH, cbH)
@@ -424,6 +431,18 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	l.placeMarker(b)
 	b.rel[0], b.rel[1] = relOffset(s, cbW, cbH)
+}
+
+// ratioHeight is the content height a box w wide has by its
+// aspect-ratio, which is of its box-sizing box.
+func ratioHeight(b *Box, w float32) float32 {
+	r := b.Style.AspectRatio
+	if b.Style.BoxSizing == "border-box" {
+		hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
+		vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
+		return max(0, (w+hz)/r-vt)
+	}
+	return w / r
 }
 
 func (l *Layout) clampH(b *Box, h, cbH float32) float32 {

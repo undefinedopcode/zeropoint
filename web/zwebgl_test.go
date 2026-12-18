@@ -113,3 +113,26 @@ function errors() {
 		}
 	}
 }
+
+// WEBGL_lose_context: the context lost (methods doing nothing, a
+// webglcontextlost event), and restored fresh once that's cancelled.
+func TestWebGLLoseContext(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><canvas id=c width=4 height=4></canvas><script>
+var c = document.getElementById("c"), gl = c.getContext("webgl2"), x = gl.getExtension("WEBGL_lose_context"), log = [];
+c.addEventListener("webglcontextlost", function (e) { log.push(e.type + ":" + (e instanceof WebGLContextEvent)); e.preventDefault(); });
+c.addEventListener("webglcontextrestored", function (e) { log.push(e.type); });
+</script>`), "https://e.com/")
+	got := eval(t, z, `var b = gl.createBuffer(); x.restoreContext(); var e1 = gl.getError(); x.loseContext();
+[String(x), gl.isContextLost(), gl.createBuffer(), gl.getError() === gl.CONTEXT_LOST_WEBGL || gl.getError() === 0, e1 === gl.INVALID_OPERATION, log.length].join()`)
+	if want := "[object WEBGL_lose_context],true,,true,true,0"; got != want {
+		t.Errorf("losing it: got %s, want %s", got, want)
+	}
+	waitFor(t, z, `log.length == 1`)
+	eval(t, z, `x.restoreContext()`)
+	waitFor(t, z, `log.length == 2`)
+	got = eval(t, z, `gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); var p = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+[log.join(), gl.isContextLost(), gl.isBuffer(b), Array.from(p).join(" "), gl.getExtension("WEBGL_lose_context") === x].join()`)
+	if want := "webglcontextlost:true,webglcontextrestored,false,false,0 255 0 255,true"; got != want {
+		t.Errorf("restored: got %s, want %s", got, want)
+	}
+}

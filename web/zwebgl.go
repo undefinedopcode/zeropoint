@@ -99,6 +99,7 @@ type webglCtx struct {
 	exts          map[string]*js.Object
 	supp          []*webglExt // the extensions it can have (nil: not asked yet)
 	lost          bool
+	restorable    bool // lost, and its webglcontextlost event cancelled
 }
 
 // WebGL's own enums.

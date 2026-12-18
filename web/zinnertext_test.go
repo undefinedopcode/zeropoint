@@ -2,6 +2,7 @@ package web
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -60,5 +61,31 @@ func TestConsoleFormat(t *testing.T) {
 	}
 	if got := consoleFormatted(false, []string{"%s", "x"}, nil); len(got) != 2 {
 		t.Errorf("a non-string first argument formatted: %q", got)
+	}
+}
+
+// Logging an object doesn't run the page's code (its toJSON, getters,
+// a proxy's traps), as Chrome's console doesn't: three.js's textures'
+// toJSON encodes their images and warns when it can't.
+func TestConsoleRunsNoPageCode(t *testing.T) {
+	var mu sync.Mutex
+	var lines []string
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/", func(o *ZeroOptions) {
+		o.Console = func(level, msg string) {
+			mu.Lock()
+			lines = append(lines, msg)
+			mu.Unlock()
+		}
+	})
+	got := eval(t, z, `var ran = []; console.log("x", {a: 1, b: "s", c: [1, null, undefined], d: NaN, f: function () {}, toJSON: function () { ran.push("toJSON"); return 1; }, get g() { ran.push("getter"); return 2; }});
+console.log(new Proxy({}, {ownKeys: function () { ran.push("ownKeys"); return []; }}));
+ran.join()`)
+	if got != "" {
+		t.Errorf("logging ran %q", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := `x {"a":1,"b":"s","c":[1,null,null],"d":null}`; len(lines) < 1 || lines[len(lines)-2] != want {
+		t.Errorf("logged %q, want %q first", lines, want)
 	}
 }

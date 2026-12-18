@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"strings"
@@ -26,6 +27,14 @@ var engines = map[string]func() web.Engine{
 	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
 	"zero": func() web.Engine {
 		o := web.ZeroOptions{Dark: darkFlag, Scripts: jsFlag}
+		if cacheDir != "" {
+			// Kept between runs, as a browser's profile is: responses
+			// (and the WebAssembly compiled from them), cookies and
+			// storage.
+			o.Fetcher = &web.NetFetcher{Cookies: web.NewCookieJar(filepath.Join(cacheDir, "cookies.json")),
+				Cache: web.NewHTTPCache(filepath.Join(cacheDir, "http"))}
+			o.StorageDir = filepath.Join(cacheDir, "storage")
+		}
 		if timeline != nil {
 			// Nothing cached, so the load's every request is timed.
 			o.Timeline = timeline
@@ -52,10 +61,11 @@ var engines = map[string]func() web.Engine{
 	},
 }
 
-// darkFlag is -dark and jsFlag -js, for engines that take them when
-// they're made; timeline is -timing's.
+// darkFlag is -dark, jsFlag -js and cacheDir -cache, for engines that
+// take them when they're made; timeline is -timing's.
 var (
 	darkFlag, jsFlag bool
+	cacheDir         string
 	timeline         *web.Timeline
 )
 
@@ -92,6 +102,7 @@ func main() {
 	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
 	layouts := flag.Int("layouts", 0, "before capturing, lay the page out this many times again and print how long that took (zero)")
 	evalJS := flag.String("eval", "", "before capturing, run this script in the page and print its value (zero, with -js)")
+	flag.StringVar(&cacheDir, "cache", "", "keep responses (and WebAssembly compiled from them), cookies and storage in this directory between runs, as a browser profile does (zero; -timing still fetches afresh)")
 	timing := flag.Bool("timing", false, "fetch everything afresh (no cache) and print how the page loaded: its requests, and what the UI thread spent its time on (zero)")
 	flag.Parse()
 	darkFlag, jsFlag = *dark, *js

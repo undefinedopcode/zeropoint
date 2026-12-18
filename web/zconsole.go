@@ -214,6 +214,9 @@ func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 	if o == e.window {
 		return "Window"
 	}
+	if o.IsProxy() {
+		return "Proxy(Object)" // (its traps aren't run to show it)
+	}
 	if n := e.nodeOf(o.Value()); n != nil {
 		return nodeSummary(n)
 	}
@@ -231,7 +234,8 @@ func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 		n := int(o.Get("length").ToInteger())
 		var parts []string
 		for i := 0; i < n && i < 20; i++ {
-			parts = append(parts, e.inspect(o.Get(strconv.Itoa(i)), depth+1, false))
+			x, _ := o.OwnData(strconv.Itoa(i))
+			parts = append(parts, e.inspect(x, depth+1, false))
 		}
 		if n > 20 {
 			parts = append(parts, "…")
@@ -255,7 +259,12 @@ func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 			parts = append(parts, "…")
 			break
 		}
-		parts = append(parts, k+": "+e.inspect(o.Get(k), depth+1, false))
+		x, ok := o.OwnData(k)
+		if !ok {
+			parts = append(parts, k+": (...)") // an accessor, not run
+			continue
+		}
+		parts = append(parts, k+": "+e.inspect(x, depth+1, false))
 	}
 	return name + "{" + strings.Join(parts, ", ") + "}"
 }

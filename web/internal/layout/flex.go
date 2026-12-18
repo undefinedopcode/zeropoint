@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"golang.org/x/net/html/atom"
 	"math"
 	"slices"
 	"strings"
@@ -272,13 +273,25 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		kw, kh := known[0]-hz, known[1]-vt
 		if c.Replaced != nil {
 			w, h := l.replacedSize(c, cw, ch)
+			// What a size given one way makes of the other: its ratio. A
+			// control has none (nor an audio's controls), unless
+			// aspect-ratio gives one: a stretched input stays its height.
+			ratio := float32(0)
+			r := c.Replaced
+			switch {
+			case c.Style.AspectRatio > 0:
+				ratio = c.Style.AspectRatio
+			case r.Control != "" || r.Media && c.Node != nil && c.Node.Is(atom.Audio):
+			case w > 0 && h > 0:
+				ratio = w / h
+			}
 			switch {
 			case !isNaN(kw) && !isNaN(kh):
 				return [2]float32{kw, kh}
-			case !isNaN(kw) && w > 0 && !definite(c.Style.Height, ch):
-				return [2]float32{kw, kw * h / w}
-			case !isNaN(kh) && h > 0 && !definite(c.Style.Width, cw):
-				return [2]float32{kh * w / h, kh}
+			case !isNaN(kw) && ratio > 0 && !definite(c.Style.Height, ch):
+				return [2]float32{kw, kw / ratio}
+			case !isNaN(kh) && ratio > 0 && !definite(c.Style.Width, cw):
+				return [2]float32{kh * ratio, kh}
 			}
 			return [2]float32{w, h}
 		}

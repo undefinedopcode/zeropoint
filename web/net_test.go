@@ -297,3 +297,48 @@ func TestCompressedBiggerThanCacheMax(t *testing.T) {
 		}
 	}
 }
+
+// A response bigger than what's read whole (a 60 MB wasm module, say)
+// is kept as it's read: the next fetch revalidates it (no-cache) and
+// gets it from the cache. One bigger than an eighth of the cache isn't.
+func TestHTTPCacheBig(t *testing.T) {
+	body := bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16)
+	var full, revalidated int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const mod = "Tue, 06 Oct 2026 01:56:23 GMT"
+		if r.Header.Get("If-Modified-Since") == mod {
+			revalidated++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		full++
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Last-Modified", mod)
+		w.Header().Set("Content-Type", "application/wasm")
+		if r.URL.Path == "/sized.wasm" {
+			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		}
+		w.Write(body)
+	}))
+	defer srv.Close()
+	for _, path := range []string{"/sized.wasm", "/chunked.wasm"} {
+		full, revalidated = 0, 0
+		f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+		for i := range 2 {
+			if _, got := get(t, f, srv.URL+path); got != string(body) {
+				t.Fatalf("%s fetch %d: got %d bytes, want %d", path, i, len(got), len(body))
+			}
+		}
+		if full != 1 || revalidated != 1 {
+			t.Errorf("%s: %d full fetches and %d revalidations, want 1 and 1", path, full, revalidated)
+		}
+	}
+	full, revalidated = 0, 0
+	f := &NetFetcher{Cache: &HTTPCache{dir: t.TempDir(), MaxBytes: 64 << 20, now: time.Now}}
+	for range 2 {
+		get(t, f, srv.URL+"/sized.wasm")
+	}
+	if full != 2 {
+		t.Errorf("past the entry limit: %d full fetches, want 2", full)
+	}
+}

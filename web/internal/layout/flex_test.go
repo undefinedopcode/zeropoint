@@ -88,3 +88,20 @@ func TestInlineFlexBaseline(t *testing.T) {
 		t.Errorf("text in the inline-flex at %v, beside it at %v", a, x)
 	}
 }
+
+// aspect-ratio sizes a box with an auto height from its width (of its
+// box-sizing box), percentages in it resolve against that, a grid's
+// auto row takes it, and content taller than the ratio stretches it
+// (overflow visible). An input stretched in a flex row keeps its own
+// height: a control has no ratio of its own.
+func TestAspectRatio(t *testing.T) {
+	checkBoxes(t, `<div id="a" style="width:320px;aspect-ratio:16/9"></div>
+<div id="b" style="width:200px;aspect-ratio:2;padding:10px;box-sizing:border-box"></div>
+<div style="width:100px;aspect-ratio:1"><div id="c" style="height:50%"></div></div>
+<div style="display:grid;grid-template-rows:auto 1fr;width:300px;height:400px"><div id="d" style="aspect-ratio:3/1"></div><div id="d2"></div></div>
+<div id="e" style="width:100px;aspect-ratio:10"><div style="height:30px"></div></div>
+<div style="display:flex;width:400px"><input id="f" style="flex:1;height:20px;box-sizing:border-box"><input id="g" style="flex:1;box-sizing:border-box;border:0;padding:0;font:16px/20px monospace"></div>`, 800,
+		[]box{{"a", 0, 0, 320, 180}, {"b", 0, 180, 200, 100}, {"c", 0, 280, 100, 50},
+			{"d", 0, 380, 300, 100}, {"d2", 0, 480, 300, 300}, {"e", 0, 780, 100, 30},
+			{"f", 0, 810, 204, 20}, {"g", 204, 810, 196, 20}}) // (basis 0: f's padding and border on top)
+}

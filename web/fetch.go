@@ -525,12 +525,20 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			out.Body = io.NopCloser(bytes.NewReader(data))
 			return out, nil
 		}
-		// Bigger decoded than its Content-Length said (it came compressed):
-		// not kept, and what's read so far comes first, then the rest.
+		// Bigger decoded than its Content-Length said (it came
+		// compressed): what's read so far comes first, then the rest.
 		body = io.MultiReader(bytes.NewReader(data), body)
 	}
 	if cached != nil && method == http.MethodGet {
-		f.Cache.drop(key) // changed, and not to be kept
+		f.Cache.drop(key) // changed (kept again below, if it's to be)
+	}
+	if f.Cache != nil && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= f.Cache.entryMax() &&
+		resp.Request.URL.String() == r.URL.String() {
+		// Big (or of unknown size): kept as it's read, if it all is.
+		c, head := f.Cache, out.Header.Clone()
+		body = &cacheTee{r: body, max: c.entryMax(), store: func(b []byte) {
+			c.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: head, Stored: time.Now(), Request: sent, body: b})
+		}}
 	}
 	out.Body = &releaser{ReadCloser: readCloser{body, resp.Body}, release: release}
 	return out, nil

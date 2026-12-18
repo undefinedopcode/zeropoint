@@ -4,6 +4,7 @@ package web
 
 import (
 	"image"
+	"strconv"
 	"sync"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -161,8 +162,8 @@ func (e *scriptEnv) showFrame(l *canvasLink) {
 	}
 	n := l.n
 	if cw, ch := layout.CanvasSize(n); cw != w || ch != h {
-		n.SetAttr("width", itoa(w))
-		n.SetAttr("height", itoa(h))
+		n.SetAttr("width", strconv.Itoa(w))
+		n.SetAttr("height", strconv.Itoa(h))
 		e.changed(n)
 		e.canvasResized(n)
 	}

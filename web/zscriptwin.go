@@ -4,11 +4,13 @@ package web
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"html"
+	"math"
 	"net/url"
 	"reflect"
 	"runtime"
@@ -1379,15 +1381,15 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		texts := make([]string, len(args))
 		for i, a := range args {
 			parts[i] = consoleString(a)
-			if s, ok := a.Export().(string); ok {
-				texts[i] = s
+			if a.IsString() { // (not Export: that would read an object through)
+				texts[i] = a.String()
 			} else {
 				texts[i] = e.inspect(a, 0, true)
 			}
 		}
 		// A first argument that's a string formats those after it.
 		if len(args) > 0 {
-			_, first := args[0].Export().(string)
+			first := args[0].IsString()
 			num := func(i int) float64 { return args[i].ToNumber() }
 			parts = consoleFormatted(first, parts, num)
 			texts = consoleFormatted(first, texts, num)
@@ -1572,6 +1574,9 @@ func rest(c js.Call, from int) []js.Value {
 // consoleString is a value as the console shows it.
 func consoleString(v js.Value) string {
 	if o := v.Object(); o != nil {
+		if o.IsProxy() {
+			return "Proxy(Object)"
+		}
 		if _, isFn := assertFunction(o.Value()); isFn {
 			return "function"
 		}
@@ -1591,11 +1596,79 @@ func consoleString(v js.Value) string {
 				return n.String() + ": " + msg.String()
 			}
 		}
-		if b, ok := jsonOf(o); ok && len(b) < 400 {
-			return b
+		var sb strings.Builder
+		if consoleJSON(v, 0, &sb) && sb.Len() < 400 {
+			return sb.String()
 		}
 	}
 	return v.String()
+}
+
+// consoleJSON writes v as JSON.stringify would, without running the
+// page's code (as a console doesn't, to show a value): no toJSON, no
+// getters, no proxies' traps. False if it can't, or it's too big or
+// deep for a log line.
+func consoleJSON(v js.Value, depth int, sb *strings.Builder) bool {
+	if sb.Len() >= 400 {
+		return false
+	}
+	switch {
+	case v.IsNull():
+		sb.WriteString("null")
+		return true
+	case v.IsBool(), v.IsString():
+		b, _ := json.Marshal(v.Export())
+		sb.Write(b)
+		return true
+	case v.IsNumber():
+		if f := v.ToNumber(); math.IsNaN(f) || math.IsInf(f, 0) {
+			sb.WriteString("null")
+		} else {
+			sb.WriteString(v.String())
+		}
+		return true
+	}
+	o := v.Object()
+	if o == nil || o.IsProxy() || depth > 6 {
+		return false
+	}
+	if o.IsArray() {
+		n, _ := o.OwnData("length")
+		sb.WriteByte('[')
+		for i := 0; i < int(n.ToNumber()); i++ {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			x, _ := o.OwnData(strconv.Itoa(i))
+			if x.IsUndefined() || x.Object() != nil && x.Object().IsFunction() {
+				sb.WriteString("null")
+			} else if !consoleJSON(x, depth+1, sb) {
+				return false
+			}
+		}
+		sb.WriteByte(']')
+		return true
+	}
+	sb.WriteByte('{')
+	first := true
+	for _, k := range o.Keys() {
+		x, ok := o.OwnData(k)
+		if !ok || x.IsUndefined() || x.Object() != nil && x.Object().IsFunction() {
+			continue // (an accessor's isn't run: Chrome's console shows (...))
+		}
+		if !first {
+			sb.WriteByte(',')
+		}
+		first = false
+		kb, _ := json.Marshal(k)
+		sb.Write(kb)
+		sb.WriteByte(':')
+		if !consoleJSON(x, depth+1, sb) {
+			return false
+		}
+	}
+	sb.WriteByte('}')
+	return true
 }
 
 // ------------------------------------------------- location and history --

@@ -41,9 +41,9 @@ func TestTransferControlToOffscreen(t *testing.T) {
 				var c = a.getContext("2d");
 				c.fillStyle = "red";
 				c.fillRect(0, 0, 40, 30);
-				a.width = 60;
+				a.width = 160;
 				c.fillStyle = "blue";
-				c.fillRect(0, 0, 60, 30);
+				c.fillRect(0, 0, 160, 30);
 				var gl = b.getContext("webgl");
 				if (gl) {
 					gl.clearColor(0, 1, 0, 1);
@@ -55,7 +55,7 @@ func TestTransferControlToOffscreen(t *testing.T) {
 	z := scripted(t, s, "https://e.com/")
 	for end := time.Now().Add(10 * time.Second); ; {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
-		if strings.Contains(eval(t, z, `log.join()`), "drew") && eval(t, z, `a.width`) == "60" && eval(t, z, `pixel(b, 5, 5)`) != "0,0,0,0" {
+		if strings.Contains(eval(t, z, `log.join()`), "drew") && eval(t, z, `a.width`) == "160" && eval(t, z, `pixel(b, 5, 5)`) != "0,0,0,0" {
 			break
 		}
 		if time.Now().After(end) {
@@ -68,7 +68,7 @@ func TestTransferControlToOffscreen(t *testing.T) {
 	if got != want {
 		t.Errorf("log:\n%s\nwant\n%s", got, want)
 	}
-	if p := eval(t, z, `pixel(a, 50, 10)`); p != "0,0,255,255" {
+	if p := eval(t, z, `pixel(a, 150, 10)`); p != "0,0,255,255" {
 		t.Errorf("the 2D placeholder shows %s", p)
 	}
 	if p := eval(t, z, `pixel(b, 5, 5)`); p != "0,255,0,255" {

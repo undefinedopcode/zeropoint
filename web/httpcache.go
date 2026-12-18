@@ -21,10 +21,11 @@ import (
 // served while fresh (Cache-Control max-age, Expires, or a tenth of the
 // time since Last-Modified), revalidated with ETag and Last-Modified
 // once stale, never kept for no-store. It holds up to MaxBytes, the
-// least recently used going first. It's safe for concurrent use.
+// least recently used going first; no response bigger than an eighth
+// of that is kept (Chrome's rule). It's safe for concurrent use.
 type HTTPCache struct {
 	dir string
-	// MaxBytes is how much it keeps (0: 256 MiB).
+	// MaxBytes is how much it keeps (0: 1 GiB).
 	MaxBytes int64
 
 	mu     sync.Mutex
@@ -35,8 +36,48 @@ type HTTPCache struct {
 // NewHTTPCache is a cache in dir (made when needed).
 func NewHTTPCache(dir string) *HTTPCache { return &HTTPCache{dir: dir, now: time.Now} }
 
-// cacheMax is the largest response kept.
+// cacheMax is the largest response read whole before it's handed on
+// (bigger ones are kept as they're read: cacheTee).
 const cacheMax = 8 << 20
+
+// limit is how much the cache keeps.
+func (c *HTTPCache) limit() int64 {
+	if c.MaxBytes > 0 {
+		return c.MaxBytes
+	}
+	return 1 << 30
+}
+
+// entryMax is the biggest response it keeps.
+func (c *HTTPCache) entryMax() int64 { return c.limit() / 8 }
+
+// cacheTee is a response's body, kept as it's read: stored once it has
+// all been read (not if it's more than max, or reading it failed).
+type cacheTee struct {
+	r     io.Reader
+	buf   []byte
+	max   int64
+	over  bool
+	store func(body []byte)
+}
+
+func (t *cacheTee) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if !t.over {
+		if int64(len(t.buf)+n) > t.max {
+			t.over, t.buf = true, nil
+		} else {
+			t.buf = append(t.buf, p[:n]...)
+		}
+	}
+	if err == io.EOF && !t.over && t.store != nil {
+		t.store(t.buf)
+		t.store, t.buf = nil, nil
+	} else if err != nil && err != io.EOF {
+		t.over, t.buf = true, nil
+	}
+	return n, err
+}
 
 // cacheEntry is a kept response: its head (as JSON) and body.
 type cacheEntry struct {
@@ -105,10 +146,7 @@ func (c *HTTPCache) drop(url string) { os.Remove(c.file(url)) }
 
 // prune deletes the least recently used entries past MaxBytes.
 func (c *HTTPCache) prune() {
-	limit := c.MaxBytes
-	if limit <= 0 {
-		limit = 256 << 20
-	}
+	limit := c.limit()
 	type ent struct {
 		path string
 		size int64
