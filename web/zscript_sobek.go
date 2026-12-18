@@ -418,7 +418,7 @@ func (e *scriptEnv) post(f func()) {
 	}
 	e.queue = append(e.queue, f)
 	e.mu.Unlock()
-	e.z.restyled()
+	e.z.wakeForWork()
 }
 
 // pending says whether tasks wait.

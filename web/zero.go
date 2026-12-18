@@ -916,6 +916,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
 		defer z.tl.span("restyle", "", time.Now())
+		if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
+			z.changed() // (restyled: perhaps to the same, but shown again)
+		}
 		ok := z.restyle(d)
 		z.motionStyled(d)
 		if ok {
@@ -926,11 +929,15 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 				changes = append(d.motion.unlaid, changes...)
 				d.motion.unlaid = nil
 			}
+			if len(changes) > 0 {
+				z.changed()
+			}
 			if len(changes) == 0 || z.page.Restyle(changes) {
 				return
 			}
 		}
 	}
+	z.changed() // laid out afresh
 	if d != z.cur {
 		if z.cur != nil {
 			z.dropFonts(z.cur, ts)

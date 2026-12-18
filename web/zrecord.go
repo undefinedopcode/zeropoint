@@ -34,12 +34,17 @@ func (z *Zero) record(ts *text.System, w, h, scale float32, now time.Time, reduc
 		z.recs[z.recN%2] = f
 	}
 	z.recN++
+	z.recordInto(f, ts, w, h, scale, now, reduced)
+	return f
+}
+
+// recordInto draws the page into f.
+func (z *Zero) recordInto(f *pageFrame, ts *text.System, w, h, scale float32, now time.Time, reduced bool) {
 	f.list.Reset()
 	p := canvasx.NewPainter(&f.list, ts, w, h, scale, now, reduced).(*zp.Painter)
 	f.atlas = ts.AtlasGeneration()
 	z.paint(p)
 	f.animate = canvasx.Animated(p)
-	return f
 }
 
 // put draws the frame into t, its top left at t's origin.

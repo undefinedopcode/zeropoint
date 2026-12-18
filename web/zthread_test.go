@@ -251,3 +251,57 @@ func TestThreadFrameRafChanges(t *testing.T) {
 		t.Errorf("%d recordings in ten painted frames of a changing page", r)
 	}
 }
+
+// settle paints frames till painting them records nothing new (what
+// loading changed, shown).
+func (w *threadWindow) settle() {
+	for range 50 {
+		r := w.recorded()
+		w.frame()
+		time.Sleep(30 * time.Millisecond)
+		if w.recorded() == r {
+			return
+		}
+	}
+}
+
+// A page's tasks (timers here) wake it, but aren't recorded unless what
+// they do changes what's shown; what the window's told (the title)
+// reaches it without a recording.
+func TestThreadTasksRecordChanges(t *testing.T) {
+	w := newThreadWindow(t, `<!doctype html><title>x</title><p id=p>0</p>
+	<script>var n = 0, m = 0, go = false; setInterval(function () { n++ }, 5)
+	setInterval(function () { if (go) p.textContent = ++m }, 20)</script>`)
+	w.until(t, 5*time.Second, "loaded", func() bool { return w.state.Title == "x" })
+	w.settle()
+	recs := w.recorded()
+	for range 15 {
+		w.frame()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r := w.recorded() - recs; r > 1 {
+		t.Errorf("%d recordings of a page whose timers change nothing", r)
+	}
+
+	w.z.post(func() { w.z.js.evalString("go = true") })
+	recs = w.recorded()
+	for range 15 {
+		w.frame()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r := w.recorded() - recs; r < 5 {
+		t.Errorf("%d recordings in fifteen frames of a timer changing the page", r)
+	}
+
+	w.z.post(func() { w.z.js.evalString("go = false; setTimeout(function () { document.title = 'y' }, 50)") })
+	w.settle()
+	recs = w.recorded()
+	select {
+	case <-w.wakes:
+	default:
+	}
+	w.until(t, 2*time.Second, "titled", func() bool { return w.state.Title == "y" })
+	if r := w.recorded() - recs; r > 1 {
+		t.Errorf("%d recordings for a title", r)
+	}
+}

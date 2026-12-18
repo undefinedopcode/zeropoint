@@ -42,6 +42,8 @@ type pageThread struct {
 	// (rafTicks of them since it was last recorded).
 	rafReq   bool
 	rafTicks int
+	told     told       // (the page's goroutine's)
+	verify   *pageFrame // what verifyFrame records into
 	// What the window is told (Update), handed over at each commit.
 	state threadState
 
@@ -73,6 +75,17 @@ type threadState struct {
 	selReq    *zp.SelectionChanged
 	focusReq  string
 	committed bool
+}
+
+// told is what the window was last told of the page's state (Update
+// reads it): if it's changed, the window's woken, a frame recorded or
+// not.
+type told struct {
+	url, title string
+	loading    bool
+	prog       float32
+	back, fwd  bool
+	cursor     zp.Cursor
 }
 
 // startThread gives z a goroutine of its own.
@@ -117,7 +130,7 @@ func (z *Zero) postAs(f func(), inTask bool) {
 		return
 	}
 	th.queue = append(th.queue, threadPost{f, inTask})
-	th.dirty = true
+	th.dirty = true // (the window's input, rare: may change what's shown)
 	th.mu.Unlock()
 	th.kick(false)
 }
@@ -165,7 +178,9 @@ func (z *Zero) threadLoop() {
 		for _, f := range later {
 			f()
 		}
+		stale := z.layoutStale()
 		th.mu.Lock()
+		th.dirty = th.dirty || stale
 		ts, ready := th.ts, th.painted && (th.dirty || th.frameReq)
 		// Only animation frame callbacks to run: their own tick, unless
 		// it's been a while (a second) since the page was recorded, which
@@ -180,10 +195,15 @@ func (z *Zero) threadLoop() {
 			th.painted, th.rafReq = false, false
 			th.rafTicks++
 		}
+		skipped := !ready && !tick && th.painted
 		th.mu.Unlock()
 		if ready && ts != nil {
 			z.threadFrame(ts)
 		}
+		if verifyFrames && skipped && ts != nil {
+			z.verifyFrame(ts)
+		}
+		z.tellWindow(ready && ts != nil)
 		if tick {
 			time.AfterFunc(time.Second/60, func() {
 				th.mu.Lock()
@@ -192,6 +212,90 @@ func (z *Zero) threadLoop() {
 				th.kick(false)
 			})
 		}
+	}
+}
+
+// tellWindow wakes the window if what it's told of the page (its address,
+// title, cursor, effects: Update) changed without a frame recorded
+// (recorded: one was, and woke it).
+func (z *Zero) tellWindow(recorded bool) {
+	th := z.th
+	cursor := z.cursor
+	if fo := z.frameOver; fo != nil {
+		cursor = fo.cursor
+	}
+	var sel *zp.SelectionChanged
+	focus := ""
+	if z.form != nil && z.form.selReq != nil {
+		sel, z.form.selReq = z.form.selReq, nil
+	}
+	if z.form != nil && z.form.focusReq != "" {
+		focus, z.form.focusReq = z.form.focusReq, ""
+	} else if z.frameFocusReq != "" {
+		focus = z.frameFocusReq
+	}
+	z.frameFocusReq = ""
+	z.mu.Lock()
+	now := told{loading: z.loading, prog: z.prog, back: z.hist.CanBack(), fwd: z.hist.CanForward(), cursor: cursor}
+	if e, ok := z.hist.Current(); ok {
+		now.url = e.URL
+	}
+	if z.doc != nil {
+		now.title = z.doc.title
+	}
+	effects := len(z.effects) > 0
+	z.mu.Unlock()
+	if recorded || now == th.told && !effects && sel == nil && focus == "" {
+		th.told = now
+		return
+	}
+	th.told = now
+	th.mu.Lock()
+	th.state.cursor = cursor
+	if sel != nil {
+		th.state.selReq = sel
+	}
+	if focus != "" {
+		th.state.focusReq = focus
+	}
+	wake := th.uiWake
+	th.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// layoutStale: the page laid out isn't the one to show (a document came,
+// an image, the sheets that came late, the view changed), which only a
+// frame lays out.
+func (z *Zero) layoutStale() bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	d := z.doc
+	return d != nil && (d != z.cur || z.page == nil || d.lateSheets || z.imgGen != z.laidImg)
+}
+
+// wakeForWork wakes the page's goroutine for work (a task queued), which
+// isn't of itself a change to show: what the work changes is (the page
+// restyled or laid out, a canvas drawn); unthreaded, the toolkit's woken.
+func (z *Zero) wakeForWork() {
+	if th := z.top().th; th != nil {
+		th.kick(false)
+		return
+	}
+	z.restyled()
+}
+
+// changed notes that the picture changed (outside a frame's painting,
+// which shows it): the page's recorded again.
+func (z *Zero) changed() {
+	if !z.top().frameNow.IsZero() {
+		return
+	}
+	if th := z.top().th; th != nil {
+		th.mu.Lock()
+		th.dirty = true
+		th.mu.Unlock()
 	}
 }
 
