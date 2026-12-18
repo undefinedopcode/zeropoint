@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ebitengine/oto/v3"
@@ -30,6 +31,60 @@ type Mixer struct {
 	sources []Source
 	frames  int64      // frames mixed (a clock)
 	started func(bool) // the output is told there's sound to play, or none
+
+	muted atomic.Bool  // (a Sub's) mixed silent
+	heard atomic.Int64 // when it last mixed sound to hear (UnixNano; 0 never)
+}
+
+// Sub is a mixer whose sound goes into m's: a page's, say, so the page
+// can be muted (SetMuted) and shown to be playing (Heard). It's mixed
+// into m while it has sources, and keeps its own clock (Frames) then.
+func (m *Mixer) Sub() *Mixer {
+	s := &Mixer{}
+	src := &subSource{m: s}
+	s.started = func(on bool) {
+		if on {
+			m.Add(src)
+		} else {
+			m.Remove(src)
+		}
+	}
+	return s
+}
+
+// subSource is a Sub as its parent's source.
+type subSource struct {
+	m   *Mixer
+	buf []float32
+}
+
+func (s *subSource) Mix(buf []float32) {
+	if cap(s.buf) < len(buf) {
+		s.buf = make([]float32, len(buf))
+	}
+	b := s.buf[:len(buf)]
+	s.m.Mix(b)
+	if s.m.muted.Load() {
+		return
+	}
+	for i, v := range b {
+		buf[i] += v
+	}
+}
+
+// SetMuted mutes the mixer (a Sub): its sources play on, unheard.
+func (m *Mixer) SetMuted(on bool) { m.muted.Store(on) }
+
+// Muted reports whether SetMuted muted it.
+func (m *Mixer) Muted() bool { return m.muted.Load() }
+
+// Heard is when the mixer last mixed sound loud enough to hear (muted
+// or not); zero if it never has.
+func (m *Mixer) Heard() time.Time {
+	if t := m.heard.Load(); t != 0 {
+		return time.Unix(0, t)
+	}
+	return time.Time{}
 }
 
 // Add starts mixing s.
@@ -78,8 +133,13 @@ func (m *Mixer) Mix(buf []float32) {
 	for _, s := range srcs {
 		s.Mix(buf)
 	}
+	loud := false
 	for i, v := range buf {
 		buf[i] = max(-1, min(1, v))
+		loud = loud || v > 1e-3 || v < -1e-3
+	}
+	if loud {
+		m.heard.Store(time.Now().UnixNano())
 	}
 }
 

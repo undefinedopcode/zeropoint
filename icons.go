@@ -55,8 +55,11 @@ var (
 	IconClose = line("M6 6l12 12M18 6L6 18")
 	// IconShift is the Shift key's hollow arrow, as macOS draws ⇧ (which
 	// fonts draw thin): chords' labels show it in its place.
-	IconShift        = line("M8 20v-7H4l8-9 8 9h-4v7z")
-	IconMenu         = line("M4 7h16M4 12h16M4 17h16")
+	IconShift = line("M8 20v-7H4l8-9 8 9h-4v7z")
+	IconMenu  = line("M4 7h16M4 12h16M4 17h16")
+	// IconSpeaker is a speaker sounding; IconMuted one struck through.
+	IconSpeaker      = line("M4 9h4l5-4v14l-5-4H4z", "M16.5 8.5a5 5 0 0 1 0 7", "M19 6a8.5 8.5 0 0 1 0 12")
+	IconMuted        = line("M4 9h4l5-4v14l-5-4H4z", "M16 9l6 6M22 9l-6 6")
 	IconPlus         = line("M12 5v14M5 12h14")
 	IconMinus        = line("M5 12h14")
 	IconCheck        = line("M5 12.5l4.5 4.5L19 7.5")

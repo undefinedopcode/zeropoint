@@ -21,6 +21,39 @@ type Tab struct {
 	// Dot is a status dot in its own colour (zero alpha none), shown
 	// whether the tab's active or not; it takes Activity's place.
 	Dot Color
+	// Sound is a speaker after the title: the tab's page playing sound,
+	// or muted. Clicking it sends Click{ID: TabSoundID(Key)}.
+	Sound TabSound
+}
+
+// TabSound is what a tab's speaker shows (Tab.Sound).
+type TabSound uint8
+
+const (
+	SoundNone    TabSound = iota
+	SoundPlaying          // a speaker
+	SoundMuted            // a speaker struck through
+)
+
+// TabSoundID is the ID of the speaker on the tab with this Key.
+func TabSoundID(key string) string { return key + "\x00sound" }
+
+// tabSound is a tab's speaker, if it has one.
+func tabSound(t *Theme, tb Tab, fg Color) *El {
+	ic := IconSpeaker
+	switch tb.Sound {
+	case SoundNone:
+		return nil
+	case SoundMuted:
+		ic = IconMuted
+	}
+	tip := "Mute tab"
+	if tb.Sound == SoundMuted {
+		tip = "Unmute tab"
+	}
+	return Row(Icon(ic, 13)).ID(TabSoundID(tb.Key)).W(Px(20)).H(Px(20)).Shrink(0).Radius(5).
+		Justify(Center).Align(Center).Fg(fg).Cursor(CursorPointer).Tooltip(tip).
+		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).widget("tab-sound")
 }
 
 // TabStyle is how a TabStrip's (and NavTabs') tabs are drawn: Theme.Tabs.
@@ -196,6 +229,9 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 		e.Kids(Icon(tb.Icon, 14).Fg(fg))
 	}
 	e.Kids(Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0)))
+	if snd := tabSound(t, tb, fg); snd != nil {
+		e.Kids(snd)
+	}
 	switch {
 	case tb.Dot.A > 0:
 		e.Kids(Dot(tb.Dot, 6))
@@ -245,6 +281,9 @@ func capsuleTab(t *Theme, strip string, tb Tab, active bool, e *El, fg Color) *E
 		mid.Kids(Icon(tb.Icon, 14).Fg(fg).Shrink(0))
 	}
 	mid.Kids(Text(tb.Title).Fg(fg).Ellipsis().Shrink(1).MinW(Px(0)))
+	if snd := tabSound(t, tb, fg); snd != nil {
+		mid.Kids(snd)
+	}
 	end := Row().W(Px(18)).Shrink(0).Justify(Center).Align(Center) // the dot's, or as wide as the close
 	switch {
 	case tb.Dot.A > 0:

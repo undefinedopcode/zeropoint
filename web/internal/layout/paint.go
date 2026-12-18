@@ -150,7 +150,17 @@ func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
 	}
 	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y}}
 	pt.root()
+	if pt.hit.node == nil && pg.inView(x, y) {
+		// (the canvas, past the content: the root element's, as in
+		// browsers, which send clicks there to <html>)
+		return pg.Root.Node, pg.Root
+	}
 	return pt.hit.node, pt.hit.box
+}
+
+// inView reports whether (x, y) is in the view.
+func (pg *Page) inView(x, y float32) bool {
+	return x >= 0 && y >= 0 && x < pg.W && y < pg.H
 }
 
 // HitAll is every node at (x, y) in the view (as Hit has it), topmost
@@ -161,6 +171,9 @@ func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
 	}
 	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, every: true}}
 	pt.root()
+	if len(pt.hit.stack) == 0 && pg.inView(x, y) && pg.Root.Node != nil {
+		return []*dom.Node{pg.Root.Node} // (the canvas: as Hit)
+	}
 	out := make([]*dom.Node, 0, len(pt.hit.stack))
 	seen := map[*dom.Node]bool{}
 	for i := len(pt.hit.stack) - 1; i >= 0; i-- {
