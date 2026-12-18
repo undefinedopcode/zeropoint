@@ -14,6 +14,7 @@ import (
 type comboSpec struct {
 	items  []Option
 	strict bool
+	width  float32 // the list's least width (Suggestions)
 }
 
 // Combobox is a text field (its events are TextInput's, with id) with
@@ -43,6 +44,17 @@ func Combobox(t *Theme, id, text string, items []Option, strict bool) *El {
 	btn.comboBtn = id
 	e.style.Padding.Right += 20
 	return e.Kids(btn).Justify(End).widget("combobox")
+}
+
+// Suggestions gives a TextInput a Combobox's suggestions, without its ▾:
+// for a search or address field, whose suggestions only follow what's
+// typed. They work as a Combobox's (which see), and the field's events
+// are the same; the list is width wide at least (0: as wide as the
+// field, if its width is fixed, or 220).
+func (e *El) Suggestions(t *Theme, items []Option, width float32) *El {
+	e.combo = &comboSpec{items: items, width: width}
+	e.theme = t
+	return e
 }
 
 // comboList is a Combobox's suggestions' list's ID.
@@ -75,6 +87,9 @@ func comboMenu(e *El, text string) *El {
 	w := float32(220)
 	if d := e.style.Width; d.kind == layout.DimLength && d.v > w {
 		w = d.v // as wide as the field
+	}
+	if e.combo.width > 0 {
+		w = e.combo.width
 	}
 	return Menu(t, list).MinW(Px(w)).Padding(3).widget("combobox-menu")
 }
