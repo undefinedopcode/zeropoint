@@ -494,6 +494,7 @@ func (o *Object) OrdinaryDefineOwnProperty(key atom.Atom, p Property) bool {
 		return true
 	case exists && s.dict != nil:
 		s.dict.props[s.dict.index[key]].flags = p.Flags
+		s.dict.ver++
 		o.setSlot(old.slot, v)
 	case exists:
 		o.shape = s.rebuild(s.proto, func(q prop) prop {
@@ -577,6 +578,7 @@ func (o *Object) SetProto(p *Object) bool {
 	}
 	if s.dict != nil {
 		s.proto = p
+		s.dict.ver++
 		o.shape.realm.rootFor(p) // (marks p as a prototype)
 	} else {
 		o.shape = s.rebuild(p, nil)

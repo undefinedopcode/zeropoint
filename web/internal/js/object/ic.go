@@ -11,9 +11,12 @@ import (
 //
 // A hit is a shape compare and a load or store: own properties need no
 // more, since a shape fixes both an object's layout and its prototype.
-// Hits on a prototype's property, and cached additions (whose check that
-// no prototype has a setter or a read-only property of that name
-// depends on the chain), also check the realm's epoch.
+// Hits on a prototype's property, on its absence from the whole chain,
+// and cached additions (whose check that no prototype has a setter or a
+// read-only property of that name depends on the chain), also check the
+// realm's epoch. A dictionary shape is one object's, and changes in
+// place: its entries also check its version. (Globals are a dictionary's,
+// and three.js's x !== undefined reads a global every time.)
 type IC struct {
 	e    [4]icEntry
 	n    uint8
@@ -31,6 +34,9 @@ type icEntry struct {
 	epoch  uint32
 	added  *Shape // for a set that adds the property: the shape after
 	data   bool   // a get's own data property: OwnHit's
+	absent bool   // a get of a property on neither o nor its prototypes
+	dict   bool   // shape is a dictionary's, at version dver
+	dver   uint32
 }
 
 // Get is o.key, through the cache: the value, or an accessor's
@@ -49,7 +55,13 @@ func (c *IC) Get(o *Object, key atom.Atom) (value.Value, bool) {
 	s := o.shape
 	for i := uint8(0); i < c.n; i++ {
 		e := &c.e[i]
-		if e.shape != s {
+		if e.shape != s || e.dict && e.dver != s.dict.ver {
+			continue
+		}
+		if e.absent {
+			if e.epoch == s.realm.epoch {
+				return value.Undefined, false
+			}
 			continue
 		}
 		if e.holder == nil {
@@ -70,8 +82,16 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		c.put(icEntry{shape: o.shape, slot: -1})
 		return value.Number(float64(o.elems.length)), true
 	}
-	if !cacheable(o, key) {
+	if o.flags&classed != 0 || o.shape.array && key == o.shape.realm.Length {
 		return o.Get(key)
+	}
+	if _, idx := o.isIndex(key); idx {
+		return o.Get(key)
+	}
+	var dver uint32
+	isDict := o.shape.dict != nil
+	if isDict {
+		dver = o.shape.dict.ver
 	}
 	for h := o; h != nil; h = h.shape.proto {
 		if h.flags&classed != 0 || h.shape.array && key == h.shape.realm.Length {
@@ -84,15 +104,16 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		if !ok {
 			continue
 		}
-		e := icEntry{shape: o.shape, slot: p.slot, epoch: o.shape.realm.epoch}
+		e := icEntry{shape: o.shape, slot: p.slot, epoch: o.shape.realm.epoch, dict: isDict, dver: dver}
 		if h != o {
 			e.holder = h
 		} else {
-			e.data = p.flags&IsAccessor == 0
+			e.data = p.flags&IsAccessor == 0 && !isDict // (OwnHit doesn't check versions)
 		}
 		c.put(e)
 		return h.slot(p.slot), true
 	}
+	c.put(icEntry{shape: o.shape, absent: true, epoch: o.shape.realm.epoch, dict: isDict, dver: dver})
 	return value.Undefined, false
 }
 

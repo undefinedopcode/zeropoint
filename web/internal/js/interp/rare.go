@@ -665,8 +665,12 @@ type argumentsTag struct{}
 // they're reached.
 type forIn struct {
 	o    *object.Object
-	keys []atom.Atom
+	keys []atom.Atom // (shared with o's shape's cache: not to be changed)
 	i    int
+	// shape and epoch are o's at the start, when its chain is plain:
+	// while they're the same, no key's been deleted.
+	shape *object.Shape
+	epoch uint32
 }
 
 func (rt *Runtime) newForIn(v value.Value) (value.Value, *Throw) {
@@ -678,6 +682,11 @@ func (rt *Runtime) newForIn(v value.Value) (value.Value, *Throw) {
 	}
 	o, _ := rt.ToObject(v)
 	it.o = o
+	epoch := o.Realm().Epoch()
+	if keys, ok := o.ForInKeys(); ok {
+		it.keys, it.shape, it.epoch = keys, o.Shape(), epoch
+		return holder.Value(), nil
+	}
 	seen := map[atom.Atom]bool{}
 	for p := o; p != nil; {
 		keys, th := rt.ownKeys(p)
@@ -701,6 +710,10 @@ func (rt *Runtime) newForIn(v value.Value) (value.Value, *Throw) {
 			return value.Undefined, th
 		}
 	}
+	o.SetForInKeys(it.keys, epoch)
+	if _, ok := o.ForInKeys(); ok {
+		it.shape, it.epoch = o.Shape(), epoch
+	}
 	return holder.Value(), nil
 }
 
@@ -708,6 +721,9 @@ func (it *forIn) next(rt *Runtime) (value.Value, bool, *Throw) {
 	for it.i < len(it.keys) {
 		k := it.keys[it.i]
 		it.i++
+		if it.shape != nil && it.o.ForInUnchanged(it.shape, it.epoch) {
+			return rt.keyValue(k), true, nil
+		}
 		has, th := rt.hasProperty(it.o, k)
 		if th != nil {
 			return value.Undefined, false, th

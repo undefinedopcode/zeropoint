@@ -83,6 +83,7 @@ type Shape struct {
 	trans map[transKey]*Shape
 	table *propTable // the properties, made when first looked up
 	dict  *dict      // non-nil: a dictionary shape, one object's own
+	forIn *forInKeys // a for-in's keys for objects of this shape (ForInKeys)
 }
 
 type transKey struct {
@@ -107,6 +108,9 @@ type dict struct {
 	index map[atom.Atom]int32 // key → position in props
 	free  []int32             // slots freed by deletes
 	dead  int                 // deleted entries in props
+	// ver counts changes to which keys it has, where, and its
+	// prototype: what a cache of the dictionary's object checks.
+	ver uint32
 }
 
 // Proto is the prototype of objects of this shape.
@@ -279,6 +283,7 @@ func (s *Shape) toDict() *Shape {
 
 // add puts a property in a dictionary shape, returning its slot.
 func (d *dict) add(s *Shape, key atom.Atom, f Flags) int32 {
+	d.ver++
 	var slot int32
 	if n := len(d.free); n > 0 {
 		slot = d.free[n-1]
@@ -294,6 +299,7 @@ func (d *dict) add(s *Shape, key atom.Atom, f Flags) int32 {
 
 // remove takes key out of a dictionary shape, returning its freed slot.
 func (d *dict) remove(key atom.Atom) int32 {
+	d.ver++
 	i := d.index[key]
 	slot := d.props[i].slot
 	delete(d.index, key)
@@ -317,4 +323,51 @@ func (d *dict) compact() {
 	clear(d.props[len(ps):])
 	d.props = ps
 	d.dead = 0
+}
+
+// forInKeys are the keys a for-in over an object of a shape visits,
+// while its realm's epoch is what it was (no prototype changed).
+type forInKeys struct {
+	keys  []atom.Atom
+	epoch uint32
+}
+
+// forInPlain says whether a for-in over o can use (or make) its shape's
+// cache of keys: o and its prototypes are ordinary objects (no class
+// hooks, no proxies), without elements (they don't change shapes), o
+// not a dictionary.
+func forInPlain(o *Object) bool {
+	if o.shape.dict != nil {
+		return false
+	}
+	for h := o; h != nil; h = h.shape.proto {
+		if h.flags&(classed|proxied) != 0 || h.elems.Len() != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// ForInKeys are the keys a for-in over o visits, from its shape's cache
+// (false: none, or not current).
+func (o *Object) ForInKeys() ([]atom.Atom, bool) {
+	c := o.shape.forIn
+	if c == nil || c.epoch != o.shape.realm.epoch || !forInPlain(o) {
+		return nil, false
+	}
+	return c.keys, true
+}
+
+// SetForInKeys caches the keys a for-in over o visits (found when the
+// realm's epoch was epoch) for objects of its shape, if it can.
+func (o *Object) SetForInKeys(keys []atom.Atom, epoch uint32) {
+	if epoch == o.shape.realm.epoch && forInPlain(o) {
+		o.shape.forIn = &forInKeys{keys: keys, epoch: epoch}
+	}
+}
+
+// ForInUnchanged says whether o's own keys, and its prototypes', are
+// still those of shape s at epoch (a for-in's keys need no rechecking).
+func (o *Object) ForInUnchanged(s *Shape, epoch uint32) bool {
+	return o.shape == s && s.dict == nil && s.realm.epoch == epoch
 }
