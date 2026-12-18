@@ -674,12 +674,46 @@ func (e *scriptEnv) dropMedia() {
 	e.z.mediaRects = nil
 }
 
-// mediaMayPlay says whether a page's media may play with sound: once
-// the user has interacted with the page (HTML's sticky activation, as
-// browsers' autoplay policies have it).
-func (z *Zero) mediaMayPlay() bool {
-	return z.autoplay || z.stickyActivated() || z.activated()
+// mediaMayPlay says whether a page's media may start playing (silent:
+// with nothing to hear), by the autoplay policy (SetAutoplay):
+//   - AutoplayMuted (browsers' default): silently whenever; with sound
+//     once the user has interacted with the page (HTML's sticky
+//     activation);
+//   - AutoplayAllowed: whenever;
+//   - AutoplayBlocked: only as the user just did something (transient
+//     activation: a click on its play button), silent or not.
+func (z *Zero) mediaMayPlay(silent bool) bool {
+	switch z.Autoplay() {
+	case AutoplayAllowed:
+		return true
+	case AutoplayBlocked:
+		return z.activated()
+	}
+	return silent || z.stickyActivated() || z.activated()
 }
+
+// AutoplayPolicy is when pages' media may start playing by themselves
+// (ZeroOptions.AutoplayPolicy, Zero.SetAutoplay).
+type AutoplayPolicy int32
+
+const (
+	// AutoplayMuted lets media play by itself silently (muted), and
+	// with sound once the user has interacted with the page: browsers'
+	// default.
+	AutoplayMuted AutoplayPolicy = iota
+	// AutoplayAllowed lets media play by itself, with sound.
+	AutoplayAllowed
+	// AutoplayBlocked lets media play only when the user starts it
+	// (Firefox's "Block Audio and Video").
+	AutoplayBlocked
+)
+
+// SetAutoplay sets the autoplay policy, for what starts playing from now
+// on (and its frames').
+func (z *Zero) SetAutoplay(p AutoplayPolicy) { z.top().autoplayPolicy.Store(int32(p)) }
+
+// Autoplay is the autoplay policy.
+func (z *Zero) Autoplay() AutoplayPolicy { return AutoplayPolicy(z.top().autoplayPolicy.Load()) }
 
 // isMediaEl says whether n is an <audio> or <video>.
 func isMediaEl(n *dom.Node) bool {

@@ -352,6 +352,33 @@ func (e *scriptEnv) connectAll(n *dom.Node) {
 	}
 }
 
+// upgradeCloned upgrades the custom elements in x, just cloned, if it's
+// in the page's document (as zscriptce.go's).
+func (e *scriptEnv) upgradeCloned(x *dom.Node) {
+	if e.ce != nil && len(e.ce.defs) > 0 && x != nil && x.Doc() == e.d.dom {
+		e.upgradeAll(x, false)
+	}
+}
+
+// inTemplate reports whether n is in a template's contents.
+func (e *scriptEnv) inTemplate(n *dom.Node) bool {
+	if len(e.templates) == 0 {
+		return false
+	}
+	for n.Parent != nil {
+		n = n.Parent
+	}
+	if n.Type != dom.FragmentNode {
+		return false
+	}
+	for _, f := range e.templates {
+		if f == n {
+			return true
+		}
+	}
+	return false
+}
+
 // upgradeAll upgrades what in n can be (customElements.upgrade).
 func (e *scriptEnv) upgradeAll(n *dom.Node, _ bool) {
 	var todo []*dom.Node

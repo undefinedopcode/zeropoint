@@ -115,7 +115,7 @@ func (e *scriptEnv) speechSay(id float64, text, voice, lang string, rate, volume
 	switch {
 	case e.z.speech == nil:
 		return "synthesis-unavailable"
-	case !e.z.mediaMayPlay():
+	case !e.z.mediaMayPlay(false):
 		return "not-allowed"
 	case len(text) > maxSpeechText && dom.Len16(text) > maxSpeechText:
 		return "text-too-long"

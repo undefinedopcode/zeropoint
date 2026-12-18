@@ -806,7 +806,13 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 		e.insert(n, nw, next)
 		return old
 	})
-	e.method(node, "cloneNode", func(n *dom.Node, c sobek.FunctionCall) any { return n.Clone(c.Argument(0).ToBoolean()) })
+	e.method(node, "cloneNode", func(n *dom.Node, c sobek.FunctionCall) any {
+		y := n.Clone(c.Argument(0).ToBoolean())
+		if !e.inTemplate(n) { // (a template's contents are an inert document's)
+			e.upgradeCloned(y)
+		}
+		return y
+	})
 	e.method(node, "contains", func(n *dom.Node, c sobek.FunctionCall) any { return n.Contains(e.nodeOf(c.Argument(0))) })
 	e.method(node, "isSameNode", func(n *dom.Node, c sobek.FunctionCall) any { return n == e.nodeOf(c.Argument(0)) })
 	e.method(node, "isEqualNode", func(n *dom.Node, c sobek.FunctionCall) any {

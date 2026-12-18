@@ -125,7 +125,7 @@ func (e *scriptEnv) setupMedia() {
 		return js.Str(media.CanPlay(c.Arg(0).String()))
 	})
 	host.SetOperation("mediaMayPlay", 0, func(c js.Call) js.Value {
-		return vm.ToValue(e.z.mediaMayPlay())
+		return vm.ToValue(e.z.mediaMayPlay(c.Arg(0).Truthy()))
 	})
 }
 

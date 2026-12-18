@@ -160,25 +160,26 @@ type Zero struct {
 	frameAnc                         atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
 	// swNav is the service worker client its navigation's made; swDoc its
 	// document's (serviceworker.go).
-	swNav, swDoc  atomic.Pointer[swClient]
-	activeUntil   time.Time                // transient user activation
-	audioOut      *audio.Mixer             // (ZeroOptions.Audio)
-	capture       CaptureDevices           // (ZeroOptions.Capture)
-	rtcLoopback   bool                     // (ZeroOptions.RTCLoopbackOnly)
-	perms         Permissions              // (ZeroOptions.Permissions)
-	notifier      Notifier                 // (ZeroOptions.Notifier)
-	gamepads      Gamepads                 // (ZeroOptions.Gamepads)
-	speech        SpeechSynthesizer        // (ZeroOptions.Speech)
-	recognizer    SpeechRecognizer         // (ZeroOptions.Recognizer)
-	credStore     CredentialStore          // (ZeroOptions.Credentials)
-	credPrompt    CredentialPrompt         // (ZeroOptions.CredentialPrompt)
-	autoplay      bool                     // (ZeroOptions.Autoplay)
-	mediaRects    map[*dom.Node][4]float32 // media elements' content boxes in the view, as last painted
-	handle        uint64                   // its window's, for other windows' scripts (zscriptframe.go)
-	popup                                  // the windows window.open made, and the one it is (zeropopup.go)
-	frameFocusReq string                   // a frame's control to give the focus to
-	frameMoves    uint64                   // counts frames moving (their controls do)
-	frameScan     struct {
+	swNav, swDoc   atomic.Pointer[swClient]
+	activeUntil    time.Time                // transient user activation
+	audioOut       *audio.Mixer             // (ZeroOptions.Audio)
+	capture        CaptureDevices           // (ZeroOptions.Capture)
+	rtcLoopback    bool                     // (ZeroOptions.RTCLoopbackOnly)
+	perms          Permissions              // (ZeroOptions.Permissions)
+	notifier       Notifier                 // (ZeroOptions.Notifier)
+	gamepads       Gamepads                 // (ZeroOptions.Gamepads)
+	speech         SpeechSynthesizer        // (ZeroOptions.Speech)
+	recognizer     SpeechRecognizer         // (ZeroOptions.Recognizer)
+	credStore      CredentialStore          // (ZeroOptions.Credentials)
+	credPrompt     CredentialPrompt         // (ZeroOptions.CredentialPrompt)
+	autoplay       bool                     // (ZeroOptions.Autoplay, for frames)
+	autoplayPolicy atomic.Int32             // an AutoplayPolicy (SetAutoplay)
+	mediaRects     map[*dom.Node][4]float32 // media elements' content boxes in the view, as last painted
+	handle         uint64                   // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                   // the windows window.open made, and the one it is (zeropopup.go)
+	frameFocusReq  string                   // a frame's control to give the focus to
+	frameMoves     uint64                   // counts frames moving (their controls do)
+	frameScan      struct {
 		doc   *zeroDoc
 		shape uint64
 		els   []*dom.Node
@@ -228,8 +229,12 @@ type ZeroOptions struct {
 	// passes as it would).
 	Audio *audio.Mixer
 	// Autoplay lets pages' media play with sound before the user has
-	// interacted with them (as test runners' browsers do).
+	// interacted with them (as test runners' browsers do): AutoplayPolicy
+	// AutoplayAllowed.
 	Autoplay bool
+	// AutoplayPolicy is when pages' media may play by themselves
+	// (AutoplayMuted, browsers' default, unless Autoplay).
+	AutoplayPolicy AutoplayPolicy
 	// Capture are the cameras and microphones pages may capture from
 	// (getUserMedia), with Permissions' say; nil: none.
 	Capture CaptureDevices
@@ -292,6 +297,10 @@ func NewZero(o ZeroOptions) *Zero {
 		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, downloadFn: o.Download, iconsOn: o.Icons}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
+	if o.Autoplay {
+		o.AutoplayPolicy = AutoplayAllowed
+	}
+	z.autoplayPolicy.Store(int32(o.AutoplayPolicy))
 	z.SetTheme(o.Theme)
 	if o.Thread {
 		z.startThread()

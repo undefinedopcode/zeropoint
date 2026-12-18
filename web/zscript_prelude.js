@@ -1097,8 +1097,9 @@
     }
 
     // Sound may start once the user's interacted with the page, or
-    // without them if there's none to hear.
-    function mayPlay(el, s) { return isMuted(el, s) || s.volume === 0 || host.mediaMayPlay(); }
+    // without them if there's none to hear (the browser's policy decides:
+    // host.mediaMayPlay).
+    function mayPlay(el, s) { return host.mediaMayPlay(isMuted(el, s) || s.volume === 0); }
 
     // timeupdate four times a second while playing (and a pause when the
     // element's taken out of the document).

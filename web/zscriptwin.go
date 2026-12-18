@@ -1103,7 +1103,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if x.Type == dom.DocumentNode {
 			panic(e.domErr("NotSupportedError", "The node provided is a document, which may not be imported."))
 		}
-		return x.CloneInto(of(n), c.Arg(1).Truthy())
+		y := x.CloneInto(of(n), c.Arg(1).Truthy())
+		e.upgradeCloned(y)
+		return y
 	})
 	e.method(doc, "adoptNode", func(n *dom.Node, c js.Call) any {
 		x := e.argNode(c, 0)
@@ -1353,7 +1355,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		}
 		e.rafID++
 		e.rafs = append(e.rafs, rafCall{e.rafID, c.Arg(0)})
-		z.restyled()
+		z.frameWanted()
 		return vm.ToValue(e.rafID)
 	})
 	g.SetOperation("cancelAnimationFrame", 0, func(c js.Call) js.Value {

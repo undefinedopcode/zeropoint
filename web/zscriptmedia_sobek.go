@@ -121,7 +121,7 @@ func (e *scriptEnv) setupMedia() {
 		return vm.ToValue(media.CanPlay(c.Argument(0).String()))
 	})
 	host.Set("mediaMayPlay", func(c sobek.FunctionCall) sobek.Value {
-		return vm.ToValue(e.z.mediaMayPlay())
+		return vm.ToValue(e.z.mediaMayPlay(c.Argument(0).ToBoolean()))
 	})
 }
 

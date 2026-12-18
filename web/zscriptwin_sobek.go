@@ -999,6 +999,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	e.method(doc, "importNode", func(n *dom.Node, c sobek.FunctionCall) any {
 		x := e.argNode(c, 0).Clone(c.Argument(1).ToBoolean())
 		x.Adopt(of(n))
+		e.upgradeCloned(x)
 		return x
 	})
 	e.method(doc, "adoptNode", func(n *dom.Node, c sobek.FunctionCall) any {
@@ -1251,7 +1252,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	g.Set("requestAnimationFrame", func(c sobek.FunctionCall) sobek.Value {
 		e.rafID++
 		e.rafs = append(e.rafs, rafCall{e.rafID, c.Argument(0)})
-		z.restyled()
+		z.frameWanted()
 		return vm.ToValue(e.rafID)
 	})
 	g.Set("cancelAnimationFrame", func(c sobek.FunctionCall) sobek.Value {

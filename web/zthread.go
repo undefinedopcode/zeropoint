@@ -36,6 +36,12 @@ type pageThread struct {
 	reduced  bool
 	frameReq bool // the window asks for a frame (an animation)
 	moved    bool // the wheel moved the page in a yield, not yet recorded
+	// rafReq: the page asked for an animation frame (requestAnimationFrame),
+	// which isn't a change to show: if its callbacks change nothing,
+	// they're run again a frame's time later without recording the page
+	// (rafTicks of them since it was last recorded).
+	rafReq   bool
+	rafTicks int
 	// What the window is told (Update), handed over at each commit.
 	state threadState
 
@@ -161,14 +167,52 @@ func (z *Zero) threadLoop() {
 		}
 		th.mu.Lock()
 		ts, ready := th.ts, th.painted && (th.dirty || th.frameReq)
+		// Only animation frame callbacks to run: their own tick, unless
+		// it's been a while (a second) since the page was recorded, which
+		// it then is: a page shown goes on (the window paints it, and asks
+		// for the next), one not shown stops there (it doesn't).
+		tick := !ready && th.painted && th.rafReq && ts != nil && th.rafTicks < rafTicksMax
+		ready = ready || th.painted && th.rafReq && ts != nil && !tick
 		if ready && ts != nil {
-			th.dirty, th.frameReq, th.painted = false, false, false
+			th.dirty, th.frameReq, th.painted, th.rafReq, th.rafTicks = false, false, false, false, 0
+		}
+		if tick {
+			th.painted, th.rafReq = false, false
+			th.rafTicks++
 		}
 		th.mu.Unlock()
 		if ready && ts != nil {
 			z.threadFrame(ts)
 		}
+		if tick {
+			time.AfterFunc(time.Second/60, func() {
+				th.mu.Lock()
+				th.painted = true
+				th.mu.Unlock()
+				th.kick(false)
+			})
+		}
 	}
+}
+
+// rafTicksMax is how many animation frames run without the page being
+// recorded (its callbacks changing nothing) before it is, to see that
+// the window still shows it.
+const rafTicksMax = 60
+
+// frameWanted asks for an animation frame (requestAnimationFrame): on a
+// page with its own thread, without counting as a change to show (its
+// callbacks may make one); otherwise a frame of the toolkit's.
+func (z *Zero) frameWanted() {
+	th := z.top().th
+	if th == nil {
+		z.restyled()
+		return
+	}
+	th.mu.Lock()
+	th.rafReq = true
+	th.mu.Unlock()
+	th.kick(false)
 }
 
 // frameDue reports whether a frame's work (animation frame callbacks)

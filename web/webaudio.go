@@ -182,7 +182,7 @@ func (e *scriptEnv) audioOp(op string, a audioArgs) any {
 	case "decode":
 		return e.audioDecode(a.num(0), a.bytes(1))
 	case "mayPlay":
-		return e.z.mediaMayPlay()
+		return e.z.mediaMayPlay(false)
 	}
 	c := st.ctxs[a.int(0)]
 	if c == nil {

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -170,40 +169,85 @@ q.addEventListener("input", function () { log.textContent += "i" + q.value; });
 	}
 }
 
+// peek runs f on the page's goroutine, as post does but without
+// counting as a change to show (a test's look, changing nothing).
+func (w *threadWindow) peek(f func()) {
+	th := w.z.th
+	th.mu.Lock()
+	th.queue = append(th.queue, threadPost{f: f})
+	th.mu.Unlock()
+	th.kick(false)
+}
+
+// recorded is how many times the page has been recorded.
+func (w *threadWindow) recorded() int {
+	got := make(chan int)
+	w.peek(func() { got <- w.z.recN })
+	return <-got
+}
+
 // A page whose animation frame callbacks ask for the next frame each
-// time runs them once a frame the window paints, not as often as its
-// thread wakes: without paints, they wait (as a tab not shown), and a
-// spinner's CSS animation doesn't hurry them along.
+// time, changing nothing, runs them about once a display frame (not as
+// often as its thread wakes), without recording the page for them; they stop when the window stops painting
+// it (a tab not shown), and go on when it does again.
 func TestThreadFramePaced(t *testing.T) {
-	w := newThreadWindow(t, `<!doctype html><title>x</title>
-	<div style="width:20px;height:20px;animation:s 1s linear infinite"></div>
-	<style>@keyframes s{to{transform:rotate(360deg)}}</style>
-	<script>var n = 0; function f() { n++; requestAnimationFrame(f) } requestAnimationFrame(f)
-	setInterval(() => { document.title = 'n ' + n }, 0)</script>`)
-	w.until(t, 5*time.Second, "running", func() bool { return strings.HasPrefix(w.state.Title, "n ") && w.state.Title != "n 0" })
+	w := newThreadWindow(t, `<!doctype html><title>x</title><p>still</p>
+	<script>var n = 0; function f() { n++; requestAnimationFrame(f) } requestAnimationFrame(f)</script>`)
+	w.until(t, 5*time.Second, "loaded", func() bool { return w.state.Title == "x" })
+	// (requestAnimationFrame calls, read without running a script, which
+	// may change the page)
 	count := func() int {
-		var n int
-		fmt.Sscanf(w.state.Title, "n %d", &n)
-		return n
+		got := make(chan int)
+		w.peek(func() { got <- w.z.js.rafID })
+		return <-got
 	}
-	// no paints: the callbacks wait, though timers keep the thread busy
-	time.Sleep(50 * time.Millisecond)
-	w.frame()
-	before := count()
+	// (what loading changed, shown, till painting it asks for nothing
+	// more: glyphs placed afresh)
+	for range 50 {
+		r := w.recorded()
+		w.frame()
+		time.Sleep(30 * time.Millisecond)
+		if w.recorded() == r {
+			break
+		}
+	}
+	before, recs := count(), w.recorded()
+	time.Sleep(500 * time.Millisecond)
+	if got := count() - before; got < 5 || got > 45 {
+		t.Errorf("%d animation frames in half a second", got)
+	}
+	// (about 30 if each frame were recorded; reading n may make one)
+	if r := w.recorded() - recs; r > 3 {
+		t.Errorf("%d recordings in half a second, for callbacks that changed nothing", r)
+	}
+	// not painted for a while: they stop
+	time.Sleep(1500 * time.Millisecond)
+	stopped := count()
 	time.Sleep(300 * time.Millisecond)
-	w.frame()
-	if got := count() - before; got > 3 {
-		t.Errorf("%d animation frames with one painted", got)
+	if got := count(); got != stopped {
+		t.Errorf("not shown, animation frames went on: %d then %d", stopped, got)
 	}
-	// ten paints: about ten
-	before = count()
+	// painted again: they go on
+	for range 5 {
+		w.frame()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if count() == stopped {
+		t.Error("painted again, no animation frames")
+	}
+}
+
+// Callbacks that change the page get it recorded (and shown) each frame.
+func TestThreadFrameRafChanges(t *testing.T) {
+	w := newThreadWindow(t, `<!doctype html><title>x</title><p id=p>0</p>
+	<script>var n = 0; function f() { p.textContent = ++n; requestAnimationFrame(f) } requestAnimationFrame(f)</script>`)
+	w.until(t, 5*time.Second, "loaded", func() bool { return w.state.Title == "x" })
+	recs := w.recorded()
 	for range 10 {
 		w.frame()
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
-	time.Sleep(20 * time.Millisecond)
-	w.frame()
-	if got := count() - before; got < 5 || got > 14 {
-		t.Errorf("%d animation frames for 11 paints", got)
+	if r := w.recorded() - recs; r < 5 {
+		t.Errorf("%d recordings in ten painted frames of a changing page", r)
 	}
 }
