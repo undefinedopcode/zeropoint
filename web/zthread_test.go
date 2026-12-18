@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -166,5 +167,43 @@ q.addEventListener("input", function () { log.textContent += "i" + q.value; });
 	})
 	if got != "daiadbiabdciabc" {
 		t.Errorf("the page heard %q", got)
+	}
+}
+
+// A page whose animation frame callbacks ask for the next frame each
+// time runs them once a frame the window paints, not as often as its
+// thread wakes: without paints, they wait (as a tab not shown), and a
+// spinner's CSS animation doesn't hurry them along.
+func TestThreadFramePaced(t *testing.T) {
+	w := newThreadWindow(t, `<!doctype html><title>x</title>
+	<div style="width:20px;height:20px;animation:s 1s linear infinite"></div>
+	<style>@keyframes s{to{transform:rotate(360deg)}}</style>
+	<script>var n = 0; function f() { n++; requestAnimationFrame(f) } requestAnimationFrame(f)
+	setInterval(() => { document.title = 'n ' + n }, 0)</script>`)
+	w.until(t, 5*time.Second, "running", func() bool { return strings.HasPrefix(w.state.Title, "n ") && w.state.Title != "n 0" })
+	count := func() int {
+		var n int
+		fmt.Sscanf(w.state.Title, "n %d", &n)
+		return n
+	}
+	// no paints: the callbacks wait, though timers keep the thread busy
+	time.Sleep(50 * time.Millisecond)
+	w.frame()
+	before := count()
+	time.Sleep(300 * time.Millisecond)
+	w.frame()
+	if got := count() - before; got > 3 {
+		t.Errorf("%d animation frames with one painted", got)
+	}
+	// ten paints: about ten
+	before = count()
+	for range 10 {
+		w.frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	w.frame()
+	if got := count() - before; got < 5 || got > 14 {
+		t.Errorf("%d animation frames for 11 paints", got)
 	}
 }

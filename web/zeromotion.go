@@ -318,6 +318,15 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 	}
 	now := z.clock()
 	forced := z.laying || z.stepping // a layout or a style a script asked for, not a frame's
+	// Work between frames (a timer, a chunk of the network, a video's
+	// frame decoded) lays out too, often thousands of times a second:
+	// within a frame's time of the last step, it steps nothing new (as
+	// browsers step once a frame), only taking in what was restyled.
+	between := !forced && z.frameNow.IsZero() && !m.stepped.IsZero() && now.Sub(m.stepped) < motionFrame
+	if between {
+		forced = true
+		defer func() { moving = moving || z.moving }() // (still running, unstepped)
+	}
 	if forced && !m.stepped.IsZero() {
 		now = m.stepped
 	} else if !forced {
@@ -447,6 +456,9 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 	}
 	return changes, moving
 }
+
+// motionFrame is how often animations step at most, outside frames.
+const motionFrame = time.Second / 60
 
 // animate sets s's properties a animates to its step now; it reports
 // whether it set them, and whether it is running (needs frames: not

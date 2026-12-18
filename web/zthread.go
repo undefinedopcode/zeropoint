@@ -171,6 +171,21 @@ func (z *Zero) threadLoop() {
 	}
 }
 
+// frameDue reports whether a frame's work (animation frame callbacks)
+// may run now: on a page with its own thread, once the window has shown
+// the last frame (it then asks for the next), so they run at the
+// window's rate, and not while it isn't showing the page; otherwise
+// whenever the toolkit runs the page's work (a frame's).
+func (z *Zero) frameDue() bool {
+	th := z.top().th
+	if th == nil {
+		return true
+	}
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	return th.painted
+}
+
 // threadYield is a long task's yield, on the page's goroutine: what may
 // run before the task's done does (the wheel), and if it moved the
 // page, it's recorded again as it was last laid out (as the window

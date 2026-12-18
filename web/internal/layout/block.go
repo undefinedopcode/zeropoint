@@ -57,6 +57,9 @@ type Page struct {
 
 	ranges map[*Box][2]float32
 	boxes  map[*dom.Node]*Box // by element (BoxOf)
+	// byStyleOf are the boxes by the element whose style they have
+	// (restyleBoxes).
+	byStyleOf map[*dom.Node][]*Box
 
 	// Theme, if set, colours what the page leaves to the browser: the
 	// canvas, when nothing gives it a colour, and text in the browser's

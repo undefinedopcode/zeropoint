@@ -252,7 +252,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 	}
 	e.screenTick(resized)
 	e.mediaChanges()
-	e.pump(true)
+	e.pump(z.frameDue())
 	// While the page is still parsing, its animations' and transitions'
 	// events wait: a frame can lay it out (and start them) before its
 	// inline scripts have run to listen for them.

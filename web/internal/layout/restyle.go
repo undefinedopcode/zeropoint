@@ -19,7 +19,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	}
 	// Elements may share a style: what changes is an element's.
 	swap := map[swapKey]*style.Style{}
-	deco := false
+	deco, pseudo := false, false
 	for _, c := range changes {
 		if c.Props != nil {
 			// What changed is known: no comparing whole styles.
@@ -46,12 +46,13 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 					return false
 				}
 				swap[swapKey{nil, p[0]}] = p[1]
+				pseudo = true
 			}
 		}
 	}
-	var walk func(b *Box, d []Deco, parentSwapped bool)
-	walk = func(b *Box, d []Deco, parentSwapped bool) {
-		swapped := false
+	// step gives b its element's new style; it reports whether b's
+	// style changed.
+	step := func(b *Box, parentSwapped bool) (swapped bool) {
 		// An element restyled more than once since the layout has a
 		// chain of changes: its box takes the last.
 		for k, i := boxKey(b), 0; i <= len(changes); i++ {
@@ -68,6 +69,33 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			ns.Inherited = b.Parent.Style.Inherited
 			b.Style, swapped = &ns, true
 		}
+		return swapped
+	}
+	if !deco && !pseudo {
+		// Only the restyled elements' boxes change (and the anonymous
+		// wrappers in them): those, found by element, not the whole tree
+		// (an animation's step restyles one element of thousands).
+		byNode := pg.restyleBoxes()
+		var down func(b *Box)
+		down = func(b *Box) {
+			for _, k := range b.Children {
+				if step(k, true) {
+					down(k)
+				}
+			}
+		}
+		for _, c := range changes {
+			for _, b := range byNode[c.Node] {
+				if step(b, false) {
+					down(b)
+				}
+			}
+		}
+		return true
+	}
+	var walk func(b *Box, d []Deco, parentSwapped bool)
+	walk = func(b *Box, d []Deco, parentSwapped bool) {
+		swapped := step(b, parentSwapped)
 		if b.Pseudo == "marker" {
 			d = nil
 		}
@@ -90,6 +118,25 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	}
 	walk(pg.Root, nil, false)
 	return true
+}
+
+// restyleBoxes are the boxes by the element whose style they have
+// (boxKey's), as Restyle walks them (made once a layout).
+func (pg *Page) restyleBoxes() map[*dom.Node][]*Box {
+	if pg.byStyleOf == nil {
+		pg.byStyleOf = map[*dom.Node][]*Box{}
+		var walk func(b *Box)
+		walk = func(b *Box) {
+			if k := boxKey(b); k.n != nil {
+				pg.byStyleOf[k.n] = append(pg.byStyleOf[k.n], b)
+			}
+			for _, c := range b.Children {
+				walk(c)
+			}
+		}
+		walk(pg.Root)
+	}
+	return pg.byStyleOf
 }
 
 type swapKey struct {
