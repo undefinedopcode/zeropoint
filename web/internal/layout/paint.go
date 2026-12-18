@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
@@ -277,19 +278,62 @@ func layer(b *Box) bool {
 	return (b.Kind == Block || b.Kind == Atomic) && b.Style.Positioned() || makesContext(b)
 }
 
+// zApplies says whether b's z-index counts: a positioned box's, or a
+// flex or grid item's (positioned or not).
+func zApplies(b *Box) bool {
+	return b.Style.Positioned() || isItem(b)
+}
+
+// isItem says whether b is a flex or grid item.
+func isItem(b *Box) bool {
+	p := b.Parent
+	return p != nil && p.Style != nil && b.Kind != Inline && b.Kind != Text && !isAbs(b) && (isFlex(p) || isGrid(p))
+}
+
+// willChangeContext says whether will-change names a property whose
+// value (other than its initial one) would make a stacking context: it
+// makes one now, as Chrome's does.
+func willChangeContext(s *style.Style) bool {
+	if !s.WillChange {
+		return false
+	}
+	for _, p := range strings.Split(s.WillChangeText, ",") {
+		switch strings.TrimSpace(strings.ToLower(p)) {
+		case "transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "perspective",
+			"clip-path", "mask", "mask-image", "isolation", "mix-blend-mode", "contain", "offset-path":
+			return true
+		case "z-index":
+			return s.Positioned()
+		}
+	}
+	return false
+}
+
+// containContext says whether contain makes a stacking context (layout
+// and paint containment do).
+func containContext(c string) bool {
+	for _, f := range strings.Fields(c) {
+		switch f {
+		case "paint", "layout", "strict", "content":
+			return true
+		}
+	}
+	return false
+}
+
 // makesContext says whether a box starts a stacking context.
 func makesContext(b *Box) bool {
 	if b.Kind == Inline || b.Kind == Text || b.Style == nil {
 		return false
 	}
 	s := b.Style
-	return s.Positioned() && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
+	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
 		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || s.ClipInset != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
-		s.MixBlendMode != "" && s.MixBlendMode != "normal"
+		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain)
 }
 
 func zOf(b *Box) int {
-	if b.Style.Positioned() && !b.Style.ZAuto {
+	if zApplies(b) && !b.Style.ZAuto {
 		return b.Style.ZIndex
 	}
 	return 0
@@ -520,7 +564,7 @@ func (pt *painter) flow(b *Box) {
 
 func (pt *painter) blockBackgrounds(b *Box) {
 	eachBlock(b, func(c *Box) {
-		if layer(c) || isFloat(c) || !pt.near(c) {
+		if layer(c) || isFloat(c) || isItem(c) || !pt.near(c) {
 			return
 		}
 		pt.own(c)
@@ -531,7 +575,7 @@ func (pt *painter) blockBackgrounds(b *Box) {
 func (pt *painter) floats(b *Box) {
 	eachBlock(b, func(c *Box) {
 		switch {
-		case layer(c):
+		case layer(c), isItem(c):
 		case isFloat(c):
 			if pt.near(c) {
 				pt.atomic(c)
@@ -549,6 +593,12 @@ func (pt *painter) content(b *Box) {
 	pt.lines(b)
 	eachBlock(b, func(c *Box) {
 		if layer(c) || isFloat(c) || !pt.near(c) {
+			return
+		}
+		if isItem(c) {
+			// a flex or grid item paints as an inline-block does: whole,
+			// with what's inline (CSS Flexbox 4.3, Grid 9.6)
+			pt.atomic(c)
 			return
 		}
 		pt.inside(c, func() { pt.content(c) })
@@ -730,7 +780,11 @@ func (pt *painter) sticky(b *Box) (dx, dy float32) {
 // eachBlock calls f for the block-level boxes among b's children (and
 // those split out of its inline boxes).
 func eachBlock(b *Box, f func(*Box)) {
-	for _, c := range b.Children {
+	kids := b.Children
+	if isFlex(b) || isGrid(b) {
+		kids = byOrder(kids)
+	}
+	for _, c := range kids {
 		switch c.Kind {
 		case Block:
 			f(c)
@@ -738,6 +792,26 @@ func eachBlock(b *Box, f func(*Box)) {
 			eachBlock(c, f)
 		}
 	}
+}
+
+// byOrder is a flex or grid container's children in order-modified
+// document order, the order they paint in.
+func byOrder(kids []*Box) []*Box {
+	for _, c := range kids {
+		if c.Style != nil && c.Style.Order != 0 {
+			s := append([]*Box(nil), kids...)
+			sort.SliceStable(s, func(i, j int) bool { return orderOf(s[i]) < orderOf(s[j]) })
+			return s
+		}
+	}
+	return kids
+}
+
+func orderOf(b *Box) int {
+	if b.Style == nil || isAbs(b) {
+		return 0
+	}
+	return b.Style.Order
 }
 
 // overflows says whether b's content may reach outside it (so it's

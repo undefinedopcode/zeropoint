@@ -1,0 +1,303 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>z-order</title>
+<style>
+html, body { margin: 0; background: #fff; }
+/* A case: positioned (z-index auto: no stacking context of its own),
+   placed by the script below at 10px, 130px * its index. */
+.case { position: absolute; left: 10px; width: 300px; height: 110px; }
+.r { background: #e01010; } .b { background: #1030e0; } .g { background: #10b030; }
+.y { background: #e0c000; } .k { background: #303030; }
+.abs { position: absolute; }
+.sq { width: 80px; height: 80px; }
+.fl { display: flex; }
+.nf { font-size: 0; line-height: 0; }
+#out { position: absolute; left: 400px; top: 0; white-space: pre; font: 10px monospace; }
+</style></head><body>
+
+<!-- 1: positioned siblings: the higher z-index on top -->
+<div class="case" data-probes="60,50 10,10 110,100">
+  <div id="c1-a" class="abs sq r" style="left:0;top:0;z-index:2"></div>
+  <div id="c1-b" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 2: the same z-index: the later on top -->
+<div class="case" data-probes="60,50">
+  <div id="c2-a" class="abs sq r" style="left:0;top:0;z-index:1"></div>
+  <div id="c2-b" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 3: z-index 0 and auto are one layer: the document's order -->
+<div class="case" data-probes="60,50 140,70">
+  <div id="c3-a" class="abs sq r" style="left:0;top:0"></div>
+  <div id="c3-b" class="abs sq b" style="left:40px;top:30px;z-index:0"></div>
+  <div id="c3-c" class="abs sq g" style="left:100px;top:20px;z-index:0"></div>
+  <div id="c3-d" class="abs sq y" style="left:130px;top:50px"></div>
+</div>
+
+<!-- 4: a negative z-index in a parent that isn't a stacking context:
+     under the parent's background -->
+<div class="case" data-probes="40,40">
+  <div id="c4-p" class="g" style="position:relative;width:200px;height:80px">
+    <div id="c4-c" class="abs r" style="left:20px;top:20px;width:60px;height:60px;z-index:-1"></div>
+  </div>
+</div>
+
+<!-- 5: a negative z-index in a stacking context: over its background,
+     under its in-flow content -->
+<div class="case" data-probes="70,70 30,30 150,40">
+  <div id="c5-p" class="g" style="position:relative;z-index:0;width:200px;height:90px">
+    <div id="c5-f" class="y" style="width:50px;height:40px"></div>
+    <div id="c5-c" class="abs r" style="left:20px;top:20px;width:60px;height:60px;z-index:-1"></div>
+  </div>
+</div>
+
+<!-- 6: a block's inline content over a later block's background -->
+<div class="case" data-probes="30,50 150,60">
+  <div id="c6-a" class="nf" style="height:40px"><span id="c6-i" class="r" style="display:inline-block;width:60px;height:60px"></span></div>
+  <div id="c6-b" class="b" style="height:40px;width:200px"></div>
+</div>
+
+<!-- 7: a float over a later block's background -->
+<div class="case" data-probes="30,30 120,30">
+  <div id="c7-f" class="r" style="float:left;width:60px;height:60px"></div>
+  <div id="c7-b" class="b" style="height:80px;width:200px"></div>
+</div>
+
+<!-- 8: inline content over a float -->
+<div class="case" data-probes="70,20 30,20">
+  <div id="c8-f" class="r" style="float:left;width:80px;height:60px"></div>
+  <div class="nf" style="height:60px"><span id="c8-i" class="g" style="display:inline-block;width:40px;height:40px;margin-left:-30px"></span></div>
+</div>
+
+<!-- 9: a positioned box (z-index auto) over a float -->
+<div class="case" data-probes="60,50">
+  <div id="c9-f" class="r sq" style="float:left"></div>
+  <div id="c9-p" class="abs sq b" style="left:40px;top:30px"></div>
+</div>
+
+<!-- 10: opacity makes a stacking context: its z-index 100 is trapped -->
+<div class="case" data-probes="60,50 10,10">
+  <div id="c10-x" style="opacity:0.99">
+    <div id="c10-c" class="abs sq r" style="left:0;top:0;z-index:100"></div>
+  </div>
+  <div id="c10-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 11: so does a transform -->
+<div class="case" data-probes="60,50">
+  <div id="c11-x" style="transform:translateX(0)">
+    <div id="c11-c" class="abs sq r" style="left:0;top:0;z-index:100"></div>
+  </div>
+  <div id="c11-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 12: a flex item's z-index counts without position -->
+<div class="case fl" data-probes="60,40 100,40">
+  <div id="c12-a" class="sq r" style="z-index:2"></div>
+  <div id="c12-b" class="sq b" style="margin-left:-40px;z-index:1"></div>
+</div>
+
+<!-- 13: a flex item with a negative z-index goes under its siblings -->
+<div class="case fl" data-probes="60,40">
+  <div id="c13-a" class="sq r"></div>
+  <div id="c13-b" class="sq b" style="margin-left:-40px;z-index:-1"></div>
+</div>
+
+<!-- 14: flex items paint in order-modified document order -->
+<div class="case fl" data-probes="60,40">
+  <div id="c14-a" class="sq r" style="order:2;margin-left:-40px"></div>
+  <div id="c14-b" class="sq b" style="order:1"></div>
+</div>
+
+<!-- 15: grid items in one cell: the z-index -->
+<div class="case" style="display:grid;grid-template:80px / 100px" data-probes="40,40">
+  <div id="c15-a" class="r" style="grid-area:1/1;z-index:1"></div>
+  <div id="c15-b" class="b" style="grid-area:1/1"></div>
+</div>
+
+<!-- 16: grid items in one cell, no z-index: the later -->
+<div class="case" style="display:grid;grid-template:80px / 100px" data-probes="40,40">
+  <div id="c16-a" class="r" style="grid-area:1/1"></div>
+  <div id="c16-b" class="b" style="grid-area:1/1"></div>
+</div>
+
+<!-- 17: nested stacking contexts: the child's z-index is its parent's -->
+<div class="case" data-probes="60,50">
+  <div id="c17-p" class="abs" style="left:0;top:0;width:1px;height:1px;z-index:1">
+    <div id="c17-c" class="abs sq r" style="left:0;top:0;z-index:100"></div>
+  </div>
+  <div id="c17-u" class="abs sq b" style="left:40px;top:30px;z-index:2"></div>
+</div>
+
+<!-- 18: a positioned parent with z-index auto: the child competes -->
+<div class="case" data-probes="60,50">
+  <div id="c18-p" style="position:relative">
+    <div id="c18-c" class="abs sq r" style="left:0;top:0;z-index:3"></div>
+  </div>
+  <div id="c18-u" class="abs sq b" style="left:40px;top:30px;z-index:2"></div>
+</div>
+
+<!-- 19: sticky makes a stacking context -->
+<div class="case" data-probes="60,50">
+  <div id="c19-x" style="position:sticky;top:0">
+    <div id="c19-c" class="abs sq r" style="left:0;top:0;z-index:50"></div>
+  </div>
+  <div id="c19-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 20: isolation: isolate makes one -->
+<div class="case" data-probes="60,50">
+  <div id="c20-x" style="isolation:isolate">
+    <div id="c20-c" class="abs sq r" style="left:0;top:0;z-index:50"></div>
+  </div>
+  <div id="c20-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 21: will-change: transform makes one -->
+<div class="case" data-probes="60,50">
+  <div id="c21-x" style="will-change:transform">
+    <div id="c21-c" class="abs sq r" style="left:0;top:0;z-index:50"></div>
+  </div>
+  <div id="c21-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 22: contain: paint makes one -->
+<div class="case" data-probes="60,50">
+  <div id="c22-x" style="contain:paint;width:120px;height:100px">
+    <div id="c22-c" class="abs sq r" style="left:0;top:0;z-index:50"></div>
+  </div>
+  <div id="c22-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 23: a filter makes one -->
+<div class="case" data-probes="60,50">
+  <div id="c23-x" style="filter:brightness(1)">
+    <div id="c23-c" class="abs sq r" style="left:0;top:0;z-index:50"></div>
+  </div>
+  <div id="c23-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 24: clip-path makes one -->
+<div class="case" data-probes="60,50">
+  <div id="c24-x" style="clip-path:inset(0)">
+    <div id="c24-c" class="abs sq r" style="left:0;top:0;z-index:50"></div>
+  </div>
+  <div id="c24-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 25: z-index on a block that's neither positioned nor an item: none -->
+<div class="case" data-probes="40,60">
+  <div id="c25-a" class="sq r" style="z-index:5"></div>
+  <div id="c25-b" class="sq b" style="margin-top:-40px"></div>
+</div>
+
+<!-- 26: negative z-indexes in their order -->
+<div class="case" data-probes="60,50">
+  <div id="c26-a" class="abs sq r" style="left:0;top:0;z-index:-1"></div>
+  <div id="c26-b" class="abs sq b" style="left:40px;top:30px;z-index:-2"></div>
+</div>
+
+<!-- 27: a stacking context (opacity) over later in-flow blocks -->
+<div class="case" data-probes="40,60">
+  <div id="c27-a" class="sq r" style="opacity:0.99"></div>
+  <div id="c27-b" class="sq b" style="margin-top:-40px"></div>
+</div>
+
+<!-- 28: so is a transformed block -->
+<div class="case" data-probes="40,60">
+  <div id="c28-a" class="sq r" style="transform:translateY(0)"></div>
+  <div id="c28-b" class="sq b" style="margin-top:-40px"></div>
+</div>
+
+<!-- 29: a z-index in an overflow: hidden box (not a stacking context)
+     competes outside it -->
+<div class="case" data-probes="60,50">
+  <div id="c29-p" style="position:relative;overflow:hidden;width:100px;height:100px">
+    <div id="c29-c" class="abs sq r" style="left:0;top:0;z-index:2"></div>
+  </div>
+  <div id="c29-y" class="abs sq b" style="left:40px;top:30px;z-index:1"></div>
+</div>
+
+<!-- 30: z-index 0 and a later opacity block: one layer, in order -->
+<div class="case" data-probes="40,60">
+  <div id="c30-a" class="abs sq r" style="left:0;top:0;z-index:0"></div>
+  <div id="c30-b" class="sq b" style="opacity:0.99;margin-top:40px"></div>
+</div>
+
+<!-- 31: a positioned box (auto) over a later in-flow block -->
+<div class="case" data-probes="40,60">
+  <div id="c31-a" class="abs sq r" style="left:0;top:0"></div>
+  <div id="c31-b" class="sq b" style="margin-top:40px"></div>
+</div>
+
+<!-- 32: an inline-block relatively positioned with z-index -1: under
+     its block's later sibling's background, and its own block's -->
+<div class="case" data-probes="30,50 30,20">
+  <div id="c32-a" class="nf g" style="height:40px;width:200px"><span id="c32-i" class="r" style="display:inline-block;position:relative;z-index:-1;width:60px;height:60px"></span></div>
+  <div id="c32-b" class="b" style="height:40px;width:200px"></div>
+</div>
+
+<!-- 33: a flex container's z-indexed item inside a stacking context
+     doesn't escape it -->
+<div class="case" data-probes="60,50">
+  <div id="c33-x" class="fl" style="position:relative;z-index:1">
+    <div id="c33-c" class="sq r" style="z-index:100"></div>
+  </div>
+  <div id="c33-y" class="abs sq b" style="left:40px;top:30px;z-index:2"></div>
+</div>
+
+<!-- 34: a float's positioned child (auto) is over later floats' content -->
+<div class="case" data-probes="60,50">
+  <div id="c34-f" style="float:left;width:50px;height:50px"><div id="c34-c" class="sq r" style="position:relative"></div></div>
+  <div id="c34-g" class="sq b" style="float:left;margin-left:-10px;margin-top:30px"></div>
+</div>
+
+<!-- 35: a later float over an earlier float -->
+<div class="case" data-probes="60,50">
+  <div id="c35-f" class="sq r" style="float:left"></div>
+  <div id="c35-g" class="sq b" style="float:left;margin-left:-40px;margin-top:30px"></div>
+</div>
+
+<!-- 36: a grid item's negative z-index: the grid isn't a stacking
+     context, so it goes under the grid's background -->
+<div class="case" data-probes="40,40 140,40">
+  <div id="c36-g" class="g" style="display:grid;grid-template:80px / 100px 100px">
+    <div id="c36-a" class="r" style="z-index:-1"></div>
+    <div id="c36-b" class="b"></div>
+  </div>
+</div>
+
+<!-- 37: flex items paint as inline-blocks do, each whole: a later
+     item's background over an earlier one's inline content -->
+<div class="case fl" data-probes="70,30 20,30">
+  <div id="c37-a" class="nf" style="width:60px;height:80px"><span id="c37-i" class="r" style="display:inline-block;width:100px;height:60px"></span></div>
+  <div id="c37-b" class="b" style="width:80px;height:80px"></div>
+</div>
+
+<!-- 38: so do grid items -->
+<div class="case" style="display:grid;grid-template:80px / 60px 80px" data-probes="70,30 20,30">
+  <div id="c38-a" class="nf"><span id="c38-i" class="r" style="display:inline-block;width:100px;height:60px"></span></div>
+  <div id="c38-b" class="b"></div>
+</div>
+
+<pre id="out"></pre>
+<script>
+// Each case's probes: which element is at each point (x,y in the case),
+// as "case x,y id". The page's rendering is checked at the same points.
+var cases = document.querySelectorAll(".case");
+cases.forEach(function (c, i) { c.style.top = (i * 130) + "px"; c.id = c.id || "c" + (i + 1); });
+function probe() {
+  var out = [];
+  cases.forEach(function (c, i) {
+    c.getAttribute("data-probes").split(" ").forEach(function (p) {
+      var xy = p.split(","), x = 10 + +xy[0], y = i * 130 + +xy[1];
+      var e = document.elementFromPoint(x, y);
+      out.push("c" + (i + 1) + " " + p + " " + (e && e.id ? e.id : e ? e.tagName.toLowerCase() : "-") + " @" + x + "," + y);
+    });
+  });
+  return out.join("\n");
+}
+document.getElementById("out").textContent = probe();
+document.title = "done";
+</script>
+</body></html>
