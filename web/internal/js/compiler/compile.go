@@ -128,6 +128,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 
 // fc compiles one function.
 type fc struct {
+	inTree    bool           // compiling a tree's ordinary code (no trees in it)
 	patSrc    ast.Expression // the source of the value the pattern bound next destructures (for its messages)
 	patTop    bool           // the pattern bound next is a whole one (not in another): its messages say so
 	optJumps  [][]int        // the jumps out of the optional chains being compiled (where they end early)
@@ -1735,6 +1736,9 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			}
 			c.expr(e.Right, d)
 			c.patch(j)
+			return
+		}
+		if c.tree(e, dst, nameHint) {
 			return
 		}
 		op, ok := binOps[e.Operator]

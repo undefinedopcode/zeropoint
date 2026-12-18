@@ -711,6 +711,13 @@ outer:
 			case compiler.OpThis:
 				regs[a] = fr.this
 				pc++
+			case compiler.OpTree:
+				if v, ok := rt.runTree(f, int(code[pc+1]), regs, fr.this); ok {
+					regs[a] = v
+					pc = int(code[pc+2])
+					continue
+				}
+				pc += 3
 			case compiler.OpMulAdd, compiler.OpAddMul:
 				// A = B*C + D (D + B*C): numbers here; else in order
 				x, y, z := ld(code[pc+1]), ld(code[pc+2]), ld(code[pc+3])
