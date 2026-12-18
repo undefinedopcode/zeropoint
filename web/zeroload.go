@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/html/atom"
@@ -194,6 +195,9 @@ type navOpts struct {
 	policy string
 	// timing is filled in as the page is fetched.
 	timing *navTiming
+	// detach takes the navigation's context from it, for a download to
+	// keep: the context's cancel, the navigation no longer cancelling it.
+	detach func() context.CancelFunc
 }
 
 // navTiming is when a navigation's parts happened (Navigation Timing):
@@ -253,9 +257,23 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	z.refreshTo = ""
 	z.notify()
 	z.mu.Unlock()
+	var detached atomic.Bool
+	o.detach = func() context.CancelFunc {
+		detached.Store(true)
+		z.mu.Lock()
+		if z.gen == gen {
+			z.cancel = nil
+		}
+		z.mu.Unlock()
+		return cancel
+	}
 
 	go func() {
-		defer cancel()
+		defer func() {
+			if !detached.Load() {
+				cancel()
+			}
+		}()
 		sheets := newSheetLoader(ctx, z.fetch, u, sheetWait)
 		// publish shows d; final marks the whole page.
 		shown := false
@@ -290,6 +308,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				z.loading, z.prog, z.cancel = false, 1, nil
 				z.effects = append(z.effects, zp.WebLoaded{URL: d.url.String()})
 				z.scheduleRefresh(d)
+				if z.iconsOn && z.host == nil {
+					go z.loadIcon(d, iconLinks(d))
+				}
 			} else {
 				z.prog = max(z.prog, 0.6)
 			}
@@ -303,6 +324,13 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				return
 			}
 			z.loading, z.prog, z.cancel = false, 1, nil
+			if errors.Is(err, errDownloaded) {
+				// saved, not shown: the page stays as it was
+				z.hist.Drop()
+				z.mu.Unlock()
+				z.notify()
+				return
+			}
 			z.mu.Unlock()
 			if ctx.Err() != nil {
 				z.notify()
@@ -364,7 +392,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if err != nil {
 		return nil, err
 	}
-	defer r.Body.Close()
+	defer func() { r.Body.Close() }() // (the body then: a download takes it)
 	z.swCommit(r.URL, r.fromSW)
 	tm := o.timing
 	if tm == nil {
@@ -377,6 +405,14 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		// when the server refused it (a 429, say, as a site that takes
 		// us for a robot answers), every load with ZEROPOINT_WEB_TRACE.
 		log.Printf("zeropoint: %s %d %s (asked for %s)", dest, r.Status, r.URL, u)
+	}
+	if dest == "document" && z.downloadFn != nil && r.Status < 400 && downloadable(r) {
+		// a file to save: the navigation's context goes with it (a
+		// later navigation doesn't cancel it)
+		if z.download(&Response{URL: r.URL, Status: r.Status, ContentType: r.ContentType, Header: r.Header, Body: r.Body}, "", o.detach()) {
+			r.Body = io.NopCloser(strings.NewReader("")) // (the download closes it)
+			return nil, errDownloaded
+		}
 	}
 	if dest == "iframe" {
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {

@@ -11,9 +11,12 @@ func (Closed) isEvent() {}
 
 // Tab is one of a TabStrip's tabs.
 type Tab struct {
-	Key      string // also the tab's ID, for right clicks (context menus)
-	Title    string
-	Icon     *IconImage
+	Key   string // also the tab's ID, for right clicks (context menus)
+	Title string
+	Icon  *IconImage
+	// Image is a picture in Icon's place, in its own colours: a web
+	// page's favicon.
+	Image    *ImageData
 	Activity bool // a dot: something happened while it was in the background
 	// Dot is a status dot in its own colour (zero alpha none), shown
 	// whether the tab's active or not; it takes Activity's place.
@@ -187,7 +190,9 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 			e.Radius(t.ControlRadius - 1)
 		}
 	}
-	if tb.Icon != nil {
+	if tb.Image != nil {
+		e.Kids(Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0))
+	} else if tb.Icon != nil {
 		e.Kids(Icon(tb.Icon, 14).Fg(fg))
 	}
 	e.Kids(Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0)))
@@ -234,7 +239,9 @@ func capsuleTab(t *Theme, strip string, tb Tab, active bool, e *El, fg Color) *E
 	}
 	x.role, x.optOf, x.optValue = roleTabClose, strip, tb.Key
 	mid := Row().Gap(6).Align(Center).Justify(Center).Grow(1).Shrink(1).MinW(Px(0)).Padding(0, 4)
-	if tb.Icon != nil {
+	if tb.Image != nil {
+		mid.Kids(Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0))
+	} else if tb.Icon != nil {
 		mid.Kids(Icon(tb.Icon, 14).Fg(fg).Shrink(0))
 	}
 	mid.Kids(Text(tb.Title).Fg(fg).Ellipsis().Shrink(1).MinW(Px(0)))

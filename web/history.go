@@ -47,6 +47,19 @@ func (h *History) PushSame(url string) *HistoryEntry {
 	return &h.entries[h.at]
 }
 
+// Drop forgets the current entry, going back to the one before it: a
+// navigation Push started that came to nothing (a download).
+func (h *History) Drop() {
+	if h.at < 0 {
+		return
+	}
+	h.entries = append(h.entries[:h.at], h.entries[h.at+1:]...)
+	h.at--
+	if h.at < 0 && len(h.entries) > 0 {
+		h.at = 0
+	}
+}
+
 // Go moves by delta entries, and returns the one it's at (nil: there's
 // none that far, and it doesn't move).
 func (h *History) Go(delta int) *HistoryEntry {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/audio"
 	"html"
+	"image"
 	_ "image/gif"  // decoders for <img>
 	_ "image/jpeg" //
 	_ "image/png"  //
@@ -105,19 +106,28 @@ type Zero struct {
 	placed placement // where the view is (Place)
 
 	// UI thread only.
-	w, h, scale float32
-	cur         *zeroDoc // the document laid out
-	page        *layout.Page
-	laidW       float32
-	laidH       float32
-	laidImg     int
-	scrollY     float32
-	restoreY    float32 // where Back or Forward will scroll to, once the page is long enough
-	restoreSet  bool
-	reader      bool     // the reader view is showing
-	readChecked *zeroDoc // the document readOK is for
-	readOK      bool
-	scrolls     map[*dom.Node][2]float32 // the page's scroll containers'
+	w, h, scale float32 // the view's size and scale, as the page sees them (zoomed)
+	// rawW, rawH and rawScale are the view's as Resize gave them; zoom
+	// is the page's zoom (SetZoom; 0 or 1 none).
+	rawW, rawH, rawScale float32
+	zoom                 float32
+	icon                 image.Image // the page's favicon (Icon)
+	downloadFn           func(*Download) string
+	iconsOn              bool
+	iconLinks            []string      // the icon links last loaded from (iconLinks)
+	zoomGen              atomic.Uint64 // counts zoom changes, for ControlsGen
+	cur                  *zeroDoc      // the document laid out
+	page                 *layout.Page
+	laidW                float32
+	laidH                float32
+	laidImg              int
+	scrollY              float32
+	restoreY             float32 // where Back or Forward will scroll to, once the page is long enough
+	restoreSet           bool
+	reader               bool     // the reader view is showing
+	readChecked          *zeroDoc // the document readOK is for
+	readOK               bool
+	scrolls              map[*dom.Node][2]float32 // the page's scroll containers'
 	// snapping is the wheel's scrolling, to snap when it stops (snapGen
 	// counts its turns; snapDue is the turn a timer found it stopped at,
 	// for the UI thread to snap without a page thread).
@@ -257,6 +267,15 @@ type ZeroOptions struct {
 	// painting the last picture it recorded (a prototype:
 	// docs/page-thread-design.md).
 	Thread bool
+	// Download is asked where to save a file the page downloads (see
+	// Download): a path (a file there is replaced), or "" not to save it.
+	// It's called on a goroutine of the engine's, and may take a moment
+	// (to ask), and the app keeps d to show its progress. nil: no
+	// downloads (files the engine can't show are errors).
+	Download func(d *Download) (path string)
+	// Icons fetches pages' icons (their favicons: Icon, and the
+	// WebIconChanged effect), as a browser's tabs show them.
+	Icons bool
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -270,7 +289,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, downloadFn: o.Download, iconsOn: o.Icons}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	z.SetTheme(o.Theme)
@@ -756,13 +775,49 @@ func (z *Zero) Status() zp.WebState {
 
 func (z *Zero) Resize(w, h, scale float32) {
 	z.mu.Lock()
-	changed := z.w != w || z.h != h || z.scale != scale
-	z.w, z.h, z.scale = w, h, scale
+	z.rawW, z.rawH, z.rawScale = w, h, scale
+	k := z.zoomed()
+	pw, ph, ps := w/k, h/k, scale*k
+	changed := z.w != pw || z.h != ph || z.scale != ps
+	z.w, z.h, z.scale = pw, ph, ps
 	z.mu.Unlock()
 	z.placed.view(w, h)
 	if th := z.th; th != nil && changed {
 		th.kick(true)
 	}
+}
+
+// SetZoom zooms the page by k (1 its own size; held between 0.25 and
+// 5), as a browser's Ctrl+plus does: it's laid out in a viewport k times
+// narrower and drawn k times larger, and devicePixelRatio is k times
+// more.
+func (z *Zero) SetZoom(k float32) {
+	k = max(0.25, min(k, 5))
+	z.mu.Lock()
+	if z.zoomed() == k {
+		z.mu.Unlock()
+		return
+	}
+	z.zoom = k
+	w, h, s := z.rawW, z.rawH, z.rawScale
+	z.mu.Unlock()
+	z.Resize(w, h, s)
+	z.zoomGen.Add(1)
+}
+
+// Zoom is the page's zoom (SetZoom).
+func (z *Zero) Zoom() float32 {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.zoomed()
+}
+
+// zoomed is the page's zoom (under mu).
+func (z *Zero) zoomed() float32 {
+	if z.zoom <= 0 {
+		return 1
+	}
+	return z.zoom
 }
 
 // layout styles and lays out the document when it, the view's size or
@@ -952,7 +1007,10 @@ func (z *Zero) Paint(p *zp.Painter) {
 	}
 	t := canvasx.Of(p)
 	w, h := p.Size()
-	f := z.record(t.Text, w, h, t.Scale, p.Now(), p.ReducedMotion())
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	f := z.record(t.Text, w/k, h/k, t.Scale*k, p.Now(), p.ReducedMotion())
 	f.put(t)
 	if f.animate {
 		p.Animate()
@@ -1052,6 +1110,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.afterYield(func() { z.Pointer(e) })
 		return
 	}
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	e.X, e.Y = e.X/k, e.Y/k // into the page's pixels
 	z.px, z.py = e.X, e.Y
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
@@ -1149,6 +1211,11 @@ func (z *Zero) follow(link string, newWindow bool) {
 	if err != nil {
 		return
 	}
+	if name, ok := z.linkDownload(link); ok && z.downloadFn != nil {
+		z.linkEl = nil
+		z.downloadLink(u, name)
+		return
+	}
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok && !newWindow {
 		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && u.Fragment != "" {
@@ -1218,6 +1285,10 @@ func (z *Zero) scrollToID(id string) {
 // Wheel scrolls the innermost scroll container under the pointer that
 // can scroll that way, or else the page.
 func (z *Zero) doWheel(dx, dy float32, mods zp.Mods) bool {
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	dx, dy = dx/k, dy/k
 	if z.frameWheel(dx, dy, mods) {
 		return true
 	}

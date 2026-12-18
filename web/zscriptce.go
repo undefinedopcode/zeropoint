@@ -117,6 +117,9 @@ func (e *scriptEnv) setupCustomElements() {
 	d := e.d.dom
 	d.Inserted = func(n *dom.Node) {
 		e.sheetsMoved(n)
+		if n.Is(atom.Link) {
+			e.z.iconLinksChanged(e.d)
+		}
 		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
 		if len(r.defs) > 0 && e.connected(n) {
@@ -129,6 +132,9 @@ func (e *scriptEnv) setupCustomElements() {
 	}
 	d.Removed = func(n, from *dom.Node) {
 		e.fsRemoved(n)
+		if n.Is(atom.Link) {
+			e.z.iconLinksChanged(e.d)
+		}
 		e.sheetsMoved(n)
 		for _, m := range mediaIn(n) {
 			e.mediaNudge(m, "remove")
@@ -148,6 +154,9 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
+			e.z.iconLinksChanged(e.d)
+		}
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}

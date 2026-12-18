@@ -220,7 +220,10 @@ func (z *Zero) threadFrame(ts *text.System) {
 		return
 	}
 	f := z.record(ts, w, h, max(scale, 1), time.Now(), reduced)
-	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY}
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY * k}
 	tf.ctlGen = z.controlsGenHere()
 	if theme != nil {
 		if old := th.latest; old != nil && old.ctlGen == tf.ctlGen {

@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"image"
 	"reflect"
 	"time"
 
@@ -179,6 +180,17 @@ type WebOpenRequested struct {
 	NewWindow bool
 	Page      any
 }
+
+// WebIconChanged reports the page's icon (its favicon) loading: Icon
+// is its picture, at most 64 pixels across; nil, a page with none (one
+// that had one before).
+type WebIconChanged struct {
+	ID   string
+	Icon image.Image
+}
+
+func (WebIconChanged) isEvent()                    {}
+func (e WebIconChanged) withWebID(id string) Event { e.ID = id; return e }
 
 // WebCloseRequested reports the page's script closing its window (a
 // window a script opened, closing itself or closed by its opener): the

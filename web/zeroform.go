@@ -80,6 +80,7 @@ type zvalue struct {
 
 // zform is a document's fields and their values.
 type zform struct {
+	zoom   float32 // the page's zoom, for its controls' fonts (0: none)
 	doc    *zeroDoc
 	fields []*zfield
 	byNode map[*dom.Node]*zfield
@@ -563,6 +564,13 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 	return out
 }
 
+func (fm *zform) zoomed() float32 {
+	if fm.zoom <= 0 {
+		return 1
+	}
+	return fm.zoom
+}
+
 // control is a field's control.
 func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El {
 	v := fm.value(f)
@@ -585,7 +593,7 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 			// In the page's own box, in its font.
 			e.Bare()
 			if c := style.Of(f.n); c != nil {
-				e.Fg(zp.Color(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size)
+				e.Fg(zp.Color(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
 			}
 		}
 	case fieldCheck:
@@ -911,14 +919,34 @@ func (z *Zero) controlsHere(t *zp.Theme) ([]zp.WebControl, uint64) {
 	if z.page == nil {
 		return nil, gen
 	}
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	pt := t // the page's controls' theme: zoomed with the page
+	if k != 1 && t != nil {
+		zt := *t
+		zt.FontSize *= k
+		zt.MonoSize *= k
+		zt.ControlRadius *= k
+		pt = &zt
+	}
 	var ctls []zp.WebControl
 	if z.form != nil {
-		ctls = z.form.controls(t, z.page)
-		if bar, ok := z.findBar(t); ok {
+		z.form.zoom = k
+		ctls = z.form.controls(pt, z.page)
+	}
+	ctls = append(ctls, z.frameControls(pt)...)
+	for i := range ctls {
+		c := &ctls[i]
+		c.X, c.Y, c.W, c.H = c.X*k, c.Y*k, c.W*k, c.H*k
+	}
+	if z.form != nil {
+		if bar, ok := z.findBar(t); ok { // the browser's: not zoomed
+			bar.X, bar.Y = z.laidW*k-bar.W-8, z.scrollY*k+8
 			ctls = append(ctls, bar)
 		}
 	}
-	return append(ctls, z.frameControls(t)...), gen
+	return ctls, gen
 }
 
 // ControlsGen counts changes to the controls (the page's and its frames').
@@ -943,7 +971,7 @@ func (z *Zero) controlsGenHere() uint64 {
 	for _, f := range z.frames {
 		g += f.child.ControlsGen()
 	}
-	return g + z.frameMoves
+	return g + z.frameMoves + z.zoomGen.Load()
 }
 
 // ControlsOffset is how far the page is scrolled.
@@ -956,7 +984,10 @@ func (z *Zero) ControlsOffset() (x, y float32) {
 		}
 		return 0, 0
 	}
-	return 0, z.scrollY
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	return 0, z.scrollY * k
 }
 
 // ControlEvent handles an event from a form control.

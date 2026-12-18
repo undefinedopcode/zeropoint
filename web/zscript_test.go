@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,8 +49,27 @@ func (s *site) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	} else if strings.HasSuffix(r.URL.Path, ".wasm") {
 		ct = "application/wasm"
 	}
-	return &Response{URL: r.URL, Status: 200, ContentType: ct, Charset: fixtureCharset(ct, src), Header: h, Body: io.NopCloser(strings.NewReader(src))}, nil
+	if v := h.Get("Content-Type"); v != "" {
+		ct = v
+	}
+	return &Response{URL: r.URL, Status: 200, ContentType: ct, Charset: fixtureCharset(ct, src), Header: h, Body: &fixtureBody{r: strings.NewReader(src)}}, nil
 }
+
+// fixtureBody is a response's body that, as a network one, can't be
+// read once closed.
+type fixtureBody struct {
+	r      io.Reader
+	closed atomic.Bool
+}
+
+func (b *fixtureBody) Read(p []byte) (int, error) {
+	if b.closed.Load() {
+		return 0, errors.New("read on closed response body")
+	}
+	return b.r.Read(p)
+}
+
+func (b *fixtureBody) Close() error { b.closed.Store(true); return nil }
 
 // fixtureCharset is a test page's charset, as its server would say: its
 // text is Go's, UTF-8, unless it says otherwise itself.
