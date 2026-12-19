@@ -361,7 +361,9 @@ func (z *Zero) doLoad(loc string) {
 	z.mu.Lock()
 	z.hist.Push(u.String())
 	z.mu.Unlock()
-	z.start(u, "", false)
+	// (an address the user gave: Sec-Fetch-User, as when it's typed in
+	// Chrome's address bar)
+	z.navigate(u, "", false, navOpts{user: true})
 }
 
 func (z *Zero) doLoadHTML(src, base string) {
