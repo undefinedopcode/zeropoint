@@ -218,16 +218,71 @@ func uaPlatform() string {
 
 // (no Timeout: a request's given up when it stalls, not for taking long,
 // fetchstall.go)
-var defaultClient = &http.Client{CheckRedirect: checkRedirect, Transport: browserTransport()}
+var defaultClient = &http.Client{CheckRedirect: checkRedirect, Transport: browserTransports}
 
-// browserTransport is the default transport (HTTP/2, proxies from the
-// environment) with TLS sessions kept, so connections to a server
-// resume their sessions as browsers' do; or, with ZEROPOINT_TLS=chrome,
-// one whose connections are Chrome-shaped (chrometls.go).
-func browserTransport() http.RoundTripper {
-	if chromeTLSWanted() {
-		return newChromeTransport(nil)
+// browserTransports is the default transport: Go's (goTransport), or,
+// with ChromeConnections (ZEROPOINT_TLS=chrome, to begin with), one whose
+// connections are Chrome-shaped (chrometls.go).
+var browserTransports = &switchTransport{}
+
+func init() { browserTransports.chrome.Store(chromeTLSWanted()) }
+
+// SetChromeConnections says whether new connections are Chrome-shaped
+// (its TLS handshake and HTTP/2 settings), as servers that tell browsers
+// apart by them expect; else Go's. Connections made the other way go
+// once they're idle.
+func SetChromeConnections(on bool) {
+	if browserTransports.chrome.Swap(on) != on {
+		browserTransports.closeIdle()
 	}
+}
+
+// ChromeConnections says whether new connections are Chrome-shaped.
+func ChromeConnections() bool { return browserTransports.chrome.Load() }
+
+// switchTransport sends a request by Go's transport or Chrome's, made
+// when first wanted.
+type switchTransport struct {
+	chrome atomic.Bool
+	mu     sync.Mutex
+	gt, ct http.RoundTripper
+}
+
+func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	var t http.RoundTripper
+	if s.chrome.Load() {
+		if s.ct == nil {
+			s.ct = newChromeTransport(nil)
+		}
+		t = s.ct
+	} else {
+		if s.gt == nil {
+			s.gt = goTransport()
+		}
+		t = s.gt
+	}
+	s.mu.Unlock()
+	return t.RoundTrip(req)
+}
+
+func (s *switchTransport) CloseIdleConnections() { s.closeIdle() }
+
+func (s *switchTransport) closeIdle() {
+	s.mu.Lock()
+	ts := []http.RoundTripper{s.gt, s.ct}
+	s.mu.Unlock()
+	for _, t := range ts {
+		if c, ok := t.(interface{ CloseIdleConnections() }); ok {
+			c.CloseIdleConnections()
+		}
+	}
+}
+
+// goTransport is Go's transport (HTTP/2, proxies from the environment)
+// with TLS sessions kept, so connections to a server resume their
+// sessions as browsers' do.
+func goTransport() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = &tls.Config{ClientSessionCache: tls.NewLRUClientSessionCache(512)}
 	healthy(t)
