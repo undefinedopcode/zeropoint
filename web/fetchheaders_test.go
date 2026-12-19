@@ -72,3 +72,41 @@ func TestLoadIsUserNavigation(t *testing.T) {
 		t.Fatal("no request")
 	}
 }
+
+// The window's reload and back button are the user's navigations too.
+func TestReloadBackAreUserNavigations(t *testing.T) {
+	got := make(chan http.Header, 8)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Clone()
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<!doctype html><title>x</title>")
+	}))
+	defer s.Close()
+	z := NewZero(ZeroOptions{Fetcher: &NetFetcher{}})
+	defer z.Close()
+	next := func(what string) http.Header {
+		t.Helper()
+		select {
+		case h := <-got:
+			return h
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no request", what)
+		}
+		return nil
+	}
+	z.Load(s.URL + "/a")
+	next("load")
+	z.WaitLoaded(5e9)
+	z.Load(s.URL + "/b")
+	next("load b")
+	z.WaitLoaded(5e9)
+	z.Reload()
+	if h := next("reload"); h.Get("Sec-Fetch-User") != "?1" || h.Get("Cache-Control") != "no-cache" {
+		t.Errorf("reload: Sec-Fetch-User %q, Cache-Control %q", h.Get("Sec-Fetch-User"), h.Get("Cache-Control"))
+	}
+	z.WaitLoaded(5e9)
+	z.Back()
+	if h := next("back"); h.Get("Sec-Fetch-User") != "?1" {
+		t.Errorf("back: Sec-Fetch-User %q", h.Get("Sec-Fetch-User"))
+	}
+}

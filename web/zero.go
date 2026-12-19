@@ -392,15 +392,19 @@ func (z *Zero) loadSrcdoc(src, base string) {
 	})
 }
 
-func (z *Zero) doBack() { z.go_(-1) }
+// (the back and forward buttons: the user's, Sec-Fetch-User)
+func (z *Zero) doBack() { z.goBy(-1, true) }
 
-func (z *Zero) doForward() { z.go_(1) }
+func (z *Zero) doForward() { z.goBy(1, true) }
 
 // go_ moves through the history by delta entries, back to where that
 // page was scrolled. Between entries of the shown document it stays in
 // it: the page is told (popstate, and hashchange when the fragment's
 // another), and scrolled.
-func (z *Zero) go_(delta int) {
+func (z *Zero) go_(delta int) { z.goBy(delta, false) }
+
+// goBy is go_; user: the user asked (not a script).
+func (z *Zero) goBy(delta int, user bool) {
 	z.mu.Lock()
 	var from string
 	if e, ok := z.hist.Current(); ok {
@@ -426,7 +430,7 @@ func (z *Zero) go_(delta int) {
 		z.scrollTo(y)
 		return
 	}
-	z.navigate(u, "", false, navOpts{restore: y, restoreSet: true})
+	z.navigate(u, "", false, navOpts{restore: y, restoreSet: true, user: user})
 }
 
 func (z *Zero) loadingNow() bool {
@@ -443,7 +447,8 @@ func (z *Zero) doReload() {
 		return
 	}
 	if u, err := url.Parse(e.URL); err == nil {
-		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true})
+		// (the user's: Sec-Fetch-User, as Chrome's reload button)
+		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true, user: true})
 	}
 }
 
