@@ -145,7 +145,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			ctype = u.Opaque[:i]
 		}
 	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), loadLimit)
 		defer cancel()
 		var r *Response
 		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image"})

@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/icon"
@@ -436,7 +435,7 @@ func (e *scriptEnv) corsImage(u string, cred bool, then func(bool)) {
 		ok := false
 		if x, err := url.Parse(u); err == nil && pu != nil {
 			page := origin(pu)
-			ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+			ctx, cancel := context.WithTimeout(e.ctx, loadLimit)
 			defer cancel()
 			h := http.Header{"Origin": {page}}
 			r, err := fetchVia(ctx, e.z.fetch, &Request{URL: x, Header: h, Referrer: pu, Anonymous: !cred, Dest: "image", Mode: "cors"})

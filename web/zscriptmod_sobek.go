@@ -288,7 +288,7 @@ func (l *modLoader) fetch(us string, o fetchOpts) (string, error) {
 	if cross {
 		h.Set("Origin", page)
 	}
-	ctx, cancel := context.WithTimeout(l.e.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(l.e.ctx, loadLimit)
 	defer cancel()
 	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: l.e.d.url, Anonymous: cross && !o.credentials, Dest: "script", Mode: "cors"})
 	if err != nil {

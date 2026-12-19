@@ -78,7 +78,7 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 		}
 		// Not the navigation's context: that ends once the page has
 		// loaded, and sheets scripts add come after.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), loadLimit)
 		defer cancel()
 		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
 		if err != nil {
@@ -452,12 +452,47 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	done := make(chan error, 1)
 	go func() {
 		chunk := make([]byte, 32<<10)
-		body := io.LimitReader(r.Body, MaxBody)
+		cur, tries, wait := r.Body, 0, retryWait
+		defer func() {
+			if cur != r.Body {
+				cur.Close()
+			}
+		}()
 		for {
-			n, err := body.Read(chunk)
+			n, err := cur.Read(chunk)
 			mu.Lock()
 			buf.Write(chunk[:n])
+			big := buf.Len() >= MaxBody
 			mu.Unlock()
+			if big {
+				err = io.EOF
+			}
+			if err != nil && err != io.EOF && req.Body == nil && tries < fetchRetries && retryable(ctx, err) {
+				// Broken off (a network that drops connections): the
+				// page again, from the start, what's shown of it kept
+				// till it's in.
+				tries++
+				log.Printf("zeropoint: %s broke off after %d bytes (%v): again", r.URL, buf.Len(), err)
+				select {
+				case <-time.After(wait):
+				case <-ctx.Done():
+					done <- ctx.Err()
+					return
+				}
+				wait *= 2
+				if again, err2 := z.fetch.Fetch(ctx, req); err2 == nil && again.Status == r.Status {
+					if cur != r.Body {
+						cur.Close()
+					}
+					cur = again.Body
+					mu.Lock()
+					buf.Reset()
+					mu.Unlock()
+					continue
+				} else if err2 == nil {
+					again.Body.Close()
+				}
+			}
 			if err != nil {
 				if err == io.EOF {
 					err = nil

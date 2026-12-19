@@ -93,10 +93,13 @@ func newChromeTransport(roots *x509.CertPool) *chromeTransport {
 		ConnWindow:                chromeH2ConnUpdate,
 		StreamWindow:              chromeH2StreamWin,
 		IdleConnTimeout:           90 * time.Second,
+		ReadIdleTimeout:           15 * time.Second, // (pinged: healthy)
+		PingTimeout:               15 * time.Second,
 	}
 	mk := func() *http.Transport {
 		x := http.DefaultTransport.(*http.Transport).Clone()
 		x.Proxy = nil
+		x.TLSHandshakeTimeout = 30 * time.Second
 		p := new(http.Protocols)
 		p.SetHTTP1(true)
 		x.Protocols = p

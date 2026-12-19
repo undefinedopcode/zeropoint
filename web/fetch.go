@@ -216,7 +216,9 @@ func uaPlatform() string {
 	return "X11; Linux x86_64"
 }
 
-var defaultClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect, Transport: browserTransport()}
+// (no Timeout: a request's given up when it stalls, not for taking long,
+// fetchstall.go)
+var defaultClient = &http.Client{CheckRedirect: checkRedirect, Transport: browserTransport()}
 
 // browserTransport is the default transport (HTTP/2, proxies from the
 // environment) with TLS sessions kept, so connections to a server
@@ -228,7 +230,21 @@ func browserTransport() http.RoundTripper {
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = &tls.Config{ClientSessionCache: tls.NewLRUClientSessionCache(512)}
+	healthy(t)
 	return t
+}
+
+// healthy sets t up for networks that drop connections without a word
+// (phones', hotels'): an HTTP/2 connection that's been quiet a while is
+// pinged, and given up if it doesn't answer, rather than requests waiting
+// on it; TLS handshakes may be slow.
+func healthy(t *http.Transport) {
+	t.TLSHandshakeTimeout = 30 * time.Second
+	if t.HTTP2 == nil {
+		t.HTTP2 = &http.HTTP2Config{}
+	}
+	t.HTTP2.SendPingTimeout = 15 * time.Second
+	t.HTTP2.PingTimeout = 15 * time.Second
 }
 
 // checkRedirect stops after ten redirects, as browsers about do.
@@ -319,6 +335,31 @@ func (f *NetFetcher) spokeH2(host string) {
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	resp, err := f.fetchOnce(ctx, r)
+	// (failed of the network: again, if it's safe to)
+	safe := r.Body == nil && !r.Upgrade && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead)
+	wait := retryWait
+	for try := 0; safe && try < fetchRetries && retryable(ctx, err); try++ {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, err
+		}
+		wait *= 2
+		resp, err = f.fetchOnce(ctx, r)
+	}
+	if err == nil && safe && watchesStalls(r) && resp.Status == http.StatusOK {
+		resp.Body = newResumeBody(ctx, resp, func(h http.Header) (*Response, error) {
+			rr := *r
+			rr.Header = r.Header.Clone()
+			if rr.Header == nil {
+				rr.Header = http.Header{}
+			}
+			for k, v := range h {
+				rr.Header[k] = v
+			}
+			return f.fetchOnce(ctx, &rr)
+		})
+	}
 	if err == nil && resp.retryHints && r.Body == nil && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		// Critical-CH: once more, with the hints it's just asked for
 		resp.Body.Close()
@@ -468,10 +509,23 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			})
 		}
 	}
+	var stall *stallWatch
+	if watchesStalls(r) {
+		stall = newStallWatch(req.Context())
+		req = req.WithContext(stall.ctx)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		release()
+		if stall != nil {
+			err = stall.err(err)
+			stall.done()
+		}
 		return nil, failed(err)
+	}
+	if stall != nil {
+		stall.alive() // (the answer's begun)
+		resp.Body = &stallBody{ReadCloser: resp.Body, w: stall}
 	}
 	tl.update(func() { rt.Head, rt.Proto, rt.Status = time.Now(), resp.Proto, resp.StatusCode })
 	if resp.ProtoMajor == 2 && canonicalHost(resp.Request.URL.Host) == host {

@@ -352,7 +352,7 @@ func (z *Zero) startFonts(d *zeroDoc) {
 // fetchFont fetches a face (trying its sources in turn).
 func (z *Zero) fetchFont(d *zeroDoc, f *webFace) {
 	// Not the navigation's context: that ends when the page has loaded.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), loadLimit)
 	defer cancel()
 	var sfnt []byte
 	for _, s := range f.srcs {
