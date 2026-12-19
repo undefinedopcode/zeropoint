@@ -82,7 +82,8 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		old := z.hoverEl
 		z.setChain(z.hoverEl, n, dom.Hover)
 		z.hoverEl = n
-		z.restyled()
+		// (restyled where a :hover rule reaches, which says so)
+		z.wakeForWork()
 		z.hovered(old, n)
 	}
 	c := zp.CursorDefault

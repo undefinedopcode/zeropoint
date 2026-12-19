@@ -142,8 +142,11 @@ type Zero struct {
 	hover    string
 	pressed  string
 	hoverEl  *dom.Node // under the pointer (:hover)
-	activeEl *dom.Node // pressed (:active)
-	focusEl  *dom.Node // with the focus
+	// statusDodge is where the pointer moves the link's status, as it
+	// was last painted (statusDodges).
+	statusDodge [2]float32
+	activeEl    *dom.Node // pressed (:active)
+	focusEl     *dom.Node // with the focus
 	// frames are the document's iframes' (zeroframe.go): the one the
 	// pointer's over, the one a button was pressed in, the one with the
 	// keyboard. host is the engine this one is a frame of, or nil.
@@ -1130,6 +1133,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	k := z.zoomed()
 	z.mu.Unlock()
 	e.X, e.Y = e.X/k, e.Y/k // into the page's pixels
+	if z.hover != "" && z.statusDodges(z.px, z.py) != z.statusDodges(e.X, e.Y) {
+		z.redraw() // the link's status moves
+	}
 	z.px, z.py = e.X, e.Y
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()

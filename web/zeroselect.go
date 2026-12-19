@@ -304,6 +304,12 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 
 // paintStatus shows the link under the pointer at the view's bottom
 // left, as browsers do.
+// statusDodges says whether the link's status, painted where it last
+// was, moves out from under a pointer at (x, y).
+func (z *Zero) statusDodges(x, y float32) bool {
+	return x < z.statusDodge[0] && y > z.statusDodge[1]
+}
+
 func (z *Zero) paintStatus(p *zp.Painter) {
 	z.mu.Lock()
 	link, t := z.hover, z.uiTheme
@@ -326,7 +332,8 @@ func (z *Zero) paintStatus(p *zp.Painter) {
 	ph := th + 6
 	y := h - ph - 2
 	x := float32(2)
-	if z.px < pw+20 && z.py > y-20 {
+	z.statusDodge = [2]float32{pw + 20, y - 20}
+	if z.statusDodges(z.px, z.py) {
 		x = w - pw - 2 // out from under the pointer
 	}
 	p.Box(x, y, pw, ph, zp.BoxStyle{Fill: bg, Border: border, BorderWidth: 1, Radius: [4]float32{5, 5, 5, 5}})

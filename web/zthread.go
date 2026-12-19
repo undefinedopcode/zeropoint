@@ -118,7 +118,13 @@ func (z *Zero) post(f func()) { z.postAs(f, false) }
 
 // postAs is post; inTask: f may run in a long task's yield, before the
 // task's done (threadYield).
-func (z *Zero) postAs(f func(), inTask bool) {
+func (z *Zero) postAs(f func(), inTask bool) { z.postIn(f, inTask, true) }
+
+// postQuiet is post for what isn't of itself a change to show.
+func (z *Zero) postQuiet(f func()) { z.postIn(f, false, false) }
+
+// postIn queues f; dirty: it may change what's shown.
+func (z *Zero) postIn(f func(), inTask, dirty bool) {
 	th := z.th
 	if th == nil {
 		f()
@@ -130,7 +136,7 @@ func (z *Zero) postAs(f func(), inTask bool) {
 		return
 	}
 	th.queue = append(th.queue, threadPost{f, inTask})
-	th.dirty = true // (the window's input, rare: may change what's shown)
+	th.dirty = th.dirty || dirty
 	th.mu.Unlock()
 	th.kick(false)
 }
@@ -545,7 +551,14 @@ func (z *Zero) closeThread() {
 
 // ------------------------------------------------- the calls, routed --
 
-func (z *Zero) Pointer(e zp.WebPointer) { z.post(func() { z.doPointer(e) }) }
+func (z *Zero) Pointer(e zp.WebPointer) {
+	if e.Action == zp.WebMove && !e.Held {
+		// (hovering: what it changes says so, a hover style, the cursor)
+		z.postQuiet(func() { z.doPointer(e) })
+		return
+	}
+	z.post(func() { z.doPointer(e) })
+}
 
 func (z *Zero) Wheel(dx, dy float32, mods zp.Mods) bool {
 	if z.th == nil {

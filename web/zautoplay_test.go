@@ -19,11 +19,13 @@ func TestAutoplayPolicy(t *testing.T) {
 	}
 	try := func(p AutoplayPolicy, activate bool) string {
 		s := &site{pages: map[string]string{
-			"https://m.test/":         `<!doctype html><body><audio id=a src="tone.mp3"></audio><audio id=m src="tone.mp3" muted autoplay></audio>`,
+			"https://m.test/":         `<!doctype html><body><audio id=a src="tone.mp3"></audio>`,
 			"https://m.test/tone.mp3": string(mp3),
 		}}
 		z := scripted(t, s, "https://m.test/")
 		z.SetAutoplay(p)
+		// (made once the policy's set: it may start as soon as it's loaded)
+		eval(t, z, `var m = document.createElement("audio"); m.muted = true; m.autoplay = true; m.src = "tone.mp3"; document.body.append(m)`)
 		waitJS(t, z, `a.readyState === 4 && m.readyState === 4`)
 		if activate {
 			z.userActivated()

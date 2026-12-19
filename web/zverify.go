@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
@@ -14,6 +15,9 @@ import (
 // isn't recorded (nothing marked it changed), and reports when that
 // recording differs from the one shown: a change that didn't say so.
 var verifyFrames = os.Getenv("ZP_VERIFY_FRAMES") != ""
+
+// verifyMisses counts the changes verifyFrame found unsaid (tests).
+var verifyMisses atomic.Int64
 
 func (z *Zero) verifyFrame(ts *text.System) {
 	th := z.th
@@ -43,6 +47,7 @@ func (z *Zero) verifyFrame(ts *text.System) {
 	if same {
 		return
 	}
+	verifyMisses.Add(1)
 	fmt.Fprintf(os.Stderr, "zeropoint: verify: %s changed without saying so (%d quads, %d glyphs: were %d, %d)\n",
 		z.pageURL(), len(b.Quads), len(b.Glyphs), len(a.Quads), len(a.Glyphs))
 	for i := range min(len(a.Quads), len(b.Quads)) {
