@@ -6154,6 +6154,9 @@
   };
   xp.abort = function () {
     this[$$gen]++;
+    // (the response becomes a network error: no text, no body)
+    this[$$slot].responseText = "";
+    this[$$slot].response = this.responseType === "" || this.responseType === "text" ? "" : null;
     if (this[$$sent] && this.readyState !== 4) {
       this[$$sent] = false;
       this[$$slot].readyState = 4;
@@ -6170,7 +6173,7 @@
     var b = this[$$method] === "GET" || this[$$method] === "HEAD" ? bodyOf(null) : bodyOf(body);
     if (b.type && !this[$$headers].has("content-type")) this[$$headers].set("content-type", b.type);
     this[$$fire]("loadstart", true);
-    var req = { method: this[$$method], url: this[$$url], headers: this[$$headers][$$map], mode: "cors", credentials: this.withCredentials ? "include" : "same-origin" };
+    var req = { via: "xhr", method: this[$$method], url: this[$$url], headers: this[$$headers][$$map], mode: "cors", credentials: this.withCredentials ? "include" : "same-origin" };
     if (this[$$sync]) {
       // Synchronous: the page waits for it (as in browsers).
       var r = host.requestSync(req, b.body);
@@ -6188,12 +6191,51 @@
         self[$$fire]("loadend", true);
       }, this.timeout);
     }
-    host.request(req, b.body, function (err, reply, buf) {
-      if (gen !== self[$$gen]) return;
-      if (timer) g.clearTimeout(timer);
-      finish(err, reply, buf);
-    });
-    function finish(err, reply, buf) {
+    // Asynchronous: the body comes as it arrives, as in browsers: LOADING
+    // and a progress event for each part, responseText growing (pages
+    // that parse a reply progressively read it then).
+    var parts = [], got = 0, dec = null, partial = "";
+    var plainType = function () { return self.responseType === "" || self.responseType === "text"; };
+    var id = host.fetch({ via: "xhr", method: req.method, url: req.url, headers: req.headers, mode: "cors", referrerPolicy: "", credentials: req.credentials, redirect: "follow", nav: "" }, b.body,
+      function (kind, a) {
+        if (gen !== self[$$gen]) { host.fetchCancel(id); return; } // aborted, or opened again
+        switch (kind) {
+        case "head":
+          headers(a);
+          return;
+        case "data":
+          var u = new Uint8Array(a);
+          parts.push(u);
+          got += u.byteLength;
+          if (plainType()) {
+            if (!dec) dec = streamDecoder(self);
+            partial += dec ? dec.decode(u, { stream: true }) : "";
+            if (dec) { self[$$slot].response = partial; self[$$slot].responseText = partial; }
+          }
+          self[$$state](3);
+          if (gen !== self[$$gen]) return;
+          self[$$fire]("progress", true, got);
+          return;
+        case "end":
+          if (timer) g.clearTimeout(timer);
+          var all = new Uint8Array(got), at = 0;
+          parts.forEach(function (p) { all.set(p, at); at += p.byteLength; });
+          parts = [];
+          finish(null, null, all.buffer, true);
+          return;
+        case "error":
+          if (timer) g.clearTimeout(timer);
+          finish(String(a), null, null);
+        }
+      });
+    function headers(reply) {
+        self[$$reply] = reply;
+        self[$$slot].status = reply.status;
+        self[$$slot].statusText = reply.statusText;
+        self[$$slot].responseURL = reply.url || "";
+        self[$$state](2);
+    }
+    function finish(err, reply, buf, streamed) {
         if (err) {
           self[$$slot].readyState = 4;
           self[$$fire]("readystatechange");
@@ -6201,20 +6243,21 @@
           self[$$fire]("loadend", true);
           return;
         }
-        self[$$reply] = reply;
-        self[$$slot].status = reply.status;
-        self[$$slot].statusText = reply.statusText;
-        self[$$slot].responseURL = reply.url || "";
-        self[$$state](2);
-        // LOADING with the body received (all of it, here): a streaming
-        // reader (Google's suggestions) parses responseText then.
+        if (!streamed) {
+          headers(reply);
+          if (gen !== self[$$gen]) return;
+        }
+        // The whole text, decoded once more (a streaming decoder's guess
+        // at the encoding may differ from the BOM's).
         var text = xhrText(self, buf), n = buf ? buf.byteLength : 0;
         var plain = self.responseType === "" || self.responseType === "text";
         if (plain) { self[$$slot].response = text; self[$$slot].responseText = text; }
-        self[$$state](3);
-        if (gen !== self[$$gen]) return; // aborted, or opened again
-        self[$$fire]("progress", true, n);
-        if (gen !== self[$$gen]) return;
+        if (!streamed || self.readyState !== 3) {
+          self[$$state](3);
+          if (gen !== self[$$gen]) return;
+          self[$$fire]("progress", true, n);
+          if (gen !== self[$$gen]) return;
+        }
         switch (self.responseType) {
           case "arraybuffer": self[$$slot].response = buf; break;
           case "json": try { self[$$slot].response = JSON.parse(host.utf8(buf || new ArrayBuffer(0))); } catch (e) { self[$$slot].response = null; } break;
@@ -6234,6 +6277,13 @@
         self[$$fire]("loadend", true, n);
     }
   };
+  // streamDecoder decodes a response's text as it comes, in the charset
+  // its type gives (else UTF-8); null when that's not one TextDecoder has.
+  function streamDecoder(self) {
+    var cs = /;\s*charset\s*=\s*"?([^";\s]+)/i, m = cs.exec(self[$$mime] || "") || cs.exec(self.getResponseHeader("content-type") || "");
+    var name = m ? host.encodingName(m[1]) : "utf-8";
+    try { return new g.TextDecoder(name || "utf-8"); } catch (e) { return null; }
+  }
   // xhrText is the response's text: in the encoding its BOM, or the
   // charset of its (or the overridden) type, says; else UTF-8.
   function xhrText(self, buf) {
@@ -6252,6 +6302,12 @@
     return host.decodeText(name, buf, false)[0];
   }
   slots(XMLHttpRequest, ["readyState", "status", "statusText", "response", "responseText", "responseURL", "responseXML", "upload"], ["responseType", "timeout", "withCredentials"]);
+  // responseText is only a text response's (InvalidStateError otherwise).
+  Object.defineProperty(xp, "responseText", { configurable: true, enumerable: true, get: { "get responseText": function () {
+    if (this == null || !this[$$slot]) throw new TypeError("Illegal invocation");
+    if (this.responseType !== "" && this.responseType !== "text") throw new DOMException("Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was '" + this.responseType + "').", "InvalidStateError");
+    return this[$$slot].responseText;
+  } }["get responseText"] });
   def(g, "XMLHttpRequest", XMLHttpRequest);
 
   // ------------------------------------------------------------ Range --

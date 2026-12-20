@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ func wantSave(u string) bool {
 }
 
 // saveBody saves a request's reply and body (see saveDir).
-func saveBody(method, u string, reply *hostReply, data []byte) {
+func saveBody(via, method, u string, reply *hostReply, data []byte) {
 	if !wantSave(u) || reply == nil {
 		return
 	}
@@ -41,7 +42,7 @@ func saveBody(method, u string, reply *hostReply, data []byte) {
 	}
 	base := filepath.Join(saveDir, fmt.Sprintf("%04d-%s", saveSeq.Add(1), name))
 	var h strings.Builder
-	fmt.Fprintf(&h, "%s %s\n%s\n%d %s\n", method, u, time.Now().Format(time.RFC3339Nano), reply.Status, reply.StatusText)
+	fmt.Fprintf(&h, "%s %s\nvia %s\n%s\n%d %s\n", method, u, cmp.Or(via, "fetch"), time.Now().Format(time.RFC3339Nano), reply.Status, reply.StatusText)
 	for _, kv := range reply.Headers {
 		if len(kv) == 2 {
 			fmt.Fprintf(&h, "%s: %s\n", kv[0], kv[1])

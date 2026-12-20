@@ -60,6 +60,8 @@ func origin(u *url.URL) string {
 
 // hostRequest is a script's request, as the prelude gives it.
 type hostRequest struct {
+	// Via is the API that made it ("xhr"; "" fetch), for ZEROPOINT_WEB_SAVE.
+	Via     string     `json:"via"`
 	Method  string     `json:"method"`
 	URL     string     `json:"url"`
 	Headers [][]string `json:"headers"`
@@ -130,7 +132,7 @@ func (e *scriptEnv) setupNet() {
 		e.waiting.Add(-1)
 		e.logRequest(req, reply, len(data), took, err)
 		if err == nil {
-			saveBody(req.Method, e.resolve(req.URL), reply, data)
+			saveBody(req.Via, req.Method, e.resolve(req.URL), reply, data)
 		}
 		out := vm.NewObject()
 		if err != nil {
@@ -161,7 +163,7 @@ func (e *scriptEnv) setupNet() {
 			e.post(func() {
 				e.logRequest(req, reply, len(data), took, err)
 				if err == nil {
-					saveBody(req.Method, e.resolve(req.URL), reply, data)
+					saveBody(req.Via, req.Method, e.resolve(req.URL), reply, data)
 				}
 				if err != nil {
 					e.call(done, js.Undefined, vm.ToValue(err.Error()), js.Null, js.Null)
@@ -187,6 +189,8 @@ func (e *scriptEnv) setupNet() {
 		}
 		e.fetches[id] = cancel
 		say := func(args ...js.Value) { e.call(cb, js.Undefined, args...) }
+		// (resolved here, on the script's thread: the base URL may change)
+		keep := saveDir != "" && wantSave(e.resolve(req.URL))
 		e.netBusy.Add(1)
 		go func() {
 			defer e.netBusy.Add(-1) // (after its last part's queued)
@@ -206,7 +210,6 @@ func (e *scriptEnv) setupNet() {
 			buf := make([]byte, 64<<10)
 			total := 0
 			var kept []byte // (for ZEROPOINT_WEB_SAVE)
-			keep := wantSave(e.resolve(req.URL))
 			for {
 				n, rerr := rc.Read(buf)
 				if n > 0 {
@@ -234,7 +237,7 @@ func (e *scriptEnv) setupNet() {
 				delete(e.fetches, id)
 				e.logRequest(req, reply, total, took, err)
 				if err == nil {
-					saveBody(req.Method, e.resolve(req.URL), reply, kept)
+					saveBody(req.Via, req.Method, e.resolve(req.URL), reply, kept)
 				}
 				if err != nil {
 					say(vm.ToValue("error"), vm.ToValue(err.Error()))

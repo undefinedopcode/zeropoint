@@ -36,7 +36,7 @@ var x = new XMLHttpRequest(); x.open("GET", "/async/b"); x.onload = () => n++; x
 		got[filepath.Base(f)[5:]] = string(b)
 	}
 	if len(got) != 4 || got["e.com_async_a.body"] != "fetched" || got["e.com_async_b.body"] != "xhr'd" ||
-		!strings.HasPrefix(got["e.com_async_a.head"], "GET https://e.com/async/a?x=1\n") || !strings.Contains(got["e.com_async_a.head"], "\n200 ") {
+		!strings.HasPrefix(got["e.com_async_a.head"], "GET https://e.com/async/a?x=1\nvia fetch\n") || !strings.Contains(got["e.com_async_b.head"], "\nvia xhr\n") || !strings.Contains(got["e.com_async_a.head"], "\n200 ") {
 		t.Errorf("saved: %q", got)
 	}
 }
