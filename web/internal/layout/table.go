@@ -436,6 +436,12 @@ func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 			mn += v
 		}
 		mn += gaps
+		if b.Style.Width.Pct != 0 {
+			// A percentage of what it's in: as wide as it's let be
+			// (Blink's, as Gecko's: a box that fits its content, a
+			// flex item, a float, fills what it's given).
+			return mn, max(mn, tableMaxWidth)
+		}
 		return mn, mn
 	}
 	for _, c := range l.columns(b, tg) {
@@ -449,6 +455,10 @@ func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 	return mn, max(mn, mx)
 }
 
+// tableMaxWidth is the max-content width of a fixed-layout table with a
+// percentage width (Blink's kTableMaxWidth).
+const tableMaxWidth = 1_000_000
+
 func fixedLayout(b *Box) bool {
 	return b.Style.TableLayout == "fixed" && b.Style.Width.Kind == style.Fixed
 }
@@ -458,10 +468,11 @@ func fixedLayout(b *Box) bool {
 func (l *Layout) fixedColumns(b *Box, tg *tgrid, avail float32) []float32 {
 	w := make([]float32, tg.ncols)
 	set := make([]bool, tg.ncols)
+	pct := make([]bool, tg.ncols) // (a percentage's)
 	base := max(avail, 0)
 	for i, cs := range tg.cols {
 		if cs.width.Kind == style.Fixed {
-			w[i], set[i] = max(0, cs.width.Resolve(base)), true
+			w[i], set[i], pct[i] = max(0, cs.width.Resolve(base)), true, cs.width.Pct != 0
 		}
 	}
 	for _, c := range tg.cells {
@@ -479,11 +490,31 @@ func (l *Layout) fixedColumns(b *Box, tg *tgrid, avail float32) []float32 {
 			v += hz
 		}
 		for x := c.col; x < c.col+c.cs; x++ {
-			w[x], set[x] = v/float32(c.cs), true
+			w[x], set[x], pct[x] = v/float32(c.cs), true, sw.Pct != 0
 		}
 	}
 	if avail < 0 {
 		return w
+	}
+	// Percentages get what the lengths leave, shared in proportion if
+	// they'd take more (as Blink's: the table stays as wide as it's
+	// asked to be, unless the lengths alone are wider).
+	var px, pc float32
+	for i := range w {
+		switch {
+		case set[i] && pct[i]:
+			pc += w[i]
+		case set[i]:
+			px += w[i]
+		}
+	}
+	if pc > 0 && px+pc > avail {
+		k := max(0, avail-px) / pc
+		for i := range w {
+			if set[i] && pct[i] {
+				w[i] *= k
+			}
+		}
 	}
 	var used float32
 	var free int

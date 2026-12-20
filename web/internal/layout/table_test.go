@@ -51,3 +51,41 @@ func TestTableAnonymousAndVerticalAlign(t *testing.T) {
 	checkBoxes(t, `<style>td{padding:0}</style><div><span id="a" style="display:table-cell;width:30px;height:40px"></span><span id="b" style="display:table-cell;vertical-align:middle;width:10px"><span id="in" style="display:block;height:10px"></span></span></div>`, 800,
 		[]box{{"a", 0, 0, 30, 40}, {"b", 30, 0, 10, 40}, {"in", 30, 15, 10, 10}})
 }
+
+// A fixed-layout table of a percentage width is as wide as it's let be
+// (Blink's): a flex item, a float, an inline-block holding one fills what
+// it's given (Google's live sports scores: a flex item 5px wide, its
+// tiles piled up). Widths are Chrome's.
+func TestTableFixedPercentFills(t *testing.T) {
+	tbl := `<table id="t" style="width:100%;table-layout:fixed;border-spacing:0"><tr><td style="padding:0;width:50%">x</td><td style="padding:0;width:50%">y</td></tr></table>`
+	for _, c := range []struct{ name, src string }{
+		{"flex item", `<div style="display:flex;width:650px"><div id="i">` + tbl + `</div></div>`},
+		{"float", `<div style="width:650px"><div id="i" style="float:left">` + tbl + `</div></div>`},
+		{"inline-block", `<div style="width:650px"><div id="i" style="display:inline-block">` + tbl + `</div></div>`},
+	} {
+		p, doc := lay(t, `<!doctype html><body style="margin:0">`+c.src, 800)
+		if r := rect(t, p, doc, "i"); r[2] != 650 {
+			t.Errorf("%s: %v wide, want 650", c.name, r[2])
+		}
+		if r := rect(t, p, doc, "t"); r[2] != 650 {
+			t.Errorf("%s: table %v wide, want 650", c.name, r[2])
+		}
+	}
+}
+
+// Fixed-layout percentage columns get what the length columns leave,
+// shared in proportion when they'd take more; the table stays as wide as
+// it's asked unless the lengths alone are wider. Widths are Chrome's.
+func TestTableFixedPercentColumnsFit(t *testing.T) {
+	cell := `<style>td{padding:0 1px;height:10px}</style>`
+	t6 := `<table id="t" style="width:600px;table-layout:fixed;border-spacing:0"><tr>`
+	checkBoxes(t, cell+t6+`<td id="a" style="width:400px"></td><td id="b" style="width:60%"></td></tr></table>`, 800,
+		[]box{{"t", 0, 0, 600, 10}, {"a", 0, 0, 402, 10}, {"b", 402, 0, 198, 10}})
+	checkBoxes(t, cell+t6+`<td id="a" style="width:70%"></td><td id="b" style="width:60%"></td></tr></table>`, 800,
+		[]box{{"t", 0, 0, 600, 10}, {"a", 0, 0, 600 * 422 / 784.0, 10}, {"b", 600 * 422 / 784.0, 0, 600 * 362 / 784.0, 10}})
+	checkBoxes(t, `<style>td{padding:0 20px;height:10px}</style>`+t6+`<td id="a" style="width:50%"></td><td id="b" style="width:50%"></td></tr></table>`, 800,
+		[]box{{"t", 0, 0, 600, 10}, {"a", 0, 0, 300, 10}, {"b", 300, 0, 300, 10}})
+	// (lengths alone wider: the table grows)
+	checkBoxes(t, cell+t6+`<td id="a" style="width:400px"></td><td id="b" style="width:400px"></td></tr></table>`, 800,
+		[]box{{"t", 0, 0, 804, 10}, {"a", 0, 0, 402, 10}, {"b", 402, 0, 402, 10}})
+}
