@@ -201,7 +201,11 @@ var PlainUserAgent = "Mozilla/5.0 (" + uaPlatform() + ") zeropoint/" + Version
 
 // chromeCompat are the tokens the user agent borrows from Chrome: current
 // stable's major version.
-const chromeCompat = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+const chromeCompat = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeMajor + ".0.0.0 Safari/537.36"
+
+// chromeMajor is the Chrome version the engine's compatible with: its
+// user agent's, and the Chromium brand's (Sec-CH-UA).
+const chromeMajor = "159"
 
 // uaPlatform is the user agent's platform, as Chrome reports it for the
 // OS (frozen: the same macOS version and CPU on every Mac, x86_64 on

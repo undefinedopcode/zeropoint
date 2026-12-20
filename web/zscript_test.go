@@ -1216,7 +1216,7 @@ func TestScriptNavigatorHonest(t *testing.T) {
   navigator.doNotTrack, navigator.hardwareConcurrency > 0, JSON.stringify(d).indexOf("zeropoint") > 0];
 d.getHighEntropyValues(["bitness", "nonsense"]).then(v => out.push(v.bitness, "nonsense" in v));
 out.join()`)
-	if got != "Not A(Brand/8 zeropoint/0,false,string,,true,true" {
+	if got != "zeropoint/0 Not/A)Brand/8 Chromium/159,false,string,,true,true" {
 		t.Errorf("got %s", got)
 	}
 	z.Settle(testText, 800, 600, time.Second)

@@ -19,23 +19,30 @@ func majorVersion() int {
 	return n
 }
 
-// uaBrands are the engine's brands: zeropoint's own (it isn't Chromium,
-// so it doesn't say it is), and a GREASE brand made as Chromium makes
-// its, from the major version (its punctuation, version and place), so
-// that servers parse the list rather than match it. full gives full
-// versions (Sec-CH-UA-Full-Version-List), else major ones.
+// uaBrands are the engine's brands, as Ladybird (another engine that
+// isn't Chromium) gives its: Chrome's list for the Chrome version it's
+// compatible with (chromeMajor), with zeropoint's brand where Chrome has
+// "Google Chrome": the Chromium brand, and a GREASE brand made from that
+// version, in the order it puts them in (so that servers parse the list
+// rather than match it). full gives full versions
+// (Sec-CH-UA-Full-Version-List), else major ones.
 func uaBrands(full bool) []brandVersion {
-	seed := majorVersion()
+	seed, _ := strconv.Atoi(chromeMajor)
 	grease := greaseBrand(seed)
-	own := brandVersion{"zeropoint", strconv.Itoa(seed)}
+	chromium := brandVersion{"Chromium", chromeMajor}
+	own := brandVersion{"zeropoint", strconv.Itoa(majorVersion())}
 	if full {
 		grease.Version += ".0.0.0"
+		chromium.Version += ".0.0.0"
 		own.Version = Version
 	}
-	if seed%2 == 1 {
-		return []brandVersion{own, grease}
-	}
-	return []brandVersion{grease, own}
+	// (Chromium's GenerateBrandVersionList: one of six orders, by the
+	// version)
+	orders := [6][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
+	o := orders[seed%6]
+	bs := make([]brandVersion, 3)
+	bs[o[0]], bs[o[1]], bs[o[2]] = grease, chromium, own
+	return bs
 }
 
 // formatBrands is brands as Sec-CH-UA has them.

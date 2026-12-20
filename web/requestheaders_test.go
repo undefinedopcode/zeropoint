@@ -83,15 +83,20 @@ func headerSites(t *testing.T) (f *NetFetcher, do func(r *Request) *Response, se
 func q(s string) string { return url.QueryEscape(s) }
 
 // Chromium's GREASE brand, from the major version: Edge 151's is
-// "Not=A?Brand";v="99"; ours, of 0.1.0, follow the same rule.
+// "Not=A?Brand";v="99". Our brands are Chrome 159's list (recorded:
+// "Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159") with
+// zeropoint's in Google Chrome's place, as Ladybird's are Chrome 153's.
 func TestGreaseBrand(t *testing.T) {
 	if g := greaseBrand(151); g.Brand != "Not=A?Brand" || g.Version != "99" {
 		t.Errorf("151: %+v", g)
 	}
-	if got := secCHUA(); got != `"Not A(Brand";v="8", "zeropoint";v="0"` {
+	if g := greaseBrand(153); g.Brand != "Not_A Brand" || g.Version != "8" {
+		t.Errorf("153 (Ladybird's): %+v", g)
+	}
+	if got := secCHUA(); got != `"zeropoint";v="0", "Not/A)Brand";v="8", "Chromium";v="159"` {
 		t.Errorf("Sec-CH-UA: %s", got)
 	}
-	if got := formatBrands(uaBrands(true)); got != `"Not A(Brand";v="8.0.0.0", "zeropoint";v="0.1.0"` {
+	if got := formatBrands(uaBrands(true)); got != `"zeropoint";v="0.1.0", "Not/A)Brand";v="8.0.0.0", "Chromium";v="159.0.0.0"` {
 		t.Errorf("full version list: %s", got)
 	}
 	if !strings.HasSuffix(DefaultUserAgent, " zeropoint/0.1.0") {
