@@ -76,8 +76,8 @@ func comboMenu(e *El, text string) *El {
 			label = o.Value
 		}
 		r.Kids(Col(highlight(label, words)).Grow(1).MinW(Px(0)))
-		if o.Detail != "" {
-			r.Kids(Text(o.Detail).Size(t.FontSize - 1).Fg(t.TextDim).Shrink(0))
+		if o.Detail != "" { // (a long URL is cut short, not the menu made wide)
+			r.Kids(Text(o.Detail).Size(t.FontSize - 1).Fg(t.TextDim).Ellipsis().MinW(Px(0)).MaxW(Pct(50)))
 		}
 		rows = append(rows, r)
 	}
@@ -88,10 +88,11 @@ func comboMenu(e *El, text string) *El {
 	if d := e.style.Width; d.kind == layout.DimLength && d.v > w {
 		w = d.v // as wide as the field
 	}
-	if e.combo.width > 0 {
-		w = e.combo.width
+	if e.combo.width > 0 { // just that wide: longer suggestions are cut short
+		return Menu(t, list).W(Px(e.combo.width)).Padding(3).widget("combobox-menu")
 	}
-	return Menu(t, list).MinW(Px(w)).Padding(3).widget("combobox-menu")
+	// As wide as its suggestions, within reason.
+	return Menu(t, list).MinW(Px(w)).MaxW(Px(max(w, 560))).Padding(3).widget("combobox-menu")
 }
 
 // comboKey handles the arrows, Enter and Tab in a Combobox's field; it

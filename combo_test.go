@@ -141,3 +141,33 @@ func TestComboboxButton(t *testing.T) {
 		t.Fatal("clicked again: still open")
 	}
 }
+
+// A suggestion with a very long detail (a history entry's URL) is cut
+// short: the menu stays the width asked for, not the line's (which made
+// a popup surface 14,000 pixels wide, and crashed the GPU driver).
+func TestSuggestionsLongDetail(t *testing.T) {
+	th := &DarkTheme
+	long := "https://example.com/search?q=" + strings.Repeat("aaaaaaaaaa", 400)
+	items := []Option{{Value: long, Label: "A page", Detail: long}, {Value: "b", Label: long}}
+	for _, width := range []float32{400, 0} {
+		view := func() *El {
+			return Col(TextInput(th, "addr", "a").Suggestions(th, items, width).W(Px(300))).Padding(20)
+		}
+		h := newHarness(t, view())
+		field := h.node("addr")
+		h.click(field)
+		h.typeText("a")
+		h.show(view())
+		if !field.comboOpen || field.pop == nil || field.pop.ln == nil {
+			t.Fatalf("width %v: no suggestions shown", width)
+		}
+		got := field.pop.ln.Layout.W / h.w.scale
+		want := width
+		if want == 0 {
+			want = 560
+		}
+		if got > want+1 {
+			t.Errorf("width %v: menu %.0f wide, want at most %.0f", width, got, want)
+		}
+	}
+}

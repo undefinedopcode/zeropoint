@@ -24,6 +24,12 @@ import (
 // shadow, in logical pixels.
 const popupMargin = 32
 
+// maxPopup is the largest a popup is laid out (logical pixels): far
+// beyond any screen, but its surface's buffer stays within what GPUs
+// allocate (a popover sized by a very long line of text used to ask
+// for one 14,000 pixels wide, and the swap crashed in the driver).
+const maxPopup = 4096
+
 // popupSurf is a popover shown in its own surface.
 type popupSurf struct {
 	native     platform.Popup
@@ -58,7 +64,7 @@ func (w *Window) paintPopup(a *node, c *frameCtx, parent *popupSurf) {
 	sc := c.scale
 	p := a.pop
 	if p.ln == nil || c.relayout {
-		layoutOverlay(p, c, 1e5, 1e5) // a popup isn't limited by the window
+		layoutOverlay(p, c, maxPopup*sc, maxPopup*sc) // a popup isn't limited by the window
 	}
 	lay := p.ln.Layout
 	m := float32(w.margin())
@@ -70,8 +76,8 @@ func (w *Window) paintPopup(a *node, c *frameCtx, parent *popupSurf) {
 	place := platform.PopupPlacement{
 		Anchor: [4]int{int(math.Round(float64(ax))), int(math.Round(float64(ay))),
 			int(math.Round(float64(r.W / sc))), int(math.Round(float64(r.H / sc)))},
-		W:    int(math.Ceil(float64(lay.W / sc))),
-		H:    int(math.Ceil(float64(lay.H / sc))),
+		W:    min(maxPopup, int(math.Ceil(float64(lay.W/sc)))),
+		H:    min(maxPopup, int(math.Ceil(float64(lay.H/sc)))),
 		Side: int(a.el.popSide), Gap: int(popGap(a)), Grab: true,
 	}
 	w.popupWant[a] = popupWant{place: place, parent: parent}
@@ -220,7 +226,7 @@ func (w *Window) popupEvent(e platform.PopupEvent) {
 	case platform.PopupConfigureEvent:
 		ps.x, ps.y, ps.serial, ps.configured = ev.X, ev.Y, ev.Serial, true
 		if ev.W > 0 && ev.H > 0 {
-			ps.w, ps.h = ev.W, ev.H
+			ps.w, ps.h = min(ev.W, maxPopup), min(ev.H, maxPopup)
 		} else {
 			ps.w, ps.h = ps.place.W, ps.place.H
 		}

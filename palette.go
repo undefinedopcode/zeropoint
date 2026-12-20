@@ -195,7 +195,7 @@ func highlight(s string, words []string) *El {
 			i += j + max(1, len(w))
 		}
 	}
-	row := Row().MinW(Px(0)).widget("highlight")
+	row := Row().MinW(Px(0)).Clip().widget("highlight") // (cut off when too long)
 	start := 0
 	for i := 1; i <= len(s); i++ {
 		if i < len(s) && (mark[i] == mark[start] || !utf8.RuneStart(s[i])) {
