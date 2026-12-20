@@ -251,6 +251,20 @@ func look(app *zp.App, page web.Engine, find, hover string, all, reader bool, ev
 		<-done
 		time.Sleep(30 * time.Millisecond)
 	}
+	// The pointer moves first, so -eval sees what hovering did (after
+	// HOVERWAIT, default a second, for what it loaded).
+	if hover != "" {
+		var x, y float32
+		fmt.Sscanf(hover, "%g,%g", &x, &y)
+		do(func() { page.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y}) })
+		if eval != "" {
+			d, err := time.ParseDuration(os.Getenv("HOVERWAIT"))
+			if err != nil {
+				d = time.Second
+			}
+			time.Sleep(d)
+		}
+	}
 	if z, ok := page.(*web.Zero); ok {
 		if reader {
 			do(func() { fmt.Println("readable:", z.CanRead()); z.SetReader(true) })
@@ -272,11 +286,6 @@ func look(app *zp.App, page web.Engine, find, hover string, all, reader bool, ev
 				fmt.Println("eval:", v)
 			})
 		}
-	}
-	if hover != "" {
-		var x, y float32
-		fmt.Sscanf(hover, "%g,%g", &x, &y)
-		do(func() { page.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y}) })
 	}
 }
 
