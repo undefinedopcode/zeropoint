@@ -221,6 +221,7 @@ type Reset struct {
 	Filter          []css.Token
 	BackdropFilter  []css.Token
 	ClipPath        []css.Token
+	ClipShape       *ClipShape // (computed from ClipPath: polygon(), circle(), ellipse())
 	Clip            []css.Token // clip: rect(), for absolutely positioned boxes
 	MixBlendMode    string
 	Isolation       string

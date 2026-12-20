@@ -1028,3 +1028,47 @@ func TestSharedShadowSheets(t *testing.T) {
 		t.Errorf("%d author rules, want 3 (each sheet's once)", author)
 	}
 }
+
+// clip-path's polygon(), circle() and ellipse() are parsed into a shape
+// (calc() points too: cricket.com.au's cut corners); one malformed is
+// none.
+func TestClipShape(t *testing.T) {
+	doc, _ := styled(t, `<!doctype html><html><head><style>
+#a { clip-path: polygon(0 0,100% 0,100% calc(100% - .8rem),calc(100% - .8rem) 100%,0 100%) }
+#b { clip-path: polygon(evenodd, 0 0, 10px 0, 0 10px) }
+#c { clip-path: circle(20px at 30px 25%) }
+#d { clip-path: ellipse(50% 25%) }
+#e { clip-path: circle() }
+#f { clip-path: polygon(0 0, 10px) }
+</style></head><body><p id=a><p id=b><p id=c><p id=d><p id=e><p id=f>`, testEnv)
+	shape := func(id string) string {
+		cs := sel(t, doc, id).ClipShape
+		if cs == nil {
+			return "none"
+		}
+		// In a box 100x50.
+		s := cs.Kind
+		if cs.EvenOdd {
+			s += " evenodd"
+		}
+		for _, p := range cs.Points {
+			s += fmt.Sprintf(" %g,%g", p[0].Resolve(100), p[1].Resolve(50))
+		}
+		if cs.Kind != "polygon" {
+			s += fmt.Sprintf(" at %g,%g r %g/%s %g/%s", cs.At[0].Resolve(100), cs.At[1].Resolve(50), cs.Radius[0].Resolve(100), cs.Side[0], cs.Radius[1].Resolve(50), cs.Side[1])
+		}
+		return s
+	}
+	for id, want := range map[string]string{
+		"#a": "polygon 0,0 100,0 100,37.2 87.2,50 0,50", // (.8rem: 12.8px)
+		"#b": "polygon evenodd 0,0 10,0 0,10",
+		"#c": "circle at 30,12.5 r 20/ 20/",
+		"#d": "ellipse at 50,25 r 50/ 12.5/",
+		"#e": "circle at 50,25 r 0/closest-side 0/closest-side",
+		"#f": "none",
+	} {
+		if got := shape(id); got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+	}
+}

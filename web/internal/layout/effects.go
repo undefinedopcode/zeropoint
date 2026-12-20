@@ -154,7 +154,8 @@ func (pt *painter) effects(b *Box) func() {
 			op = 0 // its mask isn't here yet (or never will be): nothing shows
 		}
 	}
-	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && clip == nil && len(s.Mask) == 0 {
+	shape := s.ClipShape
+	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && clip == nil && len(s.Mask) == 0 && shape == nil {
 		return none
 	}
 	if op <= 0 {
@@ -183,7 +184,20 @@ func (pt *painter) effects(b *Box) func() {
 		l.PushClip(render.Clip{Rect: dr, Radius: r * k})
 		clips++
 	}
-	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0
+	var shapeArea render.Rect
+	if shape != nil {
+		// Nothing shows outside the shape: its mask, and the box
+		// round it.
+		t := pt.t
+		im, ok := pt.shapeMask(shape, b, t.X+(b.X+fdx)*k, t.Y+(b.Y+fdy)*k, k)
+		if !ok {
+			op = 0
+		} else {
+			masks = append(masks, im)
+			shapeArea = im.Rect
+		}
+	}
+	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0 || shape != nil
 	if !needLayer {
 		return func() {
 			for range clips {
@@ -213,9 +227,13 @@ func (pt *painter) effects(b *Box) func() {
 		l.ResetClip(render.Clip{Rect: v})
 		clips++
 	}
-	if masks != nil {
+	if len(s.Mask) > 0 && masks != nil {
 		// Nothing shows outside the mask's images.
 		l.PushClip(render.Clip{Rect: maskArea})
+		clips++
+	}
+	if !shapeArea.Empty() {
+		l.PushClip(render.Clip{Rect: shapeArea})
 		clips++
 	}
 	return func() {

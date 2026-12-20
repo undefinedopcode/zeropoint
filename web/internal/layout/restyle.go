@@ -186,7 +186,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.Multicol.Rule = style.BorderSide{}
 		s.ScrollMargin, s.ScrollPadding, s.SnapType, s.SnapAlign, s.SnapStop = [4]float32{}, [4]style.Length{}, style.SnapType{}, [2]string{}, false
 		s.Filters, s.Filter, s.BackdropFilter = nil, nil, nil
-		s.ClipInset, s.ClipPath, s.Clip, s.Mask = nil, nil, nil, nil
+		s.ClipInset, s.ClipShape, s.ClipPath, s.Clip, s.Mask = nil, nil, nil, nil, nil
 		s.Motion = style.Motion{}
 		s.ForgetCurrentColors()
 		for i := range s.Border {
