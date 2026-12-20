@@ -158,6 +158,7 @@ type scriptEnv struct {
 	rafID      int
 	running    *dom.Node // the <script> running (document.currentScript)
 	ran        map[*dom.Node]bool
+	linkURLs   map[*dom.Node]string       // the sheet each stylesheet <link> last loaded
 	csp        []*cspPolicy               // the document's Content Security Policies (csp.go)
 	bases      map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
 	inOrder    []*orderedRun              // inserted scripts that run in order (async false), waiting
@@ -350,7 +351,7 @@ func envShell(z *Zero) *scriptEnv {
 	return &scriptEnv{z: z, ctx: ctx, cancel: cancel, milestones: map[string]float64{},
 		wrappers: map[*dom.Node]*js.Object{}, protos: map[string]*js.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]js.Value{},
-		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, ready: "loading",
+		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, linkURLs: map[*dom.Node]string{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}, workers: map[uint64]*worker{},
 		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit, agent: &agent{envs: map[int]*scriptEnv{}}}
 }
@@ -1233,26 +1234,8 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if x.Connected() {
 			e.cspMeta(x)
 		}
-		if x.Is(atom.Link) && x.Connected() && !e.ran[x] {
-			rels := strings.Fields(strings.ToLower(x.Attr("rel")))
-			if href := strings.TrimSpace(x.Attr("href")); has(rels, "stylesheet") && href != "" && e.d.sheets != nil {
-				e.ran[x] = true
-				f := e.d.sheets.start(e.resolve(href))
-				go func() {
-					select {
-					case <-f.done:
-					case <-e.ctx.Done():
-						return
-					}
-					e.post(func() {
-						if f.err != nil {
-							e.fireOn(x, "error", false)
-						} else {
-							e.fireOn(x, "load", false)
-						}
-					})
-				}()
-			}
+		if x.Is(atom.Link) && x.Connected() {
+			e.linkSheet(x)
 			return true
 		}
 		if !runnable(x) || e.ran[x] || !x.Connected() || e.z.ownScriptsOff {
@@ -1450,4 +1433,43 @@ func (e *scriptEnv) stop() {
 	if e.busy {
 		e.vm.Interrupt()
 	}
+}
+
+// linkSheet loads a connected stylesheet <link>'s sheet, as it's inserted
+// or its href or rel changes (a page may insert the link first and set
+// them after: Google's lazily loaded parts wait for that load event), and
+// fires load or error once it has. A link loads a URL once until its href
+// changes.
+func (e *scriptEnv) linkSheet(x *dom.Node) {
+	if !x.Connected() || e.d.sheets == nil {
+		return
+	}
+	rels := strings.Fields(strings.ToLower(x.Attr("rel")))
+	href := strings.TrimSpace(x.Attr("href"))
+	if !has(rels, "stylesheet") || href == "" {
+		return
+	}
+	u := e.resolve(href)
+	if e.linkURLs[x] == u {
+		return
+	}
+	e.linkURLs[x] = u
+	f := e.d.sheets.start(u)
+	go func() {
+		select {
+		case <-f.done:
+		case <-e.ctx.Done():
+			return
+		}
+		e.post(func() {
+			if e.linkURLs[x] != u {
+				return // (its href changed meanwhile: that load fires)
+			}
+			if f.err != nil {
+				e.fireOn(x, "error", false)
+			} else {
+				e.fireOn(x, "load", false)
+			}
+		})
+	}()
 }
