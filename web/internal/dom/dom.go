@@ -166,7 +166,10 @@ type Document struct {
 	// (ranges.go), held weakly.
 	ranges     []weak.Pointer[Range]
 	rangesLive int
-	Root       *Node // the document node
+	// iters are the NodeIterators (iters.go), held weakly.
+	iters     []weak.Pointer[Iterator]
+	itersLive int
+	Root      *Node // the document node
 	// Adopted are document.adoptedStyleSheets' texts, in order.
 	Adopted []string
 	// CSSOM are <style> elements' sheets as scripts changed them
@@ -910,6 +913,7 @@ func (n *Node) RemoveChild(c *Node) {
 		return
 	}
 	n.rangesRemoving(c)
+	n.itersRemoving(c)
 	prev, next := c.Prev, c.Next
 	if c.Prev != nil {
 		c.Prev.Next = c.Next

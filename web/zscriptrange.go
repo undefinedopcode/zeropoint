@@ -29,6 +29,41 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		o.Embed(dom.NewRange(n))
 		return js.Undefined
 	})
+	iterOf := func(v js.Value) *dom.Iterator {
+		if o := v.Object(); o != nil {
+			if it, ok := o.Embedded().(*dom.Iterator); ok {
+				return it
+			}
+		}
+		panic(vm.TypeError("Illegal invocation"))
+	}
+	// iterNew(iterator, root), iterAt(iterator, i) (reference node,
+	// pointer before it), iterSet(iterator, node, before): NodeIterator
+	// positions, kept by the DOM.
+	host.SetOperation("iterNew", 2, func(c js.Call) js.Value {
+		o, n := c.Arg(0).Object(), e.nodeOf(c.Arg(1))
+		if o == nil || n == nil {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		o.Embed(dom.NewIterator(n))
+		return js.Undefined
+	})
+	host.SetOperation("iterAt", 2, func(c js.Call) js.Value {
+		it := iterOf(c.Arg(0))
+		it.Keep()
+		if c.Arg(1).ToInteger() == 0 {
+			return e.wrap(it.Ref)
+		}
+		return js.Bool(it.Before)
+	})
+	host.SetOperation("iterSet", 3, func(c js.Call) js.Value {
+		it, n := iterOf(c.Arg(0)), e.nodeOf(c.Arg(1))
+		if n == nil {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		it.Ref, it.Before = n, c.Arg(2).Truthy()
+		return js.Undefined
+	})
 	host.SetOperation("rangeBound", 2, func(c js.Call) js.Value {
 		r := of(c.Arg(0))
 		switch c.Arg(1).ToInteger() {

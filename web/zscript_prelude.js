@@ -2459,10 +2459,14 @@
     }
     return null;
   };
+  // (its position lives in the DOM, which moves it off nodes being
+  // removed: the DOM's NodeIterator pre-removing steps)
   function NodeIterator(root, what, filter) {
     this.root = root; this.whatToShow = what >>> 0; this.filter = filter || null;
-    this.referenceNode = root; this.pointerBeforeReferenceNode = true;
+    host.iterNew(this, root);
   }
+  Object.defineProperty(NodeIterator.prototype, "referenceNode", { configurable: true, enumerable: true, get: { "get referenceNode": function () { return host.iterAt(this, 0); } }["get referenceNode"] });
+  Object.defineProperty(NodeIterator.prototype, "pointerBeforeReferenceNode", { configurable: true, enumerable: true, get: { "get pointerBeforeReferenceNode": function () { return host.iterAt(this, 1); } }["get pointerBeforeReferenceNode"] });
   function following(n, root) {
     if (n.firstChild) return n.firstChild;
     for (; n && n !== root; n = n.parentNode) if (n.nextSibling) return n.nextSibling;
@@ -2475,22 +2479,18 @@
     while (s.lastChild) s = s.lastChild;
     return s;
   }
-  NodeIterator.prototype.nextNode = function () {
-    var n = this.referenceNode, before = this.pointerBeforeReferenceNode;
+  // The DOM's traverse: the filter may change the tree (moving the
+  // reference), so the position is set before each call to it.
+  function iterTraverse(it, next) {
+    var n = host.iterAt(it, 0), before = host.iterAt(it, 1);
     for (;;) {
-      if (!before) { n = following(n, this.root); if (!n) return null; }
-      before = false;
-      if (acceptNode(this, n) === 1) { this.referenceNode = n; this.pointerBeforeReferenceNode = false; return n; }
+      if (next) { if (!before) { n = following(n, it.root); if (!n) return null; } before = false; }
+      else { if (before) { n = preceding(n, it.root); if (!n) return null; } before = true; }
+      if (acceptNode(it, n) === 1) { host.iterSet(it, n, before); return n; }
     }
-  };
-  NodeIterator.prototype.previousNode = function () {
-    var n = this.referenceNode, before = this.pointerBeforeReferenceNode;
-    for (;;) {
-      if (before) { n = preceding(n, this.root); if (!n) return null; }
-      before = true;
-      if (acceptNode(this, n) === 1) { this.referenceNode = n; this.pointerBeforeReferenceNode = true; return n; }
-    }
-  };
+  }
+  NodeIterator.prototype.nextNode = function () { return iterTraverse(this, true); };
+  NodeIterator.prototype.previousNode = function () { return iterTraverse(this, false); };
   NodeIterator.prototype.detach = function () {};
   def(g, "TreeWalker", TreeWalker);
   def(g, "NodeIterator", NodeIterator);

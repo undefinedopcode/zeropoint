@@ -793,6 +793,8 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 	e.acc(doc, "readyState", func(n *dom.Node) any {
 		if o := own(n); o.writeBufs[of(n)] != nil {
 			return "loading" // opened, being written
+		} else if windowless(n) {
+			return "complete" // (a script's document: no load of its own)
 		} else {
 			return o.ready
 		}

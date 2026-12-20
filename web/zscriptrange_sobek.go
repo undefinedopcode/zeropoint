@@ -26,6 +26,38 @@ func (e *scriptEnv) rangeOps(host *sobek.Object) {
 		}
 		return sobek.Undefined()
 	})
+	iterOf := func(v sobek.Value) *dom.Iterator {
+		if o, ok := v.(*sobek.Object); ok && o != nil {
+			if it, ok := o.Host().(*dom.Iterator); ok {
+				return it
+			}
+		}
+		panic(vm.NewTypeError("Illegal invocation"))
+	}
+	host.Set("iterNew", func(c sobek.FunctionCall) sobek.Value {
+		o, _ := c.Argument(0).(*sobek.Object)
+		n := e.nodeOf(c.Argument(1))
+		if o == nil || n == nil || !o.SetHost(dom.NewIterator(n)) {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return sobek.Undefined()
+	})
+	host.Set("iterAt", func(c sobek.FunctionCall) sobek.Value {
+		it := iterOf(c.Argument(0))
+		it.Keep()
+		if c.Argument(1).ToInteger() == 0 {
+			return e.wrap(it.Ref)
+		}
+		return vm.ToValue(it.Before)
+	})
+	host.Set("iterSet", func(c sobek.FunctionCall) sobek.Value {
+		it, n := iterOf(c.Argument(0)), e.nodeOf(c.Argument(1))
+		if n == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		it.Ref, it.Before = n, c.Argument(2).ToBoolean()
+		return sobek.Undefined()
+	})
 	host.Set("rangeBound", func(c sobek.FunctionCall) sobek.Value {
 		r := of(c.Argument(0))
 		switch c.Argument(1).ToInteger() {
