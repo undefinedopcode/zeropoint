@@ -273,6 +273,9 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		kw, kh := known[0]-hz, known[1]-vt
 		if c.Replaced != nil {
 			w, h := l.replacedSize(c, cw, ch)
+			if isNaN(kw) && avail[0].IsMinContent() && compressibleControl(c) {
+				w = 0
+			}
 			// What a size given one way makes of the other: its ratio. A
 			// control has none (nor an audio's controls), unless
 			// aspect-ratio gives one: a stretched input stays its height.
@@ -472,9 +475,11 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 		m := c.M
 		c.forced = &[2]float32{max(0, n.W-hz), max(0, n.H-vt)}
-		// Its height is definite if it says, or the container's is and
-		// the item fills it (stretched, or flexed down a column).
-		c.indefH = !definite(c.Style.Height, pctH) && !(pctH >= 0 && (col || stretched(b, c)))
+		// Its height is definite if it says, or it's stretched across a
+		// row's line or a grid area (once they're sized: Blink's, as
+		// css-flexbox 9.8.11), or the container's is and the item's
+		// flexed down a column.
+		c.indefH = !definite(c.Style.Height, pctH) && !(!col && stretched(b, c) || col && pctH >= 0)
 		if rn := root.Children[i]; len(rn.Children) > 0 {
 			// A subgrid: laid out on the tracks the grid gave it.
 			for a, on := range rn.Style.Subgrid {
@@ -537,6 +542,20 @@ func stretched(b, c *Box) bool {
 		return true
 	}
 	return false
+}
+
+// compressibleControl says whether item c is a text field, select or
+// textarea sized by a percentage width or max-width: its min-content
+// contribution is its borders and padding (css-sizing-3 5.2.2's
+// compressible replaced elements, as Blink's), so a flex item that holds
+// one in a row of its own (a site's filter dropdowns, width: 100%) gives
+// way rather than being held open at the field's default width.
+func compressibleControl(c *Box) bool {
+	switch c.Replaced.Control {
+	case "", "button":
+		return false
+	}
+	return c.Style.Width.HasPct() || c.Style.MaxWidth.HasPct()
 }
 
 // staticAlign is where an absolutely positioned child of a flex or grid

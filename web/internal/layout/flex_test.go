@@ -105,3 +105,68 @@ func TestAspectRatio(t *testing.T) {
 			{"d", 0, 380, 300, 100}, {"d2", 0, 480, 300, 300}, {"e", 0, 780, 100, 30},
 			{"f", 0, 810, 204, 20}, {"g", 204, 810, 196, 20}}) // (basis 0: f's padding and border on top)
 }
+
+// An absolutely positioned child of a flex or grid container beside its
+// text is placed as if the container's only item, not after the text in
+// the text run's anonymous item (cricket.com.au's toggles: a label's
+// ::after highlight, centred by align-items and justify-content, was
+// under the next option). Places are Chrome's.
+func TestFlexAbsBesideText(t *testing.T) {
+	for _, c := range []struct {
+		box    string
+		x, y   float32
+		absBox string
+	}{
+		{"display:flex;align-items:center;justify-content:center", 0, 0, "width:100%;height:100%"},
+		{"display:flex;align-items:flex-end;justify-content:flex-end", 150, 30, "width:50px;height:10px"},
+		{"display:flex;flex-direction:column;align-items:center;justify-content:center", 75, 15, "width:50px;height:10px"},
+		{"display:grid;place-items:center", 75, 15, "width:50px;height:10px"},
+	} {
+		p, doc := lay(t, `<!doctype html><body style="margin:0"><div style="position:relative;width:200px;height:40px;`+c.box+`">Text<div id="a" style="position:absolute;`+c.absBox+`"></div></div>`, 800)
+		if r := rect(t, p, doc, "a"); r[0] != c.x || r[1] != c.y {
+			t.Errorf("%s: at %v,%v, want %v,%v", c.box, r[0], r[1], c.x, c.y)
+		}
+	}
+}
+
+// A stretched flex item's height is definite for its children's
+// percentages once its line is sized, though the container's height is
+// auto; and a stretched grid item's too (cricket.com.au's series logos,
+// height: 100% of a card's stretched side, were their own height).
+// Heights are Chrome's.
+func TestStretchedItemPercentHeights(t *testing.T) {
+	tall := `<div style="height:130px;width:100px"></div>`
+	for _, c := range []struct{ name, src string }{
+		{"block in a flex item", `<div style="display:flex;width:400px"><div><div id="a" style="height:100%;width:50px"></div></div>` + tall + `</div>`},
+		{"centred in a flex item", `<div style="display:flex;width:400px"><div style="display:flex;align-items:center"><div id="a" style="height:100%;width:50px"></div></div>` + tall + `</div>`},
+		{"in a grid item", `<div style="display:grid;width:400px;grid-template-columns:100px 100px"><div><div id="a" style="height:100%">x</div></div>` + tall + `</div>`},
+	} {
+		p, doc := lay(t, `<!doctype html><body style="margin:0">`+c.src, 800)
+		if r := rect(t, p, doc, "a"); r[3] != 130 {
+			t.Errorf("%s: %v high, want 130", c.name, r[3])
+		}
+	}
+	// (not stretched: the percentage is of nothing)
+	p, doc := lay(t, `<!doctype html><body style="margin:0"><div style="display:flex;width:400px;align-items:flex-start"><div><div id="a" style="height:100%;width:50px"></div></div>`+tall+`</div>`, 800)
+	if r := rect(t, p, doc, "a"); r[3] != 0 {
+		t.Errorf("not stretched: %v high, want 0", r[3])
+	}
+}
+
+// A text field sized by a percentage width, as a flex or grid item, adds
+// nothing to its container's min-content width, so a flex item holding
+// one gives way to share a row (cricket.com.au's filters); one of auto
+// width holds its default width. Widths are Chrome's.
+func TestFlexPercentFieldGivesWay(t *testing.T) {
+	rest := `<div style="width:100%"></div><div style="width:100%"></div></div>`
+	for _, inner := range []string{"display:flex", "display:grid", "display:inline-flex;width:100%"} {
+		p, doc := lay(t, `<!doctype html><body style="margin:0"><div style="display:flex;width:300px"><div id="a" style="width:100%"><div style="`+inner+`"><input style="width:100%"></div></div>`+rest, 800)
+		if r := rect(t, p, doc, "a"); r[2] != 100 {
+			t.Errorf("%s: %v wide, want 100", inner, r[2])
+		}
+	}
+	p, doc := lay(t, `<!doctype html><body style="margin:0"><div style="display:flex;width:100px"><input id="a"></div>`, 800)
+	if r := rect(t, p, doc, "a"); r[2] <= 100 {
+		t.Errorf("auto width: %v wide, want its default", r[2])
+	}
+}

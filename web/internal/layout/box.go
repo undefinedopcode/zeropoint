@@ -798,8 +798,12 @@ func normalize(b *Box) {
 		}
 		run = nil
 	}
+	fg := b.Style != nil && (isFlex(b) || isGrid(b))
 	for _, c := range flat {
-		if c.Kind == Block && !outOfFlow(c) {
+		if c.Kind == Block && (!outOfFlow(c) || fg && isAbs(c)) {
+			// (A flex or grid container's absolutely positioned
+			// children are its own, placed as if its only item, not in
+			// a text run's anonymous item.)
 			flush()
 			c.Parent = b
 			out = append(out, c)
