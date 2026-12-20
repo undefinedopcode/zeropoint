@@ -513,12 +513,21 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		r.children(n, m.Mul(r.d.viewBoxXform(n, x, y, w, h)), st)
 		r.vp = vp
 	case "use":
-		href := strings.TrimPrefix(p["href"], "#")
-		ref := r.d.ids[href]
+		d, ref := r.d, r.d.ids[strings.TrimPrefix(p["href"], "#")]
+		if f, id, ok := strings.Cut(p["href"], "#"); ok && f != "" && r.d.Image != nil {
+			// Another file's (a sprite's icon): drawn with its
+			// document's ids and style rules.
+			ref = nil
+			if pic := r.d.Image(f); pic != nil && pic.Doc != nil {
+				d, ref = pic.Doc, pic.Doc.ids[id]
+			}
+		}
 		if ref == nil || r.used[ref] {
 			break
 		}
 		r.used[ref] = true
+		own := r.d
+		r.d = d
 		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
 		mm := m.Mul(icon.Affine{1, 0, 0, 1, x, y})
 		if ref.name == "symbol" || ref.name == "svg" {
@@ -535,6 +544,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 			r.draw(ref, mm, st)
 		}
 		delete(r.used, ref)
+		r.d = own
 	default:
 		if segs := r.shape(n.name, p); segs != nil && st.visible {
 			r.paintShape(segs, n.name, m, st)
