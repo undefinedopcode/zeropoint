@@ -129,6 +129,9 @@ func (e *scriptEnv) setupNet() {
 		took := time.Since(start)
 		e.waiting.Add(-1)
 		e.logRequest(req, reply, len(data), took, err)
+		if err == nil {
+			saveBody(req.Method, e.resolve(req.URL), reply, data)
+		}
 		out := vm.NewObject()
 		if err != nil {
 			out.Set("error", js.Str(err.Error()))
@@ -149,6 +152,9 @@ func (e *scriptEnv) setupNet() {
 			took := time.Since(start)
 			e.post(func() {
 				e.logRequest(req, reply, len(data), took, err)
+				if err == nil {
+					saveBody(req.Method, e.resolve(req.URL), reply, data)
+				}
 				if err != nil {
 					e.call(done, js.Undefined, vm.ToValue(err.Error()), js.Null, js.Null)
 					return
@@ -191,6 +197,8 @@ func (e *scriptEnv) setupNet() {
 			e.post(func() { say(vm.ToValue("head"), vm.ToValue(reply)) })
 			buf := make([]byte, 64<<10)
 			total := 0
+			var kept []byte // (for ZEROPOINT_WEB_SAVE)
+			keep := wantSave(e.resolve(req.URL))
 			for {
 				n, rerr := rc.Read(buf)
 				if n > 0 {
@@ -200,6 +208,9 @@ func (e *scriptEnv) setupNet() {
 						break
 					}
 					part := append([]byte(nil), buf[:n]...)
+					if keep {
+						kept = append(kept, part...)
+					}
 					e.post(func() { say(vm.ToValue("data"), vm.ToValue(vm.NewArrayBuffer(part))) })
 				}
 				if rerr == io.EOF {
@@ -214,6 +225,9 @@ func (e *scriptEnv) setupNet() {
 			e.post(func() {
 				delete(e.fetches, id)
 				e.logRequest(req, reply, total, took, err)
+				if err == nil {
+					saveBody(req.Method, e.resolve(req.URL), reply, kept)
+				}
 				if err != nil {
 					say(vm.ToValue("error"), vm.ToValue(err.Error()))
 				} else {
