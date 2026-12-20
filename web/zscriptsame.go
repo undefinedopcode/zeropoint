@@ -412,6 +412,7 @@ func (e *scriptEnv) parsedInert(o *scriptEnv, made []*dom.Node) {
 			if x.Type == dom.ElementNode && x.Tag == "script" && x.Namespace == "" {
 				e.ran[x] = true
 				o.ran[x] = true
+				x.Started = true
 			}
 			return true
 		})
@@ -445,4 +446,19 @@ func (e *scriptEnv) winProxyOf(x *Zero) js.Value {
 		return js.Null
 	}
 	return e.call(e.winProxyFn, js.Undefined, e.vm.ToValue(x.winHandle()))
+}
+
+// inertScripts marks the scripts of root, a document parsed without a
+// window (DOMParser's, an XHR's), already started: they never run, even
+// imported or adopted into a window's document.
+func inertScripts(root *dom.Node) *dom.Node {
+	if root != nil {
+		root.Walk(func(x *dom.Node) bool {
+			if x.Type == dom.ElementNode && x.Tag == "script" {
+				x.Started = true
+			}
+			return true
+		})
+	}
+	return root
 }

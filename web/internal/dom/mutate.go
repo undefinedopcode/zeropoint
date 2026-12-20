@@ -34,7 +34,7 @@ func (d *Document) NewComment(s string) *Node {
 // Clone is a copy of n (deep: with its subtree), not in the tree.
 func (n *Node) Clone(deep bool) *Node {
 	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data, CDATA: n.CDATA,
-		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty}
+		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty, Started: n.Started}
 	if deep {
 		for k := n.FirstChild; k != nil; k = k.Next {
 			c.appendRaw(k.Clone(true))
@@ -70,7 +70,26 @@ func (d *Document) ParseFragment(ctx *Node, s string) *Node {
 	for _, h := range nodes {
 		f.appendRaw(d.convert(h))
 	}
+	// Scripts parsed as a fragment don't run (but see Unstart).
+	f.Walk(func(x *Node) bool {
+		if x.Type == ElementNode && x.Tag == "script" {
+			x.Started = true
+		}
+		return true
+	})
 	return f
+}
+
+// Unstart clears "already started" on the scripts in n's subtree, for
+// fragments whose scripts do run (createContextualFragment,
+// document.write).
+func (n *Node) Unstart() {
+	n.Walk(func(x *Node) bool {
+		if x.Type == ElementNode && x.Tag == "script" {
+			x.Started = false
+		}
+		return true
+	})
 }
 
 // voids are elements with no end tag.

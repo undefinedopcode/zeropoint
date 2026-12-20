@@ -102,6 +102,10 @@ type Node struct {
 	// false, when the document's ordered ones run in the order they were
 	// put in.
 	ForceAsync bool
+	// Started is a <script>'s "already started": one that ran, or that
+	// came from markup parsed as a fragment (innerHTML and the like) or
+	// for a document without a window, never runs. Cloning keeps it.
+	Started bool
 
 	classes []string // cached split of the class attribute
 	clsSrc  string

@@ -1425,6 +1425,19 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		}
 		n.InsertBefore(f, nil) // scripts in it don't run
 	})
+	// setHTMLUnsafe(html): innerHTML's setter, as a method (its scripts
+	// don't run either).
+	e.method(el, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
+		f := e.docOf(n).ParseFragment(n, c.Arg(0).String())
+		if n.Is(atom.Template) {
+			n = e.templateContent(n)
+		}
+		for n.FirstChild != nil {
+			n.RemoveChild(n.FirstChild)
+		}
+		n.InsertBefore(f, nil)
+		return js.Undefined
+	})
 	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v js.Value) {
 		if p := n.Parent; p != nil {
 			f := e.docOf(n).ParseFragment(p, v.String())

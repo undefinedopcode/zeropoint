@@ -918,7 +918,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		default:
 			panic(vm.TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + t + "' is not a valid enum value of type SupportedType."))
 		}
-		return e.wrap(madeBy(parse(c.Arg(0).String(), c.Arg(1).String()), e.thisEnv(c)))
+		return e.wrap(madeBy(inertScripts(parse(c.Arg(0).String(), c.Arg(1).String())), e.thisEnv(c)))
 	}), js.Default)
 	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
 	e.ifaceObject("DOMParser", parser, parserProto)
@@ -1188,6 +1188,7 @@ func (e *scriptEnv) write(s string) {
 		return
 	}
 	f := e.d.dom.ParseFragment(at.Parent, s)
+	f.Unstart() // (written scripts run)
 	added := children(f)
 	at.Parent.InsertBefore(f, nil)
 	for _, a := range added {

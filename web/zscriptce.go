@@ -627,6 +627,14 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		}
 		n.InsertBefore(f, nil)
 	})
+	e.method(sr, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
+		f := e.docOf(n).ParseFragment(n.Host(), c.Arg(0).String())
+		for n.FirstChild != nil {
+			n.RemoveChild(n.FirstChild)
+		}
+		n.InsertBefore(f, nil)
+		return js.Undefined
+	})
 	e.method(sr, "getElementById", func(n *dom.Node, c js.Call) any {
 		id := c.Arg(0).String()
 		return n.Find(func(x *dom.Node) bool { return x.ID() == id })

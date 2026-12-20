@@ -1238,10 +1238,11 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			e.linkSheet(x)
 			return true
 		}
-		if !runnable(x) || e.ran[x] || !x.Connected() || e.z.ownScriptsOff {
+		if !runnable(x) || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
 			return true
 		}
 		e.ran[x] = true
+		x.Started = true
 		if !e.cspScriptOK(x, e.resolveIf(x.Attr("src")), x.TextContent()) {
 			if x.HasAttr("src") {
 				e.post(func() { e.fireOn(x, "error", false) })

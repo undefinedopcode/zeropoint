@@ -141,6 +141,14 @@ func (e *scriptEnv) setupNet() {
 		out.Set("buf", vm.NewArrayBuffer(data).Value())
 		return out.Value()
 	})
+	// scriptsRunnable(node): createContextualFragment's scripts run when
+	// inserted (unlike innerHTML's, which it's made with).
+	host.SetOperation("scriptsRunnable", 1, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			n.Unstart()
+		}
+		return js.Undefined
+	})
 	host.SetOperation("request", 0, func(c js.Call) js.Value {
 		req, body := args(c)
 		done := c.Arg(2)
@@ -264,7 +272,7 @@ func (e *scriptEnv) setupNet() {
 			return js.Null
 		}
 		d.URL = c.Arg(2).String()
-		return e.wrap(madeBy(d.Root, e))
+		return e.wrap(madeBy(inertScripts(d.Root), e))
 	})
 	host.SetOperation("utf8", 0, func(c js.Call) js.Value {
 		var b []byte

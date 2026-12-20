@@ -5906,7 +5906,9 @@
             if (ctrl) try { ctrl.enqueue(new Uint8Array(a)); } catch (x) {}
             return;
           case "end":
-            if (ctrl) try { ctrl.close(); } catch (x) {}
+            // A BYOB read waiting as the body ends is answered with no bytes
+            // (closing doesn't settle it: the source must respond).
+            if (ctrl) try { ctrl.close(); if (ctrl.byobRequest) ctrl.byobRequest.respond(0); } catch (x) {}
             state = "done";
             return;
           case "error":
@@ -5933,6 +5935,139 @@
   };
   def(g, "AbortSignal", AbortSignal);
   def(g, "AbortController", AbortController);
+
+  // ------------------------------------------ Prioritized Task Scheduling --
+  // scheduler.postTask and scheduler.yield: tasks run one a task, the
+  // highest priority first (a yield's continuation ahead of tasks of its
+  // priority); TaskController's signal carries a priority it can change.
+  var taskPriorities = ["user-blocking", "user-visible", "background"];
+  function checkPriority(p, what) {
+    if (taskPriorities.indexOf(p) < 0) throw new TypeError("Failed to execute '" + what + "': The provided value '" + p + "' is not a valid enum value of type TaskPriority.");
+    return p;
+  }
+  function TaskSignal() { throw new TypeError("Illegal constructor"); }
+  TaskSignal.prototype = Object.create(AbortSignal.prototype, { constructor: { value: TaskSignal, writable: true, configurable: true } });
+  Object.setPrototypeOf(TaskSignal, AbortSignal);
+  host.handlerProps(TaskSignal.prototype, "prioritychange");
+  Object.defineProperty(TaskSignal.prototype, "priority", { get: function () { return this[$$slot].priority; }, configurable: true, enumerable: true });
+  TaskSignal.any = function (signals, init) {
+    var c = new TaskController({ priority: init && init.priority !== undefined && !(init.priority instanceof TaskSignal) ? init.priority : "user-visible" });
+    Array.prototype.forEach.call(signals, function (x) {
+      if (x.aborted) c.abort(x.reason);
+      else x.addEventListener("abort", function () { c.abort(x.reason); });
+    });
+    return c.signal;
+  };
+  function newTaskSignal(priority) {
+    var sig = new AbortSignal();
+    Object.setPrototypeOf(sig, TaskSignal.prototype);
+    sig[$$slot] = { priority: priority, changing: false };
+    return sig;
+  }
+  function TaskPriorityChangeEvent(type, init) {
+    var e = new Event(type, init);
+    Object.setPrototypeOf(e, TaskPriorityChangeEvent.prototype);
+    if (!init || init.previousPriority === undefined) throw new TypeError("Failed to construct 'TaskPriorityChangeEvent': required member previousPriority is undefined.");
+    Object.defineProperty(e, "previousPriority", { value: checkPriority(String(init.previousPriority), "TaskPriorityChangeEvent"), enumerable: true });
+    return e;
+  }
+  TaskPriorityChangeEvent.prototype = Object.create(Event.prototype, { constructor: { value: TaskPriorityChangeEvent, writable: true, configurable: true } });
+  function TaskController(init) {
+    var p = init && init.priority !== undefined ? checkPriority(String(init.priority), "TaskController") : "user-visible";
+    this.signal = newTaskSignal(p);
+  }
+  TaskController.prototype = Object.create(AbortController.prototype, { constructor: { value: TaskController, writable: true, configurable: true } });
+  Object.setPrototypeOf(TaskController, AbortController);
+  TaskController.prototype.setPriority = function (p) {
+    p = checkPriority(String(p), "setPriority");
+    var sl = this.signal[$$slot];
+    if (sl.changing) throw new DOMException("Failed to execute 'setPriority': The priority is already being changed.", "NotAllowedError");
+    if (sl.priority === p) return;
+    var was = sl.priority;
+    sl.changing = true;
+    sl.priority = p;
+    try { this.signal.dispatchEvent(new TaskPriorityChangeEvent("prioritychange", { previousPriority: was })); } finally { sl.changing = false; }
+  };
+  var taskQueues = { "user-blocking": [[], []], "user-visible": [[], []], "background": [[], []] }, taskRunQueued = false;
+  function taskPick() {
+    for (var i = 0; i < 3; i++) {
+      var qs = taskQueues[taskPriorities[i]];
+      for (var j = 0; j < 2; j++) if (qs[j].length) return qs[j].shift();
+    }
+    return null;
+  }
+  function tasksWaiting() {
+    for (var i = 0; i < 3; i++) { var qs = taskQueues[taskPriorities[i]]; if (qs[0].length || qs[1].length) return true; }
+    return false;
+  }
+  function taskMove(t) { // its signal's priority changed
+    for (var i = 0; i < 3; i++) {
+      var qs = taskQueues[taskPriorities[i]];
+      for (var j = 0; j < 2; j++) {
+        var k = qs[j].indexOf(t);
+        if (k >= 0) { qs[j].splice(k, 1); taskQueues[t.priority()][t.cont ? 0 : 1].push(t); return; }
+      }
+    }
+  }
+  function taskKick() {
+    if (taskRunQueued) return;
+    taskRunQueued = true;
+    g.setTimeout(function () {
+      taskRunQueued = false;
+      var t = taskPick();
+      if (t) t.run();
+      if (tasksWaiting()) taskKick();
+    }, 0);
+  }
+  function taskPost(run, opts, cont, what) {
+    return new Promise(function (resolve, reject) {
+      var sig = opts && opts.signal, fixed = opts && opts.priority !== undefined ? checkPriority(String(opts.priority), what) : null;
+      if (sig != null && !(sig instanceof AbortSignal)) throw new TypeError("Failed to execute '" + what + "' on 'Scheduler': member signal is not of type AbortSignal.");
+      if (sig && sig.aborted) { reject(sig.reason); return; }
+      var delay = opts && opts.delay !== undefined ? Math.max(0, Number(opts.delay) || 0) : 0;
+      var t = { cont: cont, done: false, queued: false };
+      t.priority = function () { return fixed || (sig instanceof TaskSignal ? sig.priority : "user-visible"); };
+      function unqueue() {
+        var qs = taskQueues[t.priority()];
+        for (var j = 0; j < 2; j++) { var k = qs[j].indexOf(t); if (k >= 0) qs[j].splice(k, 1); }
+      }
+      t.run = function () {
+        if (t.done) return;
+        t.done = true;
+        try { resolve(run()); } catch (e) { reject(e); }
+      };
+      if (sig) {
+        sig.addEventListener("abort", function () { if (t.done) return; t.done = true; unqueue(); reject(sig.reason); });
+        if (sig instanceof TaskSignal && !fixed) sig.addEventListener("prioritychange", function () { if (!t.done && t.queued) taskMove(t); });
+      }
+      function enqueue() {
+        if (t.done) return;
+        t.queued = true;
+        taskQueues[t.priority()][cont ? 0 : 1].push(t);
+        taskKick();
+      }
+      if (delay > 0) g.setTimeout(enqueue, delay); else enqueue();
+    });
+  }
+  function Scheduler() { throw new TypeError("Illegal constructor"); }
+  Scheduler.prototype.postTask = function postTask(callback, options) {
+    if (typeof callback !== "function") return Promise.reject(new TypeError("Failed to execute 'postTask' on 'Scheduler': parameter 1 is not of type 'SchedulerPostTaskCallback'."));
+    try { return taskPost(function () { return callback(); }, options || {}, false, "postTask"); } catch (e) { return Promise.reject(e); }
+  };
+  Scheduler.prototype.yield = function yield_() {
+    return taskPost(function () { return undefined; }, {}, true, "yield");
+  };
+  Object.defineProperty(Scheduler.prototype, "yield", { value: Scheduler.prototype.yield, writable: true, configurable: true });
+  Object.defineProperty(Scheduler.prototype.yield, "name", { value: "yield" });
+  [Scheduler, TaskController, TaskSignal, TaskPriorityChangeEvent].forEach(function (c) {
+    Object.defineProperty(c.prototype, Symbol.toStringTag, { value: c.name, configurable: true });
+  });
+  def(g, "Scheduler", Scheduler);
+  def(g, "TaskController", TaskController);
+  def(g, "TaskSignal", TaskSignal);
+  def(g, "TaskPriorityChangeEvent", TaskPriorityChangeEvent);
+  var theScheduler = Object.create(Scheduler.prototype);
+  Object.defineProperty(g, "scheduler", { get: function () { return theScheduler; }, configurable: true, enumerable: true });
 
   // --------------------------------------------------- XMLHttpRequest --
   function XMLHttpRequest() {
@@ -6389,6 +6524,7 @@
     var frag = doc.createDocumentFragment();
     var c = t.content;
     while (c.firstChild) frag.appendChild(c.firstChild);
+    host.scriptsRunnable(frag);
     return frag;
   });
   method("toString", 0, function () {
