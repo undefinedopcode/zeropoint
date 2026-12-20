@@ -444,8 +444,27 @@ func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 		}
 		return mn, mn
 	}
-	for _, c := range l.columns(b, tg) {
+	cols := l.columns(b, tg)
+	for _, c := range cols {
 		mn, mx = mn+c.mn, mx+c.mx
+	}
+	if scalesColumns(b) {
+		// Wide enough that its percentage columns get their
+		// percentages and the rest what's left (Blink's: a 50% column
+		// that wants 100px wants a table of 200px).
+		var maxPct, nonPct float32
+		left := float32(100)
+		for _, c := range cols {
+			if c.pct > 0 {
+				p := min(c.pct, left)
+				maxPct = max(maxPct, c.mx*100/max(p, 0.01))
+				left -= p
+			} else {
+				nonPct += c.mx
+			}
+		}
+		nonPct = nonPct * 100 / max(left, 0.01)
+		mx = min(max(mx, nonPct, maxPct), tableMaxWidth)
 	}
 	mn, mx = mn+gaps, mx+gaps
 	for _, c := range tg.caps {
@@ -453,6 +472,65 @@ func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 		mn = max(mn, cmn-(b.B[1]+b.B[3]+b.P[1]+b.P[3]))
 	}
 	return mn, max(mn, mx)
+}
+
+// scalesColumns says whether table t's max-content width is widened for
+// its percentage columns (Blink's ShouldScaleColumnsForSelf): not when
+// it's in a cell of an auto-width table, or one spanning columns, where
+// the outer table's columns would take the widening on.
+func scalesColumns(t *Box) bool {
+	if inFlexOrGridItem(t) {
+		return false
+	}
+	for t != nil {
+		if w := t.Style.Width; w.Kind == style.Fixed && !w.HasPct() {
+			return true // (as wide as it says)
+		}
+		cb := t.Parent
+		for cb != nil && dk(cb) != style.DisplayTableCell && (cb.Style == nil || cb.Style.Width.Kind == style.Auto) &&
+			!(cb.Style != nil && (cb.Style.Position == "absolute" || cb.Style.Position == "fixed")) {
+			cb = cb.Parent
+		}
+		t = nil
+		if cb != nil && dk(cb) == style.DisplayTableCell && (cb.Style.Width.Kind == style.Auto || cb.Style.Width.HasPct()) {
+			tbl := cb.Parent
+			for tbl != nil && dk(tbl) != style.DisplayTable && dk(tbl) != style.DisplayInlineTable {
+				tbl = tbl.Parent
+			}
+			if tbl == nil || attrSpan(cb, "colspan", 1) > 1 || tbl.Style.Width.Kind == style.Auto {
+				return false
+			}
+			t = tbl
+		}
+	}
+	return true
+}
+
+// inFlexOrGridItem says whether box b sizes to fit a flex or grid item
+// (it, or what it's in up to one, of auto width), which takes a table's
+// max-content as its columns' sum, unwidened for percentages (Chrome's;
+// floats, inline-blocks and absolute boxes widen it).
+func inFlexOrGridItem(b *Box) bool {
+	for x := b; x != nil; x = x.Parent {
+		if p := x.Parent; p != nil {
+			switch dk(p) {
+			case style.DisplayFlex, style.DisplayInlineFlex, style.DisplayGrid, style.DisplayInlineGrid:
+				return true
+			}
+		}
+		if x == b {
+			continue
+		}
+		s := x.Style
+		if s == nil {
+			continue
+		}
+		if s.Float != "" && s.Float != "none" || s.Position == "absolute" || s.Position == "fixed" ||
+			dk(x) == style.DisplayInlineBlock || dk(x) == style.DisplayTableCell || s.Width.Kind != style.Auto {
+			return false
+		}
+	}
+	return false
 }
 
 // tableMaxWidth is the max-content width of a fixed-layout table with a

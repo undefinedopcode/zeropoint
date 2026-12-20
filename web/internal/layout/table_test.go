@@ -89,3 +89,29 @@ func TestTableFixedPercentColumnsFit(t *testing.T) {
 	checkBoxes(t, cell+t6+`<td id="a" style="width:400px"></td><td id="b" style="width:400px"></td></tr></table>`, 800,
 		[]box{{"t", 0, 0, 804, 10}, {"a", 0, 0, 402, 10}, {"b", 402, 0, 402, 10}})
 }
+
+// An auto-layout table's max-content is widened so its percentage
+// columns get their percentages (a 50% column wanting 103px wants a
+// 206px table) where it's sized to fit (a float, an inline-block, an
+// absolute box), but not in a flex or grid item, nor nested in an
+// auto-width table's cell. Widths are Chrome's.
+func TestTablePercentColumnsWiden(t *testing.T) {
+	cells := `<tr><td style="padding:1px;width:50%"><div style="width:101px"></div></td><td style="padding:1px;width:50%"><div style="width:8px"></div></td></tr>`
+	sum, wide := float32(2+103+2+10+2), float32(206+6)
+	for _, c := range []struct {
+		name, open, close string
+		want              float32
+	}{
+		{"float", `<div id="i" style="float:left">`, `</div>`, wide},
+		{"inline-block", `<div id="i" style="display:inline-block">`, `</div>`, wide},
+		{"absolute", `<div style="position:relative"><div id="i" style="position:absolute">`, `</div></div>`, wide},
+		{"flex item", `<div style="display:flex"><div id="i">`, `</div></div>`, sum},
+		{"grid item", `<div style="display:grid;grid-template-columns:auto 1fr"><div id="i">`, `</div><div></div></div>`, sum},
+		{"in an auto table's cell", `<div id="i" style="float:left"><table style="border-spacing:0"><tr><td style="padding:0">`, `</td></tr></table></div>`, sum},
+	} {
+		p, doc := lay(t, `<!doctype html><body style="margin:0"><div style="width:650px">`+c.open+`<table style="width:100%">`+cells+`</table>`+c.close+`</div>`, 800)
+		if r := rect(t, p, doc, "i"); r[2] != c.want {
+			t.Errorf("%s: %v wide, want %v", c.name, r[2], c.want)
+		}
+	}
+}
