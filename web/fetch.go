@@ -267,7 +267,30 @@ func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		t = s.gt
 	}
 	s.mu.Unlock()
-	return t.RoundTrip(req)
+	return t.RoundTrip(chromeCase(req))
+}
+
+// chromeCase is req with its client hints' names in lowercase, as
+// Chrome sends them over HTTP/1.1 too (sec-ch-ua, not Sec-Ch-Ua, which
+// Go makes of them; HTTP/2 has every name in lowercase). The request
+// itself keeps its names, which the fetcher reads.
+func chromeCase(req *http.Request) *http.Request {
+	var h http.Header
+	for k, v := range req.Header {
+		if strings.HasPrefix(k, "Sec-Ch-") {
+			if h == nil {
+				h = req.Header.Clone()
+			}
+			delete(h, k)
+			h[strings.ToLower(k)] = v
+		}
+	}
+	if h == nil {
+		return req
+	}
+	r := *req
+	r.Header = h
+	return &r
 }
 
 func (s *switchTransport) CloseIdleConnections() { s.closeIdle() }
