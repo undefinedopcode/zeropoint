@@ -196,6 +196,29 @@ func (z *Zero) reform(d *zeroDoc) {
 			}
 		}
 	}
+	if e := z.scriptsOn(); e != nil {
+		// A value a script gave an input out of the document is its
+		// field's once it's in; one a field had that has gone is kept.
+		if len(e.dirtyVals) > 0 {
+			for _, f := range nf.fields {
+				if dv, ok := e.dirtyVals[f.n]; ok {
+					if old == nil || old.byNode[f.n] == nil {
+						setFieldValue(nf, f, dv)
+					}
+					delete(e.dirtyVals, f.n)
+				}
+			}
+		}
+		if old != nil {
+			for _, of := range old.fields {
+				if nf.byNode[of.n] == nil && of.n.Is(atom.Input) {
+					if s, dirty := old.dirtyValue(of); dirty {
+						e.setDirty(of.n, s)
+					}
+				}
+			}
+		}
+	}
 	z.form = nf
 }
 
@@ -336,6 +359,9 @@ func (z *Zero) activate(n *dom.Node) {
 			z.fieldChanged(f)
 			return
 		case fieldRadio:
+			if z.form.value(f).checked {
+				return // (checked already: no input, no change)
+			}
 			z.form.pick(f)
 			z.fieldChanged(f)
 			return
@@ -346,7 +372,7 @@ func (z *Zero) activate(n *dom.Node) {
 
 // scriptSubmit is form.submit() (no event, no checks) and
 // requestSubmit() (as a submit button would).
-func (z *Zero) scriptSubmit(form *dom.Node, request bool) {
+func (z *Zero) scriptSubmit(form *dom.Node, request bool, submitter *dom.Node) {
 	z.traceNote("submit " + describeNode(form))
 	// The script may have built the form, or changed its fields, in this
 	// same task (sign-in pages post that way): find the fields again.
@@ -368,11 +394,15 @@ func (z *Zero) scriptSubmit(form *dom.Node, request bool) {
 		// A form without fields still goes to its action.
 		first = &zfield{n: form, form: form, kind: fieldHidden}
 	}
+	sub := formSelf // (submit(), requestSubmit(): the form, no button)
+	if submitter != nil && fm.byNode[submitter] != nil {
+		sub = fm.byNode[submitter]
+	}
 	if request {
-		z.submit(first, nil)
+		z.submit(first, sub)
 		return
 	}
-	z.submitNow(first, nil)
+	z.submitNow(first, sub)
 }
 
 func (z *Zero) scriptTitle(t string) {
@@ -678,7 +708,7 @@ func (z *Zero) submitting(form *dom.Node, submitter *zfield) bool {
 		return true
 	}
 	init := map[string]any{"submitter": nil}
-	if submitter != nil {
+	if submitter != nil && submitter.n != nil {
 		init["submitter"] = e.wrap(submitter.n)
 	}
 	return e.uiEvent(form, "SubmitEvent", "submit", true, true, init)

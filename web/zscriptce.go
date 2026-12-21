@@ -34,6 +34,7 @@ type ceDef struct {
 	disconnected  js.Value
 	adopted       js.Value
 	attrChanged   js.Value
+	formAssoc     bool // its class's static formAssociated
 	observed      map[string]bool
 }
 
@@ -126,6 +127,9 @@ func (e *scriptEnv) setupCustomElements() {
 		if len(r.defs) > 0 && e.connected(n) {
 			e.connectAll(n)
 		}
+		if e.faceOn {
+			e.faceNudge(nil)
+		}
 		for _, m := range mediaInserted(n) {
 			e.mediaNudge(m, "insert")
 		}
@@ -144,6 +148,9 @@ func (e *scriptEnv) setupCustomElements() {
 		e.trackMoved(n, from)
 		e.flowNote(from, n)
 		e.slotWatch(from)
+		if e.faceOn {
+			e.faceNudge(nil)
+		}
 		if len(r.defs) > 0 && e.connected(from) {
 			e.walkShadow(n, func(x *dom.Node) bool {
 				if x.State&dom.Custom != 0 {
@@ -158,6 +165,12 @@ func (e *scriptEnv) setupCustomElements() {
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)
+		}
+		if name == "type" && n.Is(atom.Input) {
+			e.inputTypeChanged(n, old, had)
+		}
+		if e.faceOn && (name == "disabled" || name == "form" || name == "id") {
+			e.faceNudge(nil)
 		}
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
 			e.z.iconLinksChanged(e.d)
@@ -262,6 +275,7 @@ func (e *scriptEnv) define(name string, ctorV, opts js.Value) {
 	def.disconnected = cb("disconnectedCallback")
 	def.adopted = cb("adoptedCallback")
 	def.attrChanged = cb("attributeChangedCallback")
+	def.formAssoc = ctor.Get("formAssociated").Truthy()
 	if !def.attrChanged.IsUndefined() {
 		if oa := ctor.Get("observedAttributes"); !oa.IsUndefined() {
 			from, _ := assertFunction(vm.Global().Get("Array").Object().Get("from"))
@@ -324,6 +338,10 @@ func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
 		return // failed: stays undefined
 	}
 	n.SetState(dom.Custom, true)
+	if def.formAssoc {
+		n.SetState(dom.FormAssociated, true)
+		e.faceNudge(n)
+	}
 	if !def.attrChanged.IsUndefined() {
 		for _, a := range append([]dom.Attr(nil), n.Attrs...) {
 			if def.observed[a.Name] {

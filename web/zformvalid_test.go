@@ -27,7 +27,7 @@ var n = inp("number", {min: 5}); n.value = "1"; var fired = 0; n.oninvalid = fun
 n.disabled = true; out.push(n.checkValidity(), n.validationMessage);
 JSON.stringify(out)`)
 	want := `["ab","http://x/","a@b.c,d@e.f","1e3","","","50","5","10","0.3",` +
-		`"","2024-02-29","","2026-W52","10:00:00.500","10:00:00","2026-01-01T10:00","#abcdef","#000000","",` +
+		`"","2024-02-29","","2026-W52","10:00:00.500","10:00:00","2026-01-01T10:00","#abcdef","#ff0000","",` +
 		`"typeMismatch","ok","typeMismatch","ok","ok","patternMismatch",` +
 		`"rangeOverflow","rangeUnderflow","stepMismatch","ok",` +
 		`"stepMismatch","ok","rangeUnderflow+rangeOverflow",` +

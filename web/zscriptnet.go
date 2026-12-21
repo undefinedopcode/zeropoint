@@ -409,6 +409,20 @@ func (e *scriptEnv) setupNet() {
 		e.popHook, _ = assertFunction(c.Arg(0))
 		return js.Undefined
 	})
+	// faceHook(fn): fn(el) is told of a form-associated custom element
+	// just upgraded, fn() that its forms or disabled states may have
+	// changed. customState(el, name, on): its custom state set.
+	host.SetOperation("faceHook", 1, func(c js.Call) js.Value {
+		e.faceHook, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	host.SetOperation("customState", 3, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			n.SetCustomState(c.Arg(1).String(), c.Arg(2).Truthy())
+			e.z.restyled()
+		}
+		return js.Undefined
+	})
 	// The Navigation API (navigation.go): navHook(fn), fn(phase, info)
 	// being the page's navigate events ("navigate": its answer) and
 	// commits ("commit"); navInfo() the entries ([url, key, id, same
@@ -1172,4 +1186,23 @@ func (e *scriptEnv) navCall(phase string, ev navEv) string {
 		return err
 	})
 	return out
+}
+
+// faceNudge tells the prelude that a form-associated custom element was
+// upgraded (n), or (nil) that the document changed in a way that may
+// change such elements' forms or disabled states.
+func (e *scriptEnv) faceNudge(n *dom.Node) {
+	f := e.faceHook
+	if f == nil {
+		return
+	}
+	var arg js.Value = js.Undefined
+	if n != nil {
+		e.faceOn = true
+		arg = e.wrap(n)
+	}
+	e.guard("a form-associated custom element", func() error {
+		_, err := f(js.Undefined, arg)
+		return err
+	})
 }

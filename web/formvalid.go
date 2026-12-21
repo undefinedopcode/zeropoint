@@ -6,6 +6,7 @@ package web
 // off the step, not the pattern's, a custom error).
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	jsatom "github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	jsre "github.com/undefinedopcode/zeropoint/web/internal/js/regexp"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"golang.org/x/net/html/atom"
 )
@@ -171,10 +173,15 @@ func sanitizeValue(n *dom.Node, t, v string) string {
 		}
 		return s
 	case "color":
-		if !reColor.MatchString(v) {
-			return "#000000"
+		if reColor.MatchString(v) {
+			return strings.ToLower(v)
 		}
-		return strings.ToLower(v)
+		// (any CSS colour, as browsers now take, in hex without alpha)
+		if c, ok := style.ParseColor(strings.TrimSpace(v)); ok && !strings.EqualFold(strings.TrimSpace(v), "currentcolor") {
+			b := func(x float32) int { return int(math.Round(float64(min(max(x, 0), 1)) * 255)) }
+			return fmt.Sprintf("#%02x%02x%02x", b(c.R), b(c.G), b(c.B))
+		}
+		return "#000000"
 	}
 	return v
 }

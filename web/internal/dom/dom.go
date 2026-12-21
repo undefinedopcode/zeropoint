@@ -140,6 +140,9 @@ const (
 	// Modal is a dialog's "is modal" (:modal): shown by showModal, in the
 	// top layer, the rest of the document inert.
 	Modal
+	// FormAssociated marks a form-associated custom element (its class's
+	// static formAssociated), upgraded: one of its form's controls.
+	FormAssociated
 )
 
 // CustomName says whether a tag is a valid custom element name: a
@@ -164,6 +167,8 @@ func CustomName(tag string) bool {
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// customStates are custom elements' custom state sets.
+	customStates map[*Node]map[string]bool
 	// Modal is the topmost modal dialog (nil: none): what isn't in it
 	// is inert (Inert).
 	Modal *Node

@@ -74,6 +74,9 @@ type zvalue struct {
 	checked bool
 	choice  string
 	chosen  map[string]bool // a multiple <select>'s
+	// picked says a select's choice was made (by the user, or a script
+	// setting it): till then its options' selected attributes decide.
+	picked bool
 	num     float64
 	color   zp.Color
 }
@@ -94,6 +97,7 @@ type zform struct {
 	focused   *zfield              // whose control has the focus
 	focusReq  string               // a control to give the focus to (WebState.FocusControl)
 	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
+	shape     uint64               // the document's Shape when its fields were found
 }
 
 var formInstances atomic.Uint64
@@ -101,7 +105,7 @@ var formInstances atomic.Uint64
 // parseForm finds the document's form controls, in document order.
 func parseForm(d *zeroDoc) *zform {
 	inst := formInstances.Add(1)
-	f := &zform{doc: d, byNode: map[*dom.Node]*zfield{}, byID: map[string]*zfield{}, vals: map[*zfield]*zvalue{}}
+	f := &zform{doc: d, byNode: map[*dom.Node]*zfield{}, byID: map[string]*zfield{}, vals: map[*zfield]*zvalue{}, shape: d.dom.Shape}
 	forms := map[string]*dom.Node{}
 	d.dom.Root.Walk(func(n *dom.Node) bool {
 		if n.Is(atom.Form) && n.ID() != "" {
@@ -288,6 +292,10 @@ type formPost struct {
 	from  *url.URL
 }
 
+// formSelf is the submitter of a form submitted by a script: the form
+// itself, with no button's name and value.
+var formSelf = &zfield{kind: fieldHidden}
+
 // submission is where submitting f's form goes, with submitter (nil:
 // none, Enter in a field) the button that did it; post is nil for a GET.
 func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
@@ -305,7 +313,7 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 		}
 	}
 	formAttr := func(name string) string {
-		if submitter != nil && submitter.n.HasAttr("form"+name) {
+		if submitter != nil && submitter.n != nil && submitter.n.HasAttr("form"+name) {
 			return submitter.n.Attr("form" + name)
 		}
 		return form.Attr(name)
@@ -708,7 +716,7 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		case f.multiple:
 			v.chosen[e.Value] = !v.chosen[e.Value]
 		default:
-			v.choice = e.Value
+			v.choice, v.picked = e.Value, true
 		}
 	case zp.ValueChanged:
 		v.num = e.Value
@@ -744,16 +752,45 @@ func (z *Zero) submit(f, submitter *zfield) {
 	if z.sandboxed("allow-forms") {
 		return // (a frame sandboxed without allow-forms submits nothing)
 	}
-	if !z.submitting(f.form, submitter) {
-		return // the page handles it
+	if z.firingSubmit[f.form] {
+		return // (requestSubmit in its own submit event)
 	}
-	z.submitNow(f, submitter)
+	// Interactive validation: an invalid control (an invalid event to
+	// each) stops it, unless the form or its submitter says not to.
+	if e := z.scriptsOn(); e != nil && f.form != nil && !f.form.HasAttr("novalidate") &&
+		!(submitter != nil && submitter.n != nil && submitter.n.HasAttr("formnovalidate")) && !e.formValid(f.form) {
+		return
+	}
+	if z.firingSubmit == nil {
+		z.firingSubmit = map[*dom.Node]bool{}
+	}
+	z.firingSubmit[f.form] = true
+	ok := z.submitting(f.form, submitter)
+	delete(z.firingSubmit, f.form)
+	pend, had := z.plannedSubmit[f.form]
+	delete(z.plannedSubmit, f.form)
+	switch {
+	case ok:
+		z.submitNow(f, submitter) // (it replaces one planned in the event)
+	case had:
+		pend() // (form.submit() in a cancelled event)
+	}
 }
 
 // submitNow submits without asking the page (form.submit()).
 func (z *Zero) submitNow(f, submitter *zfield) {
 	if z.form == nil || z.sandboxed("allow-forms") {
 		return
+	}
+	// (the fields as they are now: a script may have changed the form
+	// since these were found)
+	if g := z.form.byNode[f.n]; g != nil {
+		f = g
+	}
+	if submitter != nil && submitter.n != nil {
+		if g := z.form.byNode[submitter.n]; g != nil {
+			submitter = g
+		}
 	}
 	var method string
 	if f.form != nil {
@@ -782,6 +819,21 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
 		target = submitter.n.Attr("formtarget")
 	}
+	if z.firingSubmit[f.form] {
+		// (form.submit() in the form's submit event: planned, with the
+		// form's data now, and the submission the event is for replaces
+		// it unless the event is cancelled)
+		if z.plannedSubmit == nil {
+			z.plannedSubmit = map[*dom.Node]func(){}
+		}
+		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target) }
+		return
+	}
+	z.submitGo(u, post, link, target)
+}
+
+// submitGo navigates (the target it names) to a form's submission.
+func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 	if e := z.scriptsOn(); e != nil && e.trace {
 		how := "GET"
 		if post != nil {
@@ -858,6 +910,8 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 				if f.kind == fieldCheck {
 					v := fm.value(f)
 					v.checked = !v.checked
+				} else if fm.value(f).checked {
+					return true // (a checked radio button stays so: no input, no change)
 				} else {
 					fm.pick(f)
 				}
@@ -1130,4 +1184,358 @@ func (z *Zero) formFresh(n *dom.Node) {
 			return
 		}
 	}
+}
+
+// listed says whether x is a listed form control (form.elements has
+// them): input, select, textarea, button, fieldset, output, object, a
+// form-associated custom element.
+func listed(x *dom.Node) bool {
+	if x.Type != dom.ElementNode {
+		return false
+	}
+	if x.State&dom.FormAssociated != 0 {
+		return true
+	}
+	if x.Namespace != "" {
+		return false
+	}
+	switch x.Atom {
+	case atom.Input, atom.Select, atom.Textarea, atom.Button, atom.Fieldset, atom.Output, atom.Object:
+		return true
+	}
+	return false
+}
+
+// ownerForm is x's form: the one its form attribute names (when it's in
+// the document), or else the nearest form it's in.
+func ownerForm(x *dom.Node) *dom.Node {
+	if x.HasAttr("form") && x.Connected() {
+		if d := x.Doc(); d != nil {
+			if f := d.ByID(x.Attr("form")); f != nil && f.Is(atom.Form) {
+				return f
+			}
+		}
+		return nil
+	}
+	for p := x.Parent; p != nil; p = p.Parent {
+		if p.Is(atom.Form) {
+			return p
+		}
+	}
+	return nil
+}
+
+// formListed are form n's controls, in tree order: those in it, and
+// those elsewhere with a form attribute naming it.
+func formListed(n *dom.Node) []*dom.Node {
+	if !n.Is(atom.Form) { // (a fieldset's: those in it)
+		return descendants(n, listed)
+	}
+	root := n
+	if n.Connected() && n.Doc() != nil && n.Doc().Root != nil {
+		root = n.Doc().Root
+	}
+	out := []*dom.Node{}
+	root.Walk(func(x *dom.Node) bool {
+		if x != n && listed(x) && ownerForm(x) == n {
+			out = append(out, x)
+		}
+		return true
+	})
+	return out
+}
+
+// crlf is a textarea's text with its line breaks normalized (CR LF and
+// CR to LF), as its value has it.
+func crlf(s string) string {
+	if !strings.Contains(s, "\r") {
+		return s
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+}
+
+// optionText is an option's text: its text (scripts' aside), ASCII
+// white space stripped and collapsed.
+func optionText(o *dom.Node) string {
+	var b strings.Builder
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		for c := n.FirstChild; c != nil; c = c.Next {
+			switch {
+			case c.Type == dom.TextNode:
+				b.WriteString(c.Data)
+			case c.Type == dom.ElementNode && !c.Is(atom.Script):
+				walk(c)
+			}
+		}
+	}
+	walk(o)
+	return strings.Join(strings.FieldsFunc(b.String(), func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r'
+	}), " ")
+}
+
+// optionSelect is the select option o is in (directly, or in its
+// optgroup), or nil.
+func optionSelect(o *dom.Node) *dom.Node {
+	for p := o.Parent; p != nil; p = p.Parent {
+		if p.Is(atom.Select) {
+			return p
+		}
+		if !p.Is(atom.Optgroup) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// optionSelected says whether option o of select sel is selected: in a
+// multiple select, as the user and scripts left it (or its selected
+// attribute); in one that isn't, the first whose value is the select's.
+func (e *scriptEnv) optionSelected(sel, o *dom.Node) bool {
+	if fm, f := e.field(sel); f != nil && f.multiple {
+		v := fm.value(f)
+		if !sel.HasAttr("multiple") { // (no longer: the first chosen stays)
+			for _, x := range options(sel) {
+				if v.chosen[optionValue(x)] {
+					return x == o
+				}
+			}
+		}
+		return v.chosen[optionValue(o)]
+	}
+	if sel.HasAttr("multiple") {
+		return o.HasAttr("selected")
+	}
+	v := e.rawValue(sel)
+	for _, x := range options(sel) {
+		if optionValue(x) == v {
+			return x == o
+		}
+	}
+	return false
+}
+
+// submitButton says whether n is a submit button: a button whose type
+// is submit (or none, or one it doesn't know), or an input of type
+// submit or image.
+func submitButton(n *dom.Node) bool {
+	switch {
+	case n.Is(atom.Button):
+		t := strings.ToLower(n.Attr("type"))
+		return t != "button" && t != "reset"
+	case n.Is(atom.Input):
+		t := inputType(n)
+		return t == "submit" || t == "image"
+	}
+	return false
+}
+
+// cloneValues gives the controls in clone y the values (and checkedness)
+// those in n, which it's a clone of, have now: as browsers' cloning
+// steps copy them.
+func (e *scriptEnv) cloneValues(n, y *dom.Node) {
+	if n == nil || y == nil {
+		return
+	}
+	var walk func(a, b *dom.Node)
+	walk = func(a, b *dom.Node) {
+		if a.Type == dom.ElementNode && a.Namespace == "" && (a.Is(atom.Input) || a.Is(atom.Textarea)) {
+			if fm, f := e.field(a); f != nil {
+				if v, has := fm.vals[f]; has {
+					switch f.kind {
+					case fieldCheck, fieldRadio:
+						if v.checked {
+							b.SetAttr("checked", "")
+						} else {
+							b.RemoveAttr("checked")
+						}
+					case fieldTextArea:
+						setText(b, v.text)
+					default:
+						if s, dirty := fm.dirtyValue(f); dirty && b.Is(atom.Input) {
+							e.setDirty(b, s)
+						}
+					}
+				}
+			} else if dv, ok := e.dirtyVals[a]; ok && b.Is(atom.Input) {
+				e.setDirty(b, dv)
+			}
+		}
+		for ca, cb := a.FirstChild, b.FirstChild; ca != nil && cb != nil; ca, cb = ca.Next, cb.Next {
+			walk(ca, cb)
+		}
+	}
+	walk(n, y)
+}
+
+func (e *scriptEnv) setDirty(n *dom.Node, s string) {
+	if e.dirtyVals == nil {
+		e.dirtyVals = map[*dom.Node]string{}
+	}
+	e.dirtyVals[n] = s
+}
+
+// valueMode is an input type's value mode: "value" (its value is its
+// own), "default" (its value attribute), "default/on" (that, or "on"),
+// or "filename".
+func valueMode(t string) string {
+	switch t {
+	case "hidden", "submit", "image", "reset", "button":
+		return "default"
+	case "checkbox", "radio":
+		return "default/on"
+	case "file":
+		return "filename"
+	}
+	return "value"
+}
+
+// setFieldValue sets field f's value to s, as a script does.
+func setFieldValue(fm *zform, f *zfield, s string) {
+	v := fm.value(f)
+	switch f.kind {
+	case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
+		f.n.SetAttr("value", s)
+		f.value = s
+	case fieldSelect:
+		v.choice, v.picked = s, true
+	case fieldRange:
+		if x, err := strconv.ParseFloat(s, 64); err == nil {
+			v.num = x
+		}
+	case fieldColor:
+		v.color = zp.Hex(s)
+	default:
+		v.text = s
+	}
+}
+
+// domSelectValue is a select's value as its options' selected
+// attributes give it: the first selected one's, or the first option's.
+func domSelectValue(n *dom.Node) string {
+	os := options(n)
+	for _, o := range os {
+		if o.HasAttr("selected") {
+			return optionValue(o)
+		}
+	}
+	if len(os) > 0 && !listBox(n) {
+		return optionValue(os[0])
+	}
+	return "" // (a list box has none selected till one is)
+}
+
+// listBox says whether select n shows as a list box (multiple, or a
+// size over 1), not a drop-down, which always has one selected.
+func listBox(n *dom.Node) bool {
+	if n.HasAttr("multiple") {
+		return true
+	}
+	sz, err := strconv.Atoi(strings.TrimSpace(n.Attr("size")))
+	return err == nil && sz > 1
+}
+
+// firstEnabledOption is select n's first option that isn't disabled
+// (itself or by its optgroup), or nil.
+func firstEnabledOption(n *dom.Node) *dom.Node {
+	for _, o := range options(n) {
+		if o.HasAttr("disabled") {
+			continue
+		}
+		if p := o.Parent; p != nil && p.Is(atom.Optgroup) && p.HasAttr("disabled") {
+			continue
+		}
+		return o
+	}
+	return nil
+}
+
+// dirtyValue is field f's value as a string, and whether it differs from
+// the one the page gave it (its value is dirty, near enough).
+func (fm *zform) dirtyValue(f *zfield) (string, bool) {
+	v, ok := fm.vals[f]
+	if !ok {
+		return "", false
+	}
+	fr := f.fresh()
+	switch f.kind {
+	case fieldRange:
+		return strconv.FormatFloat(v.num, 'f', -1, 64), v.num != fr.num
+	case fieldColor:
+		return v.color.Hex(), v.color != fr.color
+	case fieldText, fieldPassword:
+		return v.text, v.text != fr.text
+	}
+	return "", false
+}
+
+// inputTypeChanged: input n's type changed (from old, none if !had): its
+// value carries over as the spec's value modes have it, and the form
+// has its new kind.
+func (e *scriptEnv) inputTypeChanged(n *dom.Node, old string, had bool) {
+	ot := "text"
+	if had {
+		ot = inputTypeOf(old)
+	}
+	nt := inputType(n)
+	om, nm := valueMode(ot), valueMode(nt)
+	if fm, f := e.field(n); f != nil {
+		cur, dirty := fm.dirtyValue(f)
+		e.z.reform(e.d)
+		fm = e.z.form
+		f2 := fm.byNode[n]
+		if f2 == nil {
+			return
+		}
+		switch {
+		case om == "value" && nm != "value":
+			delete(fm.vals, f2)
+			if dirty && cur != "" {
+				n.SetAttr("value", cur)
+				f2.value = cur
+			}
+		case om != "value" && nm == "value":
+			delete(fm.vals, f2)
+		case om == "value" && nm == "value":
+			delete(fm.vals, f2)
+			if dirty {
+				setFieldValue(fm, f2, cur)
+			}
+		}
+		fm.gen++
+		e.z.restyled()
+		return
+	}
+	dv, dirty := e.dirtyVals[n]
+	if om == "value" && nm != "value" {
+		delete(e.dirtyVals, n)
+		if dirty && dv != "" {
+			n.SetAttr("value", dv)
+		}
+	}
+}
+
+// inputTypeOf is the input type a type attribute of s gives.
+func inputTypeOf(s string) string {
+	t := strings.ToLower(strings.TrimSpace(s))
+	switch t {
+	case "hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time",
+		"datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button":
+		return t
+	}
+	return "text"
+}
+
+// formValid checks form's controls' constraints, firing invalid at each
+// that fails one; it says whether none did.
+func (e *scriptEnv) formValid(form *dom.Node) bool {
+	ok := true
+	for _, x := range formListed(form) {
+		if (x.Is(atom.Input) || x.Is(atom.Textarea) || x.Is(atom.Select)) && willValidate(x) && !e.validity(x).valid() {
+			ok = false
+			e.fire(x, newEvent("invalid", false, true))
+		}
+	}
+	return ok
 }

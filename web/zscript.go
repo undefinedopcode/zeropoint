@@ -290,6 +290,11 @@ type scriptEnv struct {
 	fs             fsState                 // fullscreen.go
 	pop            popState                // popover.go
 	popHook        callable                // the prelude's popover invoker activation
+	faceHook       callable                // the prelude's form-associated custom elements' (faceNudge)
+	faceOn         bool                    // there are some
+	// dirtyVals are the values scripts gave inputs the form doesn't have
+	// (not in the document): their value, not their value attribute.
+	dirtyVals map[*dom.Node]string
 	navHook        callable                // the prelude's navigate events (navigation.go)
 	notes          notesState              // notification.go
 	noteHookFn     js.Value                // hears notifications' events

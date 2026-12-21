@@ -32,12 +32,7 @@ type namedIndex struct {
 }
 
 // formControls are the controls form n has (form.elements).
-func formControls(n *dom.Node) []*dom.Node {
-	return descendants(n, func(x *dom.Node) bool {
-		return x.Is(atom.Input) || x.Is(atom.Select) || x.Is(atom.Textarea) || x.Is(atom.Button) || x.Is(atom.Fieldset) ||
-			x.Is(atom.Output) || x.Is(atom.Object)
-	})
-}
+func formControls(n *dom.Node) []*dom.Node { return formListed(n) }
 
 // formNamed are form n's controls with this id or name (image buttons
 // aside), or else its images with it.

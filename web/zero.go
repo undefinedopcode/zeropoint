@@ -42,6 +42,10 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	// firingSubmit are the forms whose submit event is being fired;
+	// plannedSubmit a form.submit() made in one (field, submitter).
+	firingSubmit  map[*dom.Node]bool
+	plannedSubmit map[*dom.Node]func()
 	// navDoc is the document whose navigation was last logged.
 	navDoc  *zeroDoc
 	con     consoleBuf // the console's lines (zconsole.go)

@@ -33,6 +33,7 @@ type ceDef struct {
 	disconnected  sobek.Value
 	adopted       sobek.Value
 	attrChanged   sobek.Value
+	formAssoc     bool
 	observed      map[string]bool
 }
 
@@ -157,6 +158,9 @@ func (e *scriptEnv) setupCustomElements() {
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)
+		}
+		if name == "type" && n.Is(atom.Input) {
+			e.inputTypeChanged(n, old, had)
 		}
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
 			e.z.iconLinksChanged(e.d)

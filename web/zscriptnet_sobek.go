@@ -373,6 +373,17 @@ func (e *scriptEnv) setupNet() {
 		e.popHook, _ = sobek.AssertFunction(c.Argument(0))
 		return sobek.Undefined()
 	})
+	host.Set("faceHook", func(c sobek.FunctionCall) sobek.Value {
+		e.faceHook, _ = sobek.AssertFunction(c.Argument(0))
+		return sobek.Undefined()
+	})
+	host.Set("customState", func(c sobek.FunctionCall) sobek.Value {
+		if n := e.nodeOf(c.Argument(0)); n != nil {
+			n.SetCustomState(c.Argument(1).String(), c.Argument(2).ToBoolean())
+			e.z.restyled()
+		}
+		return sobek.Undefined()
+	})
 	host.Set("markDDA", func(sobek.FunctionCall) sobek.Value { return sobek.Undefined() }) // (sobek has no [[IsHTMLDDA]])
 	host.Set("cssNames", func(sobek.FunctionCall) sobek.Value { return vm.ToValue(styleKeys()) })
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,

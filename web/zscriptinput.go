@@ -450,12 +450,39 @@ func (e *scriptEnv) setupInput() {
 			if !ok {
 				x = 0
 			}
-			x += dir * by * s
-			if lo, ok := valueNumber(t, n.Attr("min")); ok {
-				x = max(x, lo)
+			lo, hasLo := valueNumber(t, n.Attr("min"))
+			hi, hasHi := valueNumber(t, n.Attr("max"))
+			if hasLo && hasHi && hi < lo {
+				return js.Undefined
 			}
-			if hi, ok := valueNumber(t, n.Attr("max")); ok {
-				x = min(x, hi)
+			// The step base: min, or the value attribute, or 0 (a week's
+			// is a Monday).
+			base := 0.0
+			if t == "week" {
+				base = -259200000
+			}
+			if hasLo {
+				base = lo
+			} else if v, ok := valueNumber(t, n.Attr("value")); ok {
+				base = v
+			}
+			// A value off the steps goes to the next one in that direction
+			// (by aside); one on them moves by steps.
+			k := (x - base) / s
+			if r := math.Round(k); math.Abs(k-r) > 1e-9 {
+				if dir > 0 {
+					x = base + math.Ceil(k)*s
+				} else {
+					x = base + math.Floor(k)*s
+				}
+			} else {
+				x = base + (r+dir*by)*s
+			}
+			if hasLo && x < lo {
+				x = base + math.Ceil((lo-base)/s-1e-9)*s
+			}
+			if hasHi && x > hi {
+				x = base + math.Floor((hi-base)/s+1e-9)*s
 			}
 			setValue(n, numberValue(t, x))
 			return js.Undefined

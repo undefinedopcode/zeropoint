@@ -69,18 +69,143 @@
     } catch (e) { ev = null; }
     if (!ev || g.dispatchEvent(ev)) console.error("Uncaught " + (err && err.stack ? err.stack : err));
   });
-  // ElementInternals: form-associated custom elements' (values and
-  // validity aren't part of forms here) and custom states.
-  def(g.HTMLElement.prototype, "attachInternals", function () {
-    var el = this, states = new Set();
-    var i = {
-      states: states, form: null, labels: [], willValidate: false, validationMessage: "",
-      validity: { valid: true },
-      setFormValue: function () {}, setValidity: function () {},
-      checkValidity: function () { return true; }, reportValidity: function () { return true; }
-    };
-    Object.defineProperty(i, "shadowRoot", { get: function () { return el.shadowRoot; } });
+  // ElementInternals: custom states (:state()), and form-associated
+  // custom elements' part in forms: their values (FormData), validity,
+  // labels, and the callbacks for their form, a reset and being disabled.
+  var faceValues = new WeakMap(), faceElements = new WeakSet(), faceRefs = [], faceState = new WeakMap(), internalsOf = new WeakMap();
+  function faceCall(el, name, args) {
+    var f = el[name];
+    if (typeof f !== "function") return;
+    try { f.apply(el, args); } catch (e) { if (typeof g.reportError === "function") g.reportError(e); else console.error(e); }
+  }
+  function isFace(el) { return faceElements.has(el) || !!(el.constructor && el.constructor.formAssociated === true); }
+  function faceOwner(el) {
+    if (el.hasAttribute("form") && el.isConnected) {
+      var f = el.ownerDocument.getElementById(el.getAttribute("form"));
+      return f && f.localName === "form" ? f : null;
+    }
+    for (var p = el.parentNode; p; p = p.parentNode) if (p.nodeType === 1 && p.localName === "form") return p;
+    return null;
+  }
+  function faceDisabled(el) {
+    if (el.hasAttribute("disabled")) return true;
+    for (var c = el, p = el.parentElement; p; c = p, p = p.parentElement) {
+      if (p.localName === "fieldset" && p.hasAttribute("disabled")) {
+        var lg = null;
+        for (var k = p.firstElementChild; k; k = k.nextElementSibling) if (k.localName === "legend") { lg = k; break; }
+        if (!(lg && lg === c)) return true;
+      }
+    }
+    return false;
+  }
+  function faceNudge() {
+    for (var i = faceRefs.length - 1; i >= 0; i--) {
+      var el = faceRefs[i].deref();
+      if (!el) { faceRefs.splice(i, 1); continue; }
+      var st = faceState.get(el), owner = faceOwner(el), dis = faceDisabled(el);
+      if (owner !== st.owner) { st.owner = owner; faceCall(el, "formAssociatedCallback", [owner]); }
+      if (dis !== st.disabled) { st.disabled = dis; faceCall(el, "formDisabledCallback", [dis]); }
+    }
+  }
+  if (host.faceHook) host.faceHook(function (el) {
+    if (el && !faceElements.has(el)) {
+      faceElements.add(el); faceRefs.push(new WeakRef(el)); faceState.set(el, { owner: null, disabled: false });
+    }
+    faceNudge();
+  });
+  function CustomStateSet() { throw new TypeError("Illegal constructor"); }
+  var statesOf = new WeakMap();
+  function stateSet(el) {
+    var s = Object.create(CustomStateSet.prototype);
+    statesOf.set(s, { el: el, set: new Set() });
+    return s;
+  }
+  function stateData(s) { var d = statesOf.get(s); if (!d) throw new TypeError("Illegal invocation"); return d; }
+  CustomStateSet.prototype = {
+    constructor: CustomStateSet,
+    add: function add(v) { var d = stateData(this); v = String(v); d.set.add(v); host.customState(d.el, v, true); return this; },
+    delete: function (v) { var d = stateData(this); v = String(v); var r = d.set.delete(v); if (r) host.customState(d.el, v, false); return r; },
+    has: function has(v) { return stateData(this).set.has(String(v)); },
+    clear: function clear() { var d = stateData(this); d.set.forEach(function (v) { host.customState(d.el, v, false); }); d.set.clear(); },
+    forEach: function forEach(cb, thisArg) { var self = this; stateData(this).set.forEach(function (v) { cb.call(thisArg, v, v, self); }); },
+    keys: function keys() { return stateData(this).set.values(); },
+    values: function values() { return stateData(this).set.values(); },
+    entries: function entries() { return stateData(this).set.entries(); },
+    get size() { return stateData(this).set.size; }
+  };
+  CustomStateSet.prototype[Symbol.iterator] = CustomStateSet.prototype.values;
+  def(g, "CustomStateSet", CustomStateSet);
+  function ElementInternals() { throw new TypeError("Illegal constructor"); }
+  var intData = new WeakMap();
+  function idata(i, what) {
+    var d = intData.get(i);
+    if (!d) throw new TypeError("Illegal invocation");
+    if (what && !isFace(d.el)) throw new DOMException("Failed to execute '" + what + "' on 'ElementInternals': The target element is not a form-associated custom element.", "NotSupportedError");
+    return d;
+  }
+  var noFlags = { valueMissing: false, typeMismatch: false, patternMismatch: false, tooLong: false, tooShort: false, rangeUnderflow: false, rangeOverflow: false, stepMismatch: false, badInput: false, customError: false };
+  function faceWillValidate(el) { return !faceDisabled(el) && !el.hasAttribute("readonly") && !el.closest("datalist"); }
+  function faceValid(el) { var d = intData.get(internalsOf.get(el)); return !d || d.valid; }
+  function faceCheck(el, report) {
+    if (!faceWillValidate(el) || faceValid(el)) return true;
+    el.dispatchEvent(new g.Event("invalid", { cancelable: true }));
+    return false;
+  }
+  ElementInternals.prototype = {
+    constructor: ElementInternals,
+    setFormValue: function setFormValue(value, state) {
+      var d = idata(this, "setFormValue");
+      if (value instanceof FormData) { var c = new FormData(); c[$$list] = value[$$list].slice(); value = c; }
+      else if (value !== null && value !== undefined && !(value instanceof Blob)) value = String(value);
+      else if (value === undefined) value = null;
+      faceValues.set(d.el, value);
+    },
+    setValidity: function setValidity(flags, message, anchor) {
+      var d = idata(this, "setValidity"), f = {}, any = false;
+      flags = flags === undefined ? {} : Object(flags);
+      for (var k in noFlags) { f[k] = !!flags[k]; if (f[k]) any = true; }
+      if (any && (message === undefined || String(message) === "")) throw new TypeError("Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
+      d.flags = f; d.valid = !any; d.message = any ? String(message) : "";
+    },
+    checkValidity: function checkValidity() { return faceCheck(idata(this, "checkValidity").el, false); },
+    reportValidity: function reportValidity() { return faceCheck(idata(this, "reportValidity").el, true); },
+    get form() { var d = idata(this, "form"); return faceOwner(d.el); },
+    get labels() {
+      var el = idata(this, "labels").el, out = [], ls = el.ownerDocument.querySelectorAll("label");
+      for (var i = 0; i < ls.length; i++) {
+        var l = ls[i], f = l.getAttribute("for");
+        if (f !== null ? f !== "" && el.id === f && el.ownerDocument.getElementById(f) === el : l.contains(el)) out.push(l);
+      }
+      return out;
+    },
+    get willValidate() { return faceWillValidate(idata(this, "willValidate").el); },
+    get validity() {
+      var d = idata(this, "validity"), f = d.flags || noFlags, v = {};
+      for (var k in noFlags) v[k] = f[k];
+      v.valid = d.valid !== false;
+      return v;
+    },
+    get validationMessage() { var d = idata(this, "validationMessage"); return d.message || ""; },
+    get states() { return intData.get(this) ? intData.get(this).states : idata(this); },
+    get shadowRoot() { var d = idata(this); var sr = d.el.shadowRoot; return sr; }
+  };
+  def(g, "ElementInternals", ElementInternals);
+  def(g.HTMLElement.prototype, "attachInternals", function attachInternals() {
+    if (internalsOf.has(this)) throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.", "NotSupportedError");
+    var i = Object.create(ElementInternals.prototype);
+    intData.set(i, { el: this, states: stateSet(this), valid: true, flags: null, message: "" });
+    internalsOf.set(this, i);
     return i;
+  });
+  // A form's validity is its form-associated custom elements' too.
+  if (g.HTMLFormElement) ["checkValidity", "reportValidity"].forEach(function (m) {
+    var orig = g.HTMLFormElement.prototype[m];
+    if (typeof orig !== "function") return;
+    def(g.HTMLFormElement.prototype, m, { [m]: function () {
+      var ok = orig.call(this), els = formElements.call(this);
+      for (var i = 0; i < els.length; i++) if (faceElements.has(els[i]) && !faceCheck(els[i], m === "reportValidity")) ok = false;
+      return ok;
+    } }[m]);
   });
 
   // ------------------------------------------------- XMLSerializer --
@@ -619,12 +744,14 @@
     if (src !== undefined) a.setAttribute("src", String(src));
     return a;
   }
+  // (an option made selected before it's in a select is, once added)
+  var pendingSelected = new WeakSet();
   function Option(text, value, defaultSelected, selected) {
     var o = g.document.createElement("option");
     if (text !== undefined) o.textContent = String(text);
     if (value !== undefined) o.setAttribute("value", String(value));
     if (defaultSelected) o.setAttribute("selected", "");
-    if (selected) o.selected = true;
+    if (selected) { o.selected = true; if (!defaultSelected) pendingSelected.add(o); }
     return o;
   }
   [[Image, "HTMLImageElement"], [Audio, "HTMLAudioElement"], [Option, "HTMLOptionElement"]].forEach(function (p) {
@@ -634,13 +761,20 @@
   // select.add(option, before) and select.remove(index) (remove() with
   // no index is the element's).
   if (g.HTMLSelectElement) {
-    def(g.HTMLSelectElement.prototype, "add", function add(el, before) {
+    var selAdd = function add(el, before) {
+      selAdd0.call(this, el, before);
+      if (pendingSelected.has(el)) { pendingSelected.delete(el); el.selected = true; }
+    };
+    var selAdd0 = function add(el, before) {
       if (before === null || before === undefined) { this.appendChild(el); return; }
       if (typeof before === "number") before = this.options[before];
       else if (!this.contains(before)) throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
       if (!before) { this.appendChild(el); return; }
       before.parentNode.insertBefore(el, before);
-    });
+    };
+    def(g.HTMLSelectElement.prototype, "add", selAdd);
+    def(g.HTMLSelectElement.prototype, "item", function item(i) { return this.options.item(i); });
+    def(g.HTMLSelectElement.prototype, "namedItem", function namedItem(name) { return this.options.namedItem(name); });
     var elRemove = g.Element.prototype.remove;
     def(g.HTMLSelectElement.prototype, "remove", function remove(i) {
       if (arguments.length === 0) return elRemove.call(this);
@@ -4146,7 +4280,70 @@
         if (!l) { l = Object.create(FileList.prototype); fileLists.set(this, l); }
         return l;
       },
-      set: function files(v) {} });
+      set: function files(v) {
+        if (v === null || String(this.type) !== "file") return;
+        if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': The provided value is not of type 'FileList'.");
+        fileLists.set(this, v);
+      } });
+    // a file input's value: the fake path and its first file's name
+    var inValue = (function () {
+      for (var p = g.HTMLInputElement.prototype; p; p = Object.getPrototypeOf(p)) {
+        var d = Object.getOwnPropertyDescriptor(p, "value");
+        if (d) return d;
+      }
+    })();
+    if (inValue) Object.defineProperty(g.HTMLInputElement.prototype, "value", { enumerable: true, configurable: true,
+      get: function value() {
+        if (String(this.type) === "file") { var l = fileLists.get(this); return l && l.length ? "C:\\fakepath\\" + l[0].name : ""; }
+        return inValue.get.call(this);
+      },
+      set: function value(v) {
+        if (String(this.type) === "file") {
+          if (String(v) !== "") throw new DOMException("Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.", "InvalidStateError");
+          fileLists.delete(this); return;
+        }
+        inValue.set.call(this, v);
+      } });
+    // showPicker: no picker to show from a script here; it checks what
+    // browsers check.
+    var picker = function (I) {
+      return function showPicker() {
+        if (this.disabled || this.readOnly && I === "HTMLInputElement")
+          throw new DOMException("Failed to execute 'showPicker' on '" + I + "': HTMLInputElement::showPicker() cannot be used on immutable controls.", "InvalidStateError");
+      };
+    };
+    def(g.HTMLInputElement.prototype, "showPicker", picker("HTMLInputElement"));
+    if (g.HTMLSelectElement) def(g.HTMLSelectElement.prototype, "showPicker", picker("HTMLSelectElement"));
+  }
+  // <output>: its value is its text; its default value what it had before
+  // a script set one (what reset gives back).
+  if (g.HTMLOutputElement) {
+    var outDefault = new WeakMap();
+    Object.defineProperty(g.HTMLOutputElement.prototype, "value", { enumerable: true, configurable: true,
+      get: function value() { return this.textContent; },
+      set: function value(v) { if (!outDefault.has(this)) outDefault.set(this, this.textContent); this.textContent = String(v); } });
+    Object.defineProperty(g.HTMLOutputElement.prototype, "defaultValue", { enumerable: true, configurable: true,
+      get: function defaultValue() { return outDefault.has(this) ? outDefault.get(this) : this.textContent; },
+      set: function defaultValue(v) { if (outDefault.has(this)) outDefault.set(this, String(v)); else this.textContent = String(v); } });
+  }
+  // form.reset(): outputs back to their defaults, form-associated custom
+  // elements told (formResetCallback), once the reset event isn't
+  // cancelled.
+  if (g.HTMLFormElement) {
+    var formReset0 = g.HTMLFormElement.prototype.reset;
+    def(g.HTMLFormElement.prototype, "reset", function reset() {
+      var ev = null, f = this;
+      var note = function (e) { if (e.target === f) ev = e; };
+      g.addEventListener("reset", note, true);
+      try { formReset0.call(this); } finally { g.removeEventListener("reset", note, true); }
+      if (!ev || ev.defaultPrevented) return;
+      var els = formElements.call(this);
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el.localName === "output" && outDefault.has(el)) { el.textContent = outDefault.get(el); outDefault.delete(el); }
+        else if (faceValues.has(el) || faceElements.has(el)) faceCall(el, "formResetCallback", []);
+      }
+    });
   }
 
   // --------------------------------------------------------- FormData --
@@ -4157,20 +4354,56 @@
       if (d) return d.get;
     }
   })();
-  function FormData(form) {
+  var buildingEntries = new WeakSet();
+  function FormData(form, submitter) {
     this[$$list] = [];
     var F = g.HTMLFormElement; // (none in a worker)
-    var els = F && form instanceof F ? formElements.call(form) : null;
-    if (els) {
-      for (var i = 0; i < els.length; i++) {
-        var el = els[i];
-        if (!el.name || el.disabled) continue;
-        var t = (el.type || "").toLowerCase();
-        if (t === "submit" || t === "button" || t === "reset" || t === "image" || t === "file") continue;
-        if ((t === "checkbox" || t === "radio") && !el.checked) continue;
-        this[$$list].push([el.name, String(el.value)]);
+    if (form === undefined || !F) return;
+    if (!(form instanceof F)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
+    if (submitter !== undefined && submitter !== null) {
+      var st = submitter.localName === "button" ? (submitter.getAttribute("type") || "submit").toLowerCase() : submitter.localName === "input" ? submitter.type : "";
+      if (!(submitter instanceof g.HTMLElement) || !(st === "submit" || st === "image" || submitter.localName === "button" && st !== "reset" && st !== "button"))
+        throw new TypeError("Failed to construct 'FormData': The specified element is not a submit button.");
+      if (submitter.form !== form) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", "NotFoundError");
+    } else submitter = null;
+    if (buildingEntries.has(form)) throw new DOMException("Failed to construct 'FormData': The form is constructing its entry list.", "InvalidStateError");
+    var list = this[$$list], els = formElements.call(form);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.closest("datalist") || (faceElements.has(el) ? faceDisabled(el) : el.matches(":disabled"))) continue;
+      var t = el.localName === "input" ? String(el.type).toLowerCase() : el.localName === "button" ? String(el.type).toLowerCase() : "";
+      if (faceValues.has(el)) {
+        var fv = faceValues.get(el);
+        if (fv instanceof FormData) { var fl = fv[$$list]; for (var j = 0; j < fl.length; j++) list.push([fl[j][0], fl[j][1]]); }
+        else if (fv !== null && el.getAttribute("name")) list.push([el.getAttribute("name"), fv]);
+        continue;
       }
+      var name = el.name;
+      if (el.localName === "button" || t === "submit" || t === "button" || t === "reset" || t === "image") {
+        if (el !== submitter) continue;
+        if (t === "image") { var pre = name ? name + "." : ""; list.push([pre + "x", "0"], [pre + "y", "0"]); continue; }
+      }
+      if (!name || el.localName === "fieldset" || el.localName === "output" || el.localName === "object") continue;
+      if ((t === "checkbox" || t === "radio") && !el.checked) continue;
+      if (el.localName === "select") {
+        var so = el.selectedOptions;
+        for (var k = 0; k < so.length; k++) if (!so[k].disabled) list.push([name, so[k].value]);
+        continue;
+      }
+      if (t === "file") {
+        var fs = el.files;
+        if (!fs || !fs.length) list.push([name, new File([], "", { type: "application/octet-stream" })]);
+        else for (var m = 0; m < fs.length; m++) list.push([name, fs[m]]);
+        continue;
+      }
+      if (t === "hidden" && name.toLowerCase() === "_charset_") { list.push([name, "UTF-8"]); continue; }
+      list.push([name, String(el.value)]);
+      var dn = el.getAttribute && (el.localName === "textarea" || el.localName === "input") ? el.getAttribute("dirname") : null;
+      if (dn) list.push([dn, "ltr"]);
     }
+    buildingEntries.add(form);
+    try { form.dispatchEvent(new g.FormDataEvent("formdata", { bubbles: true, formData: this })); }
+    finally { buildingEntries.delete(form); }
   }
   FormData.prototype = {
     append: function (k, v, name) { this[$$list].push([String(k), formValue(v, name)]); },

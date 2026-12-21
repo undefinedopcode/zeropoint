@@ -1162,8 +1162,10 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return e.State&dom.PopoverOpen != 0
 	case "modal":
 		return e.State&(dom.Modal|dom.Fullscreen) != 0
+	case "state":
+		return e.HasCustomState(s.Value)
 	case "user-invalid", "autofill", "-webkit-autofill",
-		"playing", "paused", "host", "host-context", "state":
+		"playing", "paused", "host", "host-context":
 		return false
 	case "open":
 		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && e.HasAttr("open")

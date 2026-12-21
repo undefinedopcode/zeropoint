@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 	"golang.org/x/net/html/atom"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -348,7 +348,15 @@ func (e *scriptEnv) field(n *dom.Node) (*zform, *zfield) {
 	if fm == nil || fm.doc != e.d {
 		return nil, nil
 	}
-	return fm, fm.byNode[n]
+	f := fm.byNode[n]
+	if f == nil && fm.shape != e.d.dom.Shape && e.z.cur == e.d && n.Connected() && n.Namespace == "" &&
+		(n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Is(atom.Button)) {
+		// (a control a script just put in: find the fields again)
+		e.z.reform(e.d)
+		fm = e.z.form
+		f = fm.byNode[n]
+	}
+	return fm, f
 }
 
 // options are a <select>'s options, in order.
@@ -406,27 +414,18 @@ func (e *scriptEnv) setupForms() {
 						o.RemoveAttr("selected")
 					}
 				}
+			case n.Is(atom.Input) && valueMode(inputType(n)) == "value":
+				// (its value, dirty: not its default)
+				if e.dirtyVals == nil {
+					e.dirtyVals = map[*dom.Node]string{}
+				}
+				e.dirtyVals[n] = s
 			default:
 				n.SetAttr("value", s)
 			}
 			return
 		}
-		v := fm.value(f)
-		switch f.kind {
-		case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
-			n.SetAttr("value", s)
-			f.value = s
-		case fieldSelect:
-			v.choice = s
-		case fieldRange:
-			if x, err := strconv.ParseFloat(s, 64); err == nil {
-				v.num = x
-			}
-		case fieldColor:
-			v.color = zp.Hex(s)
-		default:
-			v.text = s
-		}
+		setFieldValue(fm, f, s)
 		changed(fm)
 	})
 	e.acc(html, "defaultValue", func(n *dom.Node) any {
@@ -488,13 +487,11 @@ func (e *scriptEnv) setupForms() {
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("type", v.String()) })
 	e.acc(html, "options", func(n *dom.Node) any { return listOf{"HTMLOptionsCollection", options(n)} }, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
-		v := e.wrap(n).(*sobek.Object).Get("value").String()
-		return htmlColl(descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && optionValue(x) == v }))
+		return htmlColl(descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && e.optionSelected(n, x) }))
 	}, nil)
 	e.acc(html, "selectedIndex", func(n *dom.Node) any {
-		v := e.wrap(n).(*sobek.Object).Get("value").String()
 		for i, o := range options(n) {
-			if optionValue(o) == v {
+			if e.optionSelected(n, o) {
 				return i
 			}
 		}
@@ -502,29 +499,58 @@ func (e *scriptEnv) setupForms() {
 	}, func(n *dom.Node, v sobek.Value) {
 		os := options(n)
 		i := int(v.ToInteger())
-		if i >= 0 && i < len(os) {
-			e.wrap(n).(*sobek.Object).Set("value", optionValue(os[i]))
+		switch {
+		case i >= 0 && i < len(os):
+			e.wrap(n).(*sobek.Object).Set("value", e.vm.ToValue(optionValue(os[i])))
+		default: // (none selected)
+			if fm, f := e.field(n); f != nil {
+				v := fm.value(f)
+				v.choice, v.picked = "", true
+				clear(v.chosen)
+				fm.gen++
+				z.restyled()
+			} else {
+				for _, o := range os {
+					o.RemoveAttr("selected")
+				}
+			}
 		}
 	})
 	e.acc(html, "selected", func(n *dom.Node) any {
-		sel := n.Parent
-		for sel != nil && !sel.Is(atom.Select) {
-			sel = sel.Parent
-		}
+		sel := optionSelect(n)
 		if sel == nil {
 			return n.HasAttr("selected")
 		}
-		return e.wrap(sel).(*sobek.Object).Get("value").String() == optionValue(n)
+		return e.optionSelected(sel, n)
 	}, func(n *dom.Node, v sobek.Value) {
-		sel := n.Parent
-		for sel != nil && !sel.Is(atom.Select) {
-			sel = sel.Parent
+		sel := optionSelect(n)
+		if sel == nil {
+			return
 		}
-		if sel != nil && v.ToBoolean() {
-			e.wrap(sel).(*sobek.Object).Set("value", optionValue(n))
+		if fm, f := e.field(sel); f != nil && f.multiple {
+			fm.value(f).chosen[optionValue(n)] = v.ToBoolean()
+			fm.gen++
+			z.restyled()
+			return
+		}
+		if v.ToBoolean() {
+			e.wrap(sel).(*sobek.Object).Set("value", e.vm.ToValue(optionValue(n)))
+		} else if e.optionSelected(sel, n) {
+			// (deselected: a drop-down asks for a reset, which selects its
+			// first enabled option)
+			if first := firstEnabledOption(sel); first != nil && !listBox(sel) {
+				e.wrap(sel).(*sobek.Object).Set("value", e.vm.ToValue(optionValue(first)))
+				return
+			}
+			e.wrap(sel).(*sobek.Object).Set("selectedIndex", e.vm.ToValue(-1))
 		}
 	})
-	e.acc(html, "text", func(n *dom.Node) any { return n.TextContent() }, func(n *dom.Node, v sobek.Value) { setText(n, v.String()) })
+	e.acc(html, "text", func(n *dom.Node) any {
+		if n.Is(atom.Option) {
+			return optionText(n)
+		}
+		return n.TextContent()
+	}, func(n *dom.Node, v sobek.Value) { setText(n, v.String()) })
 	e.acc(html, "index", func(n *dom.Node) any {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if p.Is(atom.Select) {
@@ -538,15 +564,33 @@ func (e *scriptEnv) setupForms() {
 		return 0
 	}, nil)
 	e.acc(html, "form", func(n *dom.Node) any {
-		if id := n.Attr("form"); id != "" {
-			return e.d.dom.ByID(id)
-		}
-		for p := n.Parent; p != nil; p = p.Parent {
-			if p.Is(atom.Form) {
-				return p
+		if n.Is(atom.Label) || n.Is(atom.Legend) || n.Is(atom.Option) {
+			// (a label's is its control's; a legend's its fieldset's;
+			// an option's its select's)
+			var c *dom.Node
+			switch {
+			case n.Is(atom.Label):
+				c = labelControl(n)
+			case n.Is(atom.Legend):
+				if p := n.Parent; p != nil && p.Is(atom.Fieldset) {
+					c = p
+				}
+			default:
+				for p := n.Parent; p != nil && c == nil; p = p.Parent {
+					if p.Is(atom.Select) {
+						c = p
+					}
+				}
 			}
+			if c == nil {
+				return nil
+			}
+			return ownerForm(c)
 		}
-		return nil
+		if !listed(n) && !n.Is(atom.Img) {
+			return sobek.Undefined()
+		}
+		return ownerForm(n)
 	}, nil)
 	e.acc(html, "elements", func(n *dom.Node) any {
 		return listOf{"HTMLFormControlsCollection", formControls(n)}
@@ -582,11 +626,21 @@ func (e *scriptEnv) setupForms() {
 		}
 	})
 	e.method(html, "submit", func(n *dom.Node, _ sobek.FunctionCall) any {
-		z.scriptSubmit(n, false)
+		z.scriptSubmit(n, false, nil)
 		return sobek.Undefined()
 	})
-	e.method(html, "requestSubmit", func(n *dom.Node, _ sobek.FunctionCall) any {
-		z.scriptSubmit(n, true)
+	e.method(html, "requestSubmit", func(n *dom.Node, c sobek.FunctionCall) any {
+		var sub *dom.Node
+		if a := c.Argument(0); a != nil && !sobek.IsUndefined(a) && !sobek.IsNull(a) {
+			sub = e.nodeOf(a)
+			if sub == nil || !submitButton(sub) {
+				panic(vm.NewTypeError("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button."))
+			}
+			if ownerForm(sub) != n {
+				panic(e.domErr("NotFoundError", "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element."))
+			}
+		}
+		z.scriptSubmit(n, true, sub)
 		return sobek.Undefined()
 	})
 	e.method(html, "reset", func(n *dom.Node, _ sobek.FunctionCall) any {
@@ -607,9 +661,7 @@ func (e *scriptEnv) setupForms() {
 			}
 		}
 		if n.Is(atom.Form) {
-			for _, x := range descendants(n, func(x *dom.Node) bool { return x.Is(atom.Input) || x.Is(atom.Textarea) || x.Is(atom.Select) }) {
-				check(x)
-			}
+			return e.formValid(n)
 		} else {
 			check(n)
 		}
@@ -1970,20 +2022,21 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 	case n.Is(atom.Option):
 		return optionValue(n)
 	case f == nil && n.Is(atom.Select):
-		for _, o := range options(n) {
-			if o.HasAttr("selected") {
-				return optionValue(o)
-			}
-		}
-		if os := options(n); len(os) > 0 {
-			return optionValue(os[0])
-		}
-		return ""
+		return domSelectValue(n)
 	case f == nil && n.Is(atom.Textarea):
-		return n.TextContent()
+		return crlf(n.TextContent())
+	case f == nil && n.Is(atom.Input):
+		if dv, ok := e.dirtyVals[n]; ok && valueMode(inputType(n)) == "value" {
+			return dv
+		}
+		v, ok := attrValue(n, "value")
+		if !ok && (inputType(n) == "checkbox" || inputType(n) == "radio") {
+			return "on"
+		}
+		return v
 	case f == nil:
-		v, _ := attrValue(n, "value")
-		if n.Is(atom.Input) && v == "" && (n.Attr("type") == "checkbox" || n.Attr("type") == "radio") {
+		v, ok := attrValue(n, "value")
+		if n.Is(atom.Input) && !ok && (inputType(n) == "checkbox" || inputType(n) == "radio") {
 			return "on"
 		}
 		return v
@@ -1991,16 +2044,25 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 	v := fm.value(f)
 	switch f.kind {
 	case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
-		if f.value == "" && (f.kind == fieldCheck || f.kind == fieldRadio) {
+		if f.value == "" && !n.HasAttr("value") && (f.kind == fieldCheck || f.kind == fieldRadio) {
 			return "on"
 		}
 		return f.value
 	case fieldSelect:
+		if !v.picked && !f.multiple {
+			return domSelectValue(n) // (its options may have changed)
+		}
+		if v.picked && v.choice != "" && !slices.ContainsFunc(options(n), func(o *dom.Node) bool { return optionValue(o) == v.choice }) {
+			return domSelectValue(n) // (the one picked has gone)
+		}
 		return v.choice
 	case fieldRange:
 		return strconv.FormatFloat(v.num, 'f', -1, 64)
 	case fieldColor:
 		return v.color.Hex()
+	}
+	if f.kind == fieldTextArea {
+		return crlf(v.text)
 	}
 	return v.text
 }

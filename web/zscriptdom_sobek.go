@@ -807,6 +807,7 @@ func (e *scriptEnv) setupNode(node, chars *sobek.Object) {
 	})
 	e.method(node, "cloneNode", func(n *dom.Node, c sobek.FunctionCall) any {
 		y := n.Clone(c.Argument(0).ToBoolean())
+		e.cloneValues(n, y)
 		if !e.inTemplate(n) { // (a template's contents are an inert document's)
 			e.upgradeCloned(y)
 		}

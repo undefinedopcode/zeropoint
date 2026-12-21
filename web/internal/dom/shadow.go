@@ -359,3 +359,35 @@ func Inert(n *Node) bool {
 	}
 	return d != nil && d.Modal != nil && d.Modal.Connected()
 }
+
+// HasCustomState says whether custom element n's custom state set
+// (ElementInternals.states, :state()) has s.
+func (n *Node) HasCustomState(s string) bool {
+	d := n.doc
+	return d != nil && d.customStates[n][s]
+}
+
+// SetCustomState adds s to n's custom state set, or takes it out.
+func (n *Node) SetCustomState(s string, on bool) {
+	d := n.doc
+	if d == nil || d.customStates[n][s] == on {
+		return
+	}
+	if d.customStates == nil {
+		d.customStates = map[*Node]map[string]bool{}
+	}
+	m := d.customStates[n]
+	if m == nil {
+		m = map[string]bool{}
+		d.customStates[n] = m
+	}
+	if on {
+		m[s] = true
+	} else {
+		delete(m, s)
+	}
+	if d.Root != nil {
+		d.Root.MarkStyle(true) // (:state() in any selector)
+	}
+	d.Version++
+}

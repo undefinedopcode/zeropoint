@@ -275,6 +275,9 @@ type scriptEnv struct {
 	fs             fsState                 // fullscreen.go
 	pop            popState                // popover.go
 	popHook        sobek.Callable          // the prelude's popover invoker activation
+	faceHook       sobek.Callable
+	faceOn         bool
+	dirtyVals      map[*dom.Node]string
 	notes          notesState              // notification.go
 	noteHookFn     sobek.Value             // hears notifications' events
 	gp             gpState                 // gamepad.go

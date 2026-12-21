@@ -559,7 +559,7 @@
       width: "Canvas Embed IFrame Image Input Object Video Source TableCol TableCell HR Pre Table",
       height: "Canvas Embed IFrame Image Input Object Video Source TableCell",
       length: "Form Select", maxLength: "Input TextArea", minLength: "Input TextArea",
-      options: "Select", selectedIndex: "Select", selectedOptions: "Select", relList: "Anchor Area Link Form",
+      options: "Select DataList", selectedIndex: "Select", selectedOptions: "Select", relList: "Anchor Area Link Form",
       requestSubmit: "Form", reset: "Form", submit: "Form", size: "Input Select HR Font", start: "OList",
       type: "Anchor Button Embed Input Link Object OList UList LI Script Select Source Style TextArea Output FieldSet",
       value: "Button Data Input LI Meter Option Output Param Progress Select TextArea"
