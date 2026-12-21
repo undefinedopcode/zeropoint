@@ -380,6 +380,30 @@ func (e *scriptEnv) setupNet() {
 	e.setupPorts(host)
 	e.setupSameOrigin(host)
 	// cssNames are the names CSSStyleDeclaration has attributes for.
+	// Popovers (popover.go): popSet(el, showing), popShowing(el), and
+	// popHook(fn): fn(button) is a click's activation of a button, which
+	// returns whether it acted on a popover.
+	host.SetOperation("popSet", 2, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			e.popSet(n, c.Arg(1).Truthy())
+		}
+		return js.Undefined
+	})
+	host.SetOperation("popShowing", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		return js.Bool(n != nil && e.popShowing(n))
+	})
+	host.SetOperation("popHook", 1, func(c js.Call) js.Value {
+		e.popHook, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	// markDDA(o): o gets [[IsHTMLDDA]] (document.all).
+	host.SetOperation("markDDA", 1, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil {
+			o.SetHTMLDDA()
+		}
+		return js.Undefined
+	})
 	host.SetOperation("cssNames", 0, func(js.Call) js.Value { return vm.ToValue(styleKeys()) })
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
@@ -1005,4 +1029,20 @@ func (e *scriptEnv) laidOut() {
 			})
 		}
 	})
+}
+
+// popInvoke hands a click's activation of button b to the prelude,
+// returning whether it acted on a popover.
+func (e *scriptEnv) popInvoke(b *dom.Node) bool {
+	f := e.popHook
+	if f == nil {
+		return false
+	}
+	var acted bool
+	e.guard("a popover invoker", func() error {
+		r, err := f(js.Undefined, e.wrap(b))
+		acted = err == nil && r.Truthy()
+		return err
+	})
+	return acted
 }

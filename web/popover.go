@@ -1,0 +1,124 @@
+package web
+
+// Popovers' share of the top layer, and the top layer as layout gets it.
+// What popovers do (showPopover and the rest, auto popovers' stack,
+// light dismiss) is the prelude's; here are their "showing" state
+// (:popover-open), their place in the top layer, and the click on an
+// invoker (a button with popovertarget), handed to the prelude.
+
+import (
+	"strings"
+
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"golang.org/x/net/html/atom"
+)
+
+// popState is a document's open popovers, in top layer order.
+type popState struct {
+	open []*dom.Node
+}
+
+// popSet shows or hides popover n: its state, and its place in the top
+// layer (last when it's shown).
+func (e *scriptEnv) popSet(n *dom.Node, on bool) {
+	for i, x := range e.pop.open {
+		if x == n {
+			e.pop.open = append(e.pop.open[:i], e.pop.open[i+1:]...)
+			break
+		}
+	}
+	if on {
+		e.pop.open = append(e.pop.open, n)
+	}
+	n.SetStateReach(dom.PopoverOpen, on, false, false, false, false, true)
+	e.syncTop()
+}
+
+// popShowing says whether n is a showing popover. One that has left
+// the document isn't (it's hidden as it goes, without events).
+func (e *scriptEnv) popShowing(n *dom.Node) bool {
+	if n.State&dom.PopoverOpen == 0 {
+		return false
+	}
+	if !n.Connected() {
+		e.popSet(n, false)
+		return false
+	}
+	return true
+}
+
+// syncTop gives layout the top layer: fullscreen elements (on black),
+// then open popovers.
+func (e *scriptEnv) syncTop() {
+	if e.z.page != nil {
+		e.topTo(e.z.page)
+	}
+	e.z.restyled()
+}
+
+// topTo puts the document's top layer in page pg.
+func (e *scriptEnv) topTo(pg *layout.Page) {
+	pg.TopLayer = append(pg.TopLayer[:0], e.fs.top...)
+	clear(pg.Backdrop)
+	for _, n := range e.fs.top {
+		if pg.Backdrop == nil {
+			pg.Backdrop = map[*dom.Node]zp.Color{}
+		}
+		pg.Backdrop[n] = zp.Color{A: 1}
+	}
+	for _, n := range e.pop.open {
+		if n.Connected() {
+			pg.TopLayer = append(pg.TopLayer, n)
+		}
+	}
+}
+
+// popoverInvoker is the button whose activation a click on n is, if it
+// has a popover target to act on: a <button> or an <input> button that
+// has popovertarget (or an element set as its target) and that doesn't
+// submit or reset a form.
+func (z *Zero) popoverInvoker(n *dom.Node) *dom.Node {
+	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
+		if x.Namespace != "" {
+			continue
+		}
+		var typ string
+		switch {
+		case x.Is(atom.Button):
+			typ = strings.ToLower(x.Attr("type"))
+			if typ != "reset" && typ != "button" {
+				typ = "submit"
+			}
+		case x.Is(atom.Input):
+			switch typ = strings.ToLower(x.Attr("type")); typ {
+			case "button", "submit", "reset", "image":
+			default:
+				return nil
+			}
+		default:
+			continue
+		}
+		if typ != "button" && z.form != nil {
+			if f := z.form.byNode[x]; f != nil && f.form != nil {
+				return nil // (it submits or resets its form)
+			}
+		}
+		return x
+	}
+	return nil
+}
+
+// popRemoved: n left the document; the popovers in it are hidden (no
+// events: the spec's "hide popover" without firing them).
+func (e *scriptEnv) popRemoved(n *dom.Node) {
+	if len(e.pop.open) == 0 {
+		return
+	}
+	for _, x := range append([]*dom.Node(nil), e.pop.open...) {
+		if !x.Connected() || x.Doc() != e.d.dom {
+			e.popSet(x, false)
+		}
+	}
+}

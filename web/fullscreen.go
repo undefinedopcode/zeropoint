@@ -276,12 +276,7 @@ func (e *scriptEnv) fsRemove(n *dom.Node) {
 }
 
 // fsSyncLayer gives layout the top layer.
-func (e *scriptEnv) fsSyncLayer() {
-	if e.z.page != nil {
-		e.z.page.TopLayer = append(e.z.page.TopLayer[:0], e.fs.top...)
-	}
-	e.z.restyled()
-}
+func (e *scriptEnv) fsSyncLayer() { e.syncTop() }
 
 // fsSimple says whether the document's top layer has one fullscreen
 // element (a "simple fullscreen document").

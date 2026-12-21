@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"io"
@@ -348,6 +349,21 @@ func (e *scriptEnv) setupNet() {
 	e.setupPorts(host)
 	e.setupSameOrigin(host)
 	// cssNames are the names CSSStyleDeclaration has attributes for.
+	host.Set("popSet", func(c sobek.FunctionCall) sobek.Value {
+		if n := e.nodeOf(c.Argument(0)); n != nil {
+			e.popSet(n, c.Argument(1).ToBoolean())
+		}
+		return sobek.Undefined()
+	})
+	host.Set("popShowing", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		return vm.ToValue(n != nil && e.popShowing(n))
+	})
+	host.Set("popHook", func(c sobek.FunctionCall) sobek.Value {
+		e.popHook, _ = sobek.AssertFunction(c.Argument(0))
+		return sobek.Undefined()
+	})
+	host.Set("markDDA", func(sobek.FunctionCall) sobek.Value { return sobek.Undefined() }) // (sobek has no [[IsHTMLDDA]])
 	host.Set("cssNames", func(sobek.FunctionCall) sobek.Value { return vm.ToValue(styleKeys()) })
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
@@ -962,4 +978,20 @@ func (e *scriptEnv) laidOut() {
 			})
 		}
 	})
+}
+
+// popInvoke hands a click's activation of button b to the prelude,
+// returning whether it acted on a popover.
+func (e *scriptEnv) popInvoke(b *dom.Node) bool {
+	f := e.popHook
+	if f == nil {
+		return false
+	}
+	var acted bool
+	e.guard("a popover invoker", func() error {
+		r, err := f(sobek.Undefined(), e.wrap(b))
+		acted = err == nil && r.ToBoolean()
+		return err
+	})
+	return acted
 }

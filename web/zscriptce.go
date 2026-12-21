@@ -4,6 +4,7 @@ package web
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -132,6 +133,7 @@ func (e *scriptEnv) setupCustomElements() {
 	}
 	d.Removed = func(n, from *dom.Node) {
 		e.fsRemoved(n)
+		e.popRemoved(n)
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
 		}
@@ -497,21 +499,18 @@ func (e *scriptEnv) walkShadow(n *dom.Node, f func(x *dom.Node) bool) { n.WalkSh
 
 // shadowHosts are the elements that may have a shadow root (beside
 // custom elements).
-var shadowHosts = map[string]bool{"article": true, "aside": true, "blockquote": true, "body": true, "div": true,
-	"footer": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "header": true,
-	"main": true, "nav": true, "p": true, "section": true, "span": true}
-
 func (e *scriptEnv) setupShadow(el *js.Object) {
 	vm := e.vm
 	e.method(el, "attachShadow", func(n *dom.Node, c js.Call) any {
-		if n.Namespace != "" || !shadowHosts[n.Tag] && !dom.CustomName(n.Tag) {
+		if !dom.ShadowHostOK(n) {
 			panic(e.domErr("NotSupportedError", "This element does not support attachShadow"))
 		}
 		if n.Shadow() != nil {
 			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
 		}
-		mode, focus, manual := "", false, false
+		mode, focus, manual, ser, clon := "", false, false, false, false
 		if o := c.Arg(0).Object(); o != nil {
+			ser, clon = o.Get("serializable").Truthy(), o.Get("clonable").Truthy()
 			if m := o.Get("mode"); !m.IsUndefined() {
 				mode = m.String()
 			}
@@ -532,7 +531,8 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			panic(vm.TypeError("Failed to read the 'mode' property from 'ShadowRootInit': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode."))
 		}
 		r := n.AttachShadow(mode, focus)
-		r.ShadowInfo().Manual = manual
+		si := r.ShadowInfo()
+		si.Manual, si.Serializable, si.Clonable = manual, ser, clon
 		return r
 	})
 	e.acc(el, "shadowRoot", func(n *dom.Node) any {
@@ -596,6 +596,31 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	e.acc(sr, "host", func(n *dom.Node) any { return n.Host() }, nil)
 	e.acc(sr, "mode", func(n *dom.Node) any { return n.ShadowInfo().Mode }, nil)
 	e.acc(sr, "delegatesFocus", func(n *dom.Node) any { return n.ShadowInfo().DelegatesFocus }, nil)
+	e.acc(sr, "serializable", func(n *dom.Node) any { return n.ShadowInfo().Serializable }, nil)
+	e.acc(sr, "clonable", func(n *dom.Node) any { return n.ShadowInfo().Clonable }, nil)
+	// getHTML({serializableShadowRoots, shadowRoots}): the markup with
+	// those shadow roots as declarative ones.
+	getHTML := func(n *dom.Node, c js.Call) any {
+		ser, roots := false, []*dom.Node(nil)
+		if o := c.Arg(0).Object(); o != nil {
+			ser = o.Get("serializableShadowRoots").Truthy()
+			if l := o.Get("shadowRoots").Object(); l != nil {
+				for i, k := 0, int(l.Get("length").ToInteger()); i < k; i++ {
+					x := e.nodeOf(l.Get(strconv.Itoa(i)))
+					if x == nil || !x.IsShadowRoot() {
+						panic(vm.TypeError("Failed to execute 'getHTML': Failed to read the 'shadowRoots' property from 'GetHTMLOptions': Failed to convert value to 'ShadowRoot'."))
+					}
+					roots = append(roots, x)
+				}
+			}
+		}
+		if n.Is(atom.Template) {
+			n = e.templateContent(n)
+		}
+		return n.ShadowHTML(ser, roots)
+	}
+	e.method(el, "getHTML", getHTML)
+	e.method(sr, "getHTML", getHTML)
 	e.acc(sr, "slotAssignment", func(n *dom.Node) any {
 		if n.ShadowInfo().Manual {
 			return "manual"
@@ -628,7 +653,9 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		n.InsertBefore(f, nil)
 	})
 	e.method(sr, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
-		f := e.docOf(n).ParseFragment(n.Host(), c.Arg(0).String())
+		d := e.docOf(n)
+		f := d.ParseFragment(n.Host(), c.Arg(0).String())
+		d.Declarative(f)
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}

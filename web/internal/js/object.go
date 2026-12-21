@@ -306,6 +306,10 @@ func (o *Object) Embedded() any { return o.raw().Embedded() }
 // wrapper). The engine never looks at it.
 func (o *Object) Embed(v any) { o.raw().Embed(v) }
 
+// SetHTMLDDA gives o [[IsHTMLDDA]], as document.all has: typeof gives
+// "undefined", it's falsy, and == null and undefined.
+func (o *Object) SetHTMLDDA() { o.raw().SetHTMLDDA() }
+
 // IsFunction reports whether o is callable.
 func (o *Object) IsFunction() bool { return o.raw().IsCallable() }
 

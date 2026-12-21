@@ -267,6 +267,19 @@ func newHost(rt *interp.Runtime) *object.Object {
 		})
 		return h.Value(), nil
 	})
+	// IsHTMLDDA: an object like document.all, which called with no
+	// argument or "" gives null.
+	dda := rt.NewNative("IsHTMLDDA", 0, func(rt *interp.Runtime, _ value.Value, args []value.Value) (value.Value, *interp.Throw) {
+		if len(args) == 0 {
+			return value.Null, nil
+		}
+		if s := atom.StringOf(args[0]); s != nil && s.Len() == 0 {
+			return value.Null, nil
+		}
+		return value.Undefined, nil
+	})
+	dda.SetHTMLDDA()
+	h.DefineOwnProperty(rt.Atoms.InternString("IsHTMLDDA"), object.Property{Value: dda.Value(), Flags: object.Writable | object.Configurable})
 	h.DefineOwnProperty(rt.Atoms.InternString("global"), object.Property{Value: rt.Global.Value(), Flags: object.Writable | object.Configurable})
 	rt.Global.DefineOwnProperty(rt.Atoms.InternString("$262"), object.Property{Value: h.Value(), Flags: object.Writable | object.Configurable})
 	return h

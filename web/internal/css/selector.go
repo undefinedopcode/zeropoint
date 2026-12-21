@@ -1158,7 +1158,9 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return true
 	case "fullscreen":
 		return e.State&dom.Fullscreen != 0
-	case "user-invalid", "autofill", "-webkit-autofill", "popover-open", "modal",
+	case "popover-open":
+		return e.State&dom.PopoverOpen != 0
+	case "user-invalid", "autofill", "-webkit-autofill", "modal",
 		"playing", "paused", "host", "host-context", "state":
 		return false
 	case "open":
@@ -1301,7 +1303,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has", "fullscreen":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has", "fullscreen", "popover-open":
 					return true
 				}
 				for _, a := range s.Args {
@@ -1480,7 +1482,7 @@ func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 		s := &cp.Simple[i]
 		if s.Kind == SelPseudo {
 			switch s.Name {
-			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked", "fullscreen":
+			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked", "fullscreen", "popover-open":
 				continue
 			case "is", "where", "matches", "-webkit-any", "not", "has", "host", "host-context":
 				continue // may hold state: assume it can match

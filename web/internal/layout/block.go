@@ -5,6 +5,7 @@ import (
 
 	"golang.org/x/net/html/atom"
 
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -72,10 +73,12 @@ type Page struct {
 	// Placed (those in view, or near it).
 	Controls map[*dom.Node]ControlMode
 	Placed   map[*dom.Node]Placed
-	// TopLayer are the elements in the top layer (the fullscreen ones), in
-	// order: each painted over the rest, on a black backdrop, its box out
-	// of the stacking context it's in.
+	// TopLayer are the elements in the top layer (fullscreen ones, open
+	// popovers), in order: each painted over the rest, on its backdrop
+	// (Backdrop's colour, if it has one), its box out of the stacking
+	// context it's in.
 	TopLayer []*dom.Node
+	Backdrop map[*dom.Node]zp.Color
 
 	// Selected is the selected text, painted highlighted; Marks are what
 	// find in page found, painted marked, Current (an index into Marks,

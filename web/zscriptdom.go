@@ -1427,7 +1427,9 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// setHTMLUnsafe(html): innerHTML's setter, as a method (its scripts
 	// don't run either).
 	e.method(el, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
-		f := e.docOf(n).ParseFragment(n, c.Arg(0).String())
+		d := e.docOf(n)
+		f := d.ParseFragment(n, c.Arg(0).String())
+		d.Declarative(f) // (its <template shadowrootmode>s attach)
 		if n.Is(atom.Template) {
 			n = e.templateContent(n)
 		}

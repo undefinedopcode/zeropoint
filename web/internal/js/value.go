@@ -132,7 +132,7 @@ func (v Value) Truthy() bool {
 	case value.KindBigInt:
 		return value.BigIntOf(r).Sign() != 0
 	}
-	return true
+	return !object.IsHTMLDDA(r)
 }
 
 // StrictEquals is v === w.

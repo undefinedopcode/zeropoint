@@ -818,6 +818,11 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 		z.restyled()
 		return true
 	}
+	if b := z.popoverInvoker(n); b != nil {
+		if e := z.scriptsOn(); e != nil && e.popInvoke(b) {
+			return true
+		}
+	}
 	fm := z.form
 	if fm == nil {
 		return false

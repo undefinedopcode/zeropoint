@@ -3,6 +3,7 @@
 package web
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
@@ -131,6 +132,7 @@ func (e *scriptEnv) setupCustomElements() {
 	}
 	d.Removed = func(n, from *dom.Node) {
 		e.fsRemoved(n)
+		e.popRemoved(n)
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
 		}
@@ -470,14 +472,10 @@ func (e *scriptEnv) walkShadow(n *dom.Node, f func(x *dom.Node) bool) { n.WalkSh
 
 // shadowHosts are the elements that may have a shadow root (beside
 // custom elements).
-var shadowHosts = map[string]bool{"article": true, "aside": true, "blockquote": true, "body": true, "div": true,
-	"footer": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "header": true,
-	"main": true, "nav": true, "p": true, "section": true, "span": true}
-
 func (e *scriptEnv) setupShadow(el *sobek.Object) {
 	vm := e.vm
 	e.method(el, "attachShadow", func(n *dom.Node, c sobek.FunctionCall) any {
-		if n.Namespace != "" || !shadowHosts[n.Tag] && !dom.CustomName(n.Tag) {
+		if !dom.ShadowHostOK(n) {
 			panic(e.domErr("NotSupportedError", "this element doesn't support attachShadow"))
 		}
 		if n.Shadow() != nil {
@@ -495,7 +493,17 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 		if mode != "open" && mode != "closed" {
 			panic(vm.NewTypeError("attachShadow: mode must be \"open\" or \"closed\""))
 		}
-		return n.AttachShadow(mode, focus)
+		r := n.AttachShadow(mode, focus)
+		if o, ok := c.Argument(0).(*sobek.Object); ok {
+			si := r.ShadowInfo()
+			if v := o.Get("serializable"); v != nil {
+				si.Serializable = v.ToBoolean()
+			}
+			if v := o.Get("clonable"); v != nil {
+				si.Clonable = v.ToBoolean()
+			}
+		}
+		return r
 	})
 	e.acc(el, "shadowRoot", func(n *dom.Node) any {
 		if r := n.Shadow(); r != nil && r.ShadowInfo().Mode == "open" {
@@ -558,6 +566,26 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 	e.acc(sr, "host", func(n *dom.Node) any { return n.Host() }, nil)
 	e.acc(sr, "mode", func(n *dom.Node) any { return n.ShadowInfo().Mode }, nil)
 	e.acc(sr, "delegatesFocus", func(n *dom.Node) any { return n.ShadowInfo().DelegatesFocus }, nil)
+	e.acc(sr, "serializable", func(n *dom.Node) any { return n.ShadowInfo().Serializable }, nil)
+	e.acc(sr, "clonable", func(n *dom.Node) any { return n.ShadowInfo().Clonable }, nil)
+	getHTML := func(n *dom.Node, c sobek.FunctionCall) any {
+		ser, roots := false, []*dom.Node(nil)
+		if o, ok := c.Argument(0).(*sobek.Object); ok {
+			if v := o.Get("serializableShadowRoots"); v != nil {
+				ser = v.ToBoolean()
+			}
+			if l, ok := o.Get("shadowRoots").(*sobek.Object); ok {
+				for i, k := 0, int(l.Get("length").ToInteger()); i < k; i++ {
+					if x := e.nodeOf(l.Get(strconv.Itoa(i))); x != nil && x.IsShadowRoot() {
+						roots = append(roots, x)
+					}
+				}
+			}
+		}
+		return n.ShadowHTML(ser, roots)
+	}
+	e.method(el, "getHTML", getHTML)
+	e.method(sr, "getHTML", getHTML)
 	e.acc(sr, "slotAssignment", func(n *dom.Node) any { return "named" }, nil)
 	e.acc(sr, "activeElement", func(n *dom.Node) any {
 		f := e.z.focusEl

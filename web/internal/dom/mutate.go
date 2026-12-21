@@ -40,6 +40,16 @@ func (n *Node) Clone(deep bool) *Node {
 			c.appendRaw(k.Clone(true))
 		}
 	}
+	// A clonable shadow root comes too, with its tree (deep or not).
+	if r := n.shadow; r != nil && r.sr.Clonable {
+		sr := *r.sr
+		sr.ver, sr.slots, sr.Adopted = 0, nil, append([]string(nil), r.sr.Adopted...)
+		cr := &Node{Type: FragmentNode, doc: n.doc, host: c, sr: &sr}
+		for k := r.FirstChild; k != nil; k = k.Next {
+			cr.appendRaw(k.Clone(true))
+		}
+		c.shadow = cr
+	}
 	return c
 }
 
@@ -47,7 +57,7 @@ func (n *Node) Clone(deep bool) *Node {
 // importNode makes one: d's from the start, not adopted from n's.
 func (n *Node) CloneInto(d *Document, deep bool) *Node {
 	c := n.Clone(deep)
-	c.Walk(func(x *Node) bool { x.doc = d; return true })
+	c.WalkShadow(func(x *Node) bool { x.doc = d; return true })
 	return c
 }
 
@@ -112,10 +122,62 @@ func (n *Node) HTML(outer bool) string {
 	return sb.String()
 }
 
-var textEsc = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", " ", "&nbsp;")
-var attrEsc = strings.NewReplacer("&", "&amp;", `"`, "&quot;", " ", "&nbsp;")
+// ShadowHTML is what n holds as HTML with shadow roots written out as
+// <template shadowrootmode> (getHTML): the serializable ones if
+// serializable, and those in roots. n's own shadow root comes first.
+func (n *Node) ShadowHTML(serializable bool, roots []*Node) string {
+	var sb strings.Builder
+	o := &shadowOpts{serializable, roots}
+	if n.Type == ElementNode {
+		o.root(&sb, n)
+	}
+	for k := n.FirstChild; k != nil; k = k.Next {
+		serializeOpts(&sb, k, o)
+	}
+	return sb.String()
+}
 
-func serialize(sb *strings.Builder, n *Node) {
+type shadowOpts struct {
+	serializable bool
+	roots        []*Node
+}
+
+// root writes host n's shadow root, if it's one to write.
+func (o *shadowOpts) root(sb *strings.Builder, n *Node) {
+	r := n.shadow
+	if r == nil {
+		return
+	}
+	want := o.serializable && r.sr.Serializable
+	for _, x := range o.roots {
+		want = want || x == r
+	}
+	if !want {
+		return
+	}
+	sb.WriteString(`<template shadowrootmode="` + r.sr.Mode + `"`)
+	if r.sr.DelegatesFocus {
+		sb.WriteString(` shadowrootdelegatesfocus=""`)
+	}
+	if r.sr.Serializable {
+		sb.WriteString(` shadowrootserializable=""`)
+	}
+	if r.sr.Clonable {
+		sb.WriteString(` shadowrootclonable=""`)
+	}
+	sb.WriteString(">")
+	for k := r.FirstChild; k != nil; k = k.Next {
+		serializeOpts(sb, k, o)
+	}
+	sb.WriteString("</template>")
+}
+
+var textEsc = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", " ", "&nbsp;")
+var attrEsc = strings.NewReplacer("&", "&amp;", `"`, "&quot;", " ", "&nbsp;", "<", "&lt;", ">", "&gt;")
+
+func serialize(sb *strings.Builder, n *Node) { serializeOpts(sb, n, nil) }
+
+func serializeOpts(sb *strings.Builder, n *Node, o *shadowOpts) {
 	switch n.Type {
 	case TextNode:
 		if p := n.Parent; p != nil && p.Type == ElementNode && p.Namespace == "" {
@@ -134,7 +196,7 @@ func serialize(sb *strings.Builder, n *Node) {
 		sb.WriteString("<!DOCTYPE " + n.Data + ">")
 	case DocumentNode, FragmentNode:
 		for k := n.FirstChild; k != nil; k = k.Next {
-			serialize(sb, k)
+			serializeOpts(sb, k, o)
 		}
 	case ElementNode:
 		sb.WriteString("<" + n.QName())
@@ -145,8 +207,11 @@ func serialize(sb *strings.Builder, n *Node) {
 		if voids[n.Tag] && n.Namespace == "" {
 			return
 		}
+		if o != nil {
+			o.root(sb, n)
+		}
 		for k := n.FirstChild; k != nil; k = k.Next {
-			serialize(sb, k)
+			serializeOpts(sb, k, o)
 		}
 		sb.WriteString("</" + n.QName() + ">")
 	}

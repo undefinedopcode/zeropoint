@@ -417,8 +417,8 @@ func (pt *painter) root() {
 		if b == nil {
 			continue
 		}
-		if pt.hit == nil && pt.p != nil {
-			pt.p.Rect(0, 0, pt.vw, pt.vh, zp.Color{A: 1}) // (::backdrop's black)
+		if c, ok := pt.pg.Backdrop[n]; ok && pt.hit == nil && pt.p != nil {
+			pt.p.Rect(0, 0, pt.vw, pt.vh, c) // (its ::backdrop)
 		}
 		pt.stacking(b)
 	}

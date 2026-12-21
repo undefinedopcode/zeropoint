@@ -47,6 +47,110 @@
     attr("storage", storage);
   }
 
+  // ------------------------------------------------------- Web Locks --
+  // navigator.locks: named locks, exclusive or shared, granted in the
+  // order asked for, each held until its callback's promise settles.
+  // (One manager per agent: same-origin documents and workers don't
+  // share them yet.)
+  if (g.isSecureContext) {
+    var LockManager = illegal("LockManager"), Lock = illegal("Lock");
+    var LMP = LockManager.prototype, LP = Lock.prototype;
+    var lockInfo = new WeakMap(); // Lock -> {name, mode}
+    getters(LP, {
+      name: function () { var i = lockInfo.get(this); if (!i) throw new TypeError("Illegal invocation"); return i.name; },
+      mode: function () { var i = lockInfo.get(this); if (!i) throw new TypeError("Illegal invocation"); return i.mode; }
+    });
+    Object.defineProperty(LP, Symbol.toStringTag, { value: "Lock", configurable: true });
+    Object.defineProperty(LMP, Symbol.toStringTag, { value: "LockManager", configurable: true });
+    var held = [], queue = []; // requests: {name, mode, cb, resolve, reject, lock, released, signal}
+    var clientId = (g.crypto && g.crypto.randomUUID) ? g.crypto.randomUUID() : String(Math.random()).slice(2);
+    function err(what, name, msg) { return new DOMException("Failed to execute '" + what + "' on 'LockManager': " + msg, name); }
+    function grantable(r) {
+      for (var i = 0; i < held.length; i++) if (held[i].name === r.name && (r.mode === "exclusive" || held[i].mode === "exclusive")) return false;
+      for (var j = 0; j < queue.length && queue[j] !== r; j++) if (queue[j].name === r.name) return false;
+      return true;
+    }
+    function release(r) {
+      var i = held.indexOf(r);
+      if (i >= 0) held.splice(i, 1);
+      process();
+    }
+    function grant(r) {
+      var lock = Object.create(LP);
+      lockInfo.set(lock, { name: r.name, mode: r.mode });
+      r.lock = lock;
+      held.push(r);
+      // the callback runs a task later; the lock's held until what it
+      // returns settles
+      g.setTimeout(function () {
+        if (r.stolen) return;
+        var v;
+        try { v = r.cb(lock); } catch (e) { release(r); r.reject(e); return; }
+        Promise.resolve(v).then(function (x) { if (!r.stolen) { release(r); r.resolve(x); } },
+          function (e) { if (!r.stolen) { release(r); r.reject(e); } });
+      }, 0);
+    }
+    function process() {
+      for (var i = 0; i < queue.length; ) {
+        var r = queue[i];
+        if (grantable(r)) { queue.splice(i, 1); grant(r); }
+        else i++;
+      }
+    }
+    def(LMP, "request", function request(name, options, cb) {
+      if (this !== locks) return Promise.reject(new TypeError("Illegal invocation"));
+      if (arguments.length < 2) return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': 2 arguments required, but only " + arguments.length + " present."));
+      if (cb === undefined) { cb = options; options = {}; }
+      if (typeof cb !== "function") return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': parameter 3 is not of type 'Function'."));
+      options = options == null ? {} : options;
+      name = String(name);
+      var mode = options.mode === undefined ? "exclusive" : String(options.mode);
+      if (mode !== "exclusive" && mode !== "shared") return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': Failed to read the 'mode' property from 'LockOptions': The provided value '" + mode + "' is not a valid enum value of type LockMode."));
+      var ifAvailable = !!options.ifAvailable, steal = !!options.steal, signal = options.signal;
+      if (name.charAt(0) === "-") return Promise.reject(err("request", "NotSupportedError", "Names cannot start with '-'."));
+      if (steal && ifAvailable) return Promise.reject(err("request", "NotSupportedError", "The 'steal' and 'ifAvailable' options cannot be used together."));
+      if (steal && mode !== "exclusive") return Promise.reject(err("request", "NotSupportedError", "The 'steal' option may only be used with 'exclusive' locks."));
+      if (signal != null && (steal || ifAvailable)) return Promise.reject(err("request", "NotSupportedError", "The 'signal' option may not be used with the 'steal' or 'ifAvailable' options."));
+      if (signal != null && signal.aborted) return Promise.reject(signal.reason);
+      return new Promise(function (resolve, reject) {
+        var r = { name: name, mode: mode, cb: cb, resolve: resolve, reject: reject };
+        if (steal) {
+          held.filter(function (h) { return h.name === name; }).forEach(function (h) {
+            h.stolen = true;
+            held.splice(held.indexOf(h), 1);
+            h.reject(new DOMException("Lock broken by another request with the 'steal' option.", "AbortError"));
+          });
+          grant(r);
+          return;
+        }
+        queue.push(r);
+        if (ifAvailable && !grantable(r)) {
+          queue.splice(queue.indexOf(r), 1);
+          g.setTimeout(function () {
+            var v;
+            try { v = cb(null); } catch (e) { reject(e); return; }
+            Promise.resolve(v).then(resolve, reject);
+          }, 0);
+          return;
+        }
+        if (signal != null) signal.addEventListener("abort", function () {
+          var i = queue.indexOf(r);
+          if (i >= 0) { queue.splice(i, 1); reject(signal.reason); }
+        });
+        process();
+      });
+    });
+    def(LMP, "query", function query() {
+      if (this !== locks) return Promise.reject(new TypeError("Illegal invocation"));
+      function info(r) { return { name: r.name, mode: r.mode, clientId: clientId }; }
+      return Promise.resolve({ held: held.map(info), pending: queue.map(info) });
+    });
+    def(g, "LockManager", LockManager);
+    def(g, "Lock", Lock);
+    var locks = Object.create(LMP);
+    attr("locks", locks);
+  }
+
   // ---------------------------------------------- NetworkInformation --
   var ET = g.EventTarget;
   if (ET) {

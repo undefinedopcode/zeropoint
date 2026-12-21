@@ -2579,6 +2579,310 @@
     });
   }
 
+  // Document.parseHTMLUnsafe(html): a document of that markup, its
+  // declarative shadow roots attached and its scripts inert.
+  if (g.Document) def(g.Document, "parseHTMLUnsafe", function parseHTMLUnsafe(h) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
+    return new g.DOMParser().parseFromString(String(h), "text/html");
+  });
+
+  // ---------------------------------------------------------- Popovers --
+  // The popover attribute's API: showPopover, hidePopover, togglePopover,
+  // beforetoggle (sync) and toggle (a task later, coalesced) events,
+  // auto popovers' stack (showing one hides those it isn't nested in),
+  // hint popovers', light dismiss (a press outside, Escape), and
+  // invokers (popovertarget buttons: host.popHook). Their showing state
+  // and top layer place are host.popSet's (:popover-open).
+  (function () {
+    var HE = g.HTMLElement && g.HTMLElement.prototype;
+    if (!HE || !host.popSet) return;
+    var autos = [], hints = [], pendingToggle = new WeakMap(), invokers = new WeakMap(), explicitTarget = new WeakMap(), hiding = new WeakSet();
+    function popType(el) {
+      var a = el.getAttribute("popover");
+      if (a === null) return null;
+      a = a.toLowerCase();
+      return a === "" || a === "auto" ? "auto" : a === "hint" ? "hint" : "manual";
+    }
+    function showing(el) { return host.popShowing(el); }
+    function live(list) { for (var i = list.length - 1; i >= 0; i--) if (!showing(list[i])) list.splice(i, 1); return list; }
+    function fail(what, name, msg) { throw new DOMException("Failed to execute '" + what + "' on 'HTMLElement': " + msg, name); }
+    // check popover validity: false if it's already in the state asked
+    // for; throws if it can't be a popover now.
+    function valid(el, wantShowing, what, doc) {
+      if (popType(el) === null) fail(what, "NotSupportedError", "Not supported on elements that do not have a valid value for the 'popover' attribute.");
+      if (showing(el) !== wantShowing) return false;
+      if (!el.isConnected) fail(what, "InvalidStateError", "Invalid on disconnected popover elements.");
+      if (doc && el.ownerDocument !== doc) fail(what, "InvalidStateError", "Invalid when the document changes while showing or hiding a popover element.");
+      if (el.localName === "dialog" && el.hasAttribute("open")) fail(what, "InvalidStateError", "The dialog is already open as a dialog, and therefore cannot be opened as a popover.");
+      if (g.document.fullscreenElement === el) fail(what, "InvalidStateError", "This element is already in fullscreen mode, and therefore cannot be opened as a popover.");
+      return true;
+    }
+    function toggleEvent(type, oldS, newS, cancelable, source) {
+      return new g.ToggleEvent(type, { oldState: oldS, newState: newS, cancelable: cancelable, source: source || null });
+    }
+    // the toggle event: one a task later, with the state before the
+    // first of the changes it reports
+    function queueToggle(el, oldS, newS, source) {
+      var p = pendingToggle.get(el);
+      if (p) { p.newS = newS; p.source = source; return; }
+      p = { oldS: oldS, newS: newS, source: source };
+      pendingToggle.set(el, p);
+      g.setTimeout(function () {
+        pendingToggle.delete(el);
+        if (p.oldS !== p.newS) el.dispatchEvent(toggleEvent("toggle", p.oldS, p.newS, false, p.source));
+      }, 0);
+    }
+    // the nearest showing popover of the type at or above el in the flat
+    // tree (an invoker's popover too: a popover it's in is its parent).
+    function popAncestor(el, list) {
+      for (var n = el; n; ) {
+        if (n.nodeType === 1 && list.indexOf(n) >= 0) return n;
+        var p = n.assignedSlot || n.parentNode;
+        if (p && p.nodeType === 11 && p.host) p = p.host;
+        n = p;
+      }
+      return null;
+    }
+    function topmostAncestor(el, source, list) {
+      var best = -1, cand = [el.parentNode && popAncestorUp(el, list), source && popAncestor(source, list)];
+      var inv = invokers.get(el);
+      if (inv) cand.push(popAncestor(inv, list));
+      cand.forEach(function (c) { var i = c ? list.indexOf(c) : -1; if (i > best) best = i; });
+      return best < 0 ? null : list[best];
+    }
+    function popAncestorUp(el, list) {
+      var p = el.assignedSlot || el.parentNode;
+      if (p && p.nodeType === 11 && p.host) p = p.host;
+      return p ? popAncestor(p, list) : null;
+    }
+    // hide the popovers in list above (not) endpoint, the last first
+    function hideUntil(list, endpoint, fire) {
+      live(list);
+      while (list.length && list[list.length - 1] !== endpoint) {
+        var top = list[list.length - 1];
+        hide(top, false, fire, false);
+        if (list[list.length - 1] === top) list.pop(); // (hidden anyway)
+      }
+    }
+    function show(el, source, what) {
+      if (!valid(el, false, what)) return;
+      var doc = el.ownerDocument, type = popType(el);
+      if (!el.dispatchEvent(toggleEvent("beforetoggle", "closed", "open", true, source))) return;
+      if (!valid(el, false, what, doc)) return;
+      var list = null;
+      if (type === "auto") {
+        hideUntil(hints, null, true);
+        var anc = topmostAncestor(el, source, live(autos));
+        hideUntil(autos, anc, true);
+        if (popType(el) !== type) return; // (changed by a handler)
+        list = autos;
+      } else if (type === "hint") {
+        var ancA = topmostAncestor(el, source, live(autos));
+        if (ancA) { hideUntil(autos, ancA, true); hideUntil(hints, null, true); }
+        else hideUntil(hints, topmostAncestor(el, source, live(hints)), true);
+        list = ancA ? autos : hints;
+      }
+      if (!valid(el, false, what, doc)) return;
+      if (list) list.push(el);
+      if (source) invokers.set(el, source); else invokers.delete(el);
+      host.popSet(el, true);
+      var af = el.hasAttribute("autofocus") ? el : el.querySelector("[autofocus]");
+      if (af && typeof af.focus === "function") af.focus();
+      queueToggle(el, "closed", "open", source);
+    }
+    function hide(el, focusPrev, fire, throwing) {
+      if (!valid(el, true, "hidePopover")) return;
+      if (hiding.has(el)) return;
+      var type = popType(el);
+      if (type === "auto" || type === "hint") {
+        var list = autos.indexOf(el) >= 0 ? autos : hints;
+        var i = list.indexOf(el);
+        if (i >= 0) hideUntil(list, el, fire);
+        if (!showing(el)) return;
+      }
+      hiding.add(el);
+      try {
+        if (fire) el.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, null));
+      } finally { hiding.delete(el); }
+      if (!showing(el)) return;
+      [autos, hints].forEach(function (l) { var j = l.indexOf(el); if (j >= 0) l.splice(j, 1); });
+      var inv = invokers.get(el);
+      invokers.delete(el);
+      host.popSet(el, false);
+      if (fire) queueToggle(el, "open", "closed", inv);
+      if (focusPrev && inv && el.contains(g.document.activeElement) && typeof inv.focus === "function") inv.focus();
+    }
+    function sourceOf(opts, what) {
+      if (opts === undefined || opts === null || typeof opts !== "object") return null;
+      var s = opts.source;
+      if (s === undefined || s === null) return null;
+      if (!(s instanceof g.HTMLElement)) throw new TypeError("Failed to execute '" + what + "' on 'HTMLElement': Failed to read the 'source' property: Failed to convert value to 'HTMLElement'.");
+      return s;
+    }
+    def(HE, "showPopover", function showPopover(opts) { show(this, sourceOf(opts, "showPopover"), "showPopover"); });
+    def(HE, "hidePopover", function hidePopover() { hide(this, true, true, true); });
+    def(HE, "togglePopover", function togglePopover(opts) {
+      var force, source = null;
+      if (typeof opts === "boolean") force = opts;
+      else if (opts !== undefined && opts !== null && typeof opts === "object") { if (opts.force !== undefined) force = !!opts.force; source = sourceOf(opts, "togglePopover"); }
+      var on = showing(this);
+      if (on && force !== true) hide(this, true, true, true);
+      else if (!on && force !== false) show(this, source, "togglePopover");
+      else valid(this, on, "togglePopover");
+      return showing(this);
+    });
+    Object.defineProperty(HE, "popover", { configurable: true, enumerable: true,
+      get: function () { return popType(this); },
+      set: function (v) { if (v === null) this.removeAttribute("popover"); else this.setAttribute("popover", String(v)); } });
+    // invokers: <button> and <input type=button...>'s popovertarget
+    function targetOf(b) {
+      var t = explicitTarget.get(b);
+      if (t) { var tw = t.deref(); if (tw && tw.isConnected) return tw; }
+      if (!b.hasAttribute("popovertarget")) return null;
+      var r = b.getRootNode(), id = b.getAttribute("popovertarget");
+      return r && typeof r.getElementById === "function" ? r.getElementById(id) : null;
+    }
+    function actionOf(b) {
+      var a = (b.getAttribute("popovertargetaction") || "").toLowerCase();
+      return a === "show" || a === "hide" ? a : "toggle";
+    }
+    [g.HTMLButtonElement, g.HTMLInputElement].forEach(function (C) {
+      if (!C) return;
+      Object.defineProperty(C.prototype, "popoverTargetElement", { configurable: true, enumerable: true,
+        get: function () { return targetOf(this); },
+        set: function (v) {
+          if (v === null || v === undefined) { explicitTarget.delete(this); this.removeAttribute("popovertarget"); return; }
+          if (!(v instanceof g.Element)) throw new TypeError("Failed to set the 'popoverTargetElement' property on '" + C.name + "': Failed to convert value to 'Element'.");
+          explicitTarget.set(this, new WeakRef(v)); this.setAttribute("popovertarget", "");
+        } });
+      Object.defineProperty(C.prototype, "popoverTargetAction", { configurable: true, enumerable: true,
+        get: function () { return actionOf(this); },
+        set: function (v) { this.setAttribute("popovertargetaction", String(v)); } });
+    });
+    host.popHook(function (b) {
+      if (b.disabled || b.localName === "input" && b.type !== "button" && b.form) return false;
+      var t = targetOf(b);
+      if (!t || popType(t) === null) return false;
+      var on = showing(t), a = actionOf(b);
+      if (on && a !== "show") hide(t, true, true, false);
+      else if (!on && a !== "hide" && t.isConnected) show(t, b, "showPopover");
+      return true;
+    });
+    // light dismiss: a press outside the auto (or hint) popovers it's
+    // not in, and Escape, hide them.
+    function dismissAt(target) {
+      var anc = target && target.nodeType ? (popAncestor(target, live(hints)) ? null : popAncestor(target, live(autos))) : null;
+      var ancH = target && target.nodeType ? popAncestor(target, hints) : null;
+      if (ancH) { hideUntil(hints, ancH, true); return; }
+      hideUntil(hints, null, true);
+      hideUntil(autos, anc, true);
+    }
+    g.addEventListener("pointerdown", function (ev) {
+      if (!ev.isTrusted || !live(autos).length && !live(hints).length) return;
+      var t = ev.composedPath ? ev.composedPath()[0] : ev.target;
+      // (a press on an invoker of a showing popover leaves it to the click)
+      for (var n = t; n && n.nodeType === 1; n = n.parentElement)
+        if ((n.localName === "button" || n.localName === "input") && targetOf(n) && showing(targetOf(n))) return;
+      dismissAt(t);
+    }, true);
+    g.addEventListener("keydown", function (ev) {
+      if (!ev.isTrusted || ev.key !== "Escape" || ev.defaultPrevented) return;
+      var l = live(hints).length ? hints : live(autos);
+      if (l.length) hide(l[l.length - 1], true, true, false);
+    });
+  })();
+
+  // ------------------------------------------------- checkVisibility --
+  // Element.checkVisibility(): false without a box (display: none here
+  // or above, display: contents), under content-visibility: hidden (or
+  // auto, skipped, if asked), and if asked, at opacity 0 here or above or
+  // not visibility: visible.
+  function offscreen(el) { // (content-visibility: auto skips its content then)
+    var r = el.getBoundingClientRect();
+    return r.bottom < 0 || r.right < 0 || r.top > g.innerHeight || r.left > g.innerWidth;
+  }
+  if (g.Element && g.Element.prototype) def(g.Element.prototype, "checkVisibility", function checkVisibility(opts) {
+    opts = opts || {};
+    if (!this.isConnected) return false;
+    var cs = getComputedStyle(this);
+    if (cs.display === "none" || cs.display === "contents") return false;
+    var op = opts.opacityProperty || opts.checkOpacity, vis = opts.visibilityProperty || opts.checkVisibilityCSS;
+    for (var n = this, first = true; n && n.nodeType === 1; first = false) {
+      var s = first ? cs : getComputedStyle(n);
+      if (!first && s.display === "none") return false;
+      var cv = s.contentVisibility;
+      if (!first && (cv === "hidden" || opts.contentVisibilityAuto && cv === "auto" && offscreen(n))) return false;
+      if (op && s.opacity === "0") return false;
+      var p = n.parentNode;
+      // (a closed details' content, all but its summary, is hidden)
+      if (p && p.localName === "details" && p.namespaceURI === "http://www.w3.org/1999/xhtml" && !p.hasAttribute("open") && !(n.localName === "summary" && p.querySelector(":scope > summary") === n)) return false;
+      n = p && p.nodeType === 11 && p.host ? p.host : n.assignedSlot || p;
+    }
+    if (vis && cs.visibility !== "visible") return false;
+    return true;
+  });
+
+  // ------------------------------------------ document.all, lastModified --
+  // document.all: every element, by index or id/name, callable, and
+  // [[IsHTMLDDA]] (typeof "undefined", falsy, == null) as browsers have
+  // it, so old "if (document.all)" checks take the standard path.
+  function HTMLAllCollection() { throw new TypeError("Illegal constructor"); }
+  (function () {
+    var P = HTMLAllCollection.prototype, alls = new WeakMap();
+    var named = { a: 1, button: 1, embed: 1, form: 1, frame: 1, frameset: 1, iframe: 1, img: 1, input: 1, map: 1, meta: 1, object: 1, select: 1, textarea: 1 };
+    function list(c) { return c[$$list]; }
+    function byName(els, k) {
+      var out = [];
+      for (var i = 0; i < els.length; i++) {
+        var e = els[i];
+        if (e.id === k || named[e.localName] && e.getAttribute("name") === k) out.push(e);
+      }
+      return out;
+    }
+    function find(c, k) {
+      if (k === undefined || k === null) return null;
+      k = String(k);
+      var els = list(c);
+      if (/^(0|[1-9][0-9]*)$/.test(k)) return els[k] || null;
+      var m = byName(els, k);
+      return m.length === 0 ? null : m.length === 1 ? m[0] : m;
+    }
+    Object.defineProperty(P, "length", { configurable: true, enumerable: true, get: function () { return list(this).length; } });
+    P.item = function (k) { return arguments.length ? find(this, k) : null; };
+    P.namedItem = function (k) { var m = byName(list(this), String(k)); return m.length === 0 ? null : m.length === 1 ? m[0] : m; };
+    P[Symbol.iterator] = Array.prototype.values;
+    Object.defineProperty(P, Symbol.toStringTag, { value: "HTMLAllCollection", configurable: true });
+    def(g, "HTMLAllCollection", HTMLAllCollection);
+    function allOf(doc) {
+      var c = alls.get(doc);
+      if (c) return c;
+      var target = (...a) => find(c, a[0]); // (not a constructor: new document.all() throws)
+      Object.setPrototypeOf(target, P);
+      delete target.length; delete target.name; // (the collection's, not a function's)
+      target[$$list] = doc.getElementsByTagName("*");
+      c = new Proxy(target, {
+        get: function (t, k, r) {
+          if (typeof k === "string" && !(k in P) && !(k in Object.prototype)) { var v = find(t, k); if (v !== null || /^(0|[1-9][0-9]*)$/.test(k)) return v === null ? undefined : v; }
+          return Reflect.get(t, k, r);
+        },
+        has: function (t, k) { return typeof k === "string" && find(t, k) !== null || Reflect.has(t, k); },
+      });
+      host.markDDA(c);
+      alls.set(doc, c);
+      return c;
+    }
+    if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "all", { configurable: true, enumerable: true, get: function () { return allOf(this); } });
+    // lastModified: when the document was made, as browsers give it
+    // without a Last-Modified header (MM/DD/YYYY hh:mm:ss, local time).
+    var made = new WeakMap();
+    function two(n) { return (n < 10 ? "0" : "") + n; }
+    if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "lastModified", { configurable: true, enumerable: true, get: function () {
+      var d = made.get(this);
+      if (!d) { d = new Date(); made.set(this, d); }
+      return two(d.getMonth() + 1) + "/" + two(d.getDate()) + "/" + d.getFullYear() + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+    } });
+  })();
+
   // ------------------------------------------------------------ XPath --
   // document.evaluate and XPathEvaluator: the expression compiled and
   // run by the host (internal/xpath), its namespace prefixes resolved
@@ -5995,14 +6299,33 @@
   AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
   AbortSignal.abort = function (r) { var s = new AbortSignal(); s.aborted = true; s.reason = r === undefined ? abortError() : r; return s; };
   AbortSignal.timeout = function (ms) { var c = new AbortController(); g.setTimeout(function () { c.abort(new DOMException("timed out", "TimeoutError")); }, ms); return c.signal; };
-  function AbortController() { this.signal = new AbortSignal(); }
-  AbortController.prototype.abort = function (r) {
-    var s = this.signal;
-    if (s.aborted) return;
-    s.aborted = true;
-    s.reason = r === undefined ? abortError() : r;
-    s.dispatchEvent(new Event("abort"));
+  // AbortSignal.any: a signal that aborts with the first of its sources
+  // (sources of a dependent signal are its own: dependents don't chain).
+  var $$sources = host.priv("sources"), $$dependents = host.priv("dependents");
+  AbortSignal.any = function (signals) {
+    if (signals == null || typeof signals[Symbol.iterator] !== "function") throw new TypeError("Failed to execute 'any' on 'AbortSignal': The provided value cannot be converted to a sequence.");
+    var list = Array.from(signals), r = new AbortSignal();
+    list.forEach(function (x) { if (!(x instanceof AbortSignal)) throw new TypeError("Failed to execute 'any' on 'AbortSignal': Failed to convert value to 'AbortSignal'."); });
+    for (var i = 0; i < list.length; i++) if (list[i].aborted) { r.aborted = true; r.reason = list[i].reason; return r; }
+    var srcs = [];
+    list.forEach(function (x) { (x[$$sources] || [x]).forEach(function (src) { if (srcs.indexOf(src) < 0 && !src.aborted) srcs.push(src); }); });
+    r[$$sources] = srcs;
+    srcs.forEach(function (src) { (src[$$dependents] || (src[$$dependents] = [])).push(r); });
+    return r;
   };
+  // signalAbort: the signal and its dependents aborted, then their abort
+  // events, the signal's first.
+  function signalAbort(sig, r) {
+    if (sig.aborted) return;
+    sig.aborted = true;
+    sig.reason = r === undefined ? abortError() : r;
+    var deps = (sig[$$dependents] || []).filter(function (d) { if (d.aborted) return false; d.aborted = true; d.reason = sig.reason; return true; });
+    sig[$$dependents] = null;
+    sig.dispatchEvent(new Event("abort"));
+    deps.forEach(function (d) { d.dispatchEvent(new Event("abort")); });
+  }
+  function AbortController() { this.signal = new AbortSignal(); }
+  AbortController.prototype.abort = function (r) { signalAbort(this.signal, r); };
   def(g, "AbortSignal", AbortSignal);
   def(g, "AbortController", AbortController);
 

@@ -16,6 +16,8 @@ import (
 type ShadowRoot struct {
 	Mode           string // "open" or "closed"
 	DelegatesFocus bool
+	Serializable   bool // getHTML({serializableShadowRoots}) writes it out
+	Clonable       bool // cloneNode copies it with its host
 	// Manual is slotAssignment "manual" (asked for: slots are still
 	// assigned by name, as slot.assign isn't supported).
 	Manual bool
@@ -24,6 +26,18 @@ type ShadowRoot struct {
 
 	ver   uint64
 	slots map[string]*Node // the first slot of each name ("" the default)
+}
+
+// shadowHosts are the elements that may have a shadow root, besides
+// custom elements.
+var shadowHosts = map[string]bool{"article": true, "aside": true, "blockquote": true, "body": true, "div": true,
+	"footer": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "header": true,
+	"main": true, "nav": true, "p": true, "section": true, "span": true}
+
+// ShadowHostOK says whether element n may have a shadow root (as
+// attachShadow and declarative ones have it).
+func ShadowHostOK(n *Node) bool {
+	return n.Type == ElementNode && n.Namespace == "" && (shadowHosts[n.Tag] || CustomName(n.Tag))
 }
 
 // Shadow is n's shadow root, or nil.
@@ -279,6 +293,11 @@ func (n *Node) ShadowRoots() []*Node {
 	return out
 }
 
+// Declarative attaches the shadow roots of <template shadowrootmode>
+// elements under n, a fragment setHTMLUnsafe parsed (n's own children
+// aren't given to it: they have no host there).
+func (d *Document) Declarative(n *Node) { d.declarative(n) }
+
 // declarative attaches the shadow roots of <template shadowrootmode>
 // elements under n (in parsed markup): the template's content becomes
 // its parent's shadow root, and the template goes.
@@ -287,10 +306,11 @@ func (d *Document) declarative(n *Node) {
 		next := c.Next
 		if c.Type == ElementNode {
 			d.declarative(c)
-			if c.Tag == "template" && c.Namespace == "" && n.Type == ElementNode && n.shadow == nil {
+			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil {
 				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
-						sr: &ShadowRoot{Mode: mode, DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus")}}
+						sr: &ShadowRoot{Mode: mode, DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
+							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable")}}
 					n.shadow = r
 					for k := c.FirstChild; k != nil; {
 						kn := k.Next

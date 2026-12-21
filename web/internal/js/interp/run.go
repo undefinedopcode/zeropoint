@@ -882,7 +882,9 @@ func truthy(v value.Value) bool {
 	switch v.HeapKind() {
 	case value.KindString:
 		return atom.StringOf(v).Len() > 0
-	case value.KindObject, value.KindSymbol:
+	case value.KindObject:
+		return !object.IsHTMLDDA(v)
+	case value.KindSymbol:
 		return true
 	case value.KindBigInt:
 		return value.BigIntOf(v).Sign() != 0

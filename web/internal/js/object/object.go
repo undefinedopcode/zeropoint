@@ -112,7 +112,20 @@ const (
 	classed                       // ext.class is set
 	proxied                       // a Proxy: (classed too) Get and Set stop at it
 	noCtor                        // a function that isn't a constructor, though its code would be
+	htmlDDA                       // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
 )
+
+// SetHTMLDDA gives o the [[IsHTMLDDA]] internal slot (document.all's).
+func (o *Object) SetHTMLDDA() { o.flags |= htmlDDA }
+
+// IsHTMLDDA reports whether o has [[IsHTMLDDA]].
+func (o *Object) IsHTMLDDA() bool { return o.flags&htmlDDA != 0 }
+
+// IsHTMLDDA reports whether v is an object with [[IsHTMLDDA]].
+func IsHTMLDDA(v value.Value) bool {
+	o := Of(v)
+	return o != nil && o.flags&htmlDDA != 0
+}
 
 // SetNoConstruct marks o (a function) not a constructor.
 func (o *Object) SetNoConstruct() { o.flags |= noCtor }

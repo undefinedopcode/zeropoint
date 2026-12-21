@@ -135,6 +135,8 @@ const (
 	CheckedSet
 	// Fullscreen is the Fullscreen API's fullscreen flag (:fullscreen).
 	Fullscreen
+	// PopoverOpen is a popover's "showing" (:popover-open).
+	PopoverOpen
 )
 
 // CustomName says whether a tag is a valid custom element name: a

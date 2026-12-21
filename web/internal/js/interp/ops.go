@@ -410,7 +410,8 @@ func (rt *Runtime) LooseEquals(x, y value.Value) (bool, *Throw) {
 		case kx == ky || (kx == value.KindUndefined || kx == value.KindNull) && (ky == value.KindUndefined || ky == value.KindNull):
 			return atom.StrictEquals(x, y) || x.IsNullish() && y.IsNullish(), nil
 		case x.IsNullish() || y.IsNullish():
-			return false, nil
+			// (document.all == null)
+			return object.IsHTMLDDA(x) || object.IsHTMLDDA(y), nil
 		case numx && ky == value.KindString:
 			return value.NumEquals(x, atom.StringOf(y).ToNumber()), nil
 		case kx == value.KindString && numy:
@@ -466,6 +467,9 @@ func (rt *Runtime) Typeof(v value.Value) *atom.String {
 		return strSymbol
 	case value.KindBigInt:
 		return strBigint
+	}
+	if object.IsHTMLDDA(v) {
+		return strUndefined
 	}
 	if fnOfValue(v) != nil {
 		return strFunction

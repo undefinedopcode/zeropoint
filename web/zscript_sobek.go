@@ -273,6 +273,8 @@ type scriptEnv struct {
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
 	fs             fsState                 // fullscreen.go
+	pop            popState                // popover.go
+	popHook        sobek.Callable          // the prelude's popover invoker activation
 	notes          notesState              // notification.go
 	noteHookFn     sobek.Value             // hears notifications' events
 	gp             gpState                 // gamepad.go
