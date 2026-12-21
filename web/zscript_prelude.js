@@ -298,7 +298,21 @@
     CSSKeyframesRule = ruleKind("CSSKeyframesRule", 7), CSSKeyframeRule = ruleKind("CSSKeyframeRule", 8),
     CSSNamespaceRule = ruleKind("CSSNamespaceRule", 10), CSSLayerBlockRule = ruleKind("CSSLayerBlockRule", 0, CSSGroupingRule),
     CSSLayerStatementRule = ruleKind("CSSLayerStatementRule", 0), CSSContainerRule = ruleKind("CSSContainerRule", 0, CSSConditionRule),
-    CSSNestedDeclarations = ruleKind("CSSNestedDeclarations", 0);
+    CSSNestedDeclarations = ruleKind("CSSNestedDeclarations", 0),
+    CSSViewTransitionRule = ruleKind("CSSViewTransitionRule", 0), CSSPositionTryRule = ruleKind("CSSPositionTryRule", 0),
+    CSSFontPaletteValuesRule = ruleKind("CSSFontPaletteValuesRule", 0), CSSCounterStyleRule = ruleKind("CSSCounterStyleRule", 11);
+  // descriptors is an at-rule's body's descriptors, by name, their values
+  // with whitespace collapsed.
+  function descriptors(body) {
+    var d = {};
+    body.split(";").forEach(function (part) {
+      var i = part.indexOf(":");
+      if (i < 0) return;
+      var k = part.slice(0, i).trim().toLowerCase(), v = part.slice(i + 1).trim().replace(/\s+/g, " ");
+      if (k && v) d[k] = v;
+    });
+    return d;
+  }
   var $$src = host.priv("src"), $$cache = host.priv("cache"), $$head = host.priv("head"), $$nest = host.priv("nest");
   // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
   // them: one per CSS name the engine takes, camel-cased and as written
@@ -440,6 +454,28 @@
         r.cssRules = splitRules(body).map(function (t) { var k = Object.create(CSSKeyframeRule.prototype), o = t.indexOf("{"); k.keyText = t.slice(0, o).trim(); k.parentStyleSheet = sheet; k.parentRule = r; k.style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}")), k); Object.defineProperty(k, "cssText", { configurable: true, enumerable: true, get: function () { return k.keyText + " { " + (k.style.cssText ? k.style.cssText + " " : "") + "}"; }, set: function () {} }); return k; });
         r.findRule = function (key) { for (var i = r.cssRules.length - 1; i >= 0; i--) if (r.cssRules[i].keyText === key) return r.cssRules[i]; return null; };
         break;
+      case "view-transition": {
+        r = Object.create(CSSViewTransitionRule.prototype);
+        var vd = descriptors(body);
+        r.navigation = vd.navigation || "";
+        r.types = vd.types && vd.types !== "none" ? vd.types.split(" ") : [];
+        break;
+      }
+      case "position-try": r = Object.create(CSSPositionTryRule.prototype); r.name = prelude; r.style = ruleStyle(body, r, false); break;
+      case "font-palette-values": {
+        r = Object.create(CSSFontPaletteValuesRule.prototype); r.name = prelude;
+        var pd = descriptors(body);
+        r.fontFamily = pd["font-family"] || ""; r.basePalette = pd["base-palette"] || ""; r.overrideColors = pd["override-colors"] || "";
+        break;
+      }
+      case "counter-style": {
+        r = Object.create(CSSCounterStyleRule.prototype); r.name = prelude;
+        var cd = descriptors(body);
+        ["system", "symbols", "additive-symbols", "negative", "prefix", "suffix", "range", "pad", "speak-as", "fallback"].forEach(function (k) {
+          r[k.replace(/-(\w)/g, function (_, c) { return c.toUpperCase(); })] = cd[k] || "";
+        });
+        break;
+      }
       case "namespace": r = Object.create(CSSNamespaceRule.prototype); r.prefix = ""; r.namespaceURI = prelude.replace(/^url\(|\)$|["']/g, ""); break;
       default: r = Object.create(CSSRule.prototype); def(r, "type", 0);
     }
@@ -3644,6 +3680,173 @@
   // count their required arguments.)
   var $$tenc = host.priv("tenc"), $$tdec = host.priv("tdec");
   function illegal() { return new TypeError("Illegal invocation"); }
+  // Promise rejections nothing caught (and ones caught later): told of
+  // at the global as PromiseRejectionEvents.
+  if (host.rejectionHook && g.PromiseRejectionEvent) host.rejectionHook(function (p, reason, type) {
+    return g.dispatchEvent(new g.PromiseRejectionEvent(type, { promise: p, reason: reason, cancelable: type === "unhandledrejection" }));
+  });
+  // View transitions: startViewTransition (on documents, and scoped to an
+  // element), ViewTransition and its promises, its types (a setlike),
+  // document.activeViewTransition. The old state is the frame painted at
+  // the next rendering opportunity (host.vtCapture); it's shown while the
+  // update runs, then faded out over the new state (the root's default
+  // cross-fade, host.vtAnimate).
+  (function () {
+    var Doc = g.Document && g.Document.prototype, El = g.Element && g.Element.prototype;
+    if (!Doc || !host.vtCapture) return;
+    var illegal = function () { throw new TypeError("Illegal constructor"); };
+    var active = null, priv = new WeakMap();
+    var DURATION = 250;
+    function settle() {
+      var r = {}; r.promise = new Promise(function (res, rej) { r.resolve = res; r.reject = rej; }); return r;
+    }
+    // ViewTransitionTypeSet: a setlike of strings.
+    function ViewTransitionTypeSet() { illegal(); }
+    def(g, "ViewTransitionTypeSet", ViewTransitionTypeSet);
+    var typesOf = new WeakMap();
+    function typeSet(vt, list) {
+      var t = Object.create(ViewTransitionTypeSet.prototype), set = new Set();
+      (list || []).forEach(function (x) { set.add(String(x)); });
+      typesOf.set(t, { set: set, vt: vt });
+      return t;
+    }
+    function tset(t) { var d = typesOf.get(t); if (!d) throw new TypeError("Illegal invocation"); return d; }
+    function typesChanged(d) { var st = priv.get(d.vt); if (st && active === d.vt) host.vtSet(st.root, true, Array.from(d.set).join("\n")); }
+    var TP = ViewTransitionTypeSet.prototype;
+    Object.defineProperty(TP, "size", { configurable: true, enumerable: true, get: function () { return tset(this).set.size; } });
+    def(TP, "has", function has(v) { return tset(this).set.has(String(v)); });
+    def(TP, "add", function add(v) { var d = tset(this); d.set.add(String(v)); typesChanged(d); return this; });
+    def(TP, "delete", function (v) { var d = tset(this), r = d.set.delete(String(v)); typesChanged(d); return r; });
+    def(TP, "clear", function clear() { var d = tset(this); d.set.clear(); typesChanged(d); });
+    def(TP, "forEach", function forEach(cb, self) { var t = this; tset(t).set.forEach(function (v) { cb.call(self, v, v, t); }); });
+    def(TP, "values", function values() { return tset(this).set.values(); });
+    def(TP, "keys", TP.values);
+    def(TP, "entries", function entries() { return tset(this).set.entries(); });
+    def(TP, Symbol.iterator, TP.values);
+    Object.defineProperty(TP, Symbol.toStringTag, { configurable: true, value: "ViewTransitionTypeSet" });
+
+    function ViewTransition() { illegal(); }
+    def(g, "ViewTransition", ViewTransition);
+    var VP = ViewTransition.prototype;
+    function st(vt) { var s = priv.get(vt); if (!s) throw new TypeError("Illegal invocation"); return s; }
+    ["updateCallbackDone", "ready", "finished"].forEach(function (k) {
+      Object.defineProperty(VP, k, { configurable: true, enumerable: true, get: function () { return st(this)[k].promise; } });
+    });
+    Object.defineProperty(VP, "types", { configurable: true, enumerable: true, get: function () { return st(this).types; },
+      set: function (v) { var s = st(this), d = typesOf.get(s.types); d.set = new Set(Array.from(v || [], String)); typesChanged(d); } });
+    Object.defineProperty(VP, "transitionRoot", { configurable: true, enumerable: true, get: function () { return st(this).root; } });
+    def(VP, "skipTransition", function skipTransition() {
+      var s = st(this);
+      if (s.phase !== "done") skip(this, new DOMException("Transition was skipped", "AbortError"));
+    });
+    def(VP, "waitUntil", function waitUntil(p) { var s = st(this); s.waits.push(Promise.resolve(p).then(function () {}, function () {})); });
+    Object.defineProperty(VP, Symbol.toStringTag, { configurable: true, value: "ViewTransition" });
+
+    // clear ends vt's being the active transition.
+    function clear(vt) {
+      var s = priv.get(vt);
+      if (active === vt) { active = null; host.vtSet(s.root, false, ""); }
+      host.vtEnd();
+    }
+    // callUpdate calls vt's update callback (once).
+    function callUpdate(vt) {
+      var s = priv.get(vt);
+      if (s.called) return;
+      s.called = true;
+      if (s.phase !== "done") s.phase = "updating";
+      var p;
+      try { p = Promise.resolve(s.update ? s.update.call(undefined) : undefined); } catch (e) { p = Promise.reject(e); }
+      var timer = setTimeout(function () { if (s.phase === "updating") skip(vt, new DOMException("Transition was aborted because of timeout in DOM update", "TimeoutError")); }, 4000);
+      p.then(function () {
+        clearTimeout(timer);
+        s.updateCallbackDone.resolve();
+        if (s.phase === "done") return;
+        // The new state: the old one fades out over it.
+        s.phase = "animating";
+        host.vtAnimate(DURATION);
+        s.ready.resolve();
+        setTimeout(function () {
+          Promise.allSettled(s.waits).then(function () {
+            if (s.phase !== "animating") return;
+            s.phase = "done";
+            clear(vt);
+            s.finished.resolve();
+          });
+        }, DURATION);
+      }, function (e) {
+        clearTimeout(timer);
+        s.updateCallbackDone.reject(e);
+        if (s.phase !== "done") skip(vt, e);
+      });
+    }
+    // skip skips vt (reason: why).
+    function skip(vt, reason) {
+      var s = priv.get(vt);
+      var wasActive = s.phase !== "done";
+      if (!s.called) setTimeout(function () { callUpdate(vt); }, 0);
+      s.phase = "done";
+      if (wasActive) clear(vt);
+      s.ready.reject(reason);
+      s.updateCallbackDone.promise.then(function () { s.finished.resolve(); }, function (e) { s.finished.reject(e); });
+    }
+    function start(root, arg, what) {
+      var update = null, types = [];
+      if (typeof arg === "function") update = arg;
+      else if (arg !== undefined && arg !== null) {
+        if (typeof arg !== "object") throw new TypeError("Failed to execute '" + what + "': parameter 1 is not of type 'ViewTransitionUpdateCallback'.");
+        if (arg.update !== undefined && arg.update !== null) {
+          if (typeof arg.update !== "function") throw new TypeError("Failed to execute '" + what + "': The provided callback is not a function.");
+          update = arg.update;
+        }
+        if (arg.types !== undefined && arg.types !== null) types = Array.from(arg.types, String);
+        if (arg.shadowRoots !== undefined) {
+          var sr = arg.shadowRoots;
+          if (sr === null || typeof sr !== "object" || typeof sr[Symbol.iterator] !== "function") throw new TypeError("Failed to execute '" + what + "': The provided value cannot be converted to a sequence.");
+          Array.from(sr).forEach(function (x) { if (!(g.ShadowRoot && x instanceof g.ShadowRoot)) throw new TypeError("Failed to execute '" + what + "': Failed to read the 'shadowRoots' property: parameter 1 is not of type 'ShadowRoot'."); });
+        }
+      }
+      var vt = Object.create(VP);
+      var s = { phase: "pending", update: update, root: root, called: false, waits: [],
+        updateCallbackDone: settle(), ready: settle(), finished: settle() };
+      s.finished.promise.catch(function () {}); // (as Chrome has it: ready's and updateCallbackDone's rejections go unhandled, finished's not)
+      priv.set(vt, s);
+      s.types = typeSet(vt, types);
+      var doc = root.ownerDocument || root;
+      if (doc.visibilityState === "hidden") {
+        skip(vt, new DOMException("View transition was skipped because document visibility state is hidden.", "InvalidStateError"));
+        return vt;
+      }
+      if (active) skip(active, new DOMException("Transition was aborted because of invalid state", "AbortError"));
+      active = vt;
+      host.vtSet(root, true, types.join("\n"));
+      // The old state: at the next rendering opportunity; the update in
+      // the task after (once that frame is painted).
+      requestAnimationFrame(function () {
+        if (s.phase !== "pending") return;
+        s.phase = "capturing";
+        host.vtCapture();
+        // The update once that frame is painted (or, nothing painting,
+        // after a few frames).
+        var frames = 0;
+        var wait = function () {
+          if (s.phase !== "capturing") return;
+          if (host.vtCaptured() || ++frames > 3) { s.phase = "captured"; callUpdate(vt); return; }
+          requestAnimationFrame(wait);
+        };
+        requestAnimationFrame(wait);
+      });
+      return vt;
+    }
+    def(Doc, "startViewTransition", function startViewTransition(arg) {
+      return start(this.documentElement || this, arg, "startViewTransition' on 'Document");
+    });
+    if (El) def(El, "startViewTransition", function startViewTransition(arg) {
+      return start(this, arg, "startViewTransition' on 'Element");
+    });
+    Object.defineProperty(Doc, "activeViewTransition", { configurable: true, enumerable: true, get: function () {
+      return active && priv.get(active).root.ownerDocument === this ? active : null;
+    } });
+  })();
   class TextEncoder {
     constructor() { this[$$tenc] = true; }
     get encoding() { if (!this || this[$$tenc] !== true) throw illegal(); return "utf-8"; }

@@ -398,6 +398,23 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Undefined
 	})
+	// vtSet(root, on, types), vtCapture(), vtAnimate(ms), vtEnd(): a
+	// view transition's state and frames (viewtransition.go).
+	// rejectionHook(f): f(promise, reason, type) fires a
+	// PromiseRejectionEvent at the global, answering whether it wasn't
+	// cancelled.
+	host.SetOperation("rejectionHook", 1, func(c js.Call) js.Value {
+		e.rejectHook, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	host.SetOperation("vtSet", 3, func(c js.Call) js.Value {
+		e.vtSet(e.nodeOf(c.Arg(0)), c.Arg(1).Truthy(), c.Arg(2).String())
+		return js.Undefined
+	})
+	host.SetOperation("vtCapture", 0, func(c js.Call) js.Value { e.vtCapture(); return js.Undefined })
+	host.SetOperation("vtCaptured", 0, func(c js.Call) js.Value { return js.Bool(e.z.vt.started) })
+	host.SetOperation("vtAnimate", 1, func(c js.Call) js.Value { e.vtAnimate(c.Arg(0).ToNumber()); return js.Undefined })
+	host.SetOperation("vtEnd", 0, func(c js.Call) js.Value { e.vtEnd(); return js.Undefined })
 	host.SetOperation("isModal", 1, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
 		return js.Bool(n != nil && n.State&dom.Modal != 0 && n.Connected())

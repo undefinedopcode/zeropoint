@@ -343,20 +343,9 @@ func tryFallbacks(v []css.Token) (string, bool) {
 }
 
 func init() {
-	str := func(name, initial string, get func(*Style) *string, parse func([]css.Token) (string, bool)) {
-		reg(name, false, initial, func(c *computer, v []css.Token) bool {
-			s, ok := parse(v)
-			if ok {
-				*get(c.s) = s
-			}
-			return ok
-		}, field(get))
-		computedStrings[name] = get
-		canonical[name] = parse
-	}
-	str("anchor-name", "none", func(s *Style) *string { return &s.AnchorName }, func(v []css.Token) (string, bool) { return identList(v, false) })
-	str("anchor-scope", "none", func(s *Style) *string { return &s.AnchorScope }, func(v []css.Token) (string, bool) { return identList(v, true) })
-	str("position-anchor", "none", func(s *Style) *string { return &s.PositionAnchor }, func(v []css.Token) (string, bool) {
+	strProp("anchor-name", "none", func(s *Style) *string { return &s.AnchorName }, func(v []css.Token) (string, bool) { return identList(v, false) })
+	strProp("anchor-scope", "none", func(s *Style) *string { return &s.AnchorScope }, func(v []css.Token) (string, bool) { return identList(v, true) })
+	strProp("position-anchor", "none", func(s *Style) *string { return &s.PositionAnchor }, func(v []css.Token) (string, bool) {
 		v = css.TrimWS(v)
 		if k := kw(v); k == "auto" || k == "none" {
 			return k, true
@@ -366,16 +355,16 @@ func init() {
 		}
 		return "", false
 	})
-	str("position-area", "none", func(s *Style) *string { return &s.PositionArea }, positionArea)
-	str("position-try-fallbacks", "none", func(s *Style) *string { return &s.PositionTryFallbacks }, tryFallbacks)
-	str("position-try-order", "normal", func(s *Style) *string { return &s.PositionTryOrder }, func(v []css.Token) (string, bool) {
+	strProp("position-area", "none", func(s *Style) *string { return &s.PositionArea }, positionArea)
+	strProp("position-try-fallbacks", "none", func(s *Style) *string { return &s.PositionTryFallbacks }, tryFallbacks)
+	strProp("position-try-order", "normal", func(s *Style) *string { return &s.PositionTryOrder }, func(v []css.Token) (string, bool) {
 		switch k := kw(css.TrimWS(v)); k {
 		case "normal", "most-width", "most-height", "most-block-size", "most-inline-size":
 			return k, true
 		}
 		return "", false
 	})
-	str("position-visibility", "anchors-visible", func(s *Style) *string { return &s.PositionVisibility }, func(v []css.Token) (string, bool) {
+	strProp("position-visibility", "anchors-visible", func(s *Style) *string { return &s.PositionVisibility }, func(v []css.Token) (string, bool) {
 		ws := words(css.TrimWS(v))
 		if k := kw(css.TrimWS(v)); k == "always" {
 			return k, true
@@ -488,4 +477,18 @@ func (l Length) MapAnchors(f func(AnchorRef) AnchorRef) Length {
 		return &c
 	}
 	return Length{Kind: l.Kind, expr: sub(l.expr)}
+}
+
+// strProp registers a property kept as a string in the style: parse
+// reads it and writes it as it's serialized (specified and computed).
+func strProp(name, initial string, get func(*Style) *string, parse func([]css.Token) (string, bool)) {
+	reg(name, false, initial, func(c *computer, v []css.Token) bool {
+		s, ok := parse(v)
+		if ok {
+			*get(c.s) = s
+		}
+		return ok
+	}, field(get))
+	computedStrings[name] = get
+	canonical[name] = parse
 }

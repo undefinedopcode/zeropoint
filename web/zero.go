@@ -42,6 +42,8 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	vt vtState // a view transition's frames (viewtransition.go)
+
 	// firingSubmit are the forms whose submit event is being fired;
 	// plannedSubmit a form.submit() made in one (field, submitter).
 	firingSubmit  map[*dom.Node]bool

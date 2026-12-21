@@ -594,11 +594,12 @@ func init() {
 	}
 	reg("aspect-ratio", false, "auto", func(c *computer, v []css.Token) bool {
 		var nums []float64
-		slash := false
+		slash, auto := false, false
 		for _, t := range v {
 			switch {
 			case t.Kind == css.Whitespace:
 			case t.IsIdent("auto"):
+				auto = true
 			case t.Kind == css.Number:
 				nums = append(nums, t.Num)
 			case t.Is('/'):
@@ -617,8 +618,20 @@ func init() {
 		default:
 			return false
 		}
+		// (as written, for getComputedStyle: "auto 16 / 9")
+		c.s.AspectRatioText = ""
+		if len(nums) > 0 {
+			den := 1.0
+			if len(nums) == 2 {
+				den = nums[1]
+			}
+			c.s.AspectRatioText = fmtF(float32(nums[0])) + " / " + fmtF(float32(den))
+			if auto {
+				c.s.AspectRatioText = "auto " + c.s.AspectRatioText
+			}
+		}
 		return true
-	}, field(func(s *Style) *float32 { return &s.AspectRatio }))
+	}, func(dst, src *Style) { dst.AspectRatio, dst.AspectRatioText = src.AspectRatio, src.AspectRatioText })
 	overflow := []string{"visible", "hidden", "clip", "scroll", "auto", "overlay", "-moz-hidden-unscrollable"}
 	ov := func(get func(*Style) *string) func(c *computer, v []css.Token) bool {
 		inner := keywords(get, overflow...)

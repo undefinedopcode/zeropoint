@@ -58,3 +58,42 @@ func TestBlindAnchors(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// View transitions: the update callback, then updateCallbackDone, ready
+// and finished; :active-view-transition and its types while it runs;
+// one transition skipping another; a skipped one's callback still
+// called; a throwing callback rejecting all three; CSSOM rules.
+func TestBlindViewTransitions(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://v.test/": `<!doctype html>
+<style id=s>html:active-view-transition-type(slide) #b { width: 33px } #b { width: 10px; height: 10px }
+@view-transition { navigation: auto; } @position-try --p { top: anchor(bottom); }</style><div id=b></div>
+<script>
+var log = [], done = false;
+addEventListener('load', function () { setTimeout(async function () {
+  var b = document.getElementById('b');
+  var vt = document.startViewTransition({update: function () { log.push('cb:' + document.documentElement.matches(':active-view-transition') + ':' + getComputedStyle(b).width); }, types: ['slide']});
+  log.push('sync:' + (document.activeViewTransition === vt) + ':' + vt.transitionRoot.tagName + ':' + Array.from(vt.types));
+  vt.updateCallbackDone.then(function () { log.push('done'); });
+  vt.ready.then(function () { log.push('ready'); }, function (e) { log.push('ready:' + e.name); });
+  await vt.finished;
+  log.push('fin:' + document.documentElement.matches(':active-view-transition') + ':' + getComputedStyle(b).width + ':' + document.activeViewTransition);
+  var v2 = document.startViewTransition(function () { log.push('cb2'); });
+  var v3 = document.startViewTransition(function () { log.push('cb3'); });
+  await v2.ready.catch(function (e) { log.push('v2ready:' + e.name); });
+  await v3.finished; log.push('fin3');
+  var v4 = document.startViewTransition(function () { throw new Error('boom'); });
+  await v4.updateCallbackDone.catch(function (e) { log.push('v4done:' + e.message); });
+  await v4.finished.catch(function (e) { log.push('v4fin:' + e.message); });
+  var rs = document.getElementById('s').sheet.cssRules;
+  log.push(rs[2].constructor.name + ':' + rs[2].navigation, rs[3].constructor.name + ':' + rs[3].name + ':' + rs[3].style.top);
+  done = true;
+}, 0); });
+</script>`}}, "https://v.test/")
+	waitJS(t, z, `done`)
+	got := eval(t, z, `log.join(' | ')`)
+	want := "sync:true:HTML:slide | cb:true:33px | done | ready | fin:false:10px:null | v2ready:AbortError | cb2 | cb3 | fin3 | " +
+		"v4done:boom | v4fin:boom | CSSViewTransitionRule:auto | CSSPositionTryRule:--p:anchor(bottom)"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

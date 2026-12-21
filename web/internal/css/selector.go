@@ -2,6 +2,7 @@ package css
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -503,6 +504,7 @@ var knownPseudo = map[string]bool{
 	"modal": true, "fullscreen": true, "playing": true, "paused": true, "open": true, "closed": true,
 	"user-invalid": true, "user-valid": true, "local-link": true, "target-within": true, "blank": true,
 	"-moz-focusring": true, "-webkit-any-link": true, "-moz-any-link": true, "host": true,
+	"active-view-transition": true,
 }
 
 func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
@@ -586,6 +588,20 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 			return s, errSel
 		}
 		s.Value = args[0].Value
+	case "active-view-transition-type":
+		// (types, comma-separated: kept as "a,b")
+		var names []string
+		for _, part := range SplitTop(args, Comma) {
+			part = TrimWS(part)
+			if len(part) != 1 || part[0].Kind != Ident {
+				return s, errSel
+			}
+			names = append(names, part[0].Value)
+		}
+		if len(names) == 0 {
+			return s, errSel
+		}
+		s.Value = strings.Join(names, ",")
 	default:
 		return s, errSel
 	}
@@ -1162,6 +1178,20 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return e.State&dom.PopoverOpen != 0
 	case "modal":
 		return e.State&(dom.Modal|dom.Fullscreen) != 0
+	case "active-view-transition":
+		return e.State&dom.ActiveViewTransition != 0
+	case "active-view-transition-type":
+		if e.State&dom.ActiveViewTransition == 0 {
+			return false
+		}
+		if d := e.Doc(); d != nil {
+			for _, t := range strings.Split(s.Value, ",") {
+				if slices.Contains(d.ViewTransitionTypes, t) {
+					return true
+				}
+			}
+		}
+		return false
 	case "state":
 		return e.HasCustomState(s.Value)
 	case "user-invalid", "autofill", "-webkit-autofill",
@@ -1307,7 +1337,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has", "fullscreen", "popover-open", "modal":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has", "fullscreen", "popover-open", "modal", "active-view-transition", "active-view-transition-type":
 					return true
 				}
 				for _, a := range s.Args {
@@ -1486,7 +1516,7 @@ func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
 		s := &cp.Simple[i]
 		if s.Kind == SelPseudo {
 			switch s.Name {
-			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked", "fullscreen", "popover-open", "modal":
+			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked", "fullscreen", "popover-open", "modal", "active-view-transition", "active-view-transition-type":
 				continue
 			case "is", "where", "matches", "-webkit-any", "not", "has", "host", "host-context":
 				continue // may hold state: assume it can match

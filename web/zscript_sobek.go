@@ -272,9 +272,9 @@ type scriptEnv struct {
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
-	fs             fsState                 // fullscreen.go
-	pop            popState                // popover.go
-	popHook        sobek.Callable          // the prelude's popover invoker activation
+	fs             fsState        // fullscreen.go
+	pop            popState       // popover.go
+	popHook        sobek.Callable // the prelude's popover invoker activation
 	faceHook       sobek.Callable
 	faceOn         bool
 	dirtyVals      map[*dom.Node]string

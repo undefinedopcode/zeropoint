@@ -249,6 +249,10 @@ type Reset struct {
 	// Anchor positioning (anchor.go), as computed values are written.
 	AnchorName, AnchorScope, PositionAnchor, PositionArea      string
 	PositionTryFallbacks, PositionTryOrder, PositionVisibility string
+	// View transitions' (viewtransition.go), and interpolate-size.
+	ViewTransitionName, ViewTransitionClass, InterpolateSize string
+	// AspectRatioText is aspect-ratio as it's written ("16 / 9"), or "".
+	AspectRatioText string
 
 	// TransformOwn is how many of Transforms are transform's own (the
 	// last ones: translate, rotate and scale's come first).

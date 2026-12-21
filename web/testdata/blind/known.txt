@@ -63,7 +63,6 @@ css.color.group3.mixSrgb
 css.color.group4.relHsl
 css.color.specifiedSerialize
 css.computed.group01.text-wrap
-css.computed.group02.position-try-fallbacks
 css.computed.group03.translate
 css.computed.group04.accent-color
 css.computed.group05.white-space-collapse
@@ -79,15 +78,10 @@ css.container.shorthandComputed
 css.container.size
 css.container.style
 css.cssom.computedPseudo
-css.cssom.counterStyle
 css.cssom.escape
-css.cssom.fontPalette
 css.cssom.keyframes
 css.cssom.mediaRule
-css.cssom.otherRules
-css.cssom.positionTry
 css.cssom.selectorText
-css.cssom.viewTransitionRule
 css.highlights
 css.layer.cssom
 css.nesting.child
@@ -104,7 +98,6 @@ css.sel.defaultIndeterminate
 css.sel.langList
 css.startingStyle.cssom
 css.supports.conditionString
-css.supports.group02
 css.supports.group03
 css.supports.group04
 css.supports.group05
@@ -121,9 +114,6 @@ css.typedom.parse
 css.typedom.styleValueParse
 css.typedom.to
 css.typedom.unparsed
-css.viewTransition.elementScoped
-css.viewTransition.present
-css.viewTransition.skipped
 dom.aria.reflection
 dom.customElements.lifecycle
 dom.customElements.scopedRegistry

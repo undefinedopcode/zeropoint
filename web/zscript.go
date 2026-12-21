@@ -254,6 +254,15 @@ type scriptEnv struct {
 	mods                  *modLoader
 	ce                    *ceRegistry
 	unhandled             map[*js.Object]bool // rejected, with nothing to catch it yet
+	// reported are the rejections told of (unhandledrejection) with
+	// nothing catching them: one caught later is told of again
+	// (rejectionhandled).
+	reported   map[*js.Object]bool
+	rejectHook callable // the prelude's: fires a PromiseRejectionEvent
+	// toNotify are the rejections to tell of in the task queued for it
+	// (notifyQueued), unless they're caught before it runs.
+	toNotify     map[*js.Object]bool
+	notifyQueued bool
 	// slotSeen is what's assigned to each slot that has something (and
 	// the root it was in), as last looked; slotSignals the slots to fire
 	// slotchange at, in the order their assignees changed ("signal a slot
@@ -286,15 +295,15 @@ type scriptEnv struct {
 	hostObj     *js.Object
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
-	ed             editState
-	fs             fsState                 // fullscreen.go
-	pop            popState                // popover.go
-	popHook        callable                // the prelude's popover invoker activation
-	faceHook       callable                // the prelude's form-associated custom elements' (faceNudge)
-	faceOn         bool                    // there are some
+	ed       editState
+	fs       fsState  // fullscreen.go
+	pop      popState // popover.go
+	popHook  callable // the prelude's popover invoker activation
+	faceHook callable // the prelude's form-associated custom elements' (faceNudge)
+	faceOn   bool     // there are some
 	// dirtyVals are the values scripts gave inputs the form doesn't have
 	// (not in the document): their value, not their value attribute.
-	dirtyVals map[*dom.Node]string
+	dirtyVals      map[*dom.Node]string
 	navHook        callable                // the prelude's navigate events (navigation.go)
 	notes          notesState              // notification.go
 	noteHookFn     js.Value                // hears notifications' events
@@ -396,8 +405,22 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.vm.SetRejectionTracker(func(p *js.Object, op js.RejectionOp) {
 		if op == js.RejectionReject {
 			e.unhandled[p] = true
-		} else {
-			delete(e.unhandled, p)
+			return
+		}
+		delete(e.unhandled, p)
+		delete(e.toNotify, p)
+		if e.reported[p] {
+			// Caught after it was told of: rejectionhandled, as a task.
+			delete(e.reported, p)
+			e.post(func() {
+				if f := e.rejectHook; f != nil {
+					_, v := e.vm.PromiseState(p)
+					e.guard("rejectionhandled", func() error {
+						_, err := f(js.Undefined, p.Value(), v, js.Str("rejectionhandled"))
+						return err
+					})
+				}
+			})
 		}
 	})
 }
@@ -499,12 +522,59 @@ func (e *scriptEnv) pump(frame bool) {
 
 // rejections logs promises rejected with nothing to catch them, once a
 // task's over (as browsers' "Uncaught (in promise)").
+// Each is told of first, in a task queued for it (one caught before
+// that runs isn't): an unhandledrejection event, which can cancel the
+// logging.
 func (e *scriptEnv) rejections() {
+	if len(e.unhandled) == 0 {
+		return
+	}
+	if e.rejectHook == nil {
+		e.notifyRejections(e.unhandled)
+		return
+	}
+	if e.toNotify == nil {
+		e.toNotify = map[*js.Object]bool{}
+	}
 	for p := range e.unhandled {
+		e.toNotify[p] = true
 		delete(e.unhandled, p)
-		e.errors++
+	}
+	if !e.notifyQueued {
+		e.notifyQueued = true
+		e.post(func() {
+			e.notifyQueued = false
+			e.notifyRejections(e.toNotify)
+		})
+	}
+}
+
+// notifyRejections tells of the rejections in ps (and takes them out).
+func (e *scriptEnv) notifyRejections(ps map[*js.Object]bool) {
+	for len(ps) > 0 {
+		var p *js.Object
+		for x := range ps {
+			p = x
+			break
+		}
+		delete(ps, p)
 		_, v := e.vm.PromiseState(p)
-		e.log("error", "Uncaught (in promise) "+promiseError(v).Error())
+		logIt := true
+		if f := e.rejectHook; f != nil {
+			e.guard("unhandledrejection", func() error {
+				r, err := f(js.Undefined, p.Value(), v, js.Str("unhandledrejection"))
+				logIt = err != nil || r.Truthy() // (not cancelled)
+				return err
+			})
+			if e.reported == nil {
+				e.reported = map[*js.Object]bool{}
+			}
+			e.reported[p] = true
+		}
+		if logIt {
+			e.errors++
+			e.log("error", "Uncaught (in promise) "+promiseError(v).Error())
+		}
 	}
 }
 

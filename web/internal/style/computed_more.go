@@ -69,6 +69,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "max-height":
 		return s.MaxHeight.String(), true
 	case "aspect-ratio":
+		if s.AspectRatioText != "" {
+			return s.AspectRatioText, true
+		}
 		if s.AspectRatio <= 0 {
 			return "auto", true
 		}

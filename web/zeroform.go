@@ -77,8 +77,8 @@ type zvalue struct {
 	// picked says a select's choice was made (by the user, or a script
 	// setting it): till then its options' selected attributes decide.
 	picked bool
-	num     float64
-	color   zp.Color
+	num    float64
+	color  zp.Color
 }
 
 // zform is a document's fields and their values.

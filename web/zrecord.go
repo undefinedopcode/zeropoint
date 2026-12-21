@@ -45,6 +45,7 @@ func (z *Zero) recordInto(f *pageFrame, ts *text.System, w, h, scale float32, no
 	f.atlas = ts.AtlasGeneration()
 	z.paint(p)
 	f.animate = canvasx.Animated(p)
+	z.vtFrame(f, now)
 }
 
 // put draws the frame into t, its top left at t's origin.

@@ -143,6 +143,10 @@ const (
 	// FormAssociated marks a form-associated custom element (its class's
 	// static formAssociated), upgraded: one of its form's controls.
 	FormAssociated
+	// ActiveViewTransition marks a view transition's root while it runs
+	// (:active-view-transition); its types are the document's
+	// ViewTransitionTypes.
+	ActiveViewTransition
 )
 
 // CustomName says whether a tag is a valid custom element name: a
@@ -172,6 +176,9 @@ type Document struct {
 	// Modal is the topmost modal dialog (nil: none): what isn't in it
 	// is inert (Inert).
 	Modal *Node
+	// ViewTransitionTypes are the active view transition's types
+	// (:active-view-transition-type()).
+	ViewTransitionTypes []string
 	// ScriptPos is where each inline script's text starts in the
 	// document's source (line, column from 1), for where its code is.
 	ScriptPos map[*Node][2]int

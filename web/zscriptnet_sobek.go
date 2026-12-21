@@ -366,6 +366,14 @@ func (e *scriptEnv) setupNet() {
 		}
 		return sobek.Undefined()
 	})
+	host.Set("vtSet", func(c sobek.FunctionCall) sobek.Value {
+		e.vtSet(e.nodeOf(c.Argument(0)), c.Argument(1).ToBoolean(), c.Argument(2).String())
+		return sobek.Undefined()
+	})
+	host.Set("vtCapture", func(c sobek.FunctionCall) sobek.Value { e.vtCapture(); return sobek.Undefined() })
+	host.Set("vtCaptured", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.z.vt.started) })
+	host.Set("vtAnimate", func(c sobek.FunctionCall) sobek.Value { e.vtAnimate(c.Argument(0).ToFloat()); return sobek.Undefined() })
+	host.Set("vtEnd", func(c sobek.FunctionCall) sobek.Value { e.vtEnd(); return sobek.Undefined() })
 	host.Set("isModal", func(c sobek.FunctionCall) sobek.Value {
 		n := e.nodeOf(c.Argument(0))
 		return vm.ToValue(n != nil && n.State&dom.Modal != 0 && n.Connected())
