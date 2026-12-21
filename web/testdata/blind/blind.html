@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blind</title>
+<style id="mainsheet">
+html { font-size: 16px; line-height: 20px; }
+body { margin: 0; font: 16px/20px monospace; color-scheme: light; }
+#stage { position: absolute; left: 0; top: 0; width: 800px; }
+#stage > * { margin: 0; }
+pre#out { position: relative; z-index: 2; background: #fff; margin-top: 0; }
+
+/* cascade layers */
+@layer la, lb;
+@layer lb { #lay1 { width: 20px } }
+@layer la { #lay1 { width: 10px } }
+#lay2 { width: 30px }
+@layer la { #lay2 { width: 40px } }
+@layer la { #lay3 { width: 50px !important } }
+#lay3 { width: 60px !important }
+@layer outer { @layer inner { #lay4 { width: 70px } } }
+@layer outer.inner2 { #lay4 { width: 71px } }
+
+/* nesting */
+.nst {
+  width: 10px;
+  & > .nstc { width: 21px }
+  .nstp & { width: 33px }
+  &.nstx { height: 7px }
+  > .nstd { width: 22px }
+  span { height: 5px }
+  @media (min-width: 1px) { & > .nste { width: 23px } }
+  height: 3px;
+}
+
+/* scope */
+.scT { display: block; width: 1px; }
+@scope (.scA) to (.scB) { .scT { width: 11px } }
+@scope (.scA) { :scope > .scU { width: 12px } }
+
+/* container queries */
+.cq { container-type: inline-size; width: 300px; }
+.cqn { container: cardc / inline-size; width: 200px; }
+@container (min-width: 250px) { .cqc { width: 50cqw } }
+@container (max-width: 250px) { .cqc { width: 10px } }
+@container cardc (width > 100px) { .cqd { width: 25cqi } }
+.cqs { --theme: dark; }
+@container style(--theme: dark) { .cqsc { width: 17px } }
+
+/* registered custom properties */
+@property --plen { syntax: '<length>'; inherits: false; initial-value: 5px; }
+@property --pcol { syntax: '<color>'; inherits: true; initial-value: red; }
+@property --pint { syntax: '<integer>'; inherits: false; initial-value: 0; }
+.pp { --plen: calc(2px + 3px); --pcol: rgb(0 0 255); --unreg:  calc( 1px+2px ) ; --pint: 2.6; }
+
+@starting-style { .ss { opacity: 0 } }
+
+.hasP:has(> .hasC) { width: 13px }
+.hasP2:has(+ .hasSib) { width: 14px }
+
+@media (width >= 1px) and (not (width < 1px)) { #mq1 { width: 15px } }
+@supports selector(:has(a)) { #sup1 { width: 16px } }
+@supports not (display: nonsense) { #sup2 { width: 18px } }
+
+@font-palette-values --pal { font-family: monospace; base-palette: 1; }
+@counter-style blindcs { system: cyclic; symbols: "*" "+"; suffix: " "; }
+@view-transition { navigation: auto; }
+@position-try --ptry { top: anchor(bottom); }
+@keyframes kfblind { from { opacity: 0 } to { opacity: 1 } }
+
+.ancbox { position: relative; width: 400px; height: 200px; }
+#anc { position: absolute; left: 100px; top: 50px; width: 40px; height: 20px; anchor-name: --a1; }
+#anct { position: absolute; position-anchor: --a1; left: anchor(right); top: anchor(bottom); width: 10px; height: 10px; }
+#anct2 { position: absolute; position-anchor: --a1; width: anchor-size(width); height: 5px; left: anchor(left); bottom: anchor(top); }
+#anct3 { position: absolute; position-anchor: --a1; position-area: bottom right; width: 8px; height: 8px; }
+
+.bef::before { content: ""; display: block; height: 10px; }
+#ldc { color-scheme: light; color: light-dark(rgb(1, 2, 3), rgb(4, 5, 6)); }
+#ldd { color-scheme: dark; color: light-dark(rgb(1, 2, 3), rgb(4, 5, 6)); }
+.nest-pseudo { width: 5px; &:is(.np2) { width: 6px } }
+</style>
+<script type="importmap">{ "imports": { "blindmap-x": "data:text/javascript,export default 'mapped'" } }</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="navtest"></div>
+<pre id="out"></pre>
+<script>
+"use strict";
+const RES = {};
+const TESTS = [];
+const FIRST = []; // run (and settle) before everything else: an active view transition covers the page and pauses rendering
+const t = (id, fn) => TESTS.push([id, fn]);
+const stage = document.getElementById('stage');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ev = src => (0, eval)(src);
+const rnd = n => Math.round(n * 10) / 10;
+function fmt(v) {
+  if (v === undefined) return 'undefined';
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isInteger(v) ? v : Math.round(v * 10000) / 10000;
+  if (typeof v === 'bigint') return v + 'n';
+  if (typeof v === 'string') return v.length > 600 ? v.slice(0, 600) + '...' : v;
+  if (typeof v === 'function') return 'function';
+  let s;
+  try { s = JSON.stringify(v); } catch (e) { s = String(v); }
+  if (s === undefined) s = String(v);
+  return s.length > 400 ? s.slice(0, 400) + '...' : s;
+}
+const thr = e => ('THROW ' + (e && e.name) + ': ' + (e && e.message)).slice(0, 120);
+function mk(html) {
+  const d = document.createElement('div');
+  d.innerHTML = html.trim();
+  const el = d.firstElementChild;
+  stage.appendChild(el);
+  return el;
+}
+function rel(el, base) {
+  const r = el.getBoundingClientRect(), b = base.getBoundingClientRect();
+  return [r.left - b.left, r.top - b.top, r.width, r.height].map(rnd).join(',');
+}
+function wh(el) { const r = el.getBoundingClientRect(); return rnd(r.width) + 'x' + rnd(r.height); }
+const cs = (el, p) => getComputedStyle(el).getPropertyValue(p);
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const enc = s => new TextEncoder().encode(s);
+async function readAll(stream) { const out = []; for await (const c of stream) out.push(c); return out; }
+function once(target, type) { return new Promise(r => target.addEventListener(type, r, { once: true })); }
+// Wait for an off-thread result (image encoding) by yielding through message-port tasks rather than timers,
+// so a headless browser running on virtual time cannot skip its clock past the work. Bounded.
+function realWait(p, maxIter = 300000) {
+  let settled = false; const q = Promise.resolve(p).finally(() => { settled = true; });
+  const { port1, port2 } = new MessageChannel(); let n = 0;
+  return new Promise(res => { port1.onmessage = () => { if (settled || ++n > maxIter) { port1.close(); res(); } else port2.postMessage(0); }; port2.postMessage(0); }).then(() => q);
+}
+function rsFrom(arr) { let i = 0; return new ReadableStream({ pull(c) { if (i < arr.length) c.enqueue(arr[i++]); else c.close(); } }); }
+const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+function b64bytes(b) { const s = atob(b); return Uint8Array.from(s, c => c.charCodeAt(0)); }
+function findRule(sel, sheet) {
+  sheet = sheet || document.getElementById('mainsheet').sheet;
+  const walk = rules => { for (const r of rules) { if (sel(r)) return r; if (r.cssRules) { const x = walk(r.cssRules); if (x) return x; } } return null; };
+  return walk(sheet.cssRules);
+}
+
+/* ============================ CSS: cascade, nesting, at-rules ============================ */
+t('css.layer.order', () => cs(mk('<div id="lay1"></div>'), 'width'));
+t('css.layer.unlayeredWins', () => cs(mk('<div id="lay2"></div>'), 'width'));
+t('css.layer.importantReversed', () => cs(mk('<div id="lay3"></div>'), 'width'));
+t('css.layer.nestedDotted', () => cs(mk('<div id="lay4"></div>'), 'width'));
+t('css.layer.cssom', () => {
+  const st = findRule(r => r.constructor.name === 'CSSLayerStatementRule');
+  const bl = findRule(r => r.constructor.name === 'CSSLayerBlockRule' && r.name === 'outer');
+  return (st ? st.nameList.join('|') : 'none') + ' ' + (bl ? bl.cssRules[0].constructor.name + ':' + bl.cssRules[0].name : 'none');
+});
+t('css.nesting.child', () => { const p = mk('<div class="nst"><div class="nstc"></div><div class="nstd"></div><div class="nste"></div><span></span></div>'); return [cs(p.children[0], 'width'), cs(p.children[1], 'width'), cs(p.children[2], 'width'), cs(p.children[3], 'height')].join(' '); });
+t('css.nesting.parentAfter', () => { const p = mk('<div class="nstp"><div class="nst"></div></div>'); return cs(p.firstChild, 'width'); });
+t('css.nesting.compound', () => cs(mk('<div class="nst nstx"></div>'), 'height'));
+t('css.nesting.declAfterRules', () => cs(mk('<div class="nst"></div>'), 'height'));
+t('css.nesting.is', () => cs(mk('<div class="nest-pseudo np2"></div>'), 'width'));
+t('css.nesting.cssom', () => {
+  const r = findRule(r => r.selectorText === '.nst');
+  return r.cssRules.length + ' ' + [...r.cssRules].map(x => x.constructor.name + (x.selectorText ? '(' + x.selectorText + ')' : '')).join(',');
+});
+t('css.nesting.insertRule', () => {
+  const s = new CSSStyleSheet(); s.replaceSync('.a { color: red; }');
+  const r = s.cssRules[0]; const i = r.insertRule('& .b { color: blue }', 0);
+  return i + ' ' + r.cssRules.length + ' ' + r.cssText.replace(/\s+/g, ' ');
+});
+t('css.nesting.nestedDeclarations', () => {
+  const s = new CSSStyleSheet(); s.replaceSync('.a { color: red; .b { color: blue } width: 1px; }');
+  const r = s.cssRules[0];
+  return [...r.cssRules].map(x => x.constructor.name).join(',') + ' ' + (r.cssRules[1] && r.cssRules[1].style ? r.cssRules[1].style.width : '');
+});
+t('css.nesting.serialize', () => { const s = new CSSStyleSheet(); s.replaceSync('.a{&:hover{color:red}}'); return s.cssRules[0].cssText.replace(/\s+/g, ' '); });
+t('css.scope.basic', () => { const p = mk('<div class="scA"><div class="scT"></div><div class="scB"><div class="scT"></div></div><div class="scU"></div></div>'); return [cs(p.children[0], 'width'), cs(p.children[1].firstChild, 'width'), cs(p.children[2], 'width')].join(' '); });
+t('css.scope.cssom', () => { const r = findRule(r => r.constructor.name === 'CSSScopeRule'); return r ? r.start + '|' + r.end : 'none'; });
+t('css.container.size', () => { const p = mk('<div class="cq"><div class="cqc"></div></div>'); return cs(p.firstChild, 'width'); });
+t('css.container.named', () => { const p = mk('<div class="cqn"><div><div class="cqd"></div></div></div>'); return cs(p.querySelector('.cqd'), 'width'); });
+t('css.container.style', () => { const p = mk('<div class="cqs"><div class="cqsc"></div></div>'); return cs(p.firstChild, 'width'); });
+t('css.container.cssom', () => { const r = findRule(r => r.constructor.name === 'CSSContainerRule' && r.containerName === 'cardc'); return r ? r.containerName + '|' + r.containerQuery + '|' + r.conditionText : 'none'; });
+t('css.container.shorthandComputed', () => cs(mk('<div class="cqn"></div>'), 'container'));
+t('css.property.registered', () => { const e = mk('<div class="pp"></div>'); return [cs(e, '--plen'), cs(e, '--pcol'), cs(e, '--pint'), JSON.stringify(cs(e, '--unreg'))].join(' | '); });
+t('css.property.initial', () => cs(mk('<div></div>'), '--plen') + ' ' + cs(mk('<div></div>'), '--pcol'));
+t('css.property.cssom', () => { const r = findRule(r => r.constructor.name === 'CSSPropertyRule' && r.name === '--plen'); return r ? [r.name, r.syntax, r.inherits, r.initialValue].join('|') : 'none'; });
+t('css.property.registerProperty', () => {
+  CSS.registerProperty({ name: '--blindreg', syntax: '<number>', inherits: false, initialValue: '3' });
+  let dup; try { CSS.registerProperty({ name: '--blindreg', syntax: '<number>', inherits: false, initialValue: '3' }); dup = 'nothrow'; } catch (e) { dup = e.name; }
+  return cs(mk('<div></div>'), '--blindreg') + ' ' + dup;
+});
+t('css.property.transitionable', () => {
+  const e = mk('<div style="--plen: 0px; transition: --plen 1000ms linear"></div>'); getComputedStyle(e).getPropertyValue('--plen');
+  e.style.setProperty('--plen', '100px');
+  const a = e.getAnimations(); if (!a.length) return 'no-anim';
+  a[0].pause(); a[0].currentTime = 500; return cs(e, '--plen');
+});
+t('css.startingStyle.cssom', () => { const r = findRule(r => r.constructor.name === 'CSSStartingStyleRule'); return r ? r.cssRules.length : 'none'; });
+t('css.has.child', () => { const p = mk('<div class="hasP"><span class="hasC"></span></div>'); const q = mk('<div class="hasP"><span><i class="hasC"></i></span></div>'); return cs(p, 'width') + ' ' + (cs(q, 'width') === '13px'); });
+t('css.has.sibling', () => { const p = mk('<div><div class="hasP2"></div><div class="hasSib"></div></div>'); return cs(p.firstChild, 'width'); });
+t('css.has.dynamic', () => { const p = mk('<div class="hasP"></div>'); const a = cs(p, 'width'); const c = document.createElement('b'); c.className = 'hasC'; p.append(c); return (a === '13px') + ' ' + cs(p, 'width'); });
+t('css.media.range', () => cs(mk('<div id="mq1"></div>'), 'width'));
+t('css.supports.rule', () => cs(mk('<div id="sup1"></div>'), 'width') + ' ' + cs(mk('<div id="sup2"></div>'), 'width'));
+t('css.cssom.otherRules', () => ['CSSFontPaletteValuesRule', 'CSSCounterStyleRule', 'CSSViewTransitionRule', 'CSSPositionTryRule', 'CSSKeyframesRule'].map(n => n + ':' + !!findRule(r => r.constructor.name === n)).join(' '));
+t('css.cssom.counterStyle', () => { const r = findRule(r => r.constructor.name === 'CSSCounterStyleRule'); return r ? r.name + '|' + r.system + '|' + r.symbols : 'none'; });
+t('css.cssom.viewTransitionRule', () => { const r = findRule(r => r.constructor.name === 'CSSViewTransitionRule'); return r ? r.navigation : 'none'; });
+t('css.cssom.positionTry', () => { const r = findRule(r => r.constructor.name === 'CSSPositionTryRule'); return r ? r.name + '|' + r.style.top : 'none'; });
+t('css.cssom.fontPalette', () => { const r = findRule(r => r.constructor.name === 'CSSFontPaletteValuesRule'); return r ? r.name + '|' + r.basePalette : 'none'; });
+t('css.cssom.keyframes', () => { const r = findRule(r => r.constructor.name === 'CSSKeyframesRule'); return r ? r.name + ' ' + r.cssRules.length + ' ' + r.cssRules[0].keyText + ' ' + (r.findRule('to') ? r.findRule('to').keyText : 'x') : 'none'; });
+t('css.cssom.constructable', async () => {
+  const s = new CSSStyleSheet(); s.replaceSync('.cons1 { width: 19px }');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
+  const w = cs(mk('<div class="cons1"></div>'), 'width');
+  const s2 = new CSSStyleSheet(); await s2.replace('.cons2 { width: 1px } @import url(data:text/css,x);');
+  document.adoptedStyleSheets.push(s2);
+  return w + ' ' + s2.cssRules.length + ' ' + document.adoptedStyleSheets.length + ' ' + cs(mk('<div class="cons2"></div>'), 'width');
+});
+t('css.cssom.insertDeleteRule', () => { const s = new CSSStyleSheet(); s.insertRule('a{color:red}'); s.insertRule('b{color:blue}', 1); s.deleteRule(0); return s.cssRules.length + ' ' + s.cssRules[0].cssText; });
+t('css.cssom.mediaRule', () => { const s = new CSSStyleSheet(); s.replaceSync('@media screen and (min-width:100px){a{}} @supports (display:grid) and (not (display:x)){b{}}'); return s.cssRules[0].conditionText + ' | ' + s.cssRules[0].media.mediaText + ' | ' + s.cssRules[1].conditionText; });
+t('css.cssom.styleShorthand', () => { const e = document.createElement('div'); e.style.cssText = 'margin: 1px 2px; inset: 3px; border: 1px solid red'; return e.style.cssText; });
+t('css.cssom.setPropertyPriority', () => { const e = document.createElement('div'); e.style.setProperty('color', 'red', 'important'); return e.style.getPropertyPriority('color') + ' ' + e.style.cssText; });
+t('css.cssom.escape', () => CSS.escape('1a b#c') + ' ' + CSS.escape('-'));
+t('css.cssom.selectorText', () => { const s = new CSSStyleSheet(); s.replaceSync(':is(a,b)  >  c::before, d:nth-child(2n+1 of .x) {}'); return s.cssRules[0].selectorText; });
+t('css.cssom.customPropRaw', () => { const e = document.createElement('div'); e.style.setProperty('--x', ' {a:b} '); return JSON.stringify(e.style.getPropertyValue('--x')); });
+t('css.cssom.computedPseudo', () => { const e = mk('<div class="bef"></div>'); return getComputedStyle(e, '::before').height + ' ' + JSON.stringify(getComputedStyle(e, '::before').content) + ' ' + wh(e).split('x')[1]; });
+t('css.highlights', () => { const r = new Range(); const h = new Highlight(r); CSS.highlights.set('blind', h); return CSS.highlights.size + ' ' + h.size + ' ' + h.priority + ' ' + h.type; });
+
+/* ============================ CSS: selectors ============================ */
+t('css.sel.is_where', () => { const e = mk('<div class="a"><p class="b"></p></div>'); return [e.firstChild.matches(':is(.a) > :where(.b, .z)'), e.firstChild.matches(':not(.a .b)')].join(); });
+t('css.sel.nthOf', () => { const e = mk('<div><i class="x"></i><i></i><i class="x"></i></div>'); return e.children[2].matches(':nth-child(2 of .x)') + ' ' + e.children[2].matches(':nth-last-child(1 of .x)'); });
+t('css.sel.dir', () => { const e = mk('<div dir="rtl"><span></span></div>'); return e.firstChild.matches(':dir(rtl)'); });
+t('css.sel.langList', () => { const e = mk('<div lang="de-AT"><span></span></div>'); return e.firstChild.matches(':lang(fr, de)'); });
+t('css.sel.langWildcard', () => { const e = mk('<div lang="de-AT"><span></span></div>'); return e.firstChild.matches(':lang(de)') + ' ' + e.firstChild.matches(':lang(de-AT)') + ' ' + e.firstChild.matches(':lang(\\*-AT)'); });
+t('css.sel.open', () => { const e = mk('<details open><summary>s</summary></details>'); return e.matches(':open'); });
+t('css.sel.userInvalid', () => { const e = mk('<input required>'); return e.matches(':invalid') + ' ' + e.matches(':user-invalid'); });
+t('css.sel.placeholderShown', () => { const e = mk('<input placeholder="p">'); return e.matches(':placeholder-shown') + ' ' + e.matches(':read-write'); });
+t('css.sel.defaultIndeterminate', () => { const e = mk('<form><input type="checkbox" checked><input type="radio" name="r"></form>'); e.children[0].indeterminate = true; return e.children[0].matches(':default') + ' ' + e.children[0].matches(':indeterminate') + ' ' + e.children[1].matches(':indeterminate'); });
+t('css.sel.anyLink', () => mk('<a href="#x">x</a>').matches(':any-link'));
+t('css.sel.invalidThrows', () => { try { document.querySelector(':nope'); return 'nothrow'; } catch (e) { return e.name; } });
+t('css.sel.forgiving', () => { try { return document.querySelectorAll(':is(:nope, body)').length; } catch (e) { return thr(e); } });
+t('css.sel.scope', () => { const e = mk('<div><p><b></b></p><b></b></div>'); return e.querySelectorAll(':scope > b').length + ' ' + e.querySelectorAll(':scope b').length; });
+t('css.sel.closest', () => { const e = mk('<div class="cl"><p><b></b></p></div>'); return e.querySelector('b').closest('.cl') === e; });
+
+/* ============================ CSS: colors ============================ */
+const colorCases = {
+  oklch: 'oklch(50% 0.1 120)', oklab: 'oklab(0.5 0.1 -0.1)', lab: 'lab(50 20 30)', lch: 'lch(50 30 40)', hwb: 'hwb(120 0% 0%)',
+  hexAlpha: '#ff000080', rgbSpace: 'rgb(255 0 0 / 50%)', hslModern: 'hsl(120deg 100% 50% / 0.25)', p3: 'color(display-p3 1 0 0)',
+  srgbLinear: 'color(srgb-linear 0.5 0.5 0.5)', xyz: 'color(xyz 0.1 0.2 0.3)', rgbNone: 'rgb(none 0 0)',
+  mixSrgb: 'color-mix(in srgb, red 50%, blue)', mixOklch: 'color-mix(in oklch, red, blue)', mixCurrent: 'color-mix(in srgb, currentcolor 50%, transparent)',
+  mixHue: 'color-mix(in hsl longer hue, red, blue)', relRgb: 'rgb(from red r g 255)', relOklch: 'oklch(from rgb(255 0 0) l c calc(h + 180))',
+  relHsl: 'hsl(from blue calc(h + 120) s l)', relAlpha: 'rgb(from red r g b / 50%)', transparent: 'transparent', namedRebecca: 'rebeccapurple',
+  systemCanvas: 'Canvas', contrastColor: 'contrast-color(white)', mixThree: 'color-mix(in srgb, red, blue, lime)',
+};
+{ const ent = Object.entries(colorCases); for (let g = 0; g < ent.length; g += 6) t('css.color.group' + (g / 6 + 1) + '.' + ent[g][0], () => ent.slice(g, g + 6).map(([k, v]) => { const e = mk('<div style="display:none; color: rgb(1, 1, 1)"></div>'); e.style.color = v; return k + '=' + getComputedStyle(e).color; }).join(' ; ')); }
+t('css.color.lightDark', () => cs(mk('<div id="ldc"></div>'), 'color') + ' ' + cs(mk('<div id="ldd"></div>'), 'color'));
+t('css.color.specifiedSerialize', () => { const e = document.createElement('div'); e.style.color = 'oklch(50% 0.1 120)'; e.style.backgroundColor = 'color-mix(in srgb, red, blue)'; e.style.borderColor = 'RGB(1,2,3)'; return e.style.color + ' | ' + e.style.backgroundColor + ' | ' + e.style.borderColor; });
+
+/* ============================ CSS.supports ============================ */
+const supportsCases = [
+  'selector(:has(a))', 'selector(:is(a))', 'selector(:user-invalid)', 'selector(:popover-open)', 'selector(:state(x))', 'selector(:open)',
+  'selector(::details-content)', 'selector(::scroll-marker)', 'selector(::picker(select))', 'selector(:nth-child(1 of .a))', 'selector(&)', 'selector(:host-context(a))',
+  'selector(::part(x))', 'selector(::slotted(*))', 'selector(:focus-visible)', 'selector(::target-text)', 'selector(::view-transition-group(*))', 'selector(:active-view-transition)',
+  'display:grid', 'display:contents', 'display:flow-root', 'display:block flex', 'display:inline flow-root', 'grid-template-columns:subgrid', 'grid-template-rows:masonry', 'display:grid-lanes',
+  'color:oklch(0.5 0.1 120)', 'color:color-mix(in oklch, red, blue)', 'color:rgb(from red r g b)', 'color:light-dark(red, blue)', 'color:contrast-color(red)',
+  'text-wrap:balance', 'text-wrap:pretty', 'field-sizing:content', 'anchor-name:--a', 'position-area:top', 'position-try-fallbacks:flip-block', 'position-visibility:anchors-visible',
+  'view-transition-name:x', 'view-transition-class:x', 'animation-timeline:scroll()', 'animation-timeline:view()', 'animation-range:entry 0% exit 100%',
+  'interpolate-size:allow-keywords', 'width:calc-size(auto, size)', 'container-type:scroll-state', 'container-type:anchored', 'text-box:trim-both cap alphabetic', 'reading-flow:grid-rows',
+  'appearance:base-select', 'width:round(up, 1px, 2px)', 'width:calc(1px * sin(1rad))', 'width:calc(1px * pow(2, 2))', 'width:calc(1px * sign(-1))', 'width:abs(-1px)', 'width:calc(1px * exp(1))',
+  'height:10dvh', 'height:10svb', 'width:10cqi', 'width:1lh', 'width:1rcap', 'width:1rex', 'width:attr(data-x type(<length>))', 'width:calc(1px * sibling-index())', 'width:progress(1px, 0px, 2px)',
+  'color:if(style(--x: 1): red; else: blue)', 'scrollbar-color:red blue', 'scrollbar-width:thin', 'text-spacing-trim:trim-start', 'font-size-adjust:ex-height 0.5', 'math-depth:1',
+  'ruby-align:center', 'transition-behavior:allow-discrete', 'dynamic-range-limit:standard', 'corner-shape:squircle', 'clip-path:shape(from 0 0, line to 10px 10px)', 'clip-path:xywh(0 0 10px 10px)',
+  'offset-path:ray(45deg)', 'backdrop-filter:blur(1px)', 'mask-image:linear-gradient(red, blue)', '-webkit-line-clamp:2', 'line-clamp:2', 'white-space-collapse:preserve', 'text-wrap-mode:nowrap',
+  'font-variant-emoji:emoji', 'font-palette:--pal', 'initial-letter:2', 'zoom:2', 'caret-shape:block', 'scroll-marker-group:after', 'anchor-scope:all', 'timeline-scope:--t', 'view-timeline:--v',
+  'scroll-timeline:--s', 'accent-color:red', 'color-scheme:light dark', 'print-color-adjust:exact', 'content-visibility:auto', 'contain-intrinsic-size:auto 10px', 'overflow:clip',
+  'overflow-clip-margin:1px', 'overscroll-behavior:contain', 'scroll-snap-type:x mandatory', 'object-view-box:inset(1px)', 'text-decoration-thickness:from-font', 'hanging-punctuation:first',
+  'margin-trim:block', 'background-clip:text', 'font-width:condensed', 'scroll-initial-target:nearest', 'interactivity:inert', 'text-autospace:normal', 'image-rendering:pixelated',
+  'gap:1px', 'row-rule:1px solid red', 'font-family:math', 'background:image-set("a.png" 1x type("image/png"))', 'width:stretch', 'width:-webkit-fill-available', 'counter-set:x 1',
+];
+for (let g = 0; g < supportsCases.length; g += 12) t('css.supports.group' + String(g / 12 + 1).padStart(2, '0'), () => { const no = supportsCases.slice(g, g + 12).filter(c => { if (c.startsWith('selector(')) return !CSS.supports(c); const i = c.indexOf(':'); return !CSS.supports(c.slice(0, i), c.slice(i + 1)); }); return no.length ? 'unsupported: ' + no.join(' ; ') : 'all ' + Math.min(12, supportsCases.length - g); });
+t('css.supports.conditionString', () => [CSS.supports('(display: grid) and (not (display: inline-grid))'), CSS.supports('font-tech(color-COLRv1)'), CSS.supports('font-format(woff2)'), CSS.supports('at-rule(@container)')].join());
+
+/* ============================ CSS: computed values of newer properties ============================ */
+const computedCases = [
+  ['text-wrap', 'balance'], ['text-wrap-style', 'pretty'], ['field-sizing', 'content'], ['anchor-name', '--x, --y'], ['position-anchor', '--x'], ['position-area', 'top left'],
+  ['position-try-fallbacks', 'flip-block, --foo'], ['view-transition-name', 'foo'], ['view-transition-class', 'a b'], ['interpolate-size', 'allow-keywords'], ['aspect-ratio', '16/9'],
+  ['inset', '1px 2px'], ['translate', '10px 20px'], ['rotate', '45deg'], ['scale', '2'], ['container', 'foo / inline-size'], ['content-visibility', 'auto'],
+  ['contain-intrinsic-size', 'auto 10px'], ['accent-color', 'rgb(1, 2, 3)'], ['color-scheme', 'dark light'], ['overscroll-behavior', 'contain'], ['scrollbar-gutter', 'stable both-edges'],
+  ['math-style', 'compact'], ['hyphenate-character', '"-"'], ['white-space-collapse', 'preserve-breaks'], ['white-space', 'pre-wrap'], ['font-palette', 'dark'],
+  ['animation-composition', 'add'], ['animation-timeline', 'scroll(root)'], ['animation-range', 'entry 10% exit'], ['transition-behavior', 'allow-discrete'], ['text-box', 'trim-both cap alphabetic'],
+  ['zoom', '1.5'], ['box-decoration-break', 'clone'], ['font-size-adjust', '0.5'], ['clip-path', 'xywh(1px 2px 3px 4px)'], ['offset-path', 'path("M0 0 L10 10")'],
+  ['width', 'calc-size(auto, size + 10px)'], ['width', 'round(up, 33px, 10px)'], ['width', 'calc(100px * sin(90deg))'], ['width', 'clamp(10px, 5em, 100px)'], ['width', 'calc(1px * mod(-7, 5))'],
+  ['transform', 'translate(10px, 20px) rotate(90deg)'], ['transition', 'opacity 1s'], ['grid-template-areas', '"a b" "c d"'], ['grid-template-columns', 'repeat(2, minmax(10px, 1fr))'],
+  ['font-variant-alternates', 'historical-forms'], ['text-decoration', 'underline wavy red'], ['inset-inline', '5px'], ['margin-block', '1px 2px'], ['scroll-timeline', '--s x'],
+  ['view-timeline', '--v block'], ['timeline-scope', '--t'], ['anchor-scope', 'all'], ['position-visibility', 'anchors-visible'], ['reading-flow', 'flex-visual'], ['dynamic-range-limit', 'standard'],
+  ['line-clamp', '2'], ['text-spacing-trim', 'trim-start'], ['scrollbar-color', 'red blue'], ['overflow', 'clip auto'], ['counter-reset', 'x 2'], ['list-style-type', 'blindcs'],
+  ['font', '12px/1.5 serif'], ['background-position', 'right 10px top'], ['border-radius', '1px 2px / 3px'], ['font-feature-settings', '"liga" 0'], ['tab-size', '4'],
+];
+for (let g = 0; g < computedCases.length; g += 6) t('css.computed.group' + String(g / 6 + 1).padStart(2, '0') + '.' + computedCases[g][0], () => computedCases.slice(g, g + 6).map(([p, v]) => { const e = mk('<div style="display:none"></div>'); e.style.setProperty(p, v); return p + '=' + (e.style.getPropertyValue(p) === '' ? 'UNPARSED' : getComputedStyle(e).getPropertyValue(p)); }).join(' ; '));
+
+/* ============================ CSS Typed OM ============================ */
+t('css.typedom.attributeStyleMap', () => { const e = document.createElement('div'); e.attributeStyleMap.set('width', CSS.px(10)); e.attributeStyleMap.set('opacity', 0.5); return e.style.width + ' ' + e.attributeStyleMap.get('width').toString() + ' ' + e.style.opacity + ' ' + e.attributeStyleMap.size; });
+t('css.typedom.math', () => CSS.px(5).add(CSS.percent(10)).toString() + ' | ' + CSS.px(1).mul(3).toString() + ' | ' + CSS.number(2).add(CSS.number(3)).value);
+t('css.typedom.parse', () => { const v = CSSNumericValue.parse('3em'); const c = CSSNumericValue.parse('calc(1px + 2px)'); return v.unit + ' ' + v.value + ' | ' + c.constructor.name + ' ' + c.toString(); });
+t('css.typedom.to', () => CSS.in(1).to('px').toString() + ' ' + CSS.s(2).to('ms').value);
+t('css.typedom.computedStyleMap', () => { const e = mk('<div style="width: 42px; transform: translate(1px, 2px)"></div>'); const m = e.computedStyleMap(); const w = m.get('width'); const tr = m.get('transform'); return w.value + w.unit + ' ' + tr.constructor.name + ' ' + tr.length; });
+t('css.typedom.keyword', () => { const e = mk('<div style="display: flex"></div>'); const v = e.computedStyleMap().get('display'); return v.constructor.name + ' ' + v.value; });
+t('css.typedom.styleValueParse', () => { const v = CSSStyleValue.parse('transform', 'translate(10px, 20px) scale(2)'); return v.constructor.name + ' ' + v.length + ' ' + v[0].constructor.name + ' ' + v.toMatrix().e; });
+t('css.typedom.unparsed', () => { const v = CSSStyleValue.parse('width', 'var(--x, 10px)'); return v.constructor.name + ' ' + v.length + ' ' + String(v); });
+
+/* ============================ CSS: anchor positioning & view transitions ============================ */
+t('css.anchor.layout', () => { const b = mk('<div class="ancbox"><div id="anc"></div><div id="anct"></div><div id="anct2"></div><div id="anct3"></div></div>'); return rel(b.children[1], b) + ' ; ' + rel(b.children[2], b) + ' ; ' + rel(b.children[3], b); });
+t('css.anchor.implicitPopover', () => { const b = mk('<div class="ancbox"><button id="ancbtn" style="position:absolute;left:30px;top:30px;width:20px;height:20px;padding:0;border:0">x</button><div popover id="ancpop" style="margin:0;padding:0;border:0;width:10px;height:10px;top:anchor(bottom);left:anchor(right);position-anchor:auto"></div></div>'); const p = b.lastChild; p.showPopover({ source: b.firstChild }); const r = rel(p, b); p.hidePopover(); return r; });
+t('css.viewTransition.present', () => typeof document.startViewTransition + ' ' + typeof ViewTransition + ' ' + ('activeViewTransition' in document));
+t('css.viewTransition.skipped', async () => {
+  // skipped before capture: needs no rendering, so it is safe in headless runs
+  const log = [];
+  const vt = document.startViewTransition({ update: () => { log.push('cb'); }, types: ['blindtype'] });
+  const types = vt.types ? [...vt.types].join() : 'notypes';
+  vt.skipTransition();
+  const rd = vt.ready.then(() => 'ready', e => 'ready:' + e.name);
+  await vt.updateCallbackDone; log.push('done');
+  try { await vt.finished; log.push('fin'); } catch (e) { log.push('finerr:' + e.name); }
+  log.push(await rd);
+  return log.join(',') + ' ' + types + ' ' + (document.activeViewTransition === null);
+});
+t('css.viewTransition.elementScoped', () => typeof Element.prototype.startViewTransition);
+
+/* ============================ Layout ============================ */
+t('layout.grid.fr', () => { const g = mk('<div style="display:grid;grid-template-columns:100px 1fr 2fr;width:400px"><i></i><i></i><i></i></div>'); return [...g.children].map(c => rel(c, g)).join(' ; '); });
+t('layout.grid.gapAutoFill', () => { const g = mk('<div style="display:grid;grid-template-columns:repeat(auto-fill, 100px);gap:10px 20px;width:350px"><i style="height:10px"></i><i></i><i></i><i style="height:5px"></i></div>'); return [...g.children].map(c => rel(c, g)).join(' ; '); });
+t('layout.grid.areas', () => { const g = mk('<div style="display:grid;grid-template-areas:\'a b\' \'c c\';grid-template-columns:50px 70px;grid-auto-rows:20px"><i style="grid-area:c"></i><i style="grid-area:b"></i></div>'); return [...g.children].map(c => rel(c, g)).join(' ; '); });
+t('layout.grid.subgrid', () => { const g = mk('<div style="display:grid;grid-template-columns:50px 100px 150px;width:300px"><div style="grid-column:1/4;display:grid;grid-template-columns:subgrid"><i style="height:5px"></i><i></i><i></i></div></div>'); const s = g.firstChild; return [...s.children].map(c => rel(c, g)).join(' ; '); });
+t('layout.grid.dense', () => { const g = mk('<div style="display:grid;grid-template-columns:repeat(3,10px);grid-auto-flow:dense;grid-auto-rows:10px"><i style="grid-column:span 2"></i><i style="grid-column:span 2"></i><i></i></div>'); return [...g.children].map(c => rel(c, g)).join(' ; '); });
+t('layout.grid.minmaxContent', () => { const g = mk('<div style="display:grid;grid-template-columns:minmax(0,1fr) fit-content(50px) 30px;width:200px"><i></i><i><b style="display:block;width:80px"></b></i><i></i></div>'); return [...g.children].map(c => rel(c, g)).join(' ; '); });
+t('layout.flex.gap', () => { const f = mk('<div style="display:flex;gap:10px"><i style="width:20px;height:5px"></i><i style="width:20px"></i><i style="width:20px"></i></div>'); return [...f.children].map(c => rel(c, f)).join(' ; '); });
+t('layout.flex.wrapRowGap', () => { const f = mk('<div style="display:flex;flex-wrap:wrap;gap:4px 6px;width:50px"><i style="width:20px;height:10px"></i><i style="width:20px;height:10px"></i><i style="width:20px;height:10px"></i></div>'); return [...f.children].map(c => rel(c, f)).join(' ; '); });
+t('layout.flex.grow', () => { const f = mk('<div style="display:flex;width:300px"><i style="flex:1"></i><i style="flex:2"></i><i style="flex:0 0 60px"></i></div>'); return [...f.children].map(c => rel(c, f)).join(' ; '); });
+t('layout.flex.justifyAlign', () => { const f = mk('<div style="display:flex;justify-content:space-between;align-items:center;width:100px;height:40px"><i style="width:10px;height:10px"></i><i style="width:10px;height:20px"></i></div>'); return [...f.children].map(c => rel(c, f)).join(' ; '); });
+t('layout.flex.columnReverseOrder', () => { const f = mk('<div style="display:flex;flex-direction:column-reverse;height:100px"><i style="height:10px;order:2"></i><i style="height:20px"></i></div>'); return [...f.children].map(c => rel(c, f)).join(' ; '); });
+t('layout.flex.displayContents', () => { const f = mk('<div style="display:flex"><i style="width:10px"></i><div style="display:contents"><i style="width:15px"></i></div></div>'); return rel(f.children[1].firstChild, f); });
+t('layout.flex.marginAuto', () => { const f = mk('<div style="display:flex;width:100px"><i style="width:10px;margin-left:auto"></i></div>'); return rel(f.firstChild, f); });
+t('layout.aspectRatio', () => { const a = mk('<div style="width:100px;aspect-ratio:2/1"></div>'); const b = mk('<div style="height:30px;aspect-ratio:1;display:inline-block"></div>'); return wh(a) + ' ' + wh(b); });
+t('layout.containerUnits', () => { const c = mk('<div style="container-type:size;width:200px;height:100px"><i style="display:block;width:10cqw;height:20cqh"></i><b style="display:block;width:10cqmin;height:10cqmax"></b></div>'); return wh(c.children[0]) + ' ' + wh(c.children[1]); });
+t('layout.containerQuerySize', () => { const c = mk('<div class="cq"><div class="cqc" style="height:1px"></div></div>'); return wh(c.firstChild); });
+t('layout.logical.rtl', () => { const c = mk('<div dir="rtl" style="width:300px"><div style="width:100px;margin-inline-start:20px;height:5px;padding-inline-end:3px"></div></div>'); return rel(c.firstChild, c); });
+t('layout.logical.insetInline', () => { const c = mk('<div dir="rtl" style="position:relative;width:300px;height:10px"><i style="position:absolute;inset-inline-start:10px;width:20px;height:5px;inset-block-start:2px"></i></div>'); return rel(c.firstChild, c); });
+t('layout.writingMode.verticalRl', () => { const c = mk('<div style="writing-mode:vertical-rl;inline-size:100px;block-size:50px"></div>'); return wh(c); });
+t('layout.writingMode.childFlow', () => { const c = mk('<div style="writing-mode:vertical-rl;width:100px;height:60px;position:relative"><i style="display:block;inline-size:20px;block-size:10px"></i><i style="display:block;inline-size:20px;block-size:15px"></i></div>'); return [...c.children].map(x => rel(x, c)).join(' ; '); });
+t('layout.writingMode.sidewaysLr', () => { const c = mk('<div style="writing-mode:sideways-lr;width:100px;height:60px"></div>'); return cs(c, 'writing-mode'); });
+t('layout.sticky', () => { const s = mk('<div style="height:100px;overflow:auto;position:relative"><div style="position:sticky;top:0;height:20px;width:50px"></div><div style="height:500px;width:50px"></div></div>'); s.scrollTop = 50; return cs(s.firstChild, 'position') + ' ' + rel(s.firstChild, s) + ' ' + s.scrollTop; });
+t('layout.stickyBottom', () => { const s = mk('<div style="height:100px;overflow:auto;position:relative"><div style="height:300px;width:50px"></div><div style="position:sticky;bottom:0;height:20px;width:50px"></div><div style="height:300px;width:50px"></div></div>'); return rel(s.children[1], s); });
+t('layout.fieldSizing', () => { const i = mk('<input style="field-sizing:content;font:16px monospace;padding:0;border:0" value="a">'); const w1 = i.getBoundingClientRect().width; i.value = 'aaaaaaaaaa'; const w2 = i.getBoundingClientRect().width; return cs(i, 'field-sizing') + ' grows=' + (w2 > w1 * 3); });
+t('layout.fieldSizingTextarea', () => { const i = mk('<textarea style="field-sizing:content;font:16px/20px monospace;padding:0;border:0;width:100px">a</textarea>'); const h1 = i.getBoundingClientRect().height; i.value = 'a\nb\nc'; return h1 + ' ' + i.getBoundingClientRect().height; });
+t('layout.textWrapBalance.present', () => CSS.supports('text-wrap', 'balance') + ' ' + cs(mk('<p style="text-wrap:balance"></p>'), 'text-wrap-style'));
+t('layout.math.round', () => wh(mk('<div style="width:round(up, 33px, 10px);height:calc(10px * pow(2, 3))"></div>')));
+t('layout.math.trig', () => wh(mk('<div style="width:calc(100px * sin(90deg));height:calc(1px * atan2(1, 1) / 1deg)"></div>')));
+t('layout.math.modRem', () => wh(mk('<div style="width:mod(18px, 5px);height:calc(rem(-18px, 5px) * -1)"></div>')));
+t('layout.math.clampMinMax', () => wh(mk('<div style="width:clamp(10px, 50%, 100px);height:max(5px, min(30px, 2em))"></div>')));
+t('layout.math.hypotSqrtLog', () => wh(mk('<div style="width:hypot(30px, 40px);height:calc(1px * sqrt(16) * log(8, 2))"></div>')));
+t('layout.calcSize', () => { const p = mk('<div style="width:calc-size(fit-content, size + 10px)"><div style="width:50px;height:1px"></div></div>'); return wh(p); });
+t('layout.interpolateSizeKeyword', () => { const e = mk('<div style="interpolate-size:allow-keywords;width:0px;transition:width 1000ms linear;overflow:hidden"><div style="width:100px;height:1px"></div></div>'); e.getBoundingClientRect(); e.style.width = 'fit-content'; const a = e.getAnimations(); if (!a.length) return 'no-anim ' + wh(e); a[0].pause(); a[0].currentTime = 500; return wh(e); });
+t('layout.units.relative', () => wh(mk('<div style="font-size:10px;line-height:20px;width:3em;height:2lh"><i style="display:block;width:2rem;height:1rlh"></i></div>').firstChild) + ' ' + wh(mk('<div style="font-size:10px;line-height:20px;width:3em;height:2lh"></div>')));
+t('layout.lineClamp', () => wh(mk('<div style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:20px;width:100px">a<br>b<br>c<br>d</div>')));
+t('layout.lineClampStandard', () => wh(mk('<div style="line-clamp:2;overflow:hidden;line-height:20px;width:100px">a<br>b<br>c<br>d</div>')));
+t('layout.zoom', () => { const e = mk('<div style="zoom:2;width:10px;height:5px"></div>'); return wh(e) + ' ' + e.offsetWidth + ' ' + cs(e, 'width'); });
+t('layout.transformBounds', () => { const e = mk('<div style="width:10px;height:20px;transform:rotate(90deg)"></div>'); return wh(e) + ' ' + e.offsetWidth; });
+t('layout.individualTransforms', () => { const c = mk('<div style="position:relative;height:30px"><i style="position:absolute;width:10px;height:10px;translate:10px 5px;scale:2"></i></div>'); return rel(c.firstChild, c); });
+t('layout.containSize', () => wh(mk('<div style="contain:size;display:inline-block"><i style="display:block;width:50px;height:50px"></i></div>')));
+t('layout.containIntrinsicSize', () => wh(mk('<div style="content-visibility:hidden;contain-intrinsic-size:40px 30px;display:inline-block"><i style="display:block;width:5px;height:5px"></i></div>')));
+t('layout.overflowClip', () => { const e = mk('<div style="overflow:clip;height:10px"><div style="height:100px"></div></div>'); e.scrollTop = 20; return e.scrollTop + ' ' + e.scrollHeight + ' ' + cs(e, 'overflow'); });
+t('layout.scrollTo', () => { const e = mk('<div style="overflow:auto;height:50px;width:50px"><div style="height:200px;width:200px"></div></div>'); e.scrollTo({ top: 30, left: 40 }); e.scrollBy(0, 5); return e.scrollTop + ',' + e.scrollLeft + ' ' + e.scrollHeight + ',' + e.scrollWidth; });
+t('layout.multicol', () => { const c = mk('<div style="columns:2;column-gap:20px;width:220px"><i style="display:block;height:10px"></i><i style="display:block;height:10px;break-before:column"></i></div>'); return [...c.children].map(x => rel(x, c)).join(' ; '); });
+t('layout.table', () => { const tb = mk('<table style="border-collapse:collapse;border-spacing:0;table-layout:fixed;width:300px"><tr><td style="width:100px;padding:0"></td><td style="padding:0"></td></tr></table>'); return [...tb.rows[0].cells].map(x => rel(x, tb)).join(' ; '); });
+t('layout.absoluteInset', () => { const c = mk('<div style="position:relative;width:200px;height:100px"><i style="position:absolute;inset:10px 20px 30px 40px"></i></div>'); return rel(c.firstChild, c); });
+t('layout.placeSelf', () => { const c = mk('<div style="display:grid;width:100px;height:100px;place-items:end center"><i style="width:10px;height:10px"></i><i style="width:10px;height:10px;place-self:start"></i></div>'); return [...c.children].map(x => rel(x, c)).join(' ; '); });
+t('layout.absInGrid', () => { const c = mk('<div style="display:grid;position:relative;grid-template-columns:30px 70px;grid-template-rows:20px 40px"><i style="position:absolute;grid-column:2;grid-row:2;inset:0"></i></div>'); return rel(c.firstChild, c); });
+t('layout.boxSizing', () => wh(mk('<div style="box-sizing:border-box;width:100px;height:50px;padding:10px;border:5px solid"></div>')) + ' ' + wh(mk('<div style="box-sizing:content-box;width:100px;height:50px;padding:10px;border:5px solid"></div>')));
+t('layout.marginCollapse', () => { const c = mk('<div style="display:flow-root"><div style="margin-bottom:20px;height:10px"></div><div style="margin-top:30px;height:10px"></div></div>'); return rel(c.children[1], c); });
+t('layout.flowRoot', () => wh(mk('<div style="display:flow-root"><div style="float:left;width:10px;height:33px"></div></div>')));
+t('layout.innerText', () => { const e = mk('<div><p>a</p><p>b<span style="display:none">h</span></p><div>c<br>d</div></div>'); return JSON.stringify(e.innerText) + ' ' + JSON.stringify(e.textContent); });
+t('layout.offsetProps', () => { const c = mk('<div style="position:relative;padding:5px"><i style="display:block;margin-left:7px;width:3px;height:4px"></i></div>'); const i = c.firstChild; return [i.offsetLeft, i.offsetTop, i.offsetWidth, i.offsetHeight, i.offsetParent === c].join(); });
+t('layout.clientRects', () => { const e = mk('<div style="width:50px;line-height:10px;font-size:10px"><span>a<br>b<br>c</span></div>'); return e.firstChild.getClientRects().length; });
+t('layout.anchorPosHidden', () => { const b = mk('<div class="ancbox"><div style="position:absolute;anchor-name:--a9;left:20px;top:20px;width:10px;height:10px"></div><div style="position:absolute;position-anchor:--a9;top:anchor(--a9 top);left:anchor(--a9 right, 0px);width:anchor-size(--a9 height);height:calc(anchor-size(width) * 2)"></div></div>'); return rel(b.children[1], b); });
+t('layout.attrTyped', () => wh(mk('<div data-w="33px" data-h="7" style="width:attr(data-w type(<length>), 1px);height:attr(data-h px, 2px)"></div>')));
+t('layout.siblingIndex', () => { const c = mk('<div><i style="display:block;width:calc(sibling-index() * 10px);height:calc(sibling-count() * 1px)"></i><i style="display:block;width:calc(sibling-index() * 10px)"></i></div>'); return wh(c.children[0]) + ' ' + wh(c.children[1]).split('x')[0]; });
+t('layout.ifFunction', () => wh(mk('<div style="--m: 2; width: if(style(--m: 2): 25px; else: 5px); height:1px"></div>')));
+t('layout.checkVisibility', () => {
+  const c = mk('<div><div id="cv1" style="display:none"><i></i></div><div style="visibility:hidden"></div><div style="opacity:0"></div><div style="content-visibility:hidden"><i></i></div><div>v</div></div>');
+  const [a, b, d, e, f] = c.children;
+  return [a.firstChild.checkVisibility(), b.checkVisibility(), b.checkVisibility({ visibilityProperty: true }), d.checkVisibility({ opacityProperty: true }), d.checkVisibility({ checkOpacity: true }), e.firstChild.checkVisibility(), e.firstChild.checkVisibility({ contentVisibilityAuto: true }), f.checkVisibility()].join();
+});
+t('layout.elementFromPoint', () => { const e = mk('<div style="position:fixed;left:20px;top:30px;width:20px;height:20px;z-index:2147483647"></div>'); const r = document.elementFromPoint(30, 40) === e; e.remove(); return r; });
+t('layout.caretPositionFromPoint', () => { const e = mk('<div style="position:fixed;left:20px;top:30px;width:100px;height:30px;font:20px/30px monospace;z-index:2147483647;background:#fff">abc</div>'); const p = document.caretPositionFromPoint(21, 40); const r = p ? (p.offsetNode === e.firstChild) + ' ' + p.offset : 'null'; e.remove(); return r; });
+t('layout.matchMedia', () => [matchMedia('(min-width: 1px)').matches, matchMedia('(width >= 1px)').matches, matchMedia('(scripting: enabled)').matches, matchMedia('not all and (monochrome)').matches, matchMedia('(nonsense)').media].join());
+
+/* ============================ JS language ============================ */
+t('js.array.findLast', () => [1, 2, 3, 4].findLast(x => x % 2) + ' ' + [1, 2, 3, 4].findLastIndex(x => x > 10));
+t('js.array.changeByCopy', () => { const a = [3, 1, 2]; return [a.toSorted().join(''), a.toReversed().join(''), a.toSpliced(1, 1, 9, 9).join(''), a.with(-1, 7).join(''), a.join('')].join(' '); });
+t('js.array.at', () => [1, 2, 3].at(-1) + ' ' + 'abc'.at(-2) + ' ' + new Int8Array([5, 6]).at(-1));
+t('js.array.flat', () => JSON.stringify([1, [2, [3, [4]]]].flat(2)) + ' ' + [1, 2].flatMap(x => [x, x * 2]).join());
+t('js.array.fromAsync', async () => JSON.stringify(await Array.fromAsync([Promise.resolve(1), 2, (async function* () { yield 3; })()].slice(0, 2))) + ' ' + JSON.stringify(await Array.fromAsync((async function* () { yield 'a'; yield 'b'; })(), x => x + x)));
+t('js.array.sortStable', () => { const a = Array.from({ length: 20 }, (_, i) => ({ k: i % 3, i })); return a.sort((x, y) => x.k - y.k).map(x => x.i).join(','); });
+t('js.array.unscopables', () => ['toSorted', 'findLast', 'flat', 'at'].map(k => Array.prototype[Symbol.unscopables][k]).join());
+t('js.array.typedToSorted', () => new Uint8Array([3, 1, 2]).toSorted().join('') + ' ' + new Float64Array([1, 2]).with(0, 5).join());
+t('js.object.groupBy', () => JSON.stringify(Object.groupBy([1, 2, 3, 4, 5], x => x % 2 ? 'odd' : 'even')) + ' ' + (Object.getPrototypeOf(Object.groupBy([], x => x)) === null));
+t('js.map.groupBy', () => { const m = Map.groupBy([1, 2, 3], x => x > 1); return m.get(true).join() + '|' + m.get(false).join(); });
+t('js.object.hasOwn', () => Object.hasOwn({ a: 1 }, 'a') + ' ' + Object.hasOwn(Object.create({ a: 1 }), 'a'));
+t('js.object.fromEntries', () => JSON.stringify(Object.fromEntries(new Map([['a', 1], ['b', 2]]))));
+t('js.object.keyOrder', () => Reflect.ownKeys({ b: 1, 2: 1, a: 1, 1: 1, [Symbol.iterator]: 1 }).map(String).join(','));
+t('js.string.replaceAll', () => 'a.b.c'.replaceAll('.', '-') + ' ' + 'aXbX'.replaceAll(/x/gi, (m, i) => i));
+t('js.string.wellFormed', () => 'a\uD800'.isWellFormed() + ' ' + 'a\uD800'.toWellFormed().charCodeAt(1).toString(16));
+t('js.string.misc', () => ['ab'.padStart(4, '-'), '  x '.trimEnd() + '|', String.raw`a\n${1}`, 'abc'.substring(-1, 2), 'ß'.toUpperCase(), 'İ'.toLowerCase().length, 'ﬃ'.normalize('NFKC'), 'é'.normalize('NFD').length].join(' '));
+t('js.string.matchAll', () => [...'a1b22c333'.matchAll(/\d+/g)].map(m => m[0] + '@' + m.index).join(','));
+t('js.promise.withResolvers', async () => { const { promise, resolve } = Promise.withResolvers(); setTimeout(() => resolve('ok'), 1); return await promise; });
+t('js.promise.allSettledAny', async () => { const s = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error('x'))]); let any; try { await Promise.any([Promise.reject(1), Promise.reject(2)]); } catch (e) { any = e.constructor.name + ':' + e.errors.join(); } return s.map(x => x.status).join() + ' ' + any; });
+t('js.promise.try', async () => (await Promise.try((a, b) => a + b, 2, 3)) + ' ' + await Promise.try(() => { throw new Error('t'); }).catch(e => e.message));
+t('js.promise.ordering', async () => { const log = []; setTimeout(() => log.push('timeout'), 0); Promise.resolve().then(() => log.push('p1')).then(() => log.push('p2')); queueMicrotask(() => log.push('qm')); log.push('sync'); await sleep(20); return log.join(','); });
+t('js.regexp.vFlag', () => { const r = new RegExp('[\\p{L}--[a-z]]', 'v'); const r2 = new RegExp('^\\p{RGI_Emoji}$', 'v'); return r.test('a') + ' ' + r.test('Z') + ' ' + r2.test('👨‍👩‍👧') + ' ' + r.unicodeSets + ' ' + r.flags; });
+t('js.regexp.vFlagIntersection', () => new RegExp('[[a-z]&&[aeiou]]+', 'v').exec('xyzaei')[0] + ' ' + new RegExp('[\\q{abc|d}]', 'v').exec('zabc')[0]);
+t('js.regexp.duplicateNamedGroups', () => { const r = new RegExp('(?<y>\\d{4})-\\d\\d|\\d\\d-(?<y>\\d{4})'); return r.exec('12-2020').groups.y + ' ' + r.exec('2021-01').groups.y; });
+t('js.regexp.modifiers', () => { const r = new RegExp('(?i:a)b'); return r.test('Ab') + ' ' + r.test('AB') + ' ' + new RegExp('(?-i:a)b', 'i').test('aB') + ' ' + new RegExp('(?-i:a)b', 'i').test('AB'); });
+t('js.regexp.escape', () => RegExp.escape('a.b*c(1)') + ' ' + RegExp.escape('1x'));
+t('js.regexp.lookbehindNamed', () => /(?<=\$)\d+/.exec('cost $42')[0] + ' ' + '2020-12'.replace(/(?<y>\d+)-(?<m>\d+)/, '$<m>/$<y>') + ' ' + /(?<!a)b/.test('ab'));
+t('js.regexp.dotAllIndices', () => { const m = /a(?<z>.)c/sd.exec('xa\ncz'); return /./s.test('\n') + ' ' + JSON.stringify(m.indices[1]) + ' ' + JSON.stringify(m.indices.groups.z); });
+t('js.regexp.unicodeProps', () => /\p{Script=Greek}+/u.exec('abγδε')[0] + ' ' + /\p{Emoji_Presentation}/u.test('😀') + ' ' + /^\p{Lu}$/u.test('É'));
+t('js.regexp.flagsGetter', () => /a/dgimsuy.flags + ' ' + new RegExp('a', 'v').flags);
+t('js.regexp.stickyLastIndex', () => { const r = /a/y; r.lastIndex = 1; return r.test('ba') + ' ' + r.lastIndex; });
+t('js.set.methods', () => { const a = new Set([1, 2, 3]), b = new Set([2, 3, 4]); return [[...a.union(b)].join(''), [...a.intersection(b)].join(''), [...a.difference(b)].join(''), [...a.symmetricDifference(b)].join(''), a.isSubsetOf(new Set([1, 2, 3, 4])), a.isSupersetOf(new Set([1])), a.isDisjointFrom(new Set([9]))].join(' '); });
+t('js.set.methodsSetLike', () => { const a = new Set([1, 2, 3]); return [...a.intersection({ size: 1, has: x => x === 2, keys: () => [2].values() })].join() + ' ' + [...a.union(new Map([[9, 0]]))].join(); });
+t('js.iterator.helpers', () => Iterator.from([1, 2, 3, 4, 5, 6]).filter(x => x % 2).map(x => x * 10).take(2).toArray().join() + ' ' + [1, 2, 3].values().drop(1).reduce((a, b) => a + b) + ' ' + [1, [2, 3]].values().flatMap(x => Array.isArray(x) ? x : [x]).toArray().join(''));
+t('js.iterator.someEveryFind', () => { const it = () => [1, 2, 3].values(); return [it().some(x => x > 2), it().every(x => x > 0), it().find(x => x > 1)].join(); });
+t('js.iterator.fromIterLike', () => { let i = 0; const it = Iterator.from({ next: () => ({ done: i > 2, value: i++ }) }); return it.toArray().join() + ' ' + (typeof Iterator) + ' ' + (Iterator.prototype === Object.getPrototypeOf(Object.getPrototypeOf([].values()))); });
+t('js.iterator.concat', () => Iterator.concat([1, 2], new Set([3])).toArray().join());
+t('js.iterator.genHelpers', () => { function* g() { yield 1; yield 2; yield 3; } return g().map(x => x + 1).toArray().join(); });
+t('js.asyncIterator.helpers.present', () => typeof AsyncIterator);
+t('js.structuredClone.types', () => { const o = { m: new Map([[1, { d: new Date(0) }]]), s: new Set(['x']), r: /a/gi, b: 10n, u: new Uint8Array([1, 2]), n: -0 }; o.self = o; const c = structuredClone(o); return [c.self === c, c.m.get(1).d.getTime(), [...c.s].join(), c.r.flags, typeof c.b, c.u.join(), Object.is(c.n, -0), c !== o].join(); });
+t('js.structuredClone.error', () => { const e = new RangeError('boom', { cause: 'c' }); const c = structuredClone(e); return c.constructor.name + ' ' + c.message + ' ' + c.cause + ' ' + (c instanceof Error); });
+t('js.structuredClone.throws', () => { try { structuredClone(() => 1); return 'nothrow'; } catch (e) { return e.name + ' ' + (e instanceof DOMException); } });
+t('js.structuredClone.transfer', () => { const b = new ArrayBuffer(8); const c = structuredClone(b, { transfer: [b] }); return b.byteLength + ' ' + c.byteLength + ' ' + b.detached; });
+t('js.structuredClone.domTypes', () => { const c = structuredClone({ p: new DOMPoint(1, 2), r: new DOMRect(1, 2, 3, 4), m: new DOMMatrix([1, 2, 3, 4, 5, 6]), b: new Blob(['x']), x: new DOMException('m', 'NotFoundError') }); return [c.p.y, c.r.width, c.m.f, c.b.size, c.x.name, c.x.code].join(); });
+t('js.atomics.waitAsync', async () => {
+  if (typeof Atomics.waitAsync !== 'function') return 'no-waitAsync';
+  if (typeof SharedArrayBuffer === 'undefined') return 'fn; no-SAB';
+  const ia = new Int32Array(new SharedArrayBuffer(16)); const r = Atomics.waitAsync(ia, 0, 0, 1000); setTimeout(() => Atomics.notify(ia, 0), 5); return r.async + ' ' + await r.value;
+});
+t('js.atomics.nonShared', () => { const ia = new Int32Array(4); Atomics.add(ia, 0, 5); return Atomics.load(ia, 0) + ' ' + Atomics.compareExchange(ia, 0, 5, 7) + ' ' + ia[0] + ' ' + typeof Atomics.pause; });
+t('js.sab.present', () => typeof SharedArrayBuffer + ' ' + self.crossOriginIsolated);
+t('js.error.cause', () => { const e = new Error('x', { cause: 'y' }); return e.cause + ' ' + Object.hasOwn(e, 'cause') + ' ' + Object.hasOwn(new Error('x'), 'cause') + ' ' + new AggregateError([1], 'm', { cause: 3 }).cause; });
+t('js.error.isError', () => Error.isError(new TypeError()) + ' ' + Error.isError({ __proto__: Error.prototype }) + ' ' + Error.isError(new DOMException()));
+t('js.error.captureStackTrace', () => { const o = {}; Error.captureStackTrace(o); return typeof o.stack + ' ' + typeof Error.stackTraceLimit; });
+t('js.error.toString', () => String(new TypeError('m')) + ' | ' + Object.prototype.toString.call(new Error()) + ' | ' + new DOMException('q', 'AbortError').toString());
+t('js.uint8.base64', () => { const u = new Uint8Array([72, 105, 255]); return u.toBase64() + ' ' + u.toBase64({ alphabet: 'base64url', omitPadding: true }) + ' ' + Uint8Array.fromBase64('SGk_', { alphabet: 'base64url' }).join(); });
+t('js.uint8.hex', () => new Uint8Array([1, 171, 255]).toHex() + ' ' + Uint8Array.fromHex('0aff').join() + ' ' + JSON.stringify(new Uint8Array(4).setFromHex('beef')));
+t('js.uint8.setFromBase64', () => { const u = new Uint8Array(8); const r = u.setFromBase64('AQID'); return JSON.stringify(r) + ' ' + u.join(''); });
+t('js.float16', () => new Float16Array([1.337, 65520, 1e-8])[0] + ' ' + [...new Float16Array([1.337, 65520, 1e-8])].slice(1).join() + ' ' + Math.f16round(5.0005) + ' ' + (() => { const d = new DataView(new ArrayBuffer(2)); d.setFloat16(0, 1.5); return d.getFloat16(0) + ':' + d.getUint16(0).toString(16); })());
+t('js.explicitResourceManagement', () => { const f = new Function("const log=[]; { using a = {[Symbol.dispose](){log.push('da')}}; using b = {[Symbol.dispose](){log.push('db')}}; log.push('body'); } return log.join(',');"); return f(); });
+t('js.ermAwaitUsing', async () => { const f = new Function("return (async () => { const log=[]; { await using a = {async [Symbol.asyncDispose](){ log.push('ad'); }}; log.push('b'); } return log.join(','); })()"); return await f(); });
+t('js.disposableStack', () => { const log = []; const s = new DisposableStack(); s.defer(() => log.push(1)); s.use({ [Symbol.dispose]() { log.push(2); } }); s.adopt('v', v => log.push(v)); s.dispose(); return log.join() + ' ' + s.disposed + ' ' + typeof AsyncDisposableStack + ' ' + typeof SuppressedError; });
+t('js.suppressedError', () => { const f = new Function("try { using a = {[Symbol.dispose](){ throw new Error('d'); }}; throw new Error('b'); } catch (e) { return e.constructor.name + ' ' + e.error.message + ' ' + e.suppressed.message; }"); return f(); });
+t('js.iteratorDispose', () => typeof [].values()[Symbol.dispose]);
+t('js.json.rawJSON', () => JSON.stringify({ a: JSON.rawJSON('12345678901234567890') }) + ' ' + JSON.isRawJSON(JSON.rawJSON('1')));
+t('js.json.parseSource', () => JSON.parse('{"a":12345678901234567890,"b":[1.0]}', function (k, v, ctx) { return (k === 'a' || k === '0') ? ctx.source : v; }).a + ' ' + JSON.parse('[1.0]', (k, v, c) => k === '0' ? c.source : v)[0]);
+t('js.json.wellFormedStringify', () => JSON.stringify('\uD800') + ' ' + JSON.stringify({ a: [undefined, () => 1], b: undefined, c: new Date(0) }));
+t('js.temporal', () => typeof Temporal === 'undefined' ? 'undefined' : Temporal.PlainDate.from('2020-01-31').add({ months: 1 }).toString() + ' ' + Temporal.Duration.from({ hours: 25 }).round({ largestUnit: 'day', relativeTo: '2020-01-01' }).toString() + ' ' + Temporal.Instant.from('2020-01-01T00:00Z').epochMilliseconds);
+t('js.temporal.zoned', () => Temporal.ZonedDateTime.from('2020-03-08T01:30[America/New_York]').add({ hours: 1 }).toString());
+t('js.arraybuffer.resizable', () => { const b = new ArrayBuffer(4, { maxByteLength: 8 }); const v = new Uint8Array(b); b.resize(8); const r = [b.resizable, b.byteLength, v.length]; const t2 = b.transfer(2); r.push(b.detached, t2.byteLength, t2.resizable, b.byteLength); const t3 = t2.transferToFixedLength(); r.push(t3.resizable); return r.join(); });
+t('js.sab.growable', () => typeof SharedArrayBuffer === 'undefined' ? 'no-SAB' : (() => { const s = new SharedArrayBuffer(2, { maxByteLength: 4 }); s.grow(4); return s.byteLength + ' ' + s.growable; })());
+t('js.weakref', () => { const o = {}; const w = new WeakRef(o); return (w.deref() === o) + ' ' + typeof FinalizationRegistry + ' ' + typeof new FinalizationRegistry(() => { }).register; });
+t('js.symbolsAsWeakKeys', () => { const w = new WeakMap(); const s = Symbol('k'); w.set(s, 1); let reg; try { w.set(Symbol.for('r'), 1); reg = 'nothrow'; } catch (e) { reg = e.name; } return w.get(s) + ' ' + reg + ' ' + new WeakRef(Symbol('x')).constructor.name; });
+t('js.class.private', () => ev("(() => { class A { #x = 1; static #c = 0; static { A.#c = 5; } #m() { return this.#x + A.#c; } get v() { return this.#m(); } static has(o) { return #x in o; } } return new A().v + ' ' + A.has(new A()) + ' ' + A.has({}); })()"));
+t('js.class.fields', () => ev("(() => { class A { a = 1; static s = 2; ['c' + 'd'] = 3; } const x = new A(); return x.a + x.cd + A.s; })()"));
+t('js.syntax.misc', () => ev("(() => { const o = { a: { b: null } }; let x = null; x ??= 5; let y = 1; y ||= 9; let z = 1; z &&= 7; return [o?.a?.b?.c, o.a.b ?? 'd', 1_000_000, x, y, z, 2n ** 64n, (0, eval)('typeof globalThis')].join(); })()"));
+t('js.syntax.destructuring', () => ev("(() => { const { a = 1, ...rest } = { b: 2, c: 3 }; const [p, , q = 4, ...r] = [1, 2, undefined, 5, 6]; return a + JSON.stringify(rest) + p + q + r.join(''); })()"));
+t('js.syntax.labelsGenerators', () => { function* g() { const x = yield 1; yield x * 2; } const it = g(); it.next(); return it.next(21).value + ' ' + [...(function* () { yield* [1, 2]; })()].join(); });
+t('js.asyncGenerator', async () => { async function* g() { yield 1; await null; yield 2; } const out = []; for await (const v of g()) out.push(v); return out.join(); });
+t('js.bigint', () => [BigInt.asUintN(8, 257n), (2n ** 100n).toString(36), BigInt('0x1f'), typeof 1n, 7n / 2n, -7n % 3n, BigInt.asIntN(8, 255n)].join(' '));
+t('js.number.format', () => [0.1 + 0.2, (25).toString(36), (1e21).toString(), (123.456).toFixed(1), (0.000001234).toPrecision(2), Number.parseFloat('1e-7x'), (255).toString(2), Number.MAX_SAFE_INTEGER, (-0).toString(), 1 / 3].join(' '));
+t('js.math', () => [Math.hypot(3, 4), Math.cbrt(27), Math.clz32(1), Math.fround(5.5), Math.sign(-3), Math.trunc(-4.7), Math.log2(8), Math.expm1(0), Math.imul(3, 4)].join());
+t('js.math.sumPrecise', () => Math.sumPrecise([1e20, 0.1, -1e20]) + ' ' + Math.sumPrecise([]));
+t('js.date', () => { const d = new Date(Date.UTC(2020, 1, 29, 12, 30, 15, 5)); return d.toISOString() + ' ' + Date.parse('2020-01-01') + ' ' + new Date('2020-01-01T00:00:00Z').getTime() + ' ' + JSON.stringify(d) + ' ' + d.toUTCString() + ' ' + isNaN(new Date('nope')); });
+t('js.proxyReflect', () => { const log = []; const p = new Proxy({}, { get: (t, k) => (log.push(String(k)), 1), has: () => true, ownKeys: () => ['z'], getOwnPropertyDescriptor: () => ({ value: 1, enumerable: true, configurable: true }) }); const v = p.a; return v + ' ' + ('q' in p) + ' ' + Object.keys(p).join() + ' ' + log.join() + ' ' + Reflect.apply(Math.max, null, [1, 3]) + ' ' + Reflect.construct(Date, [0]).getTime(); });
+t('js.functionToString', () => [].push.toString().replace(/\s+/g, ' ') + ' | ' + (function f(a, b) { return a; }).toString() + ' | ' + (class Q { }).toString());
+t('js.symbol', () => Symbol('d').description + ' ' + Symbol().description + ' ' + Symbol.asyncIterator.toString() + ' ' + typeof Symbol.matchAll + ' ' + Symbol.keyFor(Symbol.for('k')));
+t('js.globalThis', () => (globalThis === window) + ' ' + typeof globalThis.queueMicrotask);
+t('js.tdz', () => { try { ev('(() => { x; let x = 1; })()'); return 'nothrow'; } catch (e) { return e.name; } });
+t('js.strictThis', () => { const f = function () { return this; }; return String(f()) + ' ' + (function () { return typeof this; }).call(5); });
+t('js.getterSetterDefine', () => { const o = {}; Object.defineProperty(o, 'x', { get() { return 4; }, enumerable: false }); return o.x + ' ' + Object.keys(o).length + ' ' + JSON.stringify(Object.getOwnPropertyDescriptor(o, 'x').set); });
+t('js.map.upsert', () => { const m = new Map(); const a = m.getOrInsert('a', 1); const b = m.getOrInsert('a', 2); const c = m.getOrInsertComputed('c', k => k + '!'); return a + ' ' + b + ' ' + c; });
+t('js.import.dataModule', async () => { const m = await import('data:text/javascript,export default await Promise.resolve(41) + 1; export const u = import.meta.url.slice(0, 5);'); return m.default + ' ' + m.u; });
+t('js.import.jsonAttributes', async () => { const m = await import('data:application/json,{"a":[1,2]}', { with: { type: 'json' } }); return JSON.stringify(m.default); });
+t('js.import.blobModule', async () => { const u = URL.createObjectURL(new Blob(['export const x = typeof import.meta.resolve;'], { type: 'text/javascript' })); const m = await import(u); return m.x + ' ' + Object.prototype.toString.call(m); });
+t('js.import.metaResolve', async () => { const m = await import('data:text/javascript,export const r = import.meta.resolve("data:text/plain,x");'); return m.r; });
+t('js.import.cssModule', async () => { const m = await import('data:text/css,.cm{width:3px}', { with: { type: 'css' } }); return m.default.constructor.name + ' ' + m.default.cssRules.length; });
+t('js.import.syntaxErrorRejects', async () => { try { await import('data:text/javascript,export default ((('); return 'resolved'; } catch (e) { return e.name; } });
+t('js.label.dynamicImportMissing', async () => { try { await import('data:text/javascript,import {nope} from "data:text/javascript,export const yes=1";'); return 'resolved'; } catch (e) { return e.name; } });
+
+/* ============================ Intl ============================ */
+t('intl.segmenter.word', () => [...new Intl.Segmenter('en', { granularity: 'word' }).segment('Hello, world! 42')].filter(s => s.isWordLike).map(s => s.segment).join('|'));
+t('intl.segmenter.grapheme', () => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment('e\u0301👨‍👩‍👧🇨🇦')].length + ' ' + new Intl.Segmenter('en').segment('abc').containing(1).segment);
+t('intl.segmenter.sentence', () => [...new Intl.Segmenter('en', { granularity: 'sentence' }).segment('Hi there. How are you? Fine.')].length);
+t('intl.durationFormat', () => new Intl.DurationFormat('en', { style: 'long' }).format({ hours: 1, minutes: 2 }) + ' | ' + new Intl.DurationFormat('en', { style: 'digital' }).format({ hours: 1, minutes: 2, seconds: 3 }) + ' | ' + new Intl.DurationFormat('en', { style: 'narrow' }).format({ days: 2, milliseconds: 5 }));
+t('intl.listFormat', () => new Intl.ListFormat('en', { type: 'conjunction' }).format(['a', 'b', 'c']) + ' | ' + new Intl.ListFormat('en', { type: 'disjunction', style: 'short' }).format(['x', 'y']) + ' | ' + new Intl.ListFormat('de').format(['1', '2', '3']));
+t('intl.relativeTimeFormat', () => { const r = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }); return r.format(-1, 'day') + ' | ' + r.format(2, 'week') + ' | ' + new Intl.RelativeTimeFormat('en', { style: 'narrow' }).format(-3, 'hours') + ' | ' + JSON.stringify(r.formatToParts(5, 'second').map(p => p.type)); });
+t('intl.numberFormat.v3', () => { const n = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2, roundingIncrement: 5 }); return [n.format(1.234), new Intl.NumberFormat('en').formatRange(1, 5), new Intl.NumberFormat('en', { useGrouping: 'min2' }).format(1000), new Intl.NumberFormat('en', { maximumFractionDigits: 0, roundingMode: 'floor' }).format(2.9), new Intl.NumberFormat('en', { signDisplay: 'negative' }).format(-0), new Intl.NumberFormat('en').format('12345678901234567890.5'), new Intl.NumberFormat('en', { trailingZeroDisplay: 'stripIfInteger', minimumFractionDigits: 2 }).format(3)].join(' | '); });
+t('intl.numberFormat.styles', () => [new Intl.NumberFormat('en', { notation: 'compact' }).format(12345), new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(1234.5), new Intl.NumberFormat('en', { style: 'unit', unit: 'kilometer-per-hour' }).format(50), new Intl.NumberFormat('de-DE').format(1234567.891), new Intl.NumberFormat('en', { style: 'percent' }).format(0.256), new Intl.NumberFormat('en-IN').format(12345678), new Intl.NumberFormat('en', { notation: 'scientific' }).format(12345)].join(' | '));
+t('intl.numberFormat.rangeParts', () => new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).formatRangeToParts(3, 5).map(p => p.source[0] + p.type[0]).join(''));
+t('intl.pluralRules', () => { const p = new Intl.PluralRules('en'); const o = new Intl.PluralRules('en', { type: 'ordinal' }); return [p.select(1), p.select(2), o.select(2), o.select(3), o.select(11), new Intl.PluralRules('ar').select(3), p.selectRange(1, 2)].join(); });
+t('intl.displayNames', () => [new Intl.DisplayNames('en', { type: 'language' }).of('fr-CA'), new Intl.DisplayNames('en', { type: 'region' }).of('JP'), new Intl.DisplayNames('en', { type: 'currency' }).of('EUR'), new Intl.DisplayNames('en', { type: 'script' }).of('Cyrl'), new Intl.DisplayNames('en', { type: 'calendar' }).of('gregory'), new Intl.DisplayNames('en', { type: 'dateTimeField' }).of('month')].join(' | '));
+t('intl.locale', () => { const l = new Intl.Locale('en-Latn-US', { hourCycle: 'h23' }); const m = new Intl.Locale('zh').maximize(); return [l.language, l.script, l.region, l.hourCycle, l.toString(), m.toString(), new Intl.Locale('en-US').minimize().toString(), new Intl.Locale('fr', { calendar: 'buddhist' }).baseName].join(' '); });
+t('intl.locale.info', () => { const l = new Intl.Locale('en-US'); const wi = l.getWeekInfo ? l.getWeekInfo() : l.weekInfo; const ti = l.getTextInfo ? l.getTextInfo() : l.textInfo; const hc = l.getHourCycles ? l.getHourCycles() : l.hourCycles; return JSON.stringify(wi) + ' ' + JSON.stringify(ti) + ' ' + JSON.stringify(hc) + ' ' + JSON.stringify((l.getCalendars ? l.getCalendars() : l.calendars)); });
+t('intl.supportedValuesOf', () => ['calendar', 'currency', 'unit', 'timeZone', 'collation', 'numberingSystem'].map(k => k + ':' + (Intl.supportedValuesOf(k).length > 0)).join() + ' ' + Intl.supportedValuesOf('calendar').includes('gregory') + ' ' + Intl.supportedValuesOf('unit').includes('kilometer'));
+t('intl.dateTimeFormat', () => { const d = new Date(Date.UTC(2020, 0, 2, 3, 4, 5)); return [new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' }).format(d), new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', dateStyle: 'full' }).format(d), new Intl.DateTimeFormat('en', { timeZone: 'UTC', fractionalSecondDigits: 2, second: 'numeric' }).format(d), new Intl.DateTimeFormat('en', { timeZone: 'UTC', dayPeriod: 'long', hour: 'numeric' }).format(d), new Intl.DateTimeFormat('en', { timeZone: 'America/New_York', timeZoneName: 'shortOffset' }).format(d)].join(' | ').replace(/[\u202f\u2009]/g, ' '); });
+t('intl.dateTimeFormat.range', () => new Intl.DateTimeFormat('en', { timeZone: 'UTC', month: 'short', day: 'numeric' }).formatRange(Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 9)).replace(/[\u2009\u202f]/g, ' '));
+t('intl.dateTimeFormat.parts', () => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(Date.UTC(2020, 0, 2)).map(p => p.type).join());
+t('intl.dateTimeFormat.resolved', () => { const r = new Intl.DateTimeFormat('ja-JP-u-ca-japanese', { timeZone: 'UTC' }).resolvedOptions(); return r.locale + ' ' + r.calendar + ' ' + r.timeZone + ' ' + r.numberingSystem; });
+t('intl.collator', () => ['a10', 'a2', 'B', 'a'].sort(new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare).join() + ' ' + new Intl.Collator('de', { sensitivity: 'base' }).compare('ä', 'a') + ' ' + ['ä', 'z', 'a'].sort(new Intl.Collator('sv').compare).join(''));
+t('intl.toLocaleString', () => [(1234.5).toLocaleString('de-DE'), new Date(Date.UTC(2020, 5, 1)).toLocaleDateString('en-US', { timeZone: 'UTC' }), 'I'.toLocaleLowerCase('tr'), (12n).toLocaleString('ar-EG'), ['a', 'b'].toLocaleString()].join(' | '));
+t('intl.getCanonicalLocales', () => Intl.getCanonicalLocales(['EN-us', 'zh-hant-tw', 'iw']).join());
+t('intl.timeZoneCanonical', () => new Intl.DateTimeFormat('en', { timeZone: 'Asia/Calcutta' }).resolvedOptions().timeZone + ' ' + new Intl.DateTimeFormat('en', { timeZone: '+05:30' }).resolvedOptions().timeZone);
+
+/* ============================ DOM ============================ */
+t('dom.moveBefore', () => { const c = mk('<div><i id="mb1"></i><b></b></div>'); const i = c.firstChild; let fired = 0; const f = document.createElement('input'); f.addEventListener('blur', () => fired++); c.appendChild(f); c.moveBefore(c.lastChild, c.firstChild); c.moveBefore(i, null); return [...c.children].map(e => e.tagName).join() + ' ' + fired; });
+t('dom.moveBefore.connectedMoveCallback', () => {
+  const log = []; class MV extends HTMLElement { connectedCallback() { log.push('c'); } disconnectedCallback() { log.push('d'); } connectedMoveCallback() { log.push('m'); } }
+  customElements.define('x-blind-move', MV); const c = mk('<div><x-blind-move></x-blind-move><p></p></div>'); c.moveBefore(c.firstChild, null); return log.join(',');
+});
+t('dom.moveBefore.errors', () => { const c = mk('<div></div>'); try { c.moveBefore(document.createElement('p'), null); return 'nothrow'; } catch (e) { return e.name; } });
+t('dom.replaceChildren', () => { const c = mk('<div><i></i><i></i></div>'); c.replaceChildren('t', document.createElement('b')); return c.innerHTML + ' ' + c.childNodes.length; });
+t('dom.toggleAttribute', () => { const e = document.createElement('div'); const a = e.toggleAttribute('hidden'); const b = e.toggleAttribute('hidden', true); const c = e.toggleAttribute('hidden'); return [a, b, c, e.hasAttribute('hidden')].join(); });
+t('dom.childNodeMixins', () => { const c = mk('<div><i></i></div>'); const i = c.firstChild; i.before('a', document.createElement('u')); i.after('z'); i.replaceWith(document.createElement('s')); c.prepend('['); c.append(']'); return c.innerHTML; });
+t('dom.insertAdjacent', () => { const c = mk('<div><p>x</p></div>'); const p = c.firstChild; p.insertAdjacentHTML('beforebegin', '<a>1</a>'); p.insertAdjacentText('afterbegin', '2'); p.insertAdjacentElement('afterend', document.createElement('br')); return c.innerHTML; });
+t('dom.attributes', () => { const e = document.createElement('div'); e.setAttribute('B', '1'); e.setAttributeNS('urn:x', 'p:a', '2'); e.dataset.fooBar = '3'; return e.getAttributeNames().join() + ' ' + e.getAttributeNS('urn:x', 'a') + ' ' + e.outerHTML; });
+t('dom.attrEscaping', () => { const e = document.createElement('div'); e.setAttribute('title', '<a href="x">&'); e.textContent = '<&>\u00a0'; return e.outerHTML; });
+t('dom.classList', () => { const e = document.createElement('div'); e.className = 'a b'; const r = e.classList.replace('a', 'c'); e.classList.toggle('d', true); e.classList.add('b'); return e.className + ' ' + r + ' ' + e.classList.length + ' ' + e.classList.contains('d') + ' ' + e.classList.value; });
+t('dom.relListSupports', () => { const a = document.createElement('link'); return a.relList.supports('preload') + ' ' + a.relList.supports('modulepreload') + ' ' + a.relList.supports('bogus') + ' ' + a.relList.supports('expect'); });
+t('dom.compareDocumentPosition', () => { const c = mk('<div><i></i><b></b></div>'); return c.firstChild.compareDocumentPosition(c.lastChild) + ' ' + c.compareDocumentPosition(c.firstChild) + ' ' + c.contains(c.lastChild) + ' ' + document.createElement('p').compareDocumentPosition(c) % 64 + ' ' + c.firstChild.isEqualNode(document.createElement('i')); });
+t('dom.normalizeSplitText', () => { const p = document.createElement('p'); p.append('a', 'b', ''); p.normalize(); const n = p.firstChild.splitText(1); return p.childNodes.length + ' ' + n.data + ' ' + p.firstChild.wholeText; });
+t('dom.getElementsLive', () => { const c = mk('<div><span class="q"></span></div>'); const l = c.getElementsByClassName('q'); c.append(Object.assign(document.createElement('i'), { className: 'q' })); return l.length + ' ' + c.querySelectorAll('.q').length + ' ' + (l instanceof HTMLCollection); });
+t('dom.namespaces', () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const c = mk('<div><svg viewBox="0 0 10 10"><foreignObject><p></p></foreignObject><linearGradient/></svg></div>'); return s.namespaceURI + ' ' + c.querySelector('p').namespaceURI + ' ' + c.querySelector('linearGradient').tagName + ' ' + c.querySelector('svg').viewBox.baseVal.width; });
+t('dom.domParser', () => { const d = new DOMParser().parseFromString('<p>a<b>b</p>', 'text/html'); const x = new DOMParser().parseFromString('<r><c a="1"/></r>', 'application/xml'); const bad = new DOMParser().parseFromString('<r>', 'application/xml'); return d.body.innerHTML + ' ' + x.documentElement.firstChild.getAttribute('a') + ' ' + new XMLSerializer().serializeToString(x) + ' ' + bad.getElementsByTagName('parsererror').length; });
+t('dom.parserQuirks', () => { const d = document.createElement('div'); d.innerHTML = '<table><div>x</div><tr><td>1</table><p><div>y</div></p><select><option>a<option>b</select><button><button>'; return d.innerHTML; });
+t('dom.customizableSelectParsing', () => { const d = document.createElement('div'); d.innerHTML = '<select><button>btn</button><option><span>a</span></option><div>z</div></select>'; return d.innerHTML; });
+t('dom.templateContent', () => { const tp = mk('<template><i>1</i><b>2</b></template>'); return tp.content.childNodes.length + ' ' + (tp.content.ownerDocument !== document) + ' ' + tp.childNodes.length + ' ' + tp.innerHTML; });
+t('dom.getHTML', () => { const h = document.createElement('div'); h.innerHTML = '<p>x</p>'; const sr = h.attachShadow({ mode: 'open', serializable: true }); sr.innerHTML = '<b>s</b><slot></slot>'; const h2 = document.createElement('div'); h2.attachShadow({ mode: 'open' }).innerHTML = '<i></i>'; h.append(h2); return h.getHTML({ serializableShadowRoots: true }) + ' | ' + h.getHTML() + ' | ' + h.getHTML({ shadowRoots: [h2.shadowRoot] }); });
+t('dom.setHTMLUnsafe.dsd', () => { const d = mk('<div></div>'); d.setHTMLUnsafe('<div><template shadowrootmode="open" shadowrootdelegatesfocus shadowrootclonable><i>x</i></template>light</div>'); const h = d.firstChild; return (h.shadowRoot ? h.shadowRoot.innerHTML + ' ' + h.shadowRoot.delegatesFocus + ' ' + h.shadowRoot.clonable : 'noshadow') + ' ' + h.innerHTML; });
+t('dom.parseHTMLUnsafe', () => { const doc = Document.parseHTMLUnsafe('<div id=h><template shadowrootmode="closed"><i></i></template></div><p>p'); return doc.querySelector('p').textContent + ' ' + doc.querySelector('#h').shadowRoot + ' ' + doc.querySelector('#h').childNodes.length + ' ' + doc.compatMode; });
+t('dom.innerHTMLNoDsd', () => { const d = document.createElement('div'); d.innerHTML = '<div><template shadowrootmode="open"><i></i></template></div>'; return (d.firstChild.shadowRoot === null) + ' ' + d.firstChild.firstChild.tagName; });
+t('dom.dsdParsed', () => { const h = document.getElementById('dsdhost'); return h && h.shadowRoot ? h.shadowRoot.mode + ' ' + h.shadowRoot.innerHTML.trim() + ' ' + h.shadowRoot.serializable : 'none'; });
+t('dom.attachShadow.options', () => { const h = document.createElement('div'); const sr = h.attachShadow({ mode: 'closed', delegatesFocus: true, slotAssignment: 'manual', clonable: true, serializable: true }); let dup; try { h.attachShadow({ mode: 'open' }); dup = 'nothrow'; } catch (e) { dup = e.name; } return [sr.mode, sr.delegatesFocus, sr.slotAssignment, sr.clonable, sr.serializable, h.shadowRoot, dup].join(); });
+t('dom.attachShadow.invalidHost', () => { try { document.createElement('img').attachShadow({ mode: 'open' }); return 'nothrow'; } catch (e) { return e.name; } });
+t('dom.shadow.clonable', () => { const h = document.createElement('div'); h.attachShadow({ mode: 'open', clonable: true }).innerHTML = '<b>c</b>'; const c = h.cloneNode(true); return c.shadowRoot ? c.shadowRoot.innerHTML : 'null'; });
+t('dom.shadow.slots', () => { const h = mk('<div><span slot="a">A</span><em>D</em></div>'); const sr = h.attachShadow({ mode: 'open' }); sr.innerHTML = '<slot name="a"></slot><slot></slot>'; const [sa, sd] = sr.querySelectorAll('slot'); return sa.assignedNodes().length + ' ' + sd.assignedElements().map(e => e.tagName).join() + ' ' + h.firstChild.assignedSlot.name; });
+t('dom.shadow.manualSlot', () => { const h = mk('<div><i>1</i><b>2</b></div>'); const sr = h.attachShadow({ mode: 'open', slotAssignment: 'manual' }); sr.innerHTML = '<slot></slot>'; const s = sr.firstChild; s.assign(h.lastChild); return s.assignedNodes().map(n => n.tagName).join(); });
+t('dom.shadow.composedPath', () => { const h = mk('<div></div>'); const sr = h.attachShadow({ mode: 'closed' }); sr.innerHTML = '<button></button>'; let p1, p2; sr.firstChild.addEventListener('x', e => p1 = e.composedPath().length); h.addEventListener('x', e => p2 = e.composedPath().length + ':' + (e.target === h)); sr.firstChild.dispatchEvent(new Event('x', { bubbles: true, composed: true })); return p1 + ' ' + p2; });
+t('dom.shadow.getRootNode', () => { const h = mk('<div></div>'); const sr = h.attachShadow({ mode: 'open' }); sr.innerHTML = '<p></p>'; return (sr.firstChild.getRootNode() === sr) + ' ' + (sr.firstChild.getRootNode({ composed: true }) === document) + ' ' + sr.firstChild.isConnected; });
+t('dom.shadow.cssPartHost', () => { const h = mk('<div class="phost"></div>'); const sr = h.attachShadow({ mode: 'open' }); sr.innerHTML = '<style>:host{display:block;width:41px} :host(.phost) p{width:9px}</style><p part="pp" style="height:1px"></p>'; const s = new CSSStyleSheet(); s.replaceSync('.phost::part(pp){height:6px}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; return wh(h).split('x')[0] + ' ' + wh(sr.lastChild); });
+t('dom.shadow.adoptedInShadow', () => { const h = mk('<div></div>'); const sr = h.attachShadow({ mode: 'open' }); const s = new CSSStyleSheet(); s.replaceSync('p{width:8px}'); sr.adoptedStyleSheets = [s]; sr.innerHTML = '<p></p>'; return cs(sr.firstChild, 'width'); });
+t('dom.customElements.lifecycle', () => {
+  const log = []; class XA extends HTMLElement { static observedAttributes = ['foo']; constructor() { super(); log.push('ctor'); } connectedCallback() { log.push('conn'); } disconnectedCallback() { log.push('disc'); } adoptedCallback() { log.push('adopt'); } attributeChangedCallback(n, o, v) { log.push(n + ':' + o + '>' + v); } }
+  const pre = mk('<x-blind-a foo="1"></x-blind-a>'); log.push('def'); customElements.define('x-blind-a', XA);
+  pre.setAttribute('foo', '2'); pre.remove(); document.implementation.createHTMLDocument().body.append(pre);
+  return log.join(',') + ' ' + (customElements.get('x-blind-a') === XA) + ' ' + customElements.getName(XA);
+});
+t('dom.customElements.whenDefinedUpgrade', async () => { const e = document.createElement('x-blind-late'); const p = customElements.whenDefined('x-blind-late'); class L extends HTMLElement { get k() { return 'k'; } } setTimeout(() => customElements.define('x-blind-late', L), 1); const C = await p; const b = e.k; customElements.upgrade(e); return (C === L) + ' ' + b + ' ' + e.k + ' ' + e.matches(':defined'); });
+t('dom.customElements.invalidName', () => { try { customElements.define('nodash', class extends HTMLElement { }); return 'nothrow'; } catch (e) { return e.name; } });
+t('dom.customElements.customizedBuiltin', () => { class XB extends HTMLButtonElement { get z() { return 'z'; } } customElements.define('x-blind-btn', XB, { extends: 'button' }); const b = document.createElement('button', { is: 'x-blind-btn' }); const c = mk('<div><button is="x-blind-btn"></button></div>'); return (b instanceof XB) + ' ' + b.z + ' ' + (c.firstChild instanceof XB) + ' ' + b.outerHTML; });
+t('dom.customElements.scopedRegistry', () => { if (typeof CustomElementRegistry !== 'function') return 'no'; try { const r = new CustomElementRegistry(); class S extends HTMLElement { } r.define('x-scoped', S); const sr = document.createElement('div').attachShadow({ mode: 'open', customElementRegistry: r }); sr.innerHTML = '<x-scoped></x-scoped>'; return (sr.firstChild instanceof S) + ' ' + (customElements.get('x-scoped') === undefined); } catch (e) { return thr(e); } });
+t('dom.elementInternals.form', () => {
+  class FA extends HTMLElement { static formAssociated = true; constructor() { super(); this.i = this.attachInternals(); } }
+  customElements.define('x-blind-fa', FA);
+  const f = mk('<form><x-blind-fa name="n"></x-blind-fa><label for="fal">L</label></form>'); const el = f.firstChild; el.id = 'fal'; const i = el.i;
+  i.setFormValue('v1'); const fd1 = new FormData(f).get('n');
+  i.setValidity({ customError: true }, 'bad'); const v = [i.validity.valid, i.validity.customError, i.validationMessage, f.checkValidity(), i.willValidate];
+  i.setValidity({}); i.setFormValue(null);
+  return [fd1, new FormData(f).has('n'), i.form === f, i.labels.length, ...v, f.checkValidity(), f.elements.length].join();
+});
+t('dom.elementInternals.states', () => { class ST extends HTMLElement { constructor() { super(); this.i = this.attachInternals(); } } customElements.define('x-blind-st', ST); const e = mk('<x-blind-st></x-blind-st>'); e.i.states.add('on'); const a = e.matches(':state(on)'); e.i.states.delete('on'); return a + ' ' + e.matches(':state(on)') + ' ' + e.i.states.size; });
+t('dom.elementInternals.aria', () => { class AR extends HTMLElement { constructor() { super(); this.i = this.attachInternals(); this.i.role = 'button'; this.i.ariaLabel = 'lbl'; } } customElements.define('x-blind-ar', AR); const e = document.createElement('x-blind-ar'); return e.i.role + ' ' + e.i.ariaLabel + ' ' + e.getAttribute('role'); });
+t('dom.elementInternals.formCallbacks', () => { const log = []; class FC extends HTMLElement { static formAssociated = true; constructor() { super(); this.i = this.attachInternals(); } formAssociatedCallback(f) { log.push('assoc:' + !!f); } formResetCallback() { log.push('reset'); } formDisabledCallback(d) { log.push('dis:' + d); } } customElements.define('x-blind-fc', FC); const f = mk('<form><fieldset><x-blind-fc></x-blind-fc></fieldset></form>'); f.reset(); f.firstChild.disabled = true; return log.join(','); });
+t('dom.aria.reflection', () => { const e = mk('<div></div>'); e.ariaLabel = 'x'; e.role = 'note'; const l = document.createElement('span'); l.id = 'lblby'; document.body.append(l); e.ariaLabelledByElements = [l]; const r = e.getAttribute('aria-label') + ' ' + e.getAttribute('role') + ' ' + e.getAttribute('aria-labelledby') + ' ' + (e.ariaLabelledByElements ? e.ariaLabelledByElements.length : 'null'); l.remove(); return r; });
+t('dom.abortSignal.any', () => { const a = new AbortController(), b = new AbortController(); const s = AbortSignal.any([a.signal, b.signal]); let fired = 0; s.onabort = () => fired++; b.abort('why'); return s.aborted + ' ' + s.reason + ' ' + fired + ' ' + a.signal.aborted; });
+t('dom.abortSignal.timeout', async () => { const s = AbortSignal.timeout(10); await once(s, 'abort'); return s.reason.name + ' ' + (s.reason instanceof DOMException); });
+t('dom.abortSignal.abort', () => { const s = AbortSignal.abort(); let t1; try { s.throwIfAborted(); } catch (e) { t1 = e.name; } return s.reason.name + ' ' + t1 + ' ' + AbortSignal.abort(5).reason; });
+t('dom.eventTarget', () => { class ET extends EventTarget { } const et = new ET(); const log = []; const ac = new AbortController(); et.addEventListener('x', () => log.push('once'), { once: true }); et.addEventListener('x', { handleEvent(e) { log.push('obj:' + (this !== null)); } }); et.addEventListener('x', () => log.push('sig'), { signal: ac.signal }); et.addEventListener('y', e => e.preventDefault()); et.dispatchEvent(new Event('x')); ac.abort(); et.dispatchEvent(new Event('x')); const r = et.dispatchEvent(new Event('y', { cancelable: true })); return log.join(',') + ' ' + r; });
+t('dom.event.props', () => { const e = new CustomEvent('c', { detail: { a: 1 }, bubbles: true, composed: true }); const k = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true }); const p = new PointerEvent('pointerdown', { pointerType: 'pen', pressure: 0.5, pointerId: 3 }); return [e.detail.a, e.bubbles, e.composed, e.isTrusted, k.key, k.getModifierState('Control'), p.pointerType, p.pressure, p.pointerId, new MouseEvent('click', { clientX: 3 }).x, new InputEvent('input', { inputType: 'insertText', data: 'q' }).inputType, typeof new WheelEvent('wheel').deltaMode].join(); });
+t('dom.event.stopImmediate', () => { const c = mk('<div><p></p></div>'); const log = []; c.addEventListener('z', () => log.push('cap'), true); c.firstChild.addEventListener('z', e => { log.push('a'); e.stopImmediatePropagation(); }); c.firstChild.addEventListener('z', () => log.push('b')); c.addEventListener('z', () => log.push('bub')); c.firstChild.dispatchEvent(new Event('z', { bubbles: true })); return log.join(','); });
+t('dom.event.click', () => { const c = mk('<label><input type="checkbox"> x</label>'); let n = 0; c.firstChild.addEventListener('click', () => n++); c.click(); return n + ' ' + c.firstChild.checked; });
+t('dom.event.onclickAttr', () => { const b = mk('<button onclick="this.dataset.k = event.type + typeof window">b</button>'); b.click(); return b.dataset.k + ' ' + typeof b.onclick; });
+t('dom.reportError', () => { let got; const h = e => { got = e.message + ' ' + (e.error && e.error.message); e.preventDefault(); }; window.addEventListener('error', h); reportError(new Error('rep')); window.removeEventListener('error', h); return got; });
+t('dom.mutationObserver', async () => { const c = mk('<div a="1"></div>'); const recs = []; const mo = new MutationObserver(r => recs.push(...r)); mo.observe(c, { attributes: true, attributeOldValue: true, childList: true, subtree: true, characterData: true }); c.setAttribute('a', '2'); c.append('t'); c.firstChild.data = 'u'; await Promise.resolve(); const tk = mo.takeRecords(); mo.disconnect(); await sleep(0); return [...recs, ...tk].map(r => r.type + ':' + (r.oldValue || '') + ':' + r.addedNodes.length).join(','); });
+t('dom.resizeObserver', async () => { const e = mk('<div style="width:50px;height:20px;padding:2px;box-sizing:border-box"></div>'); return new Promise(res => { const ro = new ResizeObserver(entries => { const x = entries[0]; ro.disconnect(); res([x.contentRect.width, x.contentRect.height, x.borderBoxSize[0].inlineSize, x.contentBoxSize[0].blockSize, !!x.devicePixelContentBoxSize].join()); }); ro.observe(e); }); });
+t('dom.intersectionObserver', async () => { const a = mk('<div style="position:fixed;left:0;top:0;width:10px;height:10px"></div>'); const b = mk('<div style="position:absolute;left:0;top:20000px;width:10px;height:10px"></div>'); return new Promise(res => { const io = new IntersectionObserver(entries => { const m = new Map(entries.map(x => [x.target, x])); io.disconnect(); res([m.get(a) && m.get(a).isIntersecting, m.get(a) && m.get(a).intersectionRatio, m.get(b) && m.get(b).isIntersecting, m.get(a) && rnd(m.get(a).boundingClientRect.width)].join()); a.remove(); }); io.observe(a); io.observe(b); }); });
+t('dom.intersectionObserver.options', () => { const io = new IntersectionObserver(() => { }, { rootMargin: '10px', threshold: [0, 0.5], scrollMargin: '5px' }); return io.rootMargin + ' ' + io.thresholds.join() + ' ' + io.scrollMargin + ' ' + io.root; });
+t('dom.nodeIterator', () => { const c = mk('<div><p>a<b>b</b></p><!--c--><i>d</i></div>'); const it = document.createNodeIterator(c, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT, n => n.tagName === 'B' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT); const out = []; let n; while ((n = it.nextNode())) out.push(n.nodeName); return out.join(',') + ' ' + it.previousNode().nodeName; });
+t('dom.nodeIterator.removal', () => { const c = mk('<div><p></p><i></i><b></b></div>'); const it = document.createNodeIterator(c, NodeFilter.SHOW_ELEMENT); it.nextNode(); it.nextNode(); it.nextNode(); c.children[1].remove(); return it.referenceNode.nodeName + ' ' + it.pointerBeforeReferenceNode + ' ' + it.nextNode().nodeName; });
+t('dom.treeWalker', () => { const c = mk('<div><p>a<b>b</b></p><i>d</i></div>'); const w = document.createTreeWalker(c, NodeFilter.SHOW_ELEMENT, n => n.tagName === 'P' ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT); const out = []; while (w.nextNode()) out.push(w.currentNode.nodeName); w.currentNode = c; return out.join(',') + ' ' + w.firstChild().nodeName + ' ' + w.nextSibling().nodeName + ' ' + w.parentNode().nodeName; });
+t('dom.range', () => { const c = mk('<div><p>hello <b>big</b> world</p></div>'); const p = c.firstChild; const r = document.createRange(); r.setStart(p.firstChild, 2); r.setEnd(p.lastChild, 3); const s = r.toString(); const fr = r.cloneContents(); const r2 = new Range(); r2.selectNodeContents(p); return [s, fr.childNodes.length, r.commonAncestorContainer === p, r.comparePoint(p.firstChild, 0), r.isPointInRange(p.childNodes[1], 0), r.intersectsNode(p.childNodes[1]), r.compareBoundaryPoints(Range.START_TO_START, r2), r2.endOffset].join(); });
+t('dom.range.extract', () => { const c = mk('<div><p>hello <b>big</b> world</p></div>'); const p = c.firstChild; const r = document.createRange(); r.setStart(p.firstChild, 2); r.setEnd(p.childNodes[1].firstChild, 1); const f = r.extractContents(); const d = document.createElement('div'); d.append(f); return d.innerHTML + ' | ' + p.innerHTML + ' ' + r.collapsed; });
+t('dom.range.surroundAndFragment', () => { const c = mk('<div><p>abc</p></div>'); const r = document.createRange(); r.setStart(c.firstChild.firstChild, 1); r.setEnd(c.firstChild.firstChild, 2); r.surroundContents(document.createElement('em')); const f = r.createContextualFragment('<td>x</td><i>y</i>'); return c.innerHTML + ' ' + f.childNodes.length; });
+t('dom.range.mutationUpdates', () => { const c = mk('<div><i></i><b></b><u></u></div>'); const r = document.createRange(); r.setStart(c, 2); r.setEnd(c, 3); c.firstChild.remove(); return r.startOffset + ',' + r.endOffset; });
+t('dom.staticRange', () => { const c = mk('<p>abc</p>'); const s = new StaticRange({ startContainer: c.firstChild, startOffset: 1, endContainer: c.firstChild, endOffset: 1 }); let e; try { new StaticRange({ startContainer: document.createDocumentType('a', '', ''), startOffset: 0, endContainer: c, endOffset: 0 }); e = 'nothrow'; } catch (x) { e = x.name; } return s.collapsed + ' ' + s.startOffset + ' ' + e; });
+t('dom.range.getBoundingClientRect', () => { const c = mk('<div style="font:10px/10px monospace"><span style="display:inline-block;width:30px;height:10px"></span></div>'); const r = document.createRange(); r.selectNode(c.firstChild); return rnd(r.getBoundingClientRect().width) + ' ' + r.getClientRects().length; });
+t('dom.selection', () => { const c = mk('<div><p>abc</p><p>def</p></div>'); const s = getSelection(); s.selectAllChildren(c); const a = s.toString(); s.collapse(c.firstChild.firstChild, 1); s.extend(c.lastChild.firstChild, 2); const b = s.toString(); const r = [JSON.stringify(a), JSON.stringify(b), s.type, s.rangeCount, s.direction, s.isCollapsed, s.anchorOffset, s.focusOffset].join(); s.removeAllRanges(); return r; });
+t('dom.selection.composedRanges', () => { const h = mk('<div>x</div>'); const sr = h.attachShadow({ mode: 'open' }); sr.innerHTML = 'inner'; const s = getSelection(); s.setBaseAndExtent(sr.firstChild, 1, sr.firstChild, 3); const rs = s.getComposedRanges({ shadowRoots: [sr] }); const out = rs.length + ' ' + rs[0].startOffset + ' ' + (rs[0].startContainer === sr.firstChild) + ' ' + rs[0].constructor.name; s.removeAllRanges(); return out; });
+t('dom.selection.input', () => { const i = mk('<input value="hello world">'); i.setSelectionRange(2, 5, 'backward'); const a = [i.selectionStart, i.selectionEnd, i.selectionDirection].join(); i.setRangeText('XY', 0, 1, 'select'); return a + ' ' + i.value + ' ' + i.selectionStart + ',' + i.selectionEnd; });
+t('dom.popover.basic', () => { const p = mk('<div popover id="pop1">p</div>'); const log = []; p.addEventListener('beforetoggle', e => log.push(e.oldState + '>' + e.newState)); p.showPopover(); const open = p.matches(':popover-open'); const r = [p.popover, open, cs(p, 'display'), cs(p, 'position')]; p.hidePopover(); r.push(p.matches(':popover-open'), log.join('|'), p.togglePopover(), p.togglePopover({ force: true })); p.hidePopover(); return r.join(); });
+t('dom.popover.toggleEventAsync', async () => { const p = mk('<div popover="manual">p</div>'); const e = new Promise(r => p.addEventListener('toggle', ev => r(ev.oldState + '>' + ev.newState + ' ' + ev.constructor.name), { once: true })); p.showPopover(); const v = await e; p.hidePopover(); return v; });
+t('dom.popover.autoStack', () => { const a = mk('<div popover>a</div>'); const b = mk('<div popover>b</div>'); a.showPopover(); b.showPopover(); const r = a.matches(':popover-open') + ' ' + b.matches(':popover-open'); b.hidePopover(); return r; });
+t('dom.popover.hint', () => { const p = document.createElement('div'); p.setAttribute('popover', 'hint'); const q = document.createElement('div'); q.setAttribute('popover', 'bogus'); return p.popover + ' ' + q.popover; });
+t('dom.popover.invoker', () => { const c = mk('<div><button popovertarget="pop2">b</button><div popover id="pop2">p</div></div>'); const btn = c.firstChild; btn.click(); const r = [btn.popoverTargetElement === c.lastChild, btn.popoverTargetAction, c.lastChild.matches(':popover-open')]; c.lastChild.hidePopover(); return r.join(); });
+t('dom.command.invokers', () => { const c = mk('<div><button commandfor="dlgc" command="show-modal">b</button><dialog id="dlgc">d</dialog><button commandfor="dlgc" command="--custom">c</button></div>'); const log = []; const d = c.children[1]; d.addEventListener('command', e => log.push(e.command + ':' + (e.source === c.children[2]))); c.firstChild.click(); const open = d.open + ' ' + d.matches(':modal'); c.children[2].click(); d.close(); return open + ' ' + log.join() + ' ' + c.firstChild.command + ' ' + (c.firstChild.commandForElement === d); });
+t('dom.dialog.modal', () => { const d = mk('<dialog><form method="dialog"><button value="ok">ok</button></form></dialog>'); d.showModal(); const r = [d.open, d.matches(':modal'), cs(d, 'position'), document.querySelector(':modal') === d]; d.close('rv'); r.push(d.open, d.returnValue); return r.join(); });
+t('dom.dialog.formMethodDialog', async () => { const d = mk('<dialog><form method="dialog"><button value="yes">y</button></form></dialog>'); d.showModal(); const p = once(d, 'close'); d.querySelector('button').click(); await p; return d.returnValue + ' ' + d.open; });
+t('dom.dialog.requestClose', async () => { const d = mk('<dialog>x</dialog>'); d.showModal(); const log = []; d.addEventListener('cancel', e => log.push('cancel:' + e.cancelable)); const p = once(d, 'close'); d.requestClose('r'); await p; return log.join() + ' ' + d.returnValue + ' ' + d.open; });
+t('dom.dialog.closedBy', () => { const d = document.createElement('dialog'); const a = d.closedBy; d.setAttribute('closedby', 'none'); return a + ' ' + d.closedBy; });
+t('dom.dialog.showModalErrors', () => { const d = document.createElement('dialog'); try { d.showModal(); return 'nothrow'; } catch (e) { return e.name; } });
+t('dom.inert', () => { const c = mk('<div inert><button>b</button></div>'); c.firstChild.focus(); const r = [document.activeElement === c.firstChild, c.inert]; c.inert = false; c.firstChild.focus(); r.push(document.activeElement === c.firstChild); c.firstChild.blur(); return r.join(); });
+t('dom.focus', () => { const c = mk('<div><input id="f1"><div tabindex="0"></div><span></span></div>'); c.children[0].focus({ preventScroll: true }); const a = document.activeElement.id; c.children[1].focus(); const b = document.activeElement === c.children[1]; c.children[2].focus(); const d = document.activeElement === c.children[2]; const r = [a, b, d, c.children[0].tabIndex, c.children[2].tabIndex, c.matches(':focus-within')].join(); document.activeElement.blur(); return r; });
+t('dom.focus.delegates', () => { const h = mk('<div></div>'); const sr = h.attachShadow({ mode: 'open', delegatesFocus: true }); sr.innerHTML = '<span>x</span><input>'; h.focus(); const r = (sr.activeElement === sr.lastChild) + ' ' + (document.activeElement === h) + ' ' + h.matches(':focus'); sr.activeElement && sr.activeElement.blur(); return r; });
+t('dom.hiddenUntilFound', () => { const e = mk('<div hidden="until-found">x</div>'); return e.hidden + ' ' + cs(e, 'content-visibility') + ' ' + typeof e.onbeforematch; });
+t('dom.documentProps', () => [document.compatMode, document.characterSet, document.contentType, document.readyState, document.doctype.name, document.dir, document.designMode, typeof document.timeline, document.scrollingElement === document.documentElement, document.lastModified.length > 0].join());
+t('dom.implementation', () => { const d = document.implementation.createHTMLDocument('T'); const x = document.implementation.createDocument('urn:a', 'r', null); return d.title + ' ' + d.body.parentNode.nodeName + ' ' + x.documentElement.namespaceURI + ' ' + (d.defaultView === null) + ' ' + document.implementation.hasFeature(); });
+t('dom.adoptImport', () => { const d = document.implementation.createHTMLDocument(''); const p = d.createElement('p'); const a = document.adoptNode(p); const i = document.importNode(d.createElement('b'), true); return (a.ownerDocument === document) + ' ' + (i.ownerDocument === document); });
+t('dom.xpath', () => { const c = mk('<div id="xp"><p>a</p><p>b</p></div>'); const r = document.evaluate('count(//div[@id="xp"]/p)', document, null, XPathResult.NUMBER_TYPE, null); const s = document.evaluate('//div[@id="xp"]/p[2]/text()', document, null, XPathResult.STRING_TYPE, null); return r.numberValue + ' ' + s.stringValue; });
+t('dom.cloneNode', () => { const c = mk('<div a="1"><input value="x"><template><b>t</b></template></div>'); c.firstChild.value = 'changed'; const k = c.cloneNode(true); return k.firstChild.value + ' ' + k.lastChild.content.childNodes.length + ' ' + c.cloneNode().childNodes.length; });
+t('dom.nodeTypesText', () => { const f = document.createDocumentFragment(); f.append(document.createComment('c'), document.createTextNode('t'), document.createProcessingInstruction('x', 'y'), document.createCDATASection ? 'cdata-ok' : ''); return [...f.childNodes].map(n => n.nodeType).join(); });
+t('dom.textContentSetters', () => { const e = document.createElement('div'); e.innerText = 'a\nb'; const a = e.innerHTML; e.outerText; e.textContent = null; return a + ' ' + JSON.stringify(e.textContent); });
+t('dom.requestAnimationFrame', async () => new Promise(r => requestAnimationFrame(ts => r(typeof ts + ' ' + (ts > 0)))));
+t('dom.queryEscaped', () => { const c = mk('<div><i id="a:b.c"></i></div>'); return !!c.querySelector('#' + CSS.escape('a:b.c')) + ' ' + !!document.getElementById('a:b.c'); });
+t('dom.namedAccess', () => { const c = mk('<div id="blindNamed"></div>'); return (window.blindNamed === c) + ' ' + ('blindNamed' in window); });
+t('dom.documentAll', () => typeof document.all + ' ' + (document.all == null) + ' ' + (document.all.length > 0));
+
+/* ============================ HTML element behaviour ============================ */
+t('html.details.nameGroup', () => { const c = mk('<div><details name="g"><summary>a</summary>A</details><details name="g"><summary>b</summary>B</details><details name="g" open><summary>c</summary>C</details></div>'); const [a, b, d] = c.children; const r0 = d.open; a.open = true; const r1 = [a.open, b.open, d.open].join(''); b.open = true; return r0 + ' ' + r1 + ' ' + [a.open, b.open, d.open].join('') + ' ' + a.name; });
+t('html.details.toggleEvent', async () => { const d = mk('<details><summary>s</summary>x</details>'); const p = new Promise(r => d.addEventListener('toggle', e => r(e.oldState + '>' + e.newState + ' ' + e.constructor.name))); d.open = true; return await p; });
+t('html.details.summaryClick', () => { const d = mk('<details><summary>s</summary>x</details>'); d.firstChild.click(); return d.open + ' ' + cs(d.firstChild, 'display'); });
+t('html.details.contentHidden', () => { const d = mk('<details><summary>s</summary><div style="height:10px">x</div></details>'); return d.lastChild.checkVisibility() + ' ' + rnd(d.lastChild.getBoundingClientRect().height); });
+const sanitizeCases = [
+  ['number', 'abc'], ['number', '1e3'], ['number', ' 5'], ['number', '-0.50'], ['color', 'RED'], ['color', '#ABCDEF'], ['color', '#abc'], ['date', '2020-13-01'], ['date', '2020-02-29'],
+  ['date', '2021-02-29'], ['time', '10:00:00.000'], ['time', '25:00'], ['datetime-local', '2020-01-01T10:00:00'], ['datetime-local', '2020-01-01 10:00'], ['month', '2020-1'], ['month', '2020-01'],
+  ['week', '2020-W53'], ['week', '2021-W53'], ['range', ''], ['range', '200'], ['range', '33.3'], ['email', ' a@b.c '], ['email', 'a@b.c, d@e.f'], ['url', ' http://x '], ['text', 'a\nb\rc'],
+  ['tel', 'a\nb'], ['password', ' p '], ['search', 'x\ny'], ['hidden', ' h\n'], ['checkbox', ''],
+];
+{ const byType = {}; for (const [ty, v] of sanitizeCases) (byType[ty] = byType[ty] || []).push(v); for (const ty of Object.keys(byType)) t('html.input.sanitize.' + ty, () => byType[ty].map(v => { const i = document.createElement('input'); i.type = ty; i.value = v; return JSON.stringify(v) + '->' + JSON.stringify(i.value); }).join(' ; ')); }
+t('html.input.typeFallback', () => ['date', 'week', 'datetime', 'color', 'bogus', 'DATETIME-LOCAL'].map(x => { const i = document.createElement('input'); i.type = x; return i.type; }).join());
+t('html.input.valueAsNumber', () => { const i = document.createElement('input'); i.type = 'date'; i.value = '2020-01-02'; const a = i.valueAsNumber; const d = i.valueAsDate.toISOString(); const n = document.createElement('input'); n.type = 'number'; n.valueAsNumber = 4.5; const t2 = document.createElement('input'); t2.type = 'time'; t2.valueAsNumber = 3723000; return a + ' ' + d + ' ' + n.value + ' ' + t2.value; });
+t('html.input.stepUpDown', () => { const i = document.createElement('input'); i.type = 'number'; i.min = '0'; i.max = '10'; i.step = '3'; i.value = '4'; i.stepUp(); const a = i.value; i.stepDown(2); const r = document.createElement('input'); r.type = 'range'; r.min = '0'; r.max = '10'; r.step = '4'; r.value = '7'; return a + ' ' + i.value + ' ' + r.value; });
+t('html.input.rangeDefaults', () => { const r = document.createElement('input'); r.type = 'range'; r.min = '10'; r.max = '5'; return r.value + ' ' + r.valueAsNumber; });
+t('html.input.files', () => { const i = document.createElement('input'); i.type = 'file'; const dt = new DataTransfer(); dt.items.add(new File(['x'], 'a.txt', { type: 'text/plain' })); i.files = dt.files; return i.files.length + ' ' + i.value.replace(/.*[\\/]/, '') + ' ' + i.files[0].name; });
+t('html.input.showPicker.present', () => typeof HTMLInputElement.prototype.showPicker + ' ' + typeof HTMLSelectElement.prototype.showPicker);
+t('html.validation.required', () => { const i = document.createElement('input'); i.required = true; const r = [i.validity.valueMissing, i.checkValidity(), i.willValidate, i.validationMessage.length > 0]; i.value = 'x'; r.push(i.validity.valid); return r.join(); });
+t('html.validation.types', () => { const mkI = (ty, v, a) => { const i = document.createElement('input'); i.type = ty; Object.assign(i, a || {}); i.value = v; return i.validity; }; return [mkI('email', 'nope').typeMismatch, mkI('url', 'x').typeMismatch, mkI('number', '15', { max: '10' }).rangeOverflow, mkI('number', '1', { min: '5' }).rangeUnderflow, mkI('number', '1.5', { step: '1' }).stepMismatch, mkI('text', 'abc', { pattern: '[a-z]{2}' }).patternMismatch, mkI('text', 'ab', { pattern: '[a-z]{2}' }).patternMismatch, mkI('text', 'a', { minLength: 3 }).tooShort, mkI('date', '2020-01-01', { min: '2020-02-01' }).rangeUnderflow].join(); });
+t('html.validation.patternVFlag', () => { const i = document.createElement('input'); i.pattern = '[\\p{L}--[a-z]]+'; i.value = 'ABC'; const a = i.validity.patternMismatch; i.value = 'abc'; return a + ' ' + i.validity.patternMismatch; });
+t('html.validation.custom', () => { const i = document.createElement('input'); i.setCustomValidity('nope'); const r = [i.validity.customError, i.validationMessage, i.checkValidity()]; i.setCustomValidity(''); r.push(i.validity.valid); return r.join(); });
+t('html.validation.invalidEvent', () => { const f = mk('<form><input required><input type="email" value="x"><select required><option value="">-</option></select><textarea required></textarea></form>'); let n = 0; f.addEventListener('invalid', () => n++, true); const ok = f.checkValidity(); return ok + ' ' + n + ' ' + f.querySelectorAll(':invalid').length; });
+t('html.validation.disabledBarred', () => { const i = mk('<input required disabled>'); const o = document.createElement('output'); return i.willValidate + ' ' + i.checkValidity() + ' ' + o.willValidate + ' ' + document.createElement('fieldset').willValidate; });
+t('html.form.requestSubmit', () => { const f = mk('<form action="javascript:void 0"><input name="a" value="1"><button name="b" value="2" id="sub2">s</button></form>'); let info; f.addEventListener('submit', e => { info = (e.submitter && e.submitter.id) + ' ' + [...new FormData(f, e.submitter).entries()].join('|') + ' ' + e.constructor.name; e.preventDefault(); }); f.requestSubmit(f.querySelector('button')); return info; });
+t('html.form.formdataEvent', () => { const f = mk('<form><input name="a" value="1"><input type="checkbox" name="c"><input type="checkbox" name="d" checked><select name="s" multiple><option selected>x</option><option selected value="y">Y</option></select><input name="dis" disabled value="z"><input type="image" name="img"></form>'); f.addEventListener('formdata', e => e.formData.append('extra', 'e')); return [...new FormData(f).entries()].map(x => x.join('=')).join('&'); });
+t('html.form.elementsReset', () => { const f = mk('<form><input name="q" value="init"><fieldset><input name="r"></fieldset><textarea>ta</textarea><output name="o">def</output></form>'); f.q.value = 'changed'; f.querySelector('textarea').value = 'x'; f.o.value = 'v'; f.reset(); return [f.elements.length, f.q.value, f.querySelector('textarea').value, f.o.value, f.o.defaultValue, f.elements.namedItem('r').tagName, f.length].join(); });
+t('html.form.formAttribute', () => { const c = mk('<div><form id="fattr"></form><input form="fattr" name="o" value="1"></div>'); return c.lastChild.form === c.firstChild && c.firstChild.elements.length; });
+t('html.form.submitNoValidate', () => { const f = mk('<form novalidate action="javascript:void 0"><input required></form>'); let fired = false; f.onsubmit = e => { fired = true; e.preventDefault(); }; f.requestSubmit(); return fired + ' ' + f.noValidate; });
+t('html.form.labels', () => { const c = mk('<div><label for="lab1">a</label><label>b <input id="lab1"></label></div>'); const i = c.querySelector('input'); return i.labels.length + ' ' + (c.firstChild.control === i); });
+t('html.select', () => { const s = mk('<select><option>a</option><option selected value="bv">b</option><optgroup label="g"><option>c</option></optgroup></select>'); const r = [s.value, s.selectedIndex, s.options.length, s.length, s.type]; s.options.add(new Option('d', 'dv', false, true)); r.push(s.value, s.selectedOptions.length, s.item(2).text, s.namedItem ? 'ni' : ''); s.selectedIndex = -1; r.push(JSON.stringify(s.value)); return r.join(); });
+t('html.select.multiple', () => { const s = mk('<select multiple size="3"><option selected>a</option><option>b</option><option selected>c</option></select>'); return s.selectedOptions.length + ' ' + s.type + ' ' + s.value + ' ' + [...s.selectedOptions].map(o => o.index).join(''); });
+t('html.select.optionLabel', () => { const o = new Option(' a  b ', 'v'); o.label = ''; const r = [o.text, o.label, o.index, o.defaultSelected]; o.label = 'L'; r.push(o.label); return JSON.stringify(r); });
+t('html.select.datalist', () => { const c = mk('<div><input list="dl1"><datalist id="dl1"><option value="x"></option></datalist></div>'); return (c.firstChild.list === c.lastChild) + ' ' + c.lastChild.options.length; });
+t('html.textarea', () => { const t2 = document.createElement('textarea'); t2.textContent = 'a\r\nb'; return JSON.stringify(t2.value) + ' ' + t2.textLength + ' ' + t2.defaultValue.length + ' ' + t2.type; });
+t('html.outputMeterProgress', () => { const c = mk('<div><meter min="0" max="10" value="20" low="2" high="8"></meter><progress max="4" value="1"></progress><progress></progress></div>'); const [m, p, p2] = c.children; return [m.value, m.optimum, p.position, p2.position, p2.value, p.labels.length].join(); });
+t('html.iframe.srcdoc', async () => { const f = document.createElement('iframe'); f.srcdoc = '<p id="x">hi</p><script>parent.__blindSrcdoc = location.href + " " + document.compatMode;<\/script>'; f.style.cssText = 'width:10px;height:10px'; const p = once(f, 'load'); stage.append(f); await p; return f.contentDocument.getElementById('x').textContent + ' ' + window.__blindSrcdoc + ' ' + (f.contentWindow.parent === window) + ' ' + f.contentWindow.location.href; });
+t('html.iframe.sandboxSupports', () => { const f = document.createElement('iframe'); return [f.sandbox.supports('allow-scripts'), f.sandbox.supports('allow-top-navigation-to-custom-protocols'), f.sandbox.supports('allow-nope'), typeof f.credentialless, f.loading, typeof f.allow].join(); });
+t('html.iframe.sandboxedOpaque', async () => { const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.srcdoc = '<script>var ls; try { ls = typeof localStorage; } catch (e) { ls = e.name; } parent.postMessage(String(origin) + " " + ls, "*")<\/script>'; const p = new Promise(r => { const h = e => { if (e.source === f.contentWindow) { removeEventListener('message', h); r(e.data); } }; addEventListener('message', h); }); stage.append(f); return await p; });
+t('html.iframe.aboutBlankSync', () => { const f = document.createElement('iframe'); stage.append(f); const d = f.contentDocument; d.body.innerHTML = '<b>x</b>'; return d.URL + ' ' + d.body.textContent + ' ' + (f.contentWindow.document === d); });
+t('html.img.decode', async () => { const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="4"></svg>'); await i.decode(); const j = new Image(); j.src = 'data:image/png;base64,' + PNG1; await j.decode(); return i.naturalWidth + 'x' + i.naturalHeight + ' ' + j.naturalWidth + ' ' + i.complete; });
+t('html.img.decodeError', async () => { const i = new Image(); i.src = 'data:image/png;base64,AAAA'; try { await i.decode(); return 'resolved'; } catch (e) { return e.name; } });
+t('html.img.attrs', () => { const i = document.createElement('img'); i.loading = 'LAZY'; i.decoding = 'bogus'; i.fetchPriority = 'high'; return [i.loading, i.decoding, i.fetchPriority, i.crossOrigin, i.referrerPolicy === '', typeof i.currentSrc].join(); });
+t('html.img.srcsetSizes', async () => { const svg = n => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + n + '" height="6"></svg>'); const i = document.createElement('img'); i.srcset = svg(8) + ' 2x'; const p = new Promise(r => { i.onload = () => r('load'); i.onerror = () => r('error'); }); stage.append(i); const ev2 = await p; return ev2 + ' ' + i.naturalWidth + 'x' + i.naturalHeight + ' ' + i.currentSrc.startsWith('data:image/svg'); });
+t('html.picture', async () => { const c = mk('<picture><source type="image/x-nope" srcset="data:,a"><source srcset="data:image/png;base64,' + PNG1 + '"><img src="data:,fallback"></picture>'); const i = c.querySelector('img'); await i.decode().catch(() => { }); return i.currentSrc.slice(0, 14) + ' ' + i.naturalWidth; });
+t('html.searchElement', () => { const s = document.createElement('search'); return s.constructor.name + ' ' + cs(mk('<search></search>'), 'display'); });
+t('html.unknownElements', () => ['blink', 'xyz', 'x-y', 'menu', 'slot', 'dialog', 'selectedcontent', 'geolocation', 'permission', 'portal', 'fencedframe', 'model'].map(n => n + ':' + document.createElement(n).constructor.name).join(' '));
+t('html.contentEditable', () => { const d = mk('<div contenteditable="plaintext-only">x</div>'); const r = [d.contentEditable, d.isContentEditable]; d.contentEditable = 'false'; r.push(d.isContentEditable, d.contentEditable); return r.join(); });
+t('html.globalAttrs', () => { const d = document.createElement('div'); d.hidden = true; d.translate = false; d.spellcheck = false; d.draggable = true; d.autocapitalize = 'words'; d.enterKeyHint = 'go'; d.inputMode = 'numeric'; return [d.getAttribute('hidden'), d.getAttribute('translate'), d.getAttribute('spellcheck'), d.draggable, d.autocapitalize, d.enterKeyHint, d.inputMode, d.accessKeyLabel === '' || typeof d.accessKeyLabel, typeof d.autofocus, d.nonce, typeof d.writingSuggestions].join(); });
+t('html.anchorElement', () => { const a = document.createElement('a'); a.href = 'https://u:p@ex.com:8080/p/q?x=1#h'; return [a.protocol, a.host, a.hostname, a.port, a.pathname, a.search, a.hash, a.origin, a.username, a.relList.supports('noopener'), a.text].join(' '); });
+t('html.scriptSupports', () => [HTMLScriptElement.supports('module'), HTMLScriptElement.supports('importmap'), HTMLScriptElement.supports('speculationrules'), HTMLScriptElement.supports('classic'), HTMLScriptElement.supports('json')].join());
+t('html.scriptDynamic', async () => { const s = document.createElement('script'); s.textContent = 'window.__blindInline = document.currentScript === __blindS;'; window.__blindS = s; document.head.append(s); const s2 = document.createElement('script'); s2.src = 'data:text/javascript,window.__blindDyn = 1'; const p = once(s2, 'load'); document.head.append(s2); await p; return window.__blindInline + ' ' + window.__blindDyn + ' ' + s2.async; });
+t('html.scriptModuleInline', async () => { const s = document.createElement('script'); s.type = 'module'; s.textContent = 'window.__blindMod = typeof import.meta + " " + (this === undefined); dispatchEvent(new Event("blindmod"));'; const p = once(window, 'blindmod'); document.head.append(s); await p; return window.__blindMod; });
+t('html.importMap', async () => { const m = await import('blindmap-x'); return m.default; });
+t('html.canvasElement', () => { const c = document.createElement('canvas'); return c.width + 'x' + c.height + ' ' + c.toDataURL().slice(0, 22) + ' ' + c.toDataURL('image/webp').slice(0, 15) + ' ' + c.toDataURL('image/bogus').slice(0, 14) + ' ' + typeof c.transferControlToOffscreen; });
+t('html.mediaElementIdle', () => { const v = document.createElement('video'); return [v.readyState, v.networkState, v.paused, v.canPlayType('video/mp4; codecs="avc1.42E01E"'), v.canPlayType('video/webm; codecs="vp9"'), v.canPlayType('audio/ogg; codecs=opus'), v.canPlayType('video/x-nope'), v.preload, typeof v.requestVideoFrameCallback, typeof v.requestPictureInPicture].join(); });
+t('html.history.pushState', () => { history.replaceState({ a: 1 }, ''); return history.state.a + ' ' + (history.length > 0) + ' ' + history.scrollRestoration; });
+t('html.location', () => [location.protocol, typeof location.ancestorOrigins, location.href === document.URL, document.baseURI === location.href.replace(/#.*$/, '') + (location.hash || '')].join());
+t('html.storage', () => { localStorage.setItem('blind', 'v'); sessionStorage.setItem('blind', 's'); const r = [localStorage.getItem('blind'), sessionStorage.blind, localStorage.length > 0, 'blind' in localStorage, localStorage.key(0) !== null]; localStorage.removeItem('blind'); r.push(localStorage.getItem('blind')); return r.join(); });
+t('html.cookie', () => { document.cookie = 'blindc=1; SameSite=Lax'; const r = document.cookie.includes('blindc=1'); document.cookie = 'blindc=; max-age=0'; return r; });
+t('html.windowOpenBlocked', () => typeof window.open + ' ' + window.opener + ' ' + (window.top === window) + ' ' + window.frameElement + ' ' + (window.parent === window));
+t('html.timers', async () => { const log = []; const id = setTimeout(() => log.push('cancelled'), 0); clearTimeout(id); setTimeout((a, b) => log.push(a + b), 0, 'x', 'y'); let n = 0; await new Promise(r => { const iv = setInterval(() => { if (++n === 3) { clearInterval(iv); r(); } }, 1); }); await sleep(20); return log.join() + ' ' + n; });
+t('html.base64', () => btoa('hi\xff') + ' ' + atob(' aGk = '.replace(/ /g, '')) + ' ' + (() => { try { btoa('€'); return 'nothrow'; } catch (e) { return e.name; } })());
+t('html.userActivation', () => navigator.userActivation.isActive + ' ' + navigator.userActivation.hasBeenActive);
+t('html.navigator', () => [navigator.cookieEnabled, navigator.pdfViewerEnabled, typeof navigator.languages, navigator.maxTouchPoints >= 0, navigator.javaEnabled(), navigator.product, navigator.vendor, typeof navigator.userAgentData, navigator.webdriver === false || navigator.webdriver === true].join());
+
+/* ============================ Web APIs: fetch ============================ */
+t('api.fetch.dataUrl', async () => { const r = await fetch('data:text/plain;charset=utf-8,hello%20w'); return r.status + ' ' + r.ok + ' ' + r.headers.get('content-type') + ' ' + await r.text() + ' ' + r.type + ' ' + r.url.slice(0, 5); });
+t('api.fetch.dataBase64Json', async () => { const r = await fetch('data:application/json;base64,' + btoa('{"a":[1]}')); return JSON.stringify(await r.json()); });
+t('api.fetch.blobUrl', async () => { const u = URL.createObjectURL(new Blob(['blobdata'], { type: 'text/x-blind' })); const r = await fetch(u); const t2 = await r.text(); URL.revokeObjectURL(u); let after; try { await fetch(u); after = 'ok'; } catch (e) { after = e.name; } return t2 + ' ' + r.headers.get('content-type') + ' ' + r.headers.get('content-length') + ' ' + after; });
+t('api.fetch.abort', async () => { const ac = new AbortController(); ac.abort(); try { await fetch('data:,x', { signal: ac.signal }); return 'resolved'; } catch (e) { return e.name; } });
+t('api.fetch.badScheme', async () => { try { await fetch('nope://x'); return 'resolved'; } catch (e) { return e.name; } });
+t('api.response.json', async () => { const r = Response.json({ a: 1 }, { status: 201, headers: { 'x-a': 'b' } }); return r.status + ' ' + r.headers.get('content-type') + ' ' + r.headers.get('x-a') + ' ' + await r.text(); });
+t('api.response.static', () => { const e = Response.error(); const r = Response.redirect('https://example.com/x', 307); return e.type + ' ' + e.status + ' ' + r.status + ' ' + r.headers.get('location'); });
+t('api.response.bodyTypes', async () => { const a = await new Response(new Uint8Array([104, 105])).text(); const b = await new Response('xyz').bytes(); const c = await new Response(new URLSearchParams('a=1&b=2')).text(); const fd = new FormData(); fd.append('k', 'v'); const d = await new Response(fd).formData(); const bl = await new Response('q', { headers: { 'content-type': 'text/q' } }).blob(); return [a, b.constructor.name + b.length, c, d.get('k'), bl.type, bl.size].join(' '); });
+t('api.response.bodyUsed', async () => { const r = new Response('x'); await r.text(); let e; try { await r.text(); e = 'ok'; } catch (x) { e = x.name; } let c; try { r.clone(); c = 'ok'; } catch (x) { c = x.name; } return r.bodyUsed + ' ' + e + ' ' + c; });
+t('api.response.formDataMultipart', async () => { const body = '--B\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nfile\r\n--B\r\nContent-Disposition: form-data; name="t"\r\n\r\nval\r\n--B--\r\n'; const fd = await new Response(body, { headers: { 'content-type': 'multipart/form-data; boundary=B' } }).formData(); const f = fd.get('f'); return f.constructor.name + ' ' + f.name + ' ' + await f.text() + ' ' + fd.get('t'); });
+t('api.response.streamBody', async () => { const rs = new ReadableStream({ start(c) { c.enqueue(enc('ab')); c.enqueue(enc('cd')); c.close(); } }); const r = new Response(rs); return (await r.text()) + ' ' + (new Response('x').body instanceof ReadableStream) + ' ' + new Response(null).body; });
+t('api.request', async () => { const r = new Request('https://example.com/a?b', { method: 'post', body: 'x', headers: { 'X-Q': '1' } }); const c = r.clone(); return [r.method, r.url, r.headers.get('x-q'), r.mode, r.credentials, r.cache, r.redirect, r.destination, r.referrer, r.keepalive, r.duplex, await c.text(), r.signal.aborted].join(' '); });
+t('api.request.errors', () => { const out = []; for (const f of [() => new Request('https://x', { method: 'GET', body: 'x' }), () => new Request('https://u:p@x'), () => new Request('https://x', { method: 'CONNECT' }), () => new Request('https://x', { mode: 'navigate' })]) { try { f(); out.push('ok'); } catch (e) { out.push(e.name); } } return out.join(); });
+t('api.request.streamDuplex', async () => { try { const r = new Request('https://x', { method: 'POST', body: rsFrom([enc('a')]), duplex: 'half' }); return r.duplex + ' ' + (r.body instanceof ReadableStream); } catch (e) { return thr(e); } });
+t('api.headers', () => { const h = new Headers([['Set-Cookie', 'a=1'], ['set-cookie', 'b=2'], ['B', '2'], ['a', ' x ']]); h.append('b', '3'); return [[...h].map(x => x.join(':')).join('|'), JSON.stringify(h.getSetCookie()), h.get('b'), h.has('A')].join(' '); });
+t('api.headers.invalid', () => { const out = []; for (const [k, v] of [['bad name', 'x'], ['x', 'a\nb'], ['x', '\u00ff'], ['x', '\u0100']]) { try { new Headers([[k, v]]); out.push('ok'); } catch (e) { out.push(e.name); } } return out.join(); });
+t('api.headers.guard', () => { const r = Response.error(); try { r.headers.set('x', 'y'); return 'nothrow'; } catch (e) { return e.name; } });
+t('api.formData', () => { const fd = new FormData(); fd.append('a', '1'); fd.append('a', '2'); fd.set('b', new Blob(['x']), 'n.bin'); fd.append('c', 'x\ny'); return [fd.getAll('a').join(), fd.get('b').name, fd.get('b').constructor.name, JSON.stringify(fd.get('c')), [...fd.keys()].join()].join(' '); });
+
+/* ============================ Streams ============================ */
+t('api.streams.from', async () => (await readAll(ReadableStream.from([1, 2, 3]))).join() + ' ' + (await readAll(ReadableStream.from((async function* () { yield 'a'; yield 'b'; })()))).join());
+t('api.streams.asyncIter', async () => { const rs = new ReadableStream({ start(c) { c.enqueue('a'); c.enqueue('b'); c.close(); } }); const out = []; for await (const x of rs) out.push(x); return out.join() + ' ' + rs.locked + ' ' + typeof rs.values; });
+t('api.streams.pipeThrough', async () => { const up = new TransformStream({ transform(ch, c) { c.enqueue(ch.toUpperCase()); }, flush(c) { c.enqueue('!'); } }); return (await readAll(rsFrom(['a', 'b']).pipeThrough(up))).join(''); });
+t('api.streams.tee', async () => { const [a, b] = rsFrom([1, 2]).tee(); return (await readAll(a)).join() + '|' + (await readAll(b)).join(); });
+t('api.streams.byob', async () => { const rs = new ReadableStream({ type: 'bytes', start(c) { c.enqueue(new Uint8Array([1, 2, 3, 4])); c.close(); } }); const r = rs.getReader({ mode: 'byob' }); const a = await r.read(new Uint8Array(2)); const b = await r.read(new Uint8Array(4)); const c = await r.read(new Uint8Array(1)); return [a.value.join(''), b.value.join(''), c.done, c.value && c.value.byteLength].join(' '); });
+t('api.streams.byobRequest', async () => { let pulls = 0; const rs = new ReadableStream({ type: 'bytes', autoAllocateChunkSize: 4, pull(c) { pulls++; const v = c.byobRequest.view; v[0] = 9; c.byobRequest.respond(1); if (pulls === 2) c.close(); } }); const out = []; for await (const ch of rs) out.push(ch.constructor.name + ':' + [...ch].join('')); return out.join(','); });
+t('api.streams.byobMinRead', async () => { const rs = new ReadableStream({ type: 'bytes', start(c) { c.enqueue(new Uint8Array([1])); setTimeout(() => { c.enqueue(new Uint8Array([2, 3])); c.close(); }, 5); } }); const r = rs.getReader({ mode: 'byob' }); const res = await r.read(new Uint8Array(3), { min: 3 }); return res.value.join(''); });
+t('api.streams.writable', async () => { const out = []; const ws = new WritableStream({ write(ch) { out.push(ch); }, close() { out.push('closed'); } }, new CountQueuingStrategy({ highWaterMark: 2 })); const w = ws.getWriter(); const ds = w.desiredSize; await w.write('a'); await w.write('b'); await w.close(); return out.join() + ' ' + ds; });
+t('api.streams.pipeToAbort', async () => { const ac = new AbortController(); const rs = new ReadableStream({ pull(c) { return new Promise(r => setTimeout(() => { c.enqueue(1); r(); }, 5)); } }); const ws = new WritableStream(); const p = rs.pipeTo(ws, { signal: ac.signal }); setTimeout(() => ac.abort(), 20); try { await p; return 'resolved'; } catch (e) { return e.name; } });
+t('api.streams.errorPropagation', async () => { const rs = new ReadableStream({ start(c) { c.error(new TypeError('boom')); } }); try { await rs.getReader().read(); return 'resolved'; } catch (e) { return e.name + ':' + e.message; } });
+t('api.streams.cancelReason', async () => { let reason; const rs = new ReadableStream({ cancel(r) { reason = r; } }); await rs.cancel('why'); return reason; });
+t('api.streams.queuingStrategies', () => { const b = new ByteLengthQueuingStrategy({ highWaterMark: 16 }); return b.highWaterMark + ' ' + b.size(new Uint8Array(5)) + ' ' + new CountQueuingStrategy({ highWaterMark: 1 }).size() + ' ' + new ReadableStream({ start(c) { this.d = c.desiredSize; } }, { highWaterMark: 3 }).locked; });
+t('api.streams.transfer', async () => { const rs = rsFrom(['t1', 't2']); const { port1, port2 } = new MessageChannel(); const p = new Promise(r => port2.onmessage = e => r(e.data)); port1.postMessage(rs, [rs]); const got = await p; return (await readAll(got)).join() + ' ' + rs.locked; });
+t('api.textEncoderStream', async () => { const out = await readAll(rsFrom(['hé', '€']).pipeThrough(new TextEncoderStream())); return out.map(u => u.length).join(); });
+t('api.textDecoderStream', async () => { const b = enc('h€llo'); const out = await readAll(rsFrom([b.slice(0, 2), b.slice(2)]).pipeThrough(new TextDecoderStream())); return out.join('|'); });
+t('api.textEncoder.encodeInto', () => { const u = new Uint8Array(4); const r = new TextEncoder().encodeInto('a€b', u); return r.read + ' ' + r.written + ' ' + [...u].join(); });
+t('api.textDecoder', () => { const d = (l, b, o) => new TextDecoder(l, o).decode(new Uint8Array(b)); let fatal; try { d('utf-8', [0xff], { fatal: true }); fatal = 'nothrow'; } catch (e) { fatal = e.name; } return [d('utf-8', [0xef, 0xbb, 0xbf, 0x61]), d('utf-8', [0xef, 0xbb, 0xbf, 0x61], { ignoreBOM: true }).length, d('utf-16le', [0x61, 0]), d('windows-1252', [0x80]), d('shift_jis', [0x82, 0xa0]), d('iso-8859-2', [0xa1]), d('gbk', [0xc4, 0xe3]), d('utf-8', [0xff]).charCodeAt(0).toString(16), fatal, new TextDecoder('latin1').encoding, new TextDecoder('UTF8').encoding].join(' '); });
+t('api.textDecoder.stream', () => { const td = new TextDecoder(); const b = enc('€'); return td.decode(b.slice(0, 1), { stream: true }) + '|' + td.decode(b.slice(1)); });
+t('api.compressionStream.gzip', async () => { const src = 'hello '.repeat(100); const comp = new Uint8Array(await new Response(new Blob([src]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); const back = await new Response(new Blob([comp]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); return comp[0].toString(16) + comp[1].toString(16) + ' ' + (comp.length < 100) + ' ' + (back === src); });
+t('api.compressionStream.deflate', async () => { const r = []; for (const f of ['deflate', 'deflate-raw']) { const c = new Blob(['abcabcabc']).stream().pipeThrough(new CompressionStream(f)).pipeThrough(new DecompressionStream(f)); r.push(await new Response(c).text()); } return r.join(); });
+t('api.compressionStream.formats', () => ['gzip', 'deflate', 'deflate-raw', 'br', 'brotli', 'zstd', 'bogus'].map(f => { try { new DecompressionStream(f); return f + ':1'; } catch (e) { return f + ':0'; } }).join());
+t('api.decompressionStream.known', async () => { const gz = b64bytes('H4sIAAAAAAAAA8tIzcnJBwCGphA2BQAAAA=='); return await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); });
+t('api.decompressionStream.corrupt', async () => { try { await new Response(new Blob([new Uint8Array([1, 2, 3, 4, 5])]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); return 'resolved'; } catch (e) { return e.name; } });
+
+/* ============================ URL ============================ */
+t('api.url.parse', () => { const u = new URL('https://EXAMPLE.com:443/a/../b/./c?x=1 2#f g'); return u.href + ' ' + u.port + ' ' + u.search; });
+t('api.url.idna', () => new URL('https://bücher.DE/').hostname + ' ' + new URL('https://xn--bcher-kva.de').hostname + ' ' + new URL('http://ＡＢＣ.com').hostname);
+t('api.url.ipv4', () => ['http://0x7f.1/', 'http://127.1/', 'http://2130706433/', 'http://[::ffff:1.2.3.4]/'].map(x => new URL(x).host).join(' '));
+t('api.url.static', () => [URL.parse('nope'), URL.parse('/x', 'https://a.com/b').href, URL.canParse('a:b'), URL.canParse('http://['), URL.canParse('x', 'https://a')].join(' '));
+t('api.url.specialCases', () => [new URL('http:\\\\a\\b\\c').href, new URL('foo://bar/baz/../q').pathname, new URL('file:///C:/x/../y').href, new URL('blob:https://a.com/uuid').origin, new URL('javascript:alert(1)').pathname, new URL('data:text/plain,x').origin, new URL('HTTP://a/%7e?%7e').href, new URL('http://a/ä?ä#ä').href].join(' '));
+t('api.url.setters', () => { const u = new URL('https://a.com/p?q=1'); u.protocol = 'http'; u.port = '8080'; u.pathname = 'x y'; u.hash = 'h'; u.searchParams.append('r', 'a b&'); u.username = 'me'; u.host = 'b.org:99'; return u.href; });
+t('api.url.toJSONrelative', () => JSON.stringify({ u: new URL('../x', 'https://a.com/b/c/d') }));
+t('api.urlSearchParams', () => { const p = new URLSearchParams('?a=1&b=2&a=3&c=%20+x'); p.sort(); const r = [p.toString(), p.size, p.has('a', '3'), p.get('c')]; p.delete('a', '1'); r.push(p.getAll('a').join()); r.push(new URLSearchParams({ x: 'é', y: '/' }).toString()); r.push(new URLSearchParams([['k', 'v']]).toString()); return r.join(' '); });
+t('api.urlPattern', () => { const p = new URLPattern({ pathname: '/books/:id(\\d+)' }); const m = p.exec('https://ex.com/books/12?x'); const q = new URLPattern('/a/*', 'https://ex.com'); return [m.pathname.groups.id, p.test('https://ex.com/books/x'), q.test('https://ex.com/a/b/c'), q.exec('https://ex.com/a/b/c').pathname.groups[0], p.hasRegExpGroups, q.protocol, new URLPattern({ hostname: '{*.}?example.com' }).test({ hostname: 'a.example.com' })].join(' '); });
+t('api.urlPattern.generate', () => { const p = new URLPattern({ pathname: '/u/:name' }); return typeof p.generate === 'function' ? p.generate('pathname', { name: 'bo' }) : 'no-generate'; });
+t('api.url.createObjectURL', () => { const u = URL.createObjectURL(new Blob(['x'])); const ok = u.startsWith('blob:') && /[0-9a-f-]{36}$/.test(u); URL.revokeObjectURL(u); return ok + ' ' + typeof URL.createObjectURL(new MediaSource()); });
+
+/* ============================ Blob / File ============================ */
+t('api.blob', async () => { const b = new Blob(['ab', new Uint8Array([99]), new Blob(['d'])], { type: 'Text/Plain' }); return [b.size, b.type, await b.text(), await b.slice(1, -1).text(), await b.slice(-1).text(), (await b.arrayBuffer()).byteLength, (await b.bytes()).join(','), b.stream() instanceof ReadableStream].join(' '); });
+t('api.blob.endings', async () => [await new Blob(['a\nb'], { endings: 'native' }).text(), await new Blob(['a\r\nb'], { endings: 'transparent' }).text()].map(x => JSON.stringify(x)).join(' '));
+t('api.file', async () => { const f = new File(['x'], 'n.txt', { type: 'text/plain', lastModified: 5 }); return [f.name, f.lastModified, f.size, f.type, f instanceof Blob, f.webkitRelativePath === ''].join(' '); });
+t('api.fileReader', async () => { const fr = new FileReader(); const p = new Promise(r => fr.onload = () => r(fr.result)); fr.readAsDataURL(new Blob(['x'], { type: 'text/plain' })); const a = await p; const fr2 = new FileReader(); const p2 = new Promise(r => fr2.onloadend = () => r(fr2.result)); fr2.readAsText(new Blob([new Uint8Array([0xe2, 0x82, 0xac])])); return a + ' ' + await p2 + ' ' + fr.readyState; });
+t('api.fileReader.binaryArray', async () => { const fr = new FileReader(); const p = new Promise(r => fr.onload = () => r(fr.result)); fr.readAsArrayBuffer(new Blob(['ab'])); const ab = await p; const fr2 = new FileReader(); const p2 = new Promise(r => fr2.onload = () => r(fr2.result)); fr2.readAsBinaryString(new Blob([new Uint8Array([200])])); return ab.byteLength + ' ' + (await p2).charCodeAt(0); });
+t('api.dataTransfer', () => { const d = new DataTransfer(); d.setData('text/plain', 'p'); d.setData('text/uri-list', 'https://a'); d.items.add(new File(['f'], 'f.bin')); return d.types.join() + ' ' + d.getData('text') + ' ' + d.items.length + ' ' + d.files.length + ' ' + d.dropEffect + ' ' + d.effectAllowed; });
+
+/* ============================ Crypto ============================ */
+t('api.crypto.digest', async () => { const r = []; for (const a of ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512']) r.push(hex(await crypto.subtle.digest(a, enc('abc'))).slice(0, 16)); return r.join(' '); });
+t('api.crypto.digestSha3', async () => { try { return hex(await crypto.subtle.digest('SHA3-256', enc('abc'))).slice(0, 16); } catch (e) { return thr(e); } });
+t('api.crypto.randomUUID', () => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID()) + ' ' + (crypto.randomUUID() !== crypto.randomUUID()));
+t('api.crypto.getRandomValues', () => { const a = new Uint32Array(8); const r = crypto.getRandomValues(a); let big; try { crypto.getRandomValues(new Uint8Array(65537)); big = 'nothrow'; } catch (e) { big = e.name; } let fl; try { crypto.getRandomValues(new Float32Array(1)); fl = 'nothrow'; } catch (e) { fl = e.name; } return (r === a) + ' ' + big + ' ' + fl; });
+t('api.crypto.hmac', async () => { const k = await crypto.subtle.importKey('raw', enc('key'), { name: 'HMAC', hash: 'SHA-256' }, true, ['sign', 'verify']); const sig = await crypto.subtle.sign('HMAC', k, enc('The quick brown fox jumps over the lazy dog')); const jwk = await crypto.subtle.exportKey('jwk', k); return hex(sig) + ' ' + jwk.k + ' ' + jwk.alg + ' ' + await crypto.subtle.verify('HMAC', k, sig, enc('x')) + ' ' + k.algorithm.length; });
+t('api.crypto.aesGcm', async () => { const k = await crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-GCM', false, ['encrypt', 'decrypt']); const iv = new Uint8Array(12); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, enc('secret')); const pt = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, k, ct)); return hex(ct) + ' ' + pt; });
+t('api.crypto.aesCbcCtrKw', async () => { const raw = new Uint8Array(16).fill(1); const cbc = await crypto.subtle.importKey('raw', raw, 'AES-CBC', false, ['encrypt']); const ctr = await crypto.subtle.importKey('raw', raw, 'AES-CTR', false, ['encrypt']); const a = hex(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: new Uint8Array(16) }, cbc, enc('x'))); const b = hex(await crypto.subtle.encrypt({ name: 'AES-CTR', counter: new Uint8Array(16), length: 64 }, ctr, enc('xyz'))); return a + ' ' + b; });
+t('api.crypto.pbkdf2', async () => { const k = await crypto.subtle.importKey('raw', enc('password'), 'PBKDF2', false, ['deriveBits']); return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc('salt'), iterations: 1, hash: 'SHA-1' }, k, 160)); });
+t('api.crypto.hkdf', async () => { const k = await crypto.subtle.importKey('raw', new Uint8Array(22).fill(0x0b), 'HKDF', false, ['deriveBits']); const salt = Uint8Array.fromHex ? Uint8Array.fromHex('000102030405060708090a0b0c') : new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); const info = new Uint8Array([0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9]); return hex(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, 128)); });
+t('api.crypto.ecdsa', async () => { const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']); const s = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, kp.privateKey, enc('m')); const v = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, kp.publicKey, s, enc('m')); const j = await crypto.subtle.exportKey('jwk', kp.publicKey); const raw = await crypto.subtle.exportKey('raw', kp.publicKey); return s.byteLength + ' ' + v + ' ' + j.crv + ' ' + j.kty + ' ' + raw.byteLength + ' ' + kp.privateKey.extractable + ' ' + kp.publicKey.usages.join(); });
+t('api.crypto.ed25519', async () => { const kp = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']); const s = await crypto.subtle.sign('Ed25519', kp.privateKey, enc('m')); return kp.publicKey.algorithm.name + ' ' + s.byteLength + ' ' + await crypto.subtle.verify('Ed25519', kp.publicKey, s, enc('m')) + ' ' + (await crypto.subtle.exportKey('raw', kp.publicKey)).byteLength; });
+t('api.crypto.ed25519Known', async () => { const pk = await crypto.subtle.importKey('raw', Uint8Array.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'.match(/../g), h => parseInt(h, 16)), 'Ed25519', false, ['verify']); const sig = Uint8Array.from('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'.match(/../g), h => parseInt(h, 16)); return await crypto.subtle.verify('Ed25519', pk, sig, new Uint8Array(0)); });
+t('api.crypto.x25519', async () => { const a = await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']); const b = await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']); const s1 = hex(await crypto.subtle.deriveBits({ name: 'X25519', public: b.publicKey }, a.privateKey, 256)); const s2 = hex(await crypto.subtle.deriveBits({ name: 'X25519', public: a.publicKey }, b.privateKey, 256)); return (s1 === s2) + ' ' + s1.length; });
+t('api.crypto.ecdh', async () => { const a = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-384' }, false, ['deriveKey']); const b = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-384' }, false, ['deriveKey']); const k = await crypto.subtle.deriveKey({ name: 'ECDH', public: b.publicKey }, a.privateKey, { name: 'AES-GCM', length: 256 }, true, ['encrypt']); return k.algorithm.name + ' ' + k.algorithm.length + ' ' + (await crypto.subtle.exportKey('raw', k)).byteLength; });
+t('api.crypto.rsaImportVerify', async () => { const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']); const s = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', kp.privateKey, enc('m')); const spki = await crypto.subtle.exportKey('spki', kp.publicKey); return s.byteLength + ' ' + await crypto.subtle.verify('RSASSA-PKCS1-v1_5', kp.publicKey, s, enc('m')) + ' ' + new Uint8Array(spki)[0].toString(16) + ' ' + kp.publicKey.algorithm.modulusLength; });
+t('api.crypto.wrapKey', async () => { const kek = await crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-KW', false, ['wrapKey', 'unwrapKey']); const k = await crypto.subtle.importKey('raw', new Uint8Array(16).fill(7), 'AES-GCM', true, ['encrypt']); const w = await crypto.subtle.wrapKey('raw', k, kek, 'AES-KW'); const u = await crypto.subtle.unwrapKey('raw', w, kek, 'AES-KW', 'AES-GCM', true, ['encrypt']); return w.byteLength + ' ' + hex(await crypto.subtle.exportKey('raw', u)).slice(0, 4); });
+t('api.crypto.errors', async () => { const out = []; try { await crypto.subtle.digest('MD5', enc('x')); out.push('ok'); } catch (e) { out.push(e.name); } try { await crypto.subtle.importKey('raw', new Uint8Array(5), 'AES-GCM', false, ['encrypt']); out.push('ok'); } catch (e) { out.push(e.name); } return out.join(); });
+t('api.crypto.secureContext', () => isSecureContext + ' ' + typeof crypto.subtle + ' ' + (crypto.subtle instanceof SubtleCrypto));
+
+/* ============================ Messaging / Workers ============================ */
+t('api.broadcastChannel', async () => { const a = new BroadcastChannel('blindbc'), b = new BroadcastChannel('blindbc'); let self = 0; a.onmessage = () => self++; const p = new Promise(r => b.onmessage = e => r(e.data)); a.postMessage({ v: [1, 2] }); const d = await p; await sleep(10); a.close(); b.close(); return JSON.stringify(d) + ' ' + self + ' ' + a.name; });
+t('api.messageChannel', async () => { const { port1, port2 } = new MessageChannel(); const buf = new ArrayBuffer(8); const p = new Promise(r => port2.onmessage = e => r(e)); port1.postMessage({ buf }, [buf]); const e = await p; return buf.byteLength + ' ' + e.data.buf.byteLength + ' ' + e.ports.length + ' ' + e.constructor.name; });
+t('api.postMessageWindow', async () => { const p = new Promise(r => { const h = e => { if (e.data && e.data.blind) { removeEventListener('message', h); r(e.data.blind + ' ' + (e.origin === location.origin) + ' ' + (e.source === window)); } }; addEventListener('message', h); }); window.postMessage({ blind: 'pm' }, '*'); return await p; });
+t('api.worker.blob', async () => { const w = new Worker(URL.createObjectURL(new Blob(['onmessage = e => postMessage([e.data * 2, typeof importScripts, self.constructor.name, typeof document, typeof OffscreenCanvas, typeof fetch, typeof indexedDB, self.isSecureContext].join())'], { type: 'text/javascript' }))); const p = new Promise((r, j) => { w.onmessage = e => r(e.data); w.onerror = e => j(new Error('worker error ' + e.message)); }); w.postMessage(21); const v = await p; w.terminate(); return v; });
+t('api.worker.module', async () => { const w = new Worker(URL.createObjectURL(new Blob(['const m = await import("data:text/javascript,export default 7"); postMessage(m.default + " " + import.meta.url.slice(0,5) + " " + (() => { try { importScripts(); return "nothrow"; } catch (e) { return e.name; } })())'], { type: 'text/javascript' })), { type: 'module' }); const v = await new Promise((r, j) => { w.onmessage = e => r(e.data); w.onerror = e => j(new Error('worker error ' + e.message)); }); w.terminate(); return v; });
+t('api.worker.error', async () => { const w = new Worker(URL.createObjectURL(new Blob(['throw new Error("werr")']))); const v = await new Promise(r => w.onerror = e => { e.preventDefault(); r(e.constructor.name + ' ' + /werr/.test(e.message)); }); w.terminate(); return v; });
+t('api.worker.transferOffscreen', async () => { const c = document.createElement('canvas'); c.width = 4; c.height = 4; const oc = c.transferControlToOffscreen(); const w = new Worker(URL.createObjectURL(new Blob(['onmessage = e => { const c = e.data; const x = c.getContext("2d"); x.fillStyle = "#0f0"; x.fillRect(0,0,4,4); postMessage(x.getImageData(1,1,1,1).data.join()); }']))); const p = new Promise(r => w.onmessage = e => r(e.data)); w.postMessage(oc, [oc]); const v = await p; w.terminate(); return v; });
+t('api.sharedWorker.present', () => typeof SharedWorker + ' ' + typeof ServiceWorkerContainer + ' ' + ('serviceWorker' in navigator));
+t('api.webLocks', async () => { const r = await navigator.locks.request('blindlock', async lock => { const q = await navigator.locks.query(); return lock.name + ' ' + lock.mode + ' ' + q.held.some(h => h.name === 'blindlock'); }); const r2 = await navigator.locks.request('blindlock2', { mode: 'shared', ifAvailable: true }, l => l ? l.mode : 'null'); return r + ' ' + r2; });
+t('api.webLocks.contention', async () => { const log = []; let release; const held = navigator.locks.request('blindlock3', () => new Promise(r => release = r)); await sleep(1); const r = await navigator.locks.request('blindlock3', { ifAvailable: true }, l => l === null ? 'unavailable' : 'got'); const waiter = navigator.locks.request('blindlock3', () => log.push('second')); log.push('rel'); release(); await held; await waiter; return r + ' ' + log.join(); });
+t('api.indexedDB', async () => {
+  await new Promise(r => { const d = indexedDB.deleteDatabase('blinddb'); d.onsuccess = d.onerror = d.onblocked = r; });
+  const db = await new Promise((res, rej) => { const o = indexedDB.open('blinddb', 2); o.onupgradeneeded = e => { const d = o.result; const s = d.createObjectStore('s', { keyPath: 'id' }); s.createIndex('by_v', 'v'); d.createObjectStore('auto', { autoIncrement: true }); }; o.onsuccess = () => res(o.result); o.onerror = () => rej(o.error); });
+  const tx = db.transaction(['s', 'auto'], 'readwrite'); const s = tx.objectStore('s');
+  s.put({ id: 1, v: 'a', d: new Date(5), m: new Map([[1, 2]]) }); s.put({ id: 2, v: 'b' }); s.put({ id: 3, v: 'b' }); const ak = tx.objectStore('auto').add('x');
+  await new Promise(r => tx.oncomplete = r);
+  const rd = db.transaction('s', 'readonly').objectStore('s');
+  const req = x => new Promise((r, j) => { x.onsuccess = () => r(x.result); x.onerror = () => j(x.error); });
+  const all = await req(rd.getAll()); const keys = await req(rd.index('by_v').getAllKeys('b')); const cnt = await req(rd.count(IDBKeyRange.bound(1, 2))); const one = await req(rd.get(1));
+  const cur = []; await new Promise(r => { const c = rd.openCursor(null, 'prev'); c.onsuccess = () => { const x = c.result; if (x) { cur.push(x.key); x.continue(); } else r(); }; });
+  let dup; try { const t2 = db.transaction('s', 'readwrite'); await req(t2.objectStore('s').add({ id: 1 })); dup = 'ok'; } catch (e) { dup = e.name; }
+  const names = [...db.objectStoreNames].join(); db.close();
+  return [all.length, keys.join(''), cnt, one.d.getTime(), one.m.get(1), cur.join(''), ak.result, dup, names, db.version].join(' ');
+});
+t('api.indexedDB.cmpKeyRange', () => [indexedDB.cmp([1], [1, 2]), indexedDB.cmp('a', 1), indexedDB.cmp(new Date(0), 'a'), IDBKeyRange.only(5).includes(5), IDBKeyRange.lowerBound(1, true).includes(1)].join());
+t('api.indexedDB.databases', async () => { const l = await indexedDB.databases(); return Array.isArray(l) + ' ' + typeof l.length; });
+t('api.indexedDB.getAllRecords', async () => { const db = await new Promise((res, rej) => { const o = indexedDB.open('blinddb2', 1); o.onupgradeneeded = () => o.result.createObjectStore('s'); o.onsuccess = () => res(o.result); o.onerror = () => rej(o.error); }); const tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put('A', 'a'); tx.objectStore('s').put('B', 'b'); await new Promise(r => tx.oncomplete = r); const s = db.transaction('s').objectStore('s'); const r = typeof s.getAllRecords === 'function' ? await new Promise(r => { const q = s.getAllRecords({ direction: 'prev' }); q.onsuccess = () => r(q.result.map(x => x.key + x.value).join()); q.onerror = () => r(q.error.name); }) : 'no-getAllRecords'; db.close(); return r; });
+t('api.cacheStorage', async () => { if (typeof caches === 'undefined') return 'undefined'; const c = await caches.open('blindcache'); await c.put(new Request('https://example.com/x'), new Response('cached', { headers: { 'x-h': '1' } })); const m = await c.match('https://example.com/x'); const keys = await c.keys(); const r = (m ? await m.text() + ' ' + m.headers.get('x-h') : 'nomatch') + ' ' + keys.length + ' ' + await caches.has('blindcache'); await caches.delete('blindcache'); return r; });
+t('api.opfs', async () => { const root = await navigator.storage.getDirectory(); const fh = await root.getFileHandle('blind.txt', { create: true }); const w = await fh.createWritable(); await w.write('opfs!'); await w.close(); const f = await fh.getFile(); const txt = await f.text(); const names = []; for await (const [n] of root.entries()) names.push(n); await root.removeEntry('blind.txt'); return txt + ' ' + f.name + ' ' + names.includes('blind.txt') + ' ' + fh.kind; });
+t('api.storageManager', async () => { const e = await navigator.storage.estimate(); return typeof e.quota + ' ' + (e.quota > 0) + ' ' + typeof navigator.storage.persisted + ' ' + typeof navigator.storage.persist; });
+t('api.cookieStore', async () => { if (typeof cookieStore === 'undefined') return 'undefined'; try { await cookieStore.set('blindcs', 'v1'); const c = await cookieStore.get('blindcs'); await cookieStore.delete('blindcs'); return (c ? c.name + '=' + c.value + ' ' + c.path : 'null') + ' ' + (await cookieStore.get('blindcs')); } catch (e) { return thr(e); } });
+
+/* ============================ Performance / scheduling ============================ */
+t('api.performance.markMeasure', () => { const m = performance.mark('blindm', { detail: { a: 1 }, startTime: 5 }); const ms = performance.measure('blindms', { start: 10, end: 25, detail: 'd' }); const r = [m.detail.a, m.startTime, m.entryType, ms.duration, ms.detail, performance.getEntriesByName('blindm').length, typeof performance.timeOrigin, typeof performance.toJSON().timeOrigin]; performance.clearMarks('blindm'); r.push(performance.getEntriesByName('blindm').length); return r.join(); });
+t('api.performance.navigationTiming', () => { const n = performance.getEntriesByType('navigation')[0]; return n ? [n.entryType, n.type, n.constructor.name, n.domContentLoadedEventEnd >= 0, typeof n.activationStart, n.name === location.href].join() : 'none'; });
+t('api.performance.observer', async () => { const types = PerformanceObserver.supportedEntryTypes; const p = new Promise(r => { const po = new PerformanceObserver(l => { po.disconnect(); r(l.getEntries().map(e => e.name).join()); }); po.observe({ type: 'mark' }); }); performance.mark('blindpo'); return types.includes('mark') + ' ' + types.includes('largest-contentful-paint') + ' ' + types.includes('long-animation-frame') + ' ' + types.includes('event') + ' ' + await p; });
+t('api.performance.now', () => { const a = performance.now(); const b = performance.now(); return (b >= a) + ' ' + (a > 0) + ' ' + typeof performance.memory + ' ' + typeof performance.measureUserAgentSpecificMemory; });
+t('api.requestIdleCallback', async () => new Promise(r => requestIdleCallback(d => r(typeof d.timeRemaining() + ' ' + typeof d.didTimeout + ' ' + d.constructor.name), { timeout: 1000 })));
+t('api.scheduler.postTask', async () => { const log = []; const ps = [scheduler.postTask(() => log.push('bg'), { priority: 'background' }), scheduler.postTask(() => log.push('uv'), { priority: 'user-visible' }), scheduler.postTask(() => log.push('ub'), { priority: 'user-blocking' })]; await Promise.all(ps); const v = await scheduler.postTask(() => 5, { delay: 5 }); return log.join() + ' ' + v; });
+t('api.scheduler.yield', async () => { const log = []; setTimeout(() => log.push('timeout'), 0); await scheduler.yield(); log.push('after-yield'); await sleep(5); return log.join(); });
+t('api.scheduler.taskController', async () => { const tc = new TaskController({ priority: 'background' }); const p = scheduler.postTask(() => 'ran', { signal: tc.signal }); let changed; tc.signal.onprioritychange = e => changed = e.previousPriority + '>' + tc.signal.priority; tc.setPriority('user-blocking'); const v = await p; const tc2 = new TaskController(); const p2 = scheduler.postTask(() => 'x', { signal: tc2.signal }); tc2.abort(); let ab; try { await p2; ab = 'ran'; } catch (e) { ab = e.name; } return v + ' ' + changed + ' ' + ab; });
+t('api.navigation', async () => { if (typeof navigation === 'undefined') return 'undefined'; const log = []; const h = e => log.push(e.navigationType + ':' + e.canIntercept + ':' + e.hashChange); navigation.addEventListener('navigate', h); const r = navigation.navigate('#navtest', { state: { s: 1 } }); await r.committed; await r.finished; navigation.removeEventListener('navigate', h); const h2 = e => { if (e.canIntercept) e.intercept({ handler: () => sleep(5) }); }; navigation.addEventListener('navigate', h2, { once: true }); const r2 = navigation.navigate('#navtest2'); let ic; try { await r2.finished; ic = 'intercepted ' + location.hash; } catch (e) { ic = thr(e); } const out = [ic, log.join(), location.hash, JSON.stringify(navigation.currentEntry.getState()), navigation.currentEntry.url.endsWith('#navtest'), document.getElementById('navtest').matches(':target'), typeof navigation.canGoBack, navigation.transition, typeof navigation.activation].join(' '); return out; });
+
+/* ============================ Canvas ============================ */
+const canvas2d = (w = 10, h = 10, o) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', o); };
+const px = (ctx, x, y) => [...ctx.getImageData(x, y, 1, 1).data].join(',');
+t('api.canvas.roundRect', () => { const x = canvas2d(); x.fillStyle = 'red'; x.beginPath(); x.roundRect(0, 0, 10, 10, [5]); x.fill(); return px(x, 5, 5) + ' | ' + px(x, 0, 0); });
+t('api.canvas.basics', () => { const x = canvas2d(); x.fillStyle = '#00ff00'; x.fillRect(0, 0, 5, 10); x.globalAlpha = 0.5; x.fillStyle = 'blue'; x.fillRect(5, 0, 5, 10); return px(x, 2, 2) + ' | ' + px(x, 7, 7) + ' | ' + x.fillStyle + ' ' + x.globalAlpha; });
+t('api.canvas.filter', () => { const x = canvas2d(20, 20); x.filter = 'blur(2px)'; const f = x.filter; x.fillStyle = 'black'; x.fillRect(5, 5, 10, 10); const edge = x.getImageData(3, 10, 1, 1).data[3]; x.filter = 'none'; return f + ' ' + (edge > 0 && edge < 255); });
+t('api.canvas.filterUrlInvalid', () => { const x = canvas2d(); x.filter = 'bogus(1)'; return x.filter; });
+t('api.canvas.measureText', () => { const x = canvas2d(); x.font = '20px monospace'; const m = x.measureText('Mg'); return ['width', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'actualBoundingBoxLeft', 'fontBoundingBoxAscent', 'emHeightAscent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline'].map(k => k + ':' + typeof m[k]).join(' ') + ' ' + (m.width > 0) + ' ' + (m.actualBoundingBoxDescent > 0); });
+t('api.canvas.textProps', () => { const x = canvas2d(); x.letterSpacing = '2px'; x.wordSpacing = '1em'; x.fontKerning = 'none'; x.fontStretch = 'condensed'; x.textRendering = 'geometricPrecision'; x.fontVariantCaps = 'small-caps'; x.direction = 'rtl'; x.font = 'bold 12px serif'; return [x.letterSpacing, x.wordSpacing, x.fontKerning, x.fontStretch, x.textRendering, x.fontVariantCaps, x.direction, x.font, x.lang].join('|'); });
+t('api.canvas.reset', () => { const x = canvas2d(); x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); x.translate(5, 5); x.reset(); return x.fillStyle + ' ' + px(x, 1, 1) + ' ' + x.getTransform().e; });
+t('api.canvas.transform', () => { const x = canvas2d(); x.scale(2, 3); x.rotate(0); x.translate(1, 1); const m = x.getTransform(); x.setTransform(new DOMMatrix([1, 0, 0, 1, 4, 5])); return [m.a, m.d, m.e, m.f, x.getTransform().f, m.constructor.name].join(); });
+t('api.canvas.path2d', () => { const x = canvas2d(); const p = new Path2D('M0 0 L10 0 L10 10 Z'); const q = new Path2D(); q.addPath(p, new DOMMatrix().translate(20, 0)); q.roundRect(0, 0, 1, 1, 0); return [x.isPointInPath(p, 8, 2), x.isPointInPath(p, 2, 8), x.isPointInPath(q, 28, 2), x.isPointInStroke(p, 5, 0)].join(); });
+t('api.canvas.gradients', () => { const x = canvas2d(10, 1); const g = x.createLinearGradient(0, 0, 10, 0); g.addColorStop(0, 'rgb(0,0,0)'); g.addColorStop(1, 'rgb(250,250,250)'); x.fillStyle = g; x.fillRect(0, 0, 10, 1); const v = x.getImageData(5, 0, 1, 1).data[0]; const cg = x.createConicGradient(0, 5, 0); let err; try { g.addColorStop(2, 'red'); } catch (e) { err = e.name; } return (v > 100 && v < 160) + ' ' + cg.constructor.name + ' ' + err; });
+t('api.canvas.imageData', () => { const x = canvas2d(); const d = x.createImageData(2, 2); d.data.set([10, 20, 30, 255]); x.putImageData(d, 1, 1); const id = new ImageData(new Uint8ClampedArray(16), 2, 2, { colorSpace: 'display-p3' }); let bad; try { new ImageData(0, 1); bad = 'ok'; } catch (e) { bad = e.name; } return px(x, 1, 1) + ' ' + id.colorSpace + ' ' + id.width + ' ' + bad + ' ' + typeof id.pixelFormat; });
+t('api.canvas.contextAttributes', () => { const x = canvas2d(4, 4, { colorSpace: 'display-p3', willReadFrequently: true, alpha: false }); const a = x.getContextAttributes(); return [a.colorSpace, a.willReadFrequently, a.alpha, a.desynchronized, px(x, 0, 0), x.isContextLost()].join(); });
+t('api.canvas.compositing', () => { const x = canvas2d(); x.fillStyle = 'rgb(255,0,0)'; x.fillRect(0, 0, 10, 10); x.globalCompositeOperation = 'destination-out'; x.fillRect(0, 0, 5, 10); x.globalCompositeOperation = 'multiply'; return px(x, 2, 2) + ' | ' + px(x, 7, 7) + ' ' + x.globalCompositeOperation; });
+t('api.canvas.drawImageCanvas', () => { const a = canvas2d(); a.fillStyle = '#0000ff'; a.fillRect(0, 0, 10, 10); const b = canvas2d(); b.drawImage(a.canvas, 2, 2, 4, 4); return px(b, 3, 3) + ' | ' + px(b, 8, 8); });
+t('api.canvas.lineDash', () => { const x = canvas2d(); x.setLineDash([2, 3]); x.lineDashOffset = 1; x.lineCap = 'round'; x.lineJoin = 'bevel'; x.miterLimit = 4; return x.getLineDash().join() + ' ' + x.lineDashOffset + ' ' + x.lineCap + ' ' + x.lineJoin; });
+t('api.canvas.toBlob', async () => { const x = canvas2d(); const b = await realWait(new Promise(r => x.canvas.toBlob(r, 'image/png'))); const j = await realWait(new Promise(r => x.canvas.toBlob(r, 'image/jpeg', 0.5))); return b.type + ' ' + (b.size > 0) + ' ' + j.type; });
+t('api.canvas.saveRestoreClip', () => { const x = canvas2d(); x.save(); x.beginPath(); x.rect(0, 0, 5, 5); x.clip(); x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); x.restore(); x.fillStyle = 'blue'; const fs = x.fillStyle; return px(x, 2, 2) + ' | ' + px(x, 7, 7) + ' ' + fs; });
+t('api.canvas.shadow', () => { const x = canvas2d(20, 20); x.shadowColor = 'rgb(0,0,255)'; x.shadowOffsetX = 10; x.fillStyle = 'red'; x.fillRect(0, 0, 5, 5); return px(x, 12, 2) + ' ' + x.shadowColor; });
+t('api.offscreenCanvas', async () => { const oc = new OffscreenCanvas(4, 3); const x = oc.getContext('2d'); x.fillStyle = 'lime'; x.fillRect(0, 0, 4, 3); const b = await realWait(oc.convertToBlob()); const w = await realWait(oc.convertToBlob({ type: 'image/webp' })); const ib = oc.transferToImageBitmap(); return b.type + ' ' + (b.size > 0) + ' ' + ib.width + 'x' + ib.height + ' ' + w.type + ' ' + oc.width + ' ' + [...x.getImageData(0, 0, 1, 1).data].join(','); });
+t('api.createImageBitmap', async () => { const x = canvas2d(); x.fillStyle = '#ff00ff'; x.fillRect(0, 0, 10, 10); const ib = await createImageBitmap(x.canvas, 2, 2, 4, 4); const ib2 = await createImageBitmap(x.canvas, { resizeWidth: 20, resizeHeight: 6, resizeQuality: 'pixelated' }); const y = canvas2d(); y.drawImage(ib, 0, 0); ib.close(); return [ib2.width, ib2.height, px(y, 1, 1), ib.width].join(' '); });
+t('api.createImageBitmap.blob', async () => { const ib = await createImageBitmap(new Blob([b64bytes(PNG1)], { type: 'image/png' })); const ib2 = await createImageBitmap(new ImageData(new Uint8ClampedArray([1, 2, 3, 255]), 1, 1)); let bad; try { await createImageBitmap(new Blob(['nope'])); bad = 'ok'; } catch (e) { bad = e.name; } return ib.width + 'x' + ib.height + ' ' + ib2.width + ' ' + bad; });
+t('api.imageBitmapRenderer', async () => { const c = document.createElement('canvas'); const r = c.getContext('bitmaprenderer'); const ib = await createImageBitmap(new ImageData(3, 2)); r.transferFromImageBitmap(ib); return c.width + 'x' + c.height + ' ' + r.constructor.name; });
+t('api.webgl.present', () => { const g1 = document.createElement('canvas').getContext('webgl'); const g2 = document.createElement('canvas').getContext('webgl2'); return (g1 !== null) + ' ' + (g2 !== null) + ' ' + typeof WebGLRenderingContext + ' ' + typeof WebGL2RenderingContext; });
+t('api.webgl.clearReadPixels', () => { const c = document.createElement('canvas'); c.width = c.height = 2; const gl = c.getContext('webgl2') || c.getContext('webgl'); if (!gl) return 'nocontext'; gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); const p = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return p.join(',') + ' ' + gl.getParameter(gl.VERSION).slice(0, 8); });
+t('api.webgpu.present', () => typeof navigator.gpu + ' ' + typeof GPUBufferUsage);
+
+/* ============================ Web Animations ============================ */
+t('api.waapi.basic', () => { const e = mk('<div style="width:1px;height:1px"></div>'); const a = e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1000, fill: 'forwards' }); a.pause(); a.currentTime = 500; const mid = cs(e, 'opacity'); const ct = a.effect.getComputedTiming(); a.finish(); return [mid, ct.progress, ct.activeDuration, a.playState, cs(e, 'opacity'), a.constructor.name].join(); });
+t('api.waapi.finishedPromise', async () => { const e = mk('<div></div>'); const a = e.animate({ transform: ['translateX(0)', 'translateX(100px)'] }, 100000); a.finish(); const r = await a.finished; return (r === a) + ' ' + a.playState + ' ' + e.getAnimations().length; });
+t('api.waapi.getAnimations', () => { const e = mk('<div><i></i></div>'); e.animate({ opacity: [0, 1] }, { duration: 100000, id: 'outer' }); e.firstChild.animate({ opacity: [0, 1] }, 100000); const r = e.getAnimations().length + ' ' + e.getAnimations({ subtree: true }).length + ' ' + e.getAnimations()[0].id + ' ' + (document.getAnimations().length >= 2); e.getAnimations({ subtree: true }).forEach(a => a.cancel()); return r; });
+t('api.waapi.keyframes', () => { const ef = new KeyframeEffect(null, [{ opacity: 0 }, { opacity: 0.5, offset: 0.2 }, { opacity: 1 }], { duration: 10, easing: 'ease-in', iterations: 2 }); return JSON.stringify(ef.getKeyframes().map(k => k.computedOffset)) + ' ' + ef.getTiming().easing + ' ' + ef.getComputedTiming().endTime + ' ' + ef.getKeyframes()[0].composite; });
+t('api.waapi.transformInterp', () => { const e = mk('<div></div>'); const a = e.animate({ transform: ['translateX(0px) rotate(0deg)', 'translateX(100px) rotate(90deg)'] }, 1000); a.pause(); a.currentTime = 500; const v = cs(e, 'transform'); a.cancel(); return v.replace(/(\d\.\d{3})\d+/g, '$1'); });
+t('api.waapi.commitStyles', () => { const e = mk('<div></div>'); const a = e.animate({ opacity: [0, 0.3] }, { duration: 10, fill: 'forwards' }); a.finish(); a.commitStyles(); a.cancel(); return e.style.opacity; });
+t('api.waapi.composite', () => { const e = mk('<div style="margin-left:10px"></div>'); const a = e.animate({ marginLeft: ['5px', '5px'] }, { duration: 1000, composite: 'add' }); a.pause(); a.currentTime = 1; const v = cs(e, 'margin-left'); a.cancel(); return v; });
+t('api.waapi.timeline', () => [typeof document.timeline.currentTime, document.timeline.constructor.name, typeof ScrollTimeline, typeof ViewTimeline, new DocumentTimeline({ originTime: 0 }).constructor.name].join());
+t('api.waapi.scrollTimeline', async () => { const s = mk('<div style="overflow:auto;height:100px"><div style="height:300px"></div></div>'); const tl = new ScrollTimeline({ source: s, axis: 'block' }); s.scrollTop = 100; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const e = mk('<div></div>'); const a = e.animate({ opacity: [0, 1] }, { timeline: tl }); const r = [tl.axis, tl.source === s, typeof tl.currentTime === 'object' ? tl.currentTime && tl.currentTime.toString() : tl.currentTime]; a.cancel(); return r.join(' '); });
+t('api.waapi.overallProgress', () => { const e = mk('<div></div>'); const a = e.animate({ opacity: [0, 1] }, { duration: 100, iterations: 4 }); a.pause(); a.currentTime = 150; const r = a.overallProgress; a.cancel(); return r; });
+t('api.waapi.cssAnimation', () => { const e = mk('<div style="animation: kfblind 1s paused"></div>'); const a = e.getAnimations()[0]; return a ? a.constructor.name + ' ' + a.animationName + ' ' + a.playState : 'none'; });
+t('api.waapi.cssTransition', () => { const e = mk('<div style="opacity:0;transition:opacity 1s linear"></div>'); getComputedStyle(e).opacity; e.style.opacity = '1'; const a = e.getAnimations()[0]; return a ? a.constructor.name + ' ' + a.transitionProperty : 'none'; });
+t('api.waapi.transitionEvents', async () => { const e = mk('<div style="width:1px;transition:width 30ms linear"></div>'); e.getBoundingClientRect(); const log = []; ['transitionrun', 'transitionstart', 'transitionend'].forEach(n => e.addEventListener(n, ev => log.push(n.slice(10) + ':' + ev.propertyName))); const p = once(e, 'transitionend'); e.style.width = '2px'; e.getAnimations().forEach(a => a.finish()); await p; return log.join(); });
+t('api.waapi.animationEvents', async () => { const e = mk('<div></div>'); const log = []; ['animationstart', 'animationend'].forEach(n => e.addEventListener(n, ev => log.push(n.slice(9) + ':' + ev.animationName))); const p = once(e, 'animationend'); e.style.animation = 'kfblind 30ms'; e.getAnimations().forEach(a => a.finish()); await p; return log.join(); });
+t('api.waapi.discreteTransition', () => { const e = mk('<div style="display:block;transition:display 1s allow-discrete, opacity 1s"></div>'); getComputedStyle(e).display; e.style.display = 'none'; const a = e.getAnimations(); return a.length + ' ' + cs(e, 'display'); });
+
+/* ============================ Misc Web APIs ============================ */
+t('api.clipboard.present', () => typeof navigator.clipboard + ' ' + typeof (navigator.clipboard && navigator.clipboard.writeText) + ' ' + typeof ClipboardItem);
+t('api.clipboardItem', () => { const c = new ClipboardItem({ 'text/plain': new Blob(['x'], { type: 'text/plain' }), 'text/html': Promise.resolve('<b>') }); return c.types.join() + ' ' + ClipboardItem.supports('text/plain') + ' ' + ClipboardItem.supports('image/svg+xml') + ' ' + ClipboardItem.supports('web foo/bar') + ' ' + c.presentationStyle; });
+t('api.permissions.query', async () => { const s = await navigator.permissions.query({ name: 'geolocation' }); let bad; try { await navigator.permissions.query({ name: 'bogus' }); bad = 'ok'; } catch (e) { bad = e.name; } return s.state + ' ' + s.name + ' ' + bad; });
+t('api.wasm.instantiate', async () => { const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 127, 127, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 97, 100, 100, 0, 0, 10, 9, 1, 7, 0, 32, 0, 32, 1, 106, 11]); const { instance, module } = await WebAssembly.instantiate(bytes); return instance.exports.add(2, 40) + ' ' + WebAssembly.validate(bytes) + ' ' + JSON.stringify(WebAssembly.Module.exports(module)) + ' ' + instance.exports.add(2 ** 31, 2 ** 31); });
+t('api.wasm.streaming', async () => { const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 127, 127, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 97, 100, 100, 0, 0, 10, 9, 1, 7, 0, 32, 0, 32, 1, 106, 11]); const { instance } = await WebAssembly.instantiateStreaming(new Response(bytes, { headers: { 'content-type': 'application/wasm' } })); let bad; try { await WebAssembly.compileStreaming(new Response(bytes)); bad = 'ok'; } catch (e) { bad = e.name; } return instance.exports.add(1, 1) + ' ' + bad; });
+t('api.wasm.simdValidate', () => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 22, 1, 20, 0, 253, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11])));
+t('api.wasm.objects', () => { const m = new WebAssembly.Memory({ initial: 1, maximum: 3 }); const old = m.grow(1); const g = new WebAssembly.Global({ value: 'i64', mutable: true }, 5n); g.value = 7n; const tb = new WebAssembly.Table({ element: 'anyfunc', initial: 2 }); return [old, m.buffer.byteLength, g.value, tb.length, typeof m.toResizableBuffer].join(' '); });
+t('api.wasm.exceptions', () => { const tag = new WebAssembly.Tag({ parameters: ['i32'] }); const ex = new WebAssembly.Exception(tag, [42], { traceStack: true }); return ex.getArg(tag, 0) + ' ' + ex.is(tag) + ' ' + typeof WebAssembly.JSTag + ' ' + typeof ex.stack; });
+t('api.wasm.compileError', async () => { try { await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 2, 0, 0, 0])); return 'ok'; } catch (e) { return e.constructor.name + ' ' + (e instanceof WebAssembly.CompileError); } });
+t('api.wasm.jspi.present', () => typeof WebAssembly.Suspending + ' ' + typeof WebAssembly.promising);
+t('api.webcodecs.present', () => ['ImageDecoder', 'VideoDecoder', 'VideoEncoder', 'AudioDecoder', 'AudioEncoder', 'VideoFrame', 'AudioData', 'EncodedVideoChunk'].map(n => n + ':' + (typeof window[n] === 'function' ? 1 : 0)).join(' '));
+t('api.imageDecoder', async () => { if (typeof ImageDecoder === 'undefined') return 'undefined'; const sup = await ImageDecoder.isTypeSupported('image/png'); const d = new ImageDecoder({ data: b64bytes(PNG1), type: 'image/png' }); const r = await d.decode(); const out = sup + ' ' + r.image.codedWidth + 'x' + r.image.codedHeight + ' ' + r.complete + ' ' + d.tracks.length; r.image.close(); d.close(); return out; });
+t('api.videoFrame', () => { const c = document.createElement('canvas'); c.width = 4; c.height = 2; c.getContext('2d').fillRect(0, 0, 4, 2); const f = new VideoFrame(c, { timestamp: 7 }); const r = [f.codedWidth, f.displayHeight, f.timestamp, f.format !== undefined].join(); f.close(); return r; });
+t('api.videoEncoder.config', async () => { const r = await VideoEncoder.isConfigSupported({ codec: 'vp8', width: 64, height: 64 }); const a = await AudioDecoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 }); return r.supported + ' ' + a.supported; });
+t('api.offlineAudio', async () => { const ctx = new OfflineAudioContext(1, 256, 8000); const s = ctx.createConstantSource(); s.offset.value = 0.5; const g = ctx.createGain(); g.gain.value = 0.5; s.connect(g).connect(ctx.destination); s.start(); const buf = await ctx.startRendering(); return buf.getChannelData(0)[100] + ' ' + buf.length + ' ' + buf.sampleRate + ' ' + ctx.state; });
+t('api.offlineAudio.oscillator', async () => { const ctx = new OfflineAudioContext(1, 8000, 8000); const o = new OscillatorNode(ctx, { frequency: 1000, type: 'square' }); o.connect(ctx.destination); o.start(); const b = await ctx.startRendering(); const d = b.getChannelData(0); let crossings = 0; for (let i = 1; i < d.length; i++) if ((d[i - 1] < 0) !== (d[i] < 0)) crossings++; return Math.round(crossings / 100) * 100; });
+t('api.audioBuffer', () => { const b = new AudioBuffer({ length: 4, sampleRate: 8000, numberOfChannels: 2 }); b.copyToChannel(new Float32Array([1, 2]), 1, 1); const o = new Float32Array(4); b.copyFromChannel(o, 1); return o.join() + ' ' + b.duration + ' ' + b.numberOfChannels; });
+t('api.sanitizer', () => { if (typeof Element.prototype.setHTML !== 'function') return 'no-setHTML ' + typeof Sanitizer; const d = document.createElement('div'); d.setHTML('<b onclick="x()">a</b><script>1<\/script><img src=x onerror=y><a href="javascript:z">l</a>'); return d.innerHTML + ' ' + typeof Sanitizer; });
+t('api.sanitizer.config', () => { if (typeof Sanitizer !== 'function') return 'no-Sanitizer'; const s = new Sanitizer({ elements: ['p'] }); const d = document.createElement('div'); d.setHTML('<p>a<b>b</b></p><i>c</i>', { sanitizer: s }); return d.innerHTML + ' ' + JSON.stringify(s.get().elements.map(e => e.name || e)); });
+t('api.trustedTypes', () => { if (typeof trustedTypes === 'undefined') return 'undefined'; const p = trustedTypes.createPolicy('blind', { createHTML: s => s.replace(/x/g, 'y') }); const h = p.createHTML('<b>x</b>'); const d = document.createElement('div'); d.innerHTML = h; return d.innerHTML + ' ' + trustedTypes.isHTML(h) + ' ' + h.constructor.name; });
+t('api.domMatrix', () => { const m = new DOMMatrix('translate(10px,20px) scale(2)'); const p = m.transformPoint({ x: 1, y: 1 }); const inv = m.inverse(); return [p.x, p.y, m.is2D, m.isIdentity, inv.a, inv.e, new DOMMatrix().rotate(90).toString().replace(/e-\d+/g, ''), DOMMatrix.fromFloat32Array(new Float32Array([1, 0, 0, 1, 3, 4])).f, new DOMMatrixReadOnly([1, 0, 0, 1, 0, 0]).toJSON().is2D].join(' '); });
+t('api.domGeometry', () => { const r = DOMRect.fromRect({ x: 1, y: 2, width: 3, height: -4 }); const q = DOMQuad.fromRect({ x: 0, y: 0, width: 2, height: 2 }); return [r.top, r.bottom, r.left, r.right, JSON.stringify(r.toJSON()), q.getBounds().width, q.p3.y, new DOMPoint(1, 2, 3).matrixTransform(new DOMMatrix().translate(1)).x].join(' '); });
+t('api.webSocket.badUrl', () => { try { new WebSocket('foo://x'); return 'nothrow'; } catch (e) { return e.name; } });
+t('api.webSocket.constants', () => [WebSocket.CONNECTING, WebSocket.OPEN, WebSocket.CLOSED, typeof WebSocketStream, typeof WebTransport, typeof EventSource, EventSource.CLOSED].join());
+t('api.xhr.dataUrl', async () => { const x = new XMLHttpRequest(); x.open('GET', 'data:text/plain,xhr-ok'); const p = new Promise(r => x.onloadend = r); x.send(); await p; return x.status + ' ' + x.responseText + ' ' + x.readyState + ' ' + x.getResponseHeader('content-type'); });
+t('api.xhr.responseTypes', async () => { const get = (type) => new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', 'data:application/json,{"a":1}'); x.responseType = type; x.onloadend = () => r(x.response); x.send(); }); const j = await get('json'); const ab = await get('arraybuffer'); const b = await get('blob'); const d = await new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', 'data:text/html,<p id=q>d</p>'); x.responseType = 'document'; x.onloadend = () => r(x.response); x.send(); }); return j.a + ' ' + ab.byteLength + ' ' + b.type + ' ' + (d && d.getElementById('q').textContent); });
+t('api.xhr.syncBlob', () => { const u = URL.createObjectURL(new Blob(['sync'])); const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); return x.status + ' ' + x.responseText; });
+t('api.encodingInGlobals', () => [encodeURIComponent('a b&é'), decodeURIComponent('%E2%82%AC'), escape('ä'), encodeURI('http://x/a b?c=d#e')].join(' '));
+t('api.intlInWorkerlessMisc', () => [typeof queueMicrotask, typeof structuredClone, typeof reportError, typeof setTimeout(() => { }, 0), typeof requestAnimationFrame].join());
+t('api.matchMediaListener', () => { const m = matchMedia('(min-width: 1px)'); let ok = true; try { m.addEventListener('change', () => { }); m.addListener(() => { }); } catch (e) { ok = e.name; } return ok + ' ' + m.constructor.name; });
+t('api.fontFace', async () => { const f = new FontFace('BlindFont', 'url(data:font/woff2;base64,AAAA)', { weight: '700', display: 'swap' }); const props = f.family + ' ' + f.weight + ' ' + f.display + ' ' + f.status; let r; try { await f.load(); r = 'loaded'; } catch (e) { r = e.name; } return props + ' ' + r + ' ' + f.status + ' ' + typeof document.fonts.check + ' ' + (document.fonts.status === 'loaded' || document.fonts.status === 'loading'); });
+t('api.fontFaceSet', () => { const f = new FontFace('BlindF2', 'local(Arial)'); document.fonts.add(f); const has = document.fonts.has(f); document.fonts.delete(f); return has + ' ' + document.fonts.has(f) + ' ' + typeof document.fonts.ready.then; });
+t('api.geolocation.present', () => typeof navigator.geolocation.getCurrentPosition + ' ' + typeof GeolocationCoordinates);
+t('api.misc.present', () => ['EyeDropper', 'IdleDetector', 'PaymentRequest', 'Notification', 'PushManager', 'MediaRecorder', 'MediaSource', 'ManagedMediaSource', 'RTCPeerConnection', 'SpeechSynthesisUtterance', 'Gamepad', 'XRSystem', 'NDEFReader', 'Bluetooth', 'USB', 'HID', 'Serial', 'BarcodeDetector', 'DocumentPictureInPicture', 'LaunchQueue', 'CloseWatcher', 'PressureObserver', 'ReportingObserver', 'CaptureController', 'Summarizer', 'Translator', 'LanguageDetector', 'CSSFunctionRule', 'Fence', 'Observable', 'WebTransport', 'ContentIndex', 'BackgroundFetchManager', 'FileSystemObserver', 'DigitalCredential', 'PublicKeyCredential'].map(n => n + ':' + (typeof window[n] !== 'undefined' ? 1 : 0)).join(' '));
+t('api.closeWatcher', () => { if (typeof CloseWatcher === 'undefined') return 'undefined'; const log = []; const w = new CloseWatcher(); w.oncancel = () => log.push('cancel'); w.onclose = () => log.push('close'); w.requestClose(); const w2 = new CloseWatcher(); w2.onclose = () => log.push('close2'); w2.close(); w2.destroy(); return log.join(); });
+t('api.observable', () => { if (typeof Observable === 'undefined') return 'undefined'; const out = []; new Observable(s => { s.next(1); s.next(2); s.complete(); }).map(x => x * 3).subscribe({ next: v => out.push(v) }); return out.join(); });
+t('api.reportingObserver', () => { const r = new ReportingObserver(() => { }, { types: ['deprecation'] }); return typeof r.takeRecords() + ' ' + r.takeRecords().length; });
+t('api.mediaSource.isTypeSupported', () => [MediaSource.isTypeSupported('video/webm; codecs="vp9"'), MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"'), MediaSource.isTypeSupported('video/x-nope')].join());
+t('api.mediaCapabilities', async () => { const r = await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType: 'video/webm; codecs="vp8"', width: 320, height: 240, bitrate: 100000, framerate: 30 } }); return r.supported + ' ' + typeof r.smooth; });
+t('api.rtcPeerConnection.offer', async () => { const pc = new RTCPeerConnection(); pc.createDataChannel('d'); const o = await pc.createOffer(); const r = o.type + ' ' + o.sdp.startsWith('v=0') + ' ' + /m=application/.test(o.sdp) + ' ' + pc.signalingState; pc.close(); return r; });
+t('api.speechSynthesis.present', () => typeof speechSynthesis + ' ' + typeof SpeechSynthesisUtterance);
+t('api.documentPiP.present', () => typeof documentPictureInPicture);
+t('api.screenOrientation.present', () => typeof screen.orientation + ' ' + typeof screen.orientation.lock);
+t('api.visualViewport', () => typeof visualViewport.width + ' ' + visualViewport.scale + ' ' + visualViewport.offsetLeft);
+t('api.speculationRules.present', () => HTMLScriptElement.supports('speculationrules') + ' ' + typeof document.prerendering);
+t('api.pageVisibility', () => typeof document.hidden + ' ' + typeof document.visibilityState + ' ' + ('onvisibilitychange' in document) + ' ' + ('onpagereveal' in window) + ' ' + ('onpageswap' in window));
+t('api.windowControls', () => [typeof window.queryLocalFonts, typeof window.showOpenFilePicker, typeof window.getScreenDetails, typeof navigator.windowControlsOverlay].join());
+t('api.textFormat.present', () => [typeof EditContext, typeof TextFormat, typeof document.caretPositionFromPoint, typeof Element.prototype.ariaNotify, typeof document.ariaNotify].join());
+t('api.scrollend', async () => { const s = mk('<div style="overflow:auto;height:50px"><div style="height:500px"></div></div>'); const p = new Promise(r => s.addEventListener('scrollend', () => r('scrollend ' + s.scrollTop))); const p2 = once(s, 'scroll'); s.scrollTop = 40; await p2; return await p; });
+t('api.encoding.labels', () => ['unicode-1-1-utf-8', 'ascii', 'utf-16', 'x-user-defined', 'big5', 'euc-kr', 'iso-2022-jp', 'koi8-u', 'replacement'].map(l => { try { return new TextDecoder(l).encoding; } catch (e) { return 'ERR'; } }).join());
+t('api.webauthn.present', () => typeof PublicKeyCredential + ' ' + typeof navigator.credentials.get + ' ' + (typeof PublicKeyCredential === 'function' && typeof PublicKeyCredential.parseCreationOptionsFromJSON));
+t('api.idleCallbackCancel', async () => { let ran = false; const id = requestIdleCallback(() => ran = true); cancelIdleCallback(id); await sleep(30); return ran; });
+
+/* ============================ runner ============================ */
+async function runList(list, pending) {
+  for (const [id, fn] of list) {
+    if (id in RES) { RES[id + '.DUPLICATE'] = 'duplicate id'; continue; }
+    let v;
+    try { v = fn(); } catch (e) { RES[id] = thr(e); continue; }
+    if (v && typeof v.then === 'function') {
+      RES[id] = 'TIMEOUT';
+      let done = false;
+      pending.push(Promise.race([
+        Promise.resolve(v).then(x => { done = true; RES[id] = fmt(x); }, e => { done = true; RES[id] = thr(e); }),
+        sleep(3000).then(() => { if (!done) RES[id] = 'TIMEOUT'; }),
+      ]));
+    } else RES[id] = fmt(v);
+  }
+}
+async function runAll() {
+  const first = [];
+  runList(TESTS.filter(x => FIRST.includes(x[0])), first);
+  await Promise.race([Promise.all(first), sleep(3100)]);
+  const pending = [];
+  runList(TESTS.filter(x => !FIRST.includes(x[0])), pending);
+  await Promise.race([Promise.all(pending), sleep(10000)]);
+  finish();
+}
+let finished = false;
+function finish() {
+  if (finished) return; finished = true;
+  try { getSelection().removeAllRanges(); } catch (e) { }
+  const keys = Object.keys(RES).sort();
+  document.getElementById('out').textContent = JSON.stringify(RES, keys, 1);
+  stage.style.display = 'none';
+  document.title = 'done';
+}
+window.addEventListener('load', () => setTimeout(runAll, 0));
+</script>
+<div id="dsdhost"><template shadowrootmode="open" shadowrootserializable><span>dsd</span></template></div>
+</body>
+</html>
