@@ -136,7 +136,7 @@ func (z *Zero) restyled() {
 // focusable says whether n takes the focus, and its tabindex (whether
 // Tab reaches it: an index below 0 doesn't).
 func focusable(n *dom.Node) (ok bool, index int) {
-	if n == nil || n.Type != dom.ElementNode {
+	if n == nil || n.Type != dom.ElementNode || dom.Inert(n) {
 		return false, 0
 	}
 	if n.HasAttr("tabindex") {

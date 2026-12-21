@@ -22,17 +22,29 @@ type popState struct {
 
 // popSet shows or hides popover n: its state, and its place in the top
 // layer (last when it's shown).
-func (e *scriptEnv) popSet(n *dom.Node, on bool) {
+func (e *scriptEnv) popSet(n *dom.Node, on bool) { e.topSet(n, on, dom.PopoverOpen) }
+
+// topSet puts n in the top layer (last) with state s (PopoverOpen, or
+// Modal: a modal dialog's), or takes it out.
+func (e *scriptEnv) topSet(n *dom.Node, on bool, s dom.State) {
 	for i, x := range e.pop.open {
 		if x == n {
 			e.pop.open = append(e.pop.open[:i], e.pop.open[i+1:]...)
 			break
 		}
 	}
-	if on {
-		e.pop.open = append(e.pop.open, n)
+	if on || n.State&(dom.PopoverOpen|dom.Modal)&^s != 0 {
+		e.pop.open = append(e.pop.open, n) // (or still there as the other)
 	}
-	n.SetStateReach(dom.PopoverOpen, on, false, false, false, false, true)
+	n.SetStateReach(s, on, false, false, false, false, true)
+	// The topmost modal dialog: the rest of the document is inert.
+	d := e.d.dom
+	d.Modal = nil
+	for _, x := range e.pop.open {
+		if x.State&dom.Modal != 0 && x.Connected() {
+			d.Modal = x
+		}
+	}
 	e.syncTop()
 }
 
@@ -71,6 +83,12 @@ func (e *scriptEnv) topTo(pg *layout.Page) {
 	for _, n := range e.pop.open {
 		if n.Connected() {
 			pg.TopLayer = append(pg.TopLayer, n)
+			if n.State&dom.Modal != 0 {
+				if pg.Backdrop == nil {
+					pg.Backdrop = map[*dom.Node]zp.Color{}
+				}
+				pg.Backdrop[n] = zp.Color{A: 0.1} // (dialog::backdrop's rgba(0, 0, 0, 0.1))
+			}
 		}
 	}
 }
@@ -118,7 +136,30 @@ func (e *scriptEnv) popRemoved(n *dom.Node) {
 	}
 	for _, x := range append([]*dom.Node(nil), e.pop.open...) {
 		if !x.Connected() || x.Doc() != e.d.dom {
-			e.popSet(x, false)
+			e.topSet(x, false, dom.PopoverOpen|dom.Modal)
 		}
+	}
+}
+
+// popoverAttrChanged: n's popover attribute changed (from old, or none
+// if !had); a showing popover whose type that changes is hidden, with
+// no events.
+func (e *scriptEnv) popoverAttrChanged(n *dom.Node, old string, had bool) {
+	if n.State&dom.PopoverOpen == 0 {
+		return
+	}
+	typ := func(v string, ok bool) string {
+		switch v = strings.ToLower(v); {
+		case !ok:
+			return ""
+		case v == "" || v == "auto":
+			return "auto"
+		case v == "hint":
+			return "hint"
+		}
+		return "manual"
+	}
+	if typ(old, had) != typ(n.Attr("popover"), n.HasAttr("popover")) {
+		e.popSet(n, false)
 	}
 }

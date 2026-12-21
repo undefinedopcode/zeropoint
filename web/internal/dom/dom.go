@@ -137,6 +137,9 @@ const (
 	Fullscreen
 	// PopoverOpen is a popover's "showing" (:popover-open).
 	PopoverOpen
+	// Modal is a dialog's "is modal" (:modal): shown by showModal, in the
+	// top layer, the rest of the document inert.
+	Modal
 )
 
 // CustomName says whether a tag is a valid custom element name: a
@@ -161,6 +164,9 @@ func CustomName(tag string) bool {
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// Modal is the topmost modal dialog (nil: none): what isn't in it
+	// is inert (Inert).
+	Modal *Node
 	// ScriptPos is where each inline script's text starts in the
 	// document's source (line, column from 1), for where its code is.
 	ScriptPos map[*Node][2]int

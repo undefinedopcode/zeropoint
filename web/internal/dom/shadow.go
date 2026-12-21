@@ -341,3 +341,21 @@ func (n *Node) unlink(c *Node) {
 	}
 	c.Parent, c.Prev, c.Next = nil, nil, nil
 }
+
+// Inert says whether n is inert: in an element with the inert
+// attribute, or (a modal dialog open) outside the topmost one.
+func Inert(n *Node) bool {
+	var d *Document
+	if n != nil {
+		d = n.doc
+	}
+	for x := n; x != nil; x = FlatParentElement(x) {
+		if x.Type == ElementNode && x.Namespace == "" && x.HasAttr("inert") {
+			return true
+		}
+		if d != nil && x == d.Modal {
+			return false
+		}
+	}
+	return d != nil && d.Modal != nil && d.Modal.Connected()
+}

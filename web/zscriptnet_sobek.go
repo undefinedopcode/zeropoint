@@ -359,6 +359,16 @@ func (e *scriptEnv) setupNet() {
 		n := e.nodeOf(c.Argument(0))
 		return vm.ToValue(n != nil && e.popShowing(n))
 	})
+	host.Set("modalSet", func(c sobek.FunctionCall) sobek.Value {
+		if n := e.nodeOf(c.Argument(0)); n != nil {
+			e.topSet(n, c.Argument(1).ToBoolean(), dom.Modal)
+		}
+		return sobek.Undefined()
+	})
+	host.Set("isModal", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		return vm.ToValue(n != nil && n.State&dom.Modal != 0 && n.Connected())
+	})
 	host.Set("popHook", func(c sobek.FunctionCall) sobek.Value {
 		e.popHook, _ = sobek.AssertFunction(c.Argument(0))
 		return sobek.Undefined()
@@ -981,15 +991,26 @@ func (e *scriptEnv) laidOut() {
 }
 
 // popInvoke hands a click's activation of button b to the prelude,
-// returning whether it acted on a popover.
-func (e *scriptEnv) popInvoke(b *dom.Node) bool {
+// returning whether it acted on a popover or a command's target.
+func (e *scriptEnv) popInvoke(b *dom.Node) bool { return e.popCall(e.wrap(b)) }
+
+// dialogSubmit hands the prelude a <form method=dialog>'s submission.
+func (e *scriptEnv) dialogSubmit(form, submitter *dom.Node) {
+	var s sobek.Value = sobek.Null()
+	if submitter != nil {
+		s = e.wrap(submitter)
+	}
+	e.popCall(e.wrap(form), e.vm.ToValue("dialog"), s)
+}
+
+func (e *scriptEnv) popCall(args ...sobek.Value) bool {
 	f := e.popHook
 	if f == nil {
 		return false
 	}
 	var acted bool
 	e.guard("a popover invoker", func() error {
-		r, err := f(sobek.Undefined(), e.wrap(b))
+		r, err := f(sobek.Undefined(), args...)
 		acted = err == nil && r.ToBoolean()
 		return err
 	})

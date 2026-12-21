@@ -135,6 +135,7 @@ var eventKinds = []evKind{
 		ef("violatedDirective", ""), ef("effectiveDirective", ""), ef("originalPolicy", ""), ef("sourceFile", ""), ef("sample", ""),
 		ef("disposition", "enforce"), ef("statusCode", 0.0), ef("lineNumber", 0.0), ef("columnNumber", 0.0)}},
 	{name: "ToggleEvent", parent: "Event", fields: []evField{ef("oldState", ""), ef("newState", ""), ef("source", nil)}},
+	{name: "CommandEvent", parent: "Event", fields: []evField{ef("command", ""), ef("source", nil)}},
 	{name: "FormDataEvent", parent: "Event", fields: []evField{ef("formData", nil)}},
 	{name: "MessageEvent", parent: "Event", fields: []evField{ef("data", nil), ef("origin", ""), ef("lastEventId", ""), ef("source", nil), ef("ports", nil)},
 		methods: []string{"initMessageEvent"}},

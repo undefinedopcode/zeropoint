@@ -417,8 +417,17 @@ func (pt *painter) root() {
 		if b == nil {
 			continue
 		}
-		if c, ok := pt.pg.Backdrop[n]; ok && pt.hit == nil && pt.p != nil {
-			pt.p.Rect(0, 0, pt.vw, pt.vh, c) // (its ::backdrop)
+		if c, ok := pt.pg.Backdrop[n]; ok {
+			if pt.hit == nil && pt.p != nil {
+				pt.p.Rect(0, 0, pt.vw, pt.vh, c) // (its ::backdrop)
+			} else if pt.hit != nil && pt.pg.inView(pt.hit.x, pt.hit.y) {
+				// (a click on the backdrop is the element's: what's under
+				// it, below the top layer, is out of reach)
+				pt.hit.node, pt.hit.box, pt.hit.bar = n, b, nil
+				if pt.hit.every {
+					pt.hit.stack = append(pt.hit.stack[:0], n)
+				}
+			}
 		}
 		pt.stacking(b)
 	}

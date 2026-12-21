@@ -755,6 +755,24 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if z.form == nil || z.sandboxed("allow-forms") {
 		return
 	}
+	var method string
+	if f.form != nil {
+		method = f.form.Attr("method")
+	}
+	if f.form != nil && submitter != nil && submitter.n != nil && submitter.n.HasAttr("formmethod") {
+		method = submitter.n.Attr("formmethod")
+	}
+	if strings.EqualFold(strings.TrimSpace(method), "dialog") {
+		// (the dialog it's in closes, with the submitter's value)
+		if e := z.scriptsOn(); e != nil {
+			var sn *dom.Node
+			if submitter != nil {
+				sn = submitter.n
+			}
+			e.dialogSubmit(f.form, sn)
+		}
+		return
+	}
 	u, post, ok := z.form.submission(f, submitter)
 	if !ok {
 		return
@@ -1090,4 +1108,26 @@ func (z *Zero) fieldAt(n *dom.Node) *zfield {
 		return nil
 	}
 	return z.form.byNode[n]
+}
+
+// formFresh finds the page's fields again if n is (in) a control or
+// label they don't have yet: one a script made in this task, clicked
+// before the page was laid out again.
+func (z *Zero) formFresh(n *dom.Node) {
+	e := z.scriptsOn()
+	if e == nil || !e.domDirty || z.cur == nil {
+		return
+	}
+	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
+		if x.Namespace != "" {
+			continue
+		}
+		switch x.Atom {
+		case atom.Button, atom.Input, atom.Select, atom.Textarea, atom.Label:
+			if z.form == nil || z.form.byNode[x] == nil {
+				z.reform(z.cur)
+			}
+			return
+		}
+	}
 }

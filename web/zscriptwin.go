@@ -696,10 +696,6 @@ func (e *scriptEnv) setupForms() {
 			e.expando(n, "content", v)
 		}
 	})
-	// <details> and <dialog>.
-	e.method(html, "showModal", func(n *dom.Node, _ js.Call) any { n.SetAttr("open", ""); return js.Undefined })
-	e.method(html, "show", func(n *dom.Node, _ js.Call) any { n.SetAttr("open", ""); return js.Undefined })
-	e.method(html, "close", func(n *dom.Node, _ js.Call) any { n.RemoveAttr("open"); return js.Undefined })
 	// <a>'s and <area>'s URL parts: setting one sets href to the URL with
 	// it changed.
 	for _, part := range []string{"protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {

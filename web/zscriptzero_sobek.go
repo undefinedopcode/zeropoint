@@ -314,6 +314,7 @@ func (z *Zero) scriptClick(n *dom.Node) {
 
 // activate does what clicking n does when no script prevents it.
 func (z *Zero) activate(n *dom.Node) {
+	z.formFresh(n)
 	// Up the event path: out of shadow trees to their hosts.
 	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
 		if (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") {

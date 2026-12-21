@@ -127,14 +127,8 @@ css.viewTransition.elementScoped
 css.viewTransition.present
 css.viewTransition.skipped
 dom.aria.reflection
-dom.command.invokers
 dom.customElements.lifecycle
 dom.customElements.scopedRegistry
-dom.dialog.closedBy
-dom.dialog.formMethodDialog
-dom.dialog.modal
-dom.dialog.requestClose
-dom.dialog.showModalErrors
 dom.elementInternals.form
 dom.elementInternals.formCallbacks
 dom.elementInternals.states
@@ -142,7 +136,6 @@ dom.event.click
 dom.eventTarget
 dom.focus.delegates
 dom.hiddenUntilFound
-dom.inert
 dom.intersectionObserver
 dom.intersectionObserver.options
 dom.moveBefore.connectedMoveCallback

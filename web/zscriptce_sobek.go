@@ -155,6 +155,9 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if name == "popover" {
+			e.popoverAttrChanged(n, old, had)
+		}
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
 			e.z.iconLinksChanged(e.d)
 		}

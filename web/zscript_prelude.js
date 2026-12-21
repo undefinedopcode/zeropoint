@@ -2929,14 +2929,16 @@
     }
     // the toggle event: one a task later, with the state before the
     // first of the changes it reports
-    function queueToggle(el, oldS, newS, source) {
-      var p = pendingToggle.get(el);
+    // (a dialog's toggles are coalesced apart from its popover's: m)
+    function queueToggle(el, oldS, newS, source, m) {
+      m = m || pendingToggle;
+      var p = m.get(el);
       if (p) { p.newS = newS; p.source = source; return; }
       p = { oldS: oldS, newS: newS, source: source };
-      pendingToggle.set(el, p);
+      m.set(el, p);
       g.setTimeout(function () {
-        pendingToggle.delete(el);
-        if (p.oldS !== p.newS) el.dispatchEvent(toggleEvent("toggle", p.oldS, p.newS, false, p.source));
+        m.delete(el);
+        el.dispatchEvent(toggleEvent("toggle", p.oldS, p.newS, false, p.source));
       }, 0);
     }
     // the nearest showing popover of the type at or above el in the flat
@@ -3066,8 +3068,169 @@
         get: function () { return actionOf(this); },
         set: function (v) { this.setAttribute("popovertargetaction", String(v)); } });
     });
-    host.popHook(function (b) {
-      if (b.disabled || b.localName === "input" && b.type !== "button" && b.form) return false;
+    // ---- <dialog>: show, showModal (the top layer, :modal, the rest
+    // inert), close and requestClose, returnValue, closedBy, cancel and
+    // close events, Escape, <form method=dialog>.
+    var DP = g.HTMLDialogElement && g.HTMLDialogElement.prototype, dlgs = new WeakMap(), modals = [], dlgToggle = new WeakMap();
+    function dlg(el) { var x = dlgs.get(el); if (!x) { x = { returnValue: "" }; dlgs.set(el, x); } return x; }
+    function isDialog(el) { return el instanceof g.HTMLDialogElement; }
+    function dfail(what, msg) { throw new DOMException("Failed to execute '" + what + "' on 'HTMLDialogElement': " + msg, "InvalidStateError"); }
+    function focusable(el) {
+      return el.matches("button:not([disabled]), [href], input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex], [contenteditable]:not([contenteditable=false])") &&
+        !el.closest("[inert]") && el.checkVisibility();
+    }
+    function dialogFocus(d) {
+      var c = d.hasAttribute("autofocus") ? d : d.querySelector("[autofocus]");
+      if (!c) { var all = d.querySelectorAll("*"); for (var i = 0; i < all.length && !c; i++) if (focusable(all[i])) c = all[i]; }
+      if (c && c !== d && typeof c.focus === "function") c.focus();
+      else if (g.document.activeElement && g.document.activeElement !== g.document.body && !d.contains(g.document.activeElement) && host.isModal(d)) g.document.activeElement.blur();
+    }
+    function openDialog(d, modal, what) {
+      if (d.hasAttribute("open")) {
+        if (host.isModal(d) === modal) return;
+        dfail(what, modal ? "The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog." : "The dialog is already open as a modal dialog, and therefore cannot be opened as a non-modal dialog.");
+      }
+      if (modal && !d.isConnected) dfail(what, "The element is not in a Document.");
+      if (showing(d)) dfail(what, "The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.");
+      if (!d.dispatchEvent(toggleEvent("beforetoggle", "closed", "open", true, null))) return;
+      if (d.hasAttribute("open") || modal && (!d.isConnected || showing(d))) return;
+      var x = dlg(d);
+      d.setAttribute("open", "");
+      x.prev = g.document.activeElement;
+      if (modal) {
+        hideUntil(hints, null, true); hideUntil(autos, null, true);
+        host.modalSet(d, true);
+        modals.push(d);
+      }
+      if (!outsideOn) { outsideOn = true; g.addEventListener("click", outsideClick, true); }
+      queueToggle(d, "closed", "open", null, dlgToggle);
+      if (d.isConnected) dialogFocus(d);
+    }
+    function closeDialog(d, result) {
+      if (!d.hasAttribute("open")) return;
+      d.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, null));
+      if (!d.hasAttribute("open")) return;
+      var x = dlg(d), wasModal = host.isModal(d), ae = g.document.activeElement;
+      d.removeAttribute("open");
+      if (wasModal) host.modalSet(d, false);
+      var i = modals.indexOf(d);
+      if (i >= 0) modals.splice(i, 1);
+      if (result !== null && result !== undefined) x.returnValue = String(result);
+      if (x.prev && (wasModal || d.contains(ae)) && x.prev.isConnected && typeof x.prev.focus === "function") x.prev.focus();
+      x.prev = null;
+      queueToggle(d, "open", "closed", null, dlgToggle);
+      g.setTimeout(function () { d.dispatchEvent(new g.Event("close")); }, 0);
+    }
+    function requestClose(d, result) {
+      if (!d.hasAttribute("open")) return;
+      if (!d.dispatchEvent(new g.Event("cancel", { cancelable: true }))) return;
+      closeDialog(d, result === undefined ? null : result);
+    }
+    function closedBy(d) {
+      var a = (d.getAttribute("closedby") || "").toLowerCase();
+      if (a === "any" || a === "closerequest" || a === "none") return a;
+      return host.isModal(d) ? "closerequest" : "none";
+    }
+    if (DP) {
+      def(DP, "show", function show() { openDialog(this, false, "show"); });
+      def(DP, "showModal", function showModal() { openDialog(this, true, "showModal"); });
+      def(DP, "close", function close(result) { closeDialog(this, result === undefined ? null : result); });
+      def(DP, "requestClose", function requestClose_(result) { requestClose(this, result); });
+      Object.defineProperty(DP, "open", { configurable: true, enumerable: true,
+        get: function () { return this.hasAttribute("open"); },
+        set: function (v) { if (v) this.setAttribute("open", ""); else this.removeAttribute("open"); } });
+      Object.defineProperty(DP, "returnValue", { configurable: true, enumerable: true,
+        get: function () { return dlg(this).returnValue; }, set: function (v) { dlg(this).returnValue = String(v); } });
+      Object.defineProperty(DP, "closedBy", { configurable: true, enumerable: true,
+        get: function () { return closedBy(this); }, set: function (v) { this.setAttribute("closedby", String(v)); } });
+    }
+    function topDialog() {
+      for (var i = modals.length - 1; i >= 0; i--) { if (host.isModal(modals[i])) return modals[i]; modals.splice(i, 1); }
+      return null;
+    }
+    g.addEventListener("keydown", function (ev) {
+      if (!ev.isTrusted || ev.key !== "Escape" || ev.defaultPrevented || live(hints).length || live(autos).length) return;
+      var d = topDialog();
+      if (!d) { var o = g.document.querySelectorAll("dialog[open][closedby=any], dialog[open][closedby=closerequest]"); d = o.length ? o[o.length - 1] : null; }
+      if (d && closedBy(d) !== "none") requestClose(d, null);
+    });
+    // (closedby=any: a click on the backdrop, or outside the dialog; the
+    // listener is there only while a dialog is open)
+    var outsideOn = false;
+    function outsideClick(ev) {
+      if (!g.document.querySelector("dialog[open]")) { g.removeEventListener("click", outsideClick, true); outsideOn = false; return; }
+      if (!ev.isTrusted) return;
+      var d = topDialog() || ev.target;
+      if (!isDialog(d) || closedBy(d) !== "any" || !d.hasAttribute("open")) return;
+      var r = d.getBoundingClientRect();
+      if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) requestClose(d, null);
+    }
+
+    // ---- invoker commands: commandfor and command on buttons
+    var builtins = ["show-modal", "close", "request-close", "toggle-popover", "show-popover", "hide-popover"];
+    var explicitCmdFor = new WeakMap();
+    function commandOf(b) {
+      var a = b.getAttribute("command");
+      if (a === null) return "";
+      if (a.slice(0, 2) === "--") return a;
+      a = a.toLowerCase();
+      return builtins.indexOf(a) >= 0 ? a : "";
+    }
+    function commandForOf(b) {
+      var t = explicitCmdFor.get(b);
+      if (t) { var tw = t.deref(); if (tw && tw.isConnected) return tw; }
+      if (!b.hasAttribute("commandfor")) return null;
+      var r = b.getRootNode(), id = b.getAttribute("commandfor");
+      return r && typeof r.getElementById === "function" ? r.getElementById(id) : null;
+    }
+    if (g.HTMLButtonElement) {
+      var BP = g.HTMLButtonElement.prototype;
+      Object.defineProperty(BP, "command", { configurable: true, enumerable: true,
+        get: function () { return commandOf(this); }, set: function (v) { this.setAttribute("command", String(v)); } });
+      Object.defineProperty(BP, "commandForElement", { configurable: true, enumerable: true,
+        get: function () { return commandForOf(this); },
+        set: function (v) {
+          if (v === null || v === undefined) { explicitCmdFor.delete(this); this.removeAttribute("commandfor"); return; }
+          if (!(v instanceof g.Element)) throw new TypeError("Failed to set the 'commandForElement' property on 'HTMLButtonElement': Failed to convert value to 'Element'.");
+          explicitCmdFor.set(this, new WeakRef(v)); this.setAttribute("commandfor", "");
+        } });
+    }
+    function runCommand(b) {
+      var t = commandForOf(b), cmd = commandOf(b);
+      if (!t || !cmd) return false;
+      if (!b.isConnected) return true;
+      if (cmd.slice(0, 2) !== "--") {
+        // (a built-in command its target doesn't take does nothing)
+        var pop = cmd.indexOf("popover") > 0, dl = !pop;
+        if (pop && popType(t) === null || dl && !isDialog(t)) return true;
+        if (cmd === "show-modal" && t.hasAttribute("open") || (cmd === "close" || cmd === "request-close") && !t.hasAttribute("open")) return true;
+        if (cmd === "show-popover" && showing(t) || cmd === "hide-popover" && !showing(t)) return true;
+      }
+      if (!t.dispatchEvent(new g.CommandEvent("command", { cancelable: true, command: cmd, source: b }))) return true;
+      switch (cmd) {
+        case "show-modal": openDialog(t, true, "showModal"); break;
+        case "close": closeDialog(t, b.value); break;
+        case "request-close": requestClose(t, b.value); break;
+        case "toggle-popover": if (showing(t)) hide(t, true, true, false); else show(t, b, "showPopover"); break;
+        case "show-popover": show(t, b, "showPopover"); break;
+        case "hide-popover": hide(t, true, true, false); break;
+      }
+      return true;
+    }
+
+    host.popHook(function (b, kind, submitter) {
+      if (kind === "dialog") {
+        var d = b.closest("dialog");
+        if (d && d.hasAttribute("open")) closeDialog(d, submitter ? submitter.value : null);
+        return true;
+      }
+      if (b.disabled) return false;
+      if (b.localName === "button" && (b.hasAttribute("commandfor") || explicitCmdFor.has(b))) {
+        // (a button that submits or resets its form does that instead)
+        if (b.form && (b.getAttribute("type") || "").toLowerCase() !== "button") return false;
+        return runCommand(b);
+      }
+      if (b.localName === "input" && b.type !== "button" && b.form) return false;
       var t = targetOf(b);
       if (!t || popType(t) === null) return false;
       var on = showing(t), a = actionOf(b);

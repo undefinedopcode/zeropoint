@@ -389,6 +389,18 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Undefined
 	})
+	// modalSet(dialog, on): a modal dialog in the top layer, or out;
+	// isModal(dialog).
+	host.SetOperation("modalSet", 2, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			e.topSet(n, c.Arg(1).Truthy(), dom.Modal)
+		}
+		return js.Undefined
+	})
+	host.SetOperation("isModal", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		return js.Bool(n != nil && n.State&dom.Modal != 0 && n.Connected())
+	})
 	host.SetOperation("popShowing", 1, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
 		return js.Bool(n != nil && e.popShowing(n))
@@ -1105,15 +1117,27 @@ func (e *scriptEnv) laidOut() {
 }
 
 // popInvoke hands a click's activation of button b to the prelude,
-// returning whether it acted on a popover.
-func (e *scriptEnv) popInvoke(b *dom.Node) bool {
+// returning whether it acted on a popover or a command's target.
+func (e *scriptEnv) popInvoke(b *dom.Node) bool { return e.popCall(e.wrap(b)) }
+
+// dialogSubmit hands the prelude a <form method=dialog>'s submission
+// (submitter: its button, or nil): the dialog it's in closes.
+func (e *scriptEnv) dialogSubmit(form, submitter *dom.Node) {
+	var s js.Value = js.Null
+	if submitter != nil {
+		s = e.wrap(submitter)
+	}
+	e.popCall(e.wrap(form), js.Str("dialog"), s)
+}
+
+func (e *scriptEnv) popCall(args ...js.Value) bool {
 	f := e.popHook
 	if f == nil {
 		return false
 	}
 	var acted bool
 	e.guard("a popover invoker", func() error {
-		r, err := f(js.Undefined, e.wrap(b))
+		r, err := f(js.Undefined, args...)
 		acted = err == nil && r.Truthy()
 		return err
 	})
