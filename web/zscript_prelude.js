@@ -174,7 +174,7 @@
     CSSNamespaceRule = ruleKind("CSSNamespaceRule", 10), CSSLayerBlockRule = ruleKind("CSSLayerBlockRule", 0, CSSGroupingRule),
     CSSLayerStatementRule = ruleKind("CSSLayerStatementRule", 0), CSSContainerRule = ruleKind("CSSContainerRule", 0, CSSConditionRule),
     CSSNestedDeclarations = ruleKind("CSSNestedDeclarations", 0);
-  var $$src = host.priv("src"), $$head = host.priv("head"), $$nest = host.priv("nest");
+  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$head = host.priv("head"), $$nest = host.priv("nest");
   // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
   // them: one per CSS name the engine takes, camel-cased and as written
   // (host.cssNames). A style answers its names itself (own properties,
@@ -192,38 +192,15 @@
       defs[k] = { get: m["get " + k], set: m["set " + k], enumerable: true, configurable: true };
     });
     Object.defineProperties(C.prototype, defs);
+    // (an indexed getter makes it iterable, as WebIDL has it)
+    if (!C.prototype[Symbol.iterator]) Object.defineProperty(C.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
   })();
-  // ruleStyle is a rule's declarations as a CSSStyleDeclaration-like
-  // object (read only: changes to it don't restyle the page).
-  function ruleStyle(body) {
-    var st = { cssText: body.trim(), length: 0 }, names = [], vals = {};
-    body.split(";").forEach(function (d) {
-      var i = d.indexOf(":");
-      if (i < 0) return;
-      var k = d.slice(0, i).trim().toLowerCase(), v = d.slice(i + 1).trim();
-      if (!k) return;
-      if (!(k in vals)) names.push(k);
-      vals[k] = v;
-    });
-    names.forEach(function (k, i) { st[i] = k; });
-    st.length = names.length;
-    st.item = function (i) { return names[i] || ""; };
-    st.getPropertyValue = function (k) { var v = vals[String(k).toLowerCase()] || ""; return v.replace(/\s*!important$/i, ""); };
-    st.getPropertyPriority = function (k) { return /!important$/i.test(vals[String(k).toLowerCase()] || "") ? "important" : ""; };
-    // (changes are the rule's to read back; they don't restyle the page)
-    st.setProperty = function (k, v, prio) {
-      k = String(k); if (!/^--/.test(k)) k = k.toLowerCase();
-      v = v === null ? "" : String(v);
-      v = v.trim();
-      if (v !== "" && !/^--/.test(k) && host.cssSupports && host.cssSupports(k, "initial") && !host.cssSupports(k, v)) return;
-      if (v === "") { if (k in vals) { delete vals[k]; names.splice(names.indexOf(k), 1); } }
-      else { if (!(k in vals)) names.push(k); vals[k] = String(prio).toLowerCase() === "important" ? v + " !important" : v; }
-      for (var i = 0; i < Math.max(names.length, st.length); i++) { if (i < names.length) st[i] = names[i]; else delete st[i]; }
-      st.length = names.length;
-      st.cssText = names.map(function (n) { return n + ": " + vals[n] + ";"; }).join(" ");
-    };
-    st.removeProperty = function (k) { return st.getPropertyValue(k); };
-    return st;
+  // ruleStyle is a rule's declarations as a CSSStyleDeclaration (the
+  // engine's declaration block): changes to it change the rule, which
+  // restyles the page. check: leave out values the styler rejects (not
+  // for descriptors).
+  function ruleStyle(body, r, check) {
+    return host.styleDecl(body, check !== false, function () { ruleChanged(r); }, r);
   }
   // splitBody: a nested context's block (a style rule's, or a group
   // rule's within one) in order: runs of declarations ({decls}) and
@@ -264,7 +241,12 @@
   // changes, then serialized from its parts (which the engine is sent).
   function ruleText(r) {
     if (r[$$src] !== null) return r[$$src];
-    var lines = [], decls = r.style ? declText(r.style) : "";
+    if (r[$$cache] === undefined) r[$$cache] = ruleText0(r);
+    return r[$$cache];
+  }
+  function ruleText0(r) {
+    if (r[$$src] !== null) return r[$$src];
+    var lines = [], decls = r.style ? r.style.cssText : "";
     var head = r instanceof CSSStyleRule ? r.selectorText : r[$$head];
     var style = r instanceof CSSStyleRule;
     if (!(r.cssRules && r.cssRules.length)) return style ? head + " { " + (decls ? decls + " " : "") + "}" : head + " {\n}";
@@ -274,7 +256,7 @@
     return head + " {\n" + lines.map(function (l) { return "  " + l; }).join("\n") + "\n}";
   }
   function ruleChanged(r) {
-    for (var a = r; a; a = a.parentRule) a[$$src] = null;
+    for (var a = r; a; a = a.parentRule) { a[$$src] = null; a[$$cache] = undefined; }
     if (r.parentStyleSheet && typeof changed === "function") changed(r.parentStyleSheet);
   }
   // A rule's child rules (cssRules, insertRule, deleteRule): in a
@@ -299,16 +281,11 @@
       ruleChanged(rule);
     };
   }
-  function declText(st) {
-    var out = [];
-    for (var i = 0; i < st.length; i++) out.push(st[i] + ": " + st.getPropertyValue(st[i]) + (st.getPropertyPriority(st[i]) ? " !important" : "") + ";");
-    return out.join(" ");
-  }
   function nestedDecls(text, sheet, parent) {
     var r = Object.create(CSSNestedDeclarations.prototype);
-    r.style = ruleStyle(text);
     r.parentStyleSheet = sheet; r.parentRule = parent;
-    Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return declText(r.style); }, set: function () {} });
+    r.style = ruleStyle(text, r);
+    Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return r.style.cssText; }, set: function () {} });
     return r;
   }
   function makeRule(text, sheet, parent) {
@@ -322,7 +299,7 @@
       case "": {
         r = Object.create(CSSStyleRule.prototype); r.selectorText = nest ? nestSel(prelude) : prelude;
         var parts = splitBody(body);
-        r.style = ruleStyle(parts.length && parts[0].decls !== undefined ? parts[0].decls : "");
+        r.style = ruleStyle(parts.length && parts[0].decls !== undefined ? parts[0].decls : "", r);
         childRules(r, body, sheet, true, true);
         break;
       }
@@ -331,17 +308,17 @@
       case "container": r = Object.create(CSSContainerRule.prototype); r.conditionText = prelude; nested(r); break;
       case "layer": r = Object.create(open < 0 ? CSSLayerStatementRule.prototype : CSSLayerBlockRule.prototype); r.name = prelude; if (open < 0) r.nameList = prelude.split(",").map(function (s) { return s.trim(); }); else nested(r); break;
       case "import": r = Object.create(CSSImportRule.prototype); r.href = (/^(?:url\()?\s*["']?([^"')\s]*)/.exec(prelude) || [])[1] || ""; r.media = { mediaText: "" }; r.styleSheet = null; break;
-      case "font-face": r = Object.create(CSSFontFaceRule.prototype); r.style = ruleStyle(body); break;
-      case "page": r = Object.create(CSSPageRule.prototype); r.selectorText = prelude; r.style = ruleStyle(body); break;
+      case "font-face": r = Object.create(CSSFontFaceRule.prototype); r.style = ruleStyle(body, r, false); break;
+      case "page": r = Object.create(CSSPageRule.prototype); r.selectorText = prelude; r.style = ruleStyle(body, r, false); break;
       case "keyframes":
         r = Object.create(CSSKeyframesRule.prototype); r.name = prelude;
-        r.cssRules = splitRules(body).map(function (t) { var k = Object.create(CSSKeyframeRule.prototype), o = t.indexOf("{"); k.keyText = t.slice(0, o).trim(); k.style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}"))); k.cssText = t; k.parentStyleSheet = sheet; k.parentRule = r; return k; });
+        r.cssRules = splitRules(body).map(function (t) { var k = Object.create(CSSKeyframeRule.prototype), o = t.indexOf("{"); k.keyText = t.slice(0, o).trim(); k.parentStyleSheet = sheet; k.parentRule = r; k.style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}")), k); Object.defineProperty(k, "cssText", { configurable: true, enumerable: true, get: function () { return k.keyText + " { " + (k.style.cssText ? k.style.cssText + " " : "") + "}"; }, set: function () {} }); return k; });
         r.findRule = function (key) { for (var i = r.cssRules.length - 1; i >= 0; i--) if (r.cssRules[i].keyText === key) return r.cssRules[i]; return null; };
         break;
       case "namespace": r = Object.create(CSSNamespaceRule.prototype); r.prefix = ""; r.namespaceURI = prelude.replace(/^url\(|\)$|["']/g, ""); break;
       default: r = Object.create(CSSRule.prototype); def(r, "type", 0);
     }
-    r[$$src] = nest && r.cssRules || r instanceof CSSStyleRule && r.cssRules.length ? null : text;
+    r[$$src] = nest && r.cssRules || r instanceof CSSStyleRule ? null : text;
     r[$$head] = head;
     Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return ruleText(r); }, set: function () {} });
     r.parentStyleSheet = sheet;

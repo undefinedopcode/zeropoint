@@ -1191,7 +1191,7 @@ a.x, b { color: red; margin: 0 !important }
   r[3] instanceof CSSKeyframesRule, r[3].name, r[3].cssRules.length, r[3].findRule("to").style.getPropertyValue("opacity"),
   CSSRule.STYLE_RULE, r[0].parentStyleSheet === document.styleSheets[0],
   (function () { try { new CSSStyleRule(); return "made"; } catch (e) { return e.name; } })()].join()`)
-	want := "4,true,true,1,a.x, b,red,important,2,true,true,(min-width: 10px),p,true,true,F,true,spin,2,1,1,true,TypeError"
+	want := "4,true,true,1,a.x, b,red,important,5,true,true,(min-width: 10px),p,true,true,F,true,spin,2,1,1,true,TypeError"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

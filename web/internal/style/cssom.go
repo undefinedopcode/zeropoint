@@ -1,0 +1,803 @@
+package style
+
+import (
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
+
+// Block is a CSS declaration block as the CSSOM has it (a style
+// attribute's, or a rule's): declarations of longhands, custom and
+// unknown properties, in order, shorthands set split into their
+// longhands, and values serialized as Chrome serializes specified
+// values. Reading a shorthand, and the block's text, put longhands back
+// together into shorthands where they can be.
+type Block struct {
+	Decls []Decl
+	// groups are the shorthand values set, by group: a shorthand's
+	// longhands keep their group while none is set on its own, and read
+	// back as the shorthand as it was set.
+	groups map[int]group
+	next   int
+}
+
+// group is a shorthand as set.
+type group struct{ name, value string }
+
+// Decl is one declaration in a Block.
+type Decl struct {
+	Name      string
+	Value     string
+	Important bool
+	group     int // the shorthand set it came from (0: set by itself)
+}
+
+// Valid says whether a property takes a value (nil: all do).
+type Valid func(name string, v []css.Token) bool
+
+// ParseBlock parses a declaration list (a style attribute, a rule's
+// body). Declarations valid rejects are left out; of two with a name, the
+// later wins, but not over an important one.
+func ParseBlock(text string, valid Valid) *Block {
+	b := &Block{}
+	for _, d := range splitDecls(text) {
+		name := CSSOMName(d.name)
+		if !d.important {
+			if i := b.index(name); i >= 0 && b.Decls[i].Important {
+				continue
+			}
+			if lh := CSSOMLonghands(name); lh != nil {
+				if i := b.index(lh[0]); i >= 0 && b.Decls[i].Important {
+					continue
+				}
+			}
+		}
+		b.set(name, d.value, d.important, valid)
+	}
+	return b
+}
+
+type rawDecl struct {
+	name, value string
+	important   bool
+}
+
+// splitDecls splits a declaration list into declarations, keeping each
+// value's text as written (a value with var() keeps it, and so do
+// custom properties).
+func splitDecls(s string) []rawDecl {
+	var out []rawDecl
+	depth, start := 0, 0
+	var quote byte
+	flush := func(end int) {
+		part := s[start:end]
+		k, v, ok := strings.Cut(part, ":")
+		if !ok {
+			return
+		}
+		ks := css.TrimWS(css.Tokenize(k))
+		if len(ks) != 1 || ks[0].Kind != css.Ident {
+			return
+		}
+		name := ks[0].Value
+		if !strings.HasPrefix(name, "--") {
+			name = strings.ToLower(name)
+		}
+		v = strings.TrimSpace(stripComments(v, strings.HasPrefix(name, "--")))
+		imp := false
+		if i := strings.LastIndex(v, "!"); i >= 0 {
+			if rest := strings.TrimSpace(v[i+1:]); strings.EqualFold(rest, "important") {
+				v, imp = strings.TrimSpace(v[:i]), true
+			}
+		}
+		if v == "" && !strings.HasPrefix(name, "--") {
+			return
+		}
+		out = append(out, rawDecl{name, v, imp})
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '\\':
+			i++
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			if e := strings.Index(s[i+2:], "*/"); e >= 0 {
+				i += e + 3
+			} else {
+				i = len(s)
+			}
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case (c == ')' || c == ']' || c == '}') && depth > 0:
+			depth--
+		case c == ';' && depth == 0:
+			flush(i)
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		flush(len(s))
+	}
+	return out
+}
+
+// stripComments takes comments out of a value (but for a custom
+// property's, which keeps them), outside strings.
+func stripComments(v string, keep bool) string {
+	if keep || !strings.Contains(v, "/*") {
+		return v
+	}
+	var sb strings.Builder
+	var quote byte
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && i+1 < len(v) {
+				sb.WriteByte(c)
+				i++
+				c = v[i]
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '/' && i+1 < len(v) && v[i+1] == '*':
+			if e := strings.Index(v[i+2:], "*/"); e >= 0 {
+				i += e + 3
+			} else {
+				i = len(v)
+			}
+			sb.WriteByte(' ')
+			continue
+		}
+		sb.WriteByte(c)
+	}
+	return sb.String()
+}
+
+// CSSOMName is a property's name as declarations keep it: prefixed and
+// legacy names as their standard ones (-webkit-transform is transform).
+func CSSOMName(name string) string {
+	if strings.HasPrefix(name, "--") {
+		return name
+	}
+	name = strings.ToLower(name)
+	switch name {
+	case "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size":
+		return name // (properties of their own, not aliases)
+	}
+	if a, ok := aliases[name]; ok && a != "" {
+		return a
+	}
+	return name
+}
+
+// CSSOMLonghands are shorthand name's longhands, as the CSSOM names them
+// (logical ones kept logical); nil for a name that isn't a shorthand.
+func CSSOMLonghands(name string) []string {
+	cssomOnce.Do(cssomInit)
+	return cssomLong[name]
+}
+
+var (
+	cssomOnce sync.Once
+	cssomLong map[string][]string
+	// cssomOf are the shorthands each longhand is in, biggest first.
+	cssomOf map[string][]string
+)
+
+func cssomInit() {
+	cssomLong = map[string][]string{}
+	for name, sh := range shorthands {
+		parts := sh.parts("ltr")
+		if len(parts) < 2 {
+			continue // (legacy names for one longhand: page-break-*, -webkit-box-*)
+		}
+		if axis := logicalAxis(name); axis != "" {
+			lp := make([]string, len(parts))
+			for i, p := range parts {
+				lp[i] = toLogical(p, axis)
+			}
+			parts = lp
+		}
+		cssomLong[name] = parts
+	}
+	cssomOf = map[string][]string{}
+	for name, parts := range cssomLong {
+		for _, p := range parts {
+			cssomOf[p] = append(cssomOf[p], name)
+		}
+	}
+	for p, shs := range cssomOf {
+		slices.SortFunc(shs, func(a, b string) int {
+			if d := len(cssomLong[b]) - len(cssomLong[a]); d != 0 {
+				return d
+			}
+			return strings.Compare(a, b)
+		})
+		cssomOf[p] = shs
+	}
+}
+
+// logicalAxis is "inline" or "block" for a logical shorthand
+// (margin-inline, border-block-color…), else "".
+func logicalAxis(name string) string {
+	for _, axis := range []string{"inline", "block"} {
+		if strings.Contains(name, "-"+axis) {
+			return axis
+		}
+	}
+	return ""
+}
+
+// toLogical names physical longhand p (as the cascade expands a logical
+// shorthand, for ltr horizontal text) by its logical side.
+func toLogical(p, axis string) string {
+	sides := map[string]string{"left": "inline-start", "right": "inline-end"}
+	if axis == "block" {
+		sides = map[string]string{"top": "block-start", "bottom": "block-end"}
+	}
+	if s, ok := sides[p]; ok {
+		return "inset-" + s // (inset's longhands are top, left…)
+	}
+	for phys, s := range sides {
+		if i := strings.Index(p, "-"+phys); i >= 0 {
+			return p[:i] + "-" + s + p[i+1+len(phys):]
+		}
+	}
+	return p
+}
+
+func (b *Block) index(name string) int {
+	for i, d := range b.Decls {
+		if d.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (b *Block) put(d Decl) {
+	if i := b.index(d.Name); i >= 0 {
+		b.Decls[i] = d
+		return
+	}
+	b.Decls = append(b.Decls, d)
+}
+
+// Set sets a property (a shorthand sets its longhands); an empty value
+// removes it. It returns false for a value the property doesn't take.
+func (b *Block) Set(name, value string, important bool, valid Valid) bool {
+	name = CSSOMName(name)
+	if strings.TrimSpace(value) == "" {
+		b.Remove(name)
+		return true
+	}
+	return b.set(name, strings.TrimSpace(value), important, valid)
+}
+
+// set sets name to raw (its value as written, trimmed).
+func (b *Block) set(name, raw string, important bool, valid Valid) bool {
+	if strings.HasPrefix(name, "--") {
+		b.put(Decl{Name: name, Value: raw, Important: important})
+		return true
+	}
+	ts := css.TrimWS(css.Tokenize(raw))
+	pending := hasVar(ts) // (kept as written, until substituted)
+	if len(ts) == 0 || valid != nil && !valid(name, ts) {
+		return false
+	}
+	lh := CSSOMLonghands(name)
+	if lh == nil {
+		// A legacy name for one longhand (page-break-before is
+		// break-before) sets that longhand.
+		if _, legacy := shorthands[name]; legacy {
+			if ls := expand(name, ts, "ltr"); len(ls) == 1 {
+				b.put(Decl{Name: ls[0].name, Value: Normalize(ls[0].name, ls[0].value), Important: important})
+				return true
+			}
+			return false
+		}
+		v := raw
+		if !pending {
+			v = Normalize(name, ts)
+		}
+		b.put(Decl{Name: name, Value: v, Important: important})
+		return true
+	}
+	vals := make([]string, len(lh))
+	if pending {
+		// (pending substitution: each longhand's is the shorthand's)
+		for i := range vals {
+			vals[i] = ""
+		}
+	} else {
+		ls := expand(name, ts, "ltr")
+		if ls == nil {
+			if valid == nil {
+				return false
+			}
+			// (one the styler takes, but that this can't split: kept
+			// whole, so it still styles)
+			b.put(Decl{Name: name, Value: Normalize(name, ts), Important: important})
+			return true
+		}
+		phys := shorthands[name].parts("ltr")
+		got := map[string][]css.Token{}
+		for _, l := range ls {
+			got[l.name] = l.value
+		}
+		for i := range lh {
+			p := lh[i]
+			if i < len(phys) {
+				p = phys[i]
+			}
+			v, ok := got[p]
+			if !ok {
+				v = initial(p)
+			}
+			if len(v) == 0 {
+				vals[i] = "initial"
+			} else {
+				vals[i] = Normalize(lh[i], v)
+			}
+		}
+	}
+	b.next++
+	g := b.next
+	if b.groups == nil {
+		b.groups = map[int]group{}
+	}
+	gv := raw
+	if !pending {
+		gv = Normalize(name, ts)
+	}
+	b.groups[g] = group{name, gv}
+	for i, l := range lh {
+		b.put(Decl{Name: l, Value: vals[i], Important: important, group: g})
+	}
+	return true
+}
+
+func hasVar(ts []css.Token) bool {
+	for _, t := range ts {
+		if t.Kind == css.Function && (strings.EqualFold(t.Value, "var") || strings.EqualFold(t.Value, "env") || strings.EqualFold(t.Value, "attr")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Remove removes a property (a shorthand, its longhands), returning its
+// value as it was.
+func (b *Block) Remove(name string) string {
+	name = CSSOMName(name)
+	old := b.Get(name)
+	names := []string{name} // (a shorthand's, and it if kept whole)
+	if lh := CSSOMLonghands(name); lh != nil {
+		names = append(names, lh...)
+	}
+	b.Decls = slices.DeleteFunc(b.Decls, func(d Decl) bool { return slices.Contains(names, d.Name) })
+	return old
+}
+
+// Get is a property's value ("" when it isn't set; a shorthand's when
+// all its longhands are, and they make one).
+func (b *Block) Get(name string) string {
+	name = CSSOMName(name)
+	if lh := CSSOMLonghands(name); lh != nil {
+		if i := b.index(name); i >= 0 {
+			return b.Decls[i].Value // (kept whole)
+		}
+		v, _ := b.shorthand(name, lh)
+		return v
+	}
+	if i := b.index(name); i >= 0 {
+		return b.Decls[i].Value
+	}
+	if sh, legacy := shorthands[name]; legacy {
+		if parts := sh.parts("ltr"); len(parts) == 1 {
+			if i := b.index(parts[0]); i >= 0 {
+				return ShorthandOne(name, b.Decls[i].Value) // (a legacy name: as it says its longhand's)
+			}
+		}
+	}
+	return ""
+}
+
+// ShorthandOne is a legacy one-longhand name's value from its
+// longhand's.
+func ShorthandOne(name, v string) string {
+	if isWide(v) {
+		return v
+	}
+	if s, ok := ShorthandValue(name, "ltr", func(string) string { return v }); ok {
+		return s
+	}
+	return v
+}
+
+// Priority is "important" for an important property (a shorthand, when
+// all its longhands are), else "".
+func (b *Block) Priority(name string) string {
+	name = CSSOMName(name)
+	names := []string{name}
+	if lh := CSSOMLonghands(name); lh != nil {
+		names = lh
+	}
+	for _, n := range names {
+		i := b.index(n)
+		if i < 0 || !b.Decls[i].Important {
+			return ""
+		}
+	}
+	return "important"
+}
+
+// shorthand is shorthand name's value from its longhands lh, if they're
+// all set, alike in importance, and make one.
+func (b *Block) shorthand(name string, lh []string) (string, bool) {
+	ds := make([]Decl, len(lh))
+	for i, l := range lh {
+		j := b.index(l)
+		if j < 0 {
+			return "", false
+		}
+		ds[i] = b.Decls[j]
+		if ds[i].Important != ds[0].Important {
+			return "", false
+		}
+	}
+	vals := make([]string, len(ds))
+	same, group := true, ds[0].group
+	for i, d := range ds {
+		vals[i] = d.Value
+		same = same && d.Value == ds[0].Value
+		if d.group != group {
+			group = 0
+		}
+	}
+	if same && isWide(vals[0]) {
+		return vals[0], true
+	}
+	for _, v := range vals {
+		if v == "" || isWide(v) {
+			// (set by a shorthand with var(), or keywords for some)
+			if g, ok := b.groups[group]; ok && g.name == name {
+				return g.value, true
+			}
+			return "", false
+		}
+	}
+	switch name {
+	case "margin", "padding", "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding":
+		return collapse4(vals), true
+	case "border-radius":
+		if !strings.Contains(strings.Join(vals, " "), " ") {
+			return collapse4(vals), true
+		}
+	case "gap", "overflow", "overscroll-behavior", "place-content", "place-items", "place-self":
+		if vals[0] == vals[1] {
+			return vals[0], true
+		}
+		return vals[0] + " " + vals[1], true
+	case "background-position", "mask-position":
+		return vals[0] + " " + vals[1], true
+	}
+	if len(lh) == 2 && logicalAxis(name) != "" {
+		if vals[0] == vals[1] {
+			return vals[0], true
+		}
+		return vals[0] + " " + vals[1], true
+	}
+	if g, ok := b.groups[group]; ok && g.name == name {
+		return g.value, true
+	}
+	if s, ok := ShorthandValue(name, "ltr", func(l string) string {
+		if i := slices.Index(lh, l); i >= 0 {
+			return vals[i]
+		}
+		return ""
+	}); ok {
+		return s, true
+	}
+	return "", false
+}
+
+func collapse4(v []string) string {
+	switch {
+	case v[3] != v[1]:
+		return strings.Join(v, " ")
+	case v[2] != v[0]:
+		return v[0] + " " + v[1] + " " + v[2]
+	case v[1] != v[0]:
+		return v[0] + " " + v[1]
+	}
+	return v[0]
+}
+
+// Text is the block serialized (cssText): each declaration, longhands
+// as their shorthands where they make them, at the first's place.
+func (b *Block) Text() string {
+	cssomOnce.Do(cssomInit)
+	done := make([]bool, len(b.Decls))
+	var parts []string
+	emit := func(name, v string, imp bool) {
+		s := name + ": " + v
+		if imp {
+			s += " !important"
+		}
+		parts = append(parts, s+";")
+	}
+	// A shorthand set with var() whose longhands no longer all come
+	// from it can't be written as them: it's written as it was set, first,
+	// so the declarations that took some of them over come after it.
+	broken := map[int][]int{} // position → groups (all first)
+	seen := map[int]bool{}
+	for _, d := range b.Decls {
+		if d.Value != "" || d.group == 0 || seen[d.group] {
+			continue
+		}
+		seen[d.group] = true
+		g := b.groups[d.group]
+		lh := CSSOMLonghands(g.name)
+		if _, ok := b.shorthand(g.name, lh); ok {
+			continue
+		}
+		broken[0] = append(broken[0], d.group)
+	}
+next:
+	for i, d := range b.Decls {
+		for _, g := range broken[i] {
+			emit(b.groups[g].name, b.groups[g].value, d.Important)
+			for j, e := range b.Decls {
+				if e.group == g {
+					done[j] = true
+				}
+			}
+		}
+		if done[i] {
+			continue
+		}
+		for _, sh := range cssomOf[d.Name] {
+			lh := cssomLong[sh]
+			free := true
+			for _, l := range lh {
+				if j := b.index(l); j < 0 || done[j] {
+					free = false
+					break
+				}
+			}
+			if !free {
+				continue
+			}
+			if v, ok := b.shorthand(sh, lh); ok {
+				emit(sh, v, d.Important)
+				for _, l := range lh {
+					done[b.index(l)] = true
+				}
+				continue next
+			}
+		}
+		done[i] = true
+		if d.Value == "" {
+			continue // (a longhand of a shorthand with var(), which didn't make it)
+		}
+		emit(d.Name, d.Value, d.Important)
+	}
+	return strings.Join(parts, " ")
+}
+
+// Normalize writes a specified value as Chrome serializes it: one space
+// between words, ", " between list items, " / " for slashes, keywords,
+// units and functions in lower case (names that are the page's, as in
+// font-family or animation-name, as written), legacy sRGB colours (#hex,
+// rgb(), hsl(), hwb()) as rgb() or rgba(), numbers plainly, strings and
+// url()s quoted.
+func Normalize(name string, ts []css.Token) string {
+	ts = css.TrimWS(ts)
+	if strings.HasPrefix(name, "--") {
+		return css.Serialize(ts)
+	}
+	n := normalizer{keepCase: caseKept[name]}
+	n.tokens(ts)
+	return strings.TrimSpace(n.sb.String())
+}
+
+// caseKept are properties whose identifiers include the page's names.
+var caseKept = map[string]bool{
+	"font-family": true, "font": true, "animation": true, "animation-name": true,
+	"grid-area": true, "grid-row": true, "grid-column": true, "grid-row-start": true, "grid-row-end": true,
+	"grid-column-start": true, "grid-column-end": true, "grid": true, "grid-template": true,
+	"grid-template-rows": true, "grid-template-columns": true, "grid-template-areas": true,
+	"counter-reset": true, "counter-increment": true, "counter-set": true, "list-style": true, "list-style-type": true,
+	"view-transition-name": true, "view-transition-class": true, "container": true, "container-name": true,
+	"page": true, "font-palette": true, "font-variant-alternates": true, "content": true,
+	"animation-timeline": true, "scroll-timeline": true, "scroll-timeline-name": true, "view-timeline": true,
+	"view-timeline-name": true, "timeline-scope": true, "-webkit-locale": true, "quotes": true,
+}
+
+type normalizer struct {
+	sb       strings.Builder
+	keepCase bool
+	space    bool // a space is due before the next word
+}
+
+func (n *normalizer) word(s string) {
+	if n.space && n.sb.Len() > 0 {
+		n.sb.WriteByte(' ')
+	}
+	n.space = false
+	n.sb.WriteString(s)
+}
+
+// glue writes s with no space before it.
+func (n *normalizer) glue(s string) {
+	n.space = false
+	n.sb.WriteString(s)
+}
+
+func (n *normalizer) tokens(ts []css.Token) {
+	for i := 0; i < len(ts); i++ {
+		t := ts[i]
+		switch t.Kind {
+		case css.Whitespace:
+			n.space = true
+		case css.Comma:
+			n.glue(",")
+			n.space = true
+		case css.Delim:
+			if t.Value == "/" {
+				n.space = true
+				n.word("/")
+				n.space = true
+				continue
+			}
+			n.word(t.Value)
+			if t.Value == "+" || t.Value == "-" || t.Value == "*" {
+				// (in calc(), between terms: spaced as written)
+				n.space = i+1 < len(ts) && ts[i+1].Kind == css.Whitespace
+			}
+		case css.Ident:
+			v := t.Value
+			if !n.keepCase && !strings.HasPrefix(v, "--") {
+				v = strings.ToLower(v)
+			}
+			n.word(css.Token{Kind: css.Ident, Value: v}.String())
+		case css.Hash:
+			if c, ok := ParseColor("#" + t.Value); ok {
+				n.word(c.String())
+			} else {
+				n.word(t.String())
+			}
+		case css.String:
+			n.word(quote(t.Value))
+		case css.URL:
+			n.word("url(" + quote(t.Value) + ")")
+		case css.Number:
+			n.word(num(t.Num))
+		case css.Percentage:
+			n.word(num(t.Num) + "%")
+		case css.Dimension:
+			n.word(num(t.Num) + strings.ToLower(t.Unit))
+		case css.Function, css.LParen, css.LBracket:
+			inner, end := css.Block(ts, i)
+			fn := strings.ToLower(t.Value)
+			if t.Kind == css.Function {
+				if c, ok := legacyColor(fn, ts[i:end]); ok {
+					n.word(c)
+					i = end - 1
+					continue
+				}
+				if fn == "url" || fn == "src" {
+					// (a quoted url("…"))
+					n.word(fn + "(")
+				} else {
+					name := fn
+					if n.keepCase || fn == "var" {
+						name = t.Value
+					}
+					n.word(css.Token{Kind: css.Function, Value: name}.String())
+				}
+			} else {
+				n.word(t.String())
+			}
+			keep := n.keepCase
+			if t.Kind == css.Function && fn == "var" {
+				n.keepCase = true // (custom property names, fallbacks as written)
+			}
+			n.tokens(css.TrimWS(inner))
+			n.keepCase = keep
+			if t.Kind == css.LBracket {
+				n.glue("]")
+			} else {
+				n.glue(")")
+			}
+			i = end - 1
+		default:
+			n.word(t.String())
+		}
+	}
+}
+
+// legacyColor is an rgb(), rgba(), hsl(), hsla() or hwb() colour with
+// literal arguments, as rgb() or rgba() (Chrome's serialization of
+// them); ok is false for others.
+func legacyColor(fn string, ts []css.Token) (string, bool) {
+	switch fn {
+	case "rgb", "rgba", "hsl", "hsla", "hwb":
+	default:
+		return "", false
+	}
+	for _, t := range ts[1:] {
+		switch {
+		case t.Kind == css.Function, t.Kind == css.Ident:
+			return "", false // (var(), calc(), from, none)
+		}
+	}
+	c, ok := parseColor(ts, colorCtx{})
+	if !ok {
+		return "", false
+	}
+	return c.String(), true
+}
+
+// num writes a number as CSS serializes one: at most six significant
+// digits, without exponent or needless zeros.
+func num(f float64) string {
+	if f == 0 {
+		return "0"
+	}
+	if f == math.Trunc(f) {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	if math.Abs(f) < 1e21 {
+		p := math.Pow(10, 6-math.Ceil(math.Log10(math.Abs(f))))
+		if r := math.Round(f*p) / p; !math.IsInf(r, 0) && !math.IsNaN(r) {
+			f = r
+		}
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+// quote writes s as a CSS string: in double quotes, " and \ escaped.
+func quote(s string) string {
+	var sb strings.Builder
+	sb.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			sb.WriteByte('\\')
+			sb.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			sb.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
+}
+
+// Len is how many declarations it has; Item is the i'th's name.
+func (b *Block) Len() int { return len(b.Decls) }
+
+func (b *Block) Item(i int) string {
+	if i < 0 || i >= len(b.Decls) {
+		return ""
+	}
+	return b.Decls[i].Name
+}

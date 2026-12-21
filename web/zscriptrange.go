@@ -64,6 +64,19 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		it.Ref, it.Before = n, c.Arg(2).Truthy()
 		return js.Undefined
 	})
+	// styleDecl(text, check, changed, rule): a rule's declarations as a
+	// CSSStyleDeclaration (zstyledecl.go), changed(text) called when a
+	// script changes them.
+	host.SetOperation("styleDecl", 4, func(c js.Call) js.Value {
+		cb, parent := c.Arg(2), c.Arg(3)
+		st := &inlineStyle{e: e, parent: parent}
+		st.src = memSrc(c.Arg(0).String(), c.Arg(1).Truthy(), func(t string) {
+			if cb.Object() != nil {
+				e.call(cb, js.Undefined, vm.ToValue(t))
+			}
+		})
+		return e.branded(vm.NewDynamicObject(st, nil), "CSSStyleDeclaration").Value()
+	})
 	host.SetOperation("rangeBound", 2, func(c js.Call) js.Value {
 		r := of(c.Arg(0))
 		switch c.Arg(1).ToInteger() {

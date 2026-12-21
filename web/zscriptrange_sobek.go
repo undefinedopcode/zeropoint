@@ -58,6 +58,16 @@ func (e *scriptEnv) rangeOps(host *sobek.Object) {
 		it.Ref, it.Before = n, c.Argument(2).ToBoolean()
 		return sobek.Undefined()
 	})
+	host.Set("styleDecl", func(c sobek.FunctionCall) sobek.Value {
+		cb, parent := c.Argument(2), c.Argument(3)
+		st := &inlineStyle{e: e, parent: parent}
+		st.src = memSrc(c.Argument(0).String(), c.Argument(1).ToBoolean(), func(t string) {
+			if _, ok := sobek.AssertFunction(cb); ok {
+				e.call(cb, sobek.Undefined(), vm.ToValue(t))
+			}
+		})
+		return e.branded(vm.NewDynamicObject(st), "CSSStyleDeclaration")
+	})
 	host.Set("rangeBound", func(c sobek.FunctionCall) sobek.Value {
 		r := of(c.Argument(0))
 		switch c.Argument(1).ToInteger() {

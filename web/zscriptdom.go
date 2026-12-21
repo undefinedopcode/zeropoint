@@ -4,7 +4,6 @@ package web
 
 import (
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1559,7 +1558,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	}
 	e.acc(el, "style", func(n *dom.Node) any {
 		return e.same(n, "style", func() *js.Object {
-			return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, n: n}, nil), "CSSStyleDeclaration")
+			return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, src: inlineSrc(e, n), parent: js.Undefined}, nil), "CSSStyleDeclaration")
 		})
 	},
 		func(n *dom.Node, v js.Value) { n.SetAttr("style", v.String()) })
@@ -1798,143 +1797,24 @@ func (d *dataset) Keys() []string {
 
 // ------------------------------------------------------------- style --
 
-// inlineStyle is an element's style attribute as a CSSStyleDeclaration.
+// inlineStyle is a CSSStyleDeclaration: an element's style attribute,
+// or a rule's declarations (zstyledecl.go).
 type inlineStyle struct {
-	e *scriptEnv
-	n *dom.Node
-	// attr is the style attribute last parsed, into ds (ok: there's one).
-	attr string
-	ds   []decl
-	ok   bool
-	fns  map[string]js.Value // its methods, made once
+	e   *scriptEnv
+	src styleSrc
+	// parent is its rule (parentRule), or null.
+	parent js.Value
+	fns    map[string]js.Value // its methods, made once
 	// extra are its other properties (names that aren't CSS ones, set
 	// by the page: in browsers, ordinary properties of the object)
 	extra map[string]js.Value
 }
 
-type decl struct{ prop, value, prio string }
+func (st *inlineStyle) blk() *style.Block { return st.src.block(st.e) }
 
-// decls splits a style attribute into declarations (keeping their order).
-func decls(s string) []decl {
-	var out []decl
-	depth, quote := 0, rune(0)
-	start := 0
-	flush := func(end int) {
-		part := strings.TrimSpace(s[start:end])
-		if k, v, ok := strings.Cut(part, ":"); ok {
-			v = strings.TrimSpace(v)
-			prio := ""
-			if i := strings.LastIndex(strings.ToLower(v), "!important"); i >= 0 && strings.TrimSpace(v[i+10:]) == "" {
-				v, prio = strings.TrimSpace(v[:i]), "important"
-			}
-			out = append(out, decl{cssName(strings.TrimSpace(k)), v, prio})
-		}
-	}
-	for i, r := range s {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			}
-		case r == '"' || r == '\'':
-			quote = r
-		case r == '(':
-			depth++
-		case r == ')':
-			depth--
-		case r == ';' && depth == 0:
-			flush(i)
-			start = i + 1
-		}
-	}
-	flush(len(s))
-	return out
-}
+func (st *inlineStyle) get(prop string) string { return st.blk().Get(prop) }
 
-// decls are the element's style attribute's declarations (shared: not
-// to be changed).
-func (st *inlineStyle) decls() []decl {
-	if a := st.n.Attr("style"); !st.ok || a != st.attr {
-		st.attr, st.ds, st.ok = a, decls(a), true
-	}
-	return st.ds
-}
-
-func (st *inlineStyle) write(ds []decl) {
-	var parts []string
-	for _, d := range ds {
-		p := d.prop + ": " + d.value
-		if d.prio != "" {
-			p += " !important"
-		}
-		parts = append(parts, p+";")
-	}
-	if len(parts) == 0 {
-		st.n.RemoveAttr("style")
-		return
-	}
-	st.n.SetAttr("style", strings.Join(parts, " "))
-}
-
-func (st *inlineStyle) get(prop string) string {
-	if l, ok := strings.CutPrefix(prop, "page-"); ok && strings.HasPrefix(l, "break-") {
-		if v := st.get(l); v != "" {
-			return style.LegacyBreak(v) // (a legacy shorthand: its longhand's, as it says it)
-		}
-	}
-	for _, d := range st.decls() {
-		if d.prop == prop {
-			return d.value
-		}
-	}
-	return ""
-}
-
-// valid says whether value is one prop takes, as the page's styler
-// parses it: an invalid one is ignored, as browsers ignore it. A
-// property the styler doesn't know is taken as it is (custom ones too).
-func (st *inlineStyle) valid(prop, value string) bool {
-	if strings.HasPrefix(prop, "--") || st.e.d == nil || st.e.d.styler == nil {
-		return true
-	}
-	sty := st.e.d.styler
-	if !sty.Supports(prop, css.Tokenize("initial")) {
-		return true
-	}
-	return sty.Supports(prop, css.TrimWS(css.Tokenize(value)))
-}
-
-func (st *inlineStyle) set(prop, value, prio string) {
-	value = strings.TrimSpace(value)
-	if l, ok := strings.CutPrefix(prop, "page-"); ok && strings.HasPrefix(l, "break-") {
-		// A legacy shorthand sets its longhand.
-		if value != "" && !st.valid(prop, value) {
-			return
-		}
-		if strings.EqualFold(value, "always") {
-			value = "page"
-		}
-		prop = l
-	}
-	ds := slices.Clone(st.decls())
-	if value != "" && !st.valid(prop, value) {
-		return
-	}
-	for i, d := range ds {
-		if d.prop == prop {
-			if value == "" {
-				ds = append(ds[:i], ds[i+1:]...)
-			} else {
-				ds[i].value, ds[i].prio = value, prio
-			}
-			st.write(ds)
-			return
-		}
-	}
-	if value != "" {
-		st.write(append(ds, decl{prop, value, prio}))
-	}
-}
+func (st *inlineStyle) set(prop, value, prio string) { st.src.set(st.e, prop, value, prio) }
 
 // propName is a style property as scripts name it (backgroundColor,
 // "background-color", cssFloat, --custom).
@@ -1965,11 +1845,14 @@ func (st *inlineStyle) Get(k string) (js.Value, bool) {
 	vm := st.e.vm
 	switch k {
 	case "cssText":
-		return vm.ToValue(st.n.Attr("style")), true
+		return vm.ToValue(st.blk().Text()), true
 	case "length":
-		return vm.ToValue(len(st.decls())), true
+		return vm.ToValue(st.blk().Len()), true
 	case "parentRule":
-		return js.Null, true
+		if st.parent.IsUndefined() {
+			return js.Null, true
+		}
+		return st.parent, true
 	case "getPropertyValue", "getPropertyPriority", "setProperty", "removeProperty", "item", "toString":
 		f := st.fns[k]
 		if f.IsUndefined() {
@@ -1982,8 +1865,8 @@ func (st *inlineStyle) Get(k string) (js.Value, bool) {
 		return f, true
 	}
 	if i, ok := styleIndex(k); ok {
-		if ds := st.decls(); i < len(ds) {
-			return vm.ToValue(ds[i].prop), true
+		if b := st.blk(); i < b.Len() {
+			return vm.ToValue(b.Item(i)), true
 		}
 		return js.Undefined, false
 	}
@@ -2016,12 +1899,7 @@ func (st *inlineStyle) method(k string) js.Value {
 		return vm.ToValue(func(p string) string { return st.get(cssName(p)) })
 	case "getPropertyPriority":
 		return vm.ToValue(func(p string) string {
-			for _, d := range st.decls() {
-				if d.prop == cssName(p) {
-					return d.prio
-				}
-			}
-			return ""
+			return st.blk().Priority(cssName(p))
 		})
 	case "setProperty":
 		return vm.ToValue(func(c js.Call) js.Value {
@@ -2044,11 +1922,7 @@ func (st *inlineStyle) method(k string) js.Value {
 		})
 	case "item":
 		return vm.ToValue(func(i int) string {
-			ds := st.decls()
-			if i < 0 || i >= len(ds) {
-				return ""
-			}
-			return ds[i].prop
+			return st.blk().Item(i)
 		})
 	}
 	return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" }) // toString
@@ -2084,7 +1958,7 @@ func (st *inlineStyle) Set(k string, v js.Value) bool {
 		}
 	}
 	if k == "cssText" {
-		st.n.SetAttr("style", s)
+		st.src.setText(st.e, s)
 		return true
 	}
 	st.set(p, s, "")
@@ -2093,7 +1967,7 @@ func (st *inlineStyle) Set(k string, v js.Value) bool {
 
 func (st *inlineStyle) Has(k string) bool {
 	if i, ok := styleIndex(k); ok {
-		return i < len(st.decls())
+		return i < st.blk().Len()
 	}
 	_, extra := st.extra[k]
 	_, css := styleProp(k)
@@ -2111,7 +1985,7 @@ func (st *inlineStyle) Delete(k string) bool {
 // Keys are its indices (its attributes are its prototype's), and what
 // else the page put on it.
 func (st *inlineStyle) Keys() []string {
-	return styleOwnKeys(len(st.decls()), st.extra)
+	return styleOwnKeys(st.blk().Len(), st.extra)
 }
 
 // computedStyle is getComputedStyle's answer.
