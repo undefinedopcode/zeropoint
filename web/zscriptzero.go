@@ -393,29 +393,6 @@ func (z *Zero) scriptOpen(link string) {
 	z.restyled()
 }
 
-// scriptPushURL is history.pushState and replaceState: the address
-// changes (to link; "" keeps it), the page stays, and the entry has the
-// state the document d gave.
-func (z *Zero) scriptPushURL(link string, replace bool, state any, d *zeroDoc) {
-	z.mu.Lock()
-	cur, ok := z.hist.Current()
-	if ok {
-		cur.ScrollY = z.scrollY
-		if link == "" {
-			link = cur.URL
-		}
-	}
-	if replace && ok {
-		cur.URL, cur.State, cur.StateOf = link, state, d
-	} else {
-		e := z.hist.PushSame(link)
-		e.State, e.StateOf = state, d
-	}
-	z.effects = append(z.effects, zp.WebNavigated{URL: link})
-	z.mu.Unlock()
-	z.restyled()
-}
-
 // scriptNavigate is location.href = …: the page goes (a fragment just
 // scrolls).
 func (z *Zero) scriptNavigate(link string, replace bool) {
@@ -921,7 +898,7 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 	old := cur.URL
 	cur.ScrollY = z.scrollY
 	if replace {
-		cur.URL, cur.State, cur.StateOf = to, nil, nil
+		cur.URL, cur.State, cur.StateOf, cur.ID, cur.NavState, cur.NavStateOf = to, nil, nil, navKey(), nil, nil
 	} else {
 		z.hist.PushSame(to)
 	}
@@ -930,6 +907,11 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 	frag := u.Fragment
 	e.post(func() { z.scrollToID(frag) })
 	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment, old, to)
+	kind := "push"
+	if replace {
+		kind = "replace"
+	}
+	z.navCommitted(kind)
 	return true
 }
 

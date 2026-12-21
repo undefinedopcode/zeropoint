@@ -19,7 +19,6 @@ api.geolocation.present
 api.imageDecoder
 api.mediaCapabilities
 api.misc.present
-api.navigation
 api.observable
 api.opfs
 api.performance.now

@@ -1785,6 +1785,16 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			if u := c.Arg(2); !u.IsUndefined() && !u.IsNull() && u.String() != "" {
 				link = o.historyURL(u.String(), replace)
 			}
+			kind, to := "push", link
+			if replace {
+				kind = "replace"
+			}
+			if to == "" {
+				to = o.docURL().String()
+			}
+			if o.z.navFire(navEv{kind: kind, url: to, sameDoc: true}) == "cancel" {
+				return js.Undefined
+			}
 			o.z.scriptPushURL(link, replace, state, o.d)
 			return js.Undefined
 		}
@@ -1810,7 +1820,10 @@ func (e *scriptEnv) navigateTo(s string, replace bool) {
 	e.navigate(e.caller().resolve(s), replace)
 }
 
-func (e *scriptEnv) navigate(s string, replace bool) {
+func (e *scriptEnv) navigate(s string, replace bool) { e.navigateNav(s, replace, false) }
+
+// navigateNav is navigate; quiet: the page has had the navigate event.
+func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 	to := e.resolve(s)
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
 		if e.z.ownScriptsOff {
@@ -1829,10 +1842,18 @@ func (e *scriptEnv) navigate(s string, replace bool) {
 	if e.trace {
 		e.log("trace", "navigate to "+to+e.stackNow(8))
 	}
+	kind := "push"
+	if replace {
+		kind = "replace"
+	}
+	if !quiet && e.z.navFire(navEv{kind: kind, url: to}) != "" {
+		return // (cancelled, or the page took it)
+	}
 	if e.fragmentNavigate(to, replace) {
 		return
 	}
-	e.post(func() { e.z.scriptNavigate(to, replace) })
+	z := e.z
+	e.post(func() { z.scriptNavigate(to, replace) })
 }
 
 // String renders an error for logs.

@@ -21,6 +21,13 @@ type HistoryEntry struct {
 	// document that set it), if one was given.
 	State   any
 	StateOf any
+	// Key and ID are the Navigation API's for the entry: its slot in the
+	// history (kept when it's replaced) and the entry itself (new).
+	Key, ID string
+	// NavState is its Navigation API state (navigation.updateCurrentEntry,
+	// navigate's), a script value of NavStateOf's runtime.
+	NavState   any
+	NavStateOf any
 }
 
 // NewHistory is an empty History.
@@ -30,7 +37,7 @@ func NewHistory() *History { return &History{at: -1} }
 // a new document's.
 func (h *History) Push(url string) {
 	h.docs++
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: h.docs})
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: h.docs, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
 }
 
@@ -42,7 +49,7 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		return &h.entries[h.at]
 	}
 	doc := h.entries[h.at].Doc
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: doc})
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: doc, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
 	return &h.entries[h.at]
 }
@@ -58,6 +65,16 @@ func (h *History) Drop() {
 	if h.at < 0 && len(h.entries) > 0 {
 		h.at = 0
 	}
+}
+
+// Peek is the entry delta entries from the current one, without moving
+// (nil: there's none).
+func (h *History) Peek(delta int) *HistoryEntry {
+	to := h.at + delta
+	if h.at < 0 || to < 0 || to >= len(h.entries) {
+		return nil
+	}
+	return &h.entries[to]
 }
 
 // Go moves by delta entries, and returns the one it's at (nil: there's

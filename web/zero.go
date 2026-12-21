@@ -403,9 +403,24 @@ func (z *Zero) doForward() { z.goBy(1, true) }
 // another), and scrolled.
 func (z *Zero) go_(delta int) { z.goBy(delta, false) }
 
+// goQuiet is go_ for a traversal the page has had the navigate event of.
+func (z *Zero) goQuiet(delta int) { z.goNav(delta, false, true) }
+
 // goBy is go_; user: the user asked (not a script).
-func (z *Zero) goBy(delta int, user bool) {
+func (z *Zero) goBy(delta int, user bool) { z.goNav(delta, user, false) }
+
+// goNav is goBy; quiet: the page has had the navigate event.
+func (z *Zero) goNav(delta int, user, quiet bool) {
 	z.mu.Lock()
+	if to := z.hist.Peek(delta); to != nil && !quiet {
+		ev := navEv{kind: "traverse", url: to.URL, user: user, key: to.Key, id: to.ID,
+			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && !z.loading}
+		z.mu.Unlock()
+		if z.navFire(ev) == "cancel" && ev.sameDoc {
+			return
+		}
+		z.mu.Lock()
+	}
 	var from string
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY, from = z.scrollY, e.URL
@@ -428,6 +443,7 @@ func (z *Zero) goBy(delta int, user bool) {
 		f, _ := url.Parse(from)
 		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to)
 		z.scrollTo(y)
+		z.navCommitted("traverse")
 		return
 	}
 	z.navigate(u, "", false, navOpts{restore: y, restoreSet: true, user: user})
@@ -439,12 +455,18 @@ func (z *Zero) loadingNow() bool {
 	return z.loading
 }
 
-func (z *Zero) doReload() {
+func (z *Zero) doReload() { z.reloadNav(false) }
+
+// reloadNav is doReload; quiet: the page has had the navigate event.
+func (z *Zero) reloadNav(quiet bool) {
 	z.mu.Lock()
 	e, ok := z.hist.Current()
 	z.mu.Unlock()
 	if !ok {
 		return
+	}
+	if !quiet && z.navFire(navEv{kind: "reload", url: e.URL, user: true}) != "" {
+		return // (cancelled, or the page took it)
 	}
 	if u, err := url.Parse(e.URL); err == nil {
 		// (the user's: Sec-Fetch-User, as Chrome's reload button)
@@ -1230,7 +1252,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 
 // follow follows a link: in the page for an anchor, here, or (a new
 // window, or a scheme the engine doesn't load) by asking the app.
-func (z *Zero) follow(link string, newWindow bool) {
+func (z *Zero) follow(link string, newWindow bool) { z.followNav(link, newWindow, false) }
+
+// followNav is follow; quiet: the page has had the navigate event.
+func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if z.jsLink(link) {
 		return
 	}
@@ -1240,6 +1265,9 @@ func (z *Zero) follow(link string, newWindow bool) {
 	u, err := url.Parse(link)
 	if err != nil {
 		return
+	}
+	if !newWindow && !quiet && z.navFire(navEv{kind: "push", url: link, user: z.activated(), source: z.linkEl}) != "" {
+		return // (cancelled, or the page took it)
 	}
 	if name, ok := z.linkDownload(link); ok && z.downloadFn != nil {
 		z.linkEl = nil
@@ -1258,6 +1286,7 @@ func (z *Zero) follow(link string, newWindow bool) {
 			// (a fragment navigation: popstate, and hashchange if it's
 			// another fragment)
 			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment, old, link)
+			z.navCommitted("push")
 			return
 		}
 	}

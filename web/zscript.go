@@ -290,6 +290,7 @@ type scriptEnv struct {
 	fs             fsState                 // fullscreen.go
 	pop            popState                // popover.go
 	popHook        callable                // the prelude's popover invoker activation
+	navHook        callable                // the prelude's navigate events (navigation.go)
 	notes          notesState              // notification.go
 	noteHookFn     js.Value                // hears notifications' events
 	gp             gpState                 // gamepad.go

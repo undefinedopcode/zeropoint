@@ -397,6 +397,79 @@ func (e *scriptEnv) setupNet() {
 		e.popHook, _ = assertFunction(c.Arg(0))
 		return js.Undefined
 	})
+	// The Navigation API (navigation.go): navHook(fn), fn(phase, info)
+	// being the page's navigate events ("navigate": its answer) and
+	// commits ("commit"); navInfo() the entries ([url, key, id, same
+	// document] each, then the current one's index); navState(i), an
+	// entry's state; navSetState(v), the current entry's; navDo(kind,
+	// url, replace, state, hasState) a navigation whose navigate event
+	// the page fired: "same" (the address changes in the document),
+	// "push" or "replace" (to url), "traverse" (by url's number of
+	// entries), "reload".
+	host.SetOperation("navHook", 1, func(c js.Call) js.Value {
+		e.navHook, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	host.SetOperation("navInfo", 0, func(c js.Call) js.Value {
+		es, at := e.z.navEntries()
+		var out []any
+		e.z.mu.Lock()
+		doc := 0
+		if e.d != nil {
+			doc = e.d.histDoc
+		}
+		e.z.mu.Unlock()
+		for _, h := range es {
+			out = append(out, []any{h.URL, h.Key, h.ID, h.Doc == doc})
+		}
+		return vm.ToValue([]any{out, at})
+	})
+	host.SetOperation("navState", 1, func(c js.Call) js.Value {
+		es, _ := e.z.navEntries()
+		i := int(c.Arg(0).ToInteger())
+		if i < 0 || i >= len(es) || es[i].NavStateOf != e.d {
+			return js.Undefined
+		}
+		if v, ok := es[i].NavState.(js.Value); ok {
+			return v
+		}
+		return js.Undefined
+	})
+	host.SetOperation("navSetState", 1, func(c js.Call) js.Value {
+		v := e.clone(c.Arg(0))
+		z := e.z
+		z.mu.Lock()
+		if h, ok := z.hist.Current(); ok {
+			h.NavState, h.NavStateOf = v, e.d
+		}
+		z.mu.Unlock()
+		return js.Undefined
+	})
+	host.SetOperation("navDo", 5, func(c js.Call) js.Value {
+		z, to, replace := e.z, c.Arg(1).String(), c.Arg(2).Truthy()
+		switch c.Arg(0).String() {
+		case "same":
+			var st any
+			has := c.Arg(4).Truthy()
+			if has {
+				st = e.clone(c.Arg(3))
+			}
+			z.pushURL(to, replace, nil, e.d, st, has)
+			kind := "push"
+			if replace {
+				kind = "replace"
+			}
+			z.navCommitted(kind)
+		case "push", "replace":
+			e.navigateNav(to, replace, true) // (state for another document isn't kept)
+		case "traverse":
+			delta := int(c.Arg(1).ToInteger())
+			e.post(func() { z.navPost(func() { z.goQuiet(delta) }) })
+		case "reload":
+			e.post(func() { z.navPost(func() { z.reloadNav(true) }) })
+		}
+		return js.Undefined
+	})
 	// markDDA(o): o gets [[IsHTMLDDA]] (document.all).
 	host.SetOperation("markDDA", 1, func(c js.Call) js.Value {
 		if o := c.Arg(0).Object(); o != nil {
@@ -1045,4 +1118,34 @@ func (e *scriptEnv) popInvoke(b *dom.Node) bool {
 		return err
 	})
 	return acted
+}
+
+// navCall hands the prelude's navigation hook a navigation (phase
+// "navigate": the page's navigate event, whose answer it returns) or a
+// commit ("commit").
+func (e *scriptEnv) navCall(phase string, ev navEv) string {
+	f := e.navHook
+	if f == nil {
+		return ""
+	}
+	o := e.vm.NewObject()
+	o.Set("kind", js.Str(ev.kind))
+	o.Set("url", js.Str(ev.url))
+	o.Set("user", js.Bool(ev.user))
+	o.Set("key", js.Str(ev.key))
+	o.Set("id", js.Str(ev.id))
+	o.Set("sameDoc", js.Bool(ev.sameDoc))
+	o.Set("form", js.Bool(ev.form))
+	if ev.source != nil {
+		o.Set("source", e.wrap(ev.source))
+	}
+	var out string
+	e.guard("a navigation", func() error {
+		r, err := f(js.Undefined, js.Str(phase), o.Value())
+		if err == nil && !r.IsUndefined() {
+			out = r.String()
+		}
+		return err
+	})
+	return out
 }

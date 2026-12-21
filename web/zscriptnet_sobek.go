@@ -995,3 +995,6 @@ func (e *scriptEnv) popInvoke(b *dom.Node) bool {
 	})
 	return acted
 }
+
+// navCall: the sobek build has no Navigation API.
+func (e *scriptEnv) navCall(string, navEv) string { return "" }

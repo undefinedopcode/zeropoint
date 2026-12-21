@@ -306,7 +306,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 		e.curEvent = obj
 		r := e.call(h, this, obj)
 		e.curEvent = prev
-		if b, ok := r.Export().(bool); ok && !b && ev.typ != "beforeunload" {
+		if r != nil && r.StrictEquals(e.vm.ToValue(false)) && ev.typ != "beforeunload" { // (not Export: a window's graph is huge)
 			if ev.cancelable {
 				ev.prevented = true
 			}

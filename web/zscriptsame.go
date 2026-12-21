@@ -183,7 +183,7 @@ func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, phase int) {
 		if phase != 1 && hasH && !h.IsUndefined() && !h.IsNull() {
 			g.calls++
 			r := g.call(h, this, obj.Value())
-			if b, ok := r.Export().(bool); ok && !b && ev.cancelable {
+			if b, ok := r.AsBool(); ok && !b && ev.cancelable {
 				ev.prevented = true
 			}
 		}

@@ -789,6 +789,9 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 			return
 		}
 	}
+	if z.navFire(navEv{kind: "push", url: link, user: z.activated(), form: true}) != "" {
+		return // (cancelled, or the page took it)
+	}
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY

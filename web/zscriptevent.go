@@ -308,7 +308,9 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 		e.curEvent = obj.Value()
 		r := e.call(h, this, obj.Value())
 		e.curEvent = prev
-		if b, ok := r.Export().(bool); ok && !b && ev.typ != "beforeunload" {
+		// (a handler returning false cancels; not Export: what it returns
+		// may be a window, whose graph Export would walk)
+		if b, ok := r.AsBool(); ok && !b && ev.typ != "beforeunload" {
 			if ev.cancelable {
 				ev.prevented = true
 			}
