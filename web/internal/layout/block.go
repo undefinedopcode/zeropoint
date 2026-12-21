@@ -27,6 +27,7 @@ type Layout struct {
 	Memo *Memo
 
 	signed bool // the tree's boxes have their signatures
+	vh     float32 // the viewport's height (the initial containing block's)
 
 	intrinsic map[*Box][2]float32
 	heights   map[hkey]float32
@@ -124,6 +125,8 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 		}
 		defer func() { l.Images = live }()
 	}
+	l.vh = h
+	l.prepVertical(root, false)
 	if l.Memo != nil {
 		l.Memo.turn(root, w, h)
 		l.sign(root, 0)
@@ -300,6 +303,10 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 // formatting context it's in (nil: it starts one), with its containing
 // block's content box starting at cx and its border box's top at by.
 func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by float32) {
+	if orthogonal(b) {
+		l.orthogonal(b, cbW, cbH)
+		return
+	}
 	b.fullAt = nil // whatever it was laid out as before, it isn't now
 	b.cols = nil
 	edges(b, cbW)

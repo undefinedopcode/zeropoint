@@ -1,0 +1,261 @@
+package layout
+
+// Vertical writing modes. An element whose writing mode is vertical in a
+// horizontal parent (an orthogonal flow's root) has its content put in
+// an anonymous block (vwrap) that's laid out horizontally, its inline
+// size the element's height, and turned a quarter (rotate(90deg), or
+// -90deg for sideways-lr) into the element's content box: lines run
+// down, and follow each other right to left. The boxes in it have their
+// styles' physical sides and sizes swapped (vstyle) so that what's
+// physical about them comes out so once it's turned. vertical-lr is
+// turned as vertical-rl is (its lines' order isn't reversed).
+
+import (
+	"math"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"golang.org/x/net/html/atom"
+)
+
+// turn is how a writing mode turns its content: a quarter clockwise
+// (1), anticlockwise (-1), or not (0).
+func turn(wm string) int {
+	switch wm {
+	case "vertical-rl", "sideways-rl", "vertical-lr":
+		return 1
+	case "sideways-lr":
+		return -1
+	}
+	return 0
+}
+
+// orthogonal says whether b is a vertical flow's root that vertical.go
+// lays out: a block container (not a table, flex or grid container, or
+// a replaced element) whose writing mode is vertical.
+func orthogonal(b *Box) bool {
+	return b.Style != nil && !b.vwrap && b.vstyle == nil && turn(b.Style.WritingMode) != 0 &&
+		(b.Kind == Block || b.Kind == Atomic) && b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) &&
+		len(b.Children) == 1 && b.Children[0].vwrap
+}
+
+// prepVertical finds the vertical flows' roots in b and puts each one's
+// content in its turned block, the styles in it swapped (once a layout:
+// a box's style may have changed in place, or been replaced).
+func (l *Layout) prepVertical(b *Box, in bool) {
+	if b == nil {
+		return
+	}
+	if !in && len(b.Children) == 1 && b.Children[0].vwrap && (b.Style == nil || turn(b.Style.WritingMode) == 0) {
+		unwrapVertical(b) // (no longer vertical)
+	}
+	if !in && b.vstyle != nil {
+		unswap(b) // (moved out of a vertical flow)
+	}
+	if in {
+		l.swapStyle(b)
+	} else if b.Style != nil && turn(b.Style.WritingMode) != 0 && (b.Kind == Block || b.Kind == Atomic) &&
+		b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && b.Node != nil &&
+		!b.Node.Is(atom.Html) && !b.Node.Is(atom.Body) { // (the viewport's writing mode: not yet)
+		l.wrapVertical(b)
+		in = true
+		b = b.Children[0]
+	}
+	for _, c := range b.Children {
+		l.prepVertical(c, in)
+	}
+	if b.Marker != nil {
+		l.prepVertical(b.Marker, in)
+	}
+}
+
+// wrapVertical gives vertical flow root b its turned block, holding what
+// it holds.
+func (l *Layout) wrapVertical(b *Box) {
+	var wr *Box
+	if len(b.Children) == 1 && b.Children[0].vwrap {
+		wr = b.Children[0]
+	} else {
+		wr = &Box{Kind: Block, Anonymous: true, Parent: b, vwrap: true}
+		wr.Children = b.Children
+		for _, c := range wr.Children {
+			c.Parent = wr
+		}
+		b.Children = []*Box{wr}
+		b.ifc, b.Lines = nil, nil
+	}
+	ws := style.Anonymous(b.Style, style.DisplayBlock)
+	ws.WritingMode = "horizontal-tb"
+	ang := math.Pi / 2
+	if turn(b.Style.WritingMode) < 0 {
+		ang = -ang
+	}
+	ws.Transforms = []style.TransformFn{{Name: "rotate", N: [16]float64{ang}}}
+	wr.Style = ws
+}
+
+// swapStyle gives b (in a turned block) its style with its physical
+// sides turned back a quarter and its width and height swapped: what's
+// at its right is at its top once turned clockwise, and so on.
+func (l *Layout) swapStyle(b *Box) {
+	if b.Style == nil {
+		return
+	}
+	orig := b.Style
+	if b.vstyle != nil && orig == b.vstyle {
+		orig = b.vorig
+	}
+	s := *orig
+	cw := true
+	if p := b.Parent; p != nil {
+		for q := p; q != nil; q = q.Parent {
+			if q.vwrap {
+				cw = q.Style == nil || len(q.Style.Transforms) == 0 || q.Style.Transforms[0].N[0] > 0
+				break
+			}
+		}
+	}
+	// i: the physical side that's this logical one (top, right, bottom,
+	// left).
+	lr := false
+	for q := b.Parent; q != nil; q = q.Parent {
+		if q.vwrap {
+			lr = q.Parent != nil && q.Parent.Style != nil && q.Parent.Style.WritingMode == "vertical-lr"
+			break
+		}
+	}
+	side := func(i int) int {
+		switch {
+		case lr:
+			// (laid out, then turned over: block-start at the left)
+			return [4]int{3, 2, 1, 0}[i]
+		case cw:
+			return (i + 1) % 4
+		}
+		return (i + 3) % 4
+	}
+	for i := range 4 {
+		s.Margin[i] = orig.Margin[side(i)]
+		s.Padding[i] = orig.Padding[side(i)]
+		s.Border[i] = orig.Border[side(i)]
+		s.Inset[i] = orig.Inset[side(i)]
+	}
+	s.Width, s.Height = orig.Height, orig.Width
+	s.MinWidth, s.MinHeight = orig.MinHeight, orig.MinWidth
+	s.MaxWidth, s.MaxHeight = orig.MaxHeight, orig.MaxWidth
+	s.OverflowX, s.OverflowY = orig.OverflowY, orig.OverflowX
+	s.WritingMode = "horizontal-tb"
+	b.vorig, b.vstyle, b.Style = orig, &s, &s
+}
+
+// orthogonal lays out vertical flow root b: its inline size (its
+// height) is its height if that's set, or else fits its content in
+// what's there (its containing block's height, or the viewport's); its
+// block size (its width) is its width if set, or else its content's.
+func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
+	b.fullAt = nil
+	b.cols = nil
+	edges(b, cbW)
+	s := b.Style
+	wr := b.Children[0]
+	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
+	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
+	inl := float32(-1)
+	if definite(s.Height, cbH) {
+		inl = l.clampH(b, contentSize(b, s.Height, cbH, false), cbH)
+	}
+	if b.forced != nil && b.forced[1] >= 0 {
+		inl = b.forced[1]
+	}
+	blk := float32(-1)
+	if !s.Width.IsAuto() {
+		blk = l.widthOf(b, cbW)
+	}
+	if b.forced != nil && b.forced[0] >= 0 {
+		blk = b.forced[0]
+	}
+	if inl < 0 {
+		avail := cbH
+		if avail < 0 {
+			avail = l.vh
+		}
+		avail = max(0, avail-vt-b.M[0]-b.M[2])
+		mn, mx := l.preferred(wr)
+		inl = l.clampH(b, max(mn, min(mx, avail)), cbH)
+	}
+	wr.forced = &[2]float32{inl, blk}
+	l.block(wr, inl, blk, true, nil, 0, 0)
+	if blk < 0 {
+		blk = wr.H
+	}
+	wr.forced = &[2]float32{inl, blk}
+	l.block(wr, inl, blk, true, nil, 0, 0)
+	if s.WritingMode == "vertical-lr" {
+		flipBlock(wr)
+	}
+	b.W, b.H = blk+hz, inl+vt
+	wr.X, wr.Y = b.B[3]+b.P[3], b.B[0]+b.P[0]
+	wr.M = [4]float32{}
+	// Its box is b's content box (what's in it is where it was laid out,
+	// before it's turned), turned about the point that puts what's in it
+	// there: a square's centre, its side the block size (clockwise) or
+	// the inline size.
+	wr.W, wr.H = blk, inl
+	o := blk / 2
+	if turn(s.WritingMode) < 0 {
+		o = inl / 2
+	}
+	wr.Style.TransformOriginX, wr.Style.TransformOriginY = style.Px(o), style.Px(o)
+	b.Baseline, b.LastBaseline = -1, -1
+	b.Lines = nil
+	b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+	b.selfCollapse = false
+}
+
+// unwrapVertical takes b's turned block away, what it held back in b
+// with their own styles.
+func unwrapVertical(b *Box) {
+	wr := b.Children[0]
+	b.Children = wr.Children
+	for _, c := range b.Children {
+		c.Parent = b
+		unswap(c)
+	}
+}
+
+// unswap gives b and what's in it their own styles back.
+func unswap(b *Box) {
+	if b.vstyle != nil {
+		if b.Style == b.vstyle {
+			b.Style = b.vorig
+		}
+		b.vorig, b.vstyle = nil, nil
+	}
+	for _, c := range b.Children {
+		unswap(c)
+	}
+}
+
+// flipBlock turns what's in b over in its block axis (a vertical-lr
+// flow's, before it's turned): its children and lines are put as far
+// from its bottom as they were from its top, each with its own edges
+// swapped top for bottom, and the same done in them.
+func flipBlock(b *Box) {
+	for _, c := range b.Children {
+		if c.Kind == Inline || c.Kind == Text {
+			continue
+		}
+		c.Y = b.H - c.Y - c.H
+		c.M[0], c.M[2] = c.M[2], c.M[0]
+		c.B[0], c.B[2] = c.B[2], c.B[0]
+		c.P[0], c.P[2] = c.P[2], c.P[0]
+		flipBlock(c)
+	}
+	for _, ln := range b.Lines {
+		ln.Y = b.H - ln.Y - ln.H
+		for i := range ln.Frags {
+			if f := &ln.Frags[i]; f.Kind == FragAtomic && f.Box != nil {
+				flipBlock(f.Box)
+			}
+		}
+	}
+}

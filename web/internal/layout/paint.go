@@ -1469,11 +1469,34 @@ type Place struct{ X, Y, W, H float32 }
 // Places is where each element laid out is (its first box), in one walk.
 func (pg *Page) Places() map[*dom.Node]Place {
 	out := map[*dom.Node]Place{}
+	// In a vertical flow, places are where they are once it's turned
+	// (vertical.go).
+	turned := identityH
+	isTurned := false
+	place := func(x, y, w, h float32) Place {
+		if !isTurned {
+			return Place{x, y, w, h}
+		}
+		x0, y0 := math.Inf(1), math.Inf(1)
+		x1, y1 := math.Inf(-1), math.Inf(-1)
+		for _, p := range [4][2]float32{{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}} {
+			qx, qy, _ := turned.project(float64(p[0]), float64(p[1]))
+			x0, y0, x1, y1 = math.Min(x0, qx), math.Min(y0, qy), math.Max(x1, qx), math.Max(y1, qy)
+		}
+		return Place{float32(x0), float32(y0), float32(x1 - x0), float32(y1 - y0)}
+	}
 	var walk func(b *Box) bool
 	walk = func(b *Box) bool {
+		if b.vwrap {
+			if m, _, ok := transformOf(b); ok {
+				saved, savedOn := turned, isTurned
+				turned, isTurned = m, true
+				defer func() { turned, isTurned = saved, savedOn }()
+			}
+		}
 		if b.Node != nil && b.Pseudo == "" && (b.Kind == Block || b.Kind == Atomic) {
 			if _, ok := out[b.Node]; !ok {
-				out[b.Node] = Place{b.X, b.Y, b.W, b.H}
+				out[b.Node] = place(b.X, b.Y, b.W, b.H)
 			}
 		}
 		for _, ln := range b.Lines {
@@ -1481,7 +1504,7 @@ func (pg *Page) Places() map[*dom.Node]Place {
 				f := &ln.Frags[i]
 				if n := f.Box.Node; n != nil && f.Box.Pseudo == "" {
 					if _, ok := out[n]; !ok {
-						out[n] = Place{f.X, f.Y, f.W, f.H}
+						out[n] = place(f.X, f.Y, f.W, f.H)
 					}
 				}
 				if f.Kind == FragAtomic {

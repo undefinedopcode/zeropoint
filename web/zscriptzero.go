@@ -230,7 +230,10 @@ func (z *Zero) scriptLayout() {
 		return
 	}
 	d := z.cur
-	if !e.domDirty && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
+	// (styled since, by scriptStyled: what changed is in Changes)
+	if !e.domDirty && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+		clear(d.styler.Changes)
+		d.styler.Changes = d.styler.Changes[:0]
 		return
 	}
 	z.laying = true

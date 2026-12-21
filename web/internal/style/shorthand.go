@@ -61,8 +61,32 @@ func fourSides(ws [][]css.Token) [][]css.Token {
 }
 
 // logical maps a logical side (inline-start…) to a physical one, for
-// horizontal writing.
+// the direction and writing mode dir has (see splitDir).
 func logical(side, dir string) string {
+	d, wm := splitDir(dir)
+	if wm != "" {
+		// Vertical: the block axis is horizontal (right to left for
+		// the -rl modes), the inline axis vertical (bottom to top for
+		// sideways-lr, and in rtl for the others).
+		up := d == "rtl"
+		if wm == "sideways-lr" {
+			up = !up
+		}
+		switch side {
+		case "block-start", "block-end":
+			if (side == "block-start") == (wm == "vertical-rl" || wm == "sideways-rl") {
+				return "right"
+			}
+			return "left"
+		case "inline-start", "inline-end":
+			if (side == "inline-start") != up {
+				return "top"
+			}
+			return "bottom"
+		}
+		return side
+	}
+	dir = d
 	switch side {
 	case "block-start":
 		return "top"
@@ -114,6 +138,12 @@ var aliases = map[string]string{
 // shorthand doesn't accept. CSS-wide keywords (inherit…) go to every
 // longhand.
 func expand(name string, v []css.Token, dir string) []longhand {
+	if _, wm := splitDir(dir); wm != "" {
+		// (in vertical writing, inline sizes are heights)
+		if a, ok := verticalSizes[name]; ok {
+			name = a
+		}
+	}
 	if a, ok := aliases[name]; ok {
 		if a == "" {
 			return nil
@@ -158,7 +188,7 @@ func expand(name string, v []css.Token, dir string) []longhand {
 		"border-end-end-radius": "bottom-right", "border-end-start-radius": "bottom-left",
 	}
 	if c, ok := logicalCorners[name]; ok {
-		if dir == "rtl" {
+		if d, _ := splitDir(dir); d == "rtl" {
 			c = map[string]string{"top-left": "top-right", "top-right": "top-left", "bottom-right": "bottom-left", "bottom-left": "bottom-right"}[c]
 		}
 		return []longhand{{"border-" + c + "-radius", v}}
@@ -996,4 +1026,17 @@ size:
 		return nil
 	}
 	return set(style, caps, weight, stretch, size, lh, family)
+}
+
+// verticalSizes are the logical sizes' physical ones in vertical writing.
+var verticalSizes = map[string]string{
+	"inline-size": "height", "block-size": "width", "min-inline-size": "min-height", "min-block-size": "min-width",
+	"max-inline-size": "max-height", "max-block-size": "max-width",
+}
+
+// splitDir splits what logical properties are mapped by: a direction,
+// then "/" and a vertical writing mode if there's one.
+func splitDir(dir string) (d, wm string) {
+	d, wm, _ = strings.Cut(dir, "/")
+	return d, wm
 }

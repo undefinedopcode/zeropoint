@@ -1179,7 +1179,7 @@ func trimLayers(ls []BgLayer) []BgLayer {
 }
 
 func logicalSide(start bool, dir string) string {
-	if start == (dir != "rtl") {
+	if d, _ := splitDir(dir); start == (d != "rtl") {
 		return "left"
 	}
 	return "right"

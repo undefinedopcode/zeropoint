@@ -66,6 +66,13 @@ type Box struct {
 	// grid's layout (nil: none given; see subgrid).
 	sub [2]*subgridTracks
 
+	// vwrap marks the anonymous block that holds a vertical writing
+	// mode's content, laid out horizontally and turned (vertical.go);
+	// vorig is a box's own style where vertical.go gave it a swapped one
+	// (vstyle).
+	vwrap         bool
+	vorig, vstyle *style.Style
+
 	Kind     Kind
 	Node     *dom.Node // the element or text node; nil for anonymous boxes
 	Style    *style.Style

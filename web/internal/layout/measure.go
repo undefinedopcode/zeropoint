@@ -75,6 +75,15 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms = nil, nil
 	l.signed = false // not this tree's signatures: measured afresh
+	l.vh = p.H
+	in := false
+	for q := b.Parent; q != nil; q = q.Parent {
+		if q.vwrap {
+			in = true
+			break
+		}
+	}
+	l.prepVertical(b, in)
 	cx, cy, cw, ch := float32(0), float32(0), p.W, p.H
 	if cb := containingBlock(b); cb != nil {
 		cx, cy, cw, ch = paddingBox(cb)

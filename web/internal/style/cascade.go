@@ -492,7 +492,7 @@ func (st *Styler) check(c *computer, name string, v []css.Token, dir string) ([]
 }
 
 func isLogical(name string) bool {
-	return strings.Contains(name, "inline") || strings.Contains(name, "block-") && !strings.HasPrefix(name, "block-size") ||
+	return strings.Contains(name, "inline") || strings.Contains(name, "block-") ||
 		strings.Contains(name, "-start") || strings.Contains(name, "-end") && !strings.HasPrefix(name, "grid")
 }
 
@@ -1005,7 +1005,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		s.Custom = st.customsOnce(own, parent.Custom)
 	}
 
-	// Direction, for logical properties.
+	// Direction and writing mode, for logical properties.
 	dir := parent.Direction
 	for i := len(es) - 1; i >= 0; i-- {
 		if d := es[i].d; d.name == "direction" {
@@ -1014,6 +1014,25 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			}
 			break
 		}
+	}
+	wm := parent.WritingMode
+	for i := len(es) - 1; i >= 0; i-- {
+		if d := es[i].d; d.name == "writing-mode" || d.name == "-webkit-writing-mode" {
+			switch k := kw(d.value); k {
+			case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+				wm = k
+			case "initial":
+				wm = "horizontal-tb"
+			case "tb", "tb-rl":
+				wm = "vertical-rl"
+			case "lr", "lr-tb", "rl", "rl-tb":
+				wm = "horizontal-tb"
+			}
+			break
+		}
+	}
+	if wm != "" && wm != "horizontal-tb" {
+		dir += "/" + wm // (logical properties map by it too)
 	}
 
 	// The winning value of each longhand.
@@ -1051,7 +1070,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 				}
 				continue
 			}
-		} else if d.logical && dir == "rtl" {
+		} else if d.logical && dir != "ltr" {
 			ls = expand(d.name, d.value, dir)
 		}
 		for _, l := range ls {
