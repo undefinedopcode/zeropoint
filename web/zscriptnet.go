@@ -383,8 +383,9 @@ func (e *scriptEnv) setupNet() {
 	// Popovers (popover.go): popSet(el, showing), popShowing(el), and
 	// popHook(fn): fn(button) is a click's activation of a button, which
 	// returns whether it acted on a popover.
-	host.SetOperation("popSet", 2, func(c js.Call) js.Value {
+	host.SetOperation("popSet", 3, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(0)); n != nil {
+			e.popSource(n, e.nodeOf(c.Arg(2)))
 			e.popSet(n, c.Arg(1).Truthy())
 		}
 		return js.Undefined

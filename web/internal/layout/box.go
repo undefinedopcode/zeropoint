@@ -72,6 +72,9 @@ type Box struct {
 	// (vstyle).
 	vwrap         bool
 	vorig, vstyle *style.Style
+	// anchorStyle is an anchor positioned box's style as laid out
+	// (anchor.go).
+	anchorStyle *style.Style
 
 	Kind     Kind
 	Node     *dom.Node // the element or text node; nil for anonymous boxes

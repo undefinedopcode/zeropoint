@@ -18,6 +18,30 @@ import (
 // popState is a document's open popovers, in top layer order.
 type popState struct {
 	open []*dom.Node
+	// source is each popover's source (the invoker, or showPopover's
+	// source): its implicit anchor.
+	source map[*dom.Node]*dom.Node
+}
+
+// popSource sets popover n's source (nil for none).
+func (e *scriptEnv) popSource(n, src *dom.Node) {
+	if src == nil {
+		delete(e.pop.source, n)
+		return
+	}
+	if e.pop.source == nil {
+		e.pop.source = map[*dom.Node]*dom.Node{}
+	}
+	e.pop.source[n] = src
+}
+
+// implicitAnchor is element n's implicit anchor: a showing popover's
+// source.
+func (e *scriptEnv) implicitAnchor(n *dom.Node) *dom.Node {
+	if n.State&dom.PopoverOpen == 0 {
+		return nil
+	}
+	return e.pop.source[n]
 }
 
 // popSet shows or hides popover n: its state, and its place in the top

@@ -150,6 +150,15 @@ func (l *Layout) positioned(p *Page) {
 // absolute lays out an absolutely positioned box in a containing block
 // (cx, cy, cw, ch), from its static position, and places it.
 func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
+	if anchored(b.Style) {
+		l.anchoredAbsolute(b, cx, cy, cw, ch)
+		return
+	}
+	l.absoluteIn(b, cx, cy, cw, ch)
+}
+
+// absoluteIn is absolute, b's style's lengths resolved.
+func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	s := b.Style
 	edges(b, cw)
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]

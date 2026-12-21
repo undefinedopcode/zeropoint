@@ -351,6 +351,7 @@ func (e *scriptEnv) setupNet() {
 	// cssNames are the names CSSStyleDeclaration has attributes for.
 	host.Set("popSet", func(c sobek.FunctionCall) sobek.Value {
 		if n := e.nodeOf(c.Argument(0)); n != nil {
+			e.popSource(n, e.nodeOf(c.Argument(2)))
 			e.popSet(n, c.Argument(1).ToBoolean())
 		}
 		return sobek.Undefined()

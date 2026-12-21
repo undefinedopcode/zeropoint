@@ -76,6 +76,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	l.fonts, l.lms = nil, nil
 	l.signed = false // not this tree's signatures: measured afresh
 	l.vh = p.H
+	l.anchors, l.roots = nil, []*Box{p.Root, b} // (b's anchors after the page's: b's are newer)
 	in := false
 	for q := b.Parent; q != nil; q = q.Parent {
 		if q.vwrap {

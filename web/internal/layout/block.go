@@ -25,9 +25,15 @@ type Layout struct {
 	// Memo, if set, keeps measures from layout to layout of the
 	// document.
 	Memo *Memo
+	// ImplicitAnchor, if set, is an element's implicit anchor (a
+	// popover's invoker), or nil.
+	ImplicitAnchor func(n *dom.Node) *dom.Node
 
 	signed bool    // the tree's boxes have their signatures
 	vh     float32 // the viewport's height (the initial containing block's)
+	// anchors are the tree's anchors (anchor.go), found once a layout.
+	anchors *anchorIndex
+	roots   []*Box // what anchors are looked for in, in order
 
 	intrinsic map[*Box][2]float32
 	heights   map[hkey]float32
@@ -126,6 +132,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 		defer func() { l.Images = live }()
 	}
 	l.vh = h
+	l.anchors, l.roots = nil, []*Box{root}
 	l.prepVertical(root, false)
 	if l.Memo != nil {
 		l.Memo.turn(root, w, h)

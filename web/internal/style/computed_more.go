@@ -13,6 +13,9 @@ import (
 // the rest of the longhands, and the shorthands Chrome serialises from
 // them.
 func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
+	if get, ok := computedStrings[p]; ok {
+		return orInitial(*get(s), p), true
+	}
 	if v, ok := fontValueMore(s, p); ok {
 		return v, true
 	}

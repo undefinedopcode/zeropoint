@@ -176,7 +176,7 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 // ------------------------------------------------------------- lengths --
 
 // lengthOpts says what a property's lengths may be.
-type lengthOpts uint8
+type lengthOpts uint16
 
 const (
 	allowPct lengthOpts = 1 << iota
@@ -187,6 +187,10 @@ const (
 	allowNormal
 	// unitless allows a plain number as pixels (quirks, SVG attributes).
 	unitless
+	// allowAnchor and allowAnchorSize allow anchor() (insets) and
+	// anchor-size() (insets, sizes, margins) in the length.
+	allowAnchor
+	allowAnchorSize
 )
 
 // parseLength reads a length from a value's tokens.
@@ -234,7 +238,7 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 		}
 		l = Pct(float32(t.Num))
 	case css.Function:
-		e, ok := u.parseMath(ts)
+		e, ok := u.parseMathIn(ts, o&(allowAnchor|allowAnchorSize))
 		if !ok {
 			return Length{}, false
 		}
@@ -244,7 +248,7 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 			l = Length{Px: float32(v.px), Pct: float32(v.pct), pct: v.pct != 0}
 		case ok && v.kind == kNumber && v.n == 0:
 			l = Length{}
-		case !ok && e.kind() == kLength && e.hasPct():
+		case !ok && e.kind() == kLength && (e.hasPct() || e.hasAnchor()):
 			l = Length{expr: e}
 		default:
 			return Length{}, false
@@ -347,12 +351,17 @@ type expr struct {
 	// ("round nearest", "mod", "rem"): with a percentage it waits for the
 	// percentage's base.
 	step string
+	// anc is an anchor function's ('a'): args has its fallback, if any.
+	anc *AnchorRef
 }
 
 // hasPct says whether e has a percentage in it.
 func (e *expr) hasPct() bool {
 	if e.op == 'v' {
 		return e.v.pct != 0
+	}
+	if e.op == 'a' {
+		return false
 	}
 	for _, a := range e.args {
 		if a.hasPct() {
@@ -383,6 +392,8 @@ func (e *expr) kind() valKind {
 		return kBad
 	case 'n':
 		return e.args[0].kind()
+	case 'a':
+		return kLength
 	}
 	k := e.args[0].kind()
 	for _, a := range e.args[1:] {
@@ -399,6 +410,8 @@ func (e *expr) fold() (val, bool) {
 	switch e.op {
 	case 'v':
 		return e.v, true
+	case 'a':
+		return val{}, false // (resolved in layout)
 	case 'n':
 		v, ok := e.args[0].fold()
 		return scale(v, -1), ok
@@ -516,6 +529,12 @@ func pick(op byte, vs []val) val {
 
 // eval evaluates e with percentages of base.
 func (e *expr) eval(base float32) (val, bool) {
+	if e.op == 'a' {
+		if len(e.args) == 0 {
+			return val{}, false
+		}
+		return e.args[0].eval(base) // (not anchored: its fallback)
+	}
 	if e.op == 'v' {
 		v := e.v
 		if v.kind == kLength {
@@ -563,6 +582,8 @@ func (e *expr) String() string {
 		return "-" + e.args[0].String()
 	case '+', '*', '/':
 		return e.args[0].String() + " " + string(e.op) + " " + e.args[1].String()
+	case 'a':
+		return e.anc.String(e.args)
 	}
 	name := map[byte]string{'m': "min", 'M': "max", 'c': "clamp"}[e.op]
 	if e.op == 's' {
@@ -583,8 +604,11 @@ func (e *expr) String() string {
 
 // parseMath parses a math function (calc(), min(), max(), clamp() and
 // the stepped functions) into an expression.
-func (u *units) parseMath(ts []css.Token) (*expr, bool) {
-	p := &mathParser{u: u, ts: css.TrimWS(ts)}
+func (u *units) parseMath(ts []css.Token) (*expr, bool) { return u.parseMathIn(ts, 0) }
+
+// parseMathIn is parseMath, with the anchor functions anchors allows.
+func (u *units) parseMathIn(ts []css.Token, anchors lengthOpts) (*expr, bool) {
+	p := &mathParser{u: u, ts: css.TrimWS(ts), anchors: anchors}
 	e, ok := p.term()
 	p.skip()
 	if !ok || p.i != len(p.ts) {
@@ -598,6 +622,8 @@ type mathParser struct {
 	ts    []css.Token
 	i     int
 	depth int
+	// anchors are the anchor functions allowed (allowAnchor…).
+	anchors lengthOpts
 }
 
 func (p *mathParser) skip() {
@@ -608,7 +634,7 @@ func (p *mathParser) skip() {
 
 // sum parses a sum of products.
 func (p *mathParser) sum(ts []css.Token) (*expr, bool) {
-	sub := &mathParser{u: p.u, ts: css.TrimWS(ts), depth: p.depth + 1}
+	sub := &mathParser{u: p.u, ts: css.TrimWS(ts), depth: p.depth + 1, anchors: p.anchors}
 	if sub.depth > 32 {
 		return nil, false
 	}
@@ -721,6 +747,10 @@ func (p *mathParser) term() (*expr, bool) {
 }
 
 func (p *mathParser) function(name string, inner []css.Token) (*expr, bool) {
+	name = strings.ToLower(name)
+	if name == "anchor" || name == "anchor-size" {
+		return p.anchorFn(name, inner)
+	}
 	args := css.SplitTop(inner, css.Comma)
 	var es []*expr
 	if name != "round" || len(args) == 0 || !isRounding(args[0]) {

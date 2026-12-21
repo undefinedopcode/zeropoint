@@ -529,11 +529,11 @@ func init() {
 	reg("box-sizing", false, "content-box", keywords(func(s *Style) *string { return &s.BoxSizing }, "content-box", "border-box"),
 		field(func(s *Style) *string { return &s.BoxSizing }))
 	for i, side := range sideNames {
-		reg("margin-"+side, false, "0", length(func(s *Style) *Length { return &s.Margin[i] }, allowPct|allowAuto|allowNeg),
+		reg("margin-"+side, false, "0", length(func(s *Style) *Length { return &s.Margin[i] }, allowPct|allowAuto|allowNeg|allowAnchorSize),
 			field(func(s *Style) *Length { return &s.Margin[i] }))
 		reg("padding-"+side, false, "0", length(func(s *Style) *Length { return &s.Padding[i] }, allowPct),
 			field(func(s *Style) *Length { return &s.Padding[i] }))
-		reg(side, false, "auto", length(func(s *Style) *Length { return &s.Inset[i] }, allowPct|allowAuto|allowNeg),
+		reg(side, false, "auto", length(func(s *Style) *Length { return &s.Inset[i] }, allowPct|allowAuto|allowNeg|allowAnchor|allowAnchorSize),
 			field(func(s *Style) *Length { return &s.Inset[i] }))
 		reg("border-"+side+"-style", false, "none", keywords(func(s *Style) *string { return &s.Border[i].Style }, borderStyles...),
 			field(func(s *Style) *string { return &s.Border[i].Style }))
@@ -582,12 +582,12 @@ func init() {
 		o    lengthOpts
 		init string
 	}{
-		{"width", func(s *Style) *Length { return &s.Width }, allowPct | allowAuto | allowContent, "auto"},
-		{"height", func(s *Style) *Length { return &s.Height }, allowPct | allowAuto | allowContent, "auto"},
-		{"min-width", func(s *Style) *Length { return &s.MinWidth }, allowPct | allowAuto | allowContent, "auto"},
-		{"min-height", func(s *Style) *Length { return &s.MinHeight }, allowPct | allowAuto | allowContent, "auto"},
-		{"max-width", func(s *Style) *Length { return &s.MaxWidth }, allowPct | allowNone | allowContent, "none"},
-		{"max-height", func(s *Style) *Length { return &s.MaxHeight }, allowPct | allowNone | allowContent, "none"},
+		{"width", func(s *Style) *Length { return &s.Width }, allowPct | allowAuto | allowContent | allowAnchorSize, "auto"},
+		{"height", func(s *Style) *Length { return &s.Height }, allowPct | allowAuto | allowContent | allowAnchorSize, "auto"},
+		{"min-width", func(s *Style) *Length { return &s.MinWidth }, allowPct | allowAuto | allowContent | allowAnchorSize, "auto"},
+		{"min-height", func(s *Style) *Length { return &s.MinHeight }, allowPct | allowAuto | allowContent | allowAnchorSize, "auto"},
+		{"max-width", func(s *Style) *Length { return &s.MaxWidth }, allowPct | allowNone | allowContent | allowAnchorSize, "none"},
+		{"max-height", func(s *Style) *Length { return &s.MaxHeight }, allowPct | allowNone | allowContent | allowAnchorSize, "none"},
 	}
 	for _, sz := range sizes {
 		reg(sz.name, false, sz.init, length(sz.get, sz.o), field(sz.get))

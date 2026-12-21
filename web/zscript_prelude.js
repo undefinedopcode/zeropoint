@@ -3128,7 +3128,7 @@
       if (!valid(el, false, what, doc)) return;
       if (list) list.push(el);
       if (source) invokers.set(el, source); else invokers.delete(el);
-      host.popSet(el, true);
+      host.popSet(el, true, source || null);
       var af = el.hasAttribute("autofocus") ? el : el.querySelector("[autofocus]");
       if (af && typeof af.focus === "function") af.focus();
       queueToggle(el, "closed", "open", source);

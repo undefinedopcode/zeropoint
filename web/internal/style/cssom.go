@@ -612,10 +612,19 @@ func Normalize(name string, ts []css.Token) string {
 	if strings.HasPrefix(name, "--") {
 		return css.Serialize(ts)
 	}
+	if f, ok := canonical[name]; ok {
+		if v, ok := f(ts); ok {
+			return v
+		}
+	}
 	n := normalizer{keepCase: caseKept[name]}
 	n.tokens(ts)
 	return strings.TrimSpace(n.sb.String())
 }
+
+// canonical are properties whose specified values are written in a
+// canonical form (as they're computed).
+var canonical = map[string]func([]css.Token) (string, bool){}
 
 // caseKept are properties whose identifiers include the page's names.
 var caseKept = map[string]bool{

@@ -2012,6 +2012,9 @@ func (cs *computedStyle) value(prop string) string {
 	prop = style.Physical(prop, c.Direction) // (a logical one's side's, an alias's)
 	// Lengths from the layout read back unzoomed, as the style's do.
 	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
+	if v, ok := cs.anchoredValue(c.Style, prop); ok {
+		return v
+	}
 	switch prop {
 	case "width", "height":
 		// The used size: the box's (its transforms left out), less its
@@ -2385,4 +2388,62 @@ func (e *scriptEnv) validateNS(where string, ns, q string, attr bool) (string, s
 // no whitespace, NUL, /, = or >.
 func validAttrName(s string) bool {
 	return s != "" && !strings.ContainsAny(s, "\t\n\f\r /\x00=>")
+}
+
+// anchoredValue is the value of length property prop when it has
+// anchor() or anchor-size() in it: as the box was laid out with it
+// resolved, or (not anchor positioned) its fallback, or its initial
+// value.
+func (cs *computedStyle) anchoredValue(s *style.Style, prop string) (string, bool) {
+	at := func(st *style.Style) *style.Length {
+		switch prop {
+		case "top", "right", "bottom", "left":
+			return &st.Inset[map[string]int{"top": 0, "right": 1, "bottom": 2, "left": 3}[prop]]
+		case "margin-top", "margin-right", "margin-bottom", "margin-left":
+			return &st.Margin[map[string]int{"margin-top": 0, "margin-right": 1, "margin-bottom": 2, "margin-left": 3}[prop]]
+		case "min-width":
+			return &st.MinWidth
+		case "min-height":
+			return &st.MinHeight
+		case "max-width":
+			return &st.MaxWidth
+		case "max-height":
+			return &st.MaxHeight
+		}
+		return nil
+	}
+	l := at(s)
+	if l == nil || !l.HasAnchor() {
+		return "", false
+	}
+	cs.e.rect(cs.n) // (laid out)
+	if pg := cs.e.layoutOf(cs.n); pg != nil {
+		if b := pg.BoxOf(cs.n); b != nil && b.AnchorStyle() != nil {
+			v, _ := style.Value(b.AnchorStyle(), prop)
+			return cs.minAuto(prop, v), true
+		}
+	}
+	r, ok := l.Anchored(func(style.AnchorRef) (float32, bool) { return 0, false })
+	c := *s
+	if !ok {
+		r = style.Length{Kind: style.Auto}
+		switch prop {
+		case "max-width", "max-height":
+			r = style.Length{Kind: style.None}
+		case "margin-top", "margin-right", "margin-bottom", "margin-left":
+			r = style.Length{}
+		}
+	}
+	*at(&c) = r
+	v, _ := style.Value(&c, prop)
+	return cs.minAuto(prop, v), true
+}
+
+// minAuto is min-width's or min-height's value v as getComputedStyle
+// gives it: auto is 0 but for flex and grid items.
+func (cs *computedStyle) minAuto(prop, v string) string {
+	if (prop == "min-width" || prop == "min-height") && v == "auto" && !flexOrGridItem(cs.n) {
+		return "0px"
+	}
+	return v
 }

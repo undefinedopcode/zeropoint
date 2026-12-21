@@ -221,7 +221,7 @@ type Reset struct {
 	Filter          []css.Token
 	BackdropFilter  []css.Token
 	ClipPath        []css.Token
-	ClipShape       *ClipShape // (computed from ClipPath: polygon(), circle(), ellipse())
+	ClipShape       *ClipShape  // (computed from ClipPath: polygon(), circle(), ellipse())
 	Clip            []css.Token // clip: rect(), for absolutely positioned boxes
 	MixBlendMode    string
 	Isolation       string
@@ -245,6 +245,11 @@ type Reset struct {
 	ScrollBehavior    string
 	WillChange        bool
 	WillChangeText    string // what it says, for getComputedStyle
+
+	// Anchor positioning (anchor.go), as computed values are written.
+	AnchorName, AnchorScope, PositionAnchor, PositionArea      string
+	PositionTryFallbacks, PositionTryOrder, PositionVisibility string
+
 	// TransformOwn is how many of Transforms are transform's own (the
 	// last ones: translate, rotate and scale's come first).
 	TransformOwn int

@@ -1,0 +1,401 @@
+package layout
+
+// Anchor positioning: an absolutely positioned box's insets, sizes and
+// margins can be had from another box's (its anchor's) with anchor() and
+// anchor-size(), and position-area puts it in a region of its containing
+// block next to its default anchor (position-anchor's, or its implicit
+// anchor: a popover's invoker). The box is laid out with a style that has
+// them resolved.
+
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// anchorIndex is the tree's anchors: the boxes with anchor-name, by
+// name in tree order, and each box's place in tree order.
+type anchorIndex struct {
+	named map[string][]*Box
+	order map[*Box]int
+	boxOf map[*dom.Node]*Box
+}
+
+func (l *Layout) anchorIndex() *anchorIndex {
+	if l.anchors != nil {
+		return l.anchors
+	}
+	ix := &anchorIndex{named: map[string][]*Box{}, order: map[*Box]int{}, boxOf: map[*dom.Node]*Box{}}
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		if _, seen := ix.order[b]; seen {
+			return
+		}
+		ix.order[b] = len(ix.order)
+		if b.Node != nil && b.Pseudo == "" && !b.Anonymous && (b.Kind == Block || b.Kind == Atomic) {
+			if _, ok := ix.boxOf[b.Node]; !ok {
+				ix.boxOf[b.Node] = b
+			}
+			if s := b.Style; s != nil && s.AnchorName != "" && s.AnchorName != "none" {
+				for _, n := range strings.Split(s.AnchorName, ", ") {
+					ix.named[n] = append(ix.named[n], b)
+				}
+			}
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+		for _, ln := range b.Lines {
+			for i := range ln.Frags {
+				if f := &ln.Frags[i]; f.Kind == FragAtomic {
+					walk(f.Box)
+				}
+			}
+		}
+	}
+	for _, r := range l.roots {
+		if r != nil {
+			walk(r)
+		}
+	}
+	l.anchors = ix
+	return ix
+}
+
+// anchored says whether s positions its box by an anchor.
+func anchored(s *style.Style) bool {
+	if s == nil {
+		return false
+	}
+	if s.PositionArea != "" && s.PositionArea != "none" {
+		return true
+	}
+	for _, x := range []style.Length{s.Inset[0], s.Inset[1], s.Inset[2], s.Inset[3], s.Width, s.Height,
+		s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight, s.Margin[0], s.Margin[1], s.Margin[2], s.Margin[3]} {
+		if x.HasAnchor() {
+			return true
+		}
+	}
+	return false
+}
+
+// anchorFor is the anchor box b's name refers to ("" for its default
+// anchor), or nil: of the boxes with that anchor name, the last in tree
+// order before b that isn't in b.
+func (l *Layout) anchorFor(b *Box, name string) *Box {
+	ix := l.anchorIndex()
+	if name == "" {
+		switch pa := b.Style.PositionAnchor; {
+		case strings.HasPrefix(pa, "--"):
+			name = pa
+		case pa != "auto":
+			return nil // (none: as Chrome has it, the initial value)
+		default:
+			if l.ImplicitAnchor == nil || b.Node == nil {
+				return nil
+			}
+			if n := l.ImplicitAnchor(b.Node); n != nil {
+				if a := ix.boxOf[n]; a != nil && !within(a, b) {
+					return a
+				}
+			}
+			return nil
+		}
+	}
+	at, ok := ix.order[b]
+	var best *Box
+	for _, a := range ix.named[name] {
+		if a == b || within(a, b) {
+			continue
+		}
+		if a.Node != nil && b.Node != nil && a.Node.RootOf() != b.Node.RootOf() {
+			continue // (names are the tree's they're in)
+		}
+		if ok && ix.order[a] > at && isAbs(a) {
+			continue // (not laid out yet)
+		}
+		best = a
+	}
+	return best
+}
+
+// within says whether a is b or in it.
+func within(a, b *Box) bool {
+	for x := a; x != nil; x = x.Parent {
+		if x == b {
+			return true
+		}
+	}
+	return false
+}
+
+// anchoredAbsolute lays out absolutely positioned b, which is positioned
+// by an anchor, in its containing block (cx, cy, cw, ch).
+func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
+	orig := b.Style
+	defer func() { b.Style = orig }()
+	if l.anchoredTry(b, orig, cx, cy, cw, ch) || orig.PositionTryFallbacks == "" || orig.PositionTryFallbacks == "none" {
+		return
+	}
+	// It overflows: the first of its fallbacks it fits with, or as it was.
+	for _, opt := range strings.Split(orig.PositionTryFallbacks, ", ") {
+		s, ok := tryOption(orig, opt)
+		if ok && l.anchoredTry(b, s, cx, cy, cw, ch) {
+			return
+		}
+	}
+	l.anchoredTry(b, orig, cx, cy, cw, ch)
+}
+
+// tryOption is style s with position option opt (a position-area, or
+// try tactics) applied; not ok for an @position-try rule's.
+func tryOption(s *style.Style, opt string) (*style.Style, bool) {
+	c := *s
+	ws := strings.Fields(opt)
+	if strings.HasPrefix(ws[0], "--") {
+		return nil, false // (@position-try rules aren't kept)
+	}
+	if !strings.HasPrefix(ws[0], "flip-") {
+		c.PositionArea = opt
+		return &c, true
+	}
+	for _, t := range ws {
+		c.PositionArea = style.FlipArea(c.PositionArea, t)
+		pairs := [][2]int{}
+		sides := map[string]string{}
+		switch t {
+		case "flip-x", "flip-inline":
+			pairs = [][2]int{{1, 3}}
+			sides = map[string]string{"left": "right", "right": "left", "start": "end", "end": "start", "self-start": "self-end", "self-end": "self-start"}
+		case "flip-y", "flip-block":
+			pairs = [][2]int{{0, 2}}
+			sides = map[string]string{"top": "bottom", "bottom": "top", "start": "end", "end": "start", "self-start": "self-end", "self-end": "self-start"}
+		case "flip-start":
+			pairs = [][2]int{{0, 3}, {1, 2}}
+			sides = map[string]string{"top": "left", "left": "top", "bottom": "right", "right": "bottom"}
+			c.Width, c.Height = c.Height, c.Width
+			c.MinWidth, c.MinHeight = c.MinHeight, c.MinWidth
+			c.MaxWidth, c.MaxHeight = c.MaxHeight, c.MaxWidth
+		}
+		for _, p := range pairs {
+			c.Inset[p[0]], c.Inset[p[1]] = c.Inset[p[1]], c.Inset[p[0]]
+			c.Margin[p[0]], c.Margin[p[1]] = c.Margin[p[1]], c.Margin[p[0]]
+		}
+		for i := range 4 {
+			c.Inset[i] = c.Inset[i].MapAnchors(func(a style.AnchorRef) style.AnchorRef {
+				if o, ok := sides[a.Side]; ok && !a.Size {
+					a.Side = o
+				} else if a.Side == "%" && t != "flip-start" {
+					a.Pct = 100 - a.Pct
+				}
+				return a
+			})
+		}
+	}
+	return &c, true
+}
+
+// anchoredTry lays b out with style orig's anchor functions resolved and
+// its position-area applied, reporting whether it fits in its containing
+// block (the area, with one).
+func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) (fits bool) {
+	s := *orig
+	ox, oy, ow, oh := cx, cy, cw, ch // (the containing block itself)
+	rect := func(name string) (x, y, w, h float32, ok bool) {
+		a := l.anchorFor(b, name)
+		if a == nil {
+			return 0, 0, 0, 0, false
+		}
+		return a.X, a.Y, a.W, a.H, true
+	}
+	// anchor() in inset i, anchor-size() in a length along the x axis
+	// (horizontal) or not.
+	resolve := func(v style.Length, inset int, horizontal bool, fallback style.Length) style.Length {
+		r, ok := v.Anchored(func(a style.AnchorRef) (float32, bool) {
+			x, y, w, h, ok := rect(a.Name)
+			if !ok {
+				return 0, false
+			}
+			if a.Size {
+				switch a.Side {
+				case "width", "inline", "self-inline":
+					return w, true
+				case "height", "block", "self-block":
+					return h, true
+				}
+				if horizontal {
+					return w, true
+				}
+				return h, true
+			}
+			if inset < 0 {
+				return 0, false
+			}
+			start, size := x, w
+			if !horizontal {
+				start, size = y, h
+			}
+			var f float32
+			switch a.Side {
+			case "left", "right":
+				if !horizontal {
+					return 0, false
+				}
+				f = map[string]float32{"left": 0, "right": 1}[a.Side]
+			case "top", "bottom":
+				if horizontal {
+					return 0, false
+				}
+				f = map[string]float32{"top": 0, "bottom": 1}[a.Side]
+			case "start", "self-start":
+				f = 0
+			case "end", "self-end":
+				f = 1
+			case "center":
+				f = 0.5
+			case "%":
+				f = float32(a.Pct / 100)
+			case "inside", "outside":
+				f = 0
+				if (inset == 1 || inset == 2) == (a.Side == "inside") {
+					f = 1
+				}
+			}
+			pos := start + f*size
+			switch inset {
+			case 0:
+				return pos - cy, true
+			case 1:
+				return cx + cw - pos, true
+			case 2:
+				return cy + ch - pos, true
+			}
+			return pos - cx, true
+		})
+		if !ok {
+			return fallback
+		}
+		return r
+	}
+	auto := style.Length{Kind: style.Auto}
+	for i := range 4 {
+		s.Inset[i] = resolve(s.Inset[i], i, i == 1 || i == 3, auto)
+		s.Margin[i] = resolve(s.Margin[i], -1, i == 1 || i == 3, style.Length{})
+	}
+	s.Width = resolve(s.Width, -1, true, auto)
+	s.Height = resolve(s.Height, -1, false, auto)
+	s.MinWidth = resolve(s.MinWidth, -1, true, auto)
+	s.MinHeight = resolve(s.MinHeight, -1, false, auto)
+	s.MaxWidth = resolve(s.MaxWidth, -1, true, style.Length{Kind: style.None})
+	s.MaxHeight = resolve(s.MaxHeight, -1, false, style.Length{Kind: style.None})
+
+	pre := s // (for getComputedStyle: before the area's zeroed insets)
+	defer func() { b.anchorStyle = &pre }()
+	// position-area: the containing block is the region of it the area
+	// names, round the default anchor; the box goes at the side of it
+	// that's toward the anchor (or in the middle).
+	var align [2]float32
+	var anc [4]float32
+	area := false
+	if pa := s.PositionArea; pa != "" && pa != "none" {
+		if ax, ay, aw, ah, ok := rect(""); ok {
+			anc = [4]float32{ax, ay, aw, ah}
+			kx, ky := style.AreaAxes(pa)
+			var x0, x1, y0, y1 float32
+			x0, x1, align[0] = areaRange(kx, cx, cx+cw, ax, ax+aw)
+			y0, y1, align[1] = areaRange(ky, cy, cy+ch, ay, ay+ah)
+			cx, cw, cy, ch = x0, max(0, x1-x0), y0, max(0, y1-y0)
+			area = true
+			if s.Inset[1].IsAuto() && s.Inset[3].IsAuto() {
+				s.Inset[3] = style.Px(0)
+			} else {
+				align[0] = -1
+			}
+			if s.Inset[0].IsAuto() && s.Inset[2].IsAuto() {
+				s.Inset[0] = style.Px(0)
+			} else {
+				align[1] = -1
+			}
+		}
+	}
+	b.Style = &s
+	b.anchorStyle = &s
+	l.absoluteIn(b, cx, cy, cw, ch)
+	if area {
+		ow0, oh0 := b.W+b.M[1]+b.M[3], b.H+b.M[0]+b.M[2]
+		dx, dy := float32(0), float32(0)
+		switch {
+		case align[0] == anchorCenter:
+			dx = anc[0] + anc[2]/2 - ow0/2 - cx
+		case align[0] > 0:
+			dx = (cw - ow0) * align[0]
+		}
+		switch {
+		case align[1] == anchorCenter:
+			dy = anc[1] + anc[3]/2 - oh0/2 - cy
+		case align[1] > 0:
+			dy = (ch - oh0) * align[1]
+		}
+		// Kept in the containing block, as far as it fits.
+		if align[0] >= 0 || align[0] == anchorCenter {
+			x := cx + dx
+			x = max(ox, min(x, ox+ow-ow0))
+			dx = x - cx
+		}
+		if align[1] >= 0 || align[1] == anchorCenter {
+			y := cy + dy
+			y = max(oy, min(y, oy+oh-oh0))
+			dy = y - cy
+		}
+		if dx != 0 || dy != 0 {
+			// (laid out again, as far in as that)
+			s.Inset[3] = style.Px(s.Inset[3].Resolve(cw) + dx)
+			s.Inset[0] = style.Px(s.Inset[0].Resolve(ch) + dy)
+			l.absoluteIn(b, cx, cy, cw, ch)
+		}
+	}
+	// Its insets' and margins' percentages, for getComputedStyle: in px.
+	for i := range 4 {
+		base := ow
+		if i == 0 || i == 2 {
+			base = oh
+		}
+		if !pre.Inset[i].IsAuto() && pre.Inset[i].HasPct() {
+			pre.Inset[i] = style.Px(pre.Inset[i].Resolve(base))
+		}
+		if !pre.Margin[i].IsAuto() && pre.Margin[i].HasPct() {
+			pre.Margin[i] = style.Px(pre.Margin[i].Resolve(ow))
+		}
+	}
+	const slack = 0.5
+	return b.X-b.M[3] >= cx-slack && b.Y-b.M[0] >= cy-slack &&
+		b.X+b.W+b.M[1] <= cx+cw+slack && b.Y+b.H+b.M[2] <= cy+ch+slack
+}
+
+// AnchorStyle is b's style with its anchor functions resolved, as it was
+// laid out (nil if it wasn't anchor positioned).
+func (b *Box) AnchorStyle() *style.Style { return b.anchorStyle }
+
+// areaRange is the part of a containing block's span (c0 to c1) that
+// position-area keyword k names, round an anchor's (a0 to a1), and how
+// a box is aligned in it (0 start, 0.5 middle, 1 end).
+func areaRange(k string, c0, c1, a0, a1 float32) (float32, float32, float32) {
+	k = strings.NewReplacer("x-", "", "y-", "", "block-", "", "inline-", "", "self-", "").Replace(k)
+	switch k {
+	case "left", "top", "start":
+		return c0, min(a0, c1), 1
+	case "right", "bottom", "end":
+		return max(a1, c0), c1, 0
+	case "center":
+		return a0, a1, 0.5
+	case "span-left", "span-top", "span-start":
+		return c0, a1, 1
+	case "span-right", "span-bottom", "span-end":
+		return a0, c1, 0
+	}
+	return c0, c1, anchorCenter
+}
+
+// anchorCenter is the alignment of a box centred on its anchor.
+const anchorCenter = -2

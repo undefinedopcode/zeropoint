@@ -57,8 +57,6 @@ api.webgl.clearReadPixels
 api.webgl.present
 api.webgpu.present
 api.windowControls
-css.anchor.implicitPopover
-css.anchor.layout
 css.color.group1.oklch
 css.color.group2.rgbSpace
 css.color.group3.mixSrgb
@@ -177,7 +175,6 @@ js.suppressedError
 js.temporal
 js.temporal.zoned
 layout.absInGrid
-layout.anchorPosHidden
 layout.aspectRatio
 layout.attrTyped
 layout.calcSize

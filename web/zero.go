@@ -1594,5 +1594,11 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}
+	l.ImplicitAnchor = func(n *dom.Node) *dom.Node {
+		if e := z.scriptsOn(); e != nil && e.d == d {
+			return e.implicitAnchor(n)
+		}
+		return nil
+	}
 	return l
 }

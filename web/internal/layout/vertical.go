@@ -116,11 +116,17 @@ func (l *Layout) swapStyle(b *Box) {
 	}
 	// i: the physical side that's this logical one (top, right, bottom,
 	// left).
-	lr := false
-	for q := b.Parent; q != nil; q = q.Parent {
+	// (vertical-lr's flow is flipped once it's laid out; what's
+	// absolutely positioned is laid out after that, in it as it is then,
+	// so it and what's in it go as vertical-rl's do)
+	lr, abs := false, false
+	for q := b; q != nil; q = q.Parent {
 		if q.vwrap {
-			lr = q.Parent != nil && q.Parent.Style != nil && q.Parent.Style.WritingMode == "vertical-lr"
+			lr = !abs && q.Parent != nil && q.Parent.Style != nil && q.Parent.Style.WritingMode == "vertical-lr"
 			break
+		}
+		if q.Style != nil && (q.Style.Position == "absolute" || q.Style.Position == "fixed") {
+			abs = true
 		}
 	}
 	side := func(i int) int {
