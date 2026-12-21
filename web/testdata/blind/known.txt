@@ -198,5 +198,4 @@ layout.math.trig
 layout.overflowClip
 layout.siblingIndex
 layout.stickyBottom
-layout.textWrapBalance.present
 layout.units.relative

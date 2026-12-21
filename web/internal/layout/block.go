@@ -26,7 +26,7 @@ type Layout struct {
 	// document.
 	Memo *Memo
 
-	signed bool // the tree's boxes have their signatures
+	signed bool    // the tree's boxes have their signatures
 	vh     float32 // the viewport's height (the initial containing block's)
 
 	intrinsic map[*Box][2]float32
