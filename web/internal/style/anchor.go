@@ -7,9 +7,11 @@ package style
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
 // AnchorRef is an anchor() or anchor-size(): the anchor (a name, or ""
@@ -356,6 +358,22 @@ func init() {
 		return "", false
 	})
 	strProp("position-area", "none", func(s *Style) *string { return &s.PositionArea }, positionArea)
+	// position-try: [position-try-order]? position-try-fallbacks.
+	shorthands["position-try"] = shorthand{fixed("position-try-order", "position-try-fallbacks"), func(v []css.Token, _ string) []longhand {
+		v = css.TrimWS(v)
+		order := css.Tokenize("normal")
+		if ws := words(v); len(ws) > 1 {
+			switch kw(ws[0]) {
+			case "normal", "most-width", "most-height", "most-block-size", "most-inline-size":
+				order = ws[0]
+				v = css.TrimWS(v[len(ws[0]):])
+			}
+		}
+		if _, ok := tryFallbacks(v); !ok {
+			return nil
+		}
+		return []longhand{{"position-try-order", order}, {"position-try-fallbacks", v}}
+	}}
 	strProp("position-try-fallbacks", "none", func(s *Style) *string { return &s.PositionTryFallbacks }, tryFallbacks)
 	strProp("position-try-order", "normal", func(s *Style) *string { return &s.PositionTryOrder }, func(v []css.Token) (string, bool) {
 		switch k := kw(css.TrimWS(v)); k {
@@ -491,4 +509,37 @@ func strProp(name, initial string, get func(*Style) *string, parse func([]css.To
 	}, field(get))
 	computedStrings[name] = get
 	canonical[name] = parse
+}
+
+// tryRule is an @position-try rule, its declarations checked.
+type tryRule struct {
+	decls []decl
+	layer int
+	order int
+}
+
+// positionTries gives s (n's style, from entries es over parent) its
+// styles for the @position-try rules its fallbacks name: the rule's
+// declarations over the author's normal ones (not important ones).
+func (st *Styler) positionTries(n *dom.Node, es []entry, parent *Style, root bool, s *Style) {
+	tries := map[string]*Style{}
+	for _, opt := range strings.Split(s.PositionTryFallbacks, ", ") {
+		name, _, _ := strings.Cut(opt, " ")
+		if !strings.HasPrefix(name, "--") || tries[name] != nil {
+			continue
+		}
+		r := st.tries[name]
+		if r == nil {
+			continue
+		}
+		all := append([]entry(nil), es...)
+		for j := range r.decls {
+			all = append(all, entry{d: &r.decls[j], origin: Author, rank: st.rank(Author, false), ctx: 1 << 20, layer: 1 << 20, order: 1<<30 + j})
+		}
+		sort.SliceStable(all, func(a, b int) bool { return less(&all[a], &all[b]) })
+		ts := st.compute(n, all, parent, root)
+		ts.Display = s.Display // (blockified as it is)
+		tries[name] = ts
+	}
+	s.PositionTries = tries
 }

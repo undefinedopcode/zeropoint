@@ -285,3 +285,20 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	b.X, b.Y = cx+left+b.M[3], cy+top+b.M[0]
 	place(b, 0, 0)
 }
+
+// UsedInsets are absolutely positioned box b's insets as laid out (top,
+// right, bottom, left: from its containing block's padding box to its
+// margin box), for an auto inset's resolved value. Not ok for a box
+// that isn't absolutely positioned.
+func (pg *Page) UsedInsets(b *Box) ([4]float32, bool) {
+	if b == nil || b.Style == nil || !isAbs(b) {
+		return [4]float32{}, false
+	}
+	cx, cy, cw, ch := float32(0), float32(0), pg.W, pg.H
+	if cb := containingBlock(b); cb != nil {
+		cx, cy, cw, ch = paddingBox(cb)
+	}
+	x0, y0 := b.X-b.M[3], b.Y-b.M[0]
+	x1, y1 := b.X+b.W+b.M[1], b.Y+b.H+b.M[2]
+	return [4]float32{y0 - cy, cx + cw - x1, cy + ch - y1, x0 - cx}, true
+}

@@ -12,6 +12,8 @@ type Sheet struct {
 	Imports   []Import
 	FontFaces []FontFace
 	Keyframes []Keyframes
+	// PositionTry are the @position-try rules, in order.
+	PositionTry []PositionTry
 	// Layers are layer names in the order they were first named, which
 	// orders them in the cascade.
 	Layers []string
@@ -57,6 +59,39 @@ type FontFace struct {
 type Keyframes struct {
 	Name   string
 	Frames []Keyframe
+}
+
+// PositionTry is an @position-try rule: a position option's name, and
+// the declarations it puts in place of the element's (only the
+// properties it may set).
+type PositionTry struct {
+	Name  string
+	Decls []Decl
+	Media []MediaList
+	Layer int
+}
+
+// PositionTryProp says whether an @position-try rule takes property
+// name: insets, margins, sizes, self-alignment, position-anchor and
+// position-area.
+func PositionTryProp(name string) bool {
+	switch name {
+	case "position-anchor", "position-area", "inset", "inset-block", "inset-inline",
+		"top", "right", "bottom", "left", "margin", "margin-block", "margin-inline",
+		"width", "height", "min-width", "min-height", "max-width", "max-height",
+		"block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+		"align-self", "justify-self", "place-self":
+		return true
+	}
+	for _, p := range []string{"inset-", "margin-"} {
+		if strings.HasPrefix(name, p) {
+			switch strings.TrimPrefix(name, p) {
+			case "top", "right", "bottom", "left", "block-start", "block-end", "inline-start", "inline-end":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Keyframe is one of a @keyframes rule's blocks: at Offsets (0 to 1).
@@ -402,6 +437,17 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		if isBlock {
 			decls, _ := p.block(body, ctx{layer: -1}, nil)
 			p.sheet.FontFaces = append(p.sheet.FontFaces, FontFace{Decls: decls, Media: c.media})
+		}
+	case "position-try":
+		if isBlock && len(pre) == 1 && pre[0].Kind == Ident && strings.HasPrefix(pre[0].Value, "--") {
+			decls, _ := p.block(body, ctx{layer: -1}, nil)
+			var kept []Decl
+			for _, d := range decls {
+				if !d.Important && PositionTryProp(d.Name) {
+					kept = append(kept, d)
+				}
+			}
+			p.sheet.PositionTry = append(p.sheet.PositionTry, PositionTry{Name: pre[0].Value, Decls: kept, Media: c.media, Layer: c.layer})
 		}
 	case "keyframes", "-webkit-keyframes", "-moz-keyframes":
 		if isBlock && len(pre) > 0 && (pre[0].Kind == Ident || pre[0].Kind == String) {

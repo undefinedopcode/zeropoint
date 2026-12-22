@@ -82,6 +82,9 @@ type Styler struct {
 	// and font loading.
 	Keyframes map[string]css.Keyframes
 	FontFaces []FontFaceRule
+	// tries are the @position-try rules by name (the one that wins: the
+	// later layer, unlayered last, then the later rule).
+	tries map[string]*tryRule
 
 	// Metrics gives a font's "0" advance and x-height, for ch and ex;
 	// nil uses estimates.
@@ -400,6 +403,28 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 	}
 	for _, k := range sh.Keyframes {
 		st.Keyframes[k.Name] = k
+	}
+	for _, pt := range sh.PositionTry {
+		ok := true
+		for _, m := range pt.Media {
+			ok = ok && m.Matches(st.env)
+		}
+		if !ok {
+			continue
+		}
+		li := -1
+		if pt.Layer >= 0 {
+			li = st.layer(return2(sh.Layers[pt.Layer]))
+		} else if layer != "" {
+			li = st.layer(layer)
+		}
+		if st.tries == nil {
+			st.tries = map[string]*tryRule{}
+		}
+		r := &tryRule{decls: st.prepare(pt.Decls), layer: li, order: next()}
+		if old := st.tries[pt.Name]; old == nil || st.layerRank(r.layer, false, false) >= st.layerRank(old.layer, false, false) {
+			st.tries[pt.Name] = r
+		}
 	}
 	for _, f := range sh.FontFaces {
 		st.FontFaces = append(st.FontFaces, FontFaceRule{f, base})
@@ -913,6 +938,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 			}
 		}
 		st.share(es, parent, root, s)
+	}
+	if s.PositionTryFallbacks != "none" && s.PositionTries == nil && st.tries != nil {
+		st.positionTries(n, es, parent, root, s)
 	}
 	c := &Computed{Style: s, el: n, st: st}
 	if s.Display.Kind != DisplayNone {

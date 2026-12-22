@@ -1998,6 +1998,9 @@ func (st *inlineStyle) Keys() []string {
 type computedStyle struct {
 	e *scriptEnv
 	n *dom.Node
+	// typed: computedStyleMap's, which reads computed values (an auto
+	// inset is auto), not resolved ones
+	typed bool
 	// extra are its other properties (set by the page)
 	extra map[string]js.Value
 }
@@ -2015,6 +2018,9 @@ func (cs *computedStyle) value(prop string) string {
 	prop = style.Physical(prop, c.Direction) // (a logical one's side's, an alias's)
 	// Lengths from the layout read back unzoomed, as the style's do.
 	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
+	if v, ok := cs.insetValue(c, prop); ok {
+		return v
+	}
 	if v, ok := cs.anchoredValue(c.Style, prop); ok {
 		return v
 	}
@@ -2455,4 +2461,39 @@ func (cs *computedStyle) minAuto(prop, v string) string {
 		return "0px"
 	}
 	return v
+}
+
+// insetValue is an absolutely positioned box's inset prop (top, right,
+// bottom, left) as laid out: the value of the style it was laid out with
+// (a position fallback's), its used length where that's auto.
+func (cs *computedStyle) insetValue(c *style.Computed, prop string) (string, bool) {
+	i, ok := map[string]int{"top": 0, "right": 1, "bottom": 2, "left": 3}[prop]
+	if !ok || cs.typed || (c.Position != "absolute" && c.Position != "fixed") {
+		return "", false
+	}
+	cs.e.rect(cs.n) // (laid out)
+	pg := cs.e.layoutOf(cs.n)
+	if pg == nil {
+		return "", false
+	}
+	b := pg.BoxOf(cs.n)
+	if b == nil {
+		return "", false
+	}
+	s := c.Style
+	if a := b.AnchorStyle(); a != nil {
+		s = a
+	}
+	if !s.Inset[i].IsAuto() {
+		if s == c.Style {
+			return "", false
+		}
+		v, _ := style.Value(s, prop)
+		return v, true
+	}
+	used, ok := pg.UsedInsets(b)
+	if !ok {
+		return "", false
+	}
+	return px32(used[i] / c.EffectiveZoom()), true
 }

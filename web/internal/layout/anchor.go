@@ -8,6 +8,9 @@ package layout
 // them resolved.
 
 import (
+	"cmp"
+	"golang.org/x/net/html/atom"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -63,13 +66,14 @@ func (l *Layout) anchorIndex() *anchorIndex {
 	return ix
 }
 
-// anchored says whether s positions its box by an anchor.
+// anchored says whether s positions its box by an anchor (or has
+// position fallbacks).
 func anchored(s *style.Style) bool {
 	if s == nil {
 		return false
 	}
-	if s.PositionArea != "" && s.PositionArea != "none" {
-		return true
+	if s.PositionArea != "" && s.PositionArea != "none" || s.PositionTryFallbacks != "" && s.PositionTryFallbacks != "none" {
+		return true // (fallbacks: any absolutely positioned box has them)
 	}
 	for _, x := range []style.Length{s.Inset[0], s.Inset[1], s.Inset[2], s.Inset[3], s.Width, s.Height,
 		s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight, s.Margin[0], s.Margin[1], s.Margin[2], s.Margin[3]} {
@@ -104,10 +108,17 @@ func (l *Layout) anchorFor(b *Box, name string) *Box {
 		}
 	}
 	at, ok := ix.order[b]
+	cb := containingBlock(b) // (nil: the initial containing block, or the viewport)
+	if cb != nil && cb.Node != nil && cb.Node.Is(atom.Html) {
+		cb = nil
+	}
 	var best *Box
 	for _, a := range ix.named[name] {
 		if a == b || within(a, b) {
 			continue
+		}
+		if cb != nil && (a == cb || !within(a, cb)) {
+			continue // (an anchor is in the containing block)
 		}
 		if a.Node != nil && b.Node != nil && a.Node.RootOf() != b.Node.RootOf() {
 			continue // (names are the tree's they're in)
@@ -135,27 +146,73 @@ func within(a, b *Box) bool {
 func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 	orig := b.Style
 	defer func() { b.Style = orig }()
-	if l.anchoredTry(b, orig, cx, cy, cw, ch) || orig.PositionTryFallbacks == "" || orig.PositionTryFallbacks == "none" {
+	if fits, _ := l.anchoredTry(b, orig, cx, cy, cw, ch); fits || orig.PositionTryFallbacks == "" || orig.PositionTryFallbacks == "none" {
 		return
 	}
-	// It overflows: the first of its fallbacks it fits with, or as it was.
+	// It overflows: the first of its fallbacks it fits with (in
+	// position-try-order's order), or as it was.
+	var opts []*style.Style
 	for _, opt := range strings.Split(orig.PositionTryFallbacks, ", ") {
-		s, ok := tryOption(orig, opt)
-		if ok && l.anchoredTry(b, s, cx, cy, cw, ch) {
+		if s, ok := tryOption(orig, opt); ok {
+			opts = append(opts, s)
+		}
+	}
+	if axis := tryOrderAxis(orig); axis >= 0 && len(opts) > 1 {
+		size := make(map[*style.Style]float32, len(opts))
+		for _, s := range opts {
+			_, cb := l.anchoredTry(b, s, cx, cy, cw, ch)
+			size[s] = cb[axis]
+		}
+		slices.SortStableFunc(opts, func(a, c *style.Style) int { return cmp.Compare(size[c], size[a]) })
+	}
+	for _, s := range opts {
+		if fits, _ := l.anchoredTry(b, s, cx, cy, cw, ch); fits {
 			return
 		}
 	}
 	l.anchoredTry(b, orig, cx, cy, cw, ch)
 }
 
+// tryOrderAxis is the axis position-try-order sorts the options by (0
+// width, 1 height; -1: normal, in their order).
+func tryOrderAxis(s *style.Style) int {
+	vertical := s.WritingMode != "" && s.WritingMode != "horizontal-tb"
+	switch s.PositionTryOrder {
+	case "most-width":
+		return 0
+	case "most-height":
+		return 1
+	case "most-inline-size":
+		if vertical {
+			return 1
+		}
+		return 0
+	case "most-block-size":
+		if vertical {
+			return 0
+		}
+		return 1
+	}
+	return -1
+}
+
 // tryOption is style s with position option opt (a position-area, or
 // try tactics) applied; not ok for an @position-try rule's.
 func tryOption(s *style.Style, opt string) (*style.Style, bool) {
-	c := *s
 	ws := strings.Fields(opt)
 	if strings.HasPrefix(ws[0], "--") {
-		return nil, false // (@position-try rules aren't kept)
+		// An @position-try rule's style (none: not an option), then its
+		// tactics.
+		t := s.PositionTries[ws[0]]
+		if t == nil {
+			return nil, false
+		}
+		s, ws = t, ws[1:]
+		if len(ws) == 0 {
+			return t, true
+		}
 	}
+	c := *s
 	if !strings.HasPrefix(ws[0], "flip-") {
 		c.PositionArea = opt
 		return &c, true
@@ -183,6 +240,10 @@ func tryOption(s *style.Style, opt string) (*style.Style, bool) {
 			c.Margin[p[0]], c.Margin[p[1]] = c.Margin[p[1]], c.Margin[p[0]]
 		}
 		for i := range 4 {
+			// (a flip along one axis changes the insets on that axis)
+			if (t == "flip-x" || t == "flip-inline") && (i == 0 || i == 2) || (t == "flip-y" || t == "flip-block") && (i == 1 || i == 3) {
+				continue
+			}
 			c.Inset[i] = c.Inset[i].MapAnchors(func(a style.AnchorRef) style.AnchorRef {
 				if o, ok := sides[a.Side]; ok && !a.Size {
 					a.Side = o
@@ -199,7 +260,7 @@ func tryOption(s *style.Style, opt string) (*style.Style, bool) {
 // anchoredTry lays b out with style orig's anchor functions resolved and
 // its position-area applied, reporting whether it fits in its containing
 // block (the area, with one).
-func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) (fits bool) {
+func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) (fits bool, imcb [2]float32) {
 	s := *orig
 	ox, oy, ow, oh := cx, cy, cw, ch // (the containing block itself)
 	rect := func(name string) (x, y, w, h float32, ok bool) {
@@ -319,6 +380,14 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 			}
 		}
 	}
+	// The inset-modified containing block's size (position-try-order).
+	inset := func(v style.Length, base float32) float32 {
+		if v.IsAuto() {
+			return 0
+		}
+		return v.Resolve(base)
+	}
+	imcb = [2]float32{max(0, cw-inset(s.Inset[1], cw)-inset(s.Inset[3], cw)), max(0, ch-inset(s.Inset[0], ch)-inset(s.Inset[2], ch))}
 	b.Style = &s
 	b.anchorStyle = &s
 	l.absoluteIn(b, cx, cy, cw, ch)
@@ -370,7 +439,7 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 	}
 	const slack = 0.5
 	return b.X-b.M[3] >= cx-slack && b.Y-b.M[0] >= cy-slack &&
-		b.X+b.W+b.M[1] <= cx+cw+slack && b.Y+b.H+b.M[2] <= cy+ch+slack
+		b.X+b.W+b.M[1] <= cx+cw+slack && b.Y+b.H+b.M[2] <= cy+ch+slack, imcb
 }
 
 // AnchorStyle is b's style with its anchor functions resolved, as it was

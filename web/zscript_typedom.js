@@ -795,7 +795,7 @@
   });
   def(g.Element.prototype, "computedStyleMap", function computedStyleMap() {
     var el = this;
-    return make(StylePropertyMapReadOnly, { decl: function () { return g.getComputedStyle(el); }, computed: true });
+    return make(StylePropertyMapReadOnly, { decl: function () { return g.getComputedStyle(el, null, "\u0000typed"); }, computed: true });
   });
   if (g.CSSStyleRule) {
     var ruleMaps = new WeakMap();

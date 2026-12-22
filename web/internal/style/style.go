@@ -258,6 +258,10 @@ type Reset struct {
 	// Anchor positioning (anchor.go), as computed values are written.
 	AnchorName, AnchorScope, PositionAnchor, PositionArea      string
 	PositionTryFallbacks, PositionTryOrder, PositionVisibility string
+	// PositionTries are the element's style with each @position-try rule
+	// its fallbacks name applied (by name; a name no rule has isn't
+	// there).
+	PositionTries map[string]*Style
 	// View transitions' (viewtransition.go), and interpolate-size.
 	ViewTransitionName, ViewTransitionClass, InterpolateSize string
 	// AspectRatioText is aspect-ratio as it's written ("16 / 9"), or "".

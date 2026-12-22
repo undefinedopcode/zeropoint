@@ -1590,7 +1590,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		if n == nil || n.Type != dom.ElementNode {
 			panic(vm.TypeError("parameter 1 is not of type 'Element'."))
 		}
-		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n}, nil), "CSSStyleDeclaration").Value()
+		// (Typed OM's computedStyleMap: computed values, not resolved ones)
+		typed := c.Arg(2).String() == "\x00typed"
+		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n, typed: typed}, nil), "CSSStyleDeclaration").Value()
 	})
 	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
 		q := c.Arg(0).String()

@@ -338,6 +338,12 @@
   // engine's declaration block): changes to it change the rule, which
   // restyles the page. check: leave out values the styler rejects (not
   // for descriptors).
+  // CSSPositionTryDescriptors: an @position-try rule's declarations (the
+  // properties it takes).
+  var CSSPositionTryDescriptors = function () { throw new TypeError("Illegal constructor"); };
+  Object.defineProperty(CSSPositionTryDescriptors, "name", { value: "CSSPositionTryDescriptors" });
+  CSSPositionTryDescriptors.prototype = Object.create(g.CSSStyleDeclaration.prototype, { constructor: { value: CSSPositionTryDescriptors, writable: true, configurable: true } });
+  Object.defineProperty(g, "CSSPositionTryDescriptors", { value: CSSPositionTryDescriptors, writable: true, configurable: true });
   function ruleStyle(body, r, check) {
     return host.styleDecl(body, check !== false, function () { ruleChanged(r); }, r);
   }
@@ -388,6 +394,7 @@
     var lines = [], decls = r.style ? r.style.cssText : "";
     var head = r instanceof CSSStyleRule ? r.selectorText : r[$$head];
     var style = r instanceof CSSStyleRule;
+    if (r instanceof CSSPositionTryRule) return "@position-try " + r.name + " { " + (decls ? decls + " " : "") + "}";
     if (!(r.cssRules && r.cssRules.length)) return style ? head + " { " + (decls ? decls + " " : "") + "}" : head + " {\n}";
     if (decls) lines.push(decls);
     r.cssRules.forEach(function (k) { lines.push(k.cssText); });
@@ -461,7 +468,11 @@
         r.types = vd.types && vd.types !== "none" ? vd.types.split(" ") : [];
         break;
       }
-      case "position-try": r = Object.create(CSSPositionTryRule.prototype); r.name = prelude; r.style = ruleStyle(body, r, false); break;
+      case "position-try":
+        r = Object.create(CSSPositionTryRule.prototype); r.name = prelude;
+        r.style = ruleStyle(body, r, "position-try");
+        Object.setPrototypeOf(r.style, CSSPositionTryDescriptors.prototype);
+        break;
       case "font-palette-values": {
         r = Object.create(CSSFontPaletteValuesRule.prototype); r.name = prelude;
         var pd = descriptors(body);
@@ -479,7 +490,7 @@
       case "namespace": r = Object.create(CSSNamespaceRule.prototype); r.prefix = ""; r.namespaceURI = prelude.replace(/^url\(|\)$|["']/g, ""); break;
       default: r = Object.create(CSSRule.prototype); def(r, "type", 0);
     }
-    r[$$src] = nest && r.cssRules || r instanceof CSSStyleRule ? null : text;
+    r[$$src] = nest && r.cssRules || r instanceof CSSStyleRule || r instanceof CSSPositionTryRule ? null : text;
     r[$$head] = head;
     Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return ruleText(r); }, set: function () {} });
     r.parentStyleSheet = sheet;

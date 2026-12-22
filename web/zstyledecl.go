@@ -18,9 +18,12 @@ type styleSrc struct {
 	// browsers drop invalid declarations); off for descriptors
 	// (@font-face's), which aren't properties.
 	check bool
-	text  string
-	blk   *style.Block
-	ok    bool
+	// only, if set, are the properties it takes (an @position-try
+	// rule's).
+	only func(string) bool
+	text string
+	blk  *style.Block
+	ok   bool
 }
 
 // inlineSrc is element n's style attribute.
@@ -108,7 +111,11 @@ func (s *styleSrc) valid(e *scriptEnv) style.Valid {
 		return nil
 	}
 	sty := e.d.styler
+	only := s.only
 	return func(prop string, v []css.Token) bool {
+		if only != nil && !only(prop) {
+			return false
+		}
 		if strings.HasPrefix(prop, "--") || !sty.Supports(prop, css.Tokenize("initial")) {
 			return true
 		}

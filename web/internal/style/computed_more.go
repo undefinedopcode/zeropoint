@@ -195,6 +195,11 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 			return sty, true
 		}
 		return mode + " " + sty, true
+	case "position-try":
+		if o := orDef(s.PositionTryOrder, "normal"); o != "normal" {
+			return o + " " + orDef(s.PositionTryFallbacks, "none"), true
+		}
+		return orDef(s.PositionTryFallbacks, "none"), true
 	case "text-wrap-style":
 		return orDef(s.TextWrapStyle, "auto"), true
 	case "white-space":

@@ -3,6 +3,7 @@
 package web
 
 import (
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 )
@@ -66,6 +67,9 @@ func (e *scriptEnv) rangeOps(host *sobek.Object) {
 				e.call(cb, sobek.Undefined(), vm.ToValue(t))
 			}
 		})
+		if c.Argument(1).String() == "position-try" {
+			st.src.only = css.PositionTryProp
+		}
 		return e.branded(vm.NewDynamicObject(st), "CSSStyleDeclaration")
 	})
 	host.Set("rangeBound", func(c sobek.FunctionCall) sobek.Value {
