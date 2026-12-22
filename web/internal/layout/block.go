@@ -60,6 +60,9 @@ type Page struct {
 	// SX is how far the viewport's scrolled across (painting and hit
 	// testing: the vertical scroll is passed in).
 	SX float32
+	// Grab, if set, takes the elements with a view-transition-name out of
+	// what Paint paints (capture.go).
+	Grab *Grab
 	// Scroll are the scroll containers' offsets, by element: the
 	// engine's, kept across layouts.
 	Scroll map[*dom.Node][2]float32

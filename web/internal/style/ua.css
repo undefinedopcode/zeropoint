@@ -16,7 +16,7 @@ slot { display: contents; }
 html, body { display: block; }
 html { color: canvastext; }
 body { margin: 8px; }
-:root { scrollbar-gutter: auto; }
+:root { scrollbar-gutter: auto; view-transition-name: root; }
 
 /* Flow content. */
 address, blockquote, center, dialog, div, figure, figcaption, footer, form,

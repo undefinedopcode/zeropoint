@@ -226,6 +226,10 @@ type Layer struct {
 	// above 0 is behind the eye, not drawn).
 	Persp [3]float32
 	Clip  Clip
+	// Plus adds the group to what's there as it's composited
+	// (mix-blend-mode: plus-lighter), not over it: a cross-fade's two
+	// halves sum to what they have in common.
+	Plus bool
 	// Mask, if not empty, multiplies the group by these images' alpha
 	// (where they're drawn, in window pixels; the rest is left as it
 	// is) before it's composited.

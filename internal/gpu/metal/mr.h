@@ -17,7 +17,7 @@ enum {
 	MR_GLYPH_A,
 	MR_IMAGE, // blended normally
 	MR_IMAGE_MASK, // multiplying what's there by its alpha
-	MR_IMAGE_PUNCH, // clearing what's there by its alpha
+	MR_IMAGE_PUNCH, MR_IMAGE_PLUS, // clearing what's there by its alpha
 	MR_BLUR,
 	MR_COPY,
 	MR_N

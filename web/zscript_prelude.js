@@ -3700,8 +3700,8 @@
   // element), ViewTransition and its promises, its types (a setlike),
   // document.activeViewTransition. The old state is the frame painted at
   // the next rendering opportunity (host.vtCapture); it's shown while the
-  // update runs, then faded out over the new state (the root's default
-  // cross-fade, host.vtAnimate).
+  // update runs, then its named elements move and fade into the new
+  // state's (host.vtAnimate).
   (function () {
     var Doc = g.Document && g.Document.prototype, El = g.Element && g.Element.prototype;
     if (!Doc || !host.vtCapture) return;
@@ -3772,7 +3772,8 @@
         clearTimeout(timer);
         s.updateCallbackDone.resolve();
         if (s.phase === "done") return;
-        // The new state: the old one fades out over it.
+        // The new state: the old one's elements become it.
+        if (host.vtDuplicate(s.root)) { skip(vt, new DOMException("Transition was aborted because of invalid state", "InvalidStateError")); return; }
         s.phase = "animating";
         host.vtAnimate(DURATION);
         s.ready.resolve();
@@ -3834,8 +3835,9 @@
       // the task after (once that frame is painted).
       requestAnimationFrame(function () {
         if (s.phase !== "pending") return;
+        if (host.vtDuplicate(s.root)) { skip(vt, new DOMException("Transition was aborted because of invalid state", "InvalidStateError")); return; }
         s.phase = "capturing";
-        host.vtCapture();
+        host.vtCapture(s.root);
         // The update once that frame is painted (or, nothing painting,
         // after a few frames).
         var frames = 0;

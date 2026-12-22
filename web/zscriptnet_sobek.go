@@ -370,7 +370,10 @@ func (e *scriptEnv) setupNet() {
 		e.vtSet(e.nodeOf(c.Argument(0)), c.Argument(1).ToBoolean(), c.Argument(2).String())
 		return sobek.Undefined()
 	})
-	host.Set("vtCapture", func(c sobek.FunctionCall) sobek.Value { e.vtCapture(); return sobek.Undefined() })
+	host.Set("vtCapture", func(c sobek.FunctionCall) sobek.Value { e.vtCapture(e.nodeOf(c.Argument(0))); return sobek.Undefined() })
+	host.Set("vtDuplicate", func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(e.vtDuplicate(e.nodeOf(c.Argument(0))) != "")
+	})
 	host.Set("vtCaptured", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.z.vt.started) })
 	host.Set("vtAnimate", func(c sobek.FunctionCall) sobek.Value { e.vtAnimate(c.Argument(0).ToFloat()); return sobek.Undefined() })
 	host.Set("vtEnd", func(c sobek.FunctionCall) sobek.Value { e.vtEnd(); return sobek.Undefined() })

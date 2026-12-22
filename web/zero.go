@@ -1109,7 +1109,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	t0 := time.Now()
 	pt := time.Now()
 	z.scriptHighlight()
-	z.page.Paint(p, z.scrollY, zeroPaint{z})
+	z.paintPage(p)
 	z.paintCaret(p)
 	z.tl.span("paint", "", pt)
 	z.mark("first paint")

@@ -37,6 +37,14 @@ type painter struct {
 	// outlines are drawn after the stacking context they're in.
 	outlines []func()
 
+	// Capturing a view transition's named elements (capture.go): grab
+	// takes them, cap is the one being painted (what it's in doesn't clip
+	// it), xf where the turned layers being painted in put things (device
+	// pixels).
+	grab *Grab
+	cap  *Box
+	xf   homog
+
 	hit    *hitState
 	hclips []vrect // the clips in force, in the view (for hit testing, and Placed)
 }
@@ -107,6 +115,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: w, vh: h, images: images}
 	c := pg.Canvas()
 	pt.canvas = c
+	pt.grab, pt.xf = pg.Grab, identityH
 	p.Rect(0, 0, w, h, zp.Color(c))
 	if pg.Root == nil {
 		return
@@ -350,7 +359,8 @@ func makesContext(b *Box) bool {
 	s := b.Style
 	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
 		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || s.ClipInset != nil || s.ClipShape != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
-		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain)
+		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain) ||
+		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
 }
 
 func zOf(b *Box) int {
@@ -378,6 +388,13 @@ func (pt *painter) clips(b *Box) bool {
 
 // stacking paints a stacking context.
 func (pt *painter) stacking(b *Box) {
+	if pt.grab != nil && pt.capture(b) {
+		return
+	}
+	pt.stackingIn(b)
+}
+
+func (pt *painter) stackingIn(b *Box) {
 	end := pt.effects(b)
 	defer end()
 	outlines := pt.outlines
@@ -538,8 +555,10 @@ func (pt *painter) frame(b *Box, f func()) {
 			tx, ty := shift(a)
 			pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
 			if pt.clips(a) {
-				pt.clipTo(a)
-				defer pt.popClip()
+				if pt.cap == nil || within(a, pt.cap) {
+					pt.clipTo(a)
+					defer pt.popClip()
+				}
 				ox, oy := pt.pg.scrollOf(a)
 				pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
 			}

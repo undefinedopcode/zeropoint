@@ -521,7 +521,11 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 					clip = ly.Clip
 				}
 			}
-			r.drawImage(parent, C.MR_IMAGE, src.tex, src.w, src.h, ly.Rect, ly.Rect, used, render.Radii{}, clip,
+			pipe := C.int(C.MR_IMAGE)
+			if ly.Plus {
+				pipe = C.MR_IMAGE_PLUS
+			}
+			r.drawImage(parent, pipe, src.tex, src.w, src.h, ly.Rect, ly.Rect, used, render.Radii{}, clip,
 				ly.Opacity, ly.Saturation, ly.Brightness, xf)
 			if tmp != nil {
 				tmp.busy = false

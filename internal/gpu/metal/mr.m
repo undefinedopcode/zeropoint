@@ -20,7 +20,7 @@ struct mr {
 	id<MTLTexture> atlas;
 };
 
-// Blending: 0 none, 1 normal (premultiplied over), 2 mask, 3 punch.
+// Blending: 0 none, 1 normal (premultiplied over), 2 mask, 3 punch, 4 plus.
 static id<MTLRenderPipelineState> pipeline(mr *r, id<MTLLibrary> lib, NSString *vs, NSString *fs, int blend,
                                            MTLColorWriteMask mask, char *err, int errlen) {
 	MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor new] autorelease];
@@ -33,6 +33,7 @@ static id<MTLRenderPipelineState> pipeline(mr *r, id<MTLLibrary> lib, NSString *
 		MTLBlendFactor src = MTLBlendFactorOne, dst = MTLBlendFactorOneMinusSourceAlpha;
 		if (blend == 2) src = MTLBlendFactorZero, dst = MTLBlendFactorSourceAlpha;
 		if (blend == 3) src = MTLBlendFactorZero, dst = MTLBlendFactorOneMinusSourceAlpha;
+		if (blend == 4) dst = MTLBlendFactorOne;
 		c.blendingEnabled = YES;
 		c.sourceRGBBlendFactor = c.sourceAlphaBlendFactor = src;
 		c.destinationRGBBlendFactor = c.destinationAlphaBlendFactor = dst;
@@ -76,6 +77,7 @@ mr *mr_new(const char *src, char *err, int errlen) {
 		    {MR_IMAGE, @"image_vs", @"image_fs", 1, MTLColorWriteMaskAll},
 		    {MR_IMAGE_MASK, @"image_vs", @"image_fs", 2, MTLColorWriteMaskAll},
 		    {MR_IMAGE_PUNCH, @"image_vs", @"image_fs", 3, MTLColorWriteMaskAll},
+		    {MR_IMAGE_PLUS, @"image_vs", @"image_fs", 4, MTLColorWriteMaskAll},
 		    {MR_BLUR, @"full_vs", @"blur_fs", 0, MTLColorWriteMaskAll},
 		    {MR_COPY, @"full_vs", @"copy_fs", 0, MTLColorWriteMaskAll},
 		};

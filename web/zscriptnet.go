@@ -411,7 +411,8 @@ func (e *scriptEnv) setupNet() {
 		e.vtSet(e.nodeOf(c.Arg(0)), c.Arg(1).Truthy(), c.Arg(2).String())
 		return js.Undefined
 	})
-	host.SetOperation("vtCapture", 0, func(c js.Call) js.Value { e.vtCapture(); return js.Undefined })
+	host.SetOperation("vtCapture", 0, func(c js.Call) js.Value { e.vtCapture(e.nodeOf(c.Arg(0))); return js.Undefined })
+	host.SetOperation("vtDuplicate", 1, func(c js.Call) js.Value { return js.Bool(e.vtDuplicate(e.nodeOf(c.Arg(0))) != "") })
 	host.SetOperation("vtCaptured", 0, func(c js.Call) js.Value { return js.Bool(e.z.vt.started) })
 	host.SetOperation("vtAnimate", 1, func(c js.Call) js.Value { e.vtAnimate(c.Arg(0).ToNumber()); return js.Undefined })
 	host.SetOperation("vtEnd", 0, func(c js.Call) js.Value { e.vtEnd(); return js.Undefined })

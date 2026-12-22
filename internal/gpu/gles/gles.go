@@ -133,6 +133,10 @@ static void gp_blend_mask(int on) {
 // (gp_blend_mask(0) blends normally again).
 static void gp_blend_punch(void) { glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA); }
 
+// gp_blend_plus makes what's drawn add to what's there (gp_blend_mask(0)
+// blends normally again).
+static void gp_blend_plus(void) { glBlendFunc(GL_ONE, GL_ONE); }
+
 // gp_white fills fbo's 1 x 1 texture with opaque white.
 static void gp_white(GLuint fbo) {
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -934,8 +938,14 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 					clip = ly.Clip
 				}
 			}
+			if ly.Plus {
+				C.gp_blend_plus()
+			}
 			r.drawImageXform(parent, src, ly.Rect, ly.Rect, used, render.Radii{}, clip,
 				ly.Opacity, ly.Saturation, ly.Brightness, xf)
+			if ly.Plus {
+				C.gp_blend_mask(0)
+			}
 			if tmp != nil {
 				tmp.busy = false
 			}

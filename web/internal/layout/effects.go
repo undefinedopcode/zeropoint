@@ -144,7 +144,7 @@ func (pt *painter) effects(b *Box) func() {
 		}
 	}
 	m, translate, hasXf := transformOf(b)
-	turn := hasXf && !translate
+	turn := hasXf && !translate && b != pt.cap // (a captured one's is its group's)
 	if s.BackfaceHidden && facesAway(b) {
 		op = 0 // (its back: nothing shows)
 	}
@@ -212,12 +212,14 @@ func (pt *painter) effects(b *Box) func() {
 	ly := l.BeginLayer(render.Rect{})
 	var oldCull *[4]float32
 	culled := false
+	xf0 := pt.xf
 	var dxf [6]float32
 	var dpersp [3]float32
 	if turn {
 		t := pt.t
 		dev := homog{float64(k), 0, float64(t.X + fdx*k), 0, float64(k), float64(t.Y + fdy*k), 0, 0, 1}
 		dm := dev.mul(m).mul(dev.inv()).norm()
+		pt.xf = pt.xf.mul(dm).norm()
 		if dm.affine() {
 			for i := range dm {
 				dm[i] /= dm[8]
@@ -249,6 +251,7 @@ func (pt *painter) effects(b *Box) func() {
 		clips++
 	}
 	return func() {
+		pt.xf = xf0
 		if culled {
 			pt.cull = oldCull
 		}
