@@ -47,10 +47,10 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 		if b := z.page.BoxOf(n); b != nil && b.Kind != layout.Inline && b.Replaced == nil {
 			// As far as it goes (a script scrolls overflow: hidden too).
 			mx, my := layout.Reach(b)
-			x, y = min(x, mx), min(y, my)
+			x, y = layout.Within(x, mx), layout.Within(y, my)
 		}
 	}
-	z.scrolls[n] = [2]float32{max(0, x), max(0, y)}
+	z.scrolls[n] = [2]float32{x, max(0, y)}
 	if z.page != nil && z.page.SnapType(n).Axis != "" {
 		z.page.SnapScroll(n, from, directional)
 	}

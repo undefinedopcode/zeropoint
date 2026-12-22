@@ -5,7 +5,8 @@ package web
 // give it: from the left, or, on a page whose start is at the right (a
 // vertical-rl document), as how far it's scrolled left of the right end
 // (window.scrollX <= 0). Such a page starts at its right end, and keeps
-// its place from there as it grows.
+// its place from there as it grows. A right to left page's overflow is to
+// the left of 0, where it starts, and so is scrollX as it's scrolled.
 
 // maxX is how far the viewport scrolls across.
 func (z *Zero) maxX() float32 {
@@ -28,7 +29,7 @@ func (z *Zero) syncX() {
 	if z.rightOrigin() {
 		z.scrollX = m - min(z.fromRight, m)
 	}
-	z.scrollX = max(0, min(z.scrollX, m))
+	z.scrollX = max(-z.page.Left, min(z.scrollX, m))
 	z.page.SX = z.scrollX
 }
 
@@ -38,7 +39,7 @@ func (z *Zero) scrollToX(x float32) bool {
 		return false
 	}
 	m := z.maxX()
-	x = max(0, min(x, m))
+	x = max(-z.page.Left, min(x, m))
 	if x == z.scrollX {
 		return false
 	}

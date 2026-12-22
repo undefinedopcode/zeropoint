@@ -57,6 +57,8 @@ type Page struct {
 	// (at least the viewport), Width how wide (at least the viewport;
 	// just the viewport if the root or body hides what overflows across).
 	W, H, Height, Width float32
+	// Left is how far a right to left page goes on to the left of 0.
+	Left float32
 	// SX is how far the viewport's scrolled across (painting and hit
 	// testing: the vertical scroll is passed in).
 	SX float32
@@ -163,7 +165,12 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	place(root, 0, 0)
 	l.positioned(p)
 	p.Height = max(h, root.Y+root.H+root.M[2], extent(root))
-	if !hidesAcross(root) && !hidesAcross(p.body()) {
+	if hidesAcross(root) || hidesAcross(p.body()) {
+		return p
+	}
+	if p.Rtl() {
+		p.Left = max(0, -extentLeft(root))
+	} else {
 		p.Width = max(w, root.X+root.W+root.M[1], extentX(root))
 	}
 	return p
@@ -177,6 +184,28 @@ func hidesAcross(b *Box) bool {
 	}
 	o := b.Style.OverflowX
 	return o == "hidden" || o == "clip"
+}
+
+// extentLeft is how far left what's in b reaches.
+func extentLeft(b *Box) float32 {
+	x := b.X
+	if b.Style != nil && (b.Style.OverflowX == "hidden" || b.Style.OverflowX == "clip" || b.Style.OverflowX == "auto" || b.Style.OverflowX == "scroll") {
+		return x // (a scroll container's own)
+	}
+	if len(b.Children) == 1 && b.Children[0].vwrap {
+		return x // (turned: its box is what's in it)
+	}
+	for _, c := range b.Children {
+		if c.Kind == Block && c.Style.Position != "fixed" {
+			x = min(x, extentLeft(c))
+		}
+	}
+	for _, ln := range b.Lines {
+		for _, f := range ln.Frags {
+			x = min(x, f.X)
+		}
+	}
+	return x
 }
 
 // extentX is how far right what's in b reaches, as extent is how far

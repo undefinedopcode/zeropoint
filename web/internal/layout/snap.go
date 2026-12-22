@@ -63,7 +63,7 @@ func (pg *Page) scroller(b *Box) *Box {
 		if c == pg.Root || c.Node == nil {
 			continue
 		}
-		if mx, my := pg.ScrollRange(c); mx > 0 || my > 0 || c.Style.OverflowX != "visible" && c.Style.OverflowY != "visible" &&
+		if mx, my := pg.ScrollRange(c); mx != 0 || my > 0 || c.Style.OverflowX != "visible" && c.Style.OverflowY != "visible" &&
 			c.Style.OverflowX != "clip" && c.Style.OverflowY != "clip" {
 			return c
 		}
@@ -98,6 +98,21 @@ func align(at, size, p, pw float32, mode string, cur float32) float32 {
 	return at - p
 }
 
+// across is an alignment across in container c (nil: the viewport), start
+// and end by its direction, as one from the left.
+func (pg *Page) across(c *Box, mode string) string {
+	if c == nil && !pg.Rtl() || c != nil && !rtl(c) {
+		return mode
+	}
+	switch mode {
+	case "start":
+		return "end"
+	case "end":
+		return "start"
+	}
+	return mode
+}
+
 // snapPoint is a place a container may come to rest on one axis.
 type snapPoint struct {
 	at   float32
@@ -128,7 +143,7 @@ func (pg *Page) snapPoints(c *Box, t style.SnapType) (xs, ys []snapPoint) {
 		if b.Node != nil && b.Pseudo == "" && (b.Style.SnapAlign[0] != "" || b.Style.SnapAlign[1] != "") && pg.scroller(b) == c {
 			x, y, w, h := area(b)
 			if a := b.Style.SnapAlign[1]; sx && a != "" {
-				xs = append(xs, pointsFor(x, w, p.x, p.w, a, b.Style.SnapStop)...)
+				xs = append(xs, pointsFor(x, w, p.x, p.w, pg.across(c, a), b.Style.SnapStop)...)
 			}
 			if a := b.Style.SnapAlign[0]; sy && a != "" {
 				ys = append(ys, pointsFor(y, h, p.y, p.h, a, b.Style.SnapStop)...)
@@ -156,7 +171,7 @@ func (pg *Page) snapPoints(c *Box, t style.SnapType) (xs, ys []snapPoint) {
 }
 
 // choose is where to rest on an axis, from from on the way to to (in
-// [0, most]): the snap position nearest to, past from the way it moved if
+// its range, to most): the snap position nearest to, past from the way it moved if
 // directional (as a wheel or a key moves it), unless one that must stop
 // it is on the way. Proximity snapping snaps only near one (within a
 // third of the port).
@@ -176,7 +191,7 @@ func choose(pts []snapPoint, from, to, most, near float32, directional, mandator
 	best, found := to, false
 	pick := func(onWay bool) {
 		for _, p := range pts {
-			at := max(0, min(p.at, most))
+			at := Within(p.at, most)
 			if onWay && dir != 0 && ((at-from)*dir <= 0 || abs(at-from) < 0.5) {
 				continue // (not past where it was, the way it went)
 			}
@@ -192,7 +207,7 @@ func choose(pts []snapPoint, from, to, most, near float32, directional, mandator
 	if directional && dir != 0 {
 		// A stop on the way stops it.
 		for _, p := range pts {
-			at := max(0, min(p.at, most))
+			at := Within(p.at, most)
 			if p.stop && (at-from)*dir > 0 && (best-at)*dir > 0 {
 				best = at
 			}
@@ -285,14 +300,14 @@ func (pg *Page) IntoView(n *dom.Node, block, inline string, scrollY float32) (fl
 			continue
 		}
 		mx, my := pg.ScrollRange(c)
-		if mx <= 0 && my <= 0 {
+		if mx == 0 && my <= 0 {
 			continue
 		}
 		p := pg.portOf(c)
 		cx, cy := pg.scrollOf(c)
 		nx, ny := cx, cy
-		if mx > 0 {
-			nx = max(0, min(align(x, w, p.x, p.w, inline, cx), mx))
+		if mx != 0 {
+			nx = Within(align(x, w, p.x, p.w, pg.across(c, inline), cx), mx)
 		}
 		if my > 0 {
 			ny = max(0, min(align(y, h, p.y, p.h, block, cy), my))

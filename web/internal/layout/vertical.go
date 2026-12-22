@@ -380,3 +380,16 @@ func (pg *Page) RightOrigin() bool {
 	}
 	return false
 }
+
+// Rtl says whether the page starts at its right and goes on to the left:
+// its principal direction, the body's if it has one (as principal has the
+// writing mode), is right to left.
+func (pg *Page) Rtl() bool {
+	if pg.Root == nil || pg.Root.Style == nil || len(pg.Root.Children) == 1 && pg.Root.Children[0].vwrap {
+		return false
+	}
+	if b := pg.body(); b != nil && b.Style != nil {
+		return rtl(b)
+	}
+	return rtl(pg.Root)
+}

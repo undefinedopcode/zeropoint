@@ -216,7 +216,16 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		}
 		return 0
 	})
+	// How far n scrolls depends on the positioned boxes in it, which
+	// measured leaves out: the page is laid out for it, unless n is in one
+	// it laid out on its own.
+	whole := func(n *dom.Node) {
+		if z := zn(n); z.page != nil && e.layoutOf(n) == z.page {
+			z.scriptLayout()
+		}
+	}
 	scroll := func(n *dom.Node, r [4]float32, i int) float32 {
+		whole(n)
 		b := box(n)
 		if b == nil {
 			return 0
@@ -243,12 +252,18 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		return h
 	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			whole(n)
+		}
 		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
-			return max(zn(n).laidW, zn(n).page.Width)
+			return max(zn(n).laidW, zn(n).page.Width+zn(n).page.Left)
 		}
 		return scroll(n, r, 0)
 	})
 	dim(el, "scrollHeight", func(n *dom.Node, r [4]float32) float32 {
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			whole(n)
+		}
 		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
 			return zn(n).page.Height
 		}

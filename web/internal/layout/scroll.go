@@ -6,6 +6,15 @@ import "github.com/undefinedopcode/zeropoint/web/internal/dom"
 // in them scrolled by an offset the engine keeps (by element, so it
 // survives relayout), within the range their content gives.
 
+// An offset, and how far a box scrolls, is from where its content
+// starts: across, right to left's go left from there, below 0, as pages
+// see them.
+
+// Within is offset v kept in its range: from 0 to most, or most to 0.
+func Within(v, most float32) float32 {
+	return max(min(0, most), min(v, max(0, most)))
+}
+
 // scrollOf is a box's scroll offset, kept in its range.
 func (pg *Page) scrollOf(b *Box) (x, y float32) {
 	if pg.Scroll == nil || b.Node == nil {
@@ -17,7 +26,7 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 	}
 	mx, my := pg.ScrollRange(b)
 	// (What's hidden isn't scrolled by the user, but is by scripts.)
-	hx, hy := o[0] > mx && b.Style.OverflowX == "hidden", o[1] > my && b.Style.OverflowY == "hidden"
+	hx, hy := o[0] != Within(o[0], mx) && b.Style.OverflowX == "hidden", o[1] > my && b.Style.OverflowY == "hidden"
 	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
 		r, ok := pg.reaches[b]
 		if !ok {
@@ -34,11 +43,12 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 			my = r[1]
 		}
 	}
-	return max(0, min(o[0], mx)), max(0, min(o[1], my))
+	return Within(o[0], mx), Within(o[1], my)
 }
 
 // ScrollRange is how far a box's content can scroll across and down: how
-// far it reaches past the padding box (0 if it doesn't scroll).
+// far it reaches past the padding box (0 if it doesn't scroll; across
+// below 0 if that's to the left).
 func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 	if r, ok := pg.ranges[b]; ok {
 		return r[0], r[1]
@@ -62,21 +72,25 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 }
 
 // Reach is how far a box's content reaches past its padding box, across
-// and down, whatever its overflow. (Of a box in a turned flow, in that
-// flow's own directions.)
+// (below 0: to the left, for one whose content starts at the right) and
+// down, whatever its overflow. (Of a box in a turned flow, in that flow's
+// own directions.)
 func Reach(b *Box) (x, y float32) {
 	if orthogonal(b) {
 		// Its content is turned: how far it reaches down is along its
-		// lines, and across, how far they go on (to the right only for
-		// vertical-lr).
+		// lines, and across, how far they go on (to the right for
+		// vertical-lr, else to the left).
 		wr := b.Children[0]
-		top, right, _, _ := reach(b, wr)
+		top, right, bottom, _ := reach(b, wr)
 		if b.Style.WritingMode == "vertical-lr" {
 			return top, right
 		}
-		return 0, right
+		return -bottom, right
 	}
-	_, right, bottom, _ := reach(b, b)
+	_, right, bottom, left := reach(b, b)
+	if rtl(b) {
+		return -left, bottom
+	}
 	return right, bottom
 }
 
@@ -92,7 +106,10 @@ func Extent(b *Box) (w, h float32) {
 		}
 		return w + bottom, h + right
 	}
-	top, right, bottom, _ := reach(b, b)
+	top, right, bottom, left := reach(b, b)
+	if rtl(b) {
+		right = left
+	}
 	switch in, lr := turnedIn(b); {
 	case in == 0:
 		return w + right, h + bottom
@@ -101,6 +118,9 @@ func Extent(b *Box) (w, h float32) {
 	}
 	return w + bottom, h + right
 }
+
+// rtl says whether b's content starts at the right.
+func rtl(b *Box) bool { return b.Style != nil && b.Style.Direction == "rtl" }
 
 func Client(b *Box) (w, h float32) {
 	w, h = max(0, b.W-b.B[1]-b.B[3]), max(0, b.H-b.B[0]-b.B[2])
@@ -159,7 +179,7 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	var walk func(x *Box, top bool)
 	walk = func(x *Box, top bool) {
 		if !top {
-			take(x.Y-x.M[0], x.X+x.W+x.M[1], x.Y+x.H+x.M[2], x.X-x.M[3])
+			take(x.Y-x.M[0], x.X+x.W+x.M[1], x.Y+x.H+x.M[2], x.X-max(0, x.M[3])) // (sticking out on the left: a margin below 0)
 			cs := x.Style
 			if cs.OverflowX != "visible" || cs.OverflowY != "visible" || x.cols != nil {
 				return
@@ -169,7 +189,7 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 			take(ln.Y, r-pad[1], ln.Y+ln.H, l+pad[3])
 			for i := range ln.Frags {
 				f := &ln.Frags[i]
-				r = max(r, f.X+f.W+pad[1])
+				l, r = min(l, f.X-pad[3]), max(r, f.X+f.W+pad[1])
 				if f.Kind == FragAtomic {
 					walk(f.Box, false)
 				}
@@ -208,15 +228,15 @@ func (pg *Page) ScrollWith(b *Box, dx, dy float32) (*dom.Node, [2]float32, bool)
 			continue
 		}
 		mx, my := pg.ScrollRange(b)
-		if mx <= 0 && my <= 0 {
+		if mx == 0 && my <= 0 {
 			continue
 		}
 		x, y := pg.scrollOf(b)
-		nx, ny := max(0, min(x+dx, mx)), max(0, min(y+dy, my))
+		nx, ny := Within(x+dx, mx), Within(y+dy, my)
 		if nx == x && ny == y {
 			// At its end: what's round it scrolls, unless its
 			// overscroll-behavior keeps it here.
-			if dy != 0 && my > 0 && b.Style.Contains(1) || dx != 0 && mx > 0 && b.Style.Contains(0) {
+			if dy != 0 && my > 0 && b.Style.Contains(1) || dx != 0 && mx != 0 && b.Style.Contains(0) {
 				return b.Node, [2]float32{x, y}, true
 			}
 			continue
