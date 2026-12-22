@@ -1,7 +1,9 @@
 package web
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -79,6 +81,8 @@ type webFace struct {
 	sfnt  []byte
 	axes  []woff.Axis
 	at    time.Time // when it came
+	// shared: its file is counted, and fetched, with another face's.
+	shared bool
 }
 
 // newFontSet reads a document's @font-face rules (those whose media
@@ -313,13 +317,21 @@ func (z *Zero) startFonts(d *zeroDoc) {
 	}
 	fs.mu.Unlock()
 	used := map[string]bool{}
+	type look struct {
+		family string
+		weight float32
+		italic bool
+	}
+	looks := map[look]bool{} // (how text of the page looks)
 	runes := map[rune]bool{}
 	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 		switch n.Type {
 		case dom.ElementNode:
 			if c := style.Of(n); c != nil {
 				for _, f := range c.Font.Families {
-					used[font.NormalizeFamily(f)] = true
+					fam := font.NormalizeFamily(f)
+					used[fam] = true
+					looks[look{fam, float32(c.Font.Weight), c.Font.Style == "italic" || c.Font.Style == "oblique"}] = true
 				}
 				if c.Display.Kind == style.DisplayNone {
 					return false
@@ -334,28 +346,87 @@ func (z *Zero) startFonts(d *zeroDoc) {
 		}
 		return true
 	})
+	// A file is fetched once for the faces that share it (a variable
+	// font's weights). Those of a weight and style the page's text has
+	// come first, if there are more files than it may have.
+	var files [][]*webFace
+	at := map[string]int{}
 	n := 0
 	for _, f := range fs.faces {
 		if f.state != faceIdle {
-			n++
+			if !f.shared {
+				n++
+			}
 			continue
 		}
-		if !used[f.family] || !f.covers(runes) || n >= fontFilesMax {
+		if !used[f.family] || !f.covers(runes) {
 			continue
+		}
+		key := f.srcKey()
+		i, ok := at[key]
+		if !ok {
+			i = len(files)
+			at[key] = i
+			files = append(files, nil)
+		}
+		files[i] = append(files[i], f)
+	}
+	wanted := func(fs []*webFace) bool {
+		return slices.ContainsFunc(fs, func(f *webFace) bool {
+			for l := range looks {
+				if l.family == f.family && l.italic == f.italic && l.weight >= f.weight[0] && l.weight <= f.weight[1] {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	first := map[*webFace]bool{}
+	for _, fs := range files {
+		first[fs[0]] = wanted(fs)
+	}
+	slices.SortStableFunc(files, func(a, b []*webFace) int {
+		switch x, y := first[a[0]], first[b[0]]; {
+		case x == y:
+			return 0
+		case x:
+			return -1
+		}
+		return 1
+	})
+	for _, faces := range files {
+		if n >= fontFilesMax {
+			break
 		}
 		n++
-		f.state = faceLoading
-		go z.fetchFont(d, f)
+		for i, f := range faces {
+			f.state, f.shared = faceLoading, i > 0
+		}
+		go z.fetchFont(d, faces)
 	}
 }
 
-// fetchFont fetches a face (trying its sources in turn).
-func (z *Zero) fetchFont(d *zeroDoc, f *webFace) {
+// srcKey is where a face is loaded from, as a key.
+func (f *webFace) srcKey() string {
+	var b strings.Builder
+	for _, s := range f.srcs {
+		b.WriteString(s.url + "\n")
+	}
+	return b.String()
+}
+
+// ruleKey is what makes a face's rule one of its own.
+func (f *webFace) ruleKey() string {
+	return fmt.Sprint(f.family, "\n", f.weight, f.italic, f.stretch, f.ranges, "\n", f.srcKey())
+}
+
+// fetchFont fetches the file of faces (trying their sources in turn).
+func (z *Zero) fetchFont(d *zeroDoc, faces []*webFace) {
 	// Not the navigation's context: that ends when the page has loaded.
 	ctx, cancel := context.WithTimeout(context.Background(), loadLimit)
 	defer cancel()
 	var sfnt []byte
-	for _, s := range f.srcs {
+	for _, s := range faces[0].srcs {
 		b, err := fetchFontFile(ctx, z.fetch, s.url, d.url)
 		if err != nil {
 			continue
@@ -366,10 +437,12 @@ func (z *Zero) fetchFont(d *zeroDoc, f *webFace) {
 	}
 	fs := d.fonts
 	fs.mu.Lock()
-	if sfnt == nil {
-		f.state = faceFailed
-	} else {
-		f.state, f.sfnt, f.axes, f.at = faceReady, sfnt, woff.Axes(sfnt), time.Now()
+	for _, f := range faces {
+		if sfnt == nil {
+			f.state = faceFailed
+		} else {
+			f.state, f.sfnt, f.axes, f.at = faceReady, sfnt, woff.Axes(sfnt), time.Now()
+		}
 	}
 	fs.mu.Unlock()
 	if sfnt != nil {
@@ -460,31 +533,45 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 // textFaces are the faces the text system gets for an @font-face rule.
 func (f *webFace) textFaces() []text.FontFace {
 	base := text.FontFace{Weight: f.weight[0], Italic: f.italic, Stretch: f.stretch, Ranges: f.ranges}
-	if f.weight[0] == f.weight[1] {
-		return []text.FontFace{base}
-	}
-	var wght *woff.Axis
+	// A variable font's axes are set as the rule says: Google Fonts gives
+	// one file for every weight, in a rule each.
+	var wght, wdth *woff.Axis
 	var order []string
 	var defs []float32
 	for i, a := range f.axes {
 		order = append(order, a.Tag)
 		defs = append(defs, a.Default)
-		if a.Tag == "wght" {
+		switch a.Tag {
+		case "wght":
 			wght = &f.axes[i]
+		case "wdth":
+			wdth = &f.axes[i]
 		}
+	}
+	face := func(w float32) text.FontFace {
+		ff := base
+		ff.Weight = w
+		at := map[string]float32{}
+		if wght != nil {
+			at["wght"] = min(max(w, wght.Min), wght.Max)
+		}
+		if wdth != nil {
+			at["wdth"] = min(max(cmp.Or(f.stretch, 100), wdth.Min), wdth.Max)
+		}
+		if len(at) > 0 {
+			ff.Axes, ff.AxisOrder, ff.Defaults = at, order, defs
+		}
+		return ff
+	}
+	if f.weight[0] == f.weight[1] {
+		return []text.FontFace{face(f.weight[0])}
 	}
 	var out []text.FontFace
 	for w := float32(math.Ceil(float64(f.weight[0])/100) * 100); w <= f.weight[1]; w += 100 {
-		ff := base
-		ff.Weight = w
-		if wght != nil {
-			ff.Axes = map[string]float32{"wght": min(max(w, wght.Min), wght.Max)}
-			ff.AxisOrder, ff.Defaults = order, defs
-		}
-		out = append(out, ff)
+		out = append(out, face(w))
 	}
 	if len(out) == 0 {
-		out = []text.FontFace{base}
+		out = []text.FontFace{face(f.weight[0])}
 	}
 	return out
 }
@@ -532,11 +619,11 @@ func (z *Zero) mergeFonts(d *zeroDoc, env css.Env) {
 	fs.mu.Lock()
 	have := map[string]bool{}
 	for _, f := range fs.faces {
-		have[f.family+"\x00"+f.srcs[0].url] = true
+		have[f.ruleKey()] = true
 	}
 	grew := false
 	for _, f := range fresh.faces {
-		if !have[f.family+"\x00"+f.srcs[0].url] {
+		if !have[f.ruleKey()] {
 			fs.faces = append(fs.faces, f)
 			grew = true
 		}

@@ -57,8 +57,8 @@ func (n *Node) childrenChanged(prev, next, c *Node, inserted bool) {
 	}
 	// A slot coming or going in a shadow tree reassigns its host's
 	// children.
-	if c != nil && c.Type == ElementNode {
-		if r := ShadowRootOf(n); r != nil && c.Find(isSlotEl) != nil {
+	if c != nil && c.Type == ElementNode && c.Find(isSlotEl) != nil {
+		if r := ShadowRootOf(n); r != nil { // (a climb: only for a slot)
 			r.host.MarkStyle(true)
 		}
 	}

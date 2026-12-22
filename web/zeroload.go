@@ -2,11 +2,13 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,6 +48,7 @@ type sheetLoader struct {
 	deadline time.Time
 
 	mu     sync.Mutex
+	quirks bool // the document's in quirks mode (see styleType)
 	sheets map[string]*sheetFetch
 	late   bool // one was given up on: apply it when it comes
 }
@@ -100,10 +103,31 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 			f.err = fmt.Errorf("status %d", r.Status)
 			return
 		}
+		l.mu.Lock()
+		quirks := l.quirks
+		l.mu.Unlock()
+		if pu.Scheme == "http" || pu.Scheme == "https" {
+			if f.err = styleType(r.Header, quirks && l.ref != nil && sameOrigin(cmp.Or(r.URL, pu), l.ref)); f.err != nil {
+				return
+			}
+		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 		f.src, f.err = string(b), err
 	}()
 	return f
+}
+
+// styleType says whether a response may be a style sheet: not if its type
+// is another's (an error page given as 200, say), but a quirks mode
+// page's own server may be wrong about it; nor if it has none and says
+// not to guess.
+func styleType(h http.Header, lax bool) error {
+	t, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
+	nosniff := strings.EqualFold(strings.TrimSpace(strings.Split(h.Get("X-Content-Type-Options"), ",")[0]), "nosniff")
+	if t == "text/css" || !nosniff && (lax || !strings.Contains(t, "/")) {
+		return nil
+	}
+	return fmt.Errorf("not a style sheet: its type is %q", t)
 }
 
 // get is a sheet's text, waiting until the deadline at most (a style.Fetch).
@@ -157,6 +181,9 @@ func (l *sheetLoader) has(u string) (string, bool) {
 
 // prefetch starts fetching the document's linked sheets, all at once.
 func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL) {
+	l.mu.Lock()
+	l.quirks = doc.Quirks
+	l.mu.Unlock()
 	if base == nil {
 		return
 	}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,7 @@ onload = function () { la.rel = 'stylesheet'; was = ld.disabled; ld.disabled = f
 		if z.js == nil {
 			continue
 		}
-		if got = eval(t, z, `[a, b, c, d, e].map(function (x) { return x.offsetWidth; }) + ' ' + was`); got == "7,7,7,7,8 true" {
+		if got = eval(t, z, `[a, b, c, d, e].map(function (x) { return x.offsetWidth; }) + ' ' + window.was`); got == "7,7,7,7,8 true" {
 			return
 		}
 	}
@@ -158,9 +159,18 @@ func TestLinkLoads(t *testing.T) {
 		"https://v.test/d.css": "i { color: rgb(1, 2, 3) }", "https://v.test/typed.css": "", "https://other.test/no.css": "", "https://other.test/yes.css": "",
 	}}
 	z := scripted(t, s, "https://v.test/")
-	if got := eval(t, z, `log.sort().join()`); got != "aerror,bload,dload" {
-		t.Errorf("got %s", got)
+	is := func(js, want string) {
+		t.Helper()
+		var got string
+		for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			z.Settle(testText, 800, 600, 100*time.Millisecond) // (which doesn't wait for sheets)
+			if got = eval(t, z, js); got == want {
+				return
+			}
+		}
+		t.Errorf("%s: got %q, want %q", js, got, want)
 	}
+	is(`log.sort().join()`, "aerror,bload,dload")
 	for _, r := range s.asked {
 		if u := r.URL.String(); strings.Contains(u, "no.css") || strings.Contains(u, "typed") {
 			t.Errorf("asked for %s", u)
@@ -169,8 +179,32 @@ func TestLinkLoads(t *testing.T) {
 	eval(t, z, `log = []; d.rel = 'x'; var c0 = getComputedStyle(i).color; d.rel = 'stylesheet';
 var g = document.createElement('link'); g.id = 'g'; g.rel = 'stylesheet'; g.href = 'd.css?2'; g.onload = g.onerror = function () { log.push('g'); };
 document.head.appendChild(g); g.remove(); 0`)
-	z.Settle(testText, 800, 600, time.Second)
-	if got := eval(t, z, `log + ' ' + c0 + ' ' + getComputedStyle(i).color`); got != "dload rgb(0, 0, 0) rgb(1, 2, 3)" {
-		t.Errorf("got %s", got)
+	is(`log + ' ' + c0 + ' ' + getComputedStyle(i).color`, "dload rgb(0, 0, 0) rgb(1, 2, 3)")
+	time.Sleep(20 * time.Millisecond) // (nor any for the one taken out)
+	is(`log.join()`, "dload")
+}
+
+// A style sheet is one by its type (or has none to say); a page in quirks
+// mode may be given its own server's under another.
+func TestStyleSheetTypes(t *testing.T) {
+	for _, c := range []struct {
+		ctype   string
+		nosniff bool
+		lax, ok bool
+	}{
+		{"text/css", false, false, true}, {"text/css; charset=utf-8", true, false, true}, {"TEXT/CSS;;", false, false, true},
+		{"", false, false, true}, {"", true, true, false}, {"nonsense", false, false, true}, {"nonsense", true, false, false},
+		{"text/html", false, false, false}, {"text/html", false, true, true}, {"text/plain", true, true, false},
+	} {
+		h := http.Header{}
+		if c.ctype != "" {
+			h.Set("Content-Type", c.ctype)
+		}
+		if c.nosniff {
+			h.Set("X-Content-Type-Options", "nosniff")
+		}
+		if err := styleType(h, c.lax); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
 	}
 }

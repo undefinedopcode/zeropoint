@@ -35,6 +35,9 @@ func OwnDir(e *dom.Node) string {
 		return ""
 	}
 	if AutoDir(e) {
+		if d := e.Doc(); d != nil && !d.AutoDirs.Load() {
+			d.AutoDirs.Store(true)
+		}
 		if textDir(e) == 1 {
 			return "rtl"
 		}

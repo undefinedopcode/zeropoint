@@ -704,8 +704,8 @@ a.src = "dot.png"; b.src = "missing.png"; log.push("loading:" + a.complete);
 a.decode().then(function () { log.push("decoded"); });
 var o = new Option("One", "1", true); log.push(o.value + o.text + o.selected); 0`)
 	var got string
-	for i := 0; i < 40; i++ {
-		z.Settle(testText, 800, 600, 100*time.Millisecond)
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		z.Settle(testText, 800, 600, 100*time.Millisecond) // (which doesn't wait for images)
 		got = eval(t, z, `log.slice().sort().join("|")`)
 		if strings.Count(got, "|") >= 5 {
 			break

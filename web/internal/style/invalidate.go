@@ -445,7 +445,8 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 // by :empty, and :has() anchors.
 func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	// What takes its direction from its text (dir=auto) may turn round.
-	for a := p; a != nil; a = a.Parent {
+	auto := p.Doc() != nil && p.Doc().AutoDirs.Load()
+	for a := p; auto && a != nil; a = a.Parent {
 		if css.AutoDir(a) {
 			if cs, ok := a.Style.(*Computed); ok && cs != nil && cs.Style != nil && cs.Direction != css.OwnDir(a) {
 				a.MarkStyle(true)

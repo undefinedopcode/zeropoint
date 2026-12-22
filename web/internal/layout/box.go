@@ -24,6 +24,7 @@ package layout
 import (
 	"encoding/base64"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -987,64 +988,7 @@ func FontFamily(s *style.Style) string { return fontStyle(s.Font).Family }
 // page's style sheets made of its paint properties (fill, stroke…) and
 // its color (for currentColor), in its style attribute.
 func inlineSVG(n *dom.Node, s *style.Style) string {
-	markup := n.XML(func(x *dom.Node) string {
-		c := style.Of(x)
-		if c == nil {
-			if x == n && s != nil {
-				return "color:" + s.Color.String()
-			}
-			return ""
-		}
-		var b strings.Builder
-		b.WriteString("color:" + c.Color.String())
-		switch x.Tag {
-		case "text", "tspan", "textPath":
-			// Its font, as the page's style sheets and its attributes make
-			// it (drawn as SVG text: its glyphs' outlines).
-			fams := make([]string, len(c.Font.Families))
-			for i, f := range c.Font.Families {
-				fams[i] = strconv.Quote(f)
-			}
-			style := "normal"
-			if c.Font.Style == "italic" || c.Font.Style == "oblique" {
-				style = "italic"
-			}
-			fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%d;font-style:%s",
-				strings.Join(fams, ","), c.Font.Size, c.Font.Weight, style)
-			if c.LetterSpacing != 0 {
-				fmt.Fprintf(&b, ";letter-spacing:%gpx", c.LetterSpacing)
-			}
-			if c.WordSpacing != 0 {
-				fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing)
-			}
-		}
-		if x != n {
-			// what the page's style sheets hide, or make translucent (the
-			// <svg>'s own are the page's to draw)
-			if c.Display.Kind == style.DisplayNone {
-				b.WriteString(";display:none")
-			}
-			if c.Opacity < 1 {
-				fmt.Fprintf(&b, ";opacity:%g", c.Opacity)
-			}
-		}
-		if c.Visibility == "hidden" || c.Visibility == "collapse" {
-			b.WriteString(";visibility:hidden")
-		}
-		if x != n && len(c.Filter) > 0 {
-			// (The <svg>'s own is the page's to draw, as an element's.)
-			b.WriteString(";filter:" + css.Serialize(c.Filter))
-		}
-		keys := make([]string, 0, len(c.SVG))
-		for k := range c.SVG {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			b.WriteString(";" + k + ":" + c.SVG[k])
-		}
-		return b.String()
-	})
+	markup := n.XML(func(x *dom.Node) string { return svgStyle(x, n, s, nil) })
 	head, rest, ok := strings.Cut(markup, ">")
 	if !ok {
 		return ""
@@ -1055,7 +999,146 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 	if strings.Contains(rest, "xlink:") && !strings.Contains(head, "xmlns:xlink=") {
 		head += ` xmlns:xlink="http://www.w3.org/1999/xlink"`
 	}
+	if defs := svgElsewhere(n, markup); defs != "" {
+		if strings.Contains(defs, "xlink:") && !strings.Contains(head, "xmlns:xlink=") {
+			head += ` xmlns:xlink="http://www.w3.org/1999/xlink"`
+		}
+		rest = strings.TrimSuffix(rest, "</"+n.QName()+">") + "<defs>" + defs + "</defs></" + n.QName() + ">"
+	}
 	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest))
+}
+
+// svgStyle is what the page's style sheets made of x, an element of <svg>
+// n (whose box's style is s), as a style attribute. up, if not nil, is
+// x's parent's style, for an element of another <svg> n uses: only what's
+// x's own is given then, as it inherits from where it's used.
+func svgStyle(x, n *dom.Node, s, up *style.Style) string {
+	c := style.Of(x)
+	if c == nil {
+		if x == n && s != nil {
+			return "color:" + s.Color.String()
+		}
+		return ""
+	}
+	var b strings.Builder
+	if up == nil || c.Color != up.Color {
+		b.WriteString("color:" + c.Color.String())
+	}
+	switch x.Tag {
+	case "text", "tspan", "textPath":
+		// Its font, as the page's style sheets and its attributes make
+		// it (drawn as SVG text: its glyphs' outlines).
+		fams := make([]string, len(c.Font.Families))
+		for i, f := range c.Font.Families {
+			fams[i] = strconv.Quote(f)
+		}
+		style := "normal"
+		if c.Font.Style == "italic" || c.Font.Style == "oblique" {
+			style = "italic"
+		}
+		fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%d;font-style:%s",
+			strings.Join(fams, ","), c.Font.Size, c.Font.Weight, style)
+		if c.LetterSpacing != 0 {
+			fmt.Fprintf(&b, ";letter-spacing:%gpx", c.LetterSpacing)
+		}
+		if c.WordSpacing != 0 {
+			fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing)
+		}
+	}
+	if x != n {
+		// what the page's style sheets hide, or make translucent (the
+		// <svg>'s own are the page's to draw)
+		if c.Display.Kind == style.DisplayNone && x.Tag != "symbol" {
+			b.WriteString(";display:none")
+		}
+		if c.Opacity < 1 {
+			fmt.Fprintf(&b, ";opacity:%g", c.Opacity)
+		}
+	}
+	if (c.Visibility == "hidden" || c.Visibility == "collapse") && (up == nil || up.Visibility != c.Visibility) {
+		b.WriteString(";visibility:hidden")
+	}
+	if x != n && len(c.Filter) > 0 {
+		// (The <svg>'s own is the page's to draw, as an element's.)
+		b.WriteString(";filter:" + css.Serialize(c.Filter))
+	}
+	keys := make([]string, 0, len(c.SVG))
+	for k, v := range c.SVG {
+		if up == nil || up.SVG[k] != v {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.WriteString(";" + k + ":" + c.SVG[k])
+	}
+	return b.String()
+}
+
+// svgRefs finds what an SVG's markup refers to in its document: a <use>'s
+// or a gradient's href, a url() in an attribute or a style.
+var svgRefs = regexp.MustCompile(`href="#([^"]+)"|url\((?:&#34;|&quot;|&#39;|'|")?#([^)"'&]+)`)
+
+// undisplayed says whether n or what it's in is display: none.
+func undisplayed(n *dom.Node) bool {
+	for ; n != nil && n.Type == dom.ElementNode; n = n.Parent {
+		if c := style.Of(n); c == nil || c.Display.Kind == style.DisplayNone {
+			return true
+		}
+	}
+	return false
+}
+
+// svgElsewhere is the markup of the elements <svg> n (whose own is markup)
+// refers to that are elsewhere in the page: a sprite's <symbol>s, another
+// <svg>'s gradients, and what those refer to in turn.
+func svgElsewhere(n *dom.Node, markup string) string {
+	var out strings.Builder
+	var have map[string]bool
+	note := func(e *dom.Node) {
+		e.Walk(func(x *dom.Node) bool {
+			if id := x.Attr("id"); id != "" {
+				have[id] = true
+			}
+			return true
+		})
+	}
+	todo := svgRefs.FindAllStringSubmatch(markup, -1)
+	for i := 0; i < len(todo) && i < 1000; i++ {
+		id := todo[i][1] + todo[i][2]
+		if have == nil {
+			have = map[string]bool{}
+			note(n)
+		}
+		if have[id] {
+			continue
+		}
+		have[id] = true
+		var e *dom.Node
+		if root := n.RootOf(); root == n.Doc().Root {
+			e = n.Doc().ByID(id)
+		} else {
+			e = root.Find(func(x *dom.Node) bool { return x.Type == dom.ElementNode && x.Attr("id") == id })
+		}
+		if e == nil || e.Namespace != "svg" || e.Contains(n) || todo[i][2] != "" && undisplayed(e) {
+			continue // (a gradient, say, in an <svg> not displayed paints nothing, as in Chrome)
+		}
+		m := e.XML(func(x *dom.Node) string {
+			c := style.Of(x)
+			if c == nil || x.Parent == nil {
+				return ""
+			}
+			up := style.Of(x.Parent)
+			if up == nil {
+				return ""
+			}
+			return strings.TrimPrefix(svgStyle(x, n, nil, up.Style), ";")
+		})
+		note(e)
+		out.WriteString(m)
+		todo = append(todo, svgRefs.FindAllStringSubmatch(m, -1)...)
+	}
+	return out.String()
 }
 
 // mathToken are MathML's token elements: those whose text is rendered.

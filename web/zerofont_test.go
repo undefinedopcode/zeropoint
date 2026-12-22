@@ -42,13 +42,17 @@ func TestWebFonts(t *testing.T) {
 @font-face { font-family: "Page Sans"; src: url(/f/cyrillic.woff2) format("woff2"); unicode-range: U+0400-045F; }
 @font-face { font-family: "Unused"; src: url(/f/unused.woff2); }
 @font-face { font-family: Var; src: url(/f/inter.woff2) format("woff2-variations"); font-weight: 100 900; }
+@font-face { font-family: One; src: url(/f/one.woff2); font-weight: 400; }
+@font-face { font-family: One; src: url(/f/one.woff2); font-weight: 800; }
 span { display: inline-block; font-size: 40px }
 #a { font-family: "Page Sans", sans-serif }
 #v1 { font-family: Var; font-weight: 300 } #v2 { font-family: Var; font-weight: 800 }
-</style><span id=a>Hello World</span><br><span id=v1>Hello</span> <span id=v2>Hello</span>`,
+#o1 { font-family: One } #o2 { font-family: One; font-weight: 800 }
+</style><span id=a>Hello World</span><br><span id=v1>Hello</span> <span id=v2>Hello</span> <span id=o1>Hello</span> <span id=o2>Hello</span>`,
 		"https://e.com/f/roboto.woff2": fixture(t, "roboto.woff2"),
 		"https://e.com/f/roboto.woff":  fixture(t, "roboto.woff"),
 		"https://e.com/f/inter.woff2":  fixture(t, "inter-vf.woff2"),
+		"https://e.com/f/one.woff2":    fixture(t, "inter-vf.woff2"),
 	}}
 	z := NewZero(ZeroOptions{Fetcher: s})
 	z.Load("https://e.com/")
@@ -58,7 +62,7 @@ span { display: inline-block; font-size: 40px }
 	z.relayout()
 	before := width(t, z, "a")
 	deadline := time.Now().Add(3 * time.Second)
-	for z.cur.fonts.webFont("Page Sans") == "" || z.cur.fonts.webFont("Var") == "" {
+	for z.cur.fonts.webFont("Page Sans") == "" || z.cur.fonts.webFont("Var") == "" || z.cur.fonts.webFont("One") == "" {
 		if time.Now().After(deadline) {
 			t.Fatal("the fonts weren't added")
 		}
@@ -74,10 +78,20 @@ span { display: inline-block; font-size: 40px }
 	if w1, w2 := width(t, z, "v1"), width(t, z, "v2"); w2 <= w1 {
 		t.Errorf("weights 300 and 800: %v %v", w1, w2)
 	}
+	// So are those a rule of one weight each gives (Google Fonts').
+	if w1, w2, v2 := width(t, z, "o1"), width(t, z, "o2"), width(t, z, "v2"); w2 <= w1 || w2 != v2 {
+		t.Errorf("rules for 400 and 800 of one file: %v %v, want %v", w1, w2, v2)
+	}
 	// Only what the page needs was fetched: not the unused family, not the
 	// range its text hasn't.
 	s.mu.Lock()
+	ones := 0
 	for _, r := range s.asked {
+		if strings.HasSuffix(r.URL.Path, "/one.woff2") {
+			if ones++; ones > 1 {
+				t.Error("a file fetched for each face")
+			}
+		}
 		if strings.Contains(r.URL.Path, "unused") || strings.Contains(r.URL.Path, "cyrillic") || strings.HasSuffix(r.URL.Path, ".woff") {
 			t.Errorf("fetched %s", r.URL)
 		}

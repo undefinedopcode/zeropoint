@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
@@ -194,5 +195,44 @@ func TestInlineSVGImageAndMarkers(t *testing.T) {
 	}
 	if p := at(80, 30); p != [4]byte{0, 255, 0, 255} {
 		t.Errorf("image %v, want green", p)
+	}
+}
+
+// An <svg> uses what's in another <svg> of the page: a sprite's symbols
+// (which take their colors from where they're used), displayed or not;
+// and gradients, if theirs is displayed, as in Chrome.
+func TestInlineSVGSprite(t *testing.T) {
+	z := laidOut(t, `<style>.k { fill: #c800c8 }</style>
+<svg width=60 height=40><use xlink:href="#s"></use></svg><svg width=61 height=40 style="color: #ffa500"><use href="#cc"></use></svg>
+<svg width=62 height=40 fill="#008080"><use href="#in"></use></svg><svg width=63 height=40><use href="#kk"></use></svg>
+<svg width=64 height=40><rect width=64 height=40 fill="url(#shown)"/></svg><svg width=65 height=40><rect width=65 height=40 fill="url(#hid)"/></svg>
+<svg width=66 height=40><use href="#none"></use></svg>
+<svg style="display: none"><symbol id=s viewBox="0 0 160 44" fill=none><g><path d="M0 0H160V44H0z" fill="#008000"/></g></symbol>
+<symbol id=cc viewBox="0 0 10 10"><rect width=10 height=10 fill=currentColor /></symbol><symbol id=in viewBox="0 0 10 10"><rect width=10 height=10 /></symbol>
+<symbol id=kk viewBox="0 0 10 10"><rect class=k width=10 height=10 /></symbol><linearGradient id=hid><stop stop-color=red /></linearGradient></svg>
+<svg width=0 height=0><linearGradient id=shown><stop stop-color="#0000ff"/></linearGradient></svg>`)
+	want := map[int]string{60: "008000ff", 61: "ffa500ff", 62: "008080ff", 63: "c800c8ff", 64: "0000ffff", 65: "00000000", 66: "00000000"}
+	z.mu.Lock()
+	urls := map[string]int{}
+	for k, im := range z.images {
+		if isDataSVG(k) && want[im.w] != "" {
+			urls[k] = im.w
+		}
+	}
+	z.mu.Unlock()
+	if len(urls) != len(want) {
+		t.Errorf("%d drawn, want %d", len(urls), len(want))
+	}
+	for u, w := range urls {
+		d := z.painted(u, w, 40)
+		if d == nil {
+			t.Errorf("%d: not drawn", w)
+			continue
+		}
+		_, _, pix := d.Pixels()
+		o := 4 * (20*w + w/2)
+		if got := hex.EncodeToString(pix[o : o+4]); got != want[w] {
+			t.Errorf("%d: got %s, want %s", w, got, want[w])
+		}
 	}
 }

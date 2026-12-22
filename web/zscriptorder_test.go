@@ -51,7 +51,7 @@ add("/slowA.js"); add("/fastB.js");
 	if !z.WaitLoaded(3 * time.Second) {
 		t.Fatal("not loaded")
 	}
-	got := waitEval(t, z, `order.length == 6 ? order.join() + "," + forced : ""`)
+	got := waitEval(t, z, `window.order && order.length == 6 ? order.join() + "," + forced : ""`)
 	// the ordered four in order; B (async, quick) before A
 	if got == "" {
 		t.Fatalf("not all ran: %q", got)

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"io"
 	"strings"
+	"sync/atomic"
 	"weak"
 
 	"golang.org/x/net/html"
@@ -207,6 +208,9 @@ type Document struct {
 	// Names counts changes to ids and name attributes (with Shape, for
 	// the indexes of named things).
 	Names uint64
+	// AutoDirs is set once an element styled takes its direction from its
+	// text (dir=auto, <bdi>): only then need changes look for one.
+	AutoDirs atomic.Bool
 	// DesignMode is document.designMode: the whole document is editable.
 	DesignMode bool
 	// Quirks is set for documents without a doctype (or an old one),
@@ -227,6 +231,9 @@ type Document struct {
 	URL string
 
 	ids map[string]*Node
+	// noID are ids no element had when Version was noIDAt.
+	noID   map[string]bool
+	noIDAt uint64
 	// Validity, if set, is a form control's constraint validation, as
 	// :valid, :invalid, :in-range and :out-of-range have it: whether
 	// it's a candidate for it, whether it's valid, and its range (0: it
@@ -630,10 +637,22 @@ func (d *Document) ByID(id string) *Node {
 	if n, ok := d.ids[id]; ok && n.doc == d && n.attached() && n.ID() == id {
 		return n
 	}
+	if d.noIDAt != d.Version {
+		clear(d.noID)
+		d.noIDAt = d.Version
+	}
+	if d.noID[id] {
+		return nil
+	}
 	// The index went stale (an id changed or moved): look.
 	n := d.Root.Find(func(x *Node) bool { return x.ID() == id })
 	if n != nil {
 		d.ids[id] = n
+	} else {
+		if d.noID == nil {
+			d.noID = map[string]bool{}
+		}
+		d.noID[id] = true
 	}
 	return n
 }
