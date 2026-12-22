@@ -36,6 +36,7 @@ func (st *Styler) Reuse(old *Styler) {
 		st.prepared = old.prepared // (the parsed sheets' rules')
 	}
 	st.Changes = append(st.Changes, old.Changes...)
+	st.cont.sizes, st.cont.units = old.cont.sizes, old.cont.units
 }
 
 // Restyles marks for restyling what in doc the difference between st's

@@ -1024,17 +1024,24 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	z.checkedStates(d)
 	d.styler.Compute(d.dom)
 	z.vtStyle(d)
+	settled := z.settleContainers(d, ts, w, h)
 	clear(d.styler.Changes) // restyling scripts asked for: laid out now
 	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
-	_, z.moving = z.motionTick(d)
+	var moved []style.Change
+	moved, z.moving = z.motionTick(d)
+	if len(moved) > 0 || z.moving {
+		settled = nil // (moved since)
+	}
 	if d.motion != nil {
 		d.motion.unlaid = nil // (laid out afresh)
 	}
 	z.tl.span(z.forced("style"), "", t)
 	t = time.Now()
-	root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
-	z.page = z.newLayout(d, ts).Run(root, w, h)
+	if z.page = settled; settled == nil {
+		root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
+		z.page = z.newLayout(d, ts).Run(root, w, h)
+	}
 	z.tl.span(z.forced("layout"), "", t)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
@@ -1074,6 +1081,38 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	z.scrollY = max(0, min(z.scrollY, z.page.Height-h))
 	z.syncX()
+}
+
+// containerRounds is how many times a page is laid out for its query
+// containers, at most: one further in may only have its size once those
+// it's in have.
+const containerRounds = 8
+
+// settleContainers lays d out, and styles and lays it out again, until
+// its query containers have the sizes it was styled with: the page as it
+// was last laid out (nil: no style asks about containers).
+func (z *Zero) settleContainers(d *zeroDoc, ts *text.System, w, h float32) *layout.Page {
+	st := d.styler
+	if !st.UsesContainers() {
+		return nil
+	}
+	defer z.tl.span(z.forced("containers"), "", time.Now())
+	pend := 0
+	if d.motion != nil {
+		pend = len(d.motion.pending)
+	}
+	for i := 0; ; i++ {
+		root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
+		page := z.newLayout(d, ts).Run(root, w, h)
+		if i == containerRounds || !st.ContainersLaid(page.Containers()) {
+			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {
+				d.motion.joinPending()
+			}
+			return page
+		}
+		st.Compute(d.dom)
+		z.vtStyle(d)
+	}
 }
 
 func (z *Zero) Paint(p *zp.Painter) {

@@ -1,6 +1,10 @@
 package style
 
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
 
 // Style sharing: elements with the same parent style and the same
 // declarations matched (siblings of a kind: a list's items, a paragraph's
@@ -13,6 +17,8 @@ type shareKey struct {
 	root   bool
 	n      int
 	h      uint64
+	// cw and ch are the containers its container units are of.
+	cw, ch *dom.Node
 }
 
 type shareItem struct {
@@ -20,8 +26,11 @@ type shareItem struct {
 	s     *Style
 }
 
-func shareKeyOf(es []entry, parent *Style, root bool) (shareKey, bool) {
+func (st *Styler) shareKeyOf(n *dom.Node, es []entry, parent *Style, root bool) (shareKey, bool) {
 	k := shareKey{parent: parent, root: root, n: len(es), h: 14695981039346656037}
+	if st.cont.units && len(st.cont.sizes) > 0 {
+		k.cw, k.ch = st.unitContainers(n)
+	}
 	for i := range es {
 		if es[i].own {
 			return k, false
@@ -33,8 +42,8 @@ func shareKeyOf(es []entry, parent *Style, root bool) (shareKey, bool) {
 
 // sharedStyle is the style of an element styled before with these
 // declarations over this parent, or nil.
-func (st *Styler) sharedStyle(es []entry, parent *Style, root bool) *Style {
-	k, ok := shareKeyOf(es, parent, root)
+func (st *Styler) sharedStyle(n *dom.Node, es []entry, parent *Style, root bool) *Style {
+	k, ok := st.shareKeyOf(n, es, parent, root)
 	if !ok {
 		return nil
 	}
@@ -50,8 +59,8 @@ next:
 	return nil
 }
 
-func (st *Styler) share(es []entry, parent *Style, root bool, s *Style) {
-	k, ok := shareKeyOf(es, parent, root)
+func (st *Styler) share(n *dom.Node, es []entry, parent *Style, root bool, s *Style) {
+	k, ok := st.shareKeyOf(n, es, parent, root)
 	if !ok {
 		return
 	}

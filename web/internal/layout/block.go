@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"strings"
+
 	"math"
 
 	"golang.org/x/net/html/atom"
@@ -290,7 +292,41 @@ func bfcRoot(b *Box, root bool) bool {
 		style.DisplayInlineTable:
 		return true
 	}
-	return false
+	return containContext(s.Contain) || strings.Contains(s.ContainerType, "size")
+}
+
+// contained says which of b's sizes don't depend on what's in it: not a
+// table's, nor its parts'.
+func contained(b *Box) (w, h bool) {
+	s := b.Style
+	if s == nil || b.Kind == Inline || b.Kind == Text || (s.Contain == "" || s.Contain == "none") && (s.ContainerType == "" || s.ContainerType == "normal") {
+		return false, false
+	}
+	if isTable(b) || strings.HasPrefix(s.Display.String(), "table") {
+		return false, false
+	}
+	return s.Containment()
+}
+
+// Containers are the sizes of the content boxes of the page's query
+// containers.
+func (p *Page) Containers() map[*dom.Node][2]float32 {
+	out := map[*dom.Node][2]float32{}
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		if b.Node != nil && b.Style != nil && b.Kind != Inline && b.Kind != Text && strings.Contains(b.Style.ContainerType, "size") {
+			if _, ok := out[b.Node]; !ok {
+				out[b.Node] = [2]float32{max(0, b.W-b.B[1]-b.B[3]-b.P[1]-b.P[3]), max(0, b.H-b.B[0]-b.B[2]-b.P[0]-b.P[2])}
+			}
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	if p.Root != nil {
+		walk(p.Root)
+	}
+	return out
 }
 
 // shrinks says whether a block-level box's auto width shrinks to fit its
@@ -509,6 +545,10 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	// A formatting context's root holds its floats.
 	if isRoot && b.Replaced == nil && len(fc.list) > 0 {
 		contentH = max(contentH, fc.bottom()-(b.B[0]+b.P[0]))
+		b.selfCollapse = false
+	}
+	if _, ch := contained(b); ch && b.Replaced == nil {
+		contentH = s.IntrinsicSize(true)
 		b.selfCollapse = false
 	}
 	if b.Replaced == nil && !isTable(b) {
@@ -840,10 +880,17 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 			ok = true
 		}
 	}
-	if z := s.EffectiveZoom(); z != 1 && !(r.Failed && b.Node.Is(atom.Img)) {
+	cw, ch := contained(b)
+	if cw {
+		nw, ok = s.IntrinsicSize(false), true
+	}
+	if ch {
+		nh = s.IntrinsicSize(true)
+	}
+	if z := s.EffectiveZoom(); z != 1 && !cw && !(r.Failed && b.Node.Is(atom.Img)) {
 		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px; alt text's laid out zoomed)
 	}
-	if r.Control != "" && r.DefaultW == 0 {
+	if r.Control != "" && r.DefaultW == 0 && !cw {
 		nw, nh = l.controlSize(b)
 		ok = true
 	}
@@ -851,6 +898,8 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	switch {
 	case s.AspectRatio > 0:
 		ratio = s.AspectRatio
+	case cw:
+		// (what's in it has no say in its shape either)
 	case r.Ratio > 0:
 		ratio = r.Ratio
 	case ok && nh > 0 && r.Control == "" && !(r.Media && b.Node.Is(atom.Audio)):
@@ -878,7 +927,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if ratio > 0 {
 			w = h * ratio
 		}
-	case r.Ratio > 0 && cbW >= 0:
+	case r.Ratio > 0 && cbW >= 0 && !cw:
 		// No natural size: as wide as there's room for.
 		w = max(0, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3])
 		h = w / r.Ratio

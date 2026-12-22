@@ -32,10 +32,10 @@ type StyleRule struct {
 	Selectors []*Complex
 	Decls     []Decl
 	// Media are the media query lists of the @media blocks it's in; all
-	// must match. Container are @container conditions, approximated by
-	// the viewport.
+	// must match. Container are the @container rules it's in: all must
+	// hold for an element.
 	Media     []MediaList
-	Container []MediaList
+	Container []ContainerQuery
 	// Layer is its cascade layer's index in Sheet.Layers, or -1 for none.
 	Layer int
 }
@@ -143,7 +143,7 @@ type parser struct {
 // selectors (for nesting).
 type ctx struct {
 	media     []MediaList
-	container []MediaList
+	container []ContainerQuery
 	layer     int
 	layerName string
 	parent    []*Complex
@@ -370,13 +370,8 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		}
 	case "container":
 		if isBlock {
-			// The container's name, if any, then its condition.
-			cond := pre
-			if len(cond) > 0 && cond[0].Kind == Ident && !cond[0].IsIdent("not") {
-				cond = TrimWS(cond[1:])
-			}
 			nc := c
-			nc.container = append(c.container[:len(c.container):len(c.container)], ParseMediaList(cond))
+			nc.container = append(c.container[:len(c.container):len(c.container)], parseContainer(pre))
 			p.rulesOrBlock(body, nc)
 		}
 	case "layer":

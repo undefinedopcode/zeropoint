@@ -170,6 +170,23 @@ func (m *motion) styled(n *dom.Node, old, c *style.Computed) {
 	m.pending = append(m.pending, style.Change{Node: n, Old: old, New: c})
 }
 
+// joinPending makes one change of the changes of each element since the
+// last frame: from the style it had then to the one it has now (those
+// between, before its containers had their sizes, weren't shown).
+func (m *motion) joinPending() {
+	at := map[*dom.Node]int{}
+	out := m.pending[:0]
+	for _, c := range m.pending {
+		if i, ok := at[c.Node]; ok {
+			out[i].New = c.New
+			continue
+		}
+		at[c.Node] = len(out)
+		out = append(out, c)
+	}
+	m.pending = out
+}
+
 // clock is the frame's time.
 func (z *Zero) clock() time.Time {
 	if !z.frameNow.IsZero() {

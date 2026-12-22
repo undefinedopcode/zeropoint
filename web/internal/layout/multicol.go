@@ -3,7 +3,6 @@ package layout
 import (
 	"cmp"
 	"slices"
-	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -93,12 +92,8 @@ func splits(c *Box) bool {
 // sizeContained says whether a box has size containment (which makes it
 // monolithic).
 func sizeContained(s *style.Style) bool {
-	for _, w := range strings.Fields(s.Contain) {
-		if w == "size" || w == "strict" {
-			return true
-		}
-	}
-	return false
+	_, block := s.Containment()
+	return block
 }
 
 func forcedBreak(k string) bool { return k == "column" || k == "always" }

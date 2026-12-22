@@ -44,7 +44,7 @@ type rule struct {
 	layer     int // index into Styler.layers, or -1
 	order     int
 	media     []css.MediaList
-	container []css.MediaList
+	container []css.ContainerQuery
 	base      *url.URL
 	active    bool
 	// anc are hashes of what its selector's ancestors must have (the
@@ -54,6 +54,7 @@ type rule struct {
 
 // Styler computes the styles of a document's elements.
 type Styler struct {
+	cont containers
 	// ImportOK, if set, says whether an @import may load (a page's
 	// policies').
 	ImportOK func(u string) bool
@@ -202,11 +203,6 @@ func (st *Styler) refreshMedia() {
 
 func (st *Styler) mediaMatch(r *rule) bool {
 	for _, m := range r.media {
-		if !m.Matches(st.env) {
-			return false
-		}
-	}
-	for _, m := range r.container {
 		if !m.Matches(st.env) {
 			return false
 		}
@@ -373,6 +369,10 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			li = st.layer(return2(sh.Layers[sr.Layer]))
 		} else if layer != "" {
 			li = st.layer(layer)
+		}
+		for _, q := range sr.Container {
+			st.cont.rules = true
+			st.cont.style = st.cont.style || q.Style
 		}
 		for _, sel := range sr.Selectors {
 			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: next(), media: sr.Media,
@@ -616,7 +616,7 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	out := st.ebuf[:0]
 	defer func() { st.ebuf = out[:0] }()
 	emit := func(r *rule, ctx, base int) {
-		if r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) {
+		if r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) || r.container != nil && !st.inContainer(n, r.container) {
 			return
 		}
 		for i := range r.decls {
@@ -853,6 +853,11 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited, st.customDiff) || old.Display != c.Display {
 			changed = true
 		}
+		// What it is as a container bears on anything below.
+		if old != nil && st.UsesContainers() && (old.ContainerType != c.ContainerType ||
+			old.SaidValue("container-name") != c.SaidValue("container-name") || st.cont.style && old.Custom != c.Custom) {
+			force = true
+		}
 		// The root's font size is what rem is of, anywhere below: a new one
 		// restyles them all, not only where inherited values change.
 		if old != nil && n.Parent != nil && n.Parent.Type == dom.DocumentNode && old.Font.Size != c.Font.Size {
@@ -938,7 +943,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	st.Restyled++
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
 	es := st.matched(n, "")
-	s := st.sharedStyle(es, parent, root)
+	s := st.sharedStyle(n, es, parent, root)
 	if s == nil {
 		s = st.compute(n, es, parent, root)
 		// Blockify the children of flex and grid containers.
@@ -948,7 +953,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 				s.Display = s.Display.blockify()
 			}
 		}
-		st.share(es, parent, root, s)
+		st.share(n, es, parent, root, s)
 	}
 	if s.PositionTryFallbacks != "none" && s.PositionTries == nil && st.tries != nil {
 		st.positionTries(n, es, parent, root, s)
@@ -975,6 +980,8 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 // pseudoStyle is a pseudo-element's style, nil if no rules make one
 // (before and after need content).
 func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
+	st.cont.inside = el
+	defer func() { st.cont.inside = nil }()
 	es := st.matched(n, name)
 	if len(es) == 0 {
 		return nil
@@ -1170,6 +1177,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 	c := &computer{s: s, parent: parent, root: root}
 	c.u = units{em: float64(parent.Font.Size), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the
 	// initial values', for the root).
 	c.u.lh = float64(parent.LineHeightPx())

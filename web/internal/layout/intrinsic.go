@@ -28,7 +28,11 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 
 // measurePreferred is preferred's measuring.
 func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
+	cw, _ := contained(b)
 	switch {
+	case cw && b.Replaced == nil:
+		mn = b.Style.IntrinsicSize(false)
+		mx = mn
 	case orthogonal(b):
 		// (its width is its block size: what its lines take, laid out
 		// as tall as it can be)

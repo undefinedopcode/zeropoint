@@ -120,7 +120,10 @@ type units struct {
 	ch, ex  float64 // the width of "0" and the height of "x"
 	lh      float64 // line height in px
 	rlh     float64
-	zoom    float64 // the effective zoom absolute lengths are multiplied by (0: 1)
+	// cq are a hundredth of the width and height container units are of
+	// (nil: the viewport's).
+	cq   func() (w, h float64)
+	zoom float64 // the effective zoom absolute lengths are multiplied by (0: 1)
 }
 
 // z is n zoomed.
@@ -157,14 +160,28 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 		return n * u.lh, true
 	case "rlh":
 		return n * u.rlh, true
-	case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi":
+	case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi":
 		return n * u.vw, true
-	case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb":
+	case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb":
 		return n * u.vh, true
-	case "vmin", "svmin", "lvmin", "dvmin", "cqmin":
+	case "vmin", "svmin", "lvmin", "dvmin":
 		return n * min(u.vw, u.vh), true
-	case "vmax", "svmax", "lvmax", "dvmax", "cqmax":
+	case "vmax", "svmax", "lvmax", "dvmax":
 		return n * max(u.vw, u.vh), true
+	case "cqw", "cqi", "cqh", "cqb", "cqmin", "cqmax":
+		w, h := u.vw, u.vh
+		if u.cq != nil {
+			w, h = u.cq()
+		}
+		switch unit {
+		case "cqw", "cqi":
+			return n * w, true
+		case "cqh", "cqb":
+			return n * h, true
+		case "cqmin":
+			return n * min(w, h), true
+		}
+		return n * max(w, h), true
 	case "pt":
 		return u.z(n * 4 / 3), true
 	case "pc":

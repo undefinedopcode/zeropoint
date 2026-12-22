@@ -263,6 +263,9 @@ func (z *Zero) scriptStyled() {
 	if e := z.scriptsOn(); e != nil && !z.laying {
 		defer e.spend(&e.cost.styles, time.Now())
 		z.scriptSheets(z.cur)
+		if z.cur.styler.UsesContainers() {
+			z.scriptLayout() // (what styles are goes by where things are)
+		}
 		st := z.cur.styler
 		st.Track = true
 		st.Compute(z.cur.dom)
