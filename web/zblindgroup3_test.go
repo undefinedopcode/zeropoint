@@ -97,3 +97,39 @@ addEventListener('load', function () { setTimeout(async function () {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Newer CSS: properties kept as computed (field-sizing, the timelines,
+// container, text-box), text-wrap: balance, overflow: clip beside auto,
+// contrast-color(), if(), typed attr(), sibling-index(),
+// background positions with no image; and the Typed OM over them.
+func TestBlindNewerCSS(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://c.test/": `<!doctype html>
+<style>
+#a { field-sizing: content; container: foo / inline-size; scroll-timeline: --s x; view-timeline: --v block; text-box: trim-both cap alphabetic;
+  text-wrap: balance; overflow: clip auto; width: calc-size(auto, size + 10px); color: contrast-color(red); background-position: right 10px top; }
+#b { --x: 1; color: if(style(--x: 1): rgb(1, 2, 3); else: blue); width: attr(data-w type(<length>), 7px); height: calc(2px * sibling-index()); }
+</style><div><p id=a>a</p><p id=b data-w="33px">b</p></div>
+<script>
+var done = false, out = [];
+addEventListener('load', function () {
+  var a = getComputedStyle(document.getElementById('a')), b = getComputedStyle(document.getElementById('b'));
+  ['field-sizing', 'container', 'scroll-timeline', 'view-timeline', 'text-box', 'text-wrap', 'overflow', 'color', 'background-position']
+    .forEach(function (p) { out.push(p + '=' + a.getPropertyValue(p)); });
+  out.push(b.color, b.width, b.height);
+  var e = document.getElementById('a');
+  e.attributeStyleMap.set('opacity', 0.5);
+  out.push(e.style.opacity, CSS.px(5).add(CSS.percent(10)).toString(), CSS.in(1).to('px').toString(),
+    CSSStyleValue.parse('transform', 'translate(10px, 20px) scale(2)').toMatrix().e,
+    document.getElementById('b').computedStyleMap().get('height').toString());
+  done = true;
+});
+</script>`}}, "https://c.test/")
+	waitJS(t, z, `done`)
+	got := eval(t, z, `out.join(' | ')`)
+	want := "field-sizing=content | container=foo / inline-size | scroll-timeline=--s x | view-timeline=--v | text-box=cap alphabetic | " +
+		"text-wrap=balance | overflow=clip auto | color=rgb(0, 0, 0) | background-position=calc(100% - 10px) 0% | " +
+		"rgb(1, 2, 3) | 33px | 4px | 0.5 | calc(5px + 10%) | 96px | 10 | 4px"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

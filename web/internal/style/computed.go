@@ -112,9 +112,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "list-style-position":
 		return s.ListStylePosition, true
 	case "overflow-x":
-		return s.OverflowX, true
+		return s.overflowAxis(0), true
 	case "overflow-y":
-		return s.OverflowY, true
+		return s.overflowAxis(1), true
 	case "opacity":
 		return strconv.FormatFloat(float64(s.Opacity), 'f', -1, 32), true
 	case "border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
@@ -180,4 +180,15 @@ func Num(v float64) string {
 		return "0"
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// overflowAxis is overflow-x's (0) or overflow-y's (1) computed value.
+func (s *Style) overflowAxis(i int) string {
+	if s.OverflowClip&(1<<i) != 0 {
+		return "clip"
+	}
+	if i == 0 {
+		return s.OverflowX
+	}
+	return s.OverflowY
 }

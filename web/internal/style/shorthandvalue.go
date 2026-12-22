@@ -17,6 +17,16 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 			return "", false
 		}
 	}
+	if v, ok := saidShorthand(p, func(l string) string {
+		for i, x := range parts {
+			if x == l {
+				return vals[i]
+			}
+		}
+		return ""
+	}); ok {
+		return v, true
+	}
 	switch p {
 	case "font":
 		return fontValue(vals), true

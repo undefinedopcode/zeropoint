@@ -20,6 +20,9 @@ type Style struct {
 // Inherited are the inherited properties: a child starts with its
 // parent's.
 type Inherited struct {
+	// SaidInh are the inherited said properties' computed values
+	// (said.go), interned.
+	SaidInh        [nSaidInh]uint16
 	Color          Color
 	Font           Font
 	ScrollbarColor ScrollbarColor
@@ -42,8 +45,11 @@ type Inherited struct {
 	// WhiteSpaceCollapse is collapse, preserve, preserve-breaks,
 	// preserve-spaces or break-spaces; TextWrap wrap, nowrap, balance,
 	// pretty or stable.
-	WhiteSpaceCollapse    string
-	TextWrap              string
+	WhiteSpaceCollapse string
+	TextWrap           string
+	// TextWrapStyle is text-wrap-style ("" auto); TextWrap has it too
+	// when the mode wraps (balance, pretty).
+	TextWrapStyle         string
 	WordBreak             string // normal break-all keep-all break-word
 	OverflowWrap          string // normal anywhere break-word
 	Hyphens               string
@@ -129,12 +135,15 @@ type Reset struct {
 	AspectRatio         float32 // width/height; 0 for auto
 
 	OverflowX, OverflowY string // visible hidden clip scroll auto
-	TextOverflow         string
-	LineClamp            int
-	ZIndex               int
-	ZAuto                bool
-	Opacity              float32
-	VerticalAlign        VerticalAlign
+	// OverflowClip marks the axes (bit 0 x, 1 y) whose clip is used as
+	// hidden beside a scrolling one: it computes as clip.
+	OverflowClip  uint8
+	TextOverflow  string
+	LineClamp     int
+	ZIndex        int
+	ZAuto         bool
+	Opacity       float32
+	VerticalAlign VerticalAlign
 
 	Background    Background
 	BoxShadow     []Shadow
@@ -253,6 +262,8 @@ type Reset struct {
 	ViewTransitionName, ViewTransitionClass, InterpolateSize string
 	// AspectRatioText is aspect-ratio as it's written ("16 / 9"), or "".
 	AspectRatioText string
+	// Said are the said properties' computed values (said.go), interned.
+	Said [nSaid]uint16
 
 	// TransformOwn is how many of Transforms are transform's own (the
 	// last ones: translate, rotate and scale's come first).

@@ -222,15 +222,34 @@ func init() {
 	}, nil)
 	reg("white-space-collapse", true, "collapse", keywords(func(s *Style) *string { return &s.WhiteSpaceCollapse },
 		"collapse", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces"), nil)
-	reg("text-wrap-mode", true, "wrap", keywords(func(s *Style) *string { return &s.TextWrap }, "wrap", "nowrap"), nil)
+	// TextWrap is the mode, or the style when that wraps and is balance
+	// or pretty: either may come first.
+	wrapOf := func(st *Style, mode string) {
+		st.TextWrap = mode
+		if mode != "nowrap" && (st.TextWrapStyle == "balance" || st.TextWrapStyle == "pretty") {
+			st.TextWrap = st.TextWrapStyle
+		}
+	}
+	reg("text-wrap-mode", true, "wrap", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "wrap", "nowrap":
+			wrapOf(c.s, k)
+			return true
+		}
+		return false
+	}, nil)
 	reg("text-wrap-style", true, "auto", func(c *computer, v []css.Token) bool {
 		switch k := kw(v); k {
-		case "auto", "stable":
-			return true
-		case "balance", "pretty":
-			if c.s.TextWrap != "nowrap" {
-				c.s.TextWrap = k
+		case "auto", "stable", "balance", "pretty":
+			c.s.TextWrapStyle = k
+			if k == "auto" {
+				c.s.TextWrapStyle = ""
 			}
+			mode := "wrap"
+			if c.s.TextWrap == "nowrap" {
+				mode = "nowrap"
+			}
+			wrapOf(c.s, mode)
 			return true
 		}
 		return false
@@ -751,10 +770,24 @@ func init() {
 			return true
 		}, field(get))
 		bgList := func(name string, one func(c *computer, l *BgLayer, v []css.Token) bool) {
+			slot := newSlot(name, false)
+			bgSaid[name] = true
+			part := strings.TrimPrefix(name, pre+"-")
 			reg(name, false, bgInitial["background"+strings.TrimPrefix(name, pre)], func(c *computer, v []css.Token) bool {
 				parts := css.SplitTop(v, css.Comma)
 				if len(*get(c.s)) == 0 {
-					return true // no images: nothing to place
+					// No images: nothing to place, but the value's kept
+					// (as getComputedStyle has it).
+					var out []string
+					for _, p := range parts {
+						var l BgLayer
+						if !one(c, &l, p) {
+							return false
+						}
+						out = append(out, layers([]BgLayer{l}, part, name, ""))
+					}
+					c.s.Said[slot] = saidIntern(strings.Join(out, ", "))
+					return true
 				}
 				// A copy: the slice may be the parent's.
 				ls := append([]BgLayer(nil), *get(c.s)...)
@@ -764,8 +797,9 @@ func init() {
 					}
 				}
 				*get(c.s) = ls
+				c.s.Said[slot] = 0
 				return true
-			}, field(get))
+			}, func(dst, src *Style) { *get(dst) = *get(src); dst.Said[slot] = src.Said[slot] })
 		}
 		bgList(pre+"-position-x", func(c *computer, l *BgLayer, v []css.Token) bool {
 			p, ok := c.position1(v, "left", "right")
@@ -1145,7 +1179,34 @@ func init() {
 	anyKw("appearance", "none", func(s *Style) *string { return &s.Appearance })
 	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
 	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
-	anyKw("container-type", "normal", func(s *Style) *string { return &s.ContainerType })
+	reg("container-type", false, "normal", func(c *computer, v []css.Token) bool {
+		// normal | [size | inline-size] || scroll-state
+		size, scroll := "", false
+		for _, w := range words(css.TrimWS(v)) {
+			switch k := kw(w); {
+			case k == "normal" && len(words(css.TrimWS(v))) == 1:
+				c.s.ContainerType = "normal"
+				return true
+			case (k == "size" || k == "inline-size") && size == "":
+				size = k
+			case k == "scroll-state" && !scroll:
+				scroll = true
+			default:
+				return false
+			}
+		}
+		switch {
+		case size != "" && scroll:
+			c.s.ContainerType = size + " scroll-state"
+		case scroll:
+			c.s.ContainerType = "scroll-state"
+		case size != "":
+			c.s.ContainerType = size
+		default:
+			return false
+		}
+		return true
+	}, field(func(s *Style) *string { return &s.ContainerType }))
 	// contain: kept as said (getComputedStyle); nothing goes by it yet.
 	reg("contain", false, "none", func(c *computer, v []css.Token) bool {
 		for _, w := range words(css.TrimWS(v)) {
@@ -1427,7 +1488,13 @@ func (c *computer) position1(v []css.Token, low, high string) (Length, bool) {
 		return Length{}, false
 	}
 	k := kw(parts[0])
-	var off Length
+	switch {
+	case k == "x-start" && low == "left", k == "y-start" && low == "top":
+		k = low
+	case k == "x-end" && low == "left", k == "y-end" && low == "top":
+		k = high
+	}
+	off := Pct(0) // (a keyword alone: 0%, or 100%)
 	if len(parts) == 2 {
 		l, ok := c.u.parseLength(parts[1], allowPct|allowNeg)
 		if !ok {

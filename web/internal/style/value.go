@@ -69,6 +69,9 @@ func (l Length) Resolve(base float32) float32 {
 
 // String writes l as CSS, for tests and debugging.
 func (l Length) String() string {
+	if l.expr != nil && l.expr.op == 'z' {
+		return l.expr.step
+	}
 	switch l.Kind {
 	case Auto:
 		return "auto"
@@ -84,6 +87,9 @@ func (l Length) String() string {
 		return "normal"
 	}
 	if l.expr != nil {
+		if l.expr.op == 'z' {
+			return l.expr.step
+		}
 		return "calc(" + l.expr.String() + ")"
 	}
 	switch {
@@ -143,6 +149,8 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 		return n * u.ch * u.rem / max(u.em, 1), true
 	case "cap":
 		return n * u.em * 0.7, true
+	case "rcap":
+		return n * u.rem * 0.7, true
 	case "ic", "ric":
 		return n * u.em, true
 	case "lh":
@@ -238,6 +246,12 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 		}
 		l = Pct(float32(t.Num))
 	case css.Function:
+		if strings.EqualFold(t.Value, "calc-size") {
+			if o&allowContent == 0 {
+				return Length{}, false
+			}
+			return u.calcSize(ts, o)
+		}
 		e, ok := u.parseMathIn(ts, o&(allowAnchor|allowAnchorSize))
 		if !ok {
 			return Length{}, false
@@ -344,7 +358,7 @@ type val struct {
 
 // expr is a parsed math function.
 type expr struct {
-	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate, 's' a stepped function
+	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate, 's' a stepped function, 'z' calc-size() (step its text)
 	v    val
 	args []*expr
 	// step is a stepped function's name and, for round(), its strategy

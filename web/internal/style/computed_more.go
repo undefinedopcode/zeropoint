@@ -16,6 +16,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	if get, ok := computedStrings[p]; ok {
 		return orInitial(*get(s), p), true
 	}
+	if _, ok := saidSlot[p]; ok && !bgSaid[p] {
+		return orInitial(saidText(*s.slot(p)), p), true
+	}
 	if v, ok := fontValueMore(s, p); ok {
 		return v, true
 	}
@@ -40,6 +43,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 	get := func(q string) string { v, _ := valueIn(s, q, w, h, sized); return v }
+	if v, ok := saidShorthand(p, get); ok {
+		return v, true
+	}
 	four := func(f func(i int) string) string { return sides4(f(0), f(1), f(2), f(3)) }
 
 	switch p {
@@ -79,10 +85,11 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "clear":
 		return orInitial(s.Clear, p), true
 	case "overflow":
-		if s.OverflowX == s.OverflowY {
-			return s.OverflowX, true
+		x, y := s.overflowAxis(0), s.overflowAxis(1)
+		if x == y {
+			return x, true
 		}
-		return s.OverflowX + " " + s.OverflowY, true
+		return x + " " + y, true
 	case "text-overflow":
 		return orInitial(s.TextOverflow, p), true
 	case "-webkit-line-clamp":
@@ -176,12 +183,20 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return v, true
 	case "text-underline-offset":
 		return s.TextUnderlineOffset.String(), true
-	case "text-wrap-style":
-		switch s.TextWrap {
-		case "balance", "pretty", "stable":
-			return s.TextWrap, true
+	case "text-wrap":
+		mode, sty := "wrap", orDef(s.TextWrapStyle, "auto")
+		if s.TextWrap == "nowrap" {
+			mode = "nowrap"
 		}
-		return "auto", true
+		switch {
+		case sty == "auto":
+			return mode, true
+		case mode == "wrap":
+			return sty, true
+		}
+		return mode + " " + sty, true
+	case "text-wrap-style":
+		return orDef(s.TextWrapStyle, "auto"), true
 	case "white-space":
 		wrap := s.TextWrap != "nowrap"
 		switch {
@@ -354,7 +369,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "backdrop-filter":
 		return toks(s.BackdropFilter, p), true
 	case "clip-path":
-		return toks(s.ClipPath, p), true
+		return insetShape(toks(s.ClipPath, p)), true
 	case "clip":
 		return toks(s.Clip, p), true
 	case "will-change":
@@ -366,6 +381,11 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	// ------------------------------------------------------ background --
 	case "background-image", "background-position-x", "background-position-y", "background-size",
 		"background-repeat", "background-attachment", "background-origin", "background-clip":
+		if len(s.Background.Layers) == 0 {
+			if v := s.SaidValue(p); v != "" {
+				return v, true // (no images: as said)
+			}
+		}
 		return layers(s.Background.Layers, strings.TrimPrefix(p, "background-"), p, s.Background.Clip), true
 	case "background-position":
 		x, y := strings.Split(get("background-position-x"), ", "), strings.Split(get("background-position-y"), ", ")
@@ -842,3 +862,43 @@ var (
 	allNames  []string
 	namesOnce sync.Once
 )
+
+// insetShape is a clip-path with its xywh() or rect() as the inset() it
+// computes to (lengths in px; others are left as they are).
+func insetShape(v string) string {
+	fn, rest, ok := strings.Cut(v, "(")
+	if !ok || fn != "xywh" && fn != "rect" || !strings.HasSuffix(v, ")") {
+		return v
+	}
+	args, round, _ := strings.Cut(strings.TrimSuffix(rest, ")"), " round ")
+	f := strings.Fields(args)
+	if len(f) != 4 {
+		return v
+	}
+	px := func(s string) (float64, bool) {
+		if !strings.HasSuffix(s, "px") {
+			return 0, false
+		}
+		n, err := strconv.ParseFloat(strings.TrimSuffix(s, "px"), 64)
+		return n, err == nil
+	}
+	var n [4]float64
+	for i, x := range f {
+		var ok bool
+		if n[i], ok = px(x); !ok {
+			return v
+		}
+	}
+	from := func(x float64) string { return "calc(100% - " + fmtF(float32(x)) + "px)" }
+	var t, r, b, l string
+	if fn == "xywh" { // x y w h
+		t, r, b, l = f[1], from(n[0]+n[2]), from(n[1]+n[3]), f[0]
+	} else { // top right bottom left, from the top-left
+		t, r, b, l = f[0], from(n[1]), from(n[2]), f[3]
+	}
+	out := "inset(" + t + " " + r + " " + b + " " + l
+	if round != "" {
+		out += " round " + round
+	}
+	return out + ")"
+}

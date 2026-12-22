@@ -497,8 +497,8 @@ func isLogical(name string) bool {
 }
 
 func hasSubst(v []css.Token) bool {
-	for _, t := range v {
-		if t.Kind == css.Function && (t.Value == "var" || t.Value == "env") {
+	for i, t := range v {
+		if t.Kind == css.Function && substFn(v, i) {
 			return true
 		}
 	}
@@ -1056,7 +1056,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 		ls := d.ltr
 		if d.pending {
-			v, ok := substitute(d.value, s.Custom, 0)
+			v, ok := substitute(d.value, s.Custom, st.substFor(n, s.Custom), 0)
 			if !ok {
 				for _, name := range longhandsOf(d.name, dir) {
 					set(name, unset, e)
@@ -1285,15 +1285,17 @@ func (st *Styler) fixup(s *Style, root bool) {
 		s.WasInline = s.OutOfFlow() && s.Display.InlineLevel()
 		s.Display = s.Display.blockify()
 	}
-	// visible/clip beside scroll/auto/hidden becomes auto/hidden.
+	// visible/clip beside scroll/auto/hidden becomes auto/hidden (clip
+	// computes as clip, though: OverflowClip remembers it).
 	sc := func(o string) bool { return o == "scroll" || o == "auto" || o == "hidden" }
 	if sc(s.OverflowX) || sc(s.OverflowY) {
-		for _, o := range []*string{&s.OverflowX, &s.OverflowY} {
+		for i, o := range []*string{&s.OverflowX, &s.OverflowY} {
 			switch *o {
 			case "visible":
 				*o = "auto"
 			case "clip":
 				*o = "hidden"
+				s.OverflowClip |= 1 << i
 			}
 		}
 	}
@@ -1421,7 +1423,7 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs) *Customs 
 			return out.Get(name)
 		}
 		state[name] = 1
-		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, 0)
+		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, nil, 0)
 		state[name] = 2
 		if !ok {
 			gone(name)
@@ -1443,11 +1445,13 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs) *Customs 
 }
 
 // substitute replaces var() and env() in v from custom.
-func substitute(v []css.Token, custom *Customs, depth int) ([]css.Token, bool) {
-	return substituteWith(v, custom.Get, depth)
+func substitute(v []css.Token, custom *Customs, sx *substCtx, depth int) ([]css.Token, bool) {
+	return substituteWith(v, custom.Get, sx, depth)
 }
 
-func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), depth int) ([]css.Token, bool) {
+// substituteWith replaces var() and env() in v, var()'s from lookup; and
+// with sx (an element's), if(), typed attr() and the sibling functions.
+func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), sx *substCtx, depth int) ([]css.Token, bool) {
 	if depth > 32 {
 		return nil, false
 	}
@@ -1488,20 +1492,29 @@ func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), dept
 				val, ok = envValue(name[0].Value)
 			}
 			if ok {
-				val, ok = substituteWith(val, lookup, depth+1)
+				val, ok = substituteWith(val, lookup, sx, depth+1)
 			}
 			if !ok {
 				if !hasFallback {
 					return nil, false
 				}
-				val, ok = substituteWith(fallback, lookup, depth+1)
+				val, ok = substituteWith(fallback, lookup, sx, depth+1)
 				if !ok {
 					return nil, false
 				}
 			}
 			out = append(out, val...)
 		default:
-			sub, ok := substituteWith(inner, lookup, depth+1)
+			if sx != nil {
+				if val, handled, ok := sx.call(t.Value, inner, lookup, depth); handled {
+					if !ok {
+						return nil, false
+					}
+					out = append(out, val...)
+					break
+				}
+			}
+			sub, ok := substituteWith(inner, lookup, sx, depth+1)
 			if !ok {
 				return nil, false
 			}
@@ -1514,14 +1527,7 @@ func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), dept
 	return out, true
 }
 
-func hasSubstDeep(v []css.Token) bool {
-	for _, t := range v {
-		if t.Kind == css.Function && (t.Value == "var" || t.Value == "env") {
-			return true
-		}
-	}
-	return false
-}
+func hasSubstDeep(v []css.Token) bool { return hasSubst(v) }
 
 // envValue answers env(): no safe-area insets on a desktop.
 func envValue(name string) ([]css.Token, bool) {

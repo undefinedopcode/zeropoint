@@ -495,7 +495,7 @@ func TestShorthands(t *testing.T) {
 		t.Fatalf("background: %+v", bg)
 	}
 	l0 := bg.Layers[0]
-	if l0.Image.URL != "a.png" || l0.RepeatX != "no-repeat" || l0.PosX.String() != "calc(100% - 10px)" || l0.PosY.String() != "0px" ||
+	if l0.Image.URL != "a.png" || l0.RepeatX != "no-repeat" || l0.PosX.String() != "calc(100% - 10px)" || l0.PosY.String() != "0%" ||
 		l0.SizeW.String() != "50%" || !l0.SizeH.IsAuto() {
 		t.Errorf("layer 0: %+v (pos %s %s)", l0, l0.PosX, l0.PosY)
 	}

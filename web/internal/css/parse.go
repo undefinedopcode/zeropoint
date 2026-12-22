@@ -554,7 +554,43 @@ func (p *parser) supportsCond(ts []Token) bool {
 		inner, _ := Block(ts, 0)
 		_, err := ParseSelectors(TrimWS(inner))
 		return err == nil
-	case t.Kind == Function && (t.Value == "font-tech" || t.Value == "font-format"):
+	case t.Kind == Function && t.Value == "font-format":
+		// The formats the engine reads.
+		inner, _ := Block(ts, 0)
+		inner = TrimWS(inner)
+		if len(inner) != 1 || inner[0].Kind != Ident {
+			return false
+		}
+		switch strings.ToLower(inner[0].Value) {
+		case "woff2", "woff", "truetype", "opentype", "collection":
+			return true
+		}
+		return false
+	case t.Kind == Function && t.Value == "font-tech":
+		// The font technologies it renders (no colour font tables).
+		inner, _ := Block(ts, 0)
+		inner = TrimWS(inner)
+		if len(inner) != 1 || inner[0].Kind != Ident {
+			return false
+		}
+		switch strings.ToLower(inner[0].Value) {
+		case "features-opentype", "variations":
+			return true
+		}
+		return false
+	case t.Kind == Function && t.Value == "at-rule":
+		// The at-rules it takes.
+		inner, _ := Block(ts, 0)
+		inner = TrimWS(inner)
+		if len(inner) != 1 || inner[0].Kind != AtKeyword {
+			return false
+		}
+		switch strings.ToLower(inner[0].Value) {
+		case "media", "supports", "container", "layer", "scope", "starting-style", "import", "font-face",
+			"keyframes", "namespace", "page", "property", "counter-style", "font-palette-values",
+			"position-try", "view-transition", "charset":
+			return true
+		}
 		return false
 	}
 	return false

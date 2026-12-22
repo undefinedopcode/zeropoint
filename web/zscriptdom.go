@@ -752,6 +752,9 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupRecognition()
 	e.setupCredentials()
 	e.setupClipboard()
+	if e.worker == nil {
+		e.builtin("typedom", scriptTypedOM)
+	}
 	e.setupWasm()
 	if o := made.Object(); o != nil {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
@@ -2021,7 +2024,10 @@ func (cs *computedStyle) value(prop string) string {
 		// padding and borders unless its box-sizing says they're in it.
 		w, h, ok := cs.e.size(cs.n)
 		if !ok {
-			return "auto"
+			// No box (display: none, or not in the document): the
+			// computed value.
+			v, _ := style.Value(c.Style, prop)
+			return v
 		}
 		v, sides := w, [2]int{1, 3}
 		if prop == "height" {
@@ -2037,6 +2043,9 @@ func (cs *computedStyle) value(prop string) string {
 	case "transform", "transform-origin", "perspective-origin":
 		// Percentages are of the border box.
 		w, h, ok := cs.e.size(cs.n)
+		if !ok && prop == "transform" && c.Display.Kind == style.DisplayNone {
+			return "none" // (as Chrome has it: no box, no transform)
+		}
 		v, _ := style.ValueIn(c.Style, prop, w, h, ok)
 		return v
 	case "grid-template-columns", "grid-template-rows":

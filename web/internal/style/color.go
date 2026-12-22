@@ -141,6 +141,25 @@ func parseColor(ts []css.Token, cc colorCtx) (Color, bool) {
 		return colorSpace(inner, cc)
 	case "color-mix":
 		return colorMix(inner, cc)
+	case "contrast-color":
+		// White or black, whichever contrasts more with the colour
+		// (WCAG 2.1 contrast ratio; white on a tie).
+		c, ok := parseColor(css.TrimWS(inner), cc)
+		if !ok {
+			return Color{}, false
+		}
+		lin := func(v float32) float64 {
+			x := float64(v)
+			if x <= 0.04045 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		y := 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+		if 1.05/(y+0.05) >= (y+0.05)/0.05 {
+			return Color{R: 1, G: 1, B: 1, A: 1}, true
+		}
+		return Color{A: 1}, true
 	case "light-dark":
 		args := css.SplitTop(inner, css.Comma)
 		if len(args) != 2 {
