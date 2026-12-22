@@ -245,6 +245,9 @@ func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
 	if e.nodeOf(o.Value()) != nil {
 		return nil, false, &js.CloneError{What: "A DOM node"}
 	}
+	if r, ok := e.excOut(o); ok {
+		return r, true, nil
+	}
 	blob := e.vm.Global().Get("Blob").Object()
 	if blob == nil || !e.vm.InstanceOf(o.Value(), blob) {
 		return nil, false, nil
@@ -257,6 +260,23 @@ func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
 		r.file, r.name, r.lastModified = true, o.Get("name").String(), o.Get("lastModified").ToInteger()
 	}
 	return r, true, nil
+}
+
+// excRef is a DOMException on its way.
+type excRef struct{ name, msg, stack string }
+
+// excOut is o, if it's a DOMException, as a packet holds it; excIn makes
+// it here.
+func (e *scriptEnv) excOut(o *js.Object) (excRef, bool) {
+	c := e.vm.Global().Get("DOMException").Object()
+	if e.excFn.IsUndefined() || c == nil || !e.vm.InstanceOf(o.Value(), c) {
+		return excRef{}, false
+	}
+	return excRef{o.Get("name").String(), o.Get("message").String(), o.Get("stack").String()}, true
+}
+
+func (e *scriptEnv) excIn(r excRef) js.Value {
+	return e.call(e.excFn, js.Undefined, e.vm.ToValue(r.msg), e.vm.ToValue(r.name), e.vm.ToValue(r.stack))
 }
 
 // unpack makes a packet's data in e's runtime (its thread), and the
@@ -278,6 +298,8 @@ func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 			return e.call(e.streamInFn, js.Undefined, vm.ToValue(r.kind), e.portHere(r.p1), p2), nil
 		case canvasRef:
 			return e.canvasIn(r)
+		case excRef:
+			return e.excIn(r), nil
 		case blobRef:
 			opts := vm.NewObject()
 			opts.Set("type", js.Str(r.ctype))

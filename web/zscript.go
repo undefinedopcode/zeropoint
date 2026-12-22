@@ -179,7 +179,7 @@ type scriptEnv struct {
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
-	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn js.Value
+	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn, excFn js.Value
 	canvasInFn                                                                       js.Value      // (zscriptoffscreen.go)
 	offscreen                                                                        []*canvasLink // OffscreenCanvases here drawing for placeholders
 	// IndexedDB's: the key its databases are kept under ("" an opaque

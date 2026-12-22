@@ -13,7 +13,6 @@ api.crypto.x25519
 api.documentPiP.present
 api.domGeometry
 api.domMatrix
-api.fontFace
 api.formData
 api.geolocation.present
 api.imageDecoder

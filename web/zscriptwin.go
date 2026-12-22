@@ -1970,11 +1970,14 @@ func (e *scriptEnv) clone(v js.Value) js.Value {
 	return out
 }
 
-// cloneHost clones the platform objects structured clone knows: Blobs
-// and Files (copied); nodes can't be.
+// cloneHost clones the platform objects structured clone knows: Blobs,
+// Files and DOMExceptions (copied); nodes can't be.
 func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 	if e.nodeOf(o.Value()) != nil {
 		return js.Undefined, false, &js.CloneError{What: "A DOM node"}
+	}
+	if r, ok := e.excOut(o); ok {
+		return e.excIn(r), true, nil
 	}
 	vm := e.vm
 	for _, name := range unserializable {
@@ -2015,7 +2018,7 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
 	z := e.z
 	d := z.cur
-	if z.page == nil || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver ||
+	if z.page == nil || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver || d.fontsDue() ||
 		z.laidW != z.viewW || z.laidH != z.viewH || z.laidImg != z.lastImg {
 		return
 	}

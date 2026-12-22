@@ -408,6 +408,7 @@ func (e *scriptEnv) setupNet() {
 		return js.Undefined
 	})
 	e.setupWindows(host)
+	e.setupFonts(host)
 	e.setupPorts(host)
 	e.setupSameOrigin(host)
 	// cssNames are the names CSSStyleDeclaration has attributes for.

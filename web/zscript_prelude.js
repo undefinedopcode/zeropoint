@@ -2214,10 +2214,214 @@
   })();
 
   // ------------------------------------------------------- Font Loading --
-  // document.fonts: the engine loads @font-face fonts itself, so what
-  // scripts ask for is ready at once. A FontFace a script makes is kept
-  // in the set but not yet used for drawing.
-  (function () {
+  // A FontFace stands for a face in the engine (host.font…, by number),
+  // which fetches those the page's text takes, and says when one's state
+  // changes. document.fonts is the sheets' faces, then those added.
+  if (host.fontNew) (function () {
+    var ffOf = new WeakMap(), byId = new Map(), added = new Set(), states = ["unloaded", "loading", "loaded", "error"];
+    var made = {}; // (the constructors' key for the prelude's own)
+    var attrs = { family: "font-family", style: "font-style", weight: "font-weight", width: "font-stretch", stretch: "font-stretch",
+      unicodeRange: "unicode-range", variant: "font-variant", featureSettings: "font-feature-settings", display: "font-display",
+      ascentOverride: "ascent-override", descentOverride: "descent-override", lineGapOverride: "line-gap-override",
+      sizeAdjust: "size-adjust", variationSettings: "font-variation-settings" };
+    function st(f) { var s = ffOf.get(f); if (!s) throw new TypeError("Illegal invocation"); return s; }
+    function init(f, id, rule) {
+      var s = { id: id, rule: rule, status: states[host.fontState(id)] };
+      s.loaded = new Promise(function (res, rej) { s.res = res; s.rej = rej; });
+      s.loaded.catch(function () {}); // (a font not loading isn't an unhandled rejection)
+      ffOf.set(f, s);
+      byId.set(id, f);
+      if (s.status === "loaded") s.res(f);
+      return s;
+    }
+    function fail(s, why) { s.status = "error"; s.rej(why || new DOMException("A network error occurred.", "NetworkError")); }
+    class FontFace {
+      constructor(family, source, descriptors) {
+        if (family === made) { init(this, source, true); return; }
+        if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 arguments required, but only " + arguments.length + " present.");
+        var data = null;
+        if (source instanceof ArrayBuffer) data = source.slice(0);
+        else if (ArrayBuffer.isView(source)) data = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
+        else source = String(source);
+        if (descriptors !== undefined && descriptors !== null && typeof descriptors !== "object" && typeof descriptors !== "function")
+          throw new TypeError("Failed to construct 'FontFace': The provided value is not of type 'FontFaceDescriptors'.");
+        var r = host.fontNew(String(family), source, data), s = init(this, r[0], false), bad = null;
+        for (var k in attrs) {
+          if (k === "family" || !descriptors) continue;
+          var v = descriptors[k];
+          if (k === "stretch" && descriptors.width !== undefined) continue;
+          if (v !== undefined && !host.fontDescribe(s.id, attrs[k], v = String(v)) && !bad)
+            bad = exception("Failed to set '" + v + "' as a property value.", "SyntaxError");
+        }
+        if (!r[1] && !bad) bad = exception(data ? "Invalid font data in ArrayBuffer." : "The source provided ('" + source + "') could not be parsed as a value list.", "SyntaxError");
+        if (bad) { host.fontFail(s.id); fail(s, bad); }
+      }
+      get status() { sync(); return st(this).status; }
+      get loaded() { return st(this).loaded; }
+      load() {
+        var s;
+        try { s = st(this); } catch (e) { return Promise.reject(e); }
+        sync();
+        if (s.status === "unloaded") { host.fontLoad(s.id); sync(); }
+        return s.loaded;
+      }
+    }
+    Object.keys(attrs).forEach(function (k) {
+      Object.defineProperty(FontFace.prototype, k, { enumerable: true, configurable: true,
+        get: function () { return host.fontDesc(st(this).id, attrs[k]); },
+        set: function (v) {
+          var s = st(this);
+          if (!host.fontDescribe(s.id, attrs[k], v = String(v)))
+            throw new DOMException("Failed to set the '" + k + "' property on 'FontFace': Failed to set '" + v + "' as a property value.", "SyntaxError");
+        } });
+    });
+    ["status", "loaded", "load"].forEach(function (k) { Object.defineProperty(FontFace.prototype, k, { enumerable: true }); });
+    def(g, "FontFace", FontFace);
+
+    class FontFaceSetLoadEvent extends Event {
+      constructor(type, init) {
+        if (arguments.length < 1) throw new TypeError("Failed to construct 'FontFaceSetLoadEvent': 1 argument required, but only 0 present.");
+        super(type, init);
+        ffOf.set(this, Object.freeze(init && init.fontfaces !== undefined ? Array.from(init.fontfaces) : []));
+      }
+      get fontfaces() { return st(this); }
+    }
+    Object.defineProperty(FontFaceSetLoadEvent.prototype, "fontfaces", { enumerable: true });
+    def(g, "FontFaceSetLoadEvent", FontFaceSetLoadEvent);
+
+    // The faces of the page's rules, as FontFaces.
+    function ofId(id) {
+      var f = byId.get(id);
+      if (!f) { f = new FontFace(made, id); ffOf.get(f).status = "unloaded"; } // (sync sees to what it's come to)
+      return f;
+    }
+    function rules() { var l = host.fontRules(); sync(); return l.map(ofId); }
+    function list() { var l = rules(); added.forEach(function (f) { l.push(f); }); return l; }
+
+    // loading: a face of the set has been, and what comes after (loadingdone,
+    // ready) hasn't. done and failed: those that have come since.
+    var fonts, loading = false, told = false, done = [], failed = [], ready, isReady = true, readyRes, waiting = false;
+    function newReady() { if (isReady) { isReady = false; ready = new Promise(function (r) { readyRes = r; }); } }
+    function task(f, ms) { g.setTimeout(f, ms || 0); }
+    function start() {
+      if (loading) return;
+      loading = true;
+      told = false;
+      newReady();
+      task(tell);
+      settle();
+    }
+    function tell() { if (loading && !told) { told = true; fonts.dispatchEvent(new FontFaceSetLoadEvent("loading")); } }
+    function sync() {
+      host.fontNews().forEach(function (id) {
+        var f = ofId(id), s = ffOf.get(f), now = states[host.fontState(id)], mine = s.rule || added.has(f);
+        if (now === s.status && now !== "loading") return;
+        if (mine) start();
+        if (now === "loading") { s.status = now; return; }
+        if (now === "loaded") { s.status = now; s.res(f); if (mine) done.push(f); }
+        if (now === "error") { fail(s); if (mine) failed.push(f); }
+      });
+    }
+    // settle ends loading once the page is laid out with nothing more to
+    // come: told of by news, unless the page itself is still coming.
+    function settle(ms) {
+      if (waiting) return;
+      waiting = true;
+      task(function () {
+        waiting = false;
+        var n = host.fontsSettled();
+        sync();
+        if (n < 0) return settle(20);
+        if (n === 0 || isReady && !loading) return;
+        tell();
+        var ok = done, bad = failed, was = loading;
+        done = []; failed = []; loading = false; isReady = true;
+        if (was) fonts.dispatchEvent(new FontFaceSetLoadEvent("loadingdone", { fontfaces: ok }));
+        if (bad.length) fonts.dispatchEvent(new FontFaceSetLoadEvent("loadingerror", { fontfaces: bad }));
+        readyRes(fonts);
+      }, ms);
+    }
+    host.fontNews(function () { sync(); if (loading || !isReady) settle(); });
+
+    function find(what, font, text) {
+      var ids = host.fontFind(String(font), text === undefined ? " " : String(text));
+      if (!ids) throw new DOMException(what + "Could not resolve '" + font + "' as a font.", "SyntaxError");
+      return ids.map(ofId);
+    }
+    function needFace(f, m) {
+      if (!(f instanceof FontFace)) throw new TypeError("Failed to execute '" + m + "' on 'FontFaceSet': parameter 1 is not of type 'FontFace'.");
+    }
+    class FontFaceSet extends EventTarget {
+      constructor(t) { if (t !== made) throw new TypeError("Failed to construct 'FontFaceSet': Illegal constructor"); super(); }
+      get status() { sync(); return loading ? "loading" : "loaded"; }
+      get ready() { sync(); return ready; }
+      get size() { return host.fontRules().length + added.size; }
+      add(f) {
+        needFace(f, "add");
+        var s = ffOf.get(f);
+        if (s.rule) {
+          if (rules().indexOf(f) < 0) throw new DOMException("Failed to execute 'add' on 'FontFaceSet': Cannot add a CSS-connected FontFace.", "InvalidModificationError");
+          return this;
+        }
+        if (added.has(f)) return this;
+        sync();
+        added.add(f);
+        host.fontPut(s.id, true);
+        if (s.status === "loading") start();
+        return this;
+      }
+      delete(f) {
+        needFace(f, "delete");
+        if (!added.delete(f)) return false;
+        host.fontPut(ffOf.get(f).id, false);
+        return true;
+      }
+      clear() { var self = this; Array.from(added).forEach(function (f) { self.delete(f); }); }
+      has(f) { needFace(f, "has"); return added.has(f) || rules().indexOf(f) >= 0; }
+      check(font, text) {
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'check' on 'FontFaceSet': 1 argument required, but only 0 present.");
+        sync();
+        return find("Failed to execute 'check' on 'FontFaceSet': ", font, text).every(function (f) { return ffOf.get(f).status === "loaded"; });
+      }
+      load(font, text) {
+        if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'load' on 'FontFaceSet': 1 argument required, but only 0 present."));
+        try { return Promise.all(find("", font, text).map(function (f) { return f.load(); })); } catch (e) { return Promise.reject(e); }
+      }
+      forEach(cb, self) { var s = this; list().forEach(function (f) { cb.call(self, f, f, s); }); }
+      entries() { return new Set(list()).entries(); }
+      keys() { return new Set(list()).values(); }
+      values() { return new Set(list()).values(); }
+    }
+    var FP = FontFaceSet.prototype;
+    Object.defineProperty(FP, Symbol.iterator, { value: FP.values, writable: true, configurable: true });
+    ["status", "ready", "size", "add", "delete", "clear", "has", "check", "load", "forEach", "entries", "keys", "values"].forEach(function (k) { Object.defineProperty(FP, k, { enumerable: true }); });
+    ["loading", "loadingdone", "loadingerror"].forEach(function (t) {
+      var on = new WeakMap();
+      Object.defineProperty(FP, "on" + t, { enumerable: true, configurable: true,
+        get: function () { return on.get(this) || null; },
+        set: function (f) {
+          if (on.get(this)) this.removeEventListener(t, on.get(this));
+          f = typeof f === "function" ? f : null;
+          on.set(this, f);
+          if (f) this.addEventListener(t, f);
+        } });
+    });
+    [[FontFace, "FontFace"], [FontFaceSet, "FontFaceSet"], [FontFaceSetLoadEvent, "FontFaceSetLoadEvent"]].forEach(function (c) {
+      Object.defineProperty(c[0].prototype, Symbol.toStringTag, { value: c[1], configurable: true });
+    });
+    def(g, "FontFaceSet", FontFaceSet);
+    fonts = new FontFaceSet(made);
+    newReady();
+    // (Till a script asks, nothing waits to be ready.)
+    var asked = false;
+    Object.defineProperty(g.document, "fonts", { configurable: true, enumerable: true, get: function () {
+      if (!asked) { asked = true; settle(); }
+      return fonts;
+    } });
+  })();
+  // (The old engine's: what scripts ask for is ready at once, and a
+  // FontFace a script makes isn't used for drawing.)
+  if (!host.fontNew) (function () {
     function FontFace(family, source, descriptors) {
       if (!(this instanceof FontFace)) throw new TypeError("Failed to construct 'FontFace': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
       var d = descriptors || {}, self = this;
@@ -3696,6 +3900,15 @@
       Object.defineProperty(this, "stack", { value: x.name + (x.message ? ": " + x.message : "") + (nl < 0 ? "" : st.slice(nl)), writable: true, configurable: true });
     }
   }
+  // exception: a DOMException with a message as it is (new DOMException in
+  // a binding gets what failed before it).
+  function exception(message, name, stack) {
+    var o = Object.create(DOMException.prototype);
+    excs.set(o, { message: message, name: name });
+    Object.defineProperty(o, "stack", { value: stack === undefined ? name + ": " + message : stack, writable: true, configurable: true });
+    return o;
+  }
+  if (host.excMaker) host.excMaker(exception);
   function excOf(o) { var x = excs.get(o); if (!x) throw new TypeError("Illegal invocation"); return x; }
   DOMException.prototype = Object.create(Error.prototype, { constructor: { value: DOMException, writable: true, configurable: true } });
   Object.defineProperty(DOMException.prototype, "name", { get: function name() { return excOf(this).name; }, enumerable: true, configurable: true });

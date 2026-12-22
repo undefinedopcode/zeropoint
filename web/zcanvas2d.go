@@ -911,6 +911,7 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 	var web func(string) string
 	if e.d != nil && e.d.fonts != nil {
 		web = e.d.fonts.webFont
+		e.d.fonts.drawn(e.z, e.d.url, f, s)
 	}
 	st := layout.TextStyle(f, web)
 	st.Exact = true

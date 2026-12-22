@@ -167,6 +167,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 	defer e.spend(&e.cost.sheets, time.Now())
 	d.sheets.prefetch(d.dom, d.base)
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
+	z.mergeFonts(d, z.env(z.viewW, z.viewH, z.dark))
 	if d.sheets.pending() {
 		go func(l *sheetLoader) {
 			l.come(e.ctx, loadLimit)
@@ -235,7 +236,7 @@ func (z *Zero) scriptLayout() {
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !e.domDirty && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	if !e.domDirty && !d.fontsDue() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return

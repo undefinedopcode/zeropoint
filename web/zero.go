@@ -960,6 +960,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	if d == z.cur {
 		z.checkedStates(d)
 	}
+	if d == z.cur && d.fonts != nil && d.fonts.scan && !d.partial {
+		z.startFonts(d, false)
+	}
 	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
 		defer z.tl.span("restyle", "", time.Now())
 		if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
@@ -1033,7 +1036,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		e.laidOut()
 	}
 	if !d.partial {
-		z.startFonts(d)
+		z.startFonts(d, false)
 	}
 	z.page.Scroll = z.scrolls
 	if z.barHot.on {

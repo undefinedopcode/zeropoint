@@ -1082,26 +1082,6 @@ v.muted = false; log.push(v.muted, v.defaultMuted);
 	}
 }
 
-// document.fonts is there, and what's asked of it ready (Google's home
-// page loads its emoji font through it).
-func TestScriptFontFaceSet(t *testing.T) {
-	z := scripted(t, onePage(`<!doctype html><body><script>
-var log = [document.fonts.status, typeof FontFace, document.fonts.check("10px x")];
-var f = new FontFace("Mine", "url(x.woff2)", { weight: "700" });
-document.fonts.add(f);
-log.push(f.status, f.weight, document.fonts.size, document.fonts.has(f));
-document.fonts.load("10pt \"Mine\"").then(function (fs) { log.push("load:" + fs.length + ":" + f.status); });
-document.fonts.ready.then(function (s) { log.push("ready:" + (s === document.fonts)); });
-</script>`), "https://e.com/")
-	for i := 0; i < 3; i++ {
-		z.Settle(testText, 800, 600, 20*time.Millisecond)
-	}
-	want := "loaded,function,true,unloaded,700,1,true,ready:true,load:1:loaded"
-	if got := eval(t, z, `log.join()`); got != want {
-		t.Errorf("got  %s\nwant %s", got, want)
-	}
-}
-
 // Keys typed in a form field reach the page first (keydown, keypress,
 // keyup at the field), which may keep them from the control: Google's
 // search box is a textarea whose Enter its keydown handler takes to

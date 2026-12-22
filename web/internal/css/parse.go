@@ -122,6 +122,14 @@ func ParseDecls(src string) []Decl {
 	return decls
 }
 
+// ParseDescriptors is ParseDecls for an at-rule's descriptors, among them
+// unicode ranges.
+func ParseDescriptors(src string) []Decl {
+	p := &parser{sheet: &Sheet{}, layerIdx: map[string]int{}}
+	decls, _ := p.block(TrimWS(Tokenize("{" + src))[1:], ctx{layer: -1}, nil)
+	return decls
+}
+
 type parser struct {
 	// ns is the sheet's default namespace for type selectors ("" none).
 	ns       string
