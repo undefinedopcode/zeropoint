@@ -328,7 +328,7 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 	z.vtStyle(d)
 	ok := z.page.Restyle(st.Changes)
 	if len(st.Changes) > 0 {
-		z.rects = nil // boxes may have moved (a transform)
+		z.rects, z.pieces = nil, nil // boxes may have moved (a transform)
 	}
 	clear(st.Changes)
 	st.Changes = st.Changes[:0]

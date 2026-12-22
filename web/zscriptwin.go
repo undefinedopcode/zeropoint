@@ -105,6 +105,15 @@ func (e *scriptEnv) domRect(x, y, w, h float32) *js.Object {
 	return o
 }
 
+// rectsOf is a DOMRectList of rs.
+func (e *scriptEnv) rectsOf(rs [][4]float32) js.Value {
+	out := make([]any, len(rs))
+	for i, r := range rs {
+		out[i] = e.domRect(r[0], r[1], r[2], r[3])
+	}
+	return e.rects(out...)
+}
+
 // rects is a DOMRectList.
 func (e *scriptEnv) rects(rs ...any) js.Value {
 	if f, ok := assertFunction(e.rectList); ok {
@@ -125,11 +134,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		return e.domRect(r[0]-sx(n), r[1]-sy(n), r[2], r[3])
 	})
 	e.method(el, "getClientRects", func(n *dom.Node, _ js.Call) any {
-		r, ok := e.rect(n)
-		if !ok {
-			return e.rects()
-		}
-		return e.rects(e.domRect(r[0]-sx(n), r[1]-sy(n), r[2], r[3]))
+		return e.rectsOf(e.clientRects(n))
 	})
 	dim := func(o *js.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
 		e.acc(o, name, func(n *dom.Node) any {

@@ -95,8 +95,18 @@ func glyphEnd(f *Frag) int {
 	return len(f.Glyphs)
 }
 
-// glyphX is where glyph g starts, from f's left.
+// glyphX is where glyph g starts, from f's left: right to left, its
+// right edge.
 func glyphX(f *Frag, g int) float32 {
+	if f.RTL {
+		switch {
+		case g <= 0:
+			return f.W
+		case g >= len(f.Glyphs):
+			return 0
+		}
+		return f.Glyphs[g-1].X // (where the last ends: spacing is on glyphs' right)
+	}
 	if g <= 0 {
 		return 0
 	}
@@ -210,12 +220,12 @@ func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) {
 	g := 0
 	for g < len(f.Glyphs) {
 		gl := f.Glyphs[g]
-		if lx < gl.X+gl.Advance()/2 {
+		if mid := gl.X + gl.Advance()/2; f.RTL && lx > mid || !f.RTL && lx < mid {
 			break
 		}
 		g++
 	}
-	if len(f.Glyphs) == 0 && lx > f.W/2 {
+	if len(f.Glyphs) == 0 && (lx > f.W/2) != f.RTL {
 		g = glyphEnd(f)
 	}
 	return TextPos{idx, g}, true
@@ -370,6 +380,7 @@ func (pt *painter) highlights(f *Frag) {
 		if len(f.Glyphs) == 0 {
 			x0, x1 = 0, f.W
 		}
+		x0, x1 = min(x0, x1), max(x0, x1)
 		pt.p.Rect(f.X+x0+pt.dx, f.Y+pt.dy, x1-x0, f.H, zp.Color(c))
 	}
 	for k, m := range pg.Marks {

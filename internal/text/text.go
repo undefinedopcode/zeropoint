@@ -54,7 +54,19 @@ type Style struct {
 	// face for it (NoSynthWeight, NoSynthStyle): otherwise the face it
 	// has is emboldened or slanted.
 	NoSynth uint8
+	// Dir shapes all of the text in one direction, whatever its
+	// characters' own (a caller that has done the bidi algorithm).
+	Dir Dir
 }
+
+// Dir is a direction to shape text in.
+type Dir uint8
+
+const (
+	DirAuto Dir = iota // by the bidi algorithm
+	DirLTR
+	DirRTL
+)
 
 // Glyph is a shaped glyph, positioned relative to its line's baseline
 // origin (y grows down).
@@ -480,6 +492,14 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			}
 		}
 	}
+	// Paragraph separators are spaces too: the segmenter gives no runs for
+	// what's after one, which the line wrapper can't do without.
+	for i, r := range runes {
+		switch r {
+		case '\n', '\r', 0x1c, 0x1d, 0x1e, 0x85, 0x2029:
+			runes[i] = ' '
+		}
+	}
 	var outs []shaping.Output
 	fm.prepare(runes)
 	var split []shaping.Input
@@ -496,7 +516,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		if err != nil {
 			continue
 		}
-		fm.text = tfm
+		fm.text, fm.last = tfm, nil
 		in := shaping.Input{
 			Text: runes, RunStart: from, RunEnd: max(end, from), Direction: di.DirectionLTR,
 			Size: fixed.Int26_6(rs.Size*64 + 0.5), Language: s.lang, FontFeatures: s.features(rs.Features),
@@ -505,6 +525,16 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			in.RunStart, in.RunEnd = 0, len(runes)
 		}
 		runs := fm.respace(s.segmenter.Split(in, fm), runes)
+		switch rs.Dir {
+		case DirLTR:
+			for i := range runs {
+				runs[i].Direction = di.DirectionLTR
+			}
+		case DirRTL:
+			for i := range runs {
+				runs[i].Direction = di.DirectionRTL
+			}
+		}
 		for i := range runs {
 			runs[i].FontFeatures = cjkFeatures(runs[i].Script, runs[i].FontFeatures)
 		}
@@ -603,7 +633,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		}
 		// A cut line holds the runes up to where the cut began.
 		end := min(wl.NextLine-wl.Truncated, len(runes))
-		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, st.Tab))
+		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, st.Tab, st.Dir))
 		start = wl.NextLine
 		if done || wl.Truncated > 0 {
 			break
@@ -646,9 +676,9 @@ func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
 //
 // tabs marks the runes that were tabs, to be widened to the next stop of
 // tab spaces (the space's advance each).
-func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, tab int) *Line {
+func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, tab int, dir Dir) *Line {
 	l := &Line{size: size, Runes: end - start}
-	order := visualOrder(wl, para, trunc)
+	order := visualOrder(wl, para, trunc, dir)
 	var pen float32
 	l.rtl = make([]bool, l.Runes)
 	for _, i := range order {
@@ -697,7 +727,7 @@ func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fi
 // numbers that follow right-to-left text (rules W2/W7 and I1: "مرحبا 123"
 // shows as "123 مرحبا" in a left-to-right paragraph). go-text resolves
 // directions but not the numbers' embedding, so this redoes the levels.
-func visualOrder(wl shaping.Line, para []rune, trunc shaping.Output) []int {
+func visualOrder(wl shaping.Line, para []rune, trunc shaping.Output, dir Dir) []int {
 	n := len(wl)
 	idx := make([]int, n)
 	for i := range idx {
@@ -728,7 +758,7 @@ func visualOrder(wl shaping.Line, para []rune, trunc shaping.Output) []int {
 			level[k], afterRTL = 1, true
 			continue
 		}
-		if afterRTL && numeric(para, o.Runes.Offset, o.Runes.Count) {
+		if afterRTL && dir == DirAuto && numeric(para, o.Runes.Offset, o.Runes.Count) {
 			level[k] = 2
 			continue
 		}

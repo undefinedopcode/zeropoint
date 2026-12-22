@@ -1,0 +1,4 @@
+<!doctype html><meta charset=utf-8><body style="font:16px serif"><script>
+var T=['<bdi dir=rtl>1. </bdi>one','<bdi dir=rtl>1.</bdi> <b>one</b>','abc<bdi>אבג</bdi>דהו','אבג<bdi>abc</bdi>def','אבג <bdi dir=rtl>12</bdi><bdi dir=ltr>34</bdi> 56','a<bdi></bdi>אבג<bdi></bdi>דהו','<bdi>abc</bdi><bdi>def</bdi>','<b>אבג<bdi dir=ltr>a <i>דהו</i> 1</bdi>2</b>3','abc \u2067אבג\u2069 דהו','12 \u2068אבג 3\u2069 45'],H='';
+for(var d of['ltr','rtl'])for(var t of T)H+='<div dir='+d+' style="width:200px">'+t+'</div>';document.body.innerHTML=H+'<pre id=out hidden></pre>';
+var o='';for(var e of document.querySelectorAll('div')){var b=e.getBoundingClientRect();o+=e.dir+' '+e.innerHTML.replace(/<\/?/g,'[')+': ';var w=document.createTreeWalker(e,4);for(var n;n=w.nextNode();)for(var i=0;i<n.length;i++){var r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);var q=r.getBoundingClientRect();if(q.width)o+=n.data[i]+Math.round(q.left-b.left)+' '}o+='\n'}out.textContent=o</script>

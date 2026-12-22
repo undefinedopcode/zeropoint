@@ -76,9 +76,23 @@ type emojiFontmap struct {
 	// fonts afresh when next it hasn't a rune cached, from the system's
 	// fonts, whether or not the script changed.
 	scripts map[*fontscan.FontMap]language.Script
+	last    *font.Face // the last one resolved in this text
 }
 
 func (m *emojiFontmap) ResolveFace(r rune) *font.Face {
+	// What only directs others' order shows nothing: it's in the font of
+	// what's before it, so that what's after isn't in one found for it.
+	if r == 0x61c || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+		if m.last == nil {
+			return m.text.ResolveFace(' ')
+		}
+		return m.last
+	}
+	m.last = m.resolve(r)
+	return m.last
+}
+
+func (m *emojiFontmap) resolve(r rune) *font.Face {
 	if m.emoji != nil && (emojiPresentation(r) || m.asEmoji[r]) {
 		if f := m.emoji.ResolveFace(r); f != nil {
 			if _, ok := f.NominalGlyph(r); ok {

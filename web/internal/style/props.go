@@ -271,6 +271,17 @@ func init() {
 		return ok
 	}, nil)
 	reg("direction", true, "ltr", keywords(func(s *Style) *string { return &s.Direction }, "ltr", "rtl"), nil)
+	reg("unicode-bidi", false, "normal", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "normal", "embed", "isolate", "bidi-override", "isolate-override", "plaintext":
+			c.s.UnicodeBidi = k
+		case "-webkit-isolate", "-webkit-isolate-override", "-webkit-plaintext":
+			c.s.UnicodeBidi = strings.TrimPrefix(k, "-webkit-")
+		default:
+			return false
+		}
+		return true
+	}, func(dst, src *Style) { dst.UnicodeBidi = src.UnicodeBidi })
 	reg("writing-mode", true, "horizontal-tb", keywords(func(s *Style) *string { return &s.WritingMode },
 		"horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr", "lr", "lr-tb", "rl", "tb", "tb-rl"), nil)
 	reg("text-shadow", true, "none", func(c *computer, v []css.Token) bool {

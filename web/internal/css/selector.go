@@ -1349,11 +1349,18 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return false
 	case "dir":
 		dir := "ltr"
-		for p := e; p != nil; p = p.ParentElement() {
-			if d := strings.ToLower(p.Attr("dir")); d == "ltr" || d == "rtl" {
+		for p := e; p != nil; {
+			if d := OwnDir(p); d != "" {
 				dir = d
 				break
 			}
+			up := p.ParentElement()
+			if up == nil {
+				if r := dom.ShadowRootOf(p); r != nil {
+					up = r.Host()
+				}
+			}
+			p = up
 		}
 		return dir == s.Value
 	}

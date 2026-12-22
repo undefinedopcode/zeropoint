@@ -1322,10 +1322,7 @@ func walkInline(b *Box, f func(*Box) bool) bool {
 // its fragments. Elements without boxes are left out.
 func (pg *Page) Rects() map[*dom.Node][4]float32 {
 	out := map[*dom.Node][4]float32{}
-	add := func(n *dom.Node, x, y, w, h float32) {
-		if n == nil {
-			return
-		}
+	pg.rectWalk(func(n *dom.Node, x, y, w, h float32) {
 		r, ok := out[n]
 		if !ok {
 			out[n] = [4]float32{x, y, w, h}
@@ -1334,27 +1331,103 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 		x0, y0 := min(r[0], x), min(r[1], y)
 		x1, y1 := max(r[0]+r[2], x+w), max(r[1]+r[3], y+h)
 		out[n] = [4]float32{x0, y0, x1 - x0, y1 - y0}
+	}, nil)
+	return out
+}
+
+// Pieces are the page's text and inline boxes piece by piece, for
+// getClientRects and ranges' rectangles.
+type Pieces struct {
+	boxes map[*dom.Node][][4]float32 // inline boxes in more than one piece
+	texts map[*dom.Node][]textPiece
+}
+
+type textPiece struct {
+	f   *Frag
+	put func(x, y, w, h float32) [4]float32 // where a part of it is drawn
+}
+
+// Pieces finds the page's.
+func (pg *Page) Pieces() *Pieces {
+	ps := &Pieces{boxes: map[*dom.Node][][4]float32{}, texts: map[*dom.Node][]textPiece{}}
+	pg.rectWalk(func(n *dom.Node, x, y, w, h float32) {
+		ps.boxes[n] = append(ps.boxes[n], [4]float32{x, y, w, h})
+	}, func(f *Frag, put func(x, y, w, h float32) [4]float32) {
+		if n := f.Box.Node; n != nil && len(f.Src) > 0 {
+			ps.texts[n] = append(ps.texts[n], textPiece{f, put})
+		}
+	})
+	return ps
+}
+
+// Boxes are element n's border boxes: one for each piece of an inline box.
+func (ps *Pieces) Boxes(n *dom.Node) [][4]float32 { return ps.boxes[n] }
+
+// Text are where the text of node n from UTF-16 offset a to b is: a
+// rectangle for each piece of it on a line, as high as its font. If a is
+// b, one with no width there (a caret's).
+func (ps *Pieces) Text(n *dom.Node, a, b int) [][4]float32 {
+	var out [][4]float32
+	from, to := int32(a), int32(b)
+	fs := ps.texts[n]
+	for i, t := range fs {
+		f := t.f
+		if from == to {
+			// In the piece it's in, or at the end of the last that ends there.
+			if from < f.Src[0] || from > f.SrcEnd || from == f.SrcEnd && i+1 < len(fs) && fs[i+1].f.Src[0] == from {
+				continue
+			}
+			return [][4]float32{t.put(f.X+runeX(f, runeOf(f, from)), f.Y, 0, f.H)}
+		}
+		if to <= f.Src[0] || from >= f.SrcEnd {
+			continue
+		}
+		// (from inside a surrogate pair, from its start)
+		k := runeOf(f, from)
+		if k > 0 && (k == len(f.Src) || f.Src[k] > from) && f.Src[k-1] == from-1 {
+			k--
+		}
+		x0, x1 := runeX(f, k), runeX(f, runeOf(f, to))
+		if x1 < x0 {
+			x0, x1 = x1, x0
+		}
+		out = append(out, t.put(f.X+x0, f.Y, x1-x0, f.H))
+	}
+	return out
+}
+
+// rectWalk calls add with each element's boxes as they're drawn, in the
+// document, and text (if not nil) with each piece of text and what turns
+// a rectangle of it into where it's drawn.
+func (pg *Page) rectWalk(put func(n *dom.Node, x, y, w, h float32), text func(f *Frag, put func(x, y, w, h float32) [4]float32)) {
+	add := func(n *dom.Node, x, y, w, h float32) {
+		if n != nil {
+			put(n, x, y, w, h)
+		}
 	}
 	// Transformed boxes' rectangles are the boxes round them as they're
 	// drawn (as getBoundingClientRect's are).
 	xf := identityH
 	plain := true
 	add0 := add
+	turn := func(xf homog, x, y, w, h float32) (float32, float32, float32, float32) {
+		x0, y0 := math.Inf(1), math.Inf(1)
+		x1, y1 := math.Inf(-1), math.Inf(-1)
+		for _, p := range [4][2]float32{{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}} {
+			qx, qy, ok := xf.project(float64(p[0]), float64(p[1]))
+			if !ok {
+				continue
+			}
+			x0, y0, x1, y1 = math.Min(x0, qx), math.Min(y0, qy), math.Max(x1, qx), math.Max(y1, qy)
+		}
+		if math.IsInf(x0, 1) {
+			x0, y0, x1, y1 = 0, 0, 0, 0 // (all at w = 0)
+		}
+		return float32(x0), float32(y0), float32(x1 - x0), float32(y1 - y0)
+	}
 	add = func(n *dom.Node, x, y, w, h float32) {
 		if !plain {
-			x0, y0 := math.Inf(1), math.Inf(1)
-			x1, y1 := math.Inf(-1), math.Inf(-1)
-			for _, p := range [4][2]float32{{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}} {
-				qx, qy, ok := xf.project(float64(p[0]), float64(p[1]))
-				if !ok {
-					continue
-				}
-				x0, y0, x1, y1 = math.Min(x0, qx), math.Min(y0, qy), math.Max(x1, qx), math.Max(y1, qy)
-			}
-			if math.IsInf(x0, 1) {
-				x0, y0, x1, y1 = 0, 0, 0, 0 // (all at w = 0)
-			}
-			x, y, w, h = float32(x0), float32(y0), float32(x1-x0), float32(y1-y0)
+			x, y, w, h = turn(xf, x, y, w, h)
 		}
 		add0(n, x, y, w, h)
 	}
@@ -1379,8 +1452,7 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 			defer func(n int) { multi = multi[:n] }(len(multi))
 			add(b.Node, b.X, b.Y, b.W, b.H) // (itself not moved)
 			multi = append(multi, b)
-		}
-		if (b.Kind == Block || b.Kind == Atomic) && b.Pseudo == "" && b.Node != nil && !b.Anonymous {
+		} else if (b.Kind == Block || b.Kind == Atomic) && b.Pseudo == "" && b.Node != nil && !b.Anonymous {
 			add(b.Node, b.X, b.Y, b.W, b.H)
 		}
 		for _, n := range b.inInline {
@@ -1393,6 +1465,22 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 				case FragBox:
 					if f.Box.Pseudo == "" && f.Box.Node != nil && !f.Box.Anonymous {
 						add(f.Box.Node, f.X, f.Y, f.W, f.H)
+					}
+				case FragText:
+					if text != nil {
+						var dx, dy float32
+						for i := len(multi) - 1; i >= 0; i-- {
+							cx, cy := multi[i].colShift(f.Y + dy)
+							dx, dy = dx+cx, dy+cy
+						}
+						m, flat := xf, plain
+						text(f, func(x, y, w, h float32) [4]float32 {
+							x, y = x+dx, y+dy
+							if !flat {
+								x, y, w, h = turn(m, x, y, w, h)
+							}
+							return [4]float32{x, y, w, h}
+						})
 					}
 				case FragAtomic:
 					walk(f.Box)
@@ -1415,7 +1503,6 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 	if pg.Root != nil {
 		walk(pg.Root)
 	}
-	return out
 }
 
 // image draws an image element's picture in its content box x, y, w, h

@@ -351,7 +351,13 @@ func (l *Layout) widthOf(b *Box, cbW float32) float32 {
 				b.M[3] += left / 2
 			case "-webkit-right":
 				b.M[3] += left
+			default:
+				if b.Parent.Style.Direction == "rtl" && b.Parent.Style.TextAlign != "-webkit-left" {
+					b.M[3] += left // (against the right edge)
+				}
 			}
+		case b.Parent != nil && b.Parent.Style != nil && left < 0 && b.Parent.Style.Direction == "rtl":
+			b.M[3] += left // (sticking out on the left)
 		}
 	}
 	return w
@@ -597,6 +603,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			if atTop {
 				c.staticY = top
 			}
+			staticRTL(b, c, w)
 			continue
 		}
 		cw := w
@@ -742,6 +749,15 @@ func abs32(v float32) float32 {
 	return v
 }
 
+// staticRTL puts c's static position, at the left of b's content box (w
+// wide), at its right if b goes right to left.
+func staticRTL(b, c *Box, w float32) {
+	c.staticAlign, c.staticSpace = [2]float32{}, [2]float32{}
+	if b.Style.Direction == "rtl" {
+		c.staticAlign[0], c.staticSpace[0] = 1, w
+	}
+}
+
 // outOfFlowChildren notes where the absolutely positioned boxes among
 // b's inline content would have been: on their lines.
 func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
@@ -751,7 +767,9 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 			switch {
 			case isAbs(c):
 				c.staticX, c.staticY = b.B[3]+b.P[3], b.B[0]+b.P[0]
-				if c.staticLine != nil {
+				if c.staticLine == nil {
+					staticRTL(b, c, w)
+				} else {
 					c.staticX, c.staticY = c.staticLine.X+c.lineX, c.staticLine.Y
 					if c.staticBelow {
 						c.staticY += c.staticLine.H
@@ -916,19 +934,35 @@ func (l *Layout) placeMarker(b *Box) {
 		return
 	}
 	it := l.ifcOf(m, true)
-	lines := l.lines(it, 1e9, -1, nil, 0, 0)
+	rtl := b.Style.Direction == "rtl"
+	room := float32(1e9)
+	if rtl {
+		// (as wide as it is: its line's right edge is its start)
+		l.atomics(it, room, -1, false)
+		room = 0
+		for u := range it.units {
+			room += it.width(u, room)
+		}
+	}
+	lines := l.lines(it, room, -1, nil, 0, 0)
 	if len(lines) == 0 {
 		return
 	}
 	ln := lines[0]
 	// The first line box in b, however deep.
 	bx, by, base := b.B[3]+b.P[3], b.B[0]+b.P[0], float32(-1)
+	if rtl {
+		bx = b.W - b.B[1] - b.P[1]
+	}
 	var find func(x *Box, ox, oy float32) bool
 	find = func(x *Box, ox, oy float32) bool {
 		if len(x.Lines) > 0 {
 			for _, fl := range x.Lines {
 				if !fl.Empty {
 					bx, base = ox+fl.X, oy+fl.Y+fl.Baseline
+					if rtl {
+						bx += fl.W
+					}
 					return true
 				}
 			}
@@ -952,6 +986,9 @@ func (l *Layout) placeMarker(b *Box) {
 	}
 	ln.W = w
 	ln.X = bx - w
+	if rtl {
+		ln.X = bx
+	}
 	ln.Y = base - ln.Baseline
 	m.X, m.Y, m.W, m.H = 0, 0, 0, 0
 }

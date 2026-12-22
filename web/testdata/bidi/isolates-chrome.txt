@@ -1,0 +1,20 @@
+ltr [bdi dir="rtl">1. [bdi>one: 18 .4  0 o16 n24 e32 
+ltr [bdi dir="rtl">1.[bdi> [b>one[b>: 14 .0  12 o16 n24 e33 
+ltr abc[bdi>אבג[bdi>דהו: a0 b7 c15 א35 ב28 ג22 ד55 ה47 ו43 
+ltr אבג[bdi>abc[bdi>def: א13 ב5 ג0 a20 b27 c35 d43 e51 f58 
+ltr אבג [bdi dir="rtl">12[bdi>[bdi dir="ltr">34[bdi> 56: א69 ב61 ג56  52 136 244 320 428  16 50 68 
+ltr a[bdi>[bdi>אבג[bdi>[bdi>דהו: a0 א38 ב31 ג26 ד19 ה12 ו7 
+ltr [bdi>abc[bdi>[bdi>def[bdi>: a0 b7 c15 d22 e30 f37 
+ltr [b>אבג[bdi dir="ltr">a [i>דהו[i> 1[bdi>2[b>3: א73 ב66 ג60 a16  24 ד53 ה45 ו40  36 128 20 38 
+ltr abc ⁧אבג⁩ דהו: a0 b7 c15  22 א39 ב32 ג26  47 ד63 ה55 ו51 
+ltr 12 ⁨אבג 3⁩ 45: 10 28  16 א45 ב37 ג32  28 320  52 456 564 
+rtl [bdi dir="rtl">1. [bdi>one: 1192 .188  184 o161 n169 e177 
+rtl [bdi dir="rtl">1.[bdi> [b>one[b>: 1192 .188  184 o160 n168 e177 
+rtl abc[bdi>אבג[bdi>דהו: a178 b185 c193 א170 ב163 ג157 ד151 ה143 ו139 
+rtl אבג[bdi>abc[bdi>def: א192 ב185 ג180 a157 b165 c173 d137 e145 f152 
+rtl אבג [bdi dir="rtl">12[bdi>[bdi dir="ltr">34[bdi> 56: א192 ב185 ג180  176 1160 2168 3144 4152  140 5124 6132 
+rtl a[bdi>[bdi>אבג[bdi>[bdi>דהו: a193 א185 ב178 ג173 ד166 ה158 ו154 
+rtl [bdi>abc[bdi>[bdi>def[bdi>: a178 b185 c193 d157 e165 f172 
+rtl [b>אבג[bdi dir="ltr">a [i>דהו[i> 1[bdi>2[b>3: א192 ב184 ג178 a134  142 ד171 ה163 ו158  154 1146 2118 3126 
+rtl abc ⁧אבג⁩ דהו: a178 b185 c193  174 א166 ב159 ג153  149 ד143 ה135 ו131 
+rtl 12 ⁨אבג 3⁩ 45: 1184 2192  180 א172 ב165 ג160  156 3148  144 4128 5136 

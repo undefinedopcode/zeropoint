@@ -444,6 +444,14 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 // child's text changing (c nil), can restyle: siblings by position, p
 // by :empty, and :has() anchors.
 func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
+	// What takes its direction from its text (dir=auto) may turn round.
+	for a := p; a != nil; a = a.Parent {
+		if css.AutoDir(a) {
+			if cs, ok := a.Style.(*Computed); ok && cs != nil && cs.Style != nil && cs.Direction != css.OwnDir(a) {
+				a.MarkStyle(true)
+			}
+		}
+	}
 	ix := st.index()
 	for _, d := range ix.empty {
 		if d.cp.MayMatch(p) {

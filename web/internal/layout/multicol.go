@@ -22,6 +22,8 @@ type columns struct {
 	// column (more than asked for when a height cuts the content short),
 	// and each spanner (column-span: all) between sets of them.
 	pieces []piece
+	rtl    bool // the first column on the right, whose right edge is at right
+	right  float32
 	sets   []colSet
 }
 
@@ -297,6 +299,12 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 		return starts, most
 	}
 	cs := &columns{w: cw, gap: gap}
+	// Right to left, the first column's on the right.
+	colAt := func(k int) float32 { return float32(k) * (cw + gap) }
+	if b.Style.Direction == "rtl" {
+		cs.rtl, cs.right = true, b.W-b.B[1]-b.B[3]-b.P[1]-b.P[3]
+		colAt = func(k int) float32 { return cs.right - cw - float32(k)*(cw+gap) }
+	}
 	b.cols = cs
 	// Sets of columns, between the spanners.
 	var sps []*Box
@@ -308,7 +316,7 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 	if len(sps) == 0 {
 		starts, most := set(top, end, ownH)
 		for k, st := range starts {
-			cs.pieces = append(cs.pieces, piece{st, float32(k) * (cw + gap), top})
+			cs.pieces = append(cs.pieces, piece{st, colAt(k), top})
 		}
 		cs.h = most
 		cs.sets = []colSet{{0, len(starts), top, most}}
@@ -337,7 +345,7 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 		starts, most := set(first, last, -1)
 		cs.sets = append(cs.sets, colSet{len(cs.pieces), len(starts), out, most})
 		for k, st := range starts {
-			cs.pieces = append(cs.pieces, piece{st, float32(k) * (cw + gap), out})
+			cs.pieces = append(cs.pieces, piece{st, colAt(k), out})
 		}
 		if cs.h == 0 {
 			cs.h = most
@@ -409,7 +417,11 @@ func (pt *painter) columnRules(b *Box) {
 	x := b.X + b.B[3] + b.P[3]
 	for _, set := range cs.sets {
 		for k := 1; k < set.n; k++ {
-			cx := x + float32(k)*(cs.w+cs.gap) - cs.gap/2 - r.Width/2
+			at := float32(k)*(cs.w+cs.gap) - cs.gap/2
+			if cs.rtl {
+				at = cs.right - at
+			}
+			cx := x + at - r.Width/2
 			pt.p.Rect(cx+pt.dx, b.Y+set.top+pt.dy, r.Width, set.h, zc(r.Color))
 		}
 	}

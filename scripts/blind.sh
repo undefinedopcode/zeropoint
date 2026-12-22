@@ -40,7 +40,7 @@ if not m: sys.exit("chrome: no results")
 json.dump(json.loads(html.unescape(m.group(1))),open(sys.argv[2],'w'),indent=1,sort_keys=True,ensure_ascii=False)
 PY
 fi
-timeout 150 "$OUT/webshot" -engine zero -js -wait 40s -settle 20s \
+scripts/hidden.sh timeout 150 "$OUT/webshot" -engine zero -js -wait 40s -settle 20s \
 	-eval 'document.title + "\n" + document.getElementById("out").textContent' \
 	-o /dev/null "$url" >"$OUT/zero.raw" 2>"$OUT/zero.err" || true
 python3 -I - "$OUT" "$D" "$update" <<'PY'

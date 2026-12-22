@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -58,9 +59,13 @@ type Frag struct {
 	// first rune is (Glyphs' Cluster - C0 is a rune of Text).
 	Src        []int32
 	SrcEnd, C0 int32
+	// Start and End: an inline box's left and right edges are on this piece.
 	Start, End bool
-	Ascent     float32 // text: its font's, and the decorations' metrics
-	Metrics    text.Metrics
+	// RTL: text laid out right to left. Its glyphs are still in the order
+	// of its text.
+	RTL     bool
+	Ascent  float32 // text: its font's, and the decorations' metrics
+	Metrics text.Metrics
 }
 
 // lm are a font's line metrics as browsers round them.
@@ -166,6 +171,9 @@ type item struct {
 	// ordered: 1 if line's glyphs are in cluster order (so a range of
 	// runes' glyphs can be found by bisection), 2 if not, 0 not known.
 	ordered uint8
+	rtl     bool // text, atomics: at a right-to-left level
+	isol    bool // an inline box's edge that isolates it, at level lv
+	lv      int8
 }
 
 type unitKind uint8
@@ -196,6 +204,9 @@ type ifc struct {
 	items []item
 	units []unit
 	brk   []bool
+	// levels are the runes' bidi levels, and base each unit's paragraph's;
+	// nil if it's all left to right (bidiline.go).
+	levels, base []int8
 }
 
 // ifcOf collects the inline content of b (or, self, b as an inline box).
@@ -217,8 +228,12 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 			prevSpace = true
 		case Inline:
 			e := float32(0)
+			start, end := 3, 1
+			if c.Style.Direction == "rtl" {
+				start, end = 1, 3
+			}
 			if !c.NoStart {
-				e = l.inlineEdge(c, 3)
+				e = l.inlineEdge(c, start)
 			}
 			openIdx := len(it.items)
 			it.items = append(it.items, item{kind: itOpen, box: c, s: c.Style, edge: e, m: l.metrics(c.Style)})
@@ -228,7 +243,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 			}
 			e = 0
 			if !c.NoEnd {
-				e = l.inlineEdge(c, 1)
+				e = l.inlineEdge(c, end)
 			}
 			it.items = append(it.items, item{kind: itClose, box: c, s: c.Style, edge: e, pair: openIdx})
 			it.units = append(it.units, unit{kind: uClose, it: int32(len(it.items) - 1)})
@@ -254,6 +269,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 		}
 	}
 	it.findBreaks()
+	l.bidi(it)
 	b.ifc = it
 	return it
 }
@@ -361,7 +377,24 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 		// Google's chips have, stays on one line)
 		in.all, in.any, in.anyMC = false, false, false
 	}
+	l.shapeItem(it, &in)
+	tab := s.TabSize
+	if !s.TabSizePx {
+		tab *= m.tm.Space + s.LetterSpacing + s.WordSpacing
+	}
+	in.tab = tab
+	it.items = append(it.items, in)
+	for i := range rs {
+		it.units = append(it.units, unit{kind: uRune, it: idx, r: int32(from + i)})
+	}
+}
+
+// shapeItem shapes a text item, and measures its runes.
+func (l *Layout) shapeItem(it *ifc, in *item) {
+	s, rs := in.s, it.runes[in.from:in.to]
 	ts := l.font(s)
+	ts.Dir = it.dirOf(in)
+	in.line, in.ordered = nil, 0
 	str := string(rs)
 	if s.Font.Size > 0 {
 		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
@@ -379,13 +412,20 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 			in.gx0[i] = min(in.line.CaretX(i), in.line.CaretX(i+1))
 		}
 	}
-	space := m.tm.Space
+	joined := false // (letters that join, and what's among them, aren't spaced)
 	for i, r := range rs {
-		if r == '­' || r == '​' {
+		if r == '­' || r == '​' || invisible(r) {
 			in.nat[i] = 0
 		}
+		if s.LetterSpacing != 0 {
+			if unicode.IsLetter(r) {
+				joined = r >= 0x600 && cursive(r)
+			} else if i == 0 && in.from > 0 && it.levels != nil {
+				joined = cursive(it.lastLetter(in.from))
+			}
+		}
 		a := in.nat[i]
-		if a > 0 || r == ' ' {
+		if !joined && a > 0 || r == ' ' {
 			a += s.LetterSpacing
 		}
 		if r == ' ' || r == ' ' {
@@ -393,15 +433,21 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 		}
 		in.adv[i] = a
 	}
-	tab := s.TabSize
-	if !s.TabSizePx {
-		tab *= space + s.LetterSpacing + s.WordSpacing
+}
+
+// cursive says whether r's script joins its letters.
+func cursive(r rune) bool {
+	return unicode.In(r, unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Mandaic, unicode.Phags_Pa, unicode.Hanifi_Rohingya)
+}
+
+// lastLetter is the last letter before rune i (0 for none).
+func (it *ifc) lastLetter(i int) rune {
+	for i--; i >= 0; i-- {
+		if unicode.IsLetter(it.runes[i]) {
+			return it.runes[i]
+		}
 	}
-	in.tab = tab
-	it.items = append(it.items, in)
-	for i := range rs {
-		it.units = append(it.units, unit{kind: uRune, it: idx, r: int32(from + i)})
-	}
+	return 0
 }
 
 func abs(v float32) float32 {
@@ -801,6 +847,10 @@ type linePiece struct {
 	x, w  float32
 	close bool
 	oof   bool
+	// before: there's content before it on the line (out of flow boxes).
+	before bool
+	vw     float32 // its width with justification (bidiLine)
+	rtl    bool    // out of flow, among right-to-left text
 }
 
 func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent float32, last bool) (*Line, []int) {
@@ -880,7 +930,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				cur = boxes[bi].parent
 			}
 		case uOOF:
-			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x})
+			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x, before: x > 0})
 		case uRune:
 			if in.kind == itAtomic {
 				boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, frag: -1})
@@ -924,7 +974,11 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			align = "start"
 		}
 	}
+	bd := it.levels != nil && lr.from < len(it.base)
 	rtl := rs.Direction == "rtl"
+	if bd {
+		rtl = it.base[lr.from]%2 == 1 // (unicode-bidi: plaintext's own)
+	}
 	switch align {
 	case "start":
 		align = "left"
@@ -953,18 +1007,40 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	case "justify":
 		if spaces > 0 && free > 0 {
 			perSpace = free / float32(spaces)
+		} else if rtl {
+			shift = max(0, free)
 		}
+	}
+	if free < 0 && rtl {
+		shift = free // (what doesn't fit sticks out at the line's end)
+	}
+	var segs []boxSeg
+	if bd {
+		at := shift
+		if !rtl {
+			at += indent
+		}
+		segs = l.bidiLine(it, lr, pieces, boxes, at, perSpace)
 	}
 
 	// Horizontal positions.
 	var extra float32 // justification so far
 	frags := make([]Frag, 0, len(pieces))
 	fragBox := l.lnFragBox[:0] // text fragments' lbox
+	for _, sg := range segs {
+		// (behind what's in them, outer boxes first)
+		boxes[sg.box].frag = len(frags)
+		frags = append(frags, Frag{Kind: FragBox, Box: it.items[boxes[sg.box].item].box, X: sg.x0, W: sg.x1 - sg.x0, Start: sg.left, End: sg.right})
+		fragBox = append(fragBox, sg.box)
+	}
 	for _, p := range pieces {
-		if p.oof {
+		if p.oof || bd && p.kind == FragBox {
 			continue
 		}
 		px := p.x + shift + extra
+		if bd {
+			px = p.x
+		}
 		switch p.kind {
 		case FragText:
 			in := &it.items[p.item]
@@ -980,7 +1056,19 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				run += d
 				w += in.nat[i] + d
 			}
-			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, Ascent: in.m.a, Metrics: in.m.tm}
+			if in.rtl {
+				// Right to left, it moves by what's added to the clusters
+				// after its own (its own goes on its right, as spacing does
+				// left to right; a cluster's width is its last rune's).
+				end, next := run, run // what's added before the cluster's end, and before rune i+1
+				for i := b - a - 1; i >= 0; i-- {
+					if in.nat[a+i] != 0 {
+						end = next
+					}
+					next, off[i] = off[i], run-end
+				}
+			}
+			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, RTL: in.rtl, Ascent: in.m.a, Metrics: in.m.tm}
 			f.H = in.m.a + in.m.d
 			// Measuring, the text's glyphs aren't needed: it will be laid
 			// out again where it goes.
@@ -1018,11 +1106,14 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 					if g.Cluster < a || g.Cluster >= b {
 						continue
 					}
-					if r := it.runes[in.from+g.Cluster]; r == '\u00ad' || r == '\u200b' || r == '\t' {
+					if r := it.runes[in.from+g.Cluster]; invisible(r) || r == '\u00ad' || r == '\u200b' || r == '\t' {
 						continue
 					}
 					g.X = g.X - x0 + off[g.Cluster-a]
 					f.Glyphs = append(f.Glyphs, g)
+				}
+				if in.rtl {
+					slices.Reverse(f.Glyphs)
 				}
 			}
 			extra += w - p.w
@@ -1055,7 +1146,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 	for bi := 1; bi < len(boxes); bi++ {
 		bx := &boxes[bi]
-		if bx.atomic {
+		if bx.atomic || bd {
 			continue
 		}
 		if bx.frag < 0 { // open across the whole line
@@ -1202,8 +1293,10 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			s := f.Box.Style
 			bt, bb := sideW(s, 0), sideW(s, 2)
 			pt, pb := max(0, s.Padding[0].Resolve(avail)), max(0, s.Padding[2].Resolve(avail))
-			f.X = bx.x0
-			f.W = bx.x1 - bx.x0
+			if !bd {
+				f.X = bx.x0
+				f.W = bx.x1 - bx.x0
+			}
 			f.Y = baseline + bx.shift - bx.m.a - pt - bt
 			f.H = bx.m.a + bx.m.d + pt + pb + bt + bb
 		}
@@ -1212,9 +1305,19 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		if p.oof {
 			b := it.items[p.item].box
 			b.staticLine, b.lineX, b.staticBelow = ln, p.x+shift, false
-			if !b.Style.WasInline && p.x > 0 {
+			if bd {
+				b.lineX = p.x
+			}
+			if !b.Style.WasInline && p.before {
 				// A block: after what's on the line, it starts the next.
 				b.lineX, b.staticBelow = 0, true
+				if rtl {
+					b.lineX = avail
+				}
+			}
+			b.staticAlign, b.staticSpace = [2]float32{}, [2]float32{}
+			if p.rtl || rtl && b.staticBelow {
+				b.staticAlign[0] = 1 // (its right edge is there)
 			}
 		}
 	}
@@ -1284,6 +1387,18 @@ func (l *Layout) ellipsize(b *Box, w float32) {
 	if s.TextOverflow != "ellipsis" || s.OverflowX == "visible" || l.measuring > 0 {
 		return
 	}
+	if s.Direction == "rtl" {
+		for _, ln := range b.Lines {
+			var left float32
+			for _, f := range ln.Frags {
+				left = min(left, ln.X+f.X)
+			}
+			if left < -eps && !l.ellipsizeRTL(b, ln) {
+				return
+			}
+		}
+		return
+	}
 	for _, ln := range b.Lines {
 		var right float32
 		for _, f := range ln.Frags {
@@ -1296,6 +1411,72 @@ func (l *Layout) ellipsize(b *Box, w float32) {
 			return
 		}
 	}
+}
+
+// ellipsizeRTL ends ln, a line of b's that sticks out on the left of its
+// content box, in "…" there.
+func (l *Layout) ellipsizeRTL(b *Box, ln *Line) bool {
+	s := b.Style
+	m := l.metrics(s)
+	blk := l.Text.Shape("…", l.font(s))
+	if len(blk.Lines) == 0 {
+		return false
+	}
+	dots := blk.Lines[0]
+	limit := dots.Width - ln.X // where what's kept must start
+	var out []Frag
+	start := limit + 1e6
+	for _, f := range ln.Frags {
+		switch {
+		case f.X >= limit-eps:
+			if f.Kind != FragBox {
+				start = min(start, f.X)
+			}
+		case f.Kind == FragText && f.X+f.W > limit:
+			// Its glyphs right of the limit.
+			from := f.W
+			var gs []text.Glyph
+			lo, hi := -1, -1
+			for _, g := range f.Glyphs {
+				if f.X+g.X < limit-eps {
+					continue
+				}
+				gs = append(gs, g)
+				from = min(from, g.X)
+				if lo < 0 {
+					lo, hi = g.Cluster, g.Cluster
+				}
+				lo, hi = min(lo, g.Cluster), max(hi, g.Cluster)
+			}
+			if len(gs) == 0 {
+				continue
+			}
+			rs := []rune(f.Text)
+			lo, hi = max(0, lo-int(f.C0)), min(len(rs), hi-int(f.C0)+1)
+			if hi < len(f.Src) {
+				f.SrcEnd = f.Src[hi]
+			}
+			f.Text, f.Src, f.C0 = string(rs[lo:hi]), f.Src[lo:hi], f.C0+int32(lo)
+			for i := range gs {
+				gs[i].X -= from
+			}
+			f.Glyphs, f.X, f.W = gs, f.X+from, f.W-from
+			start = min(start, f.X)
+		case f.Kind == FragBox && f.X+f.W > limit:
+			f.W -= limit - f.X
+			f.X, f.Start = limit, false
+		default:
+			continue
+		}
+		out = append(out, f)
+	}
+	if start > limit+1e5 {
+		start = limit
+	}
+	box := &Box{Kind: Text, Style: s, Parent: b}
+	ln.Frags = append(out, Frag{Kind: FragText, Box: box, X: start - dots.Width, W: dots.Width, Glyphs: dots.Glyphs, Text: "…",
+		Baseline: ln.Baseline, Y: ln.Baseline - m.a, H: m.a + m.d, Ascent: m.a, Metrics: m.tm})
+	return true
 }
 
 // ellipsizeLine ends ln, one of b's lines, in "…" within w (its content

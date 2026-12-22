@@ -19,6 +19,7 @@ func (e *scriptEnv) rangeOps(host *sobek.Object) {
 		}
 		panic(vm.NewTypeError("Illegal invocation"))
 	}
+	host.Set("rangeRects", func(c sobek.FunctionCall) sobek.Value { return e.rectsOf(e.rangeRects(of(c.Argument(0)))) })
 	host.Set("rangeNew", func(c sobek.FunctionCall) sobek.Value {
 		o, _ := c.Argument(0).(*sobek.Object)
 		n := e.nodeOf(c.Argument(1))

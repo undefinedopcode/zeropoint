@@ -22,6 +22,8 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		}
 		panic(vm.TypeError("Illegal invocation"))
 	}
+	// rangeRects(range): its rectangles (getClientRects).
+	host.SetOperation("rangeRects", 1, func(c js.Call) js.Value { return e.rectsOf(e.rangeRects(of(c.Arg(0)))) })
 	host.SetOperation("rangeNew", 2, func(c js.Call) js.Value {
 		o, n := c.Arg(0).Object(), e.nodeOf(c.Arg(1))
 		if o == nil || n == nil {

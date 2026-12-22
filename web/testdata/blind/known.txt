@@ -149,7 +149,6 @@ layout.containerUnits
 layout.fieldSizing
 layout.fieldSizingTextarea
 layout.interpolateSizeKeyword
-layout.logical.rtl
 layout.matchMedia
 layout.math.trig
 layout.overflowClip

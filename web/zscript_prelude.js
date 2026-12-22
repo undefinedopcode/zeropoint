@@ -7949,23 +7949,13 @@
     if (isText(ec)) s += ec.data.slice(0, eo);
     return s;
   });
-  // The boxes it covers: the elements in it, or the element its text is in.
-  method("getClientRects", 0, function () {
-    var out = [], sc = this.startContainer, ec = this.endContainer;
-    var el = function (n) { return n.nodeType === 1 ? n : n.parentElement; };
-    if (sc === ec && sc.nodeType === 3) { var p = el(sc); if (p) out.push(p.getBoundingClientRect()); return out; }
-    if (sc === ec && sc.nodeType === 1 && this.endOffset - this.startOffset === 1) {
-      var k = sc.childNodes[this.startOffset];
-      var e = el(k); if (e) out.push(e.getBoundingClientRect());
-      return out;
-    }
-    var c = el(this.commonAncestorContainer);
-    if (c && c.getBoundingClientRect) out.push(c.getBoundingClientRect());
-    return out;
-  });
+  method("getClientRects", 0, function () { return host.rangeRects(this); });
   method("getBoundingClientRect", 0, function () {
-    var rs = this.getClientRects();
+    var rs = Array.prototype.slice.call(host.rangeRects(this));
     if (!rs.length) return new DOMRect(0, 0, 0, 0);
+    // (those with no size count only if none has any)
+    var sized = rs.filter(function (x) { return x.width || x.height; });
+    if (sized.length) rs = sized; else rs.length = 1;
     var l = Infinity, t = Infinity, rr = -Infinity, b = -Infinity;
     rs.forEach(function (x) { l = Math.min(l, x.left); t = Math.min(t, x.top); rr = Math.max(rr, x.right); b = Math.max(b, x.bottom); });
     return new DOMRect(l, t, rr - l, b - t);

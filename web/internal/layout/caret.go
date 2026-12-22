@@ -36,20 +36,61 @@ func runeOf(f *Frag, off int32) int {
 	return len(f.Src)
 }
 
-// runeX is where rune i of f's text starts, from f's left.
+// runeX is where rune i of f's text starts, from f's left (right to
+// left, its right edge). One inside a glyph (a ligature's) is at its
+// share of it.
 func runeX(f *Frag, i int) float32 {
+	start, end := float32(0), f.W
+	if f.RTL {
+		start, end = end, start
+	}
 	if i <= 0 {
-		return 0
+		return start
 	}
 	if i >= len(f.Src) {
-		return f.W
+		return end
 	}
+	c0, x0 := 0, start // the cluster before, and where it starts
+	left := f.W        // right to left: the left of the glyphs before
 	for _, g := range f.Glyphs {
-		if int(g.Cluster-int(f.C0)) >= i {
-			return g.X
+		c := g.Cluster - int(f.C0)
+		x := g.X
+		if f.RTL {
+			if x, left = left, min(left, x); c == c0 {
+				continue
+			}
+		}
+		if c == i {
+			return x
+		}
+		if c > i {
+			return x0 + (x-x0)*share(f, c0, i, c)
+		}
+		if c > c0 {
+			c0, x0 = c, x
 		}
 	}
-	return f.W
+	return x0 + (end-x0)*share(f, c0, i, len(f.Src))
+}
+
+// share is how much of runes a to c of f's text those before b are,
+// counting only what can take room.
+func share(f *Frag, a, b, c int) float32 {
+	var n, all float32
+	k := 0
+	for _, r := range f.Text {
+		if k >= a && k < c && !invisible(r) {
+			all++
+			if k < b {
+				n++
+			}
+		}
+		k++
+	}
+	if all == 0 {
+		return 0
+	}
+	return n / all
 }
 
 // CaretRect is where the caret is at offset off in text node n, in the
@@ -79,13 +120,13 @@ func (pg *Page) CaretRect(n *dom.Node, off int) (x, y, h float32, ok bool) {
 	}
 	switch {
 	case end != nil:
-		return end.x + end.f.W, end.y0, end.y1 - end.y0, true
+		return end.x + runeX(end.f, len(end.f.Src)), end.y0, end.y1 - end.y0, true
 	case first == nil:
 		return 0, 0, 0, false
 	case o < first.f.Src[0]:
-		return first.x, first.y0, first.y1 - first.y0, true
+		return first.x + runeX(first.f, 0), first.y0, first.y1 - first.y0, true
 	}
-	return last.x + last.f.W, last.y0, last.y1 - last.y0, true
+	return last.x + runeX(last.f, len(last.f.Src)), last.y0, last.y1 - last.y0, true
 }
 
 // PointAt is the place in the text nearest (x, y) in the document
@@ -126,7 +167,7 @@ func (pg *Page) PointAt(x, y float32, accepts func(*dom.Node) bool) (*dom.Node, 
 	r := len(f.Src)
 	for i := range f.Src {
 		x0, x1 := runeX(f, i), runeX(f, i+1)
-		if lx < (x0+x1)/2 {
+		if mid := (x0 + x1) / 2; f.RTL && lx > mid || !f.RTL && lx < mid {
 			r = i
 			break
 		}
@@ -219,7 +260,7 @@ func (pg *Page) CaretStops(accepts func(*dom.Node) bool) []CaretStop {
 				add(s, runeX(f, i))
 			}
 		}
-		add(f.SrcEnd, f.W)
+		add(f.SrcEnd, runeX(f, len(f.Src)))
 	}
 	return out
 }

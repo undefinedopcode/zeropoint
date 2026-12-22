@@ -212,6 +212,11 @@ func (tg *tgrid) collapse(b *Box) {
 		return x.Style.Border[i]
 	}
 	nrows := len(tg.rows)
+	// Which side a column's start and end are on.
+	st, en := 3, 1
+	if b.Style.Direction == "rtl" {
+		st, en = 1, 3
+	}
 	for _, c := range tg.cells {
 		var e [4]style.BorderSide
 		for i := range 4 {
@@ -228,10 +233,10 @@ func (tg *tgrid) collapse(b *Box) {
 			e[2] = stronger(e[2], side(tg.groups[bot], 2))
 		}
 		if c.col == 0 {
-			e[3] = stronger(e[3], side(tg.rows[top], 3))
+			e[st] = stronger(e[st], side(tg.rows[top], st))
 		}
 		if c.col+c.cs == tg.ncols {
-			e[1] = stronger(e[1], side(tg.rows[top], 1))
+			e[en] = stronger(e[en], side(tg.rows[top], en))
 		}
 		// Neighbours'.
 		if n := at[[2]int{top - 1, c.col}]; n != nil {
@@ -241,10 +246,10 @@ func (tg *tgrid) collapse(b *Box) {
 			e[2] = stronger(e[2], side(n.b, 0))
 		}
 		if n := at[[2]int{top, c.col - 1}]; n != nil {
-			e[3] = stronger(e[3], side(n.b, 1))
+			e[st] = stronger(e[st], side(n.b, en))
 		}
 		if n := at[[2]int{top, c.col + c.cs}]; n != nil {
-			e[1] = stronger(e[1], side(n.b, 3))
+			e[en] = stronger(e[en], side(n.b, st))
 		}
 		// The table's, at its edges.
 		if top == 0 {
@@ -254,10 +259,10 @@ func (tg *tgrid) collapse(b *Box) {
 			e[2] = stronger(e[2], side(b, 2))
 		}
 		if c.col == 0 {
-			e[3] = stronger(e[3], side(b, 3))
+			e[st] = stronger(e[st], side(b, st))
 		}
 		if c.col+c.cs == tg.ncols {
-			e[1] = stronger(e[1], side(b, 1))
+			e[en] = stronger(e[en], side(b, en))
 		}
 		for i := range 4 {
 			if e[i].Style == "hidden" || e[i].Style == "none" || e[i].Style == "" {
@@ -272,10 +277,10 @@ func (tg *tgrid) collapse(b *Box) {
 			tg.outer[2] = max(tg.outer[2], e[2].Width/2)
 		}
 		if c.col == 0 {
-			tg.outer[3] = max(tg.outer[3], e[3].Width/2)
+			tg.outer[st] = max(tg.outer[st], e[st].Width/2)
 		}
 		if c.col+c.cs == tg.ncols {
-			tg.outer[1] = max(tg.outer[1], e[1].Width/2)
+			tg.outer[en] = max(tg.outer[en], e[en].Width/2)
 		}
 	}
 	if len(tg.cells) == 0 {
@@ -886,6 +891,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 
 	// Groups and rows: boxes round their cells, inside the spacing.
 	innerW := max(0, gridW-2*hs)
+	rtl := b.Style.Direction == "rtl"
 	// Columns and column groups: boxes round their columns' cells.
 	span := map[*Box][2]int{}
 	for i, cs := range tg.cols {
@@ -913,6 +919,9 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			}
 			x.X, x.Y = gx+colX[r[0]]-ox, gy+rowY[0]-oy
 			x.W, x.H = colX[r[1]+1]-hs-colX[r[0]], rowY[nr]-vs-rowY[0]
+			if rtl {
+				x.X = gx + gridW - colX[r[0]] - x.W - ox
+			}
 		}
 		place(c, 0, 0)
 		for _, k := range c.Children {
@@ -987,6 +996,9 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			shiftContent(cb, off)
 		}
 		cb.X = colX[c.col] - hs
+		if rtl { // (the first column's on the right)
+			cb.X = innerW - cb.X - cb.W
+		}
 		cb.Y = rowY[c.row] - rowY[c.row]
 		if c.row == 0 && b.Baseline < 0 && cb.Baseline >= 0 {
 			b.Baseline = gy + rowY[0] + cb.Baseline

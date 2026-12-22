@@ -494,6 +494,10 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 	if txt == "" {
 		return nil
 	}
+	if s.Direction == "rtl" { // (on its own, before the item's text)
+		c := *ms
+		c.UnicodeBidi, ms = "isolate", &c
+	}
 	m := &Box{Kind: Inline, Node: n, Style: ms, Pseudo: "marker", Anonymous: true}
 	m.Children = []*Box{{Kind: Text, Style: ms, Text: txt, Parent: m, Anonymous: true}}
 	return m

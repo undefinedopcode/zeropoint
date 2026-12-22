@@ -25,7 +25,7 @@ func hints(n *dom.Node) []css.Decl {
 	}
 	// (A cell takes its table's cellpadding and border with no
 	// attributes of its own.)
-	if n.Namespace != "" || len(n.Attrs) == 0 && n.Atom != atom.Td && n.Atom != atom.Th {
+	if n.Namespace != "" || len(n.Attrs) == 0 && n.Atom != atom.Td && n.Atom != atom.Th && n.Atom != atom.Bdi {
 		return nil
 	}
 	var out []css.Decl
@@ -232,10 +232,11 @@ func hints(n *dom.Node) []css.Decl {
 				addLength("margin-top", v, true)
 				addLength("margin-bottom", v, true)
 			}
-		case "dir":
-			if k := strings.ToLower(v); k == "ltr" || k == "rtl" {
-				add("direction", k)
-			}
+		}
+	}
+	if n.HasAttr("dir") || n.Is(atom.Bdi) || n.Is(atom.Input) {
+		if d := css.OwnDir(n); d != "" {
+			add("direction", d)
 		}
 	}
 	// cellpadding on the table pads its cells.
