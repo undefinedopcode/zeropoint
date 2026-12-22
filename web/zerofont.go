@@ -411,9 +411,11 @@ const asciiText = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
 // lookOf is what faces are matched by of a font.
 func lookOf(f style.Font) fontLook {
 	l := fontLook{weight: float32(cmp.Or(f.Weight, 400)), italic: f.Style == "italic" || strings.HasPrefix(f.Style, "oblique"), stretch: cmp.Or(f.Stretch, 100)}
-	fams := make([]string, len(f.Families))
-	for i, n := range f.Families {
-		fams[i] = font.NormalizeFamily(n)
+	fams := make([]string, 0, len(f.Families))
+	for _, n := range f.Families {
+		if !style.Generic(n) {
+			fams = append(fams, font.NormalizeFamily(strings.Trim(n, `"`)))
+		}
 	}
 	l.families = strings.Join(fams, "\n")
 	return l
@@ -661,12 +663,12 @@ func (f *webFace) textFaces() []text.FontFace {
 // webFont is the text system's family for a CSS one, if the page has
 // fonts of it in (layout.Layout.WebFont).
 func (fs *fontSet) webFont(family string) string {
-	if fs == nil {
+	if fs == nil || style.Generic(family) {
 		return ""
 	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	return fs.names[font.NormalizeFamily(family)]
+	return fs.names[font.NormalizeFamily(strings.Trim(family, `"`))]
 }
 
 // dropFonts takes a document's fonts out of the text system (it's no

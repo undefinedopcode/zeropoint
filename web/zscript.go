@@ -70,6 +70,7 @@ type scriptEnv struct {
 	// waits for frames (loadWhenFramesLoaded).
 	loadAsked          time.Time
 	loadWait           bool
+	loadTimer          bool                   // (a timer for the longest it waits is set)
 	isTrustedGet       js.Value               // every event's own isTrusted
 	storageNames       map[string]bool        // Storage's members, which items don't hide
 	attrs              map[attrKey]*js.Object // Attr objects, one per element's attribute

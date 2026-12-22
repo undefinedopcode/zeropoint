@@ -1279,7 +1279,11 @@ func parseFamilies(v []css.Token) ([]string, bool) {
 			return nil, false
 		}
 		if len(part) == 1 && part[0].Kind == css.String {
-			out = append(out, part[0].Value)
+			name := part[0].Value
+			if Generic(name) {
+				name = `"` + name + `"` // (a family of that name, not the generic one)
+			}
+			out = append(out, name)
 			continue
 		}
 		var words []string
@@ -1299,6 +1303,17 @@ func parseFamilies(v []css.Token) ([]string, bool) {
 		out = append(out, name)
 	}
 	return out, len(out) > 0
+}
+
+// Generic says whether a family, as Font.Families has it, is a generic one
+// (which no @font-face is of; a quoted name, a family's, keeps its quotes).
+func Generic(name string) bool {
+	switch g := strings.ToLower(name); g {
+	case "emoji", "fangsong", "-apple-system", "blinkmacsystemfont":
+		return false // (names, as far as pages can tell)
+	default:
+		return genericFamilies[g]
+	}
 }
 
 var genericFamilies = map[string]bool{
