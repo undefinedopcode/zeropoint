@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime/debug"
@@ -35,6 +36,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -256,6 +258,7 @@ func startServer() (stop func()) {
 	cmd.Dir = *wptDir
 	logf, _ := os.CreateTemp("", "wptrun-serve-*.log")
 	cmd.Stdout, cmd.Stderr = logf, logf
+	ownGroup(cmd) // (its servers are processes of their own)
 	if err := cmd.Start(); err != nil {
 		log.Fatal("wpt serve: ", err)
 	}
@@ -268,6 +271,7 @@ func startServer() (stop func()) {
 		case <-time.After(10 * time.Second):
 			cmd.Process.Kill()
 		}
+		killGroup(cmd) // those that outlive it, holding the ports
 		os.Remove(cfg.Name())
 		if certs != "" {
 			os.RemoveAll(certs)
@@ -275,6 +279,13 @@ func startServer() (stop func()) {
 		logf.Close()
 		os.Remove(logf.Name())
 	}
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigs // (stopped early, by timeout say: the servers go too)
+		stop()
+		os.Exit(1)
+	}()
 	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
 		if r, err := http.Get(*base + "/resources/testharness.js"); err == nil {
 			r.Body.Close()
