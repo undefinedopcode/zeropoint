@@ -116,16 +116,17 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 	// what the node's window has (it may be another's: a same-origin frame's)
 	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
 	sy := func(n *dom.Node) float32 { return zn(n).scrollY }
+	sx := func(n *dom.Node) float32 { return zn(n).scrollX }
 	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, _ := e.rect(n)
-		return e.domRect(r[0], r[1]-sy(n), r[2], r[3])
+		return e.domRect(r[0]-sx(n), r[1]-sy(n), r[2], r[3])
 	})
 	e.method(el, "getClientRects", func(n *dom.Node, _ sobek.FunctionCall) any {
 		r, ok := e.rect(n)
 		if !ok {
 			return e.rects()
 		}
-		return e.rects(e.domRect(r[0], r[1]-sy(n), r[2], r[3]))
+		return e.rects(e.domRect(r[0]-sx(n), r[1]-sy(n), r[2], r[3]))
 	})
 	dim := func(o *sobek.Object, name string, f func(n *dom.Node, r [4]float32) float32) {
 		e.acc(o, name, func(n *dom.Node) any {
@@ -235,8 +236,8 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 		return c + y
 	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
-		if n.Is(atom.Html) || n.Is(atom.Body) {
-			return zn(n).laidW
+		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
+			return max(zn(n).laidW, zn(n).page.Width)
 		}
 		return scroll(n, r, 0)
 	})
@@ -262,7 +263,16 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 		}
 		zn(n).scrollElTo(n, zn(n).scrolls[n][0], y, false)
 	})
-	e.acc(el, "scrollLeft", func(n *dom.Node) any { return zn(n).scrolls[n][0] / zoomOf(n) }, func(n *dom.Node, v sobek.Value) {
+	e.acc(el, "scrollLeft", func(n *dom.Node) any {
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			return zn(n).viewX()
+		}
+		return zn(n).scrolls[n][0] / zoomOf(n)
+	}, func(n *dom.Node, v sobek.Value) {
+		if n.Is(atom.Html) || n.Is(atom.Body) {
+			zn(n).scrollViewX(float32(v.ToFloat()))
+			return
+		}
 		if zn(n).scrolls != nil {
 			zn(n).scrollElTo(n, float32(v.ToFloat())*zoomOf(n), zn(n).scrolls[n][1], false)
 		}
@@ -279,10 +289,16 @@ func (e *scriptEnv) setupGeometry(el, html *sobek.Object) {
 			if n.Is(atom.Html) || n.Is(atom.Body) {
 				switch {
 				case by:
-					y += zn(n).scrollY
-				case !hy:
-					y = zn(n).scrollY
+					x, y = x+zn(n).viewX(), y+zn(n).scrollY
+				default:
+					if !hx {
+						x = zn(n).viewX()
+					}
+					if !hy {
+						y = zn(n).scrollY
+					}
 				}
+				zn(n).scrollViewX(x)
 				zn(n).scrollPageTo(y, by)
 				return sobek.Undefined()
 			}
@@ -1186,7 +1202,7 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 		wacc(k, func() any { return z.scrollY }, nil)
 	}
 	for _, k := range []string{"scrollX", "pageXOffset"} {
-		wacc(k, func() any { return 0 }, nil)
+		wacc(k, func() any { return z.viewX() }, nil)
 	}
 	screen := vm.NewObject()
 	for _, a := range screenAttrs {
@@ -1442,13 +1458,19 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
 		g.Set(name, func(c sobek.FunctionCall) sobek.Value {
-			_, y, _, hy := scrollArgs(c)
+			x, y, hx, hy := scrollArgs(c)
 			switch {
 			case by:
-				y += z.scrollY
-			case !hy:
-				y = z.scrollY
+				x, y = x+z.viewX(), y+z.scrollY
+			default:
+				if !hx {
+					x = z.viewX()
+				}
+				if !hy {
+					y = z.scrollY
+				}
 			}
+			z.scrollViewX(x)
 			z.scrollPageTo(y, by)
 			return sobek.Undefined()
 		})

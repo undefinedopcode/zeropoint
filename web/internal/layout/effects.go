@@ -119,8 +119,11 @@ func shift(b *Box) (dx, dy float32) {
 // effects starts b's effects, returning what ends them.
 func (pt *painter) effects(b *Box) func() {
 	none := func() {}
-	if pt.hit != nil || b == pt.pg.Root || b.Style == nil || b.Kind == Inline || b.Kind == Text {
+	if b == pt.pg.Root || b.Style == nil || b.Kind == Inline || b.Kind == Text {
 		return none
+	}
+	if pt.hit != nil {
+		return pt.hitTurned(b)
 	}
 	s := b.Style
 	op := s.Opacity
@@ -207,6 +210,8 @@ func (pt *painter) effects(b *Box) func() {
 	}
 	mark := l.Mark()
 	ly := l.BeginLayer(render.Rect{})
+	var oldCull *[4]float32
+	culled := false
 	var dxf [6]float32
 	var dpersp [3]float32
 	if turn {
@@ -222,8 +227,15 @@ func (pt *painter) effects(b *Box) func() {
 		}
 		dxf = [6]float32{float32(dm[0]), float32(dm[3]), float32(dm[1]), float32(dm[4]), float32(dm[2]), float32(dm[5])}
 		// What's in it is clipped where it's composited, not before (as
-		// far as the view and a screen round it).
-		v := render.Rect{X: t.X - pt.vw*k, Y: t.Y - pt.vh*k, W: 3 * pt.vw * k, H: 3 * pt.vh * k}
+		// far as the view and a screen round it, as what's in it is
+		// before it's turned).
+		x0, y0, x1, y1 := -pt.vw, -pt.vh, 2*pt.vw, 2*pt.vh
+		if c, ok := unturnedView(m, fdx, fdy, pt.vw, pt.vh); ok {
+			x0, y0, x1, y1 = c[0]-pt.vw, c[1]-pt.vh, c[2]+pt.vw, c[3]+pt.vh
+			oldCull, culled = pt.cull, true
+			pt.cull = &[4]float32{c[0] - 1, c[1] - 1, c[2] + 1, c[3] + 1}
+		}
+		v := render.Rect{X: t.X + x0*k, Y: t.Y + y0*k, W: (x1 - x0) * k, H: (y1 - y0) * k}
 		l.ResetClip(render.Clip{Rect: v})
 		clips++
 	}
@@ -237,6 +249,9 @@ func (pt *painter) effects(b *Box) func() {
 		clips++
 	}
 	return func() {
+		if culled {
+			pt.cull = oldCull
+		}
 		for range clips {
 			l.PopClip()
 		}
@@ -297,4 +312,49 @@ func (pt *painter) masks(b *Box) ([]render.Image, render.Rect) {
 		}
 	}
 	return out, area // none: masked by nothing, nothing shows
+}
+
+// unturnedView is the view (vw by vh) as what's in a layer turned by m
+// (in the document, painted offset by dx, dy) is before it's turned: the
+// box round where the view's corners come from.
+func unturnedView(m homog, dx, dy, vw, vh float32) ([4]float32, bool) {
+	t := homog{1, 0, float64(dx), 0, 1, float64(dy), 0, 0, 1}
+	ti := homog{1, 0, -float64(dx), 0, 1, -float64(dy), 0, 0, 1}
+	mv := t.mul(m).mul(ti)
+	if !mv.affine() {
+		return [4]float32{}, false
+	}
+	inv := mv.inv()
+	x0, y0 := math.Inf(1), math.Inf(1)
+	x1, y1 := math.Inf(-1), math.Inf(-1)
+	for _, p := range [4][2]float64{{0, 0}, {float64(vw), 0}, {0, float64(vh)}, {float64(vw), float64(vh)}} {
+		x, y, ok := inv.apply(p[0], p[1])
+		if !ok {
+			return [4]float32{}, false
+		}
+		x0, y0, x1, y1 = math.Min(x0, x), math.Min(y0, y), math.Max(x1, x), math.Max(y1, y)
+	}
+	return [4]float32{float32(x0), float32(y0), float32(x1), float32(y1)}, true
+}
+
+// hitTurned, hit testing, maps the point into turned box b (as what's in
+// it is before it's turned) for what's in it, returning what maps it
+// back. Clips outside b are the view's: the point is checked against
+// them first, and what's in b has only its own.
+func (pt *painter) hitTurned(b *Box) func() {
+	m, translate, ok := transformOf(b)
+	if !ok || translate || pt.hit.all {
+		return func() {}
+	}
+	var fdx, fdy float32
+	pt.frame(b, func() { fdx, fdy = pt.dx, pt.dy })
+	t := homog{1, 0, float64(fdx), 0, 1, float64(fdy), 0, 0, 1}
+	ti := homog{1, 0, -float64(fdx), 0, 1, -float64(fdy), 0, 0, 1}
+	x, y, ok := t.mul(m).mul(ti).inv().apply(float64(pt.hit.x), float64(pt.hit.y))
+	ox, oy, clips := pt.hit.x, pt.hit.y, pt.hclips
+	if !ok || len(clips) > 0 && !clips[len(clips)-1].has(ox, oy) {
+		x, y = math.Inf(1), math.Inf(1) // (nothing in it is hit)
+	}
+	pt.hit.x, pt.hit.y, pt.hclips = float32(x), float32(y), nil
+	return func() { pt.hit.x, pt.hit.y, pt.hclips = ox, oy, clips }
 }

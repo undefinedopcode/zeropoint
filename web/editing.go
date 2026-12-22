@@ -419,7 +419,7 @@ func (z *Zero) paintCaret(p *zp.Painter) {
 		}
 		c = zp.Color{R: col.R, G: col.G, B: col.B, A: col.A}
 	}
-	p.Rect(x, y-z.scrollY, 1.5, h, c)
+	p.Rect(x-z.scrollX, y-z.scrollY, 1.5, h, c)
 }
 
 // editKey does what a key does to what's being edited, if anything is:
@@ -732,7 +732,7 @@ func (z *Zero) editPress(x, y float32) {
 			return
 		}
 	}
-	n, off, ok := z.page.PointAt(x, y+z.scrollY, func(n *dom.Node) bool { return h.Contains(n) })
+	n, off, ok := z.page.PointAt(x+z.scrollX, y+z.scrollY, func(n *dom.Node) bool { return h.Contains(n) })
 	if !ok {
 		n, off = h, 0
 	}

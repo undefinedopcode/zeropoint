@@ -1083,6 +1083,13 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 	c := &computer{s: s, parent: parent, root: root}
 	c.u = units{em: float64(parent.Font.Size), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	// lh and rlh in font-size and line-height are the parent's (the
+	// initial values', for the root).
+	c.u.lh = float64(parent.LineHeightPx())
+	c.u.rlh = c.u.lh
+	if !root {
+		c.u.rlh = float64(st.initial.LineHeight.Px(st.rootSize(false)))
+	}
 	c.cc = colorCtx{current: parent.Color, dark: st.env.Dark}
 
 	s.currentColors = parent.currentColors & inheritedCurrentColors()

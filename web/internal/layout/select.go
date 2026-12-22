@@ -174,7 +174,7 @@ func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) {
 	if pg.Root == nil {
 		return TextPos{}, false
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, texts: true}}
+	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, texts: true}}
 	pt.root()
 	best, bestD := -1, float32(0)
 	var bx float32

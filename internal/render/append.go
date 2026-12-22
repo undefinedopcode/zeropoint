@@ -34,38 +34,72 @@ func (l *List) Append(src *List, dx, dy float32) {
 	}
 	l.Images = append(l.Images, src.Images...)
 	l.TranslateSince(m, dx, dy)
-	for i := m.quads; i < len(l.Quads); i++ {
-		clip(&l.Quads[i].Clip)
-	}
-	for i := m.shadows; i < len(l.Shadows); i++ {
-		clip(&l.Shadows[i].Clip)
-	}
-	for i := m.glyphs; i < len(l.Glyphs); i++ {
-		clip(&l.Glyphs[i].Clip)
-	}
-	for i := m.backdrops; i < len(l.Backdrops); i++ {
-		clip(&l.Backdrops[i].Clip)
-	}
-	for i := m.customs; i < len(l.Customs); i++ {
-		clip(&l.Customs[i].Clip)
-	}
-	for i := m.kepts; i < len(l.Kepts); i++ {
-		clip(&l.Kepts[i].Clip)
-	}
-	for i := m.images; i < len(l.Images); i++ {
-		clip(&l.Images[i].Clip)
-	}
-	for i := nl; i < len(l.Layers); i++ {
-		y := &l.Layers[i]
-		for j := range y.Mask {
-			clip(&y.Mask[j].Clip)
-		}
-		if y.Transform != [6]float32{} {
-			if y.Clip.Rect.Empty() {
-				y.Clip = cur
-			} else {
-				clip(&y.Clip)
+	// What's drawn in a transformed layer is where it is before the
+	// layer's turned: the layer's clipped where it's composited, not what's
+	// in it.
+	xf := 0
+	for _, b := range src.Batches {
+		switch b.Kind {
+		case KindLayerBegin:
+			if src.Layers[b.Start].Transform != [6]float32{} {
+				xf++
 			}
+			continue
+		case KindLayerEnd:
+			if src.Layers[b.Start].Transform != [6]float32{} {
+				xf--
+			}
+			continue
+		}
+		if xf > 0 {
+			continue
+		}
+		for i := b.Start; i < b.End; i++ {
+			switch b.Kind {
+			case KindQuad:
+				clip(&l.Quads[m.quads+i].Clip)
+			case KindShadow:
+				clip(&l.Shadows[m.shadows+i].Clip)
+			case KindGlyph:
+				clip(&l.Glyphs[m.glyphs+i].Clip)
+			case KindBackdrop:
+				clip(&l.Backdrops[m.backdrops+i].Clip)
+			case KindCustom:
+				clip(&l.Customs[m.customs+i].Clip)
+			case KindKept:
+				clip(&l.Kepts[m.kepts+i].Clip)
+			case KindImage:
+				clip(&l.Images[m.images+i].Clip)
+			}
+		}
+	}
+	xf = 0
+	for _, b := range src.Batches {
+		if b.Kind != KindLayerBegin && b.Kind != KindLayerEnd {
+			continue
+		}
+		y := &l.Layers[nl+b.Start]
+		turned := y.Transform != [6]float32{}
+		if b.Kind == KindLayerEnd {
+			if turned {
+				xf--
+			}
+			continue
+		}
+		if xf == 0 {
+			for j := range y.Mask {
+				clip(&y.Mask[j].Clip)
+			}
+			if turned {
+				if y.Clip.Rect.Empty() {
+					y.Clip = cur
+				} else {
+					clip(&y.Clip)
+				}
+			}
+		}
+		if turned {
+			xf++
 		}
 	}
 	for _, b := range src.Batches {

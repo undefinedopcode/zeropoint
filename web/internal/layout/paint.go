@@ -21,10 +21,15 @@ import (
 // descendants and positive z-index children. It draws in a zp.Painter, or
 // (hit set) finds what's topmost at a point.
 type painter struct {
+	// cull, in a turned layer, is the view's rectangle (x0, y0, x1, y1)
+	// as what's in the layer is before it's turned: what's outside it
+	// isn't painted (nil: the view).
+	cull   *[4]float32
 	p      *zp.Painter
 	t      canvasx.Target
 	pg     *Page
 	sy     float32 // the page's scroll
+	sx     float32 // the page\'s scroll across
 	dx, dy float32 // from the document to the view, here
 	vw, vh float32
 	images PaintImages
@@ -99,7 +104,7 @@ func (pg *Page) body() *Box {
 // Paint draws the page with the document's y = sy at the top of p.
 func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	w, h := p.Size()
-	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, vw: w, vh: h, images: images}
+	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: w, vh: h, images: images}
 	c := pg.Canvas()
 	pt.canvas = c
 	p.Rect(0, 0, w, h, zp.Color(c))
@@ -148,7 +153,7 @@ func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
 	if pg.Root == nil {
 		return nil, nil
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y}}
+	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y}}
 	pt.root()
 	if pt.hit.node == nil && pg.inView(x, y) {
 		// (the canvas, past the content: the root element's, as in
@@ -169,7 +174,7 @@ func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
 	if pg.Root == nil {
 		return nil
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, every: true}}
+	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, every: true}}
 	pt.root()
 	if len(pt.hit.stack) == 0 && pg.inView(x, y) && pg.Root.Node != nil {
 		return []*dom.Node{pg.Root.Node} // (the canvas: as Hit)
@@ -203,7 +208,7 @@ func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
 	if pg.Root == nil {
 		return Bar{}, false
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, bars: true}}
+	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, bars: true}}
 	pt.root()
 	if pt.hit.bar == nil {
 		return Bar{}, false
@@ -221,6 +226,9 @@ func (pt *painter) visible(x, y, w, h float32) bool {
 			return true
 		}
 		return pt.hit.x >= x-1 && pt.hit.x <= x+w+1 && pt.hit.y >= y-1 && pt.hit.y <= y+h+1
+	}
+	if c := pt.cull; c != nil {
+		return y+h >= c[1] && y <= c[3] && x+w >= c[0] && x <= c[2]
 	}
 	return y+h >= -1 && y <= pt.vh+1 && x+w >= -1 && x <= pt.vw+1
 }
@@ -513,9 +521,9 @@ func (pt *painter) frame(b *Box, f func()) {
 		cur = a
 	}
 	dx, dy := pt.dx, pt.dy
-	pt.dx, pt.dy = 0, -pt.sy
+	pt.dx, pt.dy = -pt.sx, -pt.sy
 	if fixed {
-		pt.dy = 0
+		pt.dx, pt.dy = 0, 0
 	}
 	// Each ancestor's place, outermost first; in a multicol one, b is
 	// painted in each column it reaches.

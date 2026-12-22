@@ -456,7 +456,7 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 	case zp.ButtonRight:
 		b = 2
 	}
-	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x, "pageY": y + z.scrollY,
+	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x + z.viewX(), "pageY": y + z.scrollY,
 		"screenX": x, "screenY": y, "offsetX": x, "offsetY": y, "button": b, "buttons": z.held, "which": b + 1, "detail": detail,
 		"ctrlKey": mods&zp.ModCtrl != 0, "shiftKey": mods&zp.ModShift != 0, "altKey": mods&zp.ModAlt != 0,
 		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nil}

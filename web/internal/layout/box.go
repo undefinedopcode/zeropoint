@@ -72,6 +72,9 @@ type Box struct {
 	// (vstyle).
 	vwrap         bool
 	vorig, vstyle *style.Style
+	// vown, vprin: the root's own style and its used one with the
+	// principal writing mode (the body's), when they differ.
+	vown, vprin *style.Style
 	// anchorStyle is an anchor positioned box's style as laid out
 	// (anchor.go).
 	anchorStyle *style.Style

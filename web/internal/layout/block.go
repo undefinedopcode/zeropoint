@@ -54,8 +54,12 @@ type Layout struct {
 type Page struct {
 	Root *Box
 	// W, H are the viewport's size; Height is how tall the content is
-	// (at least the viewport).
-	W, H, Height float32
+	// (at least the viewport), Width how wide (at least the viewport;
+	// just the viewport if the root or body hides what overflows across).
+	W, H, Height, Width float32
+	// SX is how far the viewport's scrolled across (painting and hit
+	// testing: the vertical scroll is passed in).
+	SX float32
 	// Scroll are the scroll containers' offsets, by element: the
 	// engine's, kept across layouts.
 	Scroll map[*dom.Node][2]float32
@@ -108,7 +112,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic = map[*Box][2]float32{}
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms = nil, nil // styles may have changed in place
-	p := &Page{Root: root, W: w, H: h, Height: h, Current: -1}
+	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1}
 	if root == nil {
 		return p
 	}
@@ -142,10 +146,51 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	}
 	l.block(root, w, h, true, nil, 0, 0)
 	root.X, root.Y = root.M[3], root.M[0]
+	if p.RightOrigin() {
+		// (its start at the right: at the viewport's right edge when it's
+		// narrower, else scrolled to from the right)
+		root.X = max(root.X, w-root.W-root.M[1])
+	}
 	place(root, 0, 0)
 	l.positioned(p)
 	p.Height = max(h, root.Y+root.H+root.M[2], extent(root))
+	if !hidesAcross(root) && !hidesAcross(p.body()) {
+		p.Width = max(w, root.X+root.W+root.M[1], extentX(root))
+	}
 	return p
+}
+
+// hidesAcross says whether b (the root or the body) keeps what overflows
+// across from scrolling the viewport (overflow-x hidden or clip).
+func hidesAcross(b *Box) bool {
+	if b == nil || b.Style == nil {
+		return false
+	}
+	o := b.Style.OverflowX
+	return o == "hidden" || o == "clip"
+}
+
+// extentX is how far right what's in b reaches, as extent is how far
+// down.
+func extentX(b *Box) float32 {
+	x := b.X + b.W
+	if b.Style != nil && (b.Style.OverflowX == "hidden" || b.Style.OverflowX == "clip" || b.Style.OverflowX == "auto" || b.Style.OverflowX == "scroll") {
+		return x // (a scroll container's own)
+	}
+	if len(b.Children) == 1 && b.Children[0].vwrap {
+		return x // (turned: its box is what's in it)
+	}
+	for _, c := range b.Children {
+		if c.Kind == Block && c.Style.Position != "fixed" {
+			x = max(x, extentX(c))
+		}
+	}
+	for _, ln := range b.Lines {
+		for _, f := range ln.Frags {
+			x = max(x, f.X+f.W) // (placed: in the page)
+		}
+	}
+	return x
 }
 
 // mstrut is a set of adjoining margins: the most positive and most
@@ -963,6 +1008,9 @@ func extent(b *Box) float32 {
 	y := b.Y + b.H
 	if b.Style != nil && (b.Style.OverflowY == "hidden" || b.Style.OverflowY == "clip") || b.cols != nil {
 		return y // (columns: what's in it is moved up into them)
+	}
+	if len(b.Children) == 1 && b.Children[0].vwrap {
+		return y // (turned: its box is what's in it)
 	}
 	for _, c := range b.Children {
 		if c.Kind == Block && c.Style.Position != "fixed" {

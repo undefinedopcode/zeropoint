@@ -228,7 +228,7 @@ func (z *Zero) mediaClick(n *dom.Node) bool {
 			return false
 		}
 		cx, cy, cw, ch := box.ContentBox()
-		r = [4]float32{cx, cy - z.scrollY, cw, ch}
+		r = [4]float32{cx - z.scrollX, cy - z.scrollY, cw, ch}
 	}
 	x, y := z.px-r[0], z.py-r[1]
 	b := mediaBarIn(r[2], r[3], n.Is(atom.Video))

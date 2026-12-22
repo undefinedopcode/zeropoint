@@ -63,3 +63,28 @@ func abs32(v float32) float32 {
 	}
 	return v
 }
+
+// Appending keeps a transformed layer's contents unclipped (they're
+// where they are before it's turned): its own clip gets the one it's
+// put in.
+func TestAppendTurnedLayer(t *testing.T) {
+	var src List
+	src.AddQuad(Quad{Rect: Rect{0, 0, 10, 10}})
+	ly := src.BeginLayer(Rect{})
+	src.AddQuad(Quad{Rect: Rect{500, 0, 300, 20}})
+	src.Layers[ly].Transform = [6]float32{0, 1, -1, 0, 0, 0}
+	src.Layers[ly].Rect = Rect{500, 0, 300, 20}
+	src.EndLayer(ly, 1)
+	var l List
+	l.PushClip(Clip{Rect: Rect{0, 0, 600, 300}})
+	l.Append(&src, 0, 0)
+	if c := l.Quads[0].Clip.Rect; c != (Rect{0, 0, 600, 300}) {
+		t.Errorf("outside the layer: clip %v, want the view", c)
+	}
+	if c := l.Quads[1].Clip.Rect; c == (Rect{0, 0, 600, 300}) {
+		t.Errorf("in the turned layer: clipped to the view")
+	}
+	if c := l.Layers[0].Clip.Rect; c != (Rect{0, 0, 600, 300}) {
+		t.Errorf("the layer's clip %v, want the view", c)
+	}
+}

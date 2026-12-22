@@ -128,12 +128,17 @@ type Zero struct {
 	laidH                float32
 	laidImg              int
 	scrollY              float32
-	restoreY             float32 // where Back or Forward will scroll to, once the page is long enough
-	restoreSet           bool
-	reader               bool     // the reader view is showing
-	readChecked          *zeroDoc // the document readOK is for
-	readOK               bool
-	scrolls              map[*dom.Node][2]float32 // the page's scroll containers'
+	// scrollX is how far the viewport's scrolled across (from the
+	// left); fromRight, on a page whose start is at the right
+	// (vertical-rl), how far that is from the right end, kept as the page
+	// grows (zviewx.go).
+	scrollX, fromRight float32
+	restoreY           float32 // where Back or Forward will scroll to, once the page is long enough
+	restoreSet         bool
+	reader             bool     // the reader view is showing
+	readChecked        *zeroDoc // the document readOK is for
+	readOK             bool
+	scrolls            map[*dom.Node][2]float32 // the page's scroll containers'
 	// snapping is the wheel's scrolling, to snap when it stops (snapGen
 	// counts its turns; snapDue is the turn a timer found it stopped at,
 	// for the UI thread to snap without a page thread).
@@ -992,7 +997,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.form.gen = gen
 		// The whole page after what had come of it keeps the place.
 		if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
-			z.scrollY = 0
+			z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 			z.scrolls = map[*dom.Node][2]float32{}
 			z.pending = d.url.Fragment
 			z.restoreY, z.restoreSet = d.restore, d.restoreSet
@@ -1053,6 +1058,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		}
 	}
 	z.scrollY = max(0, min(z.scrollY, z.page.Height-h))
+	z.syncX()
 }
 
 func (z *Zero) Paint(p *zp.Painter) {
@@ -1127,6 +1133,13 @@ func (z *Zero) paint(p *zp.Painter) {
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
 		bw, c := layout.BarLook(rs, z.barHot.on && z.barHot.node == nil, z.page.Canvas())
 		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
+	}
+	if rs := z.page.RootStyle(); z.page.Width > z.laidW && (rs == nil || rs.ScrollbarWidth != "none") { // and across
+		w := z.laidW
+		tw := max(24, w*w/z.page.Width)
+		tx := (w - tw) * z.scrollX / (z.page.Width - w)
+		bw, c := layout.BarLook(rs, false, z.page.Canvas())
+		p.Box(tx+2, h-2-bw, tw-4, bw, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
 	if z.host == nil {
 		z.paintStatus(p)
@@ -1366,8 +1379,9 @@ func (z *Zero) doWheel(dx, dy float32, mods zp.Mods) bool {
 		}
 	}
 	from := z.scrollY
+	movedX := dx != 0 && z.scrollToX(z.scrollX+dx)
 	if !z.scrollTo(z.scrollY + dy) {
-		return false
+		return movedX
 	}
 	z.wheeled(nil, [2]float32{0, from})
 	return true
@@ -1524,6 +1538,10 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 		z.scrollPageTo(z.scrollY+40, true)
 	case zp.KeyUp:
 		z.scrollPageTo(z.scrollY-40, true)
+	case zp.KeyRight:
+		z.scrollToX(z.scrollX + 40)
+	case zp.KeyLeft:
+		z.scrollToX(z.scrollX - 40)
 	case zp.KeyPageDown, zp.Key(' '):
 		if e.Mods&zp.ModShift != 0 {
 			z.scrollPageTo(z.scrollY-page, true)

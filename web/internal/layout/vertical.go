@@ -45,6 +45,9 @@ func (l *Layout) prepVertical(b *Box, in bool) {
 	if b == nil {
 		return
 	}
+	if !in && b.Node != nil && b.Node.Is(atom.Html) && b.Parent == nil {
+		principal(b)
+	}
 	if !in && len(b.Children) == 1 && b.Children[0].vwrap && (b.Style == nil || turn(b.Style.WritingMode) == 0) {
 		unwrapVertical(b) // (no longer vertical)
 	}
@@ -54,8 +57,7 @@ func (l *Layout) prepVertical(b *Box, in bool) {
 	if in {
 		l.swapStyle(b)
 	} else if b.Style != nil && turn(b.Style.WritingMode) != 0 && (b.Kind == Block || b.Kind == Atomic) &&
-		b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && b.Node != nil &&
-		!b.Node.Is(atom.Html) && !b.Node.Is(atom.Body) { // (the viewport's writing mode: not yet)
+		b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && b.Node != nil {
 		l.wrapVertical(b)
 		in = true
 		b = b.Children[0]
@@ -185,8 +187,14 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 			avail = l.vh
 		}
 		avail = max(0, avail-vt-b.M[0]-b.M[2])
-		mn, mx := l.preferred(wr)
-		inl = l.clampH(b, max(mn, min(mx, avail)), cbH)
+		if b.Parent == nil {
+			// The root: the initial containing block has its writing mode
+			// (it isn't an orthogonal flow), so it fills the viewport.
+			inl = l.clampH(b, avail, cbH)
+		} else {
+			mn, mx := l.preferred(wr)
+			inl = l.clampH(b, max(mn, min(mx, avail)), cbH)
+		}
 	}
 	wr.forced = &[2]float32{inl, blk}
 	l.block(wr, inl, blk, true, nil, 0, 0)
@@ -264,4 +272,58 @@ func flipBlock(b *Box) {
 			}
 		}
 	}
+}
+
+// principal gives the root (html) box the principal writing mode: the
+// body's, if there's a body, else its own (the body's propagates to the
+// root and the viewport: the computed values are unchanged, the box's
+// used style has it).
+func principal(root *Box) {
+	if root.Style == nil {
+		return
+	}
+	own := root.Style
+	if root.vprin != nil && root.Style == root.vprin {
+		own = root.vown
+	}
+	wm := own.WritingMode
+	for _, c := range rootKids(root) {
+		if c.Node != nil && c.Node.Is(atom.Body) && c.Style != nil {
+			wm = c.Style.WritingMode
+			if c.vstyle != nil && c.Style == c.vstyle {
+				wm = c.vorig.WritingMode
+			}
+			break
+		}
+	}
+	if wm == own.WritingMode {
+		root.Style, root.vprin, root.vown = own, nil, nil
+		return
+	}
+	s := *own
+	s.WritingMode = wm
+	root.vown, root.vprin, root.Style = own, &s, &s
+}
+
+// rootKids are the root box's children (those in its turned block, if
+// it has one).
+func rootKids(root *Box) []*Box {
+	if len(root.Children) == 1 && root.Children[0].vwrap {
+		return root.Children[0].Children
+	}
+	return root.Children
+}
+
+// RightOrigin says whether the page's principal writing mode puts its
+// start at the right (vertical-rl, sideways-rl): the viewport is scrolled
+// from its right edge.
+func (pg *Page) RightOrigin() bool {
+	if pg.Root == nil || pg.Root.Style == nil {
+		return false
+	}
+	switch pg.Root.Style.WritingMode {
+	case "vertical-rl", "sideways-rl":
+		return true
+	}
+	return false
 }

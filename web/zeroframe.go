@@ -84,7 +84,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 			var x, y float32
 			x, y, w, h = b.ContentBox()
 			if f.vx == 0 && f.vy == 0 {
-				f.vx, f.vy = x, y-z.scrollY // until it's painted (painting knows scrolled boxes)
+				f.vx, f.vy = x-z.scrollX, y-z.scrollY // until it's painted (painting knows scrolled boxes)
 			}
 			// A zoomed iframe's page has its unzoomed size as its viewport,
 			// and is drawn zoomed.
