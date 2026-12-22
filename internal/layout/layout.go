@@ -289,8 +289,11 @@ type Style struct {
 	// subgrid): its items, Children, size the parent's tracks it spans,
 	// and are laid out on them. Not in a grid, it has none in that axis.
 	Subgrid [2]bool
+	// FlowColumn has a grid's items without a place fill its columns one
+	// by one, not its rows; FlowDense, go back to fill gaps left before.
+	FlowColumn, FlowDense bool
 	// MarginAuto says which margins (left, right, top, bottom) are auto:
-	// they take the free space a flex item leaves.
+	// they take the free space a flex or grid item leaves.
 	MarginAuto [4]bool
 	// Collapse lets a flex item be left out when a line without wrapping
 	// hasn't room for its items at their smallest: those with the

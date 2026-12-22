@@ -151,7 +151,9 @@ type scriptEnv struct {
 	listeners  map[any]map[string][]*listener
 	handlers   map[any]map[string]js.Value // onclick=… properties
 	// attrFns are on<type> attributes compiled (attrHandler).
-	attrFns  map[*dom.Node]map[string]attrFn
+	attrFns map[*dom.Node]map[string]attrFn
+	// animObj makes the object an animation event's animation is.
+	animObj  js.Value
 	types    map[string]int // listeners by event type (to skip dispatching)
 	timers   map[int]*jsTimer
 	timerID  int

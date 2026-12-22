@@ -152,6 +152,16 @@ func (l *Layout) swapStyle(b *Box) {
 	s.MaxWidth, s.MaxHeight = orig.MaxHeight, orig.MaxWidth
 	s.OverflowX, s.OverflowY = orig.OverflowY, orig.OverflowX
 	s.WritingMode = "horizontal-tb"
+	for i := range 4 {
+		// (corners from the top left, as they're painted: vertical-lr's
+		// are where vertical-rl's are, once turned over)
+		r := orig.Radius[(i+1)%4]
+		if !cw {
+			r = orig.Radius[(i+3)%4]
+		}
+		s.Radius[i] = [2]style.Length{r[1], r[0]}
+	}
+	b.flipped, b.lr = false, lr
 	b.vorig, b.vstyle, b.Style = orig, &s, &s
 }
 
@@ -242,7 +252,7 @@ func unswap(b *Box) {
 		if b.Style == b.vstyle {
 			b.Style = b.vorig
 		}
-		b.vorig, b.vstyle = nil, nil
+		b.vorig, b.vstyle, b.flipped, b.lr = nil, nil, false, false
 	}
 	for _, c := range b.Children {
 		unswap(c)
@@ -255,10 +265,14 @@ func unswap(b *Box) {
 // swapped top for bottom, and the same done in them.
 func flipBlock(b *Box) {
 	for _, c := range b.Children {
-		if c.Kind == Inline || c.Kind == Text {
-			continue
+		if c.Kind == Inline {
+			flipInline(c)
+		}
+		if c.Kind == Inline || c.Kind == Text || c.Kind == Atomic && len(b.Lines) > 0 {
+			continue // (an atomic one: flipAtomic)
 		}
 		c.Y = b.H - c.Y - c.H
+		c.flipped = true
 		c.M[0], c.M[2] = c.M[2], c.M[0]
 		c.B[0], c.B[2] = c.B[2], c.B[0]
 		c.P[0], c.P[2] = c.P[2], c.P[0]
@@ -266,10 +280,49 @@ func flipBlock(b *Box) {
 	}
 	for _, ln := range b.Lines {
 		ln.Y = b.H - ln.Y - ln.H
-		for i := range ln.Frags {
-			if f := &ln.Frags[i]; f.Kind == FragAtomic && f.Box != nil {
-				flipBlock(f.Box)
+	}
+}
+
+// flipAtomic turns b, an atomic inline in a vertical-lr flow, over as
+// soon as it's laid out: its line goes by its baseline as it'll be. (Its
+// line is moved whole: flipBlock leaves b alone.)
+func flipAtomic(b *Box) {
+	b.flipped = true
+	b.M[0], b.M[2] = b.M[2], b.M[0]
+	b.B[0], b.B[2] = b.B[2], b.B[0]
+	b.P[0], b.P[2] = b.P[2], b.P[0]
+	flipBlock(b)
+	if b.LastBaseline >= 0 {
+		if y, ok := lastLine(b); ok {
+			b.LastBaseline = y
+		}
+	}
+}
+
+// lastLine is how far below b's top its last line's baseline is.
+func lastLine(b *Box) (float32, bool) {
+	for i := len(b.Lines) - 1; i >= 0; i-- {
+		if ln := b.Lines[i]; !ln.Empty {
+			return ln.Y + ln.Baseline, true
+		}
+	}
+	for i := len(b.Children) - 1; i >= 0; i-- {
+		if c := b.Children[i]; c.Kind == Block && !outOfFlow(c) {
+			if y, ok := lastLine(c); ok {
+				return c.Y + y, true
 			}
+		}
+	}
+	return 0, false
+}
+
+// flipInline marks inline box b, and those in it, turned over with their
+// lines.
+func flipInline(b *Box) {
+	b.flipped = true
+	for _, c := range b.Children {
+		if c.Kind == Inline {
+			flipInline(c)
 		}
 	}
 }

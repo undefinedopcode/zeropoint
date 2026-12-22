@@ -106,25 +106,10 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 		}
 	}
 	sort.Slice(els, func(i, j int) bool { return order[els[i]] < order[els[j]] })
-	if m.given == nil {
-		m.given = map[int]*cssAnim{}
-	}
-	add := func(id *int, c *cssAnim, in cssAnimInfo) {
-		if *id == 0 {
-			m.lastID++
-			*id = m.lastID
+	add := func(c *cssAnim) {
+		if t, in := z.cssAnimInfo(m, c); !in.Gone {
+			ns, infos = append(ns, t), append(infos, in)
 		}
-		in.cssAnimState = z.cssState(m, c)
-		if in.Gone {
-			return
-		}
-		m.given[*id] = c
-		in.ID = *id
-		n := c.n
-		if n.Pseudo != nil {
-			n, in.Pseudo = n.Pseudo.Of, n.Pseudo.Selector()
-		}
-		ns, infos = append(ns, n), append(infos, in)
 	}
 	for _, n := range els {
 		var ps []string
@@ -135,18 +120,49 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 		for _, p := range ps {
 			tr := m.els[n].trans[p]
 			tr.prop = p
-			add(&tr.id, &cssAnim{n: n, tr: tr}, cssAnimInfo{Name: p, Trans: true, Timing: cssAnimTiming{Delay: tr.t.Delay * 1000,
-				Duration: tr.t.Duration * 1000, Iterations: 1, Direction: "normal", Fill: "backwards", Easing: tr.t.Ease.String()}})
+			add(&cssAnim{n: n, tr: tr})
 		}
 	}
 	for _, n := range els {
 		for _, a := range m.els[n].anims {
 			if _, ok := m.st.Keyframes[a.a.Name]; ok {
-				add(&a.id, &cssAnim{n: n, a: a}, cssAnimInfo{Name: a.a.Name, Timing: timingOf(a.a)})
+				add(&cssAnim{n: n, a: a})
 			}
 		}
 	}
 	return ns, infos
+}
+
+// cssAnimInfo is c as a script's object is made of, and its element (a
+// pseudo-element's originating one). One that isn't gone is known by its
+// id from here on.
+func (z *Zero) cssAnimInfo(m *motion, c *cssAnim) (*dom.Node, cssAnimInfo) {
+	var in cssAnimInfo
+	var id *int
+	if a := c.a; a != nil {
+		id, in.Name, in.Timing = &a.id, a.a.Name, timingOf(a.a)
+	} else {
+		tr := c.tr
+		id, in.Name, in.Trans = &tr.id, tr.prop, true
+		in.Timing = cssAnimTiming{Delay: tr.t.Delay * 1000, Duration: tr.t.Duration * 1000, Iterations: 1,
+			Direction: "normal", Fill: "backwards", Easing: tr.t.Ease.String()}
+	}
+	if *id == 0 {
+		m.lastID++
+		*id = m.lastID
+	}
+	in.ID, in.cssAnimState = *id, z.cssState(m, c)
+	n := c.n
+	if n.Pseudo != nil {
+		n, in.Pseudo = n.Pseudo.Of, n.Pseudo.Selector()
+	}
+	if !in.Gone {
+		if m.given == nil {
+			m.given = map[int]*cssAnim{}
+		}
+		m.given[*id] = c
+	}
+	return n, in
 }
 
 func timingOf(a style.Animation) cssAnimTiming {

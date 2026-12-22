@@ -12,6 +12,7 @@ import (
 // lines their names), and items' placements into line numbers.
 
 type gridSetup struct {
+	flowColumn, dense  bool
 	cols, rows         []zl.Track
 	autoCols, autoRows []zl.Track
 	colNames, rowNames [][]string // by line, from 0 (line 1)
@@ -140,6 +141,7 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 	if g == nil {
 		return gs
 	}
+	gs.flowColumn, gs.dense = g.FlowColumn, g.Dense
 	n := len(items(b))
 	gs.cols, gs.colNames = expand(g.Columns, w, gapOf(b.Style.ColumnGap, w), n)
 	gs.rows, gs.rowNames = expand(g.Rows, h, gapOf(b.Style.RowGap, h), 0)
@@ -192,6 +194,7 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 func (gs *gridSetup) apply(st *zl.Style) {
 	st.Columns, st.Rows = gs.cols, gs.rows
 	st.AutoColumns, st.AutoRows = gs.autoCols, gs.autoRows
+	st.FlowColumn, st.FlowDense = gs.flowColumn, gs.dense
 }
 
 // line is a grid line's number (1-based; 0: auto) from a placement end:

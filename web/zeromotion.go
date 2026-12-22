@@ -1,8 +1,10 @@
 package web
 
 import (
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -59,6 +61,7 @@ type motionEvent struct {
 	typ     string
 	name    string // propertyName or animationName
 	elapsed float64
+	of      *cssAnim // the animation it's of
 }
 
 // elMotion is an element's.
@@ -382,9 +385,13 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		s := *em.base
 		applied, running := false, false
 		var props []string // what's stepped: all s may differ in from shown
+		var over []string  // what's applied, over @position-try rules too
 		for _, a := range em.anims {
 			ap, run := z.animate(m, n, a, &s, now)
 			applied, running = applied || ap, running || run
+			if ap && len(s.PositionTries) > 0 {
+				over = append(over, slices.Collect(maps.Keys(a.tracks))...)
+			}
 			for p := range a.tracks {
 				props = append(props, p)
 			}
@@ -409,13 +416,14 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				t := &tr.ctl.spec.Timing
 				if run && tr.ctl.spec.Rate > 0 && local >= t.Delay+t.Duration*t.Iterations && !t.Infinite || !run && !tr.ctl.live(0) {
 					delete(em.trans, p)
-					tr.done = true
-					m.event(n, "transitionend", p, tr.t.Duration)
+					tr.prop, tr.done = p, true
+					m.event(n, "transitionend", p, tr.t.Duration, &cssAnim{n: n, tr: tr})
 					continue
 				}
 				running = running || run
 				if f, ok := effectProgress(&tr.ctl.spec, tr.ctl.timing, local); ok {
 					style.Interpolate(&s, tr.from, tr.to, p, f)
+					over = append(over, p)
 					applied = true
 				}
 				continue
@@ -427,23 +435,28 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				f = 0
 			case tr.t.Duration <= 0 || el >= tr.t.Duration:
 				delete(em.trans, p)
-				tr.done = true
-				m.event(n, "transitionend", p, tr.t.Duration)
+				tr.prop, tr.done = p, true
+				m.event(n, "transitionend", p, tr.t.Duration, &cssAnim{n: n, tr: tr})
 				continue
 			default:
 				f = tr.t.Ease.At(el / tr.t.Duration)
 			}
 			style.Interpolate(&s, tr.from, tr.to, p, f)
+			over = append(over, p)
 			applied, running = true, true
 		}
 		// Scripts' animations, above both.
 		for _, sa := range scripted {
 			ap, run := z.stepScript(m, n, em, sa, &s)
 			applied, running = applied || ap, running || run
+			if ap && len(s.PositionTries) > 0 {
+				over = append(over, slices.Collect(maps.Keys(sa.a.tracks))...)
+			}
 			for p := range sa.a.tracks {
 				props = append(props, p)
 			}
 		}
+		style.OverTries(&s, over)
 		shown := c.Style
 		next := em.base
 		switch {
@@ -544,11 +557,11 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	}
 	if local >= 0 && !a.started {
 		a.started = true
-		m.event(n, "animationstart", a.a.Name, 0)
+		m.event(n, "animationstart", a.a.Name, 0, &cssAnim{n: n, a: a})
 	}
 	if local >= active && !a.ended && !math.IsInf(active, 1) {
 		a.ended = true
-		m.event(n, "animationend", a.a.Name, active)
+		m.event(n, "animationend", a.a.Name, active, &cssAnim{n: n, a: a})
 	}
 	var iter, p float64
 	running = a.paused.IsZero()
@@ -604,11 +617,11 @@ func (z *Zero) animateCtl(m *motion, n *dom.Node, a *anim, s *style.Style) (appl
 	t := &a.ctl.spec.Timing
 	if local >= t.Delay && !a.started {
 		a.started = true
-		m.event(n, "animationstart", a.a.Name, 0)
+		m.event(n, "animationstart", a.a.Name, 0, &cssAnim{n: n, a: a})
 	}
 	if active := t.Duration * t.Iterations; local >= t.Delay+active && !t.Infinite && !a.ended {
 		a.ended = true
-		m.event(n, "animationend", a.a.Name, active/1000)
+		m.event(n, "animationend", a.a.Name, active/1000, &cssAnim{n: n, a: a})
 	}
 	if len(a.ctl.spec.Frames) > 0 {
 		// (its keyframes a script's too)
@@ -716,9 +729,9 @@ func tracks(f *style.Frames) map[string][]kfPoint {
 
 // event queues an event for scripts (only so many: a page that never
 // pumps doesn't pile them up).
-func (m *motion) event(n *dom.Node, typ, name string, elapsed float64) {
+func (m *motion) event(n *dom.Node, typ, name string, elapsed float64, of *cssAnim) {
 	if len(m.events) < 1000 {
-		m.events = append(m.events, motionEvent{n, typ, name, elapsed})
+		m.events = append(m.events, motionEvent{n, typ, name, elapsed, of})
 	}
 }
 

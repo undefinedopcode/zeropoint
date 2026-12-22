@@ -33,6 +33,10 @@ func (e *scriptEnv) setupAnim() {
 		b, _ := json.Marshal(infos)
 		return vm.NewArray(string(b), e.nodeArray(ns))
 	})
+	host.Set("onAnimObject", func(c sobek.FunctionCall) sobek.Value {
+		e.animObj = c.Argument(0)
+		return sobek.Undefined()
+	})
 	host.Set("cssAnimNow", func(c sobek.FunctionCall) sobek.Value {
 		return vm.ToValue(z.cssAnimNow(e.d, int(c.Argument(0).ToFloat())))
 	})
@@ -61,4 +65,19 @@ func (e *scriptEnv) setupAnim() {
 	e.vm.GlobalObject().Set("__host", host)
 	e.vm.MarkBuiltin("anim")
 	e.builtin("anim", scriptAnimJS)
+}
+
+// animObject is a script's object for c (null: there's none to give).
+func (e *scriptEnv) animObject(m *motion, c *cssAnim) any {
+	call, ok := sobek.AssertFunction(e.animObj)
+	if !ok || c == nil {
+		return nil
+	}
+	n, info := e.z.cssAnimInfo(m, c)
+	b, _ := json.Marshal(info)
+	v, err := call(sobek.Undefined(), e.vm.ToValue(string(b)), e.wrap(n))
+	if err != nil {
+		return nil
+	}
+	return v
 }

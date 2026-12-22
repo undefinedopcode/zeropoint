@@ -145,6 +145,8 @@ type scriptEnv struct {
 	handlers  map[any]map[string]sobek.Value // onclick=… properties
 	// attrFns are on<type> attributes compiled (attrHandler).
 	attrFns map[*dom.Node]map[string]attrFn
+	// animObj makes the object an animation event's animation is.
+	animObj sobek.Value
 	types   map[string]int // listeners by event type (to skip dispatching)
 	timers  map[int]*jsTimer
 	timerID int

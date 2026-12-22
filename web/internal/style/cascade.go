@@ -1015,10 +1015,36 @@ func (c *Computed) Pseudo(name string) *Style {
 
 // winner is the value a longhand ends up with.
 type winner struct {
-	value  []css.Token
-	base   *url.URL
+	value []css.Token
+	base  *url.URL
+	prev  *winner // what it won over, for revert and revert-layer
+	layer layerID
+}
+
+// layerID is the cascade layer a declaration is in: its important
+// declarations' too.
+type layerID struct {
 	origin Origin
-	ua     *winner // the UA origin's value, for revert
+	ctx    int
+	layer  int
+	inline bool
+}
+
+func (st *Styler) layerOf(e *entry) layerID {
+	id := layerID{e.origin, e.ctx, e.layer, e.inline}
+	if e.d.important {
+		id.ctx, id.layer = 2-e.ctx, len(st.layers)+1-e.layer
+	}
+	return id
+}
+
+// reverted says whether revert (or revert-layer) in a declaration of
+// layer from takes away one in layer id too.
+func (from layerID) reverted(id layerID, k string) bool {
+	if k == "revert" {
+		return id.origin >= from.origin
+	}
+	return id == from
 }
 
 func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *Style {
@@ -1026,6 +1052,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 	// Custom properties first: other values use them.
 	var own map[string][]css.Token
+	var reverts []int
 	for i := range es {
 		d := es[i].d
 		if !strings.HasPrefix(d.name, "--") {
@@ -1035,6 +1062,34 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			own = map[string][]css.Token{}
 		}
 		own[d.name] = d.value
+		if k := kw(d.value); k == "revert" || k == "revert-layer" {
+			reverts = append(reverts, i)
+		}
+	}
+	for _, i := range reverts {
+		// (one that won: the value of what it takes the property back to)
+		name := es[i].d.name
+		v := own[name]
+		if k := kw(v); k != "revert" && k != "revert-layer" {
+			continue
+		}
+		j := len(es) - 1
+		for ; j >= 0 && es[j].d.name != name; j-- {
+		}
+		for k := kw(v); j >= 0 && (k == "revert" || k == "revert-layer"); k = kw(v) {
+			from := st.layerOf(&es[j])
+			for j--; j >= 0 && (es[j].d.name != name || from.reverted(st.layerOf(&es[j]), k)); j-- {
+			}
+			if j < 0 {
+				break
+			}
+			v = es[j].d.value
+		}
+		if j < 0 {
+			delete(own, name) // (unset: the parent's)
+		} else {
+			own[name] = v
+		}
 	}
 	if own != nil {
 		s.Custom = st.customsOnce(own, parent.Custom)
@@ -1073,14 +1128,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	// The winning value of each longhand.
 	win := map[string]*winner{}
 	set := func(name string, v []css.Token, e *entry) {
-		w := &winner{value: v, base: e.base, origin: e.origin}
-		if prev := win[name]; prev != nil {
-			w.ua = prev.ua
-			if prev.origin == UA {
-				w.ua = prev
-			}
-		}
-		win[name] = w
+		win[name] = &winner{value: v, base: e.base, prev: win[name], layer: st.layerOf(e)}
 	}
 	unset := css.Tokenize("unset")
 	for i := range es {
@@ -1138,13 +1186,17 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		k := kw(v)
 		defer s.noteCurrentColor(name, k, p, parent)
 		c.base = w.base
-		if k == "revert" || k == "revert-layer" {
-			if w.origin != UA && w.ua != nil {
-				v, c.base = w.ua.value, w.ua.base
-				k = kw(v)
-			} else {
-				k = "unset"
+		for k == "revert" || k == "revert-layer" {
+			from := w.layer
+			for w = w.prev; w != nil && from.reverted(w.layer, k); {
+				w = w.prev
 			}
+			if w == nil {
+				k = "unset"
+				break
+			}
+			v, c.base = w.value, w.base
+			k = kw(v)
 		}
 		switch {
 		case k == "inherit" || k == "unset" && p.inherited:

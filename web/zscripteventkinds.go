@@ -121,8 +121,8 @@ var eventKinds = []evKind{
 	{name: "ProgressEvent", parent: "Event", fields: []evField{ef("lengthComputable", false), ef("loaded", 0.0), ef("total", 0.0)}},
 	{name: "SubmitEvent", parent: "Event", fields: []evField{ef("submitter", nil)}},
 	{name: "ErrorEvent", parent: "Event", fields: []evField{ef("message", ""), ef("filename", ""), ef("lineno", 0.0), ef("colno", 0.0), ef("error", nil)}},
-	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", "")}},
-	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", "")}},
+	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil)}},
+	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil)}},
 	{name: "PageTransitionEvent", parent: "Event", fields: []evField{ef("persisted", false)}},
 	{name: "TrackEvent", parent: "Event", fields: []evField{ef("track", nil)}},
 	{name: "IDBVersionChangeEvent", parent: "Event", fields: []evField{ef("oldVersion", 0.0), ef("newVersion", nil)}},
@@ -190,6 +190,10 @@ func (e *scriptEnv) fieldGetter(fl evField) js.Value {
 			panic(e.vm.TypeError("Illegal invocation"))
 		}
 		if v, ok := x.init[fl.name]; ok {
+			if later, ok := v.(func() any); ok { // (made once it's read)
+				v = later()
+				x.init[fl.name] = v
+			}
 			return e.value(v)
 		}
 		if fl.derive != nil {

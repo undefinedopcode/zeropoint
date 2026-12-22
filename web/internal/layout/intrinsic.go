@@ -32,7 +32,15 @@ func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
 	case orthogonal(b):
 		// (its width is its block size: what its lines take, laid out
 		// as tall as it can be)
+		own := b.Style
+		if !own.Width.IsAuto() {
+			// (what's in it takes, whatever width it's given)
+			st := *own
+			st.Width = style.Length{Kind: style.Auto}
+			b.Style = &st
+		}
 		l.orthogonal(b, 0, -1)
+		b.Style = own
 		w := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
 		mn, mx = w, w
 	case b.Replaced != nil:

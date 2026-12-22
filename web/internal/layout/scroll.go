@@ -44,24 +44,114 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 }
 
 // Reach is how far a box's content reaches past its padding box, across
-// and down, whatever its overflow (scrollWidth and scrollHeight).
+// and down, whatever its overflow. (Of a box in a turned flow, in that
+// flow's own directions.)
 func Reach(b *Box) (x, y float32) {
-	px, py, pw, ph := paddingBox(b)
-	right, bottom := px+pw, py+ph
+	if orthogonal(b) {
+		// Its content is turned: how far it reaches down is along its
+		// lines, and across, how far they go on (to the right only for
+		// vertical-lr).
+		wr := b.Children[0]
+		top, right, _, _ := reach(b, wr)
+		if b.Style.WritingMode == "vertical-lr" {
+			return top, right
+		}
+		return 0, right
+	}
+	_, right, bottom, _ := reach(b, b)
+	return right, bottom
+}
+
+// Extent is the size of what's in b, scrolled to or not, and Client that
+// of its padding box: scrollWidth and scrollHeight, clientWidth and
+// clientHeight.
+func Extent(b *Box) (w, h float32) {
+	w, h = Client(b)
+	if orthogonal(b) {
+		top, right, bottom, _ := reach(b, b.Children[0])
+		if b.Style.WritingMode == "vertical-lr" {
+			return w + top, h + right
+		}
+		return w + bottom, h + right
+	}
+	top, right, bottom, _ := reach(b, b)
+	switch in, lr := turnedIn(b); {
+	case in == 0:
+		return w + right, h + bottom
+	case lr:
+		return w + top, h + right
+	}
+	return w + bottom, h + right
+}
+
+func Client(b *Box) (w, h float32) {
+	w, h = max(0, b.W-b.B[1]-b.B[3]), max(0, b.H-b.B[0]-b.B[2])
+	if in, _ := turnedIn(b); in != 0 {
+		return h, w
+	}
+	return w, h
+}
+
+// Borders are b's border widths as they're seen: top, right, bottom,
+// left.
+func Borders(b *Box) [4]float32 {
+	switch in, _ := turnedIn(b); in {
+	case 1:
+		return [4]float32{b.B[3], b.B[0], b.B[1], b.B[2]}
+	case -1:
+		return [4]float32{b.B[1], b.B[2], b.B[3], b.B[0]}
+	}
+	return b.B
+}
+
+// turnedIn says how the flow b is in is turned (turn: 0, it isn't), and
+// whether it was turned over, for vertical-lr.
+func turnedIn(b *Box) (way int, lr bool) {
+	abs := isAbs(b)
+	for q := b.Parent; q != nil; q = q.Parent {
+		if q.vwrap {
+			if q.Parent == nil || q.Parent.Style == nil {
+				return 1, false
+			}
+			wm := q.Parent.Style.WritingMode
+			return turn(wm), wm == "vertical-lr" && !abs
+		}
+		abs = abs || isAbs(q)
+	}
+	return 0, false
+}
+
+// reach is how far what's in from (b, or its turned block) reaches past
+// each side of b's padding box, in from's own directions: top, right,
+// bottom, left.
+func reach(b, from *Box) (top, right, bottom, left float32) {
+	x0, y0, w, h := paddingBox(b)
+	pad := b.P
+	if from != b {
+		// The turned block is b's content box, its lines b's height long.
+		// What's past the end of that has the padding after it.
+		x0, y0, w, h = from.X, from.Y, from.H, from.W
+		pad = [4]float32{}
+	}
+	x1, y1 := x0+w, y0+h
+	l, t, r, bt := x0, y0, x1, y1
+	take := func(tt, rr, bb, ll float32) {
+		t, r, bt, l = min(t, tt-pad[0]), max(r, rr+pad[1]), max(bt, bb+pad[2]), min(l, ll-pad[3])
+	}
 	var walk func(x *Box, top bool)
 	walk = func(x *Box, top bool) {
 		if !top {
-			right, bottom = max(right, x.X+x.W+x.M[1]+b.P[1]), max(bottom, x.Y+x.H+x.M[2]+b.P[2])
+			take(x.Y-x.M[0], x.X+x.W+x.M[1], x.Y+x.H+x.M[2], x.X-x.M[3])
 			cs := x.Style
 			if cs.OverflowX != "visible" || cs.OverflowY != "visible" || x.cols != nil {
 				return
 			}
 		}
 		for _, ln := range x.Lines {
-			bottom = max(bottom, ln.Y+ln.H+b.P[2])
+			take(ln.Y, r-pad[1], ln.Y+ln.H, l+pad[3])
 			for i := range ln.Frags {
 				f := &ln.Frags[i]
-				right = max(right, f.X+f.W+b.P[1])
+				r = max(r, f.X+f.W+pad[1])
 				if f.Kind == FragAtomic {
 					walk(f.Box, false)
 				}
@@ -80,8 +170,8 @@ func Reach(b *Box) (x, y float32) {
 			}
 		}
 	}
-	walk(b, true)
-	return max(0, right-(px+pw)), max(0, bottom-(py+ph))
+	walk(from, true)
+	return y0 - t, r - x1, bt - y1, x0 - l
 }
 
 // ScrollBy scrolls the innermost scroll container round box b that can

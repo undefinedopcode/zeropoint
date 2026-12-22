@@ -639,6 +639,9 @@ func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
 	any := false
 	for i := range 4 {
 		bs := s.Border[i]
+		if b.flipped && i%2 == 0 {
+			bs = s.Border[2-i]
+		}
 		if bs.Visible() {
 			sd[i] = side{bs.Style, bs.Width, bs.Color}
 			any = true

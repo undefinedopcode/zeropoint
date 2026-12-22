@@ -656,6 +656,9 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 		} else {
 			l.block(b, w, cbH, false, nil, 0, 0)
 		}
+		if b.lr {
+			flipAtomic(b)
+		}
 		// Relatively positioned, it moves by percentages of its
 		// containing block's height too, when that's definite.
 		b.rel[0], b.rel[1] = relOffset(b.Style, w, cbH)

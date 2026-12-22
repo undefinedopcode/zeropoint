@@ -730,7 +730,15 @@
   // it since (the page's styles may have paused it, retimed it or ended
   // it); once a script changes it, it goes as its object says
   // (host.cssAnimSet).
-  var cssObjects = new Map(), syncing = false;
+  var cssObjects = new Map(), ended = [], syncing = false;
+  // end: a's is over. Its object is kept a while longer: its last event
+  // may be still to come, and is of the same object.
+  function end(c) {
+    c.over = true;
+    ended.push(c.id);
+    if (ended.length > 256) cssObjects.delete(ended.shift());
+  }
+  host.onAnimObject(function (info, target) { return cssObject(JSON.parse(info), target); });
   class CSSAnimation extends Animation {
     constructor() { throw new TypeError("Illegal constructor"); }
   }
@@ -784,8 +792,7 @@
     try {
       var st = JSON.parse(host.cssAnimNow(c.id) || "null");
       if (!st || st.gone || st.done) {
-        c.over = true;
-        cssObjects.delete(c.id);
+        end(c);
         if (!st || st.gone) cancel(a);
         else finishedState(a, false, false);
         return;

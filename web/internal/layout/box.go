@@ -72,6 +72,11 @@ type Box struct {
 	// (vstyle).
 	vwrap         bool
 	vorig, vstyle *style.Style
+	// flipped: turned over since it was laid out (flipBlock), so its
+	// style's top border is at its bottom.
+	flipped bool
+	// lr: in a vertical-lr flow (which will be turned over).
+	lr bool
 	// vown, vprin: the root's own style and its used one with the
 	// principal writing mode (the body's), when they differ.
 	vown, vprin *style.Style

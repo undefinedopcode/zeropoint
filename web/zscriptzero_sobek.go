@@ -296,7 +296,8 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 				n, pseudo = n.Pseudo.Of, n.Pseudo.Selector()
 			}
 			e.fire(n, &jsEvent{typ: ev.typ, bubbles: true, trusted: true, kind: kind,
-				init: map[string]any{key: ev.name, "elapsedTime": ev.elapsed, "pseudoElement": pseudo}})
+				init: map[string]any{key: ev.name, "elapsedTime": ev.elapsed, "pseudoElement": pseudo,
+					"animation": func() any { return e.animObject(m, ev.of) }}})
 		}
 	}
 	z.layoutDoc(d, ts, w, h, imgGen)

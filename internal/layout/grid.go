@@ -179,8 +179,9 @@ func (t *trackIntervals) collisionExtent(start, end int) (int, bool) {
 	return 0, false
 }
 
-// occupancy is taffy's CellOccupancyMatrix for row-major auto flow: the
-// primary axis is columns (0), the secondary rows (1).
+// occupancy is taffy's CellOccupancyMatrix, the way items flow: the
+// primary axis is columns (0), the secondary rows (1). (Flowing by
+// column, placeAll has them the other way about.)
 type occupancy struct {
 	counts [2]trackCounts
 	lists  [2][]trackIntervals // [0] per column (painted with row ranges), [1] per row
@@ -279,7 +280,27 @@ func (o *occupancy) record(it *gridItem, primary, secondary [2]int, state uint8)
 	it.col, it.row = primary, secondary
 }
 
-func placeItems(o *occupancy, items []*gridItem, places [][2]ozLine) {
+// placeAll places a grid's items, giving how many tracks they need.
+func placeAll(s *Style, items []*gridItem, places [][2]ozLine, explicit [2]int) [2]trackCounts {
+	est := estimateCounts(places, explicit)
+	if !s.FlowColumn {
+		o := newOccupancy(est[0], est[1])
+		placeItems(o, items, places, s.FlowDense)
+		return o.counts
+	}
+	turned := make([][2]ozLine, len(places))
+	for i, p := range places {
+		turned[i] = [2]ozLine{p[1], p[0]}
+	}
+	o := newOccupancy(est[1], est[0])
+	placeItems(o, items, turned, s.FlowDense)
+	for _, it := range items {
+		it.col, it.row = it.row, it.col
+	}
+	return [2]trackCounts{o.counts[1], o.counts[0]}
+}
+
+func placeItems(o *occupancy, items []*gridItem, places [][2]ozLine, dense bool) {
 	for i, it := range items {
 		p := places[i]
 		if p[0].definite() && p[1].definite() {
@@ -293,7 +314,7 @@ func placeItems(o *occupancy, items []*gridItem, places [][2]ozLine) {
 		}
 		second := p[1].resolveDefinite()
 		pos, ok := o.cursor(second[0])
-		if !ok {
+		if !ok || dense {
 			pos = o.counts[0].startLine()
 		}
 		span := p[0].indefiniteSpan()
@@ -312,6 +333,9 @@ func placeItems(o *occupancy, items []*gridItem, places [][2]ozLine) {
 		p := places[i]
 		if p[1].definite() {
 			continue
+		}
+		if dense {
+			primIdx, secIdx = o.counts[0].startLine(), o.counts[1].startLine()
 		}
 		prim, sec := placeIndefinite(o, p, primIdx, secIdx)
 		o.record(it, prim, sec, autoPlaced)
@@ -523,8 +547,7 @@ func subgridItems(it *gridItem, axis int) []*gridItem {
 		places = append(places, [2]ozLine{lineOf(c.Style.Column), lineOf(c.Style.Row)})
 		kids = append(kids, newGridItem(c, i, ss.AlignItems, ss.JustifyItems))
 	}
-	est := estimateCounts(places, explicit)
-	placeItems(newOccupancy(est[0], est[1]), kids, places)
+	placeAll(&ss, kids, places, explicit)
 	start, end := startEnd(ss.Margin, axis)
 	ps, pe := startEnd(ss.Padding, axis)
 	for _, k := range kids {
@@ -613,10 +636,7 @@ func gridLayout(n *Node, in input) output {
 	}
 
 	// Estimate the grid's size from the definitely placed items.
-	est := estimateCounts(places, explicit)
-	occ := newOccupancy(est[0], est[1])
-	placeItems(occ, items, places)
-	counts := occ.counts
+	counts := placeAll(&s, items, places, explicit)
 	for axis := range 2 {
 		if n.sub[axis] == nil || !s.Subgrid[axis] || explicit[axis] == 0 {
 			continue
@@ -903,6 +923,9 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 				align[i] = AlignStretch
 			}
 		}
+		if cs.MarginAuto[2*i] || cs.MarginAuto[2*i+1] {
+			align[i] = AlignStart // (they take what's free, below)
+		}
 	}
 	m := cs.Margin
 	minus := [2]f32{fmax(cb[0]-m.Left-m.Right, 0), fmax(cb[1]-m.Top-m.Bottom, 0)}
@@ -920,6 +943,17 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 	var final [2]f32
 	for i := range 2 {
 		final[i] = mClamp(or(size[i], out.size[i]), minS[i], maxS[i])
+	}
+	for i := range 2 {
+		s, e := cs.MarginAuto[2*i], cs.MarginAuto[2*i+1]
+		ms, me := startEnd(m, i)
+		free := fmax(cb[i]-final[i]-ms-me, 0)
+		switch {
+		case s && e:
+			addStartEnd(&m, i, free/2, free/2)
+		case s:
+			addStartEnd(&m, i, free, 0)
+		}
 	}
 	x := alignInArea(area.Left, area.Right, align[0], final[0], m.Left, m.Right)
 	y := alignInArea(area.Top, area.Bottom, align[1], final[1], m.Top, m.Bottom)

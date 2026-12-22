@@ -22,6 +22,7 @@ type AnchorRef struct {
 	Name string
 	Side string
 	Pct  float64
+	Calc bool // Pct was a calc()
 	Size bool
 }
 
@@ -32,7 +33,11 @@ func (a *AnchorRef) String(fallback []*expr) string {
 	}
 	switch {
 	case a.Side == "%":
-		parts = append(parts, fmtF(float32(a.Pct))+"%")
+		pct := fmtF(float32(a.Pct)) + "%"
+		if a.Calc {
+			pct = "calc(" + pct + ")"
+		}
+		parts = append(parts, pct)
 	case a.Side != "":
 		parts = append(parts, a.Side)
 	}
@@ -65,7 +70,9 @@ func (p *mathParser) anchorFn(name string, inner []css.Token) (*expr, bool) {
 		return nil, false
 	}
 	a := &AnchorRef{Size: size}
-	for _, t := range css.TrimWS(args[0]) {
+	ts := css.TrimWS(args[0])
+	for i := 0; i < len(ts); i++ {
+		t := ts[i]
 		switch {
 		case t.Kind == css.Whitespace:
 		case t.Kind == css.Ident && strings.HasPrefix(t.Value, "--") && a.Name == "":
@@ -74,6 +81,19 @@ func (p *mathParser) anchorFn(name string, inner []css.Token) (*expr, bool) {
 			a.Side = strings.ToLower(t.Value)
 		case t.Kind == css.Percentage && !size && a.Side == "":
 			a.Side, a.Pct = "%", t.Num
+		case t.Kind == css.Function && !size && a.Side == "":
+			// calc(10% + 20%), of percentages alone.
+			_, next := css.Block(ts, i)
+			f, ok := p.sum(ts[i:next])
+			if !ok || !f.onlyPct() {
+				return nil, false
+			}
+			v, ok := f.eval(100)
+			if !ok {
+				return nil, false
+			}
+			a.Side, a.Pct, a.Calc = "%", v.px, true
+			i = next - 1
 		default:
 			return nil, false
 		}
@@ -95,6 +115,23 @@ func (p *mathParser) anchorFn(name string, inner []css.Token) (*expr, bool) {
 		e.args = []*expr{f}
 	}
 	return e, true
+}
+
+// onlyPct says whether e is a percentage: no lengths in it.
+func (e *expr) onlyPct() bool {
+	var bad func(e *expr) bool
+	bad = func(e *expr) bool {
+		if e.op == 'a' || e.op == 'z' || e.op == 'v' && e.v.kind == kLength && e.v.px != 0 {
+			return true
+		}
+		for _, a := range e.args {
+			if bad(a) {
+				return true
+			}
+		}
+		return false
+	}
+	return e.kind() == kLength && !bad(e)
 }
 
 // hasAnchor says whether e has an anchor function in it.
@@ -516,6 +553,26 @@ type tryRule struct {
 	decls []decl
 	layer int
 	order int
+}
+
+// OverTries has props, as they are in s (animations' and transitions'
+// values), win over its @position-try rules' too, as they do in the
+// cascade.
+func OverTries(s *Style, ps []string) {
+	if len(s.PositionTries) == 0 || len(ps) == 0 {
+		return
+	}
+	tries := make(map[string]*Style, len(s.PositionTries))
+	for name, t := range s.PositionTries {
+		c := *t
+		for _, n := range ps {
+			if p := props[n]; p != nil && p.copy != nil {
+				p.copy(&c, s)
+			}
+		}
+		tries[name] = &c
+	}
+	s.PositionTries = tries
 }
 
 // positionTries gives s (n's style, from entries es over parent) its

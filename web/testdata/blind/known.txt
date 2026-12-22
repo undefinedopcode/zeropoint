@@ -148,7 +148,6 @@ layout.containerQuerySize
 layout.containerUnits
 layout.fieldSizing
 layout.fieldSizingTextarea
-layout.grid.dense
 layout.interpolateSizeKeyword
 layout.logical.rtl
 layout.matchMedia

@@ -142,7 +142,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			if !ok {
 				return 0
 			}
-			return int(f(n, r)/zoomOf(n) + 0.5) // (in its own CSS px, under a zoom)
+			return int(math.Floor(float64(f(n, r)/zoomOf(n)) + 0.5)) // (in its own CSS px, under a zoom)
 		}, nil)
 	}
 	dim(html, "offsetWidth", func(n *dom.Node, _ [4]float32) float32 { w, _, _ := e.size(n); return w })
@@ -183,10 +183,11 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		if b == nil {
 			return 0 // an inline box, or none: 0, as in browsers
 		}
+		w, h := layout.Client(b)
 		if i == 0 {
-			return max(0, b.W-b.B[1]-b.B[3])
+			return w
 		}
-		return max(0, b.H-b.B[0]-b.B[2])
+		return h
 	}
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
@@ -202,13 +203,13 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	})
 	dim(el, "clientLeft", func(n *dom.Node, _ [4]float32) float32 {
 		if b := box(n); b != nil {
-			return b.B[3]
+			return layout.Borders(b)[3]
 		}
 		return 0
 	})
 	dim(el, "clientTop", func(n *dom.Node, _ [4]float32) float32 {
 		if b := box(n); b != nil {
-			return b.B[0]
+			return layout.Borders(b)[0]
 		}
 		return 0
 	})
@@ -232,11 +233,11 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			}
 			return c
 		}
-		x, y := layout.Reach(b)
+		w, h := layout.Extent(b)
 		if i == 0 {
-			return c + x
+			return w
 		}
-		return c + y
+		return h
 	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
 		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {

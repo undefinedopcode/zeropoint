@@ -44,6 +44,11 @@ func (e *scriptEnv) setupAnim() {
 		b, _ := json.Marshal(infos)
 		return e.vm.ToValue([]any{string(b), e.nodeArray(ns).Value()})
 	})
+	// onAnimObject(f): f(info, element) is the object of one an event is of.
+	host.SetOperation("onAnimObject", 1, func(c js.Call) js.Value {
+		e.animObj = c.Arg(0)
+		return js.Undefined
+	})
 	host.SetOperation("cssAnimNow", 1, func(c js.Call) js.Value { return js.Str(z.cssAnimNow(e.d, argInt(c.Arg(0)))) })
 	host.SetOperation("cssAnimSet", 2, func(c js.Call) js.Value {
 		z.cssAnimSet(e.d, argInt(c.Arg(0)), c.Arg(1).String())
@@ -72,4 +77,19 @@ func (e *scriptEnv) setupAnim() {
 	e.vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("anim")
 	e.builtin("anim", scriptAnimJS)
+}
+
+// animObject is a script's object for c (null: there's none to give).
+func (e *scriptEnv) animObject(m *motion, c *cssAnim) any {
+	call, ok := assertFunction(e.animObj)
+	if !ok || c == nil {
+		return nil
+	}
+	n, info := e.z.cssAnimInfo(m, c)
+	b, _ := json.Marshal(info)
+	v, err := call(js.Undefined, js.Str(string(b)), e.wrap(n))
+	if err != nil {
+		return nil
+	}
+	return v
 }

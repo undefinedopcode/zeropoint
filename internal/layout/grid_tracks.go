@@ -231,10 +231,11 @@ func (it *gridItem) knownDims(area [2]f32) [2]f32 {
 		minus[i] = mMax(mSub(area[i], m[i]), 0)
 	}
 	w, h := inherent[0], inherent[1]
-	if !some(w) && stretchAligned(it.justifySelf) {
+	auto := it.node.Style.MarginAuto
+	if !some(w) && stretchAligned(it.justifySelf) && !auto[0] && !auto[1] {
 		w = minus[0]
 	}
-	if !some(h) && stretchAligned(it.alignSelf) {
+	if !some(h) && stretchAligned(it.alignSelf) && !auto[2] && !auto[3] {
 		h = minus[1]
 	}
 	k := [2]f32{mClamp(w, minS[0], maxS[0]), mClamp(h, minS[1], maxS[1])}

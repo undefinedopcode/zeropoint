@@ -958,6 +958,9 @@ func alignItemsCross(lines []*flexLine, c *flexConsts) {
 		for _, it := range l.items {
 			free := l.crossSize - it.outerTarget[cross]
 			if s, e := it.autoStart(cross), it.autoEnd(cross); s || e {
+				if c.wrapReverse {
+					s, e = e, s
+				}
 				free = fmax(free, 0)
 				switch {
 				case s && e:
@@ -1020,8 +1023,17 @@ func flexFinalPass(lines []*flexLine, c *flexConsts) Rect {
 				known: it.target, knownDef: itemDefiniteness(c, it), parent: c.nodeInner,
 				avail: avail, sizing: contentSize, run: performLayout,
 			})
-			om := offsetMain + it.offsetMain + it.margin.start(main)
-			oc := offsetCross + it.offsetCross + l.offsetCross + it.margin.start(cross)
+			// (reversed, an item's far margin comes first: it's placed
+			// from the far side)
+			lead := [2]f32{it.margin.start(0), it.margin.start(1)}
+			if c.reverse {
+				lead[main] = it.margin.end(main)
+			}
+			if c.wrapReverse {
+				lead[cross] = it.margin.end(cross)
+			}
+			om := offsetMain + it.offsetMain + lead[main]
+			oc := offsetCross + it.offsetCross + l.offsetCross + lead[cross]
 			if c.reverse {
 				s0 := c.inset.start(main)
 				om = s0 + c.innerContainer[main] - (om - s0) - out.size[main]

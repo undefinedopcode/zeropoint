@@ -42,6 +42,32 @@ addEventListener('load', async function () {
 	}
 }
 
+// An animation's or transition's event has the object it's of: the one
+// getAnimations gave, over or not.
+func TestAnimationEventObject(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://v.test/": `<!doctype html><style>
+@keyframes k { to { opacity: 0 } } #a { width: 10px } #a.on { animation: k 60ms; width: 50px; transition: width 60ms }
+</style><div id=a></div><script>
+var log = [], done = 0, an, tr;
+['animationstart', 'animationend', 'transitionend'].forEach(function (k) {
+  a.addEventListener(k, function (e) {
+    log.push(k + ':' + e.animation.constructor.name + ':' + (e.animation === (k[0] === 't' ? tr : an)) + ':' + (e.animation === e.animation) + (k.slice(-3) === 'end' ? ':' + e.animation.playState : ''));
+    done++;
+  });
+});
+addEventListener('load', function () {
+  getComputedStyle(a).width; a.className = 'on';
+  var l = a.getAnimations(); tr = l[0]; an = l[1];
+});
+</script>`}}, "https://v.test/")
+	waitJS(t, z, `done === 3`)
+	got := eval(t, z, `log.sort().join(' | ') + ' | ' + new AnimationEvent('x', {animation: an}).animation.animationName + new TransitionEvent('x').animation`)
+	want := "animationend:CSSAnimation:true:true:finished | animationstart:CSSAnimation:true:true | transitionend:CSSTransition:true:true:finished | knull"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 // An on… attribute's handler is one function however often it's read (a
 // page checks it, taking another for tampering), till the attribute
 // changes.
@@ -58,5 +84,24 @@ func TestAttrHandlerSame(t *testing.T) {
 })()`)
 	if want := "true,true,false,2,,true"; got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// revert-layer goes back to the layer below, not to the browser's own
+// styles; for custom properties too.
+func TestRevertLayer(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://v.test/": `<!doctype html><style>
+@layer a, b;
+@layer a { p { color: rgb(1, 1, 1); display: inline; --x: a } }
+@layer b { p { color: rgb(2, 2, 2); --x: b } #two { color: revert-layer; --x: revert-layer } #three { color: revert; display: revert; --x: revert } }
+#one { color: rgb(3, 3, 3) } #one { color: revert-layer; --x: revert-layer }
+#four { color: rgb(4, 4, 4) }
+@layer a { #five { color: revert-layer !important } }
+</style><div style="--x: up; color: rgb(9, 9, 9)"><p id=one></p><p id=two></p><p id=three></p><p id=four style="color: revert-layer"></p><p id=five></p></div>`}}, "https://v.test/")
+	got := eval(t, z, `['one', 'two', 'three', 'four', 'five'].map(function (i) {
+  var s = getComputedStyle(document.getElementById(i)); return s.color.replace(/[^0-9,]/g, '') + s.getPropertyValue('--x') + (i === 'three' ? s.display : '');
+}).join(' ')`)
+	if want := "2,2,2b 1,1,1a 9,9,9upblock 4,4,4b 2,2,2b"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

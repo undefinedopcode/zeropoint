@@ -21,6 +21,62 @@ func isFlex(b *Box) bool {
 	return b.Replaced == nil && (k == style.DisplayFlex || k == style.DisplayInlineFlex)
 }
 
+// flexColumn says whether flex container b's items go down it: a column's,
+// or a vertical flow's row's.
+func flexColumn(b *Box) bool {
+	return strings.HasPrefix(b.Style.FlexDirection, "column") != (turn(b.Style.WritingMode) != 0)
+}
+
+// mirrored says whether flex or grid container b's horizontal axis goes
+// from right to left (its lines' direction, or a vertical flow's lines
+// following each other that way), and its vertical one from the bottom
+// up: it's laid out left to right and top to bottom, and turned over.
+func mirrored(b *Box) (x, y bool) {
+	s := b.Style
+	rtl := s.Direction == "rtl"
+	switch s.WritingMode {
+	case "vertical-rl", "sideways-rl":
+		on := isFlex(b) || gridTurned(b)
+		return on, on && rtl
+	case "vertical-lr":
+		return false, (isFlex(b) || gridTurned(b)) && rtl
+	case "sideways-lr":
+		return false, (isFlex(b) || gridTurned(b)) && !rtl
+	}
+	return rtl, false
+}
+
+// gridTurned says whether b is a vertical flow's grid, its columns going
+// down and its rows across: the engine lays it out with one as the other
+// (turnGrid). (Not with subgrids in it.)
+func gridTurned(b *Box) bool {
+	if !isGrid(b) || turn(b.Style.WritingMode) == 0 || isSubgrid(b) {
+		return false
+	}
+	for _, c := range b.Children {
+		if c.Style != nil && isSubgrid(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// turnGrid makes grid root's columns its rows, and its items' too.
+func turnGrid(root *zl.Node) {
+	s := &root.Style
+	s.Columns, s.Rows = s.Rows, s.Columns
+	s.AutoColumns, s.AutoRows = s.AutoRows, s.AutoColumns
+	s.AlignItems, s.JustifyItems = s.JustifyItems, s.AlignItems
+	s.AlignContent, s.JustifyContent = s.JustifyContent, s.AlignContent
+	s.Gap[0], s.Gap[1] = s.Gap[1], s.Gap[0]
+	s.FlowColumn = !s.FlowColumn
+	for _, c := range root.Children {
+		cs := &c.Style
+		cs.Column, cs.Row = cs.Row, cs.Column
+		cs.AlignSelf, cs.JustifySelf = cs.JustifySelf, cs.AlignSelf
+	}
+}
+
 func isGrid(b *Box) bool {
 	k := b.Style.Display.Kind
 	return b.Replaced == nil && (k == style.DisplayGrid || k == style.DisplayInlineGrid)
@@ -160,6 +216,15 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	st.Padding = zl.Edges{Left: c.B[3] + c.P[3], Right: c.B[1] + c.P[1], Top: c.B[0] + c.P[0], Bottom: c.B[2] + c.P[2]}
 	st.Margin = zl.Edges{Left: c.M[3], Right: c.M[1], Top: c.M[0], Bottom: c.M[2]}
 	st.MarginAuto = [4]bool{s.Margin[3].IsAuto(), s.Margin[1].IsAuto(), s.Margin[0].IsAuto(), s.Margin[2].IsAuto()}
+	mx, my := mirrored(c.Parent)
+	if mx {
+		st.Margin.Left, st.Margin.Right = st.Margin.Right, st.Margin.Left
+		st.MarginAuto[0], st.MarginAuto[1] = st.MarginAuto[1], st.MarginAuto[0]
+	}
+	if my {
+		st.Margin.Top, st.Margin.Bottom = st.Margin.Bottom, st.Margin.Top
+		st.MarginAuto[2], st.MarginAuto[3] = st.MarginAuto[3], st.MarginAuto[2]
+	}
 	st.Size = [2]zl.Dimension{dim(s.Width, cw, ah), dim(s.Height, ch, av)}
 	st.MinSize = [2]zl.Dimension{dim(s.MinWidth, cw, ah), dim(s.MinHeight, ch, av)}
 	st.MaxSize = [2]zl.Dimension{dim(s.MaxWidth, cw, ah), dim(s.MaxHeight, ch, av)}
@@ -198,7 +263,7 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	if flex {
 		st.Grow, st.Shrink = s.FlexGrow, s.FlexShrink
 		main := cw
-		if col := strings.HasPrefix(c.Parent.Style.FlexDirection, "column"); col {
+		if flexColumn(c.Parent) {
 			main = ch
 		}
 		switch b := s.FlexBasis; {
@@ -210,7 +275,7 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 				st.Basis = zl.Auto
 			} else {
 				add := ah
-				if strings.HasPrefix(c.Parent.Style.FlexDirection, "column") {
+				if flexColumn(c.Parent) {
 					add = av
 				}
 				st.Basis = zl.Length(max(0, b.Resolve(main)) + add)
@@ -251,7 +316,7 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	if isFlex(b) {
 		st.Display = zl.Flex
 		st.Direction = zl.Row
-		if strings.HasPrefix(s.FlexDirection, "column") {
+		if flexColumn(b) {
 			st.Direction = zl.Column
 		}
 		st.Reverse = strings.HasSuffix(s.FlexDirection, "-reverse")
@@ -304,6 +369,11 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		}
 		if !isNaN(kh) {
 			return [2]float32{w, kh}
+		}
+		if avail[1].IsMinContent() && !c.Style.Height.IsAuto() {
+			// Its content's height, whatever its own: a column's items
+			// shrink down to that (css-flexbox 4.5).
+			return [2]float32{w, l.contentHeight(c, w, cw, ch)}
 		}
 		return [2]float32{w, l.heightAt(c, w, cw, ch)}
 	}
@@ -400,6 +470,28 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	return h
 }
 
+// contentHeight is heightAt as if c's height were auto.
+func (l *Layout) contentHeight(c *Box, w, cw, ch float32) float32 {
+	cw = max(cw, 0)
+	if !finite(w) {
+		_, w = l.preferred(c)
+	}
+	k := hkey{c, w, cw, ch, 1}
+	if h, ok := l.heights[k]; ok {
+		return h
+	}
+	own := c.Style
+	s := *own
+	s.Height = style.Length{Kind: style.Auto}
+	c.Style = &s
+	l.measuring++ // (never kept as its layout in full)
+	h := l.measureHeight(c, w, cw, ch, k)
+	l.measuring--
+	c.Style = own
+	c.fullAt = nil
+	return h
+}
+
 // cbUsed is what of a containing block cw by ch an item laid out w wide
 // has its height depend on (for keying what it measured): the width if
 // its padding is a percentage of it, the height if its height, min or max
@@ -464,10 +556,14 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	zl.ComputeExact(root, zl.Definite(w), hAvail)
 	if l.measuring == 0 && !isFlex(b) {
 		b.Tracks = root.Tracks
+		if gridTurned(b) {
+			b.Tracks[0], b.Tracks[1] = b.Tracks[1], b.Tracks[0]
+		}
 	}
 	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
 	pctH := pct
-	col := isFlex(b) && strings.HasPrefix(b.Style.FlexDirection, "column")
+	col := isFlex(b) && flexColumn(b)
+	mx, my := mirrored(b)
 	b.Baseline, b.LastBaseline = -1, -1
 	for i, c := range kids {
 		n := root.Children[i].Layout
@@ -495,9 +591,15 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		c.forced, c.indefH = nil, false
 		c.M = m
 		c.X, c.Y = left+n.X, top+n.Y
+		if mx {
+			c.X = left + w - n.X - n.W
+		}
+		if my {
+			c.Y = top + root.Layout.H - n.Y - n.H
+		}
 	}
 	h := root.Layout.H
-	if isFlex(b) && !strings.HasPrefix(b.Style.FlexDirection, "column") {
+	if isFlex(b) && !flexColumn(b) {
 		if bottom := baselineAlign(b, kids, root); ownH < 0 && bottom-top > h {
 			h = bottom - top
 		}
@@ -562,6 +664,18 @@ func compressibleControl(c *Box) bool {
 // container goes in its content box, as if it were its only item: a
 // fraction of the free space across and down.
 func staticAlign(b, c *Box) [2]float32 {
+	at := staticAlignLTR(b, c)
+	mx, my := mirrored(b)
+	if mx {
+		at[0] = 1 - at[0]
+	}
+	if my {
+		at[1] = 1 - at[1]
+	}
+	return at
+}
+
+func staticAlignLTR(b, c *Box) [2]float32 {
 	frac := func(v string, reverse bool) float32 {
 		var f float32
 		switch lastWord(v) {
@@ -583,11 +697,15 @@ func staticAlign(b, c *Box) [2]float32 {
 		return own
 	}
 	if isGrid(b) {
-		return [2]float32{frac(self(cs.JustifySelf, s.JustifyItems), false), frac(self(cs.AlignSelf, s.AlignItems), false)}
+		at := [2]float32{frac(self(cs.JustifySelf, s.JustifyItems), false), frac(self(cs.AlignSelf, s.AlignItems), false)}
+		if gridTurned(b) {
+			at[0], at[1] = at[1], at[0]
+		}
+		return at
 	}
 	main := frac(s.JustifyContent, strings.HasSuffix(s.FlexDirection, "-reverse"))
 	cross := frac(self(cs.AlignSelf, s.AlignItems), s.FlexWrap == "wrap-reverse")
-	if strings.HasPrefix(s.FlexDirection, "column") {
+	if flexColumn(b) {
 		return [2]float32{cross, main}
 	}
 	return [2]float32{main, cross}
@@ -643,7 +761,11 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 	flex := isFlex(b)
 	var g *gridSetup
 	if !flex {
-		g = newGridSetup(b, w, ownH)
+		if gridTurned(b) {
+			g = newGridSetup(b, ownH, w)
+		} else {
+			g = newGridSetup(b, w, ownH)
+		}
 		g.apply(&root.Style)
 		for a, on := range subgrid(b) {
 			if t := b.sub[a]; on && t != nil {
@@ -665,6 +787,9 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 			l.subgridNode(c, n, w, pct)
 		}
 		root.Children = append(root.Children, n)
+	}
+	if gridTurned(b) {
+		turnGrid(root)
 	}
 	return root, kids
 }
@@ -692,8 +817,14 @@ func (l *Layout) subgridNode(c *Box, n *zl.Node, w, pct float32) {
 // flexGridPreferred is a flex or grid container's min- and max-content
 // widths.
 func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
+	h := float32(-1)
+	if isGrid(b) && definite(b.Style.Height, -1) {
+		// (how many columns its items need can depend on its rows)
+		edges(b, 0)
+		h = contentSize(b, b.Style.Height, -1, false)
+	}
 	for i, a := range []zl.AvailableSpace{zl.MinContent, zl.MaxContent} {
-		root, _ := l.engineTree(b, -1, -1, -1, -1)
+		root, _ := l.engineTree(b, -1, h, h, -1)
 		root.Style.Size[0] = zl.Auto
 		w := zl.ComputeWidth(root, a)
 		if i == 0 {
