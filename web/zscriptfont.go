@@ -3,7 +3,6 @@
 package web
 
 import (
-	"net/url"
 	"slices"
 	"time"
 
@@ -28,16 +27,6 @@ func (e *scriptEnv) parseFont(s string) (style.Font, bool) {
 		st = style.New(css.Env{Width: 800, Height: 600})
 	}
 	return st.CanvasFont(s, 16)
-}
-
-// fontBase is what a FontFace's URLs are relative to.
-func (e *scriptEnv) fontBase() *url.URL {
-	if b := e.baseOf(e.d.dom); b != nil {
-		if u, err := url.Parse(b.String()); err == nil {
-			return u
-		}
-	}
-	return e.d.url
 }
 
 // setupFonts gives the prelude document.fonts' workings. Faces go by

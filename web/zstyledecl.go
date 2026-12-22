@@ -29,8 +29,10 @@ type styleSrc struct {
 // inlineSrc is element n's style attribute.
 func inlineSrc(e *scriptEnv, n *dom.Node) styleSrc {
 	return styleSrc{
-		read: func() string { return n.Attr("style") },
+		read: n.InlineStyle,
 		write: func(s string) {
+			e.cssom = true
+			defer func() { e.cssom = false }()
 			if s == "" {
 				n.RemoveAttr("style")
 				return

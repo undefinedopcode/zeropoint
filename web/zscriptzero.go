@@ -74,6 +74,9 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
+	if ps := z.stylePolicies(d); governsStyle(ps) {
+		st.ImportOK = func(u string) bool { return d.importOK(ps, u) }
+	}
 	old := d.styler
 	if old != nil && d.dom.Styles == old {
 		st.Reuse(old) // (the same document's, its sheets changed)
@@ -167,6 +170,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 	defer e.spend(&e.cost.sheets, time.Now())
 	d.sheets.prefetch(d.dom, d.base)
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
+	e.importsReport()
 	z.mergeFonts(d, z.env(z.viewW, z.viewH, z.dark))
 	if d.sheets.pending() {
 		go func(l *sheetLoader) {

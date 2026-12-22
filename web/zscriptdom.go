@@ -880,6 +880,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.method(node, "cloneNode", func(n *dom.Node, c js.Call) any {
 		y := n.Clone(c.Arg(0).Truthy())
 		e.cloneValues(n, y)
+		e.stylesCloned(n, y)
 		if !e.inTemplate(n) { // (a template's contents are an inert document's)
 			e.upgradeCloned(y)
 		}

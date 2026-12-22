@@ -48,7 +48,8 @@ type sheetLoader struct {
 	deadline time.Time
 
 	mu     sync.Mutex
-	quirks bool // the document's in quirks mode (see styleType)
+	csp    []*cspPolicy // the response's policies
+	quirks bool         // the document's in quirks mode (see styleType)
 	sheets map[string]*sheetFetch
 	late   bool // one was given up on: apply it when it comes
 }
@@ -190,7 +191,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL) {
 	doc.Root.WalkShadow(func(n *dom.Node) bool {
 		if n.Is(atom.Link) {
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
-			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") {
+			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
 				if u, err := base.Parse(strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
 					l.start(u.String())
 				}
@@ -511,10 +512,11 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	}
 	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
 	z.setFeaturePolicy(r.Header.Values("Permissions-Policy"))
+	sheets.csp = headerCSP(r.Header)
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
 		if d != nil {
 			d.referrer = ref
-			d.csp = headerCSP(r.Header)
+			d.csp = sheets.csp
 			z.docMeta(d)
 		}
 		return d, err

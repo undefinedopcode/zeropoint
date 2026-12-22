@@ -54,6 +54,10 @@ type rule struct {
 
 // Styler computes the styles of a document's elements.
 type Styler struct {
+	// ImportOK, if set, says whether an @import may load (a page's
+	// policies').
+	ImportOK func(u string) bool
+
 	env    css.Env
 	envSet bool
 	rules  []*rule
@@ -689,7 +693,7 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), own: true})
 			}
 		}
-		if src := n.Attr("style"); src != "" {
+		if src := n.InlineStyle(); src != "" {
 			for _, cd := range st.prepare(css.ParseDecls(src)) {
 				cd := cd
 				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), ctx: 1, inline: true,

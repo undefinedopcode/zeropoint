@@ -119,6 +119,7 @@ func (e *scriptEnv) setupCustomElements() {
 
 	d := e.d.dom
 	d.Inserted = func(n *dom.Node) {
+		e.stylesIn(n)
 		e.sheetsMoved(n)
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
@@ -165,6 +166,13 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if name == "style" && len(e.csp) > 0 {
+			if e.cssom {
+				e.styleSet(n, n.Attr("style"))
+			} else {
+				e.styleAttr(n, old)
+			}
+		}
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)
 		}

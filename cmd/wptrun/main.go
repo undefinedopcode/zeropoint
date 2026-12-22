@@ -262,10 +262,20 @@ func startServer() (stop func()) {
 	if err := cmd.Start(); err != nil {
 		log.Fatal("wpt serve: ", err)
 	}
-	stop = func() {
+	done, stopping := make(chan struct{}), make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(done)
+		select {
+		case <-stopping:
+		default: // (what's run without it only times out)
+			killGroup(cmd)
+			log.Fatalf("wpt serve died: a port still in use, perhaps (its log is %s)", logf.Name())
+		}
+	}()
+	stop = sync.OnceFunc(func() {
+		close(stopping)
 		cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func() { cmd.Wait(); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
@@ -278,7 +288,7 @@ func startServer() (stop func()) {
 		}
 		logf.Close()
 		os.Remove(logf.Name())
-	}
+	})
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {

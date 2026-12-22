@@ -635,7 +635,7 @@
     set: function (v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
   });
   function sheetOf(el) {
-    if (!el.isConnected) return null;
+    if (!el.isConnected || host.sheetRefused && host.sheetRefused(el)) return null;
     var c = elSheets.get(el);
     if (el.localName === "style") {
       var text = el.textContent;

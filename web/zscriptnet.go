@@ -344,6 +344,17 @@ func (e *scriptEnv) setupNet() {
 	})
 	// styleSheet: a <style>'s sheet as a script changed it, made when the
 	// element's text was base.
+	// sheetRefused(el): whether a <style> or link's sheet is refused.
+	host.SetOperation("sheetRefused", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		v := ""
+		if n != nil && n.Tag == "style" {
+			v = n.TextContent()
+		} else if n != nil {
+			v = n.Attr("href")
+		}
+		return js.Bool(n != nil && n.Doc().Refused(n, false, v))
+	})
 	// sheetSrc(link): its sheet's text; null with none come, false if it's
 	// another origin's (and not asked for with CORS).
 	host.SetOperation("sheetSrc", 0, func(c js.Call) js.Value {

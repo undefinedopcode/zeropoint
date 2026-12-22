@@ -1,6 +1,6 @@
 package web
 
-// Content Security Policy for scripts: a document's policies (its
+// Content Security Policy for scripts (cspstyle.go has styles'): a document's policies (its
 // response's Content-Security-Policy headers, and <meta http-equiv>s,
 // each from where it is on) say which scripts may run: inline ones (by
 // 'unsafe-inline', a nonce or a hash), ones from URLs (by source list),
@@ -215,9 +215,13 @@ type cspViolation struct {
 // cspCheck checks a script against the document's policies: whether it
 // may run, and the violations found (to report).
 func (e *scriptEnv) cspCheck(ok func(list []string) bool, kind, blocked, sample string) (bool, []cspViolation) {
+	return checkCSP(e.csp, ok, kind, blocked, sample)
+}
+
+func checkCSP(ps []*cspPolicy, ok func(list []string) bool, kind, blocked, sample string) (bool, []cspViolation) {
 	allowed := true
 	var vs []cspViolation
-	for _, p := range e.csp {
+	for _, p := range ps {
 		name, list, has := p.directive(kind)
 		if !has || ok(list) {
 			continue
@@ -306,8 +310,9 @@ func (e *scriptEnv) cspScript(n *dom.Node, src, text string, parser bool) (bool,
 	return ok, func() { e.cspReport(vs, n, "load the script '"+src+"'") }
 }
 
-// cspPreloadOK says whether a <link rel=preload as=style> may load src.
-func (e *scriptEnv) cspPreloadOK(n *dom.Node, src string) bool {
+// cspSheetOK says whether a <link> (rel=stylesheet, or preload as=style)
+// may load src.
+func (e *scriptEnv) cspSheetOK(n *dom.Node, src string) bool {
 	if len(e.csp) == 0 {
 		return true
 	}
@@ -316,7 +321,7 @@ func (e *scriptEnv) cspPreloadOK(n *dom.Node, src string) bool {
 		return false
 	}
 	nonce := n.Attr("nonce")
-	ok, vs := e.cspCheck(func(l []string) bool { return urlOK(l, u, e.d.url, nonce) }, "style-src-elem", src, "")
+	ok, vs := e.cspCheck(func(l []string) bool { return styleURLOK(l, u, e.d.url, nonce) }, "style-src-elem", src, "")
 	e.cspReport(vs, n, "load the stylesheet '"+src+"'")
 	return ok
 }
@@ -369,18 +374,25 @@ func (e *scriptEnv) resolveIf(src string) string {
 // cspMeta takes a <meta http-equiv=content-security-policy>'s policy, if
 // n is one (in the head, as one counts only there).
 func (e *scriptEnv) cspMeta(n *dom.Node) {
-	if !n.Is(atom.Meta) || n.Namespace != "" || e.ran[n] || !strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy") {
+	if e.ran[n] {
 		return
 	}
-	e.ran[n] = true
+	if s, ok := metaCSP(n); ok {
+		e.ran[n] = true
+		e.csp = append(e.csp, parseCSP(s, false, true)...)
+	}
+}
+
+// metaCSP is the policy a <meta> gives, if it's one that does.
+func metaCSP(n *dom.Node) (string, bool) {
+	if !n.Is(atom.Meta) || n.Namespace != "" || !strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy") {
+		return "", false
+	}
 	in := false
 	for p := n.Parent; p != nil; p = p.Parent {
 		if p.Is(atom.Head) {
 			in = true
 		}
 	}
-	if !in || !n.HasAttr("content") {
-		return
-	}
-	e.csp = append(e.csp, parseCSP(n.Attr("content"), false, true)...)
+	return n.Attr("content"), in && n.HasAttr("content")
 }

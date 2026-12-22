@@ -102,6 +102,9 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			var sh *css.Sheet
 			media := mediaAttr(n)
 			text := n.TextContent()
+			if n.Doc().Refused(n, false, text) {
+				return false
+			}
 			if d := n.Doc(); d != nil {
 				if o, ok := d.CSSOM[n]; ok && o[0] == text {
 					text = o[1] // as a script changed it
@@ -130,7 +133,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 				return false
 			}
 			href := strings.TrimSpace(n.Attr("href"))
-			if href == "" || base == nil {
+			if href == "" || base == nil || n.Doc().Refused(n, false, n.Attr("href")) {
 				return false
 			}
 			u, err := base.Parse(href)
@@ -191,7 +194,7 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 			break
 		}
 		u, err := base.Parse(imp.URL)
-		if err != nil || seen[u.String()] {
+		if err != nil || seen[u.String()] || st.ImportOK != nil && !st.ImportOK(u.String()) {
 			continue
 		}
 		src, err := fetch(u.String())

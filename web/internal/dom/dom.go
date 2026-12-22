@@ -199,6 +199,13 @@ type Document struct {
 	// (insertRule…): what the element's text was then, and the sheet's.
 	// The sheet's text is used while the element's is unchanged.
 	CSSOM map[*Node][2]string
+	// NoStyle are the styles the page's Content Security Policy refuses:
+	// a <style>'s text, a <link>'s href or a style attribute, as it was;
+	// StyleOK those allowed as they are (set by CSSOM).
+	NoStyle, StyleOK map[StyleOf]string
+	// KeptStyle is the style an element whose attribute is refused has:
+	// what it had before.
+	KeptStyle map[*Node]string
 	// Version counts changes, for caches; Shape the ones that may change
 	// the boxes the tree makes (nodes added, removed or with new text,
 	// attributes other than those styles and scripts alone read), not
@@ -1075,4 +1082,30 @@ func (n *Node) ClearLayout() {
 // other space separates.
 func ASCIIFields(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' })
+}
+
+// StyleOf is an element's style attribute (Attr), or the sheet it is.
+type StyleOf struct {
+	Node *Node
+	Attr bool
+}
+
+// InlineStyle is what an element's style attribute gives it: what it says,
+// unless the page's policy refuses it.
+func (n *Node) InlineStyle() string {
+	s := n.Attr("style")
+	if s != "" && n.doc.Refused(n, true, s) {
+		return n.doc.KeptStyle[n]
+	}
+	return s
+}
+
+// Refused says whether n's style attribute (attr) or sheet, v, is refused
+// (NoStyle).
+func (d *Document) Refused(n *Node, attr bool, v string) bool {
+	if d == nil || len(d.NoStyle) == 0 {
+		return false
+	}
+	x, ok := d.NoStyle[StyleOf{n, attr}]
+	return ok && x == v
 }

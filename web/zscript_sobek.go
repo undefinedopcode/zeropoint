@@ -53,6 +53,8 @@ var scriptIfaces string
 
 // scriptEnv is a document's scripting: its JS runtime and event loop.
 type scriptEnv struct {
+	// cssom: a style attribute is being set through CSSOM (el.style)
+	cssom bool
 	// toggles are the <details> with a toggle event to come, and
 	// whether each was open.
 	toggles map[*dom.Node]bool

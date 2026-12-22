@@ -53,6 +53,8 @@ var scriptIfaces string
 
 // scriptEnv is a document's scripting: its JS runtime and event loop.
 type scriptEnv struct {
+	// cssom: a style attribute is being set through CSSOM (el.style)
+	cssom bool
 	// toggles are the <details> with a toggle event to come, and
 	// whether each was open.
 	toggles map[*dom.Node]bool
@@ -180,8 +182,8 @@ type scriptEnv struct {
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn, excFn js.Value
-	canvasInFn                                                                       js.Value      // (zscriptoffscreen.go)
-	offscreen                                                                        []*canvasLink // OffscreenCanvases here drawing for placeholders
+	canvasInFn                                                                              js.Value      // (zscriptoffscreen.go)
+	offscreen                                                                               []*canvasLink // OffscreenCanvases here drawing for placeholders
 	// IndexedDB's: the key its databases are kept under ("" an opaque
 	// origin), the hook its events come to the scripts by, and the
 	// transactions' deactivation once a task's done (armed: due).
@@ -946,6 +948,13 @@ func (e *scriptEnv) changed(n *dom.Node) {
 	}
 	e.shape = e.d.dom.Shape
 	e.domDirty = true
+	if governsStyle(e.csp) {
+		for x := n; x != nil; x = x.Parent {
+			if x.Is(atom.Style) {
+				e.stylesIn(x)
+			}
+		}
+	}
 	// A style element's text or attributes, or a link's: the sheets.
 	// (Elements put in or taken out are inserted's and removed's to
 	// say: here n is their parent, and a <head> taking a script, as
@@ -1015,6 +1024,8 @@ type scriptSource struct {
 	// link: not a script but a <link>, whose sheet's load is told of
 	// from here on
 	link bool
+	// note: only something to say in its turn
+	note func()
 	// refused: the page's CSP refused it (this reports it, in its turn);
 	// report: reports what it violated of report-only policies
 	refused, report func()
@@ -1071,6 +1082,13 @@ func (e *scriptEnv) startScripts() {
 			return false
 		}
 		e.cspMeta(n)
+		if governsStyle(e.csp) && n.Type == dom.ElementNode {
+			for _, c := range checkStyles(e.csp, n, e.d.url, e.fontBase()) {
+				if len(c.vs) > 0 && !(c.elem && n.Is(atom.Link)) {
+					list = append(list, &scriptSource{n: n, note: func() { e.styleRefused(n, c) }})
+				}
+			}
+		}
 		if n.Is(atom.Link) {
 			// (its load event, not before the scripts above it have run)
 			list = append(list, &scriptSource{n: n, link: true})
@@ -1145,7 +1163,12 @@ func (e *scriptEnv) startScripts() {
 		}
 		e.post(func() {
 			e.parsing = true
+			e.importsReport()
 			for i, s := range list {
+				if s.note != nil {
+					s.note()
+					continue
+				}
 				if e.ran[s.n] {
 					continue
 				}
@@ -1580,10 +1603,15 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	}
 	load := &linkLoad{key}
 	e.linkURLs[x] = load
-	if preload && !e.cspPreloadOK(x, u) {
+	if (preload || governsStyle(e.csp)) && !e.cspSheetOK(x, u) {
+		if !preload {
+			noStyle(e.d.dom, x, []styleCheck{{val: x.Attr("href"), elem: true}})
+			e.sheetsDirty = true
+		}
 		e.post(func() { e.fireOn(x, "error", false) })
 		return
 	}
+	delete(e.d.dom.NoStyle, dom.StyleOf{Node: x})
 	f := e.d.sheets.start(u)
 	late := false
 	select {

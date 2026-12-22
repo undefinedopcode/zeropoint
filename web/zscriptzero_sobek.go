@@ -74,6 +74,9 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
+	if ps := z.stylePolicies(d); governsStyle(ps) {
+		st.ImportOK = func(u string) bool { return d.importOK(ps, u) }
+	}
 	old := d.styler
 	if old != nil && d.dom.Styles == old {
 		st.Reuse(old) // (the same document's, its sheets changed)

@@ -354,6 +354,12 @@ type zeroDoc struct {
 	timing *navTiming
 	// fonts are its web fonts.
 	fonts *fontSet
+	// stylePolicies are the policies the page came with, if they have a
+	// say in styles; importsBad the @imports refused, to report, and
+	// importsTold those that were.
+	stylePolicies []*cspPolicy
+	importsBad    []styleCheck
+	importsTold   map[string]bool
 	// motion is its transitions and animations.
 	motion *motion
 	// lateSheets says sheets that came too late for it have now come:
@@ -642,6 +648,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	if d.title == "" {
 		d.title = pathBase(u)
 	}
+	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
 	l.prefetch(doc, d.base)
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))
