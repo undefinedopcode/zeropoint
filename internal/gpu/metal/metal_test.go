@@ -97,3 +97,29 @@ func TestPerspective(t *testing.T) {
 		}
 	}
 }
+
+// Layers with Plus are added to what's there: two halves of the same
+// opaque colour in a group make it whole.
+func TestPlus(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	var l render.List
+	all := render.Rect{W: 40, H: 40}
+	group := l.BeginLayer(all)
+	for _, plus := range []bool{false, true} {
+		ly := l.BeginLayer(all)
+		l.AddQuad(render.Quad{Rect: all, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+		l.EndLayer(ly, 0.5)
+		l.Layers[ly].Plus = plus
+	}
+	l.EndLayer(group, 1)
+	r.Draw(&l, nil, 40, 40)
+	px := r.ReadPixels(20, 20, 1, 1, 40)
+	r.Present()
+	if len(px) < 4 || px[0] < 250 || px[3] < 250 || px[1] > 5 {
+		t.Errorf("two halves added: %v, want opaque red", px)
+	}
+}
