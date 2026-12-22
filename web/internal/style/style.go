@@ -29,6 +29,8 @@ type Inherited struct {
 	// ImageRendering and SkipInk are image-rendering's and
 	// text-decoration-skip-ink's.
 	ImageRendering, SkipInk string
+	// TextOrientation is text-orientation (kept as said).
+	TextOrientation string
 	// Zoom is the effective zoom (its own zoom times its parent's; 0 is
 	// 1): lengths in absolute units and images' natural sizes are
 	// multiplied by it.

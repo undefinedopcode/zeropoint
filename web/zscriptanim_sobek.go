@@ -18,12 +18,37 @@ func (e *scriptEnv) setupAnim() {
 	host, z, vm := e.hostObj, e.z, e.vm
 	host.Set("animNow", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(z.timelineNow()) })
 	host.Set("animSet", func(c sobek.FunctionCall) sobek.Value {
-		z.animSet(e.d, e.nodeOf(c.Argument(0)), int(c.Argument(1).ToFloat()), c.Argument(2).String())
+		z.animSet(e.d, e.nodeOf(c.Argument(0)), c.Argument(1).String(), int(c.Argument(2).ToFloat()), c.Argument(3).String())
 		return sobek.Undefined()
 	})
 	host.Set("animDrop", func(c sobek.FunctionCall) sobek.Value {
-		z.animDrop(e.d, e.nodeOf(c.Argument(0)), int(c.Argument(1).ToFloat()))
+		z.animDrop(e.d, e.nodeOf(c.Argument(0)), c.Argument(1).String(), int(c.Argument(2).ToFloat()))
 		return sobek.Undefined()
+	})
+	host.Set("cssAnims", func(c sobek.FunctionCall) sobek.Value {
+		ns, infos := z.cssAnims(e.d)
+		if len(ns) == 0 {
+			return sobek.Null()
+		}
+		b, _ := json.Marshal(infos)
+		return vm.NewArray(string(b), e.nodeArray(ns))
+	})
+	host.Set("cssAnimNow", func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(z.cssAnimNow(e.d, int(c.Argument(0).ToFloat())))
+	})
+	host.Set("cssAnimSet", func(c sobek.FunctionCall) sobek.Value {
+		z.cssAnimSet(e.d, int(c.Argument(0).ToFloat()), c.Argument(1).String())
+		return sobek.Undefined()
+	})
+	host.Set("cssAnimFrames", func(c sobek.FunctionCall) sobek.Value {
+		b, _ := json.Marshal(z.cssAnimFrames(e.d, int(c.Argument(0).ToFloat())))
+		return vm.ToValue(string(b))
+	})
+	host.Set("pseudoSelector", func(c sobek.FunctionCall) sobek.Value {
+		if p, ok := pseudoSelector(c.Argument(0).String()); ok {
+			return vm.ToValue(p)
+		}
+		return sobek.Null()
 	})
 	host.Set("animCommit", func(c sobek.FunctionCall) sobek.Value {
 		b, _ := json.Marshal(z.animCommit(e.d, e.nodeOf(c.Argument(0)), c.Argument(1).String()))

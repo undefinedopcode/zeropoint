@@ -94,6 +94,8 @@ type Node struct {
 	// Observers holds scripts' MutationObserver registrations on the
 	// node; dom doesn't look inside.
 	Observers any
+	// Pseudo is set on a node that stands for a pseudo-element.
+	Pseudo *PseudoElement
 	// Script is the script engine's object for the node (it lives as
 	// long as the node); dom doesn't look inside.
 	Script any

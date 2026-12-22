@@ -158,7 +158,9 @@ func (pt *painter) effects(b *Box) func() {
 		}
 	}
 	shape := s.ClipShape
-	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && clip == nil && len(s.Mask) == 0 && shape == nil {
+	plus := s.MixBlendMode == "plus-lighter"
+	group := s.Isolation == "isolate" && addsIn(b)
+	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && clip == nil && len(s.Mask) == 0 && shape == nil && !plus && !group {
 		return none
 	}
 	if op <= 0 {
@@ -200,7 +202,7 @@ func (pt *painter) effects(b *Box) func() {
 			shapeArea = im.Rect
 		}
 	}
-	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0 || shape != nil
+	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0 || shape != nil || plus || group
 	if !needLayer {
 		return func() {
 			for range clips {
@@ -276,7 +278,7 @@ func (pt *painter) effects(b *Box) func() {
 		if turn {
 			ly2.Transform, ly2.Persp, ly2.Clip = dxf, dpersp, fclip
 		}
-		ly2.Mask = masks
+		ly2.Mask, ly2.Plus = masks, plus
 		l.EndLayer(ly, op)
 	}
 }

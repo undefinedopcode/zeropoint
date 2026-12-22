@@ -70,7 +70,10 @@ type Zero struct {
 	// frameNow is the frame's time (UI thread; zero outside a paint), and
 	// moving says transitions or animations want the next frame.
 	frameNow time.Time
-	moving   bool
+	// stepDue: animation frame callbacks are about to run: animations
+	// step to now for them.
+	stepDue bool
+	moving  bool
 	// Scripts' work (zerowork.go): the toolkit runs it (Work), with
 	// yieldFn while it does; yielding in its turn; later, input that
 	// came in one; the turns counted, and their time.
@@ -1009,6 +1012,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	z.motionOf(d)
 	z.checkedStates(d)
 	d.styler.Compute(d.dom)
+	z.vtStyle(d)
 	clear(d.styler.Changes) // restyling scripts asked for: laid out now
 	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
@@ -1151,7 +1155,7 @@ func (z *Zero) linkAt(x, y float32) string {
 	if z.page == nil || z.cur == nil {
 		return ""
 	}
-	n, _ := z.page.Hit(x, y, z.scrollY)
+	n, _ := z.hitAt(x, y)
 	for n = element(n); n != nil; n = dom.FlatParentElement(n) {
 		if (n.Is(atom.A) || n.Is(atom.Area)) && n.HasAttr("href") {
 			z.linkEl = n
@@ -1371,7 +1375,7 @@ func (z *Zero) doWheel(dx, dy float32, mods zp.Mods) bool {
 		return true
 	}
 	if z.page != nil {
-		if _, b := z.page.Hit(z.px, z.py, z.scrollY); b != nil {
+		if _, b := z.hitAt(z.px, z.py); b != nil {
 			if n, from, ok := z.page.ScrollWith(b, dx, dy); ok {
 				z.wheeled(n, from)
 				return true

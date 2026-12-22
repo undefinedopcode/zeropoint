@@ -1085,7 +1085,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		var out []*dom.Node
 		if z.page != nil {
 			seen := map[*dom.Node]bool{}
-			for _, h := range z.page.HitAll(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY) {
+			for _, h := range z.hitAllAt(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat())) {
 				if el := element(h); el != nil {
 					if el = retarget(el, nil); !seen[el] {
 						seen[el] = true
@@ -1105,7 +1105,7 @@ func (e *scriptEnv) setupDocument(doc *sobek.Object) {
 		if z.page == nil {
 			return nil
 		}
-		hit, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		hit, _ := z.hitAt(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()))
 		if el := element(hit); el != nil {
 			return retarget(el, nil)
 		}
@@ -1477,7 +1477,11 @@ func (e *scriptEnv) setupWindow(target *sobek.Object) {
 	}
 	g.Set("getComputedStyle", func(c sobek.FunctionCall) sobek.Value {
 		n := e.argNode(c, 0)
-		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n}), "CSSStyleDeclaration")
+		pseudo := ""
+		if a := c.Argument(1); !sobek.IsUndefined(a) && !sobek.IsNull(a) {
+			pseudo = pseudoArg(a.String())
+		}
+		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n, pseudo: pseudo}), "CSSStyleDeclaration")
 	})
 	g.Set("matchMedia", func(c sobek.FunctionCall) sobek.Value {
 		q := c.Argument(0).String()

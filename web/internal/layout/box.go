@@ -175,6 +175,8 @@ type Replaced struct {
 	// Media: an <audio> or <video> (the engine paints its frame and its
 	// controls; URL is a video's poster).
 	Media bool
+	// Pic: a view transition's captured picture.
+	Pic *Picture
 }
 
 // BlockLevel says whether the box stacks in block flow.
@@ -210,6 +212,7 @@ type Images func(url string) (w, h int, ok bool)
 
 // builder makes the box tree.
 type builder struct {
+	pics     map[*dom.Node]*Picture // (BuildPseudo's)
 	counters map[string][]counter
 	quotes   int // open-quote depth
 	resolve  func(string) string
@@ -493,6 +496,12 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 
 // replaced is what a replaced element shows, or nil if n isn't one.
 func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
+	if n.Pseudo != nil {
+		if p := b.pics[n]; p != nil {
+			return &Replaced{Pic: p, DefaultW: p.W, DefaultH: p.H}
+		}
+		return nil
+	}
 	if n.Namespace == "svg" && n.Tag == "svg" {
 		r := &Replaced{DefaultW: 300, DefaultH: 150, URL: inlineSVG(n, s)}
 		// The viewBox gives it an aspect ratio, if not a size.

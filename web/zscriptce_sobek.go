@@ -629,7 +629,7 @@ func (e *scriptEnv) setupShadow(el *sobek.Object) {
 		if z.page == nil {
 			return nil
 		}
-		hit, _ := z.page.Hit(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()), z.scrollY)
+		hit, _ := z.hitAt(float32(c.Argument(0).ToFloat()), float32(c.Argument(1).ToFloat()))
 		x := element(hit)
 		if x == nil {
 			return nil

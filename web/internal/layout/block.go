@@ -63,6 +63,11 @@ type Page struct {
 	// Grab, if set, takes the elements with a view-transition-name out of
 	// what Paint paints (capture.go).
 	Grab *Grab
+	// Unhit are elements a hit test passes over, with what's in them (a
+	// view transition shows pictures of them instead).
+	Unhit map[*dom.Node]string
+	// Clear: painting leaves what's under the page (no canvas colour).
+	Clear bool
 	// Scroll are the scroll containers' offsets, by element: the
 	// engine's, kept across layouts.
 	Scroll map[*dom.Node][2]float32

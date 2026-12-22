@@ -48,6 +48,10 @@ type motion struct {
 	// scripts are the animations scripts made (webanim.go), by element
 	// and id.
 	scripts map[*dom.Node]map[int]*scriptAnim
+	// given are the CSS animations and transitions scripts have objects
+	// for (webcssanim.go), by id; lastID the last one given.
+	given  map[int]*cssAnim
+	lastID int
 }
 
 type motionEvent struct {
@@ -78,6 +82,12 @@ type transition struct {
 	from, to *style.Style
 	start    time.Time
 	t        style.Transition
+	// for scripts (webcssanim.go): its id and property, whether it
+	// ended, and, once a script has changed it, how it goes.
+	id   int
+	prop string
+	done bool
+	ctl  *scriptAnim
 }
 
 type anim struct {
@@ -88,6 +98,10 @@ type anim struct {
 	paused time.Time
 	// started and ended: its events were sent.
 	started, ended bool
+	// for scripts (webcssanim.go): its id, how often its timing and its
+	// play state changed, and, once a script has changed it, how it goes.
+	id, rev, plays int
+	ctl            *scriptAnim
 	// tracks are each property's keyframes, and kf their styles (nil
 	// until wanted; dropped when the element's style, or its parent's,
 	// is no longer what they were made over: kfBase and kfParent).
@@ -132,6 +146,9 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 			for _, a := range em.anims {
 				name := a.a.Name
 				a.frames, a.tracks = nil, nil
+				if a.ctl != nil {
+					a.ctl.a = anim{}
+				}
 				if old == nil || !reflect.DeepEqual(old.Keyframes[name], d.styler.Keyframes[name]) {
 					a.kf, a.kfBase, a.kfParent = nil, nil, nil
 				}
@@ -249,6 +266,12 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			if have == nil {
 				have = &anim{start: now}
 			}
+			if had := have.a; had.Name != "" && !reflect.DeepEqual(had, a) {
+				have.rev++
+				if had.Paused != a.Paused {
+					have.plays++
+				}
+			}
 			switch {
 			case a.Paused && have.paused.IsZero():
 				have.paused = now
@@ -327,6 +350,11 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		forced = true
 		defer func() { moving = moving || z.moving }() // (still running, unstepped)
 	}
+	newer := !z.frameNow.IsZero() && z.frameNow.After(m.stepped) || z.stepDue // (a frame's callbacks: its step comes before them)
+	z.stepDue = false
+	if newer {
+		m.stepped = now
+	}
 	if forced && !m.stepped.IsZero() {
 		now = m.stepped
 	} else if !forced {
@@ -342,7 +370,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		if c.Display.Kind == style.DisplayNone {
 			continue // (an element with script animations, not shown)
 		}
-		if c.Style != nil && (c.Style == em.last && forced || c.Style == em.held && em.settled) {
+		if c.Style != nil && (c.Style == em.last && forced && !newer || c.Style == em.held && em.settled) {
 			continue // as stepped, and not restyled since
 		}
 		if hiddenAbove(n) {
@@ -360,12 +388,38 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			for p := range a.tracks {
 				props = append(props, p)
 			}
+			if a.ctl != nil {
+				for p := range a.ctl.a.tracks {
+					props = append(props, p)
+				}
+			}
 		}
 		for p := range em.trans {
 			props = append(props, p)
 		}
 		scripted := m.scriptAnims(n)
 		for p, tr := range em.trans {
+			if tr.ctl != nil {
+				// As a script has it go.
+				local, ok, run := tr.ctl.local(z.timelineNow())
+				if !ok {
+					delete(em.trans, p)
+					continue
+				}
+				t := &tr.ctl.spec.Timing
+				if run && tr.ctl.spec.Rate > 0 && local >= t.Delay+t.Duration*t.Iterations && !t.Infinite || !run && !tr.ctl.live(0) {
+					delete(em.trans, p)
+					tr.done = true
+					m.event(n, "transitionend", p, tr.t.Duration)
+					continue
+				}
+				running = running || run
+				if f, ok := effectProgress(&tr.ctl.spec, tr.ctl.timing, local); ok {
+					style.Interpolate(&s, tr.from, tr.to, p, f)
+					applied = true
+				}
+				continue
+			}
 			el := now.Sub(tr.start).Seconds() - tr.t.Delay
 			var f float64
 			switch {
@@ -373,6 +427,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				f = 0
 			case tr.t.Duration <= 0 || el >= tr.t.Duration:
 				delete(em.trans, p)
+				tr.done = true
 				m.event(n, "transitionend", p, tr.t.Duration)
 				continue
 			default:
@@ -419,7 +474,11 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			ch.Props = props
 		}
 		em.last = next
-		changes = append(changes, ch)
+		if n.Pseudo != nil {
+			z.vt.page = nil // (no box of the page's)
+		} else {
+			changes = append(changes, ch)
+		}
 		inh := false
 		if ch.Props != nil {
 			for _, p := range ch.Props {
@@ -464,20 +523,11 @@ const motionFrame = time.Second / 60
 // whether it set them, and whether it is running (needs frames: not
 // ended, nor paused).
 func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time.Time) (applied, running bool) {
-	if a.frames == nil {
-		k, ok := m.st.Keyframes[a.a.Name]
-		if !ok {
-			return false, false
-		}
-		f := m.frames[a.a.Name]
-		if f == nil {
-			f = m.st.Frames(k)
-			m.frames[a.a.Name] = f
-		}
-		a.frames, a.tracks = f, nil
+	if !m.framesFor(a) {
+		return false, false
 	}
-	if a.tracks == nil {
-		a.tracks = tracks(a.frames)
+	if a.ctl != nil {
+		return z.animateCtl(m, n, a, s)
 	}
 	at := now
 	if !a.paused.IsZero() {
@@ -541,6 +591,39 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	if rev {
 		p = 1 - p
 	}
+	z.animateAt(m, n, a, s, p)
+	return true, running
+}
+
+// animateCtl is animate for an animation a script has changed.
+func (z *Zero) animateCtl(m *motion, n *dom.Node, a *anim, s *style.Style) (applied, running bool) {
+	local, ok, running := a.ctl.local(z.timelineNow())
+	if !ok {
+		return false, false
+	}
+	t := &a.ctl.spec.Timing
+	if local >= t.Delay && !a.started {
+		a.started = true
+		m.event(n, "animationstart", a.a.Name, 0)
+	}
+	if active := t.Duration * t.Iterations; local >= t.Delay+active && !t.Infinite && !a.ended {
+		a.ended = true
+		m.event(n, "animationend", a.a.Name, active/1000)
+	}
+	if len(a.ctl.spec.Frames) > 0 {
+		// (its keyframes a script's too)
+		return z.stepScript(m, n, m.els[n], a.ctl, s)
+	}
+	p, ok := effectProgress(&a.ctl.spec, a.ctl.timing, local)
+	if ok {
+		z.animateAt(m, n, a, s, p)
+	}
+	return ok, running
+}
+
+// animateAt sets s's properties a animates to what they are p (0 to 1)
+// through its keyframes.
+func (z *Zero) animateAt(m *motion, n *dom.Node, a *anim, s *style.Style, p float64) {
 	if len(a.kf) != len(a.frames.Offsets) {
 		a.kf = make([]*style.Style, len(a.frames.Offsets))
 	}
@@ -571,11 +654,14 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 		}
 		t := 1.0
 		if y.off > x.off {
-			t = a.a.Ease.At((p - x.off) / (y.off - x.off))
+			ease := &a.a.Ease
+			if x.frame >= 0 && a.frames.Ease[x.frame] != nil {
+				ease = a.frames.Ease[x.frame]
+			}
+			t = ease.At((p - x.off) / (y.off - x.off))
 		}
 		style.Interpolate(s, fx, fy, prop, t)
 	}
-	return true, running
 }
 
 // kfKey is what a keyframe's style is made of: the frame, and the

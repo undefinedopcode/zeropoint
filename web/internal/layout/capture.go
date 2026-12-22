@@ -18,7 +18,9 @@ type Grab struct {
 	// Within, if set, is the element the transition is of: only it and
 	// what's in it are taken.
 	Within *dom.Node
-	Items  []*Grabbed // in paint order
+	// Names, if set, are the elements to take, and what they're called.
+	Names map[*dom.Node]string
+	Items []*Grabbed // in paint order
 }
 
 // Grabbed is a named element's picture.
@@ -56,25 +58,6 @@ func TransitionName(b *Box) string {
 	}
 }
 
-// TransitionNames counts the boxes painted under each name (within n, if
-// it's set): one with more than one can't be captured.
-func (pg *Page) TransitionNames(n *dom.Node) map[string]int {
-	names := map[string]int{}
-	var walk func(b *Box)
-	walk = func(b *Box) {
-		if name := TransitionName(b); name != "" && (b == pg.Root || makesContext(b)) && (n == nil || n.Contains(b.Node)) {
-			names[name]++
-		}
-		for _, c := range b.Children {
-			walk(c)
-		}
-	}
-	if pg.Root != nil {
-		walk(pg.Root)
-	}
-	return names
-}
-
 // capture takes b for the capture under way, if it's named.
 func (pt *painter) capture(b *Box) bool {
 	if b == pt.pg.Root || pt.cap == b {
@@ -84,6 +67,12 @@ func (pt *painter) capture(b *Box) bool {
 	in := pt.grab.Within
 	if in != nil && in == b.Node {
 		name = "root" // (the scope's own)
+	}
+	if ns := pt.grab.Names; ns != nil {
+		name = ns[b.Node]
+		if b.Anonymous || b.Pseudo != "" {
+			name = ""
+		}
 	}
 	if name == "" || in != nil && !in.Contains(b.Node) {
 		return false

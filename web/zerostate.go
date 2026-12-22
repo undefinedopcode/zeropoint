@@ -75,7 +75,7 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 	var n *dom.Node
 	var b *layout.Box
 	if !leave && z.page != nil && z.cur != nil {
-		n, b = z.page.Hit(x, y, z.scrollY)
+		n, b = z.hitAt(x, y)
 		n = element(n)
 	}
 	if n != z.hoverEl {
@@ -325,6 +325,7 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 	st.Track = true
 	st.Compute(d.dom)
 	st.Track = false
+	z.vtStyle(d)
 	ok := z.page.Restyle(st.Changes)
 	if len(st.Changes) > 0 {
 		z.rects = nil // boxes may have moved (a transform)

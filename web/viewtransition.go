@@ -3,20 +3,24 @@ package web
 // View transitions' share of the page (what the prelude's
 // startViewTransition asks for): the root's :active-view-transition state
 // and the transition's types; the old state captured (at the next
-// frame), shown in place of the page while the update runs; then each
-// named element (view-transition-name) moved and resized from where it
-// was to where it is now, its old picture fading into its new one: the
-// default animations, the root's just its cross-fade. The new state is
-// live, the old as it was captured (layout/capture.go).
+// frame), shown in place of the page while the update runs; then the
+// ::view-transition pseudo-element tree, its nodes (dom.PseudoElement)
+// styled by the page's sheets over the user agent's, stepped by the
+// animations and laid out as elements are, on a page of its own over the
+// document's: each named element's group moving from where the element
+// was to where it is, its old picture fading into its new. The new
+// pictures are live, the old as they were captured (layout/capture.go).
+// The transition is over when nothing in the tree is animating.
 
 import (
+	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -27,17 +31,35 @@ import (
 type vtState struct {
 	want    bool         // capture the next frame painted
 	held    bool         // the old state is shown (the update runs)
-	fading  bool         // it's animating
+	fading  bool         // the pseudo-elements are there
+	started bool         // the old state was painted
 	within  *dom.Node    // the element it's of (nil: the document)
 	whole   *render.List // the old state as it was shown
-	root    *render.List // it without its named elements
-	rooted  bool         // the root had a name (it cross-fades)
-	old     []*layout.Grabbed
-	x, y    float32   // the origin they were painted from
-	atlas   int       // the glyph atlas's generation their glyphs are in
-	start   time.Time // when it began to animate (zero: at the next frame)
-	dur     time.Duration
-	started bool // anything captured
+	x, y    float32      // the origin it was painted from
+	atlas   int          // the glyph atlas's generation its glyphs are in
+
+	items []*vtItem // the named elements, old then new
+	tree  *dom.Node // ::view-transition
+	pics  map[*dom.Node]*layout.Picture
+	// st and of are the styler and the originating element's style the
+	// tree was styled with; stale says it's to be restyled whatever.
+	st    *style.Styler
+	of    *style.Computed
+	stale bool
+	page  *layout.Page // the tree laid out (nil: to be)
+}
+
+// vtItem is a named element: old and now are where it was and is (nil:
+// it wasn't, or isn't, there).
+type vtItem struct {
+	name       string
+	classes    []string
+	old, now   *layout.Named
+	oldProps   string // what the group takes of the element's style
+	oldPic     layout.Picture
+	newPic     layout.Picture
+	group      *dom.Node
+	oldN, newN *dom.Node
 }
 
 // vtSet puts root in (or takes it out of) an active view transition, with
@@ -54,14 +76,27 @@ func (e *scriptEnv) vtSet(root *dom.Node, on bool, types string) {
 	e.z.restyled()
 }
 
+func vtWithin(n *dom.Node) *dom.Node {
+	if n != nil && n.Is(atom.Html) {
+		return nil
+	}
+	return n
+}
+
 // vtCapture asks for the old state (of the element within, or the
 // document): the next frame.
 func (e *scriptEnv) vtCapture(within *dom.Node) {
-	if within != nil && within.Is(atom.Html) {
-		within = nil
+	z := e.z
+	z.vtDrop()
+	z.vt = vtState{want: true, within: vtWithin(within)}
+	z.scriptLayout()
+	if z.page != nil {
+		for _, n := range z.page.Named(z.vt.within, z.scrollY) {
+			it := &vtItem{name: n.Name, old: &n, classes: vtClasses(n.Node), oldProps: vtProps(n.Node)}
+			z.vt.items = append(z.vt.items, it)
+		}
 	}
-	e.z.vt = vtState{want: true, within: within}
-	e.z.redraw()
+	z.redraw()
 }
 
 // vtDuplicate is a view-transition-name more than one element painted
@@ -71,32 +106,370 @@ func (e *scriptEnv) vtDuplicate(within *dom.Node) string {
 	if e.z.page == nil {
 		return ""
 	}
-	if within != nil && within.Is(atom.Html) {
-		within = nil
-	}
-	for name, n := range e.z.page.TransitionNames(within) {
-		if n > 1 {
-			return name
+	seen := map[string]bool{}
+	for _, n := range e.z.page.Named(vtWithin(within), e.z.scrollY) {
+		if seen[n.Name] {
+			return n.Name
 		}
+		seen[n.Name] = true
 	}
 	return ""
 }
 
-// vtAnimate animates from the old state to the new over ms milliseconds.
-func (e *scriptEnv) vtAnimate(ms float64) {
-	v := &e.z.vt
-	if !v.started {
-		*v = vtState{}
+// vtAnimate makes the pseudo-elements, from the old state to the page as
+// it is now: their animations start.
+func (e *scriptEnv) vtAnimate() {
+	z := e.z
+	v := &z.vt
+	z.scriptLayout()
+	of := v.within
+	if of == nil {
+		of = e.d.dom.DocumentElement()
+	}
+	if of == nil || z.page == nil {
+		z.vtDrop()
 		return
 	}
-	v.held, v.fading, v.start, v.dur = false, true, time.Time{}, time.Duration(ms*float64(time.Millisecond))
-	e.z.redraw()
+	by := map[string]*vtItem{}
+	for _, it := range v.items {
+		by[it.name] = it
+	}
+	for _, n := range z.page.Named(v.within, z.scrollY) {
+		it := by[n.Name]
+		if it == nil {
+			it = &vtItem{name: n.Name}
+			by[n.Name] = it
+			v.items = append(v.items, it)
+		}
+		it.now, it.classes = &n, vtClasses(n.Node)
+	}
+	v.want, v.held, v.fading = false, false, true
+	v.pics = map[*dom.Node]*layout.Picture{}
+	v.tree = dom.NewPseudo(of, &dom.PseudoElement{Of: of, Name: "view-transition"})
+	for _, it := range v.items {
+		p := func(parent *dom.Node, name string, only bool, ua string) *dom.Node {
+			return dom.NewPseudo(parent, &dom.PseudoElement{Of: of, Name: "view-transition-" + name, Arg: it.name,
+				Classes: it.classes, Only: only, UA: ua})
+		}
+		both := it.old != nil && it.now != nil
+		it.group = p(v.tree, "group", len(v.items) == 1, z.vtGroupUA(it))
+		iso, out, in := "", "animation-name: -ua-view-transition-fade-out", "animation-name: -ua-view-transition-fade-in"
+		if both {
+			iso, out, in = "isolation: isolate", out+", -ua-mix-blend-mode-plus-lighter", in+", -ua-mix-blend-mode-plus-lighter"
+		}
+		pair := p(it.group, "image-pair", true, iso)
+		if it.old != nil {
+			it.oldN = p(pair, "old", !both, out)
+			it.oldPic.W, it.oldPic.H = it.old.W, it.old.H
+			v.pics[it.oldN] = &it.oldPic
+		}
+		if it.now != nil {
+			it.newN = p(pair, "new", !both, in)
+			it.newPic.W, it.newPic.H = it.now.W, it.now.H
+			v.pics[it.newN] = &it.newPic
+		}
+	}
+	z.scriptStyled()
+	z.redraw()
 }
 
-// vtEnd ends the transition's frames.
-func (e *scriptEnv) vtEnd() {
-	e.z.vt = vtState{}
-	e.z.redraw()
+// vtDrop ends the transition's frames, and its pseudo-elements.
+func (z *Zero) vtDrop() {
+	z.vtNodes(func(n *dom.Node) {
+		if n.Pseudo.Name == "view-transition" {
+			n.Parent = nil
+		}
+		if z.cur != nil && z.cur.motion != nil {
+			delete(z.cur.motion.els, n)
+			delete(z.cur.motion.scripts, n)
+		}
+	})
+	z.vt = vtState{}
+	z.redraw()
+}
+
+// vtNodes calls f for each pseudo-element, in the tree's order.
+func (z *Zero) vtNodes(f func(n *dom.Node)) {
+	if z.vt.tree != nil {
+		z.vt.tree.Walk(func(n *dom.Node) bool { f(n); return true })
+	}
+}
+
+// vtNode is the pseudo-element of n's that sel (dom.PseudoElement's
+// Selector) names, or nil.
+func (z *Zero) vtNode(n *dom.Node, sel string) (out *dom.Node) {
+	z.vtNodes(func(x *dom.Node) {
+		if x.Pseudo.Of == n && x.Pseudo.Selector() == sel {
+			out = x
+		}
+	})
+	return out
+}
+
+// vtActive says whether anything in the tree is animating (or paused).
+func (z *Zero) vtActive() bool {
+	z.scriptStyled()
+	if z.cur == nil || z.cur.motion == nil {
+		return false
+	}
+	m, active := z.cur.motion, false
+	z.vtNodes(func(n *dom.Node) {
+		c := style.Of(n)
+		if active || c == nil || c.Display.Kind == style.DisplayNone || hiddenAbove(n) {
+			return
+		}
+		if em := m.els[n]; em != nil {
+			active = len(em.trans) > 0
+			for _, a := range em.anims {
+				if a.ctl != nil {
+					active = active || a.ctl.live(z.timelineNow())
+				} else {
+					active = active || !a.ended && a.frames != nil
+				}
+			}
+		}
+		for _, sa := range m.scripts[n] {
+			active = active || sa.live(z.timelineNow())
+		}
+	})
+	for _, ev := range m.events {
+		active = active || ev.n.Pseudo != nil
+	}
+	return active
+}
+
+// vtGone says whether an element of the new state is no longer shown.
+func (z *Zero) vtGone() bool {
+	z.scriptLayout()
+	for _, it := range z.vt.items {
+		if it.now == nil || z.page == nil {
+			continue
+		}
+		if z.page.BoxOf(it.now.Node) == nil {
+			return true
+		}
+		for p := dom.FlatParentElement(it.now.Node); p != nil; p = dom.FlatParentElement(p) {
+			if c := style.Of(p); c != nil && c.ContentVisibility == "hidden" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// live says whether the animation is paused, or running at the
+// timeline's time now.
+func (sa *scriptAnim) live(now float64) bool {
+	t := &sa.spec.Timing
+	end := t.Delay + t.Duration*t.Iterations + t.EndDelay
+	switch {
+	case sa.off:
+		return false
+	case sa.spec.Start != nil && sa.spec.Hold == nil:
+		at := (now - *sa.spec.Start) * sa.spec.Rate
+		return t.Infinite || sa.spec.Rate > 0 && at < end || sa.spec.Rate < 0 && at > 0
+	case sa.spec.Hold != nil:
+		return sa.spec.Start == nil
+	}
+	return false
+}
+
+// vtClasses are what n's view-transition-class names.
+func vtClasses(n *dom.Node) []string {
+	c := style.Of(n)
+	if c == nil || c.ViewTransitionClass == "none" {
+		return nil
+	}
+	return strings.Fields(c.ViewTransitionClass)
+}
+
+// vtProps are what a group takes of its element's style.
+func vtProps(n *dom.Node) string {
+	c := style.Of(n)
+	if c == nil {
+		return ""
+	}
+	var sb strings.Builder
+	for _, p := range []string{"writing-mode", "direction", "text-orientation", "mix-blend-mode", "backdrop-filter", "color-scheme"} {
+		if v, _ := style.Value(c.Style, p); v != "" {
+			sb.WriteString(p + ": " + v + "; ")
+		}
+	}
+	return sb.String()
+}
+
+// vtOrigin is where ::view-transition's corner is in the view, and its
+// size: the view's, or the scope's box.
+func (z *Zero) vtOrigin() (x, y, w, h float32) {
+	if z.vt.within != nil {
+		for _, it := range z.vt.items {
+			if it.name == "root" {
+				n := it.now
+				if n == nil {
+					n = it.old
+				}
+				return float32(n.M[4]), float32(n.M[5]), n.W, n.H
+			}
+		}
+	}
+	return 0, 0, z.viewW, z.viewH
+}
+
+// vtPlace is n's size and place, as a group's declarations.
+func (z *Zero) vtPlace(n *layout.Named) string {
+	ox, oy, _, _ := z.vtOrigin()
+	m := n.M
+	m[4], m[5] = m[4]-float64(ox), m[5]-float64(oy)
+	// (about its middle, as transform-origin has it)
+	cx, cy := float64(n.W)/2, float64(n.H)/2
+	m[4] += m[0]*cx + m[2]*cy - cx
+	m[5] += m[1]*cx + m[3]*cy - cy
+	var vs [6]string
+	for i, f := range m {
+		vs[i] = style.Num(math.Round(f*1e5) / 1e5)
+	}
+	return fmt.Sprintf("width: %spx; height: %spx; transform: matrix(%s); ", style.Num(float64(n.W)), style.Num(float64(n.H)), strings.Join(vs[:], ", "))
+}
+
+// vtGroupUA are the declarations the engine gives it's group.
+func (z *Zero) vtGroupUA(it *vtItem) string {
+	n, props := it.now, ""
+	if n == nil {
+		n, props = it.old, it.oldProps
+	} else {
+		props = vtProps(n.Node)
+	}
+	s := z.vtPlace(n) + props
+	if it.old != nil && it.now != nil {
+		s += "animation-name: " + css.Token{Kind: css.Ident, Value: vtAnimName(it)}.String()
+	}
+	return s
+}
+
+func vtAnimName(it *vtItem) string { return "-ua-view-transition-group-anim-" + it.name }
+
+// vtStyle brings the pseudo-elements' styles up to date, after the
+// document's.
+func (z *Zero) vtStyle(d *zeroDoc) {
+	v := &z.vt
+	if v.tree == nil || d != z.cur || d == nil {
+		return
+	}
+	of := style.Of(v.tree.Pseudo.Of)
+	if of == nil {
+		return
+	}
+	all := v.stale || v.st != d.styler || v.of != of
+	if v.st != d.styler {
+		for _, it := range v.items {
+			if it.old != nil && it.now != nil {
+				d.styler.SetKeyframes(css.Keyframes{Name: vtAnimName(it),
+					Frames: []css.Keyframe{{Offsets: []float64{0}, Decls: css.ParseDecls(z.vtPlace(it.old))}}})
+			}
+		}
+		z.motionOf(d) // (told of these styles, whichever styler it is)
+	}
+	v.st, v.of, v.stale = d.styler, of, false
+	var walk func(n *dom.Node, parent *style.Style, dirty bool)
+	walk = func(n *dom.Node, parent *style.Style, dirty bool) {
+		if dirty = dirty || n.Style == nil || n.Dirty&dom.StyleDirty != 0; dirty {
+			d.styler.StylePseudo(n, parent)
+			v.page = nil
+		}
+		for k := n.FirstChild; k != nil; k = k.Next {
+			walk(k, style.Of(n).Style, dirty)
+		}
+	}
+	walk(v.tree, of.Style, all)
+}
+
+// vtMoved takes in where the new state's elements are now, laid out
+// again or scrolled.
+func (z *Zero) vtMoved() {
+	v := &z.vt
+	at := map[*dom.Node]*layout.Named{}
+	for _, n := range z.page.Named(v.within, z.scrollY) {
+		at[n.Node] = &n
+	}
+	for _, it := range v.items {
+		if it.now == nil || at[it.now.Node] == nil {
+			continue
+		}
+		it.now = at[it.now.Node]
+	}
+	for _, it := range v.items {
+		if ua := z.vtGroupUA(it); it.now != nil && ua != it.group.Pseudo.UA {
+			it.group.Pseudo.UA = ua
+			it.newPic.W, it.newPic.H = it.now.W, it.now.H
+			it.group.Dirty |= dom.StyleDirty
+			z.redraw()
+		}
+	}
+	z.vtStyle(z.cur)
+}
+
+// vtPage is the pseudo-elements laid out, and where its corner is in the
+// view; nil without any.
+func (z *Zero) vtPage() (pg *layout.Page, x, y float32) {
+	v := &z.vt
+	if v.tree == nil || z.cur == nil || style.Of(v.tree) == nil || z.viewTS == nil {
+		return nil, 0, 0
+	}
+	x, y, w, h := z.vtOrigin()
+	if v.page == nil {
+		root := layout.BuildPseudo(v.tree, z.cur.styler.Initial(), v.pics)
+		v.page = (&layout.Layout{Text: z.viewTS}).Run(root, w, h)
+		v.page.Clear, v.page.SX = true, -x
+	}
+	return v.page, x, y
+}
+
+// hitAt is the page's topmost node, and its box, at (x, y) in the view: a
+// view transition's pseudo-elements are over the page, and their
+// originating element's.
+func (z *Zero) hitAt(x, y float32) (*dom.Node, *layout.Box) {
+	z.page.Unhit = z.vtNames()
+	if of := z.vtHit(x, y); of != nil {
+		return of, z.page.BoxOf(of)
+	}
+	return z.page.Hit(x, y, z.scrollY)
+}
+
+// hitAllAt is every node of the page's at (x, y) in the view, as hitAt
+// has it, topmost first.
+func (z *Zero) hitAllAt(x, y float32) []*dom.Node {
+	z.page.Unhit = z.vtNames()
+	all := z.page.HitAll(x, y, z.scrollY)
+	if of := z.vtHit(x, y); of != nil {
+		all = append([]*dom.Node{of}, all...)
+	}
+	return all
+}
+
+// vtNames are the elements the pseudo-elements show pictures of, and
+// their names.
+func (z *Zero) vtNames() map[*dom.Node]string {
+	if z.vt.tree == nil {
+		return nil
+	}
+	names := map[*dom.Node]string{}
+	for _, it := range z.vt.items {
+		if it.now != nil {
+			names[it.now.Node] = it.name
+		}
+	}
+	return names
+}
+
+func (z *Zero) vtHit(x, y float32) *dom.Node {
+	pg, _, oy := z.vtPage()
+	if pg == nil {
+		return nil
+	}
+	if n, _ := pg.Hit(x, y, -oy); n != nil && n.Pseudo != nil {
+		return n.Pseudo.Of
+	}
+	return nil
 }
 
 // paintPage paints the page, or what a view transition shows of it.
@@ -109,19 +482,36 @@ func (z *Zero) paintPage(p *zp.Painter) {
 	}
 	t := canvasx.Of(p)
 	l, atlas := t.List, t.Text.AtlasGeneration()
-	grab := func() (*render.List, []*layout.Grabbed) {
+	// grab paints the page without its named elements, and those apart.
+	grab := func(names map[*dom.Node]string) (*render.List, map[string]layout.Picture) {
 		m := l.Mark()
-		g := &layout.Grab{Within: v.within}
+		g := &layout.Grab{Within: v.within, Names: names}
 		z.page.Grab = g
 		paint()
 		z.page.Grab = nil
-		return l.Cut(m), g.Items
+		pics := map[string]layout.Picture{}
+		for _, it := range g.Items {
+			pics[it.Name] = layout.Picture{List: it.Pic, X: it.X, Y: it.Y, K: t.Scale}
+		}
+		return l.Cut(m), pics
 	}
-	rooted := v.within == nil && z.page.Root != nil && layout.TransitionName(z.page.Root) != ""
+	set := func(p *layout.Picture, by layout.Picture) {
+		p.List, p.X, p.Y, p.K = by.List, by.X, by.Y, by.K
+	}
+	root := z.page.Root
 	switch {
 	case v.want:
-		v.root, v.old = grab()
-		v.rooted = rooted
+		names := map[*dom.Node]string{}
+		for _, it := range v.items {
+			names[it.old.Node] = it.name
+		}
+		rest, pics := grab(names)
+		for _, it := range v.items {
+			if root != nil && it.old.Node == root.Node {
+				pics[it.name] = layout.Picture{List: rest, X: t.X, Y: t.Y, K: t.Scale}
+			}
+			set(&it.oldPic, pics[it.name])
+		}
 		m := l.Mark()
 		paint()
 		v.whole = l.Cut(m)
@@ -129,8 +519,8 @@ func (z *Zero) paintPage(p *zp.Painter) {
 		v.x, v.y, v.atlas = t.X, t.Y, t.Text.AtlasGeneration()
 		v.want, v.held, v.started = false, true, true
 		return
-	case v.atlas != atlas:
-		*v = vtState{} // (its glyphs are gone)
+	case v.started && v.atlas != atlas:
+		z.vtDrop() // (its glyphs are gone)
 		paint()
 		return
 	case v.held:
@@ -140,206 +530,27 @@ func (z *Zero) paintPage(p *zp.Painter) {
 		l.Append(v.whole, t.X-v.x, t.Y-v.y)
 		return
 	}
-	if v.start.IsZero() {
-		v.start = z.now
-	}
-	e := float32(z.now.Sub(v.start)) / float32(max(v.dur, time.Millisecond))
-	if e >= 1 {
-		*v = vtState{}
-		paint()
-		return
-	}
-	e = float32(vtEase.At(float64(e)))
 	p.Animate()
-	root, items := grab()
-	w, h := p.Size()
-	c := vtCompose{l: l, view: render.Rect{X: t.X, Y: t.Y, W: w * t.Scale, H: h * t.Scale}}
-	switch id := [6]float32{1, 0, 0, 1, 0, 0}; {
-	case v.within != nil:
-		l.Append(root, 0, 0) // (the page round the element goes on)
-	default:
-		old, now := &vtImage{pic: v.root, dx: t.X - v.x, dy: t.Y - v.y, m: id}, &vtImage{pic: root, m: id}
-		if !v.rooted {
-			old = nil
+	z.vtMoved()
+	rest, pics := grab(z.vtNames())
+	under := true // the page without its named elements is live, under them
+	for _, it := range v.items {
+		if it.now == nil {
+			continue
 		}
-		if !rooted {
-			l.Append(root, 0, 0) // (not in the transition: live, under it)
-			now = nil
+		if root != nil && it.now.Node == root.Node {
+			pics[it.name] = layout.Picture{List: rest, X: t.X, Y: t.Y, K: t.Scale}
+			under = false
 		}
-		c.fade(old, now, e)
+		set(&it.newPic, pics[it.name])
 	}
-	// The groups: the old state's in the order they were painted, then
-	// what's only in the new.
-	news := map[string]*layout.Grabbed{}
-	for _, g := range items {
-		news[g.Name] = g
-	}
-	seen := map[string]bool{}
-	for _, g := range v.old {
-		if !seen[g.Name] {
-			seen[g.Name] = true
-			c.group(g, news[g.Name], t.X-v.x, t.Y-v.y, e)
-		}
-	}
-	for _, g := range items {
-		if !seen[g.Name] {
-			seen[g.Name] = true
-			c.group(nil, g, 0, 0, e)
-		}
-	}
-}
-
-// vtEase is the default animations' timing function.
-var vtEase, _ = style.ParseEasing("ease")
-
-// vtCompose draws a view transition's groups.
-type vtCompose struct {
-	l    *render.List
-	view render.Rect
-}
-
-// vtImage is a captured picture and where it goes: drawn moved by dx, dy,
-// then mapped by m.
-type vtImage struct {
-	pic    *render.List
-	dx, dy float32
-	m      [6]float32
-}
-
-// vtGeom is where a group is: its size, its centre, and the rest of what
-// it's transformed by.
-type vtGeom struct {
-	w, h, cx, cy         float32
-	angle, sx, sy, shear float64
-}
-
-func geomOf(g *layout.Grabbed, dx, dy float32) vtGeom {
-	x, y := g.X+g.W/2, g.Y+g.H/2
-	m := g.M
-	out := vtGeom{w: g.W, h: g.H, cx: m[0]*x + m[2]*y + m[4] + dx, cy: m[1]*x + m[3]*y + m[5] + dy}
-	a, b, c, d := float64(m[0]), float64(m[1]), float64(m[2]), float64(m[3])
-	out.sx = math.Hypot(a, b)
-	if out.sx > 0 {
-		out.angle = math.Atan2(b, a)
-		out.shear = (a*c + b*d) / out.sx
-		out.sy = (a*d - b*c) / out.sx
-	}
-	return out
-}
-
-func (a vtGeom) to(b vtGeom, t float32) vtGeom {
-	f := func(x, y float32) float32 { return x + (y-x)*t }
-	g := func(x, y float64) float64 { return x + (y-x)*float64(t) }
-	turn := math.Remainder(b.angle-a.angle, 2*math.Pi) // (the short way)
-	return vtGeom{f(a.w, b.w), f(a.h, b.h), f(a.cx, b.cx), f(a.cy, b.cy),
-		a.angle + turn*float64(t), g(a.sx, b.sx), g(a.sy, b.sy), g(a.shear, b.shear)}
-}
-
-// image places g's picture in the group: as wide as it, from its top,
-// keeping its shape.
-func (o vtGeom) image(g *layout.Grabbed) *vtImage {
-	s := float32(1)
-	if g.W > 0 {
-		s = o.w / g.W
-	}
-	sin, cos := math.Sincos(o.angle)
-	a, b := float32(cos*o.sx), float32(sin*o.sx)
-	c, d := float32(cos*o.shear-sin*o.sy), float32(sin*o.shear+cos*o.sy)
-	// (x, y) in the picture is at ((x, y) - g's corner) s in the group,
-	// whose middle is at cx, cy.
-	ox, oy := -g.X*s-o.w/2, -g.Y*s-o.h/2
-	return &vtImage{pic: g.Pic, m: [6]float32{a * s, b * s, c * s, d * s, a*ox + c*oy + o.cx, b*ox + d*oy + o.cy}}
-}
-
-// group draws a named element, t (0 to 1) of the way from old (moved by
-// dx, dy: what the view has since) to now: either may be nil.
-func (c *vtCompose) group(old, now *layout.Grabbed, dx, dy, t float32) {
-	var g vtGeom
-	switch {
-	case now == nil:
-		g = geomOf(old, dx, dy)
-	case old == nil:
-		g = geomOf(now, 0, 0)
-	default:
-		g = geomOf(old, dx, dy).to(geomOf(now, 0, 0), t)
-	}
-	var a, b *vtImage
-	if old != nil {
-		a = g.image(old)
-	}
-	if now != nil {
-		b = g.image(now)
-	}
-	c.fade(a, b, t)
-}
-
-// fade draws old fading out and now fading in, what they share staying
-// as it is (they're added, in a group of their own).
-func (c *vtCompose) fade(old, now *vtImage, t float32) {
-	if old == nil || now == nil {
-		if old != nil {
-			c.draw(old, 1-t, false)
-		} else if now != nil {
-			c.draw(now, t, false)
-		}
-		return
-	}
-	ly := c.l.BeginLayer(render.Rect{})
-	r := union(c.draw(old, 1-t, false), c.draw(now, t, true))
-	c.l.Layers[ly].Rect = r
-	c.l.EndLayer(ly, 1)
-}
-
-// draw draws im at opacity op (added to what's there, if plus), returning
-// the part of the view it covers, in whole pixels.
-func (c *vtCompose) draw(im *vtImage, op float32, plus bool) render.Rect {
-	l := c.l
-	if op <= 0 {
-		return render.Rect{}
-	}
-	ly := l.BeginLayer(render.Rect{})
-	l.ResetClip(render.NoClip)
-	m := l.Mark()
-	l.Append(im.pic, im.dx, im.dy)
-	rect := l.Bounds(m)
-	l.PopClip()
-	y := &l.Layers[ly]
-	y.Plus = plus
-	if im.m != [6]float32{1, 0, 0, 1, 0, 0} {
-		if !rect.Empty() {
-			rect = render.Rect{X: rect.X - 1, Y: rect.Y - 1, W: rect.W + 2, H: rect.H + 2} // (so its edges are smooth)
-		}
-		y.Transform = im.m
-		y.Clip = l.Clip()
-		if y.Clip.Rect.Intersect(c.view).Empty() {
-			y.Clip.Rect = c.view
-		} else {
-			y.Clip.Rect = y.Clip.Rect.Intersect(c.view)
-		}
+	if under {
+		l.Append(rest, 0, 0)
 	} else {
-		rect = rect.Intersect(c.view)
+		w, h := p.Size()
+		p.Rect(0, 0, w, h, zp.Color(z.page.Base()))
 	}
-	y.Rect = rect
-	shown := y.Transformed().Intersect(c.view)
-	if rect.Empty() || shown.Empty() {
-		// (nothing to see: no texture for it)
-		y.Rect = render.Rect{}
-		l.EndLayer(ly, 0)
-		return render.Rect{}
+	if pg, _, y := z.vtPage(); pg != nil {
+		pg.Paint(p, -y, nil)
 	}
-	l.EndLayer(ly, op)
-	x0, y0 := float32(math.Floor(float64(shown.X))), float32(math.Floor(float64(shown.Y)))
-	x1, y1 := float32(math.Ceil(float64(shown.X+shown.W))), float32(math.Ceil(float64(shown.Y+shown.H)))
-	return render.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-}
-
-func union(a, b render.Rect) render.Rect {
-	if a.Empty() {
-		return b
-	}
-	if b.Empty() {
-		return a
-	}
-	x0, y0 := min(a.X, b.X), min(a.Y, b.Y)
-	return render.Rect{X: x0, Y: y0, W: max(a.X+a.W, b.X+b.W) - x0, H: max(a.Y+a.H, b.Y+b.H) - y0}
 }

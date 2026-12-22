@@ -143,19 +143,21 @@ type scriptEnv struct {
 	window    *sobek.Object
 	listeners map[any]map[string][]*listener
 	handlers  map[any]map[string]sobek.Value // onclick=… properties
-	types     map[string]int                 // listeners by event type (to skip dispatching)
-	timers    map[int]*jsTimer
-	timerID   int
-	rafs      []rafCall
-	mqls      []*mediaRef // the MediaQueryLists with change listeners
-	rafID     int
-	running   *dom.Node // the <script> running (document.currentScript)
-	ran       map[*dom.Node]bool
-	csp       []*cspPolicy               // the document's Content Security Policies (csp.go)
-	bases     map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
-	inOrder   []*orderedRun              // inserted scripts that run in order (async false), waiting
-	parsing   bool                       // the page's own scripts are running (document.write works)
-	ready     string
+	// attrFns are on<type> attributes compiled (attrHandler).
+	attrFns map[*dom.Node]map[string]attrFn
+	types   map[string]int // listeners by event type (to skip dispatching)
+	timers  map[int]*jsTimer
+	timerID int
+	rafs    []rafCall
+	mqls    []*mediaRef // the MediaQueryLists with change listeners
+	rafID   int
+	running *dom.Node // the <script> running (document.currentScript)
+	ran     map[*dom.Node]bool
+	csp     []*cspPolicy               // the document's Content Security Policies (csp.go)
+	bases   map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
+	inOrder []*orderedRun              // inserted scripts that run in order (async false), waiting
+	parsing bool                       // the page's own scripts are running (document.write works)
+	ready   string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.
 	milestones map[string]float64
@@ -460,6 +462,7 @@ func (e *scriptEnv) pump(frame bool) {
 	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()
+		e.z.stepDue = true
 		calls := e.rafs
 		e.rafs = nil
 		now := e.vm.ToValue(e.now())

@@ -405,6 +405,14 @@
     for (var a = r; a; a = a.parentRule) { a[$$src] = null; a[$$cache] = undefined; }
     if (r.parentStyleSheet && typeof changed === "function") changed(r.parentStyleSheet);
   }
+  // checkSelector throws if style rule t (a rule put in a sheet, or in
+  // another rule) has a selector that isn't one.
+  function checkSelector(t, inRule) {
+    t = t.replace(/\/\*[\s\S]*?\*\//g, "").trim();
+    var open = t.indexOf("{"), head = t.slice(0, open);
+    if (t.charAt(0) === "@" || open < 0 || !host.ruleSelector || head.split('"').length % 2 === 0 || head.split("'").length % 2 === 0) return;
+    if (!host.ruleSelector(head, inRule)) throw new DOMException("Failed to execute 'insertRule' on '" + (inRule ? "CSSGroupingRule" : "CSSStyleSheet") + "': Failed to parse the rule '" + t + "'.", "SyntaxError");
+  }
   // A rule's child rules (cssRules, insertRule, deleteRule): in a
   // nested context, declarations among them are CSSNestedDeclarations.
   function childRules(rule, body, sheet, nest, skipFirstDecls) {
@@ -416,6 +424,7 @@
       if (!(i >= 0 && i <= rule.cssRules.length)) throw new DOMException("Failed to execute 'insertRule' on '" + rule.constructor.name + "': The index provided (" + i + ") is larger than the maximum index (" + rule.cssRules.length + ").", "IndexSizeError");
       t = String(t).trim();
       if (t.indexOf("{") < 0) throw new DOMException("Failed to execute 'insertRule' on '" + rule.constructor.name + "': Failed to parse the rule '" + t + "'.", "SyntaxError");
+      checkSelector(t, true);
       rule.cssRules.splice(i, 0, makeRule(t, sheet, rule));
       ruleChanged(rule);
       return i;
@@ -540,7 +549,9 @@
   CSSStyleSheet.prototype.insertRule = function (rule, index) {
     index = index === undefined ? 0 : Number(index);
     if (index < 0 || index > this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
-    this.cssRules.splice(index, 0, makeRule(String(rule).trim(), this));
+    rule = String(rule).trim();
+    checkSelector(rule, false);
+    this.cssRules.splice(index, 0, makeRule(rule, this));
     changed(this);
     return index;
   };
@@ -3707,7 +3718,14 @@
     if (!Doc || !host.vtCapture) return;
     var illegal = function () { throw new TypeError("Illegal constructor"); };
     var active = null, priv = new WeakMap();
-    var DURATION = 250;
+    // attr defines an attribute as WebIDL names its functions; one that's
+    // a promise rejects, called on something else.
+    function attr(P, name, get, set, promise) {
+      var g1 = promise ? function () { try { return get.call(this); } catch (e) { return Promise.reject(e); } } : get;
+      Object.defineProperty(g1, "name", { value: "get " + name, configurable: true });
+      if (set) Object.defineProperty(set, "name", { value: "set " + name, configurable: true });
+      Object.defineProperty(P, name, { configurable: true, enumerable: true, get: g1, set: set });
+    }
     function settle() {
       var r = {}; r.promise = new Promise(function (res, rej) { r.resolve = res; r.reject = rej; }); return r;
     }
@@ -3724,33 +3742,39 @@
     function tset(t) { var d = typesOf.get(t); if (!d) throw new TypeError("Illegal invocation"); return d; }
     function typesChanged(d) { var st = priv.get(d.vt); if (st && active === d.vt) host.vtSet(st.root, true, Array.from(d.set).join("\n")); }
     var TP = ViewTransitionTypeSet.prototype;
-    Object.defineProperty(TP, "size", { configurable: true, enumerable: true, get: function () { return tset(this).set.size; } });
+    Object.defineProperty(ViewTransitionTypeSet, "prototype", { writable: false });
+    attr(TP, "size", function () { return tset(this).set.size; });
     def(TP, "has", function has(v) { return tset(this).set.has(String(v)); });
     def(TP, "add", function add(v) { var d = tset(this); d.set.add(String(v)); typesChanged(d); return this; });
     def(TP, "delete", function (v) { var d = tset(this), r = d.set.delete(String(v)); typesChanged(d); return r; });
     def(TP, "clear", function clear() { var d = tset(this); d.set.clear(); typesChanged(d); });
     def(TP, "forEach", function forEach(cb, self) { var t = this; tset(t).set.forEach(function (v) { cb.call(self, v, v, t); }); });
     def(TP, "values", function values() { return tset(this).set.values(); });
-    def(TP, "keys", TP.values);
+    def(TP, "keys", function keys() { return tset(this).set.values(); });
     def(TP, "entries", function entries() { return tset(this).set.entries(); });
     def(TP, Symbol.iterator, TP.values);
     Object.defineProperty(TP, Symbol.toStringTag, { configurable: true, value: "ViewTransitionTypeSet" });
 
     function ViewTransition() { illegal(); }
     def(g, "ViewTransition", ViewTransition);
+    Object.defineProperty(ViewTransition, "prototype", { writable: false });
     var VP = ViewTransition.prototype;
     function st(vt) { var s = priv.get(vt); if (!s) throw new TypeError("Illegal invocation"); return s; }
     ["updateCallbackDone", "ready", "finished"].forEach(function (k) {
-      Object.defineProperty(VP, k, { configurable: true, enumerable: true, get: function () { return st(this)[k].promise; } });
+      attr(VP, k, function () { return st(this)[k].promise; }, undefined, true);
     });
-    Object.defineProperty(VP, "types", { configurable: true, enumerable: true, get: function () { return st(this).types; },
-      set: function (v) { var s = st(this), d = typesOf.get(s.types); d.set = new Set(Array.from(v || [], String)); typesChanged(d); } });
-    Object.defineProperty(VP, "transitionRoot", { configurable: true, enumerable: true, get: function () { return st(this).root; } });
+    attr(VP, "types", function () { return st(this).types; },
+      function (v) { var s = st(this), d = typesOf.get(s.types); d.set = new Set(Array.from(v || [], String)); typesChanged(d); });
+    attr(VP, "transitionRoot", function () { return st(this).root; });
     def(VP, "skipTransition", function skipTransition() {
       var s = st(this);
       if (s.phase !== "done") skip(this, new DOMException("Transition was skipped", "AbortError"));
     });
-    def(VP, "waitUntil", function waitUntil(p) { var s = st(this); s.waits.push(Promise.resolve(p).then(function () {}, function () {})); });
+    def(VP, "waitUntil", function waitUntil(p) {
+      var s = st(this);
+      if (!arguments.length) throw new TypeError("Failed to execute 'waitUntil' on 'ViewTransition': 1 argument required, but only 0 present.");
+      s.waits.push(Promise.resolve(p).then(function () {}, function () {}));
+    });
     Object.defineProperty(VP, Symbol.toStringTag, { configurable: true, value: "ViewTransition" });
 
     // clear ends vt's being the active transition.
@@ -3774,17 +3798,22 @@
         if (s.phase === "done") return;
         // The new state: the old one's elements become it.
         if (host.vtDuplicate(s.root)) { skip(vt, new DOMException("Transition was aborted because of invalid state", "InvalidStateError")); return; }
+        if (s.size !== g.innerWidth + "x" + g.innerHeight) { skip(vt, new DOMException("Transition was aborted because of invalid state", "InvalidStateError")); return; }
         s.phase = "animating";
-        host.vtAnimate(DURATION);
+        host.vtAnimate();
         s.ready.resolve();
-        setTimeout(function () {
-          Promise.allSettled(s.waits).then(function () {
+        // Each frame, till nothing in it animates.
+        requestAnimationFrame(function frame() {
+          if (s.phase !== "animating") return;
+          if (s.size !== g.innerWidth + "x" + g.innerHeight || host.vtGone()) { skip(vt, new DOMException("Transition was aborted because of invalid state", "InvalidStateError")); return; }
+          if (host.vtActive()) { requestAnimationFrame(frame); return; }
+          Promise.all(s.waits).then(function () {
             if (s.phase !== "animating") return;
             s.phase = "done";
             clear(vt);
             s.finished.resolve();
           });
-        }, DURATION);
+        });
       }, function (e) {
         clearTimeout(timer);
         s.updateCallbackDone.reject(e);
@@ -3837,6 +3866,7 @@
         if (s.phase !== "pending") return;
         if (host.vtDuplicate(s.root)) { skip(vt, new DOMException("Transition was aborted because of invalid state", "InvalidStateError")); return; }
         s.phase = "capturing";
+        s.size = g.innerWidth + "x" + g.innerHeight;
         host.vtCapture(s.root);
         // The update once that frame is painted (or, nothing painting,
         // after a few frames).
@@ -3850,15 +3880,24 @@
       });
       return vt;
     }
-    def(Doc, "startViewTransition", function startViewTransition(arg) {
+    def(Doc, "startViewTransition", function startViewTransition() {
+      if (!(this instanceof g.Document)) throw new TypeError("Illegal invocation");
+      var arg = arguments[0];
       return start(this.documentElement || this, arg, "startViewTransition' on 'Document");
     });
-    if (El) def(El, "startViewTransition", function startViewTransition(arg) {
+    if (El) def(El, "startViewTransition", function startViewTransition() {
+      if (!(this instanceof g.Element)) throw new TypeError("Illegal invocation");
+      var arg = arguments[0];
       return start(this, arg, "startViewTransition' on 'Element");
     });
-    Object.defineProperty(Doc, "activeViewTransition", { configurable: true, enumerable: true, get: function () {
-      return active && priv.get(active).root.ownerDocument === this ? active : null;
-    } });
+    attr(Doc, "activeViewTransition", function () {
+      if (this === Doc || !(this instanceof g.Document)) throw new TypeError("Illegal invocation");
+      return active && priv.get(active).root === this.documentElement ? active : null;
+    });
+    if (El) attr(El, "activeViewTransition", function () {
+      if (this === El || !(this instanceof g.Element)) throw new TypeError("Illegal invocation");
+      return active && priv.get(active).root === this ? active : null;
+    });
   })();
   class TextEncoder {
     constructor() { this[$$tenc] = true; }

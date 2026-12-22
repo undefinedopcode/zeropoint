@@ -258,6 +258,7 @@ func (z *Zero) scriptStyled() {
 		st.Track = true
 		st.Compute(z.cur.dom)
 		st.Track = false
+		z.vtStyle(z.cur)
 		z.motionForScripts(z.cur)
 	}
 }
@@ -293,8 +294,12 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 			if ev.typ == "transitionend" {
 				kind, key = "TransitionEvent", "propertyName"
 			}
-			e.fire(ev.n, &jsEvent{typ: ev.typ, bubbles: true, trusted: true, kind: kind,
-				init: map[string]any{key: ev.name, "elapsedTime": ev.elapsed, "pseudoElement": ""}})
+			n, pseudo := ev.n, ""
+			if n.Pseudo != nil {
+				n, pseudo = n.Pseudo.Of, n.Pseudo.Selector()
+			}
+			e.fire(n, &jsEvent{typ: ev.typ, bubbles: true, trusted: true, kind: kind,
+				init: map[string]any{key: ev.name, "elapsedTime": ev.elapsed, "pseudoElement": pseudo}})
 		}
 	}
 	z.layoutDoc(d, ts, w, h, imgGen)

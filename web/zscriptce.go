@@ -693,7 +693,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		if z.page == nil {
 			return nil
 		}
-		hit, _ := z.page.Hit(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), z.scrollY)
+		hit, _ := z.hitAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()))
 		x := element(hit)
 		if x == nil {
 			return nil

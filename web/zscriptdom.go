@@ -1998,6 +1998,8 @@ func (st *inlineStyle) Keys() []string {
 type computedStyle struct {
 	e *scriptEnv
 	n *dom.Node
+	// pseudo is the pseudo-element of n's it's of, or ""
+	pseudo string
 	// typed: computedStyleMap's, which reads computed values (an auto
 	// inset is auto), not resolved ones
 	typed bool
@@ -2006,6 +2008,9 @@ type computedStyle struct {
 }
 
 func (cs *computedStyle) value(prop string) string {
+	if cs.pseudo != "" {
+		return cs.pseudoValue(prop)
+	}
 	cs.e.envOf(cs.n).z.scriptStyled()
 	c := style.Of(cs.n)
 	if c == nil {

@@ -24,13 +24,42 @@ func (e *scriptEnv) setupAnim() {
 	}
 	host, z := e.hostObj, e.z
 	host.SetOperation("animNow", 0, func(c js.Call) js.Value { return js.Float(z.timelineNow()) })
-	host.SetOperation("animSet", 3, func(c js.Call) js.Value {
-		z.animSet(e.d, e.nodeOf(c.Arg(0)), argInt(c.Arg(1)), c.Arg(2).String())
+	host.SetOperation("animSet", 4, func(c js.Call) js.Value {
+		z.animSet(e.d, e.nodeOf(c.Arg(0)), c.Arg(1).String(), argInt(c.Arg(2)), c.Arg(3).String())
 		return js.Undefined
 	})
-	host.SetOperation("animDrop", 2, func(c js.Call) js.Value {
-		z.animDrop(e.d, e.nodeOf(c.Arg(0)), argInt(c.Arg(1)))
+	host.SetOperation("animDrop", 3, func(c js.Call) js.Value {
+		z.animDrop(e.d, e.nodeOf(c.Arg(0)), c.Arg(1).String(), argInt(c.Arg(2)))
 		return js.Undefined
+	})
+	// cssAnims() is the document's CSS animations and transitions (as
+	// JSON) and [their elements]; cssAnimNow(id), how one goes;
+	// cssAnimSet(id, data), how a script has it go; cssAnimFrames(id),
+	// its keyframes (webcssanim.go).
+	host.SetOperation("cssAnims", 0, func(c js.Call) js.Value {
+		ns, infos := z.cssAnims(e.d)
+		if len(ns) == 0 {
+			return js.Null
+		}
+		b, _ := json.Marshal(infos)
+		return e.vm.ToValue([]any{string(b), e.nodeArray(ns).Value()})
+	})
+	host.SetOperation("cssAnimNow", 1, func(c js.Call) js.Value { return js.Str(z.cssAnimNow(e.d, argInt(c.Arg(0)))) })
+	host.SetOperation("cssAnimSet", 2, func(c js.Call) js.Value {
+		z.cssAnimSet(e.d, argInt(c.Arg(0)), c.Arg(1).String())
+		return js.Undefined
+	})
+	host.SetOperation("cssAnimFrames", 1, func(c js.Call) js.Value {
+		b, _ := json.Marshal(z.cssAnimFrames(e.d, argInt(c.Arg(0))))
+		return js.Str(string(b))
+	})
+	// pseudoSelector(s) is pseudo-element s as scripts name it (null:
+	// it isn't one).
+	host.SetOperation("pseudoSelector", 1, func(c js.Call) js.Value {
+		if p, ok := pseudoSelector(c.Arg(0).String()); ok {
+			return js.Str(p)
+		}
+		return js.Null
 	})
 	host.SetOperation("animCommit", 2, func(c js.Call) js.Value {
 		b, _ := json.Marshal(z.animCommit(e.d, e.nodeOf(c.Arg(0)), c.Arg(1).String()))

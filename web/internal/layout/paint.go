@@ -91,7 +91,12 @@ func (pg *Page) Canvas() style.Color {
 	if b := pg.body(); b != nil && b.Style.Background.Color.A > 0 {
 		return b.Style.Background.Color
 	}
-	if r.Style.ColorScheme == "dark" {
+	return pg.Base()
+}
+
+// Base is the colour under everything the page paints.
+func (pg *Page) Base() style.Color {
+	if pg.Root != nil && pg.Root.Style.ColorScheme == "dark" {
 		return style.Color{R: 0x12 / 255.0, G: 0x12 / 255.0, B: 0x12 / 255.0, A: 1}
 	}
 	if pg.Theme != nil {
@@ -116,7 +121,9 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	c := pg.Canvas()
 	pt.canvas = c
 	pt.grab, pt.xf = pg.Grab, identityH
-	p.Rect(0, 0, w, h, zp.Color(c))
+	if !pg.Clear {
+		p.Rect(0, 0, w, h, zp.Color(c))
+	}
 	if pg.Root == nil {
 		return
 	}
@@ -388,6 +395,11 @@ func (pt *painter) clips(b *Box) bool {
 
 // stacking paints a stacking context.
 func (pt *painter) stacking(b *Box) {
+	if pt.hit != nil && len(pt.pg.Unhit) > 0 && !b.Anonymous && b != pt.pg.Root {
+		if _, ok := pt.pg.Unhit[b.Node]; ok {
+			return
+		}
+	}
 	if pt.grab != nil && pt.capture(b) {
 		return
 	}
@@ -1186,6 +1198,10 @@ func (pt *painter) replaced(b *Box) {
 		return
 	}
 	r := b.Replaced
+	if r.Pic != nil {
+		pt.picture(b, r.Pic, x, y, w, h)
+		return
+	}
 	if r.Media {
 		pt.media(b, x, y, w, h)
 		return

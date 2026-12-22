@@ -108,7 +108,8 @@ type Styler struct {
 	filter     ancFilter
 	shared     map[shareKey][]shareItem
 	ebuf       []entry
-	depth      int // the walk's
+	pt         *dom.PseudoElement // what matched matches for, if it has a node
+	depth      int                // the walk's
 	// OnStyle, if set, is told of each element styled: its style before
 	// (nil the first time) and after (for transitions and animations).
 	OnStyle func(n *dom.Node, old, new *Computed)
@@ -605,9 +606,15 @@ func less(a, b *entry) bool {
 // pseudo-element), in cascade order, lowest first.
 // The entries are in a buffer the next call reuses: done with them first.
 func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
+	if n.Pseudo != nil {
+		return st.matchedPseudo(n.Pseudo)
+	}
 	out := st.ebuf[:0]
 	defer func() { st.ebuf = out[:0] }()
 	emit := func(r *rule, ctx, base int) {
+		if r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) {
+			return
+		}
 		for i := range r.decls {
 			d := &r.decls[i]
 			c := ctx

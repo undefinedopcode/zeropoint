@@ -39,8 +39,6 @@ api.textFormat.present
 api.trustedTypes
 api.waapi.basic
 api.waapi.composite
-api.waapi.cssAnimation
-api.waapi.cssTransition
 api.waapi.discreteTransition
 api.waapi.overallProgress
 api.waapi.scrollTimeline

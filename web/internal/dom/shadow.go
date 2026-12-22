@@ -247,6 +247,9 @@ func FlatParent(n *Node) *Node {
 	if p == nil {
 		return nil
 	}
+	if n.Pseudo != nil {
+		return p // (its originating element's, whatever's in its shadow)
+	}
 	if p.shadow != nil {
 		return AssignedSlot(n)
 	}

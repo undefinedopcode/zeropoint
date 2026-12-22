@@ -460,7 +460,7 @@ func (z *Zero) frameAt(x, y float32) *zframe {
 	if len(z.frames) == 0 || z.page == nil {
 		return nil
 	}
-	n, _ := z.page.Hit(x, y, z.scrollY)
+	n, _ := z.hitAt(x, y)
 	if n == nil {
 		return nil
 	}

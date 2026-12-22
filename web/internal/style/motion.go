@@ -934,7 +934,10 @@ func reapply(dst, src *Style, p string) {
 // Frames are a @keyframes rule's declarations, checked, for Keyframe.
 type Frames struct {
 	Offsets [][]float64
-	decls   [][]decl
+	// Ease are the frames' own timing functions (to the next frame), nil
+	// for the animation's.
+	Ease  []*Easing
+	decls [][]decl
 	// Props are the longhands each frame sets.
 	Props [][]string
 	// inherits: a frame sets a property to inherit (its parent's
@@ -961,8 +964,14 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 	for _, kf := range k.Frames {
 		var ds []css.Decl
 		var ps []string
+		var ease *Easing
 		for _, d := range kf.Decls {
 			n := strings.ToLower(d.Name)
+			if n == "animation-timing-function" || n == "-webkit-animation-timing-function" {
+				if e, ok := ParseEasing(css.Serialize(css.TrimWS(d.Value))); ok {
+					ease = &e
+				}
+			}
 			if d.Important || n == "display" || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") {
 				continue
 			}
@@ -981,6 +990,7 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 		f.Offsets = append(f.Offsets, kf.Offsets)
 		f.decls = append(f.decls, st.prepare(ds))
 		f.Props = append(f.Props, ps)
+		f.Ease = append(f.Ease, ease)
 	}
 	return f
 }

@@ -27,6 +27,7 @@ var scriptAnimJS string
 // scriptAnim is an animation a script made, on an element.
 type scriptAnim struct {
 	id     int
+	off    bool // (a CSS animation's ctl: cancelled)
 	spec   animSpec
 	ease   []style.Easing // each keyframe's (to the next)
 	timing style.Easing
@@ -66,9 +67,18 @@ func (z *Zero) timelineNow() float64 {
 	return float64(z.clock().Sub(z.scriptStart).Microseconds()) / 1000
 }
 
+// animTarget is the node animations of n's pseudo-element (as scripts
+// name it; "": of n) are stepped on, nil if the engine has none.
+func (z *Zero) animTarget(n *dom.Node, pseudo string) *dom.Node {
+	if n == nil || pseudo == "" {
+		return n
+	}
+	return z.vtNode(n, pseudo)
+}
+
 // animSet makes or changes n's animation id; data is an animSpec.
-func (z *Zero) animSet(d *zeroDoc, n *dom.Node, id int, data string) {
-	if n == nil || d == nil {
+func (z *Zero) animSet(d *zeroDoc, n *dom.Node, pseudo string, id int, data string) {
+	if n = z.animTarget(n, pseudo); n == nil || d == nil {
 		return
 	}
 	var spec animSpec
@@ -91,27 +101,15 @@ func (z *Zero) animSet(d *zeroDoc, n *dom.Node, id int, data string) {
 	}
 	if !sameFrames(sa.spec, spec) {
 		sa.a = anim{} // (its frames made again)
-		sa.ease = sa.ease[:0]
-		for _, f := range spec.Frames {
-			e, ok := style.ParseEasing(f.Easing)
-			if !ok {
-				e = style.Linear
-			}
-			sa.ease = append(sa.ease, e)
-		}
-	}
-	if e, ok := style.ParseEasing(spec.Timing.Easing); ok {
-		sa.timing = e
-	} else {
-		sa.timing = style.Linear
 	}
 	sa.spec = spec
+	sa.setEasing()
 	z.animMoved(m, n)
 }
 
 // animDrop ends n's animation id: it no longer shows.
-func (z *Zero) animDrop(d *zeroDoc, n *dom.Node, id int) {
-	if n == nil || d == nil || d.motion == nil {
+func (z *Zero) animDrop(d *zeroDoc, n *dom.Node, pseudo string, id int) {
+	if n = z.animTarget(n, pseudo); n == nil || d == nil || d.motion == nil {
 		return
 	}
 	m := d.motion
@@ -169,16 +167,10 @@ func (m *motion) scriptAnims(n *dom.Node) []*scriptAnim {
 
 // stepScript sets s's properties sa animates to their step now; it
 // reports whether it set them, and whether it's running (its time moves).
-func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, s *style.Style) (applied, running bool) {
+func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, s *style.Style) (applied, moving bool) {
 	sp := &sa.spec
-	var local float64
-	switch {
-	case sp.Hold != nil:
-		local = *sp.Hold
-	case sp.Start != nil:
-		local = (z.timelineNow() - *sp.Start) * sp.Rate
-		running = sp.Rate != 0
-	default:
+	local, ok, running := sa.local(z.timelineNow())
+	if !ok {
 		return false, false // idle
 	}
 	p, ok := effectProgress(sp, sa.timing, local)
@@ -349,17 +341,7 @@ func (z *Zero) animCommit(d *zeroDoc, n *dom.Node, data string) map[string]strin
 	if json.Unmarshal([]byte(data), &sa.spec) != nil {
 		return nil
 	}
-	sa.timing = style.Linear
-	if e, ok := style.ParseEasing(sa.spec.Timing.Easing); ok {
-		sa.timing = e
-	}
-	for _, f := range sa.spec.Frames {
-		e, ok := style.ParseEasing(f.Easing)
-		if !ok {
-			e = style.Linear
-		}
-		sa.ease = append(sa.ease, e)
-	}
+	sa.setEasing()
 	s := *em.base
 	if ok, _ := z.stepScript(m, n, em, sa, &s); !ok {
 		return nil

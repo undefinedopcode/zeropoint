@@ -59,7 +59,74 @@ type Complex struct {
 	// PartState is what pseudo-classes follow ::part() (::part(x):hover),
 	// for the part element to match; nil without any.
 	PartState *Compound
-	Spec      Specificity
+	// PT is a view transition pseudo-element's argument.
+	PT   PTArg
+	Spec Specificity
+}
+
+// PTArg is ::view-transition-group()'s and the like's argument.
+type PTArg struct {
+	Any     bool // *, or only classes
+	Name    string
+	Classes []string
+	Only    bool // it's followed by :only-child
+}
+
+// Given says whether there's an argument.
+func (a *PTArg) Given() bool { return a.Any || a.Name != "" }
+
+// Matches says whether the argument selects pseudo-element p.
+func (a *PTArg) Matches(p *dom.PseudoElement) bool {
+	if !a.Given() {
+		return true // (::view-transition, which has none)
+	}
+	if p == nil || !a.Any && a.Name != p.Arg || a.Only && !p.Only {
+		return false
+	}
+	for _, c := range a.Classes {
+		if !slices.Contains(p.Classes, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// ptPseudo says whether name is a view transition pseudo-element, and
+// whether it takes an argument.
+func ptPseudo(name string) (is, arg bool) {
+	switch name {
+	case "view-transition":
+		return true, false
+	case "view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new",
+		"view-transition-group-children":
+		return true, true
+	}
+	return false, false
+}
+
+// parsePT reads a view transition pseudo-element's argument.
+func parsePT(ts []Token) (PTArg, error) {
+	a := PTArg{Any: true}
+	if len(ts) == 0 {
+		return a, errSel
+	}
+	switch t := ts[0]; {
+	case t.Is('*'):
+		ts = ts[1:]
+	case t.Kind == Ident:
+		switch strings.ToLower(t.Value) {
+		case "default", "initial", "inherit", "unset", "revert", "revert-layer":
+			return a, errSel
+		}
+		a.Any, a.Name, ts = false, t.Value, ts[1:]
+	}
+	for ; len(ts) > 0; ts = ts[2:] {
+		if len(ts) < 2 || !ts[0].Is('.') || ts[1].Kind != Ident {
+			return a, errSel
+		}
+		a.Classes = append(a.Classes, ts[1].Value)
+	}
+	return a, nil
 }
 
 // Compound is a compound selector: a type selector and simple selectors.
@@ -158,6 +225,40 @@ func ParseSelectorString(s string) ([]*Complex, error) {
 	return cs, nil
 }
 
+// laterPseudos are pseudo-classes browsers have that we don't know: a
+// rule with one is a rule, matching nothing.
+var laterPseudos = map[string]bool{"picture-in-picture": true, "-webkit-full-screen": true, "current": true, "past": true, "future": true,
+	"has-slotted": true, "seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true, "horizontal": true,
+	"vertical": true, "decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true,
+	"no-button": true, "corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
+	"interest-source": true, "interest-target": true, "xr-overlay": true, "highlight": true, "-webkit-drag": true,
+	"-webkit-any-link": true, "-webkit-autofill-selected": true, "nth-col": true, "nth-last-col": true, "heading": true, "host-context": true}
+
+// ValidRuleSelector says whether s can be a style rule's selector (in a
+// nested rule, if nested): whether CSSOM's insertRule takes it.
+func ValidRuleSelector(s string, nested bool) bool {
+	ts := TrimWS(Tokenize(s))
+	for i := 1; i < len(ts); i++ {
+		if ts[i-1].Kind == Colon && (ts[i].Kind == Ident || ts[i].Kind == Function) && laterPseudos[strings.ToLower(ts[i].Value)] {
+			return true
+		}
+	}
+	var parent []*Complex
+	if nested {
+		parent = []*Complex{{Compounds: []Compound{{Any: true}}}}
+	}
+	cs, err := parseList(ts, nested, parent)
+	if err != nil {
+		return false
+	}
+	for _, c := range cs {
+		if c.Pseudo != "" && !knownPseudoElement(c.Pseudo) && !strings.HasPrefix(c.Pseudo, "-") {
+			return false
+		}
+	}
+	return true
+}
+
 // knownPseudoElement says name is a pseudo-element browsers have (or a
 // -webkit- one, as Chrome takes many).
 func knownPseudoElement(name string) bool {
@@ -166,7 +267,8 @@ func knownPseudoElement(name string) bool {
 		"file-selector-button", "slotted", "part", "cue", "cue-region", "grammar-error", "spelling-error",
 		"target-text", "highlight", "details-content", "checkmark", "picker-icon", "picker", "scroll-marker",
 		"scroll-marker-group", "scroll-button", "column", "search-text", "view-transition",
-		"view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new":
+		"view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new",
+		"view-transition-group-children":
 		return true
 	}
 	return strings.HasPrefix(name, "-webkit-")
@@ -235,6 +337,7 @@ type selParser struct {
 	nested bool // saw &
 	// A functional pseudo-element's arguments (::slotted(), ::part()).
 	pseudoArgs []Token
+	pseudoFn   bool // it was given some
 }
 
 func (p *selParser) peek() Token {
@@ -280,6 +383,26 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 				}
 				if len(c.Parts) == 0 {
 					return nil, errSel
+				}
+			}
+			if is, arg := ptPseudo(pseudo); is {
+				if arg != p.pseudoFn {
+					return nil, errSel
+				}
+				if arg {
+					a, err := parsePT(p.pseudoArgs)
+					if err != nil {
+						return nil, err
+					}
+					if r := p.ts[p.i:]; len(r) >= 2 && r[0].Kind == Colon && r[1].Kind == Ident && strings.EqualFold(r[1].Value, "only-child") {
+						a.Only = true
+						p.i += 2
+					}
+					c.PT = a
+				}
+				p.skipWS()
+				if p.i < len(p.ts) {
+					return nil, errSel // (no other pseudo-class, nor anything after it)
 				}
 			}
 			p.skipWS()
@@ -450,7 +573,7 @@ func (p *selParser) compound() (Compound, string, error) {
 					args, next := Block(p.ts, p.i-1)
 					p.i = next
 					pseudo = strings.ToLower(e.Value)
-					p.pseudoArgs = TrimWS(args)
+					p.pseudoArgs, p.pseudoFn = TrimWS(args), true
 				default:
 					return cp, "", errSel
 				}
@@ -519,6 +642,9 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		for _, part := range SplitTop(args, Comma) {
 			part = TrimWS(part)
 			c, err := parseComplex(part, false, p.parent)
+			if err == nil && c.Pseudo != "" {
+				err = errSel // (no pseudo-elements in these)
+			}
 			if err != nil {
 				if name == "not" {
 					return s, err
@@ -537,6 +663,9 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 			return s, err
 		}
 		for _, c := range list {
+			if c.Pseudo != "" {
+				return s, errSel
+			}
 			if c.Lead == 0 {
 				c.Lead = ' '
 			}
@@ -721,8 +850,11 @@ func (c *Complex) specificity() Specificity {
 			sp = sp.add(s.specificity())
 		}
 	}
-	if c.Pseudo != "" {
+	if c.Pseudo != "" && (!c.PT.Any || len(c.PT.Classes) > 0) {
 		sp[2]++
+	}
+	if c.PT.Only {
+		sp[1]++
 	}
 	return sp
 }
@@ -1369,6 +1501,21 @@ func (c *Complex) String() string {
 	}
 	if c.Pseudo != "" {
 		sb.WriteString("::" + c.Pseudo)
+		if a := c.PT; a.Given() {
+			sb.WriteByte('(')
+			if !a.Any {
+				sb.WriteString(Token{Kind: Ident, Value: a.Name}.String())
+			} else if len(a.Classes) == 0 {
+				sb.WriteByte('*')
+			}
+			for _, cl := range a.Classes {
+				sb.WriteString("." + Token{Kind: Ident, Value: cl}.String())
+			}
+			sb.WriteByte(')')
+			if a.Only {
+				sb.WriteString(":only-child")
+			}
+		}
 	}
 	return sb.String()
 }

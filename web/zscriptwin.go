@@ -1196,7 +1196,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		var out []*dom.Node
 		if z.page != nil {
 			seen := map[*dom.Node]bool{}
-			for _, h := range z.page.HitAll(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), z.scrollY) {
+			for _, h := range z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())) {
 				if el := element(h); el != nil {
 					if el = retarget(el, nil); !seen[el] {
 						seen[el] = true
@@ -1216,7 +1216,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if z.page == nil {
 			return nil
 		}
-		hit, _ := z.page.Hit(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), z.scrollY)
+		hit, _ := z.hitAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()))
 		if el := element(hit); el != nil {
 			return retarget(el, nil)
 		}
@@ -1592,7 +1592,11 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		}
 		// (Typed OM's computedStyleMap: computed values, not resolved ones)
 		typed := c.Arg(2).String() == "\x00typed"
-		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n, typed: typed}, nil), "CSSStyleDeclaration").Value()
+		pseudo := ""
+		if a := c.Arg(1); !a.IsUndefined() && !a.IsNull() {
+			pseudo = pseudoArg(a.String())
+		}
+		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n, typed: typed, pseudo: pseudo}, nil), "CSSStyleDeclaration").Value()
 	})
 	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
 		q := c.Arg(0).String()

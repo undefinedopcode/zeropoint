@@ -375,8 +375,13 @@ func (e *scriptEnv) setupNet() {
 		return vm.ToValue(e.vtDuplicate(e.nodeOf(c.Argument(0))) != "")
 	})
 	host.Set("vtCaptured", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.z.vt.started) })
-	host.Set("vtAnimate", func(c sobek.FunctionCall) sobek.Value { e.vtAnimate(c.Argument(0).ToFloat()); return sobek.Undefined() })
-	host.Set("vtEnd", func(c sobek.FunctionCall) sobek.Value { e.vtEnd(); return sobek.Undefined() })
+	host.Set("vtAnimate", func(c sobek.FunctionCall) sobek.Value { e.vtAnimate(); return sobek.Undefined() })
+	host.Set("vtGone", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.z.vtGone()) })
+	host.Set("ruleSelector", func(c sobek.FunctionCall) sobek.Value {
+		return vm.ToValue(css.ValidRuleSelector(c.Argument(0).String(), c.Argument(1).ToBoolean()))
+	})
+	host.Set("vtActive", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.z.vtActive()) })
+	host.Set("vtEnd", func(c sobek.FunctionCall) sobek.Value { e.z.vtDrop(); return sobek.Undefined() })
 	host.Set("isModal", func(c sobek.FunctionCall) sobek.Value {
 		n := e.nodeOf(c.Argument(0))
 		return vm.ToValue(n != nil && n.State&dom.Modal != 0 && n.Connected())

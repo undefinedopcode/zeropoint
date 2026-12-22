@@ -1,0 +1,142 @@
+package web
+
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// getComputedStyle(element, "::pseudo").
+
+// noPseudo is a second argument that's no pseudo-element: nothing has a
+// value.
+const noPseudo = "\x00"
+
+// pseudoArg is getComputedStyle's second argument: "" for the element's
+// own style, a pseudo-element ("before", or a view transition's as
+// dom.PseudoElement's Selector has it), or noPseudo.
+func pseudoArg(s string) string {
+	if !strings.HasPrefix(s, ":") {
+		return ""
+	}
+	p, ok := parsePseudo(s)
+	if !ok {
+		return noPseudo
+	}
+	return p
+}
+
+func parsePseudo(s string) (string, bool) {
+	cs, err := css.ParseSelectorString(s)
+	if err != nil || len(cs) != 1 {
+		return "", false
+	}
+	c := cs[0]
+	if len(c.Compounds) != 1 || c.Pseudo == "" || c.Lead != 0 {
+		return "", false
+	}
+	if cp := c.Compounds[0]; cp.Tag != "" || cp.Any || len(cp.Simple) > 0 {
+		return "", false
+	}
+	if a := c.PT; a.Any || len(a.Classes) > 0 || a.Only {
+		return "", false // (a script names one)
+	}
+	if strings.HasPrefix(c.Pseudo, "view-transition") {
+		return (&dom.PseudoElement{Name: c.Pseudo, Arg: c.PT.Name}).Selector(), true
+	}
+	return c.Pseudo, true
+}
+
+// pseudoStyle is the style of cs's pseudo-element, and its box if it has
+// one.
+func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
+	z := cs.e.envOf(cs.n).z
+	z.scriptStyled()
+	c := style.Of(cs.n)
+	if c == nil || cs.pseudo == noPseudo || z.cur == nil {
+		return nil, nil
+	}
+	name, vt := strings.CutPrefix(cs.pseudo, "::")
+	if !vt {
+		s := c.GeneratedStyle(name)
+		if name != "before" && name != "after" || z.page == nil {
+			return s, nil
+		}
+		if b := z.page.BoxOf(cs.n); b != nil {
+			for _, k := range b.Children {
+				if k.Pseudo == name && (k.Kind == layout.Block || k.Kind == layout.Atomic) {
+					return s, k
+				}
+			}
+		}
+		return s, nil
+	}
+	if n := z.vtNode(cs.n, cs.pseudo); n != nil && style.Of(n) != nil {
+		if pg, _, _ := z.vtPage(); pg != nil {
+			return style.Of(n).Style, pg.BoxOf(n)
+		}
+		return style.Of(n).Style, nil
+	}
+	// Not there: as the sheets would have it.
+	name, arg, _ := strings.Cut(strings.TrimSuffix(name, ")"), "(")
+	parent, s := cs.n, c.Style
+	for _, p := range []string{"view-transition", "view-transition-group", "view-transition-image-pair", name} {
+		a := arg
+		if p == "view-transition" {
+			a = ""
+		}
+		parent = dom.NewPseudo(parent, &dom.PseudoElement{Of: cs.n, Name: p, Arg: a})
+		s = z.cur.styler.PseudoStyle(parent, s)
+		if p == name {
+			break
+		}
+	}
+	return s, nil
+}
+
+func (cs *computedStyle) pseudoValue(prop string) string {
+	s, b := cs.pseudoStyle()
+	if s == nil {
+		return ""
+	}
+	if strings.HasPrefix(prop, "--") {
+		v, _ := s.Custom.Get(prop)
+		return strings.TrimSpace(css.Serialize(v))
+	}
+	prop = style.Physical(prop, s.Direction)
+	var w, h float32
+	if b != nil && s.Display.Kind != style.DisplayNone {
+		w, h = b.W, b.H
+		switch v := float32(0); prop {
+		case "width", "height":
+			if prop == "width" {
+				v = w
+			} else {
+				v = h
+			}
+			if s.BoxSizing != "border-box" {
+				_, _, cw, ch := b.ContentBox()
+				v = map[string]float32{"width": cw, "height": ch}[prop]
+			}
+			return px32(max(0, v) / s.EffectiveZoom())
+		}
+	}
+	v, _ := style.ValueIn(s, prop, w, h, b != nil)
+	if v == "" {
+		v, _ = style.ShorthandValue(prop, s.Direction, cs.value)
+	}
+	return v
+}
+
+// pseudoSelector is pseudo-element s (KeyframeEffect's pseudoElement) as
+// it reads back.
+func pseudoSelector(s string) (string, bool) {
+	p, ok := parsePseudo(s)
+	if !ok {
+		return "", false
+	}
+	return "::" + strings.TrimPrefix(p, "::"), true
+}

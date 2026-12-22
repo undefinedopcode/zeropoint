@@ -41,6 +41,16 @@ func init() {
 		}
 		return strings.Join(out, " "), len(out) > 0
 	})
+	strProp("text-orientation", "mixed", func(s *Style) *string { return &s.TextOrientation }, func(v []css.Token) (string, bool) {
+		switch k := kw(css.TrimWS(v)); k {
+		case "mixed", "upright", "sideways":
+			return k, true
+		case "sideways-right":
+			return "sideways", true
+		}
+		return "", false
+	})
+	props["text-orientation"].inherited = true
 	strProp("interpolate-size", "numeric-only", func(s *Style) *string { return &s.InterpolateSize }, func(v []css.Token) (string, bool) {
 		switch k := kw(css.TrimWS(v)); k {
 		case "numeric-only", "allow-keywords":

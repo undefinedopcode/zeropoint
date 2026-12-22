@@ -1,54 +1,87 @@
 package web
 
-import (
-	"math"
-	"testing"
+import "testing"
 
-	"github.com/undefinedopcode/zeropoint/internal/render"
-	"github.com/undefinedopcode/zeropoint/web/internal/layout"
-)
+const vtPageSrc = `<!doctype html><style>
+body { margin: 0 } #a { width: 100px; height: 50px; position: absolute; left: 10px; top: 20px; view-transition-name: card; view-transition-class: big item }
+#gone { width: 10px; height: 10px; view-transition-name: gone }
+::view-transition-group(*) { animation-duration: 0.2s }
+::view-transition-group(card.big) { color: rgb(1, 2, 3) }
+::view-transition-old(*):only-child { color: rgb(4, 5, 6) }
+</style><div id=a></div><div id=gone></div>`
 
-// A group goes from where the old state's element was to where the new
-// one is, each picture as wide as the group.
-func TestViewTransitionGeometry(t *testing.T) {
-	old := &layout.Grabbed{X: 10, Y: 20, W: 100, H: 50, M: [6]float32{1, 0, 0, 1, 0, 0}}
-	now := &layout.Grabbed{X: 110, Y: 40, W: 200, H: 100, M: [6]float32{0, 1, -1, 0, 0, 0}} // turned 90 degrees about the origin
-	at := func(im *vtImage, x, y float32) [2]float64 {
-		m := im.m
-		return [2]float64{math.Round(float64(m[0]*x + m[2]*y + m[4])), math.Round(float64(m[1]*x + m[3]*y + m[5]))}
-	}
-	a, b := geomOf(old, 0, 0), geomOf(now, 0, 0)
-	if p := at(a.to(b, 0).image(old), 10, 20); p != [2]float64{10, 20} {
-		t.Errorf("start: old corner at %v, want where it was", p)
-	}
-	if p := at(a.to(b, 1).image(now), 110, 40); p != [2]float64{-40, 110} {
-		t.Errorf("end: new corner at %v, want where it is", p)
-	}
-	mid := a.to(b, 0.5)
-	if mid.w != 150 || math.Abs(mid.angle-math.Pi/4) > 1e-6 {
-		t.Errorf("half way: %v wide, turned %v; want 150, 45 degrees", mid.w, mid.angle)
-	}
-	if im := mid.image(old); math.Abs(math.Hypot(float64(im.m[0]), float64(im.m[1]))-1.5) > 1e-6 {
-		t.Errorf("half way: the old picture scaled by %v, want 1.5", math.Hypot(float64(im.m[0]), float64(im.m[1])))
+// A transition's pseudo-elements: their computed styles with the page's
+// rules over the UA's, each group placed at its element, animations by
+// which images there are, events, script animations on them, and the end
+// when nothing animates.
+func TestViewTransitionPseudos(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://v.test/": vtPageSrc + `<script>
+var log = [], done = false, evs = {};
+addEventListener('animationstart', function (e) { evs[e.pseudoElement + ' ' + e.animationName] = e.target.tagName; });
+function cs(p, prop) { return getComputedStyle(document.documentElement, '::view-transition' + p)[prop]; }
+addEventListener('load', async function () {
+  var vt = document.startViewTransition(function () { a.style.left = '110px'; a.style.width = '200px'; gone.remove(); });
+  await vt.ready;
+  log.push(cs('', 'position'), cs('-group(card)', 'animationName'), cs('-old(card)', 'animationName'), cs('-new(card)', 'animationName'));
+  log.push(cs('-group(gone)', 'animationName'), cs('-old(gone)', 'animationName'));
+  log.push(cs('-group(card)', 'color'), cs('-group(gone)', 'color'), cs('-old(gone)', 'color'), cs('-old(card)', 'color'));
+  log.push(cs('-image-pair(card)', 'isolation'), cs('-new(card)', 'animationDuration'));
+  var an = document.documentElement.animate({ opacity: [0.5, 0.5] }, { duration: 100, pseudoElement: '::view-transition-image-pair(card)' });
+  log.push(an.effect.pseudoElement, cs('-image-pair(card)', 'opacity'));
+  log.push(document.elementFromPoint(120, 30).tagName);
+  await vt.finished;
+  log.push(evs['::view-transition-group(card) -ua-view-transition-group-anim-card'], evs['::view-transition-old(gone) -ua-view-transition-fade-out']);
+  log.push(document.elementFromPoint(120, 30).id);
+  done = true;
+});
+</script>`}}, "https://v.test/")
+	waitJS(t, z, `done`)
+	got := eval(t, z, `log.join(' | ')`)
+	want := "absolute | -ua-view-transition-group-anim-card | -ua-view-transition-fade-out, -ua-mix-blend-mode-plus-lighter | " +
+		"-ua-view-transition-fade-in, -ua-mix-blend-mode-plus-lighter | none | -ua-view-transition-fade-out | " +
+		"rgb(1, 2, 3) | rgb(0, 0, 0) | rgb(4, 5, 6) | rgb(1, 2, 3) | isolate | 0.2s | " +
+		"::view-transition-image-pair(card) | 0.5 | HTML | HTML | HTML | a"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
-// A cross-fade adds its halves in a group; one with only one half fades.
-func TestViewTransitionFade(t *testing.T) {
-	pic := func() *render.List {
-		l := &render.List{}
-		l.AddQuad(render.Quad{Rect: render.Rect{X: 10, Y: 10, W: 20, H: 20}})
-		return l
+// With no animations, a group is where the new element is, turned as it
+// is; and a duplicate name skips the transition.
+func TestViewTransitionPlace(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://v.test/": vtPageSrc + `
+<style>::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important } ::view-transition { animation: hold 60s } @keyframes hold { from { top: 0 } }</style><script>
+var log = [], done = false;
+addEventListener('load', async function () {
+  var vt = document.startViewTransition(function () { a.style.left = '110.5px'; a.style.width = '200px'; });
+  await vt.ready;
+  var s = getComputedStyle(document.documentElement, '::view-transition-group(card)');
+  log.push(s.width, s.height, s.transform);
+  a.style.transform = 'rotate(90deg)';
+  await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
+  vt.skipTransition();
+  gone.style.viewTransitionName = 'card';
+  vt = document.startViewTransition(function () {});
+  await vt.ready.catch(function (e) { log.push(e.name); });
+  done = true;
+});
+</script>`}}, "https://v.test/")
+	waitJS(t, z, `done`)
+	if got, want := eval(t, z, `log.join(' | ')`), "200px | 50px | matrix(1, 0, 0, 1, 110.5, 20) | InvalidStateError"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	id := [6]float32{1, 0, 0, 1, 0, 0}
-	c := vtCompose{l: &render.List{}, view: render.Rect{W: 100, H: 100}}
-	c.fade(&vtImage{pic: pic(), m: id}, &vtImage{pic: pic(), m: id}, 0.25)
-	if ls := c.l.Layers; len(ls) != 3 || ls[0].Plus || ls[1].Plus || !ls[2].Plus || ls[1].Opacity != 0.75 || ls[2].Opacity != 0.25 {
-		t.Errorf("both: %+v", ls)
-	}
-	c.l = &render.List{}
-	c.fade(&vtImage{pic: pic(), m: id}, nil, 0.25)
-	if ls := c.l.Layers; len(ls) != 1 || ls[0].Opacity != 0.75 {
-		t.Errorf("only old: %+v", ls)
+}
+
+// getComputedStyle takes a pseudo-element.
+func TestComputedPseudo(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://v.test/": `<!doctype html><style>
+#a { color: red; width: 80px } #a::before { content: "x"; color: blue; display: block; width: 50% } #a::first-line { color: green }</style><div id=a>text</div>`}}, "https://v.test/")
+	for _, c := range [][2]string{
+		{`'::before'`, "rgb(0, 0, 255) 40px"}, {`':before'`, "rgb(0, 0, 255) 40px"}, {`'::after'`, "rgb(255, 0, 0) auto"},
+		{`null`, "rgb(255, 0, 0) 80px"}, {`'before'`, "rgb(255, 0, 0) 80px"}, {`'::nonsense'`, " "}, {`'::view-transition-group(*)'`, " "},
+	} {
+		if got := eval(t, z, `var s = getComputedStyle(document.getElementById('a'), `+c[0]+`); s.color + ' ' + s.width`); got != c[1] {
+			t.Errorf("%s: %q, want %q", c[0], got, c[1])
+		}
 	}
 }

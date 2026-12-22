@@ -355,6 +355,11 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
 	if !e.cspAttrOK(n, src) {
 		return js.Undefined
 	}
+	// (Compiled once: reading the property gives the same function each
+	// time, till the attribute changes.)
+	if c, ok := e.attrFns[n][typ]; ok && c.src == src {
+		return c.fn
+	}
 	// Its names are looked up in the element, its form, then the
 	// document, before the globals (so onchange="form.submit()" and
 	// oninput="check(value)" work).
@@ -377,9 +382,24 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
 		}
 		call, _ := assertFunction(mk)
 		fn, err = call(js.Undefined, scopes...)
+		if err == nil {
+			if e.attrFns == nil {
+				e.attrFns = map[*dom.Node]map[string]attrFn{}
+			}
+			if e.attrFns[n] == nil {
+				e.attrFns[n] = map[string]attrFn{}
+			}
+			e.attrFns[n][typ] = attrFn{src, fn}
+		}
 		return err
 	})
 	return fn
+}
+
+// attrFn is an on<type> attribute's function, and the source it's of.
+type attrFn struct {
+	src string
+	fn  js.Value
 }
 
 // formOwner is the form a control belongs to: its form attribute's, or

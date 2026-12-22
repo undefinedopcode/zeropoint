@@ -1869,11 +1869,16 @@ func (st *inlineStyle) Keys() []string {
 type computedStyle struct {
 	e *scriptEnv
 	n *dom.Node
+	// pseudo is the pseudo-element of n's it's of, or ""
+	pseudo string
 	// extra are its other properties (set by the page)
 	extra map[string]sobek.Value
 }
 
 func (cs *computedStyle) value(prop string) string {
+	if cs.pseudo != "" {
+		return cs.pseudoValue(prop)
+	}
 	cs.e.envOf(cs.n).z.scriptStyled()
 	c := style.Of(cs.n)
 	if c == nil {

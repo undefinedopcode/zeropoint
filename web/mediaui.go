@@ -223,7 +223,7 @@ func (z *Zero) mediaClick(n *dom.Node) bool {
 	// else as it's laid out.
 	r, ok := z.mediaRects[n]
 	if !ok {
-		hit, box := z.page.Hit(z.px, z.py, z.scrollY)
+		hit, box := z.hitAt(z.px, z.py)
 		if hit != n || box == nil {
 			return false
 		}

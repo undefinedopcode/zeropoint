@@ -29,6 +29,7 @@
   function slot(o, $$) {
     var s = o == null ? undefined : o[$$];
     if (!s) throw new TypeError("Illegal invocation");
+    if (s.css) sync(o);
     return s;
   }
 
@@ -313,21 +314,32 @@
   }
 
   // ----------------------------------------------------- the effects --
+  // pseudoOf is a pseudoElement given: null, or the selector as it's
+  // written.
+  function pseudoOf(v) {
+    if (v === null || v === undefined) return null;
+    var p = host.pseudoSelector(String(v));
+    if (p === null) throw new DOMException("'" + v + "' is not a valid pseudo-element.", "SyntaxError");
+    return p;
+  }
   class AnimationEffect {
     constructor() { throw new TypeError("Illegal constructor"); }
     getTiming() {
-      var t = slot(this, $$e).timing;
+      var e = slot(this, $$e), t = e.timing;
+      if (e.anim) slot(e.anim, $$s);
       return { delay: t.delay, endDelay: t.endDelay, fill: t.fill, iterationStart: t.iterationStart, iterations: t.iterations,
         duration: t.duration, direction: t.direction, easing: t.easing };
     }
     getComputedTiming() {
       var e = slot(this, $$e), a = e.anim;
+      if (a) slot(a, $$s);
       return computed(e.timing, a ? currentTime(a) : null, a ? a[$$s].rate : 1);
     }
     updateTiming(t) {
       var e = slot(this, $$e), n = Object.assign({}, e.timing);
       timing(n, t === undefined ? {} : t, true);
       e.timing = n;
+      e.timed = true;
       if (e.anim) changed(e.anim);
     }
   }
@@ -348,7 +360,7 @@
         comp = composite(options.composite);
         if (comp === "auto") throw new TypeError("Invalid composite");
       }
-      var pseudo = options && typeof options === "object" && options.pseudoElement != null ? String(options.pseudoElement) : null;
+      var pseudo = options && typeof options === "object" && options.pseudoElement != null ? pseudoOf(options.pseudoElement) : null;
       self[$$e] = { target: target || null, pseudo: pseudo, frames: keyframes(frames), timing: t, composite: comp, anim: null,
         iterationComposite: "replace" };
       return self;
@@ -364,6 +376,7 @@
     setKeyframes(k) {
       var e = slot(this, $$e);
       e.frames = keyframes(k);
+      e.framed = true;
       if (e.anim) changed(e.anim);
     }
   }
@@ -371,7 +384,7 @@
     target: [function () { return slot(this, $$e).target; }, function (t) {
       var e = slot(this, $$e);
       if (t !== null && !(t instanceof g.Element)) throw new TypeError("Failed to set the 'target' property: not an Element");
-      if (e.anim && e.target && e.target !== t) host.animDrop(e.target, e.anim[$$s].id);
+      if (e.anim && e.target && e.target !== t) host.animDrop(e.target, e.pseudo || "", e.anim[$$s].id);
       e.target = t;
       if (e.anim) changed(e.anim);
     }],
@@ -379,7 +392,12 @@
       v = String(v);
       if (v === "replace" || v === "accumulate") slot(this, $$e).iterationComposite = v;
     }],
-    pseudoElement: [function () { return slot(this, $$e).pseudo; }, function (v) { slot(this, $$e).pseudo = v == null ? null : String(v); }],
+    pseudoElement: [function () { return slot(this, $$e).pseudo; }, function (v) {
+      var e = slot(this, $$e), p = pseudoOf(v);
+      if (e.anim && e.target && e.pseudo !== p) host.animDrop(e.target, e.pseudo || "", e.anim[$$s].id);
+      e.pseudo = p;
+      if (e.anim) changed(e.anim);
+    }],
     composite: [function () { return slot(this, $$e).composite; }, function (v) {
       v = String(v);
       if (v === "replace" || v === "add" || v === "accumulate") slot(this, $$e).composite = v;
@@ -420,8 +438,8 @@
       promiseState(s, "finished");
       if (effect) setEffect(this, effect);
     }
-    play() { play(this, true); }
-    pause() { pause(this); }
+    play() { play(this, true); overrides(this); }
+    pause() { pause(this); overrides(this); }
     finish() { finish(this); }
     cancel() { cancel(this); }
     reverse() {
@@ -434,6 +452,7 @@
         s.pendingRate = was;
         throw e;
       }
+      overrides(this);
     }
     updatePlaybackRate(r) { updateRate(this, Number(r)); }
     persist() {
@@ -444,6 +463,7 @@
     commitStyles() {
       var s = slot(this, $$s), e = s.effect && s.effect[$$e];
       if (!e || !e.target) return;
+      if (e.pseudo !== null) throw new DOMException("Can't commit styles of a pseudo-element", "NoModificationAllowedError");
       var t = e.target;
       if (!t.isConnected) throw new DOMException("Target element is not rendered.", "InvalidStateError");
       var sp = spec(this, e);
@@ -457,7 +477,7 @@
     id: [function () { return slot(this, $$s).name; }, function (v) { slot(this, $$s).name = String(v); }],
     effect: [function () { return slot(this, $$s).effect; }, function (v) { setEffect(this, v); }],
     timeline: [function () { return slot(this, $$s).timeline; }, function (v) { slot(this, $$s).timeline = v; changed(this); }],
-    startTime: [function () { return slot(this, $$s).start; }, function (v) { setStart(this, v == null ? null : Number(v)); }],
+    startTime: [function () { return slot(this, $$s).start; }, function (v) { setStart(this, v == null ? null : Number(v)); overrides(this); }],
     currentTime: [function () { slot(this, $$s); return currentTime(this); }, function (v) { setCurrent(this, v == null ? null : Number(v)); }],
     playbackRate: [function () { return slot(this, $$s).rate; }, function (v) {
       var s = slot(this, $$s), prev = currentTime(this);
@@ -487,7 +507,7 @@
     if (eff === s.effect) return;
     var old = s.effect && s.effect[$$e];
     if (old) {
-      if (old.target) host.animDrop(old.target, s.id);
+      if (old.target) host.animDrop(old.target, old.pseudo || "", s.id);
       old.anim = null;
     }
     if (eff) {
@@ -705,24 +725,118 @@
     schedule();
   }
 
+  // CSS animations and transitions: the engine's, each with an object
+  // here once a script has asked for it. sync takes in what's become of
+  // it since (the page's styles may have paused it, retimed it or ended
+  // it); once a script changes it, it goes as its object says
+  // (host.cssAnimSet).
+  var cssObjects = new Map(), syncing = false;
+  class CSSAnimation extends Animation {
+    constructor() { throw new TypeError("Illegal constructor"); }
+  }
+  accessors(CSSAnimation, { animationName: [function () { return slot(this, $$s).css.name; }] });
+  class CSSTransition extends Animation {
+    constructor() { throw new TypeError("Illegal constructor"); }
+  }
+  accessors(CSSTransition, { transitionProperty: [function () { return slot(this, $$s).css.name; }] });
+  function cssTiming(t) {
+    return { delay: t.delay, endDelay: 0, fill: t.fill, iterationStart: 0, iterations: t.iterations < 0 ? Infinity : t.iterations,
+      duration: t.duration, direction: t.direction, easing: t.easing };
+  }
+  function cssObject(info, target) {
+    var a = cssObjects.get(info.id);
+    if (a) { sync(a); return a; }
+    var eff = new KeyframeEffect(target, null), e = eff[$$e];
+    e.pseudo = info.pseudo || null;
+    e.timing = cssTiming(info.timing);
+    Object.defineProperty(e, "frames", { configurable: true, enumerable: true,
+      get: function () {
+        var fs = (JSON.parse(host.cssAnimFrames(info.id)) || []).map(function (f) {
+          var props = {};
+          for (var p in f.props) props[p === "float" ? "cssFloat" : p.slice(0, 2) === "--" ? p : p.replace(/^-/, "").replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] = f.props[p];
+          return { offset: f.offset, easing: f.easing, composite: "auto", props: props };
+        });
+        Object.defineProperty(e, "frames", { value: fs, writable: true, configurable: true, enumerable: true });
+        return fs;
+      },
+      set: function (v) { Object.defineProperty(e, "frames", { value: v, writable: true, configurable: true, enumerable: true }); } });
+    a = new Animation(null, timelineOf(g.document));
+    Object.setPrototypeOf(a, (info.trans ? CSSTransition : CSSAnimation).prototype);
+    var s = a[$$s];
+    s.effect = eff;
+    e.anim = a;
+    s.start = info.start;
+    s.hold = info.hold;
+    // mine: it goes as this says; ignore: animation-play-state no longer
+    // counts; over: the engine's is no more.
+    s.css = { id: info.id, name: info.name, rev: info.rev, play: info.play, mine: false, ignore: false, over: false };
+    cssObjects.set(info.id, a);
+    live.add(a);
+    finishedState(a, false, false);
+    schedule();
+    return a;
+  }
+  function overrides(a) { var c = a[$$s].css; if (c) c.ignore = true; }
+  function sync(a) {
+    var s = a[$$s], c = s && s.css;
+    if (!c || c.over || syncing) return;
+    syncing = true;
+    try {
+      var st = JSON.parse(host.cssAnimNow(c.id) || "null");
+      if (!st || st.gone || st.done) {
+        c.over = true;
+        cssObjects.delete(c.id);
+        if (!st || st.gone) cancel(a);
+        else finishedState(a, false, false);
+        return;
+      }
+      if (st.rev === c.rev) return;
+      c.rev = st.rev;
+      var e = s.effect && s.effect[$$e];
+      if (e && !e.timed && st.timing) e.timing = cssTiming(st.timing);
+      var flipped = st.play !== c.play;
+      c.play = st.play;
+      if (!c.mine) {
+        s.start = st.start;
+        s.hold = st.hold;
+        finishedState(a, false, false);
+      } else {
+        if (flipped && !c.ignore) { if (st.pause) pause(a); else play(a, false); }
+        else changed(a);
+      }
+      schedule();
+    } finally { syncing = false; }
+  }
+
   // changed: the animation's state changed; the engine is told.
   function changed(a) {
     var s = a[$$s], e = s.effect && s.effect[$$e];
+    if (s.css) {
+      var none = playState(a) === "idle";
+      if (none) live.delete(a);
+      else live.add(a);
+      if (!s.css.over) {
+        s.css.mine = true;
+        host.cssAnimSet(s.css.id, none || !e || !e.target ? "" : JSON.stringify(spec(a, e)));
+      }
+      if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
+      return;
+    }
     var idle = playState(a) === "idle";
     if (idle) live.delete(a);
     else live.add(a);
     if (e && e.target) {
-      // (Pseudo-elements' animations aren't drawn: the engine has no
-      // pseudo-elements of its own to step them on.)
-      if (idle || s.replace === "removed" || e.pseudo !== null) host.animDrop(e.target, s.id);
-      else host.animSet(e.target, s.id, JSON.stringify(spec(a, e)));
+      // (Only a view transition's pseudo-elements have nodes of their
+      // own to step them on: others' animations aren't drawn.)
+      if (idle || s.replace === "removed") host.animDrop(e.target, e.pseudo || "", s.id);
+      else host.animSet(e.target, e.pseudo || "", s.id, JSON.stringify(spec(a, e)));
     }
     if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
   }
   function spec(a, e) {
-    var s = a[$$s], t = e.timing, offs = computedOffsets(e.frames);
+    var s = a[$$s], t = e.timing, offs = s.css && !e.framed ? [] : computedOffsets(e.frames);
     return {
-      frames: e.frames.map(function (f, i) {
+      frames: s.css && !e.framed ? [] : e.frames.map(function (f, i) {
         var css = [];
         for (var p in f.props) css.push(cssProp(p) + ": " + f.props[p]);
         return { offset: offs[i], easing: f.easing, css: css.join("; ") };
@@ -747,6 +861,7 @@
     var frameTime = taskNow;
     live.forEach(function (a) {
       var s = a[$$s];
+      if (s.css) sync(a);
       if (s.pendingPlay) {
         var tl = tlNow(s.timeline);
         if (tl !== null) {
@@ -777,7 +892,7 @@
       } else {
         var was = s.hold;
         finishedState(a, false, false);
-        if (s.hold !== was) changed(a);
+        if (s.hold !== was && !(s.css && !s.css.mine)) changed(a);
       }
     });
     replaced();
@@ -820,7 +935,7 @@
     var byTarget = new Map();
     live.forEach(function (a) {
       var e = a[$$s].effect && a[$$s].effect[$$e];
-      if (!e || !e.target) return;
+      if (!e || !e.target || a[$$s].css) return;
       var key = groupOf(e.target, e.pseudo);
       var l = byTarget.get(key);
       if (!l) byTarget.set(key, l = []);
@@ -838,7 +953,7 @@
         if (replaceable && props.length && props.every(function (p) { return covered[p]; })) {
           s.replace = "removed";
           live.delete(a);
-          host.animDrop(e.target, s.id);
+          host.animDrop(e.target, e.pseudo || "", s.id);
           events.push([a, "remove", currentTime(a)]);
           continue;
         }
@@ -857,12 +972,20 @@
     return c.phase === 1 || c.phase === 0 && s.rate > 0 || c.phase === 2 && s.rate < 0 || c.progress !== null;
   }
   function animationsOf(test) {
-    var out = [];
-    live.forEach(function (a) {
+    var css = [], out = [], list = host.cssAnims();
+    function want(a) {
       var e = a[$$s].effect && a[$$s].effect[$$e];
-      if (e && e.target && test(e.target) && relevant(a)) out.push(a);
+      return e && e.target && test(e.target, e.pseudo) && relevant(a);
+    }
+    // (transitions and CSS animations first, as the engine orders them)
+    if (list) JSON.parse(list[0]).forEach(function (info, i) {
+      var a = cssObject(info, list[1][i]);
+      if (want(a)) css.push(a);
     });
-    return out.sort(function (x, y) { return x[$$s].id - y[$$s].id; });
+    live.forEach(function (a) {
+      if (want(a) && css.indexOf(a) < 0) out.push(a);
+    });
+    return css.concat(out.sort(function (x, y) { return x[$$s].id - y[$$s].id; }));
   }
 
   def(g, "AnimationTimeline", AnimationTimeline);
@@ -871,6 +994,8 @@
   def(g, "KeyframeEffect", KeyframeEffect);
   def(g, "Animation", Animation);
   def(g, "AnimationPlaybackEvent", AnimationPlaybackEvent);
+  def(g, "CSSAnimation", CSSAnimation);
+  def(g, "CSSTransition", CSSTransition);
   Object.defineProperty(g.Document.prototype, "timeline", {
     get: function timeline() { return timelineOf(this); }, enumerable: true, configurable: true,
   });
@@ -892,7 +1017,7 @@
   def(E, "getAnimations", function getAnimations(options) {
     var el = this, sub = options && options.subtree;
     flush(el);
-    return animationsOf(function (t) { return t === el || sub && el.contains(t); });
+    return animationsOf(function (t, pseudo) { return t === el && (sub || pseudo === null) || sub && t !== el && el.contains(t); });
   });
   def(g.Document.prototype, "getAnimations", function getAnimations() {
     var d = this;
