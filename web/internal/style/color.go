@@ -50,7 +50,7 @@ var systemColors = map[string][2]Color{
 	"canvastext":       {RGB8(0, 0, 0), RGB8(255, 255, 255)},
 	"linktext":         {RGB8(0, 0, 238), RGB8(158, 158, 255)},
 	"visitedtext":      {RGB8(85, 26, 139), RGB8(208, 173, 240)},
-	"activetext":       {RGB8(238, 0, 0), RGB8(255, 158, 158)},
+	"activetext":       {RGB8(255, 0, 0), RGB8(255, 158, 158)},
 	"buttonface":       {RGB8(239, 239, 239), RGB8(107, 107, 107)},
 	"buttontext":       {RGB8(0, 0, 0), RGB8(255, 255, 255)},
 	"buttonborder":     {RGB8(118, 118, 118), RGB8(107, 107, 107)},

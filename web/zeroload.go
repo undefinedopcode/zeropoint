@@ -209,6 +209,8 @@ type navTiming struct {
 	status                            int
 	size                              int
 	contentType                       string
+	// proto is the HTTP version, as nextHopProtocol names it: h2, http/1.1.
+	proto string
 }
 
 // load is start, for a form's POST too (post, when not nil).
@@ -399,6 +401,9 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		tm = &navTiming{}
 	}
 	tm.responseStart, tm.status, tm.contentType = time.Now(), r.Status, r.ContentType
+	if tm.proto = strings.ToLower(r.Proto); strings.HasPrefix(tm.proto, "http/2") {
+		tm.proto = "h2"
+	}
 	z.mark("response")
 	if r.Status >= 400 || traceLoads {
 		// What a page's load came to (where redirects ended): always

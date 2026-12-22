@@ -2552,7 +2552,7 @@
     function nav() { return host.navTiming(); }
     function at(k) { return nav()[k] || 0; }
     var navSlot = {};
-    var fixed = { initiatorType: "navigation", deliveryType: "", nextHopProtocol: "", renderBlockingStatus: "non-blocking",
+    var fixed = { initiatorType: "navigation", deliveryType: "", renderBlockingStatus: "non-blocking",
       workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: 0, domainLookupStart: 0, domainLookupEnd: 0, connectStart: 0,
       connectEnd: 0, secureConnectionStart: 0, requestStart: 0, unloadEventStart: 0, unloadEventEnd: 0, redirectCount: 0,
       activationStart: 0, entryType: "navigation", startTime: 0 };
@@ -2560,6 +2560,7 @@
       name: function () { return g.document.URL; },
       duration: function () { return at("loadEventEnd"); },
       contentType: function () { return nav().contentType || ""; },
+      nextHopProtocol: function () { return nav().nextHopProtocol || ""; },
       type: function () { return nav().type; },
       transferSize: function () { return at("transferSize"); },
       encodedBodySize: function () { return at("transferSize"); },

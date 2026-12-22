@@ -107,6 +107,7 @@ type Response struct {
 	Charset     string   // the content type's charset, if it gave one
 	Header      http.Header
 	Body        io.ReadCloser
+	Proto       string // the HTTP version it came over ("HTTP/2.0"); "" if by none
 
 	sent       http.Header // the last hop's request headers (its Referer: document.referrer)
 	retryHints bool        // it asked for a hint it needs (Critical-CH) that it didn't get
@@ -613,7 +614,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if resp.ProtoMajor == 2 && canonicalHost(resp.Request.URL.Host) == host {
 		f.spokeH2(host)
 	}
-	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, sent: resp.Request.Header}
+	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Proto: resp.Proto, sent: resp.Request.Header}
 	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		resp.Body.Close()

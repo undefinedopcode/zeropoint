@@ -82,6 +82,51 @@
       if (d) { delete SP[k]; Object.defineProperty(SP, k, d); }
     });
   }
+  // window.chrome, as a page has it in Chrome without extensions: how
+  // it loaded (loadTimes and csi, older than Navigation Timing), and what
+  // app it's in (none).
+  if (g.document && g.performance && g.performance.timing) (function (perf, timing) {
+    function entry() { return perf.getEntriesByType("navigation")[0]; }
+    function secs(k) { return timing[k] / 1000; }
+    var types = { reload: "Reload", back_forward: "BackForward" };
+    function app(name, f) {
+      return { [name]() {
+        if (arguments.length) throw new TypeError("Error in invocation of app." + name + "(): ");
+        return f();
+      } }[name];
+    }
+    var chrome = {};
+    // (these two have no names, and can be constructed: as Chrome's)
+    chrome.loadTimes = (0, function () {
+      var e = entry(), proto = e.nextHopProtocol, h2 = proto === "h2", tls = proto !== "" && g.document.URL.slice(0, 6) === "https:";
+      var paint = perf.getEntriesByType("paint")[0];
+      return {
+        requestTime: secs("navigationStart"), startLoadTime: secs("navigationStart"), commitLoadTime: secs("responseStart"),
+        finishDocumentLoadTime: secs("domContentLoadedEventEnd"), finishLoadTime: secs("loadEventEnd"),
+        firstPaintTime: paint ? (perf.timeOrigin + paint.startTime) / 1000 : 0, firstPaintAfterLoadTime: 0,
+        navigationType: types[e.type] || "Other",
+        wasFetchedViaSpdy: h2, wasNpnNegotiated: tls, npnNegotiatedProtocol: tls ? proto : proto && "unknown",
+        wasAlternateProtocolAvailable: false, connectionInfo: proto || "unknown"
+      };
+    });
+    chrome.csi = (0, function () {
+      return { startE: timing.navigationStart, onloadT: timing.loadEventEnd, pageT: perf.now(),
+        tran: { reload: 16, back_forward: 6 }[entry().type] || 15 };
+    });
+    chrome.app = {
+      isInstalled: false,
+      getDetails: app("getDetails", function () { return null; }),
+      getIsInstalled: app("getIsInstalled", function () { return false; }),
+      installState: { installState() {
+        var f = arguments[0];
+        if (typeof f === "function") g.setTimeout(function () { f("not_installed"); }, 0);
+      } }.installState,
+      runningState: app("runningState", function () { return "cannot_run"; }),
+      InstallState: { DISABLED: "disabled", INSTALLED: "installed", NOT_INSTALLED: "not_installed" },
+      RunningState: { CANNOT_RUN: "cannot_run", READY_TO_RUN: "ready_to_run", RUNNING: "running" }
+    };
+    Object.defineProperty(g, "chrome", { value: chrome, writable: true, enumerable: true, configurable: true });
+  })(g.performance, g.performance.timing);
   if (g.history) iface("History", null, g.history);
   if (g.performance) iface("Performance", g.EventTarget, g.performance);
   if (g.location) (function (L) {

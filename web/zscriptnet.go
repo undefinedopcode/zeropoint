@@ -553,6 +553,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		if tm := e.d.timing; tm != nil {
 			o["type"], o["responseStatus"], o["transferSize"], o["contentType"] = tm.kind, tm.status, tm.size, tm.contentType
+			o["nextHopProtocol"] = tm.proto
 			if !tm.responseStart.IsZero() {
 				o["responseStart"] = e.since(tm.responseStart)
 			}
