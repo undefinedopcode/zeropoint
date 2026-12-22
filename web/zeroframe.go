@@ -226,6 +226,9 @@ func (z *Zero) windowLoaded() bool {
 	z.mu.Lock()
 	d := z.doc
 	z.mu.Unlock()
+	if d != nil && d != z.cur {
+		return false // (come, but not yet the one shown: its parent's scripts would get the last one's)
+	}
 	if !z.scripts || d == nil || !scriptable(d) {
 		return true
 	}

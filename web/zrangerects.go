@@ -1,6 +1,7 @@
 package web
 
 import (
+	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -20,13 +21,87 @@ func (e *scriptEnv) pieces() *layout.Pieces {
 	return z.pieces
 }
 
+// moved is how far n is drawn in the view from its place in the document
+// as laid out (rect): the window's scrolling, and that of the boxes it's
+// in, and its (or theirs) being stuck or fixed. The page is laid out.
+func (e *scriptEnv) moved(n *dom.Node) (dx, dy float32) {
+	z := e.z
+	if z.page == nil {
+		return -z.scrollX, -z.scrollY
+	}
+	pg := e.layoutOf(n)
+	if pg == nil {
+		pg = z.page
+	}
+	inside := false
+	var b *layout.Box
+	for p := n; p != nil; p, inside = p.Parent, true {
+		if b = pg.BoxOf(p); b == nil && pg != z.page {
+			b = z.page.BoxOf(p)
+		}
+		if b != nil {
+			break
+		}
+	}
+	dx, dy = z.page.Moved(b, inside, z.scrollX, z.scrollY, z.viewH)
+	return dx - z.scrollX, dy - z.scrollY
+}
+
+// viewRect is n's border box in its window's view, as it's drawn
+// (getBoundingClientRect).
+func (e *scriptEnv) viewRect(n *dom.Node) ([4]float32, bool) {
+	if o := e.envOf(n); o != e {
+		return o.viewRect(n)
+	}
+	r, ok := e.rect(n)
+	if !ok && n.Namespace == "svg" {
+		return e.svgRect(n)
+	}
+	if !ok {
+		return r, false
+	}
+	dx, dy := e.moved(n)
+	r[0], r[1] = r[0]+dx, r[1]+dy
+	return r, true
+}
+
+// svgRect is viewRect for a part of an <svg>: its box as it's drawn.
+func (e *scriptEnv) svgRect(n *dom.Node) ([4]float32, bool) {
+	if n.Parent == nil || !svgRendered(n.Tag) {
+		return [4]float32{}, false
+	}
+	shown := false
+	for p := n; p != nil; p = p.Parent {
+		if c := style.Of(p); c == nil || c.Display.Kind == style.DisplayNone {
+			return [4]float32{}, false
+		}
+		if p.Namespace != "svg" || !svgRendered(p.Tag) {
+			return [4]float32{}, false
+		}
+		if _, ok := e.rect(p); ok && isSVGTag(p, "svg") {
+			shown = true
+			break
+		}
+	}
+	box := e.svgBBox(n)
+	if !shown || box.empty() {
+		return [4]float32{}, shown
+	}
+	m, b := e.svgCTM(n, true), emptyBounds()
+	for _, p := range [4]icon.Point{{X: box[0], Y: box[1]}, {X: box[2], Y: box[1]}, {X: box[0], Y: box[3]}, {X: box[2], Y: box[3]}} {
+		q := m.Apply(p)
+		b.add(q.X, q.Y)
+	}
+	return [4]float32{float32(b[0]), float32(b[1]), float32(b[2] - b[0]), float32(b[3] - b[1])}, true
+}
+
 // clientRects are element n's boxes in the viewport, one for each piece
 // of an inline one (getClientRects).
 func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 	if o := e.envOf(n); o != e {
 		return o.clientRects(n)
 	}
-	r, ok := e.rect(n)
+	r, ok := e.viewRect(n)
 	if !ok {
 		return nil
 	}
@@ -34,17 +109,22 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 	if c := style.Of(n); c != nil && c.Display.Kind == style.DisplayInline {
 		if ps := e.pieces(); ps != nil {
 			if rs := ps.Boxes(n); len(rs) > 1 {
-				out = append([][4]float32(nil), rs...)
+				out = e.inView(n, append([][4]float32(nil), rs...))
 			}
 		}
 	}
-	return e.inView(out)
+	return out
 }
 
-func (e *scriptEnv) inView(rs [][4]float32) [][4]float32 {
+// inView moves n's rectangles in the document into the view.
+func (e *scriptEnv) inView(n *dom.Node, rs [][4]float32) [][4]float32 {
+	if len(rs) == 0 {
+		return rs
+	}
+	dx, dy := e.moved(n)
 	for i := range rs {
-		rs[i][0] -= e.z.scrollX
-		rs[i][1] -= e.z.scrollY
+		rs[i][0] += dx
+		rs[i][1] += dy
 	}
 	return rs
 }
@@ -60,7 +140,16 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 	if ps == nil {
 		return nil
 	}
-	text := func(n *dom.Node, a, b int) [][4]float32 { return e.inView(ps.Text(n, a, b)) }
+	text := func(n *dom.Node, a, b int) [][4]float32 {
+		if p := n.Parent; p != nil && p.Namespace == "svg" {
+			// (an <svg>'s text: all of its element's, whichever part)
+			if q, ok := e.svgRect(p); ok && a < b {
+				return [][4]float32{q}
+			}
+			return nil
+		}
+		return e.inView(n, ps.Text(n, a, b))
+	}
 	if r.SC == r.EC && r.SC.Type == dom.TextNode {
 		return text(r.SC, r.SO, r.EO)
 	}

@@ -94,8 +94,6 @@ dom.event.click
 dom.eventTarget
 dom.focus.delegates
 dom.hiddenUntilFound
-dom.intersectionObserver
-dom.intersectionObserver.options
 dom.moveBefore.connectedMoveCallback
 dom.relListSupports
 dom.reportError
@@ -152,5 +150,4 @@ layout.interpolateSizeKeyword
 layout.matchMedia
 layout.math.trig
 layout.overflowClip
-layout.stickyBottom
 layout.units.relative

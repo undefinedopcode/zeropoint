@@ -977,6 +977,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 			}
 			if len(changes) > 0 {
 				z.changed()
+				z.rects, z.pieces = nil, nil // (they move what's animated)
 			}
 			if len(changes) == 0 || z.page.Restyle(changes) {
 				return

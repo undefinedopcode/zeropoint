@@ -627,6 +627,13 @@
     });
     return sh;
   }
+  // link.disabled: the attribute (a link with it isn't loaded, or no
+  // longer styles).
+  if (g.HTMLLinkElement) Object.defineProperty(g.HTMLLinkElement.prototype, "disabled", {
+    configurable: true, enumerable: true,
+    get: function () { return this.hasAttribute("disabled"); },
+    set: function (v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
+  });
   function sheetOf(el) {
     if (!el.isConnected) return null;
     var c = elSheets.get(el);
@@ -639,9 +646,16 @@
     } else {
       var rel = " " + (el.getAttribute("rel") || "").toLowerCase() + " ";
       if (rel.indexOf(" stylesheet ") < 0) return null;
+      // (none till it has come; one that couldn't be loaded has no rules;
+      // another origin's aren't for the page to see)
+      var src = host.sheetSrc ? host.sheetSrc(el) : "";
+      if (src === null) return null;
       if (c && c[$$href] === el.href) return c;
-      c = ownSheet(el, null, function () { return []; }); // its rules aren't kept
-      c[$$owner] = null;
+      c = ownSheet(el, src === false ? null : src, function (sh) {
+        if (src === false) throw new DOMException("Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
+        return splitRules(src).map(function (r) { return makeRule(r, sh); });
+      });
+      if (src === false || !host.sheetSrc) c[$$owner] = null;
       c[$$href] = c.href = el.href;
     }
     elSheets.set(el, c);
@@ -8919,54 +8933,188 @@
     Object.defineProperty(g, "External", { configurable: true, writable: true, value: External });
     Object.defineProperty(g, "external", { configurable: true, enumerable: true, value: new External() });
   }
-  function Observer(cb) { this[$$cb] = cb; }
-  Observer.prototype.observe = function () {};
-  Observer.prototype.unobserve = function () {};
-  Observer.prototype.disconnect = function () {};
-  Observer.prototype.takeRecords = function () { return []; };
-  // IntersectionObserver says everything is in view (lazy loaders load):
-  // each target once, as it's observed, in a task with the others
-  // observed meanwhile. What's unobserved (or disconnected) before then
-  // isn't reported: pages tear their observers down in between.
-  function IntersectionObserver(cb, opts) {
-    if (typeof cb !== "function") throw new TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.");
-    Observer.call(this, cb);
-    opts = opts || {};
-    var th = opts.threshold === undefined ? [0] : [].concat(opts.threshold).map(Number);
-    this.root = opts.root || null; this.rootMargin = opts.rootMargin || "0px"; this.thresholds = Object.freeze(th.sort());
-    this[$$targets] = new Set(); this[$$queue] = []; this[$$scheduled] = false;
-  }
-  IntersectionObserver.prototype = Object.create(Observer.prototype);
-  IntersectionObserver.prototype.constructor = IntersectionObserver;
-  function intersectionEntry(el) {
-    var r = el.getBoundingClientRect();
-    return { target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: performance.now() };
-  }
-  IntersectionObserver.prototype.observe = function (el) {
-    if (!(el instanceof g.Element)) throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
-    if (this[$$targets].has(el)) return;
-    this[$$targets].add(el);
-    this[$$queue].push(el);
-    if (this[$$scheduled]) return;
-    this[$$scheduled] = true;
-    var self = this;
-    host.task(function () {
-      self[$$scheduled] = false;
-      var entries = self.takeRecords();
-      if (entries.length) self[$$cb].call(self, entries, self);
+  // Intersection Observer: once a frame, after layout, each target's
+  // intersection with its observer's root is worked out (host.seen), and
+  // an entry queued if it crossed a threshold since the last; the
+  // callbacks run in a task after.
+  (function () {
+    var io = new WeakMap(); // an observer's state
+    var live = new Set(); // the states that have targets
+    var delivering = false;
+    function marginOf(v, name) {
+      var parts = String(v).trim().split(/[\t\n\f\r ]+/), out = [], text = [];
+      if (parts[0] === "") parts = ["0px"];
+      var bad = parts.length > 4;
+      parts.forEach(function (p) {
+        var m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|cm|mm|q|in|pt|pc)$/i.exec(p);
+        if (!m) { bad = true; return; }
+        // (whole pixels, as Chrome has them)
+        var u = m[2].toLowerCase(), n = Number(m[1]);
+        if (u !== "%") { n = Math.trunc(n * { px: 1, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, "in": 96, pt: 96 / 72, pc: 16 }[u]); u = "px"; }
+        out.push([n, u === "%" ? 1 : 0]);
+        text.push(n + u);
+      });
+      if (bad) throw new DOMException("Failed to construct 'IntersectionObserver': " + name + " must be specified in pixels or percent.", "SyntaxError");
+      function side(a) { return [a[0], a.length > 1 ? a[1] : a[0], a.length > 2 ? a[2] : a[0], a.length > 3 ? a[3] : a.length > 1 ? a[1] : a[0]]; }
+      return { nums: side(out).flat(), text: side(text).join(" ") };
+    }
+    function stateOf(o) {
+      var st = io.get(o);
+      if (!st) throw new TypeError("Illegal invocation");
+      return st;
+    }
+    class IntersectionObserver {
+      constructor(callback, options) {
+        if (arguments.length < 1) throw new TypeError("Failed to construct 'IntersectionObserver': 1 argument required, but only 0 present.");
+        if (typeof callback !== "function") throw new TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.");
+        if (options !== undefined && options !== null && typeof options !== "object" && typeof options !== "function")
+          throw new TypeError("Failed to construct 'IntersectionObserver': The provided value is not of type 'IntersectionObserverInit'.");
+        var opts = options || {};
+        var root = opts.root === undefined ? null : opts.root;
+        if (root !== null && !(typeof root === "object" && (root.nodeType === 1 || root.nodeType === 9)))
+          throw new TypeError("Failed to construct 'IntersectionObserver': Failed to read the 'root' property from 'IntersectionObserverInit': The provided value is not of type '(Document or Element)'.");
+        var th = opts.threshold === undefined ? [0] : typeof opts.threshold === "object" && opts.threshold !== null && opts.threshold[Symbol.iterator] ? Array.from(opts.threshold) : [opts.threshold];
+        th = th.map(function (t) {
+          t = Number(t);
+          if (!isFinite(t)) throw new TypeError("Failed to construct 'IntersectionObserver': Failed to read the 'threshold' property from 'IntersectionObserverInit': The provided double value is non-finite.");
+          return t;
+        });
+        th.forEach(function (t) { if (t < 0 || t > 1) throw new RangeError("Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1"); });
+        th.sort(function (a, b) { return a - b; });
+        if (!th.length) th = [0];
+        var rm = marginOf(opts.rootMargin === undefined ? "0px" : opts.rootMargin, "rootMargin");
+        var sm = marginOf(opts.scrollMargin === undefined ? "0px" : opts.scrollMargin, "scrollMargin");
+        var delay = Number(opts.delay) | 0, track = Boolean(opts.trackVisibility);
+        if (track && delay < 100)
+          throw new DOMException("Failed to construct 'IntersectionObserver': To enable the 'trackVisibility' option, you must also use a 'delay' option with a value of at least 100. Visibility is more expensive to compute than the basic intersection; enabling this option may negatively affect your page's performance. Please make sure you *really* need visibility tracking before enabling the 'trackVisibility' option.", "NotSupportedError");
+        io.set(this, { o: this, cb: callback, root: root, th: Object.freeze(th), rm: rm, sm: sm, nums: rm.nums.concat(sm.nums), delay: Math.max(0, delay), track: track, targets: new Map(), queue: [] });
+      }
+      get root() { return stateOf(this).root; }
+      get rootMargin() { return stateOf(this).rm.text; }
+      get scrollMargin() { return stateOf(this).sm.text; }
+      get thresholds() { return stateOf(this).th; }
+      get delay() { return stateOf(this).delay; }
+      get trackVisibility() { return stateOf(this).track; }
+      observe(target) {
+        var st = stateOf(this);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': 1 argument required, but only 0 present.");
+        if (!target || typeof target !== "object" || target.nodeType !== 1) throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+        if (st.targets.has(target)) return;
+        st.targets.set(target, { last: -1, visible: false, at: -Infinity });
+        live.add(st);
+        host.onSeen(check);
+      }
+      unobserve(target) {
+        var st = stateOf(this);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'unobserve' on 'IntersectionObserver': 1 argument required, but only 0 present.");
+        if (!target || typeof target !== "object" || target.nodeType !== 1) throw new TypeError("Failed to execute 'unobserve' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+        st.targets.delete(target);
+        st.queue = st.queue.filter(function (en) { return en.target !== target; });
+        idle(st);
+      }
+      disconnect() {
+        var st = stateOf(this);
+        st.targets.clear();
+        st.queue = [];
+        idle(st);
+      }
+      takeRecords() {
+        var st = stateOf(this), q = st.queue;
+        st.queue = [];
+        return q;
+      }
+    }
+    function idle(st) {
+      if (st.targets.size) return;
+      live.delete(st);
+      if (!live.size) host.onSeen(null);
+    }
+    var fields = ["time", "rootBounds", "boundingClientRect", "intersectionRect", "isIntersecting", "isVisible", "intersectionRatio", "target"];
+    var entries = new WeakMap();
+    class IntersectionObserverEntry {
+      constructor(init) {
+        if (arguments.length < 1) throw new TypeError("Failed to construct 'IntersectionObserverEntry': 1 argument required, but only 0 present.");
+        if (init === $$make) return;
+        var v = {};
+        fields.forEach(function (k) {
+          if (!init || init[k] === undefined) throw new TypeError("Failed to construct 'IntersectionObserverEntry': Failed to read the '" + k + "' property from 'IntersectionObserverEntryInit': Required member is undefined.");
+          v[k] = init[k];
+          if (/Rect|Bounds/.test(k) && v[k] !== null) v[k] = g.DOMRectReadOnly.fromRect(v[k]);
+        });
+        entries.set(this, v);
+      }
+    }
+    fields.forEach(function (k) {
+      var get = function () {
+        var v = entries.get(this);
+        if (!v) throw new TypeError("Illegal invocation");
+        return v[k];
+      };
+      Object.defineProperty(get, "name", { value: "get " + k, configurable: true });
+      Object.defineProperty(IntersectionObserverEntry.prototype, k, { configurable: true, enumerable: true, get: get });
     });
-  };
-  IntersectionObserver.prototype.unobserve = function (el) {
-    this[$$targets].delete(el);
-    this[$$queue] = this[$$queue].filter(function (x) { return x !== el; });
-  };
-  IntersectionObserver.prototype.disconnect = function () { this[$$targets].clear(); this[$$queue] = []; };
-  IntersectionObserver.prototype.takeRecords = function () {
-    var q = this[$$queue], self = this;
-    this[$$queue] = [];
-    return q.filter(function (el) { return self[$$targets].has(el); }).map(intersectionEntry);
-  };
-  def(g, "IntersectionObserver", IntersectionObserver);
+    // visible says whether what shows of el is surely seen: not see-through,
+    // nor covered (trackVisibility).
+    function visible(el, r) {
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      for (var p = el; p; p = p.parentElement) {
+        var cs = g.getComputedStyle(p);
+        if (Number(cs.opacity) < 1 || cs.filter !== "none") return false;
+      }
+      var d = el.ownerDocument, x0 = r[5], y0 = r[6], w = r[7], h = r[8];
+      return [[0.5, 0.5], [0.02, 0.02], [0.98, 0.02], [0.02, 0.98], [0.98, 0.98]].every(function (q) {
+        var at = d.elementFromPoint(x0 + w * q[0], y0 + h * q[1]);
+        return at && el.contains(at);
+      });
+    }
+    function check() {
+      var now = g.performance.now(), any = false;
+      live.forEach(function (st) {
+        st.targets.forEach(function (t, el) {
+          if (st.delay && now - t.at < st.delay) { again(st.delay - (now - t.at)); return; }
+          t.at = now;
+          var r = host.seen.apply(null, [el, st.root].concat(st.nums));
+          if (!r) return;
+          var isect = r[0] === 1, area = r[3] * r[4];
+          var ratio = !isect ? 0 : area > 0 ? r[7] * r[8] / area : 1;
+          if (ratio > 0.99999) ratio = 1; // (all of it, but for rounding)
+          var at = 0;
+          if (isect) while (at < st.th.length && st.th[at] <= ratio) at++;
+          var vis = st.track && at > 0 && visible(el, r);
+          if (at === t.last && vis === t.visible) return;
+          t.last = at;
+          t.visible = vis;
+          var R = g.DOMRectReadOnly, en = new IntersectionObserverEntry($$make);
+          entries.set(en, {
+            time: now, target: el, isIntersecting: at > 0, isVisible: vis, intersectionRatio: ratio,
+            boundingClientRect: new R(r[1], r[2], r[3], r[4]), intersectionRect: new R(r[5], r[6], r[7], r[8]),
+            rootBounds: r[13] ? new R(r[9], r[10], r[11], r[12]) : null,
+          });
+          st.queue.push(en);
+          any = true;
+        });
+      });
+      if (!any || delivering) return;
+      delivering = true;
+      host.task(function () {
+        delivering = false;
+        Array.from(live).forEach(function (st) {
+          if (!st.queue.length) return;
+          var q = st.queue;
+          st.queue = [];
+          try { st.cb.call(st.o, q, st.o); } catch (err) { g.reportError(err); }
+        });
+      });
+    }
+    var waiting = false;
+    function again(ms) { // (a delay's not over: look again when it is)
+      if (waiting) return;
+      waiting = true;
+      g.setTimeout(function () { waiting = false; if (live.size) host.onSeen(check); }, Math.max(1, ms));
+    }
+    def(g, "IntersectionObserver", IntersectionObserver);
+    def(g, "IntersectionObserverEntry", IntersectionObserverEntry);
+  })();
   // ResizeObserver: each target's size checked after each layout (and
   // once it's observed), its callback told of those that changed.
   var resizeObservers = new Set();

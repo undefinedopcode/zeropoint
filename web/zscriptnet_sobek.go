@@ -345,6 +345,25 @@ func (e *scriptEnv) setupNet() {
 		e.onLayout, _ = sobek.AssertFunction(c.Argument(0))
 		return sobek.Undefined()
 	})
+	// seen(target, root, margins…): an IntersectionObserver's geometry
+	// (seenList). onSeen(fn): fn is called each frame, once the page is
+	// laid out (null: no more).
+	host.Set("seen", func(c sobek.FunctionCall) sobek.Value {
+		n := e.nodeOf(c.Argument(0))
+		if n == nil {
+			return sobek.Null()
+		}
+		m := make([]float64, 16)
+		for i := range m {
+			m[i] = c.Argument(i + 2).ToFloat()
+		}
+		return vm.ToValue(e.seenList(n, e.nodeOf(c.Argument(1)), m))
+	})
+	host.Set("onSeen", func(c sobek.FunctionCall) sobek.Value {
+		e.onSeen, _ = sobek.AssertFunction(c.Argument(0))
+		e.z.restyled()
+		return sobek.Undefined()
+	})
 	e.setupWindows(host)
 	e.setupPorts(host)
 	e.setupSameOrigin(host)

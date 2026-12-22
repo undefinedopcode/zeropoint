@@ -3,6 +3,7 @@
 package web
 
 import (
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -142,6 +143,7 @@ func (e *scriptEnv) setupCustomElements() {
 			e.z.iconLinksChanged(e.d)
 		}
 		e.sheetsMoved(n)
+		e.linksGone(n)
 		for _, m := range mediaIn(n) {
 			e.mediaNudge(m, "remove")
 		}
@@ -175,7 +177,7 @@ func (e *scriptEnv) setupCustomElements() {
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
 			e.z.iconLinksChanged(e.d)
 		}
-		if n.Is(atom.Link) && (name == "href" || name == "rel") {
+		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "as" || name == "type" || name == "disabled") {
 			e.linkSheet(n)
 		}
 		if dom.Shapes(name) {
@@ -735,6 +737,37 @@ func (e *scriptEnv) styleSheet(n *dom.Node, base, text string) {
 	d.CSSOM[n] = [2]string{base, text}
 	e.sheetsDirty, e.domDirty = true, true
 	e.z.restyled()
+}
+
+// What a link has of a style sheet, for scripts.
+const (
+	sheetNone   = iota // none (yet)
+	sheetOpaque        // one the page can't read
+	sheetRead          // one it can
+)
+
+// linkSource is the text of the sheet link n has loaded.
+func (e *scriptEnv) linkSource(n *dom.Node) (string, int) {
+	href := ""
+	if n != nil && e.d.sheets != nil && !n.HasAttr("disabled") {
+		href = strings.TrimSpace(n.Attr("href"))
+	}
+	if href == "" {
+		return "", sheetNone
+	}
+	s := e.resolve(href)
+	src, ok := e.d.sheets.has(s)
+	if !ok {
+		return "", sheetNone
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", sheetNone
+	}
+	if u.Scheme != "data" && u.Scheme != "blob" && !n.HasAttr("crossorigin") && (e.d.url == nil || !sameOrigin(u, e.d.url)) {
+		return "", sheetOpaque
+	}
+	return src, sheetRead
 }
 
 type slotSeen struct {

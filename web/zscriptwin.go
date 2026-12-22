@@ -127,11 +127,9 @@ func (e *scriptEnv) rects(rs ...any) js.Value {
 func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// what the node's window has (it may be another's: a same-origin frame's)
 	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
-	sy := func(n *dom.Node) float32 { return zn(n).scrollY }
-	sx := func(n *dom.Node) float32 { return zn(n).scrollX }
 	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ js.Call) any {
-		r, _ := e.rect(n)
-		return e.domRect(r[0]-sx(n), r[1]-sy(n), r[2], r[3])
+		r, _ := e.viewRect(n)
+		return e.domRect(r[0], r[1], r[2], r[3])
 	})
 	e.method(el, "getClientRects", func(n *dom.Node, _ js.Call) any {
 		return e.rectsOf(e.clientRects(n))

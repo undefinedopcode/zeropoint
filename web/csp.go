@@ -72,8 +72,10 @@ func headerCSP(h http.Header) []*cspPolicy {
 // script-src-attr, script-src), falling back as CSP 3 has it; ok false:
 // none does.
 func (p *cspPolicy) directive(kind string) (name string, list []string, ok bool) {
-	order := []string{kind, "script-src", "default-src"}
-	if kind == "script-src" {
+	base, _, _ := strings.Cut(kind, "-src")
+	base += "-src"
+	order := []string{kind, base, "default-src"}
+	if kind == base {
 		order = order[1:]
 	}
 	for _, n := range order {
@@ -302,6 +304,21 @@ func (e *scriptEnv) cspScript(n *dom.Node, src, text string, parser bool) (bool,
 		return dynamic(l) || urlOK(l, u, e.d.url, nonce) || integrityOK(l, integrity)
 	}, "script-src-elem", src, "")
 	return ok, func() { e.cspReport(vs, n, "load the script '"+src+"'") }
+}
+
+// cspPreloadOK says whether a <link rel=preload as=style> may load src.
+func (e *scriptEnv) cspPreloadOK(n *dom.Node, src string) bool {
+	if len(e.csp) == 0 {
+		return true
+	}
+	u, err := url.Parse(src)
+	if err != nil {
+		return false
+	}
+	nonce := n.Attr("nonce")
+	ok, vs := e.cspCheck(func(l []string) bool { return urlOK(l, u, e.d.url, nonce) }, "style-src-elem", src, "")
+	e.cspReport(vs, n, "load the stylesheet '"+src+"'")
+	return ok
 }
 
 // cspAttrOK says whether an event handler attribute (or a javascript:

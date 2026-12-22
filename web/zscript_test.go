@@ -1552,7 +1552,7 @@ try { io.observe("x"); } catch (e) { err = e.name; }
 </script>`), "https://e.com/")
 	zupdate(z)
 	z.js.pump(true)
-	if got := eval(t, z, `log.join("|") + "|" + err`); got != "took:1|io:a,c:true:true|TypeError" {
+	if got := eval(t, z, `log.join("|") + "|" + err`); got != "took:0|io:a,c:true:true|taken called|TypeError" {
 		t.Errorf("got %s", got)
 	}
 }

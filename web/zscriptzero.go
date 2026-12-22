@@ -169,7 +169,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
 	if d.sheets.pending() {
 		go func(l *sheetLoader) {
-			l.settled(15 * time.Second)
+			l.come(e.ctx, loadLimit)
 			z.restyleLate(d)
 		}(d.sheets)
 	}
@@ -308,6 +308,12 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 		}
 	}
 	z.layoutDoc(d, ts, w, h, imgGen)
+	if e.onSeen != nil && !e.closed {
+		e.guard("intersection observers", func() error {
+			_, err := e.onSeen(js.Undefined)
+			return err
+		})
+	}
 }
 
 // resized notes the view's size; it reports a change after the first.

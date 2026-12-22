@@ -75,8 +75,9 @@ type Page struct {
 	// it's painted wider.
 	HotBar *dom.Node
 
-	ranges map[*Box][2]float32
-	boxes  map[*dom.Node]*Box // by element (BoxOf)
+	ranges  map[*Box][2]float32
+	reaches map[*Box][2]float32 // (what scripts can scroll, hidden or not)
+	boxes   map[*dom.Node]*Box  // by element (BoxOf)
 	// byStyleOf are the boxes by the element whose style they have
 	// (restyleBoxes).
 	byStyleOf map[*dom.Node][]*Box

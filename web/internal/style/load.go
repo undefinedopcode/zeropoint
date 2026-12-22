@@ -141,6 +141,11 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			if err != nil {
 				return false
 			}
+			if d := n.Doc(); d != nil {
+				if o, ok := d.CSSOM[n]; ok && o[0] == src {
+					src = o[1] // as a script changed it
+				}
+			}
 			sh := st.parseCached(src)
 			if n.Attr("media") != "" {
 				sh = st.copySheet(sh) // takes the media

@@ -344,6 +344,18 @@ func (e *scriptEnv) setupNet() {
 	})
 	// styleSheet: a <style>'s sheet as a script changed it, made when the
 	// element's text was base.
+	// sheetSrc(link): its sheet's text; null with none come, false if it's
+	// another origin's (and not asked for with CORS).
+	host.SetOperation("sheetSrc", 0, func(c js.Call) js.Value {
+		src, state := e.linkSource(e.nodeOf(c.Arg(0)))
+		switch state {
+		case sheetNone:
+			return js.Null
+		case sheetOpaque:
+			return js.False
+		}
+		return vm.ToValue(src)
+	})
 	host.SetOperation("styleSheet", 0, func(c js.Call) js.Value {
 		e.styleSheet(e.nodeOf(c.Arg(0)), c.Arg(1).String(), c.Arg(2).String())
 		return js.Undefined
@@ -374,6 +386,25 @@ func (e *scriptEnv) setupNet() {
 	// onLayout(fn): fn is called after each layout (null: no more).
 	host.SetOperation("onLayout", 0, func(c js.Call) js.Value {
 		e.onLayout, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	// seen(target, root, margins…): an IntersectionObserver's geometry
+	// (seenList). onSeen(fn): fn is called each frame, once the page is
+	// laid out (null: no more).
+	host.SetOperation("seen", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Null
+		}
+		m := make([]float64, 16)
+		for i := range m {
+			m[i] = c.Arg(i + 2).ToNumber()
+		}
+		return vm.ToValue(e.seenList(n, e.nodeOf(c.Arg(1)), m))
+	})
+	host.SetOperation("onSeen", 0, func(c js.Call) js.Value {
+		e.onSeen, _ = assertFunction(c.Arg(0))
+		e.z.restyled()
 		return js.Undefined
 	})
 	e.setupWindows(host)

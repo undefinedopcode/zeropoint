@@ -128,6 +128,9 @@ type scriptEnv struct {
 	// waiting to be.
 	onLayout     callable
 	layoutQueued bool
+	// onSeen is called each frame the page is laid out for, while
+	// IntersectionObservers watch (host.onSeen).
+	onSeen callable
 
 	ctx context.Context
 	// fetches are the streaming fetches under way, to cancel by id.
@@ -162,7 +165,7 @@ type scriptEnv struct {
 	rafID    int
 	running  *dom.Node // the <script> running (document.currentScript)
 	ran      map[*dom.Node]bool
-	linkURLs map[*dom.Node]string       // the sheet each stylesheet <link> last loaded
+	linkURLs map[*dom.Node]*linkLoad    // the sheet each stylesheet <link> last loaded
 	csp      []*cspPolicy               // the document's Content Security Policies (csp.go)
 	bases    map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
 	inOrder  []*orderedRun              // inserted scripts that run in order (async false), waiting
@@ -372,7 +375,7 @@ func envShell(z *Zero) *scriptEnv {
 	return &scriptEnv{z: z, ctx: ctx, cancel: cancel, milestones: map[string]float64{},
 		wrappers: map[*dom.Node]*js.Object{}, protos: map[string]*js.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]js.Value{},
-		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, linkURLs: map[*dom.Node]string{}, ready: "loading",
+		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, linkURLs: map[*dom.Node]*linkLoad{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}, workers: map[uint64]*worker{},
 		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit, agent: &agent{envs: map[int]*scriptEnv{}}}
 }
@@ -1009,6 +1012,9 @@ type scriptSource struct {
 	// about:blank load fires where the parser makes it (before the
 	// scripts after it run)
 	blank bool
+	// link: not a script but a <link>, whose sheet's load is told of
+	// from here on
+	link bool
 	// refused: the page's CSP refused it (this reports it, in its turn);
 	// report: reports what it violated of report-only policies
 	refused, report func()
@@ -1065,6 +1071,10 @@ func (e *scriptEnv) startScripts() {
 			return false
 		}
 		e.cspMeta(n)
+		if n.Is(atom.Link) {
+			// (its load event, not before the scripts above it have run)
+			list = append(list, &scriptSource{n: n, link: true})
+		}
 		if n.Is(atom.Iframe) && n.Namespace == "" {
 			// (its window is there for the scripts after it)
 			list = append(list, &scriptSource{n: n, blank: true})
@@ -1151,6 +1161,10 @@ func (e *scriptEnv) startScripts() {
 					}
 					continue
 				}
+				if s.link {
+					e.linkSheet(s.n)
+					continue
+				}
 				if s.blank {
 					if s.n.Connected() && e.z.ensureFrame(s.n) != nil {
 						e.z.framesUpdate(true)
@@ -1198,7 +1212,7 @@ func (e *scriptEnv) startScripts() {
 				// each node); what's after that comes with that script's.
 				var next *dom.Node
 				for _, t := range list[i+1:] {
-					if !t.later && !t.module && !t.blank && !e.ran[t.n] {
+					if !t.later && !t.module && !t.blank && !t.link && !e.ran[t.n] {
 						next = t.n
 						break
 					}
@@ -1519,6 +1533,23 @@ func (e *scriptEnv) stop() {
 	}
 }
 
+// linkLoad is a <link>'s load of a sheet: its URL, and what for.
+type linkLoad struct{ key string }
+
+// linksGone forgets what the links in n, taken out, had loaded: they tell
+// of no load, and put in again they load again.
+func (e *scriptEnv) linksGone(n *dom.Node) {
+	if len(e.linkURLs) == 0 || !n.Is(atom.Link) && n.FirstChild == nil {
+		return
+	}
+	n.Walk(func(x *dom.Node) bool {
+		if x.Is(atom.Link) {
+			delete(e.linkURLs, x)
+		}
+		return true
+	})
+}
+
 // linkSheet loads a connected stylesheet <link>'s sheet, as it's inserted
 // or its href or rel changes (a page may insert the link first and set
 // them after: Google's lazily loaded parts wait for that load event), and
@@ -1530,15 +1561,36 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	}
 	rels := strings.Fields(strings.ToLower(x.Attr("rel")))
 	href := strings.TrimSpace(x.Attr("href"))
-	if !has(rels, "stylesheet") || href == "" {
+	preload := has(rels, "preload") && strings.EqualFold(strings.TrimSpace(x.Attr("as")), "style")
+	preload = preload && !has(rels, "stylesheet")
+	if t := strings.TrimSpace(x.Attr("type")); preload && t != "" && !strings.EqualFold(t, "text/css") {
+		preload = false // (not a type it could use)
+	}
+	if !has(rels, "stylesheet") && !preload || href == "" || x.HasAttr("disabled") {
+		delete(e.linkURLs, x) // (made one again, it loads again)
 		return
 	}
 	u := e.resolve(href)
-	if e.linkURLs[x] == u {
+	key := u
+	if preload { // (made a stylesheet's link after, it loads again: from here)
+		key = "preload " + u
+	}
+	if l := e.linkURLs[x]; l != nil && l.key == key {
 		return
 	}
-	e.linkURLs[x] = u
+	load := &linkLoad{key}
+	e.linkURLs[x] = load
+	if preload && !e.cspPreloadOK(x, u) {
+		e.post(func() { e.fireOn(x, "error", false) })
+		return
+	}
 	f := e.d.sheets.start(u)
+	late := false
+	select {
+	case <-f.done:
+	default:
+		late = !preload
+	}
 	go func() {
 		select {
 		case <-f.done:
@@ -1546,8 +1598,12 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			return
 		}
 		e.post(func() {
-			if e.linkURLs[x] != u {
-				return // (its href changed meanwhile: that load fires)
+			if late { // (styled without it till now)
+				e.sheetsDirty, e.domDirty = true, true
+				e.z.restyled()
+			}
+			if e.linkURLs[x] != load {
+				return // (its href changed meanwhile: that load fires; or it's gone)
 			}
 			if f.err != nil {
 				e.fireOn(x, "error", false)

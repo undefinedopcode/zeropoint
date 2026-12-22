@@ -12,10 +12,28 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 		return 0, 0
 	}
 	o, ok := pg.Scroll[b.Node]
-	if !ok {
+	if !ok || o == [2]float32{} {
 		return 0, 0
 	}
 	mx, my := pg.ScrollRange(b)
+	// (What's hidden isn't scrolled by the user, but is by scripts.)
+	hx, hy := o[0] > mx && b.Style.OverflowX == "hidden", o[1] > my && b.Style.OverflowY == "hidden"
+	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
+		r, ok := pg.reaches[b]
+		if !ok {
+			r[0], r[1] = Reach(b)
+			if pg.reaches == nil {
+				pg.reaches = map[*Box][2]float32{}
+			}
+			pg.reaches[b] = r
+		}
+		if hx {
+			mx = r[0]
+		}
+		if hy {
+			my = r[1]
+		}
+	}
 	return max(0, min(o[0], mx)), max(0, min(o[1], my))
 }
 
@@ -226,4 +244,52 @@ func (pg *Page) SetScrollY(n *dom.Node, y float32) bool {
 	}
 	pg.Scroll[n] = [2]float32{o[0], y}
 	return true
+}
+
+// Holder is the box whose clipping b's next in for: its containing block
+// (nil: the viewport).
+func Holder(b *Box) *Box {
+	if isAbs(b) {
+		return containingBlock(b)
+	}
+	return b.Parent
+}
+
+// Clips says whether b clips what overflows it, across and down, and
+// whether it scrolls it (by the user or by scripts).
+func Clips(b *Box) (x, y, scrolls bool) {
+	if b.Style == nil || b.Kind == Inline {
+		return false, false, false
+	}
+	clip := func(v string) bool { return v != "" && v != "visible" }
+	ox, oy := b.Style.OverflowX, b.Style.OverflowY
+	return clip(ox), clip(oy), clip(ox) && ox != "clip" || clip(oy) && oy != "clip"
+}
+
+// Moved is how far b is drawn from its place in the document as laid out
+// (Rects), with the page scrolled to (sx, sy) in a view vh tall: by the
+// scrolled boxes it's in, and by it or them being stuck or fixed. inside
+// says it's for what's in b, which b's own scrolling moves too.
+func (pg *Page) Moved(b *Box, inside bool, sx, sy, vh float32) (dx, dy float32) {
+	pt := painter{pg: pg, sx: sx, sy: sy, vh: vh}
+	for ; b != nil; b, inside = Holder(b), true {
+		if b.Style == nil {
+			continue
+		}
+		if inside && pt.clips(b) {
+			ox, oy := pg.scrollOf(b)
+			dx, dy = dx-ox, dy-oy
+		}
+		if dx != 0 || dy != 0 {
+			if m, moves, ok := transformOf(b); ok && !moves {
+				dx, dy = float32(m[0])*dx+float32(m[1])*dy, float32(m[3])*dx+float32(m[4])*dy
+			}
+		}
+		x, y := pt.sticky(b)
+		dx, dy = dx+x, dy+y
+		if b.Style.Position == "fixed" && b.Kind != Inline {
+			return dx + sx, dy + sy
+		}
+	}
+	return dx, dy
 }

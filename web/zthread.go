@@ -273,12 +273,22 @@ func (z *Zero) tellWindow(recorded bool) {
 
 // layoutStale: the page laid out isn't the one to show (a document came,
 // an image, the sheets that came late, the view changed), which only a
-// frame lays out.
+// frame lays out. So for the frames in it: one's scripts' tasks wait till
+// its document's laid out.
 func (z *Zero) layoutStale() bool {
 	z.mu.Lock()
-	defer z.mu.Unlock()
 	d := z.doc
-	return d != nil && (d != z.cur || z.page == nil || d.lateSheets || z.imgGen != z.laidImg)
+	stale := d != nil && (d != z.cur || z.page == nil || d.lateSheets || z.imgGen != z.laidImg)
+	z.mu.Unlock()
+	if stale || z.page == nil || z.reader {
+		return stale
+	}
+	for _, f := range z.frames {
+		if f.w > 0 && f.h > 0 && f.child.layoutStale() {
+			return true
+		}
+	}
+	return false
 }
 
 // wakeForWork wakes the page's goroutine for work (a task queued), which

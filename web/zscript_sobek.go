@@ -122,6 +122,9 @@ type scriptEnv struct {
 	// waiting to be.
 	onLayout     sobek.Callable
 	layoutQueued bool
+	// onSeen is called each frame the page is laid out for, while
+	// IntersectionObservers watch (host.onSeen).
+	onSeen sobek.Callable
 
 	ctx context.Context
 	// fetches are the streaming fetches under way, to cancel by id.

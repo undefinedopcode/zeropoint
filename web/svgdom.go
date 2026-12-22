@@ -216,6 +216,9 @@ func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
 		if !screen {
 			return m
 		}
+		if n.Parent == nil || n.Parent.Namespace != "svg" {
+			return e.svgPlace(n).Mul(m)
+		}
 	}
 	for p := n.Parent; p != nil && p.Type == dom.ElementNode && p.Namespace == "svg"; p = p.Parent {
 		if isSVGTag(p, "svg") {
@@ -224,17 +227,24 @@ func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
 				return m
 			}
 			if p.Parent == nil || p.Parent.Namespace != "svg" {
-				if r, ok := e.rect(p); ok {
-					sy := float64(e.envOf(p).z.scrollY)
-					m = icon.Affine{1, 0, 0, 1, float64(r[0]), float64(r[1]) - sy}.Mul(m)
-				}
-				return m
+				return e.svgPlace(p).Mul(m)
 			}
 			continue
 		}
 		m = svgOwnTransform(p).Mul(m)
 	}
 	return m
+}
+
+// svgPlace is where an outermost <svg>'s content box is in the view.
+func (e *scriptEnv) svgPlace(vp *dom.Node) icon.Affine {
+	r, _ := e.viewRect(vp)
+	if o := e.envOf(vp); o.layoutOf(vp) != nil {
+		if b := o.layoutOf(vp).BoxOf(vp); b != nil {
+			r[0], r[1] = r[0]+b.B[3]+b.P[3], r[1]+b.B[0]+b.P[0]
+		}
+	}
+	return icon.Affine{1, 0, 0, 1, float64(r[0]), float64(r[1])}
 }
 
 // svgOutline is a shape's outline in its user space (nil: not a shape).

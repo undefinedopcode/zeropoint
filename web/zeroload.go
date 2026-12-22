@@ -76,6 +76,16 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 			f.err = err
 			return
 		}
+		if pu.Scheme == "data" {
+			mt, b, err := processDataURL(u)
+			if mt, _, _ = strings.Cut(mt, ";"); err == nil && !strings.EqualFold(strings.TrimSpace(mt), "text/css") {
+				err = fmt.Errorf("a style sheet of type %s", mt)
+			}
+			if f.err = err; err == nil {
+				f.src = string(b)
+			}
+			return
+		}
 		// Not the navigation's context: that ends once the page has
 		// loaded, and sheets scripts add come after.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), loadLimit)
@@ -123,6 +133,25 @@ func (l *sheetLoader) get(u string) (string, error) {
 		return "", errLate
 	case <-l.ctx.Done():
 		return "", l.ctx.Err()
+	}
+}
+
+// has is a sheet's text, if it has come ("" if it couldn't be loaded).
+func (l *sheetLoader) has(u string) (string, bool) {
+	l.mu.Lock()
+	f := l.sheets[u]
+	l.mu.Unlock()
+	if f == nil {
+		return "", false
+	}
+	select {
+	case <-f.done:
+		if f.err != nil {
+			return "", true
+		}
+		return f.src, true
+	default:
+		return "", false
 	}
 }
 
@@ -174,6 +203,29 @@ func (l *sheetLoader) settled(limit time.Duration) bool {
 		}
 	}
 	return late
+}
+
+// come waits (until ctx ends, or limit) for every sheet started, as
+// settled does, but not only while the page is loading: for those scripts
+// add once it has. It reports whether they all came.
+func (l *sheetLoader) come(ctx context.Context, limit time.Duration) bool {
+	end := time.After(limit)
+	l.mu.Lock()
+	all := make([]*sheetFetch, 0, len(l.sheets))
+	for _, f := range l.sheets {
+		all = append(all, f)
+	}
+	l.mu.Unlock()
+	for _, f := range all {
+		select {
+		case <-f.done:
+		case <-end:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 // navOpts are how a navigation goes.
