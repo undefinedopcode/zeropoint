@@ -984,6 +984,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		ok := z.restyle(d)
 		z.motionStyled(d)
 		if ok {
+			if !z.laying {
+				z.takeProgress(d)
+			}
 			changes, moving := z.motionTick(d)
 			z.moving = moving
 			if d.motion != nil && len(d.motion.unlaid) > 0 {
@@ -1064,6 +1067,13 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.startFonts(d, false)
 	}
 	z.page.Scroll = z.scrolls
+	z.settleProgress(d, func() {
+		z.page = z.newLayout(d, ts).Run(layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d)), w, h)
+		z.page.Scroll = z.scrolls
+		if e := z.scriptsOn(); e != nil && e.d == d {
+			e.topTo(z.page)
+		}
+	})
 	if z.barHot.on {
 		z.page.HotBar = z.barHot.node
 	}

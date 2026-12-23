@@ -24,7 +24,7 @@ func ValueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 }
 
 func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
-	p = Physical(p, s.Direction)
+	p = Physical(p, s.LogicalDir())
 	side := func(name string) int {
 		for i, n := range []string{"top", "right", "bottom", "left"} {
 			if strings.Contains(name, n) {
@@ -116,7 +116,7 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "overflow-y":
 		return s.overflowAxis(1), true
 	case "opacity":
-		return strconv.FormatFloat(float64(s.Opacity), 'f', -1, 32), true
+		return strconv.FormatFloat(roundTo(float64(s.Opacity), 6), 'f', -1, 64), true
 	case "border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
 		return px(s.Border[side(p)].Width), true
 	case "border-top-style", "border-right-style", "border-bottom-style", "border-left-style":
@@ -191,4 +191,10 @@ func (s *Style) overflowAxis(i int) string {
 		return s.OverflowX
 	}
 	return s.OverflowY
+}
+
+// roundTo is v to n significant digits, as Chrome writes numbers.
+func roundTo(v float64, n int) float64 {
+	r, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'g', n, 64), 64)
+	return r
 }

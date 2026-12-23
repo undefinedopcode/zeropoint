@@ -170,7 +170,7 @@ func (e *scriptEnv) namedIdx() *namedIndex {
 		if id != "" && id != name && (n.Is(atom.Object) || (n.Is(atom.Img) && name != "")) {
 			x.doc[id] = append(x.doc[id], n)
 		}
-		return true
+		return !n.Is(atom.Template) // (what's in one isn't in the document)
 	})
 	e.namedAt = x
 	return x

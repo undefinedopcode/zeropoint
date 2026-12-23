@@ -116,10 +116,19 @@ func PositionTryProp(name string) bool {
 	return false
 }
 
-// Keyframe is one of a @keyframes rule's blocks: at Offsets (0 to 1).
+// Keyframe is one of a @keyframes rule's blocks: at Offsets (0 to 1), and
+// at Named ones, along a view timeline.
 type Keyframe struct {
 	Offsets []float64
+	Named   []NamedOffset
 	Decls   []Decl
+}
+
+// NamedOffset is At (0 to 1) through a view timeline's range Range
+// (entry…).
+type NamedOffset struct {
+	Range string
+	At    float64
 }
 
 // Options are what parsing a sheet needs to know.
@@ -603,8 +612,18 @@ func (p *parser) keyframes(name string, body []Token) Keyframes {
 		}
 		block, next := Block(body, end)
 		var offs []float64
+		var named []NamedOffset
 		for _, part := range SplitTop(TrimWS(body[i:end]), Comma) {
 			part = TrimWS(part)
+			if len(part) >= 3 && part[0].Kind == Ident && part[1].Kind == Whitespace {
+				if at := TrimWS(part[1:]); len(at) == 1 && at[0].Kind == Percentage {
+					switch n := strings.ToLower(part[0].Value); n {
+					case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing", "scroll":
+						named = append(named, NamedOffset{n, at[0].Num / 100})
+					}
+				}
+				continue
+			}
 			if len(part) != 1 {
 				continue
 			}
@@ -618,8 +637,8 @@ func (p *parser) keyframes(name string, body []Token) Keyframes {
 			}
 		}
 		decls, _ := p.block(block, ctx{layer: -1}, nil)
-		if len(offs) > 0 {
-			k.Frames = append(k.Frames, Keyframe{Offsets: offs, Decls: decls})
+		if len(offs) > 0 || len(named) > 0 {
+			k.Frames = append(k.Frames, Keyframe{Offsets: offs, Named: named, Decls: decls})
 		}
 		i = next
 	}

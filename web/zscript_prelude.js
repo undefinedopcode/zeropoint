@@ -5014,7 +5014,7 @@
     });
     def(g, "UserActivation", UserActivation);
     var activation = Object.create(UserActivation.prototype);
-    Object.defineProperty(Object.getPrototypeOf(g.navigator), "userActivation", { get: function userActivation() { return activation; }, enumerable: true, configurable: true });
+    Object.defineProperty(g.navigator, "userActivation", { get: function userActivation() { if (this !== g.navigator) throw new TypeError("Illegal invocation"); return activation; }, enumerable: true, configurable: true });
   }
   // <output>: its value is its text; its default value what it had before
   // a script set one (what reset gives back).

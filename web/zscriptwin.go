@@ -941,7 +941,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 		return own(n).running
 	}, nil)
-	e.acc(doc, "scrollingElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
+	e.acc(doc, "scrollingElement", func(n *dom.Node) any { return scrollingElement(of(n)) }, nil)
 	e.acc(doc, "location", func(n *dom.Node) any {
 		if windowless(n) {
 			return nil

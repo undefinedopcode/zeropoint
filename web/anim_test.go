@@ -9,9 +9,10 @@ import (
 // testdata/anim's pages write what they find in their <pre id=o>; the
 // .txt beside each is what Chrome 159 wrote there (less what we're known
 // to do another way): how animations compose, how each property is
-// blended halfway, and the motion of ::before and ::after.
+// blended halfway, the motion of ::before and ::after, and what goes by
+// a scroll or view timeline.
 func TestAnimChrome(t *testing.T) {
-	for _, name := range []string{"compose", "blend", "pseudo"} {
+	for _, name := range []string{"compose", "blend", "pseudo", "scroll"} {
 		t.Run(name, func(t *testing.T) {
 			page, err := os.ReadFile("testdata/anim/" + name + ".html")
 			if err != nil {

@@ -60,6 +60,11 @@ type motion struct {
 	gen map[*dom.Node]*[2]*dom.Node
 	// moved: a script changed an animation since the last step.
 	moved bool
+	// progress are the scroll and view timelines (scrolltimeline.go), by
+	// id; told, those scripts have; progressRev counts their moves.
+	progress    map[int]*progress
+	told        map[int]bool
+	progressRev int
 }
 
 type motionEvent struct {
@@ -86,6 +91,8 @@ type elMotion struct {
 	// settled: nothing runs, its animations holding their ends (held):
 	// till it's restyled, there's nothing to step.
 	settled bool
+	// rev is the timelines' progressRev it was last stepped at.
+	rev int
 }
 
 type transition struct {
@@ -120,7 +127,15 @@ type anim struct {
 	// for scripts (webcssanim.go): its id, how often its timing and its
 	// play state changed, and, once a script has changed it, how it goes.
 	id, rev, plays int
-	ctl            *scriptAnim
+	// On a scroll or view timeline: by, that; hold, where it's paused;
+	// phase, before (0), in (1) or after (2) its active time; tracksFor,
+	// what its tracks were made for.
+	by        *progress
+	hold      *float64
+	phase     int
+	local     float64 // (where it last was, as events tell it)
+	tracksFor trackRange
+	ctl       *scriptAnim
 	// tracks are each property's keyframes, and kf their styles (nil
 	// until wanted; dropped when the element's style, or its parent's,
 	// is no longer what they were made over: kfBase and kfParent).
@@ -427,8 +442,8 @@ func (z *Zero) animates(m *motion, n *dom.Node, em *elMotion, p string) bool {
 		}
 	}
 	for _, sa := range m.scripts[n] {
-		if local, ok, _ := sa.local(z.timelineNow()); ok {
-			if _, ok := effectProgress(&sa.spec, sa.timing, local); ok {
+		if sp, local, ok, _, edge := z.scriptLocal(m, sa); ok {
+			if _, ok := effectProgress(sp, sa.timing, local, edge); ok {
 				if m.scriptFrames(sa); sa.a.tracks[p] != nil {
 					return true
 				}
@@ -641,6 +656,9 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		if em.base.Display.Kind == style.DisplayNone && em.trans["display"] == nil && !m.showing(n) {
 			continue // (an element with script animations, not shown)
 		}
+		if em.rev != m.progressRev {
+			em.held, em.settled, em.last, em.rev = nil, false, nil, m.progressRev // (its timeline may have moved)
+		}
 		if c.Style != nil && (c.Style == em.last && forced && !newer || c.Style == em.held && em.settled) {
 			continue // as stepped, and not restyled since
 		}
@@ -692,7 +710,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 					continue
 				}
 				running = running || run
-				if f, ok := effectProgress(&tr.ctl.spec, tr.ctl.timing, local); ok {
+				if f, ok := effectProgress(&tr.ctl.spec, tr.ctl.timing, local, false); ok {
 					style.Interpolate(&s, tr.from, tr.to, p, f)
 					over = append(over, p)
 					applied = true
@@ -847,6 +865,9 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	if a.ctl != nil {
 		return z.animateCtl(m, n, a, s)
 	}
+	if p, doc := z.timelineFor(m, n, a); !doc {
+		return z.animateBy(m, n, a, s, p)
+	}
 	at := now
 	if !a.paused.IsZero() {
 		at = a.paused
@@ -908,22 +929,36 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 
 // animateCtl is animate for an animation a script has changed.
 func (z *Zero) animateCtl(m *motion, n *dom.Node, a *anim, s *style.Style) (applied, running bool) {
-	local, ok, running := a.ctl.local(z.timelineNow())
+	own := len(a.ctl.spec.Frames) > 0 // (its keyframes a script's too)
+	if own {
+		m.scriptFrames(a.ctl)
+	} else {
+		a.ctl.a.frames, a.ctl.a.tracks, a.ctl.a.tracksFor = a.frames, a.tracks, a.tracksFor
+	}
+	sp, local, ok, running, edge := z.scriptLocal(m, a.ctl)
+	if !own {
+		a.tracks, a.tracksFor = a.ctl.a.tracks, a.ctl.a.tracksFor
+	}
 	if !ok {
-		z.cancelAnim(m, n, a)
+		if sp.TL == 0 || a.ctl.off {
+			z.cancelAnim(m, n, a)
+		}
 		return false, false
 	}
-	t := &a.ctl.spec.Timing
+	t := &sp.Timing
 	iters := t.Iterations
 	if t.Infinite {
 		iters = math.Inf(1)
 	}
-	z.animPhases(m, n, a, (local-t.Delay)/1000, t.Duration/1000, iters)
-	if len(a.ctl.spec.Frames) > 0 {
-		// (its keyframes a script's too)
+	if sp.TL == 0 {
+		z.animPhases(m, n, a, (local-t.Delay)/1000, t.Duration/1000, iters)
+	} else {
+		z.progressPhases(m, n, a, local, t)
+	}
+	if own {
 		return z.stepScript(m, n, m.els[n], a.ctl, s)
 	}
-	p, ok := effectProgress(&a.ctl.spec, a.ctl.timing, local)
+	p, ok := effectProgress(sp, a.ctl.timing, local, edge)
 	if ok {
 		z.animateAt(m, n, a, s, p)
 	}
@@ -1020,12 +1055,24 @@ func (m *motion) keyframe(n *dom.Node, a *anim, i int) *style.Style {
 
 // tracks are each animated property's keyframes, in order, with the
 // element's own value at 0% and 100% where no frame sets it.
-func tracks(f *style.Frames) map[string][]kfPoint {
+func tracks(f *style.Frames) map[string][]kfPoint { return tracksOn(f, nil) }
+
+// tracksOn is tracks, with the frames that are along a view timeline at
+// where named gives (nil: they're left out).
+func tracksOn(f *style.Frames, named func(rng string, at float64) (float64, bool)) map[string][]kfPoint {
 	out := map[string][]kfPoint{}
 	for i, props := range f.Props {
 		for _, p := range props {
 			for _, off := range f.Offsets[i] {
 				out[p] = append(out[p], kfPoint{off, i})
+			}
+			if named == nil {
+				continue
+			}
+			for _, o := range f.Named[i] {
+				if off, ok := named(o.Range, o.At); ok {
+					out[p] = append(out[p], kfPoint{off, i})
+				}
 			}
 		}
 	}

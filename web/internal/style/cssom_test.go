@@ -39,7 +39,7 @@ func TestCSSOMBlock(t *testing.T) {
 		t.Errorf("margin then margin-top: %q (%d)", got, b.Len())
 	}
 	b = ParseBlock("color: red !important; color: blue; width: 1px", nil)
-	if b.Text() != "color: red !important; width: 1px;" {
+	if b.Text() != "width: 1px; color: red !important;" {
 		t.Errorf("importance: %q", b.Text())
 	}
 }

@@ -5,7 +5,9 @@ package web
 import (
 	"encoding/json"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 func argFloat(v js.Value) float64 {
@@ -58,6 +60,44 @@ func (e *scriptEnv) setupAnim() {
 		b, _ := json.Marshal(z.cssAnimFrames(e.d, argInt(c.Arg(0))))
 		return js.Str(string(b))
 	})
+	// Scroll and view timelines (scrolltimeline.go): newTimeline(view,
+	// node, axis, inset) makes one, and gives its id; timelineState(id) is
+	// [JSON, its scroller, its node]; timelineSpan(id, start, end), an
+	// animation-range on it; timelineRange(text, end), one side of a range
+	// read; onTimelines(f): f is called when they've moved.
+	host.SetOperation("newTimeline", 4, func(c js.Call) js.Value {
+		return js.Float(float64(z.newTimeline(e.d, c.Arg(0).Truthy(), e.nodeOf(c.Arg(1)), c.Arg(2).String(), c.Arg(3).String())))
+	})
+	host.SetOperation("timelineState", 1, func(c js.Call) js.Value {
+		s, src, node := z.timelineState(e.d, argInt(c.Arg(0)), c.Arg(1).Truthy())
+		b, _ := json.Marshal(s)
+		wrap := func(n *dom.Node) any {
+			if n == nil {
+				return nil
+			}
+			return e.wrap(n)
+		}
+		return e.vm.ToValue([]any{string(b), wrap(src), wrap(node)})
+	})
+	host.SetOperation("timelineSpan", 3, func(c js.Call) js.Value {
+		b, _ := json.Marshal(z.timelineSpan(e.d, argInt(c.Arg(0)), c.Arg(1).String(), c.Arg(2).String()))
+		return js.Str(string(b))
+	})
+	host.SetOperation("timelineRange", 2, func(c js.Call) js.Value {
+		name, at, ok := timelineRange(c.Arg(0).String(), c.Arg(1).Truthy())
+		if !ok {
+			return js.Null
+		}
+		return e.vm.ToValue([]any{name, at})
+	})
+	host.SetOperation("validInset", 1, func(c js.Call) js.Value {
+		_, ok := style.ParseTimelineInset(c.Arg(0).String())
+		return js.Bool(ok)
+	})
+	host.SetOperation("onTimelines", 1, func(c js.Call) js.Value {
+		e.progObj = c.Arg(0)
+		return js.Undefined
+	})
 	// pseudoSelector(s) is pseudo-element s as scripts name it (null:
 	// it isn't one).
 	host.SetOperation("pseudoSelector", 1, func(c js.Call) js.Value {
@@ -77,6 +117,14 @@ func (e *scriptEnv) setupAnim() {
 	e.vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("anim")
 	e.builtin("anim", scriptAnimJS)
+}
+
+// runTimelines tells scripts' animations that timelines moved.
+func (e *scriptEnv) runTimelines() {
+	if f, ok := assertFunction(e.progObj); ok {
+		e.call(e.progObj, js.Undefined)
+		_ = f
+	}
 }
 
 // animObject is a script's object for c (null: there's none to give).

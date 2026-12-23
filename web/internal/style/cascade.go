@@ -660,7 +660,7 @@ func (st *Styler) check(c *computer, name string, v []css.Token, dir string) ([]
 }
 
 func isLogical(name string) bool {
-	return strings.Contains(name, "inline") || strings.Contains(name, "block-") ||
+	return strings.Contains(name, "inline") || strings.Contains(name, "block") ||
 		strings.Contains(name, "-start") || strings.Contains(name, "-end") && !strings.HasPrefix(name, "grid")
 }
 

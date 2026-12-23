@@ -29,8 +29,21 @@ type Motion struct {
 
 var transitionParts = []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"}
 
-var animationParts = []string{"animation-name", "animation-duration", "animation-timing-function", "animation-delay",
-	"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"}
+// (in the order Chrome has them)
+var animationParts = []string{"animation-duration", "animation-timing-function", "animation-delay",
+	"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name"}
+
+// (animationParts' places)
+const (
+	partDuration = iota
+	partEase
+	partDelay
+	partCount
+	partDirection
+	partFill
+	partPlay
+	partName
+)
 
 func init() {
 	m := func(s *Style) *Motion { return &s.Motion }
@@ -49,19 +62,119 @@ func init() {
 		"animation-play-state":       func(s *Style) *[]css.Token { return &m(s).AnimationPlayState },
 	}
 	initial := map[string]string{"transition-property": "all", "transition-duration": "0s", "transition-timing-function": "ease",
-		"transition-delay": "0s", "transition-behavior": "normal", "animation-name": "none", "animation-duration": "0s", "animation-timing-function": "ease",
+		"transition-delay": "0s", "transition-behavior": "normal", "animation-name": "none", "animation-duration": "auto", "animation-timing-function": "ease",
 		"animation-delay": "0s", "animation-iteration-count": "1", "animation-direction": "normal",
 		"animation-fill-mode": "none", "animation-play-state": "running"}
 	for name, get := range fields {
-		reg(name, false, initial[name], tokens(get, false), field(get))
+		set := tokens(get, false)
+		if name == "animation-name" {
+			whole := set
+			set = func(c *computer, v []css.Token) bool { return whole(c, animationNames(v)) }
+		}
+		reg(name, false, initial[name], set, field(get))
 		aliases["-webkit-"+name] = name
 	}
 	shorthands["transition"] = shorthand{fixed(transitionParts...), func(v []css.Token, _ string) []longhand {
 		return motionItems(v, transitionParts, initial, transitionWord)
 	}}
-	shorthands["animation"] = shorthand{fixed(animationParts...), func(v []css.Token, _ string) []longhand {
-		return motionItems(v, animationParts, initial, animationWord)
+	shorthands["animation"] = shorthand{fixed(append(slices.Clone(animationParts), "animation-timeline", "animation-range-start", "animation-range-end")...), func(v []css.Token, _ string) []longhand {
+		ls := motionItems(v, animationParts, initial, animationWord)
+		if ls == nil {
+			return nil
+		}
+		// (what the shorthand can't say, it puts back)
+		return append(ls, longhand{"animation-timeline", css.Tokenize("auto")},
+			longhand{"animation-range-start", css.Tokenize("normal")}, longhand{"animation-range-end", css.Tokenize("normal")})
 	}}
+}
+
+// animationNames is animation-name's v with the names given as strings as
+// identifiers, but those that'd be keywords.
+func animationNames(v []css.Token) []css.Token {
+	if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.String }) {
+		return v
+	}
+	v = slices.Clone(v)
+	for i, t := range v {
+		if k := strings.ToLower(t.Value); t.Kind == css.String && k != "" && k != "none" && k != "default" && !isWide(k) {
+			v[i] = css.Token{Kind: css.Ident, Value: t.Value}
+		}
+	}
+	return v
+}
+
+// motionText is the transition or animation shorthand of its longhands'
+// values as declared, as Chrome writes it: an animation's items whole, a
+// transition's with what's initial left out; an item past the end of a
+// list goes without that part. "" if they can't be said as one. That may
+// say something else than vals, read back; if exact, it doesn't.
+func motionText(name string, vals []string, exact bool) string {
+	parts, whole := transitionParts, false
+	if name == "animation" {
+		if vals[len(animationParts)] != "auto" || vals[len(animationParts)+1] != "normal" || vals[len(animationParts)+2] != "normal" {
+			return ""
+		}
+		parts, whole = animationParts, true
+	}
+	n := 0
+	lists := make([][]string, len(parts))
+	for i := range parts {
+		lists[i] = splitList(vals[i])
+		n = max(n, len(lists[i]))
+	}
+	if exact {
+		for _, l := range lists {
+			if len(l) != n {
+				return ""
+			}
+		}
+	}
+	items := make([]string, n)
+	for i := range items {
+		var w []string
+		for k, l := range lists {
+			if i >= len(l) {
+				continue
+			}
+			shown := whole || l[i] != initialOf(parts[k]) || exact && parts[k] == "transition-duration" && lists[k+2][i] != "0s"
+			if shown {
+				w = append(w, l[i])
+			}
+		}
+		if w == nil {
+			w = []string{"all"}
+		}
+		items[i] = strings.Join(w, " ")
+	}
+	return strings.Join(items, ", ")
+}
+
+// splitList is a serialized list's items (commas in functions and strings
+// aren't between them).
+func splitList(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == ',' && depth == 0:
+			out = append(out, strings.TrimSpace(s[start:i]))
+			start = i + 1
+		}
+	}
+	return append(out, strings.TrimSpace(s[start:]))
 }
 
 // motionItems expands transition or animation: each comma-separated item's
@@ -112,7 +225,7 @@ func isEasing(w []css.Token) bool {
 func transitionWord(w []css.Token, have []bool) int {
 	switch {
 	case isTime(w):
-		if !have[1] {
+		if t, _ := parseTime(w[0]); !have[1] && t >= 0 {
 			return 1
 		}
 		return 3
@@ -133,23 +246,23 @@ func animationWord(w []css.Token, have []bool) int {
 		k = strings.ToLower(w[0].Value)
 	}
 	switch {
-	case isTime(w):
-		if !have[1] {
-			return 1
+	case isTime(w), k == "auto" && !have[partDuration]:
+		if t, _ := parseTime(w[0]); !have[partDuration] && t >= 0 {
+			return partDuration
 		}
-		return 3
-	case isEasing(w) && !have[2]:
-		return 2
+		return partDelay
+	case isEasing(w) && !have[partEase]:
+		return partEase
 	case len(w) == 1 && w[0].Kind == css.Number || k == "infinite":
-		return 4
-	case k == "normal" && !have[5], k == "reverse", k == "alternate", k == "alternate-reverse":
-		return 5
-	case k == "forwards", k == "backwards", k == "both", k == "none" && !have[6] && have[0]:
-		return 6
+		return partCount
+	case k == "normal" && !have[partDirection], k == "reverse", k == "alternate", k == "alternate-reverse":
+		return partDirection
+	case k == "forwards", k == "backwards", k == "both", k == "none" && !have[partFill]:
+		return partFill
 	case k == "running", k == "paused":
-		return 7
+		return partPlay
 	case k != "" || len(w) == 1 && w[0].Kind == css.String:
-		return 0
+		return partName
 	}
 	return -1
 }
@@ -239,6 +352,11 @@ type Animation struct {
 	Fill            string  // none forwards backwards both
 	Paused          bool
 	Comp            Composite
+	// AutoDuration: its duration is auto. Timeline is its
+	// animation-timeline (auto: the document's), RangeStart and RangeEnd
+	// its animation-range.
+	AutoDuration                   bool
+	Timeline, RangeStart, RangeEnd string
 }
 
 // Animations are the element's animations, by name.
@@ -246,6 +364,11 @@ func (s *Style) Animations() []Animation {
 	m := &s.Motion
 	names := list(m.AnimationName)
 	comps := strings.Split(s.SaidValue("animation-composition"), ", ")
+	said := func(p, initial string) func(i int) string {
+		l := strings.Split(s.SaidValue(p), ", ")
+		return func(i int) string { return orDefault(l[i%len(l)], initial) }
+	}
+	timelines, starts, ends := said("animation-timeline", "auto"), said("animation-range-start", "normal"), said("animation-range-end", "normal")
 	var out []Animation
 	for i, n := range names {
 		if len(n) != 1 || n[0].Kind != css.Ident && n[0].Kind != css.String || n[0].Kind == css.Ident && strings.EqualFold(n[0].Value, "none") {
@@ -270,6 +393,10 @@ func (s *Style) Animations() []Animation {
 		}
 		a.Comp = CompositeOf(comps[i%len(comps)])
 		a.Paused = kw(at(list(m.AnimationPlayState), i)) == "paused"
+		if d := at(list(m.AnimationDuration), i); len(d) == 0 || kw(d) == "auto" {
+			a.AutoDuration = true
+		}
+		a.Timeline, a.RangeStart, a.RangeEnd = timelines(i), starts(i), ends(i)
 		out = append(out, a)
 	}
 	return out
@@ -1056,6 +1183,9 @@ func reapply(dst, src *Style, p string) {
 // Frames are a @keyframes rule's declarations, checked, for Keyframe.
 type Frames struct {
 	Offsets [][]float64
+	// Named are those along a view timeline (HasNamed: there are some).
+	Named    [][]css.NamedOffset
+	HasNamed bool
 	// Ease are the frames' own timing functions (to the next frame), nil
 	// for the animation's.
 	Ease []*Easing
@@ -1121,6 +1251,8 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 			}
 		}
 		f.Offsets = append(f.Offsets, kf.Offsets)
+		f.Named = append(f.Named, kf.Named)
+		f.HasNamed = f.HasNamed || len(kf.Named) > 0
 		f.decls = append(f.decls, st.prepare(ds))
 		f.Props = append(f.Props, ps)
 		f.Ease = append(f.Ease, ease)

@@ -418,7 +418,18 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
 		"animation-name", "animation-duration", "animation-timing-function", "animation-delay",
 		"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state":
-		return timeList(motionField(&s.Motion, p), p), true
+		v := timeList(motionField(&s.Motion, p), p)
+		if t := s.SaidValue("animation-timeline"); p == "animation-duration" && (t == "" || t == "auto" || len(s.Motion.AnimationDuration) == 0) {
+			// (auto is told only of what goes by another timeline)
+			l := strings.Split(v, ", ")
+			for i := range l {
+				if l[i] == "auto" {
+					l[i] = "0s"
+				}
+			}
+			v = strings.Join(l, ", ")
+		}
+		return v, true
 	case "transition":
 		parts := []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay"}
 		if s.SaidValue("transition-behavior") != "" {
@@ -426,6 +437,17 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		}
 		return zip(get, parts, 0), true
 	case "animation":
+		for p, initial := range map[string]string{"animation-timeline": "auto", "animation-range-start": "normal", "animation-range-end": "normal"} {
+			if v := s.SaidValue(p); v != "" && v != initial {
+				return "", true // (it can't be said)
+			}
+		}
+		get := func(p string) string {
+			if p == "animation-duration" {
+				return timeList(s.Motion.AnimationDuration, p) // (auto as it is, to be left out)
+			}
+			return get(p)
+		}
 		return zip(get, []string{"animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
 			"animation-direction", "animation-fill-mode", "animation-play-state", "animation-name"}, 7), true
 	}
@@ -616,10 +638,10 @@ func zip(get func(string) string, parts []string, keep int) string {
 	var lists [][]string
 	n := 0
 	for _, p := range parts {
-		l := strings.Split(get(p), ", ")
+		l := splitList(get(p))
 		lists = append(lists, l)
-		n = max(n, len(l))
 	}
+	n = len(lists[keep]) // (as many as it names)
 	var items []string
 	for i := range n {
 		vals := make([]string, len(parts))
@@ -639,6 +661,9 @@ func zip(get func(string) string, parts []string, keep int) string {
 		}
 		if dur >= 0 && delay >= 0 && show[delay] {
 			show[dur] = true // the first time is the duration
+			if vals[dur] == "auto" {
+				vals[dur] = "0s"
+			}
 		}
 		var w []string
 		for k := range parts {
@@ -808,7 +833,8 @@ func ComputedNames() []string {
 		}
 		// (and the logical ones, as their physical sides' values)
 		longhands = append(longhands, logicalLonghands()...)
-		longhands = append(longhands, "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size")
+		longhands = append(longhands, "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
+			"overflow-inline", "overflow-block", "overscroll-behavior-inline", "overscroll-behavior-block")
 		sort.Slice(longhands, func(i, j int) bool {
 			wi, wj := strings.HasPrefix(longhands[i], "-"), strings.HasPrefix(longhands[j], "-")
 			if wi != wj {
@@ -836,12 +862,26 @@ func logicalLonghands() []string {
 	return append(out, "border-start-start-radius", "border-start-end-radius", "border-end-end-radius", "border-end-start-radius")
 }
 
+// LogicalDir is what s's logical properties are mapped by: its direction,
+// and "/" and its writing mode if that's vertical.
+func (s *Style) LogicalDir() string {
+	if wm := s.WritingMode; wm != "" && wm != "horizontal-tb" {
+		return s.Direction + "/" + wm
+	}
+	return s.Direction
+}
+
 // Physical is the property p's value is read from: a logical longhand's
-// physical side (for horizontal writing, in direction dir), an alias's
+// physical side (by dir: LogicalDir's), an alias's
 // property, or p itself.
 func Physical(p, dir string) string {
 	if _, ok := props[p]; ok {
 		return p
+	}
+	if _, wm := splitDir(dir); wm != "" {
+		if a, ok := verticalSizes[p]; ok {
+			return a
+		}
 	}
 	if a, ok := aliases[p]; ok && a != "" {
 		p = a

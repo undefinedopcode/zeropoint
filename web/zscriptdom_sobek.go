@@ -1889,7 +1889,7 @@ func (cs *computedStyle) value(prop string) string {
 		v, _ := c.Custom.Get(prop)
 		return strings.TrimSpace(css.Serialize(v))
 	}
-	prop = style.Physical(prop, c.Direction) // (a logical one's side's, an alias's)
+	prop = style.Physical(prop, c.LogicalDir()) // (a logical one's side's, an alias's)
 	// Lengths from the layout read back unzoomed, as the style's do.
 	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
 	switch prop {
@@ -1964,10 +1964,10 @@ func (cs *computedStyle) value(prop string) string {
 		}
 		return sides4(vs[0], vs[1], vs[2], vs[3])
 	}
-	v, _ := style.Value(c.Style, prop)
-	if v == "" {
+	v, ok := style.Value(c.Style, prop)
+	if !ok {
 		// (a shorthand: from its longhands' values)
-		v, _ = style.ShorthandValue(prop, c.Direction, cs.value)
+		v, _ = style.ShorthandValue(prop, c.LogicalDir(), cs.value)
 	}
 	return v
 }

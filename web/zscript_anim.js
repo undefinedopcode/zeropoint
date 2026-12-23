@@ -40,8 +40,8 @@
     constructor() { throw new TypeError("Illegal constructor"); }
   }
   accessors(AnimationTimeline, {
-    currentTime: [function () { var s = slot(this, $$tl); return now() - s.origin; }],
-    duration: [function () { slot(this, $$tl); return null; }],
+    currentTime: [function () { var s = slot(this, $$tl); return s.prog ? percent(tlNow(this)) : now() - s.origin; }],
+    duration: [function () { return slot(this, $$tl).prog ? percent(100) : null; }],
   });
   class DocumentTimeline extends AnimationTimeline {
     constructor(options) {
@@ -50,6 +50,72 @@
       self[$$tl] = { origin: Number(o.originTime) || 0 };
       return self;
     }
+  }
+  // Scroll and view timelines: the engine takes their times, percentages,
+  // once a frame. prog: one is; id: the engine's for it.
+  var axes = { block: 1, inline: 1, x: 1, y: 1 }, progressObjects = new Map();
+  function progressState(tl) { return JSON.parse(host.timelineState(tl[$$tl].id)[0]); }
+  // (another window's is one too)
+  function isTimeline(tl) { return tl instanceof AnimationTimeline || Object.prototype.toString.call(tl) === "[object DocumentTimeline]"; }
+  function isProg(tl) { return !!(tl && tl[$$tl] && tl[$$tl].prog); } // (another window's has none)
+  function percent(v) { return v === null ? null : new g.CSSUnitValue(v, "percent"); }
+  function px(v) { return new g.CSSUnitValue(v, "px"); }
+  class ScrollTimeline extends AnimationTimeline {
+    constructor() {
+      var options = arguments[0], o = options == null ? {} : options, fail = "Failed to construct 'ScrollTimeline': Failed to read the '";
+      var axis = o.axis === undefined ? "block" : String(o.axis), src = o.source;
+      if (!axes[axis]) throw new TypeError(fail + "axis' property from 'ScrollTimelineOptions': The provided value '" + axis + "' is not a valid enum value of type ScrollAxis.");
+      if (src === undefined) src = g.document.scrollingElement;
+      else if (src !== null && !(src instanceof g.Element)) throw new TypeError(fail + "source' property from 'ScrollTimelineOptions': Failed to convert value to 'Element'.");
+      var self = Object.create(new.target.prototype);
+      self[$$tl] = { prog: true, id: host.newTimeline(false, src, axis, "") };
+      progressObjects.set(self[$$tl].id, self);
+      return self;
+    }
+  }
+  accessors(ScrollTimeline, {
+    source: [function () { return host.timelineState(slot(this, $$tl).id, true)[1]; }],
+    axis: [function () { slot(this, $$tl); return progressState(this).axis; }],
+  });
+  function insetOf(v) {
+    var one = function (x) {
+      if (typeof x === "string") return x;
+      if (x instanceof g.CSSStyleValue) return String(x);
+      throw new TypeError("Failed to construct 'ViewTimeline': Invalid inset");
+    };
+    if (v === undefined) return "auto";
+    var s = Array.isArray(v) ? v.map(one).join(" ") : one(v);
+    if (Array.isArray(v) && (v.length < 1 || v.length > 2) || !host.validInset(s)) throw new TypeError("Failed to construct 'ViewTimeline': Invalid inset");
+    return s;
+  }
+  class ViewTimeline extends ScrollTimeline {
+    constructor(options) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'ViewTimeline': 1 argument required, but only 0 present.");
+      var o = options == null ? {} : options, fail = "Failed to construct 'ViewTimeline': Failed to read the '";
+      var axis = o.axis === undefined ? "block" : String(o.axis), sub = o.subject === undefined ? null : o.subject;
+      if (!axes[axis]) throw new TypeError(fail + "axis' property from 'ViewTimelineOptions': The provided value '" + axis + "' is not a valid enum value of type ScrollAxis.");
+      if (sub !== null && !(sub instanceof g.Element)) throw new TypeError(fail + "subject' property from 'ViewTimelineOptions': Failed to convert value to 'Element'.");
+      var self = Object.create(new.target.prototype);
+      self[$$tl] = { prog: true, id: host.newTimeline(true, sub, axis, insetOf(o.inset)) };
+      progressObjects.set(self[$$tl].id, self);
+      return self;
+    }
+  }
+  accessors(ViewTimeline, {
+    subject: [function () { return host.timelineState(slot(this, $$tl).id, true)[2]; }],
+    startOffset: [function () { slot(this, $$tl); var s = progressState(this); return s.now === null ? null : px(s.start); }],
+    endOffset: [function () { slot(this, $$tl); var s = progressState(this); return s.now === null ? null : px(s.end); }],
+  });
+  // progressOf is the object for the engine's timeline id.
+  function progressOf(id) {
+    var t = progressObjects.get(id);
+    if (!t) {
+      var st = JSON.parse(host.timelineState(id)[0]);
+      t = Object.create((st.view ? ViewTimeline : ScrollTimeline).prototype);
+      t[$$tl] = { prog: true, id: id };
+      progressObjects.set(id, t);
+    }
+    return t;
   }
   var timelines = new WeakMap();
   function timelineOf(doc) {
@@ -73,7 +139,11 @@
   }
   function tlNow(tl) {
     var s = tl && tl[$$tl];
-    return s ? now() - s.origin : null;
+    if (tl && !s) {
+      var t = tl.currentTime; // (another window's)
+      return typeof t === "number" ? t : null;
+    }
+    return !s ? null : s.prog ? progressState(tl).now : now() - s.origin;
   }
 
   // ------------------------------------------------- AnimationPlaybackEvent --
@@ -81,8 +151,8 @@
     constructor(type, init) {
       super(type, init);
       var i = init || {};
-      Object.defineProperty(this, "currentTime", { value: i.currentTime == null ? null : Number(i.currentTime), enumerable: true });
-      Object.defineProperty(this, "timelineTime", { value: i.timelineTime == null ? null : Number(i.timelineTime), enumerable: true });
+      Object.defineProperty(this, "currentTime", { value: i.currentTime == null ? null : typeof i.currentTime === "object" ? i.currentTime : Number(i.currentTime), enumerable: true });
+      Object.defineProperty(this, "timelineTime", { value: i.timelineTime == null ? null : typeof i.timelineTime === "object" ? i.timelineTime : Number(i.timelineTime), enumerable: true });
     }
   }
 
@@ -155,7 +225,8 @@
 
   // computed is an effect's computed timing at its animation's time local
   // (null: none), playing at rate.
-  function computed(t, local, rate) {
+  // edge: its timeline is at an end (as the engine has it).
+  function computed(t, local, rate, edge) {
     var dur = durOf(t), iters = t.iterations, active = activeOf(t), end = endOf(t);
     var out = { delay: t.delay, endDelay: t.endDelay, fill: t.fill === "auto" ? "none" : t.fill, iterationStart: t.iterationStart,
       iterations: iters, duration: dur, direction: t.direction, easing: t.easing, endTime: end, activeDuration: active,
@@ -164,11 +235,13 @@
     Object.defineProperty(out, "phase", { value: 0, writable: true }); // (not one of its keys)
     var fill = out.fill, before = Math.min(Math.max(t.delay, 0), end), activeEnd = Math.min(Math.max(t.delay + active, 0), end);
     var phase, at;
-    if (local < before || rate < 0 && local === before) {
+    if (edge && Math.abs(local - activeEnd) < 1e-3) local = activeEnd;
+    else if (edge && Math.abs(local - before) < 1e-3) local = before;
+    if (local < before || rate < 0 && local === before && !edge) {
       phase = out.phase = 0;
       if (fill !== "backwards" && fill !== "both") return out;
       at = Math.max(local - t.delay, 0);
-    } else if (local > activeEnd || local === activeEnd && rate >= 0) {
+    } else if (local > activeEnd || local === activeEnd && rate >= 0 && !edge) {
       phase = out.phase = 2;
       if (fill !== "forwards" && fill !== "both") return out;
       at = Math.max(Math.min(local - t.delay, active), 0);
@@ -220,8 +293,30 @@
     for (var k in o) if (!special[k] && animatable(k)) ks.push(k);
     return ks.sort();
   }
+  // offsetOf is an offset given: null, a number, or {rangeName, offset},
+  // a percentage of a view timeline's range.
+  var rangeNames = { cover: 1, contain: 1, entry: 1, exit: 1, "entry-crossing": 1, "exit-crossing": 1, scroll: 1 };
   function offsetOf(v) {
     if (v === undefined || v === null) return null;
+    var N = g.CSSNumericValue;
+    if (N && (typeof v === "object" || typeof v === "string" && isNaN(Number(v)))) {
+      var name = null, at = v;
+      if (typeof v === "string") {
+        var m = /^\s*([a-z-]+)\s+(?=[^\s])([^]*)$/i.exec(v);
+        if (m) { name = m[1].toLowerCase(); at = m[2]; }
+        try { at = N.parse(at); } catch (e) { throw new TypeError("timeline offset must be of the form [timeline-range-name] <percentage>"); }
+      } else if (!(v instanceof N)) {
+        name = String(v.rangeName);
+        at = v.offset;
+        if (!(at instanceof N)) throw new TypeError("Invalid timeline offset");
+      }
+      if (name !== null) {
+        if (!rangeNames[name]) throw new TypeError("The provided value '" + name + "' is not a valid enum value of type TimelineRangeName.");
+        return { rangeName: name, offset: at.to("percent") };
+      }
+      var t = at.type();
+      v = t.percent ? at.to("percent").value / 100 : at.to("number").value;
+    }
     var n = Number(v);
     if (typeof v === "string" && isNaN(n)) {
       var m = /^\s*calc\(\s*([^()]*)\)\s*$/i.exec(v);
@@ -258,7 +353,7 @@
       }
       var last = -Infinity;
       out.forEach(function (f) {
-        if (f.offset === null) return;
+        if (f.offset === null || typeof f.offset === "object") return;
         if (f.offset < last) throw new TypeError("Offsets must be monotonically non-decreasing.");
         last = f.offset;
       });
@@ -290,7 +385,7 @@
     }
     var lastOff = -Infinity;
     byOff.forEach(function (f) {
-      if (f.offset === null) return;
+      if (f.offset === null || typeof f.offset === "object") return;
       if (f.offset < lastOff) throw new TypeError("Offsets must be monotonically non-decreasing.");
       lastOff = f.offset;
     });
@@ -298,7 +393,16 @@
     return out;
   }
   // computedOffsets are the frames' offsets, missing ones spread evenly.
-  function computedOffsets(fs) {
+  // Those along a view timeline are where on(name, percent) has them
+  // (null: nowhere).
+  function computedOffsets(fs, on) {
+    if (fs.some(function (f) { return f.offset !== null && typeof f.offset === "object"; })) {
+      var plain = computedOffsets(fs.filter(function (f) { return f.offset === null || typeof f.offset !== "object"; })), next = 0;
+      return fs.map(function (f) {
+        if (f.offset === null || typeof f.offset !== "object") return plain[next++];
+        return on ? on(f.offset.rangeName, f.offset.offset.value) : null;
+      });
+    }
     var offs = fs.map(function (f) { return f.offset; });
     if (offs.length === 0) return offs;
     if (offs.length === 1 && offs[0] === null) return [1];
@@ -335,11 +439,17 @@
     getComputedTiming() {
       var e = slot(this, $$e), a = e.anim;
       if (a) slot(a, $$s);
-      return computed(e.timing, a ? currentTime(a) : null, a ? a[$$s].rate : 1);
+      if (!a || !isProg(a[$$s].timeline)) return computed(e.timing, a ? currentTime(a) : null, a ? a[$$s].rate : 1);
+      var r = computed(timingOf(a), currentTime(a), a[$$s].rate, progressState(a[$$s].timeline).edge || endTime(a) === 0);
+      r.delay = e.timing.delay;
+      r.endDelay = e.timing.endDelay;
+      ["duration", "activeDuration", "endTime", "localTime"].forEach(function (k) { r[k] = percent(r[k]); });
+      return r;
     }
     updateTiming(t) {
       var e = slot(this, $$e), n = Object.assign({}, e.timing);
       timing(n, t === undefined ? {} : t, true);
+      if (e.anim) fits(e.anim[$$s].timeline, n);
       e.timing = n;
       e.timed = true;
       if (e.anim) changed(e.anim);
@@ -367,7 +477,7 @@
       return self;
     }
     getKeyframes() {
-      var e = slot(this, $$e), offs = computedOffsets(e.frames);
+      var e = slot(this, $$e), offs = computedOffsets(e.frames, e.anim && rangeOffset(e.anim));
       return e.frames.map(function (f, i) {
         var css = e.anim && e.anim[$$s].css, o = { offset: f.offset, easing: f.easing, composite: f.composite };
         if (!css) o.computedOffset = offs[i];
@@ -432,8 +542,9 @@
       super();
       if (effect !== undefined && effect !== null && !(effect instanceof AnimationEffect)) throw new TypeError("Failed to construct 'Animation': parameter 1 is not of type 'AnimationEffect'.");
       var s = { id: nextId++, effect: null, timeline: timeline === undefined ? timelineOf(g.document) : timeline,
-        start: null, hold: null, rate: 1, pendingRate: null, pendingPlay: false, pendingPause: false, prev: null,
+        start: null, hold: null, rate: 1, auto: false, rangeStart: "normal", rangeEnd: "normal", pendingRate: null, pendingPlay: false, pendingPause: false, prev: null,
         replace: "active", name: "", handlers: {}, notified: false };
+      if (s.timeline !== null && !isTimeline(s.timeline)) throw new TypeError("Failed to construct 'Animation': parameter 2 is not of type 'AnimationTimeline'.");
       this[$$s] = s;
       promiseState(s, "ready");
       settle(s.ready, true, this);
@@ -447,7 +558,7 @@
     reverse() {
       var s = slot(this, $$s), was = s.pendingRate;
       if (!s.timeline) throw new DOMException("Can't reverse an animation with no timeline", "InvalidStateError");
-      updateRate(this, -(s.pendingRate !== null ? s.pendingRate : s.rate));
+      s.pendingRate = 0 - effectiveRate(s);
       try {
         play(this, true);
       } catch (e) {
@@ -478,9 +589,11 @@
   accessors(Animation, {
     id: [function () { return slot(this, $$s).name; }, function (v) { slot(this, $$s).name = String(v); }],
     effect: [function () { return slot(this, $$s).effect; }, function (v) { setEffect(this, v); }],
-    timeline: [function () { return slot(this, $$s).timeline; }, function (v) { slot(this, $$s).timeline = v; changed(this); }],
-    startTime: [function () { return slot(this, $$s).start; }, function (v) { setStart(this, v == null ? null : Number(v)); overrides(this); }],
-    currentTime: [function () { slot(this, $$s); return currentTime(this); }, function (v) { setCurrent(this, v == null ? null : Number(v)); }],
+    timeline: [function () { return slot(this, $$s).timeline; }, function (v) { setTimeline(this, v); }],
+    startTime: [function () { var s = slot(this, $$s); align(s); return timeOut(s, s.start); }, function (v) { setStart(this, timeIn(slot(this, $$s), v, "startTime")); overrides(this); }],
+    currentTime: [function () { return timeOut(slot(this, $$s), currentTime(this)); }, function (v) { setCurrent(this, timeIn(slot(this, $$s), v, "currentTime")); }],
+    rangeStart: [function () { return rangeOut(slot(this, $$s).rangeStart, false); }, function (v) { setRange(this, "rangeStart", v); }],
+    rangeEnd: [function () { return rangeOut(slot(this, $$s).rangeEnd, true); }, function (v) { setRange(this, "rangeEnd", v); }],
     playbackRate: [function () { return slot(this, $$s).rate; }, function (v) {
       var s = slot(this, $$s), prev = currentTime(this);
       s.pendingRate = null;
@@ -527,12 +640,141 @@
     changed(a);
   }
 
-  function endTime(a) {
-    var e = a[$$s].effect;
-    return e ? endOf(e[$$e].timing) : 0;
+  // On a progress timeline times are percentages, of CSSUnitValues.
+  function timeOut(s, v) { return isProg(s.timeline) ? percent(v) : v; }
+  function timeIn(s, v, what) {
+    if (v === null || v === undefined) return null;
+    var fail = "Failed to set the '" + what + "' property on 'Animation': ", numeric = g.CSSNumericValue && v instanceof g.CSSNumericValue;
+    if (isProg(s.timeline)) {
+      if (!numeric) {
+        if (!isFinite(Number(v))) throw new TypeError(fail + "The provided double value is non-finite.");
+        throw new TypeError(fail + "Invalid " + what + ". Setting " + what + " using absolute time values is not supported for progress based animations.");
+      }
+      try { return v.to("percent").value; } catch (e) {
+        throw new TypeError(fail + "Invalid " + what + ". CSSNumericValue must be a percentage for progress based animations.");
+      }
+    }
+    if (numeric) {
+      try { return v.to("ms").value; } catch (e) {}
+      try { return v.to("number").value; } catch (e) {}
+      throw new TypeError(fail + "Invalid " + what + ". CSSNumericValue must be either a number or a time value for time based animations.");
+    }
+    v = Number(v);
+    if (!isFinite(v)) throw new TypeError(fail + "The provided double value is non-finite.");
+    return v;
+  }
+  // An animation's range on its timeline: kept as CSS has it.
+  function rangeOut(v, end) {
+    if (v === "normal") return v;
+    var r = host.timelineRange(v, end);
+    return { rangeName: r[0], offset: g.CSSNumericValue.parse(r[1]) };
+  }
+  function rangeIn(v, end) {
+    var bad = function () { return new TypeError("Invalid timeline range"); };
+    if (v === null || v === undefined) v = {};
+    if (typeof v === "object") {
+      var name = v.rangeName === undefined ? "none" : String(v.rangeName), at = v.offset;
+      if (name !== "none" && !rangeNames[name]) throw bad();
+      if (at === undefined) at = percent(end ? 100 : 0);
+      if (!(at instanceof g.CSSNumericValue)) throw bad();
+      v = (name === "none" ? "" : name + " ") + at;
+    } else if (typeof v !== "string") throw bad();
+    var r = null;
+    try { r = host.timelineRange(v, end); } catch (e) {}
+    if (!r) throw bad();
+    return r[0] === "normal" ? "normal" : (r[0] === "none" ? "" : r[0] + " ") + r[1];
+  }
+  function setRange(a, which, v) {
+    var s = slot(a, $$s);
+    s[which] = rangeIn(v, which === "rangeEnd");
+    if (s.css) s.css[which] = true;
+    if (isProg(s.timeline)) finishedState(a, false, false);
+    changed(a);
+  }
+  function span(s) { return JSON.parse(host.timelineSpan(s.timeline[$$tl].id, s.rangeStart, s.rangeEnd)); }
+  // rangeOffset gives where a percentage of a range is in a's own.
+  function rangeOffset(a) {
+    var s = a[$$s];
+    if (!isProg(s.timeline) || !progressState(s.timeline).view) return null;
+    return function (name, v) {
+      var own = span(s), at = JSON.parse(host.timelineSpan(s.timeline[$$tl].id, name + " " + v + "%", "normal"))[0];
+      return own[1] === own[0] ? null : (at - own[0]) / (own[1] - own[0]);
+    };
+  }
+  // align: one that starts where its range does starts there still.
+  function align(s) {
+    if (s.auto && s.start !== null && isProg(s.timeline)) s.start = span(s)[effectiveRate(s) < 0 ? 1 : 0];
+  }
+  // timingOf is a's effect's timing, on a progress timeline made to fill
+  // its range (as the engine's fitted).
+  function timingOf(a) {
+    var s = a[$$s], t = s.effect[$$e].timing;
+    if (!isProg(s.timeline)) return t;
+    var r = span(s), all = Math.max(0, r[1] - r[0]), n = Object.assign({}, t, { delay: 0, endDelay: 0, duration: 0 });
+    if (t.iterations === Infinity) return n;
+    if (typeof t.duration !== "number") {
+      if (t.iterations > 0) n.duration = all / t.iterations;
+      return n;
+    }
+    var whole = t.delay + t.duration * t.iterations + t.endDelay;
+    if (whole > 0 && whole < Infinity) {
+      n.delay = t.delay * all / whole;
+      n.endDelay = t.endDelay * all / whole;
+      n.duration = t.duration * all / whole;
+    }
+    return n;
+  }
+  // fits throws if timing t can't go by timeline tl.
+  function fits(tl, t) {
+    if (!isProg(tl)) return;
+    if (t.iterations === Infinity) throw new TypeError("Effect iterations cannot be Infinity when used with Scroll Timelines");
+    if (t.duration === "auto" && (t.delay || t.endDelay)) throw new DOMException("Effect duration \"auto\" with time-based delays is not yet implemented when used with Scroll Timelines", "NotSupportedError");
+  }
+  function setTimeline(a, tl) {
+    var s = slot(a, $$s);
+    if (tl === undefined) tl = null;
+    if (tl !== null && !isTimeline(tl)) throw new TypeError("Failed to set the 'timeline' property on 'Animation': Failed to convert value to 'AnimationTimeline'.");
+    if (tl === s.timeline) return;
+    if (s.effect) fits(tl, s.effect[$$e].timing);
+    var was = playState(a), ct = currentTime(a), end = endTime(a), from = isProg(s.timeline), to = isProg(tl);
+    var progress = ct === null ? null : end === 0 || end === Infinity ? 0 : ct / end;
+    var pausing = s.pendingPause;
+    s.timeline = tl;
+    if (s.css) s.css.timeline = true;
+    if (to) {
+      applyPendingRate(s);
+      s.auto = true;
+      s.start = null;
+      if (was === "running" || was === "finished") {
+        s.hold = null;
+        if (!s.pendingPlay && !s.pendingPause) newReady(s);
+        s.pendingPlay = true;
+        s.pendingPause = false;
+      } else if (was === "paused" && progress !== null) {
+        s.hold = progress * endTime(a);
+      }
+    } else if (from) {
+      s.auto = false;
+      if (progress !== null) {
+        silently(a, progress * endTime(a));
+        if (was === "paused" && !pausing || tl === null) { s.hold = progress * endTime(a); s.start = null; }
+      }
+    }
+    if (s.start !== null) s.hold = null;
+    finishedState(a, false, false);
+    changed(a);
+  }
+
+  function endTime(a) { return a[$$s].effect ? endOf(timingOf(a)) : 0; }
+  // moving is a's time by its timeline, whatever it's held at.
+  function moving(a) {
+    var s = a[$$s], now = tlNow(s.timeline);
+    align(s);
+    return s.start === null || now === null ? null : (now - s.start) * s.rate;
   }
   function currentTime(a) {
     var s = a[$$s];
+    align(s);
     if (s.hold !== null) return s.hold;
     var now = tlNow(s.timeline);
     if (s.start === null || now === null) return null;
@@ -561,6 +803,19 @@
     var s = slot(a, $$s);
     var abortedPause = s.pendingPause, hasPending = false, seek = null;
     var ct = currentTime(a), r = effectiveRate(s), end = endTime(a);
+    if (rewind && isProg(s.timeline)) {
+      // It goes from where its range starts, once it's known.
+      var held = s.hold, pend = s.pendingPlay || s.pendingPause || playState(a) !== "paused";
+      s.auto = true;
+      s.start = null;
+      s.hold = pend ? null : held;
+      s.pendingPause = false;
+      newReady(s);
+      s.pendingPlay = true;
+      finishedState(a, false, false);
+      changed(a);
+      return;
+    }
     if (r > 0 && rewind && (ct === null || ct < 0 || ct >= end)) {
       seek = 0;
     } else if (r < 0 && rewind && (ct === null || ct <= 0 || ct > end)) {
@@ -589,7 +844,9 @@
     var s = slot(a, $$s);
     if (s.pendingPause || playState(a) === "paused" && !s.pendingPlay) return;
     var seek = null;
-    if (currentTime(a) === null) {
+    if (currentTime(a) === null && isProg(s.timeline)) {
+      s.auto = true;
+    } else if (currentTime(a) === null) {
       if (s.rate >= 0) seek = 0;
       else {
         if (endTime(a) === Infinity) throw new DOMException("Can't pause an infinite animation in reverse", "InvalidStateError");
@@ -662,6 +919,7 @@
   }
   function silently(a, t) {
     var s = a[$$s], now = tlNow(s.timeline);
+    s.auto = false;
     if (s.hold !== null || s.start === null || now === null || s.rate === 0) s.hold = t;
     else s.start = now - t / s.rate;
     if (!s.timeline) s.start = null;
@@ -670,7 +928,7 @@
   function setCurrent(a, t) {
     var s = slot(a, $$s);
     if (t === null) {
-      if (currentTime(a) !== null) throw new TypeError("currentTime may not be set to null");
+      if (currentTime(a) !== null) throw new TypeError("Failed to set the 'currentTime' property on 'Animation': currentTime may not be changed from resolved to unresolved");
       return;
     }
     silently(a, t);
@@ -687,6 +945,7 @@
   function setStart(a, t) {
     var s = slot(a, $$s), prev = currentTime(a);
     applyPendingRate(s);
+    s.auto = false;
     s.start = t;
     if (t !== null) {
       if (s.rate !== 0) s.hold = null;
@@ -703,7 +962,8 @@
 
   // finishedState is "update an animation's finished state".
   function finishedState(a, seeked, sync) {
-    var s = a[$$s], ct = currentTime(a), end = endTime(a), now = tlNow(s.timeline);
+    var s = a[$$s], end = endTime(a), now = tlNow(s.timeline), prog = isProg(s.timeline);
+    var ct = prog && !seeked ? moving(a) : currentTime(a);
     if (ct !== null && s.start !== null && !s.pendingPlay) {
       if (s.rate > 0 && ct >= end) {
         s.hold = seeked ? ct : Math.max(s.prev === null ? end : s.prev, end);
@@ -712,6 +972,8 @@
       } else if (s.rate !== 0 && now !== null && seeked && s.hold !== null) {
         s.start = now - s.hold / s.rate;
         s.hold = null;
+      } else if (prog && now !== null && s.rate !== 0) {
+        s.hold = null; // (scrolled back from its end)
       }
     }
     s.prev = currentTime(a);
@@ -729,7 +991,7 @@
     var s = a[$$s];
     s.notified = true;
     settle(s.finished, true, a);
-    events.push([a, "finish", currentTime(a)]);
+    events.push([a, "finish", timeOut(s, currentTime(a))]);
     schedule();
   }
 
@@ -757,7 +1019,7 @@
   accessors(CSSTransition, { transitionProperty: [function () { return slot(this, $$s).css.name; }] });
   function cssTiming(t) {
     return { delay: t.delay, endDelay: 0, fill: t.fill, iterationStart: 0, iterations: t.iterations < 0 ? Infinity : t.iterations,
-      duration: t.duration, direction: t.direction, easing: t.easing };
+      duration: t.auto ? "auto" : t.duration, direction: t.direction, easing: t.easing };
   }
   function cssObject(info, target) {
     var a = cssObjects.get(info.id);
@@ -771,7 +1033,7 @@
         var fs = (JSON.parse(host.cssAnimFrames(info.id)) || []).map(function (f) {
           var props = {};
           for (var p in f.props) props[p === "float" ? "cssFloat" : p.slice(0, 2) === "--" ? p : p.replace(/^-/, "").replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] = f.props[p];
-          return { offset: f.offset, easing: f.easing, composite: f.composite, props: props };
+          return { offset: f.range ? { rangeName: f.range, offset: percent(f.offset * 100) } : f.offset, easing: f.easing, composite: f.composite, props: props };
         });
         Object.defineProperty(e, "frames", { value: fs, writable: true, configurable: true, enumerable: true });
         return fs;
@@ -782,6 +1044,7 @@
     var s = a[$$s];
     s.effect = eff;
     e.anim = a;
+    cssTimeline(s, info, info.timing);
     s.start = info.start;
     s.hold = info.hold;
     // mine: it goes as this says; ignore: animation-play-state no longer
@@ -792,6 +1055,22 @@
     finishedState(a, false, false);
     schedule();
     return a;
+  }
+  // cssTimeline gives s the timeline and range the page's styles do, but
+  // what a script has set.
+  function cssTimeline(s, st, t) {
+    var c = s.css || {};
+    if (!c.timeline) {
+      var id = st.tl || 0;
+      var tl = id > 0 ? progressOf(id) : id < 0 ? null : timelineOf(g.document);
+      if (!s.css || tl !== s.timeline) {
+        s.timeline = tl;
+        s.auto = id > 0;
+        s.pendingPlay = id < 0; // (it waits for one)
+      }
+    }
+    if (t && !c.rangeStart) s.rangeStart = t.rangeStart || "normal";
+    if (t && !c.rangeEnd) s.rangeEnd = t.rangeEnd || "normal";
   }
   function overrides(a) { var c = a[$$s].css; if (c) c.ignore = true; }
   function sync(a) {
@@ -810,6 +1089,7 @@
       c.rev = st.rev;
       var e = s.effect && s.effect[$$e];
       if (e && !e.timed && st.timing) e.timing = cssTiming(st.timing);
+      cssTimeline(s, st, st.timing);
       var flipped = st.play !== c.play;
       c.play = st.play;
       if (!c.mine) {
@@ -850,16 +1130,19 @@
     if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
   }
   function spec(a, e) {
-    var s = a[$$s], t = e.timing, offs = s.css && !e.framed ? [] : computedOffsets(e.frames);
+    var s = a[$$s], t = e.timing, offs = s.css && !e.framed ? [] : computedOffsets(e.frames, function () { return 0; });
+    align(s);
     return {
       frames: s.css && !e.framed ? [] : e.frames.map(function (f, i) {
         var css = [];
         for (var p in f.props) css.push(cssProp(p) + ": " + f.props[p]);
-        return { offset: offs[i], easing: f.easing, css: css.join("; "), composite: f.composite };
+        var named = f.offset !== null && typeof f.offset === "object";
+        return { offset: named ? f.offset.offset.value / 100 : offs[i], range: named ? f.offset.rangeName : "", easing: f.easing, css: css.join("; "), composite: f.composite };
       }),
       timing: { delay: t.delay, endDelay: t.endDelay, duration: durOf(t), iterations: t.iterations === Infinity ? 0 : t.iterations,
-        infinite: t.iterations === Infinity, iterationStart: t.iterationStart, direction: t.direction, fill: t.fill, easing: t.easing },
+        auto: typeof t.duration !== "number", infinite: t.iterations === Infinity, iterationStart: t.iterationStart, direction: t.direction, fill: t.fill, easing: t.easing },
       start: s.timeline ? s.start : null, hold: s.hold, rate: s.rate, composite: e.composite,
+      tl: isProg(s.timeline) ? s.timeline[$$tl].id : 0, auto: s.auto, rangeStart: s.rangeStart, rangeEnd: s.rangeEnd,
     };
   }
 
@@ -880,8 +1163,18 @@
       if (s.css) sync(a);
       if (s.pendingPlay) {
         var tl = tlNow(s.timeline);
+        if (tl === null && s.auto && isProg(s.timeline)) {
+          s.start = 0; // (waiting for a time, it's known where it starts)
+          align(s);
+        }
         if (tl !== null) {
           s.pendingPlay = false;
+          if (s.auto && isProg(s.timeline)) {
+            applyPendingRate(s);
+            s.start = 0;
+            s.hold = null;
+            align(s);
+          }
           if (s.hold !== null) {
             applyPendingRate(s);
             s.start = s.rate === 0 ? tl : tl - s.hold / s.rate;
@@ -898,6 +1191,10 @@
         }
       } else if (s.pendingPause) {
         var tl2 = tlNow(s.timeline);
+        if (isProg(s.timeline)) {
+          if (tl2 === null) return; // (till it has a time)
+          if (s.start === null && s.hold === null) { s.start = 0; align(s); }
+        }
         if (s.start !== null && s.hold === null && tl2 !== null) s.hold = (tl2 - s.start) * s.rate;
         applyPendingRate(s);
         s.start = null;
@@ -916,7 +1213,7 @@
     events = [];
     evs.forEach(function (x) {
       var a = x[0], typ = x[1];
-      var ev = new AnimationPlaybackEvent(typ, { currentTime: x[2], timelineTime: frameTime });
+      var ev = new AnimationPlaybackEvent(typ, { currentTime: x[2], timelineTime: timeOut(a[$$s], isProg(a[$$s].timeline) ? tlNow(a[$$s].timeline) : frameTime) });
       var h = a[$$s].handlers[typ];
       if (h) {
         try { h.call(a, ev); } catch (e) { g.reportError ? g.reportError(e) : setTimeout(function () { throw e; }); }
@@ -925,9 +1222,11 @@
     });
     live.forEach(function (a) {
       var s = a[$$s];
+      if (!s.timeline || isProg(s.timeline)) return; // (scheduled as that moves: onTimelines)
       if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
     });
   }
+  if (host.onTimelines) host.onTimelines(schedule);
 
   // replaced removes the finished, filling animations that later ones
   // cover the properties of (so pages animating the same element over
@@ -983,6 +1282,7 @@
     var s = a[$$s];
     if (s.replace === "removed" || !s.effect) return false;
     if (playState(a) === "idle") return false;
+    if (!s.timeline || isProg(s.timeline)) return true;
     var c = computed(s.effect[$$e].timing, currentTime(a), s.rate);
     // Current (to come or under way, as it plays), or in effect.
     return c.phase === 1 || c.phase === 0 && s.rate > 0 || c.phase === 2 && s.rate < 0 || c.progress !== null;
@@ -1006,6 +1306,10 @@
 
   def(g, "AnimationTimeline", AnimationTimeline);
   def(g, "DocumentTimeline", DocumentTimeline);
+  if (host.newTimeline) {
+    def(g, "ScrollTimeline", ScrollTimeline);
+    def(g, "ViewTimeline", ViewTimeline);
+  }
   def(g, "AnimationEffect", AnimationEffect);
   def(g, "KeyframeEffect", KeyframeEffect);
   def(g, "Animation", Animation);
@@ -1019,7 +1323,12 @@
   def(E, "animate", function animate(frames, options) {
     var eff = new KeyframeEffect(this, frames, options);
     var tl = options && typeof options === "object" && options.timeline !== undefined ? options.timeline : timelineOf(this.ownerDocument || g.document);
+    fits(tl, eff[$$e].timing);
     var a = new Animation(eff, tl);
+    if (options && typeof options === "object") {
+      if (options.rangeStart !== undefined) a[$$s].rangeStart = rangeIn(options.rangeStart, false);
+      if (options.rangeEnd !== undefined) a[$$s].rangeEnd = rangeIn(options.rangeEnd, true);
+    }
     if (options && typeof options === "object" && options.id !== undefined) a.id = options.id;
     a.play();
     return a;

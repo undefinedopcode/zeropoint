@@ -42,6 +42,9 @@ type cssAnimTiming struct {
 	Fill       string  `json:"fill"`
 	Easing     string  `json:"easing"`
 	Comp       string  `json:"composite,omitempty"`
+	Auto       bool    `json:"auto,omitempty"`
+	RangeStart string  `json:"rangeStart,omitempty"`
+	RangeEnd   string  `json:"rangeEnd,omitempty"`
 }
 
 // cssAnimState is how one goes: on the document's timeline, in ms.
@@ -53,6 +56,9 @@ type cssAnimState struct {
 	Hold  *float64 `json:"hold"`  // its time, paused
 	Play  int      `json:"play"`  // how often animation-play-state changed
 	Pause bool     `json:"pause"` // and what it is
+	// TL is the scroll or view timeline it goes by (0: the document's,
+	// -1: none).
+	TL int `json:"tl,omitempty"`
 }
 
 // timelineAt is t on the document's timeline.
@@ -69,7 +75,20 @@ func (z *Zero) cssState(m *motion, c *cssAnim) cssAnimState {
 	if a := c.a; a != nil {
 		s.Gone = !shown || !slicesContains(em.anims, a)
 		s.Rev, s.Play, s.Pause = a.rev, a.plays, a.a.Paused
-		if a.paused.IsZero() {
+		if p, doc := z.timelineFor(m, c.n, a); !doc {
+			s.Rev = a.rev
+			if s.TL = -1; p != nil {
+				s.TL = m.tell(p)
+			}
+			switch {
+			case p == nil:
+				s.Hold = f(0)
+			case a.hold != nil:
+				s.Hold = f(*a.hold)
+			default:
+				s.Start = f(0) // (where its range starts)
+			}
+		} else if a.paused.IsZero() {
 			s.Start = f(z.timelineAt(a.start))
 		} else {
 			s.Hold = f(float64(a.paused.Sub(a.start).Microseconds()) / 1000)
@@ -175,7 +194,7 @@ func (z *Zero) cssAnimInfo(m *motion, c *cssAnim) (*dom.Node, cssAnimInfo) {
 
 func timingOf(a style.Animation) cssAnimTiming {
 	t := cssAnimTiming{Delay: a.Delay * 1000, Duration: a.Duration * 1000, Iterations: a.Iterations, Direction: a.Direction,
-		Fill: a.Fill, Easing: "linear", Comp: a.Comp.String()}
+		Fill: a.Fill, Easing: "linear", Comp: a.Comp.String(), Auto: a.AutoDuration, RangeStart: a.RangeStart, RangeEnd: a.RangeEnd}
 	if math.IsInf(t.Iterations, 1) {
 		t.Iterations = -1
 	}
@@ -245,6 +264,7 @@ func (z *Zero) cssAnimSet(d *zeroDoc, id int, data string) {
 // cssKeyframe is a keyframe as getKeyframes gives it.
 type cssKeyframe struct {
 	Offset float64           `json:"offset"`
+	Range  string            `json:"range,omitempty"` // (Offset is through that range)
 	Easing string            `json:"easing"`
 	Comp   string            `json:"composite"`
 	Props  map[string]string `json:"props"` // by CSS name
@@ -262,8 +282,8 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 		return v
 	}
 	if tr := c.tr; tr != nil {
-		return []cssKeyframe{{0, "linear", "auto", map[string]string{tr.prop: value(tr.from, tr.prop)}},
-			{1, "linear", "auto", map[string]string{tr.prop: value(tr.to, tr.prop)}}}
+		return []cssKeyframe{{0, "", "linear", "auto", map[string]string{tr.prop: value(tr.from, tr.prop)}},
+			{1, "", "linear", "auto", map[string]string{tr.prop: value(tr.to, tr.prop)}}}
 	}
 	a, em := c.a, m.els[c.n]
 	if em == nil || em.base == nil {
@@ -274,38 +294,68 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 	}
 	type key struct {
 		off  float64
+		rng  string
 		ease string
 		comp string
 	}
 	at := map[key]*cssKeyframe{}
-	first := map[*cssKeyframe]int{} // the first rule in each
+	place := map[*cssKeyframe]int{} // the first rule in each (the last, along a range)
 	var out []*cssKeyframe
+	add := func(p string, off float64, rng string, frame int) {
+		st, k := em.base, key{off, rng, a.a.Ease.String(), "auto"}
+		if frame >= 0 {
+			st = m.keyframe(c.n, a, frame)
+			if e := a.frames.Ease[frame]; e != nil {
+				k.ease = e.String()
+			}
+			if c := a.frames.Comp[frame]; c != nil {
+				k.comp = c.String()
+			}
+		} else if a.frames.HasNamed {
+			k.comp = "replace"
+		}
+		f := at[k]
+		if f == nil {
+			f = &cssKeyframe{off, rng, k.ease, k.comp, map[string]string{}}
+			at[k] = f
+			out = append(out, f)
+			place[f] = frame
+		}
+		if rng != "" {
+			place[f] = max(place[f], frame)
+		} else {
+			place[f] = min(place[f], frame)
+		}
+		f.Props[p] = value(st, p)
+	}
 	for p, pts := range a.tracks {
 		for _, pt := range pts {
-			s, k := em.base, key{pt.off, a.a.Ease.String(), "auto"}
-			if pt.frame >= 0 {
-				s = m.keyframe(c.n, a, pt.frame)
-				if e := a.frames.Ease[pt.frame]; e != nil {
-					k.ease = e.String()
+			if pt.frame < 0 || !a.frames.HasNamed {
+				add(p, pt.off, "", pt.frame)
+			}
+		}
+	}
+	if a.frames.HasNamed {
+		for i, props := range a.frames.Props {
+			for _, p := range props {
+				for _, off := range a.frames.Offsets[i] {
+					add(p, off, "", i)
 				}
-				if c := a.frames.Comp[pt.frame]; c != nil {
-					k.comp = c.String()
+				for _, o := range a.frames.Named[i] {
+					add(p, o.At, o.Range, i)
 				}
 			}
-			f := at[k]
-			if f == nil {
-				f = &cssKeyframe{pt.off, k.ease, k.comp, map[string]string{}}
-				at[k] = f
-				out = append(out, f)
-				first[f] = pt.frame
-			}
-			first[f] = min(first[f], pt.frame)
-			f.Props[p] = value(s, p)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		return a.Offset < b.Offset || a.Offset == b.Offset && first[a] < first[b]
+		if (a.Range == "") != (b.Range == "") {
+			return a.Range == ""
+		}
+		if a.Range != "" {
+			return place[a] < place[b]
+		}
+		return a.Offset < b.Offset || a.Offset == b.Offset && place[a] < place[b]
 	})
 	fs := make([]cssKeyframe, len(out))
 	for i, f := range out {

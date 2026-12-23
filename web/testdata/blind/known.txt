@@ -35,8 +35,6 @@ api.speechSynthesis.present
 api.streams.from
 api.textFormat.present
 api.trustedTypes
-api.waapi.scrollTimeline
-api.waapi.timeline
 api.wasm.exceptions
 api.wasm.jspi.present
 api.wasm.objects

@@ -161,21 +161,23 @@ type scriptEnv struct {
 	// attrFns are on<type> attributes compiled (attrHandler).
 	attrFns map[*dom.Node]map[string]attrFn
 	// animObj makes the object an animation event's animation is.
-	animObj  js.Value
-	types    map[string]int // listeners by event type (to skip dispatching)
-	timers   map[int]*jsTimer
-	timerID  int
-	rafs     []rafCall
-	mqls     []*mediaRef // the MediaQueryLists with change listeners
-	rafID    int
-	running  *dom.Node // the <script> running (document.currentScript)
-	ran      map[*dom.Node]bool
-	linkURLs map[*dom.Node]*linkLoad    // the sheet each stylesheet <link> last loaded
-	csp      []*cspPolicy               // the document's Content Security Policies (csp.go)
-	bases    map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
-	inOrder  []*orderedRun              // inserted scripts that run in order (async false), waiting
-	parsing  bool                       // the page's own scripts are running (document.write works)
-	ready    string
+	animObj   js.Value
+	progObj   js.Value // tells scripts the scroll timelines moved
+	progMoved bool
+	types     map[string]int // listeners by event type (to skip dispatching)
+	timers    map[int]*jsTimer
+	timerID   int
+	rafs      []rafCall
+	mqls      []*mediaRef // the MediaQueryLists with change listeners
+	rafID     int
+	running   *dom.Node // the <script> running (document.currentScript)
+	ran       map[*dom.Node]bool
+	linkURLs  map[*dom.Node]*linkLoad    // the sheet each stylesheet <link> last loaded
+	csp       []*cspPolicy               // the document's Content Security Policies (csp.go)
+	bases     map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
+	inOrder   []*orderedRun              // inserted scripts that run in order (async false), waiting
+	parsing   bool                       // the page's own scripts are running (document.write works)
+	ready     string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.
 	milestones map[string]float64
@@ -516,6 +518,9 @@ func (e *scriptEnv) pump(frame bool) {
 	}
 	if frame && e.fsBusy() {
 		e.fsTick() // (the fullscreen steps come before the callbacks)
+	}
+	if frame {
+		e.progressFrame()
 	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()

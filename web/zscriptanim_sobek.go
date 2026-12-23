@@ -67,6 +67,9 @@ func (e *scriptEnv) setupAnim() {
 	e.builtin("anim", scriptAnimJS)
 }
 
+// runTimelines: scripts have no scroll timelines in this engine.
+func (e *scriptEnv) runTimelines() {}
+
 // animObject is a script's object for c (null: there's none to give).
 func (e *scriptEnv) animObject(m *motion, c *cssAnim) any {
 	call, ok := sobek.AssertFunction(e.animObj)

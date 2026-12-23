@@ -222,6 +222,9 @@ func (c *computer) timelineRange(ws [][]css.Token) (string, bool) {
 			out = append(out, s)
 		}
 	}
+	if len(out) > 2 || len(out) == 2 && (out[0] == "normal" || !rangeNames[out[0]]) {
+		return "", false
+	}
 	return strings.Join(out, " "), len(out) > 0
 }
 
@@ -302,6 +305,7 @@ func init() {
 		}
 		return "", false
 	})
+	saidProp("overflow-anchor", "auto", false, oneOf("auto", "none"))
 	saidProp("math-shift", "normal", true, oneOf("normal", "compact"))
 	saidProp("initial-letter", "normal", false, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "normal" {
@@ -335,88 +339,28 @@ func init() {
 			return s, true
 		}
 		if len(v) > 0 && v[0].Kind == css.Function {
-			args, _ := css.Block(v, 0)
-			ws := words(args)
-			switch strings.ToLower(v[0].Value) {
-			case "scroll":
-				var out []string
-				for _, w := range ws {
-					switch k := kw(w); k {
-					case "nearest", "root", "self":
-						if k != "nearest" {
-							out = append(out, k)
-						}
-					default:
-						a, ok := axisOf(w)
-						if !ok {
-							return "", false
-						}
-						if a != "block" {
-							out = append(out, a)
-						}
-					}
-				}
-				return "scroll(" + strings.Join(out, " ") + ")", true
-			case "view":
-				var out []string
-				for _, w := range ws {
-					if a, ok := axisOf(w); ok {
-						if a != "block" {
-							out = append(out, a)
-						}
-						continue
-					}
-					if k := kw(w); k == "auto" {
-						continue
-					}
-					s, ok := c.saidLength(w, allowPct|allowAuto|allowNeg)
-					if !ok {
-						return "", false
-					}
-					out = append(out, s)
-				}
-				if n := len(out); n > 3 || n == 3 && func() bool { _, ok := axisOf(ws[0]); return !ok }() {
-					return "", false
-				}
-				return "view(" + strings.Join(out, " ") + ")", true
-			}
+			return timelineFunc(v, func(w []css.Token) (string, bool) { return c.saidLength(w, allowPct|allowAuto|allowNeg) })
 		}
 		return "", false
 	}))
-	rangePart := func(c *computer, v []css.Token) (string, bool) { return c.timelineRange(words(v)) }
-	saidProp("animation-range-start", "normal", false, listOf(rangePart))
-	saidProp("animation-range-end", "normal", false, listOf(rangePart))
-	saidProp("animation-range", "normal", false, listOf(func(c *computer, v []css.Token) (string, bool) {
-		ws := words(v)
-		// [start name? length?] [end name? length?]
-		split := len(ws)
-		for i := 1; i < len(ws); i++ {
-			if k := kw(ws[i]); k != "" {
-				split = i
-				break
+	rangePart := func(whole string) func(c *computer, v []css.Token) (string, bool) {
+		return func(c *computer, v []css.Token) (string, bool) {
+			s, ok := c.timelineRange(words(v))
+			if n, at, two := strings.Cut(s, " "); ok && two && at == whole {
+				s = n
 			}
+			return s, ok
 		}
-		if split == len(ws) && len(ws) == 3 {
-			return "", false
-		}
-		start, ok := c.timelineRange(ws[:split])
-		if !ok {
-			return "", false
-		}
-		if split == len(ws) {
-			return start, true
-		}
-		end, ok := c.timelineRange(ws[split:])
-		if !ok {
-			return "", false
-		}
-		return start + " " + end, true
-	}))
+	}
+	saidProp("animation-range-start", "normal", false, listOf(rangePart("0%")))
+	saidProp("animation-range-end", "normal", false, listOf(rangePart("100%")))
 	nameList := func(c *computer, v []css.Token) (string, bool) {
-		if kw(v) == "none" {
-			return "none", true
-		}
-		return listOf(func(c *computer, v []css.Token) (string, bool) { return dashedIdent(v) })(c, v)
+		return listOf(func(c *computer, v []css.Token) (string, bool) {
+			if kw(v) == "none" {
+				return "none", true
+			}
+			return dashedIdent(v)
+		})(c, v)
 	}
 	axisList := listOf(func(c *computer, v []css.Token) (string, bool) { return axisOf(v) })
 	saidProp("scroll-timeline-name", "none", false, nameList)
@@ -441,7 +385,8 @@ func init() {
 		if k := kw(v); k == "none" || k == "all" {
 			return k, true
 		}
-		return nameList(c, v)
+		s, ok := nameList(c, v)
+		return s, ok && !strings.Contains(", "+s+",", ", none,")
 	})
 	saidProp("container-name", "none", false, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "none" {
@@ -761,6 +706,7 @@ func init() {
 			return out
 		})
 	}
+	sh("animation-range", []string{"animation-range-start", "animation-range-end"}, rangeLists)
 	timeline("scroll-timeline", false)
 	timeline("view-timeline", true)
 	sh("text-box", []string{"text-box-trim", "text-box-edge"}, func(v []css.Token) []longhand {
@@ -815,6 +761,8 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 			return w, true
 		}
 		return w + " " + h, true
+	case "animation-range":
+		return rangeText(get("animation-range-start"), get("animation-range-end")), true
 	case "scroll-timeline", "view-timeline":
 		names := strings.Split(get(p+"-name"), ", ")
 		axes := strings.Split(get(p+"-axis"), ", ")

@@ -129,6 +129,7 @@ var aliases = map[string]string{
 	"-webkit-box-ordinal-group": "order", "-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
 	"max-inline-size": "max-width", "max-block-size": "max-height",
+	"overflow-inline": "overflow-x", "overflow-block": "overflow-y",
 	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
 	"-webkit-font-smoothing": "", "-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
 }
@@ -182,16 +183,17 @@ func expand(name string, v []css.Token, dir string) []longhand {
 			}
 		}
 	}
-	// Logical radii.
-	logicalCorners := map[string]string{
-		"border-start-start-radius": "top-left", "border-start-end-radius": "top-right",
-		"border-end-end-radius": "bottom-right", "border-end-start-radius": "bottom-left",
-	}
-	if c, ok := logicalCorners[name]; ok {
-		if d, _ := splitDir(dir); d == "rtl" {
-			c = map[string]string{"top-left": "top-right", "top-right": "top-left", "bottom-right": "bottom-left", "bottom-left": "bottom-right"}[c]
+	// Logical radii: border-(block side)-(inline side)-radius.
+	if block, inline, ok := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(name, "border-"), "-radius"), "-"); ok &&
+		strings.HasPrefix(name, "border-") && strings.HasSuffix(name, "-radius") {
+		is := func(s string) bool { return s == "start" || s == "end" }
+		if is(block) && is(inline) {
+			v1, h1 := logical("block-"+block, dir), logical("inline-"+inline, dir)
+			if v1 == "left" || v1 == "right" {
+				v1, h1 = h1, v1
+			}
+			return []longhand{{"border-" + v1 + "-" + h1 + "-radius", v}}
 		}
-		return []longhand{{"border-" + c + "-radius", v}}
 	}
 	return nil
 }
@@ -308,6 +310,7 @@ func init() {
 		}}
 	}
 	shorthands["border"] = borderParts(func(string) []string { return sideNames[:] })
+
 	for _, s := range sideNames {
 		s := s
 		shorthands["border-"+s] = borderParts(func(string) []string { return []string{s} })
@@ -1032,6 +1035,8 @@ size:
 var verticalSizes = map[string]string{
 	"inline-size": "height", "block-size": "width", "min-inline-size": "min-height", "min-block-size": "min-width",
 	"max-inline-size": "max-height", "max-block-size": "max-width",
+	"overflow-inline": "overflow-y", "overflow-block": "overflow-x",
+	"overscroll-behavior-inline": "overscroll-behavior-y", "overscroll-behavior-block": "overscroll-behavior-x",
 }
 
 // splitDir splits what logical properties are mapped by: a direction,

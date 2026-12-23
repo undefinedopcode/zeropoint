@@ -42,25 +42,36 @@ type scriptAnim struct {
 type animSpec struct {
 	Frames []struct {
 		Offset float64 `json:"offset"`
+		Range  string  `json:"range"` // (Offset is through that range of a view timeline)
 		Easing string  `json:"easing"`
 		CSS    string  `json:"css"`
 		Comp   string  `json:"composite"` // "auto": the effect's
 	} `json:"frames"`
-	Comp   string `json:"composite"`
-	Timing struct {
-		Delay          float64 `json:"delay"`
-		EndDelay       float64 `json:"endDelay"`
-		Duration       float64 `json:"duration"`
-		Iterations     float64 `json:"iterations"`
-		Infinite       bool    `json:"infinite"`
-		IterationStart float64 `json:"iterationStart"`
-		Direction      string  `json:"direction"`
-		Fill           string  `json:"fill"`
-		Easing         string  `json:"easing"`
-	} `json:"timing"`
-	Start *float64 `json:"start"` // ms on the document's timeline
-	Hold  *float64 `json:"hold"`  // ms of the animation's own time
-	Rate  float64  `json:"rate"`
+	Comp   string     `json:"composite"`
+	Timing animTiming `json:"timing"`
+	Start  *float64   `json:"start"` // ms on the document's timeline
+	Hold   *float64   `json:"hold"`  // ms of the animation's own time
+	Rate   float64    `json:"rate"`
+	// On a scroll or view timeline (TL, its id; 0: the document's), times
+	// are in percent. Auto: it starts where its range does, whatever Start
+	// says.
+	TL         int    `json:"tl"`
+	Auto       bool   `json:"auto"`
+	RangeStart string `json:"rangeStart"`
+	RangeEnd   string `json:"rangeEnd"`
+}
+
+type animTiming struct {
+	Delay          float64 `json:"delay"`
+	EndDelay       float64 `json:"endDelay"`
+	Duration       float64 `json:"duration"`
+	Auto           bool    `json:"auto"` // its duration is
+	Iterations     float64 `json:"iterations"`
+	Infinite       bool    `json:"infinite"`
+	IterationStart float64 `json:"iterationStart"`
+	Direction      string  `json:"direction"`
+	Fill           string  `json:"fill"`
+	Easing         string  `json:"easing"`
 }
 
 // timelineNow is d's timeline's time at the frame: ms since its time
@@ -189,7 +200,11 @@ func (m *motion) scriptFrames(sa *scriptAnim) {
 	if a.frames == nil {
 		var k css.Keyframes
 		for _, f := range sp.Frames {
-			k.Frames = append(k.Frames, css.Keyframe{Offsets: []float64{f.Offset}, Decls: css.ParseDecls(f.CSS)})
+			kf := css.Keyframe{Offsets: []float64{f.Offset}, Decls: css.ParseDecls(f.CSS)}
+			if f.Range != "" {
+				kf.Offsets, kf.Named = nil, []css.NamedOffset{{Range: f.Range, At: f.Offset}}
+			}
+			k.Frames = append(k.Frames, kf)
 		}
 		a.frames, a.tracks, a.kf = m.st.Frames(k), nil, nil
 	}
@@ -201,17 +216,16 @@ func (m *motion) scriptFrames(sa *scriptAnim) {
 // stepScript sets s's properties sa animates to their step now; it
 // reports whether it set them, and whether it's running (its time moves).
 func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, s *style.Style) (applied, moving bool) {
-	sp := &sa.spec
-	local, ok, running := sa.local(z.timelineNow())
+	a := &sa.a
+	m.scriptFrames(sa)
+	sp, local, ok, running, edge := z.scriptLocal(m, sa)
 	if !ok {
 		return false, false // idle
 	}
-	p, ok := effectProgress(sp, sa.timing, local)
+	p, ok := effectProgress(sp, sa.timing, local, edge)
 	if !ok {
 		return false, running
 	}
-	a := &sa.a
-	m.scriptFrames(sa)
 	// Its keyframes' styles stand while the element's style and its
 	// parent's are as they were made over.
 	parent := parentStyle(n)
@@ -243,8 +257,9 @@ func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, 
 // effectProgress is the progress (eased, through the iteration as its
 // direction goes) of an animation timed as sp says, at its time local
 // (ms); false where it has no effect (outside its active interval, not
-// filling).
-func effectProgress(sp *animSpec, ease style.Easing, local float64) (float64, bool) {
+// filling). edge: its timeline is at an end, where what it comes to at its
+// own ends shows.
+func effectProgress(sp *animSpec, ease style.Easing, local float64, edge bool) (float64, bool) {
 	t := &sp.Timing
 	iters := t.Iterations
 	if t.Infinite {
@@ -258,16 +273,24 @@ func effectProgress(sp *animSpec, ease style.Easing, local float64) (float64, bo
 	end := max(0, t.Delay+active+t.EndDelay)
 	before := min(max(t.Delay, 0), end)
 	activeEnd := min(max(t.Delay+active, 0), end)
+	if edge {
+		// (at an end but for rounding: at it)
+		if math.Abs(local-activeEnd) < 1e-3 {
+			local = activeEnd
+		} else if math.Abs(local-before) < 1e-3 {
+			local = before
+		}
+	}
 	var at float64
 	var phase int // 0 before, 1 active, 2 after
 	switch {
-	case local < before || sp.Rate < 0 && local == before:
+	case local < before || sp.Rate < 0 && local == before && !edge:
 		phase = 0
 		if t.Fill != "backwards" && t.Fill != "both" {
 			return 0, false
 		}
 		at = max(local-t.Delay, 0)
-	case local > activeEnd || local == activeEnd && sp.Rate >= 0:
+	case local > activeEnd || local == activeEnd && sp.Rate >= 0 && !edge:
 		phase = 2
 		if t.Fill != "forwards" && t.Fill != "both" {
 			return 0, false

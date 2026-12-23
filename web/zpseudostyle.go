@@ -106,7 +106,7 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 		v, _ := s.Custom.Get(prop)
 		return strings.TrimSpace(css.Serialize(v))
 	}
-	prop = style.Physical(prop, s.Direction)
+	prop = style.Physical(prop, s.LogicalDir())
 	var w, h float32
 	if b != nil && s.Display.Kind != style.DisplayNone {
 		w, h = b.W, b.H
@@ -126,7 +126,7 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 	}
 	v, _ := style.ValueIn(s, prop, w, h, b != nil)
 	if v == "" {
-		v, _ = style.ShorthandValue(prop, s.Direction, cs.value)
+		v, _ = style.ShorthandValue(prop, s.LogicalDir(), cs.value)
 	}
 	return v
 }

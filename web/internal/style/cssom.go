@@ -56,8 +56,29 @@ func ParseBlock(text string, valid Valid) *Block {
 				}
 			}
 		}
-		b.set(name, d.value, d.important, valid)
+		names := append([]string{name}, CSSOMLonghands(name)...)
+		again := func(d Decl) bool { return slices.Contains(names, d.Name) }
+		if !slices.ContainsFunc(b.Decls, again) {
+			b.set(name, d.value, d.important, valid)
+			continue
+		}
+		// (one given again goes where it was given last)
+		was := b.Decls
+		b.Decls = slices.DeleteFunc(slices.Clone(was), again)
+		if !b.set(name, d.value, d.important, valid) {
+			b.Decls = was
+		}
 	}
+	// (and the important ones after the rest)
+	slices.SortStableFunc(b.Decls, func(x, y Decl) int {
+		switch {
+		case x.Important == y.Important:
+			return 0
+		case y.Important:
+			return -1
+		}
+		return 1
+	})
 	return b
 }
 
@@ -176,7 +197,8 @@ func CSSOMName(name string) string {
 	}
 	name = strings.ToLower(name)
 	switch name {
-	case "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size":
+	case "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
+		"overflow-inline", "overflow-block", "overscroll-behavior-inline", "overscroll-behavior-block":
 		return name // (properties of their own, not aliases)
 	}
 	if a, ok := aliases[name]; ok && a != "" {
@@ -212,6 +234,15 @@ func cssomInit() {
 				lp[i] = toLogical(p, axis)
 			}
 			parts = lp
+		}
+		if name == "border" {
+			// (as Chrome has them)
+			parts = nil
+			for _, kind := range []string{"width", "style", "color"} {
+				for _, side := range sideNames {
+					parts = append(parts, "border-"+side+"-"+kind)
+				}
+			}
 		}
 		cssomLong[name] = parts
 	}
@@ -342,7 +373,7 @@ func (b *Block) set(name, raw string, important bool, valid Valid) bool {
 		}
 		for i := range lh {
 			p := lh[i]
-			if i < len(phys) {
+			if i < len(phys) && name != "border" {
 				p = phys[i]
 			}
 			v, ok := got[p]
@@ -402,7 +433,7 @@ func (b *Block) Get(name string) string {
 		if i := b.index(name); i >= 0 {
 			return b.Decls[i].Value // (kept whole)
 		}
-		v, _ := b.shorthand(name, lh)
+		v, _ := b.shorthand(name, lh, false)
 		return v
 	}
 	if i := b.index(name); i >= 0 {
@@ -448,8 +479,9 @@ func (b *Block) Priority(name string) string {
 }
 
 // shorthand is shorthand name's value from its longhands lh, if they're
-// all set, alike in importance, and make one.
-func (b *Block) shorthand(name string, lh []string) (string, bool) {
+// all set, alike in importance, and make one (exact: one that reads back
+// as them).
+func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 	ds := make([]Decl, len(lh))
 	for i, l := range lh {
 		j := b.index(l)
@@ -483,6 +515,9 @@ func (b *Block) shorthand(name string, lh []string) (string, bool) {
 		}
 	}
 	switch name {
+	case "animation", "transition":
+		v := motionText(name, vals, exact)
+		return v, v != ""
 	case "margin", "padding", "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding":
 		return collapse4(vals), true
 	case "border-radius":
@@ -512,7 +547,7 @@ func (b *Block) shorthand(name string, lh []string) (string, bool) {
 		}
 		return ""
 	}); ok {
-		return s, true
+		return s, s != "" // ("": they can't be said as one)
 	}
 	return "", false
 }
@@ -554,7 +589,7 @@ func (b *Block) Text() string {
 		seen[d.group] = true
 		g := b.groups[d.group]
 		lh := CSSOMLonghands(g.name)
-		if _, ok := b.shorthand(g.name, lh); ok {
+		if _, ok := b.shorthand(g.name, lh, true); ok {
 			continue
 		}
 		broken[0] = append(broken[0], d.group)
@@ -584,7 +619,7 @@ next:
 			if !free {
 				continue
 			}
-			if v, ok := b.shorthand(sh, lh); ok {
+			if v, ok := b.shorthand(sh, lh, true); ok {
 				emit(sh, v, d.Important)
 				for _, l := range lh {
 					done[b.index(l)] = true
@@ -923,4 +958,12 @@ func (b *Block) Item(i int) string {
 		return ""
 	}
 	return b.Decls[i].Name
+}
+
+func init() {
+	canonical["animation-name"] = func(v []css.Token) (string, bool) {
+		n := normalizer{keepCase: true}
+		n.tokens(animationNames(v))
+		return strings.TrimSpace(n.sb.String()), true
+	}
 }
