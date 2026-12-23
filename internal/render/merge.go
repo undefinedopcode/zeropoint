@@ -50,37 +50,43 @@ func (l *List) Merge() {
 	}
 
 	// Each output batch's place in its kind's slice, then the primitives
-	// copied there in their original order.
+	// copied there in the order they're drawn (which needn't be the order
+	// they were added in: Fill).
 	var next [KindGlyph + 1]int
-	l.Batches = l.Batches[:0]
 	for j := range m.out {
-		o := &m.out[j]
-		if o.kind > KindGlyph {
-			l.Batches = append(l.Batches, Batch{o.kind, o.start, o.start + 1})
-			continue
+		if o := &m.out[j]; o.kind <= KindGlyph {
+			o.start = next[o.kind]
+			next[o.kind] += o.n
+			o.n = 0 // the fill count
 		}
-		o.start = next[o.kind]
-		next[o.kind] += o.n
-		l.Batches = append(l.Batches, Batch{o.kind, o.start, o.start + o.n})
-		o.n = 0 // reused below as the fill count
 	}
 	m.quads = grow(m.quads, len(l.Quads))
-	for i, q := range l.Quads {
-		o := &m.out[m.assign[KindQuad][i]]
-		m.quads[o.start+o.n] = q
-		o.n++
-	}
 	m.shadows = grow(m.shadows, len(l.Shadows))
-	for i, s := range l.Shadows {
-		o := &m.out[m.assign[KindShadow][i]]
-		m.shadows[o.start+o.n] = s
-		o.n++
-	}
 	m.glyphs = grow(m.glyphs, len(l.Glyphs))
-	for i, g := range l.Glyphs {
-		o := &m.out[m.assign[KindGlyph][i]]
-		m.glyphs[o.start+o.n] = g
-		o.n++
+	for _, b := range l.Batches {
+		if b.Kind > KindGlyph {
+			continue
+		}
+		for i := b.Start; i < b.End; i++ {
+			o := &m.out[m.assign[b.Kind][i]]
+			switch at := o.start + o.n; b.Kind {
+			case KindQuad:
+				m.quads[at] = l.Quads[i]
+			case KindShadow:
+				m.shadows[at] = l.Shadows[i]
+			case KindGlyph:
+				m.glyphs[at] = l.Glyphs[i]
+			}
+			o.n++
+		}
+	}
+	l.Batches = l.Batches[:0]
+	for _, o := range m.out {
+		n := o.n
+		if o.kind > KindGlyph {
+			n = 1
+		}
+		l.Batches = append(l.Batches, Batch{o.kind, o.start, o.start + n})
 	}
 	l.Quads, m.quads = m.quads, l.Quads
 	l.Shadows, m.shadows = m.shadows, l.Shadows

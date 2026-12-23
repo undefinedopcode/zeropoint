@@ -505,6 +505,12 @@ func formEncoding(form *dom.Node, d *dom.Document) *wurl.Encoding {
 // how much of each.
 func (fm *zform) controlModes(pg *layout.Page) {
 	pg.Controls = map[*dom.Node]layout.ControlMode{}
+	pg.ControlKey = func(n *dom.Node) string {
+		if f := fm.byNode[n]; f != nil {
+			return f.id
+		}
+		return ""
+	}
 	for _, f := range fm.fields {
 		c := style.Of(f.n)
 		if c == nil {

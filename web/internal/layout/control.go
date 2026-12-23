@@ -40,6 +40,15 @@ func (pt *painter) place(b *Box) {
 	pt.pg.Placed[b.Node] = p
 }
 
+// slot keeps b's control its place in the picture.
+func (pt *painter) slot(b *Box, x, y, w, h float32) {
+	if f := pt.pg.ControlKey; f != nil {
+		if key := f(b.Node); key != "" {
+			pt.t.List.AddSlot(key, pt.dev(x, y, w, h))
+		}
+	}
+}
+
 // ListRows is how many rows a <select> shows: 1 for a drop-down, more
 // for a list box (size, or 4 for a multiple one without).
 func ListRows(n *dom.Node) int {

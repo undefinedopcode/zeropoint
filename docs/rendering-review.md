@@ -108,16 +108,17 @@ multiplying ticks.
 the gamepads. `zero.go` appears in 99 commits this month, more than twice
 any other file in these packages.
 
-### 5. Form controls are drawn over the picture, not in it
+### 5. Form controls were drawn over the picture (fixed)
 
 A page's text fields and buttons are the toolkit's own, painted by the
-window after the page's picture. They were also placed from a later or
-earlier moment than the picture, so they juddered as the page scrolled.
-That's fixed: a window frame now takes one frame of the page, and picture,
-controls, places and scrolling all come from it.
+window after the page's picture. They were placed from a different moment
+than the picture, so they juddered as the page scrolled, and they were on
+top of everything: a fixed header didn't cover a field scrolled under it.
 
-What's left is that they're on top of everything: a fixed header doesn't
-cover a field scrolled under it, and `overflow: hidden` doesn't cut one.
+Both are fixed. A window frame takes one frame of the page, and picture,
+controls, places and scrolling all come from it; and the picture keeps a
+slot (`render.Slot`) where each control goes, which the window draws it
+into, so it's covered, clipped, faded and turned with its box.
 
 ## What to do
 

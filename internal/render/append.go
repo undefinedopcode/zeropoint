@@ -24,6 +24,7 @@ func (l *List) Append(src *List, dx, dy float32) {
 	l.Backdrops = append(l.Backdrops, src.Backdrops...)
 	l.Customs = append(l.Customs, src.Customs...)
 	l.Kepts = append(l.Kepts, src.Kepts...)
+	l.Slots = append(l.Slots, src.Slots...)
 	nl := len(l.Layers)
 	for _, y := range src.Layers {
 		if len(y.Mask) > 0 {
@@ -70,6 +71,8 @@ func (l *List) Append(src *List, dx, dy float32) {
 				clip(&l.Kepts[m.kepts+i].Clip)
 			case KindImage:
 				clip(&l.Images[m.images+i].Clip)
+			case KindSlot:
+				clip(&l.Slots[m.slots+i].Clip)
 			}
 		}
 	}
@@ -120,6 +123,8 @@ func (l *List) Append(src *List, dx, dy float32) {
 			b.Start, b.End = b.Start+m.images, b.End+m.images
 		case KindKept:
 			b.Start, b.End = b.Start+m.kepts, b.End+m.kepts
+		case KindSlot:
+			b.Start, b.End = b.Start+m.slots, b.End+m.slots
 		}
 		l.Batches = append(l.Batches, b)
 	}

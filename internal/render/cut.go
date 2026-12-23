@@ -22,13 +22,15 @@ func (l *List) Cut(m Mark) *List {
 			return m.customs
 		case KindImage:
 			return m.images
+		case KindSlot:
+			return m.slots
 		}
 		return m.kepts
 	}
 	out := &List{
 		Quads: slices.Clone(l.Quads[m.quads:]), Shadows: slices.Clone(l.Shadows[m.shadows:]), Glyphs: slices.Clone(l.Glyphs[m.glyphs:]),
 		Layers: slices.Clone(l.Layers[m.layers:]), Backdrops: slices.Clone(l.Backdrops[m.backdrops:]), Customs: slices.Clone(l.Customs[m.customs:]),
-		Images: slices.Clone(l.Images[m.images:]), Kepts: slices.Clone(l.Kepts[m.kepts:]),
+		Images: slices.Clone(l.Images[m.images:]), Kepts: slices.Clone(l.Kepts[m.kepts:]), Slots: slices.Clone(l.Slots[m.slots:]),
 	}
 	i := len(l.Batches)
 	for i > 0 && l.Batches[i-1].Start >= at(l.Batches[i-1].Kind) {
@@ -48,6 +50,6 @@ func (l *List) Cut(m Mark) *List {
 	l.Batches = l.Batches[:i]
 	l.Quads, l.Shadows, l.Glyphs = l.Quads[:m.quads], l.Shadows[:m.shadows], l.Glyphs[:m.glyphs]
 	l.Layers, l.Backdrops, l.Customs = l.Layers[:m.layers], l.Backdrops[:m.backdrops], l.Customs[:m.customs]
-	l.Images, l.Kepts = l.Images[:m.images], l.Kepts[:m.kepts]
+	l.Images, l.Kepts, l.Slots = l.Images[:m.images], l.Kepts[:m.kepts], l.Slots[:m.slots]
 	return out
 }

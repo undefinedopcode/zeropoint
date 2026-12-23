@@ -84,6 +84,8 @@ type node struct {
 	term    *termState    // Terminal
 	web     *webState     // WebView
 	webGen  uint64        // its controls' generation, as built
+	webOver []render.Rect // a WebView's control: what its page draws over it
+	webClip render.Rect   // and the part of the window it's in (none: anywhere)
 	preview *previewState // TerminalPreview
 	// Popover: the attached overlay's tree.
 	pop *node
@@ -965,6 +967,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		X: r.X + (p.Left+s.BorderWidth)*sc, Y: r.Y + (p.Top+s.BorderWidth)*sc,
 		W: r.W - (p.Left+p.Right+2*s.BorderWidth)*sc, H: r.H - (p.Top+p.Bottom+2*s.BorderWidth)*sc,
 	}
+	var webMark render.Mark
 	switch {
 	case n.el.image != nil:
 		n.paintImage(l, content, radii, op)
@@ -1018,6 +1021,7 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	case n.el.termPreview != nil:
 		n.paintPreview(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.web != nil:
+		webMark = l.Mark()
 		n.paintWeb(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.canvas != nil:
 		n.paintCanvas(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
@@ -1044,7 +1048,14 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	}
 	kidsLayer, kidsMark, kidsOp := n.xf.begin(l, c, r, kx, ky, op)
 	var lifted *node
+	var slotted map[*node]bool
+	if n.el.web != nil && kidsLayer < 0 && op > 0.99 {
+		slotted = n.fillWebSlots(l, c, webMark, kx, ky, op)
+	}
 	for _, k := range n.kids {
+		if slotted[k] {
+			continue
+		}
 		if k.lifted {
 			lifted = k // over its siblings
 			continue
@@ -1440,7 +1451,7 @@ func (n *node) collapsed() bool { return n.ln != nil && n.ln.Layout.Collapsed }
 // hitPath is the chain of nodes from n down to the topmost one under
 // (x, y), in physical pixels.
 func (n *node) hitPath(x, y float32, path []*node) []*node {
-	if n.gone() || n.style.Inert || n.leaving || !n.contains(x, y) {
+	if n.gone() || n.style.Inert || n.leaving || !n.contains(x, y) || n.webHidden(x, y) {
 		return path
 	}
 	path = append(path, n)

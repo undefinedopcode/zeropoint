@@ -100,7 +100,10 @@ type Page struct {
 	// box (ControlBox), and notes where it would have drawn them in
 	// Placed (those in view, or near it).
 	Controls map[*dom.Node]ControlMode
-	Placed   map[*dom.Node]Placed
+	// ControlKey is what n's control is called in the picture's slots
+	// (render.Slot), where the window draws it.
+	ControlKey func(n *dom.Node) string
+	Placed     map[*dom.Node]Placed
 	// TopLayer are the elements in the top layer (fullscreen ones, open
 	// popovers), in order: each painted over the rest, on its backdrop
 	// (Backdrop's colour, if it has one), its box out of the stacking

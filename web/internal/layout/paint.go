@@ -809,6 +809,7 @@ func (pt *painter) own(b *Box) {
 		if ctl = pt.pg.Controls[b.Node]; ctl != 0 {
 			pt.place(b)
 			if ctl == ControlBox {
+				pt.slot(b, b.X, b.Y, b.W, b.H)
 				return
 			}
 		}
@@ -848,6 +849,10 @@ func (pt *painter) own(b *Box) {
 	}
 	if b.Replaced != nil && ctl == 0 {
 		pt.replaced(b)
+	}
+	if ctl == ControlContent {
+		x, y, w, h := b.ContentBox()
+		pt.slot(b, x, y, w, h)
 	}
 	if b.cols != nil {
 		pt.columnRules(b)

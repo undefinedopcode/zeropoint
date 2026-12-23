@@ -147,6 +147,9 @@ const (
 	KindImage
 	// KindKept draws Kepts[Start].
 	KindKept
+	// KindSlot keeps a place for something drawn later (Slots[Start]);
+	// left in the list, it draws nothing.
+	KindSlot
 )
 
 // ImageSource is pixels for Images: premultiplied RGBA, rows top to
@@ -310,6 +313,7 @@ type List struct {
 	Customs   []Custom
 	Images    []Image
 	Kepts     []Kept
+	Slots     []Slot
 	Batches   []Batch
 	// Drop is the kept textures (Layer.Keep IDs) to free after the frame.
 	Drop []uint64
@@ -393,6 +397,9 @@ func (l *List) Bounds(m Mark) Rect {
 	for _, k := range l.Kepts[m.kepts:] {
 		add(k.Rect, k.Clip)
 	}
+	for _, s := range l.Slots[m.slots:] {
+		add(s.Rect, s.Clip)
+	}
 	if x0 > x1 {
 		return Rect{}
 	}
@@ -426,16 +433,16 @@ var NoClip = Clip{Rect: Rect{-1e6, -1e6, 2e6, 2e6}}
 func (l *List) Reset() {
 	l.Quads, l.Shadows, l.Glyphs, l.Batches = l.Quads[:0], l.Shadows[:0], l.Glyphs[:0], l.Batches[:0]
 	l.Layers, l.Backdrops, l.Customs, l.Images = l.Layers[:0], l.Backdrops[:0], l.Customs[:0], l.Images[:0]
-	l.Kepts, l.Drop = l.Kepts[:0], l.Drop[:0]
+	l.Kepts, l.Drop, l.Slots = l.Kepts[:0], l.Drop[:0], l.Slots[:0]
 	l.clips = l.clips[:0]
 }
 
 // Mark is a position in a list: what has been added so far.
-type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs, images, kepts int }
+type Mark struct{ quads, shadows, glyphs, layers, backdrops, customs, images, kepts, slots int }
 
 // Mark returns the list's current position.
 func (l *List) Mark() Mark {
-	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs), len(l.Images), len(l.Kepts)}
+	return Mark{len(l.Quads), len(l.Shadows), len(l.Glyphs), len(l.Layers), len(l.Backdrops), len(l.Customs), len(l.Images), len(l.Kepts), len(l.Slots)}
 }
 
 // ScaleSince scales everything added after m by k about (cx, cy): rects,
@@ -511,6 +518,10 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		sr(&l.Kepts[i].Rect)
 		sc(&l.Kepts[i].Clip)
 	}
+	for i := m.slots; i < len(l.Slots); i++ {
+		sr(&l.Slots[i].Rect)
+		sc(&l.Slots[i].Clip)
+	}
 	for i := m.images; i < len(l.Images); i++ {
 		im := &l.Images[i]
 		sr(&im.Rect)
@@ -576,6 +587,10 @@ func (l *List) TranslateSince(m Mark, dx, dy float32) {
 		mv(&l.Kepts[i].Rect)
 		mv(&l.Kepts[i].Clip.Rect)
 	}
+	for i := m.slots; i < len(l.Slots); i++ {
+		mv(&l.Slots[i].Rect)
+		mv(&l.Slots[i].Clip.Rect)
+	}
 }
 
 // Clip is the current clip.
@@ -616,7 +631,7 @@ func (l *List) ResetClip(c Clip) { l.clips = append(l.clips, c) }
 func (l *List) Clipped(r Rect) bool { return l.Clip().Rect.Intersect(r).Empty() }
 
 func (l *List) extend(k Kind, n int) {
-	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == k && k <= KindGlyph {
+	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == k && l.Batches[b-1].End == n-1 && k <= KindGlyph {
 		l.Batches[b-1].End = n
 		return
 	}

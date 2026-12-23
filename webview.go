@@ -3,6 +3,7 @@ package zeropoint
 import (
 	"image"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -387,6 +388,52 @@ func (n *node) placeWebControls(wf WebFrames, scale float32) {
 		k.el.webPlace[0], k.el.webPlace[1] = p.X, p.Y
 		k.ln.Layout.X, k.ln.Layout.Y = p.X*scale, p.Y*scale
 	}
+}
+
+// fillWebSlots draws a WebView's controls where the page's picture (added
+// after m) keeps their places: under what the page draws over them, and
+// clipped as their boxes are. It says which it drew; the others (the
+// page's own bars, on top of it) are drawn after.
+func (n *node) fillWebSlots(l *render.List, c *frameCtx, m render.Mark, kx, ky, op float32) map[*node]bool {
+	var by map[string]*node
+	for _, k := range n.kids {
+		k.webOver, k.webClip = nil, render.Rect{}
+		if k.el.webKey != "" && !k.lifted {
+			if by == nil {
+				by = map[string]*node{}
+			}
+			by[k.el.webKey] = k
+		}
+	}
+	covers := l.Covers(m)
+	var done map[*node]bool
+	l.Fill(m, func(s render.Slot) bool {
+		k := by[s.Key]
+		if k == nil {
+			return false
+		}
+		k.paint(l, c, kx, ky, op)
+		k.webOver, k.webClip = covers[s.Key], s.Clip.Rect
+		if k.webClip.Empty() {
+			k.webClip = render.Rect{X: -1e9, Y: -1e9} // (nowhere)
+		}
+		if done == nil {
+			done = map[*node]bool{}
+		}
+		done[k] = true
+		return true
+	})
+	return done
+}
+
+// webHidden says whether a WebView's control is covered by its page, or
+// clipped away, at (x, y): the page has the pointer there.
+func (n *node) webHidden(x, y float32) bool {
+	in := func(r render.Rect) bool { return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H }
+	if n.webClip != (render.Rect{}) && !in(n.webClip) {
+		return true
+	}
+	return slices.ContainsFunc(n.webOver, in)
 }
 
 // takeWebFrames takes a frame of each page shown, for the frame the
